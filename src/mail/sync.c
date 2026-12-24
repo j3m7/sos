@@ -41,6 +41,7 @@ struct mail_sync {
     char error[200];
     bool stop;
     bool late;                          // past the sync's time limit (opts.deadline_ms)
+    uint32_t sent_ms;                   // when the last command was sent
     // The state, and what the server says.
     mail_fstate_t st;
     uint32_t uidvalidity, uidnext;
@@ -787,6 +788,39 @@ static void stop_now(mail_sync_t *y, const char *why) {
     y->batch_limits = 0;
 }
 
+static uint32_t pending_count(const mail_sync_t *y) {
+    uint32_t n = 0;
+    for (uint32_t i = 0; i < y->st.n; i++)
+        if (mail_rec_pending(&y->st.r[i]))
+            n++;
+    return n;
+}
+
+// A command that isn't a download has no answer yet, and MAIL_SYNC_WAIT_GRACE_MS have gone by since
+// the time limit, or since the command was sent if that was later: a change pushed in steps (copy,
+// then delete) isn't cut between them for being late.
+static bool wait_over(const mail_sync_t *y, uint32_t now_ms) {
+    if ((y->phase != PH_EXAMINE_WAIT && y->phase != PH_PUSH_WAIT && y->phase != PH_LIST_WAIT) ||
+        y->s->st != MAIL_S_BUSY || !y->o.deadline)
+        return false;
+    uint32_t from = mail_sync_past(y->sent_ms, y->o.deadline_ms) ? y->sent_ms : y->o.deadline_ms;
+    return mail_sync_past(now_ms, from + MAIL_SYNC_WAIT_GRACE_MS);
+}
+
+// ...so the session is ended, as cut_batch() ends it. A change whose push had no answer stays
+// pending, as after a dropped connection. Before the folder's UIDVALIDITY is checked there is
+// nothing to save.
+static void cut_wait(mail_sync_t *y) {
+    y->late = y->stats.late = y->stats.stopped = y->stats.cut = true;
+    if (!y->stats.stop_why)
+        y->stats.stop_why = MAIL_SYNC_DEADLINE_WHY;
+    y->stats.left_pending = pending_count(y);
+    if (y->phase == PH_EXAMINE_WAIT || save_state(y))
+        y->phase = PH_DONE;
+    mail_session_handler(y->s, NULL, NULL);
+    mail_session_abort(y->s, "the sync's time limit was reached; the connection is dropped");
+}
+
 static bool send(mail_sync_t *y, imap_cmd_t *c, uint32_t now_ms) {
     if (!c) {
         fail(y, "the session isn't ready", NULL);
@@ -796,6 +830,7 @@ static bool send(mail_sync_t *y, imap_cmd_t *c, uint32_t now_ms) {
         fail(y, "the server connection failed", mail_session_error(y->s));
         return false;
     }
+    y->sent_ms = now_ms;
     return true;
 }
 
@@ -848,14 +883,6 @@ static bool pending_any(const mail_sync_t *y) {
         if (mail_rec_pending(&y->st.r[i]))
             return true;
     return false;
-}
-
-static uint32_t pending_count(const mail_sync_t *y) {
-    uint32_t n = 0;
-    for (uint32_t i = 0; i < y->st.n; i++)
-        if (mail_rec_pending(&y->st.r[i]))
-            n++;
-    return n;
 }
 
 static void step_examine(mail_sync_t *y, uint32_t now_ms) {
@@ -1120,6 +1147,11 @@ static void step_push(mail_sync_t *y, uint32_t now_ms) {
             y->job++;
             y->pi = 0;
             continue;
+        }
+        if (late(y, now_ms)) {              // more to push, no time left for it
+            y->stats.left_pending = pending_count(y);
+            stop_now(y, MAIL_SYNC_DEADLINE_WHY);
+            return;
         }
         job_steps(y, y->job);
         y->step = 0;
@@ -2078,6 +2110,10 @@ static mail_sync_result_t sync_step(mail_sync_t *y, uint32_t now_ms) {
     if (y->phase == PH_DL_WAIT &&
         (y->stop || y->too_much || y->write_failed || late(y, now_ms))) {
         cut_batch(y);
+        return y->phase == PH_DONE ? MAIL_SYNC_DONE : MAIL_SYNC_FAILED;
+    }
+    if (wait_over(y, now_ms)) {
+        cut_wait(y);
         return y->phase == PH_DONE ? MAIL_SYNC_DONE : MAIL_SYNC_FAILED;
     }
     // The session moves on while a command is out.

@@ -93,9 +93,11 @@ one the record doesn't have: a tampered account file can't redirect the password
 - **The bytes bound:** the associated data is exactly the stored lines
   `v=1\nname=<name>\nhost=<host>\nport=<port>\nuser=<user>\n`, the bytes as written and parsed
   (no case folding, no trimming; the port in the file's own digits), so nothing can differ between
-  what was bound and what is used ("IMAP.example.com", a trailing space, "0993"). Written to `<name>.part`, synced, then
-  renamed over the old one, so a reset never leaves half a file. A file that doesn't parse or
-  doesn't open is reported by `mail accounts` and not used.
+  what was bound and what is used ("IMAP.example.com", a trailing space, "0993"). `mail add` writes
+  the file to `<name>.new`, closes it and renames it into place, so a reset leaves no file or the
+  whole one, never half. A later change (`mail sent`) is staged and replaces it (`stage_commit()`):
+  the old file or the new one. A file that doesn't parse or doesn't open is reported by
+  `mail accounts` and not used.
 
 **Commands** (`mail add <name>` on the console): asks for the host (filled in from the address's
 domain for the known providers), the user name, the From address and the app password (a hidden
@@ -508,6 +510,13 @@ flagged `\Deleted`, with a message saying so; a plain `EXPUNGE` is never sent. T
   finished ones saved, the connection ended), no further batch is sent, no further folder
   starts, and the folders say "the sync's time limit was reached; the next sync goes on"; one
   log line (daemon, notice) says it too. The next sync downloads only what has no record yet.
+  The other phases end by the limit as well: past it no further change is pushed (it stays
+  pending), and a command out while a folder is opened, pushed to or listed gets 60 s, from the
+  limit or from when it was sent if later (`MAIL_SYNC_WAIT_GRACE_MS`), then is cut the same way.
+  The steps of a change already begun (copy, then delete) are all sent. Below the sync, the session gives any
+  command 20 minutes in all (`MAIL_SESSION_CMD_MS`) and the logout 30 s, however the server
+  paces its answer; `mail check`, `folders`, `send`'s copy and the sync's
+  own list of folders have only those.
   15 minutes: a healthy first sync of a full folder (500 messages at ~0.35 s each, plus its
   bytes at Gmail's ~100 KB/s, §5a) fits with room, and P7's 50 MB at that rate is ~8.5 minutes.
 
