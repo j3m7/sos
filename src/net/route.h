@@ -71,6 +71,7 @@ typedef struct {
 // The way to an address, for what has no address of its own yet. Only ROUTE_OK goes out; the rest
 // is lost, never sent another way. Whatever the routes, a tunnel's own address is
 // the tunnel's, and broadcast (255.255.255.255) and multicast are Wi-Fi's.
+// 127.0.0.0/8 has no route.
 route_found_t route_find(const route_table_t *t, uint32_t to);
 
 // The next hop for something that leaves through this interface whatever the table says, as an
