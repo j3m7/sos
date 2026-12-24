@@ -167,9 +167,12 @@ words are matched together, each one having to hold:
 - **A row without a summary doesn't match text**, and the message says how many there were ("12 of
   480; 7 have no summary: $ builds them").
 - **The rows found stay** while flags change (reading a `~N` message doesn't take it away); `l`
-  Enter looks again. After a sync the limit is run again, so new mail that matches comes in.
+  Enter looks again. After a sync the limit is run again, so new mail that matches comes in; the
+  message under the cursor stays then, matching or not, as the next key is meant for it.
 - The status row names it: "limit: ana ~N". `/`, Tab, `J`, `K` and the row numbers work on the
   rows shown, and a cursor whose message is hidden goes to the nearest row shown.
+- `T` under a limit tags the rows shown, or untags those; what is hidden keeps its tags.
+- A sync's look says nothing unless it fails; new mail a limit hides is still counted as new.
 - Not covered: message bodies. That reads every file of the folder.
 
 ## 7. New mail, and the keys' help

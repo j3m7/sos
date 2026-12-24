@@ -222,6 +222,7 @@ THE READER
                        flags), and go to the next
         T              tag every message; if all are, untag them all
         ; then d u N F s  the same to every tagged message (below)
+        l              show only some of the messages (below)
         Tab            the next unread message
         h, ?           a page of the keys; q goes back
         q              leave the reader (it stops a sync, a move or a
@@ -242,6 +243,22 @@ THE READER
     changed yet, and it says so, or the whole change is made and the
     next sync tidies the files.
     The tags stay, so ;u takes a ;d or ;s back; another folder drops them.
+
+    l asks which messages to show. Text finds those with it in the sender
+    or the subject, '~f text' in the sender only and '~s text' in the
+    subject only; case is ignored unless the text has a capital. ~N shows
+    unread messages, ~F flagged, ~A answered, ~D deleted and ~T tagged
+    ones. With several words a message must match them all: 'ana ~N' is
+    the unread mail from or about ana. Enter on nothing shows everything
+    again, and so does Ctrl-C while it looks. The status row shows the
+    limit. A message stays in the list when it stops matching (once read,
+    say) until you press l and Enter again; a sync looks again by itself,
+    but the message under the cursor stays.
+    A message with no summary yet can't match text: the result says how
+    many there were, and $ makes them. T tags only the messages shown,
+    but ; acts on every tagged message, shown or not. Text inside
+    messages isn't searched, and only the first 95 bytes of a subject and
+    63 of a sender are. Another folder drops the limit.
 
     s and ;s pick from the folders the last sync found on the server, the
     folder last moved to under the cursor, so they work offline. If the
@@ -292,15 +309,16 @@ THE READER
     list; d, N, F, s, r, g and m act on the message and return to the list
     (r, g and m then open the editor, so the message is closed first); $
     returns to the list and syncs the folder; c returns to it and lists
-    the folders; t returns to it and tags the message; J and K read the
-    next and the previous message; h opens the page of keys. A key that
-    can't act says why in the status row ('deleted: u undeletes', 'not
-    on the card: $ fetches it'), and nothing is printed; what a sync or
-    a move says (its report, 'busy: a mail command is running in another
-    shell', no network, 'not enough free memory for a sync') is on the
-    bottom line. With the card out the rows already shown stay and
-    changes are refused ('the card isn't mounted (sd mount)'); with
-    another card in, the reader closes ('mail: the card changed').
+    the folders; t returns to it and tags the message; l returns to it and
+    asks for a limit; J and K read the next and the previous message; h
+    opens the page of keys. A key that can't act says why in the status
+    row ('deleted: u undeletes', 'not on the card: $ fetches it'), and
+    nothing is printed; what a sync or a move says (its report, 'busy: a
+    mail command is running in another shell', no network, 'not enough
+    free memory for a sync') is on the bottom line. With the card out the
+    rows already shown stay and changes are refused ('the card isn't
+    mounted (sd mount)'); with another card in, the reader closes ('mail:
+    the card changed').
 
 SENDING
     'mail compose <name> [<draft>]' makes a draft in
