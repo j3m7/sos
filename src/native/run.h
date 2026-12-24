@@ -14,6 +14,8 @@
 
 #include "native/abi.h"
 #include "native/box_check.h"
+#include "native/box_switch.h"
+#include "native/load.h"
 
 #define NATIVE_OUT      2048u           // the output's ring
 #define NATIVE_ARGS_MAX 4096u           // bytes of arguments and environment, their pointers included
@@ -41,21 +43,19 @@ native_look_t native_look(const box_mem_t *mem, uint32_t number, const uint32_t 
 // argv is at `at`, envp after argv's NULL.
 uint32_t native_args(uint8_t *out, uint32_t at, int argc, char *const *argv, int envc, char *const *env);
 
-#ifdef PICO_ON_DEVICE
 // --- the two sides ---------------------------------------------------------------------------------
 
-#include "core/core1.h"
-#include "native/box_switch.h"
-#include "native/load.h"
-
 typedef enum { NATIVE_CLEARING, NATIVE_READY, NATIVE_LOADED } native_stage_t;
-typedef enum { NATIVE_RUNS, NATIVE_EXITED, NATIVE_STOPPED, NATIVE_DAMAGED, NATIVE_BAD_STACK } native_end_t;
+typedef enum {
+    NATIVE_RUNS, NATIVE_EXITED, NATIVE_STOPPED, NATIVE_DAMAGED, NATIVE_BAD_STACK, NATIVE_BAD_CHIP,
+} native_end_t;
 
 // In the task's SRAM block: in no region of the program's. Core 0 fills it before the start.
 typedef struct {
     load_t at;
     uint32_t argc, argv, envp;
-    // Core 1 clears the memory and says READY; core 0 reads the file into it and says LOADED.
+    // Core 1 clears the data region and says READY; core 0 clears the code region, which core 1 can't
+    // write, reads the file into both and says LOADED.
     volatile native_stage_t stage;
     // Core 1's from here.
     volatile native_end_t end;
@@ -72,6 +72,5 @@ void native_entry(void *task);          // core 1
 // The bytes of code load_layout() has to leave room for, and those bytes put at `to` (core 0).
 uint32_t native_fix_size(void);
 void native_fix_copy(uint8_t *to);
-#endif
 
 #endif

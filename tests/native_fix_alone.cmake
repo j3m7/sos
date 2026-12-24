@@ -8,7 +8,7 @@ string(REGEX REPLACE "gcc$" "size" size "${GCC}")
 string(REGEX REPLACE "gcc$" "objdump" objdump "${GCC}")
 foreach (level -O0 -Og -Os -O2 -O3)
     set(object "${WORK}/load_fix${level}.o")
-    execute_process(COMMAND ${GCC} -mcpu=cortex-m33 -mthumb -mfloat-abi=softfp ${level} -fstack-protector-strong
+    execute_process(COMMAND ${GCC} -mcpu=cortex-m33 -mthumb -mfloat-abi=softfp ${level} -fstack-protector-strong -finstrument-functions
                             -DPICO_ON_DEVICE=1 -I${ROOT}/src
                             -c ${ROOT}/src/native/load_fix.c -o ${object} COMMAND_ERROR_IS_FATAL ANY)
     execute_process(COMMAND ${nm} --undefined-only ${object} OUTPUT_VARIABLE asks COMMAND_ERROR_IS_FATAL ANY)

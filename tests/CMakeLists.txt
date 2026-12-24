@@ -542,6 +542,13 @@ add_executable(test_native_run test_native_run.c ${SOS_ROOT}/src/native/run_call
     ${SOS_ROOT}/src/core/core1_regions.c)
 target_include_directories(test_native_run PRIVATE ${SOS_ROOT}/src)
 add_test(NAME native_run COMMAND test_native_run)
+# src/native/run_core1.c, core 1's side whole, with the code region read-only as the MPU has it (needs Linux's mmap).
+add_executable(test_native_core1 test_native_core1.c ${SOS_ROOT}/src/native/run_core1.c ${SOS_ROOT}/src/native/run_call.c
+    ${SOS_ROOT}/src/native/load.c ${SOS_ROOT}/src/native/load_fix.c ${SOS_ROOT}/src/native/box_check.c
+    ${SOS_ROOT}/src/core/core1_regions.c)
+target_include_directories(test_native_core1 PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/native_core1/include ${SOS_ROOT}/src)
+target_compile_definitions(test_native_core1 PRIVATE NATIVE_DATA="${CMAKE_CURRENT_SOURCE_DIR}/data/native")
+add_test(NAME native_core1 COMMAND test_native_core1)
 
 # src/core/fault_rule.[ch]: which hard faults end only core 1's task, and their text (§5.6).
 add_executable(test_fault_rule test_fault_rule.c ${SOS_ROOT}/src/core/fault_rule.c)

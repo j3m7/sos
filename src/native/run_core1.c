@@ -10,9 +10,13 @@
 #include "hardware/structs/sau.h"
 #include "hardware/sync.h"
 
+#include "core/core1.h"
+
 // load_fix(), alone in its section (load_fix.c), and after it the call it returns to.
 extern const uint8_t __start_native_fix[], __stop_native_fix[];
 #define SVC_0 0xdf00u                   // svc #0
+#define CLEAR_STEP (64 * 1024u)
+
 static uint32_t fix_len(void) {
     return ((uint32_t)(__stop_native_fix - __start_native_fix) + 3) & ~3u;
 }
@@ -96,9 +100,16 @@ static bool sau_ok(void) {
 static native_end_t run(native_task_t *t) {
     const load_t *l = &t->at;
     if (!sau_ok())
-        return NATIVE_BAD_STACK;
-    // All of it, before anything of the file is in: what the last user left.
-    memset((void *)(uintptr_t)l->mem.code.start, 0, l->mem.data.end - l->mem.code.start);
+        return NATIVE_BAD_CHIP;
+    // What the last user left. The code region is core 0's to clear: it is read-only here already, for
+    // this code too. The beats say that it goes on; once the program runs there are none.
+    for (uint32_t at = l->mem.data.start; at < l->mem.data.end; at += CLEAR_STEP) {
+        uint32_t n = l->mem.data.end - at;
+        memset((void *)(uintptr_t)at, 0, n < CLEAR_STEP ? n : CLEAR_STEP);
+        core1_pulse.beats++;
+        if (core1_stop_asked())
+            return NATIVE_STOPPED;
+    }
     __dmb();
     t->stage = NATIVE_READY;
     core1_wake();

@@ -472,9 +472,10 @@ would. It checks its bounds all the same, to say "damaged" and not "fault".
 - **Nothing needs §6's "seal"**: the code is read-only and executable from the program's first instruction.
 
 **Core 0 loads the file** from one handle, opened at the start as the user the program runs as, with
-`FS_O_READ | FS_O_EXEC` (permissions.md §4). Core 1 clears the whole arena first and waits; core 0 then puts
-the rest of the file straight where it goes, 4 KB per pass of its loop, with the routine and the arguments,
-and tells core 1 to go on. Core 1 is the task's from the start, so nothing else can take it or its memory
+`FS_O_READ | FS_O_EXEC` (permissions.md §4). Core 1 clears the data region first and waits; core 0 then
+clears the code region, which core 1 can't write any more, not even privileged, puts the rest of the file
+straight where it goes, 4 KB per pass of its loop, with the routine and the arguments, and tells core 1 to
+go on. Core 1 is the task's from the start, so nothing else can take it or its memory
 meanwhile, and a stop works as at any other time.
 
 **Checked with real files** (2026-12-24): four programs of the repository `sos-native`, at `-O0` and

@@ -24,11 +24,13 @@
 #include "files/path.h"
 #include "files/stage.h"
 #include "fs/fs.h"
+#include "native/box_chip.h"
 #include "native/run.h"
 #include "script/script_opts.h"
 #include "script/script_rights.h"
 
 #define NATIVE_MEM (2u * 1024 * 1024)   // the arena without -m
+#define CLEAR_STEP (16 * 1024u)         // of the code region per pass
 #define STOP_OUTPUT_US 1000000u         // what it printed has this long to go out after `core1 stop`
 
 static native_task_t *task;             // NULL: none
@@ -36,6 +38,7 @@ static fs_file_t file;                  // open while it is loaded
 static bool file_open;
 static unsigned piece;                  // the one being read, and how much of it is in
 static uint32_t piece_done;
+static uint32_t cleared;                // bytes of the code region, before the first piece
 static char load_error[80];             // why the file couldn't be loaded; "": it could
 static char cut_why[160];               // why core 1 was reset under it; "": it wasn't
 static shell_t *owner;                  // whose job it is; NULL once that has gone
@@ -203,6 +206,8 @@ static const char *start(shell_t *sh, const char *path, int argc, char *const *a
     const char *why = gate_refusal(sh);
     if (why)
         return why;
+    if (!box_chip_ok(NULL))
+        return "the chip's settings would let Non-secure code reach flash or OTP";
     if (core1_kind())                   // says whose
         return core1_start(&native_kind, NULL);
     const fs_cred_t *cred = files_cred_own(script_uid(sh));
@@ -227,7 +232,7 @@ static const char *start(shell_t *sh, const char *path, int argc, char *const *a
         why = prepare(sh, cred, mem, argc, argv);
     }
     if (!why) {
-        piece = piece_done = 0;
+        piece = piece_done = cleared = 0;
         load_error[0] = cut_why[0] = '\0';
         starter_uid = sh->uid;
         snprintf(starter_name, sizeof starter_name, "%s", sh->user);
@@ -254,6 +259,14 @@ static const char *start(shell_t *sh, const char *path, int argc, char *const *a
 static void load_step(void) {
     const load_t *l = &task->at;
     uint8_t *arena = (uint8_t *)(uintptr_t)l->mem.code.start;
+    uint32_t code = l->mem.code.end - l->mem.code.start;
+    if (cleared < code) {
+        uint32_t n = code - cleared < CLEAR_STEP ? code - cleared : CLEAR_STEP;
+        memset(arena + cleared, 0, n);
+        cleared += n;
+        loop_due_now();
+        return;
+    }
     while (piece < LOAD_PIECES && piece_done == l->piece[piece].len)
         piece++, piece_done = 0;
     if (piece < LOAD_PIECES) {
@@ -346,6 +359,8 @@ static void report(shell_t *sh) {
         shell_eprintf(sh, "native: %s: %s\n", desc,
                       task->end == NATIVE_STOPPED   ? "stopped"
                       : task->end == NATIVE_DAMAGED ? "the program file is damaged"
+                      : task->end == NATIVE_BAD_CHIP
+                          ? "core 1's SAU lets Non-secure code out of the boot ROM: not started"
                                                     : "a call from a stack that isn't its own");
     }
     shell_job_failed(sh);

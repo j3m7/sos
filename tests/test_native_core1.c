@@ -1,0 +1,264 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Julio Martinez
+//
+// src/native/run_core1.c: core 1's side of a native program, from its start to its end, with real files
+// (tests/data/native). The arena is at a 32-bit address, and its code region is read-only while core 1's
+// side runs, as the MPU has it for the runner too: a write there ends the test. The program is a list of
+// calls in place of box_go(), core 0 a function called while core 1 waits.
+
+#define _GNU_SOURCE
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/mman.h>
+
+#include "core/core1.h"
+#include "hardware/structs/sau.h"
+#include "hardware/sync.h"
+#include "native/run.h"
+
+#include "test.h"
+
+#define BASE   0x11200000u
+#define BYTES  (256 * 1024u)
+#define DIRTY  0xa5
+
+fake_sau_t fake_sau;
+core1_task_t core1_task;
+core1_pulse_t core1_pulse;
+void loop_wake(uint32_t classes) { (void)classes; }
+
+// What the linker gives on a board. The routine isn't run from here: box_go() calls it.
+__asm__(".section native_fix,\"a\"\n.byte 1,2,3,4,5,6\n.previous\n");
+
+static uint8_t *const arena = (uint8_t *)(uintptr_t)BASE;
+static native_task_t t;
+static uint8_t file[16384];
+static size_t file_len;
+
+typedef struct {
+    uint32_t number, a[3];
+    bool lost;                          // its frame isn't in its own memory
+} call_t;
+static call_t calls[16];                // the program; answers[] is what each gave
+static uint32_t answers[16];
+static unsigned n_calls, entries, stop_at_entry;
+static char printed[16384];
+static size_t n_printed;
+static bool core0_drains, core0_loads, stop_when_waiting, spoil;
+static uint32_t first[4], first_r9, first_sp, first_pc;
+
+static void code_may(int prot) {
+    uint32_t len = (t.at.mem.code.end - BASE) & ~4095u;         // whole pages of it
+    if (mprotect(arena, len, prot))
+        abort();
+}
+
+static void drain(void) {
+    while (t.tail != t.head && n_printed < sizeof printed)
+        printed[n_printed++] = t.out[t.tail++ % NATIVE_OUT];
+}
+
+void core0_turn(void) {
+    static unsigned turns;
+    if (++turns > 100000)
+        abort();                        // it waits for something that never comes
+    if (stop_when_waiting)
+        core1_task.stop = true;
+    if (core0_drains)
+        drain();
+    if (!core0_loads || t.stage != NATIVE_READY)
+        return;
+    // The data region is clear before anything of the file is in.
+    for (uint32_t at = t.at.mem.data.start; at < t.at.mem.data.end; at++)
+        if (arena[at - BASE])
+            CHECK(!"dirty");
+    code_may(PROT_READ | PROT_WRITE);
+    memset(arena, 0, t.at.mem.code.end - BASE);
+    for (int i = 0; i < LOAD_PIECES; i++)
+        memcpy(arena + (t.at.piece[i].to - BASE), file + t.at.piece[i].from, t.at.piece[i].len);
+    if (spoil)                          // the first relocation names no place
+        arena[t.at.piece[LOAD_RELOCS].to - BASE] = 2;
+    native_fix_copy(arena + (t.at.routine_at - BASE));
+    code_may(PROT_READ);
+    t.stage = NATIVE_LOADED;
+}
+
+void box_switch_init(void) {}
+
+void box_go(box_regs_t *r) {
+    CHECK_EQ(r->psp % 8, 0);
+    CHECK_EQ(r->psplim, t.at.stack_low);
+    uint32_t *frame = (uint32_t *)(uintptr_t)r->psp;
+    if (entries++ == 0) {               // load_fix(), and the call it returns to
+        CHECK_EQ(frame[6], t.at.routine_at);
+        uint32_t back = frame[5] & ~1u;
+        CHECK((frame[5] & 1) && back % 4 == 0 && back >= t.at.routine_at + 6);
+        CHECK_EQ(*(uint16_t *)(uintptr_t)back, 0xdf00);
+        CHECK_EQ(back + 4, t.at.routine_at + native_fix_size());
+        load_fix_t f;                   // its pointers are 32 bits long only on a board
+        memcpy(&f, (void *)(uintptr_t)frame[0], sizeof f);
+        frame[0] = (uint32_t)load_fix(&f);
+        return;
+    }
+    unsigned i = entries - 2;
+    if (!i) {
+        memcpy(first, frame, sizeof first);
+        first_r9 = r->r4_r11[5];
+        first_sp = r->psp + BOX_FRAME_BASIC;
+        first_pc = frame[6];
+        CHECK_EQ(frame[7], 1u << 24);
+        for (int k = 0; k < 8; k++)
+            CHECK(k == 5 || !r->r4_r11[k]);
+        for (int k = 0; k < 16; k++)
+            CHECK(!r->s16_s31[k]);
+        for (uint32_t at = t.at.stack_low; at < r->psp; at++)
+            if (arena[at - BASE])
+                CHECK(!"the stack holds something");
+    } else {
+        answers[i - 1] = frame[0];
+    }
+    if (i >= n_calls) {
+        CHECK(!"went on after its end");
+        abort();
+    }
+    if (stop_at_entry == entries)
+        core1_task.stop = true;
+    memcpy(frame, calls[i].a, sizeof calls[i].a);
+    frame[4] = calls[i].number;
+    if (calls[i].lost)
+        r->psp = BASE;                  // in the code
+}
+
+static native_end_t go(const char *name, const call_t *c, unsigned n) {
+    char path[512];
+    snprintf(path, sizeof path, "%s/%s", NATIVE_DATA, name);
+    FILE *f = fopen(path, "rb");
+    if (!f)
+        abort();
+    file_len = fread(file, 1, sizeof file, f);
+    fclose(f);
+    if (n)
+        memcpy(calls, c, n * sizeof *c);
+    n_calls = n;
+    entries = 0;
+    n_printed = 0;
+    memset(&t, 0, sizeof t);
+    const char *why;
+    uint32_t arch = load_arch_at(file, file_len, &why);
+    CHECK(arch && !load_layout(&t.at, file, file + arch, file_len, (core1_span_t){ BASE, BASE + BYTES },
+                               4096, 64));     // (room for a page of code, so that some of it is protected)
+    t.argc = 3;
+    t.argv = 0x1234;
+    t.envp = 0x5678;
+    code_may(PROT_READ | PROT_WRITE);
+    memset(arena, DIRTY, BYTES);
+    code_may(PROT_READ);
+    native_entry(&t);
+    code_may(PROT_READ | PROT_WRITE);
+    core1_task.stop = false;
+    drain();
+    return t.end;
+}
+
+static void fresh(void) {
+    fake_sau = (fake_sau_t){ .ctrl = 1, .type = 8 };
+    core0_loads = core0_drains = true;
+    stop_when_waiting = spoil = false;
+    stop_at_entry = 0;
+}
+
+#define EXIT(n) { .number = SOS_CALL_EXIT, .a = { n } }
+
+TEST(a_run) {
+    fresh();
+    CHECK_EQ(go("tables-O2", (call_t[]){ EXIT(7) }, 1), NATIVE_EXITED);
+    CHECK_EQ(t.status, 7);
+    CHECK_EQ(first[0], 3);
+    CHECK_EQ(first[1], 0x1234);
+    CHECK_EQ(first[2], 0x5678);
+    CHECK_EQ(first_r9, t.at.table_at);
+    CHECK_EQ(first_sp, t.at.stack_top);
+    CHECK_EQ(first_pc | 1, t.at.entry);
+    CHECK_EQ(core1_pulse.waiting, CORE1_WAIT_NONE);
+}
+
+TEST(output) {
+    fresh();
+    CHECK_EQ(go("hello-O2", (call_t[]){ EXIT(0) }, 1), NATIVE_EXITED);  // for the addresses
+    uint32_t hello = t.at.piece[LOAD_DATA].to, big = t.at.heap;
+    call_t c[] = {
+        { .number = SOS_CALL_WRITE, .a = { 1, hello, 6 } },
+        { .number = SOS_CALL_WRITE, .a = { 1, 0x20000000, 6 } },
+        { .number = 99 },
+        { .number = SOS_CALL_WRITE, .a = { 2, big, 10000 } },           // more than the ring, and cut
+        EXIT(0),
+    };
+    CHECK_EQ(go("hello-O2", c, 5), NATIVE_EXITED);
+    CHECK_EQ(answers[0], 6);
+    CHECK_EQ(answers[1], (uint32_t)-SOS_EFAULT);
+    CHECK_EQ(answers[2], (uint32_t)-SOS_ENOSYS);
+    CHECK_EQ(answers[3], SOS_IO_MAX);
+    CHECK_EQ(n_printed, 6 + SOS_IO_MAX);
+    CHECK(!memcmp(printed, "hello\n", 6));
+}
+
+TEST(stops) {
+    fresh();
+    stop_when_waiting = true;           // while it waits for the file
+    core0_loads = false;
+    CHECK_EQ(go("hello-O2", NULL, 0), NATIVE_STOPPED);
+    CHECK_EQ(entries, 0);
+    fresh();
+    core1_task.stop = true;             // while it clears
+    CHECK_EQ(go("hello-O2", NULL, 0), NATIVE_STOPPED);
+    CHECK_EQ(t.stage, NATIVE_CLEARING);
+    fresh();
+    stop_at_entry = 3;                  // at a call: its answer isn't seen any more
+    call_t c[] = { { .number = 99 }, { .number = 99 }, { .number = 99 } };
+    CHECK_EQ(go("hello-O2", c, 3), NATIVE_STOPPED);
+    CHECK_EQ(entries, 3);
+    fresh();                            // while it waits for room
+    core0_drains = false;
+    CHECK_EQ(go("hello-O2", (call_t[]){ EXIT(0) }, 1), NATIVE_EXITED);
+    call_t w[] = { { .number = SOS_CALL_WRITE, .a = { 1, t.at.heap, 4096 } } };
+    // The wait for the file must not be the one that is stopped.
+    stop_at_entry = 2;
+    CHECK_EQ(go("hello-O2", w, 1), NATIVE_STOPPED);
+    CHECK_EQ(t.head, NATIVE_OUT);
+}
+
+TEST(damage) {
+    fresh();
+    spoil = true;                       // found by load_fix(): the program never starts
+    CHECK_EQ(go("tables-O2", NULL, 0), NATIVE_DAMAGED);
+    CHECK_EQ(entries, 1);
+    fresh();
+    call_t lost[] = { { .number = SOS_CALL_EXIT, .lost = true } };
+    CHECK_EQ(go("hello-O2", lost, 1), NATIVE_BAD_STACK);
+    // The chip's attribution unit, open or with a region beyond the boot ROM.
+    fake_sau.ctrl = M33_SAU_CTRL_ALLNS_BITS;
+    CHECK_EQ(go("hello-O2", NULL, 0), NATIVE_BAD_CHIP);
+    fresh();
+    fake_sau.rlar = 0x8000 | M33_SAU_RLAR_ENABLE_BITS;
+    CHECK_EQ(go("hello-O2", NULL, 0), NATIVE_BAD_CHIP);
+    fake_sau.rlar = 0x7fe0 | M33_SAU_RLAR_ENABLE_BITS;
+    CHECK_EQ(go("hello-O2", (call_t[]){ EXIT(0) }, 1), NATIVE_EXITED);
+}
+
+static void map_arena(void) {
+    if (mmap(arena, BYTES, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE, -1, 0) !=
+        arena) {
+        perror("the arena's address");
+        exit(1);
+    }
+}
+
+TEST_MAIN(
+    map_arena();
+    RUN(a_run);
+    RUN(output);
+    RUN(stops);
+    RUN(damage);
+)

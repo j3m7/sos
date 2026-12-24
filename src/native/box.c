@@ -9,9 +9,7 @@
 #include <stdio.h>
 #include <string.h>
 
-#include "hardware/structs/accessctrl.h"
 #include "hardware/structs/sau.h"
-#include "hardware/structs/xip_ctrl.h"
 #include "hardware/sync.h"
 #include "pico/multicore.h"
 #include "pico/time.h"
@@ -19,6 +17,7 @@
 #include "core/core1.h"
 #include "core/fault.h"
 #include "native/box_check.h"
+#include "native/box_chip.h"
 #include "native/box_progs.h"
 #include "native/box_switch.h"
 
@@ -156,45 +155,8 @@ static const core1_kind_t box_kind = {
     .plan = box_plan, .cut = box_cut, .show = box_show, .stop = box_stop,
 };
 
-// What keeps Non-secure code from flash and OTP, whatever it runs (datasheet 10.6.2, 10.6.3, 4.4.5): it
-// may use neither the flash interface, nor the cache's controls, nor OTP, nor the DMA; no write through
-// the flash's window; core 1 is not forced Non-secure; the flash's pins aren't open to it (10.6.1); nor
-// is what would act on the next boot or the debug port. Read before every program. With `sh`: shown.
-// (OTP's programming registers are for Secure code only in any case: 10.8, "hardwired". The boot ROM's
-// calls for Non-secure code, flash and OTP among them, are off until set_ns_api_permission(), which
-// nothing here calls: no register shows that.)
-static bool chip_ok(shell_t *sh) {
-    const struct {
-        const char *name;
-        uint32_t value, must_be_0;
-    } r[] = {
-        {"ACCESSCTRL.XIP_CTRL", accessctrl_hw->xip_ctrl, 3},        // NSP, NSU
-        {"ACCESSCTRL.XIP_QMI", accessctrl_hw->xip_qmi, 3},
-        {"ACCESSCTRL.XIP_AUX", accessctrl_hw->xip_aux, 3},
-        {"ACCESSCTRL.OTP", accessctrl_hw->otp, 3},
-        {"ACCESSCTRL.DMA", accessctrl_hw->dma, 3},
-        {"ACCESSCTRL.FORCE_CORE_NS", accessctrl_hw->force_core_ns, 2},      // CORE1
-        {"ACCESSCTRL.WATCHDOG", accessctrl_hw->watchdog, 3},
-        {"ACCESSCTRL.POWMAN", accessctrl_hw->powman, 3},
-        {"ACCESSCTRL.SYSCFG", accessctrl_hw->syscfg, 3},
-        {"ACCESSCTRL.GPIO_NSMASK1", accessctrl_hw->gpio_nsmask[1],
-         ACCESSCTRL_GPIO_NSMASK1_QSPI_SD_BITS | ACCESSCTRL_GPIO_NSMASK1_QSPI_CSN_BITS |
-             ACCESSCTRL_GPIO_NSMASK1_QSPI_SCK_BITS},
-        {"XIP_CTRL.CTRL", xip_ctrl_hw->ctrl, XIP_CTRL_WRITABLE_M0_BITS | XIP_CTRL_MAINT_NONSEC_BITS},
-    };
-    bool all = true;
-    for (unsigned i = 0; i < count_of(r); i++) {
-        bool ok = !(r[i].value & r[i].must_be_0);
-        all = all && ok;
-        if (sh)
-            shell_printf(sh, "%s %s = 0x%03lx, 0 where 0x%03lx\n", ok ? "OK  " : "FAIL", r[i].name,
-                         (unsigned long)r[i].value, (unsigned long)r[i].must_be_0);
-    }
-    return all;
-}
-
 static const char *start(const box_prog_t *p) {
-    if (!chip_ok(NULL))
+    if (!box_chip_ok(NULL))
         return "the chip's settings would let Non-secure code reach flash or OTP (core1 box check)";
     if (!core1_stack_take())
         return "no memory for core 1's stack";
@@ -310,7 +272,7 @@ void box_command(shell_t *sh, int argc, char **argv) {
         return;
     }
     if (!strcmp(argv[0], "check")) {
-        if (!chip_ok(sh))
+        if (!box_chip_ok(sh))
             shell_job_failed(sh);
         return;
     }
