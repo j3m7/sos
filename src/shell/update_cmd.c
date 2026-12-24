@@ -9,6 +9,8 @@
 #include "core/slot.h"
 #include "core/version.h"
 #ifdef SOS_UPDATE_INSTALL
+#include "core/flashlayout.h"
+#include "core/updback.h"
 #include "core/updrun.h"
 #endif
 
@@ -25,12 +27,27 @@ static bool same_kind(const uint8_t *image) {
 // What a slot that isn't running holds. Its first sector is erased first and written last, so a
 // slot with nothing there holds no image, whatever comes after. (After a power cut in the middle of
 // that last write this can name an image that the boot ROM refuses for its hash.)
+//
+// The slot may lack its first sector while the rest is whole: the boot ROM erases slot A's when it
+// confirms an image in B. `update back` has the copy (core/updback.h).
+static bool can_go_back(const uint8_t *image) {
+#ifdef SOS_UPDATE_INSTALL
+    updback_t kept;
+    return updback_open(&kept, image, flashlayout_ptr(UPDRUN_FIRST_OFFSET),
+                        flashlayout_ptr(UPDRUN_FLAG_OFFSET), SLOT_SIZE, false);
+#else
+    (void)image;
+    return false;
+#endif
+}
+
 static void show_other(shell_t *sh, slot_id_t slot) {
     const uint8_t *image = slot_bytes(slot);
     const uint8_t *pubkey;
     char version[48];
     shell_printf(sh, "slot %c: ", slot == SLOT_A ? 'A' : 'B');
-    if (bootkey_image_pubkey(image, SLOT_SIZE, &pubkey) == BOOTKEY_IMAGE_NO_BLOCKS)
+    if (bootkey_image_pubkey(image, SLOT_SIZE, &pubkey) == BOOTKEY_IMAGE_NO_BLOCKS &&
+        !can_go_back(image))
         shell_printf(sh, "empty\n");
     else if (slot_find_record(image, SLOT_SIZE, "SOS-VERSION=", version, sizeof(version)))
         shell_printf(sh, "SOS %s%s\n", version,

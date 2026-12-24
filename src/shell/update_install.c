@@ -197,7 +197,7 @@ static const char *why(const job_t *j, updwrite_result_t r) {
                                             : "can't tell which key this board accepts";
     case UPDWRITE_KIND:
         return j->kind == UPDRULES_KIND_OTHER ? "it is for another board or carrier"
-                                              : "it is too old to be installed this way: use USB";
+                                              : "it is for a Pico 2 W, or too old for this: use USB";
     case UPDWRITE_HASH:
         return "damaged: its hash is wrong";
     case UPDWRITE_SIGNATURE:
