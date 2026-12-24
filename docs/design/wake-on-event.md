@@ -669,12 +669,11 @@ background (every running job's, each pass) and for cron's task (`shell_job_due(
   are ready; one that asked, got nothing and moved nothing waits for `WAKE_NET`, at most 1 s, or
   100 ms after a refused write (no wake comes when lwIP was out of memory with none of our bytes
   on their way). The card's jobs (`mail list`, `mail save`, the view, the draft's build, the quote)
-  say they are ready. Under the full-screen reader a wait is dropped (the reader is the job) and
-  the pace is the old 5 ms.
-- **Not converted, so stepped every 5 ms as before:** the Lua job,
-  raw-mode jobs other than the pager and `watch` (the editor), `rootsecret burn`, and the jobs
-  bounded by a step budget that don't say they are ready (`man`, the zone install, `sd check`,
-  `health run`).
+  say they are ready. Under the full-screen reader, which is the job there, a wait is dropped: a
+  mail step that waits for the server is stepped every 5 ms, as before; a ready one at once.
+- **Not converted, so stepped every 5 ms as before:** the Lua job, raw-mode jobs
+  other than the pager and `watch` (the editor), `rootsecret burn`, and the jobs bounded by a step
+  budget that don't say they are ready (`man`, the zone install, `sd check`, `health run`).
 
 **Where this differs from §3.3 and §7:** every log message wakes the loop, not only past half
 the ring: `dmesg -w` waits for its lines, and a message logged in interrupt context reaches the
