@@ -1,8 +1,9 @@
 # Routing: design note
 
-Status (2026-12-24): the design is agreed with the user (§8). Nothing is built. Wanted by the user as a
-general part of the network code, not one of the WireGuard tunnel's ([wireguard.md](wireguard.md)).
-Its companion is the filter for incoming traffic, [firewall.md](firewall.md).
+Status (2026-12-24): the design is agreed with the user (§8) and was reviewed against the code.
+Nothing is built. It is a general part of the network code, not one of the WireGuard tunnel's
+([wireguard.md](wireguard.md)). Its companion is the filter for incoming traffic,
+[firewall.md](firewall.md).
 
 ## 1. What it is for
 
@@ -19,13 +20,16 @@ Not wanted: forwarding between interfaces. The board stays an end point (`IP_FOR
 
 - lwIP picks the interface whose subnet has the destination, else `netif_default`, which the Wi-Fi
   driver sets to itself. The gateway is the one from DHCP or `net ip`: one per interface.
-- lwIP looks the route up again for every packet, by the connection's own address and the
-  destination. A source hook (`LWIP_HOOK_IP4_ROUTE_SRC`) is asked first; without an answer from
-  it the rule above applies. Another (`LWIP_HOOK_ETHARP_GET_GW`) can name another gateway.
+- `ip_route()` runs again for every packet a socket sends, with the connection's own address and the
+  destination. It can ask a hook first (`LWIP_HOOK_IP4_ROUTE_SRC`). **If the hook answers NULL,
+  `ip4_route()` goes on to the subnets, the hook again, and `netif_default`.** Another hook
+  (`LWIP_HOOK_ETHARP_GET_GW`) can name another gateway; NULL from it means the interface's own.
+- Echo replies, and resets for no connection, leave by the interface the packet came in on.
 - `tcp_connect()` takes the address of the interface it is routed to, so from then on a connection
-  has a source address of its own. It fails at once with `ERR_RTE` if there is no route.
-- WireGuard's own UDP is tied to Wi-Fi (`udp_bind_netif()`), and the tunnel's subnet never goes out
-  over Wi-Fi (wireguard.md §5.4).
+  has a source address of its own. When an interface goes or its address changes, lwIP ends the
+  connections with that address.
+- WireGuard's own UDP is tied to Wi-Fi (`udp_bind_netif()`). While the tunnel is on and the networks
+  are apart, the tunnel's subnet never goes out over Wi-Fi (wireguard.md §5.4).
 
 ## 3. The table
 
@@ -33,13 +37,23 @@ Not wanted: forwarding between interfaces. The board stays an end point (`IP_FOR
 |---|---|
 | destination | a prefix, `0.0.0.0/0` for the default |
 | target | an interface by name (`wifi`, `wg`), with a gateway on it if it has any; or `unreachable` |
-| from | `connected` (an interface's subnet), `dhcp`, or `static` (set by root, saved) |
+| from | `connected` (an interface's subnet), `dhcp` (`net ip`'s too), or `static` (root's, saved) |
 
-- The longest prefix wins. For the same prefix, `static` comes before `dhcp`.
-- `connected` and `dhcp` routes come and go with their interface. Up to 8 static ones, saved.
-- **A static route stays when its interface is down, and what it covers is then lost.** That is
-  what keeps traffic meant for a tunnel from leaving in the clear. It is today's rule for the
-  tunnel's subnet, made general.
+- The longest prefix wins. For the same prefix, `static` comes before the others.
+- `connected` and `dhcp` routes come and go with their interface. Up to 8 static ones.
+- **A static route stays when its interface is down or gone, and what it covers is then lost.** That
+  keeps traffic meant for a tunnel from leaving in the clear.
+- A route with a gateway is in use only while the gateway is in the interface's subnet. Otherwise,
+  as on another Wi-Fi network, what it covers is lost too.
+- **A subnet can't take the internet from a static default.** The netmask comes from whoever runs the
+  Wi-Fi network. While a static default is set, a connected route counts only if its subnet is
+  inside private, shared or link-local space (RFC 1918, 6598, 3927); a wider or public one is
+  logged, and those addresses follow the default. Hosts there still reach the board (§4, rule 2).
+  Private addresses that a network claims do go to it: a provider's servers with such addresses
+  need a route of their own.
+
+The table is replaced as a whole under lwIP's lock, as it is read in interrupts. A lookup walks at
+most a dozen entries in RAM.
 
 ## 4. The rules
 
@@ -48,15 +62,23 @@ Not wanted: forwarding between interfaces. The board stays an end point (`IP_FOR
    the LAN, or through its router, still works when the default route is a tunnel's, and a
    connection never moves to another interface when a route changes.
 3. **Everything else** goes by the table. Its first packet picks the interface and so the address.
-4. **No route:** `ERR_RTE` at once, "no route to host" to the user, not a timeout.
+4. **No route:** "no route to host" to the user, at once, not a timeout.
 
-The hook does 2 and 3. For 4, `netif_default` has to stay unset, as lwIP falls back to it when
-the hook has no answer; the driver sets it whenever Wi-Fi starts. `ping` reads it for the
-gateway's address, and would ask the table.
+**The hook never answers NULL.** For no route, `unreachable`, an interface that is down, and a source
+address no interface has, it answers with a sink: a `netif` of our own that is never in lwIP's list,
+has no address, and whose output returns `ERR_RTE`. lwIP would otherwise fall back to its own
+choice (§2). So that nothing passes the hook, `netif_default` is unset too, right after the driver
+sets it (`CYW43_CB_TCPIP_INIT_EXTRA`). `ping`'s Tab completion reads it for the gateway, and will ask
+the table.
+
+`tcp_connect()` to the sink may still return `ERR_OK`, so what opens connections (`src/tls/tls.c`,
+`ping`, Lua's functions over them) asks the table first and reports rule 4.
+
+The gateway hook takes the best route among those of the interface the packet is leaving by, else that
+interface's own gateway. So an answer sent over Wi-Fi by rule 2 uses Wi-Fi's gateway while the
+default route is the tunnel's.
 
 ICMP redirects don't change the table: lwIP ignores them, and that stays so (firewall.md §3.2).
-
-Lookups run in lwIP's context, for every packet: a walk over at most a dozen entries in RAM.
 
 ## 5. What must not follow the table
 
@@ -64,27 +86,32 @@ Lookups run in lwIP's context, for every packet: a walk over at most a dozen ent
 |---|---|---|
 | WireGuard's UDP | Wi-Fi | it would go into itself |
 | DHCP | its interface | |
-| time sync (NTS key exchange, NTP) | Wi-Fi | the tunnel waits for a checked clock |
-| the lookup of the tunnel's peer | Wi-Fi's servers | there is no tunnel yet |
+| time sync: NTS key exchange, NTP | Wi-Fi | the tunnel waits for a checked clock |
+| looking up the tunnel's peer, and the servers of NTS | Wi-Fi's DNS servers, over Wi-Fi | the same two reasons |
 
-An owner of traffic asks for it by an argument (`net_open(..., NET_VIA_WIFI)`), not by an address in
-the table. Time sync needs that in `src/tls/tls.c` and `src/time/nts.c`. `timectl` says which way it
-went.
+- A field in `tls_opts_t` asks for it for the key exchange, and `udp_bind_netif()` does it for NTP.
+  `timectl` says which way it went.
+- `timectl sync sntp`, the unauthenticated sync root can ask for, uses lwIP's client, whose socket
+  and lookup are private. It is refused while the default route isn't Wi-Fi's, and says why.
 
 ## 6. DNS
 
-Queries carry no name of who asked, so the servers have to belong to the route:
+A tunnel's interface is there from `wg on`, with or without a peer that answers. So the lookups the
+tunnel needs in order to start can't depend on lwIP's servers, which may be in the tunnel:
 
-- Each interface has its servers: Wi-Fi's from DHCP or `net dns`, a tunnel's from its settings.
-- The servers in use are those of the interface that has the default route.
-- lwIP has one list of servers and one table of answers. Both are swapped and emptied when the
-  default route's interface comes or goes. Every lookup already passes through `net_resolve()`,
-  and is refused there while the default route is down, but for those of §5.
-- Those two lookups are needed only while the tunnel is down, so the two lists are never wanted at
-  once. The NTS server's name may be looked up through the tunnel while it is up; its packets go
-  over Wi-Fi all the same.
-
-To prove first: that lwIP's table can be emptied without changing lwIP, with queries in flight.
+- **SOS makes those lookups itself**, one at a time: a small query for an A record over its own
+  socket tied to Wi-Fi, to Wi-Fi's servers (`src/net/dns_wifi.c`). Random id and port, the answer
+  only from the server asked, 3 tries, a parser of its own with a fuzzer. Nothing is kept.
+- **Everything else uses lwIP's**, whose servers are those of the interface with the default route:
+  Wi-Fi's from the lease or `net dns`, a tunnel's from its settings. They change when the default
+  route is set or removed, not when a tunnel's session comes or goes. While the tunnel is down its
+  lookups are lost like the rest.
+- A tunnel can't be the default route without DNS servers in its settings.
+- **One function owns lwIP's list of servers.** Today two write it: `apply_dns()` (`src/net/wifi.c`),
+  and lwIP's DHCP client at every renewal, which would put the LAN's servers back. The DHCP client
+  gets a one-line patch (`src/net/patches`) to hand them to that function.
+- Answers lwIP holds stay until they expire, and a query under way when root changes the default
+  route goes on to the new servers. Both are accepted: names, asked for just before a change.
 
 ## 7. Commands and settings
 
@@ -94,19 +121,39 @@ To prove first: that lwIP's table can be emptied without changing lwIP, with que
     route add 172.16.0.0/12 192.168.1.2 (root) through another router on the LAN
     route add default wg                (root)
     route del 10.0.0.0/8                (root)
+    route keep | reset                  (root)
 
-- Saved in the feature record (`FEATREC_ROUTES`, the next free tag): 10 bytes a route, 80 at most.
-- An unreadable record leaves no static routes, and traffic meant for the tunnel would go over
-  Wi-Fi. So if the record is there and doesn't open, there is no default route until root says so.
-- `config reset` erases them.
-- **WireGuard** gets a list of what its peer may send, like `AllowedIPs`; today it is the subnet.
-  Packets from outside it are dropped, and a route to `wg` outside it is refused with the reason.
-- `route add default wg` is refused until the firewall has rules for `wg` (firewall.md §4).
+- **A change that would cut off the session that made it is on trial**, as for the filter's rules
+  (firewall.md §5): 60 s, then back, unless `route keep` comes from a new session or the console.
+- **Loaded before Wi-Fi starts**, after `featstore_init()`. Until then nothing has a route.
+- **If the saved settings can't be read**, for whatever reason, there is no default route: traffic
+  meant for a tunnel must not go over Wi-Fi. SSH from the LAN isn't affected by that, but the filter
+  is closed then too (firewall.md §4, which also says how it ends).
+- `config reset` erases them, and the ones in use.
 
-**The check on incoming addresses** becomes general too. Today `sos_ip4_input()` drops what comes
-over Wi-Fi from an address of the tunnel's. The rule: a source covered by a connected or static
-route, other than the default one, must come in through that route's interface. The default
-route is left out, or SSH from behind the LAN's router would stop with a tunnel as default.
+**WireGuard** gets a list of the addresses its peer may send from, like `AllowedIPs`: up to 4
+prefixes besides the tunnel's subnet. Packets from others are dropped, and a route to `wg` outside
+the list is refused with the reason. `route add default wg` also needs DNS servers for the tunnel
+and an explicit policy of the filter's for `wg`.
+
+**The check on incoming addresses** becomes general, on every interface, the tunnel's too. Today
+`sos_ip4_input()` drops what comes over Wi-Fi to or from an address of the tunnel's.
+
+1. A packet for an address of another interface than the one it came in on is dropped, as today.
+2. The longest route for the source is looked up. If it is a connected or static one to another
+   interface, up or down, the packet is dropped. `unreachable` counts as another interface.
+3. The default route doesn't count in this, nor do prefixes of /1, which some providers write in its
+   place. Otherwise SSH from behind the LAN's router would stop with a tunnel as default.
+4. DHCP passes, and so does what answers a socket tied to the interface it came in on: WireGuard's,
+   NTP's, §6's and the key exchange's, whose servers may be inside a route to the tunnel.
+
+`wg_covers()`, by which a `fetch` through the tunnel takes a smaller window, asks the table.
+
+| In the feature record | Bytes, with the 4 of each field's header |
+|---|---|
+| `FEATREC_ROUTES`: 8 of 10 bytes | 84 |
+| `FEATREC_WG_ALLOWED`: 4 of 5 bytes | 24 |
+| `FEATREC_WG_DNS`: 2 of 4 bytes | 12 |
 
 ## 8. Decisions
 
@@ -116,16 +163,19 @@ The user, 2026-12-24:
    (`route add default wg else wifi`) can be added later.
 2. Gateways on the LAN are in the first version.
 3. Time sync always goes over Wi-Fi. The local network sees that the board asks for the time, and
-   from whom.
+   from whom; and by §6 also the name of the tunnel's peer.
 
 ## 9. Phases
+
+The filter's phases 1 to 3 come first (firewall.md §9).
 
 | | | Tests |
 |---|---|---|
 | 1 | the table and the lookup, no SDK or lwIP in them (`src/net/route.c`) | host tests, a fuzzer for the text form |
-| 2 | the hooks, no default interface, the check on incoming addresses; behaviour as today | the real lwIP on the host, two interfaces; both boards |
-| 3 | `route`, saved routes | host tests |
-| 4 | traffic tied to Wi-Fi, DNS per interface | host tests; packets recorded on a board's LAN: nothing but WireGuard, DHCP, ARP, time and the peer's lookup |
-| 5 | WireGuard: allowed addresses, `/32`, a provider's file (`wg import`) | against Linux; then a provider |
+| 2 | the hooks, the sink, no default interface, the check on incoming addresses; behaviour as today | the real lwIP on the host with two interfaces: a route longer than the LAN's subnet with its interface gone, a wide netmask; both boards |
+| 3 | `route` and saved routes, for Wi-Fi and its gateways; changes on trial | host tests, a board |
+| 4 | traffic tied to Wi-Fi, SOS's own lookup, one owner of the DNS servers | host tests: a renewal, a peer by name with the tunnel as default, a clock not yet checked |
+| 5 | routes to `wg`, the default among them; its allowed addresses, `/32`, its DNS servers | against Linux. Packets recorded on a board's LAN: nothing but WireGuard, DHCP, ARP, and what §5 names |
+| 6 | a provider's file (`wg import`) | a provider |
 
-Cost, estimated: 4 to 6 KB of flash, under 0.5 KB of RAM.
+Cost, estimated: 6 to 9 KB of flash, under 0.5 KB of RAM.

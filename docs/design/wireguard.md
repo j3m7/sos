@@ -196,7 +196,8 @@ again (`place()`, looked at in every pass of the main loop).
 lwIP has one UDP socket pool of 4 (`MEMP_NUM_UDP_PCB`), and the tunnel holds one, so there are 5 when it is built in.
 
 Sending everything through the tunnel needs `LWIP_HOOK_IP4_ROUTE_SRC` and exceptions for NTS,
-DNS and DHCP. Left for later.
+DNS and DHCP. That is designed as a general part of the network code: [routing.md](routing.md) and
+[firewall.md](firewall.md).
 
 The interface's MTU is 1,420. lwIP derives the segment size from it (1,380), and there are no
 fragments in or out (`IP_FRAG`, `IP_REASSEMBLY` are 0), as today.
