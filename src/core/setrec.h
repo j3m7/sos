@@ -122,6 +122,12 @@ typedef struct {
 setrec_saved_t setrec_save(const setrec_store_t *store, const uint8_t *list, size_t len,
                            const setrec_save_t *how, uint8_t *work);
 
+// The list as an unsealed record, the way provisioning writes one: it goes into copy 0, with copy 1
+// erased (tools/host/mkconfig.c). The bytes used in out; 0, and out zeroed, if the list is malformed
+// or too long.
+size_t setrec_plain(uint8_t id, const uint8_t *list, size_t len, const setrec_save_t *how,
+                    uint8_t out[SETREC_SECTOR]);
+
 // Write a bad or older copy again from the one that counts, byte for byte. work: SETREC_SECTOR
 // bytes.
 // True if both copies are the same now; false if they aren't, or nothing here can be copied (no

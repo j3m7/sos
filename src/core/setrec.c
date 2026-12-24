@@ -238,6 +238,25 @@ setrec_saved_t setrec_save(const setrec_store_t *store, const uint8_t *list, siz
     return SETREC_SAVED;
 }
 
+size_t setrec_plain(uint8_t id, const uint8_t *list, size_t len, const setrec_save_t *how,
+                    uint8_t out[SETREC_SECTOR]) {
+    memset(out, 0, SETREC_SECTOR);
+    if (len > SETREC_MAX || !setrec_list_ok(list, len))
+        return 0;
+    put(out, 4, MAGIC);
+    out[SETREC_OFF_FORMAT] = SETREC_FORMAT;
+    out[SETREC_OFF_ID] = id;
+    put(out + SETREC_OFF_SEQ, 4, 1);
+    put(out + SETREC_OFF_LEN, 2, (uint32_t)len);
+    put(out + SETREC_OFF_TIME, 4, how->time);
+    if (how->writer)
+        memcpy(out + SETREC_OFF_WRITER, how->writer, strnlen(how->writer, SETREC_WRITER_LEN));
+    if (len)
+        memcpy(out + SETREC_HEADER, list, len);
+    put(out + SETREC_OFF_CRC, 4, copy_crc(out, len));
+    return SETREC_HEADER + len;
+}
+
 bool setrec_repair(const setrec_store_t *store, uint8_t *work) {
     setrec_info_t info = setrec_inspect(store, work);
     if (info.status != SETREC_OK || info.copy[info.use] != SETREC_COPY_GOOD)
