@@ -1430,6 +1430,111 @@ def ssh_steps(run, a):
         ch.close()
 
 
+# --- a script's own user's mail (sos.mail, docs/lua.md "Mail") --------------------------------------
+#
+# --script: the account is given to the SSH user (mail owner), whose script lists the run's messages
+# in sos-test and moves two of them to sos-test/moved; then the account is given back to root.
+# Like --changes, only the run's own marked messages are moved, in the two test folders.
+
+SCRIPT = r"""
+local run, box, to = ...
+local list, move = sos.mail.messages, sos.mail.move
+local function mine()
+  local uids, uv, n, keep, t = {}, nil, 0, nil, sos.uptime()
+  for m in list("t1", box) do
+    n = n + 1
+    local k = (sos.read(m.path, 0, 4096) or ""):match("Subject: sos%-test " .. run .. " #(%d)")
+    if k == "3" then keep = m.uid elseif k then uids[#uids + 1] = m.uid end
+    if k then uv = m.uidvalidity end
+  end
+  print(("listed: %d of the run, 3 %s"):format(#uids + (keep and 1 or 0), keep and "there" or "gone"))
+  print(("%d messages in %.2f s"):format(n, sos.uptime() - t))
+  return uids, uv
+end
+local function say(what, r, why)
+  print(what .. ": " .. (r and ("moved %d gone %d passed %d"):format(r.moved, r.gone, r.passed) or "no: " .. why))
+end
+local uids, uv = mine()
+if #uids ~= 2 then error("not the run's messages") end
+say("no such folder", move("t1", box, uv, uids, "sos-test/none-" .. run))
+say("reset", move("t1", box, uv + 1, uids, to))
+local t = sos.uptime()
+say("move", move("t1", box, uv, uids, to))
+print(("in %.2f s"):format(sos.uptime() - t))
+say("again", move("t1", box, uv, uids, to))
+mine()
+"""
+
+
+def script_checks(ssh, run, a, host, runid):
+    """The run's script over SSH, as the account's owner; the messages are on the board."""
+    name = f"mail-test-{runid}.lua"
+    with tempfile.TemporaryDirectory() as d:
+        local = os.path.join(d, name)
+        with open(local, "w") as f:
+            f.write(SCRIPT)
+        run.check("script: uploaded", upload(a, local, f"/home/{a.user}", name))
+    try:
+        cmd(ssh, run, f"chmod +x /home/{a.user}/{name}")      # lua runs only a file marked to run
+        out = cmd(ssh, run, f"lua /home/{a.user}/{name} {runid} {TEST_BOX} {MOVED_BOX}", timeout=120)
+        run.check("script: lists the run's messages", "listed: 3 of the run, 3 there" in out)
+        run.check("script: a folder the server hasn't is refused", "no such folder: no: " in out)
+        run.check("script: another uidvalidity is refused", re.search(r"^reset: no: .*reset", out, re.M)
+                  is not None)
+        run.check("script: moves two", "move: moved 2 gone 0 passed 0" in out)
+        run.check("script: moving them again does nothing", "again: moved 0 gone 0 passed 2" in out)
+        run.check("script: the third is still listed", "listed: 1 of the run, 3 there" in out)
+        # Ctrl-C while a script is at it, and nothing is left locked: the sync needs the mail lock.
+        ssh.drain(quiet=0.3, limit=2.0)
+        ssh.write(f"lua -e \"while true do for m in sos.mail.messages('{ACCOUNT}', '{TEST_BOX}') do end end\"\r")
+        time.sleep(2)
+        t0 = time.monotonic()
+        ssh.write("\x03")
+        run.show(ssh.wait_for(PROMPT, 30))
+        run.check("script: Ctrl-C stops it", True, f"{time.monotonic() - t0:.2f} s")
+        out = cmd(ssh, run, f"mail sync {ACCOUNT} {TEST_BOX}", timeout=300)
+        run.check("the sync sends the script's moves", re.search(r"\b2 moved", out) is not None)
+        run.check("host: both are in sos-test/moved, the third isn't",
+                  all(len(host.uids(MOVED_BOX, runid, k)) == 1 and not host.uids(TEST_BOX, runid, k)
+                      for k in (1, 2)) and len(host.uids(TEST_BOX, runid, 3)) == 1)
+    finally:
+        cmd(ssh, run, f"rm /home/{a.user}/{name}")
+
+
+def script_steps(ch, run, a, cfg):
+    print("== script (sos.mail)")
+    out = cmd(ch, run, f"lua -e \"print(pcall(sos.mail.messages, '{ACCOUNT}'))\"")
+    run.check("root's script has no mail", re.search(r"^false\b.*nobody", out, re.M) is not None)
+    theirs = f"{a.user}/{ACCOUNT}"
+    ADDED.append(theirs)                        # should it stay with them: cleanup() removes it
+    out = cmd(ch, run, f"mail owner root/{ACCOUNT} {a.user}", timeout=300)
+    run.check(f"the account is {a.user}'s", f"is now '{theirs}'" in out)
+    if f"is now '{theirs}'" not in out:
+        return
+    runid = secrets.token_hex(4)
+    host = ssh = None
+    try:
+        host = HostImap(cfg, run)
+        host.ensure_boxes()
+        run.check("host: three marked messages appended", all(host.append(runid, k) for k in (1, 2, 3)))
+        ssh = boardio.Ssh(a.host, a.user)
+        ssh.login()
+        out = cmd(ssh, run, f"mail sync {ACCOUNT} {TEST_BOX}", timeout=300)
+        run.check("mail sync sos-test", re.search(r"^sos-test: \d+ new", out, re.M) is not None)
+        script_checks(ssh, run, a, host, runid)
+    finally:
+        if ssh is not None:
+            ssh.close()
+        out = cmd(ch, run, f"mail owner {theirs} root", timeout=300)
+        run.check("the account is root's again", f"is now 'root/{ACCOUNT}'" in out)
+        if host is not None:
+            host.cleanup(runid)
+            left = sum(len(host.uids(b, runid)) for b in (TEST_BOX, MOVED_BOX) + ((host.trash,)
+                                                                            if host.trash else ()))
+            run.check("host: none of the run's messages left", left == 0)
+            host.close()
+
+
 def cleanup(ch, run, port, console_pw):
     """Whatever happened before: no test account left behind. A question a failed step left
     open is cancelled; a console that died is opened again."""
@@ -1595,6 +1700,10 @@ def main():
                     help="#941, on an image built with SOS_TEST_MAIL_SEND_LIMIT_S=S: mail send of "
                          "a ~250 KB non-ASCII draft (~750 KB sent) to the test account itself "
                          "stops at its time limit, not sent, and sd unmount works after it")
+    ap.add_argument("--script", action="store_true",
+                    help="sos.mail: the account given to the ordinary user --user names, whose Lua "
+                         "script lists and moves this run's own messages in the sos-test folders; "
+                         "given back afterwards")
     ap.add_argument("--smtp-port", type=int, choices=(465, 587), default=465,
                     help="587: the account sends with STARTTLS (docs/design/email.md §10)")
     ap.add_argument("--cap", type=int, default=30,
@@ -1604,6 +1713,8 @@ def main():
     a = ap.parse_args()
     if (a.append or a.reply) and not a.send:
         ap.error("--append and --reply go with --send")
+    if a.script and a.user in (None, "root"):
+        ap.error("--script needs --user, an ordinary user of the board who may run lua")
     if a.cut_append and not a.append:
         ap.error("--cut-append goes with --append")
     if a.reply_kept and not a.reply:
@@ -1670,6 +1781,8 @@ def main():
         console_steps(ch, run, a, cfg)
         if not any(n == "mail add logs in and saves" and not ok for n, ok in run.results):
             ssh_steps(run, a)
+            if a.script:
+                script_steps(ch, run, a, cfg)
             if a.holds:
                 holds_steps(ch, run, a, cfg)
             if a.deadline_s:
