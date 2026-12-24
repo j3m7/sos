@@ -937,7 +937,44 @@ def mime_roundtrip():
     write("mime_roundtrip", "name", bytes([0, 1]) + "J\u00fcrgen M\u00fcller".encode())
 
 
+def lua_la():
+    # fuzz_lua_la's input: [mode][ticks before a stop], then operations: [what][slot] and what
+    # step() reads for each. Slots are 0 to 7; integer() gives 1 for 0 and 5 for 4.
+    def vector(slot, how, n):                       # how: 0, 1 in order, 2 from the end, 3 floats
+        return bytes([how << 4, slot, n]) + bytes(range(4, 4 + 2 * n, 2))
+
+    def matrix(slot, how):                          # 5 by 5; how: as vector()
+        cells = bytes((i * i * 37 + i * 11 + 5) % 240 for i in range(25))
+        return bytes([how << 4 | 1, slot | 4 << 3, 1]) + cells
+
+    def call(name, slot, args):                     # the result goes to the slot
+        names = ("lu", "solve", "sub", "comb", "gather", "gdot", "mv", "getcol", "setcol",
+                 "floats")
+        return bytes([9, slot, names.index(name)]) + bytes(args) + b"\0"
+
+    # A 'v' argument is a slot, an 'i' [type][value], a 'c' the same.
+    one, five, c = [0, 0], [0, 4], [0, 107]
+    for how, name in ((0, "tables"), (2, "hash"), (1, "pushed"), (3, "floats")):
+        write("lua_la", "lu-solve-" + name, bytes([0, 0]) + matrix(0, how) + vector(1, 0, 5) +
+              call("lu", 2, [0, *five, 3, 5]) + call("solve", 7, [0, *five, 2, 1]))
+    # Slot 4 starts as row numbers (set_up()), which gather and gdot need.
+    v = vector(0, 0, 5) + vector(1, 3, 5) + vector(2, 2, 8) + vector(3, 1, 5)
+    write("lua_la", "vectors", bytes([1, 0]) + v +
+          call("sub", 7, [0, *one, *five, *c, 1, 2, *c, 2]) +
+          call("comb", 7, [1, *one, *five, *c, 1, 2, *c, 1]) +
+          call("gather", 7, [0, *c, 1, 2, 4, *five]) +
+          call("gdot", 7, [*c, 1, 2, 4, *five, 0, 1, 1]))
+    write("lua_la", "columns", bytes([1, 0]) + v + matrix(4, 0) +
+          call("mv", 7, [0, 4, 1, *one, *five, *five, 2, 3, 2]) +
+          call("getcol", 7, [0, 4, *one, *one, *five]) +
+          call("setcol", 7, [4, *one, 1, *one, *five]) +
+          call("floats", 5, [0, 0xef, 4]))
+    # Slots 1 and 3 start as a floats vector and a matrix of floats rows.
+    write("lua_la", "mv-floats", bytes([0, 0]) + vector(7, 3, 8) +
+          call("mv", 6, [7, 3, 1, *one, *five, *five, 0]))
+
+
 for f in (http, nts_ke, nts_ntp, certbundle, config, ping, terminal, words, tzrule, sums, gz,
           tar, unzip, hostrec, sftp_fs, sshd_auth, sftp, certchain, path, sshd_tcp, mail_sync,
-          mail_push, mail_pick, mime_message, mime_roundtrip):
+          mail_push, mail_pick, mime_message, mime_roundtrip, lua_la):
     f()
