@@ -332,7 +332,7 @@ def file_steps(run, ssh, host, user):
     def cleanup():
         clear()
         out = ssh.run(f"ls {ssh.at_top()}")
-        if re.search(r" smoke/?$", out, re.M):
+        if re.search(r"^smoke$", out, re.M):
             return False, "/smoke is still there"
         return True, ""
     run.step("cleanup", cleanup)
@@ -486,7 +486,7 @@ def module_steps(run, ssh, name, mod, no_card=False, no_carrier=False):
     finally:
         def cleanup():
             clear()
-            if re.search(rf" {re.escape(mod.DIR.strip('/'))}/?$", ssh.run(f"ls {ssh.at_top()}"), re.M):
+            if re.search(rf"^{re.escape(mod.DIR.strip('/'))}$", ssh.run(f"ls {ssh.at_top()}"), re.M):
                 return False, f"{mod.DIR} is still there"
             return True, ""
         run.step(f"{name}: cleanup", cleanup)

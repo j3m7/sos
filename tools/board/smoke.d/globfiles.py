@@ -34,28 +34,27 @@ def steps_then(cmds, check_cmd, patterns, absent=()):
 
 
 STEPS = [
-    ("mkdir several", steps_then(["mkdir /smoke-glob/d1 /smoke-glob/d2"], "ls /smoke-glob/",
+    ("mkdir several", steps_then(["mkdir /smoke-glob/d1 /smoke-glob/d2"], "ls -AF /smoke-glob/",
                                  [r"\bd1/", r"\bd2/"])),
     ("cp into a directory", steps_then(
         ["help > /smoke-glob/a.txt", "help > /smoke-glob/b.txt",
          "cp /smoke-glob/*.txt /smoke-glob/d1"],
-        "ls /smoke-glob/d1", [r"a\.txt: copied \d+ bytes", r"b\.txt: copied \d+ bytes",
+        "ls -AF /smoke-glob/d1", [r"a\.txt: copied \d+ bytes", r"b\.txt: copied \d+ bytes",
                               r"\ba\.txt$", r"\bb\.txt$"])),
     ("cp ambiguous destination", ("cp /smoke-glob/a.txt /smoke-glob/d*",
                                   [r"ambiguous destination: /smoke-glob/d\*"])),
     ("cp not a directory", ("cp /smoke-glob/a.txt /smoke-glob/b.txt /smoke-glob/a.txt",
                             [r"not a directory \(several sources go into one\)"])),
-    ("mv into a directory", steps_then(["mv /smoke-glob/*.txt /smoke-glob/d2"], "ls /smoke-glob/d2",
+    ("mv into a directory", steps_then(["mv /smoke-glob/*.txt /smoke-glob/d2"], "ls -AF /smoke-glob/d2",
                                        [r"\ba\.txt$", r"\bb\.txt$"])),
     ("mv a directory into itself", steps_then(
-        ["mv /smoke-glob/d* /smoke-glob/d2"], "ls /smoke-glob/d2",
+        ["mv /smoke-glob/d* /smoke-glob/d2"], "ls -AF /smoke-glob/d2",
         [r"d2: can't move a directory into itself", r"\bd1/"])),
-    ("rm several", steps_then(["rm /smoke-glob/d2/*.txt"], "ls /smoke-glob/d2",
+    ("rm several", steps_then(["rm /smoke-glob/d2/*.txt"], "ls -AF /smoke-glob/d2",
                               [r"\bd1/"], absent=[r"\.txt$"])),
     ("rm -r keeps dot names", steps_then(
-        ["help > /smoke-glob/.keep", "rm -r /smoke-glob/*"], "ls /smoke-glob/",
+        ["help > /smoke-glob/.keep", "rm -r /smoke-glob/*"], "ls -AF /smoke-glob/",
         [r"rm: /smoke-glob/d2: 2 directories, 2 files deleted", r"\.keep$"],
         absent=[r"\bd2/"])),
-    ("rm dot names", steps_then(["rm /smoke-glob/.*"], "ls /smoke-glob/", [r"^0 files"],
-                                absent=[r"\.keep$"])),
+    ("rm dot names", steps_then(["rm /smoke-glob/.*"], "ls -AF /smoke-glob/", [], absent=[r"\S"])),
 ]

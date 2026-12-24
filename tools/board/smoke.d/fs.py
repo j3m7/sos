@@ -104,7 +104,7 @@ def card_health(ssh):
 def old_paths_gone(ssh):
     top = ssh.run("ls /")
     left = [d for d in ("certs", "man", "tz", "mail", "autorun.lua", "lib")
-            if re.search(rf"\s{re.escape(d)}/?$", top, re.M)]
+            if re.search(rf"^{re.escape(d)}$", top, re.M)]
     return (not left), "" if not left else f"old store paths still at the top: {left}"
 
 

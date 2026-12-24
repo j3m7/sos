@@ -225,7 +225,7 @@ need it early, and no login or key depends on it.
 
 | Setting | Bytes | |
 |---|---|---|
-| the web server's start at boot (tag 38, not built) | 5 | put it there from the start |
+| the web server's start at boot (`FEATREC_HTTPD_ON`) | 5 | there from the start: the second user |
 | write grouping (`ext4_group_*`) | 22 | can move; read when the card is mounted |
 | log rotation | 12 | can move |
 | `cron_off` | 5 | can move; a record that doesn't open must not turn cron on unasked |

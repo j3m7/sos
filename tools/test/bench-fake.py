@@ -142,9 +142,7 @@ class Shell:
             if not os.path.isdir(path):
                 return b"", f"ls: {args[0]}: no such file or directory\n"
             names = sorted(os.listdir(path))
-            lines = [f"{os.path.getsize(os.path.join(path, n)):>10}  2026-12-07 10:00 UTC  "
-                     f"{n}{'/' if os.path.isdir(os.path.join(path, n)) else ''}\n" for n in names]
-            return ("".join(lines) + f"{len(names)} files, 0 directories, 0 bytes\n").encode(), ""
+            return "".join(f"{n}\n" for n in names).encode(), ""
         if cmd == "du":
             return f"64 KB  {args[-1]}\n".encode(), ""
         if cmd == "version":

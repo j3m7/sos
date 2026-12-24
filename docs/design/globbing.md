@@ -32,7 +32,7 @@ change, and §7 orders the two.
 | FatFs `f_findfirst()`/`f_findnext()` (`FF_USE_FIND 1`) | `ff.c:4740-4742` (v3.6.2's, now `lib/fatfs/source/ff.c`) | **Not usable.** A name matches if either its long name or its 8.3 alias does, so `*.htm` matches `index.html` (alias `INDEX~1.HTM`), and `rm *.htm` would delete it. The design uses its own matcher over `f_readdir()`. Only FAT32 has aliases, and since [exfat-only.md](exfat-only.md) SOS mounts no FAT32 card, so this no longer applies; the matcher reads long names only anyway. |
 | Tab reads a directory synchronously, capped at `TAB_DIR_MAX` entries ("it blocks the main loop") | `shell_list_dir()`, `src/files/files.c:750` | There is already a precedent for a bounded, blocking directory read while a line is handled. |
 | Names are UTF-8 (`FF_LFN_UNICODE 2`); look-ups ignore case (`cat README` opens `readme`) | `lib/fatfs/source/ffconf.h` | `?` matches one character, not one byte. Matching ignores case (§8, 3). |
-| `ls` lists in directory order; nothing in `src/files` sorts | `src/files/files.c` | Glob results are sorted by the expander itself. |
+| `ls` lists in directory order (until 2026-12-23; it sorts now, `src/files/ls.c`); nothing in `src/files` sorts | `src/files/files.c` | Glob results are sorted by the expander itself. |
 | Commands may keep pointers into the line's buffer (`shell_sub_t.line`'s comment) | `src/shell/shell.h:675` | Expanded words need to live as long as the line's buffer does: until the line ends, including when its job is sent to the background (§4.4). |
 
 ## 2. Goals and non-goals

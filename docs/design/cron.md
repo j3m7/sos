@@ -38,8 +38,9 @@ persists across reboots.
 ### 3.1 Entries and the file
 
 At most `CRON_MAX` 16 entries, each numbered 1 to 16 (the smallest free number when added; a
-number is never reused while its entry exists). They are kept in `/var/conf/cron.tab`. /var/conf
-is console-only (path.h), so only `cron` on the console writes the file. It is read at boot,
+number is never reused while its entry exists). They are kept in `/var/conf/cron.tab`. It is
+root's, 0600: users never open it, and `cron` writes it for whoever ran the command. Since
+permissions.md §8.1 each user adds and changes their own entries. It is read at boot,
 after the card is mounted, and again when the card changes (#446). Nothing is hand-edited: the
 file is written whole by `cron add`, `cron del`, `cron enable` and `cron disable` (and the crash
 rule, §8). In an order a crash at any step can't lose it in: `cron.tab.part` written, `cron.tab`

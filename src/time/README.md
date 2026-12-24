@@ -109,7 +109,7 @@ changes with it. User-facing behaviour is in docs/time.md and `man time`.
   `tzbundle_find()` matches a name case aside, with a space taken as `_`, and when there is no
   match offers the closest names (`tzbundle_distance()`, `madrid` is 0 from `Europe/Madrid`).
 - **`tzshow.c`** (pure C, host tested) is every time shown to a person (#672): chat and wall
-  stamps, `ls`, `tar tf`, certificate dates, `sd test`, `uptime history`. `tzshow_format()`
+  stamps, `ls -l`, `tar tf`, certificate dates, `sd test`, `uptime history`. `tzshow_format()`
   turns a UTC time into local text with the zone's abbreviation, in four forms (date and time,
   with seconds, time, date) and padded to a 6-character column on request. The saved rule comes
   from a getter `main.c` registers (`tzshow_source()`), parsed again only when its text changes,

@@ -449,7 +449,7 @@ def reply_steps(ch, run, a, cfg, host, runid, msgid, subject, user):
         run.check("the mark kept for the next sync",
                   "the message answered isn't marked so yet" in out
                   and "(the next mail sync marks it)" in out)
-        kept = cmd(ch, run, f"ls {STATE_DIR}/answered")
+        kept = cmd(ch, run, f"ls -1A {STATE_DIR}/answered")
         run.check("one kept mark in the state's answered/", len(re.findall(r"\.re\b", kept)) == 1)
     else:
         run.check("no answered-mark complaint", "isn't marked so" not in out)
@@ -457,7 +457,7 @@ def reply_steps(ch, run, a, cfg, host, runid, msgid, subject, user):
     ids = re.findall(rf"mail: {ACCOUNT} (?:may have )?sent (<[0-9a-f]{{32}}@[^>\s]+>)", out)
     reply_msgid = ids[-1] if ids and ids[-1] != msgid else None
     run.check("dmesg: the reply logged with its own Message-ID", reply_msgid is not None)
-    out = cmd(ch, run, f"ls {DRAFTS}")
+    out = cmd(ch, run, f"ls -1A {DRAFTS}")
     run.check("the draft and its mark are gone", name not in out)
     lst = cmd(ch, run, f"mail list {ACCOUNT}", timeout=120)
     flags = None
@@ -476,7 +476,7 @@ def reply_steps(ch, run, a, cfg, host, runid, msgid, subject, user):
     if a.reply_kept:
         run.check("the sync marks the kept reply",
                   "replies sent earlier: 1 marked \\Answered\n" in out.replace("\r", ""))
-        kept = cmd(ch, run, f"ls {STATE_DIR}/answered")
+        kept = cmd(ch, run, f"ls -1A {STATE_DIR}/answered")
         run.check("no kept mark left", ".re" not in kept)
     run.check("the sync sends the flag", "1 flag change(s) sent" in out)
     uids = [u for u in host._uids_msgid("INBOX", msgid) if host._is_ours(u, msgid, runid)]
@@ -545,12 +545,13 @@ def mem_numbers(text):
 
 
 STATE_DIR = MAILROOT + "/_state/" + ACCOUNT    # <uid>/_state/<account>
-IDX_LINE = re.compile(r"^ *(\d+)  (.+?)  (\S+\.idx(?:\.new)?)\s*$", re.M)
+# A line of `ls -l`: "-rw------- alice alice 2144 Dec 19 10:02 UTC INBOX.idx".
+IDX_LINE = re.compile(r"^-\S+ +\S+ +\S+ +(\d+) (\w{3} [ \d]\d +\S+ \S+) +(\S+\.idx(?:\.new)?)\s*$", re.M)
 
 
 def index_files(ch, run):
     """The summary index files (#961) in the account's state directory: name -> (size, date)."""
-    out = cmd(ch, run, f"ls {STATE_DIR}")
+    out = cmd(ch, run, f"ls -lA {STATE_DIR}")
     return {m.group(3): (int(m.group(1)), m.group(2).strip()) for m in IDX_LINE.finditer(out)}
 
 
@@ -570,9 +571,8 @@ def index_steps(ch, run):
         run.check("each .idx is a header and whole 176-byte records",
                   all(s >= 32 and (s - 32) % 176 == 0 for s, _ in idx.values()),
                   ", ".join(f"{n} {s}" for n, (s, _) in sorted(idx.items())))
-        out = cmd(ch, run, f"ls {MAILROOT}/{ACCOUNT}/cur", timeout=60)
-        m = re.search(r"^(\d+) files,", out, re.M)
-        files = int(m.group(1)) if m else -1
+        out = cmd(ch, run, f"ls -1A {MAILROOT}/{ACCOUNT}/cur", timeout=60)
+        files = len(re.findall(r"^\S+\.sos;2,\S*\s*$", out, re.M))
         size = idx.get("INBOX.idx", (0, ""))[0]
         run.check("INBOX.idx has a record per message in cur/", size == 32 + 176 * files,
                   f"{size} bytes, {files} files")
@@ -618,18 +618,18 @@ def refetch_steps(ch, run):
     """#531: a message's file removed from cur/ (as an rm over SSH would) comes back with the
     next mail sync. The account's own mail only; the file is the sync's to rewrite."""
     print("== refetch (#531)")
-    out = cmd(ch, run, f"ls {MAILROOT}/{ACCOUNT}/cur", timeout=60)
+    out = cmd(ch, run, f"ls -1A {MAILROOT}/{ACCOUNT}/cur", timeout=60)
     m = re.search(r"(\d+\.\d+\.sos;2,[DFRST]*)\s*$", out, re.M)
     run.check("a message file to remove", m is not None)
     if not m:
         return
     name = m.group(1)
     out = cmd(ch, run, f"rm '{MAILROOT}/{ACCOUNT}/cur/{name}'")
-    out = cmd(ch, run, f"ls {MAILROOT}/{ACCOUNT}/cur", timeout=60)
+    out = cmd(ch, run, f"ls -1A {MAILROOT}/{ACCOUNT}/cur", timeout=60)
     run.check("the file is gone", name not in out)
     out = cmd(ch, run, f"mail sync {ACCOUNT} INBOX", timeout=300)
     run.check("mail sync downloads it again", "1 downloaded again: their files had gone" in out)
-    out = cmd(ch, run, f"ls {MAILROOT}/{ACCOUNT}/cur", timeout=60)
+    out = cmd(ch, run, f"ls -1A {MAILROOT}/{ACCOUNT}/cur", timeout=60)
     run.check("the file is back", name in out)
 
 
@@ -774,7 +774,7 @@ def send_steps(ch, run, a, cfg):
             seen = ["\\Seen" in host.flag_list(u) for u in ours]
             run.note(f"host: {len(ours)} copies with the run's Message-ID in Sent, "
                      f"{sum(seen)} marked read")
-        out = cmd(ch, run, f"ls {OUTS}")
+        out = cmd(ch, run, f"ls -1A {OUTS}")
         if a.cut_append:
             run.check("the .eml is kept after the cut copy", msgid[1:33] in out)
         else:
@@ -920,8 +920,9 @@ def sync_steps(ch, run, a, cfg):
     if "stopped" not in out:
         run.note("the sync ended before Ctrl-C (nothing new to download): Ctrl-C wasn't "
                  "exercised this time")
-    out = cmd(ch, run, f"ls {MAILROOT}/{ACCOUNT}/tmp")
-    run.check("no tmp/ leftovers after Ctrl-C", "0 files" in out or "no such file" in out)
+    out = cmd(ch, run, f"ls -A {MAILROOT}/{ACCOUNT}/tmp | wc")
+    run.check("no tmp/ leftovers after Ctrl-C", re.search(r"^\s*0 0 0\s*$", out, re.M) is not None
+              and ("ls:" not in out or "no such file" in out))
     if a.sync_stack:
         sync_stack_arm(ch, run)
     t0 = time.monotonic()
@@ -940,7 +941,7 @@ def sync_steps(ch, run, a, cfg):
     run.check("mail list: numbered lines", re.search(r"^ +1 [N ][F ][A ]  ", out, re.M)
               is not None)
     run.check("mail list shows no password", not run.leaks(out))
-    out = cmd(ch, run, f"ls {MAILROOT}/{ACCOUNT}/cur", timeout=60)
+    out = cmd(ch, run, f"ls -1A {MAILROOT}/{ACCOUNT}/cur", timeout=60)
     run.check("Maildir files in cur/", re.search(r"\.sos;2,[DFRST]*\s*$", out, re.M)
               is not None)
     out = cmd(ch, run, f"mail sync {ACCOUNT}", timeout=300)
@@ -1207,7 +1208,7 @@ def holds_steps(ch, run, a, cfg):
         for _ in range(600):
             if not t.is_alive():
                 break
-            if "batch.part" in ch.run(f"ls {maildir}/tmp", timeout=30):
+            if "batch.part" in ch.run(f"ls -1A {maildir}/tmp", timeout=30):
                 seen = True
                 break
         counts, worked = unmount_probe(ch, run, t.is_alive, 600)

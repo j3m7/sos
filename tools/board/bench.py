@@ -126,7 +126,7 @@ def cmd_run(a, mods):
             if b.ssh and uploaded:
                 try:
                     b.out(f"rm -r {benchlib.DIR}", 900)
-                    if re.search(rf" {benchlib.DIR.strip('/')}/?$", b.out(f"ls {b.ssh.at_top()}"), re.M):
+                    if re.search(rf"(^| ){benchlib.DIR.strip('/')}/?$", b.out(f"ls {b.ssh.at_top()}"), re.M):
                         print(f"bench: {benchlib.DIR} is still on the card", file=sys.stderr)
                 except boardio.Error as e:
                     print(f"bench: cleanup: {e}", file=sys.stderr)

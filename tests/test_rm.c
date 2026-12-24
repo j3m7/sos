@@ -25,6 +25,7 @@
 
 #include "core/log.h"
 #include "files/files.h"
+#include "files/ls.h"
 #include "files/rm.h"
 #include "files/sdcard.h"
 #include "files/walk.h"
@@ -212,6 +213,17 @@ const char *lua_host_cwd(const shell_t **s) {
     return lua_cwd;
 }
 
+// ls asks for its columns: no terminal here, so a name a line.
+bool shell_has_terminal(shell_t *s) {
+    (void)s;
+    return false;
+}
+
+unsigned shell_width(shell_t *s) {
+    (void)s;
+    return 80;
+}
+
 static void run(const char *line) {
     char buf[512];
     char *argv[8];
@@ -227,7 +239,7 @@ static void run(const char *line) {
     logged[0] = '\0';
     asks = 0;
     blocked = false;
-    static const shell_cmd_t *const tables[] = {rm_commands, files_commands};
+    static const shell_cmd_t *const tables[] = {rm_commands, files_commands, ls_commands};
     const shell_cmd_t *c = NULL;
     for (size_t t = 0; t < sizeof(tables) / sizeof(tables[0]) && !c; t++)
         for (const shell_cmd_t *k = tables[t]; k->name && !c; k++)
@@ -1387,15 +1399,12 @@ TEST(long_names_are_never_cut_from_a_line) {
     memset(arg + 1, 'a', 250);              // a typed path: `mkdir ` + 250 fills a line
     put(file);
     dir(sub);
-    run("ls /");
-    snprintf(want, sizeof(want), "  %s/\n", sub + 1);
-    CHECK_HAS(want);
-    snprintf(want, sizeof(want), "  %s\n", file + 1);
-    CHECK_HAS(want);
-    CHECK_HAS("1 files, " LOST_FOUND("1", "2") " directories, 100 bytes\n");
-    snprintf(line, sizeof(line), "ls %s", file);     // a file named: size and name
+    run("ls -F /");
+    snprintf(want, sizeof(want), "%s/\n%s\n" LOST_FOUND("", "lost+found/\n"), sub + 1, file + 1);
+    CHECK_OUT(want);
+    snprintf(line, sizeof(line), "ls %s", file);     // a file named: as typed
     run(line);
-    snprintf(want, sizeof(want), "%12d  %s\n", 100, file + 1);
+    snprintf(want, sizeof(want), "%s\n", file);
     CHECK_OUT(want);
 
     dir(arg);

@@ -25,6 +25,8 @@ typedef enum {
     TZSHOW_DATE_TIME_SEC,   // "2026-11-27 17:42:05 CET"
     TZSHOW_TIME,            // "17:42 CET"
     TZSHOW_DATE,            // "2026-11-27 CET"
+    TZSHOW_MONTH_TIME,      // "Nov 27 17:42 CET": a recent date, as GNU ls has it (files/ls.c)
+    TZSHOW_MONTH_YEAR,      // "Nov 27  2026 CET": any other, as wide
 } tzshow_form_t;
 
 // Or'ed into a form: pad the abbreviation to TZSHOW_ABBR_COLUMN, so columns line up whether

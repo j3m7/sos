@@ -351,7 +351,7 @@ Uids are only unique while one configuration lives (users.md §4.1). After `conf
 on a card moved from another board, uid 1000 is somebody else.
 
 This is about plain cards. An encrypted card's key comes from the owner secret
-(`src/core/cardkey.h`), so it doesn't open at all under another configuration, short of its
+(`src/files/cardkey.h`), so it doesn't open at all under another configuration, short of its
 recovery key.
 
 - **The configuration has an id**: 8 bytes derived from the owner secret, which `setup` and
@@ -680,7 +680,8 @@ cron, cron add, del, ...      the caller's own entries (were root's; the list wa
 cron add -u <user> ...        (root) an entry for that user
 ```
 
-- **`ls`** without `-l` is as today.
+- **`ls`** without `-l` is as today. (2026-12-23: `ls` now lays its output out as GNU `ls`
+  does, names alone without `-l`; `src/files/ls.c`.)
 - **`sh <file>` and `lua <file>`** refuse a file that whoever runs it may not execute,
   saying that `chmod +x` marks it (§3).
 - **Root's changes are recorded** (users.md §8.4): `chown`, a `chmod` by root of a file that

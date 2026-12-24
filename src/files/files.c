@@ -25,7 +25,6 @@
 #include "core/cardpaths.h"
 #include "core/heaptag.h"
 #include "core/loopwake.h"
-#include "files/modes.h"
 #include "files/path.h"
 #include "files/rm.h"
 #include "files/samepath.h"
@@ -33,13 +32,11 @@
 #include "fs/fs.h"
 #include "shell/complete.h"
 #include "shell/fileform.h"
-#include "time/tzshow.h"
 
 #define PATH_LEN     256        // a path of up to 255 bytes, and its NUL
 #define STEP_US      20000      // work per job step before letting the main loop run
 #define COPY_CHUNK   4096
 #define CP_MADE_MAX  256        // sources of one cp at most: a line's words (GLOB_WORDS_MAX)
-#define LS_LINE_MAX  (PATH_LEN + TZSHOW_LEN + 64)  // -l's mode and names, size, date, name, "/"
 #define TAB_DIR_MAX  256        // directory entries Tab reads at most (it blocks the main loop)
 #define SYNC_US      1000000    // a file being written is synced at most this often (files.h)
 
@@ -347,14 +344,6 @@ static bool job_done(void *arg, files_hold_t hold) {
     return false;
 }
 
-// Names come from the card: keep control characters (escape sequences) off the terminal.
-static const char *printable(char *name) {
-    for (char *p = name; *p; p++)
-        if ((unsigned char)*p < 0x20 || *p == 0x7f)
-            *p = '?';
-    return name;
-}
-
 // Is a sync due (files_sync_if_due())? If so, *synced_at is now.
 static bool sync_due(uint64_t *synced_at) {
     uint64_t now = time_us_64();
@@ -454,27 +443,7 @@ files_install_t files_install_part(shell_t *sh, const char *cmd, const char *wha
     return FILES_INSTALLED;
 }
 
-// --- ls ----------------------------------------------------------------------------------------
-
-// The paths one after another (#986): a file's line, or a directory's listing, under a
-// `<path>:` heading when there are several (GNU ls's). A path that can't be listed is reported
-// and the rest still listed; the job then ends as failed.
-typedef struct {
-    fs_dir_t dir;
-    bool open;                  // dir is names[next]'s listing
-    bool shown;                 // something was listed: a blank line before a heading
-    bool after_dir;             // a listing just ended: a blank line before a file's line
-    int next, n;                // names[next] is listed next, of n
-    char **names;               // as typed, copied (files_copy_names())
-    char cwd[SHELL_PATH_MAX];   // the working directory it started in: later names resolve
-                                // against it, never the shell's current one (jobs.md §3)
-    bool lng;                   // -l: mode, owner and group on each line
-    unsigned files, dirs;
-    uint64_t bytes;
-    files_hold_t hold;          // the files hold (files.h), given back at the end
-} ls_job_t;
-
-typedef enum { LS_SHOWN, LS_FAILED, LS_NOT_FILE } ls_file_t;
+// --- users and groups by name (without modes.c) ---------------------------------------------------
 
 // The users table's name for a uid (modes.c, from the configuration); without it, the number.
 __attribute__((weak)) const char *files_user_name(uint16_t uid) {
@@ -502,176 +471,6 @@ __attribute__((weak)) unsigned files_user_groups(uint16_t uid, uint16_t *gids) {
 __attribute__((weak)) int files_group_gid(const char *name) {
     (void)name;
     return -1;
-}
-
-// `ls -l`'s columns before the size: "drwxr-xr-x  alice     alice     ". A uid that is no user's
-// shows as its number, and a gid that is neither a user's nor a group's.
-static void ls_long_head(const fs_stat_t *st, char *buf, size_t n) {
-    char mode[11], owner[8], group[8];
-    modes_text(st->mode, st->kind, mode);
-    const char *on = files_user_name(st->uid), *gn = files_group_name(st->gid);
-    if (!on)
-        snprintf(owner, sizeof owner, "%u", (unsigned)st->uid);
-    if (!gn)
-        snprintf(group, sizeof group, "%u", (unsigned)st->gid);
-    snprintf(buf, n, "%s  %-8s  %-8s  ", mode, on ? on : owner, gn ? gn : group);
-}
-
-// One path's line (a file, after `before`), or its error. NOT_FILE for a directory, which the
-// caller lists. One lookup, as the shell: a directory, a file's line and the error all come from
-// it (the root, which isn't looked up, is a directory). Not inlined: the fs_stat_t (288 bytes)
-// is this frame's alone, not under the caller's opendir.
-static __attribute__((noinline)) ls_file_t ls_file(shell_t *sh, const char *arg,
-                                                   const char *path, const char *before,
-                                                   bool lng) {
-    if (!strcmp(path, "/"))
-        return LS_NOT_FILE;
-    fs_stat_t st;
-    fs_err_t err = fs_stat(files_cred(sh), path, &st);
-    if (err == FS_OK && st.kind == FS_KIND_DIR)
-        return LS_NOT_FILE;
-    if (err != FS_OK) {
-        files_say(sh, true, "ls: ", arg, ": ", fs_strerror(err), NULL);
-        shell_job_failed(sh);
-        return LS_FAILED;
-    }
-    char head[32], lhead[64] = "", date[TZSHOW_LEN] = "";
-    snprintf(head, sizeof(head), "%12llu  ", (unsigned long long)st.size);
-    if (lng) {
-        ls_long_head(&st, lhead, sizeof lhead);
-        tzshow(st.mtime, TZSHOW_DATE_TIME | TZSHOW_PAD, date, sizeof(date));
-    }
-    files_say(sh, false, before, lhead, head, date, lng ? "  " : "", printable(st.name), NULL);
-    return LS_SHOWN;
-}
-
-// names[next]: open it to list (a heading first when there are several, after a blank line
-// when something was shown, as GNU ls), or show a file's line, or say why not and go past it.
-// One path a call, so each takes one of ls_step()'s entries, with room checked for it. Not
-// inlined: its path buffer is not on ls_step()'s frame under ls_entry().
-static __attribute__((noinline)) void ls_open_next(shell_t *sh, ls_job_t *j) {
-    const char *arg = j->names[j->next];
-    char path[PATH_LEN];
-    if (!path_resolve(j->cwd, arg, path, PATH_LEN)) {
-        files_say(sh, true, "ls: ", arg, ": path too long", NULL);
-        shell_job_failed(sh);
-        j->next++;
-        return;
-    }
-    ls_file_t r = ls_file(sh, arg, path, j->after_dir ? "\n" : "", j->lng);
-    if (r != LS_NOT_FILE) {
-        if (r == LS_SHOWN)
-            j->shown = true, j->after_dir = false;
-        j->next++;
-        return;
-    }
-    fs_err_t err = fs_opendir(&j->dir, files_cred(sh), path);
-    if (err != FS_OK) {
-        files_say(sh, true, "ls: ", arg, ": ", fs_strerror(err), NULL);
-        shell_job_failed(sh);
-        j->next++;
-        return;
-    }
-    if (j->n > 1)
-        files_say(sh, false, j->shown ? "\n" : "", arg, ":", NULL);
-    j->shown = true;
-    j->after_dir = false;
-    j->open = true;
-    j->files = j->dirs = 0;
-    j->bytes = 0;
-}
-
-// The open listing's next entry: its line, or the listing's end (its summary, or why it was
-// cut). Not inlined: the fs_stat_t (288 bytes) and the line's buffers are this frame's, not
-// ls_step()'s, which also calls ls_open_next() and its lookups.
-static __attribute__((noinline)) void ls_entry(shell_t *sh, ls_job_t *j) {
-    fs_stat_t st;
-    fs_err_t err = fs_readdir(&j->dir, &st);
-    if (err != FS_OK || !st.name[0]) {
-        if (err != FS_OK) {                         // a cut listing has no summary
-            files_say(sh, true, "ls: ", j->names[j->next], ": ", fs_strerror(err), NULL);
-            shell_job_failed(sh);
-        } else {
-            shell_printf(sh, "%u files, %u directories, %llu bytes\n", j->files, j->dirs,
-                         (unsigned long long)j->bytes);
-        }
-        fs_closedir(&j->dir);
-        j->open = false;
-        j->after_dir = true;
-        j->next++;
-        return;
-    }
-    // Every entry has its date, a file being written too (the inode holds it from the start),
-    // and 0 is one (1970-01-01). The card keeps UTC; shown in the saved zone (#672).
-    char date[TZSHOW_LEN];
-    tzshow(st.mtime, TZSHOW_DATE_TIME | TZSHOW_PAD, date, sizeof(date));
-    char head[32 + TZSHOW_LEN];     // size and date; the name after it, whole (#884)
-    char lhead[64] = "";            // -l: mode, owner and group (16 bytes each, at most)
-    if (j->lng)
-        ls_long_head(&st, lhead, sizeof lhead);
-    if (st.kind == FS_KIND_DIR) {
-        snprintf(head, sizeof(head), "%12s  %s  ", "<dir>", date);
-        files_say(sh, false, lhead, head, printable(st.name), "/", NULL);
-        j->dirs++;
-    } else {
-        snprintf(head, sizeof(head), "%12llu  %s  ", (unsigned long long)st.size, date);
-        files_say(sh, false, lhead, head, printable(st.name), NULL);
-        j->files++;
-        j->bytes += st.size;
-    }
-}
-
-static bool ls_step(shell_t *sh, void *arg, bool cancel) {
-    ls_job_t *j = arg;
-    bool finished = cancel;
-    for (int i = 0; !finished && i < 16; i++) {     // up to 16 entries per pass
-        if (!shell_job_room(sh, LS_LINE_MAX))
-            return true;                            // wait for the client to read
-        if (!j->open) {
-            if (j->next >= j->n)
-                finished = true;
-            else
-                ls_open_next(sh, j);
-            continue;
-        }
-        ls_entry(sh, j);
-    }
-    if (!finished) {
-        shell_job_ready(sh);                        // more entries ready: no sleep (#1079)
-        return true;
-    }
-    if (j->open)                                    // cancelled
-        fs_closedir(&j->dir);
-    heap_release(HEAP_FILES, (void *)j->names);
-    return job_done(j, j->hold);
-}
-
-// ls over n paths (none: the working directory); lng: -l.
-static void cmd_ls(shell_t *sh, int n, const char *const *paths, bool lng) {
-    static const char *const here[] = {""};
-    if (!sdcard_mount(sh))                  // says why, and fails the command
-        return;
-    if (n == 1) {                           // a file alone: its line, no job (as before)
-        char path[PATH_LEN];
-        if (!resolve(sh, paths[0], path))
-            return;
-        ls_file_t r = ls_file(sh, paths[0], path, "", lng);
-        if (r != LS_NOT_FILE)
-            return;
-    }
-    ls_job_t *j = heap_zalloc(HEAP_FILES, sizeof(*j));
-    char **copy = j ? files_copy_names(n ? n : 1, n ? paths : here) : NULL;
-    if (!copy) {
-        shell_eprintf(sh, "ls: out of memory\n");
-        shell_job_failed(sh);
-        heap_release(HEAP_FILES, j);
-        return;
-    }
-    j->names = copy;
-    j->n = n ? n : 1;
-    j->lng = lng;
-    snprintf(j->cwd, sizeof(j->cwd), "%s", sh->cwd);
-    job_start(sh, ls_step, j, &j->hold);
 }
 
 // --- cd / pwd / mkdir / mv / echo ---------------------------------------------------------
@@ -1408,28 +1207,6 @@ complete_dir_t shell_list_dir(shell_t *sh, const char *dir, complete_entry_fn fn
 }
 
 // The path commands take their words (shell.h: runv), each path one word.
-static void run_ls(shell_t *sh, int argc, char **argv) {
-    // -l (also as a word of its own after another -l), then the paths; "--" ends the options.
-    int i = 1;
-    bool lng = false;
-    for (; i < argc && argv[i][0] == '-' && argv[i][1]; i++) {
-        if (!strcmp(argv[i], "--")) {
-            i++;
-            break;
-        }
-        if (strcmp(argv[i], "-l")) {
-            shell_eprintf(sh, "usage: ls [-l] [path...]\n");
-            shell_job_failed(sh);
-            return;
-        }
-        lng = true;
-    }
-    argv += i - 1;
-    argc -= i - 1;
-    if (path_args(sh, argc, argv, 0, argc - 1, "ls [-l] [path...]"))
-        cmd_ls(sh, argc - 1, (const char *const *)argv + 1, lng);
-}
-
 static void run_cd(shell_t *sh, int argc, char **argv) {
     if (path_args(sh, argc, argv, 0, 1, "cd [dir]"))
         cmd_cd(sh, argv[1]);
@@ -1474,7 +1251,6 @@ static void run_mkdir(shell_t *sh, int argc, char **argv) {
 static void run_pwd(shell_t *sh, char *args) { (void)args; shell_printf(sh, "%s\n", sh->cwd); }
 
 const shell_cmd_t files_commands[] = {
-    {"ls", NULL, run_ls, NULL, SHELL_PATH | SHELL_GLOB},
     {"cd", NULL, run_cd, NULL, SHELL_PATH | SHELL_GLOB | SHELL_DIR},
     {"pwd", run_pwd, NULL, NULL, 0},
     {"cat", NULL, run_cat, NULL, SHELL_PATH | SHELL_GLOB},
@@ -1486,7 +1262,7 @@ const shell_cmd_t files_commands[] = {
 };
 
 void files_help(shell_t *sh) {
-    shell_printf(sh, "ls [-l] [path...] list directories (and files) on the SD card; -l modes\n");
+    shell_printf(sh, "ls [-aAlhF1] [path...]  list directories (and files) on the SD card\n");
     shell_printf(sh, "cd [dir], pwd     change / show the working directory\n");
     shell_printf(sh, "cat <file>...     print files, one after another (Ctrl-C stops)\n");
     shell_printf(sh, "cp <from> <to>    copy a file (Ctrl-C stops); cp <from>... <dir>\n");

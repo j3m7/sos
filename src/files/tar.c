@@ -79,7 +79,7 @@ typedef struct {
 
 // --- listing -----------------------------------------------------------------------------------
 
-// tf: the entry's line into j->x.line: type, size, date (in the saved zone, as `ls`), name, a
+// tf: the entry's line into j->x.line: type, size, date (in the saved zone), name, a
 // link's target, and why `xf` would skip it.
 static void list_entry(tarjob_t *j) {
     const tar_entry_t *e = &j->tar.entry;

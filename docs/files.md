@@ -12,7 +12,8 @@ shell, SSH included, and each shell has its own working directory:
 
 | Command | |
 |---|---|
-| `ls [path]`, `cd [dir]`, `pwd` | list, change and show the working directory |
+| `ls [-aAlhF1] [<path>...]` | list directories as GNU `ls` does: sorted names, in columns on a terminal; `-l` with mode, owner, group, size and date (`-h`: sizes as `4.0K`, `13M`), `-a` and `-A` names with a leading dot, `-F` marks directories, `-1` a name a line (`man ls`) |
+| `cd [dir]`, `pwd` | change and show the working directory |
 | `cat <file>` | print a file |
 | `cp <from> <to>`, `mv <from> <to>` | copy, move or rename (to a directory: keeps the name; names are their bytes, so `mv docs Docs` renames, or moves `docs` into `Docs` if that is a directory). A directory can't be moved into itself (`mv /a /a/b` is refused) |
 | `cp <from>... <dir>`, `mv <from>... <dir>` | copy or move several into a directory already there, each by its name; one that fails is reported and the rest still go |
@@ -69,7 +70,7 @@ writes (`fetch <url> - | sha256sum`, `tar c dir | gzip > d.tgz`); see
   ([design](design/terminal-sink.md)).
 - **A file being written is synced once a second.** `tee`, `> file`, `cp` and SFTP uploads sync
   the file they write at most once a second while it grows, so a reset loses at most the last
-  second. `ls` shows such a file's size and date as the card has them. For `tee` and `> file`
+  second. `ls -l` shows such a file's size and date as the card has them. For `tee` and `> file`
   that holds while the stream pauses too (a slow server, a quiet `ping`): what was written is
   synced within a second, with no further output needed. A `> file` line isn't slowed by a slow
   SSH client, since nothing goes to the terminal.
@@ -418,7 +419,7 @@ sftp> get notes.txt
   `config/lwipopts.h` and the SSH window in `config/user_settings.h`). Each request is handled in
   one pass of the main loop: a 32 KB read reply holds the console and other sessions for up to
   ~0.1 s.
-- An upload is synced to the card about once a second while it runs, so `ls` shows how far it
+- An upload is synced to the card about once a second while it runs, so `ls -l` shows how far it
   has got and a reset loses at most the last second of it (see above).
 - Each session uses about 73 KB of heap while transferring (35 KB idle). A transfer's open files count as in
   use, like a running `cp` (see above); a client that disconnects mid-transfer releases them.

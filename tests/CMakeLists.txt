@@ -229,11 +229,12 @@ set(FS_LAYER_SRC ${SOS_ROOT}/src/fs/fs.c ${SOS_ROOT}/src/fs/fs_table.c)
 # backend shows it, with test hooks (fs_mem.h).
 set(FS_MEM_SRC ${FS_LAYER_SRC} ${SOS_ROOT}/src/fs/fs_mem.c)
 
-# src/files/files.c and rm.c: the file commands' words (`cat 'my file'`), ls's listing, and the card side
+# src/files/files.c, ls.c and rm.c: the file commands' words (`cat 'my file'`), ls's listing, and the card side
 # of tee and `>` under the real src/shell/pipe.c (when a file being written is synced), over the
 # file layer's backend in memory (FS_MEM_SRC), the rest of the SD card stood in for (tests/stubs);
 # and src/shell/cmdcheck.c, the command tables' rule.
-add_executable(test_files ${SOS_ROOT}/src/core/loopwake.c test_files.c ${SOS_ROOT}/src/files/files.c ${SOS_ROOT}/src/shell/record.c ${SOS_ROOT}/src/files/rm_cwd.c ${SOS_ROOT}/src/files/rm.c
+add_executable(test_files ${SOS_ROOT}/src/core/loopwake.c test_files.c ${SOS_ROOT}/src/files/files.c
+    ${SOS_ROOT}/src/files/ls.c ${SOS_ROOT}/src/shell/glob.c ${SOS_ROOT}/src/shell/charwidth.c ${SOS_ROOT}/src/shell/record.c ${SOS_ROOT}/src/files/rm_cwd.c ${SOS_ROOT}/src/files/rm.c
     ${SOS_ROOT}/src/files/walk.c ${SOS_ROOT}/src/files/samepath.c ${SOS_ROOT}/src/files/path.c
     ${SOS_ROOT}/src/shell/pipe.c ${SOS_ROOT}/src/shell/words.c ${SOS_ROOT}/src/shell/cmdcheck.c ${SOS_ROOT}/src/core/heaptag.c
     ${SOS_ROOT}/src/shell/fileform.c ${SOS_ROOT}/src/files/modes.c
@@ -2116,6 +2117,7 @@ endif()
 # long names, the full card.
 add_executable(test_rm ${SOS_ROOT}/src/core/loopwake.c test_rm.c ${SOS_ROOT}/src/files/rm.c
     ${SOS_ROOT}/src/files/walk.c ${SOS_ROOT}/src/files/files.c ${SOS_ROOT}/src/shell/record.c ${SOS_ROOT}/src/files/rm_cwd.c ${SOS_ROOT}/src/files/samepath.c
+    ${SOS_ROOT}/src/files/ls.c ${SOS_ROOT}/src/shell/glob.c ${SOS_ROOT}/src/shell/charwidth.c
     ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/core/heaptag.c
     ${FS_MEM_SRC})
 target_include_directories(test_rm PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
@@ -2836,7 +2838,7 @@ foreach(t ${sos_test_targets})
     endif()
     get_target_property(srcs ${t} SOURCES)
     foreach(s ${srcs})
-        if(s MATCHES "/src/(files/files|files/tar|tls/certstore|tls/certadd|net/http|files/sdcard|shell/shell|mail/mail_read|mail/mail_send)\\.c$")
+        if(s MATCHES "/src/(files/files|files/ls|files/tar|tls/certstore|tls/certadd|net/http|files/sdcard|shell/shell|mail/mail_read|mail/mail_send)\\.c$")
             target_link_libraries(${t} PRIVATE tzshow_host)
             break()
         endif()
@@ -3000,7 +3002,9 @@ if (TARGET lwip_host)
         ${SOS_ROOT}/src/httpd/httpd_tcp.c ${SOS_ROOT}/src/httpd/httpd_conn.c
         ${SOS_ROOT}/src/httpd/httpd_file.c ${SOS_ROOT}/src/httpd/httpd_path.c
         ${SOS_ROOT}/src/httpd/http_req.c ${SOS_ROOT}/src/httpd/httpd_host.c
-        ${SOS_ROOT}/src/core/loopwake.c ${SOS_ROOT}/src/files/path.c ${FS_MEM_SRC})
+        ${SOS_ROOT}/src/core/loopwake.c ${SOS_ROOT}/src/files/path.c ${FS_MEM_SRC}
+        ${SOS_ROOT}/src/core/featrec.c ${SOS_ROOT}/src/core/config.c
+        ${SOS_ROOT}/src/core/config_tlv.c ${SOS_ROOT}/src/core/pins.c)
     target_include_directories(test_httpd_tcp BEFORE PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
         ${CMAKE_CURRENT_SOURCE_DIR}/stubs/httpd ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
     target_link_libraries(test_httpd_tcp PRIVATE lwip_host)

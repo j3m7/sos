@@ -316,6 +316,10 @@ of the file's end, 4 KB at most as the filter has), remember the size, then ever
 `tail: <file>: truncated`, start over from the beginning; gone or the card changed
 (`files_card_changed()`, card-gen #446): `tail: <file>: gone`, job ends. Ctrl-C ends it.
 
+*History (ext4 phase 4, 2026-12-17):* the next paragraph is about FatFs, which is gone. The file
+layer keeps the rule now (`file_open()` in `src/fs/fs.c`): a log's readers read on while its
+writer appends, and are revoked when the file is rotated.
+
 **The log files and FatFs's file lock (settled from the code, Reviewer 2026-12-01).** The log
 writer (core/logfile_fat.c:50-61) opens with `FA_OPEN_APPEND`, writes and closes inside each
 flush, retrying the open once; nothing holds a log file open, so `tail -f /sys/log/daemon.log`
@@ -368,7 +372,7 @@ as an inner job, captures its output, and paints the screen.
 | files/bigjob.c | owner is the job |
 | log/dmesg | `dmesg -w` |
 | shell.c (`tail`, `head`, `grep`, `wc` entries) | file forms; `tail -f` |
-| new: shell/watch.c | `watch` |
+| new: edit/watch.c | `watch` |
 | man pages, docs/configuration.md, docs/commands.md, feature-review §2 and §9 | the commands |
 | tests | host tests for the table (start, `&`, stop, fg, kill, done notice, ring cut, refusal with raw mode and at the caps), for `dmesg -w` over a fake history, for `tail -f` over a growing file (the host FS harness), for `watch`'s frame; a board run per phase |
 

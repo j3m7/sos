@@ -30,7 +30,7 @@ DESCRIPTION
     A job: Ctrl-C stops it and removes the .part, as does the session
     ending. It writes 4 KB at a time, so a small file that decompresses to a
     lot only takes longer; a full card stops it with 'card full'. The .part
-    is synced to the card about once a second, so 'ls' shows how far it has
+    is synced to the card about once a second, so 'ls -l' shows how far it has
     got.
 
 PIPES

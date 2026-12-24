@@ -8,7 +8,9 @@
 #include "pico/time.h"
 
 #include "core/board.h"
+#include "core/featstore.h"
 #include "core/heaptag.h"
+#include "core/log.h"
 #include "core/loopwake.h"
 #include "core/settings.h"
 #include "fs/fs.h"
@@ -27,6 +29,8 @@ static uint8_t *chunk;                  // while any connection is open
 static unsigned first;                  // whose turn at the card it is
 static httpd_stats_t stats;
 
+static bool at_boot, known;             // as saved; the record was read, so at_boot is right
+
 static void release(unsigned i) {
     heap_release(HEAP_HTTP, mem[i].req);
     heap_release(HEAP_HTTP, mem[i].file);
@@ -41,12 +45,21 @@ static unsigned open_count(void) {
     return n;
 }
 
+// `config reset`: what it served was theirs, and the setting is erased with the record.
 static void owner_gone(void) {
+    at_boot = false;
+    known = true;
     httpd_stop();
 }
 
-const char *httpd_start(void) {
+static void hook(void) {
     static bool hooked;
+    if (!hooked)
+        settings_on_owner_gone(owner_gone);
+    hooked = true;
+}
+
+const char *httpd_start(void) {
     if (running)
         return NULL;
     if (!board_radio_ok())
@@ -54,9 +67,7 @@ const char *httpd_start(void) {
     const char *why = httpd_tcp_open();
     if (why)
         return why;
-    if (!hooked)
-        settings_on_owner_gone(owner_gone);     // `config reset`: what it served was theirs
-    hooked = true;
+    hook();
     memset(&stats, 0, sizeof(stats));
     running = true;
     return NULL;
@@ -77,6 +88,51 @@ void httpd_stop(void) {
     }
     heap_release(HEAP_HTTP, chunk);
     chunk = NULL;
+}
+
+static void take_setting(const uint8_t *list, size_t len, void *arg) {
+    (void)arg;
+    size_t n;
+    const uint8_t *v = featrec_get(list, len, FEATREC_HTTPD_ON, &n);
+    at_boot = v && n == 1 && v[0] == 1;
+}
+
+static bool put_setting(uint8_t *list, size_t *len, size_t cap, void *arg) {
+    static const uint8_t one = 1;
+    return featrec_put(list, len, cap, FEATREC_HTTPD_ON, &one, *(const bool *)arg ? 1 : 0);
+}
+
+httpd_boot_t httpd_at_boot(void) {
+    return !known ? HTTPD_BOOT_UNKNOWN : at_boot ? HTTPD_BOOT_ON : HTTPD_BOOT_OFF;
+}
+
+const char *httpd_set_at_boot(bool on) {
+    if (known && on == at_boot)
+        return NULL;                    // as saved: flash isn't written for nothing
+    const char *why = featstore_change(put_setting, &on);
+    if (!why) {
+        at_boot = on;
+        known = true;
+    }
+    return why;
+}
+
+void httpd_boot(void) {
+    hook();
+    bool lost;
+    const char *why = featstore_read(take_setting, NULL, &lost);
+    known = !why || lost;               // a lost record says nothing: off
+    if (why) {
+        log_msg(SOS_LOG_DAEMON | SOS_LOG_WARNING, "httpd: can't tell if it starts at boot: %s", why);
+        return;
+    }
+    if (!at_boot)
+        return;
+    why = httpd_start();
+    if (why)
+        log_msg(SOS_LOG_DAEMON | SOS_LOG_ERR, "httpd: not started at boot: %s", why);
+    else
+        log_msg(SOS_LOG_DAEMON | SOS_LOG_INFO, "httpd: started at boot, on port 80");
 }
 
 bool httpd_running(void) {

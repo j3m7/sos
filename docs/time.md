@@ -244,7 +244,7 @@ Shown in the zone:
 | Where | Example |
 |---|---|
 | `chat` and `wall` stamps | `[14:03 CET] ana/1: hello` |
-| `ls` | `           6  2026-11-27 18:42 CET     notes.txt` |
+| `ls -l` | `-rw-r--r-- ana ana 6 Nov 27 18:42 CET notes.txt` (`Nov 27  2025 CET` for a date over six months old or to come) |
 | `tar tf` | `-        10000  2026-03-04 06:06 CET     dir/lines.txt` |
 | `mail list` | `   1 N    Nov 30 11:01 CET     Ana Example           Lunch` |
 | `fetch`/`http` certificate line, `tls roots`, `certadd` | `valid until 2027-03-01 CET` |
@@ -252,7 +252,7 @@ Shown in the zone:
 | `uptime history` | `   41  2026-11-27 18:42:05 CET     power-on  …` |
 | the `Date:` of mail SOS sends | `Mon, 30 Nov 2026 14:03:00 +0100` (the same instant, as Linux mail programs write it) |
 
-The columns of `ls`, `tar tf`, `mail list` and `uptime history` leave room for a 6-character
+The columns of `tar tf`, `mail list` and `uptime history` leave room for a 6-character
 abbreviation (`CET`, `ChST`, `+0530`); a longer one moves the rest of its line along.
 
 Old times are shown with the zone's rule of today: the board keeps a zone's current rule, not

@@ -21,9 +21,8 @@ DESCRIPTION
     almost every .zip holds. SOS makes no .zip archives; see 'man tar'.
 
     'unzip -l' prints a line per entry: its type (- file, d directory, l
-    symlink), size, date (in the board's time zone, named, as 'ls' shows
-    dates) and name. An entry that would be skipped has the reason after
-    it in brackets.
+    symlink), size, date (in the board's time zone, named) and name. An
+    entry that would be skipped has the reason after it in brackets.
 
 OPTIONS
     -l    list, extract nothing

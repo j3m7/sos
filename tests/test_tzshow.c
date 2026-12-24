@@ -57,6 +57,9 @@ TEST(forms_in_a_zone) {
     CHECK_STR(show(t, TZSHOW_DATE_TIME_SEC), "2026-11-28 00:30:09 CET");
     CHECK_STR(show(t, TZSHOW_TIME), "00:30 CET");
     CHECK_STR(show(t, TZSHOW_DATE), "2026-11-28 CET");
+    CHECK_STR(show(t, TZSHOW_MONTH_TIME), "Nov 28 00:30 CET");
+    CHECK_STR(show(t, TZSHOW_MONTH_YEAR), "Nov 28  2026 CET");
+    CHECK_STR(show(utc(2026, 7, 1, 9, 5, 0), TZSHOW_MONTH_TIME), "Jul  1 11:05 CEST");
 }
 
 TEST(dst_changeover) {
