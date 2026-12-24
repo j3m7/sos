@@ -17,6 +17,7 @@
 
 #include "core/bgcheck.h"
 #include "core/core1_check.h"
+#include "core/core1_mpu.h"
 #include "core/core1_statics.h"
 #include "core/core1_tick.h"
 #include "core/heap.h"
@@ -42,7 +43,9 @@ static core1_mem_t memory;              // the task's, from core1_memory_take() 
 
 #define STACK_PATTERN 0x5a5aa5a5u
 
-static uint32_t *stack;                 // CORE1_STACK bytes from the heap; grows down to here
+static uint32_t *stack;                 // CORE1_STACK bytes from the heap; grows down to here,
+                                        // a boundary an MPU region can have
+static void *stack_raw;                 // as the heap gave it
 static size_t last_peak;                // the last task's, kept while the stack is given back
 static const char *peak_kind;           // whose it is
 static bool launched;                   // core 1 runs on it (not when only taken)
@@ -74,6 +77,10 @@ const char *core1_stack_peak_kind(void) {
 
 // --- core 1: the runner's loop -------------------------------------------------------------------
 
+#ifdef CORE1_MPU
+static core1_regions_t regions;         // a boxed task's, made by core 0 before its start
+#endif
+
 static void core1_main(void) {
     flash_safe_execute_core_init();     // let core 0 pause this core while it writes flash
     for (;;) {
@@ -84,7 +91,14 @@ static void core1_main(void) {
         core1_task.state = CORE1_RUNNING;
         if (kind->tick)
             core1_tick_start(kind->tick);
+#ifdef CORE1_MPU
+        if (kind->boxed)
+            core1_mpu_on(&regions);
+#endif
         kind->entry(task_arg);
+#ifdef CORE1_MPU
+        core1_mpu_off();
+#endif
         if (kind->tick)
             core1_tick_stop();
         core1_pulse.waiting = CORE1_WAIT_NONE;
@@ -105,13 +119,17 @@ static void park(void) {
         last_peak = core1_stack_peak();
     painted = false;
     launched = false;
-    heap_release(HEAP_CORE1, stack);
+    heap_release(HEAP_CORE1, stack_raw);
     stack = NULL;
 }
 
 bool core1_stack_take(void) {
-    if (!stack)
-        stack = heap_alloc_reserved(HEAP_CORE1, CORE1_STACK);   // leaves HEAP_RESERVE (#710)
+    if (!stack) {
+        // Leaves HEAP_RESERVE (#710).
+        stack_raw = heap_alloc_reserved(HEAP_CORE1, core1_mem_piece(CORE1_STACK));
+        stack = (uint32_t *)(((uintptr_t)stack_raw + CORE1_MEM_ALIGN - 1) &
+                             ~(uintptr_t)(CORE1_MEM_ALIGN - 1));
+    }
     return stack != NULL;
 }
 
@@ -126,7 +144,7 @@ void core1_memory_give(void) {
         return;
     core1_mem_give(&memory);
     if (stack && !launched) {               // taken for this start: core 1 never saw it
-        heap_release(HEAP_CORE1, stack);
+        heap_release(HEAP_CORE1, stack_raw);
         stack = NULL;
     }
 }
@@ -172,6 +190,10 @@ const char *core1_start(const core1_kind_t *k, void *arg) {
         }
         idle_since_us = time_us_64();
     }
+#ifdef CORE1_MPU
+    if (k->boxed && !core1_mpu_plan(&regions, stack, CORE1_STACK, &memory))
+        return "its memory can't be protected (a bug)";
+#endif
     kind = k;
     task_arg = arg;
     peak_kind = k->name;

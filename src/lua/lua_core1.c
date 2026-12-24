@@ -2194,4 +2194,5 @@ const core1_kind_t lua_kind = {
     .detail = lua_detail,
     .beat = "hooks",
     .tick = lua_tick,
+    .boxed = LUA_ARENA,
 };

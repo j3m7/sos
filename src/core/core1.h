@@ -45,6 +45,10 @@ typedef struct {
     // Called from an interrupt on core 1 every CORE1_TICK_US while the task runs (core1_tick.h),
     // which its core1_sleep() needs; NULL: no tick.
     void (*tick)(void);
+    // The task writes nothing but core 1's stack, its own memory (which has an arena) and core 1's
+    // statics, takes no lock and allocates nothing outside its arena: the runner has the MPU hold it
+    // to that while the entry runs (core/core1_mpu.h). In test builds, so far.
+    bool boxed;
 } core1_kind_t;
 
 enum { CORE1_IDLE, CORE1_START, CORE1_RUNNING, CORE1_DONE };
