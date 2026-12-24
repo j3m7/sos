@@ -953,8 +953,15 @@ that fails is logged as a `daemon` warning, which the next run sends: at most on
   otherwise.
   No other C call a script can make runs long: the rest of the libraries are bounded by the
   script's memory limit, and every `sos` call that does work runs on core 0 with its own limits.
-  Should one ever not return, core 0, SSH and the watchdog keep running, but no other script
-  can start until it does (docs/design/lua-stop.md has the core 1 reset designed for that).
+  Should one ever not return, core 0, SSH and the watchdog keep running. On a Pico Plus 2 W the
+  script is then cut off 10 s after the stop (`lua: stopped: it ignored the stop, so core 1 was
+  reset`) and the next one can start. On a Pico 2 W no other script can start until the call
+  returns.
+
+- **A crash in the C code under a script** (a bug in SOS, never the script's own mistake) resets a
+  Pico 2 W. On a Pico Plus 2 W only the script ends, with a message such as `lua: x.lua stopped:
+  bad memory access at 0x...`: core 1 can write nothing but the script's own memory while a script
+  runs. `dmesg` has the details, and `health` warns until the next boot.
 
 - **Reading files:** `sos.read`, `sos.lines`, `sos.copy`, `require`, `sos.list` and `sos.dir` read a file or directory in
   4 KB pieces, one request each. Core 0 keeps it open from one piece to the next, so a big file

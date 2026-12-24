@@ -2,10 +2,11 @@
 
 Status (2026-12-22): reviewed by an independent agent on 2026-12-19, whose findings are folded in;
 amended on 2026-12-22 so that native programs on core 1 can use the same parts later (§13).
-Step 1 of §8 (the arena, `-s`, the defaults) is built; the rest isn't. The user's decisions are in §4 and §10; no question is open. Input to #415
+All four steps of §8 are built. The user's decisions are in §4 and §10; no question is open. Input to #415
 (the Lua security model); prompted by #1442.
 
-Nothing here was run on a board. The figures come from main at 52481a9a and a Plus 2 W release
+What was built differs from the plan in places; each section says where. The plan itself was
+written without a board run: its figures come from main at 52481a9a and a Plus 2 W release
 image built from it; what rests on the chip's documentation and not on a measurement is listed in
 §11.
 
@@ -287,7 +288,7 @@ checks it like the rest.
 
 ### 5.5 The MPU on core 1
 
-**Built with §5.6 and §5.7 (2026-12-24), in test builds** (`core/core1_mpu.c`, `core/fault.c`,
+**Built with §5.6 and §5.7 (2026-12-24), first in test builds, then in every build** (`core/core1_mpu.c`, `core/fault.c`,
 `core1_kind_t.boxed`). What differs from the text below is listed at the end of §5.7.
 
 Write protection, with the default map on: core 1 may read everything and may write only its
