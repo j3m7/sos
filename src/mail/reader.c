@@ -5,11 +5,11 @@
 // (edit/fslist.h) over a mailbox_t (mailbox.h), the card's view of one folder. Enter reads a
 // message: the render `mail read` runs, under shell_capture_call(), writes the text to the
 // shell's view file, and the pager opens on it over the list. The pager's client only closes it
-// with the key it was given (d, N, F, J, K) and the list, which is the one view a job drives,
-// acts on that key in its `result`. A change (a flag, a delete, an undelete) is mail_change_*()
-// under the mail lock, taken for the call and given back: the lock is free at rest. After every
-// change the state is read again, not patched (design §3), and the cursor follows its message by
-// UID.
+// with the key it was given (d, N, F, s, r, g, m, $, J, K) and the list, which is the
+// one view a job drives, acts on that key in its `result`. A change (a flag, a delete, an
+// undelete) is mail_change_*() under the mail lock, taken for the call and given back: the lock is
+// free at rest. After every change the state is read again, not patched (design §3), and the
+// cursor follows its message by UID.
 //
 // `$` syncs the folder shown and `s` moves a message: each runs the command's own code
 // (mail_sync_run(), mail_move_run()) under the same capture, the list stepping it a pass at a time
@@ -106,7 +106,7 @@ static fshost_t *reader_host(void) {
 // Said to a key while a message is built and waits for its question.
 #define WAIT_ASK "a message is ready to send: answer its question first"
 
-// The program's own keys in the list: d u N F (the keys string), and these.
+// The program's own keys in the list: the keys string (fslist_new()'s, in build()), and these.
 static const int codes_first[] = {'\t', KEY_RIGHT, CTRL_C, 0};
 static const int codes_over[] = {'\t', KEY_RIGHT, KEY_LEFT, CTRL_C, 0};   // Left is back, as q
 
@@ -140,6 +140,10 @@ typedef struct {
     files_card_t card;              // files_card_last() when the folder was opened
     const char *parting;            // why the reader is closing, said as the view closes
     bool window_failed;             // the card couldn't be read for a window: said once
+    uint32_t syncs;                 // mail_sync_count() when the folder was last read for a sync
+    uint32_t told_uid, told_uv;     // the newest message the user was told of (mark_told())
+    uint32_t syncs_before;          // mail_sync_count() when the reader's own `$` started
+    bool tell;                      // another shell's sync was read: tell_new() is owed
     bool stale;                     // a job ended with the card out: the list is read when it's back
     uint32_t ask_uid;               // the message a question in the bottom row is about
     uint32_t ask_uv;                // ... and the folder's UIDVALIDITY when it was chosen
@@ -490,14 +494,41 @@ static bool reload_after(fshost_t *h, reader_t *r, bool sync) {
     list_t *l = fslist_list(r->view);
     size_t row, was = mailbox_rows(r->mb);
     uint32_t cur = mailbox_uid(r->mb, list_cursor(l)), uv = mailbox_uidvalidity(r->mb);
-    if (sync)
+    if (sync) {
+        r->syncs = mail_sync_count();
         retarget(r);
-    if (sync)
         mailbox_drop_summaries(r->mb);
+    }
     refresh(r);
     if (!was && mailbox_rows(r->mb))
         list_goto(l, mailbox_first_unread(r->mb));      // the first mail of a folder: the unread
     return !cur || (uv == mailbox_uidvalidity(r->mb) && mailbox_find(r->mb, cur, &row));
+}
+
+// The mail the list holds now is known to the user: tell_new() counts from here.
+static void mark_told(reader_t *r) {
+    r->told_uid = mailbox_uid(r->mb, 0);
+    r->told_uv = mailbox_uidvalidity(r->mb);
+    r->tell = false;
+}
+
+// What a sync in another shell, or cron's, brought, said once the bottom line is free (a job's
+// result or a refusal there is read first): in a list longer than the screen new mail is above
+// the rows shown. Counted from the last mail told of, not from the list before the reload, as a
+// change or a read may have read the state again in between. If the reader's own `$` ran before
+// it could be said, its mail is in the number too, though its report named it.
+static void tell_new(reader_t *r) {
+    list_t *l = fslist_list(r->view);
+    uint32_t newest = r->told_uv == mailbox_uidvalidity(r->mb) ? r->told_uid : 0;
+    size_t n = 0, rows = mailbox_rows(r->mb);
+    while (n < rows && mailbox_uid(r->mb, n) > newest)      // the rows are newest first
+        n++;
+    if (n) {
+        char msg[32];
+        snprintf(msg, sizeof(msg), "%u new message%s", (unsigned)n, n == 1 ? "" : "s");
+        list_message(l, msg);
+    }
+    mark_told(r);
 }
 
 // A sync's end: the list as it is now, and the report (or the failure) on the message line.
@@ -511,6 +542,10 @@ static void sync_done(fshost_t *h, reader_t *r, const char *text, size_t len, bo
     if (!said[0])
         snprintf(said, sizeof(said), failed ? "the sync failed" : "synced");
     bool here = reload_after(h, r, true);
+    // The report tells of this sync's mail; another shell's is still owed. Nor if this one was
+    // refused, as the other may be running still, part of its mail on the card already.
+    if (!r->stale && !r->tell && r->syncs_before != mail_sync_count())
+        mark_told(r);
     const char *gone = here ? "" : "the message you were on is gone; ";
     snprintf(msg, sizeof(msg), "%s%.*s", gone, (int)(sizeof(msg) - 1 - strlen(gone)), said);
     list_message(fslist_list(r->view), msg);
@@ -526,6 +561,9 @@ static void sync_job(shell_t *sh, void *arg) {
 static void start_sync(fshost_t *h, reader_t *r) {
     if (!card_ready(h, r))
         return;
+    if (r->syncs != mail_sync_count())      // another shell's, not read yet ($ from a message)
+        r->tell = true;
+    r->syncs_before = mail_sync_count();
     const char *refused = shell_capture_call(r->sh, sync_job, r, SYNC_CAPTURE);
     if (refused) {
         list_message(fslist_list(r->view), refused);
@@ -671,6 +709,7 @@ static bool pager_key(fshost_t *h, void *arg, int key) {
     case 'r':
     case 'g':
     case 'm':
+    case '$':
     case 'J':
     case 'K':
         fshost_close(h, key);
@@ -680,8 +719,8 @@ static bool pager_key(fshost_t *h, void *arg, int key) {
         return true;
     case 'h':
     case '?':                           // the pager's help says `d` pages: here it deletes
-        fshost_message(h, "r reply, g all, m new, d delete, N unread, F flag, s move, J/K other, "
-                          "q back");
+        fshost_message(h, "r reply, g all, m new, d del, N unread, F flag, s move, $ sync, "
+                          "J/K msg, q back");
         return true;
     default:
         return false;
@@ -1333,6 +1372,9 @@ static void client_key(fshost_t *h, fslist_t *v, void *arg, int key, size_t i, b
         fshost_close(h, 0);
     } else if (key == '\t') {
         next_unread(r, l);
+    } else if (key == 'h' || key == '?') {
+        list_message(l, "Enter read, d/u delete, N unread, F flag, s move, r/g/m write, $ sync, "
+                        "q quit");
     } else if (key == '$') {
         start_sync(h, r);
     } else if (key == 'm') {
@@ -1364,6 +1406,7 @@ static uint64_t client_step(fshost_t *h, fslist_t *v, void *arg) {
         part(h, r, FILES_CARD_CHANGED);
         return FSHOST_NOW;
     }
+    int depth = fshost_depth(h);
     if (r->job)
         pump(h, r);
     if (r->window_failed) {
@@ -1377,8 +1420,25 @@ static uint64_t client_step(fshost_t *h, fslist_t *v, void *arg) {
     if (r->stale) {                             // a job ended with the card out
         if (card_of(r) != CARD_SAME)
             return shell_now_us() + EMPTY_RETRY_US;     // looked at again while it is out
+        r->tell |= r->syncs != mail_sync_count();
         reload_after(h, r, true);
     }
+    // Another shell's sync (or cron's) ended since the folder was read: read again, as after `$`.
+    // Not under an open question: the one in Trash keeps only the message's UID, and apply() takes
+    // the UIDVALIDITY of the list as it is, so after a folder's reset "yes" would delete another
+    // message. Nor while a row's number is typed (it would mean another row) or a search runs
+    // (the new rows would stop it). The host steps the list at least every FSHOST_IDLE_US, so it
+    // is seen without a wake. Nor when a job just put the pager or the editor on top: words said
+    // under it could be gone before the list shows again.
+    bool at_rest = fshost_depth(h) == depth && !list_asking(l) && !list_typing(l) &&
+                   !list_busy(l);
+    if (r->syncs != mail_sync_count() && card_of(r) == CARD_SAME && at_rest) {
+        r->tell = true;
+        reload_after(h, r, true);       // the cursor's message gone is said over other words: the
+                                        // next key would act on another one
+    }
+    if (r->tell && at_rest && !list_has_message(l))
+        tell_new(r);
     if (mailbox_rows(r->mb) || card_of(r) != CARD_SAME)
         return FSHOST_NONE;
     // An empty list is read again now and then: another shell's sync, or a read that failed once,
@@ -1405,6 +1465,8 @@ static void client_result(fshost_t *h, fslist_t *v, void *arg, int result) {
         neighbour(h, r, result == 'J');
     } else if (result == 'm') {
         start_compose(h, r);
+    } else if (result == '$') {
+        start_sync(h, r);
     } else if (result)
         act(h, r, result, r->read_uid);
 }
@@ -1529,6 +1591,7 @@ static reader_t *build(shell_t *sh, const char *account, const char *folder, boo
     char both[MAIL_SPEC_MAX + 1 + 2 * TITLE_MAX];
     snprintf(both, sizeof(both), "%s %s", account, r->shown);
     cut_copy(r->title, sizeof(r->title), both);
+    r->syncs = mail_sync_count();
     mailbox_result_t m = mailbox_open(&r->mb, who, maildir, state, reader_keep());
     if (m == MAILBOX_NO_MEMORY || m == MAILBOX_BAD_PATH) {
         snprintf(why, cap, m == MAILBOX_BAD_PATH ? "the folder's name is too long"
@@ -1536,9 +1599,10 @@ static reader_t *build(shell_t *sh, const char *account, const char *folder, boo
         heap_release(HEAP_MAIL, r);
         return NULL;
     }
+    mark_told(r);
     list_source_t src = {.count = src_count, .row = src_row, .attr = src_attr,
                          .window = src_window, .ctx = r};
-    r->view = fslist_new(&reader_client, r, r->title, src, "dNFus$rgm");
+    r->view = fslist_new(&reader_client, r, r->title, src, "dNFus$rgmh?");
     if (!r->view) {
         snprintf(why, cap, "out of memory");
         free_reader(r);

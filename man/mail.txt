@@ -179,9 +179,13 @@ THE READER
     on opening: the list is what the card has, so it works offline. The
     reader holds nothing while it waits for a key: another shell may run
     any mail command meanwhile (the reader's own keys say 'busy' while one
-    runs). It refuses in the background, in a line with |, ; or &&, and
-    without the card. On a board without PSRAM (the Pico 2 W) it uses at
-    most 65 rows of the terminal: a taller one is blank below them.
+    runs), and what another shell's sync, or a scheduled one, brought shows
+    in the list within a second or so of its end, and the bottom line
+    says how many messages are new (after the next key, if it shows
+    something else). The reader refuses in the background, in a line with
+    |, ; or &&, and without the card. On a board without PSRAM (the Pico
+    2 W) it uses at most 65 rows of the terminal: a taller one is blank
+    below them.
 
     The cursor starts on the first unread message and stays on its message
     when the list changes. Unread messages are bold and deleted ones dim.
@@ -214,6 +218,7 @@ THE READER
         m              write a new message: a draft as 'mail compose'
                        makes it, in the editor (also in an empty folder)
         Tab            the next unread message
+        h, ?           the keys, on the bottom line
         q              leave the reader (it stops a sync, a move or a
                        reply's making; during a send it ends the send and
                        says, as the screen comes back, whether the message
@@ -251,9 +256,9 @@ THE READER
     In the message the pager's keys work (Space and b page, j and k scroll,
     / finds) except these, which are the reader's: Left goes back to the
     list; d, N, F, s, r, g and m act on the message and return to the list
-    (r, g and m then open the editor, so the message is closed first); J
-    and K read the next and the previous message; h lists the keys that
-    apply. A
+    (r, g and m then open the editor, so the message is closed first); $
+    returns to the list and syncs the folder; J and K read the next and
+    the previous message; h lists the keys that apply. A
     key that can't act says why in the status row ('deleted: u undeletes',
     'not on the card: $ fetches it'), and nothing is printed; what a sync
     or a move says (its report, 'busy: a mail command is running in
