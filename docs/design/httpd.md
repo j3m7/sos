@@ -146,9 +146,11 @@ For `/~<user>/<path>`:
    it and on the file. Each must be the user's (`st.uid == uid`), and none may have a write bit for group or others (`mode & 022`), sticky or not. A file must be
    a regular one with the read bit for others (decision 10). A target that is a directory
    passes the walk as one, then its `index.html` as a file, or gets the 301.
-5. `fs_open()` with the user's credential, in the same step of the main loop. Nothing on core 0
-   runs between the check and the open, so what was checked is what is opened;
-   `fs_file_id()` is compared with the stat's all the same.
+5. `fs_open()` with the user's credential, in the same step of the main loop as the file's own
+   check. Nothing on core 0 runs between the two, so the file that was checked is the one that is
+   opened; `fs_file_id()` is compared with the stat's all the same. The directories above it were
+   checked in earlier passes (§6) and aren't checked again: only their owner or root could have
+   changed one since, as nobody else may write in them.
 
 Any failure of the file layer is a 404, but no card, no memory, a busy file and a full open-file
 table (503): `FS_INVAL` too, which a name with a `:` gets. The full path can be about 300 bytes
@@ -212,6 +214,10 @@ so once a chunk is written the buffer is free. It is 2 segments (2,920 bytes), o
 **One chunk per pass of the main loop**, connections in turn, so SSH and the console wait for at
 most one card read: about 4 ms at the 719 KB/s measured on the Pico 2 W, plus the lookup
 (*estimate*).
+
+**One name of the path per pass** while a file is looked up (§5): each is a walk from the card's root,
+so a path of many directories checked in one pass would hold the loop for seconds. `httpd check` takes
+the same steps, as a job.
 
 **The loop has to be woken.** It sleeps up to 100 ms, so without a wake a download would crawl at
 one chunk per sleep, about 29 KB/s. The accept, receive and sent callbacks wake it with a class of
