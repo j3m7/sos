@@ -1007,8 +1007,11 @@ that fails is logged as a `daemon` warning, which the next run sends: at most on
 - **The arena (Pico Plus 2 W):** the script's whole limit, taken as one piece when it starts and given
   back when it ends, with an allocator of its own over it. So a script can't grow past what it was
   given, or take memory from the rest of the system as it grows, and `mem` shows the whole arena under
-  `lua`. What the allocator keeps for itself comes out of it: a script gets a little less than its
-  limit. It starts only if the piece is free, and otherwise says what would fit (`not enough free PSRAM
+  `lua`. What the allocator keeps for itself comes out of it, some 10% with many small
+  objects, and so does what is free only in pieces too small to use, so a script that fits a limit
+  tightly on a Pico 2 W needs a larger one here: a test script that ran in 128 KB of the shared heap, dropping 1 KB
+  strings between ones it kept and then building a table of 1,000 names (24 KB in one piece), needs
+  192 KB. It starts only if the piece is free, and otherwise says what would fit (`not enough free PSRAM
   for a script of 4 MB (-m 2976K would fit)`). Beside it the heap holds core 1's stack (32 KB) and a
   block of about 9 KB (the allocator's state and the request and output buffers), above the reserve
   below. PSRAM is slower, and a script chasing pointers there slows core 0 too: `-s` is for a small
