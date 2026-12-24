@@ -649,3 +649,22 @@ allocator when the budget or the heap would refuse a request (`ext4_mem_reclaim`
 allocation lwext4 makes (a block read in a call, a journal's block in a commit, a transaction's
 records) gets the clean blocks, and from `room_for()` with `write_home` true, at the start of a
 call or a transaction, before it refuses one or commits a group early (`src/fs/fs_ext4.c`).
+
+### `src/ext4.c`, `src/ext4_extent.c`, `include/ext4.h`, `include/ext4_extent.h`: room asked for before each block of a write (`ext4_write_room_hook`)
+
+docs/design/ext4.md §12, 33. SOS's addition; offer upstream as an option.
+
+`ext4_fwrite()` allocates all the blocks of its buffer in one transaction. On a card whose free
+blocks are scattered each one changes another group's bitmap and, on a card over 16 GB, another
+block of group descriptors, so what a call holds grows with its length and with the card's state.
+With a small memory budget an allocation in the middle or in the commit was refused, which stops
+all writes until the next mount.
+The hook is asked before each block that isn't there yet, with how many blocks the file's extent
+tree may take for it (`ext4_extent_new_blocks()`). On false the call ends as a short write: EOK and
+the bytes written so far, the file's size set, and the caller writes the rest in a call of its
+own. For the call's first block it is ENOMEM, before anything has changed. Without a hook nothing
+is different.
+A write whose first whole block is refused, or finds the card full, has none to hand to the device:
+`ext4_blocks_set_direct()` was called with a count of 0, which the card's driver refuses. A full
+card was then an I/O error, and the part block written before it was lost. It is no longer called.
+(The missing check is upstream's too.)

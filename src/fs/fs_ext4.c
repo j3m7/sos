@@ -405,10 +405,6 @@ static void group_join(group_use_t use, size_t reserve) {
     ext4_trans_hold(MP, true);
 }
 
-static size_t write_reserve(size_t n) {
-    return n <= FS_EXT4_SHORT_WRITE ? FS_EXT4_RESERVE_WRITE : FS_EXT4_RESERVE_JOIN;
-}
-
 // After the call: `r` is its result, `n` the bytes of file data it wrote. Commits at the size
 // and block limits (the age is fs_background()'s), and when a block came from the heap's reserve,
 // which is not kept past the call. The result to give call_end().
@@ -461,6 +457,30 @@ static int trans_hook(void) {
     }
     call_trans++;
     return EOK;
+}
+
+// ext4_fwrite()'s question before each block it allocates (ext4_write_room_hook), asked of the
+// budget and the heap. Only clean blocks are given back for it: the transaction is open. For a
+// call's first block without the room, write_needs is what to ask for at the start of the next
+// try (write_steps()): the block's need and the inode's block, read before this.
+static size_t write_needs;
+
+static bool write_room_hook(bool first, uint32_t tree) {
+    if (first && !tree)
+        return true;                        // FS_EXT4_RESERVE_WRITE, asked for at the start
+    size_t need = FS_EXT4_RESERVE_BLOCK + tree * FS_EXT4_RESERVE_TREE;
+    for (int trimmed = 0; trimmed < 2; trimmed++) {
+        ext4_mem_stats_t s;
+        ext4_mem_stats(&s);
+        if ((!s.budget || (s.now <= s.budget && s.budget - s.now >= need)) &&
+            ext4_mem_heap_room(need))
+            return true;
+        if (!trimmed)
+            ext4_cache_trim(MP, false);
+    }
+    if (first)
+        write_needs = need + 5 * 1024;
+    return false;
 }
 
 // --- errors and read-only -------------------------------------------------------------------
@@ -1021,22 +1041,35 @@ static fs_err_t e_read(fs_file_store_t *s, void *buf, size_t n, size_t *got) {
     return call_end(r, false);
 }
 
-// The caller's buffer goes to lwext4 in one call (§9.2). A full card writes what fits: FS_NOSPC.
-static fs_err_t e_write(fs_file_store_t *s, const void *buf, size_t n, size_t *put) {
-    e4_file_t *h = hfile(s);
+// The caller's buffer goes to lwext4 in one call (§9.2), or, where one transaction can't hold all
+// the blocks it takes (write_room_hook()), in several, each a transaction's worth. A full card
+// writes what fits: FS_NOSPC. A step that fails leaves what the ones before it wrote.
+static fs_err_t write_steps(e4_file_t *h, const char *buf, size_t n, size_t *put) {
+    fs_err_t err;
+    size_t wc, reserve = FS_EXT4_RESERVE_WRITE;
+    bool again;
     *put = 0;
-    if (ro)
-        return FS_ROFS;
-    size_t wc = 0;
-    call_start();
-    group_join(GROUP_ALLOCS, write_reserve(n));
-    int r = ext4_fwrite(&h->f, buf, n, &wc);
-    r = group_joined(r, wc);
-    *put = wc;
-    if (wc)
-        h->written = true;
-    fs_err_t err = call_end(r, true);
-    return err == FS_OK && wc < n ? FS_NOSPC : err;
+    do {
+        call_start();
+        group_join(GROUP_ALLOCS, reserve);
+        wc = write_needs = 0;
+        int r = ext4_fwrite(&h->f, buf + *put, n - *put, &wc);
+        r = group_joined(r, wc);
+        *put += wc;
+        if (wc)
+            h->written = true;
+        err = call_end(r, true);
+        // The first block needs more than was asked for: nothing is changed yet, so once more with
+        // the figure asked at the start, the group before it committed.
+        again = err == FS_NOMEM && !wc && write_needs > reserve;
+        reserve = again ? write_needs : FS_EXT4_RESERVE_WRITE;
+    } while (again || (err == FS_OK && wc && *put < n));
+    return err == FS_OK && *put < n ? FS_NOSPC : err;
+}
+
+static fs_err_t e_write(fs_file_store_t *s, const void *buf, size_t n, size_t *put) {
+    *put = 0;
+    return ro ? FS_ROFS : write_steps(hfile(s), buf, n, put);
 }
 
 // Zeros from the end of the file to `pos`, a block at a time.
@@ -1052,17 +1085,8 @@ static fs_err_t extend(e4_file_t *h, uint64_t pos) {
     fs_err_t err = FS_OK;
     while (err == FS_OK && h->f.fpos < pos) {
         uint64_t left = pos - h->f.fpos;
-        size_t n = left < chunk ? (size_t)left : chunk;
-        size_t wc = 0;
-        call_start();
-        group_join(GROUP_ALLOCS, write_reserve(n));
-        int r = ext4_fwrite(&h->f, zeros, n, &wc);
-        r = group_joined(r, wc);
-        if (wc)
-            h->written = true;
-        err = call_end(r, true);
-        if (err == FS_OK && wc < n)
-            err = FS_NOSPC;
+        size_t n = left < chunk ? (size_t)left : chunk, wc;
+        err = write_steps(h, zeros, n, &wc);
     }
     ext4_user_free(zeros);
     if (err != FS_OK)
@@ -2074,6 +2098,7 @@ static void let_go(void) {
     }
     ext4_trans_start_hook = NULL;
     ext4_trans_group_hook = NULL;
+    ext4_write_room_hook = NULL;
     ext4_mem_reclaim = NULL;
 }
 
@@ -2125,6 +2150,7 @@ static fs_mount_t e_mount(fs_why_t *why, const char **kind, const char **refusal
     ext4_time_hook = time_hook;
     ext4_trans_start_hook = trans_hook;
     ext4_trans_group_hook = group_hook;
+    ext4_write_room_hook = write_room_hook;
     ext4_mem_reclaim = reclaim_cache;
     r = ext4_mount(DEV, MP, false);
     if (r == EOK) {
