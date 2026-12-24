@@ -45,6 +45,7 @@ static void reset(void) {
 }
 
 static uint32_t next_id = 100;
+static bool with_pty;                           // the next login asks for a terminal
 static ssh_shell_t *login(unsigned slot, const uint8_t *key, size_t len, uint16_t uid) {
     ssh_session_t *ss = &sessions[slot];
     memset(ss, 0, sizeof(*ss));
@@ -54,6 +55,7 @@ static ssh_shell_t *login(unsigned slot, const uint8_t *key, size_t len, uint16_
     memcpy(ss->auth_key, key, len);
     ss->auth_key_len = (uint16_t)len;
     ss->auth_user = uid;
+    ss->pty = with_pty;
     sshd_poll();
     CHECK(slot_shell[slot] != NULL);
     return slot_shell[slot];
@@ -99,6 +101,23 @@ TEST(the_greeting_lists_nothing_for_the_same_user_on_another_key) {
     login(1, key_b, sizeof(key_b), bob_uid);        // bob, but key B
     CHECK(strstr(stub_printed, "logged in as bob (key desktop)"));
     CHECK(!strstr(stub_printed, "make all"));
+}
+
+// The message of the day is for people: after the greeting on a terminal, never in the output of a
+// piped `ssh -T`. And no banner before the login, which scp and sftp would show.
+TEST(the_motd_is_shown_on_a_terminal_only) {
+    reset();
+    CHECK(server->banner == NULL);
+    forget_output();
+    login(0, key_a, sizeof(key_a), alice_uid);
+    CHECK(strstr(stub_printed, "logged in as alice"));
+    CHECK(!strstr(stub_printed, "(motd)"));
+    forget_output();
+    with_pty = true;
+    login(1, key_a, sizeof(key_a), alice_uid);
+    with_pty = false;
+    const char *who = strstr(stub_printed, "logged in as alice");
+    CHECK(who && strstr(who, "(motd)"));
 }
 
 // Sites: `attach` (the list), `attach d<n>`, and the completion words (sshd_attach_values()).
@@ -253,6 +272,7 @@ TEST(an_attached_shell_keeps_its_user) {
 int main(void) {
     RUN(the_greeting_lists_only_the_same_users_detached_shells);
     RUN(the_greeting_lists_nothing_for_the_same_user_on_another_key);
+    RUN(the_motd_is_shown_on_a_terminal_only);
     RUN(attach_and_its_words_know_only_the_same_users_detached_shells);
     RUN(the_words_of_attach_are_the_same_users);
     RUN(attach_takes_over_only_the_same_users_live_session);

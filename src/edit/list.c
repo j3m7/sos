@@ -24,6 +24,12 @@ static void changed(list_t *l) {
     screen_changed(&l->scr);
 }
 
+// Only the status row changed. The list's rows aren't asked for again: they may cost the source a
+// read of the card each, and a search changes the words many times.
+static void status_changed(list_t *l) {
+    screen_row_changed(&l->scr, l->scr.rows - 1);
+}
+
 // Rows of the list on screen: all but the bottom row.
 static size_t text_rows(const list_t *l) {
     return (size_t)(l->scr.rows - 1);
@@ -52,8 +58,8 @@ void list_resize(list_t *l, int rows, int cols) {
     screen_resize(&l->scr, rows, cols);
 }
 
-// The setters draw only when what is shown changes: a frame asks the source for every row on
-// screen, and a program may set the same words at every step.
+// The setters draw only when what is shown changes: a program may set the same words at every
+// step.
 void list_message(list_t *l, const char *msg) {
     char was[PROMPT_MSG_MAX];
     memcpy(was, l->prompt.msg, sizeof(was));
@@ -76,7 +82,7 @@ void list_set_status(list_t *l, const char *text) {
     utf8_copy(now, sizeof(now), text ? text : "");
     if (strcmp(now, l->status)) {
         strcpy(l->status, now);
-        changed(l);
+        status_changed(l);
     }
 }
 
@@ -373,8 +379,8 @@ void list_step(list_t *l, uint64_t now_us) {
     scan_some(l);
     if (l->scan.on && now_us - l->scan.shown_us >= LIST_PROGRESS_US) {
         l->scan.shown_us = now_us;
-        changed(l);                         // the progress, not at every step: a frame asks for
-    }                                       // every row on screen again
+        status_changed(l);                  // the progress, not at every step
+    }
 }
 
 // --- keys ----------------------------------------------------------------------------------------
