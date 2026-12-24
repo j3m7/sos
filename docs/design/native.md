@@ -402,104 +402,161 @@ host like the rest of SOS.
 
 Programs written in C and built on the PC run from the card. All of it is behind a build option,
 `SOS_FEATURE_NATIVE`, off in every preset and refused for any board but the Plus 2 W, until the user
-wants it in normal images.
+wants it in normal images. An independent review against the code and the compiler's source is folded in.
 
 ### 12.1 The loader
 
-The format is YAFF version 6 of the pinned compiler (§6), executables only. The work is split by who
-could be hurt by a mistake:
+The format is YAFF version 6 of the pinned compiler (§6). An executable of its, linked against archives
+only, imports nothing, and nothing patches its code. The file is, in this order: the header, its name,
+the architecture section, the tables, then code, PLT, constants, data and the table of addresses (the
+GOT). `.bss` lies between data and GOT and isn't in the file. Code finds its data through r9, which holds
+**the GOT's address**.
 
-- **The runner reads the header and nothing else.** From it alone it works out the layout: code (with
-  the constants the format shares) in one region, then data, `.bss`, the table of addresses, heap and
-  stack in the other. This is a pure function of the header, the file's size and the arena's size. It
-  is where a hostile file meets privileged code, so it is small and gets a fuzzer with the first PR.
-- **It refuses:** another magic, version, machine or module type; a program that imports a symbol or a
-  library; required hardware the box keeps closed (the double coprocessor); a section outside the file;
-  a sum that overflows; an alignment that isn't a power of two up to 4096; an entry outside the code;
-  a layout that leaves less than 4 KB of stack; a file that shrank while it was read.
-- **The addresses are fixed up inside the box.** A small routine of the firmware's is copied in after
-  the program's code. It is the first thing that runs, unprivileged and under the program's own MPU
-  table. It reads the file's relocations from the program's data region, patches the data, clears them
-  and jumps to the entry. A hostile table makes it fault or damage its own program, as a wrong pointer
-  in the program itself would. It checks its bounds all the same, to say "damaged" and not "fault".
-- **Code is never patched**, so §6's "seal" isn't needed: the format's relocations are all in data, and
-  a file with one in the code is refused by the routine.
-- **Reading goes through core 0** in pieces of 4 KB, opened once with the starter's credential and
-  `FS_O_EXEC` (read and execute, permissions.md §4). The whole arena is cleared before the first piece.
+**The runner reads the header and the first 12 bytes of the architecture section, nothing else.** From
+them, the file's size and the arena's it works out the layout, in one pure function. That is where a
+hostile file meets privileged code, so it is small and has a fuzzer from its first PR.
+
+| Region | Contents |
+|---|---|
+| Code | code, PLT, the shared constants (`const_rodata_length`), the fix-up routine |
+| Data | the rest of the data, `.bss`, GOT, the file's tables until they are used, heap, stack |
+
+**Refused:**
+- another magic, version, machine or module type; code and data not separate; no code, or an entry
+  (without its Thumb bit) outside it;
+- an import: a library, or more than the one empty symbol every file has. A copy relocation, an
+  `init_length` other than 0;
+- required hardware the box keeps closed: the double coprocessor. Doubles are done in software at first,
+  so the build uses the matching option of the compiler;
+- a section or a table outside the file, or past `debug_offset` when there is debug data (it is never
+  loaded); constants longer than the data; a GOT that isn't whole entries of 8 bytes; a sum that
+  overflows;
+- a `data_alignment` that isn't a power of two up to 4096, or its offset not below it. The data region
+  starts on the MPU's 32 bytes, and the data at the first address in it with the asked offset;
+- less than 4 KB of stack or no room for the tables; a file that shrank while it was read.
+
+`stack_size` is honoured (its "default" value means 32 KB). `heap_size` isn't: the heap is what is left,
+and the arena's size comes from the command line (§6). The hot-text hint is ignored.
+
+**The addresses are fixed up inside the box**, by a small routine of the firmware's. It is the first
+thing that runs, unprivileged, under the program's own MPU table. In the format's order:
+1. every GOT entry that holds a link-time address is moved to where its section is;
+2. the symbol relocations, against the program's own exports: a program has them although nothing imports
+   from it, since the linker makes them for its global names;
+3. the local relocations, the constants' anchor (GOT entry 3) among them;
+4. the data relocations, those that go through the GOT included.
+
+A target below `const_rodata_length` is in the code region, and a patch there is refused. Then the routine
+clears the tables, sets r9 and jumps to the entry. A hostile table makes it fault or damage its own
+program, as a wrong pointer in the program would. It checks its bounds all the same, to say "damaged" and
+not "fault".
+- **It may use nothing outside itself**, not even a `memcpy` the compiler puts in: the firmware's code
+  can't be reached from the box. The build checks that its object refers to nothing else.
+- **Nothing needs §6's "seal"**: the code is read-only and executable from the program's first instruction.
+
+**Reading goes through core 0** in pieces of 4 KB from one open file, opened with the starter's credential
+and `FS_O_READ | FS_O_EXEC` (permissions.md §4). The whole arena is cleared before the first piece.
 
 ### 12.2 A call, step by step
 
 What the program gives is hostile. What the runner passes on is checked again on core 0, so that a
-mistake in one of the two isn't enough.
+mistake in one of the two isn't enough. The program doesn't run while its call is served, and it has no
+way to a DMA channel, so what was checked stays as it was.
 
 | Where | What is checked |
 |---|---|
-| Runner (core 1, privileged) | the frame is in the program's data (`box_frame()`); the number is known; every span is in the program's memory, readable or writable as needed (`box_may()`); a path ends with a zero byte within 256 bytes. Then it **copies** into the mailbox. Results are copied back after a second `box_may()` of the same words, which it kept |
-| Core 0 | takes a copy of the request's words first, and uses only that; number, length (at most 4 KB), flags (unknown bits are refused), `whence` and offset; a handle is an index into its own table, in range and open, of the right kind (file or directory); the path as any path of a script's |
+| Runner (core 1, privileged) | the frame is in the program's data (`box_frame()`); the number is known; every span is in the program's memory, readable or writable as needed (`box_may()`), of no length too, before it is touched; a path's zero byte is looked for only up to 256 bytes and the end of its region. Then it **copies** into the mailbox |
+| Core 0 | copies the request's words first and uses only the copy; number, length (at most 4 KB), flags (unknown bits are refused), `whence`, offset; a handle is an index into its own table, in range, open and of the right kind; the path as any path of a script's |
 
-- **No pointer crosses.** The mailbox has numbers and bytes. Its answer has a length, and the runner
-  checks that against what the program asked for before it copies.
-- **Nothing leaks in an answer.** Structures for a program (`stat`, a directory entry) are types of
-  their own with fixed layouts, zeroed before they are filled. Inode numbers are given; addresses never.
-- **Errors** are the usual C numbers, from one table. A number that isn't known gives `ENOSYS`.
-- **Long calls.** A `read` or `write` moves at most 4 KB and says how much it did; the library loops.
-  So core 0 never works on one request for longer than one block takes.
+- **No pointer crosses.** The mailbox has numbers and bytes. Its answer has a length, which the runner
+  checks against what the program asked for before it copies.
+- **A request is published by writing its number last.** Core 0 serves none once the task is cut or done,
+  and drops the answer to one it was working on. One that takes several passes (standard input, a pipe)
+  is cancelled then.
+- **Nothing leaks in an answer.** The structures a program gets are types of their own with fixed layouts,
+  zeroed before they are filled.
+- **Errors** are the usual C numbers, from one table that covers every `fs_err_t`. An unknown call number
+  gives `ENOSYS`.
+- **No call works for long.** A `read` or `write` moves at most 4 KB and says how much it did.
 
-### 12.3 Open files
+### 12.3 Files
 
-- **The table is core 0's**: 10 files and 2 directories for the program, beside handles 0 to 2. The
-  layer's 32 handles and 16 files are shared by the whole system, and 12 of those files are for ordinary
-  users (permissions.md §11). A compiler with 10 open leaves 2 to everyone else, who then get "too many
-  open files". Raising the layer's 16 is decided with the compiler (phase 4), when its need is measured.
-- **`write` with append** goes to the end at each call, which `fs.h` doesn't do by itself. Removing or
-  replacing a file that is open is refused (`EBUSY`), unlike on Linux; the library's temporary files
-  must not count on it.
-- **When the program ends, however it ends**, core 1 is held first. Then core 0 closes every handle,
-  one per pass of its loop, before the memory goes back. What was written stays, as after a killed
-  program elsewhere: no file is removed or rolled back, and one that was being written may be
-  incomplete. An error at a close is printed. The next program can't start before it is done.
-- **The card pulled out** makes each handle stale; calls on it then give `EIO`.
+- **The table is core 0's own:** 6 files and 2 directories for a program, beside handles 0 to 2. The layer
+  has 16 files for the whole system, 12 of them for ordinary users (permissions.md §11), so 6 are left to
+  the others. The compiler needs 10 (§5): that is decided in phase 4, with the layer's 16.
+- **Positions are kept by core 0**, not by the layer. `lseek` only changes a number. The layer's seek past
+  the end writes zeros to the card for the whole gap in one call, which for gigabytes would hold up the
+  board, SSH included. So the table never seeks past the size, and a write behind a gap first fills it
+  with 4 KB per request, returning "nothing written yet" to the library until it is full.
+- **What `fs.h` doesn't do as C expects**, settled here:
+
+| Call | How |
+|---|---|
+| `open` to append | the position is the size at each write |
+| `open` with a mode | made with `FS_O_EXCL` first; only if this call made the file, `fs_set_mode()` with the mode under 022 |
+| `open` to empty a file that must exist | a check, then create and empty: the layer refuses emptying without creating |
+| `rename` | with `FS_RENAME_REPLACE` |
+| `unlink` | refuses a directory: the layer's remove takes an empty one |
+| `fstat` | new in the layer, by the open file; asking by the path is wrong after a rename |
+| `access` | `fs_stat()` and the rule of `fs_access_ok()` for the starter |
+| a relative path | against the directory the program was started in; there is no `chdir` |
+
+- **An open file is locked, unlike on Linux.** One open to write can't be opened by anyone else, even to
+  read; one that is open can't be removed or replaced, but for a reader root or the owner takes it from.
+  These give `EBUSY`, and a reader that lost its file `ESTALE`. A card pulled out gives `EIO`.
+- **When the program ends, however it ends**, core 1 is held first. Then core 0 closes the program's own
+  handles, one per pass of its loop (`fs_close_owner()` can't: every credential is core 0's), and only
+  then frees the memory. What was written stays, as after a killed program elsewhere: nothing is removed
+  or rolled back. An error at a close is printed. No other core 1 task starts before that is done.
 
 ### 12.4 Starting and stopping
 
-- **Who:** `/sys/bin/native` is `root:root` 0700 (§8). Nobody but root starts a program until root gives
-  the gate to a group. The program runs as the user who started it, root's as "nobody" (§10, question
-  1), and the gate is tested again for a program started by its name.
-- **Arguments** are copied onto the program's stack before the start: at most 32 words and 4 KB, with an
-  empty environment but for `HOME`, `USER` and `PWD`.
-- **Ctrl-C and `core1 stop`:** there are no signals, so a program can't clean up. It is asked at its next
-  call. One that makes none is cut off after 1 s by resetting core 1, which can't leave a lock behind:
-  the program holds none, and the runner's own work between two calls is short.
-- **Without a stop** a program may run for as long as it likes. The `core1` health check doesn't warn.
-- **Its output** goes through a ring, as a script's does, and stops the program while it is full.
+- **Who:** `/sys/bin/native` is made `root:root` 0700, with the record of a later `chmod` that groups.md §5
+  describes. Nobody but root starts a program until root gives the gate to a group. The program runs as
+  its starter, root's as "nobody" (question 1). The credential is copied at the start and kept by core 0.
+  Starting by name tests the same gate.
+- **Not from cron or the boot script:** `native` refuses there, since a schedule can hold any command line.
+- **Memory:** `-m` as for a script, with the same ceiling and the same reserve.
+- **Arguments** are put on the program's stack: at most 32 words and 4 KB. Its environment is `USER` (the
+  user it runs as), `HOME` if that user has one, and `PWD`.
+- **Ctrl-C and `core1 stop`:** there are no signals, so a program can't clean up, and a half-written file
+  stays. It ends at its next call, a wait for input or a `sleep` included: those look for the stop
+  themselves, since the stop rule leaves a task alone at an idle prompt. One that makes no call is cut off
+  after 1 s. The kind is boxed with a patience of 1 s and never says it made progress, so the runner's one
+  way of cutting a task off does it, with its check that no lock is held; `core1 box`'s direct reset isn't
+  used.
+- **Who may stop and see it:** its starter and root, as for scripts. `user del` stops the user's program,
+  as it stops their script. A program started with `&` is a job of its session and ends with it.
+- **Without a stop** a program may run for as long as it likes, and the `core1` health check doesn't warn.
+- **Its output** goes through a ring, as a script's does, and the program waits while it is full.
 
 ### 12.5 The other repository
 
-The C library, the startup code, the example programs and the build script for the PC, later the
-compiler and its patch. Private, made with the first of them (question 4). `LICENCES.md` there lists
-each file taken over: where from, which commit, its licence. A file whose licence isn't clear or isn't
-compatible stays out. The list of calls is SOS's: one header, copied there with its version.
+The C library, the startup code, example programs and the build script for the PC, later the compiler and
+its patch. Private (question 4), made with the first code for it. `LICENCES.md` there lists each file
+taken over: where from, which commit, its licence. A file whose licence isn't clear or doesn't fit stays
+out. The list of calls is SOS's: one header, copied there with its version.
 
-### 12.6 The PRs
+### 12.6 The steps
 
 | | What | Tested |
 |---|---|---|
-| 1 | The header's check and the layout, and the fix-up routine as plain C. Nothing calls them | host tests with files the pinned compiler made, damaged in every field; a fuzzer for each of the two |
-| 2 | Core 0's side of the calls: the table of open files, the checks, the errors | host tests over the RAM disk; a fuzzer that sends sequences of hostile requests |
-| 3 | The runner: loading, arguments, the mailbox, `native <file>`, the gate, stopping, output and input; the build option | host tests of the parts; the 39 programs of phase 2 again, and new hostile ones for the calls |
-| | The other repository's first part: startup code, the library cut to the calls, small examples | built on the PC |
-| | **First run on a board**: hostile programs, then real ones; what is measured in §9 | asked for before, like phase 2's |
-| 4 | Starting by name, `which`, pipes, `&`; the man page | host tests, a short board run |
+| A | The other repository: a script that builds the pinned compiler on the PC, the smallest startup code, three small programs. Their files are taken apart, and §12.1 corrected by what is found | on the PC |
+| PR 1 | The layout function and the fix-up routine. Nothing calls them. A's files as fixtures, with their source and licence, since CI has no such compiler | host tests, each field damaged; a fuzzer for each of the two; the build's check of the routine |
+| PR 2 | Core 0's side of the calls: the table of files, the checks, the errors; `fstat` in the layer | host tests over the RAM disk; a fuzzer that sends sequences of hostile requests |
+| PR 3 | The runner: loading, the mailbox, `exit` and `write`; `native <file>` and its gate, `core1` and `core1 stop`, `user del`, the refusal in cron; the build option | host tests of the parts; phase 2's 39 programs moved to the shared switch |
+| | **First run on a board:** hostile files and calls, then the three programs. Asked for before, as phase 2's was | dev-3 |
+| PR 4 | The file calls, arguments, standard input, time; the library cut to the calls | host tests; hostile programs, one per call |
+| | **Second run:** a program that reads and writes files; what §9 asks to measure | dev-3 |
+| PR 5 | Starting by name, `which`, pipes, `&`; the man page | host tests, a short board run |
 
-Each PR has a review of its own, for PRs 1 to 3 with an eye on security. Phase 3 is over when a program
-that reads and writes files runs from the shell, every hostile one ends only itself, and what §9 asks to
-measure is in this note.
+Each PR has a review of its own, PRs 1 to 4 with an eye on security. Phase 3 is over when a program that
+reads and writes files runs from the shell, every hostile one ends only itself, and the measurements are
+in this note.
 
 ### 12.7 Not verified
 
-- The format is from the pinned compiler's source (commit c79fd48), not from files taken apart yet:
-  that data relocations alone are left in a program linked without shared libraries, and how the code
-  finds its data (register r9), are checked with real files in PR 1.
+- §12.1 is from the source of the pinned compiler (commit c79fd48), read and not yet compared with a file
+  it made. Step A does that before any code of the loader.
 - That 10 open files are enough for the compiler was counted on the PC (§5).
-- That a reset of core 1 while the runner copies a request leaves nothing behind on core 0 is a claim
-  about code not written; PR 3's review looks at it.
+- Whether the library copes with files that are locked while open (§12.3): PR 4 shows it.
