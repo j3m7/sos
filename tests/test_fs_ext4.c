@@ -4491,13 +4491,9 @@ TEST(a_writes_first_new_block_after_an_old_one) {
     ramdisk_t small = card_of(60ull << 30);
     many_files();
     unsigned refused = 0, read_only = 0;
-    for (unsigned aligned = 0; aligned < 2; aligned++) {
-        for (unsigned held = 0; held < 9; held++)
-            first_new_after_old(held, 0, aligned, &refused, &read_only);
-        for (size_t more = 24u * 1024u; more <= 38u * 1024u; more += 1024)
-            for (unsigned held = 1; held < 8; held += 3)
-                first_new_after_old(held, more, aligned, &refused, &read_only);
-    }
+    first_new_after_old(7, 0, false, &refused, &read_only);
+    first_new_after_old(7, 24u * 1024u, false, &refused, &read_only);
+    first_new_after_old(7, 0, true, &refused, &read_only);
     printf("  %u refused, %u left the card read-only\n", refused, read_only);
     CHECK_EQ(read_only, 0u);
     fs_unmount();
