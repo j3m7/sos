@@ -56,6 +56,7 @@
 #include "mail/outbox.h"
 #include "mail/reply.h"
 #include "mail/smtp.h"
+#include "mail/smtp_conn.h"
 #include "mail/store.h"
 #include "mail/sync.h"
 #include "shell/termtext.h"
@@ -533,6 +534,7 @@ typedef struct {
     // The send.
     tls_conn_t *tls;
     smtp_t *m;
+    starttls_t *clear;                  // smtp_conn_poll()'s
     outbox_source_t *src;
     bool started, sending, settled;
     const char *why;                    // why not sent, when no server refusal says it
@@ -564,6 +566,7 @@ static void job_free(send_job_t *j) {
         outbox_source_close(j->src);
         heap_release(HEAP_MAIL, j->src);
     }
+    smtp_conn_drop(&j->clear);
     tls_close(j->tls);
     if (j->imap) {
         mail_session_wipe(j->imap);
@@ -633,10 +636,8 @@ static void ask_ready(shell_t *sh, const mail_send_ready_t *r, void *arg) {
         shell_printf(sh, "... (more)\n");
     shell_printf(sh, "-----\n");
     // What was typed while the build ran must not answer: the envelope hasn't been read yet.
-    if (!shell_in_background(sh)) {    // a background job's input is the foreground's (jobs.md)
-        memset(sh->ahead.buf, 0, sizeof(sh->ahead.buf));
-        sh->ahead.len = 0;
-    }
+    if (!shell_in_background(sh))         // a background job's input is the foreground's (jobs.md)
+        shell_ahead_drop(sh);
     // Bound by its number, not its address: a freed block can come back as another question's.
     shell_ask(sh, "Send? Type yes: ", false, on_answer, (void *)(uintptr_t)r->seq);
 }
@@ -1060,7 +1061,7 @@ static bool send_step(shell_t *sh, void *arg, bool cancel) {
         return false;
     }
     if (!j->started) {
-        tls_state_t st = tls_poll(j->tls);
+        tls_state_t st = smtp_conn_poll(j->tls, &j->clear);
         if (st == TLS_FAILED || st == TLS_CLOSED) {
             j->why = tls_error(j->tls);         // lives until job_free() closes the connection
             report(sh, j);
@@ -1074,8 +1075,8 @@ static bool send_step(shell_t *sh, void *arg, bool cancel) {
         char pw[MAIL_PASSWORD_MAX + 1];
         const char *err = mailkey_open(&j->p->a, pw, sizeof(pw));
         mail_io_t io = {io_read, io_write, j->tls};
-        bool ok = !err && smtp_start(j->m, &io, j->p->a.user, pw, strlen(pw),
-                                     from_domain(j->p->a.from), now_ms());
+        bool ok = !err && smtp_conn_login(&j->p->a, j->m, &io, pw, strlen(pw),
+                                          from_domain(j->p->a.from), now_ms());
         keyprov_wipe(pw, sizeof(pw));
         j->started = true;
         if (!ok) {
@@ -1150,6 +1151,7 @@ static const char *account_changed(const pending_t *p) {
     bool changed = err != NULL ||
                    strcmp(now->host, p->a.host) || now->port != p->a.port ||
                    strcmp(now->smtp, p->a.smtp) || now->smtp_port != p->a.smtp_port ||
+                   now->smtp_starttls != p->a.smtp_starttls ||
                    strcmp(now->user, p->a.user) || strcmp(now->from, p->a.from) ||
                    now->sent_append != p->a.sent_append || now->sealed_len != p->a.sealed_len ||
                    memcmp(now->sealed, p->a.sealed, now->sealed_len) != 0;
@@ -1215,8 +1217,7 @@ static void answer_yes(shell_t *sh) {
     if (j)
         j->m = heap_zalloc_in(HEAP_MAIL, HEAP_INTERNAL, sizeof(*j->m));    // secret (psram.md §3.3)
     if (j && j->m)
-        j->tls = tls_open(pending->a.smtp, pending->a.smtp_port, NULL, CONNECT_TIMEOUT_MS,
-                          TLS_USER);
+        j->tls = smtp_conn_open(&pending->a, CONNECT_TIMEOUT_MS);
     if (!j || !j->m || !j->tls) {
         fail(sh, "mail send", NULL, "out of memory (not sent)");
         if (j) {

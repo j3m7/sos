@@ -65,7 +65,7 @@ the last two (docs/design/tls-roots-add.md §4.1, §4.3).
 
 With `opts.clear_first` the connection stops in `TLS_CLEAR` between `TLS_CONNECTING` and
 `TLS_HANDSHAKE`, for a protocol that asks for TLS in the clear (STARTTLS,
-[docs/design/email.md](../../docs/design/email.md) §10; nothing uses it yet). `tls_clear_read()` and
+[docs/design/email.md](../../docs/design/email.md) §10: `src/mail/smtp_conn.c`). `tls_clear_read()` and
 `tls_clear_write()` work in that state only, `tls_read()` and `tls_write()` don't, so nothing meant
 for TLS can go out before it. `tls_start_tls()` begins the handshake, and refuses if the server has
 sent anything that wasn't read; `tls_clear_fail()` ends the connection with the caller's reason. The

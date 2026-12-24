@@ -592,7 +592,7 @@ so a test build lets them change without a rebuild or a reflash:
   build again.
 - **Between today's figure and a compiled ceiling.** Limits that size a fixed array
   (`DT_CHUNKS`'s 64 chunk pointers in the directory tables, tar's `SEEN_BLOCKS`) have the array
-  sized for the ceiling in test builds. Lua's limit (`lua_job.mem_limit`) and gzip's settings
+  sized for the ceiling in test builds. Lua's limit (`script_job.mem_limit`) and gzip's settings
   (`deflateInit2()`'s arguments) are already chosen per run.
 - `mem` marks a changed limit (`limit: lua 524288 bytes (test; default 131072)`), so a
   measurement's output records the limits it ran under.

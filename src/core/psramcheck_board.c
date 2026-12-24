@@ -27,7 +27,7 @@
 #include "hardware/regs/addressmap.h"
 #include "hardware/xip_cache.h"
 #if SOS_HAVE_LUA
-#include "lua/lua_host.h"
+#include "script/script_host.h"
 #endif
 #include "pico/time.h"
 
@@ -127,7 +127,7 @@ static void give_back(march_t *m) {
 
 static bool script_in_psram(void) {
 #if SOS_HAVE_LUA
-    return lua_host_in_psram();
+    return script_host_in_psram();
 #else
     return false;
 #endif
@@ -220,7 +220,7 @@ health_step_t psramcheck_march_step(void **state, bool cancel, health_result_t *
         // asking more than the default may be refused meanwhile ("not enough free PSRAM"), as
         // it would be with the pool that full.
         size_t arena = core1_mem_piece(memlimit_get(MEMLIMIT_LUA_PSRAM));
-        if (!lua_host_in_psram() && heap_pool_largest_free(HEAP_POOL_PSRAM) >= arena)
+        if (!script_host_in_psram() && heap_pool_largest_free(HEAP_POOL_PSRAM) >= arena)
             m->r.kept = arena;
 #endif
         m->t0 = time_us_64();
