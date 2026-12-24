@@ -164,6 +164,7 @@ static void check_fails_eio(void) {
     fs_why_t why;
     CHECK_EQ(mount(&why), FS_MOUNT_FAILED);
     CHECK_EQ(why.code, EIO);
+    CHECK(why.words && !strcmp(why.words, "the journal or the volume is damaged"));
 }
 
 // --- the journal's start ------------------------------------------------------------------------
@@ -332,7 +333,12 @@ static uint8_t *log_one(uint32_t to) {
     return journal(2);
 }
 
-TEST(a_logged_superblock_of_the_same_layout_is_replayed) {
+// A log whose one block is the superblock's: block 0 or, with 1 KB blocks, block 1.
+static uint8_t *log_superblock(void) {
+    return bs == 1024 ? log_one(1) : log_one(0) + 1024;
+}
+
+static void same_layout(const ext4_format_params_t *p) {
     static const struct { unsigned off; uint32_t xor_bits; } cases[] = {
         { 0, 0 },
         { 0x0C, 0x00000001 },   // free blocks: counted anew by the recovery
@@ -340,8 +346,8 @@ TEST(a_logged_superblock_of_the_same_layout_is_replayed) {
         { 0x64, 0x00000002 },   // large_file, which Linux sets at the first such file
     };
     for (size_t i = 0; i < sizeof cases / sizeof cases[0]; i++) {
-        fresh(&ext4_format_default);
-        uint8_t *sb = log_one(0) + 1024;
+        fresh(p);
+        uint8_t *sb = log_superblock();
         le_put(sb + cases[i].off, le(sb + cases[i].off) ^ cases[i].xor_bits);
         const uint32_t want = le(sb + 0x64);
         check_mounts();
@@ -354,7 +360,12 @@ TEST(a_logged_superblock_of_the_same_layout_is_replayed) {
     }
 }
 
-TEST(a_logged_superblock_of_another_layout_ends_the_mount) {
+TEST(a_logged_superblock_of_the_same_layout_is_replayed) {
+    same_layout(&ext4_format_default);
+    same_layout(&ext4_format_small);
+}
+
+static void another_layout(const ext4_format_params_t *p) {
     static const struct { unsigned off; uint32_t xor_bits; } cases[] = {
         { 0x00, 0x00000100 },   // inodes
         { 0x04, 0x01000000 },   // blocks
@@ -373,8 +384,8 @@ TEST(a_logged_superblock_of_another_layout_ends_the_mount) {
         { 0xFC, 0x00400000 },   // descriptor size
     };
     for (size_t i = 0; i < sizeof cases / sizeof cases[0]; i++) {
-        fresh(&ext4_format_default);
-        uint8_t *sb = log_one(0) + 1024;
+        fresh(p);
+        uint8_t *sb = log_superblock();
         le_put(sb + cases[i].off, le(sb + cases[i].off) ^ cases[i].xor_bits);
         static uint8_t before[1024];
         memcpy(before, rd.image + 1024, sizeof before);
@@ -385,12 +396,124 @@ TEST(a_logged_superblock_of_another_layout_ends_the_mount) {
     }
 }
 
+TEST(a_logged_superblock_of_another_layout_ends_the_mount) {
+    another_layout(&ext4_format_default);
+    another_layout(&ext4_format_small);
+}
+
 // With 1 KB blocks the superblock is block 1, and block 0 is never logged.
 TEST(a_logged_block_0_of_1_kb_ends_the_mount) {
     fresh(&ext4_format_small);
     log_one(0);
     check_fails_eio();
     done();
+}
+
+// --- a replay that can't write --------------------------------------------------------------------
+
+// Each write of a mount that replays a log failed once. The mount fails and the next one replays
+// the log, or it succeeds with the logged block in its place on the card, not in memory only.
+static void replay_write_fails(const ext4_format_params_t *p) {
+    unsigned failed = 0;
+    for (uint64_t n = 1; n < 100; n++) {
+        fresh(p);
+        uint32_t to = IMAGE_BYTES / bs / 2;
+        while (!is_free(to))
+            to++;
+        memset(log_one(to), 0x5A, bs);
+        const uint64_t before = rd.writes;
+        rd.fail_write_from = before + n;
+        rd.fail_write_count = 1;
+        fs_why_t why;
+        const fs_mount_t m = mount(&why);
+        const bool reached = rd.writes >= before + n;
+        rd.fail_write_from = 0;
+        if (m != FS_MOUNTED) {
+            CHECK_EQ(m, FS_MOUNT_FAILED);
+            CHECK_EQ(why.code, EIO);
+            CHECK(why.words && !strcmp(why.words, "the card failed a read or write"));
+            failed++;
+            check_mounts();
+        }
+        CHECK_EQ(block(to)[0], 0x5A);
+        CHECK_EQ(block(to)[bs - 1], 0x5A);
+        fs_unmount();
+        check_clean();
+        done();
+        if (!reached)
+            break;
+    }
+    CHECK(failed > 1);
+}
+
+TEST(a_replay_that_cant_write_ends_the_mount) {
+    replay_write_fails(&ext4_format_default);
+    replay_write_fails(&ext4_format_small);
+}
+
+// The recovery alone, each of its writes failed once: every one is an error, the last, of the
+// journal's superblock, too.
+TEST(a_recovery_returns_every_failed_write) {
+    unsigned failed = 0;
+    for (uint64_t n = 1; n < 100; n++) {
+        fresh(&ext4_format_default);
+        uint32_t to = IMAGE_BYTES / bs / 2;
+        while (!is_free(to))
+            to++;
+        memset(log_one(to), 0x5A, bs);
+        CHECK_EQ(ext4_device_register(&rd.bd, "sd"), EOK);
+        CHECK_EQ(ext4_mount("sd", MP, false), EOK);
+        const uint64_t at = rd.writes + n;
+        rd.fail_write_from = at;
+        rd.fail_write_count = 1;
+        const int r = ext4_recover(MP);
+        const bool reached = rd.writes >= at;
+        rd.fail_write_from = 0;
+        CHECK_EQ(r, reached ? EIO : EOK);
+        failed += reached;
+        CHECK_EQ(ext4_umount_drop(MP), EOK);
+        CHECK_EQ(ext4_device_unregister("sd"), EOK);
+        ramdisk_close(&rd);
+        if (!reached)
+            break;
+    }
+    CHECK(failed >= 3);         // the block, the volume's superblock, the journal's
+}
+
+// --- a volume that has a block of the journal as its own --------------------------------------------
+
+// A directory whose block is one of the log's, which a commit then writes: refused, or done, with
+// no memory used after it is freed (ASan).
+static void block_of_the_log(const ext4_format_params_t *p) {
+    unsigned refused = 0;
+    for (uint32_t n = 1; n <= 24; n++) {
+        fresh(p);
+        check_mounts();
+        CHECK_EQ(fs_mkdir(&FS_ROOT, "/d"), FS_OK);
+        fs_unmount();
+        // The new directory: the one inode of the first after the reserved whose links are 2.
+        uint32_t ino = 11;
+        const uint8_t *in;
+        do
+            in = inode_at(++ino);
+        while (ino < 20 && !((in[1] & 0xF0) == 0x40 && in[26] == 2));
+        CHECK(ino < 20);
+        memcpy(journal(n), extent_block(in, 0), bs);
+        le_put((uint8_t *)(uintptr_t)in + 0x28 + 12 + 8,
+               (uint32_t)((uint64_t)(journal(n) - rd.image) / bs));
+        fs_why_t why;
+        if (mount(&why) == FS_MOUNTED) {
+            const fs_err_t made = fs_mkdir(&FS_ROOT, "/d/sub"), synced = fs_sync_all();
+            refused += made != FS_OK || synced != FS_OK;
+        }
+        done();
+    }
+    CHECK(refused > 0);
+}
+
+TEST(a_block_of_the_log_in_a_directory) {
+    block_of_the_log(&ext4_format_default);
+    block_of_the_log(&ext4_format_small);
 }
 
 // --- the shape after a replay ---------------------------------------------------------------------
@@ -727,6 +850,9 @@ TEST_MAIN(
     RUN(a_logged_superblock_of_the_same_layout_is_replayed);
     RUN(a_logged_superblock_of_another_layout_ends_the_mount);
     RUN(a_logged_block_0_of_1_kb_ends_the_mount);
+    RUN(a_replay_that_cant_write_ends_the_mount);
+    RUN(a_recovery_returns_every_failed_write);
+    RUN(a_block_of_the_log_in_a_directory);
     RUN(what_a_replay_leaves_has_sos_shape);
     RUN(a_log_is_walked_round_once);
     RUN(a_volume_grown_with_its_superblock_in_the_log);

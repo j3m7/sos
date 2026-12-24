@@ -19,6 +19,8 @@
 //   the next mount's recovery leaves a clean volume. The test fails if no window failed the
 //   stop. The flush at the stop isn't reached: with write-back off every checkpointed block is
 //   written as its transaction commits (lib/lwext4/SOS-CHANGES.md).
+// - One write failed, the log's among them, and the power cut after any later one: the next
+//   mount's recovery leaves a clean volume. The test fails if no failure stopped the writes.
 //
 // - The budget's hook (decision 33): while ext4_trans_start_hook refuses, every writing call
 //   returns its code and nothing is written; reads go on. Once it allows again, the volume
@@ -387,6 +389,79 @@ static bool write_faults(const uint8_t *formatted, unsigned *stops_failed)
     return true;
 }
 
+// One write failed while a file and a directory are made, a block of the log among them, and the
+// power cut after any write from there on: the next mount's recovery leaves a clean volume. A
+// block that didn't reach the log mustn't be followed by its commit. *refused counts the failures
+// after which the device took no more writes.
+#define LOG_FAULT_WRITES 40u
+static bool log_write_faults(const uint8_t *formatted, uint8_t *cut, uint8_t *scratch,
+                             unsigned *refused)
+{
+    uint8_t *img = malloc(IMAGE_BYTES);
+    if (!img)
+        exit(2);
+    const size_t kept = n_writes;               // the workload's record, put back at the end
+    bool ok = true;
+    for (uint64_t n = 1; ok && n <= LOG_FAULT_WRITES; n++) {
+        memcpy(img, formatted, IMAGE_BYTES);
+        ramdisk_t rd;
+        ramdisk_wrap(&rd, img, IMAGE_BYTES);
+        int r = mount_only(&rd);
+        if (r == EOK && (r = ext4_recover(MP)) == EOK)
+            r = ext4_journal_start(MP);
+        // Transactions in the log's first blocks before it is written from its start again: what
+        // a block that failed leaves there is an older transaction's.
+        for (int i = 0; r == EOK && i < 6; i++)
+            if ((r = ext4_dir_mk(MP "old")) == EOK)
+                r = ext4_dir_rm(MP "old");
+        if (r == EOK && (r = ext4_journal_stop(MP)) == EOK)
+            r = ext4_journal_start(MP);
+        if (r != EOK) {
+            fprintf(stderr, "log write faults: setup: %d\n", r);
+            free(img);
+            return false;
+        }
+        memcpy(cut, img, IMAGE_BYTES);
+        rd.on_write = record;
+        const uint64_t rd_at = rd.writes + n;
+        rd.fail_write_from = rd_at;
+        rd.fail_write_count = 1;
+        ext4_file f;
+        if (ext4_fopen(&f, MP "file", "wb") == EOK) {
+            size_t done;
+            ext4_fwrite(&f, "x", 1, &done);
+            ext4_fclose(&f);
+        }
+        ext4_dir_mk(MP "dir");
+        rd.on_write = NULL;
+        rd.fail_write_from = 0;
+        const bool reached = rd.writes >= rd_at;
+        if (reached && !rd.bd.write_error) {
+            fprintf(stderr, "log write faults: write %llu failed and the device takes more\n",
+                    (unsigned long long)n);
+            ok = false;
+        }
+        *refused += rd.bd.write_error != 0;
+        ok = drop(&rd, "log write faults, write", n) && ok;
+        for (size_t k = kept; ok && k < n_writes; k++) {
+            memcpy(cut + writes[k].sector * 512, writes[k].data, (size_t)writes[k].count * 512);
+            if (k + 1 - kept < n)
+                continue;
+            memcpy(scratch, cut, IMAGE_BYTES);
+            ramdisk_t after;
+            ramdisk_wrap(&after, scratch, IMAGE_BYTES);
+            if (!recovers_clean(&after, "log write faults, cut after write", k + 1 - kept)) {
+                fprintf(stderr, "  (write %llu failed)\n", (unsigned long long)n);
+                ok = false;
+            }
+        }
+        while (n_writes > kept)
+            free(writes[--n_writes].data);
+    }
+    free(img);
+    return ok;
+}
+
 static int refuse(void)
 {
     return ENOSPC;
@@ -557,6 +632,13 @@ int main(int argc, char **argv)
     if (ok && !stops_failed) {
         fprintf(stderr, "no window of write faults failed the journal's stop: a failed "
                 "checkpoint write is untested\n");
+        ok = false;
+    }
+    unsigned refused = 0;
+    if (ok)
+        ok = log_write_faults(formatted, cut, scratch, &refused);
+    if (ok && !refused) {
+        fprintf(stderr, "no failed write left the device refusing writes\n");
         ok = false;
     }
     printf("%zu writes, %u cuts recovered with failures (%u recoveries failed cleanly); "

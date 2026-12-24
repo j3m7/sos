@@ -230,6 +230,20 @@ it. Offer upstream.
   and its change was lost with no error. Now a failed write sets the journal's error: the tail
   doesn't move, no further transaction commits, and `ext4_journal_stop()` returns the error
   with the needs-recovery flag still set, so the next mount replays the log (decision 34).
+- Log and replay writes that fail. `ext4_bcache_free()` drops the result of the write it makes
+  when a dirty block is let go. The journal's own blocks (descriptor, data, revoke, commit) are
+  written there, so a commit went on after one of them hadn't reached the log; and so are the
+  replayed blocks, so a recovery cleared the needs-recovery flag with a block still not in its
+  place. `jbd_block_write_set()` writes the block itself, returns the error and drops the block:
+  the commit fails, or the recovery ends with the flag set. `ext4_bcache_free()` is as it was: a
+  read that lets go of a block left dirty while writes are refused is no failure. A block of the
+  log that a damaged volume also has as one of its own, in use or in a transaction, ends the
+  commit with `EIO` (`a_block_of_the_log_in_a_directory` in `tests/test_ext4_checks.c`).
+- The journal's superblock. A write of it that failed after a commit or a checkpoint was dropped,
+  and the card's copy went on naming an older start of the log. The journal keeps that error now,
+  as a checkpoint's, and `ext4_recover()` returns it. (`log_write_faults()` in the same test;
+  `a_replay_that_cant_write_ends_the_mount` and `a_recovery_returns_every_failed_write` in
+  `tests/test_ext4_checks.c`.)
 - The flush's buffer. Writing a transaction's blocks from the log at the journal's stop needed
   a block-sized allocation then. It is now allocated by `ext4_journal_start()`, which fails
   with `ENOMEM` before writing anything, and freed at the stop (decision 33: as Linux does, the
@@ -249,9 +263,9 @@ upstream. A failed check ends the recovery with `EIO`; the needs-recovery flag s
   and the journal were set up (`jbd_same_layout()`): sizes, groups, inodes, the journal's inode, the
   features. What a mounted volume changes in it may differ: free counts, times, the large_file
   bit, and the volume's size, which Linux can grow while it is mounted; it then fits the partition
-  and has its groups' inodes. With 1 KB blocks the superblock is block 1: a logged block 0 is
-  refused, and block 1 is replayed as any other and then written over with the mounted one, as
-  before.
+  and has its groups' inodes. With 1 KB blocks the superblock is block 1, which upstream replayed as
+  any other block and then wrote over with the mounted one: block 1 is checked and taken as block
+  0 is at 4 KB, and a logged block 0 is refused.
 - A pass over the log ends once it has gone over more blocks than the log has.
 
 SOS's mount also looks at the volume's shape again after a replay (`src/fs/fs_ext4.c`), and
