@@ -88,4 +88,11 @@ void sos_lua_resuming(struct lua_State *co);
 void sos_lua_closing(struct lua_State *L);
 #define luai_userstateclose(L)          sos_lua_closing(L)
 
+// An integer's text without snprintf (lua_inttext.h). luaconf.h defines the macro whatever was
+// defined before it, so it comes in here first; last in this file, as it reads settings from above.
+#include "luaconf.h"
+#include "lua/lua_inttext.h"
+#undef lua_integer2str
+#define lua_integer2str(s, sz, n)       ((void)(sz), sos_lua_inttext((s), (n)))
+
 #endif

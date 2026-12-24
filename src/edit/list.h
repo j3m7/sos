@@ -212,6 +212,7 @@ void list_resize(list_t *l, int rows, int cols);
 void list_set_title(list_t *l, const char *title);
 // The program's own words in the status row ("3 new", "syncing"), up to 47 bytes. This and the
 // three below, and the title, draw only if what is shown changes, so they may be called at every step.
+// Other words here draw the status row alone: a program whose rows changed says so itself.
 void list_set_status(list_t *l, const char *text);
 // What to show when there are no rows ("no messages"); a string that outlives the list and
 // isn't changed in place (other words: another call).

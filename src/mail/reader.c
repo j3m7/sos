@@ -178,6 +178,7 @@ typedef struct {
     uint32_t told_uid, told_uv;     // the newest message the user was told of (mark_told())
     uint32_t syncs_before;          // mail_sync_count() when the reader's own `$` started
     bool tell;                      // another shell's sync was read: tell_new() is owed
+    bool card_out;                  // the card isn't mounted: rows drawn meanwhile may be empty
     bool stale;                     // a job ended with the card out: the list is read when it's back
     uint32_t ask_uid;               // the message a question in the bottom row is about
     uint32_t ask_uv;                // ... and the folder's UIDVALIDITY when it was chosen
@@ -378,7 +379,7 @@ static void show_status(reader_t *r, list_t *l) {
     } else if (r->job == JOB_LIMIT) {
         size_t at, none;
         mailbox_limit_progress(r->mb, &at, &none);
-        // Not at every step: drawing it asks for the screen's rows again.
+        // Not at every step: it would only flicker.
         snprintf(progress, sizeof(progress), "looking: %zu/%zu, Ctrl-C stops",
                  at - at % (4 * LIST_SCAN_ROWS), mailbox_all(r->mb));
         words = progress;
@@ -2295,6 +2296,11 @@ static uint64_t client_step(fshost_t *h, fslist_t *v, void *arg) {
     if (card_of(r) == CARD_OTHER) {
         part(h, r, FILES_CARD_CHANGED);
         return FSHOST_NOW;
+    }
+    bool out = card_of(r) == CARD_UNMOUNTED;
+    if (out != r->card_out) {
+        r->card_out = out;
+        list_redraw(l);                         // the card is back: what couldn't be read shows
     }
     int depth = fshost_depth(h);
     if (r->job == JOB_MANY)

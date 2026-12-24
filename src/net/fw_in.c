@@ -170,6 +170,43 @@ static void send_unreachable(const fw_packet_t *p, const uint8_t *head, uint8_t 
     pbuf_free(q);
 }
 
+// --- connections there are -----------------------------------------------------------------------
+
+unsigned fw_in_interface(uint32_t address) {
+    const struct netif *n;
+    NETIF_FOREACH(n) {
+        if (address && netif_ip4_addr(n)->addr == lwip_htonl(address))
+            return number_of(n);
+    }
+    return FW_INTERFACES;
+}
+
+static bool refused_now(const struct tcp_pcb *c) {
+    if (c->local_port != set.ssh_port && c->local_port != set.http_port)
+        return false;
+    const fw_packet_t syn = {
+        .interface = (uint8_t)fw_in_interface(lwip_ntohl(ip_2_ip4(&c->local_ip)->addr)),
+        .protocol = FW_TCP, .from = lwip_ntohl(ip_2_ip4(&c->remote_ip)->addr),
+        .from_port = c->remote_port, .to_port = c->local_port, .tcp_flags = FW_TCP_SYN};
+    int rule;
+    return fw_judge(&set, &syn, &rule) != FW_ALLOW;
+}
+
+unsigned fw_in_close(void) {
+    unsigned n = 0;
+    struct tcp_pcb *c = tcp_active_pcbs;
+    while (c) {
+        if (refused_now(c)) {
+            tcp_abort(c);                   // its callback may have ended others: from the start
+            c = tcp_active_pcbs;
+            n++;
+        } else {
+            c = c->next;
+        }
+    }
+    return n;
+}
+
 // --- all of it ----------------------------------------------------------------------------------
 
 static bool drop(struct pbuf *p) {

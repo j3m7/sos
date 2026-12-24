@@ -76,7 +76,7 @@ channel. The other paths to `io->write` are the shell drawing on purpose:
   mode, and filters each cell's text with `termtext_hidden()`. Unchanged.
 - **The line editor**: `shell_hide_input()` (`\r\x1b[K`) and `shell_show_input()` (prompt and
   line redraw) write directly. Unchanged.
-- **Session messages**: the SSH banner, "taken over", `attach`'s header and its replay of the
+- **Session messages**: "taken over", `attach`'s header and its replay of the
   detach ring ([detach.c](../../src/ssh/detach.c)), login prompts. Fixed text, or text already
   filtered when it first went through `term_out()` (the ring stores the channel's bytes), so
   unchanged.

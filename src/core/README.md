@@ -297,6 +297,14 @@ configuration's is full ([wireguard.md](../../docs/design/wireguard.md) §5.5).
   feature keeps its fields.
 - **`flashslot.c`** rewrites one record's sector, for these and the configuration.
 
+## The next settings record (`setrec.c`)
+
+Not in use yet. How a settings record will be stored ([settings-store.md](../../docs/design/settings-store.md)
+§5): a list of fields in two identical copies of a sector, sealed, with a CRC. A save checks each
+copy after writing it, and writes the bad or older one first. `setrec_load()` tells "never saved",
+"damaged", "from newer firmware" and "couldn't be tried now" apart; `setrec_repair()` brings the
+copies together again. Pure C, host tested (`tests/test_setrec.c`, `tests/fuzz/fuzz_setrec.c`).
+
 ## Root secret and key provider (`rootsecret.c`, `rootflash.c`, `keyprov.c`)
 
 The base for protecting what the board stores (issue #64). The saved configuration and the SSH
