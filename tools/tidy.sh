@@ -226,7 +226,8 @@ fi
 
 out=$(mktemp) err=$(mktemp)
 trap 'rm -f "$out" "$err"' EXIT
-filter="^$root/(src|tools/host)/"
+# The host tests' include path spells our headers tests/../src/...
+filter="^$root/(tests/\.\./)?(src|tools/host)/"
 common=(--quiet "--header-filter=$filter" --extra-arg=-Wno-unknown-warning-option)
 
 # A batch of clang-tidy runs: xargs exits 0, or 123 when a run exited 1-125 (clang-tidy says 1
@@ -262,7 +263,7 @@ fi
 
 # One report per finding (a header's finding comes once per file that includes it), in SOS's
 # files only: the analyzer reports a path that ends in a library header there.
-findings=$(grep -E "^$root/.*: (warning|error): " "$out" | sort -u || true)
+findings=$(grep -E "^$root/.*: (warning|error): " "$out" | sed 's|/tests/\.\./|/|' | sort -u || true)
 echo "tidy: $((${#host[@]} + ${#fw[@]} + ${#opt[@]})) files (${#host[@]} host, ${#fw[@]} firmware, ${#opt[@]} option-gated)$part"
 # A run that failed without a finding on stdout crashed or couldn't start: not "no findings".
 if [[ $batch_errors -ne 0 && -z $(grep -E "^$root/.*: error: " "$out" || true) ]]; then
