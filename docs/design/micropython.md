@@ -61,8 +61,9 @@ ring. All of it is named after Lua and lives in `src/lua`. Most of it has nothin
   a download to `.part`) go below that interface, since they hold the subtle rules.
 - **What stays Lua's:** the `lua_State` bindings, the stop hook, the TLSF in `lua_mem.c`, the float
   conversions, `lstrlib_sos.c`, Lua's prompt and completion.
-- **What is split inside a file:** `lua_mem.c` also lays out the block shared with core 0 and says
-  whether a script fits, and `lua_script.c` packs the arguments; `lua_host.c` uses both. The timer
+- **What is split inside a file:** `lua_mem.c` also says whether a script fits and what block and arena
+  to take, which any kind needs; what is in the block (TLSF's control block, the float reserve) stays
+  Lua's. `lua_script.c` packs the arguments. `lua_host.c` uses both. The timer
   alarm and sleeping on it (lua-arena.md §5.4) are shared; only installing Lua's hook from it isn't.
 - **JSON, dates and `sos.la`** don't move in this step. JSON has MicroPython's own module; the date
   arithmetic is separated from its bindings when Python needs it (§7); `sos.la` waits.
@@ -89,10 +90,12 @@ but names. It is reviewed as a move: one commit of renames, then the seams. It t
   `-m` as for Lua. No TLSF. What isn't in that heap: 624 bytes of state (`mp_state_ctx`) and a few
   words of modules.
 - **Its statics** go in lua-arena.md §5.4's section. They are in upstream's files, where SOS's macro
-  can't mark them, so the linker script names them. The section is cleared at each start, so nothing
-  carries
-  over from one script to the next. `random`'s state isn't zero at first; with
-  `MICROPY_PY_RANDOM_SEED_INIT_FUNC` set, importing it after a clear seeds it.
+  can't mark them, so the linker script names them, between two symbols of their own. The kind's
+  entry clears that range at each start, so nothing carries over from one script to the next; the
+  rest of the section isn't its to clear, since the runner's own state is there too. The section has
+  no initial values: the 16 bytes MicroPython has in `.data` are set at the start or made read-only.
+  `random`'s state isn't zero at first either; with `MICROPY_PY_RANDOM_SEED_INIT_FUNC` set, importing
+  it after a clear seeds it.
 - **No shared allocator, no lock:** none of the compiled files calls `malloc`, and `printf` only in
   the example port's output function, which SOS replaces. The hooks SOS writes (time, the seed for
   `random`) must not take an SDK lock either: the hard stop rests on it (lua-arena.md §5.7).
