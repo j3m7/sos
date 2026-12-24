@@ -22,7 +22,7 @@
 #define STACK_SPARE (24 * 1024)     // the host's libc wants some of it
 #endif
 
-static char out[4096], err[4096];
+static char out[65536], err[65536];         // a deep traceback is long
 static size_t out_len, err_len;
 static unsigned long polls, interrupt_at, abort_at;     // which poll asks for it; 0: never
 

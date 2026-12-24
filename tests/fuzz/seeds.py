@@ -11,6 +11,7 @@
 
 import base64
 import os
+import random
 import struct
 import subprocess
 import tempfile
@@ -1094,6 +1095,11 @@ sys.exit(3)
         # The same with a small heap, a collection at almost every allocation, and stopped on the way.
         if name in ("classes", "flow", "containers"):
             write("python", name + "-stress", bytes([1 | 4 | (8 << i % 2), 20 + i]) + text.lstrip().encode())
+
+    # The other form, a program made of bytes: any bytes are one.
+    for n in (1, 3, 4, 5, 6, 7, 8, 10):
+        r = random.Random(n)
+        write("python", "program-%d" % n, bytes([35, 0]) + bytes(r.randrange(256) for _ in range(160)))
 
 
 for f in (http, nts_ke, nts_ntp, certbundle, config, ping, terminal, words, tzrule, sums, gz,

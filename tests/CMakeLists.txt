@@ -1640,7 +1640,9 @@ if (SOS_TEST_SANITIZE)
 endif()
 # In the fuzz build the interpreter itself is instrumented: fuzz_python steers by its paths.
 if (SOS_FUZZ)
-    target_compile_options(micropython_host PRIVATE -fsanitize=fuzzer-no-link)
+    # Optimized, or a program takes 25 ms; but for one file, whose assembly clang refuses then.
+    target_compile_options(micropython_host PRIVATE -fsanitize=fuzzer-no-link -O1)
+    set_property(SOURCE ${SOS_ROOT}/lib/micropython/shared/runtime/gchelper_generic.c APPEND PROPERTY COMPILE_OPTIONS -O0)
 endif()
 add_executable(test_py_run test_py_run.c)
 target_include_directories(test_py_run PRIVATE ${SOS_ROOT}/src)

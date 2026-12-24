@@ -1774,7 +1774,11 @@ among them. The heap is 16 to 128 KB, the C stack has a limit as on core 1, and 
 bytes also choose a collection at almost every allocation, or a stop (`KeyboardInterrupt` or an
 abort) at some moment. The sanitizers and MicroPython's asserts are the check. MicroPython's heap
 is one block to them, so under ASan its collector marks what is free or past an object's size
-(`lib/micropython/SOS-CHANGES.md`). Half the mutations put in or repeat words and lines of Python.
+(`lib/micropython/SOS-CHANGES.md`). The input is the script's text, where half the mutations put in or
+repeat words and lines of Python, or (bit 5 of the first byte) bytes that choose statements over eight
+shared variables. In that form objects' own methods change containers while C code is using them, which
+is where most of MicroPython's bugs found so far were: on the release as it was, 85 of 1,000 random
+programs failed, while six minutes of text found none.
 `FPY_DEBUG=1` prints a script's output. **An input that shows a bug in MicroPython itself isn't
 committed** before the user has decided: ask first.
 

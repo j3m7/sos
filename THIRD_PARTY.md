@@ -316,7 +316,7 @@ in `lib/micropython/SOS-CHANGES.md`:
 | SOS path | Upstream path | SOS changes |
 |---|---|---|
 | `lib/micropython/py/compile.c`, `emitcommon.c`, `obj.c`, `objset.c`, `objtuple.c`, `objtype.c`, `sequence.c`; `lib/re1.5/compilecode.c` | the same | A stack check where C code calls itself |
-| `lib/micropython/py/gc.c`, `misc.h`, `modstruct.c`, `mpz.c`, `obj.h`, `objarray.c`, `objlist.c`, `objrange.c`, `objstr.c`, `objstringio.c`, `objstrunicode.c`, `objtuple.c`, `runtime.c`, `sequence.c`, `vstr.c` | the same | Sizes are checked before use |
+| `lib/micropython/py/gc.c`, `misc.h`, `modstruct.c`, `mpz.c`, `obj.h`, `objarray.c`, `objdeque.c`, `objlist.c`, `objrange.c`, `objstr.c`, `objstringio.c`, `objstrunicode.c`, `objtuple.c`, `runtime.c`, `sequence.c`, `vstr.c` | the same | Sizes are checked before use |
 | `lib/micropython/py/map.c`, `obj.c`, `obj.h`, `objarray.c`, `objdict.c`, `objfloat.c`, `objlist.c`, `objtuple.c`, `runtime.c`, `sequence.c`; `extmod/modheapq.c` | the same | Lengths and containers are looked at again after a script's code ran |
 | `lib/micropython/py/modbuiltins.c`, `modmicropython.c`, `obj.h`, `objcell.c`, `objint_mpz.c`, `objtype.c`, `parse.c`, `runtime.c`; `extmod/modre.c` | the same | Objects are what C takes them for |
 | `lib/micropython/py/gc.c`, `runtime.c` | the same | For the sanitizers, and a look for a stop on each item of an iterator |

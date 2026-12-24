@@ -10,11 +10,13 @@
 // is free or past an object's size (py/gc.c, SOS-CHANGES.md), so an access from one object into
 // the next is seen too. A script may end in any way but these.
 //
-// Input: [mode][when], then the source text.
+// Input: [mode][when], then the source text, or with bit 5 of mode a program: bytes that choose
+// statements over eight variables (make_program() below). There an object's own methods change the
+// containers while C code is using them, which text changed at random hardly ever does.
 //   mode, bits 0-1: the heap, 16 to 128 KB
 //         bit 2:    collect at almost every allocation (gc.threshold()), for a missed root
 //         bits 3-4: at the when-th poll nothing, KeyboardInterrupt or an abort
-// Every script is aborted after POLLS_MAX polls. FPY_DEBUG=1 prints the script's output.
+// Every script is aborted after POLLS_MAX polls. FPY_DEBUG=1 prints the script and its output.
 
 #include <pthread.h>
 #include <semaphore.h>
@@ -29,6 +31,7 @@
 #define POLLS_MAX 4000ul
 #define STACK (128 * 1024)              // for 24 KB on the board: the sanitizers' frames are larger
 #define STACK_SPARE (256 * 1024)        // what C may use past the limit: more is a missing check
+#define PROGRAM_MAX 16384u
 #define STRESS "import gc\ngc.threshold(64)\n"
 
 typedef struct {
@@ -92,8 +95,160 @@ static void start(void) {
     pthread_attr_destroy(&attr);
 }
 
+// A program's fixed start. X's methods each run the next entry of `acts` (once each), then answer.
+static const char prelude[] =
+    "import array, heapq, io, json, math, re, struct\n"
+    "from collections import deque, OrderedDict, namedtuple\n"
+    "acts = []\n"
+    "def act(r):\n"
+    " if acts:\n"
+    "  f = acts.pop()\n"
+    "  try: f()\n"
+    "  except Exception: pass\n"
+    " return r\n"
+    "class X:\n"
+    " def __init__(s, n=0): s.n = n\n"
+    " def __eq__(s, o): return act(s.n & 1)\n"
+    " def __lt__(s, o): return act(s.n & 1)\n"
+    " def __gt__(s, o): return act(s.n & 1)\n"
+    " def __hash__(s): return act(s.n & 3)\n"
+    " def __bool__(s): return act(True)\n"
+    " def __len__(s): return act(s.n)\n"
+    " def __iter__(s): return iter(act([s.n, 1, 2] * 9))\n"
+    " def __getitem__(s, i): return act(i)\n"
+    " def __contains__(s, i): return act(True)\n"
+    " def __int__(s): return act(s.n)\n"
+    " def __float__(s): return act(1.5)\n"
+    " def __repr__(s): return act('X')\n"
+    " def __str__(s): return act('x')\n"
+    " def __add__(s, o): return act(o)\n"
+    " def __radd__(s, o): return act(o)\n"
+    " def __call__(s, *a, **k): return act(a[0] if a else s.n)\n"
+    " def keys(s): return act(['a', 'b%d' % s.n])\n"
+    " def __enter__(s): return act(s)\n"
+    " def __exit__(s, *a): act(0)\n"
+    "class L(list): pass\n"
+    "class T(tuple):\n def __init__(s, *a): act(0); s.x = s\n"
+    "class I(int): pass\n"
+    "class S(io.StringIO): pass\n"
+    "class D(dict):\n def __getattr__(s, n): return act(n)\n"
+    "class C:\n def __del__(s): act(0)\n"
+    "def f(*a, **k): return act(len(a) + len(k))\n"
+    "def g(n):\n for i in range(n): yield act(i)\n"
+    "a = [X(i) for i in range(9)]; b = {X(i): [i] for i in range(9)}; c = bytearray(40); d = X(2)\n"
+    "e = {X(1), 2, 'k'}; h = deque([1, X(3)], 9); i = array.array('H', range(9)); j = io.BytesIO(b'abc')\n";
+
+// $: one of the variables; #: a number; @: one of the types and functions of `callables`.
+static const char *const makes[] = {
+    "[$, $, $]", "[X(#) for z in range(20)]", "{X(#): $, X(#): $, 'a': $}", "{X(#), X(#), 1}", "($, $)",
+    "bytearray(#)", "bytearray(range(99))", "array.array('H', [1, 2, 3] * 9)", "array.array('d', 5)",
+    "deque($, #)", "deque((), 5)", "OrderedDict([($, $), ('q', 1)])", "X(#)", "io.StringIO('abc\\nd')",
+    "io.BytesIO(b'abc')", "T($)", "I(#)", "S('[1, 2]')", "D(a=1)", "C()", "L($)", "'abc' * 9", "b'ab' * 9",
+    "g(#)", "iter($)", "frozenset($)", "range(#, #, #)", "{'a%d' % z: z for z in range(30)}", "f", "slice(#, #)",
+    "namedtuple('N', 'a b')($, $)", "re.compile('(a|b)*?c')", "#", "1.5", "$", "@", "super(T, $)", "$.__class__",
+    "enumerate($)", "zip($, $)", "map(@, $)", "filter(@, $)", "reversed($)", "dict($)", "$.items()", "$.keys()",
+};
+static const char *const uses[] = {
+    "$ == $", "$ < $", "$ > $", "$ in $", "$ + $", "$ * #", "$ | $", "$ & $", "$ - $", "$ ^ $", "$ % $", "-$", "~$",
+    "len($)", "hash($)", "repr($)", "str($)", "bool($)", "int($)", "float($)", "list($)", "tuple($)", "set($)",
+    "dict($)", "bytes($)", "sum($)", "min($)", "max($, key=$)", "sorted($, key=$)", "any($)", "all($)", "next($)",
+    "isinstance($, @)", "divmod($, $)", "abs($)", "round($, #)", "@($)", "@($, $)", "$[#]", "$[$]", "$[#:#]",
+    "$[#:#:#]", "$.append($)", "$.extend($)", "$.insert(#, $)", "$.pop()", "$.pop(#)", "$.pop($)", "$.popitem()",
+    "$.popleft()", "$.appendleft($)", "$.clear()", "$.sort()", "$.sort(key=$)", "$.sort(reverse=$)", "$.reverse()",
+    "$.index($)", "$.index($, #)", "$.count($)", "$.remove($)", "$.copy()", "$.update($)", "$.get($)",
+    "$.setdefault($, $)", "$.add($)", "$.discard($)", "$.union($)", "$.intersection($)", "$.difference_update($)",
+    "$.issubset($)", "$.join($)", "$.split($, #)", "$.rsplit($, #)", "$.replace($, $)", "$.find($, #)", "$.format($, $)",
+    "$.center(#)", "$.encode()", "$.decode()", "$.splitlines()", "$.startswith($, #)", "$.partition($)", "$.strip($)",
+    "$.read(#)", "$.write($)", "$.seek(#)", "$.seek(#, #)", "$.readinto($, #)", "$.getvalue()", "$.close()",
+    "$.readline()", "$.flush()", "$.to_bytes(#, 'big')", "int.from_bytes($, 'little')", "$.send($)", "$.throw($)",
+    "f(*$, *$)", "f(**$, **$)", "f(*$, z=$, **$)", "f(*$, *[1] * 40)", "heapq.heapify($)", "heapq.heappush($, $)",
+    "heapq.heappop($)", "json.dumps($)", "json.loads($)", "json.load($)", "struct.pack('H3sf', $, $, $)",
+    "struct.pack_into('HH', $, #, $, $)", "struct.unpack_from('HH', $, #)", "struct.unpack('4H', $)",
+    "re.sub('(a)', $, 'abca')", "re.match('(a|b)*', $)", "$.match($)", "$.sub($, $)", "'%5s%r%d' % ($, $, $)",
+    "'%#d'.format($)", "'{:>{}}'.format($, #)", "'{0!r:<9}'.format($)", "math.floor($)", "math.isclose($, $)",
+    "pow($, $, $)", "getattr($, 'a')", "setattr($, 'n', $)", "delattr($, 'n')", "dir($)", "type('N', ($,), $)",
+    "type($)($)", "dict.fromkeys($, $)", "D.fromkeys($)", "exec($)", "eval($)", "$($)", "$($, k=$)", "print($)",
+    "T.__init__($)", "list.append($, $)", "str.upper($)", "dict.update($, $)", "bytearray.extend($, $)",
+};
+static const char *const changes[] = {
+    "$[#] = $", "$[$] = $", "$[#:#] = $", "$[#:] = $", "del $[#]", "del $[#:#]", "del $[$]", "$ += $", "$ *= #", "$ |= $",
+    "$ -= $", "$ &= $", "$.n = $", "del $.n", "$.__class__ = @", "X.__eq__ = $", "T.__call__ = $", "X.__new__ = $",
+    "for z in $: act(0)", "for z in $: $.append(z)", "for z in range(1500): $ = [$]", "for z in range(1500): $ = ($,)",
+    "for z in range(700): $ = {1: $}", "z, *y = $", "z, y = $", "with $ as z: $", "acts.append(lambda: $.clear())",
+    "raise $", "import gc; gc.collect()", "z = [[] for y in range(200)]",
+};
+static const char *const callables[] = {
+    "list", "tuple", "dict", "set", "frozenset", "bytes", "bytearray", "str", "int", "float", "bool", "type", "object",
+    "deque", "OrderedDict", "X", "L", "T", "I", "D", "f", "len", "iter", "repr", "hash", "sum", "max", "sorted", "enumerate",
+    "reversed", "range", "slice", "property", "staticmethod", "io.StringIO", "io.BytesIO", "super", "next", "abs", "id",
+};
+static const char *const numbers[] = {
+    "0", "1", "2", "3", "5", "9", "17", "40", "200", "5000", "-1", "-2", "-9", "255", "65535", "1 << 30", "1 << 31", "1 << 32",
+    "1 << 61", "(1 << 61) - 1", "(1 << 62) - 1", "1 << 62", "(1 << 63) - 1", "1 << 63", "1 << 64", "-1 << 62", "-1 << 63",
+    "None", "True", "1.5",
+};
+#define PICK(table) table[fuzz_byte(data, size) % (sizeof(table) / sizeof(table[0]))]
+
+typedef struct {
+    char *text;
+    size_t len;
+} text_t;
+
+static void put(text_t *t, const char *s) {
+    size_t n = strlen(s);
+    if (t->len + n < PROGRAM_MAX) {
+        memcpy(t->text + t->len, s, n);
+        t->len += n;
+    }
+}
+
+static void put_form(text_t *t, const char *form, const uint8_t **data, size_t *size) {
+    char one[2] = "";
+    for (; *form; form++) {
+        if (*form == '$') {
+            one[0] = "abcdehij"[fuzz_byte(data, size) & 7];
+            put(t, one);
+        } else if (*form == '#' && form[1] != 'd') {            // not in a format
+            put(t, "(");
+            put(t, PICK(numbers));
+            put(t, ")");
+        } else if (*form == '@') {
+            put(t, PICK(callables));
+        } else {
+            one[0] = *form;
+            put(t, one);
+        }
+    }
+}
+
+// Statements, each in its own try, between them entries for `acts`.
+static void make_program(text_t *t, const uint8_t **data, size_t *size) {
+    put(t, prelude);
+    while (*size && t->len < PROGRAM_MAX - 512) {
+        unsigned what = fuzz_byte(data, size);
+        bool later = (what & 7) >= 5;                           // an act: what a method does then
+        put(t, later ? "def z():\n global a, b, c, d, e, h, i, j\n " : "try:\n ");
+        if ((what >> 3 & 3) == 0) {
+            put_form(t, "$ = ", data, size);
+            put_form(t, PICK(makes), data, size);
+        } else if ((what >> 3 & 3) == 1) {
+            put_form(t, PICK(changes), data, size);
+        } else {
+            put_form(t, PICK(uses), data, size);
+        }
+        put(t, later ? "\nacts.append(z)\n" : "\nexcept Exception: pass\n");
+    }
+}
+
 int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
+    static char program[PROGRAM_MAX];
     unsigned mode = fuzz_byte(&data, &size), when = fuzz_byte(&data, &size);
+    if (mode & 32) {
+        text_t t = {program, 0};
+        make_program(&t, &data, &size);
+        data = (const uint8_t *)program;
+        size = t.len;
+    }
     size_t pre = mode & 4 ? sizeof(STRESS) - 1 : 0;
     job_t j = {
         .len = pre + size,
@@ -112,6 +267,10 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
         memcpy(j.src + pre, data, size);
     }
     memset(j.heap, 0xa5, j.heap_len);
+    if (j.debug) {
+        printf("%.*s\n----\n", (int)j.len, j.src);
+        fflush(stdout);
+    }
 
     if (!next) {
         start();
@@ -126,7 +285,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
 }
 
 #ifdef FUZZING_BUILD_MODE_UNSAFE_FOR_PRODUCTION
-// Mutations of text: half are libFuzzer's own, half put a word of Python somewhere, repeat a line
+// Mutations of text (a program's bytes are left to libFuzzer): half are libFuzzer's own, half put a word of Python somewhere, repeat a line
 // or replace a word, since bytes changed at random are mostly syntax errors.
 size_t LLVMFuzzerMutate(uint8_t *data, size_t size, size_t max);
 size_t LLVMFuzzerCustomMutator(uint8_t *data, size_t size, size_t max, unsigned seed);
@@ -194,7 +353,7 @@ static size_t splice(uint8_t *data, size_t size, size_t max, size_t at, size_t c
 }
 
 size_t LLVMFuzzerCustomMutator(uint8_t *data, size_t size, size_t max, unsigned seed) {
-    if (size < 4 || seed & 1) {
+    if (size < 4 || seed & 1 || data[0] & 32) {
         return LLVMFuzzerMutate(data, size, max);
     }
     unsigned how = rnd(&seed, 4);

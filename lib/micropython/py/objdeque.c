@@ -56,7 +56,7 @@ static mp_obj_t deque_make_new(const mp_obj_type_t *type, size_t n_args, size_t 
     }
 
     mp_obj_deque_t *o = mp_obj_malloc(mp_obj_deque_t, type);
-    o->alloc = maxlen + 1;
+    o->alloc = (size_t)maxlen + 1; // Changed by SOS (SOS-CHANGES.md): not added as an int
     o->i_get = o->i_put = 0;
     o->items = m_new0(mp_obj_t, o->alloc);
 
