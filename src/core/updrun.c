@@ -36,7 +36,7 @@
 #define RETRY_MS 10000u                 // after a confirmation that couldn't be done
 
 _Static_assert(SLOT_B_OFFSET + SLOT_SIZE <= UPDRUN_FIRST_OFFSET, "kept outside the slots");
-_Static_assert(UPDRUN_RECORD_OFFSET + SECTOR <= FLASHLAYOUT_FEATURES_A_OFFSET, "and the stores");
+_Static_assert(UPDRUN_RECORD_OFFSET + SECTOR <= FLASHLAYOUT_LOWEST_OFFSET, "and the stores");
 _Static_assert(UPDIMG_HEAD == SECTOR, "an image's head is a sector");
 
 static bool on_trial;

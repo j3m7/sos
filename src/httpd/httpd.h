@@ -19,12 +19,12 @@ void httpd_stop(void);
 bool httpd_running(void);
 void httpd_poll(void);
 
-// Whether it starts at boot (`httpd on`), kept in the feature record (core/featstore.h). Setting it
+// Whether it starts at boot (`httpd on`), kept with the settings (core/settings.h). Setting it
 // starts and stops nothing. NULL, or why it wasn't saved: it is then as it was.
 typedef enum { HTTPD_BOOT_OFF, HTTPD_BOOT_ON, HTTPD_BOOT_UNKNOWN } httpd_boot_t;
-httpd_boot_t httpd_at_boot(void);       // UNKNOWN: the record couldn't be read at boot
+httpd_boot_t httpd_at_boot(void);       // UNKNOWN: the settings can't be read
 const char *httpd_set_at_boot(bool on);
-// Once at boot, after featstore_init() and the Wi-Fi chip's driver: starts it if that says so.
+// Once at boot, after settings_init() and the Wi-Fi chip's driver: starts it if that says so.
 void httpd_boot(void);
 
 typedef struct {

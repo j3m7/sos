@@ -2,8 +2,7 @@
 // Copyright (C) 2026 Julio Martinez
 //
 // A settings record in flash: a list of fields, stored as two identical copies of one sector each
-// (docs/design/settings-store.md §5). Nothing uses it yet: it will take the place of the
-// configuration's slots (config.c), the feature record (featrec.c) and the host key's sectors.
+// (docs/design/settings-store.md §5).
 //
 // A copy is a header, never encrypted, and the list, sealed (core/sealer.h) with the header as the
 // associated data; only provisioning writes an unsealed one. A CRC-32 over both finds damage, the

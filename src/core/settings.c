@@ -38,6 +38,7 @@ static settings_network_t network;
 static bool persistent;
 static bool reset_this_run;             // settings_reset() ran: the ids start over
 static bool provisioned;                // the system record in use is the unsealed one
+static bool taking;                     // and `me` is the identity being made for it
 static bool replacing;                  // `setup` runs: a damaged record may be replaced
 static uint8_t buf[SETREC_SECTOR];      // for every load, save and check; wiped after each
 
@@ -180,7 +181,8 @@ static const char *board_may_save(void) {
 
 static const char *identity_may_save(void) {
     const char *why = board_may_save();
-    return why ? why : record_may_save(&identity_rec, replacing);
+    // Beside a provisioned record the identity in flash is an earlier owner's: take_over() ends it.
+    return why || provisioned ? why : record_may_save(&identity_rec, replacing);
 }
 
 // A record of the owner's. Without an owner there is none yet: what is there is another's, and is
@@ -200,8 +202,11 @@ const char *settings_network_may_save(void) {
 
 const char *settings_unread(unsigned id) {
     const setstore_t *s = record(id);
-    // Without an owner the others are nobody's.
-    return !s || (s != &identity_rec && !has_owner(&me)) ? NULL : record_may_save(s, false);
+    if (!s || provisioned)
+        return NULL;                            // in use, or an earlier owner's
+    // Without the identity the others don't open. If there never was one, they are nobody's.
+    const char *why = record_may_save(&identity_rec, false);
+    return why || !has_owner(&me) ? why : record_may_save(s, false);
 }
 
 const char *settings_setup_begin(void) {
@@ -256,6 +261,12 @@ static const char *new_owner(settings_identity_t *id) {
     return "erasing an earlier owner's settings failed";
 }
 
+// Provisioned settings that aren't sealed yet come first (take_over()).
+static const char *take_over(void);
+static const char *finish(void) {
+    return provisioned ? take_over() : NULL;
+}
+
 // Save `id` and use it. An owner secret is only ever kept if it is stored (#372).
 static const char *save_identity(settings_identity_t *id) {
     const char *why = identity_may_save();
@@ -277,6 +288,8 @@ static const char *save_identity(settings_identity_t *id) {
 
 const char *settings_identity_change(settings_identity_fn fn, void *arg) {
     const char *why = identity_may_save();
+    if (!why)
+        why = finish();
     if (why)
         return why;
     settings_identity_t copy = me;
@@ -294,7 +307,8 @@ static const char *as_it_is(settings_identity_t *id, void *arg) {
 }
 
 const char *settings_make_owner(void) {
-    return has_owner(&me) ? NULL : settings_identity_change(as_it_is, NULL);
+    const char *why = finish();
+    return why || has_owner(&me) ? why : settings_identity_change(as_it_is, NULL);
 }
 
 // Write cfg, for an owner who is made if there is none.
@@ -302,11 +316,7 @@ static const char *save(const sos_config_t *cfg) {
     const char *why = settings_may_save();
     if (!why)
         why = settings_make_owner();
-    if (!why)
-        why = write_record(&system_rec, cfg, replacing);
-    if (!why)
-        provisioned = false;
-    return why;
+    return why ? why : write_record(&system_rec, cfg, replacing);
 }
 
 // --- the console password ------------------------------------------------------------------------
@@ -403,41 +413,49 @@ static void defaults(void) {
 }
 
 // The unsealed record that provisioning wrote is in use: make its owner, who has the password it
-// brings, and seal it. A cut in between leaves the unsealed one, and this starts again.
-static void take_over(void) {
-    settings_identity_t id = {0};
+// brings, and seal it. A cut in between leaves the unsealed one, and the next start begins again with
+// another owner. So until this is done nothing is kept under the new one: settings_has_owner_secret()
+// says there is none, and every save comes through here first. NULL, or why it isn't done.
+static const char *take_over(void) {
     const char *why = NULL;
-    // Not `me`'s: whoever writes an unsealed record is a new owner, and gets nothing of the last.
-    if (live.console_password[0]) {
-        why = put_password(&id, live.console_password);
+    if (!taking) {
+        // Whoever writes an unsealed record is a new owner, and gets nothing of the last.
+        keyprov_wipe(&me, sizeof(me));
+        owner_keys();
+        taking = true;
+    }
+    if (live.console_password[0] && !me.console_iterations) {
+        why = put_password(&me, live.console_password);     // asked for from now on, stored or not
         if (why)
             log_msg(SOS_LOG_AUTH | SOS_LOG_ERR, "config: the provisioned console password wasn't "
                     "set: %s", why);
     }
-    me = id;                                    // asked for from now on, stored or not
     if (flashop_holding()) {
-        keyprov_wipe(&id, sizeof(id));
         log_msg(SOS_LOG_AUTH | SOS_LOG_INFO, "config: sealed once this firmware's trial has passed");
-        return;                                 // settings_after_trial() does it
+        return FLASHOP_HELD_TEXT;               // settings_after_trial() does it
     }
     if (!why)
         why = board_may_save();
-    // An earlier owner's, whatever its state, goes only once a new one can be made.
-    if (!why && !setstore_erase(&identity_rec))
-        why = "erasing an earlier owner's settings failed";
-    if (!why)
-        why = save_identity(&id);
-    keyprov_wipe(&id, sizeof(id));
+    if (!why && !has_owner(&me)) {
+        // An earlier owner's, whatever its state, goes only once a new one can be made.
+        settings_identity_t id = me;
+        if (!setstore_erase(&identity_rec))
+            why = "erasing an earlier owner's settings failed";
+        else
+            why = save_identity(&id);
+        keyprov_wipe(&id, sizeof(id));
+    }
     if (!why)
         why = write_record(&system_rec, &live, true);
     if (why) {
         log_msg(SOS_LOG_AUTH | SOS_LOG_ERR, "config: sealing the provisioned settings failed: %s; "
                 "they stay unsealed in flash", why);
-        return;
+        return why;
     }
-    provisioned = false;
+    provisioned = taking = false;
     keyprov_wipe(live.console_password, sizeof(live.console_password));
     log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE, "config: the provisioned settings are stored sealed");
+    return NULL;
 }
 
 // Write a bad or older copy again.
@@ -497,7 +515,7 @@ void settings_init(void) {
     defaults();
     memset(&me, 0, sizeof(me));
     memset(&network, 0, sizeof(network));
-    provisioned = replacing = false;
+    provisioned = taking = replacing = false;
     for (unsigned i = 0; i < RECORDS; i++)
         records[i]->status = SETREC_UNTRIED;
     // The lowest of the six sectors.
@@ -557,11 +575,13 @@ const uint8_t *settings_owner_secret(void) {
 }
 
 bool settings_has_owner_secret(void) {
-    return has_owner(&me);
+    return has_owner(&me) && !provisioned;
 }
 
 const char *settings_change(settings_change_fn fn, void *arg) {
     const char *why = settings_may_save();
+    if (!why)
+        why = finish();                         // before the copy: it wipes a password
     if (why)
         return why;
     // It holds the Wi-Fi passwords: never in PSRAM, and wiped.
@@ -620,6 +640,8 @@ const char *settings_set_bytes(size_t offset, const void *from, size_t len) {
     if (len > sizeof(was))
         return settings_change(put_bytes, &b);
     const char *why = settings_may_save();
+    if (!why)
+        why = finish();
     if (why)
         return why;
     memcpy(was, (const uint8_t *)&live + offset, len);
@@ -655,7 +677,7 @@ bool settings_reset(void) {
     keyprov_wipe(&me, sizeof(me));
     keyprov_wipe(&network, sizeof(network));
     owner_keys();
-    provisioned = replacing = false;
+    provisioned = taking = replacing = false;
     defaults();
     log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE,
             "config: reset%s", ok ? "" : " (erasing the saved one failed)");

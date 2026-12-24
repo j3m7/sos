@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// The interface the record formats (core/config.c, ssh/hostkey_record.c) seal and open their
-// contents through. It has no cryptography in it, so those formats stay pure C: the device
+// The interface the settings records (core/setrec.c) are sealed and opened
+// through. It has no cryptography in it, so that format stays pure C: the device
 // plugs in AES-256-GCM (core/seal.h), the unit tests a fake, and the host provisioning tool
 // nothing at all.
 //

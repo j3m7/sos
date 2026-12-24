@@ -149,8 +149,7 @@ typedef struct {
     uint8_t certs_hash[CONFIG_CERTS_HASH_LEN];
     uint8_t wifi_powersave;                     // 1 = Wi-Fi power saving on; 0 = off (default)
     // RTC calibration: the PCF8523 offset register's value, -64..63 steps of 4.34 ppm; positive
-    // slows the RTC. 0 = none. This byte was padding (zero) in records saved before it had a
-    // use, so those load as "none", and the record's length doesn't change.
+    // slows the RTC. 0 = none.
     int8_t rtc_offset;
     // Two capital letters (ISO 3166, e.g. "US"): the radio rules to follow. Empty = the chip's
     // worldwide set, which is allowed everywhere but may perform worse.
@@ -161,14 +160,10 @@ typedef struct {
     // The glitch detector, set up by software at boot (core/glitchdet.h): 0 = the default
     // (armed at the highest sensitivity), 1..4 = armed at sensitivity 0..3 (a trigger resets
     // the board), 5..8 = watching at sensitivity 0..3 (a trigger is only logged), 9 = off.
-    // Not protection (see glitchdet.h). This byte was padding (zero) in records saved before it
-    // had a use, so those load as the default and the record's length doesn't change.
+    // Not protection (see glitchdet.h).
     uint8_t glitch_detector;
     // The chip temperature's calibration (`temp cal`, core/sensors.h): tenths of a degree added
-    // to every reading, -CONFIG_TEMP_OFFSET_MAX..CONFIG_TEMP_OFFSET_MAX; 0 = uncalibrated. These
-    // two bytes were padding (zero) in every record saved before they had a use, so those load
-    // as uncalibrated and the record's length doesn't change: firmware without the field still
-    // reads a record that has it.
+    // to every reading, -CONFIG_TEMP_OFFSET_MAX..CONFIG_TEMP_OFFSET_MAX; 0 = uncalibrated.
     int16_t temp_offset;
     // Log file rotation (core/logfile.h): every log_rotate_days days (0 = the default,
     // CONFIG_LOG_ROTATE_DAYS_DEFAULT), at log_rotate_minute minutes after midnight UTC (0 to

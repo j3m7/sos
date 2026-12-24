@@ -911,9 +911,8 @@ core 1 didn't start) `<m>: ABORT: <why>`; either ends the run, failing the comma
 be parked (30 s after the last Lua script); a test keeps it for the whole run, and meanwhile `lua`
 refuses to start a script.
 
-M3 runs once per boot (reboot to run it again). Each run erases the history sector about 60
-times and each configuration slot about 30 (60 saves of the same values; all 60 on one slot if
-the other holds a newer firmware's record), against the flash's 100,000 cycles per sector. It also:
+M3 runs once per boot (reboot to run it again). Each run erases the history sector and both copies
+of the system record about 60 times (60 saves of the same values), against the flash's 100,000 cycles per sector. It also:
 
 - leaves test records in `uptime history`'s sector, and drops the boot records past the newest
   16 when the sector is compacted;
@@ -1576,7 +1575,7 @@ docs/releasing.md has the whole process). It runs in five jobs:
    accounted for, other compressed formats refused; but
    for an exact list of test files in the source, each up to a size), the Wi-Fi blob,
    `local.cmake`, or a file whose name isn't one package.sh makes. `tools/release/notes.sh` writes the curated notes: the tag's message, the
-   config schema against the previous release's, how to build each target (with the Pico SDK's
+   settings format against the previous release's, how to build each target (with the Pico SDK's
    commit), and the dependency table. Every job runs `no-image-check.py` on what it uploads as
    an artifact, before uploading.
 5. **publish:** runs `tools/release/no-image-check.py --release` again on exactly the files it
@@ -1656,8 +1655,7 @@ The target's paths are as wolfSSH
 passes them on, with `.` and `..` already removed (`wolfSSH_RealPath()`). `path`: a typed path
 as the shell's file commands take it (`path_resolve()` against the working directory, then
 `path_is_protected()`), checked against the same model, and the argument as typed, unresolved,
-which `path_is_protected()` must also keep out (#299). `hostrec`: the host key's record in
-flash, with a stand-in sealer.
+which `path_is_protected()` must also keep out (#299).
 
 Two more run wolfSSH itself. The host tests build wolfSSL and wolfSSH with the firmware's own
 settings: `tests/wolfssh_host/user_settings.h` includes `config/user_settings.h` and changes only

@@ -1,6 +1,7 @@
 # Settings storage: design note
 
-Status: decided by the user on 2026-12-24 (§8), nothing built yet. The steps are in §7.
+Status: decided by the user on 2026-12-24 (§8). Steps 1 to 4 of §7 are written; the boards are
+provisioned again when the user says so.
 
 The user allows a break of the stored format and prefers a clean store to compatibility while only
 development boards exist. This note replaces the storage part of
@@ -197,7 +198,7 @@ The boot then writes the bad or older copy again from the good one. So:
   in every build, bounds only ever widen, and retired field numbers stay in the table. What depends
   on the board, such as a pin that is taken, is checked where it is used.
 - **A whole record that doesn't open** is damaged. If it **couldn't be tried** (no memory, a failed
-  health check), the network stays closed, the console stays locked and the board tries again:
+  health check), the network stays closed, the console stays locked and the next start tries again:
   nothing is erased, repaired or offered for reset.
 - **A boot erases nothing just because it can't use it.** What an earlier owner left is erased only
   right before a new identity is made, whatever makes it, and never the unsealed record.

@@ -1,5 +1,5 @@
 // Host-test stand-in for the Pico SDK header: the flash is an array of the test's
-// (tests/test_featstore.c), just large enough for the stores at its end.
+// (tests/test_settings.c), just large enough for the stores at its end.
 #pragma once
 #include <stddef.h>
 #include <stdint.h>

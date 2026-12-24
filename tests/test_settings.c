@@ -68,7 +68,8 @@ void log_msg(int pri, const char *fmt, ...) { (void)pri; (void)fmt; }
 bool random_bytes(void *ctx, uint8_t *o, size_t len) {
     static uint8_t n;
     (void)ctx;
-    memset(o, ++n | 1, len);
+    n = n == 255 ? 1 : n + 1;             // each time another, never zero
+    memset(o, n, len);
     return true;
 }
 static bool console_only;
@@ -580,7 +581,98 @@ TEST(reset) {
     CHECK_EQ(settings_network()->policies, 0);
 }
 
-TEST_MAIN(RUN(a_change_is_kept); RUN(a_refused_change_leaves_nothing); RUN(without_memory);
+static const char *mark(settings_identity_t *id, void *arg) {
+    (void)arg;
+    id->wg_private[0] = 7;
+    return NULL;
+}
+
+// Provisioned settings that couldn't be sealed at the first boot: whatever is saved later in the same
+// run finishes that first, so that the owner it is kept under is the one the next start finds.
+TEST(sealing_fails_then_works) {
+    uint8_t was[CONFIG_OWNER_SECRET_LEN];
+    for (unsigned cut = 0; cut < 14; cut++) {
+        for (unsigned way = 0; way < 6; way++) {
+            setup();
+            CHECK(!settings_set(cron_off, 1));                  // an earlier owner
+            provision("fresh", "the new password");
+            keyprov_test_reset();
+            keyprov_init(&backend);
+            power = cut;
+            settings_init();
+            keyprov_lock();
+            power = 1u << 30;
+            CHECK(password_is("the new password"));             // from the start, stored or not
+            CHECK(settings_has_owner_secret() == !in_flash("the new password") || cut);
+            CHECK(!settings_unread(SETREC_SYSTEM) && !settings_unread(SETREC_NETWORK));
+            switch (way) {
+            case 0: CHECK(!settings_make_owner()); break;
+            case 1: CHECK(!settings_identity_change(mark, NULL)); break;
+            case 2: CHECK(!settings_console_set_password("a third password")); break;
+            case 3: CHECK(!settings_set(httpd_on, 1)); break;
+            case 4: CHECK(!settings_network_change(open_wg, &(uint8_t){1})); break;
+            case 5: {
+                bool held;
+                CHECK(!settings_take_away(cron_off, &(bool){false}, &held) && !held);
+            }
+            }
+            CHECK(settings_has_owner_secret() && !settings()->console_password[0]);
+            memcpy(was, settings_owner_secret(), sizeof(was));
+            restart();
+            CHECK_MEM(settings_owner_secret(), was, sizeof(was));
+            CHECK(!in_flash("the new password") && !strcmp(settings()->hostname, "fresh"));
+            CHECK(password_is(way == 2 ? "a third password" : "the new password"));
+            CHECK_EQ(settings_identity()->wg_private[0], way == 1 ? 7 : 0);
+            CHECK_EQ(settings()->httpd_on, way == 3);
+            CHECK_EQ(settings()->cron_off, way == 5);
+        }
+    }
+}
+
+// It still can't: nothing is made under an owner that the next start wouldn't find.
+TEST(sealing_keeps_failing) {
+    for (unsigned gate = 0; gate < 2; gate++) {
+        setup();
+        CHECK(!settings_set(httpd_on, 1));
+        provision("fresh", "the new password");
+        failing = gate ? HEALTH_GATE_CRYPTO : HEALTH_GATE_KEYS;
+        restart();
+        CHECK(!strcmp(settings()->hostname, "fresh") && !settings_has_owner_secret());
+        unsigned before = writes;
+        bool held;
+        CHECK(settings_make_owner() && settings_identity_change(mark, NULL));
+        CHECK(settings_console_set_password("a third password") && settings_set(httpd_on, 1));
+        CHECK(settings_network_change(open_wg, &(uint8_t){1}));
+        CHECK(settings_take_away(cron_off, &(bool){false}, &held) && held && settings()->cron_off);
+        CHECK_EQ(writes, before);
+        CHECK(!settings_has_owner_secret() && !settings_identity()->wg_private[0]);
+        failing = 0;
+        restart();
+        CHECK(provisioned_well("fresh", "the new password"));
+    }
+}
+
+// Without the identity the others don't open: that is said, not "nothing saved".
+TEST(unread) {
+    for (unsigned newer = 0; newer < 2; newer++) {
+        setup();
+        for (unsigned id = SETREC_IDENTITY; id <= SETREC_NETWORK; id++)
+            CHECK(!settings_unread(id));                        // never saved
+        CHECK(!settings_set(httpd_on, 1) && !settings_network_change(open_wg, &(uint8_t){1}));
+        for (unsigned c = 0; c < 2; c++)
+            if (newer)
+                make_newer(sector(SETREC_IDENTITY, c));
+            else
+                sector(SETREC_IDENTITY, c)[60] ^= 1;
+        restart();
+        for (unsigned id = SETREC_IDENTITY; id <= SETREC_NETWORK; id++)
+            CHECK(settings_unread(id) && strstr(settings_unread(id), newer ? "newer" : "damaged"));
+        CHECK(settings_reset() && !settings_unread(SETREC_SYSTEM));
+    }
+}
+
+TEST_MAIN(RUN(sealing_fails_then_works); RUN(sealing_keeps_failing); RUN(unread);
+          RUN(a_change_is_kept); RUN(a_refused_change_leaves_nothing); RUN(without_memory);
           RUN(no_owner_secret_that_is_not_stored); RUN(taking_away_holds_until_the_restart);
           RUN(a_password_that_is_not_saved_is_not_asked_for); RUN(a_provisioned_board);
           RUN(provisioning_is_cut); RUN(an_unsealed_record_beside_an_identity);

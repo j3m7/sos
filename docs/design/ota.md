@@ -131,18 +131,17 @@ in a normal boot (`varm_launch_image.c:213`). So:
 
 **What may be written during a trial.** The old image must find its stores as it left them. A
 refusal in `settings_change()` isn't enough: `settings_init()` seals a plain record by another way,
-`config reset` erases, and `hostkey_get()`, `rootsecret_ensure()` and `keysector_scrub_retired()`
-write at boot. So the rule sits under all of them, where flash is written (`core/flashop.c`),
+`config reset` erases, and `hostkey_get()` and `rootsecret_ensure()` write at boot. So the rule sits under all of them, where flash is written (`core/flashop.c`),
 and each store says who it is:
 
 | Store | On trial |
 |---|---|
-| configuration, features, SSH host key, root secret | refused. Commands say "on trial: run 'update keep' first"; what the boot wanted to save is used from RAM |
+| the settings, the SSH host key among them, and the root secret | refused. Commands say "on trial: run 'update keep' first"; what the boot wanted to save is used from RAM |
 | wrong passwords, reset history | written. Older firmware leaves a newer history format alone, but takes a newer format of the count for none: a release that changes that loses the count if it is undone |
 | the update record and the saved sector | written |
 
-After confirmation what was held back is done: the upgrade save, and a host key's new format or
-missing copy. An image on trial
+After confirmation what was held back is done: the sealing of a
+provisioned record, the repair of a copy, and a missing host key. An image on trial
 runs at 150 MHz, whatever `clocks sys` says: what became of a higher clock couldn't be saved, and
 the old image would take the new one's crash for the clock's. The setting counts again from the next
 start. A new host key can't be made on trial either, as it couldn't be stored: a board that needs one
@@ -151,8 +150,8 @@ writes to the card isn't covered: a release that changes a format there says so.
 
 **The commands.** No setting can be changed on trial ([settings-store.md](settings-store.md) §6,
 decision 4): the command says `not changed: new firmware is on trial: run 'update keep' first`, and
-nothing has changed, neither in flash nor in use. Every save goes through `settings_change()` or
-`featstore_change()`, which ask first.
+nothing has changed, neither in flash nor in use. Every save goes through `settings_change()`
+or its two siblings, which ask first.
 
 - **Turning off and taking away hold all the same,** until the restart: `key del`, `group leave`,
   `tls roots forget`, `glitch off`, `wg off`, `httpd off`. The command says that a restart brings
@@ -230,8 +229,7 @@ code says none of it.
 
 ## 7. What changes in SOS
 
-- **Reads of the stores.** `settings.c`, `featstore.c`, `keysector.c`, `rootflash.c`, `failflash.c`
-  and `history_board.c` read flash at `XIP_BASE + offset` before step 1 (§11). Started from a slot,
+- **Reads of the stores.** `settings.c`, `rootflash.c`, `failflash.c` and `history_board.c` read flash at `XIP_BASE + offset` before step 1 (§11). Started from a slot,
   the ROM maps only that slot there, and an access beyond it is a bus fault: the board wouldn't
   boot. Now they read through the untranslated window (`0x1c000000`), by `flashlayout_ptr()`
   (`flashlayout.h`). Without a partition table that address reads the same bytes, so this step goes

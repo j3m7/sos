@@ -82,7 +82,8 @@ const char *settings_identity_change(settings_identity_fn fn, void *arg);
 const char *settings_network_change(settings_network_fn fn, void *arg);
 const char *settings_network_replace(settings_network_fn fn, void *arg);
 const char *settings_network_may_save(void);
-// NULL if this record (core/setrecords.h) was read, or was never saved; else why it isn't in use.
+// NULL if this record (core/setrecords.h) was read, or was never saved; else why it isn't in use:
+// its own reason or the identity's, without which the others don't open.
 const char *settings_unread(unsigned id);
 
 // Around `setup`, which may replace damaged settings: settings_may_save(), for that.
@@ -111,7 +112,8 @@ int settings_console_check_step(void);
 void settings_console_check_abort(void);
 
 // The owner secret (to encrypt and open SD cards with). There is one only if a saved record holds it:
-// one that couldn't be stored is never kept (#372). Zero without one.
+// one that couldn't be stored is never kept (#372), and one whose provisioned settings aren't sealed
+// yet doesn't count. Only to be read if settings_has_owner_secret().
 const uint8_t *settings_owner_secret(void);
 bool settings_has_owner_secret(void);
 // Make sure there is one: NULL, or why none could be made and saved.

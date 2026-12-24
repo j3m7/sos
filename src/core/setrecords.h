@@ -25,7 +25,7 @@ _Static_assert(SETREC_SECTOR_FROM_END(SETREC_NETWORK, 0) == 1 &&
                SETREC_SECTOR_FROM_END(SETREC_SYSTEM, 1) == 8 &&
                SETREC_SECTOR_FROM_END(SETREC_IDENTITY, 1) == 9, "where the settings are");
 
-#define IDENTITY_HOST_KEY_MAX 216       // the key's DER form, as ssh/hostkey_record.h allows
+#define IDENTITY_HOST_KEY_MAX 216       // the key's DER form, Ed25519
 #define IDENTITY_WG_KEY       32
 
 // Whose board it is: what it made itself and can't get back, and the console password.

@@ -1,5 +1,8 @@
 # Config record format and migration: design note
 
+> **Replaced** by [settings-store.md](settings-store.md) (step 4, 2026-12): nothing reads or writes
+> this format any more. The note stays for its reasons.
+
 Decision (the user, 2026-11-29): **option C, in the stages of §5**, with the recommendations of
 §7 for D1-D6. D7 changed the same day: **the legacy format 1/2 reader is removed once dev-1 has
 migrated** (stage 5). Work is tracked in #351.
