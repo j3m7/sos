@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// sos.http's request, packed and unpacked: see lua_http_ask.h.
+// sos.http's request, packed and unpacked: see script_http_ask.h.
 
-#include "lua/lua_http_ask.h"
+#include "script/script_http_ask.h"
 
 #include <string.h>
 
@@ -17,8 +17,8 @@ static bool put(uint8_t *out, size_t cap, size_t *at, const char *s) {
     return true;
 }
 
-size_t lua_http_pack(uint8_t *out, size_t cap, const http_opts_t *o) {
-    lua_http_head_t h = {
+size_t script_http_pack(uint8_t *out, size_t cap, const http_opts_t *o) {
+    script_http_head_t h = {
         .body = o->body,
         .body_len = (uint32_t)o->body_len,
         .timeout_ms = o->timeout_ms,
@@ -47,8 +47,8 @@ static const char *take(const char *in, size_t len, size_t *at) {
     return s;
 }
 
-bool lua_http_unpack(lua_http_ask_t *ask, size_t len, http_opts_t *o) {
-    lua_http_head_t h;
+bool script_http_unpack(script_http_ask_t *ask, size_t len, http_opts_t *o) {
+    script_http_head_t h;
     if (len < sizeof(h))
         return false;
     memcpy(&h, ask->packed, sizeof(h));
@@ -60,7 +60,7 @@ bool lua_http_unpack(lua_http_ask_t *ask, size_t len, http_opts_t *o) {
         return false;
     size_t n = 0;
     while (at < len) {
-        if (n == LUA_HTTP_HEADERS_MAX || !(ask->headers[n] = take(ask->packed, len, &at)))
+        if (n == SCRIPT_HTTP_HEADERS_MAX || !(ask->headers[n] = take(ask->packed, len, &at)))
             return false;
         n++;
     }

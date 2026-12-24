@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// sos.screen's rows and keys on core 0. See lua_screen_view.h.
+// sos.screen's rows and keys on core 0. See script_screen_view.h.
 
-#include "lua/lua_screen_view.h"
+#include "script/script_screen_view.h"
 
 #include <string.h>
 

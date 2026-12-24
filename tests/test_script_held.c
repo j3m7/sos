@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// Unit tests for src/lua/lua_held.c: a file read in chunks is opened once and read in order; a
+// Unit tests for src/script/script_held.c: a file read in chunks is opened once and read in order; a
 // directory listed in pages is opened once and every entry comes once; a card change refuses the
 // next chunk; the held file can't be replaced meanwhile (FS_BUSY); after release nothing is held
 // (#517). Files and directories are read through the file layer, as in the firmware, and the
@@ -16,12 +16,12 @@
 #include "fs/fs.h"
 #include "fs/fs_mem.h"
 #include "layer_files.h"
-#include "lua/lua_held.h"
+#include "script/script_held.h"
 #include "test.h"
 
 #define CHUNK 4096
 
-static lua_held_t h;
+static script_held_t h;
 
 // 2026-12-28 and 2026-12-29, 00:00 UTC: a day after the files were made, and the next.
 #define DAY_LATER  1798416000
@@ -60,7 +60,7 @@ static size_t read_all(const char *path, uint32_t card, uint8_t *out, size_t cap
     uint8_t buf[CHUNK];
     for (;;) {
         size_t got = 0;
-        *fr = lua_held_read(&h, path, total, card, 0, buf, CHUNK, &got);
+        *fr = script_held_read(&h, path, total, card, 0, buf, CHUNK, &got);
         if (*fr != FS_OK || got == 0)
             return total;
         CHECK(total + got <= cap);
@@ -87,13 +87,13 @@ TEST(a_file_is_opened_once_and_read_whole) {
     // An offset that jumps: a seek, not a reopen.
     size_t got;
     uint8_t buf[CHUNK];
-    CHECK_EQ(lua_held_read(&h, "/big.bin", 0, 1, 0, buf, CHUNK, &got), FS_OK);
-    CHECK_EQ(lua_held_read(&h, "/big.bin", 50000, 1, 0, buf, CHUNK, &got), FS_OK);
+    CHECK_EQ(script_held_read(&h, "/big.bin", 0, 1, 0, buf, CHUNK, &got), FS_OK);
+    CHECK_EQ(script_held_read(&h, "/big.bin", 50000, 1, 0, buf, CHUNK, &got), FS_OK);
     CHECK_EQ(got, (size_t)CHUNK);
     CHECK_EQ(buf[0], layer_pattern("/big.bin", 7, 50000));
     CHECK_EQ(h.opens, 3u);
-    lua_held_release(&h);
-    CHECK(h.kind == LUA_HELD_NONE && !h.open);
+    script_held_release(&h);
+    CHECK(h.kind == SCRIPT_HELD_NONE && !h.open);
     card_end();
 }
 
@@ -105,14 +105,14 @@ TEST(root_takes_a_held_file) {
     memset(&h, 0, sizeof(h));
     size_t got;
     uint8_t buf[CHUNK];
-    CHECK_EQ(lua_held_read(&h, "/m.lua", 0, 5, 0, buf, CHUNK, &got), FS_OK);
+    CHECK_EQ(script_held_read(&h, "/m.lua", 0, 5, 0, buf, CHUNK, &got), FS_OK);
     CHECK(layer_put_file("/new.lua", 20000, 4, 0));
     CHECK_EQ(fs_rename(&FS_ROOT, "/new.lua", "/m.lua", FS_RENAME_REPLACE), FS_OK);
-    CHECK_EQ(lua_held_read(&h, "/m.lua", CHUNK, 5, 0, buf, CHUNK, &got), FS_REVOKED);
-    CHECK(h.kind == LUA_HELD_NONE && !h.open);
-    CHECK_EQ(lua_held_read(&h, "/m.lua", 0, 6, 0, buf, CHUNK, &got), FS_OK);
+    CHECK_EQ(script_held_read(&h, "/m.lua", CHUNK, 5, 0, buf, CHUNK, &got), FS_REVOKED);
+    CHECK(h.kind == SCRIPT_HELD_NONE && !h.open);
+    CHECK_EQ(script_held_read(&h, "/m.lua", 0, 6, 0, buf, CHUNK, &got), FS_OK);
     CHECK_EQ(got, CHUNK);
-    lua_held_release(&h);
+    script_held_release(&h);
 }
 
 TEST(a_held_file_cant_be_replaced_and_a_card_change_refuses) {
@@ -121,18 +121,18 @@ TEST(a_held_file_cant_be_replaced_and_a_card_change_refuses) {
     memset(&h, 0, sizeof(h));
     size_t got;
     uint8_t buf[CHUNK];
-    CHECK_EQ(lua_held_read(&h, "/m.lua", 0, 5, 0, buf, CHUNK, &got), FS_OK);
+    CHECK_EQ(script_held_read(&h, "/m.lua", 0, 5, 0, buf, CHUNK, &got), FS_OK);
     CHECK(h.open);
     // The same user's rm or a download's replace, mid-read: refused, not spliced.
     CHECK_EQ(fs_remove(&FS_USER, "/m.lua"), FS_BUSY);
     CHECK_EQ(fs_rename(&FS_USER, "/m.lua", "/n.lua", 0), FS_BUSY);
     // The card changed (another generation): the next chunk is refused and nothing stays held.
-    CHECK_EQ(lua_held_read(&h, "/m.lua", CHUNK, 6, 0, buf, CHUNK, &got), LUA_HELD_CARD_CHANGED);
-    CHECK(h.kind == LUA_HELD_NONE && !h.open);
+    CHECK_EQ(script_held_read(&h, "/m.lua", CHUNK, 6, 0, buf, CHUNK, &got), SCRIPT_HELD_CARD_CHANGED);
+    CHECK(h.kind == SCRIPT_HELD_NONE && !h.open);
     CHECK_EQ(fs_remove(&FS_SYSTEM, "/m.lua"), FS_OK);                // released: the lock is gone
     // A missing file: its error, nothing held.
-    CHECK_EQ(lua_held_read(&h, "/m.lua", 0, 6, 0, buf, CHUNK, &got), FS_NOENT);
-    CHECK(h.kind == LUA_HELD_NONE && !h.open);
+    CHECK_EQ(script_held_read(&h, "/m.lua", 0, 6, 0, buf, CHUNK, &got), FS_NOENT);
+    CHECK(h.kind == SCRIPT_HELD_NONE && !h.open);
     card_end();
 }
 
@@ -156,7 +156,7 @@ TEST(a_directory_is_opened_once_and_each_entry_comes_once) {
     for (;;) {
         uint32_t used;
         int64_t count;
-        CHECK_EQ(lua_held_list(&h, "/d", &resume, &id, 1, 0, buf, CHUNK, &used, &count), FS_OK);
+        CHECK_EQ(script_held_list(&h, "/d", &resume, &id, 1, 0, buf, CHUNK, &used, &count), FS_OK);
         if (!count)
             break;
         if (!pages)
@@ -180,20 +180,20 @@ TEST(a_directory_is_opened_once_and_each_entry_comes_once) {
     uint32_t used, no_id = 0;
     uint64_t early = after_first;
     int64_t count;
-    CHECK_EQ(lua_held_list(&h, "/d", &early, &no_id, 1, 0, buf, CHUNK, &used, &count), FS_OK);
+    CHECK_EQ(script_held_list(&h, "/d", &early, &no_id, 1, 0, buf, CHUNK, &used, &count), FS_OK);
     CHECK(count > 0);
     CHECK_EQ(h.opens, 2u);
     // Another request (a read) lets go of the directory.
     size_t got;
     CHECK(layer_put_file("/f", 10, 1, 0));
-    CHECK_EQ(lua_held_read(&h, "/f", 0, 1, 0, buf, CHUNK, &got), FS_OK);
-    CHECK(h.kind == LUA_HELD_FILE);
-    lua_held_release(&h);
+    CHECK_EQ(script_held_read(&h, "/f", 0, 1, 0, buf, CHUNK, &got), FS_OK);
+    CHECK(h.kind == SCRIPT_HELD_FILE);
+    script_held_release(&h);
     card_end();
 }
 
 // A script that reads a chunk and then waits doesn't keep the file locked: after
-// LUA_HELD_IDLE_US the handle is closed, the file can go, and the next chunk opens it again at
+// SCRIPT_HELD_IDLE_US the handle is closed, the file can go, and the next chunk opens it again at
 // the right place (or says it's gone).
 TEST(an_idle_handle_is_closed_and_reopened_at_its_place) {
     card_new();
@@ -202,25 +202,25 @@ TEST(an_idle_handle_is_closed_and_reopened_at_its_place) {
     size_t got;
     uint8_t buf[CHUNK];
     uint64_t t = 1000000;
-    CHECK_EQ(lua_held_read(&h, "/w.bin", 0, 1, t, buf, CHUNK, &got), FS_OK);
-    lua_held_idle(&h, t + LUA_HELD_IDLE_US - 1);
+    CHECK_EQ(script_held_read(&h, "/w.bin", 0, 1, t, buf, CHUNK, &got), FS_OK);
+    script_held_idle(&h, t + SCRIPT_HELD_IDLE_US - 1);
     CHECK(h.open);                                      // not yet
     CHECK_EQ(fs_rename(&FS_USER, "/w.bin", "/x.bin", 0), FS_BUSY);
-    lua_held_idle(&h, t + LUA_HELD_IDLE_US);
+    script_held_idle(&h, t + SCRIPT_HELD_IDLE_US);
     CHECK(!h.open);
     CHECK_EQ(fs_rename(&FS_SYSTEM, "/w.bin", "/x.bin", 0), FS_OK);     // no longer locked
     CHECK_EQ(fs_rename(&FS_SYSTEM, "/x.bin", "/w.bin", 0), FS_OK);
     t += 5000000;
-    CHECK_EQ(lua_held_read(&h, "/w.bin", CHUNK, 1, t, buf, CHUNK, &got), FS_OK);
+    CHECK_EQ(script_held_read(&h, "/w.bin", CHUNK, 1, t, buf, CHUNK, &got), FS_OK);
     CHECK_EQ(got, (size_t)CHUNK);                         // not taken for the end
     CHECK_EQ(buf[0], layer_pattern("/w.bin", 9, CHUNK));
     CHECK_EQ(h.opens, 2u);
     // Idle again, and the file removed meanwhile: the next chunk says so.
-    lua_held_idle(&h, t + LUA_HELD_IDLE_US);
+    script_held_idle(&h, t + SCRIPT_HELD_IDLE_US);
     CHECK_EQ(fs_remove(&FS_SYSTEM, "/w.bin"), FS_OK);
-    CHECK_EQ(lua_held_read(&h, "/w.bin", 2 * CHUNK, 1, t + 3000000, buf, CHUNK, &got),
+    CHECK_EQ(script_held_read(&h, "/w.bin", 2 * CHUNK, 1, t + 3000000, buf, CHUNK, &got),
              FS_NOENT);
-    CHECK(h.kind == LUA_HELD_NONE);
+    CHECK(h.kind == SCRIPT_HELD_NONE);
     // A directory listed in pages, idle between them: every entry still comes once.
     CHECK_EQ(fs_mkdir(&FS_SYSTEM, "/e"), FS_OK);
     enum { N = 300 };
@@ -237,8 +237,8 @@ TEST(an_idle_handle_is_closed_and_reopened_at_its_place) {
         uint32_t used;
         int64_t count;
         t += 3000000;
-        CHECK_EQ(lua_held_list(&h, "/e", &resume, &id, 1, t, buf, CHUNK, &used, &count), FS_OK);
-        lua_held_idle(&h, t + LUA_HELD_IDLE_US);        // closed between every two pages
+        CHECK_EQ(script_held_list(&h, "/e", &resume, &id, 1, t, buf, CHUNK, &used, &count), FS_OK);
+        script_held_idle(&h, t + SCRIPT_HELD_IDLE_US);        // closed between every two pages
         if (!count)
             break;
         const uint8_t *p = buf;
@@ -252,7 +252,7 @@ TEST(an_idle_handle_is_closed_and_reopened_at_its_place) {
         n += (uint32_t)count;
     }
     CHECK_EQ(n, (uint32_t)N);
-    lua_held_release(&h);
+    script_held_release(&h);
     card_end();
 }
 
@@ -265,51 +265,51 @@ TEST(identity_refuses_a_replaced_or_cut_file) {
     CHECK(layer_put_file("/other", 20000, 4, 0));
     memset(&h, 0, sizeof(h));
     size_t got;
-    lua_file_mark_t id, id2;
+    script_file_mark_t id, id2;
     uint8_t buf[CHUNK];
     uint64_t t = 1000000;
-    CHECK_EQ(lua_held_read_id(&h, "/l.txt", 0, 1, t, NULL, buf, CHUNK, &got, &id), FS_OK);
+    CHECK_EQ(script_held_read_id(&h, "/l.txt", 0, 1, t, NULL, buf, CHUNK, &got, &id), FS_OK);
     CHECK(id.ino >= 2);
     CHECK_EQ(id.size, 20000u);
     CHECK(id.mtime != 0);
     // Another request between chunks (a read of another file), then the same file: read on.
-    CHECK_EQ(lua_held_read(&h, "/other", 0, 1, t, buf, CHUNK, &got), FS_OK);
-    CHECK_EQ(lua_held_read_id(&h, "/l.txt", CHUNK, 1, t, &id, buf, CHUNK, &got, &id2), FS_OK);
+    CHECK_EQ(script_held_read(&h, "/other", 0, 1, t, buf, CHUNK, &got), FS_OK);
+    CHECK_EQ(script_held_read_id(&h, "/l.txt", CHUNK, 1, t, &id, buf, CHUNK, &got, &id2), FS_OK);
     CHECK(!memcmp(&id2, &id, sizeof(id)));
     CHECK_EQ(buf[0], layer_pattern("/l.txt", 3, CHUNK));
     // Appended to while closed, a day later: read on, the new bytes included (it grew, so its
     // new time is an append's), and the next chunk carries the new mark.
-    lua_held_idle(&h, t + LUA_HELD_IDLE_US);
+    script_held_idle(&h, t + SCRIPT_HELD_IDLE_US);
     change("/l.txt", true, 0, "tail", 4, false, DAY_LATER);
-    CHECK_EQ(lua_held_read_id(&h, "/l.txt", 20000, 1, t, &id, buf, CHUNK, &got, &id2), FS_OK);
+    CHECK_EQ(script_held_read_id(&h, "/l.txt", 20000, 1, t, &id, buf, CHUNK, &got, &id2), FS_OK);
     CHECK_EQ(got, 4u);
     CHECK(!memcmp(buf, "tail", 4));
     CHECK_EQ(id2.ino, id.ino);
     CHECK_EQ(id2.size, 20004u);
     CHECK(id2.mtime != id.mtime);
     // Replaced (another file renamed over it) while closed: refused, nothing read.
-    lua_held_release(&h);
+    script_held_release(&h);
     CHECK_EQ(fs_remove(&FS_SYSTEM, "/l.txt"), FS_OK);
     CHECK_EQ(fs_rename(&FS_SYSTEM, "/other", "/l.txt", 0), FS_OK);
     got = 99;
-    CHECK_EQ(lua_held_read_id(&h, "/l.txt", 2 * CHUNK, 1, t, &id, buf, CHUNK, &got, &id2),
-             LUA_HELD_FILE_CHANGED);
+    CHECK_EQ(script_held_read_id(&h, "/l.txt", 2 * CHUNK, 1, t, &id, buf, CHUNK, &got, &id2),
+             SCRIPT_HELD_FILE_CHANGED);
     CHECK_EQ(got, 0u);
-    CHECK(h.kind == LUA_HELD_NONE);                    // nothing held after
+    CHECK(h.kind == SCRIPT_HELD_NONE);                    // nothing held after
     // Cut, below the place reached or not: refused, whatever the time (no append shrinks it).
-    CHECK_EQ(lua_held_read_id(&h, "/l.txt", 0, 1, t, NULL, buf, CHUNK, &got, &id), FS_OK);
-    lua_held_release(&h);
+    CHECK_EQ(script_held_read_id(&h, "/l.txt", 0, 1, t, NULL, buf, CHUNK, &got, &id), FS_OK);
+    script_held_release(&h);
     change("/l.txt", false, 5000, NULL, 0, true, DAY_LATER);
-    CHECK_EQ(lua_held_read_id(&h, "/l.txt", 2 * CHUNK, 1, t, &id, buf, CHUNK, &got, &id2),
-             LUA_HELD_FILE_CHANGED);
-    CHECK_EQ(lua_held_read_id(&h, "/l.txt", 5000, 1, t, &id, buf, CHUNK, &got, &id2),
-             LUA_HELD_FILE_CHANGED);
-    CHECK_EQ(lua_held_read_id(&h, "/l.txt", CHUNK, 1, t, &id, buf, CHUNK, &got, &id2),
-             LUA_HELD_FILE_CHANGED);
+    CHECK_EQ(script_held_read_id(&h, "/l.txt", 2 * CHUNK, 1, t, &id, buf, CHUNK, &got, &id2),
+             SCRIPT_HELD_FILE_CHANGED);
+    CHECK_EQ(script_held_read_id(&h, "/l.txt", 5000, 1, t, &id, buf, CHUNK, &got, &id2),
+             SCRIPT_HELD_FILE_CHANGED);
+    CHECK_EQ(script_held_read_id(&h, "/l.txt", CHUNK, 1, t, &id, buf, CHUNK, &got, &id2),
+             SCRIPT_HELD_FILE_CHANGED);
     // Without a mark to check (sos.read, require), as before: no refusal.
-    CHECK_EQ(lua_held_read_id(&h, "/l.txt", 0, 1, t, NULL, buf, CHUNK, &got, &id2), FS_OK);
+    CHECK_EQ(script_held_read_id(&h, "/l.txt", 0, 1, t, NULL, buf, CHUNK, &got, &id2), FS_OK);
     CHECK_EQ(id2.ino, id.ino);
-    lua_held_release(&h);
+    script_held_release(&h);
     card_end();
 }
 
@@ -320,46 +320,46 @@ TEST(a_file_rewritten_in_place_is_refused) {
     CHECK(layer_put_file("/r.txt", 3 * CHUNK, 3, 0));
     memset(&h, 0, sizeof(h));
     size_t got;
-    lua_file_mark_t id, id2;
+    script_file_mark_t id, id2;
     uint8_t buf[CHUNK];
     uint64_t t = 1000000;
-    CHECK_EQ(lua_held_read_id(&h, "/r.txt", 0, 1, t, NULL, buf, CHUNK, &got, &id), FS_OK);
+    CHECK_EQ(script_held_read_id(&h, "/r.txt", 0, 1, t, NULL, buf, CHUNK, &got, &id), FS_OK);
     // Unchanged across an idle close: read on, the same mark.
-    lua_held_idle(&h, t + LUA_HELD_IDLE_US);
+    script_held_idle(&h, t + SCRIPT_HELD_IDLE_US);
     CHECK(!h.open);
-    CHECK_EQ(lua_held_read_id(&h, "/r.txt", CHUNK, 1, t, &id, buf, CHUNK, &got, &id2), FS_OK);
+    CHECK_EQ(script_held_read_id(&h, "/r.txt", CHUNK, 1, t, &id, buf, CHUNK, &got, &id2), FS_OK);
     CHECK_EQ(got, (size_t)CHUNK);
     CHECK(!memcmp(&id2, &id, sizeof(id)));
     // Another generation (an ext4 inode freed and used again): refused.
-    lua_file_mark_t other = id;
+    script_file_mark_t other = id;
     other.gen++;
-    CHECK_EQ(lua_held_read_id(&h, "/r.txt", 2 * CHUNK, 1, t, &other, buf, CHUNK, &got, &id2),
-             LUA_HELD_FILE_CHANGED);
-    CHECK(h.kind == LUA_HELD_NONE);
+    CHECK_EQ(script_held_read_id(&h, "/r.txt", 2 * CHUNK, 1, t, &other, buf, CHUNK, &got, &id2),
+             SCRIPT_HELD_FILE_CHANGED);
+    CHECK(h.kind == SCRIPT_HELD_NONE);
     // Written over in place a day later, the same size: the identity stays, the time moved.
-    CHECK_EQ(lua_held_read_id(&h, "/r.txt", CHUNK, 1, t, &id, buf, CHUNK, &got, &id2), FS_OK);
-    lua_held_release(&h);
+    CHECK_EQ(script_held_read_id(&h, "/r.txt", CHUNK, 1, t, &id, buf, CHUNK, &got, &id2), FS_OK);
+    script_held_release(&h);
     change("/r.txt", false, 0, "new!", 4, false, DAY_LATER);
     got = 99;
-    CHECK_EQ(lua_held_read_id(&h, "/r.txt", 2 * CHUNK, 1, t, &id2, buf, CHUNK, &got, &id),
-             LUA_HELD_FILE_CHANGED);
+    CHECK_EQ(script_held_read_id(&h, "/r.txt", 2 * CHUNK, 1, t, &id2, buf, CHUNK, &got, &id),
+             SCRIPT_HELD_FILE_CHANGED);
     CHECK_EQ(got, 0u);
-    CHECK(h.kind == LUA_HELD_NONE);
+    CHECK(h.kind == SCRIPT_HELD_NONE);
     // Read again from the start, it is the file as it is now.
-    CHECK_EQ(lua_held_read_id(&h, "/r.txt", 0, 1, t, NULL, buf, CHUNK, &got, &id), FS_OK);
+    CHECK_EQ(script_held_read_id(&h, "/r.txt", 0, 1, t, NULL, buf, CHUNK, &got, &id), FS_OK);
     CHECK_EQ(id.ino, id2.ino);
     CHECK(id.mtime != id2.mtime);
     CHECK(!memcmp(buf, "new!", 4));
-    lua_held_release(&h);
+    script_held_release(&h);
     // Rewritten in place shorter, to a size still past the place (20000 bytes, one chunk read,
     // then 10000): refused, not two versions spliced.
     CHECK(layer_put_file("/s.txt", 20000, 4, 0));
-    CHECK_EQ(lua_held_read_id(&h, "/s.txt", 0, 1, t, NULL, buf, CHUNK, &got, &id), FS_OK);
-    lua_held_release(&h);
+    CHECK_EQ(script_held_read_id(&h, "/s.txt", 0, 1, t, NULL, buf, CHUNK, &got, &id), FS_OK);
+    script_held_release(&h);
     change("/s.txt", false, 10000, NULL, 0, true, DAY_LATER2);
-    CHECK_EQ(lua_held_read_id(&h, "/s.txt", CHUNK, 1, t, &id, buf, CHUNK, &got, &id2),
-             LUA_HELD_FILE_CHANGED);
-    CHECK(h.kind == LUA_HELD_NONE);
+    CHECK_EQ(script_held_read_id(&h, "/s.txt", CHUNK, 1, t, &id, buf, CHUNK, &got, &id2),
+             SCRIPT_HELD_FILE_CHANGED);
+    CHECK(h.kind == SCRIPT_HELD_NONE);
     card_end();
 }
 
@@ -370,24 +370,24 @@ TEST(the_end_reached_compares_the_mark) {
     CHECK(layer_put_file("/e.txt", CHUNK + 100, 3, 0));
     memset(&h, 0, sizeof(h));
     size_t got;
-    lua_file_mark_t id, id2;
+    script_file_mark_t id, id2;
     uint8_t buf[CHUNK];
-    CHECK_EQ(lua_held_read_id(&h, "/e.txt", 0, 1, 0, NULL, buf, CHUNK, &got, &id), FS_OK);
-    CHECK_EQ(lua_held_read_id(&h, "/e.txt", CHUNK, 1, 0, &id, buf, CHUNK, &got, &id2), FS_OK);
+    CHECK_EQ(script_held_read_id(&h, "/e.txt", 0, 1, 0, NULL, buf, CHUNK, &got, &id), FS_OK);
+    CHECK_EQ(script_held_read_id(&h, "/e.txt", CHUNK, 1, 0, &id, buf, CHUNK, &got, &id2), FS_OK);
     CHECK_EQ(got, 100u);
     CHECK(h.ended && !h.open);
     uint32_t opens = h.opens;
     memset(&id2, 0, sizeof(id2));
-    CHECK_EQ(lua_held_read_id(&h, "/e.txt", CHUNK + 100, 1, 0, &id, buf, CHUNK, &got, &id2),
+    CHECK_EQ(script_held_read_id(&h, "/e.txt", CHUNK + 100, 1, 0, &id, buf, CHUNK, &got, &id2),
              FS_OK);
     CHECK_EQ(got, 0u);
     CHECK(!memcmp(&id2, &id, sizeof(id)));
     CHECK_EQ(h.opens, opens);                           // not opened again
-    lua_file_mark_t other = id;
+    script_file_mark_t other = id;
     other.gen++;
-    CHECK_EQ(lua_held_read_id(&h, "/e.txt", CHUNK + 100, 1, 0, &other, buf, CHUNK, &got, &id2),
-             LUA_HELD_FILE_CHANGED);
-    lua_held_release(&h);
+    CHECK_EQ(script_held_read_id(&h, "/e.txt", CHUNK + 100, 1, 0, &other, buf, CHUNK, &got, &id2),
+             SCRIPT_HELD_FILE_CHANGED);
+    script_held_release(&h);
     card_end();
 }
 
@@ -409,40 +409,40 @@ TEST(an_open_handle_holds_the_files) {
     uint8_t buf[CHUNK];
     size_t got;
     uint64_t t = 1000000;
-    CHECK_EQ(lua_held_read(&h, "/a.bin", 0, 1, t, buf, CHUNK, &got), FS_OK);
+    CHECK_EQ(script_held_read(&h, "/a.bin", 0, 1, t, buf, CHUNK, &got), FS_OK);
     CHECK_EQ(stub_holders, 1);              // open between requests
-    CHECK_EQ(lua_held_read(&h, "/a.bin", CHUNK, 1, t, buf, CHUNK, &got), FS_OK);
+    CHECK_EQ(script_held_read(&h, "/a.bin", CHUNK, 1, t, buf, CHUNK, &got), FS_OK);
     CHECK_EQ(stub_holders, 1);              // the same handle, one hold
-    lua_held_idle(&h, t + LUA_HELD_IDLE_US);
+    script_held_idle(&h, t + SCRIPT_HELD_IDLE_US);
     CHECK_EQ(stub_holders, 0);              // idle: closed
-    CHECK_EQ(lua_held_read(&h, "/a.bin", 2 * CHUNK, 1, t, buf, CHUNK, &got), FS_OK);
+    CHECK_EQ(script_held_read(&h, "/a.bin", 2 * CHUNK, 1, t, buf, CHUNK, &got), FS_OK);
     CHECK_EQ(stub_holders, 1);              // opened again at its place
-    CHECK_EQ(lua_held_read(&h, "/a.bin", 3 * CHUNK, 1, t, buf, CHUNK, &got), FS_OK);
+    CHECK_EQ(script_held_read(&h, "/a.bin", 3 * CHUNK, 1, t, buf, CHUNK, &got), FS_OK);
     CHECK(got < CHUNK);
     CHECK_EQ(stub_holders, 0);              // the end: closed
-    CHECK_EQ(lua_held_read(&h, "/a.bin", 0, 1, t, buf, CHUNK, &got), FS_OK);
+    CHECK_EQ(script_held_read(&h, "/a.bin", 0, 1, t, buf, CHUNK, &got), FS_OK);
     CHECK_EQ(stub_holders, 1);
-    CHECK_EQ(lua_held_read(&h, "/b.bin", 0, 1, t, buf, CHUNK, &got), FS_OK);
+    CHECK_EQ(script_held_read(&h, "/b.bin", 0, 1, t, buf, CHUNK, &got), FS_OK);
     CHECK_EQ(stub_holders, 0);              // another file: the first closed, b read to its end
-    CHECK_EQ(lua_held_read(&h, "/none", 0, 1, t, buf, CHUNK, &got), FS_NOENT);
+    CHECK_EQ(script_held_read(&h, "/none", 0, 1, t, buf, CHUNK, &got), FS_NOENT);
     CHECK_EQ(stub_holders, 0);              // not opened: nothing held
     uint32_t used, id0 = 0;
     uint64_t r0 = 0;
     int64_t count;
-    CHECK_EQ(lua_held_list(&h, "/d", &r0, &id0, 1, t, buf, 256, &used, &count), FS_OK);
+    CHECK_EQ(script_held_list(&h, "/d", &r0, &id0, 1, t, buf, 256, &used, &count), FS_OK);
     CHECK(count > 0 && count < 40);
     CHECK_EQ(stub_holders, 1);              // a directory, between pages
-    CHECK_EQ(lua_held_read(&h, "/a.bin", 0, 1, t, buf, CHUNK, &got), FS_OK);
+    CHECK_EQ(script_held_read(&h, "/a.bin", 0, 1, t, buf, CHUNK, &got), FS_OK);
     CHECK_EQ(stub_holders, 1);              // the directory closed, the file opened
-    CHECK_EQ(lua_held_read(&h, "/a.bin", CHUNK, 2, t, buf, CHUNK, &got), LUA_HELD_CARD_CHANGED);
+    CHECK_EQ(script_held_read(&h, "/a.bin", CHUNK, 2, t, buf, CHUNK, &got), SCRIPT_HELD_CARD_CHANGED);
     CHECK_EQ(stub_holders, 0);              // another card: let go
     r0 = id0 = 0;
-    CHECK_EQ(lua_held_list(&h, "/d", &r0, &id0, 1, t, buf, 256, &used, &count), FS_OK);
+    CHECK_EQ(script_held_list(&h, "/d", &r0, &id0, 1, t, buf, 256, &used, &count), FS_OK);
     CHECK_EQ(stub_holders, 1);
-    lua_held_release(&h);
+    script_held_release(&h);
     CHECK_EQ(stub_holders, 0);              // the job's end
-    lua_held_release(&h);
-    lua_held_idle(&h, t + 10 * LUA_HELD_IDLE_US);
+    script_held_release(&h);
+    script_held_idle(&h, t + 10 * SCRIPT_HELD_IDLE_US);
     CHECK_EQ(stub_holders, 0);
     CHECK_EQ(stub_bad_releases, 0);
     card_end();
@@ -451,8 +451,8 @@ TEST(an_open_handle_holds_the_files) {
 // --- deleting while listing (#990) ---------------------------------------------------------
 
 // What happens between two pages of a listing, as core 0 sees it: the directory stays open (a
-// sos.dir loop that only removes its own entries: lua_held_is_child()), is closed after
-// LUA_HELD_IDLE_US (the script waited), or is let go by another request (a read, a nested loop).
+// sos.dir loop that only removes its own entries: script_held_is_child()), is closed after
+// SCRIPT_HELD_IDLE_US (the script waited), or is let go by another request (a read, a nested loop).
 typedef enum { KEEP, IDLE, RELEASE } between_t;
 
 static uint64_t now_t;
@@ -460,9 +460,9 @@ static uint64_t now_t;
 static void between(between_t how) {
     now_t += 1000;
     if (how == IDLE)
-        lua_held_idle(&h, now_t + LUA_HELD_IDLE_US);
+        script_held_idle(&h, now_t + SCRIPT_HELD_IDLE_US);
     else if (how == RELEASE)
-        lua_held_release(&h);
+        script_held_release(&h);
 }
 
 // One page of `dir`: the names, up to `max`; the count.
@@ -471,7 +471,7 @@ static int page_names(const char *dir, uint64_t *resume, uint32_t *id, char (*na
     static uint8_t buf[CHUNK];
     uint32_t used;
     int64_t count;
-    *fr = lua_held_list(&h, dir, resume, id, 1, now_t, buf, CHUNK, &used, &count);
+    *fr = script_held_list(&h, dir, resume, id, 1, now_t, buf, CHUNK, &used, &count);
     const uint8_t *p = buf;
     int n = 0;
     for (int64_t i = 0; *fr == FS_OK && i < count; i++) {
@@ -531,7 +531,7 @@ TEST(deleting_each_entry_given_skips_none) {
                     seen[k] = true;
                 char p[96];
                 snprintf(p, sizeof(p), "/d/%.79s", names[i]);
-                CHECK(lua_held_is_child(&h, p));
+                CHECK(script_held_is_child(&h, p));
                 CHECK_EQ(fs_remove(&FS_SYSTEM, p), FS_OK);           // the open directory stays valid
                 total++;
             }
@@ -543,7 +543,7 @@ TEST(deleting_each_entry_given_skips_none) {
         if (hows[w] == KEEP)
             CHECK_EQ(h.opens, 1u);                      // never opened again
         CHECK_EQ(layer_entries("/d"), 0);              // empty
-        lua_held_release(&h);
+        script_held_release(&h);
         card_end();
     }
 }
@@ -584,7 +584,7 @@ TEST(deleting_entries_not_given_yet_skips_no_other) {
         CHECK_EQ(fr, FS_OK);
         for (int k = 0; k < DN; k++)
             CHECK(seen[k] != gone[k]);                  // each entry either came or went
-        lua_held_release(&h);
+        script_held_release(&h);
         card_end();
     }
 }
@@ -647,8 +647,8 @@ TEST(a_directory_that_grows_between_pages_reads_on) {
             firsts += seen[k];
         CHECK_EQ(firsts, FIRST);
         CHECK(got >= FIRST && got <= TOTAL);
-        CHECK(h.kind == LUA_HELD_DIR && h.ended && !h.open);
-        lua_held_release(&h);
+        CHECK(h.kind == SCRIPT_HELD_DIR && h.ended && !h.open);
+        script_held_release(&h);
         CHECK_EQ(stub_holders, 0);
         card_end();
     }
@@ -658,7 +658,7 @@ TEST(a_directory_that_grows_between_pages_reads_on) {
 // there) is raised, not retried without end. Closed while idle and opened again for the page,
 // it isn't "kept": opened once, the error raised. Kept open from the last page: the entries
 // before the damage come, then it is opened again by place once (FatFs read another writer's
-// growth as damage; lua_held.c still asks) and the error is raised. Nothing is held after.
+// growth as damage; script_held.c still asks) and the error is raised. Nothing is held after.
 TEST(a_damaged_directory_is_raised_after_at_most_one_reopen) {
     for (int idle = 0; idle < 2; idle++) {
         card_new();
@@ -687,10 +687,10 @@ TEST(a_damaged_directory_is_raised_after_at_most_one_reopen) {
         if (!idle)
             CHECK_EQ(came, 20);                         // the carry and the 19 read after it
         CHECK_EQ(h.opens, opens + 1);                   // idle: the page's open; kept: by place
-        CHECK(h.kind == LUA_HELD_NONE && !h.open);
+        CHECK(h.kind == SCRIPT_HELD_NONE && !h.open);
         CHECK_EQ(stub_holders, 0);
         fs_mem_fail(FS_MEM_READDIR, 0, FS_OK);
-        lua_held_release(&h);
+        script_held_release(&h);
         card_end();
     }
 }
@@ -710,14 +710,14 @@ TEST(a_place_that_is_no_place_ends_the_listing) {
     int fr;
     int n = page_names("/d", &resume, &id, names, 300, &fr);
     CHECK(n > 0 && n < 400);
-    lua_held_release(&h);
+    script_held_release(&h);
     // Where the listing goes on from the place: read once first, for the judge below.
     static char expect[300][80];
     {
         uint64_t r = resume;
         uint32_t i2 = id;
         CHECK(page_names("/d", &r, &i2, expect, 300, &fr) > 0);
-        lua_held_release(&h);
+        script_held_release(&h);
     }
     for (int i = 0; i < 2; i++) {
         uint64_t r = resume + (uint64_t)i;
@@ -727,9 +727,9 @@ TEST(a_place_that_is_no_place_ends_the_listing) {
         CHECK_EQ(fr, FS_OK);
         CHECK_EQ(r, resume + (uint64_t)i);              // the place stays as it was
         CHECK_EQ(i2, id);
-        CHECK(h.kind == LUA_HELD_DIR && h.ended && !h.open);
+        CHECK(h.kind == SCRIPT_HELD_DIR && h.ended && !h.open);
         CHECK_EQ(stub_holders, 0);                      // nothing held
-        lua_held_release(&h);
+        script_held_release(&h);
     }
     // Any other failure of the seek is raised.
     uint64_t r = resume;
@@ -737,7 +737,7 @@ TEST(a_place_that_is_no_place_ends_the_listing) {
     fs_mem_fail(FS_MEM_DIR_SEEK, 1, FS_IO);
     CHECK_EQ(page_names("/d", &r, &i2, next, 300, &fr), -1);
     CHECK_EQ(fr, FS_IO);
-    CHECK(h.kind == LUA_HELD_NONE && !h.open);
+    CHECK(h.kind == SCRIPT_HELD_NONE && !h.open);
     CHECK_EQ(stub_holders, 0);
     int more = page_names("/d", &r, &i2, next, 300, &fr);
     CHECK(more > 0);
@@ -745,7 +745,7 @@ TEST(a_place_that_is_no_place_ends_the_listing) {
     CHECK(!strcmp(next[0], expect[0]));                 // on from the entry at the place
     for (int i = 0; i < n && i < 300; i++)              // none of the first page again
         CHECK(strcmp(next[0], names[i]) != 0);
-    lua_held_release(&h);
+    script_held_release(&h);
     card_end();
 }
 
@@ -766,14 +766,14 @@ TEST(a_removed_carry_doesnt_come) {
         uint64_t resume = 0;
         uint32_t id = 0, used;
         int64_t count;
-        CHECK_EQ(lua_held_list(&h, "/d", &resume, &id, 1, now_t, small, sizeof(small), &used,
+        CHECK_EQ(script_held_list(&h, "/d", &resume, &id, 1, now_t, small, sizeof(small), &used,
                                &count), FS_OK);
         CHECK(h.has_carry);
         char gone[300], p[320];
         snprintf(gone, sizeof(gone), "%s", other ? (const char *)small + 5 : h.carry.name);
         snprintf(p, sizeof(p), "/d/%s", gone);
         CHECK_EQ(fs_remove(&FS_SYSTEM, p), FS_OK);
-        lua_held_removed(&h, p);
+        script_held_removed(&h, p);
         CHECK(h.open);
         CHECK_EQ(h.has_carry, other == 1);
         static char names[300][80];
@@ -788,7 +788,7 @@ TEST(a_removed_carry_doesnt_come) {
         CHECK_EQ(fr, FS_OK);
         CHECK_EQ(got, other ? 40 : 39);                 // every other entry, once
         CHECK(!came);
-        lua_held_release(&h);
+        script_held_release(&h);
         card_end();
     }
 }
@@ -832,7 +832,7 @@ TEST(removing_a_look_alike_of_the_carry_keeps_it) {
     int base = -1;
     // Small pages until the carry is a base name ("entry-NNNN").
     while (base < 0) {
-        CHECK_EQ(lua_held_list(&h, "/d", &resume, &id, 1, now_t, small, sizeof(small), &used,
+        CHECK_EQ(script_held_list(&h, "/d", &resume, &id, 1, now_t, small, sizeof(small), &used,
                                &count), FS_OK);
         if (count == 0)
             break;
@@ -851,7 +851,7 @@ TEST(removing_a_look_alike_of_the_carry_keeps_it) {
     }
     CHECK(base >= 0);
     if (base < 0) {
-        lua_held_release(&h);
+        script_held_release(&h);
         return;
     }
     char carry[sizeof(h.carry.name)];
@@ -860,7 +860,7 @@ TEST(removing_a_look_alike_of_the_carry_keeps_it) {
         char p[64];
         snprintf(p, sizeof(p), "/d/%.31s", all[base * LOOKS + f]);
         CHECK_EQ(fs_remove(&FS_SYSTEM, p), FS_OK);
-        lua_held_removed(&h, p);
+        script_held_removed(&h, p);
         removed[base * LOOKS + f] = true;
         CHECK(h.open);
         CHECK(h.has_carry && !strcmp(h.carry.name, carry));     // kept
@@ -882,12 +882,12 @@ TEST(removing_a_look_alike_of_the_carry_keeps_it) {
     CHECK_EQ(came[base * LOOKS], 1);                    // the carry came
     for (int j = 0; j < ALL; j++)
         CHECK(came[j] == 1 || (removed[j] && came[j] == 0));   // every entry, once
-    lua_held_release(&h);
+    script_held_release(&h);
     card_end();
 }
 
 // A directory removed and made again between pages (another inode) isn't read on:
-// LUA_HELD_FILE_CHANGED, nothing held.
+// SCRIPT_HELD_FILE_CHANGED, nothing held.
 TEST(a_replaced_directory_is_refused) {
     card_new();
     make_entries("/d", 200, 0);
@@ -897,7 +897,7 @@ TEST(a_replaced_directory_is_refused) {
     uint32_t id = 0;
     int fr;
     CHECK(page_names("/d", &resume, &id, names, 300, &fr) > 0);
-    lua_held_release(&h);                               // another request
+    script_held_release(&h);                               // another request
     for (int i = 0; i < 200; i++) {
         char p[96];
         snprintf(p, sizeof(p), "/d/entry-with-a-long-name-%04d.txt", i);
@@ -915,8 +915,8 @@ TEST(a_replaced_directory_is_refused) {
     uint64_t r = resume;
     uint32_t i2 = id;
     CHECK_EQ(page_names("/d", &r, &i2, names, 300, &fr), -1);
-    CHECK_EQ(fr, LUA_HELD_FILE_CHANGED);
-    CHECK(h.kind == LUA_HELD_NONE && !h.open);
+    CHECK_EQ(fr, SCRIPT_HELD_FILE_CHANGED);
+    CHECK(h.kind == SCRIPT_HELD_NONE && !h.open);
     card_end();
 }
 
@@ -950,25 +950,25 @@ TEST(two_listings_in_turn_keep_their_places) {
     }
     CHECK_EQ(ta, 300);
     CHECK_EQ(tb, 300);
-    lua_held_release(&h);
+    script_held_release(&h);
     card_end();
 }
 
 TEST(a_child_of_the_held_directory) {
     memset(&h, 0, sizeof(h));
-    CHECK(!lua_held_is_child(&h, "/d/x"));              // nothing held
-    h.kind = LUA_HELD_DIR;
+    CHECK(!script_held_is_child(&h, "/d/x"));              // nothing held
+    h.kind = SCRIPT_HELD_DIR;
     strcpy(h.path, "/d");
-    CHECK(lua_held_is_child(&h, "/d/x"));
-    CHECK(!lua_held_is_child(&h, "/d"));                // itself
-    CHECK(!lua_held_is_child(&h, "/d/x/y"));            // deeper
-    CHECK(!lua_held_is_child(&h, "/dx/y"));
-    CHECK(!lua_held_is_child(&h, "/x"));
+    CHECK(script_held_is_child(&h, "/d/x"));
+    CHECK(!script_held_is_child(&h, "/d"));                // itself
+    CHECK(!script_held_is_child(&h, "/d/x/y"));            // deeper
+    CHECK(!script_held_is_child(&h, "/dx/y"));
+    CHECK(!script_held_is_child(&h, "/x"));
     strcpy(h.path, "/");
-    CHECK(lua_held_is_child(&h, "/x"));
-    CHECK(!lua_held_is_child(&h, "/"));
-    h.kind = LUA_HELD_FILE;
-    CHECK(!lua_held_is_child(&h, "/x"));
+    CHECK(script_held_is_child(&h, "/x"));
+    CHECK(!script_held_is_child(&h, "/"));
+    h.kind = SCRIPT_HELD_FILE;
+    CHECK(!script_held_is_child(&h, "/x"));
     memset(&h, 0, sizeof(h));
 }
 
@@ -984,51 +984,51 @@ TEST(a_read_to_run_needs_the_file_marked_and_sees_it_change) {
     memset(&h, 0, sizeof(h));
     size_t got;
     uint8_t buf[CHUNK];
-    lua_file_mark_t id, id2;
+    script_file_mark_t id, id2;
     uint64_t t = 1000000;
     // Read to run, not marked: refused with the layer's word, nothing held; read as data, fine.
     h.run = true;
-    CHECK_EQ(lua_held_read_id(&h, "/r.lua", 0, 1, t, NULL, buf, CHUNK, &got, &id), FS_NOEXEC);
-    CHECK(h.kind == LUA_HELD_NONE);
+    CHECK_EQ(script_held_read_id(&h, "/r.lua", 0, 1, t, NULL, buf, CHUNK, &got, &id), FS_NOEXEC);
+    CHECK(h.kind == SCRIPT_HELD_NONE);
     h.run = false;
-    CHECK_EQ(lua_held_read_id(&h, "/r.lua", 0, 1, t, NULL, buf, CHUNK, &got, &id), FS_OK);
-    lua_held_release(&h);
+    CHECK_EQ(script_held_read_id(&h, "/r.lua", 0, 1, t, NULL, buf, CHUNK, &got, &id), FS_OK);
+    script_held_release(&h);
     // Marked for others, and nobody (the default) runs it; the mark carries its owner and mode.
     CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/r.lua", 0755), FS_OK);
     h.run = true;
-    CHECK_EQ(lua_held_read_id(&h, "/r.lua", 0, 1, t, NULL, buf, CHUNK, &got, &id), FS_OK);
+    CHECK_EQ(script_held_read_id(&h, "/r.lua", 0, 1, t, NULL, buf, CHUNK, &got, &id), FS_OK);
     CHECK_EQ(got, (size_t)CHUNK);
-    CHECK_EQ(id.mode, LUA_MARK_MODE | 0755u);
+    CHECK_EQ(id.mode, SCRIPT_MARK_MODE | 0755u);
     CHECK_EQ(id.owner, FS_UID_NOBODY | ((uint32_t)FS_UID_NOBODY << 16));
     // The next chunk of the same read: the same mark.
-    CHECK_EQ(lua_held_read_id(&h, "/r.lua", CHUNK, 1, t, &id, buf, CHUNK, &got, &id2), FS_OK);
+    CHECK_EQ(script_held_read_id(&h, "/r.lua", CHUNK, 1, t, &id, buf, CHUNK, &got, &id2), FS_OK);
     CHECK(!memcmp(&id, &id2, sizeof(id)));
     // Idle, and re-marked meanwhile (its owner can still run it): another mark, refused.
-    lua_held_idle(&h, t + LUA_HELD_IDLE_US);
+    script_held_idle(&h, t + SCRIPT_HELD_IDLE_US);
     CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/r.lua", 0700), FS_OK);
-    CHECK_EQ(lua_held_read_id(&h, "/r.lua", CHUNK, 1, t, &id, buf, CHUNK, &got, &id2),
-             LUA_HELD_FILE_CHANGED);
+    CHECK_EQ(script_held_read_id(&h, "/r.lua", CHUNK, 1, t, &id, buf, CHUNK, &got, &id2),
+             SCRIPT_HELD_FILE_CHANGED);
     // Given away and closed to others: the open itself is refused.
-    lua_held_release(&h);
+    script_held_release(&h);
     CHECK_EQ(fs_set_owner(&FS_SYSTEM, "/r.lua", 1000, 1000), FS_OK);
-    CHECK_EQ(lua_held_read_id(&h, "/r.lua", 0, 1, t, NULL, buf, CHUNK, &got, &id), FS_ACCES);
+    CHECK_EQ(script_held_read_id(&h, "/r.lua", 0, 1, t, NULL, buf, CHUNK, &got, &id), FS_ACCES);
     CHECK_EQ(fs_set_owner(&FS_SYSTEM, "/r.lua", FS_UID_NOBODY, FS_UID_NOBODY), FS_OK);
     // Given away: another owner, the same mode.
-    lua_held_release(&h);
+    script_held_release(&h);
     CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/r.lua", 0755), FS_OK);
-    CHECK_EQ(lua_held_read_id(&h, "/r.lua", 0, 1, t, NULL, buf, CHUNK, &got, &id), FS_OK);
-    lua_held_idle(&h, t + LUA_HELD_IDLE_US);
+    CHECK_EQ(script_held_read_id(&h, "/r.lua", 0, 1, t, NULL, buf, CHUNK, &got, &id), FS_OK);
+    script_held_idle(&h, t + SCRIPT_HELD_IDLE_US);
     CHECK_EQ(fs_set_owner(&FS_SYSTEM, "/r.lua", 1000, 1000), FS_OK);
-    CHECK_EQ(lua_held_read_id(&h, "/r.lua", CHUNK, 1, t, &id, buf, CHUNK, &got, &id2),
-             LUA_HELD_FILE_CHANGED);
+    CHECK_EQ(script_held_read_id(&h, "/r.lua", CHUNK, 1, t, &id, buf, CHUNK, &got, &id2),
+             SCRIPT_HELD_FILE_CHANGED);
     // A handle opened for data is opened again to run: a read that runs is never served from it.
-    lua_held_release(&h);
+    script_held_release(&h);
     CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/r.lua", 0644), FS_OK);
     h.run = false;
-    CHECK_EQ(lua_held_read_id(&h, "/r.lua", 0, 1, t, NULL, buf, CHUNK, &got, &id), FS_OK);
+    CHECK_EQ(script_held_read_id(&h, "/r.lua", 0, 1, t, NULL, buf, CHUNK, &got, &id), FS_OK);
     h.run = true;
-    CHECK_EQ(lua_held_read_id(&h, "/r.lua", CHUNK, 1, t, NULL, buf, CHUNK, &got, &id), FS_NOEXEC);
-    lua_held_release(&h);
+    CHECK_EQ(script_held_read_id(&h, "/r.lua", CHUNK, 1, t, NULL, buf, CHUNK, &got, &id), FS_NOEXEC);
+    script_held_release(&h);
     card_end();
 }
 

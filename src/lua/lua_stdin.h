@@ -26,7 +26,7 @@ void lua_stdin_push(lua_State *L, lua_CFunction read);
 // sos.lines(path) (#698): push a function that returns an iterator over a file's lines, by the
 // rules of lines() above, read in chunks through chunk(path, offset, id, stamp) -> bytes (""
 // at the end) and the file's mark as two integers (lua_mark_push()), or nil and why
-// (lua_core1.c, over lua_held_read_id()); each chunk carries the previous one's mark. Memory
+// (lua_core1.c, over script_held_read_id()); each chunk carries the previous one's mark. Memory
 // stays at about one chunk plus one line: a line longer than LUA_LINE_CAP bytes raises. So does
 // a failed read, and a file replaced, cut or rewritten in place between chunks (the read says
 // so), never a splice.
@@ -43,14 +43,14 @@ void lua_lines_push(lua_State *L, lua_CFunction chunk);
 // (128 KB): no pieces.
 #define LUA_READ_RANGE_MAX 32768
 #define LUA_READ_CHUNK 4096
-typedef int (*lua_read_chunk_fn)(lua_State *L, uint32_t offset, lua_file_mark_t *mark,
+typedef int (*lua_read_chunk_fn)(lua_State *L, uint32_t offset, script_file_mark_t *mark,
                                  const char **data, size_t *len);
 void lua_read_push(lua_State *L, lua_CFunction whole, lua_read_chunk_fn chunk);
 
-// A file's mark (lua_file_mark_t) as sos.lines carries it between chunks: two integers, the
+// A file's mark (script_file_mark_t) as sos.lines carries it between chunks: two integers, the
 // identity (ino | gen << 32) and the stamp (size | mtime << 32). lua_mark_check() reads them at
 // `arg` and `arg` + 1 (the stamp may be absent: 0).
-void lua_mark_push(lua_State *L, const lua_file_mark_t *mark);
-lua_file_mark_t lua_mark_check(lua_State *L, int arg);
+void lua_mark_push(lua_State *L, const script_file_mark_t *mark);
+script_file_mark_t lua_mark_check(lua_State *L, int arg);
 
 #endif

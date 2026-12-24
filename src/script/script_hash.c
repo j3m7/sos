@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// sos.hash, sos.hmac and sos.hashfile on core 0: see lua_hash.h.
+// sos.hash, sos.hmac and sos.hashfile on core 0: see script_hash.h.
 
-#include "lua/lua_hash.h"
+#include "script/script_hash.h"
 
 #include <string.h>
 
@@ -32,12 +32,12 @@ typedef struct {
 static ctx_t *ctx;                      // the hash running, if any (from the heap: none at rest)
 static void close_file(void);           // sos.hashfile's, at the end
 
-static const enum wc_HashType types[LUA_HASH_ALGS] = {
+static const enum wc_HashType types[SCRIPT_HASH_ALGS] = {
     WC_HASH_TYPE_SHA, WC_HASH_TYPE_SHA256, WC_HASH_TYPE_SHA384, WC_HASH_TYPE_SHA512,
 };
-static const int hmac_types[LUA_HASH_ALGS] = {WC_SHA, WC_SHA256, WC_SHA384, WC_SHA512};
+static const int hmac_types[SCRIPT_HASH_ALGS] = {WC_SHA, WC_SHA256, WC_SHA384, WC_SHA512};
 
-void lua_hash_drop(void) {
+void script_hash_drop(void) {
     close_file();
     if (!ctx)
         return;
@@ -51,12 +51,12 @@ void lua_hash_drop(void) {
 
 static const char *begin(unsigned arg, const uint8_t *key, size_t len) {
     unsigned alg = arg & 0xffu;
-    if (alg >= LUA_HASH_ALGS)
+    if (alg >= SCRIPT_HASH_ALGS)
         return "unknown hash";
     ctx = heap_alloc(HEAP_LUA, sizeof(*ctx));
     if (!ctx)
         return "not enough memory";
-    ctx->hmac = (arg & LUA_HASH_HMAC) != 0;
+    ctx->hmac = (arg & SCRIPT_HASH_HMAC) != 0;
     ctx->type = types[alg];
     int r;
     if (ctx->hmac) {
@@ -69,28 +69,28 @@ static const char *begin(unsigned arg, const uint8_t *key, size_t len) {
     return r == 0 ? NULL : "the hash couldn't start";
 }
 
-const char *lua_hash_step(unsigned step, unsigned arg, const uint8_t *data, size_t len,
+const char *script_hash_step(unsigned step, unsigned arg, const uint8_t *data, size_t len,
                           uint8_t *out, size_t *out_len) {
     const char *err = NULL;
     int r = 0;
     switch (step) {
-    case LUA_HASH_BEGIN:
-        lua_hash_drop();
+    case SCRIPT_HASH_BEGIN:
+        script_hash_drop();
         err = begin(arg, data, len);
         break;
-    case LUA_HASH_UPDATE:
+    case SCRIPT_HASH_UPDATE:
         if (!ctx)
             return "no hash running";
         r = ctx->hmac ? wc_HmacUpdate(&ctx->u.hmac, data, (word32)len)
                       : wc_HashUpdate(&ctx->u.hash, ctx->type, data, (word32)len);
         break;
-    case LUA_HASH_FINAL:
+    case SCRIPT_HASH_FINAL:
         if (!ctx)
             return "no hash running";
         r = ctx->hmac ? wc_HmacFinal(&ctx->u.hmac, out)
                       : wc_HashFinal(&ctx->u.hash, ctx->type, out);
         *out_len = (size_t)wc_HashGetDigestSize(ctx->type);
-        lua_hash_drop();
+        script_hash_drop();
         break;
     default:
         err = "unknown step";
@@ -99,7 +99,7 @@ const char *lua_hash_step(unsigned step, unsigned arg, const uint8_t *data, size
     if (r != 0)
         err = "the hash failed";
     if (err)
-        lua_hash_drop();
+        script_hash_drop();
     return err;
 }
 
@@ -117,7 +117,7 @@ static void close_file(void) {
     files_release(file_hold);
 }
 
-// Open `path` for LUA_HASH_FILE. NULL, or why not.
+// Open `path` for SCRIPT_HASH_FILE. NULL, or why not.
 static const char *open_file(const fs_cred_t *who, const char *path) {
     // Small (80 B): stays in SRAM, not worth the pool (psram.md §5)
     file = heap_alloc_in(HEAP_LUA, HEAP_FAST, sizeof(*file));
@@ -133,7 +133,7 @@ static const char *open_file(const fs_cred_t *who, const char *path) {
     return NULL;
 }
 
-const char *lua_hash_file(const fs_cred_t *who, const char *path, uint8_t *buf, size_t cap,
+const char *script_hash_file(const fs_cred_t *who, const char *path, uint8_t *buf, size_t cap,
                           uint64_t budget_us, uint64_t *got) {
     *got = 0;
     if (!ctx || ctx->hmac)
@@ -155,7 +155,7 @@ const char *lua_hash_file(const fs_cred_t *who, const char *path, uint8_t *buf, 
             break;
     }
     if (err)
-        lua_hash_drop();
+        script_hash_drop();
     return err;
 }
 #else

@@ -1,18 +1,18 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// Base64 and hex: see lua_codec.h.
+// Base64 and hex: see script_codec.h.
 
-#include "lua/lua_codec.h"
+#include "script/script_codec.h"
 
 static const char std_chars[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 static const char url_chars[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
 
-size_t lua_b64_encoded_len(size_t n, bool url) {
+size_t script_b64_encoded_len(size_t n, bool url) {
     return url ? n / 3 * 4 + (n % 3 ? n % 3 + 1 : 0) : (n + 2) / 3 * 4;
 }
 
-void lua_b64_encode(const uint8_t *in, size_t n, char *out, bool url) {
+void script_b64_encode(const uint8_t *in, size_t n, char *out, bool url) {
     const char *a = url ? url_chars : std_chars;
     size_t i = 0;
     for (; i + 3 <= n; i += 3) {
@@ -50,7 +50,7 @@ static int value(char c, bool url) {
     return -1;
 }
 
-bool lua_b64_decode(const char *in, size_t n, uint8_t *out, size_t *out_len, bool url) {
+bool script_b64_decode(const char *in, size_t n, uint8_t *out, size_t *out_len, bool url) {
     uint32_t acc = 0;
     unsigned bits = 0, chars = 0, pad = 0;
     size_t len = 0;
@@ -82,7 +82,7 @@ bool lua_b64_decode(const char *in, size_t n, uint8_t *out, size_t *out_len, boo
     return true;
 }
 
-void lua_hex(const uint8_t *in, size_t n, char *out) {
+void script_hex(const uint8_t *in, size_t n, char *out) {
     static const char digits[] = "0123456789abcdef";
     for (size_t i = 0; i < n; i++) {
         *out++ = digits[in[i] >> 4];

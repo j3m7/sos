@@ -11,9 +11,9 @@
 // helpers skip SENSORS_NONE, and lua_info_str() writes nothing for a NULL string (wifi_ssid()
 // when not connected, fault_last() when there was no fault).
 
-#include "lua/lua_health.h"
+#include "script/script_health.h"
 #include "core/board.h"
-#include "lua/lua_health_table.h"
+#include "script/script_health_table.h"
 
 #include <string.h>
 #include <sys/time.h>
@@ -459,7 +459,7 @@ static void dmesg_table(lua_info_t *w, uint32_t cursor) {
     lua_info_bool(w, "lost", lost);
 }
 
-size_t lua_health_fill(lua_health_table_t which, uint32_t arg, uint8_t *buf, size_t cap) {
+size_t script_health_fill(script_health_table_t which, uint32_t arg, uint8_t *buf, size_t cap) {
     lua_info_t w;
     lua_info_begin(&w, buf, cap);
     switch (which) {
@@ -477,7 +477,7 @@ size_t lua_health_fill(lua_health_table_t which, uint32_t arg, uint8_t *buf, siz
     case LH_SD:      sd_table(&w); break;
 #endif
     case LH_DMESG:   dmesg_table(&w, arg); break;
-    case LH_HEALTH:  lua_health_table(&w, arg); break;    // from check `arg`; no check is run
+    case LH_HEALTH:  script_health_table(&w, arg); break;    // from check `arg`; no check is run
     default:         return 0;
     }
     return lua_info_end(&w);

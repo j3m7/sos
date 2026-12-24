@@ -661,15 +661,15 @@ static void task_end(shell_sub_result_t res) {
                                           : "");
 }
 
-#define LUA_TASK_USE "a Lua task is 'lua " LUA_OPTS_USE " <file>', nothing else"
+#define LUA_TASK_USE "a Lua task is 'lua " SCRIPT_OPTS_USE " <file>', nothing else"
 
-// `lua [-p | -s] [-m <size>] <file>` (the options as the lua command takes them, lua_opts.h): NULL with
+// `lua [-p | -s] [-m <size>] <file>` (the options as the lua command takes them, script_opts.h): NULL with
 // the options in *o and the file's path, resolved from cwd, in path, and the file as typed in
 // file[] (for messages; may be NULL). `cwd` is where a relative path starts (the entry's user's
 // home, §8.1). Otherwise why it isn't a Lua task: LUA_TASK_USE, or what is
 // wrong with an option ("-m: the size must be from 16K to 8M").
 static const char *lua_line(const char *what, const char *cwd, char *path, size_t size,
-                            lua_opts_t *o, char *file, size_t file_cap) {
+                            script_opts_t *o, char *file, size_t file_cap) {
     char text[SHELL_LINE_MAX + 1];
     snprintf(text, sizeof(text), "%s", what);
     words_t w;
@@ -679,7 +679,7 @@ static const char *lua_line(const char *what, const char *cwd, char *path, size_
         if (!w.v[i])
             return LUA_TASK_USE;
     int at = 1;
-    const char *bad = lua_opts_take(w.n, w.v, &at, o);
+    const char *bad = script_opts_take(w.n, w.v, &at, o);
     if (bad)
         return bad;
     if (at != w.n - 1 || w.v[at][0] == '-')     // one file, after the options, and nothing else
@@ -783,7 +783,7 @@ static void task_start(unsigned n) {
     if (e->uid)
         snprintf(of, sizeof(of), " of %s", user);
     char path[SHELL_PATH_MAX];
-    lua_opts_t o;
+    script_opts_t o;
     if (!lua_line(r->what, home, path, sizeof(path), &o, NULL, 0)) {
         r->lua = true;
         char tag[16];
@@ -1439,7 +1439,7 @@ static const char *add_check(const char *what, char *why, size_t size, bool prob
         // without PSRAM is refused when it starts (logged).
         if (w.v[0] && !strcmp(w.v[0], "lua")) {
             char path[SHELL_PATH_MAX], file[65];
-            lua_opts_t o;
+            script_opts_t o;
             const char *bad = lua_line(what, cwd, path, sizeof(path), &o, file, sizeof(file));
             if (bad) {
                 snprintf(why, size, "%s", bad);

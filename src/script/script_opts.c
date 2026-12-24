@@ -1,16 +1,16 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// The options before a script: see lua_opts.h.
+// The options before a script: see script_opts.h.
 
-#include "lua/lua_opts.h"
+#include "script/script_opts.h"
 
 #include <stdio.h>
 #include <string.h>
 
 #include "core/memlimit.h"
 
-const char *lua_opts_size(const char *s, uint32_t *bytes) {
+const char *script_opts_size(const char *s, uint32_t *bytes) {
     uint64_t n = 0;
     const char *p = s;
     while (*p >= '0' && *p <= '9') {
@@ -33,8 +33,8 @@ const char *lua_opts_size(const char *s, uint32_t *bytes) {
     return NULL;
 }
 
-const char *lua_opts_take(int argc, char *const *argv, int *at, lua_opts_t *o) {
-    *o = (lua_opts_t){0};
+const char *script_opts_take(int argc, char *const *argv, int *at, script_opts_t *o) {
+    *o = (script_opts_t){0};
     bool have_m = false;
     while (*at < argc && argv[*at]) {
         const char *w = argv[*at];
@@ -51,7 +51,7 @@ const char *lua_opts_take(int argc, char *const *argv, int *at, lua_opts_t *o) {
                 return "-m given twice";
             if (*at + 1 >= argc || !argv[*at + 1])
                 return "-m needs a size (16K to 8M)";
-            const char *why = lua_opts_size(argv[*at + 1], &o->limit);
+            const char *why = script_opts_size(argv[*at + 1], &o->limit);
             if (why)
                 return why;
             have_m = true;
@@ -63,7 +63,7 @@ const char *lua_opts_take(int argc, char *const *argv, int *at, lua_opts_t *o) {
     return NULL;
 }
 
-const char *lua_opts_size_text(uint32_t bytes, char *out, unsigned cap) {
+const char *script_opts_size_text(uint32_t bytes, char *out, unsigned cap) {
     if (bytes && bytes % (1024u * 1024u) == 0)
         snprintf(out, cap, "%lu MB", (unsigned long)(bytes / (1024u * 1024u)));
     else if (bytes && bytes % 1024u == 0)

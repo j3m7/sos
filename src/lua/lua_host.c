@@ -40,22 +40,22 @@
 #include "files/sdcard.h"
 #include "files/stage.h"
 #include "fs/fs.h"
-#include "lua/lua_held.h"
+#include "script/script_held.h"
 #endif
 #include "lua/lua_bridge.h"
 #include "lua/lua_complete.h"
 #include "lua/lua_core1.h"
 #include "lua/lua_fp.h"
-#include "lua/lua_hash.h"
-#include "lua/lua_health.h"
-#include "lua/lua_http_ask.h"
+#include "script/script_hash.h"
+#include "script/script_health.h"
+#include "script/script_http_ask.h"
 #include "lua/lua_input.h"
 #include "lua/lua_screen.h"
-#include "lua/lua_screen_view.h"
+#include "script/script_screen_view.h"
 #include "lua/lua_mem.h"
-#include "lua/lua_net.h"
-#include "lua/lua_opts.h"
-#include "lua/lua_rights.h"
+#include "script/script_net.h"
+#include "script/script_opts.h"
+#include "script/script_rights.h"
 #include "lua/lua_script.h"
 #include "net/http.h"
 #include "shell/words.h"
@@ -88,7 +88,7 @@ static uint16_t bg_uid = SHELL_UID_NOBODY;
 static const char *bg_name = "";
 #if SOS_HAVE_FILES
 // Who the running script is to the file layer (permissions.md §8): its starter's record, with
-// root's turned into "nobody" (lua_script_uid()), taken from files_cred_own() at the start and
+// root's turned into "nobody" (script_uid()), taken from files_cred_own() at the start and
 // kept with the job, since a `lua -b` script outlives its shell. A fixed record (files.c): `user
 // del` turns a removed user's into "nobody"'s. Every file call a script's request makes (core 1
 // asks, core 0 serves here, docs/design/ext4.md §4.6 rule 9) is as this one.
@@ -334,8 +334,8 @@ static bool req_may_write(const char *path) {
 }
 
 // The file or directory the script is reading, held open from one request to the next
-// (lua_held.h, #517); let go by any other request and by finish().
-static lua_held_t held;
+// (script_held.h, #517); let go by any other request and by finish().
+static script_held_t held;
 
 // A read or stat failure that means nothing is there: sos.read and sos.stat give
 // LUA_REQ_NOT_FOUND for it (a missing entry, a missing or file directory on the way, a name no
@@ -349,18 +349,18 @@ static void serve_read(void) {
     char path[LUA_PATH_MAX];
     size_t n = 0;
     if (!req_path(path)) {
-        lua_held_release(&held);
+        script_held_release(&held);
         return;
     }
     held.run = lua_ans.run;                     // the script's own file is read to run (§4)
-    int r = lua_held_read_id(&held, path, lua_ans.offset, files_card(), time_us_64(),
+    int r = script_held_read_id(&held, path, lua_ans.offset, files_card(), time_us_64(),
                              &lua_ans.mark, lua_job.data, LUA_REQ_DATA, &n, &lua_ans.mark);
     held.run = false;
-    if (r == LUA_HELD_CARD_CHANGED || r == FS_STALE) {     // the held handle's card, gone
+    if (r == SCRIPT_HELD_CARD_CHANGED || r == FS_STALE) {     // the held handle's card, gone
         req_error(FILES_CARD_CHANGED);
         return;
     }
-    if (r == LUA_HELD_FILE_CHANGED) {
+    if (r == SCRIPT_HELD_FILE_CHANGED) {
         req_error("the file was replaced or cut while being read");
         return;
     }
@@ -389,8 +389,8 @@ static void serve_write(void) {
     }
     // Not locked against its own script; and a file made in the held directory is let go of too
     // (#990: an open FatFs DIR didn't see its directory grow past the size it opened with).
-    if ((held.kind != LUA_HELD_NONE && !strcmp(held.path, path)) || lua_held_is_child(&held, path))
-        lua_held_release(&held);
+    if ((held.kind != SCRIPT_HELD_NONE && !strcmp(held.path, path)) || script_held_is_child(&held, path))
+        script_held_release(&held);
     if (lua_ans.offset == LR_WRITE_MORE) {
         if (files_card_changed(write_card)) {
             req_error(FILES_CARD_CHANGED);
@@ -430,18 +430,18 @@ static void serve_write(void) {
 static void serve_list(void) {
     char path[LUA_PATH_MAX];
     if (!req_path(path)) {
-        lua_held_release(&held);
+        script_held_release(&held);
         return;
     }
     uint32_t used = 0;
     int64_t count = 0;
-    int r = lua_held_list(&held, path, &lua_ans.place, &lua_ans.arg, files_card(),
+    int r = script_held_list(&held, path, &lua_ans.place, &lua_ans.arg, files_card(),
                           time_us_64(), lua_job.data, LUA_REQ_DATA, &used, &count);
-    if (r == LUA_HELD_CARD_CHANGED || r == FS_STALE) {     // the held handle's card, gone
+    if (r == SCRIPT_HELD_CARD_CHANGED || r == FS_STALE) {     // the held handle's card, gone
         req_error(FILES_CARD_CHANGED);
         return;
     }
-    if (r == LUA_HELD_FILE_CHANGED) {
+    if (r == SCRIPT_HELD_FILE_CHANGED) {
         req_error("the directory was replaced while being read");
         return;
     }
@@ -453,27 +453,27 @@ static void serve_list(void) {
     lua_ans.result = count;
 }
 
-// The pending LR_REMOVE names an entry of the directory held (lua_held_is_child()).
+// The pending LR_REMOVE names an entry of the directory held (script_held_is_child()).
 static bool removes_held_child(void) {
     char path[LUA_PATH_MAX];
-    return path_resolve("/", lua_ans.path, path, sizeof(path)) && lua_held_is_child(&held, path);
+    return path_resolve("/", lua_ans.path, path, sizeof(path)) && script_held_is_child(&held, path);
 }
 
 // An entry of the held directory was removed: the entry read for its next page may be it.
 static void removed_held_child(void) {
     char path[LUA_PATH_MAX];
     if (path_resolve("/", lua_ans.path, path, sizeof(path)))
-        lua_held_removed(&held, path);
+        script_held_removed(&held, path);
 }
 
 // sos.dir's loop ended (a break, an error, Ctrl-C): let go of its directory now, not after
-// LUA_HELD_IDLE_US, so the script can remove or rename it. Anything else held stays (a file an
+// SCRIPT_HELD_IDLE_US, so the script can remove or rename it. Anything else held stays (a file an
 // outer sos.lines loop reads).
 static void serve_dir_close(void) {
     char path[LUA_PATH_MAX];
-    if (held.kind == LUA_HELD_DIR && path_resolve("/", lua_ans.path, path, sizeof(path)) &&
+    if (held.kind == SCRIPT_HELD_DIR && path_resolve("/", lua_ans.path, path, sizeof(path)) &&
         !strcmp(path, held.path))
-        lua_held_release(&held);
+        script_held_release(&held);
 }
 
 // sos.remove and sos.mkdir: fs_remove() or fs_mkdir(), as the script.
@@ -595,15 +595,15 @@ static void serve_stat(void) {
 // sos.hashfile: one request reads and hashes for at most this long (sums.c's STEP_US).
 #define HASH_FILE_STEP_US 20000
 
-// sos.hashfile's step (LUA_HASH_FILE): result the bytes hashed, 0 at the end.
+// sos.hashfile's step (SCRIPT_HASH_FILE): result the bytes hashed, 0 at the end.
 static void serve_hash_file(void) {
     char path[LUA_PATH_MAX];
     uint64_t got;
     if (!req_path(path)) {
-        lua_hash_drop();
+        script_hash_drop();
         return;
     }
-    const char *err = lua_hash_file(script_cred, path, lua_job.data, LUA_REQ_DATA, HASH_FILE_STEP_US, &got);
+    const char *err = script_hash_file(script_cred, path, lua_job.data, LUA_REQ_DATA, HASH_FILE_STEP_US, &got);
     if (err)
         req_error(err);
     else
@@ -612,7 +612,7 @@ static void serve_hash_file(void) {
 
 // Before any request: the script has moved on from what it read, so what is held is let go of,
 // except for:
-// - LR_READ, LR_LIST: the reads that use it (another path lets go in lua_held.c);
+// - LR_READ, LR_LIST: the reads that use it (another path lets go in script_held.c);
 // - LR_WRITE: sos.copy writes each chunk it reads, and the file it reads stays held across
 //   them; a write to that file, or one that makes an entry in the held directory, lets go
 //   first, in serve_write();
@@ -627,17 +627,17 @@ static bool held_before(void) {
     bool kept_for_remove = lua_ans.type == LR_REMOVE && removes_held_child();
     if (lua_ans.type != LR_READ && lua_ans.type != LR_LIST && lua_ans.type != LR_WRITE &&
         lua_ans.type != LR_DIR_CLOSE && !kept_for_remove)
-        lua_held_release(&held);
+        script_held_release(&held);
     return kept_for_remove;
 }
 
-static void held_drop(void) { lua_held_release(&held); }
+static void held_drop(void) { script_held_release(&held); }
 // No script: the next one's credential is set at its start (start_job()).
 static void cred_drop(void) {
     script_cred = &FS_USER;
     held.who = NULL;
 }
-static void held_idle(void) { lua_held_idle(&held, time_us_64()); }
+static void held_idle(void) { script_held_idle(&held, time_us_64()); }
 
 // A request about the card's files: answered, and true; false if it isn't one.
 static bool serve_file(bool kept_for_remove) {
@@ -667,7 +667,7 @@ static bool serve_file(bool kept_for_remove) {
 // each answers nil, LUA_NO_CARD, as they do with a card taken out, so a script that checks
 // runs unchanged. sos.features().FILES says so up front.
 static void serve_hash_file(void) {
-    lua_hash_drop();
+    script_hash_drop();
     req_error(LUA_NO_CARD);
 }
 
@@ -719,9 +719,9 @@ static void serve_reboot(void) {
     wdog_reboot();
 }
 
-// sos.hash, sos.hmac, sos.hashfile: one step (lua_hash.c).
+// sos.hash, sos.hmac, sos.hashfile: one step (script_hash.c).
 static void serve_hash(void) {
-    if (lua_ans.offset == LUA_HASH_FILE) {
+    if (lua_ans.offset == SCRIPT_HASH_FILE) {
         serve_hash_file();
         return;
     }
@@ -730,8 +730,8 @@ static void serve_hash(void) {
         return;
     }
     size_t n = 0;
-    uint8_t digest[LUA_HASH_MAX];
-    const char *err = lua_hash_step(lua_ans.offset, lua_ans.arg, lua_job.data, lua_ans.len,
+    uint8_t digest[SCRIPT_HASH_MAX];
+    const char *err = script_hash_step(lua_ans.offset, lua_ans.arg, lua_job.data, lua_ans.len,
                                     digest, &n);
     if (err) {
         req_error(err);
@@ -793,7 +793,7 @@ static void serve_random(void) {
     lua_ans.len = n;
 }
 
-// sos.sensors, sos.mem, ...: a read-only table (lua_health.c).
+// sos.sensors, sos.mem, ...: a read-only table (script_health.c).
 static void serve_info(void) {
     if (lua_ans.offset == LH_DMESG && !sched_started) {     // the log is root's (permissions.md §10)
         req_error("not allowed: only a script started by root's schedule or the boot may read "
@@ -801,7 +801,7 @@ static void serve_info(void) {
         return;
     }
     size_t n = lua_ans.offset < LH_TABLES
-        ? lua_health_fill((lua_health_table_t)lua_ans.offset, lua_ans.arg, lua_job.data,
+        ? script_health_fill((script_health_table_t)lua_ans.offset, lua_ans.arg, lua_job.data,
                           LUA_REQ_DATA) : 0;
     if (!n)
         req_error("no such table, or it didn't fit");
@@ -827,13 +827,13 @@ static void http_drop(void) {
 _Static_assert(HTTP_HEADERS_MAX <= LUA_REQ_DATA, "the headers must fit in one answer");
 _Static_assert(HTTP_REASON_MAX < LUA_PATH_MAX, "the reason must fit in lua_ans.path");
 
-// The request the script packed (lua_http_ask.h), unpacked from a copy; its body, which may be too
+// The request the script packed (script_http_ask.h), unpacked from a copy; its body, which may be too
 // large for the payload, is only copied from where the script has it.
 static http_req_t *start_http(const char **err) {
     size_t len = lua_ans.len;
     http_opts_t o;
     // the caller's headers: secret (psram.md §3.3)
-    lua_http_ask_t *ask = len <= LUA_REQ_DATA
+    script_http_ask_t *ask = len <= LUA_REQ_DATA
         ? heap_alloc_in(HEAP_HTTP, HEAP_INTERNAL, sizeof(*ask) + len) : NULL;
     if (!ask) {
         *err = "out of memory";
@@ -841,7 +841,7 @@ static http_req_t *start_http(const char **err) {
     }
     memcpy(ask->packed, lua_job.data, len);
     http_req_t *r = NULL;
-    if (!lua_http_unpack(ask, len, &o) || !core1_owns(o.body, o.body_len))
+    if (!script_http_unpack(ask, len, &o) || !core1_owns(o.body, o.body_len))
         *err = "not a request";
     else
         r = http_start(&o, err);
@@ -950,15 +950,15 @@ static bool serve_http(void) {
     }
 }
 
-// sos.wifi.scan, sos.net.resolve, sos.ping (lua_net.c): true once answered.
+// sos.wifi.scan, sos.net.resolve, sos.ping (script_net.c): true once answered.
 static bool serve_net(void) {
     if (core1_stop_asked() || !script_alive()) {
-        lua_net_drop();
+        script_net_drop();
         return !req_error("interrupted");
     }
     size_t len;
     const char *err;
-    if (!lua_net_serve(lua_ans.type, lua_ans.path, lua_ans.offset, lua_job.data, LUA_REQ_DATA,
+    if (!script_net_serve(lua_ans.type, lua_ans.path, lua_ans.offset, lua_job.data, LUA_REQ_DATA,
                        &len, &err))
         return false;
     if (err)
@@ -1144,8 +1144,8 @@ static void finish(void) {
 #endif
     http_drop();
     http_started = false;
-    lua_net_drop();                     // a scan, lookup or ping the script didn't wait out
-    lua_hash_drop();                    // one the script didn't finish
+    script_net_drop();                     // a scan, lookup or ping the script didn't wait out
+    script_hash_drop();                    // one the script didn't finish
     heap_release(HEAP_LUA, owner_code);
     owner_code = NULL;
     lua_job.code = NULL;
@@ -1290,7 +1290,7 @@ void lua_host_poll(bool main_loop) {
     held_idle();                                // not left locked while the script waits
 #if SOS_HAVE_FILES
     if (held.open)
-        loop_due(held.used_us + LUA_HELD_IDLE_US);
+        loop_due(held.used_us + SCRIPT_HELD_IDLE_US);
 #endif
     if (req_take()) {
         serve(main_loop);
@@ -1472,7 +1472,7 @@ static void input_answer(shell_t *sh, char *answer, void *arg) {
 //
 // sos.screen.open() turns the script's job into the one view of a full-screen host (fshost.h):
 // its step answers the script's requests as lua_step() does, its screen draws the rows the
-// script sent (lua_screen_view.h), and its keys wait for s:key(). The last close, the script's
+// script sent (script_screen_view.h), and its keys wait for s:key(). The last close, the script's
 // or its end, gives the terminal back and lua_step() goes on as the job (fshost_then()). What the
 // script prints meanwhile would land in the middle of the screen: it is dropped, and counted.
 
@@ -1883,7 +1883,7 @@ static bool repl_step(shell_t *sh, void *arg, bool cancel) {
     if (lua_repl_busy() || out_waiting())
         return true;
     http_drop();                                // one that an error in the line left open
-    lua_hash_drop();                            // and a hash (sos.hashfile's file) it left
+    script_hash_drop();                            // and a hash (sos.hashfile's file) it left
     repl_more = lua_left.repl_incomplete;
     repl_ask(sh);
     return false;
@@ -1942,7 +1942,7 @@ static void repl_answer(shell_t *sh, char *answer, void *arg) {
 #if SOS_HAVE_FILES
 // Whether the script file `path` may be run by `who`: read and execute, tested here at the
 // command where the user sees the answer (permissions.md §3), and again at each read of the
-// load (lua_held_read_id(): the run flag). NULL, or why not.
+// load (script_held_read_id(): the run flag). NULL, or why not.
 static const char *may_run(const fs_cred_t *who, const char *path) {
     static char why[LUA_PATH_MAX + 40];
     fs_file_t *f = heap_alloc_in(HEAP_LUA, HEAP_FAST, sizeof(*f));
@@ -1965,7 +1965,7 @@ static const char *may_run(const fs_cred_t *who, const char *path) {
 // read (no card, one not adopted, the file missing, a read error) Lua is closed to all but root. Kept out of start_job()'s frame: the shell's stack is tight.
 static __attribute__((noinline)) const char *gate_refusal(const shell_t *sh) {
     static char why[96];
-    const fs_cred_t *starter = files_cred_of(lua_gate_uid(sh, bg_uid));
+    const fs_cred_t *starter = files_cred_of(script_gate_uid(sh, bg_uid));
     const stage_gate_t *g = stage_gate_find("lua");
     fs_err_t err = FS_OK;
     if (!g || stage_gate_allows(starter, g, &err))
@@ -1989,7 +1989,7 @@ static __attribute__((noinline)) const char *gate_refusal(const shell_t *sh) {
 // a shell with no channel), and for a user with no home of their own. A shell's start is its user's
 // (sh->user); a task's is the entry's (bg_name). Its own frame: the card's answer.
 static __attribute__((noinline)) void job_home(char *out, size_t cap, const shell_t *sh) {
-    uint16_t uid = sh ? lua_script_uid(sh) : lua_script_uid_of(bg_uid);
+    uint16_t uid = sh ? script_uid(sh) : script_uid_of(bg_uid);
     const char *name = sh ? sh->user : bg_name;
     char home[LUA_HOME_MAX];
     out[0] = '\0';
@@ -2005,11 +2005,11 @@ static __attribute__((noinline)) void job_home(char *out, size_t cap, const shel
 // why it couldn't start.
 // nargs, args: the words after a file's name, for the script (#1135); copied here.
 // tag: the log lines' tag in place of the path's (cron's "cron 3"), set before core 1 starts.
-// opts: where its state goes and the most it may allocate (lua_opts.h); all zero: PSRAM on a board
+// opts: where its state goes and the most it may allocate (script_opts.h); all zero: PSRAM on a board
 // that has it, else SRAM (docs/design/lua-arena.md §5.2), and that pool's default limit.
 static const char *start_job(shell_t *sh, const char *code, const char *path, int nargs,
                              char *const *args, const char *cwd, bool bg, const char *tag,
-                             const lua_opts_t *opts) {
+                             const script_opts_t *opts) {
 #if SOS_HAVE_FILES
     // First, for every form (-e, a file, the prompt, a task, the boot's script): the one place
     // every start goes through.
@@ -2032,7 +2032,7 @@ static const char *start_job(shell_t *sh, const char *code, const char *path, in
 #if SOS_HAVE_FILES
     // Its starter's credential, kept with the job (script_cred). None for this uid (the table is
     // full, permissions.md §8): refused, never run as someone else, "nobody" included.
-    const fs_cred_t *cred = files_cred_own(sh ? lua_script_uid(sh) : lua_script_uid_of(bg_uid));
+    const fs_cred_t *cred = files_cred_own(sh ? script_uid(sh) : script_uid_of(bg_uid));
     if (!cred)
         return "no credential record for this user: the board needs a restart";
     // A script file needs the execute flag for the credential it will run as (§3): said here, at
@@ -2105,7 +2105,7 @@ static const char *start_job(shell_t *sh, const char *code, const char *path, in
     background = bg;
     starter_uid = sh ? sh->uid : bg_uid;
     snprintf(starter_name, sizeof(starter_name), "%s", sh ? sh->user : bg_name);
-    sched_started = sh ? lua_started_by_schedule_or_boot(sh) : bg_uid == SHELL_UID_NOBODY;
+    sched_started = sh ? script_started_by_schedule_or_boot(sh) : bg_uid == SHELL_UID_NOBODY;
 #if SOS_HAVE_FILES
     script_cred = cred;
     held.who = cred;
@@ -2198,7 +2198,7 @@ static void autorun_check(void) {
     }
     // The defaults (#1137: autorun takes no options). As "nobody": the boot's.
     const char *err = start_job(NULL, NULL, AUTORUN_PATH, 0, NULL, "/", true, NULL,
-                                &(lua_opts_t){0});
+                                &(script_opts_t){0});
     if (err)
         log_msg(SOS_LOG_USER | SOS_LOG_WARNING, "lua: %s not started: %s", AUTORUN_PATH, err);
     else
@@ -2216,7 +2216,7 @@ const char *lua_host_cwd(const shell_t **sh) {
     return lua_job.cwd;
 }
 
-const char *lua_host_start_bg(const char *path, const char *tag, const lua_opts_t *opts,
+const char *lua_host_start_bg(const char *path, const char *tag, const script_opts_t *opts,
                               uint16_t uid, const char *name, uint32_t *handle) {
     // An ordinary user's task is that user's (§8.1), and starts in their home; root's is
     // "nobody"'s, as the boot's script.
@@ -2311,7 +2311,7 @@ void lua_host_show(shell_t *sh) {
         strcpy(words + PS_ARGS_MAX, "...");
     char limit[24];
     const char *whose = starter_text();
-    if (!lua_may_control(sh, starter_uid)) {    // another user's: that one runs, and whose
+    if (!script_may_control(sh, starter_uid)) {    // another user's: that one runs, and whose
         shell_printf(sh, "a script is running, started by %s, for %u s\n", whose, s);
         return;
     }
@@ -2321,11 +2321,11 @@ void lua_host_show(shell_t *sh) {
                  : input_asked      ? "waiting for an answer"
                                     : "running",
                  s, lua_job.psram ? "PSRAM" : "SRAM",
-                 lua_opts_size_text(lua_job.mem_limit, limit, sizeof(limit)));
+                 script_opts_size_text(lua_job.mem_limit, limit, sizeof(limit)));
 }
 
 void lua_host_stop(shell_t *sh) {
-    if (!lua_may_control(sh, starter_uid)) {
+    if (!script_may_control(sh, starter_uid)) {
         shell_eprintf(sh, "core1 stop: the script was started by %s: only they and root may stop "
                           "it\n", starter_text());
         shell_job_failed(sh);
@@ -2358,12 +2358,12 @@ bool lua_host_stop_user(uint16_t uid) {
 #endif
 
 void lua_command(shell_t *sh, int argc, char **argv) {
-    // The options first, with any form that starts a script (lua_opts.h): -p or -s, where its
+    // The options first, with any form that starts a script (script_opts.h): -p or -s, where its
     // state goes, and -m <size>, its limit for this run (#1137), which any user may pass: the
     // reserve and the pool's room still hold.
-    lua_opts_t o;
+    script_opts_t o;
     int after = 1;                              // the first word after the options
-    const char *bad = lua_opts_take(argc, argv, &after, &o);
+    const char *bad = script_opts_take(argc, argv, &after, &o);
     if (bad) {
         shell_eprintf(sh, "lua: %s\n", bad);
         shell_job_failed(sh);
@@ -2392,13 +2392,13 @@ void lua_command(shell_t *sh, int argc, char **argv) {
         // one quoted word kept as it is (`lua -e 'print("a  b")'`).
         code = words_join(argc - 1, argv + 1);
         if (!code) {
-            shell_eprintf(sh, "usage: lua " LUA_OPTS_USE " -e <code>\n");
+            shell_eprintf(sh, "usage: lua " SCRIPT_OPTS_USE " -e <code>\n");
             shell_job_failed(sh);
             return;
         }
     } else if (opt) {
 #if !SOS_HAVE_FILES // no script file to run: -e and the prompt stay
-        shell_eprintf(sh, "usage: lua " LUA_OPTS_USE " [-e <code>]  ("
+        shell_eprintf(sh, "usage: lua " SCRIPT_OPTS_USE " [-e <code>]  ("
                           LUA_NO_CARD ": no script files)\n");
         shell_job_failed(sh);
         return;
@@ -2407,8 +2407,8 @@ void lua_command(shell_t *sh, int argc, char **argv) {
         int at = bg ? 2 : 1;
         file = argc > at ? argv[at] : "";
         if (!*file || *file == '-') {               // (`lua ./-x` runs a file called -x)
-            shell_eprintf(sh, bg ? "usage: lua " LUA_OPTS_USE " -b <file> [<arg>...]\n"
-                                 : "usage: lua " LUA_OPTS_USE " [<file> [<arg>...] | -b <file> "
+            shell_eprintf(sh, bg ? "usage: lua " SCRIPT_OPTS_USE " -b <file> [<arg>...]\n"
+                                 : "usage: lua " SCRIPT_OPTS_USE " [<file> [<arg>...] | -b <file> "
                                    "[<arg>...] | -e <code>]\n");
             shell_job_failed(sh);
             return;

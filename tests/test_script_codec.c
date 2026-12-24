@@ -1,35 +1,35 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// Unit tests for src/lua/lua_codec.c: base64 (RFC 4648 section 10's vectors, the URL-safe
+// Unit tests for src/script/script_codec.c: base64 (RFC 4648 section 10's vectors, the URL-safe
 // alphabet, round trips of every byte value, what decoding refuses) and hex.
 
 #include <stdlib.h>
 #include <string.h>
 
-#include "lua/lua_codec.h"
+#include "script/script_codec.h"
 #include "test.h"
 
 static char enc[512];
 static uint8_t dec[512];
 
 static const char *encode(const char *s, size_t n, bool url) {
-    size_t len = lua_b64_encoded_len(n, url);
-    lua_b64_encode((const uint8_t *)s, n, enc, url);
+    size_t len = script_b64_encoded_len(n, url);
+    script_b64_encode((const uint8_t *)s, n, enc, url);
     enc[len] = '\0';
     return enc;
 }
 
 static bool decodes_to(const char *in, const char *want, bool url) {
     size_t n = 0;
-    if (!lua_b64_decode(in, strlen(in), dec, &n, url))
+    if (!script_b64_decode(in, strlen(in), dec, &n, url))
         return false;
     return n == strlen(want) && !memcmp(dec, want, n);
 }
 
 static bool refused(const char *in, bool url) {
     size_t n;
-    return !lua_b64_decode(in, strlen(in), dec, &n, url);
+    return !script_b64_decode(in, strlen(in), dec, &n, url);
 }
 
 static void rfc4648_vectors(void) {
@@ -67,7 +67,7 @@ static void round_trips(void) {
         for (int url = 0; url <= 1; url++) {
             encode(in, (size_t)len, url);
             size_t n = 0;
-            CHECK(lua_b64_decode(enc, strlen(enc), dec, &n, url));
+            CHECK(script_b64_decode(enc, strlen(enc), dec, &n, url));
             CHECK(n == (size_t)len && !memcmp(dec, in, n));
         }
     }
@@ -88,7 +88,7 @@ static void decoding_rules(void) {
 
 static void hex(void) {
     char out[8];
-    lua_hex((const uint8_t *)"\x00\x0f\xa5\xff", 4, out);
+    script_hex((const uint8_t *)"\x00\x0f\xa5\xff", 4, out);
     CHECK(!memcmp(out, "000fa5ff", 8));
 }
 
