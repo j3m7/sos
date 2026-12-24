@@ -183,6 +183,7 @@ void sos_lua_resuming(lua_State *co) {
 int sos_lua_closethread(lua_State *co, lua_State *from) {
     lua_State *was = running_L;
     running_L = co;
+    lua_sandbox_hooks_on(co);               // the stop check, for the code that closing runs
     int r = lua_closethread(co, from);
     running_L = was;
     return r;
@@ -2062,6 +2063,7 @@ static void open_libs(lua_State *L) {
     lua_pushnil(L);
     lua_setglobal(L, "loadfile");
     lua_sandbox_text_only(L);           // `load` text only, no string.dump (#476)
+    lua_sandbox_metatables(L);          // SOS's objects keep their metatables
 }
 
 // The state's libraries and the timers' table, under lua_pcall: allocating them can fail.

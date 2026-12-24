@@ -17,4 +17,13 @@
 // to load a binary chunk" error), and remove string.dump.
 void lua_sandbox_text_only(lua_State *L);
 
+// Replace the global `getmetatable` with one that gives false for a userdata that has a
+// metatable: SOS's own objects (sos.la.floats, a screen, a directory) keep theirs to themselves.
+// Tables and strings answer as in Lua.
+void lua_sandbox_metatables(lua_State *L);
+
+// Before a coroutine that has ended with an error is closed: let hooks run in it, as Lua's own
+// pcall does after an error. Closing it runs the script's __close functions.
+void lua_sandbox_hooks_on(lua_State *co);
+
 #endif
