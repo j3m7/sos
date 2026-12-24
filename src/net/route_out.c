@@ -78,16 +78,27 @@ static err_t lose(struct netif *n, struct pbuf *p, const ip4_addr_t *to) {
 
 static struct netif sink = {.output = lose, .mtu = 1500, .name = {'n', 'o'}};
 
-struct netif *sos_ip4_route(const ip4_addr_t *src, const ip4_addr_t *dest) {
-    route_table_t t = table(false);
-    unsigned i;
-    if (src && !ip4_addr_isany_val(*src)) {
-        i = route_ours(&t, lwip_ntohl(src->addr));  // it leaves by the interface it belongs to
-    } else {
-        route_found_t f = route_find(&t, lwip_ntohl(dest->addr));
-        i = f.state == ROUTE_OK ? f.interface : FW_INTERFACES;
+// The interface an address of ours belongs to: route_ours(), without the table, as every packet of
+// a connection asks.
+static struct netif *owner(const ip4_addr_t *address) {
+    struct netif *n, *found = NULL;
+    NETIF_FOREACH(n) {
+        if (ip4_addr_eq(address, netif_ip4_addr(n)) && netif_is_up(n) && netif_is_link_up(n) &&
+            (!found || route_out_number(found) == FW_WIFI))     // two have it: not Wi-Fi
+            found = n;
     }
-    struct netif *n = i < FW_INTERFACES ? netif_of(i) : NULL;
+    return found;
+}
+
+struct netif *sos_ip4_route(const ip4_addr_t *src, const ip4_addr_t *dest) {
+    struct netif *n = NULL;
+    if (src && !ip4_addr_isany_val(*src)) {
+        n = owner(src);
+    } else {
+        route_found_t f = route_out_find(lwip_ntohl(dest->addr));
+        if (f.state == ROUTE_OK)
+            n = netif_of(f.interface);
+    }
     return n ? n : &sink;
 }
 

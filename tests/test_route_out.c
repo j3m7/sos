@@ -225,11 +225,13 @@ TEST(as_before) {
     netif_set_link_down(&wifi);
     check_lost(0, FAR);
     check_lost(0, THEM);
+    check_lost(US, THEM);
     CHECK(!reaches(FAR));
     check_wg(0, WG_THEM);
     netif_set_link_up(&wifi);
     netif_set_down(&wifi);
     check_lost(0, FAR);
+    check_lost(US, THEM);
     setup();
     wifi_has(0, 0, 0);
     check_lost(0, FAR);
@@ -251,6 +253,20 @@ TEST(by_its_own_address) {
     check_lost(WG_US, WG_THEM);
     check_lost(0x0a000005, FAR);
     check_lost(0x0a000005, THEM);
+    // The network gives Wi-Fi the tunnel's address: that is the tunnel's, in either order of the list.
+    for (int i = 0; i < 2; i++) {
+        wg_on(true);
+        wifi_has(WG_US, 0xffffff00, 0x0a6300fe);
+        check_wg(WG_US, FAR);
+        check_wg(WG_US, WG_THEM);
+        if (!i) {
+            netif_remove(&wifi);            // to the front of the list
+            ip4_addr_t none = {0};
+            netif_add(&wifi, &none, &none, &none, NULL, wifi_init, ip4_input);
+            netif_set_up(&wifi);
+            netif_set_link_up(&wifi);
+        }
+    }
 }
 
 TEST(lost_and_not_on_wifi) {
