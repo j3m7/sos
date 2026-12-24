@@ -117,6 +117,9 @@
 #include "net/wifistat.h"
 #include "ssh/hostkey.h"
 #include "ssh/ssh_cmd.h"
+#if SOS_HAVE_FILES
+#include "ssh/sftpc_cmd.h"
+#endif
 #include "ssh/sshc_cmd.h"
 #include "ssh/sshd.h"
 #include "time/nts.h"
@@ -352,6 +355,9 @@ static void cmd_help(shell_t *sh) {
     shell_printf(sh, "ping <host> [n]   is the host reachable? n echo requests, default 4 (Ctrl-C stops)\n");
     shell_printf(sh, "ssh               SSH server status\n");
     sshc_help(sh);
+#if SOS_HAVE_FILES
+    sftpc_help(sh);
+#endif
     shell_printf(sh, "who               who is logged in, and who is in the chat\n");
     shell_printf(sh, "wall <message>    send a message to every other shell\n");
     shell_printf(sh, "chat              talk with the others in the chat room (Ctrl-D leaves)\n");
@@ -3256,6 +3262,7 @@ static const shell_cmd_t commands[] = {
 static const shell_cmd_t *const command_tables[] = {commands, console_commands, fw_commands,
                                                       sshc_commands,
 #if SOS_HAVE_FILES
+                                                      sftpc_commands,
                                                       files_commands, ls_commands, rm_commands,
                                                       du_commands, modes_commands, tail_commands,
                                                       sums_commands,

@@ -1218,8 +1218,38 @@ def sshc_known():
     write("sshc_known", "port", bytes([2]) + b"65535")
 
 
+# --- sftpc: a server's SFTP answers (fuzz_sftpc.c): [operation][piece], then the packets ----------
+
+def sftpc():
+    def p(type_, id_, body=b""):
+        return ssh_str(bytes([type_]) + struct.pack(">I", id_) + body)
+
+    def status(id_, code):
+        return p(101, id_, struct.pack(">I", code) + ssh_str(b"Failure") + ssh_str(b"en"))
+
+    handle = p(102, 0, ssh_str(b"h\0\0\1"))
+    attrs = struct.pack(">IQIIIII", 15, 5, 1000, 1000, 0o100644, 1700000000, 1700000000)
+    entry = ssh_str(b"file") + ssh_str(b"-rw-r--r--    1 u g 5 Nov 14 2023 file") + attrs
+    rest = b"".join(status(i, 1) for i in range(2, 6))
+    write("sftpc", "get", bytes([0, 255]) + handle + p(103, 1, ssh_str(b"d" * 4096)) + rest +
+          status(6, 0))
+    write("sftpc", "get-short", bytes([0, 6]) + handle + p(103, 1, ssh_str(b"d" * 600)) +
+          b"".join(p(103, i, ssh_str(b"e" * 4096)) for i in range(2, 5)) +
+          b"".join(status(i, 1) for i in range(5, 9)) + status(9, 0))
+    write("sftpc", "list", bytes([1, 40]) + handle + p(104, 1, struct.pack(">I", 2) + entry * 2) +
+          status(2, 1) + status(3, 0))
+    write("sftpc", "put", bytes([2, 255]) + handle + b"".join(status(i, 0) for i in range(1, 18)))
+    write("sftpc", "stat", bytes([3, 255]) + p(105, 0, attrs) +
+          p(104, 1, struct.pack(">I", 1) + ssh_str(b"/home/a") + ssh_str(b"") + bytes(4)) +
+          status(2, 4))
+    write("sftpc", "whole", bytes([6, 255, 0, 0xc3, 0x50]) + bytes([255, 3, 0, 40, 255, 255, 1]))
+    write("sftpc", "whole-small", bytes([7, 2, 0, 0, 9, 0, 0, 0]))
+    write("sftpc", "refused", bytes([0, 255]) + status(0, 3))
+
+
 for f in (http, nts_ke, nts_ntp, certbundle, setrec, settab, ping, terminal, words, tzrule,
           sums, gz, tar, unzip, sftp_fs, sshd_auth, sftp, certchain, path, sshd_tcp,
           mail_sync, mail_push, mail_pick, mime_message, mime_roundtrip, lua_la, lua_bridge, python,
-          sshc, sshc_known):
+          sshc, sshc_known,
+          sftpc):
     f()

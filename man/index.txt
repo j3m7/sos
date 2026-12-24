@@ -7,6 +7,7 @@ Configuration: config glitch bootkey update rootsecret passwd setup hostname use
 Wi-Fi: wifi ping fw wg
 Time and TLS: timectl nts tls
 HTTPS: http fetch httpd
+Copying over SSH: scp sftp
 Mail: mail
 Files and SD card: ls cd pwd cat cp mv rm mkdir chmod chown du echo sh sha256sum sha1sum sha512sum gunzip zcat gzip tar unzip sd
 Editor: edit

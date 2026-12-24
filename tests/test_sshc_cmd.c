@@ -25,6 +25,7 @@
 #include "fs/fs_mem.h"
 #include "pico/stdlib.h"
 #include "mail/mailkey.h"
+#include "ssh/sftpc_cmd.h"
 #include "ssh/ssh_cmd.h"
 #include "ssh/sshc_cmd.h"
 #include "ssh/sshc_files.h"
@@ -82,8 +83,11 @@ void shell_write(shell_t *sh, const char *buf, size_t len) {
     memcpy(out + out_len, buf, len);
     out[out_len += len] = '\0';
 }
+static size_t error_most;                   // the largest single write of error output
 void shell_ewrite(shell_t *sh, const char *buf, size_t len) {
     (void)sh;
+    if (len > error_most)
+        error_most = len;
     if (len > sizeof(text) - text_len - 1)
         len = sizeof(text) - text_len - 1;
     memcpy(text + text_len, buf, len);
@@ -124,6 +128,14 @@ void shell_job_wait_event(shell_t *sh, uint32_t classes, uint64_t until) {
     CHECK(until > time_us_64() - 1000000);
 }
 void shell_job_wait_room(shell_t *sh, uint64_t until) { (void)sh; (void)until; }
+
+void shell_ask_eof(shell_t *sh, const char *prompt, shell_answer_fn answer, void *arg) {
+    shell_ask(sh, prompt, false, answer, arg);
+}
+char shell_eof[1];
+bool shell_job_room(shell_t *sh, int need) { (void)sh; return space >= need; }
+void shell_term_ctl(shell_t *sh, const char *seq) { (void)sh; (void)seq; }
+unsigned shell_width(shell_t *sh) { (void)sh; return 80; }
 
 static int statuses;
 void ssh_command(shell_t *sh, char *args) { (void)sh; (void)args; statuses++; }
@@ -173,6 +185,37 @@ bool sdcard_mount(shell_t *sh) {
     return have_card;
 }
 void files_note_change(shell_t *sh, const char *path) { (void)sh; CHECK(path[0] == '/'); }
+void files_put_name(shell_t *sh, int err, const char *name) {
+    (err ? shell_ewrite : shell_write)(sh, name, strlen(name));
+}
+void files_say(shell_t *sh, int err, ...) {
+    va_list ap;
+    va_start(ap, err);
+    for (const char *p; (p = va_arg(ap, const char *));)
+        files_put_name(sh, err, p);
+    va_end(ap);
+}
+void files_part_exists(shell_t *sh, const char *cmd, const char *part) {
+    shell_eprintf(sh, "%s: %s: exists (move or remove it)\n", cmd, part);
+}
+fs_err_t files_sync_if_due(fs_file_t *f, uint64_t *synced_at) {
+    (void)f;
+    (void)synced_at;
+    return FS_OK;
+}
+files_install_t files_install_part(shell_t *sh, const char *cmd, const char *what, const char *part,
+                                   const char *dest, bool replace, const char **why) {
+    (void)cmd;
+    (void)what;
+    fs_err_t err = fs_rename(files_cred(sh), part, dest, replace ? FS_RENAME_REPLACE : 0);
+    *why = fs_strerror(err);
+    return err == FS_OK ? FILES_INSTALLED : FILES_NOT_INSTALLED;
+}
+static int holds;
+static bool card_changed;
+files_hold_t files_hold(void) { holds++; return (files_hold_t){0}; }
+void files_release(files_hold_t hold) { (void)hold; holds--; }
+bool files_card_changed(files_hold_t hold) { (void)hold; return card_changed; }
 
 static const shell_io_t ssh_io = {.name = "ssh0"}, console_io = {.name = "console", .console = true},
                         cron_io = {.name = "cron", .unattended = true};
@@ -181,17 +224,21 @@ static shell_t bob = {.io = &ssh_io, .uid = 1001, .user = "bob"};
 static shell_t root = {.io = &console_io, .uid = 0, .user = "root"};
 static shell_t cron = {.io = &cron_io, .uid = 1000, .user = "alice"};
 
+static void (*each_step)(void);             // the test's own, between the steps
+
 // --- running it --------------------------------------------------------------------------------------
 
 static void pump(shell_t *sh) {
-    uint64_t end = time_us_64() + 30000000;
-    while (job && time_us_64() < end) {
+    uint64_t end = time_us_64() - rig_skip_us + 30000000;
+    while (job && time_us_64() - rig_skip_us < end) {
         shell_job_fn f = job;
         job = NULL;                         // the step may start another
         if (f(sh, job_arg, false))
             job = f;
         rig_server_step();
-        if (job && !rig_port && strstr(record, "logged in")) {     // wolfSSH's server runs nothing
+        if (each_step)
+            each_step();
+        if (job && !rig_port && !each_step && strstr(record, "logged in")) {     // wolfSSH's server runs nothing
             CHECK(!job(sh, job_arg, true));
             job = NULL;
         }
@@ -214,7 +261,8 @@ static void type(shell_t *sh, const char *line) {
     failed = false;
     sh->ahead.len = sh->ahead.lost_at = 3;
     sh->ahead.lost = true;
-    const shell_cmd_t *c = sshc_commands;
+    const shell_cmd_t *c = strcmp(argv[0], "scp") && strcmp(argv[0], "sftp") ? sshc_commands
+                                                                             : sftpc_commands;
     while (strcmp(c->name, argv[0]))
         c++;
     c->runv(sh, argc, argv);
@@ -232,8 +280,8 @@ static void answer(shell_t *sh, const char *a) {
     if (!f)
         return;
     sh->ask.fn = NULL;
-    text_len = 0;
-    text[0] = '\0';
+    text_len = out_len = 0;
+    text[0] = out[0] = '\0';
     if (a)
         snprintf(buf, sizeof(buf), "%s", a);
     f(sh, a ? buf : NULL, sh->ask.arg);
@@ -642,6 +690,304 @@ TEST(a_command_runs_on_a_real_server) {
     rig_sshd_stop();
 }
 
+// --- scp and sftp ------------------------------------------------------------------------------------
+
+// Logged in to the real server from now on, without a question. False: there is none.
+static bool with_sshd(void) {
+    if (!rig_sshd_start(NULL)) {
+        printf("no sshd: copying isn't tested\n");
+        return false;
+    }
+    start();
+    type(&alice, "ssh-keygen");
+    sshc_place_t p;
+    sshc_key_t k;
+    bool said, there;
+    CHECK(!sshc_place(&alice, &p, &said) && !sshc_key_load(&p, &k, &there) && there);
+    rig_authorize(k.pub);
+    char line[300];
+    snprintf(line, sizeof(line), "ssh -p %u %s@127.0.0.1 true", rig_port, rig_user());
+    type(&alice, line);
+    answer(&alice, "yes");
+    snprintf(alice.cwd, sizeof(alice.cwd), "/home/alice");
+    holds = 0;
+    return true;
+}
+
+// `scp <a> <b>` with "@" for the host in either and "%" for the server's directory.
+static void scp(const char *args) {
+    char line[900];
+    size_t n = (size_t)snprintf(line, sizeof(line), "scp -P %u ", rig_port);
+    for (const char *p = args; *p; p++)
+        n += (size_t)(*p == '@' ? snprintf(line + n, sizeof(line) - n, "%s@127.0.0.1", rig_user())
+                      : *p == '%' ? snprintf(line + n, sizeof(line) - n, "%s", rig_dir)
+                                  : snprintf(line + n, sizeof(line) - n, "%c", *p));
+    type(&alice, line);
+    CHECK(!asked(&alice));
+    CHECK_EQ(rig_open, 0);
+    CHECK_EQ(holds, 0);
+    CHECK_EQ(fs_mem_open_files(), 0);
+}
+
+static uint8_t big[300001], back[300001];
+
+static bool same_there(const char *name, const void *data, size_t len) {
+    char path[400];
+    snprintf(path, sizeof(path), "%s/%s", rig_dir, name);
+    FILE *f = fopen(path, "rb");
+    size_t n = f ? fread(back, 1, sizeof(back), f) : 0;
+    if (f)
+        fclose(f);
+    return f && n == len && !memcmp(back, data, len);
+}
+static bool same_here(const char *path, const void *data, size_t len) {
+    size_t n = 0;
+    return fs_mem_get(path, back, sizeof(back), &n) == FS_OK && n == len && !memcmp(back, data, len);
+}
+static void put_here(const char *path, const void *data, size_t len) {
+    CHECK_EQ(fs_mem_put(path, data, len), FS_OK);
+    fs_set_owner(&FS_ROOT, path, 1000, 1000);
+}
+
+TEST(files_are_copied_both_ways) {
+    if (!with_sshd())
+        return;
+    for (size_t i = 0; i < sizeof(big); i++)
+        big[i] = (uint8_t)(i * 13 + (i >> 8));
+    put_here("/home/alice/big", big, sizeof(big));
+    put_here("/home/alice/small", "hello", 5);
+    scp("big small @:%");                       // two, into a directory
+    CHECK(!failed);
+    SAYS("sent /home/alice/big: 300001 bytes");
+    CHECK(same_there("big", big, sizeof(big)) && same_there("small", "hello", 5));
+    scp("small @:%/other");
+    CHECK(!failed && same_there("other", "hello", 5));
+    scp("big small @:%/other");                 // two into a file
+    CHECK(failed && same_there("other", "hello", 5));
+    SAYS("not a directory");
+
+    scp("@:%/big copy");
+    CHECK(!failed && same_here("/home/alice/copy", big, sizeof(big)));
+    SAYS("saved /home/alice/copy: 300001 bytes");
+    CHECK_EQ(mode("/home/alice/copy", 1000), 0644);
+    scp("@:%/other copy");                      // one is there
+    CHECK(failed && same_here("/home/alice/copy", big, sizeof(big)));
+    SAYS("exists (-f replaces it)");
+    scp("-f @:%/other copy");
+    CHECK(!failed && same_here("/home/alice/copy", "hello", 5));
+    scp("@:%/none @:%/other /home/alice");      // the first fails, the second is copied
+    CHECK(failed && same_here("/home/alice/other", "hello", 5));
+    SAYS("no such file");
+    scp("@:% dir");
+    CHECK(failed);
+    SAYS("is a directory");
+    scp("none @:%");
+    CHECK(failed);
+}
+
+TEST(a_download_that_fails_leaves_nothing) {
+    if (!with_sshd())
+        return;
+    put_here("/home/alice/big", big, sizeof(big));
+    scp("big @:%");
+    fs_mem_fail(FS_MEM_WRITE, 20, FS_IO);
+    scp("@:%/big new");
+    CHECK(failed && !file("/home/alice/new")[0] && !file("/home/alice/new.part")[0]);
+    fs_mem_set_capacity(400000);                // full
+    scp("@:%/big new");
+    CHECK(failed && !file("/home/alice/new.part")[0]);
+    SAYS(fs_strerror(FS_NOSPC));
+    fs_mem_set_capacity(1000000);
+    put_here("/home/alice/new.part", "mine", 4);        // someone's: not written over
+    scp("@:%/big new");
+    CHECK(failed && same_here("/home/alice/new.part", "mine", 4));
+    scp("@:%/big /home/bob/x");                 // not theirs to write
+    CHECK(failed);
+}
+
+static char cut_path[400];
+static bool cut_seen;
+static const char *cut_part = "/home/alice/new.part";
+static void cut_it(void) {
+    if (!cut_seen)
+        rig_skip_us += 20000;                   // the progress line is due
+    if (strstr(text, "of 293 KB"))
+        cut_seen = true;
+    size_t n = 0;
+    uint8_t some[1];
+    if (cut_path[0] && cut_seen && fs_mem_get(cut_part, some, 1, &n) == FS_OK && n) {
+        CHECK_EQ(truncate(cut_path, 100000), 0);
+        cut_path[0] = '\0';
+    }
+}
+
+TEST(a_download_cut_short_is_said) {
+    if (!with_sshd())
+        return;
+    put_here("/home/alice/big", big, sizeof(big));
+    scp("big @:%");
+    cut_seen = false;
+    snprintf(cut_path, sizeof(cut_path), "%s/big", rig_dir);
+    each_step = cut_it;
+    scp("@:%/big new");
+    each_step = NULL;
+    CHECK(cut_seen && !cut_path[0]);            // the total was shown
+    // At least what is left of it; the server may have read further before the cut.
+    size_t got = 0;
+    CHECK_EQ(fs_mem_get("/home/alice/new", back, sizeof(back), &got), FS_OK);
+    CHECK(failed && got >= 100000 && got < sizeof(big) && !memcmp(back, big, got));
+    SAYS("that isn't all of it: the server said 300001 bytes");
+    // With -f, but a file is there: the good one stays, and nothing else.
+    put_here("/home/alice/kept", "the good one", 12);
+    put_here("/home/alice/big", big, sizeof(big));
+    scp("big @:%");
+    cut_seen = false;
+    snprintf(cut_path, sizeof(cut_path), "%s/big", rig_dir);
+    each_step = cut_it;
+    cut_part = "/home/alice/kept.part";
+    scp("-f @:%/big kept");
+    each_step = NULL;
+    cut_part = "/home/alice/new.part";
+    CHECK(cut_seen && !cut_path[0]);
+    CHECK(failed && same_here("/home/alice/kept", "the good one", 12));
+    CHECK(!file("/home/alice/kept.part")[0]);
+    SAYS("kept: left as it was: only ");
+    SAYS(" of 300001 bytes came, and they are deleted");
+    CHECK(!strstr(text, "saved"));
+    if (!access("/proc/version", R_OK)) {       // a size of 0 says nothing
+        scp("@:/proc/version version");
+        CHECK(!failed && file("/home/alice/version")[0] && !strstr(text, "all of it"));
+    }
+}
+
+static void then_silence(void) {
+    if (strstr(text, "eeeee") && error_most)
+        rig_skip_us += 1000000;
+}
+
+TEST(a_servers_complaints_wait_for_nothing) {
+    start();
+    SERVER();
+    rig_server_errors = 3000;
+    type(&alice, "scp nas.example.org:x y");
+    answer(&alice, "yes");
+    space = 100;                                // room for 50 of them, as "\r\n"
+    error_most = 0;
+    each_step = then_silence;
+    answer(&alice, "sesame");
+    each_step = NULL;
+    space = 4096;
+    CHECK_EQ(rig_server_errors, 0);
+    CHECK(strstr(text, "eeeee") && error_most < 200);
+    CHECK(failed);
+    SAYS("nothing has come for 60 s");
+}
+
+TEST(what_scp_doesnt_do_is_said) {
+    start();
+    static const char *const bad[] = {
+        "scp", "scp a", "scp a b", "scp h:a i:b", "scp h:a i:b c", "scp -r h:a b", "scp h:a b h:c",
+        "scp -P 0 h:a b", "scp a@:b c", "sftp", "sftp a b", "sftp -x h",
+    };
+    for (unsigned i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
+        type(&alice, bad[i]);
+        CHECK(failed && strstr(text, "usage: "));
+        if (!failed)
+            fprintf(stderr, "    %s\n", bad[i]);
+    }
+    piped = true;
+    type(&alice, "sftp h");
+    CHECK(failed);
+    SAYS("use scp");
+    piped = false;
+}
+
+TEST(sftp_has_a_prompt) {
+    if (!with_sshd())
+        return;
+    char line[500];
+    snprintf(line, sizeof(line), "sftp -P %u %s@127.0.0.1:%s", rig_port, rig_user(), rig_dir);
+    type(&alice, line);
+    CHECK(asked(&alice));
+    SAYS("sftp> ");
+    answer(&alice, "pwd");
+    snprintf(line, sizeof(line), "%s\n", rig_dir);
+    CHECK(!strcmp(out, line));
+    put_here("/home/alice/a b", "two words", 9);
+    answer(&alice, "put 'a b'");
+    CHECK(same_there("a b", "two words", 9));
+    answer(&alice, "mkdir sub");
+    answer(&alice, "rename 'a b' sub/c");
+    CHECK(same_there("sub/c", "two words", 9));
+    answer(&alice, "ls");
+    CHECK(strstr(out, "sub/\n") && !strstr(out, ".\n"));
+    for (int i = 0; i < 2050; i++) {            // hidden ones count
+        snprintf(line, sizeof(line), "%s/sub/.%d", rig_dir, i);
+        fclose(fopen(line, "w"));
+    }
+    answer(&alice, "ls sub");
+    SAYS("more than 2000 entries");
+    for (int i = 0; i < 2050; i++) {
+        snprintf(line, sizeof(line), "%s/sub/.%d", rig_dir, i);
+        unlink(line);
+    }
+    answer(&alice, "ls none");
+    answer(&alice, "mkdir gone");
+    answer(&alice, "cd gone");
+    snprintf(line, sizeof(line), "%s/gone", rig_dir);
+    CHECK_EQ(rmdir(line), 0);
+    answer(&alice, "rm other");
+    answer(&alice, "ls");
+    SAYS("/gone: no such file");
+    snprintf(line, sizeof(line), "cd %s", rig_dir);
+    answer(&alice, line);
+    answer(&alice, "ls -l sub");
+    CHECK(strstr(out, "-rw") && strstr(out, " c\n"));
+    answer(&alice, "cd sub");
+    answer(&alice, "cd c");
+    SAYS("not a directory");
+    answer(&alice, "get c");
+    CHECK(same_here("/home/alice/c", "two words", 9));
+    answer(&alice, "get c");
+    SAYS("exists");
+    answer(&alice, "get -f c");
+    SAYS("saved");
+    answer(&alice, "lcd /home");
+    answer(&alice, "lpwd");
+    CHECK(!strcmp(out, "/home\n"));
+    answer(&alice, "rm c");
+    answer(&alice, "rm c");
+    SAYS("no such file");
+    answer(&alice, "cd ..");
+    answer(&alice, "rmdir sub");
+    static const char *const wrong[] = {"what", "ls a b", "get", "get -x y", "put", "cd", "rm 'a",
+                                        "lcd /none", "rename a"};
+    for (unsigned i = 0; i < sizeof(wrong) / sizeof(wrong[0]); i++) {
+        answer(&alice, wrong[i]);
+        SAYS("sftp: ");
+        CHECK(asked(&alice));
+    }
+    answer(&alice, "");
+    answer(&alice, "help");
+    CHECK(strstr(out, "rename <old> <new>"));
+    answer(&alice, "bye");
+    CHECK(!asked(&alice) && !failed);
+    CHECK_EQ(rig_open, 0);
+    CHECK_EQ(holds, 0);
+    // The end of input, and Ctrl-C.
+    snprintf(line, sizeof(line), "sftp -P %u %s@127.0.0.1", rig_port, rig_user());
+    type(&alice, line);
+    shell_answer_fn f = alice.ask.fn;
+    alice.ask.fn = NULL;
+    f(&alice, SHELL_EOF, alice.ask.arg);
+    CHECK(!job);
+    CHECK_EQ(rig_open, 0);
+    type(&alice, line);
+    answer(&alice, NULL);
+    CHECK_EQ(rig_open, 0);
+    rig_sshd_stop();
+}
+
 TEST_MAIN(
     rig_heap_free = 400 * 1024;
     RUN(the_first_connection_asks_and_the_next_doesnt);
@@ -654,6 +1000,12 @@ TEST_MAIN(
     RUN(what_is_typed_wrong_is_said);
     RUN(a_key_is_made_once_and_only_shown_in_public);
     RUN(a_key_logs_in_and_one_that_doesnt_open_is_said);
+    RUN(what_scp_doesnt_do_is_said);
     RUN(a_command_runs_on_a_real_server);
+    RUN(files_are_copied_both_ways);
+    RUN(a_download_that_fails_leaves_nothing);
+    RUN(a_download_cut_short_is_said);
+    RUN(a_servers_complaints_wait_for_nothing);
+    RUN(sftp_has_a_prompt);
     rig_server_stop();
 )

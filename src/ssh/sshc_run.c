@@ -31,6 +31,7 @@ typedef struct {
     char name[KNOWN_NAME_MAX + 1];      // the host as the known hosts file names it
     sshc_t *c;
     bool can_ask, working;
+    sshc_line_fn line;                  // the prompt that is open is the command's own
     bool no_file;                       // root on the console, without a card: nothing to check against
     bool logged;
     unsigned unread;                    // lines of the known hosts that couldn't be compared
@@ -74,6 +75,18 @@ void sshc_run_wait(shell_t *sh, const sshc_t *c) {
     shell_job_wait_event(sh, WAKE_NET, end && end < until ? end : until);
 }
 
+size_t sshc_run_room(shell_t *sh, bool err) {
+    int n;
+    bool piped = shell_output_piped(sh);
+    if (err && piped && !shell_in_background(sh) && !sh->job.route)
+        n = sh->io->write_space ? sh->io->write_space(sh->ctx) : SHELL_ROOM_MAX;
+    else
+        n = shell_write_space(sh);
+    if (err || !piped)
+        n /= 2;                         // the terminal: room for "\n" -> "\r\n"
+    return n > 0 ? (size_t)n : 0;
+}
+
 // Is someone there to answer? Not in a pipeline, a script, `watch` or cron.
 static bool can_ask(shell_t *sh) {
     return !sh->io->unattended && shell_has_terminal(sh) && !sh->job.chain && !sh->job.route &&
@@ -85,6 +98,11 @@ static void ask(shell_t *sh, run_t *r, bool secret) {
     if (!shell_in_background(sh))       // a background job's input is the foreground's
         shell_ahead_drop(sh);
     shell_ask(sh, r->prompt, secret, on_answer, r);
+}
+
+void sshc_run_ask(shell_t *sh, const char *prompt, sshc_line_fn line) {
+    run->line = line;
+    shell_ask_eof(sh, prompt, on_answer, run);
 }
 
 // --- the host's key ------------------------------------------------------------------------------
@@ -202,8 +220,10 @@ static bool step(shell_t *sh, void *arg, bool cancel) {
         return finish(r);
     }
     sshc_state_t state = sshc_poll(r->c);
-    if (r->working)
-        return r->s.work(sh, r->c, state, r->s.arg) || finish(r);
+    if (r->working) {
+        bool on = r->s.work(sh, r->c, state, r->s.arg);
+        return on ? !r->line : finish(r);       // with a prompt open the answer starts it again
+    }
     bool asked = false;
     switch (state) {
     case SSHC_CONNECTING:
@@ -245,7 +265,14 @@ static void on_answer(shell_t *sh, char *answer, void *arg) {
         finish(r);
         return;
     }
-    if (sshc_poll(r->c) == SSHC_PASSWORD)
+    if (r->line) {
+        sshc_line_fn line = r->line;
+        r->line = NULL;
+        if (!line(sh, answer == SHELL_EOF ? NULL : answer, r->s.arg)) {
+            finish(r);
+            return;
+        }
+    } else if (sshc_poll(r->c) == SSHC_PASSWORD)
         sshc_password(r->c, answer);
     else if (strcmp(answer, "yes")) {
         shell_eprintf(sh, "Not trusted: nothing was sent to it.\n");

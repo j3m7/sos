@@ -10,7 +10,7 @@ The other way, from the board to another machine, is the SSH client: `sshc.c` (a
 wolfSSH's client over `tls/tls.h`'s plain TCP, no shell in it), `sshc_run.c` (host key, login and
 their questions, for every command), `sshc_cmd.c` (`ssh <host>`, `ssh-keygen`), `sshc_known.c`
 (known hosts), `sshc_key.c` and `sshc_keybase.c` (a user's sealed key), `sshc_files.c` (where both
-are on the card). Design: [ssh-client.md](../../docs/design/ssh-client.md).
+are on the card), `sftpc.c` (SFTP's protocol, plain C) and `sftpc_cmd.c` (`scp`, `sftp`). Design: [ssh-client.md](../../docs/design/ssh-client.md).
 
 ## `pico-sshd/`: the SSH server
 

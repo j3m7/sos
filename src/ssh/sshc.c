@@ -578,6 +578,11 @@ size_t sshc_read(sshc_t *c, void *buf, size_t len, bool *err_out) {
     return 0;
 }
 
+size_t sshc_read_err(sshc_t *c, void *buf, size_t len) {
+    int n = c->state == SSHC_READY ? wolfSSH_extended_data_read(c->ssh, buf, (word32)len) : 0;
+    return n > 0 ? (size_t)n : 0;
+}
+
 size_t sshc_write(sshc_t *c, const void *buf, size_t len) {
     if (c->state != SSHC_READY || !len || c->eof_sent)
         return 0;

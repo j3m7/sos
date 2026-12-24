@@ -1721,12 +1721,13 @@ The harness's checks (the server comes to rest, every slot is given back) apply 
   way. Its seeds come from `seeds.py`; ctest's `sftp_seeds` checks they still get as far as
   their names say.
 
-Two cover the SSH client ([design/ssh-client.md](design/ssh-client.md)). `sshc`: what a server
+Three cover the SSH client ([design/ssh-client.md](design/ssh-client.md)). `sshc`: what a server
 sends, through `src/ssh/sshc.c` and wolfSSH's client, from the version line on (the sessions
 `seed-ready-*` replay past their logins; ctest's `sshc_seeds` checks they still do, and
 `build-tests/test_sshc --record <file>` and `test_sshc_openssh --record <file>` record them again),
 or in the clear from the login or from the running command on. `sshc_known`: the known hosts file,
-the sealed key's file and a typed host.
+the sealed key's file and a typed host. `sftpc`: the answers an SFTP server gives `scp` and
+`sftp`.
 
 `sshd_tcp` runs pico-sshd's real `server.c`, set up as `sshd.c` sets it up, with real wolfSSH,
 over a fake lwIP (`tests/fuzz/fake_lwip.c`,

@@ -394,10 +394,10 @@ TEST(a_status_is_never_made_a_success) {
 
 // A server that asks and asks, and reads none of the answers.
 TEST(answers_that_arent_read_dont_pile_up) {
-    static const sshc_what_t whats[] = {SSHC_EXEC};
+    static const sshc_what_t whats[] = {SSHC_EXEC, SSHC_SFTP};
     static const uint8_t ask[] = "what@example.org";
-    for (int i = 0; i < 3; i++) {
-        sshc_t *c = session(whats[0]);
+    for (int i = 0; i < 6; i++) {
+        sshc_t *c = session(whats[i % 2]);
         rig_write_stuck = true;
         size_t before = rig_read_total;
         for (int k = 0; k < 5000; k++) {
@@ -407,7 +407,7 @@ TEST(answers_that_arent_read_dont_pile_up) {
         }
         CHECK(rig_read_total - before < 48 * 1024);
         CHECK_EQ(sshc_poll(c), SSHC_READY);
-        if (i < 1) {
+        if (i < 2) {
             rig_skip_us += 59000000;
             CHECK_EQ(sshc_poll(c), SSHC_READY);
             CHECK_EQ(sshc_write(c, "x", 1), 0);
@@ -416,7 +416,7 @@ TEST(answers_that_arent_read_dont_pile_up) {
             CHECK_ERROR(c, "doesn't take what it is sent");
         } else {                                // it does read after all: on it goes
             rig_write_stuck = false;
-            rig_write_max = i == 2 ? 1 : 0;     // at once, or a little at a time
+            rig_write_max = i >= 4 ? 1 : 0;     // at once, or a little at a time
             size_t sent = 0;
             uint8_t got[8];
             int n = 0;

@@ -198,7 +198,7 @@ from a heap of about 330 KB shared with up to three incoming sessions, TLS and L
   and nothing new is sent before what waits has gone. Up to 6 KB, reading goes on, so two sides that
   each wait for the other to read don't stop for good. Above 24 KB, or when the server has taken
   nothing for 60 s, the connection ends.
-- The transfer's own buffers are allocated once, at its start.
+- `scp`'s and `sftp`'s own buffers, about 16 KB, are allocated once, at their start.
 
 ## 7. How it runs
 
@@ -225,12 +225,14 @@ heap use of its own.
 | The key exchange, and each step of the login | 30 s, the time a question is open not counted |
 | Lines before the server's version | 20, of 255 bytes |
 | A packet | 8 KB |
-| An SFTP answer | 5 KB; one larger, or with an id never sent, ends the connection |
+| An SFTP answer | 4.5 KB, a listing 256 KB, taken a few names at a time; one larger, or not to the oldest request, ends the connection |
 | A file name from the server | 255 bytes, and never used as a local name unless `path_remote_name_check()` takes it |
 | No byte during a transfer | 60 s |
 | It takes nothing while more than 6 KB wait | 60 s |
 | A command (`ssh <host> <command>`) | no limit |
-| `ls` | 2,000 names |
+| `ls` | 2,000 entries, those it doesn't show counted |
+| Text of the server's in a message | 99 bytes, control characters replaced |
+| A download shorter than the size the server gave | kept, said, and the command has failed. With `-f` and a file already there: that one stays as it is, and what came is deleted |
 | A download | what the card has room for; no size the server states is allocated |
 
 A command and an interactive session have no time limit. After a minute in which nothing was sent, a
@@ -293,4 +295,7 @@ hybrid with X25519, which is on. Any of them can be added without changing a fil
   password, a client limits a packet's size, and two functions keep their large buffers on the heap,
   the stack being 8 KB.
 
-Not yet: `scp`, `sftp`, the interactive session.
+- `scp` and `sftp`: `sftpc.c` (the protocol), `sftpc_cmd.c` (the commands). Ctrl-C during a copy
+  ends the connection, not only the copy: a shell job that is stopped can't go back to a prompt.
+
+Not yet: the interactive session.

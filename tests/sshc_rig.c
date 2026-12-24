@@ -308,7 +308,7 @@ size_t rig_host_blob(const char *name, uint8_t *out, size_t cap) {
 
 // --- wolfSSH's server ----------------------------------------------------------------------------------
 
-unsigned rig_passwords, rig_logins;
+unsigned rig_passwords, rig_logins, rig_server_errors;
 uint8_t rig_server_blob[SSHC_BLOB_LEN];
 char rig_server_user[80];
 static rig_login_t want;
@@ -421,12 +421,18 @@ void rig_server_start(const rig_login_t *l) {
 }
 
 void rig_server_step(void) {
+    if (server_up && rig_server_errors) {
+        uint8_t e[3000];
+        memset(e, 'e', sizeof(e));
+        wolfSSH_extended_data_send(server, e, rig_server_errors);
+        rig_server_errors = 0;
+    }
     if (!server || server_up)
         return;
-    if (wolfSSH_accept(server) == WS_SUCCESS)
+    int ret = wolfSSH_accept(server), e = wolfSSH_get_error(server);
+    if (ret == WS_SUCCESS || !e)                // (0: its SFTP server is on)
         server_up = true;
     else {
-        int e = wolfSSH_get_error(server);
         if (e != WS_WANT_READ && e != WS_WANT_WRITE && server_fd >= 0) {
             close(server_fd);
             server_fd = -1;
@@ -445,4 +451,5 @@ void rig_server_stop(void) {
     server = NULL;
     server_ctx = NULL;
     server_fd = -1;
+    server_up = false;
 }

@@ -44,19 +44,6 @@ static void exec_done(void *arg) {
     heap_release(HEAP_NET, arg);
 }
 
-// Room for output, or for error output, which goes to the terminal whatever the line's output does.
-static size_t room(shell_t *sh, bool err) {
-    int n;
-    bool piped = shell_output_piped(sh);
-    if (err && piped && !shell_in_background(sh) && !sh->job.route)
-        n = sh->io->write_space ? sh->io->write_space(sh->ctx) : SHELL_ROOM_MAX;
-    else
-        n = shell_write_space(sh);
-    if (err || !piped)
-        n /= 2;                         // the terminal: room for "\n" -> "\r\n"
-    return n > 0 ? (size_t)n : 0;
-}
-
 static bool exec_work(shell_t *sh, sshc_t *c, sshc_state_t state, void *arg) {
     exec_t *x = arg;
     sshc_eof(c);                        // no input for it
@@ -86,7 +73,7 @@ static bool exec_work(shell_t *sh, sshc_t *c, sshc_state_t state, void *arg) {
                 return false;
             }
         }
-        size_t n = x->have - x->at, space = room(sh, x->err);
+        size_t n = x->have - x->at, space = sshc_run_room(sh, x->err);
         if (!space) {
             shell_job_wait_room(sh, time_us_64() + SHELL_WAIT_MAX_US);
             return true;

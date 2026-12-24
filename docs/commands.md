@@ -229,6 +229,13 @@ pasted are left out.
 | `fetch [-f] [-k] <url> [<file>]`<br>`fetch [-k] <url> - \| <command>` | any | download a file over HTTPS or HTTP ([page](../man/fetch.txt)) |
 | `httpd`<br>`httpd check <url path>`<br>`httpd start \| stop` *(root)*<br>`httpd on \| off` *(root)* | any (marked forms: root) | the web server: files from the card, for browsers ([page](../man/httpd.txt)) |
 
+## Copying over SSH
+
+| Command | Where | What it does |
+|---|---|---|
+| `scp [-f] [-P <port>] <file>... [<user>@]<host>:[<path>]`<br>`scp [-f] [-P <port>] [<user>@]<host>:<file>... <path>` | any | copy files to and from another machine over SSH ([page](../man/scp.txt)) |
+| `sftp [-P <port>] [<user>@]<host>[:<dir>]` | any | look around on another machine and copy files, from a prompt ([page](../man/sftp.txt)) |
+
 ## Mail
 
 | Command | Where | What it does |

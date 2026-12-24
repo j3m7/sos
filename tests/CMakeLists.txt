@@ -1692,6 +1692,9 @@ if (EXISTS ${WOLFSSL_ROOT}/wolfcrypt/src/aes.c AND EXISTS ${WOLFSSH_ROOT}/src/in
         ${SOS_ROOT}/src/ssh/sshc_files.c ${SOS_ROOT}/src/ssh/sshc_keybase.c
         ${SOS_ROOT}/src/mail/mailkey.c ${SOS_ROOT}/src/mail/mailseal.c
         ${SOS_ROOT}/src/mail/account.c ${SOS_ROOT}/src/mail/draft.c
+        ${SOS_ROOT}/src/ssh/sftpc.c ${SOS_ROOT}/src/ssh/sftpc_cmd.c ${SOS_ROOT}/src/shell/words.c
+        ${SOS_ROOT}/src/shell/progline.c ${SOS_ROOT}/src/shell/charwidth.c
+        ${SOS_ROOT}/src/net/fetchline.c
         ${SSHC_KEY_SRC} ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/src/files/path.c
         ${SOS_ROOT}/src/core/loopwake.c ${SOS_ROOT}/src/shell/rights.c
         ${CMAKE_CURRENT_SOURCE_DIR}/sshc_rig.c ${FS_MEM_SRC})
@@ -2926,6 +2929,12 @@ if (TARGET wolfcrypt_host)
     target_link_libraries(test_sshd_attach PRIVATE wolfcrypt_host)
     add_test(NAME sshd_attach COMMAND test_sshd_attach)
 endif()
+
+# The SFTP client's protocol, against OpenSSH's sftp-server where there is one.
+add_executable(test_sftpc test_sftpc.c ${SOS_ROOT}/src/ssh/sftpc.c)
+target_include_directories(test_sftpc PRIVATE ${SOS_ROOT}/src)
+add_test(NAME sftpc COMMAND test_sftpc)
+sos_fuzz(sftpc ${SOS_ROOT}/src/ssh/sftpc.c)
 
 # pico-sshd's real server.c, with real wolfSSH, over a fake lwIP (tests/fuzz/fake_lwip.c) and a
 # card in memory with a protected-path oracle (tests/fuzz/memcard.c), set up as sshd.c sets it

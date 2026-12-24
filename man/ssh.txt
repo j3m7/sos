@@ -107,4 +107,4 @@ THE SERVER
     minutes once idle).
 
 SEE ALSO
-    attach, key, who, config, net
+    ssh-keygen, scp, sftp, attach, key, who, config, net

@@ -33,6 +33,16 @@ typedef struct {
 // Start it (*s is copied). False after saying why not, the command failed.
 bool sshc_run(shell_t *sh, const sshc_start_t *s);
 
+// From work(): show a prompt and end this pass (work() then returns true). The connection waits,
+// with nothing taken from it, until a line is typed: `line` gets it, without its newline, or NULL
+// for Ctrl-D, and true goes on with work(). Ctrl-C ends it all. `prompt` is a literal.
+typedef bool (*sshc_line_fn)(shell_t *sh, char *text, void *arg);
+void sshc_run_ask(shell_t *sh, const char *prompt, sshc_line_fn line);
+
+// How many bytes of output there is room for, or of error output, which goes to the terminal whatever
+// the line's output does.
+size_t sshc_run_room(shell_t *sh, bool err);
+
 // Wait for the network, and for the connection's own deadline: for a work step about to return true.
 void sshc_run_wait(shell_t *sh, const sshc_t *c);
 

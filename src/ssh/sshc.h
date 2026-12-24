@@ -86,6 +86,7 @@ unsigned sshc_password_try(const sshc_t *c);
 // Up to `len` bytes the server sent: the count, 0 for none now. *err_out: they are its error
 // output. After the end, 0 (sshc_poll() says so).
 size_t sshc_read(sshc_t *c, void *buf, size_t len, bool *err_out);
+size_t sshc_read_err(sshc_t *c, void *buf, size_t len);     // only the error output that is here
 // How many of them it took, 0 for none now.
 size_t sshc_write(sshc_t *c, const void *buf, size_t len);
 void sshc_eof(sshc_t *c);           // no more input for the command (after the last write)

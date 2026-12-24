@@ -524,6 +524,8 @@ set(SOS_SOURCES_FILES
     src/mail/mailkey.c                          # what seals users' SSH keys too
     src/mail/mailseal.c
     src/ssh/sftp_fs.c
+    src/ssh/sftpc.c
+    src/ssh/sftpc_cmd.c
     src/ssh/sshc_files.c
     src/ssh/sshc_keybase.c
     src/edit/edit.c

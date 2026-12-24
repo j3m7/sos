@@ -355,7 +355,16 @@ second SOS board does as well for everything but the commands (it refuses them).
    `ssh-keygen -R $H` takes the line out, and the next `ssh` asks again.
 7. **[ssh]** `ssh <login>@$H 'head -c 3000000 /dev/urandom' | sha256sum`, and `mem` in another session meanwhile
    You should see: a hash, the board usable meanwhile, and the heap back where it was afterwards.
-8. **[root]** `dmesg -f auth | tail 5`
+8. **[ssh]** `scp <login>@$H:sos-review/r.bin /review/s.bin` (section 11 makes the file), then
+   `sha256sum /review/s.bin`; `scp /review/s.bin <login>@$H:sos-review/s.bin`
+   You should see: a progress line, `saved ...` with the rate, the file's hash; and
+   **[host]** `sha256sum s.bin` the same. `scp` it down again: `exists (-f replaces it)`.
+9. **[ssh]** `sftp <login>@$H`, then `ls -l`, `cd sos-review`, `pwd`, `get r.bin`, `put s.bin`, `help`, `bye`
+   You should see: the listing, the directory, `exists` or `saved`, `sent`, and the shell's
+   prompt back.
+10. **[ssh]** Start `scp` of a large file, and Ctrl-C it.
+   You should see: `scp: stopped: Ctrl-C`, no `.part` left on the card, and `mem` as before.
+11. **[root]** `dmesg -f auth | tail 5`
    You should see: `ssh: to <login>@...: logged in (key), by ...` for each login.
 
 ## 6. Messages between sessions
