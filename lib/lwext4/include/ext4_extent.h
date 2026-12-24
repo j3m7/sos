@@ -85,6 +85,13 @@ struct ext4_extent_run {
 int ext4_extent_at_or_before(struct ext4_inode_ref *inode_ref,
 			     ext4_lblk_t iblock, struct ext4_extent_run *run);
 
+/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): how many new blocks the tree may
+ * take for an extent put in at iblock: one for each full level from the leaf
+ * up, the inode's own included. A level that takes only one more entry counts
+ * as full: a block written in an unwritten extent can put in two. 0 for an
+ * inode without a tree of extents. */
+int ext4_extent_new_blocks(struct ext4_inode_ref *inode_ref, ext4_lblk_t iblock,
+			   uint32_t *n);
 
 #ifdef __cplusplus
 }

@@ -208,7 +208,9 @@ refusal says what is short, with figures. Only SRAM's part is counted: `mail_fil
 that log in; `mail_account_admission()` those that need little more than their account read. `mail
 sync` admits twice, the second time for the folders' block, taken after LIST. A block taken later
 can still fail, when other work took the memory meanwhile: that is "out of memory", or figures where
-the block is a folder's state. `mail move`'s change after its login is such a block: it isn't counted.
+the block is a folder's state. `mail move` loads the folder's state once before it connects, so that
+a state that doesn't fit is refused there, and makes its change after the logout, when the connection
+and its memory are gone (`login_job.after`, #1509).
 
 ## `reader.c`: `mail` and `mail open` (#967)
 
@@ -381,6 +383,16 @@ with `*`). The encoded credentials are wiped from the session as soon as they ha
 to the transport; `fuzz_mail_session` checks that, and that they go out at most once and only in
 the AUTHENTICATE exchange, whatever the server sends. Server texts it keeps (errors, `[ALERT]`)
 are printable ASCII only.
+
+## `starttls.c`: asking for TLS in the clear (pure C, host tested, fuzzed)
+
+The whole conversation before TLS on port 587 ([docs/design/email.md](../../docs/design/email.md)
+§10): the greeting, `EHLO [127.0.0.1]`, `STARTTLS`, the server's 220. It writes those two fixed
+lines and nothing else, and it isn't given the account, so it can't leak it. No `STARTTLS` offered,
+any other answer, or bytes behind an answer in the same read end it, and `tls_start_tls()` refuses
+what is still unread after the last one: there is no login without TLS. It has no clock; the connection's timeout covers it. `smtp_start_greeted()` then starts `smtp.c` from zero with
+a new `EHLO`, inside TLS. `test_starttls`, `fuzz_starttls`. Not used, and not in the firmware, until
+accounts have the setting.
 
 ## `smtp.c`, `smtp_reply.c`: sending (pure C, host tested, fuzzed; phase 4a)
 

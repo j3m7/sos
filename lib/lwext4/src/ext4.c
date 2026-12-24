@@ -45,6 +45,7 @@
 #include <ext4_trans.h>
 #include <ext4_blockdev.h>
 #include <ext4_fs.h>
+#include <ext4_extent.h>
 #include <ext4_dir.h>
 #include <ext4_inode.h>
 #include <ext4_super.h>
@@ -735,6 +736,33 @@ Finish:
 /* Changed by SOS (lib/lwext4/SOS-CHANGES.md): see ext4.h. */
 int (*ext4_trans_start_hook)(void);
 int (*ext4_trans_group_hook)(void);
+bool (*ext4_write_room_hook)(bool first, uint32_t tree);
+
+/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): may ext4_fwrite() go on to block
+ * iblock? *ends: not in this transaction. A block that is there already takes
+ * none. */
+static int ext4_write_room(struct ext4_inode_ref *ref, ext4_lblk_t iblock,
+			   uint32_t file_blocks, bool first, bool *ends)
+{
+	*ends = false;
+	if (!ext4_write_room_hook)
+		return EOK;
+	if (iblock < file_blocks) {
+		ext4_fsblk_t there;
+		int r = ext4_fs_get_inode_dblk_idx(ref, iblock, &there, true);
+		if (r != EOK || there)
+			return r;
+	}
+	uint32_t tree;
+	int r = ext4_extent_new_blocks(ref, iblock, &tree);
+	if (r == EOK && !ext4_write_room_hook(first, tree))
+		r = ENOMEM;
+	if (r == ENOMEM && !first) {
+		*ends = true;
+		r = EOK;
+	}
+	return r;
+}
 
 __unused
 static int __ext4_trans_start(struct ext4_mountpoint *mp)
@@ -2393,6 +2421,7 @@ int ext4_fwrite(ext4_file *file, const void *buf, size_t size, size_t *wcnt)
 	const uint8_t *u8_buf = buf;
 	int r, rr = EOK;
 	bool commit = false;
+	bool first = true, ends = false;
 
 	ext4_assert(file && file->mp);
 
@@ -2457,6 +2486,10 @@ int ext4_fwrite(ext4_file *file, const void *buf, size_t size, size_t *wcnt)
 		if (size > (block_size - unalg))
 			len = block_size - unalg;
 
+		r = ext4_write_room(&ref, iblk_idx, ifile_blocks, first, &ends);
+		if (r != EOK)
+			goto Finish;
+		first = false;
 		r = ext4_fs_init_inode_dblk_idx(&ref, iblk_idx, &fblk);
 		if (r != EOK)
 			goto Finish;
@@ -2486,6 +2519,11 @@ int ext4_fwrite(ext4_file *file, const void *buf, size_t size, size_t *wcnt)
 	while (size >= block_size) {
 
 		while (iblk_idx < iblock_last) {
+			r = ext4_write_room(&ref, iblk_idx, ifile_blocks,
+					    first, &ends);
+			if (r != EOK || ends)
+				break;
+			first = false;
 			if (iblk_idx < ifile_blocks) {
 				r = ext4_fs_init_inode_dblk_idx(&ref, iblk_idx,
 								&fblk);
@@ -2518,8 +2556,11 @@ int ext4_fwrite(ext4_file *file, const void *buf, size_t size, size_t *wcnt)
 		if (r != EOK)
 			break;
 
-		r = ext4_blocks_set_direct(file->mp->fs.bdev, u8_buf, fblock_start,
-					   fblock_count);
+		/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): none to write
+		 * when the first block here was refused, or the card is full. */
+		if (fblock_count)
+			r = ext4_blocks_set_direct(file->mp->fs.bdev, u8_buf,
+						   fblock_start, fblock_count);
 		if (r != EOK)
 			break;
 
@@ -2540,6 +2581,8 @@ int ext4_fwrite(ext4_file *file, const void *buf, size_t size, size_t *wcnt)
 			r = rr;
 			break;
 		}
+		if (ends)
+			break;
 	}
 
 	/*Stop write back cache mode*/
@@ -2551,6 +2594,13 @@ int ext4_fwrite(ext4_file *file, const void *buf, size_t size, size_t *wcnt)
 
 	if (r != EOK)
 		goto Finish;
+
+	if (size && !ends)
+		r = ext4_write_room(&ref, iblk_idx, ifile_blocks, first, &ends);
+	if (r != EOK)
+		goto Finish;
+	if (ends)
+		goto out_fsize;
 
 	if (size) {
 		uint64_t off;

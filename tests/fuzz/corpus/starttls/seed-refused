@@ -1,0 +1,6 @@
+220 mx.example ESMTP
+250-mx.example
+250-SIZE 1000
+250-STARTTLS
+250 8BITMIME
+454 no

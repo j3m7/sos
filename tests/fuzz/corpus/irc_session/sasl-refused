@@ -1,0 +1,4 @@
+:irc CAP * LS :sasl
+:irc CAP sos ACK :sasl
+AUTHENTICATE +
+:irc 904 sos :no

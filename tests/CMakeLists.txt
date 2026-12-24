@@ -196,7 +196,7 @@ if (DEFINED PICO_SDK_PATH AND EXISTS ${LWIP_HOST_ROOT}/src/core/tcp_in.c)
         list(APPEND LWIP_HOST_SRC ${LWIP_HOST_ROOT}/src/core/ipv4/${f}.c)
     endforeach()
     add_library(lwip_host STATIC ${LWIP_HOST_SRC} ${SOS_ROOT}/src/net/rxpool.c     # its hooks
-        ${SOS_ROOT}/src/net/fw_in.c ${SOS_ROOT}/src/net/fw.c)
+        ${SOS_ROOT}/src/net/fw_in.c ${SOS_ROOT}/src/net/fw.c ${SOS_ROOT}/src/net/prefix.c)
     target_include_directories(lwip_host PRIVATE ${SOS_ROOT}/src)
     target_include_directories(lwip_host PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/stubs/lwip_host
         ${SOS_ROOT}/config ${LWIP_HOST_ROOT}/src/include)
@@ -224,7 +224,7 @@ if (DEFINED PICO_SDK_PATH AND EXISTS ${LWIP_HOST_ROOT}/src/core/tcp_in.c)
     add_test(NAME fw_in COMMAND test_fw_in)
     # The `fw` command over the real rules and trial.
     add_executable(test_fw_cmd test_fw_cmd.c ${SOS_ROOT}/src/net/fw_cmd.c ${SOS_ROOT}/src/net/fw_live.c
-        ${SOS_ROOT}/src/net/fw.c ${SOS_ROOT}/src/shell/rights.c)
+        ${SOS_ROOT}/src/net/fw.c ${SOS_ROOT}/src/net/prefix.c ${SOS_ROOT}/src/shell/rights.c)
     target_include_directories(test_fw_cmd BEFORE PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs/wg_board
         ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${CMAKE_CURRENT_SOURCE_DIR}/stubs/lwip_host
         ${SOS_ROOT}/src ${SOS_ROOT}/config ${LWIP_HOST_ROOT}/src/include)
@@ -499,6 +499,12 @@ add_executable(test_core1_stoprule test_core1_stoprule.c ${SOS_ROOT}/src/core/co
 target_include_directories(test_core1_stoprule PRIVATE ${SOS_ROOT}/src)
 add_test(NAME core1_stoprule COMMAND test_core1_stoprule)
 
+# src/native/box_check.c: a native program's MPU table, addresses and frames (native.md §4, §5).
+add_executable(test_box_check test_box_check.c ${SOS_ROOT}/src/native/box_check.c
+    ${SOS_ROOT}/src/core/core1_regions.c)
+target_include_directories(test_box_check PRIVATE ${SOS_ROOT}/src)
+add_test(NAME box_check COMMAND test_box_check)
+
 # src/core/fault_rule.[ch]: which hard faults end only core 1's task, and their text (§5.6).
 add_executable(test_fault_rule test_fault_rule.c ${SOS_ROOT}/src/core/fault_rule.c)
 target_include_directories(test_fault_rule PRIVATE ${SOS_ROOT}/src)
@@ -547,6 +553,11 @@ add_executable(test_smtp test_smtp.c smtp_fake_server.c ${SOS_ROOT}/src/mail/smt
     ${SOS_ROOT}/src/mail/smtp_reply.c ${SOS_ROOT}/src/mail/mime_enc.c)
 target_include_directories(test_smtp PRIVATE ${SOS_ROOT}/src)
 add_test(NAME smtp COMMAND test_smtp)
+# src/mail/starttls.c: asking for TLS in the clear, and smtp.c after it (email.md §10).
+add_executable(test_starttls test_starttls.c smtp_fake_server.c ${SOS_ROOT}/src/mail/starttls.c
+    ${SOS_ROOT}/src/mail/smtp.c ${SOS_ROOT}/src/mail/smtp_reply.c ${SOS_ROOT}/src/mail/mime_enc.c)
+target_include_directories(test_starttls PRIVATE ${SOS_ROOT}/src)
+add_test(NAME starttls COMMAND test_starttls)
 add_executable(test_mail_state test_mail_state.c ${SOS_ROOT}/src/mail/state.c)
 target_include_directories(test_mail_state PRIVATE ${SOS_ROOT}/src)
 add_test(NAME mail_state COMMAND test_mail_state)
@@ -1292,6 +1303,16 @@ target_include_directories(test_chat_psram PRIVATE ${SOS_ROOT}/src ${SOS_ROOT}/l
 target_compile_definitions(test_chat_psram PRIVATE SOS_PSHEAP_RESET=1 SOS_CHAT_PSRAM=1)
 add_test(NAME chat_psram COMMAND test_chat_psram)
 
+# src/irc/irc_msg.c: IRC's lines and text (#949).
+add_executable(test_irc_msg test_irc_msg.c ${SOS_ROOT}/src/irc/irc_msg.c ${SOS_ROOT}/src/shell/termtext.c)
+target_include_directories(test_irc_msg PRIVATE ${SOS_ROOT}/src)
+add_test(NAME irc_msg COMMAND test_irc_msg)
+# src/irc/irc_session.c: the login, PING, the sending rate, against a scripted server.
+add_executable(test_irc_session test_irc_session.c ${SOS_ROOT}/src/irc/irc_session.c ${SOS_ROOT}/src/irc/irc_msg.c
+    ${SOS_ROOT}/src/shell/termtext.c)
+target_include_directories(test_irc_session PRIVATE ${SOS_ROOT}/src)
+add_test(NAME irc_session COMMAND test_irc_session)
+
 # src/ssh/detach.c: detached SSH shells (docs/design/ssh-detach.md): the pool, the ring, attach
 # and cleanup, with the real shell_core.c (its shell_rebind() and friends); commands are faked.
 add_executable(test_ssh_detach ${SOS_ROOT}/src/shell/rights.c test_ssh_detach.c stub_version.c ${SOS_ROOT}/src/core/version_text.c ${SOS_ROOT}/src/ssh/detach.c
@@ -1497,7 +1518,7 @@ if (TARGET wolfcrypt_host AND OpenSSL_FOUND)
     add_executable(test_settings test_settings.c ${SOS_ROOT}/src/core/settings.c
         ${SOS_ROOT}/src/core/setstore.c ${SOS_ROOT}/src/core/settab.c
         ${SOS_ROOT}/src/core/setrecords.c ${SOS_ROOT}/src/core/setrec.c
-        ${SOS_ROOT}/src/net/net_settings.c ${SOS_ROOT}/src/net/fw.c
+        ${SOS_ROOT}/src/net/net_settings.c ${SOS_ROOT}/src/net/fw.c ${SOS_ROOT}/src/net/prefix.c
         ${SOS_ROOT}/src/core/flashslot.c ${SOS_ROOT}/src/core/seal.c ${SOS_ROOT}/src/core/keyprov.c
         ${SOS_ROOT}/src/core/pwverify.c ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/src/core/config.c)
     target_include_directories(test_settings BEFORE PRIVATE
@@ -1714,6 +1735,17 @@ if (EXISTS ${WOLFSSL_ROOT}/wolfcrypt/src/aes.c AND EXISTS ${WOLFSSH_ROOT}/src/in
         target_include_directories(test_tls_yield PRIVATE ${SOS_ROOT}/src)
         target_link_libraries(test_tls_yield PRIVATE wolfssl_host OpenSSL::SSL OpenSSL::Crypto)
         add_test(NAME tls_yield COMMAND test_tls_yield)
+        # src/tls/tls.c itself over a made-up TCP connection: the clear part before the handshake
+        # (STARTTLS, docs/design/email.md §10.2), ordinary TLS and plain connections.
+        add_executable(test_tls_conn test_tls_conn.c tls_yield_server.c ${SOS_ROOT}/src/tls/tls.c
+            ${SOS_ROOT}/src/tls/tls_errtext.c ${SOS_ROOT}/src/tls/tls_versions.c
+            ${SOS_ROOT}/src/tls/tls_admit.c ${SOS_ROOT}/src/time/timeconv.c
+            ${SOS_ROOT}/src/time/timetrust.c ${SOS_ROOT}/src/ssh/pico-sshd/ringbuffer.c
+            ${SOS_ROOT}/src/mail/starttls.c ${SOS_ROOT}/src/mail/smtp_reply.c)
+        target_include_directories(test_tls_conn PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs/tls_conn
+            ${CMAKE_CURRENT_SOURCE_DIR}/stubs/lwip_fake ${SOS_ROOT}/src ${SOS_ROOT}/src/ssh/pico-sshd/include)
+        target_link_libraries(test_tls_conn PRIVATE wolfssl_host OpenSSL::SSL OpenSSL::Crypto)
+        add_test(NAME tls_conn COMMAND test_tls_conn)
         # KeyUpdate requests while the client can't send (wolfssl-*-keyupdate.patch).
         add_executable(test_tls_keyupdate test_tls_keyupdate.c tls_yield_server.c)
         target_link_libraries(test_tls_keyupdate PRIVATE wolfssl_host OpenSSL::SSL OpenSSL::Crypto)
@@ -2624,7 +2656,8 @@ function(sos_fuzz_use name)
     endforeach()
 endfunction()
 sos_fuzz(http ${SOS_ROOT}/src/net/http_msg.c ${SOS_ROOT}/src/files/path.c)
-sos_fuzz(fw ${SOS_ROOT}/src/net/fw.c)
+sos_fuzz(fw ${SOS_ROOT}/src/net/fw.c ${SOS_ROOT}/src/net/prefix.c)
+sos_fuzz(route ${SOS_ROOT}/src/net/route.c ${SOS_ROOT}/src/net/fw.c ${SOS_ROOT}/src/net/prefix.c)
 sos_fuzz(http_req ${SOS_ROOT}/src/httpd/http_req.c ${SOS_ROOT}/src/httpd/httpd_path.c)
 sos_fuzz(httpd_path ${SOS_ROOT}/src/httpd/httpd_path.c)
 sos_fuzz(nts_ke ${SOS_ROOT}/src/time/nts_ke.c)
@@ -2633,7 +2666,7 @@ sos_fuzz(certbundle ${SOS_ROOT}/src/tls/certbundle.c ${SOS_ROOT}/src/core/heapta
     ${SOS_ROOT}/src/core/config.c ${SOS_ROOT}/src/core/pins.c)
 set(SETTAB_SRC ${SOS_ROOT}/src/core/settab.c ${SOS_ROOT}/src/core/setrecords.c
     ${SOS_ROOT}/src/core/setrec.c ${SOS_ROOT}/src/core/config.c
-    ${SOS_ROOT}/src/core/pins.c ${SOS_ROOT}/src/net/net_settings.c ${SOS_ROOT}/src/net/fw.c)
+    ${SOS_ROOT}/src/core/pins.c ${SOS_ROOT}/src/net/net_settings.c ${SOS_ROOT}/src/net/fw.c ${SOS_ROOT}/src/net/prefix.c)
 sos_fuzz(settab ${SETTAB_SRC})
 # The tables of the settings (docs/design/settings-store.md §6).
 add_executable(test_settab test_settab.c ${SETTAB_SRC})
@@ -2683,6 +2716,8 @@ if (TARGET micropython_host)                        # any script: compiler, inte
     sos_fuzz(python)
     sos_fuzz_use(python LINK micropython_host m Threads::Threads)
 endif()
+sos_fuzz(irc_msg ${SOS_ROOT}/src/irc/irc_msg.c ${SOS_ROOT}/src/shell/termtext.c)
+sos_fuzz(irc_session ${SOS_ROOT}/src/irc/irc_session.c ${SOS_ROOT}/src/irc/irc_msg.c ${SOS_ROOT}/src/shell/termtext.c)
 sos_fuzz(words ${SOS_ROOT}/src/shell/words.c ${SOS_ROOT}/src/shell/glob.c)
 sos_fuzz(mail_account ${SOS_ROOT}/src/mail/account.c ${SOS_ROOT}/src/mail/draft.c)
 sos_fuzz(mail_folder ${SOS_ROOT}/src/mail/folder.c ${SOS_ROOT}/src/mail/mutf7.c ${SOS_ROOT}/src/shell/termtext.c
@@ -2724,6 +2759,7 @@ sos_fuzz(mail_draft ${SOS_ROOT}/src/mail/draft.c ${SOS_ROOT}/src/mail/message.c
     ${SOS_ROOT}/src/mail/mime_enc.c ${SOS_ROOT}/src/time/timeconv.c)
 sos_fuzz(mail_reply ${MAIL_REPLY_SOURCES})
 sos_fuzz(smtp_reply ${SOS_ROOT}/src/mail/smtp_reply.c)
+sos_fuzz(starttls ${SOS_ROOT}/src/mail/starttls.c ${SOS_ROOT}/src/mail/smtp_reply.c)
 sos_fuzz(smtp_session ${SOS_ROOT}/src/mail/smtp.c ${SOS_ROOT}/src/mail/smtp_reply.c
     ${SOS_ROOT}/src/mail/mime_enc.c)
 sos_fuzz(mail_header ${SOS_ROOT}/src/mail/header.c ${SOS_ROOT}/src/time/timeconv.c)
@@ -3233,11 +3269,15 @@ sos_ext4_twin(test_byname_fs)
 sos_ext4_twin(test_httpd_file)
 sos_ext4_twin(test_httpd_conn)
 # src/net/fw.c: the filter for incoming traffic (docs/design/firewall.md).
-add_executable(test_fw test_fw.c ${SOS_ROOT}/src/net/fw.c)
+add_executable(test_fw test_fw.c ${SOS_ROOT}/src/net/fw.c ${SOS_ROOT}/src/net/prefix.c)
 target_include_directories(test_fw PRIVATE ${SOS_ROOT}/src)
 add_test(NAME fw COMMAND test_fw)
+# src/net/route.c: routes (docs/design/routing.md).
+add_executable(test_route test_route.c ${SOS_ROOT}/src/net/route.c ${SOS_ROOT}/src/net/fw.c ${SOS_ROOT}/src/net/prefix.c)
+target_include_directories(test_route PRIVATE ${SOS_ROOT}/src)
+add_test(NAME route COMMAND test_route)
 # src/net/fw_live.c: its rules in use, and changes on trial.
-add_executable(test_fw_live test_fw_live.c ${SOS_ROOT}/src/net/fw_live.c ${SOS_ROOT}/src/net/fw.c)
+add_executable(test_fw_live test_fw_live.c ${SOS_ROOT}/src/net/fw_live.c ${SOS_ROOT}/src/net/fw.c ${SOS_ROOT}/src/net/prefix.c)
 target_include_directories(test_fw_live PRIVATE ${SOS_ROOT}/src)
 add_test(NAME fw_live COMMAND test_fw_live)
 

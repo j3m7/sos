@@ -1,0 +1,2 @@
+:nick!user@host PRIVMSG #chan :04,12hi there
+:nick!u@h PRIVMSG me :ACTION waves
