@@ -1297,7 +1297,9 @@ line's reading may take 2 s (`glob_fs.c`), a limit set for exFAT, where 1,024 en
 0.2 to 0.4 s: over ext4 it comes first (dev-3 at 1,500: `too slow reading /p3l/d1500 for the
 patterns (2 s at most)`), and it will refuse directories under 1,024 entries that exFAT expands.
 Where that starts wasn't measured: at dev-1's 5.6 ms an entry, near 350. An SFTP listing on
-dev-1 takes 46 to 57 ms an entry (8 to 13 ms over exFAT). None of this is a failure of the
+dev-1 took 46 to 57 ms an entry (8 to 13 ms over exFAT), while each entry was also looked up by
+its path. It takes the attributes from the directory read since: 300 entries in 2.0 to 2.5 s,
+where the same board and directory took 10.3 to 10.7 s before. None of this is a failure of the
 listing (no name was missed or repeated in any run); the cost is #1335.
 
 *Since #1335* (2026-12-23) a leaf's next keys are remembered (§15), and the patterns read no
@@ -2230,7 +2232,8 @@ the open group first: a replace, a truncation, an emptying open, `fs_set_mode()`
   driver leaves a multi-block write open after its last block, and until it is closed the
   card may not have programmed what it was sent. The commits made at a limit don't ask for
   this; the next read, or write elsewhere on the card, closes it. A failure there is a write that
-  failed: the sync fails and the card is read-only;
+  failed: the driver keeps it, every write and sync after it fails, and with the first commit or
+  sync the card is read-only;
 - a close of a handle opened for writing, in the mode where closes commit;
 - a call that doesn't join;
 - the freed-blocks rule (below);

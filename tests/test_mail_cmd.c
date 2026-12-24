@@ -374,6 +374,31 @@ TEST(sync_two_folders_then_list_and_read) {
     CHECK(MAIL("mail", "read", ACCOUNT, "2"));
     CHECK_EQ(W.views, 1u);
     CHECK_EQ(W.failed, 0u);
+    // Its file renamed by a change that was cut before the record had the new name: still read.
+    char name[MAIL_FILE_NAME_MAX + 1], from[200], to[200];
+    size_t got = 0;
+    static uint8_t raw[MAIL_STATE_FILE_MAX];
+    static mail_rec_t recs[MAIL_STATE_MAX];
+    mail_fstate_t st = {.cap = MAIL_STATE_MAX, .r = recs};
+    CHECK_EQ(fs_mem_get(STATEDIR "/INBOX.state", raw, sizeof(raw), &got), FS_OK);
+    CHECK(mail_fstate_parse(raw, got, &st) == NULL && st.n == 3);
+    mail_rec_t *r = &recs[1];
+    mail_maildir_name(r->uid, st.uidvalidity, r->name_flags, name, sizeof(name));
+    snprintf(from, sizeof(from), MAILDIR "/cur/%s", name);
+    r->pending = IMAP_FLAG_FLAGGED | IMAP_FLAG_FLAGGED << 8;
+    mail_maildir_name(r->uid, st.uidvalidity, r->name_flags | IMAP_FLAG_FLAGGED, name, sizeof(name));
+    snprintf(to, sizeof(to), MAILDIR "/cur/%s", name);
+    CHECK_EQ(fs_rename(&FS_SYSTEM, from, to, 0), FS_OK);
+    size_t len = mail_fstate_write(&st, raw, sizeof(raw));
+    CHECK_EQ(fs_mem_put(STATEDIR "/INBOX.state", raw, len), FS_OK);
+    CHECK_EQ(fs_remove(&FS_SYSTEM, STATEDIR "/INBOX.idx"), FS_OK);  // the list reads the files
+    W.out_len = 0;
+    W.out[0] = '\0';
+    CHECK(MAIL("mail", "list", ACCOUNT));
+    CHECK(stub_said("Second of three") && stub_said("First of three"));
+    CHECK(MAIL("mail", "read", ACCOUNT, "2"));
+    CHECK_EQ(W.views, 2u);
+    CHECK_EQ(W.failed, 0u);
     CHECK(MAIL("mail", "read", ACCOUNT, "9"));
     CHECK(stub_said("no message 9"));
     CHECK_EQ(W.failed, 1u);

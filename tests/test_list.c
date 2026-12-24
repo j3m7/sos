@@ -617,6 +617,8 @@ TEST(enter_and_the_programs_keys_are_handed_over) {
     key(';');
     CHECK_EQ(key('j'), LIST_NONE);                  // ; then another key: dropped, both
     CHECK_EQ(ls.cursor, 3);
+    draw();
+    CHECK(!strcmp(status(), "that key does nothing to tagged rows"));
     CHECK_EQ(key('j'), LIST_NONE);
     CHECK_EQ(ls.cursor, 4);
 

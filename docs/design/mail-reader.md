@@ -59,7 +59,7 @@ change.c:45).
   pieces, no raw copy. Capacity is `MAIL_STATE_MAX` (2000 x 16 B) whatever the folder holds, so a
   reload after a sync never allocates and so never fails for memory.
 - **Rows:** `uint16_t rows[]`, record indexes newest first, for the records that are `STORED`,
-  `DELETE`-marked, or *due* (state 0, what `u` leaves; below), and never `MOVE`d (a move takes the
+  `DELETE`-marked, or *due* (state 0, what `u` leaves; below), and never `MOVE`d (until phase 2: [mail-reader-2.md](mail-reader-2.md) §5; a move takes the
   row away, a delete dims it). `mail list` shows `STORED` only (mail_read.c:219), so row *i* is not
   message *i*; the reader always names a message by UID, never by number. A due row reads "(not on
   the card: $ fetches it)". Facts behind it: `take_away` zeroes `pending` (change.c:208), so a
