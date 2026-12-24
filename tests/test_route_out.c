@@ -192,6 +192,9 @@ static void check_wg(uint32_t from, uint32_t to) {
 }
 
 static void check_lost(uint32_t from, uint32_t to) {
+    // Asked directly too: lwIP's UDP refuses a source that isn't the interface's by itself.
+    const ip4_addr_t src = {lwip_htonl(from)}, dest = {lwip_htonl(to)};
+    CHECK(!memcmp(sos_ip4_route(&src, &dest)->name, "no", 2));
     CHECK_EQ(send_from(from, to), ERR_RTE);
     CHECK_EQ(out.arp + out.wifi_ip + out.wg, 0);
 }

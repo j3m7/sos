@@ -84,6 +84,7 @@ static struct netif *owner(const ip4_addr_t *address) {
     struct netif *n, *found = NULL;
     NETIF_FOREACH(n) {
         if (ip4_addr_eq(address, netif_ip4_addr(n)) && netif_is_up(n) && netif_is_link_up(n) &&
+            route_out_number(n) < FW_INTERFACES &&
             (!found || route_out_number(found) == FW_WIFI))     // two have it: not Wi-Fi
             found = n;
     }
