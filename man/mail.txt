@@ -189,22 +189,21 @@ THE READER
     below them.
 
     The cursor starts on the first unread message and stays on its message
-    when the list changes. Unread messages are bold and deleted ones dim.
+    when the list changes. Unread messages are bold; deleted ones (D in the
+    flags) and moved ones the server hasn't heard of yet (M) are dim.
     Keys in the list:
 
         Enter, Right   read the message in the pager (Ctrl-C stops a long
                        render); it is marked seen, as 'mail read' does
         d              delete (as 'mail delete'; the cursor goes to the
                        next message). In the Trash it asks first.
-        u              undelete a message marked deleted (a later sync
-                       fetches it again)
+        u              take back a delete, or a move not sent yet (the next
+                       sync fetches the message again)
         N              mark unread or read
         F              flag or unflag
-        s              move the message: asks for the folder (as the server
-                       names it or as 'mail folders' shows it; the last
-                       answer is there to edit), then does what 'mail
-                       move' does; the row leaves the list and the server
-                       follows at the next sync
+        s              move the message: Enter picks the folder from the
+                       account's folders (below); the server follows at
+                       the next sync, and until then the row stays
         $              sync the folder shown (as 'mail sync <name>
                        <folder>': new mail appears above, the cursor stays
                        on its message, messages gone from the server go,
@@ -222,7 +221,7 @@ THE READER
         t              tag the message, or take its tag off (* after its
                        flags), and go to the next
         T              tag every message; if all are, untag them all
-        ; then d u N F the same to every tagged message (below)
+        ; then d u N F s  the same to every tagged message (below)
         Tab            the next unread message
         h, ?           a page of the keys; q goes back
         q              leave the reader (it stops a sync, a move or a
@@ -235,14 +234,21 @@ THE READER
     The status row says how many messages on the card are unread, when it
     has nothing else to say.
 
-    ; before d, u, N or F does it to all the tagged messages: 'N' marks
+    ; before d, u, N, F or s does it to all the tagged messages: 'N' marks
     them read, or unread if all are read already, and F likewise. In the
     Trash ;d asks once for all. Messages it doesn't apply to are passed
     over and counted ('11 deleted, 1 was gone'). While it runs the status
     row counts the files done, and Ctrl-C stops it: either nothing is
     changed yet, and it says so, or the whole change is made and the
     next sync tidies the files.
-    The tags stay, so ;u takes a ;d back; another folder drops them.
+    The tags stay, so ;u takes a ;d or ;s back; another folder drops them.
+
+    s and ;s pick from the folders the last sync found on the server, the
+    folder last moved to under the cursor, so they work offline. If the
+    server has lost the folder since, the message stays here as moved and
+    u brings it back. With no such list on the card yet, s asks for the
+    folder's name (as the server names it or as 'mail folders' shows it)
+    and logs in to check it, as 'mail move' does, and ;s asks for a sync.
 
     c lists the folders: how many messages of each are on the card, unread
     first, then in all, or 'not synced'; the name; and its use (sent,

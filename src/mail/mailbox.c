@@ -85,9 +85,7 @@ size_t mailbox_open_need(size_t keep) {
 // --- the state ---------------------------------------------------------------------------------
 
 static bool is_row(const mail_rec_t *r) {
-    if (r->state & MAIL_REC_MOVE)
-        return false;
-    return (r->state & (MAIL_REC_STORED | MAIL_REC_DELETE)) || r->state == 0;
+    return (r->state & (MAIL_REC_STORED | MAIL_REC_DELETE | MAIL_REC_MOVE)) || r->state == 0;
 }
 
 // Forget what was read from the index files: the summaries, and the .idx.new's map.
@@ -312,6 +310,11 @@ bool mailbox_deleted(const mailbox_t *mb, size_t row) {
     return r && (r->state & MAIL_REC_DELETE);
 }
 
+bool mailbox_moved(const mailbox_t *mb, size_t row) {
+    const mail_rec_t *r = rec_of(mb, row);
+    return r && (r->state & MAIL_REC_MOVE);
+}
+
 bool mailbox_header_only(const mailbox_t *mb, size_t row) {
     const mail_rec_t *r = rec_of(mb, row);
     return r && (r->state & MAIL_REC_STORED) && (r->state & MAIL_REC_HEADER_ONLY);
@@ -324,7 +327,8 @@ bool mailbox_on_card(const mailbox_t *mb, size_t row) {
 
 size_t mailbox_first_unread(const mailbox_t *mb) {
     for (size_t i = 0; i < mb->rows_n; i++)
-        if (!(mailbox_flags(mb, i) & IMAP_FLAG_SEEN) && !mailbox_deleted(mb, i))
+        if (!(mailbox_flags(mb, i) & IMAP_FLAG_SEEN) && !mailbox_deleted(mb, i) &&
+            !mailbox_moved(mb, i))
             return i;
     return 0;
 }
@@ -337,7 +341,7 @@ unsigned mailbox_attr(const mailbox_t *mb, size_t row) {
     unsigned a = 0;
     if (!(mailbox_flags(mb, row) & IMAP_FLAG_SEEN))
         a |= LIST_BOLD;
-    if (mailbox_deleted(mb, row))
+    if (mailbox_deleted(mb, row) || mailbox_moved(mb, row))
         a |= LIST_DIM;
     return a;
 }
@@ -724,7 +728,9 @@ void mailbox_row_text(const mailbox_t *mb, size_t row, char *out, size_t cap, si
     char flags[MAILBOX_FLAGS_W + 1] = {fl & IMAP_FLAG_SEEN ? ' ' : 'N',
                                        fl & IMAP_FLAG_FLAGGED ? 'F' : ' ',
                                        fl & IMAP_FLAG_ANSWERED ? 'A' : ' ',
-                                       (r->state & MAIL_REC_DELETE) ? 'D' : ' '};
+                                       (r->state & MAIL_REC_DELETE) ? 'D'
+                                       : (r->state & MAIL_REC_MOVE) ? 'M'
+                                                                    : ' '};
     size_t n = put_cell(out, cap, 0, flags, MAILBOX_FLAGS_W);
     if (lay.date) {
         char date[16] = "-";

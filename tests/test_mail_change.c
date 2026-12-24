@@ -427,6 +427,27 @@ TEST(no_trash_leaves_deletes_pending) {
 
 // --- moves ---------------------------------------------------------------------------------------
 
+// A move not sent yet is taken back as a delete is: the server never hears of it, and the message is
+// downloaded again.
+TEST(a_move_taken_back_before_the_sync) {
+    fresh();
+    fake_box_t *to = fake_imap_add_box(&srv, "Archive", false);
+    three();
+    targets[0] = "Archive";
+    ntargets = 1;
+    CHECK(mail_change_move(&change, 2, 0) == NULL);
+    CHECK(mail_change_move(&change, 3, 0) == NULL);
+    CHECK_EQ(files_in_cur(), 1u);
+    CHECK(mail_change_undelete(&change, 2) == NULL);
+    CHECK(load() && st.r[1].state == 0 && st.r[1].move_to == 0);
+    CHECK_EQ(sync_once(), MAIL_SYNC_DONE);
+    CHECK_EQ(to->n, 1);
+    CHECK(server_flags(2) != 0xffff && server_flags(3) == 0xffff);
+    CHECK(on_card(2, 0) && records_have_files());
+    const char *why = mail_change_undelete(&change, 3);         // that one has gone
+    CHECK(why && !strcmp(why, "no such message here"));
+}
+
 // #528 (F044): a move-target map that is there but can't be read (held open for writing:
 // FS_BUSY) isn't taken for "no map": a fresh map would give the new target index 0 while
 // queued moves use the old indexes. The move is refused and the map left as it was.
@@ -670,17 +691,14 @@ TEST(an_undelete_refuses_what_is_not_a_delete) {
     fresh();
     three();
     const char *why = mail_change_undelete(&change, 1);                     // stored
-    CHECK(why && !strcmp(why, "that message isn't marked deleted") && mail_change_final(why));
+    CHECK(why && !strcmp(why, "that message isn't deleted or moved") && mail_change_final(why));
     why = mail_change_undelete(&change, 99);
     CHECK(why && !strcmp(why, "no such message here") && mail_change_final(why));
-    CHECK(mail_change_move(&change, 2, 0) == NULL);                         // moved: not a delete
-    why = mail_change_undelete(&change, 2);
-    CHECK(why && !strcmp(why, "that message isn't marked deleted"));
-    CHECK(load() && st.r[0].state == MAIL_REC_STORED && st.r[1].state == MAIL_REC_MOVE);
+    CHECK(load() && st.r[0].state == MAIL_REC_STORED);
     CHECK(mail_change_delete(&change, 1) == NULL);
     CHECK(mail_change_undelete(&change, 1) == NULL);
     why = mail_change_undelete(&change, 1);                                 // twice: due now
-    CHECK(why && !strcmp(why, "that message isn't marked deleted"));
+    CHECK(why && !strcmp(why, "that message isn't deleted or moved"));
     why = mail_change_flag(&change, 1, IMAP_FLAG_SEEN, true);               // a due row can't be
     CHECK(why && !strcmp(why, "no such message here"));                     // flagged either
     // No state file, a state that doesn't parse.
@@ -854,11 +872,11 @@ TEST(a_change_of_many_counts_what_went_and_what_it_does_not_apply_to) {
     CHECK(mail_change_delete(&change, 4) == NULL && mail_change_undelete(&change, 4) == NULL);
     static const uint32_t some[] = {1, 2, 3, 4, 5, 99};
     CHECK(many(&change, seen, some, 6, UINT32_MAX, true, &res) == NULL);
-    CHECK(res.done == 2 && res.gone == 2 && res.passed == 2);   // 3 and 99 gone; 2 and 4 passed
+    CHECK(res.done == 2 && res.gone == 1 && res.passed == 3);   // 99 gone; 2, 3 and 4 passed
     CHECK(many(&change, (mail_many_what_t){.op = MAIL_MANY_UNDELETE}, some, 6, UINT32_MAX, true,
                &res) == NULL);
-    CHECK(res.done == 1 && res.gone == 1 && res.passed == 4);
-    CHECK(load() && st.r[1].state == 0 && (st.r[2].state & MAIL_REC_MOVE));
+    CHECK(res.done == 2 && res.gone == 1 && res.passed == 3);
+    CHECK(load() && st.r[1].state == 0 && st.r[2].state == 0 && st.r[2].move_to == 0);
     CHECK(many(&change, seen, &some[5], 1, UINT32_MAX, true, &res) == NULL);
     CHECK(!res.saved && res.gone == 1 && !res.done);
     CHECK(many(&change, seen, some, 0, UINT32_MAX, true, &res) == NULL && !res.saved);
@@ -1062,6 +1080,7 @@ int main(void) {
     RUN(trash_without_uidplus_is_only_flagged);
     RUN(a_long_awkward_target_and_many_moves);
     RUN(no_trash_leaves_deletes_pending);
+    RUN(a_move_taken_back_before_the_sync);
     RUN(an_unreadable_target_map_refuses_the_move);
     RUN(a_target_map_the_card_refuses_says_why);
     RUN(a_move_with_an_awkward_name);

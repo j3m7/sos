@@ -52,7 +52,7 @@ typedef struct {
 //   "no such move target"                  target >= MAIL_TARGETS_MAX
 //   "the folder was reset since"           c->uidvalidity set and not the folder's
 //   "the folder changed since the question; nothing deleted"  (a permanent delete)
-//   "that message isn't marked deleted"    an undelete of a record with no DELETE mark
+//   "that message isn't deleted or moved"  an undelete of a record with no DELETE or MOVE mark
 // and for mail_targets_add(): "not a folder name that can be a target" (empty, too long, a
 // control byte), "the move targets file isn't valid", "too many different move targets
 // (255, never compacted): use a folder already moved to", "the move targets file is full (never
@@ -71,7 +71,7 @@ const char *mail_change_delete(const mail_change_t *c, uint32_t uid);
 // has changed, "the folder changed since the question; nothing deleted".
 const char *mail_change_delete_permanent(const mail_change_t *c, uint32_t uid,
                                          uint32_t uidvalidity);
-// Takes a delete back (also a confirmed permanent one, not yet pushed): the record's state goes
+// Takes a delete back (also a confirmed permanent one), or a move, not yet pushed: the record's state goes
 // to 0, so the next sync downloads the message again, its flags as the server last had them. The
 // delete removed the file and cleared the message's pending flag changes (take_away()), and an
 // undelete does not bring either back: until the sync the message is not on the card. A message
@@ -102,9 +102,9 @@ typedef struct {
 
 typedef struct {
     uint32_t done;                      // changed, or already so (0 if the change wasn't made)
-    uint32_t gone;                      // no such message here any more, or moved away
-    uint32_t passed;                    // it doesn't apply: deleted or not on the card, or for an
-                                        // undelete not deleted
+    uint32_t gone;                      // no such message here any more
+    uint32_t passed;                    // it doesn't apply: deleted, moved or not on the card, or
+                                        // for an undelete neither deleted nor moved
     uint32_t left;                      // files not touched yet: the next complete sync does it
     bool saved;                         // the state was written: the change is made
 } mail_many_result_t;

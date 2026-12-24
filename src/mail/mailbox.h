@@ -12,19 +12,19 @@
 // reader then calls mailbox_reload() rather than patching its copy, so change.c's rules are
 // the only ones.
 //
-// Rows. A message is a row when its record is STORED, DELETE-marked, or due (no state bit at
-// all); a message moved away (MOVE) is not a row. A DELETE-marked row is dim: `mail delete` took
+// Rows. A message is a row when its record is STORED, DELETE-marked, moved (MOVE: until a sync has
+// sent the move) or due (no state bit at all). A DELETE-marked or moved row is dim: the change took
 // the file away at once and cleared the message's pending flag changes, so mailbox_on_card() is
-// false and a flag, delete or move on it is refused ("no such message here", change.h): the
-// reader says "deleted: u undeletes" first (mailbox_deleted()). A due row is one whose file is
-// not on the card but the server still lists the message: after mail_change_undelete(), or after
-// a sync that stopped before downloading it; every sync downloads it again (unless the message
-// has fallen out of the newest `cap`, when the sync drops the record), and until then the reader
-// says "(not on the card: $ fetches it)" and doesn't open it. `mail list` shows neither. Its
-// numbers count the STORED ones only, so a row's number is not a message's: a message is
-// always named by its UID, and the UIDVALIDITY it was chosen under (mailbox_uidvalidity()) goes
-// in mail_change_t.uidvalidity, so a folder another shell's sync has reset since refuses the
-// change rather than hit another message.
+// false and a flag, delete or move on it is refused ("no such message here", change.h): the reader
+// says "deleted: u undeletes" or "moved: u takes it back" first (mailbox_deleted(),
+// mailbox_moved()). A due row is one whose file is not on the card but the server still lists the
+// message: after mail_change_undelete(), or after a sync that stopped before downloading it; every
+// sync downloads it again (unless the message has fallen out of the newest `cap`, when the sync
+// drops the record), and until then the reader says "(not on the card: $ fetches it)" and doesn't
+// open it. `mail list` shows neither. Its numbers count the STORED ones only, so a row's number is
+// not a message's: a message is always named by its UID, and the UIDVALIDITY it was chosen under
+// (mailbox_uidvalidity()) goes in mail_change_t.uidvalidity, so a folder another shell's sync has
+// reset since refuses the change rather than hit another message.
 //
 // Summaries come from two files (index.h): the .idx, and the .idx.new that a sync which stopped
 // (Ctrl-C, the download cap, the deadline) leaves unmerged, whose records are the newest
@@ -120,9 +120,10 @@ bool mailbox_find(const mailbox_t *mb, uint32_t uid, size_t *row);
 // mail_change_seen_flags()); 0 for a row that isn't there.
 unsigned mailbox_flags(const mailbox_t *mb, size_t row);
 bool mailbox_deleted(const mailbox_t *mb, size_t row);      // marked deleted: its file is gone
+bool mailbox_moved(const mailbox_t *mb, size_t row);        // moved, not sent yet: likewise
 bool mailbox_header_only(const mailbox_t *mb, size_t row);  // only its header is on the card
 bool mailbox_on_card(const mailbox_t *mb, size_t row);      // its file is (STORED)
-// The first row from the top that is not seen and not marked deleted; 0 when there is none.
+// The first row from the top that is not seen, deleted or moved; 0 when there is none.
 size_t mailbox_first_unread(const mailbox_t *mb);
 // The messages on the card (their files are) that are not seen, as of the last read.
 size_t mailbox_unread(const mailbox_t *mb);
@@ -138,7 +139,7 @@ size_t mailbox_tags(const mailbox_t *mb, const uint32_t **uids);    // how many;
 void mailbox_tags_trim(mailbox_t *mb);      // forget those that are not a row any more
 void mailbox_tags_clear(mailbox_t *mb);     // forget them all
 
-// LIST_BOLD when the row is not seen, LIST_DIM when it is marked deleted (edit/list.h).
+// LIST_BOLD when the row is not seen, LIST_DIM when it is deleted or moved (edit/list.h).
 unsigned mailbox_attr(const mailbox_t *mb, size_t row);
 // The path of message `uid`'s file ("<maildir>/cur/<name>") from its record, whatever the
 // record's state (mailbox_on_card() says whether the file is there). A flag change renames the
@@ -168,7 +169,7 @@ bool mailbox_row_cached(const mailbox_t *mb, size_t row);
 void mailbox_drop_summaries(mailbox_t *mb);
 
 // How a row of `cols` columns is divided: the flags (MAILBOX_FLAGS_W columns, as `NFAD`: N not
-// seen, F flagged, A answered, D marked deleted), a space (`*` on a tagged row), then
+// seen, F flagged, A answered, D deleted, M moved), a space (`*` on a tagged row), then
 //   date     MAILBOX_DATE_W columns "Mon dd hh:mm" in the saved zone, and a space, from
 //            MAILBOX_DATE_FROM columns up, else none
 //   sender   `sender` columns, a space
