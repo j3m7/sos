@@ -594,6 +594,11 @@ TEST(without_a_card_only_root_on_the_console_goes_on) {
     answer(&root, "yes");
     SAYS("root@nas.example.org's password: ");
     answer(&root, NULL);
+    rig_heap_free = 60000;                  // it can't start: root hears why
+    type(&root, "ssh nas.example.org true");
+    CHECK(failed && !asked(&root));
+    SAYS("not enough free memory");
+    rig_heap_free = 400 * 1024;
     alice.io = &console_io;                 // logged in there as herself
     type(&alice, "ssh nas.example.org true");
     CHECK(failed && !asked(&alice));

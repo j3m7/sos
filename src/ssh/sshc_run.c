@@ -314,6 +314,7 @@ static const char *user_files(shell_t *sh, run_t *r, sshc_opts_t *o, char algos[
         if (!sh->io->console || !shell_is_root(sh))
             return why;
         r->no_file = true;              // it asks each time
+        *said = false;                  // about the card, not about what comes next
         return NULL;
     }
     known_verdict_t v;
