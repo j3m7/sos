@@ -10,3 +10,4 @@ static inline void __dmb(void) {}
 static inline void __dsb(void) {}
 static inline void __isb(void) {}
 static inline void __wfe(void) { core0_turn(); }
+static inline void __sev(void) {}

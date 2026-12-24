@@ -147,8 +147,14 @@ static native_end_t go(const char *name, const call_t *c, unsigned n) {
     memset(&t, 0, sizeof t);
     const char *why;
     uint32_t arch = load_arch_at(file, file_len, &why);
-    CHECK(arch && !load_layout(&t.at, file, file + arch, file_len, (core1_span_t){ BASE, BASE + BYTES },
-                               4096, 64));     // (room for a page of code, so that some of it is protected)
+    // Room after the code so that its region ends with a page: all of it can be protected.
+    uint32_t room = 4096;
+    for (int i = 0; i < 2; i++) {
+        CHECK(arch && !load_layout(&t.at, file, file + arch, file_len, (core1_span_t){ BASE, BASE + BYTES },
+                                   room, 64));
+        room += (0u - t.at.mem.code.end) & 4095u;
+    }
+    CHECK_EQ(t.at.mem.code.end & 4095u, 0);
     t.argc = 3;
     t.argv = 0x1234;
     t.envp = 0x5678;
