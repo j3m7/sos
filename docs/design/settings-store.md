@@ -244,7 +244,7 @@ converter would keep all the old readers and their tests, for three boards.
 | SSH host key | new: each computer refuses to connect until its old line is removed (`ssh-keygen -R`) |
 | WireGuard (dev-1, dev-3) | set up again, and the peer needs the new public key |
 | mail accounts | add them again, their passwords no longer open. The mail stays |
-| **an encrypted card** | the board can't open it any more. A PC still can, with the key shown when it was formatted. **Without that key, copy off what is wanted first.** Formatting it is the user's to do. dev-1's was encrypted on 2026-12-17; `sd info` tells |
+| **an encrypted card** | the board can't open it any more. A PC still can, with the key shown when it was formatted. **Without that key, copy off what is wanted first.** Formatting it is the user's to do. `sd info` tells: on 2026-12-24 dev-3's was encrypted, dev-1's plain, dev-2 had none. A plain card's files stay readable |
 
 - **Not by an update over the network:** the new firmware would find no settings, count as not well,
   and the board would go back. dev-3 gets this one over USB.
