@@ -135,7 +135,6 @@ enum { WQ_NONE, WQ_ASKED, WQ_DONE };
 static size_t text_columns(const char *text, size_t len);
 static unsigned edit_width(shell_t *sh);
 static void shown_forget(shell_t *sh);
-static void ahead_wipe(shell_t *sh);
 static bool no_terminal(shell_t *sh);
 static void edit_flush(shell_t *sh);
 static void edit_to_end(shell_t *sh);
@@ -2400,7 +2399,7 @@ static void end_session(shell_t *sh, const char *why, bool all) {
     // the question refused) and input typed ahead (#537).
     lineedit_wipe(&sh->le);
     wipe(sh->line, sizeof(sh->line));
-    ahead_wipe(sh);
+    shell_ahead_drop(sh);
     pend_drop(sh);
 }
 
@@ -3225,7 +3224,7 @@ static bool fg_stop(shell_t *sh) {
         lineedit_clear(&sh->le);
         pend_drop(sh);
         shown_forget(sh);
-        ahead_wipe(sh);
+        shell_ahead_drop(sh);
         sh->ask = (shell_question_t){0};
     }
     ctx_take(sh, &e->job);
@@ -3967,7 +3966,7 @@ static void shown_forget(shell_t *sh) {
 }
 
 // Input typed ahead is dropped, wiped: it may be half a password.
-static void ahead_wipe(shell_t *sh) {
+void shell_ahead_drop(shell_t *sh) {
     wipe(sh->ahead.buf, sizeof(sh->ahead.buf));
     sh->ahead.len = 0;
     sh->ahead.lost = false;
@@ -4870,7 +4869,7 @@ static void poll_job(shell_t *sh) {
         }
         // Not stopped (said why): what was typed around the ^Z is dropped, so its two sides
         // never join into one line or one answer.
-        ahead_wipe(sh);
+        shell_ahead_drop(sh);
     }
     if (cancel) {
         sh->ahead.len = 0;
@@ -4949,7 +4948,7 @@ static void poll_fg(shell_t *sh) {
         char ahead[sizeof(sh->ahead.buf)];
         size_t len = sh->ahead.len;
         bool lost = sh->ahead.lost;
-        size_t at = lost ? sh->ahead.lost_at : len;
+        size_t at = lost && sh->ahead.lost_at < len ? sh->ahead.lost_at : len;
         memcpy(ahead, sh->ahead.buf, len);
         sh->ahead.len = 0;
         sh->ahead.lost = false;
