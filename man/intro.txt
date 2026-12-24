@@ -114,8 +114,11 @@ DESCRIPTION
     may be taken over. A question with nothing typed for 5 minutes is taken
     over by another root shell that asks for the same command: the first is
     cancelled as if Ctrl-C had been typed and told who took it and why,
-    and the taker is told whose question it took. Only root shells take
-    over, and only from a question of the same command.
+    and the taker is told whose question it took. A question of an ordinary
+    user's goes by its age instead: 5 minutes after the command asked its
+    first, whatever was typed since, anyone who asks takes its place in the
+    same way. Nobody but root takes over a question of root's, and only
+    another asker of the same command takes one over.
 
     The console asks for its password before taking any command, once one is
     set, and locks itself again on logout, when the USB terminal disconnects

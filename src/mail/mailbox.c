@@ -14,6 +14,7 @@
 #include "mail/change.h"
 #include "mail/imap.h"
 #include "mail/index.h"
+#include "mail/limit.h"
 #include "mail/maildir.h"
 #include "mail/state.h"
 #include "mail/sync.h"
@@ -55,6 +56,18 @@ struct mailbox {
     tzrule_t tz;                            // the saved zone when the state was last read
     mail_fstate_t st;                       // st.r is recs
     uint32_t rows_n;
+    uint32_t *tags;                         // UIDs, rising (MAIL_STATE_MAX at most); NULL: none
+    uint32_t tags_n;
+    uint32_t tags_uv;                       // the UIDVALIDITY they were made under
+    uint32_t *match;                        // the limit's UIDs, falling (likewise); NULL: no limit
+    uint32_t match_n;
+    uint32_t match_uv;
+    char limit[MAIL_LIMIT_MAX + 1];
+    bool limit_reads;                       // it has words the summaries are read for
+    bool looking;                           // match[] is being made: the rows don't go by it yet
+    uint32_t look_i;                        // records still to look at: recs[0 .. look_i)
+    uint32_t look_at, look_none;            // messages looked at; those without a summary
+    uint32_t all_n;                         // the rows there would be without a limit
     uint32_t unread;                        // STORED records not seen (make_rows())
     uint32_t keep;                          // entries the cache has room for
     uint32_t cached;                        // entries of cache->uid in use
@@ -82,9 +95,7 @@ size_t mailbox_open_need(size_t keep) {
 // --- the state ---------------------------------------------------------------------------------
 
 static bool is_row(const mail_rec_t *r) {
-    if (r->state & MAIL_REC_MOVE)
-        return false;
-    return (r->state & (MAIL_REC_STORED | MAIL_REC_DELETE)) || r->state == 0;
+    return (r->state & (MAIL_REC_STORED | MAIL_REC_DELETE | MAIL_REC_MOVE)) || r->state == 0;
 }
 
 // Forget what was read from the index files: the summaries, and the .idx.new's map.
@@ -94,24 +105,46 @@ static void forget(mailbox_t *mb) {
     mb->newmap_n = 0;
 }
 
+static void tags_drop(mailbox_t *mb) {
+    heap_release(HEAP_MAIL, mb->tags);
+    mb->tags = NULL;
+    mb->tags_n = 0;
+}
+
+static void limit_drop(mailbox_t *mb) {
+    heap_release(HEAP_MAIL, mb->match);
+    mb->match = NULL;
+    mb->match_n = 0;
+    mb->limit[0] = '\0';
+    mb->looking = false;
+}
+
 // Empty the list (the blocks stay).
 static void clear(mailbox_t *mb, mailbox_result_t why) {
     mb->st.n = 0;
     mb->st.uidvalidity = 0;
     mb->st.trash = false;
     mb->rows_n = 0;
+    mb->all_n = 0;
     mb->unread = 0;
     forget(mb);
     mb->status = why;
 }
 
 static void make_rows(mailbox_t *mb) {
+    uint32_t m = 0;                         // both fall: the matches are passed as the records are
     mb->rows_n = 0;
+    mb->all_n = 0;
     mb->unread = 0;
     for (uint32_t i = mb->st.n; i-- > 0;) {
         const mail_rec_t *r = &mb->recs[i];
-        if (is_row(r))
-            mb->rows[mb->rows_n++] = (uint16_t)i;
+        while (m < mb->match_n && mb->match[m] > r->uid)
+            m++;
+        if (is_row(r)) {
+            mb->all_n++;
+            if (!mb->match || (m < mb->match_n && mb->match[m] == r->uid))
+                mb->rows[mb->rows_n++] = (uint16_t)i;
+        }
         if ((r->state & MAIL_REC_STORED) &&
             !(mail_change_seen_flags(r->flags, r->pending) & IMAP_FLAG_SEEN))
             mb->unread++;
@@ -121,6 +154,8 @@ static void make_rows(mailbox_t *mb) {
 // The records, read in pieces into recs[] (no copy of the file's bytes).
 static mailbox_result_t read_state(mailbox_t *mb) {
     uint32_t old_uv = mb->st.uidvalidity;
+    if (mb->looking)
+        limit_drop(mb);                     // it went by the records as they were
     mb->st.n = 0;
     mb->rows_n = 0;
     fs_err_t err = fs_open(&mb->f, mb->who, mb->state, FS_O_READ);
@@ -168,8 +203,13 @@ static mailbox_result_t read_state(mailbox_t *mb) {
         return res;
     }
     mb->status = MAILBOX_OK;
-    if (mb->st.uidvalidity != old_uv)
+    if (mb->st.uidvalidity != old_uv) {
         forget(mb);                         // another folder's UIDs: its summaries are not these
+        if (mb->tags_uv != mb->st.uidvalidity)
+            tags_drop(mb);
+        if (mb->match_uv != mb->st.uidvalidity)
+            limit_drop(mb);
+    }
     make_rows(mb);
     mb->tz = *tzshow_rule();
     return MAILBOX_OK;
@@ -225,6 +265,8 @@ mailbox_result_t mailbox_retarget(mailbox_t *mb, const char *maildir, const char
     snprintf(mb->maildir, sizeof(mb->maildir), "%s", maildir);
     snprintf(mb->state, sizeof(mb->state), "%s", state_file);
     forget(mb);
+    tags_drop(mb);
+    limit_drop(mb);
     return read_state(mb);
 }
 
@@ -235,6 +277,8 @@ void mailbox_close(mailbox_t *mb) {
     heap_release(HEAP_MAIL, mb->rows);
     heap_release(HEAP_MAIL, mb->cache);
     heap_release(HEAP_MAIL, mb->newmap);
+    heap_release(HEAP_MAIL, mb->tags);
+    heap_release(HEAP_MAIL, mb->match);
     heap_release(HEAP_MAIL, mb);
 }
 
@@ -273,7 +317,8 @@ uint32_t mailbox_uid(const mailbox_t *mb, size_t row) {
     return r ? r->uid : 0;
 }
 
-bool mailbox_find(const mailbox_t *mb, uint32_t uid, size_t *row) {
+// The first row whose UID is at most `uid` (mailbox_rows() if none).
+static size_t row_at(const mailbox_t *mb, uint32_t uid) {
     size_t lo = 0, hi = mb->rows_n;                 // the UIDs fall from row 0
     while (lo < hi) {
         size_t mid = lo + (hi - lo) / 2;
@@ -282,9 +327,58 @@ bool mailbox_find(const mailbox_t *mb, uint32_t uid, size_t *row) {
         else
             hi = mid;
     }
-    if (lo >= mb->rows_n || mb->recs[mb->rows[lo]].uid != uid)
+    return lo;
+}
+
+bool mailbox_find(const mailbox_t *mb, uint32_t uid, size_t *row) {
+    size_t at = row_at(mb, uid);
+    if (at >= mb->rows_n || mb->recs[mb->rows[at]].uid != uid)
         return false;
-    *row = lo;
+    *row = at;
+    return true;
+}
+
+size_t mailbox_near(const mailbox_t *mb, uint32_t uid) {
+    size_t at = row_at(mb, uid);
+    return at < mb->rows_n ? at : mb->rows_n ? mb->rows_n - 1 : 0;
+}
+
+// The record of message `uid`, whether it is a row or not; NULL if there is none.
+static const mail_rec_t *rec_find(const mailbox_t *mb, uint32_t uid) {
+    uint32_t lo = 0, hi = mb->st.n;
+    while (lo < hi) {
+        uint32_t mid = lo + (hi - lo) / 2;
+        if (mb->recs[mid].uid < uid)
+            lo = mid + 1;
+        else
+            hi = mid;
+    }
+    return lo < mb->st.n && mb->recs[lo].uid == uid ? &mb->recs[lo] : NULL;
+}
+
+size_t mailbox_all(const mailbox_t *mb) {
+    return mb->all_n;
+}
+
+size_t mailbox_newer(const mailbox_t *mb, uint32_t uid) {
+    size_t n = 0;
+    for (uint32_t i = mb->st.n; i > 0 && mb->recs[i - 1].uid > uid; i--)
+        n += is_row(&mb->recs[i - 1]);
+    return n;
+}
+
+uint32_t mailbox_newest(const mailbox_t *mb) {
+    for (uint32_t i = mb->st.n; i-- > 0;)
+        if (is_row(&mb->recs[i]))
+            return mb->recs[i].uid;
+    return 0;
+}
+
+bool mailbox_here(const mailbox_t *mb, uint32_t uid, unsigned *flags) {
+    const mail_rec_t *r = rec_find(mb, uid);
+    if (!r || !(r->state & MAIL_REC_STORED))
+        return false;
+    *flags = mail_change_seen_flags(r->flags, r->pending);
     return true;
 }
 
@@ -296,6 +390,11 @@ unsigned mailbox_flags(const mailbox_t *mb, size_t row) {
 bool mailbox_deleted(const mailbox_t *mb, size_t row) {
     const mail_rec_t *r = rec_of(mb, row);
     return r && (r->state & MAIL_REC_DELETE);
+}
+
+bool mailbox_moved(const mailbox_t *mb, size_t row) {
+    const mail_rec_t *r = rec_of(mb, row);
+    return r && (r->state & MAIL_REC_MOVE);
 }
 
 bool mailbox_header_only(const mailbox_t *mb, size_t row) {
@@ -310,7 +409,8 @@ bool mailbox_on_card(const mailbox_t *mb, size_t row) {
 
 size_t mailbox_first_unread(const mailbox_t *mb) {
     for (size_t i = 0; i < mb->rows_n; i++)
-        if (!(mailbox_flags(mb, i) & IMAP_FLAG_SEEN) && !mailbox_deleted(mb, i))
+        if (!(mailbox_flags(mb, i) & IMAP_FLAG_SEEN) && !mailbox_deleted(mb, i) &&
+            !mailbox_moved(mb, i))
             return i;
     return 0;
 }
@@ -323,24 +423,77 @@ unsigned mailbox_attr(const mailbox_t *mb, size_t row) {
     unsigned a = 0;
     if (!(mailbox_flags(mb, row) & IMAP_FLAG_SEEN))
         a |= LIST_BOLD;
-    if (mailbox_deleted(mb, row))
+    if (mailbox_deleted(mb, row) || mailbox_moved(mb, row))
         a |= LIST_DIM;
     return a;
 }
 
-bool mailbox_msg_path(const mailbox_t *mb, uint32_t uid, char *out, size_t cap) {
-    uint32_t lo = 0, hi = mb->st.n;
+// The place of `uid` among the tags: where it is, or where it goes.
+static uint32_t tag_at(const mailbox_t *mb, uint32_t uid) {
+    uint32_t lo = 0, hi = mb->tags_n;
     while (lo < hi) {
         uint32_t mid = lo + (hi - lo) / 2;
-        if (mb->recs[mid].uid < uid)
+        if (mb->tags[mid] < uid)
             lo = mid + 1;
         else
             hi = mid;
     }
-    if (lo >= mb->st.n || mb->recs[lo].uid != uid)
+    return lo;
+}
+
+bool mailbox_tagged(const mailbox_t *mb, uint32_t uid) {
+    uint32_t at = tag_at(mb, uid);
+    return uid && at < mb->tags_n && mb->tags[at] == uid;
+}
+
+bool mailbox_tag(mailbox_t *mb, uint32_t uid, bool on) {
+    uint32_t at = tag_at(mb, uid);
+    bool is = at < mb->tags_n && mb->tags[at] == uid;
+    if (!uid || is == on || (on && mb->tags_n == MAIL_STATE_MAX))
+        return is == on;
+    if (!mb->tags &&
+        !(mb->tags = heap_alloc_or_reclaim_in(HEAP_MAIL, HEAP_BULK,
+                                              MAIL_STATE_MAX * sizeof(uint32_t))))
         return false;
-    return mail_maildir_path(mb->maildir, uid, mb->st.uidvalidity, mb->recs[lo].name_flags, out,
-                             cap);
+    mb->tags_uv = mb->st.uidvalidity;
+    size_t after = (mb->tags_n - at - (on ? 0 : 1)) * sizeof(mb->tags[0]);
+    if (on) {
+        memmove(&mb->tags[at + 1], &mb->tags[at], after);
+        mb->tags[at] = uid;
+        mb->tags_n++;
+    } else {
+        memmove(&mb->tags[at], &mb->tags[at + 1], after);
+        if (!--mb->tags_n)
+            tags_drop(mb);
+    }
+    return true;
+}
+
+size_t mailbox_tags(const mailbox_t *mb, const uint32_t **uids) {
+    if (uids)
+        *uids = mb->tags;
+    return mb->tags_n;
+}
+
+void mailbox_tags_clear(mailbox_t *mb) {
+    tags_drop(mb);
+}
+
+void mailbox_tags_trim(mailbox_t *mb) {
+    uint32_t n = 0;
+    for (uint32_t i = 0; i < mb->tags_n; i++) {
+        const mail_rec_t *r = rec_find(mb, mb->tags[i]);
+        if (r && is_row(r))
+            mb->tags[n++] = mb->tags[i];
+    }
+    mb->tags_n = n;
+    if (!n)
+        tags_drop(mb);
+}
+
+bool mailbox_msg_path(const mailbox_t *mb, uint32_t uid, char *out, size_t cap) {
+    const mail_rec_t *r = rec_find(mb, uid);
+    return r && mail_rec_file(mb->who, mb->maildir, mb->st.uidvalidity, r, out, cap);
 }
 
 // --- summaries -----------------------------------------------------------------------------------
@@ -561,6 +714,17 @@ static bool read_new(mailbox_t *mb, unsigned cnt) {
     return ok;
 }
 
+// The summaries of the first `cnt` UIDs of the cache, falling, read. False, with none cached, if the
+// card couldn't be.
+static bool fill_cache(mailbox_t *mb, size_t cnt) {
+    memset(mb->cache->found, 0, cnt);
+    mb->cached = (uint32_t)cnt;
+    bool ok = read_idx(mb, (unsigned)cnt) && read_new(mb, (unsigned)cnt);
+    if (!ok)
+        mb->cached = 0;
+    return ok;
+}
+
 bool mailbox_window(mailbox_t *mb, size_t first, size_t n) {
     if (first >= mb->rows_n)
         return true;
@@ -585,16 +749,105 @@ bool mailbox_window(mailbox_t *mb, size_t first, size_t n) {
     size_t mid = first + n / 2, from = mid > cnt / 2 ? mid - cnt / 2 : 0;
     if (from + cnt > mb->rows_n)
         from = mb->rows_n - cnt;
-    cache_t *c = mb->cache;
-    for (size_t i = 0; i < cnt; i++) {
-        c->uid[i] = mailbox_uid(mb, from + i);
-        c->found[i] = 0;
+    for (size_t i = 0; i < cnt; i++)
+        mb->cache->uid[i] = mailbox_uid(mb, from + i);
+    return fill_cache(mb, cnt);
+}
+
+// --- the limit -----------------------------------------------------------------------------------
+
+const char *mailbox_limit_start(mailbox_t *mb, const char *text) {
+    bool reads;
+    const char *why = mail_limit_check(text, &reads);
+    if (why)
+        return why;
+    if (!mb->match &&
+        !(mb->match = heap_alloc_or_reclaim_in(HEAP_MAIL, HEAP_BULK,
+                                               MAIL_STATE_MAX * sizeof(uint32_t))))
+        return MAILBOX_LIMIT_NO_ROOM;
+    if (text != mb->limit)
+        snprintf(mb->limit, sizeof(mb->limit), "%s", text);
+    mb->limit_reads = reads;
+    mb->match_n = 0;
+    mb->match_uv = mb->st.uidvalidity;
+    mb->looking = true;
+    mb->look_i = mb->st.n;
+    mb->look_at = mb->look_none = 0;
+    return NULL;
+}
+
+static mail_limit_match_t limit_match(const mailbox_t *mb, const mail_rec_t *r,
+                                      const mail_summary_t *s) {
+    mail_limit_msg_t m = {.flags = mail_change_seen_flags(r->flags, r->pending),
+                          .deleted = r->state & MAIL_REC_DELETE,
+                          .tagged = mailbox_tagged(mb, r->uid),
+                          .s = s};
+    return mail_limit_match(mb->limit, &m);
+}
+
+// Message `uid` among the matches too, if the folder has it.
+static void match_add(mailbox_t *mb, uint32_t uid) {
+    const mail_rec_t *r = uid ? rec_find(mb, uid) : NULL;
+    uint32_t at = 0;
+    while (at < mb->match_n && mb->match[at] > uid)
+        at++;
+    if (!r || !is_row(r) || (at < mb->match_n && mb->match[at] == uid))
+        return;                                 // (so a match more has room: it is a record's)
+    memmove(&mb->match[at + 1], &mb->match[at], (mb->match_n - at) * sizeof(mb->match[0]));
+    mb->match[at] = uid;
+    mb->match_n++;
+}
+
+mailbox_limit_t mailbox_limit_step(mailbox_t *mb, uint32_t keep) {
+    uint16_t want[LIST_SCAN_ROWS];              // the records whose summaries are to be looked at
+    unsigned n = 0;
+    if (!mb->looking)
+        return MAILBOX_LIMIT_FAILED;
+    for (unsigned k = 0; mb->look_i && (k < LIST_SCAN_ROWS || !mb->limit_reads);) {
+        const mail_rec_t *r = &mb->recs[--mb->look_i];
+        if (!is_row(r))
+            continue;
+        k++;
+        mb->look_at++;
+        mail_limit_match_t is = limit_match(mb, r, NULL);
+        if (is == MAIL_LIMIT_YES) {
+            mb->match[mb->match_n++] = r->uid;
+        } else if (is == MAIL_LIMIT_NO_SUMMARY) {
+            mb->cache->uid[n] = r->uid;
+            want[n++] = (uint16_t)mb->look_i;
+        }
     }
-    mb->cached = (uint32_t)cnt;
-    bool ok = read_idx(mb, (unsigned)cnt) && read_new(mb, (unsigned)cnt);
-    if (!ok)
-        mb->cached = 0;
-    return ok;
+    if (n && !fill_cache(mb, n)) {
+        mailbox_limit_clear(mb);
+        return MAILBOX_LIMIT_FAILED;
+    }
+    for (unsigned k = 0; k < n; k++) {
+        const mail_rec_t *r = &mb->recs[want[k]];
+        if (!mb->cache->found[k])
+            mb->look_none += !(r->state & (MAIL_REC_DELETE | MAIL_REC_MOVE));
+        else if (limit_match(mb, r, &mb->cache->s[k]) == MAIL_LIMIT_YES)
+            mb->match[mb->match_n++] = r->uid;
+    }
+    if (mb->look_i)
+        return MAILBOX_LIMIT_MORE;
+    match_add(mb, keep);
+    mb->looking = false;
+    make_rows(mb);
+    return MAILBOX_LIMIT_DONE;
+}
+
+void mailbox_limit_progress(const mailbox_t *mb, size_t *at, size_t *no_summary) {
+    *at = mb->look_at;
+    *no_summary = mb->look_none;
+}
+
+const char *mailbox_limit(const mailbox_t *mb) {
+    return mb->limit;
+}
+
+void mailbox_limit_clear(mailbox_t *mb) {
+    limit_drop(mb);
+    make_rows(mb);
 }
 
 // --- layout and text -----------------------------------------------------------------------------
@@ -649,7 +902,9 @@ void mailbox_row_text(const mailbox_t *mb, size_t row, char *out, size_t cap, si
     char flags[MAILBOX_FLAGS_W + 1] = {fl & IMAP_FLAG_SEEN ? ' ' : 'N',
                                        fl & IMAP_FLAG_FLAGGED ? 'F' : ' ',
                                        fl & IMAP_FLAG_ANSWERED ? 'A' : ' ',
-                                       (r->state & MAIL_REC_DELETE) ? 'D' : ' '};
+                                       (r->state & MAIL_REC_DELETE) ? 'D'
+                                       : (r->state & MAIL_REC_MOVE) ? 'M'
+                                                                    : ' '};
     size_t n = put_cell(out, cap, 0, flags, MAILBOX_FLAGS_W);
     if (lay.date) {
         char date[16] = "-";
@@ -657,8 +912,13 @@ void mailbox_row_text(const mailbox_t *mb, size_t row, char *out, size_t cap, si
             date_text(mb, s->date, date, sizeof(date));
         n = put_cell(out, cap, n, date, lay.date);
     }
+    if (n > MAILBOX_FLAGS_W && mailbox_tagged(mb, r->uid))
+        out[MAILBOX_FLAGS_W] = '*';                 // the column between the flags and the rest
     n = put_cell(out, cap, n, s ? s->from : "", lay.sender);
     // Not cached is not "no summary": no window covered the row, or its read failed.
-    const char *none = k < 0 ? "(summary not read)" : "(no summary: $ builds it)";
+    const char *none = k < 0 ? "(summary not read)"
+                       : r->state & (MAIL_REC_DELETE | MAIL_REC_MOVE)
+                           ? "(no summary)"             // the file it would be made from has gone
+                           : "(no summary: $ builds it)";
     list_cell(out, cap, n, s ? s->subject : none, lay.subject);
 }

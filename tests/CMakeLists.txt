@@ -410,6 +410,11 @@ add_test(NAME pin_cmd_plus2 COMMAND test_pin_cmd_plus2)
 add_executable(test_question test_question.c ${SOS_ROOT}/src/shell/question.c ${SOS_ROOT}/src/shell/record.c)
 target_include_directories(test_question PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
 add_test(NAME question COMMAND test_question)
+
+# src/core/siphash.h: known answers
+add_executable(test_siphash test_siphash.c)
+target_include_directories(test_siphash PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
+add_test(NAME siphash COMMAND test_siphash)
 add_executable(test_lineedit_render test_lineedit_render.c ${SOS_ROOT}/src/shell/lineedit.c
     ${SOS_ROOT}/src/shell/charwidth.c)
 target_include_directories(test_lineedit_render PRIVATE ${SOS_ROOT}/src)
@@ -442,6 +447,21 @@ add_test(NAME load COMMAND test_load)
 add_executable(test_loopwake test_loopwake.c ${SOS_ROOT}/src/core/loopwake.c)
 target_include_directories(test_loopwake PRIVATE ${SOS_ROOT}/src)
 add_test(NAME loopwake COMMAND test_loopwake)
+
+# src/core/core1_tick.h: when core 1's alarm fires next (docs/design/lua-arena.md §5.4).
+add_executable(test_core1_tick test_core1_tick.c)
+target_include_directories(test_core1_tick PRIVATE ${SOS_ROOT}/src)
+add_test(NAME core1_tick COMMAND test_core1_tick)
+
+# src/core/core1_regions.c: core 1's MPU table (docs/design/lua-arena.md §5.5).
+add_executable(test_core1_regions test_core1_regions.c ${SOS_ROOT}/src/core/core1_regions.c)
+target_include_directories(test_core1_regions PRIVATE ${SOS_ROOT}/src)
+add_test(NAME core1_regions COMMAND test_core1_regions)
+
+# src/core/fault_rule.[ch]: which hard faults end only core 1's task, and their text (§5.6).
+add_executable(test_fault_rule test_fault_rule.c ${SOS_ROOT}/src/core/fault_rule.c)
+target_include_directories(test_fault_rule PRIVATE ${SOS_ROOT}/src)
+add_test(NAME fault_rule COMMAND test_fault_rule)
 
 add_executable(test_polltime test_polltime.c ${SOS_ROOT}/src/core/polltime.c)
 target_include_directories(test_polltime PRIVATE ${SOS_ROOT}/src)
@@ -685,6 +705,11 @@ add_test(NAME utf8cut COMMAND test_utf8cut)
 add_executable(test_lua_sleep test_lua_sleep.c)
 target_include_directories(test_lua_sleep PRIVATE ${SOS_ROOT}/src)
 add_test(NAME lua_sleep COMMAND test_lua_sleep)
+
+# src/lua/lua_http_ask.c: sos.http's request between the cores (docs/design/lua-arena.md §5.4).
+add_executable(test_lua_http_ask test_lua_http_ask.c ${SOS_ROOT}/src/lua/lua_http_ask.c)
+target_include_directories(test_lua_http_ask PRIVATE ${SOS_ROOT}/src)
+add_test(NAME lua_http_ask COMMAND test_lua_http_ask)
 
 # src/files/bigjob.c: one archive job (fetch, gunzip, tar...) at a time across all shells.
 add_executable(test_bigjob test_bigjob.c ${SOS_ROOT}/src/files/bigjob.c)
@@ -1654,7 +1679,7 @@ if (EXISTS ${LUA_ROOT}/lua.h)
     endforeach()
     list(APPEND LUA_HOST_SOURCES ${SOS_ROOT}/src/lua/lstrlib_sos.c)
     add_library(lua_host STATIC ${LUA_HOST_SOURCES})
-    target_include_directories(lua_host PUBLIC ${LUA_ROOT})
+    target_include_directories(lua_host PUBLIC ${LUA_ROOT} PRIVATE ${SOS_ROOT}/src)
     target_compile_options(lua_host PRIVATE -w)     # Lua's own code, not ours to warn about
     target_link_libraries(lua_host PUBLIC m)
     add_executable(test_lua_complete test_lua_complete.c ${SOS_ROOT}/src/lua/lua_complete.c)
@@ -1959,7 +1984,8 @@ add_test(NAME mail_change COMMAND test_mail_change)
 # src/mail/mailbox.c: the mail reader's rows, windows of summaries and row text (#967), over a
 # RAM card (and ext4 as its twin), with change.c making the changes it reloads.
 add_executable(test_mailbox test_mailbox.c
-    ${SOS_ROOT}/src/mail/mailbox.c ${SOS_ROOT}/src/mail/change.c ${SOS_ROOT}/src/mail/state.c
+    ${SOS_ROOT}/src/mail/mailbox.c ${SOS_ROOT}/src/mail/limit.c
+    ${SOS_ROOT}/src/mail/change.c ${SOS_ROOT}/src/mail/state.c
     ${SOS_ROOT}/src/mail/maildir.c ${SOS_ROOT}/src/files/stage.c
     ${CMAKE_CURRENT_SOURCE_DIR}/stub_sdcard_gen.c ${SOS_ROOT}/src/core/heaptag.c
     ${MAIL_SUMMARY_SOURCES}
@@ -1977,7 +2003,8 @@ add_test(NAME mailbox COMMAND test_mailbox)
 # SMTP servers and a stand-in for TLS, mail_reader_net.c) are the real ones; the terminal side
 # (fsterm.c) is the tiny terminal of termemu.h, and the accounts' store is the test's own.
 set(MAIL_READER_SOURCES test_mail_reader.c stub_version.c ${SOS_ROOT}/src/core/version_text.c
-    ${SOS_ROOT}/src/mail/reader.c ${SOS_ROOT}/src/mail/mailbox.c ${SOS_ROOT}/src/mail/change.c
+    ${SOS_ROOT}/src/mail/reader.c ${SOS_ROOT}/src/mail/mailbox.c
+    ${SOS_ROOT}/src/mail/limit.c ${SOS_ROOT}/src/mail/change.c
     ${SOS_ROOT}/src/mail/state.c ${SOS_ROOT}/src/mail/maildir.c ${SOS_ROOT}/src/mail/folder.c
     ${SOS_ROOT}/src/mail/folderlist.c ${SOS_ROOT}/src/mail/browse.c
     ${SOS_ROOT}/src/mail/mutf7.c ${SOS_ROOT}/src/mail/mail_read.c ${SOS_ROOT}/src/mail/mime_view.c
@@ -2830,6 +2857,11 @@ add_executable(test_bench test_bench.c ${SOS_ROOT}/src/files/bench.c ${SOS_ROOT}
     ${SOS_ROOT}/src/files/cardid.c ${FS_EXT4_TEST_SOURCES})
 target_link_libraries(test_bench PRIVATE sos_ext4_host)
 add_test(NAME bench COMMAND test_bench)
+# What a mount and a listing check of what they read: logs and index nodes written by hand, good
+# and damaged (test_ext4_checks.c).
+add_executable(test_ext4_checks test_ext4_checks.c ${FS_EXT4_TEST_SOURCES})
+target_link_libraries(test_ext4_checks PRIVATE sos_ext4_host)
+add_test(NAME ext4_checks COMMAND test_ext4_checks)
 add_executable(test_fs_ext4 test_fs_ext4.c ${FS_EXT4_TEST_SOURCES})
 target_link_libraries(test_fs_ext4 PRIVATE sos_ext4_host)
 # Its scattered files: the test picks the block group of each block (scatter).

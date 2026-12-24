@@ -43,8 +43,8 @@ __attribute__((weak)) files_hold_t files_hold(void) {
 
 __attribute__((weak)) void files_release(files_hold_t hold) {
     stub_follow_card();
-    if (hold != stub_hold_card)
-        return;                             // an older card's: changes nothing
+    if (hold != stub_hold_card || !sdcard_mounted())
+        return;                             // an older card's, or none is in: changes nothing
     if (stub_holders > 0)
         stub_holders--;
     else

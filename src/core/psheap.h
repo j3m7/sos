@@ -56,6 +56,7 @@ bool psheap_check(void);
 // pool defines weak no-ops for the host tests.
 void psheap_lock_enter(void);
 void psheap_lock_exit(void);
+bool psheap_lock_held(void);            // by either core
 
 #if defined(SOS_PSHEAP_RESET)
 // Host tests only (SOS_PSHEAP_RESET, tests/CMakeLists.txt): forget the pool, so the next

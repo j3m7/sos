@@ -346,6 +346,10 @@ set(SOS_SOURCES
     src/core/bgcheck.c
     src/core/bgcheck_board.c
     src/core/core1.c
+    src/core/core1_tick.c
+    src/core/core1_regions.c
+    src/core/core1_mpu.c
+    src/core/fault_rule.c
     src/core/core1_mem.c
     src/core/fullcheck.c
     src/core/fullcheck_board.c
@@ -531,6 +535,7 @@ set(SOS_SOURCES_LUA
     src/lua/lua_rights.c
     src/lua/lua_net.c           # sos.wifi.scan, sos.net.resolve, sos.ping
     src/lua/lua_core1.c
+    src/lua/lua_http_ask.c
     src/lua/lua_codec.c
     src/lua/lua_complete.c
     src/lua/lua_date.c
@@ -577,6 +582,7 @@ set(SOS_SOURCES_MAIL
     src/mail/mail_send.c
     src/mail/maildir.c
     src/mail/message.c
+    src/mail/limit.c
     src/mail/mailbox.c
     src/mail/mailkey.c
     src/mail/mailpath.c
@@ -793,6 +799,7 @@ target_compile_definitions(sos PRIVATE
     PICO_CORE1_STACK_SIZE=0x1000    # SDK's core1_stack: discarded at link (config/ld/, #787)
     PICO_USE_STACK_GUARDS=1         # MSPLIM: stack overflow faults instead of corrupting the heap
     PICO_PANIC_FUNCTION=sos_panic   # src/core/fault.c: record why, reset at once
+    PICO_PRINTF_ALWAYS_INCLUDED=1   # else every snprintf() writes a static, on core 1 too
     PICO_MALLOC_PANIC=0             # a failed malloc returns NULL (the code handles it) instead of
                                     # the SDK default: panic, i.e. halt until the watchdog resets
 )
@@ -829,7 +836,7 @@ endif()
 # (a source in flash locks the chip up mid-write; #421).
 target_link_options(sos PRIVATE -Wl,--wrap=flash_range_program)
 pico_add_linker_script_override_path(sos ${CMAKE_CURRENT_SOURCE_DIR}/config/ld
-    FILES memory_ram.incl sections_stack.incl section_end.incl)
+    FILES memory_ram.incl sections_stack.incl section_end.incl section_extra_post_data.incl)
 
 target_link_libraries(sos
     pico_stdlib

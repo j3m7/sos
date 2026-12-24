@@ -1,6 +1,7 @@
 # The mail reader, phase 2: folders, tags, limit (design note, #967)
 
-Status (2026-12-23): **decided; the folders (§2, §3, §7: the first of §9) are built.** The user took the five choices of §1 as
+Status (2026-12-23): **decided; the folders (§2, §3, §7), the tags (§4) and the moves
+(§3, §5) are built, the first three of §9.** The user took the five choices of §1 as
 recommended. Phase 1 is [mail-reader.md](mail-reader.md); the card's files are
 [email-sync.md](email-sync.md) §4 to §6a. Read from main 4eccc513. Figures marked *est.* are not
 measured.
@@ -92,8 +93,9 @@ today and logs in to check it, and `;s` asks for a sync first.
   (under a limit, those that match); if all are tagged already, it clears them. A tagged row has
   `*` in the column after its flags, which is a space today, so no column moves.
 - **`;` before `d`, `u`, `N`, `F` or `s`** (`s` with the third pull request) does it to the tagged
-  messages, those a limit hides included; the status row says how many are tagged. Before any
-  other key: "; works with d u N F s". With nothing tagged: "nothing is tagged: t tags".
+  messages, those a limit hides included; the status row says how many are tagged. Before another
+  of the reader's keys: "; works with d u N F s"; before one of the list's (j, q): "that key does
+  nothing to tagged rows". With nothing tagged: "nothing is tagged: t tags".
 - `;N` and `;F` set one state: all marked, unless every one is already, then all unmarked.
 - `;d` in Trash asks once, with the number: "delete 12 messages permanently? (y/N)". Elsewhere it
   asks nothing, as `d`.
@@ -165,9 +167,12 @@ words are matched together, each one having to hold:
 - **A row without a summary doesn't match text**, and the message says how many there were ("12 of
   480; 7 have no summary: $ builds them").
 - **The rows found stay** while flags change (reading a `~N` message doesn't take it away); `l`
-  Enter looks again. After a sync the limit is run again, so new mail that matches comes in.
+  Enter looks again. After a sync the limit is run again, so new mail that matches comes in; the
+  message under the cursor stays then, matching or not, as the next key is meant for it.
 - The status row names it: "limit: ana ~N". `/`, Tab, `J`, `K` and the row numbers work on the
   rows shown, and a cursor whose message is hidden goes to the nearest row shown.
+- `T` under a limit tags the rows shown, or untags those; what is hidden keeps its tags.
+- A sync's look says nothing unless it fails; new mail a limit hides is still counted as new.
 - Not covered: message bodies. That reads every file of the folder.
 
 ## 7. New mail, and the keys' help

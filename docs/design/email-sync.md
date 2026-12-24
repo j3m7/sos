@@ -381,11 +381,12 @@ change is what the owner asked for. `name_flags` stays the flags in the file's n
 - *Delete:* mark the record `MAIL_REC_DELETE` and clear `MAIL_REC_STORED`, save the state, then
   delete the file. A cut after the save leaves a file whose record isn't STORED: the reconcile
   pass deletes a file whose record is DELETE or MOVE (a rule added in 2d). Never a STORED
-  record without its file. `mail list` doesn't show DELETE or MOVE records.
+  record without its file. `mail list` doesn't show DELETE or MOVE records; the mail
+  reader does, so the index keeps their summaries until a sync has sent them.
 - *Move:* the same as delete with `MAIL_REC_MOVE` and `move_to`. The message reaches the target
   folder's Maildir when that folder syncs. Nothing is copied locally: the target's UID for it is
   the server's to give.
-- *Undelete* (the mail reader's `u`, `mail_change_undelete()`; no command): a DELETE record's
+- *Undelete* (the mail reader's `u`, `mail_change_undelete()`; no command): a DELETE or MOVE record's
   state goes back to 0 and the state is saved, one step. The delete removed the file and cleared
   `pending`, so neither comes back: `file_due()` in sync.c reads a record with no state bit as a
   message whose file is to be downloaded, and every sync path (the pruned listing, the one that

@@ -11,11 +11,11 @@
 // free at rest. After every change the state is read again, not patched (design §3), and the
 // cursor follows its message by UID.
 //
-// `$` syncs the folder shown and `s` moves a message: each runs the command's own code
-// (mail_sync_run(), mail_move_run()) under the same capture, the list stepping it a pass at a time
-// with the progress in the status row (a sync) and Ctrl-C ending it. When it ends the state is
-// read again, the cursor following its message by UID. Nothing else in the reader holds the mail
-// lock beyond a call, so a stopped job leaves it free.
+// `$` syncs the folder shown, and `s` with no saved folder list to pick from moves a message to a
+// folder typed: each runs the command's own code (mail_sync_run(), mail_move_run()) under the same
+// capture, the list stepping it a pass at a time with the progress in the status row (a sync) and
+// Ctrl-C ending it. When it ends the state is read again, the cursor following its message by UID.
+// Nothing else in the reader holds the mail lock beyond a call, so a stopped job leaves it free.
 //
 // `r` and `g` answer the message under the cursor (from the list or the message view), `m` writes
 // a new one: the draft is made under the capture (a reply: mail_reply_make(), the render and the
@@ -27,10 +27,16 @@
 // session ends, Ctrl-C, the card pulled) is given up with mail_send_drop(), so nothing is left
 // built or half sent.
 //
-// `c` lists the account's folders (browse.h) over the list; Enter there points the open list at
-// the folder (switch_to()), into the same memory, and `$` syncs it besides. From then on the folder
+// `c` lists the account's folders (browse.h) over the list; Enter there points the open list at the
+// folder (switch_to()), into the same memory, and `$` syncs it besides. From then on the folder
 // goes by the server's name, which every command the reader runs looks up by the saved folder list
-// (mail_folder_resolve()). `h` opens a page of the keys, over the list or over a message.
+// (mail_folder_resolve()). `s` and `;s` open the same list to pick where messages move to
+// (browser_target()): the change is made here, with no login, and the next sync sends it. `h` opens
+// a page of the keys, over the list or over a message.
+//
+// `t` and `T` tag messages (the mailbox keeps the tags, by UID) and `;` before d, u, N, F or s does
+// that to all of them: mail_many_*() (change.h), stepped by the list a file a pass, with the mail
+// lock and a hold on the card from its start to its end, whatever ends it (many_end()).
 //
 // The card: the reader remembers files_card_last() at open. Unmounted (sdcard_mounted() false),
 // it keeps showing the rows it has and says so; mounted again as another card it closes, saying
@@ -63,6 +69,7 @@
 #include "mail/mail_cmd.h"
 #include "mail/mail_read.h"
 #include "mail/mail_send.h"
+#include "mail/limit.h"
 #include "mail/mailbox.h"
 #include "mail/mime_view.h"
 #include "mail/outbox.h"
@@ -81,6 +88,8 @@
 #define TITLE_MAX     47            // what a list's status row holds of its title (list.h)
 #define ASK_TRASH     1             // a delete in Trash is permanent
 #define ASK_MOVE      2             // the folder a message moves to
+#define ASK_TRASH_MANY 4            // ... and of the tagged ones
+#define ASK_LIMIT     5             // `l`: which messages to show
 #define ASK_SEND      3             // the send question: yes, edit, later
 #define REPLY_CAPTURE 4096          // a reply's lines: the draft's name and what it left out
 #define BUILD_CAPTURE 1024          // a send's build: one failure line
@@ -114,7 +123,7 @@ static fshost_t *reader_host(void) {
 #define WAIT_ASK "a message is ready to send: answer its question first"
 
 // The program's own keys in the list: the keys string (fslist_new()'s, in build()), and these.
-#define LIST_KEYS "dNFus$rgmch?"
+#define LIST_KEYS "dNFus$rgmchtTl?"
 static const int codes_first[] = {'\t', KEY_RIGHT, CTRL_C, 0};
 static const int codes_over[] = {'\t', KEY_RIGHT, KEY_LEFT, CTRL_C, 0};   // Left is back, as q
 
@@ -135,7 +144,11 @@ typedef enum {
     JOB_REPLY,                      // `r`, `g`: the draft's making
     JOB_BUILD,                      // the send's build, up to its question
     JOB_SEND,                       // the send, after "yes"
+    JOB_MANY,                       // a `;` key on the tagged messages: no capture, a step a pass
+    JOB_LIMIT,                      // the messages a limit shows, looked for: likewise
 } job_t;
+
+_Static_assert(MAIL_LIMIT_MAX == PROMPT_TEXT_MAX, "what is typed at the prompt fits a limit");
 
 typedef struct {
     shell_t *sh;
@@ -149,6 +162,11 @@ typedef struct {
     mail_standing_t standing;       // what the saved folder list says of it
     bool browsed;                   // it was picked in the browser: its name may be the card's only
     browse_t *browse;               // the folder browser's, while it is on top
+    enum {PICK_NONE, PICK_ONE, PICK_TAGGED} pick;   // it is open to choose where ask_uid, or the
+                                    // tagged messages, move to
+    bool pick_tagged;               // chosen: what moves (else ask_uid), and the server's name for
+    char pick_name[IMAP_TOKEN_MAX + 1]; // where to, "" for nothing chosen: moved once it has closed
+    char pick_last[MAIL_FOLDER_MAX + 1];    // the card name of the folder last moved to
     char title[TITLE_MAX + 1];      // "<account> <folder>"
     char empty[2][96];              // what the list says with no rows: two, as it keeps the pointer
     unsigned empty_cur;
@@ -163,6 +181,14 @@ typedef struct {
     bool stale;                     // a job ended with the card out: the list is read when it's back
     uint32_t ask_uid;               // the message a question in the bottom row is about
     uint32_t ask_uv;                // ... and the folder's UIDVALIDITY when it was chosen
+    uint32_t *ask_uids;             // ASK_TRASH_MANY: the ask_n messages it counted, and no others
+    uint32_t ask_n;
+    mail_many_t *many;              // JOB_MANY's change, with the mail lock and a hold on the card
+    files_hold_t many_hold;
+    int many_key;                   // its key: d u N F s
+    bool many_on;                   // N and F: the state it sets
+    bool limit_again;               // JOB_LIMIT looks again after a sync: it says only what fails
+    uint32_t limit_from;            // the message the cursor was on when a limit was last set
     char target[PROMPT_TEXT_MAX + 1];   // the folder `s` asked for, shown again next time
     // The work under the capture: the list's step follows it. Reading runs the render.
     job_t job;
@@ -190,6 +216,7 @@ typedef struct {
 
 static void free_reader(reader_t *r) {
     mailbox_close(r->mb);
+    heap_release(HEAP_MAIL, r->ask_uids);
     heap_release(HEAP_MAIL, r);
 }
 
@@ -200,6 +227,8 @@ typedef enum {
     CARD_UNMOUNTED,             // none now: what is on the screen stays, nothing is read
     CARD_OTHER,                 // another one: the reader's folder is not on it
 } card_state_t;
+
+static void many_end(reader_t *r, bool stopped, char *said, size_t cap);
 
 static card_state_t card_of(const reader_t *r) {
     if (!sdcard_mounted())
@@ -269,7 +298,9 @@ static void set_empty(reader_t *r) {
         snprintf(next, sizeof(r->empty[0]), "the folder can't be read from the card");
         break;
     default:
-        snprintf(next, sizeof(r->empty[0]), "no messages");
+        snprintf(next, sizeof(r->empty[0]), "%s",
+                 mailbox_limit(r->mb)[0] ? "no message matches the limit: l changes it"
+                                         : "no messages");
         break;
     }
     if (strcmp(next, r->empty[r->empty_cur]))
@@ -302,6 +333,8 @@ static void refresh(reader_t *r) {
 static const char *unavailable(const reader_t *r, size_t row) {
     if (mailbox_deleted(r->mb, row))
         return "deleted: u undeletes";
+    if (mailbox_moved(r->mb, row))
+        return "moved: u takes it back";
     if (!mailbox_on_card(r->mb, row))
         return "not on the card: $ fetches it";
     return NULL;
@@ -321,7 +354,7 @@ static const char *sync_words(char *out, size_t cap) {
 // The status row's words for what the cursor is on, or for the card being out.
 static void show_status(reader_t *r, list_t *l) {
     const char *words = "";
-    char progress[48];
+    char progress[48] = "", limited[48 + MAIL_LIMIT_MAX];
     size_t row = list_cursor(l);
     if (!sdcard_mounted())
         words = "the card isn't mounted";
@@ -337,16 +370,38 @@ static void show_status(reader_t *r, list_t *l) {
         words = "preparing the message: Ctrl-C stops it";
     else if (r->job == JOB_SEND)
         words = "sending: Ctrl-C stops it";
-    else if (row != LIST_NO_ROW && unavailable(r, row))
-        words = unavailable(r, row);
-    else if (mailbox_unread(r->mb)) {
-        snprintf(progress, sizeof(progress), "%zu unread", mailbox_unread(r->mb));
+    else if (r->job == JOB_MANY) {
+        uint32_t at, n;
+        mail_many_progress(r->many, &at, &n);
+        snprintf(progress, sizeof(progress), "%u/%u done, Ctrl-C stops", (unsigned)at, (unsigned)n);
         words = progress;
+    } else if (r->job == JOB_LIMIT) {
+        size_t at, none;
+        mailbox_limit_progress(r->mb, &at, &none);
+        // Not at every step: drawing it asks for the screen's rows again.
+        snprintf(progress, sizeof(progress), "looking: %zu/%zu, Ctrl-C stops",
+                 at - at % (4 * LIST_SCAN_ROWS), mailbox_all(r->mb));
+        words = progress;
+    } else if (row != LIST_NO_ROW && unavailable(r, row)) {
+        words = unavailable(r, row);
+    } else if (mailbox_tags(r->mb, NULL) || mailbox_unread(r->mb)) {
+        size_t tags = mailbox_tags(r->mb, NULL), unread = mailbox_unread(r->mb);
+        int k = tags ? snprintf(progress, sizeof(progress), "%zu tagged%s", tags,
+                                unread ? ", " : "")
+                     : 0;
+        if (unread)
+            snprintf(progress + k, sizeof(progress) - (size_t)k, "%zu unread", unread);
+        words = progress;
+    }
+    if (!r->job && sdcard_mounted() && mailbox_limit(r->mb)[0]) {
+        snprintf(limited, sizeof(limited), "%s%slimit: %s", words, words[0] ? ", " : "",
+                 mailbox_limit(r->mb));
+        words = limited;
     }
     list_set_status(l, words);
 }
 
-// --- changes: d u N F ----------------------------------------------------------------------------
+// --- changes: d u N F s --------------------------------------------------------------------------
 
 static mail_change_t change_of(const reader_t *r) {
     mail_change_t c = {.who = r->ref.who,
@@ -365,6 +420,33 @@ static const char *refusal(const char *why) {
     return why;
 }
 
+static void look_up(reader_t *r);
+
+// Why the open folder may not be changed: no sync could send a change to a folder the server hasn't,
+// and this may be the only copy; nor is one made while that isn't known. NULL if it may.
+static const char *no_change(const reader_t *r) {
+    return r->standing == MAIL_FOLDER_GONE     ? NOT_ON_SERVER
+           : r->standing == MAIL_FOLDER_UNREAD ? MAIL_LIST_UNREAD
+                                               : NULL;
+}
+
+// The same by the list as it is on the card now: asked under the mail lock right before the change,
+// as another shell's sync may have saved a new list since the key was pressed, or a view was opened
+// over this one. (A sync holds the lock, so none does until the change is made.)
+static const char *no_change_now(reader_t *r) {
+    look_up(r);
+    return no_change(r);
+}
+
+// For a key, before it asks anything. False after saying why.
+static bool may_change(reader_t *r) {
+    if (r->standing == MAIL_FOLDER_UNREAD)
+        look_up(r);
+    if (no_change(r))
+        list_message(fslist_list(r->view), no_change(r));
+    return !no_change(r);
+}
+
 // Message `uid` changed as `key` says, under the mail lock for the call; `permanent`: a delete in
 // Trash, confirmed. The reason for a refusal goes to the message line; nothing else is printed.
 static void apply(reader_t *r, int key, uint32_t uid, bool permanent) {
@@ -379,9 +461,14 @@ static void apply(reader_t *r, int key, uint32_t uid, bool permanent) {
         list_message(l, "busy: a mail command is running in another shell");
         return;
     }
+    const char *why = key == 'u' ? NULL : no_change_now(r);
+    if (why) {
+        mail_lock_release();
+        list_message(l, why);
+        return;
+    }
     mail_change_t c = change_of(r);
     unsigned fl = mailbox_flags(r->mb, row);
-    const char *why;
     switch (key) {
     case 'd':
         why = permanent ? mail_change_delete_permanent(&c, uid, c.uidvalidity)
@@ -406,8 +493,7 @@ static void apply(reader_t *r, int key, uint32_t uid, bool permanent) {
     }
 }
 
-static void ask_move(reader_t *r, uint32_t uid);
-static void look_up(reader_t *r);
+static void ask_move(reader_t *r);
 static void set_names(reader_t *r, const char *folder, const char *shown);
 static void cut_copy(char *out, size_t cap, const char *s);
 static void start_reply(fshost_t *h, reader_t *r, uint32_t uid, bool all);
@@ -416,7 +502,7 @@ static void writing_done(fshost_t *h, reader_t *r, job_t was, const char *text, 
 static void writing_stopped(fshost_t *h, reader_t *r, job_t was);
 static void drop_question(reader_t *r);
 static void show_keys(fshost_t *h);
-static void open_browser(fshost_t *h, reader_t *r);
+static void open_browser(fshost_t *h, reader_t *r, int pick);
 
 // A change key for message `uid`: the design's words for a marked or due row, the question for a
 // delete in Trash or a move's folder, else the change.
@@ -430,28 +516,22 @@ static void act(fshost_t *h, reader_t *r, int key, uint32_t uid) {
         list_message(l, "that message is gone");
         return;
     }
-    bool deleted = mailbox_deleted(r->mb, row);
+    bool away = mailbox_deleted(r->mb, row) || mailbox_moved(r->mb, row);
     const char *why = unavailable(r, row);
-    if (why && !(deleted && key == 'u')) {
+    if (why && !(away && key == 'u')) {
         list_message(l, why);
         return;
     }
-    if (key == 'u' && !deleted) {
-        list_message(l, "that message isn't marked deleted");
+    if (key == 'u' && !away) {
+        list_message(l, "that message isn't deleted or moved");
         return;
     }
-    if (key == 'd' || key == 's' || key == 'N' || key == 'F') {
-        // No sync could send a change to a folder the server hasn't, and this may be the only copy;
-        // nor is one made while that isn't known.
-        if (r->standing == MAIL_FOLDER_UNREAD)
-            look_up(r);
-        if (r->standing == MAIL_FOLDER_GONE || r->standing == MAIL_FOLDER_UNREAD) {
-            list_message(l, r->standing == MAIL_FOLDER_GONE ? NOT_ON_SERVER : MAIL_LIST_UNREAD);
-            return;
-        }
-    }
+    if ((key == 'd' || key == 's' || key == 'N' || key == 'F') && !may_change(r))
+        return;
     if (key == 's') {
-        ask_move(r, uid);
+        r->ask_uid = uid;
+        r->ask_uv = mailbox_uidvalidity(r->mb);
+        open_browser(h, r, PICK_ONE);
         return;
     }
     if (key == 'r' || key == 'g') {
@@ -465,6 +545,345 @@ static void act(fshost_t *h, reader_t *r, int key, uint32_t uid) {
         return;
     }
     apply(r, key, uid, false);
+}
+
+// --- the tagged messages: t T and ; --------------------------------------------------------------
+
+#define NO_TAGS "not enough free memory to tag more messages"
+
+// `t`: tag message `uid`, or take its tag off.
+static void toggle_tag(reader_t *r, uint32_t uid) {
+    list_t *l = fslist_list(r->view);
+    if (!mailbox_tag(r->mb, uid, !mailbox_tagged(r->mb, uid)))
+        list_message(l, NO_TAGS);
+    list_redraw(l);
+}
+
+// The first row without a tag; the number of rows if there is none.
+static size_t first_untagged(const reader_t *r) {
+    size_t n = mailbox_rows(r->mb), k = 0;
+    while (k < n && mailbox_tagged(r->mb, mailbox_uid(r->mb, k)))
+        k++;
+    return k;
+}
+
+// `T`: every row; if all of them are tagged already, no message is, nor one whose row went. Under a
+// limit it is the rows shown that are untagged, and what it hides stays as it is.
+static void tag_all(reader_t *r) {
+    size_t n = mailbox_rows(r->mb), k = first_untagged(r);
+    bool ok = true;
+    if (k == n && mailbox_limit(r->mb)[0])
+        for (size_t i = 0; i < n; i++)
+            mailbox_tag(r->mb, mailbox_uid(r->mb, i), false);
+    else if (k == n)
+        mailbox_tags_clear(r->mb);
+    else if (mailbox_tags(r->mb, NULL) + (n - k) > MAIL_STATE_MAX)
+        mailbox_tags_trim(r->mb);       // room for every row: not for those that went as well
+    for (size_t i = k; i < n && ok; i++)
+        ok = mailbox_tag(r->mb, mailbox_uid(r->mb, i), true);
+    if (!ok)
+        list_message(fslist_list(r->view), NO_TAGS);
+    list_redraw(fslist_list(r->view));
+}
+
+// Whether every tagged message `;N` or `;F` applies to has the flag already.
+static bool all_have(const reader_t *r, unsigned flag) {
+    const uint32_t *uids;
+    size_t n = mailbox_tags(r->mb, &uids);
+    unsigned has;
+    for (size_t i = 0; i < n; i++)
+        if (mailbox_here(r->mb, uids[i], &has) && !(has & flag))
+            return false;
+    return true;
+}
+
+// The folder `name`, as the server's list has it, in the account's targets file, which the moved
+// records name it by: its line there, or why not. Under the mail lock, held until they are saved.
+static __attribute__((noinline)) const char *target_index(const reader_t *r, const char *name,
+                                                          unsigned *index) {
+    char path[MAIL_SYNC_PATH_MAX];
+    int at = -1;
+    if (!mail_path(MAIL_P_STATE, &r->ref, "folders", path, sizeof(path)))
+        return "the path is too long";
+    const char *why = mail_targets_add(r->ref.who, path, name, &at, NULL, NULL);
+    *index = at < 0 ? 0 : (unsigned)at;
+    return why;
+}
+
+// The tagged messages that are on the card: what `;d` and `;s` apply to.
+static size_t tagged_here(const reader_t *r, uint32_t *out) {
+    const uint32_t *uids;
+    size_t tags = mailbox_tags(r->mb, &uids), n = 0;
+    unsigned flags;
+    for (size_t i = 0; i < tags; i++)
+        if (mailbox_here(r->mb, uids[i], &flags)) {
+            if (out)
+                out[n] = uids[i];
+            n++;
+        }
+    return n;
+}
+
+// `;` and one of d u N F s: the change of the tagged messages, a job of the list's step
+// (many_step()). The mail lock is the job's until its end, and a hold on the card. `permanent`:
+// confirmed in Trash, for the messages the question counted (ask_uids) in the folder as it was
+// then: a sync meanwhile may have brought another tagged one back. `target`: for `s`, the server's
+// folder.
+static void start_many(reader_t *r, int key, bool permanent, const char *target) {
+    list_t *l = fslist_list(r->view);
+    mail_many_what_t what = {.op = MAIL_MANY_FLAG};
+    const uint32_t *uids;
+    const char *why;
+    if (!mail_lock_take()) {
+        list_message(l, "busy: a mail command is running in another shell");
+        return;
+    }
+    why = key == 'u' ? NULL : no_change_now(r);
+    if (why) {
+        mail_lock_release();
+        list_message(l, why);
+        return;
+    }
+    refresh(r);                         // the flags it goes by are the card's now, not the screen's
+    if (mailbox_status(r->mb) != MAILBOX_OK) {      // no rows: all_have() would be true of none
+        mail_lock_release();
+        list_message(l, r->empty[r->empty_cur]);
+        return;
+    }
+    if (key == 'd') {
+        what.op = permanent ? MAIL_MANY_DELETE_PERMANENT : MAIL_MANY_DELETE;
+    } else if (key == 'u') {
+        what.op = MAIL_MANY_UNDELETE;
+    } else if (key == 's') {
+        what.op = MAIL_MANY_MOVE;
+        const char *no = target_index(r, target, &what.target);
+        if (no) {
+            mail_lock_release();
+            list_message(l, no);
+            return;
+        }
+    } else {
+        what.flag = key == 'N' ? IMAP_FLAG_SEEN : IMAP_FLAG_FLAGGED;
+        what.on = !all_have(r, what.flag);
+    }
+    mail_change_t c = change_of(r);
+    c.uidvalidity = r->ask_uv;          // as when the key was pressed: a reset since refuses
+    size_t n = mailbox_tags(r->mb, &uids);
+    if (permanent) {
+        uids = r->ask_uids;
+        n = uids ? r->ask_n : 0;
+    }
+    r->many = n ? mail_many_start(&c, what, uids, (uint32_t)n, &why) : NULL;
+    if (!r->many) {
+        mail_lock_release();
+        list_message(l, n ? refusal(why) : refusal(WHY_RESET));    // a reset dropped the tags
+        return;
+    }
+    r->many_hold = files_hold();
+    r->many_key = key;
+    r->many_on = what.on;
+    r->job = JOB_MANY;
+}
+
+// A `;` key: what it does to the tagged messages, asked about first in Trash.
+static void act_many(fshost_t *h, reader_t *r, int key) {
+    list_t *l = fslist_list(r->view);
+    size_t n = mailbox_tags(r->mb, NULL);
+    if (key != 'd' && key != 'u' && key != 'N' && key != 'F' && key != 's') {
+        list_message(l, "; works with d u N F s");
+        return;
+    }
+    if (!n) {
+        list_message(l, "nothing is tagged: t tags");
+        return;
+    }
+    if (!card_ready(h, r) || (key != 'u' && !may_change(r)))
+        return;
+    r->ask_uv = mailbox_uidvalidity(r->mb);
+    if (key == 's') {
+        if (tagged_here(r, NULL))
+            open_browser(h, r, PICK_TAGGED);
+        else
+            list_message(l, "no tagged message is there to move");
+        return;
+    }
+    if (key == 'd' && mailbox_is_trash(r->mb)) {
+        char ask[64];
+        heap_release(HEAP_MAIL, r->ask_uids);
+        r->ask_uids = heap_alloc_or_reclaim_in(HEAP_MAIL, n > 64 ? HEAP_BULK : HEAP_FAST,
+                                               n * sizeof(uint32_t));
+        if (!r->ask_uids) {
+            list_message(l, "not enough free memory for the change");
+            return;
+        }
+        n = tagged_here(r, r->ask_uids);
+        r->ask_n = (uint32_t)n;
+        if (!n) {
+            heap_release(HEAP_MAIL, r->ask_uids);
+            r->ask_uids = NULL;
+            list_message(l, "no tagged message is there to delete");
+            return;
+        }
+        snprintf(ask, sizeof(ask), "delete %zu message%s permanently? (y/N)", n, n == 1 ? "" : "s");
+        if (!list_choose(l, ASK_TRASH_MANY, ask, "yn"))
+            list_message(l, "answer the question first");
+        return;
+    }
+    start_many(r, key, false, NULL);
+}
+
+// One pass of the change: a file, or a save. With the card out, or another one in, it ends there and
+// writes nothing.
+static void many_step(reader_t *r) {
+    if (card_of(r) != CARD_SAME || !mail_many_step(r->many))
+        many_end(r, false, NULL, 0);
+}
+
+// What the change came to, in words.
+static void many_words(const reader_t *r, const mail_many_result_t *res, const char *why,
+                       bool stopped, char *out, size_t cap) {
+    if (!res->saved && why) {
+        snprintf(out, cap, "nothing changed: %s", refusal(why));
+        return;
+    }
+    if (!res->saved && !res->done && stopped) {
+        snprintf(out, cap, "stopped: nothing changed");
+        return;
+    }
+    const char *did = r->many_key == 'd'   ? "deleted"
+                      : r->many_key == 'u' ? "undeleted"
+                      : r->many_key == 's' ? "moved"
+                      : r->many_key == 'N' ? (r->many_on ? "marked read" : "marked unread")
+                                           : (r->many_on ? "flagged" : "unflagged");
+    size_t n = res->done ? (size_t)snprintf(out, cap, "%u %s", (unsigned)res->done, did)
+                         : (size_t)snprintf(out, cap, "nothing changed");
+    if (res->gone && n < cap)
+        n += (size_t)snprintf(out + n, cap - n, ", %u %s gone", (unsigned)res->gone,
+                              res->gone == 1 ? "was" : "were");
+    if (res->passed && n < cap)
+        n += (size_t)snprintf(out + n, cap - n, ", %u %s %s", (unsigned)res->passed,
+                              res->passed == 1 ? "was" : "were",
+                              r->many_key == 'u' ? "not deleted or moved"
+                                                 : "deleted, moved or not on the card");
+    if (r->many_key == 's' && res->done && !res->left && !why && n < cap)
+        n += (size_t)snprintf(out + n, cap - n, "; the server follows at the next sync");
+    if ((res->left || why) && n < cap)
+        snprintf(out + n, cap - n, "; the next sync tidies the files");
+}
+
+// The change's end, however it came: its last file, Ctrl-C (`stopped`), the card gone, the reader
+// closing. What was made stands; the lock and the hold go back. What it came to is the list's
+// message, and in `said` if given.
+static void many_end(reader_t *r, bool stopped, char *said, size_t cap) {
+    list_t *l = fslist_list(r->view);
+    mail_many_result_t res;
+    char msg[PROMPT_MSG_MAX];
+    bool here = card_of(r) == CARD_SAME;
+    const char *why = mail_many_end(r->many, here, &res);
+    r->many = NULL;
+    r->job = JOB_NONE;
+    files_release(r->many_hold);
+    mail_lock_release();
+    many_words(r, &res, why, stopped || !here, msg, sizeof(msg));
+    if (here) {
+        refresh(r);
+        if (mailbox_status(r->mb) == MAILBOX_OK)    // else no row is there, and `;u` needs them
+            mailbox_tags_trim(r->mb);
+        list_redraw(l);
+    } else {
+        r->stale = true;                        // read when the card is back
+    }
+    list_message(l, msg);
+    if (said)
+        snprintf(said, cap, "%s", msg);
+}
+
+// --- the limit: l --------------------------------------------------------------------------------
+
+// The rows are others now: the cursor stays on message `cur`, or goes to the nearest row.
+static void rows_limited(reader_t *r, uint32_t cur) {
+    list_t *l = fslist_list(r->view);
+    r->job = JOB_NONE;
+    set_empty(r);
+    if (!cur)
+        cur = r->limit_from;                    // the limit before showed nothing
+    list_changed(l, cur ? mailbox_near(r->mb, cur) : mailbox_first_unread(r->mb));
+}
+
+// Every message is shown again, and why.
+static void limit_off(reader_t *r, const char *why) {
+    uint32_t cur = mailbox_uid(r->mb, list_cursor(fslist_list(r->view)));
+    mailbox_limit_clear(r->mb);
+    rows_limited(r, cur);
+    list_message(fslist_list(r->view), why);
+}
+
+// Look for the messages `text` holds for: a job of the list's step. `again`: after a sync.
+static void start_limit(reader_t *r, const char *text, bool again) {
+    list_t *l = fslist_list(r->view);
+    uint32_t cur = mailbox_uid(r->mb, list_cursor(l));
+    const char *why = mailbox_limit_start(r->mb, text);
+    if (why) {
+        list_message(l, why);
+        return;
+    }
+    if (cur)
+        r->limit_from = cur;
+    r->limit_again = again;
+    r->job = JOB_LIMIT;
+}
+
+static void ask_limit(reader_t *r) {
+    list_t *l = fslist_list(r->view);
+    if (mailbox_status(r->mb) != MAILBOX_OK)
+        list_message(l, r->empty[r->empty_cur]);
+    else if (!list_ask(l, ASK_LIMIT, "Limit: ", mailbox_limit(r->mb), PROMPT_TEXT_MAX))
+        list_message(l, "answer the question first");
+}
+
+// What was typed: nothing shows every message.
+static void answered_limit(fshost_t *h, reader_t *r, const char *text) {
+    if (text[strspn(text, " \t")]) {
+        if (card_ready(h, r))
+            start_limit(r, text, false);
+    } else if (mailbox_limit(r->mb)[0]) {
+        limit_off(r, "all messages are shown");
+    }
+}
+
+// One pass. It waits while a search looks at the rows or a row's number is typed, which mean the
+// rows as they are, and while a frame is part out, whose rows' summaries a step would lose.
+static void limit_step(reader_t *r) {
+    list_t *l = fslist_list(r->view);
+    uint32_t cur = mailbox_uid(r->mb, list_cursor(l));
+    size_t at, none;
+    if (card_of(r) != CARD_SAME) {
+        limit_off(r, "the card isn't mounted: all messages are shown");
+        return;
+    }
+    if (list_busy(l) || list_typing(l) || l->scr.drawing)
+        return;
+    // After a sync the cursor's message stays though it doesn't match any more (it was read, say):
+    // the next key is meant for it, and would act on another one.
+    switch (mailbox_limit_step(r->mb, r->limit_again ? cur : 0)) {
+    case MAILBOX_LIMIT_MORE:
+        return;
+    case MAILBOX_LIMIT_FAILED:
+        limit_off(r, "the folder's index can't be read from the card: all messages are shown");
+        return;
+    case MAILBOX_LIMIT_DONE:
+        break;
+    }
+    rows_limited(r, cur);
+    if (r->limit_again)
+        return;
+    char msg[PROMPT_MSG_MAX];
+    mailbox_limit_progress(r->mb, &at, &none);
+    int n = snprintf(msg, sizeof(msg), "%zu of %zu", mailbox_rows(r->mb), at);
+    if (none)
+        snprintf(msg + n, sizeof(msg) - (size_t)n, "; %zu %s no summary: $ builds %s", none,
+                 none == 1 ? "has" : "have", none == 1 ? "it" : "them");
+    list_message(l, msg);
 }
 
 // --- sync and move: $ and s ----------------------------------------------------------------------
@@ -492,6 +911,10 @@ static const char *wait_words(const reader_t *r) {
         return "preparing the message: wait, or Ctrl-C stops it";
     case JOB_SEND:
         return "sending: wait, or Ctrl-C stops it";
+    case JOB_MANY:
+        return "changing the tagged messages: wait, or Ctrl-C stops it";
+    case JOB_LIMIT:
+        return "looking for the messages to show: wait, or Ctrl-C stops it";
     default:
         return "reading: wait, or Ctrl-C stops it";
     }
@@ -515,7 +938,7 @@ static void retarget(reader_t *r) {
 // What the saved folder list says of the folder, now that a sync may have written it. A folder it
 // has goes by the server's name from here on: one opened before the list had it went by the card's
 // name as shown, which the server may not know.
-static void look_up(reader_t *r) {
+static __attribute__((noinline)) void look_up(reader_t *r) {
     char name[IMAP_TOKEN_MAX + 1], shown[2 * TITLE_MAX];
     if (r->folder[0] && !r->mapped[0]) {
         r->standing = MAIL_FOLDER_UNKNOWN;
@@ -560,12 +983,15 @@ static bool reload_after(fshost_t *h, reader_t *r, bool sync) {
     refresh(r);
     if (!was && mailbox_rows(r->mb))
         list_goto(l, mailbox_first_unread(r->mb));      // the first mail of a folder: the unread
-    return !cur || (uv == mailbox_uidvalidity(r->mb) && mailbox_find(r->mb, cur, &row));
+    bool there = !cur || (uv == mailbox_uidvalidity(r->mb) && mailbox_find(r->mb, cur, &row));
+    if (sync && mailbox_limit(r->mb)[0] && mailbox_status(r->mb) == MAILBOX_OK)
+        start_limit(r, mailbox_limit(r->mb), true);     // the new mail that matches comes in
+    return there;
 }
 
 // The mail the list holds now is known to the user: tell_new() counts from here.
 static void mark_told(reader_t *r) {
-    r->told_uid = mailbox_uid(r->mb, 0);
+    r->told_uid = mailbox_newest(r->mb);
     r->told_uv = mailbox_uidvalidity(r->mb);
     r->tell = false;
 }
@@ -578,9 +1004,7 @@ static void mark_told(reader_t *r) {
 static void tell_new(reader_t *r) {
     list_t *l = fslist_list(r->view);
     uint32_t newest = r->told_uv == mailbox_uidvalidity(r->mb) ? r->told_uid : 0;
-    size_t n = 0, rows = mailbox_rows(r->mb);
-    while (n < rows && mailbox_uid(r->mb, n) > newest)      // the rows are newest first
-        n++;
+    size_t n = mailbox_newer(r->mb, newest);            // a limit may hide some: they came all the same
     if (n) {
         char msg[32];
         snprintf(msg, sizeof(msg), "%u new message%s", (unsigned)n, n == 1 ? "" : "s");
@@ -605,6 +1029,14 @@ static void sync_done(fshost_t *h, reader_t *r, const char *text, size_t len, bo
     if (!r->stale && !r->tell && r->syncs_before != mail_sync_count())
         mark_told(r);
     const char *gone = here ? "" : "the message you were on is gone; ";
+    // Without PSRAM the tags' 8 KB, and the limit's, are the sync's to have.
+    bool short_of = failed && !bulk_is_psram() && strstr(said, "not enough free memory");
+    if (short_of && mailbox_limit(r->mb)[0])
+        gone = mailbox_tags(r->mb, NULL) ? "drop the limit (l) and the tags (T) and try again: "
+                                         : "drop the limit (l) and try again: ";
+    else if (short_of && mailbox_tags(r->mb, NULL))
+        gone = first_untagged(r) == mailbox_rows(r->mb) ? "untag all (T) and try again: "
+                                                         : "untag all (T, T) and try again: ";
     snprintf(msg, sizeof(msg), "%s%.*s", gone, (int)(sizeof(msg) - 1 - strlen(gone)), said);
     list_message(fslist_list(r->view), msg);
 }
@@ -637,12 +1069,10 @@ static void start_sync(fshost_t *h, reader_t *r) {
     r->job = JOB_SYNC;                          // the step shows the progress: not now, when the
 }                                                       // entry was refused and another shell syncs
 
-// `s`: the folder to move message `uid` to, asked in the bottom row, the last answer to start
-// from. The UIDVALIDITY it is chosen under goes with it, so a folder reset meanwhile refuses.
-static void ask_move(reader_t *r, uint32_t uid) {
+// `s` with no folder list on the card to pick from: the folder to move message ask_uid to, asked in
+// the bottom row, the last answer to start from. The move then logs in to check it.
+static void ask_move(reader_t *r) {
     list_t *l = fslist_list(r->view);
-    r->ask_uid = uid;
-    r->ask_uv = mailbox_uidvalidity(r->mb);
     if (!list_ask(l, ASK_MOVE, "Move to folder: ", r->target, PROMPT_TEXT_MAX))
         list_message(l, "answer the question first");
 }
@@ -679,6 +1109,14 @@ static void start_move(fshost_t *h, reader_t *r, const char *typed) {
         list_message(l, refusal(mailbox_uidvalidity(r->mb) != r->ask_uv ? WHY_RESET : WHY_GONE));
         return;
     }
+    if (unavailable(r, row)) {                  // deleted or moved meanwhile
+        list_message(l, unavailable(r, row));
+        return;
+    }
+    if (no_change_now(r)) {
+        list_message(l, no_change(r));
+        return;
+    }
     const char *refused = shell_capture_call(r->sh, move_job, r, MOVE_CAPTURE);
     if (refused) {
         list_message(l, refused);
@@ -689,10 +1127,10 @@ static void start_move(fshost_t *h, reader_t *r, const char *typed) {
 }
 
 // A move's end. The command prints "moved here" when, and only when, it changed the record, so that
-// line is what says it was done, even if a failed logout came after it. A row that is gone proves
-// nothing: another shell may have taken the message. Except after Ctrl-C, which throws the text
-// away: the row was there when the job took the lock (start_move read the list), and nothing
-// else changes the folder under the lock, so a row gone since is the move.
+// line is what says it was done, even if a failed logout came after it. A row marked moved proves
+// nothing: another shell may have moved the message. Except after Ctrl-C, which throws the text
+// away: the row was on the card when the job took the lock (start_move read the list), and nothing
+// else changes the folder under the lock, so a mark made since is the move.
 static bool says_moved(const char *text, size_t len) {
     // The command's own line (mail_cmd.c, move's last step): looked for from a line's start, so a
     // refusal that says a typed folder's name back can't read as it.
@@ -717,7 +1155,9 @@ static void move_done(fshost_t *h, reader_t *r, const char *text, size_t len, bo
     last_line(text, len, said, sizeof(said));
     reload_after(h, r, false);
     if (stopped && had && mailbox_uidvalidity(r->mb) == r->ask_uv)
-        moved = !mailbox_find(r->mb, r->ask_uid, &row);
+        moved = mailbox_find(r->mb, r->ask_uid, &row) && mailbox_moved(r->mb, row);
+    if (moved && mailbox_find(r->mb, r->ask_uid, &row))
+        list_goto(fslist_list(r->view), row + 1);       // on to the next, as `d` does
     if (moved)
         snprintf(msg, sizeof(msg), "moved to %.60s; the server follows at the next sync",
                  r->target);
@@ -767,10 +1207,14 @@ static const char *const key_lines[] = {
     "  Enter, Right   read the message",
     "  d, u           delete it; undelete it",
     "  N, F           mark it unread or read; flag or unflag it",
-    "  s              move it to another folder",
+    "  s              move it to another folder (u takes it back)",
     "  r, g, m        reply; reply to everyone; write a new message",
     "  $              sync this folder with the server (Ctrl-C stops it)",
     "  c              the other folders",
+    "  t, T           tag the message; tag them all, or none",
+    "  ; and d u N F s  the same to every tagged message",
+    "  l              show only some: text, ~f sender, ~s subject,",
+    "                 ~N new ~F flagged ~A answered ~D deleted ~T tagged",
     "  Tab            the next unread message",
     "  /, n           search the rows; search again",
     "  j, k, Space, b, Home, End, <number> Enter   move about",
@@ -779,7 +1223,7 @@ static const char *const key_lines[] = {
     "In a message",
     "  Space, b, j, k, /   page, scroll, find",
     "  J, K           the next and the previous message",
-    "  d N F s r g m $ c   as in the list",
+    "  d N F s r g m $ c t l  as in the list",
     "  Left, q        back to the list",
     "",
     "In the folders",
@@ -842,6 +1286,8 @@ static bool pager_key(fshost_t *h, void *arg, int key) {
     case 'm':
     case '$':
     case 'c':
+    case 't':
+    case 'l':
     case 'J':
     case 'K':
         fshost_close(h, key);
@@ -1520,7 +1966,7 @@ static __attribute__((noinline)) const char *switch_to(reader_t *r, const char *
     look_up(r);
     r->syncs = mail_sync_count();
     r->stale = r->window_failed = false;
-    r->read_uid = r->ask_uid = r->ask_uv = r->reply_uid = 0;
+    r->read_uid = r->ask_uid = r->ask_uv = r->reply_uid = r->limit_from = 0;
     mark_told(r);
     set_empty(r);
     r->empty_at = shell_now_us() + EMPTY_RETRY_US;
@@ -1572,18 +2018,97 @@ static void browser_pick(fshost_t *h, fslist_t *v, reader_t *r, size_t i, bool s
     fshost_close(h, sync ? '$' : 0);
 }
 
+// Message ask_uid moved to the server's folder `name`, which the next sync checks: no login.
+static __attribute__((noinline)) void move_one(reader_t *r, const char *name) {
+    char shown[2 * TITLE_MAX];
+    list_t *l = fslist_list(r->view);
+    mail_change_t c = change_of(r);
+    c.uidvalidity = r->ask_uv;          // as when `s` was pressed: a reset since refuses
+    unsigned target;
+    size_t row;
+    if (!mail_lock_take()) {
+        list_message(l, "busy: a mail command is running in another shell");
+        return;
+    }
+    const char *why = no_change_now(r);
+    if (!why)
+        why = target_index(r, name, &target);
+    if (!why)
+        why = mail_change_move(&c, r->ask_uid, target);
+    mail_lock_release();
+    refresh(r);
+    if (why) {
+        list_message(l, refusal(why));
+        return;
+    }
+    if (mailbox_find(r->mb, r->ask_uid, &row))
+        list_goto(l, row + 1);          // on to the next, as `d` does; the last stays
+    char msg[PROMPT_MSG_MAX];
+    mail_folder_display(name, strlen(name), shown, sizeof(shown));
+    snprintf(msg, sizeof(msg), "moved to %.60s; the server follows at the next sync", shown);
+    list_message(l, msg);
+}
+
+// The browser's folder i, chosen for the move the browser was opened for.
+static __attribute__((noinline)) void browser_target(fshost_t *h, fslist_t *v, reader_t *r,
+                                                     size_t i) {
+    list_t *l = fslist_list(v);
+    char name[IMAP_TOKEN_MAX + 1], mapped[MAIL_FOLDER_MAX + 1];
+    if (card_of(r) == CARD_UNMOUNTED) {
+        list_message(l, "the card isn't mounted (sd mount)");
+        return;
+    }
+    if (card_of(r) == CARD_OTHER) {
+        fshost_close(h, 0);                     // the reader under it says so and closes
+        return;
+    }
+    browse_folder(r->browse, i, name, sizeof(name), mapped, sizeof(mapped));
+    // The open folder is told by its card name, which its state file has; "" is INBOX's, or that of
+    // a name the card can't keep, which has no state file and so is never the open one.
+    if (name[0] ? mapped[0] && !strcmp(mapped, r->mapped) : !r->mapped[0]) {
+        list_message(l, "that's the folder the message is in");
+        return;
+    }
+    if (!browse_server_name(r->browse, i, name, sizeof(name))) {
+        list_message(l, NOT_LISTED);
+        return;
+    }
+    snprintf(r->pick_last, sizeof(r->pick_last), "%s", mapped);
+    snprintf(r->pick_name, sizeof(r->pick_name), "%s", name);
+    r->pick_tagged = r->pick == PICK_TAGGED;
+    fshost_close(h, 's');                       // then moved_to(), with the browser's memory free
+}
+
+// The browser closed with a folder chosen: the move.
+static void moved_to(fshost_t *h, reader_t *r) {
+    if (card_ready(h, r) && r->pick_tagged)
+        start_many(r, 's', false, r->pick_name);
+    else if (card_of(r) == CARD_SAME)
+        move_one(r, r->pick_name);
+    r->pick_name[0] = '\0';
+}
+
 static void browser_open(fshost_t *h, fslist_t *v, void *arg, size_t i) {
-    browser_pick(h, v, arg, i, false);
+    reader_t *r = arg;
+    if (r->pick)
+        browser_target(h, v, r, i);
+    else
+        browser_pick(h, v, r, i, false);
 }
 
 static void browser_key(fshost_t *h, fslist_t *v, void *arg, int key, size_t i, bool tagged) {
     list_t *l = fslist_list(v);
+    reader_t *r = arg;
     if (key == KEY_LEFT || key == CTRL_C)
         fshost_close(h, 0);
+    else if (r->pick && (key == 'h' || key == '?' || key == '$'))
+        list_message(l, "Enter moves to the folder, / finds one, q goes back without moving");
     else if (key == 'h' || key == '?')
         list_message(l, "Enter opens the folder, $ opens and syncs it, / finds, q back");
+    else if (!tagged && i != LIST_NO_ROW && r->pick)
+        browser_target(h, v, r, i);             // Right, as Enter
     else if (!tagged && i != LIST_NO_ROW)
-        browser_pick(h, v, arg, i, key == '$');
+        browser_pick(h, v, r, i, key == '$');
 }
 
 // A folder counted a step, so the names show at once and their numbers follow.
@@ -1607,6 +2132,7 @@ static void browser_closed(void *arg, bool cancelled) {
     (void)cancelled;
     browse_close(r->browse);
     r->browse = NULL;
+    r->pick = PICK_NONE;
 }
 
 static const fslist_client_t browser_client = {
@@ -1618,11 +2144,33 @@ static const fslist_client_t browser_client = {
 
 static const int browser_codes[] = {KEY_RIGHT, KEY_LEFT, CTRL_C, 0};
 
-static void open_browser(fshost_t *h, reader_t *r) {
+static __attribute__((noinline)) bool no_list_file(const reader_t *r) {
+    char path[MAIL_SYNC_PATH_MAX];
+    fs_stat_t st;
+    if (!mail_path(MAIL_P_STATE, &r->ref, MAIL_FLIST_NAME, path, sizeof(path)))
+        return false;
+    fs_err_t err = fs_stat(r->ref.who, path, &st);
+    return err == FS_NOENT || err == FS_NOPATH || err == FS_NOTDIR;
+}
+
+// No sync has saved a list to pick from yet: one message goes where the user types.
+static void no_list(reader_t *r, int pick) {
+    if (pick == PICK_ONE)
+        ask_move(r);
+    else
+        list_message(fslist_list(r->view), "no folder list on the card yet: sync INBOX first");
+}
+
+// `pick`: to look at the folders (PICK_NONE), or to choose where messages move to.
+static void open_browser(fshost_t *h, reader_t *r, int pick) {
     list_t *l = fslist_list(r->view);
     char why[160];
     if (!card_ready(h, r))
         return;
+    if (pick && no_list_file(r)) {              // told before the browser asks for its memory
+        no_list(r, pick);
+        return;
+    }
     if (mail_admission(browse_open_need() + BROWSER_SRAM, 0, "to list the folders", why,
                        sizeof(why))) {
         list_message(l, why);
@@ -1630,10 +2178,19 @@ static void open_browser(fshost_t *h, reader_t *r) {
     }
     const char *no = "out of memory";
     r->browse = browse_open(&r->ref, &no);
+    if (pick && r->browse && !browse_have_list(r->browse)) {    // no sync has saved one yet
+        browser_closed(r, false);
+        no_list(r, pick);
+        return;
+    }
     list_source_t src = {.count = browser_count, .row = browser_row, .attr = browser_attr,
                          .ctx = r};
     char title[TITLE_MAX + 1];
-    snprintf(title, sizeof(title), "%.30s folders", r->account);
+    if (pick == PICK_TAGGED)
+        snprintf(title, sizeof(title), "%.20s: move %u to", r->account,
+                 (unsigned)tagged_here(r, NULL));
+    else
+        snprintf(title, sizeof(title), pick ? "%.24s: move to" : "%.30s folders", r->account);
     fslist_t *v = r->browse ? fslist_new(&browser_client, r, title, src, "$h?") : NULL;
     if (!v) {
         list_message(l, r->browse ? "out of memory" : no);
@@ -1641,13 +2198,15 @@ static void open_browser(fshost_t *h, reader_t *r) {
         return;
     }
     list_bind(fslist_list(v), browser_codes);
-    list_goto(fslist_list(v), browse_find(r->browse, r->mapped));
+    list_goto(fslist_list(v), browse_find(r->browse, pick ? r->pick_last : r->mapped));
     if (browse_cut(r->browse))
         list_message(fslist_list(v), "more folders are on the card than this list holds");
     if (!fslist_show(v, h)) {                   // a full stack: the host has said so
         fslist_discard(v);
         browser_closed(r, false);
+        return;
     }
+    r->pick = pick;
 }
 
 // --- the list's client ---------------------------------------------------------------------------
@@ -1668,22 +2227,35 @@ static void client_key(fshost_t *h, fslist_t *v, void *arg, int key, size_t i, b
     if (key == CTRL_C) {
         if (r->job == JOB_READ)
             stop_read(r);
+        else if (r->job == JOB_MANY)
+            many_end(r, true, NULL, 0);
+        else if (r->job == JOB_LIMIT)
+            limit_off(r, "stopped: all messages are shown");
         else if (r->job)
             stop_job(h, r);
-    } else if (tagged) {
-        list_message(l, "the mail reader has no tagged rows");
     } else if (r->job) {
         list_message(l, wait_words(r));
     } else if (r->ask_seq) {                    // built, its question not yet in the bottom row
         list_message(l, WAIT_ASK);
+    } else if (tagged) {
+        act_many(h, r, key);
     } else if (key == KEY_LEFT) {
         fshost_close(h, 0);
     } else if (key == '\t') {
         next_unread(r, l);
+    } else if (key == 'T') {
+        tag_all(r);
+    } else if (key == 'l') {
+        ask_limit(r);
+    } else if (key == 't') {
+        if (i != LIST_NO_ROW) {
+            toggle_tag(r, mailbox_uid(r->mb, i));
+            list_goto(l, i + 1);
+        }
     } else if (key == 'h' || key == '?') {
         show_keys(h);
     } else if (key == 'c') {
-        open_browser(h, r);
+        open_browser(h, r, PICK_NONE);
     } else if (key == '$') {
         start_sync(h, r);
     } else if (key == 'm') {
@@ -1703,8 +2275,16 @@ static void client_answer(fshost_t *h, fslist_t *v, void *arg, const list_answer
         answered_send(h, r, a);
     else if (a->id == ASK_TRASH && !a->cancelled && a->choice == 'y' && card_ready(h, r))
         apply(r, 'd', r->ask_uid, true);
+    else if (a->id == ASK_TRASH_MANY && !a->cancelled && a->choice == 'y' && card_ready(h, r))
+        start_many(r, 'd', true, NULL);
     else if (a->id == ASK_MOVE && !a->cancelled && a->text)
         start_move(h, r, a->text);
+    else if (a->id == ASK_LIMIT && !a->cancelled && a->text)
+        answered_limit(h, r, a->text);
+    if (a->id == ASK_TRASH_MANY) {              // answered: the change has what it needs of them
+        heap_release(HEAP_MAIL, r->ask_uids);
+        r->ask_uids = NULL;
+    }
 }
 
 // Once a pass: the card, the render's capture, the words in the status row.
@@ -1716,7 +2296,11 @@ static uint64_t client_step(fshost_t *h, fslist_t *v, void *arg) {
         return FSHOST_NOW;
     }
     int depth = fshost_depth(h);
-    if (r->job)
+    if (r->job == JOB_MANY)
+        many_step(r);
+    else if (r->job == JOB_LIMIT)
+        limit_step(r);
+    else if (r->job)
         pump(h, r);
     if (r->window_failed) {
         r->window_failed = false;
@@ -1731,6 +2315,8 @@ static uint64_t client_step(fshost_t *h, fslist_t *v, void *arg) {
             return shell_now_us() + EMPTY_RETRY_US;     // looked at again while it is out
         r->tell |= r->syncs != mail_sync_count();
         reload_after(h, r, true);
+        if (r->job)
+            return FSHOST_NOW;                  // a limit is looked for again
     }
     // Another shell's sync (or cron's) ended since the folder was read: read again, as after `$`.
     // Not under an open question: the one in Trash keeps only the message's UID, and apply() takes
@@ -1745,10 +2331,13 @@ static uint64_t client_step(fshost_t *h, fslist_t *v, void *arg) {
         r->tell = true;
         reload_after(h, r, true);       // the cursor's message gone is said over other words: the
                                         // next key would act on another one
+        if (r->job)
+            return FSHOST_NOW;          // likewise
     }
     if (r->tell && at_rest && !list_has_message(l))
         tell_new(r);
-    if (mailbox_rows(r->mb) || card_of(r) != CARD_SAME)
+    if (mailbox_rows(r->mb) || card_of(r) != CARD_SAME ||
+        (mailbox_limit(r->mb)[0] && mailbox_status(r->mb) == MAILBOX_OK))
         return FSHOST_NONE;
     // An empty list is read again now and then: another shell's sync, or a read that failed once,
     // would otherwise leave it a dead end (no key acts on no row). No handle is kept between.
@@ -1770,6 +2359,8 @@ static void client_result(fshost_t *h, fslist_t *v, void *arg, int result) {
     if (r->editing) {                           // the editor was on top: how it ended
         r->editing = false;
         edited(h, r, result);
+    } else if (result == 's' && r->pick_name[0]) {      // the folder browser's
+        moved_to(h, r);
     } else if (result == 'J' || result == 'K') {
         neighbour(h, r, result == 'J');
     } else if (result == 'm') {
@@ -1777,7 +2368,15 @@ static void client_result(fshost_t *h, fslist_t *v, void *arg, int result) {
     } else if (result == '$') {
         start_sync(h, r);
     } else if (result == 'c') {
-        open_browser(h, r);
+        open_browser(h, r, PICK_NONE);
+    } else if (result == 'l') {
+        ask_limit(r);
+    } else if (result == 't') {
+        size_t row;
+        if (mailbox_find(r->mb, r->read_uid, &row)) {
+            toggle_tag(r, r->read_uid);
+            list_goto(fslist_list(v), row + 1);     // on to the next, as in the list
+        }
     } else if (result)
         act(h, r, result, r->read_uid);
 }
@@ -1786,10 +2385,14 @@ static void client_result(fshost_t *h, fslist_t *v, void *arg, int result) {
 static void client_stop(fshost_t *h, fslist_t *v, void *arg, bool cancel) {
     reader_t *r = arg;
     char said[PROMPT_MSG_MAX];
-    bool wrote = false;
+    bool wrote = false, many = r->job == JOB_MANY;
     (void)v;
     drop_question(r);
-    if (r->job) {
+    if (many) {                                 // told, as a send is: it may have changed nothing
+        many_end(r, true, said, sizeof(said));
+    } else if (r->job == JOB_LIMIT) {
+        r->job = JOB_NONE;
+    } else if (r->job) {
         char *text;
         size_t len;
         bool failed;
@@ -1810,6 +2413,8 @@ static void client_stop(fshost_t *h, fslist_t *v, void *arg, bool cancel) {
     }
     if (!cancel && r->parting)
         fshost_say(h, true, "mail: %s", r->parting);
+    else if (!cancel && many)
+        fshost_say(h, false, "mail: %s", said);
     else if (!cancel && wrote)
         fshost_say(h, false, "mail: stopped: %s", said);
     else if (!cancel && r->left_draft)
@@ -1817,6 +2422,10 @@ static void client_stop(fshost_t *h, fslist_t *v, void *arg, bool cancel) {
                    r->account);
     else if (cancel && wrote)
         log_msg(SOS_LOG_DAEMON | SOS_LOG_NOTICE, "mail: %s: the session ended during a send: %s",
+                r->account, said);
+    else if (cancel && many)
+        log_msg(SOS_LOG_DAEMON | SOS_LOG_NOTICE,
+                "mail: %s: the session ended during a change of the tagged messages: %s",
                 r->account, said);
 }
 

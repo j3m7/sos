@@ -10,6 +10,7 @@
 #include <string.h>
 
 #include "lauxlib.h"
+#include "core/core1_statics.h"
 #include "shell/keys.h"
 
 #define SCREEN_META "sos.screen"
@@ -29,11 +30,11 @@ typedef struct {
 } scr_t;
 
 // A screen is open (core 0 holds one at a time).
-static bool screen_open;
+CORE1_STATIC_LUA static bool screen_open;
 // A screen object was collected while open: its close goes to core 0 before the next open (a
 // finalizer runs inside any allocation, while another request's answer may still be read, so it
 // sends nothing itself). Core 0 also closes it when the script ends.
-static const lua_screen_ops_t *close_owed;
+CORE1_STATIC_LUA static const lua_screen_ops_t *close_owed;
 
 static scr_t *check_open(lua_State *L) {
     scr_t *s = luaL_checkudata(L, 1, SCREEN_META);

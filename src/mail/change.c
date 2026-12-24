@@ -26,7 +26,7 @@ static const char STATE_BAD[] = "the folder's state isn't valid; sync it again";
 static const char NO_SUCH[] = "no such message here";
 static const char NOT_FLAG[] = "not a flag that can be changed";
 static const char RESET[] = "the folder was reset since";
-static const char NOT_DELETED[] = "that message isn't marked deleted";
+static const char NOT_DELETED[] = "that message isn't deleted or moved";
 
 bool mail_change_final(const char *why) {
     return why == NOT_SYNCED || why == STATE_BAD || why == NO_SUCH || why == NOT_FLAG ||
@@ -125,150 +125,278 @@ unsigned mail_change_seen_flags(uint16_t flags, uint16_t pending) {
     return (flags & ~mask) | values;
 }
 
-// The STORED record for uid, or NULL with why.
-static mail_rec_t *stored(loaded_t *l, uint32_t uid, const char **why) {
-    mail_rec_t *r = mail_fstate_find(&l->st, uid);
-    if (!r || !(r->state & MAIL_REC_STORED)) {
-        *why = NO_SUCH;
+// --- a change of many -----------------------------------------------------------------------------
+
+typedef struct {
+    uint16_t rec;                       // its record's index
+    uint8_t want;                       // a flag change: the file's name when it is done
+} item_t;
+
+typedef enum {
+    PH_LOOK,                            // the files of records whose name may be out of date
+    PH_SAVE,                            // step 1
+    PH_FILES,                           // step 2, one a call
+    PH_NAMES,                           // step 3 (flags)
+    PH_DONE,
+} phase_t;
+
+struct mail_many {
+    mail_change_t c;
+    mail_many_what_t what;
+    loaded_t *l;
+    phase_t phase;
+    uint32_t n, at;                     // items, and the next one of the phase
+    uint32_t renamed;                   // names in the records that the card's state hasn't yet
+    mail_many_result_t res;
+    const char *why;
+    item_t item[];
+};
+
+static unsigned name_now(const mail_rec_t *r) {
+    return mail_change_seen_flags(r->flags, r->pending) & 0x1f;
+}
+
+mail_many_t *mail_many_start(const mail_change_t *c, mail_many_what_t what, const uint32_t *uids,
+                             uint32_t n, const char **why) {
+    *why = NULL;
+    if (what.op == MAIL_MANY_FLAG &&
+        (!what.flag || (what.flag & (what.flag - 1)) || what.flag > 0x1f)) {
+        *why = NOT_FLAG;
         return NULL;
     }
-    return r;
+    if (what.op == MAIL_MANY_MOVE && what.target >= MAIL_TARGETS_MAX) {
+        *why = "no such move target";
+        return NULL;
+    }
+    loaded_t *l = load(c->who, c->state_file, why);
+    if (!l)
+        return NULL;
+    if (c->uidvalidity && l->st.uidvalidity != c->uidvalidity) {
+        heap_release(HEAP_MAIL, l);
+        *why = RESET;
+        return NULL;
+    }
+    // A change of one, or of a screenful, is a few hundred bytes; 2000 are 8 KB.
+    mail_many_t *m = heap_alloc_or_reclaim_in(HEAP_MAIL, n > 64 ? HEAP_BULK : HEAP_FAST,
+                                              sizeof(*m) + (size_t)n * sizeof(item_t));
+    if (!m) {
+        heap_release(HEAP_MAIL, l);
+        *why = "not enough free memory for the change";
+        return NULL;
+    }
+    memset(m, 0, sizeof(*m));
+    m->c = *c;
+    m->what = what;
+    m->l = l;
+    for (uint32_t i = 0; i < n; i++) {
+        const mail_rec_t *r = mail_fstate_find(&l->st, uids[i]);
+        uint8_t needs = what.op == MAIL_MANY_UNDELETE ? MAIL_REC_DELETE | MAIL_REC_MOVE
+                                                      : MAIL_REC_STORED;
+        if (!r) {
+            m->res.gone++;
+        } else if (!(r->state & needs)) {
+            m->res.passed++;
+        } else {
+            m->res.done++;
+            if (what.op != MAIL_MANY_FLAG ||
+                ((mail_change_seen_flags(r->flags, r->pending) & what.flag) != 0) != what.on)
+                m->item[m->n++].rec = (uint16_t)(r - l->st.r);
+        }
+    }
+    if (!m->n)                              // nothing to do, or all already so
+        m->phase = PH_DONE;
+    return m;
+}
+
+// A flag change that was cut after its rename left the record naming the file by its old flags.
+// Put right before this change is saved: after it the flags no longer tell the name the file has.
+static void look(mail_many_t *m, mail_rec_t *r) {
+    char path[PATH_MAX_];
+    fs_stat_t st;
+    unsigned now = name_now(r);
+    if (m->what.op == MAIL_MANY_UNDELETE || now == r->name_flags)
+        return;
+    if (file_of(&m->c, m->l, r->uid, r->name_flags, path) &&
+        fs_stat(m->c.who, path, &st) != FS_NOENT)
+        return;
+    if (file_of(&m->c, m->l, r->uid, now, path) && fs_stat(m->c.who, path, &st) == FS_OK)
+        r->name_flags = (uint8_t)now;
+}
+
+static void mark(const mail_many_t *m, mail_rec_t *r) {
+    switch (m->what.op) {
+    case MAIL_MANY_FLAG:
+        r->pending |= (uint16_t)m->what.flag;
+        if (m->what.on)
+            r->pending |= (uint16_t)(m->what.flag << 8);
+        else
+            r->pending &= (uint16_t)~(m->what.flag << 8);
+        return;                             // the state stays: STORED
+    case MAIL_MANY_DELETE:
+        r->state = MAIL_REC_DELETE;
+        break;
+    case MAIL_MANY_DELETE_PERMANENT:
+        r->state = MAIL_REC_DELETE | MAIL_REC_PERMANENT;
+        break;
+    case MAIL_MANY_MOVE:
+        r->state = MAIL_REC_MOVE;
+        break;
+    case MAIL_MANY_UNDELETE:
+        // No bit says where the message is: the next sync downloads it again (sync.c file_due()),
+        // its flags as the server has them. The file went with the delete or move, so there is nothing
+        // else to do here.
+        r->state = 0;
+        break;
+    }
+    r->move_to = m->what.op == MAIL_MANY_MOVE ? (uint8_t)m->what.target : 0;
+    r->pending = 0;
+}
+
+static void touch_file(mail_many_t *m, const item_t *it) {
+    mail_rec_t *r = &m->l->st.r[it->rec];
+    char from[PATH_MAX_], to[PATH_MAX_];
+    if (!file_of(&m->c, m->l, r->uid, r->name_flags, from))
+        return;
+    if (m->what.op != MAIL_MANY_FLAG) {
+        fs_remove(m->c.who, from);          // left behind, the sync's reconcile pass deletes it
+    } else if (it->want != r->name_flags && file_of(&m->c, m->l, r->uid, it->want, to) &&
+               fs_rename(m->c.who, from, to, 0) == FS_OK) {
+        r->name_flags = it->want;           // else the change stands; the name waits
+        m->renamed++;
+    }
+}
+
+static bool stop(mail_many_t *m, const char *why) {
+    m->why = why;
+    m->phase = PH_DONE;
+    return false;
+}
+
+bool mail_many_step(mail_many_t *m) {
+    mail_rec_t *recs = m->l->st.r;
+    switch (m->phase) {
+    case PH_LOOK:
+        // Most records name their file right and cost nothing: on to the first that may not.
+        while (m->at < m->n) {
+            mail_rec_t *r = &recs[m->item[m->at++].rec];
+            if (name_now(r) != r->name_flags) {
+                look(m, r);
+                return true;
+            }
+        }
+        m->phase = PH_SAVE;
+        return true;
+    case PH_SAVE:
+        if (!step(&m->c, 1))
+            return stop(m, "cut");
+        for (uint32_t i = 0; i < m->n; i++) {
+            mail_rec_t *r = &recs[m->item[i].rec];
+            mark(m, r);
+            m->item[i].want = (uint8_t)name_now(r);
+        }
+        if ((m->why = save(&m->c, m->l)) != NULL)
+            return stop(m, m->why);
+        m->res.saved = true;
+        m->at = 0;
+        m->phase = m->what.op == MAIL_MANY_UNDELETE ? PH_DONE : PH_FILES;
+        return m->phase != PH_DONE;
+    case PH_FILES:
+        if (!step(&m->c, 2))
+            return stop(m, "cut");
+        touch_file(m, &m->item[m->at++]);
+        if (m->at < m->n)
+            return true;
+        m->phase = m->renamed ? PH_NAMES : PH_DONE;
+        return m->renamed != 0;
+    case PH_NAMES:
+        if (!step(&m->c, 3))
+            return stop(m, "cut");
+        m->phase = PH_DONE;
+        m->renamed = 0;
+        m->why = save(&m->c, m->l);
+        return false;
+    case PH_DONE:
+        break;
+    }
+    return false;
+}
+
+void mail_many_progress(const mail_many_t *m, uint32_t *at, uint32_t *n) {
+    *n = m->n;
+    *at = m->phase == PH_FILES ? m->at : m->phase > PH_FILES ? m->n : 0;
+}
+
+const char *mail_many_end(mail_many_t *m, bool card_here, mail_many_result_t *res) {
+    // Stopped among the renames: the names given so far are saved, as they would be at the end.
+    if ((m->phase == PH_FILES || m->phase == PH_NAMES) && m->renamed && card_here)
+        m->why = save(&m->c, m->l);
+    m->res.left = m->phase == PH_FILES ? m->n - m->at : 0;
+    if (!m->res.saved && m->n)              // stopped or refused before the change was made
+        m->res.done = 0;
+    *res = m->res;
+    const char *why = m->why;
+    heap_release(HEAP_MAIL, m->l);
+    heap_release(HEAP_MAIL, m);
+    return why;
+}
+
+// --- a change of one ------------------------------------------------------------------------------
+
+static const char *one(const mail_change_t *c, mail_many_what_t what, uint32_t uid) {
+    const char *why;
+    mail_many_result_t res;
+    mail_many_t *m = mail_many_start(c, what, &uid, 1, &why);
+    if (!m)
+        return why;
+    while (mail_many_step(m))
+        ;
+    why = mail_many_end(m, true, &res);
+    if (res.gone)
+        return NO_SUCH;
+    if (res.passed)
+        return what.op == MAIL_MANY_UNDELETE ? NOT_DELETED : NO_SUCH;
+    return why;
 }
 
 const char *mail_change_flag(const mail_change_t *c, uint32_t uid, unsigned flag, bool on) {
-    const char *why = NULL;
-    unsigned bit = 0;
-    while (bit < 5 && (1u << bit) != flag)
-        bit++;
-    if (bit == 5)
-        return NOT_FLAG;
-    loaded_t *l = load(c->who, c->state_file, &why);
-    mail_rec_t *r = l ? stored(l, uid, &why) : NULL;
-    if (!r)
-        goto out;
-    if (c->uidvalidity && l->st.uidvalidity != c->uidvalidity) {
-        why = RESET;
-        goto out;
-    }
-    if (((mail_change_seen_flags(r->flags, r->pending) & flag) != 0) == on)
-        goto out;                                           // already so
-    // 1: the change, saved before anything is renamed.
-    r->pending |= (uint16_t)(1u << bit);
-    if (on)
-        r->pending |= (uint16_t)(1u << (8 + bit));
-    else
-        r->pending &= (uint16_t)~(1u << (8 + bit));
-    if (!step(c, 1)) {
-        why = "cut";
-        goto out;
-    }
-    if ((why = save(c, l)) != NULL)
-        goto out;
-    // 2: the file to its new name; 3: the record names it.
-    unsigned want = mail_change_seen_flags(r->flags, r->pending) & 0x1f;
-    char from[PATH_MAX_], to[PATH_MAX_];
-    if (!file_of(c, l, uid, r->name_flags, from) || !file_of(c, l, uid, want, to))
-        goto out;                                           // the change stands; the name waits
-    if (!step(c, 2)) {
-        why = "cut";
-        goto out;
-    }
-    if (fs_rename(c->who, from, to, 0) != FS_OK)
-        goto out;
-    r->name_flags = (uint8_t)want;
-    if (!step(c, 3)) {
-        why = "cut";
-        goto out;
-    }
-    why = save(c, l);
-out:
-    heap_release(HEAP_MAIL, l);
-    return why;
-}
-
-// Delete and move: the record first, then the file.
-static const char *take_away(const mail_change_t *c, uint32_t uid, uint8_t state,
-                             unsigned target, uint32_t uidvalidity) {
-    const char *why = NULL;
-    loaded_t *l = load(c->who, c->state_file, &why);
-    mail_rec_t *r = l ? stored(l, uid, &why) : NULL;
-    if (!r)
-        goto out;
-    if (c->uidvalidity && l->st.uidvalidity != c->uidvalidity) {
-        why = RESET;
-        goto out;
-    }
-    if (uidvalidity && l->st.uidvalidity != uidvalidity) {
-        why = "the folder changed since the question; nothing deleted";
-        goto out;
-    }
-    char path[PATH_MAX_];
-    bool have = file_of(c, l, uid, r->name_flags, path);
-    r->state = state;
-    r->move_to = (uint8_t)target;
-    r->pending = 0;
-    if (!step(c, 1)) {
-        why = "cut";
-        goto out;
-    }
-    if ((why = save(c, l)) != NULL)
-        goto out;
-    if (!step(c, 2)) {
-        why = "cut";
-        goto out;
-    }
-    if (have)
-        fs_remove(c->who, path);
-out:
-    heap_release(HEAP_MAIL, l);
-    return why;
+    return one(c, (mail_many_what_t){.op = MAIL_MANY_FLAG, .flag = flag, .on = on}, uid);
 }
 
 const char *mail_change_delete(const mail_change_t *c, uint32_t uid) {
-    return take_away(c, uid, MAIL_REC_DELETE, 0, 0);
+    return one(c, (mail_many_what_t){.op = MAIL_MANY_DELETE}, uid);
 }
 
 const char *mail_change_delete_permanent(const mail_change_t *c, uint32_t uid,
                                          uint32_t uidvalidity) {
+    static const char changed[] = "the folder changed since the question; nothing deleted";
     if (!uidvalidity)
-        return "the folder changed since the question; nothing deleted";
-    return take_away(c, uid, MAIL_REC_DELETE | MAIL_REC_PERMANENT, 0, uidvalidity);
+        return changed;
+    if (c->uidvalidity && c->uidvalidity != uidvalidity)
+        return RESET;                       // it can't be both
+    mail_change_t asked = *c;
+    asked.uidvalidity = uidvalidity;
+    const char *why = one(&asked, (mail_many_what_t){.op = MAIL_MANY_DELETE_PERMANENT}, uid);
+    return why == RESET && !c->uidvalidity ? changed : why;
 }
 
 const char *mail_change_undelete(const mail_change_t *c, uint32_t uid) {
-    const char *why = NULL;
-    loaded_t *l = load(c->who, c->state_file, &why);
-    if (!l)
-        return why;
-    mail_rec_t *r = mail_fstate_find(&l->st, uid);
-    if (!r || !(r->state & MAIL_REC_DELETE)) {
-        why = r ? NOT_DELETED : NO_SUCH;
-        goto out;
-    }
-    if (c->uidvalidity && l->st.uidvalidity != c->uidvalidity) {
-        why = RESET;
-        goto out;
-    }
-    // No bit says where the message is: the next sync downloads it again (sync.c file_due()),
-    // its flags as the server has them. The file went with the delete, so there is nothing else
-    // to do here.
-    r->state = 0;
-    r->move_to = 0;
-    r->pending = 0;
-    if (!step(c, 1)) {
-        why = "cut";
-        goto out;
-    }
-    why = save(c, l);
-out:
-    heap_release(HEAP_MAIL, l);
-    return why;
+    return one(c, (mail_many_what_t){.op = MAIL_MANY_UNDELETE}, uid);
 }
 
 const char *mail_change_move(const mail_change_t *c, uint32_t uid, unsigned target) {
-    if (target >= MAIL_TARGETS_MAX)
-        return "no such move target";
-    return take_away(c, uid, MAIL_REC_MOVE, target, 0);
+    return one(c, (mail_many_what_t){.op = MAIL_MANY_MOVE, .target = target}, uid);
+}
+
+bool mail_rec_file(const fs_cred_t *who, const char *maildir, uint32_t uidvalidity,
+                   const mail_rec_t *r, char *out, size_t cap) {
+    fs_stat_t st;
+    unsigned now = name_now(r);
+    if (now != r->name_flags && mail_maildir_path(maildir, r->uid, uidvalidity, r->name_flags, out, cap) &&
+        fs_stat(who, out, &st) == FS_NOENT &&
+        mail_maildir_path(maildir, r->uid, uidvalidity, now, out, cap) &&
+        fs_stat(who, out, &st) == FS_OK)
+        return true;
+    return mail_maildir_path(maildir, r->uid, uidvalidity, r->name_flags, out, cap);
 }
 
 const char *mail_targets_add(const fs_cred_t *who, const char *targets_file, const char *name,

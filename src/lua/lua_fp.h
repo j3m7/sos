@@ -25,6 +25,8 @@ size_t lua_fp_size(void);
 // Core 1, around a script: `mem` is lua_fp_size() bytes, aligned to 8.
 void lua_fp_begin(void *mem);
 void lua_fp_end(void);
+// Core 0, after it reset core 1 under a script: its memory goes, so nothing may point to it.
+void lua_fp_forget(void);
 
 // The reserve's most bytes held by the running or last script, for the tests' and `mem`'s eyes.
 size_t lua_fp_peak(void);

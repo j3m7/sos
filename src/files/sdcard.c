@@ -2621,7 +2621,7 @@ bool sdcard_hold_sync(void) {
 // The driver's wait for an erase, from core 1: the heartbeat (the watchdog is core 0's).
 void sd_erase_busy_hook(void) {
     if (get_core_num() == 1)
-        core1_task.beats++;
+        core1_pulse.beats++;
     else
         wdog_feed();
 }

@@ -362,10 +362,13 @@ ext4_shape_t ext4_shape_check_info(const ext4_shape_want_t *want, ext4_shape_rea
         be32(jsb + JSB_MAXLEN) > next || be32(jsb + JSB_FIRST) == 0 ||
         be32(jsb + JSB_FIRST) >= be32(jsb + JSB_MAXLEN))
         return refuse(EXT4_SHAPE_JOURNAL, why, why_len, "the journal's superblock disagrees");
+    const uint32_t jstart = be32(jsb + JSB_START);      // 0: nothing to replay
+    if (jstart && (jstart < be32(jsb + JSB_FIRST) || jstart >= be32(jsb + JSB_MAXLEN)))
+        return refuse(EXT4_SHAPE_JOURNAL, why, why_len, "the journal starts outside itself");
     if (jtype == JBD_SB_V2 && (be32(jsb + JSB_FEATURE_INCOMPAT) & ~JBD_INCOMPAT_KNOWN))
         return refuse(EXT4_SHAPE_JOURNAL, why, why_len, "journal features SOS doesn't know");
     if (info)
-        info->journal_in_use = be32(jsb + JSB_START) != 0;
+        info->journal_in_use = jstart != 0;
     return EXT4_SHAPE_OK;
 }
 

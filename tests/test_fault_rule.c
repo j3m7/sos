@@ -1,0 +1,72 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Julio Martinez
+//
+// core/fault_rule.[ch]: which hard faults end only the task on core 1, and their text.
+
+#include "core/fault_rule.h"
+
+#include <string.h>
+
+#include "test.h"
+
+#define CHECK_STR(actual, expected) CHECK(!strcmp(actual, expected))
+
+#define THREAD_MSP 0xfffffff9u
+#define THREAD_PSP 0xfffffffdu
+#define HANDLER    0xfffffff1u
+#define WRITE_FAULT (CFSR_MMARVALID | 2u)
+
+TEST(only_a_boxed_tasks_own_code_is_contained) {
+    CHECK(fault_containable(1, THREAD_MSP, WRITE_FAULT, true));
+    CHECK(fault_containable(1, THREAD_PSP, CFSR_STKOF, true));
+    CHECK(!fault_containable(0, THREAD_MSP, WRITE_FAULT, true));
+    CHECK(!fault_containable(1, THREAD_MSP, WRITE_FAULT, false));
+    CHECK(!fault_containable(1, HANDLER, WRITE_FAULT, true));
+    CHECK(!fault_containable(1, THREAD_MSP, CFSR_IMPRECISERR, true));
+    CHECK(!fault_containable(1, THREAD_MSP, CFSR_IMPRECISERR | WRITE_FAULT, true));
+}
+
+TEST(a_frame_is_read_only_where_it_was_pushed) {
+    CHECK(fault_frame_ok(WRITE_FAULT, 0x20001000, 0x20001000, 0x20001020));
+    CHECK(!fault_frame_ok(WRITE_FAULT, 0x20001004, 0x20001000, 0x20001020));    // its end is outside
+    CHECK(!fault_frame_ok(WRITE_FAULT, 0x20000fe0, 0x20001000, 0x20001100));
+    CHECK(!fault_frame_ok(WRITE_FAULT, 0x20001100, 0x20001000, 0x20001100));
+    CHECK(!fault_frame_ok(WRITE_FAULT, 0x20001002, 0x20001000, 0x20001100));
+    CHECK(!fault_frame_ok(CFSR_STKOF, 0x20001000, 0x20001000, 0x20001100));
+    CHECK(!fault_frame_ok(CFSR_MSTKERR, 0x20001000, 0x20001000, 0x20001100));
+    CHECK(!fault_frame_ok(CFSR_STKERR, 0x20001000, 0x20001000, 0x20001100));
+    CHECK(!fault_frame_ok(WRITE_FAULT, 0, 0, 0));
+}
+
+static const char *text(fault_info_t f, const char *panic) {
+    static char out[128];
+    fault_describe(&f, panic, out, sizeof(out));
+    return out;
+}
+
+TEST(the_text) {
+    CHECK_STR(text((fault_info_t){.pc = 0x1006a3c4, .cfsr = WRITE_FAULT, .addr = 0x2003f1a0}, NULL),
+              "bad memory access at 0x1006a3c4 (write to 0x2003f1a0)");
+    CHECK_STR(text((fault_info_t){.pc = 0x1006a3c4, .cfsr = CFSR_BFARVALID | 1u << 9,
+                                  .addr = 0x50}, NULL),
+              "bad memory access at 0x1006a3c4 (address 0x00000050)");
+    CHECK_STR(text((fault_info_t){.cfsr = CFSR_STKOF}, NULL), "stack overflow");
+    CHECK_STR(text((fault_info_t){.pc = 0x10000100, .cfsr = CFSR_UNDEFINSTR}, NULL),
+              "undefined instruction at 0x10000100");
+    CHECK_STR(text((fault_info_t){.cfsr = CFSR_UNDEFINSTR, .trap = FAULT_TRAP_PANIC,
+                                  .trap_at = 0x10000200}, "two\nlines"),
+              "panic at 0x10000200: two lines");
+    CHECK_STR(text((fault_info_t){.trap = FAULT_TRAP_PANIC, .trap_at = 0x10000200}, NULL),
+              "panic at 0x10000200: (no message)");
+    CHECK_STR(text((fault_info_t){.trap = FAULT_TRAP_STACK, .trap_at = 0x10000300}, NULL),
+              "stack smashing detected at 0x10000300");
+    char small[8];
+    fault_describe(&(fault_info_t){.cfsr = CFSR_STKOF}, NULL, small, sizeof(small));
+    CHECK_STR(small, "stack o");
+}
+
+TEST_MAIN(
+    RUN(only_a_boxed_tasks_own_code_is_contained);
+    RUN(a_frame_is_read_only_where_it_was_pushed);
+    RUN(the_text);
+)
