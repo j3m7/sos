@@ -42,7 +42,8 @@ void flash_range_program(uint32_t offset, const uint8_t *data, size_t len) {
         fake_flash[offset + i] &= data[i];              // programming only clears bits
     programs++;
 }
-bool flashop_holding(void) { return false; }
+static bool on_trial;
+bool flashop_holding(void) { return on_trial; }
 bool flashop_run(flashop_store_t store, void (*fn)(void *), void *param) {
     (void)store;
     fn(param);
@@ -139,6 +140,19 @@ TEST(each_keeps_the_others) {
 }
 
 // Whichever allocation fails, a save changes its own field or nothing, and says which.
+TEST(held_while_firmware_is_on_trial) {
+    setup();
+    CHECK(!set(1, "a key"));
+    unsigned was = erases + programs;
+    on_trial = true;
+    CHECK(strstr(set(1, "another"), "update keep"));
+    IS(1, "a key");
+    CHECK_EQ(erases + programs, was);
+    on_trial = false;
+    CHECK(!set(1, "another"));
+    IS(1, "another");
+}
+
 TEST(no_memory_loses_nothing) {
     setup();
     CHECK(!set(1, "a key"));
@@ -275,5 +289,5 @@ TEST(sector_writes) {
     CHECK_EQ(erases, 0);
 }
 
-TEST_MAIN(RUN(each_keeps_the_others); RUN(no_memory_loses_nothing); RUN(another_owner);
+TEST_MAIN(RUN(each_keeps_the_others); RUN(held_while_firmware_is_on_trial); RUN(no_memory_loses_nothing); RUN(another_owner);
           RUN(erased); RUN(refused); RUN(source_in_flash); RUN(a_damaged_slot); RUN(sector_writes);)

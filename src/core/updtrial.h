@@ -40,10 +40,16 @@ typedef enum {
     UPDTRIAL_GIVEN_UP,                  // at the deadline; `reason` says what was missing
 } updtrial_outcome_t;
 
+#define UPDTRIAL_HAD_CONFIG 1u          // a configuration, stored
+#define UPDTRIAL_HAD_WIFI   2u          // a network in it
+#define UPDTRIAL_HAD_SSH    4u          // someone who could log in
+
 typedef struct {
     updtrial_outcome_t outcome;
     uint8_t slot;                       // the image's: 0 is A, 1 is B
     bool reported;                      // the older image has logged it
+    uint8_t had;                        // UPDTRIAL_HAD_*: what the image that started this one had.
+                                        // One that finds less has lost it, and isn't well
     char version[48];
     char reason[48];                    // "" if none
 } updtrial_record_t;

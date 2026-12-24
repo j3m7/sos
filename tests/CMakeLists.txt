@@ -893,6 +893,11 @@ add_executable(test_updrun test_updrun.c ${SOS_ROOT}/src/core/flashslot.c
 target_include_directories(test_updrun BEFORE PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs/updrun
     ${SOS_ROOT}/src)
 add_test(NAME updrun COMMAND test_updrun)
+# src/core/flashop.c: which stores it holds during a trial.
+add_executable(test_flashop test_flashop.c ${SOS_ROOT}/src/core/flashop.c)
+target_include_directories(test_flashop BEFORE PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs/updrun
+    ${SOS_ROOT}/src)
+add_test(NAME flashop COMMAND test_flashop)
 add_test(NAME slots_agree COMMAND ${CMAKE_COMMAND} -DROOT=${SOS_ROOT}
          -P ${CMAKE_CURRENT_SOURCE_DIR}/slots_test.cmake)
 

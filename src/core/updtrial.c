@@ -20,8 +20,8 @@ updtrial_verdict_t updtrial_judge(const updtrial_state_t *s) {
     return s->up_ms >= UPDTRIAL_DEADLINE_MS ? UPDTRIAL_GIVE_UP : UPDTRIAL_WAIT;
 }
 
-// "SUT1", outcome, slot, reported, 0, version (48), reason (48), zeros, then the CRC-32 of all that.
-enum { AT_OUTCOME = 4, AT_SLOT, AT_REPORTED, AT_VERSION = 8, AT_REASON = 56, AT_CRC = 124 };
+// "SUT1", outcome, slot, reported, had, version (48), reason (48), zeros, then the CRC-32 of all that.
+enum { AT_OUTCOME = 4, AT_SLOT, AT_REPORTED, AT_HAD, AT_VERSION = 8, AT_REASON = 56, AT_CRC = 124 };
 static const uint8_t magic[4] = {'S', 'U', 'T', '1'};
 
 static void put_text(uint8_t *to, const char *from, size_t cap) {
@@ -35,6 +35,7 @@ void updtrial_encode(const updtrial_record_t *r, uint8_t out[UPDTRIAL_RECORD_LEN
     out[AT_OUTCOME] = (uint8_t)r->outcome;
     out[AT_SLOT] = r->slot;
     out[AT_REPORTED] = r->reported;
+    out[AT_HAD] = r->had;
     put_text(out + AT_VERSION, r->version, sizeof(r->version));
     put_text(out + AT_REASON, r->reason, sizeof(r->reason));
     uint32_t crc = config_crc32(out, AT_CRC);
@@ -53,6 +54,7 @@ bool updtrial_decode(const uint8_t in[UPDTRIAL_RECORD_LEN], updtrial_record_t *r
     r->outcome = (updtrial_outcome_t)in[AT_OUTCOME];
     r->slot = in[AT_SLOT];
     r->reported = in[AT_REPORTED] != 0;
+    r->had = in[AT_HAD];
     memcpy(r->version, in + AT_VERSION, sizeof(r->version) - 1);
     memcpy(r->reason, in + AT_REASON, sizeof(r->reason) - 1);
     return true;

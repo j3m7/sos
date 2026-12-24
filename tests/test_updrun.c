@@ -42,7 +42,7 @@ void flash_range_program(uint32_t at, const uint8_t *p, size_t n) {
 }
 void __real_flash_range_program(uint32_t at, const uint8_t *p, size_t n) { flash_range_program(at, p, n); }
 
-static bool core1_stops;
+static bool core1_stops, twice;
 void flashop_hold(bool on) { holding = on; }
 bool flashop_holding(void) { return holding; }
 bool flashop_run(flashop_store_t store, void (*fn)(void *), void *param) {
@@ -51,6 +51,8 @@ bool flashop_run(flashop_store_t store, void (*fn)(void *), void *param) {
         return false;
     fn(param);
     CHECK(xip);
+    if (twice)                          // as when core 1 faults while it is let go again
+        fn(param);
     return true;
 }
 
@@ -123,6 +125,8 @@ slot_id_t slot_running(void) { return running; }
 const uint8_t *slot_bytes(slot_id_t s) { return fake_flash + base(s); }
 sos_config_t *settings(void) { return &cfg; }
 bool settings_readable(void) { return readable; }
+static bool owner;
+bool settings_has_owner_secret(void) { return owner; }
 void settings_after_trial(void) { CHECK(!holding); after++; }
 void hostkey_after_trial(void) { CHECK(!holding); after++; }
 bool keysector_scrub_retired(void) { CHECK(!holding); after++; return true; }
@@ -190,6 +194,7 @@ static void setup(slot_id_t from, uint32_t at) {
     memset(&cfg, 0, sizeof(cfg));
     strcpy(cfg.wifi[0].ssid, "net");
     cfg.key_count = 1;
+    owner = true;
     for (unsigned i = 0; i < 2; i++)
         entries[i] = (health_entry_t){.check = &checks[i], .result.status = HEALTH_PASS};
     boot(from);
@@ -257,6 +262,17 @@ TEST(right_whatever_the_rom_does) {
         }
 }
 
+TEST(confirmed_twice) {
+    EACH(i, from) {
+        setup(from, defs[i]);
+        boot(OTHER(from));
+        twice = true;
+        CHECK(!loop_until(61));
+        twice = false;
+        CHECK(!on_trial && whole(OTHER(from)) && wdog_on);
+    }
+}
+
 TEST(a_sector_that_takes_more_than_one_repair) {
     for (int n = 1; n <= 4; n++) {
         setup(SLOT_A, 12000);
@@ -307,6 +323,31 @@ TEST(given_up_when_something_is_missing) {
             CHECK(!strstr(logged, "undone"));               // said once
             CHECK_EQ(outside, 0);
         }
+}
+
+// It comes up well, but as a board that was never set up: it can't read what is there.
+TEST(an_image_that_lost_the_settings) {
+    for (int w = 0; w < 3; w++) {
+        setup(SLOT_A, 12000);
+        boot(SLOT_B);
+        owner = w != 0;
+        if (w == 1)
+            cfg.wifi[0].ssid[0] = '\0', joined = false;
+        if (w == 2)
+            cfg.key_count = 0, listening = false;
+        CHECK(loop_until(301));
+        CHECK_EQ(buys, 0);
+        boot(SLOT_NONE);
+        CHECK_EQ(running, SLOT_A);
+    }
+    setup(SLOT_A, 12000);                                   // never set up: nothing is missing
+    memset(&cfg, 0, sizeof(cfg));
+    owner = joined = listening = false;
+    boot(SLOT_A);
+    updrun_start(SLOT_B, "v9.9.9");
+    boot(SLOT_B);
+    CHECK(!loop_until(61));
+    CHECK(!on_trial);
 }
 
 TEST(a_crash_goes_back) {
@@ -364,6 +405,6 @@ TEST(what_can_fail_before) {
     CHECK_EQ(running, SLOT_A);
 }
 
-TEST_MAIN(RUN(kept_after_a_minute); RUN(right_whatever_the_rom_does);
+TEST_MAIN(RUN(kept_after_a_minute); RUN(right_whatever_the_rom_does); RUN(confirmed_twice);
           RUN(a_sector_that_takes_more_than_one_repair); RUN(given_up_when_something_is_missing);
-          RUN(a_crash_goes_back); RUN(by_hand); RUN(what_can_fail_before);)
+          RUN(an_image_that_lost_the_settings); RUN(a_crash_goes_back); RUN(by_hand); RUN(what_can_fail_before);)

@@ -288,8 +288,7 @@ static bool install_step(shell_t *sh, void *arg, bool cancel) {
     updwrite_result_t r = updwrite_step(&j->w);
     if (r == UPDWRITE_DONE)
         return start_it(sh, j);
-    if (j->back && (r == UPDWRITE_NOT_IMAGE || r == UPDWRITE_HASH) && !j->kept.copy &&
-        start_back(j, true))
+    if (j->back && r != UPDWRITE_MORE && !j->w.erased && !j->kept.copy && start_back(j, true))
         r = UPDWRITE_MORE;
     if (r != UPDWRITE_MORE)
         return failed(sh, j, why(j, r));
@@ -330,6 +329,9 @@ static void run(shell_t *sh, job_t *j) {
 
 void update_back(shell_t *sh) {
     static const char name[] = "the older firmware";
+    if (refused(sh, updrun_damaged() ? "the firmware in flash is damaged, and a restart might find "
+                                       "none: flash the board over USB" : NULL))
+        return;
     if (updrun_on_trial()) {
         shell_printf(sh, "restarting into the firmware from before\n");
         updrun_give_up("asked for with 'update back'");

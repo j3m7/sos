@@ -44,8 +44,10 @@ static bool damaged;                    // confirming left the sector wrong: onl
 static uint32_t flag_at;                // the byte with the running image's flag, in flash
 static uint64_t loop_from_us;           // when the main loop started
 static uint64_t try_again_us;
+static uint8_t had;                     // UPDTRIAL_HAD_*, on trial
 
 bool updrun_on_trial(void) { return on_trial; }
+bool updrun_damaged(void) { return damaged; }
 
 static uint32_t offset_of(slot_id_t slot) {
     return slot == SLOT_B ? SLOT_B_OFFSET : SLOT_A_OFFSET;
@@ -104,6 +106,7 @@ void updrun_boot(void) {
                 "once it has proved itself, or given up after %u minutes", at == SLOT_B ? 'B' : 'A',
                 (unsigned)(UPDTRIAL_DEADLINE_MS / 60000u));
     updtrial_record_t r;
+    had = on_trial && updrun_record(&r) ? r.had : 0;
     if (!on_trial && updrun_record(&r) && updtrial_undone(&r, at == SLOT_B)) {
         // Without a reason of its own, the image stopped: the reset's is the answer.
         log_msg(SOS_LOG_KERN | SOS_LOG_WARNING, "update: SOS %s was undone (%s%s); this is the "
@@ -175,7 +178,8 @@ static void __no_inline_not_in_flash_func(confirm)(void *param) {
         flash_range_erase(c->sector, SECTOR);
         __real_flash_range_program(c->sector, c->want, SECTOR);
     }
-    wdog_rearm();                       // the ROM turned it off
+    wdog_rearm();                       // the ROM turned it off. In flash: if the sector is still
+                                        // wrong there is nothing better left to do
 }
 
 // The other slot's first sector, which the ROM may erase in confirming, for `update back`.
@@ -261,10 +265,11 @@ static updtrial_state_t state(void) {
     updtrial_state_t s = {
         .up_ms = loop_from_us ? (time_us_64() - loop_from_us) / 1000u : 0,
         .health_ok = true,
-        .config_ok = settings_readable(),
-        .wifi_wanted = c->wifi[0].ssid[0] != '\0',
+        .config_ok = settings_readable() &&
+                     (!(had & UPDTRIAL_HAD_CONFIG) || settings_has_owner_secret()),
+        .wifi_wanted = c->wifi[0].ssid[0] || (had & UPDTRIAL_HAD_WIFI),
         .wifi_joined = wifi_up(),
-        .ssh_wanted = c->key_count != 0,
+        .ssh_wanted = c->key_count || (had & UPDTRIAL_HAD_SSH),
         .ssh_listening = sshd_running(),
     };
     for (unsigned i = 0; i < health_count(); i++) {
@@ -316,6 +321,10 @@ void updrun_poll(void) {
 
 void updrun_start(slot_id_t slot, const char *version) {
     updtrial_record_t r = {.outcome = UPDTRIAL_STARTED, .slot = slot == SLOT_B};
+    const sos_config_t *c = settings();
+    r.had = (uint8_t)((settings_has_owner_secret() ? UPDTRIAL_HAD_CONFIG : 0u) |
+                      (c->wifi[0].ssid[0] ? UPDTRIAL_HAD_WIFI : 0u) |
+                      (c->key_count ? UPDTRIAL_HAD_SSH : 0u));
     snprintf(r.version, sizeof(r.version), "%s", version);
     record_write(&r);
     log_msg(SOS_LOG_KERN | SOS_LOG_NOTICE, "update: restarting into SOS %s in slot %c, on trial",

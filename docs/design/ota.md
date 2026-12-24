@@ -116,6 +116,9 @@ old image. Crashes and hangs need nothing new, since every reset goes back.
 - 60 s have gone by in the main loop;
 - if Wi-Fi is set up and SSH has a key: the board has joined and sshd listens.
 
+"Set up" is what this image reads or what the one before had, which the update record says: an image
+that finds no configuration where there was one isn't well.
+
 The deadline is 5 minutes. The cost: an update while the access point is down is undone, and has
 to be started again. `update keep` confirms by hand.
 
@@ -140,9 +143,11 @@ and each store says who it is:
 | the update record and the saved sector | written |
 
 After confirmation what was held back is done: the upgrade save, and a host key's new format or
-missing copy. A new system clock doesn't start its own trial during the image's, as that needs a
-save: the image runs at 150 MHz, and the clock's trial begins at the next start. Nor is a running
-clock over 150 MHz marked for blame, or the old image would take the new one's crash for the clock's.
+missing copy. An image on trial
+runs at 150 MHz, whatever `clocks sys` says: what became of a higher clock couldn't be saved, and
+the old image would take the new one's crash for the clock's. The setting counts again from the next
+start. A new host key can't be made on trial either, as it couldn't be stored: a board that needs one
+goes back, or is kept by hand.
 `config reset`, `setup`, `rootsecret forget` and `poweroff --halt` are refused as a whole.
 What an image writes to the card isn't covered: a release that changes a format
 there says so.

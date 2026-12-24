@@ -316,10 +316,26 @@ bool hostkey_get(const uint8_t **der, uint32_t *len) {
 void hostkey_after_trial(void) {
     if (!held_back)
         return;
-    held_back = have_key = gave_up = refused = false;
-    const uint8_t *der;
-    uint32_t len;
-    hostkey_get(&der, &len);            // the same key again, and now it is stored
+    held_back = false;
+    if (!have_key) {
+        gave_up = refused = false;      // the next hostkey_get() makes one, and can store it
+        return;
+    }
+    // The key in use, as it is: the SSH server points to it.
+    seal_ctx_t seal = { .random = random_bytes };
+    seal.have_key = have_base && settings_has_owner_secret() &&
+                    hostrec_owner_key(seal.key, base, settings()->owner_secret);
+    sealer_t sealer = seal_sealer(&seal);
+    bool ok = seal.have_key && store_sealed(&sealer, key_len);
+    seal_wipe(&seal);
+    if (ok) {
+        in_use_unsealed = false;
+        have_digest = wc_Sha256Hash(keysector_page(KEYSECTOR_HOSTKEY), HOSTREC_PAGE,
+                                    page_digest) == 0;
+    }
+    log_msg(SOS_LOG_AUTH | (ok ? SOS_LOG_NOTICE : SOS_LOG_ERR),
+            ok ? "hostkey: stored in this firmware's format (same key)"
+               : "hostkey: storing the host key failed; it stays as it was until the next start");
 }
 
 void hostkey_owner_gone(void) {
