@@ -3045,7 +3045,7 @@ static const shell_word_t lua_pm_words[] = {W("-e"), END};
 #define LUA_SIZES(next)                                                                         \
     (const shell_word_t[]) {                                                                    \
         {"128K", next, LUA_FILE_FLAGS}, {"512K", next, LUA_FILE_FLAGS},                         \
-            {"2M", next, LUA_FILE_FLAGS}, {"8M", next, LUA_FILE_FLAGS}, END                     \
+            {"2M", next, LUA_FILE_FLAGS}, {"4M", next, LUA_FILE_FLAGS}, END                     \
     }
 static const shell_word_t lua_p_words[] = {
     W("-e"),
