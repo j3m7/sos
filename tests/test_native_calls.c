@@ -1,0 +1,561 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Julio Martinez
+//
+// src/native/calls.c: a native program's file calls as core 0 serves them (docs/design/native.md
+// §12.2, §12.3), over the file layer's backend in memory: what C expects of each, and requests no
+// honest runner would send.
+
+#include <stdbool.h>
+#include <stdint.h>
+#include <string.h>
+
+#include "fs/fs_mem.h"
+#include "native/calls.h"
+
+#include "test.h"
+
+static native_calls_t c;
+static uint8_t data[SOS_IO_MAX];
+static native_ans_t ans;
+static int passes;                      // of the last request
+
+static const fs_cred_t ALICE = { .uid = 1000, .gid = 1000 };
+static const fs_cred_t BOB = { .uid = 1001, .gid = 1001 };
+
+static void setup(void) {
+    fs_mem_reset();
+    fs_init(&fs_mem_backend);
+    CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/", 0755), FS_OK);
+    CHECK_EQ(fs_mkdir(&FS_SYSTEM, "/home"), FS_OK);
+    CHECK_EQ(fs_set_owner(&FS_SYSTEM, "/home", 1000, 1000), FS_OK);
+    CHECK_EQ(fs_mkdir(&FS_SYSTEM, "/etc"), FS_OK);
+    CHECK(native_calls_begin(&c, &ALICE, "/home"));
+}
+
+static int32_t serve(uint32_t number, uint32_t a0, uint32_t a1, uint32_t a2, uint32_t a3, uint32_t len) {
+    native_req_t req = { number, { a0, a1, a2, a3 }, len };
+    passes = 1;
+    while (!native_calls_serve(&c, &req, data, &ans) && passes < 1000)
+        passes++;
+    return ans.value;
+}
+
+static int32_t on_path(uint32_t number, const char *path, uint32_t a0, uint32_t a1) {
+    memcpy(data, path, strlen(path));
+    return serve(number, a0, a1, 0, 0, (uint32_t)strlen(path));
+}
+
+static int32_t c_open(const char *path, uint32_t flags, uint32_t mode) {
+    return on_path(SOS_CALL_OPEN, path, flags, mode);
+}
+
+static int32_t c_close(int32_t fd) {
+    return serve(SOS_CALL_CLOSE, (uint32_t)fd, 0, 0, 0, 0);
+}
+
+static int32_t c_write(int32_t fd, const char *s) {
+    memcpy(data, s, strlen(s));
+    return serve(SOS_CALL_WRITE, (uint32_t)fd, 0, 0, 0, (uint32_t)strlen(s));
+}
+
+static int32_t c_read(int32_t fd, uint32_t n) {
+    return serve(SOS_CALL_READ, (uint32_t)fd, n, 0, 0, 0);
+}
+
+static int64_t c_lseek(int32_t fd, int64_t by, uint32_t whence) {
+    int64_t to = 0;
+    int32_t e = serve(SOS_CALL_LSEEK, (uint32_t)fd, whence, (uint32_t)by, (uint32_t)((uint64_t)by >> 32), 0);
+    if (e)
+        return e;
+    CHECK_EQ(ans.len, 8);
+    memcpy(&to, data, sizeof to);
+    return to;
+}
+
+static int32_t c_rename(const char *from, const char *to) {
+    size_t a = strlen(from), b = strlen(to);
+    memcpy(data, from, a);
+    memcpy(data + a, to, b);
+    return serve(SOS_CALL_RENAME, (uint32_t)a, 0, 0, 0, (uint32_t)(a + b));
+}
+
+static sos_stat_t c_stat(const char *path) {
+    sos_stat_t st = { 0 };
+    CHECK_EQ(on_path(SOS_CALL_STAT, path, sizeof st, 0), (int32_t)sizeof st);
+    CHECK_EQ(ans.len, sizeof st);
+    memcpy(&st, data, sizeof st);
+    CHECK_EQ(st.bytes, sizeof st);
+    return st;
+}
+
+static void put(const char *path, const char *s) {
+    int32_t fd = c_open(path, SOS_O_WRONLY | SOS_O_CREAT | SOS_O_TRUNC, 0644);
+    CHECK_EQ(fd, 3);
+    CHECK_EQ(c_write(fd, s), (int32_t)strlen(s));
+    CHECK_EQ(c_close(fd), 0);
+}
+
+static bool holds(const char *path, const char *s) {
+    int32_t fd = c_open(path, SOS_O_RDONLY, 0);
+    int32_t n = c_read(fd, SOS_IO_MAX);
+    bool same = n == (int32_t)strlen(s) && ans.len == (uint32_t)n && !memcmp(data, s, strlen(s));
+    c_close(fd);
+    return same;
+}
+
+TEST(write_and_read_back) {
+    setup();
+    put("a.txt", "hello");
+    CHECK(holds("/home/a.txt", "hello"));
+    CHECK(holds("../home/./a.txt", "hello"));
+    int32_t fd = c_open("a.txt", SOS_O_RDONLY, 0);
+    CHECK_EQ(c_read(fd, 3), 3);
+    CHECK_EQ(c_read(fd, 3), 2);
+    CHECK_EQ(c_read(fd, 3), 0);
+    CHECK_EQ(ans.len, 0);
+    CHECK_EQ(c_read(fd, 0), 0);
+    CHECK_EQ(c_write(fd, "x"), -SOS_EBADF);
+    CHECK_EQ(c_close(fd), 0);
+    CHECK_EQ(c_close(fd), -SOS_EBADF);
+    CHECK_EQ(c_read(fd, 1), -SOS_EBADF);
+    fd = c_open("a.txt", SOS_O_WRONLY, 0);
+    CHECK_EQ(c_read(fd, 1), -SOS_EBADF);
+    CHECK_EQ(c_write(fd, "J"), 1);
+    c_close(fd);
+    CHECK(holds("a.txt", "Jello"));
+}
+
+TEST(open_flags) {
+    setup();
+    CHECK_EQ(c_open("no", SOS_O_RDONLY, 0), -SOS_ENOENT);
+    CHECK_EQ(c_open("no/x", SOS_O_WRONLY | SOS_O_CREAT, 0644), -SOS_ENOENT);
+    CHECK_EQ(c_open("no", SOS_O_WRONLY | SOS_O_TRUNC, 0), -SOS_ENOENT);
+    CHECK_EQ(on_path(SOS_CALL_ACCESS, "no", SOS_F_OK, 0), -SOS_ENOENT);     // and made nothing
+    put("a", "one");
+    CHECK_EQ(c_open("a", SOS_O_WRONLY | SOS_O_CREAT | SOS_O_EXCL, 0644), -SOS_EEXIST);
+    CHECK_EQ(c_close(c_open("a", SOS_O_RDWR | SOS_O_CREAT, 0600)), 0);
+    CHECK(holds("a", "one"));
+    CHECK_EQ(c_stat("a").mode, SOS_S_IFREG | 0644);     // the mode is a new file's only
+    CHECK_EQ(c_close(c_open("a", SOS_O_WRONLY | SOS_O_TRUNC, 0)), 0);
+    CHECK(holds("a", ""));
+    CHECK_EQ(c_open(".", SOS_O_RDONLY, 0), -SOS_EISDIR);
+    CHECK_EQ(c_open("/home", SOS_O_WRONLY | SOS_O_CREAT, 0644), -SOS_EISDIR);
+    CHECK_EQ(c_open("a/b", SOS_O_RDONLY, 0), -SOS_ENOTDIR);
+    CHECK_EQ(c_open("a", 3, 0), -SOS_EINVAL);
+    CHECK_EQ(c_open("a", SOS_O_RDONLY | SOS_O_TRUNC, 0), -SOS_EINVAL);
+    CHECK_EQ(c_open("a", SOS_O_RDONLY | SOS_O_APPEND, 0), -SOS_EINVAL);
+    CHECK_EQ(c_open("a", SOS_O_WRONLY | SOS_O_EXCL, 0), -SOS_EINVAL);
+    for (uint32_t bit = 4; bit; bit <<= 1)
+        if (!(bit & (SOS_O_CREAT | SOS_O_EXCL | SOS_O_TRUNC | SOS_O_APPEND)))
+            CHECK_EQ(c_open("a", SOS_O_RDWR | bit, 0), -SOS_EINVAL);
+}
+
+TEST(modes) {
+    setup();
+    static const struct { uint32_t asked, got; } M[] = {
+        { 0777, 0755 }, { 0666, 0644 }, { 0600, 0600 }, { 0700, 0700 }, { 0, 0 }, { 0444, 0444 },
+        { 0755, 0755 }, { 07777, 0755 }, { 0x80000000u | 0640, 0640 },
+    };
+    for (size_t i = 0; i < sizeof M / sizeof *M; i++) {
+        int32_t fd = c_open("m", SOS_O_WRONLY | SOS_O_CREAT, M[i].asked);
+        CHECK_EQ(fd, 3);
+        CHECK_EQ(c_write(fd, "x"), 1);          // a read-only file's maker still writes it
+        c_close(fd);
+        CHECK_EQ(c_stat("m").mode, SOS_S_IFREG | M[i].got);
+        CHECK_EQ(on_path(SOS_CALL_UNLINK, "m", 0, 0), 0);
+    }
+    CHECK_EQ(on_path(SOS_CALL_MKDIR, "d", 0777, 0), 0);
+    CHECK_EQ(c_stat("d").mode, SOS_S_IFDIR | 0755);
+    CHECK_EQ(on_path(SOS_CALL_MKDIR, "d", 0777, 0), -SOS_EEXIST);
+    CHECK_EQ(on_path(SOS_CALL_MKDIR, "e", 0700, 0), 0);
+    CHECK_EQ(c_stat("e").mode, SOS_S_IFDIR | 0700);
+    CHECK_EQ(on_path(SOS_CALL_MKDIR, "f", 01770, 0), 0);
+    CHECK_EQ(c_stat("f").mode, SOS_S_IFDIR | 01750);
+    CHECK_EQ(on_path(SOS_CALL_CHMOD, "d", 0711, 0), 0);
+    CHECK_EQ(c_stat("d").mode, SOS_S_IFDIR | 0711);
+    CHECK_EQ(on_path(SOS_CALL_CHMOD, "d", 010000, 0), -SOS_EINVAL);
+    CHECK_EQ(on_path(SOS_CALL_CHMOD, "/etc", 0777, 0), -SOS_EACCES);
+}
+
+// A path that ends in a slash or a dot names a directory.
+TEST(endings) {
+    setup();
+    put("a", "A");
+    CHECK_EQ(on_path(SOS_CALL_MKDIR, "d/", 0755, 0), 0);
+    CHECK_EQ(on_path(SOS_CALL_UNLINK, "a/", 0, 0), -SOS_ENOTDIR);
+    CHECK_EQ(on_path(SOS_CALL_STAT, "a/", 48, 0), -SOS_ENOTDIR);
+    CHECK_EQ(on_path(SOS_CALL_STAT, "a/.", 48, 0), -SOS_ENOTDIR);
+    CHECK_EQ(on_path(SOS_CALL_ACCESS, "a/", SOS_F_OK, 0), -SOS_ENOTDIR);
+    CHECK_EQ(on_path(SOS_CALL_CHMOD, "a/", 0600, 0), -SOS_ENOTDIR);
+    CHECK_EQ(c_open("a/", SOS_O_RDONLY, 0), -SOS_ENOTDIR);
+    CHECK_EQ(c_open("new/", SOS_O_WRONLY | SOS_O_CREAT, 0644), -SOS_EISDIR);
+    CHECK_EQ(c_open("new/", SOS_O_RDONLY, 0), -SOS_ENOENT);
+    CHECK_EQ(on_path(SOS_CALL_ACCESS, "new", SOS_F_OK, 0), -SOS_ENOENT);
+    CHECK_EQ(c_open("d/", SOS_O_RDONLY, 0), -SOS_EISDIR);
+    CHECK_EQ(c_open("/", SOS_O_RDONLY, 0), -SOS_EISDIR);
+    CHECK_EQ(c_open("d", SOS_O_WRONLY | SOS_O_CREAT | SOS_O_EXCL, 0644), -SOS_EEXIST);
+    CHECK_EQ(c_rename("a", "b/"), -SOS_ENOTDIR);
+    CHECK_EQ(c_rename("a/", "b"), -SOS_ENOTDIR);
+    CHECK_EQ(c_rename("d", "."), -SOS_EINVAL);
+    CHECK_EQ(c_rename("d/", "e/"), 0);
+    CHECK_EQ(c_stat("e/").mode, SOS_S_IFDIR | 0755);
+    CHECK_EQ(c_stat("e/..").ino, c_stat(".").ino);
+    CHECK_EQ(on_path(SOS_CALL_MKDIR, "e/.", 0755, 0), -SOS_EEXIST);
+    CHECK_EQ(on_path(SOS_CALL_MKDIR, "f/.", 0755, 0), -SOS_ENOENT);
+    CHECK_EQ(on_path(SOS_CALL_MKDIR, "a/.", 0755, 0), -SOS_ENOTDIR);
+    CHECK_EQ(on_path(SOS_CALL_RMDIR, "e/.", 0, 0), -SOS_EINVAL);
+    CHECK_EQ(on_path(SOS_CALL_RMDIR, "a/", 0, 0), -SOS_ENOTDIR);
+    CHECK_EQ(on_path(SOS_CALL_RMDIR, "e/", 0, 0), 0);
+    CHECK_EQ(on_path(SOS_CALL_MKDIR, "x..", 0755, 0), 0);       // a name that only looks like it
+    CHECK_EQ(on_path(SOS_CALL_RMDIR, "x..", 0, 0), 0);
+    CHECK(holds("nothere/../a", "A"));                          // ".." is text
+}
+
+// The mode couldn't be set: no file is left with another. If it can't be removed either, nobody but
+// its owner can open it.
+TEST(a_failed_mode_leaves_nothing) {
+    setup();
+    fs_mem_fail(FS_MEM_SET_MODE, 1, FS_IO);
+    CHECK_EQ(c_open("m", SOS_O_WRONLY | SOS_O_CREAT, 0755), -SOS_EIO);
+    CHECK_EQ(on_path(SOS_CALL_ACCESS, "m", SOS_F_OK, 0), -SOS_ENOENT);
+    CHECK_EQ(c_open("m", SOS_O_WRONLY | SOS_O_CREAT, 0755), 3);         // its place is free
+    c_close(3);
+    fs_mem_fail(FS_MEM_SET_MODE, 1, FS_IO);
+    CHECK_EQ(on_path(SOS_CALL_MKDIR, "d", 0711, 0), -SOS_EIO);
+    CHECK_EQ(on_path(SOS_CALL_ACCESS, "d", SOS_F_OK, 0), -SOS_ENOENT);
+    fs_mem_fail(FS_MEM_SET_MODE, 1, FS_IO);
+    fs_mem_fail(FS_MEM_REMOVE, 1, FS_IO);
+    CHECK_EQ(c_open("n", SOS_O_WRONLY | SOS_O_CREAT, 0644), -SOS_EIO);
+    CHECK_EQ(c_stat("n").mode, SOS_S_IFREG | 0600);
+}
+
+TEST(positions) {
+    setup();
+    put("a", "0123456789");
+    int32_t fd = c_open("a", SOS_O_RDWR, 0);
+    CHECK_EQ(c_lseek(fd, 4, SOS_SEEK_SET), 4);
+    CHECK_EQ(c_read(fd, 2), 2);
+    CHECK(!memcmp(data, "45", 2));
+    CHECK_EQ(c_lseek(fd, 0, SOS_SEEK_CUR), 6);
+    CHECK_EQ(c_lseek(fd, -3, SOS_SEEK_END), 7);
+    CHECK_EQ(c_write(fd, "X"), 1);
+    CHECK_EQ(c_lseek(fd, -7, SOS_SEEK_CUR), 1);
+    CHECK_EQ(c_lseek(fd, -2, SOS_SEEK_CUR), -SOS_EINVAL);
+    CHECK_EQ(c_lseek(fd, 0, SOS_SEEK_CUR), 1);          // a refused one moves nothing
+    CHECK_EQ(c_lseek(fd, 0, 3), -SOS_EINVAL);
+    CHECK_EQ(c_lseek(fd, INT64_MIN, SOS_SEEK_CUR), -SOS_EINVAL);
+    CHECK_EQ(c_lseek(fd, INT64_MAX, SOS_SEEK_CUR), -SOS_EINVAL);
+    CHECK_EQ(c_lseek(fd, INT64_MAX, SOS_SEEK_SET), INT64_MAX);
+    CHECK_EQ(c_read(fd, 10), 0);
+    CHECK_EQ(c_write(fd, "x"), -SOS_EFBIG);
+    c_close(fd);
+    CHECK(holds("a", "0123456X89"));
+}
+
+TEST(append_writes_at_the_end) {
+    setup();
+    put("a", "one");
+    int32_t fd = c_open("a", SOS_O_RDWR | SOS_O_APPEND, 0);
+    CHECK_EQ(c_read(fd, 1), 1);
+    CHECK_EQ(data[0], 'o');
+    CHECK_EQ(c_write(fd, "two"), 3);
+    CHECK_EQ(c_lseek(fd, 0, SOS_SEEK_SET), 0);
+    CHECK_EQ(c_write(fd, "six"), 3);
+    CHECK_EQ(c_lseek(fd, 0, SOS_SEEK_CUR), 9);
+    c_close(fd);
+    CHECK(holds("a", "onetwosix"));
+}
+
+// A seek writes nothing; a write behind a gap fills it in steps of 4 KB, and one too far is refused.
+TEST(gaps) {
+    setup();
+    put("a", "ab");
+    int32_t fd = c_open("a", SOS_O_RDWR, 0);
+    unsigned seeks = fs_mem_calls(FS_MEM_SEEK);
+    CHECK_EQ(c_lseek(fd, 10000, SOS_SEEK_SET), 10000);
+    CHECK_EQ(fs_mem_calls(FS_MEM_SEEK), seeks);
+    CHECK_EQ(c_stat("a").size, 2);
+    CHECK_EQ(c_write(fd, "z"), 1);
+    CHECK_EQ(passes, 4);
+    CHECK_EQ(c_lseek(fd, 0, SOS_SEEK_END), 10001);
+    c_lseek(fd, 1, SOS_SEEK_SET);
+    CHECK_EQ(c_read(fd, 3), 3);
+    CHECK(!memcmp(data, "b\0\0", 3));
+    c_lseek(fd, 9999, SOS_SEEK_SET);
+    CHECK_EQ(c_read(fd, 3), 2);
+    CHECK(!memcmp(data, "\0z", 2));
+    c_lseek(fd, 10001 + (int64_t)NATIVE_GAP_MAX + 1, SOS_SEEK_SET);
+    CHECK_EQ(c_write(fd, "z"), -SOS_EFBIG);
+    CHECK_EQ(c_lseek(fd, 0, SOS_SEEK_END), 10001);
+    // Nothing to write: no gap is filled.
+    c_lseek(fd, 20000, SOS_SEEK_SET);
+    CHECK_EQ(serve(SOS_CALL_WRITE, (uint32_t)fd, 0, 0, 0, 0), 0);
+    CHECK_EQ(c_lseek(fd, 0, SOS_SEEK_END), 10001);
+    // The card fails, or fills up, while a gap is filled: the call ends with it.
+    c_lseek(fd, 30000, SOS_SEEK_SET);
+    fs_mem_fail(FS_MEM_SEEK, 2, FS_IO);
+    CHECK_EQ(c_write(fd, "z"), -SOS_EIO);
+    CHECK_EQ(passes, 2);
+    fs_mem_set_capacity(16000);
+    CHECK_EQ(c_write(fd, "z"), -SOS_ENOSPC);
+    c_close(fd);
+}
+
+TEST(a_full_card) {
+    setup();
+    fs_mem_set_capacity(10);
+    int32_t fd = c_open("a", SOS_O_WRONLY | SOS_O_CREAT, 0644);
+    CHECK_EQ(c_write(fd, "12345678"), 8);
+    CHECK_EQ(c_write(fd, "12345678"), 2);       // what fits, then the error
+    CHECK_EQ(c_write(fd, "345678"), -SOS_ENOSPC);
+    CHECK_EQ(c_lseek(fd, 0, SOS_SEEK_CUR), 10);
+    c_close(fd);
+}
+
+TEST(names) {
+    setup();
+    put("a", "A");
+    put("b", "B");
+    CHECK_EQ(c_rename("a", "b"), 0);
+    CHECK(holds("b", "A"));
+    CHECK_EQ(c_rename("a", "b"), -SOS_ENOENT);
+    CHECK_EQ(c_rename("b", "/home/b"), 0);      // onto itself
+    CHECK(holds("b", "A"));
+    CHECK_EQ(on_path(SOS_CALL_MKDIR, "d", 0755, 0), 0);
+    CHECK_EQ(c_rename("b", "d"), -SOS_EISDIR);
+    CHECK_EQ(c_rename("b", "d/b"), 0);
+    CHECK_EQ(on_path(SOS_CALL_UNLINK, "d", 0, 0), -SOS_EISDIR);
+    CHECK_EQ(on_path(SOS_CALL_RMDIR, "d", 0, 0), -SOS_ENOTEMPTY);
+    CHECK_EQ(on_path(SOS_CALL_RMDIR, "d/b", 0, 0), -SOS_ENOTDIR);
+    CHECK_EQ(on_path(SOS_CALL_UNLINK, "d/b", 0, 0), 0);
+    CHECK_EQ(on_path(SOS_CALL_UNLINK, "d/b", 0, 0), -SOS_ENOENT);
+    CHECK_EQ(on_path(SOS_CALL_RMDIR, "d", 0, 0), 0);
+    CHECK(on_path(SOS_CALL_RMDIR, "/", 0, 0) < 0);
+}
+
+TEST(stat_and_fstat) {
+    setup();
+    int32_t fd = c_open("a", SOS_O_WRONLY | SOS_O_CREAT, 0600);
+    CHECK_EQ(c_write(fd, "hello"), 5);
+    memset(data, 0xAA, sizeof data);
+    CHECK_EQ(serve(SOS_CALL_FSTAT, (uint32_t)fd, SOS_IO_MAX, 0, 0, 0), (int32_t)sizeof(sos_stat_t));
+    sos_stat_t st;
+    memcpy(&st, data, sizeof st);
+    CHECK_EQ(st.size, 5);
+    CHECK_EQ(st.mode, SOS_S_IFREG | 0600);
+    CHECK_EQ(st.uid, 1000);
+    CHECK_EQ(data[sizeof st], 0xAA);
+    CHECK_EQ(serve(SOS_CALL_FSTAT, (uint32_t)fd, SOS_STAT_V1 - 1, 0, 0, 0), -SOS_EINVAL);
+    CHECK_EQ(ans.len, 0);
+    CHECK_EQ(serve(SOS_CALL_FSTAT, 9, sizeof st, 0, 0, 0), -SOS_EBADF);
+    c_close(fd);
+    CHECK_EQ(c_stat("a").ino, st.ino);
+    CHECK_EQ(c_stat("/").mode & SOS_S_IFDIR, SOS_S_IFDIR);
+}
+
+// The starter's rights, never more.
+TEST(rights) {
+    setup();
+    CHECK_EQ(c_open("/etc/x", SOS_O_WRONLY | SOS_O_CREAT, 0644), -SOS_EACCES);
+    CHECK_EQ(on_path(SOS_CALL_MKDIR, "/etc/d", 0755, 0), -SOS_EACCES);
+    CHECK_EQ(on_path(SOS_CALL_RMDIR, "/etc", 0, 0), -SOS_EACCES);
+    CHECK_EQ(on_path(SOS_CALL_ACCESS, "/etc", SOS_R_OK | SOS_X_OK, 0), 0);
+    CHECK_EQ(on_path(SOS_CALL_ACCESS, "/etc", SOS_W_OK, 0), -SOS_EACCES);
+    CHECK_EQ(on_path(SOS_CALL_ACCESS, "/etc", 8, 0), -SOS_EINVAL);
+    put("a", "secret");
+    CHECK_EQ(on_path(SOS_CALL_CHMOD, "a", 0600, 0), 0);
+    CHECK(native_calls_begin(&c, &BOB, "/home"));
+    CHECK_EQ(c_open("a", SOS_O_RDONLY, 0), -SOS_EACCES);
+    CHECK_EQ(on_path(SOS_CALL_ACCESS, "a", SOS_R_OK, 0), -SOS_EACCES);
+    CHECK_EQ(on_path(SOS_CALL_CHMOD, "a", 0644, 0), -SOS_EACCES);
+    CHECK_EQ(on_path(SOS_CALL_UNLINK, "a", 0, 0), -SOS_EACCES);
+    CHECK_EQ(c_rename("a", "b"), -SOS_EACCES);
+    // A file one may write in a directory one may not: opened with O_CREAT it is just opened.
+    CHECK_EQ(fs_set_mode(&ALICE, "/home/a", 0666), FS_OK);
+    CHECK_EQ(c_close(c_open("a", SOS_O_WRONLY | SOS_O_CREAT, 0644)), 0);
+}
+
+TEST(numbers) {
+    setup();
+    for (int i = 0; i < NATIVE_FILES; i++) {
+        char name[] = "f0";
+        name[1] = (char)('0' + i);
+        CHECK_EQ(c_open(name, SOS_O_WRONLY | SOS_O_CREAT, 0644), SOS_FD_FIRST + i);
+    }
+    CHECK_EQ(c_open("more", SOS_O_WRONLY | SOS_O_CREAT, 0644), -SOS_EMFILE);
+    CHECK_EQ(on_path(SOS_CALL_ACCESS, "more", SOS_F_OK, 0), -SOS_ENOENT);
+    CHECK_EQ(c_close(5), 0);
+    CHECK_EQ(c_open("f0", SOS_O_RDONLY, 0), -SOS_EBUSY);    // open to write: nobody else's
+    CHECK_EQ(on_path(SOS_CALL_UNLINK, "f0", 0, 0), -SOS_EBUSY);
+    CHECK_EQ(c_open("f2", SOS_O_RDONLY, 0), 5);             // the lowest free one
+    static const uint32_t BAD[] = { 0, 1, 2, 9, 100, 0x80000000u, 0xFFFFFFFFu, 3 + 0x20000000u };
+    for (size_t i = 0; i < sizeof BAD / sizeof *BAD; i++) {
+        CHECK_EQ(serve(SOS_CALL_CLOSE, BAD[i], 0, 0, 0, 0), -SOS_EBADF);
+        CHECK_EQ(serve(SOS_CALL_READ, BAD[i], 1, 0, 0, 0), -SOS_EBADF);
+        CHECK_EQ(serve(SOS_CALL_WRITE, BAD[i], 0, 0, 0, 1), -SOS_EBADF);
+        CHECK_EQ(serve(SOS_CALL_READDIR, BAD[i], SOS_IO_MAX, 0, 0, 0), -SOS_EBADF);
+        CHECK_EQ(serve(SOS_CALL_CLOSEDIR, BAD[i], 0, 0, 0, 0), -SOS_EBADF);
+    }
+}
+
+TEST(directories) {
+    setup();
+    CHECK_EQ(on_path(SOS_CALL_MKDIR, "d", 0755, 0), 0);
+    for (int i = 0; i < 40; i++) {
+        char name[] = "d/f00";
+        name[3] = (char)('0' + i / 10);
+        name[4] = (char)('0' + i % 10);
+        CHECK_EQ(c_close(c_open(name, SOS_O_WRONLY | SOS_O_CREAT, 0644)), 0);
+    }
+    CHECK_EQ(on_path(SOS_CALL_OPENDIR, "no", 0, 0), -SOS_ENOENT);
+    CHECK_EQ(on_path(SOS_CALL_OPENDIR, "d/f00", 0, 0), -SOS_ENOTDIR);
+    CHECK_EQ(on_path(SOS_CALL_OPENDIR, "d", 0, 0), 0);
+    CHECK_EQ(on_path(SOS_CALL_OPENDIR, "/", 0, 0), 1);
+    CHECK_EQ(on_path(SOS_CALL_OPENDIR, "/", 0, 0), -SOS_EMFILE);
+    CHECK_EQ(serve(SOS_CALL_READDIR, 0, SOS_DIRENT_MAX - 1, 0, 0, 0), -SOS_EINVAL);
+    int seen = 0, calls = 0;
+    int32_t n;
+    memset(data, 0xAA, sizeof data);
+    while ((n = serve(SOS_CALL_READDIR, 0, 0xFFFFFFFFu, 0, 0, 0)) > 0) {
+        calls++;
+        CHECK_EQ(ans.len, n);
+        for (int32_t at = 0; at < n;) {
+            sos_dirent_t e;
+            memcpy(&e, data + at, sizeof e);
+            CHECK_EQ(e.bytes, 8);
+            CHECK_EQ(e.kind, SOS_DT_REG);
+            CHECK_EQ(e.name_at, 4);
+            CHECK(data[at + e.name_at] == 'f' && !data[at + 7]);
+            seen++;
+            at += e.bytes ? e.bytes : n;
+        }
+    }
+    CHECK_EQ(n, 0);
+    CHECK_EQ(seen, 40);
+    CHECK_EQ(calls, 2);
+    CHECK_EQ(serve(SOS_CALL_CLOSEDIR, 0, 0, 0, 0, 0), 0);
+    CHECK_EQ(serve(SOS_CALL_READDIR, 0, SOS_IO_MAX, 0, 0, 0), -SOS_EBADF);
+}
+
+// What the runner never sends: paths and lengths that lie, calls that don't exist.
+TEST(hostile_requests) {
+    setup();
+    memset(data, 'a', sizeof data);
+    CHECK_EQ(serve(SOS_CALL_OPEN, 0, 0, 0, 0, 0), -SOS_ENOENT);
+    CHECK_EQ(serve(SOS_CALL_OPEN, 0, 0, 0, 0, SOS_PATH_MAX + 1), -SOS_ENAMETOOLONG);
+    CHECK_EQ(serve(SOS_CALL_OPEN, 0, 0, 0, 0, SOS_IO_MAX + 1), -SOS_EINVAL);
+    CHECK_EQ(serve(SOS_CALL_OPEN, 0, 0, 0, 0, 0xFFFFFFFFu), -SOS_EINVAL);
+    CHECK_EQ(serve(SOS_CALL_OPEN, SOS_O_WRONLY | SOS_O_CREAT, 0644, 0, 0, SOS_PATH_MAX), 3);
+    memcpy(data, "a\0b", 3);
+    CHECK_EQ(serve(SOS_CALL_OPEN, 0, 0, 0, 0, 3), -SOS_EINVAL);
+    memcpy(data, "ab", 2);
+    CHECK_EQ(serve(SOS_CALL_RENAME, 3, 0, 0, 0, 2), -SOS_EINVAL);
+    CHECK_EQ(serve(SOS_CALL_RENAME, 2, 0, 0, 0, 2), -SOS_ENOENT);
+    CHECK_EQ(serve(SOS_CALL_RENAME, 0, 0, 0, 0, 2), -SOS_ENOENT);
+    CHECK_EQ(serve(SOS_CALL_READ, 3, SOS_IO_MAX + 1, 0, 0, 0), -SOS_EBADF);      // open to write
+    // More than a call moves: cut to it, as C has it.
+    memset(data, 'q', sizeof data);
+    CHECK_EQ(serve(SOS_CALL_WRITE, 3, 0, 0, 0, SOS_IO_MAX), SOS_IO_MAX);
+    CHECK_EQ(serve(SOS_CALL_WRITE, 3, 0, 0, 0, SOS_IO_MAX), SOS_IO_MAX);
+    c_close(3);
+    memset(data, 'a', SOS_PATH_MAX);
+    CHECK_EQ(serve(SOS_CALL_OPEN, SOS_O_RDONLY, 0, 0, 0, SOS_PATH_MAX), 3);
+    CHECK_EQ(serve(SOS_CALL_READ, 3, 0xFFFFFFFFu, 0, 0, 0), SOS_IO_MAX);
+    CHECK_EQ(serve(SOS_CALL_NONE, 0, 0, 0, 0, 0), -SOS_ENOSYS);
+    CHECK_EQ(serve(14, 0, 0, 0, 0, 0), -SOS_ENOSYS);
+    CHECK_EQ(serve(23, 0, 0, 0, 0, 0), -SOS_ENOSYS);
+    CHECK_EQ(serve(0xFFFFFFFFu, 0, 0, 0, 0, 0), -SOS_ENOSYS);
+}
+
+TEST(a_long_path_from_a_deep_directory) {
+    setup();
+    char cwd[NATIVE_PATH + 8];
+    memset(cwd, 'x', sizeof cwd);
+    cwd[0] = '/';
+    cwd[NATIVE_PATH] = 0;
+    CHECK(!native_calls_begin(&c, &ALICE, cwd));
+    cwd[NATIVE_PATH - 1] = 0;
+    CHECK(native_calls_begin(&c, &ALICE, cwd));
+    CHECK_EQ(c_open("a", SOS_O_RDONLY, 0), -SOS_ENAMETOOLONG);
+    CHECK_EQ(c_open("/home", SOS_O_RDONLY, 0), -SOS_EISDIR);
+}
+
+// The card is taken out and another put in: old numbers answer with an error and can be closed.
+TEST(another_card) {
+    setup();
+    put("a", "hello");
+    int32_t fd = c_open("a", SOS_O_RDWR, 0);
+    CHECK_EQ(on_path(SOS_CALL_OPENDIR, "/", 0, 0), 0);
+    fs_mem_reset();
+    CHECK_EQ(c_read(fd, 5), -SOS_EIO);
+    CHECK_EQ(c_write(fd, "x"), -SOS_EIO);
+    CHECK_EQ(c_lseek(fd, 0, SOS_SEEK_END), -SOS_EIO);
+    CHECK_EQ(serve(SOS_CALL_FSTAT, (uint32_t)fd, SOS_IO_MAX, 0, 0, 0), -SOS_EIO);
+    CHECK_EQ(serve(SOS_CALL_READDIR, 0, SOS_IO_MAX, 0, 0, 0), -SOS_EIO);
+    CHECK_EQ(c_close(fd), -SOS_EIO);
+    CHECK_EQ(c_close(fd), -SOS_EBADF);
+}
+
+// Root takes a file from the program that reads it.
+TEST(a_reader_that_lost_its_file) {
+    setup();
+    put("a", "hello");
+    int32_t fd = c_open("a", SOS_O_RDONLY, 0);
+    CHECK_EQ(c_read(fd, 5), 5);
+    CHECK_EQ(fs_remove(&FS_ROOT, "/home/a"), FS_OK);
+    CHECK_EQ(c_read(fd, 5), -SOS_ESTALE);
+    CHECK_EQ(c_lseek(fd, 0, SOS_SEEK_END), -SOS_ESTALE);
+    CHECK_EQ(serve(SOS_CALL_FSTAT, (uint32_t)fd, SOS_IO_MAX, 0, 0, 0), -SOS_ESTALE);
+    CHECK_EQ(c_close(fd), 0);
+}
+
+// The end of a program that closed nothing, in the middle of a gap: one close a call, all let go.
+TEST(everything_is_closed_at_the_end) {
+    setup();
+    int32_t fd = c_open("a", SOS_O_WRONLY | SOS_O_CREAT, 0644);
+    CHECK_EQ(c_open("b", SOS_O_WRONLY | SOS_O_CREAT, 0644), 4);
+    CHECK_EQ(on_path(SOS_CALL_OPENDIR, "/", 0, 0), 0);
+    c_lseek(fd, 9000, SOS_SEEK_SET);
+    native_req_t req = { SOS_CALL_WRITE, { (uint32_t)fd }, 1 };
+    CHECK(!native_calls_serve(&c, &req, data, &ans));
+    fs_err_t err;
+    fs_mem_fail(FS_MEM_CLOSE, 1, FS_IO);
+    CHECK(native_calls_close_one(&c, &err));
+    CHECK_EQ(err, FS_IO);
+    CHECK(native_calls_close_one(&c, &err));
+    CHECK_EQ(err, FS_OK);
+    CHECK(native_calls_close_one(&c, &err));
+    CHECK_EQ(err, FS_OK);
+    CHECK(!native_calls_close_one(&c, &err));
+    CHECK_EQ(fs_remove(&ALICE, "/home/a"), FS_OK);          // busy no more
+    CHECK_EQ(fs_remove(&ALICE, "/home/b"), FS_OK);
+}
+
+TEST(every_error_has_a_number) {
+    CHECK_EQ(native_errno(FS_OK), 0);
+    for (int e = FS_OK + 1; e <= FS_NOEXEC; e++)
+        CHECK(native_errno((fs_err_t)e) > 0);
+}
+
+TEST_MAIN(
+    RUN(write_and_read_back);
+    RUN(open_flags);
+    RUN(modes);
+    RUN(endings);
+    RUN(a_failed_mode_leaves_nothing);
+    RUN(positions);
+    RUN(append_writes_at_the_end);
+    RUN(gaps);
+    RUN(a_full_card);
+    RUN(names);
+    RUN(stat_and_fstat);
+    RUN(rights);
+    RUN(numbers);
+    RUN(directories);
+    RUN(hostile_requests);
+    RUN(a_long_path_from_a_deep_directory);
+    RUN(another_card);
+    RUN(a_reader_that_lost_its_file);
+    RUN(everything_is_closed_at_the_end);
+    RUN(every_error_has_a_number);
+)
