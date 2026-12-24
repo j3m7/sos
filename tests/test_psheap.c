@@ -9,6 +9,7 @@
 #include <stdlib.h>
 
 #include "test.h"
+#include "tlsf.h"
 
 #define POOL (1024 * 1024)
 static _Alignas(16) uint64_t region[POOL / sizeof(uint64_t) + 1];
@@ -19,7 +20,7 @@ static void fresh(size_t size) {
 }
 
 static bool aligned(const void *p) {
-    return ((uintptr_t)p & 7) == 0;
+    return ((uintptr_t)p & (2 * tlsf_align_size() - 1)) == 0;    // 16 here, 8 on the board
 }
 
 TEST(init_refuses_what_it_cant_use) {
@@ -209,6 +210,43 @@ TEST(resize_in_place) {
     CHECK(psheap_check());
 }
 
+// A large block from the far end: what is taken meanwhile and stays doesn't split the pool.
+TEST(top_blocks_leave_the_pool_whole) {
+    // From 1000 bytes: a smaller one may fit a gap near the start, which splits nothing.
+    for (size_t n = 1000; n < POOL / 2; n = n * 5 / 4 + 1) {
+        fresh(POOL);
+        void *low = psheap_alloc(100);
+        size_t before = psheap_largest_block();
+        void *big = psheap_alloc_top(n);
+        CHECK(big != NULL && aligned(big) && psheap_usable(big) >= n);
+        memset(big, 0xA5, n);
+        void *stays = psheap_alloc(200);
+        CHECK(stays != NULL && (char *)stays < (char *)big);
+        CHECK(psheap_check());
+        psheap_free(big);
+        CHECK(psheap_largest_block() + 300 >= before);
+        psheap_free(low);
+        psheap_free(stays);
+        CHECK_EQ(psheap_used_bytes(), 0);
+    }
+    // Every small size: aligned and whole.
+    fresh(POOL);
+    for (size_t n = 1; n < 200; n++) {
+        void *small = psheap_alloc_top(n);
+        CHECK(small != NULL && aligned(small) && psheap_usable(small) >= n);
+        memset(small, 0x5A, n);
+        CHECK(psheap_check());
+        psheap_free(small);
+        CHECK_EQ(psheap_used_bytes(), 0);
+    }
+    // It serves what the bound promises, to the byte, and refuses what psheap_alloc() does.
+    void *p = psheap_alloc_top(psheap_largest_free());
+    CHECK(p != NULL && psheap_check());
+    psheap_free(p);
+    CHECK(psheap_alloc_top(0) == NULL && psheap_alloc_top(SIZE_MAX) == NULL);
+    CHECK(psheap_check());
+}
+
 TEST(foreign_pointers_are_ignored) {
     fresh(POOL);
     void *m = malloc(32);
@@ -248,7 +286,7 @@ TEST(random_use_keeps_contents_and_figures) {
             blk[i] = NULL;
             continue;
         }
-        blk[i] = psheap_alloc(n);
+        blk[i] = seed & 0x1000000 ? psheap_alloc_top(n) : psheap_alloc(n);
         if (!blk[i])
             continue;
         CHECK(aligned(blk[i]));
@@ -279,6 +317,7 @@ TEST_MAIN(
     RUN(largest_free_holds_at_the_bottom);
     RUN(huge_requests_are_refused);
     RUN(resize_in_place);
+    RUN(top_blocks_leave_the_pool_whole);
     RUN(foreign_pointers_are_ignored);
     RUN(random_use_keeps_contents_and_figures);
 )
