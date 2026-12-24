@@ -642,7 +642,9 @@ survive a watchdog reset; the SDK uses 4-7) and resets the chip at once with
   usable frame: the record then has no addresses). It is installed in the RAM vector table by
   `fault_boot()`, because the SD card library defines `isr_hardfault` itself (its handler stops
   at a breakpoint, which without a debugger hangs until the watchdog). Both cores share the
-  table, so a fault in Lua on core 1 resets the device too, instead of leaving core 1 dead.
+  table, so a fault on core 1 resets the device too, instead of leaving core 1 dead. The exception is a
+  boxed task (a Lua script on the Plus 2 W, `core1_mpu.h`): its fault is recorded, and core 0
+  resets core 1 and ends the task (`core1_collect_fault()`, docs/design/lua-arena.md §5.6).
 - **Panic:** `PICO_PANIC_FUNCTION=sos_panic` (CMake). The record holds the caller's address and
   the address of the message, which the next boot prints if it is the same build.
 - **Stack canary:** `__stack_chk_fail()`, which a function built with `-fstack-protector-strong`

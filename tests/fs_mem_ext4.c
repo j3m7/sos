@@ -482,7 +482,12 @@ static void w_call_done(void) {
     fs_ext4_backend.call_done();
 }
 
+static bool w_read_only(void) {
+    return fs_ext4_backend.read_only();
+}
+
 const fs_backend_t fs_mem_backend = {
+    .read_only = w_read_only,
     .open = w_open, .read = w_read, .write = w_write, .seek = w_seek, .tell = w_tell,
     .size = w_size, .file_id = w_file_id, .truncate = w_truncate, .sync = w_sync,
     .sync_all = w_sync_all, .close = w_close, .stat = w_stat, .opendir = w_opendir, .readdir = w_readdir,

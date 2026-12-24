@@ -12,6 +12,26 @@
 #define BUILD   1795996800LL            // 2026-11-30 00:00:00 UTC, standing for SOS_BUILD_EPOCH
 #define VERIFIED (BUILD + 10 * DAY)     // a floor record: 2026-12-10
 
+TEST(narrow) {
+    int64_t from = 100, until = 200;
+    timetrust_narrow(&from, &until, 50, 180, 150);      // a longer start, an earlier end
+    CHECK(from == 100 && until == 180);
+    timetrust_narrow(&from, &until, 120, 300, 150);
+    CHECK(from == 120 && until == 180);
+    timetrust_narrow(&from, &until, 10, 140, 150);      // over at the time of the check: not used
+    timetrust_narrow(&from, &until, 160, 300, 150);     // not begun
+    timetrust_narrow(&from, &until, 0, 0, 150);         // unknown
+    CHECK(from == 120 && until == 180);
+}
+
+TEST(in_dates) {
+    CHECK(timetrust_in_dates(100, 100, 200));
+    CHECK(timetrust_in_dates(200, 100, 200));
+    CHECK(!timetrust_in_dates(99, 100, 200));
+    CHECK(!timetrust_in_dates(201, 100, 200));
+    CHECK(!timetrust_in_dates(1, 0, 0));
+}
+
 TEST(plausible_range) {
     CHECK(timetrust_plausible(BUILD, BUILD));
     CHECK(!timetrust_plausible(BUILD - 1, BUILD));
@@ -168,6 +188,8 @@ TEST(clock_checked) {
 }
 
 TEST_MAIN(
+    RUN(in_dates);
+    RUN(narrow);
     RUN(clock_checked);
     RUN(rtc_way_off);
     RUN(plausible_range);

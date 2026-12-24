@@ -287,8 +287,10 @@ int sftp_fs_pread(int fd, unsigned char *buf, int len, const unsigned int *offse
     uint64_t pos = offset_of(offset);
     // At or past the end: nothing, and no seek, which on a handle open for writing as well
     // would extend the file (#521, audit F114).
+    // But a file taken from its reader (FS_REVOKED) may be shorter now, or gone: that is a failure,
+    // not its end, or the client would keep what it has as the whole file.
     if (pos >= size_of(fd))
-        return 0;
+        return fs_read(f, buf, 0, &n) == FS_REVOKED ? -1 : 0;
     if (!seek(f, pos) || fs_read(f, buf, (size_t)len, &n) != FS_OK)
         return -1;
     return (int)n;

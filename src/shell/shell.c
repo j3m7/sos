@@ -2314,7 +2314,9 @@ static void cmd_uptime_history(shell_t *sh) {
             shell_printf(sh, "    -  %s  rtc set (%s)%s\n", when, cal,
                          r.confirmed ? "" : ", not taken");
         } else if (r.kind == HISTORY_KIND_NTS) {
-            shell_printf(sh, "    -  %s  nts verified (floor)\n", when);
+            shell_printf(sh, "    -  %s  %s\n", when,
+                         r.uptime_s == HISTORY_NTS_RESET ? "nts floor reset"
+                                                         : "nts verified (floor)");
         } else if (r.kind == HISTORY_KIND_BOOT) {
             format_up(up, sizeof(up), r.uptime_s);
             shell_printf(sh, "%5u  %s  %-16s  %s\n", r.boot_no, when,

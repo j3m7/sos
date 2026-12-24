@@ -55,6 +55,9 @@ typedef struct {
     bool cert_known;
     int64_t cert_not_before;    // valid from, seconds since 1970 (UTC); 0 if unreadable
     int64_t cert_not_after;     // valid until
+    // The time in which the certificates that vouch for the server are valid, for the system's
+    // connection (NTS-KE) only; both 0 if unknown. A time sync stays inside it.
+    int64_t chain_from, chain_until;
     char cert_subject[64];      // its common name ("letsencrypt.org")
     char cert_issuer[128];      // the issuer's name, as wolfSSL writes it ("/C=US/O=.../CN=R11"),
                                 // cut at 127 characters (a long name may end mid-component)

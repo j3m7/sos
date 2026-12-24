@@ -953,8 +953,16 @@ that fails is logged as a `daemon` warning, which the next run sends: at most on
   otherwise.
   No other C call a script can make runs long: the rest of the libraries are bounded by the
   script's memory limit, and every `sos` call that does work runs on core 0 with its own limits.
-  Should one ever not return, core 0, SSH and the watchdog keep running, but no other script
-  can start until it does (docs/design/lua-stop.md has the core 1 reset designed for that).
+  Should one ever not return, core 0, SSH and the watchdog keep running. On a Pico Plus 2 W the
+  script is then cut off 10 s after the stop and the next one can start: `dmesg` says so, and after
+  `lua stop` or at the prompt so does the script's shell (`lua: stopped: it ignored the stop, so
+  core 1 was reset`). On a Pico 2 W no other script can start until the call
+  returns.
+
+- **A crash in the C code under a script** (a bug in SOS, never the script's own mistake) resets a
+  Pico 2 W. On a Pico Plus 2 W only the script ends, with a message such as `lua: x.lua stopped:
+  bad memory access at 0x...`: while a script runs, core 1 can't write to core 0's
+  memory. `dmesg` has the details, and `health` warns until the next boot.
 
 - **Reading files:** `sos.read`, `sos.lines`, `sos.copy`, `require`, `sos.list` and `sos.dir` read a file or directory in
   4 KB pieces, one request each. Core 0 keeps it open from one piece to the next, so a big file
@@ -1024,7 +1032,7 @@ that fails is logged as a `daemon` warning, which the next run sends: at most on
 - **Memory left for the rest (#710):** a script never takes the heap's last 64 KB, the reserve
   SSH logins and TLS connections need. It starts only if what it takes of the heap fits above the
   reserve: core 1's stack (when core 1 is parked, as one free block), the request and output
-  buffers (6 KB; about 18 KB with an arena's state) and, on a Pico 2 W, 24 KB for its state (a Lua state with the libraries takes about 23 KB);
+  buffers (6 KB; about 18 KB with an arena's state) and, on a Pico 2 W, 30 KB for its state (what a script of a few lines needs);
   otherwise `lua` says "not enough free memory to start a script (mem shows it)". On a Pico 2 W the
   script then grows in the shared heap, and an allocation that would eat into the reserve fails like
   one past its limit: "not enough memory", and the script stops (or its `pcall` catches it). A block

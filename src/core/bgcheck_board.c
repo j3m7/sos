@@ -252,7 +252,8 @@ static void dump_history(health_print_fn print, void *arg) {
                  r->confirmed ? "confirmed" : "unconfirmed",
                  r->uptime_s == HISTORY_RTC_BY_HAND ? ", by hand" : "");
         else if (r->kind == HISTORY_KIND_NTS)
-            dump(print, arg, "history: nts floor %lu", (unsigned long)r->wall);
+            dump(print, arg, "history: nts floor %lu%s", (unsigned long)r->wall,
+                 r->uptime_s == HISTORY_NTS_RESET ? ", reset" : "");
         else if (r->kind == HISTORY_KIND_BOOT)
         {
             // "?" for what isn't known, as `uptime history` shows it (a brownout, power-on or

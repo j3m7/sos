@@ -66,7 +66,7 @@ bool core1_mem_take(const core1_mem_want_t *want, core1_mem_t *out) {
         return false;
     void *pool = NULL;
     if (want->arena && !sram_arena(want)) {
-        pool = heap_alloc_from(want->tag, want->pool, core1_mem_piece(want->arena));
+        pool = heap_alloc_psram_top(want->tag, core1_mem_piece(want->arena));
         if (!pool) {
             heap_release(want->tag, sram);
             return false;

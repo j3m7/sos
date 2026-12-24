@@ -312,6 +312,7 @@ static bool copy_data(shell_t *sh, tarc_t *j) {
                 err != FS_OK ? fs_strerror(err) : "shrank while read");
             say(sh, j, j->rel, "padded with zeros to its size");
             j->shrank = true;
+            shell_job_failed(sh);       // the archive is made, but isn't a good copy of this file
         }
     }
     if (j->shrank) {

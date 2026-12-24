@@ -112,6 +112,9 @@ add_test(NAME lint_tests_check COMMAND ${SOS_ROOT}/tools/test/lint-tests-test.sh
 # cmake/image-fits.cmake: the build's check that the image ends below the flash stores (#412).
 add_test(NAME image_fits COMMAND ${CMAKE_COMMAND} -DROOT=${SOS_ROOT}
          -DWORK=${CMAKE_CURRENT_BINARY_DIR}/image_fits -P ${CMAKE_CURRENT_SOURCE_DIR}/image_fits_test.cmake)
+# cmake/no-scanf.cmake: the build's check that scanf isn't in the image (#123).
+add_test(NAME no_scanf COMMAND ${CMAKE_COMMAND} -DROOT=${SOS_ROOT}
+         -DWORK=${CMAKE_CURRENT_BINARY_DIR}/no_scanf -P ${CMAKE_CURRENT_SOURCE_DIR}/no_scanf_test.cmake)
 
 # A usage line or a command's error printed with shell_printf() reaches a pipe or a `>` file;
 # shell_eprintf() keeps it out (#369). tools/lint-messages.py, also part of `just lint`.
@@ -298,6 +301,11 @@ add_test(NAME probe COMMAND test_probe)
 add_executable(test_decimal test_decimal.c ${SOS_ROOT}/src/core/decimal.c)
 target_include_directories(test_decimal PRIVATE ${SOS_ROOT}/src)
 add_test(NAME decimal COMMAND test_decimal)
+
+# src/files/card_logline.h: the priority in front of a card job's log line, without sscanf (#123).
+add_executable(test_card_logline test_card_logline.c)
+target_include_directories(test_card_logline PRIVATE ${SOS_ROOT}/src)
+add_test(NAME card_logline COMMAND test_card_logline)
 
 # src/shell/fileform.c: `head [<n>] <file>`, `grep ... <file>`, `wc <file>` as `cat <file> | ...`
 # (#715), the line's stages after them kept.
@@ -945,6 +953,11 @@ if (BASH_EXE)
     add_test(NAME test_changed COMMAND ${BASH_EXE} ${SOS_ROOT}/tools/test/test-changed-test.sh)
     # tools/tidy-changed.sh: which sources a change checks.
     add_test(NAME tidy_changed COMMAND ${BASH_EXE} ${SOS_ROOT}/tools/test/tidy-changed-test.sh)
+    # tools/tidy-reads.py: which entries of the compile database are repeats.
+    find_program(CLANG_SCAN_DEPS_EXE clang-scan-deps)
+    if (CLANG_SCAN_DEPS_EXE)
+        add_test(NAME tidy_reads COMMAND ${BASH_EXE} ${SOS_ROOT}/tools/test/tidy-reads-test.sh)
+    endif()
     # tools/pr-ready.sh: what it says when main has moved.
     add_test(NAME pr_ready_main COMMAND ${BASH_EXE} ${SOS_ROOT}/tools/test/pr-ready-main-test.sh)
     # tools/seal-check.sh: a signed build seals again when picotool's seal wrote a bad signature.
@@ -1113,11 +1126,26 @@ add_test(NAME nts_ntp COMMAND test_nts_ntp)
 # server, with stand-ins for the TLS exporter and AES-SIV (tests/stubs/nts); unchecked keys (#487).
 add_executable(test_nts_sync test_nts_sync.c ${SOS_ROOT}/src/core/loopwake.c ${SOS_ROOT}/src/time/nts.c
                ${SOS_ROOT}/src/time/nts_ke.c ${SOS_ROOT}/src/time/nts_ntp.c
+               ${SOS_ROOT}/src/time/timetrust.c ${SOS_ROOT}/src/time/timeconv.c
                ${SOS_ROOT}/src/core/heaptag.c)
 target_include_directories(test_nts_sync PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs/nts
     ${SOS_ROOT}/src)
 target_compile_definitions(test_nts_sync PRIVATE SOS_NTS_SERVER="nts.example")
 add_test(NAME nts_sync COMMAND test_nts_sync)
+
+# src/time/timesync.c: several syncs in a row, over the real NTS code and the history sector in RAM.
+add_executable(test_clock_sync test_clock_sync.c
+               ${SOS_ROOT}/src/time/timesync.c ${SOS_ROOT}/src/time/timetrust.c
+               ${SOS_ROOT}/src/time/timeconv.c ${SOS_ROOT}/src/time/nts.c
+               ${SOS_ROOT}/src/time/nts_ke.c ${SOS_ROOT}/src/time/nts_ntp.c
+               ${SOS_ROOT}/src/tls/tls_admit.c ${SOS_ROOT}/src/core/history.c
+               ${SOS_ROOT}/src/core/loopwake.c ${SOS_ROOT}/src/core/heaptag.c)
+target_include_directories(test_clock_sync PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs/clocksync
+    ${CMAKE_CURRENT_SOURCE_DIR}/stubs/nts ${SOS_ROOT}/src)
+target_compile_definitions(test_clock_sync PRIVATE SOS_NTS_SERVER="nts.example"
+    SOS_NTP_SERVER="ntp.example" SOS_BUILD_EPOCH=1790812800LL
+    gettimeofday=fake_gettimeofday settimeofday=fake_settimeofday)
+add_test(NAME clock_sync COMMAND test_clock_sync)
 
 # src/tls/certbundle.c: PEM bundles and DER certificates for /certs/roots.pem (base64 from config.c).
 add_executable(test_certbundle test_certbundle.c ${SOS_ROOT}/src/tls/certbundle.c ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/src/core/config.c ${SOS_ROOT}/src/core/config_tlv.c ${SOS_ROOT}/src/core/pins.c)
@@ -1651,6 +1679,30 @@ if (EXISTS ${WOLFSSL_ROOT}/wolfcrypt/src/aes.c AND EXISTS ${WOLFSSH_ROOT}/src/in
 else()
     message(WARNING "wolfSSH, TLS certificate, selftest and root_bundle tests skipped: they need "
                     "wolfSSL and wolfSSH (WOLFSSL_ROOT, WOLFSSH_ROOT)")
+endif()
+
+# src/python/py_run.c with the real MicroPython (lib/micropython). Not under MSan: its collector
+# reads the whole C stack, what was never written included.
+if (NOT SOS_TEST_MSAN)
+include(${SOS_ROOT}/cmake/micropython.cmake)
+sos_add_micropython(micropython_host)
+# Its collector reads the C stack, so locals must be there and not on ASan's fake stack. Clang also
+# refuses two things upstream does on purpose: calls through a cast function pointer, and backward
+# jumps in bytecode as unsigned offsets; and it passes for GCC 4.2, for which upstream's collector
+# doesn't tell ASan about its reads.
+if (SOS_TEST_SANITIZE)
+    if (CMAKE_C_COMPILER_ID MATCHES "Clang")
+        target_compile_options(micropython_host PRIVATE
+            -fsanitize-address-use-after-return=never -fno-sanitize=function,pointer-overflow -fgnuc-version=5.0)
+    else()
+        target_compile_options(micropython_host PRIVATE --param=asan-use-after-return=0)
+    endif()
+endif()
+add_executable(test_py_run test_py_run.c)
+target_include_directories(test_py_run PRIVATE ${SOS_ROOT}/src)
+find_package(Threads REQUIRED)
+target_link_libraries(test_py_run PRIVATE micropython_host m Threads::Threads)
+add_test(NAME py_run COMMAND test_py_run)
 endif()
 
 # src/lua/lua_complete.c: Tab at the Lua prompt, with a real Lua state. LUA_ROOT: as for the
@@ -3161,6 +3213,61 @@ sos_split_test(mail_sync_ext4 test_mail_sync_ext4
 sos_ext4_twin(test_stage NO_TEST)
 sos_ext4_twin(test_owners)
 sos_split_test(stage_ext4 test_stage_ext4 replace_cuts=replace_survives_a_cut_anywhere)
+
+# A mount whole, from src/files/sdcard.c to the bytes on the SPI, by the time it takes with a card
+# that has failed or is slow (tests/sd_mount/test_sd_mount.c). The driver as in the Release build:
+# NDEBUG, and its debug lines compiled in for sdstat.c's counters. Its `<< 24` of a byte with the top
+# bit set, the OCR's in every started card, is upstream's: that one check of UBSan is off.
+if (TARGET wolfcrypt_host)
+    set(SD_MOUNT_DRIVER ${SDCARD_SPI_C} ${SDCARD_DIR}/sd_driver/SPI/sd_spi.c
+        ${SDCARD_DIR}/sd_driver/sd_card.c ${SDCARD_DIR}/sd_driver/sd_timeouts.c
+        ${SDCARD_DIR}/src/crc.c)
+    set_source_files_properties(${SDCARD_DIR}/sd_driver/sd_card.c PROPERTIES COMPILE_OPTIONS
+        "-w;-funsigned-char")
+    add_executable(test_sd_mount sd_mount/test_sd_mount.c sd_mount/stubs_generic.c
+        ${SOS_ROOT}/src/files/sdcard.c ${SOS_ROOT}/src/files/card_job.c ${SOS_ROOT}/src/core/core1.c
+        ${SOS_ROOT}/src/files/sdcrypt.c ${SOS_ROOT}/src/files/cardid.c
+        ${SOS_ROOT}/src/files/readahead.c ${SOS_ROOT}/src/files/sdstat.c
+        ${SOS_ROOT}/src/core/countcheck.c ${SOS_ROOT}/src/fs/ext4_card.c ${SD_MOUNT_DRIVER})
+    target_include_directories(test_sd_mount PRIVATE sd_mount/stubs ${CMAKE_CURRENT_SOURCE_DIR}
+        ${SOS_ROOT}/src)
+    target_include_directories(test_sd_mount SYSTEM PRIVATE ${SDCARD_DIR}/include
+        ${SDCARD_DIR}/sd_driver ${SDCARD_DIR}/sd_driver/SPI)
+    target_link_libraries(test_sd_mount PRIVATE sos_ext4_host wolfcrypt_host)
+    target_compile_definitions(test_sd_mount PRIVATE NDEBUG USE_DBG_PRINTF=1 SOS_WATCHDOG_MS=8000)
+    target_compile_options(test_sd_mount PRIVATE -funsigned-char -fno-sanitize=shift)
+    foreach(case a_good_card_mounts_in_milliseconds
+        an_encrypted_card_mounts_in_milliseconds
+        no_data_at_boot
+        no_data_at_the_retry_is_quiet_and_a_later_one_mounts
+        an_encrypted_card_is_known_again_once_it_answers
+        the_retries_of_a_failed_card_are_short
+        a_short_retry_mounts_a_plain_card
+        a_short_retry_mounts_an_encrypted_card
+        a_short_retry_does_not_cut_a_recovery
+        a_short_retry_gives_the_owners_step_the_whole_time
+        a_slow_card_mounts_within_ten_minutes
+        sd_mount_by_hand_has_the_whole_time
+        after_an_empty_socket_a_retry_has_the_whole_time
+        no_data_when_put_in
+        sector_0_of_a_plain_card
+        sector_0_of_an_encrypted_card
+        no_data_and_no_stop
+        busy_for_good_after_a_read
+        do_held_low_from_the_start
+        no_answer_at_all
+        everything_1900_ms_late
+        everything_300_ms_late_mounts
+        a_long_recovery_is_not_cut
+        a_long_recovery_with_stalls_is_not_cut
+        the_card_dies_in_the_owners_step
+        a_job_on_the_volume_of_a_failed_card_is_refused_in_time
+        a_raw_job_on_a_failed_card_begins_in_time
+        another_card_put_in_after_a_failed_one_mounts
+        a_recovery_that_meets_a_bad_block)
+        add_test(NAME sd_mount_${case} COMMAND test_sd_mount ${case})
+    endforeach()
+endif()
 
 # fs_ext4_cuts_staged stays unlabelled: one power-cut sweep runs on every change. The last three
 # are the longest suites over ext4 without their sweeps.

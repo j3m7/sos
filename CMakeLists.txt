@@ -1300,6 +1300,11 @@ add_custom_command(TARGET sos POST_BUILD
             -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/image-fits.cmake
     COMMENT "Checking the image stays clear of the flash stores (#412)"
     VERBATIM)
+add_custom_command(TARGET sos POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -DNM=${CMAKE_NM} -DELF=$<TARGET_FILE:sos> "-DREMOVE=${sos_outputs}"
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/no-scanf.cmake
+    COMMENT "Checking that scanf isn't in the image (#123)"
+    VERBATIM)
 
 add_custom_target(provision
     COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tools/provision.sh -f ${SOS_FLASH_BYTES}

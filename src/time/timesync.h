@@ -66,6 +66,10 @@ void timesync_network_possible(bool possible);
 // The floor: the newest time a strict NTS sync verified (kept in the history sector), or this
 // firmware's build time if there is none.
 int64_t timesync_floor(void);
+int64_t timesync_build_time(void);
+// Forget it: the floor is this firmware's build time again, until the next strict sync that moves
+// it. The clock stays. False if the record couldn't be written (nothing changed).
+bool timesync_floor_reset(void);
 
 // `timectl set` (root's): set the clock and the RTC to t (Unix s, UTC) by hand. The clock is
 // then unverified (`set by hand`); the RTC's drift baseline ends; the floor doesn't move and

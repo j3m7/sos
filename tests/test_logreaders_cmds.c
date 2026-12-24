@@ -159,7 +159,7 @@ static void cat_paused_across_a_rotation(void) {
         ;
     CHECK(job == NULL);
     CHECK_EQ(readers(), 0);
-    CHECK(strstr(out, "cat: the log file was rotated: open it again") != NULL);
+    CHECK(strstr(out, "cat: the file was changed or removed meanwhile: open it again") != NULL);
     CHECK_EQ(failures, 1);
     finish();
 }

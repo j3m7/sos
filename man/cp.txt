@@ -30,13 +30,13 @@ DESCRIPTION
     can remove a left-over one); with no room for even one character, cp
     says 'path too long'. About 580 KB/s on an unencrypted card, roughly
     half on an encrypted one. Files a running command has open can't be
-    deleted or renamed meanwhile, and the card can't be unmounted or
-    formatted. A long copy is synced to the card about once a second, so
-    'ls -l' shows how far it has got. If the card fills, cp says 'the card is
-    full' and removes the .part. A new <to> takes the source's mode less
-    group and others' write, and is owned by whoever copies; a <to> that
-    was there keeps its mode (a script stays one to run). The .part is
-    private until it takes that mode.
+    deleted or renamed meanwhile (see 'man mv' for the exception), and the
+    card can't be unmounted or formatted. A long copy is synced to the card
+    about once a second, so 'ls -l' shows how far it has got. If the card
+    fills, cp says 'the card is full' and removes the .part. A new <to>
+    takes the source's mode less group and others' write, and is owned by
+    whoever copies; a <to> that was there keeps its mode (a script stays
+    one to run). The .part is private until it takes that mode.
 
 SEE ALSO
     mv, rm, ls

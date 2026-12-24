@@ -1423,7 +1423,8 @@ script is named as before. What follows was written when core 1 ran only Lua.
   keeps running, and a stuck script is no reason to restart a board that serves SSH. If core 1
   ever held the heap's lock for good, core 0's next malloc would block, the loop would stop, and
   the watchdog would reset the board with `last reset: watchdog timeout`. A hard fault on core 1
-  already resets the chip with `fault.c`'s record (`hard fault on core 1 at ...`).
+  already resets the chip with `fault.c`'s record (`hard fault on core 1 at ...`); on the Plus 2 W,
+  since 2026-12-24, one in a script ends only the script (docs/design/lua-arena.md §5.6).
 
 So the check's FAIL says what the user loses: scripts, until the call returns or a reboot.
 
@@ -1445,8 +1446,8 @@ JSON, hashing a few hundred KB) is well under a second.
 | PASS | a task runs and `beats` moved since the last run | `loop.lua running 42 s, 20 hooks/s`; the word is the task kind's (`core1_kind_t.beat`): `sd scan running 6 s, 36 blocks/s`, `psram load running 6 s, 512 chunks/s` |
 | PASS | core 1 is waiting for core 0, the output or a line | `loop.lua waiting for core 0 (http) for 12 s` |
 | WARN | no beat for 30 s, not waiting, no stop asked | `loop.lua in one C call for 31 s: Ctrl-C waits for it` |
-| FAIL | a stop was asked 10 s ago or more, and no beat since and still running | `core 1 ignored stop for 40 s: no new script until it returns` (seen on dev-1: the stuck call returning frees core 1 again, and the check says so; a call that never returns needs a reboot; the pattern matcher, the one such call known, checks for a stop itself since #483 and beats while it runs, and resetting core 1 for any other is designed in docs/design/lua-stop.md, parked; since 2026-12-24, in test builds for the Plus 2 W, a script is cut off at 10 s instead, and this doesn't show: docs/design/lua-arena.md §5.7) |
-| WARN | a script's C code faulted since boot and only the script was ended (docs/design/lua-arena.md §5.6; test builds for the Plus 2 W), unless the check fails | `geom.lua faulted at 0x1006a3c4; 2 since boot` |
+| FAIL | a stop was asked 10 s ago or more, and no beat since and still running | `core 1 ignored stop for 40 s: no new script until it returns` (seen on dev-1: the stuck call returning frees core 1 again, and the check says so; a call that never returns needs a reboot; the pattern matcher, the one such call known, checks for a stop itself since #483 and beats while it runs, and resetting core 1 for any other is designed in docs/design/lua-stop.md; since 2026-12-24, on the Plus 2 W, a script is cut off at 10 s instead, and this doesn't show: docs/design/lua-arena.md §5.7) |
+| WARN | a script's C code faulted since boot and only the script was ended (docs/design/lua-arena.md §5.6; the Plus 2 W), unless the check fails | `geom.lua faulted at 0x1006a3c4; 2 since boot` |
 | PASS | the script ended after this check had WARNed or FAILed (logged as the change back) | `core 1 free again: script ended after 52 s` |
 | SKIP | no script running (the usual case) | `no script running` |
 
@@ -1676,26 +1677,25 @@ unmounted. Each figure is to be measured: the PASS texts carry their times.
 > writes only heap blocks it allocated. Two guards keep it off the stack whatever the layout: it
 > tests nothing when `__HeapLimit` is above `__StackBottom` (SKIP), and it FAILs, without writing
 > it, a block that would reach `__StackBottom`. The linker script also asserts that nothing else
-> is placed in the scratch banks. The tables and steps below are as first built, with the SCRATCH
-> parts struck by this note; the results table is current.
+> is placed in the scratch banks. The table of memory below and the results table are current; the
+> steps are as first built, with the SCRATCH parts struck by this note.
 
 **What can be tested, and what can't.** RP2350 has 520 KB of SRAM (datasheet §4.2: eight
 64 KB banks, 32 bits wide, word-striped four to each 256 KB, and the two 4 KB scratch banks),
-with no ECC or parity. In the debug build at main 11112a8:
+with no ECC or parity. In the Release build at main 034ed895 (2026-12-24; the heap's use and the
+168 KB below from dev-1, the same build with the test commands):
 
-| Memory | Where (dev-1 build) | Tested | Why |
+| Memory | Where (Pico 2 W) | Tested | Why |
 |---|---|---|---|
-| Free heap | the arena from `__end__` 0x2001e9d4 to `__HeapLimit` 0x2007e000 (381 KB), less what is in use (about 100 KB idle) | yes, in blocks the check allocates | heap blocks the check owns are memory nobody else can reach: `pico_malloc`'s mutex keeps core 1 out, interrupt handlers don't allocate (lwIP has its own pools, `MEM_LIBC_MALLOC` 0), and no DMA channel is pointed at memory its owner freed |
-| SCRATCH_Y | 0x20081000-0x20082000 (4 KB) | yes, in place, a 1 KB piece at a time, put back | `.scratch_y` is empty in the build (`__scratch_y_start__` = `__scratch_y_end__`), no source names it, and `config/ld/` moved the core 0 stack out of it; checked again at run time (below) |
-| Heap in use | blocks other code holds, core 1's 32 KB Lua stack among them (allocated at the first script and kept) | no | in use; its owners read and write it at any time, core 1 from the other core |
+| Free heap | the arena from `__end__` 0x200250c0 to `__HeapLimit` 0x20080000 (364 KB), less what is in use (92 KB with one SSH session open) | yes, in blocks the check allocates | heap blocks the check owns are memory nobody else can reach: `pico_malloc`'s mutex keeps core 1 out, interrupt handlers don't allocate (lwIP has its own pools, `MEM_LIBC_MALLOC` 0), and no DMA channel is pointed at memory its owner freed |
+| Heap in use | blocks other code holds, core 1's 32 KB stack among them while it runs a task and for 30 s after | no | in use; its owners read and write it at any time, core 1 from the other core |
 | Small free pieces | free chunks under 4 KB between blocks in use | no | the check allocates 4 KB blocks; smaller pieces would cost a step each for little memory |
-| Statics | `.data` and `.bss`, 125 KB: lwIP's heap (`MEM_SIZE` 32000) and pools, the CYW43 driver's buffers (written by its PIO and DMA from interrupts), FatFs's windows, the health registry, everything else | no | always in use, much of it written from interrupts or by DMA at any moment |
-| Core 0 stack | the top 8 KB of main RAM (`STACK0`) | no | in use by the code running and by every interrupt handler; its unused part is painted for `stackmon_peak()`, which a test would wipe |
-| SCRATCH_X | 0x20080000-0x20081000 (4 KB) | no (decided on review) | the linker reserves it as core 1's stack (`.stack1_dummy`). SOS starts core 1 on its own heap stack (`multicore_launch_core1_with_stack()`), so nothing seems to use it today, but a later `multicore_launch_core1()` would, silently; the code asserts at build time that the range it tests in place doesn't reach it |
+| Statics | everything below `__end__`, 148 KB: lwIP's heap (`MEM_SIZE`, 37 KB) and pools, the CYW43 driver's buffers (written by its PIO and DMA from interrupts), the health registry, everything else | no | always in use, much of it written from interrupts or by DMA at any moment |
+| Core 0 stack | SCRATCH_X and SCRATCH_Y, 0x20080000-0x20082000 (8 KB, `STACK0`, #787) | no | in use by the code running and by every interrupt handler; its unused part is painted for `stackmon_peak()`, which a test would wipe |
 | USB RAM, XIP cache, boot RAM | — | no | not main memory: TinyUSB's buffers, the flash cache, the boot ROM's state |
 
-So on an idle dev-1 the check reaches about 180 KB of free heap and SCRATCH_Y's 4 KB: about a
-third of the SRAM. Memory in use is tested only by being used.
+The check leaves 96 KB of the heap free, so on dev-1 with one SSH session open it reaches 168 KB:
+about a third of the SRAM. Memory in use is tested only by being used.
 
 **Which test.** March C- (van de Goor): `{w0}; up(r0,w1); up(r1,w0); down(r0,w1); down(r1,w0);
 {r0}`, ten accesses a word. It is the march test IEC 60730's class B RAM tests are usually built

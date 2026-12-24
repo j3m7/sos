@@ -1,0 +1,44 @@
+# MicroPython (lib/micropython, a copy: SOS-CHANGES.md there) with SOS's configuration
+# (src/python/mpconfigport.h), for the host tests, and for the firmware once it runs Python
+# (docs/design/micropython.md §4).
+#
+#   sos_add_micropython(<target>)      a static library: the interpreter and src/python/py_run.c
+#
+# Upstream generates headers from its sources and the configuration (py/mkrules.cmake) into
+# ${CMAKE_BINARY_DIR}/genhdr, so one build directory holds one such library.
+
+function(sos_add_micropython target)
+    get_filename_component(root ${CMAKE_CURRENT_FUNCTION_LIST_DIR}/.. ABSOLUTE)
+    set(MICROPY_DIR ${root}/lib/micropython)
+    set(MICROPY_TARGET ${target})
+    include(${MICROPY_DIR}/py/py.cmake)
+    set(modules)
+    foreach(m modbinascii modheapq modjson modrandom modre)
+        list(APPEND modules ${MICROPY_DIR}/extmod/${m}.c)
+    endforeach()
+    set(port ${root}/src/python/py_run.c)
+    set(MICROPY_SOURCE_QSTR ${MICROPY_SOURCE_PY} ${modules} ${port})
+    set(MICROPY_QSTRDEFS_PORT)
+
+    set(upstream ${MICROPY_SOURCE_PY} ${modules} ${MICROPY_DIR}/shared/runtime/gchelper_generic.c)
+    add_library(${target} STATIC ${upstream} ${port})
+    set(inc ${root}/src/python ${MICROPY_DIR} ${CMAKE_BINARY_DIR})
+    target_include_directories(${target} PRIVATE ${root}/src)
+    target_include_directories(${target} SYSTEM PRIVATE ${inc})     # no warnings from its headers
+    # Given here, since the target's own have generator expressions the rules can't take.
+    set(MICROPY_CPP_FLAGS -I${root}/src)
+    foreach(i ${inc})
+        list(APPEND MICROPY_CPP_FLAGS -I${i})
+    endforeach()
+    include(${MICROPY_DIR}/py/mkrules.cmake)
+    # Upstream's rules make the names again when a source changes, but not the configuration.
+    add_custom_command(OUTPUT ${MICROPY_QSTRDEFS_LAST} APPEND
+        DEPENDS ${root}/src/python/mpconfigport.h ${root}/src/python/mphalport.h)
+
+    # For tools/tidy.sh, which reads sources without building them.
+    add_custom_target(micropython_headers DEPENDS ${MICROPY_QSTRDEFS_GENERATED}
+        ${MICROPY_MODULEDEFS} ${MICROPY_ROOT_POINTERS})
+
+    # Upstream's code isn't SOS's to warn about.
+    set_source_files_properties(${upstream} PROPERTIES COMPILE_OPTIONS -w)
+endfunction()
