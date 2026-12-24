@@ -24,6 +24,6 @@
 // link address isn't known, after asking for it, and returns 1; 0 leaves the packet to lwIP.
 // The reply to such a ping would sit in its buffer until the address is learned, or for 5 s.
 // It also drops what arrives over Wi-Fi for another interface's address, the tunnel's, or from one
-// in its subnet.
+// in its subnet, except for the DHCP client.
 
 #endif

@@ -9,6 +9,7 @@
 #include "wg_lwip_port.h"
 #include "wg_peer.h"
 
+#include "lwip/dhcp.h"
 #include "lwip/icmp.h"
 #include "lwip/inet_chksum.h"
 #include "lwip/init.h"
@@ -517,6 +518,67 @@ TEST(a_wifi_network_with_the_same_addresses) {
     CHECK_EQ(lwip_stats.memp[MEMP_PBUF_POOL]->used, 0);
 }
 
+// What a DHCP server at 10.99.0.1 says: 2 is an offer, 5 the lease.
+static void dhcp_says(uint8_t what, uint8_t host, bool broadcast, const uint8_t xid[4]) {
+    static const uint8_t options[] = {99, 130, 83, 99, 53, 1, 0, 54, 4, 10, 99, 0, 1,
+                                      51, 4, 0, 0, 14, 16, 1, 4, 255, 255, 255, 0, 255};
+    uint8_t m[328] = {0x45, 0, sizeof(m) >> 8, sizeof(m) & 255, [8] = 64, [9] = IP_PROTO_UDP};
+    uint8_t *d = m + 28;
+    memcpy(m + 12, PEER, 4);
+    memcpy(m + 16, broadcast ? "\xff\xff\xff\xff" : US, 4);
+    m[19] = broadcast ? 255 : host;
+    uint16_t c = inet_chksum(m, 20);
+    memcpy(m + 10, &c, 2);
+    m[21] = 67;
+    m[23] = 68;
+    m[24] = (sizeof(m) - 20) >> 8;
+    m[25] = (sizeof(m) - 20) & 255;
+    d[0] = 2;
+    d[1] = 1;
+    d[2] = 6;
+    memcpy(d + 4, xid, 4);
+    memcpy(d + 16, US, 4);
+    d[19] = host;
+    memcpy(d + 28, wifi.hwaddr, 6);
+    memcpy(d + 236, options, sizeof(options));
+    d[242] = what;
+    struct pbuf *p = pbuf_alloc(PBUF_RAW, sizeof(m), PBUF_POOL);
+    pbuf_take(p, m, sizeof(m));
+    lwip_locked++;
+    if (ip4_input(p, &wifi) != ERR_OK)
+        pbuf_free(p);
+    lwip_locked--;
+}
+
+// The board joins a network with the tunnel's addresses while the tunnel is on, as at every boot.
+TEST(a_lease_with_the_same_addresses) {
+    for (unsigned i = 0; i < 8; i++) {
+        bool first = i & 1, broadcast = i & 2;
+        uint8_t host = i & 4 ? 2 : 60;              // 2: even our own address in the tunnel
+        ip4_addr_t none = {0};
+        setup();
+        if (first)                                  // else it still has the last network's
+            netif_set_addr(&wifi, &none, &none, &none);
+        CHECK(!wg_if_claim(&conf.addr, 24, &wifi));
+        lwip_locked++;
+        CHECK_EQ(dhcp_start(&wifi), ERR_OK);
+        lwip_locked--;
+        CHECK_EQ(sent_n, 1);
+        uint8_t xid[4];
+        memcpy(xid, sent[0].ip + 32, 4);
+        dhcp_says(2, host, broadcast, xid);
+        CHECK_EQ(sent_n, 2);                        // the request
+        dhcp_says(5, host, broadcast, xid);
+        CHECK_EQ(lwip_ntohl(netif_ip4_addr(&wifi)->addr), 0x0a630000u | host);
+        wg_if_place();
+        lan_works(host == 2 ? US : "\x0a\x63\x00\x3c");
+        lwip_locked++;
+        dhcp_release_and_stop(&wifi);
+        dhcp_cleanup(&wifi);
+        lwip_locked--;
+    }
+}
+
 // Its subnet is the tunnel's before there is a tunnel, or memory for one.
 TEST(claimed_before_it_is_up) {
     setup();
@@ -648,6 +710,7 @@ TEST_MAIN(RUN(refusals); RUN(first_packet_brings_the_session); RUN(ping_from_the
           RUN(only_the_tunnels_addresses); RUN(strangers); RUN(queues_fill);
           RUN(waits_for_the_clock); RUN(given_up_packets_are_dropped); RUN(wifi_goes_and_comes);
           RUN(a_wifi_network_with_the_same_addresses); RUN(claimed_before_it_is_up);
+          RUN(a_lease_with_the_same_addresses);
           RUN(a_late_response_counts); RUN(wifi_away_for_long);
           RUN(the_peer_moves); RUN(nothing_in_the_clear); RUN(not_past_the_tunnel);
           RUN(down_gives_everything_back); wg_if_down();)

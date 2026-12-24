@@ -71,6 +71,10 @@ NOTES
     The peer's name is looked up over Wi-Fi. If the peer stops answering it is
     looked up again every 2 minutes, for an address that changes.
 
+    A DNS or time server with an address in the tunnel's network can't be
+    reached over Wi-Fi while the tunnel is on. Use another network for the
+    tunnel then, or it may never start.
+
     The tunnel takes about 22 KB of memory while it is on, and waits if there
     isn't enough. 'fetch' is slower through it than over Wi-Fi.
 
