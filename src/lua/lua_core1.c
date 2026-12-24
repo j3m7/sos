@@ -430,9 +430,6 @@ static int l_crash_canary(lua_State *L) {
 }
 
 #if LUA_ARENA
-// sos.fault(how), test builds only: what core 1 must not be able to do, done on purpose
-// (docs/design/lua-arena.md §5.5, §5.6). "read" is allowed, and returns true; a write that gets
-// through returns false; everything else ends the script, "irq" resets the board.
 // The word past the top of core 1's stack: the heap's, neither written nor run by core 1.
 static volatile uint32_t *past_stack(void) {
     uint32_t here;
@@ -456,6 +453,9 @@ static void fault_in_flash_wait(void) {
     restore_interrupts(irqs);
 }
 
+// sos.fault(how), test builds only: what core 1 must not be able to do, done on purpose
+// (docs/design/lua-arena.md §5.5, §5.6). "read" is allowed, and returns true; a write that gets
+// through returns false; everything else ends the script, "irq" resets the board.
 static int l_fault(lua_State *L) {
     static const char *const how[] = {"read", "bss", "block", "stack", "arena", "end", "code",
                                       "overflow", "panic", "assert", "canary", "undefined", "hang",
@@ -478,7 +478,7 @@ static int l_fault(lua_State *L) {
         p = (volatile uint32_t *)(void *)(m->arena - 4);
         break;
     case 5: p = (volatile uint32_t *)(void *)(m->arena + m->arena_len); break;
-    case 6: ((void (*)(void))((uintptr_t)past_stack() | 1))(); break;     // not refused: runs data
+    case 6: ((void (*)(void))((uintptr_t)past_stack() | 1))(); break;     // no-execute
     case 7: fault_test("stack"); break;
     case 8: fault_test("panic"); break;
     case 9: __assert_func("", 0, NULL, "sos.fault"); break;

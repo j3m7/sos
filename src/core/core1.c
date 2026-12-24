@@ -432,7 +432,7 @@ void core1_check_dump(health_print_fn print, void *arg) {
     char line[256];
     snprintf(line, sizeof(line),
              "core1: running %d, cancel %d, waiting %d, beats %lu, for %lu s, %s", c.running,
-             c.cancel, c.waiting, (unsigned long)c.beats, (unsigned long)c.run_s,
+             core1_task.stop, c.waiting, (unsigned long)c.beats, (unsigned long)c.run_s,
              c.name ? c.name : "-");
     print(arg, line);
 }

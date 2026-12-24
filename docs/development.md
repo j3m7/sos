@@ -1175,7 +1175,8 @@ on in test builds, so only the script ends (`lua: lua -e stopped: stack smashing
 - `hang`: loop in C, so that Ctrl-C or `lua stop` has to cut it off after 10 s;
 - `irq`: fault in an interrupt handler, which **resets the board**;
 - `flash`: fault while core 0 waits for core 1 before the next flash write (any saved setting makes one,
-  within 20 s): the write must still succeed, about a second late;
+  within 20 s): the write must still succeed, about a second late (with no write in
+  that time it returns false);
 - `read`: read all of core 0's memory, which is allowed: returns true.
 
 Each but `read`, `hang` and `irq` ends the script with a message, logs two error lines, and leaves the
