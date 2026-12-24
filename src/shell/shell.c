@@ -88,6 +88,7 @@
 #include "files/ls.h"
 #include "files/gzip.h"
 #include "files/modes.h"
+#include "files/motd.h"
 #include "files/rm.h"
 #include "files/script_fs.h"
 #include "files/sdcard.h"
@@ -130,6 +131,7 @@
 #if SOS_HAVE_HTTPD
 #include "httpd/httpd_cmd.h"
 #endif
+#include "net/fw_cmd.h"
 #if SOS_HAVE_WIREGUARD
 #include "net/wg_cmd.h"
 #endif
@@ -381,6 +383,7 @@ static void cmd_help(shell_t *sh) {
 #if SOS_HAVE_HTTPD
     httpd_help(sh);
 #endif
+    fw_help(sh);
 #if SOS_HAVE_WIREGUARD
     wg_help(sh);
 #endif
@@ -1399,6 +1402,7 @@ static void on_reset_confirm(shell_t *sh, char *answer, void *arg) {
                           "back at the next boot.\n");
         shell_job_failed(sh);
     }
+    fw_forget();
     wifi_apply_power();
     timesync_apply_cal();               // the RTC goes back to uncalibrated now, not at the next boot
     sensors_temp_offset_changed(old_temp_offset);   // and the chip temperature
@@ -1928,6 +1932,9 @@ static bool console_rescue_allowed(const char *cmd) {
 static void console_opened(shell_t *sh) {
     log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE, "console: logged in");
     shell_greet(sh);
+#if SOS_HAVE_FILES
+    motd_show(sh);
+#endif
 }
 
 // No console password is set: a new board, a configuration from before console passwords, or
@@ -3230,7 +3237,7 @@ static const shell_cmd_t commands[] = {
 #undef W
 #undef END
 
-static const shell_cmd_t *const command_tables[] = {commands, console_commands,
+static const shell_cmd_t *const command_tables[] = {commands, console_commands, fw_commands,
 #if SOS_HAVE_FILES
                                                       files_commands, ls_commands, rm_commands,
                                                       du_commands, modes_commands, tail_commands,

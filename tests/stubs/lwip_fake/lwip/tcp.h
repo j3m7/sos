@@ -51,6 +51,8 @@ typedef u16_t tcpwnd_size_t;
 typedef struct { uint32_t addr; } ip_addr_t;
 #define ip_addr_set(dst, src) (*(dst) = *(src))
 #define ip_addr_cmp(a, b)     ((a)->addr == (b)->addr)
+#define ip_2_ip4(ip)          (ip)
+#define lwip_ntohl(n)         __builtin_bswap32(n)
 char *ip4addr_ntoa(const ip_addr_t *addr);
 char *ipaddr_ntoa_r(const ip_addr_t *addr, char *buf, int buflen);
 
@@ -63,7 +65,7 @@ typedef void (*tcp_err_fn)(void *arg, err_t err);
 
 struct tcp_pcb {
     // The fields server.c reads or sets.
-    ip_addr_t remote_ip;
+    ip_addr_t remote_ip, local_ip;
     u16_t remote_port;
     u32_t keep_idle, keep_intvl, keep_cnt;
     u8_t so_options;

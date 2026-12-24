@@ -34,8 +34,6 @@ static const uint32_t addrs[NCONN] = {IP4(10, 0, 0, 1), IP4(10, 0, 0, 2), IP4(10
                                       IP4(10, 0, 0, 66)};
 #define REFUSED_IP IP4(10, 0, 0, 66)
 
-static const char banner[] = "\r\nSOS - Small/Secure OS\r\n\r\n";
-
 // tests/fuzz/keys/user-INSECURE-*.pub
 static const char *const trusted_b64[] = {
     "AAAAC3NzaC1lZDI1NTE5AAAAIFSZu/mT5O1ktlLiD/B0Vs9WHXwpiJ5qThRd6tCU21Jz",
@@ -256,7 +254,7 @@ static void server_up(void) {
     st->auth_verified_cb = verified_cb;
     st->log_cb = log_cb;
     st->allow_connect_cb = allow_connect_cb;
-    st->banner = banner;
+    st->banner = NULL;                  // as src/ssh/sshd.c
     st->max_auth_tries = 6;
     if (ssh_server_add_priv_key(st, WOLFSSH_FORMAT_ASN1, hostkey, (uint32_t)hostkey_len) != 0 ||
         !ssh_server_start(st))
