@@ -11,7 +11,9 @@
 //   until the next request, so a finaliser makes none: it marks what is to be closed, and the next
 //   operation sends it.
 // - Where a function says nothing about a stop, the caller looks for one (core1_stop_asked()).
-// - A path is absolute: script_path()'s, or a buffer the caller filled with script_path_to().
+// - A path is absolute: script_path()'s, or a buffer the caller filled with script_path_to(). What takes
+//   two paths, or is called again with the same one, needs buffers: script_path()'s is overwritten by
+//   the next request that has a path or a name.
 
 #ifndef SOS_SCRIPT_CORE1_H
 #define SOS_SCRIPT_CORE1_H
@@ -57,7 +59,7 @@ script_result_t script_wait_until(uint64_t until);
 // --- paths ----------------------------------------------------------------------------------------------
 
 // `p` resolved against the script's working directory ("." and ".." are core 0's), where the next request
-// has its path: good until a request with another one. NULL: too long.
+// has its path: for one request with one path. NULL: too long.
 const char *script_path(const char *p);
 // The same into the caller's buffer; false: too long.
 bool script_path_to(char out[SCRIPT_REQ_PATH_MAX], const char *p);
@@ -79,8 +81,9 @@ script_result_t script_read_marked(const char *path, uint32_t offset, script_fil
 
 // The whole of `data` written, in pieces (nothing at all still creates or truncates the file).
 script_result_t script_write(const char *path, bool append, const void *data, size_t len);
-// *size bytes copied. SCRIPT_STOPPED: what was copied stays. A failure after part was written removes it.
+// *size bytes copied, both paths in buffers. SCRIPT_STOPPED: what was copied stays. A failure after part was written removes it.
 script_result_t script_copy(const char *from, const char *to, uint64_t *size, script_fail_t *why);
+// Both paths in buffers.
 script_result_t script_rename(const char *from, const char *to, bool replace);
 script_result_t script_remove(const char *path);
 script_result_t script_mkdir(const char *path);
@@ -103,7 +106,8 @@ typedef struct {
     uint32_t headers_len, left_out; // header lines left out
 } script_http_answer_t;
 
-// SCRIPT_TOO_LONG: the URL and the headers. SCRIPT_STOPPED: core 0 has dropped it.
+// SCRIPT_TOO_LONG: the URL and the headers. SCRIPT_STOPPED: it doesn't count as open; if core 0 has it all
+// the same, the next one or the job's end drops it.
 script_result_t script_http_start(const http_opts_t *o, script_http_answer_t *a);
 // The next piece; *len 0: the end, with a script_http_stats_t at *data and the last URL behind it. After
 // SCRIPT_STOPPED the request is still open.

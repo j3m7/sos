@@ -208,6 +208,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
     stub_reset();
     card();
     fake_core1_reset(source);
+    fake_core1_leave_garbage();
     stub_reboot = reboot;
     if (setjmp(rebooted)) {
         fake_core1_forget_request();

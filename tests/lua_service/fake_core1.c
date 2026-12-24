@@ -218,6 +218,11 @@ void fake_core1_scribble(void) {
     source(at + from, n < size - from ? n : size - from);
 }
 
+void fake_core1_leave_garbage(void) {
+    memset(__core1_script_start, 0xa5, (size_t)(__core1_script_end - __core1_script_start));
+    memset(__core1_lua_start, 0xa5, (size_t)(__core1_lua_end - __core1_lua_start));
+}
+
 void fake_core1_scribble_at_barriers(unsigned n) {
     every = n;
     barriers = 0;

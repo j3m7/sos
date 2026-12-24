@@ -5,10 +5,11 @@ the main loop on core 0. Core 1 only computes. Anything that touches the system 
 log, the clock, a shell) is a request that core 0 answers.
 
 The files that name no language are in `src/script` (its README lists them): core 0's side
-(`script_host.c`), the mailbox (`script_bridge.h`) and others below. `lua_lang.c` describes Lua to them.
+(`script_host.c`), core 1's requests and output (`script_core1.c`), the mailbox (`script_bridge.h`) and
+others below. `lua_lang.c` describes Lua to them.
 
 ```
-core 1: lua_core1.c                     core 0: script_host.c (main loop)
+core 1: lua_core1.c, script_core1.c     core 0: script_host.c (main loop)
   interpreter, `sos` library  ──req──►  script_host_poll(): one request per pass
                               ◄──ans──  (files, log, time, HTTPS)
   print() ──► output ring buffer ─────► drained into the shell that started the script
@@ -28,7 +29,7 @@ meant: `--show` prints the runs, `--write` makes the file again.
 - **A 2 KB output ring buffer** for the script's output.
 - **Each side writes its own memory** (docs/design/lua-arena.md §5.4). What core 1 writes is in one
   linker section (`core/core1_statics.h`: `script_req`, `script_left`, `script_out_head`, and the
-  statics of the files that run there, marked `CORE1_STATIC_LUA`). What core 0 writes is outside it
+  statics of the files that run there, marked `CORE1_STATIC_SCRIPT`, or `CORE1_STATIC_LUA` for Lua's own). What core 0 writes is outside it
   (`script_job`, `script_ans`, `script_out_tail`), and core 1 only reads it. A static that code on core 1
   writes needs the mark, and starts at 0.
 - **Core 0 takes nothing from core 1 on trust.** It copies a request once (`req_take()`), works on

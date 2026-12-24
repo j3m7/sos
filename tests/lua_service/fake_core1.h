@@ -35,6 +35,8 @@ void fake_core1_out_head(uint32_t head);
 void fake_core1_line_done(void);
 // Any bytes anywhere in what the two cores share: core 1's statics, the payload, the ring.
 void fake_core1_scribble(void);
+// What an earlier script left all over core 1's statics for scripts: core1_start() checks that none is there.
+void fake_core1_leave_garbage(void);
 // From now on, one such write at every `every`th barrier core 0 passes (0: none).
 void fake_core1_scribble_at_barriers(unsigned every);
 

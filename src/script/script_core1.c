@@ -237,6 +237,7 @@ script_result_t script_remove(const char *path) { return remove_file(path, 0); }
 
 script_result_t script_mkdir(const char *path) {
     set_path(path);
+    script_req.offset = 0;
     return request(LR_MKDIR);
 }
 
@@ -269,8 +270,10 @@ script_result_t script_copy(const char *from, const char *to, uint64_t *size, sc
     if (same)
         return SCRIPT_SAME;
     for (;;) {
-        if (core1_stop_asked())
+        if (core1_stop_asked()) {
+            *size = done;
             return SCRIPT_STOPPED;
+        }
         const uint8_t *data;
         uint32_t n;
         r = script_read(from, (uint32_t)done, &data, &n);
@@ -370,6 +373,7 @@ script_result_t script_http_to_file(const char *part, uint64_t limit, uint64_t *
                                     script_fail_t *why) {
     script_result_t r;
     *total = 0;
+    why->writing = why->compared = false;
     for (;;) {
         uint32_t n;
         r = script_http_next(end, &n);
@@ -399,6 +403,7 @@ script_result_t script_http_file_done(const char *part, uint64_t total) {
 }
 
 script_result_t script_http_put_in_place(const char *part, const char *file, script_fail_t *why) {
+    why->writing = why->compared = false;
     script_result_t r = rename_to(part, file, LR_RENAME_REPLACE | LR_RENAME_FINISH);
     if (r != SCRIPT_OK)
         keep_error(why);
