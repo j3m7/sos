@@ -40,3 +40,21 @@ void lua_sandbox_text_only(lua_State *L) {
     }
     lua_pop(L, 1);
 }
+
+// getmetatable(object), false for a userdata that has one. Upvalue 1: Lua's getmetatable.
+static int l_getmetatable(lua_State *L) {
+    if (lua_type(L, 1) == LUA_TUSERDATA && lua_getmetatable(L, 1)) {
+        lua_pushboolean(L, 0);
+        return 1;
+    }
+    lua_pushvalue(L, lua_upvalueindex(1));
+    lua_insert(L, 1);
+    lua_call(L, lua_gettop(L) - 1, 1);
+    return 1;
+}
+
+void lua_sandbox_metatables(lua_State *L) {
+    lua_getglobal(L, "getmetatable");
+    lua_pushcclosure(L, l_getmetatable, 1);
+    lua_setglobal(L, "getmetatable");
+}

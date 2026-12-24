@@ -185,6 +185,9 @@ set_source_files_properties(${LUA_SOURCES} PROPERTIES
 # lcorolib.c's resume and close go through lua_core1.c, which keeps the running thread for the
 # stop check's tick (#1431, lua_port.h).
 set_source_files_properties(${LUA_ROOT}/lcorolib.c PROPERTIES COMPILE_DEFINITIONS SOS_LUA_COROLIB)
+# ltablib.c's loops check for a stop (src/lua/lua_tab.h).
+set_property(SOURCE ${LUA_ROOT}/ltablib.c APPEND PROPERTY COMPILE_OPTIONS
+    "-include;${CMAKE_CURRENT_SOURCE_DIR}/src/lua/lua_tab.h")
 
 # zlib (lib/zlib by default; cmake/zlib.cmake): gunzip and zcat (src/files/gz.c), gzip
 # (src/files/gzw.c).
@@ -551,6 +554,7 @@ set(SOS_SOURCES_LUA
     src/lua/lua_json.c
     src/lua/lua_la.c            # sos.la
     src/lua/lua_sandbox.c
+    src/lua/lua_tab.c
     src/lua/lua_script.c
     src/lua/lua_stdin.c
     src/lua/lua_dir.c

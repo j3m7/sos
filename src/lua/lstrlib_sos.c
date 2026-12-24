@@ -399,6 +399,9 @@ void sos_lua_match_tick (lua_State *L);
 #endif
 __attribute__((weak)) void sos_lua_match_tick (lua_State *L) { (void)L; }
 CORE1_STATIC_LUA static unsigned sos_match_ticks;	/* since the last call */
+/* the plain search (lmemfind) checks once it has compared about this many bytes */
+#define SOS_FIND_TICK	65536
+CORE1_STATIC_LUA static size_t sos_find_bytes;	/* since the last call */
 
 
 #define L_ESC		'%'
@@ -696,7 +699,7 @@ static const char *match (MatchState *ms, const char *s, const char *p) {
 
 
 
-static const char *lmemfind (const char *s1, size_t l1,
+static const char *lmemfind (lua_State *L, const char *s1, size_t l1,
                                const char *s2, size_t l2) {
   if (l2 == 0) return s1;  /* empty strings are everywhere */
   else if (l2 > l1) return NULL;  /* avoids a negative 'l1' */
@@ -711,6 +714,11 @@ static const char *lmemfind (const char *s1, size_t l1,
       else {  /* correct 'l1' and 's1' to try again */
         l1 -= ct_diff2sz(init - s1);
         s1 = init;
+        sos_find_bytes += l2 + 1;  /* SOS: a stop check in the plain search */
+        if (l_unlikely(sos_find_bytes >= SOS_FIND_TICK)) {
+          sos_find_bytes = 0;
+          sos_lua_match_tick(L);
+        }
       }
     }
     return NULL;  /* not found */
@@ -815,7 +823,7 @@ static int str_find_aux (lua_State *L, int find) {
   /* explicit request or no special characters? */
   if (find && (lua_toboolean(L, 4) || nospecials(p, lp))) {
     /* do a plain search */
-    const char *s2 = lmemfind(s + init, ls - init, p, lp);
+    const char *s2 = lmemfind(L, s + init, ls - init, p, lp);
     if (s2) {
       lua_pushinteger(L, ct_diff2S(s2 - s) + 1);
       lua_pushinteger(L, cast_st2S(ct_diff2sz(s2 - s) + lp));

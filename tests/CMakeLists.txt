@@ -1640,7 +1640,10 @@ if (EXISTS ${LUA_ROOT}/lua.h)
               lstate lstring ltable ltm lundump lvm lzio lauxlib lbaselib ltablib lmathlib)
         list(APPEND LUA_HOST_SOURCES ${LUA_ROOT}/${f}.c)
     endforeach()
-    list(APPEND LUA_HOST_SOURCES ${SOS_ROOT}/src/lua/lstrlib_sos.c)
+    list(APPEND LUA_HOST_SOURCES ${SOS_ROOT}/src/lua/lstrlib_sos.c ${SOS_ROOT}/src/lua/lua_tab.c)
+    # ltablib.c's loops check for a stop, as in the firmware (src/lua/lua_tab.h).
+    set_source_files_properties(${LUA_ROOT}/ltablib.c PROPERTIES COMPILE_OPTIONS
+        "-include;${SOS_ROOT}/src/lua/lua_tab.h")
     add_library(lua_host STATIC ${LUA_HOST_SOURCES})
     target_include_directories(lua_host PUBLIC ${LUA_ROOT} PRIVATE ${SOS_ROOT}/src)
     target_compile_options(lua_host PRIVATE -w)     # Lua's own code, not ours to warn about

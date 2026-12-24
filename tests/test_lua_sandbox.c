@@ -104,10 +104,36 @@ TEST(the_language_is_lua_5_5) {
     CHECK(!strcmp(run("out = tostring(pcall(collectgarbage, 'setpause', 200))"), "false"));
 }
 
+// SOS's objects are userdata: a script doesn't get their metatables. Tables and strings as in Lua.
+TEST(userdata_keep_their_metatables) {
+    lua_State *L = luaL_newstate();
+    luaL_requiref(L, LUA_GNAME, luaopen_base, 1);
+    luaL_requiref(L, LUA_STRLIBNAME, luaopen_string, 1);
+    lua_pop(L, 2);
+    lua_sandbox_metatables(L);
+    lua_newuserdatauv(L, 8, 0);
+    luaL_newmetatable(L, "an object");
+    lua_setmetatable(L, -2);
+    lua_setglobal(L, "object");
+    lua_newuserdatauv(L, 8, 0);
+    lua_setglobal(L, "bare");
+    int r = luaL_dostring(L,
+        "assert(getmetatable(object) == false and getmetatable(bare) == nil) "
+        "local mt = {} assert(getmetatable(setmetatable({}, mt)) == mt and getmetatable({}) == nil) "
+        "assert(getmetatable(setmetatable({}, {__metatable = 'locked'})) == 'locked') "
+        "assert(getmetatable('').__index == string and getmetatable(1) == nil) "
+        "local ok, e = pcall(getmetatable) assert(not ok and e:find('value expected'))");
+    if (r != LUA_OK)
+        printf("%s\n", lua_tostring(L, -1));
+    CHECK(r == LUA_OK);
+    lua_close(L);
+}
+
 TEST_MAIN(
     RUN(the_language_is_lua_5_5);
     RUN(binary_chunks_are_refused);
     RUN(modes_other_than_text_are_refused);
     RUN(string_dump_is_gone);
     RUN(text_still_loads);
+    RUN(userdata_keep_their_metatables);
 )

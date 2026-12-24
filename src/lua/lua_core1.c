@@ -2062,6 +2062,7 @@ static void open_libs(lua_State *L) {
     lua_pushnil(L);
     lua_setglobal(L, "loadfile");
     lua_sandbox_text_only(L);           // `load` text only, no string.dump (#476)
+    lua_sandbox_metatables(L);          // SOS's objects keep their metatables
 }
 
 // The state's libraries and the timers' table, under lua_pcall: allocating them can fail.
