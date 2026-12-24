@@ -47,15 +47,18 @@ static inline __attribute__((always_inline)) bool fault_of_program(uint32_t exc_
     return (exc_return & EXC_RETURN_PSP) || !(exc_return & EXC_RETURN_SECURE);
 }
 
-// The task that faulted could only have harmed its own memory: core 1, its MPU on, in the task's
-// own code (not an interrupt handler), and not a late report, which may be from before that. A program's
-// late report counts as its own: nothing privileged is pending when it is entered (the switch waits for
-// that), and a program must not be able to reset the chip.
+// The task that faulted could only have harmed its own memory: core 1, its MPU on, not in an interrupt
+// handler, and
+// - for a task held by the MPU itself (Lua's), not a late report, which may be from before that;
+// - for one that runs an unprivileged program (`program`), a fault of the program's, late or not: a
+//   program must not be able to reset the chip. The runner beside it is privileged and may write
+//   everything, so its own fault is never contained.
 static inline __attribute__((always_inline)) bool fault_containable(unsigned core,
                                                                      uint32_t exc_return,
-                                                                     uint32_t cfsr, bool mpu_on) {
+                                                                     uint32_t cfsr, bool mpu_on,
+                                                                     bool program) {
     return core == 1 && mpu_on && (exc_return & EXC_RETURN_THREAD) &&
-           (!(cfsr & CFSR_IMPRECISERR) || fault_of_program(exc_return));
+           (program ? fault_of_program(exc_return) : !(cfsr & CFSR_IMPRECISERR));
 }
 
 // The exception frame (r0-r3, r12, lr, pc, xpsr) was pushed, and is all in [lo, hi). One from the

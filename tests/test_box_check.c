@@ -30,6 +30,8 @@ TEST(memory_that_can_not_be_protected_is_refused) {
     CHECK(!box_regions(&t, &m));
     m = mem, m.code.end = m.code.start;
     CHECK(!box_regions(&t, &m));
+    m = mem, m.data.end = m.data.start;
+    CHECK(!box_regions(&t, &m));
     m = mem, m.data.end = m.data.start - 32;
     CHECK(!box_regions(&t, &m));
 }
@@ -65,6 +67,9 @@ TEST(only_a_program_s_own_frame) {
     CHECK_EQ(box_frame(&mem, mem.data.start, 0xfffffff9), 0);       // the main stack
     CHECK_EQ(box_frame(&mem, mem.data.start, 0xfffffff1), 0);       // from a handler
     CHECK_EQ(box_frame(&mem, mem.data.start, 0xffffffbd), 0);       // Non-secure
+    // Only the two values the hardware gives here: any other bit changed is refused.
+    for (unsigned bit = 0; bit < 32; bit++)
+        CHECK_EQ(box_frame(&mem, mem.data.start, 0xfffffffdu ^ 1u << bit), bit == 4 ? 104 : 0);
 }
 
 TEST_MAIN(
