@@ -16,6 +16,9 @@
 //   lists as a date of 0 with a time of 0 does (the user's decision of 2026-12-12, ext4.md §8,
 //   SFTP), and each entry gives its own mode, uid and gid (docs/design/permissions.md §10): the
 //   card's files here are root's, 0644.
+// - An entry isn't looked up by its path, yet a right taken away from the directory hides the
+//   attributes in a listing already open, from the next reply on.
+// - Listings left half way, two at once, and names removed meanwhile.
 // - A failed allocation while a READDIR is answered, any one of them, never answers EOF for a
 //   directory that has entries, and keeps nothing: ASan and LeakSanitizer see what is left.
 
@@ -131,6 +134,14 @@ static void stat_path(uint32_t id, const char *path) {
     uint8_t b[300];
     uint8_t *p = putstr(b, path, strlen(path));
     sftp(17, id, b, (size_t)(p - b));               // STAT
+}
+
+static void chmod_path(uint32_t id, const char *path, uint32_t mode) {
+    uint8_t b[300];
+    uint8_t *p = putstr(b, path, strlen(path));
+    p = put32(p, 4);                                // PERMISSIONS
+    p = put32(p, mode);
+    sftp(9, id, b, (size_t)(p - b));                // SETSTAT
 }
 
 static void open_read(uint32_t id, const char *path) {
@@ -767,6 +778,58 @@ TEST(a_listing_needs_read_and_search_on_the_directory) {
     }
 }
 
+// The right to search the directory is asked again for each reply: once it is gone (here by the
+// owner's own chmod; back again after it), the names come without attributes.
+TEST(a_right_taken_away_hides_the_attributes) {
+    nmsgs = 0;
+    invalid_once_open = false;
+    sftp_session();
+    opendir(1, "/d");
+    readdir(2);
+    chmod_path(3, "/d", 0600);
+    readdir(4);
+    chmod_path(5, "/d", 0700);
+    readdir(6);
+    sh_begin(SH_LOGGED_IN);
+    sh_server()->sftp_step_cb = step_cb;            // uid 1000
+    big_dir(FILES);
+    CHECK_EQ(fs_set_owner(&FS_SYSTEM, "/d", 1000, 1000), FS_OK);
+    send_all();
+    collect();
+    CHECK_EQ(status_of(3), FX_OK);
+    CHECK_EQ(status_of(5), FX_OK);
+    char text[4096];
+    name_text(2, text, sizeof(text));
+    CHECK_EQ(count_of(text, "|flags=15 "), WOLFSSH_MAX_SFTP_READDIR);
+    name_text(4, text, sizeof(text));
+    CHECK_EQ(count_of(text, "|flags=0\n"), WOLFSSH_MAX_SFTP_READDIR);
+    CHECK_EQ(count_of(text, "|----------"), WOLFSSH_MAX_SFTP_READDIR);
+    name_text(6, text, sizeof(text));
+    CHECK_EQ(count_of(text, "|flags=15 "), FILES - 2 * WOLFSSH_MAX_SFTP_READDIR);
+    sh_server()->sftp_step_cb = NULL;
+    sh_end();
+}
+
+// A name whose whole path is past wolfSSH's 256 bytes has its attributes too (its own readdir
+// gave none).
+TEST(a_long_name_has_its_attributes) {
+    nmsgs = 0;
+    sftp_session();
+    opendir(1, "/home");
+    readdir(2);
+    sh_begin(SH_LOGGED_IN);
+    char path[300];
+    snprintf(path, sizeof(path), "/home/%0*d", 250, 7);     // 256 bytes
+    CHECK_EQ(fs_mem_put(path, "hello", 5), FS_OK);
+    send_all();
+    collect();
+    char text[4096];
+    name_text(2, text, sizeof(text));
+    const char *line = strstr(text, path + 6);
+    CHECK(line && strstr(line, "|flags=15 size=5 "));
+    sh_end();
+}
+
 // A name of one letter at the root is what it is (wolfsftp.c's own readdir asked for its
 // attributes by its path, "/u", which a STAT takes for a directory).
 TEST(a_one_letter_name_at_the_root_lists_as_it_is) {
@@ -787,7 +850,7 @@ TEST(a_one_letter_name_at_the_root_lists_as_it_is) {
 }
 
 #ifndef SOS_EXT4_TWIN_TEST
-// An entry costs one read of the directory and no lookup by its path; a read that fails is a
+// An entry costs one read of the directory and no lookup by its path (a reply costs one); a read that fails is a
 // FAILURE, never the end.
 TEST(an_entry_is_looked_up_once_and_a_failed_read_is_no_end) {
     for (int fails = 0; fails < 2; fails++) {
@@ -806,7 +869,7 @@ TEST(an_entry_is_looked_up_once_and_a_failed_read_is_no_end) {
         CHECK_EQ(names_in(2), WOLFSSH_MAX_SFTP_READDIR);
         CHECK_EQ(names_in(3), fails ? -1 : WOLFSSH_MAX_SFTP_READDIR);
         CHECK_EQ(status_of(3), fails ? FX_FAILURE : -1);
-        CHECK_EQ(fs_mem_calls(FS_MEM_STAT), stats);
+        CHECK_EQ(fs_mem_calls(FS_MEM_STAT), stats + 2);     // the directory, for each reply
         sh_end();
     }
 }
@@ -824,6 +887,8 @@ TEST_MAIN(
     RUN(two_listings_at_once_keep_apart);
     RUN(names_removed_during_a_listing);
     RUN(a_listing_needs_read_and_search_on_the_directory);
+    RUN(a_right_taken_away_hides_the_attributes);
+    RUN(a_long_name_has_its_attributes);
     RUN(a_one_letter_name_at_the_root_lists_as_it_is);
 #ifndef SOS_EXT4_TWIN_TEST
     RUN(an_entry_is_looked_up_once_and_a_failed_read_is_no_end);
