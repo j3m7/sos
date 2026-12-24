@@ -24,6 +24,7 @@
 #include "lua/lua_bridge.h"
 #include "lua/lua_mem.h"
 #include "test.h"
+#include "tlsf.h"
 
 #define POOL (3 * 1024 * 1024)
 static _Alignas(16) uint64_t region[POOL / sizeof(uint64_t)];
@@ -154,17 +155,17 @@ TEST(a_fragmented_arena_refuses_and_keeps_the_old_block) {
 // A freed block serves the next request of its size, whatever the size: a script makes and drops
 // small objects all the time, and an arena that can't use their holes again fills up with them.
 static void reuse(bool psram) {
-    for (size_t n = 1; n <= 200; n++) {
-        begin(32 * 1024, psram);
+    for (size_t n = 1; n <= 3000; n += n < 600 ? 1 : 37) {
+        begin(64 * 1024, psram);
         static void *b[4096];
         int all = 0;
         while (all < 4096 && (b[all] = lua_mem_alloc(&m, NULL, 0, n)) != NULL) {
             CHECK_EQ((uintptr_t)b[all] % (2 * sizeof(size_t)), 0);
             all++;
         }
-        CHECK(all > 100 && all < 4096);
+        CHECK(all > 10 && all < 4096);
         // What a block costs beside its bytes: its header and the rounding to the alignment.
-        CHECK((size_t)all * (n + 4 * sizeof(size_t)) > 31 * 1024);
+        CHECK((size_t)all * (n + 4 * sizeof(size_t)) + n > 63 * 1024);
         for (int i = 0; i < all; i += 2)
             lua_mem_alloc(&m, b[i], n, 0);
         int again = 0;
@@ -176,6 +177,52 @@ static void reuse(bool psram) {
 }
 TEST(a_freed_block_is_used_again) {
     both(reuse);
+}
+
+// Mixed sizes made, grown and dropped for long in an arena half full of what stays: what the
+// arena has free stays usable, and no block's bytes are touched by another.
+static void churn(bool psram) {
+    begin(128 * 1024, psram);
+    static struct { uint8_t *at; size_t n; uint8_t v; } h[400];
+    memset(h, 0, sizeof(h));
+    uint32_t r = 7;
+    size_t held = 0;
+    int refused = 0;
+    for (int k = 0; k < 300000; k++) {
+        r = r * 1103515245u + 12345u;
+        unsigned i = (r >> 16) % 400;
+        r = r * 1103515245u + 12345u;
+        size_t n = 1 + (r >> 12) % ((r >> 28) ? 200 : 2500);
+        if (h[i].at) {
+            CHECK(h[i].at[0] == h[i].v && h[i].at[h[i].n - 1] == h[i].v);
+            if ((r >> 8) & 1) {
+                lua_mem_alloc(&m, h[i].at, h[i].n, 0);
+                held -= h[i].n;
+                h[i].at = NULL;
+                continue;
+            }
+        }
+        size_t was = h[i].at ? h[i].n : 0;
+        if (held - was + n > 88 * 1024)
+            continue;
+        uint8_t *p = lua_mem_alloc(&m, h[i].at, was, n);
+        if (!p) {
+            refused++;
+            continue;
+        }
+        CHECK(in_arena(p, n));
+        CHECK(!was || (p[0] == h[i].v && p[(was < n ? was : n) - 1] == h[i].v));
+        h[i].at = p, h[i].n = n, h[i].v = (uint8_t)k;
+        memset(p, h[i].v, n);
+        held += n - was;
+    }
+    CHECK_EQ(refused, 0);
+    CHECK_EQ(m.used, held);
+    CHECK_EQ(tlsf_check(m.tlsf), 0);
+    end();
+}
+TEST(long_churn_leaves_the_arena_usable) {
+    both(churn);
 }
 
 static lua_State *state(void) {
@@ -314,6 +361,7 @@ TEST_MAIN(
     RUN(every_block_is_in_the_arena);
     RUN(a_fragmented_arena_refuses_and_keeps_the_old_block);
     RUN(a_freed_block_is_used_again);
+    RUN(long_churn_leaves_the_arena_usable);
     RUN(a_lua_state_runs_in_the_arena);
     RUN(a_psram_start_asks_each_pool_for_its_part);
     RUN(a_psram_start_that_doesnt_fit_says_what_would);

@@ -91,7 +91,7 @@ static void *resize(lua_mem_t *m, void *ptr, size_t osize, size_t nsize) {
         if (same)
             return same;
     }
-    void *p = tlsf_malloc(m->tlsf, fit(nsize));
+    void *p = tlsf_malloc_near(m->tlsf, fit(nsize));
     if (p && ptr) {
         memcpy(p, ptr, osize < nsize ? osize : nsize);
         tlsf_free(m->tlsf, ptr);
