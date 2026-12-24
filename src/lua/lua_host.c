@@ -1311,7 +1311,10 @@ void lua_host_poll(bool main_loop) {
         out_drop();
         shell_hide_input(sh);
         shell_question_drop(sh, repl_answer);
-        shell_eprintf(sh, "lua: the prompt was stopped ('lua stop')\n");
+        if (lua_left.ok)
+            shell_eprintf(sh, "lua: the prompt was stopped ('lua stop')\n");
+        else                                    // cut off (lua_host_cut()): why
+            shell_eprintf(sh, "lua: %s\n", left_error());
         shell_show_input(sh);
         finish();
         return;

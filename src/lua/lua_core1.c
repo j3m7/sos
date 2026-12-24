@@ -432,12 +432,20 @@ static int l_crash_canary(lua_State *L) {
 // sos.fault(how), test builds only: what core 1 must not be able to do, done on purpose
 // (docs/design/lua-arena.md §5.5, §5.6). "read" is allowed, and returns true; a write that gets
 // through returns false; everything else ends the script, "irq" resets the board.
+// The word past the top of core 1's stack: the heap's, neither written nor run by core 1.
+static volatile uint32_t *past_stack(void) {
+    uint32_t here;
+    volatile uint32_t *p = (volatile uint32_t *)((uintptr_t)&here & ~31u);
+    while (core1_owns((const void *)(uintptr_t)p, 4))
+        p++;
+    return p;
+}
+
 static int l_fault(lua_State *L) {
     static const char *const how[] = {"read", "bss", "block", "stack", "arena", "end", "code",
                                       "overflow", "panic", "assert", "canary", "undefined", "hang",
                                       "irq", NULL};
     const core1_mem_t *m = lua_job.mem;
-    uint32_t here;
     volatile uint32_t *p = NULL;
     switch (luaL_checkoption(L, 1, NULL, how)) {
     case 0:                                         // all of core 0's memory can be read
@@ -448,16 +456,14 @@ static int l_fault(lua_State *L) {
         return 1;
     case 1: p = (volatile uint32_t *)&core1_task.state; break;
     case 2: p = (volatile uint32_t *)(void *)(m->block - 4); break;
-    case 3:                                         // the word past the top of core 1's stack
-        p = (volatile uint32_t *)((uintptr_t)&here & ~31u);
-        while (core1_owns((const void *)(uintptr_t)p, 4))
-            p++;
+    case 3: p = past_stack(); break;
+    case 4:
+        if (m->arena < (uint8_t *)XIP_BASE + 0x01000000u || m->arena >= (uint8_t *)SRAM_BASE)
+            return luaL_error(L, "an arena in SRAM has the script's own block before it");
+        p = (volatile uint32_t *)(void *)(m->arena - 4);
         break;
-    case 4: p = (volatile uint32_t *)(void *)(m->arena - 4); break;
     case 5: p = (volatile uint32_t *)(void *)(m->arena + m->arena_len); break;
-    case 6:                                         // the arena can't be run
-        ((void (*)(void))((uintptr_t)m->arena | 1))();
-        break;
+    case 6: ((void (*)(void))((uintptr_t)past_stack() | 1))(); break;     // not refused: runs data
     case 7: fault_test("stack"); break;
     case 8: fault_test("panic"); break;
     case 9: __assert_func("", 0, NULL, "sos.fault"); break;
