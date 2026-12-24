@@ -58,6 +58,7 @@
 #include "files/sdcard.h"
 #include "fs/fs.h"
 #include "fs/fs_ext4.h"
+#include "mail/mailkey.h"
 #endif
 #if SOS_HAVE_HTTPD
 #include "httpd/httpd.h"
@@ -65,9 +66,6 @@
 #include "net/fw_cmd.h"
 #if SOS_HAVE_WIREGUARD
 #include "net/wg.h"
-#endif
-#if SOS_HAVE_MAIL
-#include "mail/mailkey.h"
 #endif
 #if SOS_HAVE_LUA
 #include "lua/lua_core1.h"
@@ -380,9 +378,7 @@ int main(void) {
     hostkey_get(&hostkey, &hostkey_len);    // now, before Wi-Fi; none yet on a board not set up
 #if SOS_HAVE_FILES
     cardkey_init();                     // the base of the key for encrypted SD cards
-#endif
-#if SOS_HAVE_MAIL
-    mailkey_init();                     // the base of the key mail passwords are sealed with
+    mailkey_init();                     // of the keys for mail passwords and users' SSH keys
 #endif
 
     // The Wi-Fi chip's driver. If it doesn't start, SOS boots on without the network (#546,

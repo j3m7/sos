@@ -330,6 +330,34 @@ second trusted key (`ssh -i <other key> $B`); skip them if you have only one.
 21. **[console]** `attach`
     You should see: `attach: SSH sessions only`.
 
+### Connecting to other machines
+
+`$H` is this machine's address as the board sees it, with an SSH server you can log in to; a
+second SOS board does as well for everything but the commands (it refuses them).
+
+1. **[ssh]** `ssh-keygen`, then `ssh-keygen` again, then `ls -l /home/<you>/.ssh` (root: `/var/conf/ssh`)
+   You should see: a public line `ssh-ed25519 AAAA... <you>@<board>`; the second refused, there
+   being a key already; `id_ed25519.sos` with `-rw-------`.
+2. **[host]** Add that line to `~/.ssh/authorized_keys`, and show the host's own fingerprint:
+   `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub`
+3. **[ssh]** `ssh <login>@$H uname -a`
+   You should see: the same fingerprint, and the question. Answer `no`: `Not trusted`. Again with
+   `yes`: the command's output, with no password asked. Again: the output at once, no question.
+4. **[ssh]** `ssh <login>@$H 'echo out; echo err >&2; exit 3' > /tmp.txt`, then `cat /tmp.txt`
+   You should see: `err` and `ssh: the command's status is 3` on the screen, `out` in the file.
+   `rm /tmp.txt`.
+5. **[ssh]** `ssh nobody@$H true`
+   You should see: `nobody@$H's password: `, nothing shown as you type, `Wrong password.` and
+   three tries. Ctrl-C at the question ends it.
+6. **[ssh]** `ssh-keygen -F $H`, then `edit /home/<you>/.ssh/known_hosts` and change a letter in the middle of the
+   key; `ssh <login>@$H true`
+   You should see: the line; then `THE KEY OF ... HAS CHANGED` and a refusal, with no question.
+   `ssh-keygen -R $H` takes the line out, and the next `ssh` asks again.
+7. **[ssh]** `ssh <login>@$H 'head -c 3000000 /dev/urandom' | sha256sum`, and `mem` in another session meanwhile
+   You should see: a hash, the board usable meanwhile, and the heap back where it was afterwards.
+8. **[root]** `dmesg -f auth | tail 5`
+   You should see: `ssh: to <login>@...: logged in (key), by ...` for each login.
+
 ## 6. Messages between sessions
 
 Keep one SSH session open beside the console.

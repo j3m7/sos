@@ -1667,6 +1667,40 @@ if (EXISTS ${WOLFSSL_ROOT}/wolfcrypt/src/aes.c AND EXISTS ${WOLFSSH_ROOT}/src/in
     target_link_libraries(test_wolfssh_host PRIVATE wolfssh_host)
     add_test(NAME wolfssh_host COMMAND test_wolfssh_host)
 
+    # The SSH client (docs/design/ssh-client.md): its plain parts, and its connection against
+    # wolfSSH's server and OpenSSH's sshd (tests/sshc_rig.h; skipped without one).
+    set(SSHC_CORE_SRC ${SOS_ROOT}/src/core/seal.c ${SOS_ROOT}/src/core/keyprov.c
+        ${SOS_ROOT}/src/core/config.c ${SOS_ROOT}/src/core/pins.c)
+    set(SSHC_KEY_SRC ${SOS_ROOT}/src/ssh/sshc_target.c ${SOS_ROOT}/src/ssh/sshc_known.c
+        ${SOS_ROOT}/src/ssh/sshc_key.c ${SSHC_CORE_SRC})
+    set(SSHC_SRC ${SSHC_KEY_SRC} ${SOS_ROOT}/src/ssh/sshc.c ${SOS_ROOT}/src/core/heaptag.c
+        ${CMAKE_CURRENT_SOURCE_DIR}/sshc_rig.c)
+    add_executable(test_sshc_known test_sshc_known.c ${SSHC_KEY_SRC})
+    target_include_directories(test_sshc_known PRIVATE ${SOS_ROOT}/src)
+    target_link_libraries(test_sshc_known PRIVATE wolfssl_host)
+    add_test(NAME sshc_known COMMAND test_sshc_known)
+    foreach (t sshc sshc_openssh)
+        add_executable(test_${t} test_sshc.c ${SSHC_SRC})
+        target_include_directories(test_${t} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs
+            ${SOS_ROOT}/src)
+        target_link_libraries(test_${t} PRIVATE wolfssh_host)
+        add_test(NAME ${t} COMMAND test_${t})
+    endforeach()
+    target_compile_definitions(test_sshc_openssh PRIVATE SSHC_OPENSSH)
+    add_executable(test_sshc_cmd test_sshc_cmd.c ${SOS_ROOT}/src/ssh/sshc.c
+        ${SOS_ROOT}/src/ssh/sshc_cmd.c ${SOS_ROOT}/src/ssh/sshc_run.c
+        ${SOS_ROOT}/src/ssh/sshc_files.c ${SOS_ROOT}/src/ssh/sshc_keybase.c
+        ${SOS_ROOT}/src/mail/mailkey.c ${SOS_ROOT}/src/mail/mailseal.c
+        ${SOS_ROOT}/src/mail/account.c ${SOS_ROOT}/src/mail/draft.c
+        ${SSHC_KEY_SRC} ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/src/files/path.c
+        ${SOS_ROOT}/src/core/loopwake.c ${SOS_ROOT}/src/shell/rights.c
+        ${CMAKE_CURRENT_SOURCE_DIR}/sshc_rig.c ${FS_MEM_SRC})
+    target_include_directories(test_sshc_cmd PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs
+        ${SOS_ROOT}/src)
+    target_link_libraries(test_sshc_cmd PRIVATE wolfssh_host)
+    add_test(NAME sshc_cmd COMMAND test_sshc_cmd)
+    set_tests_properties(sshc_openssh PROPERTIES SKIP_RETURN_CODE 77)
+
     # `tls roots add`'s building blocks (docs/design/tls-roots-add.md §11 phase 1):
     # src/tls/certcheck.c, certchain.c and trust.c with the firmware's wolfSSL, over the
     # certificates in tests/data/certs (tools/make-cert-fixtures.sh).
@@ -2909,6 +2943,21 @@ if (TARGET wolfssh_host)
     set(SSHD_HARNESS_INCLUDE ${CMAKE_CURRENT_SOURCE_DIR}/stubs/lwip_fake
         ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src/ssh/pico-sshd/include
         ${CMAKE_CURRENT_SOURCE_DIR}/wolfssh_host)
+    # The client's side: what a server sends it, and its files.
+    sos_fuzz(sshc ${SOS_ROOT}/src/ssh/sshc_known.c ${SOS_ROOT}/src/ssh/sshc_key.c
+        ${SSHC_CORE_SRC} ${SOS_ROOT}/src/core/heaptag.c)
+    sos_fuzz_use(sshc INCLUDE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${CMAKE_CURRENT_SOURCE_DIR}
+        LINK wolfssh_host)
+    sos_fuzz(sshc_known ${SSHC_KEY_SRC})
+    sos_fuzz_use(sshc_known LINK wolfssl_host)
+    # Its recorded sessions still replay past their logins.
+    add_executable(sshc_seed_check fuzz/fuzz_sshc.c ${SOS_ROOT}/src/ssh/sshc_known.c
+        ${SOS_ROOT}/src/ssh/sshc_key.c ${SSHC_CORE_SRC} ${SOS_ROOT}/src/core/heaptag.c)
+    target_include_directories(sshc_seed_check PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs
+        ${CMAKE_CURRENT_SOURCE_DIR} ${SOS_ROOT}/src)
+    target_compile_definitions(sshc_seed_check PRIVATE SSHC_SEED_CHECK)
+    target_link_libraries(sshc_seed_check PRIVATE wolfssh_host)
+    add_test(NAME sshc_seeds COMMAND sshc_seed_check ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/sshc)
     set(sshd_harness_targets)
     sos_fuzz(sshd_tcp ${SSHD_HARNESS_SRC})
     sos_fuzz(ssh ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/ssh_server.c ${SSHD_HARNESS_SRC})

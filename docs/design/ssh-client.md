@@ -68,21 +68,27 @@ nas.example.org ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAA...
 [nas.example.org]:2222 ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTIt...
 ```
 
-Only plain names are looked up. A hashed name (`|1|...`) or one with a wildcard is passed over, as
-are comments. A `@revoked` line whose key is offered refuses it, whatever host it names; a
-`@cert-authority` line is passed over, certificates being left out.
+Names are compared as OpenSSH does: a list of patterns with `*`, `?` and `!`, or a hashed name
+(`|1|...`, HMAC-SHA1). A dot at a name's end makes no difference. A `@revoked` line whose key is
+offered refuses it, whatever host it names; one that can't be read refuses every host. Certificates being left out, a `@cert-authority` line
+isn't used; the question about a new host says how many such lines name the host, or have a name that
+can't be read. `ssh-keygen -R` leaves marked lines alone.
+
+The file is as safe as the card: on one that isn't encrypted, whoever can write the card in a
+computer can replace it, and with it what the user trusts.
 
 ### 4.2 The check
 
-It runs in wolfSSH's key callback, before the server's signature is checked and long before the
-user's name is sent:
+wolfSSH's key callback keeps the key and stops the connection there: the key exchange is
+finished, so the server has proved that it holds the key, and nothing more is read or sent. The key
+is then looked up, before the user's name has gone out:
 
 | The file says | What happens |
 |---|---|
 | This key, for this host | Goes on |
 | Other keys for this host | Refused, naming the file's line and `ssh-keygen -R` |
 | Nothing | Asked (§4.3) |
-| The file can't be read, or a line naming this host is broken or too long | Refused |
+| The file can't be read, or a line naming this host is too long or has a damaged key | Refused |
 
 The key types are Ed25519 and ECDSA (P-256, P-384, P-521); the board has no RSA for SSH. When the
 file has a host's key, only the types it has are offered to the server, so a server that added a
@@ -100,9 +106,8 @@ Its ssh-ed25519 key's fingerprint is
 Compare it with the one the host shows. Type 'yes' to trust it and go on:
 ```
 
-The key exchange is finished first, so the fingerprint is that of a server that holds the private
-key. The connection then takes nothing more from the network until the answer, and the user's
-name goes out after it. Anything but `yes` ends the connection. The key is added to the file on
+The connection takes nothing more from the network until the answer, and the user's name goes out
+after it. Anything but `yes` ends the connection. The key is added to the file on
 `yes`, by appending one line and syncing it. If that fails, the connection is refused: a key that
 can't be kept would be asked for every time, and answering without looking would become a habit.
 
@@ -112,7 +117,7 @@ file, `ssh -T` without a terminal, `| grep` and the like get the refusal and the
 ### 4.4 Without a file
 
 On a build without files, without a card, or for a user with no home, there is nowhere to keep a
-key. Everyone is refused, except on the serial console, which asks every time and says that
+key. Everyone is refused, except root on the serial console, who is asked every time and told that
 the key isn't kept.
 
 ## 5. The login
@@ -139,9 +144,9 @@ public ssh-ed25519 AAAAC3Nza... alice@sos
 sealed <base64>
 ```
 
-The private half is sealed the way a mail password is ([email-sync.md](email-sync.md) §2): a base
-key derived from the root secret at boot for this purpose alone, combined with the owner secret into the
-key-sealing key, AES-256-GCM with a random nonce. The associated data is the format's version, the user's
+The private half is sealed the way a mail password is ([email-sync.md](email-sync.md) §2): the base
+key mail's sealing derives from the root secret at boot, combined with the owner secret into a key for
+this use alone (`mailkey_derive()`), AES-256-GCM with a random nonce. The associated data is the format's version, the user's
 uid and the public key, so a file moved to another user or given another public line doesn't open.
 
 - **On another board**, or read from the card on a computer, it is of no use: the key needs this
@@ -160,23 +165,39 @@ export.
 ### 5.3 The record
 
 Each outgoing connection is logged once it is logged in or refused (`auth`: the shell's user,
-the remote user and host, how), so root can see where the board's users connect to.
+the remote user and host, how, or why not), so root can see where the board's users connect to. A
+login where nobody could be asked says `unattended`; a scheduled task's refusal for an unknown host
+is logged like any other. So is one that came to nothing before the connection: known hosts that can't be read,
+no card or home, too little memory, or another connection at that moment. What the user stops, with Ctrl-C or with
+"no" to the question about the host's key, isn't logged.
+
+### 5.4 Scripts
+
+Whatever runs commands as a user can use that user's key: a cron line, or a script the user starts
+(`sh <file>`). Nothing asks before it does. So can root, who can run commands as anyone. The log says which logins
+nobody was asked about.
 
 ## 6. Memory and admission
 
-An SSH connection costs about 51 KB when idle and up to 100 KB in a transfer (the server's figures),
+An SSH connection needs about 40 KB when idle and about 55 KB in the first key exchange (calculated
+from the sizes of what it allocates; not measured on a board), and is admitted with room for 100 KB,
 from a heap of about 330 KB shared with up to three incoming sessions, TLS and Lua. So:
 
-- One outgoing connection at a time on the board. A second is refused, naming the shell that has it.
+- One outgoing connection at a time on the board. A second is refused, naming the user and shell that
+  have it and the command, not the host.
   One waiting at a question for five minutes can be taken over, by the shell's usual rule
   (`shell_question_taken()`).
 - It takes one of the connection slots HTTPS requests use, since it uses their transport (§7).
-- It starts only if the heap has room for the whole of it above the reserve every feature leaves,
-  and one block large enough for its largest buffer; otherwise `not enough free memory for an SSH
-  connection` before anything is sent.
+- It starts only if the heap has room for the whole of it (100 KB) above the reserve every
+  feature leaves (64 KB), and one block large enough for its largest buffer; otherwise
+  `not enough free memory for an SSH connection` before anything is sent.
 - The receive window is 16 KB for the channel and the small TCP one, so what a server can make the
   board hold is bounded whatever it sends. Packets are at most 8 KB until the login, as for the server,
   and also after it: the board never announces more than 4 KB of data in one.
+- What waits to be sent is bounded too. With more than 6 KB of it nothing is taken from the network,
+  and nothing new is sent before what waits has gone. Up to 6 KB, reading goes on, so two sides that
+  each wait for the other to read don't stop for good. Above 24 KB, or when the server has taken
+  nothing for 60 s, the connection ends.
 - The transfer's own buffers are allocated once, at its start.
 
 ## 7. How it runs
@@ -207,11 +228,14 @@ heap use of its own.
 | An SFTP answer | 5 KB; one larger, or with an id never sent, ends the connection |
 | A file name from the server | 255 bytes, and never used as a local name unless `path_remote_name_check()` takes it |
 | No byte during a transfer | 60 s |
+| It takes nothing while more than 6 KB wait | 60 s |
+| A command (`ssh <host> <command>`) | no limit |
 | `ls` | 2,000 names |
 | A download | what the card has room for; no size the server states is allocated |
 
-An interactive session has no time limit. One whose server is gone ends when TCP gives up, or
-at once with `~.`.
+A command and an interactive session have no time limit. After a minute in which nothing was sent, a
+message that asks for no answer goes out, so that TCP finds out when the server is gone; `~.` ends a
+session at once.
 
 ## 8. The terminal
 
@@ -262,4 +286,11 @@ hybrid with X25519, which is on. Any of them can be added without changing a fil
 
 ## 11. Built
 
-Nothing yet.
+- The connection, known hosts, `ssh-keygen`, both logins and `ssh <host> <command>`:
+  `src/ssh/sshc.c` (the connection), `sshc_run.c` (what the commands share: the questions),
+  `sshc_cmd.c`, `sshc_known.c`, `sshc_key.c`, `sshc_keybase.c`, `sshc_files.c`, `sshc_target.c`.
+  wolfSSH has one patch for it (`src/ssh/patches/wolfssh-client.patch`): the login can wait for a
+  password, a client limits a packet's size, and two functions keep their large buffers on the heap,
+  the stack being 8 KB.
+
+Not yet: `scp`, `sftp`, the interactive session.

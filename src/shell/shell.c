@@ -117,6 +117,7 @@
 #include "net/wifistat.h"
 #include "ssh/hostkey.h"
 #include "ssh/ssh_cmd.h"
+#include "ssh/sshc_cmd.h"
 #include "ssh/sshd.h"
 #include "time/nts.h"
 #include "time/time_cmd.h"
@@ -350,6 +351,7 @@ static void cmd_help(shell_t *sh) {
     shell_printf(sh, "net               Wi-Fi and IP status\n");
     shell_printf(sh, "ping <host> [n]   is the host reachable? n echo requests, default 4 (Ctrl-C stops)\n");
     shell_printf(sh, "ssh               SSH server status\n");
+    sshc_help(sh);
     shell_printf(sh, "who               who is logged in, and who is in the chat\n");
     shell_printf(sh, "wall <message>    send a message to every other shell\n");
     shell_printf(sh, "chat              talk with the others in the chat room (Ctrl-D leaves)\n");
@@ -3179,7 +3181,6 @@ static const shell_cmd_t commands[] = {
 #endif
     {"net", net_command, NULL, NULL, 0},
     {"ping", ping_command, NULL, SHELL_VALUES_OF(ping_hosts), 0},
-    {"ssh", ssh_command, NULL, NULL, 0},
     {"attach", NULL, attach_command, SHELL_VALUES_OF(attach_labels), SHELL_SCREEN},
     {"who", chat_cmd_who, NULL, NULL, 0},
     {"wall", chat_cmd_wall, NULL, NULL, 0},
@@ -3253,6 +3254,7 @@ static const shell_cmd_t commands[] = {
 #undef END
 
 static const shell_cmd_t *const command_tables[] = {commands, console_commands, fw_commands,
+                                                      sshc_commands,
 #if SOS_HAVE_FILES
                                                       files_commands, ls_commands, rm_commands,
                                                       du_commands, modes_commands, tail_commands,

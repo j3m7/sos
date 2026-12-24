@@ -194,6 +194,9 @@ extern "C"
    bytes (src/ssh/patches/wolfssh-preauth-packet.patch). The largest then, a client's KEXINIT,
    is about 2 KB: logins are by Ed25519 or ECDSA key only. */
 #define WOLFSSH_PREAUTH_MAX_PACKET_SZ 8192
+/* The SSH client's limit, for its whole session (src/ssh/patches/wolfssh-client.patch): a server's
+   data packets keep to the DEFAULT_MAX_PACKET_SZ it is told. */
+#define WOLFSSH_CLIENT_MAX_PACKET_SZ 8192
 
 #if 0
 extern time_t ssh_server_my_time(time_t *);
