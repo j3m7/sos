@@ -26,6 +26,28 @@ static uint32_t word(const uint8_t *p) {
     return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24;
 }
 
+// The words of the last block, in order. Past its end they are 0, which is no item, and `at` stays.
+typedef struct {
+    const uint8_t *b;
+    uint32_t words, at;
+} reader_t;
+
+static uint32_t next(reader_t *r) {
+    if (r->at >= r->words)
+        return 0;
+    uint32_t v = word(r->b + 4 * (size_t)r->at);
+    r->at++;
+    return v;
+}
+
+static const uint8_t *skip(reader_t *r, uint32_t n) {       // NULL: not so many are left
+    if (r->words - r->at < n)
+        return NULL;
+    const uint8_t *p = r->b + 4 * (size_t)r->at;
+    r->at += n;
+    return p;
+}
+
 updimg_result_t updimg_parse(const uint8_t *head, const uint8_t *tail, uint32_t size,
                              uint32_t limit, updimg_t *out) {
     if (size < UPDIMG_MIN || size > limit || size % 4)
@@ -45,34 +67,25 @@ updimg_result_t updimg_parse(const uint8_t *head, const uint8_t *tail, uint32_t 
     uint32_t def = first + word(head + first + 12);     // wraps for a link backwards
     if (def % 4 || def < UPDIMG_HEAD || def >= size || size - def > UPDIMG_TAIL || size - def < 28)
         return UPDIMG_SHAPE;
-    const uint8_t *b = tail + (UPDIMG_TAIL - (size - def));
-    uint32_t words = (size - def) / 4, at = 0;
-#define NEXT() word(b + 4 * at++)
-#define ROOM(n) (words - at >= (n))     // at never passes words
-    if (NEXT() != MARKER_START)
+    reader_t r = {tail + (UPDIMG_TAIL - (size - def)), (size - def) / 4, 0};
+    if (next(&r) != MARKER_START)
         return UPDIMG_NOT_IMAGE;
-    uint32_t type = NEXT();
+    uint32_t type = next(&r);
     bool is_signed = (type & ~TRIAL) == IMAGE_DEF_SIGNED;
     if (!is_signed && (type & ~TRIAL) != IMAGE_DEF)
         return UPDIMG_NOT_IMAGE;
-    if (is_signed) {
-        if (!ROOM(5) || NEXT() != VECTOR_TABLE || NEXT() != FLASH_BASE || NEXT() != ENTRY_POINT)
-            return UPDIMG_SHAPE;
-        uint32_t pc = NEXT(), sp = NEXT();
-        if (sp != word(head) || pc != word(head + 4))
-            return UPDIMG_SHAPE;
-    }
+    if (is_signed && (next(&r) != VECTOR_TABLE || next(&r) != FLASH_BASE ||
+                      next(&r) != ENTRY_POINT || next(&r) != word(head + 4) ||
+                      next(&r) != word(head)))
+        return UPDIMG_SHAPE;
 
     // The load map: each entry's bytes start where the one before ended. Offsets count from the
     // item itself.
-    if (!ROOM(1))
-        return UPDIMG_SHAPE;
-    uint32_t map = def + 4 * at, item = NEXT(), loads = item >> 24, covered = 0;
-    if (loads < 1 || loads > LOADS_MAX || item != (0x06u | (1 + 3 * loads) << 8 | loads << 24) ||
-        !ROOM(3 * loads))
+    uint32_t map = def + 4 * r.at, item = next(&r), loads = item >> 24, covered = 0;
+    if (loads < 1 || loads > LOADS_MAX || item != (0x06u | (1 + 3 * loads) << 8 | loads << 24))
         return UPDIMG_SHAPE;
     for (uint32_t i = 0; i < loads; i++) {
-        uint32_t from = NEXT(), to = NEXT(), len = NEXT();
+        uint32_t from = next(&r), to = next(&r), len = next(&r);
         // (From 0 would be "fill with zeros", and is no offset of a byte in the file.)
         if (!from || map + from != covered || len % 4 || !len || len > def - covered ||
             (i == 0 && to != FLASH_BASE))
@@ -82,28 +95,20 @@ updimg_result_t updimg_parse(const uint8_t *head, const uint8_t *tail, uint32_t 
     if (covered != def)
         return UPDIMG_SHAPE;
 
-    if (!ROOM(2) || NEXT() != HASH_DEF)
+    uint32_t hash_def = next(&r), counted = next(&r);
+    if (hash_def != HASH_DEF || counted != r.at)        // every word up to here, its own too
         return UPDIMG_SHAPE;
-    uint32_t counted = NEXT();
-    if (counted != at)                  // every word up to here, itself included
+    uint32_t hashed = def + 4 * r.at;
+    const uint8_t *keys = NULL;
+    if (is_signed && (next(&r) != SIGNATURE || !(keys = skip(&r, 32))))
         return UPDIMG_SHAPE;
-    uint32_t hashed = def + 4 * at, keys = 0;
-    if (is_signed) {
-        if (!ROOM(33) || NEXT() != SIGNATURE)
-            return UPDIMG_SHAPE;
-        keys = at;
-        at += 32;
-    }
-    if (!ROOM(9) || NEXT() != HASH_VALUE)
+    if (next(&r) != HASH_VALUE)
         return UPDIMG_SHAPE;
-    uint32_t value = at;
-    at += 8;
-    uint32_t items = at - 1;
-    if (words - at != 3 || NEXT() != (LAST | items << 8) || NEXT() != first - def ||
-        NEXT() != MARKER_END)
+    const uint8_t *value = skip(&r, 8);
+    uint32_t items = r.at - 1;
+    if (!value || next(&r) != (LAST | items << 8) || next(&r) != first - def ||
+        next(&r) != MARKER_END || r.at != r.words)
         return UPDIMG_SHAPE;
-#undef NEXT
-#undef ROOM
     if (type & TRIAL)
         return UPDIMG_ON_TRIAL;
 
@@ -111,11 +116,11 @@ updimg_result_t updimg_parse(const uint8_t *head, const uint8_t *tail, uint32_t 
     out->size = size;
     out->hashed = hashed;
     out->flag_at = def + 7;
-    memcpy(out->hash, b + 4 * value, sizeof(out->hash));
+    memcpy(out->hash, value, sizeof(out->hash));
     out->is_signed = is_signed;
-    if (is_signed) {
-        memcpy(out->pubkey, b + 4 * keys, sizeof(out->pubkey));
-        memcpy(out->sig, b + 4 * keys + 64, sizeof(out->sig));
+    if (keys) {
+        memcpy(out->pubkey, keys, sizeof(out->pubkey));
+        memcpy(out->sig, keys + 64, sizeof(out->sig));
     }
     return UPDIMG_OK;
 }
