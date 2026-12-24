@@ -731,6 +731,14 @@ steps "status 0 without a load, and never there" "load"
 out=$(late "$tmp/key1.bin" FAKE_QUIET=1 SOS_FLASH_SERIAL= "$N")
 check 1 "picotool ended without loading" "no serial" "$out" "$?"
 steps "no serial" "load"
+# The log of picotool's output can't be written: not known, so no second load and no claim.
+rm -f "$tmp/work/load.log"
+mkdir -p "$tmp/work/load.log/x"
+out=$(late "$tmp/slot.bin" FAKE_LATE=0)
+check 1 "isn't known" "no log" "$out" "$?"
+[[ $out != *"Nothing was written"* ]] || { echo "FAIL: no log: said nothing was written"; failed=$((failed + 1)); }
+steps "no log" "load"
+rm -rf "$tmp/work/load.log"
 # A load that began and failed may have written something.
 out=$(late "$tmp/slot.bin" FAKE_LATE=0 FAKE_BEGAN_FAIL=1 FAKE_SHOWS=$plus)
 check 7 "Loading into" "a load that failed half way" "$out" "$?"

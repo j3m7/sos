@@ -289,13 +289,20 @@ in_bootsel() {
 # status 0 all the same. A load that began says "Loading into". Any other failure may have written
 # something, and ends the run.
 load_once() {
-    local status said
+    local status said st
+    rm -f "$work/load.log"
     picotool load "$@" "${ser[@]}" | tee "$work/load.log"
-    status=${PIPESTATUS[0]}
+    st=("${PIPESTATUS[@]}")
+    status=${st[0]}
     said=$(tr -s '[:space:]' ' ' < "$work/load.log")        # picotool wraps its lines
     if [[ $said == *"Loading into "* ]]; then
         [[ $status -eq 0 ]] || exit "$status"
         return 0
+    fi
+    if [[ ${st[1]} -ne 0 ]]; then
+        echo "flash: picotool's output couldn't be kept in $work/load.log, so whether it loaded" \
+            "isn't known (picotool's status: $status). Look at the board, then flash again." >&2
+        exit 1
     fi
     [[ $status -eq 0 || $said == *"Despite the reboot attempt, no accessible"* ]] || exit "$status"
     return 1
