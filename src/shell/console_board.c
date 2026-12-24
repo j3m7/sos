@@ -11,7 +11,9 @@
 #include "pico/stdio/driver.h"
 #include "pico/stdio_uart.h"
 #include "pico/stdio_usb.h"
+#include "pico/time.h"
 #include "shell/console_uart.h"
+#include "shell/login.h"
 #include "tusb.h"
 
 // "\n" goes out as "\r\n", so output may take twice its bytes: half the free buffer is offered, and
@@ -20,6 +22,8 @@ _Static_assert(CFG_TUD_CDC_TX_BUFSIZE >= 2 * SHELL_ROOM_MAX, "an empty buffer of
 
 static void (*input_fn)(void *);
 static bool uart_on;
+static bool usb_open;                   // a terminal has the port (DTR); the callback's own
+static volatile uint32_t closed_ms;     // when the last one closed it, 0 for never
 static volatile bool room_wanted;       // a job was offered less than SHELL_ROOM_MAX
 
 void console_board_init(void (*input)(void *)) {
@@ -32,8 +36,17 @@ void console_board_init(void (*input)(void *)) {
 
 int console_usb_space(void *ctx) {
     (void)ctx;
-    if (!stdio_usb_connected())         // no terminal: what is printed goes nowhere, at once
+    if (uart_on)                        // its wire paces the output, whatever USB's reader does
         return SHELL_ROOM_MAX;
+    if (!stdio_usb_connected()) {
+        // Just closed: a job waits until the console locks and holds it (console_hold.h), or the
+        // terminal is back. Later, or with none since boot, what is printed goes nowhere, at once.
+        uint32_t at = closed_ms;
+        // The + 1: `at` may be a millisecond ahead (its | 1).
+        if (at && to_ms_since_boot(get_absolute_time()) + 1 - at < 2 * LOGIN_DISCONNECT_MS)
+            return 0;
+        return SHELL_ROOM_MAX;
+    }
     room_wanted = true;                 // before the look: room that comes after it wakes the loop
     int room = (int)tud_cdc_write_available() / 2;
     if (room < SHELL_ROOM_MAX)
@@ -61,13 +74,17 @@ void tud_cdc_tx_complete_cb(uint8_t itf) {
 }
 
 // The terminal opened or closed the port (DTR). What the last one didn't read must not be there for
-// the next, who hasn't given the password; a job that waits for room needn't any more.
+// the next, who hasn't given the password: emptied at both ends, as a write cut by the closing goes
+// on into the buffer. The packet already with the USB block (64 bytes at most) can't be taken back.
 void tud_cdc_line_state_cb(uint8_t itf, bool dtr, bool rts) {
     (void)itf;
     (void)rts;
-    if (dtr)
+    if (dtr == usb_open)                // only RTS changed
         return;
+    usb_open = dtr;
     tud_cdc_write_clear();
+    if (!dtr)
+        closed_ms = to_ms_since_boot(get_absolute_time()) | 1u;     // never 0
     loop_wake(WAKE_CONSOLE_ROOM);
 }
 
@@ -84,7 +101,7 @@ void console_uart_start(void) {
 void console_uart_stop(void) {
     if (!uart_on)
         return;
-    uart_on = false;                    // first: nothing may look at a UART held in reset
+    uart_on = false;                    // first: nothing may look at it once it is in reset
     uart_tx_wait_blocking(uart_default);
     stdio_uart.set_chars_available_callback(NULL, NULL);
     stdio_uart_deinit();

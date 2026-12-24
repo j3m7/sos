@@ -419,6 +419,10 @@ add_executable(test_console_cmd test_console_cmd.c ${SOS_ROOT}/src/shell/console
     ${SOS_ROOT}/src/core/config_tlv.c ${SOS_ROOT}/src/core/pins.c)
 target_include_directories(test_console_cmd PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
 add_test(NAME console_cmd COMMAND test_console_cmd)
+add_executable(test_console_board test_console_board.c ${SOS_ROOT}/src/shell/console_board.c)
+target_include_directories(test_console_board PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/stubs/console_board ${SOS_ROOT}/src)
+add_test(NAME console_board COMMAND test_console_board)
 # src/shell/question.c: the takeover of an idle question is a recorded change that names the
 # question's own command (docs/design/users.md §8.1, §8.4).
 add_executable(test_question test_question.c ${SOS_ROOT}/src/shell/question.c ${SOS_ROOT}/src/shell/record.c)

@@ -26,11 +26,11 @@ static bool put_setting(uint8_t *list, size_t *len, size_t cap, void *arg) {
     return featrec_put(list, len, cap, FEATREC_CONSOLE_UART, &one, *(const bool *)arg ? 1 : 0);
 }
 
-// `config reset` erased the record: as on a new board.
+// `config reset` erased the record. The port stays on until the next boot: it may be the one the
+// reset was typed on, and `setup` comes next.
 static void owner_gone(void) {
     saved_on = false;
     known = true;
-    console_uart_stop();
 }
 
 void console_uart_boot(void) {
@@ -56,8 +56,11 @@ void console_help(shell_t *sh) {
 
 static void status(shell_t *sh) {
     shell_printf(sh, "usb:  on\n");
-    shell_printf(sh, "uart: %s%s\n", console_uart_running() ? "on, GP0 TX, GP1 RX, 115200 baud" : "off",
-                 known ? "" : " (the setting can't be read: dmesg says why)");
+    bool on = console_uart_running();
+    shell_printf(sh, "uart: %s%s\n", on ? "on, GP0 TX, GP1 RX, 115200 baud" : "off",
+                 !known            ? " (the setting can't be read: dmesg says why)"
+                 : on && !saved_on ? "; off from the next boot"
+                                   : "");
 }
 
 // Saved first: if that fails, nothing changes.

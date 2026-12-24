@@ -138,12 +138,13 @@ TEST(not_saved_changes_nothing) {
     is_lost = false;
 }
 
-TEST(config_reset_turns_it_off) {
+TEST(config_reset_turns_it_off_at_the_next_boot) {
     type(&root, "uart", "on", NULL);
     CHECK(running);
     gone();
-    CHECK(!running);
     record_len = 0;
+    CHECK(running);                             // its answer, and `setup`, may be on this port
+    CHECK(strstr(type(&root, NULL, NULL, NULL), "; off from the next boot") != NULL);
     int was = saves;
     type(&root, "uart", "on", NULL);            // not taken for saved already
     CHECK(running && saves == was + 1);
@@ -162,6 +163,6 @@ TEST_MAIN(
     RUN(on_is_saved_and_starts_at_boot);
     RUN(off_answers_first);
     RUN(not_saved_changes_nothing);
-    RUN(config_reset_turns_it_off);
+    RUN(config_reset_turns_it_off_at_the_next_boot);
     RUN(usage);
 )

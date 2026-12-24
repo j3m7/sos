@@ -87,7 +87,7 @@ sos# console uart on
   each byte, and SSH sessions wait with it.
 - GP0 and GP1 stay reserved for it while it is off: `pin` and the SD card-detect setting refuse
   them.
-- `config reset` turns it off. A board that was never set up can't save it.
+- `config reset` turns it off from the next boot. A board that was never set up can't save it.
 
 ### The console password
 

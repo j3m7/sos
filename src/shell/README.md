@@ -296,11 +296,12 @@ The console asks for the console password before it takes any command (issue #64
   `\n` goes out as `\r\n`. `WAKE_CONSOLE_ROOM` comes once half the buffer is free and a job was
   offered less than it could take. Output that isn't sized by the room (`help`, the log) still waits
   for the host once the buffer is full, and after 0.5 s without progress the SDK drops it.
-- A terminal that closes the port empties the buffer: the next one mustn't read it before the
-  password.
+- The buffer is emptied when a terminal closes the port and when one opens it: the next one
+  mustn't read it before the password. One packet (64 bytes) already with the USB block stays.
+  For two seconds after a close there is no room, so a job waits for the lock to hold it.
 - **UART0** runs only with `console uart on`, saved in the feature record. It has no buffer, so it
-  holds the main loop for every byte. While it is off nothing may touch its registers: it is in
-  reset.
+  holds the main loop for every byte, and paces the output for USB too. Nothing may touch its
+  registers once `console uart off` has put it in reset.
 
 ## `console_hold.c`, `holdbuf.c`: a console command behind the lock (host tested in test_login)
 

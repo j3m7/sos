@@ -13,7 +13,8 @@ DESCRIPTION
 
     'console' alone shows both.
 
-    Both ports are one console: they show the same output, either can type,
+    Both ports are one console: they show the same output (a USB
+    terminal that stops reading misses some), either can type,
     and the password opens and locks them together.
 
 A SECOND WAY IN
@@ -31,7 +32,7 @@ LIMITS
     lock locks the console.
 
     It needs a board that is set up; if it can't be saved, nothing changes.
-    'config reset' turns it off.
+    'config reset' turns it off from the next boot.
 
 SEE ALSO
     pin, setup, passwd, logout
