@@ -196,7 +196,8 @@ again (`place()`, looked at in every pass of the main loop).
 lwIP has one UDP socket pool of 4 (`MEMP_NUM_UDP_PCB`), and the tunnel holds one, so there are 5 when it is built in.
 
 Sending everything through the tunnel needs `LWIP_HOOK_IP4_ROUTE_SRC` and exceptions for NTS,
-DNS and DHCP. Left for later.
+DNS and DHCP. That is designed as a general part of the network code: [routing.md](routing.md) and
+[firewall.md](firewall.md).
 
 The interface's MTU is 1,420. lwIP derives the segment size from it (1,380), and there are no
 fragments in or out (`IP_FRAG`, `IP_REASSEMBLY` are 0), as today.
@@ -317,7 +318,7 @@ assembly goes in, not the structure.
    user, 2026-12-23).
 
 3. Version 1 with one peer and one subnet, not all traffic through the tunnel: **decided** (the
-   user, 2026-12-23).
+   user, 2026-12-23). The rest is in [routing.md](routing.md).
 4. `fetch` through the tunnel is held to the 8-segment window: **decided** (the user, 2026-12-23).
 5. Built by default: **decided** (the user, 2026-12-23). The tunnel itself starts only after
    `wg setup` and `wg on`; until then it costs about 640 bytes of static RAM and 31 KB of flash
@@ -325,4 +326,5 @@ assembly goes in, not the structure.
 
 Wanted:
 
-6. "SSH only through the tunnel": later (recommended), or in version 1.
+6. "SSH only through the tunnel": later (recommended), or in version 1. It will be a rule of the
+   filter's ([firewall.md](firewall.md)).
