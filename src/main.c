@@ -42,6 +42,9 @@
 #include "core/settings.h"
 #include "core/stackguard.h"
 #include "core/stackmon.h"
+#ifdef SOS_UPDATE_INSTALL
+#include "core/updrun.h"
+#endif
 #include "core/wdog.h"
 #include "core/load.h"
 #include "core/loopwake.h"
@@ -74,6 +77,7 @@
 #include "net/netrand.h"
 #include "net/wifi.h"
 #include "shell/console_hold.h"
+#include "shell/console_uart.h"
 #include "shell/login.h"
 #include "shell/pin_cmd.h"
 #include "shell/shell.h"
@@ -146,6 +150,8 @@ static const shell_io_t console_io = {
     .write = console_write,
     .logout = console_logout,   // locks the console again (shell/login.h)
     .crlf = false,
+    .write_space = console_usb_space,
+    .room_wake = console_usb_wake,
     .console = true,            // physical access: the channel of a root shell (shell_is_root())
 };
 
@@ -231,7 +237,7 @@ static void log_last_reset(void) {
 // SDK's stdio_usb defines neither). A pulled cable isn't seen by itself (VBUS detection is forced
 // on), but the next host's enumeration is: the main loop locks an open console on each change.
 static volatile uint32_t usb_link_events;
-void tud_mount_cb(void) { usb_link_events++; loop_wake(WAKE_CONSOLE); }
+void tud_mount_cb(void) { console_usb_mounted(); usb_link_events++; loop_wake(WAKE_CONSOLE); }
 void tud_umount_cb(void) { usb_link_events++; loop_wake(WAKE_CONSOLE); }
 
 // The main loop's sleep (core/loopwake.h): the SDK's clock, and one wait for an event or until
@@ -290,18 +296,13 @@ static bool console_typing(uint32_t own) {
     (void)own;                          // the console's own input counts too: it may be a Ctrl-C
     if (stdio_usb_connected() && tud_cdc_available())
         return true;
-#ifdef uart_default
-    if (uart_is_readable(uart_default))
-        return true;
-#endif
-    return false;
+    return console_uart_typed();
 }
 
 int main(void) {
     stackmon_paint();
     glitchdet_boot();                   // why we last reset, before anything else changes it
-    stdio_init_all();
-    stdio_set_chars_available_callback(console_input, NULL);
+    console_board_init(console_input);  // USB; the UART once its setting can be read
     loop_typing_check(LOOP_TYPING_CONSOLE, console_typing);
     console_gate_set(true);             // the console is locked until shell/login.c says otherwise
 
@@ -316,6 +317,9 @@ int main(void) {
     wdog_start();
     resetwhy_boot();                    // why the chip reset: after the fault record and the watchdog
     log_last_reset();
+#ifdef SOS_UPDATE_INSTALL
+    updrun_boot();                      // on trial? Before anything is written to flash
+#endif
     if (!stackguard_from_trng())        // seeded before main() (core/stackguard.h)
         log_msg(SOS_LOG_KERN | SOS_LOG_WARNING, "stack guard: the TRNG gave no bits at boot; "
                 "seeded from the ring oscillator and the timer instead");
@@ -362,6 +366,7 @@ int main(void) {
     settings_init();
     featstore_init();                   // the base of the key single features' settings have
     clocks_boot();                      // the system clock it says, before anything else is started
+    console_uart_boot();                // the console on the UART's pins too, if it was turned on
     core1_tick_init();                  // core 1's timer alarm, before anything starts a task on it
     tzshow_source(saved_tz_rule);       // times on screen in the saved zone (#672)
     keysector_scrub_retired();          // an old firmware's SD device key, in the clear (#409)
@@ -487,6 +492,10 @@ int main(void) {
         health_poll();                  // one step of a background check, when one is due
         POLL_MARK("rngkeys");
         rngkeys_poll();                 // the master DRBG's hourly reseed (and trng after it)
+#ifdef SOS_UPDATE_INSTALL
+        POLL_MARK("update");
+        updrun_poll();                  // an installed image's trial: kept, or given up
+#endif
         POLL_MARK("glitchdet");
         clocks_poll();                  // a new system clock's trial
         glitchdet_poll();

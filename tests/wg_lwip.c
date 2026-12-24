@@ -83,8 +83,17 @@ static err_t wifi_output(struct netif *n, struct pbuf *p, const ip4_addr_t *to) 
     return ERR_OK;
 }
 
+static err_t wifi_arp(struct netif *n, struct pbuf *p) {
+    (void)n;
+    (void)p;                                // the announcement of our address
+    return ERR_OK;
+}
+
 static err_t wifi_init(struct netif *n) {
     n->output = wifi_output;
+    n->linkoutput = wifi_arp;
+    n->hwaddr_len = 6;
+    n->flags = NETIF_FLAG_ETHARP;           // what the filter knows Wi-Fi by (src/net/fw_in.c)
     n->mtu = 1500;
     return ERR_OK;
 }

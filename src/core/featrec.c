@@ -17,7 +17,7 @@
 #define OFF_SEQ     8
 #define OFF_LEN     12
 #define OFF_CRC     16
-#define FIELD       4                               // a field's tag and length
+#define FIELD       FEATREC_FIELD
 
 static uint32_t get(const uint8_t *p, unsigned n) {
     uint32_t v = 0;
@@ -101,15 +101,22 @@ featrec_status_t featrec_load(const featrec_store_t *store, uint8_t *list, size_
         wipe(list, plain);
         return FEATREC_UNOPENED;
     }
+    featrec_put(list, &plain, cap, FEATREC_NOTHING, NULL, 0);
     *len = plain;
     return FEATREC_OK;
 }
 
 bool featrec_save(const featrec_store_t *store, const uint8_t *list, size_t len, uint8_t *work,
                   size_t work_len) {
-    if (len > FEATREC_MAX || work_len < FEATREC_HEADER + SEALER_OVERHEAD + len ||
-        !well_formed(list, len))
+    // Something to seal: a sealer takes no empty text. Firmware that doesn't know this field keeps it
+    // as it does any other, and it is taken out when the list is loaded here.
+    static const uint8_t nothing[FIELD] = {FEATREC_NOTHING};
+    if (len > FEATREC_MAX || work_len < FEATREC_WORK(len) || !well_formed(list, len))
         return false;
+    if (!len) {
+        list = nothing;
+        len = sizeof(nothing);
+    }
     slot_t kind[2];
     uint32_t seq[2];
     size_t n[2];

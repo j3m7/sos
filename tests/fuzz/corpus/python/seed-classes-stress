@@ -1,0 +1,18 @@
+class A:
+    n = 0
+    def __init__(self, v): self.v = v; A.n += 1
+    def __eq__(self, o): return self.v == o.v
+    def __lt__(self, o): return self.v < o.v
+    def __hash__(self): return hash(self.v)
+    def __getitem__(self, i): return self.v * i
+    def __len__(self): return 3
+    @property
+    def w(self): return self.v + 1
+    @staticmethod
+    def s(x): return x
+class B(A, object):
+    def __init__(self, v): super().__init__(v)
+    def __call__(self, *a, **k): return a, k
+    def __repr__(self): return 'B(%r)' % self.v
+b = B(2)
+print(b, b == B(2), b < A(3), {b: 1}[B(2)], b[4], len(b), b.w, b(1, *[2], x=3), A.s(5), isinstance(b, A))

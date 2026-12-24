@@ -137,11 +137,11 @@ mp_obj_t mp_obj_tuple_unary_op(mp_unary_op_t op, mp_obj_t self_in) {
         case MP_UNARY_OP_HASH: {
             mp_cstack_check(); // Changed by SOS (SOS-CHANGES.md): nested tuples
             // start hash with pointer to empty tuple, to make it fairly unique
-            mp_int_t hash = (mp_int_t)mp_const_empty_tuple;
+            mp_uint_t hash = (mp_uint_t)mp_const_empty_tuple; // Changed by SOS (SOS-CHANGES.md): may wrap
             for (size_t i = 0; i < self->len; i++) {
                 hash += MP_OBJ_SMALL_INT_VALUE(mp_unary_op(MP_UNARY_OP_HASH, self->items[i]));
             }
-            return MP_OBJ_NEW_SMALL_INT(hash);
+            return MP_OBJ_NEW_SMALL_INT((mp_int_t)hash);
         }
         case MP_UNARY_OP_LEN:
             return MP_OBJ_NEW_SMALL_INT(self->len);

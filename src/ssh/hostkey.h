@@ -27,6 +27,10 @@ bool hostkey_get(const uint8_t **der, uint32_t *len);
 // pointer to the key.
 void hostkey_owner_gone(void);
 
+// An image on trial (core/updrun.h) stores nothing. Once it is confirmed: what hostkey_get() would
+// have written. The key in use stays the same.
+void hostkey_after_trial(void);
+
 // There is no erase: the stored copies are sealed under the owner's key, so `config reset`
 // (which destroys the owner secret) already makes them unopenable, and the next owner's key
 // replaces them (#410 removed an unused hostkey_erase()).

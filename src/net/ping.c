@@ -25,6 +25,7 @@
 
 #include "core/heaptag.h"
 #include "core/loopwake.h"
+#include "net/fw_in.h"
 #include "net/ping_msg.h"
 #include "net/wifi.h"
 #include "time/time_cmd.h"
@@ -97,6 +98,15 @@ static void dns_found(const char *name, const ip_addr_t *addr, void *arg) {
     r->dns_ok = addr != NULL;
     r->dns_done = true;
     loop_wake(WAKE_NET);
+}
+
+// For the filter (net/fw_in.h): what answers a run passes it, whatever the rules.
+static bool is_ours(uint16_t id, uint32_t to) {
+    for (unsigned i = 0; i < PING_MAX_RUNS; i++)
+        if (runs[i] && runs[i]->icmp_id == id &&
+            (!to || ip_2_ip4(&runs[i]->addr)->addr == lwip_htonl(to)))
+            return true;
+    return false;
 }
 
 // Every ICMP packet the board receives comes here first (p starts at the IP header). Take the
@@ -357,6 +367,7 @@ ping_run_t *ping_begin(const char *host, unsigned count, const char **err) {
         r->icmp_id = next_icmp_id++;
         raw_recv(r->pcb, recv_cb, r);
         runs[slot] = r;
+        fw_in_pings(is_ours);
         err_t e = net_resolve(r->host, &r->addr, dns_found, (void *)(uintptr_t)r->id);
         if (e == ERR_OK)
             r->dns_ok = r->dns_done = true;     // an address, or a name in lwIP's cache

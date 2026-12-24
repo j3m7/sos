@@ -692,8 +692,13 @@ static int __ext4_recover(const char *mount_point)
 			goto Finish;
 		}
 
+		/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): the journal's
+		 * superblock not written is an error too: it still names the
+		 * log just replayed. */
 		r = jbd_recover(jbd_fs);
-		jbd_put_fs(jbd_fs);
+		int put = jbd_put_fs(jbd_fs);
+		if (r == EOK)
+			r = put;
 		ext4_free(jbd_fs);
 	}
 	if (r == EOK && !mp->fs.read_only) {

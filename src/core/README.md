@@ -285,7 +285,8 @@ configuration's is full ([wireguard.md](../../docs/design/wireguard.md) §5.5).
 
 - **`featrec.c`, the format (pure C, host tested):** a list of `tag | length | value` fields,
   always sealed, in two slots, the eighth and ninth sectors from the end. A save goes to the slot
-  not in use. Every feature's tags are in `featrec.h`.
+  not in use. A list with no field left is saved as one field without a value
+  (`FEATREC_NOTHING`), which a load takes out. Every feature's tags are in `featrec.h`.
 - **`featstore.c`, this board's side:** the key, made from the root secret and the owner secret, so
   `config reset` or a new owner ends it. A feature reads its fields with `featstore_read()` and
   changes them with `featstore_change()`, which keeps everyone else's and never saves over a
@@ -583,7 +584,7 @@ from, and sets four of them, saved: `sys`, `psram` and `wifi` at the next boot, 
   scratch 6, takes that back.
 - `clocks_boot()` switches right after `settings_init()`: before Wi-Fi, the card, core 1 and the
   glitch detector, with interrupts off and the PSRAM slowed first. What was set up at 150 MHz is set
-  again: the UART's baud rate, the RTC's bus, the PSRAM's timing. Then `clocks`, `psram` and `trng`
+  again: the RTC's bus, the PSRAM's timing (the UART console starts later, `console_uart_boot()`). Then `clocks`, `psram` and `trng`
   are checked again at the new clock. The TRNG samples at the same time apart as at 150 MHz, in more
   cycles (`trng_raw.c`): its entropy was measured there.
 - `clocks_board.c` reads the hardware: `sys`, `peri`, `usb` and `adc` through the frequency counter;

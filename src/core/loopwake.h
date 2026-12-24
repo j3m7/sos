@@ -52,7 +52,9 @@
 // keep the gap as WAKE_SSH_PRE does.
 #define WAKE_HTTPD (1u << (6 + 2 * WAKE_SSH_SLOTS))
 #define WAKE_STRANGERS (WAKE_SSH_PRE | WAKE_HTTPD)
-#define WAKE_CLASSES (7 + 2 * WAKE_SSH_SLOTS)   // bits in use (the counters' wakes by class)
+// The console's USB buffer has room again (shell/console_board.c). Not WAKE_CONSOLE, which is typing.
+#define WAKE_CONSOLE_ROOM (1u << (7 + 2 * WAKE_SSH_SLOTS))
+#define WAKE_CLASSES (8 + 2 * WAKE_SSH_SLOTS)   // bits in use (the counters' wakes by class)
 
 #define LOOP_GAP_US 1000u               // decision 5's gap
 

@@ -247,6 +247,11 @@ whether it is running or in BOOTSEL, and its console device, without touching it
 it; with two of them attached, or none, name one. `tools/provision.sh` (`just provision`)
 writes to the same board.
 
+A running board is rebooted into BOOTSEL for the load, and picotool looks for it there for about
+6 s. A board that takes longer is waited for, up to 20 s more, and loaded then; the output says
+so. This needs the board's serial (named, or found through `boards.conf`). Any other failed load
+ends the run: it may have written part of the image.
+
 A board with secure boot starts only firmware signed with a key whose hash is in its
 one-time-programmable memory. Flash it anything else and it doesn't start: it waits in the USB
 bootloader until a good image is loaded. That is easy to do by accident from a checkout whose
@@ -871,7 +876,7 @@ shows that print. Measure one scenario per reset: `load polls reset`, run the sc
 | `between passes` | the time from one pass's end to the next one's start: the sleep (100 ms at most, shorter when a wake or a due time ends it), or almost nothing after a hurried pass |
 | `card` | calls into the card's driver (reads, writes, syncs; an SD card's own waits are inside them), their time together and the longest one; then the same for the longest pass, which shows whether one call waited or many added up |
 | `sleeps` | what ended each pass's sleep (`core/loopwake.h`): `ready` (no sleep: a step had work), `woken` (a wake: core 1, the console, SSH, the network or the loop's own work), `due` (a time a poll or job asked for), `cap` (the 100 ms); the waits made (more than the sleeps: a wait can return early); the longest run of passes without a sleep; and the passes that took core 1's wake |
-| `wakes` | the passes that took the console's wake, a logged-in SSH shell session's input (all slots) and output room (`ssh room`), an SFTP session's, and one from a connection not logged in yet; the waits held to decision 5's 1 ms gap for those; the network's (TLS, NTS, SNTP, DNS, `ping`, Wi-Fi) and the loop's own (`loop`: a ring drained, held output shown, a chat post, a log message); and the batch steps that `loop_step_more()` ended because someone typed |
+| `wakes` | the passes that took the console's wake, its USB buffer's (`console room`), a logged-in SSH shell session's input (all slots) and output room (`ssh room`), an SFTP session's, and one from a connection not logged in yet; the waits held to decision 5's 1 ms gap for those; the network's (TLS, NTS, SNTP, DNS, `ping`, Wi-Fi) and the loop's own (`loop`: a ring drained, held output shown, a chat post, a log message); and the batch steps that `loop_step_more()` ended because someone typed |
 | `runs` | passes the section ran in |
 | `avg us`, `max us` | its time per run, average and longest |
 | `slow` | its runs of 1 ms or more |
@@ -1774,6 +1779,20 @@ and its index, and bytes that change while core 0 works. `tests/lua_service/` ha
 only code there that writes the shared state) and stand-ins for the shell, HTTP and the rest. The
 input also drives the shell, the main loop, the card and the clock. It aborts unless a script that
 is over is collected, with nothing of it still held: memory, files, HTTP, a question, the screen.
+
+`python` runs any Python script through the real MicroPython with SOS's configuration
+(`src/python/py_run.c`): the lexer, the compiler, the interpreter and its modules, `json` and `re`
+among them. The heap is 16 to 128 KB, the C stack has a limit as on core 1, and the input's first two
+bytes also choose a collection at almost every allocation, or a stop (`KeyboardInterrupt` or an
+abort) at some moment. The sanitizers and MicroPython's asserts are the check. MicroPython's heap
+is one block to them, so under ASan its collector marks what is free or past an object's size
+(`lib/micropython/SOS-CHANGES.md`). The input is the script's text, where half the mutations put in or
+repeat words and lines of Python, or (bit 5 of the first byte) bytes that choose statements over eight
+shared variables. In that form objects' own methods change containers while C code is using them, which
+is where most of MicroPython's bugs found so far were: on the release as it was, 85 of 1,000 random
+programs failed, while six minutes of text found none.
+`FPY_DEBUG=1` prints a script's output. **An input that shows a bug in MicroPython itself isn't
+committed** before the user has decided: ask first.
 
 ```sh
 just fuzz nts_ntp 300        # five minutes; needs clang

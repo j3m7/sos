@@ -3,7 +3,9 @@
 
 #include "core/wdog.h"
 
+#include "boot/picoboot_constants.h"
 #include "hardware/watchdog.h"
+#include "pico/bootrom.h"
 #include "pico/stdlib.h"
 
 #include "core/clocks.h"
@@ -23,6 +25,10 @@ void wdog_start(void) {
     // Must be read before watchdog_enable() rewrites scratch[4]. watchdog_reboot(0, 0, 0)
     // (the `reboot` command) clears it, so only real timeouts count.
     timed_out = watchdog_enable_caused_reboot();
+    wdog_rearm();
+}
+
+void wdog_rearm(void) {
 #if SOS_WATCHDOG_MS
     watchdog_enable(SOS_WATCHDOG_MS, true);   // paused while a debugger halts the core
 #endif
@@ -38,7 +44,7 @@ bool wdog_caused_reset(void) {
     return timed_out;
 }
 
-void wdog_reboot(void) {
+static void before_reset(void) {
     clocks_reboot();                    // asked for: no sign against the clock it runs at
 #if SOS_HAVE_FILES
     logfile_flush();                    // what the log files haven't written yet
@@ -48,6 +54,22 @@ void wdog_reboot(void) {
     (void)fs_sync_for_reset();
 #endif
     sleep_ms(100);
+}
+
+#if SOS_BOARD_PLUS2
+void wdog_reboot_update(uint32_t slot_offset) {
+    before_reset();
+    wdog_feed();
+    // A delay of 0 never restarts (RP2350-E30).
+    if (rom_reboot(REBOOT2_FLAG_REBOOT_TYPE_FLASH_UPDATE, 10, XIP_BASE + slot_offset, 0) != 0)
+        return;
+    for (;;)
+        tight_loop_contents();
+}
+#endif
+
+void wdog_reboot(void) {
+    before_reset();
     watchdog_reboot(0, 0, 0);
     for (;;)
         tight_loop_contents();          // until the watchdog resets the chip

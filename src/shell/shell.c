@@ -6,6 +6,7 @@
 #include "shell/fileform.h"
 #include "shell/words.h"
 #include "shell/console_hold.h"
+#include "shell/console_uart.h"
 #include "shell/login.h"
 #include "shell/clear_cmd.h"
 #include "shell/core1_cmd.h"
@@ -142,7 +143,10 @@
 static void save(shell_t *sh) {
     if (settings_save())
         return;
-    if (settings_save_refused())
+    if (flashop_holding())
+        shell_eprintf(sh, "not saved: " FLASHOP_HELD_TEXT "\n"
+                          "until it is saved the change holds only until a reboot\n");
+    else if (settings_save_refused())
         shell_eprintf(sh, SETTINGS_REFUSED_FMT "the change holds only until a reboot\n",
                       settings_save_refused());
     else
@@ -152,6 +156,15 @@ static void save(shell_t *sh) {
 
 void shell_save_settings(shell_t *sh) {
     save(sh);
+}
+
+// These rewrite what an older image must find as it left it, should this one's trial fail.
+bool shell_refused_on_trial(shell_t *sh, const char *what) {
+    if (!flashop_holding())
+        return false;
+    shell_eprintf(sh, "%s: " FLASHOP_HELD_TEXT "\n", what);
+    shell_job_failed(sh);
+    return true;
 }
 
 // --- information ---------------------------------------------------------------------------------
@@ -372,6 +385,7 @@ static void cmd_help(shell_t *sh) {
     shell_printf(sh, "group [list]      the groups and their members\n");
     shell_printf(sh, "id [<user>]       uid, gid and groups of you, or of a user\n");
     shell_printf(sh, "key [list]        trusted SSH public keys, and whom each is for\n");
+    console_help(sh);
     shell_printf(sh, "wifi              Wi-Fi networks and state\n");
     shell_printf(sh, "wifi stats [chip] signal, noise, packet and pool counters [and the chip's]\n");
 #if SOS_HAVE_FILES
@@ -573,10 +587,11 @@ static void cmd_load_polls(shell_t *sh) {
         ssh_in += w->wakes[__builtin_ctz(WAKE_SSH_IN(i))];
         ssh_room += w->wakes[__builtin_ctz(WAKE_SSH_ROOM(i))];
     }
-    shell_printf(sh, "wakes: console %lu, ssh %lu, ssh room %lu, sftp %lu, ssh before login %lu "
+    shell_printf(sh, "wakes: console %lu, console room %lu, ssh %lu, ssh room %lu, sftp %lu, ssh before login %lu "
                      "(%lu held to the gap), web %lu, net %lu, loop %lu; steps that gave way to typing "
                      "%lu\n",
-                 (unsigned long)w->wakes[__builtin_ctz(WAKE_CONSOLE)], (unsigned long)ssh_in,
+                 (unsigned long)w->wakes[__builtin_ctz(WAKE_CONSOLE)],
+                 (unsigned long)w->wakes[__builtin_ctz(WAKE_CONSOLE_ROOM)], (unsigned long)ssh_in,
                  (unsigned long)ssh_room, (unsigned long)w->wakes[__builtin_ctz(WAKE_SSH_SFTP)],
                  (unsigned long)w->wakes[__builtin_ctz(WAKE_SSH_PRE)],
                  (unsigned long)w->gap_holds, (unsigned long)w->wakes[__builtin_ctz(WAKE_HTTPD)],
@@ -1713,7 +1728,7 @@ static void cmd_rootsecret_burn(shell_t *sh, const char *what) {
                                     "earlier run failed.)" : "");
         return;
     }
-    if (!shell_require_console(sh))
+    if (!shell_require_console(sh) || shell_refused_on_trial(sh, "rootsecret burn"))
         return;
     if (burn_stopped) {
         shell_printf(sh, "An earlier run on this board ended in an error. Nothing more is "
@@ -1801,6 +1816,8 @@ static void cmd_rootsecret(shell_t *sh, const char *args) {
         shell_job_failed(sh);
         return;
     }
+    if (shell_refused_on_trial(sh, "rootsecret forget"))
+        return;
     if (state != ROOTSECRET_INVALID || !rootflash_usable()) {
         shell_printf(sh, state == ROOTSECRET_OK ? "the root secret is usable; it isn't cleared\n"
                                                 : "there's no record to clear\n");
@@ -1813,7 +1830,7 @@ static void cmd_rootsecret(shell_t *sh, const char *args) {
 
 static void cmd_config(shell_t *sh, char *args) {
     if (args && !strcmp(args, "reset")) {
-        if (shell_require_console(sh)) {
+        if (shell_require_console(sh) && !shell_refused_on_trial(sh, "config reset")) {
 #if SOS_HAVE_FILES
             shell_printf(sh, "This also destroys the owner secret that unlocks this board's "
                              "encrypted SD cards.\n");
@@ -2190,7 +2207,7 @@ static void cmd_passwd(shell_t *sh) {
 static void setup_network(shell_t *sh);
 
 static void cmd_setup(shell_t *sh) {
-    if (!shell_require_console(sh))
+    if (!shell_require_console(sh) || shell_refused_on_trial(sh, "setup"))
         return;
     shell_printf(sh, "SOS setup. Press Enter to keep the value in brackets, Ctrl-C to cancel.\n");
     // The console password comes first: a board isn't left set up with an open console.
@@ -2664,6 +2681,8 @@ static void run_poweroff(shell_t *sh, char *args) {
         shell_job_failed(sh);
         return;
     }
+    if (halt && shell_refused_on_trial(sh, "poweroff --halt"))    // the trial's end would never come
+        return;
     if (poweroff_running) {
         shell_eprintf(sh, "poweroff: another session's is waiting for open files\n");
         shell_job_failed(sh);
@@ -3159,7 +3178,7 @@ static const shell_cmd_t commands[] = {
 #endif
     {"bootkey", run_bootkey, NULL, NULL, 0},
 #if SOS_BOARD_PLUS2
-    {"update", update_command, NULL, NULL, SHELL_ROOT},
+    {"update", NULL, update_command, NULL, SHELL_ROOT | UPDATE_FLAGS},
 #endif
     {"rootsecret", run_rootsecret, NULL, rootsecret_words, 0},
     {"key", key_command, NULL, key_words, 0},
@@ -3216,7 +3235,7 @@ static const shell_cmd_t commands[] = {
 #undef W
 #undef END
 
-static const shell_cmd_t *const command_tables[] = {commands,
+static const shell_cmd_t *const command_tables[] = {commands, console_commands,
 #if SOS_HAVE_FILES
                                                       files_commands, ls_commands, rm_commands,
                                                       du_commands, modes_commands, tail_commands,

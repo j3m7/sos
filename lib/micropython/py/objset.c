@@ -434,7 +434,7 @@ static mp_obj_t set_unary_op(mp_unary_op_t op, mp_obj_t self_in) {
         case MP_UNARY_OP_HASH:
             if (mp_obj_is_type(self_in, &mp_type_frozenset)) {
                 // start hash with unique value
-                mp_int_t hash = (mp_int_t)(uintptr_t)&mp_type_frozenset;
+                mp_uint_t hash = (uintptr_t)&mp_type_frozenset; // Changed by SOS (SOS-CHANGES.md): may wrap
                 size_t max = self->set.alloc;
                 mp_set_t *set = &self->set;
                 mp_cstack_check(); // Changed by SOS (SOS-CHANGES.md): a frozenset can hold frozensets
@@ -444,7 +444,7 @@ static mp_obj_t set_unary_op(mp_unary_op_t op, mp_obj_t self_in) {
                         hash += MP_OBJ_SMALL_INT_VALUE(mp_unary_op(MP_UNARY_OP_HASH, set->table[i]));
                     }
                 }
-                return MP_OBJ_NEW_SMALL_INT(hash);
+                return MP_OBJ_NEW_SMALL_INT((mp_int_t)hash);
             }
             MP_FALLTHROUGH
         #endif
