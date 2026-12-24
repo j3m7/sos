@@ -199,7 +199,8 @@ if (DEFINED PICO_SDK_PATH AND EXISTS ${LWIP_HOST_ROOT}/src/core/tcp_in.c)
         list(APPEND LWIP_HOST_SRC ${LWIP_HOST_ROOT}/src/core/ipv4/${f}.c)
     endforeach()
     add_library(lwip_host STATIC ${LWIP_HOST_SRC} ${SOS_ROOT}/src/net/rxpool.c     # its hooks
-        ${SOS_ROOT}/src/net/fw_in.c ${SOS_ROOT}/src/net/fw.c ${SOS_ROOT}/src/net/prefix.c)
+        ${SOS_ROOT}/src/net/fw_in.c ${SOS_ROOT}/src/net/fw.c ${SOS_ROOT}/src/net/prefix.c
+        ${SOS_ROOT}/src/net/route.c ${SOS_ROOT}/src/net/route_out.c)
     target_include_directories(lwip_host PRIVATE ${SOS_ROOT}/src)
     target_include_directories(lwip_host PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/stubs/lwip_host
         ${SOS_ROOT}/config ${LWIP_HOST_ROOT}/src/include)
@@ -225,6 +226,11 @@ if (DEFINED PICO_SDK_PATH AND EXISTS ${LWIP_HOST_ROOT}/src/core/tcp_in.c)
     target_include_directories(test_fw_in PRIVATE ${SOS_ROOT}/src)
     target_link_libraries(test_fw_in PRIVATE lwip_host)
     add_test(NAME fw_in COMMAND test_fw_in)
+    # src/net/route_out.c, the routes in place of lwIP's own choice.
+    add_executable(test_route_out test_route_out.c)
+    target_include_directories(test_route_out PRIVATE ${SOS_ROOT}/src)
+    target_link_libraries(test_route_out PRIVATE lwip_host)
+    add_test(NAME route_out COMMAND test_route_out)
     # The `fw` command over the real rules and trial.
     add_executable(test_fw_cmd test_fw_cmd.c ${SOS_ROOT}/src/net/fw_cmd.c ${SOS_ROOT}/src/net/fw_live.c
         ${SOS_ROOT}/src/net/fw.c ${SOS_ROOT}/src/net/prefix.c ${SOS_ROOT}/src/shell/rights.c)

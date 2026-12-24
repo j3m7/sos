@@ -65,6 +65,13 @@ struct pbuf;
 struct netif;
 int sos_ip4_input(struct pbuf *p, struct netif *inp);
 #define LWIP_HOOK_IP4_INPUT(p, inp) sos_ip4_input(p, inp)
+// Which interface a packet leaves through, and by which gateway: SOS's table of routes
+// (src/net/route_out.h). lwIP's own choice is never used.
+struct ip4_addr;
+struct netif *sos_ip4_route(const struct ip4_addr *src, const struct ip4_addr *dest);
+#define LWIP_HOOK_IP4_ROUTE_SRC(src, dest) sos_ip4_route(src, dest)
+const struct ip4_addr *sos_ip4_gateway(const struct netif *n, const struct ip4_addr *dest);
+#define LWIP_HOOK_ETHARP_GET_GW(n, dest) sos_ip4_gateway(n, dest)
 // What the removed lwIP check is traded for (src/net/patches/lwip-init-pool-check.patch, #789):
 // out-of-order segments capped, and one connection's cap within half the pool.
 #if TCP_OOSEQ_MAX_PBUFS == 0 || 2 * TCP_OOSEQ_MAX_PBUFS > PBUF_POOL_SIZE
