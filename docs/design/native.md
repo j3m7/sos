@@ -412,9 +412,10 @@ the architecture section, the tables, then code, PLT, constants, data and the ta
 GOT). `.bss` lies between data and GOT and isn't in the file. Code finds its data through r9, which holds
 **the GOT's address**.
 
-**The runner reads the header and the first 12 bytes of the architecture section, nothing else.** From
-them, the file's size and the arena's it works out the layout, in one pure function. That is where a
-hostile file meets privileged code, so it is small and has a fuzzer from its first PR.
+**Core 0 reads the header and the first 12 bytes of the architecture section** when the program is
+started, and from them, the file's size and the arena's it works out the layout, in one pure function: the
+program's MPU table follows from it. That is where a hostile file meets privileged code, so it is small and
+has a fuzzer from its first PR.
 
 | Region | Contents |
 |---|---|
@@ -470,8 +471,11 @@ would. It checks its bounds all the same, to say "damaged" and not "fault".
   can't be reached from the box. The build checks that its object refers to nothing else.
 - **Nothing needs §6's "seal"**: the code is read-only and executable from the program's first instruction.
 
-**Reading goes through core 0** in pieces of 4 KB from one open file, opened with the starter's credential
-and `FS_O_READ | FS_O_EXEC` (permissions.md §4). The whole arena is cleared before the first piece.
+**Core 0 loads the file** from one handle, opened at the start as the user the program runs as, with
+`FS_O_READ | FS_O_EXEC` (permissions.md §4). Core 1 clears the whole arena first and waits; core 0 then puts
+the rest of the file straight where it goes, 4 KB per pass of its loop, with the routine and the arguments,
+and tells core 1 to go on. Core 1 is the task's from the start, so nothing else can take it or its memory
+meanwhile, and a stop works as at any other time.
 
 **Checked with real files** (2026-12-24): four programs of the repository `sos-native`, at `-O0` and
 `-O2`. Each fix-up gives the address the linker had written, moved with its section. The compiler has to
@@ -598,6 +602,7 @@ in this note.
 - That a file laid out and fixed up by §12.1 runs: seen on the host only as addresses.
 - What the compiler gets wrong before the loader sees it: constants aligned to more than 8 bytes may not
   be, and a pointer to before the first object of the data becomes one into the code. An alignment over
-  4096 and a pointer to the linker's `_end` are refused as damage.
+  4096 and a pointer to the linker's `_end` are refused as damage. A global variable of the program's own
+  that is called `end` gets the linker's address too, and is refused: to be fixed in the compiler.
 - That 10 open files are enough for the compiler was counted on the PC (§5).
 - Whether the library copes with files that are locked while open (§12.3): PR 4 shows it.

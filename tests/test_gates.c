@@ -199,6 +199,7 @@ static const count_t expected[] = {
                                                    // root (a root entry's runner is root's); its channel is not the console
     {"script/script_host.c", 0, 0, 3, 0, 0},             // `core1` names a root-started script "root"; root's script runs as nobody;
                                                    // a user's cron task is theirs, a root one nobody's
+    {"native/run_host.c", 0, 0, 2, 0, 0},              // `core1` names a root-started program "root"; `user del` never stops root's
     {"script/script_rights.c", 0, 0, 3, 0, 0},           // who may stop the script: its starter, root; the uid it runs as;
                                                    // only a root entry's runner is "root's schedule"
     {"files/sdcard.c", 4, 0, 13, 0, 0},
