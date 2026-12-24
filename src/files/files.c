@@ -146,7 +146,7 @@ void files_note_change(shell_t *sh, const char *path) {
 // A record also carries its user's groups (groups.md §3.1); files_cred_groups_changed() refreshes
 // them all in place.
 //
-// Only core 0 asks and changes them (the shells, SFTP, cron, `user del`, and lua_host.c for core
+// Only core 0 asks and changes them (the shells, SFTP, cron, `user del`, and script_host.c for core
 // 1's script, whose file calls core 0 serves).
 #define CRED_TABLE_MAX 16
 

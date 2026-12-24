@@ -38,7 +38,7 @@ unsigned cron_user_removed(uint16_t uid, bool *stopped);
 bool cron_restart_allowed(shell_t *sh, const char *what);
 
 // A `reboot` from cron's runner (a task's line, or a line of a script it runs) is refused in the
-// first CRON_REBOOT_MIN_S after boot, as sos.reboot() is (lua_bridge.h's LUA_REBOOT_MIN_S): an
+// first CRON_REBOOT_MIN_S after boot, as sos.reboot() is (script_bridge.h's SCRIPT_REBOOT_MIN_S): an
 // entry that reboots, `at boot` above all, can't keep the board in a loop (#769). True to refuse,
 // with the seconds up in *up_s; false for any other shell, or once the board has been up long
 // enough.

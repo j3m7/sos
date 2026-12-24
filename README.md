@@ -120,7 +120,7 @@ Releases are listed on the [releases page](https://github.com/j3m7/sos/releases)
 - **Power:** Wi-Fi power saving is off by default (`wifi power on` turns it on), and the chip doesn't sleep between tasks yet.
 - **Not offered:**
   - running programs over SSH (`ssh host cmd`): pipe commands into `ssh -T` instead;
-  - STARTTLS (SMTP on port 587);
+  - IMAP with STARTTLS (port 143): mail is read over TLS from the start (993). Sending has both (465 and 587);
   - plain HTTP, except for `fetch` and for the certificate downloads of `tls roots add`
     (certificate URLs are often plain HTTP);
   - a graphical interface;

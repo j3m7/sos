@@ -19,6 +19,7 @@
 #include <stdint.h>
 
 #include "core/core1_mem.h"
+#include "script/script_lang.h"
 
 #ifndef LUA_ARENA
 #if defined(SOS_BOARD_PLUS2) && SOS_BOARD_PLUS2
@@ -42,9 +43,6 @@
 // script needs beyond it is the allocator's to refuse.
 #define LUA_START_MIN (30 * 1024)
 
-#define LUA_START_REFUSED "not enough free memory to start a script (mem shows it)"
-#define LUA_START_REFUSED_PSRAM "not enough free PSRAM to start a script in it (mem shows it)"
-
 typedef struct {
     uint32_t used;          // bytes the script holds now (as Lua counts them)
     uint32_t peak;          // the most it held
@@ -57,7 +55,7 @@ typedef struct {
 // What a script with this limit needs of the runner (core1_memory_take()): the block it shares
 // with core 0 and, with LUA_ARENA, the arena, in the PSRAM pool (psram) or in SRAM.
 core1_mem_want_t lua_mem_want(uint32_t limit, bool psram);
-// Where the request payload (LUA_REQ_DATA bytes) and the output ring (LUA_OUT_SIZE) are in that
+// Where the request payload (SCRIPT_REQ_DATA bytes) and the output ring (SCRIPT_OUT_SIZE) are in that
 // block; the arena's allocator and the float conversions' memory (lua_fp.h) are in front of them.
 uint8_t *lua_mem_req_data(const core1_mem_t *mem);
 char *lua_mem_out_buf(const core1_mem_t *mem);
@@ -79,7 +77,7 @@ void *lua_mem_alloc(void *ud, void *ptr, size_t osize, size_t nsize);
 // core/core1.h): NULL if there's room for what lua_mem_want() says above heap_reserve()
 // (HEAP_RESERVE, and HEAP_RESERVE more for each TLS connection still opening: #914, the user's
 // decision D5); on the shared heap LUA_START_MIN is asked for too. Else why not:
-// LUA_START_REFUSED, LUA_START_REFUSED_PSRAM, or, when a smaller arena would fit, the size that
+// SCRIPT_START_REFUSED, SCRIPT_START_REFUSED_PSRAM, or, when a smaller arena would fit, the size that
 // would (in a static buffer).
 const char *lua_mem_start_admit(uint32_t limit, bool psram);
 

@@ -844,7 +844,8 @@ redirects) and the minimum key sizes are recorded in
    You should see: `mail add: needs root: log in as root (ssh root@<host>) or use the serial
    console`.
 18. **[console]** `mail add review`, then answer `IMAP server:` with `imap.gmail.com`, `Port
-   [993]:` with Enter, `User name:` with `nobody@example.com`, and `From address [...]` and
+   [993]:`, `SMTP server [smtp.gmail.com]:`, `SMTP port [465]:` and `SMTP security, tls or starttls
+   [tls]:` with Enter, `User name:` with `nobody@example.com`, and `From address [...]` and
    `Messages to keep per folder [500]:` with Enter.
    You should see: `The app password is sealed for this board and kept on the card.` and
    `App password:`. Press Ctrl-C.

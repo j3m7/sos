@@ -11,7 +11,7 @@
 #include "files/files.h"
 #include "files/samepath.h"
 #if SOS_HAVE_LUA
-#include "lua/lua_host.h"
+#include "script/script_host.h"
 #endif
 #include "shell/script.h"
 
@@ -47,7 +47,7 @@ const char *rm_cwd_refusal(shell_t *sh, const char *path, const char **who) {
     }
 #if SOS_HAVE_LUA
     const shell_t *lua_owner;               // and a Lua script's, kept apart the same way (#881)
-    const char *lua_cwd = lua_host_cwd(&lua_owner);
+    const char *lua_cwd = script_host_cwd(&lua_owner);
     if (lua_cwd && rm_cwd_within(files_cred(sh), path, lua_cwd)) {
         *who = lua_owner && lua_owner->io ? lua_owner->io->name : "lua -b";
         return "a running Lua script's working directory is in it";

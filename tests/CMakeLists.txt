@@ -1856,12 +1856,14 @@ if (EXISTS ${LUA_ROOT}/lua.h)
     target_include_directories(test_lua_complete PRIVATE ${SOS_ROOT}/src)
     target_link_libraries(test_lua_complete PRIVATE lua_host)
     add_test(NAME lua_complete COMMAND test_lua_complete)
-    add_executable(test_lua_info test_lua_info.c ${SOS_ROOT}/src/lua/lua_info.c)
+    add_executable(test_lua_info test_lua_info.c ${SOS_ROOT}/src/lua/lua_info.c
+        ${SOS_ROOT}/src/script/script_info.c)
     target_include_directories(test_lua_info PRIVATE ${SOS_ROOT}/src)
     target_link_libraries(test_lua_info PRIVATE lua_host)
     add_test(NAME lua_info COMMAND test_lua_info)
     # sos.health()'s pages (#1120): a full registry with long texts, through the real writer.
     add_executable(test_health_page ${SOS_ROOT}/src/core/loopwake.c test_health_page.c ${SOS_ROOT}/src/lua/lua_info.c
+        ${SOS_ROOT}/src/script/script_info.c
         ${SOS_ROOT}/src/script/script_health_table.c ${SOS_ROOT}/src/core/health.c)
     target_include_directories(test_health_page PRIVATE ${SOS_ROOT}/src)
     target_link_libraries(test_health_page PRIVATE lua_host)
@@ -1872,7 +1874,8 @@ if (EXISTS ${LUA_ROOT}/lua.h)
     target_link_libraries(test_lua_stdin PRIVATE lua_host)
     add_test(NAME lua_stdin COMMAND test_lua_stdin)
     # src/lua/lua_script.c: a script's arguments (#1135) and its directory on package.path (#1141).
-    add_executable(test_lua_script test_lua_script.c ${SOS_ROOT}/src/lua/lua_script.c)
+    add_executable(test_lua_script test_lua_script.c ${SOS_ROOT}/src/lua/lua_script.c
+        ${SOS_ROOT}/src/script/script_opts.c)
     target_include_directories(test_lua_script PRIVATE ${SOS_ROOT}/src)
     target_link_libraries(test_lua_script PRIVATE lua_host)
     add_test(NAME lua_script COMMAND test_lua_script)
@@ -2212,7 +2215,8 @@ set(MAIL_READER_SOURCES test_mail_reader.c stub_version.c ${SOS_ROOT}/src/core/v
     ${SOS_ROOT}/src/mail/account.c ${SOS_ROOT}/src/mail/mailpath.c ${SOS_ROOT}/src/mail/mail_owner.c
     ${SOS_ROOT}/src/mail/answered.c ${SOS_ROOT}/src/mail/draft.c ${SOS_ROOT}/src/mail/message.c
     ${SOS_ROOT}/src/mail/mime_enc.c ${SOS_ROOT}/src/mail/outbox.c ${SOS_ROOT}/src/mail/reply.c
-    ${SOS_ROOT}/src/mail/reply_mark.c ${SOS_ROOT}/src/mail/smtp.c ${SOS_ROOT}/src/mail/smtp_reply.c)
+    ${SOS_ROOT}/src/mail/reply_mark.c ${SOS_ROOT}/src/mail/smtp.c ${SOS_ROOT}/src/mail/smtp_reply.c
+    ${SOS_ROOT}/src/mail/smtp_conn.c ${SOS_ROOT}/src/mail/starttls.c)
 add_executable(test_mail_reader ${MAIL_READER_SOURCES})
 target_include_directories(test_mail_reader PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${CMAKE_CURRENT_SOURCE_DIR}/stubs_mail ${SOS_ROOT}/src
     ${CMAKE_CURRENT_SOURCE_DIR})
@@ -2247,7 +2251,7 @@ set(MAIL_ALL_SOURCES ${SOS_ROOT}/src/mail/mail_cmd.c ${SOS_ROOT}/src/mail/mail_s
     ${SOS_ROOT}/src/mail/mail_read.c)
 foreach(f account answered change draft folder folderlist header imap_cmd imap_parse maildir mail_owner mailpath mail_save
         message mime_b64 mime_cs mime_enc mime_hdr mime_html mime_parse mime_qp
-        mime_view mutf7 outbox reply reply_mark session smtp smtp_reply state store summary sync
+        mime_view mutf7 outbox reply reply_mark session smtp smtp_conn smtp_reply starttls state store summary sync
         index)
     list(APPEND MAIL_ALL_SOURCES ${SOS_ROOT}/src/mail/${f}.c)
 endforeach()
@@ -2718,9 +2722,9 @@ if (TARGET lua_host)                                # sos.json.decode: what HTTP
     sos_fuzz_use(lua_la LINK lua_host)
     if (TARGET wolfcrypt_host)
         # Core 0's side of a script, against a core 1 that writes anything (tests/lua_service).
-        set(LUA_SERVICE_SRC ${SOS_ROOT}/src/lua/lua_host.c ${SOS_ROOT}/src/script/script_held.c
+        set(LUA_SERVICE_SRC ${SOS_ROOT}/src/script/script_host.c ${SOS_ROOT}/src/script/script_held.c
             ${SOS_ROOT}/src/script/script_hash.c ${SOS_ROOT}/src/script/script_http_ask.c ${SOS_ROOT}/src/lua/lua_mem.c
-            ${SOS_ROOT}/src/script/script_opts.c ${SOS_ROOT}/src/script/script_rights.c ${SOS_ROOT}/src/lua/lua_script.c
+            ${SOS_ROOT}/src/lua/lua_lang.c ${SOS_ROOT}/src/script/script_opts.c ${SOS_ROOT}/src/script/script_rights.c
             ${SOS_ROOT}/src/script/script_screen_view.c ${SOS_ROOT}/src/edit/screen.c ${SOS_ROOT}/src/core/core1_mem.c
             ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/src/core/loopwake.c ${SOS_ROOT}/src/files/path.c
             ${SOS_ROOT}/src/files/samepath.c ${SOS_ROOT}/src/shell/words.c ${SOS_ROOT}/src/shell/rights.c

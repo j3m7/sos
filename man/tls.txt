@@ -59,6 +59,12 @@ DESCRIPTION
     or it is removed. Nothing is written before 'yes'; Ctrl-C stops it at
     any point.
 
+    'tls roots add' speaks TLS from the start, so it can't ask a mail
+    server on port 587 (STARTTLS). If mail's sending server there has an
+    untrusted root, try the same host's port 465, or put the root's
+    certificate into /var/conf/tls/roots.pem beside the ones there and run
+    'tls roots approve' (below).
+
     TLS VERSIONS. SOS speaks TLS 1.3, and TLS 1.2 with a server that has
     no TLS 1.3 (cdn.kernel.org, for one): 'http', 'fetch', mail, Lua's
     sos.http and 'tls roots add' all do. Nothing older. When a connection

@@ -39,7 +39,7 @@
 #include "ssh/detach.h"
 #include "ssh/ssh_login.h"
 #if SOS_HAVE_LUA
-#include "lua/lua_host.h"
+#include "script/script_host.h"
 #endif
 #if SOS_HAVE_MAIL
 #include "mail/mime_view.h"
@@ -574,7 +574,7 @@ static void free_shell(ssh_shell_t *s, const char *reason) {
     mime_view_forget(&s->sh);               // its mail view slot and file (#530)
 #endif
 #if SOS_HAVE_LUA
-    lua_host_forget(&s->sh);                // a Lua prompt there ends
+    script_host_forget(&s->sh);                // a Lua prompt there ends
 #endif
     heap_release(HEAP_SHELL, s);
 }

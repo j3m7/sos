@@ -111,7 +111,7 @@ NO_CARD_LUA_REFUSED = ("lua: root's alone", "lua -e 'print(1 + 1)'",
 
 # Instead, on an image built for no carrier (`version`: "..., no carrier)"; build-targets.md §3):
 # there is no card code at all. Its commands, log files and health rows aren't there, and Lua's
-# file functions answer "no card on this board" (lua_bridge.h, LUA_NO_CARD).
+# file functions answer "no card on this board" (script_bridge.h, SCRIPT_NO_CARD).
 NO_CARRIER_TEXT = "no card on this board"
 
 
