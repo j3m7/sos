@@ -74,6 +74,10 @@ DAMAGED SETTINGS
     settings are lost with it ('wg setup'). For settings of newer firmware,
     flash that firmware, or 'config reset' to erase them all.
 
+    The same happens if the board's identity can't be read, without which its
+    other settings don't open. 'fw' then says what ends it: after damage,
+    'setup'.
+
 CONNECTIONS THERE ARE
     A new rule is for new connections. 'fw close' ends those to the board's
     services that the rules wouldn't let in any more. What a session was still

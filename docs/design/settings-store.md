@@ -184,7 +184,7 @@ The boot then writes the bad or older copy again from the good one. So:
 |---|---|---|---|
 | **identity** | a new board | no settings, and no sealed data opens. Like a new board it has no password: whoever is at the console can set it up as a new owner | the same, but `setup` refuses: only newer firmware or `config reset` ends it |
 | **system** | not set up | not set up; `setup` replaces it, cards still open | not set up |
-| **network** | the defaults | **closed**: no filter opening, no routes, no tunnel, until root's `fw reset` or `route reset`. (Until the filter's rules are saved, in step 5, that is: no tunnel) | **closed**, until newer firmware or `config reset` |
+| **network** | the defaults | **closed**: no filter opening, no routes, no tunnel, until root's `fw reset` or `route reset`. | **closed**, until newer firmware or `config reset` |
 
 - **Newer** is a higher format number in the header, whether the record opens or not, and whatever
   opens but which this firmware can't take exactly: an unknown field, a longer list, a value out of

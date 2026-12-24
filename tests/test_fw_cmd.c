@@ -367,6 +367,8 @@ static void restart(void) {
 
 TEST(restarts) {
     reset();
+    memcpy(flash.wg_host, "peer", 5);                   // the tunnel's settings are in the same record
+    flash.wg_on = 1;
     SAYS(&root, "fw drop http", "rule 1 added");
     SAYS(&root, "fw policy wg closed", "wg is closed");
     SAYS(&root, "fw drop ssh", "In use for 60 s");
@@ -391,6 +393,7 @@ TEST(restarts) {
     reset();
     restart();
     CHECK(!used.rules && used.open[FW_WIFI] && used.open[FW_WG]);
+    CHECK(flash.wg_on == 1 && !strcmp(flash.wg_host, "peer"));
 }
 
 // Settings that can't be read close the network; the console gets it back.
