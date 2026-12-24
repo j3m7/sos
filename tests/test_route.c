@@ -53,6 +53,13 @@ TEST(as_today) {
     FINDS(&t, INTERNET, ROUTE_NONE, ROUTE_CONNECTED, FW_INTERFACES, 0);     // no link: no lease's
     t.net[FW_WIFI] = (route_net_t){.up = true};                 // a link, no address yet
     FINDS(&t, INTERNET, ROUTE_NONE, ROUTE_CONNECTED, FW_INTERFACES, 0);
+    t.net[FW_WIFI].gateway = A(192, 168, 1, 1);
+    FINDS(&t, INTERNET, ROUTE_NONE, ROUTE_CONNECTED, FW_INTERFACES, 0);
+    CHECK_EQ(route_gateway(&t, FW_WIFI, INTERNET), 0);
+    add(&t, "9.9.9.0/24 wifi");
+    add(&t, "172.16.0.0/12 192.168.1.2");
+    FINDS(&t, A(9, 9, 9, 9), ROUTE_DOWN, ROUTE_STATIC, FW_WIFI, 0);
+    FINDS(&t, A(172, 16, 1, 1), ROUTE_DOWN, ROUTE_STATIC, FW_WIFI, 0);
     t = (route_table_t){0};
     FINDS(&t, INTERNET, ROUTE_NONE, ROUTE_CONNECTED, FW_INTERFACES, 0);
     FINDS(&t, 0, ROUTE_NONE, ROUTE_CONNECTED, FW_INTERFACES, 0);
@@ -128,7 +135,7 @@ TEST(a_subnet_cant_take_the_internet) {
         FINDS(&t, INTERNET, ROUTE_OK, ROUTE_CONNECTED, FW_WIFI, 0);     // today's
         add(&t, internet[i]);
         if (i == 2) {
-            FINDS(&t, INTERNET, ROUTE_OK, ROUTE_LEASE, FW_WIFI, A(192, 168, 1, 1));
+            FINDS(&t, INTERNET, ROUTE_OK, ROUTE_CONNECTED, FW_WIFI, 0);
             FINDS(&t, A(200, 1, 1, 1), ROUTE_OK, ROUTE_STATIC, FW_WG, 0);
         } else {
             CHECK_EQ(route_find(&t, INTERNET).from, ROUTE_STATIC);
@@ -139,6 +146,27 @@ TEST(a_subnet_cant_take_the_internet) {
         t.net[FW_WIFI] = (route_net_t){true, A(100, 64, 0, 5), A(100, 64, 0, 1), 16};
         FINDS(&t, A(100, 64, 9, 9), ROUTE_OK, ROUTE_CONNECTED, FW_WIFI, 0);
     }
+    // Nor a part of it, from a route that isn't the default, up or down.
+    route_table_t t = home();
+    add(&t, "203.0.113.0/24 wg");
+    t.net[FW_WIFI] = (route_net_t){true, A(203, 0, 113, 5), A(203, 0, 113, 1), 25};
+    FINDS(&t, A(203, 0, 113, 9), ROUTE_OK, ROUTE_STATIC, FW_WG, 0);
+    t.net[FW_WG].up = false;
+    FINDS(&t, A(203, 0, 113, 9), ROUTE_DOWN, ROUTE_STATIC, FW_WG, 0);
+    add(&t, "203.0.113.0/28 wifi");         // root says it is there
+    FINDS(&t, A(203, 0, 113, 9), ROUTE_OK, ROUTE_STATIC, FW_WIFI, 0);
+    add(&t, "203.0.113.0/24 wifi");
+    FINDS(&t, A(203, 0, 113, 99), ROUTE_OK, ROUTE_CONNECTED, FW_WIFI, 0);
+    // A tunnel's subnet is root's own setting: it counts, public or not.
+    t = home();
+    t.net[FW_WG].address = A(25, 0, 0, 2);
+    add(&t, "default wifi");
+    FINDS(&t, A(25, 0, 0, 1), ROUTE_OK, ROUTE_CONNECTED, FW_WG, 0);
+    add(&t, "default unreachable");
+    FINDS(&t, A(25, 0, 0, 1), ROUTE_OK, ROUTE_CONNECTED, FW_WG, 0);
+    t.unread = true;
+    t.routes = 0;
+    FINDS(&t, A(25, 0, 0, 1), ROUTE_OK, ROUTE_CONNECTED, FW_WG, 0);
     CHECK(route_private(A(10, 0, 0, 0), 8) && !route_private(A(10, 0, 0, 0), 7));
     CHECK(route_private(A(172, 31, 0, 0), 16) && !route_private(A(172, 32, 0, 0), 16));
     CHECK(route_private(A(192, 168, 0, 0), 16) && !route_private(A(192, 168, 0, 0), 15));
@@ -192,6 +220,24 @@ TEST(where_a_packet_may_come_in) {
     // The Wi-Fi network is inside a route to the tunnel: the longer one counts.
     t.net[FW_WIFI] = (route_net_t){true, A(10, 7, 0, 5), A(10, 7, 0, 1), 24};
     CHECK(route_source_ok(&t, FW_WIFI, A(10, 7, 0, 9)) && !route_source_ok(&t, FW_WIFI, A(10, 8, 0, 9)));
+    // The same subnet: the static route's. A public one: its hosts reach the board, no others do.
+    add(&t, "10.7.0.0/24 wg");
+    CHECK(!route_source_ok(&t, FW_WIFI, A(10, 7, 0, 9)) && route_source_ok(&t, FW_WG, A(10, 7, 0, 9)));
+    t = home();
+    add(&t, "default wg");
+    add(&t, "200.0.0.0/8 wg");
+    t.net[FW_WIFI] = (route_net_t){true, A(200, 1, 1, 5), A(200, 1, 1, 1), 24};
+    CHECK(route_source_ok(&t, FW_WIFI, A(200, 1, 1, 9)) && !route_source_ok(&t, FW_WIFI, A(200, 1, 2, 9)));
+    CHECK(route_source_ok(&t, FW_WG, A(200, 1, 1, 9)));     // its way out is the tunnel
+    add(&t, "200.1.1.0/28 unreachable");
+    CHECK(!route_source_ok(&t, FW_WIFI, A(200, 1, 1, 9)) && route_source_ok(&t, FW_WIFI, A(200, 1, 1, 99)));
+    CHECK(!route_source_ok(&t, FW_INTERFACES, A(200, 1, 1, 9)));
+    // Nor can a wide public netmask pass for the tunnel's subnet.
+    t = home();
+    t.net[FW_WG].address = A(25, 0, 0, 2);
+    t.net[FW_WIFI] = (route_net_t){true, A(25, 0, 9, 5), 0, 16};
+    add(&t, "default wg");
+    CHECK(!route_source_ok(&t, FW_WIFI, A(25, 0, 0, 1)) && route_source_ok(&t, FW_WG, A(25, 0, 0, 1)));
     // A netmask that claims everything says nothing about the tunnel's packets.
     t = home();
     t.net[FW_WIFI].prefix = 1;
@@ -204,6 +250,31 @@ TEST(our_addresses) {
     CHECK_EQ(route_ours(&t, A(192, 168, 1, 22)), FW_WIFI);
     CHECK_EQ(route_ours(&t, A(10, 99, 0, 2)), FW_WG);
     CHECK_EQ(route_ours(&t, A(10, 99, 0, 1)), FW_INTERFACES);
+    t.net[FW_WIFI].address = A(10, 99, 0, 2);       // the network gives it the tunnel's
+    CHECK_EQ(route_ours(&t, A(10, 99, 0, 2)), FW_WG);
+    // To ourselves: that interface, whatever the routes. To all: Wi-Fi.
+    t = home();
+    add(&t, "default wg");
+    add(&t, "192.168.1.22 unreachable");
+    t.net[FW_WIFI].gateway = 0;
+    FINDS(&t, A(192, 168, 1, 22), ROUTE_OK, ROUTE_CONNECTED, FW_WIFI, 0);
+    CHECK_EQ(route_find(&t, A(192, 168, 1, 22)).prefix, 32);
+    static const struct {
+        uint32_t to, net;
+        uint8_t prefix;
+    } all[] = {{UINT32_MAX, UINT32_MAX, 32}, {A(224, 0, 0, 251), A(224, 0, 0, 0), 4},
+               {A(239, 255, 255, 250), A(224, 0, 0, 0), 4}};
+    for (unsigned i = 0; i < 3; i++) {
+        t.net[FW_WIFI].up = true;
+        FINDS(&t, all[i].to, ROUTE_OK, ROUTE_CONNECTED, FW_WIFI, 0);
+        CHECK_EQ(route_find(&t, all[i].to).net, all[i].net);
+        CHECK_EQ(route_find(&t, all[i].to).prefix, all[i].prefix);
+        t.net[FW_WIFI].up = false;
+        FINDS(&t, all[i].to, ROUTE_DOWN, ROUTE_CONNECTED, FW_WIFI, 0);
+    }
+    FINDS(&t, A(223, 1, 1, 1), ROUTE_OK, ROUTE_STATIC, FW_WG, 0);
+    FINDS(&t, A(240, 1, 1, 1), ROUTE_OK, ROUTE_STATIC, FW_WG, 0);
+    t = home();
     t.net[FW_WG].address = 0;               // up, no address yet
     CHECK_EQ(route_ours(&t, 0), FW_INTERFACES);
     t = home();
@@ -293,6 +364,10 @@ TEST(as_saved) {
     }
     memcpy(b, want, sizeof(want));
     CHECK(!route_load(&u, b, sizeof(want) - 1));
+    memset(b, 0, ROUTE_LEN);                            // no host bits to catch it
+    b[4] = 33;
+    CHECK(!route_load(&u, b, ROUTE_LEN));
+    memcpy(b, want, sizeof(want));
     memcpy(b + 20, want, 10);                           // twice the same prefix
     CHECK(!route_load(&u, b, 30));
     for (unsigned i = 0; i <= ROUTE_MAX; i++) {

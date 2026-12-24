@@ -31,11 +31,11 @@ typedef struct {
     uint8_t target;                         // fw_interface_t, or ROUTE_UNREACHABLE
 } route_t;
 
-// An interface as it is now. All zeros: down.
+// An interface as it is now. All zeros: down. Without an address it counts as down.
 typedef struct {
     bool up;                                // it has a link, or is a tunnel that is on
     uint32_t address, gateway;              // gateway 0: it has none
-    uint8_t prefix;                         // of its subnet
+    uint8_t prefix;                         // of its subnet, 0 to 32
 } route_net_t;
 
 typedef struct {
@@ -69,7 +69,8 @@ typedef struct {
 } route_found_t;
 
 // The way to an address, for what has no address of its own yet. Only ROUTE_OK goes out; the rest
-// is lost, never sent another way.
+// is lost, never sent another way. An address of ours is that interface's; broadcast
+// (255.255.255.255) and multicast are Wi-Fi's, whatever the routes.
 route_found_t route_find(const route_table_t *t, uint32_t to);
 
 // The next hop for something that leaves through this interface whatever the table says, as an
@@ -77,14 +78,16 @@ route_found_t route_find(const route_table_t *t, uint32_t to);
 uint32_t route_gateway(const route_table_t *t, unsigned interface, uint32_t to);
 
 // May a packet from this address come in here? Not if its way back is another interface's own
-// subnet or a static route elsewhere. The default route doesn't count, nor do prefixes of /1.
+// subnet or a static route elsewhere, except for the hosts of this one's own subnet if that is the
+// longest. The default route doesn't count, nor do prefixes of /1.
 bool route_source_ok(const route_table_t *t, unsigned interface, uint32_t from);
 
-// Which interface has this address of ours; FW_INTERFACES: none.
+// Which interface has this address of ours; FW_INTERFACES: none. If two have it, not Wi-Fi: its
+// address comes from the network, and a tunnel's packets must not go there.
 unsigned route_ours(const route_table_t *t, uint32_t address);
 
-// Is a subnet inside private, shared or link-local space? While a static route takes the whole
-// internet, only such a subnet counts as connected (routing.md §3).
+// Is a subnet inside private, shared or link-local space? Only such a subnet of Wi-Fi's can take
+// addresses from a static route to elsewhere (routing.md §3).
 bool route_private(uint32_t net, unsigned prefix);
 
 // --- the static ones ----------------------------------------------------------------------------

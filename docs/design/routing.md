@@ -47,13 +47,16 @@ Not wanted: forwarding between interfaces. The board stays an end point (`IP_FOR
   as on another Wi-Fi network, what it covers is lost too. For addresses in the interface's own
   subnet lwIP asks for no gateway: they are reached directly, whatever a route says.
 - `route add … wifi`, without a gateway, uses the interface's own. Without that one it is lost.
-- **A subnet can't take the internet from a static default.** The netmask comes from whoever runs the
-  Wi-Fi network. While a static default is set, a connected route counts only if its subnet is
-  inside private, shared or link-local space (RFC 1918, 6598, 3927); a wider or public one is
-  logged, and those addresses follow the default. Hosts there still reach the board (§4, rule 2).
-  A static /1 counts like the default, as two of them are often used for it, and so do saved
-  routes that can't be read. Private addresses that a network claims do go to it: a provider's
-  servers with such addresses need a route of their own.
+- **Wi-Fi's subnet can't take public addresses from a static route.** The netmask comes from whoever
+  runs the Wi-Fi network. For an address that a static route sends elsewhere, the default or any
+  other, Wi-Fi's subnet counts only if it is inside private, shared or link-local space (RFC 1918,
+  6598, 3927). A wider or public one is logged, and those addresses follow the static route. The
+  same holds while the saved routes can't be read. Hosts there still reach the board (§4, rule 2).
+  Private addresses that a network claims do go to it: a provider's servers with such addresses
+  need a route of their own.
+- An interface without an address counts as down.
+- The board's own addresses are not looked up in the routes. If two interfaces have the same one, it
+  is the tunnel's. Broadcast (255.255.255.255) and multicast go over Wi-Fi, as today.
 
 The table is replaced as a whole under lwIP's lock, as it is read in interrupts. A lookup walks at
 most a dozen entries in RAM.
@@ -80,6 +83,9 @@ the table.
 The gateway hook takes the best route among those of the interface the packet is leaving by, else that
 interface's own gateway. So an answer sent over Wi-Fi by rule 2 uses Wi-Fi's gateway while the
 default route is the tunnel's.
+
+The answer to a ping is prepared before lwIP sees it (`sos_ip4_input()`, `src/net/rxpool.c`), which
+asks for the gateway's hardware address: it has to take the same gateway as the hook.
 
 ICMP redirects don't change the table: lwIP ignores them, and that stays so (firewall.md §3.2).
 
@@ -147,7 +153,9 @@ and an explicit policy of the filter's for `wg`.
 
 1. A packet for an address of another interface than the one it came in on is dropped, as today.
 2. The longest route for the source is looked up. If it is a connected or static one to another
-   interface, up or down, the packet is dropped. `unreachable` counts as another interface.
+   interface, up or down, the packet is dropped. `unreachable` counts as another interface. A host in
+   the subnet of the interface it came in on passes if that subnet is the longest, also when §3
+   doesn't count it.
 3. The default route doesn't count in this, nor do prefixes of /1, which some providers write in its
    place. Otherwise SSH from behind the LAN's router would stop with a tunnel as default.
 4. DHCP passes, and so does what answers a socket tied to the interface it came in on: WireGuard's,

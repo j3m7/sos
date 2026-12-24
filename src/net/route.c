@@ -27,31 +27,13 @@ static bool wide(unsigned prefix) {
     return prefix <= 1;
 }
 
+// Without an address an interface is as good as down: nothing can be sent from it.
+static bool usable(const route_net_t *n) {
+    return n->up && n->address;
+}
+
 static bool in_subnet(const route_net_t *n, uint32_t address) {
-    return n->up && prefix_has(n->address, n->prefix, address);
-}
-
-// Does the interface's subnet count as connected? Its netmask comes from whoever runs the network,
-// so it can't take the internet from a static route that has it, or that may have (`unread`).
-static bool connected(const route_table_t *t, unsigned i) {
-    const route_net_t *n = &t->net[i];
-    if (!n->up || !n->address)
-        return false;
-    if (route_private(n->address, n->prefix))
-        return true;
-    if (t->unread)
-        return false;
-    for (unsigned k = 0; k < t->routes; k++)
-        if (wide(t->fixed[k].prefix))
-            return false;
-    return true;
-}
-
-// --- the way out --------------------------------------------------------------------------------
-
-// Wi-Fi has neighbours to ask for: what isn't in its subnet needs a gateway. A tunnel has one end.
-static bool needs_gateway(unsigned interface) {
-    return interface == FW_WIFI;
+    return usable(n) && prefix_has(n->address, n->prefix, address);
 }
 
 // Is a gateway one of this interface's now?
@@ -71,15 +53,31 @@ static int longest_static(const route_table_t *t, uint32_t to, unsigned target) 
     return best;
 }
 
+// Does Wi-Fi's subnet count as connected for an address whose longest static route is s? Its
+// netmask comes from whoever runs the network, so unless it is a private one it can't take
+// addresses from a static route to elsewhere, or from saved routes that can't be read.
+static bool wifi_counts(const route_table_t *t, int s) {
+    const route_net_t *n = &t->net[FW_WIFI];
+    return route_private(n->address, n->prefix) ||
+           !(t->unread || (s >= 0 && t->fixed[s].target != FW_WIFI));
+}
+
 // The longest connected subnet that has it, the first interface's of two that are the same; -1:
-// none.
-static int longest_connected(const route_table_t *t, uint32_t to) {
+// none. s: longest_static() for it.
+static int longest_connected(const route_table_t *t, uint32_t to, int s) {
     int best = -1;
     for (unsigned i = 0; i < FW_INTERFACES; i++)
-        if (connected(t, i) && in_subnet(&t->net[i], to) &&
+        if (in_subnet(&t->net[i], to) && (i != FW_WIFI || wifi_counts(t, s)) &&
             (best < 0 || t->net[i].prefix > t->net[best].prefix))
             best = (int)i;
     return best;
+}
+
+// --- the way out --------------------------------------------------------------------------------
+
+// Wi-Fi has neighbours to ask for: what isn't in its subnet needs a gateway. A tunnel has one end.
+static bool needs_gateway(unsigned interface) {
+    return interface == FW_WIFI;
 }
 
 // By a static route: is it in use, and what is the next hop?
@@ -90,7 +88,7 @@ static void by_static(const route_table_t *t, const route_t *r, uint32_t to, rou
     }
     f->interface = r->target;
     const route_net_t *n = &t->net[r->target];
-    if (!n->up) {
+    if (!usable(n)) {
         f->state = ROUTE_DOWN;
         return;
     }
@@ -107,7 +105,16 @@ static void by_static(const route_table_t *t, const route_t *r, uint32_t to, rou
 
 route_found_t route_find(const route_table_t *t, uint32_t to) {
     route_found_t f = {.state = ROUTE_NONE, .index = -1, .interface = FW_INTERFACES};
-    int s = longest_static(t, to, FW_ANY_INTERFACE), c = longest_connected(t, to);
+    unsigned ours = route_ours(t, to);
+    if (ours < FW_INTERFACES)
+        return (route_found_t){.state = ROUTE_OK, .from = ROUTE_CONNECTED, .index = -1, .net = to,
+                               .prefix = 32, .interface = (uint8_t)ours};
+    if (to == UINT32_MAX || to >> 28 == 14)     // to all, and multicast (224.0.0.0/4)
+        return (route_found_t){.state = usable(&t->net[FW_WIFI]) ? ROUTE_OK : ROUTE_DOWN,
+                               .from = ROUTE_CONNECTED, .index = -1,
+                               .net = to == UINT32_MAX ? to : 0xe0000000,
+                               .prefix = to == UINT32_MAX ? 32 : 4, .interface = FW_WIFI};
+    int s = longest_static(t, to, FW_ANY_INTERFACE), c = longest_connected(t, to, s);
     if (s >= 0 && (c < 0 || t->fixed[s].prefix >= t->net[c].prefix)) {
         f.from = ROUTE_STATIC;
         f.index = s;
@@ -123,7 +130,7 @@ route_found_t route_find(const route_table_t *t, uint32_t to) {
                                .interface = (uint8_t)c};
     }
     for (unsigned i = 0; !t->unread && i < FW_INTERFACES; i++)
-        if (t->net[i].up && t->net[i].gateway)
+        if (usable(&t->net[i]) && t->net[i].gateway)
             return (route_found_t){.state = ROUTE_OK, .from = ROUTE_LEASE, .index = -1,
                                    .interface = (uint8_t)i, .gateway = t->net[i].gateway};
     return f;
@@ -136,21 +143,27 @@ uint32_t route_gateway(const route_table_t *t, unsigned interface, uint32_t to) 
     int s = longest_static(t, to, interface);
     if (s >= 0 && t->fixed[s].gateway && reaches(n, t->fixed[s].gateway))
         return t->fixed[s].gateway;
-    return n->up ? n->gateway : 0;
+    return usable(n) ? n->gateway : 0;
 }
 
 bool route_source_ok(const route_table_t *t, unsigned interface, uint32_t from) {
-    int s = longest_static(t, from, FW_ANY_INTERFACE), c = longest_connected(t, from);
-    if (s >= 0 && !wide(t->fixed[s].prefix) && (c < 0 || t->fixed[s].prefix >= t->net[c].prefix))
+    int s = longest_static(t, from, FW_ANY_INTERFACE), c = longest_connected(t, from, s);
+    int fixed = s >= 0 && !wide(t->fixed[s].prefix) ? t->fixed[s].prefix : -1;
+    int subnet = c >= 0 && !wide(t->net[c].prefix) ? t->net[c].prefix : -1;
+    // Its own subnet's hosts reach the board, also when that doesn't count for the way out.
+    if (interface < FW_INTERFACES && in_subnet(&t->net[interface], from) &&
+        t->net[interface].prefix > fixed && t->net[interface].prefix > subnet)
+        return true;
+    if (fixed >= 0 && fixed >= subnet)
         return t->fixed[s].target == interface;
-    return c < 0 || wide(t->net[c].prefix) || (unsigned)c == interface;
+    return subnet < 0 || (unsigned)c == interface;
 }
 
 unsigned route_ours(const route_table_t *t, uint32_t address) {
-    unsigned i = 0;
-    while (i < FW_INTERFACES && !(address && t->net[i].up && t->net[i].address == address))
-        i++;
-    return i;
+    for (unsigned i = FW_INTERFACES; i-- > 0;)
+        if (usable(&t->net[i]) && t->net[i].address == address)
+            return i;
+    return FW_INTERFACES;
 }
 
 // --- the static ones ----------------------------------------------------------------------------
