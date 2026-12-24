@@ -117,7 +117,7 @@ flash and write and execute all of the programs' memory: its box is wider than t
   change it.
 - **Coprocessors** (`CPACR`): the floating point unit is open, the double coprocessor (4) too if
   nothing on core 1's privileged side uses it meanwhile. GPIO (0) and redundancy (7) are closed to
-  unprivileged code (lua-arena.md §13).
+  unprivileged code (lua-arena.md §13). As built, 4 is closed too, and phase 3 starts that way (§12.1).
 - **Nothing left over is readable.** A program can read memory it never wrote, which a Lua script
   can't. So the runner clears the whole arena before the start (the pool's blocks keep what their
   last user left: mail, another user's file), and every register, the floating point unit's and
@@ -135,7 +135,7 @@ flash and write and execute all of the programs' memory: its box is wider than t
   monitor, which covers SRAM only; anywhere else they always report failure, and a loop around
   one never ends (datasheet §2.1.6.2). The compiler and the library must not use them for a
   program's atomics. The fork has a mode for that ("user atomics without exclusives", its #21).
-- **Stopping it is the hard stop** (lua-arena.md §5.7) at once, without 10 s of patience: the
+- **Stopping it is the hard stop** (lua-arena.md §5.7) after 1 s instead of 10 (§12.4): the
   program holds no lock and no memory but its own. What it left open on core 0 is closed by the
   end-of-task path.
 - **A fault ends the program** with its address and what it tried, by lua-arena.md §5.6. It is
@@ -195,8 +195,8 @@ fixed heap (§7). The rest are in the table. At most **10 files** were open at o
 standard three.
 
 - **Open files are new.** Lua's calls name a path each time; a compiler reads, seeks and patches.
-  Core 0 keeps a table of the program's open files. It has room for at least the 10 TinyCC opens
-  at once. By default TinyCC keeps temporary files beside its output, open for reading and
+  Core 0 keeps a table of the program's open files. The compiler needs room for 10; phase 3
+  starts with 6 (§12.3). By default TinyCC keeps temporary files beside its output, open for reading and
   writing. The card pulled out makes each handle stale, as elsewhere. `fs.h` has no `fstat`, and
   its append and rename aren't POSIX's: the differences are settled call by call.
 - **A program must be able to make a program.** A new file is made 0644, and running one needs its
@@ -256,8 +256,8 @@ For either:
 - **If the fix-up touches code** (YAFF's doesn't), that code is writable and not executable until
   it is done, and a system call ("seal") then makes it read-only and executable, once. The code
   doing the fix-up is in a region of its own, read-only and executable from the start.
-- **Sizes:** a note in the file may ask for an arena size; without one the default is 2 MB, as for
-  a script, and an option on the command line gives another.
+- **Sizes:** the arena is 2 MB by default, as for a script, and an option on the command line gives
+  another.
 - **Checked by the runner:** the machine, the entry inside the code, sizes without overflow,
   nothing asking to be both writable and executable, and a mark with the version of §5's calls.
 
@@ -426,7 +426,8 @@ hostile file meets privileged code, so it is small and has a fuzzer from its fir
   (without its Thumb bit) outside it;
 - an import: a library, or more than the one empty symbol every file has. A copy relocation, an
   `init_length` other than 0;
-- required hardware the box keeps closed: the double coprocessor. Doubles are done in software at first,
+- required hardware that isn't there or that the box keeps closed: a double-precision floating point unit,
+  the double coprocessor. Doubles are done in software at first,
   so the build uses the matching option of the compiler;
 - a section or a table outside the file, or past `debug_offset` when there is debug data (it is never
   loaded); constants longer than the data; a GOT that isn't whole entries of 8 bytes; a sum that
@@ -435,18 +436,27 @@ hostile file meets privileged code, so it is small and has a fuzzer from its fir
   starts on the MPU's 32 bytes, and the data at the first address in it with the asked offset;
 - less than 4 KB of stack or no room for the tables; a file that shrank while it was read.
 
+The rest of the constants, the data, `.bss` and the GOT keep the distances they were linked with, so the
+GOT's image from the file is copied to after `.bss`, and r9 follows from that.
+
 `stack_size` is honoured (its "default" value means 32 KB). `heap_size` isn't: the heap is what is left,
 and the arena's size comes from the command line (§6). The hot-text hint is ignored.
 
 **The addresses are fixed up inside the box**, by a small routine of the firmware's. It is the first
 thing that runs, unprivileged, under the program's own MPU table. In the format's order:
-1. every GOT entry that holds a link-time address is moved to where its section is;
+1. the GOT entries no relocation names: the compiler leaves a label's address (`&&label`) there. From
+   entry 4 on, a value other than 0 and below the length of code and PLT gets the code's base (to be
+   confirmed in step A); entries 0 to 2 are the linker's own;
 2. the symbol relocations, against the program's own exports: a program has them although nothing imports
-   from it, since the linker makes them for its global names;
+   from it, since the linker makes them for its global names. One for an import is refused, so a program
+   with a weak name that nothing defines doesn't start;
 3. the local relocations, the constants' anchor (GOT entry 3) among them;
-4. the data relocations, those that go through the GOT included.
+4. the data relocations. One of section "unknown" is an import, and refused.
 
-A target below `const_rodata_length` is in the code region, and a patch there is refused. Then the routine
+An offset into **code** counts from the start of the code, PLT included. An offset into **data**, of a value
+or of the place to patch, counts from the start of the constants: below `const_rodata_length` it is in the
+code region, where a patch is refused. Symbol and local relocations name their place by the GOT entry's
+number, 8 bytes each. Then the routine
 clears the tables, sets r9 and jumps to the entry. A hostile table makes it fault or damage its own
 program, as a wrong pointer in the program would. It checks its bounds all the same, to say "damaged" and
 not "fault".
@@ -486,8 +496,9 @@ way to a DMA channel, so what was checked stays as it was.
   the others. The compiler needs 10 (§5): that is decided in phase 4, with the layer's 16.
 - **Positions are kept by core 0**, not by the layer. `lseek` only changes a number. The layer's seek past
   the end writes zeros to the card for the whole gap in one call, which for gigabytes would hold up the
-  board, SSH included. So the table never seeks past the size, and a write behind a gap first fills it
-  with 4 KB per request, returning "nothing written yet" to the library until it is full.
+  board, SSH included. So the table never seeks past the size. A write behind a gap keeps its request pending while core 0
+  writes zeros, 4 KB per pass, then its own bytes, and is answered once. A gap over 1 MB gives `EFBIG`,
+  so that a mistake can't fill the card.
 - **What `fs.h` doesn't do as C expects**, settled here:
 
 | Call | How |
@@ -504,9 +515,10 @@ way to a DMA channel, so what was checked stays as it was.
 - **An open file is locked, unlike on Linux.** One open to write can't be opened by anyone else, even to
   read; one that is open can't be removed or replaced, but for a reader root or the owner takes it from.
   These give `EBUSY`, and a reader that lost its file `ESTALE`. A card pulled out gives `EIO`.
-- **When the program ends, however it ends**, core 1 is held first. Then core 0 closes the program's own
-  handles, one per pass of its loop (`fs_close_owner()` can't: every credential is core 0's), and only
-  then frees the memory. What was written stays, as after a killed program elsewhere: nothing is removed
+- **When the program ends, however it ends**, its entry has returned or it was cut off, so nothing of it
+  runs. Core 0 closes the program's own handles, one per pass of its loop (`fs_close_owner()` can't:
+  every credential is core 0's), and then calls `core1_end()`, which resets core 1 and frees the memory.
+  The main loop drives this, not the shell's job, which may be gone with its session. What was written stays, as after a killed program elsewhere: nothing is removed
   or rolled back. An error at a close is printed. No other core 1 task starts before that is done.
 
 ### 12.4 Starting and stopping
@@ -515,13 +527,15 @@ way to a DMA channel, so what was checked stays as it was.
   describes. Nobody but root starts a program until root gives the gate to a group. The program runs as
   its starter, root's as "nobody" (question 1). The credential is copied at the start and kept by core 0.
   Starting by name tests the same gate.
-- **Not from cron or the boot script:** `native` refuses there, since a schedule can hold any command line.
+- **Not from cron or the boot script:** `native` refuses on their runner (`cron_is_runner()`), since a
+  schedule can hold any command line.
 - **Memory:** `-m` as for a script, with the same ceiling and the same reserve.
 - **Arguments** are put on the program's stack: at most 32 words and 4 KB. Its environment is `USER` (the
   user it runs as), `HOME` if that user has one, and `PWD`.
 - **Ctrl-C and `core1 stop`:** there are no signals, so a program can't clean up, and a half-written file
-  stays. It ends at its next call, a wait for input or a `sleep` included: those look for the stop
-  themselves, since the stop rule leaves a task alone at an idle prompt. One that makes no call is cut off
+  stays. It ends at its next call. Every wait of the runner's looks for the stop itself: for input, in a
+  `sleep`, for room in the output ring, for core 0's answer; the stop rule gives one unbroken wait up to
+  60 s, and an idle prompt any time. Before it goes back into the program, the runner says it waits no more. One that makes no call is cut off
   after 1 s. The kind is boxed with a patience of 1 s and never says it made progress, so the runner's one
   way of cutting a task off does it, with its check that no lock is held; `core1 box`'s direct reset isn't
   used.
