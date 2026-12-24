@@ -43,33 +43,25 @@ static void status(shell_t *sh) {
                  (unsigned long)s.since.cut, (unsigned long)s.turned_away);
 }
 
-// The path's own frame, and the file's memory (about 400 bytes) from the heap.
-static void check(shell_t *sh, const char *target) {
+typedef struct {
     httpd_path_t p;
-    int st = httpd_path_parse(target, &p);
-    if (st) {
-        shell_eprintf(sh, "httpd: %s\n",
-                      target[0] != '/' ? "give the path as in the URL, from its first '/'"
-                      : st == 414      ? "the path is too long: 414"
-                      : st == 404      ? "names with a leading '.' are never served: 404"
-                                       : "not a path a browser can ask for: 400");
-        shell_job_failed(sh);
-        return;
+    httpd_file_t f;
+} check_t;
+
+// One name of the path a step (httpd_file_find()).
+static bool check_step(shell_t *sh, void *arg, bool cancel) {
+    check_t *c = arg;
+    const httpd_file_t *f = &c->f;
+    httpd_file_result_t r = cancel ? HTTPD_FILE_OK : httpd_file_find(&c->p, &c->f);
+    if (r == HTTPD_FILE_MORE) {
+        shell_job_ready(sh);
+        return true;
     }
-    // Why something isn't served tells what is there, so a user asks about their own only.
-    const char *own = sh->user;
-    if (!shell_is_root(sh) && (!p.user[0] || strcmp(p.user, own))) {
-        shell_eprintf(sh, "httpd: you can check your own pages: /~%s/...\n", own);
-        shell_job_failed(sh);
-        return;
+    if (cancel) {
+        heap_release(HEAP_HTTP, c);
+        return false;
     }
-    httpd_file_t *f = heap_alloc_reserved(HEAP_HTTP, sizeof(*f));
-    if (!f) {
-        shell_eprintf(sh, "httpd: out of memory\n");
-        shell_job_failed(sh);
-        return;
-    }
-    switch (httpd_file_find(&p, f)) {
+    switch (r) {
     case HTTPD_FILE_OK:
         shell_printf(sh, "served: %s (%llu bytes, %s)\n", f->path, (unsigned long long)f->size,
                      httpd_file_type(f->path));
@@ -88,7 +80,36 @@ static void check(shell_t *sh, const char *target) {
         shell_job_failed(sh);
         break;
     }
-    heap_release(HEAP_HTTP, f);
+    heap_release(HEAP_HTTP, c);
+    return false;
+}
+
+static void check(shell_t *sh, const char *target) {
+    check_t *c = heap_alloc_reserved(HEAP_HTTP, sizeof(*c));
+    if (!c) {
+        shell_eprintf(sh, "httpd: out of memory\n");
+        shell_job_failed(sh);
+        return;
+    }
+    c->f.step = 0;
+    int st = httpd_path_parse(target, &c->p);
+    // Why something isn't served tells what is there, so a user asks about their own only.
+    const char *user = sh->user;
+    bool own = shell_is_root(sh) || (c->p.user[0] && !strcmp(c->p.user, user));
+    if (!st && own) {
+        shell_run_job(sh, check_step, c);
+        return;
+    }
+    heap_release(HEAP_HTTP, c);
+    if (st)
+        shell_eprintf(sh, "httpd: %s\n",
+                      target[0] != '/' ? "give the path as in the URL, from its first '/'"
+                      : st == 414      ? "the path is too long: 414"
+                      : st == 404      ? "names with a leading '.' are never served: 404"
+                                       : "not a path a browser can ask for: 400");
+    else
+        shell_eprintf(sh, "httpd: you can check your own pages: /~%s/...\n", user);
+    shell_job_failed(sh);
 }
 
 // `on` and `off`: the setting, and the server now. If it can't be saved, `on` changes nothing and

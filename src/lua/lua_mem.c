@@ -13,6 +13,7 @@
 #include "core/heaptag.h"
 #include "core/memlimit.h"
 #include "lua/lua_bridge.h"
+#include "lua/lua_fp.h"
 #include "lua/lua_opts.h"
 
 #if LUA_ARENA
@@ -36,8 +37,18 @@ static size_t fit(size_t n) {
     size_t head = tlsf_alloc_overhead();
     return ((n + head + align() - 1) & ~(align() - 1)) - head;
 }
+
+// The float conversions' state and reserve, next; a host build has none (it uses its C library).
+#pragma weak lua_fp_size
+static size_t fp_size(void) {
+    return lua_fp_size ? (lua_fp_size() + 7) & ~(size_t)7 : 0;
+}
 #else
 static size_t ctl_size(void) {
+    return 0;
+}
+
+static size_t fp_size(void) {
     return 0;
 }
 
@@ -48,14 +59,18 @@ static size_t ctl_size(void) {
 core1_mem_want_t lua_mem_want(uint32_t limit, bool psram) {
     return (core1_mem_want_t){
         .tag = HEAP_LUA,
-        .block = ctl_size() + LUA_REQ_DATA + LUA_OUT_SIZE,
+        .block = ctl_size() + fp_size() + LUA_REQ_DATA + LUA_OUT_SIZE,
         .arena = LUA_ARENA ? limit : 0,
         .pool = psram ? HEAP_POOL_PSRAM : HEAP_POOL_SRAM,
     };
 }
 
-uint8_t *lua_mem_req_data(const core1_mem_t *mem) {
+void *lua_mem_fp(const core1_mem_t *mem) {
     return mem->block + ctl_size();
+}
+
+uint8_t *lua_mem_req_data(const core1_mem_t *mem) {
+    return mem->block + ctl_size() + fp_size();
 }
 
 char *lua_mem_out_buf(const core1_mem_t *mem) {

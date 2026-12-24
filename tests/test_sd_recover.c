@@ -590,9 +590,68 @@ TEST(an_open_writes_error_is_reported_by_the_write_that_closes_it) {
         CHECK(sif.state.ongoing_mlt_blk_wrt);
         c.stop_status = 0x04;                   // R2: a general error
         CHECK_EQ(put(130, n, 3), SD_BLOCK_DEVICE_ERROR_WRITE);
-        CHECK_EQ(put(130, n, 5), SD_BLOCK_DEVICE_ERROR_NONE);
-        CHECK(holds(130, n, 5));
+        CHECK_EQ(put(130, n, 5), SD_BLOCK_DEVICE_ERROR_WRITE);  // nor may a retry hide it
+        CHECK(only(104, 8));
     }
+}
+
+// Closed by a read, or by the question about erases: neither fails for it, and every write and sync
+// after it does, until the caller clears it (a new mount) or the card is started again.
+TEST(an_open_writes_error_is_kept_for_the_writes_and_syncs_after_it) {
+    uint8_t buf[2 * 512];
+    sd_erase_info_t info;
+    for (int way = 0; way < 6; way++) {
+        fresh(ENDS_BOTH);
+        CHECK_EQ(put(104, 8, 1), SD_BLOCK_DEVICE_ERROR_NONE);
+        CHECK(sif.state.ongoing_mlt_blk_wrt);
+        c.stop_status = 0x04;                   // R2: a general error
+        if (way < 3)
+            CHECK_EQ(sd.read_blocks(&sd, buf, 120, 1), SD_BLOCK_DEVICE_ERROR_NONE);
+        else
+            sd.erase_info(&sd, &info);
+        CHECK(!sif.state.ongoing_mlt_blk_wrt);
+        CHECK_EQ(sd.read_blocks(&sd, buf, 121, 1), SD_BLOCK_DEVICE_ERROR_NONE);
+        if (way % 3 == 0) {
+            CHECK_EQ(sd.sync(&sd), SD_BLOCK_DEVICE_ERROR_WRITE);
+        } else {
+            unsigned n = way % 3 == 1 ? 1 : 4;
+            CHECK_EQ(put(130, n, 3), SD_BLOCK_DEVICE_ERROR_WRITE);
+            CHECK(only(104, 8));                // and wasn't begun
+        }
+        CHECK_EQ(sd.sync(&sd), SD_BLOCK_DEVICE_ERROR_WRITE);
+        CHECK_EQ(sd.read_blocks(&sd, buf, 104, 1), SD_BLOCK_DEVICE_ERROR_NONE);
+        sif.state.lost_write = 0;
+        CHECK_EQ(put(130, 4, 5), SD_BLOCK_DEVICE_ERROR_NONE);
+        CHECK_EQ(sd.sync(&sd), SD_BLOCK_DEVICE_ERROR_NONE);
+        CHECK(holds(130, 4, 5));
+    }
+    fresh(ENDS_BOTH);                           // a card started again owes nothing
+    CHECK_EQ(put(104, 8, 1), SD_BLOCK_DEVICE_ERROR_NONE);
+    c.stop_status = 0x04;
+    CHECK_EQ(sd.read_blocks(&sd, buf, 120, 1), SD_BLOCK_DEVICE_ERROR_NONE);
+    CHECK(sif.state.lost_write);
+    sd.state.m_Status |= STA_NOINIT;
+    CHECK(!(sd.init(&sd) & STA_NOINIT));
+    CHECK_EQ(sd.sync(&sd), SD_BLOCK_DEVICE_ERROR_NONE);
+}
+
+// A write that goes on in the open CMD25, a block of it refused, and a card so slow with the stop
+// that its status can't be read: whether the first call's blocks are there is unknown, and stays an
+// error.
+TEST(an_open_writes_unread_status_is_kept) {
+    uint8_t buf[512];
+    fresh(ENDS_BOTH);
+    CHECK_EQ(put(104, 8, 1), SD_BLOCK_DEVICE_ERROR_NONE);
+    c.stop_status = 0x04;
+    c.refuse_at = 9;                            // the 2nd of the second call
+    c.stop_busy = 6000000;
+    CHECK(put(112, 4, 2) & SD_BLOCK_DEVICE_ERROR_NO_RESPONSE);
+    CHECK(!sif.state.ongoing_mlt_blk_wrt);
+    c.busy = c.stop_busy = 0;
+    c.refuse_at = -1;
+    CHECK_EQ(sd.read_blocks(&sd, buf, 104, 1), SD_BLOCK_DEVICE_ERROR_NONE);
+    CHECK(put(112, 4, 2) != SD_BLOCK_DEVICE_ERROR_NONE);
+    CHECK(sd.sync(&sd) != SD_BLOCK_DEVICE_ERROR_NONE);
 }
 
 // The same error in a write that goes on in the open CMD25 and has a block refused: the card's
@@ -785,6 +844,8 @@ TEST(an_abandoned_block_is_filled_with_ones) {
 
 TEST_MAIN(
     RUN(an_open_writes_error_is_reported_by_the_write_that_closes_it);
+    RUN(an_open_writes_unread_status_is_kept);
+    RUN(an_open_writes_error_is_kept_for_the_writes_and_syncs_after_it);
     RUN(a_refused_block_with_a_status_error_goes_on_by_the_cards_count);
     RUN(a_slow_accepted_single_block_is_written_once);
     RUN(a_slow_accepted_block_in_a_multi_block_write);

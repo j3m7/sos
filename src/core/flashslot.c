@@ -8,6 +8,7 @@
 #include "hardware/flash.h"
 #include "pico/stdlib.h"
 
+#include "core/flashlayout.h"
 #include "core/flashop.h"
 
 typedef struct {
@@ -37,8 +38,7 @@ bool flashslot_write(uint32_t offset, const void *data, size_t len) {
     // Flash can't be read while it is being programmed: whole pages must come from RAM. (What
     // is shorter than a page, like the header that blanks a slot, is copied below wherever it
     // is.)
-    uintptr_t at = (uintptr_t)data;
-    if (whole && at >= XIP_BASE && at < XIP_BASE + PICO_FLASH_SIZE_BYTES)
+    if (whole && flashlayout_in_flash((uintptr_t)data))
         return false;
     if (rest) {
         memset(tail, 0xff, sizeof(tail));

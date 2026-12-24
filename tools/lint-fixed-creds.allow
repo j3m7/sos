@@ -92,4 +92,4 @@ src/mail/store.c:mail_store_add | the account file of a path the resolver names 
 src/mail/store.c:mail_store_set_sent | as mail_store_add: the account's owner's change, written by the firmware into root's directory
 src/mail/store.c:mail_store_remove | as mail_store_add: the account's owner's removal, a path the resolver names
 src/files/stage.c:make_own_dir | a user's staging directory /var/tmp/<uid>: root's /var/tmp is not theirs to write, so the firmware makes the path it named from the uid, private, and gives it to the user
-src/httpd/httpd_file.c:httpd_file_find | /var/www, read as "nobody" (httpd.md decision 9): a file others can't read is never served; ~/public_html is read as its owner
+src/httpd/httpd_file.c:begin | /var/www, read as "nobody" (httpd.md decision 9): a file others can't read is never served; ~/public_html is read as its owner

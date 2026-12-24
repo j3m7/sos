@@ -423,9 +423,10 @@ sftp> get notes.txt
   has got and a reset loses at most the last second of it (see above).
 - Each session uses about 73 KB of heap while transferring (35 KB idle). A transfer's open files count as in
   use, like a running `cp` (see above); a client that disconnects mid-transfer releases them.
-- SFTP keeps at most 8 files and directories open at once, over all sessions; of those, at most
-  4 directories being listed, 2 per session (`src/ssh/sftp_fs.c`). One more is refused with a
-  failure.
+- SFTP keeps at most 10 files and directories open at once, over all sessions; of those, at most
+  6 directories being listed, 2 per session (`src/ssh/sftp_fs.c`). The last 2 of each count are
+  for sessions logged in as root: an ordinary user's is refused once 8, or 4 directories, are
+  open, whoever has them. One more is refused with a failure.
 - Every call on the card, from SFTP, the file commands or a script, passes one test inside the
   file layer (`src/fs`): the caller's credential against the file's owner and mode, and
   against each directory on the way (read, write, search, and execute for a file that is run).

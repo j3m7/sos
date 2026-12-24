@@ -19,6 +19,7 @@
 #include "mail/change.h"
 #include "mail/imap.h"
 #include "mail/index.h"
+#include "mail/limit.h"
 #include "mail/mailbox.h"
 #include "mail/maildir.h"
 #include "mail/state.h"
@@ -159,7 +160,7 @@ static size_t columns(const char *s) {
 
 // --- the row map ---------------------------------------------------------------------------------
 
-TEST(rows_are_the_stored_and_deleted_not_the_moved) {
+TEST(rows_are_the_stored_the_deleted_and_the_moved) {
     fresh();
     reset_lists();
     rec(1, MAIL_REC_STORED, IMAP_FLAG_SEEN);
@@ -176,22 +177,25 @@ TEST(rows_are_the_stored_and_deleted_not_the_moved) {
     CHECK_EQ(open_box(), MAILBOX_OK);
     CHECK_EQ(mailbox_status(mb), MAILBOX_OK);
     CHECK_EQ(mailbox_uidvalidity(mb), UV);
-    CHECK_EQ(mailbox_rows(mb), 5);
-    const uint32_t want[] = {8, 5, 3, 2, 1};
-    for (size_t i = 0; i < 5; i++) {
+    CHECK_EQ(mailbox_rows(mb), 6);
+    const uint32_t want[] = {8, 5, 4, 3, 2, 1};
+    for (size_t i = 0; i < 6; i++) {
         CHECK_EQ(mailbox_uid(mb, i), want[i]);
         size_t row = 99;
         CHECK(mailbox_find(mb, want[i], &row) && row == i);
     }
-    CHECK_EQ(mailbox_uid(mb, 5), 0);
+    CHECK_EQ(mailbox_uid(mb, 6), 0);
     size_t row = 0;
-    CHECK(!mailbox_find(mb, 4, &row) && !mailbox_find(mb, 6, &row) && !mailbox_find(mb, 7, &row));
+    CHECK(!mailbox_find(mb, 6, &row) && !mailbox_find(mb, 7, &row));
     CHECK(!mailbox_find(mb, 9, &row) && !mailbox_find(mb, 0, &row));
-    // 8 stored, 5 due, 3 deleted, 2 header only, 1 stored.
+    // 8 stored, 5 due, 4 moved, 3 deleted, 2 header only, 1 stored.
     CHECK(mailbox_on_card(mb, 0) && !mailbox_on_card(mb, 1) && !mailbox_on_card(mb, 2));
-    CHECK(mailbox_on_card(mb, 3) && mailbox_on_card(mb, 4));
-    CHECK(!mailbox_deleted(mb, 0) && !mailbox_deleted(mb, 1) && mailbox_deleted(mb, 2));
-    CHECK(!mailbox_header_only(mb, 0) && !mailbox_header_only(mb, 2) && mailbox_header_only(mb, 3));
+    CHECK(!mailbox_on_card(mb, 3) && mailbox_on_card(mb, 4) && mailbox_on_card(mb, 5));
+    CHECK(!mailbox_deleted(mb, 0) && !mailbox_deleted(mb, 2) && mailbox_deleted(mb, 3));
+    CHECK(!mailbox_moved(mb, 1) && mailbox_moved(mb, 2) && !mailbox_moved(mb, 3));
+    CHECK((mailbox_attr(mb, 2) & LIST_DIM) && strncmp(text(2, 100), "N  M", 4) == 0);
+    CHECK_EQ(mailbox_first_unread(mb), 1);
+    CHECK(!mailbox_header_only(mb, 0) && !mailbox_header_only(mb, 3) && mailbox_header_only(mb, 4));
     CHECK_EQ(mailbox_flags(mb, 0), IMAP_FLAG_SEEN | IMAP_FLAG_ANSWERED);
     CHECK_EQ(mailbox_flags(mb, 1), IMAP_FLAG_FLAGGED);
     CHECK_EQ(mailbox_flags(mb, 9), 0);
@@ -301,9 +305,8 @@ TEST(uid_to_row_after_rows_came_and_went) {
     CHECK(mailbox_find(mb, 50, &row) && row == 5);
     CHECK(mailbox_find(mb, 10, &row) && row == 9);
     CHECK(!mailbox_find(mb, 55, &row));
-    // 60 goes, 20 is deleted (stays), 110 and 120 arrive.
-    recs[5].state = MAIL_REC_MOVE;
-    recs[5].move_to = 2;
+    // 60 is given up on, 20 is deleted (stays), 110 and 120 arrive.
+    recs[5].state = MAIL_REC_OVERSIZED;
     recs[1].state = MAIL_REC_DELETE;
     rec(110, MAIL_REC_STORED, 0);
     rec(120, MAIL_REC_STORED, 0);
@@ -350,7 +353,8 @@ static void expect_window(size_t first, size_t n) {
             CHECK(has(i, want));
             CHECK(!has(i, "no summary"));
         } else {
-            CHECK(!has(i, want) && has(i, "(no summary: $ builds it)"));
+            CHECK(!has(i, want) && has(i, mailbox_deleted(mb, i) ? "(no summary)"
+                                                                 : "(no summary: $ builds it)"));
         }
     }
 }
@@ -893,16 +897,16 @@ TEST(a_reload_shows_what_mail_change_did) {
     CHECK(mailbox_msg_path(mb, 5, p, sizeof(p)));
     fs_stat_t fi;
     CHECK(fs_stat(&FS_SYSTEM, p, &fi) == FS_NOENT);     // the path of a file that isn't there
-    // A move: the row goes.
+    // A move: the row stays, dim, until a sync has sent it.
     CHECK(mail_change_move(&change, 3, 0) == NULL);
     CHECK_EQ(mailbox_reload(mb), MAILBOX_OK);
-    CHECK_EQ(mailbox_rows(mb), 5);
+    CHECK_EQ(mailbox_rows(mb), 6);
     size_t row = 0;
-    CHECK(!mailbox_find(mb, 3, &row) && mailbox_find(mb, 2, &row) && row == 3);
+    CHECK(mailbox_find(mb, 3, &row) && row == 3 && mailbox_moved(mb, 3) && !mailbox_on_card(mb, 3));
     // An undelete: the row is normal again, not on the card, its summary still there.
     CHECK(mail_change_undelete(&change, 5) == NULL);
     CHECK_EQ(mailbox_reload(mb), MAILBOX_OK);
-    CHECK_EQ(mailbox_rows(mb), 5);
+    CHECK_EQ(mailbox_rows(mb), 6);
     CHECK(mailbox_find(mb, 5, &row) && row == 1);
     CHECK(!mailbox_deleted(mb, 1) && !mailbox_on_card(mb, 1) && mailbox_attr(mb, 1) == LIST_BOLD);
     CHECK(strncmp(text(1, 100), "N   ", 4) == 0 && has(1, "S5x"));
@@ -1056,6 +1060,241 @@ TEST(the_date_is_in_the_saved_zone) {
     zone = "";
 }
 
+// --- tags ----------------------------------------------------------------------------------------
+
+TEST(tags_are_kept_in_order_up_to_the_most_and_trimmed_to_the_rows) {
+    fresh();
+    reset_lists();
+    for (uint32_t u = 1; u <= 5; u++)
+        rec(u, MAIL_REC_STORED, 0);
+    write_state(UV);
+    CHECK_EQ(open_box(), MAILBOX_OK);
+    size_t before = heap_tag_used(HEAP_MAIL);
+    const uint32_t *uids;
+    CHECK(!mailbox_tagged(mb, 1) && mailbox_tags(mb, NULL) == 0);
+    CHECK(mailbox_tag(mb, 3, false));                       // off already
+    for (uint32_t i = 0; i < MAIL_STATE_MAX; i++)           // 1..2000, in a scattered order
+        CHECK(mailbox_tag(mb, i * 7 % MAIL_STATE_MAX + 1, true));
+    CHECK_EQ(mailbox_tags(mb, &uids), MAIL_STATE_MAX);
+    for (uint32_t i = 0; i < MAIL_STATE_MAX; i++)
+        CHECK_EQ(uids[i], i + 1);
+    CHECK(!mailbox_tag(mb, MAIL_STATE_MAX + 1, true));      // no more
+    CHECK(mailbox_tag(mb, 7, true));                        // on already
+    CHECK(mailbox_tag(mb, 4, false) && !mailbox_tagged(mb, 4) && mailbox_tagged(mb, 5));
+    CHECK(mailbox_tag(mb, MAIL_STATE_MAX, false) && mailbox_tag(mb, 1, false));
+    CHECK_EQ(mailbox_tags(mb, NULL), MAIL_STATE_MAX - 3);
+    CHECK_EQ(mailbox_reload(mb), MAILBOX_OK);
+    CHECK_EQ(mailbox_tags(mb, NULL), MAIL_STATE_MAX - 3);   // a reload keeps them
+    mailbox_tags_trim(mb);
+    CHECK_EQ(mailbox_tags(mb, &uids), 3u);
+    CHECK(uids[0] == 2 && uids[1] == 3 && uids[2] == 5);
+    mailbox_tags_clear(mb);
+    CHECK_EQ(heap_tag_used(HEAP_MAIL), before);
+    CHECK(mailbox_tag(mb, 2, true));
+    write_state(UV + 1);                                    // a reset: other messages
+    CHECK_EQ(mailbox_reload(mb), MAILBOX_OK);
+    CHECK(mailbox_tags(mb, NULL) == 0 && !mailbox_tagged(mb, 2));
+}
+
+// --- the limit -----------------------------------------------------------------------------------
+
+static mail_limit_match_t match(const char *text, unsigned flags, bool deleted, bool tagged,
+                                const char *from, const char *subject) {
+    mail_summary_t sum = {0};
+    bool reads;
+    CHECK(mail_limit_check(text, &reads) == NULL);
+    if (from) {
+        snprintf(sum.from, sizeof(sum.from), "%s", from);
+        snprintf(sum.subject, sizeof(sum.subject), "%s", subject);
+    }
+    mail_limit_msg_t m = {.flags = flags, .deleted = deleted, .tagged = tagged,
+                          .s = from ? &sum : NULL};
+    return mail_limit_match(text, &m);
+}
+
+TEST(each_word_of_a_limit_has_to_hold) {
+    static const struct {
+        const char *text;
+        bool yes;
+    } on_ana[] = {                              // from "Ana Paz", subject "Lunch on Friday"
+        {"", true}, {"  ", true}, {"ana", true}, {"ANA", false}, {"Ana", true}, {"lunch", true},
+        {"ana lunch", true}, {"ana dinner", false}, {" ana   friday ", true}, {"ana\tpaz", true},
+        {"~f ana", true}, {"~f lunch", false}, {"~s lunch", true}, {"~s ana", false},
+        {"~f paz ~s fri", true}, {"paz ~F", true}, {"paz ~F ~A", false}, {"~N", false},
+        {"a paz", true}, {"Lunch on", true}, {"friday!", false}, {"~s ~N", false},
+    };
+    for (unsigned i = 0; i < sizeof(on_ana) / sizeof(on_ana[0]); i++) {
+        mail_limit_match_t is = match(on_ana[i].text, IMAP_FLAG_SEEN | IMAP_FLAG_FLAGGED, false,
+                                      false, "Ana Paz", "Lunch on Friday");
+        if (is != (on_ana[i].yes ? MAIL_LIMIT_YES : MAIL_LIMIT_NO))
+            printf("limit \"%s\"\n", on_ana[i].text);
+        CHECK_EQ(is, on_ana[i].yes ? MAIL_LIMIT_YES : MAIL_LIMIT_NO);
+    }
+    CHECK_EQ(match("~N", 0, false, false, NULL, NULL), MAIL_LIMIT_YES);
+    CHECK_EQ(match("~A", IMAP_FLAG_ANSWERED, false, false, NULL, NULL), MAIL_LIMIT_YES);
+    CHECK_EQ(match("~D", 0, false, true, NULL, NULL), MAIL_LIMIT_NO);
+    CHECK_EQ(match("~D", 0, true, false, NULL, NULL), MAIL_LIMIT_YES);
+    CHECK_EQ(match("~T", 0, false, true, NULL, NULL), MAIL_LIMIT_YES);
+    CHECK_EQ(match("~T", 0, true, false, NULL, NULL), MAIL_LIMIT_NO);
+    // Without a summary text can't hold, and only that keeps it out.
+    CHECK_EQ(match("ana ~N", 0, false, false, NULL, NULL), MAIL_LIMIT_NO_SUMMARY);
+    CHECK_EQ(match("ana ~N", IMAP_FLAG_SEEN, false, false, NULL, NULL), MAIL_LIMIT_NO);
+    CHECK_EQ(match("~s ~N", 0, false, false, "x", "a ~N b"), MAIL_LIMIT_YES);   // text after ~s
+    CHECK_EQ(match("x", 0, false, false, "", ""), MAIL_LIMIT_NO);
+
+    static const char *const bad[] = {"~", "~x", "~n", "~f", "~s ", "ana ~", "~NF", "~fana", "~~"};
+    bool reads;
+    for (unsigned i = 0; i < sizeof(bad) / sizeof(bad[0]); i++)
+        CHECK(mail_limit_check(bad[i], &reads) != NULL);
+    CHECK(!mail_limit_check("~N ~T", &reads) && !reads);
+    CHECK(!mail_limit_check("~N ~f a", &reads) && reads);
+    char most[MAIL_LIMIT_MAX + 2];
+    memset(most, 'a', sizeof(most) - 1);
+    most[MAIL_LIMIT_MAX + 1] = '\0';
+    CHECK(mail_limit_check(most, &reads) != NULL);
+    most[MAIL_LIMIT_MAX] = '\0';
+    CHECK(mail_limit_check(most, &reads) == NULL);
+}
+
+// The whole look, its steps counted.
+static mailbox_limit_t limit_to(const char *words, unsigned *steps) {
+    mailbox_limit_t is;
+    unsigned n = 1;
+    CHECK(mailbox_limit_start(mb, words) == NULL);
+    while ((is = mailbox_limit_step(mb, 0)) == MAILBOX_LIMIT_MORE)
+        n++;
+    if (steps)
+        *steps = n;
+    return is;
+}
+
+TEST(a_limits_rows_are_those_that_match_and_stay_over_a_reload) {
+    fresh();
+    reset_lists();
+    for (uint32_t u = 1; u <= 200; u++) {
+        rec(u, u == 50 ? MAIL_REC_DELETE : u == 51 ? MAIL_REC_MOVE : MAIL_REC_STORED,
+            u % 2 ? IMAP_FLAG_SEEN : 0);
+        if (u != 50 && u != 52)
+            idx_add(u);
+    }
+    write_state(UV);
+    write_index();
+    CHECK_EQ(open_box(), MAILBOX_OK);
+    size_t before = heap_tag_used(HEAP_MAIL), row, at, none;
+    unsigned steps;
+    CHECK(mailbox_limit_start(mb, "~x") != NULL && !mailbox_limit(mb)[0]);
+    CHECK_EQ(limit_to("5x", &steps), MAILBOX_LIMIT_DONE);       // "S5x", "S15x", ...
+    CHECK_EQ(steps, 4u);                                        // 64 messages a step
+    mailbox_limit_progress(mb, &at, &none);
+    CHECK(at == 200 && none == 1);                              // 52: 50 is deleted, not counted
+    CHECK_EQ(mailbox_rows(mb), 20u);
+    CHECK(mailbox_all(mb) == 200 && mailbox_newest(mb) == 200 && mailbox_newer(mb, 190) == 10);
+    for (size_t i = 0; i < 20; i++)
+        CHECK_EQ(mailbox_uid(mb, i), 195u - 10u * (unsigned)i);
+    CHECK(mailbox_window(mb, 0, 20) && has(0, "S195x") && has(19, "S5x"));
+    CHECK(!mailbox_find(mb, 100, &row) && mailbox_find(mb, 95, &row) && row == 10);
+    CHECK_EQ(mailbox_near(mb, 100), 10u);                       // the next older one shown
+    CHECK_EQ(mailbox_near(mb, 1), 19u);
+    unsigned fl = 0;
+    CHECK(mailbox_here(mb, 100, &fl) && !(fl & IMAP_FLAG_SEEN) && !mailbox_here(mb, 50, &fl));
+    // What is tagged and hidden stays tagged; what matches stays a row, whatever its flags become.
+    CHECK(mailbox_tag(mb, 100, true) && mailbox_tag(mb, 95, true) && mailbox_tag(mb, 999, true));
+    mailbox_tags_trim(mb);
+    CHECK_EQ(mailbox_tags(mb, NULL), 2u);
+    CHECK_EQ(limit_to("~T ~N", &steps), MAILBOX_LIMIT_DONE);
+    CHECK(steps == 1 && mailbox_rows(mb) == 1 && mailbox_uid(mb, 0) == 100);
+    recs[99].flags = IMAP_FLAG_SEEN;
+    rec(201, MAIL_REC_STORED, 0);
+    write_state(UV);
+    mailbox_tag(mb, 100, false);
+    mailbox_tag(mb, 201, true);
+    CHECK_EQ(mailbox_reload(mb), MAILBOX_OK);
+    CHECK(mailbox_rows(mb) == 1 && mailbox_uid(mb, 0) == 100 && mailbox_newer(mb, 200) == 1);
+    CHECK_EQ(limit_to(mailbox_limit(mb), NULL), MAILBOX_LIMIT_DONE);        // looked for again
+    CHECK(mailbox_rows(mb) == 1 && mailbox_uid(mb, 0) == 201);
+    // One kept though it doesn't match: at either end, in the middle, one that does, none of ours.
+    static const uint32_t kept[] = {201, 1, 100, 95, 0, 500};
+    for (unsigned i = 0; i < 6; i++) {
+        bool ours = i < 3;
+        mailbox_limit_t is;
+        CHECK(mailbox_limit_start(mb, "5x") == NULL);
+        while ((is = mailbox_limit_step(mb, kept[i])) == MAILBOX_LIMIT_MORE) {}
+        CHECK_EQ(is, MAILBOX_LIMIT_DONE);
+        CHECK_EQ(mailbox_rows(mb), ours ? 21u : 20u);
+        CHECK(mailbox_find(mb, kept[i], &row) == (i < 4));
+        for (size_t k = 1; k < mailbox_rows(mb); k++)
+            CHECK(mailbox_uid(mb, k) < mailbox_uid(mb, k - 1));
+    }
+    CHECK_EQ(limit_to("nobody", NULL), MAILBOX_LIMIT_DONE);
+    CHECK(mailbox_rows(mb) == 0 && mailbox_near(mb, 5) == 0 && mailbox_uid(mb, 0) == 0);
+    mailbox_tags_clear(mb);
+    mailbox_limit_clear(mb);
+    CHECK(mailbox_rows(mb) == 201 && !mailbox_limit(mb)[0]);
+    CHECK_EQ(heap_tag_used(HEAP_MAIL), before);
+}
+
+TEST(a_full_folder_that_all_matches_has_no_room_for_one_more_and_needs_none) {
+    fresh();
+    reset_lists();
+    for (uint32_t u = 1; u <= MAIL_STATE_MAX; u++)
+        rec(u, MAIL_REC_STORED, 0);
+    write_state(UV);
+    CHECK_EQ(open_box(), MAILBOX_OK);
+    static const uint32_t kept[] = {1, 1000, MAIL_STATE_MAX};
+    for (unsigned i = 0; i < 3; i++) {
+        CHECK(mailbox_limit_start(mb, "~N") == NULL);
+        CHECK_EQ(mailbox_limit_step(mb, kept[i]), MAILBOX_LIMIT_DONE);
+        CHECK_EQ(mailbox_rows(mb), MAIL_STATE_MAX);
+    }
+}
+
+TEST(a_limit_goes_with_a_reset_a_reload_under_way_or_an_index_that_fails) {
+    fresh();
+    reset_lists();
+    for (uint32_t u = 1; u <= 100; u++) {
+        rec(u, MAIL_REC_STORED, 0);
+        idx_add(u);
+    }
+    write_state(UV);
+    write_index();
+    CHECK_EQ(open_box(), MAILBOX_OK);
+    size_t before = heap_tag_used(HEAP_MAIL);
+    CHECK_EQ(mailbox_limit_step(mb, 0), MAILBOX_LIMIT_FAILED);     // none is looked for
+    CHECK(mailbox_limit_start(mb, "s1") == NULL);
+    CHECK_EQ(mailbox_limit_step(mb, 0), MAILBOX_LIMIT_MORE);
+    CHECK_EQ(mailbox_rows(mb), 100u);                           // as they were until it is done
+    CHECK_EQ(mailbox_reload(mb), MAILBOX_OK);
+    CHECK(mailbox_rows(mb) == 100 && mailbox_limit_step(mb, 0) == MAILBOX_LIMIT_FAILED);
+    CHECK_EQ(heap_tag_used(HEAP_MAIL), before);
+    CHECK_EQ(limit_to("s1x", NULL), MAILBOX_LIMIT_DONE);
+    CHECK_EQ(mailbox_rows(mb), 1u);
+    // A state that can't be read is no reset: the limit is there again with it.
+    CHECK_EQ(fs_remove(&FS_SYSTEM, STATE), FS_OK);
+    CHECK_EQ(mailbox_reload(mb), MAILBOX_NOT_SYNCED);
+    CHECK_EQ(mailbox_rows(mb), 0u);
+    write_state(UV);
+    CHECK_EQ(mailbox_reload(mb), MAILBOX_OK);
+    CHECK(mailbox_rows(mb) == 1 && mailbox_limit(mb)[0]);
+    write_state(UV + 1);
+    CHECK_EQ(mailbox_reload(mb), MAILBOX_OK);
+    CHECK(mailbox_rows(mb) == 100 && !mailbox_limit(mb)[0]);
+    write_state(UV);
+    CHECK_EQ(mailbox_reload(mb), MAILBOX_OK);
+    CHECK_EQ(limit_to("s1x", NULL), MAILBOX_LIMIT_DONE);
+    fs_mem_fail(FS_MEM_READ, 1, FS_IO);
+    CHECK_EQ(limit_to("s1x", NULL), MAILBOX_LIMIT_FAILED);
+    CHECK(mailbox_rows(mb) == 100 && !mailbox_limit(mb)[0]);
+    CHECK_EQ(heap_tag_used(HEAP_MAIL), before);
+    CHECK_EQ(limit_to("s1x", NULL), MAILBOX_LIMIT_DONE);
+    CHECK_EQ(mailbox_retarget(mb, MAILDIR, STATE), MAILBOX_OK);
+    CHECK(mailbox_rows(mb) == 100 && !mailbox_limit(mb)[0]);
+    free_now = HEAP_RESERVE;
+    const char *why = mailbox_limit_start(mb, "s1x");
+    CHECK(why && !strcmp(why, MAILBOX_LIMIT_NO_ROOM));
+    free_now = SIZE_MAX;
+    CHECK(mailbox_rows(mb) == 100 && !mailbox_limit(mb)[0]);
+}
+
 // --- memory --------------------------------------------------------------------------------------
 
 TEST(opening_needs_the_reserve_and_gives_everything_back) {
@@ -1136,7 +1375,7 @@ TEST(a_mailbox_can_be_pointed_at_the_folder_a_sync_made) {
 }
 
 int main(void) {
-    RUN(rows_are_the_stored_and_deleted_not_the_moved);
+    RUN(rows_are_the_stored_the_deleted_and_the_moved);
     RUN(flags_have_the_pending_changes_applied);
     RUN(the_first_unread_row_and_the_attributes);
     RUN(a_state_that_is_missing_or_wrong_is_an_empty_list_with_its_reason);
@@ -1162,6 +1401,11 @@ int main(void) {
     RUN(the_layout_at_20_to_200_columns);
     RUN(rows_fill_their_width_for_wide_and_plain_text);
     RUN(the_date_is_in_the_saved_zone);
+    RUN(tags_are_kept_in_order_up_to_the_most_and_trimmed_to_the_rows);
+    RUN(each_word_of_a_limit_has_to_hold);
+    RUN(a_limits_rows_are_those_that_match_and_stay_over_a_reload);
+    RUN(a_full_folder_that_all_matches_has_no_room_for_one_more_and_needs_none);
+    RUN(a_limit_goes_with_a_reset_a_reload_under_way_or_an_index_that_fails);
     RUN(opening_needs_the_reserve_and_gives_everything_back);
     RUN(a_mailbox_can_be_pointed_at_the_folder_a_sync_made);
     mailbox_close(mb);

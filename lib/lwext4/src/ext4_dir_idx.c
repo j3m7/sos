@@ -726,12 +726,20 @@ static int ext4_dir_dx_next_block(struct ext4_inode_ref *inode_ref,
 		}
 
 		/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): an index node
-		 * whose count is 0 or past its limit is damage, not read past
-		 * the block (listings walk this on every step). */
+		 * whose limit isn't the block's, or whose count is 0 or past
+		 * it, is damage, not read past the block (listings walk this
+		 * on every step). */
+		struct ext4_sblock *sb = &inode_ref->fs->sb;
+		uint32_t space = ext4_sb_get_block_size(sb) -
+				 sizeof(struct ext4_fake_dir_entry);
+		if (ext4_sb_feature_ro_com(sb, EXT4_FRO_COM_METADATA_CSUM))
+			space -= sizeof(struct ext4_dir_idx_tail);
+		space /= sizeof(struct ext4_dir_idx_entry);
 		struct ext4_dir_idx_climit *cl =
 		    (void *)((struct ext4_dir_idx_node *)b.data)->entries;
 		uint16_t n_cnt = ext4_dir_dx_climit_get_count(cl);
-		if (n_cnt == 0 || n_cnt > ext4_dir_dx_climit_get_limit(cl)) {
+		if (ext4_dir_dx_climit_get_limit(cl) != space || n_cnt == 0 ||
+		    n_cnt > space) {
 			ext4_block_set(inode_ref->fs->bdev, &b);
 			return EXT4_ERR_BAD_DX_DIR;
 		}
@@ -1499,6 +1507,52 @@ struct dir_after {
 	char *name;			/* its name, 256 bytes */
 };
 
+/* The next entries of one leaf, sorted by key, so that a listing hashes a
+ * leaf's names once for up to DIR_WIN_MAX entries, not once for each. It
+ * holds the smallest keys after `base` in block `lba`; `all`: there are no
+ * more in it. `sole`: no other block of the directory holds a key between
+ * `base` and `end` (the next leaf's first hash, or 2^32), so the index needn't
+ * be walked either. One for all listings: two at once take turns filling it.
+ *
+ * What it says of a block holds until the block changes, and `sole` until the
+ * directory grows as well (a directory without an index takes a new block
+ * without changing its others): ext4_dir_idx_block_changed() forgets the
+ * window at the first, its size tells the second, and a mount forgets it too.
+ * Freeing a block doesn't: the directory's generation tells one removed and
+ * made again on the same inode. A failed call
+ * may change a cached block without a word, so it isn't used once the card
+ * takes no more writes. */
+#define DIR_WIN_MAX 64
+
+struct dir_win_key {
+	uint32_t major, minor, ino;
+	uint16_t off;			/* the entry's place in the block */
+};
+
+static struct {
+	struct ext4_blockdev *bdev;	/* NULL: holds nothing */
+	uint64_t lba;
+	uint64_t end;
+	uint32_t dir, gen;		/* the directory */
+	uint64_t size;			/* and its size then */
+	uint32_t b_major, b_minor, b_ino; /* base */
+	bool b_first;			/* base is before every key */
+	bool all, sole, indexed;
+	uint16_t n;
+	struct dir_win_key key[DIR_WIN_MAX];
+} dir_win;
+
+void ext4_dir_idx_block_changed(struct ext4_blockdev *bdev, uint64_t lba)
+{
+	if (dir_win.bdev == bdev && dir_win.lba == lba)
+		dir_win.bdev = NULL;
+}
+
+void ext4_dir_idx_forget(void)
+{
+	dir_win.bdev = NULL;
+}
+
 static bool dir_key_less(uint32_t a1, uint32_t a2, uint32_t a3, uint32_t b1,
 			 uint32_t b2, uint32_t b3)
 {
@@ -1509,13 +1563,41 @@ static bool dir_key_less(uint32_t a1, uint32_t a2, uint32_t a3, uint32_t b1,
 	return a3 < b3;
 }
 
-/* Every used entry of one directory block measured against the cursor
- * and the best so far. A record that doesn't fit its block is EIO. */
-static int dir_after_scan(struct ext4_sblock *sb,
-			  const struct ext4_hash_info *hi, uint8_t *data,
-			  uint32_t bs, struct dir_after *a)
+/* A key put in its place in the window, the largest dropped when it is
+ * full. */
+static void dir_win_add(uint32_t major, uint32_t minor, uint32_t ino,
+			uint32_t off)
+{
+	uint32_t i = dir_win.n;
+	if (i == DIR_WIN_MAX) {
+		const struct dir_win_key *last = &dir_win.key[i - 1];
+		dir_win.all = false;
+		if (!dir_key_less(major, minor, ino, last->major, last->minor,
+				  last->ino))
+			return;
+		i--;
+	} else {
+		dir_win.n++;
+	}
+	for (; i; i--) {
+		const struct dir_win_key *p = &dir_win.key[i - 1];
+		if (!dir_key_less(major, minor, ino, p->major, p->minor, p->ino))
+			break;
+		dir_win.key[i] = *p;
+	}
+	dir_win.key[i] = (struct dir_win_key){ major, minor, ino, (uint16_t)off };
+}
+
+/* Every used entry of one directory block after the cursor into the window.
+ * A record that doesn't fit its block is EIO. */
+static int dir_win_fill(struct ext4_sblock *sb,
+			const struct ext4_hash_info *hi, uint8_t *data,
+			uint32_t bs, const struct dir_after *a)
 {
 	uint32_t off = 0;
+
+	dir_win.n = 0;
+	dir_win.all = true;
 
 	while (off + 8 <= bs) {
 		struct ext4_dir_en *de = (void *)(data + off);
@@ -1533,28 +1615,116 @@ static int dir_after_scan(struct ext4_sblock *sb,
 						&major, &minor);
 			if (r != EOK)
 				return r;
-			bool after = a->first ||
-				     dir_key_less(a->major, a->minor, a->ino,
-						  major, minor, ino);
-			if (after &&
-			    (!a->found ||
-			     dir_key_less(major, minor, ino, a->b_major,
-					  a->b_minor, a->b_ino))) {
-				a->found = true;
-				a->b_major = major;
-				a->b_minor = minor;
-				a->b_ino = ino;
-				a->b_type = ext4_dir_en_get_inode_type(sb, de);
-				memcpy(a->name, de->name, nl);
-				a->name[nl] = 0;
-			}
+			if (a->first || dir_key_less(a->major, a->minor, a->ino,
+						     major, minor, ino))
+				dir_win_add(major, minor, ino, off);
 		}
 		off += rl;
 	}
 	return EOK;
 }
 
-/* One block of the directory, by its number in it, scanned. */
+/* The window's first key after the cursor, or NULL. */
+static const struct dir_win_key *dir_win_next(const struct dir_after *a)
+{
+	uint32_t lo = 0, hi = dir_win.n;
+	while (lo < hi && !a->first) {
+		uint32_t mid = (lo + hi) / 2;
+		const struct dir_win_key *k = &dir_win.key[mid];
+		if (dir_key_less(a->major, a->minor, a->ino, k->major, k->minor,
+				 k->ino))
+			hi = mid;
+		else
+			lo = mid + 1;
+	}
+	return lo < dir_win.n ? &dir_win.key[lo] : NULL;
+}
+
+/* Whether the window knows what follows the cursor in its block. */
+static bool dir_win_covers(const struct ext4_inode_ref *ref,
+			   const struct dir_after *a)
+{
+	if (!dir_win.bdev || dir_win.bdev != ref->fs->bdev ||
+	    dir_win.bdev->write_error || dir_win.dir != ref->index ||
+	    dir_win.gen != ext4_inode_get_generation(ref->inode) ||
+	    dir_win.size != ext4_inode_get_size(&ref->fs->sb, ref->inode))
+		return false;
+	if (!dir_win.b_first &&
+	    (a->first || dir_key_less(a->major, a->minor, a->ino, dir_win.b_major,
+				      dir_win.b_minor, dir_win.b_ino)))
+		return false;
+	return dir_win.all || dir_win_next(a);
+}
+
+/* The window's entry k, from its block, as the best so far. */
+static int dir_win_take(struct ext4_sblock *sb, const struct dir_win_key *k,
+			uint8_t *data, uint32_t bs, struct dir_after *a)
+{
+	struct ext4_dir_en *de = (void *)(data + k->off);
+	uint16_t nl = ext4_dir_en_get_name_len(sb, de);
+	if (!nl || nl > 255 || k->off + 8u + nl > bs ||
+	    ext4_dir_en_get_inode(de) != k->ino)
+		return EIO;
+	a->found = true;
+	a->b_major = k->major;
+	a->b_minor = k->minor;
+	a->b_ino = k->ino;
+	a->b_type = ext4_dir_en_get_inode_type(sb, de);
+	memcpy(a->name, de->name, nl);
+	a->name[nl] = 0;
+	return EOK;
+}
+
+/* No other block holds a key between the cursor and `end`. A window filled
+ * for an earlier cursor, with a leaf before it still to give, starts at this
+ * one from now on. */
+static void dir_win_sole(const struct dir_after *a, bool indexed, uint64_t end)
+{
+	if (!dir_win.sole) {
+		dir_win.b_first = a->first;
+		dir_win.b_major = a->major;
+		dir_win.b_minor = a->minor;
+		dir_win.b_ino = a->ino;
+	}
+	dir_win.sole = true;
+	dir_win.indexed = indexed;
+	dir_win.end = end;
+}
+
+/* The answer from the window alone: true, with *r EOK and `a` filled (or not
+ * found: the listing's end), or an error. */
+static bool dir_win_answer(struct ext4_inode_ref *ref, bool indexed,
+			   struct dir_after *a, int *r)
+{
+	struct ext4_fs *fs = ref->fs;
+	if (!dir_win_covers(ref, a) || !dir_win.sole ||
+	    dir_win.indexed != indexed)
+		return false;
+	const struct dir_win_key *k = dir_win_next(a);
+	if (!k) {
+		*r = EOK;
+		return dir_win.end > UINT32_MAX;
+	}
+	if (k->major >= dir_win.end)
+		return false;
+	struct ext4_block b;
+	*r = ext4_trans_block_get(fs->bdev, &b, dir_win.lba);
+	if (*r != EOK)
+		return true;
+	*r = dir_win_take(&fs->sb, k, b.data, ext4_sb_get_block_size(&fs->sb), a);
+	int r2 = ext4_block_set(fs->bdev, &b);
+	if (*r != EOK) {		/* the block isn't what it was */
+		dir_win.bdev = NULL;
+		a->found = false;
+		return false;
+	}
+	*r = r2;
+	return true;
+}
+
+/* One block of the directory, by its number in it: its first entry after the
+ * cursor, if it is before the best so far. The window holds the block after
+ * it; its `sole` is false until the caller says otherwise. */
 static int dir_after_block(struct ext4_inode_ref *ref,
 			   const struct ext4_hash_info *hi, uint32_t iblock,
 			   struct dir_after *a)
@@ -1570,8 +1740,30 @@ static int dir_after_block(struct ext4_inode_ref *ref,
 	r = ext4_trans_block_get(fs->bdev, &b, fblk);
 	if (r != EOK)
 		return r;
-	r = dir_after_scan(&fs->sb, hi, b.data, ext4_sb_get_block_size(&fs->sb),
-			   a);
+	uint32_t bs = ext4_sb_get_block_size(&fs->sb);
+	if (dir_win.lba != fblk || !dir_win_covers(ref, a)) {
+		dir_win.bdev = NULL;		/* nothing while it is filled */
+		r = dir_win_fill(&fs->sb, hi, b.data, bs, a);
+		if (r == EOK) {
+			dir_win.bdev = fs->bdev;
+			dir_win.lba = fblk;
+			dir_win.dir = ref->index;
+			dir_win.gen = ext4_inode_get_generation(ref->inode);
+			dir_win.size = ext4_inode_get_size(&fs->sb, ref->inode);
+			dir_win.b_first = a->first;
+			dir_win.b_major = a->major;
+			dir_win.b_minor = a->minor;
+			dir_win.b_ino = a->ino;
+			dir_win.sole = false;
+		}
+	}
+	if (r == EOK) {
+		const struct dir_win_key *k = dir_win_next(a);
+		if (k && (!a->found ||
+			  dir_key_less(k->major, k->minor, k->ino, a->b_major,
+				       a->b_minor, a->b_ino)))
+			r = dir_win_take(&fs->sb, k, b.data, bs, a);
+	}
 	int r2 = ext4_block_set(fs->bdev, &b);
 	return r != EOK ? r : r2;
 }
@@ -1597,6 +1789,8 @@ static int dir_after_linear(struct ext4_inode_ref *ref, struct dir_after *a)
 		if (r != EOK)
 			return r;
 	}
+	if (blocks == 1)
+		dir_win_sole(a, false, 1ull << 32);
 	return EOK;
 }
 
@@ -1629,16 +1823,34 @@ static int dir_after_dx(struct ext4_inode_ref *ref, struct dir_after *a)
 		/* No memory is said as such, not as a card error. */
 		return r == EXT4_ERR_BAD_DX_DIR || r == ENOMEM ? r : EIO;
 	}
+	bool later = false;
+	/* An index that names more leaves than the directory has blocks names
+	 * some twice: damage, and read as a directory without one. */
+	uint64_t leaves = ext4_inode_get_size(&fs->sb, ref->inode) /
+			  ext4_sb_get_block_size(&fs->sb);
 	for (;;) {
+		if (!leaves--) {
+			r = EXT4_ERR_BAD_DX_DIR;
+			break;
+		}
 		uint32_t leaf = ext4_dir_dx_entry_get_block(dx_block->position);
+		/* The leaf the cursor's hash leads to holds every key from the
+		 * cursor to where the next leaf starts, and a new one goes
+		 * there too. A later leaf says nothing of the ones passed over
+		 * to reach it, even empty: a file made there changes only them. */
+		bool sole = !later;
+		later = true;
 		r = dir_after_block(ref, &hi, leaf, a);
 		if (r != EOK)
 			break;
 		/* An odd hash: the next leaf whatever its start (no collision
 		 * test); ENOENT when it moved there, EOK past the last. */
 		r = ext4_dir_dx_next_block(ref, 1, dx_block, dx_blocks);
-		if (r == EOK)
+		if (r == EOK) {
+			if (sole)
+				dir_win_sole(a, true, 1ull << 32);
 			break;
+		}
 		if (r != ENOENT)
 			break;
 		r = EOK;
@@ -1651,6 +1863,8 @@ static int dir_after_dx(struct ext4_inode_ref *ref, struct dir_after *a)
 			start = ext4_dir_dx_entry_get_hash((dx_block - 1)->position);
 		else
 			start = ext4_dir_dx_entry_get_hash(dx_block->position);
+		if (sole)
+			dir_win_sole(a, true, start & ~1u);
 		if (a->found && a->b_major < (start & ~1u))
 			break;
 	}
@@ -1674,12 +1888,17 @@ int ext4_dir_entry_after_key(struct ext4_inode_ref *dir, bool first,
 		.name = name,
 	};
 	int r = EXT4_ERR_BAD_DX_DIR;
+	bool indexed = false;
 
 #if CONFIG_DIR_INDEX_ENABLE
-	if (ext4_sb_feature_com(&dir->fs->sb, EXT4_FCOM_DIR_INDEX) &&
-	    ext4_inode_has_flag(dir->inode, EXT4_INODE_FLAG_INDEX))
-		r = dir_after_dx(dir, &a);
+	indexed = ext4_sb_feature_com(&dir->fs->sb, EXT4_FCOM_DIR_INDEX) &&
+		  ext4_inode_has_flag(dir->inode, EXT4_INODE_FLAG_INDEX);
 #endif
+	bool known = dir_win_answer(dir, indexed, &a, &r);
+	if (!known && indexed)
+		r = dir_after_dx(dir, &a);
+	else if (!known)
+		r = EXT4_ERR_BAD_DX_DIR;
 	if (r == EXT4_ERR_BAD_DX_DIR) {
 		a.found = false;
 		r = dir_after_linear(dir, &a);

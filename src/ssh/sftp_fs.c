@@ -110,11 +110,15 @@ _Static_assert(!(SFTP_FS_EXCL & (SFTP_FS_READ | SFTP_FS_WRITE | SFTP_FS_CREAT | 
 _Static_assert(SFTP_FS_READ == FS_O_READ && SFTP_FS_WRITE == FS_O_WRITE,
                "SFTP_FS_READ, _WRITE are FS_O_READ, _WRITE");
 
-#define SFTP_MAX_OPEN 8         // across all SFTP sessions (FS_TABLE_ENTRIES: 16 files in all)
+#define SFTP_MAX_OPEN 10        // across all SFTP sessions (FS_TABLE_ENTRIES: 16 files in all)
 // Directory handles hold one of the layer's handle records too (FS_HANDLES, fs.h), and count in
 // the same SFTP_MAX_OPEN with the files. A client can't fill it with listings: at most this many
 // in all, and per session.
-#define SFTP_MAX_DIRS 4
+#define SFTP_MAX_DIRS 6
+// The last of each are for root's sessions (permissions.md §11): ordinary users' get the others,
+// first come, first served, so that they can't keep root's `ls`, `get` and `put` out.
+#define SFTP_ROOT_OPEN 2
+#define SFTP_ROOT_DIRS 2
 #define SFTP_MAX_DIRS_SESSION 2
 
 // The open files: one heap block each (the layer's fs_file_t), from the open to the close. A layer
@@ -145,6 +149,20 @@ static int dirs_open(const void *session) {
     for (int i = 0; i < SFTP_MAX_DIRS; i++)
         n += dir_session[i] && (!session || dir_session[i] == session);
     return n;
+}
+
+// Whether the session being served may open one more handle of either kind, or a directory.
+static bool served_root(void) {
+    const fs_cred_t *who = sftp_fs_cred();
+    return who && fs_cred_is_root(who);
+}
+
+static bool open_room(void) {
+    return files_open() + dirs_open(NULL) < SFTP_MAX_OPEN - (served_root() ? 0 : SFTP_ROOT_OPEN);
+}
+
+static bool dir_room(void) {
+    return open_room() && dirs_open(NULL) < SFTP_MAX_DIRS - (served_root() ? 0 : SFTP_ROOT_DIRS);
 }
 
 // wolfSSH passes FA_* bits built from the SFTP open flags: READ/WRITE, CREAT = FA_CREATE_NEW |
@@ -198,7 +216,7 @@ int sftp_fs_open_mode(const char *path, int flags, unsigned mode) {
     const fs_cred_t *who = sftp_fs_cred();
     if (!who)
         return -1;
-    if (files_open() + dirs_open(NULL) >= SFTP_MAX_OPEN)
+    if (!open_room())
         return -1;                  // too many open handles
     for (int fd = 0; fd < SFTP_MAX_OPEN; fd++) {
         if (open_files[fd])
@@ -276,18 +294,41 @@ int sftp_fs_pread(int fd, unsigned char *buf, int len, const unsigned int *offse
     return (int)n;
 }
 
-// Zeros from the end of the file up to pos (a gap a write leaves): true if all were written.
+// Zeros from the end of the file up to pos (a gap a write leaves): true if all were written. In
+// large pieces that end on the card's blocks: the whole gap is one request's, so one pass of the
+// main loop's, and small ones take the card many times as long. A short gap needs no memory.
+#define GAP_PIECE (32u * 1024)          // the most bytes a write
+#define GAP_PIECE_MIN (8u * 1024)       // the least, when memory is short
+#define GAP_SHORT (64u * 1024)          // with less than that: up to here in 512-byte writes
+#define GAP_ALIGN 4096u
+
 static bool fill_gap(fs_file_t *f, uint64_t size, uint64_t pos) {
-    static const uint8_t zeros[512];
+    static const uint8_t few[512];
     if (pos - size > SFTP_FS_GAP_MAX || !seek(f, size))
         return false;
-    while (fs_tell(f) < pos) {
-        uint64_t left = pos - fs_tell(f);
-        size_t want = left < sizeof(zeros) ? (size_t)left : sizeof(zeros), n;
-        if (fs_write(f, zeros, want, &n) != FS_OK || n != want)
-            return false;
+    size_t piece = sizeof(few), align = sizeof(few);
+    uint8_t *mem = NULL;
+    for (size_t p = GAP_PIECE; pos - size > sizeof(few) && !mem && p >= GAP_PIECE_MIN; p /= 2) {
+        size_t need = pos - size < p ? (size_t)(pos - size) : p;
+        mem = heap_alloc_reserved_in(HEAP_FILES, FS_HEAP_FILES, need);
+        if (mem) {
+            memset(mem, 0, need);
+            piece = p;
+            align = GAP_ALIGN;
+        }
     }
-    return true;
+    if (!mem && pos - size > GAP_SHORT)
+        return false;
+    bool ok = true;
+    while (ok && fs_tell(f) < pos) {
+        uint64_t left = pos - fs_tell(f);
+        size_t want = piece - (size_t)(fs_tell(f) % align), n;
+        if (left < want)
+            want = (size_t)left;
+        ok = fs_write(f, mem ? mem : few, want, &n) == FS_OK && n == want;
+    }
+    heap_release(HEAP_FILES, mem);
+    return ok;
 }
 
 // A write the card took only part of says FS_NOSPC with what it took, which is the count wolfsftp.c
@@ -427,8 +468,7 @@ int sftp_fs_close(int fd) {
 }
 
 bool sftp_fs_dirs_full(const void *session) {
-    return !session || dirs_open(session) >= SFTP_MAX_DIRS_SESSION ||
-           dirs_open(NULL) >= SFTP_MAX_DIRS || files_open() + dirs_open(NULL) >= SFTP_MAX_OPEN;
+    return !session || dirs_open(session) >= SFTP_MAX_DIRS_SESSION || !dir_room();
 }
 
 int sftp_fs_opendir(fs_dir_t *dir, const char *path, const void *session) {

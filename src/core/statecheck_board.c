@@ -23,7 +23,6 @@
 #include <stdio.h>
 #include <string.h>
 
-#include "hardware/flash.h"
 #include "hardware/regs/otp_data.h"
 #include "pico/stdlib.h"
 
@@ -40,6 +39,7 @@
 #include "core/rootflash.h"
 #include "core/rootsource.h"
 #include "core/settings.h"
+#include "core/slot.h"
 #include "ssh/hostkey_check.h"
 #if SOS_HAVE_FILES
 #include "files/card_check.h"
@@ -124,16 +124,10 @@ health_step_t statecheck_root_step(void **state, bool cancel, health_result_t *o
 
 // --- otp -------------------------------------------------------------------------------------
 
-// The running image's boot key hash, as `bootkey` finds it: the signature block is added after
-// linking, just past what the linker calls the end.
+// The running image's boot key hash, as `bootkey` finds it.
 static bool image_key_hash(uint8_t hash[BOOTKEY_HASH_LEN]) {
-    extern char __flash_binary_start, __flash_binary_end;
-    const uint8_t *image = (const uint8_t *)&__flash_binary_start;
-    uintptr_t start = (uintptr_t)&__flash_binary_start, end = (uintptr_t)&__flash_binary_end;
-    size_t len = (size_t)(end - start) + 4096;
-    size_t flash_left = XIP_BASE + PICO_FLASH_SIZE_BYTES - (uintptr_t)image;
-    if (len > flash_left)
-        len = flash_left;
+    size_t len;
+    const uint8_t *image = slot_running_image(XIP_BASE, &len);
     const uint8_t *pubkey;
     return bootkey_image_pubkey(image, len, &pubkey) == BOOTKEY_IMAGE_SIGNED &&
            wc_Sha256Hash(pubkey, BOOTKEY_PUBKEY_LEN, hash) == 0;

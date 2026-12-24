@@ -149,7 +149,16 @@ board reset was no better off, since the card keeps its power. Now:
   its CMD12 and its retries.
 - **An open write is stopped once, before any try.** `sd_write_blocks()` does it, where the tries
   did: the card says once (CMD13) that it failed to program a block of the earlier write, and a
-  retry then found nothing wrong. The call now returns that error and writes nothing. After a
+  retry then found nothing wrong. The call now returns that error and writes nothing.
+  `sd_read_blocks()` and `sd_erase_info_get()` stop it once too (`stop_open_write()`), and don't fail
+  for it.
+- **An error the card reports for a write that was reported as done is kept.** It is in the interface
+  state's `lost_write`, and every write and sync fails with it until the card is started again or
+  the caller clears it, as SOS does at a mount. A single report wasn't enough: the caller takes it
+  for the failure of the write it is making (lwext4 then writes that block again, later), and the
+  one that was lost stays unknown. Before, a read closed the write without a word. A card that stays
+  busy so long after the stop (about 4 s) that its status can't be read counts as one that failed:
+  what it kept is unknown. After a
   refused block, if the status has an error and ACMD22 gives no count, there is no retry either.
 - **The retry goes on from the abandoned block.** If the card kept it (one that doesn't check
   CRCs, or the 1 in 65,536 whose CRC fits), ACMD22's count is cut back so that it is written again.
@@ -179,6 +188,9 @@ for the DMA time out at once, so the transfer is stopped where it is, as one tha
 is. `sd_block_cut_done()` then says whether the DMA was still running, before the driver does
 anything about it. Both are weak functions that only a test build defines (`src/files/sdcard.c`
 with `SOS_TEST_COMMANDS`). It is the way to make #1118's failure on a board.
+
+`stop_open_write()` calls `sd_stop_fail_hook()`, weak too, once it has stopped a write (`sd fault
+stop`): true makes it a write that the card said it failed.
 
 ### `sd_driver/SPI/sd_card_spi.c`: ACMD23 before a multi-block write (`sd bench`)
 

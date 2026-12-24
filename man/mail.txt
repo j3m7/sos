@@ -189,22 +189,21 @@ THE READER
     below them.
 
     The cursor starts on the first unread message and stays on its message
-    when the list changes. Unread messages are bold and deleted ones dim.
+    when the list changes. Unread messages are bold; deleted ones (D in the
+    flags) and moved ones the server hasn't heard of yet (M) are dim.
     Keys in the list:
 
         Enter, Right   read the message in the pager (Ctrl-C stops a long
                        render); it is marked seen, as 'mail read' does
         d              delete (as 'mail delete'; the cursor goes to the
                        next message). In the Trash it asks first.
-        u              undelete a message marked deleted (a later sync
-                       fetches it again)
+        u              take back a delete, or a move not sent yet (the next
+                       sync fetches the message again)
         N              mark unread or read
         F              flag or unflag
-        s              move the message: asks for the folder (as the server
-                       names it or as 'mail folders' shows it; the last
-                       answer is there to edit), then does what 'mail
-                       move' does; the row leaves the list and the server
-                       follows at the next sync
+        s              move the message: Enter picks the folder from the
+                       account's folders (below); the server follows at
+                       the next sync, and until then the row stays
         $              sync the folder shown (as 'mail sync <name>
                        <folder>': new mail appears above, the cursor stays
                        on its message, messages gone from the server go,
@@ -219,6 +218,11 @@ THE READER
         m              write a new message: a draft as 'mail compose'
                        makes it, in the editor (also in an empty folder)
         c              the account's folders (below)
+        t              tag the message, or take its tag off (* after its
+                       flags), and go to the next
+        T              tag every message; if all are, untag them all
+        ; then d u N F s  the same to every tagged message (below)
+        l              show only some of the messages (below)
         Tab            the next unread message
         h, ?           a page of the keys; q goes back
         q              leave the reader (it stops a sync, a move or a
@@ -230,6 +234,38 @@ THE READER
 
     The status row says how many messages on the card are unread, when it
     has nothing else to say.
+
+    ; before d, u, N, F or s does it to all the tagged messages: 'N' marks
+    them read, or unread if all are read already, and F likewise. In the
+    Trash ;d asks once for all. Messages it doesn't apply to are passed
+    over and counted ('11 deleted, 1 was gone'). While it runs the status
+    row counts the files done, and Ctrl-C stops it: either nothing is
+    changed yet, and it says so, or the whole change is made and the
+    next sync tidies the files.
+    The tags stay, so ;u takes a ;d or ;s back; another folder drops them.
+
+    l asks which messages to show. Text finds those with it in the sender
+    or the subject, '~f text' in the sender only and '~s text' in the
+    subject only; case is ignored unless the text has a capital. ~N shows
+    unread messages, ~F flagged, ~A answered, ~D deleted and ~T tagged
+    ones. With several words a message must match them all: 'ana ~N' is
+    the unread mail from or about ana. Enter on nothing shows everything
+    again, and so does Ctrl-C while it looks. The status row shows the
+    limit. A message stays in the list when it stops matching (once read,
+    say) until you press l and Enter again; a sync looks again by itself,
+    but the message under the cursor stays.
+    A message with no summary yet can't match text: the result says how
+    many there were, and $ makes them. T tags only the messages shown,
+    but ; acts on every tagged message, shown or not. Text inside
+    messages isn't searched, and only the first 95 bytes of a subject and
+    63 of a sender are. Another folder drops the limit.
+
+    s and ;s pick from the folders the last sync found on the server, the
+    folder last moved to under the cursor, so they work offline. If the
+    server has lost the folder since, the message stays here as moved and
+    u brings it back. With no such list on the card yet, s asks for the
+    folder's name (as the server names it or as 'mail folders' shows it)
+    and logs in to check it, as 'mail move' does, and ;s asks for a sync.
 
     c lists the folders: how many messages of each are on the card, unread
     first, then in all, or 'not synced'; the name; and its use (sent,
@@ -273,16 +309,16 @@ THE READER
     list; d, N, F, s, r, g and m act on the message and return to the list
     (r, g and m then open the editor, so the message is closed first); $
     returns to the list and syncs the folder; c returns to it and lists
-    the folders; J and K read the next and the previous message; h opens
-    the page of keys. A
-    key that can't act says why in the status row ('deleted: u undeletes',
-    'not on the card: $ fetches it'), and nothing is printed; what a sync
-    or a move says (its report, 'busy: a mail command is running in
-    another shell', no network, 'not enough free memory for a sync') is on
-    the bottom line. With the card out the rows
-    already shown stay and changes are refused ('the card isn't mounted
-    (sd mount)'); with another card in, the reader closes ('mail: the card
-    changed').
+    the folders; t returns to it and tags the message; l returns to it and
+    asks for a limit; J and K read the next and the previous message; h
+    opens the page of keys. A key that can't act says why in the status
+    row ('deleted: u undeletes', 'not on the card: $ fetches it'), and
+    nothing is printed; what a sync or a move says (its report, 'busy: a
+    mail command is running in another shell', no network, 'not enough
+    free memory for a sync') is on the bottom line. With the card out the
+    rows already shown stay and changes are refused ('the card isn't
+    mounted (sd mount)'); with another card in, the reader closes ('mail:
+    the card changed').
 
 SENDING
     'mail compose <name> [<draft>]' makes a draft in
@@ -412,12 +448,15 @@ ROOT ONLY
     Run it while the user is logged out: a command of theirs that runs
     meanwhile may write to the old place.
 
-    One question at a time, each kind by itself: while another shell has a
-    'mail add' question open, a second 'mail add' says 'busy: <who> has a
-    question open: try again when it is answered' (<who> is 'console', or
-    a login's 'name/slot') and asks nothing; the same for a second 'mail
-    remove' while one's question is open. An open 'mail add' question does
-    not stop a 'mail remove', or the other way round.
+ONE QUESTION AT A TIME
+    While another shell has a 'mail add' question open, a second 'mail add'
+    says 'busy: <who> has a question open: try again when it is answered'
+    (<who> is 'console', or a login's 'name/slot') and asks nothing; the
+    same for a second 'mail remove' while one's question is open. An open
+    'mail add' question does not stop a 'mail remove', or the other way
+    round. An ordinary user's is taken over by whoever asks next at a prompt
+    once its 'mail add' or 'mail remove' has been open for 5 minutes (see
+    intro).
 
 ERRORS
     'login refused: ...' is the server's answer: a wrong or revoked app

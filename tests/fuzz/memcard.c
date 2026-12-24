@@ -68,9 +68,9 @@ static fs_err_t g_close(fs_file_store_t *f, const int64_t *mtime) {
     return mem->close(f, mtime);
 }
 
-static fs_err_t g_readdir(fs_dir_store_t *d, fs_stat_t *st) {
+static fs_err_t g_readdir(fs_dir_store_t *d, fs_stat_t *st, bool names) {
     memcard_readdirs++;
-    return mem->readdir(d, st);
+    return mem->readdir(d, st, names);
 }
 
 static fs_err_t g_mkdir(const fs_cred_t *who, const char *path, unsigned flags) {

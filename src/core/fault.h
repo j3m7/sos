@@ -13,7 +13,10 @@
 #define SOS_FAULT_H
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
+
+#include "core/fault_rule.h"
 
 // Read and clear the record left by the previous run. Call once, early in main().
 void fault_boot(void);
@@ -25,6 +28,22 @@ const char *fault_last(void);
 // True if that record was a stack canary's ("stack smashing detected on core 0, at 0x..."):
 // a protected function found its copy of the guard overwritten (core/stackguard.h).
 bool fault_last_stack_smash(void);
+
+// --- a fault that ends only core 1's task (docs/design/lua-arena.md §5.6) ---------------------------
+//
+// While core 1's MPU is on (core/core1_mpu.h) a hard fault, a panic, a failed assertion or a failed
+// canary in the task's own code doesn't reset the chip: the task could only write its own memory.
+// The handler keeps the record below and stays in a loop, until core 0 finds it and resets core 1
+// (core1_poll()).
+
+// Core 0, before a task that may be contained starts: the stack it will run on.
+void fault_contain(const void *stack, size_t len);
+// Core 0: core 1 has faulted and waits in the handler. `f` is what is known of it.
+bool fault_contained(fault_info_t *f);
+// The panic's message in `f`, if it is a string in this image, else NULL.
+const char *fault_panic_text(const fault_info_t *f);
+// Core 0, once it has reset core 1.
+void fault_contained_clear(void);
 
 // For testing: stop in the named way ("fault", "stack", "panic", "hang"). Returns only if `how`
 // isn't one of them.

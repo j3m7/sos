@@ -1,10 +1,11 @@
 # Updating the firmware over the network: design note
 
-Status (2026-12-23): **design only, no SOS code is built.** The slots, the trial, confirming and
-going back were tried on dev-3 with a small test image (§10). It rests on the code (main f589f70b),
-Pico SDK and picotool 2.3.1, the RP2350 datasheet, and the A4 boot ROM's source (pico-bootrom-rp2350
-c6cdb17; file names below are its). One independent review is folded in. A figure marked *estimate*
-hasn't been measured. §10 has what was tried, and what is still open.
+Status (2026-12-23): **steps 1 and 2 of §11 are written: SOS runs from a slot, and `update` shows
+both. Nothing installs an update yet.** The trial, confirming and going back were tried on dev-3
+with a small test image, SOS in the slots with its own (§10). The note rests on the code (main
+f589f70b), Pico SDK and picotool 2.3.1, the RP2350 datasheet, and the A4 boot ROM's source
+(pico-bootrom-rp2350 c6cdb17; file names below are its). One independent review is folded in. A
+figure marked *estimate* hasn't been measured. §10 has what was tried, and what is still open.
 
 ## 1. The problem
 
@@ -192,11 +193,11 @@ code says none of it.
 
 ## 7. What changes in SOS
 
-- **Reads of the stores.** `settings.c`, `featstore.c`, `keysector.c`, `rootflash.c`,
-  `failflash.c` and `history_board.c` read flash at `XIP_BASE + offset`. Started from a slot, the
-  ROM maps only that slot there, and an access beyond it is a bus fault: the board wouldn't boot.
-  They read through the untranslated window (`0x1c000000`) instead, by one helper in
-  `flashlayout.h`. Without a partition table that address reads the same bytes, so this step goes
+- **Reads of the stores.** `settings.c`, `featstore.c`, `keysector.c`, `rootflash.c`, `failflash.c`
+  and `history_board.c` read flash at `XIP_BASE + offset` before step 1 (§11). Started from a slot,
+  the ROM maps only that slot there, and an access beyond it is a bus fault: the board wouldn't
+  boot. Now they read through the untranslated window (`0x1c000000`), by `flashlayout_ptr()`
+  (`flashlayout.h`). Without a partition table that address reads the same bytes, so this step goes
   to both boards and can be merged and tested alone. Erases and programs take physical offsets
   already.
 - **"Does the image reach my store?"** Each store compares `__flash_binary_end` with its own
@@ -206,8 +207,9 @@ code says none of it.
   `statecheck_board.c` read up to 4 KB past the image, cut at the flash's size. In a nearly full
   slot that faults: they cut at the slot's.
 - **What the image says it is.** A record like `SOS-VERSION=`,
-  `SOS-UPDATE=<board>/<carrier>/1`, for `update` to look for; the number says that it reads its
-  stores from a slot and confirms itself. An image for a Pico 2 W, or from before this, is refused.
+  `SOS-UPDATE=<board>/<carrier>/<level>` (`src/core/slot_board.c`), for `update` and `flash.sh` to
+  look for. Level 0 reads its stores from a slot; level 1, from step 4 on, also confirms itself, and
+  only that one can be installed on trial. An image for a Pico 2 W, or from before this, is refused.
 - **Confirming** goes through `flashop_run()`, but not as the SDK's `rom_explicit_buy()` does it.
   **Called like that on a board with PSRAM, `explicit_buy()` returns 0 and leaves the new image
   broken** (§10): the sector with the trial flag stays erased or half written. The SDK's PSRAM setup
@@ -283,16 +285,19 @@ added for the signature, the shape and the trial flag joins it.
 ## 9. Building and flashing over USB
 
 - **`tools/flash.sh`** writes `sos.bin` at the start of flash, over the partition table. For the
-  Plus it writes the table, the image to slot A, and blanks slot B's first sector, so that the
+  Plus it writes the table, the image to slot A, and then blanks slot B's first sector, so that the
   image just flashed is the one that starts. `picotool` must keep reaching a running board
   (`-f`).
 - **Moving a board over** is that one USB flash. Settings, host key and root secret stay.
 - **Going back** to firmware from before this: load its `.bin` at the start of flash. That
-  overwrites the table, and the stores are still in place. **Not its `.uf2`:** the ROM would put
-  that in a slot, where old firmware faults on its first look at a store, at every boot.
-- **`.uf2` of new firmware:** the ROM puts it in the slot that isn't in use, if slot A's entry
-  accepts the `rp2350-arm-s` family. The `.uf2`'s extra RP2350-E10 block at `0x10ffff00` would fall
-  in the host key's first copy; an A3 or A4 ignores it (datasheet D.2.1).
+  overwrites the table, and the stores are still in place.
+- **No `.uf2` on a board with slots:** the table's partitions accept no family, so the ROM refuses
+  one. If they did, it would put any `.uf2` in slot B and erase slot A's first sector at once, and
+  firmware from before the slots, put there, faults at every boot. (On dev-3 `picotool load` refused
+  one, and the board starts without a family; dragging the file to the USB drive wasn't tried.) A
+  `.uf2` of the `absolute` family is still accepted; our build makes none, but its `.uf2` has one
+  such block, for RP2350-E10, at `0x10ffff00`, in the host key's first copy. An A3 or A4 skips it
+  (datasheet D.2.1); an A2 would write it.
 - **The table** is hashed. Signing it matters only with an OTP flag we don't set.
 
 ## 10. Tried on dev-3
@@ -323,6 +328,22 @@ there is a secured Plus.
 
 `rom_reboot()` never restarts with a delay of 0 (RP2350-E30): always pass one.
 
+**SOS in the slots** (2026-12-23, image 627953d4, from main's layout and back to it):
+
+| What | Result |
+|---|---|
+| the new `flash.sh` on a board without slots | runs from A; settings, users, keys and card as before |
+| the same image in B alone, then in both | runs from B; with both, from A |
+| from A and from B: `health full`, and a setting saved | image, config, root secret, host key, card and RAM pass; saved |
+| `update` with both slots filled | 0.42 s |
+| `picotool load` of a `.uf2` | refused, first sector of both slots unchanged |
+| smoke, from A | 117 of 117 |
+| the new `flash.sh` on a board with slots: both filled, then running from B alone | each time runs from A, B empty |
+| `flash.sh` stopped after the load, before it blanks B, then run again | the board waits in BOOTSEL; the second run ends as usual |
+| main's `flash.sh` and image over it | the old layout again; the root secret, host key and feature sectors identical to the backup |
+
+Not tried: a Plus with secure boot, power lost during a flash or a load cut in the middle, a `.uf2` dragged to the USB drive.
+
 ## 11. Steps
 
 Each is a pull request that leaves `main` working.
@@ -330,10 +351,10 @@ Each is a pull request that leaves `main` working.
 | # | What | Done when |
 |---|---|---|
 | 0 | §10's experiments | done, 2026-12-23 |
-| 1 | the stores read through the untranslated window | both boards keep their settings and host key |
-| 2 | the partition table, `flash.sh`, the size limit, `update` (status only) | dev-3 runs from slot A, and from slot B, with its settings; smoke passes |
+| 1 | the stores read through the untranslated window | done, 2026-12-23: both boards keep their settings and host key |
+| 2 | the partition table, `flash.sh`, the size limit, `update` (status only) | done, 2026-12-23: dev-3 runs from slot A, and from slot B, with its settings; smoke passes |
 | 3 | `update install`: checks, writing, signature | a good image starts; host tests cut the power after every erase and program, and one has the last block cross a sector; the fuzzer is clean |
 | 4 | the trial: deadline, `keep`, `back`, held saves, the update record | on dev-3: a good image confirms; one that hangs, one that crashes and one that never joins Wi-Fi all go back; a hang after confirming still restarts the board; the flag's sector reads back right after every confirmation; `back` works from both slots |
 
-Steps 2 to 4 are merged together or behind a build option: between 3 and 4 an update would have
-no way back.
+Steps 3 and 4 are merged together or behind a build option: between them an update would have no
+way back. Step 2 can go in before them: it installs nothing.

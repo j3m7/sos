@@ -1810,6 +1810,39 @@ TEST(the_index_follows_the_folder) {
     CHECK(index_is_complete(4));
 }
 
+// A delete or a move that waits keeps its summary, which nothing could make again: its file has gone.
+TEST(the_index_keeps_what_waits_to_be_sent) {
+    static const uint8_t waits[] = {MAIL_REC_DELETE, MAIL_REC_MOVE};
+    for (unsigned k = 0; k < 2; k++) {
+        fresh_card();
+        add_n(1, 4);
+        CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);
+        CHECK(index_is_complete(4));
+        CHECK(load());
+        mail_rec_t *m = mail_fstate_find(&loaded, 2);
+        char name[MAIL_FILE_NAME_MAX + 1], p[160];
+        mail_maildir_name(2, loaded.uidvalidity, m->name_flags, name, sizeof(name));
+        snprintf(p, sizeof(p), "%s/cur/%s", maildir, name);
+        CHECK_EQ(fs_remove(&FS_SYSTEM, p), FS_OK);
+        m->state = waits[k];                            // no Trash and no targets: it can't be sent
+        static uint8_t buf[MAIL_STATE_FILE_MAX];
+        size_t n = mail_fstate_write(&loaded, buf, sizeof(buf));
+        CHECK(n > 0 && card_write(STATE, buf, n, false));
+        for (uint32_t more = 5; more <= 6; more++) {    // the index written again, and again
+            add_n(more, 1);
+            CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);
+            CHECK(load() && mail_fstate_find(&loaded, 2)->state == waits[k]);
+            CHECK_EQ(mail_sync_stats(y)->index_records, more);
+            static uint8_t idx[MAIL_INDEX_HEADER + MAIL_INDEX_RECORD * 8];
+            size_t got = 0;
+            mail_index_rec_t r;
+            CHECK(card_read(IDX, idx, sizeof(idx), &got));
+            CHECK(!mail_index_rec_parse(idx + MAIL_INDEX_HEADER + MAIL_INDEX_RECORD, &r));
+            CHECK(r.uid == 2 && !strcmp(r.s.subject, "s2"));
+        }
+    }
+}
+
 // Records come in save by save, across batches and across the cap of `file` (a small account).
 TEST(the_index_through_many_saves) {
     fresh_card();
@@ -2325,6 +2358,7 @@ int main(int argc, char **argv) {
     RUN(the_time_limit_holds_the_backfill);
     RUN(the_backfill_runs_for_its_time);
     RUN(the_index_follows_the_folder);
+    RUN(the_index_keeps_what_waits_to_be_sent);
     RUN(the_index_through_many_saves);
     RUN(the_backfill_completes_the_index);
     RUN(an_index_from_any_shell);

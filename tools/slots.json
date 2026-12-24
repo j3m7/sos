@@ -1,0 +1,26 @@
+{
+  "version": [1, 0],
+  "unpartitioned": {
+    "families": ["absolute"],
+    "permissions": { "secure": "rw", "nonsecure": "rw", "bootloader": "rw" }
+  },
+  "partitions": [
+    {
+      "name": "SOS A",
+      "id": 0,
+      "start": "64K",
+      "size": "4096K",
+      "families": [],
+      "permissions": { "secure": "rw", "nonsecure": "rw", "bootloader": "rw" }
+    },
+    {
+      "name": "SOS B",
+      "id": 1,
+      "start": "4160K",
+      "size": "4096K",
+      "families": [],
+      "permissions": { "secure": "rw", "nonsecure": "rw", "bootloader": "rw" },
+      "link": ["a", 0]
+    }
+  ]
+}

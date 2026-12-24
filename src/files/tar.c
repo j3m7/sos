@@ -75,6 +75,9 @@ typedef struct {
     uint8_t in_buf[BUF];
     uint8_t gz_buf[BUF];
     const void *big;                // its bigjob owner (shell_job_owner() at its start)
+    bool ending;                    // finish() was called: the directories' dates, the summary
+    const char *why;                // and what stopped it, or NULL
+    char bad[64];                   // bad_header()'s
 } tarjob_t;
 
 // --- listing -----------------------------------------------------------------------------------
@@ -176,12 +179,20 @@ static void list_summary(shell_t *sh, tarjob_t *j) {
                   progline_rate_kbs(j->x.bytes, us));
 }
 
-// The end, cleanly or not (`why`): the .part deleted, the summary.
-static bool finish(shell_t *sh, tarjob_t *j, const char *why) {
+// The end, cleanly or not (`why`): the .part deleted, the directories dated, the summary. True
+// while directories are left, one a call (`now`: all of them at once).
+static bool end_step(shell_t *sh, tarjob_t *j, const char *why, bool now) {
+    if (!j->ending)                         // what ended it first stays the reason
+        j->why = why;
+    if (!j->why && !j->list && extract_dates_lost(&j->x))
+        j->why = FILES_CARD_CHANGED;
+    j->ending = true;
+    why = j->why;
     if (j->list) {
         list_summary(sh, j);
     } else {
-        extract_end(sh, &j->x);
+        if (!extract_end(sh, &j->x, now))
+            return true;
         extract_summary(sh, &j->x, j->gz ? j->arc_read : 0, why);
     }
     if (why) {
@@ -191,14 +202,17 @@ static bool finish(shell_t *sh, tarjob_t *j, const char *why) {
     return job_end(sh, j);
 }
 
+static bool finish(shell_t *sh, tarjob_t *j, const char *why) {
+    return end_step(sh, j, why, false);
+}
+
 static bool bad_header(shell_t *sh, tarjob_t *j) {
-    char why[64];
     if (!strcmp(j->tar.error, "bad header") || !strcmp(j->tar.error, "bad pax header"))
-        snprintf(why, sizeof(why), "%s at %llu", j->tar.error,
+        snprintf(j->bad, sizeof(j->bad), "%s at %llu", j->tar.error,
                  (unsigned long long)j->tar.error_at);
     else
-        snprintf(why, sizeof(why), "%s", j->tar.error);
-    return finish(sh, j, why);
+        snprintf(j->bad, sizeof(j->bad), "%s", j->tar.error);
+    return finish(sh, j, j->bad);
 }
 
 // From a pipe: read until the first two bytes are in (or the input ends) to know whether the
@@ -289,6 +303,16 @@ static bool refill(shell_t *sh, tarjob_t *j) {
 
 // One piece of work. Returns false when the job is over (and ended).
 static bool advance(shell_t *sh, tarjob_t *j) {
+    if (j->ending)
+        return finish(sh, j, NULL);
+    if (j->x.placing) {
+        extract_entry_more(sh, &j->x);
+        return true;
+    }
+    if (j->x.out_open && tar_entry_done(&j->tar)) {     // all its data is written, or it has none
+        extract_file_end(sh, &j->x);
+        return true;
+    }
     if (j->draining)
         j->cur_len = 0;                     // what follows the end marker isn't read as tar
     if (!j->cur_len) {
@@ -304,16 +328,12 @@ static bool advance(shell_t *sh, tarjob_t *j) {
             list_entry(j);
         else
             start_entry(sh, j);
-        if (j->x.out_open && tar_entry_done(&j->tar))
-            extract_file_end(sh, &j->x);                // an empty file
         return true;
     case TAR_DATA:
         if (j->x.out_open) {
             const char *why = extract_write(&j->x, j->tar.data, j->tar.data_len);
             if (why)
                 return finish(sh, j, why);
-            if (tar_entry_done(&j->tar))
-                extract_file_end(sh, &j->x);
         }
         return true;
     case TAR_END:
@@ -333,11 +353,11 @@ static bool advance(shell_t *sh, tarjob_t *j) {
 static bool tar_step(shell_t *sh, void *arg, bool cancel) {
     tarjob_t *j = arg;
     if (cancel)
-        return finish(sh, j, shell_stop_reason(sh));
+        return end_step(sh, j, shell_stop_reason(sh), true);
     // A card pulled and put back since the start: its paths are another card's (#446). A listing
     // of a pipe never touches the card.
     if (!(j->list && j->from_pipe) && files_card_changed(j->x.hold))
-        return finish(sh, j, FILES_CARD_CHANGED);
+        return end_step(sh, j, FILES_CARD_CHANGED, true);
     uint64_t t0 = time_us_64();
     do {                                    // at least one piece of work a step
         if (j->line_len && !flush_line(sh, j))

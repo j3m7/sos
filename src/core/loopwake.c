@@ -6,11 +6,13 @@
 
 #include <string.h>
 
-// Set from any context on either core, taken once a pass by core 0. A plain static: in .bss, so in
-// main SRAM, where the global exclusive monitor makes the atomic OR safe across both cores. Alone
+#include "core/core1_statics.h"
+
+// Set from any context on either core, taken once a pass by core 0. A plain static in main
+// SRAM, where the global exclusive monitor makes the atomic OR safe across both cores. Alone
 // in its 16-byte reservation granule (datasheet §2.1.6), so stores to its neighbours don't make
 // the exclusives retry.
-static struct {
+CORE1_STATIC static struct {
     uint32_t bits;
     uint32_t pad[3];
 } wake __attribute__((aligned(16)));

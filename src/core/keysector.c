@@ -21,7 +21,7 @@ static uint8_t pages[KEYSECTOR_PAGES * FLASH_PAGE_SIZE];
 extern char __flash_binary_end;         // the image's end (the linker's): it must stay below
 
 const uint8_t *keysector_page(unsigned page) {
-    return (const uint8_t *)(XIP_BASE + KEYSECTOR_OFFSET + page * FLASH_PAGE_SIZE);
+    return flashlayout_ptr(KEYSECTOR_OFFSET + page * FLASH_PAGE_SIZE);
 }
 
 static void do_write(void *param) {
@@ -89,7 +89,7 @@ bool keysector_scrub_retired(void) {
 static uint8_t copy_page[FLASH_PAGE_SIZE];
 
 const uint8_t *keysector_copy_page(void) {
-    return (const uint8_t *)(XIP_BASE + COPY_OFFSET);
+    return flashlayout_ptr(COPY_OFFSET);
 }
 
 static bool copy_erase_only;             // keysector_copy_write(NULL): erase, program nothing

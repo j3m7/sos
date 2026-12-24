@@ -488,4 +488,4 @@ brought up to `main`'s first, in step 3, before anything is released from it.
 ## Out of scope
 
 Over-the-air updates: a release is flashed over USB with `tools/flash.sh` or by copying the
-`.uf2` to the board in BOOTSEL mode.
+`.uf2` to the board in BOOTSEL mode (not on a Pico Plus 2 W with update slots, which refuses it).

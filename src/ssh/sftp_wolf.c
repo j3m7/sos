@@ -16,7 +16,6 @@
 // the layer has no FAT attributes and every entry has a date, 0 included (1970-01-01): see
 // sftp_attrs() below.
 
-#include <errno.h>
 #include <string.h>
 
 #include <wolfssl/wolfcrypt/settings.h>
@@ -25,6 +24,7 @@
 #include <wolfssh/wolfsftp.h>
 
 #include "fs/fs.h"
+#include "fs/fs_backend.h"            // fs_access_ok()
 #include "ssh/sftp_fs.h"
 #include "time/timeconv.h"
 
@@ -123,15 +123,13 @@ static int SFTP_SetModeHandle(void *fs, WFD handle, word32 mode) {
 // An open directory handle. wolfSSH opens a WDIR on its stack and then copies it into its list
 // of handles, and a layer handle must not move while it is open (the layer knows it by its
 // address): so a WDIR is a pointer to this, on the heap from OPENDIR to CLOSE. The entry
-// fs_readdir() last gave is kept here too, off the stack, with the name wolfsftp.c reads.
-struct dirent {
-    const char *d_name;                 // wolfsftp.c reads only this: its strlen and bytes
-};
-
+// fs_readdir() last gave is kept here too, off the stack.
 typedef struct {
     fs_dir_t dir;
     fs_stat_t st;                       // the entry last read
-    struct dirent ent;                  // ent.d_name is st.name
+    unsigned unasked;                   // entries still to read before dir_ask() again
+    bool shown;                         // dir_ask()'s last answer
+    char path[];                        // as OPENDIR gave it
 } sftp_dir_t;
 
 #define WDIR sftp_dir_t *
@@ -140,11 +138,13 @@ typedef struct {
 // inside a function with the session at hand as `ssh` (OPENDIR, CLOSE, the end of the session).
 // OPENDIR closes nothing after a failed open: the block is freed here then.
 static int sftp_opendir(sftp_dir_t **d, const char *path, const void *session) {
-    sftp_dir_t *nd = WMALLOC(sizeof(*nd), NULL, DYNTYPE_SFTP);
+    size_t len = strlen(path);
+    sftp_dir_t *nd = WMALLOC(sizeof(*nd) + len + 1, NULL, DYNTYPE_SFTP);
     *d = nd;
     if (!nd)
         return -1;
     memset(nd, 0, sizeof(*nd));
+    memcpy(nd->path, path, len + 1);
     int err = sftp_fs_opendir(&nd->dir, path, session);
     if (err != 0) {
         WFREE(nd, NULL, DYNTYPE_SFTP);
@@ -164,34 +164,8 @@ static int sftp_closedir(sftp_dir_t **d, const void *session) {
     return r;
 }
 
-// The next entry, or NULL: at the end with errno left alone, on a failure with errno set, which
-// wolfsftp.c (under WOLFSSH_SFTP_ERRNO) answers with FAILURE, as the FatFs port's f_readdir()
-// failure was answered; the end is EOF, as before.
-static struct dirent *sftp_readdir(sftp_dir_t *d) {
-    if (!d) {
-        errno = EBADF;
-        return NULL;
-    }
-    // A directory opened while the session's login was good is read no further once it isn't:
-    // the handle carries no credential of its own, so the session being served is asked again.
-    if (!sftp_fs_cred()) {
-        errno = EACCES;
-        return NULL;
-    }
-    if (fs_readdir(&d->dir, &d->st) != FS_OK) {
-        errno = EIO;
-        return NULL;
-    }
-    if (!d->st.name[0])
-        return NULL;
-    d->ent.d_name = d->st.name;
-    return &d->ent;
-}
-
 #define WOPENDIR(fs, h, c, d)       sftp_opendir((c), (d), ssh)
 #define WCLOSEDIR(fs, d)            sftp_closedir((d), ssh)
-#define WREADDIR(fs, d)             sftp_readdir(*(d))
-#define WOLFSSH_SFTP_ERRNO
 // Asked by OPENDIR before it opens (the patched wolfsftp.c): a directory over the limits is
 // refused with FAILURE, as at wolfSSH's own cap, not as a directory that couldn't be opened.
 #define WOLFSSH_SFTP_DIRS_FULL(ssh) sftp_fs_dirs_full(ssh)
@@ -222,10 +196,69 @@ static void sftp_attrs(const fs_stat_t *st, WS_SFTP_FILEATRB *atr) {
     atr->atime = atr->mtime;
 }
 
-// fs_stat() for the attributes. Its fs_stat_t (288 bytes) is one static, not on the stack of the
-// listing's chain (wolfsftp.c's readdir frame already holds two paths) nor a heap block (which
-// could fail where the FatFs port's stat couldn't): SFTP runs on core 0, one request at a time,
-// and nothing here is reentered.
+// d->shown: whether the session may still search the directory and the way to it, and it is still
+// the one at its path. fs_readdir() doesn't ask: the layer tests a directory's rights when it is
+// opened. False when that can't be told (a failed read), which is no answer about the rights.
+static bool dir_ask(sftp_dir_t *d, const fs_cred_t *who) {
+    fs_id_t id;
+    d->shown = false;
+    fs_err_t err = fs_stat(who, d->path, &d->st);
+    if (sftp_fs_refused(err) || err == FS_NOENT || err == FS_NOPATH || err == FS_NOTDIR)
+        return true;                    // refused, or moved away
+    if (err != FS_OK || fs_dir_id(&d->dir, &id) != FS_OK)
+        return false;
+    d->shown = d->st.id.ino == id.ino && d->st.id.gen == id.gen &&
+               fs_access_ok(who, d->st.uid, d->st.gid, d->st.mode, true, FS_ACC_X);
+    return true;
+}
+
+// A listing's next entry, by wolfSSH's hook: its name and attributes as the one fs_readdir() gave
+// them. wolfsftp.c's own readdir looks each name up again by its path, which costs the Pico 2 W's
+// small block cache several card reads an entry. That lookup also tested the rights again, so
+// that a right taken away hid the attributes in a listing already open: dir_ask() asks for it
+// before the first entry and then once for as many as a reply holds. While it says no,
+// the names are listed without attributes, as they were.
+//
+// The answers, as the patched wolfsftp.c takes them (wolfsftp-readdir-bound.patch): WS_MEMORY_E
+// is FAILURE, whatever failed, and any other error is the end of the directory (EOF). So a failed
+// read must say WS_MEMORY_E, or the listing would end short with nothing said.
+#define WOLFSSH_SFTP_NAME_READDIR
+static int SFTP_Name_readdir(void *fs, WDIR *dir, WS_SFTPNAME *out) {
+    sftp_dir_t *d = *dir;
+    (void)fs;
+    // A directory opened while the session's login was good is read no further once it isn't:
+    // the handle carries no credential of its own, so the session being served is asked again.
+    const fs_cred_t *who = sftp_fs_cred();
+    if (!d || !who)
+        return WS_MEMORY_E;
+    if (d->unasked == 0) {
+        if (!dir_ask(d, who))
+            return WS_MEMORY_E;
+        d->unasked = WOLFSSH_MAX_SFTP_READDIR;
+    }
+    d->unasked--;
+    if (fs_readdir(&d->dir, &d->st) != FS_OK) {
+        d->unasked = 0;
+        return WS_MEMORY_E;
+    }
+    size_t n = strlen(d->st.name);
+    if (n == 0)
+        return WS_EOF;
+    out->fName = WMALLOC(n + 1, out->heap, DYNTYPE_SFTP);
+    if (!out->fName)
+        return WS_MEMORY_E;
+    memcpy(out->fName, d->st.name, n + 1);
+    out->fSz = (word32)n;
+    if (d->shown)
+        sftp_attrs(&d->st, &out->atrb);
+    else
+        WMEMSET(&out->atrb, 0, sizeof(out->atrb));
+    return WS_SUCCESS;
+}
+
+// fs_stat() for the attributes. Its fs_stat_t (288 bytes) is one static, not on the stack nor a
+// heap block (which could fail where the FatFs port's stat couldn't): SFTP runs on core 0, one
+// request at a time, and nothing here is reentered.
 static int sftp_stat(const char *path, WS_SFTP_FILEATRB *atr) {
     static fs_stat_t st;
     int err = sftp_fs_stat(path, &st);          // the session being served (sftp_fs.h)
@@ -235,9 +268,9 @@ static int sftp_stat(const char *path, WS_SFTP_FILEATRB *atr) {
     return WS_SUCCESS;
 }
 
-// STAT, LSTAT, a listing's entries. As the FatFs port: "/" (any name under 3 characters that
-// starts with '/', which takes in a one-letter name at the root) is a directory with no size or
-// time, unread. The port's drives ("0:/") went with FatFs: a ':' is a name's byte.
+// STAT and LSTAT. As the FatFs port: "/" (any name under 3 characters that starts with '/', which
+// takes in a one-letter name at the root) is a directory with no size or time, unread. The port's
+// drives ("0:/") went with FatFs: a ':' is a name's byte.
 static int SFTP_GetAttributes(void *fs, const char *fileName, WS_SFTP_FILEATRB *atr,
                               byte noFollow, void *heap) {
     int sz = (int)WSTRLEN(fileName);

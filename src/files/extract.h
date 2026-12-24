@@ -8,7 +8,8 @@
 //
 // A run: the extract_t zeroed in the caller's job, its fields up to the line filled in, and
 // extract_init(). For each entry that is a file or a directory: `entry` filled in, then
-// extract_entry(); if out_open is set the entry is a file to write: extract_write() for each
+// extract_entry(), and extract_entry_more() for as long as `placing` is set, a piece of work each;
+// if out_open is then set the entry is a file to write: extract_write() for each
 // piece of its data, then extract_file_end(), or extract_file_drop() if the data was bad.
 // extract_skip() says and counts an entry the caller won't extract. At the end, or a stop:
 // extract_end(), extract_summary(), extract_free().
@@ -76,6 +77,8 @@ typedef struct {
     unsigned files, dirs, skipped;
     uint64_t bytes;                 // file data written
     uint64_t wrote;                 // of it, the current file's
+    bool placing;                   // the current entry isn't decided yet: extract_entry_more()
+    size_t parent_at;               // and where in dest its directories are known to exist up to
     bool out_open;                  // the current entry's .part is open
     bool replace;                   // and it may replace an existing file at its end
     bool said_strip, said_seen;     // "removing leading /" and the hashes' limit said once
@@ -92,18 +95,21 @@ typedef struct {
     uint16_t mode;                  // and its mode, under the mask (made_mode())
     uint64_t *seen[EXTRACT_SEEN_BLOCKS];    // hashes of the paths created: blocks, each one sorted
     size_t seen_blocks;             // the most this run takes (`mem limit tar`, at its start)
+    uint64_t seen_key[2];           // the hash's key, drawn for the run
     size_t seen_n;                  // hashes kept, the last block's filling first
     uint64_t synced_at;
     extract_dir_t dates[EXTRACT_DIR_DATES]; // directories made from an entry, dated at the end
-    size_t dates_n;
+    size_t dates_n, dates_done;     // and how many of them extract_end() has dated
     char line[EXTRACT_LINE_MAX];    // a message, or the caller's listing line
 } extract_t;
 
 void extract_init(extract_t *x, const char *cmd, const char *force_flag);
 
 // The entry x->entry: decided, and for a file its .part opened (out_open). Anything refused is
-// said and counted.
+// said and counted. With a directory above it to look up or make it isn't done at once: `placing`
+// stays set, and each extract_entry_more() does one more of them.
 void extract_entry(shell_t *sh, extract_t *x);
+void extract_entry_more(shell_t *sh, extract_t *x);
 
 // A piece of the open file's data. NULL, or why the run must stop.
 const char *extract_write(extract_t *x, const void *data, size_t n);
@@ -117,8 +123,12 @@ void extract_file_drop(shell_t *sh, extract_t *x, const char *why);
 // "<cmd>: <name>: <why>", and the entry counted as skipped.
 void extract_skip(shell_t *sh, extract_t *x, const char *name, const char *why);
 
-// The end, clean or not: an open .part deleted, the directories given their dates and modes.
-void extract_end(shell_t *sh, extract_t *x);
+// The end, clean or not: an open .part deleted, the directories given their dates and modes, one a
+// call; true once all are done. `now` (the job is being stopped): all of them in this call.
+bool extract_end(shell_t *sh, extract_t *x, bool now);
+
+// Whether directories that extract_end() still had to date are out of reach: the card was changed.
+bool extract_dates_lost(const extract_t *x);
 
 // The counts, sizes, time and rate (#679), and one log line. `packed`: what was read of a
 // compressed archive, 0 for one that isn't. `why`: what stopped the run, or NULL.

@@ -9,6 +9,7 @@
 #include "shell/login.h"
 #include "shell/clear_cmd.h"
 #include "shell/pin_cmd.h"
+#include "shell/update_cmd.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -68,6 +69,7 @@
 #include "core/consoleonly.h"
 #include "core/sensors.h"
 #include "core/settings.h"
+#include "core/slot.h"
 #include "core/stackmon.h"
 #include "core/version.h"
 #include "core/wdog.h"
@@ -98,7 +100,9 @@
 #endif
 #if SOS_HAVE_LUA
 #include "lua/lua_bridge.h"
+#include "lua/lua_fp.h"
 #include "lua/lua_host.h"
+#include "lua/lua_mem.h"
 #endif
 #include "net/fetch.h"
 #include "net/http.h"
@@ -235,15 +239,8 @@ static void print_hash(shell_t *sh, const uint8_t *hash) {
 // that turns secure boot on is written, because a wrong hash in OTP then means a board that
 // runs nothing.
 static void cmd_bootkey(shell_t *sh) {
-    extern char __flash_binary_start, __flash_binary_end;
-    // The signature's block is added after linking, just past what the linker calls the end.
-    const uint8_t *image = (const uint8_t *)&__flash_binary_start;
-    uintptr_t start = (uintptr_t)&__flash_binary_start, end = (uintptr_t)&__flash_binary_end;
-    size_t len = (size_t)(end - start) + 4096;
-    size_t flash_left = XIP_BASE + PICO_FLASH_SIZE_BYTES - (uintptr_t)image;
-    if (len > flash_left)
-        len = flash_left;
-
+    size_t len;
+    const uint8_t *image = slot_running_image(XIP_BASE, &len);
     const uint8_t *pubkey;
     bootkey_image_t kind = bootkey_image_pubkey(image, len, &pubkey);
     uint8_t hash[BOOTKEY_HASH_LEN];
@@ -367,6 +364,9 @@ static void cmd_help(shell_t *sh) {
     shell_printf(sh, "health            self-checks: the latest result of each\n");
     shell_printf(sh, "rootsecret        the root secret that stored keys are derived from\n");
     shell_printf(sh, "bootkey           would this firmware start with secure boot on? (its key vs OTP)\n");
+#if SOS_BOARD_PLUS2
+    shell_printf(sh, "update            the two firmware slots, and what is in them\n");
+#endif
     shell_printf(sh, "user [list]       the users and their uids\n");
     shell_printf(sh, "group [list]      the groups and their members\n");
     shell_printf(sh, "id [<user>]       uid, gid and groups of you, or of a user\n");
@@ -807,6 +807,11 @@ static void cmd_mem(shell_t *sh) {
                      core1_stack_peak_kind(),
                      core1_up() ? "" : ", parked: the stack is given back");
 #ifdef SOS_TEST_COMMANDS
+#if SOS_HAVE_LUA && LUA_ARENA
+    if (lua_fp_peak())
+        shell_printf(sh, "float: %u peak of the %u bytes float conversions have on core 1\n",
+                     (unsigned)lua_fp_peak(), (unsigned)lua_fp_size());
+#endif
     if (memhold_count_in(HEAP_POOL_SRAM))
         shell_printf(sh, "held:  %u in %d blocks by 'mem hold' (counted in other above)\n",
                      (unsigned)memhold_bytes_in(HEAP_POOL_SRAM), memhold_count_in(HEAP_POOL_SRAM));
@@ -2622,7 +2627,11 @@ static bool poweroff_step(shell_t *sh, void *arg, bool cancel) {
                           "committed by then is lost (the log says how much)\n");
     // Also when the card isn't mounted: the log writer's retry would mount it (and write) after
     // the line below said it was safe.
-    sdcard_unmount_by_hand("poweroff");
+    if (!sdcard_unmount_by_hand("poweroff") && !lost) {
+        shell_eprintf(sh, "poweroff: the card failed its last writes: the last changes may be "
+                          "missing\n");
+        lost = true;
+    }
 #endif
     clocks_reboot();                    // a power cut from here on is no sign against the clock
     if (!p->halt) {
@@ -3148,6 +3157,9 @@ static const shell_cmd_t commands[] = {
     {"psram", psram_command, NULL, NULL, SHELL_ROOT},     // docs/design/psram.md §8
 #endif
     {"bootkey", run_bootkey, NULL, NULL, 0},
+#if SOS_BOARD_PLUS2
+    {"update", update_command, NULL, NULL, SHELL_ROOT},
+#endif
     {"rootsecret", run_rootsecret, NULL, rootsecret_words, 0},
     {"key", key_command, NULL, key_words, 0},
     {"user", user_command, NULL, user_words, 0},

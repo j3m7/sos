@@ -493,6 +493,9 @@ int ext4_mount(const char *dev_name, const char *mount_point,
 	if (bsize != bc->itemsize)
 		return ENOTSUP;
 
+	/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): another volume, maybe. */
+	ext4_dir_idx_forget();
+
 	/*Bind block cache to block device*/
 	r = ext4_block_bind_bcache(bd, bc);
 	if (r != EOK) {

@@ -1248,7 +1248,21 @@ static fs_err_t dir_same(const e4_dir_t *d) {
     return FS_OK;
 }
 
-static fs_err_t e_readdir(fs_dir_store_t *s, fs_stat_t *st) {
+// An entry's kind as its directory says it: false for a type it doesn't say (EXT4_DE_UNKNOWN).
+static bool kind_of_entry(uint8_t type, uint8_t *kind) {
+    switch (type) {
+    case EXT4_DE_REG_FILE: *kind = FS_KIND_FILE; return true;
+    case EXT4_DE_DIR:      *kind = FS_KIND_DIR;  return true;
+    case EXT4_DE_SYMLINK:  *kind = FS_KIND_LINK; return true;
+    case EXT4_DE_CHRDEV:
+    case EXT4_DE_BLKDEV:
+    case EXT4_DE_FIFO:
+    case EXT4_DE_SOCK:     *kind = FS_KIND_OTHER; return true;
+    }
+    return false;
+}
+
+static fs_err_t e_readdir(fs_dir_store_t *s, fs_stat_t *st, bool names) {
     e4_dir_t *d = hdir(s);
     st->name[0] = 0;
     fs_err_t err = dir_same(d);
@@ -1277,6 +1291,8 @@ static fs_err_t e_readdir(fs_dir_store_t *s, fs_stat_t *st) {
         if (!strcmp(st->name, ".") || !strcmp(st->name, "..") || !fs_name_listable(st->name) ||
             (d->ino == ROOT_INO && !strcmp(st->name, RM_NAME)))
             continue;
+        if (names && kind_of_entry(type, &st->kind))
+            return FS_OK;
         call_start();
         err = call_end(fill_stat(ino, st), false);
         if (err != FS_OK)
@@ -2103,13 +2119,23 @@ static fs_mount_t e_mount(fs_why_t *why, const char **kind, const char **refusal
         mounted = true;
         r = ext4_recover(MP);
         mount_info.recovered = r == EOK && jbd_recover_replayed;   // a log was there, replayed
-        if (r == EOK)
+        // A replay writes any block of the volume, so what the shape check looked at is looked
+        // at again before the journal is used and files are.
+        if (mount_info.recovered)
+            shape = ext4_shape_check(&want, shape_read, NULL, refusal_words, sizeof refusal_words);
+        if (shape == EXT4_SHAPE_IO)
+            r = EIO;
+        if (r == EOK && shape == EXT4_SHAPE_OK)
             r = ext4_journal_start(MP);
     }
-    if (r != EOK) {
+    if (r != EOK || shape != EXT4_SHAPE_OK) {
         ro = FS_EXT4_RO_WRITE_ERROR;            // nothing more written: the drop below
         let_go();
         ro = FS_EXT4_WRITABLE;
+        if (r == EOK) {
+            *refusal = refusal_words;
+            return FS_MOUNT_REFUSED;
+        }
         why_set(why, errno_words(r), r);
         return FS_MOUNT_FAILED;
     }

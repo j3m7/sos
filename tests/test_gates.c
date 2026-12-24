@@ -250,7 +250,7 @@ TEST(every_rights_gate_is_accounted_for) {
 // file, SHELL_ROOT, SHELL_CONSOLE, shell_rights()
 static const flags_t expected_flags[] = {
     // The tables: the words of each command that only root, or only the console, gets.
-    {"shell/shell.c", 46, 6, 0},                   // SHELL_CONSOLE: the six of §8.2, named below
+    {"shell/shell.c", 47, 6, 0},                   // SHELL_CONSOLE: the six of §8.2, named below
     {"net/wifi_cmd.c", 11, 0, 0},
     {"httpd/httpd_cmd.c", 4, 0, 0},                // httpd start, stop, on and off
     {"net/wg_cmd.c", 3, 0, 0},                     // wg setup, on and off

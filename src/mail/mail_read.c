@@ -381,7 +381,7 @@ static list_job_t *load(shell_t *sh, const char *cmd, const char *account, const
 }
 
 static bool msg_file(const list_job_t *j, const mail_rec_t *r, char *out, size_t cap) {
-    return mail_maildir_path(j->maildir, r->uid, j->st.uidvalidity, r->name_flags, out, cap);
+    return mail_rec_file(j->who, j->maildir, j->st.uidvalidity, r, out, cap);
 }
 
 // Cut s to at most `max` bytes on a UTF-8 character boundary.

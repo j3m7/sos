@@ -95,9 +95,8 @@ static void start(const char *in) {
     httpd_conn_start(&c, &IO, NULL, &req, &file, now);
 }
 
-// One pass of the loop, `us` later: false when the connection is over.
-static bool pass(uint64_t us) {
-    now += us;
+// One pass of the loop.
+static bool one_pass(void) {
     env.card = true;
     env.again = false;
     env.due = UINT64_MAX;
@@ -107,6 +106,19 @@ static bool pass(uint64_t us) {
     CHECK(on == (c.io != NULL));
     if (on)
         CHECK(env.again || env.due > now);              // never a connection nobody comes back to
+    return on;
+}
+
+// One pass, `us` later, and those that the look-up of a file takes after it, a name each: false
+// when the connection is over.
+static int looks;                       // of those, the last time
+static bool pass(uint64_t us) {
+    now += us;
+    bool on = one_pass();
+    for (looks = 0; on && file.step && looks < 200; looks++) {
+        CHECK(env.again && !io.out_len);
+        on = one_pass();
+    }
     return on;
 }
 
@@ -300,9 +312,8 @@ TEST(busy_files) {
     const char *path = "/home/alice/public_html/vlm.json";
     start("GET /~alice/vlm.json HTTP/1.0\r\n\r\n");     // written, then done with
     CHECK_EQ(fs_open(&w, &FS_SYSTEM, path, FS_O_WRITE), FS_OK);
-    env.card = true;
-    env.due = UINT64_MAX;
-    CHECK(httpd_conn_step(&c, &env, now));
+    CHECK(pass(0));
+    CHECK_EQ(looks, 2);                                 // after the home: public_html, the file
     CHECK_EQ(env.due, now + HTTPD_AGAIN_US);
     CHECK_EQ(io.out_len, 0);
     fs_close(&w);
@@ -311,9 +322,7 @@ TEST(busy_files) {
     start("GET /~alice/vlm.json HTTP/1.0\r\n\r\n");     // written for too long
     CHECK_EQ(fs_open(&w, &FS_SYSTEM, path, FS_O_WRITE), FS_OK);
     for (int i = 0; i < 3; i++) {
-        env.card = true;
-        env.due = UINT64_MAX;
-        CHECK(httpd_conn_step(&c, &env, now));
+        CHECK(pass(0));
         now += HTTPD_BUSY_US / 2;
     }
     fs_close(&w);

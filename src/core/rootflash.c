@@ -32,7 +32,7 @@ static bool usable;
 
 static const uint8_t *store_read(void *ctx) {
     (void)ctx;
-    return (const uint8_t *)(XIP_BASE + ROOT_OFFSET);
+    return flashlayout_ptr(ROOT_OFFSET);
 }
 
 typedef struct {

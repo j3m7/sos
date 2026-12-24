@@ -82,74 +82,121 @@ static fs_err_t read_open(httpd_file_t *f, uint64_t at, void *buf, size_t n, siz
     return err == FS_OK ? fs_read(&f->file, buf, n, got) : err;
 }
 
-// The fs_stat_t (288 bytes) is this frame's alone.
-__attribute__((noinline)) httpd_file_result_t httpd_file_find(const httpd_path_t *p,
-                                                              httpd_file_t *f) {
+// What httpd_file_find() looks at next (f->step).
+enum {
+    AT_START,                           // nothing yet
+    AT_HOME,                            // the user's home
+    AT_TOP,                             // their public_html, or the system's directory
+    AT_PATH,                            // the next name of the path, from f->next
+    AT_INDEX,                           // the directory's index.html
+};
+
+// The first question of a look-up: whose files, and where they start.
+static httpd_file_result_t begin(const httpd_path_t *p, httpd_file_t *f) {
     memset(f, 0, sizeof(*f));
-    uint16_t owner = 0;
-    fs_stat_t st;
-    httpd_file_result_t r;
-    if (p->user[0]) {
-        int uid = files_user_uid(p->user);
-        if (uid <= 0 || uid >= SHELL_UID_NOBODY)
-            return refuse(f, "no such user, or root");
-        owner = (uint16_t)uid;
-        // Their own record or nothing: files_cred_of() would give "nobody"'s. And the home by its
-        // name: files_home_dir() gives "/" for one that can't be used.
-        f->who = files_cred_own(owner);
-        if (!f->who)
-            return refuse(f, "no credential is left for this user");
-        snprintf(f->path, sizeof(f->path), CARD_HOME "/%s", p->user);
-        r = check_dir(f, owner, &st);
-        if (r != HTTPD_FILE_OK)
-            return r;
-        strcat(f->path, "/" HTTPD_USER_DIR);
-    } else {
+    f->card = fs_card_id();
+    if (!p->user[0]) {
         f->who = &FS_USER;
         strcpy(f->path, CARD_WWW);
+        f->step = AT_TOP;
+        return HTTPD_FILE_MORE;
     }
-    f->card = fs_card_id();
-    r = check_dir(f, owner, &st);
+    int uid = files_user_uid(p->user);
+    if (uid <= 0 || uid >= SHELL_UID_NOBODY)
+        return refuse(f, "no such user, or root");
+    f->owner = (uint16_t)uid;
+    // Their own record or nothing: files_cred_of() would give "nobody"'s. And the home by its
+    // name: files_home_dir() gives "/" for one that can't be used.
+    f->who = files_cred_own(f->owner);
+    if (!f->who)
+        return refuse(f, "no credential is left for this user");
+    snprintf(f->path, sizeof(f->path), CARD_HOME "/%s", p->user);
+    f->step = AT_HOME;
+    return HTTPD_FILE_MORE;
+}
 
-    // Down the path, each part in its turn; httpd_path_parse() left no empty name, "." or "..".
-    for (const char *s = p->path; r == HTTPD_FILE_OK && *s;) {
-        size_t n = strcspn(s, "/"), len = strlen(f->path);
-        if (len + 1 + n + sizeof("/" HTTPD_INDEX) > sizeof(f->path))
-            return refuse(f, "the path is too long");
-        f->path[len] = '/';
-        memcpy(f->path + len + 1, s, n);
-        f->path[len + 1 + n] = '\0';
-        s += n;
-        if (*s) {
-            r = check_dir(f, owner, &st);
-            s++;
-        } else {
-            r = check(f, owner, &st);
-        }
-    }
-    if (r != HTTPD_FILE_OK)
-        return r;
-    if (st.kind == FS_KIND_DIR) {
-        if (!p->dir)
-            return HTTPD_FILE_DIR;
-        strcat(f->path, "/" HTTPD_INDEX);
-        r = check(f, owner, &st);
-        if (r != HTTPD_FILE_OK)
-            return r;
-        if (st.kind != FS_KIND_FILE)
-            return refuse(f, "isn't a file");
-    } else if (p->dir) {
-        return refuse(f, "is a file, and was asked for with a '/'");
-    }
-    if (!(st.mode & 04u))
+// f->path is the file, and *st what it is: whether it is published, and can be opened.
+static httpd_file_result_t found(httpd_file_t *f, const fs_stat_t *st) {
+    if (!(st->mode & 04u))
         return refuse(f, "others can't read it, so it isn't published");
-    f->id = st.id;
-    f->size = st.size;
-    f->mtime = st.mtime;
-    r = open_file(f);
+    f->id = st->id;
+    f->size = st->size;
+    f->mtime = st->mtime;
+    httpd_file_result_t r = open_file(f);
     httpd_file_close(f);
     // Nothing else ran since the stat, so another file here is a fault, not a change.
     return r == HTTPD_FILE_CHANGED ? HTTPD_FILE_NONE : r;
+}
+
+// The path's last name was looked at.
+static httpd_file_result_t arrived(const httpd_path_t *p, httpd_file_t *f, const fs_stat_t *st) {
+    if (st->kind == FS_KIND_DIR) {
+        if (!p->dir)
+            return HTTPD_FILE_DIR;
+        strcat(f->path, "/" HTTPD_INDEX);
+        f->step = AT_INDEX;
+        return HTTPD_FILE_MORE;
+    }
+    return p->dir ? refuse(f, "is a file, and was asked for with a '/'") : found(f, st);
+}
+
+// Look at one name. The fs_stat_t (288 bytes) is this frame's alone.
+static __attribute__((noinline)) httpd_file_result_t look(const httpd_path_t *p, httpd_file_t *f) {
+    fs_stat_t st;
+    httpd_file_result_t r;
+    if (f->step == AT_HOME) {
+        r = check_dir(f, f->owner, &st);
+        if (r != HTTPD_FILE_OK)
+            return r;
+        strcat(f->path, "/" HTTPD_USER_DIR);
+        f->step = AT_TOP;
+        return HTTPD_FILE_MORE;
+    }
+    if (f->step == AT_TOP) {
+        r = check_dir(f, f->owner, &st);
+        if (r != HTTPD_FILE_OK)
+            return r;
+        f->step = AT_PATH;
+        return p->path[0] ? HTTPD_FILE_MORE : arrived(p, f, &st);
+    }
+    if (f->step == AT_INDEX) {
+        r = check(f, f->owner, &st);
+        if (r != HTTPD_FILE_OK)
+            return r;
+        return st.kind == FS_KIND_FILE ? found(f, &st) : refuse(f, "isn't a file");
+    }
+    // Down the path, each part in its turn; httpd_path_parse() left no empty name, "." or "..".
+    const char *s = p->path + f->next;
+    size_t n = strcspn(s, "/"), len = strlen(f->path);
+    if (len + 1 + n + sizeof("/" HTTPD_INDEX) > sizeof(f->path))
+        return refuse(f, "the path is too long");
+    f->path[len] = '/';
+    memcpy(f->path + len + 1, s, n);
+    f->path[len + 1 + n] = '\0';
+    if (s[n]) {
+        f->next = (uint16_t)(f->next + n + 1);
+        r = check_dir(f, f->owner, &st);
+        if (r != HTTPD_FILE_OK)
+            return r;
+        return p->path[f->next] ? HTTPD_FILE_MORE : arrived(p, f, &st);
+    }
+    r = check(f, f->owner, &st);
+    return r == HTTPD_FILE_OK ? arrived(p, f, &st) : r;
+}
+
+httpd_file_result_t httpd_file_find(const httpd_path_t *p, httpd_file_t *f) {
+    httpd_file_result_t r = f->step == AT_START ? begin(p, f) : HTTPD_FILE_MORE;
+    if (r == HTTPD_FILE_MORE) {
+        if (fs_card_id() == f->card) {
+            r = look(p, f);
+        } else {
+            f->why = "the card was changed";
+            r = HTTPD_FILE_DOWN;
+        }
+    }
+    if (r != HTTPD_FILE_MORE)
+        f->step = AT_START;
+    return r;
 }
 
 // The file by its name again, if it is still the one that was found. The fs_stat_t is this frame's

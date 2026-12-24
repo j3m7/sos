@@ -80,4 +80,16 @@ bool sdfault_cut(void);
 // The cut armed (0 at if none is), the blocks since arming, and whether it resets the board.
 void sdfault_cut_state(uint32_t *at, uint32_t *blocks, bool *reset);
 
+// A lost write (`sd fault stop <N>`), counted apart from the others: the Nth multi-block write from
+// now that the driver stops, all its blocks taken, is said to have failed, as by a card that finds
+// out while programming them. The blocks are on the card. sdfault_off() disarms it. False (nothing
+// changes) if n is 0 or over SDFAULT_MAX_N.
+bool sdfault_arm_stop(uint32_t n);
+
+// A multi-block write was stopped: true to say that it failed. Fires once.
+bool sdfault_stop(void);
+
+// The stop armed (0 at if none is), and the stops since arming.
+void sdfault_stop_state(uint32_t *at, uint32_t *stops);
+
 #endif

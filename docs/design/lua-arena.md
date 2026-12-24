@@ -127,7 +127,7 @@ nowhere else.
   `heap_alloc_reserved()` so the 64 KB reserve stays.
 - **The allocator's control block** (3,188 bytes) goes in SRAM, as the pool's does: in the
   script's SRAM block, beside the request payload and the output ring, which grows from 6 KB to
-  about 9.3 KB. For an SRAM script the arena is part of that same block.
+  about 9.3 KB (18 KB with §5.3's reserve). For an SRAM script the arena is part of that same block.
 - **The limit becomes the arena.** A script can't outgrow it, and can't take from core 0 as it
   grows: `may_grow()`'s looks at the heap (`mallinfo()` under `heap_lock`, every 4 KB) go away.
   `used`, `peak` and `limit` stay as Lua counts them, for `sos.mem().script`; `lua ps` goes on
@@ -154,7 +154,7 @@ it is why the default comes down (§5.2).
   for their largest free block, not only their free bytes.
 - **`-m`'s upper end** stays 8 MB in the parser, but an arena that size can never be had (the
   pool is a little under 8 MB and shared), and an SRAM arena is at most the heap's largest free
-  block above the reserve, less about 10 KB for the script's block: some 80 to 95 KB under the
+  block above the reserve, less about 18 KB for the script's block: some 70 to 90 KB under the
   load of §5.2's figures. A size that doesn't fit is refused at the start with the largest that
   would. `man lua`'s
   `lua -p -m 8M` example goes.
@@ -180,10 +180,10 @@ it is why the default comes down (§5.2).
   arena, as with `-s`.
 - **Why 64 KB:** the heap is 376 KB, and dev-3 measured 168 KB held with three idle SSH sessions
   (docs/system.md). Above the 64 KB reserve that leaves 144 KB. A 128 KB arena with the 32 KB
-  stack and the 9.3 KB block needs 169 KB and would be refused where a script starts today; a
-  64 KB one needs 105 KB and fits. The arena and the block are one piece of about 73 KB; under
-  load dev-3's largest free block was 88 to 107 KB (docs/system.md), so it fits there too, with
-  less to spare. (§5.3 A's reserve adds a few KB to each of these figures.)
+  stack and the 18 KB block (9.3 KB and §5.3's 8.5 KB) needs 178 KB and would be refused where a script
+  starts today; a 64 KB one needs 114 KB and fits. The arena and the block are one piece of about
+  82 KB; under load dev-3's largest free block was 88 to 107 KB (docs/system.md), so it fits there
+  too, with little to spare.
 
 `lua_opts.c` takes `-s`; `man lua`, docs/lua.md and psram.md §6 follow.
 
@@ -222,8 +222,16 @@ state, as `lua_date.c` did for `strftime`. The host's `snprintf` and `strtod` ar
 oracle, so it can be tested and fuzzed to the last bit. More code to write; nothing in it
 depends on the toolchain.
 
-A is proposed if the trace finds nothing beyond the list above, B otherwise. Either way it gets
-its own PR, with the heap tests if the wraps go in.
+**Decided: A** (`src/lua/lua_fp.c`). The trace of 4.6.0's objects found nothing beyond the list
+above. Where the text above differs: the state is in the script's SRAM block beside the reserve,
+not in §5.4's section, and formatting is `_vsnprintf_r()`, reached through `CMakeLists.txt`'s
+`-Dsnprintf`. The reserve is 8 KB. The most held was 5,448 bytes, found by running the image's
+own code in an emulator over a few hundred thousand conversions chosen to be hard, and 4,528 on
+the board after some 6,000; that is testing, not a proof. On the board every digit was the one
+main prints. Left to step 3: `__assert_func()`, with the panic path it goes to, and clearing the
+pointer to the state (`fp`) when core 1 is reset under a script. `fp` and `last_peak` belong in
+§5.4's section, and `lua_fp_peak()`, which follows `fp` on core 0 for a test build's `mem`, then
+checks it like the rest.
 
 ### 5.4 The statics core 1 writes, and what core 0 trusts
 
@@ -256,7 +264,31 @@ its own PR, with the heap tests if the wraps go in.
   #415's "what core 0 trusts from core 1"; the field-by-field audit of `lua_host.c` is part of
   the step, and the review's first list for it is kept out of this public note.
 
+**Built (2026-12-23), with these differences:**
+
+- **What core 0 writes left the section.** Besides core 0 keeping copies, the shared state is split by
+  who writes it: the job's settings, the answers, the buffers' addresses, the ring's read index
+  and the stop flag are ordinary statics of core 0's, which core 1 reads. So the protection
+  covers them, and the section holds only what core 1 writes: the request, the ring's write
+  index, what the script leaves at its end, the heartbeat, the wake bits, and the statics of the
+  code that runs there (about 900 bytes).
+- **The task's state is outside too.** The runner changes it before and after the kind's entry,
+  where the MPU is off, so with §5.5 on a script's bug can't make core 0 take it for finished. Until
+  then it can, as before.
+- **A request is copied once**, into core 0's own memory, where it is also answered; requests are
+  numbered instead of flagged, so each side writes one word of the exchange.
+- **`sos.http`'s options are packed into the payload** (`lua_http_ask.c`). The body stays where the
+  script has it, and core 0 copies it after checking that it lies in the script's memory
+  (`core1_owns()`): on the Pico 2 W, with no arena, that is only "in the heap".
+- **Each kind has its own part of the section** and clears it before a task starts; §3.2's list was
+  short of `lua_dir.c`'s two function pointers and `lua_screen.c`'s second static.
+- **The tick and the sleep are the runner's** (`core/core1_tick.c`): a kind names a function to call
+  every 50 ms (`core1_kind_t.tick`). `sos.sleep` is now exact instead of in steps of 5 ms.
+
 ### 5.5 The MPU on core 1
+
+**Built with §5.6 and §5.7 (2026-12-24), in test builds** (`core/core1_mpu.c`, `core/fault.c`,
+`core1_kind_t.boxed`). What differs from the text below is listed at the end of §5.7.
 
 Write protection, with the default map on: core 1 may read everything and may write only its
 stack, the script's SRAM block, the arena and §5.4's section. Everything else in SRAM and PSRAM
@@ -345,8 +377,9 @@ resetting stays the right answer.
   the message has no address.
 - **The log and `health`.** The fault is logged at error level with its whole record. The
   `core1` health check then warns until the next boot (§10, answer 4), and `sos.health` carries
-  it. A contained fault is never the script's own mistake: it is a bug in the C code under it,
-  and the log's history scrolls.
+  it, as the log's history scrolls. For Lua a contained fault is never the script's own mistake:
+  it is a bug in the C code under it. That doesn't hold for every kind: native code can fault by
+  itself, so each kind's own text says what a fault means for it.
   - **The text** is short, because a check's text holds 63 characters (`HEALTH_TEXT_MAX`):
     `geom.lua faulted at 0x1006a3c4; 2 since boot`, with a long name cut to fit. The address
     written and the rest are in the log line.
@@ -372,6 +405,31 @@ written. How long a stop may be ignored belongs to the task's kind: 10 s is Lua'
 sees the stop by itself in all but long C calls. It is built with the contained fault (§8, step
 3), being mostly the same code.
 
+**As built (§5.5 to §5.7), where it differs:**
+
+- **The runner makes the box from what it owns**, core 1's stack and the task's memory, so a kind
+  names no ranges: `core1_kind_t.boxed` is all it says. Its `patience_s` is how long it may ignore
+  a stop, and its `cut` is called on core 0 when its task was cut off, with the reason.
+- **"Is it a boxed task's fault?" is asked of the hardware:** core 1, its MPU on, thread mode, and
+  not a late bus fault. No flag says so that could be wrong.
+- **The arena can still be run as code.** A window has no region, so the default map's permissions
+  hold there. Everything outside core 1's windows and the first region is no-execute.
+- **An address is a write** when the MPU gave it: core 1 may read everything.
+- **The faulted core 1 is reset before anything is logged**, since a log line can write flash and
+  come back to the same place. Its stack is given back when the task ends, not at the reset: core
+  0 may be in the middle of a request that reads it.
+- **psheap's lock is checked with the other two.**
+- **The hard stop's 10 s start again** whenever the task's heartbeat moves or it waits for
+  something, so it only ends a task stuck in C. The `core1` check no longer fails for a task that
+  will be cut off.
+- **A failed assertion in the C library is a panic now**, on both cores and in release builds too,
+  with the expression as its message. It printed a line and hung until the watchdog.
+- **`sos.fault(how)`** (test builds, Plus 2 W) provokes each case ([development.md](../development.md)).
+
+On dev-3 (1b437b63): the smoke run passes with it on; 15 provoked faults each ended the script alone,
+with an SRAM and a PSRAM arena and at the prompt; a fault in the tick's interrupt reset the board; a
+script stuck in C ended 10 s after Ctrl-C.
+
 ## 6. What it doesn't cover
 
 - **Not a security boundary.** Lua's C code runs privileged and could turn the MPU off. This
@@ -395,7 +453,7 @@ sees the stop by itself in all but long C calls. It is built with the contained 
 |---|---|
 | Default scripts on the Plus 2 W | 1.6 to 2.3 times slower (psram.md §6 and §8, measured for `-p`), and core 0 slows more beside one |
 | PSRAM while a script runs | its whole limit: 2 MB by default |
-| SRAM while a script runs | 32 KB stack + 9.3 KB block (a few KB more with §5.3's reserve); an SRAM script adds its whole arena |
+| SRAM while a script runs | 32 KB stack + 18 KB block; an SRAM script adds its whole arena |
 | SRAM scripts | the default limit comes down from 128 KB |
 | Image, Plus 2 W | the MPU setup, the fault path, §5.3's wraps or its own conversions; TLSF is already there |
 | Image, Pico 2 W | the section's alignment padding; `-s` in the parser |

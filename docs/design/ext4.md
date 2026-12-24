@@ -591,6 +591,8 @@ encryption layer, the fault hook and the counters.
 - **Recovery** runs inside the mount and can't be split. Like `f_mkfs()` today (`sdcard.c:128`),
   it feeds the watchdog from the block hook, and the main loop waits. The journal's size bounds
   how long (§5.6); phase 1 measures it (E2).
+  After a replay, which can write any block, the shape is checked again (below) before the journal
+  is used; a mount without one pays nothing for it.
 - **Only a volume of the shape `sd format` makes is mounted** (decision §12, 6; below).
 - **A card pulled out, or a reset:** the journal replays at the next mount. A card that stops
   answering is dropped outside any file-system call, as `settle_lost()` does now.
@@ -1297,8 +1299,30 @@ line's reading may take 2 s (`glob_fs.c`), a limit set for exFAT, where 1,024 en
 0.2 to 0.4 s: over ext4 it comes first (dev-3 at 1,500: `too slow reading /p3l/d1500 for the
 patterns (2 s at most)`), and it will refuse directories under 1,024 entries that exFAT expands.
 Where that starts wasn't measured: at dev-1's 5.6 ms an entry, near 350. An SFTP listing on
-dev-1 takes 46 to 57 ms an entry (8 to 13 ms over exFAT). None of this is a failure of the
+dev-1 took 46 to 57 ms an entry (8 to 13 ms over exFAT), while each entry was also looked up by
+its path. It takes the attributes from the directory read since: 300 entries in 2.0 to 2.5 s,
+where the same board and directory took 10.3 to 10.7 s before. None of this is a failure of the
 listing (no name was missed or repeated in any run); the cost is #1335.
+
+*Since #1335* (2026-12-23) a leaf's next keys are remembered (§15), and the patterns read no
+inodes. The same directories on main (13ca4a46) and on the change merged with it, the same files
+for both images, the median of four by the board's `time`. The boards aren't as they were above:
+dev-1's card is plain, and dev-3 runs at 218 MHz with its card at 36 MHz.
+
+| Main, then with the change | n = 100 | n = 300 | n = 1,000 | n = 1,500 |
+|---|---|---|---|---|
+| dev-3: `ls` | 0.10, 0.04 s | 0.36, 0.14 s | 1.86, 1.16 s | 4.58, 3.48 s |
+| dev-3: `ls -l` | 0.13, 0.06 s | 0.43, 0.19 s | 2.14, 1.35 s | 5.00, 3.83 s |
+| dev-3: a script's `wc` of 10 files by a pattern | 0.15, 0.08 s | 0.30, 0.11 s | 1.61, 0.16 s | refused (2 s), refused (1,024 entries) |
+| dev-1: `ls` | 0.33, 0.23 s | 1.13, 0.84 s | 3.92, 3.04 s | not run |
+| dev-1: `ls -l` | 0.39, 0.28 s | 1.30, 0.99 s | 4.47, 3.56 s | not run |
+| dev-1: the pattern, less an `echo` | 0.96, 0.71 s | 1.68, 0.82 s | refused (2 s), 0.93 s | not run |
+
+`ls` saves about 0.7 ms an entry on dev-3 and 0.9 to 1.0 ms on dev-1, at every size: that was the
+search for the next key. What is left is mostly the inodes, a card read each once they are past
+the cache. A pattern in a directory of 1,000 files took over 2 s on dev-1 and was refused; it now
+takes about 1 s, so the 2 s limit stays as it is, and the 1,024 entries are the limit that is met
+first. Lua's `sos.dir` and SFTP weren't timed again.
 
 **What ext4 reads from the card, and `readahead.c`.** A test image counted the glue's read calls
 (`sdcard_volume_read()`), with the card unmounted and mounted before each command so that the
@@ -2085,10 +2109,14 @@ backends.
   found; a directory without an index, one block on SOS's volumes, is scanned whole). A key
   doesn't change when its entry moves, so every entry there when the listing began is given
   once; one made during it may or may not be. `fs_dir_tell()` and `fs_dir_seek()` give and take
-  the key, 64 bits, and Lua's listing place (`lua_req.place`) is 64 bits with it. Over ext4 a
+  the key, 64 bits, and Lua's listing place (`lua_req.place`, `lua_ans.place`) is 64 bits with it. Over ext4 a
   listing's order is the hash's, not creation order: `ls` keeps the directory's order in
   phase 3 (the user's choice, the same day), so its output looks shuffled over ext4. Each step
-  hashes the names of a leaf (about 100 at 4 KB); its cost on the board is measured in #1273.
+  hashed the names of a leaf (about 100 at 4 KB); its cost on the board was measured in #1273
+  (§9.5). *Since #1335:* lwext4 remembers the next 64 keys of the leaf last read, so a leaf's
+  names are hashed once for that many entries (`lib/lwext4/SOS-CHANGES.md`), and
+  `fs_readdir_name()` gives an entry's name and kind without reading its inode: the shell's
+  patterns, running by name and `man` use it.
    Two limits, both accepted: after a seek, entries whose 64-bit hashes tie are passed over but
    the first (Linux's cookie has the same limit; it takes a 63-bit collision); and a directory
    whose index lwext4 found damaged and cleared is scanned whole at every step (up to 64
@@ -2206,7 +2234,8 @@ the open group first: a replace, a truncation, an emptying open, `fs_set_mode()`
   driver leaves a multi-block write open after its last block, and until it is closed the
   card may not have programmed what it was sent. The commits made at a limit don't ask for
   this; the next read, or write elsewhere on the card, closes it. A failure there is a write that
-  failed: the sync fails and the card is read-only;
+  failed: the driver keeps it, every write and sync after it fails, and with the first commit or
+  sync the card is read-only;
 - a close of a handle opened for writing, in the mode where closes commit;
 - a call that doesn't join;
 - the freed-blocks rule (below);

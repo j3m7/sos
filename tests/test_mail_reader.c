@@ -264,6 +264,7 @@ uint64_t time_us_64(void) {
 
 static int size_rows = 24, size_cols = 80;      // what the terminal answers to a size query
 static unsigned frames;
+static size_t send_room;                        // when set: what a pass can send, less than a frame
 static bool detached;                           // the SSH channel was replaced and is not drawn to
 void fsterm_enter(shell_t *sh, fsterm_t *t) { (void)sh; (void)t; }
 void fsterm_ask_size(fsterm_t *t) { (void)t; }
@@ -293,9 +294,11 @@ void fsterm_send(shell_t *sh, fsterm_t *t, screen_t *scr) {
     static char out[65536];
     frames++;
     while (!screen_drawn(scr)) {
-        size_t n = screen_draw(scr, out, sizeof(out));
-        CHECK(n > 0);
+        size_t n = screen_draw(scr, out, send_room ? send_room : sizeof(out));
+        CHECK(n > 0 || send_room);
         t_feed(out, n);
+        if (send_room)
+            break;                                  // the rest of the frame another pass
     }
 }
 void fsterm_leave(shell_t *sh, screen_t *scr, bool cancel) { (void)sh; (void)scr; (void)cancel; }
@@ -480,6 +483,7 @@ static void fresh(void) {
     while (lock_held())
         mail_lock_release();
     low_memory = no_lookup = false;
+    send_room = 0;
     free_kb = 0;
     frames = 0;
     detached = false;
@@ -978,7 +982,7 @@ TEST(d_marks_the_message_and_moves_on_u_brings_it_back_and_nothing_is_printed) {
     CHECK(!dim(0));
     CHECK_EQ(cursor_row(), 0);                          // u stays
     keys("ju");                                         // nothing to bring back on 2
-    CHECK(shows(t_rows - 1, "that message isn't marked deleted"));
+    CHECK(shows(t_rows - 1, "that message isn't deleted or moved"));
     keys("k");
     keys("G");                                          // the last row: d leaves the cursor on it
     keys("d");
@@ -1629,8 +1633,9 @@ TEST(s_moves_the_message_by_uid_though_the_list_has_been_renumbered_under_the_re
     CHECK(says("moved to Archive"));
     CHECK(state_rec(2)->state & MAIL_REC_MOVE);         // message 2, by its UID
     CHECK(!(state_rec(3)->state & MAIL_REC_MOVE) && !(state_rec(1)->state & MAIL_REC_MOVE));
-    CHECK(row_with("Subject 2") < 0);                   // the row left the list
-    CHECK(shows(0, "Subject 5") && shows(3, "Subject 1"));   // and the other shell's mail is here
+    CHECK(shows(3, "Subject 2") && shows(3, "N  M") && dim(3));     // it waits for the sync
+    CHECK(shows(0, "Subject 5") && shows(4, "Subject 1"));   // and the other shell's mail is here
+    CHECK_EQ(cursor_row(), 4);
     CHECK(!lock_held());
     CHECK_EQ(fake.out_len, out0);
     keys("$");                                          // the next sync does it on the server
@@ -1639,6 +1644,7 @@ TEST(s_moves_the_message_by_uid_though_the_list_has_been_renumbered_under_the_re
     CHECK_EQ(reader_imap.nops, 1u);
     CHECK_EQ(reader_imap.ops[0].uid, 2u);
     CHECK(!strcmp(reader_imap.ops[0].to, "Archive"));
+    CHECK(row_with("Subject 2") < 0);                   // sent: the row is gone
     keys("q");
     nothing_left();
 }
@@ -1656,7 +1662,8 @@ TEST(s_from_the_message_view_asks_in_the_list_and_remembers_the_folder) {
     job_ends();
     CHECK(says("moved to Archive"));
     CHECK(state_rec(3)->state & MAIL_REC_MOVE);
-    CHECK(shows(0, "Subject 2"));
+    CHECK(shows(0, "Subject 3") && shows(1, "Subject 2"));
+    CHECK_EQ(cursor_row(), 1);
     keys("s");                                          // the last answer is there to accept
     CHECK(says("Move to folder: Archive"));
     keys("\x03");                                       // Ctrl-C: nothing is moved
@@ -2197,6 +2204,937 @@ TEST(a_folder_opened_before_the_list_had_it_takes_the_servers_name) {
     CHECK(says("a.b: "));
     CHECK(!shows(t_rows - 1, "no such folder"));
     keys("q");
+    nothing_left();
+}
+
+// --- tags and `;` ----------------------------------------------------------------------------------
+
+static unsigned pending_of(uint32_t uid) {
+    mail_rec_t *r = state_rec(uid);
+    return r ? r->pending : 0xffffu;
+}
+
+// Passes until the tagged change ends.
+static void many_ends(void) {
+    for (int i = 0; i < 2000 && lock_held(); i++)
+        poll(NULL);
+    CHECK(!lock_held());
+    CHECK_EQ(stub_holders, 0);
+    settle();
+}
+
+TEST(t_tags_and_semicolon_changes_all_the_tagged) {
+    fresh();
+    folder(6);
+    run_mail("mail");
+    keys(";d");
+    CHECK(says("nothing is tagged: t tags"));
+    size_t held = heap_tag_used(HEAP_MAIL);
+#ifndef SOS_MAIL_PSRAM                                  // (there the tags are in the pool)
+    low_memory = true;
+    keys("t");
+    CHECK(says("not enough free memory to tag"));
+    CHECK(!shows(0, "*"));
+    low_memory = false;
+    keys("kt");
+    free_kb = 90;                                       // room for the capture, not for the sync
+    keys("$");
+    job_ends();
+    CHECK(says("untag all (T, T) and try again: "));
+    keys("TT");
+    CHECK(!shows(t_rows - 1, "tagged"));
+    keys("T$");                                         // all are: one T is what untags them
+    job_ends();
+    CHECK(says("untag all (T) and try again: "));
+    keys("lsubject\r");                                 // a limit holds as much
+    keys("$");
+    job_ends();
+    CHECK(says("drop the limit (l) and the tags (T) and try again: "));
+    keys("l" ERASE "\r");
+    keys("T");
+    CHECK(!shows(t_rows - 1, "tagged"));
+    keys("kkkkkkt");
+    free_kb = 0;
+    keys("kt");
+    keys("k");
+#endif
+    keys("tt");                                         // 6 and 5
+    CHECK(heap_tag_used(HEAP_MAIL) > held);
+    CHECK(shows(0, "N   *Dec") && shows(1, "N   *Dec") && shows(2, "N    Dec"));
+    CHECK_EQ(cursor_row(), 2);
+    CHECK(says("2 tagged, 6 unread"));
+    keys("kt");                                         // 5's off again
+    CHECK(shows(1, "N    Dec") && says("1 tagged"));
+    keys("kt");
+    keys(";r");
+    CHECK(says("; works with d u N F s"));
+    CHECK(shell_raw_mode(&sh));
+    keys(";N");
+    many_ends();
+    CHECK(says("2 marked read"));
+    CHECK(!bold(0) && !bold(1) && bold(2));
+    CHECK(shows(0, "    *Dec"));                        // the tags stay
+    keys(";N");                                         // all are: now none
+    many_ends();
+    CHECK(says("2 marked unread"));
+    CHECK(bold(0) && bold(1));
+    keys("GN");                                         // (1 is read)
+    keys("T;N");                                        // not all are: all are marked
+    many_ends();
+    CHECK(says("6 marked read"));
+    keys(";F");
+    many_ends();
+    CHECK(says("6 flagged"));
+    CHECK(shows(5, " F  *Dec"));
+    keys(";d");
+    many_ends();
+    CHECK(says("6 deleted"));
+    CHECK_EQ(count_cur(), 0u);
+    CHECK(dim(0) && dim(5));
+    keys(";F");
+    many_ends();
+    CHECK(says("nothing changed, 6 were deleted, moved or not on the card"));
+    keys(";u");                                         // the tags are there to take it back
+    many_ends();
+    CHECK(says("6 undeleted"));
+    keys("T");                                          // all are tagged: none
+    CHECK_EQ(row_with("*Dec"), -1);
+    CHECK(!shows(t_rows - 1, "tagged"));
+    CHECK_EQ(heap_tag_used(HEAP_MAIL), held);           // their memory went with the last
+    keys("q");
+    nothing_left();
+}
+
+TEST(a_tagged_change_counts_what_went_and_follows_a_sync) {
+    fresh();
+    folder(4);
+    server(5);
+    fake_imap_drop(&reader_imap, 4);
+    run_mail("mail");
+    keys("T");
+    another_shell_syncs_for("INBOX");                   // 4 goes, 5 comes: the tags stay by UID
+    idle();
+    CHECK(shows(0, "Subject 5") && !shows(0, "*"));
+    CHECK(shows(1, "Subject 3") && shows(1, "*"));
+    keys("\x0c");
+    keys(";d");
+    many_ends();
+    CHECK(says("3 deleted, 1 was gone"));
+    CHECK(says("3 deleted") && !(state_rec(5)->state & MAIL_REC_DELETE));
+    keys("k");                                          // to 5
+    CHECK(says("3 tagged"));                            // the one that went is forgotten
+    keys("q");
+    nothing_left();
+}
+
+TEST(a_tagged_change_stopped_at_any_pass_by_ctrl_c_q_the_card_or_the_session) {
+    for (unsigned how = 0; how < 5; how++)
+        for (unsigned passes = 0; passes < 14; passes++) {
+            fresh();
+            folder(8);
+            run_mail("mail");
+            keys("T");
+            poll(";F");
+            for (unsigned i = 0; i < passes; i++)
+                poll(NULL);
+            bool running = lock_held();
+            CHECK_EQ(stub_holders, running ? 1 : 0);
+            if (how == 0) {
+                poll(CTRLC);
+                CHECK(!lock_held());
+                CHECK_EQ(stub_holders, 0);
+                CHECK(shell_raw_mode(&sh));
+                settle();
+                keys("q");
+            } else if (how == 1) {
+                poll("q");
+                settle();
+                if (running)                            // leaving is not silent
+                    CHECK(strstr(shell_error(), pending_of(1) ? "mail: 8 flagged"
+                                                              : "mail: stopped: nothing changed"));
+            } else if (how == 2) {
+                shell_end(&sh);
+            } else if (how == 3) {                      // pulled, then the same card again
+                mounted = false;
+                unsigned writes = fs_mem_calls(FS_MEM_WRITE), moves = fs_mem_calls(FS_MEM_RENAME);
+                settle();
+                CHECK_EQ(fs_mem_calls(FS_MEM_WRITE), writes);
+                CHECK_EQ(fs_mem_calls(FS_MEM_RENAME), moves);
+                CHECK(!lock_held());
+                mounted = true;
+                idle();
+                keys("q");
+            } else {                                    // another card: not a byte on it
+                card_id = 2;
+                unsigned writes = fs_mem_calls(FS_MEM_WRITE), moves = fs_mem_calls(FS_MEM_RENAME);
+                settle();
+                CHECK_EQ(fs_mem_calls(FS_MEM_WRITE), writes);
+                CHECK_EQ(fs_mem_calls(FS_MEM_RENAME), moves);
+                idle();                                 // (it may have been done, and at rest)
+                CHECK(!shell_raw_mode(&sh));
+            }
+            nothing_left();
+            unsigned changed = 0;                       // all of them, or none
+            for (uint32_t u = 1; u <= 8; u++)
+                changed += pending_of(u) != 0;
+            CHECK(changed == 0 || changed == 8);
+        }
+}
+
+// A read finds the file of a message whose change was cut after its rename.
+TEST(a_message_whose_record_names_its_old_file_is_read) {
+    fresh();
+    folder(2);
+    char from[160], to[160];
+    CHECK_EQ(fs_rename(&FS_SYSTEM, msg_path(2, 0, from, sizeof(from)),
+                       msg_path(2, IMAP_FLAG_FLAGGED, to, sizeof(to)), 0), FS_OK);
+    recs[1].pending = IMAP_FLAG_FLAGGED | IMAP_FLAG_FLAGGED << 8;
+    write_state();
+    run_mail("mail");
+    keys("\r");
+    CHECK(row_with("Body of message 2") >= 0);
+    keys("t");                                          // back, tagged, and on to the next
+    CHECK(shows(0, "*Dec"));
+    CHECK_EQ(cursor_row(), 1);
+    keys("q");
+    nothing_left();
+}
+
+TEST(tagged_deletes_in_trash_ask_once_and_a_reset_refuses_them) {
+    fresh();
+    state_trash = true;
+    folder(5);
+    run_mail("mail");
+    keys("tt;d");
+    CHECK(says("delete 2 messages permanently? (y/N)"));
+    keys("n");
+    CHECK_EQ(count_cur(), 5u);
+    keys(";d");
+    keys("y");
+    many_ends();
+    CHECK(says("2 deleted"));
+    CHECK_EQ(count_cur(), 3u);
+    CHECK(state_rec(5)->state & MAIL_REC_PERMANENT);
+    keys("tt;d");
+    state_uv = UV + 1;                                  // reset while it asks
+    for (unsigned i = 0; i < 5; i++)
+        recs[i].state = MAIL_REC_STORED;
+    write_state();
+    keys("y");
+    many_ends();
+    CHECK(says("the folder was reset since"));
+    CHECK_EQ(count_cur(), 3u);
+    keys(";d");
+    CHECK(says("nothing is tagged"));                   // other messages have those UIDs now
+    keys("q");
+    nothing_left();
+    state_uv = UV;
+}
+
+// What isn't on the card isn't counted, and isn't deleted though a sync brings it meanwhile.
+TEST(tagged_deletes_in_trash_are_the_ones_the_question_counted) {
+    fresh();
+    state_trash = true;
+    folder(5);
+    recs[4].state = 0;
+    write_state();
+    run_mail("mail");
+    keys("T;d");
+    CHECK(says("delete 4 messages permanently? (y/N)"));
+    recs[4].state = MAIL_REC_STORED;
+    write_state();
+    keys("y");
+    many_ends();
+    CHECK(says("4 deleted"));
+    CHECK_EQ(state_rec(5)->state, MAIL_REC_STORED);
+    CHECK(state_rec(4)->state & MAIL_REC_PERMANENT);
+    keys("kkkkkt");                                     // 5's off: the others are deleted
+    size_t held = heap_tag_used(HEAP_MAIL);
+    keys(";d");
+    CHECK(says("no tagged message is there to delete"));
+    CHECK_EQ(heap_tag_used(HEAP_MAIL), held);
+    keys("kt");
+    keys(";d");                                         // left open: its list is given back
+    CHECK(says("delete 1 message permanently? (y/N)"));
+    shell_end(&sh);
+    nothing_left();
+}
+
+TEST(a_tagged_change_with_the_lock_taken_or_the_folder_changed) {
+    fresh();
+    folder(3);
+    other_folder(".Archive", 3, 0);
+    run_mail("mail");
+    keys("T");
+    CHECK(mail_lock_take());
+    keys(";d");
+    CHECK(says("busy"));
+    CHECK_EQ(count_cur(), 3u);
+    mail_lock_release();
+    poll(";N");
+    CHECK(lock_held());
+    poll("d");                                          // no key acts while it runs
+    CHECK(lock_held() && says("wait, or Ctrl-C stops it"));
+    many_ends();
+    CHECK_EQ(count_cur(), 3u);
+    keys("cj\r");                                       // the tags are the folder's
+    CHECK(shows(t_rows - 1, "work Archive"));
+    keys(";d");
+    CHECK(says("nothing is tagged"));
+    keys("q");
+    nothing_left();
+}
+
+// T leaves no tag behind, nor the memory, also of a message whose row went; and a failed read of the
+// state is not "all of them are marked", which would unmark them.
+TEST(t_clears_the_tags_of_what_went_and_a_failed_read_refuses) {
+    fresh();
+    folder(4);
+    server(4);
+    fake_imap_drop(&reader_imap, 4);
+    run_mail("mail");
+    size_t held = heap_tag_used(HEAP_MAIL);
+    keys("t");
+    another_shell_syncs_for("INBOX");                   // the tagged one goes
+    idle();
+    keys("\x0c");
+    CHECK(shows(0, "Subject 3") && says("1 tagged"));
+    keys("T");                                          // the rows are not all tagged
+    CHECK(shows(0, "*") && shows(2, "*") && says("4 tagged"));
+    keys("T");
+    CHECK(!shows(t_rows - 1, "tagged"));
+    CHECK_EQ(heap_tag_used(HEAP_MAIL), held);
+    keys("T");
+    fs_mem_fail(FS_MEM_OPEN, 1, FS_IO);                 // the list's read of the state, not the job's
+    keys(";N");
+    many_ends();
+    CHECK(says("the folder can't be read from the card"));
+    for (uint32_t u = 1; u <= 3; u++)
+        CHECK_EQ(pending_of(u), 0u);
+    keys("q");
+    nothing_left();
+}
+
+TEST(tagged_changes_in_a_folder_the_server_no_longer_has) {
+    fresh();
+    folder(2);
+    other_folder(".Old", 3, 0);
+    folder_list("0008 2f INBOX\n");
+    run_mail("mail");
+    keys("cj\r");
+    CHECK(shows(t_rows - 1, "work Old"));
+    keys("T");
+    const char *const press[] = {";d", ";N", ";F"};
+    for (unsigned i = 0; i < 3; i++) {
+        keys(press[i]);
+        CHECK(!lock_held());
+        CHECK(says("it can only be read"));
+        CHECK_EQ(stub_holders, 0);
+    }
+    keys("q");
+    nothing_left();
+}
+
+// --- `s` and `;s` from the folder list ---------------------------------------------------------------
+
+#define THREE_FOLDERS "0008 2f INBOX\n0008 2f Archive\n0008 2f Later\n"
+
+static bool targets_are(const char *want) {
+    char buf[512];
+    size_t got = 0;
+    if (fs_mem_get(STATES "/folders", buf, sizeof(buf) - 1, &got) != FS_OK)
+        return !want[0];
+    buf[got < sizeof(buf) ? got : sizeof(buf) - 1] = '\0';
+    return !strcmp(buf, want);
+}
+
+TEST(s_picks_the_folder_from_the_saved_list_without_the_network_and_u_takes_it_back) {
+    fresh();
+    folder(4);
+    other_folder(".Archive", 2, 0);
+    folder_list(THREE_FOLDERS);
+    server(4);
+    reader_net_down = true;
+    run_mail("mail");
+    keys("s");
+    CHECK(shows(t_rows - 1, "work: move to"));
+    CHECK(shows(0, "INBOX") && shows(1, "Archive") && shows(2, "Later"));
+    CHECK_EQ(cursor_row(), 0);
+    keys("\r");                                         // its own folder
+    CHECK(says("that's the folder the message is in"));
+    keys("$");
+    CHECK(says("Enter moves to the folder"));
+    keys("q");                                          // given up: nothing moved
+    CHECK(state_rec(4)->state == MAIL_REC_STORED && targets_are(""));
+    keys("sj\r");
+    CHECK(says("moved to Archive; the server follows at the next sync"));
+    CHECK(!lock_held());
+    CHECK(shows(0, "N  M") && dim(0) && shows(0, "Subject 4"));
+    CHECK_EQ(cursor_row(), 1);
+    CHECK_EQ(count_cur(), 3u);
+    CHECK(targets_are("Archive\n"));
+    keys("s");                                          // the last one used is under the cursor
+    CHECK_EQ(cursor_row(), 1);
+    keys("\x1b[C");                                     // Right, as Enter
+    CHECK(says("moved to Archive"));
+    CHECK(targets_are("Archive\n"));
+    keys("kk");
+    CHECK(says("moved: u takes it back"));
+    keys("d");
+    CHECK(says("moved: u takes it back") && !(state_rec(4)->state & MAIL_REC_DELETE));
+    keys("u");
+    CHECK_EQ(state_rec(4)->state, 0);
+    CHECK(!shows(0, "N  M") && says("not on the card: $ fetches it"));
+    reader_net_down = false;
+    keys("$");                                          // 3 goes, 4 comes back
+    job_ends();
+    CHECK_EQ(reader_imap.nops, 1u);
+    CHECK(reader_imap.ops[0].uid == 3 && !strcmp(reader_imap.ops[0].to, "Archive"));
+    CHECK(shows(0, "Subject 4") && shows(1, "Subject 2"));
+    CHECK_EQ(count_cur(), 3u);
+    keys("q");
+    nothing_left();
+}
+
+TEST(semicolon_s_moves_the_tagged_and_semicolon_u_takes_them_back) {
+    fresh();
+    folder(5);
+    folder_list(THREE_FOLDERS);
+    server(5);
+    run_mail("mail");
+    keys("tttd");                                       // 5, 4, 3 tagged; 2 deleted
+    keys("kt");                                         // and 2 tagged as well
+    keys(";s");
+    CHECK(shows(t_rows - 1, "work: move 3 to"));
+    keys("q");
+    CHECK(!lock_held() && stub_holders == 0);
+    keys(";sj\r");
+    many_ends();
+    CHECK(says("3 moved, 1 was deleted, moved or not on the card; the server follows"));
+    CHECK(shows(0, "N  M*") && shows(2, "N  M*") && shows(3, "N  D*") && !shows(4, "*"));
+    CHECK_EQ(count_cur(), 1u);
+    keys(";s");
+    CHECK(says("no tagged message is there to move"));
+    keys(";u");
+    many_ends();
+    CHECK(says("4 undeleted"));
+    keys("$");
+    job_ends();
+    CHECK_EQ(reader_imap.nops, 0u);                     // the server heard of none of it
+    CHECK_EQ(count_cur(), 5u);
+    keys(";sj\r");
+    many_ends();
+    CHECK(says("4 moved; the server follows at the next sync"));
+    keys("$");
+    job_ends();
+    CHECK(strstr(t_line(t_rows - 1), "4 moved") != NULL);
+    CHECK_EQ(reader_imap.n, 1u);
+    keys("q");
+    nothing_left();
+}
+
+// The saved list is older than the server: the folder went. The move waits, its row with its words,
+// and u brings the message back.
+TEST(a_move_to_a_folder_the_server_lost_waits_in_the_list_and_can_be_taken_back) {
+    fresh();
+    folder(3);
+    folder_list(THREE_FOLDERS);                         // the fake server has no Later
+    server(3);
+    run_mail("mail");
+    keys("sjj\r");
+    CHECK(says("moved to Later"));
+    for (int i = 0; i < 2; i++) {
+        keys("$");
+        job_ends();
+        CHECK(shows(0, "N  M") && shows(0, "Ana3") && shows(0, "Subject 3"));
+    }
+    CHECK_EQ(reader_imap.nops, 0u);
+    CHECK_EQ(reader_imap.n, 3u);
+    keys("ku");
+    CHECK_EQ(state_rec(3)->state, 0);
+    keys("$");
+    job_ends();
+    CHECK(shows(0, "Subject 3") && state_rec(3)->state == MAIL_REC_STORED);
+    CHECK_EQ(count_cur(), 3u);
+    keys("q");
+    nothing_left();
+}
+
+TEST(picking_a_folder_refuses_in_words_and_changes_nothing) {
+    fresh();
+    folder(3);
+    other_folder(".Old", 1, 0);
+    run_mail("mail");
+    keys("t;s");                                        // no list saved yet
+    CHECK(says("no folder list on the card yet: sync INBOX first"));
+    folder_list(THREE_FOLDERS);
+    keys("s");
+    CHECK(shows(1, "Old"));                             // on the card, not on the server
+    keys("j\r");
+    CHECK(says("not in the server's folder list: sync INBOX first"));
+    CHECK(shows(t_rows - 1, "sync INBOX first"));
+    keys("j");
+    CHECK(mail_lock_take());
+    keys("\r");
+    CHECK(says("busy: a mail command is running in another shell"));
+    CHECK(targets_are(""));
+    mail_lock_release();
+    keys("sj");                                         // the folder reset while it is chosen
+    state_uv = UV + 1;
+    write_state();
+    keys("\r");
+    CHECK(says("the folder was reset since"));
+    CHECK(state_rec(2)->state == MAIL_REC_STORED && state_rec(3)->state == MAIL_REC_STORED);
+    keys("kkksj");                                      // on 3, deleted while the folder is chosen
+    recs[2].state = MAIL_REC_DELETE;
+    write_state();
+    keys("\r");
+    CHECK(says("that message is gone"));
+    CHECK_EQ(state_rec(3)->state, MAIL_REC_DELETE);
+    recs[2].state = MAIL_REC_STORED;
+    write_state();
+    keys("j");
+    keys("s");
+    mounted = false;
+    keys("\r");
+    CHECK(says("the card isn't mounted"));
+    mounted = true;
+    keys("q");
+    for (uint32_t u = 1; u <= 3; u++)
+        CHECK_EQ(state_rec(u)->state, MAIL_REC_STORED);
+    keys("s");
+    card_id = 2;                                        // another card
+    unsigned writes = fs_mem_calls(FS_MEM_WRITE);
+    keys("j\r");
+    settle();
+    CHECK_EQ(fs_mem_calls(FS_MEM_WRITE), writes);
+    CHECK(!shell_raw_mode(&sh));
+    nothing_left();
+    state_uv = UV;
+}
+
+static unsigned dir_count(const char *dir, char name[64]);
+
+// Another shell's sync saves a list without the open folder while a key's change is being decided on:
+// refused, as no sync could send it and the card has the only copy.
+TEST(a_folder_lost_by_the_server_meanwhile_is_not_changed) {
+    static const char *const how[] = {"s\r", "t;s\r", "\rd", "\rN", "\rF"};
+    for (unsigned i = 0; i < 5; i++) {
+        fresh();
+        folder(2);
+        other_folder(".Old", 3, 3);
+        folder_list("0008 2f INBOX\n0008 2f Old\n");
+        run_mail("mail");
+        keys("cj\r");
+        CHECK(shows(t_rows - 1, "work Old"));
+        const char *last = how[i] + strlen(how[i]) - 1;
+        for (const char *k = how[i]; k < last; k++) {
+            char one[2] = {*k, 0};
+            keys(one);
+        }
+        folder_list("0008 2f INBOX\n");
+        char one[2] = {*last, 0};
+        keys(one);
+        many_ends();
+        CHECK(says("it can only be read"));
+        CHECK(!lock_held());
+        CHECK_EQ(dir_count(MAILDIR "/.Old/cur", NULL), 3u);
+        CHECK(targets_are(""));
+        CHECK(!shows(0, "M") && row_with("N  D") < 0);
+        keys("q");
+        nothing_left();
+    }
+}
+
+// The same for a folder typed, with no list on the card when `s` was pressed.
+TEST(a_typed_move_asks_for_the_folders_standing_again) {
+    fresh();
+    folder(2);
+    other_folder(".Old", 3, 3);
+    run_mail("mail");
+    keys("cj\r");
+    keys("s");
+    CHECK(says("Move to folder:"));
+    folder_list("0008 2f INBOX\n");
+    keys("INBOX\r");
+    CHECK(says("it can only be read") && !lock_held());
+    CHECK_EQ(dir_count(MAILDIR "/.Old/cur", NULL), 3u);
+    keys("q");
+    nothing_left();
+}
+
+TEST(s_from_an_open_message_picks_and_a_bad_targets_file_refuses) {
+    fresh();
+    folder(3);
+    folder_list(THREE_FOLDERS);
+    run_mail("mail");
+    keys("j\r");
+    CHECK(row_with("Body of message 2") >= 0);
+    keys("s");
+    CHECK(shows(t_rows - 1, "work: move to"));
+    keys("j\r");
+    CHECK(says("moved to Archive") && shows(1, " M") && state_rec(2)->state == MAIL_REC_MOVE);
+    CHECK_EQ(put_mine(STATES "/folders", "a\nb", 3), FS_OK);     // its last line is cut
+    keys("kks\r");
+    CHECK(says("the move targets file isn't valid"));
+    keys("t;s\r");
+    many_ends();
+    CHECK(says("the move targets file isn't valid"));
+    CHECK(!lock_held() && stub_holders == 0);
+    CHECK_EQ(state_rec(3)->state, MAIL_REC_STORED);
+    keys("q");
+    nothing_left();
+}
+
+// `;s` ended at any pass, by Ctrl-C or the card: nothing moved, or all of it.
+TEST(a_tagged_move_stopped_at_any_pass_is_none_or_all) {
+    for (unsigned how = 0; how < 2; how++) {
+        unsigned none = 0, all = 0;
+        for (unsigned passes = 0; passes < 9; passes++) {
+            fresh();
+            folder(5);
+            folder_list(THREE_FOLDERS);
+            run_mail("mail");
+            keys("T;sj");
+            poll("\r");
+            for (unsigned i = 0; i < passes; i++)
+                poll(NULL);
+            if (how == 0) {
+                poll(CTRLC);
+                CHECK(!lock_held());
+            } else {
+                mounted = false;
+                unsigned writes = fs_mem_calls(FS_MEM_WRITE);
+                settle();
+                CHECK_EQ(fs_mem_calls(FS_MEM_WRITE), writes);
+                mounted = true;
+            }
+            idle();
+            CHECK(!lock_held() && stub_holders == 0);
+            unsigned moved = 0;
+            for (uint32_t u = 1; u <= 5; u++)
+                moved += (state_rec(u)->state & MAIL_REC_MOVE) != 0;
+            CHECK(moved == 0 || moved == 5);
+            CHECK(moved || count_cur() == 5);
+            none += moved == 0;
+            all += moved == 5;
+            keys("q");
+            nothing_left();
+        }
+        CHECK(none && all);                             // the passes covered both sides of the save
+    }
+}
+
+// --- the limit: l --------------------------------------------------------------------------------
+
+static unsigned rows_with(const char *what) {
+    unsigned n = 0;
+    for (int i = 0; i < t_rows - 1; i++)
+        n += shows(i, what);
+    return n;
+}
+
+TEST(l_shows_the_messages_that_match_and_enter_on_nothing_shows_all) {
+    fresh();
+    for (uint32_t u = 1; u <= 6; u++) {
+        rec(u, MAIL_REC_STORED, u == 2 ? IMAP_FLAG_SEEN : 0);
+        if (u != 1)
+            idx_add(u);
+        if (u == 4)
+            idx_text("Zoe", "Subject of Ana");
+        put_message(u, u == 2 ? IMAP_FLAG_SEEN : 0);
+    }
+    write_state();
+    write_index();
+    size_t held = heap_tag_used(HEAP_MAIL);
+    run_mail("mail");
+    keys("jj");                                         // on 4
+    keys("l");
+    CHECK(says("Limit:"));
+    keys("~f ana\r");
+    CHECK(says("4 of 6; 1 has no summary: $ builds it"));
+    CHECK(shows(0, "Subject 6") && shows(1, "Subject 5") && shows(2, "Subject 3"));
+    CHECK(shows(3, "Subject 2") && !shows(4, "Subject") && row_with("Zoe") < 0);
+    CHECK_EQ(cursor_row(), 2);                          // 4 is hidden: the next older one
+    keys("k");
+    CHECK(says("5 unread, limit: ~f ana"));
+    keys("\r");                                         // the rows are the ones shown, J K too
+    CHECK(row_with("Body of message 5") >= 0);
+    keys("J");
+    CHECK(row_with("Body of message 3") >= 0);
+    keys("k");
+    CHECK(says("3/4"));
+    keys("q");
+    CHECK(shows(2, "Subject 3") && cursor_row() == 2);
+    keys("l");
+    CHECK(says("Limit: ~f ana"));                       // the one there is, to start from
+    keys(" ~N\r");
+    CHECK(says("1 of 6") && shows(0, "Subject 6"));
+    keys("\r");                                         // read, and still a row
+    keys("q");
+    CHECK(shows(0, "Subject 6") && (eff(6) & IMAP_FLAG_SEEN) && says("limit: ~f ana ~N"));
+    keys("l\r");                                        // looked for again
+    CHECK(says("0 of 6") && row_with("no message matches the limit") >= 0);
+    idle();
+    CHECK(row_with("no message matches the limit") >= 0);
+    keys("d");                                          // no row, no message
+    CHECK_EQ(count_cur(), 6u);
+    keys("l" ERASE "\r");
+    CHECK(says("all messages are shown") && rows_with("Subject") >= 5);
+    CHECK(shows(cursor_row(), "Subject 6"));            // where it was
+    keys("l\r");                                        // nothing to clear
+    CHECK(says("2 unread") && rows_with("Subject") >= 5);
+    keys("l~x\r");
+    CHECK(says("a limit is text, ~f text"));
+    keys("lana" CTRLC);
+    CHECK(!strstr(t_line(t_rows - 1), "limit"));
+    keys("lana\r");
+    keys("q");
+    nothing_left();
+    CHECK_EQ(heap_tag_used(HEAP_MAIL), held);
+}
+
+TEST(tags_a_limit_hides_are_changed_too_and_t_tags_the_rows_shown) {
+    fresh();
+    folder(5);
+    run_mail("mail");
+    keys("t");                                          // 5
+    keys("l3\r");
+    CHECK(says("1 of 5"));
+    keys("T");
+    CHECK(says("2 tagged"));
+    keys("T");                                          // the row shown untagged; 5 stays
+    CHECK(says("1 tagged"));
+    keys("T;N");
+    many_ends();
+    CHECK(says("2 marked read"));
+    CHECK((eff(5) & IMAP_FLAG_SEEN) && (eff(3) & IMAP_FLAG_SEEN) && !(eff(4) & IMAP_FLAG_SEEN));
+    keys(";N");                                         // all are read, the hidden one looked at
+    many_ends();
+    CHECK(says("2 marked unread"));
+    keys(";d");
+    many_ends();
+    CHECK(says("2 deleted") && state_rec(5)->state == MAIL_REC_DELETE);
+    CHECK(shows(0, "Subject 3") && says("2 deleted"));
+    keys(";u");
+    many_ends();
+    CHECK(says("2 undeleted"));
+    keys("l" ERASE "~T\r");
+    CHECK(says("2 of 5") && shows(0, "*") && shows(1, "*"));
+    keys("q");
+    nothing_left();
+}
+
+TEST(a_sync_under_a_limit_brings_in_the_new_mail_that_matches) {
+    fresh();
+    folder(3);
+    server(5);
+    run_mail("mail");
+    keys("l~N\r");
+    CHECK(says("3 of 3"));
+    keys("$");
+    job_ends();
+    idle();
+    CHECK(says("INBOX: 2 new"));                        // the report isn't written over
+    CHECK(shows(0, "Subject 5") && shows(1, "Subject 4") && shows(cursor_row(), "Subject 3"));
+    keys("l" ERASE "subject 1\r");
+    CHECK(says("1 of 5"));
+    keys("k");                                          // the bottom line is free
+    server_add(6);
+    server_add(7);
+    another_shell_syncs();
+    idle();
+    CHECK(says("2 new messages"));                      // told of, though the limit hides them
+    CHECK(shows(0, "Subject 1") && !shows(1, "Subject"));
+    keys("l" ERASE "\r");
+    keys("k");
+    server_add(8);
+    server_add(9);
+    another_shell_syncs();
+    idle();
+    CHECK(says("2 new messages"));                      // and not again
+    keys("lsubject\r");
+    CHECK(says("9 of 9"));
+    keys("q");
+    nothing_left();
+}
+
+// A message read under `~N` doesn't match any more: another shell's sync looks again, and what the
+// cursor is on stays, so the next key acts on it and not on the one below.
+TEST(a_sync_under_a_limit_leaves_the_cursors_message_under_it) {
+    for (unsigned own = 0; own < 2; own++) {
+        fresh();
+        folder(4);
+        server(4);
+        run_mail("mail");
+        keys("l~N\r");
+        keys("j\r");
+        keys("q");
+        CHECK(shows(cursor_row(), "Subject 3") && (eff(3) & IMAP_FLAG_SEEN));
+        server_add(5);
+        server_add(6);
+        if (own) {
+            keys("$");
+            job_ends();
+        } else {
+            another_shell_syncs();
+        }
+        idle();
+        CHECK(shows(0, "Subject 6") && shows(cursor_row(), "Subject 3"));
+        keys("d");
+        CHECK_EQ(state_rec(3)->state, MAIL_REC_DELETE);
+        CHECK_EQ(state_rec(2)->state, MAIL_REC_STORED);
+        keys("l\r");                                    // asked for: only what matches
+        CHECK(says("5 of 6"));
+        keys("q");
+        nothing_left();
+    }
+}
+
+TEST(l_in_an_open_message_goes_back_and_asks) {
+    fresh();
+    folder(3);
+    run_mail("mail");
+    keys("\r");
+    CHECK(row_with("Body of message 3") >= 0);
+    keys("l");
+    CHECK(says("Limit:") && row_with("Body of message") < 0);
+    keys("subject 2\r");
+    CHECK(says("1 of 3") && shows(0, "Subject 2"));
+    keys("q");
+    nothing_left();
+}
+
+// The rows don't change under a search or a number being typed; a limit that nothing matches doesn't read the folder again and again.
+TEST(a_look_waits_for_a_search_and_a_row_number) {
+    fresh();
+    folder(300);
+    run_mail("mail");
+    keys("lsubject 29");
+    poll("\r");
+    poll("5");                                          // a row's number
+    settle();
+    CHECK(shows(1, "Subject 299") && shows(12, "Subject 288"));
+    keys("\r");
+    CHECK(says("13 of 300"));                           // two words: 129 and 229 too
+    CHECK(shows(cursor_row(), "Subject 296"));          // row 5 of the list it was typed in
+    keys("l" ERASE "\r");
+    keys("lsubject 28");
+    poll("\r");
+    poll("/zzz\r");
+    bool whole = false;
+    for (int i = 0; i < 60; i++) {
+        poll(NULL);
+        whole |= strstr(t_line(t_rows - 1), "not found") != NULL;
+    }
+    CHECK(whole);
+    CHECK(shows(0, "Subject 289"));
+    keys("lzzz" ERASE ERASE "nobody\r");
+    CHECK(row_with("no message matches the limit") >= 0);
+    unsigned reads = fs_mem_calls(FS_MEM_READ);
+    for (int i = 0; i < 5; i++)
+        idle();
+    CHECK_EQ(fs_mem_calls(FS_MEM_READ), reads);
+    keys("q");
+    nothing_left();
+}
+
+TEST(a_look_through_a_full_folder_leaves_no_row_of_a_part_frame_without_its_summary) {
+    fresh();
+    for (uint32_t u = 1; u <= MAIL_STATE_MAX; u++) {
+        rec(u, MAIL_REC_STORED, 0);
+        idx_add(u);
+    }
+    write_state();
+    write_index();
+    run_mail("mail");
+    keys("lsubject 77");
+    send_room = 300;                                    // a frame takes several passes
+    poll("\r");
+    bool cleared = false;
+    for (int i = 0; i < 400; i++) {
+        poll(i == 1 ? CTRLL : NULL);                    // every row to be drawn again
+        cleared |= !shows(10, "Subject");
+        CHECK(row_with("(summary not read)") < 0);
+    }
+    CHECK(cleared);
+    CHECK(says("38 of 2000"));
+    send_room = 0;
+    keys("q");
+    nothing_left();
+}
+
+// Ctrl-C, q, the card and the session, at every pass of the look.
+TEST(a_limit_stopped_at_any_pass_shows_every_message) {
+    unsigned looks = 0;
+    for (unsigned how = 0; how < 5; how++)
+        for (unsigned passes = 0; passes < 12; passes++) {
+            fresh();
+            folder(300);
+            run_mail("mail");
+            keys("lsubject 29");
+            poll("\r");
+            for (unsigned i = 0; i < passes; i++)
+                poll(NULL);
+            bool looking = strstr(t_line(t_rows - 1), "looking: ") != NULL;
+            if (how == 0) {
+                poll(CTRLC);
+                settle();
+                if (looking)
+                    CHECK(says("stopped: all messages are shown") && shows(5, "Subject 295"));
+            } else if (how == 1) {
+                mounted = false;
+                settle();
+                mounted = true;
+                idle();
+                if (looking)
+                    CHECK(shows(20, "Subject 280"));
+            } else if (how == 2) {
+                card_id = 2;
+                idle();
+                CHECK(!shell_raw_mode(&sh));
+            } else if (how == 3) {
+                keys("q");
+            } else {
+                shell_end(&sh);
+            }
+            looks += looking;
+            CHECK(!lock_held() && stub_holders == 0);
+            if (how < 2)
+                keys("q");
+            nothing_left();
+        }
+    CHECK(looks >= 5 * 3 && looks < 5 * 12);            // stopped under way, and once done
+}
+
+// The server's name goes in the targets file, whatever the delimiter or the encoding; a name no sync
+// can keep on the card is a target all the same; and the session may end while it is chosen.
+TEST(a_picked_folder_goes_by_its_server_name) {
+    fresh();
+    folder(4);
+    folder_list("0008 3a INBOX\n0008 3a Work:2024\n0008 3a Entw&APw-rfe\n");
+    run_mail("mail");
+    keys("s");
+    int row = row_with("Work:2024");
+    if (row < 0)
+        row = row_with("2024");
+    CHECK(row > 0);
+    for (int i = 0; i < row; i++)
+        keys("j");
+    keys("\r");
+    CHECK(targets_are("Work:2024\n"));
+    keys("s");
+    row = row_with("Entw\xc3\xbcrfe");
+    CHECK(row > 0);
+    for (int i = cursor_row(); i < row; i++)
+        keys("j");
+    for (int i = cursor_row(); i > row; i--)
+        keys("k");
+    keys("\r");
+    CHECK(targets_are("Work:2024\nEntw&APw-rfe\n"));
+    CHECK(state_rec(4)->move_to == 0 && state_rec(3)->move_to == 1);
+    keys("s");
+    shell_end(&sh);
     nothing_left();
 }
 
@@ -2813,7 +3751,7 @@ TEST(after_a_reset_the_cursors_uid_is_another_message_and_the_list_says_the_old_
     nothing_left();
 }
 
-// What a move leaves, wherever it was stopped: the row is gone if and only if the record is
+// What a move leaves, wherever it was stopped: the row is an M if and only if the record is
 // marked, and the message line says which (it says "moved" when the change was made, even when the
 // capture was ended in the logout after it).
 static void move_settled(bool moved, bool running) {
@@ -2822,10 +3760,10 @@ static void move_settled(bool moved, bool running) {
     CHECK_EQ((state_rec(2)->state & MAIL_REC_MOVE) != 0, moved);
     if (moved) {
         CHECK(!running || says("moved to Archive"));
-        CHECK(row_with("Subject 2") < 0);
+        CHECK(shows(1, "Subject 2") && shows(1, "N  M"));
     } else {
         CHECK(!running || says("stopped"));
-        CHECK(row_with("Subject 2") >= 0);
+        CHECK(shows(1, "Subject 2") && !shows(1, "N  M"));
     }
 }
 
@@ -3018,6 +3956,7 @@ TEST(while_a_job_runs_every_key_of_the_program_waits_and_the_list_alone_moves) {
     CHECK(!(state_rec(3)->state & MAIL_REC_DELETE) && (eff(3) & IMAP_FLAG_SEEN) == 0);
     job_ends();
     CHECK(says("INBOX: 2 new"));
+    CHECK_EQ(fs_remove(&FS_SYSTEM, FLIST), FS_OK);      // (without the list it saved)
     keys("sArchive");                                   // a move waits the same
     poll("\r");
     CHECK(lock_held());
@@ -4131,6 +5070,32 @@ TEST_MAIN(
     RUN(a_folder_list_that_cannot_be_read_refuses_and_is_asked_again);
     RUN(a_folder_opened_before_the_list_had_it_takes_the_servers_name);
     RUN(a_folder_whose_shown_name_finds_another_is_refused);
+    RUN(t_tags_and_semicolon_changes_all_the_tagged);
+    RUN(a_tagged_change_counts_what_went_and_follows_a_sync);
+    RUN(a_tagged_change_stopped_at_any_pass_by_ctrl_c_q_the_card_or_the_session);
+    RUN(a_message_whose_record_names_its_old_file_is_read);
+    RUN(tagged_deletes_in_trash_ask_once_and_a_reset_refuses_them);
+    RUN(a_tagged_change_with_the_lock_taken_or_the_folder_changed);
+    RUN(tagged_deletes_in_trash_are_the_ones_the_question_counted);
+    RUN(t_clears_the_tags_of_what_went_and_a_failed_read_refuses);
+    RUN(tagged_changes_in_a_folder_the_server_no_longer_has);
+    RUN(s_picks_the_folder_from_the_saved_list_without_the_network_and_u_takes_it_back);
+    RUN(semicolon_s_moves_the_tagged_and_semicolon_u_takes_them_back);
+    RUN(a_move_to_a_folder_the_server_lost_waits_in_the_list_and_can_be_taken_back);
+    RUN(picking_a_folder_refuses_in_words_and_changes_nothing);
+    RUN(a_picked_folder_goes_by_its_server_name);
+    RUN(l_shows_the_messages_that_match_and_enter_on_nothing_shows_all);
+    RUN(tags_a_limit_hides_are_changed_too_and_t_tags_the_rows_shown);
+    RUN(a_sync_under_a_limit_brings_in_the_new_mail_that_matches);
+    RUN(a_sync_under_a_limit_leaves_the_cursors_message_under_it);
+    RUN(l_in_an_open_message_goes_back_and_asks);
+    RUN(a_look_waits_for_a_search_and_a_row_number);
+    RUN(a_look_through_a_full_folder_leaves_no_row_of_a_part_frame_without_its_summary);
+    RUN(a_limit_stopped_at_any_pass_shows_every_message);
+    RUN(a_folder_lost_by_the_server_meanwhile_is_not_changed);
+    RUN(a_typed_move_asks_for_the_folders_standing_again);
+    RUN(s_from_an_open_message_picks_and_a_bad_targets_file_refuses);
+    RUN(a_tagged_move_stopped_at_any_pass_is_none_or_all);
     RUN(the_browser_with_the_card_out_changed_or_short_of_memory);
     RUN(the_browser_and_the_keys_fit_over_the_account_list);
     RUN(new_mail_is_told_afresh_in_the_folder_changed_to);

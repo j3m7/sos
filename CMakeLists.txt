@@ -173,8 +173,15 @@ list(APPEND LUA_SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/src/lua/lstrlib_sos.c)
 # number; the SDK's lightweight printf (which SOS's own code uses) prints doubles with ~10 digits
 # and trailing zeros, so Lua uses the C library's. sos.json.encode gets a number's text from Lua
 # (lua_numbertocstring), so it writes what tostring does.
+# On the Plus 2 W it runs on a state and memory of the script's own (src/lua/lua_fp.h,
+# docs/design/lua-arena.md §5.3): core 1 stays out of the heap core 0 uses.
+if (SOS_BOARD_FAMILY STREQUAL "plus2")
+    set(SOS_LUA_SNPRINTF sos_lua_snprintf)
+else()
+    set(SOS_LUA_SNPRINTF __real_snprintf)
+endif()
 set_source_files_properties(${LUA_SOURCES} PROPERTIES
-    COMPILE_OPTIONS "-include;${CMAKE_CURRENT_SOURCE_DIR}/src/lua/lua_port.h;-Dsnprintf=__real_snprintf")
+    COMPILE_OPTIONS "-include;${CMAKE_CURRENT_SOURCE_DIR}/src/lua/lua_port.h;-Dsnprintf=${SOS_LUA_SNPRINTF}")
 # lcorolib.c's resume and close go through lua_core1.c, which keeps the running thread for the
 # stop check's tick (#1431, lua_port.h).
 set_source_files_properties(${LUA_ROOT}/lcorolib.c PROPERTIES COMPILE_DEFINITIONS SOS_LUA_COROLIB)
@@ -339,6 +346,10 @@ set(SOS_SOURCES
     src/core/bgcheck.c
     src/core/bgcheck_board.c
     src/core/core1.c
+    src/core/core1_tick.c
+    src/core/core1_regions.c
+    src/core/core1_mpu.c
+    src/core/fault_rule.c
     src/core/core1_mem.c
     src/core/fullcheck.c
     src/core/fullcheck_board.c
@@ -349,10 +360,13 @@ set(SOS_SOURCES
     src/core/selftest.c
     src/core/logger.c
     src/core/bootkey.c
+    src/core/slot.c
+    src/core/slot_board.c
     src/core/otpread.c
     src/core/consoleonly.c
     src/core/consoleonly_board.c
     src/shell/shell.c
+    src/shell/update_cmd.c
     src/shell/pin_cmd.c
     src/shell/clear_cmd.c
     src/shell/pin_board.c
@@ -521,6 +535,7 @@ set(SOS_SOURCES_LUA
     src/lua/lua_rights.c
     src/lua/lua_net.c           # sos.wifi.scan, sos.net.resolve, sos.ping
     src/lua/lua_core1.c
+    src/lua/lua_http_ask.c
     src/lua/lua_codec.c
     src/lua/lua_complete.c
     src/lua/lua_date.c
@@ -544,6 +559,9 @@ set(SOS_SOURCES_LUA
     src/lua/lua_seed.c
     src/lua/lua_repl.c
 )
+if (SOS_BOARD_FAMILY STREQUAL "plus2")
+    list(APPEND SOS_SOURCES_LUA src/lua/lua_fp.c src/lua/lua_fp_pool.c)
+endif()
 # MAIL: e-mail over IMAP (docs/design/email.md, email-sync.md).
 set(SOS_SOURCES_MAIL
     src/mail/account.c
@@ -564,6 +582,7 @@ set(SOS_SOURCES_MAIL
     src/mail/mail_send.c
     src/mail/maildir.c
     src/mail/message.c
+    src/mail/limit.c
     src/mail/mailbox.c
     src/mail/mailkey.c
     src/mail/mailpath.c
@@ -780,6 +799,7 @@ target_compile_definitions(sos PRIVATE
     PICO_CORE1_STACK_SIZE=0x1000    # SDK's core1_stack: discarded at link (config/ld/, #787)
     PICO_USE_STACK_GUARDS=1         # MSPLIM: stack overflow faults instead of corrupting the heap
     PICO_PANIC_FUNCTION=sos_panic   # src/core/fault.c: record why, reset at once
+    PICO_PRINTF_ALWAYS_INCLUDED=1   # else every snprintf() writes a static, on core 1 too
     PICO_MALLOC_PANIC=0             # a failed malloc returns NULL (the code handles it) instead of
                                     # the SDK default: panic, i.e. halt until the watchdog resets
 )
@@ -805,11 +825,18 @@ pico_set_linker_script_var(sos SOS_CORE0_STACK_SIZE ${SOS_CORE0_STACK_SIZE})
 if (SOS_HAVE_FILES)
     target_link_options(sos PRIVATE -Wl,--wrap=localtime_r -Wl,--wrap=mktime)
 endif()
+# The C library's allocator and errno, for the float conversions Lua makes on core 1 with a state of
+# its own (src/lua/lua_fp.c); every other call goes on to the library.
+if (SOS_FEATURE_LUA AND SOS_BOARD_FAMILY STREQUAL "plus2")
+    foreach(sym _malloc_r _calloc_r _realloc_r _free_r __errno)
+        target_link_options(sos PRIVATE -Wl,--wrap=${sym})
+    endforeach()
+endif()
 # Every flash_range_program() goes through core/flashop.c, which refuses a source outside RAM
 # (a source in flash locks the chip up mid-write; #421).
 target_link_options(sos PRIVATE -Wl,--wrap=flash_range_program)
 pico_add_linker_script_override_path(sos ${CMAKE_CURRENT_SOURCE_DIR}/config/ld
-    FILES memory_ram.incl sections_stack.incl section_end.incl)
+    FILES memory_ram.incl sections_stack.incl section_end.incl section_extra_post_data.incl)
 
 target_link_libraries(sos
     pico_stdlib
@@ -1245,7 +1272,8 @@ endif()
 
 # The image must end below the lowest store at the end of flash (src/core/flashlayout.h, #412):
 # checked on the final .bin, after the seal above, and the build fails if it doesn't, deleting
-# the outputs so that nothing too large is left to flash. -DSOS_IMAGE_LIMIT=<bytes> sets
+# the outputs so that nothing too large is left to flash. On a board with update slots
+# (docs/design/ota.md §3) a slot is the limit. -DSOS_IMAGE_LIMIT=<bytes> sets
 # another limit (to try the check).
 set(SOS_IMAGE_LIMIT "" CACHE STRING "Bytes the image may use (empty: up to the flash stores)")
 set(sos_image_limit_arg "")
@@ -1258,6 +1286,7 @@ add_custom_command(TARGET sos POST_BUILD
     COMMAND ${CMAKE_COMMAND} -DBIN=${CMAKE_CURRENT_BINARY_DIR}/sos.bin
             -DFLASH_BYTES=${SOS_FLASH_BYTES}
             -DLAYOUT=${CMAKE_CURRENT_SOURCE_DIR}/src/core/flashlayout.h
+            -DSLOTS=${CMAKE_CURRENT_SOURCE_DIR}/src/core/slot.h
             "-DREMOVE=${sos_outputs}" ${sos_image_limit_arg}
             -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/image-fits.cmake
     COMMENT "Checking the image stays clear of the flash stores (#412)"

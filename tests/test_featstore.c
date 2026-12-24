@@ -24,8 +24,9 @@
 // --- the board -----------------------------------------------------------------------------------
 
 uint8_t fake_flash[PICO_FLASH_SIZE_BYTES];
+uint8_t fake_slot[PICO_FLASH_SIZE_BYTES], fake_slot_nocache[PICO_FLASH_SIZE_BYTES];
 // The firmware's end, here the start of flash: the image leaves room.
-__asm__(".globl __flash_binary_end\n.set __flash_binary_end, fake_flash");
+__asm__(".globl __flash_binary_end\n.set __flash_binary_end, fake_slot");
 
 static unsigned erases, programs;
 void flash_range_erase(uint32_t offset, size_t len) {
@@ -77,6 +78,8 @@ static void *w_realloc(void *p, size_t n) {
 
 static void setup(void) {
     memset(fake_flash, 0xff, sizeof(fake_flash));
+    memset(fake_slot, 0xa5, sizeof(fake_slot));
+    memset(fake_slot_nocache, 0xa5, sizeof(fake_slot_nocache));
     memset(&cfg, 0, sizeof(cfg));
     memset(cfg.owner_secret, 7, sizeof(cfg.owner_secret));
     owner = true;
@@ -183,6 +186,27 @@ TEST(another_owner) {
     IS(1, "unread");
 }
 
+// Whole pages are programmed from where they are, and flash can't be read meanwhile: a source in
+// flash is refused through every window, up to its last byte, and nothing is erased.
+TEST(source_in_flash) {
+    setup();
+    static uint8_t ram[FLASH_PAGE_SIZE];
+    const uint32_t to = FLASHLAYOUT_FEATURES_OFFSET(0);
+    uint8_t *const windows[] = {fake_flash, fake_slot, fake_slot_nocache};
+    for (unsigned i = 0; i < 3; i++) {
+        erases = programs = 0;
+        CHECK(!flashslot_write(to, windows[i], FLASH_PAGE_SIZE));
+        CHECK(!flashslot_write(to, windows[i] + sizeof(fake_flash) - FLASH_PAGE_SIZE,
+                               FLASH_PAGE_SIZE));
+        CHECK(flashlayout_in_flash((uintptr_t)windows[i] + sizeof(fake_flash) - 1));
+        CHECK(!erases && !programs);
+        CHECK(flashslot_write(to, windows[i], 16));     // less than a page: copied to RAM first
+        CHECK(erases == 1 && programs == 1);
+    }
+    CHECK(!flashlayout_in_flash((uintptr_t)ram));
+    CHECK(flashslot_write(to, ram, sizeof(ram)));
+}
+
 TEST(erased) {
     setup();
     CHECK(!set(1, "a key"));
@@ -250,4 +274,4 @@ TEST(sector_writes) {
 }
 
 TEST_MAIN(RUN(each_keeps_the_others); RUN(no_memory_loses_nothing); RUN(another_owner);
-          RUN(erased); RUN(refused); RUN(a_damaged_slot); RUN(sector_writes);)
+          RUN(erased); RUN(refused); RUN(source_in_flash); RUN(a_damaged_slot); RUN(sector_writes);)

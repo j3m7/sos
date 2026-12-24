@@ -102,8 +102,10 @@ configuration, 'key add', 'mail add', 'sd format', ...): a second asker is refus
 <who> has a question open: try again when it is answered' and how long until the question may be
 taken over. A question with nothing typed for 5 minutes is taken over by another root shell that
 asks for the same command: the first is cancelled as if Ctrl-C had been typed and told who took it
-and why, and the taker is told whose question it took. Only root shells take over, and only from a
-question of the same command.
+and why, and the taker is told whose question it took. A question of an ordinary user's goes by its
+age instead: 5 minutes after the command asked its first, whatever was typed since, anyone who asks
+takes its place in the same way. Nobody but root takes over a question of root's, and only another
+asker of the same command takes one over.
 
 The console asks for its password before taking any command, once one is set, and locks itself
 again on logout, when the USB terminal disconnects and after 10 minutes with nothing typed; a
@@ -188,6 +190,7 @@ pasted are left out.
 | `config`<br>`config reset` *(console only)* | any (marked forms: console only) | show the saved configuration, or erase it ([page](../man/config.txt)) |
 | `glitch`<br>`glitch on <0-3>` *(root)*<br>`glitch watch <0-3>` *(root)*<br>`glitch off` *(root)*<br>`glitch default` *(root)*<br>`glitch trig` *(root)* | any (marked forms: root) | the RP2350 glitch detector: setting, state and resets ([page](../man/glitch.txt)) |
 | `bootkey` | any | would this firmware still start with secure boot on? ([page](../man/bootkey.txt)) |
+| `update` *(root)* | root | the board's two firmware slots ([page](../man/update.txt)) |
 | `rootsecret`<br>`rootsecret forget` *(console only)* | any (marked forms: console only) | the root secret the keys protecting stored data derive from ([page](../man/rootsecret.txt)) |
 | `passwd` *(console only)* | console only | set or change the console password ([page](../man/passwd.txt)) |
 | `setup` *(console only)* | console only | guided configuration of a new board ([page](../man/setup.txt)) |

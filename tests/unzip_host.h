@@ -20,6 +20,7 @@
 #include "core/heap.h"
 #include "core/heaptag.h"
 #include "core/log.h"
+#include "core/wdog.h"
 #include "files/bigjob.h"
 #include "files/files.h"
 #include "files/sdcard.h"
@@ -160,6 +161,8 @@ void shell_term_ctl(shell_t *s, const char *seq) {
     (void)s;
     (void)seq;
 }
+
+void wdog_feed(void) {}
 
 void shell_job_ready(shell_t *s) {
     (void)s;

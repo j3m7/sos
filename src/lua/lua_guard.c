@@ -8,9 +8,11 @@
 #include <setjmp.h>
 #include <string.h>
 
-static jmp_buf landing;
-static char *panic_msg;
-static size_t panic_cap;
+#include "core/core1_statics.h"
+
+CORE1_STATIC_LUA static jmp_buf landing;
+CORE1_STATIC_LUA static char *panic_msg;
+CORE1_STATIC_LUA static size_t panic_cap;
 
 // Lua's panic function: the error is on top of the stack. Never returns (Lua would abort()).
 static int panic(lua_State *L) {

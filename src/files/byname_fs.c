@@ -83,7 +83,7 @@ static __attribute__((noinline)) size_t list(void *ctx, const char *dir, const c
     fs_stat_t st;
     size_t n = 0;
     for (unsigned seen = 0;; seen++) {
-        fs_err_t err = fs_readdir(&d, &st);
+        fs_err_t err = fs_readdir_name(&d, &st);
         if (err != FS_OK) {                     // a read that failed midway: there may be more
             *more = true;
             break;

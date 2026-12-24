@@ -43,10 +43,14 @@
 
 #include <ext4_fs.h>
 #include <ext4_journal.h>
+#include <ext4_dir_idx.h>
 
 int ext4_trans_set_block_dirty(struct ext4_buf *buf)
 {
 	int r = EOK;
+	/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): a listing may hold
+	 * what this block said. */
+	ext4_dir_idx_block_changed(buf->bc->bdev, buf->lba);
 #if CONFIG_JOURNALING_ENABLE
 	struct ext4_fs *fs = buf->bc->bdev->fs;
 	struct ext4_block block = {

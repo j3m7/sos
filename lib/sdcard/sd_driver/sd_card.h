@@ -55,6 +55,10 @@ typedef struct sd_spi_if_state_t {
     // Changed by SOS (lib/sdcard/SOS-CHANGES.md): of the last block sent: it didn't reach the card
     // whole, or the card refused it (an abandoned one is both).
     bool block_abandoned, block_refused;
+    // Changed by SOS (lib/sdcard/SOS-CHANGES.md): how the card failed blocks of a write that was
+    // reported as done (0: it didn't). Every write and sync fails with it until the card is started
+    // again, or the caller clears it.
+    int lost_write;
 } sd_spi_if_state_t;
 
 typedef struct sd_spi_if_t {

@@ -117,7 +117,7 @@ static __attribute__((noinline)) fs_err_t next_entry(fs_dir_t *d, char *topic, c
                                                      bool *end) {
     fs_stat_t st;
     topic[0] = name[0] = '\0';
-    fs_err_t err = fs_readdir(d, &st);
+    fs_err_t err = fs_readdir_name(d, &st);
     *end = err == FS_OK && !st.name[0];
     if (err != FS_OK || *end || st.kind != FS_KIND_FILE ||
         !man_topic_of(st.name, topic, MAN_TOPIC_MAX + 1)) {

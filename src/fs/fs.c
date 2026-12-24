@@ -699,18 +699,26 @@ static fs_err_t dir_ready(const fs_dir_t *d) {
     return part_open(&d->part, d) ? FS_OK : FS_STALE;
 }
 
-fs_err_t fs_readdir(fs_dir_t *d, fs_stat_t *st) {
+static fs_err_t next_entry(fs_dir_t *d, fs_stat_t *st, bool names) {
     memset(st, 0, sizeof *st);
     fs_enter();
     fs_err_t err = dir_ready(d);
     // An entry whose name no path spells is skipped, though the backend should have (the end of a
     // listing is an empty name, so an empty one isn't an entry either).
     for (bool more = err == FS_OK; more;) {
-        err = backend->readdir(&d->store, st);
+        err = backend->readdir(&d->store, st, names);
         more = err == FS_OK && st->name[0] && !fs_name_listable(st->name);
     }
     fs_leave();
     return err;
+}
+
+fs_err_t fs_readdir(fs_dir_t *d, fs_stat_t *st) {
+    return next_entry(d, st, false);
+}
+
+fs_err_t fs_readdir_name(fs_dir_t *d, fs_stat_t *st) {
+    return next_entry(d, st, true);
 }
 
 uint64_t fs_dir_size(const fs_dir_t *d) {

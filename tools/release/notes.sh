@@ -135,7 +135,9 @@ echo "| Pico 2 W, everything, built for size (\`-Os\`) | \`tools/release/build.s
 echo "| Pimoroni Pico Plus 2 W, everything | \`tools/release/build.sh plus2w $tag dist --describe $tag\` |"
 echo
 echo "Each writes \`dist/sos-$tag-<target>.uf2\`, \`.bin\`, \`.elf\` and \`.unsealed.elf\`. Without secure"
-echo "boot, flash the \`.uf2\` as it is. A board with secure boot runs only an image signed with its key:"
+echo "boot, flash a Pico 2 W's \`.uf2\` as it is. **For a Pico Plus 2 W use the \`.bin\`:**"
+echo "\`tools/flash.sh dist/sos-$tag-plus2w.bin\`. A board with update slots refuses a \`.uf2\`"
+echo "(docs/building.md, \"Flashing\"). A board with secure boot runs only an image signed with its key:"
 echo "seal the \`.unsealed.elf\` with \`tools/release/seal.sh\` (docs/releasing.md, \"Seal a release for your"
 echo "board\"). The \`.elf\` keeps the symbols for addr2line against a fault record."
 echo

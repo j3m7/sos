@@ -101,6 +101,17 @@ int ext4_dir_entry_after_key(struct ext4_inode_ref *dir, bool first,
 			     uint32_t *major, uint32_t *minor, uint32_t *ino,
 			     uint8_t *type, char name[256]);
 
+/**@brief A block of the volume was changed, or is about to be read again:
+ *        what a listing remembers of it is forgotten. Changed by SOS
+ *        (lib/lwext4/SOS-CHANGES.md).
+ * @param bdev Block device
+ * @param lba  The block
+ */
+void ext4_dir_idx_block_changed(struct ext4_blockdev *bdev, uint64_t lba);
+
+/**@brief The same for whatever a listing remembers (a mount). */
+void ext4_dir_idx_forget(void);
+
 /**@brief Add new entry to indexed directory
  * @param parent Directory i-node
  * @param child  I-node to be referenced from directory entry

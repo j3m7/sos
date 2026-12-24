@@ -25,7 +25,7 @@ static const uint8_t *store_read(void *ctx) {
     (void)ctx;
     if (!usable)                        // never read the firmware image as a count
         return NULL;
-    return (const uint8_t *)(XIP_BASE + FAIL_OFFSET);
+    return flashlayout_ptr(FAIL_OFFSET);
 }
 
 typedef struct {

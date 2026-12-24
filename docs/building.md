@@ -137,7 +137,11 @@ tools/release/build.sh release v0.2.0 dist --describe v0.2.0
 
 `release` is the Pico 2 W with everything; `minsize` (built for size) and `plus2w` (the Pimoroni
 Pico Plus 2 W) build the same way. `dist/sos-v0.2.0-release.unsealed.elf` is then the image to seal with your key ([releasing.md](releasing.md#seal-a-release-for-your-board)).
-Without secure boot, flash `dist/sos-v0.2.0-release.uf2` as it is.
+Without secure boot, flash a Pico 2 W's `dist/sos-v0.2.0-release.uf2` as it is.
+
+**For a Pico Plus 2 W use the `.bin`:** `tools/flash.sh dist/sos-<tag>-plus2w.bin` (what it checks
+is [below](#flashing)). From the first release after v0.2.0 on, that gives the board update slots,
+and a board that has them (`update` shows them) refuses a `.uf2`.
 
 ### Versions
 
@@ -345,6 +349,9 @@ before anything is sent: the image's signing key against the keys this machine's
 terminal gets it for the flash, a script names it in `SOS_BOARD_WHO`; see
 [Boards and board slots](development.md#boards-and-board-slots)). `just flash` builds, shows
 this, asks, then flashes.
+An image for the Pico Plus 2 W goes in update slot A, after a partition table, and slot B is
+blanked ([design/ota.md](design/ota.md) §3 and §9); one from before there were slots goes at the
+start of flash, as on the Pico 2 W.
 `--target flash-check` (`tools/flash.sh -n`) says what would happen and sends nothing. For a board running some other firmware, hold BOOTSEL while
 plugging it in first. Flashing leaves the board's saved configuration and SSH host key
 alone; a new board has neither a network nor a trusted key until it's set up

@@ -22,7 +22,11 @@
 #ifndef SOS_FLASHLAYOUT_H
 #define SOS_FLASHLAYOUT_H
 
+#include <stdbool.h>
+#include <stdint.h>
+
 #include "hardware/flash.h"
+#include "pico/stdlib.h"
 
 #define FLASHLAYOUT_SECTOR_FROM_END(n) (PICO_FLASH_SIZE_BYTES - (n) * FLASH_SECTOR_SIZE)
 
@@ -34,6 +38,26 @@
 #define FLASHLAYOUT_HOSTKEY_COPY_OFFSET FLASHLAYOUT_SECTOR_FROM_END(7)
 #define FLASHLAYOUT_FEATURES_A_OFFSET FLASHLAYOUT_SECTOR_FROM_END(9)
 #define FLASHLAYOUT_FEATURES_OFFSET(slot) (FLASHLAYOUT_FEATURES_A_OFFSET + (slot) * FLASH_SECTOR_SIZE)
+
+// Where a store is read: `offset` from the start of flash, through the uncached window the QMI
+// doesn't translate. An image started from an update slot (docs/design/ota.md) finds only its slot
+// at XIP_BASE, and a read of a store there would be a bus fault. Without a partition table both
+// windows show the same bytes. Being uncached, it also never shows a sector as it was before a
+// write. (Whether the image ends below a store is still asked with XIP_BASE: that compares the
+// linker's addresses, and reads nothing.)
+static inline const uint8_t *flashlayout_ptr(uint32_t offset) {
+    return (const uint8_t *)(XIP_NOCACHE_NOALLOC_NOTRANSLATE_BASE + offset);
+}
+
+// Whether an address is in flash, through any of its windows: such data can't be the source of a
+// program, as flash can't be read meanwhile.
+static inline bool flashlayout_in_flash(uintptr_t at) {
+    return (at >= XIP_BASE && at - XIP_BASE < PICO_FLASH_SIZE_BYTES) ||
+           (at >= XIP_NOCACHE_NOALLOC_BASE &&
+            at - XIP_NOCACHE_NOALLOC_BASE < PICO_FLASH_SIZE_BYTES) ||
+           (at >= XIP_NOCACHE_NOALLOC_NOTRANSLATE_BASE &&
+            at - XIP_NOCACHE_NOALLOC_NOTRANSLATE_BASE < PICO_FLASH_SIZE_BYTES);
+}
 
 // Each store below the one before it, none overlapping: a change to one offset that broke the
 // order fails the build.

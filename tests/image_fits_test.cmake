@@ -88,6 +88,27 @@ check(FAIL "a new store moves the limit"
 check(FAIL "no store in the layout"
       -DBIN=${WORK}/small.bin -DFLASH_BYTES=${flash} -DLAYOUT=${WORK}/small.bin)
 
+# Update slots (src/core/slot.h): the limit on a 16 MB flash, and not on a 4 MB one.
+set(slots "${ROOT}/src/core/slot.h")
+sized("${WORK}/slot.bin" 4194304)
+sized("${WORK}/slot-over.bin" 4194305)
+check(PASS "an image that fills a slot"
+      -DBIN=${WORK}/slot.bin -DFLASH_BYTES=16777216 -DLAYOUT=${layout} -DSLOTS=${slots})
+image("${WORK}/sos.elf" 10)
+check(FAIL "one byte more than a slot" -DBIN=${WORK}/slot-over.bin -DFLASH_BYTES=16777216
+      -DLAYOUT=${layout} -DSLOTS=${slots} -DREMOVE=${WORK}/sos.elf)
+if (NOT last_err MATCHES "slot holds" OR EXISTS "${WORK}/sos.elf")
+    message("FAIL: the slot's refusal, or its outputs: ${last_err}")
+    math(EXPR failed "${failed} + 1")
+endif()
+file(WRITE "${WORK}/slot.h" "#define SLOT_SIZE     0x10u\n")      # so that only the flash's size decides
+check(PASS "a 4 MB flash has no slots"
+      -DBIN=${WORK}/small.bin -DFLASH_BYTES=${flash} -DLAYOUT=${layout} -DSLOTS=${WORK}/slot.h)
+check(FAIL "a 16 MB flash has them"
+      -DBIN=${WORK}/small.bin -DFLASH_BYTES=16777216 -DLAYOUT=${layout} -DSLOTS=${WORK}/slot.h)
+check(FAIL "no SLOT_SIZE in the file"
+      -DBIN=${WORK}/small.bin -DFLASH_BYTES=16777216 -DLAYOUT=${layout} -DSLOTS=${layout})
+
 file(REMOVE_RECURSE "${WORK}")
 if (failed)
     message(FATAL_ERROR "image_fits: ${failed} failed")

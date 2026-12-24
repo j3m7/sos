@@ -16,6 +16,9 @@
 //   lists as a date of 0 with a time of 0 does (the user's decision of 2026-12-12, ext4.md §8,
 //   SFTP), and each entry gives its own mode, uid and gid (docs/design/permissions.md §10): the
 //   card's files here are root's, 0644.
+// - An entry isn't looked up by its path, yet a right taken away from the directory hides the
+//   attributes in a listing already open, from the next reply on.
+// - Listings left half way, two at once, and names removed meanwhile.
 // - A failed allocation while a READDIR is answered, any one of them, never answers EOF for a
 //   directory that has entries, and keeps nothing: ASan and LeakSanitizer see what is left.
 
@@ -109,17 +112,43 @@ static void opendir(uint32_t id, const char *path) {
     sftp(11, id, b, (size_t)(p - b));
 }
 
-static void readdir(uint32_t id) {
+// A request whose body is the session's nth directory handle (0: the first).
+static void on_dir(uint8_t type, uint32_t id, uint8_t nth) {
     uint8_t b[32];
-    const uint8_t handle0[8] = {0};                 // the session's first directory handle
-    uint8_t *p = putstr(b, handle0, sizeof(handle0));
-    sftp(12, id, b, (size_t)(p - b));
+    const uint8_t handle[8] = {0, 0, 0, nth, 0, 0, 0, 0};
+    uint8_t *p = putstr(b, handle, sizeof(handle));
+    sftp(type, id, b, (size_t)(p - b));
+}
+
+static void readdir(uint32_t id) {
+    on_dir(12, id, 0);
+}
+
+static void remove_path(uint32_t id, const char *path) {
+    uint8_t b[64];
+    uint8_t *p = putstr(b, path, strlen(path));
+    sftp(13, id, b, (size_t)(p - b));               // REMOVE
 }
 
 static void stat_path(uint32_t id, const char *path) {
     uint8_t b[300];
     uint8_t *p = putstr(b, path, strlen(path));
     sftp(17, id, b, (size_t)(p - b));               // STAT
+}
+
+static void chmod_path(uint32_t id, const char *path, uint32_t mode) {
+    uint8_t b[300];
+    uint8_t *p = putstr(b, path, strlen(path));
+    p = put32(p, 4);                                // PERMISSIONS
+    p = put32(p, mode);
+    sftp(9, id, b, (size_t)(p - b));                // SETSTAT
+}
+
+static void rename_path(uint32_t id, const char *from, const char *to) {
+    uint8_t b[300];
+    uint8_t *p = putstr(b, from, strlen(from));
+    p = putstr(p, to, strlen(to));
+    sftp(18, id, b, (size_t)(p - b));               // RENAME
 }
 
 static void open_read(uint32_t id, const char *path) {
@@ -199,7 +228,9 @@ static const uint8_t *reply(uint8_t type, uint32_t id) {
     return NULL;
 }
 
+#define FX_OK       0
 #define FX_EOF      1
+#define FX_DENIED   3
 #define FX_FAILURE  4
 #define SSH_STATUS  101
 #define SSH_NAME    104
@@ -603,6 +634,302 @@ TEST(a_login_gone_invalid_is_served_nothing_more) {
     sh_end();
 }
 
+// The names in the NAME reply to `id`, each followed by a space, added to out.
+static void add_names(uint32_t id, char *out, size_t cap) {
+    static char text[4096];
+    name_text(id, text, sizeof(text));
+    for (char *p = text; *p;) {
+        size_t n = strcspn(p, "|"), used = strlen(out);
+        snprintf(out + used, cap - used, "%.*s ", (int)n, p);
+        p += strcspn(p, "\n");
+        p += *p == '\n';
+    }
+}
+
+static int count_of(const char *names, const char *name) {
+    int n = 0;
+    for (const char *p = names; (p = strstr(p, name)); p++)
+        n++;
+    return n;
+}
+
+TEST(an_empty_directory_is_at_its_end_at_once) {
+    nmsgs = 0;
+    sftp_session();
+    opendir(1, "/d");
+    readdir(2);
+    readdir(3);
+    sh_begin(SH_LOGGED_IN);
+    big_dir(0);
+    send_all();
+    collect();
+    CHECK_EQ(status_of(2), FX_EOF);
+    CHECK_EQ(status_of(3), FX_EOF);
+    sh_end();
+}
+
+// A client that stops half way: by CLOSE, and by leaving (sh_end() checks what is kept).
+TEST(a_listing_left_half_way_keeps_nothing) {
+    for (int closes = 0; closes < 2; closes++) {
+        nmsgs = 0;
+        sftp_session();
+        opendir(1, "/d");
+        readdir(2);
+        if (closes)
+            on_dir(4, 3, 0);                        // CLOSE
+        sh_begin(SH_LOGGED_IN);
+        big_dir(FILES);
+        send_all();
+        collect();
+        CHECK_EQ(names_in(2), WOLFSSH_MAX_SFTP_READDIR);
+        CHECK_EQ(sftp_fs_dirs_open(), closes ? 0 : 1);
+        if (closes)
+            CHECK_EQ(status_of(3), FX_OK);
+        sh_end();
+        CHECK_EQ(sftp_fs_dirs_open(), 0);
+    }
+}
+
+// Two directories read in turns: each handle keeps its own place and its own entry.
+TEST(two_listings_at_once_keep_apart) {
+    nmsgs = 0;
+    sftp_session();
+    opendir(1, "/d");
+    opendir(2, "/e");
+    for (uint32_t i = 0; i < 4; i++) {
+        on_dir(12, 10 + i, 0);
+        on_dir(12, 20 + i, 1);
+    }
+    sh_begin(SH_LOGGED_IN);
+    big_dir(FILES);
+    CHECK_EQ(fs_mkdir(&FS_SYSTEM, "/e"), FS_OK);
+    for (int i = 0; i < 7; i++) {
+        char path[32];
+        snprintf(path, sizeof(path), "/e/g%02d.txt", i);
+        CHECK_EQ(fs_mem_put(path, "12345678", (size_t)i), FS_OK);
+    }
+    send_all();
+    collect();
+    char d[512] = "", e[512] = "";
+    for (uint32_t i = 0; i < 4; i++) {
+        add_names(10 + i, d, sizeof(d));
+        add_names(20 + i, e, sizeof(e));
+    }
+    CHECK_EQ(count_of(d, "f"), FILES);
+    CHECK_EQ(count_of(d, "g"), 0);
+    CHECK_EQ(count_of(e, "g"), 7);
+    CHECK_EQ(count_of(e, "f"), 0);
+    CHECK_EQ(status_of(13), FX_EOF);
+    CHECK_EQ(status_of(22), FX_EOF);
+    sh_end();
+}
+
+// Names removed between two replies: each of the others is listed once, and the listing ends.
+TEST(names_removed_during_a_listing) {
+    nmsgs = 0;
+    sftp_session();
+    opendir(1, "/d");
+    readdir(2);
+    remove_path(3, "/d/f03.txt");
+    remove_path(4, "/d/f10.txt");
+    for (uint32_t id = 5; id <= 8; id++)
+        readdir(id);
+    sh_begin(SH_LOGGED_IN);
+    big_dir(FILES);
+    CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/d", 0777), FS_OK);
+    send_all();
+    collect();
+    CHECK_EQ(status_of(3), FX_OK);
+    CHECK_EQ(status_of(4), FX_OK);
+    char names[512] = "";
+    add_names(2, names, sizeof(names));
+    for (uint32_t id = 5; id <= 8; id++)
+        add_names(id, names, sizeof(names));
+    for (int i = 0; i < FILES; i++) {
+        char name[16];
+        snprintf(name, sizeof(name), "f%02d.txt", i);
+        int n = count_of(names, name);
+        CHECK(i == 3 || i == 10 ? n <= 1 : n == 1);
+    }
+    CHECK_EQ(status_of(8), FX_EOF);
+    sh_end();
+}
+
+// What a user may list (docs/design/permissions.md §4): a directory that can't be read, or can't
+// be searched, isn't opened; in one that can, a file the user can't read is listed as the others.
+TEST(a_listing_needs_read_and_search_on_the_directory) {
+    static const struct { uint32_t mode; bool listed; } rows[] = {
+        {0755, true}, {0744, false}, {0711, false}, {0700, false},
+    };
+    for (size_t i = 0; i < sizeof(rows) / sizeof(rows[0]); i++) {
+        nmsgs = 0;
+        sftp_session();
+        opendir(1, "/d");
+        readdir(2);
+        sh_begin(SH_LOGGED_IN);
+        big_dir(1);
+        CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/d/f00.txt", 0600), FS_OK);
+        CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/d", rows[i].mode), FS_OK);
+        send_all();
+        collect();
+        CHECK_EQ(reply(102, 1) != NULL, rows[i].listed);
+        CHECK_EQ(names_in(2), rows[i].listed ? 1 : -1);
+        if (rows[i].listed) {
+            char text[512];
+            name_text(2, text, sizeof(text));
+            CHECK(strstr(text, "-rw-------") && strstr(text, "perm=0100600"));
+        } else {
+            CHECK_EQ(status_of(1), FX_DENIED);
+        }
+        sh_end();
+    }
+}
+
+// The right to search the directory is asked again for each reply: once it is gone (here by the
+// owner's own chmod; back again after it), the names come without attributes.
+TEST(a_right_taken_away_hides_the_attributes) {
+    nmsgs = 0;
+    invalid_once_open = false;
+    sftp_session();
+    opendir(1, "/d");
+    readdir(2);
+    chmod_path(3, "/d", 0600);
+    readdir(4);
+    chmod_path(5, "/d", 0700);
+    readdir(6);
+    sh_begin(SH_LOGGED_IN);
+    sh_server()->sftp_step_cb = step_cb;            // uid 1000
+    big_dir(FILES);
+    CHECK_EQ(fs_set_owner(&FS_SYSTEM, "/d", 1000, 1000), FS_OK);
+    send_all();
+    collect();
+    CHECK_EQ(status_of(3), FX_OK);
+    CHECK_EQ(status_of(5), FX_OK);
+    char text[4096];
+    name_text(2, text, sizeof(text));
+    CHECK_EQ(count_of(text, "|flags=15 "), WOLFSSH_MAX_SFTP_READDIR);
+    name_text(4, text, sizeof(text));
+    CHECK_EQ(count_of(text, "|flags=0\n"), WOLFSSH_MAX_SFTP_READDIR);
+    CHECK_EQ(count_of(text, "|----------"), WOLFSSH_MAX_SFTP_READDIR);
+    name_text(6, text, sizeof(text));
+    CHECK_EQ(count_of(text, "|flags=15 "), FILES - 2 * WOLFSSH_MAX_SFTP_READDIR);
+    sh_server()->sftp_step_cb = NULL;
+    sh_end();
+}
+
+// The same for the way to the directory, and for a directory moved from under its name, another
+// one with the same rights now there.
+TEST(a_directory_out_of_reach_or_moved_hides_the_attributes) {
+    for (int moved = 0; moved < 3; moved++) {
+        nmsgs = 0;
+        invalid_once_open = false;
+        sftp_session();
+        opendir(1, "/p/d");
+        readdir(2);
+        if (moved == 2) {
+            rename_path(3, "/p", "/q");
+        } else if (moved) {
+            rename_path(3, "/p/d", "/p/old");
+            rename_path(4, "/p/e", "/p/d");
+        } else {
+            chmod_path(3, "/p", 0600);
+        }
+        readdir(5);
+        sh_begin(SH_LOGGED_IN);
+        sh_server()->sftp_step_cb = step_cb;        // uid 1000
+        static const char *const dirs[] = {"/p", "/p/d", "/p/e"};
+        for (size_t i = 0; i < sizeof(dirs) / sizeof(dirs[0]); i++) {
+            CHECK_EQ(fs_mkdir(&FS_SYSTEM, dirs[i]), FS_OK);
+            CHECK_EQ(fs_set_owner(&FS_SYSTEM, dirs[i], 1000, 1000), FS_OK);
+        }
+        CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/", 0777), FS_OK);
+        for (int i = 0; i < 2 * WOLFSSH_MAX_SFTP_READDIR; i++) {
+            char path[32];
+            snprintf(path, sizeof(path), "/p/d/f%02d.txt", i);
+            CHECK_EQ(fs_mem_put(path, "", 0), FS_OK);
+        }
+        send_all();
+        collect();
+        CHECK_EQ(status_of(3), FX_OK);
+        if (moved == 1)
+            CHECK_EQ(status_of(4), FX_OK);
+        char text[4096];
+        name_text(2, text, sizeof(text));
+        CHECK_EQ(count_of(text, "|flags=15 "), WOLFSSH_MAX_SFTP_READDIR);
+        name_text(5, text, sizeof(text));
+        CHECK_EQ(count_of(text, "|flags=0\n"), WOLFSSH_MAX_SFTP_READDIR);
+        sh_server()->sftp_step_cb = NULL;
+        sh_end();
+    }
+}
+
+// A name whose whole path is past wolfSSH's 256 bytes has its attributes too (its own readdir
+// gave none).
+TEST(a_long_name_has_its_attributes) {
+    nmsgs = 0;
+    sftp_session();
+    opendir(1, "/home");
+    readdir(2);
+    sh_begin(SH_LOGGED_IN);
+    char path[300];
+    snprintf(path, sizeof(path), "/home/%0*d", 250, 7);     // 256 bytes
+    CHECK_EQ(fs_mem_put(path, "hello", 5), FS_OK);
+    send_all();
+    collect();
+    char text[4096];
+    name_text(2, text, sizeof(text));
+    const char *line = strstr(text, path + 6);
+    CHECK(line && strstr(line, "|flags=15 size=5 "));
+    sh_end();
+}
+
+// A name of one letter at the root is what it is (wolfsftp.c's own readdir asked for its
+// attributes by its path, "/u", which a STAT takes for a directory).
+TEST(a_one_letter_name_at_the_root_lists_as_it_is) {
+    nmsgs = 0;
+    sftp_session();
+    opendir(1, "/");
+    readdir(2);
+    sh_begin(SH_LOGGED_IN);
+    CHECK_EQ(fs_mem_put("/u", "hello", 5), FS_OK);
+    send_all();
+    collect();
+    char text[4096];
+    name_text(2, text, sizeof(text));
+    const char *line = strstr(text, "u|-rw-r--r--");
+    CHECK(line != NULL);
+    CHECK(line && strstr(line, " size=5 "));
+    sh_end();
+}
+
+#ifndef SOS_EXT4_TWIN_TEST
+// An entry costs one read of the directory and no lookup by its path; a reply costs one lookup,
+// the directory's. A read or a lookup that fails is a FAILURE, never the end or bare names.
+TEST(no_entry_is_looked_up_and_a_failed_read_is_no_end) {
+    for (int fails = 0; fails < 3; fails++) {
+        nmsgs = 0;
+        sftp_session();
+        opendir(1, "/d");
+        readdir(2);
+        readdir(3);
+        sh_begin(SH_LOGGED_IN);
+        big_dir(FILES);
+        unsigned stats = fs_mem_calls(FS_MEM_STAT);
+        if (fails == 1)
+            fs_mem_fail(FS_MEM_READDIR, WOLFSSH_MAX_SFTP_READDIR + 2, FS_IO);
+        if (fails == 2)
+            fs_mem_fail(FS_MEM_STAT, 2, FS_IO);
+        send_all();
+        collect();
+        CHECK_EQ(names_in(2), WOLFSSH_MAX_SFTP_READDIR);
+        CHECK_EQ(names_in(3), fails ? -1 : WOLFSSH_MAX_SFTP_READDIR);
+        CHECK_EQ(status_of(3), fails ? FX_FAILURE : -1);
+        CHECK_EQ(fs_mem_calls(FS_MEM_STAT), stats + 2);     // the directory, for each reply
+        sh_end();
+    }
+}
+#endif
+
 TEST_MAIN(
     RUN(a_large_directory_takes_several_replies);
     RUN(entries_say_what_the_fatfs_port_said);
@@ -610,4 +937,16 @@ TEST_MAIN(
     RUN(a_failed_allocation_in_readdir_keeps_nothing);
     RUN(a_session_is_named_around_every_step_and_served_as_its_user);
     RUN(a_login_gone_invalid_is_served_nothing_more);
+    RUN(an_empty_directory_is_at_its_end_at_once);
+    RUN(a_listing_left_half_way_keeps_nothing);
+    RUN(two_listings_at_once_keep_apart);
+    RUN(names_removed_during_a_listing);
+    RUN(a_listing_needs_read_and_search_on_the_directory);
+    RUN(a_right_taken_away_hides_the_attributes);
+    RUN(a_directory_out_of_reach_or_moved_hides_the_attributes);
+    RUN(a_long_name_has_its_attributes);
+    RUN(a_one_letter_name_at_the_root_lists_as_it_is);
+#ifndef SOS_EXT4_TWIN_TEST
+    RUN(no_entry_is_looked_up_and_a_failed_read_is_no_end);
+#endif
 )

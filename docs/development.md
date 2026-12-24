@@ -944,6 +944,7 @@ or resets the board just before one, the nearest thing to a power cut that can b
 | `sd fault read <N>` | Card read N from now returns a CRC error, and the card isn't read: for the `sd-bus` health check ([health §9.9](design/health.md)). Counted apart from the writes. |
 | `sd fault cut <N>` | Block N (512 bytes) sent to the card from now has its DMA stopped part way, as a transfer that doesn't complete is (#1118). What the driver and the card do next is real. If the transfer had already ended, the log says "not cut": arm it again. |
 | `sd fault cut-reboot <N>` | The same, and the board resets at once, the card left inside the block with its power on. The next boot says "'sd fault cut-reboot' fired inside block N". |
+| `sd fault stop <N>` | The Nth multi-block write that the driver ends from now is said to have failed, as by a card that finds out while programming. Its blocks are on the card. Every write and sync after it fails until the next mount, so the card is read-only until then. |
 | `sd fault` | What's armed, or what fired, and the card writes counted since arming. |
 | `sd fault off` | Disarms them all and stops counting. |
 
@@ -1161,7 +1162,28 @@ fallback; on a healthy board neither appears.
 
 To check the record on core 1, run the same overrun from Lua, which runs on core 1 (the image
 needs Lua): `lua -e 'sos.crash_canary()'` (test builds only). The boot log then says `on core 1`,
-and `sp` is inside Lua's stack.
+and `sp` is inside Lua's stack. On a Pico Plus 2 W there is no reset: core 1's memory protection is
+on in test builds, so only the script ends (`lua: lua -e stopped: stack smashing detected at 0x...`).
+
+`sos.fault(how)` (test builds, Pico Plus 2 W) does what that protection must refuse or contain
+([lua-arena.md](design/lua-arena.md) §5.5 to §5.7). `how` is one of:
+
+- `bss`, `block`, `stack`, `arena`, `end`: write outside the script's memory (core 0's statics, below its
+  block, past core 1's stack, below and past the arena; `arena` needs one in PSRAM, not `lua -s`);
+- `code`: run data; `overflow`: use up core 1's stack; `panic`, `assert`, `canary`, `undefined`: what
+  the names say;
+- `hang`: loop in C, so that Ctrl-C or `lua stop` has to cut it off after 10 s;
+- `irq`: fault in an interrupt handler, which **resets the board**;
+- `flash`: fault while core 0 waits for core 1 before the next flash write (any saved setting makes one,
+  within 20 s): the write must still succeed, about a second late (with no write in
+  that time it returns false);
+- `read`: read all of core 0's memory, which is allowed: returns true.
+
+Each but `read`, `hang` and `irq` ends the script with a message, logs two error lines, and leaves the
+`core1` health check at WARN until the next boot. A write that gets through returns false.
+
+A reset within 3 minutes of a boot at 200 or 218 MHz is a failed trial of that clock, and the board
+goes back to 150 MHz (`man clocks`): wait those out before `sos.fault("irq")`.
 
 The address is just after the failed check (the `bl __stack_chk_fail` at the end of the function
 that overran; the address minus 4 is that call). To name the function, with the image's ELF:

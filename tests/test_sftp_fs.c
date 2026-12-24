@@ -347,6 +347,10 @@ TEST(a_short_seek_fails_the_write) {
     CHECK_EQ(sftp_fs_close(fd), 0);
 }
 
+static size_t heap_left = SIZE_MAX;
+size_t heap_free(void);
+size_t heap_free(void) { return heap_left; }
+
 // F116: a write past the end leaves a gap of zeros, not the card's old contents. FatFs's seek
 // past the end left what the clusters held; fs_mem.c's gives zeros, so the zeros are seen
 // written: one write for the gap, one for the byte.
@@ -359,6 +363,44 @@ TEST(a_gap_reads_as_zeros) {
     CHECK_EQ(card_get("/old"), 11);
     CHECK_MEM(got, "hello\0\0\0\0\0!", 11);
     CHECK_EQ(sftp_fs_close(fd), 0);
+}
+
+// The largest gap, from an odd size: few writes, all but the first from a block's start.
+TEST(a_large_gap_is_written_in_large_pieces) {
+    setup();
+    static uint8_t all[5 + SFTP_FS_GAP_MAX];
+    size_t n = 0;
+    fs_mem_set_capacity(4 * SFTP_FS_GAP_MAX);
+    int before = writes();
+    CHECK_EQ(sftp_fs_truncate("/old", 5 + SFTP_FS_GAP_MAX), 0);
+    CHECK(writes() - before <= 33);
+    CHECK_EQ(fs_mem_get("/old", all, sizeof(all), &n), FS_OK);
+    CHECK_EQ(n, sizeof(all));
+    CHECK_MEM(all, "hello", 5);
+    size_t zeros = 0;
+    for (size_t i = 5; i < n; i++)
+        zeros += all[i] == 0;
+    CHECK_EQ(zeros, SFTP_FS_GAP_MAX);
+    fs_mem_set_capacity(FS_MEM_CAPACITY);
+}
+
+// No memory to spare: a short gap is written all the same, a long one is refused.
+TEST(a_gap_with_memory_short) {
+    setup();
+    heap_left = 1024;
+    static uint8_t all[5 + 64 * 1024];
+    size_t n = 0;
+    CHECK_EQ(sftp_fs_truncate("/old", 5 + 64 * 1024 + 1), -1);
+    CHECK_EQ(card_get("/old"), 5);
+    CHECK_EQ(sftp_fs_truncate("/old", sizeof(all)), 0);
+    CHECK_EQ(fs_mem_get("/old", all, sizeof(all), &n), FS_OK);
+    CHECK_EQ(n, sizeof(all));
+    CHECK_MEM(all, "hello", 5);
+    size_t zeros = 0;
+    for (size_t i = 5; i < n; i++)
+        zeros += all[i] == 0;
+    CHECK_EQ(zeros, 64 * 1024);
+    heap_left = SIZE_MAX;
 }
 
 // F117: with APPEND every write goes at the end, whatever offset the client sends.
@@ -802,6 +844,8 @@ TEST_MAIN(
     RUN(read_past_eof_leaves_the_size);
     RUN(a_short_seek_fails_the_write);
     RUN(a_gap_reads_as_zeros);
+    RUN(a_large_gap_is_written_in_large_pieces);
+    RUN(a_gap_with_memory_short);
     RUN(append_writes_at_the_end);
     RUN(exclusive_create);
     RUN(exclusive_without_create_creates_nothing);

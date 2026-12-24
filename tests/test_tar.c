@@ -25,6 +25,7 @@
 #include "core/log.h"
 #include "core/heaptag.h"
 #include "core/memlimit.h"
+#include "core/wdog.h"
 #ifdef SOS_TAR_PSRAM
 #include "core/psheap.h"
 #endif
@@ -275,6 +276,8 @@ bool sdcard_mounted(void) {
 // swap_after: the card is pulled and one put back after that many steps (#446); deletes after it
 // must be none (the names are the new card's): unlinks_after_swap() counts them.
 static int steps;
+static unsigned step_lookups;   // the most name lookups one step made
+static int feeds;               // of the watchdog
 static int swap_after;
 static bool swapped;
 static unsigned removes_at_swap;
@@ -485,9 +488,12 @@ static size_t heap_more;
 static int said_at;              // the step at which "too many names" was first printed
 
 void shell_job_ready(shell_t *s) { (void)s; }  // the main loop's sleep (#1079): none here
+void wdog_feed(void) { feeds++; }
 
 void shell_run_job(shell_t *sh, shell_job_fn step, void *arg) {
     steps = 0;
+    step_lookups = 0;
+    feeds = 0;
     files_most = 0;
     files_sram_most = 0;
     said_at = 0;
@@ -510,7 +516,11 @@ void shell_run_job(shell_t *sh, shell_job_fn step, void *arg) {
             files_most = heap_tag_used(HEAP_FILES);
         if (heap_tag_used_in(HEAP_FILES, HEAP_POOL_SRAM) > files_sram_most)
             files_sram_most = heap_tag_used_in(HEAP_FILES, HEAP_POOL_SRAM);
-        if (!step(sh, arg, false))
+        unsigned before = lookups_now();
+        bool more = step(sh, arg, false);
+        if (lookups_now() - before > step_lookups)
+            step_lookups = lookups_now() - before;
+        if (!more)
             return;
         if (steps >= 100000) {      // a job that never ends: one failure, not one a step
             CHECK(!"the job never ended");
@@ -2286,6 +2296,73 @@ TEST(xf_dates_directories_after_the_last_entry) {
     check_released();
 }
 
+// A name with many directories above it: one of them a piece of work, whether they are made, are
+// there already, or are dated at the end; and a stop on the way leaves what was made.
+TEST(xf_takes_deep_names_a_directory_at_a_time) {
+    static char path[92], dirs[16][92];
+    static entry_t e[17];
+    static uint8_t a[64 << 10];
+    for (unsigned k = 0; k < 44; k++)
+        memcpy(path + 2 * k, "d/", 3);
+    strcat(path, "f");
+    setup();
+    e[0] = (entry_t){path, "deep\n", T_ARC};
+    size_t n = archive_of(a, sizeof(a), e, 1);
+    card_add("/a.tar", false, a, n);
+    card_add("/out", true, "", 0);
+    card_add("/two", true, "", 0);
+    tick = 20000;                           // each step is one piece of work
+    char out_path[128];
+    snprintf(out_path, sizeof(out_path), "/out/%s", path);
+    run("tar xf /a.tar -C /out");
+    CHECK_HAS("1 files, 44 directories, 0 skipped: ");
+    CHECK(card_text(out_path, "deep\n"));
+    CHECK(steps > 44);
+    CHECK(step_lookups <= 6);
+    run("tar xf /a.tar -C /out -f");        // all there: looked up only
+    CHECK_HAS("1 files, 0 directories, 0 skipped: ");
+    CHECK(steps > 44);
+    CHECK_EQ(step_lookups, 10);             // replacing the file, one piece (files_install_part())
+    CHECK_EQ(feeds, 4);                     // before each of its card calls
+    check_released();
+
+    cancel_after = 20;
+    run("tar xf /a.tar -C /two");
+    CHECK_HAS("stopped: ");
+    CHECK(card_dir("/two/d/d"));
+    CHECK(!card_has_part());
+    check_released();
+    cancel_after = 0;
+
+    // 16 directories to date at the end: one a step, and all at once at a stop.
+    setup();
+    for (unsigned k = 0; k < 16; k++) {
+        snprintf(dirs[k], sizeof(dirs[k]), "%.*s", (int)(2 * k + 1), path);
+        e[k] = (entry_t){dirs[k], NULL, T_ARC + 2 * k};
+    }
+    n = archive_of(a, sizeof(a), e, 16);
+    card_add("/a.tar", false, a, n);
+    card_add("/out", true, "", 0);
+    card_add("/two", true, "", 0);
+    tick = 20000;
+    run("tar xf /a.tar -C /out");
+    CHECK_HAS("0 files, 16 directories, 0 skipped: ");
+    CHECK(step_lookups <= 6);
+    CHECK_EQ(feeds, 16);                    // after each mkdir, none for a date
+    CHECK_EQ(card_mtime("/out/d"), T_ARC);
+    CHECK_EQ(card_mtime("/out/d/d/d"), T_ARC + 4);
+    int whole = steps;
+    CHECK_NOT("stopped");
+    cancel_after = whole - 8;               // while they are being dated: the rest at once
+    run("tar xf /a.tar -C /two");
+    CHECK_HAS("0 files, 16 directories, 0 skipped: ");
+    CHECK_NOT("stopped");                   // every entry was extracted before it
+    CHECK(feeds > 0);
+    CHECK_EQ(card_mtime("/two/d"), T_ARC);
+    CHECK_EQ(card_mtime("/two/d/d/d"), T_ARC + 4);
+    check_released();
+}
+
 // The first DIR_DATES (16) directories made from entries are dated after the last entry; past
 // them, a directory is dated as it is made, and the log says so once: the card stamps a
 // directory as its entries change, so those keep the time they were extracted.
@@ -2396,7 +2473,7 @@ TEST(xf_dates_directories_when_stopped) {
     setup();
     card_add("/a.tar", false, a, n);
     card_add("/out", true, "", 0);
-    cancel_after = 3;
+    cancel_after = 5;
     tick = 20000;                           // a piece of work a step
     run("tar xf /a.tar -C /out");
     CHECK_HAS("stopped: Ctrl-C\n");
@@ -2407,7 +2484,7 @@ TEST(xf_dates_directories_when_stopped) {
     setup();
     card_add("/a.tar", false, a, n);
     card_add("/out", true, "", 0);
-    swap_after = 3;
+    swap_after = 5;
     tick = 20000;
     run("tar xf /a.tar -C /out");
     CHECK(swapped);
@@ -2437,6 +2514,29 @@ static size_t many_files(uint8_t *a, size_t cap, unsigned files, const char *con
     size_t end = (size_t)tarw_end(n);
     memset(a + n, 0, end);
     return n + end;
+}
+
+// Two names that a hash without a key may take for one: each is its own, so the file that was
+// there before the run stays without -f.
+TEST(xf_tells_a_made_path_from_another) {
+    setup();
+    static uint8_t a[16 * 1024];
+    card_add("/notes.txt", false, "mine\n", 5);
+    size_t n = 0;
+    static const char *const names[] = {"b4s4lyuaxl22c4", "notes.txt"};
+    for (int i = 0; i < 2; i++) {
+        n += tarw_header(a + n, names[i], false, 1, 1700000000);
+        memset(a + n, 0, 512);
+        a[n] = 'x';
+        n += 512;
+    }
+    size_t end = (size_t)tarw_end(n);
+    memset(a + n, 0, end);
+    card_add("/m.tar", false, a, n + end);
+    run("tar xf /m.tar -C /");
+    CHECK_HAS("notes.txt: exists (-f replaces it)\n");
+    CHECK(card_text("/notes.txt", "mine\n"));
+    CHECK(card_text("/b4s4lyuaxl22c4", "x"));
 }
 
 // Past one block (512 hashes) and the next, a repeated name is still known, whichever block
@@ -2813,7 +2913,35 @@ TEST(xf_past_the_kept_directories_a_mode_that_shuts_the_owner_out_waits_for_noth
     check_released();
 }
 
+// The card changed while the directories are dated, all the entries being there: said, and failed.
+TEST(a_card_changed_while_directories_are_dated_is_a_stop) {
+    static uint8_t a[64 << 10];
+    static char dirs[16][8];
+    static entry_t e[16];
+    for (int left = 1; left <= 8; left += 7) {
+        setup();
+        for (unsigned k = 0; k < 16; k++) {
+            snprintf(dirs[k], sizeof(dirs[k]), "d%u", k);
+            e[k] = (entry_t){dirs[k], NULL, T_ARC + 2 * k};
+        }
+        size_t n = archive_of(a, sizeof(a), e, 16);
+        card_add("/a.tar", false, a, n);
+        card_add("/out", true, "", 0);
+        card_add("/two", true, "", 0);
+        tick = 20000;
+        int failed = failed_calls;
+        run("tar xf /a.tar -C /out");
+        CHECK_EQ(failed_calls, failed);
+        swap_after = steps - left;
+        run("tar xf /a.tar -C /two");
+        CHECK(swapped);
+        CHECK_HAS("stopped: " FILES_CARD_CHANGED);
+        CHECK_EQ(failed_calls, failed + 1);
+    }
+}
+
 TEST_MAIN(
+    RUN(a_card_changed_while_directories_are_dated_is_a_stop);
 #ifdef SOS_TEST_COMMANDS
     RUN(xf_remembers_what_mem_limit_tar_sets);
 #endif
@@ -2841,6 +2969,7 @@ TEST_MAIN(
     RUN(tf_lists_and_says_what_xf_would_skip);
     RUN(tf_is_paced_by_the_terminal);
     RUN(xf_safety_rules);
+    RUN(xf_takes_deep_names_a_directory_at_a_time);
     RUN(xf_pax_and_long_names);
     RUN(existing_files_need_f);
     RUN(stops_leave_no_part);
@@ -2873,6 +3002,7 @@ TEST_MAIN(
     RUN(xf_dates_directories_when_stopped);
     RUN(xf_dates_a_directory_whose_entry_comes_after_its_files);
     RUN(xf_dates_a_directory_listed_twice_by_its_later_entry);
+    RUN(xf_tells_a_made_path_from_another);
     RUN(xf_remembers_paths_across_blocks);
     RUN(xf_remembers_at_most_the_boards_default);
     RUN(xf_remembers_what_the_heap_allows);

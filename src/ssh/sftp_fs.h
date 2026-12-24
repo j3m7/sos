@@ -86,7 +86,7 @@ int sftp_fs_close(int fd);
 // FAILURE "Too Many Open Directory Handles".
 bool sftp_fs_dirs_full(const void *session);
 int sftp_fs_opendir(fs_dir_t *dir, const char *path, const void *session);  // or WS_PERMISSIONS
-// STAT, LSTAT, FSTAT and a listing's entries: the layer's fs_stat() as the session's credential.
+// STAT, LSTAT and FSTAT: the layer's fs_stat() as the session's credential.
 // 0, WS_PERMISSIONS for a refusal, or -1.
 int sftp_fs_stat(const char *path, fs_stat_t *st);
 int sftp_fs_closedir(fs_dir_t *dir, const void *session);

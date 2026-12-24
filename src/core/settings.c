@@ -36,7 +36,7 @@ static bool reset_this_run;             // settings_reset() ran: the ids start o
 
 static const uint8_t *flash_slot_read(void *ctx, unsigned slot) {
     (void)ctx;
-    return (const uint8_t *)(XIP_BASE + SLOT_OFFSET(slot));
+    return flashlayout_ptr(SLOT_OFFSET(slot));
 }
 
 static bool flash_slot_write(void *ctx, unsigned slot, const void *data, size_t len) {

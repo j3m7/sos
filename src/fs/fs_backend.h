@@ -60,7 +60,8 @@ typedef struct fs_backend {
     // Names and directories.
     fs_err_t (*stat)(const fs_cred_t *who, const char *path, fs_stat_t *st);
     fs_err_t (*opendir)(fs_dir_store_t *d, const fs_cred_t *who, const char *path);
-    fs_err_t (*readdir)(fs_dir_store_t *d, fs_stat_t *st);
+    // names: only st->name and st->kind are wanted (fs_readdir_name()); the rest stays as it was.
+    fs_err_t (*readdir)(fs_dir_store_t *d, fs_stat_t *st, bool names);
     uint64_t (*dir_size)(const fs_dir_store_t *d);
     fs_err_t (*dir_id)(const fs_dir_store_t *d, fs_id_t *id);
     uint64_t (*dir_tell)(const fs_dir_store_t *d);
