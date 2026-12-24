@@ -2141,6 +2141,30 @@ int ext4_extent_at_or_before(struct ext4_inode_ref *inode_ref,
 	return EOK;
 }
 
+/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): see ext4_extent.h. */
+int ext4_extent_new_blocks(struct ext4_inode_ref *inode_ref, ext4_lblk_t iblock,
+			   uint32_t *n)
+{
+	struct ext4_extent_path *path = NULL;
+	*n = 0;
+	if (!ext4_sb_feature_incom(&inode_ref->fs->sb, EXT4_FINCOM_EXTENTS) ||
+	    !ext4_inode_has_flag(inode_ref->inode, EXT4_INODE_FLAG_EXTENTS))
+		return EOK;
+	int err = ext4_find_extent(inode_ref, iblock, &path, 0);
+	if (err != EOK)
+		return err;
+	for (int32_t i = ext_depth(inode_ref->inode); i >= 0; i--) {
+		struct ext4_extent_header *eh = path[i].header;
+		if (to_le16(eh->entries_count) + 2 <=
+		    to_le16(eh->max_entries_count))
+			break;
+		(*n)++;
+	}
+	ext4_ext_drop_refs(inode_ref, path, 0);
+	ext4_free(path);
+	return EOK;
+}
+
 int ext4_extent_get_blocks(struct ext4_inode_ref *inode_ref, ext4_lblk_t iblock,
 			   uint32_t max_blocks, ext4_fsblk_t *result,
 			   bool create, uint32_t *blocks_count)

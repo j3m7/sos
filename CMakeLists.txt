@@ -417,6 +417,7 @@ set(SOS_SOURCES
     src/net/fw_cmd.c
     src/net/fw_in.c
     src/net/fw_live.c
+    src/net/prefix.c
     src/net/rxpool.c
     src/net/net_check.c
     src/net/wifi_pick.c
