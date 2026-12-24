@@ -235,6 +235,18 @@ TEST(erased) {
     CHECK(!lost);
 }
 
+// A setting that is on or off, and the only one there is: off takes its field out.
+TEST(the_only_field_taken_out) {
+    setup();
+    CHECK(!set(FEATREC_HTTPD_ON, "\x01"));
+    IS(FEATREC_HTTPD_ON, "\x01");
+    CHECK(!set(FEATREC_HTTPD_ON, ""));
+    IS(FEATREC_HTTPD_ON, "none");
+    CHECK(!lost);
+    CHECK(!set(FEATREC_HTTPD_ON, "\x01"));          // and on again
+    IS(FEATREC_HTTPD_ON, "\x01");
+}
+
 TEST(refused) {
     setup();
     CHECK(!set(1, "a key"));
@@ -290,4 +302,4 @@ TEST(sector_writes) {
 }
 
 TEST_MAIN(RUN(each_keeps_the_others); RUN(held_while_firmware_is_on_trial); RUN(no_memory_loses_nothing); RUN(another_owner);
-          RUN(erased); RUN(refused); RUN(source_in_flash); RUN(a_damaged_slot); RUN(sector_writes);)
+          RUN(erased); RUN(the_only_field_taken_out); RUN(refused); RUN(source_in_flash); RUN(a_damaged_slot); RUN(sector_writes);)
