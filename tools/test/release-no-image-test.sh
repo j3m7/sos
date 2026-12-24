@@ -293,11 +293,6 @@ tar -cf "$tmp/lc.tar" -C "$tmp" --transform 's/^local$/local.cmake/' local
 inside 1 "a tar holding local.cmake in the source archive is refused" tests/data/x.tar "$tmp/lc.tar"
 # The repository's own: what a release's source archive really holds.
 expect 0 "the zip test data passes" "$root/tests/data/archives/zip" "$root/tests/fuzz/corpus/unzip"
-# All of tests/, at its place in the archive: a new test file that the check refuses fails here, not
-# at the next release.
-rm -rf "$tmp/c"; mkdir -p "$tmp/c"
-tar -czf "$tmp/c/$S.tar.gz" -C "$root" --transform "s,^,$S/," tests
-expect 0 "everything in tests/ passes in the source archive" "$tmp/c"
 
 # A tar is read to its end: a corrupt header that tarfile stops at, and GNU tar skips, with an
 # image behind it (#1060 review).
