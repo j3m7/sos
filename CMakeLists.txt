@@ -1330,6 +1330,13 @@ add_custom_command(TARGET sos POST_BUILD
             -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/no-scanf.cmake
     COMMENT "Checking that scanf isn't in the image (#123)"
     VERBATIM)
+if (NOT SOS_TEST_COMMANDS)
+    add_custom_command(TARGET sos POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -DNM=${CMAKE_NM} -DELF=$<TARGET_FILE:sos> "-DREMOVE=${sos_outputs}"
+                -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/no-box.cmake
+        COMMENT "Checking that `core1 box` isn't in the image"
+        VERBATIM)
+endif()
 
 add_custom_target(provision
     COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tools/provision.sh -f ${SOS_FLASH_BYTES}
