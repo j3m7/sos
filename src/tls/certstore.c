@@ -17,7 +17,6 @@
 #include <wolfssl/wolfcrypt/sha256.h>
 
 #include "core/config.h"
-#include "core/flashop.h"
 #include "core/heaptag.h"
 #include "core/log.h"
 #include "core/settings.h"
@@ -301,22 +300,14 @@ static bool describe(shell_t *sh, unsigned n, const uint8_t *der, size_t len) {
 // The hash of the file `tls roots approve` listed, for the 'yes' that approves it.
 static uint8_t pending_hash[WC_SHA256_DIGEST_SIZE];
 
-static void save(shell_t *sh, const char *what) {
-    if (settings_save())
-        return;
-    if (flashop_holding())
-        shell_eprintf(sh, "not saved: " FLASHOP_HELD_TEXT "\nthe %s holds only until a reboot\n",
-                      what);
-    else if (settings_save_refused())
-        shell_eprintf(sh, SETTINGS_REFUSED_FMT "the %s holds only until a reboot\n",
-                      settings_save_refused(), what);
-    else
-        shell_eprintf(sh, "error: saving to flash failed; the %s will be lost at reboot\n", what);
+const char *certstore_pin(const uint8_t hash[WC_SHA256_DIGEST_SIZE]) {
+    return settings_set_bytes(offsetof(sos_config_t, certs_hash), hash, CONFIG_CERTS_HASH_LEN);
 }
 
-void certstore_pin(shell_t *sh, const uint8_t hash[WC_SHA256_DIGEST_SIZE]) {
-    memcpy(settings()->certs_hash, hash, CONFIG_CERTS_HASH_LEN);
-    save(sh, "approval");
+static const char *forget_change(sos_config_t *cfg, void *arg) {
+    (void)arg;
+    memset(cfg->certs_hash, 0, CONFIG_CERTS_HASH_LEN);
+    return NULL;
 }
 
 certstore_base_t certstore_add_base(uint8_t **buf, size_t *len, const char **why) {
@@ -351,7 +342,8 @@ static void on_approve(shell_t *sh, char *answer, void *arg) {
         shell_eprintf(sh, "not approved\n");
         return;
     }
-    certstore_pin(sh, pending_hash);
+    if (shell_change_failed(sh, certstore_pin(pending_hash)))
+        return;
     shell_log_change(sh, "config: %s approved for TLS", CERTSTORE_FILE);
     shell_eprintf(sh, "approved: TLS uses these roots from the next connection\n");
 }
@@ -555,8 +547,10 @@ void certstore_command(shell_t *sh, char *args) {
         cmd_approve(sh);
         return;
     }
-    memset(settings()->certs_hash, 0, CONFIG_CERTS_HASH_LEN);
-    save(sh, "change");
+    bool held;
+    const char *no = settings_take_away(forget_change, NULL, &held);
+    if (!shell_taken_away(sh, no, held))
+        return;
     shell_log_change(sh, "config: %s no longer trusted", CERTSTORE_FILE);
     shell_eprintf(sh, "forgotten: TLS uses the built-in roots only\n");
 }

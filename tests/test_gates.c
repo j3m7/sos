@@ -306,7 +306,7 @@ TEST(the_console_only_words_are_the_ones_the_design_lists) {
         "{\"forget\", NULL, SHELL_CONSOLE}",
         "{\"burn\", (const shell_word_t[]){W(\"plan\"), W(\"rehearse\"), END}, SHELL_CONSOLE}",
         "{\"--halt\", NULL, SHELL_CONSOLE}",
-        "{\"passwd\", run_passwd, NULL, NULL, SHELL_CONSOLE}",
+        "{\"passwd\", run_passwd, NULL, NULL, SHELL_CONSOLE | SHELL_SAVES}",
         "{\"setup\", run_setup, NULL, NULL, SHELL_CONSOLE}",
     };
     // The code has its string literals emptied by code_of(): count the flag, and read the names
@@ -386,8 +386,8 @@ static const fn_gate_t fn_expected[] = {
     {"shell/shell.c", "run_crash", 1, 0, 0, 0},
     {"shell/shell.c", "run_load", 0, 0, 1, 0},
     {"shell/shell.c", "restart_allowed", 0, 0, 1, 0},     // reboot, poweroff: root (a root entry's runner is)
+    {"shell/shell.c", "run_hostname", 1, 0, 0, 0},
     {"shell/shell.c", "run_poweroff", 0, 0, 0, 1},
-    {"shell/shell.c", "set_field", 1, 0, 0, 0},
     {"shell/shell.c", "tab_health_names", 0, 0, 1, 0},
     {"time/time_cmd.c", "cmd_time_auto", 1, 0, 0, 0},
     {"time/time_cmd.c", "cmd_time_cal", 1, 0, 0, 0},
@@ -486,6 +486,148 @@ static unsigned fn_scan(const char *rel, fn_gate_t *out, unsigned max) {
     }
     free(code);
     return n;
+}
+
+// Every function that saves a setting (core/settings.h, core/featstore.h), and what refuses its
+// command while nothing can be saved, as with new firmware on trial (docs/design/ota.md §6). A
+// command that asks for something first, or that does more than save, needs the flag SHELL_SAVES:
+// the shell then refuses it before it starts. For the others the save itself is enough, and why is
+// said here.
+#define FLAGGED NULL
+#define ONLY_SAVES "it saves first, and does the rest only if that went well"
+#define TAKES_AWAY "it holds until the restart even if it isn't saved"
+typedef struct {
+    const char *file, *function, *why;
+} saver_t;
+static const saver_t savers[] = {
+    {"core/clocks_board.c", "give_up", "no command: the board runs on if it isn't saved"},
+    {"core/clocks_board.c", "clocks_boot", "no command: without it no trial of a clock begins"},
+    {"core/clocks_board.c", "clocks_poll", "no command: without it the next boot runs at 150 MHz"},
+    {"core/clocks_board.c", "clocks_reboot", "a restart goes on without it"},
+    {"core/clocks_board.c", "set_sys", ONLY_SAVES},
+    {"core/clocks_board.c", "set_default", ONLY_SAVES},
+    {"core/clocks_board.c", "clocks_command", ONLY_SAVES},
+    {"core/psramtest_board.c", "m3_op", "a test command, which measures the save"},
+    {"cron/cron_board.c", "cron_port_set_off", ONLY_SAVES},
+    {"files/cardkey.c", "cardkey_ensure", "sd format asks before its question if there is no owner secret"},
+    {"files/cardkey.c", "cardkey_owner_ready", "sd format, as above; sd adopt goes on without it"},
+    {"files/sdcard.c", "sdcard_clock_set", ONLY_SAVES},
+    {"files/sdcard.c", "cmd_detect", ONLY_SAVES},
+    {"files/sdcard.c", "cmd_group", ONLY_SAVES},
+    {"httpd/httpd.c", "httpd_set_at_boot", "httpd on saves first; httpd off stops the server either way"},
+    {"net/wg.c", "wg_save", "wg setup is flagged; wg on saves first; wg off stops the tunnel either way"},
+    {"net/wifi_cmd.c", "cmd_dns", ONLY_SAVES},
+    {"net/wifi_cmd.c", "cmd_ip", ONLY_SAVES},
+    {"net/wifi_cmd.c", "on_wifi_password", FLAGGED},
+    {"net/wifi_cmd.c", "wifi_command", ONLY_SAVES},
+    {"shell/console_cmd.c", "set_uart", ONLY_SAVES},
+    {"shell/shell.c", "cmd_temp_cal", ONLY_SAVES},
+    {"shell/shell.c", "cmd_log_rotate", ONLY_SAVES},
+    {"shell/shell.c", "cmd_glitch", "it saves first; glitch off holds until the restart"},
+    {"shell/shell.c", "setup_finish", "cmd_setup() asks itself: a board's first use has no command"},
+    {"shell/shell.c", "on_new_password_again", FLAGGED},
+    {"shell/shell.c", "run_hostname", ONLY_SAVES},
+    {"ssh/group_cmd.c", "group_add", FLAGGED},
+    {"ssh/group_cmd.c", "group_del", ONLY_SAVES},
+    {"ssh/group_cmd.c", "group_change", "group join saves first; group leave holds until the restart"},
+    {"ssh/ssh_cmd.c", "user_add", FLAGGED},
+    {"ssh/ssh_cmd.c", "user_del", FLAGGED},
+    {"ssh/ssh_cmd.c", "key_add_line", FLAGGED},
+    {"ssh/ssh_cmd.c", "key_del", TAKES_AWAY},
+    {"time/time_cmd.c", "cmd_time_auto", ONLY_SAVES},
+    {"time/time_cmd.c", "cmd_time_cal", ONLY_SAVES},
+    {"time/time_cmd.c", "cmd_time_server", ONLY_SAVES},
+    {"time/tzzone.c", "set", ONLY_SAVES},
+    {"time/tzzone.c", "clear", ONLY_SAVES},
+    {"tls/certadd.c", "add_root", FLAGGED},
+    {"tls/certstore.c", "certstore_pin", "its callers are tls roots add and approve, both flagged"},
+    {"tls/certstore.c", "on_approve", FLAGGED},
+    {"tls/certstore.c", "certstore_command", TAKES_AWAY},
+};
+#define SAVERS (sizeof(savers) / sizeof(savers[0]))
+static bool saver_seen[SAVERS];
+static unsigned saves_flags;            // SHELL_SAVES in the tables
+
+static void saver_found(const char *file, const char *function) {
+    for (size_t i = 0; i < SAVERS; i++)
+        if (!strcmp(savers[i].file, file) && !strcmp(savers[i].function, function)) {
+            saver_seen[i] = true;
+            return;
+        }
+    printf("    {\"%s\", \"%s\", ...},\n", file, function);
+    CHECK(!"a function that saves isn't listed: does its command need SHELL_SAVES?");
+}
+
+static int visit_savers(const char *path, const struct stat *st, int type, struct FTW *ftw) {
+    (void)st;
+    (void)ftw;
+    size_t len = strlen(path);
+    const char *rel = path + strlen(SRC_DIR) + 1;
+    if (type != FTW_F || len < 2 || strcmp(path + len - 2, ".c") ||
+        !strcmp(rel, "core/settings.c") || !strcmp(rel, "core/featstore.c"))
+        return 0;
+    static const char *const calls[] = {
+        "settings_change(", "settings_set(", "settings_set_array(", "settings_set_bytes(",
+        "settings_take_away(", "settings_make_owner(", "certstore_pin(", "featstore_change(",
+    };
+    char *code = code_of(path);
+    CHECK(code != NULL);
+    if (!code)
+        return 0;
+    if (strcmp(rel, "shell/shell_core.c"))
+        saves_flags += count_in(code, "SHELL_SAVES");
+    int depth = 0;
+    size_t decl = 0, start = 0;
+    char name[64] = "";
+    for (size_t i = 0; code[i]; i++) {
+        if (code[i] == '{' && depth++ == 0) {
+            if (!fn_name_of(code, decl, i, name, sizeof(name)))
+                name[0] = '\0';
+            start = i;
+        } else if (code[i] == '}' && depth && --depth == 0) {
+            code[i] = '\0';
+            unsigned n = 0;
+            for (size_t k = 0; k < sizeof(calls) / sizeof(calls[0]); k++)
+                n += count_in(code + start, calls[k]);
+            if (n && name[0])
+                saver_found(rel, name);
+            decl = i + 1;
+        } else if (code[i] == ';' && !depth) {
+            decl = i + 1;
+        }
+    }
+    free(code);
+    return 0;
+}
+
+TEST(every_saving_command_is_flagged_or_says_why_not) {
+    CHECK(nftw(SRC_DIR, visit_savers, 16, FTW_PHYS) == 0);
+    for (size_t i = 0; i < SAVERS; i++) {
+        if (!saver_seen[i])
+            printf("    %s: %s() saves nothing\n", savers[i].file, savers[i].function);
+        CHECK(saver_seen[i]);
+    }
+    // The words that carry the flag, each in its table.
+    static const struct { const char *file, *entry; } words[] = {
+        {"net/wifi_cmd.c", "{\"set\", NULL, SHELL_ROOT | SHELL_SAVES}"},
+        {"net/wifi_cmd.c", "{\"add\", NULL, SHELL_ROOT | SHELL_SAVES}"},
+        {"shell/shell.c", "{\"passwd\", run_passwd, NULL, NULL, SHELL_CONSOLE | SHELL_SAVES}"},
+        {"ssh/group_cmd.c", "{\"add\", NULL, SHELL_ROOT | SHELL_SAVES}"},
+        {"ssh/ssh_cmd.c", "{\"add\", NULL, SHELL_ROOT | SHELL_SAVES}"},
+        {"ssh/ssh_cmd.c", "{\"del\", SHELL_VALUES_OF(other_users), SHELL_ROOT | SHELL_SAVES}"},
+        {"ssh/ssh_cmd.c", "{\"add\", SHELL_VALUES_OF(user_name_values), SHELL_ROOT | SHELL_SAVES}"},
+        {"tls/tls_cmd.c", "{\"add\", NULL, SHELL_ROOT | SHELL_SAVES}"},
+        {"tls/tls_cmd.c", "{\"approve\", NULL, SHELL_ROOT | SHELL_SAVES}"},
+        {"net/wg_cmd.c", "{\"setup\", NULL, SHELL_ROOT | SHELL_SAVES}"},
+    };
+    for (size_t i = 0; i < sizeof(words) / sizeof(words[0]); i++) {
+        char path[300];
+        snprintf(path, sizeof(path), "%s/%s", SRC_DIR, words[i].file);
+        char *code = code_text(path, true);
+        CHECK(code && count_in(code, words[i].entry) == 1);
+        free(code);
+    }
+    CHECK_EQ(saves_flags, sizeof(words) / sizeof(words[0]));
 }
 
 TEST(every_gate_is_in_the_function_that_should_hold_it) {
@@ -710,6 +852,7 @@ int main(void) {
     RUN(every_flagged_word_is_accounted_for);       // after the walk above
     RUN(the_console_only_words_are_the_ones_the_design_lists);
     RUN(every_gate_is_in_the_function_that_should_hold_it);
+          RUN(every_saving_command_is_flagged_or_says_why_not);
     RUN(every_form_has_its_gate_right_after_its_words);
     RUN(every_root_action_is_recorded_before_it_starts);
     RUN(the_forms_of_the_design_lists_carry_the_marks_they_should);

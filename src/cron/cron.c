@@ -1836,6 +1836,7 @@ static void cron_command(shell_t *sh, int argc, char **argv) {
         const char *err = cron_port_set_off(off);
         if (err) {
             shell_eprintf(sh, "cron: the setting couldn't be saved: %s\n", err);
+            shell_job_failed(sh);
             return;
         }
         shell_log_change(sh, "cron: %s", off ? "off" : "on");

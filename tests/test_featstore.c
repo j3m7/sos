@@ -43,7 +43,7 @@ void flash_range_program(uint32_t offset, const uint8_t *data, size_t len) {
     programs++;
 }
 static bool on_trial;
-bool flashop_holding(void) { return on_trial; }
+const char *settings_may_save(void) { return on_trial ? FLASHOP_HELD_TEXT : NULL; }
 bool flashop_run(flashop_store_t store, void (*fn)(void *), void *param) {
     (void)store;
     fn(param);
@@ -52,7 +52,7 @@ bool flashop_run(flashop_store_t store, void (*fn)(void *), void *param) {
 
 static sos_config_t cfg;
 static bool owner;
-sos_config_t *settings(void) { return &cfg; }
+const sos_config_t *settings(void) { return &cfg; }
 bool settings_has_owner_secret(void) { return owner; }
 static const char *held;
 const char *health_gate(uint32_t gate) { (void)gate; return held; }

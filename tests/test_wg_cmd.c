@@ -9,7 +9,6 @@
 #include "test.h"
 
 #include "core/featstore.h"
-#include "core/flashop.h"
 #include "core/health.h"
 #include "core/random.h"
 #include "net/wg.h"
@@ -76,8 +75,6 @@ bool random_bytes(void *ctx, uint8_t *o, size_t len) {
     memset(o, ++n, len);
     return true;
 }
-static bool on_trial;
-bool flashop_holding(void) { return on_trial; }
 const char *featstore_unavailable(void) { return unavailable; }
 
 static wg_conf_t saved;
@@ -252,10 +249,6 @@ TEST(setup_that_ends_early) {
     CHECK(strstr(type(&root, "setup"), "no owner secret") && failed);
     CHECK(!root.ask.fn);
     unavailable = NULL;
-    on_trial = true;                            // before anything is asked
-    CHECK(strstr(type(&root, "setup"), "update keep") && failed);
-    CHECK(!root.ask.fn);
-    on_trial = false;
     taken = true;
     type(&root, "setup");
     CHECK(!root.ask.fn);

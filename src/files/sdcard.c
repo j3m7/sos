@@ -1888,8 +1888,8 @@ void sdcard_clock_set(shell_t *sh, unsigned tenths) {
     }
     if (files_in_use(sh))
         return;
-    settings()->sd_clock = (uint16_t)tenths;
-    shell_save_settings(sh);
+    if (shell_change_failed(sh, settings_set(sd_clock, (uint16_t)tenths)))
+        return;
     sdstat.slowed_from_khz = 0;             // asked for again: tried again
     char asked[CLOCKS_MHZ_MAX], now[CLOCKS_MHZ_MAX];
     clocks_mhz(asked, sizeof(asked), clock_asked_khz());
@@ -1952,15 +1952,13 @@ static bool start_encrypted(shell_t *sh) {
     // The first encrypted card on a board that was never set up makes the owner secret (and
     // saves the configuration to hold it).
     cardkey_result_t k = CARDKEY_NONE;
-    if (!cardkey_ensure() || (k = cardkey_load(wrap)) != CARDKEY_OK) {
+    const char *why = cardkey_ensure();
+    if (why || (k = cardkey_load(wrap)) != CARDKEY_OK) {
         if (k == CARDKEY_NO_MEMORY)
             shell_printf(sh, "format failed: out of memory\n");
-        else if (settings_save_refused())
-            shell_printf(sh, "format failed: " SETTINGS_REFUSED_FMT, settings_save_refused());
-        else if (cardkey_possible() && !settings_has_owner_secret())
-            shell_printf(sh, "format failed: the configuration can't be saved, so there is no "
-                             "stored owner key to encrypt the card with (see dmesg); nothing "
-                             "was written\n");
+        else if (cardkey_possible() && why)
+            shell_printf(sh, "format failed: no stored owner key to encrypt the card with: %s; "
+                             "nothing was written\n", why);
         else
             shell_printf(sh, "format failed: no key to encrypt the card with (see dmesg)\n");
         return false;
@@ -2331,8 +2329,11 @@ static void cmd_format(shell_t *sh, const char *const w[], unsigned n) {
                      (unsigned long)(ext4_format_default.bytes_per_inode >> 10));
         return;
     }
-    // It would make one, for the card's key or its mark (/sys/owners), and couldn't save it.
-    if (!settings_has_owner_secret() && shell_refused_on_trial(sh, "sd format"))
+    // It would make one, for the card's key or its mark (/sys/owners), and couldn't save it. A plain
+    // card can do without the mark, but on trial that would only have to be done again.
+    if (!settings_has_owner_secret() &&
+        (format_plain ? shell_refused_on_trial(sh, "sd format")
+                      : shell_change_failed(sh, settings_may_save())))
         return;
     if (!format_plain && !cardkey_possible()) {
         shell_printf(sh, "this board's root secret can't be used (see `rootsecret`), so the card "
@@ -3340,8 +3341,8 @@ static void cmd_detect(shell_t *sh, const char *arg) {
         }
         if (!shell_require_root(sh))
             return;
-        settings()->sd_card_detect = off ? 0 : (uint8_t)(g + 1);
-        shell_save_settings(sh);
+        if (shell_change_failed(sh, settings_set(sd_card_detect, off ? 0 : (uint8_t)(g + 1))))
+            return;
         shell_log_change(sh, "config: sd card detect %s%s", off ? "off" : "GPIO",
                          off ? "" : arg);
         sdcard_detect_setup(off ? -1 : (int)g);
@@ -3403,13 +3404,22 @@ static bool group_value(const char *s, unsigned min, unsigned max, unsigned *out
     return true;
 }
 
+static const char *group_change(sos_config_t *cfg, void *arg) {
+    const unsigned *four = arg;
+    cfg->ext4_group_mode = (uint8_t)four[0];
+    cfg->ext4_group_kb = (uint16_t)four[1];
+    cfg->ext4_group_ms = (uint16_t)four[2];
+    cfg->ext4_group_blocks = (uint8_t)four[3];
+    return NULL;
+}
+
 static void cmd_group(shell_t *sh, const char *what, const char *value) {
     if (!what) {
         group_show(sh);
         return;
     }
     // The four as they would be: 0 in a field means unset, the board's default.
-    sos_config_t *c = settings();
+    const sos_config_t *c = settings();
     unsigned mode = c->ext4_group_mode, kb = c->ext4_group_kb, ms = c->ext4_group_ms,
              blocks = c->ext4_group_blocks;
     bool ok = false;
@@ -3450,11 +3460,9 @@ static void cmd_group(shell_t *sh, const char *what, const char *value) {
     }
     if (!shell_require_root(sh))
         return;
-    c->ext4_group_mode = (uint8_t)mode;
-    c->ext4_group_kb = (uint16_t)kb;
-    c->ext4_group_ms = (uint16_t)ms;
-    c->ext4_group_blocks = (uint8_t)blocks;
-    shell_save_settings(sh);
+    unsigned four[] = {mode, kb, ms, blocks};
+    if (shell_change_failed(sh, settings_change(group_change, four)))
+        return;
     fs_ext4_group_t g = ext4_card_group(c);
     shell_log_change(sh, "config: sd group: mode %s, %lu KB, %lu ms, %lu blocks",
                      group_mode_word(g.mode), (unsigned long)g.kb, (unsigned long)g.ms,

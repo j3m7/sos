@@ -5,3 +5,4 @@
 #include <stdint.h>
 
 uint64_t time_us_64(void);
+void panic(const char *fmt, ...) __attribute__((noreturn));
