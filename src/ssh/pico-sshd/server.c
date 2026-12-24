@@ -106,6 +106,8 @@
      either: the recv and sent callbacks (and the poll, for a stalled send) wake it.
    - A logged-in session takes no more input while over 8 KB of its output is held back by a
      full TCP connection (SSH_OUTPUT_HELD_MAX).
+   - Shell output is given to wolfSSH only once nothing waits there for room in TCP: behind a
+     reply or a window adjust wolfSSH reports it as sent and drops it.
    - The 500 ms poll flags a session for work only while its last send was refused with nothing
      of the session queued in TCP (send_blocked: lwIP's heap short, so no sent callback will
      come), instead of every session every time: an idle session, or a client that stopped
@@ -1581,6 +1583,11 @@ static int ssh_session_flush(ssh_session_t *ss)
 	while ((waiting = ssh_ringbuffer_used(&ss->rb_out)) > 0) {
 		size_t len = ssh_ringbuffer_peek(&ss->rb_out, &rbuf, waiting);
 		if (len < 1)
+			break;
+		/* What wolfSSH still holds goes out first. Were it a reply or a window adjust,
+		   wolfSSH_ChannelIdSend() would report the data as taken without queueing it.
+		   What restarts this is what restarts that send (send_cb()). */
+		if (wolfSSH_OutputPending(ss->ssh) && wolfSSH_SendPacket(ss->ssh) != WS_SUCCESS)
 			break;
 		/* Sends at most one channel packet (bounded by the max packet size and the peer's
 		   window) and returns how much it took, which may be less than len. */
