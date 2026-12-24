@@ -1791,7 +1791,10 @@ static bool repl_tab(shell_t *sh, shell_value_fn fn, void *arg) {
     while (p < end) {
         size_t n_name = 0;
         bool whole = true;
-        for (char ch; p < end && (ch = *p++) != '\0';) {
+        while (p < end) {
+            char ch = *p++;
+            if (!ch)
+                break;
             whole = n_name < sizeof(lua_ans.path) - 1;
             if (whole)
                 lua_ans.path[n_name++] = ch;

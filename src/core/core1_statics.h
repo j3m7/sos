@@ -20,6 +20,7 @@
 #ifndef SOS_CORE1_STATICS_H
 #define SOS_CORE1_STATICS_H
 
+#include <stdint.h>
 #include <string.h>
 
 #if defined(PICO_ON_DEVICE) && PICO_ON_DEVICE
@@ -31,7 +32,7 @@ extern char __core1_lua_start[], __core1_lua_end[];                 // Lua's par
 
 // Core 0, with no task: one kind's part back to zero.
 static inline void core1_statics_clear(char *start, char *end) {
-    memset(start, 0, (size_t)(end - start));
+    memset(start, 0, (uintptr_t)end - (uintptr_t)start);
 }
 #else                                   // the host's tests: ordinary statics
 #define CORE1_STATIC
