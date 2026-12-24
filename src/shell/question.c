@@ -61,8 +61,10 @@ bool shell_question_taken(shell_t *sh, const char *cmd, const shell_answer_fn *f
     // callback hears NULL (as at Ctrl-C), its terminal is told in one line, and this
     // command goes on to ask its own (not the console's idle lock: that is a different clock).
     const bool roots = shell_is_root(held);
-    // A command of a pipeline's or a script's can't ask: it leaves another's question alone.
-    const bool can_ask = !sh->io->unattended && !sh->job.chain && !sh->job.route;
+    // A command of a pipeline's, a script's or `watch`'s can't ask: it leaves another's question
+    // alone.
+    const bool can_ask = !sh->io->unattended && !sh->job.chain && !sh->job.route &&
+                         sh->job.pipe.sink != PIPE_SINK_CAPTURE;
     if (held != sh && (shell_is_root(sh) || !roots) && can_ask) {
         uint64_t since = roots ? held->last_input_us : shell_question_started_us(held, which);
         uint64_t age = shell_now_us() - since;

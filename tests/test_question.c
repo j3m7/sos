@@ -134,7 +134,7 @@ TEST(an_unattended_shell_never_takes_a_users_question_over) {
     CHECK(shell_question_taken(&con, "mail add", SHELL_QUESTIONS(steps)));
     CHECK(ssh_sh.ask.fn == step_a);
     CHECK_EQ(logged[0], 0);
-    // Nor a command of a pipeline's or a script's line, which can't ask.
+    // Nor a command of a pipeline's, a script's or `watch`'s line, which can't ask.
     static max_align_t line[64];
     con.io = &console_io;
     con.uid = SHELL_UID_ROOT;
@@ -144,6 +144,9 @@ TEST(an_unattended_shell_never_takes_a_users_question_over) {
     con.job.route = (void *)line;
     CHECK(shell_question_taken(&con, "mail add", SHELL_QUESTIONS(steps)));
     con.job.route = NULL;
+    con.job.pipe.sink = PIPE_SINK_CAPTURE;
+    CHECK(shell_question_taken(&con, "mail add", SHELL_QUESTIONS(steps)));
+    con.job.pipe.sink = PIPE_SINK_TERMINAL;
     CHECK(ssh_sh.ask.fn == step_a);
     CHECK_EQ(logged[0], 0);
     // Someone at a prompt does, and the record says how long it was open.

@@ -2631,8 +2631,9 @@ static void bg_unask(shell_t *sh, shell_bg_t *e) {
 // What was being typed when the question went: the rest of that line, which is no command.
 static void line_ignored(shell_t *sh, char *answer, void *arg) {
     (void)sh;
-    (void)answer;
     (void)arg;
+    if (answer)
+        wipe(answer, strlen(answer));
 }
 
 bool shell_question_cancel(shell_t *sh, shell_answer_fn fn, const char *note) {

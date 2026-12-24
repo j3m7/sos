@@ -1853,6 +1853,7 @@ TEST(a_question_taken_over_is_cancelled_as_ctrl_c_does) {
     CHECK_EQ(n_executed, ran);
     CHECK_EQ(n_answers, 0);
     CHECK(strstr(fake.out, "abc") == NULL && strstr(fake.out, "def") == NULL);
+    CHECK(memmem(sh.line, sizeof(sh.line), "ef", 2) == NULL);   // nor kept
     type("\x1b[A\r");
     CHECK_EQ(n_executed, ran);
     type("say hi\r");
