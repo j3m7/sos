@@ -219,6 +219,10 @@ THE READER
         m              write a new message: a draft as 'mail compose'
                        makes it, in the editor (also in an empty folder)
         c              the account's folders (below)
+        t              tag the message, or take its tag off (* after its
+                       flags), and go to the next
+        T              tag every message; if all are, untag them all
+        ; then d u N F the same to every tagged message (below)
         Tab            the next unread message
         h, ?           a page of the keys; q goes back
         q              leave the reader (it stops a sync, a move or a
@@ -230,6 +234,15 @@ THE READER
 
     The status row says how many messages on the card are unread, when it
     has nothing else to say.
+
+    ; before d, u, N or F does it to all the tagged messages: 'N' marks
+    them read, or unread if all are read already, and F likewise. In the
+    Trash ;d asks once for all. Messages it doesn't apply to are passed
+    over and counted ('11 deleted, 1 was gone'). While it runs the status
+    row counts the files done, and Ctrl-C stops it: either nothing is
+    changed yet, and it says so, or the whole change is made and the
+    next sync tidies the files.
+    The tags stay, so ;u takes a ;d back; another folder drops them.
 
     c lists the folders: how many messages of each are on the card, unread
     first, then in all, or 'not synced'; the name; and its use (sent,
@@ -273,16 +286,15 @@ THE READER
     list; d, N, F, s, r, g and m act on the message and return to the list
     (r, g and m then open the editor, so the message is closed first); $
     returns to the list and syncs the folder; c returns to it and lists
-    the folders; J and K read the next and the previous message; h opens
-    the page of keys. A
-    key that can't act says why in the status row ('deleted: u undeletes',
-    'not on the card: $ fetches it'), and nothing is printed; what a sync
-    or a move says (its report, 'busy: a mail command is running in
-    another shell', no network, 'not enough free memory for a sync') is on
-    the bottom line. With the card out the rows
-    already shown stay and changes are refused ('the card isn't mounted
-    (sd mount)'); with another card in, the reader closes ('mail: the card
-    changed').
+    the folders; t returns to it and tags the message; J and K read the
+    next and the previous message; h opens the page of keys. A key that
+    can't act says why in the status row ('deleted: u undeletes', 'not
+    on the card: $ fetches it'), and nothing is printed; what a sync or
+    a move says (its report, 'busy: a mail command is running in another
+    shell', no network, 'not enough free memory for a sync') is on the
+    bottom line. With the card out the rows already shown stay and
+    changes are refused ('the card isn't mounted (sd mount)'); with
+    another card in, the reader closes ('mail: the card changed').
 
 SENDING
     'mail compose <name> [<draft>]' makes a draft in

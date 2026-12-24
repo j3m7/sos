@@ -457,7 +457,11 @@ list_action_t list_key(list_t *l, int key) {
     key = keys_unshift(key);
     if (l->semicolon) {                     // `;` then one of the program's keys, or nothing
         l->semicolon = false;
-        return program_key(l, key) ? hand_over(l, key, true) : LIST_NONE;
+        if (program_key(l, key))
+            return hand_over(l, key, true);
+        if (key != CTRL('C') && key != CTRL('G'))
+            prompt_message(&l->prompt, "that key does nothing to tagged rows");
+        return LIST_NONE;
     }
     // g and G go to the first and last row unless the program claimed them (Home and End still
     // do): a program with another use for them, reply to all, say.

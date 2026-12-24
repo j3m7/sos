@@ -253,6 +253,14 @@ to be synced. A folder the list doesn't name goes by its name as shown, only if 
 no other; `$` in it is refused, and in one the server no longer has, `d`, `s`, `N` and `F` too.
 `h` opens a page of the keys, over the list or a message.
 
+`t` and `T` tag messages: the mailbox keeps the UIDs (`mailbox_tag()`), over a reload, until the
+folder is reset or another is opened. `;` and `d`, `u`, `N` or `F` is `mail_many_*()` (`change.c`):
+the state read once, every record marked and saved once, then a file renamed or removed a pass of
+the list, then for flags the names saved. The reader holds the mail lock and the card for its length,
+and `many_end()` gives both back however it ends; with the card out or another one in, nothing more
+is written. The one-message changes are the same code with one UID. `mail_rec_file()` finds a file
+whose change was cut before its record had the new name.
+
 `r`, `g` and `m` write. `r` and `g` (the list's, or the pager's, which closes first so the stack
 stays within four views) are `mail_reply_make()` by UID under the capture: its render hands over
 to the quote step, its `done` only tells the reader the draft's path, and the lock is the

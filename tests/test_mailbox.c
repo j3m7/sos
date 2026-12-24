@@ -1056,6 +1056,42 @@ TEST(the_date_is_in_the_saved_zone) {
     zone = "";
 }
 
+// --- tags ----------------------------------------------------------------------------------------
+
+TEST(tags_are_kept_in_order_up_to_the_most_and_trimmed_to_the_rows) {
+    fresh();
+    reset_lists();
+    for (uint32_t u = 1; u <= 5; u++)
+        rec(u, MAIL_REC_STORED, 0);
+    write_state(UV);
+    CHECK_EQ(open_box(), MAILBOX_OK);
+    size_t before = heap_tag_used(HEAP_MAIL);
+    const uint32_t *uids;
+    CHECK(!mailbox_tagged(mb, 1) && mailbox_tags(mb, NULL) == 0);
+    CHECK(mailbox_tag(mb, 3, false));                       // off already
+    for (uint32_t i = 0; i < MAIL_STATE_MAX; i++)           // 1..2000, in a scattered order
+        CHECK(mailbox_tag(mb, i * 7 % MAIL_STATE_MAX + 1, true));
+    CHECK_EQ(mailbox_tags(mb, &uids), MAIL_STATE_MAX);
+    for (uint32_t i = 0; i < MAIL_STATE_MAX; i++)
+        CHECK_EQ(uids[i], i + 1);
+    CHECK(!mailbox_tag(mb, MAIL_STATE_MAX + 1, true));      // no more
+    CHECK(mailbox_tag(mb, 7, true));                        // on already
+    CHECK(mailbox_tag(mb, 4, false) && !mailbox_tagged(mb, 4) && mailbox_tagged(mb, 5));
+    CHECK(mailbox_tag(mb, MAIL_STATE_MAX, false) && mailbox_tag(mb, 1, false));
+    CHECK_EQ(mailbox_tags(mb, NULL), MAIL_STATE_MAX - 3);
+    CHECK_EQ(mailbox_reload(mb), MAILBOX_OK);
+    CHECK_EQ(mailbox_tags(mb, NULL), MAIL_STATE_MAX - 3);   // a reload keeps them
+    mailbox_tags_trim(mb);
+    CHECK_EQ(mailbox_tags(mb, &uids), 3u);
+    CHECK(uids[0] == 2 && uids[1] == 3 && uids[2] == 5);
+    mailbox_tags_clear(mb);
+    CHECK_EQ(heap_tag_used(HEAP_MAIL), before);
+    CHECK(mailbox_tag(mb, 2, true));
+    write_state(UV + 1);                                    // a reset: other messages
+    CHECK_EQ(mailbox_reload(mb), MAILBOX_OK);
+    CHECK(mailbox_tags(mb, NULL) == 0 && !mailbox_tagged(mb, 2));
+}
+
 // --- memory --------------------------------------------------------------------------------------
 
 TEST(opening_needs_the_reserve_and_gives_everything_back) {
@@ -1162,6 +1198,7 @@ int main(void) {
     RUN(the_layout_at_20_to_200_columns);
     RUN(rows_fill_their_width_for_wide_and_plain_text);
     RUN(the_date_is_in_the_saved_zone);
+    RUN(tags_are_kept_in_order_up_to_the_most_and_trimmed_to_the_rows);
     RUN(opening_needs_the_reserve_and_gives_everything_back);
     RUN(a_mailbox_can_be_pointed_at_the_folder_a_sync_made);
     mailbox_close(mb);
