@@ -1729,6 +1729,12 @@ encoding, charset, HTML, safe step) is compared whole vs pieces. It aborts unles
 
 `FMM_DEBUG=1` prints the parts.
 
+`lua_la` calls `sos.la` (`src/lua/lua_la.c`) as any script can. The input is a program over eight
+slots: it makes tables, `floats` vectors and matrices, puts one inside another, drops them, and
+calls every function with them, so rows are short, shared, missing or of mixed kinds, one object
+is several arguments, and sizes and ranges reach the integers' ends. The sanitizers are the
+check: the results' bits are `test_lua_la`'s. `FLA_DEBUG=1` prints each operation and its error.
+
 ```sh
 just fuzz nts_ntp 300        # five minutes; needs clang
 ```
