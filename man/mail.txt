@@ -252,7 +252,8 @@ THE READER
     the unread mail from or about ana. Enter on nothing shows everything
     again, and so does Ctrl-C while it looks. The status row shows the
     limit. A message stays in the list when it stops matching (once read,
-    say) until you press l and Enter again; a sync looks again by itself.
+    say) until you press l and Enter again; a sync looks again by itself,
+    but the message under the cursor stays.
     A message with no summary yet can't match text: the result says how
     many there were, and $ makes them. T tags only the messages shown,
     but ; acts on every tagged message, shown or not. Text inside
@@ -308,15 +309,16 @@ THE READER
     list; d, N, F, s, r, g and m act on the message and return to the list
     (r, g and m then open the editor, so the message is closed first); $
     returns to the list and syncs the folder; c returns to it and lists
-    the folders; t returns to it and tags the message; J and K read the
-    next and the previous message; h opens the page of keys. A key that
-    can't act says why in the status row ('deleted: u undeletes', 'not
-    on the card: $ fetches it'), and nothing is printed; what a sync or
-    a move says (its report, 'busy: a mail command is running in another
-    shell', no network, 'not enough free memory for a sync') is on the
-    bottom line. With the card out the rows already shown stay and
-    changes are refused ('the card isn't mounted (sd mount)'); with
-    another card in, the reader closes ('mail: the card changed').
+    the folders; t returns to it and tags the message; l returns to it and
+    asks for a limit; J and K read the next and the previous message; h
+    opens the page of keys. A key that can't act says why in the status
+    row ('deleted: u undeletes', 'not on the card: $ fetches it'), and
+    nothing is printed; what a sync or a move says (its report, 'busy: a
+    mail command is running in another shell', no network, 'not enough
+    free memory for a sync') is on the bottom line. With the card out the
+    rows already shown stay and changes are refused ('the card isn't
+    mounted (sd mount)'); with another card in, the reader closes ('mail:
+    the card changed').
 
 SENDING
     'mail compose <name> [<draft>]' makes a draft in

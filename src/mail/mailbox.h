@@ -165,8 +165,10 @@ typedef enum {
 // Look for the messages `text` (limit.h) holds for. NULL, or why not, with nothing changed. The
 // first limit takes 8 KB of HEAP_BULK, given back with it.
 const char *mailbox_limit_start(mailbox_t *mb, const char *text);
-// One pass: up to LIST_SCAN_ROWS messages' summaries; all of them at once if it needs none.
-mailbox_limit_t mailbox_limit_step(mailbox_t *mb);
+// One pass: up to LIST_SCAN_ROWS messages' summaries; all of them at once if it needs none. `keep`:
+// a message that is to be a row though it doesn't match (the cursor's as this pass is made, so that
+// a look nobody asked for doesn't put another one under it); 0 for none.
+mailbox_limit_t mailbox_limit_step(mailbox_t *mb, uint32_t keep);
 // The messages looked at, and those that nothing but their missing summary kept out (but for the
 // deleted and moved ones, which no sync could give one).
 void mailbox_limit_progress(const mailbox_t *mb, size_t *at, size_t *no_summary);

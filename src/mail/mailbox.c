@@ -785,7 +785,20 @@ static mail_limit_match_t limit_match(const mailbox_t *mb, const mail_rec_t *r,
     return mail_limit_match(mb->limit, &m);
 }
 
-mailbox_limit_t mailbox_limit_step(mailbox_t *mb) {
+// Message `uid` among the matches too, if the folder has it.
+static void match_add(mailbox_t *mb, uint32_t uid) {
+    const mail_rec_t *r = uid ? rec_find(mb, uid) : NULL;
+    uint32_t at = 0;
+    while (at < mb->match_n && mb->match[at] > uid)
+        at++;
+    if (!r || !is_row(r) || (at < mb->match_n && mb->match[at] == uid))
+        return;                                 // (so a match more has room: it is a record's)
+    memmove(&mb->match[at + 1], &mb->match[at], (mb->match_n - at) * sizeof(mb->match[0]));
+    mb->match[at] = uid;
+    mb->match_n++;
+}
+
+mailbox_limit_t mailbox_limit_step(mailbox_t *mb, uint32_t keep) {
     uint16_t want[LIST_SCAN_ROWS];              // the records whose summaries are to be looked at
     unsigned n = 0;
     if (!mb->looking)
@@ -817,6 +830,7 @@ mailbox_limit_t mailbox_limit_step(mailbox_t *mb) {
     }
     if (mb->look_i)
         return MAILBOX_LIMIT_MORE;
+    match_add(mb, keep);
     mb->looking = false;
     make_rows(mb);
     return MAILBOX_LIMIT_DONE;

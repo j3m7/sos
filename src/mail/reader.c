@@ -863,7 +863,9 @@ static void limit_step(reader_t *r) {
     }
     if (list_busy(l) || list_typing(l) || l->scr.drawing)
         return;
-    switch (mailbox_limit_step(r->mb)) {
+    // After a sync the cursor's message stays though it doesn't match any more (it was read, say):
+    // the next key is meant for it, and would act on another one.
+    switch (mailbox_limit_step(r->mb, r->limit_again ? cur : 0)) {
     case MAILBOX_LIMIT_MORE:
         return;
     case MAILBOX_LIMIT_FAILED:
@@ -1221,7 +1223,7 @@ static const char *const key_lines[] = {
     "In a message",
     "  Space, b, j, k, /   page, scroll, find",
     "  J, K           the next and the previous message",
-    "  d N F s r g m $ c t as in the list",
+    "  d N F s r g m $ c t l  as in the list",
     "  Left, q        back to the list",
     "",
     "In the folders",
@@ -1285,6 +1287,7 @@ static bool pager_key(fshost_t *h, void *arg, int key) {
     case '$':
     case 'c':
     case 't':
+    case 'l':
     case 'J':
     case 'K':
         fshost_close(h, key);
@@ -2366,6 +2369,8 @@ static void client_result(fshost_t *h, fslist_t *v, void *arg, int result) {
         start_sync(h, r);
     } else if (result == 'c') {
         open_browser(h, r, PICK_NONE);
+    } else if (result == 'l') {
+        ask_limit(r);
     } else if (result == 't') {
         size_t row;
         if (mailbox_find(r->mb, r->read_uid, &row)) {

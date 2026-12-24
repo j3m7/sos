@@ -264,6 +264,7 @@ uint64_t time_us_64(void) {
 
 static int size_rows = 24, size_cols = 80;      // what the terminal answers to a size query
 static unsigned frames;
+static size_t send_room;                        // when set: what a pass can send, less than a frame
 static bool detached;                           // the SSH channel was replaced and is not drawn to
 void fsterm_enter(shell_t *sh, fsterm_t *t) { (void)sh; (void)t; }
 void fsterm_ask_size(fsterm_t *t) { (void)t; }
@@ -293,9 +294,11 @@ void fsterm_send(shell_t *sh, fsterm_t *t, screen_t *scr) {
     static char out[65536];
     frames++;
     while (!screen_drawn(scr)) {
-        size_t n = screen_draw(scr, out, sizeof(out));
-        CHECK(n > 0);
+        size_t n = screen_draw(scr, out, send_room ? send_room : sizeof(out));
+        CHECK(n > 0 || send_room);
         t_feed(out, n);
+        if (send_room)
+            break;                                  // the rest of the frame another pass
     }
 }
 void fsterm_leave(shell_t *sh, screen_t *scr, bool cancel) { (void)sh; (void)scr; (void)cancel; }
@@ -480,6 +483,7 @@ static void fresh(void) {
     while (lock_held())
         mail_lock_release();
     low_memory = no_lookup = false;
+    send_room = 0;
     free_kb = 0;
     frames = 0;
     detached = false;
@@ -2242,6 +2246,11 @@ TEST(t_tags_and_semicolon_changes_all_the_tagged) {
     keys("T$");                                         // all are: one T is what untags them
     job_ends();
     CHECK(says("untag all (T) and try again: "));
+    keys("lsubject\r");                                 // a limit holds as much
+    keys("$");
+    job_ends();
+    CHECK(says("drop the limit (l) and the tags (T) and try again: "));
+    keys("l" ERASE "\r");
     keys("T");
     CHECK(!shows(t_rows - 1, "tagged"));
     keys("kkkkkkt");
@@ -2946,6 +2955,111 @@ TEST(a_sync_under_a_limit_brings_in_the_new_mail_that_matches) {
     CHECK(says("2 new messages"));                      // and not again
     keys("lsubject\r");
     CHECK(says("9 of 9"));
+    keys("q");
+    nothing_left();
+}
+
+// A message read under `~N` doesn't match any more: another shell's sync looks again, and what the
+// cursor is on stays, so the next key acts on it and not on the one below.
+TEST(a_sync_under_a_limit_leaves_the_cursors_message_under_it) {
+    for (unsigned own = 0; own < 2; own++) {
+        fresh();
+        folder(4);
+        server(4);
+        run_mail("mail");
+        keys("l~N\r");
+        keys("j\r");
+        keys("q");
+        CHECK(shows(cursor_row(), "Subject 3") && (eff(3) & IMAP_FLAG_SEEN));
+        server_add(5);
+        server_add(6);
+        if (own) {
+            keys("$");
+            job_ends();
+        } else {
+            another_shell_syncs();
+        }
+        idle();
+        CHECK(shows(0, "Subject 6") && shows(cursor_row(), "Subject 3"));
+        keys("d");
+        CHECK_EQ(state_rec(3)->state, MAIL_REC_DELETE);
+        CHECK_EQ(state_rec(2)->state, MAIL_REC_STORED);
+        keys("l\r");                                    // asked for: only what matches
+        CHECK(says("5 of 6"));
+        keys("q");
+        nothing_left();
+    }
+}
+
+TEST(l_in_an_open_message_goes_back_and_asks) {
+    fresh();
+    folder(3);
+    run_mail("mail");
+    keys("\r");
+    CHECK(row_with("Body of message 3") >= 0);
+    keys("l");
+    CHECK(says("Limit:") && row_with("Body of message") < 0);
+    keys("subject 2\r");
+    CHECK(says("1 of 3") && shows(0, "Subject 2"));
+    keys("q");
+    nothing_left();
+}
+
+// The rows don't change under a search or a number being typed; a limit that nothing matches doesn't read the folder again and again.
+TEST(a_look_waits_for_a_search_and_a_row_number) {
+    fresh();
+    folder(300);
+    run_mail("mail");
+    keys("lsubject 29");
+    poll("\r");
+    poll("5");                                          // a row's number
+    settle();
+    CHECK(shows(1, "Subject 299") && shows(12, "Subject 288"));
+    keys("\r");
+    CHECK(says("13 of 300"));                           // two words: 129 and 229 too
+    CHECK(shows(cursor_row(), "Subject 296"));          // row 5 of the list it was typed in
+    keys("l" ERASE "\r");
+    keys("lsubject 28");
+    poll("\r");
+    poll("/zzz\r");
+    bool whole = false;
+    for (int i = 0; i < 60; i++) {
+        poll(NULL);
+        whole |= strstr(t_line(t_rows - 1), "not found") != NULL;
+    }
+    CHECK(whole);
+    CHECK(shows(0, "Subject 289"));
+    keys("lzzz" ERASE ERASE "nobody\r");
+    CHECK(row_with("no message matches the limit") >= 0);
+    unsigned reads = fs_mem_calls(FS_MEM_READ);
+    for (int i = 0; i < 5; i++)
+        idle();
+    CHECK_EQ(fs_mem_calls(FS_MEM_READ), reads);
+    keys("q");
+    nothing_left();
+}
+
+TEST(a_look_through_a_full_folder_leaves_no_row_of_a_part_frame_without_its_summary) {
+    fresh();
+    for (uint32_t u = 1; u <= MAIL_STATE_MAX; u++) {
+        rec(u, MAIL_REC_STORED, 0);
+        idx_add(u);
+    }
+    write_state();
+    write_index();
+    run_mail("mail");
+    keys("lsubject 77");
+    send_room = 300;                                    // a frame takes several passes
+    poll("\r");
+    bool cleared = false;
+    for (int i = 0; i < 400; i++) {
+        poll(i == 1 ? CTRLL : NULL);                    // every row to be drawn again
+        cleared |= !shows(10, "Subject");
+        CHECK(row_with("(summary not read)") < 0);
+    }
+    CHECK(cleared);
+    CHECK(says("38 of 2000"));
+    send_room = 0;
     keys("q");
     nothing_left();
 }
@@ -4973,6 +5087,10 @@ TEST_MAIN(
     RUN(l_shows_the_messages_that_match_and_enter_on_nothing_shows_all);
     RUN(tags_a_limit_hides_are_changed_too_and_t_tags_the_rows_shown);
     RUN(a_sync_under_a_limit_brings_in_the_new_mail_that_matches);
+    RUN(a_sync_under_a_limit_leaves_the_cursors_message_under_it);
+    RUN(l_in_an_open_message_goes_back_and_asks);
+    RUN(a_look_waits_for_a_search_and_a_row_number);
+    RUN(a_look_through_a_full_folder_leaves_no_row_of_a_part_frame_without_its_summary);
     RUN(a_limit_stopped_at_any_pass_shows_every_message);
     RUN(a_folder_lost_by_the_server_meanwhile_is_not_changed);
     RUN(a_typed_move_asks_for_the_folders_standing_again);

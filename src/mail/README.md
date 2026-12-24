@@ -273,7 +273,8 @@ its flags, over a reload, and `mailbox_find()` finds only what is shown. What is
 not the list asks for it all: the tags (`mailbox_here()`), the count of new messages
 (`mailbox_newer()`). Text is looked for in the index, 64 messages a pass of the list
 (`JOB_LIMIT`, `limit_step()`): no lock, no hold on the card, and not while a frame is part out or a
-search runs, as it takes the summary cache. A sync's end looks again; whatever stops a look shows
+search runs, as it takes the summary cache. A sync's end looks again and keeps the cursor's message
+a row, so that no other one comes under it; whatever stops a look shows
 every message.
 
 `r`, `g` and `m` write. `r` and `g` (the list's, or the pager's, which closes first so the stack

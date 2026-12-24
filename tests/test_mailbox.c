@@ -1161,7 +1161,7 @@ static mailbox_limit_t limit_to(const char *words, unsigned *steps) {
     mailbox_limit_t is;
     unsigned n = 1;
     CHECK(mailbox_limit_start(mb, words) == NULL);
-    while ((is = mailbox_limit_step(mb)) == MAILBOX_LIMIT_MORE)
+    while ((is = mailbox_limit_step(mb, 0)) == MAILBOX_LIMIT_MORE)
         n++;
     if (steps)
         *steps = n;
@@ -1212,6 +1212,19 @@ TEST(a_limits_rows_are_those_that_match_and_stay_over_a_reload) {
     CHECK(mailbox_rows(mb) == 1 && mailbox_uid(mb, 0) == 100 && mailbox_newer(mb, 200) == 1);
     CHECK_EQ(limit_to(mailbox_limit(mb), NULL), MAILBOX_LIMIT_DONE);        // looked for again
     CHECK(mailbox_rows(mb) == 1 && mailbox_uid(mb, 0) == 201);
+    // One kept though it doesn't match: at either end, in the middle, one that does, none of ours.
+    static const uint32_t kept[] = {201, 1, 100, 95, 0, 500};
+    for (unsigned i = 0; i < 6; i++) {
+        bool ours = i < 3;
+        mailbox_limit_t is;
+        CHECK(mailbox_limit_start(mb, "5x") == NULL);
+        while ((is = mailbox_limit_step(mb, kept[i])) == MAILBOX_LIMIT_MORE) {}
+        CHECK_EQ(is, MAILBOX_LIMIT_DONE);
+        CHECK_EQ(mailbox_rows(mb), ours ? 21u : 20u);
+        CHECK(mailbox_find(mb, kept[i], &row) == (i < 4));
+        for (size_t k = 1; k < mailbox_rows(mb); k++)
+            CHECK(mailbox_uid(mb, k) < mailbox_uid(mb, k - 1));
+    }
     CHECK_EQ(limit_to("nobody", NULL), MAILBOX_LIMIT_DONE);
     CHECK(mailbox_rows(mb) == 0 && mailbox_near(mb, 5) == 0 && mailbox_uid(mb, 0) == 0);
     mailbox_tags_clear(mb);
@@ -1231,12 +1244,12 @@ TEST(a_limit_goes_with_a_reset_a_reload_under_way_or_an_index_that_fails) {
     write_index();
     CHECK_EQ(open_box(), MAILBOX_OK);
     size_t before = heap_tag_used(HEAP_MAIL);
-    CHECK_EQ(mailbox_limit_step(mb), MAILBOX_LIMIT_FAILED);     // none is looked for
+    CHECK_EQ(mailbox_limit_step(mb, 0), MAILBOX_LIMIT_FAILED);     // none is looked for
     CHECK(mailbox_limit_start(mb, "s1") == NULL);
-    CHECK_EQ(mailbox_limit_step(mb), MAILBOX_LIMIT_MORE);
+    CHECK_EQ(mailbox_limit_step(mb, 0), MAILBOX_LIMIT_MORE);
     CHECK_EQ(mailbox_rows(mb), 100u);                           // as they were until it is done
     CHECK_EQ(mailbox_reload(mb), MAILBOX_OK);
-    CHECK(mailbox_rows(mb) == 100 && mailbox_limit_step(mb) == MAILBOX_LIMIT_FAILED);
+    CHECK(mailbox_rows(mb) == 100 && mailbox_limit_step(mb, 0) == MAILBOX_LIMIT_FAILED);
     CHECK_EQ(heap_tag_used(HEAP_MAIL), before);
     CHECK_EQ(limit_to("s1x", NULL), MAILBOX_LIMIT_DONE);
     CHECK_EQ(mailbox_rows(mb), 1u);
