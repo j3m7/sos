@@ -79,7 +79,7 @@ few that change rarely, and nothing planned needs more than 4 KB.
 | Record | Holds | Longest | Left of 4,036 |
 |---|---|---|---|
 | **identity** | owner secret, console password, SSH host key, the WireGuard key the board made | 356 | 3,680 |
-| **system** | the rest of the configuration, `httpd on`, the console on the UART | 2,838 | 1,198 |
+| **system** | the rest of the configuration, `httpd on`, the console on the UART | 2,835 | 1,201 |
 | **network** | filter, routes, the tunnel's peer, addresses and DNS, an imported key | 533 (4 peers: about 1,050) | 3,503 |
 
 - **The identity** is sealed with the root secret, the other two with the root secret and the owner
@@ -170,12 +170,16 @@ The boot then writes the bad or older copy again from the good one. So:
 |---|---|---|---|
 | **identity** | a new board | no settings, and no sealed data opens. Like a new board it has no password: whoever is at the console can set it up as a new owner | the same, but `setup` refuses: only newer firmware or `config reset` ends it |
 | **system** | not set up | not set up; `setup` replaces it, cards still open | not set up |
-| **network** | the defaults | **closed**: no filter opening, no routes, no tunnel, until `fw reset` at the console | **closed**, until newer firmware or `config reset` |
+| **network** | the defaults | **closed**: no filter opening, no routes, no tunnel, until `fw reset` or `route reset` at the console | **closed**, until newer firmware or `config reset` |
 
 - **Newer** is a higher format number in the header, whether the record opens or not, and whatever
   opens but which this firmware can't take exactly: an unknown field, a longer list, a value out of
-  bounds. So nothing is dropped silently, and nothing is written over it. A new field can be marked
-  harmless to ignore; older firmware then uses the record and keeps the field.
+  bounds, something in a place that has no use yet. So nothing is dropped silently, and nothing is
+  written over it. A new field can be marked harmless to ignore; older firmware then uses the record
+  and keeps the field.
+- **What no firmware writes is damage:** a wrong length, a field twice, an unsealed secret, one part
+  of the password without the others; in the network record also an impossible address or port, and a
+  route or an interface's policy twice.
 - **So that an upgrade never reads an old record as newer:** the table and its bounds are the same
   in every build, bounds only ever widen, and retired field numbers stay in the table. What depends
   on the board, such as a pin that is taken, is checked where it is used.
@@ -184,8 +188,8 @@ The boot then writes the bad or older copy again from the good one. So:
   nothing is erased, repaired or offered for reset.
 - **A boot erases nothing just because it can't use it.** What an earlier owner left is erased only
   right before a new identity is made, whatever makes it, and never the unsealed record.
-- `fw reset` clears the filter alone, or the whole record if it is damaged. The board's own
-  WireGuard key survives.
+- `fw reset` clears the filter alone, `route reset` the routes, and either the whole record if it is
+  damaged; the command says so. The board's own WireGuard key survives.
 
 **Not protected against:** someone who can write the flash can put back an older pair of copies, or
 erase the network record alone, which gives its defaults. The first is so today, and only a counter
@@ -193,15 +197,16 @@ in hardware would change it.
 
 ## 6. One table, one way to save
 
-**The table** has a row for each setting: record, field number, type, bounds, default, secret or
-not, provisioned or not, longest list. Loading, saving, the bounds and the size check follow from
-it.
+**The table** has a row for each setting: field number, type, bounds, secret or not, in an unsealed
+record only or not, longest list. Loading, saving, the bounds and the size check follow from it. A
+setting at its default isn't stored: every default is zero, empty or off, and the host name's (`sos`)
+is put in by whoever loads. The rows are in `src/core/setrecords.c` and `src/net/net_settings.c`.
 
 **One call saves:** `settings_change(fn, arg)`, and the same for the network record. Commands don't
 see which record a setting is in.
 
 1. May this record be saved now? Not on trial, not if a health check forbids it, not over a damaged
-   or newer record (`setup` and `fw reset` may replace a damaged one, only `config reset` a newer
+   or newer record (`setup`, `fw reset` and `route reset` may replace a damaged one, only `config reset` a newer
    one).
 2. `fn` changes a copy, taken from the heap for the moment (up to 2.8 KB), and the bounds are
    checked.
@@ -241,7 +246,7 @@ converter would keep all the old readers and their tests, for three boards.
 | SSH host key | new: each computer refuses to connect until its old line is removed (`ssh-keygen -R`) |
 | WireGuard (dev-1, dev-3) | set up again, and the peer needs the new public key |
 | mail accounts | add them again, their passwords no longer open. The mail stays |
-| **an encrypted card** | the board can't open it any more. A PC still can, with the key shown when it was formatted. **Without that key, copy off what is wanted first.** Formatting it is the user's to do. dev-1's was encrypted on 2026-12-17; `sd info` tells |
+| **an encrypted card** | the board can't open it any more. A PC still can, with the key shown when it was formatted. **Without that key, copy off what is wanted first.** Formatting it is the user's to do. `sd info` tells: on 2026-12-24 dev-3's was encrypted, dev-1's plain, dev-2 had none. A plain card's files stay readable |
 
 - **Not by an update over the network:** the new firmware would find no settings, count as not well,
   and the board would go back. dev-3 gets this one over USB.
@@ -257,7 +262,9 @@ converter would keep all the old readers and their tests, for three boards.
    first save, repair, reset and provisioning; each byte damaged. A fuzzer for reading it.
 3. The table for the three records. A fuzzer for the fields.
 4. The change-over: boards, provisioning tool, `health`, the trial's and `update keep`'s checks
-   (§6). The old code is deleted. Runs on all three boards.
+   (§6). The old code is deleted. Runs on all three boards. Checked where they are used, not in the
+   table: the tunnel's peer name and addresses (`wg_conf.c`), a pin that is taken. The filter loads
+   on top of its own defaults; if its rules don't load, no saved policy is applied.
 5. Then the filter and the routes are built on it.
 
 ## 8. Decisions

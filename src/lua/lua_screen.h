@@ -4,7 +4,7 @@
 // sos.screen: a script draws a full screen by rows and reads keys, for menus and forms written in
 // Lua (sos-apps' widgets). The screen is core 0's: the script's job becomes a view of the
 // full-screen host (edit/fshost.h) while it is open, which keeps the rows the script sent, draws
-// the ones that changed (edit/screen.h) and queues the keys typed (lua_screen_view.h). This is the
+// the ones that changed (edit/screen.h) and queues the keys typed (script_screen_view.h). This is the
 // Lua side, on core 1: the screen object, its rows packed into requests to core 0, and the keys'
 // names. Pure Lua C API, so it's tested on the host with a fake core 0 (tests/test_lua_screen.c).
 //
