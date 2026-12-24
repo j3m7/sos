@@ -690,6 +690,11 @@ add_executable(test_lua_sleep test_lua_sleep.c)
 target_include_directories(test_lua_sleep PRIVATE ${SOS_ROOT}/src)
 add_test(NAME lua_sleep COMMAND test_lua_sleep)
 
+# src/lua/lua_http_ask.c: sos.http's request between the cores (docs/design/lua-arena.md §5.4).
+add_executable(test_lua_http_ask test_lua_http_ask.c ${SOS_ROOT}/src/lua/lua_http_ask.c)
+target_include_directories(test_lua_http_ask PRIVATE ${SOS_ROOT}/src)
+add_test(NAME lua_http_ask COMMAND test_lua_http_ask)
+
 # src/files/bigjob.c: one archive job (fetch, gunzip, tar...) at a time across all shells.
 add_executable(test_bigjob test_bigjob.c ${SOS_ROOT}/src/files/bigjob.c)
 target_include_directories(test_bigjob PRIVATE ${SOS_ROOT}/src)
@@ -1609,7 +1614,7 @@ if (EXISTS ${LUA_ROOT}/lua.h)
     endforeach()
     list(APPEND LUA_HOST_SOURCES ${SOS_ROOT}/src/lua/lstrlib_sos.c)
     add_library(lua_host STATIC ${LUA_HOST_SOURCES})
-    target_include_directories(lua_host PUBLIC ${LUA_ROOT})
+    target_include_directories(lua_host PUBLIC ${LUA_ROOT} PRIVATE ${SOS_ROOT}/src)
     target_compile_options(lua_host PRIVATE -w)     # Lua's own code, not ours to warn about
     target_link_libraries(lua_host PUBLIC m)
     add_executable(test_lua_complete test_lua_complete.c ${SOS_ROOT}/src/lua/lua_complete.c)

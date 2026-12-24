@@ -83,6 +83,10 @@ extern core1_pulse_t core1_pulse;
 bool core1_stack_take(void);
 const core1_mem_t *core1_memory_take(const core1_mem_want_t *want);
 void core1_memory_give(void);
+// Core 0, before it reads `len` bytes at an address the running task gave it: all of them are in
+// core 1's stack or the task's memory, or, for a task with no arena, whose data is on the shared
+// heap, in the heap. Nothing at all (len 0) is always fine.
+bool core1_owns(const void *p, size_t len);
 // Start a task of `kind` with `arg`: NULL, or why not ("core 1 is running lua"). If core 1 is
 // parked, its stack is taken from the heap (leaving the reserve) and it is launched, and this
 // waits up to 100 ms for it to accept flash lockouts.

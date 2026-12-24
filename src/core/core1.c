@@ -131,6 +131,23 @@ void core1_memory_give(void) {
     }
 }
 
+static bool within(uintptr_t p, size_t len, uintptr_t start, size_t size) {
+    return p >= start && p - start <= size && len <= size - (p - start);
+}
+
+bool core1_owns(const void *ptr, size_t len) {
+    extern char __end__, __HeapLimit;
+    uintptr_t p = (uintptr_t)ptr;
+    if (!len)
+        return true;
+    if (within(p, len, (uintptr_t)stack, stack ? CORE1_STACK : 0) ||
+        within(p, len, (uintptr_t)memory.block, memory.block ? memory.block_len : 0))
+        return true;
+    if (memory.arena)
+        return within(p, len, (uintptr_t)memory.arena, memory.arena_len);
+    return within(p, len, (uintptr_t)&__end__, (uintptr_t)&__HeapLimit - (uintptr_t)&__end__);
+}
+
 const char *core1_start(const core1_kind_t *k, void *arg) {
     static char busy[48];
     if (core1_task.state != CORE1_IDLE) {
