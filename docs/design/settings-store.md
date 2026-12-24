@@ -195,6 +195,11 @@ they don't save settings. `sd format` asks only if there is no identity yet.
 that was usable before and isn't now counts as "not well", so the board goes back: otherwise it
 could keep firmware that nobody can reach.
 
+`update keep` refuses such firmware too, and any that finds no owner secret where the one before had
+one: `update: not kept: this firmware can't read the settings the one before had; 'update back'
+returns to it`. Missing Wi-Fi or keys alone don't refuse it. (`updrun_keep()`, with the test the
+trial uses; a case beside `an_image_that_lost_the_settings` in `tests/test_updrun.c`.)
+
 ## 7. The change-over
 
 **Each of the three boards is provisioned again over USB**, and no code reads the old formats. A
@@ -224,7 +229,8 @@ converter would keep all the old readers and their tests, for three boards.
 2. The record, used by nothing yet. Tests: a power cut at every byte and every erase of a save,
    first save, repair, reset and provisioning; each byte damaged. A fuzzer for reading it.
 3. The table for the three records. A fuzzer for the fields.
-4. The change-over: boards, provisioning tool, `health`, the trial's check of the network record.
+4. The change-over: boards, provisioning tool, `health`, the trial's and
+   `update keep`'s checks (§6).
    The old code is deleted. Runs on all three boards.
 5. Then the filter and the routes are built on it.
 
