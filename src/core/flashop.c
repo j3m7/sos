@@ -20,6 +20,7 @@ typedef struct {
 } timed_t;
 
 static flashop_stats_t stats;
+static bool holding;
 #ifdef SOS_TEST_COMMANDS
 static flashop_probe_t probe;
 static void (*pre_hook)(void);
@@ -53,7 +54,12 @@ static void timed(void *arg) {
     t->us = (uint32_t)(time_us_64() - t0);
 }
 
-bool flashop_run(void (*fn)(void *), void *param) {
+void flashop_hold(bool on) { holding = on; }
+bool flashop_holding(void) { return holding; }
+
+bool flashop_run(flashop_store_t store, void (*fn)(void *), void *param) {
+    if (holding && flashop_store_held(store))
+        return false;                   // the caller says so, if someone asked for the write
     timed_t t = { fn, param, 0 };
     bad_source = false;
 #ifdef SOS_TEST_COMMANDS

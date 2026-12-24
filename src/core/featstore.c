@@ -33,7 +33,7 @@ static const uint8_t *slot_read(void *ctx, unsigned slot) {
 
 static bool slot_write(void *ctx, unsigned slot, const void *data, size_t len) {
     (void)ctx;
-    return persistent && flashslot_write(FLASHLAYOUT_FEATURES_OFFSET(slot), data, len);
+    return persistent && flashslot_write(FLASHOP_FEATURES, FLASHLAYOUT_FEATURES_OFFSET(slot), data, len);
 }
 
 void featstore_init(void) {
@@ -97,6 +97,8 @@ static const char *load(uint8_t *list, size_t cap, size_t *len, bool *lost) {
 }
 
 static const char *save(const uint8_t *list, size_t len) {
+    if (flashop_holding())
+        return FLASHOP_HELD_TEXT;
     // Sealing is new encrypted data, as for the configuration (core/settings.c).
     if (health_gate(HEALTH_GATE_CRYPTO))
         return "a health check failed (see `health`)";
