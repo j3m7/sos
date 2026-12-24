@@ -35,9 +35,23 @@ static void show_other(shell_t *sh, slot_id_t slot) {
         shell_printf(sh, "an image that doesn't say its version\n");
 }
 
-void update_command(shell_t *sh, char *args) {
-    if (args && *args) {
-        shell_eprintf(sh, "usage: update\n");
+#ifdef SOS_UPDATE_INSTALL
+#define USAGE "usage: update [install <file>]\n"
+#else
+#define USAGE "usage: update\n"
+#endif
+
+void update_command(shell_t *sh, int argc, char **argv) {
+#ifdef SOS_UPDATE_INSTALL
+    if (argc == 3 && !strcmp(argv[1], "install") && argv[2][0]) {
+        update_install(sh, argv[2]);
+        return;
+    }
+#endif
+    (void)argv;
+    if (argc > 1) {
+        shell_eprintf(sh, USAGE);
+        shell_job_failed(sh);
         return;
     }
     slot_id_t at = slot_running();

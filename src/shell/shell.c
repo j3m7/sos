@@ -3158,7 +3158,7 @@ static const shell_cmd_t commands[] = {
 #endif
     {"bootkey", run_bootkey, NULL, NULL, 0},
 #if SOS_BOARD_PLUS2
-    {"update", update_command, NULL, NULL, SHELL_ROOT},
+    {"update", NULL, update_command, NULL, SHELL_ROOT | UPDATE_FLAGS},
 #endif
     {"rootsecret", run_rootsecret, NULL, rootsecret_words, 0},
     {"key", key_command, NULL, key_words, 0},

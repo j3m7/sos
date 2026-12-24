@@ -847,6 +847,12 @@ add_executable(test_updwrite test_updwrite.c ${SOS_ROOT}/src/core/updwrite.c
                ${SOS_ROOT}/src/core/updimg.c ${SOS_ROOT}/src/core/bootkey.c)
 target_include_directories(test_updwrite PRIVATE ${SOS_ROOT}/src)
 add_test(NAME updwrite COMMAND test_updwrite)
+
+# src/core/updrules.c: which images `update install` takes.
+add_executable(test_updrules test_updrules.c ${SOS_ROOT}/src/core/updrules.c
+    ${SOS_ROOT}/src/core/slot.c ${SOS_ROOT}/src/core/bootkey.c)
+target_include_directories(test_updrules PRIVATE ${SOS_ROOT}/src)
+add_test(NAME updrules COMMAND test_updrules)
 add_test(NAME slots_agree COMMAND ${CMAKE_COMMAND} -DROOT=${SOS_ROOT}
          -P ${CMAKE_CURRENT_SOURCE_DIR}/slots_test.cmake)
 

@@ -950,6 +950,21 @@ if (SOS_PSRAM_TEST)
     endif()
 endif()
 
+# `update install` (docs/design/ota.md), on a Plus 2 W: off until the installed image is started on
+# trial and goes back by itself when it doesn't confirm.
+option(SOS_UPDATE_INSTALL "Add update install, not finished yet (Plus 2 W)" OFF)
+if (SOS_UPDATE_INSTALL)
+    if (NOT SOS_BOARD_FAMILY STREQUAL "plus2")
+        message(FATAL_ERROR "SOS_UPDATE_INSTALL needs a Plus 2 W board (this is ${SOS_BOARD_FAMILY})")
+    endif()
+    if (NOT SOS_HAVE_FILES)
+        message(FATAL_ERROR "SOS_UPDATE_INSTALL needs a carrier with an SD card")
+    endif()
+    target_sources(sos PRIVATE src/shell/update_install.c src/core/updimg.c src/core/updrules.c
+        src/core/updwrite.c src/core/k256.c)
+    target_compile_definitions(sos PRIVATE SOS_UPDATE_INSTALL=1)
+endif()
+
 # Test builds only (#546): -DSOS_TEST_CYW43_INIT_FAIL=ON doesn't start the Wi-Fi chip's driver,
 # as if its init had failed, so the board run can see SOS boot on without the network.
 option(SOS_TEST_CYW43_INIT_FAIL "TEST ONLY: the Wi-Fi chip's driver doesn't start" OFF)
