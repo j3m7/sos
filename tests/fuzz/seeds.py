@@ -1064,7 +1064,10 @@ def lua_bridge():
     text, code, prompt, background, schedule, user, piped = (
         bytes([n]) for n in (0, 1, 2, 3, 5, 0x0d, 0x41))
     word, opened = raw(b"hello"), code + shell + screen(1) + shell * 2 + size + shell * 2
-    uids = raw(struct.pack("<II", 11, 12) + b"x\0")
+    def move(n):                                    # two UIDs and a target: whole for n = 2
+        return (bytes([5, types.index("MAIL_MOVE"), paths["/f.lua"], n, 96]) + struct.pack("<I", 10) +
+                bytes([0, 0, 0]) + raw(struct.pack("<II", 11, 12) + b"x\0"))
+
     draw = raw(b"\3\1\0\2\0" b"\0\0\6\0\0\1\1hey" b"\1\0\3\0two")
     for name, data in {
         "screen": opened + screen(2, size=6, data=draw) + shell * 2 + key(97) + screen(3, arg=9) +
@@ -1104,12 +1107,12 @@ def lua_bridge():
                     b"".join(req(t) + poll * 2 for t in ("RESOLVE", "SCAN", "PING")) +
                     req("REBOOT") + poll,
         "user-schedule": user + req("REBOOT") + poll + req("INFO", off=2) + poll + out(9) + end + poll,
-        "mail": code + (req("MAIL_LIST") + poll) * 2 + req("MAIL_MOVE", off=2, size=10, data=uids) +
-                poll * 4 + req("MAIL_MOVE", off=3, size=10, data=uids) + poll + end + both,
-        "mail-ctrl-c": code + req("MAIL_MOVE", off=2, size=10, data=uids) + both + ctrl_c + both + end + both,
-        "mail-ends-moving": code + req("MAIL_MOVE", off=2, size=10, data=uids) + poll + end + both,
-        "mail-cut-moving": background + req("MAIL_MOVE", off=2, size=10, data=uids) + poll + cut + poll,
-        "mail-shell-gone": code + req("MAIL_MOVE", off=2, size=10, data=uids) + both + gone + both + end + poll,
+        "mail": code + (req("MAIL_LIST") + poll) * 2 + move(2) +
+                poll * 4 + move(3) + poll + end + both,
+        "mail-ctrl-c": code + move(2) + both + ctrl_c + both + end + both,
+        "mail-ends-moving": code + move(2) + poll + end + both,
+        "mail-cut-moving": background + move(2) + poll + cut + poll,
+        "mail-shell-gone": code + move(2) + both + gone + both + end + poll,
         "wall-time": text + req("WALL", data=word) + both + req("TIME") + both +
                      (req("TIMESYNC") + both) * 2 + end + both,
         "stop-output-stalled": code + shell + out(120) + no_room + lua_stop + end + late + poll * 2 +

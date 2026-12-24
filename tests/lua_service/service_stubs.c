@@ -378,6 +378,10 @@ size_t script_mail_list(const script_mail_req_t *q, uint8_t *out, size_t cap, co
 }
 bool script_mail_move(const script_mail_req_t *q, uint8_t *out, size_t cap, size_t *len, const char **err) {
     static script_mail_ask_t a;
+    if (core1_stop_asked()) {
+        fprintf(stderr, "a stopped script's move goes on\n");
+        abort();
+    }
     *len = 0;
     *err = NULL;
     if (!mail_passes) {
