@@ -1,6 +1,6 @@
 # Settings storage: design note
 
-Status (2026-12-24): proposed, nothing built. The decisions wanted are in §8.
+Status: decided by the user on 2026-12-24 (§8), nothing built yet. The steps are in §7.
 
 The user allows a break of the stored format and prefers a clean store to compatibility while only
 development boards exist. This note replaces the storage part of
@@ -203,7 +203,8 @@ it.
 
 If anything fails, nothing has changed, neither in flash nor in use. **Except for turning off and
 taking away:** `wg off`, `httpd off`, a removed key or user take effect at once even if they can't
-be saved, and the command says that they come back with a restart. What a failed write leaves is in §5.
+be saved, and the command says that they come back with a restart. What a failed write
+leaves is in §5.
 
 **Commands that do more than save**, such as `user add` (a home on the card) or `group add` (a
 number that files then carry), must ask question 1 before they start. They get a flag beside
@@ -249,14 +250,13 @@ converter would keep all the old readers and their tests, for three boards.
 2. The record, used by nothing yet. Tests: a power cut at every byte and every erase of a save,
    first save, repair, reset and provisioning; each byte damaged. A fuzzer for reading it.
 3. The table for the three records. A fuzzer for the fields.
-4. The change-over: boards, provisioning tool, `health`, the trial's and
-   `update keep`'s checks (§6).
-   The old code is deleted. Runs on all three boards.
+4. The change-over: boards, provisioning tool, `health`, the trial's and `update keep`'s checks
+   (§6). The old code is deleted. Runs on all three boards.
 5. Then the filter and the routes are built on it.
 
 ## 8. Decisions
 
-| # | Question | Recommendation |
+| # | Question | Decided (2026-12-24), as recommended |
 |---|---|---|
 | 1 | One larger record, several, or a log | **Three records** (§3, §4) |
 | 2 | Two identical copies, or the new state and the one before | **Identical**: damage can be told, and nothing old comes back, for 45 ms more a save (§5) |
