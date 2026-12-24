@@ -1352,16 +1352,17 @@ void lua_host_poll(bool main_loop) {
     }
 }
 
-// Copy the script's output to the shell, as much as its channel takes now.
+// Copy the script's output to the shell, as much as its channel takes now. Only what was there on
+// entry, as in bg_drain().
 static void drain(shell_t *sh) {
-    for (;;) {
-        __dmb();
-        uint32_t avail = out_waiting();
+    __dmb();
+    uint32_t left = out_waiting();
+    while (left) {
         int space = shell_write_space(sh) / 2;  // room for "\n" -> "\r\n"
-        if (!avail || space <= 0)
-            break;
+        if (space <= 0)
+            return;
         uint32_t start = lua_out_tail % LUA_OUT_SIZE;
-        uint32_t n = avail;
+        uint32_t n = left;
         if (n > LUA_OUT_SIZE - start)
             n = LUA_OUT_SIZE - start;           // up to the end of the ring
         if (n > (uint32_t)space)
@@ -1369,8 +1370,12 @@ static void drain(shell_t *sh) {
         shell_write(sh, lua_job.out + start, n);
         __dmb();
         lua_out_tail += n;
+        left -= n;
         __sev();                                // core 1 may be waiting for room
     }
+    __dmb();
+    if (out_waiting())                          // written meanwhile: the next pass, at once
+        loop_due_now();
 }
 
 // sos.stdin's request, from the script's own step: the shell then knows the script is the command

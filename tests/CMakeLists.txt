@@ -471,6 +471,11 @@ add_executable(test_core1_regions test_core1_regions.c ${SOS_ROOT}/src/core/core
 target_include_directories(test_core1_regions PRIVATE ${SOS_ROOT}/src)
 add_test(NAME core1_regions COMMAND test_core1_regions)
 
+# src/core/core1_stoprule.c: when a task that ignores a stop is cut off (lua-arena.md §5.7).
+add_executable(test_core1_stoprule test_core1_stoprule.c ${SOS_ROOT}/src/core/core1_stoprule.c)
+target_include_directories(test_core1_stoprule PRIVATE ${SOS_ROOT}/src)
+add_test(NAME core1_stoprule COMMAND test_core1_stoprule)
+
 # src/core/fault_rule.[ch]: which hard faults end only core 1's task, and their text (§5.6).
 add_executable(test_fault_rule test_fault_rule.c ${SOS_ROOT}/src/core/fault_rule.c)
 target_include_directories(test_fault_rule PRIVATE ${SOS_ROOT}/src)
@@ -1695,10 +1700,13 @@ if (EXISTS ${LUA_ROOT}/lua.h)
     sos_check_lstrlib(${LUA_ROOT})
     set(LUA_HOST_SOURCES)
     foreach(f lapi lcode lctype ldebug ldo ldump lfunc lgc llex lmem lobject lopcodes lparser
-              lstate lstring ltable ltm lundump lvm lzio lauxlib lbaselib ltablib lmathlib)
+              lstate lstring ltable ltm lundump lvm lzio lauxlib lbaselib ltablib lmathlib loadlib)
         list(APPEND LUA_HOST_SOURCES ${LUA_ROOT}/${f}.c)
     endforeach()
-    list(APPEND LUA_HOST_SOURCES ${SOS_ROOT}/src/lua/lstrlib_sos.c)
+    list(APPEND LUA_HOST_SOURCES ${SOS_ROOT}/src/lua/lstrlib_sos.c ${SOS_ROOT}/src/lua/lua_libtick.c)
+    # The loops of ltablib.c and loadlib.c check for a stop, as in the firmware (src/lua/lua_libtick.h).
+    set_source_files_properties(${LUA_ROOT}/ltablib.c ${LUA_ROOT}/loadlib.c PROPERTIES COMPILE_OPTIONS
+        "-include;${SOS_ROOT}/src/lua/lua_libtick.h")
     add_library(lua_host STATIC ${LUA_HOST_SOURCES})
     target_include_directories(lua_host PUBLIC ${LUA_ROOT} PRIVATE ${SOS_ROOT}/src)
     target_compile_options(lua_host PRIVATE -w)     # Lua's own code, not ours to warn about
