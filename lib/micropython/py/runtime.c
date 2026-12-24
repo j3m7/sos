@@ -1404,9 +1404,6 @@ mp_obj_t mp_iternext_allow_raise(mp_obj_t o_in) {
 // may raise other exceptions
 mp_obj_t mp_iternext(mp_obj_t o_in) {
     mp_cstack_check(); // enumerate, filter, map and zip can recursively call mp_iternext
-    #ifdef MICROPY_ITERNEXT_HOOK // Changed by SOS (SOS-CHANGES.md): sum(range(1 << 60)) can be stopped
-    MICROPY_ITERNEXT_HOOK
-    #endif
     const mp_obj_type_t *type = mp_obj_get_type(o_in);
     if (TYPE_HAS_ITERNEXT(type)) {
         MP_STATE_THREAD(stop_iteration_arg) = MP_OBJ_NULL;

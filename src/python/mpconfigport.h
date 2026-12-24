@@ -36,8 +36,7 @@ typedef long mp_off_t;
 void py_hook(void);                     // py_run.c
 void py_enter_hook(void);
 #define MICROPY_VM_HOOK_LOOP            py_hook();
-#define MICROPY_VM_HOOK_INIT            py_enter_hook();
-#define MICROPY_ITERNEXT_HOOK           py_enter_hook();        // SOS's: a built-in's loop over an iterator
+#define MICROPY_CSTACK_CHECK_HOOK       py_enter_hook();        // SOS's: in every call, recursion and iterator
 
 // What a script must not reach (§6): raw memory, and code SOS didn't compile. py_run.c refuses to
 // compile with one of these on, whatever a later version's defaults are.

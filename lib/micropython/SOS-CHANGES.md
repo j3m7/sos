@@ -91,7 +91,8 @@ These had no check, and core 1's stack is 32 KB. Each now raises `RuntimeError`.
 | File | Change |
 |---|---|
 | `py/gc.c` | Built with ASan, the heap's free blocks, and what a block has past the size asked for, are poisoned. The heap is one block of `malloc()`'s, so without this an access past an object isn't seen. Nothing in other builds |
-| `py/runtime.c` | `MICROPY_ITERNEXT_HOOK`, on each item taken from an iterator. SOS looks there for a stop, or `sum(range(1 << 60))` would run until core 1 is stopped by force |
+| `py/cstack.c` | `MICROPY_CSTACK_CHECK_HOOK`, with every check of the stack: a function's start, each item taken from an iterator, each level of a recursion. SOS looks there for a stop, or `sum(range(1 << 60))` would run until core 1 is stopped by force |
+| `py/objtuple.c`, `py/objset.c` | A hash is summed unsigned |
 
 ### Known upstream
 

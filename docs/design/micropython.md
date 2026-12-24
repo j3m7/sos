@@ -121,7 +121,7 @@ but names. It is reviewed as a move: one commit of renames, then the seams. It t
 ## 5. Stopping, and faults
 
 - **The check** is at the interpreter's own hooks, run at each branch and on entering a function
-  (`MICROPY_VM_HOOK_LOOP`, `MICROPY_VM_HOOK_INIT`; a script without a loop never branches): it
+  (`MICROPY_VM_HOOK_LOOP`, `MICROPY_CSTACK_CHECK_HOOK`; a script without a loop never branches): it
   adds to the heartbeat and looks at `core1_stop_asked()`. It needs no timer interrupt, though
   `sleep` uses core 1's alarm as Lua's does.
 - **Two stages.** A stop first raises `KeyboardInterrupt`, which Python programs expect and which
@@ -136,9 +136,10 @@ but names. It is reviewed as a move: one commit of renames, then the seams. It t
   for the rest of the session. Timers are SOS's (§7). Without it both stages work: tried on the PC,
   the first with a `finally`, the second against `while True: try: ... except: pass`, after which
   the interpreter ran the next code normally.
-- **One long C call sees neither:** a huge multiplication, sorting a big list, or a regular expression
-  that backtracks. A built-in fed by an iterator (`sum(range(10**12))`) does see them, by a check that
-  SOS's copy has on each item (`MICROPY_ITERNEXT_HOOK`).
+- **One long C call sees neither:** a huge multiplication, say. One that recurses or takes items from an iterator
+  does see them (a regular expression that backtracks, printing lists nested in lists,
+  `sum(range(10**12))`), as SOS's copy looks with every check of the stack
+  (`MICROPY_CSTACK_CHECK_HOOK`).
   The hard stop of lua-arena.md §5.7 ends it after 10 s, as for Lua. In Python this is easier to
   write by accident.
 - **What is left open** is closed by core 0's end-of-script path, as after a Lua error. Text a script
