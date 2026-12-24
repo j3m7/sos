@@ -60,7 +60,8 @@
 # they are either way.
 #
 # A board can take longer to show up in BOOTSEL than picotool waits (about 6 s). picotool then
-# stops before it writes anything; this waits for the board, by its serial, and loads once more.
+# stops before it writes anything; this waits for the board, by its serial, and loads once more
+# (tools/board/load.sh).
 #
 #   -n  check only: say what would happen, send nothing to the board
 #   -w  where to build the helper (default: a temporary directory)
@@ -267,73 +268,12 @@ fi
 command -v picotool >/dev/null || { echo "picotool not found" >&2; exit 1; }
 # -f: reboot a running board into BOOTSEL for the load. -v: verify. -x: run it afterwards.
 # The copy is what was checked above, so it is what is loaded; flash is mapped at 0x10000000.
-# Upper case, as the board reports it.
 # The board found in boards.conf (named or attached), else the one named, if any.
-ser=()
 serial=${serial:-${SOS_FLASH_SERIAL:-}}
-[[ -n $serial ]] && ser=(--ser "${serial^^}")
 
-# in_bootsel: whether the board is on USB in its bootloader, read from sysfs as boards.sh does.
-in_bootsel() {
-    local d
-    for d in "${SOS_USB_DEVICES:-/sys/bus/usb/devices}"/*/; do
-        [[ $(cat "$d/idVendor" "$d/idProduct" "$d/serial" 2>/dev/null | tr -s '[:space:]' ' ') == \
-            "2e8a 000f ${serial^^} " ]] && return 0
-    done
-    return 1
-}
-
-# load_once <options...>: `picotool load` for this board. 0: loaded. 1: the load never began, so
-# nothing was written: the board was too late for picotool, which then either fails ("Despite the
-# reboot attempt, no accessible ... devices") or, with the board's firmware still on USB, ends with
-# status 0 all the same. A load that began says "Loading into". Any other failure may have written
-# something, and ends the run.
-load_once() {
-    local status said st
-    rm -f "$work/load.log"
-    picotool load "$@" "${ser[@]}" | tee "$work/load.log"
-    st=("${PIPESTATUS[@]}")
-    status=${st[0]}
-    said=$(tr -s '[:space:]' ' ' < "$work/load.log")        # picotool wraps its lines
-    if [[ $said == *"Loading into "* ]]; then
-        [[ $status -eq 0 ]] || exit "$status"
-        return 0
-    fi
-    if [[ ${st[1]} -ne 0 ]]; then
-        echo "flash: picotool's output couldn't be kept in $work/load.log, so whether it loaded" \
-            "isn't known (picotool's status: $status). Look at the board, then flash again." >&2
-        exit 1
-    fi
-    [[ $status -eq 0 || $said == *"Despite the reboot attempt, no accessible"* ]] || exit "$status"
-    return 1
-}
-
-# load <options...>: load_once, and once more if the board came up too late.
-# SOS_FLASH_BOOTSEL_WAIT: how long to wait for it, in seconds (the tests').
-load() {
-    local end
-    load_once "$@" && return
-    if [[ -z $serial ]]; then
-        echo "flash: picotool ended without loading: the board wasn't in BOOTSEL in time." \
-            "Nothing was written." >&2
-        exit 1
-    fi
-    echo "flash: picotool stopped looking for the board before it wrote anything; waiting for" \
-        "${serial^^} in BOOTSEL"
-    end=$((SECONDS + ${SOS_FLASH_BOOTSEL_WAIT:-20}))
-    until in_bootsel; do
-        if ((SECONDS >= end)); then
-            echo "flash: ${serial^^} didn't show up in BOOTSEL. Nothing was written." >&2
-            exit 1
-        fi
-        sleep 0.5
-    done
-    sleep 1                             # udev: until this user may open it
-    echo "flash: it is there now; loading once more"
-    load_once "$@" && return
-    echo "flash: picotool didn't find it again. Nothing was written." >&2
-    exit 1
-}
+# load <options...>: `picotool load` for this board; waits for one that is slow to reboot.
+# shellcheck source=/dev/null
+. "$root/tools/board/load.sh"
 
 if [[ -n $slots ]]; then
     # One file from the start of flash: the table, blank up to slot A, the image. Then slot B's

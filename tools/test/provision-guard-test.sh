@@ -4,9 +4,10 @@
 #
 # Test of the board checks in tools/provision.sh (#478), from boards.conf: the slot of a shared
 # board and its min-image, for the board named or the one listed board attached with none named,
-# and a person's own take of the slot at a terminal (script(1)). Every run is a dry run (-n),
-# against a boards.conf, a repository, a slot directory and a USB device list of the test's own,
-# so no board is needed or touched. Exits with the number of failed checks.
+# and a person's own take of the slot at a terminal (script(1)). Every run is a dry run (-n), but
+# those with a stand-in picotool at the end, against a boards.conf, a repository, a slot directory
+# and a USB device list of the test's own, so no board is needed or touched. Exits with the
+# number of failed checks.
 #
 # Usage: tools/test/provision-guard-test.sh
 
@@ -147,6 +148,60 @@ sum=$(sha256sum "$tmp/roots.pem" | cut -c1-64 | tr a-f A-F | sed 's/../&:/g; s/:
 run 0 "File SHA-256: $sum" "roots_file beside the file" SOS_BOARDS_CONF="$tmp/absent" --
 printf 'roots_file = gone.pem\n' > "$tmp/provision.conf"
 run 1 "gone.pem: No such file" "roots_file missing" SOS_BOARDS_CONF="$tmp/absent" --
+
+# For real, with a stand-in picotool: a board that is late in BOOTSEL is waited for and loaded once
+# more, and "provisioned" is said only when the load happened (tools/board/load.sh; its other cases
+# are in flash-guard-test.sh). FAKE_LATE=<n>: the first n loads end with FAKE_STATUS and no load;
+# FAKE_SHOWS: the board shows up in BOOTSEL then. As the real one, it restarts the board after a load
+# only if the board wasn't in BOOTSEL when it began.
+printf 'hostname = sos-test\n' > "$tmp/provision.conf"
+mkdir -p "$tmp/bin" "$tmp/usb-late/1-4"
+cat > "$tmp/bin/picotool" <<FAKE
+#!/usr/bin/env bash
+echo "\$*" >> "$tmp/calls"
+if [[ \$(wc -l < "$tmp/calls") -le \${FAKE_LATE:-0} ]]; then
+    [[ \$FAKE_STATUS -eq 0 ]] ||
+        printf '%s\n' "Despite the reboot attempt, no accessible RP-series devices in BOOTSEL mode" "were found"
+    [[ \${FAKE_SHOWS:-} ]] && echo 000f > "$tmp/usb-late/1-4/idProduct"
+    exit "\$FAKE_STATUS"
+fi
+if [[ \$1 == reboot ]]; then
+    [[ "\$*" == "reboot --ser $plus" ]] || exit 9
+    exit "\${FAKE_REBOOT_STATUS:-0}"
+fi
+echo "Loading into Flash:   [====]  100%"
+[[ \${FAKE_LOAD_STATUS:-0} -eq 0 ]] || exit "\$FAKE_LOAD_STATUS"
+[[ \$(cat "$tmp/usb-late/1-4/idProduct") == 000f ]] ||
+    printf '%s\n' "" "The device was asked to reboot back into application" "mode."
+FAKE
+chmod +x "$tmp/bin/picotool"
+real() {        # real <expected status> <picotool's commands> <text> <description> [VAR=value...]
+    local want=$1 steps=$2 text=$3 what=$4 out status=0 n got
+    shift 4
+    rm -f "$tmp/calls"
+    echo 2e8a > "$tmp/usb-late/1-4/idVendor"
+    echo "${state:-0009}" > "$tmp/usb-late/1-4/idProduct"
+    echo "$plus" > "$tmp/usb-late/1-4/serial"
+    out=$(env PATH="$tmp/bin:$PATH" "$T" SOS_USB_DEVICES="$tmp/usb-late" SOS_FLASH_BOOTSEL_WAIT=2 \
+          "$@" timeout 120 "$prov" -w "$tmp/work" -s $plus "$tmp/provision.conf" 2>&1 < /dev/null) ||
+        status=$?
+    n=$(grep -c "^load -v --ignore-partitions .* -o 0x10ffd000 -f --ser $plus\$" "$tmp/calls")
+    got=$(cut -d' ' -f1 "$tmp/calls" | xargs)
+    if [[ $status -ne $want || $got != "$steps" || $n -ne $(grep -o load <<< "$steps" | wc -l) || $out != *"$text"* ||
+          ( $want -ne 0 && $out == *"provisioned board"* ) ]]; then
+        echo "FAIL: $what: status $status (wanted $want), picotool: $got (wanted $steps), output:"
+        echo "$out" | sed 's/^/    /'
+        failed=$((failed + 1))
+    fi
+}
+real 0 "load" "provisioned board $plus" "a load"
+state=000f real 0 "load reboot" "provisioned board $plus" "a board in BOOTSEL already"
+state=000f real 1 "load reboot" "was written to board $plus, but it couldn't be restarted" "a failed restart" \
+    FAKE_REBOOT_STATUS=3
+real 0 "load load reboot" "provisioned board $plus" "a late board" FAKE_LATE=1 FAKE_STATUS=249 FAKE_SHOWS=1
+real 0 "load load reboot" "loading once more" "status 0 without a load" FAKE_LATE=1 FAKE_STATUS=0 FAKE_SHOWS=1
+real 1 "load" "Nothing was written" "status 0 without a load, and never there" FAKE_LATE=1 FAKE_STATUS=0
+real 7 "load" "Loading into" "a load that failed half way" FAKE_LOAD_STATUS=7 FAKE_SHOWS=1
 
 if [[ $failed -eq 0 ]]; then
     echo "provision guard: all checks passed"

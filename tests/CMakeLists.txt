@@ -1879,6 +1879,11 @@ if (EXISTS ${LUA_ROOT}/lua.h)
     target_include_directories(test_lua_fp_pool PRIVATE ${SOS_ROOT}/src)
     add_test(NAME lua_fp_pool COMMAND test_lua_fp_pool)
 
+    # src/lua/lua_inttext.c: Lua's integers come out as snprintf writes them.
+    add_executable(test_lua_inttext test_lua_inttext.c ${SOS_ROOT}/src/lua/lua_inttext.c)
+    target_include_directories(test_lua_inttext PRIVATE ${SOS_ROOT}/src)
+    add_test(NAME lua_inttext COMMAND test_lua_inttext)
+
     # src/lua/lua_numeral.c: the float conversion Lua uses converts numerals up to a length only.
     add_executable(test_lua_numeral test_lua_numeral.c ${SOS_ROOT}/src/lua/lua_numeral.c)
     target_include_directories(test_lua_numeral PRIVATE ${SOS_ROOT}/src)
