@@ -354,6 +354,7 @@ set(SOS_SOURCES
     src/core/consoleonly.c
     src/core/consoleonly_board.c
     src/shell/shell.c
+    src/shell/update_cmd.c
     src/shell/pin_cmd.c
     src/shell/clear_cmd.c
     src/shell/pin_board.c

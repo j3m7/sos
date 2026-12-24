@@ -345,6 +345,9 @@ before anything is sent: the image's signing key against the keys this machine's
 terminal gets it for the flash, a script names it in `SOS_BOARD_WHO`; see
 [Boards and board slots](development.md#boards-and-board-slots)). `just flash` builds, shows
 this, asks, then flashes.
+An image for the Pico Plus 2 W goes in update slot A, after a partition table, and slot B is
+blanked ([design/ota.md](design/ota.md) §3 and §9); one from before there were slots goes at the
+start of flash, as on the Pico 2 W.
 `--target flash-check` (`tools/flash.sh -n`) says what would happen and sends nothing. For a board running some other firmware, hold BOOTSEL while
 plugging it in first. Flashing leaves the board's saved configuration and SSH host key
 alone; a new board has neither a network nor a trusted key until it's set up

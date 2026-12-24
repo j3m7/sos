@@ -4,6 +4,8 @@
 // src/core/slot.c: the slot an image runs from, out of the QMI's ATRANS0. The values are those
 // read on dev-3 (docs/design/ota.md §10).
 
+#include <string.h>
+
 #include "test.h"
 
 #include "core/slot.h"
@@ -35,4 +37,39 @@ TEST(layout) {
     CHECK_EQ(SLOT_B_OFFSET + SLOT_SIZE, 0x810000);
 }
 
-TEST_MAIN(RUN(which_slot); RUN(how_far); RUN(layout);)
+TEST(records) {
+    static uint8_t img[2000];
+    char v[16];
+#define PUT(at, s) memcpy(img + (at), s, sizeof(s))
+#define FIND(len) slot_find_record(img, len, "SOS-VERSION=", v, sizeof(v))
+    memset(img, 0xff, sizeof(img));
+    CHECK(!FIND(sizeof(img)));
+    // Wherever it is: over the seams of the pieces it is read in, and at the end.
+    for (size_t at = 0; at + sizeof("SOS-VERSION=v0.2.0-5") <= sizeof(img); at++) {
+        memset(img, 0xff, sizeof(img));
+        PUT(at, "SOS-VERSION=v0.2.0-5");
+        CHECK(FIND(sizeof(img)) && !strcmp(v, "v0.2.0-5"));
+    }
+    // The mark alone, then the record.
+    memset(img, 0xff, sizeof(img));
+    PUT(100, "SOS-VERSION=");
+    CHECK(!FIND(sizeof(img)));
+    PUT(700, "SOS-VERSION=x");
+    CHECK(FIND(sizeof(img)) && !strcmp(v, "x"));
+    // What doesn't fit, or doesn't end, or ends otherwise, is not one.
+    memset(img, 0xff, sizeof(img));
+    PUT(10, "SOS-VERSION=0123456789abcde");
+    CHECK(FIND(sizeof(img)) && !strcmp(v, "0123456789abcde"));
+    PUT(10, "SOS-VERSION=0123456789abcdef");
+    CHECK(!FIND(sizeof(img)));
+    PUT(10, "SOS-VERSION=v1\n");
+    CHECK(!FIND(sizeof(img)));
+    memset(img, 'x', sizeof(img));
+    PUT(10, "SOS-VERSION=v1");
+    CHECK(!FIND(24));                                   // cut before the NUL
+    CHECK(!FIND(22));
+    CHECK(!FIND(0));
+    CHECK(FIND(25) && !strcmp(v, "v1"));
+}
+
+TEST_MAIN(RUN(which_slot); RUN(how_far); RUN(layout); RUN(records);)

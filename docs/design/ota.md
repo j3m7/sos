@@ -206,8 +206,9 @@ code says none of it.
   `statecheck_board.c` read up to 4 KB past the image, cut at the flash's size. In a nearly full
   slot that faults: they cut at the slot's.
 - **What the image says it is.** A record like `SOS-VERSION=`,
-  `SOS-UPDATE=<board>/<carrier>/1`, for `update` to look for; the number says that it reads its
-  stores from a slot and confirms itself. An image for a Pico 2 W, or from before this, is refused.
+  `SOS-UPDATE=<board>/<carrier>/<level>` (`src/core/slot_board.c`), for `update` and `flash.sh` to
+  look for. Level 0 reads its stores from a slot; level 1, from step 4 on, also confirms itself,
+  and only that one can be installed on trial. An image for a Pico 2 W, or from before this, is refused.
 - **Confirming** goes through `flashop_run()`, but not as the SDK's `rom_explicit_buy()` does it.
   **Called like that on a board with PSRAM, `explicit_buy()` returns 0 and leaves the new image
   broken** (§10): the sector with the trial flag stays erased or half written. The SDK's PSRAM setup

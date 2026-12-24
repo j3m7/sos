@@ -9,6 +9,11 @@
 #include "hardware/structs/qmi.h"
 #include "pico/stdlib.h"
 
+#include "core/flashlayout.h"
+
+#if SOS_BOARD_PLUS2
+_Static_assert(SLOT_B_OFFSET + SLOT_SIZE <= FLASHLAYOUT_FEATURES_A_OFFSET, "slots below the stores");
+#endif
 _Static_assert(QMI_ATRANS0_BASE_BITS == 0xfffu && QMI_ATRANS0_SIZE_BITS == 0x7ffu << 16,
                "ATRANS0's fields, as slot.c reads them");
 
@@ -23,4 +28,21 @@ const uint8_t *slot_running_image(uintptr_t alias, size_t *len) {
     size_t left = slot_readable(qmi_hw->atrans[0], PICO_FLASH_SIZE_BYTES) - at;
     *len = n < left ? n : left;
     return (const uint8_t *)(alias + at);
+}
+
+#if SOS_BOARD_PLUS2
+#if SOS_CARRIER_ADALOGGER
+#define CARRIER "adalogger"
+#else
+#define CARRIER "none"
+#endif
+static const char record[] = "SOS-UPDATE=" PICO_BOARD "/" CARRIER "/0";
+
+const char *slot_update_record(void) { return record; }
+#else
+const char *slot_update_record(void) { return NULL; }
+#endif
+
+const uint8_t *slot_bytes(slot_id_t slot) {
+    return flashlayout_ptr(slot == SLOT_B ? SLOT_B_OFFSET : SLOT_A_OFFSET);
 }

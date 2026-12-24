@@ -11,6 +11,7 @@
 #ifndef SOS_SLOT_H
 #define SOS_SLOT_H
 
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -32,9 +33,23 @@ slot_id_t slot_of(uint32_t atrans0);
 // as a read past it is a bus fault. Else the whole flash.
 size_t slot_readable(uint32_t atrans0, size_t flash_bytes);
 
+// The text after `mark` in an image, as "v0.2.0" after "SOS-VERSION=" (cmake/version.cmake): letters,
+// digits and ". + - _ /", ended by a NUL. The mark alone, as in code that looks for it, doesn't
+// count. False if there is none, or none that fits. It reads `image` in order and in pieces.
+bool slot_find_record(const uint8_t *image, size_t len, const char *mark, char *out, size_t cap);
+
 // --- the running image (slot_board.c) -------------------------------------------------------------
 
 slot_id_t slot_running(void);
+
+// This image can run from a slot, and says so in a record that tools/flash.sh and `update` look
+// for: "SOS-UPDATE=<board>/<carrier>/<level>". Level 0: it finds its stores from a slot. (1, later:
+// it also confirms itself, so that it can be installed on trial.) NULL on a board without slots.
+const char *slot_update_record(void);
+
+// A slot's bytes, wherever the running image is: through the uncached window that isn't
+// translated.
+const uint8_t *slot_bytes(slot_id_t slot);
 
 // The running image, through the XIP window at `alias` (XIP_BASE, or the uncached
 // XIP_NOCACHE_NOALLOC_BASE), and in *len the bytes from its start in which its metadata blocks

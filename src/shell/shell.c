@@ -9,6 +9,7 @@
 #include "shell/login.h"
 #include "shell/clear_cmd.h"
 #include "shell/pin_cmd.h"
+#include "shell/update_cmd.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -361,6 +362,9 @@ static void cmd_help(shell_t *sh) {
     shell_printf(sh, "health            self-checks: the latest result of each\n");
     shell_printf(sh, "rootsecret        the root secret that stored keys are derived from\n");
     shell_printf(sh, "bootkey           would this firmware start with secure boot on? (its key vs OTP)\n");
+#if SOS_BOARD_PLUS2
+    shell_printf(sh, "update            the two firmware slots, and what is in them\n");
+#endif
     shell_printf(sh, "user [list]       the users and their uids\n");
     shell_printf(sh, "group [list]      the groups and their members\n");
     shell_printf(sh, "id [<user>]       uid, gid and groups of you, or of a user\n");
@@ -3142,6 +3146,9 @@ static const shell_cmd_t commands[] = {
     {"psram", psram_command, NULL, NULL, SHELL_ROOT},     // docs/design/psram.md §8
 #endif
     {"bootkey", run_bootkey, NULL, NULL, 0},
+#if SOS_BOARD_PLUS2
+    {"update", update_command, NULL, NULL, SHELL_ROOT},
+#endif
     {"rootsecret", run_rootsecret, NULL, rootsecret_words, 0},
     {"key", key_command, NULL, key_words, 0},
     {"user", user_command, NULL, user_words, 0},
