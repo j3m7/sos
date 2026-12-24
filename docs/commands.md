@@ -157,6 +157,7 @@ pasted are left out.
 | `temp`<br>`temp cal [<degrees> \| off]` *(root to change)* | any (marked forms: root) | the chip's temperature, and the lowest and highest since boot ([page](../man/temp.txt)) |
 | `power` | any | the supply voltage, and whether USB power is present ([page](../man/power.txt)) |
 | `clocks`<br>`clocks <name> <MHz>` *(root)*<br>`clocks <name> default` *(root)*<br>`clocks default` *(root)* | any (marked forms: root) | what the chip, its memories, the SD card and Wi-Fi run at; set it ([page](../man/clocks.txt)) |
+| `core1`<br>`core1 stop    (its starter, root)` | any | what the second core runs, and stopping it ([page](../man/core1.txt)) |
 | `pin` *(root)*<br>`pin <n>` *(root)*<br>`pin <n> in [up \| down \| none]` *(root)*<br>`pin <n> out 0 \| 1` *(root)*<br>`pin <n> toggle` *(root)*<br>`pin <n> watch` *(root)* | root | read and set the board's GPIO pins ([page](../man/pin.txt)) |
 | `version` | any | firmware release, board serial, chip revision, how it is secured ([page](../man/version.txt)) |
 | `mem` | any | heap and stack use, by feature ([page](../man/mem.txt)) |
@@ -285,4 +286,4 @@ pasted are left out.
 
 | Command | Where | What it does |
 |---|---|---|
-| `lua [-p \| -s] [-m <size>] <file> [<arg>...]`<br>`lua [-p \| -s] [-m <size>] -e <code>`<br>`lua [-p \| -s] [-m <size>]`<br>`lua [-p \| -s] [-m <size>] -b <file> [<arg>...]`<br>`lua ps`<br>`lua stop    (the script's starter, root)`<br>`<command> \| lua <file>`<br>`<command> \| lua -e <code>` | any | run Lua scripts on the second core ([page](../man/lua.txt)) |
+| `lua [-p \| -s] [-m <size>] <file> [<arg>...]`<br>`lua [-p \| -s] [-m <size>] -e <code>`<br>`lua [-p \| -s] [-m <size>]`<br>`lua [-p \| -s] [-m <size>] -b <file> [<arg>...]`<br>`<command> \| lua <file>`<br>`<command> \| lua -e <code>` | any | run Lua scripts on the second core ([page](../man/lua.txt)) |

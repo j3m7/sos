@@ -110,7 +110,7 @@ core 1: lua_core1.c                     core 0: lua_host.c (main loop)
   characters as `.`; long lines continue on the next), and logs how they ended. Each pass drains
   only what core 1 had written when it started: core 1 refills the buffer as it's drained, so
   "until it's empty" would never end with a script printing in a loop. At most 10 lines a second
-  are logged; the rest are counted and reported. `lua ps` and `lua stop` work on whatever runs, and `lua stop` and the path and arguments `lua ps`
+  are logged; the rest are counted and reported. `core1` and `core1 stop` work on whatever runs, and `core1 stop` and the path and arguments `core1`
   shows are for the script's starter and root (`lua_may_control()`, lua_rights.c: `start_job()`
   records the starter's uid and name, `starter_uid` and `starter_name`; a script of cron's or
   the boot is "nobody"'s). `start_job()` also keeps the script's file credential, `script_cred`
@@ -234,7 +234,7 @@ entries (`lua_held_is_child()`).
 
 `<command> | lua <file>` (or `lua -e`) gives the script what the command before writes, as
 `sos.stdin` (#378). `lua_command()` sets `stdin_piped` when the script runs in the shell after a
-`|` (`shell_input_piped()`); `lua -b`, `lua ps`, `lua stop` and the prompt are refused after a
+`|` (`shell_input_piped()`); `lua -b`, `core1`, `core1 stop` and the prompt are refused after a
 `|` before they do anything. Without a pipe, `sos.stdin` is there but empty.
 
 - **Core 1:** `l_stdin_read()` (`lua_core1.c`) sends `LR_STDIN` with the bytes wanted in
@@ -275,17 +275,17 @@ entries (`lua_held_is_child()`).
   and at the prompt (`input_nobody()`), from `serve_input()` for a script with a pipe on
   either side or run as a line of a shell script (`shell_output_piped()`).
 - **A stopped script whose shell doesn't run:** the shell's job frees a script once its output is
-  out. After `lua stop` the main loop's `lua_host_poll()` does it a second after core 1 is done if
+  out. After `core1 stop` the main loop's `lua_host_poll()` does it a second after core 1 is done if
   the job hasn't (`stop_release()`: the client stopped reading, or the job is paused), and that
   output is lost. The job carries the script's number and ends when it finds it gone
   (`job_gone()`), so it never touches the next script (#1046).
 - **The question going away:** `lua_host_poll()` watches it with `shell_question_pending()`.
   Gone unanswered (the shell ended or was set up anew, an answer was refused as too long): the
-  script is stopped. The script stopped from elsewhere (`lua stop`) while it waits: the question
+  script is stopped. The script stopped from elsewhere (`core1 stop`) while it waits: the question
   is taken back (`shell_question_drop()`, with what was typed of an answer, so it can't become a
   command line) and the shell says so. An SSH connection that drops doesn't end the shell: one
   with a question open is detached (`shell_worth_keeping()`), so the script waits for `attach`,
-  `lua stop`, or the release of the detached shell after 30 minutes. `lua_host_forget()` and `finish()` clear it
+  `core1 stop`, or the release of the detached shell after 30 minutes. `lua_host_forget()` and `finish()` clear it
   too. As a background job of the shell (`lua ask.lua &`) the question is the job's, kept for
   `fg` (docs/design/jobs.md §3.4).
 
@@ -313,7 +313,7 @@ entries (`lua_held_is_child()`).
   the row cut short rather than outgrow the row scratch, and queues the keys, a character past
   ASCII whole.
 - **Closing:** the script's close, its end (`CORE1_DONE`, seen by the view's step), Ctrl-C and
-  `lua stop` close the view; `fshost_then()` then starts `lua_step()` again as the shell's job,
+  `core1 stop` close the view; `fshost_then()` then starts `lua_step()` again as the shell's job,
   which shows the error and finishes as usual. A Ctrl-C ends it as a Ctrl-C ends `lua_step()`
   (`^C`, the script stopped, no message). The session ending cancels the host, which stops the
   script the same way. Output the script printed while the screen was open is dropped from the

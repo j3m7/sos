@@ -73,9 +73,9 @@ static shell_t *owner;                  // shell that started the script; NULL o
 static char *owner_code;                // `lua -e` source, freed when the script ends
 static char *owner_args;                // the words after a script's name (lua_job.args), likewise
 static bool background;                 // started with `lua -b` or at boot: output to the log
-// Who started the running script (permissions.md §8, §10), recorded at its start: `lua stop` and
-// the path and arguments `lua ps` shows are for them and root. The uid is kept, since `owner`
-// goes with its shell; the name is what `lua ps` says. A script of cron's or the boot's is
+// Who started the running script (permissions.md §8, §10), recorded at its start: `core1 stop` and
+// the path and arguments `core1` shows are for them and root. The uid is kept, since `owner`
+// goes with its shell; the name is what `core1` says. A script of cron's or the boot's is
 // "nobody"'s. `sched_started` is "started by root's schedule or the boot": the only scripts
 // that may call sos.reboot and sos.dmesg.
 static uint16_t starter_uid;
@@ -105,7 +105,7 @@ static char input_prompt[LUA_INPUT_PROMPT_MAX + 1];
 static void input_answer(shell_t *sh, char *answer, void *arg);
 static const char *input_nobody(void);
 static bool screen_view_open(void);
-static char job_desc[48];               // what's running, for `lua ps` and its start and end
+static char job_desc[48];               // what's running, for `core1` and its start and end
 // What the job's own log lines are tagged with: the script's path, or "lua -e" for code given
 // on the command line (its code would make a long, noisy prefix on every line).
 static char job_tag[48];
@@ -183,7 +183,7 @@ static int job_state(void) {
     return core1_kind() == &lua_kind ? core1_task.state : CORE1_IDLE;
 }
 
-// The script's shell jobs carry its number (job_gen) as their argument. `lua stop` can free the
+// The script's shell jobs carry its number (job_gen) as their argument. `core1 stop` can free the
 // script while the shell's output is stalled and none of its jobs run (stop_release(), #1046): a
 // job that then goes on must not take the next script, perhaps the same shell's, for its own.
 #define JOB_ARG ((void *)(uintptr_t)job_gen)
@@ -195,19 +195,19 @@ static bool job_gone(const void *arg) {
 // Such a job's end: said to its shell, unless it is being cancelled.
 static bool job_gone_say(shell_t *sh, const char *what, bool cancel) {
     if (!cancel) {
-        shell_eprintf(sh, "lua: the %s was stopped ('lua stop')\n", what);
+        shell_eprintf(sh, "lua: the %s was stopped ('core1 stop')\n", what);
         shell_job_failed(sh);
     }
     return false;
 }
 
-// Ask our script to stop (Ctrl-C, its shell gone, `lua stop`); nothing if core 1 runs none.
+// Ask our script to stop (Ctrl-C, its shell gone, `core1 stop`); nothing if core 1 runs none.
 static void job_stop(void) {
     if (job_state() != CORE1_IDLE)
         core1_stop();
 }
 
-// `lua stop` (or its user's removal) was asked: once core 1 is done, what the script printed has
+// `core1 stop` (or its user's removal) was asked: once core 1 is done, what the script printed has
 // this long to go out, then the script is freed without it (stop_release()).
 #define STOP_OUTPUT_US 1000000u
 static bool stop_elsewhere;             // asked, until finish()
@@ -1304,7 +1304,7 @@ void lua_host_poll(bool main_loop) {
         lua_job.repl_quit = true;
         job_stop();
     }
-    // The prompt ended while its shell waited for a line: stopped from elsewhere (`lua stop`).
+    // The prompt ended while its shell waited for a line: stopped from elsewhere (`core1 stop`).
     // Nothing on that shell would notice, so close it here and give the shell back.
     if (repl && owner && job_state() == CORE1_DONE && !repl_job_runs(owner)) {
         shell_t *sh = owner;
@@ -1312,7 +1312,7 @@ void lua_host_poll(bool main_loop) {
         shell_hide_input(sh);
         shell_question_drop(sh, repl_answer);
         if (lua_left.ok)
-            shell_eprintf(sh, "lua: the prompt was stopped ('lua stop')\n");
+            shell_eprintf(sh, "lua: the prompt was stopped ('core1 stop')\n");
         else                                    // cut off (lua_host_cut()): why
             shell_eprintf(sh, "lua: %s\n", left_error());
         shell_show_input(sh);
@@ -1327,7 +1327,7 @@ void lua_host_poll(bool main_loop) {
         owner = NULL;
         job_stop();
     }
-    // The script ended while its shell waited for the answer: stopped from elsewhere (`lua
+    // The script ended while its shell waited for the answer: stopped from elsewhere (`core1
     // stop`). Nothing on that shell would notice, so take the question back and say so.
     if (input_asked && owner && job_state() == CORE1_DONE) {
         shell_t *sh = owner;
@@ -1335,7 +1335,7 @@ void lua_host_poll(bool main_loop) {
         shell_hide_input(sh);
         shell_question_drop(sh, input_answer);
         input_asked = false;
-        shell_eprintf(sh, "lua: the script was stopped ('lua stop')\n");
+        shell_eprintf(sh, "lua: the script was stopped ('core1 stop')\n");
         shell_show_input(sh);
         finish();
         return;
@@ -1624,7 +1624,7 @@ static uint64_t lscr_serve(fshost_t *h, lscr_t *s, uint64_t now) {
 
 static uint64_t lscr_step(fshost_t *h, void *self) {
     lscr_t *s = self;
-    if (job_gone(s->job)) {             // freed by `lua stop`: screen_then() says so
+    if (job_gone(s->job)) {             // freed by `core1 stop`: screen_then() says so
         s->closing = true;
         fshost_close(h, 0);
         return FSHOST_NOW;
@@ -2013,7 +2013,7 @@ static const char *start_job(shell_t *sh, const char *code, const char *path, in
         return no_gate;
 #endif
     if (job_state() != CORE1_IDLE)
-        return "a script is already running (one at a time; see 'lua ps')";
+        return "a script is already running (one at a time; see 'core1')";
     bool psram = !opts->sram && heap_pool_ready(HEAP_POOL_PSRAM);
     // -p asked for the pool: no silent SRAM.
     if (opts->psram && !psram)
@@ -2283,19 +2283,15 @@ void lua_host_forget(shell_t *sh) {
     }
 }
 
-// Whose the running script is, as `lua ps` and `lua stop` say it.
+// Whose the running script is, as `core1` and `core1 stop` say it.
 static const char *starter_text(void) {
     return starter_name[0] ? starter_name : shell_user_is_root(starter_uid) ? "root" : "nobody";
 }
 
-#define PS_ARGS_MAX 61                  // `lua ps` shows this much of a script's arguments: a
+#define PS_ARGS_MAX 61                  // `core1` shows this much of a script's arguments: a
                                         // space and 60 characters
 
-static void lua_ps(shell_t *sh) {
-    if (job_state() == CORE1_IDLE) {
-        shell_printf(sh, "no script running\n");
-        return;
-    }
+void lua_host_show(shell_t *sh) {
     unsigned s = (unsigned)((time_us_64() - job_start_us) / 1000000);
     const char *where = background ? "in the background" : owner ? owner->io->name : "stopping";
     // The script's words after its name, single-spaced and cut to fit (#1135).
@@ -2323,13 +2319,9 @@ static void lua_ps(shell_t *sh) {
                  lua_opts_size_text(lua_job.mem_limit, limit, sizeof(limit)));
 }
 
-static void lua_stop(shell_t *sh) {
-    if (job_state() == CORE1_IDLE) {
-        shell_eprintf(sh, "no script running\n");
-        return;
-    }
+void lua_host_stop(shell_t *sh) {
     if (!lua_may_control(sh, starter_uid)) {
-        shell_eprintf(sh, "lua stop: the script was started by %s: only they and root may stop "
+        shell_eprintf(sh, "core1 stop: the script was started by %s: only they and root may stop "
                           "it\n", starter_text());
         shell_job_failed(sh);
         return;
@@ -2375,30 +2367,14 @@ void lua_command(shell_t *sh, int argc, char **argv) {
     if (after > 1) {
         argc -= after - 1;
         argv += after - 1;
-        if (argc > 1 && (!strcmp(argv[1], "ps") || !strcmp(argv[1], "stop"))) {
-            shell_eprintf(sh, "usage: lua " LUA_OPTS_USE " [<file> [<arg>...] | -b <file> "
-                              "[<arg>...] | -e <code>]\n");
-            shell_job_failed(sh);
-            return;
-        }
     }
     const char *opt = argc > 1 ? argv[1] : NULL;
-    // After a '|' only a script that runs here reads the pipe (sos.stdin): -b, ps, stop and the
-    // prompt are refused before they do anything, so an aborted line leaves no side effect.
-    if (shell_input_piped(sh) &&
-        (!opt || !strcmp(opt, "-b") || !strcmp(opt, "ps") || !strcmp(opt, "stop"))) {
+    // After a '|' only a script that runs here reads the pipe (sos.stdin): -b and the prompt
+    // are refused before they do anything, so an aborted line leaves no side effect.
+    if (shell_input_piped(sh) && (!opt || !strcmp(opt, "-b"))) {
         shell_eprintf(sh, "lua: %s doesn't read a pipe; use " LUA_PIPE_USE "\n",
                       !opt ? "the prompt" : opt);
         shell_job_failed(sh);
-        return;
-    }
-    if (opt && (!strcmp(opt, "ps") || !strcmp(opt, "stop"))) {
-        if (argc != 2)
-            shell_eprintf(sh, "usage: lua %s\n", opt);
-        else if (!strcmp(opt, "ps"))
-            lua_ps(sh);
-        else
-            lua_stop(sh);
         return;
     }
     const char *code = NULL, *file = NULL, *err;
@@ -2416,8 +2392,8 @@ void lua_command(shell_t *sh, int argc, char **argv) {
             return;
         }
     } else if (opt) {
-#if !SOS_HAVE_FILES // no script file to run: -e, the prompt, ps and stop stay
-        shell_eprintf(sh, "usage: lua " LUA_OPTS_USE " [-e <code>] | lua ps | lua stop  ("
+#if !SOS_HAVE_FILES // no script file to run: -e and the prompt stay
+        shell_eprintf(sh, "usage: lua " LUA_OPTS_USE " [-e <code>]  ("
                           LUA_NO_CARD ": no script files)\n");
         shell_job_failed(sh);
         return;
@@ -2428,7 +2404,7 @@ void lua_command(shell_t *sh, int argc, char **argv) {
         if (!*file || *file == '-') {               // (`lua ./-x` runs a file called -x)
             shell_eprintf(sh, bg ? "usage: lua " LUA_OPTS_USE " -b <file> [<arg>...]\n"
                                  : "usage: lua " LUA_OPTS_USE " [<file> [<arg>...] | -b <file> "
-                                   "[<arg>...] | -e <code>] | lua ps | lua stop\n");
+                                   "[<arg>...] | -e <code>]\n");
             shell_job_failed(sh);
             return;
         }
@@ -2454,7 +2430,7 @@ void lua_command(shell_t *sh, int argc, char **argv) {
     stdin_piped = piped;
     if (bg) {
         shell_eprintf(sh, "%s runs in the background; output goes to the log ('dmesg'). "
-                      "'lua ps', 'lua stop'.\n", job_desc);
+                      "'core1', 'core1 stop'.\n", job_desc);
         return;
     }
     if (lua_job.repl) {

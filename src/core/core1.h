@@ -28,6 +28,8 @@
 #include "core/core1_mem.h"
 #include "core/loopwake.h"
 
+struct shell;
+
 #define CORE1_STACK (32 * 1024)         // core 1's one stack, from the heap (HEAP_CORE1)
 #define CORE1_PARK_S 30                 // idle seconds after a task before core 1 is parked
 
@@ -56,6 +58,11 @@ typedef struct {
     // Core 0, when the task was cut off, before it is over; its memory is still there. `why` is one
     // line for whoever started it: the client answers no more of its requests.
     void (*cut)(const char *why);
+    // The `core1` command (shell/core1_cmd.c), on core 0 while the task holds core 1: say what runs,
+    // and stop it, each as far as the shell's user may (docs/design/permissions.md §8). NULL: a
+    // test's task, shown by its name only and not stopped.
+    void (*show)(struct shell *sh);
+    void (*stop)(struct shell *sh);
 } core1_kind_t;
 
 enum { CORE1_IDLE, CORE1_START, CORE1_RUNNING, CORE1_DONE };
@@ -113,7 +120,7 @@ const char *core1_task_name(void);
 // Seconds since the task started; 0 with none.
 uint32_t core1_task_seconds(void);
 
-// Ask the task to stop (Ctrl-C, its shell gone, `lua stop`). It stops at its next check.
+// Ask the task to stop (Ctrl-C, its shell gone, `core1 stop`). It stops at its next check.
 void core1_stop(void);
 // The stop is over though the task goes on: Lua's prompt, where Ctrl-C stops a line, not the
 // prompt.
