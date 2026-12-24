@@ -462,7 +462,8 @@ without an index, or with one that can't be read, is scanned block by block, up 
 walk's 64 blocks. An entry keeps its key when it moves, so a cursor by key gives each once.
 
 **The next entries of a leaf are remembered (#1335).** Hashing the leaf's names again at every
-step was half of a listing's time. One static window (`dir_win`, 1 KB, for all listings) holds the
+step was over half of a listing's time on the Plus 2 W while the directory was in the cache
+(docs/design/ext4.md §9.5). One static window (`dir_win`, 1 KB, for all listings) holds the
 64 smallest keys after a cursor in one block, sorted, so a leaf is hashed once for up to 64
 entries. When no other leaf can hold a key between the cursor and the next leaf's first hash
 (`sole`), the steps inside it don't walk the index either. The window is forgotten when its block

@@ -1300,6 +1300,26 @@ Where that starts wasn't measured: at dev-1's 5.6 ms an entry, near 350. An SFTP
 dev-1 takes 46 to 57 ms an entry (8 to 13 ms over exFAT). None of this is a failure of the
 listing (no name was missed or repeated in any run); the cost is #1335.
 
+*Since #1335* (2026-12-23) a leaf's next keys are remembered (§15), and the patterns read no
+inodes. The same directories on main (13ca4a46) and on the change merged with it, the same files
+for both images, the median of four by the board's `time`. The boards aren't as they were above:
+dev-1's card is plain, and dev-3 runs at 218 MHz with its card at 36 MHz.
+
+| Main, then with the change | n = 100 | n = 300 | n = 1,000 | n = 1,500 |
+|---|---|---|---|---|
+| dev-3: `ls` | 0.10, 0.04 s | 0.36, 0.14 s | 1.86, 1.16 s | 4.58, 3.48 s |
+| dev-3: `ls -l` | 0.13, 0.06 s | 0.43, 0.19 s | 2.14, 1.35 s | 5.00, 3.83 s |
+| dev-3: a script's `wc` of 10 files by a pattern | 0.15, 0.08 s | 0.30, 0.11 s | 1.61, 0.16 s | refused (2 s), refused (1,024 entries) |
+| dev-1: `ls` | 0.33, 0.23 s | 1.13, 0.84 s | 3.92, 3.04 s | not run |
+| dev-1: `ls -l` | 0.39, 0.28 s | 1.30, 0.99 s | 4.47, 3.56 s | not run |
+| dev-1: the pattern, less an `echo` | 0.96, 0.71 s | 1.68, 0.82 s | refused (2 s), 0.93 s | not run |
+
+`ls` saves about 0.7 ms an entry on dev-3 and 0.9 to 1.0 ms on dev-1, at every size: that was the
+search for the next key. What is left is mostly the inodes, a card read each once they are past
+the cache. A pattern in a directory of 1,000 files took over 2 s on dev-1 and was refused; it now
+takes about 1 s, so the 2 s limit stays as it is, and the 1,024 entries are the limit that is met
+first. Lua's `sos.dir` and SFTP weren't timed again.
+
 **What ext4 reads from the card, and `readahead.c`.** A test image counted the glue's read calls
 (`sdcard_volume_read()`), with the card unmounted and mounted before each command so that the
 cache starts empty. A block is 8 sectors.
