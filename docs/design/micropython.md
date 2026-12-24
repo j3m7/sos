@@ -161,9 +161,23 @@ default** at the feature level proposed here:
 - **The list is not proven complete.** The first draft of this note missed four of the rows; the
   review found them. What remains is the interpreter's own bugs, and we found no
   claim of upstream's that it holds hostile scripts. So in practice **Python is a weaker hold on a script than
-  Lua**: whoever may start it should be trusted with the board. Hence the gate, and question 6.
-- **The gate:** `/sys/bin/python`, made `root:root` **0700**: only root may start Python until root
-  opens it to a group (groups.md §5). Lua's is 0755. With no card to read it from, only root.
+  Lua**: whoever may start it should be trusted with the board. Hence the gate.
+- **The gate:** only members of a group named `python` may start Python (the user, §9, answer 3), and
+  root, who passes every gate. This is groups.md §5's gate with nothing new in it: `/sys/bin/python` is
+  made `root:root` 0700, so until root opens it nobody else can. Root opens it once per card:
+
+  ```
+  group add python
+  chown root:python /sys/bin/python
+  chmod 0750 /sys/bin/python
+  group join python alice
+  ```
+
+  It is tested for every way to start one: a file, `-e`, the prompt, `-b`, cron, by name. SOS doesn't
+  make the group itself: no group is built in, and a gate names its group by number. `sd adopt` closes
+  the gate again (groups.md §5.2), which is the safe side. With no card
+  only root may. Someone taken out of the group can't start another script; one that runs goes on, as
+  for Lua.
 - **Rights:** Lua's, by the same code (§3). A script runs as who started it, root's as "nobody". No
   shell commands, no GPIO.
 - New concerns found on the way go to #415, as Lua's do.
@@ -225,17 +239,16 @@ sockets through the mailbox, and a rule on who may use them.
 1. **What is it for?** *Decided 2026-12-23:* scripts with `sos.*` first; compatibility with Pico
    scripts later.
 2. **How far is it trusted?** *Decided 2026-12-23:* as Lua is, not in the native box. With it, as
-   proposed: no machine code, and root only at first. Question 6 is about what the review found since.
-3. **Open: the split of §3, and when.** *Recommended:* yes, as a PR of its own that changes no
+   proposed: no machine code.
+3. **Does answer 2 stand**, since the review showed how much of MicroPython hands out raw memory
+   (§6)? *Decided 2026-12-23:* "Yes, but only people on the python group can run python scripts."
+4. **Open: the split of §3, and when.** *Recommended:* yes, as a PR of its own that changes no
    behaviour, right after `core1 stop` lands. Sooner collides with the arena work in the same files.
    Without it there would be two copies of the code that enforces rights.
-4. **Open: Ctrl-C.** *Recommended:* the two stages of §5. The alternative is to end the script at
+5. **Open: Ctrl-C.** *Recommended:* the two stages of §5. The alternative is to end the script at
    once, as Lua's stop does; `finally` and `with` then don't run.
-5. **Open: the command's name.** *Recommended:* `python`, short and what people type. `micropython` is
+6. **Open: the command's name.** *Recommended:* `python`, short and what people type. `micropython` is
    more exact, since the language is a subset.
-6. **Open: does answer 2 stand?** It was given before the review showed how much of MicroPython hands
-   out raw memory (§6). *Recommended:* yes, with §6's list, and the gate kept to root and people root
-   would trust with the board. The alternative is to wait for the native box, the only real wall.
 
 ## 10. Build order and tests
 
