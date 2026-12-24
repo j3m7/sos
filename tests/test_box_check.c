@@ -1,0 +1,81 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Julio Martinez
+//
+// src/native/box_check.c: a native program's MPU table and the checks of its addresses.
+
+#include "native/box_check.h"
+#include "test.h"
+
+static const box_mem_t mem = {.code = {0x11100000, 0x11110000}, .data = {0x11110000, 0x11180000}};
+
+TEST(the_table_has_two_regions_and_none_both_writable_and_runnable) {
+    core1_regions_t t;
+    CHECK(box_regions(&t, &mem));
+    CHECK_EQ(t.n, 2);
+    for (unsigned i = 0; i < t.n; i++) {
+        uint32_t rbar = core1_region_rbar(&t, i);
+        CHECK(rbar & 2);                            // unprivileged code
+        CHECK((rbar & 4) || (rbar & 1));            // read-only, or not runnable
+    }
+    CHECK_EQ(core1_region_rbar(&t, 0), 0x11100006u);    // read-only, may run
+    CHECK_EQ(core1_region_rbar(&t, 1), 0x11110003u);    // may write, not run
+}
+
+TEST(memory_that_can_not_be_protected_is_refused) {
+    core1_regions_t t;
+    box_mem_t m = mem;
+    m.data.start = m.code.end - 32;                 // overlap
+    CHECK(!box_regions(&t, &m));
+    m = mem, m.code.end -= 4;                       // off the MPU's step
+    CHECK(!box_regions(&t, &m));
+    m = mem, m.code.end = m.code.start;
+    CHECK(!box_regions(&t, &m));
+    m = mem, m.data.end = m.data.start;
+    CHECK(!box_regions(&t, &m));
+    m = mem, m.data.end = m.data.start - 32;
+    CHECK(!box_regions(&t, &m));
+}
+
+TEST(addresses_at_the_edges) {
+    CHECK(box_may(&mem, mem.data.start, mem.data.end - mem.data.start, true));
+    CHECK(!box_may(&mem, mem.data.start, mem.data.end - mem.data.start + 1, true));
+    CHECK(box_may(&mem, mem.data.end - 1, 1, true));
+    CHECK(!box_may(&mem, mem.data.end, 1, false));
+    CHECK(box_may(&mem, mem.code.start, 16, false));
+    CHECK(!box_may(&mem, mem.code.start, 16, true));    // code isn't written
+    CHECK(!box_may(&mem, mem.code.start - 1, 2, false));
+    CHECK(!box_may(&mem, mem.data.start - 4, 8, false));    // across the two
+}
+
+TEST(lengths_that_wrap) {
+    CHECK(!box_may(&mem, mem.data.start, UINT32_MAX, false));
+    CHECK(!box_may(&mem, mem.data.end - 4, UINT32_MAX - 3, false));
+    CHECK(!box_may(&mem, UINT32_MAX, 2, false));
+    CHECK(!box_may(&mem, 0, 4, false));
+    CHECK(!box_may(&mem, 0x20000000, 4, true));         // core 0's memory
+    CHECK(box_may(&mem, 0, 0, true));
+}
+
+TEST(only_a_program_s_own_frame) {
+    CHECK_EQ(box_frame(&mem, mem.data.end - 32, 0xfffffffd), 32);
+    CHECK_EQ(box_frame(&mem, mem.data.end - 104, 0xffffffed), 104);
+    CHECK_EQ(box_frame(&mem, mem.data.end - 96, 0xffffffed), 0);    // the end of it is outside
+    CHECK_EQ(box_frame(&mem, mem.data.end - 28, 0xfffffffd), 0);
+    CHECK_EQ(box_frame(&mem, mem.data.start + 4, 0xfffffffd), 0);   // not on 8 bytes
+    CHECK_EQ(box_frame(&mem, mem.code.start, 0xfffffffd), 0);
+    CHECK_EQ(box_frame(&mem, 0x20070000, 0xfffffffd), 0);
+    CHECK_EQ(box_frame(&mem, mem.data.start, 0xfffffff9), 0);       // the main stack
+    CHECK_EQ(box_frame(&mem, mem.data.start, 0xfffffff1), 0);       // from a handler
+    CHECK_EQ(box_frame(&mem, mem.data.start, 0xffffffbd), 0);       // Non-secure
+    // Only the two values the hardware gives here: any other bit changed is refused.
+    for (unsigned bit = 0; bit < 32; bit++)
+        CHECK_EQ(box_frame(&mem, mem.data.start, 0xfffffffdu ^ 1u << bit), bit == 4 ? 104 : 0);
+}
+
+TEST_MAIN(
+    RUN(the_table_has_two_regions_and_none_both_writable_and_runnable);
+    RUN(memory_that_can_not_be_protected_is_refused);
+    RUN(addresses_at_the_edges);
+    RUN(lengths_that_wrap);
+    RUN(only_a_program_s_own_frame);
+)

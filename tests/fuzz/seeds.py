@@ -141,6 +141,32 @@ def setrec():
           bytes([0x20, 1, 6, 9, 0x60, 1, 6, 9, 3]))
 
 
+def settab():
+    def f(tag, value):
+        return struct.pack("<HH", tag, len(value)) + value
+
+    user, key = f(1, b"\xe8\3ann"), f(4, b"\3key\6laptop\0\0\xe8\3")
+    write("settab", "identity", bytes([0]) + f(1, b"\1" * 32) + f(2, struct.pack("<I", 10000)) +
+          f(3, b"\2" * 16) + f(4, b"\3" * 32) + f(5, b"\4" * 85) + f(6, b"\5" * 32))
+    write("settab", "system", bytes([1]) + user + f(2, b"\xea\3") + f(3, b"\xe9\3\3ops\xe8\3") +
+          key + f(6, b"\4home12345678") + f(6, b"\4work") + f(7, b"US") + f(8, b"\1") +
+          f(9, b"board") + f(10, b"\1\1\1\1\0\0\0\0") + f(11, b"\x0a\0\0\5") + f(12, b"\x18") +
+          f(13, b"\x0a\0\0\1") + f(14, b"\6" * 32) + f(15, b"UTC") + f(16, b"UTC0") +
+          f(17, b"time.example") + f(18, b"\x18\0") + f(19, b"\xfb"))
+    write("settab", "system-switches", bytes([1]) + f(20, b"\1") + f(21, b"\1") + f(22, b"\1") +
+          f(23, b"\7\0") + f(24, b"\x5a\0") + f(25, b"\x11") + f(26, b"\xee\2") + f(27, b"\1") +
+          f(28, b"\x40\0") + f(29, b"\xe8\3") + f(30, b"\x08") + f(31, b"\x21") + f(32, b"\x40") +
+          f(33, b"\x20") + f(34, b"\x09") + f(35, b"\xfe\xff"))
+    write("settab", "provisioned", bytes([0x40]) + f(5, b"password") + f(6, b"\4home12345678") +
+          f(9, b"board") + f(4, b"\3key\0\0\0"))
+    write("settab", "network", bytes([2]) + f(1, bytes([2, 6, 22, 0, 10, 0, 0, 0, 8, 255, 0, 0])) +
+          f(2, b"\0\1\1\0") + f(3, bytes([0, 0, 0, 0, 0, 1, 0, 0, 0, 0])) + f(4, b"\1") +
+          f(6, b"\7" * 32) + f(8, b"peer.example") + f(9, b"\x6c\xca") + f(10, b"\x0a\x63\0\2") +
+          f(11, b"\x18") + f(12, b"\x19\0") + f(13, b"\x0a\0\0\0\x08") + f(14, b"\1\1\1\1") +
+          f(0x8064, b"optional"))
+    write("settab", "newer", bytes([1]) + f(9, b"board") + f(200, b"?"))
+
+
 def config():
     full = 8                                       # record_lengths index: the current length
     payload = bytearray(4096)                       # all fields empty: a valid record
@@ -1212,7 +1238,7 @@ sys.exit(3)
         write("python", "program-%d" % n, bytes([35, 0]) + bytes(r.randrange(256) for _ in range(160)))
 
 
-for f in (http, nts_ke, nts_ntp, certbundle, config, setrec, ping, terminal, words, tzrule, sums, gz,
-          tar, unzip, hostrec, sftp_fs, sshd_auth, sftp, certchain, path, sshd_tcp, mail_sync,
-          mail_push, mail_pick, mime_message, mime_roundtrip, lua_la, lua_bridge, python):
+for f in (http, nts_ke, nts_ntp, certbundle, config, setrec, settab, ping, terminal, words, tzrule,
+          sums, gz, tar, unzip, hostrec, sftp_fs, sshd_auth, sftp, certchain, path, sshd_tcp,
+          mail_sync, mail_push, mail_pick, mime_message, mime_roundtrip, lua_la, lua_bridge, python):
     f()

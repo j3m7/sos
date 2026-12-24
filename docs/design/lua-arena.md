@@ -186,7 +186,7 @@ it is why the default comes down (§5.2).
   82 KB; under load dev-3's largest free block was 88 to 107 KB (docs/system.md), so it fits there
   too, with little to spare.
 
-`lua_opts.c` takes `-s`; `man lua`, docs/lua.md and psram.md §6 follow.
+`script_opts.c` takes `-s`; `man lua`, docs/lua.md and psram.md §6 follow.
 
 ### 5.3 Float conversions
 
@@ -278,7 +278,7 @@ checks it like the rest.
   then it can, as before.
 - **A request is copied once**, into core 0's own memory, where it is also answered; requests are
   numbered instead of flagged, so each side writes one word of the exchange.
-- **`sos.http`'s options are packed into the payload** (`lua_http_ask.c`). The body stays where the
+- **`sos.http`'s options are packed into the payload** (`script_http_ask.c`). The body stays where the
   script has it, and core 0 copies it after checking that it lies in the script's memory
   (`core1_owns()`): on the Pico 2 W, with no arena, that is only "in the heap".
 - **Each kind has its own part of the section** and clears it before a task starts; §3.2's list was
@@ -412,7 +412,8 @@ sees the stop by itself in all but long C calls. It is built with the contained 
   names no ranges: `core1_kind_t.boxed` is all it says. Its `patience_s` is how long it may ignore
   a stop, and its `cut` is called on core 0 when its task was cut off, with the reason.
 - **"Is it a boxed task's fault?" is asked of the hardware:** core 1, its MPU on, thread mode, and
-  not a late bus fault. No flag says so that could be wrong.
+  not a late bus fault. No flag says so that could be wrong. (A task that runs an unprivileged
+  program says so, and then only faults of the program's are contained: native.md §4.)
 - **The arena can still be run as code.** A window has no region, so the default map's permissions
   hold there. Everything outside core 1's windows and the first region is no-execute.
 - **An address is a write** when the MPU gave it: core 1 may read everything.
@@ -494,7 +495,7 @@ people with step 4.
 - **Host:** `lua_mem` over an arena (the limit, a block that grows to half the arena,
   fragmentation, the end of a script); the region table as a pure function, in both its forms
   (§5.5: aligned, sorted, never overlapping, adjacent ranges, each range's permissions);
-  `lua_opts` with `-s`; the fault record's wording; core 0's checks against a forged length, path,
+  `script_opts` with `-s`; the fault record's wording; core 0's checks against a forged length, path,
   ring index and task state; with §5.3 B, the conversions against the host's, fuzzed.
 - **dev-3, test build, under the MPU:**
   - each of §5.5's provoked faults ends the script with the right address and leaves SSH

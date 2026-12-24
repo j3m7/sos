@@ -111,7 +111,7 @@ read fails here, with the file system's reason):
   The read takes 65 bytes, so as to see the end of a line of exactly 64: that one is accepted,
   and only a longer one refused.
   Between the path and the end may come `-p` and `-m <size>`, read by the `lua` command's own
-  parser (`lua_opts_take()`; added 2026-12-22): an app that needs PSRAM or more than 128 KB couldn't
+  parser (`script_opts_take()`; added 2026-12-22): an app that needs PSRAM or more than 128 KB couldn't
   otherwise be started by its name, since `sos.input` and `sos.screen` don't work under an `sh`
   script. They give nothing a user couldn't type. Any other option or a wrong size makes the line an
   unknown interpreter. There is no `env`.
@@ -304,7 +304,7 @@ return main(...)
    that home is theirs (`files_home_dir()`, the rule `cd` and the search of `bin` use), else
    empty; `job_home()` sets it at the start, `lua_script_path(L, path, home)` puts
    `<home>/lib/?.lua;<home>/lib/?/init.lua` after the script's directory. Every route follows
-   `lua_script_uid()`: a user's shell (and its `lua -b`, and an `sh` script's `lua` line), a user's
+   `script_uid()`: a user's shell (and its `lua -b`, and an `sh` script's `lua` line), a user's
    task (`bg_name`) and a user's by-name start have it; root's, "nobody"'s and a start with no
    channel have none. `lua -e` and the prompt of a user get it too (with no directory of their
    own, only `~/lib`, then the default).

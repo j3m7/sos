@@ -1019,7 +1019,7 @@ static void pipe_resume(shell_t *sh) {
 // frame, the path and the refusal's words, gone before the line runs.
 static __attribute__((noinline)) byname_kind_t byname_look(shell_t *sh, int argc, char **argv,
                                                            char *path, size_t size,
-                                                           lua_opts_t *opts) {
+                                                           script_opts_t *opts) {
     char msg[BYNAME_MSG_MAX];
     byname_kind_t kind = shell_byname(sh, argv[0], argc - 1, path, size, opts, msg,
                                       sizeof(msg));
@@ -1042,7 +1042,7 @@ static __attribute__((noinline)) bool byname_run(shell_t *sh, int argc, char **a
     if (argc < 1 || !argv[0])
         return false;
     char path[BYNAME_PATH_MAX];
-    lua_opts_t opts;
+    script_opts_t opts;
     byname_kind_t kind = byname_look(sh, argc, argv, path, sizeof(path), &opts);
     if (kind == BYNAME_NOT)
         return false;
@@ -1117,7 +1117,7 @@ bool shell_is_builtin(const char *name) {
 }
 
 __attribute__((weak)) byname_kind_t shell_byname(shell_t *sh, const char *word, int nwords,
-                                                 char *path, size_t psize, lua_opts_t *opts,
+                                                 char *path, size_t psize, script_opts_t *opts,
                                                  char *msg, size_t msize) {
     (void)sh, (void)word, (void)nwords, (void)path, (void)psize, (void)opts, (void)msg, (void)msize;
     return BYNAME_NOT;

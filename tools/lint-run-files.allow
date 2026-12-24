@@ -7,13 +7,13 @@
 #       a place that hands text to an interpreter (script_command(), luaL_loadbuffer*()): listed
 #       with why it is covered by an "opens" entry or needs none
 opens src/files/script_fs.c:script_read_at | FS_O_EXEC | every line of `sh <file>`, cron's `sh` lines and the boot script is read through this: read and execute, tested at each open
-opens src/lua/lua_held.c:lua_held_read_id | FS_O_EXEC | the Lua script's own reads (`lua <file>`, `lua -b`, a scheduled or autorun script, each piece of it) reopen it to run (`run`)
+opens src/script/script_held.c:script_held_read_id | FS_O_EXEC | the Lua script's own reads (`lua <file>`, `lua -b`, a scheduled or autorun script, each piece of it) reopen it to run (`run`)
 opens src/lua/lua_host.c:may_run | FS_O_EXEC | `lua <file>` refused before the job starts, in the starter's words (the reads that follow test again)
 opens src/cron/cron_file.c:cron_port_may_run | FS_O_EXEC | `cron add` refuses a script that couldn't run, as the runner (nobody until the runner is per user, §8.1); the run's own open is the test that counts
 opens src/files/byname_fs.c:may_exec | FS_O_EXEC | `which`, Tab and `help` ask only whether the caller may run a file found by name, as `lua` and `sh` will at the real start: nothing runs from this open
 site src/files/script_fs.c:run_sh | the `sh` command: the script's text is read by script_read_at() (an "opens" entry above), at each line
-site src/lua/lua_core1.c:load_script | the script is read by lua_held_read_id() with `run` (an "opens" entry above), or is the command line's -e text: no file
-site src/lua/lua_core1.c:searcher_sd | a module `require`d is read, not run as a file: it needs read only (§4), through lua_held_read_id() without `run`
+site src/lua/lua_core1.c:load_script | the script is read by script_held_read_id() with `run` (an "opens" entry above), or is the command line's -e text: no file
+site src/lua/lua_core1.c:searcher_sd | a module `require`d is read, not run as a file: it needs read only (§4), through script_held_read_id() without `run`
 site src/lua/lua_script.c:lua_script_load | load_script()'s text (a script read with `run`, above), loaded as it is, or with a first line `#!` made a comment: no file of its own
 site src/lua/lua_repl.c:l_line | the prompt's own line: typed text, no file
 site src/lua/lua_stdin.c:lua_lines_push | the firmware's own Lua source (sos.lines): no file

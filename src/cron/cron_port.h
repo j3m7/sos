@@ -11,7 +11,7 @@
 #include <stdint.h>
 
 #include "fs/fs.h"
-#include "lua/lua_opts.h"
+#include "script/script_opts.h"
 #include "shell/shell.h"
 
 // timesync_clock_checked(): nothing is due before it (docs/design/cron.md §5.2).
@@ -99,7 +99,7 @@ void cron_port_shell_gone(shell_t *sh);
 enum { CRON_LUA_RUNNING, CRON_LUA_OK, CRON_LUA_FAILED, CRON_LUA_STOPPED };
 // The script runs as uid (name, for `core1`): its credential by docs/design/permissions.md §8's
 // mapping (root's is "nobody"'s), and starting from `cwd`.
-const char *cron_port_lua_start(const char *path, const char *tag, const lua_opts_t *opts,
+const char *cron_port_lua_start(const char *path, const char *tag, const script_opts_t *opts,
                                 uint16_t uid, const char *name, uint32_t *handle);
 int cron_port_lua_state(uint32_t handle);
 void cron_port_lua_stop(uint32_t handle);

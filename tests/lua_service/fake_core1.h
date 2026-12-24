@@ -26,7 +26,7 @@ bool fake_core1_alive(void);
 void fake_core1_request(uint8_t type);
 // The same with a number that repeats, jumps or goes back.
 void fake_core1_request_number(uint32_t seq);
-// An HTTP request as lua_http_pack() makes it, some bytes of it changed.
+// An HTTP request as script_http_pack() makes it, some bytes of it changed.
 void fake_core1_http(void);
 // Write output as sos_lua_write() does, or set the ring's index to anything.
 void fake_core1_print(size_t n);

@@ -2,7 +2,7 @@
 // Copyright (C) 2026 Julio Martinez
 //
 // Unit tests for sos.screen without the shell: its Lua side (src/lua/lua_screen.c) in a real Lua
-// state, over a core 0 made of the real rows and keys (src/lua/lua_screen_view.c) instead of
+// state, over a core 0 made of the real rows and keys (src/script/script_screen_view.c) instead of
 // requests, and the rows as the frame driver gets them rendered.
 
 #include <stdbool.h>
@@ -17,7 +17,7 @@
 
 #include "edit/screen.h"
 #include "lua/lua_screen.h"
-#include "lua/lua_screen_view.h"
+#include "script/script_screen_view.h"
 #include "shell/keys.h"
 #include "test.h"
 
