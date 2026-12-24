@@ -1,6 +1,6 @@
 # Routing: design note
 
-Status (2026-12-24): draft for the user's decisions (§8). Nothing is built. Wanted by the user as a
+Status (2026-12-24): the design is agreed with the user (§8). Nothing is built. Wanted by the user as a
 general part of the network code, not one of the WireGuard tunnel's ([wireguard.md](wireguard.md)).
 Its companion is the filter for incoming traffic, [firewall.md](firewall.md).
 
@@ -54,6 +54,8 @@ The hook does 2 and 3. For 4, `netif_default` has to stay unset, as lwIP falls b
 the hook has no answer; the driver sets it whenever Wi-Fi starts. `ping` reads it for the
 gateway's address, and would ask the table.
 
+ICMP redirects don't change the table: lwIP ignores them, and that stays so (firewall.md §3.2).
+
 Lookups run in lwIP's context, for every packet: a walk over at most a dozen entries in RAM.
 
 ## 5. What must not follow the table
@@ -106,14 +108,15 @@ over Wi-Fi from an address of the tunnel's. The rule: a source covered by a conn
 route, other than the default one, must come in through that route's interface. The default
 route is left out, or SSH from behind the LAN's router would stop with a tunnel as default.
 
-## 8. Decisions wanted
+## 8. Decisions
 
-1. **Traffic is lost, not sent over Wi-Fi, while a route's interface is down.** Recommended: always.
-   The alternative is a second choice per route, `route add default wg else wifi`; it can be added
-   later.
-2. **Gateways on the LAN** in the first version? Recommended: yes. It is one more hook and 4 bytes.
-3. **Time sync always over Wi-Fi.** Recommended: yes. The local network then sees that the board
-   asks for the time, and from whom.
+The user, 2026-12-24:
+
+1. Traffic is lost, not sent over Wi-Fi, while a route's interface is down. A second choice per route
+   (`route add default wg else wifi`) can be added later.
+2. Gateways on the LAN are in the first version.
+3. Time sync always goes over Wi-Fi. The local network sees that the board asks for the time, and
+   from whom.
 
 ## 9. Phases
 
