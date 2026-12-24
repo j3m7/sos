@@ -753,7 +753,7 @@ def parts():
     facts.update(users=["a"], minutes=2, limits=[], failures=[], phases=[one, two], log_missed=0, notes=[], warnings=[
         "auth.log: err sshd: SSH connection from 10.0.0.1:1 rejected: all 3 sessions in use", "kern.log: err sd: bad"])
     text = tl.report(facts)
-    check("| 200 % |" in text and "too few (3 and 19)" in text and "1 new warnings or errors, and 1 that" in text, text)
+    check("| 200 % |" in text and "too few (3 and 19)" in text and "1 new warnings or errors, and 1 of the kind" in text, text)
     r = tl.LogReader()
     check(r.new("a", "1\n2\n3", first=True) == [] and r.new("a", "2\n3\n4") == ["4"] and r.new("a", "2\n3\n4") == [], "log lines")
     check(r.new("a", "8\n9") == ["8", "9"] and r.missed == 1, "log lines that went by")

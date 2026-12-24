@@ -361,7 +361,7 @@ def report(run):
     for p in f["phases"]:
         out += [f"## Level {p.level}: {p.name}", "",
                 f"{p.workers} worker{'s' if p.workers != 1 else ''}, {p.seconds / 60:.1f} minutes "
-                f"without the pauses, {len(p.samples)} samples.", ""]
+                f"without the pauses and each shift's last checks (rates are good to about one operation a shift), {len(p.samples)} samples.", ""]
         rates = p.rates()
         if rates:
             out += ["| Lane | Figure | From | One worker | All | One worker against level 1 |",
@@ -408,8 +408,9 @@ def report(run):
     if f["warnings"]:
         own = [x for x in f["warnings"] if OWN_DOING_RE.search(x)]
         other = [x for x in f["warnings"] if x not in own]
-        out += [f"{len(other)} new warnings or errors, and {len(own)} that the harness brings about itself "
-                "(clients killed, and back before the board had freed their places)."]
+        out += [f"{len(other)} new warnings or errors, and {len(own)} of the kind the harness brings about itself "
+                "(clients killed, and back before the board had freed their places). A Wi-Fi drop or another "
+                "login reads the same."]
         for what, lines in (("New", other), ("Its own", own)):
             if lines:
                 out += ["", f"{what}:", "", "```"] + lines[:40] + ["```"]

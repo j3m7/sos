@@ -2,8 +2,8 @@
 
 Status (2026-12-24): **step 1 of §14 is built** (`tools/board/torture.py`, with `torturelib.py` and,
 shared with the permissions soak, `soaklib.py`); the rest is a design. Its first `--quick` run, on
-the Pico Plus 2 W with fa8f7aad, passed: 22 minutes, two workers at level 2, no command
-refused and no wrong file. That is a short run at a normal load, not yet the torture. Not in
+the Pico Plus 2 W with fa8f7aad, passed: 22 minutes, two workers at level 2, no lane's
+command refused and no wrong file. That is a short run at a normal load, not yet the torture. Not in
 step 1, though described below: going on from a stopped run's directory (§11), and §9.2's check
 that memory is given back after a refusal, which only the pauses show.
 
@@ -397,7 +397,8 @@ is 0. A rate depends on the Wi-Fi and on what else runs; these depend mostly on 
 - **Level 1:** the lanes whose commands are typed (1 and 4 to begin with) put `time` before each
   line, and the report gives the cost of one operation, or of one MB where the line moves data.
   SFTP, the web server and the tunnel aren't typed, so they have no such figure.
-- **Level 3:** the processor time only, and the same at level 2. How the heap figure tells a
+- **Level 3:** the processor time only, and the same at level 2: the card's and the network's KB of
+  a line are the same whatever else runs, so level 1 has them already. How the heap figure tells a
   line's own memory from what else runs wasn't settled when this was written (#1016), so it is
   read only where a lane runs alone.
 - **The answer is read without the time's lines,** so what a lane expects of a line stays as it
