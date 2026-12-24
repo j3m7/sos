@@ -739,25 +739,40 @@ int (*ext4_trans_group_hook)(void);
 bool (*ext4_write_room_hook)(bool first, uint32_t tree);
 
 /* Changed by SOS (lib/lwext4/SOS-CHANGES.md): may ext4_fwrite() go on to block
- * iblock? *ends: not in this transaction. A block that is there already takes
- * none. */
+ * iblock? Asked before anything is changed for it. *ends: not in this
+ * transaction. ENOSPC: the card hasn't the blocks its extent tree may take as
+ * well; a tree that found that out half way would be left part done. EPERM: a
+ * hole of a file without extents, which nothing here can fill. A block that is
+ * there already takes none. *tree: how many blocks the tree may take. With
+ * none, an ENOSPC that comes after this changed nothing. With some it means the
+ * count of free blocks is wrong and the tree may be part done: abort. */
 static int ext4_write_room(struct ext4_inode_ref *ref, ext4_lblk_t iblock,
-			   uint32_t file_blocks, bool first, bool *ends)
+			   uint32_t file_blocks, bool first, bool *ends,
+			   uint32_t *tree)
 {
+	uint64_t most = 1;
+	int r = EOK;
+	*tree = 0;
 	*ends = false;
-	if (!ext4_write_room_hook)
-		return EOK;
 	if (iblock < file_blocks) {
 		ext4_fsblk_t there;
-		int r = ext4_fs_get_inode_dblk_idx(ref, iblock, &there, true);
+		r = ext4_fs_get_inode_dblk_idx(ref, iblock, &there, true);
 		if (r != EOK || there)
 			return r;
+		if (!ext4_inode_has_flag(ref->inode, EXT4_INODE_FLAG_EXTENTS))
+			r = EPERM;
 	}
-	uint32_t tree;
-	int r = ext4_extent_new_blocks(ref, iblock, &tree);
-	if (r == EOK && !ext4_write_room_hook(first, tree))
+	if (r == EOK)
+		r = ext4_extent_new_blocks(ref, iblock, tree);
+	/* A block in the middle of an unwritten extent puts in two. */
+	if (r == EOK && *tree)
+		most += iblock < file_blocks ? 2 * *tree : *tree;
+	if (r == EOK && *tree && ext4_sb_get_free_blocks_cnt(&ref->fs->sb) < most)
+		r = ENOSPC;
+	if (r == EOK && ext4_write_room_hook &&
+	    !ext4_write_room_hook(first, *tree))
 		r = ENOMEM;
-	if (r == ENOMEM && !first) {
+	if ((r == ENOMEM || r == EPERM) && !first) {
 		*ends = true;
 		r = EOK;
 	}
@@ -2405,6 +2420,54 @@ Finish:
 	return r;
 }
 
+/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): zeros to `len` bytes from
+ * `off`, a byte offset on the volume. */
+static int ext4_write_zeros(struct ext4_blockdev *bdev, uint64_t off,
+			    size_t len)
+{
+	static const uint8_t zeros[512];
+	int r = EOK;
+	while (r == EOK && len) {
+		size_t n = sizeof(zeros) - (size_t)(off % sizeof(zeros));
+		if (n > len)
+			n = len;
+		r = ext4_block_writebytes(bdev, off, zeros, n);
+		off += n;
+		len -= n;
+	}
+	return r;
+}
+
+/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): `len` bytes at `at` in the
+ * file's block iblock, which lies below the file's end. A block allocated for
+ * them (there was a hole) gets zeros in the rest. */
+static int ext4_write_part(struct ext4_inode_ref *ref, ext4_lblk_t iblock,
+			   uint32_t at, const uint8_t *buf, size_t len)
+{
+	struct ext4_blockdev *bdev = ref->fs->bdev;
+	uint32_t block_size = ext4_sb_get_block_size(&ref->fs->sb);
+	ext4_fsblk_t there, fblk;
+	int r = ext4_fs_get_inode_dblk_idx(ref, iblock, &there, true);
+	if (r == EOK)
+		r = ext4_fs_init_inode_dblk_idx(ref, iblock, &fblk);
+	if (r != EOK)
+		return r;
+
+	if (!fblk)				/* never block 0 */
+		return EIO;
+
+	uint64_t off = fblk * block_size;
+	if (!there) {
+		r = ext4_write_zeros(bdev, off, at);
+		if (r == EOK)
+			r = ext4_write_zeros(bdev, off + at + len,
+					     block_size - at - len);
+		if (r != EOK)
+			return r;
+	}
+	return ext4_block_writebytes(bdev, off + at, buf, len);
+}
+
 int ext4_fwrite(ext4_file *file, const void *buf, size_t size, size_t *wcnt)
 {
 	uint32_t unalg;
@@ -2422,8 +2485,10 @@ int ext4_fwrite(ext4_file *file, const void *buf, size_t size, size_t *wcnt)
 	int r, rr = EOK;
 	bool commit = false;
 	bool first = true, ends = false;
+	uint32_t tree;
 
 	ext4_assert(file && file->mp);
+	const uint64_t start = file->fpos;
 
 	if (file->mp->fs.read_only)
 		return EROFS;
@@ -2482,20 +2547,19 @@ int ext4_fwrite(ext4_file *file, const void *buf, size_t size, size_t *wcnt)
 
 	if (unalg) {
 		size_t len =  size;
-		uint64_t off;
 		if (size > (block_size - unalg))
 			len = block_size - unalg;
 
-		r = ext4_write_room(&ref, iblk_idx, ifile_blocks, first, &ends);
+		r = ext4_write_room(&ref, iblk_idx, ifile_blocks, first, &ends,
+				    &tree);
+		if (r == ENOSPC)
+			goto out_fsize;
 		if (r != EOK)
 			goto Finish;
 		first = false;
-		r = ext4_fs_init_inode_dblk_idx(&ref, iblk_idx, &fblk);
-		if (r != EOK)
-			goto Finish;
-
-		off = fblk * block_size + unalg;
-		r = ext4_block_writebytes(file->mp->fs.bdev, off, u8_buf, len);
+		r = ext4_write_part(&ref, iblk_idx, unalg, u8_buf, len);
+		if (r == ENOSPC && !tree)
+			goto out_fsize;
 		if (r != EOK)
 			goto Finish;
 
@@ -2520,14 +2584,26 @@ int ext4_fwrite(ext4_file *file, const void *buf, size_t size, size_t *wcnt)
 
 		while (iblk_idx < iblock_last) {
 			r = ext4_write_room(&ref, iblk_idx, ifile_blocks,
-					    first, &ends);
-			if (r != EOK || ends)
+					    first, &ends, &tree);
+			if (r == ENOSPC) {
+				rr = r;
+				r = EOK;
+			}
+			if (r != EOK || rr != EOK || ends)
 				break;
 			first = false;
 			if (iblk_idx < ifile_blocks) {
 				r = ext4_fs_init_inode_dblk_idx(&ref, iblk_idx,
 								&fblk);
-				if (r != EOK)
+				/* Changed by SOS: no block for a hole ends the
+				 * write as none for the file's end does. */
+				if (r == ENOSPC && !tree) {
+					rr = r;
+					r = EOK;
+				}
+				if (r == EOK && rr == EOK && !fblk)
+					r = EIO;	/* never block 0 */
+				if (r != EOK || rr != EOK)
 					break;
 			} else {
 				rr = ext4_fs_append_inode_dblk(&ref, &fblk,
@@ -2596,27 +2672,29 @@ int ext4_fwrite(ext4_file *file, const void *buf, size_t size, size_t *wcnt)
 		goto Finish;
 
 	if (size && !ends)
-		r = ext4_write_room(&ref, iblk_idx, ifile_blocks, first, &ends);
+		r = ext4_write_room(&ref, iblk_idx, ifile_blocks, first, &ends,
+				    &tree);
+	if (r == ENOSPC)
+		goto out_fsize;
 	if (r != EOK)
 		goto Finish;
 	if (ends)
 		goto out_fsize;
 
 	if (size) {
-		uint64_t off;
 		if (iblk_idx < ifile_blocks) {
-			r = ext4_fs_init_inode_dblk_idx(&ref, iblk_idx, &fblk);
-			if (r != EOK)
-				goto Finish;
+			r = ext4_write_part(&ref, iblk_idx, 0, u8_buf, size);
+			if (r == ENOSPC && !tree)
+				goto out_fsize;
 		} else {
 			r = ext4_fs_append_inode_dblk(&ref, &fblk, &iblk_idx);
 			if (r != EOK)
 				/*Node size sholud be updated.*/
 				goto out_fsize;
+			r = ext4_block_writebytes(file->mp->fs.bdev,
+						  fblk * block_size, u8_buf,
+						  size);
 		}
-
-		off = fblk * block_size;
-		r = ext4_block_writebytes(file->mp->fs.bdev, off, u8_buf, size);
 		if (r != EOK)
 			goto Finish;
 
@@ -2646,11 +2724,17 @@ Finish:
 		rr = ext4_trans_stop(file->mp);
 		if (rr != EOK) {
 			r = rr;
+			file->fpos = start;
 			if (wcnt)
 				*wcnt = 0;
 		}
-	} else
+	} else {
+		/* Changed by SOS: none of it counts. */
 		ext4_trans_abort(file->mp);
+		file->fpos = start;
+		if (wcnt)
+			*wcnt = 0;
+	}
 
 	EXT4_MP_UNLOCK(file->mp);
 	return r;

@@ -6,12 +6,12 @@ Status (2026-12-01): final, decided by the Reviewer (the user left this one to t
 2026-12-24 a reset of core 1 is built on the Plus 2 W, as lua-arena.md §5.7 has it. Part of #415 (the Lua
 security model); audit F005.
 
-*Since card-jobs.md §3 (the core 1 runner):* `lua_job.cancel` is the runner's stop flag
+*Since card-jobs.md §3 (the core 1 runner):* `script_job.cancel` is the runner's stop flag
 (`core1_stop_asked()`) and `lua_beat` its heartbeat (`core1_task`); the mechanism is unchanged.
 
 ## 1. The problem
 
-A script stops cooperatively. Ctrl-C and `lua stop` set `lua_job.cancel`. Core 1 notices it in
+A script stops cooperatively. Ctrl-C and `lua stop` set `script_job.cancel`. Core 1 notices it in
 two places:
 
 - the count hook, between VM instructions (`hook()` in `lua_core1.c`; set by a 50 ms tick since #1431);
@@ -36,7 +36,7 @@ such a pattern pins core 1 at every boot. Core 0, SSH, the network and mail keep
 ## 2. Which C calls can run long
 
 Core 1 runs only Lua and its standard libraries; every `sos.*` call that does work runs on core 0
-(`lua_bridge.h` requests), which has its own limits and its own stop. Going through what a
+(`script_bridge.h` requests), which has its own limits and its own stop. Going through what a
 script can reach on core 1:
 
 | Call | Bounded by | Long? |
@@ -55,7 +55,7 @@ could add another.
 
 `match()` in `lstrlib.c` counts its steps. Every 1024 steps it calls `sos_lua_match_tick(L)`
 (`lua_core1.c`), which does what the hook does: one heartbeat for `health`'s `core1` check, and,
-when `lua_job.cancel` is set, `interrupt(L)`. That function raises "interrupted" and sets the
+when `script_job.cancel` is set, `interrupt(L)`. That function raises "interrupted" and sets the
 hook to fire on every instruction. The error unwinds out of the matcher by `longjmp`, which is
 safe: `MatchState` lives on the C stack and holds nothing else.
 
@@ -132,12 +132,12 @@ arena as everything else, so nothing today can tell which blocks the dead `lua_S
 - Blocks that core 0 allocated for the job (`owner_code`, the request/output block) are freed by
   `finish()` as now.
 
-**B.3 A half-done `sos.*` request.** A request is a mailbox (`lua_req`) that core 0 serves from
+**B.3 A half-done `sos.*` request.** A request is a mailbox (`script_req`) that core 0 serves from
 its main loop. After the reset, core 0 runs the end-of-job path, `finish()`. That already drops
 what a script can leave behind: the HTTP request, a scan, lookup or ping, a hash, the output ring.
 It adds:
 
-- clearing `lua_req` (`pending`, `done`);
+- clearing `script_req` (`pending`, `done`);
 - a file write in progress: `LR_WRITE` is one request per chunk, so nothing stays open on core 0
   between requests. A half-written file is what a Ctrl-C between two writes leaves today.
 
@@ -171,7 +171,7 @@ designed here and parked (above). It is about ten times A's size and risk.
 | `src/lua/patches/lstrlib-tick.patch` | the same difference as a patch, for review and for making the copy again; not applied by the build |
 | `CMakeLists.txt`, `tests/CMakeLists.txt` | `lstrlib_sos.c` instead of `${LUA_ROOT}/lstrlib.c` in the Lua sources; at configure time, the upstream file's SHA-256 against the recorded one: on a mismatch, fail naming the file and the `diff` to re-derive the copy |
 | `src/lua/lua_port.h` | `void sos_lua_match_tick(struct lua_State *L);` |
-| `src/lua/lua_core1.c` | `sos_lua_match_tick()`: `lua_beat.beats++`; on `lua_job.cancel`, `interrupt(L)` |
+| `src/lua/lua_core1.c` | `sos_lua_match_tick()`: `lua_beat.beats++`; on `script_job.cancel`, `interrupt(L)` |
 | `tests/test_lua_match.c` | the host test of §3A |
 | `docs/lua.md` (Limits: Stopping) | a long pattern match is interrupted like a loop; what can still not be interrupted (none known; B is designed) |
 | `docs/design/health.md` (§9.5 core1) | beats now come from the matcher too; the FAIL row's "needs a reboot" names B as the designed recovery |

@@ -79,7 +79,7 @@ For servers whose chain names a URL for its issuer (most do), `<root-url>` isn't
   up to 8 entries); `WOLFSSL_ASN_CA_ISSUER` would only add a pointer to the first caIssuers
   entry, so it isn't needed (phase 1 found this).
 - **Lua** can't write `/certs` or approve, on purpose (`req_may_write()` in
-  [lua_host.c](../../src/lua/lua_host.c)), and `sos.http` is https-only. That's why this is a
+  [script_host.c](../../src/script/script_host.c)), and `sos.http` is https-only. That's why this is a
   native console command and not a script (§9).
 
 ## 2. What servers actually send

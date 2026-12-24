@@ -103,7 +103,7 @@ shared helpers, and the helpers stay in every build:
 - `sha256hw.c`: the SHA-256 accelerator, used by `net/fetch.c`;
 - `path.c` was on this list (path handling, used by 11 sources outside `files/`), but every one
   of its callers turned out to be card code or MAIL, so it is card-only since #1097 (§7.1);
-- `partname.h`, `samepath.h`: used by `lua_core1.c`, `lua_host.c`, `sftp_fs.c`;
+- `partname.h`, `samepath.h`: used by `lua_core1.c`, `script_host.c`, `sftp_fs.c`;
 - `cardkey.c`: the card key's derivation (below).
 
 With FILES off (carrier `none`), as build-features.md §4.7 listed:
@@ -151,7 +151,8 @@ A part of SOS gets an option, `SOS_FEATURE_<NAME>`, only when **all four** hold:
 **Two exceptions to rule 1:** `HTTPD`, the web server ([httpd.md](httpd.md) decision 8), is far
 smaller than 100 KB. It is an option because it listens to strangers: a board that serves no pages
 shouldn't have to carry it. `WIREGUARD` (31 KB) is a second one, on by default
-([wireguard.md](wireguard.md) §8).
+([wireguard.md](wireguard.md) §8), and `IRC`, the IRC client (24 KB, [irc.md](irc.md)), a third: a board that is
+no terminal for people has no use for it.
 
 Hardware never gets an option (§3). Measured on main 66ba32d2, Release, each option off against
 the full image (1,748 KB flash, 124 KB static RAM; the heap is 378 KB):
@@ -169,8 +170,7 @@ the full image (1,748 KB flash, 124 KB static RAM; the heap is 378 KB):
 | `DIRTABLE` | on by default (2026-12-06) | | | stays until the full soak before v0.2.0, then goes: a staging switch, not a product choice. Gone with the directory tables ([ext4.md](ext4.md) §17, step 4) |
 
 Together the six small parts cost 155 KB of flash and 8.3 KB of static RAM (8,520 bytes); flash is not short
-on either board (about 2.3 MB free on the Pico 2 W's 4 MB). Future candidates: the IRC client
-(#949), the UI toolkit (#963-966) if it ends up large; the mail index (#960-962) goes inside
+on either board (about 2.3 MB free on the Pico 2 W's 4 MB). Future candidates: the UI toolkit (#963-966) if it ends up large; the mail index (#960-962) goes inside
 `MAIL`.
 
 The options become plain `option()`s, ON by default (DIRTABLE too, until it goes). With no option
@@ -188,7 +188,7 @@ The matrix grows with targets and options one at a time, not with their combinat
 | Builds | Count |
 |---|---|
 | each target, Debug and Release | 8 |
-| each option off on its own, on the default target | 4 (LUA, MAIL, HTTPD, WIREGUARD) |
+| each option off on its own, on the default target | 5 (LUA, MAIL, HTTPD, WIREGUARD, IRC) |
 | LUA off with carrier `none`: Lua's file functions are the code joining LUA and FILES | 1 |
 | the test commands (`full-test`) and the burn image | 2 |
 | `minsize` | 1 |
@@ -298,7 +298,7 @@ Reviewer on its own.
 A no-card image leaves out the card's sources (`SOS_SOURCES_FILES`). Since #1097, the functions
 that only the card's code calls but that sit in a shared source follow one rule: **a card-only
 feature leaves the shared source** (`path.c` became card-only; cron's Lua background jobs and
-`lua_host_cwd()` moved into `lua_host.c`'s card block; the scripts' sub-shell and the file marks
+`script_host_cwd()` moved into `script_host.c`'s card block; the scripts' sub-shell and the file marks
 in `shell_core.c` are one `#if SOS_HAVE_FILES` block), and **a small piece of a module's API
 stays**, since the linker drops it from a no-card image anyway (`--gc-sections`). These stay, on
 purpose:
@@ -315,7 +315,7 @@ purpose:
 | `shell/pin_cmd.c`, `time/tzshow.c` | `pin_changed_mask`, `tzshow_parses` | one-line readers of the module's own state |
 | `net/http_msg.c` | `http_url_name` | a pure HTTP helper next to its siblings |
 | `tls/tls.c`, `tls/trust.c` | `tls_open`, `tls_load_root` | one-line wrappers of `tls_open_ex()`, `tls_load_root_ex()` (callers: MAIL; the card's root store) |
-| `lua/lua_host.c` | the statics `done_gen`, `done_state` (bss, so the comparison below doesn't list them) | how the last background job ended: written by every job's end, read only by cron's `lua_host_bg_state()`; with no card GCC drops them and their stores |
+| `script/script_host.c` | the statics `done_gen`, `done_state` (bss, so the comparison below doesn't list them) | how the last background job ended: written by every job's end, read only by cron's `script_host_bg_state()`; with no card GCC drops them and their stores |
 | `time/rtc.c`, `core/pins.c` | `rtc_init`, `rtc_load_found` (+ the pull-up check), `pins_claim`, `pins_release` | the carrier's (its RTC, SD detect), not the card's |
 
 To check that nothing else is left, build the Debug `debug` and `pico2w-none` presets and compare

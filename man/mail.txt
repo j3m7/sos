@@ -35,15 +35,16 @@ DESCRIPTION
 
     An account has a name (1-16 of a-z, 0-9 and '-'), an IMAP server, a
     port (993: IMAP over TLS; plain IMAP isn't offered), an SMTP server
-    for sending and its port (465: SMTP over TLS; 587 needs STARTTLS,
-    which isn't offered), the user name to log in with, the From address
-    for mail you send, and an app password.
+    for sending, its port and its security (465: TLS from the start; 587:
+    STARTTLS), the user name to log in with, the From address for mail you
+    send, and an app password.
     Gmail, iCloud, Yahoo, Fastmail and most others want an app password
     made in the account's security settings, not the account's own
     password. The login is AUTHENTICATE PLAIN, inside TLS.
 
     'mail add <name>' asks for the IMAP server, its port, the SMTP server
-    (for imap.<domain>, smtp.<domain> if left empty), its port, the user
+    (for imap.<domain>, smtp.<domain> if left empty), its port, its
+    security (tls, or starttls for port 587, if left empty), the user
     name, the From address (the user name if left empty), how many
     messages to keep per folder (500 if left empty, at most 2000) and the
     app password, which isn't echoed.
@@ -53,9 +54,20 @@ DESCRIPTION
     server keep the copy of sent mail in Sent (sent server); for other
     providers SOS adds the copy itself (sent append; see SENDING).
 
+    With starttls the server is asked for TLS first, on a connection that
+    begins in the clear. Nothing about the account is sent before TLS is up,
+    and a server that doesn't offer it, or refuses, isn't logged in to:
+    "the server doesn't offer TLS on this port (no STARTTLS)" can also mean
+    that something on the way took the offer out. Use tls where the server
+    has it (port 465); iCloud's has only 587. For iCloud answer
+    imap.mail.me.com, 993, smtp.mail.me.com, 587, starttls, your whole
+    iCloud address as the user name, and an app-specific password (these
+    settings are Apple's; SOS hasn't been tried with an iCloud account).
+
     'mail accounts' lists the caller's accounts (root's lists everyone's,
     as <user>/<name>, which can be typed again): name, IMAP server and
-    port, SMTP server and port, user, From address, how many messages each
+    port, SMTP server and port ('starttls' after it if asked for), user,
+    From address, how many messages each
     folder will keep (500) and who keeps sent mail's copy. It never shows
     a password. It does a few accounts at a time, so a long list doesn't
     hold the board. An account made before accounts were per user shows as

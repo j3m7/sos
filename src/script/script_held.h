@@ -2,7 +2,7 @@
 // Copyright (C) 2026 Julio Martinez
 //
 // The file or directory a script is reading, held open on core 0 between its requests (#517).
-// sos.read, sos.copy and require read a file in LUA_REQ_DATA chunks, sos.list a directory in
+// sos.read, sos.copy and require read a file in SCRIPT_REQ_DATA chunks, sos.list a directory in
 // pages, one request each. Opening the file (a directory lookup, O(entries) in FatFs then) and
 // seeking to the offset for every chunk, or reading a directory past every entry already sent for
 // every page, made big files slow and listings quadratic. And between two chunks another shell
@@ -12,7 +12,7 @@
 // Now one file (or directory) stays open while consecutive requests name the same path and continue
 // where the last one stopped; a jump in the offset seeks (a file) or starts the directory again.
 // The card it was opened on is kept: a request on another card fails (FILES_CARD_CHANGED in
-// lua_host.c). The end of the file or directory closes it, as does any other request, an error, and
+// script_host.c). The end of the file or directory closes it, as does any other request, an error, and
 // the job's end (script_held_release()). While a file is held, the layer's open-file table
 // (fs/fs_table.h) refuses to remove or rename it (FS_BUSY), or revokes the handle (FS_REVOKED):
 // never a spliced read. So that a script that reads a little and then waits (a timer, an HTTP reply) doesn't keep it locked, core 0 closes
@@ -23,7 +23,7 @@
 //
 // Files and directories are read through the file layer (src/fs, docs/design/ext4.md §8 phase 2)
 // as the script (`who`, docs/design/permissions.md §8): its starter's credential, with root's
-// turned into "nobody" (lua_host.c, script_uid()). Results are the layer's (fs_strerror() words them), or one of script_held's own
+// turned into "nobody" (script_host.c, script_uid()). Results are the layer's (fs_strerror() words them), or one of script_held's own
 // two below.
 //
 // No SDK, so the host tests run it over the layer's card in memory (src/fs/fs_mem.c) and over
@@ -37,7 +37,7 @@
 #include <stdint.h>
 
 #include "fs/fs.h"
-#include "lua/lua_bridge.h"
+#include "script/script_bridge.h"
 
 typedef enum { SCRIPT_HELD_NONE, SCRIPT_HELD_FILE, SCRIPT_HELD_DIR } script_held_kind_t;
 
@@ -48,7 +48,7 @@ typedef struct {
     bool open;              // f or d is open
     bool ended;             // the end was reached (closed, `pos` is the end)
     uint64_t used_us;       // when a request last used it
-    char path[LUA_PATH_MAX];
+    char path[SCRIPT_REQ_PATH_MAX];
     uint32_t card;          // the card it was opened on (files_card())
     uint64_t pos;           // FILE: the next byte; DIR: the place after the last entry handed
                             // out (script_held_list(): 0 at the start)
@@ -67,7 +67,7 @@ typedef struct {
     uint32_t opens;         // fs_open/fs_opendir calls since boot (for the tests)
     uint32_t hold;          // the files hold while f or d is open (files/holds.h, #849)
     const fs_cred_t *who;   // whose the opens and stats are: the running script's, set by
-                            // lua_host.c at each start; NULL is "nobody" (FS_USER)
+                            // script_host.c at each start; NULL is "nobody" (FS_USER)
 } script_held_t;
 
 // The results of a read or a list: an fs_err_t (FS_OK, or the layer's failure), or one of these
@@ -125,7 +125,7 @@ int script_held_read_id(script_held_t *h, const char *path, uint64_t offset, uin
                      uint64_t now_us, const script_file_mark_t *expect, void *buf, size_t cap,
                      size_t *got, script_file_mark_t *mark);
 
-// One page of `path`'s entries, packed as sos.list's answer (lua_bridge.h: for each, its size
+// One page of `path`'s entries, packed as sos.list's answer (script_bridge.h: for each, its size
 // (4 bytes, capped), 1 if a directory, the name and a NUL) into buf: *used bytes, *count
 // entries; *count 0 at the end. Not FS_OK: nothing is held afterwards.
 //
@@ -139,7 +139,7 @@ int script_held_read_id(script_held_t *h, const char *path, uint64_t offset, uin
 // *id not 0 (what an earlier page gave), a directory that isn't that one any more (removed and
 // made again, renamed over) gives SCRIPT_HELD_FILE_CHANGED and nothing; *id is set to this one's.
 //
-// A place is fs_dir_tell()'s 64 bits (lua_req.place): a hash key (listings in hash order). It is
+// A place is fs_dir_tell()'s 64 bits (script_req.place): a hash key (listings in hash order). It is
 // kept in the iterator's C state on core 1 (lua_dir.c), never handed to the script.
 int script_held_list(script_held_t *h, const char *path, uint64_t *resume, uint32_t *id,
                   uint32_t card, uint64_t now_us, uint8_t *buf, uint32_t cap,

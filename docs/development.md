@@ -692,7 +692,8 @@ and why the other doesn't. It notes runs made on different boards or with differ
 
 ## Mail board run
 
-`tools/board/mail-test.py` runs `mail` on a board with a dedicated test account. It adds the
+`tools/board/mail-test.py` runs `mail` on a board with a dedicated test account (`--smtp-port 587`:
+sending with STARTTLS). It adds the
 account on the console, then checks `mail check`, `mail accounts`, the refusals over SSH (what needs
 root for an ordinary login, what stays on the console for `--user root`) and a wrong password. It also checks that the app password appears nowhere: not in any
 output, the account file, `dmesg` or `/sys/log`. At the end it removes the account. `--folders`
@@ -1776,7 +1777,7 @@ calls every function with them, so rows are short, shared, missing or of mixed k
 is several arguments, and sizes and ranges reach the integers' ends. The sanitizers are the
 check: the results' bits are `test_lua_la`'s. `FLA_DEBUG=1` prints each operation and its error.
 
-`lua_bridge` runs core 0's side of a script (`src/lua/lua_host.c` and what it is made of) against a
+`lua_bridge` runs core 0's side of a script (`src/script/script_host.c` and what it is made of) against a
 core 1 that writes anything, at any moment, into what the two share: requests, payloads, the output
 and its index, and bytes that change while core 0 works. `tests/lua_service/` has that core 1 (`fake_core1.c`, the
 only code there that writes the shared state) and stand-ins for the shell, HTTP and the rest. The
