@@ -194,7 +194,7 @@ default:
 | `SOS_FEATURE_MAIL` | `mail` (IMAP and SMTP) |
 | `SOS_FEATURE_HTTPD` | the web server, `httpd` ([design/httpd.md](design/httpd.md)) |
 | `SOS_FEATURE_WIREGUARD` | the WireGuard tunnel, `wg` ([design/wireguard.md](design/wireguard.md)) |
-| `SOS_FEATURE_IRC` | the IRC client, `irc` ([src/irc](../src/irc/README.md)) |
+| `SOS_FEATURE_IRC` | the IRC client, `irc` ([design/irc.md](design/irc.md)) |
 
 Everything else is always built: the security core (root secret, sealed configuration, console
 password, health checks, watchdog), the network (Wi-Fi, TLS, HTTP, NTS, SSH), the SD card's file

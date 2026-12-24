@@ -23,6 +23,10 @@
 #include "irc/irc_client.h"
 #include "irc/irc_conf.h"
 #include "irc/irc_view.h"
+#if SOS_HAVE_FILES
+#include "irc/irc_setup.h"
+#include "irc/irc_store.h"
+#endif
 #include "time/timesync.h"
 #include "time/tzshow.h"
 #include "tls/tls.h"
@@ -55,7 +59,7 @@ static run_t *run;                      // the one there is, or NULL
 // the stack under the connection's first steps doesn't hold it.
 typedef struct {
     irc_conf_t conf;
-    char text[IRC_USER_MAX + IRC_HOST_MAX + 40];    // the password's question
+    char text[IRC_USER_MAX + IRC_HOST_MAX + 40];    // the password's question, or the saved one
 } req_t;
 
 static uint32_t now_ms(void) {
@@ -433,9 +437,52 @@ static void ask_password(shell_t *sh, req_t *q) {
     shell_ask(sh, q->text, true, got_password, q);
 }
 
+#if SOS_HAVE_FILES
+// `irc` alone: as set up.
+static void start_saved(shell_t *sh, req_t *q) {
+    bool found;
+    const char *err = irc_store_load(sh, &q->conf, &found);
+    if (err || !found) {
+        shell_eprintf(sh, "irc: %s ('irc setup', or give a server: man irc)\n",
+                      err ? err : "not set up");
+        shell_job_failed(sh);
+        req_free(q);
+    } else if (!q->conf.user[0]) {
+        start(sh, q, NULL, 0);
+    } else if (irc_store_open(&q->conf, q->text)) {
+        start(sh, q, q->text, strlen(q->text));
+    } else {
+        if (q->conf.sealed_len)
+            shell_eprintf(sh, "irc: the saved password doesn't open any more: 'irc setup' saves it "
+                              "again\n");
+        ask_password(sh, q);
+    }
+}
+_Static_assert(sizeof(((req_t *)0)->text) > IRC_PASS_MAX, "a saved password fits");
+
+static bool subcommand(shell_t *sh, const char *word) {
+    if (!strcmp(word, "setup"))
+        irc_setup(sh);
+    else if (!strcmp(word, "show"))
+        irc_show(sh);
+    else if (!strcmp(word, "forget"))
+        irc_forget(sh);
+    else
+        return false;
+    return true;
+}
+static const shell_word_t irc_words[] = {
+    {"setup", NULL, 0}, {"show", NULL, 0}, {"forget", NULL, 0}, {NULL, NULL, 0},
+};
+#define SAVED_USAGE "irc [setup | show | forget]\n       "
+#else
+#define irc_words NULL
+#define SAVED_USAGE ""
+#endif
+
 static void usage(shell_t *sh) {
-    shell_eprintf(sh, "usage: irc [-p] [-u <account>] -n <nickname> <server>[:<port>]"
-                      "  (man irc)\n");
+    shell_eprintf(sh, "usage: " SAVED_USAGE
+                      "irc [-p] [-u <account>] -n <nickname> <server>[:<port>]  (man irc)\n");
     shell_job_failed(sh);
 }
 
@@ -469,12 +516,17 @@ static bool arguments(shell_t *sh, int argc, char **argv, irc_conf_t *c) {
 }
 
 static void irc_command(shell_t *sh, int argc, char **argv) {
+    bool saved = SOS_HAVE_FILES && argc == 1;
+#if SOS_HAVE_FILES
+    if (argc == 2 && subcommand(sh, argv[1]))
+        return;
+#endif
     req_t *q = heap_zalloc_in(HEAP_IRC, HEAP_INTERNAL, sizeof(*q));
     if (!q) {
         failed(sh, "out of memory");
         return;
     }
-    if (!arguments(sh, argc, argv, &q->conf)) {
+    if (!saved && !arguments(sh, argc, argv, &q->conf)) {
         req_free(q);
         return;
     }
@@ -484,6 +536,10 @@ static void irc_command(shell_t *sh, int argc, char **argv) {
     if (err) {
         req_free(q);
         failed(sh, err);
+#if SOS_HAVE_FILES
+    } else if (saved) {
+        start_saved(sh, q);
+#endif
     } else if (q->conf.user[0]) {
         ask_password(sh, q);
     } else {
@@ -492,10 +548,11 @@ static void irc_command(shell_t *sh, int argc, char **argv) {
 }
 
 void irc_help(shell_t *sh) {
-    shell_printf(sh, "irc -n <nick> <server>  chat on an IRC server, full screen (/quit leaves)\n");
+    shell_printf(sh, "irc [-n <nick> <server>]  chat on an IRC server, full screen "
+                     "(/quit leaves)\n");
 }
 
 const shell_cmd_t irc_commands[] = {
-    {"irc", NULL, irc_command, NULL, SHELL_SCREEN},
+    {"irc", NULL, irc_command, irc_words, SHELL_SCREEN},
     {0},
 };

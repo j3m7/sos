@@ -364,6 +364,10 @@ it, in the channel `#review`.
     it was; `bye` in the other client.
 11. `irc -p -n review1 <server>`, `/join #review`, then close the SSH client's window.
     You should see: `review1` leaves in the other client within a few seconds.
+12. As a user with a home on the card: `irc setup`, answer with that server, `no` for TLS and the
+    nickname `review2`; then `irc show`, `irc`, `/quit`, `irc forget`, `irc`
+    You should see: the settings; a connection without another word; `settings removed`; then
+    `not set up`.
 
 ## 7. Wi-Fi
 

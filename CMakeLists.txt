@@ -654,6 +654,9 @@ set(SOS_SOURCES_IRC
     src/irc/irc_session.c
     src/irc/irc_view.c
 )
+if (SOS_HAVE_FILES)                             # its settings are a file
+    list(APPEND SOS_SOURCES_IRC src/irc/irc_secret.c src/irc/irc_setup.c src/irc/irc_store.c)
+endif()
 if (SOS_HAVE_FILES)
     list(APPEND SOS_SOURCES ${SOS_SOURCES_FILES})
     if (SOS_FEATURE_LUA)

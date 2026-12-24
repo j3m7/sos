@@ -1585,6 +1585,17 @@ if (TARGET wolfcrypt_host AND OpenSSL_FOUND)
     target_link_libraries(test_mailseal PRIVATE wolfcrypt_host)
     add_test(NAME mailseal COMMAND test_mailseal)
 
+    # `irc setup` (src/irc/irc_setup.c): the settings file, and its password sealed as mail's are.
+    add_executable(test_irc_setup test_irc_setup.c ${SOS_ROOT}/src/irc/irc_setup.c
+        ${SOS_ROOT}/src/irc/irc_store.c ${SOS_ROOT}/src/irc/irc_secret.c ${SOS_ROOT}/src/irc/irc_conf.c
+        ${SOS_ROOT}/src/irc/irc_msg.c ${SOS_ROOT}/src/shell/termtext.c ${SOS_ROOT}/src/mail/mailkey.c
+        ${SOS_ROOT}/src/mail/mailseal.c ${SOS_ROOT}/src/mail/account.c ${SOS_ROOT}/src/mail/draft.c
+        ${SOS_ROOT}/src/core/seal.c ${SOS_ROOT}/src/core/keyprov.c ${SOS_ROOT}/src/core/rootsecret.c
+        ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/core/heaptag.c ${FS_MEM_SRC})
+    target_include_directories(test_irc_setup PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
+    target_link_libraries(test_irc_setup PRIVATE wolfcrypt_host)
+    add_test(NAME irc_setup COMMAND test_irc_setup)
+
     # src/ssh/hostkey.c: the host key and its owner, with the real record and seal code and
     # stand-ins for flash, the key provider, the settings and key generation (tests/stubs).
     add_executable(test_hostkey test_hostkey.c ${SOS_ROOT}/src/ssh/hostkey.c
@@ -2765,6 +2776,7 @@ if (TARGET micropython_host)                        # any script: compiler, inte
 endif()
 sos_fuzz(irc_msg ${SOS_ROOT}/src/irc/irc_msg.c ${SOS_ROOT}/src/shell/termtext.c)
 sos_fuzz(irc_session ${SOS_ROOT}/src/irc/irc_session.c ${SOS_ROOT}/src/irc/irc_msg.c ${SOS_ROOT}/src/shell/termtext.c)
+sos_fuzz(irc_conf ${SOS_ROOT}/src/irc/irc_conf.c ${SOS_ROOT}/src/irc/irc_msg.c ${SOS_ROOT}/src/shell/termtext.c)
 sos_fuzz(irc_client ${IRC_VIEW_SRC} ${IRC_CLIENT_SRC})
 sos_fuzz(words ${SOS_ROOT}/src/shell/words.c ${SOS_ROOT}/src/shell/glob.c)
 sos_fuzz(mail_account ${SOS_ROOT}/src/mail/account.c ${SOS_ROOT}/src/mail/draft.c)

@@ -1,6 +1,7 @@
 # irc: the IRC client
 
-The `irc` command (`man irc`, #949): connected only while it runs.
+The `irc` command (`man irc`, #949): connected only while it runs. Its decisions are in
+[docs/design/irc.md](../../docs/design/irc.md).
 
 ## `irc_msg.c`: messages (pure C, host tested, fuzzed)
 
@@ -69,3 +70,10 @@ connection starts: nothing static is kept. Memory while it runs: one block for t
 password until it is sent, and the screen (internal RAM, zeroed when given back), 8 KB of lines
 (bulk: PSRAM where there is some), the host's 4 KB, and the connection's. All of its own is under
 `irc` in `mem`.
+
+## `irc_setup.c`, `irc_store.c`, `irc_secret.c`: the saved settings (host tested, the file fuzzed)
+
+`irc setup`, `show` and `forget`. The settings are a small text file of the user's
+(`irc_conf.c` reads and writes it), with the password sealed under a key from
+`mail/mailkey.h`, bound to the settings it is for. Only in images with a card; the password only
+in those with `MAIL`, whose key it is.

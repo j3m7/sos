@@ -2,6 +2,8 @@ NAME
     irc - chat on an IRC server
 
 SYNOPSIS
+    irc
+    irc setup | show | forget
     irc [-p] [-u <account>] -n <nickname> <server>[:<port>]
 
 DESCRIPTION
@@ -12,6 +14,11 @@ DESCRIPTION
 
         irc -n sosboard irc.example.org
 
+    'irc setup' asks for the server, your nickname and your account, and saves
+    them; then 'irc' alone connects. Enter keeps what is there, but for the
+    password: that is typed again, and Enter drops the saved one. 'irc show'
+    says what is saved, 'irc forget' removes it. Each user has their own.
+
     The connection uses TLS, on port 6697 unless you give another. The
     server's certificate is checked, as for 'http'. -p connects without TLS
     (port 6667): then everybody on the way can read along.
@@ -20,8 +27,8 @@ DESCRIPTION
     times.
 
     -u logs in to your account on that network (SASL). The password is asked
-    for and isn't saved. If the server doesn't take it, irc doesn't connect
-    without it: it says so and ends.
+    for and isn't saved; 'irc setup' can save it. If the server doesn't take
+    it, irc doesn't connect without it: it says so and ends.
 
 WHAT YOU TYPE
     A line goes to the conversation named at the bottom. A line that begins
@@ -60,7 +67,21 @@ WHAT IT SHOWS
     The last 8 KB of lines can be scrolled back. Colours and other formatting
     are left out, and so is anything that could act on your terminal.
 
+THE SAVED SETTINGS
+    They are in irc.conf in your home directory, which only you can read (root's
+    are in /var/conf/irc.conf). The password in it is encrypted: only this
+    board can read it, and only for that server and account. After 'config
+    reset', or if you change the server or the account in the file by hand,
+    it can't be read any more: irc asks for it, and 'irc setup' saves it
+    again.
+
+    Without a card or a home directory there is no place to save them: give
+    the server and the nickname each time.
+
 NOTES
+    What you type is shown on the screen, a password sent with /msg too. Use
+    -u or 'irc setup' for your account.
+
     One irc at a time on the board, in one session. It needs about 70 KB of
     free memory to connect, and says so if there is less.
 

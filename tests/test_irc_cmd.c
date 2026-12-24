@@ -17,6 +17,8 @@
 #include "core/keyprov.h"
 #include "edit/fsterm.h"
 #include "irc/irc_cmd.h"
+#include "irc/irc_setup.h"
+#include "irc/irc_store.h"
 #include "shell/keys.h"
 #include "time/timesync.h"
 #include "tls/tls.h"
@@ -61,10 +63,6 @@ void shell_ask(shell_t *sh, const char *prompt, bool secret, shell_answer_fn ans
     sh->ask.arg = arg;
     sh->ask.secret = secret;
 }
-bool shell_question_taken(shell_t *sh, const char *cmd, const shell_answer_fn *fns, unsigned n) {
-    (void)sh; (void)cmd; (void)fns; (void)n;
-    return false;
-}
 void shell_run_raw(shell_t *sh, shell_job_fn step, shell_key_fn key, void *arg) {
     (void)sh;
     job = step;
@@ -107,6 +105,27 @@ size_t heap_free(void) { return (size_t)512 * 1024; }
 void keyprov_wipe(void *p, size_t n) { explicit_bzero(p, n); }
 static bool clock_set;
 bool timesync_clock_set(void) { return clock_set; }
+
+// --- the saved settings (tests/test_irc_setup.c) -----------------------------------------------------
+
+static irc_conf_t saved;
+static bool have_saved, opens;
+static const char *load_err;
+static char setups[32];
+const char *irc_store_load(shell_t *sh, irc_conf_t *c, bool *found) {
+    (void)sh;
+    *c = saved;
+    *found = have_saved;
+    return load_err;
+}
+bool irc_store_open(const irc_conf_t *c, char *o) {
+    CHECK(c->user[0]);
+    strcpy(o, opens ? "secret pw" : "");
+    return opens;
+}
+void irc_setup(shell_t *sh) { (void)sh; strcat(setups, "setup "); }
+void irc_show(shell_t *sh) { (void)sh; strcat(setups, "show "); }
+void irc_forget(shell_t *sh) { (void)sh; strcat(setups, "forget "); }
 
 // --- the connection ----------------------------------------------------------------------------------
 
@@ -237,7 +256,7 @@ static void logged_in(void) {
 
 TEST(what_it_takes) {
     static const char *const bad[] = {
-        "irc", "irc irc.example", "irc -n me", "irc -n 1x irc.example", "irc -n me a b",
+        "irc", "irc irc.example", "irc setup now", "irc -n me", "irc -n 1x irc.example", "irc -n me a b",
         "irc -x -n me a", "irc -n me a:0", "irc -p -u alice -n me a", "irc -u", "irc -n me a -p"};
     for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
         command(bad[i]);
@@ -360,6 +379,50 @@ TEST(a_password) {
     command("irc -u alice -n me a");
     sh.ask.fn(&sh, big, sh.ask.arg);
     CHECK(cmd_failed);
+    ended();
+}
+
+TEST(as_set_up) {
+    command("irc setup");
+    command("irc show");
+    command("irc forget");
+    CHECK(!strcmp(setups, "setup show forget "));
+    command("irc");
+    CHECK(cmd_failed && strstr(out, "not set up ('irc setup'"));
+    load_err = "not a version 1 settings file";
+    command("irc");
+    CHECK(cmd_failed && strstr(out, load_err));
+    load_err = NULL;
+    fresh();
+    have_saved = true;
+    saved = (irc_conf_t){.host = "irc.saved", .port = 6697, .nick = "me"};
+    command("irc");
+    CHECK(!strcmp(where, "irc.saved:6697"));
+    CHECK(!strcmp(out, ""));
+    passes(2);
+    key(CTRL('C'));
+    passes(2);
+    ended();
+    // With an account: the saved password, or a question when it doesn't open.
+    strcpy(saved.user, "alice");
+    saved.sealed_len = 40;
+    opens = true;
+    fresh();
+    command("irc");
+    st = TLS_READY;
+    passes(4);
+    server(":irc CAP * LS :sasl\r\n:irc CAP * ACK :sasl\r\nAUTHENTICATE +\r\n");
+    CHECK(strstr(sent, "AUTHENTICATE AGFsaWNlAHNlY3JldCBwdw==\r\n") != NULL);
+    key(CTRL('C'));
+    passes(2);
+    ended();
+    opens = false;
+    fresh();
+    command("irc");
+    CHECK(strstr(out, "doesn't open any more") &&
+          strstr(out, "IRC password for alice on irc.saved:6697: "));
+    CHECK(!job);
+    sh.ask.fn(&sh, NULL, sh.ask.arg);
     ended();
 }
 
@@ -549,6 +612,7 @@ TEST_MAIN(
     RUN(from_connecting_to_leaving);
     RUN(the_conversations_go_over_a_live_connection);
     RUN(a_password);
+    RUN(as_set_up);
     RUN(how_it_fails);
     RUN(quit_leaves_whatever_the_connection_does);
     RUN(a_line_being_typed_stays_where_it_was_meant_for);
