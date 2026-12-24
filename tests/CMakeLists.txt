@@ -3145,6 +3145,7 @@ if (TARGET wolfcrypt_host)
         a_short_retry_mounts_a_plain_card
         a_short_retry_mounts_an_encrypted_card
         a_short_retry_does_not_cut_a_recovery
+        a_short_retry_gives_the_owners_step_the_whole_time
         a_slow_card_mounts_within_ten_minutes
         sd_mount_by_hand_has_the_whole_time
         after_an_empty_socket_a_retry_has_the_whole_time

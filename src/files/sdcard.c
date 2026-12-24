@@ -310,7 +310,10 @@ static bool long_call;              // set on core 0; core 1 never feeds the wat
 #define CARD_WAIT_MS 7000
 // What the quiet retry of every minute gives a card that kept the last try waiting for longer
 // (sdcard_mount_retry()). Only waits that end badly or without progress count, so a card that works
-// again mounts in it: the SD specification gives a card 1 s to start, and 100 ms for a read.
+// again mounts in it: the SD specification gives a card 1 s to start, and 100 ms for a read. (One as
+// slow at writing as it allows, 250 ms a block or more, could be cut in a journal's replay: nothing
+// is lost, and the next try with CARD_WAIT_MS goes through.) Once the volume is mounted, what is
+// left of the mount has CARD_WAIT_MS: a cut there would not be tried again.
 #define CARD_RETRY_WAIT_MS 2000
 // ... with the whole of CARD_WAIT_MS again this long after the last such try, for a slower card.
 #define CARD_RETRY_FULL_US (10 * 60 * 1000000ull)
@@ -325,6 +328,13 @@ static void card_wait_begin(uint32_t ms) {
     wait_ms = ms;
     sd_wait_budget(ms);
     wdog_feed();
+}
+
+static void card_wait_raise(void) {
+    if (!wait_limited)
+        return;
+    wait_ms = CARD_WAIT_MS;
+    sd_wait_raise(CARD_WAIT_MS);
 }
 
 static void card_wait_progress(void) {
@@ -1251,8 +1261,10 @@ static bool mount_in_time(shell_t *sh) {
     // Whose the card is, and on one that is this configuration's the repair, the homes and the
     // sweep (files/owners.h): before anything can stage a new file. Not for the card a format has
     // just made, which has no /sys/owners yet: format_after() does it once the layout is there.
-    if (!formatting)
+    if (!formatting) {
+        card_wait_raise();
         owners_step();
+    }
     return true;
 }
 

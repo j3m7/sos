@@ -524,6 +524,8 @@ bool fs_ext4_drained(void) { return false; }
 uint32_t fs_ext4_dropped(void) { return 0; }
 uint32_t fs_ext4_removal_refused(void) { return 0; }
 static bool dies_mounted;               // the card stops answering once it is mounted
+static bool owners_bad_block;           // or one block of what the owners' step reads is bad
+static unsigned owners_failed;          // how many of that step's reads failed then
 fs_owners_t owners_mount(const uint8_t *ours, const owners_user_t *users, unsigned n,
                          stage_say_fn say, void *arg) {
     (void)ours; (void)users; (void)n; (void)say; (void)arg;
@@ -533,6 +535,13 @@ fs_owners_t owners_mount(const uint8_t *ours, const owners_user_t *users, unsign
         cfg.all_bad = true;
         for (unsigned i = 0; i < 20; i++)
             sdcard_volume_read(SB_SECTOR + 8 + i, 1, block);
+    }
+    if (owners_bad_block) {
+        static uint8_t block[512];
+        cfg.read_as = READ_ERROR_TOKEN;
+        cfg.bad[cfg.n_bad++] = SB_SECTOR + 100;
+        for (unsigned i = 1; i <= 3; i++)
+            owners_failed += !sdcard_volume_read(SB_SECTOR + 100 * i, 1, block);
     }
     return FS_OWNERS_OURS;
 }
@@ -826,6 +835,16 @@ TEST(a_short_retry_does_not_cut_a_recovery) {
     CHECK(result.call_ms > 60000);
 }
 
+// Once the volume is mounted, the owners' step isn't cut by the 2 s: it would not be tried again.
+TEST(a_short_retry_gives_the_owners_step_the_whole_time) {
+    bad_card(READ_NO_TOKEN);
+    run(BY_BOOT);
+    owners_bad_block = true;            // given up after some seconds; the next ones are read
+    works_again(0, 0);
+    CHECK_EQ(owners_failed, 1);
+    CHECK_EQ(given_up, 1);              // the boot's
+}
+
 // A card too slow for the 2 s waits for the retry with all 7 s, or for `sd mount`, which has them
 // at once.
 TEST(a_slow_card_mounts_within_ten_minutes) {
@@ -1076,6 +1095,7 @@ int main(int argc, char **argv) {
     RUN(a_short_retry_mounts_a_plain_card);
     RUN(a_short_retry_mounts_an_encrypted_card);
     RUN(a_short_retry_does_not_cut_a_recovery);
+    RUN(a_short_retry_gives_the_owners_step_the_whole_time);
     RUN(a_slow_card_mounts_within_ten_minutes);
     RUN(sd_mount_by_hand_has_the_whole_time);
     RUN(after_an_empty_socket_a_retry_has_the_whole_time);
