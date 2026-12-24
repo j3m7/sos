@@ -183,6 +183,7 @@ static err_t nif_init(struct netif *n) {
     n->output = nif_output;
     n->mtu = 1500;
     n->flags = NETIF_FLAG_UP | NETIF_FLAG_LINK_UP;
+    memcpy(n->name, "wg", 2);              // one the filter knows (src/net/fw_in.c)
     return ERR_OK;
 }
 

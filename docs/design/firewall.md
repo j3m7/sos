@@ -160,7 +160,7 @@ for interfaces that aren't Ethernet, the tunnel's among them; that goes. In this
 1. **The header.** The hook runs before all of lwIP's checks, so version, header length (20), total
    length and checksum are checked here, and a packet that fails is dropped. Padding after the IP
    length isn't data.
-2. **DHCP** passes, on interfaces that use it.
+2. **DHCP** passes, on interfaces whose DHCP client is running.
 3. **The addresses** (routing.md §7). A source that is broadcast, multicast or 0.0.0.0 is dropped.
 4. **Not for this interface's address, nor broadcast or multicast:** dropped, unanswered.
 5. **What answers the board** passes (§2).
@@ -169,7 +169,9 @@ for interfaces that aren't Ethernet, the tunnel's among them; that goes. In this
    ping that is dropped would still make the board ask for its sender.
 
 - It judges by the interface the packet came in on, and `reject` answers on that one too.
-- `reject` makes its own reset or ICMP error, in a buffer from lwIP, or none if there is none.
+- `reject` makes its own reset or ICMP error, in a buffer from lwIP, or none if there is none. It
+  doesn't check the packet's TCP, UDP or ICMP checksum first, as lwIP does: a broken packet is refused
+  too, within the limit.
 - It reads headers from wherever they lie in the buffer chain, allocates nothing else, and calls
   nothing that sleeps. Rules are replaced as a whole under lwIP's lock.
 
