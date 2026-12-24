@@ -114,7 +114,9 @@ void outbox_source_close(outbox_source_t *s);
 
 // Before smtp_send(): the draft gets its "maybe sent" mark now (env->mark_made, and
 // env->mark_before if it had one), so a reset before the outcome is known leaves the warning
-// (#526). False if the mark can't be written: then don't send. As `who`.
+// (#526). On the card when this returns, not within the group's age (ext4.md §16, #1578): the
+// server's copy won't wait for it. Only a heap too short for a commit leaves it for the group's.
+// False if the mark can't be written: then don't send. As `who`.
 bool outbox_mark_inflight(const fs_cred_t *who, outbox_env_t *env, const char *draft_path);
 
 // The files after the outcome, changed as `who`. keep_copy: sent=append, the .eml stays for APPEND.

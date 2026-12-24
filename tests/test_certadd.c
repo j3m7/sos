@@ -114,6 +114,8 @@ static struct {
     size_t certs_in_pool, certs_all;    // HEAP_CERTS at the question: in the pool, in all
     heap_pool_t stage_pool;             // where the stage, with its file handle, was
     bool written_from_pool;             // fs_write() was handed a pool buffer
+    bool committed, synced;             // the stage was committed; then the card was synced
+    bool pinned_before_sync;            // the hash went to the flash before that
     unsigned gets;                      // http_start() calls
     char urls[2][128];
 } seen;
@@ -260,6 +262,13 @@ void certstore_pin(shell_t *sh, const uint8_t hash[WC_SHA256_DIGEST_SIZE]) {
     (void)sh;
     (void)hash;
     pins++;
+    seen.pinned_before_sync |= !seen.synced;
+}
+
+static fs_err_t sync_says = FS_OK;
+fs_err_t fs_sync_all(void) {
+    seen.synced = seen.committed;
+    return sync_says;
 }
 
 fs_err_t files_make_dirs(const fs_cred_t *who, const char *path, bool self) {
@@ -290,6 +299,7 @@ fs_err_t stage_open(stage_t *s, const fs_cred_t *who, const char *target) {
 
 fs_err_t stage_commit(stage_t *s) {
     (void)s;
+    seen.committed = true;
     return FS_OK;
 }
 
@@ -428,6 +438,23 @@ TEST(adds_a_fetched_root) {
     CHECK(written_holds(want, 1));
     CHECK_EQ(seen.written_from_pool, FILE_IN_POOL);
     CHECK_EQ(seen.stage_pool == HEAP_POOL_PSRAM, FILE_IN_POOL);
+    CHECK(seen.synced && !seen.pinned_before_sync);
+}
+
+// The file must be on the card before its hash is kept. A heap too short for that is no error.
+TEST(a_file_that_does_not_reach_the_card_is_not_approved) {
+    base_pem = NULL;
+    pins = 0;
+    sync_says = FS_IO;
+    add("yes");
+    CHECK(strstr(out, "nothing approved (the file may have changed") != NULL);
+    CHECK(strstr(out, "added:") == NULL);
+    CHECK_EQ(pins, 0);
+    sync_says = FS_NOMEM;
+    CHECK(add("yes"));
+    CHECK(strstr(out, "added: TLS uses it") != NULL);
+    CHECK_EQ(pins, 1);
+    sync_says = FS_OK;
 }
 
 // To an approved file: its certificates first, then root A.
@@ -680,6 +707,7 @@ int main(void) {
     fresh_pool();
 #endif
     RUN(adds_a_fetched_root);
+    RUN(a_file_that_does_not_reach_the_card_is_not_approved);
     RUN(adds_to_the_approved_file);
     RUN(add_is_refused_to_an_ordinary_user);
     RUN(no_writes_nothing);
