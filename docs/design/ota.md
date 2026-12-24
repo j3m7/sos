@@ -338,9 +338,11 @@ there is a secured Plus.
 | `update` with both slots filled | 0.42 s |
 | `picotool load` of a `.uf2` | refused, first sector of both slots unchanged |
 | smoke, from A | 117 of 117 |
+| the new `flash.sh` on a board with slots: both filled, then running from B alone | each time runs from A, B empty |
+| `flash.sh` stopped after the load, before it blanks B, then run again | the board waits in BOOTSEL; the second run ends as usual |
 | main's `flash.sh` and image over it | the old layout again; the root secret, host key and feature sectors identical to the backup |
 
-Not tried: a Plus with secure boot, power lost during a flash, a `.uf2` dragged to the USB drive.
+Not tried: a Plus with secure boot, power lost during a flash or a load cut in the middle, a `.uf2` dragged to the USB drive.
 
 ## 11. Steps
 
