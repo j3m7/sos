@@ -169,8 +169,8 @@ target_include_directories(test_tcpwnd BEFORE PRIVATE ${CMAKE_CURRENT_SOURCE_DIR
     ${SOS_ROOT}/src)
 add_test(NAME tcpwnd COMMAND test_tcpwnd)
 
-# lwIP's tcp_receive() with src/net/patches/lwip-tcp-in-window.patch: the SDK's own lwIP, init.c
-# and tcp_in.c patched by cmake/lwip_patch.cmake as for the firmware, with config/lwipopts.h and
+# lwIP's TCP with the patches in src/net/patches: the SDK's own lwIP, init.c, tcp_in.c and
+# tcp_out.c patched by cmake/lwip_patch.cmake as for the firmware, with config/lwipopts.h and
 # a host port header (tests/stubs/lwip_host). The SDK: PICO_SDK_PATH from local.cmake or the
 # environment (CI's setup action exports it to every job).
 if (NOT DEFINED PICO_SDK_PATH)
@@ -183,9 +183,10 @@ set(LWIP_HOST_ROOT ${PICO_SDK_PATH}/lib/lwip)
 if (DEFINED PICO_SDK_PATH AND EXISTS ${LWIP_HOST_ROOT}/src/core/tcp_in.c)
     include(${SOS_ROOT}/cmake/lwip_patch.cmake)
     sos_lwip_patched_sources(${LWIP_HOST_ROOT} ${CMAKE_BINARY_DIR}/lwip_patched lwip_init_c
-        lwip_tcp_in_c)
-    set(LWIP_HOST_SRC ${lwip_init_c} ${lwip_tcp_in_c} ${LWIP_HOST_ROOT}/src/netif/ethernet.c)
-    foreach(f def dns inet_chksum ip mem memp netif pbuf raw stats sys tcp tcp_out timeouts udp)
+        lwip_tcp_in_c lwip_tcp_out_c)
+    set(LWIP_HOST_SRC ${lwip_init_c} ${lwip_tcp_in_c} ${lwip_tcp_out_c}
+        ${LWIP_HOST_ROOT}/src/netif/ethernet.c)
+    foreach(f def dns inet_chksum ip mem memp netif pbuf raw stats sys tcp timeouts udp)
         list(APPEND LWIP_HOST_SRC ${LWIP_HOST_ROOT}/src/core/${f}.c)
     endforeach()
     foreach(f acd autoip dhcp etharp icmp igmp ip4_addr ip4 ip4_frag)
@@ -1670,6 +1671,11 @@ if (EXISTS ${LUA_ROOT}/lua.h)
     target_include_directories(test_lua_repl PRIVATE ${SOS_ROOT}/src)
     target_link_libraries(test_lua_repl PRIVATE lua_host)
     add_test(NAME lua_repl COMMAND test_lua_repl)
+
+    # src/lua/lua_fp_pool.c: the memory the C library's float conversions get on core 1.
+    add_executable(test_lua_fp_pool test_lua_fp_pool.c ${SOS_ROOT}/src/lua/lua_fp_pool.c)
+    target_include_directories(test_lua_fp_pool PRIVATE ${SOS_ROOT}/src)
+    add_test(NAME lua_fp_pool COMMAND test_lua_fp_pool)
 
     # src/lua/lua_numeral.c: the float conversion Lua uses converts numerals up to a length only.
     add_executable(test_lua_numeral test_lua_numeral.c ${SOS_ROOT}/src/lua/lua_numeral.c)

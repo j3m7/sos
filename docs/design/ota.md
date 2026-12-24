@@ -192,11 +192,11 @@ code says none of it.
 
 ## 7. What changes in SOS
 
-- **Reads of the stores.** `settings.c`, `featstore.c`, `keysector.c`, `rootflash.c`,
-  `failflash.c` and `history_board.c` read flash at `XIP_BASE + offset`. Started from a slot, the
-  ROM maps only that slot there, and an access beyond it is a bus fault: the board wouldn't boot.
-  They read through the untranslated window (`0x1c000000`) instead, by one helper in
-  `flashlayout.h`. Without a partition table that address reads the same bytes, so this step goes
+- **Reads of the stores.** `settings.c`, `featstore.c`, `keysector.c`, `rootflash.c`, `failflash.c`
+  and `history_board.c` read flash at `XIP_BASE + offset` before step 1 (§11). Started from a slot,
+  the ROM maps only that slot there, and an access beyond it is a bus fault: the board wouldn't
+  boot. Now they read through the untranslated window (`0x1c000000`), by `flashlayout_ptr()`
+  (`flashlayout.h`). Without a partition table that address reads the same bytes, so this step goes
   to both boards and can be merged and tested alone. Erases and programs take physical offsets
   already.
 - **"Does the image reach my store?"** Each store compares `__flash_binary_end` with its own
