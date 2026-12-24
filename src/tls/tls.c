@@ -78,6 +78,7 @@ struct tls_conn {
     uint16_t port;
     tls_use_t use;
     bool plain;                     // plain TCP (tls_open_plain()): no wolfSSL at all
+    bool clear_first;               // tls_opts_t.clear_first: TLS_CLEAR before the handshake
     uint64_t deadline_us;
     uint64_t connected_us;
 
@@ -778,7 +779,7 @@ static bool still_opening(const tls_conn_t *c, uint64_t now_us) {
     tls_state_t st = c->state;                      // its handshake's peak still to come
     return tls_counts_as_opening(c->plain,
                                  st == TLS_RESOLVING || st == TLS_CONNECTING ||
-                                     st == TLS_HANDSHAKE,
+                                     st == TLS_CLEAR || st == TLS_HANDSHAKE,
                                  now_us, c->deadline_us);
 }
 
@@ -854,6 +855,7 @@ static tls_conn_t *conn_open(const char *host, uint16_t port, const tls_opts_t *
         c->chain_arg = o->chain_arg;
         c->relax_dates = o->relax_dates;
         c->tls13_only = o->tls13_only;
+        c->clear_first = o->clear_first;
     }
 
 #if SOS_HAVE_FILES
@@ -941,6 +943,10 @@ tls_state_t tls_poll(tls_conn_t *c) {
                 c->state = TLS_READY;           // nothing to negotiate
                 break;
             }
+            if (c->clear_first) {
+                c->state = TLS_CLEAR;           // until tls_start_tls()
+                break;
+            }
             c->state = TLS_HANDSHAKE;
             handshake_step(c);
         }
@@ -952,7 +958,9 @@ tls_state_t tls_poll(tls_conn_t *c) {
         break;
     }
     if (c->state < TLS_READY && time_us_64() > c->deadline_us) {
-        static const char *const what[] = {"DNS lookup", "TCP connect", "TLS handshake"};
+        static const char *const what[] = {
+            [TLS_RESOLVING] = "DNS lookup", [TLS_CONNECTING] = "TCP connect",
+            [TLS_CLEAR] = "asking for TLS (STARTTLS)", [TLS_HANDSHAKE] = "TLS handshake"};
         fail(c, "%s timed out", what[c->state]);
     }
     count_opening();
@@ -1010,6 +1018,46 @@ static int plain_write(tls_conn_t *c, const uint8_t *buf, size_t len) {
         return 0;                               // queue full: try again later
     fail(c, "TCP write failed (%d)", (int)err);
     return -1;
+}
+
+// --- before the handshake (tls_opts_t.clear_first) ----------------------------------------------
+
+int tls_clear_read(tls_conn_t *c, void *buf, size_t len) {
+    if (c->state != TLS_CLEAR)
+        return -1;
+    int n = plain_read(c, buf, len);
+    if (c->state == TLS_CLOSED)                 // a FIN: no clean end, as TLS never began
+        fail(c, "the server closed the connection before TLS began");
+    return n;
+}
+
+int tls_clear_write(tls_conn_t *c, const void *buf, size_t len) {
+    if (c->state != TLS_CLEAR)
+        return -1;
+    return plain_write(c, buf, len);
+}
+
+bool tls_start_tls(tls_conn_t *c) {
+    if (c->state != TLS_CLEAR)
+        return false;
+    cyw43_arch_lwip_begin();
+    size_t left = ssh_ringbuffer_used(&c->rx);
+    cyw43_arch_lwip_end();
+    if (left) {
+        fail(c, "the server sent something in the clear after agreeing to TLS");
+        return false;
+    }
+    // From here every byte that comes goes to wolfSSL: one sent in the clear isn't a TLS record,
+    // and ends the handshake.
+    c->connected_us = time_us_64();             // the handshake's own time (stats.handshake_us)
+    c->state = TLS_HANDSHAKE;
+    handshake_step(c);
+    return c->state != TLS_FAILED;
+}
+
+void tls_clear_fail(tls_conn_t *c, const char *why) {
+    if (c->state == TLS_CLEAR)
+        fail(c, "%s", why);
 }
 
 int tls_read(tls_conn_t *c, void *buf, size_t len) {

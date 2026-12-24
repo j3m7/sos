@@ -1631,7 +1631,8 @@ the NTP target's stand-in AEAD accepts any tag, so the encrypted fields are fuzz
 `certbundle` (`/var/conf/tls/roots.pem`), `certchain` (certificates from servers and AIA downloads, and `/var/conf/tls/roots.pem` as `tls roots add` rebuilds it), `config` (the configuration record in flash, which USB
 provisioning can write; the target writes a valid CRC around the fuzzed bytes), `setrec` (the next
 settings record: what two copies in flash can hold, and saves, repairs and erases with the power
-cut or a dead sector), `ping` (ICMP
+cut or a dead sector), `settab` (the fields of the three settings records: what is taken is within
+its bounds and saves the same again), `ping` (ICMP
 replies and errors), `terminal` (key sequences and text for display), `words` (the shell's
 tokenizer: a typed line split into words, quotes removed in place), `sums` (a checksum list for
 `sha256sum -c`, split into lines and each line parsed), `gz` (what `gunzip` and `zcat` read:

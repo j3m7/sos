@@ -97,7 +97,7 @@ static void start(uint8_t how) {
         command(lines[how % 6]);
     } else {
         uint32_t handle;
-        lua_host_start_bg("/f.lua", "cron 3", &(lua_opts_t){0}, how & 8 ? 1000 : SHELL_UID_NOBODY,
+        lua_host_start_bg("/f.lua", "cron 3", &(script_opts_t){0}, how & 8 ? 1000 : SHELL_UID_NOBODY,
                           how & 8 ? "ann" : "", &handle);
     }
 }

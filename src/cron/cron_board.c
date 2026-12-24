@@ -131,7 +131,7 @@ const char *cron_port_untrusted(uint16_t uid, const char *path) {
     return who ? files_untrusted_why(who, uid, path) : NULL;
 }
 
-const char *cron_port_lua_start(const char *path, const char *tag, const lua_opts_t *opts,
+const char *cron_port_lua_start(const char *path, const char *tag, const script_opts_t *opts,
                                 uint16_t uid, const char *name, uint32_t *handle) {
 #if SOS_HAVE_LUA
     return lua_host_start_bg(path, tag, opts, uid, name, handle);

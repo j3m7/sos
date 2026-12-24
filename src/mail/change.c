@@ -387,6 +387,13 @@ const char *mail_change_move(const mail_change_t *c, uint32_t uid, unsigned targ
     return one(c, (mail_many_what_t){.op = MAIL_MANY_MOVE, .target = target}, uid);
 }
 
+const char *mail_change_refused(mail_fstate_t *st, uint32_t uid, uint32_t uidvalidity) {
+    if (uidvalidity && st->uidvalidity != uidvalidity)
+        return RESET;
+    const mail_rec_t *r = mail_fstate_find(st, uid);
+    return r && (r->state & MAIL_REC_STORED) ? NULL : NO_SUCH;
+}
+
 bool mail_rec_file(const fs_cred_t *who, const char *maildir, uint32_t uidvalidity,
                    const mail_rec_t *r, char *out, size_t cap) {
     fs_stat_t st;

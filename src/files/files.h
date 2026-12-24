@@ -56,7 +56,7 @@ const char *files_untrusted_why(const fs_cred_t *who, uint16_t owner, const char
 
 // Who a shell is to the file layer (src/fs/fs.h, docs/design/users.md §7): its user's credential,
 // FS_ROOT for root, on any channel (shell_user_is_root()), FS_USER ("nobody")
-// for cron's runner and for no shell. (A Lua script's is its starter's: lua_script_uid().) A fixed record: the pointer stays good for
+// for cron's runner and for no shell. (A Lua script's is its starter's: script_uid().) A fixed record: the pointer stays good for
 // as long as the board runs, so a job may keep it after its shell is gone.
 const fs_cred_t *files_cred(const shell_t *sh);
 

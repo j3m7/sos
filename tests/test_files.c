@@ -243,7 +243,7 @@ static void term_out(shell_t *s, const char *buf, size_t len) {
 
 // pipe.c looks a stage up as a script by its name: this build has none.
 byname_kind_t shell_byname(shell_t *sh, const char *word, int nwords, char *path, size_t psize,
-                           lua_opts_t *opts, char *msg, size_t msize) {
+                           script_opts_t *opts, char *msg, size_t msize) {
     (void)sh, (void)word, (void)nwords, (void)path, (void)psize, (void)opts, (void)msg, (void)msize;
     return BYNAME_NOT;
 }

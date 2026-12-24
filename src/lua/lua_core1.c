@@ -38,17 +38,17 @@
 #include "lua/lua_repl.h"
 #include "lua/lua_sandbox.h"
 #include "lua/lua_script.h"
-#include "lua/lua_codec.h"
+#include "script/script_codec.h"
 #include "lua/lua_core1.h"
 #include "lua/lua_date.h"
-#include "lua/lua_hash.h"
+#include "script/script_hash.h"
 #include "lua/lua_headers.h"
-#include "lua/lua_http_ask.h"
+#include "script/script_http_ask.h"
 #include "lua/lua_json.h"
 #include "lua/lua_la.h"
 #include "lua/lua_dir.h"
 #include "lua/lua_stdin.h"
-#include "lua/lua_health.h"
+#include "script/script_health.h"
 #include "lua/lua_info.h"
 #include "lua/lua_fp.h"
 #include "lua/lua_input.h"
@@ -535,10 +535,10 @@ static int read_file(lua_State *L) {
     return read_file_as(L, false);
 }
 
-// One LR_READ of path's chunk at `offset`, checked against `expect` (lua_held_read_id(): all 0
+// One LR_READ of path's chunk at `offset`, checked against `expect` (script_held_read_id(): all 0
 // for none). Result < 0 on failure (lua_ans.error says why); else lua_ans.len bytes in
 // lua_job.data, and lua_ans.mark this chunk's mark.
-static int64_t read_chunk(uint32_t offset, const lua_file_mark_t *expect) {
+static int64_t read_chunk(uint32_t offset, const script_file_mark_t *expect) {
     lua_req.type = LR_READ;
     lua_req.offset = offset;
     lua_req.run = false;
@@ -569,7 +569,7 @@ static int l_read_script(lua_State *L) {
 static int l_read_chunk(lua_State *L) {
     set_path(L, 1);
     lua_Integer off = luaL_checkinteger(L, 2);
-    lua_file_mark_t expect = lua_mark_check(L, 3);
+    script_file_mark_t expect = lua_mark_check(L, 3);
     if (off < 0 || off > 0xffffffff)
         return luaL_error(L, "a file past 4 GiB");
     if (core1_stop_asked())
@@ -585,7 +585,7 @@ _Static_assert(LUA_READ_CHUNK == LUA_REQ_DATA, "a short chunk means the file's e
 
 // sos.read(path, offset)'s chunk reader (lua_read_chunk_fn, lua_stdin.h): the path is the
 // argument at 1. The bytes stay in lua_job.data until the next request.
-static int range_chunk(lua_State *L, uint32_t offset, lua_file_mark_t *mark, const char **data,
+static int range_chunk(lua_State *L, uint32_t offset, script_file_mark_t *mark, const char **data,
                        size_t *len) {
     set_path(L, 1);
     if (core1_stop_asked())
@@ -901,8 +901,8 @@ static void header_lines(lua_State *L, int h, const char **lines, const char **c
             *content_type = v;
             lua_setfield(L, keep, "content-type");
         } else {
-            if (n == LUA_HTTP_HEADERS_MAX)
-                luaL_error(L, "more than %d headers", LUA_HTTP_HEADERS_MAX);
+            if (n == SCRIPT_HTTP_HEADERS_MAX)
+                luaL_error(L, "more than %d headers", SCRIPT_HTTP_HEADERS_MAX);
             lines[n] = lua_pushfstring(L, "%s: %s", k, v);
             lua_rawseti(L, keep, ++n);
             lua_pop(L, 1);                      // the copy
@@ -1002,7 +1002,7 @@ static int http_request(lua_State *L, int t, const char *file) {
     if (!method)
         method = body ? "POST" : "GET";
     const char *content_type = opt_string(L, t, "content_type");
-    const char *lines[LUA_HTTP_HEADERS_MAX + 1] = {NULL};
+    const char *lines[SCRIPT_HTTP_HEADERS_MAX + 1] = {NULL};
     const char *header_ct = NULL;
     if (opt_get(L, t, "headers") == LUA_TTABLE)
         header_lines(L, lua_gettop(L), lines, &header_ct);
@@ -1027,7 +1027,7 @@ static int http_request(lua_State *L, int t, const char *file) {
         .max_redirects = (uint8_t)redirects,
     };
     lua_req.type = LR_HTTP_REQUEST;
-    lua_req.len = (uint32_t)lua_http_pack(lua_job.data, LUA_REQ_DATA, &o);
+    lua_req.len = (uint32_t)script_http_pack(lua_job.data, LUA_REQ_DATA, &o);
     if (!lua_req.len) {
         lua_pushnil(L);
         lua_pushliteral(L, "the URL and the headers are too long");
@@ -1320,7 +1320,7 @@ static int timers_run(lua_State *L) {
     return r;
 }
 
-// --- sos.hash, sos.hmac (on core 0: lua_hash.c), sos.base64 (lua_codec.c) ---------------------
+// --- sos.hash, sos.hmac (on core 0: script_hash.c), sos.base64 (script_codec.c) ---------------------
 
 static const char *const hash_names[] = {"sha1", "sha256", "sha384", "sha512", NULL};
 
@@ -1338,14 +1338,14 @@ static bool hash_step(unsigned step, unsigned arg, const char *data, size_t len)
 // why.
 static int finish_hash(lua_State *L, bool ok, bool raw) {
     check_cancel(L);
-    if (!ok || !hash_step(LUA_HASH_FINAL, 0, "", 0))
+    if (!ok || !hash_step(SCRIPT_HASH_FINAL, 0, "", 0))
         return fail(L);
     size_t n = lua_ans.len;
     if (raw) {
         lua_pushlstring(L, (const char *)lua_job.data, n);
     } else {
-        char hex[2 * LUA_HASH_MAX];
-        lua_hex(lua_job.data, n, hex);
+        char hex[2 * SCRIPT_HASH_MAX];
+        script_hex(lua_job.data, n, hex);
         lua_pushlstring(L, hex, 2 * n);
     }
     return 1;
@@ -1356,11 +1356,11 @@ static int run_hash(lua_State *L, unsigned arg, const char *key, size_t key_len,
                     size_t msg_len, bool raw) {
     if (key_len > LUA_REQ_DATA)
         return luaL_error(L, "key longer than %d bytes", LUA_REQ_DATA);
-    bool ok = hash_step(LUA_HASH_BEGIN, arg, key, key_len);
+    bool ok = hash_step(SCRIPT_HASH_BEGIN, arg, key, key_len);
     for (size_t at = 0; ok && at < msg_len; at += LUA_REQ_DATA) {
         check_cancel(L);
         size_t n = msg_len - at < LUA_REQ_DATA ? msg_len - at : LUA_REQ_DATA;
-        ok = hash_step(LUA_HASH_UPDATE, arg, msg + at, n);
+        ok = hash_step(SCRIPT_HASH_UPDATE, arg, msg + at, n);
     }
     return finish_hash(L, ok, raw);
 }
@@ -1379,11 +1379,11 @@ static int l_hmac(lua_State *L) {
     size_t key_len, len;
     const char *key = luaL_checklstring(L, 2, &key_len);
     const char *msg = luaL_checklstring(L, 3, &len);
-    return run_hash(L, alg | LUA_HASH_HMAC, key, key_len, msg, len, lua_toboolean(L, 4));
+    return run_hash(L, alg | SCRIPT_HASH_HMAC, key, key_len, msg, len, lua_toboolean(L, 4));
 }
 
 // sos.hashfile(path [, alg [, raw]]): the digest of the file at path (alg default "sha256"), in
-// hex or raw. Core 0 reads and hashes it (LUA_HASH_FILE), for up to 20 ms per request
+// hex or raw. Core 0 reads and hashes it (SCRIPT_HASH_FILE), for up to 20 ms per request
 // (lua_host.c), so the file's bytes never come to core 1 and a script's memory doesn't limit
 // its size.
 static int l_hashfile(lua_State *L) {
@@ -1391,12 +1391,12 @@ static int l_hashfile(lua_State *L) {
     resolve_path(L, luaL_checkstring(L, 1), path);
     unsigned alg = (unsigned)luaL_checkoption(L, 2, "sha256", hash_names);
     bool raw = lua_toboolean(L, 3);
-    bool ok = hash_step(LUA_HASH_BEGIN, alg, "", 0);
+    bool ok = hash_step(SCRIPT_HASH_BEGIN, alg, "", 0);
     memcpy(lua_req.path, path, strlen(path) + 1);
     while (ok) {
         check_cancel(L);
         lua_req.type = LR_HASH;
-        lua_req.offset = LUA_HASH_FILE;
+        lua_req.offset = SCRIPT_HASH_FILE;
         lua_req.arg = alg;
         lua_req.len = 0;
         request();
@@ -1418,9 +1418,9 @@ static int l_b64_encode(lua_State *L) {
     const uint8_t *s = (const uint8_t *)luaL_checklstring(L, 1, &n);
     bool url = url_variant(L, 2);
     luaL_Buffer b;
-    char *out = luaL_buffinitsize(L, &b, lua_b64_encoded_len(n, url));
-    lua_b64_encode(s, n, out, url);
-    luaL_pushresultsize(&b, lua_b64_encoded_len(n, url));
+    char *out = luaL_buffinitsize(L, &b, script_b64_encoded_len(n, url));
+    script_b64_encode(s, n, out, url);
+    luaL_pushresultsize(&b, script_b64_encoded_len(n, url));
     return 1;
 }
 
@@ -1431,7 +1431,7 @@ static int l_b64_decode(lua_State *L) {
     bool url = url_variant(L, 2);
     luaL_Buffer b;
     uint8_t *out = (uint8_t *)luaL_buffinitsize(L, &b, n / 4 * 3 + 3);
-    if (!lua_b64_decode(s, n, out, &len, url)) {
+    if (!script_b64_decode(s, n, out, &len, url)) {
         lua_pushnil(L);
         lua_pushstring(L, url ? "not URL-safe base64" : "not base64");
         return 2;
@@ -1464,10 +1464,10 @@ static const luaL_Reg json_lib[] = {
     {"decode", l_json_decode}, {"encode", l_json_encode}, {NULL, NULL},
 };
 
-// --- read-only tables: sos.sensors, sos.mem, ... (lua_health.c on core 0) ---------------------
+// --- read-only tables: sos.sensors, sos.mem, ... (script_health.c on core 0) ---------------------
 
 // Ask core 0 for table `which` (with argument `arg`) and push it, or push nil and the error.
-static int info_arg(lua_State *L, lua_health_table_t which, uint32_t arg) {
+static int info_arg(lua_State *L, script_health_table_t which, uint32_t arg) {
     lua_req.type = LR_INFO;
     lua_req.offset = (uint32_t)which;
     lua_req.arg = arg;
@@ -1480,7 +1480,7 @@ static int info_arg(lua_State *L, lua_health_table_t which, uint32_t arg) {
     return 1;
 }
 
-static int info(lua_State *L, lua_health_table_t which) {
+static int info(lua_State *L, script_health_table_t which) {
     return info_arg(L, which, 0);
 }
 
@@ -1599,7 +1599,7 @@ static int l_dmesg(lua_State *L) {
     return 3;
 }
 
-// sos.health(): the checks come in pages from core 0 (lua_health_table.h: all of them with long
+// sos.health(): the checks come in pages from core 0 (script_health_table.h: all of them with long
 // texts are more than one LUA_REQ_DATA, #1120), joined here into one list. `worst` and `boot_ms`
 // are the first page's. A page always holds a check, so HEALTH_MAX pages are enough; the cap keeps
 // a registry that changed between pages from looping.
@@ -1657,7 +1657,7 @@ static const luaL_Reg tls_lib[] = {
     {"roots", l_tls_roots}, {NULL, NULL},
 };
 
-// --- sos.wifi.scan, sos.net.resolve, sos.ping (on core 0: lua_net.c) -------------------------
+// --- sos.wifi.scan, sos.net.resolve, sos.ping (on core 0: script_net.c) -------------------------
 
 // One of the slow network requests; its answer (lua_info.h records) pushed as a table.
 static int net_request(lua_State *L, lua_req_type_t type, const char *host, uint32_t count) {

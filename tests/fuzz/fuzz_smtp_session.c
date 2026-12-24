@@ -2,7 +2,8 @@
 // Copyright (C) 2026 Julio Martinez
 //
 // src/mail/smtp.c with anything as the server's side. Input: [read size][write size][mode]
-// [bytes the server sends...]. mode: bit 0, every other read finds nothing yet; bit 1, every
+// [bytes the server sends...]. Read size's bit 7: the greeting was had in the clear, the session
+// starts with EHLO (smtp_start_greeted()). mode: bit 0, every other read finds nothing yet; bit 1, every
 // other write would block; bit 2, the message's source refuses at its end (the hash check of
 // email-send.md §7); bits 3-7, seconds the clock moves each step. Checked, whatever the server
 // says:
@@ -119,7 +120,8 @@ static void once(const char *what, const char *prefix) {
 static smtp_t s;
 
 int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
-    rchunk = 1 + fuzz_byte(&data, &size) % 64;
+    uint8_t first = fuzz_byte(&data, &size);
+    rchunk = 1 + first % 64;
     wchunk = 1 + fuzz_byte(&data, &size) % 64;
     mode = fuzz_byte(&data, &size);
     rcalls = wcalls = 0;
@@ -131,7 +133,8 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
     msg_pos = 0;
     static const mail_io_t io = {rd, wr, NULL};
     uint32_t now = 0;
-    if (!smtp_start(&s, &io, USER, PW, strlen(PW), "example.com", now))
+    if (!(first & 0x80 ? smtp_start_greeted : smtp_start)(&s, &io, USER, PW, strlen(PW),
+                                                          "example.com", now))
         abort();
     static const char *const rcpt[] = {"ana@example.com", "bo@example.org"};
     smtp_envelope_t env = {.from = USER, .rcpt = rcpt, .nrcpt = 2, .size = sizeof(message) - 1};

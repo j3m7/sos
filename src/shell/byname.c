@@ -45,7 +45,7 @@ static size_t blanks(const char *s, size_t i, size_t n) {
 
 // `lua`'s options in s[0..n), the first line after the interpreter's path, blanks around each: true
 // with *o filled (zeroed when there are none). A NUL in it is refused: the words would end there.
-static bool line_opts(const char *s, size_t n, lua_opts_t *o) {
+static bool line_opts(const char *s, size_t n, script_opts_t *o) {
     char text[BYNAME_HEAD_MAX + 1];
     char *v[4];                                 // -p -m <size>, and one too many
     int count = 0, at = 0;
@@ -62,12 +62,12 @@ static bool line_opts(const char *s, size_t n, lua_opts_t *o) {
         if (i < n)
             text[i++] = '\0';
     }
-    return !lua_opts_take(count, v, &at, o) && at == count;
+    return !script_opts_take(count, v, &at, o) && at == count;
 }
 
-byname_kind_t byname_first_line(const char *head, size_t n, lua_opts_t *opts, char *shown,
+byname_kind_t byname_first_line(const char *head, size_t n, script_opts_t *opts, char *shown,
                                 size_t size) {
-    lua_opts_t o = {0};
+    script_opts_t o = {0};
     if (opts)
         *opts = o;
     if (shown && size)
@@ -106,7 +106,7 @@ byname_kind_t byname_first_line(const char *head, size_t n, lua_opts_t *opts, ch
 // The file at `path`, by its first line: its kind. BYNAME_REFUSED with *why (the file system's
 // reason it can't be read) or, with *why NULL, `shown` the interpreter's line (byname_first_line()).
 static byname_kind_t kind_of(const byname_card_t *card, void *ctx, const char *path,
-                             lua_opts_t *opts, char *shown, size_t ssize, const char **why) {
+                             script_opts_t *opts, char *shown, size_t ssize, const char **why) {
     char head[BYNAME_READ_MAX];
     *why = "can't be read";
     int n = card->head(ctx, path, head, sizeof(head), why);
@@ -122,7 +122,7 @@ static byname_kind_t kind_of(const byname_card_t *card, void *ctx, const char *p
 // What the file at `path` is, by its first line: its kind, or BYNAME_REFUSED with the reason in
 // `msg` (unreadable, another interpreter, words given to a shell script).
 static byname_kind_t classify(const char *word, int nwords, const byname_card_t *card, void *ctx,
-                              const char *path, lua_opts_t *opts, char *msg,
+                              const char *path, script_opts_t *opts, char *msg,
                               size_t msize) {
     char shown[BYNAME_SHOW_MAX + 1];
     const char *why;
@@ -132,7 +132,7 @@ static byname_kind_t classify(const char *word, int nwords, const byname_card_t 
         return BYNAME_REFUSED;
     }
     if (kind == BYNAME_REFUSED)
-        snprintf(msg, msize, "%.32s: unknown interpreter '%s' (#!" BYNAME_LUA_PATH " " LUA_OPTS_USE
+        snprintf(msg, msize, "%.32s: unknown interpreter '%s' (#!" BYNAME_LUA_PATH " " SCRIPT_OPTS_USE
                  " runs Lua)",
                  word, shown);
     else if (kind == BYNAME_SH && nwords > 0) {
@@ -175,13 +175,13 @@ static bool locate(const char *word, const char *user, const byname_card_t *card
 }
 
 byname_kind_t byname_find(const char *word, const char *user, int nwords, const byname_card_t *card,
-                          void *ctx, char *path, size_t psize, lua_opts_t *opts, char *msg,
+                          void *ctx, char *path, size_t psize, script_opts_t *opts, char *msg,
                           size_t msize) {
     if (!word || !card || !path || !psize || !msg || !msize)
         return BYNAME_NOT;
     path[0] = msg[0] = '\0';
     if (opts)
-        *opts = (lua_opts_t){0};
+        *opts = (script_opts_t){0};
     bool long_path;
     if (!locate(word, user, card, ctx, path, psize, &long_path)) {
         if (long_path) {
