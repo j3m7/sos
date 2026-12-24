@@ -3,7 +3,7 @@
 Status (2026-12-24): **a design; nothing of it is built.** It came out of a conversation with
 the user about how little the boards are stressed today. §2 has what the user decided there:
 every decision in it was put to the user and answered. One independent review against the code
-is folded in (2026-12-24, three rounds): it changed §4 and §5 most, where the first draft had the
+is folded in (2026-12-24, four rounds): it changed §4 and §5 most, where the first draft had the
 sessions, the shared slots and several limits wrong. §13 lists what is still not checked.
 
 ## 1. The goal, and what is not in it
@@ -90,7 +90,7 @@ working as it does.
 Each limit is filled as far as the run can (§4.4), and then one more is tried, which must be
 refused cleanly. These are also what the run is there to tune (decision 11). The figures are
 today's, the same on both boards but for the last row, and the harness is built around none of
-them (decision 14, §4.2).
+them (decision 14, §4.2). The one it carries is the 30 minutes an idle detached shell is kept.
 
 | Resource | Limit today | Set by | Changed with |
 |---|---|---|---|
@@ -118,7 +118,6 @@ in the words given, and the run counts it without failing (§9.3).
 | Mail | a mail command while it works on an account: one on the board, and a sync may take 15 minutes. The mail reader holds nothing while it waits for a key, `mail list` holds nothing, nor does a `mail send` question left open | is refused as busy; in the reader, the key says so |
 | People's TLS connections | `fetch`, `http`, `sos.http`, mail, `tls roots add`: two | "too many HTTP requests at once" |
 | A time sync | `timectl sync` and the board's own | "a sync is already running" |
-| The health checks | `health`, from any shell; only the monitor gives it | "checks are already running" |
 | The card, while a card job has it | everything that opens a file | "the card is in use by" the job. A card unmounted by hand says it was unmounted by `sd unmount` |
 
 ### 4.2 The harness finds the limits
@@ -137,7 +136,9 @@ Some limits are only found from the right state:
   its place up;
 - **the sessions.** With root's held and a worker in every other, one more connection is
   refused before any login, as "all N SSH sessions are in use", which isn't counted below. With
-  a session free, a user past the users' share is told the last is kept for root, which is.
+  a session free, a user past the users' share is refused as a failed login (the client's
+  "Permission denied"), with "the last session is kept for root" in the log, where the monitor
+  reads it. That one is counted below.
 
 **Two figures the harness does carry,** because finding them by trying costs a lockout or half
 an hour: the rule about failed connections below, and the 30 minutes an idle detached shell is
@@ -406,7 +407,8 @@ run".
 - a main loop pass over its limit, the stack over 6 KB;
 - the pauses' checks of §8.2 and §8.3;
 - a try past a limit of §4 or a slot of §4.1 that went through, or that was refused in other
-  words than its own, each tried from the state §4.2 names. A limit with no words is checked
+  words than its own (for the session past the users' share, the log's line), each tried from
+  the state §4.2 names. A limit with no words is checked
   by what happens: a shell that drops while every kept one is busy is gone; a web connection
   past the last waiting place gets no answer while the places are held;
 - a refusal that left something half done: a partial file, a session lost, memory not given
@@ -420,7 +422,7 @@ from what they show. Until then the report gives the figures without a verdict o
 - the refusals of the tries past a limit, and of §4.1's slots: busy, a script already running,
   a mail command already running, too many requests, a sync already running;
 - "the card is full" during the fill; during the card jobs' window (§5.3), §4.1's words for the
-  card, and for a script "core 1 is running" the job;
+  card; for root's script "core 1 is running" the job, and for a user's the refusal of §5.3;
 - a `wall` not shown at a session inside a full-screen program, which holds messages until it
   ends and keeps the last 16;
 - at level 4, any clean refusal;
