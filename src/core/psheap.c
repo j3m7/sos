@@ -71,17 +71,25 @@ bool psheap_owns(const void *p) {
     return ctl && u >= lo && u < hi;
 }
 
-void *psheap_alloc(size_t n) {
+static void *take(void *(*from)(tlsf_t, size_t, size_t), size_t n) {
     // More than the pool: refused here, as TLSF's own size arithmetic wraps near SIZE_MAX (a
     // request of SIZE_MAX would come back as a 12-byte block).
     if (!ctl || n == 0 || n > pool_bytes)
         return NULL;
     psheap_lock_enter();
-    void *p = tlsf_memalign(ctl, psheap_align(), n);
+    void *p = from(ctl, psheap_align(), n);
     if (p)
         used += block_cost(p);
     psheap_lock_exit();
     return p;
+}
+
+void *psheap_alloc(size_t n) {
+    return take(tlsf_memalign, n);
+}
+
+void *psheap_alloc_top(size_t n) {
+    return take(tlsf_memalign_top, n);
 }
 
 void psheap_free(void *p) {

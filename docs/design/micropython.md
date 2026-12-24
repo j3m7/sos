@@ -1,9 +1,10 @@
 # MicroPython on core 1, beside Lua: design note
 
-Status (2026-12-23): **a design; no firmware is built, nothing was run on a board.** It adds Python
+Status (2026-12-23): **a design; nothing of it is built into SOS.** It adds Python
 as a second language for scripts: the same `sos` functions, rights and limits as Lua's, on the core 1
-parts that [lua-arena.md](lua-arena.md) builds. The interpreter was compiled for the board's CPU and
-tried on a PC (§10). One independent review against the code and MicroPython's source is folded in.
+parts that [lua-arena.md](lua-arena.md) builds. The interpreter was compiled for the board's CPU,
+tried on a PC (§10), and timed against Lua on dev-3 in a program of its own (§10.1). One
+independent review against the code and MicroPython's source is folded in; it didn't cover §10.1.
 §9 has the user's answers; §11 says what isn't verified.
 
 ## 1. The goal, and what is not in it
@@ -107,7 +108,8 @@ but names. It is reviewed as a move: one commit of renames, then the seams. It t
   adds the checks as a small patch; until each is found, an overflow is a contained fault (§5).
 - **Numbers:** double precision, as Lua's. A float is then an object in the heap, 16 bytes each, so
   arithmetic in a loop makes garbage. Single precision can avoid that but is a poor match for
-  timestamps and for data shared with Lua. Its cost is measured in step 2.
+  timestamps and for data shared with Lua. Its cost: arithmetic with floats takes about
+  6 times as long as Lua's, where integers take 3 (§10.1).
 - **Integers have no size limit**, so one operation can run for a long time (§5).
 
 ## 5. Stopping, and faults
@@ -255,11 +257,15 @@ sockets through the mailbox, and a rule on who may use them.
 6. **The command's name?** *Decided 2026-12-23:* `python`, short and what people type. The language is
    a subset, so `man python` and the prompt's greeting say that it is MicroPython.
 
+7. **Is 3 times slower than Lua acceptable** (§10.1)? **Yes** (2026-12-24): Python is there for
+   convenience, not speed. Calculation stays in Lua.
+
 ## 10. Build order and tests
 
 Each step waits for the user's go. Each is a PR or a few.
 
-0. **On the PC. Partly done 2026-12-23**, from the upstream tag, outside the repo:
+0. **On the PC. Partly done 2026-12-23**, from the upstream tag, outside the repo, with a speed test on
+   dev-3 (§10.1):
 
    | Compiled for the Cortex-M33, `-Os`, GCC 16.2 | Bytes of flash |
    |---|---|
@@ -291,10 +297,55 @@ Each step waits for the user's go. Each is a PR or a few.
 - **dev-3:** under the MPU, that nothing faults; a provoked fault and a hard stop; a script that
   collects without end while SSH is in use.
 
+### 10.1 Python against Lua on dev-3
+
+Measured 2026-12-23, before the split, to see early whether Python is fast enough to be worth it. A
+program of its own, not SOS: core 1 ran each small script once, first in MicroPython 1.29.0 (the
+"extra" level, §6's modules left out, the stop check of §5 in), then the same work in Lua 5.5 with
+TLSF. The memory was 2 MB of PSRAM or 128 KB of SRAM. Both were compiled with `-O3`; the system clock
+was 150 MHz. The times are the board's, with core 0 waiting in RAM.
+
+| Script | Python, PSRAM | Lua, PSRAM | Python / Lua, PSRAM | in SRAM |
+|---|---|---|---|---|
+| Integer loop, 300,000 rounds | 1,302 ms | 425 ms | 3.1 | 3.4 |
+| Function calls, `fib(20)` | 157 ms | 59 ms | 2.7 | 2.9 |
+| Floats, 100,000 rounds | 2,238 ms | 385 ms | 5.8 | 6.0 |
+| Strings, 5,000 built | 906 ms | 810 ms | 1.1 | 1.8 |
+| Tables, 20 × 1,000 inserts and lookups | 397 ms | 121 ms | 3.3 | 5.7 |
+| 30,000 short-lived lists of three | 373 ms | 990 ms | 0.4 | 0.5 |
+| Full collection, 1,000 live lists | 5.7 ms | 9.5 ms | 0.6 | 1.2 |
+| Full collection, 10,000 live lists | 70 ms | 85 ms | 0.8 | didn't fit |
+| Full collection, 20,000 live lists | 124 ms | 152 ms | 0.8 | didn't fit |
+
+What core 0 kept of its own speed beside a script, reading 8 KB of flash over and over:
+
+| Beside | Python, PSRAM | Lua, PSRAM | Python, SRAM | Lua, SRAM |
+|---|---|---|---|---|
+| the integer loop | all | 92 % | all | all |
+| the short-lived lists | 51 % | 20 % | 76 % | 47 % |
+
+**What it says for the design:**
+
+- **The collector isn't the problem it was feared to be.** It is a little faster than Lua's in PSRAM,
+  and the pause for 20,000 live lists of two is an eighth of a second.
+- **PSRAM can stay the default** (§4). It costs Python 3 to 58 % on the scripts, less than it costs Lua.
+- **Python loads core 0 less than Lua does** when it makes many objects. Nothing here says SSH would
+  suffer more than it does beside a Lua script.
+- **Running code is about 3 times slower than Lua's, and floats about 6.** So calculation belongs in
+  Lua, and `sos.la` isn't worth porting for speed alone. Fetching, text, files and small automation
+  are where Python fits.
+- **Step 2's stop rule** says "several times slower" for a plain loop. 3.1 is at the edge of that,
+  and accepted (question 7).
+- **Not tried, if speed matters later:** the interpreter's main loop in SRAM, and single precision
+  floats, which need no object each.
+
+**Its limits:** one run of each. No SSH, Wi-Fi or card was active, so what core 0 kept is a stand-in for
+SOS's own work. Lua ran without its stop hook, and neither ran under the MPU.
+
 ## 11. Not verified
 
-- **Speed**, above all of the collector. It marks through the whole live heap, in PSRAM through the
-  16 KB cache both cores share. Nothing here has measured it, or what it does to core 0.
+- **Speed inside SOS:** §10.1 timed the interpreters alone. SSH typing and transfers beside a Python
+  script weren't measured.
 - **The MPU:** that the interpreter writes nothing outside the arena, the stack and the section was
   read from the compiled files' symbols, not watched. `sys.executable`'s object is in `.data`; that
   module entry is left out.
