@@ -242,9 +242,9 @@ sockets through the mailbox, and a rule on who may use them.
    proposed: no machine code.
 3. **Does answer 2 stand**, since the review showed how much of MicroPython hands out raw memory
    (§6)? *Decided 2026-12-23:* "Yes, but only people on the python group can run python scripts."
-4. **Open: the split of §3, and when.** *Recommended:* yes, as a PR of its own that changes no
-   behaviour, right after `core1 stop` lands. Sooner collides with the arena work in the same files.
-   Without it there would be two copies of the code that enforces rights.
+4. **The split of §3, and when?** *Decided 2026-12-23:* yes, as a PR of its own that changes no
+   behaviour, right after `core1 stop` lands. Sooner would collide with the arena work in the same
+   files. Without it there would be two copies of the code that enforces rights.
 5. **Open: Ctrl-C.** *Recommended:* the two stages of §5. The alternative is to end the script at
    once, as Lua's stop does; `finally` and `with` then don't run.
 6. **Open: the command's name.** *Recommended:* `python`, short and what people type. `micropython` is
