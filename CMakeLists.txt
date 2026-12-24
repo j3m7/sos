@@ -649,6 +649,18 @@ set(SOS_SOURCES_WIREGUARD
     src/net/wg_if.c
     src/net/wg_proto.c
 )
+# IRC: the IRC client (src/irc/README.md).
+set(SOS_SOURCES_IRC
+    src/irc/irc_client.c
+    src/irc/irc_cmd.c
+    src/irc/irc_conf.c
+    src/irc/irc_msg.c
+    src/irc/irc_session.c
+    src/irc/irc_view.c
+)
+if (SOS_HAVE_FILES)                             # its settings are a file
+    list(APPEND SOS_SOURCES_IRC src/irc/irc_secret.c src/irc/irc_setup.c src/irc/irc_store.c)
+endif()
 if (SOS_HAVE_FILES)
     list(APPEND SOS_SOURCES ${SOS_SOURCES_FILES})
     if (SOS_FEATURE_LUA)

@@ -12,10 +12,18 @@
 // And the main loop's wakes (wake-on-event.md §3.3, §3.5): a connection wakes it as WAKE_SSH_PRE
 // until it has logged in, then as its slot's WAKE_SSH_IN; packets queued behind one another all
 // reach the shell in one pass; ssh_session_input_waiting() says when typed input waits.
+//
+// And a session whose output TCP has no room for: the server takes no more input while over 8 KB
+// is held (server.c's SSH_OUTPUT_HELD_MAX), a shell's and SFTP's alike. Held, it costs no work;
+// the client's ACKs let it go on; the client's close, a disconnect and the server's end still end
+// it. Less than that held (ordinary output) stops neither typing nor a new exchange of keys.
 
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
+#include <wolfssl/wolfcrypt/settings.h>
+#include <wolfssh/internal.h>
 
 #include "core/loopwake.h"
 #include "fuzz/fake_lwip.h"
@@ -305,6 +313,324 @@ TEST(input_ends_once_the_shell_has_read_it_all) {
     (void)loop_pass_begin();
 }
 
+// --- output held for want of room in TCP ----------------------------------------------------------
+
+#define HELD_MAX (2u * DEFAULT_MAX_PACKET_SZ)       // server.c's SSH_OUTPUT_HELD_MAX
+#define REPLY_MAX 64u                               // one of these replies, at most
+
+static size_t held(const ssh_session_t *ss) {
+    return ss->ssh->outputBuffer.length - ss->ssh->outputBuffer.idx;
+}
+
+static void ask_global(void) {                      // GLOBAL_REQUEST, answered with a failure
+    uint8_t b[32], *p = b;
+    *p++ = 80;
+    p = putstr(p, "keepalive", 9);
+    *p++ = 1;
+    msg(b, (size_t)(p - b));
+}
+
+static void ask_channel(void) {                     // CHANNEL_OPEN of a kind the server refuses
+    uint8_t b[64], *p = b;
+    *p++ = 90;
+    p = putstr(p, "direct-tcpip", 12);
+    p = put32(p, 7);
+    p = put32(p, 1000);
+    p = put32(p, 1000);
+    msg(b, (size_t)(p - b));
+}
+
+// `n` messages, `each` to a delivery, from a client that acknowledges nothing.
+static void ask(void (*what)(void), int n, int each) {
+    for (int i = 0; i < n; i += each) {
+        for (int k = 0; k < each; k++)
+            what();
+        deliver();
+        passes(4);
+    }
+}
+
+// The server holds just over the limit, and the rest of the input waits in rb_tcp_in.
+static void check_held(ssh_session_t *ss) {
+    CHECK(held(ss) > HELD_MAX);
+    CHECK(held(ss) <= HELD_MAX + REPLY_MAX);
+    CHECK(ssh_ringbuffer_used(&ss->rb_tcp_in) > 0);
+    CHECK(!ss->work_pending);
+}
+
+static ssh_session_t *held_shell(void) {
+    ssh_session_t *ss = logged_in();
+    ask(ask_global, 600, 10);
+    check_held(ss);
+    return ss;
+}
+
+// A logged-in SFTP session on connection 0, everything so far acknowledged.
+static ssh_session_t *logged_in_sftp(void) {
+    nmsgs = 0;
+    uint8_t b[64], *p = b;
+    *p++ = 90;                                      // CHANNEL_OPEN "session"
+    p = putstr(p, "session", 7);
+    p = put32(p, 0);
+    p = put32(p, 0x200000);
+    p = put32(p, 0x8000);
+    msg(b, (size_t)(p - b));
+    p = b;
+    *p++ = 98;                                      // CHANNEL_REQUEST "subsystem" "sftp"
+    p = put32(p, 0);
+    p = putstr(p, "subsystem", 9);
+    *p++ = 1;
+    p = putstr(p, "sftp", 4);
+    msg(b, (size_t)(p - b));
+    static const uint8_t init[] = {0, 0, 0, 5, 1, 0, 0, 0, 3};
+    p = b;
+    *p++ = 94;                                      // CHANNEL_DATA: SFTP INIT, version 3
+    p = put32(p, 0);
+    p = putstr(p, init, sizeof(init));
+    msg(b, (size_t)(p - b));
+    sh_begin(SH_LOGGED_IN);
+    static const uint8_t connect[] = {0x00, 0};
+    const uint8_t *d = connect;
+    size_t n = sizeof(connect);
+    sh_event(&d, &n);
+    deliver();
+    for (int i = 0; i < 4; i++) {
+        passes(15);
+        fake_all_ack();
+    }
+    passes(4);
+    CHECK_EQ(sh_reached(), SH_SFTP);
+    return ssh_server_session(sh_server(), 0);
+}
+
+// ACKs until nothing is held and no input waits.
+static void drain(ssh_session_t *ss) {
+    for (int i = 0; i < 2000 && ss->cstate == CS_CONNECT &&
+                    (held(ss) || ssh_ringbuffer_used(&ss->rb_tcp_in)); i++) {
+        fake_all_ack();
+        passes(1);
+    }
+    CHECK(ss->cstate == CS_CONNECT);
+    CHECK_EQ(held(ss), 0u);
+    CHECK_EQ(ssh_ringbuffer_used(&ss->rb_tcp_in), 0u);
+}
+
+TEST(a_shell_takes_no_more_input_while_much_output_is_held) {
+    ssh_session_t *ss = held_shell();
+    drain(ss);
+    end();
+    ss = logged_in();
+    ask(ask_channel, 200, 10);
+    check_held(ss);
+    drain(ss);
+    end();
+}
+
+TEST(sftp_takes_no_more_input_while_much_output_is_held) {
+    ssh_session_t *ss = logged_in_sftp();
+    ask(ask_global, 600, 1);                        // one packet a delivery while it is stuck
+    check_held(ss);
+    drain(ss);
+    end();
+}
+
+TEST(a_held_session_costs_no_work) {
+    ssh_session_t *ss = held_shell();
+    CHECK(!ssh_session_input_ready(ss));            // nothing the shell's reading would free
+    CHECK(!ssh_session_input_waiting(ss, false));
+    uint32_t calls = sh_server()->work_calls;
+    for (int i = 0; i < 20; i++) {
+        fake_time(500 * 1000);                      // the poll too
+        passes(5);
+    }
+    CHECK_EQ(sh_server()->work_calls, calls);
+    CHECK(ss->cstate == CS_CONNECT);
+    drain(ss);
+    end();
+}
+
+// What arrives during the hold, a window adjust and a key typed, gets through once the client
+// ACKs, with nothing more sent by it.
+TEST(held_input_goes_on_with_the_acks) {
+    ssh_session_t *ss = held_shell();
+    WOLFSSH_CHANNEL *ch = wolfSSH_ChannelFind(ss->ssh, 0, WS_CHANNEL_ID_SELF);
+    CHECK(ch != NULL);
+    word32 window = ch ? ch->peerWindowSz : 0;
+    uint8_t b[16], *p = b;
+    *p++ = 93;                                      // CHANNEL_WINDOW_ADJUST
+    p = put32(p, 0);
+    p = put32(p, 1000);
+    msg(b, (size_t)(p - b));
+    channel_data("z");
+    deliver();
+    char buf[8];
+    int got = 0;
+    for (int i = 0; i < 20; i++) {                  // no ACK: neither is taken
+        fake_irq();
+        ssh_server_service(sh_server());
+        CHECK_EQ(ssh_session_read(ss, buf, sizeof(buf)), 0);
+    }
+    CHECK(ch && ch->peerWindowSz == window);
+    for (int i = 0; i < 2000 && got <= 0; i++) {
+        fake_all_ack();
+        fake_irq();
+        ssh_server_service(sh_server());
+        got = ssh_session_read(ss, buf, sizeof(buf));
+    }
+    CHECK_EQ(got, 1);
+    CHECK(buf[0] == 'z');
+    CHECK(ch && ch->peerWindowSz == window + 1000);
+    drain(ss);
+    end();
+}
+
+// Ordinary output stuck behind a full TCP buffer: less than the limit is held.
+static ssh_session_t *output_stuck(void) {
+    ssh_session_t *ss = logged_in();
+    char buf[64];
+    while (ssh_session_read(ss, buf, sizeof(buf)) > 0)
+        ;
+    for (int i = 0; i < 16 && !wolfSSH_OutputPending(ss->ssh); i++) {
+        app_writes(ss, 2048);
+        passes(1);
+    }
+    CHECK(held(ss) > 0 && held(ss) < HELD_MAX);
+    return ss;
+}
+
+TEST(typing_gets_through_behind_ordinary_output) {
+    ssh_session_t *ss = output_stuck();
+    channel_data("\x03");                           // Ctrl-C
+    deliver();
+    fake_irq();
+    ssh_server_service(sh_server());
+    char buf[8];
+    CHECK_EQ(ssh_session_read(ss, buf, sizeof(buf)), 1);
+    CHECK(buf[0] == 3);
+    drain(ss);
+    end();
+}
+
+// The client's side of an exchange of keys (mlkem768x25519, whose reply is the largest), as far
+// as the server's answer: KEXINIT and KEXDH_INIT. The all-zero ML-KEM key is a valid one.
+static void exchange_keys(void) {
+    static const char *const lists[] = {
+        "mlkem768x25519-sha256", "ssh-ed25519", "aes256-gcm@openssh.com", "aes256-gcm@openssh.com",
+        "hmac-sha2-256", "hmac-sha2-256", "none", "none", "", ""};
+    static uint8_t b[1300];
+    uint8_t *p = b;
+    memset(b, 0, sizeof(b));
+    *p++ = 20;                                      // KEXINIT, the cookie zero
+    p += 16;
+    for (size_t i = 0; i < sizeof(lists) / sizeof(lists[0]); i++)
+        p = putstr(p, lists[i], strlen(lists[i]));
+    *p++ = 0;                                       // no guess follows
+    p = put32(p, 0);
+    msg(b, (size_t)(p - b));
+    static uint8_t pub[1184 + 32];
+    pub[1184] = 9;                                  // X25519's base point
+    p = b;
+    *p++ = 30;                                      // KEXDH_INIT
+    p = putstr(p, pub, sizeof(pub));
+    msg(b, (size_t)(p - b));
+}
+
+// Whether the server's KEXINIT, KEXDH_REPLY and NEWKEYS are, in that order, in what it has sent.
+static bool keys_answered(void) {
+    static const uint8_t want[] = {20, 31, 21};
+    size_t len, off = 0, seen = 0;
+    const uint8_t *out = fake_conn_output(sh_conn(0), &len);
+    const uint8_t *nl = out ? memchr(out, '\n', len) : NULL;
+    if (nl && !memcmp(out, "SSH-", 4))              // the version line, if it was sent
+        off = (size_t)(nl - out) + 1;
+    while (out && off + 6 <= len && seen < sizeof(want)) {
+        size_t n = (size_t)out[off] << 24 | (size_t)out[off + 1] << 16 |
+                   (size_t)out[off + 2] << 8 | out[off + 3];
+        if (n < 2 || n > len - off - 4)
+            break;
+        if (out[off + 5] == want[seen])
+            seen++;
+        off += 4 + n;
+    }
+    return seen == sizeof(want);
+}
+
+TEST(an_exchange_of_keys_isnt_held_up) {
+    // Behind ordinary output, no ACK yet: the server takes both messages and has its answer
+    // ready, all within the limit.
+    ssh_session_t *ss = output_stuck();
+    size_t before = held(ss);
+    exchange_keys();
+    deliver();
+    passes(6);
+    CHECK_EQ(ssh_ringbuffer_used(&ss->rb_tcp_in), 0u);
+    CHECK(held(ss) > before + 1184);                // KEXDH_REPLY and what goes with it
+    CHECK(held(ss) + DEFAULT_MAX_PACKET_SZ - before <= HELD_MAX);   // a whole packet before it
+    CHECK(!keys_answered());
+    for (int i = 0; i < 50; i++) {
+        fake_all_ack();
+        passes(1);
+    }
+    CHECK(keys_answered());
+    CHECK(ss->cstate == CS_CONNECT);
+    end();
+    // While held: it goes on with the ACKs, as other input does.
+    ss = held_shell();
+    exchange_keys();
+    deliver();
+    passes(6);
+    CHECK(held(ss) <= HELD_MAX + REPLY_MAX);
+    for (int i = 0; i < 2000 && !keys_answered(); i++) {
+        fake_all_ack();
+        passes(1);
+    }
+    CHECK(keys_answered());
+    CHECK(ss->cstate == CS_CONNECT);
+    end();
+}
+
+TEST(a_held_session_ends_when_the_client_closes) {
+    ssh_session_t *ss = held_shell();
+    fake_fin(sh_conn(0));
+    passes(3);
+    CHECK(ss->cstate == CS_NONE);
+    end();
+    ss = held_shell();
+    fake_reset(sh_conn(0));
+    passes(3);
+    CHECK(ss->cstate == CS_NONE);
+    end();
+}
+
+TEST(a_held_session_ends_when_disconnected) {
+    // `ssh kick`, a user deleted: the client that takes nothing is dropped 10 s later.
+    ssh_session_t *ss = held_shell();
+    ssh_session_disconnect(ss);
+    passes(5);
+    CHECK(ss->cstate == CS_CLOSING);
+    fake_time(11 * 1000 * 1000);
+    passes(3);
+    CHECK(ss->cstate == CS_NONE);
+    end();
+    // One that reads again gets what was held, then the channel's close.
+    ss = held_shell();
+    size_t out = sent();
+    ssh_session_disconnect(ss);
+    for (int i = 0; i < 2000 && !ss->exit_sent; i++) {
+        fake_all_ack();
+        passes(1);
+    }
+    CHECK(ss->exit_sent);
+    CHECK(sent() > out + HELD_MAX);
+    end();
+}
+
+TEST(the_server_stops_with_a_session_held) {
+    held_shell();
+    sh_destroy();                                   // as sshd_stop()
+    fake_lwip_reset(false);                         // aborts if a pcb or pbuf is left
+}
+
 TEST_MAIN(
     RUN(an_idle_session_gets_no_work_from_the_poll);
     RUN(a_send_short_of_heap_with_nothing_in_flight_is_retried_by_the_poll);
@@ -314,4 +640,13 @@ TEST_MAIN(
     RUN(queued_packets_all_reach_the_shell_in_one_pass);
     RUN(input_held_back_for_output_isnt_waiting);
     RUN(input_ends_once_the_shell_has_read_it_all);
+    RUN(a_shell_takes_no_more_input_while_much_output_is_held);
+    RUN(sftp_takes_no_more_input_while_much_output_is_held);
+    RUN(a_held_session_costs_no_work);
+    RUN(held_input_goes_on_with_the_acks);
+    RUN(typing_gets_through_behind_ordinary_output);
+    RUN(an_exchange_of_keys_isnt_held_up);
+    RUN(a_held_session_ends_when_the_client_closes);
+    RUN(a_held_session_ends_when_disconnected);
+    RUN(the_server_stops_with_a_session_held);
 )

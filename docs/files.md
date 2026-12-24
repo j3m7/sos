@@ -120,6 +120,7 @@ SOS keeps its own data in two trees, and each user has a home of their own
 | `/var/conf/motd` | a message shown at every shell login, if root writes one ([Remote access](remote-access.md#a-message-at-login)) |
 | `/var/conf/tls/roots.pem` | extra trusted roots ([TLS](tls.md#trusted-root-certificates)) |
 | `/var/conf/mail/<uid>/<name>` | mail accounts, per user (root's closed directory, the user's file) |
+| `/home/<name>/irc.conf` | a user's [IRC settings](design/irc.md) (`irc setup`), theirs alone; root's is `/var/conf/irc.conf` |
 | `/var/mail/<uid>/<account>/` | mail (Maildir++), in the user's own directory; sync state in `/var/mail/<uid>/_state/<account>/` |
 | `/var/lua/lib/`, `/var/lua/autorun.lua` | Lua modules and the script run after boot, root's ([Lua](lua.md)) |
 | `/var/bin/` | scripts run by their name, for every user (root's to put there; a user's own are in `/home/<name>/bin`): [Lua](lua.md#running-by-name) |

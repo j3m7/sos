@@ -180,6 +180,10 @@ bool shell_question_pending(const shell_t *s, shell_answer_fn fn) {
     return ask_fn && ask_fn == fn && ask_holder == s;
 }
 
+void shell_ahead_drop(shell_t *sh) {
+    memset(&sh->ahead, 0, sizeof(sh->ahead));
+}
+
 void shell_ask(shell_t *sh, const char *prompt, bool secret, shell_answer_fn fn, void *arg) {
     (void)secret;
     ask_holder = sh;
@@ -1008,7 +1012,10 @@ TEST(clean_answers_only_its_own_question_on_its_card) {
     start();
     old_pages();
     serve(pages);
+    sh.ahead.len = 1;                                   // typed during the install: dropped
+    sh.ahead.lost = true;
     man("install --clean");
+    CHECK(!sh.ahead.len && !sh.ahead.lost);
     shell_answer_fn first_fn = ask_fn;
     void *first_arg = ask_arg;
     ask_holder = NULL;                                  // its session ended: it holds nothing

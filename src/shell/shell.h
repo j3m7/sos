@@ -755,6 +755,10 @@ extern char shell_eof[];
 // no longer the one who typed it (the console locking itself, shell/login.h).
 void shell_discard_input(shell_t *sh);
 
+// Drop only the input typed ahead during a job, wiped, with the note that some of it was lost.
+// For a job about to ask: what was typed before the question isn't its answer.
+void shell_ahead_drop(shell_t *sh);
+
 // Wipe the command history only (from login.c: `logout` on the console, and at login).
 void shell_clear_history(shell_t *sh);
 
