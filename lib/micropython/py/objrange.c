@@ -42,7 +42,10 @@ static mp_obj_t range_it_iternext(mp_obj_t o_in) {
     mp_obj_range_it_t *o = MP_OBJ_TO_PTR(o_in);
     if ((o->step > 0 && o->cur < o->stop) || (o->step < 0 && o->cur > o->stop)) {
         mp_int_t cur = o->cur;
-        o->cur += o->step;
+        // Changed by SOS (SOS-CHANGES.md): past the largest integer it began again at the smallest.
+        if (__builtin_add_overflow(cur, o->step, &o->cur)) {
+            o->cur = o->stop;
+        }
         return mp_obj_new_int(cur);
     } else {
         return MP_OBJ_STOP_ITERATION;
@@ -153,6 +156,15 @@ static mp_obj_t range_binary_op(mp_binary_op_t op, mp_obj_t lhs_in, mp_obj_t rhs
 }
 #endif
 
+// Changed by SOS (SOS-CHANGES.md): a + n * step, or an error: a step that wrapped to 0 is divided by.
+static mp_int_t range_at(mp_int_t a, mp_int_t n, mp_int_t step) {
+    mp_int_t v;
+    if (__builtin_mul_overflow(n, step, &v) || __builtin_add_overflow(a, v, &v)) {
+        mp_raise_msg(&mp_type_OverflowError, MP_ERROR_TEXT("number too big"));
+    }
+    return v;
+}
+
 static mp_obj_t range_subscr(mp_obj_t self_in, mp_obj_t index, mp_obj_t value) {
     if (value == MP_OBJ_SENTINEL) {
         // load
@@ -163,14 +175,14 @@ static mp_obj_t range_subscr(mp_obj_t self_in, mp_obj_t index, mp_obj_t value) {
             mp_bound_slice_t slice;
             mp_obj_slice_indices(index, len, &slice);
             mp_obj_range_t *o = mp_obj_malloc(mp_obj_range_t, &mp_type_range);
-            o->start = self->start + slice.start * self->step;
-            o->stop = self->start + slice.stop * self->step;
-            o->step = slice.step * self->step;
+            o->start = range_at(self->start, slice.start, self->step);
+            o->stop = range_at(self->start, slice.stop, self->step);
+            o->step = range_at(0, slice.step, self->step);
             return MP_OBJ_FROM_PTR(o);
         }
         #endif
         size_t index_val = mp_get_index(self->base.type, len, index, false);
-        return mp_obj_new_int(self->start + index_val * self->step);
+        return mp_obj_new_int(range_at(self->start, index_val, self->step));
     } else {
         return MP_OBJ_NULL; // op not supported
     }

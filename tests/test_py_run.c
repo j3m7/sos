@@ -267,6 +267,8 @@ TEST(sizes_that_do_not_fit) {
     PRINTS("import struct\nb = bytearray(8)\nstruct.pack_into('>Hx3sB', b, 1, 258, b'ab', 9)\n"
            "print(b, struct.unpack('>Hx3sB', b[1:]), struct.calcsize('b2i3h'), struct.calcsize('<bi'))",
            "bytearray(b'\\x00\\x01\\x02\\x00ab\\x00\\t') (258, b'ab\\x00', 9) 18 5\n");
+    PRINTS("print(range(9)[2:7:2], range(9, 0, -3)[1:], range(5)[-1], list(range(9)[::3]), range(0)[:])",
+           "range(2, 7, 2) range(6, 0, -3) 4 [0, 3, 6] range(0, 0)\n");
     PRINTS("print(len(range(5)), len(range(5, 0, -2)), len(range(3, 3)), len(range(0, 7, 3)))", "5 3 0 3\n");
 }
 
