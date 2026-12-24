@@ -82,6 +82,27 @@ static void run_for(unsigned seconds) {
     }
 }
 
+// A pass with nobody connected takes no lock (#1261); a connection is still picked up by the
+// next one.
+TEST(empty_slots_cost_no_lock) {
+    sh_begin(SH_FRESH);
+    sh_pass();
+    unsigned before = fake_lwip_lock_takes();
+    for (unsigned i = 0; i < 10; i++)
+        ssh_server_service(sh_server());
+    CHECK_EQ(fake_lwip_lock_takes() - before, 0u);
+    fake_conn_t *c = fake_connect(IP4(10, 0, 9, 1), 49001);
+    CHECK(c != NULL);
+    sh_pass();
+    CHECK_EQ(cstate(0), CS_ACCEPT);
+    CHECK(fake_lwip_lock_takes() - before > 0);
+    size_t len = 0;
+    const uint8_t *out = fake_conn_output(c, &len);
+    CHECK(len > 8 && out && !memcmp(out, "SSH-2.0-", 8));       // its handshake has begun
+    sh_destroy();
+    fake_lwip_reset(true);
+}
+
 // F096: three clients take the three slots and say nothing. With nobody refused, the last one
 // keeps the 30 s login grace; once a fourth is refused (they are too new for it to take the place
 // of one, #1448), they have 5 s.
@@ -1021,6 +1042,7 @@ int main(void) {
     RUN(stop_then_fin);
     RUN(stop_then_reset);
     RUN(stop_then_poll);
+    RUN(empty_slots_cost_no_lock);
     RUN(grace_short_only_when_someone_waits);
     RUN(grace_long_lets_a_slow_login_finish);
     RUN(penalties_survive_rotation);
