@@ -20,6 +20,7 @@
 #endif
 #include "fs/fs.h"
 #include "fs/fs_mem.h"
+#include "files/files.h"
 #include "mail/account.h"
 #include "mail/answered.h"
 #include "mail/change.h"
@@ -842,7 +843,7 @@ TEST(a_sync_while_a_list_holds_the_index) {
         W.out[0] = '\0';
         CHECK(!MAIL_STEPS(5, "mail", "list", ACCOUNT));
         fs_file_t probe;
-        CHECK_EQ(fs_open(&probe, &FS_SYSTEM, idx, FS_O_WRITE), FS_BUSY);
+        CHECK_EQ(fs_open(&probe, files_cred(&W.sh), idx, FS_O_WRITE), FS_BUSY);
         shell_job_fn job = W.sh.job.fn;
         void *arg = W.sh.job.arg;
         int holds = stub_holders;

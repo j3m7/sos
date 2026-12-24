@@ -97,6 +97,24 @@ TEST(a_file_is_opened_once_and_read_whole) {
     card_end();
 }
 
+// Root replaces the file a script is reading (ext4.md §4.3): the next chunk fails, nothing stays
+// held, and the file can be read again from its start.
+TEST(root_takes_a_held_file) {
+    card_new();
+    CHECK(layer_put_file("/m.lua", 20000, 3, 0));
+    memset(&h, 0, sizeof(h));
+    size_t got;
+    uint8_t buf[CHUNK];
+    CHECK_EQ(lua_held_read(&h, "/m.lua", 0, 5, 0, buf, CHUNK, &got), FS_OK);
+    CHECK(layer_put_file("/new.lua", 20000, 4, 0));
+    CHECK_EQ(fs_rename(&FS_ROOT, "/new.lua", "/m.lua", FS_RENAME_REPLACE), FS_OK);
+    CHECK_EQ(lua_held_read(&h, "/m.lua", CHUNK, 5, 0, buf, CHUNK, &got), FS_REVOKED);
+    CHECK(h.kind == LUA_HELD_NONE && !h.open);
+    CHECK_EQ(lua_held_read(&h, "/m.lua", 0, 6, 0, buf, CHUNK, &got), FS_OK);
+    CHECK_EQ(got, CHUNK);
+    lua_held_release(&h);
+}
+
 TEST(a_held_file_cant_be_replaced_and_a_card_change_refuses) {
     card_new();
     CHECK(layer_put_file("/m.lua", 20000, 3, 0));
@@ -105,9 +123,9 @@ TEST(a_held_file_cant_be_replaced_and_a_card_change_refuses) {
     uint8_t buf[CHUNK];
     CHECK_EQ(lua_held_read(&h, "/m.lua", 0, 5, 0, buf, CHUNK, &got), FS_OK);
     CHECK(h.open);
-    // Another shell's rm or a download's replace, mid-read: refused, not spliced.
-    CHECK_EQ(fs_remove(&FS_SYSTEM, "/m.lua"), FS_BUSY);
-    CHECK_EQ(fs_rename(&FS_SYSTEM, "/m.lua", "/n.lua", 0), FS_BUSY);
+    // The same user's rm or a download's replace, mid-read: refused, not spliced.
+    CHECK_EQ(fs_remove(&FS_USER, "/m.lua"), FS_BUSY);
+    CHECK_EQ(fs_rename(&FS_USER, "/m.lua", "/n.lua", 0), FS_BUSY);
     // The card changed (another generation): the next chunk is refused and nothing stays held.
     CHECK_EQ(lua_held_read(&h, "/m.lua", CHUNK, 6, 0, buf, CHUNK, &got), LUA_HELD_CARD_CHANGED);
     CHECK(h.kind == LUA_HELD_NONE && !h.open);
@@ -187,7 +205,7 @@ TEST(an_idle_handle_is_closed_and_reopened_at_its_place) {
     CHECK_EQ(lua_held_read(&h, "/w.bin", 0, 1, t, buf, CHUNK, &got), FS_OK);
     lua_held_idle(&h, t + LUA_HELD_IDLE_US - 1);
     CHECK(h.open);                                      // not yet
-    CHECK_EQ(fs_rename(&FS_SYSTEM, "/w.bin", "/x.bin", 0), FS_BUSY);
+    CHECK_EQ(fs_rename(&FS_USER, "/w.bin", "/x.bin", 0), FS_BUSY);
     lua_held_idle(&h, t + LUA_HELD_IDLE_US);
     CHECK(!h.open);
     CHECK_EQ(fs_rename(&FS_SYSTEM, "/w.bin", "/x.bin", 0), FS_OK);     // no longer locked
@@ -1021,6 +1039,7 @@ TEST_MAIN(
     RUN(a_file_rewritten_in_place_is_refused);
     RUN(the_end_reached_compares_the_mark);
     RUN(a_file_is_opened_once_and_read_whole);
+    RUN(root_takes_a_held_file);
     RUN(a_held_file_cant_be_replaced_and_a_card_change_refuses);
     RUN(a_directory_is_opened_once_and_each_entry_comes_once);
     RUN(an_idle_handle_is_closed_and_reopened_at_its_place);
