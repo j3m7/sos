@@ -38,12 +38,23 @@ static mp_obj_list_t *heapq_get_heap(mp_obj_t heap_in) {
     return MP_OBJ_TO_PTR(heap_in);
 }
 
+// Changed by SOS (SOS-CHANGES.md): comparing can run a script's code, which can change the heap;
+// the positions held here would then be wrong. Every use of an item is through heap->items.
+static bool heapq_less(mp_obj_list_t *heap, mp_obj_t a, mp_obj_t b) {
+    size_t len = heap->len;
+    bool less = mp_binary_op(MP_BINARY_OP_LESS, a, b) == mp_const_true;
+    if (heap->len != len) {
+        mp_raise_msg(&mp_type_RuntimeError, MP_ERROR_TEXT("heap changed while in use"));
+    }
+    return less;
+}
+
 static void heapq_heap_siftdown(mp_obj_list_t *heap, mp_uint_t start_pos, mp_uint_t pos) {
     mp_obj_t item = heap->items[pos];
     while (pos > start_pos) {
         mp_uint_t parent_pos = (pos - 1) >> 1;
         mp_obj_t parent = heap->items[parent_pos];
-        if (mp_binary_op(MP_BINARY_OP_LESS, item, parent) == mp_const_true) {
+        if (heapq_less(heap, item, parent)) {
             heap->items[pos] = parent;
             pos = parent_pos;
         } else {
@@ -59,7 +70,7 @@ static void heapq_heap_siftup(mp_obj_list_t *heap, mp_uint_t pos) {
     mp_obj_t item = heap->items[pos];
     for (mp_uint_t child_pos = 2 * pos + 1; child_pos < end_pos; child_pos = 2 * pos + 1) {
         // choose right child if it's <= left child
-        if (child_pos + 1 < end_pos && mp_binary_op(MP_BINARY_OP_LESS, heap->items[child_pos], heap->items[child_pos + 1]) == mp_const_false) {
+        if (child_pos + 1 < end_pos && !heapq_less(heap, heap->items[child_pos], heap->items[child_pos + 1])) {
             child_pos += 1;
         }
         // bubble up the smaller child

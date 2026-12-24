@@ -120,7 +120,8 @@ but names. It is reviewed as a move: one commit of renames, then the seams. It t
 
 ## 5. Stopping, and faults
 
-- **The check** is at the interpreter's own hook, run at each branch (`MICROPY_VM_HOOK_LOOP`): it
+- **The check** is at the interpreter's own hooks, run at each branch and on entering a function
+  (`MICROPY_VM_HOOK_LOOP`, `MICROPY_VM_HOOK_INIT`; a script without a loop never branches): it
   adds to the heartbeat and looks at `core1_stop_asked()`. It needs no timer interrupt, though
   `sleep` uses core 1's alarm as Lua's does.
 - **Two stages.** A stop first raises `KeyboardInterrupt`, which Python programs expect and which
@@ -172,8 +173,11 @@ default** at the feature level proposed here:
 - **It costs some Python:** no `memoryview`, no stream classes of one's own.
 - **The list is not proven complete.** The first draft of this note missed four of the rows; the
   review found them. What remains is the interpreter's own bugs, and we found no
-  claim of upstream's that it holds hostile scripts. So in practice **Python is a weaker hold on a
-  script than Lua**: whoever may start it should be trusted with the board. Hence the gate.
+  claim of upstream's that it holds hostile scripts. A review of the port on 2026-12-24 found a number
+  of them; SOS's copy fixes those it found (`lib/micropython/SOS-CHANGES.md`), and more are likely. A
+  fuzzer for the runner comes before the first image that has Python. So in practice **Python is a
+  weaker hold on a script than Lua**: whoever may start it should be trusted with the board. Hence the
+  gate.
 - **The gate:** only members of a group named `python` may start Python (the user, §9, answer 3), and
   root, as for every gate. This is groups.md §5's gate with nothing new in it: `/sys/bin/python` is
   made `root:root` 0700, so until root opens it nobody else can. Root opens it once per card:

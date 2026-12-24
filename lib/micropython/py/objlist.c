@@ -132,7 +132,7 @@ static mp_obj_t list_binary_op(mp_binary_op_t op, mp_obj_t lhs, mp_obj_t rhs) {
             if (n < 0) {
                 n = 0;
             }
-            mp_obj_list_t *s = list_new(o->len * n);
+            mp_obj_list_t *s = list_new(m_size_mul(o->len, n)); // Changed by SOS (SOS-CHANGES.md)
             mp_seq_multiply(o->items, sizeof(*o->items), o->len, n, s->items);
             return MP_OBJ_FROM_PTR(s);
         }
@@ -149,7 +149,7 @@ static mp_obj_t list_binary_op(mp_binary_op_t op, mp_obj_t lhs, mp_obj_t rhs) {
             }
 
             mp_obj_list_t *another = MP_OBJ_TO_PTR(rhs);
-            bool res = mp_seq_cmp_objs(op, o->items, o->len, another->items, another->len);
+            bool res = mp_seq_cmp_objs(op, &o->items, &o->len, &another->items, &another->len);
             return mp_obj_new_bool(res);
         }
 
@@ -322,6 +322,22 @@ static void mp_quicksort(mp_obj_t *head, mp_obj_t *tail, mp_obj_t key_fn, mp_obj
 }
 
 // TODO Python defines sort to be stable but ours is not
+
+// Changed by SOS (SOS-CHANGES.md): a key function or a comparison is the script's code and can
+// change the list. As in CPython, the list is empty while it is sorted, and gets its items back at
+// the end, also after an exception; what the script put in it meanwhile is dropped.
+typedef struct {
+    mp_obj_list_t *list;
+    mp_obj_list_t was;
+} list_sort_t;
+
+static void list_sort_end(void *arg) {
+    list_sort_t *s = arg;
+    s->list->alloc = s->was.alloc;
+    s->list->len = s->was.len;
+    s->list->items = s->was.items;
+}
+
 mp_obj_t mp_obj_list_sort(size_t n_args, const mp_obj_t *pos_args, mp_map_t *kw_args) {
     static const mp_arg_t allowed_args[] = {
         { MP_QSTR_key, MP_ARG_KW_ONLY | MP_ARG_OBJ, {.u_rom_obj = MP_ROM_NONE} },
@@ -339,9 +355,17 @@ mp_obj_t mp_obj_list_sort(size_t n_args, const mp_obj_t *pos_args, mp_map_t *kw_
     mp_obj_list_t *self = MP_OBJ_TO_PTR(pos_args[0]);
 
     if (self->len > 1) {
-        mp_quicksort(self->items - 1, self->items + self->len - 1,
+        mp_obj_t *empty = m_new0(mp_obj_t, LIST_MIN_ALLOC);
+        list_sort_t s = { self, *self };
+        self->items = empty;
+        self->alloc = LIST_MIN_ALLOC;
+        self->len = 0;
+        MP_DEFINE_NLR_JUMP_CALLBACK_FUNCTION_1(ctx, list_sort_end, &s);
+        nlr_push_jump_callback(&ctx.callback, mp_call_function_1_from_nlr_jump_callback);
+        mp_quicksort(s.was.items - 1, s.was.items + s.was.len - 1,
             args.key.u_obj == mp_const_none ? MP_OBJ_NULL : args.key.u_obj,
             args.reverse.u_bool ? mp_const_false : mp_const_true);
+        nlr_pop_jump_callback(true);
     }
 
     return mp_const_none;
@@ -366,13 +390,13 @@ static mp_obj_t list_copy(mp_obj_t self_in) {
 static mp_obj_t list_count(mp_obj_t self_in, mp_obj_t value) {
     mp_check_self(mp_obj_is_type(self_in, &mp_type_list));
     mp_obj_list_t *self = MP_OBJ_TO_PTR(self_in);
-    return mp_seq_count_obj(self->items, self->len, value);
+    return mp_seq_count_obj(&self->items, &self->len, value);
 }
 
 static mp_obj_t list_index(size_t n_args, const mp_obj_t *args) {
     mp_check_self(mp_obj_is_type(args[0], &mp_type_list));
     mp_obj_list_t *self = MP_OBJ_TO_PTR(args[0]);
-    return mp_seq_index_obj(self->items, self->len, n_args, args);
+    return mp_seq_index_obj(&self->items, &self->len, n_args, args);
 }
 
 static mp_obj_t list_insert(mp_obj_t self_in, mp_obj_t idx, mp_obj_t obj) {

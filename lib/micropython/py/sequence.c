@@ -132,16 +132,17 @@ bool mp_seq_cmp_bytes(mp_uint_t op, const byte *data1, size_t len1, const byte *
 
 // Special-case comparison function for sequences of mp_obj_t
 // Don't pass MP_BINARY_OP_NOT_EQUAL here
-bool mp_seq_cmp_objs(mp_uint_t op, const mp_obj_t *items1, size_t len1, const mp_obj_t *items2, size_t len2) {
+// Changed by SOS (SOS-CHANGES.md): items and lengths are read again after each comparison (obj.h).
+bool mp_seq_cmp_objs(mp_uint_t op, mp_obj_t *const *items1, const size_t *len1, mp_obj_t *const *items2, const size_t *len2) {
     mp_cstack_check(); // Changed by SOS (SOS-CHANGES.md): < and > on nested ones
-    if (op == MP_BINARY_OP_EQUAL && len1 != len2) {
+    if (op == MP_BINARY_OP_EQUAL && *len1 != *len2) {
         return false;
     }
 
     // Let's deal only with > & >=
     if (op == MP_BINARY_OP_LESS || op == MP_BINARY_OP_LESS_EQUAL) {
-        SWAP(const mp_obj_t *, items1, items2);
-        SWAP(size_t, len1, len2);
+        SWAP(mp_obj_t *const *, items1, items2);
+        SWAP(const size_t *, len1, len2);
         if (op == MP_BINARY_OP_LESS) {
             op = MP_BINARY_OP_MORE;
         } else {
@@ -149,10 +150,10 @@ bool mp_seq_cmp_objs(mp_uint_t op, const mp_obj_t *items1, size_t len1, const mp
         }
     }
 
-    size_t len = len1 < len2 ? len1 : len2;
-    for (size_t i = 0; i < len; i++) {
+    for (size_t i = 0; i < *len1 && i < *len2; i++) {
+        mp_obj_t item1 = (*items1)[i], item2 = (*items2)[i];
         // If current elements equal, can't decide anything - go on
-        if (mp_obj_equal(items1[i], items2[i])) {
+        if (mp_obj_equal(item1, item2)) {
             continue;
         }
 
@@ -163,13 +164,13 @@ bool mp_seq_cmp_objs(mp_uint_t op, const mp_obj_t *items1, size_t len1, const mp
         }
 
         // Otherwise, application of relation op gives the answer
-        return mp_binary_op(op, items1[i], items2[i]) == mp_const_true;
+        return mp_binary_op(op, item1, item2) == mp_const_true;
     }
 
     // If we had tie in the last element...
     // ... and we have lists of different lengths...
-    if (len1 != len2) {
-        if (len1 < len2) {
+    if (*len1 != *len2) {
+        if (*len1 < *len2) {
             // ... then longer list length wins (we deal only with >)
             return false;
         }
@@ -182,21 +183,21 @@ bool mp_seq_cmp_objs(mp_uint_t op, const mp_obj_t *items1, size_t len1, const mp
 }
 
 // Special-case of index() which searches for mp_obj_t
-mp_obj_t mp_seq_index_obj(const mp_obj_t *items, size_t len, size_t n_args, const mp_obj_t *args) {
+mp_obj_t mp_seq_index_obj(mp_obj_t *const *items, const size_t *len, size_t n_args, const mp_obj_t *args) {
     const mp_obj_type_t *type = mp_obj_get_type(args[0]);
     mp_obj_t value = args[1];
     size_t start = 0;
-    size_t stop = len;
+    size_t stop = *len;
 
     if (n_args >= 3) {
-        start = mp_get_index(type, len, args[2], true);
+        start = mp_get_index(type, *len, args[2], true);
         if (n_args >= 4) {
-            stop = mp_get_index(type, len, args[3], true);
+            stop = mp_get_index(type, *len, args[3], true);
         }
     }
 
-    for (size_t i = start; i < stop; i++) {
-        if (mp_obj_equal(items[i], value)) {
+    for (size_t i = start; i < stop && i < *len; i++) {
+        if (mp_obj_equal((*items)[i], value)) {
             // Common sense says this cannot overflow small int
             return MP_OBJ_NEW_SMALL_INT(i);
         }
@@ -205,10 +206,10 @@ mp_obj_t mp_seq_index_obj(const mp_obj_t *items, size_t len, size_t n_args, cons
     mp_raise_ValueError(MP_ERROR_TEXT("object not in sequence"));
 }
 
-mp_obj_t mp_seq_count_obj(const mp_obj_t *items, size_t len, mp_obj_t value) {
+mp_obj_t mp_seq_count_obj(mp_obj_t *const *items, const size_t *len, mp_obj_t value) {
     size_t count = 0;
-    for (size_t i = 0; i < len; i++) {
-        if (mp_obj_equal(items[i], value)) {
+    for (size_t i = 0; i < *len; i++) {
+        if (mp_obj_equal((*items)[i], value)) {
             count++;
         }
     }

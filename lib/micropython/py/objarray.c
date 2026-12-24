@@ -107,7 +107,7 @@ static mp_obj_array_t *array_new(char typecode, size_t n) {
     o->typecode = typecode;
     o->free = 0;
     o->len = n;
-    o->items = m_new(byte, typecode_size * o->len);
+    o->items = m_new(byte, m_size_mul(typecode_size, o->len)); // Changed by SOS (SOS-CHANGES.md)
     return o;
 }
 #endif
@@ -118,11 +118,15 @@ static void array_extend_impl(mp_obj_array_t *array, mp_obj_t arg, char typecode
     mp_obj_t item;
     size_t i = 0;
     while ((item = mp_iternext(iterable)) != MP_OBJ_STOP_ITERATION) {
-        if (len == 0) {
+        if (i >= len) { // Changed by SOS (SOS-CHANGES.md): len is what __len__() said, only a hint
             array_append(MP_OBJ_FROM_PTR(array), item);
         } else {
             mp_binary_set_val_array(typecode, array->items, i++, item);
         }
+    }
+    if (i < len) { // fewer than it said: the rest was never set
+        array->len = i;
+        array->free = len - i;
     }
 }
 

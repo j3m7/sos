@@ -3,8 +3,10 @@
 //
 // src/python/py_run.c with the real MicroPython (docs/design/micropython.md §5, §6): what a script
 // prints and how it ends, that a stop gets through, that nothing carries over, that running out of
-// memory or stack is an error and not a crash, and that §6's list can't be reached.
+// memory or stack is an error and not a crash, and that §6's list can't be reached. Each script runs
+// on a stack a little larger than its limit, as on core 1, so a missing check overflows it.
 
+#include <pthread.h>
 #include <stdint.h>
 #include <stdlib.h>
 
@@ -14,8 +16,10 @@
 #define HEAP (4 * 1024 * 1024)
 #if defined(__SANITIZE_ADDRESS__) || (defined(__has_feature) && __has_feature(address_sanitizer))
 #define STACK (256 * 1024)          // the sanitizers' frames are several times the usual
+#define STACK_SPARE (256 * 1024)
 #else
-#define STACK (32 * 1024)
+#define STACK (24 * 1024)
+#define STACK_SPARE (24 * 1024)     // the host's libc wants some of it
 #endif
 
 static char out[4096], err[4096];
@@ -46,15 +50,35 @@ static py_stop_t poll(void *ctx) {
 
 static const py_ops_t ops = {write_text, poll, NULL};
 
+typedef struct {
+    const char *src;
+    char *heap;
+    size_t heap_len;
+    py_result_t result;
+} job_t;
+
+static void *job(void *arg) {
+    job_t *j = arg;
+    j->result = py_run(j->src, strlen(j->src), "t.py", j->heap, j->heap_len, STACK, &ops);
+    return NULL;
+}
+
 static py_result_t run_in(const char *src, size_t heap_len) {
     out_len = err_len = 0;
     out[0] = err[0] = '\0';
     polls = 0;
     char *heap = malloc(heap_len);      // its own block, so ASan sees a byte past either end
     memset(heap, 0xa5, heap_len);
-    py_result_t r = py_run(src, strlen(src), "t.py", heap, heap_len, STACK, &ops);
+    job_t j = {src, heap, heap_len, PY_FAILED};
+    pthread_attr_t attr;
+    pthread_t thread;
+    if (pthread_attr_init(&attr) || pthread_attr_setstacksize(&attr, STACK + STACK_SPARE) ||
+        pthread_create(&thread, &attr, job, &j) || pthread_join(thread, NULL)) {
+        abort();
+    }
+    pthread_attr_destroy(&attr);
     free(heap);
-    return r;
+    return j.result;
 }
 
 static py_result_t run(const char *src) {
@@ -104,6 +128,10 @@ TEST(endings) {
     CHECK_EQ(run("class E(Exception):\n def __repr__(s): raise ValueError\nraise E"), PY_FAILED);
     abort_at = 1000;
     CHECK_EQ(run_in("class E(Exception):\n def __repr__(s):\n  while True: pass\nraise E", HEAP), PY_STOPPED);
+    // Interrupted while the text is made: stopped, not failed.
+    abort_at = 0;
+    interrupt_at = 1000;
+    CHECK_EQ(run_in("class E(Exception):\n def __repr__(s):\n  while True: pass\nraise E", HEAP), PY_STOPPED);
 }
 
 TEST(a_stop_gets_through) {
@@ -126,6 +154,12 @@ TEST(a_stop_gets_through) {
     // In a finally, and in a function called from C.
     CHECK_EQ(run_in("try: pass\nfinally:\n while True: pass", HEAP), PY_STOPPED);
     CHECK_EQ(run_in("def f(x):\n while True: pass\nsorted([2, 1], key=f)", HEAP), PY_STOPPED);
+    // No loop anywhere: ten calls of ten calls, and so on.
+    interrupt_at = 1000;
+    abort_at = 0;
+    CHECK_EQ(run_in("def f0(): pass\nfor i in range(9): exec('def f%d():' % (i + 1) + ' f%d();' % i * 10)\nf9()",
+                    HEAP), PY_STOPPED);
+    CHECK(strstr(err, "KeyboardInterrupt: "));
     PRINTS("print('next')", "next\n");
 }
 
@@ -162,6 +196,24 @@ TEST(the_stack_runs_out) {
     PRINTS("def f(n): return f(n + 1)\ntry: f(0)\nexcept RuntimeError: print('ok')", "ok\n");
 }
 
+// The collector runs while the compiler holds the parse tree, at many heap sizes.
+TEST(the_parse_tree_is_kept) {
+    static char src[16 * 1024];
+    size_t n = 0;
+    for (int i = 0; i < 300; i++) {
+        n += (size_t)snprintf(src + n, sizeof(src) - n, "def f%d(a, b=%d): return a + b\n", i, i);
+    }
+    snprintf(src + n, sizeof(src) - n, "print(f299(1))\n");
+    interrupt_at = abort_at = 0;
+    for (size_t heap = 60 * 1024; heap < 200 * 1024; heap += 4096) {
+        if (run_in(src, heap) == PY_DONE) {
+            CHECK_STR(out, "300\n");
+        } else {
+            CHECK(strstr(err, "MemoryError: "));
+        }
+    }
+}
+
 // Nesting that C code walks by recursion (lib/micropython/SOS-CHANGES.md). Without the
 // checks each of these overflows the stack.
 TEST(nesting_is_an_error) {
@@ -179,14 +231,83 @@ TEST(nesting_is_an_error) {
     FAILS(NEST("{}", DICT, "a == b"), "RuntimeError: ");
     FAILS("class A: pass\nclass B: pass\nfor i in range(5000):\n class A(A, B): pass\n"
           "isinstance(A(), int)", "RuntimeError: ");
+    FAILS("exec('if ' + '(' * 9000 + 'x' + ' or y)' * 9000 + ': pass')", "RuntimeError: ");
+    FAILS("exec('[' * 9000 + 'a' + ']' * 9000 + ' = 1')", "RuntimeError: ");
+    FAILS("exec('del ' + '(' * 9000 + 'a' + ',)' * 9000)", "RuntimeError: ");
+    FAILS("t = '(' * 9000 + '1' + ',)' * 9000\nexec('a = ' + t + '\\nb = ' + t)", "RuntimeError: ");
+    FAILS("a = frozenset()\nfor i in range(5000): a = frozenset([a])\nhash(a)", "RuntimeError: ");
+    FAILS("class C: pass\nC.__call__ = C()\nC()()", "RuntimeError: ");
+    FAILS("class C: pass\nC.__new__ = C\nC()", "RuntimeError: ");
     PRINTS("a = [[[1, (2, {3: 4})]]]\nprint(a == [[[1, (2, {3: 4})]]], a < [[[2]]], hash((1, (2,))) == hash((1, (2,))))",
            "True True True\n");
 }
 
+TEST(sizes_that_do_not_fit) {
+    FAILS("[1, 2] * ((1 << 60) + 1)", "MemoryError: ");
+    FAILS("(1, 2) * ((1 << 60) + 1)", "MemoryError: ");
+    FAILS("(b'x' * 65536) * ((1 << 48) + 1)", "MemoryError: ");
+    FAILS("from collections import deque\ndeque((), 1 << 61)", "MemoryError: ");
+    FAILS("import io\ns = io.BytesIO(b'abc')\ns.seek((1 << 63) - 1)\ns.write(b'A' * 100)", "MemoryError: ");
+    FAILS("import struct\nstruct.pack_into('4000000000000000000x4000000000000000000x', bytearray(8), 0)",
+          "ValueError: ");
+    FAILS("import struct\nstruct.unpack_from('i', bytes(8), 1 << 61)", "ValueError: ");
+    FAILS("'%999999999999d' % 1", "ValueError: ");
+    PRINTS("import struct\nb = bytearray(8)\nstruct.pack_into('>Hx3sB', b, 1, 258, b'ab', 9)\n"
+           "print(b, struct.unpack('>Hx3sB', b[1:]), struct.calcsize('b2i3h'), struct.calcsize('<bi'))",
+           "bytearray(b'\\x00\\x01\\x02\\x00ab\\x00\\t') (258, b'ab\\x00', 9) 18 5\n");
+    PRINTS("print(len(range(5)), len(range(5, 0, -2)), len(range(3, 3)), len(range(0, 7, 3)))", "5 3 0 3\n");
+}
+
+// __len__ says one thing and the iterator does another.
+TEST(lengths_are_only_hints) {
+#define LEN(n, items) "class L:\n def __len__(s): return " n "\n def __iter__(s): return iter([65] * " items ")\n"
+    PRINTS(LEN("1", "1000") "print(len(bytearray(L())), bytearray(L())[999])", "1000 65\n");
+    PRINTS(LEN("9", "2") "import array\nprint(bytearray(L()), array.array('i', L()))", "bytearray(b'AA') array('i', [65, 65])\n");
+    PRINTS("def f(*a): print(len(a))\n" LEN("-390", "60") "f(*L(), *[1] * 400)", "460\n");
+    PRINTS("class G:\n def keys(s): return ['k%d' % i for i in range(15)]\n def __getitem__(s, k): return 1\n"
+           "def f(**k): print(len(k))\nf(**G(), **{'z%d' % i: i for i in range(500)})", "515\n");
+}
+
+// A container changed by the code of its own items, while C is walking it.
+TEST(containers_change_in_use) {
+#define CLEARS(op, more) "class K:\n def __hash__(s): return 1\n def " op "(s, o): c.clear(); return " more "\n"
+    FAILS(CLEARS("__eq__", "False") "c = {}\nfor i in range(20): c[K()] = i", "RuntimeError: ");
+    FAILS(CLEARS("__eq__", "False") "c = set()\nfor i in range(20): c.add(K())", "RuntimeError: ");
+    PRINTS(CLEARS("__eq__", "False") "c = [K() for i in range(99)]\nprint(c == [1] * 99, c.count(1))", "False 0\n");
+    PRINTS(CLEARS("__eq__", "True") "c = [K() for i in range(99)]\nprint(c.count(1))", "1\n");
+    FAILS("import heapq\n" CLEARS("__lt__", "True") "c = [K() for i in range(99)]\nheapq.heapify(c)", "RuntimeError: ");
+    PRINTS("c = [5, 3, 1, 4] * 100\ndef k(x):\n c.append(0)\n return x\n"
+           "c.sort(key=k)\nprint(len(c), c[0], c[-1])", "400 1 5\n");
+    PRINTS("c = [2, 1]\ntry: c.sort(key=lambda x: x.y)\nexcept AttributeError: print(c)", "[2, 1]\n");
+    PRINTS("class H:\n def __hash__(s): c.clear(); return 1\nc = {i: [i] for i in range(50)}\n"
+           "c[H()] = 1\nprint(len(c))", "1\n");
+}
+
+// Only int() and float() call them, as in CPython for __int__.
+TEST(no_code_inside_a_conversion) {
+#define NUM "class I:\n def __int__(s): return 1\n def __float__(s): return 2.5\n"
+    PRINTS(NUM "print(int(I()), float(I()))", "1 2.5\n");
+    FAILS(NUM "[1, 2][I()]", "TypeError: ");
+    FAILS(NUM "bytearray(4).append(I())", "TypeError: ");
+    FAILS(NUM "import struct\nstruct.pack('f', I())", "TypeError: ");
+    PRINTS("class S(int): pass\nclass F(float): pass\nimport math\n"
+           "print([1, 2][S(1)], 'ab' * S(2), math.sqrt(F(4.0)))", "2 abab 2.0\n");
+}
+
+// An instance of a script's class is never taken for its C base.
+TEST(classes_of_builtin_types) {
+    FAILS("import io, json\nclass S(io.StringIO): pass\njson.load(S('[1]'))", "OSError: ");
+    PRINTS("import io\nclass S(io.StringIO): pass\ns = S('abc')\nprint(s.getvalue())", "abc\n");
+    FAILS("class S(int): pass\nlen(S(5))", "TypeError: ");
+    FAILS("class T(tuple):\n def __init__(s, x): (1, 2) < s\nT((1, 2))", "TypeError: ");
+    FAILS("import io\ns = io.BytesIO(b'a')\ns.close()\ns.seek(0, 2)", "ValueError: ");
+    FAILS("import micropython\nmicropython.heap_unlock()", "RuntimeError: ");
+}
+
 // §6's list, from inside a script.
 TEST(raw_memory_is_out_of_reach) {
-    static const char *const modules[] = {"uctypes", "machine", "marshal", "_thread", "ctypes",
-                                          "rp2", "gc_raw", "asyncio"};
+    static const char *const modules[] = {"uctypes", "machine", "marshal", "_thread", "asyncio",
+                                          "os", "select"};
     for (size_t i = 0; i < sizeof(modules) / sizeof(modules[0]); i++) {
         char src[64];
         snprintf(src, sizeof(src), "import %s", modules[i]);
@@ -199,18 +320,20 @@ TEST(raw_memory_is_out_of_reach) {
     PRINTS("import micropython as m\n"
            "print([n for n in ('schedule', 'RingIO', 'viper', 'native', 'asm_thumb') if hasattr(m, n)])", "[]\n");
     PRINTS("import sys\nprint(hasattr(sys, 'settrace'), hasattr((lambda: 0), '__code__'))", "False False\n");
-    FAILS("import micropython\n@micropython.native\ndef f(): pass", "");
-    FAILS("import micropython\n@micropython.viper\ndef f(): return ptr32(0)[0]", "");
+    FAILS("import micropython\n@micropython.native\ndef f(): pass", "SyntaxError: ");
+    FAILS("import micropython\n@micropython.viper\ndef f(): return ptr32(0)[0]", "SyntaxError: ");
     static const char codes[] = "OPS";
     for (size_t i = 0; codes[i]; i++) {
         char src[96];
         snprintf(src, sizeof(src), "import struct\nstruct.unpack('%c', bytes(8))", codes[i]);
-        FAILS(src, "");
+        FAILS(src, "ValueError: ");
         snprintf(src, sizeof(src), "import array\narray.array('%c', bytes(8))", codes[i]);
-        FAILS(src, "");
+        FAILS(src, "ValueError: ");
     }
 }
 
 TEST_MAIN(RUN(scripts_run); RUN(endings); RUN(a_stop_gets_through); RUN(nothing_carries_over);
-          RUN(memory_runs_out); RUN(the_stack_runs_out); RUN(nesting_is_an_error);
+          RUN(memory_runs_out); RUN(the_stack_runs_out); RUN(the_parse_tree_is_kept);
+          RUN(nesting_is_an_error); RUN(sizes_that_do_not_fit); RUN(lengths_are_only_hints);
+          RUN(containers_change_in_use); RUN(no_code_inside_a_conversion); RUN(classes_of_builtin_types);
           RUN(raw_memory_is_out_of_reach);)

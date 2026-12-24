@@ -29,6 +29,7 @@
 #include <string.h>
 #include <assert.h>
 
+#include "py/objtype.h"
 #include "py/parsenum.h"
 #include "py/runtime.h"
 
@@ -132,6 +133,13 @@ static mp_obj_t float_make_new(const mp_obj_type_t *type_in, size_t n_args, size
                 return args[0];
             } else {
                 // something else, try to cast it to a float
+                if (mp_obj_is_instance_type(mp_obj_get_type(args[0]))) {
+                    // Changed by SOS (SOS-CHANGES.md): the one place that calls __float__().
+                    mp_obj_t f = mp_unary_op(MP_UNARY_OP_FLOAT_MAYBE, args[0]);
+                    if (f != MP_OBJ_NULL && mp_obj_is_float(f)) {
+                        return f;
+                    }
+                }
                 return mp_obj_new_float(mp_obj_get_float(args[0]));
             }
         }

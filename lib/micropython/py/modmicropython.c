@@ -131,6 +131,10 @@ static mp_obj_t mp_micropython_heap_lock(void) {
 static MP_DEFINE_CONST_FUN_OBJ_0(mp_micropython_heap_lock_obj, mp_micropython_heap_lock);
 
 static mp_obj_t mp_micropython_heap_unlock(void) {
+    // Changed by SOS (SOS-CHANGES.md): only a lock the script took, never the collector's own.
+    if ((MP_STATE_THREAD(gc_lock_depth) >> GC_LOCK_DEPTH_SHIFT) == 0 || (MP_STATE_THREAD(gc_lock_depth) & GC_COLLECT_FLAG)) {
+        mp_raise_msg(&mp_type_RuntimeError, MP_ERROR_TEXT("heap isn't locked"));
+    }
     gc_unlock();
     return MP_OBJ_NEW_SMALL_INT(MP_STATE_THREAD(gc_lock_depth) >> GC_LOCK_DEPTH_SHIFT);
 }

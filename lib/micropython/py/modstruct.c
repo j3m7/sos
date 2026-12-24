@@ -33,6 +33,7 @@
 #include "py/objtuple.h"
 #include "py/binary.h"
 #include "py/parsenum.h"
+#include "py/smallint.h" // Changed by SOS (SOS-CHANGES.md)
 
 #if MICROPY_PY_STRUCT
 
@@ -77,7 +78,12 @@ static mp_uint_t get_fmt_num(const char **p) {
     while (unichar_isdigit(*++num)) {
         len++;
     }
-    mp_uint_t val = (mp_uint_t)MP_OBJ_SMALL_INT_VALUE(mp_parse_num_integer(*p, len, 10, NULL));
+    // Changed by SOS (SOS-CHANGES.md): a count too big for a small int isn't one.
+    mp_obj_t n = mp_parse_num_integer(*p, len, 10, NULL);
+    if (!mp_obj_is_small_int(n)) {
+        mp_raise_ValueError(MP_ERROR_TEXT("format too big"));
+    }
+    mp_uint_t val = (mp_uint_t)MP_OBJ_SMALL_INT_VALUE(n);
     *p = num;
     return val;
 }
@@ -101,11 +107,15 @@ static size_t calc_size_items(const char *fmt, size_t *total_sz) {
             total_cnt += cnt;
             size_t align;
             size_t sz = mp_binary_get_size(fmt_type, *fmt, &align);
-            while (cnt--) {
-                // Apply alignment
+            // Changed by SOS (SOS-CHANGES.md): in one step; sz is a multiple of align.
+            if (cnt) {
                 size = (size + align - 1) & ~(align - 1);
-                size += sz;
+                size += m_size_mul(cnt, sz);
             }
+        }
+        // size was in range before and grew by at most SIZE_MAX / 2 + 1, so it can't have wrapped.
+        if (size > MP_SMALL_INT_MAX) {
+            mp_raise_ValueError(MP_ERROR_TEXT("format too big"));
         }
     }
     *total_sz = size;
@@ -133,7 +143,6 @@ static mp_obj_t struct_unpack_from(size_t n_args, const mp_obj_t *args) {
     mp_buffer_info_t bufinfo;
     mp_get_buffer_raise(args[1], &bufinfo, MP_BUFFER_READ);
     byte *p = bufinfo.buf;
-    byte *end_p = &p[bufinfo.len];
     mp_int_t offset = 0;
 
     if (n_args > 2) {
@@ -146,14 +155,15 @@ static mp_obj_t struct_unpack_from(size_t n_args, const mp_obj_t *args) {
                 mp_raise_ValueError(MP_ERROR_TEXT("buffer too small"));
             }
         }
-        p += offset;
     }
-    byte *p_base = p;
 
     // Check that the input buffer is big enough to unpack all the values
-    if (p + total_sz > end_p) {
+    // Changed by SOS (SOS-CHANGES.md): in sizes, not pointers that could wrap.
+    if ((size_t)offset > bufinfo.len || total_sz > bufinfo.len - (size_t)offset) {
         mp_raise_ValueError(MP_ERROR_TEXT("buffer too small"));
     }
+    p += offset;
+    byte *p_base = p;
 
     for (size_t i = 0; i < num_items;) {
         mp_uint_t cnt = 1;
@@ -242,15 +252,13 @@ static mp_obj_t struct_pack_into(size_t n_args, const mp_obj_t *args) {
             mp_raise_ValueError(MP_ERROR_TEXT("buffer too small"));
         }
     }
-    byte *p = (byte *)bufinfo.buf;
-    byte *end_p = &p[bufinfo.len];
-    p += offset;
-
     // Check that the output buffer is big enough to hold all the values
-    mp_int_t sz = MP_OBJ_SMALL_INT_VALUE(struct_calcsize(args[0]));
-    if (p + sz > end_p) {
+    // Changed by SOS (SOS-CHANGES.md): in sizes, not pointers that could wrap.
+    size_t sz = MP_OBJ_SMALL_INT_VALUE(struct_calcsize(args[0]));
+    if ((size_t)offset > bufinfo.len || sz > bufinfo.len - (size_t)offset) {
         mp_raise_ValueError(MP_ERROR_TEXT("buffer too small"));
     }
+    byte *p = (byte *)bufinfo.buf + offset;
 
     struct_pack_into_internal(args[0], p, n_args - 3, &args[3]);
     return mp_const_none;

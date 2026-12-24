@@ -311,7 +311,10 @@ in `lib/micropython/SOS-CHANGES.md`:
 
 | SOS path | Upstream path | SOS changes |
 |---|---|---|
-| `lib/micropython/py/compile.c`, `obj.c`, `objtuple.c`, `objtype.c`, `sequence.c`; `lib/re1.5/compilecode.c` | the same | A stack check where C code calls itself |
+| `lib/micropython/py/compile.c`, `emitcommon.c`, `obj.c`, `objset.c`, `objtuple.c`, `objtype.c`, `sequence.c`; `lib/re1.5/compilecode.c` | the same | A stack check where C code calls itself |
+| `lib/micropython/py/gc.c`, `misc.h`, `modstruct.c`, `obj.h`, `objarray.c`, `objlist.c`, `objrange.c`, `objstr.c`, `objstringio.c`, `objtuple.c`, `vstr.c` | the same | Sizes are checked before use |
+| `lib/micropython/py/map.c`, `obj.c`, `obj.h`, `objarray.c`, `objdict.c`, `objfloat.c`, `objlist.c`, `objtuple.c`, `runtime.c`, `sequence.c`; `extmod/modheapq.c` | the same | Lengths and containers are looked at again after a script's code ran |
+| `lib/micropython/py/modmicropython.c`, `objtype.c`, `runtime.c` | the same | Objects are what C takes them for |
 | `lib/micropython/py/makeversionhdr.py` | the same | The version and date come from `UPSTREAM`, not from git and today |
 | the rest of `lib/micropython` | the same | none |
 

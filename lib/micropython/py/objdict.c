@@ -94,6 +94,8 @@ static void dict_print(const mp_print_t *print, mp_obj_t self_in, mp_print_kind_
             mp_print_str(print, item_separator);
         }
         first = false;
+        // Changed by SOS (SOS-CHANGES.md): read before printing the key, which can change the dict.
+        mp_obj_t value = next->value;
         bool add_quote = MICROPY_PY_JSON && kind == PRINT_JSON && !mp_obj_is_str_or_bytes(next->key);
         if (add_quote) {
             mp_print_str(print, "\"");
@@ -103,7 +105,7 @@ static void dict_print(const mp_print_t *print, mp_obj_t self_in, mp_print_kind_
             mp_print_str(print, "\"");
         }
         mp_print_str(print, key_separator);
-        mp_obj_print_helper(print, next->value, kind);
+        mp_obj_print_helper(print, value, kind);
     }
     mp_print_str(print, "}");
     if (MICROPY_PY_COLLECTIONS_ORDEREDDICT && self->base.type != &mp_type_dict && kind != PRINT_JSON) {
@@ -162,7 +164,9 @@ static mp_obj_t dict_binary_op(mp_binary_op_t op, mp_obj_t lhs_in, mp_obj_t rhs_
                 size_t c1 = 0, c2 = 0;
                 mp_map_elem_t *e1 = dict_iter_next(o, &c1), *e2 = dict_iter_next(rhs, &c2);
                 for (; e1 != NULL && e2 != NULL; e1 = dict_iter_next(o, &c1), e2 = dict_iter_next(rhs, &c2)) {
-                    if (!mp_obj_equal(e1->key, e2->key) || !mp_obj_equal(e1->value, e2->value)) {
+                    // Changed by SOS (SOS-CHANGES.md): read before comparing the keys.
+                    mp_obj_t v1 = e1->value, v2 = e2->value;
+                    if (!mp_obj_equal(e1->key, e2->key) || !mp_obj_equal(v1, v2)) {
                         return mp_const_false;
                     }
                 }
@@ -179,8 +183,9 @@ static mp_obj_t dict_binary_op(mp_binary_op_t op, mp_obj_t lhs_in, mp_obj_t rhs_
                 size_t cur = 0;
                 mp_map_elem_t *next = NULL;
                 while ((next = dict_iter_next(o, &cur)) != NULL) {
+                    mp_obj_t value = next->value; // Changed by SOS (SOS-CHANGES.md): as above
                     mp_map_elem_t *elem = mp_map_lookup(&rhs->map, next->key, MP_MAP_LOOKUP);
-                    if (elem == NULL || !mp_obj_equal(next->value, elem->value)) {
+                    if (elem == NULL || !mp_obj_equal(value, elem->value)) {
                         return mp_const_false;
                     }
                 }
@@ -365,7 +370,9 @@ static mp_obj_t dict_popitem(mp_obj_t self_in) {
     }
     #endif
     mp_map_elem_t *next = dict_iter_next(self, &cur);
-    assert(next);
+    if (next == NULL) { // Changed by SOS (SOS-CHANGES.md): it was an assert
+        mp_raise_msg(&mp_type_KeyError, NULL);
+    }
     self->map.used--;
     mp_obj_t items[] = {next->key, next->value};
     next->key = MP_OBJ_SENTINEL; // must mark key as sentinel to indicate that it was deleted
@@ -392,7 +399,8 @@ static mp_obj_t dict_update(size_t n_args, const mp_obj_t *args, mp_map_t *kwarg
                 size_t cur = 0;
                 mp_map_elem_t *elem = NULL;
                 while ((elem = dict_iter_next((mp_obj_dict_t *)MP_OBJ_TO_PTR(args[1]), &cur)) != NULL) {
-                    mp_map_lookup(&self->map, elem->key, MP_MAP_LOOKUP_ADD_IF_NOT_FOUND)->value = elem->value;
+                    mp_obj_t value = elem->value; // Changed by SOS (SOS-CHANGES.md): read first
+                    mp_map_lookup(&self->map, elem->key, MP_MAP_LOOKUP_ADD_IF_NOT_FOUND)->value = value;
                 }
             }
         } else {

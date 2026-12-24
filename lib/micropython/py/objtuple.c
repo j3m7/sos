@@ -125,7 +125,8 @@ static mp_obj_t tuple_cmp_helper(mp_uint_t op, mp_obj_t self_in, mp_obj_t anothe
     if (!another) {
         return MP_OBJ_NULL;
     }
-    return mp_obj_new_bool(mp_seq_cmp_objs(op, self->items, self->len, another->items, another->len));
+    mp_obj_t *items1 = self->items, *items2 = another->items;
+    return mp_obj_new_bool(mp_seq_cmp_objs(op, &items1, &self->len, &items2, &another->len));
 }
 
 mp_obj_t mp_obj_tuple_unary_op(mp_unary_op_t op, mp_obj_t self_in) {
@@ -171,7 +172,7 @@ mp_obj_t mp_obj_tuple_binary_op(mp_binary_op_t op, mp_obj_t lhs, mp_obj_t rhs) {
             if (n <= 0) {
                 return mp_const_empty_tuple;
             }
-            mp_obj_tuple_t *s = MP_OBJ_TO_PTR(mp_obj_new_tuple(o->len * n, NULL));
+            mp_obj_tuple_t *s = MP_OBJ_TO_PTR(mp_obj_new_tuple(m_size_mul(o->len, n), NULL));
             mp_seq_multiply(o->items, sizeof(*o->items), o->len, n, s->items);
             return MP_OBJ_FROM_PTR(s);
         }
@@ -212,14 +213,16 @@ mp_obj_t mp_obj_tuple_subscr(mp_obj_t self_in, mp_obj_t index, mp_obj_t value) {
 static mp_obj_t tuple_count(mp_obj_t self_in, mp_obj_t value) {
     mp_check_self(mp_obj_is_type(self_in, &mp_type_tuple));
     mp_obj_tuple_t *self = MP_OBJ_TO_PTR(self_in);
-    return mp_seq_count_obj(self->items, self->len, value);
+    mp_obj_t *items = self->items;
+    return mp_seq_count_obj(&items, &self->len, value);
 }
 static MP_DEFINE_CONST_FUN_OBJ_2(tuple_count_obj, tuple_count);
 
 static mp_obj_t tuple_index(size_t n_args, const mp_obj_t *args) {
     mp_check_self(mp_obj_is_type(args[0], &mp_type_tuple));
     mp_obj_tuple_t *self = MP_OBJ_TO_PTR(args[0]);
-    return mp_seq_index_obj(self->items, self->len, n_args, args);
+    mp_obj_t *items = self->items;
+    return mp_seq_index_obj(&items, &self->len, n_args, args);
 }
 static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(tuple_index_obj, 2, 4, tuple_index);
 

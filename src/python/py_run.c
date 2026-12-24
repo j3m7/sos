@@ -14,15 +14,35 @@
 #include "py/stackctrl.h"
 #include "shared/runtime/gchelper.h"
 
-// §6's list, checked after upstream's own defaults are in.
+// §6's list, checked after upstream's own defaults are in. A name upstream no longer defines would
+// count as off, so each must be defined.
+#if !defined(MICROPY_PY_UCTYPES) || !defined(MICROPY_PY_STRUCT_UNSAFE_TYPECODES) || \
+    !defined(MICROPY_PY_IO_IOBASE) || !defined(MICROPY_PY_BUILTINS_MEMORYVIEW) || \
+    !defined(MICROPY_PY_MICROPYTHON_RINGIO) || !defined(MICROPY_PY_MACHINE) || \
+    !defined(MICROPY_EMIT_NATIVE) || !defined(MICROPY_EMIT_INLINE_ASM) || \
+    !defined(MICROPY_ENABLE_NATIVE_CODE) || !defined(MICROPY_PERSISTENT_CODE_LOAD) || \
+    !defined(MICROPY_PERSISTENT_CODE_SAVE) || !defined(MICROPY_MODULE_FROZEN_MPY) || \
+    !defined(MICROPY_PY_MARSHAL) || !defined(MICROPY_PY_FUNCTION_ATTRS_CODE) || \
+    !defined(MICROPY_PY_BUILTINS_CODE) || !defined(MICROPY_PY_BUILTINS_COMPILE) || \
+    !defined(MICROPY_ENABLE_EXTERNAL_IMPORT) || !defined(MICROPY_VFS) || \
+    !defined(MICROPY_READER_VFS) || !defined(MICROPY_PY_BUILTINS_EXECFILE) || \
+    !defined(MICROPY_ENABLE_SCHEDULER) || !defined(MICROPY_PY_THREAD) || \
+    !defined(MICROPY_PY_SYS_SETTRACE)
+#error "upstream has renamed or dropped an option that must be off (micropython.md §6)"
+#endif
 #if MICROPY_PY_UCTYPES || MICROPY_PY_STRUCT_UNSAFE_TYPECODES || MICROPY_PY_IO_IOBASE || \
     MICROPY_PY_BUILTINS_MEMORYVIEW || MICROPY_PY_MICROPYTHON_RINGIO || MICROPY_PY_MACHINE
 #error "a MicroPython feature that hands a script raw memory is on (micropython.md §6)"
 #endif
 #if MICROPY_EMIT_NATIVE || MICROPY_EMIT_INLINE_ASM || MICROPY_ENABLE_NATIVE_CODE || \
-    MICROPY_PERSISTENT_CODE_LOAD || MICROPY_MODULE_FROZEN_MPY || MICROPY_PY_MARSHAL || \
-    MICROPY_PY_FUNCTION_ATTRS_CODE || MICROPY_PY_BUILTINS_CODE
+    MICROPY_PERSISTENT_CODE_LOAD || MICROPY_PERSISTENT_CODE_SAVE || MICROPY_MODULE_FROZEN_MPY || \
+    MICROPY_PY_MARSHAL || MICROPY_PY_FUNCTION_ATTRS_CODE || MICROPY_PY_BUILTINS_CODE || \
+    MICROPY_PY_BUILTINS_COMPILE
 #error "a MicroPython feature that runs code SOS didn't compile is on (micropython.md §6)"
+#endif
+#if MICROPY_ENABLE_EXTERNAL_IMPORT || MICROPY_VFS || MICROPY_READER_VFS || \
+    MICROPY_PY_BUILTINS_EXECFILE
+#error "a MicroPython feature that opens files past SOS's own checks is on (micropython.md §7)"
 #endif
 #if MICROPY_ENABLE_SCHEDULER || MICROPY_PY_THREAD || MICROPY_PY_SYS_SETTRACE
 #error "the scheduler, threads or tracing is on (micropython.md §5, §6)"
@@ -42,6 +62,15 @@ void py_hook(void) {
     } else if (stop == PY_INTERRUPT && !run_interrupted) {
         run_interrupted = true;
         mp_sched_keyboard_interrupt();
+    }
+}
+
+// On entering a function: a script with no loop never comes to MICROPY_VM_HOOK_LOOP, and functions
+// that call each other can run for hours without one.
+void py_enter_hook(void) {
+    py_hook();
+    if (MP_STATE_VM(vm_abort) || MP_STATE_THREAD(mp_pending_exception) != MP_OBJ_NULL) {
+        mp_handle_pending(MP_HANDLE_PENDING_CALLBACKS_AND_EXCEPTIONS);
     }
 }
 
@@ -100,7 +129,7 @@ static py_result_t uncaught(mp_obj_t exc) {
 
 // The nlr buffers live in frames of their own: what nlr_jump() returns to must still be there, and
 // a local changed after nlr_push() can't be relied on.
-static py_result_t report(mp_obj_t exc) {
+static MP_NOINLINE py_result_t report(mp_obj_t exc) {
     nlr_buf_t nlr;
     if (nlr_push(&nlr) == 0) {          // an exception's __repr__ is the script's: it can raise too
         nlr_set_abort(&nlr);
@@ -110,10 +139,15 @@ static py_result_t report(mp_obj_t exc) {
         return r;
     }
     nlr_set_abort(NULL);
-    return nlr.ret_val ? PY_FAILED : PY_STOPPED;
+    return !nlr.ret_val || mp_obj_is_subclass_fast(mp_obj_get_type(MP_OBJ_FROM_PTR(nlr.ret_val)),
+                                                   &mp_type_KeyboardInterrupt) ? PY_STOPPED : PY_FAILED;
 }
 
-static py_result_t run(const char *src, size_t len, const char *name) {
+//
+// Neither may be inlined into py_run(): the collector looks at the stack from py_run()'s frame
+// address down, and on ARM that is below py_run()'s own locals. Here it would miss the parse tree
+// and free it under the compiler.
+static MP_NOINLINE py_result_t run(const char *src, size_t len, const char *name) {
     nlr_buf_t nlr;
     if (nlr_push(&nlr) == 0) {
         nlr_set_abort(&nlr);

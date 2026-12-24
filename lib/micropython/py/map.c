@@ -147,6 +147,30 @@ static void mp_map_rehash(mp_map_t *map) {
     m_del(mp_map_elem_t, old_table, old_alloc);
 }
 
+// Changed by SOS (SOS-CHANGES.md): comparing keys can run a script's code (__eq__), which can
+// change the table under the search. What the search holds is good only if nothing moved.
+static MP_NORETURN void changed_in_use(void) {
+    mp_raise_msg(&mp_type_RuntimeError, MP_ERROR_TEXT("changed while in use"));
+}
+
+static bool map_key_equal(mp_map_t *map, mp_map_elem_t *elem, mp_obj_t index) {
+    mp_map_elem_t *table = map->table;
+    size_t alloc = map->alloc, used = map->used;
+    mp_obj_t key = elem->key;
+    bool equal = mp_obj_equal(key, index);
+    if (map->table != table || map->alloc != alloc || map->used != used || elem->key != key) {
+        changed_in_use();
+    }
+    return equal;
+}
+
+// The same for a deleted slot noted earlier in the search.
+static void check_still_free(mp_obj_t key) {
+    if (key != MP_OBJ_NULL && key != MP_OBJ_SENTINEL) {
+        changed_in_use();
+    }
+}
+
 // MP_MAP_LOOKUP behaviour:
 //  - returns NULL if not found, else the slot it was found in with key,value non-null
 // MP_MAP_LOOKUP_ADD_IF_NOT_FOUND behaviour:
@@ -191,7 +215,7 @@ mp_map_elem_t *MICROPY_WRAP_MP_MAP_LOOKUP(mp_map_lookup)(mp_map_t * map, mp_obj_
     // if the map is an ordered array then we must do a brute force linear search
     if (map->is_ordered) {
         for (mp_map_elem_t *elem = &map->table[0], *top = &map->table[map->used]; elem < top; elem++) {
-            if (elem->key == index || (!compare_only_ptrs && mp_obj_equal(elem->key, index))) {
+            if (elem->key == index || (!compare_only_ptrs && map_key_equal(map, elem, index))) {
                 #if MICROPY_PY_COLLECTIONS_ORDEREDDICT
                 if (MP_UNLIKELY(lookup_kind == MP_MAP_LOOKUP_REMOVE_IF_FOUND)) {
                     // remove the found element by moving the rest of the array down
@@ -233,20 +257,21 @@ mp_map_elem_t *MICROPY_WRAP_MP_MAP_LOOKUP(mp_map_lookup)(mp_map_t * map, mp_obj_
 
     // map is a hash table (not an ordered array), so do a hash lookup
 
+    // get hash of index, with fast path for common case of qstr
+    // Changed by SOS (SOS-CHANGES.md): before looking at the table, since __hash__() can change it.
+    mp_uint_t hash;
+    if (mp_obj_is_qstr(index)) {
+        hash = qstr_hash(MP_OBJ_QSTR_VALUE(index));
+    } else {
+        hash = MP_OBJ_SMALL_INT_VALUE(mp_unary_op(MP_UNARY_OP_HASH, index));
+    }
+
     if (map->alloc == 0) {
         if (lookup_kind == MP_MAP_LOOKUP_ADD_IF_NOT_FOUND) {
             mp_map_rehash(map);
         } else {
             return NULL;
         }
-    }
-
-    // get hash of index, with fast path for common case of qstr
-    mp_uint_t hash;
-    if (mp_obj_is_qstr(index)) {
-        hash = qstr_hash(MP_OBJ_QSTR_VALUE(index));
-    } else {
-        hash = MP_OBJ_SMALL_INT_VALUE(mp_unary_op(MP_UNARY_OP_HASH, index));
     }
 
     size_t pos = hash % map->alloc;
@@ -257,10 +282,11 @@ mp_map_elem_t *MICROPY_WRAP_MP_MAP_LOOKUP(mp_map_lookup)(mp_map_t * map, mp_obj_
         if (slot->key == MP_OBJ_NULL) {
             // found NULL slot, so index is not in table
             if (lookup_kind == MP_MAP_LOOKUP_ADD_IF_NOT_FOUND) {
-                map->used += 1;
                 if (avail_slot == NULL) {
                     avail_slot = slot;
                 }
+                check_still_free(avail_slot->key);
+                map->used += 1;
                 avail_slot->key = index;
                 avail_slot->value = MP_OBJ_NULL;
                 if (!mp_obj_is_qstr(index)) {
@@ -275,7 +301,7 @@ mp_map_elem_t *MICROPY_WRAP_MP_MAP_LOOKUP(mp_map_lookup)(mp_map_t * map, mp_obj_
             if (avail_slot == NULL) {
                 avail_slot = slot;
             }
-        } else if (slot->key == index || (!compare_only_ptrs && mp_obj_equal(slot->key, index))) {
+        } else if (slot->key == index || (!compare_only_ptrs && map_key_equal(map, slot, index))) {
             // found index
             // Note: CPython does not replace the index; try x={True:'true'};x[1]='one';x
             if (lookup_kind == MP_MAP_LOOKUP_REMOVE_IF_FOUND) {
@@ -301,6 +327,7 @@ mp_map_elem_t *MICROPY_WRAP_MP_MAP_LOOKUP(mp_map_lookup)(mp_map_t * map, mp_obj_
             if (lookup_kind == MP_MAP_LOOKUP_ADD_IF_NOT_FOUND) {
                 if (avail_slot != NULL) {
                     // there was an available slot, so use that
+                    check_still_free(avail_slot->key);
                     map->used++;
                     avail_slot->key = index;
                     avail_slot->value = MP_OBJ_NULL;
@@ -311,6 +338,9 @@ mp_map_elem_t *MICROPY_WRAP_MP_MAP_LOOKUP(mp_map_lookup)(mp_map_t * map, mp_obj_
                 } else {
                     // not enough room in table, rehash it
                     mp_map_rehash(map);
+                    if (map->alloc == 0) {
+                        changed_in_use();
+                    }
                     // restart the search for the new element
                     start_pos = pos = hash % map->alloc;
                 }
@@ -346,10 +376,24 @@ static void mp_set_rehash(mp_set_t *set) {
     m_del(mp_obj_t, old_table, old_alloc);
 }
 
+// Changed by SOS (SOS-CHANGES.md): as map_key_equal().
+static bool set_elem_equal(mp_set_t *set, size_t pos, mp_obj_t index) {
+    mp_obj_t *table = set->table;
+    size_t alloc = set->alloc, used = set->used;
+    mp_obj_t elem = table[pos];
+    bool equal = mp_obj_equal(elem, index);
+    if (set->table != table || set->alloc != alloc || set->used != used || table[pos] != elem) {
+        changed_in_use();
+    }
+    return equal;
+}
+
 mp_obj_t mp_set_lookup(mp_set_t *set, mp_obj_t index, mp_map_lookup_kind_t lookup_kind) {
     // Note: lookup_kind can be MP_MAP_LOOKUP_ADD_IF_NOT_FOUND_OR_REMOVE_IF_FOUND which
     // is handled by using bitwise operations.
 
+    // Changed by SOS (SOS-CHANGES.md): the hash first, as in mp_map_lookup().
+    mp_uint_t hash = MP_OBJ_SMALL_INT_VALUE(mp_unary_op(MP_UNARY_OP_HASH, index));
     if (set->alloc == 0) {
         if (lookup_kind & MP_MAP_LOOKUP_ADD_IF_NOT_FOUND) {
             mp_set_rehash(set);
@@ -357,7 +401,6 @@ mp_obj_t mp_set_lookup(mp_set_t *set, mp_obj_t index, mp_map_lookup_kind_t looku
             return MP_OBJ_NULL;
         }
     }
-    mp_uint_t hash = MP_OBJ_SMALL_INT_VALUE(mp_unary_op(MP_UNARY_OP_HASH, index));
     size_t pos = hash % set->alloc;
     size_t start_pos = pos;
     mp_obj_t *avail_slot = NULL;
@@ -369,6 +412,7 @@ mp_obj_t mp_set_lookup(mp_set_t *set, mp_obj_t index, mp_map_lookup_kind_t looku
                 if (avail_slot == NULL) {
                     avail_slot = &set->table[pos];
                 }
+                check_still_free(*avail_slot);
                 set->used++;
                 *avail_slot = index;
                 return index;
@@ -380,7 +424,7 @@ mp_obj_t mp_set_lookup(mp_set_t *set, mp_obj_t index, mp_map_lookup_kind_t looku
             if (avail_slot == NULL) {
                 avail_slot = &set->table[pos];
             }
-        } else if (mp_obj_equal(elem, index)) {
+        } else if (set_elem_equal(set, pos, index)) {
             // found index
             if (lookup_kind & MP_MAP_LOOKUP_REMOVE_IF_FOUND) {
                 // delete element
@@ -403,12 +447,16 @@ mp_obj_t mp_set_lookup(mp_set_t *set, mp_obj_t index, mp_map_lookup_kind_t looku
             if (lookup_kind & MP_MAP_LOOKUP_ADD_IF_NOT_FOUND) {
                 if (avail_slot != NULL) {
                     // there was an available slot, so use that
+                    check_still_free(*avail_slot);
                     set->used++;
                     *avail_slot = index;
                     return index;
                 } else {
                     // not enough room in table, rehash it
                     mp_set_rehash(set);
+                    if (set->alloc == 0) {
+                        changed_in_use();
+                    }
                     // restart the search for the new element
                     start_pos = pos = hash % set->alloc;
                 }

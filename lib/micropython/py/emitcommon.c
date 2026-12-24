@@ -29,6 +29,7 @@
 
 #include "py/emit.h"
 #include "py/nativeglue.h"
+#include "py/cstack.h" // Changed by SOS (SOS-CHANGES.md)
 
 #if MICROPY_ENABLE_COMPILER
 
@@ -45,6 +46,7 @@ qstr_short_t mp_emit_common_use_qstr(mp_emit_common_t *emit, qstr qst) {
 // Compare two objects for strict equality, including equality of type.  This is
 // different to the semantics of mp_obj_equal which, eg, has (True,) == (1.0,).
 static bool strictly_equal(mp_obj_t a, mp_obj_t b) {
+    mp_cstack_check(); // Changed by SOS (SOS-CHANGES.md): nested constants
     if (a == b) {
         return true;
     }

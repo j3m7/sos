@@ -112,17 +112,14 @@ static mp_obj_t range_make_new(const mp_obj_type_t *type, size_t n_args, size_t 
 
 static mp_int_t range_len(mp_obj_range_t *self) {
     // When computing length, need to take into account step!=1 and step<0.
-    mp_int_t len = self->stop - self->start + self->step;
-    if (self->step > 0) {
-        len -= 1;
-    } else {
-        len += 1;
+    // Changed by SOS (SOS-CHANGES.md): unsigned, so a range over most of the integers doesn't overflow.
+    bool up = self->step > 0;
+    if (up ? self->start >= self->stop : self->start <= self->stop) {
+        return 0;
     }
-    len = len / self->step;
-    if (len < 0) {
-        len = 0;
-    }
-    return len;
+    mp_uint_t start = self->start, stop = self->stop, step = self->step;
+    mp_uint_t len = (up ? stop - start - 1 : start - stop - 1) / (up ? step : -step) + 1;
+    return len > MP_INT_MAX ? MP_INT_MAX : (mp_int_t)len;
 }
 
 static mp_obj_t range_unary_op(mp_unary_op_t op, mp_obj_t self_in) {

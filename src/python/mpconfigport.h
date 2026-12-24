@@ -34,7 +34,9 @@ typedef long mp_off_t;
 #define MICROPY_ENABLE_VM_ABORT         (1)
 #define MICROPY_ENABLE_SCHEDULER        (0)
 void py_hook(void);                     // py_run.c
+void py_enter_hook(void);
 #define MICROPY_VM_HOOK_LOOP            py_hook();
+#define MICROPY_VM_HOOK_INIT            py_enter_hook();
 
 // What a script must not reach (§6): raw memory, and code SOS didn't compile. py_run.c refuses to
 // compile with one of these on, whatever a later version's defaults are.

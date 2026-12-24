@@ -290,6 +290,7 @@ static void instance_print(const mp_print_t *print, mp_obj_t self_in, mp_print_k
 
 static mp_obj_t mp_obj_instance_make_new(const mp_obj_type_t *self, size_t n_args, size_t n_kw, const mp_obj_t *args) {
     assert(mp_obj_is_instance_type(self));
+    mp_cstack_check(); // Changed by SOS (SOS-CHANGES.md): __new__ may be a class too
 
     // look for __new__ function
     mp_obj_t init_fn[2] = {MP_OBJ_NULL};
@@ -888,6 +889,7 @@ mp_obj_t mp_obj_instance_call(mp_obj_t self_in, size_t n_args, size_t n_kw, cons
             MP_ERROR_TEXT("'%s' object isn't callable"), mp_obj_get_type_str(self_in));
         #endif
     }
+    mp_cstack_check(); // Changed by SOS (SOS-CHANGES.md): __call__ may be an instance too
     mp_obj_instance_t *self = MP_OBJ_TO_PTR(self_in);
     if (call == MP_OBJ_SENTINEL) {
         return mp_call_function_n_kw(self->subobj[0], n_args, n_kw, args);
@@ -1210,16 +1212,11 @@ static mp_obj_t mp_obj_new_type(qstr name, mp_obj_t bases_tuple, mp_obj_t locals
         #endif
     }
 
-    const void *base_protocol = NULL;
-    if (bases_len > 0) {
-        base_protocol = MP_OBJ_TYPE_GET_SLOT_OR_NULL(((mp_obj_type_t *)MP_OBJ_TO_PTR(bases_items[0])), protocol);
-    }
-
     // Allocate a variable-sized mp_obj_type_t with as many slots as we need
-    // (currently 10, plus 1 for base, plus 1 for base-protocol).
+    // (currently 10, plus 1 for base).
     // Note: mp_obj_type_t is (2 + 3 + #slots) words, so going from 11 to 12 slots
     // moves from 4 to 5 gc blocks.
-    mp_obj_type_t *o = m_new_obj_var0(mp_obj_type_t, slots, void *, 10 + (bases_len ? 1 : 0) + (base_protocol ? 1 : 0));
+    mp_obj_type_t *o = m_new_obj_var0(mp_obj_type_t, slots, void *, 10 + (bases_len ? 1 : 0));
     o->base.type = &mp_type_type;
     o->flags = base_flags;
     o->name = name;
@@ -1247,13 +1244,9 @@ static mp_obj_t mp_obj_new_type(qstr name, mp_obj_t bases_tuple, mp_obj_t locals
             MP_OBJ_TYPE_SET_SLOT(o, parent, MP_OBJ_TO_PTR(bases_items[0]), 10);
         }
 
-        // Inherit protocol from a base class. This allows to define an
-        // abstract base class which would translate C-level protocol to
-        // Python method calls, and any subclass inheriting from it will
-        // support this feature.
-        if (base_protocol) {
-            MP_OBJ_TYPE_SET_SLOT(o, protocol, base_protocol, 11);
-        }
+        // Changed by SOS (SOS-CHANGES.md): the base's protocol isn't inherited. Its functions take
+        // the base's own C object, and an instance of this class isn't one. Only io.IOBase is made
+        // for it, which SOS's configuration has off.
     }
 
     #if MICROPY_PY_DESCRIPTORS
@@ -1523,6 +1516,9 @@ mp_obj_t mp_obj_cast_to_native_base(mp_obj_t self_in, mp_const_obj_t native_type
         return MP_OBJ_NULL;
     } else {
         mp_obj_instance_t *self = (mp_obj_instance_t *)MP_OBJ_TO_PTR(self_in);
+        if (self->subobj[0] == MP_OBJ_FROM_PTR(&mp_native_base_init_wrapper_obj)) {
+            return MP_OBJ_NULL; // Changed by SOS (SOS-CHANGES.md): its base isn't made yet
+        }
         return self->subobj[0];
     }
 }

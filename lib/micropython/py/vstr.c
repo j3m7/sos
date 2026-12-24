@@ -35,7 +35,8 @@
 #include "py/mpprint.h"
 
 // returned value is always at least 1 greater than argument
-#define ROUND_ALLOC(a) (((a) & ((~0U) - 7)) + 8)
+// Changed by SOS (SOS-CHANGES.md): the mask was 32 bits wide, on 64-bit hosts too.
+#define ROUND_ALLOC(a) (((a) & ~(size_t)7) + 8)
 
 // Init the vstr so it allocs exactly given number of bytes.  Set length to zero.
 void vstr_init(vstr_t *vstr, size_t alloc) {
@@ -51,6 +52,9 @@ void vstr_init(vstr_t *vstr, size_t alloc) {
 // Init the vstr so it allocs exactly enough ram to hold a null-terminated
 // string of the given length, and set the length.
 void vstr_init_len(vstr_t *vstr, size_t len) {
+    if (len > SIZE_MAX / 2) { // Changed by SOS (SOS-CHANGES.md): len + 1 could wrap
+        m_malloc_fail(len);
+    }
     vstr_init(vstr, len + 1);
     vstr->len = len;
 }
@@ -105,6 +109,9 @@ char *vstr_extend(vstr_t *vstr, size_t size) {
 }
 
 static void vstr_ensure_extra(vstr_t *vstr, size_t size) {
+    if (size > SIZE_MAX / 4) { // Changed by SOS (SOS-CHANGES.md): the sums below could wrap
+        m_malloc_fail(size);
+    }
     if (vstr->len + size > vstr->alloc) {
         if (vstr->fixed_buf) {
             // We can't reallocate, and the caller is expecting the space to

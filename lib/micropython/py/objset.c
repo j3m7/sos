@@ -29,6 +29,7 @@
 #include <assert.h>
 
 #include "py/runtime.h"
+#include "py/cstack.h" // Changed by SOS (SOS-CHANGES.md)
 #include "py/builtin.h"
 
 #if MICROPY_PY_BUILTINS_SET
@@ -436,6 +437,7 @@ static mp_obj_t set_unary_op(mp_unary_op_t op, mp_obj_t self_in) {
                 mp_int_t hash = (mp_int_t)(uintptr_t)&mp_type_frozenset;
                 size_t max = self->set.alloc;
                 mp_set_t *set = &self->set;
+                mp_cstack_check(); // Changed by SOS (SOS-CHANGES.md): a frozenset can hold frozensets
 
                 for (size_t i = 0; i < max; i++) {
                     if (mp_set_slot_is_filled(set, i)) {

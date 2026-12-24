@@ -92,10 +92,8 @@ static mp_uint_t stringio_write(mp_obj_t o_in, const void *buf, mp_uint_t size, 
     }
     mp_uint_t org_len = o->vstr->len;
     if (new_pos > o->vstr->alloc) {
-        // Take all what's already allocated...
-        o->vstr->len = o->vstr->alloc;
-        // ... and add more
-        vstr_add_len(o->vstr, new_pos - o->vstr->alloc);
+        // Changed by SOS (SOS-CHANGES.md): nothing has changed yet if this fails.
+        vstr_hint_size(o->vstr, new_pos - org_len);
     }
     // If there was a seek past EOF, clear the hole
     if (o->pos > org_len) {
@@ -112,6 +110,9 @@ static mp_uint_t stringio_write(mp_obj_t o_in, const void *buf, mp_uint_t size, 
 static mp_uint_t stringio_ioctl(mp_obj_t o_in, mp_uint_t request, uintptr_t arg, int *errcode) {
     (void)errcode;
     mp_obj_stringio_t *o = MP_OBJ_TO_PTR(o_in);
+    if (request != MP_STREAM_CLOSE) { // Changed by SOS (SOS-CHANGES.md): seek() on a closed one
+        check_stringio_is_open(o);
+    }
     switch (request) {
         case MP_STREAM_SEEK: {
             struct mp_stream_seek_t *s = (struct mp_stream_seek_t *)arg;

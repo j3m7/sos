@@ -23,23 +23,56 @@ docs/design/micropython.md §6, and run `test_py_run`.
 
 Each is marked in the code with `Changed by SOS` and this file's name.
 
-### Stack checks where C code calls itself: `py/compile.c`, `py/obj.c`, `py/objtuple.c`, `py/objtype.c`, `py/sequence.c`, `lib/re1.5/compilecode.c`
+Upstream's interpreter is written for a script that owns the board. In SOS it runs beside the rest,
+so an error in a script must end as an exception. All but the last change below serve that. They were
+found by trial and by reading, on 2026-12-24, and `tests/test_py_run.c` tests them. **They aren't
+proven complete:** more such places are likely. None is offered upstream yet. Drop each when upstream
+has its own.
 
-Upstream checks the C stack's limit on calls, printing, iteration and matching a regular
-expression. These recursions had no check, so a script could overflow the stack, 32 KB on core 1:
+### Stack checks where C code calls itself
 
-| Function | Driven by |
+Upstream checks the C stack's limit on calls, printing, iteration and matching a regular expression.
+These had no check, and core 1's stack is 32 KB. Each now raises `RuntimeError`.
+
+| File | Function | Driven by |
+|---|---|---|
+| `py/compile.c` | `compile_node()`, `c_if_cond()`, `c_assign()`, `c_del_stmt()` | deeply nested source |
+| `py/emitcommon.c` | `strictly_equal()` | nested constant tuples |
+| `py/obj.c`, `py/sequence.c` | `mp_obj_equal_not_equal()`, `mp_seq_cmp_objs()` | comparing nested containers |
+| `py/objtuple.c`, `py/objset.c` | the hash | nested tuples, frozensets |
+| `py/objtype.c` | `mp_obj_class_lookup()`, `mp_obj_is_subclass_fast()`, `instance_count_native_bases()` | classes with several bases, nested |
+| `py/objtype.c` | `mp_obj_instance_call()`, `mp_obj_instance_make_new()` | `__call__` or `__new__` that is itself such an object |
+| `lib/re1.5/compilecode.c` | `_compilecode()` | nested groups in a regular expression |
+
+### Sizes are checked before use
+
+| File | Change |
 |---|---|
-| `compile_node()` | deeply nested source |
-| `mp_obj_equal_not_equal()` | `==` on nested lists, tuples or dictionaries |
-| `mp_seq_cmp_objs()` | `<` and `>` on nested lists or tuples |
-| `tuple_unary_op()` | `hash()` of nested tuples |
-| `mp_obj_class_lookup()`, `mp_obj_is_subclass_fast()`, `instance_count_native_bases()` | classes with several bases, nested |
-| `_compilecode()` | nested groups in a regular expression |
+| `py/misc.h`, `py/obj.h` | `m_size_mul()`: the allocation macros multiply without wrapping |
+| `py/gc.c`, `py/vstr.c` | More than half the address space is refused before it is rounded up; the rounding mask is as wide as a pointer |
+| `py/objstr.c`, `py/objlist.c`, `py/objtuple.c`, `py/objarray.c` | Repeating a sequence, and an array's size, use `m_size_mul()`; a width in a format has a limit |
+| `py/objstringio.c` | A write far past the end changes nothing when there is no memory for it; `seek()` and `flush()` on a closed stream are an error |
+| `py/modstruct.c` | Counts and totals have a limit; offsets are compared as sizes, not as pointers |
+| `py/objrange.c` | The length is computed unsigned |
 
-Each now raises `RuntimeError`, as upstream's own checks do. Found by trial on 2026-12-24 and tested
-by `tests/test_py_run.c` (`nesting_is_an_error`). It isn't proven that these are all. Not offered
-upstream yet. Drop each when upstream has a check there.
+### Lengths and containers are looked at again after a script's code ran
+
+| File | Change |
+|---|---|
+| `py/objarray.c`, `py/runtime.c` | `__len__()` is only a hint when an array is filled or arguments are unpacked |
+| `py/obj.c`, `py/objfloat.c` | A number is taken from an instance only by `int()` and `float()`, not in the middle of an index, an array store or `struct`. CPython does the same for `__int__`. A subclass of `int` or `float` still counts as one |
+| `py/sequence.c`, `py/obj.h`, `py/objlist.c`, `py/objtuple.c` | Comparing, `count()` and `index()` read the list again after each comparison |
+| `py/objlist.c` | A list is empty while it is sorted, as in CPython, and gets its items back at the end |
+| `py/map.c`, `extmod/modheapq.c` | `RuntimeError` if the dictionary, set or heap changed during a comparison; the hash is taken before the table is looked at |
+| `py/objdict.c` | A value is read before its key is compared or printed; `popitem()` has a check for its assert |
+
+### Objects are what C takes them for
+
+| File | Change |
+|---|---|
+| `py/objtype.c` | A script's class doesn't inherit its base's C protocol (so `json.load()` refuses a subclass of `StringIO`); a base that isn't made yet isn't handed out |
+| `py/runtime.c` | An operator an integer doesn't have is a `TypeError`, not an assert |
+| `py/modmicropython.c` | `heap_unlock()` undoes only a `heap_lock()` |
 
 ### `py/makeversionhdr.py`: the version comes from `UPSTREAM`
 

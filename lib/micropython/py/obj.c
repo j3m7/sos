@@ -365,6 +365,11 @@ bool mp_obj_get_int_maybe(mp_const_obj_t arg, mp_int_t *value) {
         *value = MP_OBJ_SMALL_INT_VALUE(arg);
     } else if (mp_obj_is_exact_type(arg, &mp_type_int)) {
         *value = mp_obj_int_get_checked(arg);
+    } else if (mp_obj_is_instance_type(mp_obj_get_type(arg))) {
+        // Changed by SOS (SOS-CHANGES.md): a script's __int__() isn't called here, only by int(), as
+        // in CPython. Callers hold sizes and pointers it could make stale. A subclass of int is one.
+        arg = mp_obj_cast_to_native_base((mp_obj_t)arg, MP_OBJ_FROM_PTR(&mp_type_int));
+        return arg != MP_OBJ_NULL && mp_obj_get_int_maybe(arg, value);
     } else {
         arg = mp_unary_op(MP_UNARY_OP_INT_MAYBE, (mp_obj_t)arg);
         if (arg != MP_OBJ_NULL) {
@@ -392,6 +397,13 @@ bool mp_obj_get_float_maybe(mp_obj_t arg, mp_float_t *value) {
     #endif
     } else if (mp_obj_is_float(arg)) {
         val = mp_obj_float_get(arg);
+    } else if (mp_obj_is_instance_type(mp_obj_get_type(arg))) {
+        // Changed by SOS (SOS-CHANGES.md): nor __float__(), which float() calls (objfloat.c).
+        mp_obj_t base = mp_obj_cast_to_native_base(arg, MP_OBJ_FROM_PTR(&mp_type_float));
+        if (base == MP_OBJ_NULL) {
+            base = mp_obj_cast_to_native_base(arg, MP_OBJ_FROM_PTR(&mp_type_int));
+        }
+        return base != MP_OBJ_NULL && mp_obj_get_float_maybe(base, value);
     } else {
         arg = mp_unary_op(MP_UNARY_OP_FLOAT_MAYBE, (mp_obj_t)arg);
         if (arg != MP_OBJ_NULL && mp_obj_is_float(arg)) {

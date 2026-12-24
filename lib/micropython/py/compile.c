@@ -399,6 +399,7 @@ static void compile_generic_tuple(compiler_t *comp, mp_parse_node_struct_t *pns)
 }
 
 static void c_if_cond(compiler_t *comp, mp_parse_node_t pn, bool jump_if, int label) {
+    mp_cstack_check(); // Changed by SOS (SOS-CHANGES.md): nested conditions
     if (mp_parse_node_is_const_false(pn)) {
         if (jump_if == false) {
             EMIT_ARG(jump, label);
@@ -525,6 +526,7 @@ static void c_assign_tuple(compiler_t *comp, uint num_tail, mp_parse_node_t *nod
 
 // assigns top of stack to pn
 static void c_assign(compiler_t *comp, mp_parse_node_t pn, assign_kind_t assign_kind) {
+    mp_cstack_check(); // Changed by SOS (SOS-CHANGES.md): nested targets
     assert(!MP_PARSE_NODE_IS_NULL(pn));
     if (MP_PARSE_NODE_IS_LEAF(pn)) {
         if (MP_PARSE_NODE_IS_ID(pn)) {
@@ -962,6 +964,7 @@ static void compile_funcdef(compiler_t *comp, mp_parse_node_struct_t *pns) {
 }
 
 static void c_del_stmt(compiler_t *comp, mp_parse_node_t pn) {
+    mp_cstack_check(); // Changed by SOS (SOS-CHANGES.md): nested targets
     if (MP_PARSE_NODE_IS_ID(pn)) {
         compile_delete_id(comp, MP_PARSE_NODE_LEAF_ARG(pn));
     } else if (MP_PARSE_NODE_IS_STRUCT_KIND(pn, PN_atom_expr_normal)) {

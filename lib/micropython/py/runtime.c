@@ -330,9 +330,11 @@ mp_obj_t mp_unary_op(mp_unary_op_t op, mp_obj_t arg) {
                 } else {
                     return MP_OBJ_NEW_SMALL_INT(-val);
                 }
-            default:
-                assert(op == MP_UNARY_OP_INVERT);
+            case MP_UNARY_OP_INVERT:
                 return MP_OBJ_NEW_SMALL_INT(~val);
+            default:
+                // Changed by SOS (SOS-CHANGES.md): len() of a subclass of int gets here; it was an assert.
+                goto unsupported;
         }
     } else if (op == MP_UNARY_OP_HASH && mp_obj_is_str_or_bytes(arg)) {
         // fast path for hashing str/bytes
@@ -359,6 +361,7 @@ mp_obj_t mp_unary_op(mp_unary_op_t op, mp_obj_t arg) {
             // if arg==mp_const_none.
             return mp_const_true;
         }
+    unsupported:
         if (op == MP_UNARY_OP_INT_MAYBE
             #if MICROPY_PY_BUILTINS_FLOAT
             || op == MP_UNARY_OP_FLOAT_MAYBE
@@ -735,6 +738,16 @@ mp_obj_t mp_call_method_n_kw(size_t n_args, size_t n_kw, const mp_obj_t *args) {
     return mp_call_function_n_kw(args[0], n_args + adjust, n_kw, args + 2 - adjust);
 }
 
+// Changed by SOS (SOS-CHANGES.md): room for need arguments. The sizes worked out below are only
+// hints: __len__() can say anything, and unpacking one argument can change the next.
+static mp_obj_t *call_args_room(mp_obj_t *args, size_t *alloc, size_t need) {
+    if (need > *alloc) {
+        args = mp_nonlocal_realloc(args, *alloc * sizeof(mp_obj_t), m_size_mul(need + need / 2, sizeof(mp_obj_t)));
+        *alloc = need + need / 2;
+    }
+    return args;
+}
+
 // This function only needs to be exposed externally when in stackless mode.
 #if !MICROPY_STACKLESS
 static
@@ -808,8 +821,8 @@ void mp_call_prepare_args_n_kw_var(bool have_self, size_t n_args_n_kw, const mp_
         // at least one star arg to unpack
 
         // allocate memory for the new array of args
-        args2_alloc = 1 + n_args + list_len + 2 * (n_kw + kw_dict_len);
-        args2 = mp_nonlocal_alloc(args2_alloc * sizeof(mp_obj_t));
+        args2_alloc = 1 + n_args + (list_len > 0 ? list_len : 0) + 2 * (n_kw + kw_dict_len);
+        args2 = mp_nonlocal_alloc(m_size_mul(args2_alloc, sizeof(mp_obj_t)));
 
         // copy the self
         if (self != MP_OBJ_NULL) {
@@ -829,7 +842,7 @@ void mp_call_prepare_args_n_kw_var(bool have_self, size_t n_args_n_kw, const mp_
                     mp_obj_get_array(arg, &len, &items);
 
                     // copy the items
-                    assert(args2_len + len <= args2_alloc);
+                    args2 = call_args_room(args2, &args2_alloc, args2_len + len);
                     mp_seq_copy(args2 + args2_len, items, len, mp_obj_t);
                     args2_len += len;
                 } else {
@@ -840,17 +853,13 @@ void mp_call_prepare_args_n_kw_var(bool have_self, size_t n_args_n_kw, const mp_
                     mp_obj_t iterable = mp_getiter(arg, &iter_buf);
                     mp_obj_t item;
                     while ((item = mp_iternext(iterable)) != MP_OBJ_STOP_ITERATION) {
-                        if (args2_len + (n_args - i) >= args2_alloc) {
-                            args2 = mp_nonlocal_realloc(args2, args2_alloc * sizeof(mp_obj_t),
-                                args2_alloc * 2 * sizeof(mp_obj_t));
-                            args2_alloc *= 2;
-                        }
+                        args2 = call_args_room(args2, &args2_alloc, args2_len + 1);
                         args2[args2_len++] = item;
                     }
                 }
             } else {
                 // normal argument
-                assert(args2_len < args2_alloc);
+                args2 = call_args_room(args2, &args2_alloc, args2_len + 1);
                 args2[args2_len++] = arg;
             }
         }
@@ -876,10 +885,9 @@ void mp_call_prepare_args_n_kw_var(bool have_self, size_t n_args_n_kw, const mp_
             if (mp_obj_is_type(kw_value, &mp_type_dict)) {
                 // dictionary
                 mp_map_t *map = mp_obj_dict_get_map(kw_value);
-                // should have enough, since kw_dict_len is in this case hinted correctly above
-                assert(args2_len + 2 * map->used <= args2_alloc);
                 for (size_t j = 0; j < map->alloc; j++) {
                     if (mp_map_slot_is_filled(map, j)) {
+                        args2 = call_args_room(args2, &args2_alloc, args2_len + 2);
                         // the key must be a qstr, so intern it if it's a string
                         mp_obj_t key = map->table[j].key;
                         if (!mp_obj_is_qstr(key)) {
@@ -902,11 +910,7 @@ void mp_call_prepare_args_n_kw_var(bool have_self, size_t n_args_n_kw, const mp_
                 mp_obj_t key;
                 while ((key = mp_iternext(iterable)) != MP_OBJ_STOP_ITERATION) {
                     // expand size of args array if needed
-                    if (args2_len + 1 >= args2_alloc) {
-                        size_t new_alloc = args2_alloc * 2;
-                        args2 = mp_nonlocal_realloc(args2, args2_alloc * sizeof(mp_obj_t), new_alloc * sizeof(mp_obj_t));
-                        args2_alloc = new_alloc;
-                    }
+                    args2 = call_args_room(args2, &args2_alloc, args2_len + 2);
 
                     // the key must be a qstr, so intern it if it's a string
                     if (!mp_obj_is_qstr(key)) {

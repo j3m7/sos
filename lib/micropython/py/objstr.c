@@ -501,7 +501,7 @@ mp_obj_t mp_obj_str_binary_op(mp_binary_op_t op, mp_obj_t lhs_in, mp_obj_t rhs_i
             return make_empty_str_of_type(lhs_type);
         }
         vstr_t vstr;
-        vstr_init_len(&vstr, lhs_len * n);
+        vstr_init_len(&vstr, m_size_mul(lhs_len, n)); // Changed by SOS (SOS-CHANGES.md)
         mp_seq_multiply(lhs_data, sizeof(*lhs_data), lhs_len, n, vstr.buf);
         return mp_obj_new_str_type_from_vstr(lhs_type, &vstr);
     }
@@ -1108,6 +1108,9 @@ static const char *str_to_int(const char *str, const char *top, int *num) {
     if (str < top && '0' <= *str && *str <= '9') {
         *num = 0;
         do {
+            if (*num > (INT_MAX - 9) / 10) { // Changed by SOS (SOS-CHANGES.md): it overflowed
+                mp_raise_ValueError(MP_ERROR_TEXT("number too big"));
+            }
             *num = *num * 10 + (*str - '0');
             str++;
         }
