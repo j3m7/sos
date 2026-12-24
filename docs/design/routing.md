@@ -128,7 +128,7 @@ tunnel needs in order to start can't depend on lwIP's servers, which may be in t
 
 - **A change that would cut off the session that made it is on trial**, as for the filter's rules
   (firewall.md §5): 60 s, then back, unless `route keep` comes from a new session or the console.
-- **Loaded before Wi-Fi starts**, after `featstore_init()`. Until then nothing has a route.
+- **Loaded before Wi-Fi starts**, from the network record. Until then nothing has a route.
 - **If the saved settings can't be read**, for whatever reason, there is no default route: traffic
   meant for a tunnel must not go over Wi-Fi. SSH from the LAN isn't affected by that, but the filter
   is closed then too (firewall.md §4, which also says how it ends).
@@ -152,7 +152,7 @@ and an explicit policy of the filter's for `wg`.
 
 `wg_covers()`, by which a `fetch` through the tunnel takes a smaller window, asks the table.
 
-| In the feature record | Bytes, with the 4 of each field's header |
+| In the network record (settings-store.md §4) | Bytes, with the 4 of each field's header |
 |---|---|
 | `FEATREC_ROUTES`: 8 of 10 bytes | 84 |
 | `FEATREC_WG_ALLOWED`: 4 of 5 bytes | 24 |

@@ -474,6 +474,64 @@ TEST(a_connection_outlives_the_rule_that_let_it_in) {
     tcp_abort(accepted);
 }
 
+// A client on n is let in and stays.
+static struct tcp_pcb *visitor(struct netif *n, uint32_t us, uint32_t them, unsigned port) {
+    accepted = NULL;
+    tcp(them, us, port, 22, TCP_SYN, 100, 0, 0);
+    CHECK_EQ(receive(n), 1);
+    tcp(them, us, port, 22, TCP_ACK, 101, get32((n == &wifi ? out_wifi : out_wg).ip + 24) + 1, 0);
+    receive(n);
+    CHECK(accepted != NULL);
+    return accepted;
+}
+
+static unsigned ended;
+static void on_end(void *arg, err_t err) {
+    (void)err;
+    ended |= (unsigned)(uintptr_t)arg;
+}
+
+// `fw close`: who wouldn't be let in now goes, everyone else stays, and what the board began too.
+TEST(close_ends_what_is_refused_now) {
+    policy(true, NULL);
+    struct tcp_pcb *c[4] = {visitor(&wifi, US, THEM, 4000), visitor(&wifi, US, THEM + 1, 4000),
+                            visitor(&wg, WG_US, WG_THEM, 4000), tcp_new()};
+    ip_addr_t far = IPADDR4_INIT(lwip_htonl(THEM));
+    CHECK_EQ(tcp_connect(c[3], &far, 443, on_connected), ERR_OK);
+    for (unsigned i = 0; i < 4; i++) {
+        tcp_arg(c[i], (void *)(uintptr_t)(1u << i));
+        tcp_err(c[i], on_end);
+    }
+    CHECK_EQ(fw_in_close(), 0);
+    policy(true, "drop ssh from 10.0.0.2");
+    CHECK_EQ(fw_in_close(), 1);
+    CHECK_EQ(ended, 1);
+    CHECK_EQ(fw_in_close(), 0);
+    policy(true, "reject ssh on wg");
+    CHECK_EQ(fw_in_close(), 1);
+    CHECK_EQ(ended, 5);
+    CHECK_EQ(fw_in_interface(US), FW_WIFI);
+    CHECK_EQ(fw_in_interface(WG_US), FW_WG);
+    CHECK_EQ(fw_in_interface(THEM), FW_INTERFACES);
+    CHECK_EQ(fw_in_interface(0), FW_INTERFACES);
+    policy(false, NULL);
+    CHECK_EQ(fw_in_close(), 1);
+    CHECK_EQ(ended, 7);                                 // not the board's own
+    tcp_abort(c[3]);
+    // Two at once, and one whose address the board no longer has.
+    policy(true, NULL);
+    visitor(&wifi, US, THEM, 4000);
+    visitor(&wifi, US, THEM + 1, 4000);
+    visitor(&wg, WG_US, WG_THEM, 4000);
+    ip4_addr_t had = *netif_ip4_addr(&wg), mask = *netif_ip4_netmask(&wg), none = {0};
+    wg.ip_addr = (ip_addr_t)IPADDR4_INIT(0);
+    CHECK_EQ(fw_in_interface(0), FW_INTERFACES);
+    CHECK_EQ(fw_in_close(), 1);
+    netif_set_addr(&wg, &had, &mask, &none);
+    policy(false, NULL);
+    CHECK_EQ(fw_in_close(), 2);
+}
+
 static int udp_got;
 static void on_udp(void *arg, struct udp_pcb *pcb, struct pbuf *p, const ip_addr_t *a, u16_t port) {
     (void)arg;
@@ -721,6 +779,7 @@ int main(int argc, char **argv) {
     RUN(refusals_go_back_where_it_came_from);
     RUN(closed_lets_tcp_answers_in);
     RUN(a_connection_outlives_the_rule_that_let_it_in);
+    RUN(close_ends_what_is_refused_now);
     RUN(closed_lets_udp_answers_in);
     RUN(closed_lets_ping_answers_in);
     RUN(addresses);
