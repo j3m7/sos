@@ -217,7 +217,7 @@ What a refusal means at each site, and why it is safe:
   Once the check passes, a reboot makes the secret as usual.
 - **Owner secret and sealing:** the configuration isn't saved, and the command that wanted to
   save it says `not changed: health check <name> failed`. What's already in
-  flash stays as it was. That promise holds only if every caller of `settings_save()` checks
+  flash stays as it was. That promise holds only if every caller of `settings_change()` checks
   its result and says so. Phase 1 audits all four callers: `settings.c`, `shell.c`,
   `tls/certstore.c` (`tls roots approve`) and `files/cardkey.c`. The last two matter most,
   because nobody would expect approving a TLS root or setting up a card key to be refused by a
@@ -351,8 +351,8 @@ Where the build settled details this note left open, or differs from it:
   always said `saving to flash failed`; `files/cardkey.c` passed the failure on, and `sd format`
   said `no key to encrypt the card with (see dmesg)`; `settings_init()` ignored the result of
   its save (the owner secret for an older record), which only `settings_save()`'s own log line
-  reported. Now the first three print `the configuration wasn't saved: health check <name>
-  failed`, and the log line of the fourth names the check.
+  reported. Now the first three print `health check <name> failed` after what wasn't
+  done, and the log line of the fourth names the check.
 - **Host key:** a refused key isn't final until reboot, as other failures are: `hostkey_get()`
   asks again once the gate is open, so `sshd` starts after a `health run` that passes.
 - **Boot checks** that return HEALTH_MORE are cancelled and recorded as FAIL (a bug in the

@@ -591,6 +591,7 @@ void shell_log_change(const shell_t *sh, const char *fmt, ...) { (void)sh; (void
 void shell_run_job(shell_t *sh, shell_job_fn step, void *arg) { (void)sh; (void)step; (void)arg; }
 void progline_start(progline_t *p, shell_t *sh, bool want) { (void)p; (void)sh; (void)want; }
 void shell_job_wait_event(shell_t *sh, uint32_t classes, uint64_t until_us) { (void)sh; (void)classes; (void)until_us; }
+bool shell_refused_on_trial(shell_t *sh, const char *what) { (void)sh; (void)what; return false; }
 void shell_refuse_root(shell_t *sh, const char *what) { (void)sh; (void)what; }
 bool shell_require_root(shell_t *sh) { (void)sh; return true; }
 bool shell_change_failed(shell_t *sh, const char *why) { (void)sh; return why != NULL; }

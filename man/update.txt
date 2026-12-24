@@ -37,10 +37,11 @@ DESCRIPTION
     before, the firmware from before runs again. It logs why, and 'update'
     shows it. So an update while the access point is off is undone.
 
-    Until it is kept, no setting can be changed: the command says so. Turning
-    something off or removing a key works, but a restart brings it back. Also
-    refused: 'config reset', 'rootsecret forget', 'poweroff --halt' and, on a
-    board that was never set up, 'sd format'.
+    Until it is kept, no setting can be changed: the command says so. Only
+    'key del', 'group leave', 'tls roots forget', 'glitch off', 'wg off' and
+    'httpd off' work, and a restart undoes them. Also refused: 'config
+    reset', 'rootsecret forget', 'poweroff --halt' and, on a board that was
+    never set up, 'sd format'.
 
     'tools/flash.sh' puts an image in slot A over USB, and blanks slot B. The
     settings, keys and history are outside the slots: both images use the same

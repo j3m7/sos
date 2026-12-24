@@ -1486,6 +1486,7 @@ if (TARGET wolfcrypt_host AND OpenSSL_FOUND)
         ${SOS_ROOT}/src)
     target_compile_definitions(test_settings PRIVATE KEYPROV_TEST)
     target_link_libraries(test_settings PRIVATE wolfcrypt_host)
+    target_link_options(test_settings PRIVATE -Wl,--wrap=malloc)
     add_test(NAME settings COMMAND test_settings)
 
     # src/mail/mailseal.c: mail account passwords sealed under the account key.

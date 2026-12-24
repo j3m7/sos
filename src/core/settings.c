@@ -474,6 +474,7 @@ const char *settings_change(settings_change_fn fn, void *arg) {
     return why;
 }
 
+#define SETTINGS_FIELD_MAX 64
 typedef struct { size_t offset, len; const void *from; } bytes_t;
 
 static const char *put_bytes(sos_config_t *cfg, void *arg) {
@@ -482,8 +483,22 @@ static const char *put_bytes(sos_config_t *cfg, void *arg) {
     return NULL;
 }
 
+// Without the heap, so that a clock's trial (clocks_board.c) can be recorded whatever is free: the
+// field is changed in place, and put back if that isn't saved.
 const char *settings_set_bytes(size_t offset, const void *from, size_t len) {
-    return settings_change(put_bytes, &(bytes_t){offset, len, from});
+    bytes_t b = {offset, len, from};
+    uint8_t was[SETTINGS_FIELD_MAX];
+    if (len > sizeof(was))
+        return settings_change(put_bytes, &b);
+    memcpy(was, (const uint8_t *)&live + offset, len);
+    const char *why = settings_may_save();
+    if (why)
+        return why;
+    put_bytes(&live, &b);
+    why = config_contents_valid(&live) ? save(&live) : "a value is out of bounds";
+    if (why)
+        memcpy((uint8_t *)&live + offset, was, len);
+    return why;
 }
 
 static const char *as_it_is(sos_config_t *cfg, void *arg) {

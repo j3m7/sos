@@ -2315,8 +2315,11 @@ static void cmd_format(shell_t *sh, const char *const w[], unsigned n) {
                      (unsigned long)(ext4_format_default.bytes_per_inode >> 10));
         return;
     }
-    // It would make one, for the card's key or its mark (/sys/owners), and couldn't save it.
-    if (!settings_has_owner_secret() && shell_change_failed(sh, settings_may_save()))
+    // It would make one, for the card's key or its mark (/sys/owners), and couldn't save it. A plain
+    // card can do without the mark, but on trial that would only have to be done again.
+    if (!settings_has_owner_secret() &&
+        (format_plain ? shell_refused_on_trial(sh, "sd format")
+                      : shell_change_failed(sh, settings_may_save())))
         return;
     if (!format_plain && !cardkey_possible()) {
         shell_printf(sh, "this board's root secret can't be used (see `rootsecret`), so the card "

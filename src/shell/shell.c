@@ -1935,6 +1935,11 @@ static void console_first_use(shell_t *sh) {
         cmd_setup(sh);                  // a board that was never set up: the whole of setup
         return;
     }
+    const char *no = settings_may_save();
+    if (no) {
+        shell_printf(sh, "This board has no console password, and none can be set now: %s\n", no);
+        return;
+    }
     shell_printf(sh, "This board has no console password yet. It's asked for before the console "
                      "takes any\ncommand. Ctrl-C leaves the console without one.\n");
     ask_new_password(sh, NULL);

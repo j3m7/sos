@@ -602,9 +602,27 @@ TEST(every_saving_command_is_flagged_or_says_why_not) {
             printf("    %s: %s() saves nothing\n", savers[i].file, savers[i].function);
         CHECK(saver_seen[i]);
     }
-    // wifi set and add; passwd; group add; user add and del, key add; tls roots add and approve;
-    // wg setup.
-    CHECK_EQ(saves_flags, 10);
+    // The words that carry the flag, each in its table.
+    static const struct { const char *file, *entry; } words[] = {
+        {"net/wifi_cmd.c", "{\"set\", NULL, SHELL_ROOT | SHELL_SAVES}"},
+        {"net/wifi_cmd.c", "{\"add\", NULL, SHELL_ROOT | SHELL_SAVES}"},
+        {"shell/shell.c", "{\"passwd\", run_passwd, NULL, NULL, SHELL_CONSOLE | SHELL_SAVES}"},
+        {"ssh/group_cmd.c", "{\"add\", NULL, SHELL_ROOT | SHELL_SAVES}"},
+        {"ssh/ssh_cmd.c", "{\"add\", NULL, SHELL_ROOT | SHELL_SAVES}"},
+        {"ssh/ssh_cmd.c", "{\"del\", SHELL_VALUES_OF(other_users), SHELL_ROOT | SHELL_SAVES}"},
+        {"ssh/ssh_cmd.c", "{\"add\", SHELL_VALUES_OF(user_name_values), SHELL_ROOT | SHELL_SAVES}"},
+        {"tls/tls_cmd.c", "{\"add\", NULL, SHELL_ROOT | SHELL_SAVES}"},
+        {"tls/tls_cmd.c", "{\"approve\", NULL, SHELL_ROOT | SHELL_SAVES}"},
+        {"net/wg_cmd.c", "{\"setup\", NULL, SHELL_ROOT | SHELL_SAVES}"},
+    };
+    for (size_t i = 0; i < sizeof(words) / sizeof(words[0]); i++) {
+        char path[300];
+        snprintf(path, sizeof(path), "%s/%s", SRC_DIR, words[i].file);
+        char *code = code_text(path, true);
+        CHECK(code && count_in(code, words[i].entry) == 1);
+        free(code);
+    }
+    CHECK_EQ(saves_flags, sizeof(words) / sizeof(words[0]));
 }
 
 TEST(every_gate_is_in_the_function_that_should_hold_it) {

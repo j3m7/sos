@@ -138,6 +138,24 @@ TEST(a_refused_change_leaves_nothing) {
     CHECK_EQ(settings()->rtc_offset, 6);
 }
 
+// One field needs no memory: with none left, a clock's trial must still be recorded (clocks_board.c).
+static bool no_memory;
+void *__real_malloc(size_t n);
+void *__wrap_malloc(size_t n);
+void *__wrap_malloc(size_t n) { return no_memory ? NULL : __real_malloc(n); }
+
+TEST(without_memory) {
+    setup();
+    no_memory = true;
+    const char *why = settings_change(half_done, NULL);
+    const char *one = settings_set(rtc_offset, 7);
+    no_memory = false;
+    CHECK(why && strstr(why, "memory"));
+    CHECK(!one);
+    restart();
+    CHECK_EQ(settings()->rtc_offset, 7);
+}
+
 // --- the owner secret ----------------------------------------------------------------------------
 
 TEST(no_owner_secret_that_is_not_stored) {
@@ -215,6 +233,6 @@ TEST(a_password_that_is_not_saved_is_not_asked_for) {
     CHECK_EQ(r, 1);
 }
 
-TEST_MAIN(RUN(a_change_is_kept); RUN(a_refused_change_leaves_nothing);
+TEST_MAIN(RUN(a_change_is_kept); RUN(a_refused_change_leaves_nothing); RUN(without_memory);
           RUN(no_owner_secret_that_is_not_stored); RUN(taking_away_holds_until_the_restart);
           RUN(a_password_that_is_not_saved_is_not_asked_for);)

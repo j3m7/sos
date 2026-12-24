@@ -56,6 +56,7 @@ static unsigned running_mhz = CLOCKS_DEFAULT_SYS_MHZ;
 static unsigned wifi_div = CYW43_PIO_CLOCK_DIV_INT;
 static uint8_t used_psram, used_wifi;   // the settings this boot used
 static bool on_trial, settled, giving_up;
+static unsigned failed_here;            // MHz: this start found that the clock had failed
 
 // --- the switch, once, at boot -------------------------------------------------------------------
 
@@ -171,6 +172,8 @@ void clocks_boot(void) {
         log_msg(SOS_LOG_KERN | SOS_LOG_WARNING, "clocks: sys: %u MHz failed%s%s%s: running at 150 "
                 "MHz until 'clocks sys' sets it again", clocks_sys_mhz(c->sys_clock),
                 cause ? " (" : "", cause ? cause : "", cause ? ")" : "");
+    if (b.failed_now)
+        failed_here = clocks_sys_mhz(c->sys_clock);
     if (CAN_SET_SYS && b.store != c->sys_clock) {
         uint8_t was = c->sys_clock;
         if (settings_set(sys_clock, b.store) && b.trial) {
@@ -237,8 +240,12 @@ void clocks_poll(void) {
         give_up(GAVE_UP_WIFI);
     if (!on_trial || !setting_is_ours())
         return;
-    on_trial = false;
-    if (!settings_set(sys_clock, clocks_sys_store(running_mhz, CLOCKS_GOOD)))
+    const char *why = settings_set(sys_clock, clocks_sys_store(running_mhz, CLOCKS_GOOD));
+    on_trial = why != NULL;             // clocks_reboot() tries once more
+    if (why)
+        log_msg(SOS_LOG_KERN | SOS_LOG_ERR, "clocks: sys: %u MHz passed its trial, but that isn't "
+                "saved: %s", running_mhz, why);
+    else
         log_msg(SOS_LOG_KERN | SOS_LOG_NOTICE, "clocks: sys: %u MHz passed its trial", running_mhz);
 }
 
@@ -246,8 +253,8 @@ void clocks_reboot(void) {
     if (giving_up)
         return;
     REG_MARKER = 0;
-    if (on_trial && !settled && setting_is_ours())      // asked for: the trial starts over
-        settings_set(sys_clock, clocks_sys_store(running_mhz, CLOCKS_NEW));
+    if (on_trial && setting_is_ours())  // asked for: the trial starts over, unless it was passed
+        settings_set(sys_clock, clocks_sys_store(running_mhz, settled ? CLOCKS_GOOD : CLOCKS_NEW));
 }
 
 unsigned clocks_failed_mhz(void) {
@@ -256,7 +263,7 @@ unsigned clocks_failed_mhz(void) {
     if (running_mhz == CLOCKS_DEFAULT_SYS_MHZ && clocks_sys_proof(s) == CLOCKS_TRIED)
         return clocks_sys_mhz(s);
 #endif
-    return 0;
+    return failed_here;                 // also if that couldn't be saved
 }
 
 // --- the command ---------------------------------------------------------------------------------
@@ -346,11 +353,12 @@ static void show(shell_t *sh) {
 // `clocks sys`, `clocks psram` and `clocks wifi`: saved, and used from the next boot on.
 // False if it wasn't changed, after saying why.
 static bool set_sys(shell_t *sh, unsigned mhz) {
-    bool passed = running_mhz == mhz && settled && !on_trial && wifi_chip_up();
+    bool passed = running_mhz == mhz && settled && wifi_chip_up();
     uint8_t set = clocks_sys_store(mhz, passed ? CLOCKS_GOOD : CLOCKS_NEW);
     if (shell_change_failed(sh, settings_set(sys_clock, set)))
         return false;
-    on_trial = on_trial && running_mhz == mhz;
+    on_trial = on_trial && running_mhz == mhz && !passed;
+    failed_here = 0;
     shell_log_change(sh, "config: sys clock %u MHz%s", mhz, set ? "" : " (default)");
     if (mhz == running_mhz && clocks_sys_proof(set) != CLOCKS_NEW) {
         shell_printf(sh, "sys: %u MHz\n", mhz);
