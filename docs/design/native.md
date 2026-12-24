@@ -494,11 +494,11 @@ way to a DMA channel, so what was checked stays as it was.
 - **The table is core 0's own:** 6 files and 2 directories for a program, beside handles 0 to 2. The layer
   has 16 files for the whole system, 12 of them for ordinary users (permissions.md §11), so 6 are left to
   the others. The compiler needs 10 (§5): that is decided in phase 4, with the layer's 16.
-- **Positions are kept by core 0**, not by the layer. `lseek` only changes a number. The layer's seek past
-  the end writes zeros to the card for the whole gap in one call, which for gigabytes would hold up the
-  board, SSH included. So the table never seeks past the size. A write behind a gap keeps its request pending while core 0
-  writes zeros, 4 KB per pass, then its own bytes, and is answered once. A gap over 1 MB gives `EFBIG`,
-  so that a mistake can't fill the card.
+- **Positions are kept by core 0**, not by the layer. `lseek` only changes a number. The layer's seek
+  past the end writes zeros to the card for the whole gap in one call, which for gigabytes would hold
+  up the board, SSH included. So the table never seeks past the size. A write behind a gap keeps its
+  request pending while core 0 writes zeros, 4 KB per pass, then its own bytes, and is answered once. A
+  gap over 1 MB gives `EFBIG`, so that a mistake can't fill the card.
 - **What `fs.h` doesn't do as C expects**, settled here:
 
 | Call | How |
@@ -515,11 +515,14 @@ way to a DMA channel, so what was checked stays as it was.
 - **An open file is locked, unlike on Linux.** One open to write can't be opened by anyone else, even to
   read; one that is open can't be removed or replaced, but for a reader root or the owner takes it from.
   These give `EBUSY`, and a reader that lost its file `ESTALE`. A card pulled out gives `EIO`.
-- **When the program ends, however it ends**, its entry has returned or it was cut off, so nothing of it
-  runs. Core 0 closes the program's own handles, one per pass of its loop (`fs_close_owner()` can't:
-  every credential is core 0's), and then calls `core1_end()`, which resets core 1 and frees the memory.
-  The main loop drives this, not the shell's job, which may be gone with its session. What was written stays, as after a killed program elsewhere: nothing is removed
-  or rolled back. An error at a close is printed. No other core 1 task starts before that is done.
+- **When the program ends, however it ends**, its entry has returned or it was cut off, so nothing of
+  it runs. Core 0 closes the program's own handles, one per pass of its loop (`fs_close_owner()` can't:
+  every credential is core 0's), and then calls `core1_end()`, which resets core 1 and frees the
+  memory. The main loop drives this, not the shell's job, which may be gone with its session. What was
+  written stays, as after a killed program elsewhere: nothing is removed or rolled back. A write core 0
+  had begun is finished or fails as a whole request of at most 4 KB, so no lock of the file system is
+  left; the program's files stay locked for others only until these closes. An error at a close is
+  printed. No other core 1 task starts before that is done.
 
 ### 12.4 Starting and stopping
 
@@ -529,16 +532,19 @@ way to a DMA channel, so what was checked stays as it was.
   Starting by name tests the same gate.
 - **Not from cron or the boot script:** `native` refuses on their runner (`cron_is_runner()`), since a
   schedule can hold any command line.
-- **Memory:** `-m` as for a script, with the same ceiling and the same reserve.
+- **Memory:** 2 MB of PSRAM, or what `-m` gives, 16 KB to 8 MB, as for a script and with the same
+  reserve for the rest of the system. A program can't take more while it runs.
+- **On a Pico 2 W**, and in any image without the option, there is no such command: the shell says
+  "unknown command", and the help has no line for it.
 - **Arguments** are put on the program's stack: at most 32 words and 4 KB. Its environment is `USER` (the
   user it runs as), `HOME` if that user has one, and `PWD`.
-- **Ctrl-C and `core1 stop`:** there are no signals, so a program can't clean up, and a half-written file
-  stays. It ends at its next call. Every wait of the runner's looks for the stop itself: for input, in a
-  `sleep`, for room in the output ring, for core 0's answer; the stop rule gives one unbroken wait up to
-  60 s, and an idle prompt any time. Before it goes back into the program, the runner says it waits no more. One that makes no call is cut off
-  after 1 s. The kind is boxed with a patience of 1 s and never says it made progress, so the runner's one
-  way of cutting a task off does it, with its check that no lock is held; `core1 box`'s direct reset isn't
-  used.
+- **Ctrl-C and `core1 stop`:** there are no signals, so a program can't clean up, and a half-written
+  file stays. It ends at its next call. Every wait of the runner's looks for the stop itself: for
+  input, in a `sleep`, for room in the output ring, for core 0's answer; the stop rule gives one
+  unbroken wait up to 60 s, and an idle prompt any time. Before it goes back into the program, the
+  runner says it waits no more. One that makes no call is cut off after 1 s. The kind is boxed with a
+  patience of 1 s and never says it made progress, so the runner's one way of cutting a task off does
+  it, with its check that no lock is held; `core1 box`'s direct reset isn't used.
 - **Who may stop and see it:** its starter and root, as for scripts. `user del` stops the user's program,
   as it stops their script. A program started with `&` is a job of its session and ends with it.
 - **Without a stop** a program may run for as long as it likes, and the `core1` health check doesn't warn.
