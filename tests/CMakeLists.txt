@@ -1976,6 +1976,7 @@ if (EXISTS ${LUA_ROOT}/lua.h)
     add_executable(test_lua_core1 test_lua_core1.c lua_core1/fake_core0.c ${LUA_CORE1_SRC}
         $<TARGET_OBJECTS:lua_core1_vm> $<TARGET_OBJECTS:lua_core1_coro>
         ${SOS_ROOT}/src/script/script_codec.c ${SOS_ROOT}/src/script/script_http_ask.c
+        ${SOS_ROOT}/src/script/script_mail_ask.c
         ${SOS_ROOT}/src/script/script_info.c ${SOS_ROOT}/src/script/script_opts.c
         ${SOS_ROOT}/src/time/tzrule.c ${SOS_ROOT}/src/time/timeconv.c
         ${SOS_ROOT}/src/core/core1_mem.c ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/lib/tlsf/tlsf.c)

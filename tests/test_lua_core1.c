@@ -101,6 +101,12 @@ static const struct {
     {"health-pages", {.code = SHOW "tell(1, sos.health)"}},
     {"net", {.code = SHOW "tell(1, sos.wifi.scan) tell(2, sos.net.resolve, 'a.example') tell(3, sos.ping, 'b.example') "
                           "tell(4, sos.ping, 'b.example', 101) tell(5, sos.net.resolve, ('h'):rep(256))"}},
+    {"mail", {.code = SHOW "tell(1, function() for m in sos.mail.messages('me') do print(show(m)) end end) "
+                           "tell(2, function() for m in sos.mail.messages('me', 'Lists/a') do print(m.uid) break end end) "
+                           "tell(3, sos.mail.messages, 'a/b') tell(4, sos.mail.move, 'me', nil, 7, {1, 2, 70000}, 'Lists') "
+                           "local t = {} for i = 1, 500 do t[i] = i end tell(5, sos.mail.move, 'me', 'x', 7, t, 'y') "
+                           "t[501] = 501 tell(6, sos.mail.move, 'me', 'x', 7, t, 'y') "
+                           "tell(7, sos.mail.move, 'me', 'x', 7, {1.5}, 'y') tell(8, sos.mail.move, 'me', 'x', 0, {1}, 'y')"}},
     {"board", {.code = TRY "try(1, sos.wall, 'hello all') try(2, sos.wall, ('w'):rep(5000)) try(3, sos.clock_sync) "
                            "try(4, sos.reboot, 'why not') try(5, sos.reboot, ('r'):rep(200)) try(6, sos.reboot)"}},
     {"random", {.code = "for _, n in ipairs{0, 5, 4096, 9000} do local r, why = sos.random(n) print(n, r and #r, why) end "
