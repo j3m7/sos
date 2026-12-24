@@ -564,6 +564,7 @@ set(SOS_SOURCES_MAIL
     src/mail/mail_send.c
     src/mail/maildir.c
     src/mail/message.c
+    src/mail/limit.c
     src/mail/mailbox.c
     src/mail/mailkey.c
     src/mail/mailpath.c

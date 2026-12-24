@@ -2816,6 +2816,183 @@ TEST(a_tagged_move_stopped_at_any_pass_is_none_or_all) {
     }
 }
 
+// --- the limit: l --------------------------------------------------------------------------------
+
+static unsigned rows_with(const char *what) {
+    unsigned n = 0;
+    for (int i = 0; i < t_rows - 1; i++)
+        n += shows(i, what);
+    return n;
+}
+
+TEST(l_shows_the_messages_that_match_and_enter_on_nothing_shows_all) {
+    fresh();
+    for (uint32_t u = 1; u <= 6; u++) {
+        rec(u, MAIL_REC_STORED, u == 2 ? IMAP_FLAG_SEEN : 0);
+        if (u != 1)
+            idx_add(u);
+        if (u == 4)
+            idx_text("Zoe", "Subject of Ana");
+        put_message(u, u == 2 ? IMAP_FLAG_SEEN : 0);
+    }
+    write_state();
+    write_index();
+    size_t held = heap_tag_used(HEAP_MAIL);
+    run_mail("mail");
+    keys("jj");                                         // on 4
+    keys("l");
+    CHECK(says("Limit:"));
+    keys("~f ana\r");
+    CHECK(says("4 of 6; 1 has no summary: $ builds it"));
+    CHECK(shows(0, "Subject 6") && shows(1, "Subject 5") && shows(2, "Subject 3"));
+    CHECK(shows(3, "Subject 2") && !shows(4, "Subject") && row_with("Zoe") < 0);
+    CHECK_EQ(cursor_row(), 2);                          // 4 is hidden: the next older one
+    keys("k");
+    CHECK(says("5 unread, limit: ~f ana"));
+    keys("\r");                                         // the rows are the ones shown, J K too
+    CHECK(row_with("Body of message 5") >= 0);
+    keys("J");
+    CHECK(row_with("Body of message 3") >= 0);
+    keys("k");
+    CHECK(says("3/4"));
+    keys("q");
+    CHECK(shows(2, "Subject 3") && cursor_row() == 2);
+    keys("l");
+    CHECK(says("Limit: ~f ana"));                       // the one there is, to start from
+    keys(" ~N\r");
+    CHECK(says("1 of 6") && shows(0, "Subject 6"));
+    keys("\r");                                         // read, and still a row
+    keys("q");
+    CHECK(shows(0, "Subject 6") && (eff(6) & IMAP_FLAG_SEEN) && says("limit: ~f ana ~N"));
+    keys("l\r");                                        // looked for again
+    CHECK(says("0 of 6") && row_with("no message matches the limit") >= 0);
+    idle();
+    CHECK(row_with("no message matches the limit") >= 0);
+    keys("d");                                          // no row, no message
+    CHECK_EQ(count_cur(), 6u);
+    keys("l" ERASE "\r");
+    CHECK(says("all messages are shown") && rows_with("Subject") >= 5);
+    CHECK(shows(cursor_row(), "Subject 6"));            // where it was
+    keys("l\r");                                        // nothing to clear
+    CHECK(says("2 unread") && rows_with("Subject") >= 5);
+    keys("l~x\r");
+    CHECK(says("a limit is text, ~f text"));
+    keys("lana" CTRLC);
+    CHECK(!strstr(t_line(t_rows - 1), "limit"));
+    keys("lana\r");
+    keys("q");
+    nothing_left();
+    CHECK_EQ(heap_tag_used(HEAP_MAIL), held);
+}
+
+TEST(tags_a_limit_hides_are_changed_too_and_t_tags_the_rows_shown) {
+    fresh();
+    folder(5);
+    run_mail("mail");
+    keys("t");                                          // 5
+    keys("l3\r");
+    CHECK(says("1 of 5"));
+    keys("T");
+    CHECK(says("2 tagged"));
+    keys("T");                                          // the row shown untagged; 5 stays
+    CHECK(says("1 tagged"));
+    keys("T;N");
+    many_ends();
+    CHECK(says("2 marked read"));
+    CHECK((eff(5) & IMAP_FLAG_SEEN) && (eff(3) & IMAP_FLAG_SEEN) && !(eff(4) & IMAP_FLAG_SEEN));
+    keys(";N");                                         // all are read, the hidden one looked at
+    many_ends();
+    CHECK(says("2 marked unread"));
+    keys(";d");
+    many_ends();
+    CHECK(says("2 deleted") && state_rec(5)->state == MAIL_REC_DELETE);
+    CHECK(shows(0, "Subject 3") && says("2 deleted"));
+    keys(";u");
+    many_ends();
+    CHECK(says("2 undeleted"));
+    keys("l" ERASE "~T\r");
+    CHECK(says("2 of 5") && shows(0, "*") && shows(1, "*"));
+    keys("q");
+    nothing_left();
+}
+
+TEST(a_sync_under_a_limit_brings_in_the_new_mail_that_matches) {
+    fresh();
+    folder(3);
+    server(5);
+    run_mail("mail");
+    keys("l~N\r");
+    CHECK(says("3 of 3"));
+    keys("$");
+    job_ends();
+    idle();
+    CHECK(says("INBOX: 2 new"));                        // the report isn't written over
+    CHECK(shows(0, "Subject 5") && shows(1, "Subject 4") && shows(cursor_row(), "Subject 3"));
+    keys("l" ERASE "subject 1\r");
+    CHECK(says("1 of 5"));
+    keys("k");                                          // the bottom line is free
+    server_add(6);
+    server_add(7);
+    another_shell_syncs();
+    idle();
+    CHECK(says("2 new messages"));                      // told of, though the limit hides them
+    CHECK(shows(0, "Subject 1") && !shows(1, "Subject"));
+    keys("l" ERASE "\r");
+    keys("k");
+    server_add(8);
+    server_add(9);
+    another_shell_syncs();
+    idle();
+    CHECK(says("2 new messages"));                      // and not again
+    keys("lsubject\r");
+    CHECK(says("9 of 9"));
+    keys("q");
+    nothing_left();
+}
+
+// Ctrl-C, q, the card and the session, at every pass of the look.
+TEST(a_limit_stopped_at_any_pass_shows_every_message) {
+    unsigned looks = 0;
+    for (unsigned how = 0; how < 5; how++)
+        for (unsigned passes = 0; passes < 12; passes++) {
+            fresh();
+            folder(300);
+            run_mail("mail");
+            keys("lsubject 29");
+            poll("\r");
+            for (unsigned i = 0; i < passes; i++)
+                poll(NULL);
+            bool looking = strstr(t_line(t_rows - 1), "looking: ") != NULL;
+            if (how == 0) {
+                poll(CTRLC);
+                settle();
+                if (looking)
+                    CHECK(says("stopped: all messages are shown") && shows(5, "Subject 295"));
+            } else if (how == 1) {
+                mounted = false;
+                settle();
+                mounted = true;
+                idle();
+                if (looking)
+                    CHECK(shows(20, "Subject 280"));
+            } else if (how == 2) {
+                card_id = 2;
+                idle();
+                CHECK(!shell_raw_mode(&sh));
+            } else if (how == 3) {
+                keys("q");
+            } else {
+                shell_end(&sh);
+            }
+            looks += looking;
+            CHECK(!lock_held() && stub_holders == 0);
+            if (how < 2)
+                keys("q");
+            nothing_left();
+        }
+    CHECK(looks >= 5 * 3 && looks < 5 * 12);            // stopped under way, and once done
+}
+
 // The server's name goes in the targets file, whatever the delimiter or the encoding; a name no sync
 // can keep on the card is a target all the same; and the session may end while it is chosen.
 TEST(a_picked_folder_goes_by_its_server_name) {
@@ -4793,6 +4970,10 @@ TEST_MAIN(
     RUN(a_move_to_a_folder_the_server_lost_waits_in_the_list_and_can_be_taken_back);
     RUN(picking_a_folder_refuses_in_words_and_changes_nothing);
     RUN(a_picked_folder_goes_by_its_server_name);
+    RUN(l_shows_the_messages_that_match_and_enter_on_nothing_shows_all);
+    RUN(tags_a_limit_hides_are_changed_too_and_t_tags_the_rows_shown);
+    RUN(a_sync_under_a_limit_brings_in_the_new_mail_that_matches);
+    RUN(a_limit_stopped_at_any_pass_shows_every_message);
     RUN(a_folder_lost_by_the_server_meanwhile_is_not_changed);
     RUN(a_typed_move_asks_for_the_folders_standing_again);
     RUN(s_from_an_open_message_picks_and_a_bad_targets_file_refuses);

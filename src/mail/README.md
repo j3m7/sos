@@ -267,6 +267,15 @@ and `many_end()` gives both back however it ends; with the card out or another o
 is written. The one-message changes are the same code with one UID. `mail_rec_file()` finds a file
 whose change was cut before its record had the new name.
 
+`l` limits the list to the messages that match (`limit.c` has the words, pure). The mailbox keeps the
+UIDs that did and makes rows of those only (`mailbox_limit_*()`), so a row stays whatever becomes of
+its flags, over a reload, and `mailbox_find()` finds only what is shown. What is about the folder and
+not the list asks for it all: the tags (`mailbox_here()`), the count of new messages
+(`mailbox_newer()`). Text is looked for in the index, 64 messages a pass of the list
+(`JOB_LIMIT`, `limit_step()`): no lock, no hold on the card, and not while a frame is part out or a
+search runs, as it takes the summary cache. A sync's end looks again; whatever stops a look shows
+every message.
+
 `r`, `g` and `m` write. `r` and `g` (the list's, or the pager's, which closes first so the stack
 stays within four views) are `mail_reply_make()` by UID under the capture: its render hands over
 to the quote step, its `done` only tells the reader the draft's path, and the lock is the

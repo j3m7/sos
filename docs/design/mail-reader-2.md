@@ -170,6 +170,8 @@ words are matched together, each one having to hold:
   Enter looks again. After a sync the limit is run again, so new mail that matches comes in.
 - The status row names it: "limit: ana ~N". `/`, Tab, `J`, `K` and the row numbers work on the
   rows shown, and a cursor whose message is hidden goes to the nearest row shown.
+- `T` under a limit tags the rows shown, or untags those; what is hidden keeps its tags.
+- A sync's look says nothing unless it fails; new mail a limit hides is still counted as new.
 - Not covered: message bodies. That reads every file of the folder.
 
 ## 7. New mail, and the keys' help
