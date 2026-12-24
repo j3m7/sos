@@ -734,7 +734,8 @@ own `jobs`, `kill`, `fg`, `bg`, `attach` (already per user: users.md §5.4).
   since `fs_write()` has no `who`.
 - **The open-file table.** It holds 16 files and 32 handles for the whole board. The last 4
   files and 8 handles (first figures) are for root's and the system's opens, so that three
-  users with everything open can't stop the log or root's `ls`.
+  users with everything open can't stop the log or root's `ls`. SFTP's own count of open files
+  and directories (`src/ssh/sftp_fs.c`) keeps its last 2 for root in the same way.
 
 ## 12. What this does not protect
 
