@@ -54,7 +54,7 @@ def run(b):
         figures["dir.tar"].append(n / secs)
         b.out(f"rm {top}/out.tar")
         secs, out = b.run(f"rm -r {top}/big", STEP_LIMIT_S)
-        if re.search(r" big/?$", b.out(f"ls {top}"), re.M):
+        if re.search(r"(^| )big/?$", b.out(f"ls {top}"), re.M):
             raise benchlib.Failed("rm -r left the directory")
         figures["dir.rm"].append(n / secs)
     try:

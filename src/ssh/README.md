@@ -250,7 +250,7 @@ reported failed removes and renames as successes.
 - **`sftp_fs.c`** provides the file functions, through the file layer too:
   positioned reads and writes (so resumed transfers work), overwriting, and correct error codes.
   Uploads are synced about once a second while they run (`files_sync_if_due()`, as `tee` and
-  `cp` do), so `ls` shows their size meanwhile. Each open file is a heap block holding the layer's
+  `cp` do), so `ls -l` shows their size meanwhile. Each open file is a heap block holding the layer's
   `fs_file_t` (80 bytes on the board).
 - **Write check:** every call passes the layer's test of owner and mode (docs/design/
   permissions.md §3, §4) with the session's credential, so SFTP can't write what the user's own

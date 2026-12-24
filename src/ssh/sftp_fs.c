@@ -5,7 +5,7 @@
 // credential of the session being served (docs/design/users.md §7, ext4.md §4.1). Compared with wolfSSH's FatFs port: reads and
 // writes go to the requested offset, "create" doesn't fail on an existing file, open files are
 // allocated as needed (and count as busy for `sd format`/`sd unmount`), and a file being written
-// is synced about once a second (files_sync_if_due()), so `ls` shows an upload's progress and a
+// is synced about once a second (files_sync_if_due()), so `ls -l` shows an upload's progress and a
 // reset loses at most the last second of it. Every call is tested by the layer with that
 // credential, against owners and modes (permissions.md §4).
 

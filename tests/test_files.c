@@ -16,10 +16,13 @@
 #include "pico/stdlib.h"
 
 #include "core/heap.h"
+#include "core/heaptag.h"
 #include "core/log.h"
 #include "core/config.h"
 #include "core/settings.h"
 #include "files/files.h"
+#include "files/holds.h"
+#include "files/ls.h"
 #include "files/modes.h"
 #include "files/rm.h"
 #include "files/sdcard.h"
@@ -41,15 +44,12 @@
 #define T_NOW 1795856700        // 2026-11-28 09:05 UTC, written out by sync or close
 
 // What differs between the two cards this runs on: the _ext4 twin's root (#1268) holds
-// lost+found, made by the format with the clock at 0 (1970-01-01, which ls shows as it is, in
-// the zone shown), and ls lists and counts it. The card in memory starts empty.
+// lost+found, made by the format, and ls lists it. The card in memory starts empty.
 #ifdef SOS_EXT4_TWIN_TEST
 #define LOST_FOUND(without, with) with
 #else
 #define LOST_FOUND(without, with) without
 #endif
-#define ROOT_LF_AT(when) LOST_FOUND("", "       <dir>  " when "lost+found/\n")   // when: padded
-#define ROOT_LF ROOT_LF_AT("1970-01-01 00:00 UTC     ")
 
 // The syncs the layer asked for (fs_mem_watch()): the file, its length then, the clock then.
 #define SYNCS_MAX 16
@@ -203,6 +203,27 @@ bool shell_file_skip(shell_t *s) {
 
 #define SHELL_PIPE_STUB_OWN_MESSAGES
 #define SHELL_PIPE_STUB_OWN_FILE_MARKS
+#define SHELL_PIPE_STUB_OWN_PIPED
+// ls asks where its output goes: a terminal this wide (0: none), or the line's stages.
+static unsigned term_width;
+bool shell_has_terminal(shell_t *s) {
+    (void)s;
+    return term_width != 0;
+}
+
+unsigned shell_width(shell_t *s) {
+    (void)s;
+    return term_width ? term_width : 80;
+}
+
+bool shell_output_piped(const shell_t *s) {
+    return producing && s->job.pipe.first;
+}
+
+int64_t ls_now(void) {
+    return T_NOW;
+}
+
 #include "shell_pipe_stub.h"
 
 // The heap as core/heaptag.c reads it (weak there): no limit unless a test sets one.
@@ -264,10 +285,16 @@ void shell_job_ready(shell_t *s) {
     hurries++;
 }
 
+static int cancel_after;        // Ctrl-C comes after this many steps (0: never)
+
 void shell_run_job(shell_t *sh, shell_job_fn step, void *arg) {
     job_steps = 1;
     hurries = 0;
     for (int steps = 1; step(sh, arg, false); steps++, job_steps++) {
+        if (steps == cancel_after) {
+            CHECK(!step(sh, arg, true));
+            return;
+        }
         if (steps >= 100000) {      // a job that never ends: one failure, not a loop forever
             CHECK(!"the job never ended");
             return;
@@ -330,7 +357,7 @@ static void echo_here(shell_t *s, char *args) {
     shell_printf(s, "%s\n", args ? args : "");
 }
 static const shell_cmd_t echo_commands[] = {{"echo", echo_here, NULL, NULL, 0}, {0}};
-static const shell_cmd_t *const tables_run[] = {files_commands, rm_commands, modes_commands,
+static const shell_cmd_t *const tables_run[] = {files_commands, ls_commands, rm_commands, modes_commands,
                                                  echo_commands, NULL};
 
 static const shell_cmd_t *find_cmd(const char *name) {
@@ -383,6 +410,9 @@ static void setup(void) {
     card_in = true;
     swap_at_read = 0;
     swapped = false;
+    term_width = 0;
+    cancel_after = 0;
+    files_free = SIZE_MAX;
     memset(&sh, 0, sizeof(sh));
     sh.io = &io_console;
     sh.uid = SHELL_UID_ROOT;
@@ -396,60 +426,6 @@ static void setup(void) {
         if (strcmp(out, (expected)))                                                        \
             fprintf(stderr, "  output: \"%s\"\n  wanted: \"%s\"\n", out, (expected));       \
     } while (0)
-
-// ls lists a directory in its own order (the user's choice for phase 3, 2026-12-15): over ext4 that
-// is hash order, so there each run of entry lines (those that start with a space) is compared
-// sorted (`ls -l`'s too, which start with the mode); headings, totals and messages stay where they
-// are. On the card in memory, whose order
-// is the one its entries were made in while none is removed, exactly: ls gives a directory's
-// entries as they come.
-#ifdef SOS_EXT4_TWIN_TEST
-static int line_cmp(const void *a, const void *b) {
-    return strcmp(*(char *const *)a, *(char *const *)b);
-}
-
-static bool entry_line(const char *l) {
-    return l[0] == ' ' || (strchr("-dl?", l[0]) && strlen(l) > 12 && l[10] == ' ' && l[11] == ' ');
-}
-
-static void runs_sorted(const char *in, char *outbuf, size_t cap) {
-    static char copy[8192];
-    static char *lines[256];
-    snprintf(copy, sizeof copy, "%s", in);
-    size_t n = 0;
-    for (char *p = copy; *p && n < 256;) {
-        lines[n++] = p;
-        char *nl = strchr(p, '\n');
-        if (!nl)
-            break;
-        *nl = 0;
-        p = nl + 1;
-    }
-    for (size_t i = 0; i < n;) {
-        size_t j = i;
-        while (j < n && entry_line(lines[j]))
-            j++;
-        if (j > i + 1)
-            qsort(lines + i, j - i, sizeof *lines, line_cmp);
-        i = j > i ? j : i + 1;
-    }
-    size_t used = 0;
-    outbuf[0] = 0;
-    for (size_t i = 0; i < n && used < cap; i++)
-        used += (size_t)snprintf(outbuf + used, cap - used, "%s\n", lines[i]);
-}
-
-#define CHECK_LS(expected) do {                                                             \
-        static char got_[8192], want_[8192];                                                \
-        runs_sorted(out, got_, sizeof got_);                                                \
-        runs_sorted((expected), want_, sizeof want_);                                       \
-        CHECK(!strcmp(got_, want_));                                                        \
-        if (strcmp(got_, want_))                                                            \
-            fprintf(stderr, "  output: \"%s\"\n  wanted: \"%s\"\n", out, (expected));       \
-    } while (0)
-#else
-#define CHECK_LS(expected) CHECK_OUT(expected)
-#endif
 
 // --- the tables' rule ----------------------------------------------------------------------------
 
@@ -817,110 +793,288 @@ TEST(the_record_of_a_root_shells_changes_names_the_session_and_leaves_others_out
     CHECK_EQ(record_lines(), 0);
 }
 
+#define LS_USAGE "usage: ls [-aAlhF1] [<path>...]\n"
+
 TEST(ls_takes_paths) {
     setup();
     run("ls 'my file'");
-    CHECK_OUT("           6  my file\n");
+    CHECK_OUT("my file\n");
     unsigned opendirs = fs_mem_calls(FS_MEM_OPENDIR);
-    run("ls");                      // the card's directories list now (#218): setup()'s two files
-    CHECK_LS(ROOT_LF
-              "           6  2026-11-27 17:42 UTC     my file\n"
-              "           6  2026-11-27 17:42 UTC     plain\n"
-              "2 files, " LOST_FOUND("0", "1") " directories, 12 bytes\n");
+    run("ls");
+    CHECK_OUT(LOST_FOUND("", "lost+found\n") "my file\nplain\n");
     // One directory opened: the root, the only one that holds setup()'s two files.
     CHECK_EQ(fs_mem_calls(FS_MEM_OPENDIR) - opendirs, 1);
     run("ls a b");
     CHECK_OUT("ls: a: no such file\nls: b: no such file\n");
     run("ls /plain ''");
-    CHECK_OUT("usage: ls [-l] [path...]\n");
+    CHECK_OUT(LS_USAGE);
+    failed_calls = 0;
+    run("ls -lx /");
+    CHECK_OUT(LS_USAGE);
+    CHECK_EQ(failed_calls, 1);
 }
 
-// #986: each path in turn: a file's line, a directory's listing under `<path>:` when there are
-// several; one that can't be listed is reported, the rest still listed.
+// #986, as GNU ls: the files first, together and as typed, then each directory's listing, in
+// order, under `<path>:` when there are several paths; one that can't be listed is reported, the
+// rest still listed.
 TEST(ls_lists_several_paths) {
     setup();
     card_add("/d", true, NULL);
     card_add("/d/x", false, "xx\n");
+    card_add("/e", true, NULL);
     failed_calls = 0;
-    run("ls /plain /d nothing / /plain");     // GNU's blank lines: before a heading after any
-    CHECK_LS("           6  plain\n"             // output, and between a listing and a file
-              "\n/d:\n"
-              "           3  2026-11-27 17:42 UTC     x\n"
-              "1 files, 0 directories, 3 bytes\n"
-              "ls: nothing: no such file\n"
-              "\n/:\n"
-              ROOT_LF
-              "           6  2026-11-27 17:42 UTC     my file\n"
-              "           6  2026-11-27 17:42 UTC     plain\n"
-              "       <dir>  2026-11-27 17:42 UTC     d/\n"
-              "2 files, " LOST_FOUND("1", "2") " directories, 12 bytes\n"
-              "\n           6  plain\n");
-    CHECK(failed_calls == 1);
+    run("ls /plain /e nothing /d 'my file'");
+    CHECK_OUT("ls: nothing: no such file\n"
+              "/plain\nmy file\n"
+              "\n/d:\nx\n"
+              "\n/e:\n");
+    CHECK_EQ(failed_calls, 1);
+    run("ls /d nothing");                       // no blank line with nothing before it
+    CHECK_OUT("ls: nothing: no such file\n/d:\nx\n");
+    run("ls /e");
+    CHECK_OUT("");
+    run("ls / /d");
+    CHECK_OUT("/:\nd\ne\n" LOST_FOUND("", "lost+found\n") "my file\nplain\n\n/d:\nx\n");
+}
+
+// Names that start with a dot are left out; -A lists them, -a "." and ".." too. -F marks kinds.
+TEST(ls_hides_dot_names_and_marks_kinds) {
+    setup();
+    card_add("/d", true, NULL);
+    card_add("/d/.keep", false, "");
+    card_add("/d/run", false, "x");
+    card_add("/d/sub", true, NULL);
+    CHECK_EQ(fs_set_mode(&FS_ROOT, "/d/run", 0755), FS_OK);
+    run("ls /d");
+    CHECK_OUT("run\nsub\n");
+    run("ls -A /d");
+    CHECK_OUT(".keep\nrun\nsub\n");
+    run("ls -a /d");
+    CHECK_OUT(".\n..\n.keep\nrun\nsub\n");
+    run("ls -aF -- /d");
+    CHECK_OUT("./\n../\n.keep\nrun*\nsub/\n");
+    run("ls /d/.keep");                         // named: shown
+    CHECK_OUT("/d/.keep\n");
+    strcpy(sh.cwd, "/d");
+    run("ls");
+    CHECK_OUT("run\nsub\n");
+}
+
+// On a terminal the names go down columns, as many as stay narrower than it.
+TEST(ls_makes_columns_on_a_terminal) {
+    setup();
+    card_add("/d", true, NULL);
+    static const char *const names[] = {"golf", "a", "charlie", "bravo", "echo", "delta", "fox"};
+    for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); i++) {
+        char path[32];
+        snprintf(path, sizeof(path), "/d/%s", names[i]);
+        card_add(path, false, "");
+    }
+    term_width = 80;
+    run("ls /d");
+    CHECK_OUT("a  bravo  charlie  delta  echo  fox  golf\n");
+    term_width = 41;                            // the line's own width: not narrower
+    run("ls /d");
+    CHECK_OUT("a      charlie  echo  golf\n"
+              "bravo  delta    fox\n");
+    term_width = 20;
+    run("ls /d");
+    CHECK_OUT("a        echo\nbravo    fox\ncharlie  golf\ndelta\n");
+    term_width = 5;                             // narrower than a name: one column
+    run("ls /d");
+    CHECK_OUT("a\nbravo\ncharlie\ndelta\necho\nfox\ngolf\n");
+    term_width = 80;
+    run("ls -1 /d/a /d/fox");
+    CHECK_OUT("/d/a\n/d/fox\n");
+    run("ls /d > /list");                       // not to the terminal: a name a line
+    CHECK(!strcmp(card_data("/list"), "a\nbravo\ncharlie\ndelta\necho\nfox\ngolf\n"));
+}
+
+// Columns count what the terminal shows, not bytes: wide characters take two, marks none.
+TEST(ls_columns_fit_utf8_names) {
+    setup();
+    card_add("/d", true, NULL);
+    card_add("/d/a\xc3\xb1o", false, "");               // a, n with a tilde, o
+    card_add("/d/b", false, "");
+    card_add("/d/\xe6\xbc\xa2\xe5\xad\x97", false, ""); // two wide characters
+    card_add("/d/\xe6\xbc\xa2", false, "");
+    term_width = 12;
+    run("ls /d");
+    CHECK_OUT("a\xc3\xb1o  \xe6\xbc\xa2\n"
+              "b    \xe6\xbc\xa2\xe5\xad\x97\n");
+}
+
+// 60 entries: every one listed once and in order, whatever the memory; short of it, in parts.
+TEST(ls_sorts_a_directory_in_parts_when_memory_is_short) {
+    setup();
+    card_add("/d", true, NULL);
+    for (int i = 0; i < 55; i++) {
+        char path[80];
+        snprintf(path, sizeof(path), "/d/%02d-a-name-long-enough-to-fill-a-block", i * 23 % 55);
+        card_add(path, false, "");
+    }
+    static char want[4096];
+    size_t n = 0;
+    for (int i = 0; i < 55; i++)
+        n += (size_t)snprintf(want + n, sizeof(want) - n,
+                              "%02d-a-name-long-enough-to-fill-a-block\n", i);
+    failed_calls = messages = 0;
+    size_t held = heap_tag_used(HEAP_FILES);
+    run("ls /d");
+    CHECK_OUT(want);
+    CHECK(messages == 0 && job_steps > 1);
+    CHECK_EQ(heap_tag_used(HEAP_FILES), held);
+    files_free = HEAP_RESERVE + 1024;           // no second block over the reserve
+    run("ls /d");
+    CHECK_EQ(messages, 1);                      // said once, for more than two parts
+    CHECK(strstr(out, "listed in sorted parts\n") != NULL);
+    unsigned lines = 0, back = 0;
+    int last = -1;
+    for (const char *l = strchr(out, '\n') + 1; *l; l = strchr(l, '\n') + 1, lines++) {
+        int k = atoi(l);
+        back += k < last;
+        last = k;
+    }
+    CHECK_EQ(lines, 55);
+    CHECK(back >= 1 && back < 10);
+    for (int i = 0; i < 55; i++) {
+        char name[8];
+        snprintf(name, sizeof(name), "%02d-a", i);
+        const char *at = strstr(out, name);
+        CHECK(at && !strstr(at + 1, name));
+    }
+    CHECK_EQ(failed_calls, 0);
+    CHECK_EQ(heap_tag_used(HEAP_FILES), held);
+    files_free = SIZE_MAX;
 }
 
 static const char *madrid(void) { return "CET-1CEST,M3.5.0,M10.5.0/3"; }
 static const char *kolkata(void) { return "<+0530>-5:30"; }
 
-// The card keeps UTC; ls shows the saved zone, named, in columns that hold any name (#672).
+// The card keeps UTC; ls -l shows the saved zone, named (#672).
 TEST(ls_shows_the_saved_zone) {
     setup();
     tzshow_source(madrid);
-    run("ls");
-    CHECK_LS(ROOT_LF_AT("1970-01-01 01:00 CET     ")
-              "           6  2026-11-27 18:42 CET     my file\n"
-              "           6  2026-11-27 18:42 CET     plain\n"
-              "2 files, " LOST_FOUND("0", "1") " directories, 12 bytes\n");
+    run("ls -l /plain");
+    CHECK_OUT("-rw-r--r-- root root 6 Nov 27 18:42 CET /plain\n");
     tzshow_source(kolkata);
-    run("ls");
-    CHECK_LS(ROOT_LF_AT("1970-01-01 05:30 +0530   ")
-              "           6  2026-11-27 23:12 +0530   my file\n"
-              "           6  2026-11-27 23:12 +0530   plain\n"
-              "2 files, " LOST_FOUND("0", "1") " directories, 12 bytes\n");
+    run("ls -l /plain");
+    CHECK_OUT("-rw-r--r-- root root 6 Nov 27 23:12 +0530 /plain\n");
+    tzshow_source(madrid);                      // summer and winter: the names still line up
+    CHECK_EQ(fs_set_times(&FS_SYSTEM, "/plain", T_NOW - 150 * 86400), FS_OK);
+    run("ls -l /plain 'my file'");
+    CHECK_OUT("-rw-r--r-- root root 6 Jul  1 11:05 CEST /plain\n"
+              "-rw-r--r-- root root 6 Nov 27 18:42 CET  my file\n");
     tzshow_source(NULL);
+}
+
+// Ctrl-C at any step, while it reads, sorts or prints: everything it held is given back.
+TEST(ls_stopped_at_any_step_gives_everything_back) {
+    setup();
+    card_add("/d", true, NULL);
+    for (int i = 0; i < 50; i++) {
+        char path[80];
+        snprintf(path, sizeof(path), "/d/%02d-a-name-long-enough-to-fill-a-block", i * 23 % 50);
+        card_add(path, false, "");
+    }
+    size_t held = heap_tag_used(HEAP_FILES);
+    run("ls -la /d /");
+    int steps = job_steps;
+    CHECK(steps > 6);
+    for (cancel_after = 1; cancel_after < steps; cancel_after++) {
+        run("ls -la /d /");
+        CHECK_EQ(job_steps, cancel_after);
+        CHECK_EQ(heap_tag_used(HEAP_FILES), held);
+        CHECK_EQ(fs_mem_dirs_open(NULL), 0);
+        CHECK_EQ(files_holders(), 0);
+    }
+    cancel_after = 0;
+}
+
+// A card error in the middle of a directory: what was read is listed, and the paths after it.
+TEST(ls_lists_what_it_read_before_an_error) {
+    setup();
+    card_add("/d", true, NULL);
+    card_add("/d/b", false, "");
+    card_add("/d/a", false, "");
+    card_add("/d/c", false, "");
+    card_add("/e", true, NULL);
+    card_add("/e/x\033y", false, "");           // a control character: shown as '?'
+    size_t held = heap_tag_used(HEAP_FILES);
+    failed_calls = 0;
+    fs_mem_fail(FS_MEM_READDIR, 3, FS_IO);
+    run("ls /d /e");
+    fs_mem_fail(FS_MEM_READDIR, 0, FS_OK);
+    CHECK(strstr(out, "/d:\nls: /d: ") == out);
+    CHECK(strstr(out, "\n\n/e:\nx?y\n") != NULL);
+    int names = 0;
+    for (const char *n = "abc"; *n; n++) {
+        char line[4] = {'\n', *n, '\n', 0};
+        names += strstr(out, line) != NULL;
+    }
+    CHECK_EQ(names, 2);
+    CHECK_EQ(failed_calls, 1);
+    CHECK_EQ(fs_mem_dirs_open(NULL), 0);
+    CHECK_EQ(heap_tag_used(HEAP_FILES), held);
+    run("ls -a /");                             // the root's ".." is the root
+    CHECK_OUT(".\n..\nd\ne\n" LOST_FOUND("", "lost+found\n") "my file\nplain\n");
+}
+
+// ls -lh: GNU's sizes, rounded up; the columns fit them. Without -l it changes nothing.
+TEST(ls_h_shows_sizes_in_units) {
+    setup();
+    card_add("/big", false, "");
+    static const struct { uint64_t size; const char *shown; } sizes[] = {
+        {0, "0"}, {1023, "1023"}, {1024, "1.0K"}, {1025, "1.1K"}, {10137, "9.9K"},
+        {10138, "10K"}, {10240, "10K"}, {10241, "11K"}, {1023 * 1024, "1023K"},
+        {1023 * 1024 + 1, "1.0M"}, {1024 * 1024, "1.0M"}, {1024 * 1024 + 1, "1.1M"},
+        {3221225472, "3.0G"},
+    };
+    for (size_t i = 0; i < sizeof(sizes) / sizeof(sizes[0]); i++) {
+        CHECK_EQ(fs_mem_set_size("/big", sizes[i].size), FS_OK);
+        char want[80];
+        snprintf(want, sizeof(want), "-rw-r--r-- root root %s Nov 27 17:42 UTC big\n",
+                 sizes[i].shown);
+        run("ls -lh big");
+        CHECK_OUT(want);
+    }
+    run("ls -hl big plain");
+    CHECK_OUT("-rw-r--r-- root root 3.0G Nov 27 17:42 UTC big\n"
+              "-rw-r--r-- root root    6 Nov 27 17:42 UTC plain\n");
+    run("ls -h big");
+    CHECK_OUT("big\n");
+}
+
+// As GNU ls: a date more than about six months ago, or to come, has its year, not its time.
+TEST(ls_shows_the_year_of_an_old_or_future_date) {
+    setup();
+    static const struct { int64_t t; const char *shown; } dates[] = {
+        {T_NOW, "Nov 28 09:05 UTC"}, {T_NOW + 1, "Nov 28  2026 UTC"},
+        {T_NOW - 15778475, "May 29 18:10 UTC"}, {T_NOW - 15778476, "May 29  2026 UTC"},
+        {0, "Jan  1  1970 UTC"},                // 0 is a date (decision of 2026-12-14)
+    };
+    for (size_t i = 0; i < sizeof(dates) / sizeof(dates[0]); i++) {
+        CHECK_EQ(fs_set_times(&FS_SYSTEM, "/plain", dates[i].t), FS_OK);
+        char want[80];
+        snprintf(want, sizeof(want), "-rw-r--r-- root root 6 %s plain\n", dates[i].shown);
+        run("ls -l plain");
+        CHECK_OUT(want);
+    }
 }
 
 // --- a file being written (#218) -----------------------------------------------------------------
 
-// The line of `ls` for `name` in `out`, as a pointer into it, or NULL.
-static const char *ls_line(const char *name) {
-    for (const char *l = out; *l; l = strchr(l, '\n') + 1) {
-        const char *nl = strchr(l, '\n');
-        size_t n = strlen(name);
-        if ((size_t)(nl - l) > n && !strncmp(nl - n, name, n) && nl[-(long)n - 1] == ' ')
-            return l;
-    }
-    return NULL;
-}
-
-// A file being written has its size now and the date it was made (the inode holds both), and a
-// date of 0 is 1970-01-01: ls shows them as they are, in the columns of the rest.
-TEST(ls_shows_a_file_being_written_and_a_zero_date_in_the_columns) {
+// A file being written has its size now and the date it was made (the inode holds both).
+TEST(ls_shows_a_file_being_written) {
     setup();
     fs_file_t f;
     size_t put;
     CHECK_EQ(fs_open(&f, &FS_SYSTEM, "/new", FS_O_WRITE | FS_O_CREATE), FS_OK);
     CHECK_EQ(fs_write(&f, "abc", 3, &put), FS_OK);
-    fs_mem_set_time(0);             // a directory made at 0
-    CHECK_EQ(fs_mkdir(&FS_SYSTEM, "/sub"), FS_OK);
-    fs_mem_set_time(T_NOW);
-    run("ls");
-    CHECK(strstr(out, "           3  2026-11-28 09:05 UTC     new\n") != NULL);
-    CHECK(strstr(out, "       <dir>  1970-01-01 00:00 UTC     sub/\n") != NULL);
-    const char *a = ls_line("plain"), *b = ls_line("new");
-    CHECK(a && b && strchr(a, '\n') - a - 5 == strchr(b, '\n') - b - 3);   // names line up
-    CHECK(strstr(out, "3 files, " LOST_FOUND("1", "2") " directories, 15 bytes\n") != NULL);
+    run("ls -l new plain");
+    CHECK_OUT("-rw-r--r-- root root 3 Nov 28 09:05 UTC new\n"
+              "-rw-r--r-- root root 6 Nov 27 17:42 UTC plain\n");
     fs_close(&f);
-}
-
-// 0 is a date, 1970-01-01, which every entry of a `tar --mtime=@0` archive has: ls shows it as
-// any other (decision of 2026-12-14).
-TEST(ls_shows_a_zero_date) {
-    setup();
-    card_add("/old", false, "abc");
-    CHECK_EQ(fs_set_times(&FS_SYSTEM, "/old", 0), FS_OK);
-    run("ls");
-    CHECK(strstr(out, "           3  1970-01-01 00:00 UTC     old\n") != NULL);
-    CHECK(strstr(out, "being written") == NULL);
 }
 
 // --- owners and modes (docs/design/permissions.md §3, §10) -------------------------------------
@@ -1037,37 +1191,33 @@ TEST(chmod_parses_octal_and_symbolic_modes) {
 }
 
 
-// ls -l: mode, owner and group before the size and date; a uid that is no user as its number.
+// ls -l: mode, owner, group, size and date in columns as wide as what is in them; a uid that is no
+// user as its number.
 TEST(ls_long_shows_mode_owner_and_group) {
     setup();
     card_add("/d", true, NULL);
     card_add("/d/f", false, "hi\n");
-    card_add("/d/g", false, "abc");
-    card_add("/d/sub", true, NULL);
+    card_add("/d/g", false, "a longer one");
     CHECK_EQ(fs_set_owner(&FS_ROOT, "/d/f", 1000, 1001), FS_OK);
     CHECK_EQ(fs_set_mode(&FS_ROOT, "/d/f", 0600), FS_OK);
     CHECK_EQ(fs_set_owner(&FS_ROOT, "/d/g", 4242, 65534), FS_OK);   // "nobody", not its number
+    term_width = 200;                           // a line each on a terminal too
     run("ls -l /d");
-    CHECK_LS("-rw-------  alice     bob                  3  2026-11-27 17:42 UTC     f\n"
-             "-rw-r--r--  4242      nobody               3  2026-11-27 17:42 UTC     g\n"
-             "drwxr-xr-x  root      root             <dir>  2026-11-27 17:42 UTC     sub/\n"
-             "2 files, 1 directories, 6 bytes\n");
-    run("ls -l /d/f");                          // a file alone: its line, dated too
-    CHECK_OUT("-rw-------  alice     bob                  3  2026-11-27 17:42 UTC     f\n");
+    CHECK_OUT("-rw------- alice bob     3 Nov 27 17:42 UTC f\n"
+              "-rw-r--r-- 4242  nobody 12 Nov 27 17:42 UTC g\n");
     // A group's name where the gid is a group's; a removed group's gid (1003) shows as a number.
     CHECK_EQ(fs_set_owner(&FS_ROOT, "/d/f", 1000, 1002), FS_OK);
     CHECK_EQ(fs_set_owner(&FS_ROOT, "/d/g", 4242, 1003), FS_OK);
-    run("ls -l /d/f /d/g");
-    CHECK_OUT("-rw-------  alice     dev                  3  2026-11-27 17:42 UTC     f\n"
-              "-rw-r--r--  4242      1003                 3  2026-11-27 17:42 UTC     g\n");
-    run("ls /d/f");                             // without -l, as before
-    CHECK_OUT("           3  f\n");
-    run("ls -l -l -- /d/sub");
-    CHECK_OUT("0 files, 0 directories, 0 bytes\n");
-    failed_calls = 0;
-    run("ls -x /d");
-    CHECK_OUT("usage: ls [-l] [path...]\n");
-    CHECK_EQ(failed_calls, 1);
+    run("ls -l -l -- /d/f /d/g");
+    CHECK_OUT("-rw------- alice dev   3 Nov 27 17:42 UTC /d/f\n"
+              "-rw-r--r-- 4242  1003 12 Nov 27 17:42 UTC /d/g\n");
+    card_add("/d/sub", true, NULL);             // a directory's size: the space it takes
+    card_add("/d/sub/in", true, NULL);
+    char want[120];
+    snprintf(want, sizeof(want), "drwxr-xr-x root root %llu Nov 27 17:42 UTC in/\n",
+             (unsigned long long)card_entry_len("/d/sub/in"));
+    run("ls -lF /d/sub");
+    CHECK_OUT(want);
     // A file a user makes is theirs, 0644; a directory 0755 (in a directory that lets them).
     CHECK_EQ(fs_set_mode(&FS_ROOT, "/d", 0777), FS_OK);
     sh.uid = 1000;
@@ -1265,8 +1415,8 @@ TEST(redirect_syncs_the_file_once_a_second_and_not_before) {
     tick = 0;                       // the test moves the clock
     CHECK(open_stages("> /log"));
     pipe_write(&sh.job.pipe, "a\n", 2);  // opens the file: the second starts now
-    run("ls");
-    CHECK(strstr(out, "           2  2026-11-28 09:05 UTC     log\n") != NULL);
+    run("ls -l log");
+    CHECK_OUT("-rw-r--r-- root root 2 Nov 28 09:05 UTC log\n");
     now += 999999;
     pipe_write(&sh.job.pipe, "b\n", 2);
     CHECK_EQ(nsyncs, 0);            // not before a second has passed
@@ -1274,8 +1424,8 @@ TEST(redirect_syncs_the_file_once_a_second_and_not_before) {
     pipe_write(&sh.job.pipe, "c\n", 2);
     CHECK_EQ(nsyncs, 1);
     CHECK_EQ(syncs[0].len, 6);
-    run("ls");
-    CHECK(strstr(out, "           6  2026-11-28 09:05 UTC     log\n") != NULL);
+    run("ls -l log");
+    CHECK_OUT("-rw-r--r-- root root 6 Nov 28 09:05 UTC log\n");
     out_clear();
     for (int k = 0; k < 50; k++) {  // a fast producer: no sync until the next second's mark
         now += 10000;
@@ -1361,8 +1511,8 @@ TEST(a_typed_redirect_writes_the_file_and_dates_it) {
     CHECK_OUT("");
     CHECK(!strcmp(card_data("/f"), "hello there\n"));
     CHECK_EQ(nsyncs, 0);            // a short line: the close writes it out
-    run("ls");
-    CHECK(strstr(out, "          12  2026-11-28 09:05 UTC     f\n") != NULL);
+    run("ls -l f");
+    CHECK_OUT("-rw-r--r-- root root 12 Nov 28 09:05 UTC f\n");
 }
 
 static void fill(char *buf, size_t n) {
@@ -1914,8 +2064,15 @@ TEST_MAIN(
     RUN(ls_lists_several_paths);
     RUN(missing_names_take_a_step_each);
     RUN(ls_shows_the_saved_zone);
-    RUN(ls_shows_a_file_being_written_and_a_zero_date_in_the_columns);
-    RUN(ls_shows_a_zero_date);
+    RUN(ls_h_shows_sizes_in_units);
+    RUN(ls_lists_what_it_read_before_an_error);
+    RUN(ls_stopped_at_any_step_gives_everything_back);
+    RUN(ls_shows_the_year_of_an_old_or_future_date);
+    RUN(ls_shows_a_file_being_written);
+    RUN(ls_hides_dot_names_and_marks_kinds);
+    RUN(ls_makes_columns_on_a_terminal);
+    RUN(ls_columns_fit_utf8_names);
+    RUN(ls_sorts_a_directory_in_parts_when_memory_is_short);
     RUN(redirect_syncs_the_file_once_a_second_and_not_before);
     RUN(a_stalled_stream_is_synced_by_the_tick_within_a_second);
     RUN(tee_ends_once_when_the_ticks_sync_fails);

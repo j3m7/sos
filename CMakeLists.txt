@@ -457,6 +457,7 @@ set(SOS_SOURCES_FILES
     src/files/sdstat.c
     src/files/card_check.c
     src/files/files.c
+    src/files/ls.c
     src/files/readahead.c
     src/files/script_fs.c
     src/files/byname_fs.c

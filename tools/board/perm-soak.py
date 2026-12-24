@@ -300,11 +300,8 @@ def sftp_line(user, op, local):
 
 # --- reading the board's answers --------------------------------------------------------------
 
-LS_RE = re.compile(r"^([-d][-rwxt]{9})\s+(\S+)\s+\S+\s+(\d+|<dir>)\s+\d{4}-\d\d-\d\d \d\d:\d\d \S+\s+(.+?)/?\s*$")
-
-
-# The line `ls` ends with: "7 files, 0 directories, 3804 bytes".
-LS_SUMMARY_RE = re.compile(r"^\d+ files?, \d+ (?:directory|directories), \d+ bytes?$")
+# "-rw-r--r-- alice alice 120 Dec 19 10:02 UTC notes", or the year in place of the time.
+LS_RE = re.compile(r"^([-d][-rwxt]{9}) +(\S+) +\S+ +(\d+) [A-Z][a-z]{2} [ \d]\d (?:\d\d:\d\d| \d{4}) \S+ +(.+?)\s*$")
 
 
 def parse_ls_l(out):
@@ -314,13 +311,11 @@ def parse_ls_l(out):
     for line in out.splitlines():
         if not line.strip():
             continue
-        if LS_SUMMARY_RE.match(line.strip()):
-            continue
         m = LS_RE.match(line.strip())
         if not m:
             rest.append(line)
             continue
-        entries[m.group(4)] = (m.group(1)[0] == "d", m.group(1), m.group(2), 0 if m.group(3) == "<dir>" else int(m.group(3)))
+        entries[m.group(4)] = (m.group(1)[0] == "d", m.group(1), m.group(2), int(m.group(3)))
     return entries, rest
 
 
@@ -899,7 +894,7 @@ class Soak:
         if count:
             out = sh.run(f"ls -l {home}/cron-soak.txt")
             entries, _ = parse_ls_l(out)
-            owner = entries.get("cron-soak.txt", (0, 0, None, 0))[2]
+            owner = entries.get(f"{home}/cron-soak.txt", (0, 0, None, 0))[2]
             if owner != user:
                 raise SoakFailure("cron", f"{user}: cron-soak.txt is owned by {owner!r}: {out.strip()[:200]!r}")
             out = sh.run(f"ls -l {home}")
@@ -916,7 +911,7 @@ class Soak:
 
     def verify(self, sh, user, stats):
         model = self.models[user]
-        listings = {d: sh.run(f"ls -l {home_path(user, d)}", 60) for d in model.all_dirs()}
+        listings = {d: sh.run(f"ls -lA {home_path(user, d)}", 60) for d in model.all_dirs()}
         problems = check_listing(model, user, listings)
         for line in sum_lines(model, user):
             problems += check_sums_part(model, user, sh.run(line, 120), line)

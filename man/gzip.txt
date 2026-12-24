@@ -25,7 +25,7 @@ DESCRIPTION
 
     A job: Ctrl-C stops it and removes the .part, as does the session
     ending. A full card stops it with 'card full'. The .part is synced to
-    the card about once a second, so 'ls' shows how far it has got.
+    the card about once a second, so 'ls -l' shows how far it has got.
 
     Memory decides the settings: a 4 KB window and zlib's memory level 6
     instead of the 32 KB window and level 8 a computer's gzip uses, which

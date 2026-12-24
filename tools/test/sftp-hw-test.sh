@@ -160,7 +160,7 @@ for i in 1 2 3 4 5 6; do
     # Released needs positive evidence: the new name in a listing (a line with a size before
     # it, not the typed command), and no "in use". An empty answer (the login failed, ssh
     # dropped) is not a release.
-    out=$(shell "mv $d/big.bin $d/big.probe" "ls $d")
+    out=$(shell "mv $d/big.bin $d/big.probe" "ls -l $d")
     if grep -Eq '[0-9]+ +.*big\.probe$' <<<"$out" && ! grep -q "in use" <<<"$out"; then
         shell "mv $d/big.probe $d/big.bin" >/dev/null
         released=$((i * 5 / 2))
