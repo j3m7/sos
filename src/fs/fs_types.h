@@ -28,6 +28,7 @@ typedef struct {
     uint8_t slot;                       // the entry
     bool write;                         // the file's writer, else one of its readers
     bool yields;                        // a reader that gives way to anyone
+    bool taken;                         // a reader revoked by itself (fs_table_take())
     bool held;                          // opened and not yet closed
 } fs_ticket_t;
 

@@ -538,6 +538,36 @@ TEST(sftp_as_a_user_cannot_change_a_protected_path) {
 
 // Ordinary users' sessions have 8 handles between them, 4 of them listings; root's session lists
 // and opens files past that, up to its own two of each, and a place given back is anyone's again.
+// An SFTP get in the middle when the file's owner, or root, changes it: the read fails, the client
+// sees the transfer fail, and the file can be opened again.
+TEST(sftp_reader_loses_the_file_to_its_owner) {
+    for (int root = 0; root < 2; root++) {
+        setup();
+        const fs_cred_t *who = root ? &FS_ROOT : files_cred_of(ALICE);
+        fs_file_t f;
+        size_t put;
+        CHECK_EQ(fs_open(&f, files_cred_of(ALICE), "/var/inbox/a", FS_O_WRITE | FS_O_CREATE), FS_OK);
+        CHECK_EQ(fs_write(&f, "one two", 7, &put), FS_OK);
+        CHECK_EQ(fs_close(&f), FS_OK);
+        sftp_fs_serving(BOB, true);
+        int fd = sftp_fs_open("/var/inbox/a", SFTP_FS_READ);
+        CHECK(fd >= 0);
+        unsigned char buf[8];
+        const unsigned at[2] = { 0, 0 };
+        CHECK_EQ(sftp_fs_pread(fd, buf, 4, at), 4);
+        CHECK_EQ(fs_open(&f, who, "/var/inbox/a", FS_O_WRITE | FS_O_CREATE | FS_O_TRUNC), FS_OK);
+        CHECK_EQ(fs_write(&f, "new", 3, &put), FS_OK);
+        CHECK_EQ(fs_close(&f), FS_OK);
+        CHECK(sftp_fs_pread(fd, buf, 4, at) < 0);               // never half old, half new
+        CHECK_EQ(sftp_fs_close(fd), 0);
+        fd = sftp_fs_open("/var/inbox/a", SFTP_FS_READ);
+        CHECK(fd >= 0);
+        CHECK_EQ(sftp_fs_pread(fd, buf, 4, at), 3);
+        CHECK_EQ(sftp_fs_close(fd), 0);
+        sftp_fs_serving_end();
+    }
+}
+
 TEST(sftp_keeps_handles_for_root) {
     setup();
     static fs_dir_t d[7];
@@ -742,6 +772,7 @@ TEST_MAIN(
     RUN(only_root_may_change_a_root_owned_path);
     RUN(sftp_takes_the_served_sessions_credential);
     RUN(sftp_as_a_user_cannot_change_a_protected_path);
+    RUN(sftp_reader_loses_the_file_to_its_owner);
     RUN(sftp_keeps_handles_for_root);
     RUN(sftp_as_root_may_change_a_protected_path);
     RUN(what_root_changes_over_sftp_in_a_protected_path_is_reported);

@@ -45,7 +45,7 @@ typedef enum {
     FS_NOMEM,                           // the backend could not allocate
     FS_NOCARD,                          // no card, or none mounted
     FS_STALE,                           // the card changed under the handle, or it is closed
-    FS_REVOKED,                         // a reader of a log file that was rotated, or that yields
+    FS_REVOKED,                         // a reader whose file was taken (ext4.md §4.3)
     FS_CORRUPT,                         // the file system is damaged
     FS_ROFS,                            // over ext4: read-only after an error, until the next
                                         //   mount (decisions 32 and 34)

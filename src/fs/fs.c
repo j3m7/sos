@@ -32,13 +32,15 @@ const fs_cred_t FS_USER = { .uid = FS_UID_NOBODY, .gid = FS_UID_NOBODY, .owner =
 const fs_cred_t FS_SYSTEM = { .flags = FS_CRED_SYSTEM, .owner = FS_OWNER_CORE0 };
 
 // The layer's own record of an open handle (§4.6 rule 4). The handle points back at it by
-// index and cookie; the record points at the handle only so fs_close_owner() can close it, and
-// nothing else follows that pointer: a caller that drops a handle on a stale card leaves a
+// index and cookie; the record points at the handle only so that fs_close_owner() can close it and
+// a change can take the file from it (take_readers()), and nothing else follows that pointer: a caller that drops a handle on a stale card leaves a
 // record that the card change has already dropped. Handles are never linked to each other.
 typedef struct {
     void *handle;                       // the caller's fs_file_t or fs_dir_t
     uint32_t cookie;                    // 0: the record is free
     fs_card_t card;
+    uint16_t uid;                       // whose open it was, and whether an ordinary user's:
+    bool ordinary;                      //   who goes first (may_take())
     uint8_t owner;
     bool dir;
 } record_t;
@@ -136,6 +138,7 @@ static void record_fill(int i, fs_part_t *part, void *handle, const fs_cred_t *w
     if (++cookies == 0)
         cookies = 1;
     records[i] = (record_t){ .handle = handle, .cookie = cookies, .card = card_seen,
+                             .uid = who->uid, .ordinary = !fs_cred_is_root(who),
                              .owner = who->owner, .dir = dir };
     *part = (fs_part_t){ .card = card_seen, .cookie = cookies, .rec = (uint8_t)i };
 }
@@ -341,17 +344,74 @@ static bool not_found(fs_err_t err) {
     return err == FS_NOENT || err == FS_NOPATH || err == FS_NOTDIR;
 }
 
+// The file's owner and kind from the backend for a call only its owner and root may make
+// (permissions.md §4); a static, as every call here runs whole on core 0, and 288 bytes there are
+// better not on the stack.
+static fs_stat_t owned_st;
+static fs_err_t owner_test(const fs_cred_t *who, const char *path) {
+    fs_err_t err = backend->stat(who, path, &owned_st);
+    if (err == FS_OK && !fs_cred_is_root(who) && (owned_st.uid != who->uid || who->uid == 0))
+        err = FS_ACCES;
+    return err;
+}
+
+// --- who goes first (§4.3): a change by root, the system or the file's owner goes ahead while
+// other ordinary users read the file. Their handles are revoked: the next read says FS_REVOKED.
+
+// Whether the reader of record `i` holds `key` open and gives way to `who`, who is known to be
+// root, the system or the file's owner. Root's and the system's readers never do, nor do the
+// owner's own to the owner.
+static bool gives_way(int i, const fs_cred_t *who, fs_key_t key) {
+    const record_t *r = &records[i];
+    if (!r->cookie || r->dir || !r->ordinary || (!fs_cred_is_root(who) && r->uid == who->uid))
+        return false;
+    const fs_file_t *f = r->handle;
+    return part_open(&f->part, f) && f->ticket.held && !f->ticket.write && !f->ticket.yields &&
+           f->key.hi == key.hi && f->key.lo == key.lo && !fs_table_revoked(&f->ticket);
+}
+
+// Whether `who`, whose right to make the change was tested, may take the file from everyone who
+// has it open: FS_OK, else FS_BUSY. Changes nothing.
+static fs_err_t may_take(const fs_cred_t *who, const char *path, fs_key_t key) {
+    if (fs_table_written(key))
+        return FS_BUSY;
+    unsigned n = fs_table_readers(key);
+    if (n == 0)
+        return FS_OK;
+    for (int i = 0; i < FS_HANDLES; i++)
+        n -= gives_way(i, who, key);
+    if (n != 0)
+        return FS_BUSY;
+    // The owner's lookup last: it may cost a card read, and only an ordinary user needs it.
+    return fs_cred_is_root(who) || owner_test(who, path) == FS_OK ? FS_OK : FS_BUSY;
+}
+
+static void take_readers(const fs_cred_t *who, fs_key_t key) {
+    for (int i = 0; i < FS_HANDLES; i++)
+        if (gives_way(i, who, key))
+            fs_table_take(&((fs_file_t *)records[i].handle)->ticket);
+}
+
+// A change that clear_to_change() let through was made: only now do the readers lose the file, so
+// that a refused one interrupts nobody. After FS_IO nobody knows how far it got.
+static void changed(const fs_cred_t *who, const fs_key_t *key, fs_err_t err) {
+    if ((err == FS_OK || err == FS_IO) && fs_table_readers(*key) > 0)
+        take_readers(who, *key);
+}
+
 // Before a remove of `path`, or a rename from or to it (§4.3), when the table has files in it
 // (with nothing open there is nothing to find, and key_of() costs a lookup):
 //   - with `yield` (a remove, a rename's source) and `path` in /sys/log, the file's readers are
 //     revoked, as logreaders.c did: only the name that goes away, so a rename refused
 //     because its destination exists revokes no one;
-//   - a file still open is FS_BUSY: the table is the referee (§4.3);
+//   - a file still open is FS_BUSY, unless all who have it open give way to `who` (may_take());
+//     the caller tells changed() how the change went, with the *key given here;
 //   - else its yielding readers (FS_O_YIELD) are revoked.
 // A name that isn't there passes, for the backend to say so; any other failure of the lookup
 // stops the call, since a busy file might go unseen.
 static fs_err_t clear_to_change(const fs_cred_t *who, const char *path, unsigned want,
-                                bool yield) {
+                                bool yield, fs_key_t *changing) {
+    *changing = (fs_key_t){ 0, 0 };
     if (fs_table_in_use() == 0)
         return FS_OK;
     bool log = yield && path_is_in_log_dir(path);
@@ -363,9 +423,10 @@ static fs_err_t clear_to_change(const fs_cred_t *who, const char *path, unsigned
         return err;
     if (log)
         fs_table_yield(key, true);
-    if (fs_table_busy(key))
+    if (fs_table_busy(key) && may_take(who, path, key) != FS_OK)
         return FS_BUSY;
     fs_table_give_way(key);
+    *changing = key;
     return FS_OK;
 }
 
@@ -411,7 +472,8 @@ static fs_err_t table_open(fs_key_t key, unsigned flags, bool write, fs_ticket_t
 // open the table then refuses.
 //   1. A record for the handle, or FS_NFILE.
 //   2. When the table has files in it, the file's key from its path: the log's readers give way
-//      to a writer, then the table takes the open or refuses it (FS_BUSY, FS_NFILE), all before
+//      to a writer, as other users' do to root and the owner (may_take()), then the table takes
+//      the open or refuses it (FS_BUSY, FS_NFILE), all before
 //      the backend opens, creates or truncates. A file not there yet can't conflict; with the
 //      table full it is refused here, before it is created.
 //   3. The backend opens, and gives the key. With the table empty, step 2 was skipped (nothing
@@ -446,6 +508,11 @@ static fs_err_t file_open(fs_file_t *f, const fs_cred_t *who, const char *path, 
             if (log && yields)
                 fs_table_yield(key, !append_only);
             err = table_open(key, flags, write, &ticket, within);
+            // Here the readers lose the file before the backend's open, which may empty it.
+            if (err == FS_BUSY && write && may_take(who, path, key) == FS_OK) {
+                take_readers(who, key);
+                err = table_open(key, flags, write, &ticket, within);
+            }
             if (err != FS_OK)
                 return err;
         } else if (!not_found(err)) {
@@ -797,10 +864,13 @@ fs_err_t fs_mkdir_flags(const fs_cred_t *who, const char *path, unsigned flags) 
 fs_err_t fs_remove(const fs_cred_t *who, const char *path) {
     fs_enter();
     fs_err_t err = change_ready(who, path);
+    fs_key_t key;
     if (err == FS_OK)
-        err = clear_to_change(who, path, FS_WANT_REMOVE, true);
-    if (err == FS_OK)
+        err = clear_to_change(who, path, FS_WANT_REMOVE, true, &key);
+    if (err == FS_OK) {
         err = backend->remove(who, path);
+        changed(who, &key, err);
+    }
     fs_leave();
     return err;
 }
@@ -812,30 +882,24 @@ fs_err_t fs_rename(const fs_cred_t *who, const char *from, const char *to, unsig
     assert(to);
     fs_enter();
     fs_err_t err = change_ready(who, from);
+    fs_key_t source, over;
     if (err == FS_OK && !path_ok(to))
         err = FS_INVAL;
     if (err == FS_OK && ((flags & ~FS_RENAME_REPLACE) != 0 || (flags && !backend->replace)))
         err = FS_INVAL;
     if (err == FS_OK)
-        err = clear_to_change(who, from, FS_WANT_MOVE_FROM, true);
+        err = clear_to_change(who, from, FS_WANT_MOVE_FROM, true, &source);
     // The name taken matters only to a replace: a plain rename onto it is FS_EXIST, which the
     // backend says after the source's own answers, as FatFs did.
     if (err == FS_OK && flags)
-        err = clear_to_change(who, to, FS_WANT_MOVE_TO, false);
-    if (err == FS_OK)
+        err = clear_to_change(who, to, FS_WANT_MOVE_TO, false, &over);
+    if (err == FS_OK) {
         err = flags ? backend->replace(who, from, to) : backend->rename(who, from, to);
+        changed(who, &source, err);
+        if (flags)
+            changed(who, &over, err);
+    }
     fs_leave();
-    return err;
-}
-
-// The file's owner and kind from the backend for a call only its owner and root may make
-// (permissions.md §4); a static, as every call here runs whole on core 0, and 288 bytes there are
-// better not on the stack.
-static fs_stat_t owned_st;
-static fs_err_t owner_test(const fs_cred_t *who, const char *path) {
-    fs_err_t err = backend->stat(who, path, &owned_st);
-    if (err == FS_OK && !fs_cred_is_root(who) && (owned_st.uid != who->uid || who->uid == 0))
-        err = FS_ACCES;
     return err;
 }
 
@@ -876,17 +940,20 @@ fs_err_t fs_take_mode(const fs_cred_t *who, const char *path, const char *dest, 
     return mode == FS_MODE_FILE_PRIVATE ? FS_OK : fs_set_mode(who, path, mode);
 }
 
-// Root's alone (permissions.md §3), and never of a file someone has open: refused as busy, as
-// a remove of it is.
+// Root's alone (permissions.md §3). Of a file that is open it is refused as busy, or goes first,
+// just as a remove of it (may_take()).
 fs_err_t fs_set_owner(const fs_cred_t *who, const char *path, uint16_t uid, uint16_t gid) {
     fs_enter();
     fs_err_t err = change_ready(who, path);
+    fs_key_t key;
     if (err == FS_OK && !fs_cred_is_root(who))
         err = FS_ACCES;
     if (err == FS_OK)
-        err = clear_to_change(who, path, FS_WANT_ROOT, false);
-    if (err == FS_OK)
+        err = clear_to_change(who, path, FS_WANT_ROOT, false, &key);
+    if (err == FS_OK) {
         err = backend->set_owner(who, path, uid, gid);
+        changed(who, &key, err);
+    }
     fs_leave();
     return err;
 }
@@ -1115,7 +1182,7 @@ static const char *const words[] = {
     [FS_NOMEM] = "not enough memory for the file system",
     [FS_NOCARD] = "card not ready",
     [FS_STALE] = "The file/directory object is invalid",
-    [FS_REVOKED] = "the log file was rotated: open it again",
+    [FS_REVOKED] = "the file was changed or removed meanwhile: open it again",
     [FS_CORRUPT] = "the file system is damaged (sd check looks)",
     [FS_ROFS] = "the card is read-only after an error: sd unmount, then sd mount",
     [FS_NOEXEC] = "not marked to run: chmod +x",

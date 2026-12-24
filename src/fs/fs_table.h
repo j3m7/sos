@@ -15,6 +15,7 @@
 //   - A remove or rename over a file is refused while fs_table_busy() says so.
 //   - A reader may open to yield (fs_table_open_yielding()): it blocks nobody, and is revoked when a
 //     writer opens the file, or the layer says the file is about to go (fs_table_give_way()).
+//   - One reader can be revoked by itself (fs_table_take()), by the layer's rule of who goes first.
 //
 // The table knows files only by the key the backend gives (fs_key_t) and handles only by the
 // ticket it gave each at open (fs_ticket_t). Both types are in fs_types.h, so that fs.h's
@@ -78,6 +79,15 @@ void fs_table_give_way(fs_key_t key);
 // revoked holds it. Readers that stood aside without being revoked still read the file, so they
 // count; revoked ones never read it again, and yielding ones don't count.
 bool fs_table_busy(fs_key_t key);
+
+// The readers that fs_table_busy() counts, and whether the file has a writer: whether taking some
+// of them (fs_table_take()) is enough for a change to go ahead.
+unsigned fs_table_readers(fs_key_t key);
+bool fs_table_written(fs_key_t key);
+
+// One reader is revoked by itself, for a change that goes before it: the layer knows whose it is.
+// Nothing for a writer's ticket, a yielding reader's, or one revoked already.
+void fs_table_take(fs_ticket_t *t);
 
 // About one handle: whether it has stood aside (fs_table_yield() since its open, revoked or
 // not), and whether it was revoked. A writer's ticket, one not held, and one from before a reset

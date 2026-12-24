@@ -254,8 +254,8 @@ An enum of SOS's own, one cause per code, with `fs_strerror()`: `FS_NOENT`, `FS_
 `FS_STALE` (the card changed under the handle), `FS_CORRUPT`, `FS_ROFS` (over ext4, after an
 error while writing: decisions §12, 32 and 34), and two more (decision §12, 16):
 `FS_NOPATH` (a directory on the way is missing: "no such directory", which three messages say
-and three callers act on) and `FS_REVOKED` (a reader of a log file that was rotated: "the log
-file was rotated: open it again"). This ends #357 §5: `FR_DENIED` meaning three things.
+and three callers act on) and `FS_REVOKED` (a reader whose file was taken, §4.3: "the file
+was changed or removed meanwhile: open it again"). This ends #357 §5: `FR_DENIED` meaning three things.
 `fs_strerror()` keeps the words `files_error()` has today. The FatFs backend maps `FRESULT` as
 well as it can and asks again where one code hides two causes:
 
@@ -292,7 +292,8 @@ files without the layer, so the table sees only part of what FatFs sees and refu
 FatFs would allow. Over lwext4 the table is all there is.
 
 - **Opening** for writing a file that is open, or opening a file that is open for writing:
-  `FS_BUSY`. That is `FR_LOCKED`'s meaning today, and callers already handle it.
+  `FS_BUSY`. That is `FR_LOCKED`'s meaning today, and callers already handle it. The rules
+  below say which readers give way instead.
 - **Removing or renaming over an open file:** `FS_BUSY`. lwext4 would free the inode under the
   handle (§2).
 - **Readers give way to the log** (decision §12, 17). Today `logreaders.c` records every
@@ -304,6 +305,20 @@ FatFs would allow. Over lwext4 the table is all there is.
   first time one forgot it. Over FatFs the link-time wraps go on doing the work for every
   reader, moved or not, until phase 4 deletes them with FatFs (§6); over lwext4 the rule is the
   table's alone.
+- **Readers give way to root, the system and the file's owner** (decision §12, 53). A change by one
+  of them goes ahead while other ordinary users read the file: an open to write, a remove, a rename
+  from or over it, and root's `chown`. The readers' next read or seek says `FS_REVOKED`, and they
+  can open the name again.
+  - **Who doesn't give way:** a writer; root's and the system's readers; the owner's own, to the
+    owner. One of them is enough for `FS_BUSY`, and then the others read on too.
+  - **Who gets no more than before:** somebody who may change the file but doesn't own it (through its
+    group, its mode, or a directory anybody may write in).
+  - **A refused change interrupts nobody.** The test of the caller's rights comes first, and a remove, a
+    rename or a `chown` takes the file from its readers only once it is made. An open to write takes it
+    just before the backend's open, which may empty the file; if the card fails there, the readers
+    have lost it all the same.
+  - **What readers see:** a command and a script get the message, an SFTP transfer fails, `more` says
+    that a read failed. The handle counts as open until it is closed, for `sd unmount` too.
 - **A reader may offer to give way** (`FS_O_YIELD`, for the web server: httpd.md §6). It never makes
   anyone else's call `FS_BUSY`. A writer's open, a remove or a rename that goes ahead revokes it, as
   a log's rotation does, and it can open the name again. This is a courtesy, asked for by the
@@ -2032,6 +2047,9 @@ On phase 4's plan (§17, 2026-12-16):
     the card with the mount. Lost with it: `ext4 set` (a cache size, a budget or write-back
     tried without a rebuild) and `ext4 raw` (the card path timed with no file system); a later
     measurement that wants one adds it as a setting of the backend.
+53. **Ordinary readers give way to root, the system and the file's owner** (§4.3; 2026-12-24). A user who
+    keeps a file open to read doesn't stop its owner or root from changing it. The reader gets
+    `FS_REVOKED` and can open the file again.
 
 Earlier (2026-12-10): lwext4 is the card's file system for the user model; the configuration in
 flash stays the sealed record, not littlefs.

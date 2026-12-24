@@ -71,6 +71,10 @@ The calls of `fs.h`, over one backend at a time (`fs_backend.h`), chosen at run 
   open in the table before the backend creates or empties anything. With nothing open it skips
   that lookup, which costs a directory search. A remove or rename (either name) of an open file
   is `FS_BUSY`. The table is the only referee: lwext4 has no lock of its own.
+- **Who goes first:** root, the system and the file's owner change a file while other ordinary users
+  read it (`may_take()`); the readers' next read or seek says `FS_REVOKED`. Root's and the system's
+  readers, the owner's own to the owner, and any writer still make it `FS_BUSY`. A remove, rename or
+  `chown` that is refused takes nothing from anyone (`changed()`).
 - **The log's rule:** before an open for writing, a remove, a rename (its source) or a truncate
   of a path in `/sys/log`, the file's readers give way (`fs_table_yield()`): an append lets them
   read on, anything else revokes them, and their next read, seek or `fs_gets()` says

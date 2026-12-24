@@ -18,6 +18,7 @@
 #include <string.h>
 
 #include "fs/fs.h"
+#include "fs/fs_table.h"
 #include "fs/fs_vol.h"
 
 #include "test.h"
@@ -961,7 +962,8 @@ TEST(set_mode_rights) {
     CHECK_EQ(fs_close(&f), FS_OK);
 }
 
-// chown is root's, and refused as busy for a file open anywhere.
+// chown is root's, and refused as busy for a file that is open, but for other users' readers
+// (readers_give_way_to_root_and_the_owner).
 TEST(set_owner_rights) {
     setup();
     CHECK_EQ(make_file(&ALICE, "/a", 0), FS_OK);
@@ -972,7 +974,7 @@ TEST(set_owner_rights) {
     CHECK_EQ(stat_of("/a").uid, 1002);
     CHECK_EQ(stat_of("/a").gid, 1001);
     fs_file_t f;
-    CHECK_EQ(fs_open(&f, &BOB, "/a", FS_O_READ), FS_OK);       // open to read is busy too
+    CHECK_EQ(fs_open(&f, &ROOT_1000, "/a", FS_O_READ), FS_OK);  // root's own reader is busy too
     CHECK_EQ(fs_set_owner(&FS_ROOT, "/a", 0, 0), FS_BUSY);
     CHECK_EQ(stat_of("/a").uid, 1002);
     CHECK_EQ(fs_close(&f), FS_OK);
@@ -1594,6 +1596,135 @@ static void check_revoked(fs_file_t *r) {
     CHECK_EQ(fs_close(r), FS_OK);
 }
 
+// --- who goes first (ext4.md §4.3) ---
+
+// The changes a file's readers can stand in the way of. All but the chown need no more than the
+// owner's rights.
+enum { CUT_IT, APPEND_TO_IT, REMOVE_IT, MOVE_IT, REPLACE_IT, CHOWN_IT, HOWS };
+
+static fs_err_t change_f(const fs_cred_t *who, int how) {
+    fs_file_t w;
+    fs_err_t err;
+    switch (how) {
+    case CUT_IT:
+    case APPEND_TO_IT:
+        err = fs_open(&w, who, "/w/f", FS_O_WRITE | (how == CUT_IT ? FS_O_CREATE | FS_O_TRUNC
+                                                                  : FS_O_APPEND));
+        return err == FS_OK ? fs_close(&w) : err;
+    case REMOVE_IT:
+        return fs_remove(who, "/w/f");
+    case MOVE_IT:
+        return fs_rename(who, "/w/f", "/w/moved", 0);
+    case REPLACE_IT:
+        return fs_rename(who, "/w/new", "/w/f", FS_RENAME_REPLACE);
+    default:
+        return fs_set_owner(who, "/w/f", 1002, 1002);
+    }
+}
+
+// Alice's file, world-readable, in a directory where anybody may do anything; and a new one.
+static void alices_file(void) {
+    setup();
+    CHECK_EQ(fs_mkdir(&FS_ROOT, "/w"), FS_OK);
+    CHECK_EQ(fs_set_mode(&FS_ROOT, "/w", 0777), FS_OK);
+    CHECK_EQ(make_file(&ALICE, "/w/f", 0), FS_OK);
+    CHECK_EQ(make_file(&ALICE, "/w/new", 0), FS_OK);
+}
+
+static void reads_on(fs_file_t *r) {
+    char b[4];
+    size_t n;
+    CHECK_EQ(fs_seek(r, 0), FS_OK);
+    CHECK_EQ(fs_read(r, b, sizeof b, &n), FS_OK);
+}
+
+// Another user's readers lose the file to root, the system and the owner, whatever the change,
+// and nothing of them is left in the table; the name can be opened again.
+TEST(readers_give_way_to_root_and_the_owner) {
+    const fs_cred_t *const whos[] = { &FS_ROOT, &FS_SYSTEM, &ALICE };
+    for (int w = 0; w < 3; w++) {
+        for (int how = 0; how < HOWS; how++) {
+            if (whos[w] == &ALICE && how == CHOWN_IT)
+                continue;
+            alices_file();
+            fs_file_t r1, r2, other;
+            CHECK_EQ(fs_open(&r1, &BOB, "/w/f", FS_O_READ), FS_OK);
+            CHECK_EQ(fs_open(&r2, &FS_USER, "/w/f", FS_O_READ), FS_OK);
+            CHECK_EQ(fs_open(&other, &BOB, "/w/new", FS_O_READ), FS_OK);
+            if (how == REPLACE_IT)
+                CHECK_EQ(fs_close(&other), FS_OK);
+            CHECK_EQ(change_f(whos[w], how), FS_OK);
+            check_revoked(&r1);
+            if (how != REPLACE_IT) {
+                reads_on(&other);           // a file nobody changed
+                CHECK_EQ(fs_close(&other), FS_OK);
+            }
+            fs_file_t again;
+            CHECK_EQ(fs_open(&again, &BOB, "/w/f", FS_O_READ),
+                     how == REMOVE_IT || how == MOVE_IT ? FS_NOENT : FS_OK);
+            fs_close(&again);
+            check_revoked(&r2);
+            CHECK_EQ(fs_table_in_use(), 0);
+        }
+    }
+}
+
+// Who doesn't give way: root's and the system's readers, the owner's to the owner, and any reader to
+// somebody who may write the file but doesn't own it. Then the others read on too.
+TEST(readers_that_hold_their_file) {
+    const struct {
+        const fs_cred_t *reader, *who;
+    } t[] = {
+        { &FS_ROOT, &FS_ROOT }, { &FS_ROOT, &FS_SYSTEM }, { &FS_SYSTEM, &FS_ROOT },
+        { &FS_ROOT, &ALICE }, { &FS_SYSTEM, &ALICE }, { &ALICE, &ALICE },
+        { &ALICE, &BOB }, { &FS_USER, &BOB },
+    };
+    for (size_t i = 0; i < sizeof t / sizeof t[0]; i++) {
+        for (int how = 0; how < CHOWN_IT; how++) {
+            alices_file();
+            CHECK_EQ(fs_set_mode(&ALICE, "/w/f", 0666), FS_OK);
+            fs_file_t r, bob;
+            CHECK_EQ(fs_open(&r, t[i].reader, "/w/f", FS_O_READ), FS_OK);
+            CHECK_EQ(fs_open(&bob, &BOB, "/w/f", FS_O_READ), FS_OK);
+            CHECK_EQ(change_f(t[i].who, how), FS_BUSY);
+            reads_on(&r);
+            reads_on(&bob);
+            CHECK_EQ(fs_close(&r), FS_OK);
+            CHECK_EQ(fs_close(&bob), FS_OK);
+        }
+    }
+}
+
+// A writer holds its file against everyone, root too.
+TEST(a_writer_gives_way_to_nobody) {
+    for (int how = 0; how < HOWS; how++) {
+        alices_file();
+        fs_file_t w;
+        CHECK_EQ(fs_open(&w, &ALICE, "/w/f", FS_O_WRITE), FS_OK);
+        CHECK_EQ(change_f(&FS_ROOT, how), FS_BUSY);
+        CHECK_EQ(fs_close(&w), FS_OK);
+    }
+}
+
+// A change that is refused interrupts nobody.
+TEST(a_refused_change_leaves_the_readers) {
+    alices_file();
+    fs_file_t r, n;
+    CHECK_EQ(fs_open(&r, &BOB, "/w/f", FS_O_READ), FS_OK);
+    CHECK_EQ(fs_rename(&ALICE, "/w/f", "/w/new", 0), FS_EXIST);     // the name is taken
+    CHECK_EQ(fs_rename(&FS_ROOT, "/w/f", "/none/f", 0), FS_NOPATH);
+    CHECK_EQ(fs_open(&n, &FS_ROOT, "/w/new", FS_O_READ), FS_OK);
+    CHECK_EQ(fs_rename(&ALICE, "/w/f", "/w/new", FS_RENAME_REPLACE), FS_BUSY);  // root reads it
+    CHECK_EQ(fs_close(&n), FS_OK);
+    CHECK_EQ(fs_set_mode(&FS_ROOT, "/w", 0755), FS_OK);
+    CHECK_EQ(fs_remove(&ALICE, "/w/f"), FS_ACCES);                  // the owner, but no right there
+    CHECK_EQ(fs_set_mode(&FS_ROOT, "/w/f", 0444), FS_OK);
+    CHECK_EQ(fs_open(&n, &ALICE, "/w/f", FS_O_WRITE), FS_ACCES);
+    reads_on(&r);
+    CHECK_EQ(fs_close(&r), FS_OK);
+    CHECK_EQ(fs_table_in_use(), 0);
+}
+
 // A reader that yields (FS_O_YIELD) stands in nobody's way: whoever takes its file revokes it.
 TEST(yielding_reader_gives_way) {
     setup();
@@ -1995,14 +2126,14 @@ TEST(log_change_with_every_slot_taken) {
     }
 }
 
-// Outside /sys/log, readers hold their file as any open does.
+// Outside /sys/log, readers hold their file as any open does (root's here: a user's gives way).
 TEST(log_rule_only_in_log_dir) {
     static const char *const paths[] = { "/sys/other.log", "/var/log/sos.log", "/log/sos.log" };
     for (size_t i = 0; i < sizeof paths / sizeof paths[0]; i++) {
         setup();
         put(paths[i], "x\n");
         fs_file_t r, w;
-        CHECK_EQ(fs_open(&r, &FS_USER, paths[i], FS_O_READ), FS_OK);
+        CHECK_EQ(fs_open(&r, &FS_ROOT, paths[i], FS_O_READ), FS_OK);
         CHECK_EQ(fs_open(&w, &FS_SYSTEM, paths[i], FS_O_WRITE | FS_O_APPEND), FS_BUSY);
         CHECK_EQ(fs_remove(&FS_SYSTEM, paths[i]), FS_BUSY);
         CHECK_EQ(fs_rename(&FS_SYSTEM, paths[i], "/sys/moved", 0), FS_BUSY);
@@ -2302,7 +2433,7 @@ TEST(strerror_words) {
     CHECK(!strcmp(fs_strerror(FS_NOPATH), "no such directory"));
     CHECK(!strcmp(fs_strerror(FS_BUSY), "in use by another command"));
     CHECK(!strcmp(fs_strerror(FS_NOSPC), "the card is full"));
-    CHECK(!strcmp(fs_strerror(FS_REVOKED), "the log file was rotated: open it again"));
+    CHECK(!strcmp(fs_strerror(FS_REVOKED), "the file was changed or removed meanwhile: open it again"));
     CHECK(!strcmp(fs_strerror(FS_ACCES), "permission denied"));
     CHECK(!strcmp(fs_strerror(FS_NOEXEC), "not marked to run: chmod +x"));
     CHECK(!strcmp(fs_strerror(FS_NOTEMPTY), "directory not empty"));
@@ -2596,6 +2727,10 @@ TEST_MAIN(
 #endif
     RUN(table_empty_skips_lookup);
     RUN(log_append_reads_on);
+    RUN(readers_give_way_to_root_and_the_owner);
+    RUN(readers_that_hold_their_file);
+    RUN(a_writer_gives_way_to_nobody);
+    RUN(a_refused_change_leaves_the_readers);
     RUN(yielding_reader_gives_way);
     RUN(log_rename_revokes);
     RUN(log_rename_onto_log_revokes_none);
