@@ -364,8 +364,10 @@ prompt is `shell_prompt()` (`sos# ` for root, `sos> ` otherwise).
 
 Put its code in the subsystem it drives, exported through that subsystem's header, and add it
 to `commands[]` and to `help` in `shell.c`, and a man page (`docs/commands.md` is generated from
-them). Commands that change the configuration call `shell_require_root()` and
-`shell_save_settings()`. Give it the
+them). Commands that change the configuration call `shell_require_root()`, then
+`settings_change()` or `settings_set()` (`core/settings.h`), and give what it returns to
+`shell_change_failed()`. One that asks something first, or does more than save, gets the flag
+`SHELL_SAVES`: the shell refuses it while nothing can be saved. Give it the
 subcommand words its parser takes, so Tab offers them (`SHELL_ROOT` on those only root may run,
 `SHELL_CONSOLE` on those only the console may; `tests/test_gates.c` counts every gate and must be
 told when you add one), `SHELL_PATH` where it takes paths on the SD card (`SHELL_DIR`: directories; such a

@@ -109,6 +109,10 @@ static const login_hooks_t hooks_hold = {
 // heaptag.c's heap_alloc_reserved() asks this (core/heap.c's on the board).
 static size_t heap_free_now = 1u << 30;
 #include "core/heap.h"
+#include "core/settings.h"
+
+// The settings can be saved (shell_dispatch() asks).
+const char *settings_may_save(void) { return NULL; }
 size_t heap_free(void) { return heap_free_now; }
 
 

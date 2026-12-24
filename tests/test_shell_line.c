@@ -10,6 +10,7 @@
 #include <stdlib.h>
 
 #include "core/heap.h"
+#include "core/settings.h"
 #include "core/heaptag.h"
 #ifdef SOS_SHELL_PSRAM
 #include "core/psheap.h"
@@ -9314,6 +9315,8 @@ TEST(a_script_runs_what_the_users_rights_allow) {
 // after it, flagged SHELL_ROOT or SHELL_CONSOLE is refused to a shell without that right before
 // its body runs. A table of the three kinds of word, run as the three actors: the console, root
 // over SSH and an ordinary user.
+static const char *cant_save;
+const char *settings_may_save(void) { return cant_save; }
 static void dispatch_body(shell_t *s, int argc, char **argv) {
     shell_printf(s, "<ran");
     for (int i = 0; i < argc; i++)
@@ -9323,13 +9326,49 @@ static void dispatch_body(shell_t *s, int argc, char **argv) {
 static const shell_word_t dispatch_sub[] = {
     {"read", NULL, 0}, {"change", NULL, SHELL_ROOT}, {"wipe", NULL, SHELL_CONSOLE},
     {"deep", (const shell_word_t[]){{"more", NULL, SHELL_ROOT}, {NULL, NULL, 0}}, 0},
+    {"add", NULL, SHELL_ROOT | SHELL_SAVES},
     {NULL, NULL, 0}};
 static const shell_cmd_t dispatch_cmds[] = {
+    {"savec", NULL, dispatch_body, NULL, SHELL_SAVES},
     {"anyc", NULL, dispatch_body, dispatch_sub, 0},
     {"rootc", NULL, dispatch_body, NULL, SHELL_ROOT},
     {"consolec", NULL, dispatch_body, NULL, SHELL_CONSOLE},
     {NULL, NULL, NULL, NULL, 0}};
 static const shell_cmd_t *const dispatch_tables[] = {dispatch_cmds, NULL};
+
+// A word flagged SHELL_SAVES: refused with the reason while nothing can be saved, and only then;
+// a shell without the right to it hears about that instead.
+TEST(the_dispatch_refuses_what_could_not_be_saved) {
+    static const struct {
+        const char *line, *says;
+    } rows[] = {{"anyc add bob", "anyc add: on trial"}, {"savec x", "savec: on trial"},
+                {"anyc read", "<ran anyc read>"}, {"anyc change", "<ran anyc change>"}};
+    for (unsigned i = 0; i < 2 * sizeof(rows) / sizeof(rows[0]); i++) {
+        cant_save = i % 2 ? NULL : "on trial";
+        start_as(&io_admin, 0, "root");
+        clear_out();
+        char text[48], *argv[8];
+        snprintf(text, sizeof(text), "%s", rows[i / 2].line);
+        int argc = 0;
+        for (char *w = strtok(text, " "); w && argc < 7; w = strtok(NULL, " "))
+            argv[argc++] = w;
+        argv[argc] = NULL;
+        CHECK(shell_dispatch(&sh, dispatch_tables, argc, argv));
+        CHECK_HAS(cant_save ? rows[i / 2].says : "<ran");
+        if (cant_save && i / 2 < 2)
+            CHECK_LACKS("<ran");
+        shell_end(&sh);
+    }
+    cant_save = "on trial";
+    start_as(&io_noterm, 1000, "alice");
+    clear_out();
+    char a[] = "anyc", b[] = "add", *argv[] = {a, b, NULL};
+    CHECK(shell_dispatch(&sh, dispatch_tables, 2, argv));
+    CHECK_HAS("needs root");
+    CHECK_LACKS("on trial");
+    shell_end(&sh);
+    cant_save = NULL;
+}
 
 TEST(the_dispatch_refuses_a_word_the_shell_has_no_right_to) {
     static const struct {
@@ -11239,6 +11278,7 @@ TEST_MAIN(
     RUN(a_script_runs_what_the_users_rights_allow);
     RUN(tab_follows_the_users_rights_and_the_channels);
     RUN(the_dispatch_refuses_a_word_the_shell_has_no_right_to);
+    RUN(the_dispatch_refuses_what_could_not_be_saved);
     RUN(a_script_changed_while_running_stops);
     RUN(scripts_nest_four_deep_at_most);
     RUN(ctrl_c_and_kill_stop_a_script_at_its_line);

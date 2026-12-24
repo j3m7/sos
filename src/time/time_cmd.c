@@ -49,8 +49,8 @@ static void cmd_time_auto(shell_t *sh, const char *value) {
             return;
         }
     }
-    settings()->ntp_sync_hours = (uint16_t)hours;
-    shell_save_settings(sh);
+    if (shell_change_failed(sh, settings_set(ntp_sync_hours, (uint16_t)hours)))
+        return;
     if (hours)
         shell_log_change(sh, "config: ntp sync every %lu h", hours);
     else
@@ -83,8 +83,8 @@ static void cmd_time_cal(shell_t *sh, const char *value) {
         shell_job_failed(sh);
         return;
     }
-    settings()->rtc_offset = (int8_t)steps;
-    shell_save_settings(sh);
+    if (shell_change_failed(sh, settings_set(rtc_offset, (int8_t)steps)))
+        return;
     bool applied = timesync_apply_cal();
     timesync_cal_str(cal, sizeof(cal));
     shell_log_change(sh, "config: rtc calibration %s", cal);
@@ -111,19 +111,19 @@ static void cmd_time_server(shell_t *sh, const char *value) {
     }
     if (!shell_require_root(sh))
         return;
-    sos_config_t *c = settings();
-    if (!strcmp(value, "default")) {
-        c->ntp_server[0] = '\0';
-    } else {
+    const sos_config_t *c = settings();
+    char server[sizeof(c->ntp_server)] = {0};       // empty: the default
+    if (strcmp(value, "default")) {
         const char *err = config_check_ntp_server(value);
         if (err) {
             shell_eprintf(sh, "not changed: %s\n", err);
             shell_job_failed(sh);
             return;
         }
-        snprintf(c->ntp_server, sizeof(c->ntp_server), "%s", value);
+        snprintf(server, sizeof(server), "%s", value);
     }
-    shell_save_settings(sh);
+    if (shell_change_failed(sh, settings_set_array(ntp_server, server)))
+        return;
     shell_log_change(sh, "config: nts server set to '%s'",
                      c->ntp_server[0] ? c->ntp_server : SOS_NTS_SERVER);
     show_ntp_server(sh);

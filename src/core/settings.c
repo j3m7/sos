@@ -10,11 +10,13 @@
 #include "hardware/flash.h"
 #include "pico/stdlib.h"
 
+#include "core/config_priv.h"
 #include "core/featstore.h"
 #include "core/flashlayout.h"
 #include "core/flashop.h"
 #include "core/flashslot.h"
 #include "core/health.h"
+#include "core/heaptag.h"
 #include "core/keyprov.h"
 #include "core/log.h"
 #include "core/pwverify.h"
@@ -51,7 +53,7 @@ static bool flash_slot_write(void *ctx, unsigned slot, const void *data, size_t 
 // board runs: every save needs it. Nothing copies it elsewhere.
 static seal_ctx_t seal = { .random = random_bytes };
 
-// The health check that stopped the last save (settings_save_refused), or NULL.
+// The health check that stopped the last save, or NULL.
 static const char *save_refused;
 
 // Sealing is new encrypted data: refused while a check holding HEALTH_GATE_CRYPTO fails
@@ -122,7 +124,7 @@ bool settings_console_has_password(void) {
     return live.console_iterations != 0;
 }
 
-const char *settings_console_set_password(const char *password) {
+const char *settings_console_set_password(sos_config_t *cfg, const char *password) {
     const char *err = config_check_console_password(password);
     if (err)
         return err;
@@ -150,9 +152,9 @@ const char *settings_console_set_password(const char *password) {
     // How long one check of this password costs (the same derivation), for tuning the count.
     log_msg(SOS_LOG_AUTH | SOS_LOG_INFO, "config: password verifier made in %lu ms (%u iterations)",
             (unsigned long)((time_us_64() - t0) / 1000), (unsigned)SOS_CONSOLE_PW_ITERATIONS);
-    live.console_iterations = SOS_CONSOLE_PW_ITERATIONS;
-    memcpy(live.console_salt, salt, sizeof(salt));
-    memcpy(live.console_verifier, verifier, sizeof(verifier));
+    cfg->console_iterations = SOS_CONSOLE_PW_ITERATIONS;
+    memcpy(cfg->console_salt, salt, sizeof(salt));
+    memcpy(cfg->console_verifier, verifier, sizeof(verifier));
     keyprov_wipe(verifier, sizeof(verifier));   // not a memset the compiler may drop (F200)
     return NULL;
 }
@@ -189,7 +191,7 @@ void settings_console_check_abort(void) {
 static void take_provisioned_password(void) {
     if (!live.console_password[0])
         return;
-    const char *err = settings_console_set_password(live.console_password);
+    const char *err = settings_console_set_password(&live, live.console_password);
     memset(live.console_password, 0, sizeof(live.console_password));
     if (err)
         log_msg(SOS_LOG_AUTH | SOS_LOG_ERR,
@@ -201,19 +203,23 @@ static void take_provisioned_password(void) {
 
 // --- owner secret ------------------------------------------------------------------------------------
 
-bool settings_has_owner_secret(void) {
-    for (unsigned i = 0; i < sizeof(live.owner_secret); i++)
-        if (live.owner_secret[i])
+static bool has_owner(const sos_config_t *cfg) {
+    for (unsigned i = 0; i < sizeof(cfg->owner_secret); i++)
+        if (cfg->owner_secret[i])
             return true;
     return false;
+}
+
+bool settings_has_owner_secret(void) {
+    return has_owner(&live);
 }
 
 // The save every path uses (#372): a configuration without an owner secret gets a new one, but
 // only kept if the save goes through (config_save_new_owner), and only when it can be stored
 // sealed. Making one is refused while a health check holding HEALTH_GATE_KEYS fails: then
 // nothing is saved, and save_refused names the check. "New owner" is logged only once stored.
-static bool save_with_owner(void) {
-    bool make = !settings_has_owner_secret() && seal.have_key;
+static bool save_with_owner(sos_config_t *cfg) {
+    bool make = !has_owner(cfg) && seal.have_key;
     if (make) {
         const char *held = health_keys_ready(HEALTH_GATE_KEYS);
         if (held) {
@@ -224,16 +230,53 @@ static bool save_with_owner(void) {
         }
     }
     bool made = false;
-    if (!config_save_new_owner(&store, &live, make ? random_bytes : NULL, NULL, &made))
+    if (!config_save_new_owner(&store, cfg, make ? random_bytes : NULL, NULL, &made))
         return false;
     if (made)
         log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE,
                 "config: this configuration is a new owner for encrypted SD "
                 "cards (cards encrypted under an earlier one stay locked)");
-    else if (make && !settings_has_owner_secret())
+    else if (make && !has_owner(cfg))
         log_msg(SOS_LOG_AUTH | SOS_LOG_ERR,
                 "config: making the owner secret failed (no random numbers)");
     return true;
+}
+
+static const char *refused_by(const char *check) {
+    static char why[64 + HEALTH_NAME_MAX];
+    snprintf(why, sizeof(why), "health check %s failed ('health' says why)", check);
+    return why;
+}
+
+const char *settings_may_save(void) {
+    if (flashop_holding())
+        return FLASHOP_HELD_TEXT;
+    if (!persistent)
+        return "the firmware leaves no room for the settings in flash";
+    if (!seal.have_key)
+        return "this board has no key to seal the settings with (see `rootsecret`)";
+    const char *check = health_gate(HEALTH_GATE_CRYPTO);
+    if (!check && !settings_has_owner_secret())
+        check = health_gate(HEALTH_GATE_KEYS);      // the save would make one
+    if (check)
+        return refused_by(check);
+    if (newer_in_both())
+        return "the saved settings are from newer firmware: flash that, or run 'config reset'";
+    return NULL;
+}
+
+// Write cfg, with an owner secret if it has none. NULL, or why it isn't saved.
+static const char *save(sos_config_t *cfg) {
+    save_refused = NULL;
+    const char *why = settings_may_save();
+    if (!why && !save_with_owner(cfg))
+        why = save_refused ? refused_by(save_refused) : "writing them to flash failed";
+    if (why)
+        log_msg(SOS_LOG_AUTH | (flashop_holding() ? SOS_LOG_WARNING : SOS_LOG_ERR),
+                "config: not saved: %s", why);
+    else
+        log_msg(SOS_LOG_AUTH | SOS_LOG_INFO, "config: saved");
+    return why;
 }
 
 // The record that was loaded, written again if it isn't as this firmware writes it.
@@ -255,7 +298,7 @@ static void store_again(void) {
         // (config_save does both). A plain record has no owner secret, so this configuration gets a
         // new one.
         save_refused = NULL;
-        if (save_with_owner())
+        if (save_with_owner(&live))
             log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE,
                     "config: the saved configuration was unsealed (older "
                     "firmware, or provisioning); it's now stored sealed");
@@ -269,7 +312,7 @@ static void store_again(void) {
         log_msg(SOS_LOG_AUTH | SOS_LOG_ERR,
                 "config: an unsealed configuration record is still in flash "
                 "(erasing it failed)");
-    if (sealed && (!settings_has_owner_secret() || upgrade) && settings_save() && upgrade)
+    if (sealed && (!settings_has_owner_secret() || upgrade) && !save(&live) && upgrade)
         log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE,
                 "config: saved again as format 3, schema %u", CONFIG_SCHEMA);
 }
@@ -406,34 +449,66 @@ void settings_init(void) {
             "config: none saved; run 'setup' on the console (or provision the board)");
 }
 
-sos_config_t *settings(void) {
+const sos_config_t *settings(void) {
     return &live;
 }
 
-bool settings_save(void) {
-    save_refused = NULL;
-    if (flashop_holding()) {
-        log_msg(SOS_LOG_AUTH | SOS_LOG_WARNING, "config: not saved: " FLASHOP_HELD_TEXT);
-        return false;
-    }
-    if (!save_with_owner()) {
-        if (save_refused)
-            log_msg(SOS_LOG_AUTH | SOS_LOG_ERR, "config: not saved: health check %s failed",
-                    save_refused);
-        else if (newer_in_both())
-            log_msg(SOS_LOG_AUTH | SOS_LOG_ERR,
-                    "config: not saved: both slots hold a configuration from newer firmware; "
-                    "flash newer firmware or run 'config reset'");
-        else
-            log_msg(SOS_LOG_AUTH | SOS_LOG_ERR, "config: saving to flash failed");
-        return false;
-    }
-    log_msg(SOS_LOG_AUTH | SOS_LOG_INFO, "config: saved");
-    return true;
+const char *settings_change(settings_change_fn fn, void *arg) {
+    const char *why = settings_may_save();
+    if (why)
+        return why;
+    // It holds the Wi-Fi passwords and the owner secret: never in PSRAM, and wiped.
+    sos_config_t *copy = heap_alloc_in(HEAP_SHELL, HEAP_INTERNAL, sizeof(*copy));
+    if (!copy)
+        return "not enough free memory";
+    *copy = live;
+    why = fn(copy, arg);
+    if (!why && !config_contents_valid(copy))
+        why = "a value is out of bounds";
+    if (!why)
+        why = save(copy);
+    if (!why)
+        live = *copy;
+    keyprov_wipe(copy, sizeof(*copy));
+    heap_release(HEAP_SHELL, copy);
+    return why;
 }
 
-const char *settings_save_refused(void) {
-    return save_refused;
+typedef struct { size_t offset, len; const void *from; } bytes_t;
+
+static const char *put_bytes(sos_config_t *cfg, void *arg) {
+    const bytes_t *b = arg;
+    memcpy((uint8_t *)cfg + b->offset, b->from, b->len);
+    return NULL;
+}
+
+const char *settings_set_bytes(size_t offset, const void *from, size_t len) {
+    return settings_change(put_bytes, &(bytes_t){offset, len, from});
+}
+
+static const char *as_it_is(sos_config_t *cfg, void *arg) {
+    (void)cfg;
+    (void)arg;
+    return NULL;
+}
+
+const char *settings_make_owner(void) {
+    if (settings_has_owner_secret())
+        return NULL;
+    const char *why = settings_change(as_it_is, NULL);      // every save makes a missing one
+    if (!why && !settings_has_owner_secret())
+        why = "no random numbers to make the owner secret with";
+    return why;
+}
+
+const char *settings_take_away(settings_change_fn fn, void *arg, bool *held) {
+    *held = false;
+    const char *why = fn(&live, arg);
+    if (why)
+        return why;
+    why = save(&live);
+    *held = why != NULL;
+    return why;
 }
 
 bool settings_was_reset(void) {

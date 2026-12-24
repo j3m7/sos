@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// What a command that needs rights says to a shell without them (shell.h, docs/design/users.md
-// §6.1, §12). Pure C over shell_is_root() and shell_is_console(), so the host tests run the same
+// What a command says when it is refused: to a shell without the rights (shell.h,
+// docs/design/users.md §6.1, §12), or for a setting that can't be saved. Pure C over shell_is_root() and shell_is_console(), so the host tests run the same
 // functions the commands call.
 //
 // A refusal says what would work: for what needs root, a login as root or the console; for what
@@ -46,4 +46,23 @@ bool shell_require_console(shell_t *sh) {
         return true;
     shell_refuse_console(sh, NULL);
     return false;
+}
+
+// --- a change that couldn't be saved (core/settings.h) ----------------------------------------------
+
+// A change that wasn't made fails the command (#477): a script checks the status.
+bool shell_change_failed(shell_t *sh, const char *why) {
+    if (!why)
+        return false;
+    shell_eprintf(sh, "not changed: %s\n", why);
+    shell_job_failed(sh);
+    return true;
+}
+
+bool shell_taken_away(shell_t *sh, const char *why, bool held) {
+    if (!held)
+        return !shell_change_failed(sh, why);
+    shell_eprintf(sh, "not saved: %s\ndone, but only until a restart brings it back\n", why);
+    shell_job_failed(sh);
+    return true;
 }

@@ -855,7 +855,7 @@ void keyprov_wipe(void *p, size_t len) {
         *v++ = 0;
 }
 
-sos_config_t *settings(void) {
+const sos_config_t *settings(void) {
     static sos_config_t cfg;                // no time zone: UTC
     return &cfg;
 }

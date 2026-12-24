@@ -40,12 +40,12 @@ static sos_config_t config;
 static char out[8192];
 static char errs[8192];
 static char logged[4096];
-static int saved, failed;
+static int failed;
 static bool is_admin;               // run() as the console, else as an ordinary user over SSH
 static shell_answer_fn pending_answer;
 static char asked[128];
 
-sos_config_t *settings(void) { return &config; }
+#include "settings_stub.h"
 
 static void add(char *dst, size_t size, const char *fmt, va_list ap) {
     size_t n = strlen(dst);
@@ -74,15 +74,6 @@ void log_msg(int priority, const char *fmt, ...) {
     strncat(logged, "\n", sizeof(logged) - strlen(logged) - 1);
 }
 void shell_job_failed(shell_t *sh) { (void)sh; failed++; }
-static bool on_trial;
-bool shell_refused_on_trial(shell_t *sh, const char *what) {
-    if (on_trial) {
-        shell_eprintf(sh, "%s: on trial\n", what);
-        shell_job_failed(sh);
-    }
-    return on_trial;
-}
-void shell_save_settings(shell_t *sh) { (void)sh; saved++; }
 void shell_ask(shell_t *sh, const char *prompt, bool secret, shell_answer_fn answer, void *arg) {
     (void)secret; (void)arg;
     snprintf(asked, sizeof(asked), "%s", prompt);
@@ -208,7 +199,7 @@ static void fresh(bool admin) {
     make_shells();
     config_defaults(&config);
     out[0] = errs[0] = logged[0] = '\0';
-    saved = failed = 0;
+    saves = failed = 0;
     is_admin = admin;
     pending_answer = NULL;
     asked[0] = '\0';
@@ -216,7 +207,7 @@ static void fresh(bool admin) {
 
 static void forget(void) {
     out[0] = errs[0] = logged[0] = '\0';
-    saved = failed = 0;
+    saves = failed = 0;
 }
 
 // Run a command line as the shell would: `cmd` is "user", "key", "group" or "id", `args` the rest (copied; the
@@ -254,14 +245,14 @@ TEST(user_lists_root_first) {
     run("user", "list");
     CHECK(strstr(out, "root"));
     CHECK_EQ(failed, 0);
-    CHECK_EQ(saved, 0);
+    CHECK_EQ(saves, 0);
 }
 
 TEST(user_add_makes_a_user_from_1000) {
     fresh(true);
     run("user", "add alice");
     CHECK_EQ(failed, 0);
-    CHECK_EQ(saved, 1);
+    CHECK_EQ(saves, 1);
     CHECK_EQ(config.user_count, 1);
     CHECK(!strcmp(config.users[0].name, "alice"));
     CHECK_EQ(config.users[0].uid, 1000);
@@ -286,14 +277,14 @@ TEST(user_add_and_del_are_console_only) {
     run("user", "add alice");
     CHECK_EQ(admin_refusals, 1);
     CHECK_EQ(config.user_count, 0);
-    CHECK_EQ(saved, 0);
+    CHECK_EQ(saves, 0);
     fresh(true);
     run("user", "add alice");
     is_admin = false;
     run("user", "del alice");
     CHECK_EQ(admin_refusals, 1);
     CHECK_EQ(config.user_count, 1);
-    CHECK_EQ(saved, 0);
+    CHECK_EQ(saves, 0);
     // Listing needs no gate.
     run("user", "");
     CHECK_EQ(admin_refusals, 0);
@@ -311,7 +302,7 @@ TEST(user_add_refuses_what_the_rule_refuses) {
         run("user", args);
         CHECK(said("not added"));
         CHECK_EQ(failed, 1);
-        CHECK_EQ(saved, 0);
+        CHECK_EQ(saves, 0);
         CHECK_EQ(config.user_count, 0);
     }
     run("user", "add alice");
@@ -339,7 +330,7 @@ TEST(user_usage) {
     CHECK(said("usage: user") && failed == 1);
     run("user", "alice");
     CHECK(said("usage: user") && failed == 1);
-    CHECK_EQ(saved, 0);
+    CHECK_EQ(saves, 0);
     CHECK_EQ(config.user_count, 0);
 }
 
@@ -352,7 +343,7 @@ TEST(user_del_removes_a_user_and_the_keys_only_it_had) {
     CHECK_EQ(config.key_count, 2);
     run("user", "del alice");
     CHECK_EQ(failed, 0);
-    CHECK_EQ(saved, 1);
+    CHECK_EQ(saves, 1);
     CHECK(said("removed user alice"));
     CHECK(said("1 key"));
     CHECK(said("files kept: /home/alice and whatever alice owned, shown as uid 1000"));
@@ -411,7 +402,7 @@ TEST(config_reset_stops_every_script_and_records_and_a_reused_uid_is_refused) {
     CHECK_EQ(failed, 1);
     CHECK(said("restart the board first"));
     CHECK_EQ(config.user_count, 0);
-    CHECK_EQ(saved, 0);
+    CHECK_EQ(saves, 0);
     no_record_uid = -1;
     run("user", "add carol");
     CHECK_EQ(failed, 0);
@@ -449,18 +440,28 @@ TEST(users_stay_as_they_are_on_trial) {
     fresh(true);
     run("user", "add alice");
     run("key", "add alice " KEY_A);
-    on_trial = true;
-    failed = 0;
-    run("user", "del alice");
-    CHECK_EQ(failed, 1);
-    CHECK(said("user del: on trial"));
-    CHECK(!said("removed"));
-    run("user", "add bob");
-    CHECK(said("user add: on trial"));
-    run("group", "add team");
-    CHECK(said("group add: on trial"));
+    cant_save = "on trial";             // with the shell's own refusal (SHELL_SAVES) not in the way
+    static const struct { const char *cmd, *args, *says; } rows[] = {
+        {"user", "del alice", "not removed: on trial"}, {"user", "add bob", "not added: on trial"},
+        {"group", "add team", "not added: on trial"}, {"key", "add root " KEY_A, "not added: on trial"}};
+    for (unsigned i = 0; i < sizeof(rows) / sizeof(rows[0]); i++) {
+        failed = 0;
+        logged[0] = '\0';
+        run(rows[i].cmd, rows[i].args);
+        CHECK_EQ(failed, 1);
+        CHECK(said(rows[i].says));
+        CHECK(!said("home") && !said("removed user") && !logged[0]);
+    }
     CHECK_EQ(config.group_count, 0);
-    on_trial = false;
+    CHECK_EQ(config.key_count, 1);
+    CHECK_EQ(config.keys[0].uid_count, 1);
+    // Taking a key away holds all the same, and says what a restart does.
+    failed = 0;
+    run("key", "del 1");
+    CHECK(said("only until a restart") && said("removed key 1") && failed == 1);
+    CHECK_EQ(config.key_count, 0);
+    cant_save = NULL;
+    run("key", "add alice " KEY_A);
     CHECK_EQ(config.user_count, 1);
     CHECK_EQ(config.key_count, 1);
 }
@@ -480,7 +481,7 @@ TEST(user_del_refuses_root_and_strangers) {
     CHECK(said("not removed") && failed == 1);
     run("user", "del nobody");
     CHECK(said("not removed") && failed == 1);
-    CHECK_EQ(saved, 0);
+    CHECK_EQ(saves, 0);
     CHECK_EQ(config.user_count, 1);
 }
 
@@ -510,7 +511,7 @@ TEST(key_add_with_a_line) {
     fresh(true);
     run("key", "add root " KEY_A);
     CHECK_EQ(failed, 0);
-    CHECK_EQ(saved, 1);
+    CHECK_EQ(saves, 1);
     CHECK_EQ(config.key_count, 1);
     CHECK_EQ(config.keys[0].uid_count, 1);
     CHECK_EQ(config.keys[0].uids[0], 0);
@@ -530,7 +531,7 @@ TEST(key_add_is_console_only) {
     run("key", "add root " KEY_A);
     CHECK_EQ(admin_refusals, 1);
     CHECK_EQ(config.key_count, 0);
-    CHECK_EQ(saved, 0);
+    CHECK_EQ(saves, 0);
     run("key", "del 1");
     CHECK_EQ(admin_refusals, 1);
     run("key", "del 1 root");
@@ -544,7 +545,7 @@ TEST(key_add_the_old_form_says_how_to_write_it) {
     CHECK(said("key add root,alice ssh-ed25519"));
     CHECK_EQ(failed, 1);
     CHECK_EQ(config.key_count, 0);
-    CHECK_EQ(saved, 0);
+    CHECK_EQ(saves, 0);
     run("key", "add");                              // nothing at all
     CHECK(said("usage: key add <users>") && failed == 1);
     run("key", "add ecdsa-sha2-nistp256 AAAA");
@@ -577,7 +578,7 @@ TEST(key_add_refuses_unknown_users_and_bad_lines) {
     run("key", "add root,alice " KEY_A);            // root is fine, alice is not: nothing happens
     CHECK(said("no user alice") && failed == 1);
     CHECK_EQ(config.key_count, 0);
-    CHECK_EQ(saved, 0);
+    CHECK_EQ(saves, 0);
     run("key", "add root,,root " KEY_A);
     CHECK(said("an empty name") && failed == 1);
     run("key", "add root, " KEY_A);                 // "root," then the key: an empty name
@@ -585,7 +586,7 @@ TEST(key_add_refuses_unknown_users_and_bad_lines) {
     run("key", "add root ssh-ed25519 AAAA");        // not a key
     CHECK(said("not added") && failed == 1);
     CHECK_EQ(config.key_count, 0);
-    CHECK_EQ(saved, 0);
+    CHECK_EQ(saves, 0);
 }
 
 TEST(key_add_without_a_line_asks_for_it) {
@@ -599,7 +600,7 @@ TEST(key_add_without_a_line_asks_for_it) {
     answer_question(line);
     CHECK_EQ(config.key_count, 1);
     CHECK_EQ(config.keys[0].uid_count, 2);
-    CHECK_EQ(saved, 1);
+    CHECK_EQ(saves, 1);
     // An unknown user is found before the question.
     pending_answer = NULL;
     run("key", "add nobody");
@@ -632,7 +633,7 @@ TEST(a_second_key_add_is_refused_while_the_first_is_asking) {
     CHECK(said("key add: busy: console has a question open: try again when it is answered"));
     CHECK_EQ(failed, 1);
     CHECK(console2_sh.ask.fn == NULL);
-    CHECK_EQ(saved, 0);
+    CHECK_EQ(saves, 0);
     char line[] = KEY_A;
     answer_question(line);                          // the first's, to the first's user
     CHECK_EQ(config.key_count, 1);
@@ -695,13 +696,13 @@ TEST(key_trusted_twice_gains_the_users) {
     // The log names the user the key gained, not the one it had.
     CHECK(strstr(logged, " laptop), by root on the console\n"));
     CHECK(strstr(logged, "trusted key also listed for alice (SHA256:fp"));
-    CHECK_EQ(saved, 1);
+    CHECK_EQ(saves, 1);
     run("key", "add root,alice " KEY_A);            // nothing new: still one key, both users
     CHECK_EQ(config.key_count, 1);
     CHECK_EQ(config.keys[0].uid_count, 2);
     CHECK(said("nothing changed"));
     CHECK_EQ(failed, 0);
-    CHECK_EQ(saved, 0);                             // not saved, not logged
+    CHECK_EQ(saves, 0);                             // not saved, not logged
     CHECK_EQ(logged[0], 0);
 }
 
@@ -728,7 +729,7 @@ TEST(key_del_removes_a_key) {
     run("key", "add root " KEY_B);
     run("key", "del 1");
     CHECK_EQ(failed, 0);
-    CHECK_EQ(saved, 1);
+    CHECK_EQ(saves, 1);
     CHECK_EQ(config.key_count, 1);
     CHECK(!strcmp(config.keys[0].comment, "desk"));
     CHECK(said("removed key 1"));
@@ -750,7 +751,7 @@ TEST(key_del_of_one_user) {
     run("key", "add root,alice " KEY_A);
     run("key", "del 1 alice");
     CHECK_EQ(failed, 0);
-    CHECK_EQ(saved, 1);
+    CHECK_EQ(saves, 1);
     CHECK_EQ(config.key_count, 1);                  // root still has it
     CHECK_EQ(config.keys[0].uid_count, 1);
     CHECK_EQ(config.keys[0].uids[0], 0);
@@ -759,9 +760,9 @@ TEST(key_del_of_one_user) {
     CHECK(strstr(logged, "not listed for alice"));
     // It is not alice's now: refused, nothing saved.
     run("key", "del 1 alice");
-    CHECK(said("not listed for alice") && failed == 1 && saved == 0);
+    CHECK(said("not listed for alice") && failed == 1 && saves == 0);
     run("key", "del 1 nobody");
-    CHECK(said("not listed for nobody") && failed == 1 && saved == 0);
+    CHECK(said("not listed for nobody") && failed == 1 && saves == 0);
     CHECK_EQ(config.key_count, 1);
     // Root's, the last user: the key goes, with a warning.
     run("key", "del 1 root");
@@ -779,7 +780,7 @@ TEST(key_del_usage) {
         snprintf(args, sizeof(args), "del %s", bad[i]);
         run("key", args);
         CHECK(said("usage: key del") && failed == 1);
-        CHECK_EQ(saved, 0);
+        CHECK_EQ(saves, 0);
     }
     CHECK_EQ(config.key_count, 1);
     run("key", "frobnicate");
@@ -856,7 +857,7 @@ TEST(root_over_ssh_runs_what_the_console_runs_and_a_user_is_refused) {
         CHECK_EQ(refusals(), 0);
         CHECK(strcmp(before, console_after) != 0 || asked[0]);  // it changed something or asked
         bool console_asked = asked[0] != '\0';
-        int console_saved = saved;
+        int console_saved = saves;
         // Root over SSH: the same, and no refusal.
         gate_state();
         asked[0] = '\0';
@@ -865,7 +866,7 @@ TEST(root_over_ssh_runs_what_the_console_runs_and_a_user_is_refused) {
         CHECK_EQ(refusals(), 0);
         CHECK_EQ(failed, 0);
         CHECK(!strcmp(console_after, after));
-        CHECK_EQ(saved, console_saved);
+        CHECK_EQ(saves, console_saved);
         CHECK_EQ(asked[0] != '\0', console_asked);
         // An ordinary user: refused, nothing changed, nothing asked.
         gate_state();
@@ -873,7 +874,7 @@ TEST(root_over_ssh_runs_what_the_console_runs_and_a_user_is_refused) {
         run_as(&ssh_user_sh, gated[i].cmd, gated[i].args);
         CHECK_EQ(refusals(), 1);
         CHECK_EQ(failed, 1);
-        CHECK_EQ(saved, 0);
+        CHECK_EQ(saves, 0);
         CHECK(pending_answer == NULL);
         snapshot(after, sizeof(after));
         CHECK(strcmp(before, after) == 0);
@@ -882,7 +883,7 @@ TEST(root_over_ssh_runs_what_the_console_runs_and_a_user_is_refused) {
         console2_sh.uid = 1000;
         run_as(&console2_sh, gated[i].cmd, gated[i].args);
         CHECK_EQ(refusals(), 1);
-        CHECK_EQ(saved, 0);
+        CHECK_EQ(saves, 0);
     }
 }
 
@@ -979,7 +980,7 @@ TEST(group_lists_the_groups_to_everyone) {
         CHECK(strstr(out, "dev") < strstr(out, "ops"));        // in the order they were made
         CHECK_EQ(refusals(), 0);
         CHECK_EQ(failed, 0);
-        CHECK_EQ(saved, 0);
+        CHECK_EQ(saves, 0);
     }
     run("group", "list now");
     CHECK(said("usage: group") && failed == 1);
@@ -991,7 +992,7 @@ TEST(group_add_makes_a_group_from_the_uid_counter) {
     unsigned refreshed = groups_changed_count;
     run("group", "add dev");
     CHECK_EQ(failed, 0);
-    CHECK_EQ(saved, 1);
+    CHECK_EQ(saves, 1);
     CHECK_EQ(groups_changed_count, refreshed + 1);
     CHECK_EQ(config.group_count, 1);
     CHECK(!strcmp(config.groups[0].name, "dev"));
@@ -1018,7 +1019,7 @@ TEST(group_add_waits_for_a_restart_after_a_reset) {
     CHECK(said("not added: the configuration was reset in this run: restart the board first"));
     CHECK_EQ(config.group_count, 0);
     CHECK_EQ(config.next_uid, 0);                           // the counter didn't move
-    CHECK_EQ(saved, 0);
+    CHECK_EQ(saves, 0);
     CHECK_EQ(logged[0], 0);
     CHECK_EQ(groups_changed_count, refreshed);
     config_was_reset = false;                               // after the restart
@@ -1026,7 +1027,7 @@ TEST(group_add_waits_for_a_restart_after_a_reset) {
     CHECK_EQ(failed, 0);
     CHECK_EQ(config.group_count, 1);
     CHECK_EQ(config.groups[0].gid, 1000);
-    CHECK_EQ(saved, 1);
+    CHECK_EQ(saves, 1);
 }
 
 // A `user add` that fails (a bad name, a taken one) is no reset: `group add` still works.
@@ -1054,7 +1055,7 @@ TEST(group_add_refuses_what_the_rule_refuses) {
         run("group", args);
         CHECK(said("not added"));
         CHECK_EQ(failed, 1);
-        CHECK_EQ(saved, 0);
+        CHECK_EQ(saves, 0);
         CHECK_EQ(config.group_count, 0);
     }
     run("group", "add dev");
@@ -1085,7 +1086,7 @@ TEST(group_usage) {
         run("group", bad[i]);
         CHECK(said("usage: group"));
         CHECK_EQ(failed, 1);
-        CHECK_EQ(saved, 0);
+        CHECK_EQ(saves, 0);
         CHECK_EQ(refusals(), 0);
     }
     CHECK_EQ(config.group_count, 2);
@@ -1100,7 +1101,7 @@ TEST(group_changes_are_root_only) {
         run("group", forms[i]);
         CHECK_EQ(refusals(), 1);
         CHECK_EQ(failed, 1);
-        CHECK_EQ(saved, 0);
+        CHECK_EQ(saves, 0);
     }
     CHECK_EQ(config.group_count, 2);
     CHECK_EQ(config.groups[0].member_count, 1);
@@ -1145,14 +1146,14 @@ TEST(group_join_and_leave) {
     unsigned refreshed = groups_changed_count;
     run("group", "join dev bob carol");
     CHECK_EQ(failed, 0);
-    CHECK_EQ(saved, 1);
+    CHECK_EQ(saves, 1);
     CHECK_EQ(groups_changed_count, refreshed + 1);
     CHECK_EQ(config.groups[0].member_count, 3);
     CHECK(said("bob,carol joined dev"));
     CHECK(strstr(logged, "config: group dev: joined by bob,carol, by root on the console\n"));
     run("group", "leave dev alice bob");
     CHECK_EQ(failed, 0);
-    CHECK_EQ(saved, 1);
+    CHECK_EQ(saves, 1);
     CHECK_EQ(groups_changed_count, refreshed + 2);
     CHECK_EQ(config.groups[0].member_count, 1);
     CHECK_EQ(config.groups[0].members[0], 1004);            // carol
@@ -1180,7 +1181,7 @@ TEST(group_join_and_leave) {
         CHECK(said("not changed: "));
         CHECK(said(bad[i].why));
         CHECK_EQ(failed, 1);
-        CHECK_EQ(saved, 0);
+        CHECK_EQ(saves, 0);
         CHECK_EQ(logged[0], 0);
         CHECK_EQ(config.groups[0].member_count, 1);
         CHECK_EQ(config.groups[0].members[0], 1004);
@@ -1198,7 +1199,7 @@ TEST(group_del_removes_the_group_and_keeps_the_files) {
     unsigned refreshed = groups_changed_count;
     run("group", "del dev");
     CHECK_EQ(failed, 0);
-    CHECK_EQ(saved, 1);
+    CHECK_EQ(saves, 1);
     CHECK_EQ(groups_changed_count, refreshed + 1);
     CHECK_EQ(config.group_count, 1);
     CHECK(!strcmp(config.groups[0].name, "ops"));
@@ -1207,7 +1208,7 @@ TEST(group_del_removes_the_group_and_keeps_the_files) {
     CHECK(strstr(logged, "config: group removed (dev, gid 1002), 2 members, by root on the console\n"));
     CHECK_EQ(config.user_count, 2);                         // the users stay
     run("group", "del dev");
-    CHECK(said("not removed: there is no such group") && failed == 1 && saved == 0);
+    CHECK(said("not removed: there is no such group") && failed == 1 && saves == 0);
     run("group", "add dev");                                // a new group, a new gid
     CHECK_EQ(config.groups[1].gid, 1004);
 }
