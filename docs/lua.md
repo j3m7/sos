@@ -310,7 +310,7 @@ stopped. What a script writes is its user's (`ls -l`).
 | `sos.http.post(url, body [, opts])` | HTTPS POST of the string `body` |
 | `sos.http.head(url [, opts])` | HTTPS HEAD: the status and headers |
 | `sos.http.download(url, path [, opts])` | HTTPS GET into a file on the card (see [HTTPS](#https)) |
-| `sos.http.request(opts)` | any method: `opts.url` and `opts.method` (default `GET`, or `POST` with a body) |
+| `sos.http.request(opts)` | any method: `opts.url` and `opts.method` (default `GET`, or `POST` with a body). Options are read from the table itself: a metatable's `__index` isn't asked |
 | `sos.sensors()`, `sos.mem()`, `sos.version()` | tables about the board (see [Board health](#board-health)) |
 | `sos.reset_reason()`, `sos.glitch()`, `sos.wifi.status()`, `sos.health()` | the same |
 | `sos.reboot([why])` | restart the board, logging `why` and the script's name. Refused (`nil` and a message) until the board has been up 10 minutes: a normal restart runs `/var/lua/autorun.lua` again, so a script that reboots at once would loop. Only a script started by root's schedule (`cron`) or the boot (`/var/lua/autorun.lua`) may call it; any other gets an error |
