@@ -15,17 +15,26 @@ core 1: lua_core1.c                     core 0: lua_host.c (main loop)
 
 - **One request mailbox** (`lua_req`): core 1 fills in the request (`LR_LOG`, `LR_TIME`,
   `LR_READ`, `LR_WRITE`, `LR_LIST` (and `LR_DIR_CLOSE`), `LR_REMOVE`, `LR_MKDIR`, and `LR_HTTP_REQUEST`,
-  `LR_HTTP_READ`, `LR_HTTP_CLOSE` for `sos.http`), sets a flag, and waits. Core 0 answers, then
-  clears the flag.
+  `LR_HTTP_READ`, `LR_HTTP_CLOSE` for `sos.http`), adds one to its number (`seq`), and waits
+  until the answer (`lua_ans`) has the same number.
 - **A 2 KB output ring buffer** for the script's output.
+- **Each side writes its own memory** (docs/design/lua-arena.md §5.4). What core 1 writes is in one
+  linker section (`core/core1_statics.h`: `lua_req`, `lua_left`, `lua_out_head`, and the
+  statics of the files that run there, marked `CORE1_STATIC_LUA`). What core 0 writes is outside it
+  (`lua_job`, `lua_ans`, `lua_out_tail`), and core 1 only reads it. A static that code on core 1
+  writes needs the mark, and starts at 0.
+- **Core 0 takes nothing from core 1 on trust.** It copies a request once (`req_take()`), works on
+  the copy, and bounds lengths and strings, those in the payload too (`req_text()`). The one pointer
+  it follows is the body of a `sos.http` request, checked with `core1_owns()`; the rest of that
+  request is packed into the payload (`lua_http_ask.c`).
 - **Memory:** the mailbox's 4 KB payload and the output ring are one heap block (`lua` in
   `mem`), allocated by core 0 when a script starts and freed when it has ended. Core 0 sets the
   pointers before it starts the job and clears them only after core 1 has reported it done, so
   core 1 never sees them change. With no script running they cost nothing.
 - **The stop** that core 0 asks on Ctrl-C, or when the session ends, is the core 1 runner's
   (`core1_stop()`, `core1_stop_asked()` in `core/core1.h`).
-- **Hand-over:** one side writes the data, then sets the flag after a memory barrier
-  (`__dmb`); the other side sees the flag, then reads the data. `__sev`/`__wfe` wake the
+- **Hand-over:** one side writes the data, then its number after a memory barrier
+  (`__dmb`); the other side sees the number, then reads the data. `__sev`/`__wfe` wake the
   waiting core.
 
 ## `lua_core1.c`: the interpreter
@@ -139,14 +148,14 @@ core 1: lua_core1.c                     core 0: lua_host.c (main loop)
   will ask the entry's owner instead).
 - **The prompt** (`lua` alone) is a question (`shell_ask_eof`) whose answers are lines of Lua.
   Each line runs as a short shell job (`repl_step`): it hands the line to core 1
-  (`lua_job.repl_line`, then `repl_cmd`), shows the output, and asks again (`>` or `>>`).
+  (`lua_job.repl_line`, then one more on `repl_seq`), shows the output, and asks again (`>` or `>>`).
   Ctrl-C while a line runs sets `cancel` and goes back to the prompt at once; the next line waits
   until core 1 has stopped the old one, and its leftover output is dropped. Ctrl-D (`SHELL_EOF`)
   or `exit` sets `repl_quit`. If the owner's shell is neither answering the prompt nor running
   one of its jobs, its session has ended, and `lua_host_poll()` closes the prompt.
 - **Timers** (`sos.every`, `sos.after`, `sos.cancel`) are kept in a registry table, id ->
   `{fn, due, every}` (`time_us_64()` microseconds). `run_timers()` runs after the main chunk
-  returns: it waits for the earliest (checking `cancel` every 5 ms), runs it with the traceback
+  returns: it waits for the earliest (looking for a stop at each tick), runs it with the traceback
   handler, and reschedules a repeating one (skipping runs missed meanwhile). The script ends when
   no timers are left, when stopped, or when a callback raises an error.
 - **Core 1's side of the prompt** (`run_repl` in `lua_core1.c`) keeps one Lua state for the
@@ -367,7 +376,7 @@ begin, or when the script ends.
 `sos.hashfile` is the same request with a step of its own (`LUA_HASH_FILE`, the path in
 `lua_req.path`): core 0 opens the file the first time (`files_hold()`, so the card isn't
 formatted or unmounted under it), then each request reads and hashes 4 KB pieces through
-`lua_req.data` for up to 20 ms (`HASH_FILE_STEP_US`, `sums.c`'s step) and answers the bytes hashed,
+`lua_job.data` for up to 20 ms (`HASH_FILE_STEP_US`, `sums.c`'s step) and answers the bytes hashed,
 0 at the end. The bytes never go to core 1. Core 1 checks for Ctrl-C between requests; a hash
 left unfinished keeps its file open until the next begin, the end of the prompt line, or the
 end of the script (`lua_hash_drop()`). Hex and base64 (`lua_codec.c`) are pure C on core 1. Tested on the

@@ -32,6 +32,7 @@
 #include "core/rootsource.h"
 #include "core/consoleonly.h"
 #include "core/core1.h"
+#include "core/core1_tick.h"
 #include "core/cryptoheap.h"
 #if SOS_BOARD_PLUS2
 #include "core/psheap.h"
@@ -255,7 +256,7 @@ static volatile uint32_t core1_busy_us;     // added by the timer, taken by the 
 
 static bool core1_sample(repeating_timer_t *t) {
     (void)t;
-    if (core1_task.state == CORE1_RUNNING && core1_task.waiting == CORE1_WAIT_NONE)
+    if (core1_task.state == CORE1_RUNNING && core1_pulse.waiting == CORE1_WAIT_NONE)
         core1_busy_us += CORE1_SAMPLE_US;   // nothing interrupts this: the pass's take retries
     return true;
 }
@@ -361,6 +362,7 @@ int main(void) {
     settings_init();
     featstore_init();                   // the base of the key single features' settings have
     clocks_boot();                      // the system clock it says, before anything else is started
+    core1_tick_init();                  // core 1's timer alarm, before anything starts a task on it
     tzshow_source(saved_tz_rule);       // times on screen in the saved zone (#672)
     keysector_scrub_retired();          // an old firmware's SD device key, in the clear (#409)
     sensors_init();                     // a temperature, kept from before the detector is armed

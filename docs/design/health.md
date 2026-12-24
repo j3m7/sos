@@ -1429,7 +1429,7 @@ So the check's FAIL says what the user loses: scripts, until the call returns or
 
 **The heartbeat.** A new shared word pair in `lua_bridge.h`: `beats`, which core 1 increments in
 the hook (once per 50 ms tick since #1431, or every instruction after a stop) and in its own wait loops
-(`sos.sleep()`'s 5 ms loop, the timers' wait), and `waiting`, which core 1 sets while it waits
+(`sos.sleep()` and the timers' wait, woken every 50 ms), and `waiting`, which core 1 sets while it waits
 for core 0 (`request()`: an HTTP request, a ping of up to 100 s, a file read), for room in the
 output buffer, or for the prompt's next line, and clears after. One increment per hook call
 costs nothing measurable. Core 0's check reads `lua_job.state`, `lua_job.cancel`,

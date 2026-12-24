@@ -12,8 +12,8 @@
 // marked it over (CORE1_DONE), so core 1 never sees them change. Whether a script runs, the stop asked of it
 // (Ctrl-C, `lua stop`) and its heartbeat are the runner's (core/core1.h).
 //
-// Hand-over is with flags plus memory barriers (__dmb) and events (__sev/__wfe): one side fills
-// the data, then sets the flag; the other side sees the flag, then reads the data.
+// Hand-over is with counters plus memory barriers (__dmb) and events (__sev/__wfe): one side fills
+// the data, then moves its counter; the other side sees that, then reads the data.
 
 #ifndef SOS_LUA_BRIDGE_H
 #define SOS_LUA_BRIDGE_H
@@ -38,10 +38,17 @@
 #define LUA_REBOOT_WHY_MAX 100      // the most of sos.reboot()'s reason that's logged
 #define LUA_TIMESYNC_MIN_S 300      // sos.clock_sync(): at most one sync started per 5 minutes
 
+// Who writes what decides where it is (docs/design/lua-arena.md §5.4). What core 1 writes is in Lua's
+// part of core 1's statics (core/core1_statics.h): lua_left, lua_req, lua_out_head. What core 0
+// writes is not, so nothing on core 1 can change it once the rest of the memory is protected:
+// lua_job, lua_ans, lua_out_tail. A bug on core 1 can leave anything at all in the first kind and
+// in the two buffers, at any moment: core 0 copies what it is about to use once, checks the copy
+// and uses only that.
+
 // --- one script at a time -------------------------------------------------------------------
 
+// Core 0's: core 1 only reads it. Set before the start, but for the prompt's (repl_*).
 typedef struct {
-    // Set by core 0 before the start:
     const char *code;               // `lua -e` source (core 0 owns it), or NULL: run `path`
     size_t code_len;
     char path[LUA_PATH_MAX];        // script file (absolute)
@@ -60,30 +67,44 @@ typedef struct {
     uint32_t mem_limit;             // bytes the script may allocate
     bool psram;                     // its state in the PSRAM pool (psram.md §6), else SRAM
     const core1_mem_t *mem;         // the block and the arena, the runner's (lua_mem_begin())
+    uint8_t *data;                  // the requests' payload, LUA_REQ_DATA bytes, and the output
+    char *out;                      // ring, LUA_OUT_SIZE: in the block, written by both cores
     bool repl;                      // interactive prompt (`lua` alone) instead of code or path
-    // Interactive prompt, one line at a time: core 0 fills repl_line and repl_reset, then sets
-    // repl_cmd; core 1 runs the line, sets repl_incomplete and clears repl_cmd.
-    volatile bool repl_cmd;
-    volatile bool repl_quit;        // core 0: leave the prompt (core 1 then ends the job)
+    // Interactive prompt, one line at a time: core 0 fills repl_line and repl_reset, then adds one
+    // to repl_seq; core 1 runs the line, sets lua_left's repl_incomplete and then its repl_done to
+    // the same number.
+    volatile uint32_t repl_seq;
+    volatile bool repl_quit;        // leave the prompt (core 1 then ends the job)
     bool repl_reset;                // drop the unfinished statement before this line (Ctrl-C)
-    bool repl_incomplete;           // the statement continues on the next line
     char repl_line[LUA_LINE_MAX + 1];
     // Tab at the prompt (lua/lua_complete.h): with repl_complete set, repl_line is a name being
-    // typed, not a line to run. Core 1 writes the names that could finish it into lua_req.data
-    // (each ending in NUL: repl_names of them, repl_names_len bytes), leaves the statement and
-    // everything else alone, and clears repl_cmd as for a line. Core 0 clears repl_complete
-    // before it sends a line.
+    // typed, not a line to run. Core 1 writes the names that could finish it into `data` (each
+    // ending in NUL: repl_names_len bytes), leaves the statement and everything else alone, and
+    // answers as for a line. Core 0 clears repl_complete before it sends a line.
     bool repl_complete;
-    uint32_t repl_names;
-    uint32_t repl_names_len;
-    // Set by core 1 before its task ends:
-    bool ok;
-    char error[256];
-    uint32_t mem_peak;
-    uint32_t run_ms;
 } lua_job_t;
 
 extern lua_job_t lua_job;
+
+// Core 1's: what the script leaves for core 0.
+typedef struct {
+    volatile uint32_t repl_done;    // the last repl_seq done
+    uint8_t repl_incomplete;        // the statement continues on the next line
+    uint32_t repl_names_len;
+    // Set before its task ends:
+    uint8_t ok;
+    char error[256];
+    uint32_t mem_peak;
+    uint32_t run_ms;
+} lua_left_t;
+
+extern lua_left_t lua_left;
+
+// The prompt's line, or its Tab, is with core 1.
+static inline bool lua_repl_busy(void) {
+    return lua_job.repl_seq != lua_left.repl_done;
+}
+
 
 
 // --- requests: core 1 asks, core 0 answers ----------------------------------------------------
@@ -121,7 +142,7 @@ typedef enum {
                                     // cursor) -> data/len: lua_info.h records
     // HTTPS (net/http.h), one request at a time, answered from the main loop once there's
     // something to say, so these can take a while. Ctrl-C answers them at once with an error.
-    LR_HTTP_REQUEST,                // opts: an http_opts_t -> once the headers are in:
+    LR_HTTP_REQUEST,                // data/len: the request (lua_http_pack()) -> once the headers are in:
                                     // result: status, path: reason, data/len: headers,
                                     // arg: header lines left out (http_resp_t.left_out)
     LR_HTTP_READ,                   // -> data/len: body bytes (len 0: the end)
@@ -178,28 +199,41 @@ typedef struct {
 // pieces is not the one that was allowed to run.
 #define LUA_MARK_MODE 0x10000u
 
+// Core 1's: the request. The payload is in lua_job.data.
 typedef struct {
-    volatile bool pending;          // core 1 -> core 0: request ready
-    volatile bool done;             // core 0 -> core 1: answer ready
+    volatile uint32_t seq;          // one more than the last answer's: a request is waiting
     lua_req_type_t type;
     char path[LUA_PATH_MAX];
     uint32_t offset;
-    uint64_t place;                 // LR_LIST: the place to go on from, and the next (64 bits:
-                                    // fs_dir_tell(), over ext4 a hash key)
+    uint64_t place;                 // LR_LIST: the place to go on from (64 bits: fs_dir_tell(),
+                                    // over ext4 a hash key)
     uint32_t arg;                   // LR_INFO: the table's argument
-    lua_file_mark_t mark;           // LR_READ: the mark an earlier chunk gave (all 0: none),
-                                    // answered with this one's (lua_held_read_id(), #698)
+    lua_file_mark_t mark;           // LR_READ: the mark an earlier chunk gave (all 0: none)
     bool run;                       // LR_READ: the read is the script's own, opened to run (the
                                     // starter's read and execute, permissions.md §4)
     uint32_t len;
-    const void *opts;               // LR_HTTP_REQUEST: core 1's http_opts_t, and the strings it
-                                    // points at, which core 0 reads while core 1 waits
-    int64_t result;                 // < 0: failed (error has why); LUA_REQ_NOT_FOUND: no such file
-    char error[128];                // any message from core 0: see the assert in lua_host.c
-    uint8_t *data;                  // LUA_REQ_DATA bytes; there only while a script runs
 } lua_req_t;
 
 extern lua_req_t lua_req;
+
+// Core 0's: the answer, which it also works in: the request's fields are copied here once, when it
+// is taken up (req_take(), lua_host.c), the path terminated, and those with an answer of
+// their own (path, place, arg, mark, len) are changed in place.
+typedef struct {
+    volatile uint32_t seq;          // the last request answered
+    lua_req_type_t type;
+    char path[LUA_PATH_MAX + 1];    // or the payload's text (req_text()): a message of a line
+    uint32_t offset;
+    uint64_t place;                 // LR_LIST: the next place
+    uint32_t arg;
+    lua_file_mark_t mark;           // LR_READ: this chunk's mark (lua_held_read_id(), #698)
+    bool run;
+    uint32_t len;
+    int64_t result;                 // < 0: failed (error has why); LUA_REQ_NOT_FOUND: no such file
+    char error[128];                // any message from core 0: see the assert in lua_host.c
+} lua_ans_t;
+
+extern lua_ans_t lua_ans;
 
 // LR_READ result when the file or a directory on its path doesn't exist (require tries the next
 // path; any other failure, such as no SD card, stops the search).
@@ -246,12 +280,8 @@ typedef struct {
 
 // --- output: core 1 writes, core 0 reads -------------------------------------------------------
 
-typedef struct {
-    volatile uint32_t head;         // written by core 1 (bytes produced)
-    volatile uint32_t tail;         // written by core 0 (bytes consumed)
-    char *buf;                      // LUA_OUT_SIZE bytes; there only while a script runs
-} lua_out_t;
-
-extern lua_out_t lua_out;
+// The ring is lua_job.out. Bytes put in and taken out since the start: they wrap.
+extern volatile uint32_t lua_out_head;      // core 1's
+extern volatile uint32_t lua_out_tail;      // core 0's
 
 #endif

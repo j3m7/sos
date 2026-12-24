@@ -17,6 +17,8 @@
 
 #include "pico.h"
 
+#include "core/core1.h"
+#include "core/core1_statics.h"
 #include "lua/lua_fp_pool.h"
 
 // What the library holds at once is bounded: it keeps each size of block it has used for the next
@@ -31,8 +33,8 @@ typedef struct {
     _Alignas(8) uint8_t reserve[LUA_FP_RESERVE];
 } lua_fp_t;
 
-static lua_fp_t *volatile fp;           // the running script's; NULL while none runs
-static size_t last_peak;
+CORE1_STATIC_LUA static lua_fp_t *volatile fp;  // the running script's; NULL while none runs
+CORE1_STATIC_LUA static size_t last_peak;
 
 size_t lua_fp_size(void) {
     return sizeof(lua_fp_t);
@@ -60,8 +62,8 @@ void lua_fp_end(void) {
 }
 
 size_t lua_fp_peak(void) {
-    const lua_fp_t *f = fp;
-    return f ? f->pool.peak : last_peak;
+    const lua_fp_t *f = fp;             // core 1's word: looked at before it is followed
+    return f && core1_owns(f, sizeof(*f)) ? f->pool.peak : last_peak;
 }
 
 int sos_lua_snprintf(char *restrict out, size_t cap, const char *restrict fmt, ...) {

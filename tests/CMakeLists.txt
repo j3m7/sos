@@ -443,6 +443,11 @@ add_executable(test_loopwake test_loopwake.c ${SOS_ROOT}/src/core/loopwake.c)
 target_include_directories(test_loopwake PRIVATE ${SOS_ROOT}/src)
 add_test(NAME loopwake COMMAND test_loopwake)
 
+# src/core/core1_tick.h: when core 1's alarm fires next (docs/design/lua-arena.md §5.4).
+add_executable(test_core1_tick test_core1_tick.c)
+target_include_directories(test_core1_tick PRIVATE ${SOS_ROOT}/src)
+add_test(NAME core1_tick COMMAND test_core1_tick)
+
 add_executable(test_polltime test_polltime.c ${SOS_ROOT}/src/core/polltime.c)
 target_include_directories(test_polltime PRIVATE ${SOS_ROOT}/src)
 add_test(NAME polltime COMMAND test_polltime)
@@ -685,6 +690,11 @@ add_test(NAME utf8cut COMMAND test_utf8cut)
 add_executable(test_lua_sleep test_lua_sleep.c)
 target_include_directories(test_lua_sleep PRIVATE ${SOS_ROOT}/src)
 add_test(NAME lua_sleep COMMAND test_lua_sleep)
+
+# src/lua/lua_http_ask.c: sos.http's request between the cores (docs/design/lua-arena.md §5.4).
+add_executable(test_lua_http_ask test_lua_http_ask.c ${SOS_ROOT}/src/lua/lua_http_ask.c)
+target_include_directories(test_lua_http_ask PRIVATE ${SOS_ROOT}/src)
+add_test(NAME lua_http_ask COMMAND test_lua_http_ask)
 
 # src/files/bigjob.c: one archive job (fetch, gunzip, tar...) at a time across all shells.
 add_executable(test_bigjob test_bigjob.c ${SOS_ROOT}/src/files/bigjob.c)
@@ -1612,7 +1622,7 @@ if (EXISTS ${LUA_ROOT}/lua.h)
     endforeach()
     list(APPEND LUA_HOST_SOURCES ${SOS_ROOT}/src/lua/lstrlib_sos.c)
     add_library(lua_host STATIC ${LUA_HOST_SOURCES})
-    target_include_directories(lua_host PUBLIC ${LUA_ROOT})
+    target_include_directories(lua_host PUBLIC ${LUA_ROOT} PRIVATE ${SOS_ROOT}/src)
     target_compile_options(lua_host PRIVATE -w)     # Lua's own code, not ours to warn about
     target_link_libraries(lua_host PUBLIC m)
     add_executable(test_lua_complete test_lua_complete.c ${SOS_ROOT}/src/lua/lua_complete.c)

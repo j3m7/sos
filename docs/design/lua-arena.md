@@ -264,6 +264,27 @@ checks it like the rest.
   #415's "what core 0 trusts from core 1"; the field-by-field audit of `lua_host.c` is part of
   the step, and the review's first list for it is kept out of this public note.
 
+**Built (2026-12-23), with these differences:**
+
+- **What core 0 writes left the section.** Besides core 0 keeping copies, the shared state is split by
+  who writes it: the job's settings, the answers, the buffers' addresses, the ring's read index
+  and the stop flag are ordinary statics of core 0's, which core 1 reads. So the protection
+  covers them, and the section holds only what core 1 writes: the request, the ring's write
+  index, what the script leaves at its end, the heartbeat, the wake bits, and the statics of the
+  code that runs there (about 900 bytes).
+- **The task's state is outside too.** The runner changes it before and after the kind's entry,
+  where the MPU is off, so with §5.5 on a script's bug can't make core 0 take it for finished. Until
+  then it can, as before.
+- **A request is copied once**, into core 0's own memory, where it is also answered; requests are
+  numbered instead of flagged, so each side writes one word of the exchange.
+- **`sos.http`'s options are packed into the payload** (`lua_http_ask.c`). The body stays where the
+  script has it, and core 0 copies it after checking that it lies in the script's memory
+  (`core1_owns()`): on the Pico 2 W, with no arena, that is only "in the heap".
+- **Each kind has its own part of the section** and clears it before a task starts; §3.2's list was
+  short of `lua_dir.c`'s two function pointers and `lua_screen.c`'s second static.
+- **The tick and the sleep are the runner's** (`core/core1_tick.c`): a kind names a function to call
+  every 50 ms (`core1_kind_t.tick`). `sos.sleep` is now exact instead of in steps of 5 ms.
+
 ### 5.5 The MPU on core 1
 
 Write protection, with the default map on: core 1 may read everything and may write only its

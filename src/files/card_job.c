@@ -87,7 +87,7 @@ bool card_job_stop_asked(void) {
 
 void card_job_beat(card_job_t *j) {
     (void)j;
-    core1_task.beats++;
+    core1_pulse.beats++;
 }
 
 void card_job_say(card_job_t *j, const char *fmt, ...) {
@@ -109,11 +109,11 @@ void card_job_say(card_job_t *j, const char *fmt, ...) {
         }
         if (card_job_stop_asked())
             break;
-        core1_task.waiting = CORE1_WAIT_OUTPUT;
+        core1_pulse.waiting = CORE1_WAIT_OUTPUT;
         core1_wake();
         __wfe();
     }
-    core1_task.waiting = CORE1_WAIT_NONE;
+    core1_pulse.waiting = CORE1_WAIT_NONE;
 }
 
 // A piece of a longer line: the entry begins with MORE, which core 0 reads as "show it with no
@@ -148,11 +148,11 @@ void card_job_log(card_job_t *j, const char *text) {
             j->log_dropped++;
             break;
         }
-        core1_task.waiting = CORE1_WAIT_OUTPUT;
+        core1_pulse.waiting = CORE1_WAIT_OUTPUT;
         core1_wake();
         __wfe();
     }
-    core1_task.waiting = CORE1_WAIT_NONE;
+    core1_pulse.waiting = CORE1_WAIT_NONE;
 }
 
 // sd_log()'s sink on core 1 (files/sdcard.h): the driver's lines, never waited on. Each entry is

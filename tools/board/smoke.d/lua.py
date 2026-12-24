@@ -15,7 +15,7 @@ import time
 SECTION = "15"
 DIR = "/smoke-lua"
 FILES = ["greet.lua", "g.lua", "n.lua", "tick.lua", "tick.txt", "f.txt", "a.lua", "side.lua", "main.lua",
-         "ask.lua"]
+         "ask.lua", "copy.lua", "copy.txt", "copied.txt"]
 
 
 def is_root(ssh):
@@ -46,6 +46,19 @@ def module():
                 "print(require(\"greet\").hello(\"pico\"))' > /smoke-lua/g.lua")
         mark(ssh, "g.lua")
         return run_expect("lua /smoke-lua/g.lua", [r"^hello, pico$"])(ssh)
+    return check
+
+
+def copy_unmarked():
+    """sos.copy as a script file's first request, of a source with no execute flag. It was refused
+    as "not marked to run" until the script had read a file: the flag of the read that loaded
+    the script stayed set."""
+    def check(ssh):
+        ssh.run("echo hello > /smoke-lua/copy.txt")
+        ssh.run("echo 'print(\"copied\", sos.copy(\"/smoke-lua/copy.txt\", "
+                "\"/smoke-lua/copied.txt\"))' > /smoke-lua/copy.lua")
+        mark(ssh, "copy.lua")
+        return run_expect("lua /smoke-lua/copy.lua", [r"^copied\t6$"])(ssh)
     return check
 
 
@@ -180,6 +193,7 @@ STEPS = [
                              "print(d[1], d[2])'", [r"^17\.0\t39\.0$"])),
     ("require", module()),
     ("arguments", arguments()),
+    ("copy of an unmarked file", copy_unmarked()),
     ("require beside the script", module_beside()),
     ("http no redirect", ("lua -e 'local r = sos.http.get(\"https://letsencrypt.org/docs\") "
                           "print(r.status, r.redirects)'", [r"^301\t0$"])),

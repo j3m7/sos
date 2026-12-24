@@ -145,10 +145,10 @@ static void c1_entry(void *arg) {
     (void)arg;
     volatile uint32_t *load = ps(R_LOAD), *w = ps(R_WRITER);
     for (;;) {
-        core1_task.waiting = CORE1_WAIT_CORE0;
+        core1_pulse.waiting = CORE1_WAIT_CORE0;
         while (c1_req == C1_STOP && !core1_stop_asked())
             __wfe();
-        core1_task.waiting = CORE1_WAIT_NONE;
+        core1_pulse.waiting = CORE1_WAIT_NONE;
         if (core1_stop_asked())
             return;
         c1_mode_t m = c1_req;
@@ -159,7 +159,7 @@ static void c1_entry(void *arg) {
                 for (uint32_t i = 0; i < R_LOAD_N && c1_req == C1_STREAM; i += 1024) {
                     for (uint32_t j = i; j < i + 1024; j++)
                         load[j] = load[j] + 1;
-                    core1_task.beats++;
+                    core1_pulse.beats++;
                 }
         } else if (m == C1_CHASE) {
             // Masked: a ring something else overwrote can't send core 1 outside the region.
@@ -167,7 +167,7 @@ static void c1_entry(void *arg) {
             while (c1_req == C1_CHASE) {
                 for (int k = 0; k < 1024; k++)
                     at = load[(at & (CHASE_NODES - 1)) * CHASE_STRIDE];
-                core1_task.beats++;
+                core1_pulse.beats++;
             }
             sink = at;
         } else if (m == C1_WRITER) {
@@ -177,7 +177,7 @@ static void c1_entry(void *arg) {
                     uint32_t end = i + 256;
                     for (; i < end; i++)
                         w[i] = psramtest_word(v, i);
-                    core1_task.beats++;
+                    core1_pulse.beats++;
                 }
                 if (i < R_WRITER_N)
                     break;                 // stopped inside the pass: not published

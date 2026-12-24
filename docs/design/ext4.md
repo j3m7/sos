@@ -2107,7 +2107,7 @@ backends.
   found; a directory without an index, one block on SOS's volumes, is scanned whole). A key
   doesn't change when its entry moves, so every entry there when the listing began is given
   once; one made during it may or may not be. `fs_dir_tell()` and `fs_dir_seek()` give and take
-  the key, 64 bits, and Lua's listing place (`lua_req.place`) is 64 bits with it. Over ext4 a
+  the key, 64 bits, and Lua's listing place (`lua_req.place`, `lua_ans.place`) is 64 bits with it. Over ext4 a
   listing's order is the hash's, not creation order: `ls` keeps the directory's order in
   phase 3 (the user's choice, the same day), so its output looks shuffled over ext4. Each step
   hashed the names of a leaf (about 100 at 4 KB); its cost on the board was measured in #1273

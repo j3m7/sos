@@ -17,6 +17,8 @@
 
 #include "core/bgcheck.h"
 #include "core/core1_check.h"
+#include "core/core1_statics.h"
+#include "core/core1_tick.h"
 #include "core/heap.h"
 #include "core/heaptag.h"
 
@@ -28,6 +30,7 @@ _Static_assert((int)BGCHECK_WAIT_CORE0 == (int)CORE1_WAIT_CORE0 &&
 #define LAUNCH_WAIT_US 100000           // for core 1 to accept flash lockouts after its launch
 
 core1_task_t core1_task;
+CORE1_STATIC core1_pulse_t core1_pulse;
 
 static const core1_kind_t *kind;        // the task's (core 0's view: START until core1_end())
 static void *task_arg;
@@ -79,8 +82,12 @@ static void core1_main(void) {
         __dmb();
         stack_paint();
         core1_task.state = CORE1_RUNNING;
+        if (kind->tick)
+            core1_tick_start(kind->tick);
         kind->entry(task_arg);
-        core1_task.waiting = CORE1_WAIT_NONE;
+        if (kind->tick)
+            core1_tick_stop();
+        core1_pulse.waiting = CORE1_WAIT_NONE;
         __dmb();
         core1_task.state = CORE1_DONE;
         core1_wake();                   // core 0 collects the task
@@ -93,6 +100,7 @@ static void core1_main(void) {
 // in a resettable task.
 static void park(void) {
     multicore_reset_core1();            // nothing runs on the stack now
+    core1_tick_off();
     if (painted)                        // not a launch that failed: its stack holds old heap
         last_peak = core1_stack_peak();
     painted = false;
@@ -121,6 +129,23 @@ void core1_memory_give(void) {
         heap_release(HEAP_CORE1, stack);
         stack = NULL;
     }
+}
+
+static bool within(uintptr_t p, size_t len, uintptr_t start, size_t size) {
+    return p >= start && p - start <= size && len <= size - (p - start);
+}
+
+bool core1_owns(const void *ptr, size_t len) {
+    extern char __end__, __HeapLimit;
+    uintptr_t p = (uintptr_t)ptr;
+    if (!len)
+        return true;
+    if (within(p, len, (uintptr_t)stack, stack ? CORE1_STACK : 0) ||
+        within(p, len, (uintptr_t)memory.block, memory.block ? memory.block_len : 0))
+        return true;
+    if (memory.arena)
+        return within(p, len, (uintptr_t)memory.arena, memory.arena_len);
+    return within(p, len, (uintptr_t)&__end__, (uintptr_t)&__HeapLimit - (uintptr_t)&__end__);
 }
 
 const char *core1_start(const core1_kind_t *k, void *arg) {
@@ -152,7 +177,7 @@ const char *core1_start(const core1_kind_t *k, void *arg) {
     peak_kind = k->name;
     core1_task.stop = false;            // (beats run on across tasks: the check takes differences)
     painted = true;                     // core 1 paints the stack before the entry
-    core1_task.waiting = CORE1_WAIT_NONE;
+    core1_pulse.waiting = CORE1_WAIT_NONE;
     started_us = time_us_64();
     __dmb();
     core1_task.state = CORE1_START;
@@ -204,7 +229,7 @@ bool core1_reset(void) {
         return false;
     if (stack)
         park();
-    core1_task.waiting = CORE1_WAIT_NONE;
+    core1_pulse.waiting = CORE1_WAIT_NONE;
     __dmb();
     core1_task.state = CORE1_DONE;
     return true;
@@ -237,8 +262,8 @@ static void gather(bgcheck_core1_in_t *in) {
     *in = (bgcheck_core1_in_t){
         .running = running,
         .cancel = core1_task.stop,
-        .waiting = running ? (bgcheck_wait_t)core1_task.waiting : BGCHECK_WAIT_NONE,
-        .beats = core1_task.beats,
+        .waiting = running ? (bgcheck_wait_t)core1_pulse.waiting : BGCHECK_WAIT_NONE,
+        .beats = core1_pulse.beats,
         .now_us = time_us_64(),
         .run_s = core1_task_seconds(),
         .name = !k ? NULL : k->detail ? k->detail() : k->name,
