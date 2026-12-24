@@ -90,7 +90,7 @@ its output in the log (#673). The design, with the decisions behind it, is
   and is the schedule's for `sos.reboot`; its log lines are tagged `cron <n>`; `-p` on
   a board without PSRAM is refused there, and logged as a refused run), and each pass asks its
   state by handle (`lua_host_bg_state()`). The limit and `cron stop` ask it to stop
-  (`lua_host_bg_stop()`, as `lua stop`); the task ends once the script has, or 30 s later
+  (`lua_host_bg_stop()`, as `core1 stop`); the task ends once the script has, or 30 s later
   (`CRON_LUA_GRACE_S`) cron lets the script go, logged and recorded as failed, so a script stuck
   in a long C call doesn't hold the schedule. The tag goes into `start_job()`, set before core 1
   starts, so the first lines carry it.

@@ -18,7 +18,7 @@ DESCRIPTION
     session is that session's to stop. A job that has finished already
     isn't killed; its notice is shown at the prompt as usual.
 
-    For a Lua script started with 'lua -b', use 'lua stop'.
+    For a Lua script started with 'lua -b', use 'core1 stop'.
 
 SEE ALSO
-    jobs, fg, bg, lua
+    jobs, fg, bg, core1, lua

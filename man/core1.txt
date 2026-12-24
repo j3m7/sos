@@ -1,0 +1,39 @@
+NAME
+    core1 - what the second core runs, and stopping it
+
+SYNOPSIS
+    core1
+    core1 stop    (its starter, root)
+
+DESCRIPTION
+    The board has two cores. The first runs SOS itself: the shells, the
+    network, the files. The second, core 1, runs one long task at a time: a
+    Lua script ('man lua'), or a job on the SD card such as 'sd check'. While
+    one runs, no other can start.
+
+    'core1' shows what runs there, who started it and for how long:
+
+        alice$ core1
+        /home/alice/plot.lua 10: started by alice, in the background,
+        running, for 42 s, state in PSRAM, limit 2 MB
+
+    Every user sees that something runs, and whose it is. Here a script's path
+    and arguments, and how far a card job has got, are shown only to whoever
+    started it and to root. A script's line also says where it runs (which
+    session, or in the background), whether it waits for an answer, where its
+    memory is, and its limit.
+
+    'core1 stop' stops it, wherever it was started. Only its starter and root
+    may. A stopped script's last output has a second to reach its shell; if
+    that shell's client isn't reading, it is lost. A card job stops where it
+    safely can and says how far it got; 'sd health' may still finish. 'sd
+    format' can't be stopped part way, and 'core1 stop' says so.
+
+    In the shell a script or a card job runs in, Ctrl-C stops it too (not 'sd
+    format'). At Lua's prompt Ctrl-C ends only the line that is running;
+    'core1 stop' ends the prompt.
+
+    The 'core1' line of 'health' says whether the task makes progress.
+
+SEE ALSO
+    lua, sd, jobs, kill, health

@@ -10,7 +10,7 @@
 // starts and frees when it has ended (core1_memory_take(), core/core1.h; lua_mem.h lays it out):
 // core 0 sets the two pointers before it starts the task and clears them only after the runner has
 // marked it over (CORE1_DONE), so core 1 never sees them change. Whether a script runs, the stop asked of it
-// (Ctrl-C, `lua stop`) and its heartbeat are the runner's (core/core1.h).
+// (Ctrl-C, `core1 stop`) and its heartbeat are the runner's (core/core1.h).
 //
 // Hand-over is with counters plus memory barriers (__dmb) and events (__sev/__wfe): one side fills
 // the data, then moves its counter; the other side sees that, then reads the data.
@@ -102,6 +102,11 @@ extern lua_left_t lua_left;
 
 // lua_kind's `cut` (core/core1.h), on core 0: in lua_host.c.
 void lua_host_cut(const char *why);
+// `core1` and `core1 stop` while a script runs: shown and stopped for its starter and root, and
+// that one runs, and whose, for everyone (lua_rights.h).
+struct shell;
+void lua_host_show(struct shell *sh);
+void lua_host_stop(struct shell *sh);
 
 // The prompt's line, or its Tab, is with core 1.
 static inline bool lua_repl_busy(void) {
@@ -157,13 +162,13 @@ typedef enum {
                                     // the end, or nothing piped in); result < 0: the input failed
     // A line from the person at the script's shell (sos.input, #1138): asked from the script's
     // job step as a question of that shell, and answered when the person does, so this waits as
-    // long as they take. Ctrl-C at the question, `lua stop` and the shell going answer it at
+    // long as they take. Ctrl-C at the question, `core1 stop` and the shell going answer it at
     // once with an error; so does a script with nobody to ask (in the background, in a pipe).
     LR_INPUT,                       // data: the prompt (NUL-terminated, lua_input.h) -> result
                                     // 1: data/len the line; 0: the end of input (Ctrl-D)
     // The script's full screen (sos.screen, lua_screen.h): opened from the script's job step,
     // which becomes a view of the full-screen host while it is open; that view answers the rest.
-    // A key waits as long as the script asked, or until Ctrl-C, `lua stop` or the shell going.
+    // A key waits as long as the script asked, or until Ctrl-C, `core1 stop` or the shell going.
     LR_SCREEN,                      // offset: LUA_SCREEN_*, arg: a key's wait in ms, data/len:
                                     // a draw -> data: the size (and keys), result: keys
 } lua_req_type_t;
