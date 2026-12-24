@@ -20,8 +20,11 @@
 #include "core/core1_mpu.h"
 #include "core/core1_statics.h"
 #include "core/core1_tick.h"
+#include "core/fault.h"
 #include "core/heap.h"
 #include "core/heaptag.h"
+#include "core/log.h"
+#include "core/psheap.h"
 
 _Static_assert((int)BGCHECK_WAIT_CORE0 == (int)CORE1_WAIT_CORE0 &&
                (int)BGCHECK_WAIT_OUTPUT == (int)CORE1_WAIT_OUTPUT &&
@@ -79,6 +82,8 @@ const char *core1_stack_peak_kind(void) {
 
 #ifdef CORE1_MPU
 static core1_regions_t regions;         // a boxed task's, made by core 0 before its start
+static uint64_t stop_us;                // since when the task has ignored a stop; 0: it hasn't
+static uint32_t stop_beats;
 #endif
 
 static void core1_main(void) {
@@ -110,17 +115,25 @@ static void core1_main(void) {
 
 // --- core 0 --------------------------------------------------------------------------------------
 
-// Hold core 1 in reset and give its stack back. Only where it holds nothing: idle in its loop, or
-// in a resettable task.
-static void park(void) {
+// Hold core 1 in reset. Only where it holds nothing: idle in its loop, or in a resettable task or
+// a boxed one.
+static void hold(void) {
     multicore_reset_core1();            // nothing runs on the stack now
     core1_tick_off();
     if (painted)                        // not a launch that failed: its stack holds old heap
         last_peak = core1_stack_peak();
     painted = false;
     launched = false;
+}
+
+static void stack_give(void) {
     heap_release(HEAP_CORE1, stack_raw);
     stack = NULL;
+}
+
+static void park(void) {
+    hold();
+    stack_give();
 }
 
 bool core1_stack_take(void) {
@@ -143,10 +156,8 @@ void core1_memory_give(void) {
     if (core1_task.state != CORE1_IDLE)
         return;
     core1_mem_give(&memory);
-    if (stack && !launched) {               // taken for this start: core 1 never saw it
-        heap_release(HEAP_CORE1, stack_raw);
-        stack = NULL;
-    }
+    if (stack && !launched)                 // taken for this start: core 1 never saw it
+        stack_give();
 }
 
 static bool within(uintptr_t p, size_t len, uintptr_t start, size_t size) {
@@ -193,6 +204,9 @@ const char *core1_start(const core1_kind_t *k, void *arg) {
 #ifdef CORE1_MPU
     if (k->boxed && !core1_mpu_plan(&regions, stack, CORE1_STACK, &memory))
         return "its memory can't be protected (a bug)";
+    if (k->boxed)
+        fault_contain(stack, CORE1_STACK);
+    stop_us = 0;
 #endif
     kind = k;
     task_arg = arg;
@@ -213,6 +227,8 @@ void core1_end(void) {
     kind = NULL;
     task_arg = NULL;
     core1_mem_give(&memory);
+    if (stack && !launched)                 // the task was cut off: core 1 is in reset
+        stack_give();
     __dmb();
     core1_task.state = CORE1_IDLE;
     idle_since_us = time_us_64();
@@ -257,7 +273,96 @@ bool core1_reset(void) {
     return true;
 }
 
+// --- a boxed task cut off (docs/design/lua-arena.md §5.6, §5.7) --------------------------------------
+
+static unsigned faults;                 // contained since boot, for the `core1` health check
+static char last_fault[HEALTH_TEXT_MAX];
+
+#ifdef CORE1_MPU
+// Does anything say core 1 was reset inside a lock? A boxed task takes none: a held one would hang
+// core 0 at its next use, and what it guards may be half changed.
+static bool lock_left(void) {
+    bool held = heap_lock_held() || psheap_lock_held();
+    uint32_t irqs = save_and_disable_interrupts();      // core 0's own handlers take some
+    for (unsigned i = 0; i < NUM_SPIN_LOCKS; i++)
+        held |= is_spin_locked(spin_lock_instance(i));
+    restore_interrupts(irqs);
+    return held;
+}
+
+static const char *task_label(void) {
+    return kind->detail ? kind->detail() : kind->name;
+}
+
+// After hold(). Its stack stays until core1_end(): core 0 may be in the middle of a request that reads it.
+static void cut_off(const char *why) {
+    if (lock_left())
+        panic("core 1 was cut off inside a lock");
+    core1_pulse.waiting = CORE1_WAIT_NONE;
+    if (kind->cut)
+        kind->cut(why);
+    __dmb();
+    core1_task.state = CORE1_DONE;
+    core1_wake();
+}
+
+bool core1_collect_fault(void) {
+    fault_info_t f;
+    if (!fault_contained(&f))
+        return false;
+    // Before anything is logged: that can write flash, which comes back here (core/flashop.c).
+    hold();
+    fault_contained_clear();
+    char what[112], why[160];
+    fault_describe(&f, fault_panic_text(&f), what, sizeof(what));
+    const char *name = task_label();
+    log_msg(SOS_LOG_KERN | SOS_LOG_ERR, "core 1: %.32s: %s", name, what);
+    log_msg(SOS_LOG_KERN | SOS_LOG_ERR,
+            "core 1: pc 0x%08lx lr 0x%08lx CFSR 0x%08lx address 0x%08lx; only the task was ended",
+            (unsigned long)f.pc, (unsigned long)f.lr, (unsigned long)f.cfsr, (unsigned long)f.addr);
+    faults++;
+    unsigned long at = f.trap ? f.trap_at : f.pc;
+    if (at)
+        snprintf(last_fault, sizeof(last_fault), "%.18s faulted at 0x%08lx", name, at);
+    else
+        snprintf(last_fault, sizeof(last_fault), "%.18s: %.20s", name, fault_what(f.cfsr));
+    snprintf(why, sizeof(why), "%.32s stopped: %s", name, what);
+    cut_off(why);
+    return true;
+}
+
+// A stop the task hasn't seen for its kind's patience, in one long C call.
+static void stop_poll(void) {
+    if (!core1_running() || !core1_task.stop || !kind->boxed || !kind->patience_s) {
+        stop_us = 0;
+        return;
+    }
+    uint32_t beats = core1_pulse.beats;
+    uint64_t now = time_us_64();
+    if (!stop_us || beats != stop_beats || core1_pulse.waiting != CORE1_WAIT_NONE) {
+        stop_us = now;
+        stop_beats = beats;
+        return;
+    }
+    if (now - stop_us < kind->patience_s * 1000000ull)
+        return;
+    hold();
+    log_msg(SOS_LOG_KERN | SOS_LOG_WARNING,
+            "core 1: %.32s ignored a stop for %u s: core 1 was reset", task_label(),
+            kind->patience_s);
+    cut_off("stopped: it ignored the stop, so core 1 was reset");
+}
+#else
+bool core1_collect_fault(void) {
+    return false;
+}
+#endif
+
 void core1_poll(void) {
+#ifdef CORE1_MPU
+    if (!core1_collect_fault())
+        stop_poll();
+#endif
     if (core1_task.state != CORE1_IDLE || !stack)
         return;
     uint64_t due = idle_since_us + (uint64_t)CORE1_PARK_S * 1000000u;
@@ -299,6 +404,11 @@ health_step_t core1_check_step(void **state, bool cancel, health_result_t *out) 
         bgcheck_core1_in_t in;
         gather(&in);
         bgcheck_judge_core1(&check_state, &in, out);
+        // Until the next boot: a contained fault is a bug in the C code under the task.
+        if (faults && out->status != HEALTH_FAIL) {
+            out->status = HEALTH_WARN;
+            snprintf(out->text, sizeof(out->text), "%.40s; %u since boot", last_fault, faults);
+        }
     }
     return HEALTH_DONE;
 }

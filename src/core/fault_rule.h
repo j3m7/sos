@@ -1,0 +1,64 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Julio Martinez
+//
+// What a hard fault's registers say: whether it can be contained (docs/design/lua-arena.md §5.6),
+// whether its frame can be read, and its text. No hardware here: core/fault.c reads the registers,
+// tests/test_fault_rule.c makes them up. The inline ones run in the fault handler, from RAM.
+
+#ifndef SOS_FAULT_RULE_H
+#define SOS_FAULT_RULE_H
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+// CFSR, the Cortex-M33's fault status.
+#define CFSR_MEM         0xffu          // MemManage status
+#define CFSR_MSTKERR     (1u << 4)      // the MPU refused the frame
+#define CFSR_MMARVALID   (1u << 7)      // MMFAR holds the address
+#define CFSR_BUS         (0xffu << 8)   // BusFault status
+#define CFSR_IMPRECISERR (1u << 10)     // reported late: from some instruction before
+#define CFSR_STKERR      (1u << 12)     // a bus error while the frame was stacked
+#define CFSR_BFARVALID   (1u << 15)     // BFAR holds the address
+#define CFSR_UNDEFINSTR  (1u << 16)
+#define CFSR_STKOF       (1u << 20)     // UsageFault: stack limit (MSPLIM) reached
+#define CFSR_DIVBYZERO   (1u << 25)
+
+// EXC_RETURN, the link register's value on entry to a handler.
+#define EXC_RETURN_PSP    (1u << 2)     // the frame is on the process stack
+#define EXC_RETURN_THREAD (1u << 3)     // taken from thread mode, not from another handler
+
+// A panic, a failed assertion or a canary in a boxed task: it leaves this, then traps on purpose.
+enum { FAULT_TRAP_NONE, FAULT_TRAP_PANIC, FAULT_TRAP_STACK };
+
+typedef struct {
+    uint32_t pc, lr;                    // 0: not known (no readable frame)
+    uint32_t cfsr;
+    uint32_t addr;                      // MMFAR or BFAR, when cfsr says it is valid
+    uint32_t trap;                      // FAULT_TRAP_*, and what it left:
+    uint32_t trap_at, trap_arg;         // its caller; the message's address, or the stack pointer
+} fault_info_t;
+
+// The task that faulted could only have harmed its own memory: core 1, its MPU on, in the task's
+// own code (not an interrupt handler), and not a late report, which may be from before that.
+static inline __attribute__((always_inline)) bool fault_containable(unsigned core,
+                                                                     uint32_t exc_return,
+                                                                     uint32_t cfsr, bool mpu_on) {
+    return core == 1 && mpu_on && (exc_return & EXC_RETURN_THREAD) && !(cfsr & CFSR_IMPRECISERR);
+}
+
+// The exception frame (r0-r3, r12, lr, pc, xpsr) was pushed, and is all in [lo, hi).
+static inline __attribute__((always_inline)) bool fault_frame_ok(uint32_t cfsr, uintptr_t frame,
+                                                                 uintptr_t lo, uintptr_t hi) {
+    return !(cfsr & (CFSR_STKOF | CFSR_MSTKERR | CFSR_STKERR)) && !(frame & 3) && frame >= lo &&
+           frame < hi && hi - frame >= 32;
+}
+
+// "stack overflow", "bad memory access", ...
+const char *fault_what(uint32_t cfsr);
+
+// A contained fault in words: "bad memory access at 0x1006a3c4 (write to 0x2003f1a0)". `panic` is
+// the panic's message, NULL when it can't be read.
+void fault_describe(const fault_info_t *f, const char *panic, char *out, size_t cap);
+
+#endif

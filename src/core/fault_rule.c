@@ -1,0 +1,41 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Julio Martinez
+//
+// A fault in words: see fault_rule.h.
+
+#include "core/fault_rule.h"
+
+#include <stdio.h>
+
+const char *fault_what(uint32_t cfsr) {
+    return cfsr & CFSR_STKOF ? "stack overflow"
+         : cfsr & CFSR_UNDEFINSTR ? "undefined instruction"
+         : cfsr & CFSR_DIVBYZERO ? "division by zero"
+         : cfsr & (CFSR_BUS | CFSR_MEM) ? "bad memory access" : "fault";
+}
+
+void fault_describe(const fault_info_t *f, const char *panic, char *out, size_t cap) {
+    if (!cap)
+        return;
+    if (f->trap == FAULT_TRAP_PANIC) {
+        snprintf(out, cap, "panic at 0x%08lx: %.60s", (unsigned long)f->trap_at,
+                 panic ? panic : "(no message)");
+        for (char *p = out; *p; p++)
+            if ((unsigned char)*p < 0x20)
+                *p = ' ';
+        return;
+    }
+    if (f->trap == FAULT_TRAP_STACK) {
+        snprintf(out, cap, "stack smashing detected at 0x%08lx", (unsigned long)f->trap_at);
+        return;
+    }
+    char at[24] = "", to[32] = "";
+    if (f->pc)
+        snprintf(at, sizeof(at), " at 0x%08lx", (unsigned long)f->pc);
+    // The MPU lets everything be read: what it refuses is a write (or running data as code, which
+    // gives no address).
+    if (f->cfsr & (CFSR_MMARVALID | CFSR_BFARVALID))
+        snprintf(to, sizeof(to), " (%s 0x%08lx)", f->cfsr & CFSR_MMARVALID ? "write to" : "address",
+                 (unsigned long)f->addr);
+    snprintf(out, cap, "%s%s%s", fault_what(f->cfsr), at, to);
+}

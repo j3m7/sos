@@ -24,6 +24,10 @@ void psheap_lock_exit(void) {
     recursive_mutex_exit(&psheap_mutex);
 }
 
+bool psheap_lock_held(void) {
+    return psheap_mutex.enter_count;
+}
+
 // The PSRAM answers: a word written at each end reads back, through the uncached mirror (64 MB
 // above) so the reads come from the chip, not the cache. Before TLSF writes its first header.
 static bool answers(uintptr_t lo, uintptr_t hi) {

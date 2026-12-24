@@ -43,4 +43,7 @@ typedef struct {
 } heap_snapshot_t;
 void heap_snapshot(heap_snapshot_t *out);
 
+// malloc's lock is held, by either core. For core 0 after it has reset core 1 (core/core1.c).
+bool heap_lock_held(void);
+
 #endif

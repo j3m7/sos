@@ -349,6 +349,7 @@ set(SOS_SOURCES
     src/core/core1_tick.c
     src/core/core1_regions.c
     src/core/core1_mpu.c
+    src/core/fault_rule.c
     src/core/core1_mem.c
     src/core/fullcheck.c
     src/core/fullcheck_board.c

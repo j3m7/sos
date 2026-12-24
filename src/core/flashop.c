@@ -7,6 +7,7 @@
 #include "pico/flash.h"
 #include "pico/stdlib.h"
 
+#include "core/core1.h"
 #include "core/log.h"
 
 // How long to wait for the other core to stop before giving up.
@@ -59,7 +60,13 @@ bool flashop_run(void (*fn)(void *), void *param) {
     if (pre_hook)
         pre_hook();
 #endif
-    if (flash_safe_execute(timed, &t, LOCKOUT_TIMEOUT_MS) != PICO_OK)
+    // A core 1 that waits in the fault handler can't be paused: core 0 resets it first. If it faults
+    // while this waits for it, the wait runs out, and is made once more after the reset.
+    core1_collect_fault();
+    int r = flash_safe_execute(timed, &t, LOCKOUT_TIMEOUT_MS);
+    if (r != PICO_OK && core1_collect_fault())
+        r = flash_safe_execute(timed, &t, LOCKOUT_TIMEOUT_MS);
+    if (r != PICO_OK)
         return false;
     if (bad_source) {
         log_msg(SOS_LOG_KERN | SOS_LOG_ERR,
