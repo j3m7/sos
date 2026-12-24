@@ -44,10 +44,10 @@ fw_live_result_t fw_live_change(const fw_set_t *s, const fw_who_t *who, uint64_t
 const char *fw_live_keep(const fw_who_t *who, uint64_t now_us);
 // How long the trial still lasts, or 0: there is none.
 uint64_t fw_live_left(uint64_t now_us);
-// True once when a trial's time is up: fw_live() is again what was before.
 // The defaults from now on, whatever was in use or on trial (`config reset`).
 void fw_live_forget(void);
 
+// True once when a trial's time is up: fw_live() is again what was before.
 bool fw_live_poll(uint64_t now_us);
 
 // Would these rules let `who` open a new SSH session?
