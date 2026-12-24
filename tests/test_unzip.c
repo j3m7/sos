@@ -651,6 +651,22 @@ TEST(stopped_and_short_of_room) {
     CHECK_HAS("stopped: " FILES_CARD_CHANGED);
     CHECK(released());
 
+    // While the directories are dated, all the files being there: said, and failed.
+    setup();
+    store();
+    tick = 20000;
+    run("unzip /a.zip -d /out");
+    CHECK_EQ(failed_calls, 0);
+    int whole = steps;
+    setup();
+    store();
+    tick = 20000;
+    swap_after = whole - 1;
+    run("unzip /a.zip -d /out");
+    CHECK_HAS("stopped: " FILES_CARD_CHANGED);
+    CHECK_EQ(failed_calls, 1);
+    CHECK(released());
+
     setup();
     heap_free_now = 40 * 1024;
     store();

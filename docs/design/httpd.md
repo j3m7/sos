@@ -146,9 +146,11 @@ For `/~<user>/<path>`:
    it and on the file. Each must be the user's (`st.uid == uid`), and none may have a write bit for group or others (`mode & 022`), sticky or not. A file must be
    a regular one with the read bit for others (decision 10). A target that is a directory
    passes the walk as one, then its `index.html` as a file, or gets the 301.
-5. `fs_open()` with the user's credential, in the same step of the main loop. Nothing on core 0
-   runs between the check and the open, so what was checked is what is opened;
-   `fs_file_id()` is compared with the stat's all the same.
+5. `fs_open()` with the user's credential, in the same step of the main loop as the file's own
+   check. Nothing on core 0 runs between the two, so the file that was checked is the one that is
+   opened; `fs_file_id()` is compared with the stat's all the same. The directories above it were
+   checked in earlier passes (§6) and aren't checked again: only their owner or root could have
+   changed one since, as nobody else may write in them.
 
 Any failure of the file layer is a 404, but no card, no memory, a busy file and a full open-file
 table (503): `FS_INVAL` too, which a name with a `:` gets. The full path can be about 300 bytes

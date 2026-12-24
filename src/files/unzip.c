@@ -114,6 +114,8 @@ static bool end_step(shell_t *sh, zipjob_t *j, const char *why, bool now) {
     } else {
         if (j->state != Z_END)              // what ended it first stays the reason
             j->why = why;
+        else if (!j->why && extract_dates_lost(&j->x))
+            j->why = FILES_CARD_CHANGED;
         j->state = Z_END;
         why = j->why;
         if (!extract_end(sh, &j->x, now))

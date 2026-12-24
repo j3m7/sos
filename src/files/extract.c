@@ -274,6 +274,10 @@ static void dir_from(shell_t *sh, extract_t *x, const fs_cred_t *who, const extr
     dir_finish(who, &now);
 }
 
+bool extract_dates_lost(const extract_t *x) {
+    return x->dates_done < x->dates_n && files_card_changed(x->hold);
+}
+
 // After the last entry, or a stop: the next of the kept directories dated and given its mode. False
 // when none is left. Not on another card.
 static bool date_dir(shell_t *sh, extract_t *x) {

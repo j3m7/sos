@@ -278,35 +278,38 @@ int sftp_fs_pread(int fd, unsigned char *buf, int len, const unsigned int *offse
 
 // Zeros from the end of the file up to pos (a gap a write leaves): true if all were written. In
 // large pieces that end on the card's blocks: the whole gap is one request's, so one pass of the
-// main loop's, and small ones take the card many times as long.
+// main loop's, and small ones take the card many times as long. A short gap needs no memory.
 #define GAP_PIECE (32u * 1024)          // the most bytes a write
-#define GAP_PIECE_MIN (8u * 1024)       // the least, when memory is short; with less, refused
+#define GAP_PIECE_MIN (8u * 1024)       // the least, when memory is short
+#define GAP_SHORT (64u * 1024)          // with less than that: up to here in 512-byte writes
 #define GAP_ALIGN 4096u
 
 static bool fill_gap(fs_file_t *f, uint64_t size, uint64_t pos) {
+    static const uint8_t few[512];
     if (pos - size > SFTP_FS_GAP_MAX || !seek(f, size))
         return false;
-    size_t piece = GAP_PIECE;
-    uint8_t *zeros;
-    for (;; piece /= 2) {
-        size_t need = pos - size < piece ? (size_t)(pos - size) : piece;
-        zeros = heap_alloc_reserved_in(HEAP_FILES, FS_HEAP_FILES, need);
-        if (zeros) {
-            memset(zeros, 0, need);
-            break;
+    size_t piece = sizeof(few), align = sizeof(few);
+    uint8_t *mem = NULL;
+    for (size_t p = GAP_PIECE; pos - size > sizeof(few) && !mem && p >= GAP_PIECE_MIN; p /= 2) {
+        size_t need = pos - size < p ? (size_t)(pos - size) : p;
+        mem = heap_alloc_reserved_in(HEAP_FILES, FS_HEAP_FILES, need);
+        if (mem) {
+            memset(mem, 0, need);
+            piece = p;
+            align = GAP_ALIGN;
         }
-        if (piece <= GAP_PIECE_MIN)
-            return false;
     }
+    if (!mem && pos - size > GAP_SHORT)
+        return false;
     bool ok = true;
     while (ok && fs_tell(f) < pos) {
         uint64_t left = pos - fs_tell(f);
-        size_t want = piece - (size_t)(fs_tell(f) % GAP_ALIGN), n;
+        size_t want = piece - (size_t)(fs_tell(f) % align), n;
         if (left < want)
             want = (size_t)left;
-        ok = fs_write(f, zeros, want, &n) == FS_OK && n == want;
+        ok = fs_write(f, mem ? mem : few, want, &n) == FS_OK && n == want;
     }
-    heap_release(HEAP_FILES, zeros);
+    heap_release(HEAP_FILES, mem);
     return ok;
 }
 

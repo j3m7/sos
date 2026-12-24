@@ -2890,7 +2890,35 @@ TEST(xf_past_the_kept_directories_a_mode_that_shuts_the_owner_out_waits_for_noth
     check_released();
 }
 
+// The card changed while the directories are dated, all the entries being there: said, and failed.
+TEST(a_card_changed_while_directories_are_dated_is_a_stop) {
+    static uint8_t a[64 << 10];
+    static char dirs[16][8];
+    static entry_t e[16];
+    for (int left = 1; left <= 8; left += 7) {
+        setup();
+        for (unsigned k = 0; k < 16; k++) {
+            snprintf(dirs[k], sizeof(dirs[k]), "d%u", k);
+            e[k] = (entry_t){dirs[k], NULL, T_ARC + 2 * k};
+        }
+        size_t n = archive_of(a, sizeof(a), e, 16);
+        card_add("/a.tar", false, a, n);
+        card_add("/out", true, "", 0);
+        card_add("/two", true, "", 0);
+        tick = 20000;
+        int failed = failed_calls;
+        run("tar xf /a.tar -C /out");
+        CHECK_EQ(failed_calls, failed);
+        swap_after = steps - left;
+        run("tar xf /a.tar -C /two");
+        CHECK(swapped);
+        CHECK_HAS("stopped: " FILES_CARD_CHANGED);
+        CHECK_EQ(failed_calls, failed + 1);
+    }
+}
+
 TEST_MAIN(
+    RUN(a_card_changed_while_directories_are_dated_is_a_stop);
 #ifdef SOS_TEST_COMMANDS
     RUN(xf_remembers_what_mem_limit_tar_sets);
 #endif

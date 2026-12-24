@@ -126,6 +126,9 @@ void extract_skip(shell_t *sh, extract_t *x, const char *name, const char *why);
 // call; true once all are done. `now` (the job is being stopped): all of them in this call.
 bool extract_end(shell_t *sh, extract_t *x, bool now);
 
+// Whether directories that extract_end() still had to date are out of reach: the card was changed.
+bool extract_dates_lost(const extract_t *x);
+
 // The counts, sizes, time and rate (#679), and one log line. `packed`: what was read of a
 // compressed archive, 0 for one that isn't. `why`: what stopped the run, or NULL.
 void extract_summary(shell_t *sh, extract_t *x, uint64_t packed, const char *why);
