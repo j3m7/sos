@@ -78,7 +78,7 @@ static statecheck_record_t *const config_records[] = {&config_seen.identity, &co
 _Static_assert(SETREC_IDENTITY == 1 && SETREC_SYSTEM == 2 && SETREC_NETWORK == 3, "in that order");
 
 health_step_t statecheck_config_step(void **state, bool cancel, health_result_t *out) {
-    statecheck_record_t *const *at = *state;
+    statecheck_record_t *const *at = (statecheck_record_t *const *)*state;
     unsigned i = at ? (unsigned)(at - config_records) : 0;
     *state = NULL;
     if (cancel)
