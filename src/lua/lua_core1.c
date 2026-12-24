@@ -7,11 +7,13 @@
 // Chunks load as text only: no precompiled bytecode (lua_sandbox.h). Everything that touches the
 // system goes to core 0 as a request (lua_bridge.h); this file only computes and waits.
 
+#include <assert.h>
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
 
 #include "hardware/sync.h"
+#include "pico/multicore.h"
 #include "pico/stdlib.h"
 
 // First: the Lua headers keep the definitions it makes for them (as for the Lua sources).
@@ -142,8 +144,16 @@ static void hook(lua_State *L, lua_Debug *ar);
 // The thread the VM runs: main_L or a coroutine; NULL: none.
 CORE1_STATIC_LUA static lua_State *volatile running_L;
 
+#ifdef SOS_TEST_COMMANDS
+CORE1_STATIC_LUA static volatile bool fault_in_tick;        // sos.fault("irq")
+#endif
+
 // The runner's tick (lua_kind.tick), from an interrupt on core 1.
 static void lua_tick(void) {
+#ifdef SOS_TEST_COMMANDS
+    if (fault_in_tick)
+        __asm volatile("udf #0");
+#endif
     lua_State *L = running_L;
     if (L)
         lua_sethook(L, hook, LUA_MASKCOUNT, 1);
@@ -418,6 +428,75 @@ static int l_crash_canary(lua_State *L) {
     fault_test_canary();
     return 0;
 }
+
+#if LUA_ARENA
+// The word past the top of core 1's stack: the heap's, neither written nor run by core 1.
+static volatile uint32_t *past_stack(void) {
+    uint32_t here;
+    volatile uint32_t *p = (volatile uint32_t *)((uintptr_t)&here & ~31u);
+    while (core1_owns((const void *)(uintptr_t)p, 4))
+        p++;
+    return p;
+}
+
+// Fault while core 0 waits for this core before a flash write (core/flashop.c): with interrupts off
+// its request isn't answered. The next write within 20 s; else returns.
+static void fault_in_flash_wait(void) {
+    uint32_t irqs = save_and_disable_interrupts();
+    uint64_t until = time_us_64() + 20000000;
+    while (!multicore_fifo_rvalid() && time_us_64() < until)
+        core1_pulse.beats++;
+    if (multicore_fifo_rvalid()) {
+        busy_wait_us(100000);
+        fault_test("fault");
+    }
+    restore_interrupts(irqs);
+}
+
+// sos.fault(how), test builds only: what core 1 must not be able to do, done on purpose
+// (docs/design/lua-arena.md §5.5, §5.6). "read" is allowed, and returns true; a write that gets
+// through returns false; everything else ends the script, "irq" resets the board.
+static int l_fault(lua_State *L) {
+    static const char *const how[] = {"read", "bss", "block", "stack", "arena", "end", "code",
+                                      "overflow", "panic", "assert", "canary", "undefined", "hang",
+                                      "irq", "flash", NULL};
+    const core1_mem_t *m = lua_job.mem;
+    volatile uint32_t *p = NULL;
+    switch (luaL_checkoption(L, 1, NULL, how)) {
+    case 0:                                         // all of core 0's memory can be read
+        for (const volatile uint32_t *q = (const uint32_t *)SRAM_BASE; q < (const uint32_t *)SRAM_END;
+             q += 256)
+            (void)*q;
+        lua_pushboolean(L, true);
+        return 1;
+    case 1: p = (volatile uint32_t *)&core1_task.state; break;
+    case 2: p = (volatile uint32_t *)(void *)(m->block - 4); break;
+    case 3: p = past_stack(); break;
+    case 4:
+        if (m->arena < (uint8_t *)XIP_BASE + 0x01000000u || m->arena >= (uint8_t *)SRAM_BASE)
+            return luaL_error(L, "an arena in SRAM has the script's own block before it");
+        p = (volatile uint32_t *)(void *)(m->arena - 4);
+        break;
+    case 5: p = (volatile uint32_t *)(void *)(m->arena + m->arena_len); break;
+    case 6: ((void (*)(void))((uintptr_t)past_stack() | 1))(); break;     // no-execute
+    case 7: fault_test("stack"); break;
+    case 8: fault_test("panic"); break;
+    case 9: __assert_func("", 0, NULL, "sos.fault"); break;
+    case 10: fault_test_canary(); break;
+    case 11: fault_test("fault"); break;
+    case 12: fault_test("hang"); break;
+    case 13:
+        fault_in_tick = true;
+        fault_test("hang");
+        break;
+    default: fault_in_flash_wait();
+    }
+    if (p)
+        *p = *p;                                    // the same value: harmless if it gets through
+    lua_pushboolean(L, false);
+    return 1;
+}
+#endif
 #endif
 
 // Read the whole file at lua_req.path: pushes its contents and returns 0, or pushes nothing and
@@ -1663,6 +1742,9 @@ static const luaL_Reg sos_lib[] = {
     {"ping", l_ping},
 #ifdef SOS_TEST_COMMANDS
     {"spin", l_spin},     {"crash_canary", l_crash_canary},
+#if LUA_ARENA
+    {"fault", l_fault},
+#endif
 #endif
     {NULL, NULL},
 };
@@ -2194,4 +2276,7 @@ const core1_kind_t lua_kind = {
     .detail = lua_detail,
     .beat = "hooks",
     .tick = lua_tick,
+    .boxed = LUA_ARENA,
+    .patience_s = 10,                   // BGCHECK_CORE1_STOP_US: when the health check fails
+    .cut = lua_host_cut,
 };

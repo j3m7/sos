@@ -453,6 +453,16 @@ add_executable(test_core1_tick test_core1_tick.c)
 target_include_directories(test_core1_tick PRIVATE ${SOS_ROOT}/src)
 add_test(NAME core1_tick COMMAND test_core1_tick)
 
+# src/core/core1_regions.c: core 1's MPU table (docs/design/lua-arena.md §5.5).
+add_executable(test_core1_regions test_core1_regions.c ${SOS_ROOT}/src/core/core1_regions.c)
+target_include_directories(test_core1_regions PRIVATE ${SOS_ROOT}/src)
+add_test(NAME core1_regions COMMAND test_core1_regions)
+
+# src/core/fault_rule.[ch]: which hard faults end only core 1's task, and their text (§5.6).
+add_executable(test_fault_rule test_fault_rule.c ${SOS_ROOT}/src/core/fault_rule.c)
+target_include_directories(test_fault_rule PRIVATE ${SOS_ROOT}/src)
+add_test(NAME fault_rule COMMAND test_fault_rule)
+
 add_executable(test_polltime test_polltime.c ${SOS_ROOT}/src/core/polltime.c)
 target_include_directories(test_polltime PRIVATE ${SOS_ROOT}/src)
 add_test(NAME polltime COMMAND test_polltime)

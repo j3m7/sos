@@ -45,6 +45,17 @@ typedef struct {
     // Called from an interrupt on core 1 every CORE1_TICK_US while the task runs (core1_tick.h),
     // which its core1_sleep() needs; NULL: no tick.
     void (*tick)(void);
+    // The task writes nothing but core 1's stack, its own memory (which has an arena) and core 1's
+    // statics, takes no lock and allocates nothing outside its arena: the runner has the MPU hold it
+    // to that while the entry runs (core/core1_mpu.h). In test builds, so far.
+    // Then the task can be cut off: by a fault of its own, or once it has ignored a stop for
+    // `patience_s` with no heartbeat and nothing it waits for (0: never). Core 1 is reset, and the
+    // task is over (CORE1_DONE) without its entry having returned.
+    bool boxed;
+    uint8_t patience_s;
+    // Core 0, when the task was cut off, before it is over; its memory is still there. `why` is one
+    // line for whoever started it: the client answers no more of its requests.
+    void (*cut)(const char *why);
 } core1_kind_t;
 
 enum { CORE1_IDLE, CORE1_START, CORE1_RUNNING, CORE1_DONE };
@@ -123,6 +134,10 @@ bool core1_reset(void);
 
 // The main loop: parks core 1 once it has been idle CORE1_PARK_S, and says when that's due.
 void core1_poll(void);
+// A fault that ends only the task (core/fault.h): if core 1 waits in the fault handler, reset it,
+// tell the client and log it. True if it did. core1_poll() calls it; so does a flash write, which
+// core 1 can't be paused for from there (core/flashop.c).
+bool core1_collect_fault(void);
 // Is core 1 up (launched on its stack), not parked?
 bool core1_up(void);
 // Deepest use of core 1's stack by the running or last task, in bytes; 0 before the first. Kept

@@ -45,6 +45,7 @@
 #include "lua/lua_bridge.h"
 #include "lua/lua_complete.h"
 #include "lua/lua_core1.h"
+#include "lua/lua_fp.h"
 #include "lua/lua_hash.h"
 #include "lua/lua_health.h"
 #include "lua/lua_http_ask.h"
@@ -281,6 +282,21 @@ static uint32_t out_waiting(void) {
 
 static void out_drop(void) {
     lua_out_tail = lua_out_head;
+}
+
+// lua_kind's `cut`: core 1 was reset under the script. Its statics are core 0's now, and hold
+// whatever it had written: they get the answer a script that failed leaves.
+void lua_host_cut(const char *why) {
+    lua_ans.seq = taken = lua_req.seq;          // no request of its is answered any more
+#if LUA_ARENA
+    lua_fp_forget();
+#endif
+    lua_left.ok = false;
+    lua_left.mem_peak = 0;
+    lua_left.repl_done = lua_job.repl_seq;
+    lua_left.repl_incomplete = 0;
+    lua_left.repl_names_len = 0;
+    snprintf(lua_left.error, sizeof(lua_left.error), "%s", why);
 }
 
 // Why the script failed, once core 1 is done with it.
@@ -1295,7 +1311,10 @@ void lua_host_poll(bool main_loop) {
         out_drop();
         shell_hide_input(sh);
         shell_question_drop(sh, repl_answer);
-        shell_eprintf(sh, "lua: the prompt was stopped ('lua stop')\n");
+        if (lua_left.ok)
+            shell_eprintf(sh, "lua: the prompt was stopped ('lua stop')\n");
+        else                                    // cut off (lua_host_cut()): why
+            shell_eprintf(sh, "lua: %s\n", left_error());
         shell_show_input(sh);
         finish();
         return;

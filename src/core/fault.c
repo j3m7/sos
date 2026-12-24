@@ -8,10 +8,13 @@
 #include <string.h>
 
 #include "hardware/structs/m33.h"
+#include "hardware/structs/mpu.h"
 #include "hardware/structs/watchdog.h"
 #include "hardware/watchdog.h"
+#include "hardware/sync.h"
 #include "pico/platform.h"
 
+#include "core/core1_statics.h"
 #include "core/stackguard.h"
 
 // The record: watchdog scratch registers 0-3 (the SDK uses 4-7 for reboots).
@@ -28,12 +31,6 @@
 #define KIND_TEST    3u     // fault_test_reset(): [1] the card write it fired before, [2] 0;
                             // fault_test_reset_block(): [1] the block it fired in, [2] 1
 #endif
-
-#define CFSR_STKOF       (1u << 20)     // UsageFault: stack limit (MSPLIM) reached
-#define CFSR_UNDEFINSTR  (1u << 16)
-#define CFSR_DIVBYZERO   (1u << 25)
-#define CFSR_BUS         (0xffu << 8)   // BusFault status
-#define CFSR_MEM         0xffu          // MemManage status
 
 static char last[128];
 static bool have_last;
@@ -56,11 +53,55 @@ static void __attribute__((noreturn)) __not_in_flash_func(record_and_reset)(uint
 
 // --- hard fault ----------------------------------------------------------------------------------
 
-// The handler's own stack: after a stack overflow the faulting stack has no room left.
-static uint32_t fault_stack[128];
+// Each core's handler has its own stack: after a stack overflow the faulting stack has no room left,
+// and core 0 may fault while core 1 sits in its handler (contained_wait()).
+#define FAULT_STACK_WORDS 128
+static uint32_t fault_stack[2][FAULT_STACK_WORDS] __attribute__((aligned(8)));
 
-static void __attribute__((noreturn, used)) __not_in_flash_func(hardfault_c)(const uint32_t *frame) {
+// Core 1's contained fault (fault.h). The handler writes it: the MPU doesn't hold for it.
+static fault_info_t contained;
+static volatile bool contained_set;
+static uintptr_t task_lo, task_hi;      // the stack of the task that may be contained
+
+// What a panic, an assertion or a canary in such a task leaves before it traps. The one record here
+// that the task itself can write.
+CORE1_STATIC static struct {
+    uint32_t kind, at, arg;
+} trap;
+
+static bool mpu_on(void) {
+    return mpu_hw->ctrl & M33_MPU_CTRL_ENABLE_BITS;
+}
+
+static void __attribute__((noreturn)) __not_in_flash_func(contained_wait)(uint32_t cfsr,
+                                                                          const uint32_t *frame) {
+    contained = (fault_info_t){.cfsr = cfsr};
+    if (cfsr & CFSR_MMARVALID)
+        contained.addr = m33_hw->mmfar;
+    else if (cfsr & CFSR_BFARVALID)
+        contained.addr = m33_hw->bfar;
+    if (fault_frame_ok(cfsr, (uintptr_t)frame, task_lo, task_hi)) {
+        contained.lr = frame[5];
+        contained.pc = frame[6];
+    }
+    if (cfsr & CFSR_UNDEFINSTR) {
+        contained.trap = trap.kind;
+        contained.trap_at = trap.at;
+        contained.trap_arg = trap.arg;
+    }
+    __dmb();
+    contained_set = true;
+    __dsb();
+    __sev();                            // core 0's loop looks at its next pass, 100 ms at most
+    for (;;)
+        __wfe();
+}
+
+static void __attribute__((noreturn, used)) __not_in_flash_func(hardfault_c)(const uint32_t *frame,
+                                                                             uint32_t exc_return) {
     uint32_t cfsr = m33_hw->cfsr;
+    if (fault_containable(get_core_num(), exc_return, cfsr, mpu_on()))
+        contained_wait(cfsr, frame);
     uint32_t pc = 0, lr = 0;
     // The exception frame (r0-r3, r12, lr, pc, xpsr), if it's where a stack can be. After a
     // stack overflow it wasn't pushed, so what's there isn't this fault's.
@@ -77,25 +118,88 @@ static void __attribute__((noreturn, used)) __not_in_flash_func(hardfault_c)(con
 // assembly, on the stack that may have just overflowed (its limit not yet lifted).
 static void __attribute__((naked, no_instrument_function)) __not_in_flash_func(hardfault_entry)(void) {
     __asm volatile(
-        "mov r0, sp\n"                  // the exception frame
-        "movs r1, #0\n"
-        "msr msplim, r1\n"              // no stack limit for the handler
-        "ldr r1, =fault_stack_end\n"
-        "ldr r1, [r1]\n"
-        "mov sp, r1\n"
+        "mov r1, lr\n"                  // EXC_RETURN
+        "tst r1, #4\n"                  // which stack has the exception frame
+        "ite eq\n"
+        "mrseq r0, msp\n"
+        "mrsne r0, psp\n"
+        "movs r2, #0\n"
+        "msr msplim, r2\n"              // no stack limit for the handler
+        "mov.w r2, #0xd0000000\n"       // SIO's first register: this core's number
+        "ldr r2, [r2]\n"
+        "ldr r3, =fault_stack_end\n"
+        "ldr r3, [r3, r2, lsl #2]\n"
+        "mov sp, r3\n"
         "b hardfault_c\n"
         ".ltorg\n");
 }
 
 // Not const: a const pointer would sit in flash, which the handler can't read mid-erase.
-static uint32_t *fault_stack_end __attribute__((used)) =
-    fault_stack + sizeof(fault_stack) / sizeof(fault_stack[0]);
+static uint32_t *fault_stack_end[2] __attribute__((used)) = {
+    fault_stack[0] + FAULT_STACK_WORDS, fault_stack[1] + FAULT_STACK_WORDS};
+
+void fault_contain(const void *stack, size_t len) {
+    task_lo = (uintptr_t)stack;
+    task_hi = task_lo + len;
+    trap.kind = FAULT_TRAP_NONE;
+}
+
+bool fault_contained(fault_info_t *f) {
+    if (!contained_set)
+        return false;
+    __dmb();
+    *f = contained;
+    return true;
+}
+
+void fault_contained_clear(void) {
+    contained_set = false;
+}
+
+static bool image_string(const char *s) {
+    extern char __flash_binary_start, __flash_binary_end;
+    return s >= &__flash_binary_start && s < &__flash_binary_end;
+}
+
+const char *fault_panic_text(const fault_info_t *f) {
+    const char *msg = (const char *)(uintptr_t)f->trap_arg;
+    return f->trap == FAULT_TRAP_PANIC && image_string(msg) ? msg : NULL;
+}
+
+// Called where the task can't go on. In a boxed task's own code: into the fault handler, which
+// contains it. Anywhere else it returns, and the caller resets the chip. No canary of its own: it
+// is called where one has failed.
+static void __attribute__((noinline, no_stack_protector)) trap_if_contained(uint32_t kind,
+                                                                             uint32_t at,
+                                                                             uint32_t arg) {
+    uint32_t ipsr;
+    __asm volatile("mrs %0, ipsr" : "=r"(ipsr));
+    if (get_core_num() != 1 || !mpu_on() || ipsr)
+        return;
+    trap.at = at;
+    trap.arg = arg;
+    trap.kind = kind;
+    __dsb();
+    __asm volatile("udf #0");
+}
 
 // --- panic (PICO_PANIC_FUNCTION, see CMakeLists.txt) -----------------------------------------------
 
 void __attribute__((noreturn)) sos_panic(const char *fmt, ...) {
+    trap_if_contained(FAULT_TRAP_PANIC, (uint32_t)(uintptr_t)__builtin_return_address(0),
+                      (uint32_t)(uintptr_t)fmt);
     record_and_reset(KIND_PANIC, (uint32_t)(uintptr_t)__builtin_return_address(0),
                      (uint32_t)(uintptr_t)fmt, (uint32_t)SOS_BUILD_EPOCH);
+}
+
+// The C library's failed assertion, in place of the SDK's, which prints (a lock, and core 0's memory)
+// and then stops in a breakpoint until the watchdog: a panic with the expression as its message.
+void __attribute__((noreturn)) __assert_func(const char *file, int line, const char *func,
+                                             const char *expr) {
+    (void)file, (void)line, (void)func;
+    uint32_t at = (uint32_t)(uintptr_t)__builtin_return_address(0);
+    trap_if_contained(FAULT_TRAP_PANIC, at, (uint32_t)(uintptr_t)expr);
+    record_and_reset(KIND_PANIC, at, (uint32_t)(uintptr_t)expr, (uint32_t)SOS_BUILD_EPOCH);
 }
 
 #ifdef SOS_TEST_COMMANDS
@@ -122,13 +226,13 @@ void __attribute__((noreturn, no_stack_protector)) __stack_chk_fail(void) {
     __asm volatile("mov %0, sp" : "=r"(sp));
     // The return address: just after the call, in the epilogue of the function that failed.
     uint32_t at = (uint32_t)(uintptr_t)__builtin_return_address(0) & ~1u;
+    trap_if_contained(FAULT_TRAP_STACK, at, sp);
     record_and_reset(KIND_STACK, at, sp, 0);
 }
 
 // --- next boot -----------------------------------------------------------------------------------
 
 void fault_boot(void) {
-    extern char __flash_binary_start, __flash_binary_end;
     // Take over the hard fault vector at run time: the vector table is in RAM and shared by
     // both cores. (It began this way because the SD card library's crash.c defined
     // isr_hardfault itself, so the handler couldn't be replaced at link time. SOS no longer
@@ -145,10 +249,7 @@ void fault_boot(void) {
     unsigned kind = (head >> 8) & 0xff, core = head & 0xff;
 
     if (kind == KIND_FAULT) {
-        const char *what = c & CFSR_STKOF ? "stack overflow"
-                         : c & CFSR_UNDEFINSTR ? "undefined instruction"
-                         : c & CFSR_DIVBYZERO ? "division by zero"
-                         : c & (CFSR_BUS | CFSR_MEM) ? "bad memory access" : "fault";
+        const char *what = fault_what(c);
         if (a)
             snprintf(last, sizeof(last), "hard fault on core %u at 0x%08lx, called from 0x%08lx (%s, CFSR 0x%08lx)",
                      core, (unsigned long)a, (unsigned long)b, what, (unsigned long)c);
@@ -163,8 +264,7 @@ void fault_boot(void) {
     } else if (kind == KIND_PANIC) {
         // The message is a string in the firmware image: only readable if this is the same build.
         const char *msg = (const char *)(uintptr_t)b;
-        bool same = c == (uint32_t)SOS_BUILD_EPOCH && msg >= &__flash_binary_start &&
-                    msg < &__flash_binary_end;
+        bool same = c == (uint32_t)SOS_BUILD_EPOCH && image_string(msg);
         snprintf(last, sizeof(last), "panic on core %u, called from 0x%08lx: %.60s", core,
                  (unsigned long)a, same ? msg : "(message from another build)");
         for (char *p = last; *p; p++)
