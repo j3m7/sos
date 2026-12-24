@@ -967,6 +967,16 @@ TEST(login_raises_the_priority) {
         }
     }
     CHECK_EQ(slot(0)->cstate, CS_CONNECT);
+    uint32_t client = 0, ours = 0;                  // for `fw`: whose session, and where it came in
+    CHECK(ssh_session_ends(slot(0), &client, &ours));
+    CHECK_EQ(client, 0x0a004a01);
+    CHECK_EQ(ours, 0x0a000001);
+    ssh_session_t other = *slot(0);
+    other.cstate = CS_CLOSING;
+    CHECK(!ssh_session_ends(&other, &client, &ours));
+    other.cstate = CS_CONNECT;
+    other.client = NULL;                            // lost, not yet noticed by the main loop
+    CHECK(!ssh_session_ends(&other, &client, &ours));
     if (slot(0)->client)
         CHECK(slot(0)->client->prio > TCP_PRIO_NORMAL);
     take_down();

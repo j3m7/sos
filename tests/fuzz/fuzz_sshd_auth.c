@@ -132,6 +132,11 @@ err_t ssh_session_get_client_ip(const ssh_session_t *ss, ip_addr_t *ip, uint16_t
     *port = 50000;
     return ERR_OK;
 }
+bool ssh_session_ends(const ssh_session_t *ss, uint32_t *client, uint32_t *ours) {
+    *client = ss->remote_ip.addr;
+    *ours = 1;
+    return true;
+}
 char *ipaddr_ntoa_r(const ip_addr_t *addr, char *buf, int buflen) {
     uint32_t a = addr->addr;
     snprintf(buf, (size_t)buflen, "%u.%u.%u.%u", a >> 24, (a >> 16) & 255, (a >> 8) & 255, a & 255);
