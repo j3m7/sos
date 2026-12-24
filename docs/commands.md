@@ -203,6 +203,7 @@ pasted are left out.
 |---|---|---|
 | `wifi`<br>`wifi set \| add \| remove <n> \| prefer <n> \| connect` *(root)*<br>`wifi country <XX> \| worldwide` *(root)*<br>`wifi power [on \| off]` *(root to change)*<br>`wifi stats [chip]`<br>`wifi iovar <name> [<value>]` *(root)*<br>`wifi keepalive on \| off` *(root)* | any (marked forms: root) | Wi-Fi networks, state and radio settings ([page](../man/wifi.txt)) |
 | `ping <host> [<count>]` | any | is a host reachable? ([page](../man/ping.txt)) |
+| `wg`<br>`wg key`<br>`wg setup \| on \| off` *(root)* | any (marked forms: root) | the WireGuard tunnel: reach the board through a VPN ([page](../man/wg.txt)) |
 
 ## Time and TLS
 

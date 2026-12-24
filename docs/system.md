@@ -200,7 +200,7 @@ without `temp cal` still reads the configuration (and ignores it).
 | Flash, the sector below that | wrong console passwords (`failflash.c`) |
 | Flash, the sector below that | reset history and the RTC drift baseline (`history_board.c`, `uptime history`) |
 | Flash, the sector below that | the SSH host key's second copy (#410): written before the first, so a power cut while either is rewritten leaves the other; the copy that opens under the current owner is used and the other repaired to match |
-| Flash, 2 sectors below it | settings of single features (A/B records, `featstore.c`), sealed like the configuration: the web server's start at boot |
+| Flash, 2 sectors below it | settings of single features (A/B records, `featstore.c`), sealed like the configuration: WireGuard's keys and addresses, and the web server's start at boot |
 
 The offsets are in `src/core/flashlayout.h`, which checks at build time that each store is
 below the one before it. Every store checks at boot that the image ends below its sector, and

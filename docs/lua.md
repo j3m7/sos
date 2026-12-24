@@ -869,7 +869,8 @@ each row's first `n` elements in its array part ("row 3 isn't an array of 161 nu
 otherwise): make rows with `table.create`. A missing or non-number element is an error that
 names it ("element 12 of argument #1 isn't a number", "element 3 of row 5 of argument #2 isn't a
 number"). After an error, or a stop, the tables and `floats` a function changes are left
-part-way: a factorization half done, `b` partly solved.
+part-way: a factorization half done, with rows swapped that `indx` doesn't tell of, or `b` partly
+solved.
 
 **Single precision.** The board has no hardware for doubles: each double operation goes through the
 DCP coprocessor's routines, and costs about as much in C as the memory traffic of a Lua table, so C

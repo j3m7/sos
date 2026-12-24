@@ -25,6 +25,9 @@ DESCRIPTION
     broadcasts and clients get "no route to host" once the router forgets it;
     'wifi keepalive off' turns the announcement off until reboot, for testing.
 
+    While the WireGuard tunnel is on, a 'wg:' line gives the board's address
+    in it and whether it is up. 'wg' says more.
+
     'net dns' shows the static resolvers, or auto. 'net dns <address>
     [<address>]' uses those instead of the ones the DHCP lease names, from a
     second later while connected and after every lease renewal; 'net dns auto'
@@ -44,4 +47,4 @@ DESCRIPTION
     static from the next 'wifi connect')', or the reverse.
 
 SEE ALSO
-    wifi, hostname, ssh
+    wifi, wg, hostname, ssh
