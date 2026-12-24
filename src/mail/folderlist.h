@@ -1,0 +1,44 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Julio Martinez
+//
+// The server's folders as the last sync's LIST gave them, kept on the card for the mail reader's
+// folder browser (docs/design/mail-reader-2.md §2): <state dir>/<account>/server-folders. Pure C,
+// host-tested and fuzzed. The directory is writable from the owner's shells, so the file is
+// parsed strictly, and one that breaks a rule is no list at all. Nothing sent to the server
+// follows from it: a sync's push takes its folders from its own LIST.
+//
+//   SOSFLD1\n
+//   aaaa dd name\n         a line a folder, in LIST's order:
+//     aaaa   its attributes, IMAP_LIST_* bits (imap.h), four lower-case hex digits
+//     dd     the hierarchy delimiter's byte, two such digits; 00 for NIL
+//     name   1 to IMAP_TOKEN_MAX bytes as sent (modified UTF-7), none a control byte
+
+#ifndef SOS_MAIL_FOLDERLIST_H
+#define SOS_MAIL_FOLDERLIST_H
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#define MAIL_FLIST_HEADER    "SOSFLD1\n"
+#define MAIL_FLIST_MAX       200            // folders: what a sync's LIST table holds
+#define MAIL_FLIST_NAMES_MAX 8192           // ... and the bytes of their names
+#define MAIL_FLIST_LINE_MAX  (8 + 255 + 1)  // a whole line, its '\n' included
+#define MAIL_FLIST_FILE_MAX  (8 + MAIL_FLIST_MAX * 9 + MAIL_FLIST_NAMES_MAX)
+
+typedef struct {
+    uint16_t off;               // the name in the file's text (not NUL-terminated)
+    uint8_t len;
+    char delim;                 // '\0' for NIL
+    uint16_t attrs;             // IMAP_LIST_*
+} mail_flist_item_t;
+
+// One folder's line into out. Its length, or 0 for a folder the file doesn't take (an empty or
+// too long name, or one with a control byte), which the caller leaves out.
+size_t mail_flist_line(char out[MAIL_FLIST_LINE_MAX], unsigned attrs, char delim,
+                       const char *name, size_t n);
+
+// The file's n bytes into items[]. How many folders, or -1 if a rule is broken.
+int mail_flist_parse(const char *text, size_t n, mail_flist_item_t items[MAIL_FLIST_MAX]);
+
+#endif

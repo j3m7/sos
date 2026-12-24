@@ -1818,6 +1818,11 @@ add_executable(test_mail_folder test_mail_folder.c ${SOS_ROOT}/src/mail/folder.c
     ${SOS_ROOT}/src/mail/mutf7.c ${SOS_ROOT}/src/shell/termtext.c ${SOS_ROOT}/src/files/path.c)
 target_include_directories(test_mail_folder PRIVATE ${SOS_ROOT}/src)
 add_test(NAME mail_folder COMMAND test_mail_folder)
+
+# src/mail/folderlist.c: the server's folders kept on the card (mail-reader-2.md §2).
+add_executable(test_mail_folderlist test_mail_folderlist.c ${SOS_ROOT}/src/mail/folderlist.c)
+target_include_directories(test_mail_folderlist PRIVATE ${SOS_ROOT}/src)
+add_test(NAME mail_folderlist COMMAND test_mail_folderlist)
 # src/mail/sync.c: a folder synced end to end, a small IMAP server (mail_fake_server.c) and a
 # card through the file layer: its card in memory (FS_MEM_SRC, room for 1024 entries), and over
 # ext4 as its twin, which also cuts the power after each write the card takes
@@ -2382,6 +2387,8 @@ sos_fuzz(mail_folder ${SOS_ROOT}/src/mail/folder.c ${SOS_ROOT}/src/mail/mutf7.c 
 sos_fuzz(mail_pick ${SOS_ROOT}/src/mail/folder.c ${SOS_ROOT}/src/mail/mutf7.c ${SOS_ROOT}/src/shell/termtext.c
     ${SOS_ROOT}/src/files/path.c)
 sos_fuzz(mail_state ${SOS_ROOT}/src/mail/state.c)
+sos_fuzz(mail_folderlist ${SOS_ROOT}/src/mail/folderlist.c ${SOS_ROOT}/src/mail/folder.c
+    ${SOS_ROOT}/src/mail/mutf7.c ${SOS_ROOT}/src/shell/termtext.c ${SOS_ROOT}/src/files/path.c)
 # src/mail/sync.c against a hostile server (mail_fake_server.c, #430), through the file layer on
 # its card in memory (FS_MEM_SRC, room for 256 entries); on ext4 itself, test_mail_sync's twin.
 sos_fuzz(mail_sync ${CMAKE_CURRENT_SOURCE_DIR}/mail_fake_server.c ${SOS_ROOT}/src/mail/sync.c
