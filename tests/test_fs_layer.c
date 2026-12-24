@@ -1695,6 +1695,24 @@ TEST(readers_that_hold_their_file) {
     }
 }
 
+// The right to write a file, or to its directory, isn't enough: only its owner goes first. With
+// nobody in the way but a reader who gives way to the owner and to root.
+TEST(who_may_write_but_does_not_own_waits) {
+    const fs_cred_t *const readers[] = { &ALICE, &FS_USER };
+    for (int i = 0; i < 2; i++) {
+        for (int how = 0; how < CHOWN_IT; how++) {
+            alices_file();
+            CHECK_EQ(fs_set_mode(&ALICE, "/w/f", 0666), FS_OK);
+            fs_file_t r;
+            CHECK_EQ(fs_open(&r, readers[i], "/w/f", FS_O_READ), FS_OK);
+            CHECK_EQ(change_f(&BOB, how), FS_BUSY);
+            reads_on(&r);
+            CHECK_EQ(fs_close(&r), FS_OK);
+            CHECK_EQ(change_f(&BOB, how), FS_OK);       // his right was never the question
+        }
+    }
+}
+
 // A writer holds its file against everyone, root too.
 TEST(a_writer_gives_way_to_nobody) {
     for (int how = 0; how < HOWS; how++) {
@@ -2729,6 +2747,7 @@ TEST_MAIN(
     RUN(log_append_reads_on);
     RUN(readers_give_way_to_root_and_the_owner);
     RUN(readers_that_hold_their_file);
+    RUN(who_may_write_but_does_not_own_waits);
     RUN(a_writer_gives_way_to_nobody);
     RUN(a_refused_change_leaves_the_readers);
     RUN(yielding_reader_gives_way);
