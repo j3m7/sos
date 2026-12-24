@@ -179,8 +179,32 @@ TEST(a_freed_block_is_used_again) {
     both(reuse);
 }
 
-// Mixed sizes made, grown and dropped for long in an arena half full of what stays: what the
-// arena has free stays usable, and no block's bytes are touched by another.
+// The only block that fits is the last of its size class's list, behind six shorter ones, and
+// nothing larger is free: it is still found, and a second request is refused.
+static void deep(bool psram) {
+    begin(64 * 1024, psram);
+    void *x = lua_mem_alloc(&m, NULL, 0, 1048);
+    lua_mem_alloc(&m, NULL, 0, 24);                 // (keeps the free ones apart)
+    void *shorter[6];
+    for (int i = 0; i < 6; i++) {
+        shorter[i] = lua_mem_alloc(&m, NULL, 0, 1032);
+        lua_mem_alloc(&m, NULL, 0, 24);
+    }
+    for (size_t n = 8192; n >= 8; n /= 2)
+        while (lua_mem_alloc(&m, NULL, 0, n)) {}
+    lua_mem_alloc(&m, x, 1048, 0);                  // freed first: last in the list
+    for (int i = 0; i < 6; i++)
+        lua_mem_alloc(&m, shorter[i], 1032, 0);
+    CHECK(lua_mem_alloc(&m, NULL, 0, 1048) == x);
+    CHECK(lua_mem_alloc(&m, NULL, 0, 1048) == NULL);
+    end();
+}
+TEST(the_one_block_that_fits_is_found) {
+    both(deep);
+}
+
+// Mixed sizes made, grown and dropped for long, with up to 88 of the arena's 128 KB held: no
+// request is refused, and no block's bytes are touched by another.
 static void churn(bool psram) {
     begin(128 * 1024, psram);
     static struct { uint8_t *at; size_t n; uint8_t v; } h[400];
@@ -361,6 +385,7 @@ TEST_MAIN(
     RUN(every_block_is_in_the_arena);
     RUN(a_fragmented_arena_refuses_and_keeps_the_old_block);
     RUN(a_freed_block_is_used_again);
+    RUN(the_one_block_that_fits_is_found);
     RUN(long_churn_leaves_the_arena_usable);
     RUN(a_lua_state_runs_in_the_arena);
     RUN(a_psram_start_asks_each_pool_for_its_part);
