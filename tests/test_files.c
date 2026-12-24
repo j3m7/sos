@@ -991,6 +991,35 @@ TEST(ls_stopped_at_any_step_gives_everything_back) {
     cancel_after = 0;
 }
 
+// A card error in the middle of a directory: what was read is listed, and the paths after it.
+TEST(ls_lists_what_it_read_before_an_error) {
+    setup();
+    card_add("/d", true, NULL);
+    card_add("/d/b", false, "");
+    card_add("/d/a", false, "");
+    card_add("/d/c", false, "");
+    card_add("/e", true, NULL);
+    card_add("/e/x\033y", false, "");           // a control character: shown as '?'
+    size_t held = heap_tag_used(HEAP_FILES);
+    failed_calls = 0;
+    fs_mem_fail(FS_MEM_READDIR, 3, FS_IO);
+    run("ls /d /e");
+    fs_mem_fail(FS_MEM_READDIR, 0, FS_OK);
+    CHECK(strstr(out, "/d:\nls: /d: ") == out);
+    CHECK(strstr(out, "\n\n/e:\nx?y\n") != NULL);
+    int names = 0;
+    for (const char *n = "abc"; *n; n++) {
+        char line[4] = {'\n', *n, '\n', 0};
+        names += strstr(out, line) != NULL;
+    }
+    CHECK_EQ(names, 2);
+    CHECK_EQ(failed_calls, 1);
+    CHECK_EQ(fs_mem_dirs_open(NULL), 0);
+    CHECK_EQ(heap_tag_used(HEAP_FILES), held);
+    run("ls -a /");                             // the root's ".." is the root
+    CHECK_OUT(".\n..\nd\ne\n" LOST_FOUND("", "lost+found\n") "my file\nplain\n");
+}
+
 // ls -lh: GNU's sizes, rounded up; the columns fit them. Without -l it changes nothing.
 TEST(ls_h_shows_sizes_in_units) {
     setup();
@@ -2036,6 +2065,7 @@ TEST_MAIN(
     RUN(missing_names_take_a_step_each);
     RUN(ls_shows_the_saved_zone);
     RUN(ls_h_shows_sizes_in_units);
+    RUN(ls_lists_what_it_read_before_an_error);
     RUN(ls_stopped_at_any_step_gives_everything_back);
     RUN(ls_shows_the_year_of_an_old_or_future_date);
     RUN(ls_shows_a_file_being_written);

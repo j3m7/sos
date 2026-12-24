@@ -332,8 +332,8 @@ what is in them, the date from the entry's UTC seconds (0 included) in the saved
   heap's reserve, but for the first of each (taken with the job). When no more can be had, or at
   4096 entries, what is held is sorted and printed and the reading goes on: everything is
   listed, in sorted parts, with one message.
-- **Work per pass** is bounded, sorting included: a heap sort, an entry in as it is read, 64
-  out per turn of a pass.
+- **Work per pass** is bounded, sorting included: a heap sort, an entry in as it is read, 16
+  out between two looks at the clock; a step ends after 20 ms, or when someone types.
 - **Differences from GNU:** a time names its zone (docs/time.md), errors are worded as SOS's
   other commands', `-l` has no link count and no `total` line (the file layer gives neither), and
   names aren't quoted.

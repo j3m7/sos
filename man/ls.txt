@@ -8,7 +8,8 @@ DESCRIPTION
     Lists the names in the directory (the working directory without a path),
     sorted, as GNU ls does: in columns on a terminal, one a line into a pipe
     or a file. Capitals sort before small letters. Names that start with '.'
-    are left out. Options can be joined ('ls -la'); '--' ends them.
+    are left out. Options can be joined ('ls -la') and
+    come before the paths; '--' ends them.
 
     -l  a line for each entry: its mode, owner, group, size in bytes, date
         and name
@@ -16,7 +17,8 @@ DESCRIPTION
     -a  names that start with '.' too, with '.' (the directory itself) and
         '..' (the one above)
     -A  the same without '.' and '..'
-    -F  a mark after the name: '/' a directory, '*' a file marked to run
+    -F  a mark after the name: '/' a directory, '*' a file marked to run, '@' a
+        link
     -1  one name a line, on a terminal too
 
     With several paths, those that are files come first; then each directory

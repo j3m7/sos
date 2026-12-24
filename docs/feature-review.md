@@ -374,7 +374,7 @@ Keep one SSH session open beside the console.
    You should see: `/review`.
 2. `echo one > a.txt`, `echo two >> a.txt`, `cat a.txt`
    You should see: `one` and `two`.
-3. `cp a.txt b.txt`, `mv b.txt "my file.txt"`, `ls`
+3. `cp a.txt b.txt`, `mv b.txt "my file.txt"`, `ls -l`
    You should see: `a.txt` and `my file.txt` with sizes and UTC dates.
 4. `cat my\ file.txt` and `cat 'my file.txt'`
    You should see: the same two lines both times.
@@ -485,7 +485,7 @@ Keep one SSH session open beside the console.
    You should see: the first three, then the last three lines.
 9. `dmesg | grep sd | tee /review/sd.txt | wc`, then `cat /review/sd.txt | wc`
    You should see: the same counts twice.
-9a. `ping 1.1.1.1 30 > /review/ping.txt` over SSH, and in a second session `ls /review` once
+9a. `ping 1.1.1.1 30 > /review/ping.txt` over SSH, and in a second session `ls -l /review` once
    or twice in the first few seconds.
    You should see: `ping.txt` with a size and a date within about a second of its first line,
    though ping writes only once a second.
@@ -555,9 +555,9 @@ Keep one SSH session open beside the console.
    (`scp -O`, the old protocol, fails with `exec request failed on channel 0`: SOS refuses exec
    requests.)
 7. **[host]** `touch -d '2020-02-03 04:05:06 UTC' r.bin && scp -p r.bin $B:/review/r.bin`, then
-   **[console]** `ls /review`
-   You should see: `r.bin` dated `2020-02-03 04:05 UTC`, or the same moment in the board's zone
-   if one is set (`timectl zone`; `2020-02-02 20:05 PST` in Los Angeles): `scp -p` kept the file's
+   **[console]** `ls -l /review`
+   You should see: `r.bin` dated `Feb  3  2020 UTC`, or the same moment in the board's zone
+   if one is set (`timectl zone`; `Feb  2  2020 PST` in Los Angeles): `scp -p` kept the file's
    time (#676).
 
 ## 12. Checksums, gzip and tar
@@ -571,7 +571,7 @@ Keep one SSH session open beside the console.
 4. `sha1sum /review/a.txt`, `sha512sum /review/a.txt`
    You should see: GNU-format lines (`<hex>  <name>`); compare with the same commands on a
    copy on **[host]** if you like.
-5. `cp /sys/log/daemon.log /review/d.log`, `gzip /review/d.log`, `ls /review`
+5. `cp /sys/log/daemon.log /review/d.log`, `gzip /review/d.log`, `ls -l /review`
    You should see: `d.log.gz` in place of `d.log`, smaller.
 6. `zcat /review/d.log.gz | head 3`
    You should see: the first three lines of the log.
@@ -611,7 +611,7 @@ Keep one SSH session open beside the console.
     the directory.
 14. `cat /review/out/pkg/docs/a.txt`
     You should see: `hello`.
-14a. `ls /review/out/pkg/docs`
+14a. `ls -l /review/out/pkg/docs`
     You should see: `a.txt` with the date it has on your computer (the archive's time,
     set as each file is closed, #557 and #681), not the time of the extraction.
 15. The same `tar xvf` again.
@@ -671,7 +671,7 @@ Keep one SSH session open beside the console.
    two equal hashes: `q` stopped the reading, not the file.
 29. The same line again, `q`, then Ctrl-C while it is still writing.
    You should see: `/review/t.bin: incomplete, <n> bytes written (the line was stopped)`, and
-   `ls /review` shows `t.bin` shorter than `r.bin`. (If the copy finished before your
+   `ls -l /review` shows `t.bin` shorter than `r.bin`. (If the copy finished before your
    Ctrl-C, there is no note: try again quicker, or with a bigger file.)
 
 ## 13. Time
@@ -716,7 +716,7 @@ Keep one SSH session open beside the console.
    change them here.
 
 12. **Local time on screen (#672).** Note the zone first (`timectl zone`). On the console
-   `timectl zone Europe/Madrid`, then: `ls /`, `tar tf` of any archive on the card, `wall hi` (seen
+   `timectl zone Europe/Madrid`, then: `ls -l /`, `tar tf` of any archive on the card, `wall hi` (seen
    in an SSH session), `uptime history`, `mail list <account>` if an account is set up, and
    `http get https://letsencrypt.org/ | head 1` (the `--- certificate: ... valid until` line
    comes after the body).

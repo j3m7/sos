@@ -23,7 +23,10 @@
 #include <string.h>
 #include <time.h>
 
+#include "pico/stdlib.h"
+
 #include "core/heaptag.h"
+#include "core/loopwake.h"
 #include "files/files.h"
 #include "files/holds.h"
 #include "files/modes.h"
@@ -37,8 +40,9 @@
 #define USAGE        "ls [-aAlhF1] [<path>...]"
 #define PATH_LEN     256        // a path of up to 255 bytes, and its NUL
 #define LS_LINE_MAX  (PATH_LEN + TZSHOW_LEN + 128)  // -l's columns and a name; a message
-#define LS_STEP      16         // entries read or printed per pass
-#define LS_SORT_STEP 64         // entries taken out of the heap per turn of a pass
+#define STEP_US      20000      // work per job step before letting the main loop run
+#define LS_STEP      16         // and at most this many entries read or printed
+#define LS_SORT_STEP 16         // entries taken out of the heap between two looks at the clock
 #define LS_BLOCK     2048       // entries are kept in blocks of this size
 #define LS_FIRST     64         // room for so many entries' pointers at first
 #define LS_BATCH_MAX 4096       // entries sorted at once at most
@@ -124,16 +128,18 @@ static unsigned name_columns(const char *s) {
 static char mark_of(const ls_job_t *j, unsigned kind, unsigned mode) {
     if (!j->mark)
         return 0;
-    return kind == FS_KIND_DIR ? '/' : kind == FS_KIND_LINK ? '@' : (mode & 0111) ? '*' : 0;
+    return kind == FS_KIND_DIR ? '/' : kind == FS_KIND_LINK ? '@' : kind == FS_KIND_FILE && (mode & 0111) ? '*' : 0;
 }
 
-// Free the blocks, or all but the first one taken.
-static void drop_blocks(ls_job_t *j, bool but_first) {
-    while (j->blocks && !(but_first && !j->blocks->next)) {
-        ls_block_t *next = j->blocks->next;
-        heap_release(HEAP_FILES, j->blocks);
-        j->blocks = next;
-    }
+// Forget what is kept: the first block taken stays, for what comes next.
+static void keep_none(ls_job_t *j) {
+    ls_block_t *b = j->blocks;
+    for (ls_block_t *next; (next = b->next); b = next)
+        heap_release(HEAP_FILES, b);
+    b->used = 0;
+    j->blocks = b;
+    j->nv = 0;
+    j->w_owner = j->w_group = j->w_size = j->w_date = 0;
 }
 
 static size_t entry_size(size_t name_len) {
@@ -461,16 +467,16 @@ static void ls_print(shell_t *sh, ls_job_t *j) {
     j->col = 0;
     if (++j->row < j->rows)
         return;
-    drop_blocks(j, true);
-    j->blocks->used = 0;
-    j->nv = 0;
-    j->w_owner = j->w_group = j->w_size = j->w_date = 0;
+    keep_none(j);
     j->shown = true;
     j->phase = j->after;
 }
 
 static void ls_free(ls_job_t *j) {
-    drop_blocks(j, false);
+    for (ls_block_t *b = j->blocks, *next; b; b = next) {
+        next = b->next;
+        heap_release(HEAP_FILES, b);
+    }
     heap_release(HEAP_FILES, (void *)j->v);
     heap_release(HEAP_FILES, (void *)j->names);
     heap_release(HEAP_FILES, j);
@@ -478,7 +484,9 @@ static void ls_free(ls_job_t *j) {
 
 static bool ls_step(shell_t *sh, void *arg, bool cancel) {
     ls_job_t *j = arg;
-    for (int i = 0; !cancel && j->phase != LS_DONE && i < LS_STEP; i++) {
+    uint64_t t0 = time_us_64();
+    for (unsigned i = 0; !cancel && j->phase != LS_DONE && i < LS_STEP &&
+                         loop_step_more(t0, time_us_64(), STEP_US, i); i++) {
         if (!shell_job_room(sh, LS_LINE_MAX))
             return true;                        // wait for the client to read
         switch (j->phase) {
