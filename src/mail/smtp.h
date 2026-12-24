@@ -139,6 +139,12 @@ typedef struct {
 bool smtp_start(smtp_t *s, const mail_io_t *io, const char *user, const char *password, size_t n,
                 const char *domain, uint32_t now_ms);
 
+// The same over a connection whose greeting has been had, in the clear, before TLS began
+// (mail/starttls.h): EHLO goes first, and what the server offers is learned from its answer to
+// that alone.
+bool smtp_start_greeted(smtp_t *s, const mail_io_t *io, const char *user, const char *password,
+                        size_t n, const char *domain, uint32_t now_ms);
+
 smtp_state_t smtp_step(smtp_t *s, uint32_t now_ms);
 
 // From SMTP_S_READY: send one message. The session is READY again once its outcome is known
