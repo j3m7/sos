@@ -125,6 +125,15 @@ TEST(a_changed_account_does_not_open) {
     acct = saved;
     acct.smtp_port = 25;
     CHECK(mailseal_open(key, &acct, pw, sizeof(pw)) != NULL);
+    // STARTTLS put into a file sealed without it, and taken out of one sealed with it (email.md §10.4).
+    acct = saved;
+    acct.smtp_starttls = true;
+    CHECK(mailseal_open(key, &acct, pw, sizeof(pw)) != NULL);
+    CHECK(mailseal_seal(key, fake_random, NULL, &acct, "secret", 6) == NULL);
+    CHECK(mailseal_open(key, &acct, pw, sizeof(pw)) == NULL);
+    CHECK(!strcmp(pw, "secret"));
+    acct.smtp_starttls = false;
+    CHECK(mailseal_open(key, &acct, pw, sizeof(pw)) != NULL);
 }
 
 TEST(passwords) {

@@ -54,7 +54,7 @@ if (SOS_TEST_FORTIFY)
 endif()
 # The host tests test the full build: every feature on (cmake/features.cmake,
 # docs/design/build-features.md decision 4: SOS_HAVE_<NAME> is always defined).
-foreach(f LUA MAIL HTTPD WIREGUARD)
+foreach(f LUA MAIL HTTPD WIREGUARD IRC)
     add_compile_definitions(SOS_HAVE_${f}=1)
 endforeach()
 # The board family (cmake/board.cmake, core/pins.h): the Pico 2 family, except for a target that
@@ -1312,6 +1312,30 @@ add_executable(test_irc_session test_irc_session.c ${SOS_ROOT}/src/irc/irc_sessi
     ${SOS_ROOT}/src/shell/termtext.c)
 target_include_directories(test_irc_session PRIVATE ${SOS_ROOT}/src)
 add_test(NAME irc_session COMMAND test_irc_session)
+# src/irc/irc_client.c: messages shown, typed lines sent, the conversations.
+set(IRC_CLIENT_SRC ${SOS_ROOT}/src/irc/irc_client.c ${SOS_ROOT}/src/irc/irc_session.c ${SOS_ROOT}/src/irc/irc_msg.c
+    ${SOS_ROOT}/src/shell/termtext.c)
+add_executable(test_irc_client test_irc_client.c ${IRC_CLIENT_SRC})
+target_include_directories(test_irc_client PRIVATE ${SOS_ROOT}/src)
+add_test(NAME irc_client COMMAND test_irc_client)
+# src/irc/irc_view.c: its screen, on a terminal emulator.
+set(IRC_VIEW_SRC ${SOS_ROOT}/src/irc/irc_view.c ${SOS_ROOT}/src/edit/screen.c ${SOS_ROOT}/src/edit/prompt.c
+    ${SOS_ROOT}/src/shell/lineedit.c ${SOS_ROOT}/src/shell/keys.c ${SOS_ROOT}/src/shell/charwidth.c)
+add_executable(test_irc_view test_irc_view.c ${IRC_VIEW_SRC} ${IRC_CLIENT_SRC})
+target_include_directories(test_irc_view PRIVATE ${SOS_ROOT}/src)
+add_test(NAME irc_view COMMAND test_irc_view)
+add_executable(test_irc_conf test_irc_conf.c ${SOS_ROOT}/src/irc/irc_conf.c ${SOS_ROOT}/src/irc/irc_msg.c
+    ${SOS_ROOT}/src/shell/termtext.c)
+target_include_directories(test_irc_conf PRIVATE ${SOS_ROOT}/src)
+add_test(NAME irc_conf COMMAND test_irc_conf)
+# src/irc/irc_cmd.c: the command, over a scripted connection and the real full-screen host and list.
+add_executable(test_irc_cmd test_irc_cmd.c ${SOS_ROOT}/src/irc/irc_cmd.c ${SOS_ROOT}/src/irc/irc_conf.c
+    ${IRC_VIEW_SRC} ${IRC_CLIENT_SRC} ${SOS_ROOT}/src/edit/fshost.c ${SOS_ROOT}/src/edit/fslist.c
+    ${SOS_ROOT}/src/edit/list.c ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/src/time/tzshow.c
+    ${SOS_ROOT}/src/time/tzrule.c ${SOS_ROOT}/src/time/timeconv.c)
+target_include_directories(test_irc_cmd PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
+target_link_options(test_irc_cmd PRIVATE -Wl,--wrap=heap_zalloc_in)
+add_test(NAME irc_cmd COMMAND test_irc_cmd)
 
 # src/ssh/detach.c: detached SSH shells (docs/design/ssh-detach.md): the pool, the ring, attach
 # and cleanup, with the real shell_core.c (its shell_rebind() and friends); commands are faked.
@@ -1545,6 +1569,17 @@ if (TARGET wolfcrypt_host AND OpenSSL_FOUND)
     target_include_directories(test_mailseal PRIVATE ${SOS_ROOT}/src)
     target_link_libraries(test_mailseal PRIVATE wolfcrypt_host)
     add_test(NAME mailseal COMMAND test_mailseal)
+
+    # `irc setup` (src/irc/irc_setup.c): the settings file, and its password sealed as mail's are.
+    add_executable(test_irc_setup test_irc_setup.c ${SOS_ROOT}/src/irc/irc_setup.c
+        ${SOS_ROOT}/src/irc/irc_store.c ${SOS_ROOT}/src/irc/irc_secret.c ${SOS_ROOT}/src/irc/irc_conf.c
+        ${SOS_ROOT}/src/irc/irc_msg.c ${SOS_ROOT}/src/shell/termtext.c ${SOS_ROOT}/src/mail/mailkey.c
+        ${SOS_ROOT}/src/mail/mailseal.c ${SOS_ROOT}/src/mail/account.c ${SOS_ROOT}/src/mail/draft.c
+        ${SOS_ROOT}/src/core/seal.c ${SOS_ROOT}/src/core/keyprov.c ${SOS_ROOT}/src/core/rootsecret.c
+        ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/core/heaptag.c ${FS_MEM_SRC})
+    target_include_directories(test_irc_setup PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
+    target_link_libraries(test_irc_setup PRIVATE wolfcrypt_host)
+    add_test(NAME irc_setup COMMAND test_irc_setup)
 
     # src/ssh/hostkey.c: the host key and its owner, with stand-ins for the settings and key
     # generation (tests/stubs).
@@ -2196,7 +2231,8 @@ set(MAIL_READER_SOURCES test_mail_reader.c stub_version.c ${SOS_ROOT}/src/core/v
     ${SOS_ROOT}/src/mail/account.c ${SOS_ROOT}/src/mail/mailpath.c ${SOS_ROOT}/src/mail/mail_owner.c
     ${SOS_ROOT}/src/mail/answered.c ${SOS_ROOT}/src/mail/draft.c ${SOS_ROOT}/src/mail/message.c
     ${SOS_ROOT}/src/mail/mime_enc.c ${SOS_ROOT}/src/mail/outbox.c ${SOS_ROOT}/src/mail/reply.c
-    ${SOS_ROOT}/src/mail/reply_mark.c ${SOS_ROOT}/src/mail/smtp.c ${SOS_ROOT}/src/mail/smtp_reply.c)
+    ${SOS_ROOT}/src/mail/reply_mark.c ${SOS_ROOT}/src/mail/smtp.c ${SOS_ROOT}/src/mail/smtp_reply.c
+    ${SOS_ROOT}/src/mail/smtp_conn.c ${SOS_ROOT}/src/mail/starttls.c)
 add_executable(test_mail_reader ${MAIL_READER_SOURCES})
 target_include_directories(test_mail_reader PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${CMAKE_CURRENT_SOURCE_DIR}/stubs_mail ${SOS_ROOT}/src
     ${CMAKE_CURRENT_SOURCE_DIR})
@@ -2231,7 +2267,7 @@ set(MAIL_ALL_SOURCES ${SOS_ROOT}/src/mail/mail_cmd.c ${SOS_ROOT}/src/mail/mail_s
     ${SOS_ROOT}/src/mail/mail_read.c)
 foreach(f account answered change draft folder folderlist header imap_cmd imap_parse maildir mail_owner mailpath mail_save
         message mime_b64 mime_cs mime_enc mime_hdr mime_html mime_parse mime_qp
-        mime_view mutf7 outbox reply reply_mark session smtp smtp_reply state store summary sync
+        mime_view mutf7 outbox reply reply_mark session smtp smtp_conn smtp_reply starttls state store summary sync
         index)
     list(APPEND MAIL_ALL_SOURCES ${SOS_ROOT}/src/mail/${f}.c)
 endforeach()
@@ -2727,6 +2763,8 @@ if (TARGET micropython_host)                        # any script: compiler, inte
 endif()
 sos_fuzz(irc_msg ${SOS_ROOT}/src/irc/irc_msg.c ${SOS_ROOT}/src/shell/termtext.c)
 sos_fuzz(irc_session ${SOS_ROOT}/src/irc/irc_session.c ${SOS_ROOT}/src/irc/irc_msg.c ${SOS_ROOT}/src/shell/termtext.c)
+sos_fuzz(irc_conf ${SOS_ROOT}/src/irc/irc_conf.c ${SOS_ROOT}/src/irc/irc_msg.c ${SOS_ROOT}/src/shell/termtext.c)
+sos_fuzz(irc_client ${IRC_VIEW_SRC} ${IRC_CLIENT_SRC})
 sos_fuzz(words ${SOS_ROOT}/src/shell/words.c ${SOS_ROOT}/src/shell/glob.c)
 sos_fuzz(mail_account ${SOS_ROOT}/src/mail/account.c ${SOS_ROOT}/src/mail/draft.c)
 sos_fuzz(mail_folder ${SOS_ROOT}/src/mail/folder.c ${SOS_ROOT}/src/mail/mutf7.c ${SOS_ROOT}/src/shell/termtext.c
