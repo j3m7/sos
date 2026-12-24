@@ -29,8 +29,9 @@ static uint32_t flip_at;                // this byte of flash doesn't take:
 static uint8_t flip_bits;               // these bits of it come out wrong
 static int change_at;                   // the file changes at the nth read
 static uint32_t change_byte;
-static bool key_ok, sig_ok;
+static bool key_ok, kind_ok, sig_ok;
 static int keys_asked, sigs_asked;
+static uint32_t scanned;
 
 // Not SHA-256: enough to see any change.
 static uint32_t h[8];
@@ -88,14 +89,21 @@ static bool file_read(void *c, uint32_t at, uint8_t *p, uint32_t n) {
     return true;
 }
 static bool key(void *c, const updimg_t *u) { (void)c; (void)u; keys_asked++; return key_ok; }
-static bool signature(void *c, const updimg_t *u, const uint8_t hash[32]) {
+static bool signature(void *c, const updimg_t *u) {
     (void)c;
-    CHECK(!memcmp(hash, u->hash, 32));
+    CHECK(!memcmp(h, u->hash, 32));
     sigs_asked++;
-    return sig_ok;
+    const uint8_t *good = want + len - 48 - 128;            // the key, then the signature
+    return sig_ok && !memcmp(u->pubkey, good, 64) && !memcmp(u->sig, good + 64, 64);
 }
+static void scan(void *c, const uint8_t *b, uint32_t n) {
+    (void)c;
+    CHECK(change_at || !memcmp(b, img + scanned, n));
+    scanned += n;
+}
+static bool kind(void *c) { (void)c; CHECK_EQ(scanned, len); return kind_ok; }
 static const updwrite_ops_t ops = {file_read, flash_write, flash_read, hash_start, hash_add,
-                                   hash_end, key, signature};
+                                   hash_end, key, scan, kind, signature};
 
 // The image, its hash filled in, over a slot that holds another image.
 static void setup(uint32_t at, int sign) {
@@ -112,7 +120,8 @@ static void setup(uint32_t at, int sign) {
     ops_done = 0;
     torn = false;
     fail_write = fail_file = writes = reads = flips = change_at = keys_asked = sigs_asked = 0;
-    key_ok = sig_ok = true;
+    scanned = 0;
+    key_ok = kind_ok = sig_ok = true;
 }
 
 // What the boot ROM starts, going by its hash as it does at best without secure boot.
@@ -123,11 +132,16 @@ static bool starts(void) {
     if (bootkey_image_hash(s, sizeof(s), 0x10000000u, &b) != BOOTKEY_HASH_OK)
         return false;
     s[b.block + 7] &= 0x7f;             // hashed as clear
+    uint32_t mine[8], count = hashed_bytes;     // the job may be in the middle of a hash
+    memcpy(mine, h, sizeof(h));
     hash_start(NULL);
     for (unsigned i = 0; i < b.loads; i++)
         mix(s + b.load[i].storage, b.load[i].size);
     mix(s + b.block, 4 * b.block_words);
-    return !memcmp(h, b.value, 32);
+    bool ok = !memcmp(h, b.value, 32);
+    memcpy(h, mine, sizeof(h));
+    hashed_bytes = count;
+    return ok;
 }
 
 static updwrite_t job;
@@ -167,7 +181,7 @@ TEST(written_whole) {
             CHECK_MEM(slot + end, old + end, SLOT - end);
             CHECK(starts());
             CHECK_EQ(sigs_asked, sign);
-            CHECK_EQ(keys_asked, 2);
+            CHECK_EQ(keys_asked, 1);
         }
 }
 
@@ -191,6 +205,7 @@ TEST(power_cut_anywhere) {
                     CHECK(!starts());
                 cut = -1;                       // and the next try makes it good
                 ops_done = 0;
+                scanned = 0;
                 CHECK_EQ(run(), UPDWRITE_DONE);
                 CHECK(starts());
             }
@@ -214,20 +229,28 @@ TEST(refused_before_anything_is_erased) {
         CHECK_MEM(slot, old, SLOT);
     }
     setup(12000, 1);
+    kind_ok = false;
+    CHECK_EQ(run(), UPDWRITE_KIND);
+    CHECK_MEM(slot, old, SLOT);
+    setup(12000, 1);
+    sig_ok = false;
+    CHECK_EQ(run(), UPDWRITE_SIGNATURE);
+    CHECK_MEM(slot, old, SLOT);
+    for (uint32_t at = 0; at < def; at += 61) {             // damaged anywhere
+        setup(12000, 1);
+        img[at] ^= 1;
+        updwrite_result_t r = run();
+        CHECK(r == UPDWRITE_HASH || r == UPDWRITE_NOT_IMAGE);
+        CHECK(!job.erased);
+        CHECK_MEM(slot, old, SLOT);
+    }
+    setup(12000, 1);
     updwrite_start(&job, &ops, NULL, len, len - 4);
     CHECK_EQ(updwrite_step(&job), UPDWRITE_NOT_IMAGE);
     CHECK_EQ(job.why, UPDIMG_SIZE);
 }
 
 TEST(failures_leave_nothing_to_start) {
-    setup(12000, 1);
-    sig_ok = false;
-    CHECK_EQ(run(), UPDWRITE_SIGNATURE);
-    CHECK(!starts());
-    setup(12000, 1);
-    img[5000] ^= 1;
-    CHECK_EQ(run(), UPDWRITE_HASH);
-    CHECK(!starts());
     setup(12000, 1);
     run();
     int all_writes = writes, all_reads = reads;
@@ -241,7 +264,7 @@ TEST(failures_leave_nothing_to_start) {
         setup(12000, 1);
         fail_file = n;
         CHECK_EQ(run(), UPDWRITE_FILE);
-        CHECK(n <= 2 || !starts());
+        CHECK_EQ(starts(), !job.erased);
     }
 }
 
@@ -255,9 +278,9 @@ TEST(flash_that_does_not_take) {
         flip_at = at;
         flip_bits = 0x10;
         updwrite_result_t r = run();
-        // In the signature or the key nothing but the check of the signature can tell.
-        bool keyed = at >= len - 48 - 128 && at < len - 48;
-        CHECK(keyed ? sigs_asked == 1 : r != UPDWRITE_DONE && !starts());
+        CHECK(r == UPDWRITE_CHANGED || r == UPDWRITE_FLASH);
+        CHECK(at >= def + 64 || !starts());     // the ROM's hash covers no more than that
+        CHECK_EQ(slot[0], 0xff);                // the first sector is erased, whatever was wrong
     }
 }
 
@@ -286,11 +309,10 @@ TEST(a_file_that_changes) {
             change_at = n;
             change_byte = at;
             updwrite_result_t r = run();
-            if (r == UPDWRITE_DONE) {
-                bool keyed = at >= end - 48 - 128 && at < end - 48;
-                CHECK(keyed || !memcmp(slot, want, end));   // it changed what had been read
-            } else
-                CHECK(!starts() || ops_done == 0);
+            if (r == UPDWRITE_DONE)
+                CHECK(!memcmp(slot, want, end));            // it changed what had been read
+            else
+                CHECK_EQ(starts(), !job.erased);
         }
 }
 

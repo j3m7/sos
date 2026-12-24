@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// Writing an image into the idle update slot (docs/design/ota.md §4), a sector per step. The
-// slot's first sector is erased first and written last, after everything else has been read back
-// from flash and checked: until then the boot ROM finds no image there, whenever the power goes.
+// Writing an image into the idle update slot (docs/design/ota.md §4), a sector per step. The file
+// is read through and checked before anything is erased. The slot's first sector is then erased
+// first and written last, after everything else has been read back from flash and found to be what
+// was checked: until then the boot ROM finds no image there, whenever the power goes.
 //
 // Pure: the file, the flash, the hash and the question whose signature counts are the caller's
 // (update_board.c, and the host test's, which cuts the power at every point).
@@ -31,11 +32,15 @@ typedef struct {
     bool (*hash_start)(void *ctx);
     bool (*hash_add)(void *ctx, const uint8_t *buf, uint32_t len);
     bool (*hash_end)(void *ctx, uint8_t hash[32]);
-    // Whether this image's key, or its having none, is accepted (§8). Asked before anything is
-    // erased, and again of what was written.
+    // Whether this image's key, or its having none, is accepted (§8). Asked first.
     bool (*key)(void *ctx, const updimg_t *img);
-    // Whether img->sig is img->pubkey's signature over `hash`. Asked only for a signed image.
-    bool (*signature)(void *ctx, const updimg_t *img, const uint8_t hash[32]);
+    // The whole file, in order, and then whether what it says it is (its SOS-UPDATE record) is
+    // for this board.
+    void (*scan)(void *ctx, const uint8_t *buf, uint32_t len);
+    bool (*kind)(void *ctx);
+    // Whether img->sig is img->pubkey's signature over img->hash, which is the file's hash. Asked
+    // only for a signed image.
+    bool (*signature)(void *ctx, const updimg_t *img);
 } updwrite_ops_t;
 
 typedef enum {
@@ -44,13 +49,14 @@ typedef enum {
     // Nothing was erased:
     UPDWRITE_NOT_IMAGE,                 // job->why says what updimg.h found
     UPDWRITE_KEY,                       // ops->key() said no
-    // The slot holds no image now (or, for UPDWRITE_FLASH, may; it can't be erased):
+    UPDWRITE_KIND,                      // ops->kind() did
+    UPDWRITE_HASH,                      // the file's hash isn't what it says, or couldn't be taken
+    UPDWRITE_SIGNATURE,                 // its signature is wrong
+    // Nothing, or job->erased: then the slot holds no image now.
     UPDWRITE_FILE,                      // the file couldn't be read
     UPDWRITE_FLASH,                     // flash didn't take it
-    UPDWRITE_CHANGED,                   // what was written isn't what was checked at the start: the
-                                        // file changed meanwhile
-    UPDWRITE_HASH,                      // the hash is wrong
-    UPDWRITE_SIGNATURE,                 // the signature is
+    UPDWRITE_CHANGED,                   // what is in flash isn't what was checked: the file changed
+                                        // meanwhile, or flash didn't take a byte
 } updwrite_result_t;
 
 typedef struct {
@@ -59,6 +65,7 @@ typedef struct {
     uint32_t size, limit;
     updimg_t img;
     updimg_result_t why;
+    bool erased;                        // the slot was touched
     int state;
     uint32_t at;                        // how far the state has come, in the file
     uint8_t first[UPDWRITE_SECTOR];     // the first sector, held back
@@ -69,12 +76,12 @@ typedef struct {
 void updwrite_start(updwrite_t *j, const updwrite_ops_t *ops, void *ctx, uint32_t size,
                     uint32_t limit);
 
-// The next step: at most one sector erased and programmed, or one hashed, or one signature checked.
+// The next step: at most a sector read, or erased and programmed, or one signature checked.
 // After anything but UPDWRITE_MORE the job is over. A job can be dropped at any step: the slot then
 // holds no image, or before the first erase what it held.
 updwrite_result_t updwrite_step(updwrite_t *j);
 
-// Bytes written or hashed so far, of updwrite_total().
+// Bytes read, written and read back so far, of updwrite_total().
 uint32_t updwrite_done(const updwrite_t *j);
 uint32_t updwrite_total(const updwrite_t *j);
 
