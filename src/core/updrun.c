@@ -61,11 +61,14 @@ bool updrun_record(updtrial_record_t *r) {
     return updtrial_decode(raw, r);
 }
 
-static void record_write(const updtrial_record_t *r) {
+static bool record_write(const updtrial_record_t *r) {
     uint8_t raw[UPDTRIAL_RECORD_LEN];
     updtrial_encode(r, raw);
-    if (!flashslot_write(FLASHOP_UPDATE, UPDRUN_RECORD_OFFSET, raw, sizeof(raw)))
-        log_msg(SOS_LOG_KERN | SOS_LOG_WARNING, "update: its record couldn't be written");
+    if (flashslot_write(FLASHOP_UPDATE, UPDRUN_RECORD_OFFSET, raw, sizeof(raw)) &&
+        !memcmp(flashlayout_ptr(UPDRUN_RECORD_OFFSET), raw, sizeof(raw)))
+        return true;
+    log_msg(SOS_LOG_KERN | SOS_LOG_WARNING, "update: its record couldn't be written");
+    return false;
 }
 
 static void record_outcome(updtrial_outcome_t outcome, const char *reason) {
@@ -326,7 +329,8 @@ void updrun_start(slot_id_t slot, const char *version) {
                       (c->wifi[0].ssid[0] ? UPDTRIAL_HAD_WIFI : 0u) |
                       (c->key_count ? UPDTRIAL_HAD_SSH : 0u));
     snprintf(r.version, sizeof(r.version), "%s", version);
-    record_write(&r);
+    if (!record_write(&r))              // the trial would not know what this image had
+        return;
     log_msg(SOS_LOG_KERN | SOS_LOG_NOTICE, "update: restarting into SOS %s in slot %c, on trial",
             version, slot == SLOT_B ? 'B' : 'A');
     wdog_reboot_update(offset_of(slot));

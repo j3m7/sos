@@ -399,6 +399,9 @@ TEST(what_can_fail_before) {
     setup(SLOT_A, 12000);
     boot(SLOT_B);
     core1_stops = false;                                    // never: it goes back
+    started_at = 0;
+    updrun_start(SLOT_A, "x");                              // no record: not started
+    CHECK_EQ(started_at, 0);
     CHECK(loop_until(302));
     CHECK_EQ(buys, 0);
     boot(SLOT_NONE);

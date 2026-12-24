@@ -38,8 +38,8 @@ const char *updrun_keep(const char *how);
 // Ends the trial: back to the older image, by a restart. Doesn't return.
 void updrun_give_up(const char *why) __attribute__((noreturn));
 
-// Writes the record and restarts into the image in `slot`, on trial. Returns only if the boot ROM
-// refused.
+// Writes the record and restarts into the image in `slot`, on trial. Returns only if the
+// record couldn't be written or the boot ROM refused.
 void updrun_start(slot_id_t slot, const char *version);
 // Before a slot is written: what is kept of the image in it is worth nothing any more.
 bool updrun_forget_kept(void);

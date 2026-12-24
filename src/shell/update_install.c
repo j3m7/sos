@@ -274,7 +274,8 @@ static bool start_it(shell_t *sh, job_t *j) {
                      "and otherwise\nthis firmware comes back ('update' shows which one runs)\n");
     job_end(j);
     updrun_start(to, version);
-    shell_eprintf(sh, "update: the restart was refused; the running firmware is as it was\n");
+    shell_eprintf(sh, "update: couldn't restart into it (see dmesg); the running firmware is as "
+                      "it was\n");
     shell_job_failed(sh);
     return false;
 }
