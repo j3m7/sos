@@ -111,7 +111,33 @@ TEST(read_fault_fires_once_at_n) {
     CHECK(!sdfault_read());
 }
 
+TEST(a_cut_fires_once_at_n) {
+    sdfault_off();
+    uint32_t at, blocks;
+    bool reset;
+    CHECK(!sdfault_cut());              // none armed
+    CHECK(!sdfault_arm_cut(0, false));
+    CHECK(!sdfault_arm_cut(SDFAULT_MAX_N + 1, false));
+    CHECK(sdfault_arm_cut(2, true));
+    CHECK(!sdfault_cut());
+    sdfault_cut_state(&at, &blocks, &reset);
+    CHECK_EQ(at, 2);
+    CHECK_EQ(blocks, 1);
+    CHECK(reset);
+    CHECK(sdfault_cut());
+    CHECK(!sdfault_cut());              // once
+    CHECK(sdfault_arm_cut(1, false));
+    CHECK(sdfault_arm(SDFAULT_FAIL, 1));        // apart from the writes
+    CHECK_EQ(sdfault_write(), SDFAULT_DO_FAIL);
+    sdfault_cut_state(&at, &blocks, &reset);
+    CHECK_EQ(at, 1);
+    CHECK(!reset);
+    sdfault_off();
+    CHECK(!sdfault_cut());
+}
+
 TEST_MAIN(
+    RUN(a_cut_fires_once_at_n);
     RUN(read_fault_fires_once_at_n);
     RUN(off_by_default_and_not_counting);
     RUN(fail_fires_once_at_n);

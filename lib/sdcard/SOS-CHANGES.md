@@ -109,6 +109,14 @@ transfer) it waits up to 100 ms for DO to be released before the next try, where
 took about 10-20 ms in all (#1489). A card that holds DO low (or a socket whose MISO is pulled
 low) now takes up to 0.9 s to give up.
 
+### `sd_driver/SPI/sd_card_spi.c`: a block cut short on purpose (`sd fault cut`, test builds)
+
+`send_block()` calls `sd_block_cut_hook()`, a weak function that only a test build defines
+(`src/files/sdcard.c` with `SOS_TEST_COMMANDS`): with false once the block's DMA has started, and
+true from it makes the wait for the DMA time out at once, so the transfer is stopped where it is,
+as one that doesn't complete is; then with true, before the driver does anything about it. It is
+the way to make #1118's failure on a board.
+
 ### `sd_driver/SPI/sd_card_spi.c`: ACMD23 before a multi-block write (`sd bench`)
 
 Upstream never sends ACMD23 (SET_WR_BLK_ERASE_COUNT), which tells the card how many blocks the

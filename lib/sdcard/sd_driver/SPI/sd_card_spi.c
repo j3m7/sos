@@ -963,6 +963,12 @@ static block_dev_err_t get_num_wr_blocks(sd_card_t *sd_card_p, uint32_t *num_p) 
     return SD_BLOCK_DEVICE_ERROR_NONE;
 }
 
+// Changed by SOS (lib/sdcard/SOS-CHANGES.md): `sd fault cut`, test builds only. Called with
+// false once a block's DMA has started: true stops that DMA where it is, as a transfer that didn't
+// complete is stopped (#1118). Called with true when it has been, before the driver does anything
+// about it. A weak function: where nothing defines it (every release), nothing is called.
+bool sd_block_cut_hook(bool was_cut) __attribute__((weak));
+
 /**
  * @brief Send a single block of data to the SD card.
  *
@@ -1009,7 +1015,10 @@ static block_dev_err_t send_block(sd_card_t *sd_card_p, const uint8_t *buffer, u
         crc = crc16((void *)buffer, length);
     }
     uint32_t timeout = calculate_transfer_time_ms(sd_card_p->spi_if_p->spi, length);
+    const bool cut = sd_block_cut_hook && sd_block_cut_hook(false);  // Changed by SOS
+    if (cut) timeout = 0;
     bool ok = sd_spi_transfer_wait_complete(sd_card_p, timeout);
+    if (cut && !ok) (void)sd_block_cut_hook(true);
     if (!ok) return SD_BLOCK_DEVICE_ERROR_WRITE;
 
     // Write the checksum CRC16
