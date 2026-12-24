@@ -68,6 +68,7 @@
 #include "core/consoleonly.h"
 #include "core/sensors.h"
 #include "core/settings.h"
+#include "core/slot.h"
 #include "core/stackmon.h"
 #include "core/version.h"
 #include "core/wdog.h"
@@ -235,15 +236,8 @@ static void print_hash(shell_t *sh, const uint8_t *hash) {
 // that turns secure boot on is written, because a wrong hash in OTP then means a board that
 // runs nothing.
 static void cmd_bootkey(shell_t *sh) {
-    extern char __flash_binary_start, __flash_binary_end;
-    // The signature's block is added after linking, just past what the linker calls the end.
-    const uint8_t *image = (const uint8_t *)&__flash_binary_start;
-    uintptr_t start = (uintptr_t)&__flash_binary_start, end = (uintptr_t)&__flash_binary_end;
-    size_t len = (size_t)(end - start) + 4096;
-    size_t flash_left = XIP_BASE + PICO_FLASH_SIZE_BYTES - (uintptr_t)image;
-    if (len > flash_left)
-        len = flash_left;
-
+    size_t len;
+    const uint8_t *image = slot_running_image(XIP_BASE, &len);
     const uint8_t *pubkey;
     bootkey_image_t kind = bootkey_image_pubkey(image, len, &pubkey);
     uint8_t hash[BOOTKEY_HASH_LEN];
