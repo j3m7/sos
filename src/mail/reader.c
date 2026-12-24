@@ -407,6 +407,8 @@ static void apply(reader_t *r, int key, uint32_t uid, bool permanent) {
 }
 
 static void ask_move(reader_t *r, uint32_t uid);
+static void look_up(reader_t *r);
+static void set_names(reader_t *r, const char *folder, const char *shown);
 static void cut_copy(char *out, size_t cap, const char *s);
 static void start_reply(fshost_t *h, reader_t *r, uint32_t uid, bool all);
 static void writing_done(fshost_t *h, reader_t *r, job_t was, const char *text, size_t len,
@@ -438,9 +440,15 @@ static void act(fshost_t *h, reader_t *r, int key, uint32_t uid) {
         list_message(l, "that message isn't marked deleted");
         return;
     }
-    if (r->standing == MAIL_FOLDER_GONE && (key == 'd' || key == 's' || key == 'N' || key == 'F')) {
-        list_message(l, NOT_ON_SERVER);     // no sync could send it, and this may be the only copy
-        return;
+    if (key == 'd' || key == 's' || key == 'N' || key == 'F') {
+        // No sync could send a change to a folder the server hasn't, and this may be the only copy;
+        // nor is one made while that isn't known.
+        if (r->standing == MAIL_FOLDER_UNREAD)
+            look_up(r);
+        if (r->standing == MAIL_FOLDER_GONE || r->standing == MAIL_FOLDER_UNREAD) {
+            list_message(l, r->standing == MAIL_FOLDER_GONE ? NOT_ON_SERVER : MAIL_LIST_UNREAD);
+            return;
+        }
     }
     if (key == 's') {
         ask_move(r, uid);
@@ -497,16 +505,32 @@ static void retarget(reader_t *r) {
         return;
     char mapped[MAIL_FOLDER_MAX + 1], state[MAIL_SYNC_PATH_MAX], maildir[MAIL_SYNC_PATH_MAX];
     if (mail_folder_resolve(r->ref.who, &r->ref, r->folder, mapped, sizeof(mapped), state,
-                            sizeof(state)) &&
+                            sizeof(state)) == MAIL_FIND_OK &&
         mail_folder_maildir(&r->ref, mapped, maildir, sizeof(maildir))) {
         mailbox_retarget(r->mb, maildir, state);
         snprintf(r->mapped, sizeof(r->mapped), "%s", mapped);
     }
 }
 
-// What the saved folder list says of the folder, now that a sync may have written it.
+// What the saved folder list says of the folder, now that a sync may have written it. A folder it
+// has goes by the server's name from here on: one opened before the list had it went by the card's
+// name as shown, which the server may not know.
 static void look_up(reader_t *r) {
-    r->standing = mail_folder_standing(r->ref.who, &r->ref, r->mapped);
+    char name[IMAP_TOKEN_MAX + 1], shown[2 * TITLE_MAX];
+    if (r->folder[0] && !r->mapped[0]) {
+        r->standing = MAIL_FOLDER_UNKNOWN;
+        return;
+    }
+    r->standing = mail_folder_standing(r->ref.who, &r->ref, r->mapped, name, sizeof(name));
+    if (r->standing != MAIL_FOLDER_LISTED || !r->mapped[0] || !strcmp(name, r->folder))
+        return;
+    if (r->browsed) {
+        mail_folder_display(name, strlen(name), shown, sizeof(shown));
+        set_names(r, name, shown);
+        list_set_title(fslist_list(r->view), r->title);
+    } else {
+        snprintf(r->folder, sizeof(r->folder), "%s", name);     // shown as it was typed
+    }
 }
 
 // The folder's state again, and the list: new mail on top with the cursor and its screen row kept
@@ -595,8 +619,11 @@ static void sync_job(shell_t *sh, void *arg) {
 static void start_sync(fshost_t *h, reader_t *r) {
     if (!card_ready(h, r))
         return;
+    if (r->browsed && r->standing == MAIL_FOLDER_UNREAD)
+        look_up(r);
     if (r->browsed && r->standing != MAIL_FOLDER_LISTED) {
-        list_message(fslist_list(r->view), NOT_LISTED);
+        list_message(fslist_list(r->view),
+                     r->standing == MAIL_FOLDER_UNREAD ? MAIL_LIST_UNREAD : NOT_LISTED);
         return;
     }
     if (r->syncs != mail_sync_count())      // another shell's, not read yet ($ from a message)
@@ -936,7 +963,7 @@ static void read_message(fshost_t *h, reader_t *r, size_t row) {
     bool header_only = mailbox_header_only(r->mb, row);
     r->note[0] = '\0';
     if (!(mailbox_flags(r->mb, row) & IMAP_FLAG_SEEN) && !header_only &&
-        r->standing != MAIL_FOLDER_GONE) {
+        r->standing != MAIL_FOLDER_GONE && r->standing != MAIL_FOLDER_UNREAD) {
         mail_change_t c = change_of(r);
         const char *refused = mail_change_flag(&c, uid, IMAP_FLAG_SEEN, true);
         if (refused && (!strcmp(refused, WHY_GONE) || !strcmp(refused, WHY_RESET))) {
@@ -1473,10 +1500,14 @@ static __attribute__((noinline)) const char *switch_to(reader_t *r, const char *
         return "the folder's name is too long";
     // A folder the list hasn't goes by its name as shown, which must find it and no other: every
     // command the reader runs looks it up again. (The state file is then the same one.)
-    if (!listed && (!mail_folder_resolve(r->ref.who, &r->ref, folder, found, sizeof(found), state,
-                                         sizeof(state)) ||
-                    strcmp(found, mapped) != 0))
-        return "its name can't be told from another folder's";
+    if (!listed) {
+        mail_find_t f = mail_folder_resolve(r->ref.who, &r->ref, folder, found, sizeof(found),
+                                            state, sizeof(state));
+        if (f == MAIL_FIND_LIST_UNREAD)
+            return MAIL_LIST_UNREAD;
+        if (f != MAIL_FIND_OK || strcmp(found, mapped) != 0)
+            return "its name can't be told from another folder's";
+    }
     if (mailbox_retarget(r->mb, maildir, state) == MAILBOX_BAD_PATH)
         return "the folder's name is too long";
     list_t *l = fslist_list(r->view);
@@ -1527,7 +1558,8 @@ static void browser_pick(fshost_t *h, fslist_t *v, reader_t *r, size_t i, bool s
     browse_folder(r->browse, i, folder, sizeof(folder), mapped, sizeof(mapped));
     browse_shown(r->browse, i, shown, sizeof(shown));
     // The folder already open keeps its place, unless it was opened by a name no sync knows.
-    if (strcmp(mapped, r->mapped) != 0 || (folder[0] && !mapped[0]) || !folder[0] != !r->folder[0] ||
+    if (strcmp(mapped, r->mapped) != 0 || strcmp(folder, r->folder) != 0 ||
+        (folder[0] && !mapped[0]) ||
         (browse_listed(r->browse, i) && r->standing != MAIL_FOLDER_LISTED)) {
         const char *why = switch_to(r, folder, shown, mapped, browse_listed(r->browse, i));
         if (why) {
@@ -1594,14 +1626,15 @@ static void open_browser(fshost_t *h, reader_t *r) {
         list_message(l, why);
         return;
     }
-    r->browse = browse_open(&r->ref);
+    const char *no = "out of memory";
+    r->browse = browse_open(&r->ref, &no);
     list_source_t src = {.count = browser_count, .row = browser_row, .attr = browser_attr,
                          .ctx = r};
     char title[TITLE_MAX + 1];
     snprintf(title, sizeof(title), "%.30s folders", r->account);
     fslist_t *v = r->browse ? fslist_new(&browser_client, r, title, src, "$h?") : NULL;
     if (!v) {
-        list_message(l, "out of memory");
+        list_message(l, r->browse ? "out of memory" : no);
         browser_closed(r, false);
         return;
     }
@@ -1835,9 +1868,13 @@ static reader_t *build(shell_t *sh, const char *account, const char *folder, boo
         snprintf(why, cap, "the folder's name is too long");
         return NULL;
     }
-    bool synced = mail_folder_resolve(who, &ref, folder, mapped, sizeof(mapped), state,
-                                      sizeof(state));
-    if (!synced && !inbox) {
+    mail_find_t found = mail_folder_resolve(who, &ref, folder, mapped, sizeof(mapped), state,
+                                            sizeof(state));
+    if (found == MAIL_FIND_LIST_UNREAD) {
+        snprintf(why, cap, "%s: %s", account, MAIL_LIST_UNREAD);
+        return NULL;
+    }
+    if (found != MAIL_FIND_OK && !inbox) {
         // Never synced: the list is empty, and `$` makes the folder, at the path the sync gives it
         // once it knows the server's delimiter (reload_after()). Until then the path the saved
         // folder list gives it, or this name's own, which has no state: never another folder's.

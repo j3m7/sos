@@ -179,13 +179,20 @@ static void sort_rows(browse_t *b) {
     }
 }
 
-browse_t *browse_open(const mail_ref_t *ref) {
+browse_t *browse_open(const mail_ref_t *ref, const char **why) {
+    bool failed;
+    *why = "out of memory";
     browse_t *b = heap_alloc_or_reclaim_in(HEAP_MAIL, FS_HEAP_FILES, sizeof(*b));
     if (!b)
         return NULL;
     memset(b, 0, sizeof(*b));
     b->ref = *ref;
-    b->list = mail_flist_load(ref->who, ref);
+    b->list = mail_flist_load(ref->who, ref, &failed);
+    if (failed) {                                   // not the same as none: nothing is guessed
+        *why = MAIL_LIST_UNREAD;
+        browse_close(b);
+        return NULL;
+    }
     add_row(b, -1, "", true);
     for (int i = 0; b->list && i < b->list->n; i++) {
         const mail_flist_item_t *it = &b->list->item[i];

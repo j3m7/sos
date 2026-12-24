@@ -1388,11 +1388,15 @@ TEST(a_sync_keeps_the_servers_folder_list) {
     size_t n = strlen(first);
     snprintf(first + n, sizeof(first) - n, "0008 2f Later\n");
     CHECK(flist_is(first));
-    fs_mem_fail(FS_MEM_RENAME, 1, FS_IO);                       // can't be put in place
     CHECK(fake_imap_add_box(&W.imap, "Third", false) != NULL);
-    CHECK(MAIL("mail", "sync", ACCOUNT, "INBOX"));
-    CHECK_EQ(W.failed, 0u);                                     // the sync goes on
-    CHECK(flist_is(first));                                     // the old one stays whole
+    static const fs_mem_op_t at[] = {FS_MEM_WRITE, FS_MEM_RENAME};
+    for (unsigned i = 0; i < 2; i++) {                          // can't be written, or put in place
+        fs_mem_fail(at[i], 1, FS_IO);
+        CHECK(MAIL("mail", "sync", ACCOUNT, "INBOX"));
+        fs_mem_fail(at[i], 0, FS_OK);
+        CHECK_EQ(W.failed, 0u);                                 // the sync goes on
+        CHECK(flist_is(first));                                 // the old one stays whole
+    }
     CHECK(MAIL("mail", "sync", ACCOUNT, "INBOX"));
     n = strlen(first);
     snprintf(first + n, sizeof(first) - n, "0008 2f Third\n");

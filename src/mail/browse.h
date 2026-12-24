@@ -29,9 +29,10 @@ typedef struct browse browse_t;
 
 // The bytes browse_open() takes from SRAM, the free memory to leave (heap_reserve()) included.
 size_t browse_open_need(void);
-// The account's folders, nothing counted yet; NULL if memory is short. A list that isn't there
+// The account's folders, nothing counted yet; NULL with the reason in *why (no memory, or the
+// saved list is there and can't be read). A list that isn't there
 // or isn't valid is none: the card's folders and INBOX are listed all the same.
-browse_t *browse_open(const mail_ref_t *ref);
+browse_t *browse_open(const mail_ref_t *ref, const char **why);
 void browse_close(browse_t *b);                     // NULL is fine
 
 size_t browse_rows(const browse_t *b);

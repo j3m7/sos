@@ -66,24 +66,29 @@ static __attribute__((noinline)) bool there(const fs_cred_t *who, const char *pa
     return fs_stat(who, path, &st) == FS_OK;
 }
 
-mail_flist_t *mail_flist_load(const fs_cred_t *who, const mail_ref_t *ref) {
+static bool absent(fs_err_t err) {
+    return err == FS_NOENT || err == FS_NOPATH;
+}
+
+mail_flist_t *mail_flist_load(const fs_cred_t *who, const mail_ref_t *ref, bool *failed) {
     char path[MAIL_SYNC_PATH_MAX];
     fs_stat_t st;
+    *failed = false;
     if (!mail_path(MAIL_P_STATE, ref, MAIL_FLIST_NAME, path, sizeof(path)) ||
-        fs_stat(who, path, &st) != FS_OK)
+        absent(fs_stat(who, path, &st)))
         return NULL;                            // the usual case until a sync has run: no block
     mail_flist_t *l = heap_alloc_or_reclaim_in(HEAP_MAIL, FS_HEAP_FILES, sizeof(*l));
-    if (!l)
+    *failed = !l || fs_open(&l->f, who, path, FS_O_READ) != FS_OK;
+    if (*failed) {
+        heap_release(HEAP_MAIL, l);
         return NULL;
-    size_t got = 0;
-    bool ok = fs_open(&l->f, who, path, FS_O_READ) == FS_OK;
-    if (ok) {
-        uint64_t size = fs_size(&l->f);
-        ok = size <= sizeof(l->text) &&
-             fs_read(&l->f, l->text, (size_t)size, &got) == FS_OK && got == size;
-        fs_close(&l->f);
     }
-    l->n = ok ? mail_flist_parse(l->text, got, l->item, &l->more) : -1;
+    size_t got = 0;
+    uint64_t size = fs_size(&l->f);
+    bool fits = size <= sizeof(l->text);
+    *failed = fits && (fs_read(&l->f, l->text, (size_t)size, &got) != FS_OK || got != size);
+    fs_close(&l->f);
+    l->n = fits && !*failed ? mail_flist_parse(l->text, got, l->item, &l->more) : -1;
     if (l->n < 0) {
         heap_release(HEAP_MAIL, l);
         return NULL;
@@ -91,73 +96,159 @@ mail_flist_t *mail_flist_load(const fs_cred_t *who, const mail_ref_t *ref) {
     return l;
 }
 
+// A walk through the saved list a line at a time, for one folder. The commands that look a folder
+// up may be short of memory (a move has its connection open), so it takes 3 KB and keeps no
+// reserve, and what it couldn't read is never taken for an absent list.
+typedef struct {
+    fs_file_t f;
+    mail_flist_scan_t scan;
+    size_t have, at;                            // buf[]'s bytes, and how many were used
+    char buf[1024];                             // a line is at most MAIL_FLIST_LINE_MAX
+    char shown[IMAP_TOKEN_MAX * 3 + 1];
+    char mapped[MAIL_FOLDER_MAX + 1];
+} walk_t;
+
+typedef enum {
+    WALK_LINE,                                  // a folder: *name (it->len bytes) and *it
+    WALK_END,                                   // the whole list was read, and is one
+    WALK_NONE,                                  // it isn't a list
+    WALK_FAILED,                                // it couldn't be read
+} walk_step_t;
+
+static walk_step_t walk_next(walk_t *w, const char **name, mail_flist_item_t *it) {
+    for (;;) {
+        char *line = w->buf + w->at, *end = memchr(line, '\n', w->have - w->at);
+        if (end) {
+            w->at += (size_t)(end - line) + 1;
+            if (!mail_flist_scan(&w->scan, line, (size_t)(end - line), it))
+                return WALK_NONE;
+            if (!it->len)
+                continue;
+            *name = line + it->off;
+            return WALK_LINE;
+        }
+        memmove(w->buf, line, w->have - w->at);
+        w->have -= w->at;
+        w->at = 0;
+        size_t got = 0;
+        if (w->have == sizeof(w->buf))
+            return WALK_NONE;                   // no line is that long
+        if (fs_read(&w->f, w->buf + w->have, sizeof(w->buf) - w->have, &got) != FS_OK)
+            return WALK_FAILED;
+        if (!got)
+            return w->have || !w->scan.header ? WALK_NONE : WALK_END;
+        w->have += got;
+    }
+}
+
+// NULL with *failed, or without (there is no list).
+static walk_t *walk_open(const fs_cred_t *who, const mail_ref_t *ref, bool *failed) {
+    char path[MAIL_SYNC_PATH_MAX];
+    *failed = false;
+    if (!mail_path(MAIL_P_STATE, ref, MAIL_FLIST_NAME, path, sizeof(path)))
+        return NULL;
+    walk_t *w = heap_alloc_in(HEAP_MAIL, HEAP_FAST, sizeof(*w));
+    if (!w) {
+        *failed = true;
+        return NULL;
+    }
+    memset(w, 0, sizeof(*w));
+    fs_err_t err = fs_open(&w->f, who, path, FS_O_READ);
+    if (err == FS_OK)
+        return w;
+    *failed = !absent(err);
+    heap_release(HEAP_MAIL, w);
+    return NULL;
+}
+
+static void walk_close(walk_t *w) {
+    fs_close(&w->f);
+    heap_release(HEAP_MAIL, w);
+}
+
 __attribute__((noinline)) mail_standing_t mail_folder_standing(const fs_cred_t *who,
                                                                const mail_ref_t *ref,
-                                                               const char *mapped) {
+                                                               const char *mapped, char *name,
+                                                               size_t cap) {
     if (!mapped[0])
         return MAIL_FOLDER_LISTED;
-    mail_flist_t *l = mail_flist_load(who, ref);
-    if (!l)
-        return MAIL_FOLDER_UNKNOWN;
-    mail_standing_t is = l->more ? MAIL_FOLDER_UNKNOWN : MAIL_FOLDER_GONE;
-    char one[MAIL_FOLDER_MAX + 1];
-    for (int i = 0; i < l->n; i++) {
-        const mail_flist_item_t *it = &l->item[i];
-        if (!(it->attrs & (IMAP_LIST_NOSELECT | IMAP_LIST_NONEXISTENT)) &&
-            !mail_folder_map(l->text + it->off, it->len, it->delim, one, sizeof(one)) &&
-            !strcmp(one, mapped)) {
-            is = MAIL_FOLDER_LISTED;
-            break;
-        }
-    }
-    heap_release(HEAP_MAIL, l);
-    return is;
+    bool failed;
+    walk_t *w = walk_open(who, ref, &failed);
+    if (!w)
+        return failed ? MAIL_FOLDER_UNREAD : MAIL_FOLDER_UNKNOWN;
+    const char *at;
+    mail_flist_item_t it;
+    walk_step_t step;
+    char found[IMAP_TOKEN_MAX + 1] = "";
+    while ((step = walk_next(w, &at, &it)) == WALK_LINE)
+        if (!found[0] && !(it.attrs & (IMAP_LIST_NOSELECT | IMAP_LIST_NONEXISTENT)) &&
+            !mail_folder_map(at, it.len, it.delim, w->mapped, sizeof(w->mapped)) &&
+            !strcmp(w->mapped, mapped))
+            snprintf(found, sizeof(found), "%.*s", it.len, at);
+    bool more = w->scan.more;
+    walk_close(w);
+    if (step != WALK_END)
+        return step == WALK_FAILED ? MAIL_FOLDER_UNREAD : MAIL_FOLDER_UNKNOWN;
+    if (!found[0])
+        return more ? MAIL_FOLDER_UNKNOWN : MAIL_FOLDER_GONE;
+    snprintf(name, cap, "%s", found);
+    return MAIL_FOLDER_LISTED;
 }
 
 // The card name of the folder the server's saved list calls `folder`, or shows so: the one place
-// the server's own delimiter is known. The server's name first, as a shown one may be another's.
-// False if the list doesn't have it (or there is none); true with mapped "" if the card can't keep
-// its name.
-static __attribute__((noinline)) bool listed(const fs_cred_t *who, const mail_ref_t *ref,
-                                             const char *folder, char *mapped, size_t cap) {
-    mail_flist_t *l = mail_flist_load(who, ref);
-    if (!l)
-        return false;
-    int at = -1;
+// the server's own delimiter is known. The server's name wins, as a shown one may be another's.
+// WALK_LINE: it is there, `mapped` "" if the card can't keep its name. Else how the list ended.
+static __attribute__((noinline)) walk_step_t listed(const fs_cred_t *who, const mail_ref_t *ref,
+                                                    const char *folder, char *mapped, size_t cap) {
+    bool failed, named = false, seen = false;
+    walk_t *w = walk_open(who, ref, &failed);
+    if (!w)
+        return failed ? WALK_FAILED : WALK_NONE;
+    const char *at;
+    mail_flist_item_t it;
+    walk_step_t step;
     size_t len = strlen(folder);
-    for (int i = 0; i < l->n && at < 0; i++)
-        if (l->item[i].len == len && !memcmp(l->text + l->item[i].off, folder, len))
-            at = i;
-    for (int i = 0; i < l->n && at < 0; i++) {
-        if (mail_folder_display(l->text + l->item[i].off, l->item[i].len, l->shown,
-                                sizeof(l->shown)) &&
-            !strcmp(l->shown, folder))
-            at = i;
+    while ((step = walk_next(w, &at, &it)) == WALK_LINE) {
+        bool exact = !named && it.len == len && !memcmp(at, folder, len);
+        if (exact || (!seen && !named &&
+                      mail_folder_display(at, it.len, w->shown, sizeof(w->shown)) &&
+                      !strcmp(w->shown, folder))) {
+            if (mail_folder_map(at, it.len, it.delim, mapped, cap))
+                mapped[0] = '\0';               // a name the card can't keep: never synced
+            named = exact;
+            seen = true;
+        }
     }
-    if (at >= 0 && mail_folder_map(l->text + l->item[at].off, l->item[at].len, l->item[at].delim,
-                                   mapped, cap))
-        mapped[0] = '\0';                       // a name the card can't keep: never synced
-    heap_release(HEAP_MAIL, l);
-    return at >= 0;
+    walk_close(w);
+    return step == WALK_END && seen ? WALK_LINE : step;
 }
 
 // The folder's card name ("" for INBOX) from what the user typed: INBOX, a name as the server has
 // it (modified UTF-7) or as shown (UTF-8), its levels as the saved folder list says, else with '/'
-// or '.' between them. The first whose state
-// file exists. False if none has been synced. On its own frame (noinline): its encoded name is
+// or '.' between them, the first whose state file exists. On its own frame (noinline): its encoded name is
 // off load()'s, which holds the state file's handle. Declared in mail_read.h for the reader.
-__attribute__((noinline)) bool mail_folder_resolve(const fs_cred_t *who, const mail_ref_t *ref,
-                                                   const char *folder, char *mapped, size_t cap,
-                                                   char *state, size_t state_cap) {
+__attribute__((noinline)) mail_find_t mail_folder_resolve(const fs_cred_t *who,
+                                                          const mail_ref_t *ref, const char *folder,
+                                                          char *mapped, size_t cap, char *state,
+                                                          size_t state_cap) {
     if (!folder || !strcasecmp(folder, "INBOX")) {
         mapped[0] = '\0';
-        return mail_path_folder(ref, "", NULL, 0, state, state_cap) && there(who, state);
+        return mail_path_folder(ref, "", NULL, 0, state, state_cap) && there(who, state)
+                   ? MAIL_FIND_OK
+                   : MAIL_FIND_NOT_SYNCED;
     }
     // A folder the list has is that one, synced or not: guessing on would find another ("a.b" not
     // synced yet, taken for "a/b").
-    if (listed(who, ref, folder, mapped, cap))
+    walk_step_t found = listed(who, ref, folder, mapped, cap);
+    if (found == WALK_LINE)
         return mapped[0] && mail_path_folder(ref, mapped, NULL, 0, state, state_cap) &&
-               there(who, state);
+                       there(who, state)
+                   ? MAIL_FIND_OK
+                   : MAIL_FIND_NOT_SYNCED;
+    if (found == WALK_FAILED) {
+        mapped[0] = '\0';
+        return MAIL_FIND_LIST_UNREAD;
+    }
     char enc[IMAP_TOKEN_MAX + 1];
     const char *forms[2] = {folder, NULL};
     if (mutf7_encode(folder, strlen(folder), enc, sizeof(enc)) && strcmp(enc, folder))
@@ -168,10 +259,10 @@ __attribute__((noinline)) bool mail_folder_resolve(const fs_cred_t *who, const m
             if (mail_folder_map(forms[f], strlen(forms[f]), delims[d], mapped, cap) || !mapped[0])
                 continue;
             if (mail_path_folder(ref, mapped, NULL, 0, state, state_cap) && there(who, state))
-                return true;
+                return MAIL_FIND_OK;
         }
     mapped[0] = '\0';
-    return false;
+    return MAIL_FIND_NOT_SYNCED;
 }
 
 bool mail_folder_maildir(const mail_ref_t *ref, const char *mapped, char *out, size_t cap) {
@@ -211,7 +302,14 @@ static list_job_t *load(shell_t *sh, const char *cmd, const char *account, const
     }
     const fs_cred_t *who = ref.who;
     char mapped[MAIL_FOLDER_MAX + 1], state[MAIL_SYNC_PATH_MAX];
-    if (!mail_folder_resolve(who, &ref, folder, mapped, sizeof(mapped), state, sizeof(state))) {
+    mail_find_t found = mail_folder_resolve(who, &ref, folder, mapped, sizeof(mapped), state,
+                                            sizeof(state));
+    if (found == MAIL_FIND_LIST_UNREAD) {
+        shell_eprintf(sh, "%s: %s: %s\n", cmd, account, MAIL_LIST_UNREAD);
+        shell_job_failed(sh);
+        return NULL;
+    }
+    if (found != MAIL_FIND_OK) {
         shell_eprintf(sh, "%s: %s: %s hasn't been synced (mail sync %s%s%s)\n", cmd, account,
                       folder ? "that folder" : "INBOX", account, folder ? " " : "",
                       folder ? folder : "");

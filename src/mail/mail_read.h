@@ -19,37 +19,44 @@
 #include "mail/mailpath.h"
 #include "shell/shell.h"
 
-// The account's saved folder list (folderlist.h), read as `who`: NULL when there is none, it
-// breaks a rule, can't be read, or there is no memory for it (13 KB while it is held; give it back
-// with heap_release(HEAP_MAIL, ...)).
-#define MAIL_FLIST_SHOWN_MAX (255 * 3 + 1)       // a name decoded to UTF-8
+// The account's saved folder list (folderlist.h) whole, read as `who`: NULL when there is none or
+// it breaks a rule, and with *failed when it is there and couldn't be read, or there is no memory
+// for it (12 KB while it is held; give it back with heap_release(HEAP_MAIL, ...)).
 typedef struct {
     fs_file_t f;                                // open only while it is read
     int n;
     bool more;                                  // the server has folders not in it
-    char shown[MAIL_FLIST_SHOWN_MAX];           // a lookup's scratch, off its callers' stack
     mail_flist_item_t item[MAIL_FLIST_MAX];
     char text[MAIL_FLIST_FILE_MAX];             // the file's bytes: the items' names are in it
 } mail_flist_t;
-mail_flist_t *mail_flist_load(const fs_cred_t *who, const mail_ref_t *ref);
+mail_flist_t *mail_flist_load(const fs_cred_t *who, const mail_ref_t *ref, bool *failed);
 
 // What the saved list says of the folder with this card name ("" is INBOX, always known).
 typedef enum {
     MAIL_FOLDER_UNKNOWN,                        // no list, or one that isn't whole and hasn't it
     MAIL_FOLDER_LISTED,
     MAIL_FOLDER_GONE,                           // a whole list hasn't it: the server has it no more
+    MAIL_FOLDER_UNREAD,                         // the list is there and couldn't be read: ask again
 } mail_standing_t;
+// `name`: the server's name of a listed one (IMAP_TOKEN_MAX + 1 bytes), untouched otherwise.
 mail_standing_t mail_folder_standing(const fs_cred_t *who, const mail_ref_t *ref,
-                                     const char *mapped);
+                                     const char *mapped, char *name, size_t cap);
 
 // Where a folder is, as `mail list` finds it (the mail reader opens a folder the same way): from
 // what the user typed (INBOX, the server's name in modified UTF-7, or the name as shown; by the
-// saved folder list, else with '/' or '.' between levels), the folder's card name into `mapped` ("" for INBOX) and its state file
-// into `state`, as `who` (the account's owner's credential). False if none of those spellings has
-// been synced: `mapped` is then the card name the folder will have if the list has it, else "". Keep the name as it was typed for anything sent to the server (`mail sync`'s folder argument accepts the server's
-// name, the shown name or INBOX, mail_cmd.c only_matches()), not `mapped`, which is the card's.
-bool mail_folder_resolve(const fs_cred_t *who, const mail_ref_t *ref, const char *folder,
-                         char *mapped, size_t cap, char *state, size_t state_cap);
+// saved folder list, else with '/' or '.' between levels), the folder's card name into `mapped`
+// ("" for INBOX) and its state file into `state`, as `who` (the account's owner's credential).
+// Keep the name as it was typed for anything sent to the server (`mail sync`'s folder argument
+// accepts the server's name, the shown name or INBOX, mail_cmd.c only_matches()), not `mapped`,
+// which is the card's.
+typedef enum {
+    MAIL_FIND_OK,
+    MAIL_FIND_NOT_SYNCED,       // `mapped` is the card name it will have if the list has it, else ""
+    MAIL_FIND_LIST_UNREAD,      // the saved list couldn't be read: nothing is guessed without it
+} mail_find_t;
+#define MAIL_LIST_UNREAD "the saved folder list can't be read now (memory or the card): try again"
+mail_find_t mail_folder_resolve(const fs_cred_t *who, const mail_ref_t *ref, const char *folder,
+                                char *mapped, size_t cap, char *state, size_t state_cap);
 // The folder's Maildir ("/var/mail/<uid>/<account>[/<mapped>]") from the account and `mapped`.
 // False if it doesn't fit in `cap`.
 bool mail_folder_maildir(const mail_ref_t *ref, const char *mapped, char *out, size_t cap);

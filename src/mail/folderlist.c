@@ -65,31 +65,50 @@ size_t mail_flist_line(char out[MAIL_FLIST_LINE_MAX], unsigned attrs, char delim
     return PREFIX_LEN + n + 1;
 }
 
+bool mail_flist_scan(mail_flist_scan_t *s, const char *line, size_t len, mail_flist_item_t *it) {
+    it->len = 0;
+    if (!s->header) {
+        s->header = len == HEADER_LEN - 1 && !memcmp(line, MAIL_FLIST_HEADER, len);
+        return s->header;
+    }
+    if (s->more)
+        return false;                               // the mark is the last line
+    if (len == 1 && line[0] == MAIL_FLIST_MORE[0]) {
+        s->more = true;
+        return true;
+    }
+    unsigned attrs, delim;
+    if (len <= PREFIX_LEN || len > PREFIX_LEN + IMAP_TOKEN_MAX || s->n == MAIL_FLIST_MAX ||
+        s->names + (len - PREFIX_LEN) > MAIL_FLIST_NAMES_MAX || !get_hex(line, 4, &attrs) ||
+        line[4] != ' ' || !get_hex(line + 5, 2, &delim) || line[7] != ' ')
+        return false;
+    for (size_t i = PREFIX_LEN; i < len; i++)
+        if (control(line[i]))
+            return false;
+    s->n++;
+    s->names += len - PREFIX_LEN;
+    *it = (mail_flist_item_t){.off = PREFIX_LEN, .len = (uint8_t)(len - PREFIX_LEN),
+                              .delim = (char)delim, .attrs = (uint16_t)attrs};
+    return true;
+}
+
 int mail_flist_parse(const char *text, size_t n, mail_flist_item_t items[MAIL_FLIST_MAX],
                      bool *more) {
+    mail_flist_scan_t s = {0};
     *more = false;
-    if (n < HEADER_LEN || n > MAIL_FLIST_FILE_MAX || memcmp(text, MAIL_FLIST_HEADER, HEADER_LEN))
+    if (n > MAIL_FLIST_FILE_MAX)
         return -1;
-    int count = 0;
-    for (size_t at = HEADER_LEN; at < n;) {
-        if (n - at == 2 && !memcmp(text + at, MAIL_FLIST_MORE, 2)) {
-            *more = true;
-            break;
-        }
+    for (size_t at = 0; at < n;) {
         const char *line = text + at, *end = memchr(line, '\n', n - at);
-        size_t len = end ? (size_t)(end - line) : 0;
-        unsigned attrs, delim;
-        if (len <= PREFIX_LEN || len > PREFIX_LEN + IMAP_TOKEN_MAX || count == MAIL_FLIST_MAX ||
-            !get_hex(line, 4, &attrs) || line[4] != ' ' || !get_hex(line + 5, 2, &delim) ||
-            line[7] != ' ')
+        mail_flist_item_t it;
+        if (!end || !mail_flist_scan(&s, line, (size_t)(end - line), &it))
             return -1;
-        for (size_t i = PREFIX_LEN; i < len; i++)
-            if (control(line[i]))
-                return -1;
-        items[count++] = (mail_flist_item_t){.off = (uint16_t)(at + PREFIX_LEN),
-                                             .len = (uint8_t)(len - PREFIX_LEN),
-                                             .delim = (char)delim, .attrs = (uint16_t)attrs};
-        at += len + 1;
+        if (it.len) {
+            it.off = (uint16_t)(it.off + at);
+            items[s.n - 1] = it;
+        }
+        at += (size_t)(end - line) + 1;
     }
-    return count;
+    *more = s.more;
+    return s.header ? (int)s.n : -1;
 }

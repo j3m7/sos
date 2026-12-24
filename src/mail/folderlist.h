@@ -42,6 +42,17 @@ typedef struct {
 size_t mail_flist_line(char out[MAIL_FLIST_LINE_MAX], unsigned attrs, char delim,
                        const char *name, size_t n);
 
+// The file's lines one at a time, for a reader that doesn't hold it whole: start from {0}, give
+// each line without its '\n'. False if it breaks a rule (the file is then no list). *it is the
+// line's folder (`off` in the line), or has len 0 for the header and the last mark. A list whose
+// every line passed is one if `header`; `more`: the server has other folders.
+typedef struct {
+    unsigned n;                 // folders so far
+    size_t names;               // ... and the bytes of their names
+    bool header, more;
+} mail_flist_scan_t;
+bool mail_flist_scan(mail_flist_scan_t *s, const char *line, size_t len, mail_flist_item_t *it);
+
 // The file's n bytes into items[]. How many folders, or -1 if a rule is broken; *more: the
 // server has others.
 int mail_flist_parse(const char *text, size_t n, mail_flist_item_t items[MAIL_FLIST_MAX],

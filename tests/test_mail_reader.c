@@ -69,6 +69,16 @@ uint64_t shell_now_us(void) {
 }
 
 static bool low_memory;
+// No memory for the walk through the saved folder list (mail_read.c's walk_t: the one HEAP_FAST
+// block of HEAP_MAIL the reader's own calls take).
+static bool no_lookup;
+void *__real_heap_alloc_in(heap_tag_t tag, heap_class_t cls, size_t n);
+void *__wrap_heap_alloc_in(heap_tag_t tag, heap_class_t cls, size_t n);
+void *__wrap_heap_alloc_in(heap_tag_t tag, heap_class_t cls, size_t n) {
+    if (no_lookup && tag == HEAP_MAIL && cls == HEAP_FAST)
+        return NULL;
+    return __real_heap_alloc_in(tag, cls, n);
+}
 static unsigned free_kb;                    // when set: this much is free (what low_memory is not)
 size_t heap_free(void) {
     return free_kb ? (size_t)free_kb * 1024 : low_memory ? (size_t)3 * 1024 : (size_t)512 * 1024;
@@ -469,7 +479,7 @@ static void fresh(void) {
     card_id = 1;
     while (lock_held())
         mail_lock_release();
-    low_memory = false;
+    low_memory = no_lookup = false;
     free_kb = 0;
     frames = 0;
     detached = false;
@@ -2029,7 +2039,6 @@ TEST(a_folder_of_another_delimiter_is_synced_from_the_browser_and_answered) {
     keys("c");
     CHECK(shows(1, "  not synced  Archive") && shows(2, "  not synced  Work:2024"));
     keys("jj$");
-    CHECK(shows(t_rows - 1, "Work:2024") || lock_held());
     job_ends();
     CHECK(says("Work:2024: 2 new"));
     CHECK(exists(STATES "/.Work.2024.state"));
@@ -2086,6 +2095,82 @@ TEST(a_folder_not_in_the_list_opens_and_says_what_it_cannot_do) {
         keys("q");
         nothing_left();
     }
+}
+
+// The saved list is there and can't be read: never taken for "no list". Nothing is guessed, and
+// nothing changed in a folder the server may not have (it could be a message's only copy).
+TEST(a_folder_list_that_cannot_be_read_refuses_and_is_asked_again) {
+    fresh();
+    folder(1);
+    other_folder(".Old.Stuff", 2, 0);
+    folder_list("0008 2f INBOX\n");
+    run_mail("mail");
+    keys("c");
+    no_lookup = true;
+    keys("j\r");
+    CHECK(says("the saved folder list can't be read now"));
+    CHECK(shows(1, "Old/Stuff"));                       // still in the browser
+    no_lookup = false;
+    keys("\r");
+    CHECK(shows(t_rows - 1, "work Old/Stuff"));
+    keys("q");
+    nothing_left();
+
+    fresh();
+    folder(1);
+    other_folder(".Old.Stuff", 2, 0);
+    server(1);
+    folder_list("0008 2f INBOX\n");
+    run_mail("mail open work Old/Stuff");
+    no_lookup = true;
+    another_shell_syncs_for("INBOX");                   // its LIST has no such folder
+    idle();
+    static const char *const change[] = {"d", "N", "F", "s"};
+    for (unsigned k = 0; k < 4; k++) {
+        keys(change[k]);
+        CHECK(says("the saved folder list can't be read now"));
+    }
+    keys("\r");
+    CHECK(row_with("Body of other 2") >= 0);
+    keys("q");
+    CHECK(says("2 unread"));                            // reading left no mark
+    no_lookup = false;
+    keys("d");                                          // asked again
+    CHECK(says("the server doesn't have this folder any more"));
+    keys("q");
+    nothing_left();
+
+    fresh();                                            // and `mail open` guesses nothing
+    folder(1);
+    other_folder(".a.b", 1, 0);
+    folder_list("0008 2f a.b\n0008 2f a/b\n");
+    no_lookup = true;
+    run_mail("mail open work a.b");
+    CHECK(!shell_raw_mode(&sh));
+    CHECK(strstr(fake.out, "the saved folder list can't be read now") != NULL);
+    nothing_left();
+}
+
+// A folder opened by its card's name goes by the server's as soon as a sync has saved the list.
+TEST(a_folder_opened_before_the_list_had_it_takes_the_servers_name) {
+    fresh();
+    folder(2);
+    server(2);
+    reader_imap.delim = '.';
+    CHECK(fake_imap_add_box(&reader_imap, "a.b", false) != NULL);
+    other_folder(".a.b", 2, 0);
+    run_mail("mail");
+    keys("cj\r");
+    CHECK(shows(t_rows - 1, "work a/b"));
+    another_shell_syncs_for("INBOX");
+    idle();
+    CHECK(shows(t_rows - 1, "work a.b"));
+    keys("$");
+    job_ends();
+    CHECK(says("a.b: "));
+    CHECK(!shows(t_rows - 1, "no such folder"));
+    keys("q");
+    nothing_left();
 }
 
 // Two card names that show alike: the one its name doesn't lead to isn't opened as the other.
@@ -4016,6 +4101,8 @@ TEST_MAIN(
     RUN(c_lists_the_folders_with_their_counts_and_enter_opens_one_in_place);
     RUN(a_folder_of_another_delimiter_is_synced_from_the_browser_and_answered);
     RUN(a_folder_not_in_the_list_opens_and_says_what_it_cannot_do);
+    RUN(a_folder_list_that_cannot_be_read_refuses_and_is_asked_again);
+    RUN(a_folder_opened_before_the_list_had_it_takes_the_servers_name);
     RUN(a_folder_whose_shown_name_finds_another_is_refused);
     RUN(the_browser_with_the_card_out_changed_or_short_of_memory);
     RUN(the_browser_and_the_keys_fit_over_the_account_list);

@@ -1901,6 +1901,7 @@ add_executable(test_mail_reader ${MAIL_READER_SOURCES})
 target_include_directories(test_mail_reader PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${CMAKE_CURRENT_SOURCE_DIR}/stubs_mail ${SOS_ROOT}/src
     ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(test_mail_reader PRIVATE wolfcrypt_host)
+target_link_options(test_mail_reader PRIVATE -Wl,--wrap=heap_alloc_in)    # no memory for a lookup
 target_compile_definitions(test_mail_reader PRIVATE FS_MEM_ENTRIES=1024)
 add_test(NAME mail_reader COMMAND test_mail_reader)
 # And over a PSRAM pool, as the Plus 2 W builds it (ext4, HEAP_BULK file buffers in the pool).
@@ -1908,6 +1909,7 @@ add_executable(test_mail_reader_psram ${MAIL_READER_SOURCES} ${SOS_PSHEAP_SRC})
 target_include_directories(test_mail_reader_psram PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${CMAKE_CURRENT_SOURCE_DIR}/stubs_mail ${SOS_ROOT}/src
     ${SOS_ROOT}/lib/tlsf ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(test_mail_reader_psram PRIVATE wolfcrypt_host)
+target_link_options(test_mail_reader_psram PRIVATE -Wl,--wrap=heap_alloc_in)    # no memory for a lookup
 target_compile_definitions(test_mail_reader_psram PRIVATE SOS_PSHEAP_RESET=1 SOS_MAIL_PSRAM=1
     FS_MEM_ENTRIES=1024)
 set_target_properties(test_mail_reader_psram PROPERTIES SOS_BOARD_PLUS2 ON)

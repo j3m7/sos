@@ -30,7 +30,10 @@ Each sync writes LIST's answer to `<state>/<account>/server-folders` (`sync_keep
 `mail_cmd.c`: staged, only when it differs, a failure is a log line). `folderlist.c` is the file's
 format, parsed strictly and fuzzed (`fuzz_mail_folderlist`); a last line `+` marks a list that
 isn't whole. `mail_folder_resolve()` (`mail_read.c`) asks it first and takes its answer as final;
-without one it tries `/` and `.` between levels. `mail_folder_standing()` says whether the server
+without one it tries `/` and `.` between levels. A list that is there and can't be read (memory, the
+card) is neither: the lookup says so and guesses nothing. Lookups walk the file a line at a time in
+3 KB, as a move makes one with its connection open. A save that failed leaves the last good list.
+`mail_folder_standing()` says whether the server
 still has a folder. `browse.c` is what the reader's `c` shows: the saved list, the folders with a
 state file that it doesn't name, and their counts, read a folder at a time.
 
