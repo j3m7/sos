@@ -21,7 +21,7 @@ cd "$tmp" || exit 1
 cp "$root/tools/tidy-changed.sh" tools/
 printf '#!/bin/sh\necho "TIDY:$*"\n' >tools/tidy.sh
 chmod +x tools/tidy.sh
-touch src/a/{x,y}.c src/a/x.h
+touch src/a/{x,y}.c src/a/x.h tools/tidy-reads.py
 printf 'add_executable(sos\n    src/a/x.c\n)\n' >CMakeLists.txt
 echo 'project(t C)' >tests/CMakeLists.txt
 git init -q . && git add .
@@ -55,6 +55,7 @@ sed -i '2a\    src/a/y.c' CMakeLists.txt; echo >>src/a/y.c; checks "changed and 
 rm src/a/x.c; sed -i '/x\.c/d' CMakeLists.txt;      checks "a source removed and unlisted" none
 # shellcheck disable=SC2016  # CMake's variable
 echo 'add_executable(t ${DEP}/src/z/crc.c)' >>$t;    checks "a dependency's source" none
+echo >>tools/tidy-reads.py;                         checks "which repeats are left out" ""
 rm src/a/x.h;                                       checks "a header removed" ""
 
 ((failed)) || echo "tidy-changed: passed"

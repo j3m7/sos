@@ -1379,7 +1379,13 @@ Both take `--shard I/N` (first) for the Ith of N parts of that work, as CI split
 work is a list of (database, file) pairs, sorted, and pair k goes to part (k mod N) + 1.
 `tools/tidy.sh --list` prints the pairs instead of checking them, and
 `tools/tidy-shard-check.sh N` checks that N parts cover every pair exactly once. `tools/tidy-including-check.sh`
-checks `--including` against direct `#include` lines and its fallbacks. A change of a
+checks `--including` against direct `#include` lines and its fallbacks.
+clang-tidy reads a file once for every entry in its database, and each host test that builds a
+source adds one. `tools/tidy-reads.py` leaves out an entry that would read the same text as
+another: the same files included, the same options, and the same value for every macro of the
+command line that those files mention. If it can't tell, the entry is read, and if its scan
+fails, all are. `SOS_TIDY_ALL_READS=1 just tidy` reads every entry (over an hour of CPU for
+`src/fs` alone), and `tools/tidy.sh --list-reads` shows how often each file is read. A change of a
 few sources (up to 12) isn't split: part 1 checks them all.
 
 `.clang-tidy` says which checks are on and, for each one turned off, why. For a finding that is
