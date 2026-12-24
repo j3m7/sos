@@ -8,8 +8,8 @@
 
 #include "test.h"
 
+#include "core/config_priv.h"
 #include "core/consoleonly.h"
-#include "core/featstore.h"
 #include "core/flashlayout.h"
 #include "core/flashop.h"
 #include "core/health.h"
@@ -20,6 +20,8 @@
 #include "core/version.h"
 #include "pico/stdlib.h"
 #include "time/timesync.h"
+#include "core/seal.h"
+#include "core/setstore.h"
 
 // --- the board -----------------------------------------------------------------------------------
 
@@ -28,19 +30,29 @@ uint8_t fake_slot[PICO_FLASH_SIZE_BYTES], fake_slot_nocache[PICO_FLASH_SIZE_BYTE
 __asm__(".globl __flash_binary_end\n.set __flash_binary_end, fake_slot");
 
 static unsigned writes;
+static bool on_trial;
 static bool broken;                     // the flash takes no more data
+static unsigned power;                  // erases and writes until it is cut
 void flash_range_erase(uint32_t offset, size_t len) {
     CHECK(offset + len <= sizeof(fake_flash));
-    memset(fake_flash + offset, 0xff, len);
+    CHECK(!on_trial);
     writes++;
+    if (!power)
+        return;
+    power--;
+    memset(fake_flash + offset, 0xff, len);
 }
 void flash_range_program(uint32_t offset, const uint8_t *data, size_t len) {
     CHECK(offset + len <= sizeof(fake_flash));
+    writes++;
+    if (!power)
+        return;
+    // The last one stops half way.
+    if (!--power)
+        len /= 2;
     for (size_t i = 0; i < len && !broken; i++)
         fake_flash[offset + i] &= data[i];
-    writes++;
 }
-static bool on_trial;
 bool flashop_holding(void) { return on_trial; }
 bool flashop_run(flashop_store_t store, void (*fn)(void *), void *param) {
     CHECK_EQ(store, FLASHOP_CONFIG);
@@ -59,11 +71,11 @@ bool random_bytes(void *ctx, uint8_t *o, size_t len) {
     memset(o, ++n | 1, len);
     return true;
 }
-bool consoleonly(void) { return false; }
+static bool console_only;
+bool consoleonly(void) { return console_only; }
 const char *const sos_version = "0123456789ab";
 bool timesync_clock_set(void) { return false; }
 uint64_t time_us_64(void) { return 0; }
-void featstore_erase(void) {}
 void panic(const char *fmt, ...) { (void)fmt; abort(); }
 
 static bool root(void *ctx, uint8_t out[KEYPROV_ROOT_LEN]) {
@@ -75,6 +87,7 @@ static const keyprov_backend_t backend = {root, NULL, NULL};
 
 // A restart: only what is in flash stays.
 static void restart(void) {
+    power = 1u << 30;
     keyprov_test_reset();
     keyprov_init(&backend);
     settings_init();
@@ -83,7 +96,7 @@ static void restart(void) {
 
 static void setup(void) {
     memset(fake_flash, 0xff, sizeof(fake_flash));
-    on_trial = broken = false;
+    on_trial = broken = console_only = false;
     failing = 0;
     restart();
     CHECK(!settings_set(rtc_offset, 5));
@@ -172,12 +185,12 @@ TEST(no_owner_secret_that_is_not_stored) {
     CHECK(!settings_has_owner_secret());
     broken = false;
     CHECK(!settings_make_owner());
-    uint8_t secret[sizeof(settings()->owner_secret)];
-    memcpy(secret, settings()->owner_secret, sizeof(secret));
+    uint8_t secret[CONFIG_OWNER_SECRET_LEN];
+    memcpy(secret, settings_owner_secret(), sizeof(secret));
     restart();
     CHECK(settings_has_owner_secret());
     CHECK(!settings_make_owner());
-    CHECK(!memcmp(secret, settings()->owner_secret, sizeof(secret)));
+    CHECK(!memcmp(secret, settings_owner_secret(), sizeof(secret)));
 }
 
 // --- taking away ---------------------------------------------------------------------------------
@@ -210,21 +223,17 @@ TEST(taking_away_holds_until_the_restart) {
 
 // --- the console password ------------------------------------------------------------------------
 
-static const char *password(sos_config_t *cfg, void *arg) {
-    return settings_console_set_password(cfg, arg);
-}
-
 TEST(a_password_that_is_not_saved_is_not_asked_for) {
     char pw[] = "correct horse";
     setup();
     on_trial = true;
-    REFUSED(settings_change(password, pw), "update keep");
+    REFUSED(settings_console_set_password(pw), "update keep");
     on_trial = false;
     broken = true;
-    REFUSED(settings_change(password, pw), "flash failed");
+    REFUSED(settings_console_set_password(pw), "flash failed");
     CHECK(!settings_console_has_password());
     broken = false;
-    CHECK(!settings_change(password, pw));
+    CHECK(!settings_console_set_password(pw));
     restart();
     CHECK(settings_console_check_begin(pw));
     int r;
@@ -233,6 +242,303 @@ TEST(a_password_that_is_not_saved_is_not_asked_for) {
     CHECK_EQ(r, 1);
 }
 
+static bool password_is(const char *pw) {
+    if (!settings_console_check_begin(pw))
+        return false;
+    int r;
+    while (!(r = settings_console_check_step()))
+        ;
+    return r == 1;
+}
+
+// --- the three records ---------------------------------------------------------------------------
+
+static uint8_t *sector(unsigned id, unsigned copy) {
+    return fake_flash + sizeof(fake_flash) - SETREC_SECTOR_FROM_END(id, copy) * SETREC_SECTOR;
+}
+
+static bool in_flash(const char *text) {
+    size_t n = strlen(text);
+    for (const uint8_t *p = sector(SETREC_IDENTITY, 1); p + n <= fake_flash + sizeof(fake_flash); p++)
+        if (!memcmp(p, text, n))
+            return true;
+    return false;
+}
+
+// What tools/provision.sh writes: everything erased, and an unsealed system record.
+static void provision(const char *name, const char *pw) {
+    static sos_config_t cfg;
+    static uint8_t list[SETREC_MAX];
+    size_t len;
+    memset(&cfg, 0, sizeof(cfg));
+    strcpy(cfg.hostname, name);
+    strcpy(cfg.console_password, pw);
+    memcpy(cfg.wifi[0].ssid, "home", 4);
+    memcpy(cfg.wifi[0].password, "a passphrase", 12);
+    CHECK(settab_encode(&settings_system_table, &cfg, false, list, sizeof(list), &len));
+    for (unsigned id = SETREC_IDENTITY; id <= SETREC_NETWORK; id++)
+        for (unsigned copy = 0; copy < 2; copy++)
+            memset(sector(id, copy), 0xff, SETREC_SECTOR);
+    const setrec_save_t how = {0, "mkconfig", false};
+    CHECK(setrec_plain(SETREC_SYSTEM, list, len, &how, sector(SETREC_SYSTEM, 0)) > 0);
+}
+
+static bool provisioned_well(const char *name, const char *pw) {
+    return !strcmp(settings()->hostname, name) && !strcmp(settings()->wifi[0].ssid, "home") &&
+           settings_has_owner_secret() && password_is(pw) && !in_flash("a passphrase") &&
+           !in_flash(pw) && !settings()->console_password[0] &&
+           settings_record(SETREC_IDENTITY, NULL) == SETREC_OK &&
+           settings_record(SETREC_SYSTEM, NULL) == SETREC_OK;
+}
+
+static const char *open_wg(settings_network_t *net, void *arg) {
+    net->policies = 1;
+    net->policy[0][0] = FW_WG;
+    net->policy[0][1] = *(const uint8_t *)arg;
+    return NULL;
+}
+
+TEST(a_provisioned_board) {
+    setup();
+    CHECK(!settings_console_set_password("the old password"));
+    uint8_t one = 1, before[CONFIG_OWNER_SECRET_LEN];
+    CHECK(!settings_network_change(open_wg, &one));
+    memcpy(before, settings_owner_secret(), sizeof(before));
+    provision("fresh", "the new password");
+    restart();
+    CHECK(provisioned_well("fresh", "the new password"));
+    CHECK(memcmp(before, settings_owner_secret(), sizeof(before)));
+    CHECK_EQ(settings()->rtc_offset, 0);
+    CHECK_EQ(settings_network()->policies, 0);
+    memcpy(before, settings_owner_secret(), sizeof(before));
+    restart();
+    CHECK(provisioned_well("fresh", "the new password"));
+    CHECK(!memcmp(before, settings_owner_secret(), sizeof(before)));
+}
+
+// The power goes at each erase and write of the first boot; the next one ends it.
+TEST(provisioning_is_cut) {
+    unsigned n;
+    for (unsigned cut = 0;; cut++) {
+        setup();
+        provision("fresh", "the new password");
+        restart();
+        setup();
+        provision("fresh", "the new password");
+        power = 1u << 30;
+        keyprov_test_reset();
+        keyprov_init(&backend);
+        writes = 0;
+        power = cut;
+        settings_init();
+        keyprov_lock();
+        n = writes;
+        restart();
+        CHECK(provisioned_well("fresh", "the new password"));
+        restart();
+        CHECK(provisioned_well("fresh", "the new password"));
+        if (cut > n)
+            break;
+    }
+    CHECK(n >= 8);                      // two copies of two records, erased and written
+}
+
+// An unsealed record beside another owner's: it gets nothing of theirs (their password least of all).
+TEST(an_unsealed_record_beside_an_identity) {
+    static uint8_t plain[SETREC_SECTOR];
+    provision("fresh", "");
+    memcpy(plain, sector(SETREC_SYSTEM, 0), sizeof(plain));
+    setup();
+    CHECK(!settings_console_set_password("the old password"));
+    uint8_t before[CONFIG_OWNER_SECRET_LEN];
+    memcpy(before, settings_owner_secret(), sizeof(before));
+    memcpy(sector(SETREC_SYSTEM, 0), plain, sizeof(plain));
+    restart();
+    CHECK(!strcmp(settings()->hostname, "fresh"));
+    CHECK(memcmp(before, settings_owner_secret(), sizeof(before)));
+    CHECK(!settings_console_has_password());
+
+    // A console-only board takes none.
+    setup();
+    memset(sector(SETREC_SYSTEM, 1), 0xff, SETREC_SECTOR);
+    memcpy(sector(SETREC_SYSTEM, 0), plain, sizeof(plain));
+    memcpy(before, settings_owner_secret(), sizeof(before));
+    console_only = true;
+    restart();
+    CHECK(strcmp(settings()->hostname, "fresh"));
+    CHECK(!memcmp(before, settings_owner_secret(), sizeof(before)));
+    console_only = false;
+}
+
+// Provisioned, and no owner can be made yet: the settings hold, nothing is written, the next start
+// tries again.
+TEST(provisioned_but_no_random_numbers) {
+    setup();
+    CHECK(!settings_console_set_password("the old password"));
+    provision("fresh", "the new password");
+    failing = HEALTH_GATE_KEYS;
+    writes = 0;
+    restart();
+    CHECK(!strcmp(settings()->hostname, "fresh"));
+    CHECK_EQ(writes, 0);
+    CHECK(!settings_has_owner_secret());
+    failing = 0;
+    restart();
+    CHECK(provisioned_well("fresh", "the new password"));
+}
+
+TEST(on_trial_nothing_is_written) {
+    setup();
+    provision("fresh", "the new password");
+    on_trial = true;
+    writes = 0;
+    restart();
+    CHECK(!strcmp(settings()->hostname, "fresh") && password_is("the new password"));
+    CHECK(settings_readable());
+    CHECK_EQ(writes, 0);
+    on_trial = false;
+    settings_after_trial();
+    CHECK(provisioned_well("fresh", "the new password"));
+    // A copy that went bad is left alone until then too.
+    sector(SETREC_SYSTEM, 1)[40] ^= 1;
+    on_trial = true;
+    writes = 0;
+    restart();
+    CHECK_EQ(writes, 0);
+    on_trial = false;
+    settings_after_trial();
+    CHECK(!memcmp(sector(SETREC_SYSTEM, 0), sector(SETREC_SYSTEM, 1), SETREC_SECTOR));
+}
+
+// The sectors hold what older firmware left there: nothing is taken from it, and nothing written
+// before someone sets the board up.
+TEST(old_contents) {
+    memset(fake_flash, 0xff, sizeof(fake_flash));
+    on_trial = broken = false;
+    failing = 0;
+    for (unsigned id = SETREC_IDENTITY; id <= SETREC_NETWORK; id++)
+        for (unsigned copy = 0; copy < 2; copy++)
+            for (unsigned i = 0; i < 700; i++)
+                sector(id, copy)[i] = (uint8_t)(i * 7 + id);
+    static uint8_t was[sizeof(fake_flash)];
+    memcpy(was, fake_flash, sizeof(was));
+    restart();
+    CHECK(!settings_has_owner_secret() && !settings_readable());
+    CHECK(!strcmp(settings()->hostname, CONFIG_DEFAULT_HOSTNAME));
+    REFUSED(settings_set(rtc_offset, 1), "'setup'");
+    CHECK(settings_make_owner());
+    CHECK(settings_network_may_save());
+    CHECK(!memcmp(was, fake_flash, sizeof(was)));
+    CHECK(!settings_setup_begin());
+    CHECK(!settings_console_set_password("the new password"));
+    CHECK(!settings_set(rtc_offset, 1));
+    settings_setup_end();
+    restart();
+    CHECK(password_is("the new password"));
+    CHECK_EQ(settings()->rtc_offset, 1);
+    CHECK(!settings_network_may_save());
+}
+
+// One copy, then both, of each record.
+TEST(damage) {
+    for (unsigned id = SETREC_IDENTITY; id <= SETREC_NETWORK; id++) {
+        setup();
+        uint8_t one = 1, before[CONFIG_OWNER_SECRET_LEN];
+        CHECK(!settings_console_set_password("the old password"));
+        CHECK(!settings_network_change(open_wg, &one));
+        memcpy(before, settings_owner_secret(), sizeof(before));
+        sector(id, 0)[40] ^= 1;
+        setrec_info_t info;
+        CHECK_EQ(settings_record_check(id, &info), SETREC_OK);
+        CHECK(info.unequal);
+        restart();                                      // repaired
+        CHECK_EQ(settings()->rtc_offset, 5);
+        CHECK_EQ(settings_network()->policies, 1);
+        CHECK(!memcmp(sector(id, 0), sector(id, 1), SETREC_SECTOR));
+        CHECK(!settings_record_stuck(id));
+
+        sector(id, 0)[40] ^= 1;
+        sector(id, 1)[40] ^= 1;
+        writes = 0;
+        restart();
+        CHECK_EQ(writes, 0);
+        CHECK_EQ(settings_record(id, NULL), SETREC_DAMAGED);
+        CHECK_EQ(settings_record_check(id, NULL), SETREC_DAMAGED);
+        switch (id) {
+        case SETREC_IDENTITY:                           // like a new board, but only `setup` saves
+            CHECK(!settings_console_has_password() && !settings_has_owner_secret());
+            CHECK_EQ(settings()->rtc_offset, 0);
+            CHECK(!settings_readable());
+            REFUSED(settings_set(rtc_offset, 1), "damaged");
+            break;
+        case SETREC_SYSTEM:                             // the password and the cards stay
+            CHECK(password_is("the old password") && !settings_readable());
+            REFUSED(settings_set(rtc_offset, 1), "damaged");
+            CHECK(!settings_setup_begin());
+            CHECK(!settings_set(rtc_offset, 1));
+            settings_setup_end();
+            restart();
+            CHECK(!memcmp(before, settings_owner_secret(), sizeof(before)));
+            CHECK_EQ(settings()->rtc_offset, 1);
+            CHECK_EQ(settings_network()->policies, 1);
+            break;
+        default:                                        // only the network's own command
+            CHECK(settings_readable());
+            CHECK_EQ(settings()->rtc_offset, 5);
+            CHECK(!settings_set(rtc_offset, 1));
+            CHECK(strstr(settings_network_change(open_wg, &one), "fw reset"));
+            CHECK(!settings_network_replace(open_wg, &one));
+            restart();
+            CHECK_EQ(settings_network()->policies, 1);
+        }
+    }
+}
+
+TEST(newer) {
+    setup();
+    // The header alone says it.
+    for (unsigned copy = 0; copy < 2; copy++) {
+        uint8_t *p = sector(SETREC_IDENTITY, copy);
+        p[SETREC_OFF_FORMAT]++;
+        uint32_t crc = config_crc_update(0, p, SETREC_OFF_CRC);
+        crc = config_crc_update(crc, p + SETREC_HEADER, p[SETREC_OFF_LEN] |
+                                                            (size_t)p[SETREC_OFF_LEN + 1] << 8);
+        for (unsigned i = 0; i < 4; i++)
+            p[SETREC_OFF_CRC + i] = (uint8_t)(crc >> 8 * i);
+    }
+    writes = 0;
+    restart();
+    CHECK_EQ(settings_record(SETREC_IDENTITY, NULL), SETREC_NEWER);
+    REFUSED(settings_set(rtc_offset, 1), "newer firmware");
+    CHECK(strstr(settings_setup_begin(), "newer firmware"));
+    CHECK(settings_make_owner());
+    CHECK_EQ(writes, 0);
+    CHECK(settings_reset());
+    CHECK(!settings_set(rtc_offset, 1));
+}
+
+TEST(reset) {
+    setup();
+    uint8_t one = 1, before[CONFIG_OWNER_SECRET_LEN];
+    CHECK(!settings_console_set_password("the old password"));
+    CHECK(!settings_network_change(open_wg, &one));
+    memcpy(before, settings_owner_secret(), sizeof(before));
+    CHECK(settings_reset());
+    CHECK(settings_was_reset() && !settings_has_owner_secret());
+    CHECK(!settings_console_has_password());
+    CHECK_EQ(settings_network()->policies, 0);
+    for (const uint8_t *p = sector(SETREC_IDENTITY, 1); p < sector(SETREC_IDENTITY, 1) + 3 * 4096; p++)
+        CHECK(*p == 0xff);
+    CHECK(!settings_set(rtc_offset, 2));                // set up again, in the same run
+    CHECK(memcmp(before, settings_owner_secret(), sizeof(before)));
+    restart();
+    CHECK_EQ(settings()->rtc_offset, 2);
+    CHECK_EQ(settings_network()->policies, 0);
+}
+
 TEST_MAIN(RUN(a_change_is_kept); RUN(a_refused_change_leaves_nothing); RUN(without_memory);
           RUN(no_owner_secret_that_is_not_stored); RUN(taking_away_holds_until_the_restart);
-          RUN(a_password_that_is_not_saved_is_not_asked_for);)
+          RUN(a_password_that_is_not_saved_is_not_asked_for); RUN(a_provisioned_board);
+          RUN(provisioning_is_cut); RUN(an_unsealed_record_beside_an_identity);
+          RUN(provisioned_but_no_random_numbers); RUN(on_trial_nothing_is_written);
+          RUN(old_contents); RUN(damage); RUN(newer); RUN(reset);)

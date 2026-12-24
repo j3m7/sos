@@ -1516,6 +1516,9 @@ if (TARGET wolfcrypt_host AND OpenSSL_FOUND)
 
     # src/core/settings.c: the one way to save, over the real records, sealing and flash writing.
     add_executable(test_settings test_settings.c ${SOS_ROOT}/src/core/settings.c
+        ${SOS_ROOT}/src/core/setstore.c ${SOS_ROOT}/src/core/settab.c
+        ${SOS_ROOT}/src/core/setrecords.c ${SOS_ROOT}/src/core/setrec.c
+        ${SOS_ROOT}/src/net/net_settings.c ${SOS_ROOT}/src/net/fw.c
         ${SOS_ROOT}/src/core/flashslot.c ${SOS_ROOT}/src/core/seal.c ${SOS_ROOT}/src/core/keyprov.c
         ${SOS_ROOT}/src/core/pwverify.c ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/src/core/config.c
         ${SOS_ROOT}/src/core/config_tlv.c ${SOS_ROOT}/src/core/pins.c)
