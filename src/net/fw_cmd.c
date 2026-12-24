@@ -292,6 +292,7 @@ static void close_refused(shell_t *sh) {
 
 static void fw_command(shell_t *sh, int argc, char **argv) {
     const char *sub = argc > 1 ? argv[1] : "";
+    fw_poll();                              // a trial that is over is over for what follows
     if (argc == 1) {
         status(sh);
         return;

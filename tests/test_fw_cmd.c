@@ -245,7 +245,7 @@ TEST(on_trial) {
     reset();
     SAYS(&root, "fw policy wifi closed", "In use for 60 s");
     now += 60 * S;
-    fw_poll();
+    SAYS(&alice, "fw", "wifi       open");              // over, before the main loop saw it
     CHECK_EQ(went_back, 1);
     CHECK(used.open[FW_WIFI]);
     fw_poll();
