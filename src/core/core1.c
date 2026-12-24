@@ -209,9 +209,9 @@ const char *core1_start(const core1_kind_t *k, void *arg) {
                               : core1_mpu_plan(&regions, stack, CORE1_STACK, &memory)))
         return "its memory can't be protected (a bug)";
     if (k->plan)                        // where its frames are: a program's stack is in its memory
-        fault_contain(memory.arena, memory.arena_len);
+        fault_contain(memory.arena, memory.arena_len, true);
     else if (k->boxed)
-        fault_contain(stack, CORE1_STACK);
+        fault_contain(stack, CORE1_STACK, false);
     stopping = (core1_stop_t){0};
 #endif
     kind = k;
@@ -425,7 +425,7 @@ health_step_t core1_check_step(void **state, bool cancel, health_result_t *out) 
         bgcheck_core1_in_t in;
         gather(&in);
         bgcheck_judge_core1(&check_state, &in, out);
-        // Until the next boot: a contained fault is a bug in the C code under the task.
+        // Until the next boot: these are bugs in the C code under a task (a program's own aren't counted).
         if (faults && out->status != HEALTH_FAIL) {
             out->status = HEALTH_WARN;
             snprintf(out->text, sizeof(out->text), "%.40s; %u since boot", last_fault, faults);
