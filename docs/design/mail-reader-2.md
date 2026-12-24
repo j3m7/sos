@@ -40,7 +40,9 @@ mail_cmd.c). It will first write it to `/var/mail/<uid>/_state/<account>/server-
   from it: the push takes its folders from its own LIST only.
 - A failed write is one line in the log; it doesn't fail the sync.
 
-`mail folders` fetches the same LIST but promises to write nothing, and stays so.
+`mail folders` fetches the same LIST but promises to write nothing, and stays so. `mail add` of a
+name that was another mailbox removes the file with the rest of the old sync state
+(`claim_state()`, mail_cmd.c).
 
 ## 3. The folder browser: `c`
 
@@ -50,9 +52,11 @@ the card has no state for it. INBOX comes first, then the folders on the card, t
 name.
 
 - **Rows** are the saved list and, beside it, every `*.state` file in the account's state
-  directory: a folder synced before the list existed, or gone from the server, is there too (its
-  name read back from the card's, which is reversible). Folders that hold only folders are left
-  out.
+  directory: a folder synced before the list existed, or gone from the server, is there too, its
+  name read back from the card's. That name is for display only: the server's delimiter and
+  encoding are not in it. So such a folder opens and reads, but `$` in it and a move to it are
+  refused ("not in the server's folder list: sync INBOX first"), INBOX apart, whose name is always
+  known. Folders that hold only folders are left out.
 - **Counts** come from the state files (at most 32 KB each), one folder a step, so the list shows
   at once and fills in. Nothing is counted for a folder that isn't on the card.
 - **Enter** closes the browser and points the open list at the folder: `mailbox_retarget()` reads
@@ -60,25 +64,32 @@ name.
   The cursor goes to the first unread; tags and the limit go. A folder never synced opens empty
   and says "not synced yet: $ syncs <folder>", as today.
 - **`$`** in the browser goes to the folder and syncs it. **Left** and **`q`** go back.
-- The folder's place on the card is worked out from the name and the delimiter in the saved list,
-  so one whose server joins levels with `:` is found, which the typed commands can't do.
+- **A folder is one thing from then on:** its server name, its Maildir and its state file, worked
+  out once from the saved list's name and delimiter, and handed to the sync, the reply, the change
+  and the move. Today those look the folder up again by its name (`mail_folder_resolve()`), which
+  knows only `/` and `.` as delimiters: a folder of a server that uses `:` would open and then
+  refuse a reply. The typed commands keep that lookup.
+- Changing folders starts the reader's own notes afresh: the title, the names, the last message
+  told of as new (`told_uid`, `told_uv`), the UID being read and the last question.
 - One account at a time, as phase 1: another account is Left to the account list.
 
 The stack stays within `FSHOST_DEPTH` (4): accounts, messages, browser; the browser is closed
 before a message or the editor opens. The list needs one addition, `list_set_title()`.
 
-**`s`** opens the same view as "move to": Enter moves the message (or the tagged ones) and the row
-of the open folder is refused ("that's the folder the message is in"). With no saved list yet, `s`
-asks for the name as today and logs in to check it.
+**`s`** opens the same view as "move to": Enter moves the message (or the tagged ones). The row of
+the open folder, told by its state file and not by a name, is refused ("that's the folder the
+message is in"). The mail lock is held from adding the folder to the targets file to the save of
+the records, which name it by its line there. With no saved list yet, `s` asks for the name as
+today and logs in to check it, and `;s` asks for a sync first.
 
 ## 4. Tags: `t`, `T` and `;`
 
 - **`t`** tags the message or takes its tag off and moves down. **`T`** tags every row shown
   (under a limit, those that match); if all are tagged already, it clears them. A tagged row has
   `*` in the column after its flags, which is a space today, so no column moves.
-- **`;` before `d`, `u`, `N`, `F` or `s`** does it to the tagged messages, those a limit hides
-  included; the status row says how many are tagged. Before any other key: "; works with d u N F
-  s". With nothing tagged: "nothing is tagged: t tags".
+- **`;` before `d`, `u`, `N`, `F` or `s`** (`s` with the third pull request) does it to the tagged
+  messages, those a limit hides included; the status row says how many are tagged. Before any
+  other key: "; works with d u N F s". With nothing tagged: "nothing is tagged: t tags".
 - `;N` and `;F` set one state: all marked, unless every one is already, then all unmarked.
 - `;d` in Trash asks once, with the number: "delete 12 messages permanently? (y/N)". Elsewhere it
   asks nothing, as `d`.
@@ -95,12 +106,26 @@ order one change has today:
 2. rename or remove the files, one a step;
 3. for flags, save again with the new names.
 
+It is a job over many passes, where one change is a single call, so between steps the card can go,
+be swapped, or the session can end:
+
+- It holds the card (`files_hold()`), so `sd unmount` waits or refuses, and checks that it is the
+  same card before every step. If it isn't, it stops and writes nothing: a save would put one
+  card's state on another.
+- However it ends (its last file, Ctrl-C, `q`, the session), it does step 3 if the card is the
+  same one, frees the state and gives the mail lock back.
+
 A cut after 1 is the case the sync already repairs: the next complete one removes the file of a
-deleted or moved record and takes over a renamed one. The one-message calls become this with one
-UID. Step 2 is 50 to 70 ms a file on dev-3 (ext4.md §9, E5), so 50 messages take about 3 s and 500
-about 30 s *est.*: a job of the reader's, with progress, holding the mail lock. Ctrl-C stops the
-file work and says that the change is made and the next sync cleans up; for flags it does step 3
-first. A message that went meanwhile is skipped and counted ("11 deleted, 1 was gone").
+deleted or moved record and takes over a renamed one. A sync that is stopped doesn't get that far,
+and until one does a record can name a file by its old flags. So a change or a read that doesn't
+find the file under its record's name looks for it under the name its flags give now, and takes
+that. The one-message calls become this with one UID. Step 2 is 50 to 70 ms a file on dev-3
+(ext4.md §9, E5), so 50 messages take about 3 s and 500 about 30 s *est.*: a job of the reader's,
+with progress, holding the mail lock throughout. Ctrl-C stops the file work and says that the
+change is made and the next sync cleans up; for flags it does step 3 first. A message that went
+meanwhile is skipped and counted ("11 deleted, 1 was gone"), and so is one the key doesn't apply
+to: `;d`, `;N` and `;F` pass over deleted rows and those not on the card, `;u` over all but
+deleted ones ("3 undeleted, 9 were not deleted").
 
 ## 5. A move that can't be sent
 
@@ -110,6 +135,13 @@ as long as the move waits: dim, `M` in the flags where a deleted row has `D`, an
 move back as it does a delete (the file is gone, so the next sync downloads it again). This
 changes phase 1's rule that a moved row goes at once (§3 there): the cursor moves to the next row,
 as after `d`. `mail list` doesn't change.
+
+What this touches, as a waiting move was never a row before: `is_row()`, the first unread, Tab,
+the row's look and its "can't be read" words; `mail_change_undelete()`, which takes only a delete
+back today; and the end of a move, which the reader judges by the row being gone. The sync's index
+pass keeps summaries of stored messages only, so the row would lose its sender and subject at the
+first sync that leaves the move waiting: it will keep the record of a deleted or moved one while
+its state record is there.
 
 ## 6. Limit: `l`
 
@@ -149,14 +181,16 @@ close it and act, as `d` does.
 
 | Block | Size | When |
 |---|---|---|
-| Tags and the limit's matches, a sorted list of UIDs each | 8 KB each, `HEAP_BULK` | from the first `t` or `l` to the reader's end; refused in words |
+| Tags and the limit's matches, a sorted list of UIDs each | 8 KB each, `HEAP_BULK` | while something is tagged, or a limit is set; refused in words |
 | The browser: the saved list, a record a row, the view | 11 + 5 + 2 KB *est.*, the first two `HEAP_BULK` | while it is open |
 | A change of many: the state as one change loads it | up to 80 KB, as today | while it runs |
 | The help page | 2 KB | while it is open |
 
 On the Plus 2 W the `HEAP_BULK` blocks are PSRAM. On the Pico 2 W they are SRAM; none is needed to
-open the reader, so what works there today still does. The sync takes nothing more: it writes the
-list from the block it already has.
+open the reader, and the tags' and the limit's go back as soon as they are cleared. While they are
+held a sync has that much less: at a cap of 1,000 `$` is already at the edge there (#967), and its
+refusal will say to clear them. The sync takes nothing more: it writes the list from the block it
+already has.
 
 ## 9. The pull requests
 
@@ -164,9 +198,9 @@ In this order, each useful alone; all of them change `reader.c`.
 
 | # | What | Tests on the host |
 |---|---|---|
-| 1 | **Folders:** the saved list in the sync, `c`, the unread counts, `h` as a page | the file's parser (and a fuzzer) with broken files; written only when it changed; a sync cut at the write; a folder on the card and not on the list; changing folders allocates nothing |
-| 2 | **Many at once:** the change of many in `change.c`, `t`, `T`, `;`, the `M` rows | a cut before every card step, then a sync, as `test_mail_change` does for one; Ctrl-C at each step; messages gone, a reset folder, Trash's question; a move taken back |
-| 3 | **`s` from the folder list**, offline | a folder gone from the server at the sync; no saved list; its own folder refused |
+| 1 | **Folders:** the saved list in the sync, `c`, the unread counts, `h` as a page | the file's parser (and a fuzzer) with broken files; written only when it changed; a sync cut at the write; a folder on the card and not on the list; changing folders allocates nothing; a folder of a `:` server opened, synced and replied in; one not in the list; `mail add` over another mailbox |
+| 2 | **Many at once:** the change of many in `change.c`, `t`, `T`, `;` with `d u N F` | a cut before every card step, then a sync, complete and stopped, as `test_mail_change` does for one; Ctrl-C, `q`, the session's end, the card out and another card in at each step; messages gone, a reset folder, Trash's question; a file under its new name and a record with the old one |
+| 3 | **Moves from the folder list:** `s` and `;s` offline, the rows of waiting moves and `u` on them | a folder gone from the server at the sync; the row's summary after that sync; a move taken back; no saved list; its own folder refused; the lock held over the targets file |
 | 4 | **Limit** | each word; rows without summaries; a sync under a limit; tags hidden by a limit |
 
 One board run on the Plus 2 W at the end of 3, against the test account: a real server's folder
