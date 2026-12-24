@@ -9,6 +9,10 @@
 
 #include "native/load.h"
 
+typedef struct __attribute__((packed)) {
+    uint32_t v;
+} word_t;                               // a pointer in a packed structure is on any address
+
 enum { CODE, DATA };                    // a relocation's section; 2 and 3 never come
 
 // The address of an offset into a section, 0 when there is none.
@@ -18,7 +22,7 @@ static inline __attribute__((always_inline)) uint32_t address(const load_fix_t *
         return offset < f->text ? f->text_at + offset : 0;
     if (section != DATA || offset > f->region)      // the end is an address too
         return 0;
-    return offset < f->constants ? f->constants_at + offset : f->data_at + (offset - f->constants);
+    return f->data_at + offset;
 }
 
 #if defined(PICO_ON_DEVICE) && PICO_ON_DEVICE
@@ -41,9 +45,9 @@ int load_fix(load_fix_t *f) {
     }
     for (uint32_t i = 0; i < f->datas; i++, r += 2) {
         uint32_t place = r[0], to = address(f, r[1] & 3, r[1] >> 2);
-        if (place % 4 || place < f->constants || place >= f->data_len || !to)
+        if (f->data_len < 4 || place > f->data_len - 4 || !to)
             return 1;
-        f->data[(place - f->constants) / 4] = to;
+        ((word_t *)(void *)(f->data + place))->v = to;
     }
     while (r != f->relocs) {            // the heap starts here: malloc's memory, all zero
         *--r = 0;

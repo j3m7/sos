@@ -44,33 +44,30 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
         must((uint64_t)p->from + p->len <= size);
         if (!p->len)
             continue;
-        core1_span_t in = i <= LOAD_CONSTANTS ? l.mem.code : l.mem.data;
+        core1_span_t in = i == LOAD_TEXT ? l.mem.code : l.mem.data;
         must(p->to >= in.start && p->to <= in.end && p->len <= in.end - p->to && p->to >= before.end);
         before = (core1_span_t){ p->to, p->to + p->len };
     }
-    must(l.routine_at >= l.constants_at + l.constants && l.routine_at + ROUTINE <= l.mem.code.end);
-    must((l.entry & 1) && l.entry > BASE && l.entry < BASE + l.text);
+    must(l.routine_at >= BASE + l.piece[LOAD_TEXT].len && l.routine_at + ROUTINE <= l.mem.code.end);
+    must((l.entry & 1) && l.entry > BASE && l.entry < BASE + l.piece[LOAD_TEXT].len);
     must(l.table_at % 4 == 0 && l.heap >= l.table_at + l.piece[LOAD_TABLE].len);
-    must(l.heap + l.piece[LOAD_RELOCS].len <= l.stack_low && l.stack_low < l.stack_top && l.stack_top <= arena.end);
+    must(l.heap + l.piece[LOAD_RELOCS].len <= l.stack_low);
+    must(l.stack_low < l.stack_top && l.stack_top <= arena.end);
 
-    // The data region alone, so that a write before it is seen; the code region can't be written.
-    uint32_t len = l.mem.data.end - l.mem.data.start;
-    uint8_t *m = calloc(1, len);
-    must(m != NULL);
-    for (int i = LOAD_DATA; i < LOAD_PIECES; i++)
+    // load_fix() may write to the data only, and not after the relocations.
+    uint32_t code = l.mem.code.end - BASE, used = l.heap + l.piece[LOAD_RELOCS].len - BASE;
+    uint8_t *m = calloc(1, used), *was = calloc(1, code);
+    must(m && was);
+    for (int i = 0; i < LOAD_PIECES; i++)
         if (l.piece[i].len)
-            memcpy(m + (l.piece[i].to - l.mem.data.start), data + l.piece[i].from, l.piece[i].len);
-    load_fix_t f = {
-        .table = (uint32_t *)(void *)(m + (l.table_at - l.mem.data.start)),
-        .data = (uint32_t *)(void *)(m + (l.data_at - l.mem.data.start)),
-        .relocs = (uint32_t *)(void *)(m + (l.heap - l.mem.data.start)),
-        .entries = l.piece[LOAD_TABLE].len / 8, .locals = l.fix_locals, .datas = l.fix_datas,
-        .text = l.text, .constants = l.constants, .data_len = l.data_len, .region = l.region,
-        .text_at = BASE, .constants_at = l.constants_at, .data_at = l.data_at,
-    };
+            memcpy(m + (l.piece[i].to - BASE), data + l.piece[i].from, l.piece[i].len);
+    memcpy(was, m, code);
+    load_fix_t f = load_fixes(&l, m);
     if (!load_fix(&f))
         for (uint32_t i = 0; i < l.piece[LOAD_RELOCS].len; i++)
-            must(!m[l.heap - l.mem.data.start + i]);
+            must(!m[l.heap - BASE + i]);
+    must(!memcmp(was, m, code));
+    free(was);
     free(m);
     return 0;
 }

@@ -50,6 +50,8 @@ static bool says(const char *why, const char *want) {
     return want ? why && !strcmp(why, want) : !why;
 }
 
+#define DATA_AT (l.piece[LOAD_DATA].to)
+
 static uint32_t get(const uint8_t *p) {
     uint32_t v;
     memcpy(&v, p, 4);
@@ -81,14 +83,7 @@ static int load(void) {
         CHECK(l.piece[i].to >= BASE && l.piece[i].to - BASE + (uint64_t)l.piece[i].len <= sizeof arena);
         memcpy(arena + (l.piece[i].to - BASE), file + l.piece[i].from, l.piece[i].len);
     }
-    load_fix_t f = {
-        .table = (uint32_t *)(void *)(arena + (l.table_at - BASE)),
-        .data = (uint32_t *)(void *)(arena + (l.data_at - BASE)),
-        .relocs = (uint32_t *)(void *)(arena + (l.heap - BASE)),
-        .entries = l.piece[LOAD_TABLE].len / 8, .locals = l.fix_locals, .datas = l.fix_datas,
-        .text = l.text, .constants = l.constants, .data_len = l.data_len, .region = l.region,
-        .text_at = BASE, .constants_at = l.constants_at, .data_at = l.data_at,
-    };
+    load_fix_t f = load_fixes(&l, arena);
     return load_fix(&f);
 }
 
@@ -109,10 +104,8 @@ TEST(hello) {
     CHECK_EQ(l.stack_top - l.stack_low, LOAD_STACK);
     CHECK(l.heap <= l.stack_low);
     CHECK_EQ(load(), 0);
-    // The constants are read-only, with the code; entry 3 is where they are.
-    CHECK(in(l.mem.code, l.constants_at));
-    CHECK_EQ(at(l.table_at + 3 * 8), l.constants_at);
-    CHECK(!memcmp(arena + (l.constants_at - BASE), "hello\n", 7));
+    CHECK_EQ(at(l.table_at + 3 * 8), DATA_AT);          // entry 3: the constants
+    CHECK(!memcmp(arena + (DATA_AT - BASE), "hello\n", 7));
     CHECK_EQ(get(arena + (l.heap - BASE)), 0);          // the tables are gone
 }
 
@@ -120,8 +113,8 @@ TEST(a_large_bss) {
     read_file("args-O0");
     CHECK(!lay());
     CHECK_EQ(load(), 0);
-    CHECK(l.table_at - l.data_at >= 70000);
-    for (uint32_t a = l.data_at + l.data_len; a < l.table_at; a += 4)
+    CHECK(l.table_at - DATA_AT >= 70000);
+    for (uint32_t a = DATA_AT + l.piece[LOAD_DATA].len; a < l.table_at; a += 4)
         if (at(a))
             CHECK(!"not zero");
 }
@@ -131,25 +124,24 @@ static void compare(const char *name, unsigned want_labels) {
     read_file(name);
     CHECK(!lay());
     CHECK_EQ(load(), 0);
-    uint32_t linked = l.text, rel = l.piece[LOAD_RELOCS].from;
+    uint32_t text = l.piece[LOAD_TEXT].len, linked = text, rel = l.piece[LOAD_RELOCS].from;
     uint32_t align = get(file + DATA_ALIGN), phase = get(file + DATA_PHASE);
-    CHECK_EQ(l.constants, 0);           // so all data is in one run
-    CHECK_EQ(l.data_at % align, phase);
+    CHECK_EQ(DATA_AT % align, phase);
     while (linked % align != phase)
         linked++;
-    CHECK_EQ(l.fix_locals, 11);
-    CHECK_EQ(l.fix_datas, 13);
-    for (uint32_t i = 0; i < l.fix_datas; i++) {
-        uint32_t place = get(file + rel + 8 * (l.fix_locals + i));
+    CHECK_EQ(l.locals, 11);
+    CHECK_EQ(l.datas, 13);
+    for (uint32_t i = 0; i < l.datas; i++) {
+        uint32_t place = get(file + rel + 8 * (l.locals + i));
         uint32_t was = get(file + l.piece[LOAD_DATA].from + place);
-        CHECK_EQ(at(l.data_at + place), was < l.text ? BASE + was : l.data_at + (was - linked));
+        CHECK_EQ(at(DATA_AT + place), was < text ? BASE + was : DATA_AT + (was - linked));
     }
     unsigned labels = 0;
     for (uint32_t i = 3; i < l.piece[LOAD_TABLE].len / 8; i++) {
         uint32_t is = at(l.table_at + 8 * i), was = get(file + l.piece[LOAD_TABLE].from + 8 * i);
         CHECK(in(l.mem.code, is) || in(l.mem.data, is));
         bool named = false;
-        for (uint32_t k = 0; k < l.fix_locals; k++)
+        for (uint32_t k = 0; k < l.locals; k++)
             named |= get(file + rel + 8 * k) >> 2 == i;
         if (!named) {
             labels++;
@@ -161,11 +153,11 @@ static void compare(const char *name, unsigned want_labels) {
     // What the program says of itself: three strings in a row, reached through data.
     static const char *const NAMES[] = { "one", "two", "three" };
     unsigned found = 0;
-    for (uint32_t a = l.data_at; a + 12 <= l.data_at + l.data_len; a += 4) {
+    for (uint32_t a = DATA_AT; a + 12 <= DATA_AT + l.piece[LOAD_DATA].len; a += 4) {
         bool all = true;
         for (int k = 0; k < 3 && all; k++) {
             uint32_t s = at(a + 4 * (uint32_t)k);
-            all = s >= l.data_at && s < l.table_at && !strcmp((char *)arena + (s - BASE), NAMES[k]);
+            all = s >= DATA_AT && s < l.table_at && !strcmp((char *)arena + (s - BASE), NAMES[k]);
         }
         found += all;
     }
@@ -185,7 +177,7 @@ TEST(room) {
     CHECK(says(lay_in(bytes - 32), "the program needs more memory"));
     CHECK(bytes > LOAD_STACK + file_len && bytes < LOAD_STACK + file_len + 2048);
     CHECK(!lay_in(bytes));
-    CHECK(l.heap + 8 * (l.fix_locals + l.fix_datas) <= l.stack_low);
+    CHECK(l.heap + 8 * (l.locals + l.datas) <= l.stack_low);
     CHECK_EQ(load(), 0);
     for (uint32_t b = 0; b < 1024; b += 32)
         CHECK(lay_in(b) != NULL);
@@ -217,7 +209,8 @@ TEST(each_field_spoiled) {
         { BSS, 4, 0xFFFFFFFC, MEMORY }, { BSS, 4, 401, DAMAGED },
         { ENTRY, 4, 0, DAMAGED }, { ENTRY, 4, 60, DAMAGED }, { ENTRY, 4, 0xFFFFFFFF, DAMAGED },
         { ENTRY, 4, 561, DAMAGED },
-        { GOT, 4, 124, DAMAGED }, { GOT, 4, 0xFFFFFFF8, DAMAGED }, { GOT, 4, 128, DAMAGED },
+        { GOT, 4, 124, DAMAGED }, { GOT, 4, 116, DAMAGED },
+        { GOT, 4, 0xFFFFFFF8, DAMAGED }, { GOT, 4, 128, DAMAGED },
         { ARCH_AT, 4, 0, DAMAGED }, { ARCH_AT, 4, 143, DAMAGED }, { ARCH_AT, 4, 0xFFFFFFFF, DAMAGED },
         { RELOCS_AT, 4, 0, DAMAGED }, { RELOCS_AT, 4, 0xFFFFFFFF, DAMAGED },
         { TEXT_AT, 4, 0, DAMAGED }, { TEXT_AT, 4, 0xFFFFFFFF, DAMAGED },
@@ -226,8 +219,10 @@ TEST(each_field_spoiled) {
         { STACK, 4, 0xFFFFFFFE, MEMORY }, { STACK, 4, 1u << 20, MEMORY },
         { HEAP, 4, 0, NULL }, { HEAP, 4, 0x7FFFFFFF, NULL },            // not looked at
         { CONSTANTS, 4, 0xFFFFFFFC, DAMAGED }, { CONSTANTS, 4, 212, DAMAGED }, { CONSTANTS, 4, 2, DAMAGED },
+        { CONSTANTS, 4, 208, NULL },
         { DATA_ALIGN, 4, 0, DAMAGED }, { DATA_ALIGN, 4, 3, DAMAGED }, { DATA_ALIGN, 4, 8192, DAMAGED },
         { DATA_PHASE, 4, 64, DAMAGED }, { DATA_PHASE, 4, 2, DAMAGED },
+        { DATA_ALIGN, 4, 96, DAMAGED }, { DATA_ALIGN, 4, 4096, NULL },
         { DEBUG_AT, 4, 200, DAMAGED }, { DEBUG_AT, 4, 0xFFFFFFFF, DAMAGED },
     };
     for (size_t i = 0; i < sizeof S / sizeof *S; i++) {
@@ -240,6 +235,16 @@ TEST(each_field_spoiled) {
         }
     }
     read_file("tables-O2");
+    const char *why;
+    CHECK_EQ(load_arch_at(file, 1ull << 32, &why), 0);
+    CHECK(says(why, "the program file is too large"));
+    // Data off its words, and a length that puts the table on one again.
+    put32(DATA_PHASE, 2);
+    put32(DATA, get(file + DATA) - 2);
+    CHECK(says(lay(), DAMAGED));
+    read_file("tables-O2");
+    CHECK(load_layout(&l, file, file + get(file + ARCH_AT), file_len, (core1_span_t){ BASE, BASE - 4096 },
+                      ROUTINE, ARGS) != NULL);
     file_len = 100;
     CHECK(says(lay(), NOT_OURS));
     read_file("tables-O2");
@@ -278,7 +283,7 @@ TEST(relocations_spoiled) {
     static const struct { uint32_t where, v; } S[] = {
         { LOCAL, 3u << 2 | 2 }, { LOCAL, 3u << 2 | 3 }, { LOCAL, 2u << 2 | 1 }, { LOCAL, 0 },
         { LOCAL, 15u << 2 | 1 }, { LOCAL, 0xFFFFFFFD }, { LOCAL + 4, 0xFFFFFFFF },
-        { DATAS, 0xFFFFFFFC }, { DATAS, 208 }, { DATAS, 2 }, { DATAS + 4, 2 }, { DATAS + 4, 3 },
+        { DATAS, 0xFFFFFFFC }, { DATAS, 208 }, { DATAS, 205 }, { DATAS + 4, 2 }, { DATAS + 4, 3 },
         { DATAS + 4, 0xFFFFFFFC }, { DATAS + 4, 0xFFFFFFFD },
     };
     for (size_t i = 0; i < sizeof S / sizeof *S; i++) {
@@ -287,27 +292,65 @@ TEST(relocations_spoiled) {
         put32(l.piece[LOAD_RELOCS].from + S[i].where, S[i].v);
         CHECK_EQ(load(), 1);
     }
-    // The last places and targets there are, and one more.
-    uint32_t table[8] = { 0 }, data[2] = { 0 }, rel[4];
+}
+
+// The tables by hand: the last places and targets there are, and one more.
+TEST(edges) {
+    uint32_t table[8], rel[4];
+    _Alignas(4) uint8_t data[12];
     load_fix_t f = { .table = table, .data = data, .relocs = rel, .entries = 4, .locals = 1, .datas = 1,
-                     .text = 100, .constants = 8, .data_len = 16, .region = 40,
-                     .text_at = 0x1000, .constants_at = 0x2000, .data_at = 0x3000 };
+                     .text = 100, .data_len = 11, .region = 40, .text_at = 0x1000, .data_at = 0x3000 };
     static const struct { uint32_t r[4]; int rc; uint32_t entry, word; } E[] = {
-        { { 3 << 2, 99, 12, 40 << 2 | 1 }, 0, 0x1063, 0x3020 },
-        { { 3 << 2 | 1, 7, 8, 8 << 2 | 1 }, 0, 0x2007, 0x3000 },
-        { { 3 << 2, 100, 12, 1 }, 1, 0, 0 }, { { 3 << 2 | 1, 41, 12, 1 }, 1, 0, 0 },
-        { { 4 << 2, 0, 12, 1 }, 1, 0, 0 }, { { 3 << 2, 0, 4, 1 }, 1, 0, 0 }, { { 3 << 2, 0, 16, 1 }, 1, 0, 0 },
+        { { 3 << 2, 99, 4, 40 << 2 | 1 }, 0, 0x1063, 0x3028 },
+        { { 3 << 2 | 1, 40, 7, 8 << 2 | 1 }, 0, 0x3028, 0x3008 },       // a place that isn't on a word
+        { { 3 << 2 | 1, 0, 0, 99 << 2 }, 0, 0x3000, 0x1063 },
+        { { 3 << 2, 100, 0, 1 }, 1, 0, 0 }, { { 3 << 2 | 1, 41, 0, 1 }, 1, 0, 0 },
+        { { 4 << 2, 0, 0, 1 }, 1, 0, 0 }, { { 2 << 2, 0, 0, 1 }, 1, 0, 0 },
+        { { 3 << 2, 0, 8, 1 }, 1, 0, 0 }, { { 3 << 2, 0, 0, 100 << 2 }, 1, 0, 0 },
     };
     for (size_t i = 0; i < sizeof E / sizeof *E; i++) {
         memset(table, 0, sizeof table);
-        memset(data, 0, sizeof data);
+        memset(data, 0xEE, sizeof data);
         memcpy(rel, E[i].r, sizeof rel);
         CHECK_EQ(load_fix(&f), E[i].rc);
+        CHECK_EQ(data[11], 0xEE);
         if (!E[i].rc) {
             CHECK_EQ(table[6], E[i].entry);
-            CHECK_EQ(data[(E[i].r[2] - 8) / 4], E[i].word);
+            CHECK_EQ(get(data + E[i].r[2]), E[i].word);
             CHECK_EQ(rel[0] | rel[1] | rel[2] | rel[3], 0);
         }
+    }
+    f.data_len = 3;                     // no room for one word
+    memcpy(rel, E[0].r, sizeof rel);
+    CHECK_EQ(load_fix(&f), 1);
+
+    // Labels: from entry 3 on, an offset into the code; the second word of an entry is never touched.
+    static const uint32_t L[] = { 5, 5, 5, 99, 100, 0, 1 };
+    uint32_t labels[14];
+    for (int i = 0; i < 14; i++)
+        labels[i] = L[i / 2];
+    f = (load_fix_t){ .table = labels, .relocs = rel, .entries = 7, .text = 100, .text_at = 0x1000 };
+    CHECK_EQ(load_fix(&f), 0);
+    for (int i = 0; i < 7; i++) {
+        CHECK_EQ(labels[2 * i], i == 3 ? 0x1063 : i == 6 ? 0x1001 : L[i]);
+        CHECK_EQ(labels[2 * i + 1], L[i]);
+    }
+}
+
+// Constants followed by data that asks for an alignment: data gets it, and stays their neighbour.
+TEST(constants_and_data) {
+    static const struct { uint32_t constants, align, phase; } S[] = {
+        { 16, 8, 0 }, { 20, 8, 4 }, { 208, 64, 48 }, { 4, 4096, 8 }, { 200, 4096, 4 }, { 16, 1, 0 },
+    };
+    for (size_t i = 0; i < sizeof S / sizeof *S; i++) {
+        read_file("tables-O2");
+        put32(CONSTANTS, S[i].constants);
+        put32(DATA_ALIGN, S[i].align);
+        put32(DATA_PHASE, S[i].phase);
+        CHECK(!lay());
+        CHECK_EQ((DATA_AT + S[i].constants) % S[i].align, S[i].phase);
+        CHECK(DATA_AT >= l.mem.data.start && DATA_AT - l.mem.data.start < S[i].align);
+        CHECK_EQ(load(), 0);
     }
 }
 
@@ -320,4 +363,6 @@ TEST_MAIN(
     RUN(architecture_section);
     RUN(stack_wishes);
     RUN(relocations_spoiled);
+    RUN(edges);
+    RUN(constants_and_data);
 )

@@ -418,17 +418,19 @@ hostile file meets privileged code, so it is small and has a fuzzer from its fir
 
 | Region | Contents |
 |---|---|
-| Code | code, PLT, the shared constants (`const_rodata_length`), the fix-up routine |
-| Data | the rest of the data, `.bss`, GOT, the file's tables until they are used, heap, stack |
+| Code | code, PLT, the fix-up routine |
+| Data | constants, data, `.bss`, GOT, the file's tables until they are used, heap, stack |
 
 **Refused:**
 - another magic, version, machine or module type; code and data not separate; no code, or an entry
   (without its Thumb bit) outside it;
-- an import: a library, or more than the one empty symbol every file has. A copy relocation, an
+- an import: a library, or more than the one empty symbol every file has. A weak function that nothing
+  defines is one too. A copy relocation, an
   `init_length` other than 0;
 - **names of its own** (exports, and relocations by them): a file has them only for global names it takes
-  the address of, and `-fvisibility=hidden` leaves none. So the loader never reads the symbol tables. The
-  build script and the compiler on the board set the option; the refusal names it;
+  the address of, and `-fvisibility=hidden` leaves none but global labels in assembly code. So the loader
+  never reads the symbol tables. The build script and the compiler on the board set the option; the
+  refusal names it;
 - required hardware that isn't there or that the box keeps closed: a double-precision floating point unit,
   the double coprocessor. Doubles are done in software at first, so the build uses the matching option
   of the compiler;
@@ -439,11 +441,15 @@ hostile file meets privileged code, so it is small and has a fuzzer from its fir
   starts on the MPU's 32 bytes, and the data at the first address in it with the asked offset;
 - no room for all of it, the stack and the tables included; a file that shrank while it was read.
 
-The rest of the constants, the data, `.bss` and the GOT keep the distances they were linked with, so the
+**The constants can be written**, by their own program only. The format would let them go with the code
+(`const_rodata_length`), but it can't tell the address after the last constant, where a loop over a table
+ends, from that of the first datum: apart from each other, such a loop would run on.
+
+The constants, the data, `.bss` and the GOT keep the distances they were linked with, so the
 GOT's image from the file is copied to after `.bss`, and r9 follows from that.
 
-`stack_size` is honoured (its "default" value means 32 KB, and 4 KB is the least). `heap_size` isn't: the heap is what is left,
-and the arena's size comes from the command line (§6). The hot-text hint is ignored.
+`stack_size` is honoured (its "default" value means 32 KB, and 4 KB is the least). `heap_size` isn't: the
+heap is what is left, and the arena's size comes from the command line (§6). The hot-text hint is ignored.
 
 **The addresses are fixed up inside the box**, by a small routine of the firmware's. It is the first
 thing that runs, unprivileged, under the program's own MPU table. In the format's order:
@@ -454,8 +460,8 @@ thing that runs, unprivileged, under the program's own MPU table. In the format'
 3. the data relocations.
 
 An offset into **code** counts from the start of the code, PLT included. An offset into **data**, of a value
-or of the place to patch, counts from the start of the constants: below `const_rodata_length` it is in the
-code region, where a patch is refused. A code address has its Thumb bit already. A local relocation names
+or of the place to patch, counts from the start of the constants. A place needn't be on a word: a pointer
+in a packed structure isn't. A code address has its Thumb bit already. A local relocation names
 its place by the GOT entry's number, 8 bytes each. Then the routine clears the tables, sets r9 and jumps
 to the entry. A hostile table makes it fault or damage its own program, as a wrong pointer in the program
 would. It checks its bounds all the same, to say "damaged" and not "fault".
@@ -589,7 +595,8 @@ in this note.
 ### 12.7 Not verified
 
 - That a file laid out and fixed up by §12.1 runs: seen on the host only as addresses.
-- Constants that ask for more than 32 bytes of alignment while they are kept with the code: the header
-  doesn't say it, and the loader places them at 32.
+- What the compiler gets wrong before the loader sees it: constants aligned to more than 8 bytes may not
+  be, and a pointer to before the first object of the data becomes one into the code. An alignment over
+  4096 and a pointer to the linker's `_end` are refused as damage.
 - That 10 open files are enough for the compiler was counted on the PC (§5).
 - Whether the library copes with files that are locked while open (§12.3): PR 4 shows it.

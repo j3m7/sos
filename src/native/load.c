@@ -55,6 +55,8 @@ uint32_t load_arch_at(const uint8_t head[LOAD_HEAD], uint64_t file, const char *
     *why = NULL;
     if (file < LOAD_HEAD || memcmp(h.magic, "YAFF", 4))
         *why = "not a program file";
+    else if (file > UINT32_MAX)
+        *why = "the program file is too large";
     else if (h.version != 6)
         *why = "the program file is of another version";
     else if (h.type != PROGRAM || h.arch != ARMV8M || h.separate != 1)
@@ -94,36 +96,32 @@ const char *load_layout(load_t *l, const uint8_t head[LOAD_HEAD], const uint8_t 
         table_from + h.got > end || h.got % 8 || h.constants > h.data ||
         !(h.entry & 1) || h.entry >= h.code)
         return DAMAGED;
-    if (!h.data_align || (h.data_align & (h.data_align - 1)) || h.data_align > 4096 ||
-        h.data_phase >= h.data_align || h.data_phase % 4 || h.constants % 4)
+    if ((h.data_align & (h.data_align - 1)) || h.data_align > 4096 || h.data_phase >= h.data_align)
         return DAMAGED;
     uint64_t stack = h.stack == UINT32_MAX ? LOAD_STACK : h.stack;
     if (stack < LOAD_STACK_MIN)
         stack = LOAD_STACK_MIN;
 
-    // The arena: code and constants, the routine; then data, .bss, table, heap, stack, arguments. The
-    // last run of data to table keeps the distances it was linked with.
-    if (arena.start % CORE1_REGION_STEP || arena.end % CORE1_REGION_STEP || arena.end < arena.start)
+    // The arena: code, the routine; then data, .bss, table, heap, stack, arguments. The constants stay
+    // with the data, though they are never written: the format can't tell the address after the last
+    // constant (a loop's end) from that of the first datum, so the two must stay neighbours.
+    if (arena.start % CORE1_REGION_STEP || arena.end % CORE1_REGION_STEP)
         return "the program's memory isn't aligned";
-    uint64_t constants_at = up(arena.start + text, CORE1_REGION_STEP);
-    uint64_t routine_at = up(constants_at + h.constants, 8);
+    uint64_t routine_at = up(arena.start + text, 8);
     uint64_t data_region = up(routine_at + routine, CORE1_REGION_STEP);
-    uint64_t data_at = up(data_region, h.data_align) + h.data_phase;
-    if (data_at - h.data_align >= data_region)
-        data_at -= h.data_align;
-    uint64_t table_at = data_at + (h.data - h.constants) + h.bss;
+    // The first address whose data after the constants gets the alignment it was linked with.
+    uint64_t data_at = data_region + ((h.data_phase - h.constants - data_region) & (h.data_align - 1));
+    uint64_t table_at = data_at + h.data + h.bss;
     uint64_t heap = up(table_at + h.got, 8);
     uint64_t top = ((uint64_t)arena.end - (args < arena.end ? args : arena.end)) & ~7ull;
     stack = up(stack, 8);
-    if (table_at % 4 || h.data % 4)
+    if (data_at % 4 || table_at % 4)
         return DAMAGED;                 // words that aren't on words
     if (top < stack || heap + relocs > top - stack)
         return "the program needs more memory";
 
     l->piece[LOAD_TEXT] = (load_piece_t){ h.text_at, (uint32_t)text, arena.start };
-    l->piece[LOAD_CONSTANTS] = (load_piece_t){ (uint32_t)data_from, h.constants, (uint32_t)constants_at };
-    l->piece[LOAD_DATA] =
-        (load_piece_t){ (uint32_t)(data_from + h.constants), h.data - h.constants, (uint32_t)data_at };
+    l->piece[LOAD_DATA] = (load_piece_t){ (uint32_t)data_from, h.data, (uint32_t)data_at };
     l->piece[LOAD_TABLE] = (load_piece_t){ (uint32_t)table_from, h.got, (uint32_t)table_at };
     l->piece[LOAD_RELOCS] = (load_piece_t){ h.relocs_at, (uint32_t)relocs, (uint32_t)heap };
     l->mem.code = (core1_span_t){ arena.start, (uint32_t)data_region };
@@ -134,13 +132,25 @@ const char *load_layout(load_t *l, const uint8_t head[LOAD_HEAD], const uint8_t 
     l->heap = (uint32_t)heap;
     l->stack_low = (uint32_t)(top - stack);
     l->stack_top = (uint32_t)top;
-    l->fix_locals = h.local_relocs;
-    l->fix_datas = h.data_relocs;
-    l->text = (uint32_t)text;
-    l->constants = h.constants;
-    l->data_len = h.data;
+    l->locals = h.local_relocs;
+    l->datas = h.data_relocs;
     l->region = h.data + h.bss;         // it fits in the arena, so it fits in 32 bits
-    l->constants_at = (uint32_t)constants_at;
-    l->data_at = (uint32_t)data_at;
     return NULL;
+}
+
+load_fix_t load_fixes(const load_t *l, uint8_t *arena) {
+    uint32_t start = l->mem.code.start;
+    return (load_fix_t){
+        .table = (uint32_t *)(void *)(arena + (l->table_at - start)),
+        .data = arena + (l->piece[LOAD_DATA].to - start),
+        .relocs = (uint32_t *)(void *)(arena + (l->heap - start)),
+        .entries = l->piece[LOAD_TABLE].len / 8,
+        .locals = l->locals,
+        .datas = l->datas,
+        .text = l->piece[LOAD_TEXT].len,
+        .data_len = l->piece[LOAD_DATA].len,
+        .region = l->region,
+        .text_at = start,
+        .data_at = l->piece[LOAD_DATA].to,
+    };
 }
