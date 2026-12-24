@@ -62,7 +62,9 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
                 break;
             }
             blk[i] = (op & 16) ? heap_zalloc_in(HEAP_HEALTH, HEAP_BULK, n + 1)
+                   : (op & 128) ? heap_alloc_psram_top(HEAP_HEALTH, n + 1)
                                : heap_alloc_in(HEAP_HEALTH, HEAP_BULK, n + 1);
+            check(!psheap_owns(blk[i]) || ((uintptr_t)blk[i] & 7) == 0);
             if (!blk[i])
                 break;
             len[i] = n + 1;
@@ -93,7 +95,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
             size_t big = psheap_largest_free();
             check(big <= psheap_largest_block());
             if (big) {
-                void *p = salt[0] & 1 ? psheap_alloc_top(big) : psheap_alloc(big);
+                void *p = op & 1 ? psheap_alloc_top(big) : psheap_alloc(big);
                 check(p != NULL);
                 psheap_free(p);
             }

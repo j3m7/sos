@@ -1375,6 +1375,11 @@ void* tlsf_memalign_top(tlsf_t tlsf, size_t align, size_t size)
 	{
 		return 0;
 	}
+	/* Too small to be split off as a block of its own: from the start, as ever. */
+	if (adjust < gap_minimum)
+	{
+		return tlsf_memalign(tlsf, align, size);
+	}
 	if (align < ALIGN_SIZE)
 	{
 		align = ALIGN_SIZE;

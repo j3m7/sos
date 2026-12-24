@@ -228,6 +228,16 @@ TEST(top_blocks_leave_the_pool_whole) {
         psheap_free(stays);
         CHECK_EQ(psheap_used_bytes(), 0);
     }
+    // Every small size: aligned and whole.
+    fresh(POOL);
+    for (size_t n = 1; n < 200; n++) {
+        void *small = psheap_alloc_top(n);
+        CHECK(small != NULL && aligned(small) && psheap_usable(small) >= n);
+        memset(small, 0x5A, n);
+        CHECK(psheap_check());
+        psheap_free(small);
+        CHECK_EQ(psheap_used_bytes(), 0);
+    }
     // It serves what the bound promises, to the byte, and refuses what psheap_alloc() does.
     void *p = psheap_alloc_top(psheap_largest_free());
     CHECK(p != NULL && psheap_check());
@@ -275,7 +285,7 @@ TEST(random_use_keeps_contents_and_figures) {
             blk[i] = NULL;
             continue;
         }
-        blk[i] = psheap_alloc(n);
+        blk[i] = seed & 0x1000000 ? psheap_alloc_top(n) : psheap_alloc(n);
         if (!blk[i])
             continue;
         CHECK(aligned(blk[i]));
