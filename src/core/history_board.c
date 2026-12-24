@@ -34,7 +34,7 @@ static bool check_usable(void) {
 }
 
 const uint8_t *history_sector(void) {
-    return check_usable() ? (const uint8_t *)(XIP_BASE + HISTORY_OFFSET) : NULL;
+    return check_usable() ? flashlayout_ptr(HISTORY_OFFSET) : NULL;
 }
 
 static const uint8_t *store_read(void *ctx) {

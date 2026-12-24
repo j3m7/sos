@@ -1,0 +1,34 @@
+# SOS patch to lwIP's src/core/tcp_out.c, a change of SOS's own (lwIP's master doesn't have it,
+# 2026-12-23): tcp_write() adds data to the last segment waiting to be sent only as far as the
+# size it cuts segments to now allows, which is none for a segment that is already as long.
+# Before, it expected that such a segment is never longer. Applied at configure time by
+# cmake/lwip_patch.cmake, which refuses to build if tcp_out.c is not the exact file this was made
+# against. The test is in tests/test_lwip_tcp_in.c.
+#
+--- src/core/tcp_out.c
++++ src/core/tcp_out.c
+@@ -486,8 +486,13 @@
+ 
+     /* Usable space at the end of the last unsent segment */
+     unsent_optlen = LWIP_TCP_OPT_LENGTH_SEGMENT(last_unsent->flags, pcb);
+-    LWIP_ASSERT("mss_local is too small", mss_local >= last_unsent->len + unsent_optlen);
+-    space = mss_local - (last_unsent->len + unsent_optlen);
++    /* Changed by SOS: a segment as long as mss_local or longer takes no more data; what follows
++     * goes into new ones. */
++    if (mss_local > last_unsent->len + unsent_optlen) {
++      space = (u16_t)(mss_local - (last_unsent->len + unsent_optlen));
++    } else {
++      space = 0;
++    }
+ 
+     /*
+      * Phase 1: Copy data directly into an oversized pbuf.
+@@ -502,7 +507,7 @@
+     LWIP_ASSERT("unsent_oversize mismatch (pcb vs. last_unsent)",
+                 pcb->unsent_oversize == last_unsent->oversize_left);
+ #endif /* TCP_OVERSIZE_DBGCHECK */
+-    oversize = pcb->unsent_oversize;
++    oversize = LWIP_MIN(pcb->unsent_oversize, space); /* Changed by SOS: no more than fits */
+     if (oversize > 0) {
+       LWIP_ASSERT("inconsistent oversize vs. space", oversize <= space);
+       seg = last_unsent;

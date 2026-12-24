@@ -1014,7 +1014,8 @@ that fails is logged as a `daemon` warning, which the next run sends: at most on
   strings between ones it kept and then building a table of 1,000 names (24 KB in one piece), needs
   192 KB. It starts only if the piece is free, and otherwise says what would fit (`not enough free PSRAM
   for a script of 4 MB (-m 2976K would fit)`). Beside it the heap holds core 1's stack (32 KB) and a
-  block of about 9 KB (the allocator's state and the request and output buffers), above the reserve
+  block of about 18 KB (the allocator's state, the request and output buffers, and 8 KB for converting
+  floats), above the reserve
   below. PSRAM is slower, and a script chasing pointers there slows core 0 too: `-s` is for a small
   script that has to be fast. Where the PSRAM doesn't answer, scripts run in the heap as with `-s`
   and `-p` is refused. While the `psram-march` health check runs it leaves a free piece of the default
@@ -1023,7 +1024,7 @@ that fails is logged as a `daemon` warning, which the next run sends: at most on
 - **Memory left for the rest (#710):** a script never takes the heap's last 64 KB, the reserve
   SSH logins and TLS connections need. It starts only if what it takes of the heap fits above the
   reserve: core 1's stack (when core 1 is parked, as one free block), the request and output
-  buffers (6 KB; about 9 KB with the arena's state) and, on a Pico 2 W, 24 KB for its state (a Lua state with the libraries takes about 23 KB);
+  buffers (6 KB; about 18 KB with an arena's state) and, on a Pico 2 W, 24 KB for its state (a Lua state with the libraries takes about 23 KB);
   otherwise `lua` says "not enough free memory to start a script (mem shows it)". On a Pico 2 W the
   script then grows in the shared heap, and an allocation that would eat into the reserve fails like
   one past its limit: "not enough memory", and the script stops (or its `pcall` catches it). A block
@@ -1045,7 +1046,8 @@ that fails is logged as a `daemon` warning, which the next run sends: at most on
   included (Lua's own limit for its second try at a numeral). `tonumber` of longer text is
   `nil`, arithmetic on it is an error, and a longer numeral in code is "malformed number".
   Numerals that fit an integer (`tonumber("123")`, `0xff`) aren't affected. The conversion's
-  memory comes from the heap, outside the script's limit, so this keeps it small.
-- **Prototype limits:** numbers are formatted with newlib's `snprintf`
-  on core 1 (its float conversion has state that isn't safe to share between cores, and core 0
-  doesn't use it today).
+  memory is outside the script's limit (on a Pico Plus 2 W 8 KB set aside with the script's block, on a
+  Pico 2 W the heap), so this keeps it small.
+- **Prototype limits:** on a Pico 2 W numbers are formatted and read with newlib's `snprintf` and
+  `strtod` on state shared by both cores, which isn't safe to use from both at once; core 0 doesn't
+  use it today. On a Pico Plus 2 W each script has its own (`src/lua/lua_fp.c`).

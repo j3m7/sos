@@ -28,7 +28,7 @@ static bool have_base, persistent;
 
 static const uint8_t *slot_read(void *ctx, unsigned slot) {
     (void)ctx;
-    return (const uint8_t *)(XIP_BASE + FLASHLAYOUT_FEATURES_OFFSET(slot));
+    return flashlayout_ptr(FLASHLAYOUT_FEATURES_OFFSET(slot));
 }
 
 static bool slot_write(void *ctx, unsigned slot, const void *data, size_t len) {

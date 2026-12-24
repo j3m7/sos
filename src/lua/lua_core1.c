@@ -47,6 +47,7 @@
 #include "lua/lua_stdin.h"
 #include "lua/lua_health.h"
 #include "lua/lua_info.h"
+#include "lua/lua_fp.h"
 #include "lua/lua_input.h"
 #include "lua/lua_screen.h"
 #include "lua/lua_mem.h"
@@ -2195,7 +2196,13 @@ static void run_job(void) {
 
 static void lua_entry(void *arg) {
     (void)arg;
+#if LUA_ARENA
+    lua_fp_begin(lua_mem_fp(lua_job.mem));
+#endif
     run_job();
+#if LUA_ARENA
+    lua_fp_end();
+#endif
 }
 
 // What the `core1` health check calls the task: the prompt, `lua -e`, or the script's file.
