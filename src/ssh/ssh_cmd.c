@@ -25,6 +25,7 @@
 #include "files/sdcard.h"
 #endif
 #if SOS_HAVE_LUA
+#include "native/native.h"
 #include "script/script_host.h"
 #endif
 
@@ -129,6 +130,10 @@ unsigned user_reset_all(void) {
         if (script_host_stop_user(uid))
             stopped++;
 #endif
+#if SOS_HAVE_NATIVE
+        if (native_stop_user(uid))
+            stopped++;
+#endif
 #if SOS_HAVE_FILES
         files_cred_removed(uid);
 #endif
@@ -214,6 +219,10 @@ static void user_del(shell_t *sh, const char *name) {
 #if SOS_HAVE_LUA
     if (uid > 0 && script_host_stop_user((uint16_t)uid))
         shell_eprintf(sh, "stopping %s's Lua script\n", name);
+#endif
+#if SOS_HAVE_NATIVE
+    if (uid > 0 && native_stop_user((uint16_t)uid))
+        shell_eprintf(sh, "stopping %s's native program\n", name);
 #endif
 #if SOS_HAVE_FILES
     // Their scheduled entries are removed, and the task running for them stopped (§8.1).

@@ -44,6 +44,8 @@ typedef enum {
                     // block-sized ones bulk (docs/design/ext4.md §5.4)
     HEAP_IRC,       // the IRC client while it runs: its session, screen and lines (irc/irc_cmd.c);
                     // the lines bulk
+    HEAP_NATIVE,    // a native program while it runs: its memory (bulk) and what core 1 shares with
+                    // core 0 (native/run_host.c)
     HEAP_TAGS
 } heap_tag_t;
 

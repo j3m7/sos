@@ -1724,6 +1724,7 @@ static int l_features(lua_State *L) {
         {"HTTPD", SOS_HAVE_HTTPD},
         {"WIREGUARD", SOS_HAVE_WIREGUARD},
         {"IRC", SOS_HAVE_IRC},
+        {"NATIVE", SOS_HAVE_NATIVE},
     };
     lua_createtable(L, 0, (int)(sizeof(f) / sizeof(f[0])) + 1);
     for (unsigned i = 0; i < sizeof(f) / sizeof(f[0]); i++) {

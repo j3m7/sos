@@ -26,7 +26,7 @@ static inline __attribute__((always_inline)) uint32_t address(const load_fix_t *
 }
 
 #if defined(PICO_ON_DEVICE) && PICO_ON_DEVICE
-__attribute__((section(".native_fix")))
+__attribute__((section("native_fix")))
 #endif
 int load_fix(load_fix_t *f) {
     // A label's address (&&here) has no relocation: its entry holds the offset into the code. Entries

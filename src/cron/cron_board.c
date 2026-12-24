@@ -25,6 +25,7 @@
 #include "time/tzshow.h"
 #if SOS_HAVE_LUA
 #include "lua/lua_lang.h"
+#include "native/native.h"
 #include "script/script_host.h"
 #endif
 #if SOS_HAVE_MAIL
@@ -179,6 +180,9 @@ void cron_port_shell_gone(shell_t *sh) {
 #endif
 #if SOS_HAVE_LUA
     script_host_forget(sh);
+#endif
+#if SOS_HAVE_NATIVE
+    native_forget(sh);
 #endif
     (void)sh;
 }

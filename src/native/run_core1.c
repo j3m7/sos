@@ -1,0 +1,152 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Julio Martinez
+//
+// Core 1's side of a native program: privileged, between the program's calls. See run.h.
+
+#include "native/run.h"
+
+#include <string.h>
+
+#include "hardware/structs/sau.h"
+#include "hardware/sync.h"
+
+// load_fix(), alone in its section (load_fix.c), and after it the call it returns to.
+extern const uint8_t __start_native_fix[], __stop_native_fix[];
+#define SVC_0 0xdf00u                   // svc #0
+static uint32_t fix_len(void) {
+    return ((uint32_t)(__stop_native_fix - __start_native_fix) + 3) & ~3u;
+}
+
+uint32_t native_fix_size(void) {
+    return fix_len() + 4;
+}
+
+void native_fix_copy(uint8_t *to) {
+    memcpy(to, __start_native_fix, (size_t)(__stop_native_fix - __start_native_fix));
+    uint32_t back = SVC_0 << 16 | SVC_0;
+    memcpy(to + fix_len(), &back, 4);
+}
+
+// Until core 0 has done something, or asks for a stop.
+static bool wait_for(const native_task_t *t, native_stage_t stage) {
+    core1_pulse.waits++;
+    core1_pulse.waiting = CORE1_WAIT_CORE0;
+    while (t->stage != stage && !core1_stop_asked())
+        __wfe();
+    core1_pulse.waiting = CORE1_WAIT_NONE;
+    __dmb();
+    return t->stage == stage;
+}
+
+// All of it, waiting for room; false when a stop came.
+static bool print(native_task_t *t, const char *s, uint32_t n) {
+    while (n) {
+        uint32_t room = NATIVE_OUT - (t->head - t->tail);
+        if (!room) {
+            core1_pulse.waits++;
+            core1_pulse.waiting = CORE1_WAIT_OUTPUT;
+            while (t->head - t->tail == NATIVE_OUT && !core1_stop_asked())
+                __wfe();
+            core1_pulse.waiting = CORE1_WAIT_NONE;
+            if (core1_stop_asked())
+                return false;
+            continue;
+        }
+        if (room > n)
+            room = n;
+        __dmb();                        // core 0's reads of what was there ended before its `tail`
+        for (uint32_t i = 0; i < room; i++)
+            t->out[(t->head + i) % NATIVE_OUT] = s[i];
+        __dmb();
+        t->head += room;
+        core1_wake();
+        s += room;
+        n -= room;
+    }
+    return true;
+}
+
+// Registers for a start at `entry` with the stack at `top`: all zero but `a`, lr and r9.
+static void begin(native_task_t *t, uint32_t entry, uint32_t top, uint32_t back, const uint32_t a[3],
+                  uint32_t r9) {
+    uint32_t *frame = (uint32_t *)(uintptr_t)(top - BOX_FRAME_BASIC);
+    memset(frame, 0, BOX_FRAME_BASIC);
+    memcpy(frame, a, 3 * sizeof *a);
+    frame[5] = back;                    // lr
+    frame[6] = entry & ~1u;
+    frame[7] = 1u << 24;                // Thumb
+    t->regs = (box_regs_t){ .psp = (uint32_t)(uintptr_t)frame, .exc_return = BOX_EXC_BASIC,
+                            .psplim = t->at.stack_low };
+    t->regs.r4_r11[9 - 4] = r9;
+}
+
+// Core 1's own attribution unit as the ROM leaves it: Non-secure code reaches the boot ROM only.
+static bool sau_ok(void) {
+    bool ok = !(sau_hw->ctrl & M33_SAU_CTRL_ALLNS_BITS);
+    for (uint32_t i = 0; i < (sau_hw->type & 0xff); i++) {
+        sau_hw->rnr = i;
+        __dsb();
+        uint32_t limit = sau_hw->rlar;
+        if ((limit & M33_SAU_RLAR_ENABLE_BITS) && (limit | 31) > 0x7fff)
+            ok = false;
+    }
+    return ok;
+}
+
+static native_end_t run(native_task_t *t) {
+    const load_t *l = &t->at;
+    if (!sau_ok())
+        return NATIVE_BAD_STACK;
+    // All of it, before anything of the file is in: what the last user left.
+    memset((void *)(uintptr_t)l->mem.code.start, 0, l->mem.data.end - l->mem.code.start);
+    __dmb();
+    t->stage = NATIVE_READY;
+    core1_wake();
+    if (!wait_for(t, NATIVE_LOADED))
+        return NATIVE_STOPPED;
+
+    box_switch_init();
+    __dsb();
+    __isb();                            // the code was written as data
+
+    // The addresses, put in by load_fix() as the program would run. Its description lies on the stack,
+    // and the first call is its end: the program's own code hasn't run.
+    uint32_t top = (l->stack_top - sizeof(load_fix_t)) & ~7u;
+    load_fix_t *f = (load_fix_t *)(uintptr_t)top;
+    *f = load_fixes(l, (uint8_t *)(uintptr_t)l->mem.code.start);
+    begin(t, l->routine_at, top, (l->routine_at + fix_len()) | 1, (uint32_t[3]){ top }, 0);
+    box_go(&t->regs);
+    if (!box_frame(&l->mem, t->regs.psp, t->regs.exc_return))
+        return NATIVE_BAD_STACK;
+    if (*(uint32_t *)(uintptr_t)t->regs.psp)
+        return NATIVE_DAMAGED;
+    memset((void *)(uintptr_t)l->stack_low, 0, l->stack_top - l->stack_low);
+
+    begin(t, l->entry, l->stack_top, 0, (uint32_t[3]){ t->argc, t->argv, t->envp }, l->table_at);
+    for (;;) {
+        if (core1_stop_asked())
+            return NATIVE_STOPPED;
+        box_go(&t->regs);
+        if (!box_frame(&l->mem, t->regs.psp, t->regs.exc_return))
+            return NATIVE_BAD_STACK;
+        uint32_t *frame = (uint32_t *)(uintptr_t)t->regs.psp;
+        uint32_t a[4];
+        memcpy(a, frame, sizeof a);
+        native_look_t w = native_look(&l->mem, frame[4], a);
+        if (w.what == NATIVE_EXIT) {
+            t->status = w.value;
+            return NATIVE_EXITED;
+        }
+        if (w.what == NATIVE_PRINT) {
+            if (!print(t, (const char *)(uintptr_t)w.at, w.len))
+                return NATIVE_STOPPED;
+            w.value = (int32_t)w.len;
+        }
+        frame[0] = (uint32_t)w.value;
+    }
+}
+
+void native_entry(void *task) {
+    native_task_t *t = task;
+    t->end = run(t);
+}

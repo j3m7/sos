@@ -72,6 +72,7 @@
 #endif
 #if SOS_HAVE_LUA
 #include "lua/lua_core1.h"
+#include "native/native.h"
 #include "script/script_host.h"
 #endif
 #include "net/netrand.h"
@@ -570,6 +571,10 @@ int main(void) {
 #if SOS_HAVE_LUA
         POLL_MARK("lua");
         script_host_poll(true);            // requests from a Lua script on core 1
+#endif
+#if SOS_HAVE_NATIVE
+        POLL_MARK("native");
+        native_poll();                  // a native program: loads its file, collects it
 #endif
 #if SOS_HAVE_FILES
         POLL_MARK("card job");
