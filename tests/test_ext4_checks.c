@@ -266,6 +266,58 @@ TEST(a_full_revoke_block_with_checksums_is_taken) {
     }
 }
 
+// Whether the volume's own bitmap has the block free.
+static bool is_free(uint32_t n) {
+    const uint8_t *sb = rd.image + 1024;
+    const uint32_t first = le(sb + 0x14), per = le(sb + 0x20);
+    if (n < first || n >= le(sb + 4))
+        return false;
+    const uint8_t *gd = block(first + 1) + (uint64_t)((n - first) / per) * (sb[0xFE] + 256u * sb[0xFF]);
+    const uint32_t bit = (n - first) % per;
+    return !(gd[0x12] & 2) && !(block(le(gd))[bit / 8] & 1u << bit % 8);
+}
+
+// The tail of a full revoke block is its checksum, not a record: a block with that number, logged
+// by the transaction before, is replayed all the same.
+TEST(a_revoke_blocks_checksum_revokes_nothing) {
+    fresh(&ext4_format_small);
+    uint8_t *jsb = journal(0);
+    be_put(jsb + 0x28, be(jsb + 0x28) | 0x10);          // journal_checksum_v3
+    jsb[0x50] = 4;                                      // crc32c
+    uint8_t *b = logged(4, REVOKE, SEQ + 1);
+    be_put(b + 12, bs);
+    // Another last record until the checksum is the number of a free block.
+    uint32_t before = ext4_crc32c(ext4_crc32c(EXT4_CRC32_INIT, jsb + 0x30, 16), b, bs - 8), to = 0;
+    for (uint32_t i = 1; i < 50000000u && !is_free(to); i++) {
+        be_put(b + bs - 8, 0x40000000u + i);
+        to = ext4_crc32c(before, b + bs - 8, 8);
+    }
+    CHECK(is_free(to));
+    if (is_free(to)) {
+        be_put(b + bs - 4, to);
+        uint8_t *d = logged(1, DESCRIPTOR, SEQ);        // a tag of version 3: 16 bytes
+        be_put(d + 12, to);
+        be_put(d + 16, SAME_UUID | LAST_TAG);
+        sum(1);
+        memset(journal(2), 0x5A, bs);
+        logged(3, COMMIT, SEQ);
+        sum(3);
+        logged(5, COMMIT, SEQ + 1);
+        sum(5);
+        logged(6, 0, 0);
+        in_use(1);
+        sum(0);
+        CHECK(block(to)[0] != 0x5A);
+        check_mounts();
+        CHECK(fs_ext4_mount_info().recovered);
+        fs_unmount();
+        CHECK_EQ(block(to)[0], 0x5A);
+        CHECK_EQ(block(to)[bs - 1], 0x5A);
+        check_clean();
+    }
+    done();
+}
+
 // --- a superblock in the log ----------------------------------------------------------------------
 
 // A transaction of one block, whose place on the volume is `to`: its content, to be changed.
@@ -440,10 +492,13 @@ TEST(a_volume_grown_with_its_superblock_in_the_log) {
         fs_unmount();
         CHECK_EQ(le(rd.image + 1024 + 4), grown);
         check_clean();
-        // More blocks than the card has, or inodes that aren't the groups'.
+        // More blocks than the card has, with the inodes of their three groups; or inodes that
+        // aren't the groups'.
         for (unsigned bad = 0; bad < 2; bad++) {
             uint8_t *sb = log_one(0) + 1024;
-            le_put(sb + (bad ? 0 : 4), bad ? le(sb) + 16 : (256u << 8) + 1);
+            if (bad == 0)
+                le_put(sb + 4, (256u << 8) + 1);
+            le_put(sb, bad ? le(sb) + 16 : 3 * le(sb + 0x28));
             check_fails_eio();
         }
         done();
@@ -668,6 +723,7 @@ TEST_MAIN(
     RUN(the_journals_start_lies_in_it);
     RUN(a_revoke_blocks_count_lies_in_it);
     RUN(a_full_revoke_block_with_checksums_is_taken);
+    RUN(a_revoke_blocks_checksum_revokes_nothing);
     RUN(a_logged_superblock_of_the_same_layout_is_replayed);
     RUN(a_logged_superblock_of_another_layout_ends_the_mount);
     RUN(a_logged_block_0_of_1_kb_ends_the_mount);
