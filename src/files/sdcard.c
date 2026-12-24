@@ -333,7 +333,8 @@ static void card_wait_begin(uint32_t ms) {
 static void card_wait_raise(void) {
     if (!wait_limited)
         return;
-    wait_ms = CARD_WAIT_MS;
+    if (!sd_wait_spent())               // else the log names the limit that ended a wait
+        wait_ms = CARD_WAIT_MS;
     sd_wait_raise(CARD_WAIT_MS);
 }
 

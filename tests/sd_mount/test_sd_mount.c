@@ -841,6 +841,7 @@ TEST(a_short_retry_gives_the_owners_step_the_whole_time) {
     run(BY_BOOT);
     owners_bad_block = true;            // given up after some seconds; the next ones are read
     works_again(0, 0);
+    CHECK(result.call_ms > 4000);       // longer than the 2 s would have allowed
     CHECK_EQ(owners_failed, 1);
     CHECK_EQ(given_up, 1);              // the boot's
 }
