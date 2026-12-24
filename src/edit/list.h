@@ -208,8 +208,10 @@ void list_spliced(list_t *l, const list_splice_t *ch, size_t n);
 // The terminal's size, from the cursor position report; clamped to screen.h's limits.
 void list_resize(list_t *l, int rows, int cols);
 
+// Another title (a list that turns to another folder), cut as list_init()'s is.
+void list_set_title(list_t *l, const char *title);
 // The program's own words in the status row ("3 new", "syncing"), up to 47 bytes. This and the
-// three below draw only if what is shown changes, so they may be called at every step.
+// three below, and the title, draw only if what is shown changes, so they may be called at every step.
 void list_set_status(list_t *l, const char *text);
 // What to show when there are no rows ("no messages"); a string that outlives the list and
 // isn't changed in place (other words: another call).

@@ -77,8 +77,8 @@
      connection takes the place of one that has had its time to log in (SSH_LOGIN_KEEP_US;
      swap_victim(), ssh_wait_service()), and an address with SSH_PENALTY_FAILS connections
      without a login within SSH_PENALTY_WINDOW_US is refused until it has been quiet that long.
-   - Connections whose segments would be under SSH_SEG_MIN bytes are refused at accept, and reset
-     if they ask for smaller ones later (segments_too_small()).
+   - Connections whose segments would be under SSH_SEG_MIN bytes are refused at accept
+     (segments_too_small()).
    - Before the login wolfSSH is given more input only once what it has sent is acknowledged,
      and only while all such connections together hold little enough of lwIP's heap
      (prelogin_may_go_on()); its version line is read a byte at a time, so that nothing behind
@@ -349,7 +349,7 @@ ssh_session_t *ssh_server_session(ssh_server_t *st, unsigned index)
 
 
 /* True if what tcp_write() would cut pcb's output into is under SSH_SEG_MIN: the least of the
-   client's MSS, as it last announced it, and half the largest window it has offered. */
+   client's MSS and half the largest window it has offered. */
 static bool segments_too_small(const struct tcp_pcb *pcb)
 {
 	return pcb->mss < SSH_SEG_MIN || pcb->snd_wnd_max / 2 < SSH_SEG_MIN;
@@ -1296,7 +1296,7 @@ static int send_cb(WOLFSSH* ssh, void* buf, word32 buf_len, void *ctx)
 		cyw43_arch_lwip_end();
 		return WS_CBIO_ERR_CONN_CLOSE;
 	}
-	if (segments_too_small(ss->client)) {	/* its MSS was lowered since accept */
+	if (segments_too_small(ss->client)) {	/* as at accept: neither falls later */
 		ssh_server_t *st = ss->server;
 		connection_abort(ss->client);
 		ss->client = NULL;

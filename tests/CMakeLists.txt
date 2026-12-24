@@ -169,8 +169,8 @@ target_include_directories(test_tcpwnd BEFORE PRIVATE ${CMAKE_CURRENT_SOURCE_DIR
     ${SOS_ROOT}/src)
 add_test(NAME tcpwnd COMMAND test_tcpwnd)
 
-# lwIP's tcp_receive() with src/net/patches/lwip-tcp-in-window.patch: the SDK's own lwIP, init.c
-# and tcp_in.c patched by cmake/lwip_patch.cmake as for the firmware, with config/lwipopts.h and
+# lwIP's TCP with the patches in src/net/patches: the SDK's own lwIP, init.c, tcp_in.c and
+# tcp_out.c patched by cmake/lwip_patch.cmake as for the firmware, with config/lwipopts.h and
 # a host port header (tests/stubs/lwip_host). The SDK: PICO_SDK_PATH from local.cmake or the
 # environment (CI's setup action exports it to every job).
 if (NOT DEFINED PICO_SDK_PATH)
@@ -183,9 +183,10 @@ set(LWIP_HOST_ROOT ${PICO_SDK_PATH}/lib/lwip)
 if (DEFINED PICO_SDK_PATH AND EXISTS ${LWIP_HOST_ROOT}/src/core/tcp_in.c)
     include(${SOS_ROOT}/cmake/lwip_patch.cmake)
     sos_lwip_patched_sources(${LWIP_HOST_ROOT} ${CMAKE_BINARY_DIR}/lwip_patched lwip_init_c
-        lwip_tcp_in_c)
-    set(LWIP_HOST_SRC ${lwip_init_c} ${lwip_tcp_in_c} ${LWIP_HOST_ROOT}/src/netif/ethernet.c)
-    foreach(f def dns inet_chksum ip mem memp netif pbuf raw stats sys tcp tcp_out timeouts udp)
+        lwip_tcp_in_c lwip_tcp_out_c)
+    set(LWIP_HOST_SRC ${lwip_init_c} ${lwip_tcp_in_c} ${lwip_tcp_out_c}
+        ${LWIP_HOST_ROOT}/src/netif/ethernet.c)
+    foreach(f def dns inet_chksum ip mem memp netif pbuf raw stats sys tcp timeouts udp)
         list(APPEND LWIP_HOST_SRC ${LWIP_HOST_ROOT}/src/core/${f}.c)
     endforeach()
     foreach(f acd autoip dhcp etharp icmp igmp ip4_addr ip4 ip4_frag)
@@ -1870,6 +1871,11 @@ add_executable(test_mail_folder test_mail_folder.c ${SOS_ROOT}/src/mail/folder.c
     ${SOS_ROOT}/src/mail/mutf7.c ${SOS_ROOT}/src/shell/termtext.c ${SOS_ROOT}/src/files/path.c)
 target_include_directories(test_mail_folder PRIVATE ${SOS_ROOT}/src)
 add_test(NAME mail_folder COMMAND test_mail_folder)
+
+# src/mail/folderlist.c: the server's folders kept on the card (mail-reader-2.md §2).
+add_executable(test_mail_folderlist test_mail_folderlist.c ${SOS_ROOT}/src/mail/folderlist.c)
+target_include_directories(test_mail_folderlist PRIVATE ${SOS_ROOT}/src)
+add_test(NAME mail_folderlist COMMAND test_mail_folderlist)
 # src/mail/sync.c: a folder synced end to end, a small IMAP server (mail_fake_server.c) and a
 # card through the file layer: its card in memory (FS_MEM_SRC, room for 1024 entries), and over
 # ext4 as its twin, which also cuts the power after each write the card takes
@@ -1919,6 +1925,7 @@ add_test(NAME mailbox COMMAND test_mailbox)
 set(MAIL_READER_SOURCES test_mail_reader.c stub_version.c ${SOS_ROOT}/src/core/version_text.c
     ${SOS_ROOT}/src/mail/reader.c ${SOS_ROOT}/src/mail/mailbox.c ${SOS_ROOT}/src/mail/change.c
     ${SOS_ROOT}/src/mail/state.c ${SOS_ROOT}/src/mail/maildir.c ${SOS_ROOT}/src/mail/folder.c
+    ${SOS_ROOT}/src/mail/folderlist.c ${SOS_ROOT}/src/mail/browse.c
     ${SOS_ROOT}/src/mail/mutf7.c ${SOS_ROOT}/src/mail/mail_read.c ${SOS_ROOT}/src/mail/mime_view.c
     ${SOS_ROOT}/src/mail/mime_parse.c ${SOS_ROOT}/src/mail/mime_html.c ${MAIL_SUMMARY_SOURCES}
     ${SOS_ROOT}/src/files/stage.c
@@ -1947,6 +1954,7 @@ add_executable(test_mail_reader ${MAIL_READER_SOURCES})
 target_include_directories(test_mail_reader PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${CMAKE_CURRENT_SOURCE_DIR}/stubs_mail ${SOS_ROOT}/src
     ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(test_mail_reader PRIVATE wolfcrypt_host)
+target_link_options(test_mail_reader PRIVATE -Wl,--wrap=heap_alloc_in)    # no memory for a lookup
 target_compile_definitions(test_mail_reader PRIVATE FS_MEM_ENTRIES=1024)
 add_test(NAME mail_reader COMMAND test_mail_reader)
 # And over a PSRAM pool, as the Plus 2 W builds it (ext4, HEAP_BULK file buffers in the pool).
@@ -1954,6 +1962,7 @@ add_executable(test_mail_reader_psram ${MAIL_READER_SOURCES} ${SOS_PSHEAP_SRC})
 target_include_directories(test_mail_reader_psram PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${CMAKE_CURRENT_SOURCE_DIR}/stubs_mail ${SOS_ROOT}/src
     ${SOS_ROOT}/lib/tlsf ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(test_mail_reader_psram PRIVATE wolfcrypt_host)
+target_link_options(test_mail_reader_psram PRIVATE -Wl,--wrap=heap_alloc_in)    # no memory for a lookup
 target_compile_definitions(test_mail_reader_psram PRIVATE SOS_PSHEAP_RESET=1 SOS_MAIL_PSRAM=1
     FS_MEM_ENTRIES=1024)
 set_target_properties(test_mail_reader_psram PROPERTIES SOS_BOARD_PLUS2 ON)
@@ -1973,7 +1982,7 @@ add_test(NAME mail_outbox COMMAND test_mail_outbox)
 # and the fake servers (#516).
 set(MAIL_ALL_SOURCES ${SOS_ROOT}/src/mail/mail_cmd.c ${SOS_ROOT}/src/mail/mail_send.c
     ${SOS_ROOT}/src/mail/mail_read.c)
-foreach(f account answered change draft folder header imap_cmd imap_parse maildir mail_owner mailpath mail_save
+foreach(f account answered change draft folder folderlist header imap_cmd imap_parse maildir mail_owner mailpath mail_save
         message mime_b64 mime_cs mime_enc mime_hdr mime_html mime_parse mime_qp
         mime_view mutf7 outbox reply reply_mark session smtp smtp_reply state store summary sync
         index)
@@ -2440,6 +2449,8 @@ sos_fuzz(mail_folder ${SOS_ROOT}/src/mail/folder.c ${SOS_ROOT}/src/mail/mutf7.c 
 sos_fuzz(mail_pick ${SOS_ROOT}/src/mail/folder.c ${SOS_ROOT}/src/mail/mutf7.c ${SOS_ROOT}/src/shell/termtext.c
     ${SOS_ROOT}/src/files/path.c)
 sos_fuzz(mail_state ${SOS_ROOT}/src/mail/state.c)
+sos_fuzz(mail_folderlist ${SOS_ROOT}/src/mail/folderlist.c ${SOS_ROOT}/src/mail/folder.c
+    ${SOS_ROOT}/src/mail/mutf7.c ${SOS_ROOT}/src/shell/termtext.c ${SOS_ROOT}/src/files/path.c)
 # src/mail/sync.c against a hostile server (mail_fake_server.c, #430), through the file layer on
 # its card in memory (FS_MEM_SRC, room for 256 entries); on ext4 itself, test_mail_sync's twin.
 sos_fuzz(mail_sync ${CMAKE_CURRENT_SOURCE_DIR}/mail_fake_server.c ${SOS_ROOT}/src/mail/sync.c

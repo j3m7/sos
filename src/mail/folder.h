@@ -36,6 +36,11 @@ const char *mail_folder_map(const char *name, size_t n, char delim, char *out, s
 // bytes: filter before showing). False if it doesn't decode (then out holds the raw name, cut).
 bool mail_folder_display(const char *name, size_t n, char *out, size_t cap);
 
+// The way back, for a folder the card has and no LIST names: a mapped name as UTF-8 for display,
+// its levels joined with '/' ("" is INBOX). False, with out "", if it isn't one mail_folder_map()
+// makes (no '.' first, an empty level, a bad %XX) or doesn't fit.
+bool mail_folder_unmap(const char *mapped, char *out, size_t cap);
+
 // One folder of a LIST answer, as kept by the caller: its name (`len` bytes, not necessarily
 // NUL-terminated: LIST's names may sit packed in one buffer), and its IMAP_LIST_* attributes.
 typedef struct {
