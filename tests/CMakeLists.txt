@@ -910,6 +910,11 @@ if (BASH_EXE)
     add_test(NAME test_changed COMMAND ${BASH_EXE} ${SOS_ROOT}/tools/test/test-changed-test.sh)
     # tools/tidy-changed.sh: which sources a change checks.
     add_test(NAME tidy_changed COMMAND ${BASH_EXE} ${SOS_ROOT}/tools/test/tidy-changed-test.sh)
+    # tools/tidy-reads.py: which entries of the compile database are repeats.
+    find_program(CLANG_SCAN_DEPS_EXE clang-scan-deps)
+    if (CLANG_SCAN_DEPS_EXE)
+        add_test(NAME tidy_reads COMMAND ${BASH_EXE} ${SOS_ROOT}/tools/test/tidy-reads-test.sh)
+    endif()
     # tools/pr-ready.sh: what it says when main has moved.
     add_test(NAME pr_ready_main COMMAND ${BASH_EXE} ${SOS_ROOT}/tools/test/pr-ready-main-test.sh)
     # tools/seal-check.sh: a signed build seals again when picotool's seal wrote a bad signature.

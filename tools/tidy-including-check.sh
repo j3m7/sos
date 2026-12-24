@@ -4,7 +4,7 @@
 #
 # tools/tidy.sh --including finds a header's users as the compile databases see them (#1068):
 #   - every source that includes the header directly, unconditionally, is among them (a grep of
-#     its #include lines, for a few headers of each kind);
+#     its #include lines, for a few headers of each kind), and one left out would be noticed;
 #   - a header only the option-gated build includes (tls/tls_profile.h, SOS_TLS_PROFILE) comes
 #     from build-tidy only;
 #   - a header nothing includes checks nothing, and says so;
@@ -23,6 +23,35 @@ bad() {
     fail=1
 }
 
+# The host tests' sources that get <name> from tests/stubs/, by the include directories of their
+# entries in build-tests/: a test may have a stub of its own (tests/sd_mount/stubs), and a source
+# only such tests build isn't a user of the common one.
+stub_sources() {     # stub_sources <name>
+    python3 - "$PWD" "$1" <<'EOF'
+import json, os, shlex, sys
+root, name = sys.argv[1:]
+order = ("-iquote", "-I", "-isystem", "-idirafter")     # as the compiler searches them
+found = set()
+with open("build-tests/compile_commands.json", encoding="utf-8") as f:
+    entries = json.load(f)
+for e in entries:
+    dirs = {kind: [] for kind in order}
+    words = iter(e.get("arguments") or shlex.split(e["command"]))
+    for w in words:
+        kind = next((k for k in order if w.startswith(k)), None)
+        if kind:
+            dirs[kind].append(os.path.join(e["directory"], w[len(kind):] or next(words)))
+    first = next((d for kind in order for d in dirs[kind]
+                  if os.path.exists(os.path.join(d, name))), None)
+    if first and os.path.normpath(first) == os.path.join(root, "tests/stubs"):
+        found.add(os.path.relpath(os.path.join(e["directory"], e["file"]), root))
+print("\n".join(sorted(found)))
+EOF
+}
+
+# The users <direct> has and <listed> hasn't.
+left_out() { comm -23 <(sort -u <<<"$1") <(sort -u <<<"$2"); }
+
 # A header's direct users by grep, against --including's list (files only, any database). A stub
 # under tests/stubs/ stands in only in the host tests' database: the firmware's sources get the
 # SDK's header of the same name.
@@ -38,20 +67,30 @@ for h in src/fs/fs_vol.h src/shell/globexp.h src/core/heaptag.h lib/sdcard/inclu
         lib/sdcard/include/*) name=${h#lib/sdcard/include/} ;;
         tests/stubs/*) name=${h#tests/stubs/} ;;
     esac
+    all=$(awk '{print $2}' <<<"$whole_list" | sort -u)
     if [[ $h == tests/stubs/* ]]; then
-        all=$(awk '$1 == "build-tests" {print $2}' <<<"$whole_list" | sort -u)
-    else
-        all=$(awk '{print $2}' <<<"$whole_list" | sort -u)
+        stubbed=$(stub_sources "$name") || exit 2
+        all=$(comm -12 <(sort -u <<<"$all") <(sort -u <<<"$stubbed"))
     fi
+    direct=''
     while read -r f; do
         # Only an include outside any #if: grep can't tell the rest.
-        if awk -v n="$name" 'BEGIN { d = 0 }
+        if [[ -n $f ]] && awk -v n="$name" 'BEGIN { d = 0 }
                 /^[ \t]*#[ \t]*if/ { d++ } /^[ \t]*#[ \t]*endif/ { d-- }
                 d == 0 && index($0, "#include \"" n "\"") == 1 { found = 1 }
                 END { exit !found }' "$f"; then
-            grep -qxF "$f" <<<"$listed" || bad "$h: $f includes it but isn't listed"
+            direct+="$f"$'\n'
         fi
     done <<<"$all"
+    direct=${direct%$'\n'}
+    [[ -n $direct ]] || { bad "$h: no source found that includes it directly"; continue; }
+    while read -r f; do
+        [[ -z $f ]] || bad "$h: $f includes it but isn't listed"
+    done < <(left_out "$direct" "$listed")
+    # This check itself: a real user taken off the list is noticed.
+    one=${direct%%$'\n'*}
+    grep -qxF "$one" <<<"$(left_out "$direct" "$(grep -vxF "$one" <<<"$listed")")" ||
+        bad "$h: $one taken off the list isn't noticed"
 done
 
 # The option-gated build's header: only build-tidy's pair. tls_profile.c is built only with
