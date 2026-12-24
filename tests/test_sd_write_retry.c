@@ -33,7 +33,7 @@ typedef struct {
         bool ongoing_mlt_blk_wrt;
         uint32_t cont_sector_wrt;
         uint32_t n_wrt_blks_reqd;
-        bool block_abandoned;
+        bool block_abandoned, block_refused;
     } state;
 } sd_spi_if_t;
 typedef struct {
@@ -57,6 +57,12 @@ static struct {
     unsigned sd_command_retries;
 } sd_timeouts = {3};
 static const uint32_t sd_block_size = 512;
+// The write's time limit: tests/test_sd_recover.c runs the real one.
+static void write_time_start(void) {}
+static void write_time_end(void) {}
+static bool write_late(void) {
+    return false;
+}
 static void sd_acquire(sd_card_t *c) {
     (void)c;
 }

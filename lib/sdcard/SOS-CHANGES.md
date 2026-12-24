@@ -125,15 +125,32 @@ board reset was no better off, since the card keeps its power. Now:
   (its FIFOs and the overrun flag).
 - **The write is stopped so that the card answers.** `stop_failed_wr_tran()`, after any failed
   block of a CMD25: the Stop Tran token as before and, if CMD13 then gets no answer, CMD12, which
-  the specification asks for after an error. A card that stays busy (2 s), or answers neither,
-  ends the write with "no response" instead of more retries: at most about 6 s, inside core 0's
-  watchdog.
+  the specification asks for after an error. A card that stays busy, or answers neither, ends the
+  write with "no response" instead of more retries.
+- **A write that goes wrong has one time limit.** From its first failed block on, every wait of
+  `sd_write_blocks()` ends at the limit, those of the retries, ACMD22 and CMD13 too, and no retry
+  begins after it: 6 s after the call began, or 1 s after the failure if that is later. (Each wait
+  alone is up to 2 s, and together they came to 7.9 s; core 0's watchdog is at 8 s.) The longest is
+  about 6 s when the call's first block fails, and 6.9 s for a single block sent after an open write
+  that took 3.9 s to stop. Not limited: the time before the failure. A card that takes every
+  block, but is slow with many of them (under 2 s each), can make one call as long as it could
+  before.
+- **A stop that a busy card can't take is still owed.** A stop token sent to a busy card is lost,
+  and the card would stay inside the write. `stop_wr_tran()` now waits for the card first; if it
+  stays busy, the write stays marked as open, at an address no write continues, and the next call
+  of any kind sends the stop. Those calls wait 250 ms, not 2 s.
+- **An open write is stopped once, before any try.** `sd_write_blocks()` does it, where the tries
+  did: the card says once (CMD13) that it failed to program a block of the earlier write, and a
+  retry then found nothing wrong. The call now returns that error and writes nothing. After a
+  refused block, if the status has an error and ACMD22 gives no count, there is no retry either.
 - **The retry goes on from the abandoned block.** If the card kept it (one that doesn't check
   CRCs, or the 1 in 65,536 whose CRC fits), ACMD22's count is cut back so that it is written again.
 - **A single-block write (CMD24) no longer drops `send_block()`'s result.** It returned what CMD13
   said, and a card that refused a block says nothing about it there, so the write was reported
-  as done with the sector unchanged. It now fails with a write error, after the same three tries
-  as a longer write.
+  as done with the sector unchanged. It is now sent again, up to three tries, and then fails with a
+  write error. Only a block that the card refused, or that didn't reach it whole, is sent again: one
+  it took and is slow with (over 2 s) is waited for by CMD13, 2 s more, and a status error is
+  returned as it is.
 - **The start of a card gets one out of a write the board was reset in.** `in_sd_go_idle_state()`,
   when the first CMD0 isn't answered with idle, sends the same 522 bytes and CMD12, and after the
   second the Stop Tran token. This adds about 11 ms to a start with no card in the socket, and up
@@ -142,17 +159,18 @@ board reset was no better off, since the card keeps its power. Now:
 
 `tests/test_sd_recover.c` compiles `sd_card_spi.c` and `sd_spi.c` whole and runs them against a
 card that sees every byte of the SPI: blocks abandoned at six places, in cards that end a write by
-the token, by CMD12 or by both, and a board reset inside a write. That the card passes over every
+the token, by CMD12 or by both, a board reset inside a write, status errors that are read once,
+and cards that stay busy, with the time each call takes. That the card passes over every
 other command there, CMD0 too, is the model's assumption (it fits what #1118 saw), not something
 measured. `my_spi.c`'s part is not tested on the host.
 
 ### `sd_driver/SPI/sd_card_spi.c`: a block cut short on purpose (`sd fault cut`, test builds)
 
-`send_block()` calls `sd_block_cut_hook()`, a weak function that only a test build defines
-(`src/files/sdcard.c` with `SOS_TEST_COMMANDS`): with false once the block's DMA has started, and
-true from it makes the wait for the DMA time out at once, so the transfer is stopped where it is,
-as one that doesn't complete is; then with true, before the driver does anything about it. It is
-the way to make #1118's failure on a board.
+`send_block()` calls `sd_block_cut_hook()` once the block's DMA has started: true makes the wait
+for the DMA time out at once, so the transfer is stopped where it is, as one that doesn't complete
+is. `sd_block_cut_done()` then says whether the DMA was still running, before the driver does
+anything about it. Both are weak functions that only a test build defines (`src/files/sdcard.c`
+with `SOS_TEST_COMMANDS`). It is the way to make #1118's failure on a board.
 
 ### `sd_driver/SPI/sd_card_spi.c`: ACMD23 before a multi-block write (`sd bench`)
 

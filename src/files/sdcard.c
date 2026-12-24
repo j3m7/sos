@@ -2776,19 +2776,22 @@ static block_dev_err_t fault_fire(sd_card_t *c, sdfault_action_t a, uint32_t sec
     return SD_BLOCK_DEVICE_ERROR_WRITE;
 }
 
-// The driver's hook (lib/sdcard's sd_card_spi.c), around each block it sends the card.
-bool sd_block_cut_hook(bool was_cut);
-bool sd_block_cut_hook(bool was_cut) {
-    if (!was_cut)
-        return sdfault_cut();
+// The driver's hooks (lib/sdcard's sd_card_spi.c), around each block it sends the card.
+bool sd_block_cut_hook(void);
+void sd_block_cut_done(bool was_cut);
+bool sd_block_cut_hook(void) {
+    return sdfault_cut();
+}
+void sd_block_cut_done(bool was_cut) {
     uint32_t at, blocks;
     bool reset;
     sdfault_cut_state(&at, &blocks, &reset);
-    if (reset)
-        fault_test_reset(blocks);       // the card stays powered, inside the block
-    sd_log(SOS_LOG_DAEMON | SOS_LOG_WARNING, "sd: fault: block %lu cut short on purpose (sd fault)",
+    if (was_cut && reset)
+        fault_test_reset_block(blocks); // the card stays powered, inside the block
+    sd_log(SOS_LOG_DAEMON | SOS_LOG_WARNING, was_cut
+           ? "sd: fault: block %lu cut short on purpose (sd fault)"
+           : "sd: fault: block %lu not cut: its transfer had ended; arm it again (sd fault)",
            (unsigned long)blocks);
-    return true;
 }
 
 static bool fault_count(const char *s, uint32_t *n) {

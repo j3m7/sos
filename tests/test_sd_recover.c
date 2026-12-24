@@ -50,11 +50,19 @@ static struct {
     unsigned nout, at;
     uint32_t busy;                      // bytes of busy still to give
     uint32_t refuse_busy;               // busy after every refused block
+    uint32_t accept_busy;               // busy after block accept_busy_at of the run
+    int accept_busy_at;
+    uint8_t stop_status;                // R2's second byte once an open CMD25 is stopped
+    uint8_t status;                     // what CMD13 says next: cleared when read
+    uint32_t stop_busy;                 // busy after a stop token (0: 5 bytes)
     uint8_t data[HELD][512];
     bool written[HELD];
     unsigned refused, accepted, cmd12s, cmd0s;
     int refuse_at;                      // refuse this block of the run (-1: none)
     unsigned blocks;                    // blocks the card has seen the end of
+    // After a block's DMA is cut: the bytes of 0xFF up to the next byte that isn't one.
+    bool counting_ones;
+    unsigned ones;
 } c;
 
 static bool cs = true;
@@ -140,7 +148,8 @@ static void command(void) {
         return;
     case 13:
         say1(r1);
-        say1(0);
+        say1(c.status);
+        c.status = 0;
         return;
     case 16:
     case 42:
@@ -189,12 +198,16 @@ static void block_done(void) {
     c.addr++;
     c.kept++;
     say1(0xE5);
-    c.busy = 6;
+    c.busy = (int)c.blocks - 1 == c.accept_busy_at ? c.accept_busy : 6;
 }
 
 // One byte each way.
 static uint8_t card_byte(uint8_t in) {
     now_us += byte_us;
+    if (c.counting_ones && in == 0xFF)
+        c.ones++;
+    else
+        c.counting_ones = false;
     if (cs || c.deaf)
         return 0xFF;                    // not selected: the card's part keeps its place
     uint8_t out = 0xFF;
@@ -203,6 +216,10 @@ static uint8_t card_byte(uint8_t in) {
         out = c.out[c.at++];
     } else if (c.busy) {
         c.busy--;
+        if (c.busy > 10000) {           // a long one goes by 1,000 bytes' time at once
+            c.busy -= 1000;
+            now_us += 1000u * byte_us;
+        }
         busy = true;
         out = 0x00;
     }
@@ -227,7 +244,9 @@ static uint8_t card_byte(uint8_t in) {
     } else if (c.state == AWAIT_TOKEN && c.multi && in == 0xFD) {
         if (c.ends != ENDS_CMD12) {
             c.state = IDLE_CMD;
-            c.busy = 5;
+            c.busy = c.stop_busy ? c.stop_busy : 5;
+            c.status = c.stop_status;
+            c.stop_status = 0;
         }
     } else if ((in & 0xC0) == 0x40) {
         c.frame[c.nframe++] = in;
@@ -302,6 +321,10 @@ bool spi_transfer_wait_complete(spi_t *spi, uint32_t timeout_ms) {
         if (dma.rx)
             dma.rx[i] = in;
     }
+    if (cut) {
+        c.counting_ones = true;
+        c.ones = 0;
+    }
     return !cut;
 }
 bool spi_transfer(spi_t *spi, const uint8_t *tx, uint8_t *rx, size_t n) {
@@ -361,7 +384,7 @@ static bool board_starts(void) {
 static void fresh(int ends) {
     memset(&c, 0, sizeof(c));
     c.ends = ends;
-    c.refuse_at = -1;
+    c.refuse_at = c.accept_busy_at = -1;
     memset(c.data, '.', sizeof(c.data));
     cut_at = -1;
     cut_times = 1;
@@ -546,7 +569,177 @@ TEST(a_card_that_does_not_come_back_is_given_up_in_time) {
     CHECK(now_us - t0 < 100000);
 }
 
+// The longest a write that goes wrong may take: core 0's watchdog is at 8 s.
+#define LIMIT_US 6100000u
+
+// An open CMD25 whose blocks the card then failed to program: it says so once, to the CMD13 after
+// the stop token. The write that closes it reports that, single or not, and isn't tried again
+// over it.
+TEST(an_open_writes_error_is_reported_by_the_write_that_closes_it) {
+    for (unsigned n = 1; n <= 4; n += 3) {
+        fresh(ENDS_BOTH);
+        CHECK_EQ(put(104, 8, 1), SD_BLOCK_DEVICE_ERROR_NONE);
+        CHECK(sif.state.ongoing_mlt_blk_wrt);
+        c.stop_status = 0x04;                   // R2: a general error
+        CHECK_EQ(put(130, n, 3), SD_BLOCK_DEVICE_ERROR_WRITE);
+        CHECK_EQ(put(130, n, 5), SD_BLOCK_DEVICE_ERROR_NONE);
+        CHECK(holds(130, n, 5));
+    }
+}
+
+// The same error in a write that goes on in the open CMD25 and has a block refused: the card's
+// count (ACMD22) says what it kept, and the retry goes on from there.
+TEST(a_refused_block_with_a_status_error_goes_on_by_the_cards_count) {
+    fresh(ENDS_BOTH);
+    c.refuse_at = 3;
+    c.stop_status = 0x04;
+    CHECK_EQ(put(104, 8, 1), SD_BLOCK_DEVICE_ERROR_NONE);
+    CHECK(holds(104, 8, 1));
+}
+
+// A block the card took and is slow to program: written once, and no failure up to the 4 s
+// that the two waits give it.
+TEST(a_slow_accepted_single_block_is_written_once) {
+    for (unsigned ms = 2500; ms <= 3900; ms += 700) {
+        fresh(ENDS_BOTH);
+        c.accept_busy_at = 0;
+        c.accept_busy = ms * 1000;
+        uint64_t t0 = now_us;
+        CHECK_EQ(put(130, 1, 3), SD_BLOCK_DEVICE_ERROR_NONE);
+        CHECK(now_us - t0 < ms * 1000 + 100000);
+        CHECK_EQ(c.accepted, 1);
+        CHECK(holds(130, 1, 3));
+    }
+    // Busy for longer than that: a failure, still written once.
+    fresh(ENDS_BOTH);
+    c.accept_busy_at = 0;
+    c.accept_busy = 10000000;
+    uint64_t t0 = now_us;
+    CHECK(put(130, 1, 3) != SD_BLOCK_DEVICE_ERROR_NONE);
+    CHECK(now_us - t0 < LIMIT_US);
+    CHECK_EQ(c.accepted, 1);
+}
+
+TEST(a_slow_accepted_block_in_a_multi_block_write) {
+    for (unsigned ms = 2500; ms <= 3900; ms += 700) {
+        fresh(ENDS_BOTH);
+        c.accept_busy_at = 3;
+        c.accept_busy = ms * 1000;
+        uint64_t t0 = now_us;
+        CHECK_EQ(put(104, 8, 1), SD_BLOCK_DEVICE_ERROR_NONE);
+        CHECK(now_us - t0 < LIMIT_US);
+        CHECK_EQ(c.accepted, 8);                // none sent twice
+        CHECK(holds(104, 8, 1));
+        CHECK(answers());
+    }
+}
+
+// Slow and then stuck, at every step: one limit for the whole of it, the retries included.
+TEST(a_failing_write_has_one_time_limit) {
+    for (unsigned ms = 0; ms <= 5000; ms += 100)
+        for (int k = 0; k < 4; k++) {
+            fresh(ENDS_BOTH);
+            unsigned n = k == 3 ? 1 : 8;
+            c.refuse_busy = ms * 1000;
+            c.stop_busy = k == 0 ? 0xFFFFFFFFu : 0;
+            if (k == 2)
+                cut_at = 0, cut_times = 1000;   // refused every time
+            else if (k != 3)
+                c.refuse_at = 0;
+            if (k == 3) {                       // a single block, after an open write to close
+                CHECK_EQ(put(140, 8, 9), SD_BLOCK_DEVICE_ERROR_NONE);
+                c.refuse_at = 8;
+                cut_at = 9;
+                cut_times = 1000;
+            }
+            uint64_t t0 = now_us;
+            block_dev_err_t r = put(104, n, 1);
+            CHECK(now_us - t0 < LIMIT_US);
+            if (k == 0)
+                CHECK(r != SD_BLOCK_DEVICE_ERROR_NONE);
+            if (r == SD_BLOCK_DEVICE_ERROR_NONE)
+                CHECK(holds(104, n, 1));
+        }
+}
+
+// The longest for one block: a stop of the open write that takes nearly all its two waits, and then
+// a block that doesn't end. The failure is seen late, and gets 1 s more.
+TEST(the_longest_single_block_write) {
+    fresh(ENDS_BOTH);
+    CHECK_EQ(put(140, 8, 9), SD_BLOCK_DEVICE_ERROR_NONE);
+    c.stop_busy = 3900000;
+    c.accept_busy_at = 8;
+    c.accept_busy = 0xFFFFFFFFu;
+    uint64_t t0 = now_us;
+    CHECK(put(104, 1, 1) != SD_BLOCK_DEVICE_ERROR_NONE);
+    CHECK(now_us - t0 > 5900000 && now_us - t0 < 7000000);
+}
+
+// A card busy past the first waits is left inside its CMD25, since a stop token sent to a busy
+// card is lost. It is still owed one, and gets it from the next call once it is ready.
+TEST(a_card_busy_for_long_is_stopped_by_the_next_call) {
+    fresh(ENDS_BOTH);
+    c.refuse_at = 3;
+    c.refuse_busy = 7000000;
+    CHECK(put(104, 8, 1) != SD_BLOCK_DEVICE_ERROR_NONE);
+    uint64_t t0 = now_us;
+    CHECK(sd.sync(&sd) != SD_BLOCK_DEVICE_ERROR_NONE);  // still busy
+    CHECK(sd.sd_test_com(&sd));         // busy is there: SOS keeps the mount
+    CHECK(now_us - t0 < 1000000);       // SOS asks both in one pass of its loop
+    c.busy = 0;
+    CHECK_EQ(put(104, 8, 7), SD_BLOCK_DEVICE_ERROR_NONE);
+    CHECK(holds(104, 8, 7));
+    CHECK(answers());
+    // Started again instead: nothing is owed to a card that was reset.
+    fresh(ENDS_BOTH);
+    c.refuse_at = 3;
+    c.refuse_busy = 7000000;
+    CHECK(put(104, 8, 1) != SD_BLOCK_DEVICE_ERROR_NONE);
+    c.busy = 0;
+    sd.state.m_Status |= STA_NOINIT;
+    CHECK(!(sd.init(&sd) & STA_NOINIT));
+    CHECK(!sif.state.ongoing_mlt_blk_wrt);
+    CHECK(answers());
+}
+
+// The board resets inside a CMD24's block.
+TEST(a_board_reset_inside_a_single_block_write) {
+    for (unsigned k = 0; k < NCUTS; k++) {
+        fresh(ENDS_BOTH);
+        c.multi = false;
+        c.addr = 104;
+        c.state = IN_BLOCK;
+        c.nblock = cuts[k];
+        memset(c.block, 0xA5, sizeof(c.block));
+        CHECK(board_starts());
+        CHECK_EQ(c.accepted, 0);
+        CHECK(answers());
+    }
+}
+
+// The abandoned block is ended by ones alone: enough for a whole block and its CRC, and few more.
+TEST(an_abandoned_block_is_filled_with_ones) {
+    for (unsigned k = 0; k < NCUTS; k++)
+        for (unsigned n = 1; n <= 8; n += 7) {
+            fresh(ENDS_BOTH);
+            cut_at = 0;
+            cut_bytes = cuts[k];
+            CHECK_EQ(put(104, n, 1), SD_BLOCK_DEVICE_ERROR_NONE);
+            CHECK(c.ones >= 512 + 2 + 8);
+            CHECK(c.ones <= 512 + 2 + 8 + 8);
+        }
+}
+
 TEST_MAIN(
+    RUN(an_open_writes_error_is_reported_by_the_write_that_closes_it);
+    RUN(a_refused_block_with_a_status_error_goes_on_by_the_cards_count);
+    RUN(a_slow_accepted_single_block_is_written_once);
+    RUN(a_slow_accepted_block_in_a_multi_block_write);
+    RUN(a_failing_write_has_one_time_limit);
+    RUN(the_longest_single_block_write);
+    RUN(a_card_busy_for_long_is_stopped_by_the_next_call);
+    RUN(a_board_reset_inside_a_single_block_write);
+    RUN(an_abandoned_block_is_filled_with_ones);
     RUN(writes_without_faults);
     RUN(a_block_abandoned_in_a_multi_block_write);
     RUN(a_block_abandoned_in_a_continued_write);
