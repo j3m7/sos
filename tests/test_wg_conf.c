@@ -42,7 +42,7 @@ TEST(round_trip) {
 }
 
 TEST(bad_fields_count_as_missing) {
-    uint8_t list[512];
+    uint8_t list[512] = {0};
     size_t len = 0;
     wg_conf_t c = full(), got;
     wg_conf_get(list, 0, &got);
