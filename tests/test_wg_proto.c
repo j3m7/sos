@@ -338,6 +338,63 @@ TEST(session_ends) {
     CHECK_MEM(w.current.send_key, none, 32);
 }
 
+static bool any(const uint8_t *b, size_t len) {
+    while (len--)
+        if (*b++)
+            return true;
+    return false;
+}
+
+TEST(keys_expire_without_the_timers) {
+    setup(0);
+    connect(0);
+    send_initiation(1000);                              // and nothing answers this one
+    wg_expire(&w, 180000);
+    CHECK(any(w.current.send_key, 32) && any(w.hs_priv, 32));
+    wg_expire(&w, 3 * 180000 + 1000);
+    CHECK(!w.current.valid && !any(w.current.send_key, 32) && !any(w.current.recv_key, 32));
+    CHECK_EQ(w.hs, WG_HS_NONE);
+    CHECK(!any(w.hs_priv, 32) && !any(w.hs_chain, 32));
+}
+
+TEST(expected_messages) {
+    setup(0);
+    uint32_t index[WG_INDEXES];
+    CHECK_EQ(wg_indexes(&w, index), 0);
+    connect(0);
+    uint32_t first = w.current.local;
+    send_initiation(121000);
+    answer(121000, 0xabce);
+    send_initiation(122000);
+    unsigned n = wg_indexes(&w, index);
+    CHECK_EQ(n, 3);
+    CHECK(first != w.current.local && w.current.local != w.hs_local);
+    const struct {
+        uint8_t type;
+        size_t len, receiver;
+        uint32_t to;
+        bool good;
+    } cases[] = {
+        {2, 92, 8, w.hs_local, true},  {2, 91, 8, w.hs_local, false}, {2, 93, 8, w.hs_local, false},
+        {3, 64, 4, w.hs_local, true},  {3, 65, 4, w.hs_local, false}, {4, 32, 4, first, true},
+        {4, 1452, 4, w.current.local, true}, {4, 31, 4, first, false}, {4, 32, 4, 0x999, false},
+        {4, 32, 8, first, false},      {1, 148, 8, w.hs_local, false}, {0, 32, 4, first, false},
+        {5, 32, 4, first, false},      {2, 92, 4, w.hs_local, false},
+    };
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        uint8_t head[WG_HEAD_LEN] = {cases[i].type};
+        for (int k = 0; k < 4; k++)
+            head[cases[i].receiver + (size_t)k] = (uint8_t)(cases[i].to >> 8 * k);
+        CHECK_EQ(wg_expected(head, cases[i].len, index, n), cases[i].good);
+        CHECK(!wg_expected(head, cases[i].len, index, 0));
+        for (int k = 1; k < 4; k++) {
+            head[k] = 1;
+            CHECK(!wg_expected(head, cases[i].len, index, n));
+            head[k] = 0;
+        }
+    }
+}
+
 TEST(silence_and_answers) {
     setup(0);
     connect(0);
@@ -407,5 +464,6 @@ TEST_MAIN(RUN(handshake_and_data); RUN(padding_stops_at_the_buffer); RUN(replays
           RUN(other_preshared_key); RUN(initiations_from_the_peer_are_dropped); RUN(cookie);
           RUN(stamps_only_go_up); RUN(tries_and_giving_up); RUN(kept_up_without_end);
           RUN(rekey_when_used_and_old_packets); RUN(rekey_when_only_receiving);
-          RUN(session_ends); RUN(silence_and_answers); RUN(no_random_numbers);
+          RUN(session_ends); RUN(keys_expire_without_the_timers);
+          RUN(expected_messages); RUN(silence_and_answers); RUN(no_random_numbers);
           RUN(unusable_peer_key); RUN(linux_vector);)

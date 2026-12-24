@@ -173,13 +173,19 @@ void wg_off(void) {
     waiting = NULL;
 }
 
+// `config reset`: the keys were the old owner's.
+static void owner_gone(void) {
+    wg_off();
+    wg_if_forget();
+}
+
 bool wg_is_on(void) {
     return on;
 }
 
 void wg_boot(void) {
     wg_conf_t c;
-    settings_on_owner_gone(wg_off);         // `config reset`: the keys were the old owner's
+    settings_on_owner_gone(owner_gone);
     const char *err = wg_load(&c);
     if (!err && c.on)
         err = turn_on(&c);

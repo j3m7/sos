@@ -242,11 +242,24 @@ void wg_want(wg_t *w, uint64_t now_ms) {
     }
 }
 
-wg_due_t wg_due(wg_t *w, uint64_t now_ms) {
+static void drop_handshake(wg_t *w) {
+    w->hs = WG_HS_NONE;
+    wipe(w->hs_priv, sizeof(w->hs_priv));
+    wipe(w->hs_chain, sizeof(w->hs_chain));
+    wipe(w->rx_chain, sizeof(w->rx_chain));
+}
+
+void wg_expire(wg_t *w, uint64_t now_ms) {
     if (w->current.valid && now_ms - w->current.born_ms >= KEEP_MS)
         wipe(&w->current, sizeof(w->current));
     if (w->previous.valid && now_ms - w->previous.born_ms >= WG_REJECT_AFTER_MS)
         wipe(&w->previous, sizeof(w->previous));
+    if (w->hs != WG_HS_NONE && now_ms - w->tried_ms >= KEEP_MS)
+        drop_handshake(w);                  // no answer to it can come any more
+}
+
+wg_due_t wg_due(wg_t *w, uint64_t now_ms) {
+    wg_expire(w, now_ms);
     // Data went out and nothing came back, not even the keepalive that would have said so.
     if (w->unanswered && now_ms - w->unanswered_ms >= WG_KEEPALIVE_MS + WG_REKEY_TIMEOUT_MS) {
         w->unanswered = false;
@@ -259,10 +272,7 @@ wg_due_t wg_due(wg_t *w, uint64_t now_ms) {
             // Given up, until there's a packet to send again. A kept-up session is tried for
             // without end: the peer may be away for days.
             w->wanted = false;
-            if (w->hs != WG_HS_NONE) {
-                w->hs = WG_HS_NONE;
-                wipe(w->hs_priv, sizeof(w->hs_priv));
-            }
+            drop_handshake(w);
             return WG_DUE_NOTHING;
         }
         // Not over a response that is here and still being worked through, however late it came.
@@ -422,10 +432,7 @@ wg_step_t wg_step(wg_t *w, uint64_t now_ms) {
             w->hs = WG_HS_SENT;
             return WG_STEP_BAD_RESPONSE;
         }
-        w->hs = WG_HS_NONE;
-        wipe(w->hs_priv, sizeof(w->hs_priv));
-        wipe(w->hs_chain, sizeof(w->hs_chain));
-        wipe(w->rx_chain, sizeof(w->rx_chain));
+        drop_handshake(w);
         w->wanted = false;
         w->tried = false;
         w->unanswered = false;
@@ -443,6 +450,44 @@ wg_step_t wg_step(wg_t *w, uint64_t now_ms) {
 }
 
 // --- packets ------------------------------------------------------------------------------------
+
+unsigned wg_indexes(const wg_t *w, uint32_t index[WG_INDEXES]) {
+    unsigned n = 0;
+    if (w->hs != WG_HS_NONE)
+        index[n++] = w->hs_local;
+    if (w->current.valid)
+        index[n++] = w->current.local;
+    if (w->previous.valid)
+        index[n++] = w->previous.local;
+    return n;
+}
+
+bool wg_expected(const uint8_t head[WG_HEAD_LEN], size_t len, const uint32_t *index, unsigned n) {
+    size_t receiver;
+    if (len < WG_DATA_OVERHEAD || head[1] || head[2] || head[3])
+        return false;
+    switch (head[0]) {
+    case MSG_RESPONSE:
+        if (len != WG_RESPONSE_LEN)
+            return false;
+        receiver = RESP_RECEIVER;
+        break;
+    case MSG_COOKIE:
+        if (len != WG_COOKIE_LEN)
+            return false;
+        receiver = COOKIE_RECEIVER;
+        break;
+    case MSG_DATA:
+        receiver = DATA_RECEIVER;
+        break;
+    default:
+        return false;                       // an initiation among them (wg_proto.h)
+    }
+    for (unsigned i = 0; i < n; i++)
+        if (index[i] == get32(head + receiver))
+            return true;
+    return false;
+}
 
 static wg_rx_t receive_response(wg_t *w, const uint8_t *msg, size_t len) {
     uint8_t key[HASH_LEN], want[MAC_LEN];

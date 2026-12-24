@@ -61,6 +61,12 @@ IF IT STAYS DOWN
     overlap, and the Wi-Fi network goes first, so that you can still reach the
     board there. Use another one for the tunnel.
 
+AFTER THE PEER RESTARTS
+    The board has to call again before the peer can reach it. That takes about
+    15 seconds if the board is sending something, and up to 2 minutes or so
+    if it isn't. To hurry it, reach the board over its own network and send
+    something: 'ping' to the peer's address in the tunnel.
+
 NOTES
     Only firmware built with it has this command: 'version' then lists
     WIREGUARD among its features.

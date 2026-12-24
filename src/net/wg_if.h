@@ -83,8 +83,12 @@ const char *wg_if_up(const wg_if_config_t *c, const wg_if_hooks_t *hooks, struct
                      uint64_t now_ms);
 
 // Stop it: the claim and the interface go, connections through it end, and keys and queues are
-// wiped and freed.
+// wiped and freed. The time of the last handshake is kept until the next boot, so that the next
+// tunnel's are later: a peer ignores an earlier one.
 void wg_if_down(void);
+
+// Stop it and forget that time too: the board has another owner, and will have another key.
+void wg_if_forget(void);
 
 // The peer has another address now. Its port and the session stay.
 void wg_if_set_endpoint(const ip4_addr_t *a);
