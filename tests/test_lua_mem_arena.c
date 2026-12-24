@@ -319,6 +319,24 @@ TEST(a_psram_start_that_doesnt_fit_says_what_would) {
     heap_release(HEAP_HEALTH, wall);
 }
 
+// What core 0 takes while a script runs, and keeps, doesn't cost the next script its size.
+TEST(a_script_starts_again_after_blocks_that_stay) {
+    fresh();
+    size_t kept = 0;
+    void *stay[8];
+    const uint32_t most = (uint32_t)(psheap_largest_free() * 3 / 4) & ~1023u;
+    for (int i = 0; i < 8; i++) {
+        CHECK(admit(most, true) == NULL);
+        begin(most, true);
+        stay[i] = heap_alloc_from(HEAP_HEALTH, HEAP_POOL_PSRAM, 2000);
+        kept += stay[i] != NULL;
+        end();
+    }
+    CHECK_EQ(kept, 8);
+    for (int i = 0; i < 8; i++)
+        heap_release(HEAP_HEALTH, stay[i]);
+}
+
 TEST(an_sram_start_that_doesnt_fit_says_what_would) {
     fresh();
     // dev-3 under load (docs/system.md) had 144 KB above the reserve and a largest piece of 88 KB;
@@ -390,6 +408,7 @@ TEST_MAIN(
     RUN(a_lua_state_runs_in_the_arena);
     RUN(a_psram_start_asks_each_pool_for_its_part);
     RUN(a_psram_start_that_doesnt_fit_says_what_would);
+    RUN(a_script_starts_again_after_blocks_that_stay);
     RUN(an_sram_start_that_doesnt_fit_says_what_would);
     RUN(a_connection_opening_keeps_its_room);
     RUN(a_take_that_fails_holds_nothing);
