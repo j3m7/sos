@@ -21,7 +21,7 @@
 
 #define CRON_TAB_MAX (CRON_MAX * (SHELL_LINE_MAX + 48))     // the file's longest
 #define CRON_RETRY_US 10000000u     // a table that couldn't be read is read again this often
-#define CRON_LOG_PER_SEC 10         // output lines a second, as sos.log's (lua_host.c)
+#define CRON_LOG_PER_SEC 10         // output lines a second, as sos.log's (script_host.c)
 #define CRON_OUT_MAX 120            // a log line of output, after "cron 16: "
 #define MARKER_MAGIC 0xC7A50000u    // scratch 5 while a task runs: this | line hash << 8 | number
 #define MARKER_MASK 0xFFFF0000u

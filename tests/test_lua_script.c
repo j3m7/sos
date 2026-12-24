@@ -15,6 +15,7 @@
 #include "lualib.h"
 
 #include "lua/lua_script.h"
+#include "script/script_opts.h"
 #include "test.h"
 
 #define DEFAULT_PATH "/var/lua/lib/?.lua;/var/lua/lib/?/init.lua;./?.lua;./?/init.lua"
@@ -36,9 +37,9 @@ static char result[1024];
 static const char *run_as(const char *path, const char *home, int n, char *const *words,
                           const char *code) {
     char packed[1024];
-    size_t len = lua_script_pack(NULL, n, words);
+    size_t len = script_args_pack(NULL, n, words);
     CHECK(len <= sizeof(packed));
-    CHECK(lua_script_pack(packed, n, words) == len);
+    CHECK(script_args_pack(packed, n, words) == len);
 
     lua_State *L = luaL_newstate();
     luaL_requiref(L, LUA_GNAME, luaopen_base, 1);
@@ -86,9 +87,9 @@ TEST(packing) {
     char *words[] = {W("a"), W("b c"), W(""), W("d")};
     char buf[16];
     memset(buf, 'x', sizeof(buf));
-    CHECK(lua_script_pack(NULL, 0, NULL) == 0);
-    CHECK(lua_script_pack(NULL, 4, words) == 9);
-    CHECK(lua_script_pack(buf, 4, words) == 9);
+    CHECK(script_args_pack(NULL, 0, NULL) == 0);
+    CHECK(script_args_pack(NULL, 4, words) == 9);
+    CHECK(script_args_pack(buf, 4, words) == 9);
     CHECK(!memcmp(buf, "a\0b c\0\0d\0x", 10));  // each word with its NUL, nothing after
 }
 
@@ -167,7 +168,7 @@ TEST(a_directory_a_template_cannot_name_is_left_out) {
 }
 
 TEST(a_path_at_the_limit) {
-    // LUA_PATH_MAX is 256: a 255-byte path. The directory goes on whole; nothing is cut.
+    // SCRIPT_REQ_PATH_MAX is 256: a 255-byte path. The directory goes on whole; nothing is cut.
     char path[256], want[1024];
     memset(path, 'd', sizeof(path));
     path[0] = '/';

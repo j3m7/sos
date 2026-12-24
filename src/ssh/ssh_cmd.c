@@ -25,7 +25,7 @@
 #include "files/sdcard.h"
 #endif
 #if SOS_HAVE_LUA
-#include "lua/lua_host.h"
+#include "script/script_host.h"
 #endif
 
 // --- users ---------------------------------------------------------------------------------------
@@ -126,7 +126,7 @@ unsigned user_reset_all(void) {
     for (unsigned i = 0; i < c->user_count; i++) {
         uint16_t uid = c->users[i].uid;
 #if SOS_HAVE_LUA
-        if (lua_host_stop_user(uid))
+        if (script_host_stop_user(uid))
             stopped++;
 #endif
 #if SOS_HAVE_FILES
@@ -212,7 +212,7 @@ static void user_del(shell_t *sh, const char *name) {
     // `lua -b` script outlives its shell: stopped here. And the credential record anything late
     // may still hold (a job not yet ended, the script until it stops) becomes "nobody"'s.
 #if SOS_HAVE_LUA
-    if (uid > 0 && lua_host_stop_user((uint16_t)uid))
+    if (uid > 0 && script_host_stop_user((uint16_t)uid))
         shell_eprintf(sh, "stopping %s's Lua script\n", name);
 #endif
 #if SOS_HAVE_FILES

@@ -55,7 +55,7 @@
 #define CARD_WWW            CARD_VAR "/www"         // the web server's own pages, root's (docs/design/httpd.md)
 #define CARD_LUA            CARD_VAR "/lua"
 #define CARD_LUA_LIB        CARD_LUA "/lib"         // modules (lua/lua_port.h)
-#define CARD_AUTORUN        CARD_LUA "/autorun.lua" // run after boot (lua/lua_host.c)
+#define CARD_AUTORUN        CARD_LUA "/autorun.lua" // run after boot (script/script_host.c)
 #define CARD_INBOX          CARD_VAR "/inbox"       // uploads: every user may write here
 #define CARD_USER_MAN       CARD_VAR "/man"         // the user's own pages (man/man.c, #979)
 #define CARD_VAR_TMP        CARD_VAR "/tmp"         // staging for /var/mail and /var/lua: <this>/<uid>
