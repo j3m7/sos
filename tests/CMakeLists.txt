@@ -2574,6 +2574,7 @@ function(sos_fuzz_use name)
     endforeach()
 endfunction()
 sos_fuzz(http ${SOS_ROOT}/src/net/http_msg.c ${SOS_ROOT}/src/files/path.c)
+sos_fuzz(fw ${SOS_ROOT}/src/net/fw.c)
 sos_fuzz(http_req ${SOS_ROOT}/src/httpd/http_req.c ${SOS_ROOT}/src/httpd/httpd_path.c)
 sos_fuzz(httpd_path ${SOS_ROOT}/src/httpd/httpd_path.c)
 sos_fuzz(nts_ke ${SOS_ROOT}/src/time/nts_ke.c)
@@ -3149,6 +3150,11 @@ sos_ext4_twin(test_script_fs)
 sos_ext4_twin(test_byname_fs)
 sos_ext4_twin(test_httpd_file)
 sos_ext4_twin(test_httpd_conn)
+# src/net/fw.c: the filter for incoming traffic (docs/design/firewall.md).
+add_executable(test_fw test_fw.c ${SOS_ROOT}/src/net/fw.c)
+target_include_directories(test_fw PRIVATE ${SOS_ROOT}/src)
+add_test(NAME fw COMMAND test_fw)
+
 # src/net/wg_if.c: the WireGuard tunnel as an interface of the real lwIP above.
 if (TARGET lwip_host AND TARGET wolfcrypt_host)
     # The test includes wg_if.c, to see that keys are gone.
