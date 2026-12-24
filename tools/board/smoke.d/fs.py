@@ -4,7 +4,7 @@
 # smoke.py module: the card layout, docs/design/fs-layout.md (phase 2): the stores at their
 # paths under /sys and /var, and the protection rules as an SSH session sees them: an ordinary
 # login has /sys and /var/conf refused and /var/inbox writable; root over SSH (smoke.py --user
-# root) writes /var/conf, has the prompt "sos# ", and is still refused what is the serial
+# root) writes /var/conf, has a root prompt ("root@sos# "), and is still refused what is the serial
 # console's alone (docs/design/users.md §8). Over SSH, in /smoke-fs. Run it on a card that has
 # been moved to the new layout (the runbook in the phase 2 PR); it changes nothing outside
 # /smoke-fs but one file it writes and removes in /var/inbox (or /var/conf, for root).
@@ -48,10 +48,13 @@ def only_for(who, steps):
 
 
 def prompt_follows_user(ssh):
-    """"sos# " for root, "sos> " for everyone else (users.md decision 12)."""
+    """"root@<hostname># " for root, "<user>@<hostname>> " for anyone else (users.md decision 12)."""
     ssh.run("version")
-    want = "sos# " if is_root(ssh) else "sos> "
-    got = getattr(ssh, "last_prompt", None)
+    host = re.search(r"^hostname: (\S+)$", ssh.run("hostname"), re.M)
+    if not host:
+        return False, "hostname: no name shown"
+    want = f"{ssh._login_name()}@{host.group(1)}" + ("# " if is_root(ssh) else "> ")
+    got = ssh.last_prompt
     return got == want, "" if got == want else f"the prompt was {got!r}, not {want!r}"
 
 

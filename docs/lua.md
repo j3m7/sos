@@ -46,7 +46,7 @@ works too: the end of the input leaves the prompt, as Ctrl-D does. When the sess
 prints "not enough memory" and the prompt goes on; while a variable keeps that memory, every line
 does, and leaving the prompt gives it all back.
 
-With a terminal, a line at the prompt is edited as at `sos>`: the cursor keys and the shell's
+With a terminal, a line at the prompt is edited as at `alice@sos>`: the cursor keys and the shell's
 editing keys work, and Tab completes Lua names. Up/Down and Ctrl-R recall the prompt's own
 earlier lines (each `>>` line is its own entry), never the shell's commands, and the shell's
 history never offers a Lua line. The prompt's history holds about 1 KB of recent lines. It lasts
@@ -63,9 +63,9 @@ owner, group and mode as for any file, and the user's groups count (`man group`)
 made, so every user starts Lua as before; root narrows it:
 
 ```text
-sos> chown root:dev /sys/bin/lua
-sos> chmod 0750 /sys/bin/lua
-sos> group join dev alice
+alice@sos> chown root:dev /sys/bin/lua
+alice@sos> chmod 0750 /sys/bin/lua
+alice@sos> group join dev alice
 ```
 
 and anyone else is refused (`lua: not allowed (ls -l /sys/bin/lua)`). Every way of starting Lua

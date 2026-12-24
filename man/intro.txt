@@ -15,8 +15,8 @@ DESCRIPTION
     short list that root over SSH may not do either, because it needs
     someone at the device (setup, config reset, passwd, rootsecret forget
     and burn, poweroff --halt). A command marked "root to change" still
-    shows its value to any user. The prompt is 'sos# ' in a root shell and
-    'sos> ' in any other.
+    shows its value to any user. The prompt is your user name and the board's
+    hostname: 'root@sos# ' in a root shell, 'alice@sos> ' in any other.
 
     Typing a line: Enter runs it, Backspace deletes, Up and Down recall the
     commands typed in this session (kept in RAM only, never answers such as

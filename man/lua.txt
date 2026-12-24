@@ -111,7 +111,7 @@ DESCRIPTION
     are any; nil at the end) or sos.stdin.lines() (each line without its
     newline):
 
-      sos> cat /sys/log/daemon.log | lua count.lua
+      alice@sos> cat /sys/log/daemon.log | lua count.lua
 
     where count.lua holds
 

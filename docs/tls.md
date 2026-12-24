@@ -20,7 +20,7 @@ reached at all: no root helps ([TLS versions](#tls-versions) below, and `man tls
 site fails with "no trusted root", run this as root (the console, or `ssh root@<host>`):
 
 ```
-sos# tls roots add www.python.org
+root@sos# tls roots add www.python.org
 connecting to www.python.org:443
 www.python.org sent 2 certificate(s):
   1. www.python.org, issued by GlobalSign Atlas R3 DV TLS CA 2025 Q4
@@ -278,7 +278,7 @@ See [man/http.txt](../man/http.txt) and [`src/net/`](../src/net/README.md).
 `fetch [-f] [-k] <url> [<file>]` saves a URL's body to a file on the card, from any shell:
 
 ```
-sos> fetch https://example.org/pkg-1.2.tar.gz /apps
+alice@sos> fetch https://example.org/pkg-1.2.tar.gz /apps
 -> https://cdn.example.org/pkg-1.2.tar.gz
 saved /apps/pkg-1.2.tar.gz: 183204 bytes in 2.4 s (74 KB/s)
 sha256: 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08

@@ -12,16 +12,33 @@ import subprocess
 import termios
 import time
 
-# The command prompt: "sos> " in an ordinary shell, "sos# " in a root shell (docs/design/users.md,
-# decision 12). The console is root, and so is an `ssh root@<host>` login; a login as another user
-# gets "sos> ". Match it with PROMPT_RE, never with a literal "sos> ".
-PROMPT_RE = r"sos[>#] "
-PROMPT_LEN = 5
+# The command prompt: "<user>@<hostname>" and "# " in a root shell, "> " in any other
+# (docs/design/users.md, decision 12). The console is root, and so is an `ssh root@<host>` login.
+# Images from before the user and hostname were in it have "sos# " and "sos> ". Its length varies:
+# match it with PROMPT_RE and take it off with split_prompt(), never with a literal.
+PROMPT_RE = r"(?:[a-z][a-z0-9_-]{0,15}@[A-Za-z0-9-]{1,32}|sos)[>#] "
+
+
+def split_prompt(text, known=None):
+    """(the text before the prompt at its end, the prompt), or (text, None) without one.
+    known: the session's prompt, if it was seen before: it tells the prompt from output that
+    ends right before it on the same line."""
+    if known and text.endswith(known):
+        return text[:-len(known)], known
+    m = re.search(PROMPT_RE + r"\Z", text)
+    return (text[:m.start()], m.group(0)) if m else (text, None)
 
 
 def ends_with_prompt(text):
-    """True if `text` ends with either prompt."""
-    return re.search(PROMPT_RE + r"\Z", text) is not None
+    """True if `text` ends with a prompt."""
+    return split_prompt(text)[1] is not None
+
+
+def is_root_prompt(prompt):
+    """True for a root shell's prompt (a channel's last_prompt; None is no root's)."""
+    return bool(prompt) and prompt.endswith("# ")
+
+
 _ANSI = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b[()][A-Za-z0-9]|\x1b[=>78]|\x07")
 
 
@@ -235,6 +252,7 @@ SCRATCH_RE = re.compile(r"(?<![\w.~/-])(/(?:smoke(?:-[a-z]+)?|bench)\b)")
 class _Channel:
     """Reading with timeouts from a file descriptor, keeping what has arrived."""
 
+    last_prompt = None  # the prompt run() saw last: "root@sos# ", "alice@sos> "
     top = ""            # where the scratch directories are: "" (at the top of the card), or a home
 
     def __init__(self, fd):
@@ -305,9 +323,8 @@ class _Channel:
         text = self.wait_for(start + PROMPT_RE + r"$", timeout)
         # A prompt that arrives with more output after it isn't the end: keep reading briefly.
         text += clean(self.drain(quiet=0.3, limit=1.0))
-        if ends_with_prompt(text):
-            self.last_prompt = text[-PROMPT_LEN:]       # "sos> " or "sos# ": who the shell is
-            text = text[: -PROMPT_LEN]
+        text, seen = split_prompt(text, self.last_prompt)
+        self.last_prompt = seen or self.last_prompt
         lines = text.split("\n")
         # Drop the echoed command line, wherever the line editor put it.
         for i, l in enumerate(lines[:3]):
@@ -340,7 +357,8 @@ class Console(_Channel):
         self.drain(quiet=0.5, limit=3.0)
         self.write("\r")
         seen = self.wait_for(r"Password: ?$|" + PROMPT_RE + "$", 10)
-        if ends_with_prompt(seen):
+        self.last_prompt = split_prompt(seen)[1]
+        if self.last_prompt:
             return
         self.write(self.password + "\r")
         self.wait_for(PROMPT_RE + r"$", 15)
@@ -348,7 +366,8 @@ class Console(_Channel):
         time.sleep(1.0)
         self.write("\r")
         seen = self.wait_for(r"Password: ?$|" + PROMPT_RE + "$", 10)
-        if not ends_with_prompt(seen):
+        self.last_prompt = split_prompt(seen)[1]
+        if not self.last_prompt:
             raise Error("the console locked again right after login")
 
     def close(self):
@@ -404,6 +423,7 @@ class Ssh(_Channel):
                 f"{picked}Give --user <name> for a user the key is "
                 "listed for (the board's console: `user` lists the users, `key list` the keys), "
                 "or add one: `user add <name>`, `key add <name> <key>`.")
+        self.last_prompt = split_prompt(text)[1]
         self.drain(quiet=0.5, limit=3.0)
         name = self._login_name()
         self.top = "" if name == "root" else f"/home/{name}"

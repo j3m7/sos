@@ -104,8 +104,8 @@ PIPES
     After a '|', 'tar t' and 'tar x' (without f, or with 'f -') read the
     archive that the command before writes, gzipped or not:
 
-      sos> fetch https://example.org/pkg.tar.gz - | tar x -C /apps
-      sos> cat backup.tar | tar t | grep conf
+      alice@sos> fetch https://example.org/pkg.tar.gz - | tar x -C /apps
+      alice@sos> cat backup.tar | tar t | grep conf
 
     'tar x' finds a gzip stream itself, so '| gunzip |' before it only
     costs memory. The rules above hold as for a file. An input that fails
@@ -122,8 +122,8 @@ PIPES
     'tar c' and 'tar cz' without f (or with 'f -') write the archive to
     tar's output instead of a file, for a pipe or a '>':
 
-      sos> tar c logs | gzip > /backup/logs.tar.gz
-      sos> tar cz apps | sha256sum
+      alice@sos> tar c logs | gzip > /backup/logs.tar.gz
+      alice@sos> tar cz apps | sha256sum
 
     The bytes are the ones 'tar cf' would write. There is no .part then,
     and nothing on the card is replaced; '> <file>' writes in place (and

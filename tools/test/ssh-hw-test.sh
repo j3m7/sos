@@ -128,15 +128,15 @@ check "logout exits with status 0" '[[ $(rc) == 0 ]]' "ssh exit status $(rc)"
 login_ms=$(( ($(date +%s%N) - start) / 1000000 ))
 
 # The login name is the user's rights (users.md §8.1): root over SSH is root, whose prompt is
-# "sos# " and who may write /var/conf; anyone else has "sos> " and is refused there. What stays
+# "root@<hostname># " and who may write /var/conf; anyone else has "<user>@<hostname>> " and is refused there. What stays
 # on the serial console (§8.2) is refused for both.
 echo "1b. the user's rights"
 out=$(session -- "mkdir /var/conf/ssh-hw-test-$$" "rm /var/conf/ssh-hw-test-$$" "config reset" logout)
 if [[ $user == root ]]; then
-    check "root's prompt is sos#" 'grep -q "sos# " <<<"$out" && ! grep -q "sos> " <<<"$out"' "$(head -3 <<<"$out")"
+    check "root's prompt is root@<hostname>#" 'grep -qE "root@[A-Za-z0-9-]+# " <<<"$out" && ! grep -qE "@[A-Za-z0-9-]+> " <<<"$out"' "$(head -3 <<<"$out")"
     check "root may write /var/conf" '! grep -q "permission denied" <<<"$out"' "$out"
 else
-    check "the prompt is sos>" 'grep -q "sos> " <<<"$out" && ! grep -q "sos# " <<<"$out"' "$(head -3 <<<"$out")"
+    check "the prompt is $user@<hostname>>" 'grep -qE "$user@[A-Za-z0-9-]+> " <<<"$out" && ! grep -qE "@[A-Za-z0-9-]+# " <<<"$out"' "$(head -3 <<<"$out")"
     check "/var/conf is refused" 'grep -q "permission denied" <<<"$out"' "$out"
 fi
 check "config reset is console only, for root too" 'grep -q "only on the serial console" <<<"$out"' "$out"

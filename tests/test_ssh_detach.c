@@ -23,6 +23,7 @@
 #include "test.h"
 #include "core/loopwake.h"
 #include "core/settings.h"
+#include "stub_hostname.h"
 
 // The settings can be saved (shell_dispatch() asks).
 const char *settings_may_save(void) { return NULL; }

@@ -509,6 +509,13 @@ add_executable(test_box_check test_box_check.c ${SOS_ROOT}/src/native/box_check.
 target_include_directories(test_box_check PRIVATE ${SOS_ROOT}/src)
 add_test(NAME box_check COMMAND test_box_check)
 
+# src/native/calls.c: core 0's side of a native program's file calls (native.md §12), over the file layer's
+# backend in memory.
+add_executable(test_native_calls test_native_calls.c ${SOS_ROOT}/src/native/calls.c
+    ${SOS_ROOT}/src/files/path.c ${FS_MEM_SRC})
+target_include_directories(test_native_calls PRIVATE ${SOS_ROOT}/src)
+add_test(NAME native_calls COMMAND test_native_calls)
+
 # src/core/fault_rule.[ch]: which hard faults end only core 1's task, and their text (§5.6).
 add_executable(test_fault_rule test_fault_rule.c ${SOS_ROOT}/src/core/fault_rule.c)
 target_include_directories(test_fault_rule PRIVATE ${SOS_ROOT}/src)
@@ -1022,6 +1029,9 @@ if (BASH_EXE)
     # tools/board/perm-soak.py: the model, the seed, the refusal classifier and the readers against
     # fake board output, and the guards before a run.
     add_test(NAME board_perm_soak COMMAND ${BASH_EXE} ${SOS_ROOT}/tools/test/perm-soak-test.sh)
+    # tools/board/torture.py: whole runs against a board in memory (its limits found, a wrong file, a
+    # refusal, a restart, the count of failed connections), and the guards before a run.
+    add_test(NAME board_torture COMMAND ${BASH_EXE} ${SOS_ROOT}/tools/test/torture-test.sh)
     # tools/board/card-bench.py: its readers on a real transcript's lines, and whole runs against a
     # fake board: the serial refusal, questions answered 'no', the clock and the mount put back.
     add_test(NAME board_card_bench COMMAND ${BASH_EXE} ${SOS_ROOT}/tools/test/card-bench-test.sh)
@@ -2915,6 +2925,8 @@ sos_fuzz(sftp_fs ${CMAKE_CURRENT_SOURCE_DIR}/record_stub.c ${SOS_ROOT}/src/core/
     ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/shell/words.c ${SOS_ROOT}/src/core/heaptag.c
     ${FS_MEM_SRC})
 sos_fuzz_use(sftp_fs INCLUDE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${CMAKE_CURRENT_SOURCE_DIR}/stubs/sftp)
+# A native program's requests as a hostile program would make them (src/native/calls.c).
+sos_fuzz(native_calls ${SOS_ROOT}/src/native/calls.c ${SOS_ROOT}/src/files/path.c ${FS_MEM_SRC})
 # The shell's paths: path_resolve() and path_is_protected() against how the card reads the
 # result (ext4, tests/fuzz/ext4_model.h).
 sos_fuzz(path ${SOS_ROOT}/src/files/path.c)
@@ -3493,6 +3505,7 @@ sos_split_test(mail_sync_ext4 test_mail_sync_ext4
 # The replace sweep (about 50 s) beside the rest (about 45 s).
 sos_ext4_twin(test_stage NO_TEST)
 sos_ext4_twin(test_owners)
+sos_ext4_twin(test_native_calls)
 sos_split_test(stage_ext4 test_stage_ext4 replace_cuts=replace_survives_a_cut_anywhere)
 
 # A mount whole, from src/files/sdcard.c to the bytes on the SPI, by the time it takes with a card
