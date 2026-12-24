@@ -2,7 +2,9 @@
 
 Files that serve a script on core 1 and name no language (docs/design/micropython.md §3). Lua uses
 them today; Python is to use the same ones, so a fix to a script's rights or to the checks on a
-request is made once. Nothing here includes a language's own headers.
+request is made once. They still include some of `src/lua`'s
+headers (last paragraph); one of those, `lua_screen.h` for `script_screen_view.c`, brings in Lua's own
+`lua.h`, which step 2 is to end.
 
 | File | What it is |
 |---|---|
