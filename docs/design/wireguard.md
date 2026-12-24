@@ -318,7 +318,7 @@ assembly goes in, not the structure.
    user, 2026-12-23).
 
 3. Version 1 with one peer and one subnet, not all traffic through the tunnel: **decided** (the
-   user, 2026-12-23).
+   user, 2026-12-23). The rest is in [routing.md](routing.md).
 4. `fetch` through the tunnel is held to the 8-segment window: **decided** (the user, 2026-12-23).
 5. Built by default: **decided** (the user, 2026-12-23). The tunnel itself starts only after
    `wg setup` and `wg on`; until then it costs about 640 bytes of static RAM and 31 KB of flash
@@ -326,4 +326,5 @@ assembly goes in, not the structure.
 
 Wanted:
 
-6. "SSH only through the tunnel": later (recommended), or in version 1.
+6. "SSH only through the tunnel": later (recommended), or in version 1. It will be a rule of the
+   filter's ([firewall.md](firewall.md)).

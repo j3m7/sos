@@ -111,15 +111,28 @@ for everything that isn't an answer to the board's own traffic, so that nothing 
 - **Settings that can't be read mean closed** on every interface, for whatever reason: damage, no
   memory, a newer format. A board that can't read its rules must not open what they closed. The
   console isn't an interface and stays. The console, the log and `fw` say so. A lack of memory is
-  tried again; the rest lasts until root types `fw reset` at the console.
+  tried again. A newer format lasts until newer firmware is back or until `config reset`, as nothing
+  may be saved over it. The rest lasts until root types `fw reset` at the console.
+- **Damage has to be told from "nothing saved".** Today `featrec_load()` takes a damaged slot for an
+  empty one, as a save cut by a power failure looks the same, and goes on with the other slot, which
+  is older, or with none. So:
+  - a change to rules, policies or routes is saved twice, into both slots. One damaged slot then
+    changes nothing, whichever it is, and neither does a power cut in either save;
+  - if neither slot is whole and both have something in them, that is damage, and closed. A first save
+    that was cut leaves the other slot blank, and two blank slots mean that nothing was ever saved:
+    both have the defaults.
 - **Another feature's save must not end that.** Rules, routes and the tunnel's settings share the
   feature record, and `featstore_change()` replaces one that will never open, so `httpd on` would
   leave a record without rules, and the board open at the next boot. A record made that way gets a
   field, `FEATREC_NET_LOST`, that means the same as unreadable. `fw reset` and `route reset` each
   clear their half of it.
 - **A newly provisioned board has the defaults.** Provisioning makes a new owner, whose secret doesn't
-  open the old record. The boot that takes the provisioned settings in erases the feature record,
-  so that a routine step doesn't close the board to the network.
+  open the old record. The boot that takes the provisioned settings in erases the feature record, so
+  that a routine step doesn't close the board to the network. That is the branch of `settings_init()`
+  for a plain record (`CONFIG_STORED_PLAIN`). The erasing comes before `save_with_owner()`: after a
+  power cut between the two the branch runs again. `featstore_init()` has to move before
+  `settings_init()` for it, or `featstore_erase()` does nothing. Only who can write the flash can make
+  a plain record, and could erase the feature record as well.
 - `config reset` goes back to the defaults, for the rules in use too.
 
 ## 5. Not locking oneself out
@@ -173,7 +186,7 @@ out. The search in lwIP's lists is a function it is given.
     fw keep | close | reset             (root)
 
 Saved in the feature record: `FEATREC_FW_RULES`, 16 of 12 bytes, and `FEATREC_FW_POLICY`, 2 bytes for
-each of up to 4 interfaces; 204 bytes with the fields' headers.
+each of up to 4 interfaces; 208 bytes with the fields' headers. `FEATREC_NET_LOST` (§4) is 5 more.
 
 ## 8. Decisions
 
@@ -181,8 +194,8 @@ The user, 2026-12-24:
 
 1. Wi-Fi stays open by default. Closing it would cut off every board at its next update.
 2. A change that would refuse one's own session is on trial for 60 s.
-3. An unreadable record closes everything but the console. The cost: damage to that sector means a
-   walk to the board. (Provisioning isn't such a case, §4.)
+3. An unreadable record closes everything but the console. The cost: damage to both its sectors means
+   a walk to the board. (Provisioning isn't such a case, §4.)
 4. Incoming only. What Lua scripts may reach is a question for their permissions, not for packets.
 5. Rules and answers by protocol, ICMP among them (§3.1, §3.2).
 
@@ -192,7 +205,7 @@ The user, 2026-12-24:
 |---|---|---|
 | 1 | rules and verdicts (`src/net/fw.c`) | host tests for every line of §3.2 and each verdict; a fuzzer over raw packets, IP options and bad lengths among them |
 | 2 | the hook, the policies; behaviour as today, but for IP options and the limits | the real lwIP on the host: both services, ping, DHCP, answers to every kind of request the board sends, `ping`'s errors, the limits |
-| 3 | `fw`, saved rules, changes on trial, the lost record, provisioning | host tests; a board: locked out and back |
+| 3 | `fw`, saved rules, changes on trial, the lost and the damaged record, provisioning | host tests, with a power cut after every write; a board: locked out and back, provisioned |
 | 4 | a scan from outside, on a closed interface | a board against `nmap`: no answer at all |
 
 Each part gets an independent review, for security, before it is pushed.

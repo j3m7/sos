@@ -89,7 +89,8 @@ ICMP redirects don't change the table: lwIP ignores them, and that stays so (fir
 | time sync: NTS key exchange, NTP | Wi-Fi | the tunnel waits for a checked clock |
 | looking up the tunnel's peer, and the servers of NTS | Wi-Fi's DNS servers, over Wi-Fi | the same two reasons |
 
-- A field in `tls_opts_t` asks for it for the key exchange, and `udp_bind_netif()` does it for NTP.
+- A field in `tls_opts_t` asks for it for the key exchange, its lookup (`net_resolve()` in
+  `src/tls/tls.c`) as well as its connection, and `udp_bind_netif()` does it for NTP.
   `timectl` says which way it went.
 - `timectl sync sntp`, the unauthenticated sync root can ask for, uses lwIP's client, whose socket
   and lookup are private. It is refused while the default route isn't Wi-Fi's, and says why.
@@ -99,17 +100,19 @@ ICMP redirects don't change the table: lwIP ignores them, and that stays so (fir
 A tunnel's interface is there from `wg on`, with or without a peer that answers. So the lookups the
 tunnel needs in order to start can't depend on lwIP's servers, which may be in the tunnel:
 
-- **SOS makes those lookups itself**, one at a time: a small query for an A record over its own
+- **SOS makes those lookups itself**, one at a time, a second one waiting for the first: a small query for an A record over its own
   socket tied to Wi-Fi, to Wi-Fi's servers (`src/net/dns_wifi.c`). Random id and port, the answer
-  only from the server asked, 3 tries, a parser of its own with a fuzzer. Nothing is kept.
+  only from the server asked, 3 tries, a parser of its own with a fuzzer. Nothing is kept. It needs
+  one more UDP socket (`MEMP_NUM_UDP_PCB`).
 - **Everything else uses lwIP's**, whose servers are those of the interface with the default route:
   Wi-Fi's from the lease or `net dns`, a tunnel's from its settings. They change when the default
   route is set or removed, not when a tunnel's session comes or goes. While the tunnel is down its
-  lookups are lost like the rest.
+  lookups are lost like the rest. With no default route there are no servers.
 - A tunnel can't be the default route without DNS servers in its settings.
 - **One function owns lwIP's list of servers.** Today two write it: `apply_dns()` (`src/net/wifi.c`),
   and lwIP's DHCP client at every renewal, which would put the LAN's servers back. The DHCP client
-  gets a one-line patch (`src/net/patches`) to hand them to that function.
+  gets a one-line patch (`src/net/patches`) to hand them to that function, which keeps the lease's
+  servers for when lwIP's list holds the tunnel's.
 - Answers lwIP holds stay until they expire, and a query under way when root changes the default
   route goes on to the new servers. Both are accepted: names, asked for just before a change.
 
