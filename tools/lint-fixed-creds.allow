@@ -13,7 +13,7 @@ src/ssh/sshd.c:user_cred | reads the flag of the user's own record to tell root:
 src/ssh/sftp_fs.c:sftp_fs_cred | no session served (a host tool): "nobody"
 src/lua/lua_host.c:"static const fs_cred_t *script_cred = &FS_USER;" | no script running: "nobody" until start_job() sets the starter's
 src/lua/lua_host.c:cred_drop | the script ended: back to "nobody" until the next start
-src/lua/lua_held.c:held_who | a handle no script set (the host tests): "nobody"
+src/script/script_held.c:held_who | a handle no script set (the host tests): "nobody"
 src/lua/lua_host.c:autorun_check | CARD_AUTORUN, the boot script's fixed path, looked up as the boot script runs: "nobody" (§8)
 
 # The log files: LOGFILE_DIR and its fixed names, written by the firmware.

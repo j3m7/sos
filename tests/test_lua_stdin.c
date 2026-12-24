@@ -38,10 +38,10 @@ static int fake_read(lua_State *L) {
 }
 
 // sos.lines's chunk reader (#698) over a fake file: `file` (or, with gen_size, a generated one:
-// 64-byte lines), `file_id` its inode. Its mark (lua_file_mark_t) is that, generation 3, its
+// 64-byte lines), `file_id` its inode. Its mark (script_file_mark_t) is that, generation 3, its
 // size and time 5. After `replace_after` chunks the file changes as `replace_how` says: another
 // inode (renamed over it), another generation, another time (rewritten in place), or 4096 bytes
-// more and another time (appended to). It is checked by lua_held.c's rules; `stale_expects`
+// more and another time (appended to). It is checked by script_held.c's rules; `stale_expects`
 // counts chunks whose expected mark isn't the one the previous chunk gave. `missing`: no such
 // file.
 static const char *file;
@@ -50,10 +50,10 @@ static uint32_t file_id;
 static int chunk_calls, replace_after;
 static enum { REPLACE_INO, REPLACE_GEN, REPLACE_TIME, REPLACE_APPEND } replace_how;
 static bool missing, appended;
-static lua_file_mark_t last_mark;
+static script_file_mark_t last_mark;
 static int stale_expects;
 
-static lua_file_mark_t fake_mark(void) {
+static script_file_mark_t fake_mark(void) {
     bool after = replace_after && chunk_calls > replace_after;
     if (after && replace_how == REPLACE_INO)
         file_id = 99;
@@ -63,7 +63,7 @@ static lua_file_mark_t fake_mark(void) {
     }
     size_t size = gen_size ? gen_size : file ? strlen(file) : 0;
     bool redated = after && (replace_how == REPLACE_TIME || replace_how == REPLACE_APPEND);
-    return (lua_file_mark_t){file_id, after && replace_how == REPLACE_GEN ? 4 : 3,
+    return (script_file_mark_t){file_id, after && replace_how == REPLACE_GEN ? 4 : 3,
                              (uint32_t)size, redated ? 6 : 5, 0, 0};    // owner, mode: none compared
 }
 
@@ -73,14 +73,14 @@ static char gen_byte(size_t off) {
 
 // The fake file's bytes at `off`, checked against `expect` (all 0: none): 0 and up to 4096 bytes
 // in buf and its mark in *mark, or -1 and why in *err.
-static int fake_bytes(lua_Integer off, const lua_file_mark_t *expect, char *buf, size_t *n,
-                      lua_file_mark_t *mark, const char **err) {
+static int fake_bytes(lua_Integer off, const script_file_mark_t *expect, char *buf, size_t *n,
+                      script_file_mark_t *mark, const char **err) {
     chunk_calls++;
     if (missing) {
         *err = "no such file";
         return -1;
     }
-    static const lua_file_mark_t none;
+    static const script_file_mark_t none;
     *mark = fake_mark();
     bool check = memcmp(expect, &none, sizeof(none)) != 0;
     if (check && memcmp(expect, &last_mark, sizeof(last_mark)))
@@ -102,7 +102,7 @@ static int fake_bytes(lua_Integer off, const lua_file_mark_t *expect, char *buf,
 static int fake_chunk(lua_State *L) {
     const char *path = luaL_checkstring(L, 1);
     lua_Integer off = luaL_checkinteger(L, 2);
-    lua_file_mark_t expect = lua_mark_check(L, 3), mark;
+    script_file_mark_t expect = lua_mark_check(L, 3), mark;
     CHECK(!strcmp(path, "/f.txt"));
     char buf[4096];
     size_t n;
@@ -118,12 +118,12 @@ static int fake_chunk(lua_State *L) {
 }
 
 // sos.read's raw chunk (lua_read_chunk_fn): the path at 1, the bytes in a static buffer.
-static int fake_range_chunk(lua_State *L, uint32_t off, lua_file_mark_t *mark,
+static int fake_range_chunk(lua_State *L, uint32_t off, script_file_mark_t *mark,
                             const char **data, size_t *len) {
     CHECK(!strcmp(luaL_checkstring(L, 1), "/f.txt"));
     static char buf[4096];
     const char *err;
-    lua_file_mark_t expect = *mark;
+    script_file_mark_t expect = *mark;
     if (fake_bytes(off, &expect, buf, len, mark, &err) < 0) {
         lua_pushnil(L);
         lua_pushstring(L, err);

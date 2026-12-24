@@ -34,7 +34,7 @@ by the caller's poll:
 |---|---|---|
 | TLS and plain TCP | src/tls/tls.c:795 | the path for `http`, `fetch`, `tls roots add`, mail (IMAP and SMTP), the time-zone bundle and NTS-KE; the lookup counts against the connection's timeout and shows as "DNS lookup" in the step timings |
 | `ping` | src/net/ping.c:342 | 20 s backstop |
-| Lua `sos.net.resolve(host)` | src/lua/lua_net.c:79 | one lookup at a time, 20 s backstop, the address as text |
+| Lua `sos.net.resolve(host)` | src/script/script_net.c:79 | one lookup at a time, 20 s backstop, the address as text |
 | NTS time query | src/time/nts.c:354 | the NTP server the key exchange named |
 | SNTP fallback | lwIP's SNTP client | resolves its own server (`SNTP_SERVER_DNS`, lwipopts.h:91) |
 

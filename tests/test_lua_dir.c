@@ -2,9 +2,9 @@
 // Copyright (C) 2026 Julio Martinez
 //
 // sos.dir and sos.list (src/lua/lua_dir.c, #990) with a real Lua state, over core 0's listing
-// (src/lua/lua_held.c) through the file layer, as the firmware wires them. Built two ways: over
+// (src/script/script_held.c) through the file layer, as the firmware wires them. Built two ways: over
 // the layer's card in memory (src/fs/fs_mem.c) and over ext4 (its twin). A page is one
-// lua_held_list(), a loop ended early lets go of its directory (LR_DIR_CLOSE), a removal lets go
+// script_held_list(), a loop ended early lets go of its directory (LR_DIR_CLOSE), a removal lets go
 // of whatever is held unless it removes an entry of the directory held (lua_host.c's rule), and
 // so does any other request. The script's memory is capped at 128 KB, as on the board: sos.dir
 // goes through a directory of thousands of entries in the memory of a small one, where sos.list
@@ -24,14 +24,14 @@
 #include "layer_files.h"
 #include "lua/lua_bridge.h"
 #include "lua/lua_dir.h"
-#include "lua/lua_held.h"
+#include "script/script_held.h"
 #include "test.h"
 
 #define SCRIPT_MAX (128 * 1024)                 // a script's memory (lua_mem.h's limit)
 
 // --- core 0, as lua_host.c answers the requests ----------------------------------------------
 
-static lua_held_t held;
+static script_held_t held;
 static uint8_t req_data[LUA_REQ_DATA];
 static int pages, closes;
 
@@ -39,9 +39,9 @@ static const char *page(lua_State *L, const char *path, uint64_t *resume, uint32
                         const uint8_t **data, uint32_t *len, int64_t *count) {
     (void)L;
     pages++;
-    int r = lua_held_list(&held, path, resume, id, 1, 0, req_data, LUA_REQ_DATA, len, count);
+    int r = script_held_list(&held, path, resume, id, 1, 0, req_data, LUA_REQ_DATA, len, count);
     *data = req_data;
-    if (r == LUA_HELD_FILE_CHANGED)
+    if (r == SCRIPT_HELD_FILE_CHANGED)
         return "the directory was replaced while being read";
     if (r == FS_NOPATH || r == FS_NOENT)
         return "no such directory";
@@ -51,19 +51,19 @@ static const char *page(lua_State *L, const char *path, uint64_t *resume, uint32
 static void dir_close(lua_State *L, const char *path) {
     (void)L;
     closes++;
-    if (held.kind == LUA_HELD_DIR && !strcmp(path, held.path))
-        lua_held_release(&held);
+    if (held.kind == SCRIPT_HELD_DIR && !strcmp(path, held.path))
+        script_held_release(&held);
 }
 
 // remove(path): sos.remove as core 0 serves it (an entry of the held directory keeps it open).
 static int l_remove(lua_State *L) {
     const char *path = luaL_checkstring(L, 1);
-    if (!lua_held_is_child(&held, path))
-        lua_held_release(&held);
+    if (!script_held_is_child(&held, path))
+        script_held_release(&held);
     fs_err_t err = fs_remove(&FS_SYSTEM, path);
     if (err != FS_OK)
         return luaL_error(L, "remove %s: %s", path, fs_strerror(err));
-    lua_held_removed(&held, path);
+    script_held_removed(&held, path);
     return 0;
 }
 
@@ -73,8 +73,8 @@ static int l_remove(lua_State *L) {
 static bool keep_on_write;
 static int l_write(lua_State *L) {
     const char *path = luaL_checkstring(L, 1);
-    if (!keep_on_write && (!strcmp(held.path, path) || lua_held_is_child(&held, path)))
-        lua_held_release(&held);
+    if (!keep_on_write && (!strcmp(held.path, path) || script_held_is_child(&held, path)))
+        script_held_release(&held);
     if (!layer_put_file(path, 100, 1, 0))
         return luaL_error(L, "write %s failed", path);
     return 0;
@@ -83,7 +83,7 @@ static int l_write(lua_State *L) {
 // other(): any other request (a read, a stat): core 0 lets go of what it holds.
 static int l_other(lua_State *L) {
     (void)L;
-    lua_held_release(&held);
+    script_held_release(&held);
     return 0;
 }
 
@@ -159,7 +159,7 @@ static void start(void) {
 }
 
 static void finish(void) {
-    lua_held_release(&held);
+    script_held_release(&held);
 }
 
 static void mkdir_ok(const char *dir) {
@@ -303,7 +303,7 @@ TEST(a_loop_that_writes_into_its_directory) {
                                "end\n"
                                "return n", &n);
         // Without the release (w 1: as when another session makes the entries) the kept
-        // directory reads on in the grown one (lua_held.c): the same result.
+        // directory reads on in the grown one (script_held.c): the same result.
         if (e)
             fprintf(stderr, "  %s\n", e);
         CHECK(e == NULL);
@@ -326,12 +326,12 @@ TEST(an_early_end_lets_go_of_the_directory) {
                  "return n", &n) == NULL);
     CHECK_EQ(n, 3);
     CHECK_EQ(closes, 1);
-    CHECK(held.kind == LUA_HELD_NONE && !held.open);
+    CHECK(held.kind == SCRIPT_HELD_NONE && !held.open);
     CHECK_EQ(fs_rename(&FS_SYSTEM, "/d", "/d2", 0), FS_OK);
     const char *e = run(L, "for e in sos.dir('/d2') do error('body failed') end", NULL);
     CHECK(e != NULL && strstr(e, "body failed") != NULL);
     CHECK_EQ(closes, 2);
-    CHECK(held.kind == LUA_HELD_NONE);
+    CHECK(held.kind == SCRIPT_HELD_NONE);
     closes = 0;
     CHECK(run(L, "local n = 0 for e in sos.dir('/d2') do n = n + 1 end return n", &n) == NULL);
     CHECK_EQ(n, 400);
@@ -364,7 +364,7 @@ TEST(failures_raise) {
 // replace(): /d removed (its files first), another file on its inode, /d made again.
 static int l_replace(lua_State *L) {
     (void)L;
-    lua_held_release(&held);
+    script_held_release(&held);
     fs_dir_t d;
     static fs_stat_t st;
     char p[300];

@@ -535,7 +535,7 @@ bool shell_dispatch(shell_t *sh, const shell_cmd_t *const *tables, int argc, cha
 // adopted, and a word that can't be a name (which leaves the card alone). Implemented by
 // files/byname_fs.c; shell_core.c has a weak default, always BYNAME_NOT, for builds without files.
 byname_kind_t shell_byname(shell_t *sh, const char *word, int nwords, char *path, size_t psize,
-                           lua_opts_t *opts, char *msg, size_t msize);
+                           script_opts_t *opts, char *msg, size_t msize);
 
 // What `which` says of a word no command table knows (byname_which(): "/var/bin/plot (lua)",
 // "not found"...), for this shell, in `out` (`size` bytes, BYNAME_WHICH_MAX is enough); true when a

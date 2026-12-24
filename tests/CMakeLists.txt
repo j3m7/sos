@@ -147,7 +147,7 @@ add_test(NAME ringbuffer COMMAND test_ringbuffer)
 
 # src/shell/shell_core.c: shell line editing and output (commands are faked by the test),
 # src/shell/clear_cmd.c, `clear`, and src/shell/script.c, `sh <file>` (over a fake card).
-add_executable(test_shell_line test_shell_line.c stub_version.c ${SOS_ROOT}/src/shell/byname.c ${SOS_ROOT}/src/lua/lua_opts.c ${SOS_ROOT}/src/core/version_text.c ${SOS_ROOT}/src/shell/shell_core.c ${SOS_ROOT}/src/shell/question.c ${SOS_ROOT}/src/shell/record.c ${SOS_ROOT}/src/shell/rights.c ${SOS_ROOT}/src/core/loopwake.c stub_glob_fs.c ${SOS_ROOT}/src/shell/globexp.c ${SOS_ROOT}/src/shell/glob.c ${SOS_ROOT}/src/shell/script.c ${SOS_ROOT}/src/shell/holdbuf.c ${SOS_ROOT}/src/files/bigjob.c ${SOS_ROOT}/src/shell/fileform.c ${SOS_ROOT}/src/core/log.c ${SOS_ROOT}/src/shell/lineedit.c
+add_executable(test_shell_line test_shell_line.c stub_version.c ${SOS_ROOT}/src/shell/byname.c ${SOS_ROOT}/src/script/script_opts.c ${SOS_ROOT}/src/core/version_text.c ${SOS_ROOT}/src/shell/shell_core.c ${SOS_ROOT}/src/shell/question.c ${SOS_ROOT}/src/shell/record.c ${SOS_ROOT}/src/shell/rights.c ${SOS_ROOT}/src/core/loopwake.c stub_glob_fs.c ${SOS_ROOT}/src/shell/globexp.c ${SOS_ROOT}/src/shell/glob.c ${SOS_ROOT}/src/shell/script.c ${SOS_ROOT}/src/shell/holdbuf.c ${SOS_ROOT}/src/files/bigjob.c ${SOS_ROOT}/src/shell/fileform.c ${SOS_ROOT}/src/core/log.c ${SOS_ROOT}/src/shell/lineedit.c
     ${SOS_ROOT}/src/shell/pipe.c ${SOS_ROOT}/src/shell/words.c ${SOS_ROOT}/src/core/heaptag.c
     ${SOS_ROOT}/src/shell/complete.c ${SOS_ROOT}/src/shell/charwidth.c ${SOS_ROOT}/src/shell/keys.c
     ${SOS_ROOT}/src/shell/termtext.c ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/shell/clear_cmd.c)
@@ -156,7 +156,7 @@ add_test(NAME shell_line COMMAND test_shell_line)
 # And over a PSRAM pool (psram.md §7 phase 3, #1162): the same cases with `| more`'s capture,
 # watch's, the chains' rings and the glob lists in the pool, then that they land and grow there,
 # a full pool's fallback to SRAM, and a pool too small to grow them.
-add_executable(test_shell_line_psram test_shell_line.c ${SOS_ROOT}/src/shell/byname.c ${SOS_ROOT}/src/lua/lua_opts.c stub_version.c ${SOS_ROOT}/src/core/version_text.c ${SOS_ROOT}/src/shell/shell_core.c ${SOS_ROOT}/src/shell/question.c ${SOS_ROOT}/src/shell/record.c ${SOS_ROOT}/src/shell/rights.c ${SOS_ROOT}/src/core/loopwake.c stub_glob_fs.c ${SOS_ROOT}/src/shell/globexp.c ${SOS_ROOT}/src/shell/glob.c ${SOS_ROOT}/src/shell/script.c ${SOS_ROOT}/src/shell/holdbuf.c ${SOS_ROOT}/src/files/bigjob.c ${SOS_ROOT}/src/shell/fileform.c ${SOS_ROOT}/src/core/log.c ${SOS_ROOT}/src/shell/lineedit.c
+add_executable(test_shell_line_psram test_shell_line.c ${SOS_ROOT}/src/shell/byname.c ${SOS_ROOT}/src/script/script_opts.c stub_version.c ${SOS_ROOT}/src/core/version_text.c ${SOS_ROOT}/src/shell/shell_core.c ${SOS_ROOT}/src/shell/question.c ${SOS_ROOT}/src/shell/record.c ${SOS_ROOT}/src/shell/rights.c ${SOS_ROOT}/src/core/loopwake.c stub_glob_fs.c ${SOS_ROOT}/src/shell/globexp.c ${SOS_ROOT}/src/shell/glob.c ${SOS_ROOT}/src/shell/script.c ${SOS_ROOT}/src/shell/holdbuf.c ${SOS_ROOT}/src/files/bigjob.c ${SOS_ROOT}/src/shell/fileform.c ${SOS_ROOT}/src/core/log.c ${SOS_ROOT}/src/shell/lineedit.c
     ${SOS_ROOT}/src/shell/pipe.c ${SOS_ROOT}/src/shell/words.c ${SOS_ROOT}/src/core/heaptag.c
     ${SOS_ROOT}/src/shell/complete.c ${SOS_ROOT}/src/shell/charwidth.c ${SOS_ROOT}/src/shell/keys.c
     ${SOS_ROOT}/src/shell/termtext.c ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/shell/clear_cmd.c
@@ -353,7 +353,7 @@ add_test(NAME pipe_psram COMMAND test_pipe_psram)
 
 # src/shell/byname.c: running a script by its name (docs/design/run-by-name.md): the name filter,
 # the search for each caller, the first line's grammar and the refusals, against a faked card.
-add_executable(test_byname test_byname.c ${SOS_ROOT}/src/shell/byname.c ${SOS_ROOT}/src/lua/lua_opts.c)
+add_executable(test_byname test_byname.c ${SOS_ROOT}/src/shell/byname.c ${SOS_ROOT}/src/script/script_opts.c)
 target_include_directories(test_byname PRIVATE ${SOS_ROOT}/src)
 add_test(NAME byname COMMAND test_byname)
 
@@ -748,10 +748,10 @@ add_executable(test_lua_sleep test_lua_sleep.c)
 target_include_directories(test_lua_sleep PRIVATE ${SOS_ROOT}/src)
 add_test(NAME lua_sleep COMMAND test_lua_sleep)
 
-# src/lua/lua_http_ask.c: sos.http's request between the cores (docs/design/lua-arena.md §5.4).
-add_executable(test_lua_http_ask test_lua_http_ask.c ${SOS_ROOT}/src/lua/lua_http_ask.c)
-target_include_directories(test_lua_http_ask PRIVATE ${SOS_ROOT}/src)
-add_test(NAME lua_http_ask COMMAND test_lua_http_ask)
+# src/script/script_http_ask.c: sos.http's request between the cores (docs/design/lua-arena.md §5.4).
+add_executable(test_script_http_ask test_script_http_ask.c ${SOS_ROOT}/src/script/script_http_ask.c)
+target_include_directories(test_script_http_ask PRIVATE ${SOS_ROOT}/src)
+add_test(NAME script_http_ask COMMAND test_script_http_ask)
 
 # src/files/bigjob.c: one archive job (fetch, gunzip, tar...) at a time across all shells.
 add_executable(test_bigjob test_bigjob.c ${SOS_ROOT}/src/files/bigjob.c)
@@ -789,7 +789,7 @@ add_test(NAME sensors COMMAND test_sensors)
 # src/core/health.c: the health check framework (registry, results, scheduling, gates, text, the
 # Lua record) and the seed checks' judging, with the log, the clock and the Lua writer stood in for.
 add_executable(test_health ${SOS_ROOT}/src/core/loopwake.c test_health.c ${SOS_ROOT}/src/core/health.c
-    ${SOS_ROOT}/src/lua/lua_health_table.c)
+    ${SOS_ROOT}/src/script/script_health_table.c)
 target_include_directories(test_health PRIVATE ${SOS_ROOT}/src)
 add_test(NAME health COMMAND test_health)
 
@@ -1090,16 +1090,16 @@ add_executable(test_cron_sched test_cron_sched.c ${SOS_ROOT}/src/cron/cron_sched
 target_include_directories(test_cron_sched PRIVATE ${SOS_ROOT}/src)
 add_test(NAME cron_sched COMMAND test_cron_sched)
 
-# src/lua/lua_opts.c: `lua`'s -p and -m <size> (#1137), shared with cron's Lua tasks: the sizes
+# src/script/script_opts.c: `lua`'s -p and -m <size> (#1137), shared with cron's Lua tasks: the sizes
 # and their suffixes, the range, the order, an option twice.
-add_executable(test_lua_opts test_lua_opts.c ${SOS_ROOT}/src/lua/lua_opts.c)
-target_include_directories(test_lua_opts PRIVATE ${SOS_ROOT}/src)
-add_test(NAME lua_opts COMMAND test_lua_opts)
+add_executable(test_script_opts test_script_opts.c ${SOS_ROOT}/src/script/script_opts.c)
+target_include_directories(test_script_opts PRIVATE ${SOS_ROOT}/src)
+add_test(NAME script_opts COMMAND test_script_opts)
 
 # src/cron/cron.c: the table and its file, cron add's checks, the tick, one task at a time on a
 # non-admin runner with its output in the log, the time limit, cron stop/off, the crash marker.
 add_executable(test_cron test_cron.c stub_version.c ${SOS_ROOT}/src/core/version_text.c ${SOS_ROOT}/src/shell/byname.c
-    ${SOS_ROOT}/src/cron/cron.c ${SOS_ROOT}/src/lua/lua_opts.c ${SOS_ROOT}/src/lua/lua_rights.c ${SOS_ROOT}/src/shell/rights.c ${SOS_ROOT}/src/shell/record.c ${SOS_ROOT}/src/cron/cron_sched.c ${SOS_ROOT}/src/time/timeconv.c
+    ${SOS_ROOT}/src/cron/cron.c ${SOS_ROOT}/src/script/script_opts.c ${SOS_ROOT}/src/script/script_rights.c ${SOS_ROOT}/src/shell/rights.c ${SOS_ROOT}/src/shell/record.c ${SOS_ROOT}/src/cron/cron_sched.c ${SOS_ROOT}/src/time/timeconv.c
     ${SOS_ROOT}/src/shell/shell_core.c ${SOS_ROOT}/src/core/loopwake.c stub_glob_fs.c ${SOS_ROOT}/src/shell/globexp.c ${SOS_ROOT}/src/shell/glob.c ${SOS_ROOT}/src/shell/script.c ${SOS_ROOT}/src/shell/holdbuf.c
     ${SOS_ROOT}/src/files/bigjob.c ${SOS_ROOT}/src/shell/fileform.c ${SOS_ROOT}/src/shell/lineedit.c
     ${SOS_ROOT}/src/shell/pipe.c ${SOS_ROOT}/src/shell/words.c ${SOS_ROOT}/src/core/heaptag.c
@@ -1112,7 +1112,7 @@ add_test(NAME cron COMMAND test_cron)
 # And over a PSRAM pool (psram.md §7 phase 3, #1164): the same cases with the task's runner in the
 # pool, then that it lands there and a full pool's fallback to SRAM.
 add_executable(test_cron_psram test_cron.c stub_version.c ${SOS_ROOT}/src/core/version_text.c ${SOS_ROOT}/src/shell/byname.c
-    ${SOS_ROOT}/src/cron/cron.c ${SOS_ROOT}/src/lua/lua_opts.c ${SOS_ROOT}/src/lua/lua_rights.c ${SOS_ROOT}/src/shell/rights.c ${SOS_ROOT}/src/shell/record.c ${SOS_ROOT}/src/cron/cron_sched.c ${SOS_ROOT}/src/time/timeconv.c
+    ${SOS_ROOT}/src/cron/cron.c ${SOS_ROOT}/src/script/script_opts.c ${SOS_ROOT}/src/script/script_rights.c ${SOS_ROOT}/src/shell/rights.c ${SOS_ROOT}/src/shell/record.c ${SOS_ROOT}/src/cron/cron_sched.c ${SOS_ROOT}/src/time/timeconv.c
     ${SOS_ROOT}/src/shell/shell_core.c ${SOS_ROOT}/src/core/loopwake.c stub_glob_fs.c ${SOS_ROOT}/src/shell/globexp.c ${SOS_ROOT}/src/shell/glob.c ${SOS_ROOT}/src/shell/script.c ${SOS_ROOT}/src/shell/holdbuf.c
     ${SOS_ROOT}/src/files/bigjob.c ${SOS_ROOT}/src/shell/fileform.c ${SOS_ROOT}/src/shell/lineedit.c
     ${SOS_ROOT}/src/shell/pipe.c ${SOS_ROOT}/src/shell/words.c ${SOS_ROOT}/src/core/heaptag.c
@@ -1421,15 +1421,15 @@ if (EXISTS ${WOLFSSL_ROOT}/wolfcrypt/src/aes.c)
     target_link_libraries(test_pwverify PRIVATE wolfcrypt_host)
     add_test(NAME pwverify COMMAND test_pwverify)
 
-    # src/lua/lua_hash.c: sos.hash, sos.hmac and sos.hashfile's core 0 side, against published
+    # src/script/script_hash.c: sos.hash, sos.hmac and sos.hashfile's core 0 side, against published
     # test vectors; sos.hashfile's file through the file layer over its card in memory
     # (src/fs/fs_mem.c, FS_MEM_SRC).
-    add_executable(test_lua_hash ${SOS_ROOT}/src/core/loopwake.c test_lua_hash.c ${SOS_ROOT}/src/lua/lua_hash.c
+    add_executable(test_script_hash ${SOS_ROOT}/src/core/loopwake.c test_script_hash.c ${SOS_ROOT}/src/script/script_hash.c
         ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/src/files/path.c ${FS_MEM_SRC})
-    target_include_directories(test_lua_hash PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs
+    target_include_directories(test_script_hash PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs
         ${SOS_ROOT}/src)
-    target_link_libraries(test_lua_hash PRIVATE wolfcrypt_host)
-    add_test(NAME lua_hash COMMAND test_lua_hash)
+    target_link_libraries(test_script_hash PRIVATE wolfcrypt_host)
+    add_test(NAME script_hash COMMAND test_script_hash)
 
     # src/files/sums.c: sha1sum, sha256sum, sha512sum and -c, through the file layer over its
     # card in memory (src/fs/fs_mem.c, FS_MEM_SRC).
@@ -1827,7 +1827,7 @@ if (EXISTS ${LUA_ROOT}/lua.h)
     add_test(NAME lua_info COMMAND test_lua_info)
     # sos.health()'s pages (#1120): a full registry with long texts, through the real writer.
     add_executable(test_health_page ${SOS_ROOT}/src/core/loopwake.c test_health_page.c ${SOS_ROOT}/src/lua/lua_info.c
-        ${SOS_ROOT}/src/lua/lua_health_table.c ${SOS_ROOT}/src/core/health.c)
+        ${SOS_ROOT}/src/script/script_health_table.c ${SOS_ROOT}/src/core/health.c)
     target_include_directories(test_health_page PRIVATE ${SOS_ROOT}/src)
     target_link_libraries(test_health_page PRIVATE lua_host)
     add_test(NAME health_page COMMAND test_health_page)
@@ -1846,10 +1846,10 @@ if (EXISTS ${LUA_ROOT}/lua.h)
     target_include_directories(test_lua_input PRIVATE ${SOS_ROOT}/src)
     target_link_libraries(test_lua_input PRIVATE lua_host)
     add_test(NAME lua_input COMMAND test_lua_input)
-    # src/lua/lua_screen.c and lua_screen_view.c: sos.screen's Lua side over the real rows and
+    # src/lua/lua_screen.c and script_screen_view.c: sos.screen's Lua side over the real rows and
     # keys of core 0's side, and the rows as the frame driver gets them.
     add_executable(test_lua_screen test_lua_screen.c ${SOS_ROOT}/src/lua/lua_screen.c
-        ${SOS_ROOT}/src/lua/lua_screen_view.c ${SOS_ROOT}/src/edit/screen.c
+        ${SOS_ROOT}/src/script/script_screen_view.c ${SOS_ROOT}/src/edit/screen.c
         ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/src/shell/termtext.c
         ${SOS_ROOT}/src/shell/charwidth.c)
     target_include_directories(test_lua_screen PRIVATE ${SOS_ROOT}/src)
@@ -1858,7 +1858,7 @@ if (EXISTS ${LUA_ROOT}/lua.h)
 
     # src/lua/lua_mem.c: a script's allocator keeps the heap's reserve, and the start check (#710).
     add_executable(test_lua_mem test_lua_mem.c ${SOS_ROOT}/src/lua/lua_mem.c
-        ${SOS_ROOT}/src/lua/lua_opts.c ${SOS_ROOT}/src/core/core1_mem.c
+        ${SOS_ROOT}/src/script/script_opts.c ${SOS_ROOT}/src/core/core1_mem.c
         ${SOS_ROOT}/src/core/heaptag.c)
     target_include_directories(test_lua_mem PRIVATE ${SOS_ROOT}/src)
     target_link_libraries(test_lua_mem PRIVATE lua_host)
@@ -1866,7 +1866,7 @@ if (EXISTS ${LUA_ROOT}/lua.h)
     # The same over an arena of the script's own (the Plus 2 W, docs/design/lua-arena.md), in the
     # PSRAM pool and in SRAM.
     add_executable(test_lua_mem_arena test_lua_mem_arena.c ${SOS_ROOT}/src/lua/lua_mem.c
-        ${SOS_ROOT}/src/lua/lua_opts.c ${SOS_ROOT}/src/core/core1_mem.c
+        ${SOS_ROOT}/src/script/script_opts.c ${SOS_ROOT}/src/core/core1_mem.c
         ${SOS_ROOT}/src/core/heaptag.c ${SOS_PSHEAP_SRC})
     target_include_directories(test_lua_mem_arena PRIVATE ${SOS_ROOT}/src ${SOS_ROOT}/lib/tlsf)
     target_compile_definitions(test_lua_mem_arena PRIVATE SOS_PSHEAP_RESET=1 LUA_ARENA=1)
@@ -1919,9 +1919,9 @@ if (EXISTS ${LUA_ROOT}/lua.h)
     target_include_directories(test_lua_date PRIVATE ${SOS_ROOT}/src)
     target_link_libraries(test_lua_date PRIVATE lua_host)
     add_test(NAME lua_date COMMAND test_lua_date)
-    add_executable(test_lua_codec test_lua_codec.c ${SOS_ROOT}/src/lua/lua_codec.c)
-    target_include_directories(test_lua_codec PRIVATE ${SOS_ROOT}/src)
-    add_test(NAME lua_codec COMMAND test_lua_codec)
+    add_executable(test_script_codec test_script_codec.c ${SOS_ROOT}/src/script/script_codec.c)
+    target_include_directories(test_script_codec PRIVATE ${SOS_ROOT}/src)
+    add_test(NAME script_codec COMMAND test_script_codec)
     add_executable(test_lua_json test_lua_json.c ${SOS_ROOT}/src/lua/lua_json.c)
     target_include_directories(test_lua_json PRIVATE ${SOS_ROOT}/src)
     target_link_libraries(test_lua_json PRIVATE lua_host)
@@ -2064,20 +2064,20 @@ add_executable(test_vendor_read test_vendor_read.c ${SOS_ROOT}/src/files/vendor_
 target_include_directories(test_vendor_read PRIVATE ${SOS_ROOT}/src ${SDCARD_DIR}/sd_driver)
 add_test(NAME vendor_read COMMAND test_vendor_read)
 
-# src/lua/lua_held.c: the file or directory a script reads, held open between requests (#517),
+# src/script/script_held.c: the file or directory a script reads, held open between requests (#517),
 # through the file layer: over its card in memory (FS_MEM_SRC, room for 4096 entries; over ext4
 # as its twin).
-add_executable(test_lua_held test_lua_held.c layer_files.c ${SOS_ROOT}/src/lua/lua_held.c
+add_executable(test_script_held test_script_held.c layer_files.c ${SOS_ROOT}/src/script/script_held.c
     ${CMAKE_CURRENT_SOURCE_DIR}/stub_sdcard_gen.c ${SOS_ROOT}/src/files/path.c ${FS_MEM_SRC})
-target_include_directories(test_lua_held PRIVATE ${SOS_ROOT}/src)
-target_compile_definitions(test_lua_held PRIVATE FS_MEM_ENTRIES=4096)
-add_test(NAME lua_held COMMAND test_lua_held)
+target_include_directories(test_script_held PRIVATE ${SOS_ROOT}/src)
+target_compile_definitions(test_script_held PRIVATE FS_MEM_ENTRIES=4096)
+add_test(NAME script_held COMMAND test_script_held)
 # src/lua/lua_dir.c: sos.dir and sos.list (#990) with a real Lua state capped at 128 KB, over
-# lua_held.c: thousands of entries in fixed memory where sos.list runs out, a loop that removes
+# script_held.c: thousands of entries in fixed memory where sos.list runs out, a loop that removes
 # what it is given, an early end letting go, failures, nested loops; through the file layer over
 # its card in memory (room for 16384 entries; over ext4 as its twin).
 add_executable(test_lua_dir test_lua_dir.c layer_files.c ${SOS_ROOT}/src/lua/lua_dir.c
-    ${SOS_ROOT}/src/lua/lua_held.c ${CMAKE_CURRENT_SOURCE_DIR}/stub_sdcard_gen.c
+    ${SOS_ROOT}/src/script/script_held.c ${CMAKE_CURRENT_SOURCE_DIR}/stub_sdcard_gen.c
     ${SOS_ROOT}/src/files/path.c ${FS_MEM_SRC})
 target_include_directories(test_lua_dir PRIVATE ${SOS_ROOT}/src)
 target_compile_definitions(test_lua_dir PRIVATE FS_MEM_ENTRIES=16384)
@@ -2314,7 +2314,7 @@ add_executable(test_logreaders_cmds ${SOS_ROOT}/src/core/loopwake.c test_logread
     ${SOS_ROOT}/src/ssh/sftp_fs.c ${SOS_ROOT}/src/time/timeconv.c ${SOS_ROOT}/src/files/files.c ${SOS_ROOT}/src/shell/record.c ${SOS_ROOT}/src/files/rm_cwd.c
     ${SOS_ROOT}/src/files/samepath.c ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/shell/words.c
     ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/src/core/logfile_fat.c
-    ${SOS_ROOT}/src/lua/lua_held.c ${SOS_ROOT}/src/files/tail.c
+    ${SOS_ROOT}/src/script/script_held.c ${SOS_ROOT}/src/files/tail.c
     ${FS_MEM_SRC})
 target_include_directories(test_logreaders_cmds PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
     ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${CMAKE_CURRENT_SOURCE_DIR}/stubs/sftp ${SOS_ROOT}/src)
@@ -2424,7 +2424,7 @@ add_test(NAME script_fs COMMAND test_script_fs)
 # through the file layer over its card in memory (FS_MEM_SRC; over ext4 as its twin): each
 # question as the shell's user, only a regular file counts, no card and a card that isn't adopted.
 add_executable(test_byname_fs test_byname_fs.c ${SOS_ROOT}/src/files/byname_fs.c
-    ${SOS_ROOT}/src/shell/byname.c ${SOS_ROOT}/src/lua/lua_opts.c ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/core/heaptag.c
+    ${SOS_ROOT}/src/shell/byname.c ${SOS_ROOT}/src/script/script_opts.c ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/core/heaptag.c
     ${FS_MEM_SRC})
 target_include_directories(test_byname_fs PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
     ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
@@ -2674,10 +2674,10 @@ if (TARGET lua_host)                                # sos.json.decode: what HTTP
     sos_fuzz_use(lua_la LINK lua_host)
     if (TARGET wolfcrypt_host)
         # Core 0's side of a script, against a core 1 that writes anything (tests/lua_service).
-        set(LUA_SERVICE_SRC ${SOS_ROOT}/src/lua/lua_host.c ${SOS_ROOT}/src/lua/lua_held.c
-            ${SOS_ROOT}/src/lua/lua_hash.c ${SOS_ROOT}/src/lua/lua_http_ask.c ${SOS_ROOT}/src/lua/lua_mem.c
-            ${SOS_ROOT}/src/lua/lua_opts.c ${SOS_ROOT}/src/lua/lua_rights.c ${SOS_ROOT}/src/lua/lua_script.c
-            ${SOS_ROOT}/src/lua/lua_screen_view.c ${SOS_ROOT}/src/edit/screen.c ${SOS_ROOT}/src/core/core1_mem.c
+        set(LUA_SERVICE_SRC ${SOS_ROOT}/src/lua/lua_host.c ${SOS_ROOT}/src/script/script_held.c
+            ${SOS_ROOT}/src/script/script_hash.c ${SOS_ROOT}/src/script/script_http_ask.c ${SOS_ROOT}/src/lua/lua_mem.c
+            ${SOS_ROOT}/src/script/script_opts.c ${SOS_ROOT}/src/script/script_rights.c ${SOS_ROOT}/src/lua/lua_script.c
+            ${SOS_ROOT}/src/script/script_screen_view.c ${SOS_ROOT}/src/edit/screen.c ${SOS_ROOT}/src/core/core1_mem.c
             ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/src/core/loopwake.c ${SOS_ROOT}/src/files/path.c
             ${SOS_ROOT}/src/files/samepath.c ${SOS_ROOT}/src/shell/words.c ${SOS_ROOT}/src/shell/rights.c
             ${SOS_ROOT}/src/shell/termtext.c ${SOS_ROOT}/src/shell/charwidth.c ${SOS_ROOT}/lib/tlsf/tlsf.c
@@ -3224,7 +3224,7 @@ function(sos_ext4_twin t)
 endfunction()
 sos_ext4_twin(test_sums)
 sos_ext4_twin(test_certstore)
-sos_ext4_twin(test_lua_hash)
+sos_ext4_twin(test_script_hash)
 sos_ext4_twin(test_edit_cmd)
 sos_ext4_twin(test_gzip)
 sos_ext4_twin(test_tar)
@@ -3317,7 +3317,7 @@ if (TARGET test_tz_install)
     sos_ext4_twin(test_tz_install)
     sos_ext4_twin(test_man_install)
 endif()
-sos_ext4_twin(test_lua_held)
+sos_ext4_twin(test_script_held)
 sos_ext4_twin(test_lua_dir)
 sos_ext4_twin(test_mime_view)
 sos_ext4_twin(test_mail_save)

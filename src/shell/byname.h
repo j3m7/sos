@@ -17,7 +17,7 @@
 #include <stddef.h>
 
 #include "core/cardpaths.h"
-#include "lua/lua_opts.h"
+#include "script/script_opts.h"
 
 #define BYNAME_NAME_MAX 32          // bytes in a name
 #define BYNAME_HEAD_MAX 64          // bytes a first line may have, its end of line not counted
@@ -54,14 +54,14 @@ bool byname_name_ok(const char *word);
 
 // What the first `n` bytes of a file say (`n` <= BYNAME_READ_MAX; fewer than BYNAME_READ_MAX means
 // the end of the file was read): BYNAME_LUA for a first line of `#!`, spaces or tabs,
-// "/sys/bin/lua", `lua`'s options before a script (lua_opts.h: -p, -m <size>) if any, between spaces
+// "/sys/bin/lua", `lua`'s options before a script (script_opts.h: -p, -m <size>) if any, between spaces
 // or tabs, an optional CR, and then LF or the end of the file, with the options in *opts (NULL: not
 // wanted; zeroed for the other kinds); BYNAME_SH for a file that doesn't start with `#!`;
 // BYNAME_REFUSED for any other `#!` line (other or wrong options, another interpreter, a line over
 // BYNAME_HEAD_MAX bytes), with `shown` (`size` bytes) the
 // first BYNAME_SHOW_MAX bytes after the `#!` and its blanks, up to the end of the line, any byte
 // that isn't printable ASCII shown as '?'. `shown` is "" for the other two.
-byname_kind_t byname_first_line(const char *head, size_t n, lua_opts_t *opts, char *shown,
+byname_kind_t byname_first_line(const char *head, size_t n, script_opts_t *opts, char *shown,
                                 size_t size);
 
 // The card, for byname_find(). `ctx` is the caller's.
@@ -85,7 +85,7 @@ typedef struct {
     // May the file run as `kind` says (BYNAME_SH or BYNAME_LUA): read and execute, for the
     // credential the run tests it with, as `sh` and `lua` do before they run it. That is the
     // caller's for a shell script and, for Lua, the credential the script runs as (root's is
-    // "nobody": lua_script_uid()), not the starter's.
+    // "nobody": script_uid()), not the starter's.
     bool (*may_exec)(void *ctx, const char *path, byname_kind_t kind);
     // NULL when the caller may start Lua (its gate, docs/design/groups.md §5, tested with the
     // starter's credential), else why not, in words for "not allowed: ..." ("ls -l /sys/bin/lua").
@@ -101,7 +101,7 @@ typedef struct {
 // BYNAME_SH and BYNAME_LUA, and *opts (NULL: not wanted) the first line's options for BYNAME_LUA;
 // `msg` (`msize` bytes) the reason for BYNAME_REFUSED.
 byname_kind_t byname_find(const char *word, const char *user, int nwords, const byname_card_t *card,
-                          void *ctx, char *path, size_t psize, lua_opts_t *opts, char *msg,
+                          void *ctx, char *path, size_t psize, script_opts_t *opts, char *msg,
                           size_t msize);
 
 // What `which` says of `word`, a word that no command table knows (the caller says "built-in" for

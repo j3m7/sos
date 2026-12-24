@@ -9,8 +9,8 @@
 // a new size as LUA_SCREEN_RESIZE. Pure C, host tested with the Lua side
 // (tests/test_lua_screen.c); the view around it is lua_host.c's.
 
-#ifndef SOS_LUA_SCREEN_VIEW_H
-#define SOS_LUA_SCREEN_VIEW_H
+#ifndef SOS_SCRIPT_SCREEN_VIEW_H
+#define SOS_SCRIPT_SCREEN_VIEW_H
 
 #include <stdbool.h>
 #include <stddef.h>

@@ -103,7 +103,7 @@ extern lua_left_t lua_left;
 // lua_kind's `cut` (core/core1.h), on core 0: in lua_host.c.
 void lua_host_cut(const char *why);
 // `core1` and `core1 stop` while a script runs: shown and stopped for its starter and root, and
-// that one runs, and whose, for everyone (lua_rights.h).
+// that one runs, and whose, for everyone (script_rights.h).
 struct shell;
 void lua_host_show(struct shell *sh);
 void lua_host_stop(struct shell *sh);
@@ -125,7 +125,7 @@ typedef enum {
     LR_LIST,                        // path, place: the place to go on from (0: the start),
                                     // arg: the directory's identity (0: none) -> data: entries,
                                     // result: count, place: the next place, arg: the identity
-                                    // (lua_held_list(), #990)
+                                    // (script_held_list(), #990)
     LR_DIR_CLOSE,                   // path: a sos.dir loop over it has ended: let go of it if
                                     // it is what core 0 holds (nothing else is let go)
     LR_REMOVE,                      // path, offset: 1 cleaning up after a failed write (below)
@@ -135,7 +135,7 @@ typedef enum {
     LR_STAT,                        // path -> data: lua_stat_t (result LUA_REQ_NOT_FOUND: none)
     LR_SAME,                        // path: from, data: to (NUL-terminated) -> result 1 if they
                                     // name one entry, as the card resolves them (#492), else 0
-    LR_HASH,                        // offset: step, arg: algorithm (lua_hash.h), data/len: key or
+    LR_HASH,                        // offset: step, arg: algorithm (script_hash.h), data/len: key or
                                     // message -> after the last step, data/len: the digest
     LR_REBOOT,                      // data: why (may be empty) -> restarts the board, or an
                                     // error (up for less than LUA_REBOOT_MIN_S)
@@ -146,11 +146,11 @@ typedef enum {
     LR_SCAN,                        // -> data: lua_info.h records, a list of {ssid, rssi}
     LR_RESOLVE,                     // path: the name -> data: records {address}
     LR_PING,                        // path: the host, offset: count -> data: records (stats)
-    LR_INFO,                        // offset: a lua_health_table_t, arg: its argument (sos.dmesg's
+    LR_INFO,                        // offset: a script_health_table_t, arg: its argument (sos.dmesg's
                                     // cursor) -> data/len: lua_info.h records
     // HTTPS (net/http.h), one request at a time, answered from the main loop once there's
     // something to say, so these can take a while. Ctrl-C answers them at once with an error.
-    LR_HTTP_REQUEST,                // data/len: the request (lua_http_pack()) -> once the headers are in:
+    LR_HTTP_REQUEST,                // data/len: the request (script_http_pack()) -> once the headers are in:
                                     // result: status, path: reason, data/len: headers,
                                     // arg: header lines left out (http_resp_t.left_out)
     LR_HTTP_READ,                   // -> data/len: body bytes (len 0: the end)
@@ -190,7 +190,7 @@ typedef enum {
 #define LR_RENAME_REPLACE 1
 #define LR_RENAME_FINISH  2
 
-// A file as a chunked read's open found it (LR_READ, lua_held_read_id(), #698, #1270): the
+// A file as a chunked read's open found it (LR_READ, script_held_read_id(), #698, #1270): the
 // next chunk, which may open the file again by name, compares it with this to see a file
 // replaced, cut or rewritten in place between the two. 24 bytes; all 0: nothing to compare.
 typedef struct {
@@ -199,13 +199,13 @@ typedef struct {
                                     // stops there)
     uint32_t mtime;                 // fs_stat()'s, its two halves xored: compared for equality
     uint32_t owner;                 // fs_stat()'s uid, and its gid << 16
-    uint32_t mode;                  // LUA_MARK_MODE | its permission bits; 0 where the reader
+    uint32_t mode;                  // SCRIPT_MARK_MODE | its permission bits; 0 where the reader
                                     // compares none (sos.lines carries the first four only)
-} lua_file_mark_t;
+} script_file_mark_t;
 // Set in a mark's `mode`: owner and mode are the file's, to be compared by the next chunk of a
 // read to run (a script's own, permissions.md §4): a file given away or unmarked between two
 // pieces is not the one that was allowed to run.
-#define LUA_MARK_MODE 0x10000u
+#define SCRIPT_MARK_MODE 0x10000u
 
 // Core 1's: the request. The payload is in lua_job.data.
 typedef struct {
@@ -216,7 +216,7 @@ typedef struct {
     uint64_t place;                 // LR_LIST: the place to go on from (64 bits: fs_dir_tell(),
                                     // over ext4 a hash key)
     uint32_t arg;                   // LR_INFO: the table's argument
-    lua_file_mark_t mark;           // LR_READ: the mark an earlier chunk gave (all 0: none)
+    script_file_mark_t mark;           // LR_READ: the mark an earlier chunk gave (all 0: none)
     uint8_t run;                    // LR_READ: the read is the script's own, opened to run (the
                                     // starter's read and execute, permissions.md §4)
     uint32_t len;
@@ -234,7 +234,7 @@ typedef struct {
     uint32_t offset;
     uint64_t place;                 // LR_LIST: the next place
     uint32_t arg;
-    lua_file_mark_t mark;           // LR_READ: this chunk's mark (lua_held_read_id(), #698)
+    script_file_mark_t mark;           // LR_READ: this chunk's mark (script_held_read_id(), #698)
     bool run;
     uint32_t len;
     int64_t result;                 // < 0: failed (error has why); LUA_REQ_NOT_FOUND: no such file

@@ -13,24 +13,24 @@
 // where the last one stopped; a jump in the offset seeks (a file) or starts the directory again.
 // The card it was opened on is kept: a request on another card fails (FILES_CARD_CHANGED in
 // lua_host.c). The end of the file or directory closes it, as does any other request, an error, and
-// the job's end (lua_held_release()). While a file is held, the layer's open-file table
+// the job's end (script_held_release()). While a file is held, the layer's open-file table
 // (fs/fs_table.h) refuses to remove or rename it (FS_BUSY), or revokes the handle (FS_REVOKED):
 // never a spliced read. So that a script that reads a little and then waits (a timer, an HTTP reply) doesn't keep it locked, core 0 closes
-// a handle unused for LUA_HELD_IDLE_US (lua_held_idle()); the place is kept, and the next request
+// a handle unused for SCRIPT_HELD_IDLE_US (script_held_idle()); the place is kept, and the next request
 // opens the file again and goes on from there. While open, the handle holds the files layer
 // (files_hold(), #849), so `sd unmount` and `sd format` refuse instead of cutting it: for at most
-// LUA_HELD_IDLE_US after the script's last request.
+// SCRIPT_HELD_IDLE_US after the script's last request.
 //
 // Files and directories are read through the file layer (src/fs, docs/design/ext4.md §8 phase 2)
 // as the script (`who`, docs/design/permissions.md §8): its starter's credential, with root's
-// turned into "nobody" (lua_host.c, lua_script_uid()). Results are the layer's (fs_strerror() words them), or one of lua_held's own
+// turned into "nobody" (lua_host.c, script_uid()). Results are the layer's (fs_strerror() words them), or one of script_held's own
 // two below.
 //
 // No SDK, so the host tests run it over the layer's card in memory (src/fs/fs_mem.c) and over
-// ext4 (tests/test_lua_held.c).
+// ext4 (tests/test_script_held.c).
 
-#ifndef SOS_LUA_HELD_H
-#define SOS_LUA_HELD_H
+#ifndef SOS_SCRIPT_HELD_H
+#define SOS_SCRIPT_HELD_H
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -39,22 +39,22 @@
 #include "fs/fs.h"
 #include "lua/lua_bridge.h"
 
-typedef enum { LUA_HELD_NONE, LUA_HELD_FILE, LUA_HELD_DIR } lua_held_kind_t;
+typedef enum { SCRIPT_HELD_NONE, SCRIPT_HELD_FILE, SCRIPT_HELD_DIR } script_held_kind_t;
 
-#define LUA_HELD_IDLE_US 2000000u       // an open handle unused this long is closed
+#define SCRIPT_HELD_IDLE_US 2000000u       // an open handle unused this long is closed
 
 typedef struct {
-    lua_held_kind_t kind;   // what `path` is held as; NONE: nothing
+    script_held_kind_t kind;   // what `path` is held as; NONE: nothing
     bool open;              // f or d is open
     bool ended;             // the end was reached (closed, `pos` is the end)
     uint64_t used_us;       // when a request last used it
     char path[LUA_PATH_MAX];
     uint32_t card;          // the card it was opened on (files_card())
     uint64_t pos;           // FILE: the next byte; DIR: the place after the last entry handed
-                            // out (lua_held_list(): 0 at the start)
-    uint32_t id;            // DIR: its identity when opened (fs_dir_id(), lua_held_list()):
+                            // out (script_held_list(): 0 at the start)
+    uint32_t id;            // DIR: its identity when opened (fs_dir_id(), script_held_list()):
                             // its inode number
-    lua_file_mark_t mark;   // FILE: the file as it was when opened (lua_held_read_id())
+    script_file_mark_t mark;   // FILE: the file as it was when opened (script_held_read_id())
     bool run;               // set by the caller for the next read: it is the script's own, opened
                             // to run (read and execute); a handle opened to read only is opened
                             // again for it
@@ -68,46 +68,46 @@ typedef struct {
     uint32_t hold;          // the files hold while f or d is open (files/holds.h, #849)
     const fs_cred_t *who;   // whose the opens and stats are: the running script's, set by
                             // lua_host.c at each start; NULL is "nobody" (FS_USER)
-} lua_held_t;
+} script_held_t;
 
 // The results of a read or a list: an fs_err_t (FS_OK, or the layer's failure), or one of these
 // two, below every fs_err_t, which no call of the layer gives.
 // The card changed under a held path: neither read nor list touches it then.
-#define LUA_HELD_CARD_CHANGED (-1)
-// The file isn't the one an earlier chunk came from (lua_held_read_id()): replaced, cut below
+#define SCRIPT_HELD_CARD_CHANGED (-1)
+// The file isn't the one an earlier chunk came from (script_held_read_id()): replaced, cut below
 // the place reached, or rewritten in place.
-#define LUA_HELD_FILE_CHANGED (-2)
+#define SCRIPT_HELD_FILE_CHANGED (-2)
 
 // Close whatever is held (no-op if nothing).
-void lua_held_release(lua_held_t *h);
+void script_held_release(script_held_t *h);
 
 // Is `path` (resolved) an entry of the directory held? Removing it then leaves the open
 // directory valid (the others' hash keys stay, as walk.h relies on), so a loop that
 // deletes what it is given needn't open the directory again for every page (#990). Never true
 // for the held directory itself.
-bool lua_held_is_child(const lua_held_t *h, const char *path);
+bool script_held_is_child(const script_held_t *h, const char *path);
 
 // `path`, an entry of the held directory, was removed. The entry read for the next page (the
 // carry) is dropped if it was that one: the same bytes, as names compare on the card (ext4).
-void lua_held_removed(lua_held_t *h, const char *path);
+void script_held_removed(script_held_t *h, const char *path);
 
 // Close an open handle now, keeping the place: the next request opens it again there.
-void lua_held_suspend(lua_held_t *h);
+void script_held_suspend(script_held_t *h);
 
-// Close an open handle that no request has used since `now_us` - LUA_HELD_IDLE_US, keeping the
+// Close an open handle that no request has used since `now_us` - SCRIPT_HELD_IDLE_US, keeping the
 // place (core 0, every pass).
-void lua_held_idle(lua_held_t *h, uint64_t now_us);
+void script_held_idle(script_held_t *h, uint64_t now_us);
 
 // Up to `cap` bytes of `path` from `offset` into buf; *got 0 at the end. `card` is the card
 // mounted now (files_card()), `now_us` the time. Not FS_OK: nothing is held afterwards.
-int lua_held_read(lua_held_t *h, const char *path, uint64_t offset, uint32_t card,
+int script_held_read(script_held_t *h, const char *path, uint64_t offset, uint32_t card,
                   uint64_t now_us, void *buf, size_t cap, size_t *got);
 
 // The same, for a read in several requests with script code between them (sos.lines, #698),
 // where the file may be closed (idle, or another request) and opened again by name: *mark is the
-// file as the open this chunk came from found it (lua_file_mark_t), set only on FS_OK, so
+// file as the open this chunk came from found it (script_file_mark_t), set only on FS_OK, so
 // `expect` may be `mark`. With `expect` not NULL nor all 0 (the *mark the previous chunk gave),
-// the file gives LUA_HELD_FILE_CHANGED and nothing when
+// the file gives SCRIPT_HELD_FILE_CHANGED and nothing when
 //   - its identity differs, inode and generation: replaced;
 //   - it is now shorter than `offset`, or than it was at the open the previous chunk came from:
 //     cut, or rewritten shorter (no append shrinks a file);
@@ -121,9 +121,9 @@ int lua_held_read(lua_held_t *h, const char *path, uint64_t offset, uint32_t car
 //     setting times);
 //   - refused past 4 GiB: the size is capped there (UINT32_MAX), so an append to a file
 //     already over 4 GiB keeps the size and moves the time.
-int lua_held_read_id(lua_held_t *h, const char *path, uint64_t offset, uint32_t card,
-                     uint64_t now_us, const lua_file_mark_t *expect, void *buf, size_t cap,
-                     size_t *got, lua_file_mark_t *mark);
+int script_held_read_id(script_held_t *h, const char *path, uint64_t offset, uint32_t card,
+                     uint64_t now_us, const script_file_mark_t *expect, void *buf, size_t cap,
+                     size_t *got, script_file_mark_t *mark);
 
 // One page of `path`'s entries, packed as sos.list's answer (lua_bridge.h: for each, its size
 // (4 bytes, capped), 1 if a directory, the name and a NUL) into buf: *used bytes, *count
@@ -137,11 +137,11 @@ int lua_held_read_id(lua_held_t *h, const char *path, uint64_t offset, uint32_t 
 // directory's loop) and goes back to the place (fs_dir_seek()). *id is the directory's identity
 // (fs_dir_id(), its inode number): with
 // *id not 0 (what an earlier page gave), a directory that isn't that one any more (removed and
-// made again, renamed over) gives LUA_HELD_FILE_CHANGED and nothing; *id is set to this one's.
+// made again, renamed over) gives SCRIPT_HELD_FILE_CHANGED and nothing; *id is set to this one's.
 //
 // A place is fs_dir_tell()'s 64 bits (lua_req.place): a hash key (listings in hash order). It is
 // kept in the iterator's C state on core 1 (lua_dir.c), never handed to the script.
-int lua_held_list(lua_held_t *h, const char *path, uint64_t *resume, uint32_t *id,
+int script_held_list(script_held_t *h, const char *path, uint64_t *resume, uint32_t *id,
                   uint32_t card, uint64_t now_us, uint8_t *buf, uint32_t cap,
                   uint32_t *used, int64_t *count);
 

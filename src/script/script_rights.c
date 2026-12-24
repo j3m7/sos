@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 
-#include "lua/lua_rights.h"
+#include "script/script_rights.h"
 
 #if SOS_HAVE_FILES
 #include "cron/cron.h"
 #endif
 
-bool lua_started_by_schedule_or_boot(const shell_t *sh) {
+bool script_started_by_schedule_or_boot(const shell_t *sh) {
     if (!sh)
         return true;
 #if SOS_HAVE_FILES
@@ -18,21 +18,21 @@ bool lua_started_by_schedule_or_boot(const shell_t *sh) {
 #endif
 }
 
-bool lua_may_control(const shell_t *sh, uint16_t starter) {
+bool script_may_control(const shell_t *sh, uint16_t starter) {
     return shell_is_root(sh) || (sh && sh->io && sh->uid == starter);
 }
 
-uint16_t lua_script_uid_of(uint16_t uid) {
+uint16_t script_uid_of(uint16_t uid) {
     return shell_user_is_root(uid) ? SHELL_UID_NOBODY : uid;
 }
 
-uint16_t lua_script_uid(const shell_t *sh) {
+uint16_t script_uid(const shell_t *sh) {
     if (!sh || !sh->io)
         return SHELL_UID_NOBODY;
-    return lua_script_uid_of(sh->uid);
+    return script_uid_of(sh->uid);
 }
 
-uint16_t lua_gate_uid(const shell_t *sh, uint16_t bg_uid) {
+uint16_t script_gate_uid(const shell_t *sh, uint16_t bg_uid) {
     if (sh)
         return sh->io ? sh->uid : SHELL_UID_NOBODY;
     return bg_uid == SHELL_UID_NOBODY ? SHELL_UID_ROOT : bg_uid;
