@@ -139,8 +139,9 @@ tools/release/build.sh release v0.2.0 dist --describe v0.2.0
 Pico Plus 2 W) build the same way. `dist/sos-v0.2.0-release.unsealed.elf` is then the image to seal with your key ([releasing.md](releasing.md#seal-a-release-for-your-board)).
 Without secure boot, flash a Pico 2 W's `dist/sos-v0.2.0-release.uf2` as it is.
 
-**For a Pico Plus 2 W use the `.bin`, with `tools/flash.sh`** ([below](#flashing)). That gives the
-board update slots, and a board that has them (`update` shows them) refuses a `.uf2`.
+**For a Pico Plus 2 W use the `.bin`:** `tools/flash.sh dist/sos-<tag>-plus2w.bin` (what it checks
+is [below](#flashing)). From the first release after v0.2.0 on, that gives the board update slots,
+and a board that has them (`update` shows them) refuses a `.uf2`.
 
 ### Versions
 
