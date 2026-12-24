@@ -52,6 +52,8 @@ typedef struct sd_spi_if_state_t {
     bool ongoing_mlt_blk_wrt;
     uint32_t cont_sector_wrt;
     uint32_t n_wrt_blks_reqd;
+    // Changed by SOS (lib/sdcard/SOS-CHANGES.md): the last block sent was abandoned part way.
+    bool block_abandoned;
 } sd_spi_if_state_t;
 
 typedef struct sd_spi_if_t {

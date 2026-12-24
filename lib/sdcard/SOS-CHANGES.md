@@ -107,7 +107,44 @@ moves them (the `sd-bus` counter, CMakeLists.txt).
 CMD0 that got an answer other than idle (not "no response": the card is there, busy or in a
 transfer) it waits up to 100 ms for DO to be released before the next try, where the ten tries
 took about 10-20 ms in all (#1489). A card that holds DO low (or a socket whose MISO is pulled
-low) now takes up to 0.9 s to give up.
+low) took up to 0.9 s to give up with this (about 1.2 s with #1118's change, below).
+
+### `sd_driver/SPI/sd_card_spi.c`, `my_spi.c`, `sd_card.h`: a block abandoned part way (#1118)
+
+When a block's DMA doesn't complete, `spi_transfer_wait_complete()` stops it and `send_block()`
+returned at once, with the card still inside the block: after the start token it takes the next
+514 bytes as the data and its CRC16, whatever they are. The stop token and the commands that
+followed went into the block, or came to a card still inside the write, which passes commands
+over. The write failed with "no response" (128), and so did everything after it; the CMD0 of a
+board reset was no better off, since the card keeps its power. Now:
+
+- **The block is brought to its end.** `finish_abandoned_block()` logs it, and sends 522 bytes of
+  0xFF one at a time, without the DMA. The CRC the card then has is wrong, so it refuses the block.
+  The error line is counted with the refused blocks (`src/core/countcheck_names.h`), so `sd` and
+  the `sd-bus` check show it. `my_spi.c` first empties what the stopped DMA left in the SPI
+  (its FIFOs and the overrun flag).
+- **The write is stopped so that the card answers.** `stop_failed_wr_tran()`, after any failed
+  block of a CMD25: the Stop Tran token as before and, if CMD13 then gets no answer, CMD12, which
+  the specification asks for after an error. A card that stays busy (2 s), or answers neither,
+  ends the write with "no response" instead of more retries: at most about 6 s, inside core 0's
+  watchdog.
+- **The retry goes on from the abandoned block.** If the card kept it (one that doesn't check
+  CRCs, or the 1 in 65,536 whose CRC fits), ACMD22's count is cut back so that it is written again.
+- **A single-block write (CMD24) no longer drops `send_block()`'s result.** It returned what CMD13
+  said, and a card that refused a block says nothing about it there, so the write was reported
+  as done with the sector unchanged. It now fails with a write error, after the same three tries
+  as a longer write.
+- **The start of a card gets one out of a write the board was reset in.** `in_sd_go_idle_state()`,
+  when the first CMD0 isn't answered with idle, sends the same 522 bytes and CMD12, and after the
+  second the Stop Tran token. This adds about 11 ms to a start with no card in the socket, and up
+  to 0.3 s with DO held low (then about 1.2 s in all). Not covered: a reset in the few
+  microseconds between a CMD24's answer and its start token, which only a block of data would end.
+
+`tests/test_sd_recover.c` compiles `sd_card_spi.c` and `sd_spi.c` whole and runs them against a
+card that sees every byte of the SPI: blocks abandoned at six places, in cards that end a write by
+the token, by CMD12 or by both, and a board reset inside a write. That the card passes over every
+other command there, CMD0 too, is the model's assumption (it fits what #1118 saw), not something
+measured. `my_spi.c`'s part is not tested on the host.
 
 ### `sd_driver/SPI/sd_card_spi.c`: a block cut short on purpose (`sd fault cut`, test builds)
 

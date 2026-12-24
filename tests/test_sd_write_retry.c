@@ -25,13 +25,15 @@ typedef enum {
     SD_BLOCK_DEVICE_ERROR_NONE = 0,
     SD_BLOCK_DEVICE_ERROR_UNSUPPORTED = 1,
     SD_BLOCK_DEVICE_ERROR_PARAMETER = 2,
-    SD_BLOCK_DEVICE_ERROR_WRITE = 5,
+    SD_BLOCK_DEVICE_ERROR_WRITE = 1 << 10,
+    SD_BLOCK_DEVICE_ERROR_NO_RESPONSE = 1 << 7,
 } block_dev_err_t;
 typedef struct {
     struct {
         bool ongoing_mlt_blk_wrt;
         uint32_t cont_sector_wrt;
         uint32_t n_wrt_blks_reqd;
+        bool block_abandoned;
     } state;
 } sd_spi_if_t;
 typedef struct {
@@ -111,6 +113,10 @@ static block_dev_err_t stop_wr_tran(sd_card_t *c) {
     c->spi_if_p->state.ongoing_mlt_blk_wrt = false;
     c->spi_if_p->state.n_wrt_blks_reqd = 0;
     return SD_BLOCK_DEVICE_ERROR_NONE;
+}
+
+static block_dev_err_t stop_failed_wr_tran(sd_card_t *c) {
+    return stop_wr_tran(c);             // (tests/test_sd_recover.c runs the real one)
 }
 
 static block_dev_err_t get_num_wr_blocks(sd_card_t *c, uint32_t *n) {
