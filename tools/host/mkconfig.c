@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// sos-mkconfig <provision.conf> <out.bin>: see mkconfig.h and tools/provision.sh.
+// sos-mkconfig <provision.conf> <out.uf2> <flash bytes>: see mkconfig.h and tools/provision.sh.
 
 #ifndef _POSIX_C_SOURCE
 #define _POSIX_C_SOURCE 200809L     // open, fchmod, fdopen
@@ -143,7 +143,7 @@ static const char *set_text(char *field, size_t size, const char *value,
     if (err)
         return err;
     // The whole field: nothing of the default it replaces stays after the terminator (the
-    // record stores strings up to it, and mkconfig_image() checks the record loads back as
+    // record stores strings up to it, and mkconfig_record() checks the record loads back as
     // cfg, byte for byte).
     memset(field, 0, size);
     snprintf(field, size, "%s", value);
@@ -399,39 +399,80 @@ const char *mkconfig_parse(char *text, sos_config_t *cfg, char *errbuf, size_t e
     return NULL;
 }
 
-// --- image ---------------------------------------------------------------------------------------
+// --- record --------------------------------------------------------------------------------------
 
-static const uint8_t *image_read(void *ctx, unsigned slot) {
-    return (const uint8_t *)ctx + slot * CONFIG_SLOT_SIZE;
+static const uint8_t *copies_read(void *ctx, unsigned copy) {
+    return (const uint8_t *)ctx + copy * SETREC_SECTOR;
 }
 
-static bool image_write(void *ctx, unsigned slot, const void *data, size_t len) {
-    if (len > CONFIG_SLOT_SIZE)
+static bool copies_write(void *ctx, unsigned copy, const void *data, size_t len) {
+    (void)ctx, (void)copy, (void)data, (void)len;
+    return false;                           // only read back here
+}
+
+bool mkconfig_record(const sos_config_t *cfg, uint8_t sector[SETREC_SECTOR]) {
+    // The header says the provisioning tool wrote it, and when (the host's clock).
+    const setrec_save_t how = {(uint32_t)time(NULL), "mkconfig", false};
+    static uint8_t list[SETREC_MAX], copies[2 * SETREC_SECTOR];
+    static sos_config_t back;
+    size_t len, used;
+    memset(sector, 0xff, SETREC_SECTOR);
+    if (settab_check(&settings_system_table, cfg, NULL) != SETTAB_OK ||
+        !settab_encode(&settings_system_table, cfg, false, NULL, 0, list, sizeof(list), &len))
         return false;
-    uint8_t *p = (uint8_t *)ctx + slot * CONFIG_SLOT_SIZE;
-    memset(p, 0xff, CONFIG_SLOT_SIZE);      // like the sector erase before programming
-    memcpy(p, data, len);
+    uint8_t *copy = copies;
+    used = setrec_plain(SETREC_SYSTEM, list, len, &how, copy);
+    if (!used)
+        return false;
+    memset(copy + used, 0xff, sizeof(copies) - used);       // and copy 1 erased
+    // As an open board reads it.
+    const setrec_store_t store = {copies_read, copies_write, NULL, copies, NULL, SETREC_SYSTEM, true};
+    if (setrec_load(&store, list, &len, NULL) != SETREC_OK ||
+        settab_decode(&settings_system_table, list, len, false, &back, NULL) != SETTAB_OK ||
+        memcmp(&back, cfg, sizeof(back)))
+        return false;
+    memcpy(sector, copy, SETREC_SECTOR);
     return true;
 }
 
-static uint32_t host_now(void) {
-    return (uint32_t)time(NULL);
+static void put_u32(uint8_t *p, uint32_t v) {
+    for (unsigned i = 0; i < 4; i++)
+        p[i] = (uint8_t)(v >> (8 * i));
 }
 
-bool mkconfig_image(const sos_config_t *cfg, uint8_t image[MKCONFIG_IMAGE_SIZE]) {
-    // No sealer: the image is a plain record, which an open board seals at its first boot.
-    // The header says the provisioning tool wrote it, and when (the host's clock).
-    const config_store_t store = {image_read, image_write, image, NULL, false, "mkconfig",
-                                  host_now};
-    sos_config_t back;
-    memset(image, 0xff, MKCONFIG_IMAGE_SIZE);
-    return config_save(&store, cfg) && config_load(&store, &back, NULL) &&
-           !memcmp(&back, cfg, sizeof(back));
+void mkconfig_uf2(const uint8_t sector[SETREC_SECTOR], uint32_t flash_size,
+                  uint8_t uf2[MKCONFIG_UF2_SIZE]) {
+    static const uint8_t ids[] = {SETREC_IDENTITY, SETREC_SYSTEM, SETREC_NETWORK};
+    const uint32_t pages = SETREC_SECTOR / 256u;
+    memset(uf2, 0, MKCONFIG_UF2_SIZE);
+    uint32_t n = 0;
+    for (unsigned copy = 2; copy-- > 0;)                    // copy 1's group is the lower one
+        for (unsigned i = 0; i < sizeof(ids); i++) {
+            uint32_t at = 0x10000000u + flash_size -
+                          SETREC_SECTOR_FROM_END(ids[i], copy) * SETREC_SECTOR;
+            bool ours = ids[i] == SETREC_SYSTEM && copy == 0;
+            for (uint32_t page = 0; page < pages; page++, n++) {
+                uint8_t *b = uf2 + 512 * n;
+                put_u32(b, 0x0a324655u);                    // "UF2\n"
+                put_u32(b + 4, 0x9e5d5157u);
+                put_u32(b + 8, 0x2000u);                    // the family is given
+                put_u32(b + 12, at + 256 * page);
+                put_u32(b + 16, 256);
+                put_u32(b + 20, n);
+                put_u32(b + 24, MKCONFIG_SECTORS * pages);
+                put_u32(b + 28, 0xe48bff57u);               // absolute: no partition's
+                if (ours)
+                    memcpy(b + 32, sector + 256 * page, 256);
+                else
+                    memset(b + 32, 0xff, 256);
+                put_u32(b + 508, 0x0ab16f30u);
+            }
+        }
 }
 
 // --- command -------------------------------------------------------------------------------------
 
-bool mkconfig_write(const char *path, const uint8_t image[MKCONFIG_IMAGE_SIZE]) {
+bool mkconfig_write(const char *path, const uint8_t uf2[MKCONFIG_UF2_SIZE]) {
     int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0600);
     if (fd < 0)
         return false;
@@ -449,18 +490,22 @@ bool mkconfig_write(const char *path, const uint8_t image[MKCONFIG_IMAGE_SIZE]) 
         errno = e;
         return false;
     }
-    bool ok = fwrite(image, 1, MKCONFIG_IMAGE_SIZE, out) == MKCONFIG_IMAGE_SIZE;
+    bool ok = fwrite(uf2, 1, MKCONFIG_UF2_SIZE, out) == MKCONFIG_UF2_SIZE;
     return fclose(out) == 0 && ok;
 }
 
 #ifndef MKCONFIG_NO_MAIN
 int main(int argc, char **argv) {
-    if (argc != 3 && argc != 4) {
-        fprintf(stderr, "usage: %s <provision.conf> <out.bin> [<tz/zones.bundle>]\n", argv[0]);
+    char *end = NULL;
+    unsigned long flash = argc == 4 || argc == 5 ? strtoul(argv[3], &end, 10) : 0;
+    if (!end || *end || flash < 10 * SETREC_SECTOR || flash > 16 * 1024 * 1024 ||
+        flash % SETREC_SECTOR) {
+        fprintf(stderr, "usage: %s <provision.conf> <out.uf2> <flash bytes> [<tz/zones.bundle>]\n",
+                argv[0]);
         return 2;
     }
-    if (argc == 4)
-        mkconfig_set_bundle(argv[3]);
+    if (argc == 5)
+        mkconfig_set_bundle(argv[4]);
     static char dir[1024];
     const char *slash = strrchr(argv[1], '/');
     if (slash) {
@@ -489,19 +534,20 @@ int main(int argc, char **argv) {
 
     // Zeroed first: the record stores strings up to their terminator and the read-back starts
     // from zeroed defaults, so the struct must have nothing after a terminator (or in padding)
-    // for mkconfig_image()'s byte-for-byte compare.
+    // for mkconfig_record()'s byte-for-byte compare.
     static sos_config_t cfg;
     char err[160];
     if (mkconfig_parse(text, &cfg, err, sizeof(err))) {
         fprintf(stderr, "%s: %s\n", argv[1], err);
         return 1;
     }
-    static uint8_t image[MKCONFIG_IMAGE_SIZE];
-    if (!mkconfig_image(&cfg, image)) {
-        fprintf(stderr, "building the configuration record failed\n");
+    static uint8_t sector[SETREC_SECTOR], uf2[MKCONFIG_UF2_SIZE];
+    if (!mkconfig_record(&cfg, sector)) {
+        fprintf(stderr, "building the settings record failed\n");
         return 1;
     }
-    if (!mkconfig_write(argv[2], image)) {
+    mkconfig_uf2(sector, (uint32_t)flash, uf2);
+    if (!mkconfig_write(argv[2], uf2)) {
         perror(argv[2]);
         return 1;
     }

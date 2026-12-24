@@ -95,6 +95,19 @@ few that change rarely, and nothing planned needs more than 4 KB.
 The build fails if less than 512 bytes would be left in a record at its longest, for what newer
 firmware adds.
 
+**Where they are:** in the six sectors that hold today's settings and host key, counted from the end
+of flash (`SETREC_SECTOR_FROM_END` in `src/core/setrecords.h`). Final, as the format is.
+
+| Sector from the end | Holds |
+|---|---|
+| 1, 2, 3 | copy 1 of network, system, identity |
+| 4, 5, 6 | the root secret, the count of wrong passwords, the reset history: as today |
+| 7, 8, 9 | copy 2 of network, system, identity |
+
+- The two copies of a record are far apart, so no erase that goes a sector too far takes both.
+- An RP2350 A2 that is flashed with a `.uf2` erases the last sector of a 16 MB flash (RP2350-E10):
+  that is one copy of the network record, and the boot writes it again from the other.
+
 **Changes that touch two records.** Each is made so that a power cut in between does no harm:
 
 | Change | Order | After a cut in between |
@@ -108,10 +121,10 @@ All else is one save: a user goes together with their keys and group memberships
 and routes change together.
 
 **Provisioning over USB:** the tool erases all six sectors and writes one unsealed system record, as
-copy 1. At boot an open board that finds one makes a new identity, seals the settings into the
-*other* copy first, and only then writes over the unsealed one. Until that is done the unsealed
-record counts before all others, and is never copied. A console-only board ignores it, as today, but
-its settings are gone by then: provisioning wipes one.
+copy 1, in one load (`tools/host/mkconfig.c`). At boot an open board that finds one makes a new
+identity, seals the settings into the *other* copy first, and only then writes over the unsealed
+one. Until that is done the unsealed record counts before all others, and is never copied. A
+console-only board ignores it, as today, but its settings are gone by then: provisioning wipes one.
 
 ## 5. How a record is stored
 

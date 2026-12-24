@@ -336,7 +336,7 @@ added for the signature, the shape and the trial flag joins it.
   firmware from before the slots, put there, faults at every boot. (On dev-3 `picotool load` refused
   one, and the board starts without a family; dragging the file to the USB drive wasn't tried.) A
   `.uf2` of the `absolute` family is still accepted; our build makes none, but its `.uf2` has one
-  such block, for RP2350-E10, at `0x10ffff00`, in the host key's first copy. An A3 or A4 skips it
+  such block, for RP2350-E10, at `0x10ffff00`, in one copy of the network settings. An A3 or A4 skips it
   (datasheet D.2.1); an A2 would write it.
 - **The table** is hashed. Signing it matters only with an OTP flag we don't set.
 

@@ -268,8 +268,9 @@ Two layers:
     or a record from newer firmware, which logs its own error): the configuration is `config_defaults()`, with no network and no trusted keys. The
     firmware carries no configuration of its own.
   - **Provisioning:** `tools/provision.sh` (`ninja provision`) builds a record on the host
-    with `config.c` itself (`tools/host/mkconfig.c`) and loads it into slot A with `picotool`,
-    erasing slot B. The device validates it like any saved record when it boots, and seals it.
+    with the device's own code (`tools/host/mkconfig.c`): the system record, unsealed. `picotool`
+    loads it as copy 0 and erases the five other sectors of settings (`setrecords.h`). The device
+    checks it like any saved record when it boots, and seals it.
   - **The seal key** (`KEYPROV_CONFIG_SEAL`) is derived in `settings_init()`, before the key
     provider locks, and kept in RAM by `settings.c` while the board runs: every save needs it.
     Without a usable root secret a sealed configuration can't be read and nothing can be

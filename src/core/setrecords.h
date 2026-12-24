@@ -13,6 +13,18 @@
 // Record ids: in every record's header, never renumbered.
 enum { SETREC_IDENTITY = 1, SETREC_SYSTEM = 2, SETREC_NETWORK = 3 };
 
+// Where copy 0 or 1 of a record is: its 4 KB sector counted from the end of flash, 1 the last
+// (core/flashlayout.h; no SDK, as tools/host/mkconfig.c needs it too). The copies of a record are
+// in two groups, with sectors that aren't settings between them.
+#define SETREC_SECTOR_FROM_END(id, copy) ((copy) ? 10u - (id) : 4u - (id))
+// 1 to 3 and 7 to 9: six different sectors, and never 4 to 6, which are other stores'.
+_Static_assert(SETREC_SECTOR_FROM_END(SETREC_NETWORK, 0) == 1 &&
+               SETREC_SECTOR_FROM_END(SETREC_SYSTEM, 0) == 2 &&
+               SETREC_SECTOR_FROM_END(SETREC_IDENTITY, 0) == 3 &&
+               SETREC_SECTOR_FROM_END(SETREC_NETWORK, 1) == 7 &&
+               SETREC_SECTOR_FROM_END(SETREC_SYSTEM, 1) == 8 &&
+               SETREC_SECTOR_FROM_END(SETREC_IDENTITY, 1) == 9, "where the settings are");
+
 #define IDENTITY_HOST_KEY_MAX 216       // the key's DER form, as ssh/hostkey_record.h allows
 #define IDENTITY_WG_KEY       32
 
