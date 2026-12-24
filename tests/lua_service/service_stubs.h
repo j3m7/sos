@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// What lies outside the Lua service (src/lua/lua_host.c), stood in for: one shell with its job, its
+// What lies outside the Lua service (src/script/script_host.c), stood in for: one shell with its job, its
 // question and its full screen; HTTP; the network; the clock and the log. A program drives it: it
 // steps the shell, answers its questions, and asks what is still held once a script has ended.
 
@@ -24,7 +24,7 @@ extern void (*stub_reboot)(void);
 
 // The stand-ins as at boot, but for the clock, which never goes back. (The service keeps a few
 // statics of its own from one script to the next, as on the board: when it last synced, say.) It starts past
-// LUA_REBOOT_MIN_S.
+// SCRIPT_REBOOT_MIN_S.
 void stub_reset(void);
 void stub_pass_us(uint64_t us);
 

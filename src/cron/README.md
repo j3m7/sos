@@ -58,7 +58,7 @@ its output in the log (#673). The design, with the decisions behind it, is
   quota are counted. A user's go to `cron.log` in their home through
   `cron_port_user_log(cred, home, line)` (`cron_file.c`: as the user, private, past 64 KB
   `cron.log.1`), and the board's log has the run's start and end only; a Lua task's prints and
-  `sos.log` go there too (`lua_host.c`'s `job_line()`). A line that can't be written is said
+  `sos.log` go there too (`script_host.c`'s `job_line()`). A line that can't be written is said
   once a run in the log and the entry's note.
 - **Notes.** `entry_t.note` (RAM; `note_t`): what an entry's owner reads in `cron` and `cron
   status` of a run that didn't happen: switched off after a crash, skipped (running, waiting,
@@ -85,12 +85,12 @@ its output in the log (#673). The design, with the decisions behind it, is
   command parses them, #1137), with the file tested the same way. The probe is made at `cron add`,
   not when the table loads: a file unmarked later fails at its run and says so in the log.
 - **Lua tasks.** No runner shell: `cron_port_lua_start()` starts the script as `lua -b` does,
-  with the line's options and the entry's user (`lua_host_start_bg(..., uid, name, ...)`:
+  with the line's options and the entry's user (`script_host_start_bg(..., uid, name, ...)`:
   a user's script has their credential and home; root's stays "nobody", as `lua -b` from root,
   and is the schedule's for `sos.reboot`; its log lines are tagged `cron <n>`; `-p` on
   a board without PSRAM is refused there, and logged as a refused run), and each pass asks its
-  state by handle (`lua_host_bg_state()`). The limit and `cron stop` ask it to stop
-  (`lua_host_bg_stop()`, as `core1 stop`); the task ends once the script has, or 30 s later
+  state by handle (`script_host_bg_state()`). The limit and `cron stop` ask it to stop
+  (`script_host_bg_stop()`, as `core1 stop`); the task ends once the script has, or 30 s later
   (`CRON_LUA_GRACE_S`) cron lets the script go, logged and recorded as failed, so a script stuck
   in a long C call doesn't hold the schedule. The tag goes into `start_job()`, set before core 1
   starts, so the first lines carry it.

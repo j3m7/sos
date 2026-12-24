@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// Core 1 as core 0 sees it, for a host program with the real src/lua/lua_host.c: the runner's calls
+// Core 1 as core 0 sees it, for a host program with the real src/script/script_host.c: the runner's calls
 // (core/core1.h) with a task that never runs, and what the task writes. This is the only place outside
-// src/ that writes the shared state (lua/lua_bridge.h), so a test says what core 1 does, not where.
+// src/ that writes the shared state (script/script_bridge.h), so a test says what core 1 does, not where.
 
 #ifndef SOS_FAKE_CORE1_H
 #define SOS_FAKE_CORE1_H

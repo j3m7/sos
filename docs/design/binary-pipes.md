@@ -450,7 +450,7 @@ to `gzip` or `sha256sum` once phase 1 and 2 land, with no Lua change.
 
 Reading a pipe from a script was left for later and built in #378 (#336), as `sos.stdin.read([n])`
 and `sos.stdin.lines()` (docs/lua.md). `lua` has `SHELL_STDIN`; core 1 asks with a new request,
-`LR_STDIN`, through the existing mailbox, and core 0 answers it from `lua_step()`, the script's
+`LR_STDIN`, through the existing mailbox, and core 0 answers it from `job_step()`, the script's
 own job step, where `shell_read_in()` knows the script is the command reading the pipe (with
 nothing there yet, the request waits for the next pass). This replaced the second core-1 ring
 first sketched here: the request's 4 KB data buffer serves instead. A failed input gives

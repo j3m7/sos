@@ -357,6 +357,10 @@ void shell_run_job(shell_t *sh, shell_job_fn step, void *arg) {
     job_arg = arg;
 }
 
+void shell_ahead_drop(shell_t *sh) {
+    memset(&sh->ahead, 0, sizeof(sh->ahead));
+}
+
 void shell_ask(shell_t *sh, const char *prompt, bool secret, shell_answer_fn answer, void *arg) {
     (void)sh;
     (void)prompt;
@@ -557,8 +561,11 @@ static void start_add(shell_t *who) {
 
 // `holder` has its question open (the stand-in shell_ask() kept it in `asked`).
 static void open_question(shell_t *holder) {
+    holder->ahead.len = 1;                  // typed during the job: dropped before the question
+    holder->ahead.lost = true;
     start_add(holder);
     CHECK(!job && asked);
+    CHECK(!holder->ahead.len && !holder->ahead.lost);
     holder->ask.fn = asked;
     holder->ask.arg = asked_arg;
     nth_clear();

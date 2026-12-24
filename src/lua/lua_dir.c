@@ -11,7 +11,7 @@
 #include "lauxlib.h"
 
 #include "core/core1_statics.h"
-#include "lua/lua_bridge.h"
+#include "script/script_bridge.h"
 
 #define DIR_ITER "sos.dir.iter"             // registry: the iterator state's metatable
 
@@ -19,14 +19,14 @@ CORE1_STATIC_LUA static lua_dir_page_fn page_fn;
 CORE1_STATIC_LUA static lua_dir_close_fn close_fn;
 
 typedef struct {
-    char path[LUA_PATH_MAX];
+    char path[SCRIPT_REQ_PATH_MAX];
     uint64_t resume;                        // where the next page starts (fs_dir_tell())
     uint32_t id;                            // the directory's identity
     bool done;                              // the directory's end was reached
     bool closed;                            // the loop ended early: no more pages
     uint32_t at, len;                       // the next entry in `page`, the bytes there
     int64_t left;                           // entries left in `page`
-    uint8_t page[LUA_REQ_DATA];
+    uint8_t page[SCRIPT_REQ_DATA];
 } dir_iter_t;
 
 // Push entry p ({name=, size=, dir=}) and return the one after it.
@@ -60,7 +60,7 @@ static void next_page(lua_State *L, dir_iter_t *it) {
         return;
     }
     if (len > sizeof(it->page))
-        len = sizeof(it->page);             // can't happen: a page is at most LUA_REQ_DATA
+        len = sizeof(it->page);             // can't happen: a page is at most SCRIPT_REQ_DATA
     memcpy(it->page, data, len);
     it->len = len;
     it->at = 0;

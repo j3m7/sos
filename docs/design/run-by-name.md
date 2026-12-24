@@ -7,7 +7,7 @@ rewrite at the four "unknown command" places, `/var/bin` in the layout, Lua's li
 `pipe.c`, `sub_check_name()` and `shell_line_unknown_word()` in `shell_core.c`, `add_check` in
 `cron.c`; `which`, Tab and `help`: `byname_which()` and `byname_names()` in `byname.c`, the card's
 side in `byname_fs.c`, `complete.c`; step 4: `/var/apps` in the layout, `~/lib` in `lua_script_path()`
-and `job_home()` in `lua_host.c`). It lets a Lua app or a shell script be started by
+and `job_home()` in `script_host.c`). It lets a Lua app or a shell script be started by
 its name, as a command, instead of `lua /path/to/app.lua`. It builds on
 [permissions.md](permissions.md) (owners, modes and the execute flag, all built) and meshes with
 [groups.md](groups.md) (the runtime gates, built): the first line that names Lua names Lua's
@@ -123,7 +123,7 @@ read fails here, with the file system's reason):
 - **It turns into the long form**, and the long form does everything else: the line becomes
   `lua <resolved path> <words...>` (or `sh <path>`) and goes through `shell_execute()` again,
   so every rule of those commands holds as it does today, with no second copy: the execute flag
-  and read (`may_run()` in `lua_host.c`; `script_fs.c` for `sh`), `arg[0]` and `...`, Ctrl-C,
+  and read (`may_run()` in `script_host.c`; `script_fs.c` for `sh`), `arg[0]` and `...`, Ctrl-C,
   `>`, `time`, `&`, jobs, the script's own directory in front of `package.path`, `lua ps`.
   Patterns after the name arrive as typed, as they do for `lua` (`man lua`).
 - **The rewritten words live in a function of their own** (`SHELL_WORDS_MAX + 5` pointers and
@@ -175,7 +175,7 @@ The lookup is one function, called where the shell meets a word it doesn't know:
 ## 6. With groups: who may run a Lua app
 
 The by-name form ends in `lua <file>`, so it goes through `start_job()`
-([src/lua/lua_host.c](../../src/lua/lua_host.c)), where groups.md §5.1 tests the gate, with the
+([src/script/script_host.c](../../src/script/script_host.c)), where groups.md §5.1 tests the gate, with the
 starter's credential. Once the gates are built:
 
 - **A user who may not execute `/sys/bin/lua` runs no Lua at all**, by any route: `plot`,
@@ -300,7 +300,7 @@ return main(...)
    After a `|` Tab offers Lua apps, which fell out of the same code.
 4. **Multi-file apps and users' modules** (§7): `/var/apps` in the layout, `~/lib` in a user's
    `package.path`. **Built.** `CARD_APPS` in `stage.c`'s layout (root 0755; the repair makes it on
-   a card without it). `lua_job.home` is `/home/<name>` of the user the script runs as when
+   a card without it). `script_job.home` is `/home/<name>` of the user the script runs as when
    that home is theirs (`files_home_dir()`, the rule `cd` and the search of `bin` use), else
    empty; `job_home()` sets it at the start, `lua_script_path(L, path, home)` puts
    `<home>/lib/?.lua;<home>/lib/?/init.lua` after the script's directory. Every route follows

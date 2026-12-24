@@ -6,7 +6,7 @@
 // src/files/samepath.c compares the source and the destination by what the card says they name; mv
 // (src/files/files.c) and SFTP rename (src/ssh/sftp_fs.c), run here for real, refuse a directory
 // moved into itself, a file onto itself and a path past the buffers before the card sees them.
-// sos.rename (src/lua/lua_host.c, core 0) asks the same samepath_move(); it has no host build.
+// sos.rename (src/script/script_host.c, core 0) asks the same samepath_move(); it has no host build.
 // Every lookup is the caller's credential's (permissions.md §8).
 //
 // Both cards keep ext4's rules: a name is its bytes, so another case or a trailing dot names

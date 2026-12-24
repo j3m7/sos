@@ -373,7 +373,7 @@ static inline void chat_deliver(shell_t *sh) { (void)sh; }
 ```
 
 As built in phase 3: no stand-in header was needed yet. Each crossing call turned out to sit
-in a file that has other `#if`s for the same feature (`main.c`, `shell.c`, `lua_host.c`), and
+in a file that has other `#if`s for the same feature (`main.c`, `shell.c`, `script_host.c`), and
 the `#if` at the call reads better there than a function that silently does nothing. The table
 below stays the plan for phase 4's features, whose calls are more spread out (`chat_*`).
 
@@ -385,7 +385,7 @@ The list should stay short; each stand-in has an obvious "nothing" answer:
 | `chat_register()`, `chat_deliver()`, `chat_name()`, `chat_peers()`, `chat_wall_from()` | main loop, `shell.c`, `ssh/`, Lua | no-op, `""`, 0 |
 | `shell_page()`, `shell_page_growing()` (pager) | `shell_core.c` | print the text to the terminal, as without `\| more` |
 | `sshd_poll()`, `sshd_running()`, `sshd_info()` | main loop, `script_health.c` | no-op, `false` |
-| `lua_host_poll()`, the running job (`lua_job`) | main loop, `shell.c` (`mem`), `health_board.c`, `bgcheck_board.c` | no-op, none |
+| `script_host_poll()`, the running job (`script_job`) | main loop, `shell.c` (`mem`), `health_board.c`, `bgcheck_board.c` | no-op, none |
 | `timesync_*` | `logfile_board.c`, `history_board.c`, `bgcheck_board.c`, `tls/`, Lua | stays: time is not optional |
 
 Anything larger than a stand-in belongs inside the feature. Two specific inversions:
@@ -396,7 +396,7 @@ Anything larger than a stand-in belongs inside the feature. Two specific inversi
 - **`core/health.c` writes a Lua table** (`health_lua_table()`), and `core/health.h` includes
   `lua/lua_info.h` for its writer type, so every file that includes `health.h` pulls in a Lua
   header. The function moves to `script/script_health.c`, which already exists, reading the results
-  through a plain iterator in `health.h`; `lua_info_t` leaves `health.h` with it, and `core`
+  through a plain iterator in `health.h`; `script_info_t` leaves `health.h` with it, and `core`
   no longer includes from `lua`.
 
 ### 4.5 Lua
@@ -707,7 +707,7 @@ other ranges; leave those out too.
   (`install` without HTTP says so and points at copying the files), the health table
   (`crypto-ssh` with SSH or TLS, `hostkey`, `wifi`, `net-pools`, `core1`) and its dump
   dispatchers, `lua/lua_core1.c` (`sos.http`, `sos.wifi`, `sos.net`, `sos.ping`, `sos.ssh`,
-  `sos.tls`), `lua/lua_host.c` (their serving on core 0), `script/script_health.c`.
+  `sos.tls`), `script/script_host.c` (their serving on core 0), `script/script_health.c`.
 - Boards (§4.8): `core/board.c` (`board_led_set()`: the Wi-Fi chip's GPIO, `PICO_DEFAULT_LED_PIN`,
   or nothing), and `core/sensors_board.c`'s plain Pico 2 branch (GPIO 24 for USB power, GPIO 29
   for VSYS, no lock). A Pico 2 W without NET doesn't drive the Wi-Fi chip, so it has no LED and
