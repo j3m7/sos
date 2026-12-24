@@ -45,7 +45,7 @@ void tls_error_format(char *out, size_t cap, const char *what, int err, int aler
                       bool handshake, bool tls13_only);
 
 // A name from a certificate (n bytes, or up to a NUL) as one line of text, cut to fit cap: a line
-// break, a tab or another control character is '?'. Other bytes are as they came.
+// break, a tab or another ASCII control character is '?'. Other bytes are as they came.
 void tls_name_text(char *out, size_t cap, const char *s, size_t n);
 
 #endif
