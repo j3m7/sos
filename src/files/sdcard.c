@@ -2776,6 +2776,24 @@ static block_dev_err_t fault_fire(sd_card_t *c, sdfault_action_t a, uint32_t sec
     return SD_BLOCK_DEVICE_ERROR_WRITE;
 }
 
+// The driver's hooks (lib/sdcard's sd_card_spi.c), around each block it sends the card.
+bool sd_block_cut_hook(void);
+void sd_block_cut_done(bool was_cut);
+bool sd_block_cut_hook(void) {
+    return sdfault_cut();
+}
+void sd_block_cut_done(bool was_cut) {
+    uint32_t at, blocks;
+    bool reset;
+    sdfault_cut_state(&at, &blocks, &reset);
+    if (was_cut && reset)
+        fault_test_reset_block(blocks); // the card stays powered, inside the block
+    sd_log(SOS_LOG_DAEMON | SOS_LOG_WARNING, was_cut
+           ? "sd: fault: block %lu cut short on purpose (sd fault)"
+           : "sd: fault: block %lu not cut: its transfer had ended; arm it again (sd fault)",
+           (unsigned long)blocks);
+}
+
 static bool fault_count(const char *s, uint32_t *n) {
     size_t len = s ? strlen(s) : 0;
     if (!len || len > 9 || strspn(s, "0123456789") != len)
@@ -2794,8 +2812,14 @@ static void fault_show(shell_t *sh) {
     if (read_at)
         shell_printf(sh, "armed: read %lu fails; %lu since arming\n", (unsigned long)read_at,
                      (unsigned long)reads);
+    uint32_t cut_at, blocks;
+    bool reset;
+    sdfault_cut_state(&cut_at, &blocks, &reset);
+    if (cut_at)
+        shell_printf(sh, "armed: block %lu cut short%s; %lu sent since arming\n",
+                     (unsigned long)cut_at, reset ? ", then a reset" : "", (unsigned long)blocks);
     if (!f->counting) {
-        if (!read_at)
+        if (!read_at && !cut_at)
             shell_printf(sh, "no fault armed\n");
         return;
     }
@@ -2808,7 +2832,7 @@ static void fault_show(shell_t *sh) {
                      (unsigned long)f->at, (unsigned long)f->writes);
 }
 
-// `sd fault [fail <N>|reboot <N>|read <N>|off]`.
+// `sd fault [fail <N>|reboot <N>|read <N>|cut <N>|cut-reboot <N>|off]`.
 static void cmd_fault(shell_t *sh, const char *what, const char *count) {
     if (!shell_is_root(sh)) {
         shell_refuse_root(sh, "sd fault");           // `&&` doesn't go on (#542)
@@ -2837,12 +2861,25 @@ static void cmd_fault(shell_t *sh, const char *what, const char *count) {
                "(test command)", (unsigned long)n);
         return;
     }
+    if (what && (!strcmp(what, "cut") || !strcmp(what, "cut-reboot")) && !extra) {
+        bool reset = !strcmp(what, "cut-reboot");
+        if (!fault_count(count, &n) || !sdfault_arm_cut(n, reset)) {
+            shell_printf(sh, "usage: sd fault %s <N>  (N: 1 to %lu, counting blocks of 512 bytes "
+                             "sent to the card from now)\n", what, (unsigned long)SDFAULT_MAX_N);
+            return;
+        }
+        shell_printf(sh, "armed: block %lu from now is cut short%s\n", (unsigned long)n,
+                     reset ? ", and the board resets there" : "");
+        sd_log(SOS_LOG_DAEMON | SOS_LOG_NOTICE, "sd: fault: %s armed at block %lu (test command)",
+               what, (unsigned long)n);
+        return;
+    }
     sdfault_mode_t mode = !what ? SDFAULT_OFF
                         : !strcmp(what, "fail") ? SDFAULT_FAIL
                         : !strcmp(what, "reboot") ? SDFAULT_REBOOT : SDFAULT_OFF;
     if (mode == SDFAULT_OFF || extra || !fault_count(count, &n) || !sdfault_arm(mode, n)) {
-        shell_printf(sh, "usage: sd fault [fail <N>|reboot <N>|read <N>|off]  (N: 1 to %lu, "
-                         "counting card writes, or reads, from now)\n",
+        shell_printf(sh, "usage: sd fault [fail <N>|reboot <N>|read <N>|cut <N>|cut-reboot <N>|off]  "
+                         "(N: 1 to %lu, counting card writes, reads or blocks from now)\n",
                      (unsigned long)SDFAULT_MAX_N);
         return;
     }
@@ -2855,7 +2892,7 @@ static void cmd_fault(shell_t *sh, const char *what, const char *count) {
     sd_log(SOS_LOG_DAEMON | SOS_LOG_NOTICE, "sd: fault: %s armed at card write %lu (test command)",
            what, (unsigned long)n);
 }
-#define SD_USAGE_FAULT "|fault [fail N|reboot N|read N|off]|rbench [N|dir PATH]"
+#define SD_USAGE_FAULT "|fault [fail N|reboot N|read N|cut N|cut-reboot N|off]|rbench [N|dir PATH]"
 
 // --- `sd rbench`: where a directory sector's read time goes (#357 option 1), test builds only ---
 //

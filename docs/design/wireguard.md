@@ -106,8 +106,23 @@ WireGuard on the same LAN:
 | Reboot | answered again about 13 s later, 1 s after Wi-Fi joined |
 | Settings, the board's configuration too | kept over a reboot |
 
-An SSH login through the tunnel works (the user). Not tried: a Pico 2 W or 150 MHz, a peer across
-the internet, and a run of many hours. The longest renewal test is the host's 20 minutes (§3.1).
+A Pico 2 W at 150 MHz, the same day, against the same kind of peer; 3 MB files by SFTP, 2 to 3 MB by
+`fetch`:
+
+| Case | Tunnel | Direct |
+|---|---|---|
+| Ping, 30 | 12 ms on average, none lost | |
+| SFTP to the board | 179 KB/s | 284 KB/s |
+| SFTP from the board | 143 KB/s | 185 KB/s |
+| `fetch` to the card | 82 KB/s | 85 KB/s |
+
+Files and hashes were right, no packet was refused or lost to a full queue, and the tunnel took
+21.5 KB of heap. `fetch` is slow there without the tunnel too: 444 KB/s into a pipe, so the card's
+writes take the time. With the tunnel's subnet set to the LAN's own, the board got its lease after a
+reboot and was reached by SSH (§5.4).
+
+SSH logins and SFTP through the tunnel work on both boards. Not tried: a peer across the internet,
+and a run of many hours. The longest renewal test is the host's 20 minutes (§3.1).
 
 ## 4. Cost
 

@@ -306,6 +306,12 @@ static void swap_rows(lua_State *L, int i, int j) {
     lua_rawseti(L, 1, j + 1);           // a[j] = the old a[i]
 }
 
+// indx[1..n] = piv[0..n-1]. lu() calls it last.
+static void set_indx(lua_State *L, const vec_t *indx, const int *piv, int n) {
+    for (int j = 0; j < n; j++)
+        vseti(L, indx, j + 1, piv[j]);
+}
+
 static int check_n(lua_State *L, int arg) {
     lua_Integer n = luaL_checkinteger(L, arg);
     luaL_argcheck(L, n >= 1 && n <= MAX_N, arg, "n must be from 1 to 100000");
@@ -316,6 +322,7 @@ static int check_n(lua_State *L, int arg) {
 static int lu_floats(lua_State *L, int n, const vec_t *indx) {
     float **rows = (float **)lua_newuserdatauv(L, (size_t)n * sizeof(float *), 0);
     float *vv = (float *)lua_newuserdatauv(L, (size_t)n * sizeof(float), 0);
+    int *piv = (int *)lua_newuserdatauv(L, (size_t)n * sizeof(int), 0);
     get_frows(L, n, rows);
 
     for (int i = 0; i < n; i++) {
@@ -351,9 +358,10 @@ static int lu_floats(lua_State *L, int n, const vec_t *indx) {
             rows[j] = t;
             vv[imax] = vv[j];
         }
-        vseti(L, indx, j + 1, imax + 1);
+        piv[j] = imax + 1;
         float *rj = rows[j];
         if (rj[j] == 0.0f) {
+            set_indx(L, indx, piv, j + 1);
             lua_pushnil(L);
             lua_pushfstring(L, "singular matrix (column %d)", j + 1);
             return 2;
@@ -372,6 +380,7 @@ static int lu_floats(lua_State *L, int n, const vec_t *indx) {
             }
         }
     }
+    set_indx(L, indx, piv, n);
     lua_pushvalue(L, 3);
     return 1;
 }
@@ -411,7 +420,9 @@ static int solve_floats(lua_State *L, int n, const vec_t *indx, const vec_t *b) 
 // sos.la.lu(a, n [, indx]): factors the n by n matrix a in place, with partial pivoting on
 // implicitly scaled rows, a later row winning a tie (XFOIL's LUDCMP, Numerical Recipes'
 // ludcmp). Rows are swapped as tables, not copied. indx[j] is the row swapped with row j at step
-// j. Returns indx (a new table if none is given), or nil and why for a singular matrix. The Lua:
+// j; it is written at the end, up to the step reached, so after an error or a stop it doesn't
+// describe the rows, which may be swapped already. Returns indx (a new table if none is given), or
+// nil and why for a singular matrix. The Lua:
 //
 //   for i = 1, n: vv[i] = 1 / max_j |a[i][j]|
 //   for j = 1, n:
@@ -433,6 +444,7 @@ static int l_lu(lua_State *L) {
         return lu_floats(L, n, &indx);
     Table **rows = (Table **)lua_newuserdatauv(L, (size_t)n * sizeof(Table *), 0);
     lua_Number *vv = (lua_Number *)lua_newuserdatauv(L, (size_t)n * sizeof(lua_Number), 0);
+    int *piv = (int *)lua_newuserdatauv(L, (size_t)n * sizeof(int), 0);
     get_rows(L, n, rows);
 
     for (int i = 0; i < n; i++) {
@@ -468,10 +480,11 @@ static int l_lu(lua_State *L) {
             rows[j] = t;
             vv[imax] = vv[j];
         }
-        vseti(L, &indx, j + 1, imax + 1);
+        piv[j] = imax + 1;
         Table *rj = rows[j];
         lua_Number pivot = rget(L, rj, (unsigned)j, j + 1);
         if (pivot == 0.0) {
+            set_indx(L, &indx, piv, j + 1);
             lua_pushnil(L);
             lua_pushfstring(L, "singular matrix (column %d)", j + 1);
             return 2;
@@ -492,6 +505,7 @@ static int l_lu(lua_State *L) {
             }
         }
     }
+    set_indx(L, &indx, piv, n);
     lua_pushvalue(L, 3);
     return 1;
 }
@@ -613,7 +627,8 @@ static int l_sub(lua_State *L) {
             }
             return 0;
         }
-        for (lua_Integer l = i0; l <= i1; l++) {
+        for (lua_Unsigned u = 0, len = range_len(i0, i1); u < len; u++) {
+            lua_Integer l = i0 + (lua_Integer)u;
             float rl = fget(L, &r, l);
             float fs = ft[0] * fget(L, &m[0], l);
             if (pairs > 1) {
@@ -626,7 +641,8 @@ static int l_sub(lua_State *L) {
         }
         return 0;
     }
-    for (lua_Integer l = i0; l <= i1; l++) {
+    for (lua_Unsigned u = 0, len = range_len(i0, i1); u < len; u++) {
+        lua_Integer l = i0 + (lua_Integer)u;
         lua_Number rl = vget(L, &r, l);
         lua_Number s = t[0] * vget(L, &m[0], l);
         if (pairs > 1) {
@@ -674,7 +690,8 @@ static int l_comb(lua_State *L) {
             }
             return 0;
         }
-        for (lua_Integer l = i0; l <= i1; l++) {
+        for (lua_Unsigned u = 0, len = range_len(i0, i1); u < len; u++) {
+            lua_Integer l = i0 + (lua_Integer)u;
             float fs = fc[0] * fget(L, &v[0], l);
             for (int k = 1; k < pairs; k++)
                 fs = fs + fc[k] * fget(L, &v[k], l);
@@ -683,7 +700,8 @@ static int l_comb(lua_State *L) {
         }
         return 0;
     }
-    for (lua_Integer l = i0; l <= i1; l++) {
+    for (lua_Unsigned u = 0, len = range_len(i0, i1); u < len; u++) {
+        lua_Integer l = i0 + (lua_Integer)u;
         lua_Number s = c[0] * vget(L, &v[0], l);
         for (int k = 1; k < pairs; k++)
             s = s + c[k] * vget(L, &v[k], l);

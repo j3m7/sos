@@ -942,8 +942,10 @@ or resets the board just before one, the nearest thing to a power cut that can b
 | `sd fault fail <N>` | Card write N from now returns an error, and its data isn't written. Later writes go through. |
 | `sd fault reboot <N>` | The board resets before card write N from now reaches the card. |
 | `sd fault read <N>` | Card read N from now returns a CRC error, and the card isn't read: for the `sd-bus` health check ([health §9.9](design/health.md)). Counted apart from the writes. |
+| `sd fault cut <N>` | Block N (512 bytes) sent to the card from now has its DMA stopped part way, as a transfer that doesn't complete is (#1118). What the driver and the card do next is real. If the transfer had already ended, the log says "not cut": arm it again. |
+| `sd fault cut-reboot <N>` | The same, and the board resets at once, the card left inside the block with its power on. The next boot says "'sd fault cut-reboot' fired inside block N". |
 | `sd fault` | What's armed, or what fired, and the card writes counted since arming. |
-| `sd fault off` | Disarms both and stops counting. |
+| `sd fault off` | Disarms them all and stops counting. |
 
 N is 1 to 100000000; 1 is the next write. Arming again replaces what was armed and restarts
 the count. These commands are root's: the console, or `ssh root@<host>`.
@@ -1728,6 +1730,12 @@ encoding, charset, HTML, safe step) is compared whole vs pieces. It aborts unles
 - `mime_save_name()` passes `path_name_check()` as one component of at most 100 bytes.
 
 `FMM_DEBUG=1` prints the parts.
+
+`lua_la` calls `sos.la` (`src/lua/lua_la.c`) as any script can. The input is a program over eight
+slots: it makes tables, `floats` vectors and matrices, puts one inside another, drops them, and
+calls every function with them, so rows are short, shared, missing or of mixed kinds, one object
+is several arguments, and sizes and ranges reach the integers' ends. The sanitizers are the
+check: the results' bits are `test_lua_la`'s. `FLA_DEBUG=1` prints each operation and its error.
 
 ```sh
 just fuzz nts_ntp 300        # five minutes; needs clang

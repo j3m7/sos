@@ -70,7 +70,7 @@ static void mapped_of(const browse_t *b, const row_t *r, char *out, size_t cap) 
     out[0] = '\0';
     if (r->inbox)
         return;
-    if (r->item < 0) {
+    if (r->item < 0 || !b->list) {
         snprintf(out, cap, "%s", b->pool + r->off);
         return;
     }
@@ -82,7 +82,7 @@ static void mapped_of(const browse_t *b, const row_t *r, char *out, size_t cap) 
 static void shown_of(const browse_t *b, const row_t *r, char *out, size_t cap) {
     if (r->inbox) {
         snprintf(out, cap, "INBOX");
-    } else if (r->item < 0) {
+    } else if (r->item < 0 || !b->list) {
         if (!mail_folder_unmap(b->pool + r->off, out, cap))
             snprintf(out, cap, "%s", b->pool + r->off);
     } else {

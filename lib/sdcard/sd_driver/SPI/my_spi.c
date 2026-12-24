@@ -238,6 +238,16 @@ bool __not_in_flash_func(spi_transfer_wait_complete)(spi_t *spi_p, uint32_t time
 
         dma_channel_abort(spi_p->rx_dma);
         dma_channel_abort(spi_p->tx_dma);
+
+        // Changed by SOS (lib/sdcard/SOS-CHANGES.md): what the stopped DMA left in the SPI is
+        // cleared, so that the next byte read is the next byte's answer: the bytes still to be
+        // sent (at most the FIFO's 8), what was received, and the overrun flag.
+        start = millis();
+        while (spi_is_busy(spi_p->hw_inst) && millis() - start < 2)
+            tight_loop_contents();
+        for (unsigned i = 0; i < 16 && spi_is_readable(spi_p->hw_inst); i++)
+            (void)spi_get_hw(spi_p->hw_inst)->dr;
+        spi_get_hw(spi_p->hw_inst)->icr = SPI_SSPICR_RORIC_BITS;
     }
     // Return true if the transfer is complete and the SPI peripheral is in a good state
     return !(timed_out || !spi_ok);

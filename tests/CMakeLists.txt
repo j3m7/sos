@@ -1753,6 +1753,20 @@ target_include_directories(test_sd_write_retry PRIVATE ${CMAKE_CURRENT_BINARY_DI
     ${SDCARD_DIR}/include)
 add_test(NAME sd_write_retry COMMAND test_sd_write_retry)
 
+# The library's sd_card_spi.c and sd_spi.c whole, over a card that sees every byte of the SPI: what
+# is left after a block of a write is abandoned part way, and after a board reset inside one (#1118).
+# -funsigned-char: as on ARM (sd_wait_ready() compares a plain char with 0xFF).
+add_executable(test_sd_recover test_sd_recover.c ${SDCARD_SPI_C}
+    ${SDCARD_DIR}/sd_driver/SPI/sd_spi.c ${SDCARD_DIR}/sd_driver/sd_timeouts.c
+    ${SDCARD_DIR}/src/crc.c ${SDCARD_DIR}/src/util.c)
+target_include_directories(test_sd_recover SYSTEM PRIVATE stubs/sdspi
+    ${SDCARD_DIR}/sd_driver ${SDCARD_DIR}/sd_driver/SPI ${SDCARD_DIR}/include)
+set_source_files_properties(${SDCARD_SPI_C} ${SDCARD_DIR}/sd_driver/SPI/sd_spi.c
+    ${SDCARD_DIR}/sd_driver/sd_timeouts.c ${SDCARD_DIR}/src/crc.c ${SDCARD_DIR}/src/util.c
+    PROPERTIES COMPILE_OPTIONS "-w;-funsigned-char")
+target_compile_definitions(test_sd_recover PRIVATE USE_DBG_PRINTF=1)
+add_test(NAME sd_recover COMMAND test_sd_recover)
+
 # The library's read entry, sd_read_blocks(), cut out the same way (SOS's change: a multi-block
 # read never takes in the card's last sector, #1293), run by tests/test_sd_read_end.c against a
 # card whose read-ahead past its end spoils the stop, as dev-3's SDU1 does.
@@ -2423,6 +2437,8 @@ if (TARGET lua_host)                                # sos.json.decode: what HTTP
     if (SOS_FUZZ)
         target_link_libraries(fuzz_json PRIVATE lua_host)
     endif()
+    sos_fuzz(lua_la ${SOS_ROOT}/src/lua/lua_la.c)       # sos.la: every call a script can make
+    sos_fuzz_use(lua_la LINK lua_host)
 endif()
 sos_fuzz(words ${SOS_ROOT}/src/shell/words.c ${SOS_ROOT}/src/shell/glob.c)
 sos_fuzz(mail_account ${SOS_ROOT}/src/mail/account.c ${SOS_ROOT}/src/mail/draft.c)
