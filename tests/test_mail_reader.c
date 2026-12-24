@@ -2618,7 +2618,7 @@ TEST(semicolon_s_moves_the_tagged_and_semicolon_u_takes_them_back) {
     CHECK(says("4 moved; the server follows at the next sync"));
     keys("$");
     job_ends();
-    CHECK(strstr(t_line(t_rows - 1), "4 moved") || strstr(t_line(t_rows - 1), "gone"));
+    CHECK(strstr(t_line(t_rows - 1), "4 moved") != NULL);
     CHECK_EQ(reader_imap.n, 1u);
     keys("q");
     nothing_left();
@@ -2668,6 +2668,7 @@ TEST(picking_a_folder_refuses_in_words_and_changes_nothing) {
     CHECK(mail_lock_take());
     keys("\r");
     CHECK(says("busy: a mail command is running in another shell"));
+    CHECK(targets_are(""));
     mail_lock_release();
     keys("sj");                                         // the folder reset while it is chosen
     state_uv = UV + 1;
@@ -2701,6 +2702,96 @@ TEST(picking_a_folder_refuses_in_words_and_changes_nothing) {
     CHECK(!shell_raw_mode(&sh));
     nothing_left();
     state_uv = UV;
+}
+
+static unsigned dir_count(const char *dir, char name[64]);
+
+// Another shell's sync saves a list without the open folder while a key's change is being decided on:
+// refused, as no sync could send it and the card has the only copy.
+TEST(a_folder_lost_by_the_server_meanwhile_is_not_changed) {
+    static const char *const how[] = {"s\r", "t;s\r", "\rd", "\rN", "\rF"};
+    for (unsigned i = 0; i < 5; i++) {
+        fresh();
+        folder(2);
+        other_folder(".Old", 3, 3);
+        folder_list("0008 2f INBOX\n0008 2f Old\n");
+        run_mail("mail");
+        keys("cj\r");
+        CHECK(shows(t_rows - 1, "work Old"));
+        const char *last = how[i] + strlen(how[i]) - 1;
+        for (const char *k = how[i]; k < last; k++) {
+            char one[2] = {*k, 0};
+            keys(one);
+        }
+        folder_list("0008 2f INBOX\n");
+        char one[2] = {*last, 0};
+        keys(one);
+        many_ends();
+        CHECK(says("it can only be read"));
+        CHECK(!lock_held());
+        CHECK_EQ(dir_count(MAILDIR "/.Old/cur", NULL), 3u);
+        CHECK(targets_are(""));
+        CHECK(!shows(0, "M") && row_with("N  D") < 0);
+        keys("q");
+        nothing_left();
+    }
+}
+
+TEST(s_from_an_open_message_picks_and_a_bad_targets_file_refuses) {
+    fresh();
+    folder(3);
+    folder_list(THREE_FOLDERS);
+    run_mail("mail");
+    keys("j\r");
+    CHECK(row_with("Body of message 2") >= 0);
+    keys("s");
+    CHECK(shows(t_rows - 1, "work: move to"));
+    keys("j\r");
+    CHECK(says("moved to Archive") && shows(1, " M") && state_rec(2)->state == MAIL_REC_MOVE);
+    CHECK_EQ(put_mine(STATES "/folders", "a\nb", 3), FS_OK);     // its last line is cut
+    keys("kks\r");
+    CHECK(says("the move targets file isn't valid"));
+    keys("t;s\r");
+    many_ends();
+    CHECK(says("the move targets file isn't valid"));
+    CHECK(!lock_held() && stub_holders == 0);
+    CHECK_EQ(state_rec(3)->state, MAIL_REC_STORED);
+    keys("q");
+    nothing_left();
+}
+
+// `;s` ended at any pass, by Ctrl-C or the card: nothing moved, or all of it.
+TEST(a_tagged_move_stopped_at_any_pass_is_none_or_all) {
+    for (unsigned how = 0; how < 2; how++)
+        for (unsigned passes = 0; passes < 9; passes++) {
+            fresh();
+            folder(5);
+            folder_list(THREE_FOLDERS);
+            run_mail("mail");
+            keys("T;sj");
+            poll("\r");
+            for (unsigned i = 0; i < passes; i++)
+                poll(NULL);
+            if (how == 0) {
+                poll(CTRLC);
+                CHECK(!lock_held());
+            } else {
+                mounted = false;
+                unsigned writes = fs_mem_calls(FS_MEM_WRITE);
+                settle();
+                CHECK_EQ(fs_mem_calls(FS_MEM_WRITE), writes);
+                mounted = true;
+            }
+            idle();
+            CHECK(!lock_held() && stub_holders == 0);
+            unsigned moved = 0;
+            for (uint32_t u = 1; u <= 5; u++)
+                moved += (state_rec(u)->state & MAIL_REC_MOVE) != 0;
+            CHECK(moved == 0 || moved == 5);
+            CHECK(moved || count_cur() == 5);
+            keys("q");
+            nothing_left();
+        }
 }
 
 // The server's name goes in the targets file, whatever the delimiter or the encoding; a name no sync
@@ -3430,8 +3521,9 @@ TEST(a_move_with_the_lock_taken_no_network_no_memory_or_the_card_out_says_why) {
     CHECK(says("mail move") || says("connect") || says("memory"));
     reader_net_open_fails = false;
     low_memory = true;
-    keys("s");                                          // not even to look for a folder list
-    CHECK(says("not enough free memory to list the folders"));
+    keys("s" ERASE "Archive\r");
+    job_ends();
+    CHECK(says("not enough free memory"));
     low_memory = false;
     CHECK(row_with("Subject 2") >= 0 && !(state_rec(2)->state & MAIL_REC_MOVE));
     mounted = false;                                    // the card out: nothing is asked of it
@@ -4679,6 +4771,9 @@ TEST_MAIN(
     RUN(a_move_to_a_folder_the_server_lost_waits_in_the_list_and_can_be_taken_back);
     RUN(picking_a_folder_refuses_in_words_and_changes_nothing);
     RUN(a_picked_folder_goes_by_its_server_name);
+    RUN(a_folder_lost_by_the_server_meanwhile_is_not_changed);
+    RUN(s_from_an_open_message_picks_and_a_bad_targets_file_refuses);
+    RUN(a_tagged_move_stopped_at_any_pass_is_none_or_all);
     RUN(the_browser_with_the_card_out_changed_or_short_of_memory);
     RUN(the_browser_and_the_keys_fit_over_the_account_list);
     RUN(new_mail_is_told_afresh_in_the_folder_changed_to);

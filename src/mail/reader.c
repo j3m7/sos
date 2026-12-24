@@ -159,6 +159,8 @@ typedef struct {
     browse_t *browse;               // the folder browser's, while it is on top
     enum {PICK_NONE, PICK_ONE, PICK_TAGGED} pick;   // it is open to choose where ask_uid, or the
                                     // tagged messages, move to
+    bool pick_tagged;               // chosen: what moves (else ask_uid), and the server's name for
+    char pick_name[IMAP_TOKEN_MAX + 1]; // where to, "" for nothing chosen: moved once it has closed
     char pick_last[MAIL_FOLDER_MAX + 1];    // the card name of the folder last moved to
     char title[TITLE_MAX + 1];      // "<account> <folder>"
     char empty[2][96];              // what the list says with no rows: two, as it keeps the pointer
@@ -397,6 +399,33 @@ static const char *refusal(const char *why) {
     return why;
 }
 
+static void look_up(reader_t *r);
+
+// Why the open folder may not be changed: no sync could send a change to a folder the server hasn't,
+// and this may be the only copy; nor is one made while that isn't known. NULL if it may.
+static const char *no_change(const reader_t *r) {
+    return r->standing == MAIL_FOLDER_GONE     ? NOT_ON_SERVER
+           : r->standing == MAIL_FOLDER_UNREAD ? MAIL_LIST_UNREAD
+                                               : NULL;
+}
+
+// The same by the list as it is on the card now: asked under the mail lock right before the change,
+// as another shell's sync may have saved a new list since the key was pressed, or a view was opened
+// over this one. (A sync holds the lock, so none does until the change is made.)
+static const char *no_change_now(reader_t *r) {
+    look_up(r);
+    return no_change(r);
+}
+
+// For a key, before it asks anything. False after saying why.
+static bool may_change(reader_t *r) {
+    if (r->standing == MAIL_FOLDER_UNREAD)
+        look_up(r);
+    if (no_change(r))
+        list_message(fslist_list(r->view), no_change(r));
+    return !no_change(r);
+}
+
 // Message `uid` changed as `key` says, under the mail lock for the call; `permanent`: a delete in
 // Trash, confirmed. The reason for a refusal goes to the message line; nothing else is printed.
 static void apply(reader_t *r, int key, uint32_t uid, bool permanent) {
@@ -411,9 +440,14 @@ static void apply(reader_t *r, int key, uint32_t uid, bool permanent) {
         list_message(l, "busy: a mail command is running in another shell");
         return;
     }
+    const char *why = key == 'u' ? NULL : no_change_now(r);
+    if (why) {
+        mail_lock_release();
+        list_message(l, why);
+        return;
+    }
     mail_change_t c = change_of(r);
     unsigned fl = mailbox_flags(r->mb, row);
-    const char *why;
     switch (key) {
     case 'd':
         why = permanent ? mail_change_delete_permanent(&c, uid, c.uidvalidity)
@@ -436,20 +470,6 @@ static void apply(reader_t *r, int key, uint32_t uid, bool permanent) {
     } else if (key == 'd' && mailbox_find(r->mb, uid, &row)) {
         list_goto(l, row + 1);          // on to the next, as mutt's `d` does; the last stays
     }
-}
-
-static void look_up(reader_t *r);
-
-// No sync could send a change to a folder the server hasn't, and this may be the only copy; nor is
-// one made while that isn't known. False after saying so.
-static bool may_change(reader_t *r) {
-    if (r->standing == MAIL_FOLDER_UNREAD)
-        look_up(r);
-    if (r->standing != MAIL_FOLDER_GONE && r->standing != MAIL_FOLDER_UNREAD)
-        return true;
-    list_message(fslist_list(r->view),
-                 r->standing == MAIL_FOLDER_GONE ? NOT_ON_SERVER : MAIL_LIST_UNREAD);
-    return false;
 }
 
 static void ask_move(reader_t *r);
@@ -590,6 +610,12 @@ static void start_many(reader_t *r, int key, bool permanent, const char *target)
     const char *why;
     if (!mail_lock_take()) {
         list_message(l, "busy: a mail command is running in another shell");
+        return;
+    }
+    why = key == 'u' ? NULL : no_change_now(r);
+    if (why) {
+        mail_lock_release();
+        list_message(l, why);
         return;
     }
     refresh(r);                         // the flags it goes by are the card's now, not the screen's
@@ -796,7 +822,7 @@ static void retarget(reader_t *r) {
 // What the saved folder list says of the folder, now that a sync may have written it. A folder it
 // has goes by the server's name from here on: one opened before the list had it went by the card's
 // name as shown, which the server may not know.
-static void look_up(reader_t *r) {
+static __attribute__((noinline)) void look_up(reader_t *r) {
     char name[IMAP_TOKEN_MAX + 1], shown[2 * TITLE_MAX];
     if (r->folder[0] && !r->mapped[0]) {
         r->standing = MAIL_FOLDER_UNKNOWN;
@@ -965,6 +991,10 @@ static void start_move(fshost_t *h, reader_t *r, const char *typed) {
     }
     if (unavailable(r, row)) {                  // deleted or moved meanwhile
         list_message(l, unavailable(r, row));
+        return;
+    }
+    if (no_change_now(r)) {
+        list_message(l, no_change(r));
         return;
     }
     const char *refused = shell_capture_call(r->sh, move_job, r, MOVE_CAPTURE);
@@ -1866,7 +1896,8 @@ static void browser_pick(fshost_t *h, fslist_t *v, reader_t *r, size_t i, bool s
 }
 
 // Message ask_uid moved to the server's folder `name`, which the next sync checks: no login.
-static void move_one(reader_t *r, const char *name, const char *shown) {
+static __attribute__((noinline)) void move_one(reader_t *r, const char *name) {
+    char shown[2 * TITLE_MAX];
     list_t *l = fslist_list(r->view);
     mail_change_t c = change_of(r);
     c.uidvalidity = r->ask_uv;          // as when `s` was pressed: a reset since refuses
@@ -1876,7 +1907,9 @@ static void move_one(reader_t *r, const char *name, const char *shown) {
         list_message(l, "busy: a mail command is running in another shell");
         return;
     }
-    const char *why = target_index(r, name, &target);
+    const char *why = no_change_now(r);
+    if (!why)
+        why = target_index(r, name, &target);
     if (!why)
         why = mail_change_move(&c, r->ask_uid, target);
     mail_lock_release();
@@ -1888,6 +1921,7 @@ static void move_one(reader_t *r, const char *name, const char *shown) {
     if (mailbox_find(r->mb, r->ask_uid, &row))
         list_goto(l, row + 1);          // on to the next, as `d` does; the last stays
     char msg[PROMPT_MSG_MAX];
+    mail_folder_display(name, strlen(name), shown, sizeof(shown));
     snprintf(msg, sizeof(msg), "moved to %.60s; the server follows at the next sync", shown);
     list_message(l, msg);
 }
@@ -1896,7 +1930,7 @@ static void move_one(reader_t *r, const char *name, const char *shown) {
 static __attribute__((noinline)) void browser_target(fshost_t *h, fslist_t *v, reader_t *r,
                                                      size_t i) {
     list_t *l = fslist_list(v);
-    char name[IMAP_TOKEN_MAX + 1], shown[2 * TITLE_MAX], mapped[MAIL_FOLDER_MAX + 1];
+    char name[IMAP_TOKEN_MAX + 1], mapped[MAIL_FOLDER_MAX + 1];
     if (card_of(r) == CARD_UNMOUNTED) {
         list_message(l, "the card isn't mounted (sd mount)");
         return;
@@ -1916,13 +1950,19 @@ static __attribute__((noinline)) void browser_target(fshost_t *h, fslist_t *v, r
         list_message(l, NOT_LISTED);
         return;
     }
-    browse_shown(r->browse, i, shown, sizeof(shown));
     snprintf(r->pick_last, sizeof(r->pick_last), "%s", mapped);
-    fshost_close(h, 0);
-    if (r->pick == PICK_TAGGED)
-        start_many(r, 's', false, name);
-    else
-        move_one(r, name, shown);
+    snprintf(r->pick_name, sizeof(r->pick_name), "%s", name);
+    r->pick_tagged = r->pick == PICK_TAGGED;
+    fshost_close(h, 's');                       // then moved_to(), with the browser's memory free
+}
+
+// The browser closed with a folder chosen: the move.
+static void moved_to(fshost_t *h, reader_t *r) {
+    if (card_ready(h, r) && r->pick_tagged)
+        start_many(r, 's', false, r->pick_name);
+    else if (card_of(r) == CARD_SAME)
+        move_one(r, r->pick_name);
+    r->pick_name[0] = '\0';
 }
 
 static void browser_open(fshost_t *h, fslist_t *v, void *arg, size_t i) {
@@ -1981,12 +2021,33 @@ static const fslist_client_t browser_client = {
 
 static const int browser_codes[] = {KEY_RIGHT, KEY_LEFT, CTRL_C, 0};
 
+static __attribute__((noinline)) bool no_list_file(const reader_t *r) {
+    char path[MAIL_SYNC_PATH_MAX];
+    fs_stat_t st;
+    if (!mail_path(MAIL_P_STATE, &r->ref, MAIL_FLIST_NAME, path, sizeof(path)))
+        return false;
+    fs_err_t err = fs_stat(r->ref.who, path, &st);
+    return err == FS_NOENT || err == FS_NOPATH || err == FS_NOTDIR;
+}
+
+// No sync has saved a list to pick from yet: one message goes where the user types.
+static void no_list(reader_t *r, int pick) {
+    if (pick == PICK_ONE)
+        ask_move(r);
+    else
+        list_message(fslist_list(r->view), "no folder list on the card yet: sync INBOX first");
+}
+
 // `pick`: to look at the folders (PICK_NONE), or to choose where messages move to.
 static void open_browser(fshost_t *h, reader_t *r, int pick) {
     list_t *l = fslist_list(r->view);
     char why[160];
     if (!card_ready(h, r))
         return;
+    if (pick && no_list_file(r)) {              // told before the browser asks for its memory
+        no_list(r, pick);
+        return;
+    }
     if (mail_admission(browse_open_need() + BROWSER_SRAM, 0, "to list the folders", why,
                        sizeof(why))) {
         list_message(l, why);
@@ -1996,10 +2057,7 @@ static void open_browser(fshost_t *h, reader_t *r, int pick) {
     r->browse = browse_open(&r->ref, &no);
     if (pick && r->browse && !browse_have_list(r->browse)) {    // no sync has saved one yet
         browser_closed(r, false);
-        if (pick == PICK_ONE)
-            ask_move(r);
-        else
-            list_message(l, "no folder list on the card yet: sync INBOX first");
+        no_list(r, pick);
         return;
     }
     list_source_t src = {.count = browser_count, .row = browser_row, .attr = browser_attr,
@@ -2165,6 +2223,8 @@ static void client_result(fshost_t *h, fslist_t *v, void *arg, int result) {
     if (r->editing) {                           // the editor was on top: how it ended
         r->editing = false;
         edited(h, r, result);
+    } else if (result == 's' && r->pick_name[0]) {      // the folder browser's
+        moved_to(h, r);
     } else if (result == 'J' || result == 'K') {
         neighbour(h, r, result == 'J');
     } else if (result == 'm') {

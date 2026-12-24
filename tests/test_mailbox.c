@@ -352,7 +352,8 @@ static void expect_window(size_t first, size_t n) {
             CHECK(has(i, want));
             CHECK(!has(i, "no summary"));
         } else {
-            CHECK(!has(i, want) && has(i, "(no summary: $ builds it)"));
+            CHECK(!has(i, want) && has(i, mailbox_deleted(mb, i) ? "(no summary)"
+                                                                 : "(no summary: $ builds it)"));
         }
     }
 }

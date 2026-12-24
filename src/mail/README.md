@@ -241,7 +241,7 @@ list's step compares it with the count at its last such read and reads the state
 its own `$`, once no job, question, typed prompt or running search is in the way. With a message
 open the list has no step, so it is read when the message closes. `tell_new()` then says how many
 messages are new, once the bottom line is free, counted from the last one told of. `s` opens
-the folder browser to pick from (`r->pick`), then `move_one()` puts the server's name in the targets
+the folder browser to pick from (`r->pick`); it closes first, giving its memory back, then `move_one()` puts the server's name in the targets
 file and marks the record, both under one hold of the mail lock, with the message's UID and the
 folder's UIDVALIDITY as they were when `s` was pressed, so a list that changed meanwhile moves the
 right message or refuses. There is no login: the sync finds out if the folder has gone, and the
@@ -254,7 +254,9 @@ pass keeps the summary of a deleted or moved record for that long.
 which points the open mailbox at the folder (`mailbox_retarget()`, nothing allocated) and starts
 the reader's own notes afresh; the browser then closes, with `$` as its result when the folder is
 to be synced. A folder the list doesn't name goes by its name as shown, only if that finds it and
-no other; `$` in it is refused, and in one the server no longer has, `d`, `s`, `N` and `F` too.
+no other; `$` in it is refused, and in one the server no longer has, `d`, `s`, `N` and `F` too: asked again under the
+mail lock right before each change (`no_change_now()`), as another shell's sync may have saved a new
+list since.
 `h` opens a page of the keys, over the list or a message.
 
 `t` and `T` tag messages: the mailbox keeps the UIDs (`mailbox_tag()`), over a reload, until the

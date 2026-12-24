@@ -742,6 +742,9 @@ void mailbox_row_text(const mailbox_t *mb, size_t row, char *out, size_t cap, si
         out[MAILBOX_FLAGS_W] = '*';                 // the column between the flags and the rest
     n = put_cell(out, cap, n, s ? s->from : "", lay.sender);
     // Not cached is not "no summary": no window covered the row, or its read failed.
-    const char *none = k < 0 ? "(summary not read)" : "(no summary: $ builds it)";
+    const char *none = k < 0 ? "(summary not read)"
+                       : r->state & (MAIL_REC_DELETE | MAIL_REC_MOVE)
+                           ? "(no summary)"             // the file it would be made from has gone
+                           : "(no summary: $ builds it)";
     list_cell(out, cap, n, s ? s->subject : none, lay.subject);
 }
