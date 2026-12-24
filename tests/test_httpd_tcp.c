@@ -636,13 +636,13 @@ TEST(at_boot) {
     CHECK(!httpd_running());
     logged[0] = '\0';
     httpd_boot();                                       // nothing saved: off, and nothing said
-    CHECK(!httpd_running() && !httpd_at_boot() && !logged[0]);
+    CHECK(!httpd_running() && httpd_at_boot() == HTTPD_BOOT_OFF && !logged[0]);
     CHECK(httpd_set_at_boot(false) == NULL && record_saves == 0);       // as it is: no write
     // Another feature's field is there, and stays through on and off.
     CHECK(featrec_put(record, &record_len, FEATREC_MAX, 900, "x", 1));
     size_t before = record_len, n;
     CHECK(httpd_set_at_boot(true) == NULL);
-    CHECK(httpd_at_boot() && !httpd_running() && record_saves == 1);
+    CHECK(httpd_at_boot() == HTTPD_BOOT_ON && !httpd_running() && record_saves == 1);
     CHECK(httpd_set_at_boot(true) == NULL && record_saves == 1);
     CHECK(featrec_get(record, record_len, 900, &n) && n == 1);
     radio = false;
@@ -661,15 +661,17 @@ TEST(at_boot) {
     end();
     // Not saved: the setting is as it was.
     record_why = "no memory";
-    CHECK(httpd_set_at_boot(false) == record_why && httpd_at_boot());
+    CHECK(httpd_set_at_boot(false) == record_why && httpd_at_boot() == HTTPD_BOOT_ON);
     record_why = NULL;
-    CHECK(httpd_set_at_boot(false) == NULL && !httpd_at_boot());
+    CHECK(httpd_set_at_boot(false) == NULL && httpd_at_boot() == HTTPD_BOOT_OFF);
     CHECK_EQ(record_len, before);
     // Not read at boot: said, and it isn't started. It may be on there, so `off` is saved.
     CHECK(httpd_set_at_boot(true) == NULL);
+    on_reset();                                         // as a start of the board: nothing known
     record_why = "no memory";
     httpd_boot();
     CHECK(!httpd_running() && strstr(logged, "no memory") != NULL);
+    CHECK(httpd_at_boot() == HTTPD_BOOT_UNKNOWN);
     record_why = NULL;
     int saves = record_saves;
     CHECK(httpd_set_at_boot(false) == NULL && record_saves == saves + 1);
@@ -680,12 +682,12 @@ TEST(at_boot) {
     httpd_boot();
     CHECK(!httpd_running() && strstr(logged, "doesn't open") != NULL);
     CHECK(httpd_set_at_boot(false) == NULL && record_saves == saves + 1);
-    CHECK(httpd_set_at_boot(true) == NULL && httpd_at_boot());
+    CHECK(httpd_set_at_boot(true) == NULL && httpd_at_boot() == HTTPD_BOOT_ON);
     // `config reset`: the record is erased (core/settings.c), and what is kept here goes too.
     httpd_boot();
     CHECK(httpd_running());
     on_reset();
-    CHECK(!httpd_running() && !httpd_at_boot());
+    CHECK(!httpd_running() && httpd_at_boot() == HTTPD_BOOT_OFF);
     CHECK_EQ(blocks, 0);
 }
 

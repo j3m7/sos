@@ -10,7 +10,8 @@ SYNOPSIS
 DESCRIPTION
     Serves files over plain HTTP on port 80 to anyone on the network, with
     no login. It is off until root starts it: 'httpd start' runs it until
-    the next boot, 'httpd on' now and at every boot, until 'httpd off'.
+    the next boot, 'httpd on' now and at every boot, until 'httpd off'. 'on'
+    needs a board that is set up; if it can't be saved, nothing changes.
 
         http://sos/~alice/plot.html   /home/alice/public_html/plot.html
         http://sos/plot.html          /var/www/plot.html

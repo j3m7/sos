@@ -20,7 +20,12 @@ void httpd_help(shell_t *sh) {
 }
 
 static void status(shell_t *sh) {
-    const char *boot = httpd_at_boot() ? "starts at boot" : "doesn't start at boot";
+    static const char *const says[] = {
+        [HTTPD_BOOT_OFF] = "doesn't start at boot",
+        [HTTPD_BOOT_ON] = "starts at boot",
+        [HTTPD_BOOT_UNKNOWN] = "start at boot unknown (dmesg says why)",
+    };
+    const char *boot = says[httpd_at_boot()];
     if (!httpd_running()) {
         shell_printf(sh, "not running, %s\n", boot);
         return;

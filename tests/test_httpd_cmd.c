@@ -44,10 +44,12 @@ void shell_job_failed(shell_t *sh) {
     failed = true;
 }
 
-static bool boot;
+static bool boot, unknown;
 static int saves;
 static const char *save_why;
-bool httpd_at_boot(void) { return boot; }
+httpd_boot_t httpd_at_boot(void) {
+    return unknown ? HTTPD_BOOT_UNKNOWN : boot ? HTTPD_BOOT_ON : HTTPD_BOOT_OFF;
+}
 const char *httpd_set_at_boot(bool on) {
     saves++;
     if (!save_why)
@@ -150,6 +152,10 @@ TEST(on_and_off) {
     CHECK(!strcmp(type(&root, "on", NULL), "httpd: not saved: no room\n"));
     CHECK(failed && !running && !boot);
     save_why = NULL;
+    unknown = true;
+    CHECK(!strcmp(type(&alice, NULL, NULL),
+                  "not running, start at boot unknown (dmesg says why)\n"));
+    unknown = false;
 }
 
 TEST(status) {

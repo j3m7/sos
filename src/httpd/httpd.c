@@ -102,8 +102,8 @@ static bool put_setting(uint8_t *list, size_t *len, size_t cap, void *arg) {
     return featrec_put(list, len, cap, FEATREC_HTTPD_ON, &one, *(const bool *)arg ? 1 : 0);
 }
 
-bool httpd_at_boot(void) {
-    return at_boot;
+httpd_boot_t httpd_at_boot(void) {
+    return !known ? HTTPD_BOOT_UNKNOWN : at_boot ? HTTPD_BOOT_ON : HTTPD_BOOT_OFF;
 }
 
 const char *httpd_set_at_boot(bool on) {
