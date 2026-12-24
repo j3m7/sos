@@ -32,7 +32,8 @@ mail_cmd.c). It will first write it to `/var/mail/<uid>/_state/<account>/server-
 
 - One line a folder: its attributes, the delimiter, and the name as the server sent it (modified
   UTF-7), after a first line with the format's version. At most what the sync holds: 200 folders
-  and 8 KB of names. A name with a control byte is left out.
+  and 8 KB of names. A name with a control byte is left out. A last line `+` says that the server
+  has folders that aren't in the file.
 - Written through the staging directory, as the state is, and **only when it differs** from the
   file there, compared a piece at a time: most syncs write nothing.
 - The owner's shells can write the directory, so it is parsed strictly. A file that breaks a rule
@@ -56,9 +57,9 @@ name.
   name read back from the card's. That name is for display only: the server's delimiter and
   encoding are not in it. So such a folder opens and reads, but `$` in it and a move to it are
   refused ("not in the server's folder list: sync INBOX first"), INBOX apart, whose name is always
-  known. Where there is a saved list and the folder isn't in it, the server no longer has it: `d`,
-  `s`, `N` and `F` are refused too, since no sync could send them and the card may have the only
-  copy. Folders that hold only folders are left out.
+  known. Where there is a saved list, it is whole (no `+`) and the folder isn't in it, the server
+  no longer has it: `d`, `s`, `N` and `F` are refused too, since no sync could send them and the
+  card may have the only copy. Folders that hold only folders are left out.
 - **Counts** come from the state files (at most 32 KB each), one folder a step, so the list shows
   at once and fills in. Nothing is counted for a folder that isn't on the card.
 - **Enter** closes the browser and points the open list at the folder: `mailbox_retarget()` reads
@@ -70,7 +71,8 @@ name.
   (`mail_folder_resolve()`) asks the saved list first: the server's exact name, then the name as
   shown, each mapped with that folder's own delimiter. It knows only `/` and `.` today, so a
   folder of a server that uses `:` would open and then refuse a reply. The typed commands find
-  such folders too.
+  such folders too. What the list says is final: a folder it has that isn't synced yet is not
+  looked for further, which could find another one (`a.b` taken for `a/b`).
 - Changing folders starts the reader's own notes afresh: the title, the names, the last message
   told of as new (`told_uid`, `told_uv`), the UID being read and the last question.
 - One account at a time, as phase 1: another account is Left to the account list.
