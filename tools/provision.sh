@@ -74,7 +74,7 @@ conf=${1:-${SOS_PROVISION_FILE:-$root/provision.conf}}
 [[ -r $conf ]] || { echo "no provisioning file: $conf (copy provision.conf.example)" >&2; exit 1; }
 # Upper case, as the board reports it.
 serial=${serial^^}
-ser=() board="the board on USB"
+board="the board on USB"
 if [[ -n $serial && ! $serial =~ ^[0-9A-F]{16}$ ]]; then
     echo "not a board serial (16 hex digits): $serial" >&2
     exit 2
@@ -84,7 +84,7 @@ fi
 boards_target "$serial"
 serial=$board_serial
 if [[ -n $serial ]]; then
-    ser=(--ser "$serial") board="board $serial"
+    board="board $serial"
 elif boards_present; then
     echo "REFUSED: name the board: -s <serial> or SOS_FLASH_SERIAL=<serial>." >&2
     echo "  This machine lists its boards in $boards_conf, and none of them is" >&2
@@ -158,9 +158,19 @@ if [[ -n $dry ]]; then
     exit 0
 fi
 command -v picotool >/dev/null || { echo "picotool not found" >&2; exit 1; }
-# -f: reboot a running board into BOOTSEL for the load, and back afterwards. --ser picks the board.
-# picotool wants the file first, then the options that pick and reboot it.
-picotool load -v --ignore-partitions "$work/settings.uf2" -t uf2 -f "${ser[@]}"
+# -f: reboot a running board into BOOTSEL for the load, and back afterwards. load.sh names the board (--ser).
+# picotool wants the file and type first, then the options that pick and reboot it.
+# load(): a board that is slow to reboot is waited for, and "provisioned" is said only of a real load.
+# shellcheck source=/dev/null
+. "$root/tools/board/load.sh"
+load -v --ignore-partitions "$work/settings.uf2" -t uf2 -f
+# picotool restarts the board only if it was the one that put it in BOOTSEL, in the same run: not
+# after a second load, nor a board that was in BOOTSEL already.
+[[ $load_said == *"asked to reboot back into application mode"* ]] || picotool reboot "${ser[@]}" || {
+    echo "provision: the configuration was written to $board, but it couldn't be restarted:" \
+        "unplug it and plug it in again" >&2
+    exit 1
+}
 echo "provisioned $board from $conf; it restarts with this configuration"
 echo "note: roots approved before are not any more, unless the file's roots_file names that file"
 echo "note: this made the board a new owner: SD cards it encrypted before are now locked"

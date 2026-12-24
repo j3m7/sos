@@ -3,7 +3,7 @@
 //
 // wolfCrypt built for the host tests: only what the device code under test uses (AES-XTS and
 // AES-GCM for src/files/sdcrypt.c, HKDF-SHA256 for src/core/keyprov.c, SHA-1/256/384/512 and
-// HMAC for src/lua/lua_hash.c, Ed25519 and X25519, Base64 for src/ssh/sshd.c's key
+// HMAC for src/script/script_hash.c, Ed25519 and X25519, Base64 for src/ssh/sshd.c's key
 // fingerprints, ChaCha20 for src/net/netrand.c, and
 // ChaCha20-Poly1305 and BLAKE2s for src/net/wg_proto.c). src/core/selftest.c's known answers built against this file until #219; with
 // RSA among them they now build against wolfssl_host (tests/wolfssh_host/user_settings.h), which

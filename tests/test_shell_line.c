@@ -895,7 +895,7 @@ static const char *bn_user(const shell_t *s) {
 }
 
 byname_kind_t shell_byname(shell_t *s, const char *word, int nwords, char *path, size_t psize,
-                           lua_opts_t *opts, char *msg, size_t msize) {
+                           script_opts_t *opts, char *msg, size_t msize) {
     bn_looks++;
     snprintf(bn_word, sizeof(bn_word), "%s", word);
     bn_nwords = nwords;
@@ -940,9 +940,9 @@ bool shell_execute(shell_t *sh, int argc, char **argv) {
         argv[0][0] == '-' || argv[0][0] == '.')
         return false;                       // a script by its name: no table knows it
     int file = 1;                           // past `lua`'s options, as lua_command() goes
-    lua_opts_t lo;
+    script_opts_t lo;
     if (!strcmp(argv[0], "lua"))
-        CHECK(!lua_opts_take(argc, argv, &file, &lo));
+        CHECK(!script_opts_take(argc, argv, &file, &lo));
     if ((!strcmp(argv[0], "lua") || !strcmp(argv[0], "sh")) && argc > file && bn_at(argv[file])) {
         char *to = bn_ran[bn_ran_n < 8 ? bn_ran_n : 7];
         to[0] = '\0';

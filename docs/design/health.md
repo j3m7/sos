@@ -79,7 +79,7 @@ As elsewhere in `core/`, the logic is pure C tested on the host, and the hardwar
   checks for the firmware and the functions that read the chip. The functions that only judge
   numbers (thresholds, comparisons) live in `health.c` or a module's own pure file, so the host
   tests can call them.
-- **Shell:** `cmd_health()` in `shell.c`. **Lua:** `LH_HEALTH` in `lua_health.c`.
+- **Shell:** `cmd_health()` in `shell.c`. **Lua:** `LH_HEALTH` in `script_health.c`.
 
 ```c
 typedef enum {
@@ -265,7 +265,7 @@ man page (`man/health.txt`, System section of `man/index.txt`).
 
 ## 8. Lua
 
-`sos.health()` returns, like the other board tables (`lua_health.c`, `LH_HEALTH`):
+`sos.health()` returns, like the other board tables (`script_health.c`, `LH_HEALTH`):
 
 ```lua
 {
@@ -2692,7 +2692,7 @@ other sources: the noise the `trng` check tests was not what the keys rested on.
   on the first boot.
 - **Refusals:** a seed asked for off core 0's main thread (core 1, or an interrupt) is refused:
   the master has no lock. Nothing does so today: core 1 runs only Lua (`lua_core1.c`), whose
-  `sos.random` is served on core 0 (`lua_host.c`), and whose other crypto (`lua_hash.c`) is
+  `sos.random` is served on core 0 (`lua_host.c`), and whose other crypto (`script_hash.c`) is
   hashes and HMACs only; lwIP's callbacks in interrupt context make no TLS or SSH objects
   (`server.c` makes the wolfSSH session in thread context).
 - **Reseeds:**

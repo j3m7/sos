@@ -7,7 +7,7 @@
 #ifndef SOS_LUA_HOST_H
 #define SOS_LUA_HOST_H
 
-#include "lua/lua_opts.h"
+#include "script/script_opts.h"
 #include "shell/shell.h"
 
 // `lua <file>` or `lua -e <code>`: run a script on core 1 as a job of this shell. `lua` alone:
@@ -27,7 +27,7 @@ uint32_t lua_host_job_seconds(void);
 // one, since the arena is already out of the pool (docs/design/lua-arena.md §5.1).
 bool lua_host_in_psram(void);
 // A background script for cron (#673): `path` started as `lua -b` starts one, its log lines tagged
-// with `tag` ("cron 3") instead of the path, with the task's `-p`, `-s` and `-m` (`opts`, lua_opts.h).
+// with `tag` ("cron 3") instead of the path, with the task's `-p`, `-s` and `-m` (`opts`, script_opts.h).
 // `uid` and `name` are the entry's user (docs/design/permissions.md §8.1): an ordinary user's task
 // runs with that user's credential, starts in their home, is theirs for `core1 stop` and `core1`,
 // and may not call sos.reboot or sos.dmesg; root's (uid 0) is "nobody"'s, as the boot script.
@@ -36,7 +36,7 @@ bool lua_host_in_psram(void);
 // then how it ended. lua_host_bg_stop() asks it to stop, as `core1 stop` does; it ends at the next
 // lua_host_poll() passes.
 typedef enum { LUA_BG_RUNNING, LUA_BG_OK, LUA_BG_FAILED, LUA_BG_STOPPED } lua_bg_state_t;
-const char *lua_host_start_bg(const char *path, const char *tag, const lua_opts_t *opts,
+const char *lua_host_start_bg(const char *path, const char *tag, const script_opts_t *opts,
                               uint16_t uid, const char *name, uint32_t *handle);
 lua_bg_state_t lua_host_bg_state(uint32_t handle);
 void lua_host_bg_stop(uint32_t handle);

@@ -1,0 +1,48 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Julio Martinez
+//
+// Core 1 as core 0 sees it, for a host program with the real src/lua/lua_host.c: the runner's calls
+// (core/core1.h) with a task that never runs, and what the task writes. This is the only place outside
+// src/ that writes the shared state (lua/lua_bridge.h), so a test says what core 1 does, not where.
+
+#ifndef SOS_FAKE_CORE1_H
+#define SOS_FAKE_CORE1_H
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+// What lies right behind the script's error text, as text "\1\2\3\4": printed only by who reads past it.
+#define FAKE_CORE1_PAST_ERROR 0x04030201u
+
+// Where the next bytes core 1 writes come from: false when there are none left.
+typedef bool (*fake_core1_source_fn)(uint8_t *out, size_t n);
+void fake_core1_reset(fake_core1_source_fn source);
+
+// The task is there and its memory with it: what follows does something only then.
+bool fake_core1_alive(void);
+
+// Ask for something: the next request number, and a request of `type` with hostile fields.
+void fake_core1_request(uint8_t type);
+// The same with a number that repeats, jumps or goes back.
+void fake_core1_request_number(uint32_t seq);
+// An HTTP request as script_http_pack() makes it, some bytes of it changed.
+void fake_core1_http(void);
+// Write output as sos_lua_write() does, or set the ring's index to anything.
+void fake_core1_print(size_t n);
+void fake_core1_out_head(uint32_t head);
+// The prompt's line, or its Tab, is done; hostile leftovers.
+void fake_core1_line_done(void);
+// Any bytes anywhere in what the two cores share: core 1's statics, the payload, the ring.
+void fake_core1_scribble(void);
+// From now on, one such write at every `every`th barrier core 0 passes (0: none).
+void fake_core1_scribble_at_barriers(unsigned every);
+
+// The board was reset: no request waits any more, whatever core 1 was at.
+void fake_core1_forget_request(void);
+
+// The task ends: by itself, with hostile leftovers, or cut off as core1.c does it.
+void fake_core1_end(void);
+void fake_core1_cut(const char *why);
+
+#endif
