@@ -44,6 +44,15 @@ unsigned int sos_tcp_isn(unsigned int a, unsigned short b, unsigned int c, unsig
     return a ^ c ^ ((unsigned int)b << 16) ^ d;
 }
 
+static char logged[128];
+void log_msg(int pri, const char *fmt, ...) {
+    (void)pri;
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(logged, sizeof(logged), fmt, ap);
+    va_end(ap);
+}
+
 static bool radio = true;
 bool board_radio_ok(void) { return radio; }
 static sos_config_t config = {.hostname = "sos"};
@@ -598,6 +607,28 @@ TEST(stopping) {
     radio = true;
 }
 
+TEST(at_boot) {
+    CHECK(!httpd_running());
+    httpd_boot();                                       // not set: nothing, and nothing said
+    CHECK(!httpd_running() && !logged[0]);
+    config.httpd_on = 1;
+    radio = false;
+    httpd_boot();
+    CHECK(!httpd_running());
+    CHECK(strstr(logged, "not started at boot: the Wi-Fi chip") != NULL);
+    radio = true;
+    httpd_boot();
+    CHECK(httpd_running());
+    CHECK(strstr(logged, "started at boot") != NULL);
+    begin();                                            // the card; the server runs already
+    client_t *c = dial(0, 1460, 65535);
+    say(c, GET_PAGE);
+    passes(20);
+    CHECK(got(c, "HTTP/1.1 200 ", "alice's"));
+    end();
+    config.httpd_on = 0;
+}
+
 static void net_up(void) {
     lwip_init();
     ip4_addr_t mask;
@@ -624,4 +655,5 @@ TEST_MAIN(
     RUN(one_gone_away);
     RUN(no_memory);
     RUN(stopping);
+    RUN(at_boot);
 )

@@ -9,6 +9,7 @@
 
 #include "core/board.h"
 #include "core/heaptag.h"
+#include "core/log.h"
 #include "core/loopwake.h"
 #include "core/settings.h"
 #include "fs/fs.h"
@@ -77,6 +78,16 @@ void httpd_stop(void) {
     }
     heap_release(HEAP_HTTP, chunk);
     chunk = NULL;
+}
+
+void httpd_boot(void) {
+    if (!settings()->httpd_on)
+        return;
+    const char *why = httpd_start();
+    if (why)
+        log_msg(SOS_LOG_DAEMON | SOS_LOG_ERR, "httpd: not started at boot: %s", why);
+    else
+        log_msg(SOS_LOG_DAEMON | SOS_LOG_INFO, "httpd: started at boot, on port 80");
 }
 
 bool httpd_running(void) {

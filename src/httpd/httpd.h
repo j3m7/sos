@@ -2,7 +2,8 @@
 // Copyright (C) 2026 Julio Martinez
 //
 // The web server (docs/design/httpd.md): files a user puts in ~/public_html, and root's in
-// /var/www, for browsers on the network. Off until `httpd start`. Main loop only.
+// /var/www, for browsers on the network. Off until `httpd start`, or on from boot
+// after `httpd on`. Main loop only.
 
 #ifndef SOS_HTTPD_H
 #define SOS_HTTPD_H
@@ -17,6 +18,8 @@ const char *httpd_start(void);
 void httpd_stop(void);
 bool httpd_running(void);
 void httpd_poll(void);
+// Once at boot, after the Wi-Fi chip's driver: starts it if the setting (`httpd on`) says so.
+void httpd_boot(void);
 
 typedef struct {
     unsigned open, waiting;             // connections now

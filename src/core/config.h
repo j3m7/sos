@@ -236,6 +236,8 @@ typedef struct {
     uint8_t sys_clock;
     uint8_t psram_clock;
     uint8_t wifi_clock;
+    // The web server (httpd/httpd.h): 1 = started at boot (`httpd on`), 0 = by hand only.
+    uint8_t httpd_on;
     // Everything above is the configuration. What follows isn't a setting: it is what a
     // record from newer firmware held that this firmware doesn't know (fields with tags it has
     // no entry for), carried through load and save unchanged so that newer firmware finds them

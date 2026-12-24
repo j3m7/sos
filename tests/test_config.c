@@ -561,6 +561,13 @@ TEST(static_network_round_trips) {
     CHECK(config_load(&store, &b, NULL));
     CHECK_EQ(b.cron_off, 1);
     a.cron_off = 0;
+    // `httpd on` (docs/design/httpd.md §8): the same, and off by default.
+    CHECK_EQ(b.httpd_on, 0);
+    a.httpd_on = 1;
+    CHECK(config_save(&store, &a));
+    CHECK(config_load(&store, &b, NULL));
+    CHECK(b.httpd_on == 1 && b.cron_off == 0);
+    a.httpd_on = 0;
     // Invalid values aren't saved.
     a.ip_prefix = 31;
     CHECK(!config_save(&store, &a));
@@ -3952,9 +3959,9 @@ TEST(users_worst_case_size) {
     // docs/design/users.md §4.3 and config-format.md: 3,735 of the 4,032 a sealed slot holds
     // (296 more than before users: 7 users, the next uid, 8 keys with 8 uids and a comment's
     // length), and with 8 groups of 33 bytes 3,999 (groups.md §4). The four
-    // clocks add 21 (clocks.md §8): 12 are free.
-    CHECK_EQ(config_tlv_worst_case(), 3735 + 8 * 33 + 21);
-    CHECK_EQ(CONFIG_SLOT_SIZE - F3_HEADER - SEALER_OVERHEAD - config_tlv_worst_case(), 12);
+    // clocks add 21 (clocks.md §8), and the web server's setting 5: 7 are free.
+    CHECK_EQ(config_tlv_worst_case(), 3735 + 8 * 33 + 21 + 5);
+    CHECK_EQ(CONFIG_SLOT_SIZE - F3_HEADER - SEALER_OVERHEAD - config_tlv_worst_case(), 7);
     // The terms this step added, by themselves: 7 users (tag, length, uid, name), the next uid, and
     // 8 keys with 8 uids each.
     static sos_config_t a;

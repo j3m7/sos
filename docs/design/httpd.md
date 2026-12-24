@@ -1,10 +1,10 @@
 # A web server for users' files: design note (#1441)
 
-Status (2026-12-22): **a design; step 1 of §13 is built** (the request's head and its path, with
-their tests and fuzzers; nothing in the image yet). The decisions in §2 are the user's, from
+Status (2026-12-23): **steps 1 to 3 of §13 are built**: the server, its command, and starting at
+boot. Step 4, the rules file, isn't. The decisions in §2 are the user's, from
 #1441 and the discussion of 2026-12-22, 8 to 10 and 12 to 14 as recommended. Decision 11 is this note's
 own. One independent review of step 1 and of this text
-against the code is folded in. Figures marked *estimate* are to be measured in step 2 (§13). It builds on
+against the code is folded in. A figure marked *estimate* hasn't been measured. It builds on
 [permissions.md](permissions.md) (owners and modes) and [groups.md](groups.md), both built.
 
 ## 1. The problem
@@ -28,7 +28,7 @@ logins. HTTPS isn't built, but the design keeps its place (§10).
 | 5 | Who may read | **Taken:** anyone who can reach the board. No limit on clients |
 | 6 | HTTPS | **Taken:** not now; the HTTP code sits on a transport interface so that it can be added (§10) |
 | 7 | Build option | **Taken:** `SOS_FEATURE_HTTPD`, wired as `MAIL` and `LUA` are (§11) |
-| 8 | Where the paths are set | **Taken (changed #1441):** fixed, `/var/www` and `/var/conf/httpd.conf`, not settings in flash. The sealed record has 33 bytes left (§8) |
+| 8 | Where the paths are set | **Taken (changed #1441):** fixed, `/var/www` and `/var/conf/httpd.conf`, not settings in flash. The sealed record has 7 bytes left (§8) |
 | 9 | Rights for `/var/www` | **Taken (changed #1441):** read as "nobody" (`FS_USER`), not as its owner. Its owner is root, whose credential passes every test, so `chmod 0600` there would hide nothing |
 | 10 | Unpublishing one file | **Taken:** a user's file is served only if it also has the read bit for others, so `chmod 600 file` takes it off the web. New files are 0644, so they are served as made |
 | 11 | Open files | **This note's:** the file being sent stays open but gives way to anyone (§6) |
@@ -313,9 +313,9 @@ the console noticeably, and step 2 measures that.
 
 ## 8. Settings
 
-**In the sealed record, one byte: start at boot** (`httpd_on`, u8, the next free tag, 38; no
-schema bump, as tags 24 to 33 and 37). It costs 5 bytes. The longest payload is 3,999 of 4,032
-bytes since groups ([groups.md](groups.md) §4), so 28 are left after it. #1441 also wanted the
+**In the sealed record, one byte: start at boot** (`httpd_on`, u8, tag 38; no
+schema bump, as tags 24 to 33 and 37). It costs 5 bytes. With the clocks' settings
+([clocks.md](clocks.md) §8) the longest payload is 4,025 of 4,032 bytes, so 7 are left. #1441 also wanted the
 system directory and the rules file's path there; one path of 32 characters would take 36.
 
 They are constants in `core/cardpaths.h` instead:
@@ -357,7 +357,7 @@ gzip    on
 |---|---|---|
 | `httpd` | everyone | running or not, the port, connections now, and counts since the start: requests, by status, bytes, refused |
 | `httpd start`, `httpd stop` | root | now, until the next boot |
-| `httpd on`, `httpd off` | root | at boot too: saves the setting, and starts or stops it |
+| `httpd on`, `httpd off` | root | at boot too: saves the setting, and starts or stops it now |
 | `httpd reload` | root | reads the rules file (step 4) |
 | `httpd check <path>` | everyone, for their own files | why a URL's file would or wouldn't be served |
 

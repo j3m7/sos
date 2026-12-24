@@ -6,6 +6,7 @@
 #include <string.h>
 
 #include "core/heaptag.h"
+#include "core/settings.h"
 #include "httpd/httpd.h"
 #include "httpd/httpd_file.h"
 #include "httpd/httpd_path.h"
@@ -13,19 +14,22 @@
 void httpd_help(shell_t *sh) {
     shell_printf(sh, "httpd             the web server: is it running, and what it has served\n");
     shell_printf(sh, "httpd check <url path>  why a page is or isn't served (/~you/plot.html)\n");
-    if (shell_is_root(sh))
-        shell_printf(sh, "httpd start|stop  serve ~/public_html and /var/www until the next boot\n");
+    if (shell_is_root(sh)) {
+        shell_printf(sh, "httpd start|stop  serve ~/public_html and /var/www, until the next boot\n");
+        shell_printf(sh, "httpd on|off      the same, and at every boot from now on\n");
+    }
 }
 
 static void status(shell_t *sh) {
+    const char *boot = settings()->httpd_on ? "starts at boot" : "doesn't start at boot";
     if (!httpd_running()) {
-        shell_printf(sh, "not running\n");
+        shell_printf(sh, "not running, %s\n", boot);
         return;
     }
     httpd_status_t s;
     httpd_status(&s);
-    shell_printf(sh, "running on port 80, %u connection%s open, %u waiting\n", s.open,
-                 s.open == 1 ? "" : "s", s.waiting);
+    shell_printf(sh, "running on port 80, %u connection%s open, %u waiting; %s\n", s.open,
+                 s.open == 1 ? "" : "s", s.waiting, boot);
     shell_printf(sh, "requests: %lu (%lu sent, %lu redirected, %lu refused, %lu unavailable)\n",
                  (unsigned long)s.since.requests, (unsigned long)s.since.ok,
                  (unsigned long)s.since.redirected, (unsigned long)s.since.refused,
@@ -83,6 +87,26 @@ static void check(shell_t *sh, const char *target) {
     heap_release(HEAP_HTTP, f);
 }
 
+// `on` and `off`: the setting, and the server now. A setting that isn't saved is said, fails the
+// command and holds until a reboot (shell_save_settings()); the server follows it all the same,
+// so that `off` always stops it.
+static void at_boot(shell_t *sh, bool on) {
+    settings()->httpd_on = on;
+    shell_save_settings(sh);
+    shell_log_change(sh, "httpd: %s", on ? "on" : "off");
+    const char *why = NULL;
+    if (on)
+        why = httpd_start();            // NULL too if it runs already
+    else
+        httpd_stop();
+    if (why) {
+        shell_eprintf(sh, "httpd: on, but not started now: %s\n", why);
+        shell_job_failed(sh);
+        return;
+    }
+    shell_eprintf(sh, "httpd: %s\n", on ? "on, on port 80" : "off");
+}
+
 static void httpd_command(shell_t *sh, int argc, char **argv) {
     const char *sub = argc > 1 ? argv[1] : NULL;
     if (!sub) {
@@ -93,14 +117,19 @@ static void httpd_command(shell_t *sh, int argc, char **argv) {
         check(sh, argv[2]);
         return;
     }
-    bool start = !strcmp(sub, "start");
-    if (argc != 2 || (!start && strcmp(sub, "stop"))) {
-        shell_eprintf(sh, "usage: httpd [start | stop | check <url path>]  (man httpd)\n");
+    bool start = !strcmp(sub, "start"), on = !strcmp(sub, "on");
+    bool boot = on || !strcmp(sub, "off");
+    if (argc != 2 || (!start && !boot && strcmp(sub, "stop"))) {
+        shell_eprintf(sh, "usage: httpd [start | stop | on | off | check <url path>]  (man httpd)\n");
         shell_job_failed(sh);
         return;
     }
     if (!shell_require_root(sh))
         return;
+    if (boot) {
+        at_boot(sh, on);
+        return;
+    }
     if (start == httpd_running()) {
         shell_eprintf(sh, "httpd: %s\n", start ? "already running" : "not running");
         return;
@@ -120,7 +149,8 @@ static void httpd_command(shell_t *sh, int argc, char **argv) {
 }
 
 static const shell_word_t httpd_words[] = {
-    {"start", NULL, SHELL_ROOT}, {"stop", NULL, SHELL_ROOT}, {"check", NULL, 0}, {NULL, NULL, 0},
+    {"start", NULL, SHELL_ROOT}, {"stop", NULL, SHELL_ROOT}, {"on", NULL, SHELL_ROOT},
+    {"off", NULL, SHELL_ROOT},   {"check", NULL, 0},         {NULL, NULL, 0},
 };
 const shell_cmd_t httpd_commands[] = {
     {"httpd", NULL, httpd_command, httpd_words, 0},

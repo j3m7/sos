@@ -392,6 +392,9 @@ int main(void) {
     else
         log_msg(SOS_LOG_KERN | SOS_LOG_ERR, "cyw43 init failed: no Wi-Fi until a reset; the "
                 "console works");
+#if SOS_HAVE_HTTPD
+    httpd_boot();                       // the web server, if `httpd on`: listens before Wi-Fi joins
+#endif
     board_led_set(true);                // steady while booting, until the loop's first pattern
     pin_board_init();                   // `pin`'s hardware (shell/pin_cmd.h)
 
