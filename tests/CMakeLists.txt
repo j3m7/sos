@@ -1672,6 +1672,11 @@ if (EXISTS ${LUA_ROOT}/lua.h)
     target_link_libraries(test_lua_repl PRIVATE lua_host)
     add_test(NAME lua_repl COMMAND test_lua_repl)
 
+    # src/lua/lua_fp_pool.c: the memory the C library's float conversions get on core 1.
+    add_executable(test_lua_fp_pool test_lua_fp_pool.c ${SOS_ROOT}/src/lua/lua_fp_pool.c)
+    target_include_directories(test_lua_fp_pool PRIVATE ${SOS_ROOT}/src)
+    add_test(NAME lua_fp_pool COMMAND test_lua_fp_pool)
+
     # src/lua/lua_numeral.c: the float conversion Lua uses converts numerals up to a length only.
     add_executable(test_lua_numeral test_lua_numeral.c ${SOS_ROOT}/src/lua/lua_numeral.c)
     target_include_directories(test_lua_numeral PRIVATE ${SOS_ROOT}/src)

@@ -57,9 +57,11 @@ typedef struct {
 // with core 0 and, with LUA_ARENA, the arena, in the PSRAM pool (psram) or in SRAM.
 core1_mem_want_t lua_mem_want(uint32_t limit, bool psram);
 // Where the request payload (LUA_REQ_DATA bytes) and the output ring (LUA_OUT_SIZE) are in that
-// block; the arena's allocator is in front of them.
+// block; the arena's allocator and the float conversions' memory (lua_fp.h) are in front of them.
 uint8_t *lua_mem_req_data(const core1_mem_t *mem);
 char *lua_mem_out_buf(const core1_mem_t *mem);
+// With LUA_ARENA: where lua_fp_begin()'s memory is.
+void *lua_mem_fp(const core1_mem_t *mem);
 
 // A new script with this limit: counters zeroed, and the allocator set up over `mem`'s arena.
 // Without LUA_ARENA the memory isn't looked at (NULL will do).
