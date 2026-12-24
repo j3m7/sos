@@ -14,6 +14,7 @@
 
 static char out[2048];
 static bool failed;
+static int stop_at;                     // Ctrl-C at this step of a job (0: never)
 static int changes;
 
 static void say(const char *fmt, va_list ap) {
@@ -42,6 +43,13 @@ void shell_log_change(const shell_t *sh, const char *fmt, ...) {
 void shell_job_failed(shell_t *sh) {
     (void)sh;
     failed = true;
+}
+
+static int steps;
+void shell_job_ready(shell_t *sh) { (void)sh; }
+void shell_run_job(shell_t *sh, shell_job_fn step, void *arg) {
+    for (steps = 1; step(sh, arg, steps == stop_at); steps++)
+        CHECK(steps < 200);
 }
 
 static bool boot, unknown;
@@ -192,6 +200,13 @@ TEST(check) {
     CHECK(strstr(type(&nobody, "check", "/"), "your own pages") != NULL);
     CHECK(strstr(type(&root, "check", "/"), "served: /var/www/index.html") == out);
     CHECK(strstr(type(&root, "check", "/~carol/"), "not served: no such user") == out);
+    // A job of a step for each name; Ctrl-C ends it without a word.
+    card_own("/home/alice/public_html/plots", ALICE_UID, 0755);
+    CHECK(strstr(type(&alice, "check", "/~alice/plots/a.txt"), "served: ") == out);
+    CHECK_EQ(steps, 4);
+    stop_at = 2;
+    CHECK(!strcmp(type(&alice, "check", "/~alice/plots/a.txt"), ""));
+    stop_at = 0;
     fs_unmount();
     CHECK(strstr(type(&root, "check", "/"), "not served: ") == out);
 }
