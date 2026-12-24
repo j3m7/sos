@@ -1233,6 +1233,21 @@ TEST(a_limits_rows_are_those_that_match_and_stay_over_a_reload) {
     CHECK_EQ(heap_tag_used(HEAP_MAIL), before);
 }
 
+TEST(a_full_folder_that_all_matches_has_no_room_for_one_more_and_needs_none) {
+    fresh();
+    reset_lists();
+    for (uint32_t u = 1; u <= MAIL_STATE_MAX; u++)
+        rec(u, MAIL_REC_STORED, 0);
+    write_state(UV);
+    CHECK_EQ(open_box(), MAILBOX_OK);
+    static const uint32_t kept[] = {1, 1000, MAIL_STATE_MAX};
+    for (unsigned i = 0; i < 3; i++) {
+        CHECK(mailbox_limit_start(mb, "~N") == NULL);
+        CHECK_EQ(mailbox_limit_step(mb, kept[i]), MAILBOX_LIMIT_DONE);
+        CHECK_EQ(mailbox_rows(mb), MAIL_STATE_MAX);
+    }
+}
+
 TEST(a_limit_goes_with_a_reset_a_reload_under_way_or_an_index_that_fails) {
     fresh();
     reset_lists();
@@ -1389,6 +1404,7 @@ int main(void) {
     RUN(tags_are_kept_in_order_up_to_the_most_and_trimmed_to_the_rows);
     RUN(each_word_of_a_limit_has_to_hold);
     RUN(a_limits_rows_are_those_that_match_and_stay_over_a_reload);
+    RUN(a_full_folder_that_all_matches_has_no_room_for_one_more_and_needs_none);
     RUN(a_limit_goes_with_a_reset_a_reload_under_way_or_an_index_that_fails);
     RUN(opening_needs_the_reserve_and_gives_everything_back);
     RUN(a_mailbox_can_be_pointed_at_the_folder_a_sync_made);
