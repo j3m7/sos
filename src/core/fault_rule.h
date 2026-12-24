@@ -38,6 +38,9 @@ typedef struct {
     uint32_t addr;                      // MMFAR or BFAR, when cfsr says it is valid
     uint32_t trap;                      // FAULT_TRAP_*, and what it left:
     uint32_t trap_at, trap_arg;         // its caller; the message's address, or the stack pointer
+#ifdef SOS_BOX_TEST
+    uint32_t cfsr_ns, sfsr;             // the Non-secure state's CFSR, and the SecureFault status
+#endif
     bool program;                       // an unprivileged program's fault (docs/design/native.md §4):
                                         // its mistake, and reads are refused too
 } fault_info_t;

@@ -928,6 +928,14 @@ the other holds a newer firmware's record), against the flash's 100,000 cycles p
 
 ## Test command: a list to try the list view
 
+A Plus 2 W image configured with `-DSOS_TEST_COMMANDS=ON` has `core1 box <program>`: it runs one small
+unprivileged program on core 1 and prints `OK` when it ended as it must (docs/design/native.md §4 and
+§9, phase 2). `core1 box` alone lists the programs, most of which try to get out of the memory
+protection in one way each, so they provoke faults on core 1 on purpose. `core1 box check` shows the
+chip's settings that keep Non-secure code from the flash and OTP; no program starts unless they are
+right. Put a normal image back afterwards. The build of any other image fails if one of these programs
+is in it (cmake/no-box.cmake).
+
 An image configured with `-DSOS_TEST_COMMANDS=ON` has `listdemo [<rows>]`: the list view
 (`src/edit/fslist.h`) on made-up items, 2000 without a number, up to 20,000. It runs on the
 console and over SSH and touches nothing on the board: no card, no settings. Use it to see a
