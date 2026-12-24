@@ -825,8 +825,8 @@ The limits `mem limit` sets, each between a floor and a ceiling:
 
 | Name | Default | Range | What it limits |
 |---|---|---|---|
-| `lua` | 131072 bytes | 16 KB to 8 MB | the heap a script may allocate, taken when the script starts |
-| `lua-psram` | 2097152 bytes | 16 KB to 8 MB | the same for a script started with `lua -p` (its state in PSRAM; 2 MB since #1169) |
+| `lua` | 131072 bytes (65536 on the Plus 2 W) | 16 KB to 8 MB | the heap a script may allocate, read when the script starts; on the Plus 2 W the size of a `lua -s` script's arena |
+| `lua-psram` | 2097152 bytes | 16 KB to 8 MB | the size of a script's arena in PSRAM, the default on the Plus 2 W (2 MB since #1169) |
 | `tar` | 4096 paths (16384 on the Plus 2 W) | 512 to 65536, in 512s | the paths `tar x` remembers (8 bytes each), taken when a `tar` starts; a test build sizes the array for the ceiling |
 | `gzip-window` | 4096 bytes | 512 to 32768, a power of two | deflate's window (windowBits 9 to 15) for `gzip` and `tar cz` |
 | `gzip-mem` | 6 | 1 to 9 | deflate's memLevel; the encoder takes 2^(windowBits+2) + 2^(memLevel+9) + 8 KB, which `gzip` and `tar cz` check before they start |
@@ -942,8 +942,10 @@ or resets the board just before one, the nearest thing to a power cut that can b
 | `sd fault fail <N>` | Card write N from now returns an error, and its data isn't written. Later writes go through. |
 | `sd fault reboot <N>` | The board resets before card write N from now reaches the card. |
 | `sd fault read <N>` | Card read N from now returns a CRC error, and the card isn't read: for the `sd-bus` health check ([health §9.9](design/health.md)). Counted apart from the writes. |
+| `sd fault cut <N>` | Block N (512 bytes) sent to the card from now has its DMA stopped part way, as a transfer that doesn't complete is (#1118). What the driver and the card do next is real. If the transfer had already ended, the log says "not cut": arm it again. |
+| `sd fault cut-reboot <N>` | The same, and the board resets at once, the card left inside the block with its power on. The next boot says "'sd fault cut-reboot' fired inside block N". |
 | `sd fault` | What's armed, or what fired, and the card writes counted since arming. |
-| `sd fault off` | Disarms both and stops counting. |
+| `sd fault off` | Disarms them all and stops counting. |
 
 N is 1 to 100000000; 1 is the next write. Arming again replaces what was armed and restarts
 the count. These commands are root's: the console, or `ssh root@<host>`.

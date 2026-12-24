@@ -2,7 +2,7 @@
 
 Status (2026-12-22): reviewed by an independent agent on 2026-12-19, whose findings are folded in;
 amended on 2026-12-22 so that native programs on core 1 can use the same parts later (§13).
-Nothing is built. The user's decisions are in §4 and §10; no question is open. Input to #415
+Step 1 of §8 (the arena, `-s`, the defaults) is built; the rest isn't. The user's decisions are in §4 and §10; no question is open. Input to #415
 (the Lua security model); prompted by #1442.
 
 Nothing here was run on a board. The figures come from main at 52481a9a and a Plus 2 W release

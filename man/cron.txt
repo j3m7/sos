@@ -98,25 +98,23 @@ WHAT RUNS
     A command that asks a question stops the task ("it asks a question").
     So 'mail send', which always asks before sending, can't be scheduled.
 
-    'lua [-p] [-m <size>] <file>' runs a Lua script as 'lua -b' does, with
-    a file marked to run: its output goes to the log tagged
-    'cron <n>:', it has an interactive script's memory (128 KB at most, or
-    what -m gives: 16K to 8M; -p puts it in PSRAM, as for 'lua -p', see
-    man lua), and the task ends when the script does. It is refused, and
-    logged, when another script runs (one at a time on the board: yours,
-    the autorun's, cron's), the memory isn't there, or -p is given on a
-    board without PSRAM. The line is that and nothing else: no 'lua -e',
-    no 'lua -b', no arguments after the file, and no lua after a '|'. A
-    Lua script can't run commands: a task that needs them is a shell
+    'lua [-p | -s] [-m <size>] <file>' runs a Lua script as 'lua -b' does,
+    with a file marked to run: its output goes to the log tagged 'cron
+    <n>:', it has an interactive script's memory (-p, -s and -m as for
+    'lua', see man lua), and the task ends when the script does. It is
+    refused, and logged, when another script runs (one at a time on the
+    board: yours, the autorun's, cron's), the memory isn't there, or -p is
+    given on a board without PSRAM. The line is that and nothing else: no
+    'lua -e', no 'lua -b', no arguments after the file, and no lua after a
+    '|'. A Lua script can't run commands: a task that needs them is a shell
     script. A script can't be run by its name in a schedule: a word that no
     command knows, as the first word or after a '|', and that is a name or
-    has a '/', is refused ("give the path to the script"). Write 'lua <file>'
-    or 'sh <file>', so that an entry doesn't change meaning when a file is
-    added to a bin directory.
-    At the limit or 'cron stop' the script is asked to stop
-    ('cron stop' says "stopping"). One that hasn't stopped 30 s later is
-    left to Lua ('lua ps', 'lua stop'), the run is logged as failed, and
-    cron goes on with other entries.
+    has a '/', is refused ("give the path to the script"). Write 'lua
+    <file>' or 'sh <file>', so that an entry doesn't change meaning when a
+    file is added to a bin directory. At the limit or 'cron stop' the script
+    is asked to stop ('cron stop' says "stopping"). One that hasn't stopped
+    30 s later is left to Lua ('lua ps', 'lua stop'), the run is logged as
+    failed, and cron goes on with other entries.
 
     A task has no terminal. Each line of its output is tagged with the
     entry's number ('cron 3: ...'), ten lines a second at most; lines over

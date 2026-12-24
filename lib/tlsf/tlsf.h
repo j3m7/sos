@@ -86,6 +86,7 @@ int tlsf_check_pool(pool_t pool);
 /* SOS additions (lib/tlsf/README.sos.md). */
 size_t tlsf_largest_free_class(tlsf_t tlsf);
 void* tlsf_resize_in_place(tlsf_t tlsf, void* ptr, size_t size);
+void* tlsf_malloc_near(tlsf_t tlsf, size_t size);
 
 #if defined(__cplusplus)
 };

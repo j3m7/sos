@@ -348,6 +348,56 @@ static uint8_t sd_cmd_spi(sd_card_t *sd_card_p, cmdSupported cmd, uint32_t arg) 
 }
 #pragma GCC diagnostic pop
 
+// Changed by SOS (lib/sdcard/SOS-CHANGES.md): #1118, one time limit for what goes wrong in a write.
+// From a failed block until a block has got through again, every wait of sd_write_blocks() ends at
+// the limit, the retries' too. All such times of one call share one allowance, which nothing
+// refills: at the first failure, what is left of SD_WRITE_LIMIT_MS since the call began, and
+// SD_WRITE_LATE_MS at least. (Core 0's watchdog is at 8 s.)
+#define SD_WRITE_LIMIT_MS 5000u
+#define SD_WRITE_LATE_MS 1000u
+// A stop that a busy card is still owed (stop_wr_tran()): the mark, no sector's number, and the
+// wait of the calls that come after.
+#define SD_STOP_OWED UINT32_MAX
+#define SD_OWED_STOP_MS 250u
+static struct { bool failed, failing; uint32_t began, since, left; } write_time;
+
+static void write_time_start(void) {
+    write_time.failed = write_time.failing = false;
+    write_time.began = millis();
+}
+static void write_time_end(void) { write_time.failing = false; }
+// What is left of the allowance, while failing.
+static uint32_t write_left(void) {
+    const uint32_t spent = millis() - write_time.since;
+    return spent < write_time.left ? write_time.left - spent : 0;
+}
+// A block failed; `waited` ms went by before that showed, which a later failure pays for.
+static void write_failing(uint32_t waited) {
+    if (write_time.failing) return;
+    write_time.since = millis();
+    if (write_time.failed) {
+        write_time.left -= waited < write_time.left ? waited : write_time.left;
+    } else {
+        const uint32_t ran = write_time.since - write_time.began;
+        write_time.left = ran < SD_WRITE_LIMIT_MS - SD_WRITE_LATE_MS ? SD_WRITE_LIMIT_MS - ran
+                                                                    : SD_WRITE_LATE_MS;
+    }
+    write_time.failed = write_time.failing = true;
+}
+// A block got through: the waits are the usual ones again.
+static void write_recovered(void) {
+    if (!write_time.failing) return;
+    write_time.left = write_left();
+    write_time.failing = false;
+}
+static bool write_late(void) { return write_time.failing && !write_left(); }
+// `timeout`, or what is left of the allowance.
+static uint32_t wait_limit(uint32_t timeout) {
+    if (!write_time.failing) return timeout;
+    const uint32_t left = write_left();
+    return timeout < left ? timeout : left;
+}
+
 /**
  * @brief Wait for the SD card to be ready for the next command.
  *
@@ -360,6 +410,7 @@ static uint8_t sd_cmd_spi(sd_card_t *sd_card_p, cmdSupported cmd, uint32_t arg) 
  */
 static bool sd_wait_ready(sd_card_t *sd_card_p, uint32_t timeout) {
     char resp;
+    timeout = wait_limit(timeout);  // Changed by SOS
 
     // Keep sending dummy clocks with DI held high until the card releases the
     // DO line
@@ -746,11 +797,12 @@ static bool sd_wait_token(sd_card_t *sd_card_p, uint8_t token) {
     //TRACE_PRINTF("%s(0x%02x)\n", __FUNCTION__, token);
 
     uint32_t start = millis();
+    const uint32_t timeout = wait_limit(sd_timeouts.sd_command);  // Changed by SOS
     do {
         if (token == sd_spi_read(sd_card_p)) {
             return true;
         }
-    } while (millis() - start < sd_timeouts.sd_command);
+    } while (millis() - start < timeout);
 
     DBG_PRINTF("sd_wait_token: timeout\n");
     return false;
@@ -915,6 +967,9 @@ static block_dev_err_t sd_read_blocks(sd_card_t *sd_card_p, uint8_t *buffer,
     do {
         status = in_sd_read_blocks(sd_card_p, buffer, data_address, num_rd_blks);
         if (status != SD_BLOCK_DEVICE_ERROR_NONE) {
+            // Changed by SOS (lib/sdcard/SOS-CHANGES.md): still busy, and owed the stop of a
+            // write: nothing was read, and CMD12 would only wait
+            if (sd_card_p->spi_if_p->state.ongoing_mlt_blk_wrt) break;
             if (SD_BLOCK_DEVICE_ERROR_NONE !=
                     sd_cmd(sd_card_p, CMD12_STOP_TRANSMISSION, 0x0, false, 0))
                 break;
@@ -963,6 +1018,60 @@ static block_dev_err_t get_num_wr_blocks(sd_card_t *sd_card_p, uint32_t *num_p) 
     return SD_BLOCK_DEVICE_ERROR_NONE;
 }
 
+// Changed by SOS (lib/sdcard/SOS-CHANGES.md): `sd fault cut`, test builds only. sd_block_cut_hook()
+// is called once a block's DMA has started: true stops that DMA where it is, as a transfer that
+// didn't complete is stopped (#1118). sd_block_cut_done() then says whether it was still running,
+// before the driver does anything about it. Weak functions: where nothing defines them (every
+// release), nothing is called.
+bool sd_block_cut_hook(void) __attribute__((weak));
+void sd_block_cut_done(bool was_cut) __attribute__((weak));
+
+// Changed by SOS (lib/sdcard/SOS-CHANGES.md): #1118, a block of a write abandoned part way.
+//
+// After a start token the card takes the next 512 bytes and a CRC16, whatever they are: a stop
+// token or a command sent before that is taken as data. Whatever is missing of the block is at
+// most this many bytes, with some to spare for the card's data response; to a card that waits for
+// a token instead, 0xFF is an idle bus.
+#define SD_BLOCK_FILL (512 + 2 + 8)
+
+static void fill_block(sd_card_t *sd_card_p) {
+    for (unsigned i = 0; i < SD_BLOCK_FILL; i++) sd_spi_write(sd_card_p, SPI_FILL_CHAR);
+}
+
+// The block's DMA didn't complete (spi_transfer_wait_complete() has stopped it). The block is
+// brought to its end, byte by byte without the DMA. Its CRC is then wrong, so a card that checks
+// it refuses the block; one that keeps it all the same has it written again (send_all_blocks()).
+// The error line is what counts it (src/core/countcheck_names.h): it has no other trace.
+static void finish_abandoned_block(sd_card_t *sd_card_p) {
+    EMSG_PRINTF("a block's transfer did not complete: ending the block for the card to refuse\n");
+    write_failing(0);
+    sd_card_p->spi_if_p->state.block_abandoned = true;
+    sd_card_p->spi_if_p->state.block_refused = true;
+    fill_block(sd_card_p);
+}
+
+// Ends a multi-block write after a block that failed, and says whether the card answers again:
+// NO_RESPONSE when it doesn't. The Stop Tran token first; the specification asks for CMD12 after
+// an error, and a card that waits for it gets it when the token brought no answer. Nothing more is
+// sent to a card that stays busy (stop_wr_tran()).
+static block_dev_err_t stop_failed_wr_tran(sd_card_t *sd_card_p) {
+    block_dev_err_t err = stop_wr_tran(sd_card_p);
+    if (!(err & SD_BLOCK_DEVICE_ERROR_NO_RESPONSE)) return err;
+    if (sd_card_p->spi_if_p->state.ongoing_mlt_blk_wrt) {
+        EMSG_PRINTF("the card stays busy after a failed block\n");
+        return err;
+    }
+    if (sd_wait_ready(sd_card_p, 0)) {
+        (void)sd_cmd(sd_card_p, CMD12_STOP_TRANSMISSION, 0, false, NULL);
+        err = sd_cmd(sd_card_p, CMD13_SEND_STATUS, 0, false, NULL);
+    }
+    if (err & SD_BLOCK_DEVICE_ERROR_NO_RESPONSE)
+        EMSG_PRINTF("after a failed block the card answers neither a stop token nor CMD12\n");
+    else
+        EMSG_PRINTF("after a failed block the card answered to CMD12, not to a stop token\n");
+    return err;
+}
+
 /**
  * @brief Send a single block of data to the SD card.
  *
@@ -985,10 +1094,17 @@ static block_dev_err_t send_block(sd_card_t *sd_card_p, const uint8_t *buffer, u
 {
     uint8_t response;
 
+    // Changed by SOS (lib/sdcard/SOS-CHANGES.md)
+    sd_card_p->spi_if_p->state.block_abandoned = false;
+    sd_card_p->spi_if_p->state.block_refused = false;
+
     /* Indicate start of block - Start Block Token */
     response = sd_spi_write_read(sd_card_p, token);
     if (!response) {
         DBG_PRINTF("Start Block Token not accepted. Response: 0x%x\n", response);
+        // Changed by SOS (lib/sdcard/SOS-CHANGES.md): the block was never sent
+        sd_card_p->spi_if_p->state.block_refused = true;
+        write_failing(0);
         return SD_BLOCK_DEVICE_ERROR_WRITE;
     }
 
@@ -1009,8 +1125,14 @@ static block_dev_err_t send_block(sd_card_t *sd_card_p, const uint8_t *buffer, u
         crc = crc16((void *)buffer, length);
     }
     uint32_t timeout = calculate_transfer_time_ms(sd_card_p->spi_if_p->spi, length);
+    const bool cut = sd_block_cut_hook && sd_block_cut_hook();  // Changed by SOS
+    if (cut) timeout = 0;
     bool ok = sd_spi_transfer_wait_complete(sd_card_p, timeout);
-    if (!ok) return SD_BLOCK_DEVICE_ERROR_WRITE;
+    if (cut && sd_block_cut_done) sd_block_cut_done(!ok);
+    if (!ok) {  // Changed by SOS (lib/sdcard/SOS-CHANGES.md)
+        finish_abandoned_block(sd_card_p);
+        return SD_BLOCK_DEVICE_ERROR_WRITE;
+    }
 
     // Write the checksum CRC16
     sd_spi_write(sd_card_p, crc >> 8);
@@ -1044,12 +1166,17 @@ static block_dev_err_t send_block(sd_card_t *sd_card_p, const uint8_t *buffer, u
          */
 
         rc = SD_BLOCK_DEVICE_ERROR_WRITE;
+        // Changed by SOS (lib/sdcard/SOS-CHANGES.md)
+        sd_card_p->spi_if_p->state.block_refused = true;
+        write_failing(0);
     }
     // Wait while card is busy programming
     if (false == sd_wait_ready(sd_card_p, sd_timeouts.sd_command)) {
         DBG_PRINTF("%s:%d: Card not ready yet\n", __func__, __LINE__);
+        write_failing(sd_timeouts.sd_command);  // Changed by SOS
         rc = SD_BLOCK_DEVICE_ERROR_WRITE;
     }
+    if (SD_BLOCK_DEVICE_ERROR_NONE == rc) write_recovered();  // Changed by SOS
     return rc;
 }
 /**
@@ -1091,7 +1218,10 @@ static block_dev_err_t send_all_blocks(sd_card_t *sd_card_p, const uint8_t *buff
     } else {
         // sd_card_p->spi_if_p->state.n_wrt_blks_reqd cleared in stop_wr_tran
         uint32_t n_wrt_blks_reqd = sd_card_p->spi_if_p->state.n_wrt_blks_reqd;
-        stop_wr_tran(sd_card_p); // Ignore return value
+        // Changed by SOS (lib/sdcard/SOS-CHANGES.md): a card that doesn't answer any more gets no
+        // retry.
+        const block_dev_err_t stopped = stop_failed_wr_tran(sd_card_p);
+        if (stopped & SD_BLOCK_DEVICE_ERROR_NO_RESPONSE) return SD_BLOCK_DEVICE_ERROR_NO_RESPONSE;
         uint32_t nw;
         block_dev_err_t err = get_num_wr_blocks(sd_card_p, &nw);
         if (SD_BLOCK_DEVICE_ERROR_NONE == err) {
@@ -1102,7 +1232,9 @@ static block_dev_err_t send_all_blocks(sd_card_t *sd_card_p, const uint8_t *buff
             // says it kept `nw`. Blocks it kept past `sent` are skipped (buffer and address move
             // on with them). A count below `sent`, or past the request, ends the retries: the
             // write fails.
+            // An abandoned block that the card kept isn't what was to be written: not skipped.
             const uint32_t sent = n_wrt_blks_reqd - *num_wrt_blks_p;
+            if (sd_card_p->spi_if_p->state.block_abandoned && nw > sent) nw = sent;
             if (nw >= sent && nw - sent <= *num_wrt_blks_p) {
                 *buffer_p += (nw - sent) * sd_block_size;
                 *data_address_p += nw - sent;
@@ -1110,6 +1242,10 @@ static block_dev_err_t send_all_blocks(sd_card_t *sd_card_p, const uint8_t *buff
             } else {
                 *num_wrt_blks_p = 0;
             }
+        } else if (SD_BLOCK_DEVICE_ERROR_NONE != stopped) {
+            // Changed by SOS (lib/sdcard/SOS-CHANGES.md): the card's status has an error, for
+            // blocks it had taken, and its count that would say which is missing: no retry.
+            *num_wrt_blks_p = 0;
         }
     }
     return status;
@@ -1161,11 +1297,8 @@ static block_dev_err_t in_sd_write_blocks(sd_card_t *sd_card_p,
         return send_all_blocks(sd_card_p, buffer_p, data_address_p, num_wrt_blks_p);
     }
 
-    // Stop any ongoing write transmission
-    if (sd_card_p->spi_if_p->state.ongoing_mlt_blk_wrt) {
-        status = stop_wr_tran(sd_card_p);
-        if (SD_BLOCK_DEVICE_ERROR_NONE != status) return status;
-    }
+    // Changed by SOS (lib/sdcard/SOS-CHANGES.md): any other ongoing write transmission was stopped
+    // by sd_write_blocks(), once.
 
     (void)pre_erase_send(sd_card_p, done_blks);  // Changed by SOS (lib/sdcard/SOS-CHANGES.md)
 
@@ -1188,6 +1321,17 @@ static block_dev_err_t in_sd_write_blocks(sd_card_t *sd_card_p,
     */
 }
 static block_dev_err_t stop_wr_tran(sd_card_t *sd_card_p) {
+    // Changed by SOS (lib/sdcard/SOS-CHANGES.md): a busy card doesn't see the token, and would be
+    // left inside the write. It is still owed one: the write stays marked as going on, at an
+    // address that no other write continues, and the next call stops it. Those calls wait only
+    // SD_OWED_STOP_MS: SOS makes several of them in one pass of core 0's loop.
+    const bool owed = SD_STOP_OWED == sd_card_p->spi_if_p->state.cont_sector_wrt;
+    if (!sd_wait_ready(sd_card_p, owed ? SD_OWED_STOP_MS : sd_timeouts.sd_command)) {
+        sd_card_p->spi_if_p->state.ongoing_mlt_blk_wrt = true;
+        sd_card_p->spi_if_p->state.cont_sector_wrt = SD_STOP_OWED;
+        return SD_BLOCK_DEVICE_ERROR_NO_RESPONSE;
+    }
+    sd_card_p->spi_if_p->state.cont_sector_wrt = 0;
     sd_card_p->spi_if_p->state.ongoing_mlt_blk_wrt = false;
     /* In a Multiple Block write operation, the stop transmission will be
      * done by sending 'Stop Tran' token instead of 'Start Block' token at
@@ -1228,19 +1372,15 @@ static block_dev_err_t stop_wr_tran(sd_card_t *sd_card_p) {
 static block_dev_err_t write_block(sd_card_t *sd_card_p, const uint8_t *buffer,
                                           uint32_t const address)
 {
-    // Stop any ongoing multiple block write transmission
-    block_dev_err_t status = SD_BLOCK_DEVICE_ERROR_NONE;
-    if (sd_card_p->spi_if_p->state.ongoing_mlt_blk_wrt) {
-        status = stop_wr_tran(sd_card_p);
-        if (SD_BLOCK_DEVICE_ERROR_NONE != status) return status;
-    }
+    // Changed by SOS (lib/sdcard/SOS-CHANGES.md): any ongoing multiple block write transmission was
+    // stopped by sd_write_blocks(), once.
 
     // Send command to perform the write operation
-    status = sd_cmd(sd_card_p, CMD24_WRITE_BLOCK, address, false, 0);
+    block_dev_err_t status = sd_cmd(sd_card_p, CMD24_WRITE_BLOCK, address, false, 0);
     if (SD_BLOCK_DEVICE_ERROR_NONE != status) return status;
 
     // Write data
-    send_block(sd_card_p, buffer, SPI_START_BLOCK, sd_block_size);
+    (void)send_block(sd_card_p, buffer, SPI_START_BLOCK, sd_block_size);
 
     /*
     Once the programming operation is completed, the
@@ -1257,6 +1397,10 @@ static block_dev_err_t write_block(sd_card_t *sd_card_p, const uint8_t *buffer,
     uint32_t stat = 0;
     status = sd_cmd(sd_card_p, CMD13_SEND_STATUS, 0, false, &stat);
 
+    // Changed by SOS (lib/sdcard/SOS-CHANGES.md): the status says nothing of a block the card
+    // refused, which was a write that worked. (One it took and was slow with is no failure.)
+    if (SD_BLOCK_DEVICE_ERROR_NONE == status && sd_card_p->spi_if_p->state.block_refused)
+        return SD_BLOCK_DEVICE_ERROR_WRITE;
     return status;
 }
 /**
@@ -1303,11 +1447,27 @@ static block_dev_err_t sd_write_blocks(sd_card_t *sd_card_p, uint8_t const buffe
     // Acquire the SD card
     sd_acquire(sd_card_p);
 
-    block_dev_err_t status;
+    block_dev_err_t status = SD_BLOCK_DEVICE_ERROR_NONE;
+
+    // Changed by SOS (lib/sdcard/SOS-CHANGES.md): an open write that this one doesn't go on with is
+    // stopped here, once and before any try. The card says once what went wrong with its blocks
+    // (CMD13), and a retry must not lose that.
+    write_time_start();
+    if (sd_card_p->spi_if_p->state.ongoing_mlt_blk_wrt &&
+        (1 == num_wrt_blks || sd_card_p->spi_if_p->state.cont_sector_wrt != data_address))
+        status = stop_wr_tran(sd_card_p);
 
     // If writing only one block, use the optimized function
-    if (1 == num_wrt_blks) {
-        status = write_block(sd_card_p, buffer, data_address);
+    if (SD_BLOCK_DEVICE_ERROR_NONE != status) {
+        // the open write failed: this one isn't begun
+    } else if (1 == num_wrt_blks) {
+        // Changed by SOS (lib/sdcard/SOS-CHANGES.md): sent again if the card refused it, and only
+        // then.
+        unsigned retries = sd_timeouts.sd_command_retries;
+        do {
+            status = write_block(sd_card_p, buffer, data_address);
+        } while (SD_BLOCK_DEVICE_ERROR_WRITE == status &&
+                 sd_card_p->spi_if_p->state.block_refused && --retries && !write_late());
     } else {
         // If writing multiple blocks, retry the operation until it succeeds or reaches the maximum number of retries
         unsigned retries = sd_timeouts.sd_command_retries;
@@ -1318,8 +1478,10 @@ static block_dev_err_t sd_write_blocks(sd_card_t *sd_card_p, uint8_t const buffe
                                         requested - num_wrt_blks);
             if (SD_BLOCK_DEVICE_ERROR_WRITE == status)
                 DBG_PRINTF("%s status=0x%x data_address=%lu num_wrt_blks=%lu\n", sd_get_drive_prefix(sd_card_p), status, data_address, num_wrt_blks);
-        } while (SD_BLOCK_DEVICE_ERROR_WRITE == status && --retries && num_wrt_blks);
+        } while (SD_BLOCK_DEVICE_ERROR_WRITE == status && --retries && num_wrt_blks &&
+                 !write_late());
     }
+    write_time_end();
 
     // Release the SD card
     sd_release(sd_card_p);
@@ -1635,6 +1797,8 @@ static uint32_t in_sd_go_idle_state(sd_card_t *sd_card_p) {
      */
     sd_spi_go_low_frequency(sd_card_p);
     crc_card_on = false;  // Changed by SOS: a reset card has its CRC check off
+    sd_card_p->spi_if_p->state.ongoing_mlt_blk_wrt = false;  // Changed by SOS: nor a write open
+    sd_card_p->spi_if_p->state.cont_sector_wrt = 0;
 
     uint32_t response = R1_NO_RESPONSE;
 
@@ -1665,6 +1829,18 @@ static uint32_t in_sd_go_idle_state(sd_card_t *sd_card_p) {
         if (R1_IDLE_STATE == response) {
             break;
         }
+        // Changed by SOS (lib/sdcard/SOS-CHANGES.md): #1118. The board may have reset inside a
+        // write, and the card, which kept its power, takes CMD0 as data or passes it over. Its
+        // block is brought to an end and the write stopped: CMD12 after the first try, the Stop
+        // Tran token after the second. About 11 ms at 400 kHz, once, when there is no card.
+        if (0 == i) {
+            fill_block(sd_card_p);
+            sd_wait_ready(sd_card_p, 100);
+            (void)sd_cmd_spi(sd_card_p, CMD12_STOP_TRANSMISSION, 0);
+        } else if (1 == i) {
+            sd_spi_write(sd_card_p, SPI_STOP_TRAN);
+        }
+        if (i < 2) sd_wait_ready(sd_card_p, 100);
         // Changed by SOS (lib/sdcard/SOS-CHANGES.md): a card that answered, but not idle, is busy
         // or in a transfer, not absent: it is given time to let go of DO before the next try.
         if (R1_NO_RESPONSE != response && i + 1 < SD_CMD0_GO_IDLE_STATE_RETRIES)

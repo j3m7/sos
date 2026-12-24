@@ -1,0 +1,396 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Julio Martinez
+//
+// Unit tests for src/lua/lua_mem.c with an arena (LUA_ARENA, the Plus 2 W; docs/design/lua-arena.md
+// §5.1) and for core/core1_mem.c, which takes it: every block of a script's state is in its arena,
+// in the PSRAM pool or in SRAM, the shared allocators are never entered meanwhile, the arena is
+// the limit, a start that doesn't fit is refused with the size that would, and the end gives all
+// of it back, whatever the script left. test_lua_mem.c is the shared heap's form.
+
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "lauxlib.h"
+#include "lua.h"
+#include "lualib.h"
+
+#include "core/core1.h"
+#include "core/core1_mem.h"
+#include "core/heap.h"
+#include "core/heaptag.h"
+#include "core/psheap.h"
+#include "lua/lua_bridge.h"
+#include "lua/lua_mem.h"
+#include "test.h"
+#include "tlsf.h"
+
+#define POOL (3 * 1024 * 1024)
+static _Alignas(16) uint64_t region[POOL / sizeof(uint64_t)];
+
+static size_t sram_free, sram_largest;      // the fake heap's figures (weak in heaptag.c)
+size_t heap_free(void) {
+    return sram_free;
+}
+size_t heap_largest_free(void) {
+    return sram_largest;
+}
+
+static void fresh(void) {
+    psheap_reset_for_test();
+    CHECK(psheap_init(region, POOL));
+    sram_free = sram_largest = 400 * 1024;
+}
+
+static core1_mem_t mem;
+static lua_mem_t m;
+
+static void begin(uint32_t limit, bool psram) {
+    core1_mem_want_t want = lua_mem_want(limit, psram);
+    CHECK_EQ(lua_mem_start_admit(limit, psram) == NULL, true);
+    CHECK(core1_mem_take(&want, &mem));
+    lua_mem_begin(&m, limit, &mem);
+    CHECK(m.tlsf != NULL);
+}
+
+static void end(void) {
+    core1_mem_give(&mem);
+    CHECK(mem.block == NULL && mem.arena == NULL);
+    CHECK_EQ(heap_tag_used(HEAP_LUA), 0);
+    CHECK(psheap_check());
+}
+
+static bool in_arena(const void *p, size_t n) {
+    const uint8_t *b = p;
+    return b >= mem.arena && b + n <= mem.arena + mem.arena_len;
+}
+
+static void both(void (*fn)(bool psram)) {
+    fresh();
+    fn(true);
+    fn(false);
+}
+
+static void pieces(bool psram) {
+    begin(64 * 1024, psram);
+    CHECK_EQ((uintptr_t)mem.block % CORE1_MEM_ALIGN, 0);
+    CHECK_EQ((uintptr_t)mem.arena % CORE1_MEM_ALIGN, 0);
+    CHECK_EQ(mem.block_len % CORE1_MEM_ALIGN, 0);
+    CHECK_EQ(mem.arena_len, 64 * 1024);
+    CHECK_EQ(heap_pool_of(mem.block), HEAP_POOL_SRAM);
+    CHECK_EQ(heap_pool_of(mem.arena), psram ? HEAP_POOL_PSRAM : HEAP_POOL_SRAM);
+    CHECK_EQ(mem.arena == mem.block + mem.block_len, !psram);       // one piece in SRAM
+    CHECK((uint8_t *)lua_mem_out_buf(&mem) + LUA_OUT_SIZE <= mem.block + mem.block_len);
+    // The payload and the ring aren't the allocator's: filling them leaves it working.
+    memset(lua_mem_req_data(&mem), 0xff, LUA_REQ_DATA);
+    memset(lua_mem_out_buf(&mem), 0xff, LUA_OUT_SIZE);
+    void *a = lua_mem_alloc(&m, NULL, 0, 100);
+    CHECK(a && in_arena(a, 100));
+    end();                                  // `a` still held, as after a script that was cut off
+}
+TEST(the_block_and_the_arena) {
+    both(pieces);
+}
+
+static void blocks(bool psram) {
+    begin(64 * 1024, psram);
+    size_t held = heap_tag_used(HEAP_LUA);
+    char *a = lua_mem_alloc(&m, NULL, LUA_TSTRING, 1000);  // osize is a type for a new block
+    CHECK(a && in_arena(a, 1000) && (uintptr_t)a % 8 == 0);
+    memset(a, 7, 1000);
+    char *wall = lua_mem_alloc(&m, NULL, 0, 10);            // so `a` has to move
+    char *b = lua_mem_alloc(&m, a, 1000, 20000);
+    CHECK(b && in_arena(b, 20000) && b[0] == 7 && b[999] == 7);
+    CHECK_EQ(m.used, 20010);
+    b = lua_mem_alloc(&m, b, 20000, 100);
+    CHECK(b && b[99] == 7);
+    CHECK_EQ(m.used, 110);
+    CHECK_EQ(m.peak, 20010);
+    CHECK(lua_mem_alloc(&m, b, 100, 0) == NULL);
+    CHECK(lua_mem_alloc(&m, wall, 10, 0) == NULL);
+    CHECK(lua_mem_alloc(&m, NULL, 0, 0) == NULL);
+    CHECK_EQ(m.used, 0);
+    CHECK_EQ(heap_tag_used(HEAP_LUA), held);                // the arena whole, all along
+    // All of it is free again: a block of half the arena can still double, but not past it.
+    b = lua_mem_alloc(&m, NULL, 0, 30 * 1024);
+    CHECK(b != NULL);
+    b = lua_mem_alloc(&m, b, 30 * 1024, 60 * 1024);
+    CHECK(b && in_arena(b, 60 * 1024));
+    CHECK(lua_mem_alloc(&m, b, 60 * 1024, 65 * 1024) == NULL);
+    CHECK(lua_mem_alloc(&m, NULL, 0, SIZE_MAX) == NULL);
+    CHECK(lua_mem_alloc(&m, NULL, 0, SIZE_MAX - 4) == NULL);
+    CHECK_EQ(m.used, 60 * 1024);
+    end();
+}
+TEST(every_block_is_in_the_arena) {
+    both(blocks);
+}
+
+// Free bytes enough, but only in holes: refused, and the old block kept.
+static void holes(bool psram) {
+    begin(64 * 1024, psram);
+    char *old = lua_mem_alloc(&m, NULL, 0, 1000);
+    CHECK(old != NULL);
+    memset(old, 5, 1000);
+    static void *c[200];
+    int n = 0;
+    while (n < 200 && (c[n] = lua_mem_alloc(&m, NULL, 0, 512)) != NULL)
+        n++;
+    CHECK(n > 100 && n < 200);
+    for (int i = 0; i < n; i += 2)
+        lua_mem_alloc(&m, c[i], 512, 0);
+    uint32_t used = m.used;
+    CHECK(m.limit - used > 25 * 1024);
+    CHECK(lua_mem_alloc(&m, NULL, 0, 8 * 1024) == NULL);
+    CHECK(lua_mem_alloc(&m, old, 1000, 8 * 1024) == NULL);
+    CHECK(old[0] == 5 && old[999] == 5);
+    CHECK_EQ(m.used, used);
+    end();
+}
+TEST(a_fragmented_arena_refuses_and_keeps_the_old_block) {
+    both(holes);
+}
+
+// A freed block serves the next request of its size, whatever the size: a script makes and drops
+// small objects all the time, and an arena that can't use their holes again fills up with them.
+static void reuse(bool psram) {
+    for (size_t n = 1; n <= 3000; n += n < 600 ? 1 : 37) {
+        begin(64 * 1024, psram);
+        static void *b[4096];
+        int all = 0;
+        while (all < 4096 && (b[all] = lua_mem_alloc(&m, NULL, 0, n)) != NULL) {
+            CHECK_EQ((uintptr_t)b[all] % (2 * sizeof(size_t)), 0);
+            all++;
+        }
+        CHECK(all > 10 && all < 4096);
+        // What a block costs beside its bytes: its header and the rounding to the alignment.
+        CHECK((size_t)all * (n + 4 * sizeof(size_t)) + n > 63 * 1024);
+        for (int i = 0; i < all; i += 2)
+            lua_mem_alloc(&m, b[i], n, 0);
+        int again = 0;
+        for (int i = 0; i < all; i += 2)
+            again += lua_mem_alloc(&m, NULL, 0, n) != NULL;
+        CHECK_EQ(again, (all + 1) / 2);
+        end();
+    }
+}
+TEST(a_freed_block_is_used_again) {
+    both(reuse);
+}
+
+// The only block that fits is the last of its size class's list, behind six shorter ones, and
+// nothing larger is free: it is still found, and a second request is refused.
+static void deep(bool psram) {
+    begin(64 * 1024, psram);
+    void *x = lua_mem_alloc(&m, NULL, 0, 1048);
+    lua_mem_alloc(&m, NULL, 0, 24);                 // (keeps the free ones apart)
+    void *shorter[6];
+    for (int i = 0; i < 6; i++) {
+        shorter[i] = lua_mem_alloc(&m, NULL, 0, 1032);
+        lua_mem_alloc(&m, NULL, 0, 24);
+    }
+    for (size_t n = 8192; n >= 8; n /= 2)
+        while (lua_mem_alloc(&m, NULL, 0, n)) {}
+    lua_mem_alloc(&m, x, 1048, 0);                  // freed first: last in the list
+    for (int i = 0; i < 6; i++)
+        lua_mem_alloc(&m, shorter[i], 1032, 0);
+    CHECK(lua_mem_alloc(&m, NULL, 0, 1048) == x);
+    CHECK(lua_mem_alloc(&m, NULL, 0, 1048) == NULL);
+    end();
+}
+TEST(the_one_block_that_fits_is_found) {
+    both(deep);
+}
+
+// Mixed sizes made, grown and dropped for long, with up to 88 of the arena's 128 KB held: no
+// request is refused, and no block's bytes are touched by another.
+static void churn(bool psram) {
+    begin(128 * 1024, psram);
+    static struct { uint8_t *at; size_t n; uint8_t v; } h[400];
+    memset(h, 0, sizeof(h));
+    uint32_t r = 7;
+    size_t held = 0;
+    int refused = 0;
+    for (int k = 0; k < 300000; k++) {
+        r = r * 1103515245u + 12345u;
+        unsigned i = (r >> 16) % 400;
+        r = r * 1103515245u + 12345u;
+        size_t n = 1 + (r >> 12) % ((r >> 28) ? 200 : 2500);
+        if (h[i].at) {
+            CHECK(h[i].at[0] == h[i].v && h[i].at[h[i].n - 1] == h[i].v);
+            if ((r >> 8) & 1) {
+                lua_mem_alloc(&m, h[i].at, h[i].n, 0);
+                held -= h[i].n;
+                h[i].at = NULL;
+                continue;
+            }
+        }
+        size_t was = h[i].at ? h[i].n : 0;
+        if (held - was + n > 88 * 1024)
+            continue;
+        uint8_t *p = lua_mem_alloc(&m, h[i].at, was, n);
+        if (!p) {
+            refused++;
+            continue;
+        }
+        CHECK(in_arena(p, n));
+        CHECK(!was || (p[0] == h[i].v && p[(was < n ? was : n) - 1] == h[i].v));
+        h[i].at = p, h[i].n = n, h[i].v = (uint8_t)k;
+        memset(p, h[i].v, n);
+        held += n - was;
+    }
+    CHECK_EQ(refused, 0);
+    CHECK_EQ(m.used, held);
+    CHECK_EQ(tlsf_check(m.tlsf), 0);
+    end();
+}
+TEST(long_churn_leaves_the_arena_usable) {
+    both(churn);
+}
+
+static lua_State *state(void) {
+    lua_State *L = lua_newstate(lua_mem_alloc, &m, 0);
+    CHECK(L != NULL);
+    luaL_requiref(L, LUA_GNAME, luaopen_base, 1);
+    luaL_requiref(L, LUA_TABLIBNAME, luaopen_table, 1);
+    luaL_requiref(L, LUA_STRLIBNAME, luaopen_string, 1);
+    lua_settop(L, 0);
+    return L;
+}
+
+static void script(bool psram) {
+    begin(200 * 1024, psram);
+    size_t held = heap_tag_used(HEAP_LUA);
+    lua_State *L = state();
+    CHECK_EQ(luaL_dostring(L, "local t = {} for i = 1, 2000 do t[i] = ('x'):rep(i % 50) end "
+                              "s = table.concat(t) return #s"), LUA_OK);
+    CHECK(lua_tointeger(L, -1) > 40000);
+    // Past its limit: "not enough memory", and the state is still usable.
+    CHECK(luaL_dostring(L, "local t = {} for i = 1, 1e6 do t[i] = ('y'):rep(64) .. i end") !=
+          LUA_OK);
+    CHECK(strstr(lua_tostring(L, -1), "not enough memory") != NULL);
+    CHECK_EQ(luaL_dostring(L, "t = nil collectgarbage() return #('z'):rep(50000)"), LUA_OK);
+    CHECK_EQ(heap_tag_used(HEAP_LUA), held);
+    CHECK_EQ(heap_bulk_fallbacks(), 0);
+    lua_close(L);
+    CHECK_EQ(m.used, 0);
+    CHECK(m.peak <= 200 * 1024 && m.peak > 100 * 1024);
+    end();
+}
+TEST(a_lua_state_runs_in_the_arena) {
+    both(script);
+}
+
+static const char *admit(uint32_t limit, bool psram) {
+    return lua_mem_start_admit(limit, psram);
+}
+
+TEST(a_psram_start_asks_each_pool_for_its_part) {
+    fresh();
+    core1_mem_want_t want = lua_mem_want(2 * 1024 * 1024, true);
+    size_t block = core1_mem_piece(want.block);
+    sram_free = block + HEAP_RESERVE;
+    sram_largest = block;
+    CHECK(admit(2 * 1024 * 1024, true) == NULL);          // no SRAM for the arena
+    sram_largest = block - 1;
+    CHECK(!strcmp(admit(2 * 1024 * 1024, true), LUA_START_REFUSED));
+}
+
+// The pool has the bytes, not the piece: refused, with the size that would start; and it does.
+TEST(a_psram_start_that_doesnt_fit_says_what_would) {
+    fresh();
+    void *mid = heap_alloc_from(HEAP_HEALTH, HEAP_POOL_PSRAM, 1024 * 1024);
+    void *wall = heap_alloc_from(HEAP_HEALTH, HEAP_POOL_PSRAM, 512 * 1024);
+    heap_release(HEAP_HEALTH, mid);
+    CHECK(heap_pool_free(HEAP_POOL_PSRAM) > 2200 * 1024);
+    const char *why = admit(2 * 1024 * 1024, true);
+    CHECK(why != NULL && strstr(why, "not enough free PSRAM for a script of 2 MB (-m "));
+    unsigned long kb = why ? strtoul(strstr(why, "-m ") + 3, NULL, 10) : 0;
+    CHECK(kb > 1200 && kb < 1600);
+    begin((uint32_t)kb * 1024, true);
+    end();
+    void *fill[64] = {0};
+    for (int i = 0; i < 64 && psheap_largest_free(); i++)
+        fill[i] = heap_alloc_from(HEAP_HEALTH, HEAP_POOL_PSRAM, psheap_largest_free());
+    CHECK(!strcmp(admit(64 * 1024, true), LUA_START_REFUSED_PSRAM));
+    for (int i = 0; i < 64; i++)
+        heap_release(HEAP_HEALTH, fill[i]);
+    heap_release(HEAP_HEALTH, wall);
+}
+
+TEST(an_sram_start_that_doesnt_fit_says_what_would) {
+    fresh();
+    // dev-3 under load (docs/system.md) had 144 KB above the reserve and a largest piece of 88 KB;
+    // core 1's stack is taken before this is asked, here from another piece.
+    sram_free = 112 * 1024 + HEAP_RESERVE;
+    sram_largest = 88 * 1024;
+    CHECK(admit(64 * 1024, false) == NULL);  // the default
+    const char *why = admit(128 * 1024, false);
+    CHECK(why != NULL && strstr(why, "not enough free memory for a script of 128 KB (-m "));
+    unsigned long kb = why ? strtoul(strstr(why, "-m ") + 3, NULL, 10) : 0;
+    CHECK(kb > 64 && kb < 88);
+    CHECK(admit((uint32_t)kb * 1024, false) == NULL);
+    CHECK(admit((uint32_t)(kb + 1) * 1024, false) != NULL);
+    // The size it names can be taken, at once.
+    begin((uint32_t)kb * 1024, false);
+    end();
+    // Here the stack came out of that piece: 56 KB of it are left, and the size says so.
+    sram_largest = 88 * 1024 - CORE1_STACK;
+    why = admit(64 * 1024, false);
+    kb = why && strstr(why, "-m ") ? strtoul(strstr(why, "-m ") + 3, NULL, 10) : 0;
+    CHECK(kb > 40 && kb < 56);
+    CHECK(admit((uint32_t)kb * 1024, false) == NULL);
+    // The free bytes decide, not the piece.
+    sram_free = HEAP_RESERVE + 50 * 1024;
+    why = admit(64 * 1024, false);
+    kb = why && strstr(why, "-m ") ? strtoul(strstr(why, "-m ") + 3, NULL, 10) : 0;
+    CHECK(kb > 24 && kb < 50);
+    CHECK(admit((uint32_t)kb * 1024, false) == NULL);
+    sram_free = HEAP_RESERVE + 20 * 1024;
+    CHECK(!strcmp(admit(64 * 1024, false), LUA_START_REFUSED));
+}
+
+TEST(a_connection_opening_keeps_its_room) {
+    fresh();
+    core1_mem_want_t want = lua_mem_want(64 * 1024, false);
+    sram_free = core1_mem_piece(want.block + want.arena) + 64 + HEAP_RESERVE;
+    CHECK(admit(64 * 1024, false) == NULL);
+    heap_reserve_opening(1);
+    CHECK(admit(64 * 1024, false) != NULL);
+    heap_reserve_opening(0);
+}
+
+// The taking can still fail after the check said yes: nothing is held then.
+TEST(a_take_that_fails_holds_nothing) {
+    fresh();
+    core1_mem_want_t want = lua_mem_want(POOL, true);
+    CHECK(!core1_mem_take(&want, &mem));
+    CHECK(mem.block == NULL);
+    CHECK_EQ(heap_tag_used(HEAP_LUA), 0);
+    sram_free = HEAP_RESERVE;
+    want = lua_mem_want(64 * 1024, true);
+    CHECK(!core1_mem_take(&want, &mem));
+    CHECK_EQ(heap_tag_used(HEAP_LUA), 0);
+    core1_mem_give(&mem);                   // nothing to give: nothing happens
+    // No pool at all (a Plus 2 W whose PSRAM doesn't answer): an SRAM arena is still had.
+    psheap_reset_for_test();
+    sram_free = 400 * 1024;
+    CHECK(!strcmp(admit(64 * 1024, true), LUA_START_REFUSED_PSRAM));
+    CHECK(admit(64 * 1024, false) == NULL);
+}
+
+TEST_MAIN(
+    RUN(the_block_and_the_arena);
+    RUN(every_block_is_in_the_arena);
+    RUN(a_fragmented_arena_refuses_and_keeps_the_old_block);
+    RUN(a_freed_block_is_used_again);
+    RUN(the_one_block_that_fits_is_found);
+    RUN(long_churn_leaves_the_arena_usable);
+    RUN(a_lua_state_runs_in_the_arena);
+    RUN(a_psram_start_asks_each_pool_for_its_part);
+    RUN(a_psram_start_that_doesnt_fit_says_what_would);
+    RUN(an_sram_start_that_doesnt_fit_says_what_would);
+    RUN(a_connection_opening_keeps_its_room);
+    RUN(a_take_that_fails_holds_nothing);
+)

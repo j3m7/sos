@@ -1648,17 +1648,20 @@ if (EXISTS ${LUA_ROOT}/lua.h)
 
     # src/lua/lua_mem.c: a script's allocator keeps the heap's reserve, and the start check (#710).
     add_executable(test_lua_mem test_lua_mem.c ${SOS_ROOT}/src/lua/lua_mem.c
+        ${SOS_ROOT}/src/lua/lua_opts.c ${SOS_ROOT}/src/core/core1_mem.c
         ${SOS_ROOT}/src/core/heaptag.c)
     target_include_directories(test_lua_mem PRIVATE ${SOS_ROOT}/src)
     target_link_libraries(test_lua_mem PRIVATE lua_host)
     add_test(NAME lua_mem COMMAND test_lua_mem)
-    # The same allocator in PSRAM mode (`lua -p`, #1111 phase 2c), over a PSRAM pool.
-    add_executable(test_lua_mem_psram test_lua_mem_psram.c ${SOS_ROOT}/src/lua/lua_mem.c
+    # The same over an arena of the script's own (the Plus 2 W, docs/design/lua-arena.md), in the
+    # PSRAM pool and in SRAM.
+    add_executable(test_lua_mem_arena test_lua_mem_arena.c ${SOS_ROOT}/src/lua/lua_mem.c
+        ${SOS_ROOT}/src/lua/lua_opts.c ${SOS_ROOT}/src/core/core1_mem.c
         ${SOS_ROOT}/src/core/heaptag.c ${SOS_PSHEAP_SRC})
-    target_include_directories(test_lua_mem_psram PRIVATE ${SOS_ROOT}/src ${SOS_ROOT}/lib/tlsf)
-    target_compile_definitions(test_lua_mem_psram PRIVATE SOS_PSHEAP_RESET=1)
-    target_link_libraries(test_lua_mem_psram PRIVATE lua_host)
-    add_test(NAME lua_mem_psram COMMAND test_lua_mem_psram)
+    target_include_directories(test_lua_mem_arena PRIVATE ${SOS_ROOT}/src ${SOS_ROOT}/lib/tlsf)
+    target_compile_definitions(test_lua_mem_arena PRIVATE SOS_PSHEAP_RESET=1 LUA_ARENA=1)
+    target_link_libraries(test_lua_mem_arena PRIVATE lua_host)
+    add_test(NAME lua_mem_arena COMMAND test_lua_mem_arena)
 
     # src/lua/lua_repl.c, lua_guard.c: a prompt line whose own text can't be allocated says so and
     # the session goes on; an error outside any protected call ends the run instead of aborting.
@@ -1749,6 +1752,20 @@ add_executable(test_sd_write_retry test_sd_write_retry.c)
 target_include_directories(test_sd_write_retry PRIVATE ${CMAKE_CURRENT_BINARY_DIR}
     ${SDCARD_DIR}/include)
 add_test(NAME sd_write_retry COMMAND test_sd_write_retry)
+
+# The library's sd_card_spi.c and sd_spi.c whole, over a card that sees every byte of the SPI: what
+# is left after a block of a write is abandoned part way, and after a board reset inside one (#1118).
+# -funsigned-char: as on ARM (sd_wait_ready() compares a plain char with 0xFF).
+add_executable(test_sd_recover test_sd_recover.c ${SDCARD_SPI_C}
+    ${SDCARD_DIR}/sd_driver/SPI/sd_spi.c ${SDCARD_DIR}/sd_driver/sd_timeouts.c
+    ${SDCARD_DIR}/src/crc.c ${SDCARD_DIR}/src/util.c)
+target_include_directories(test_sd_recover SYSTEM PRIVATE stubs/sdspi
+    ${SDCARD_DIR}/sd_driver ${SDCARD_DIR}/sd_driver/SPI ${SDCARD_DIR}/include)
+set_source_files_properties(${SDCARD_SPI_C} ${SDCARD_DIR}/sd_driver/SPI/sd_spi.c
+    ${SDCARD_DIR}/sd_driver/sd_timeouts.c ${SDCARD_DIR}/src/crc.c ${SDCARD_DIR}/src/util.c
+    PROPERTIES COMPILE_OPTIONS "-w;-funsigned-char")
+target_compile_definitions(test_sd_recover PRIVATE USE_DBG_PRINTF=1)
+add_test(NAME sd_recover COMMAND test_sd_recover)
 
 # The library's read entry, sd_read_blocks(), cut out the same way (SOS's change: a multi-block
 # read never takes in the card's last sector, #1293), run by tests/test_sd_read_end.c against a

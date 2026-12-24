@@ -67,4 +67,17 @@ bool sdfault_read(void);
 // The read fault armed: the read it fires at, and reads since arming; 0 at if none is armed.
 void sdfault_read_state(uint32_t *at, uint32_t *reads);
 
+// A block cut short (`sd fault cut <N>`, #1118), counted apart from both: block N from now of
+// those the driver sends the card (512 bytes each, single writes' too) has its DMA stopped part
+// way, as a transfer that doesn't complete is. `reset`: the board then resets at once, leaving the
+// card inside that block. The card and the driver's recovery are real; nothing else is faked.
+// sdfault_off() disarms it. False (nothing changes) if n is 0 or over SDFAULT_MAX_N.
+bool sdfault_arm_cut(uint32_t n, bool reset);
+
+// One block's DMA has started: true to cut it. Fires once.
+bool sdfault_cut(void);
+
+// The cut armed (0 at if none is), the blocks since arming, and whether it resets the board.
+void sdfault_cut_state(uint32_t *at, uint32_t *blocks, bool *reset);
+
 #endif

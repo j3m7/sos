@@ -25,7 +25,8 @@
 #define KIND_PANIC   2u
 #define KIND_STACK   4u
 #ifdef SOS_TEST_COMMANDS
-#define KIND_TEST    3u     // fault_test_reset(): [1] the card write it fired before
+#define KIND_TEST    3u     // fault_test_reset(): [1] the card write it fired before, [2] 0;
+                            // fault_test_reset_block(): [1] the block it fired in, [2] 1
 #endif
 
 #define CFSR_STKOF       (1u << 20)     // UsageFault: stack limit (MSPLIM) reached
@@ -101,6 +102,10 @@ void __attribute__((noreturn)) sos_panic(const char *fmt, ...) {
 void fault_test_reset(uint32_t write_no) {
     record_and_reset(KIND_TEST, write_no, 0, 0);
 }
+
+void fault_test_reset_block(uint32_t block_no) {
+    record_and_reset(KIND_TEST, block_no, 1, 0);
+}
 #endif
 
 // --- stack canary (core/stackguard.h) ------------------------------------------------------------
@@ -167,8 +172,9 @@ void fault_boot(void) {
                 *p = ' ';
 #ifdef SOS_TEST_COMMANDS
     } else if (kind == KIND_TEST) {
-        snprintf(last, sizeof(last), "test reset: 'sd fault reboot' fired before card write %lu",
-                 (unsigned long)a);
+        snprintf(last, sizeof(last), b
+                 ? "test reset: 'sd fault cut-reboot' fired inside block %lu sent to the card"
+                 : "test reset: 'sd fault reboot' fired before card write %lu", (unsigned long)a);
 #endif
     } else {
         return;

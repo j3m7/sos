@@ -10,7 +10,7 @@ lua -e 'print(1 + 1)'            # a one-liner
 lua /scripts/report.lua          # a file (relative paths start at the working directory)
 lua report.lua /var/log/a.csv 10 # a file and two arguments for it
 lua                              # an interactive prompt
-lua -m 512K big.lua              # 512 KB for this run instead of 128 KB (Limits and internals)
+lua -m 512K big.lua              # 512 KB for this run instead of the default (Limits and internals)
 ```
 
 Quote the code after `-e` with `'...'`: the shell splits a line into words and takes quotes,
@@ -41,7 +41,7 @@ variables and loaded modules stay. An expression's value is printed (`> 2^10` pr
 and a statement that isn't finished continues on the next line (`>>`). Ctrl-C interrupts the
 running line, or drops an unfinished statement; Ctrl-D on an empty line, or `exit`, leaves. Lines
 typed or piped in while one runs wait their turn, so `printf 'lua\nprint(1)\n' | ssh -T sos`
-works too: the end of the input leaves the prompt, as Ctrl-D does. When the session's memory is full (128 KB, see
+works too: the end of the input leaves the prompt, as Ctrl-D does. When the session's memory is full (128 KB on a Pico 2 W, see
 [Limits and internals](#limits-and-internals)), a line that can't get room even for its own text
 prints "not enough memory" and the prompt goes on; while a variable keeps that memory, every line
 does, and leaving the prompt gives it all back.
@@ -109,13 +109,13 @@ plot data.csv 10                 # runs: lua /home/alice/bin/plot data.csv 10
 plot data.csv 10 > out.txt       # as `lua` does: '>', '&', 'time' and 'watch' work
 ```
 
-- **The first line** is `#!`, spaces or tabs, `/sys/bin/lua`, `lua`'s `-p` and `-m <size>` if the
-  app needs them, spaces or tabs, an optional CR, and the end of the line. `#!/sys/bin/lua -p -m 4M`
-  runs the app as `lua -p -m 4M <file> <words>`: its state in PSRAM, 4 MB of it at most
-  ([Limits and internals](#limits-and-internals)). On a board without PSRAM such an app is refused
-  (`lua: -p needs PSRAM, and this board has none`). The options count when the app is started by
+- **The first line** is `#!`, spaces or tabs, `/sys/bin/lua`, `lua`'s `-p` or `-s` and `-m <size>` if the
+  app needs them, spaces or tabs, an optional CR, and the end of the line. `#!/sys/bin/lua -m 4M`
+  runs the app as `lua -m 4M <file> <words>`: with 4 MB, in PSRAM on a Pico Plus 2 W
+  ([Limits and internals](#limits-and-internals)). With `-p` on the line the app is refused on a
+  board without PSRAM (`lua: -p needs PSRAM, and this board has none`). The options count when the app is started by
   its name; `lua <file>` takes its own. Another option, a wrong size and `#!/usr/bin/env lua` are refused
-  (`plot: unknown interpreter '/usr/bin/env lua' (#!/sys/bin/lua [-p] [-m <size>] runs Lua)`), as is a line over
+  (`plot: unknown interpreter '/usr/bin/env lua' (#!/sys/bin/lua [-p | -s] [-m <size>] runs Lua)`), as is a line over
   64 bytes. A file with no `#!` is a shell script, run as `sh <file>`: it takes no words
   (`backup: a shell script takes no words`). So a Lua file without the line stops at its first
   line as a shell script does; the line, not `.lua` in the name, makes it Lua. Call the app
@@ -250,7 +250,7 @@ except:
 New in 5.5:
 
 - **An array of numbers takes 9 bytes an item** (16 in Lua 5.4), so about 40 KB of a script's
-  memory holds a 64 by 64 matrix as rows, and the largest square one that fits the 128 KB limit
+  memory holds a 64 by 64 matrix as rows, and the largest square one that fits a 128 KB limit
   is 104 by 104 with each row made by `table.create(n)`, about 85 by 85 with rows filled by
   appending (64 by 64 before).
 - **`table.create(n [, m])`** makes a table with room for `n` array items (and `m` other keys)
@@ -276,10 +276,10 @@ stopped. What a script writes is its user's (`ls -l`).
 
 | Function | |
 |---|---|
-| `sos.read(path [, offset [, n]])` | the file's contents as a string; with `offset` (from 0; below 4 GiB), up to `n` bytes from there (0 to 32768, 32768 by default: a range takes twice `n` of the script's 128 KB at most while it's read): `""` at or past the end, and all from one version of the file (#698) |
+| `sos.read(path [, offset [, n]])` | the file's contents as a string; with `offset` (from 0; below 4 GiB), up to `n` bytes from there (0 to 32768, 32768 by default: a range takes twice `n` of the script's memory at most while it's read): `""` at or past the end, and all from one version of the file (#698) |
 | `sos.lines(path)` | an iterator over a file's lines, by `sos.stdin.lines()`'s rules, read 4 KB at a time, so a file of any size goes through in constant memory. It raises an error for a missing file, a line over 16384 bytes, and a file replaced, cut or rewritten in place at the same or a smaller size while the loop runs; a file appended to meanwhile is read on (so one rewritten in place to a longer size goes unnoticed: see "Reading files" below) |
 | `sos.write(path, s)`, `sos.append(path, s)` | write / append, as the script's user (not under `/sys` or `/var/conf`) |
-| `sos.list([path])` | every entry in one table: `{ {name=, size=, dir=}, ... }`, or `nil` and why. The whole table must fit in the script's 128 KB: about 500 entries with 30-character names, fewer with longer ones (it then fails with "not enough memory"). Use `sos.dir` for a directory that may be larger |
+| `sos.list([path])` | every entry in one table: `{ {name=, size=, dir=}, ... }`, or `nil` and why. The whole table must fit in the script's memory: in 128 KB, about 500 entries with 30-character names, fewer with longer ones (it then fails with "not enough memory"). Use `sos.dir` for a directory that may be larger |
 | `sos.dir([path])` | an iterator over a directory's entries, each `{name=, size=, dir=}`: `for e in sos.dir("/var/mail/inbox/cur") do ... end`. It holds one 4 KB page of entries at a time, so a directory of any size goes through in the memory of a small one (#990). The loop may remove the entries it is given, or any others: every remaining entry still comes once, none skipped or repeated. An entry made meanwhile may or may not come (one another session makes during the loop, from the shell or over SFTP, may well not), and one removed after its page was read still comes. It raises an error for a missing directory, a card change, and a directory replaced while the loop runs. A `break` or an error ends the loop and lets core 0 close the directory at once (the iterator is the `for`'s to-be-closed value); an iterator called by hand, outside a `for`, leaves it closed after about two seconds instead |
 | `sos.remove(path)`, `sos.mkdir(path)` | delete a file or empty directory, create a directory |
 | `sos.rename(from, to [, replace])` | rename or move a file or directory. `to` mustn't exist, unless `replace` is true and it's a file, which is then replaced (there's a moment when only `from` exists). The same file or directory (the same path, or one file under two names) is refused, and so is moving a directory into itself |
@@ -299,7 +299,7 @@ stopped. What a script writes is its user's (`ls -l`).
 | `sos.stdin.lines()` | an iterator over the lines piped in, each without its `"\n"` (a `"\r"` before it is kept); a last line without `"\n"` counts. A failed input raises `input failed` as an error, so a loop never ends as if the data were complete |
 | `sos.input([prompt])` | a line typed by the person at the shell that started the script, without its newline (see [Asking a question](#asking-a-question)): `nil` at Ctrl-D on an empty line; `nil` and why when there is nobody to ask (a background script, a script in a pipe or a shell script, the `lua` prompt). `prompt` is at most 80 bytes, on one line |
 | `sos.screen.open()` | the whole terminal for the script, drawn by rows, with keys by name (see [A full screen](#a-full-screen)): the screen, or `nil` and why (another is open, nobody's terminal: a background script, a pipe, a shell script, the `lua` prompt) |
-| `sos.random(n)` | `n` random bytes (up to 128 KB, a script's memory) from the chip's random number generator, through wolfCrypt's DRBG on core 0 |
+| `sos.random(n)` | `n` random bytes (up to 128 KB) from the chip's random number generator, through wolfCrypt's DRBG on core 0 |
 | `sos.sleep(ms)`, `sos.log(msg [, level])` | wait `ms` milliseconds, any length (0 or less: none; Ctrl-C still works), write a line to the system log: facility `user`, tagged with the script's path (`lua -e` for code given with `-e`, `lua prompt` at the prompt), at `"notice"` unless a level (`"err"`, `"warning"`, `"notice"`, `"info"`, `"debug"`) is given. Shares the background output's limit of 10 lines a second |
 | `sos.every(s, fn)`, `sos.after(s, fn)` | call `fn(id)` every `s` seconds (at least 0.01) / once after `s`; returns the timer's id. Timers run once the script's main code has returned: the script then keeps going until no timers are left, it's stopped, or a callback fails. Not at the prompt |
 | `sos.cancel(id)` | stop a timer; true if it existed |
@@ -488,7 +488,7 @@ option, a body over `max_body`). Options, all optional except `url` for `request
 | `headers` | extra request headers, `{["X-Name"] = "value"}`. `Content-Type` here is the same as `content_type`; `Host`, `Content-Length`, `Connection` and the like are set by the client and refused |
 | `body`, `content_type` | request body (up to 16 KB) and its type (no `Content-Type` header if not given) |
 | `timeout` | milliseconds until the headers arrive, then between pieces of the body (default 30000) |
-| `max_body` | the most response body to accept, in bytes (default 32 KB; the script's 128 KB covers it) |
+| `max_body` | the most response body to accept, in bytes (default 32 KB; the script's memory limit covers it) |
 | `redirects` | follow up to this many redirects (0 to 5; default 0, none): a 301, 302, 303, 307 or 308 with a `Location`, each hop a new connection with its own certificate check and `timeout`. Only for `GET` and `HEAD` without `body`, `content_type` or `headers` (a header such as `Authorization` mustn't go to whatever host a server names): otherwise the call returns `nil` and `redirects are followed only for GET and HEAD without extra headers`. Every hop stays https: a redirect to `http://` fails the request, as does one past the limit (`too many redirects (more than <n>)`). The response is the last hop's, and its `url` says where that was |
 
 `sos.http.download(url, path [, opts])` writes the body to the file at `path` (as `sos.write`
@@ -665,7 +665,7 @@ field the board doesn't know (no reading yet, Wi-Fi not connected) is `nil`.
 | `lwip.failures.packets`, `.segments`, `.heap` | lwIP's packet pool, segment pool and heap failing since boot, which the `net-pools` health check judges (lwIP's counters: they wrap at 65536) |
 | `stack.peak`, `stack.size` | core 0's stack |
 | `core1_stack.peak`, `core1_stack.size` | core 1's stack, which the running script uses |
-| `script.used`, `script.peak`, `script.limit` | what this script has allocated, out of its limit (128 KB, 2 MB with `lua -p`, or what `lua -m` gave) |
+| `script.used`, `script.peak`, `script.limit` | what this script has allocated, out of its limit (128 KB on a Pico 2 W; on a Pico Plus 2 W 2 MB, or 64 KB with `lua -s`; or what `lua -m` gave) |
 
 **`sos.version()`**
 
@@ -819,7 +819,7 @@ prints them (see [The language](#the-language)), so a float decodes to the same 
 tables nested more than 32 deep (which includes a table that contains itself) raise an error.
 `nil` and `sos.json.null` encode as `null`. Decoding is limited to 32 levels too.
 
-Decoded values live in the script's 128 KB, and Lua tables are larger than their text: about
+Decoded values live in the script's memory, and Lua tables are larger than their text: about
 180 bytes for a small object (`{"id": 1, "name": "item1", "ok": true}`), so a script can hold
 the decoded form of roughly 20 KB of JSON. Speed, measured on the board: 150 such objects (5.5 KB)
 encode in 21 ms and decode in 23 ms.
@@ -952,7 +952,7 @@ that fails is logged as a `daemon` warning, which the next run sends: at most on
   and so does `sos.la`, at each row of a factorization or solve and every 8192 elements
   otherwise.
   No other C call a script can make runs long: the rest of the libraries are bounded by the
-  script's 128 KB, and every `sos` call that does work runs on core 0 with its own limits.
+  script's memory limit, and every `sos` call that does work runs on core 0 with its own limits.
   Should one ever not return, core 0, SSH and the watchdog keep running, but no other script
   can start until it does (docs/design/lua-stop.md has the core 1 reset designed for that).
 
@@ -987,43 +987,51 @@ that fails is logged as a `daemon` warning, which the next run sends: at most on
 - **How it works:** core 1 never touches the card, network or shells. Each `sos` call is a
   request that core 0's main loop answers (one per pass; an HTTPS request is answered once its
   headers or the next piece of its body are in, with the main loop going on meanwhile); output goes through a buffer that the
-  shell drains as its channel takes it. The heap is shared (malloc is mutex-protected), and each
-  script may allocate up to 128 KB ("not enough memory" beyond). Core 1 gets a 32 KB stack from
+  shell drains as its channel takes it. Each script has a memory limit
+  ("not enough memory" beyond), below. Core 1 gets a 32 KB stack from
   the heap when the first script runs, and pauses while core 0 writes flash.
-- **A limit per run (`lua -m <size>`, #1137):** `-m` before any form that starts a script sets its
-  limit for this run instead of the default (128 KB; 2 MB with `-p`, #1169): bytes, or KB or MB with
-  `K` or `M` after the number (`lua -m 512K big.lua`, `lua -p -m 8M big.lua`, `lua -m 64K` for the
-  prompt), from 16 KB to 8 MB (memlimit.h's range; "lua: -m: the size must be from 16K to 8M"
-  beyond). Any user may give it and it isn't saved. `-p` and `-m` go in either order, each once. The
-  limit only caps the script: the reserve below still holds whatever it is, so in the heap a larger
-  `-m` helps only as far as the free memory goes, and in PSRAM (`-p`) the pool's free bytes are the
-  room. `lua ps` ends with the limit (`state in PSRAM, limit 2 MB`), and `sos.mem().script.limit`
-  gives it to the script. `/var/lua/autorun.lua` runs with the default; a cron task takes `-p` and
-  `-m` on its line (`lua -p -m 4M /var/conf/big.lua`, `man cron`).
+- **Where a script's memory is, and its limit** ([design/lua-arena.md](design/lua-arena.md) §5):
+
+  | | Pico 2 W | Pico Plus 2 W |
+  |---|---|---|
+  | `lua <file>` | the shared heap, 128 KB | an arena in PSRAM, 2 MB |
+  | `lua -s <file>` | the same | an arena in the heap (SRAM), 64 KB |
+  | `lua -p <file>` | refused | an arena in PSRAM, 2 MB |
+
+  `-m <size>` before any form that starts a script sets the limit for this run (#1137): bytes, or KB
+  or MB with `K` or `M` after the number (`lua -m 512K big.lua`, `lua -m 64K` for the prompt), from
+  16 KB to 8 MB ("lua: -m: the size must be from 16K to 8M" beyond). Any user may give it and it
+  isn't saved. The options go in any order, each once, and `-p` with `-s` is refused. `lua ps` ends
+  with the place and the limit (`state in PSRAM, limit 2 MB`), and `sos.mem().script.limit` gives the
+  limit to the script. `/var/lua/autorun.lua` runs with the defaults; a cron task takes the options on
+  its line (`lua -m 4M /var/conf/big.lua`, `man cron`).
+- **The arena (Pico Plus 2 W):** the script's whole limit, taken as one piece when it starts and given
+  back when it ends, with an allocator of its own over it. So a script can't grow past what it was
+  given, or take memory from the rest of the system as it grows, and `mem` shows the whole arena under
+  `lua`. What the allocator keeps for itself comes out of it, some 10% with many small
+  objects, and so does what is free only in pieces too small to use, so a script that fits a limit
+  tightly on a Pico 2 W needs a larger one here: a test script that ran in 128 KB of the shared heap, dropping 1 KB
+  strings between ones it kept and then building a table of 1,000 names (24 KB in one piece), needs
+  192 KB. It starts only if the piece is free, and otherwise says what would fit (`not enough free PSRAM
+  for a script of 4 MB (-m 2976K would fit)`). Beside it the heap holds core 1's stack (32 KB) and a
+  block of about 9 KB (the allocator's state and the request and output buffers), above the reserve
+  below. PSRAM is slower, and a script chasing pointers there slows core 0 too: `-s` is for a small
+  script that has to be fast. Where the PSRAM doesn't answer, scripts run in the heap as with `-s`
+  and `-p` is refused. While the `psram-march` health check runs it leaves a free piece of the default
+  limit, so that a script can start; not if one was running in PSRAM already, or once one has started:
+  the next may then be refused until the check is over.
 - **Memory left for the rest (#710):** a script never takes the heap's last 64 KB, the reserve
-  SSH logins and TLS connections need. It starts only if core 1's stack (when core 1 is parked,
-  as one free block), the 6 KB request and output buffers and 24 KB for its state (a Lua state
-  with the libraries takes about 23 KB) fit above the reserve; otherwise `lua` says "not enough
-  free memory to start a script (mem shows it)". While it runs, an allocation that would eat into
-  the reserve fails like one past the 128 KB limit: "not enough memory", and the script stops
-  (or its `pcall` catches it). A block that grows counts at its whole new size, since it may
-  move and the old and the new are both held for a moment: a big table doubling is refused a
-  little earlier than its net growth alone would be. The heap is looked at every 4 KB the script grows, so what core 0
-  takes meanwhile can cost the reserve up to that much. While a TLS connection is opening, the
-  reserve is 64 KB more for each such connection (#763), so a script near the memory limit may
-  be refused ("not enough memory") for that moment.
-- **PSRAM mode (`lua -p`, Pico Plus 2 W; docs/design/psram.md §6):** `-p` before any form that
-  starts a script puts the script's whole state in the PSRAM pool, under its own limit (`lua-psram`,
-  2 MB, the user's pick from #1169's figures, or what `-m` gives). Every block comes from the pool
-  and stays there (no fallback to the heap), growth is judged against the pool's free bytes (it has
-  no reserve). The start check asks the heap for core 1's stack and the 6 KB block, above the
-  reserve as always, and the pool for the 24 KB state. Scripts default to the heap (the user's
-  choice, after phase 0's measurements): PSRAM is slower, and a script chasing pointers there slows
-  core 0 too. Refused without PSRAM, never silently run in the heap. `lua ps` ends with `state in
-  PSRAM` or `state in SRAM` and the limit; `/var/lua/autorun.lua` uses the heap, and a cron script
-  too unless its line has `-p`. While the `psram-march` health check runs it leaves the default
-  limit free in the pool, or a running script's own when `-m` gave it more (a SKIP, "all kept for a
-  Lua script's limit", when that is every free byte).
+  SSH logins and TLS connections need. It starts only if what it takes of the heap fits above the
+  reserve: core 1's stack (when core 1 is parked, as one free block), the request and output
+  buffers (6 KB; about 9 KB with the arena's state) and, on a Pico 2 W, 24 KB for its state (a Lua state with the libraries takes about 23 KB);
+  otherwise `lua` says "not enough free memory to start a script (mem shows it)". On a Pico 2 W the
+  script then grows in the shared heap, and an allocation that would eat into the reserve fails like
+  one past its limit: "not enough memory", and the script stops (or its `pcall` catches it). A block
+  that grows counts at its whole new size, since it may move and the old and the new are both held
+  for a moment: a big table doubling is refused a little earlier than its net growth alone would be.
+  The heap is looked at every 4 KB the script grows, so what core 0 takes meanwhile can cost the
+  reserve up to that much. While a TLS connection is opening, the reserve is 64 KB more for each
+  such connection (#763), so a script may be refused for that moment.
 - **Nesting:** plain Lua recursion is limited only by memory, but nesting through `pcall`,
   callbacks from C (`string.gsub`, `table.sort`), metamethods and coroutines uses core 1's C
   stack and stops at 20 levels with "C stack overflow". `mem` shows how much of core 1's stack
@@ -1037,7 +1045,7 @@ that fails is logged as a `daemon` warning, which the next run sends: at most on
   included (Lua's own limit for its second try at a numeral). `tonumber` of longer text is
   `nil`, arithmetic on it is an error, and a longer numeral in code is "malformed number".
   Numerals that fit an integer (`tonumber("123")`, `0xff`) aren't affected. The conversion's
-  memory comes from the heap, outside the 128 KB limit, so this keeps it small.
+  memory comes from the heap, outside the script's limit, so this keeps it small.
 - **Prototype limits:** numbers are formatted with newlib's `snprintf`
   on core 1 (its float conversion has state that isn't safe to share between cores, and core 0
   doesn't use it today).

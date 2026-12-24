@@ -6,10 +6,10 @@
 // asks core 0 through a single request mailbox and writes script output into a ring buffer that
 // core 0 drains into the shell that started the script.
 //
-// The request payload and the output ring (6 KB together) are allocated by core 0 when a script
-// starts and freed when it has ended: core 0 sets the two pointers before it starts the task
-// (core1_start(), core/core1.h) and clears them only after the runner has marked it over
-// (CORE1_DONE), so core 1 never sees them change. Whether a script runs, the stop asked of it
+// The request payload and the output ring are in the block the runner takes for a script when it
+// starts and frees when it has ended (core1_memory_take(), core/core1.h; lua_mem.h lays it out):
+// core 0 sets the two pointers before it starts the task and clears them only after the runner has
+// marked it over (CORE1_DONE), so core 1 never sees them change. Whether a script runs, the stop asked of it
 // (Ctrl-C, `lua stop`) and its heartbeat are the runner's (core/core1.h).
 //
 // Hand-over is with flags plus memory barriers (__dmb) and events (__sev/__wfe): one side fills
@@ -24,6 +24,7 @@
 
 #include "core/cardpaths.h"
 #include "core/config.h"
+#include "core/core1_mem.h"
 
 #define LUA_PATH_MAX   256
 #define LUA_HOME_MAX   (sizeof(CARD_HOME "/") + CONFIG_USER_NAME_MAX)   // "/home/<name>" and its NUL
@@ -57,7 +58,8 @@ typedef struct {
     char tz_name[CONFIG_TZ_NAME_MAX + 1];
     char tz_rule[CONFIG_TZ_RULE_MAX + 1];
     uint32_t mem_limit;             // bytes the script may allocate
-    bool psram;                     // its state in the PSRAM pool (`lua -p`, psram.md §6)
+    bool psram;                     // its state in the PSRAM pool (psram.md §6), else SRAM
+    const core1_mem_t *mem;         // the block and the arena, the runner's (lua_mem_begin())
     bool repl;                      // interactive prompt (`lua` alone) instead of code or path
     // Interactive prompt, one line at a time: core 0 fills repl_line and repl_reset, then sets
     // repl_cmd; core 1 runs the line, sets repl_incomplete and clears repl_cmd.

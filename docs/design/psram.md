@@ -497,6 +497,10 @@ for SRAM's sake), the editor's and pager's file sizes, the mail index caps.
 
 ## 6. Lua
 
+*Since lua-arena.md's step 1 (2026-12-23) this section is history on two points:* on the Plus 2 W a
+script's memory is one arena, in PSRAM by default and in SRAM with `lua -s`
+([lua-arena.md](lua-arena.md) §4 and §5), and `may_grow()`'s PSRAM side is gone.
+
 Lua's allocator (`lua_mem.c`) is one `lua_Alloc` for the whole state, so the state is in one pool
 or the other. With the state in PSRAM:
 
@@ -949,7 +953,8 @@ none failed.**
 - **The first run explained.** It was never the size. A TX DMA that reads PSRAM fails whenever
   its read misses the cache for long enough (§3.2 has the mechanism); a 32 KB buffer misses in
   every call, a cached 512-byte one rarely. The first run's 64-sector failure was this inside
-  CMD25, and the card's lockup is what the driver does next (#1118).
+  CMD25, and the card's lockup is what the driver did next (#1118; it now ends the abandoned
+  block and stops the write, `lib/sdcard/SOS-CHANGES.md`).
 - **Result for §3.2:** nothing a write can DMA from is in PSRAM, at any size: no bound on the
   transfer makes it safe. Phase 4's split stands (superseded: §7, the jobs move whole under
   ext4). A buffer that is only read into passed; whether
