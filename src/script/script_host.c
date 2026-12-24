@@ -1970,7 +1970,9 @@ static __attribute__((noinline)) const char *gate_refusal(const script_lang_t *l
     const fs_cred_t *starter = files_cred_of(script_gate_uid(sh, bg_uid));
     const stage_gate_t *g = stage_gate_find(l->name);
     fs_err_t err = FS_OK;
-    if (!g || stage_gate_allows(starter, g, &err))
+    if (!g)                             // not in stage.c's table: closed to everyone, never open
+        return "this language has no gate: it can't be started";
+    if (stage_gate_allows(starter, g, &err))
         return NULL;
     if (err == FS_OK)
         snprintf(why, sizeof(why), "not allowed (ls -l %s)", g->path);

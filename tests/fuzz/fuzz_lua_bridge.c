@@ -99,8 +99,7 @@ static void start(uint8_t how) {
     } else {
         uint32_t handle;
         script_host_start_bg(&lua_lang, "/f.lua", "cron 3", &(script_opts_t){0},
-                             how & 8 ? 1000 : SHELL_UID_NOBODY,
-                          how & 8 ? "ann" : "", &handle);
+                             how & 8 ? 1000 : SHELL_UID_NOBODY, how & 8 ? "ann" : "", &handle);
     }
 }
 
@@ -189,6 +188,15 @@ static void finish(void) {
          "memory of an ended script is still held");
 }
 
+// A language with no gate of its own can't be started, by anybody (groups.md §5).
+static void no_gate_no_start(void) {
+    script_lang_t other = lua_lang;
+    other.name = "other";
+    uint32_t handle;
+    must(script_host_start_bg(&other, "/f.lua", "cron 3", &(script_opts_t){0}, SHELL_UID_NOBODY, "",
+                              &handle) != NULL && !script_host_running(), "a language with no gate started");
+}
+
 int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
     in = data;
     in_left = size;
@@ -199,6 +207,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
     if (setjmp(rebooted)) {
         fake_core1_forget_request();
     } else {
+        no_gate_no_start();
         start(next());
         for (int i = 0; i < 400 && in_left; i++)
             step();

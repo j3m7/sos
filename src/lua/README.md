@@ -237,7 +237,7 @@ entries (`script_held_is_child()`).
 ## Pipes: `sos.stdin`, `lua_stdin.c`
 
 `<command> | lua <file>` (or `lua -e`) gives the script what the command before writes, as
-`sos.stdin` (#378). `lua_command()` sets `stdin_piped` when the script runs in the shell after a
+`sos.stdin` (#378). `script_host_command()` sets `stdin_piped` when the script runs in the shell after a
 `|` (`shell_input_piped()`); `lua -b`, `core1`, `core1 stop` and the prompt are refused after a
 `|` before they do anything. Without a pipe, `sos.stdin` is there but empty.
 
@@ -246,7 +246,7 @@ entries (`script_held_is_child()`).
   at the end (or with no pipe), and `result` < 0 with `input failed` when the command before
   failed or was stopped.
 - **Core 0:** only the script's own job step reads the pipe, since `shell_read_in()` needs the
-  shell to know which command is reading. `lua_step()` calls `serve_stdin()` before
+  shell to know which command is reading. `job_step()` calls `serve_stdin()` before
   `script_host_poll(false)`; it answers when `shell_read_in()` gives bytes, the end
   (`SHELL_IN_END`) or a failure (`SHELL_IN_FAILED`), and with 0 bytes leaves the request pending
   for the next pass, so the script waits on core 1 for the command before to write. `serve()`
@@ -267,12 +267,12 @@ entries (`script_held_is_child()`).
   `tests/test_lua_input.c`) checks the prompt (80 bytes at most, control characters shown as
   `.`) and turns the answer into the line, `nil` (the end of input), or `nil` and why.
 - **Core 0:** the question is one of the shell's own (`shell_ask_eof()`), asked from the
-  script's job step (`serve_input()` in `lua_step()`) once the output ring is empty, so what the
+  script's job step (`serve_input()` in `job_step()`) once the output ring is empty, so what the
   script printed is on the screen first. The step then ends: while the question waits, the
   shell has the question and no job, and core 1 waits in `request()`. The answer
-  (`input_answer()`) fills the request and starts `lua_step()` again with `shell_run_job()`,
+  (`input_answer()`) fills the request and starts `job_step()` again with `shell_run_job()`,
   the way the prompt alternates between its question and a line's job. Ctrl-D is `SHELL_EOF`
-  (`result` 0); Ctrl-C is a NULL answer, which stops the script as Ctrl-C does in `lua_step()`.
+  (`result` 0); Ctrl-C is a NULL answer, which stops the script as Ctrl-C does in `job_step()`.
   The end of an SSH client's input is `SHELL_EOF` too (`shell_input_ended()`), but only once a
   script: asking again after it stops the script.
 - **Nobody to ask** is answered at once with an error: from `serve()` for a background script
@@ -308,7 +308,7 @@ entries (`script_held_is_child()`).
   request and the reading of its answer, so it must not make a request itself.
 - **Core 0:** `serve_screen_open()`, from the script's job step once the output ring is empty,
   as `serve_input()` does, turns the job into the one view of a full-screen host
-  (`edit/fshost.h`). The view's step answers the script's requests as `lua_step()` does
+  (`edit/fshost.h`). The view's step answers the script's requests as `job_step()` does
   (`script_host_poll(false)`) and the screen's own (`lscr_serve()`); the open is answered once the
   terminal has said its size, or after 600 ms with 24 x 80. A key request waits in the view until
   a key, its time or the script stopping. `script_screen_view.c` (pure, host tested with the Lua side
@@ -317,8 +317,8 @@ entries (`script_held_is_child()`).
   the row cut short rather than outgrow the row scratch, and queues the keys, a character past
   ASCII whole.
 - **Closing:** the script's close, its end (`CORE1_DONE`, seen by the view's step), Ctrl-C and
-  `core1 stop` close the view; `fshost_then()` then starts `lua_step()` again as the shell's job,
-  which shows the error and finishes as usual. A Ctrl-C ends it as a Ctrl-C ends `lua_step()`
+  `core1 stop` close the view; `fshost_then()` then starts `job_step()` again as the shell's job,
+  which shows the error and finishes as usual. A Ctrl-C ends it as a Ctrl-C ends `job_step()`
   (`^C`, the script stopped, no message). The session ending cancels the host, which stops the
   script the same way. Output the script printed while the screen was open is dropped from the
   ring and counted (`lscr_stop()`).

@@ -21,7 +21,8 @@
 
 typedef struct {
     const char *name;                   // the command, the tag of its messages, and its gate
-                                        // (/sys/bin/<name>, files/stage.h): "lua"
+                                        // (/sys/bin/<name>, files/stage.h): "lua". Without a gate
+                                        // in stage.c's table nobody can start it
     const char *title;                  // in a sentence: "Lua"
     const char *code_opt;               // the option in front of code on the command line: "-e"
     const core1_kind_t *kind;           // its task on core 1

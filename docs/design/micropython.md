@@ -49,7 +49,7 @@ ring. All of it is named after Lua and lives in `src/lua`. Most of it has nothin
 
 (Lines on the branch `lua-arena`, 2026-12-23, under the names of then. The second row, with
 `lua_http_ask.c`, has since moved to `src/script`, as `script_*`: step 1. So has the first: step 2, with
-`script_lang_t` as the description below.)
+`script_lang_t` as the description below; whether there is a prompt waits for a language without one.)
 
 **The design:** a directory `src/script` that belongs to no language.
 
