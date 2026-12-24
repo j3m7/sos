@@ -184,6 +184,7 @@ pasted are left out.
 | `who` | any | who is logged in, and who is in the chat ([page](../man/who.txt)) |
 | `wall <message>` | any | send a message to every other shell ([page](../man/wall.txt)) |
 | `chat` | any | talk with the others in the chat room ([page](../man/chat.txt)) |
+| `irc [-p] [-u <account>] -n <nickname> <server>[:<port>]` | any | chat on an IRC server ([page](../man/irc.txt)) |
 
 ## Configuration
 

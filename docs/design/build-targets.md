@@ -151,7 +151,8 @@ A part of SOS gets an option, `SOS_FEATURE_<NAME>`, only when **all four** hold:
 **Two exceptions to rule 1:** `HTTPD`, the web server ([httpd.md](httpd.md) decision 8), is far
 smaller than 100 KB. It is an option because it listens to strangers: a board that serves no pages
 shouldn't have to carry it. `WIREGUARD` (31 KB) is a second one, on by default
-([wireguard.md](wireguard.md) §8).
+([wireguard.md](wireguard.md) §8), and `IRC`, the IRC client (19 KB, #949), a third: a board that is
+no terminal for people has no use for it.
 
 Hardware never gets an option (§3). Measured on main 66ba32d2, Release, each option off against
 the full image (1,748 KB flash, 124 KB static RAM; the heap is 378 KB):
@@ -169,8 +170,7 @@ the full image (1,748 KB flash, 124 KB static RAM; the heap is 378 KB):
 | `DIRTABLE` | on by default (2026-12-06) | | | stays until the full soak before v0.2.0, then goes: a staging switch, not a product choice. Gone with the directory tables ([ext4.md](ext4.md) §17, step 4) |
 
 Together the six small parts cost 155 KB of flash and 8.3 KB of static RAM (8,520 bytes); flash is not short
-on either board (about 2.3 MB free on the Pico 2 W's 4 MB). Future candidates: the IRC client
-(#949), the UI toolkit (#963-966) if it ends up large; the mail index (#960-962) goes inside
+on either board (about 2.3 MB free on the Pico 2 W's 4 MB). Future candidates: the UI toolkit (#963-966) if it ends up large; the mail index (#960-962) goes inside
 `MAIL`.
 
 The options become plain `option()`s, ON by default (DIRTABLE too, until it goes). With no option
@@ -188,7 +188,7 @@ The matrix grows with targets and options one at a time, not with their combinat
 | Builds | Count |
 |---|---|
 | each target, Debug and Release | 8 |
-| each option off on its own, on the default target | 4 (LUA, MAIL, HTTPD, WIREGUARD) |
+| each option off on its own, on the default target | 5 (LUA, MAIL, HTTPD, WIREGUARD, IRC) |
 | LUA off with carrier `none`: Lua's file functions are the code joining LUA and FILES | 1 |
 | the test commands (`full-test`) and the burn image | 2 |
 | `minsize` | 1 |

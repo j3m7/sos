@@ -1,0 +1,82 @@
+NAME
+    irc - chat on an IRC server
+
+SYNOPSIS
+    irc [-p] [-u <account>] -n <nickname> <server>[:<port>]
+
+DESCRIPTION
+    Connects to an IRC server and shows it full screen: what is said, the
+    conversation you are in, and the line you type. You are connected only
+    while the command runs. '/quit', Ctrl-Q or the end of your SSH session
+    closes the connection, and nothing that was said is kept.
+
+        irc -n sosboard irc.example.org
+
+    The connection uses TLS, on port 6697 unless you give another. The
+    server's certificate is checked, as for 'http'. -p connects without TLS
+    (port 6667): then everybody on the way can read along.
+
+    -n is the name others see. If it is taken, '_' is added to it, up to three
+    times.
+
+    -u logs in to your account on that network (SASL). The password is asked
+    for and isn't saved. If the server doesn't take it, irc doesn't connect
+    without it: it says so and ends.
+
+WHAT YOU TYPE
+    A line goes to the conversation named at the bottom. A line that begins
+    with '/' is a command:
+
+        /join #channel [key]      go into a channel
+        /part [#channel [why]]    leave it, or close a conversation
+        /msg nick text            write to somebody
+        /query nick [text]        ... and stay in that conversation
+        /me text                  say what you do
+        /nick name                take another name
+        /channels                 the conversations you are in (also Ctrl-O)
+        /quit [why]               leave
+        /help                     this list
+        //text                    send a line that begins with '/'
+
+    The conversation at the bottom changes only when you change it, or when
+    you get into the channel you asked for. It never changes under a line you
+    are typing for another one.
+    When somebody else writes to you, Ctrl-N or /query goes to them.
+
+    Ctrl-N and Ctrl-P go to the next conversation and the one before. PgUp,
+    PgDn and the arrows scroll; Ctrl-End goes back to the newest line. The
+    line is edited as at the prompt ('man intro'). Ctrl-C clears it, and
+    leaves when it is empty.
+
+WHAT IT SHOWS
+    All conversations are in one window, each line with where it belongs:
+
+        14:03 #sos <ann> hello           said in a channel
+        14:03 #sos * ann waves           /me
+        14:03 *ann* are you there?       written to you alone
+        14:03 -> *ann* yes               written by you to one person
+        14:03 #sos -!- bob has joined    what happened
+
+    The last 8 KB of lines can be scrolled back. Colours and other formatting
+    are left out, and so is anything that could act on your terminal.
+
+NOTES
+    One irc at a time on the board, in one session. It needs about 70 KB of
+    free memory to connect, and says so if there is less.
+
+    For as long as it runs, irc holds one of the two connections that users'
+    commands share, that connection's memory, and about 20 KB of its own. On a
+    Pico 2 W that can make a large 'mail sync' refuse: leave irc first.
+
+    Servers cut off who sends too fast, so after five lines at once one goes
+    out every 2 seconds. When too much is waiting, your line stays where it
+    is: press Enter again later.
+
+    'no trusted root': the server's certificate comes from an authority the
+    board doesn't know. The message says how root can add it ('man tls').
+
+    Only firmware built with it has this command: 'version' then lists IRC
+    among its features.
+
+SEE ALSO
+    chat, tls, http
