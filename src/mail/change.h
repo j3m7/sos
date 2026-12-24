@@ -78,6 +78,9 @@ const char *mail_change_delete_permanent(const mail_change_t *c, uint32_t uid,
 // the push has already moved to Trash has no record any more: "no such message here".
 const char *mail_change_undelete(const mail_change_t *c, uint32_t uid);
 const char *mail_change_move(const mail_change_t *c, uint32_t uid, unsigned target);
+// Whether a move or delete of `uid` would be refused by the state as loaded: "the folder was reset
+// since" (uidvalidity isn't 0 and not the folder's), "no such message here", or NULL.
+const char *mail_change_refused(mail_fstate_t *st, uint32_t uid, uint32_t uidvalidity);
 
 // A change of many messages (docs/design/mail-reader-2.md §4), of which the calls above are the case
 // of one: the state is read once and saved once with every record marked (step 1: from there the
