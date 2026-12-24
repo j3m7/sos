@@ -135,7 +135,7 @@ mkdir -p "$work"
 # serves every carrier, and the card-detect check is moot with none. Lua and mail only label heap
 # use in core/heaptag.c, which the roots file's parser is built with.
 ${HOSTCC:-cc} -std=c11 -D_POSIX_C_SOURCE=200809L -DSOS_BOARD_PLUS2=0 \
-    -DSOS_CARRIER_ADALOGGER=1 -DSOS_HAVE_FILES=1 -DSOS_HAVE_LUA=0 -DSOS_HAVE_MAIL=0 -O1 -Wall -Wextra -I"$root/src" \
+    -DSOS_CARRIER_ADALOGGER=1 -DSOS_HAVE_FILES=1 -DSOS_HAVE_LUA=0 -DSOS_HAVE_MAIL=0 -DSOS_HAVE_IRC=0 -O1 -Wall -Wextra -I"$root/src" \
     -I"$root/tools/host" \
     -o "$work/sos-mkconfig" "$root/tools/host/mkconfig.c" "$root/src/core/config.c" \
     "$root/src/core/config_tlv.c" "$root/src/core/pins.c" \

@@ -20,6 +20,8 @@
 
 #define STUB_IMAP_PORT 993
 #define STUB_SMTP_PORT 465
+#define STUB_STARTTLS_PORT 587     // the same SMTP server (any of the three speaks TLS from the start,
+#define STUB_OTHER_PORT 2525       // and with tls_opts_t.clear_first in the clear first)
 #define STUB_OUT_MAX 65536
 #define STUB_STACK_JUNK "mallory@example.net"  // what the stack holds between steps
 
@@ -32,7 +34,7 @@ typedef struct {
     size_t out_len;
     char err[STUB_OUT_MAX];
     size_t err_len;
-    const char *answers[8];         // the next questions' answers, in order (NULL: Ctrl-C)
+    const char *answers[10];         // the next questions' answers, in order (NULL: Ctrl-C)
     unsigned nanswers, answered;
     unsigned asked;                 // questions asked
     bool secret_asked;              // a question asked with `secret`
@@ -45,6 +47,12 @@ typedef struct {
     // The servers behind TLS: imap at STUB_IMAP_PORT, smtp at STUB_SMTP_PORT.
     fake_imap_t imap;
     fake_smtp_t smtp;
+    // Before TLS, with clear_first: the answers to EHLO and STARTTLS (NULL: silence, and the
+    // connection times out), and every byte the client sent there.
+    const char *clear_caps, *clear_go;
+    bool clear_close;               // the server closes instead of answering EHLO
+    char clear_sent[256];
+    size_t clear_sent_len;
     unsigned imap_opens, smtp_opens;
     bool imap_fail_connect;         // the IMAP connection fails before TLS_READY
     bool smtp_fail_connect;
@@ -91,6 +99,15 @@ typedef struct {
     // shell_write_space()'s answer (stub_reset(): 4096); 0 is a full ring or a slow client.
     int write_space;
     unsigned hurries;               // shell_job_ready() calls (#1079)
+    // What the steps said they wait for (#1263), since stub_reset(): steps that waited for the
+    // network, and the shortest and longest of those waits; steps that went on without saying
+    // anything; and steps that found
+    // bytes to move right after such a wait, with a server that isn't slowed down (what they
+    // moved was there before the wait, which nothing would have ended early on the board).
+    // stub_done() fails on either of the last two.
+    bool smtp_write_blocked;        // the SMTP server takes nothing
+    unsigned net_waits, silent_steps, missed_steps;
+    uint64_t net_wait_min_us, net_wait_max_us;
     // The reader's capture (shell_capture_call(), run by stub_capture() below): what the work and
     // the jobs it handed over to printed (instead of out/err) and whether one failed (instead of
     // `failed`), how the capture ended, and the feeds it took.

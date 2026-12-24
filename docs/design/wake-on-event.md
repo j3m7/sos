@@ -663,11 +663,17 @@ background (every running job's, each pass) and for cron's task (`shell_job_due(
 - **The network:** `fetch` and `http` wait for `WAKE_NET` when nothing came, at most 0.5 s
   (`fetch`'s progress line) or 1 s; when their step's budget ran out they say they are ready.
   `ping` waits for its DNS answer and its reply. `dmesg -w` waits for a log message.
-- **Not converted, so stepped every 5 ms as before:** mail's jobs (their steps mix network waits
-  with card work, and telling them apart is a change to the mail state machines), the Lua job,
-  raw-mode jobs other than the pager and `watch` (the editor), `rootsecret burn`, and the jobs
-  bounded by a step budget that don't say they are ready (`man`, the zone install, `sd check`,
-  `health run`).
+- **Mail** (since #1263, `src/mail/mail_net.h`): its state machines mix network waits with card
+  work, so the jobs' transport keeps the score of each step instead. A step that moved bytes, one
+  that read nothing at all (the session is held for card work) and one with no answer outstanding
+  are ready; one that asked, got nothing and moved nothing waits for `WAKE_NET`, at most 1 s, or
+  100 ms after a refused write (no wake comes when lwIP was out of memory with none of our bytes
+  on their way). The card's jobs (`mail list`, `mail save`, the view, the draft's build, the quote)
+  say they are ready. Under the full-screen reader, which is the job there, a wait is dropped: a
+  mail step that waits for the server is stepped every 5 ms, as before; a ready one at once.
+- **Not converted, so stepped every 5 ms as before:** the Lua job, raw-mode jobs
+  other than the pager and `watch` (the editor), `rootsecret burn`, and the jobs bounded by a step
+  budget that don't say they are ready (`man`, the zone install, `sd check`, `health run`).
 
 **Where this differs from §3.3 and §7:** every log message wakes the loop, not only past half
 the ring: `dmesg -w` waits for its lines, and a message logged in interrupt context reaches the
@@ -858,8 +864,13 @@ Each phase is a PR, reviewed by a different agent, with a board pass on dev-1.
    cap waits for phase 3's audit.
 2. **What ends an event wait: a wake of one of the classes the job names** (§3.4), so the packets
    of a transfer don't end every waiting job's wait. Not any wake on the board.
-3. **The cap in phase 3: 100 ms first, then 1 s** after a week of board use. Either is far below
-   the watchdog's 8 s.
+3. **The cap in phase 3: 100 ms**, far below the watchdog's 8 s.
+
+   (Remark, 2026-12-24, the user's decision: 100 ms is final. The first decision was 100 ms, then
+   1 s after a week of board use; that step is dropped. Every idle pass measured ended at a due
+   time, none at the cap (§4), so a longer cap would save nothing there, and a lost wake costs at
+   most 100 ms this way.)
+
 4. **`shell_hurry()` is renamed at every caller** to `shell_job_ready()` in phase 2, and
    `shell_hurry()` and `shell_hurry_take()` are removed. Not kept as another name.
 

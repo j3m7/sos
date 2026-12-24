@@ -569,8 +569,10 @@ static bool list_step(shell_t *sh, void *arg, bool cancel) {
     mail_rec_t *r = &j->st.r[j->i - 1];
     mail_summary_t s;
     int found = index_find(j, r, &s);
-    if (found < 0)
-        return true;                        // the index's reads go on next step
+    if (found < 0) {
+        shell_job_ready(sh);                // the index's reads go on next step
+        return true;
+    }
     j->i--;
     unsigned long num = 0;
     for (uint32_t i = j->i; i < j->st.n; i++)

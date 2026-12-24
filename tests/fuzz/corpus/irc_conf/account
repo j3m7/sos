@@ -1,0 +1,7 @@
+v=1
+host=irc.example.org
+port=6697
+tls=yes
+nick=me
+user=alice
+secret=000102030405060708090a0b0c0d0e0f101112131415161718191a1bff

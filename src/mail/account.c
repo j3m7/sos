@@ -149,16 +149,17 @@ const char *mail_account_parse(uint16_t owner, const char *name, const char *tex
     if (n > MAIL_ACCOUNT_FILE_MAX)
         return "larger than an account file";
     cursor_t c = {text, text + n};
-    char v[8] = "", num[8], sent[8];
+    char v[8] = "", num[8], sent[8], tls[12];
     unsigned port, smtp_port, cap;
-    if (!line(&c, "v", v, sizeof(v)) || strcmp(v, "3") != 0)
+    if (!line(&c, "v", v, sizeof(v)) || (strcmp(v, "3") != 0 && strcmp(v, "4") != 0))
         return strcmp(v, "1") == 0 || strcmp(v, "2") == 0
                    ? "made before accounts were per user: remove the account and add it again"
-                   : "not a version 3 account file";
+                   : "not a version 3 or 4 account file";
     if (!line(&c, "host", a->host, sizeof(a->host)) ||
         !line(&c, "port", num, sizeof(num)) || !number(num, 65535, &port) ||
         !line(&c, "smtp", a->smtp, sizeof(a->smtp)) ||
         !line(&c, "smtp_port", num, sizeof(num)) || !number(num, 65535, &smtp_port) ||
+        (v[0] == '4' && (!line(&c, "smtp_tls", tls, sizeof(tls)) || strcmp(tls, "starttls") != 0)) ||
         !line(&c, "user", a->user, sizeof(a->user)) ||
         !line(&c, "from", a->from, sizeof(a->from)) ||
         !line(&c, "sent", sent, sizeof(sent)) ||
@@ -166,6 +167,7 @@ const char *mail_account_parse(uint16_t owner, const char *name, const char *tex
         return "a line is missing, out of order or not in its one spelling";
     a->port = (uint16_t)port;
     a->smtp_port = (uint16_t)smtp_port;
+    a->smtp_starttls = v[0] == '4';
     a->sent_append = sent[0] == 'a';
     if (!line(&c, "cap", num, sizeof(num)) || !number(num, MAIL_CAP_MAX, &cap))
         return "a line is missing, out of order or not in its one spelling";
@@ -213,13 +215,13 @@ static void put_line(out_t *o, const char *key, const char *value) {
     put(o, "\n");
 }
 
-// The bound lines: v, owner and name (only in the associated data), host, port, smtp, smtp_port, user,
-// from.
+// The bound lines: v, owner and name (only in the associated data), host, port, smtp, smtp_port,
+// smtp_tls (only with STARTTLS), user, from.
 static void bound(out_t *o, const mail_account_t *a, bool with_name) {
     char port[8], smtp_port[8];
     snprintf(port, sizeof(port), "%u", (unsigned)a->port);
     snprintf(smtp_port, sizeof(smtp_port), "%u", (unsigned)a->smtp_port);
-    put_line(o, "v", "3");
+    put_line(o, "v", a->smtp_starttls ? "4" : "3");
     if (with_name) {
         char owner[8];
         snprintf(owner, sizeof(owner), "%u", (unsigned)a->owner);
@@ -230,6 +232,8 @@ static void bound(out_t *o, const mail_account_t *a, bool with_name) {
     put_line(o, "port", port);
     put_line(o, "smtp", a->smtp);
     put_line(o, "smtp_port", smtp_port);
+    if (a->smtp_starttls)
+        put_line(o, "smtp_tls", "starttls");
     put_line(o, "user", a->user);
     put_line(o, "from", a->from);
 }

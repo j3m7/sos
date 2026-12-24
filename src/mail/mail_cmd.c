@@ -28,6 +28,7 @@
 #include "mail/change.h"
 #include "mail/folder.h"
 #include "mail/folderlist.h"
+#include "mail/mail_net.h"
 #include "mail/mail_owner.h"
 #include "mail/mail_read.h"
 #include "mail/mail_save.h"
@@ -38,6 +39,7 @@
 #include "mail/reader.h"
 #include "mail/session.h"
 #include "mail/smtp.h"
+#include "mail/smtp_conn.h"
 #include "mail/store.h"
 #include "mail/state.h"
 #include "mail/sync.h"
@@ -160,6 +162,7 @@ struct login_job {
     // IMAP has logged out, never both at once (one TLS slot).
     bool smtp_too;
     smtp_t *m;                          // HEAP_MAIL, while the SMTP phase runs
+    starttls_t *smtp_clear;             // smtp_conn_poll()'s
     bool smtp_started;
 };
 
@@ -190,9 +193,11 @@ static void meter_step(void) {
     meter.steps++;
 }
 
+static mail_io_t net;                   // mail_net_io()'s, under the meter
+
 static int io_read(void *ctx, uint8_t *buf, size_t cap) {
     uint64_t t0 = time_us_64();
-    int r = tls_read(ctx, buf, cap);
+    int r = net.read(ctx, buf, cap);
     meter.read_us += time_us_64() - t0;
     if (r > 0) {
         meter.reads++;
@@ -203,8 +208,12 @@ static int io_read(void *ctx, uint8_t *buf, size_t cap) {
     return r;
 }
 
-static int io_write(void *ctx, const uint8_t *buf, size_t n) {
-    return tls_write(ctx, buf, n);
+// The job's transport: mail_net.h's, its reads metered.
+static mail_io_t metered_io(tls_conn_t *c) {
+    net = mail_net_io(c);
+    mail_io_t io = net;
+    io.read = io_read;
+    return io;
 }
 
 #ifdef SOS_TEST_COMMANDS
@@ -234,6 +243,7 @@ static void job_free(login_job_t *j) {
         heap_release(HEAP_MAIL, j->m);
         j->m = NULL;
     }
+    smtp_conn_drop(&j->smtp_clear);
     heap_release(HEAP_MAIL, j->work_state);
     tls_close(j->tls);
     mail_session_wipe(&j->s);
@@ -266,11 +276,17 @@ static void tls_failed(shell_t *sh, login_job_t *j) {
             put_text(sh, ts->untrusted_issuer);
             shell_ewrite(sh, "\n", 1);
         }
-        char ps[8] = "";                        // tls roots add checks port 443 unless told
-        if (port != 443)
-            snprintf(ps, sizeof(ps), ":%u", port);
-        shell_eprintf(sh, "mail: to trust its root, run 'tls roots add %s%s' as root "
-                          "(man tls)\n", host, ps);
+        if (j->m && j->a.smtp_starttls) {
+            // tls roots add speaks TLS from the start, so it can't ask this port.
+            shell_eprintf(sh, "mail: to trust its root, add it to /var/conf/tls/roots.pem and run "
+                              "'tls roots approve' as root (man tls)\n");
+        } else {
+            char ps[8] = "";                    // tls roots add checks port 443 unless told
+            if (port != 443)
+                snprintf(ps, sizeof(ps), ":%u", port);
+            shell_eprintf(sh, "mail: to trust its root, run 'tls roots add %s%s' as root "
+                              "(man tls)\n", host, ps);
+        }
     }
     shell_job_failed(sh);
 }
@@ -434,7 +450,7 @@ static bool smtp_begin(shell_t *sh, login_job_t *j) {
     mail_session_wipe(&j->s);
     j->m = heap_zalloc_in(HEAP_MAIL, HEAP_INTERNAL, sizeof(*j->m));    // secret (psram.md §3.3)
     if (j->m)
-        j->tls = tls_open(j->a.smtp, j->a.smtp_port, NULL, CONNECT_TIMEOUT_MS, TLS_USER);
+        j->tls = smtp_conn_open(&j->a, CONNECT_TIMEOUT_MS);
     if (!j->m || !j->tls) {
         fail(sh, "mail", j->a.name, "out of memory");
         if (j->adding)
@@ -444,13 +460,14 @@ static bool smtp_begin(shell_t *sh, login_job_t *j) {
     }
     shell_eprintf(sh, "mail: logging in to %s:%u (SMTP)...\n", j->a.smtp,
                   (unsigned)j->a.smtp_port);
+    shell_job_ready(sh);                    // the connection's first look: no wake comes for it
     return true;
 }
 
 // The SMTP phase of the job: connect, log in, QUIT. True while it goes on.
 static bool smtp_phase(shell_t *sh, login_job_t *j) {
     if (!j->smtp_started) {
-        tls_state_t st = tls_poll(j->tls);
+        tls_state_t st = smtp_conn_poll(j->tls, &j->smtp_clear);
         if (st == TLS_FAILED || st == TLS_CLOSED) {
             tls_failed(sh, j);
             if (j->adding)
@@ -458,13 +475,15 @@ static bool smtp_phase(shell_t *sh, login_job_t *j) {
             job_free(j);
             return false;
         }
-        if (st != TLS_READY)
+        if (st != TLS_READY) {
+            mail_net_wait(sh);
             return true;
+        }
         char pw[MAIL_PASSWORD_MAX + 1];
         const char *err = mailkey_open(&j->a, pw, sizeof(pw));
-        mail_io_t io = {io_read, io_write, j->tls};
-        bool ok = !err && smtp_start(j->m, &io, j->a.user, pw, strlen(pw), from_domain(&j->a),
-                                     now_ms());
+        mail_io_t io = metered_io(j->tls);
+        bool ok = !err && smtp_conn_login(&j->a, j->m, &io, pw, strlen(pw), from_domain(&j->a),
+                                          now_ms());
         keyprov_wipe(pw, sizeof(pw));
         j->smtp_started = true;
         if (!ok) {
@@ -502,6 +521,7 @@ static bool smtp_phase(shell_t *sh, login_job_t *j) {
         job_free(j);
         return false;
     }
+    mail_net_next(sh, true);
     return true;
 }
 
@@ -511,6 +531,7 @@ static bool login_step_inner(shell_t *sh, void *arg, bool cancel);
 // waits for (#456).
 static bool login_step(shell_t *sh, void *arg, bool cancel) {
     uint64_t t0 = time_us_64();
+    mail_net_step();
     bool more = login_step_inner(sh, arg, cancel);
     uint32_t us = (uint32_t)(time_us_64() - t0);
     if (us > meter.step_max_us)
@@ -538,11 +559,13 @@ static bool login_step_inner(shell_t *sh, void *arg, bool cancel) {
             job_free(j);
             return false;
         }
-        if (st != TLS_READY)
+        if (st != TLS_READY) {
+            mail_net_wait(sh);
             return true;
+        }
         // With the clock unset, tls/ doesn't start this connection at all (TLS_USER,
         // tls_admit_clock()): the certificate's dates were checked.
-        mail_io_t io = {io_read, io_write, j->tls};
+        mail_io_t io = metered_io(j->tls);
         bool ok = mail_session_start(&j->s, &io, j->a.user, j->pw, j->pw_len, now_ms());
         keyprov_wipe(j->pw, sizeof(j->pw));
         j->started = true;
@@ -566,8 +589,12 @@ static bool login_step_inner(shell_t *sh, void *arg, bool cancel) {
         mail_session_logout(&j->s, now_ms());
         st = mail_session_step(&j->s, now_ms());
     }
-    if (st != MAIL_S_DONE && st != MAIL_S_FAILED)
+    if (st != MAIL_S_DONE && st != MAIL_S_FAILED) {
+        // READY after a work's step: its next one is card work or a command, nothing awaited. A
+        // session held for card work, or with bytes left to parse, read nothing: ready too.
+        mail_net_next(sh, j->s.st != MAIL_S_READY);
         return true;
+    }
     if (mail_session_alert(&j->s)[0]) {
         shell_eprintf(sh, "mail: the server says: ");
         put_text(sh, mail_session_alert(&j->s));
@@ -813,6 +840,28 @@ static void got_smtp(shell_t *sh, char *answer, void *arg) {
     shell_ask(sh, "SMTP port [465]: ", false, got_smtp_port, NULL);
 }
 
+// TLS from the start, or asked for in the clear (email.md §10). The usual one for the port is
+// offered, and what is answered is saved: never worked out from the port later.
+static const char *smtp_tls_prompt(void) {
+    return form.smtp_port == 587 ? "SMTP security, tls or starttls [starttls]: "
+                                 : "SMTP security, tls or starttls [tls]: ";
+}
+
+static void got_smtp_tls(shell_t *sh, char *answer, void *arg) {
+    (void)arg;
+    if (cancelled(sh, answer))
+        return;
+    char *v = trim(answer);
+    if (*v && strcasecmp(v, "tls") != 0 && strcasecmp(v, "starttls") != 0) {
+        shell_eprintf(sh, "mail add: tls (from the start, as on port 465) or starttls (asked for "
+                          "first, as on 587); there is no login without TLS\n");
+        shell_ask(sh, smtp_tls_prompt(), false, got_smtp_tls, NULL);
+        return;
+    }
+    form.smtp_starttls = *v ? strcasecmp(v, "starttls") == 0 : form.smtp_port == 587;
+    shell_ask(sh, "User name: ", false, got_user, NULL);
+}
+
 static void got_smtp_port(shell_t *sh, char *answer, void *arg) {
     (void)arg;
     if (cancelled(sh, answer))
@@ -823,15 +872,15 @@ static void got_smtp_port(shell_t *sh, char *answer, void *arg) {
         char *end;
         unsigned long p = strtoul(v, &end, 10);
         if (*end || p == 0 || p > 65535 || *v < '1' || *v > '9') {
-            shell_eprintf(sh, "mail add: a port is 1-65535 (465: SMTP over TLS; 587 needs "
-                              "STARTTLS, which SOS doesn't do)\n");
+            shell_eprintf(sh, "mail add: a port is 1-65535 (465: TLS from the start; 587: "
+                              "STARTTLS)\n");
             shell_ask(sh, "SMTP port [465]: ", false, got_smtp_port, NULL);
             return;
         }
         port = (unsigned)p;
     }
     form.smtp_port = (uint16_t)port;
-    shell_ask(sh, "User name: ", false, got_user, NULL);
+    shell_ask(sh, smtp_tls_prompt(), false, got_smtp_tls, NULL);
 }
 
 static void got_port(shell_t *sh, char *answer, void *arg) {
@@ -897,7 +946,8 @@ static void mail_add(shell_t *sh, const char *name) {
     // One form, so one asker: with two shells a second `mail add` would write over the answers of
     // the first (users.md §8.1). One whose question was dropped holds nothing.
     static const shell_answer_fn steps[] = {got_host, got_port, got_user, got_from, got_smtp,
-                                            got_smtp_port, got_cap, got_password};
+                                            got_smtp_port, got_smtp_tls, got_cap,
+                                            got_password};
     if (shell_question_taken(sh, "mail add", SHELL_QUESTIONS(steps)))
         return;
     memset(&form, 0, sizeof(form));
@@ -2068,9 +2118,10 @@ static bool accounts_step(shell_t *sh, void *arg, bool cancel) {
         char pw[MAIL_PASSWORD_MAX + 1];
         const char *closed = mailkey_open(&j->a, pw, sizeof(pw));  // does it open? never shown
         keyprov_wipe(pw, sizeof(pw));
-        shell_printf(sh, "%-16s  %s:%u  smtp %s:%u  user %s  from %s  keep %u  sent %s%s\n", label,
-                     j->a.host, (unsigned)j->a.port, j->a.smtp, (unsigned)j->a.smtp_port,
-                     j->a.user, j->a.from, j->a.cap, j->a.sent_append ? "append" : "server",
+        shell_printf(sh, "%-16s  %s:%u  smtp %s:%u%s  user %s  from %s  keep %u  sent %s%s\n",
+                     label, j->a.host, (unsigned)j->a.port, j->a.smtp, (unsigned)j->a.smtp_port,
+                     j->a.smtp_starttls ? " starttls" : "", j->a.user, j->a.from, j->a.cap,
+                     j->a.sent_append ? "append" : "server",
                      closed ? "  (password won't open: add the account again)" : "");
     }
     shell_job_ready(sh);

@@ -80,6 +80,105 @@ no language, renamed; (2) core 0's side (`lua_host.c` and the shared part of `lu
 (a path on every request). They stay two unless native's is built first, in which case Python's
 `open()` may be better served by its handles. That is looked at when E starts.
 
+### 3.1 Core 1's side: the interface (step 3)
+
+Two new files, `src/script/script_core1.[ch]`, hold everything on core 1 that is a rule of SOS and not
+of a language. **The test of the split: no file of a language names `script_req`**, nor writes
+`script_left` or `script_out_head`; a check in `just lint` keeps it so. They read `script_job` (what was
+started) and what the interface returns.
+
+**Rules of the interface**
+
+- No `lua_State`, no callback into the language, and nothing below it raises or jumps. So a function
+  always gets to its own clean-up, and a language raises only once it is back in its own code.
+- Nothing below it allocates. A payload is returned as a pointer into `script_job.data`, good until the
+  next request; the language copies it.
+- **A finaliser makes no request.** It marks what is to be closed, and the next operation sends it, as
+  `lua_screen.c` does. Else a collection, started by the copy of a payload, would overwrite the payload.
+- **A result that isn't success is a kind and a text,** in a `script_fail_t` of the caller's: failed, no
+  such file, the old file is gone (a rename), the same file (a copy), too long, too large, stopped. A
+  copy also says which side failed. The text is copied there before any clean-up makes a request. What a
+  language does with each kind is its own: Lua returns nil and the text for most, and raises for a path,
+  a host name or an HMAC key that is too long, and for "the same file".
+- **"Stopped"** has no text. Lua calls `interrupt()`, but for a timer's wait, which ends the run with
+  "interrupted"; Python raises `KeyboardInterrupt`. It isn't treated as a failure: a stopped download
+  leaves its `.part`, a failed one removes it.
+- **Where a stop is looked at:** below the interface only in what loops (a copy, a wait, a body to a
+  file, output while the ring is full) and in HTTP's start and next piece, which keep the open state: a
+  request counts as open only after the look that follows its start, and a next piece looks before it
+  reads the result, so that a request stopped there is still closed. The places are today's. For any
+  other single request the look stays in the language's wrapper. For Lua that is the same; Python needs
+  it, since after `KeyboardInterrupt` the stop is still set, and a `finally` may still use what core 0
+  answers at once (§5). For the same reason a hash's loop stays in the language, over begin, piece and
+  final. A copy doesn't work once a stop is asked, in Python's `finally` too.
+- Standard input, a question and the screen don't look: core 0 answers them "interrupted", as a
+  failure. Python asks for a stop on every failure before it makes it an `OSError`.
+
+**What goes below it**
+
+| Group | Functions | The rule it holds |
+|---|---|---|
+| Transport | send a request and wait; write output | the counters and barriers, the wake, what the load accounting is told |
+| Stop and time | stop asked; a beat; wait until a time | a wait isn't busy; a tick's length at a time |
+| Paths | resolve against the script's directory into the caller's buffer; does it fit | the length limit |
+| Reading | a piece of a whole file; a piece of the script's own, to run; a piece at an offset, with a mark | a whole read carries no mark, so nothing is compared; a read to run carries the mark of the piece before; the third what the caller passes, and it gets the piece's |
+| Writing | a piece: first, more, append, or a new file; whole; copy | the kinds of piece; a payload already in place isn't copied onto itself; a failed copy is removed |
+| Other files | rename; remove; make a directory; stat; exists; list a page; let go of a list | a clean-up's remove is refused on another card |
+| HTTP | start; next piece; body to a file, up to a limit; close; put a download in place | which statuses go to the file; `.part` only as a new file; kept if the old file is gone; a request left open is dropped |
+| Asking core 0 | log, time, reboot, wall, time sync, random, a hash's steps, tables, scan, resolve, ping, standard input, a question, the screen; mail, once it is there | how each fills the request; where a text is cut |
+| The job | the buffer for its error, and its result; the prompt's hand-over: wait for a line, a Tab or the end; the buffer for a Tab's names and their length; done | the order of the writes core 0 relies on |
+
+HTTP's start returns with the status, the reason and the headers in the payload and the answer. The
+language takes them before it asks for the first piece, which overwrites them; so a download is several
+calls, not one.
+
+**What stays in `lua_core1.c`:** the bindings with their argument checks and messages, the time zone (it
+asks core 0 nothing), the hook and the running thread, the libraries, `require`'s search, the timers'
+table, loading and running, the errors' texts, `sos.fault`. An HTTP body kept in memory grows in Lua's
+buffer, piece by piece, so its loop is Lua's; the loop to a file isn't.
+
+**Two places need care**
+
+- *An error while a request is open.* `http_open` moves below the interface. Lua's to-be-closed guard
+  stays, and calls the close, which does nothing when none is open.
+- *A timer's wait* looks at the stop once more when its time has come, and `sos.sleep` doesn't. The
+  shared wait does as `sos.sleep`; the timers ask again after it.
+
+**Statics.** `script_left`, `script_req`, `script_out_head` and `http_open` are marked
+`CORE1_STATIC_SCRIPT`, a part of its own in core 1's section, between the runner's and Lua's, each
+8-byte aligned. The MPU's plan takes the section as one span, so it doesn't change. `start_job()` clears
+this part and then the language's own, which `script_lang_t` names, before it sets up anything of the
+new job. A static that both languages use and that is still marked as Lua's would keep the last job's
+value; the reviewer looks for one.
+
+**What doesn't move in this step:** `lua_mem.c`. `script_lang_t` already asks each language what
+memory it wants. Which parts are common is seen when Python's allocator is there to compare.
+
+**Proof.** The machine code changes here, unlike in the renames before, and no host test compiles
+`lua_core1.c` today. So:
+
+1. *First, a pull request of its own, before any code moves:* a host test that runs `lua_core1.c` with a
+   core 0 that answers inside the wake. It records:
+   - every request, field by field, with its payload; all output and errors;
+   - at each request what the load accounting is told, the beats so far and the wakes;
+   - what the job leaves (`script_left`): the result, the error, the memory's peak, the prompt's fields.
+
+   Its scripts call each `sos` function and each refusal, with more than one piece (read, write, copy,
+   hash, random, download) and more than one page (list, log, health), an empty file, a body over its
+   limit, timers, the prompt and Tab. Each request is answered in turn with a failure, with each of its
+   special results (no such file, the old file gone, nothing left, 0), and with a stop. A stop also comes
+   between requests: in a sleep, in a timer's wait, and while the output is full.
+2. *Then the move,* with that record the same before and after, but for fields a request doesn't use
+   (today they hold what an earlier request left; core 0 must not read them, and the test says which
+   are used by each kind). `tests/lua_service`'s hostile core 1 overwrites the new part of the statics
+   too, or it would test less without failing.
+3. The same test, against `script_core1.c` alone, stays: it is where Python's rules are tested too.
+4. On dev-3: the Lua tests, smoke, the hostile scripts of lua-arena.md §5.6 (this is code that runs
+   under the MPU), and times before and after for printing, small requests and reading a file. The
+   functions sit in another file afterwards, so the compiler may no longer inline them; if the linker
+   script has a list of hot functions by then, it has to name the new file. *Stop if* any of the three
+   is more than 3 % slower and placement doesn't mend it.
+
 ## 4. The interpreter
 
 - **Version:** v1.29.0 (tag commit 0fd6c573). Licence MIT, and BSD-3-Clause for the regular
