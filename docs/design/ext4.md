@@ -6,9 +6,9 @@
 > console's alone. Where this note gives a reason that needed the console ("SSH can't
 > ..."), read it for an ordinary user's SSH session.
 
-Status (2026-12-12): phase 1 (#1188) is done and its results are §9.2. Phase 2 has its issues:
-#1195 (the layer), #1196 (the callers), #1197 (mail), #1198 (FatFs's own code and the lint);
-phases 3 to 5 have none yet. The user made the decisions in §12 on 2026-12-11 and 2026-12-12,
+Status (2026-12-23): phases 1 to 4 are done. Phase 1 is #1188, its results §9.2; phase 2 was
+#1195 (the layer), #1196 (the callers), #1197 (mail) and #1198 (FatFs's own code and the lint);
+phases 3 and 4 are below. The user made the decisions in §12 on 2026-12-11 and 2026-12-12,
 the last twelve (13 to 24) on the plan for phase 2; no question is open. lwext4 was read at
 commit `b2d8fe0` (2026-11-21); every statement about it below is from that reading unless
 marked measured or estimated. Decisions 35 to 46 (2026-12-15) are on grouping writes into one
@@ -25,8 +25,8 @@ and its build option in step 5 (#1402), `lib/fatfs` in step 6 (#1407), the layer
 step 8 (#1417). Step 9 swept the documents, manual and board tools (#1422) and the sources (#1423).
 Step 10 measured the boards (§9.6, 2026-12-18): both run ext4, dev-1 included; the switch added
 about 22 KB to the image (54 KB in all with other work merged); the stack check passes on both, the
-mail step 232 bytes under 6 KB at its closest. The Pico 2 W's upload fault (#1334) is still open and
-not phase 4's.
+mail step 232 bytes under 6 KB at its closest. The Pico 2 W's upload fault (#1334) was
+not phase 4's; #1467 fixed it (closed 2026-12-22).
 
 Goal: replace FatFs and exFAT on the SD card with ext4 through lwext4, so that the card stores an
 owner and a mode for every file, survives a reset in the middle of a change (a journal), and
@@ -756,12 +756,11 @@ read-only: a light check on both boards, a full one on the Plus 2 W
   the superblock's error flag. (Since 2026-12-22 it does so on a mounted card only; on an
   unmounted one it is the on-board check, card-jobs.md §8, and the health row repeats that
   check's last result.) `sd check fix` stays in the usage and says it isn't implemented
-  yet, until the on-board check (card-jobs.md) comes (the user's call, 2026-12-15). The health
-  check's `sd-check` row stays skipped until then too (decision §12, 48).
+  yet (the user's call, 2026-12-15): the on-board check only reports.
 - **A plain card** can be checked and repaired with `e2fsck` on a computer.
-- **An encrypted card has no repair path.** If lwext4 refuses it or meets damage the journal
-  doesn't cover, the way out is `sd format`. Later options, none planned: a host tool that
-  opens an encrypted card for `e2fsck` given its key; a read-only checker on the board.
+- **An encrypted card** is repaired the same way, opened with cryptsetup and its recovery key
+  (`man sd`, REPAIRS AND RECOVERY). Without the key, if lwext4 refuses the card or meets damage
+  the journal doesn't cover, the way out is `sd format`.
 - **Damage found while mounted** (a directory entry or extent that fails lwext4's checks):
   `FS_CORRUPT` to the caller and one log line naming the path. Found by a call that only
   reads, the mount stays as it was; found inside a call that writes, the transaction is

@@ -1,6 +1,6 @@
 # Running a script by its name: design note
 
-Status (2026-12-22): **a design; all four steps of §12 are built** (the lookup, the first line and the
+Status (2026-12-22): **built, all four steps of §12** (the lookup, the first line and the
 rewrite at the four "unknown command" places, `/var/bin` in the layout, Lua's line blanking:
 `src/shell/byname.c`, `src/files/byname_fs.c`, `byname_run()` in `shell_core.c`,
 `lua_script_load()`; the pipe, the script check and `cron add`'s refusal: `stage_script()` in
@@ -10,7 +10,7 @@ side in `byname_fs.c`, `complete.c`; step 4: `/var/apps` in the layout, `~/lib` 
 and `job_home()` in `lua_host.c`). It lets a Lua app or a shell script be started by
 its name, as a command, instead of `lua /path/to/app.lua`. It builds on
 [permissions.md](permissions.md) (owners, modes and the execute flag, all built) and meshes with
-[groups.md](groups.md) (the runtime gates, a design): the first line that names Lua names Lua's
+[groups.md](groups.md) (the runtime gates, built): the first line that names Lua names Lua's
 gate. The user took three decisions on 2026-12-21 (§2); the rest are recommendations. One
 independent review of the text against the code is folded in.
 
@@ -283,7 +283,7 @@ return main(...)
   over 64 bytes); a shell script given words; the rewrite (arguments, quoting, `>`, `&`,
   `time`, the words limit); each row of §5 (a pipe, a script's check, `cron add` refused);
   Lua's line blanking keeping line numbers; no card; Tab, `help` and `which` for each caller;
-  `~/lib` in a user's `package.path`; and, once groups.md's gates are built, §6's refusals by
+  `~/lib` in a user's `package.path`; and §6's refusals by
   every route.
 - **Board, once:** a Lua app by name over SSH, from `~/bin` and `/var/bin`, after a `|`, from an
   `sh` script, and §7's launcher.
@@ -309,7 +309,7 @@ return main(...)
    channel have none. `lua -e` and the prompt of a user get it too (with no directory of their
    own, only `~/lib`, then the default).
 
-None depends on groups.md; when its gates are built, §6 holds with no change here.
+None depended on groups.md, whose gates came after and are built (§6).
 
 ## 13. What this changes in other notes
 
