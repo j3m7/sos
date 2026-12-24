@@ -262,6 +262,11 @@ static fs_err_t w_file_id(const fs_file_store_t *f, fs_id_t *id) {
     return hit(FS_MEM_FILE_ID, &err) ? err : fs_ext4_backend.file_id(f, id);
 }
 
+static fs_err_t w_fstat(const fs_file_store_t *f, fs_stat_t *st) {
+    fs_err_t err;
+    return hit(FS_MEM_FSTAT, &err) ? err : fs_ext4_backend.fstat(f, st);
+}
+
 static fs_err_t w_truncate(fs_file_store_t *f) {
     fs_err_t err;
     watched(FS_MEM_TRUNCATE, f);
@@ -489,7 +494,7 @@ static bool w_read_only(void) {
 const fs_backend_t fs_mem_backend = {
     .read_only = w_read_only,
     .open = w_open, .read = w_read, .write = w_write, .seek = w_seek, .tell = w_tell,
-    .size = w_size, .file_id = w_file_id, .truncate = w_truncate, .sync = w_sync,
+    .size = w_size, .file_id = w_file_id, .fstat = w_fstat, .truncate = w_truncate, .sync = w_sync,
     .sync_all = w_sync_all, .close = w_close, .stat = w_stat, .opendir = w_opendir, .readdir = w_readdir,
     .dir_size = w_dir_size, .dir_id = w_dir_id, .dir_tell = w_dir_tell, .dir_seek = w_dir_seek,
     .closedir = w_closedir, .mkdir = w_mkdir, .remove = w_remove, .rename = w_rename,
