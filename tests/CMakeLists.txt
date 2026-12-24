@@ -1096,11 +1096,26 @@ add_test(NAME nts_ntp COMMAND test_nts_ntp)
 # server, with stand-ins for the TLS exporter and AES-SIV (tests/stubs/nts); unchecked keys (#487).
 add_executable(test_nts_sync test_nts_sync.c ${SOS_ROOT}/src/core/loopwake.c ${SOS_ROOT}/src/time/nts.c
                ${SOS_ROOT}/src/time/nts_ke.c ${SOS_ROOT}/src/time/nts_ntp.c
+               ${SOS_ROOT}/src/time/timetrust.c ${SOS_ROOT}/src/time/timeconv.c
                ${SOS_ROOT}/src/core/heaptag.c)
 target_include_directories(test_nts_sync PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs/nts
     ${SOS_ROOT}/src)
 target_compile_definitions(test_nts_sync PRIVATE SOS_NTS_SERVER="nts.example")
 add_test(NAME nts_sync COMMAND test_nts_sync)
+
+# src/time/timesync.c: several syncs in a row, over the real NTS code and the history sector in RAM.
+add_executable(test_clock_sync test_clock_sync.c
+               ${SOS_ROOT}/src/time/timesync.c ${SOS_ROOT}/src/time/timetrust.c
+               ${SOS_ROOT}/src/time/timeconv.c ${SOS_ROOT}/src/time/nts.c
+               ${SOS_ROOT}/src/time/nts_ke.c ${SOS_ROOT}/src/time/nts_ntp.c
+               ${SOS_ROOT}/src/tls/tls_admit.c ${SOS_ROOT}/src/core/history.c
+               ${SOS_ROOT}/src/core/loopwake.c ${SOS_ROOT}/src/core/heaptag.c)
+target_include_directories(test_clock_sync PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs/clocksync
+    ${CMAKE_CURRENT_SOURCE_DIR}/stubs/nts ${SOS_ROOT}/src)
+target_compile_definitions(test_clock_sync PRIVATE SOS_NTS_SERVER="nts.example"
+    SOS_NTP_SERVER="ntp.example" SOS_BUILD_EPOCH=1790812800LL
+    gettimeofday=fake_gettimeofday settimeofday=fake_settimeofday)
+add_test(NAME clock_sync COMMAND test_clock_sync)
 
 # src/tls/certbundle.c: PEM bundles and DER certificates for /certs/roots.pem (base64 from config.c).
 add_executable(test_certbundle test_certbundle.c ${SOS_ROOT}/src/tls/certbundle.c ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/src/core/config.c ${SOS_ROOT}/src/core/config_tlv.c ${SOS_ROOT}/src/core/pins.c)
@@ -1622,6 +1637,30 @@ if (EXISTS ${WOLFSSL_ROOT}/wolfcrypt/src/aes.c AND EXISTS ${WOLFSSH_ROOT}/src/in
 else()
     message(WARNING "wolfSSH, TLS certificate, selftest and root_bundle tests skipped: they need "
                     "wolfSSL and wolfSSH (WOLFSSL_ROOT, WOLFSSH_ROOT)")
+endif()
+
+# src/python/py_run.c with the real MicroPython (lib/micropython). Not under MSan: its collector
+# reads the whole C stack, what was never written included.
+if (NOT SOS_TEST_MSAN)
+include(${SOS_ROOT}/cmake/micropython.cmake)
+sos_add_micropython(micropython_host)
+# Its collector reads the C stack, so locals must be there and not on ASan's fake stack. Clang also
+# refuses two things upstream does on purpose: calls through a cast function pointer, and backward
+# jumps in bytecode as unsigned offsets; and it passes for GCC 4.2, for which upstream's collector
+# doesn't tell ASan about its reads.
+if (SOS_TEST_SANITIZE)
+    if (CMAKE_C_COMPILER_ID MATCHES "Clang")
+        target_compile_options(micropython_host PRIVATE
+            -fsanitize-address-use-after-return=never -fno-sanitize=function,pointer-overflow -fgnuc-version=5.0)
+    else()
+        target_compile_options(micropython_host PRIVATE --param=asan-use-after-return=0)
+    endif()
+endif()
+add_executable(test_py_run test_py_run.c)
+target_include_directories(test_py_run PRIVATE ${SOS_ROOT}/src)
+find_package(Threads REQUIRED)
+target_link_libraries(test_py_run PRIVATE micropython_host m Threads::Threads)
+add_test(NAME py_run COMMAND test_py_run)
 endif()
 
 # src/lua/lua_complete.c: Tab at the Lua prompt, with a real Lua state. LUA_ROOT: as for the

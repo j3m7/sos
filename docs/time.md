@@ -99,8 +99,7 @@ The keys from that exchange serve that one sync and are then dropped, as after a
 no time. Only the system's own connection can relax dates: `fetch`, `http`, `sos.http`, mail and
 `tls roots add` always check them once the clock is set.
 
-**The floor.** A sync whose certificate dates weren't checked (the relaxed retry, or the first
-sync of a clock with no time) may not take the clock more than a day before the *floor*: the
+**The floor.** No NTS sync may take the clock more than a day before the *floor*: the
 newest time a strict NTS sync, dates checked, verified. It is kept in the history sector of
 flash (`uptime history` shows it as `nts verified (floor)`), written when it moves a day or
 more, and copied back when the sector is erased. A board that has never had a strict sync has
@@ -114,6 +113,13 @@ nts: sync with time.cloudflare.com failed: time 2023-05-01 refused: more than a 
 Only a strict sync moves the floor. A relaxed sync that passes it sets the clock and counts as
 verified for the rest of the boot, but doesn't move it. So someone holding an expired certificate
 for the NTS server can set the clock back by a day at most.
+
+An NTS sync also never gives a time at which the server's certificates aren't valid (`the time is outside the dates of the server's
+certificates`).
+
+`timectl floor` shows the floor. If it is ever wrong (later than the real time), every NTS sync is
+refused with `more than a day before the last verified time`. Then root's `timectl floor reset`
+forgets it, after a question, and logs it; the next strict sync sets a new one.
 
 **A sync at boot when the RTC disagrees.** At boot, when the network first comes up, an RTC
 time before the floor, or more than the periodic interval after it (`timectl auto`'s hours, or

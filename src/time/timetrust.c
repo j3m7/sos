@@ -43,6 +43,17 @@ bool timetrust_floor_accepts(int64_t t, int64_t floor) {
     return t >= floor - TIMETRUST_SLACK_S;
 }
 
+bool timetrust_in_dates(int64_t t, int64_t from, int64_t until) {
+    return t >= from && t <= until;
+}
+
+void timetrust_narrow(int64_t *from, int64_t *until, int64_t a, int64_t b, int64_t clock) {
+    if (!timetrust_in_dates(clock, a, b))
+        return;
+    *from = a > *from ? a : *from;
+    *until = b < *until ? b : *until;
+}
+
 bool timetrust_floor_write(int64_t t, int64_t stored) {
     return t >= stored + TIMETRUST_SLACK_S;
 }

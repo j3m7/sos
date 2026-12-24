@@ -165,7 +165,7 @@ static void floor_advance(int64_t t) {
     if (t > floor_t)
         floor_t = t;
     if (timetrust_floor_write(t, timetrust_floor(floor_stored != 0, floor_stored, SOS_BUILD_EPOCH))
-        && history_nts_floor((uint32_t)t))
+        && history_nts_floor((uint32_t)t, false))
         floor_stored = t;
 }
 
@@ -323,12 +323,12 @@ static void nts_done(void) {
     char why[96];
     if (st == NTS_SYNC_OK) {
         int64_t t_us = now_us() + offset_us;
-        // Strict: the keys came from an exchange that checked certificate dates. Otherwise (the
-        // clock wasn't set, or the relaxed retry) the floor bounds how far back it may go (§3.3).
+        // Strict: the keys came from an exchange that checked certificate dates against the clock.
+        // The floor bounds how far back any NTS sync may go (§3.3).
         bool strict = !(flags & NTS_SYNC_DATES_UNCHECKED);
         if (!plausible(t_us / 1000000)) {
             err = "server time earlier than this firmware's build";
-        } else if (!strict && !timetrust_floor_accepts(t_us / 1000000, floor_now())) {
+        } else if (!timetrust_floor_accepts(t_us / 1000000, floor_now())) {
             char t[12], f[12];
             format_date(t_us / 1000000, t, sizeof(t));
             format_date(floor_now(), f, sizeof(f));
@@ -681,6 +681,20 @@ bool timesync_request_sntp(void) {
 
 int64_t timesync_floor(void) {
     return floor_now();
+}
+
+int64_t timesync_build_time(void) {
+    return SOS_BUILD_EPOCH;
+}
+
+bool timesync_floor_reset(void) {
+    floor_load();
+    // The newest record counts: one with the build time stands for none.
+    if (floor_stored > SOS_BUILD_EPOCH && !history_nts_floor((uint32_t)SOS_BUILD_EPOCH, true))
+        return false;
+    floor_stored = 0;
+    floor_t = SOS_BUILD_EPOCH;
+    return true;
 }
 
 timesync_set_t timesync_set_by_hand(int64_t t) {

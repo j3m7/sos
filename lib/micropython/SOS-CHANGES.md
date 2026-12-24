@@ -1,0 +1,117 @@
+# lib/micropython: SOS's copy of MicroPython
+
+MicroPython at the release `UPSTREAM` names, with upstream's paths, less everything SOS doesn't
+build (docs/design/micropython.md §4). What is here:
+
+- `py/`: the interpreter, whole but for files only other builds use (dynamic modules, frozen
+  manifests, the Makefile rules). The native code generators are compiled to nothing: SOS's
+  configuration has them off, and the build fails if one is on (`src/python/py_run.c`).
+- `extmod/`: `binascii`, `heapq`, `json`, `random`, `re`, and two headers.
+- `lib/re1.5/`: the regular expressions behind `re`.
+- `shared/runtime/gchelper*`: the collector's look at the registers and the C stack.
+
+Licence: MIT (`LICENSE`); `lib/re1.5/` is BSD-3-Clause (its own `LICENSE`, from its upstream,
+<https://github.com/pfalcon/re1.5>, since MicroPython's copy leaves the text out).
+
+SOS's configuration is SOS's own file, `src/python/mpconfigport.h`, not a change here.
+
+To update: copy the same files from the new release, set `UPSTREAM`, make the changes below again
+where upstream doesn't have them, go through the new options in `py/mpconfig.h` against
+docs/design/micropython.md §6, and run `test_py_run`.
+
+## Changes
+
+Each is marked in the code with `Changed by SOS` and this file's name.
+
+Upstream's interpreter is written for a script that owns the board. In SOS it runs beside the rest,
+so an error in a script must end as an exception. All but the last change below serve that. They were
+found by trial and by reading, on 2026-12-24, and `tests/test_py_run.c` tests them. **They aren't
+proven complete:** more such places are likely. Drop each when upstream has its own; where one is
+known upstream, its issue or pull request is named below (looked up on 2026-12-24). SOS has offered
+none of the others there yet.
+
+### Stack checks where C code calls itself
+
+Upstream checks the C stack's limit on calls, printing, iteration and matching a regular expression.
+These had no check, and core 1's stack is 32 KB. Each now raises `RuntimeError`.
+
+| File | Function | Driven by |
+|---|---|---|
+| `py/compile.c` | `compile_node()`, `c_if_cond()`, `c_assign()`, `c_del_stmt()` | deeply nested source |
+| `py/emitcommon.c` | `strictly_equal()` | nested constant tuples |
+| `py/obj.c`, `py/sequence.c` | `mp_obj_equal_not_equal()`, `mp_seq_cmp_objs()` | comparing nested containers |
+| `py/objtuple.c`, `py/objset.c` | the hash | nested tuples, frozensets |
+| `py/objtype.c` | `mp_obj_class_lookup()`, `mp_obj_is_subclass_fast()`, `instance_count_native_bases()` | classes with several bases, nested |
+| `py/objtype.c` | `mp_obj_instance_call()`, `mp_obj_instance_make_new()` | `__call__` or `__new__` that is itself such an object |
+| `lib/re1.5/compilecode.c` | `_compilecode()` | nested groups in a regular expression |
+
+### Sizes are checked before use
+
+| File | Change |
+|---|---|
+| `py/misc.h`, `py/obj.h` | `m_size_mul()`: the allocation macros multiply without wrapping |
+| `py/gc.c`, `py/vstr.c` | More than half the address space is refused before it is rounded up; the rounding mask is as wide as a pointer |
+| `py/objstr.c`, `py/objlist.c`, `py/objtuple.c`, `py/objarray.c` | Repeating a sequence, and an array's size, use `m_size_mul()`; a width in a format has a limit |
+| `py/objstringio.c` | A write far past the end changes nothing when there is no memory for it; `seek()` and `flush()` on a closed stream are an error |
+| `py/modstruct.c` | Counts and totals have a limit; offsets are compared as sizes, not as pointers |
+| `py/objrange.c` | The length is computed unsigned |
+| `py/sequence.c`, `py/objstr.c` | A slice's step, `center()`'s width and `rsplit()`'s limit are cut to what the sequence needs |
+
+### Lengths and containers are looked at again after a script's code ran
+
+| File | Change |
+|---|---|
+| `py/objarray.c`, `py/runtime.c` | `__len__()` is only a hint when an array is filled or arguments are unpacked |
+| `py/obj.c`, `py/objfloat.c` | A number is taken from an instance only by `int()` and `float()`, not in the middle of an index, an array store or `struct`. CPython does the same for `__int__`. A subclass of `int` or `float` still counts as one |
+| `py/sequence.c`, `py/obj.h`, `py/objlist.c`, `py/objtuple.c` | Comparing, `count()` and `index()` read the list again after each comparison |
+| `py/objlist.c` | A list is empty while it is sorted, as in CPython, and gets its items back at the end |
+| `py/map.c`, `extmod/modheapq.c` | `RuntimeError` if the dictionary, set or heap changed during a comparison; the hash is taken before the table is looked at |
+| `py/objdict.c` | A value is read before its key is compared or printed; `popitem()` has a check for its assert |
+
+### Objects are what C takes them for
+
+| File | Change |
+|---|---|
+| `py/parse.c` | `eval()` of source that ends in a backslash is a `SyntaxError`, not an assert |
+| `py/objtype.c` | `super()` checks its object when it's used; a base's `__init__` from C checks its object |
+| `py/objtype.c`, `py/runtime.c` | A built-in method reached through a script's class checks its object |
+| `py/runtime.c` | `from x import *` takes only a dictionary, and reads `__all__` again after each name |
+| `py/modbuiltins.c`, `py/obj.h`, `py/objcell.c` | `__build_class__()` stores the class only in a cell |
+| `extmod/modre.c` | The match given to `re.sub()`'s function is on the heap, since the function can keep it |
+| `py/objtype.c` | A script's class doesn't inherit its base's C protocol (so `json.load()` refuses a subclass of `StringIO`); a base that isn't made yet isn't handed out |
+| `py/runtime.c` | An operator an integer doesn't have is a `TypeError`, not an assert |
+| `py/modmicropython.c` | `heap_unlock()` undoes only a `heap_lock()` |
+
+### Known upstream
+
+| Change | Upstream |
+|---|---|
+| `__len__()` when an array is filled | #18617, PR #20152 |
+| An array's size | #18620, PR #19222 |
+| Repeating a sequence | #19314, #17925 |
+| `struct`'s total | PR #19189 |
+| Arguments being unpacked | PR #20150 |
+| Sorting a list | #18170, #17941 |
+| Comparing nested containers | PR #20144 |
+| Nested groups in a regular expression | #17720 |
+| A list changed by `count()`, `index()` or a comparison | #19753 |
+| `__int__()` in the middle of an index, or of `struct.pack_into()` | #19754, #19755 |
+| A dictionary changed while two are compared | #18619 |
+| The length of a range | #18144 |
+| A subclass of `StringIO` used as a stream | #10402 |
+| A base that isn't made yet; a built-in method through a script's class | PR #20145 (its code) |
+| `re.sub()`'s match | #19756, PR #20179 (its code) |
+| A slice's step | PR #20141 (its code) |
+| `center()` | PR #20142 (its code) |
+| `rsplit()` | PR #20146 (its code) |
+| `__build_class__()` | PR #20151 (its code) |
+| `super()` whose object was assigned to | #17728 |
+| `from x import *` | #19621 |
+| `eval()` and a last backslash | #17817 |
+
+### `py/makeversionhdr.py`: the version comes from `UPSTREAM`
+
+Upstream asks git for the version and takes today's date. In this copy git would answer for SOS's
+repository, and the date in `sys.version` would make every day's image a different one. Now both
+come from `UPSTREAM`, checked against the version in `py/mpconfig.h`. Keep it as long as this is a
+copy.

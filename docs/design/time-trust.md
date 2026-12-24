@@ -97,7 +97,7 @@ Why "strict first" rather than "relaxed whenever unverified" (the issue's option
 
 ### 3.3 A floor: never back before the last verified time
 
-A relaxed sync is accepted only if the time it gives is no earlier than the **floor**: the
+A sync is accepted only if the time it gives is no earlier than the **floor**: the
 newest time an NTS sync verified, minus one day of slack. The floor is kept in the history
 sector (`core/history.h`) as a new record kind, written by NTS syncs only.
 
@@ -119,8 +119,14 @@ What the floor buys:
 A board that has never had an NTS sync has the build date as its floor (`SOS_BUILD_EPOCH`,
 what `plausible()` already uses). That's the same exposure as a board with no time today.
 
-A strict sync, with dates checked, is never refused by the floor, and only a strict sync moves
-the floor forward. A relaxed sync that passes the floor sets the clock and counts as verified
+The floor holds for every NTS sync, strict or not. A time is also accepted only if the
+certificates that vouch for the server are valid at that time (`timetrust_in_dates()`): its own and,
+where dates were checked, the others it sent that were valid then (`timetrust_narrow()`; one that
+wasn't is one TLS passed over, such as an old cross-signed root). Keys kept from an earlier exchange
+end with its certificates, and a time counts only under the exchange it was asked for with. If the floor itself is wrong, `timectl floor
+reset` (root's, after a question, logged) puts it back to the build date.
+
+Only a strict sync moves the floor forward. A relaxed sync that passes the floor sets the clock and counts as verified
 for the rest of the boot, but doesn't move the floor: otherwise someone with an expired
 certificate could push the floor into the future and so refuse later relaxed syncs.
 
@@ -172,7 +178,7 @@ time set 1764599400               (Unix seconds)
 
 | Where | What |
 |---|---|
-| `timesync.c` | `verified` flag (NTS accepted this boot); `timesync_clock_verified()`; the floor (read at boot, written after a strict NTS sync that advances it ≥ 1 day); `WHY_RTC_CHECK` boot sync (§3.4); the relaxed retry after a date-only failure (§3.2), and the floor check on a relaxed result (§3.3); `time` output |
+| `timesync.c` | `verified` flag (NTS accepted this boot); `timesync_clock_verified()`; the floor (read at boot, written after a strict NTS sync that advances it ≥ 1 day); `WHY_RTC_CHECK` boot sync (§3.4); the relaxed retry after a date-only failure (§3.2), and the floor check on every NTS result (§3.3); `time` output |
 | `nts.c` / `nts_ke.c` | pass "dates relaxed" into `tls_open` for the retry; report "failed on dates" distinctly from other failures |
 | `tls.c`, `tls_admit.c`, `trust.c` | `tls_dates_waived()` and the root load flags take a per-connection "relax dates" option instead of reading `timesync_clock_set()`; only `TLS_SYSTEM` may set it |
 | `core/history.c/.h` | a record kind for the NTS floor (wall time; carried back on erase) |
