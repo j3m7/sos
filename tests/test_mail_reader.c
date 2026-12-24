@@ -2737,6 +2737,23 @@ TEST(a_folder_lost_by_the_server_meanwhile_is_not_changed) {
     }
 }
 
+// The same for a folder typed, with no list on the card when `s` was pressed.
+TEST(a_typed_move_asks_for_the_folders_standing_again) {
+    fresh();
+    folder(2);
+    other_folder(".Old", 3, 3);
+    run_mail("mail");
+    keys("cj\r");
+    keys("s");
+    CHECK(says("Move to folder:"));
+    folder_list("0008 2f INBOX\n");
+    keys("INBOX\r");
+    CHECK(says("it can only be read") && !lock_held());
+    CHECK_EQ(dir_count(MAILDIR "/.Old/cur", NULL), 3u);
+    keys("q");
+    nothing_left();
+}
+
 TEST(s_from_an_open_message_picks_and_a_bad_targets_file_refuses) {
     fresh();
     folder(3);
@@ -2762,7 +2779,8 @@ TEST(s_from_an_open_message_picks_and_a_bad_targets_file_refuses) {
 
 // `;s` ended at any pass, by Ctrl-C or the card: nothing moved, or all of it.
 TEST(a_tagged_move_stopped_at_any_pass_is_none_or_all) {
-    for (unsigned how = 0; how < 2; how++)
+    for (unsigned how = 0; how < 2; how++) {
+        unsigned none = 0, all = 0;
         for (unsigned passes = 0; passes < 9; passes++) {
             fresh();
             folder(5);
@@ -2789,9 +2807,13 @@ TEST(a_tagged_move_stopped_at_any_pass_is_none_or_all) {
                 moved += (state_rec(u)->state & MAIL_REC_MOVE) != 0;
             CHECK(moved == 0 || moved == 5);
             CHECK(moved || count_cur() == 5);
+            none += moved == 0;
+            all += moved == 5;
             keys("q");
             nothing_left();
         }
+        CHECK(none && all);                             // the passes covered both sides of the save
+    }
 }
 
 // The server's name goes in the targets file, whatever the delimiter or the encoding; a name no sync
@@ -4772,6 +4794,7 @@ TEST_MAIN(
     RUN(picking_a_folder_refuses_in_words_and_changes_nothing);
     RUN(a_picked_folder_goes_by_its_server_name);
     RUN(a_folder_lost_by_the_server_meanwhile_is_not_changed);
+    RUN(a_typed_move_asks_for_the_folders_standing_again);
     RUN(s_from_an_open_message_picks_and_a_bad_targets_file_refuses);
     RUN(a_tagged_move_stopped_at_any_pass_is_none_or_all);
     RUN(the_browser_with_the_card_out_changed_or_short_of_memory);
