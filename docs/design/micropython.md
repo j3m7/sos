@@ -95,19 +95,22 @@ started) and what the interface returns.
   next request; the language copies it.
 - **A finaliser makes no request.** It marks what is to be closed, and the next operation sends it, as
   `lua_screen.c` does. Else a collection, started by the copy of a payload, would overwrite the payload.
-- **A failure is a kind and a text,** in a `script_fail_t` of the caller's: failed, no such file, the old
-  file is gone (a rename), the same file (a copy), too long, too large, stopped. A copy also says which
-  side failed. The text is copied there before any clean-up makes a request. What a language does with
-  each kind is its own: Lua returns nil and the text for most, and raises for "too long" of a path and
-  "the same file".
+- **A result that isn't success is a kind and a text,** in a `script_fail_t` of the caller's: failed, no
+  such file, the old file is gone (a rename), the same file (a copy), too long, too large, stopped. A
+  copy also says which side failed. The text is copied there before any clean-up makes a request. What a
+  language does with each kind is its own: Lua returns nil and the text for most, and raises for a path,
+  a host name or an HMAC key that is too long, and for "the same file".
 - **"Stopped"** has no text. Lua calls `interrupt()`, but for a timer's wait, which ends the run with
-  "interrupted"; Python raises `KeyboardInterrupt`. It isn't a failure: a stopped download leaves its
-  `.part`, a failed one removes it.
-- **Where a stop is looked at:** below the interface only in what loops (a copy, a wait, a hash's pieces,
-  a body to a file), at the same places as today and in the same order against the state: a request
-  counts as open only after the look that follows its start. For a single request the look stays in the
-  language's wrapper. For Lua that is the same; Python needs it, since after `KeyboardInterrupt` the
-  stop is still set, and a `finally` may still use what core 0 answers at once (§5).
+  "interrupted"; Python raises `KeyboardInterrupt`. It isn't treated as a failure: a stopped download
+  leaves its `.part`, a failed one removes it.
+- **Where a stop is looked at:** below the interface only in what loops (a copy, a wait, a body to a
+  file, output while the ring is full) and in HTTP's start and next piece, which keep the open state: a
+  request counts as open only after the look that follows its start, and a next piece looks before it
+  reads the result, so that a request stopped there is still closed. The places are today's. For any
+  other single request the look stays in the language's wrapper. For Lua that is the same; Python needs
+  it, since after `KeyboardInterrupt` the stop is still set, and a `finally` may still use what core 0
+  answers at once (§5). For the same reason a hash's loop stays in the language, over begin, piece and
+  final. A copy doesn't work once a stop is asked, in Python's `finally` too.
 - Standard input, a question and the screen don't look: core 0 answers them "interrupted", as a
   failure. Python asks for a stop on every failure before it makes it an `OSError`.
 
@@ -122,7 +125,7 @@ started) and what the interface returns.
 | Writing | a piece: first, more, append, or a new file; whole; copy | the kinds of piece; a payload already in place isn't copied onto itself; a failed copy is removed |
 | Other files | rename; remove; make a directory; stat; exists; list a page; let go of a list | a clean-up's remove is refused on another card |
 | HTTP | start; next piece; body to a file, up to a limit; close; put a download in place | which statuses go to the file; `.part` only as a new file; kept if the old file is gone; a request left open is dropped |
-| Asking core 0 | log, time, reboot, wall, time sync, random, hash, tables, scan, resolve, ping, standard input, a question, the screen; mail, once it is there | how each fills the request; where a text is cut |
+| Asking core 0 | log, time, reboot, wall, time sync, random, a hash's steps, tables, scan, resolve, ping, standard input, a question, the screen; mail, once it is there | how each fills the request; where a text is cut |
 | The job | the buffer for its error, and its result; the prompt's hand-over: wait for a line, a Tab or the end; the buffer for a Tab's names and their length; done | the order of the writes core 0 relies on |
 
 HTTP's start returns with the status, the reason and the headers in the payload and the answer. The
