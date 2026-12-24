@@ -293,7 +293,10 @@ added for the signature, the shape and the trial flag joins it.
 - **No `.uf2` on a board with slots:** the table's partitions accept no family, so the ROM refuses
   one. If they did, it would put any `.uf2` in slot B and erase slot A's first sector at once, and
   firmware from before the slots, put there, faults at every boot. (Written, still to be tried on a
-  board: that the ROM starts a partition without a family, and refuses the file.)
+  board: that the ROM starts a partition without a family, and refuses the file.) A `.uf2` of the
+  `absolute` family is still accepted; our build makes none, but its `.uf2` has one such block, for
+  RP2350-E10, at `0x10ffff00`, in the host key's first copy. An A3 or A4 skips it (datasheet D.2.1);
+  an A2 would write it.
 - **The table** is hashed. Signing it matters only with an OTP flag we don't set.
 
 ## 10. Tried on dev-3
