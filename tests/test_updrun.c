@@ -125,7 +125,7 @@ uint64_t time_us_64(void) { return now_us; }
 void loop_due(uint64_t at) { CHECK(at > now_us); }
 slot_id_t slot_running(void) { return running; }
 const uint8_t *slot_bytes(slot_id_t s) { return fake_flash + base(s); }
-sos_config_t *settings(void) { return &cfg; }
+const sos_config_t *settings(void) { return &cfg; }
 bool settings_readable(void) { return readable; }
 static bool owner;
 bool settings_has_owner_secret(void) { return owner; }

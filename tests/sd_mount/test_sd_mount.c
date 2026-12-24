@@ -451,7 +451,7 @@ heap_pool_t heap_pool_of(const void *p) { (void)p; return HEAP_POOL_SRAM; }
 
 static const uint8_t board_card_key[CARDKEY_LEN] = "this board's key for its cards!";
 bool cardkey_possible(void) { return true; }
-bool cardkey_ensure(void) { return true; }
+const char *cardkey_ensure(void) { return NULL; }
 bool cardkey_owner_ready(void) { return true; }
 bool cardkey_owners_id(uint8_t out[CARDKEY_OWNERS_ID_LEN]) { memset(out, 7, CARDKEY_OWNERS_ID_LEN); return true; }
 cardkey_result_t cardkey_load(uint8_t out[CARDKEY_LEN]) {
@@ -459,9 +459,8 @@ cardkey_result_t cardkey_load(uint8_t out[CARDKEY_LEN]) {
     return CARDKEY_OK;
 }
 static sos_config_t config;
-sos_config_t *settings(void) { return &config; }
+#include "../settings_stub.h"
 bool settings_has_owner_secret(void) { return true; }
-const char *settings_save_refused(void) { return NULL; }
 const char *health_gate(uint32_t gate) { (void)gate; return NULL; }
 const char *health_keys_ready(uint32_t gates) { (void)gates; return NULL; }
 void loop_due(uint64_t at_us) { (void)at_us; }
@@ -592,10 +591,10 @@ void shell_log_change(const shell_t *sh, const char *fmt, ...) { (void)sh; (void
 void shell_run_job(shell_t *sh, shell_job_fn step, void *arg) { (void)sh; (void)step; (void)arg; }
 void progline_start(progline_t *p, shell_t *sh, bool want) { (void)p; (void)sh; (void)want; }
 void shell_job_wait_event(shell_t *sh, uint32_t classes, uint64_t until_us) { (void)sh; (void)classes; (void)until_us; }
-void shell_refuse_root(shell_t *sh, const char *what) { (void)sh; (void)what; }
 bool shell_refused_on_trial(shell_t *sh, const char *what) { (void)sh; (void)what; return false; }
+void shell_refuse_root(shell_t *sh, const char *what) { (void)sh; (void)what; }
 bool shell_require_root(shell_t *sh) { (void)sh; return true; }
-void shell_save_settings(shell_t *sh) { (void)sh; }
+bool shell_change_failed(shell_t *sh, const char *why) { (void)sh; return why != NULL; }
 static unsigned given_up;               // log lines that say so
 void log_vmsg(int priority, const char *fmt, va_list ap) {
     (void)priority;

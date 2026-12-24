@@ -248,8 +248,8 @@ Only after `yes`:
 4. `mkdir /certs` if missing. Remove any stale `roots.pem.part` (see "Leftovers" below), write
    `roots.pem.part` from the buffer, then put it in place with
    `files_install_part()` (the old file goes to `roots.pem.old` until the rename succeeds).
-5. Hash the buffer that was written and save it as `certs_hash` (`settings_save()`), with the same
-   messages as `approve` when saving fails or is refused.
+5. Hash the buffer that was written and save it as `certs_hash` (`certstore_pin()`). If that
+   fails, say why, and that `tls roots approve` tries again.
 6. Log `config: /certs/roots.pem: added <subject CN> for <host>` (AUTH, NOTICE) and print
    `added: TLS uses it from the next connection`.
 

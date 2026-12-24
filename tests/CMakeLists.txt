@@ -488,6 +488,11 @@ add_executable(test_core1_regions test_core1_regions.c ${SOS_ROOT}/src/core/core
 target_include_directories(test_core1_regions PRIVATE ${SOS_ROOT}/src)
 add_test(NAME core1_regions COMMAND test_core1_regions)
 
+# src/core/core1_stoprule.c: when a task that ignores a stop is cut off (lua-arena.md §5.7).
+add_executable(test_core1_stoprule test_core1_stoprule.c ${SOS_ROOT}/src/core/core1_stoprule.c)
+target_include_directories(test_core1_stoprule PRIVATE ${SOS_ROOT}/src)
+add_test(NAME core1_stoprule COMMAND test_core1_stoprule)
+
 # src/core/fault_rule.[ch]: which hard faults end only core 1's task, and their text (§5.6).
 add_executable(test_fault_rule test_fault_rule.c ${SOS_ROOT}/src/core/fault_rule.c)
 target_include_directories(test_fault_rule PRIVATE ${SOS_ROOT}/src)
@@ -1481,6 +1486,13 @@ if (TARGET wolfcrypt_host AND OpenSSL_FOUND)
     target_include_directories(test_featrec PRIVATE ${SOS_ROOT}/src)
     target_link_libraries(test_featrec PRIVATE wolfcrypt_host)
     add_test(NAME featrec COMMAND test_featrec)
+    # src/core/setrec.c: a settings record in two copies (docs/design/settings-store.md §5).
+    add_executable(test_setrec test_setrec.c ${SOS_ROOT}/src/core/setrec.c
+        ${SOS_ROOT}/src/core/seal.c ${SOS_ROOT}/src/core/config.c
+        ${SOS_ROOT}/src/core/config_tlv.c ${SOS_ROOT}/src/core/pins.c)
+    target_include_directories(test_setrec PRIVATE ${SOS_ROOT}/src)
+    target_link_libraries(test_setrec PRIVATE wolfcrypt_host)
+    add_test(NAME setrec COMMAND test_setrec)
     # src/core/featstore.c over it, and flashslot.c, with the flash in memory (tests/stubs/featstore).
     add_executable(test_featstore test_featstore.c ${SOS_ROOT}/src/core/featstore.c
         ${SOS_ROOT}/src/core/flashslot.c ${SOS_ROOT}/src/core/featrec.c ${SOS_ROOT}/src/core/seal.c
@@ -1492,6 +1504,19 @@ if (TARGET wolfcrypt_host AND OpenSSL_FOUND)
     target_compile_definitions(test_featstore PRIVATE KEYPROV_TEST)
     target_link_libraries(test_featstore PRIVATE wolfcrypt_host)
     add_test(NAME featstore COMMAND test_featstore)
+
+    # src/core/settings.c: the one way to save, over the real records, sealing and flash writing.
+    add_executable(test_settings test_settings.c ${SOS_ROOT}/src/core/settings.c
+        ${SOS_ROOT}/src/core/flashslot.c ${SOS_ROOT}/src/core/seal.c ${SOS_ROOT}/src/core/keyprov.c
+        ${SOS_ROOT}/src/core/pwverify.c ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/src/core/config.c
+        ${SOS_ROOT}/src/core/config_tlv.c ${SOS_ROOT}/src/core/pins.c)
+    target_include_directories(test_settings BEFORE PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/stubs/featstore ${CMAKE_CURRENT_SOURCE_DIR}/stubs
+        ${SOS_ROOT}/src)
+    target_compile_definitions(test_settings PRIVATE KEYPROV_TEST)
+    target_link_libraries(test_settings PRIVATE wolfcrypt_host)
+    target_link_options(test_settings PRIVATE -Wl,--wrap=malloc)
+    add_test(NAME settings COMMAND test_settings)
 
     # src/mail/mailseal.c: mail account passwords sealed under the account key.
     add_executable(test_mailseal test_mailseal.c ${SOS_ROOT}/src/mail/mailseal.c
@@ -1846,6 +1871,11 @@ if (EXISTS ${LUA_ROOT}/lua.h)
     add_executable(test_lua_fp_pool test_lua_fp_pool.c ${SOS_ROOT}/src/lua/lua_fp_pool.c)
     target_include_directories(test_lua_fp_pool PRIVATE ${SOS_ROOT}/src)
     add_test(NAME lua_fp_pool COMMAND test_lua_fp_pool)
+
+    # src/lua/lua_inttext.c: Lua's integers come out as snprintf writes them.
+    add_executable(test_lua_inttext test_lua_inttext.c ${SOS_ROOT}/src/lua/lua_inttext.c)
+    target_include_directories(test_lua_inttext PRIVATE ${SOS_ROOT}/src)
+    add_test(NAME lua_inttext COMMAND test_lua_inttext)
 
     # src/lua/lua_numeral.c: the float conversion Lua uses converts numerals up to a length only.
     add_executable(test_lua_numeral test_lua_numeral.c ${SOS_ROOT}/src/lua/lua_numeral.c)
@@ -2610,6 +2640,8 @@ sos_fuzz(nts_ntp ${SOS_ROOT}/src/time/nts_ntp.c)
 sos_fuzz(certbundle ${SOS_ROOT}/src/tls/certbundle.c ${SOS_ROOT}/src/core/heaptag.c
     ${SOS_ROOT}/src/core/config.c ${SOS_ROOT}/src/core/config_tlv.c ${SOS_ROOT}/src/core/pins.c)
 sos_fuzz(config)                                    # includes config.c itself
+sos_fuzz(setrec ${SOS_ROOT}/src/core/setrec.c ${SOS_ROOT}/src/core/config.c
+    ${SOS_ROOT}/src/core/config_tlv.c ${SOS_ROOT}/src/core/pins.c)
 sos_fuzz(ping ${SOS_ROOT}/src/net/ping_msg.c)
 if (TARGET wolfcrypt_host)                          # what anyone can send to the tunnel's port
     sos_fuzz(wg ${SOS_ROOT}/src/net/wg_proto.c)
@@ -2626,6 +2658,27 @@ if (TARGET lua_host)                                # sos.json.decode: what HTTP
     endif()
     sos_fuzz(lua_la ${SOS_ROOT}/src/lua/lua_la.c)       # sos.la: every call a script can make
     sos_fuzz_use(lua_la LINK lua_host)
+    if (TARGET wolfcrypt_host)
+        # Core 0's side of a script, against a core 1 that writes anything (tests/lua_service).
+        set(LUA_SERVICE_SRC ${SOS_ROOT}/src/lua/lua_host.c ${SOS_ROOT}/src/lua/lua_held.c
+            ${SOS_ROOT}/src/lua/lua_hash.c ${SOS_ROOT}/src/lua/lua_http_ask.c ${SOS_ROOT}/src/lua/lua_mem.c
+            ${SOS_ROOT}/src/lua/lua_opts.c ${SOS_ROOT}/src/lua/lua_rights.c ${SOS_ROOT}/src/lua/lua_script.c
+            ${SOS_ROOT}/src/lua/lua_screen_view.c ${SOS_ROOT}/src/edit/screen.c ${SOS_ROOT}/src/core/core1_mem.c
+            ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/src/core/loopwake.c ${SOS_ROOT}/src/files/path.c
+            ${SOS_ROOT}/src/files/samepath.c ${SOS_ROOT}/src/shell/words.c ${SOS_ROOT}/src/shell/rights.c
+            ${SOS_ROOT}/src/shell/termtext.c ${SOS_ROOT}/src/shell/charwidth.c ${SOS_ROOT}/lib/tlsf/tlsf.c
+            ${CMAKE_CURRENT_SOURCE_DIR}/lua_service/fake_core1.c
+            ${CMAKE_CURRENT_SOURCE_DIR}/lua_service/service_stubs.c
+            ${CMAKE_CURRENT_SOURCE_DIR}/stub_sdcard_gen.c ${FS_MEM_SRC})
+        sos_fuzz(lua_bridge ${LUA_SERVICE_SRC})
+        sos_fuzz_use(lua_bridge INCLUDE ${CMAKE_CURRENT_SOURCE_DIR}/lua_service/include
+            ${CMAKE_CURRENT_SOURCE_DIR} ${SOS_ROOT}/lib/tlsf LINK lua_host wolfcrypt_host)
+        foreach (t replay_lua_bridge fuzz_lua_bridge)
+            if (TARGET ${t})
+                target_compile_definitions(${t} PRIVATE LUA_ARENA=1 SOS_HAVE_LUA=1 SOS_HAVE_FILES=1)
+            endif()
+        endforeach()
+    endif()
 endif()
 if (TARGET micropython_host)                        # any script: compiler, interpreter, modules
     sos_fuzz(python)

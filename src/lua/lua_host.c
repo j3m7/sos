@@ -235,8 +235,8 @@ static uint32_t taken;                  // the request in lua_ans: its number
 // Is a request waiting? Its fields are core 0's own from the first look on (lua_bridge.h).
 static bool req_take(void) {
     uint32_t seq = lua_req.seq;
-    if (seq == lua_ans.seq)
-        return false;
+    if (seq == lua_ans.seq || job_state() == CORE1_DONE)
+        return false;                   // (a script that is over waits for no answer)
     if (seq == taken)
         return true;                    // taken up in an earlier pass
     __dmb();                            // the fields after their number, as core 1 wrote them (#518)
@@ -370,8 +370,8 @@ static void serve_read(void) {
             lua_ans.result = LUA_REQ_NOT_FOUND;
         return;
     }
-    lua_ans.len = n;
-    lua_ans.result = n;
+    lua_ans.len = (uint32_t)n;
+    lua_ans.result = (int64_t)n;
 }
 
 // The card a write's first chunk landed on (lua_bridge.h, LR_WRITE_*). Not a Lua permission
@@ -958,7 +958,7 @@ static bool serve_net(void) {
     }
     size_t len;
     const char *err;
-    if (!lua_net_serve(lua_ans.type, lua_ans.path, lua_ans.offset, lua_job.data, LUA_REQ_DATA,
+    if (!lua_net_serve((int)lua_ans.type, lua_ans.path, lua_ans.offset, lua_job.data, LUA_REQ_DATA,
                        &len, &err))
         return false;
     if (err)
@@ -1352,16 +1352,17 @@ void lua_host_poll(bool main_loop) {
     }
 }
 
-// Copy the script's output to the shell, as much as its channel takes now.
+// Copy the script's output to the shell, as much as its channel takes now. Only what was there on
+// entry, as in bg_drain().
 static void drain(shell_t *sh) {
-    for (;;) {
-        __dmb();
-        uint32_t avail = out_waiting();
+    __dmb();
+    uint32_t left = out_waiting();
+    while (left) {
         int space = shell_write_space(sh) / 2;  // room for "\n" -> "\r\n"
-        if (!avail || space <= 0)
-            break;
+        if (space <= 0)
+            return;
         uint32_t start = lua_out_tail % LUA_OUT_SIZE;
-        uint32_t n = avail;
+        uint32_t n = left;
         if (n > LUA_OUT_SIZE - start)
             n = LUA_OUT_SIZE - start;           // up to the end of the ring
         if (n > (uint32_t)space)
@@ -1369,8 +1370,12 @@ static void drain(shell_t *sh) {
         shell_write(sh, lua_job.out + start, n);
         __dmb();
         lua_out_tail += n;
+        left -= n;
         __sev();                                // core 1 may be waiting for room
     }
+    __dmb();
+    if (out_waiting())                          // written meanwhile: the next pass, at once
+        loop_due_now();
 }
 
 // sos.stdin's request, from the script's own step: the shell then knows the script is the command

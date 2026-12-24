@@ -97,8 +97,9 @@ static const char *load(uint8_t *list, size_t cap, size_t *len, bool *lost) {
 }
 
 static const char *save(const uint8_t *list, size_t len) {
-    if (flashop_holding())
-        return FLASHOP_HELD_TEXT;
+    const char *no = settings_may_save();
+    if (no)
+        return no;
     // Sealing is new encrypted data, as for the configuration (core/settings.c).
     if (health_gate(HEALTH_GATE_CRYPTO))
         return "a health check failed (see `health`)";

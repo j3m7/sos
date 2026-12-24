@@ -133,8 +133,7 @@ void shell_run_job(shell_t *sh, shell_job_fn step, void *arg) {
 }
 
 static sos_config_t config;
-sos_config_t *settings(void) { return &config; }
-void shell_save_settings(shell_t *sh) { (void)sh; }
+#include "settings_stub.h"
 void log_msg(int priority, const char *fmt, ...) { (void)priority, (void)fmt; }
 bool timesync_clock_set(void) { return false; }
 
