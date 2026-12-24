@@ -1757,10 +1757,13 @@ if (EXISTS ${LUA_ROOT}/lua.h)
     sos_check_lstrlib(${LUA_ROOT})
     set(LUA_HOST_SOURCES)
     foreach(f lapi lcode lctype ldebug ldo ldump lfunc lgc llex lmem lobject lopcodes lparser
-              lstate lstring ltable ltm lundump lvm lzio lauxlib lbaselib ltablib lmathlib)
+              lstate lstring ltable ltm lundump lvm lzio lauxlib lbaselib ltablib lmathlib loadlib)
         list(APPEND LUA_HOST_SOURCES ${LUA_ROOT}/${f}.c)
     endforeach()
-    list(APPEND LUA_HOST_SOURCES ${SOS_ROOT}/src/lua/lstrlib_sos.c)
+    list(APPEND LUA_HOST_SOURCES ${SOS_ROOT}/src/lua/lstrlib_sos.c ${SOS_ROOT}/src/lua/lua_libtick.c)
+    # The loops of ltablib.c and loadlib.c check for a stop, as in the firmware (src/lua/lua_libtick.h).
+    set_source_files_properties(${LUA_ROOT}/ltablib.c ${LUA_ROOT}/loadlib.c PROPERTIES COMPILE_OPTIONS
+        "-include;${SOS_ROOT}/src/lua/lua_libtick.h")
     add_library(lua_host STATIC ${LUA_HOST_SOURCES})
     target_include_directories(lua_host PUBLIC ${LUA_ROOT} PRIVATE ${SOS_ROOT}/src)
     target_compile_options(lua_host PRIVATE -w)     # Lua's own code, not ours to warn about
