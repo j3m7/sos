@@ -389,6 +389,10 @@ size_t mailbox_tags(const mailbox_t *mb, const uint32_t **uids) {
     return mb->tags_n;
 }
 
+void mailbox_tags_clear(mailbox_t *mb) {
+    tags_drop(mb);
+}
+
 void mailbox_tags_trim(mailbox_t *mb) {
     uint32_t n = 0;
     size_t row;

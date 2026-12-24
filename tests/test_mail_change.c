@@ -34,6 +34,7 @@ static bool in_trash;
 static const char *targets[MAIL_TARGETS_MAX];
 static unsigned ntargets;
 static unsigned sync_cap = 500;
+static int sync_steps = 200000;       // the sync is stopped after so many
 static const mail_change_t change = {.who = &FS_USER, .maildir = MAILDIR,
                                      .state_file = STATE};
 
@@ -52,7 +53,7 @@ static mail_sync_result_t sync_once(void) {
     };
     CHECK(mail_sync_start(y, &sess, &o));
     mail_sync_result_t r = MAIL_SYNC_RUNNING;
-    for (int i = 0; i < 200000 && r == MAIL_SYNC_RUNNING; i++)
+    for (int i = 0; i < sync_steps && r == MAIL_SYNC_RUNNING; i++)
         r = mail_sync_step(y, now);
     if (r == MAIL_SYNC_FAILED)
         printf("  sync failed: %s\n", mail_sync_error(y));
@@ -894,6 +895,49 @@ TEST(a_change_of_many_stopped_anywhere_is_nothing_or_all_of_it) {
         }
 }
 
+// Every kind of change cut before every step (nothing more is written: the power, or the card), then
+// a sync stopped somewhere, then a complete one: nothing or all of it, and no file without a record.
+TEST(every_change_of_many_cut_then_a_stopped_sync_then_a_complete_one) {
+    static const mail_many_op_t ops[] = {MAIL_MANY_FLAG, MAIL_MANY_DELETE, MAIL_MANY_UNDELETE,
+                                         MAIL_MANY_DELETE_PERMANENT, MAIL_MANY_MOVE};
+    static const int stops[] = {0, 3, 10, 30, 80};
+    for (unsigned op = 0; op < 5; op++)
+        for (unsigned steps = 0; steps < MANY + 5; steps++)
+            for (unsigned k = 0; k < 5; k++) {
+                fresh();
+                fake_box_t *box = fake_imap_add_box(&srv, "Trash", true);
+                fake_box_t *to = fake_imap_add_box(&srv, "Archive", false);
+                in_trash = ops[op] == MAIL_MANY_DELETE_PERMANENT;
+                dozen();
+                trash = in_trash ? NULL : "Trash";
+                targets[0] = "Archive";
+                ntargets = 1;
+                mail_many_result_t res;
+                if (ops[op] == MAIL_MANY_UNDELETE)
+                    CHECK(many(&change, deleted, all, MANY, UINT32_MAX, true, &res) == NULL);
+                CHECK(load());
+                mail_change_t c = change;
+                c.uidvalidity = st.uidvalidity;
+                mail_many_what_t what = {.op = ops[op], .flag = IMAP_FLAG_FLAGGED, .on = true};
+                CHECK(many(&c, what, all, MANY, steps, false, &res) == NULL);
+                sync_steps = stops[k];
+                (void)sync_once();
+                sync_steps = 200000;
+                CHECK_EQ(sync_once(), MAIL_SYNC_DONE);
+                bool stays = ops[op] == MAIL_MANY_FLAG || res.saved == (ops[op] == MAIL_MANY_UNDELETE);
+                for (uint32_t u = 1; u <= MANY; u++)
+                    CHECK_EQ(server_flags(u), !stays                                 ? 0xffffu
+                                              : ops[op] == MAIL_MANY_FLAG && res.saved
+                                                  ? (unsigned)IMAP_FLAG_FLAGGED
+                                                  : 0u);
+                CHECK(records_have_files());
+                CHECK_EQ(files_in_cur(), stays ? MANY : 0u);
+                CHECK_EQ(to->n, ops[op] == MAIL_MANY_MOVE && !stays ? MANY : 0u);
+                CHECK_EQ(box->n, (ops[op] == MAIL_MANY_DELETE || ops[op] == MAIL_MANY_UNDELETE) &&
+                                     !stays ? MANY : 0u);
+            }
+}
+
 // The same with the power cut, or the card gone, instead of a stop: nothing more is written.
 TEST(a_change_of_many_with_the_card_gone_writes_no_more_and_the_sync_repairs_it) {
     for (unsigned op = 0; op < 2; op++)
@@ -1036,6 +1080,7 @@ int main(void) {
     RUN(a_change_of_many_saves_the_state_once_and_is_pushed);
     RUN(a_change_of_many_counts_what_went_and_what_it_does_not_apply_to);
     RUN(a_change_of_many_stopped_anywhere_is_nothing_or_all_of_it);
+    RUN(every_change_of_many_cut_then_a_stopped_sync_then_a_complete_one);
     RUN(a_change_of_many_with_the_card_gone_writes_no_more_and_the_sync_repairs_it);
     RUN(changes_cut_one_after_another_never_lose_the_file);
     RUN(a_change_of_many_that_the_card_refuses);

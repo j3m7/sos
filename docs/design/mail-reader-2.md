@@ -93,8 +93,9 @@ today and logs in to check it, and `;s` asks for a sync first.
   (under a limit, those that match); if all are tagged already, it clears them. A tagged row has
   `*` in the column after its flags, which is a space today, so no column moves.
 - **`;` before `d`, `u`, `N`, `F` or `s`** (`s` with the third pull request) does it to the tagged
-  messages, those a limit hides included; the status row says how many are tagged. Before any
-  other key: "; works with d u N F s". With nothing tagged: "nothing is tagged: t tags".
+  messages, those a limit hides included; the status row says how many are tagged. Before another
+  of the reader's keys: "; works with d u N F s"; before one of the list's (j, q): "that key does
+  nothing to tagged rows". With nothing tagged: "nothing is tagged: t tags".
 - `;N` and `;F` set one state: all marked, unless every one is already, then all unmarked.
 - `;d` in Trash asks once, with the number: "delete 12 messages permanently? (y/N)". Elsewhere it
   asks nothing, as `d`.

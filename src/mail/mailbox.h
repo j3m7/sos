@@ -136,6 +136,7 @@ bool mailbox_tagged(const mailbox_t *mb, uint32_t uid);
 bool mailbox_tag(mailbox_t *mb, uint32_t uid, bool on);
 size_t mailbox_tags(const mailbox_t *mb, const uint32_t **uids);    // how many; the UIDs, rising
 void mailbox_tags_trim(mailbox_t *mb);      // forget those that are not a row any more
+void mailbox_tags_clear(mailbox_t *mb);     // forget them all
 
 // LIST_BOLD when the row is not seen, LIST_DIM when it is marked deleted (edit/list.h).
 unsigned mailbox_attr(const mailbox_t *mb, size_t row);

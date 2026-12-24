@@ -2233,7 +2233,7 @@ TEST(t_tags_and_semicolon_changes_all_the_tagged) {
     free_kb = 90;                                       // room for the capture, not for the sync
     keys("$");
     job_ends();
-    CHECK(says("clear the tags (T) and try again: "));
+    CHECK(says("untag all (T, T) and try again: "));
     free_kb = 0;
     keys("kt");
     keys("k");
@@ -2329,6 +2329,9 @@ TEST(a_tagged_change_stopped_at_any_pass_by_ctrl_c_q_the_card_or_the_session) {
             } else if (how == 1) {
                 poll("q");
                 settle();
+                if (running)                            // leaving is not silent
+                    CHECK(strstr(shell_error(), pending_of(1) ? "mail: 8 flagged"
+                                                              : "mail: stopped: nothing changed"));
             } else if (how == 2) {
                 shell_end(&sh);
             } else if (how == 3) {                      // pulled, then the same card again
@@ -2370,8 +2373,9 @@ TEST(a_message_whose_record_names_its_old_file_is_read) {
     run_mail("mail");
     keys("\r");
     CHECK(row_with("Body of message 2") >= 0);
-    keys("t");                                          // from the message: back, and tagged
+    keys("t");                                          // back, tagged, and on to the next
     CHECK(shows(0, "*Dec"));
+    CHECK_EQ(cursor_row(), 1);
     keys("q");
     nothing_left();
 }
@@ -2419,14 +2423,65 @@ TEST(a_tagged_change_with_the_lock_taken_or_the_folder_changed) {
     CHECK_EQ(count_cur(), 3u);
     mail_lock_release();
     poll(";N");
+    CHECK(lock_held());
     poll("d");                                          // no key acts while it runs
-    CHECK(!lock_held() || says("wait, or Ctrl-C stops it"));
+    CHECK(lock_held() && says("wait, or Ctrl-C stops it"));
     many_ends();
     CHECK_EQ(count_cur(), 3u);
     keys("cj\r");                                       // the tags are the folder's
     CHECK(shows(t_rows - 1, "work Archive"));
     keys(";d");
     CHECK(says("nothing is tagged"));
+    keys("q");
+    nothing_left();
+}
+
+// T leaves no tag behind, nor the memory, also of a message whose row went; and a failed read of the
+// state is not "all of them are marked", which would unmark them.
+TEST(t_clears_the_tags_of_what_went_and_a_failed_read_refuses) {
+    fresh();
+    folder(4);
+    server(4);
+    fake_imap_drop(&reader_imap, 4);
+    run_mail("mail");
+    size_t held = heap_tag_used(HEAP_MAIL);
+    keys("t");
+    another_shell_syncs_for("INBOX");                   // the tagged one goes
+    idle();
+    keys("\x0c");
+    CHECK(shows(0, "Subject 3") && says("1 tagged"));
+    keys("T");                                          // the rows are not all tagged
+    CHECK(shows(0, "*") && shows(2, "*") && says("4 tagged"));
+    keys("T");
+    CHECK(!shows(t_rows - 1, "tagged"));
+    CHECK_EQ(heap_tag_used(HEAP_MAIL), held);
+    keys("T");
+    fs_mem_fail(FS_MEM_OPEN, 1, FS_IO);                 // the list's read of the state, not the job's
+    keys(";N");
+    many_ends();
+    CHECK(says("the folder can't be read from the card"));
+    for (uint32_t u = 1; u <= 3; u++)
+        CHECK_EQ(pending_of(u), 0u);
+    keys("q");
+    nothing_left();
+}
+
+TEST(tagged_changes_in_a_folder_the_server_no_longer_has) {
+    fresh();
+    folder(2);
+    other_folder(".Old", 3, 0);
+    folder_list("0008 2f INBOX\n");
+    run_mail("mail");
+    keys("cj\r");
+    CHECK(shows(t_rows - 1, "work Old"));
+    keys("T");
+    const char *const press[] = {";d", ";N", ";F"};
+    for (unsigned i = 0; i < 3; i++) {
+        keys(press[i]);
+        CHECK(!lock_held());
+        CHECK(says("it can only be read"));
+        CHECK_EQ(stub_holders, 0);
+    }
     keys("q");
     nothing_left();
 }
@@ -4368,6 +4423,8 @@ TEST_MAIN(
     RUN(a_message_whose_record_names_its_old_file_is_read);
     RUN(tagged_deletes_in_trash_ask_once_and_a_reset_refuses_them);
     RUN(a_tagged_change_with_the_lock_taken_or_the_folder_changed);
+    RUN(t_clears_the_tags_of_what_went_and_a_failed_read_refuses);
+    RUN(tagged_changes_in_a_folder_the_server_no_longer_has);
     RUN(the_browser_with_the_card_out_changed_or_short_of_memory);
     RUN(the_browser_and_the_keys_fit_over_the_account_list);
     RUN(new_mail_is_told_afresh_in_the_folder_changed_to);
