@@ -834,6 +834,13 @@ add_executable(test_history test_history.c ${SOS_ROOT}/src/core/history.c
 target_include_directories(test_history PRIVATE ${SOS_ROOT}/src)
 add_test(NAME history COMMAND test_history)
 
+# src/core/slot.c: which update slot an image runs from, and how far it can be read there.
+add_executable(test_slot test_slot.c ${SOS_ROOT}/src/core/slot.c)
+target_include_directories(test_slot PRIVATE ${SOS_ROOT}/src)
+add_test(NAME slot COMMAND test_slot)
+add_test(NAME slots_agree COMMAND ${CMAKE_COMMAND} -DROOT=${SOS_ROOT}
+         -P ${CMAKE_CURRENT_SOURCE_DIR}/slots_test.cmake)
+
 # src/core/bootkey.c: the key an image is signed with, and its comparison with the boot keys
 # in OTP (the `bootkey` command).
 add_executable(test_bootkey test_bootkey.c ${SOS_ROOT}/src/core/bootkey.c)
