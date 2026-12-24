@@ -457,6 +457,21 @@ Its floor's history (the floor was the file `tools/board/min-image` in the repos
 - 23c3531, set 2026-11-29: config stage 2 (TLV, schema 11), #366. Older firmware can't read
   dev-1's saved configuration and locks the card. The only value the file ever held.
 
+## Scripts that wait for the shell's prompt
+
+The prompt is `<user>@<hostname>` and `# ` for root or `> ` for anyone else: `root@sos# `,
+`alice@lab-2> `. Its length varies. A board with nothing saved has the default hostname, `sos`;
+images from before 2026-12-24 have `sos# ` and `sos> `. A Python script imports
+`tools/board/boardio.py`: `run()` returns a command's output without the prompt, and `PROMPT_RE`,
+`split_prompt()` and `is_root_prompt()` are there for the rest. Anything else matches both kinds,
+with the escape codes removed, at the end of what has arrived:
+
+```
+(?:[a-z][a-z0-9_-]{0,15}@[A-Za-z0-9-]{1,32}|sos)[>#] $
+```
+
+For `grep -E`, `(` instead of `(?:`.
+
 ## Board smoke run
 
 `tools/board/smoke.py` checks a board in about a minute and a half (62 steps, 92 s on dev-1).
