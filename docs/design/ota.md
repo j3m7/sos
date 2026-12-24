@@ -229,9 +229,10 @@ code says none of it.
   section: the sector may hold code, so nothing that lies in flash runs before it reads right. That
   rules out `memcmp()`, `psram_reinitialize()`, `watchdog_enable()` and SOS's wrapper around
   `flash_range_program()`: the compare is a loop of its own, and the repair calls the SDK's
-  function. The code, the stack and both 4 KB buffers (the copy, and the ROM's own) are in SRAM, as
-  the PSRAM is away from step 2 to step 4. If the ROM's write went wrong in slot B, slot A may be
-  erased already, and until step 5 is done no image starts. After it, SOS checks the image's hash.
+  function, `__real_flash_range_program()`. The code, the stack and both 4 KB buffers (the copy, and
+  the ROM's own) are in SRAM, as the PSRAM is away from step 2 to step 4. If the ROM's write went
+  wrong in slot B, slot A may be erased already, and until step 5 is done no image starts. After it,
+  SOS checks the image's hash.
 - **`update`**, root only:
 
   | Command | Does |
