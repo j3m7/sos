@@ -36,7 +36,12 @@ const uint8_t *slot_running_image(uintptr_t alias, size_t *len) {
 #else
 #define CARRIER "none"
 #endif
-static const char record[] = "SOS-UPDATE=" PICO_BOARD "/" CARRIER "/0";
+#ifdef SOS_UPDATE_INSTALL
+#define LEVEL "1"
+#else
+#define LEVEL "0"                       // no SD card, so no `update install` and no trial
+#endif
+static const char record[] = "SOS-UPDATE=" PICO_BOARD "/" CARRIER "/" LEVEL;
 
 const char *slot_update_record(void) { return record; }
 #else

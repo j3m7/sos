@@ -763,6 +763,9 @@ static bool certadd_start(shell_t *sh, char *args) {
         usage(sh);
         return false;
     }
+    // The file on the card would change, and the approval of it not be saved.
+    if (shell_refused_on_trial(sh, "tls roots add"))
+        return false;
     // The checks compare dates: without the time, an expired certificate would pass (§4.3).
     if (!timesync_clock_set()) {
         shell_eprintf(sh, CMD ": the clock isn't set: run 'timectl sync' first\n");

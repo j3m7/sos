@@ -17,6 +17,7 @@
 #include <wolfssl/wolfcrypt/sha256.h>
 
 #include "core/config.h"
+#include "core/flashop.h"
 #include "core/heaptag.h"
 #include "core/log.h"
 #include "core/settings.h"
@@ -300,16 +301,22 @@ static bool describe(shell_t *sh, unsigned n, const uint8_t *der, size_t len) {
 // The hash of the file `tls roots approve` listed, for the 'yes' that approves it.
 static uint8_t pending_hash[WC_SHA256_DIGEST_SIZE];
 
+static void save(shell_t *sh, const char *what) {
+    if (settings_save())
+        return;
+    if (flashop_holding())
+        shell_eprintf(sh, "not saved: " FLASHOP_HELD_TEXT "\nthe %s holds only until a reboot\n",
+                      what);
+    else if (settings_save_refused())
+        shell_eprintf(sh, SETTINGS_REFUSED_FMT "the %s holds only until a reboot\n",
+                      settings_save_refused(), what);
+    else
+        shell_eprintf(sh, "error: saving to flash failed; the %s will be lost at reboot\n", what);
+}
+
 void certstore_pin(shell_t *sh, const uint8_t hash[WC_SHA256_DIGEST_SIZE]) {
     memcpy(settings()->certs_hash, hash, CONFIG_CERTS_HASH_LEN);
-    if (!settings_save()) {
-        if (settings_save_refused())
-            shell_eprintf(sh, SETTINGS_REFUSED_FMT "the approval holds only until a reboot\n",
-                          settings_save_refused());
-        else
-            shell_eprintf(sh, "error: saving to flash failed; the approval will be lost at "
-                              "reboot\n");
-    }
+    save(sh, "approval");
 }
 
 certstore_base_t certstore_add_base(uint8_t **buf, size_t *len, const char **why) {
@@ -549,13 +556,7 @@ void certstore_command(shell_t *sh, char *args) {
         return;
     }
     memset(settings()->certs_hash, 0, CONFIG_CERTS_HASH_LEN);
-    if (!settings_save()) {
-        if (settings_save_refused())
-            shell_eprintf(sh, SETTINGS_REFUSED_FMT "the change holds only until a reboot\n",
-                          settings_save_refused());
-        else
-            shell_eprintf(sh, "error: saving to flash failed; the change will be lost at reboot\n");
-    }
+    save(sh, "change");
     shell_log_change(sh, "config: %s no longer trusted", CERTSTORE_FILE);
     shell_eprintf(sh, "forgotten: TLS uses the built-in roots only\n");
 }
