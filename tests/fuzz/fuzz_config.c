@@ -207,7 +207,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
         len_of(cfg.keys[i].comment, sizeof(cfg.keys[i].comment));
     // The users and the keys' uids: only what a save accepts comes out of a load (a bad entry
     // is dropped by itself).
-    if (!users_valid(&cfg) || !groups_valid(&cfg))
+    if (!users_valid(&cfg, name_check) || !groups_valid(&cfg, name_check))
         abort();
     for (unsigned i = 0; i < cfg.user_count; i++)
         len_of(cfg.users[i].name, sizeof(cfg.users[i].name));

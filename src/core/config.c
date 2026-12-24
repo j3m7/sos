@@ -195,6 +195,14 @@ static const char *name_check(const char *name, bool group) {
     return NULL;
 }
 
+// May a record hold this name? Its form, and not root's. The refused words of name_check() are for
+// where a name is typed: the list may grow, and a record with such a name must still load.
+static const char *name_stored(const char *name, bool group) {
+    return strcmp(name, USERNAME_ROOT) ? name_shape(name, group) : "root is always there";
+}
+
+typedef const char *(*name_rule_t)(const char *name, bool group);
+
 const char *config_check_username(const char *name) {
     return name_check(name, false);
 }
@@ -437,7 +445,7 @@ unsigned config_user_key_count(const sos_config_t *cfg, uint16_t uid) {
 
 // Is a user table as a record may hold it: valid names and uids, none twice, and a next_uid above
 // all of them?
-static bool users_valid_table(const sos_config_t *c) {
+static bool users_valid_table(const sos_config_t *c, name_rule_t rule) {
     if (c->user_count > CONFIG_MAX_USERS)
         return false;
     if (c->next_uid != 0 && (c->next_uid < CONFIG_UID_FIRST || c->next_uid > CONFIG_UID_EXHAUSTED))
@@ -445,7 +453,7 @@ static bool users_valid_table(const sos_config_t *c) {
     for (unsigned i = 0; i < c->user_count; i++) {
         const config_user_t *u = &c->users[i];
         if (u->uid < CONFIG_UID_FIRST || u->uid > CONFIG_UID_LAST || c->next_uid <= u->uid ||
-            !terminated(u->name, sizeof(u->name)) || config_check_username(u->name))
+            !terminated(u->name, sizeof(u->name)) || rule(u->name, false))
             return false;
         for (unsigned j = 0; j < i; j++)
             if (c->users[j].uid == u->uid || !strcmp(c->users[j].name, u->name))
@@ -475,20 +483,20 @@ static bool users_valid_keys(const sos_config_t *c) {
     return true;
 }
 
-static bool users_valid(const sos_config_t *c) {
-    return users_valid_table(c) && users_valid_keys(c);
+static bool users_valid(const sos_config_t *c, name_rule_t rule) {
+    return users_valid_table(c, rule) && users_valid_keys(c);
 }
 
 // Is every group as a record may hold it (docs/design/groups.md §4): a valid name that no user or
 // other group has, a gid in range below next_uid that no user or other group has, and members
 // that are users, none twice?
-static bool groups_valid(const sos_config_t *c) {
+static bool groups_valid(const sos_config_t *c, name_rule_t rule) {
     if (c->group_count > CONFIG_MAX_GROUPS)
         return false;
     for (unsigned i = 0; i < c->group_count; i++) {
         const config_group_t *g = &c->groups[i];
         if (g->gid < CONFIG_UID_FIRST || g->gid > CONFIG_UID_LAST || c->next_uid <= g->gid ||
-            !terminated(g->name, sizeof(g->name)) || config_check_groupname(g->name) ||
+            !terminated(g->name, sizeof(g->name)) || rule(g->name, true) ||
             config_user_find(c, g->name) >= 0 || config_user_name(c, g->gid) ||
             g->member_count > CONFIG_GROUP_MEMBERS_MAX)
             return false;
@@ -642,6 +650,38 @@ static unsigned groups_repair(sos_config_t *c, config_dropped_t *d) {
     return r;
 }
 
+// Networks, keys, users and groups. as_stored: by the rules of the new settings store, where the
+// first network must be valid too (here it may predate the checks) and a name needs only the right
+// form. Used networks first, each one valid after the first; no password without an SSID,
+// the first network included (loading clears a stray first password: repair_values).
+static bool lists_valid(const sos_config_t *c, bool as_stored) {
+    bool used = true;
+    for (unsigned i = 0; i < CONFIG_WIFI_NETS; i++) {
+        const config_wifi_net_t *n = &c->wifi[i];
+        if (!terminated(n->ssid, sizeof(n->ssid)) || !terminated(n->password, sizeof(n->password)))
+            return false;
+        if (!n->ssid[0]) {
+            used = false;
+            if (n->password[0])
+                return false;
+        } else if (!used ||
+                   ((as_stored || i > 0) &&
+                    (config_check_ssid(n->ssid) || config_check_password(n->password)))) {
+            return false;
+        }
+    }
+    for (unsigned i = 0; i < c->key_count; i++)
+        if (c->keys[i].len == 0 || c->keys[i].len > CONFIG_KEY_BLOB_MAX ||
+            !terminated(c->keys[i].comment, sizeof(c->keys[i].comment)))
+            return false;
+    name_rule_t rule = as_stored ? name_stored : name_check;
+    return users_valid(c, rule) && groups_valid(c, rule);
+}
+
+bool config_lists_valid(const sos_config_t *c) {
+    return c->key_count <= CONFIG_MAX_KEYS && lists_valid(c, true);
+}
+
 // Is a configuration within bounds? (config_priv.h)
 bool config_contents_valid(const sos_config_t *c) {
     if (c->ntp_sync_hours > CONFIG_NTP_SYNC_HOURS_MAX || c->wifi_powersave > 1 ||
@@ -666,28 +706,7 @@ bool config_contents_valid(const sos_config_t *c) {
     if (!terminated(c->console_password, sizeof(c->console_password)) ||
         (c->console_password[0] && config_check_console_password(c->console_password)))
         return false;
-    // Used networks first, each one valid after the first (the first is checked only for its
-    // terminators: it may predate the checks); no password without an SSID, the first network
-    // included (loading clears a stray first password: repair_values).
-    bool used = true;
-    for (unsigned i = 0; i < CONFIG_WIFI_NETS; i++) {
-        const config_wifi_net_t *n = &c->wifi[i];
-        if (!terminated(n->ssid, sizeof(n->ssid)) || !terminated(n->password, sizeof(n->password)))
-            return false;
-        if (!n->ssid[0]) {
-            used = false;
-            if (n->password[0])
-                return false;
-        } else if (!used ||
-                   (i > 0 && (config_check_ssid(n->ssid) || config_check_password(n->password)))) {
-            return false;
-        }
-    }
-    for (unsigned i = 0; i < c->key_count; i++)
-        if (c->keys[i].len == 0 || c->keys[i].len > CONFIG_KEY_BLOB_MAX ||
-            !terminated(c->keys[i].comment, sizeof(c->keys[i].comment)))
-            return false;
-    return users_valid(c) && groups_valid(c);
+    return lists_valid(c, false);
 }
 
 
