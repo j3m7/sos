@@ -1218,6 +1218,17 @@ def sshc_known():
     write("sshc_known", "port", bytes([2]) + b"65535")
 
 
+# --- sshc_term: an interactive session's terminal (fuzz_sshc_term.c): [piece], then the bytes ------
+
+def sshc_term():
+    for name, text in (("shell", b"\x1b[?2004h\x1b[01;32mjulia@nas\x1b[00m:~$ ls\r\n\x1b[?2004l"),
+                       ("vi", b"\x1b[?1049h\x1b[?1h\x1b=\x1b[1;24r\x1b[?12;25h\x1b[H\x1b[2J~\r\n\x1b(0lqk\x1b(B"),
+                       ("dropped", b"\x1b]0;title\x07a\x1bP1$r\x1b\\b\x1b[6n\x1b[>c\x1b[?1000;1006h"),
+                       ("text", "gr\u00fc\u00df \u6f22 \U0001f600 \u202e\u009b".encode() + b"\x9b1m"),
+                       ("typed", b"~?\r~~\x1b[24;80R\r~.")):
+        write("sshc_term", name, bytes([2]) + text)
+
+
 # --- sftpc: a server's SFTP answers (fuzz_sftpc.c): [operation][piece], then the packets ----------
 
 def sftpc():
@@ -1250,6 +1261,5 @@ def sftpc():
 for f in (http, nts_ke, nts_ntp, certbundle, setrec, settab, ping, terminal, words, tzrule,
           sums, gz, tar, unzip, sftp_fs, sshd_auth, sftp, certchain, path, sshd_tcp,
           mail_sync, mail_push, mail_pick, mime_message, mime_roundtrip, lua_la, lua_bridge, python,
-          sshc, sshc_known,
-          sftpc):
+          sshc, sshc_known, sftpc, sshc_term):
     f()

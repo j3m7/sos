@@ -16,6 +16,7 @@
 #include "ssh/ssh_cmd.h"
 #include "ssh/sshc_known.h"
 #include "ssh/sshc_run.h"
+#include "ssh/sshc_shell.h"
 #include "ssh/sshd.h"
 #if SOS_HAVE_FILES
 #include "files/sdcard.h"
@@ -26,7 +27,7 @@
 #define STEP_US 5000
 
 void sshc_help(shell_t *sh) {
-    shell_printf(sh, "ssh [<user>@]<host> <command>  run a command on another machine (man ssh)\n");
+    shell_printf(sh, "ssh [<user>@]<host> [<command>]  a shell on another machine, or one command\n");
 #if SOS_HAVE_FILES
     shell_printf(sh, "ssh-keygen        make your key for logging in to other machines; known hosts\n");
 #endif
@@ -93,7 +94,7 @@ static bool exec_work(shell_t *sh, sshc_t *c, sshc_state_t state, void *arg) {
 static void ssh_usage(shell_t *sh, const char *why) {
     if (why)
         shell_eprintf(sh, "ssh: %s\n", why);
-    shell_eprintf(sh, "usage: ssh [-p <port>] [-l <user>] [<user>@]<host> <command>...  (man ssh)\n"
+    shell_eprintf(sh, "usage: ssh [-p <port>] [-l <user>] [<user>@]<host> [<command>...]  (man ssh)\n"
                       "       ssh    the SSH server's status\n");
     shell_job_failed(sh);
 }
@@ -126,8 +127,13 @@ static void ssh_run(shell_t *sh, int argc, char **argv) {
         err = "which host?";
     if (!err)
         err = sshc_target_parse(argv[i], strlen(argv[i]), &s.to);
-    if (!err && ++i >= argc)
-        err = "give a command to run there: an interactive session isn't built";
+    if (!err && ++i >= argc) {
+        s.to.port = port;
+        if (user)
+            snprintf(s.to.user, sizeof(s.to.user), "%s", user);
+        sshc_shell(sh, &s.to);
+        return;
+    }
     size_t n = 0;
     for (; !err && i < argc; i++) {
         int k = snprintf(s.command + n, sizeof(s.command) - n, "%s%s", n ? " " : "", argv[i]);

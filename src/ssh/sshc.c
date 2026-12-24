@@ -43,6 +43,7 @@
 #define NO_STATUS      0xffffffffu  // wolfSSH's exit status until the server sends one
 
 struct sshc {
+    struct wolfssh_client_terminal term;        // wolfSSH keeps a pointer to it
     sshc_state_t state;
     tls_conn_t *tls;
     WOLFSSH_CTX *ctx;
@@ -72,6 +73,8 @@ struct sshc {
     char pw[SSHC_PASSWORD_MAX + 1];
     const char *login;
     bool eof_in, eof_wanted, eof_sent;
+    bool size_due, redraw;          // the terminal's size is still to be sent
+    unsigned cols, rows;
     char algos[KNOWN_ALGOS_MAX];    // wolfSSH keeps the pointer, not the list
     char error[128];
 };
@@ -273,11 +276,14 @@ sshc_t *sshc_open(const sshc_opts_t *o, const char **err) {
     wolfSSH_SetPublicKeyCheckCtx(c->ssh, c);
     wolfSSH_SetUserAuthCtx(c->ssh, c);
     wolfSSH_SetExitStatus(c->ssh, NO_STATUS);
-    const char *name = o->what == SSHC_SFTP ? "sftp" : o->command;
+    static const byte types[] = {WOLFSSH_SESSION_EXEC, WOLFSSH_SESSION_SUBSYSTEM,
+                                 WOLFSSH_SESSION_TERMINAL};
+    const char *name = o->what == SSHC_SFTP ? "sftp" : o->what == SSHC_EXEC ? o->command : "";
+    c->term = (struct wolfssh_client_terminal){o->term, o->cols, o->rows};
+    wolfSSH_SetTerminalResizeCtx(c->ssh, &c->term);
     if (wolfSSH_SetUsername(c->ssh, o->user) != WS_SUCCESS ||
-        wolfSSH_SetChannelType(c->ssh, o->what == SSHC_SFTP ? WOLFSSH_SESSION_SUBSYSTEM
-                                                            : WOLFSSH_SESSION_EXEC,
-                               (byte *)(uintptr_t)name, (word32)strlen(name)) != WS_SUCCESS)
+        wolfSSH_SetChannelType(c->ssh, types[o->what], (byte *)(uintptr_t)name,
+                               (word32)strlen(name)) != WS_SUCCESS)
         goto bad;
     c->tls = tls_open_plain(o->to->host, o->to->port, NULL, CONNECT_MS, TLS_USER);
     if (!c->tls)
@@ -423,6 +429,8 @@ static void handshake(sshc_t *c) {
         fail_wolf(c, err);
 }
 
+static void send_size(sshc_t *c);
+
 // What waits to be sent, and whether the server is still there.
 static void flush(sshc_t *c) {
     uint64_t now = time_us_64();
@@ -466,6 +474,7 @@ sshc_state_t sshc_poll(sshc_t *c) {
         flush(c);
     if (c->state == SSHC_READY && c->eof_wanted && !c->eof_sent)
         sshc_eof(c);
+    send_size(c);
     if (c->deadline_us && time_us_64() >= c->deadline_us) {
         if (c->state == SSHC_READY)
             c->state = SSHC_CLOSED;                 // its output ended; the close never came
@@ -578,6 +587,11 @@ size_t sshc_read(sshc_t *c, void *buf, size_t len, bool *err_out) {
     return 0;
 }
 
+void sshc_pump(sshc_t *c) {
+    while (c->state == SSHC_READY && event(c, wolfSSH_worker(c->ssh, NULL))) {
+    }
+}
+
 size_t sshc_read_err(sshc_t *c, void *buf, size_t len) {
     int n = c->state == SSHC_READY ? wolfSSH_extended_data_read(c->ssh, buf, (word32)len) : 0;
     return n > 0 ? (size_t)n : 0;
@@ -606,6 +620,25 @@ void sshc_eof(sshc_t *c) {
     int err = cause(c, wolfSSH_stream_send_eof(c->ssh));
     if (err != WS_REKEYING)                         // then again at the next poll
         c->eof_sent = true;
+}
+
+static void send_size(sshc_t *c) {
+    if (c->state != SSHC_READY || !c->size_due || wolfSSH_RekeyPending(c->ssh))
+        return;
+    c->size_due = false;
+    if (c->redraw)
+        event(c, wolfSSH_ChangeTerminalSize(c->ssh, c->cols, c->rows > 1 ? c->rows - 1 : 2, 0, 0));
+    if (c->state == SSHC_READY)
+        event(c, wolfSSH_ChangeTerminalSize(c->ssh, c->cols, c->rows, 0, 0));
+    c->redraw = false;
+}
+
+void sshc_resize(sshc_t *c, unsigned cols, unsigned rows, bool redraw) {
+    c->cols = cols;
+    c->rows = rows;
+    c->redraw |= redraw;
+    c->size_due = true;
+    send_size(c);
 }
 
 int sshc_exit_status(const sshc_t *c) {

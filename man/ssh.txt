@@ -1,12 +1,27 @@
 NAME
-    ssh - run a command on another machine; the SSH server's status
+    ssh - a shell or a command on another machine; the SSH server's status
 
 SYNOPSIS
     ssh
-    ssh [-p <port>] [-l <user>] [<user>@]<host> <command>...
+    ssh [-p <port>] [-l <user>] [<user>@]<host> [<command>...]
 
 CONNECTING TO ANOTHER MACHINE
-    With a host, ssh logs in there and runs the command. Its output is this
+    With only a host, ssh logs in there and gives you its shell in this
+    terminal. Everything typed goes there, Ctrl-C included. At the start of
+    a line, '~.' leaves, '~~' sends one '~' and '~?' lists these. If you came
+    to the board with ssh yourself, that one sees '~.' first: type '~~.'.
+
+    If the other machine stops taking what you type, the rest of it is
+    dropped after about 2 seconds, and a note says so. Once it goes on, wait
+    a second and look at the line: it may be cut, a paste above all. The next
+    Enter isn't sent. Ctrl-C or Ctrl-U clears the line there, and a second
+    Enter, a moment later, sends it as it is.
+
+    What the other machine sends is shown as text, colours and what
+    full-screen programs draw with. Window titles, the clipboard, the mouse and
+    questions to your terminal are left out.
+
+    With a command, it is run there instead. Its output is this
     command's, so it can go into a pipe or a file. Its error output goes to
     the screen. It gets no input. If its status isn't 0, that is said and
     this command has failed. Ctrl-C ends the connection.
@@ -43,9 +58,9 @@ CONNECTING TO ANOTHER MACHINE
 
     The board makes one such connection at a time, and needs about 100 KB of
     free memory for it. If it is busy, the message names who has it. They end
-    it with Ctrl-C; if their own connection to the board dropped, after
-    'attach'. A command on the other machine has no time limit. A server that
-    is gone is noticed within a few minutes.
+    it with Ctrl-C, or '~.' in a session; if their own connection to the
+    board dropped, after 'attach'. A command on the other machine has no time
+    limit. A server that is gone is noticed within a few minutes.
 
     Each login to another machine is in the log, with 'unattended' where
     nobody could be asked, and so is each one refused.

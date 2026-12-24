@@ -311,7 +311,9 @@ When the console locks itself while a command runs or asks, `login.c` calls the 
 4 KB buffer, rebinds the console's shell to a holding channel (no input; output into the buffer,
 `holdbuf.c`; write space = the room left less 256 B, 0 for a full-screen program; no terminal,
 so no progress line), and binds the password shell to the real channel. A full-screen program's
-alternate screen is left first, so its page doesn't stay on the locked screen. `console_shell`
+alternate screen is left first, so its page doesn't stay on the locked screen; a job that takes
+bytes (`shell_run_bytes()`: an SSH session to another machine) gets KEY_LOCKED just before and puts
+back what it set itself. `console_shell`
 keeps the job, its cwd and every pointer to it (chat, Lua, rm). After the right password and the
 greeting, `console_resume()` replays the buffer (with `[... <n> bytes not shown ...]` and from a
 whole line if output that doesn't wait overflowed it), wipes it, rebinds the console's shell and

@@ -26,6 +26,8 @@
 #include "pico/stdlib.h"
 #include "mail/mailkey.h"
 #include "ssh/sftpc_cmd.h"
+#include "shell/console_hold.h"
+#include "shell/keys.h"
 #include "ssh/ssh_cmd.h"
 #include "ssh/sshc_cmd.h"
 #include "ssh/sshc_files.h"
@@ -127,6 +129,8 @@ void shell_job_wait_event(shell_t *sh, uint32_t classes, uint64_t until) {
     CHECK_EQ(classes, WAKE_NET);
     CHECK(until > time_us_64() - 1000000);
 }
+bool console_held(void) { return false; }
+void shell_job_wait_until(shell_t *sh, uint64_t at) { (void)sh; (void)at; }
 void shell_job_wait_room(shell_t *sh, uint64_t until) { (void)sh; (void)until; }
 
 void shell_ask_eof(shell_t *sh, const char *prompt, shell_answer_fn answer, void *arg) {
@@ -136,6 +140,36 @@ char shell_eof[1];
 bool shell_job_room(shell_t *sh, int need) { (void)sh; return space >= need; }
 void shell_term_ctl(shell_t *sh, const char *seq) { (void)sh; (void)seq; }
 unsigned shell_width(shell_t *sh) { (void)sh; return 80; }
+
+// The terminal of an interactive session: what is typed when, and what arrives there.
+static shell_key_fn job_key;
+static char screen[20000];
+static size_t screen_len;
+static const char *typing;
+static int term_cols, term_rows;
+static void screen_write(void *ctx, const char *s, int n) {
+    (void)ctx;
+    CHECK(screen_len + (size_t)n < sizeof(screen));
+    memcpy(screen + screen_len, s, (size_t)n);
+    screen_len += (size_t)n;
+    screen[screen_len] = '\0';
+}
+static int screen_cols(void *ctx) { (void)ctx; return term_cols; }
+static int screen_rows(void *ctx) { (void)ctx; return term_rows; }
+void shell_term_flush(shell_t *sh) { (void)sh; }
+void shell_run_bytes(shell_t *sh, shell_job_fn step, shell_key_fn key, void *arg) {
+    shell_run_job(sh, step, arg);
+    job_key = key;
+}
+int shell_read_bytes(shell_t *sh, void *buf, size_t len) {
+    (void)sh;
+    size_t n = typing ? strlen(typing) : 0;
+    n = n < len ? n : len;
+    if (n)
+        memcpy(buf, typing, n);
+    typing = typing ? typing + n : NULL;
+    return (int)n;
+}
 
 static int statuses;
 void ssh_command(shell_t *sh, char *args) { (void)sh; (void)args; statuses++; }
@@ -217,7 +251,9 @@ files_hold_t files_hold(void) { holds++; return (files_hold_t){0}; }
 void files_release(files_hold_t hold) { (void)hold; holds--; }
 bool files_card_changed(files_hold_t hold) { (void)hold; return card_changed; }
 
-static const shell_io_t ssh_io = {.name = "ssh0"}, console_io = {.name = "console", .console = true},
+static const shell_io_t ssh_io = {.name = "ssh0", .write = screen_write, .columns = screen_cols,
+                                  .rows = screen_rows},
+                        console_io = {.name = "console", .console = true, .write = screen_write},
                         cron_io = {.name = "cron", .unattended = true};
 static shell_t alice = {.io = &ssh_io, .uid = 1000, .user = "alice"};
 static shell_t bob = {.io = &ssh_io, .uid = 1001, .user = "bob"};
@@ -247,6 +283,26 @@ static void pump(shell_t *sh) {
     CHECK(!job);
 }
 
+static void clear_screen(void) {
+    screen_len = 0;
+    screen[0] = '\0';
+}
+
+// Steps the job until the screen shows `what`.
+static void until(shell_t *sh, const char *what) {
+    uint64_t end = time_us_64() - rig_skip_us + 10000000;
+    while (job && !strstr(screen, what) && time_us_64() - rig_skip_us < end) {
+        shell_job_fn f = job;
+        job = NULL;
+        if (f(sh, job_arg, false))
+            job = f;
+        usleep(50);
+    }
+    CHECK(strstr(screen, what) != NULL);
+    if (!strstr(screen, what))
+        fprintf(stderr, "    waited for %s; the screen: %.900s\n", what, screen);
+}
+
 // Runs a line (split at spaces) until it ends or asks.
 static void type(shell_t *sh, const char *line) {
     static char buf[1024];
@@ -271,6 +327,17 @@ static void type(shell_t *sh, const char *line) {
 
 static bool asked(shell_t *sh) {
     return sh->ask.fn != NULL;
+}
+
+// Without the steps that follow.
+static void answer_only(shell_t *sh, const char *a) {
+    char buf[40];
+    snprintf(buf, sizeof(buf), "%s", a);
+    shell_answer_fn f = sh->ask.fn;
+    CHECK(f != NULL);
+    sh->ask.fn = NULL;
+    if (f)
+        f(sh, buf, sh->ask.arg);
 }
 
 static void answer(shell_t *sh, const char *a) {
@@ -584,7 +651,7 @@ TEST(one_connection_at_a_time) {
 TEST(what_is_typed_wrong_is_said) {
     start();
     static const char *const bad[] = {
-        "ssh -p 0 nas true", "ssh -p", "ssh -x nas true", "ssh nas", "ssh -l a\x01 nas true",
+        "ssh -p 0 nas true", "ssh -p", "ssh -x nas true", "ssh -l a\x01 nas true",
         "ssh a@b@/c true", "ssh -p 70000 nas true", "ssh-keygen -x", "ssh-keygen -F",
         "ssh-keygen -F nas:0", "ssh-keygen -F me@nas", "ssh-keygen -y", "ssh-keygen -l",
     };
@@ -988,6 +1055,142 @@ TEST(sftp_has_a_prompt) {
     rig_sshd_stop();
 }
 
+// --- a session ---------------------------------------------------------------------------------------
+
+static void session(shell_t *sh) {
+    static char line[300];
+    snprintf(line, sizeof(line), "ssh -p %u %s@127.0.0.1", rig_port, rig_user());
+    static char ssh[] = "ssh", port[] = "-p";
+    char *argv[] = {ssh, port, line + 7, strrchr(line, ' ') + 1, NULL};
+    line[6] = *strrchr(line, ' ') = '\0';
+    screen_len = text_len = 0;
+    screen[0] = text[0] = '\0';
+    failed = false;
+    job_key = NULL;
+    typing = NULL;
+    sshc_commands[0].runv(sh, 4, argv);
+}
+
+TEST(a_session_has_a_terminal) {
+    if (!rig_sshd_start("ForceCommand PS1='$ ' exec /bin/sh -i\nClientAliveInterval 1\n")) {
+        printf("no sshd: a session isn't tested\n");
+        return;
+    }
+    start();
+    type(&alice, "ssh-keygen");
+    sshc_place_t p;
+    sshc_key_t k;
+    bool said, there;
+    CHECK(!sshc_place(&alice, &p, &said) && !sshc_key_load(&p, &k, &there) && there);
+    rig_authorize(k.pub);
+    term_cols = 101;
+    term_rows = 33;
+    session(&alice);
+    pump(&alice);
+    answer_only(&alice, "yes");
+    until(&alice, "$ ");
+    typing = "stty size; echo $TERM\r";
+    until(&alice, "33 101");
+    until(&alice, "xterm-256color");
+    term_cols = 77;
+    job_key(&alice, KEY_RESIZED, job_arg);
+    typing = "stty size\r";
+    until(&alice, "33 77");
+    typing = "printf '\\033]0;title\\007\\033[31mred\\033[6n\\n'; echo do''ne\r";
+    until(&alice, "done");
+    CHECK(strstr(screen, "\x1b[31mred\r\n") && !strstr(screen, "\x1b]"));
+    typing = "printf '\\033[?1049hfull\\n'\r";
+    until(&alice, "\x1b[?1049hfull");
+    clear_screen();                                     // `attach` from another terminal
+    job_key(&alice, KEY_ATTACHED, job_arg);
+    until(&alice, "\x1b[?1049h");
+    typing = "sh -c \"echo g''o; exec cat\"\r";
+    until(&alice, "go\r\n");
+    clear_screen();
+    typing = "\x03";                                     // to the other machine
+    until(&alice, "$ ");
+    typing = "seq 1 3000; echo al''l\r";
+    clear_screen();
+    uint64_t t = time_us_64();
+    while (job && !strstr(screen, "all\r\n") && time_us_64() - t < 10000000) {
+        if (screen_len > 10000) {                       // the end is what counts
+            memmove(screen, screen + screen_len - 100, 101);
+            screen_len = 100;
+        }
+        CHECK(job(&alice, job_arg, false));
+    }
+    CHECK(strstr(screen, "3000\r\nall\r\n") != NULL);
+    t = time_us_64();
+    while (time_us_64() - t < 2500000 && job) {         // the server asks if it is still there
+        CHECK(job(&alice, job_arg, false));
+        usleep(1000);
+    }
+    clear_screen();
+    typing = "exit 3\r";
+    pump(&alice);
+    CHECK(!failed && strstr(screen, "\x1b[?25h"));
+    SAYS("ended");
+    CHECK_EQ(rig_open, 0);
+
+    // Left with "~.", and stopped from outside.
+    session(&alice);
+    until(&alice, "$ ");
+    typing = "~?~.";
+    pump(&alice);
+    CHECK(strstr(screen, "leave this session") && !failed);
+    CHECK_EQ(rig_open, 0);
+    session(&alice);
+    until(&alice, "$ ");
+    CHECK(!job(&alice, job_arg, true));
+    job = NULL;
+    CHECK(failed);
+    CHECK_EQ(rig_open, 0);
+
+    // The console: its terminal is asked for the size, and is put back when it is stopped.
+    snprintf(root.user, sizeof(root.user), "%s", rig_user());
+    type(&root, "ssh-keygen");
+    CHECK(!sshc_place(&root, &p, &said) && !sshc_key_load(&p, &k, &there) && there);
+    rig_authorize(k.pub);
+    session(&root);
+    pump(&root);
+    answer_only(&root, "yes");
+    until(&root, "\x1b[6n");
+    typing = "\x1b[50;132Rstty size; echo $TERM\r";
+    until(&root, "50 132");
+    until(&root, "vt100");
+    CHECK(!job(&root, job_arg, true));
+    job = NULL;
+    CHECK(strstr(screen, "\x1b[?25h") != NULL);
+    snprintf(root.user, sizeof(root.user), "root");
+    CHECK_EQ(rig_open, 0);
+    rig_sshd_stop();
+}
+
+TEST(a_session_without_a_terminal_there) {
+    if (!rig_sshd_start("PermitTTY no\nForceCommand echo no terminal\n"))
+        return;
+    start();
+    type(&alice, "ssh-keygen");
+    sshc_place_t p;
+    sshc_key_t k;
+    bool said, there;
+    CHECK(!sshc_place(&alice, &p, &said) && !sshc_key_load(&p, &k, &there) && there);
+    rig_authorize(k.pub);
+    session(&alice);
+    pump(&alice);
+    answer(&alice, "yes");
+    CHECK_EQ(rig_open, 0);
+    CHECK(failed);
+    SAYS("refused to open a session");
+    // Nor here: not in a pipeline, nor for cron.
+    piped = true;
+    session(&alice);
+    CHECK(!job && failed);
+    SAYS("give a command");
+    piped = false;
+    rig_sshd_stop();
+}
+
 TEST_MAIN(
     rig_heap_free = 400 * 1024;
     RUN(the_first_connection_asks_and_the_next_doesnt);
@@ -1007,5 +1210,7 @@ TEST_MAIN(
     RUN(a_download_cut_short_is_said);
     RUN(a_servers_complaints_wait_for_nothing);
     RUN(sftp_has_a_prompt);
+    RUN(a_session_has_a_terminal);
+    RUN(a_session_without_a_terminal_there);
     rig_server_stop();
 )

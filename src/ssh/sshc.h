@@ -37,6 +37,7 @@ typedef enum {
 typedef enum {
     SSHC_EXEC,              // run `command`
     SSHC_SFTP,              // the "sftp" subsystem
+    SSHC_SHELL,             // the user's shell, on a terminal
 } sshc_what_t;
 
 #define SSHC_PASSWORD_TRIES 3
@@ -54,6 +55,8 @@ typedef struct {
     const char *algos;              // host key types to offer (known_algos())
     sshc_what_t what;
     const char *command;            // SSHC_EXEC
+    const char *term;               // SSHC_SHELL: the terminal's type (a literal) and size
+    unsigned cols, rows;
     const uint8_t *pub;             // the user's public key (SSHC_KEY_LEN bytes), or NULL: none
     // The private half of it, asked for as the server wants its signature: NULL, or why not. Kept
     // only until the request is signed.
@@ -86,10 +89,17 @@ unsigned sshc_password_try(const sshc_t *c);
 // Up to `len` bytes the server sent: the count, 0 for none now. *err_out: they are its error
 // output. After the end, 0 (sshc_poll() says so).
 size_t sshc_read(sshc_t *c, void *buf, size_t len, bool *err_out);
+// Goes on without anyone to read: what comes is kept as far as the server may send, and
+// sshc_poll() finds out when the session ends (what wasn't read by then is lost).
+void sshc_pump(sshc_t *c);
 size_t sshc_read_err(sshc_t *c, void *buf, size_t len);     // only the error output that is here
 // How many of them it took, 0 for none now.
 size_t sshc_write(sshc_t *c, const void *buf, size_t len);
 void sshc_eof(sshc_t *c);           // no more input for the command (after the last write)
+
+// The terminal's new size, sent once it may be (not while new keys are agreed). `redraw`: with
+// another size before it, so that a program there draws again though it is the same.
+void sshc_resize(sshc_t *c, unsigned cols, unsigned rows, bool redraw);
 
 // The command's exit status; -1 when the server gave none.
 int sshc_exit_status(const sshc_t *c);

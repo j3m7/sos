@@ -356,6 +356,9 @@ static sshc_t *session(sshc_what_t what) {
     rig_server_start(&(rig_login_t){.password = "sesame"});
     sshc_opts_t o = opts("true");
     o.what = what;
+    o.term = "vt100";
+    o.cols = 80;
+    o.rows = 24;
     sshc_t *c = open_ok(&o);
     CHECK_EQ(past_key(c), SSHC_PASSWORD);
     sshc_password(c, "sesame");
@@ -394,10 +397,10 @@ TEST(a_status_is_never_made_a_success) {
 
 // A server that asks and asks, and reads none of the answers.
 TEST(answers_that_arent_read_dont_pile_up) {
-    static const sshc_what_t whats[] = {SSHC_EXEC, SSHC_SFTP};
+    static const sshc_what_t whats[] = {SSHC_EXEC, SSHC_SFTP, SSHC_SHELL};
     static const uint8_t ask[] = "what@example.org";
-    for (int i = 0; i < 6; i++) {
-        sshc_t *c = session(whats[i % 2]);
+    for (int i = 0; i < 9; i++) {
+        sshc_t *c = session(whats[i % 3]);
         rig_write_stuck = true;
         size_t before = rig_read_total;
         for (int k = 0; k < 5000; k++) {
@@ -407,7 +410,7 @@ TEST(answers_that_arent_read_dont_pile_up) {
         }
         CHECK(rig_read_total - before < 48 * 1024);
         CHECK_EQ(sshc_poll(c), SSHC_READY);
-        if (i < 2) {
+        if (i < 3) {
             rig_skip_us += 59000000;
             CHECK_EQ(sshc_poll(c), SSHC_READY);
             CHECK_EQ(sshc_write(c, "x", 1), 0);
@@ -416,7 +419,7 @@ TEST(answers_that_arent_read_dont_pile_up) {
             CHECK_ERROR(c, "doesn't take what it is sent");
         } else {                                // it does read after all: on it goes
             rig_write_stuck = false;
-            rig_write_max = i >= 4 ? 1 : 0;     // at once, or a little at a time
+            rig_write_max = i >= 6 ? 1 : 0;     // at once, or a little at a time
             size_t sent = 0;
             uint8_t got[8];
             int n = 0;
@@ -438,7 +441,7 @@ TEST(answers_that_arent_read_dont_pile_up) {
 }
 
 TEST(an_idle_session_is_tried_now_and_then) {
-    sshc_t *c = session(SSHC_EXEC);
+    sshc_t *c = session(SSHC_SHELL);
     rig_skip_us += 61000000;
     CHECK_EQ(sshc_poll(c), SSHC_READY);
     wolfSSH_worker(rig_server(), NULL);
@@ -504,6 +507,61 @@ TEST(a_password_that_is_too_long_isnt_cut) {
     sshc_close(c);
 }
 
+static char sizes[80];
+static int size_cb(WOLFSSH *ssh, word32 cols, word32 rows, word32 w, word32 h, void *ctx) {
+    (void)ssh; (void)w; (void)h; (void)ctx;
+    size_t n = strlen(sizes);
+    snprintf(sizes + n, sizeof(sizes) - n, "%ux%u ", cols, rows);
+    return WS_SUCCESS;
+}
+
+TEST(a_new_size_waits_for_the_new_keys) {
+    sshc_t *c = session(SSHC_SHELL);
+    WOLFSSH *s = rig_server();
+    wolfSSH_SetTerminalResizeCb(s, size_cb);
+    sizes[0] = '\0';
+    sshc_resize(c, 100, 30, false);
+    wolfSSH_worker(s, NULL);
+    CHECK(!strcmp(sizes, "100x30 "));
+    // The server starts an exchange of keys, and the size changes before it is over.
+    CHECK_EQ(wolfSSH_TriggerKeyExchange(s), WS_SUCCESS);
+    take_in(c);
+    CHECK(wolfSSH_RekeyPending(s));
+    sshc_resize(c, 90, 20, false);
+    sshc_resize(c, 91, 21, true);
+    CHECK(!strcmp(sizes, "100x30 "));
+    for (int i = 0; i < 2000; i++) {
+        take_in(c);
+        int ret = wolfSSH_worker(s, NULL);
+        CHECK(ret == WS_SUCCESS || wolfSSH_get_error(s) == WS_WANT_READ ||
+              wolfSSH_get_error(s) == WS_CHAN_RXD || wolfSSH_get_error(s) == WS_REKEYING);
+    }
+    CHECK(!strcmp(sizes, "100x30 91x20 91x21 "));       // the last one, once, and a redraw
+    CHECK_EQ(sshc_poll(c), SSHC_READY);
+    sshc_close(c);
+}
+
+TEST(without_a_reader_the_end_is_still_seen) {
+    sshc_t *c = session(SSHC_SHELL);
+    static uint8_t much[40000];
+    size_t sent = 0;
+    for (int i = 0; i < 400; i++) {
+        int n = wolfSSH_stream_send(rig_server(), much, sizeof(much));
+        sent += n > 0 ? (size_t)n : 0;
+        sshc_poll(c);
+        sshc_pump(c);
+    }
+    CHECK(sent > 0 && sent <= 17 * 1024);               // the window bounds what is kept
+    CHECK_EQ(sshc_poll(c), SSHC_READY);
+    rig_server_stop();
+    for (int i = 0; i < 10; i++) {
+        sshc_poll(c);
+        sshc_pump(c);
+    }
+    CHECK_EQ(sshc_poll(c), SSHC_FAILED);
+    sshc_close(c);
+}
+
 // A login that ends at any point leaves nothing behind (the address sanitizer looks).
 TEST(it_can_be_closed_at_any_time) {
     setup();
@@ -563,6 +621,8 @@ TEST_MAIN(
     RUN(a_close_without_an_end_of_output_is_the_end);
     RUN(a_host_that_doesnt_hold_its_key_is_refused);
     RUN(a_new_exchange_of_keys_keeps_the_host_key);
+    RUN(a_new_size_waits_for_the_new_keys);
+    RUN(without_a_reader_the_end_is_still_seen);
     RUN(a_password_that_is_too_long_isnt_cut);
     rig_server_stop();
 )

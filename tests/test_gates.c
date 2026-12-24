@@ -222,7 +222,9 @@ static const count_t expected[] = {
     {"cron/cron_board.c", 0, 0, 0, 0, 1},          // the session name
     {"edit/fsterm.c", 0, 0, 0, 0, 3},              // the log hold
     {"ssh/detach.c", 0, 0, 0, 0, 1},               // a detached shell's channel is no console
-    {"ssh/sshc_run.c", 0, 0, 2, 0, 2},             // without a card only root on the console may connect out, and is asked each time
+    {"ssh/sshc_run.c", 0, 0, 2, 0, 3},             // without a card only root on the console may connect out, and is asked each time; vt100
+    {"ssh/sshc_shell.c", 0, 0, 0, 0, 4},           // the terminal is asked its size (again after the lock), and put
+                                                   // back when stopped
     {"ssh/sshd.c", 0, 0, 2, 0, 1},                 // a session's channel; detached commands; root's seat
 };
 

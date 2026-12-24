@@ -87,10 +87,17 @@ size_t sshc_run_room(shell_t *sh, bool err) {
     return n > 0 ? (size_t)n : 0;
 }
 
-// Is someone there to answer? Not in a pipeline, a script, `watch` or cron.
-static bool can_ask(shell_t *sh) {
+bool sshc_run_can_ask(shell_t *sh) {
     return !sh->io->unattended && shell_has_terminal(sh) && !sh->job.chain && !sh->job.route &&
            !shell_output_piped(sh);
+}
+
+bool sshc_run_size(shell_t *sh, unsigned *cols, unsigned *rows) {
+    int w = sh->io->columns ? sh->io->columns(sh->ctx) : 0;
+    int h = sh->io->rows ? sh->io->rows(sh->ctx) : 0;
+    *cols = w > 0 ? (unsigned)w : 80;
+    *rows = h > 0 ? (unsigned)h : 24;
+    return w > 0 && h > 0;
 }
 
 // What was typed while the job ran must not answer: the question hasn't been read yet.
@@ -210,14 +217,21 @@ static bool trust(shell_t *sh, run_t *r) {
     return true;
 }
 
+static void on_key(shell_t *sh, int key, void *arg) {
+    run_t *r = arg;
+    r->s.key(sh, key, r->s.arg);
+}
+
 // --- the job --------------------------------------------------------------------------------------
 
 static bool step(shell_t *sh, void *arg, bool cancel) {
     run_t *r = arg;
     if (cancel) {
-        shell_eprintf(sh, "%s: stopped: %s\n", r->s.cmd, shell_stop_reason(sh));
+        const char *cmd = r->s.cmd;
+        finish(r);                      // first: it may give the terminal back
+        shell_eprintf(sh, "%s: stopped: %s\n", cmd, shell_stop_reason(sh));
         shell_job_failed(sh);
-        return finish(r);
+        return false;
     }
     sshc_state_t state = sshc_poll(r->c);
     if (r->working) {
@@ -246,6 +260,8 @@ static bool step(shell_t *sh, void *arg, bool cancel) {
         shell_log_change(sh, "ssh: to %s@%s: logged in (%s%s)", r->user, r->name,
                          sshc_login(r->c), r->can_ask ? "" : ", unattended");
         r->working = true;
+        if (r->s.key)
+            shell_run_bytes(sh, step, on_key, r);
         shell_job_ready(sh);
         return true;
     case SSHC_CLOSED:
@@ -361,10 +377,12 @@ bool sshc_run(shell_t *sh, const sshc_start_t *s) {
     r->sh = sh;
     snprintf(r->user, sizeof(r->user), "%s", user);
     known_name(s->to.host, s->to.port, r->name);
-    r->can_ask = can_ask(sh);
+    r->can_ask = sshc_run_can_ask(sh);
     run = r;
     sshc_opts_t o = {.to = &r->s.to, .user = r->user, .what = s->what, .command = r->s.command,
-                     .no_password = !r->can_ask};
+                     .no_password = !r->can_ask,
+                     .term = sh->io->console ? "vt100" : "xterm-256color"};
+    sshc_run_size(sh, &o.cols, &o.rows);
     const char *why = NULL;
     bool said = false;
 #if SOS_HAVE_FILES

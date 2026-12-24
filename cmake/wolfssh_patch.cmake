@@ -22,7 +22,8 @@
 #      authenticated (WOLFSSH_PREAUTH_MAX_PACKET_SZ, config/user_settings.h; 35,000 bytes after).
 #   4. wolfssh-client.patch: SOS's own, for its client (docs/design/ssh-client.md): a password
 #      callback that isn't ready yet, the largest packet a client takes
-#      (WOLFSSH_CLIENT_MAX_PACKET_SZ), and two large buffers on the heap instead of the stack.
+#      (WOLFSSH_CLIENT_MAX_PACKET_SZ), its terminal's type and size, and two large buffers on the
+#      heap instead of the stack.
 #
 # Each file's patches were made against the upstream file with the SHA-256 below; a wolfSSH update
 # that changes it must make them again (or drop them, once upstream has the change: each patch's

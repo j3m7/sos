@@ -51,6 +51,7 @@ typedef struct {
     // session without a pty: no cursor editing). NULL: the console, whose width the shell asks
     // the terminal for itself, once, when a line nears 80 columns.
     int (*columns)(void *ctx);
+    int (*rows)(void *ctx);     // its height, 0 if unknown; NULL: as columns
     // A detached SSH shell's channel (ssh/detach.c): nobody sees it. Finished background jobs'
     // notices wait for `attach` instead of going into its ring (docs/design/jobs.md §3.4).
     bool detached;
@@ -205,6 +206,7 @@ typedef struct {
     shell_job_fn fn;            // the job's step; NULL: no job runs (the prompt, or a question)
     void *arg;
     shell_key_fn key;           // raw input mode (shell_run_raw): every key goes to the job
+    shell_key_fn bytes;         // the same as key: it reads its input itself (shell_run_bytes)
     // `<command> | grep x | more`: the filters the command's output goes through, and the sink
     // (the terminal, or the capture for the pager), see pipe.h.
     pipeline_t pipe;
@@ -866,6 +868,12 @@ bool shell_screen_held(const shell_t *sh);
 // with the command), so the program's state must be ready when shell_run_raw() returns. Keys that
 // arrive in the same pass after the program decided to finish still go to `key`: ignore them.
 void shell_run_raw(shell_t *sh, shell_job_fn step, shell_key_fn key, void *arg);
+// As shell_run_raw(), for a job that wants what is typed as it is: each step takes it with
+// shell_read_bytes(), and is called at every pass, whatever it waits for. key() gets only what the
+// shell itself tells it (KEY_ATTACHED, KEY_LOCKED, KEY_RESIZED). An ordinary job may call it from its step.
+void shell_run_bytes(shell_t *sh, shell_job_fn step, shell_key_fn key, void *arg);
+// Up to `len` of the bytes typed, those typed ahead of the job first; 0: none now.
+int shell_read_bytes(shell_t *sh, void *buf, size_t len);
 // A job is running or typed-ahead input is waiting to run: the foreground's, or a background job
 // that can go on (not one paused at its held-output limit). What keeps a detached shell alive.
 bool shell_busy(const shell_t *sh);

@@ -15,6 +15,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/prctl.h>
 #include <sys/socket.h>
 #include <sys/wait.h>
 #include <time.h>
@@ -263,6 +264,8 @@ bool rig_sshd_start(const char *extra) {
         snprintf(log, sizeof(log), "%s/sshd.log", rig_dir);
         sshd_pid = fork();
         if (!sshd_pid) {
+            prctl(PR_SET_PDEATHSIG, SIGTERM);   // also when this test is killed
+            signal(SIGINT, SIG_DFL);            // ignored where a test runs in the background
             execl(sshd, sshd, "-D", "-f", path, "-E", log, (char *)NULL);
             _exit(127);
         }

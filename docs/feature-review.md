@@ -364,7 +364,15 @@ second SOS board does as well for everything but the commands (it refuses them).
    prompt back.
 10. **[ssh]** Start `scp` of a large file, and Ctrl-C it.
    You should see: `scp: stopped: Ctrl-C`, no `.part` left on the card, and `mem` as before.
-11. **[root]** `dmesg -f auth | tail 5`
+11. **[ssh]** `ssh <login>@$H`, then `stty size`, `ls --color`, `vi` (`:q`), `top` (`q`); change the window's
+   size and `stty size` again; Ctrl-C a `sleep 100`; `exit`
+   You should see: the window's size, both times; colours; full-screen programs drawn right; the
+   session still there after Ctrl-C; `ssh: the session has ended` and a normal prompt after `exit`.
+12. **[console]** `ssh <login>@$H`, then `stty size; echo $TERM`, then Enter and `~.`
+   You should see: the terminal's size, `vt100`, and the board's prompt back.
+13. **[ssh]** `ssh <login>@$H`, `vi`, then close the terminal's window; log in again and `attach`
+   You should see: `vi` drawn again whole.
+14. **[root]** `dmesg -f auth | tail 5`
    You should see: `ssh: to <login>@...: logged in (key), by ...` for each login.
 
 ## 6. Messages between sessions

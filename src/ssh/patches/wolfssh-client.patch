@@ -11,6 +11,8 @@ lines it follows). All are candidates for upstream as they are.
 3. SendKexDhInit() and SendChannelTerminalRequest() take their large buffers (the public key, the
    ML-KEM key, the terminal's modes) from the heap, not the stack: 3.5 KB and 4 KB of it. The key
    material is wiped before it is freed.
+4. WOLFSSH_CLIENT_TERMINAL (config/user_settings.h): a client without an operating system's terminal
+   says its type and size through the terminal resize context, instead of "xterm", 80 by 24.
 
 --- src/internal.c
 +++ src/internal.c
@@ -152,7 +154,7 @@ lines it follows). All are candidates for upstream as they are.
      word32 termSz = 0, typeSz = 0, modeSz = 0;
      word32 w = 0, h = 0, pxW = 0, pxH = 0;
      int modeRet;
-@@ -24178,16 +24208,25 @@
+@@ -24178,16 +24208,33 @@
          ret = WS_BAD_ARGUMENT;
  
      if (ret == WS_SUCCESS) {
@@ -169,6 +171,14 @@ lines it follows). All are candidates for upstream as they are.
          if (term == NULL) {
              term = "xterm";
          }
++    #ifdef WOLFSSH_CLIENT_TERMINAL
++        if (ssh->termCtx != NULL) {
++            const struct wolfssh_client_terminal* t = ssh->termCtx;
++            term = t->name;
++            w = t->columns;
++            h = t->rows;
++        }
++    #endif
          termSz = (word32)WSTRLEN(term);
          typeSz = (word32)WSTRLEN(cType);
  
@@ -179,7 +189,7 @@ lines it follows). All are candidates for upstream as they are.
              ret = WS_FATAL_ERROR;
          else
              modeSz = (word32)modeRet;
-@@ -24263,6 +24302,9 @@
+@@ -24263,6 +24310,9 @@
      if (ret == WS_SUCCESS)
          ret = wolfSSH_SendPacket(ssh);
  

@@ -48,7 +48,7 @@ void rig_server_step(void);             // let it work; harmless when none runs
 void rig_server_stop(void);
 struct WOLFSSH *rig_server(void);       // the session itself, for what a test does with it
 void rig_server_close_channel(void);    // without the end of its output first
-void rig_server_exit(uint32_t status);  // of the command
+void rig_server_exit(uint32_t status);   // of the command
 void rig_server_new_key(void);          // another host key from the next exchange of keys on
 extern bool rig_server_bad_signature;   // the next one's proof of its key is wrong
 extern unsigned rig_server_errors;      // error output it sends once logged in to (<= 3000 bytes)

@@ -25,6 +25,8 @@ typedef struct {
     sshc_what_t what;
     char command[SSHC_COMMAND_MAX + 1]; // SSHC_EXEC
     sshc_work_fn work;
+    // Set: once logged in the job has the terminal (shell_run_bytes(), whose key() this is).
+    void (*key)(shell_t *sh, int key, void *arg);
     // Once, however it ended, after the last work(): free `arg`. Also when sshc_run() fails.
     void (*done)(void *arg);
     void *arg;
@@ -39,6 +41,10 @@ bool sshc_run(shell_t *sh, const sshc_start_t *s);
 typedef bool (*sshc_line_fn)(shell_t *sh, char *text, void *arg);
 void sshc_run_ask(shell_t *sh, const char *prompt, sshc_line_fn line);
 
+// Is someone there to answer? Not in a pipeline, a script, `watch` or cron.
+bool sshc_run_can_ask(shell_t *sh);
+// The terminal's size as its channel knows it; false: it doesn't, 80 x 24 then.
+bool sshc_run_size(shell_t *sh, unsigned *cols, unsigned *rows);
 // How many bytes of output there is room for, or of error output, which goes to the terminal whatever
 // the line's output does.
 size_t sshc_run_room(shell_t *sh, bool err);

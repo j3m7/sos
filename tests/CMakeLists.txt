@@ -1348,6 +1348,15 @@ add_executable(test_ssh_detach ${SOS_ROOT}/src/shell/rights.c test_ssh_detach.c 
     ${SOS_ROOT}/src/shell/keys.c ${SOS_ROOT}/src/shell/termtext.c)
 target_include_directories(test_ssh_detach PRIVATE ${SOS_ROOT}/src)
 add_test(NAME ssh_detach COMMAND test_ssh_detach)
+# src/ssh/sshc_shell.c: an interactive session to another machine, in the real shell, detached and
+# behind the console's lock; the connection is faked.
+add_executable(test_sshc_tty ${SOS_ROOT}/src/shell/rights.c test_sshc_tty.c stub_version.c ${SOS_ROOT}/src/core/version_text.c ${SOS_ROOT}/src/ssh/detach.c
+    ${SOS_ROOT}/src/ssh/sshc_shell.c ${SOS_ROOT}/src/ssh/sshc_term.c ${SOS_ROOT}/src/shell/console_hold.c
+    ${SOS_ROOT}/src/shell/shell_core.c ${SOS_ROOT}/src/core/loopwake.c stub_glob_fs.c ${SOS_ROOT}/src/shell/globexp.c ${SOS_ROOT}/src/shell/glob.c ${SOS_ROOT}/src/shell/holdbuf.c ${SOS_ROOT}/src/files/bigjob.c ${SOS_ROOT}/src/shell/fileform.c ${SOS_ROOT}/src/core/log.c ${SOS_ROOT}/src/shell/lineedit.c ${SOS_ROOT}/src/shell/pipe.c ${SOS_ROOT}/src/shell/words.c
+    ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/src/shell/complete.c ${SOS_ROOT}/src/shell/charwidth.c
+    ${SOS_ROOT}/src/shell/keys.c ${SOS_ROOT}/src/shell/termtext.c)
+target_include_directories(test_sshc_tty PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
+add_test(NAME sshc_tty COMMAND test_sshc_tty)
 # And over a PSRAM pool (core/psheap.c over a buffer, psram.md §7 phase 3, #1164): the same cases
 # with the ring in the pool, then that it lands there and a full pool's fallback to SRAM.
 add_executable(test_ssh_detach_psram test_ssh_detach.c ${SOS_ROOT}/src/shell/rights.c stub_version.c ${SOS_ROOT}/src/core/version_text.c ${SOS_ROOT}/src/ssh/detach.c
@@ -1679,6 +1688,11 @@ if (EXISTS ${WOLFSSL_ROOT}/wolfcrypt/src/aes.c AND EXISTS ${WOLFSSH_ROOT}/src/in
     target_include_directories(test_sshc_known PRIVATE ${SOS_ROOT}/src)
     target_link_libraries(test_sshc_known PRIVATE wolfssl_host)
     add_test(NAME sshc_known COMMAND test_sshc_known)
+
+    add_executable(test_sshc_term test_sshc_term.c ${SOS_ROOT}/src/ssh/sshc_term.c
+        ${SOS_ROOT}/src/shell/termtext.c)
+    target_include_directories(test_sshc_term PRIVATE ${SOS_ROOT}/src)
+    add_test(NAME sshc_term COMMAND test_sshc_term)
     foreach (t sshc sshc_openssh)
         add_executable(test_${t} test_sshc.c ${SSHC_SRC})
         target_include_directories(test_${t} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs
@@ -1692,6 +1706,8 @@ if (EXISTS ${WOLFSSL_ROOT}/wolfcrypt/src/aes.c AND EXISTS ${WOLFSSH_ROOT}/src/in
         ${SOS_ROOT}/src/ssh/sshc_files.c ${SOS_ROOT}/src/ssh/sshc_keybase.c
         ${SOS_ROOT}/src/mail/mailkey.c ${SOS_ROOT}/src/mail/mailseal.c
         ${SOS_ROOT}/src/mail/account.c ${SOS_ROOT}/src/mail/draft.c
+        ${SOS_ROOT}/src/ssh/sshc_shell.c ${SOS_ROOT}/src/ssh/sshc_term.c
+        ${SOS_ROOT}/src/shell/termtext.c
         ${SOS_ROOT}/src/ssh/sftpc.c ${SOS_ROOT}/src/ssh/sftpc_cmd.c ${SOS_ROOT}/src/shell/words.c
         ${SOS_ROOT}/src/shell/progline.c ${SOS_ROOT}/src/shell/charwidth.c
         ${SOS_ROOT}/src/net/fetchline.c
@@ -2959,6 +2975,7 @@ if (TARGET wolfssh_host)
         LINK wolfssh_host)
     sos_fuzz(sshc_known ${SSHC_KEY_SRC})
     sos_fuzz_use(sshc_known LINK wolfssl_host)
+    sos_fuzz(sshc_term ${SOS_ROOT}/src/ssh/sshc_term.c ${SOS_ROOT}/src/shell/termtext.c)
     # Its recorded sessions still replay past their logins.
     add_executable(sshc_seed_check fuzz/fuzz_sshc.c ${SOS_ROOT}/src/ssh/sshc_known.c
         ${SOS_ROOT}/src/ssh/sshc_key.c ${SSHC_CORE_SRC} ${SOS_ROOT}/src/core/heaptag.c)

@@ -5418,6 +5418,54 @@ TEST(raw_job_gets_every_key) {
     CHECK_EQ(n_executed, 1);
 }
 
+// A job that reads its own input (shell_run_bytes), from the step of an ordinary one.
+static char bytes_got[64];
+static size_t n_bytes_got;
+static int bytes_steps, bytes_key;
+
+static void bytes_on_key(shell_t *s, int key, void *arg) {
+    (void)s, (void)arg;
+    bytes_key = key;
+}
+static bool bytes_step(shell_t *s, void *arg, bool cancel) {
+    if (cancel)
+        return false;
+    if (!bytes_steps++) {
+        shell_run_bytes(s, bytes_step, bytes_on_key, arg);
+        return true;
+    }
+    int n = shell_read_bytes(s, bytes_got + n_bytes_got, 20);
+    n_bytes_got += n > 0 ? (size_t)n : 0;
+    shell_job_wait_until(s, shell_now_us() + 10000000);
+    return !memchr(bytes_got, 'Q', n_bytes_got);
+}
+
+TEST(bytes_job_reads_what_is_typed_as_it_is) {
+    start(&io_plain);
+    n_bytes_got = 0;
+    bytes_steps = bytes_key = 0;
+    shell_run_job(&sh, bytes_step, NULL);
+    clear_out();
+    type("ab");                                         // ahead of it: kept for it
+    shell_poll(&sh);
+    type("\r\n\x03\x1b[A~\x1a");
+    for (int i = 0; i < 6; i++)
+        shell_poll(&sh);                                // at every pass, though it waits
+    CHECK_EQ(n_bytes_got, 10);
+    CHECK(!memcmp(bytes_got, "ab\r\n\x03\x1b[A~\x1a", 10));
+    shell_raw_key(&sh, KEY_RESIZED);
+    CHECK_EQ(bytes_key, KEY_RESIZED);
+    CHECK_OUT("");
+    type("Q");
+    for (int i = 0; i < 3; i++)
+        shell_poll(&sh);
+    CHECK(!shell_job_running(&sh));
+    type("raw\r");                                      // the next raw job gets keys again
+    type("\x1b[A");
+    CHECK_EQ(n_raw_keys, 1);
+    shell_end(&sh);
+}
+
 TEST(raw_enter_is_cr) {
     start(&io_plain);
     type("raw\r");
@@ -11248,6 +11296,7 @@ TEST_MAIN(
     RUN(write_space_into_a_file_and_the_ticks);
     RUN(raw_write_translates_newlines);
     RUN(raw_job_gets_every_key);
+    RUN(bytes_job_reads_what_is_typed_as_it_is);
     RUN(raw_enter_is_cr);
     RUN(raw_job_ends_with_its_step);
     RUN(raw_job_gets_rest_of_command_read);

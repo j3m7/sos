@@ -450,7 +450,9 @@ set(SOS_SOURCES
     src/ssh/sshc_key.c
     src/ssh/sshc_known.c
     src/ssh/sshc_run.c
+    src/ssh/sshc_shell.c
     src/ssh/sshc_target.c
+    src/ssh/sshc_term.c
     src/chat/chat.c
     src/edit/fshost.c
     src/edit/fslist.c

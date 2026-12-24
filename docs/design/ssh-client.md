@@ -184,7 +184,7 @@ from the sizes of what it allocates; not measured on a board), and is admitted w
 from a heap of about 330 KB shared with up to three incoming sessions, TLS and Lua. So:
 
 - One outgoing connection at a time on the board. A second is refused, naming the user and shell that
-  have it and the command, not the host.
+  have it and the command, not the host. How long one may be held isn't limited yet.
   One waiting at a question for five minutes can be taken over, by the shell's usual rule
   (`shell_question_taken()`).
 - It takes one of the connection slots HTTPS requests use, since it uses their transport (§7).
@@ -255,19 +255,42 @@ colours. Three ways:
   matched whole. Everything not on the list is dropped.
 
 The list: BEL, BS, TAB, LF, CR, SO and SI; saving and restoring the cursor, index and reverse index, keypad modes, character sets
-for line drawing; CSI cursor movement, erasing, inserting and deleting, scrolling, colours, tab stops; and the private
-modes for cursor keys, wrapping, the cursor's visibility, the alternate screen and bracketed
-paste. Left out: every string sequence (OSC, DCS, APC, PM), anything that makes the terminal answer,
-window operations, mouse reporting, printing, and 8-bit controls. A program that asks what the terminal is
+for line drawing; CSI cursor movement, erasing, inserting and deleting, scrolling, colours; and the private
+modes for cursor keys, wrapping, reverse screen, the cursor's visibility, the alternate screen and
+bracketed paste. A number above 9999 drops its sequence. Text goes through the same filter as a command's. Left out: every string sequence (OSC, DCS, APC, PM), anything that makes the terminal answer,
+window operations, mouse reporting, printing, clearing the lines above the screen (`CSI 3 J`: they
+are from before the session), setting tab stops, and 8-bit controls. A program that asks what the terminal is
 gets no answer and uses `TERM`, which is sent as `xterm-256color` or `vt100` on the
 serial console.
 
-At the end of the session, however it ends, the terminal is put back: main screen, cursor shown,
-colours, modes, margins and character set reset.
+At the end of the session, however it ends, the terminal is put back: main screen, margins, cursor
+shown, modes, and then the character sets and colours, which leaving the alternate screen may bring
+back. The console's lock does the same before it asks for the password; after it, and in a shell
+taken up with `attach`, the modes the program there had set are set again, and it is made to draw by
+a size that changes. Nothing is drawn while the console is locked.
 
 Keys go to the remote as they were typed, Ctrl-C included. `~.` at the start of a line leaves,
 `~~` sends one `~` and `~?` lists them. In a session to SOS over OpenSSH, whose own `~.` comes first, `~~.` is
-the way, as with one `ssh` inside another.
+the way, as with one `ssh` inside another. When the server takes no more, about 400 typed bytes are
+kept for it and the rest waits in the terminal's connection. After two seconds of that everything is
+read, so that `~.` is seen, and from the first byte that has no place everything is dropped, Enter included,
+until the server takes input again and nothing was typed for a second: the pieces of a paste are never joined
+to one line. A note says so. What had been typed before is there, and its last line may be cut, so the next
+Enter isn't sent: a note says why, Ctrl-C or Ctrl-U clears the line there, and a second Enter after a second's
+pause sends it as it is. What follows the held-back Enter without a pause is dropped as well, so a second
+paste doesn't run the cut line either. If the end of a bracketed paste was dropped, it is sent after the
+pause. What is left unread when the
+session ends by itself is dropped too: it was meant for the other machine's shell, not for SOS's.
+
+The size comes from the SSH client that shows the session, and changes with its window. The serial
+console's terminal is asked, by where its cursor stops in the far corner,
+and again after the console's lock if it hadn't answered; the answer is recognised however late it comes, and
+never sent on. A size that changes while new
+keys are agreed is sent after it.
+
+While nobody can see the session (its shell is detached, or the console locked) the board goes on
+taking what the server sends, up to the 16 KB window, and so sees when it ends. With a terminal
+connected that has taken nothing for a minute it does the same.
 
 ## 9. Left out
 
@@ -298,4 +321,7 @@ hybrid with X25519, which is on. Any of them can be added without changing a fil
 - `scp` and `sftp`: `sftpc.c` (the protocol), `sftpc_cmd.c` (the commands). Ctrl-C during a copy
   ends the connection, not only the copy: a shell job that is stopped can't go back to a prompt.
 
-Not yet: the interactive session.
+- The interactive session: `sshc_shell.c` (the job) and `sshc_term.c` (the list, the escapes; plain C).
+  The shell gives such a job its input as bytes (`shell_run_bytes()`). A third change in wolfSSH's
+  patch gives the terminal's type and size. A server that refuses a terminal ends the login:
+  `the host refused to open a session`; a command still runs there.
