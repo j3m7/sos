@@ -152,6 +152,7 @@ opt = files("build-tidy") - fw         # built only with the options on
 def users(db, srcs, extra):
     """The sources of srcs that include a header of `including` in database db; None if the
     scan failed (it says why on stderr)."""
+    extra = extra + ["-D__clang_analyzer__"]     # clang-tidy defines it: an include may hang on it
     entries = [e for e in json.load(open(f"{root}/{db}/compile_commands.json")) if e["file"] in srcs]
     for e in entries:
         if "arguments" in e:

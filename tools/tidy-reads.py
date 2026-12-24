@@ -12,18 +12,19 @@ named, less each one that would read the same text as an entry kept. Two entries
 when all of these are the same:
 
   - the files they include, in order, as clang-scan-deps finds them with the entry's own
-    command (a stub or the real header, a header behind an #if), and which of those came from an
-    -isystem directory (clang-tidy says nothing about those);
+    command (a stub or the real header, a header behind an #if), and which kind of include
+    directory they are in (clang-tidy says nothing about those from an -isystem one);
   - each -D and -U whose name those files mention, in order. A name also counts as mentioned when
-    another such flag's value has it, or when a file pastes tokens (##) and the name is two of
-    its words put together;
-  - the include directories themselves, if a file of ours asks __has_include;
+    another such flag's value has it, or when something pastes tokens (##) and the name can be
+    put together from their words;
+  - the include directories themselves, if a file of ours or a flag asks __has_include, or a file
+    is below directories of two kinds;
   - every other option.
 
 <output directory>/counts has how many are kept of each file, "<file> <n>" a line.
 
-In doubt an entry is kept: one the scan has no answer for, one with a response file (@file), a
-file it includes that can't be read. Prints one line, "<entries> <kept> <kept in doubt>".
+In doubt an entry is kept: one the scan has no answer for, one with a response file (@file) or
+an option that hands others on (-Wp, -Xclang), a file it includes that can't be read. Prints one line, "<entries> <kept> <kept in doubt>".
 
 Exits 1, with nothing to use, when the scan fails or a file named has no entry: the caller then
 reads every entry (tools/tidy.sh says so).
@@ -58,7 +59,7 @@ def options(entry):
     out, macros, dirs, rest = None, [], [], []
     it = iter(words)
     for w in it:
-        if w.startswith("@"):
+        if w.startswith(("@", "-Wp,", "-X", "--")):     # may hold a macro or a directory
             return None
         kind = next((d for d in DIRS if w.startswith(d)), None)
         if w == "-o":
@@ -72,6 +73,21 @@ def options(entry):
     return (out, macros, dirs, rest) if out else None
 
 
+def analyzed(entry):
+    """The entry with the macro clang-tidy's analyzer defines, for the scan."""
+    e = dict(entry)
+    if "arguments" in e:
+        e["arguments"] = e["arguments"] + ["-D__clang_analyzer__"]
+    else:
+        e["command"] += " -D__clang_analyzer__"
+    return e
+
+
+def pasting(text):
+    """Whether it may paste tokens: ##, or the same in digraphs."""
+    return "##" in text or "%:%:" in text
+
+
 class Texts:
     """The words of each file, and whether it pastes tokens or asks __has_include."""
 
@@ -82,7 +98,7 @@ class Texts:
         if path not in self.seen:
             with open(path, encoding="utf-8", errors="replace") as f:
                 text = f.read()
-            self.seen[path] = (frozenset(WORD.findall(text)), "##" in text,
+            self.seen[path] = (frozenset(WORD.findall(text)), pasting(text),
                                "__has_include" in text)
         return self.seen[path]
 
@@ -97,11 +113,10 @@ def key(entry, rules, texts):
     here = entry["directory"]
     if not deps or any("\\" in d or "$" in d for d in deps):
         return None
-    deps = [os.path.normpath(os.path.join(here, d)) for d in deps]
-    if deps[0] != os.path.normpath(os.path.join(here, entry["file"])):
+    # As the compiler spells them: --header-filter goes by that.
+    deps = [os.path.join(here, d) for d in deps]
+    if os.path.normpath(deps[0]) != os.path.normpath(os.path.join(here, entry["file"])):
         return None
-    system = [os.path.normpath(os.path.join(here, d)) + "/" for k, d in dirs if k == "-isystem"]
-    ours = [os.path.normpath(os.path.join(here, d)) + "/" for k, d in dirs if k != "-isystem"]
     words, pastes, asks = set(), False, False
     for d in deps:
         try:
@@ -111,11 +126,20 @@ def key(entry, rules, texts):
         words |= w
         pastes |= paste
         # The compiler's and libc's headers ask it about each other, wherever ours are.
-        asks |= ask and (d == deps[0] or any(d.startswith(i) for i in ours + system))
+        asks |= ask and not os.path.normpath(d).startswith("/usr/")
+    pastes |= any(pasting(text) for _, text in macros)
+    asks |= any("__has_include" in text for _, text in macros)
 
     def mentioned(name):
-        return name in words or (pastes and any(
-            name[:i] in words and name[i:] in words for i in range(1, len(name))))
+        if name in words or not pastes:
+            return name in words
+        ends = {0}              # how far the name can be put together from their words
+        for i in range(1, len(name) + 1):
+            if any(name[j:i] in words for j in ends):
+                ends.add(i)
+        return len(name) in ends
+
+    under = [(k, os.path.normpath(os.path.join(here, i)) + "/") for k, i in dirs]
 
     def name_of(text):
         return re.split(r"[=(]", text, maxsplit=1)[0]
@@ -130,8 +154,11 @@ def key(entry, rules, texts):
                 used.add(k)
                 words.update(WORD.findall(text))
                 more = True
-    return (entry["file"], tuple(deps),
-            tuple(any(d.startswith(s) for s in system) for d in deps),
+    kinds = tuple(tuple(sorted({k for k, i in under if d.startswith(i)}))
+                  for d in map(os.path.normpath, deps))
+    # One in directories of two kinds: which of them it was found by takes all of them to tell.
+    asks |= any(len(k) > 1 for k in kinds)
+    return (entry["file"], tuple(deps), kinds,
             tuple(m for k, m in enumerate(macros) if k in used),
             tuple(dirs) if asks else (), tuple(rest), here if asks else "")
 
@@ -150,7 +177,7 @@ def main():
     scan = os.path.join(out, "scan")
     os.makedirs(scan, exist_ok=True)
     with open(os.path.join(scan, "compile_commands.json"), "w", encoding="utf-8") as f:
-        json.dump(entries, f)
+        json.dump([analyzed(e) for e in entries], f)
     try:
         r = subprocess.run(["clang-scan-deps", "-compilation-database",
                             os.path.join(scan, "compile_commands.json"), "-format", "make",

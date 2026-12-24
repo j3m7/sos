@@ -13,6 +13,7 @@
 
 set -euo pipefail
 cd "$(dirname "$0")/.."
+unset SOS_TIDY_ALL_READS        # the repeats are what the last check is about
 n=${1:?usage: $0 N [file...]}
 shift
 [[ $n =~ ^[1-9][0-9]*$ ]] || { echo "usage: $0 N [file...] (N >= 1)" >&2; exit 2; }
@@ -50,8 +51,9 @@ if [[ $(sort <<<"$parts" | grep .) != $(sort <<<"$all" | grep .) ]]; then
     diff <(sort <<<"$all" | grep .) <(sort <<<"$parts" | grep .) | head -n 20 >&2
     exit 1
 fi
-if grep -E ' 0$' <<<"$all" >&2; then
-    echo "tidy-shard-check: the files above are never read" >&2
+if grep -m 5 -E ' (0|all)$' <<<"$all" >&2; then
+    echo "tidy-shard-check: the files above are never read (0), or the repeats weren't found (all):" \
+        "tools/tidy.sh --list-reads says why" >&2
     exit 1
 fi
 echo "tidy-shard-check: $n parts, $total pairs, each in exactly one"
