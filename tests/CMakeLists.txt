@@ -1486,6 +1486,13 @@ if (TARGET wolfcrypt_host AND OpenSSL_FOUND)
     target_include_directories(test_featrec PRIVATE ${SOS_ROOT}/src)
     target_link_libraries(test_featrec PRIVATE wolfcrypt_host)
     add_test(NAME featrec COMMAND test_featrec)
+    # src/core/setrec.c: a settings record in two copies (docs/design/settings-store.md §5).
+    add_executable(test_setrec test_setrec.c ${SOS_ROOT}/src/core/setrec.c
+        ${SOS_ROOT}/src/core/seal.c ${SOS_ROOT}/src/core/config.c
+        ${SOS_ROOT}/src/core/config_tlv.c ${SOS_ROOT}/src/core/pins.c)
+    target_include_directories(test_setrec PRIVATE ${SOS_ROOT}/src)
+    target_link_libraries(test_setrec PRIVATE wolfcrypt_host)
+    add_test(NAME setrec COMMAND test_setrec)
     # src/core/featstore.c over it, and flashslot.c, with the flash in memory (tests/stubs/featstore).
     add_executable(test_featstore test_featstore.c ${SOS_ROOT}/src/core/featstore.c
         ${SOS_ROOT}/src/core/flashslot.c ${SOS_ROOT}/src/core/featrec.c ${SOS_ROOT}/src/core/seal.c
@@ -2628,6 +2635,8 @@ sos_fuzz(nts_ntp ${SOS_ROOT}/src/time/nts_ntp.c)
 sos_fuzz(certbundle ${SOS_ROOT}/src/tls/certbundle.c ${SOS_ROOT}/src/core/heaptag.c
     ${SOS_ROOT}/src/core/config.c ${SOS_ROOT}/src/core/config_tlv.c ${SOS_ROOT}/src/core/pins.c)
 sos_fuzz(config)                                    # includes config.c itself
+sos_fuzz(setrec ${SOS_ROOT}/src/core/setrec.c ${SOS_ROOT}/src/core/config.c
+    ${SOS_ROOT}/src/core/config_tlv.c ${SOS_ROOT}/src/core/pins.c)
 sos_fuzz(ping ${SOS_ROOT}/src/net/ping_msg.c)
 if (TARGET wolfcrypt_host)                          # what anyone can send to the tunnel's port
     sos_fuzz(wg ${SOS_ROOT}/src/net/wg_proto.c)
@@ -2644,6 +2653,27 @@ if (TARGET lua_host)                                # sos.json.decode: what HTTP
     endif()
     sos_fuzz(lua_la ${SOS_ROOT}/src/lua/lua_la.c)       # sos.la: every call a script can make
     sos_fuzz_use(lua_la LINK lua_host)
+    if (TARGET wolfcrypt_host)
+        # Core 0's side of a script, against a core 1 that writes anything (tests/lua_service).
+        set(LUA_SERVICE_SRC ${SOS_ROOT}/src/lua/lua_host.c ${SOS_ROOT}/src/script/script_held.c
+            ${SOS_ROOT}/src/script/script_hash.c ${SOS_ROOT}/src/script/script_http_ask.c ${SOS_ROOT}/src/lua/lua_mem.c
+            ${SOS_ROOT}/src/script/script_opts.c ${SOS_ROOT}/src/script/script_rights.c ${SOS_ROOT}/src/lua/lua_script.c
+            ${SOS_ROOT}/src/script/script_screen_view.c ${SOS_ROOT}/src/edit/screen.c ${SOS_ROOT}/src/core/core1_mem.c
+            ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/src/core/loopwake.c ${SOS_ROOT}/src/files/path.c
+            ${SOS_ROOT}/src/files/samepath.c ${SOS_ROOT}/src/shell/words.c ${SOS_ROOT}/src/shell/rights.c
+            ${SOS_ROOT}/src/shell/termtext.c ${SOS_ROOT}/src/shell/charwidth.c ${SOS_ROOT}/lib/tlsf/tlsf.c
+            ${CMAKE_CURRENT_SOURCE_DIR}/lua_service/fake_core1.c
+            ${CMAKE_CURRENT_SOURCE_DIR}/lua_service/service_stubs.c
+            ${CMAKE_CURRENT_SOURCE_DIR}/stub_sdcard_gen.c ${FS_MEM_SRC})
+        sos_fuzz(lua_bridge ${LUA_SERVICE_SRC})
+        sos_fuzz_use(lua_bridge INCLUDE ${CMAKE_CURRENT_SOURCE_DIR}/lua_service/include
+            ${CMAKE_CURRENT_SOURCE_DIR} ${SOS_ROOT}/lib/tlsf LINK lua_host wolfcrypt_host)
+        foreach (t replay_lua_bridge fuzz_lua_bridge)
+            if (TARGET ${t})
+                target_compile_definitions(${t} PRIVATE LUA_ARENA=1 SOS_HAVE_LUA=1 SOS_HAVE_FILES=1)
+            endif()
+        endforeach()
+    endif()
 endif()
 if (TARGET micropython_host)                        # any script: compiler, interpreter, modules
     sos_fuzz(python)

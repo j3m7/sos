@@ -160,7 +160,7 @@ int script_held_read_id(script_held_t *h, const char *path, uint64_t offset, uin
         fs_err_t err = fs_open(&h->f, held_who(h), path, FS_O_READ | (run ? FS_O_EXEC : 0));
         if (err != FS_OK) {
             h->kind = SCRIPT_HELD_NONE;
-            return err;
+            return (int)err;
         }
         h->opened_run = run;
         opened(h);
@@ -175,7 +175,7 @@ int script_held_read_id(script_held_t *h, const char *path, uint64_t offset, uin
         err = mark_stat(h, path, &h->mark);
         if (err != FS_OK) {
             script_held_release(h);
-            return err;
+            return (int)err;
         }
     }
     if (file_changed(expect, &h->mark, offset, fs_size(&h->f))) {
@@ -192,7 +192,7 @@ int script_held_read_id(script_held_t *h, const char *path, uint64_t offset, uin
         err = fs_read(&h->f, buf, cap, got);
     if (err != FS_OK) {
         script_held_release(h);
-        return err;
+        return (int)err;
     }
     *mark = h->mark;
     h->pos += *got;
@@ -269,7 +269,7 @@ static int list_page(script_held_t *h, const char *path, uint64_t *resume, uint3
         fs_err_t err = fs_opendir(&h->d, held_who(h), path);
         if (err != FS_OK) {
             h->kind = SCRIPT_HELD_NONE;
-            return err;
+            return (int)err;
         }
         opened(h);
         // The identity (fs_dir_id()): the inode number, which stays when a directory grows. One
@@ -296,7 +296,7 @@ static int list_page(script_held_t *h, const char *path, uint64_t *resume, uint3
             }
             if (err != FS_OK) {
                 script_held_release(h);
-                return err;
+                return (int)err;
             }
         }
     }
@@ -319,7 +319,7 @@ static int list_page(script_held_t *h, const char *path, uint64_t *resume, uint3
         }
         if (err != FS_OK) {
             script_held_release(h);
-            return err;
+            return (int)err;
         }
         if (!h->carry.name[0]) {                // the end: let go of the directory
             close_open(h);

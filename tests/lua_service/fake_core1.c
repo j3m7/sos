@@ -1,0 +1,241 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Julio Martinez
+//
+// See fake_core1.h.
+
+#include "fake_core1.h"
+
+#include <string.h>
+
+#include "core/core1.h"
+#include "core/core1_statics.h"
+#include "hardware/sync.h"
+#include "lua/lua_bridge.h"
+#include "lua/lua_core1.h"
+#include "pico/stdlib.h"
+#include "script/script_http_ask.h"
+
+// --- the runner --------------------------------------------------------------------------------
+
+const core1_kind_t lua_kind = {.name = "lua", .boxed = true, .patience_s = 10, .cut = lua_host_cut};
+core1_task_t core1_task;
+CORE1_STATIC core1_pulse_t core1_pulse;
+
+static core1_mem_t memory;
+static const core1_kind_t *kind;
+static uint8_t stack[256];                  // core 1's: a body may lie there
+static fake_core1_source_fn source;
+static unsigned every, barriers;
+static bool in_turn;
+
+bool core1_stack_take(void) { return true; }
+const core1_mem_t *core1_memory_take(const core1_mem_want_t *want) {
+    return core1_task.state == CORE1_IDLE && !memory.block && core1_mem_take(want, &memory) ? &memory
+                                                                                           : NULL;
+}
+void core1_memory_give(void) {
+    if (core1_task.state == CORE1_IDLE)
+        core1_mem_give(&memory);
+}
+const char *core1_start(const core1_kind_t *k, void *arg) {
+    (void)arg;
+    if (core1_task.state != CORE1_IDLE)
+        return "core 1 is running lua";
+    kind = k;
+    core1_task.stop = false;
+    core1_task.state = CORE1_RUNNING;
+    return NULL;
+}
+void core1_end(void) {
+    if (core1_task.state != CORE1_DONE)
+        return;
+    kind = NULL;
+    core1_mem_give(&memory);
+    core1_task.state = CORE1_IDLE;
+}
+const core1_kind_t *core1_kind(void) { return core1_task.state == CORE1_IDLE ? NULL : kind; }
+void core1_stop(void) { core1_task.stop = core1_task.state != CORE1_IDLE; }
+void core1_stop_clear(void) { core1_task.stop = false; }
+
+static bool within(const void *p, size_t len, const uint8_t *start, size_t size) {
+    uintptr_t a = (uintptr_t)p, s = (uintptr_t)start;
+    return start && a >= s && a - s <= size && len <= size - (a - s);
+}
+bool core1_owns(const void *p, size_t len) {
+    return !len || within(p, len, stack, sizeof(stack)) ||
+           within(p, len, memory.block, memory.block_len) ||
+           within(p, len, memory.arena, memory.arena_len);
+}
+
+// --- the task ------------------------------------------------------------------------------------
+
+void fake_core1_reset(fake_core1_source_fn s) {
+    source = s;
+    every = barriers = 0;
+}
+
+bool fake_core1_alive(void) {
+    return core1_task.state == CORE1_RUNNING && memory.block;
+}
+
+static uint8_t byte(void) {
+    uint8_t b = 0;
+    source(&b, 1);
+    return b;
+}
+
+static uint32_t word(void) {
+    uint32_t w = 0;
+    source((uint8_t *)&w, sizeof(w));
+    return w;
+}
+
+// A length or offset: small, at a limit, or anything.
+static uint32_t length(void) {
+    static const uint32_t edge[] = {0, 1, 2, 3, 4, LUA_REQ_DATA - 1, LUA_REQ_DATA, LUA_REQ_DATA + 1,
+                                    LUA_OUT_SIZE, INT32_MAX, 0x80000000u, UINT32_MAX};
+    uint8_t b = byte();
+    return b < 96 ? edge[b % (sizeof(edge) / sizeof(edge[0]))] : b < 192 ? word() % 5000 : word();
+}
+
+// Text of the script's files, or bytes; not always terminated.
+static void text(char *out, size_t cap) {
+    static const char *const known[] = {"/f.lua", "/d", "/d/a", "/new", "/", "/d/../f.lua", "", "/none/x"};
+    uint8_t b = byte();
+    if (b < 200) {
+        const char *s = known[b % 8];
+        memcpy(out, s, strlen(s) + 1);
+    } else {
+        memset(out, b, cap);
+        source((uint8_t *)out, b - 200u < cap ? b - 200u : cap);
+    }
+}
+
+void fake_core1_request_number(uint32_t seq) {
+    if (fake_core1_alive())
+        lua_req.seq = seq;
+}
+
+void fake_core1_request(uint8_t type) {
+    if (!fake_core1_alive())
+        return;
+    lua_req.type = (lua_req_type_t)type;
+    text(lua_req.path, sizeof(lua_req.path));
+    lua_req.offset = length();
+    lua_req.len = length();
+    lua_req.arg = length();
+    lua_req.place = byte() < 128 ? 0 : (uint64_t)word() << 32 | word();
+    lua_req.run = byte() & 1;
+    text((char *)lua_job.data, LUA_REQ_DATA);
+    lua_req.seq++;
+}
+
+void fake_core1_http(void) {
+    if (!fake_core1_alive())
+        return;
+    uint8_t b = byte();
+    static const char *const headers[] = {"X-A: 1", "X-B: 2", NULL};
+    http_opts_t o = {.method = "POST", .url = "https://example.org/", .content_type = "text/plain",
+                     .headers = b & 1 ? headers : NULL, .timeout_ms = 1000};
+    size_t len = length();
+    // The body: in the arena, the block or the stack, from the start or near the end, or anywhere.
+    const uint8_t *in = b & 2 ? memory.arena : b & 4 ? memory.block : stack;
+    size_t size = b & 2 ? memory.arena_len : b & 4 ? memory.block_len : sizeof(stack);
+    o.body = b & 8 ? in + size - (len < size ? len : 0) : b & 16 ? in + length() : in;
+    o.body_len = len;
+    size_t n = script_http_pack(lua_job.data, LUA_REQ_DATA, &o);
+    for (unsigned i = b >> 5; i && n; i--)
+        lua_job.data[word() % n] = byte();
+    lua_req.type = LR_HTTP_REQUEST;
+    lua_req.len = b & 0x80 ? length() : (uint32_t)n;
+    lua_req.seq++;
+}
+
+void fake_core1_print(size_t n) {
+    if (!fake_core1_alive())
+        return;
+    uint32_t head = lua_out_head;
+    for (size_t i = 0; i < n % (LUA_OUT_SIZE + 1); i++)
+        lua_job.out[(head + i) % LUA_OUT_SIZE] = (char)(i % 32 ? 'a' + i % 26 : '\n');
+    lua_out_head = head + (uint32_t)(n % (LUA_OUT_SIZE + 1));
+}
+
+void fake_core1_out_head(uint32_t head) {
+    if (fake_core1_alive())
+        lua_out_head = head;
+}
+
+static void leave(void) {
+    lua_left.ok = byte();
+    lua_left.repl_incomplete = byte();
+    lua_left.repl_names_len = length();
+    lua_left.mem_peak = FAKE_CORE1_PAST_ERROR;
+    lua_left.run_ms = word();
+    memset((uint8_t *)&lua_left + offsetof(lua_left_t, error), 'e',     // no end to it, nor in the
+           offsetof(lua_left_t, mem_peak) - offsetof(lua_left_t, error));   // padding behind it
+    source((uint8_t *)lua_left.error, byte());
+}
+
+void fake_core1_waited_for(void) {
+    if (fake_core1_alive() && byte() % 4) {
+        text((char *)lua_job.data, LUA_REQ_DATA);
+        fake_core1_line_done();
+    }
+}
+
+void fake_core1_line_done(void) {
+    if (!fake_core1_alive())
+        return;
+    leave();
+    lua_left.repl_done = lua_job.repl_seq;
+}
+
+void fake_core1_scribble(void) {
+    if (!fake_core1_alive())
+        return;
+    uint8_t *at;
+    size_t size;
+    switch (byte() % 4) {
+    case 0:  at = (uint8_t *)&lua_req, size = sizeof(lua_req); break;
+    case 1:  at = lua_job.data, size = LUA_REQ_DATA + LUA_OUT_SIZE; break;
+    case 2:  at = (uint8_t *)&lua_left, size = sizeof(lua_left); break;
+    default: at = (uint8_t *)__core1_lua_start; size = (size_t)(__core1_lua_end - __core1_lua_start); break;
+    }
+    size_t from = word() % size, n = byte();
+    source(at + from, n < size - from ? n : size - from);
+}
+
+void fake_core1_scribble_at_barriers(unsigned n) {
+    every = n;
+    barriers = 0;
+}
+
+void fake_core1_turn(void) {
+    if (!every || in_turn || ++barriers % every)
+        return;
+    in_turn = true;
+    fake_core1_scribble();
+    in_turn = false;
+}
+
+void fake_core1_forget_request(void) {
+    every = 0;
+    in_turn = false;
+    lua_req.type = (lua_req_type_t)0;
+    lua_req.seq++;                          // core 0 has its own copy of the last one
+}
+
+void fake_core1_end(void) {
+    if (!fake_core1_alive())
+        return;
+    leave();
+    core1_task.state = CORE1_DONE;
+}
+
+void fake_core1_cut(const char *why) {
+    if (!fake_core1_alive())
+        return;
+    every = 0;
+    kind->cut(why);
+    core1_task.state = CORE1_DONE;
+}
