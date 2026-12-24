@@ -18,8 +18,8 @@
 # against decision 27's 4 KB. Without it the run and its checks are as before.
 #
 # The test account comes from a file of three lines, MAIL_TEST_HOST=, MAIL_TEST_USER= and
-# MAIL_TEST_APP_PASSWORD=, at ~/.config/sos/mail-test.env (or $MAIL_TEST_ENV), mode 600, outside
-# any repository. Without it the run is skipped (exit 0, "skipped"). Rules for that file (the
+# MAIL_TEST_APP_PASSWORD= (and MAIL_TEST_SMTP_HOST= when it isn't the host mail add offers), at
+# ~/.config/sos/mail-test.env (or $MAIL_TEST_ENV), mode 600, outside any repository. Without it the run is skipped (exit 0, "skipped"). Rules for that file (the
 # user's): only this script reads it; the password is never printed, logged or put on a command
 # line (it goes to the board only as typed console input), every transcript line has it masked,
 # and the leak checks say only whether a piece of it was found. Never give it to CI. A login
@@ -164,13 +164,30 @@ def cmd(ch, run, line, timeout=30, until=None):
     return out
 
 
+SMTP = {"host": "", "port": 465}       # what `mail add` is told (main()): "" takes the host it offers
+
+
+def smtp_answers(ch, run):
+    """The answers from the SMTP server to its security: 587 with the STARTTLS offered for it."""
+    answer(ch, run, SMTP["host"], r"SMTP port \[465\]: $")
+    port = SMTP["port"]
+    offered = "starttls" if port == 587 else "tls"
+    answer(ch, run, "" if port == 465 else str(port),
+           rf"SMTP security, tls or starttls \[{offered}\]: $")
+    answer(ch, run, "", r"User name: $")
+
+
+def smtp_shown():
+    """How `mail accounts` shows the port and its security."""
+    return f"{SMTP['port']}" + (" starttls" if SMTP["port"] == 587 else "")
+
+
 def add_account(ch, run, host, user, cap, password):
     """mail add up to the password prompt, then the password; the output after it."""
     cmd(ch, run, f"mail add {ACCOUNT}", until=r"IMAP server: $")
     answer(ch, run, host, r"Port \[993\]: $")
     answer(ch, run, "", r"SMTP server( \[[^\]]*\])?: $")
-    answer(ch, run, "", r"SMTP port \[465\]: $")     # the derived smtp. host, 465
-    answer(ch, run, "", r"User name: $")
+    smtp_answers(ch, run)
     answer(ch, run, user, r"From address \[[^\]]*\]: $")
     answer(ch, run, "", r"Messages to keep per folder \[\d+\]: $")
     out = answer(ch, run, str(cap) if cap else "", r"App password: $")
@@ -714,7 +731,7 @@ def send_steps(ch, run, a, cfg):
         out = cmd(ch, run, f"mail send {ACCOUNT} {draft}", timeout=60, until=r"Send\? Type yes: $")
         run.check("mail send shows the envelope",
                   "From:" in out and f"To:      {user}" in out and subject in out
-                  and re.search(r"Size: +\d+ bytes, via \S+:465", out) is not None)
+                  and re.search(rf"Size: +\d+ bytes, via \S+:{SMTP['port']}", out) is not None)
         run.check("mail send shows the body's first lines", ".a line with a dot" in out)
         run.check("mail send shows no password", not run.leaks(out))
         if a.cut_append:
@@ -1002,7 +1019,7 @@ def console_steps(ch, run, a, cfg):
 
     out = cmd(ch, run, "mail accounts")
     run.check("mail accounts lists it",
-              re.search(rf"^{ACCOUNT} +\S+:993 +smtp \S+:465 +user \S+ +from \S+ +keep \d+ +"
+              re.search(rf"^{ACCOUNT} +\S+:993 +smtp \S+:{smtp_shown()} +user \S+ +from \S+ +keep \d+ +"
                         r"sent (server|append)\s*$", out, re.M) is not None)
     want_sent = "server" if host == "imap.gmail.com" else "append"
     run.check(f"sent={want_sent} for {host} (D-4-3)", f"sent {want_sent}" in out)
@@ -1016,7 +1033,8 @@ def console_steps(ch, run, a, cfg):
         run.check("mail check", "logged in to" in out and "and out again" in out)
         run.check("mail check logs in to SMTP too",
                   "(SMTP)..." in out
-                  and re.search(r"logged in to \S+ and smtp\.\S+ as", out) is not None)
+                  and re.search(r"logged in to \S+ and "
+                                + (re.escape(SMTP["host"]) or r"smtp\.\S+") + " as", out) is not None)
     run.check("mail check shows no password", not run.leaks(out))
 
     if a.folders:
@@ -1053,8 +1071,7 @@ def console_steps(ch, run, a, cfg):
     cmd(ch, run, "mail add t2", until=r"IMAP server: $")
     answer(ch, run, host, r"Port \[993\]: $")
     answer(ch, run, "", r"SMTP server( \[[^\]]*\])?: $")
-    answer(ch, run, "", r"SMTP port \[465\]: $")
-    answer(ch, run, "", r"User name: $")
+    smtp_answers(ch, run)
     answer(ch, run, user, r"From address \[[^\]]*\]: $")
     answer(ch, run, "", r"Messages to keep per folder \[\d+\]: $")
     answer(ch, run, "", r"App password: $")
@@ -1578,6 +1595,8 @@ def main():
                     help="#941, on an image built with SOS_TEST_MAIL_SEND_LIMIT_S=S: mail send of "
                          "a ~250 KB non-ASCII draft (~750 KB sent) to the test account itself "
                          "stops at its time limit, not sent, and sd unmount works after it")
+    ap.add_argument("--smtp-port", type=int, choices=(465, 587), default=465,
+                    help="587: the account sends with STARTTLS (docs/design/email.md §10)")
     ap.add_argument("--cap", type=int, default=30,
                     help="messages kept per folder for the test account (default 30)")
     ap.add_argument("--sync-timeout", type=int, default=1500,
@@ -1603,6 +1622,7 @@ def main():
         print(f"mail-test: {why}", file=sys.stderr)
         return 2
     cfg = load_env(env)
+    SMTP.update(host=cfg.get("MAIL_TEST_SMTP_HOST", ""), port=a.smtp_port)
     missing = [k for k in ("MAIL_TEST_HOST", "MAIL_TEST_USER", "MAIL_TEST_APP_PASSWORD")
                if not cfg.get(k)]
     if missing:

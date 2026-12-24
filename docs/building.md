@@ -184,7 +184,7 @@ Which number a release bumps:
 
 ### Build features
 
-Three parts of SOS can be left out of the image at compile time
+Five parts of SOS can be left out of the image at compile time
 ([design/build-targets.md](design/build-targets.md) §4). Each is a plain CMake option, on by
 default:
 
@@ -194,6 +194,7 @@ default:
 | `SOS_FEATURE_MAIL` | `mail` (IMAP and SMTP) |
 | `SOS_FEATURE_HTTPD` | the web server, `httpd` ([design/httpd.md](design/httpd.md)) |
 | `SOS_FEATURE_WIREGUARD` | the WireGuard tunnel, `wg` ([design/wireguard.md](design/wireguard.md)) |
+| `SOS_FEATURE_IRC` | the IRC client, `irc` ([design/irc.md](design/irc.md)) |
 
 Everything else is always built: the security core (root secret, sealed configuration, console
 password, health checks, watchdog), the network (Wi-Fi, TLS, HTTP, NTS, SSH), the SD card's file
@@ -235,7 +236,7 @@ VSYS pin (GPIO43) ([design/board-plus2w.md](design/board-plus2w.md)). `just buil
 builds any preset in its own directory (`just build plus2w-release` gives
 `build-plus2w-release/sos.bin`).
 
-On the board, `version` and `health` show the features line (`features: LUA MAIL HTTPD WIREGUARD`), and
+On the board, `version` and `health` show the features line (`features: LUA MAIL HTTPD WIREGUARD IRC`), and
 Lua scripts read it with `sos.features()`. `help` and Tab list only what the image has; a command
 left out answers as any unknown command does.
 

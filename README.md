@@ -29,7 +29,8 @@ Releases are listed on the [releases page](https://github.com/j3m7/sos/releases)
   - `cron`, which runs command lines and scripts at set times.
 
   A shell whose connection drops is kept with its command still running, and `attach` picks it
-  up again. `who`, `wall` and `chat` let the people logged in talk to each other.
+  up again. `who`, `wall` and `chat` let the people logged in talk to each other, and `irc` is a
+  client for IRC servers.
 - **Users:** root and up to 7 other users (`user add`), each with their own SSH keys
   (`key add <user>`), a home directory and their own mail accounts. Files have owners and modes
   (`chmod`, `chown`, `ls -l`) that every file call honours, from the shell, SFTP or a script.
@@ -120,7 +121,7 @@ Releases are listed on the [releases page](https://github.com/j3m7/sos/releases)
 - **Power:** Wi-Fi power saving is off by default (`wifi power on` turns it on), and the chip doesn't sleep between tasks yet.
 - **Not offered:**
   - running programs over SSH (`ssh host cmd`): pipe commands into `ssh -T` instead;
-  - STARTTLS (SMTP on port 587);
+  - IMAP with STARTTLS (port 143): mail is read over TLS from the start (993). Sending has both (465 and 587);
   - plain HTTP, except for `fetch` and for the certificate downloads of `tls roots add`
     (certificate URLs are often plain HTTP);
   - a graphical interface;

@@ -707,7 +707,8 @@ and why the other doesn't. It notes runs made on different boards or with differ
 
 ## Mail board run
 
-`tools/board/mail-test.py` runs `mail` on a board with a dedicated test account. It adds the
+`tools/board/mail-test.py` runs `mail` on a board with a dedicated test account (`--smtp-port 587`:
+sending with STARTTLS). It adds the
 account on the console, then checks `mail check`, `mail accounts`, the refusals over SSH (what needs
 root for an ordinary login, what stays on the console for `--user root`) and a wrong password. It also checks that the app password appears nowhere: not in any
 output, the account file, `dmesg` or `/sys/log`. At the end it removes the account. `--folders`
