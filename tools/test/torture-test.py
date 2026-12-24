@@ -452,8 +452,9 @@ def when_paused(r, what, until=lambda: True, each=False):
 def normal():
     def busy(b, r):
         def enough():
-            c = r.phase.lanes
-            return all(c["files"]["ops"] > 3 if n == "files" else c["sftp"]["ups"] > 0 for n in
+            did = {n: dict(c) for n, c in list(r.phase.lanes.items())}      # a look makes no lane
+            return all(did.get("files", {}).get("ops", 0) > 3 if n == "files" else
+                       did.get("sftp", {}).get("ups", 0) > 0 for n in
                        (["files"] if r.phase.name.startswith("files") else
                         ["sftp"] if r.phase.name.startswith("sftp") else ["files", "sftp"])) and r.phase.samples
         when_paused(r, lambda: None, enough, each=True)
@@ -465,7 +466,9 @@ def normal():
     check([(p.level, p.workers) for p in r.phases] == [(1, 1), (1, 1), (2, 2)], "phases")
     check(all(p.pauses and p.samples and p.seconds > 0 for p in r.phases), "each phase paused and sampled")
     check(r.phases[0].lanes["files"]["ops"] > 3 and r.phases[1].lanes["sftp"]["up"] > 0, "both lanes worked")
-    check(set(r.phases[2].lanes) == {"files", "sftp"}, "both lanes at once at level 2")
+    both = {n: dict(c) for n, c in r.phases[2].lanes.items()}
+    check(both.get("files", {}).get("ops", 0) > 3 and both.get("sftp", {}).get("ups", 0) > 0,
+          f"both lanes at once at level 2: {both}")
     check(b.fail_most < 10 and b.turned_away == 0, f"{b.fail_most} failed connections counted by the board")
     check(not any(tt.TOP in p for p in b.files) and not b.sessions, "nothing left on the board")
     check("against level 1" in text and "largest free block" in text and text.startswith("# Torture run on fake: PASS"),
@@ -595,8 +598,9 @@ def anothers_login():
     """Another session of this workstation takes the place a worker needs: no fault of the board's."""
     def later(b, r):
         def go():
+            end = time.monotonic() + 90
             for u in ("x", "y"):
-                while u not in b.sessions and not r.stop.is_set():
+                while u not in b.sessions and not r.stop.is_set() and time.monotonic() < end:
                     with contextlib.suppress(tt.LoginRefused), b.lock:
                         if sum(v != "root" for v in b.sessions) < b.places - 1:
                             b.admit(u)
