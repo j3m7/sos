@@ -12,8 +12,8 @@
 //   operation sends it.
 // - Where a function says nothing about a stop, the caller looks for one (core1_stop_asked()).
 // - A path is absolute: script_path()'s, or a buffer the caller filled with script_path_to(). What takes
-//   two paths, or is called again with the same one, needs buffers: script_path()'s is overwritten by
-//   the next request that has a path or a name.
+//   two paths needs buffers. script_path()'s may be used again (a file's next piece, a list's next page)
+//   until a request with another path or name overwrites it.
 
 #ifndef SOS_SCRIPT_CORE1_H
 #define SOS_SCRIPT_CORE1_H
@@ -59,7 +59,7 @@ script_result_t script_wait_until(uint64_t until);
 // --- paths ----------------------------------------------------------------------------------------------
 
 // `p` resolved against the script's working directory ("." and ".." are core 0's), where the next request
-// has its path: for one request with one path. NULL: too long.
+// has its path: good until a request with another path or name. NULL: too long.
 const char *script_path(const char *p);
 // The same into the caller's buffer; false: too long.
 bool script_path_to(char out[SCRIPT_REQ_PATH_MAX], const char *p);
@@ -81,7 +81,8 @@ script_result_t script_read_marked(const char *path, uint32_t offset, script_fil
 
 // The whole of `data` written, in pieces (nothing at all still creates or truncates the file).
 script_result_t script_write(const char *path, bool append, const void *data, size_t len);
-// *size bytes copied, both paths in buffers. SCRIPT_STOPPED: what was copied stays. A failure after part was written removes it.
+// *size bytes copied, both paths in buffers. SCRIPT_STOPPED: what was copied stays. A failure after part
+// was written removes it.
 script_result_t script_copy(const char *from, const char *to, uint64_t *size, script_fail_t *why);
 // Both paths in buffers.
 script_result_t script_rename(const char *from, const char *to, bool replace);
