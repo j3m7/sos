@@ -405,6 +405,11 @@ void sd_wait_budget(uint32_t ms) {
     budget.since = millis();
     budget.cut = budget.spent = false;
 }
+void sd_wait_raise(uint32_t ms) {
+    if (!budget.ms || ms <= budget.ms) return;
+    budget.left += ms - budget.ms;
+    budget.ms = ms;
+}
 void sd_wait_progress(void) { budget.since = millis(); }
 bool sd_wait_spent(void) { return budget.spent; }
 static void wait_done(uint32_t start, bool ok) {
