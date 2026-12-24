@@ -1127,10 +1127,11 @@ static void start_move(fshost_t *h, reader_t *r, const char *typed) {
 }
 
 // A move's end. The command prints "moved here" when, and only when, it changed the record, so that
-// line is what says it was done, even if a failed logout came after it. A row marked moved proves
+// line is what says it was done, even if the logout before it failed. A row marked moved proves
 // nothing: another shell may have moved the message. Except after Ctrl-C, which throws the text
-// away: the row was on the card when the job took the lock (start_move read the list), and nothing
-// else changes the folder under the lock, so a mark made since is the move.
+// away. The change is the job's last step, so a job stopped before it has moved nothing; should the
+// stop come after it, the row was on the card when the job took the lock (start_move read the
+// list), and nothing else changes the folder under the lock, so a mark made since is the move.
 static bool says_moved(const char *text, size_t len) {
     // The command's own line (mail_cmd.c, move's last step): looked for from a line's start, so a
     // refusal that says a typed folder's name back can't read as it.

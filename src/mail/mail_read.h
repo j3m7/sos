@@ -108,8 +108,8 @@ bool mail_move_check(shell_t *sh, const char *account, const char *folder, uint3
 // connection, whose memory this may need (the caller holds the lock): message `uid` of the
 // folder, chosen when the folder's UIDVALIDITY was `uidvalidity` (a folder reset since refuses
 // the move), to the server's folder `target`, which goes in the account's targets file if it is
-// new there. A move refused for the message or the memory of its state adds no target. False after
-// saying why.
+// new there. A move refused for the message or the memory of its state adds no target; one that
+// fails while it is saved may have. False after saying why.
 bool mail_move_local(shell_t *sh, const char *account, const char *folder, uint32_t uid,
                      uint32_t uidvalidity, const char *target);
 

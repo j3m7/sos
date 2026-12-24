@@ -3737,6 +3737,51 @@ TEST(entry_move_by_uid) {
     stub_done();
 }
 
+// The reader's move in a full folder without the memory for its state: figures, and no connection.
+TEST(entry_move_without_memory_is_refused_before_it_connects) {
+    SRAM_EDGE_BEGIN;
+    synced();
+    uint32_t uidvalidity = fill_state(false);
+    entry_t e = {.account = ACCOUNT, .folder = "INBOX", .target = "Sent", .uid = 1000,
+                 .uidvalidity = uidvalidity};
+    unsigned opens = W.imap_opens;
+    W.budget = 150 * 1024;                      // the admission passes; the state doesn't fit
+    CHECK_EQ(stub_capture(100000, in_move, &e, 4096), SHELL_CAPTURE_DONE);
+    CHECK(W.cap_failed);
+    CHECK(strstr(W.cap_text, "not enough free memory for the folder's state (") != NULL);
+    CHECK_EQ(W.imap_opens, opens);
+    CHECK(!exists_file(STATEDIR "/folders"));
+    W.budget = 0;
+    lock_is_free();
+    SRAM_EDGE_END;
+    stub_done();
+}
+
+// A move stopped at any step, the logout's included: nothing moved and no target added, or ended.
+TEST(a_move_stopped_at_any_step_has_moved_nothing) {
+    const char *const argv[] = {"mail", "move", ACCOUNT, "1", "Sent"};
+    unsigned stopped = 0, in_logout = 0;
+    for (unsigned stop = 1; stop < 1000; stop++) {
+        synced();
+        emptied();
+        W.reads_per_step = 1;
+        CHECK(stub_mail_cancel(stop, 5, argv));
+        W.reads_per_step = 0;
+        bool moved = stub_said("mail: message 1 moved here");
+        CHECK_EQ(exists_file(STATEDIR "/folders"), moved);
+        CHECK_EQ(heap_tag_used(HEAP_MAIL), 0);
+        lock_is_free();
+        CHECK_EQ(stub_said("mail: stopped"), !moved);
+        if (moved)
+            break;
+        stopped++;
+        in_logout += strstr(W.imap.log, "LOGOUT") != NULL;
+    }
+    printf("  mail move stopped at %u steps, %u in the logout\n", stopped, in_logout);
+    CHECK(in_logout > 0 && stopped > in_logout && stopped < 900);
+    stub_done();
+}
+
 // `mail move <n>`: the number is the message's UID when the command is typed, not when the server
 // has answered LIST: a list that is renumbered meanwhile (a delete here) doesn't move another one.
 TEST(move_resolves_its_number_before_the_network) {
@@ -4563,6 +4608,8 @@ TEST_MAIN(
     FREED(RUN(entry_sync_progress_and_ctrl_c));
     FREED(RUN(entry_sync_failures_are_the_captures));
     FREED(RUN(entry_move_by_uid));
+    FREED(RUN(entry_move_without_memory_is_refused_before_it_connects));
+    FREED(RUN(a_move_stopped_at_any_step_has_moved_nothing));
     FREED(RUN(move_resolves_its_number_before_the_network));
     FREED(RUN(entry_read_by_uid_renders_under_the_capture));
     FREED(RUN(entry_read_admission_is_said_in_words));

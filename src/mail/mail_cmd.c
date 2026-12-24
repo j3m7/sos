@@ -147,7 +147,8 @@ struct login_job {
     void *work_state;                   // the work's own, freed with the job (HEAP_MAIL)
     void (*work_end)(login_job_t *j, bool cancelled);   // before the job is freed (may be NULL)
     // What is left to do once the connection is closed and its memory free, however the logout went
-    // (set by `work`; NULL: nothing). Not after Ctrl-C.
+    // (set by `work`; NULL: nothing). Not when the job is stopped before that, by Ctrl-C or the
+    // shell's end.
     void (*after)(shell_t *sh, login_job_t *j);
     char pw[MAIL_PASSWORD_MAX + 1];     // until the session has encoded it
     size_t pw_len;
