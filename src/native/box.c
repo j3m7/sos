@@ -9,6 +9,9 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "hardware/structs/accessctrl.h"
+#include "hardware/structs/sau.h"
+#include "hardware/structs/xip_ctrl.h"
 #include "hardware/sync.h"
 #include "pico/multicore.h"
 #include "pico/time.h"
@@ -36,6 +39,7 @@ typedef struct {
     volatile int status;
     const char *volatile bad;           // why the runner ended it
     volatile uint32_t clear_us, run_us;
+    volatile uint32_t sau;              // SAU_CTRL, and its enabled regions from bit 8
     volatile uint32_t head, tail;       // counts of bytes, as Lua's output ring
     char out[OUT_SIZE];
 } box_t;
@@ -64,8 +68,31 @@ static uint32_t out_put(box_t *b, const char *s, uint32_t n) {
     return n;
 }
 
+// Core 1's own attribution unit: on, everything Secure but the boot ROM, as the ROM leaves it. Then
+// Non-secure code reaches neither SRAM nor flash nor PSRAM.
+static bool sau_ok(box_t *b) {
+    uint32_t ctrl = sau_hw->ctrl, regions = 0;
+    bool ok = !(ctrl & M33_SAU_CTRL_ALLNS_BITS);
+    for (uint32_t i = 0; i < (sau_hw->type & 0xff); i++) {
+        sau_hw->rnr = i;
+        __dsb();
+        uint32_t limit = sau_hw->rlar;
+        if (!(limit & M33_SAU_RLAR_ENABLE_BITS))
+            continue;
+        regions |= 1u << i;
+        if ((limit | 31) > 0x7fff)
+            ok = false;
+    }
+    b->sau = ctrl | regions << 8;
+    return ok;
+}
+
 static void box_entry(void *arg) {
     box_t *b = arg;
+    if (!sau_ok(b)) {
+        b->bad = "core 1's SAU lets Non-secure code out of the boot ROM: not started";
+        return;
+    }
     uint64_t t = time_us_64();
     // What the last user left. The rest of the code's range too; the program's own bytes are in.
     memset((void *)(uintptr_t)b->mem.data.start, 0, b->mem.data.end - b->mem.data.start);
@@ -129,7 +156,37 @@ static const core1_kind_t box_kind = {
     .plan = box_plan, .cut = box_cut, .show = box_show, .stop = box_stop,
 };
 
+// What keeps Non-secure code from flash and OTP, whatever it runs (datasheet 10.6.2, 10.6.3, 4.4.5): it
+// may use neither the flash interface, nor the cache's controls, nor OTP, nor the DMA; no write through
+// the flash's window; and core 1 is not forced Non-secure. Read before every program. (OTP's
+// programming registers are for Secure code only in any case: 10.8, "hardwired".) With `sh`: shown.
+static bool chip_ok(shell_t *sh) {
+    const struct {
+        const char *name;
+        uint32_t value, must_be_0;
+    } r[] = {
+        {"ACCESSCTRL.XIP_CTRL", accessctrl_hw->xip_ctrl, 3},        // NSP, NSU
+        {"ACCESSCTRL.XIP_QMI", accessctrl_hw->xip_qmi, 3},
+        {"ACCESSCTRL.XIP_AUX", accessctrl_hw->xip_aux, 3},
+        {"ACCESSCTRL.OTP", accessctrl_hw->otp, 3},
+        {"ACCESSCTRL.DMA", accessctrl_hw->dma, 3},
+        {"ACCESSCTRL.FORCE_CORE_NS", accessctrl_hw->force_core_ns, 2},      // CORE1
+        {"XIP_CTRL.CTRL", xip_ctrl_hw->ctrl, XIP_CTRL_WRITABLE_M0_BITS | XIP_CTRL_MAINT_NONSEC_BITS},
+    };
+    bool all = true;
+    for (unsigned i = 0; i < count_of(r); i++) {
+        bool ok = !(r[i].value & r[i].must_be_0);
+        all = all && ok;
+        if (sh)
+            shell_printf(sh, "%s %s = 0x%03lx, 0 where 0x%03lx\n", ok ? "OK  " : "FAIL", r[i].name,
+                         (unsigned long)r[i].value, (unsigned long)r[i].must_be_0);
+    }
+    return all;
+}
+
 static const char *start(const box_prog_t *p) {
+    if (!chip_ok(NULL))
+        return "the chip's settings would let Non-secure code reach flash or OTP (core1 box check)";
     if (!core1_stack_take())
         return "no memory for core 1's stack";
     core1_mem_want_t want = {.tag = HEAP_HEALTH, .block = sizeof(box_t), .arena = ARENA,
@@ -190,9 +247,9 @@ static void report(shell_t *sh, bool stopped) {
         snprintf(how, sizeof(how), "stopped by someone else");
     } else {
         ok = prog->end == BOX_EXITS && !box->status;
-        snprintf(how, sizeof(how), "exit %d%s, clearing %lu us, running %lu us", box->status,
+        snprintf(how, sizeof(how), "exit %d%s, clearing %lu us, running %lu us, SAU %03lx", box->status,
                  box->status == 99 ? " (IT GOT OUT)" : "", (unsigned long)box->clear_us,
-                 (unsigned long)box->run_us);
+                 (unsigned long)box->run_us, (unsigned long)box->sau);
     }
     bool whole = target_whole();
     shell_printf(sh, "%s %s: %s%s\n", ok && whole ? "OK  " : "FAIL", prog->name, how,
@@ -241,6 +298,11 @@ void box_command(shell_t *sh, int argc, char **argv) {
     if (argc != 1) {
         for (unsigned i = 0; i < box_progs_n; i++)
             shell_printf(sh, "%s%s", box_progs[i].name, i + 1 < box_progs_n ? " " : "\n");
+        return;
+    }
+    if (!strcmp(argv[0], "check")) {
+        if (!chip_ok(sh))
+            shell_job_failed(sh);
         return;
     }
     const box_prog_t *p = NULL;
