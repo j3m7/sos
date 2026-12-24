@@ -844,10 +844,17 @@ static int http_closer(lua_State *L) {
     return 0;
 }
 
+// Push the option's value and return its type: what the table itself holds, no metamethods, so
+// that reading an option never runs a script's code.
+static int opt_get(lua_State *L, int t, const char *name) {
+    lua_pushstring(L, name);
+    return lua_rawget(L, t);
+}
+
 // The string field `name` of table t, or NULL if it's nil. It stays on the stack (which keeps
 // it alive for core 0 to read). No NUL bytes: they'd cut the text short.
 static const char *opt_string(lua_State *L, int t, const char *name) {
-    if (lua_getfield(L, t, name) == LUA_TNIL)
+    if (opt_get(L, t, name) == LUA_TNIL)
         return NULL;
     if (lua_type(L, -1) != LUA_TSTRING)
         luaL_error(L, "'%s' must be a string", name);
@@ -860,7 +867,7 @@ static const char *opt_string(lua_State *L, int t, const char *name) {
 
 static lua_Integer opt_integer(lua_State *L, int t, const char *name, lua_Integer def,
                                lua_Integer min, lua_Integer max) {
-    lua_getfield(L, t, name);
+    opt_get(L, t, name);
     lua_Integer v = def;
     if (!lua_isnil(L, -1)) {
         int ok;
@@ -996,7 +1003,7 @@ static int http_request(lua_State *L, int t, const char *file) {
     const char *content_type = opt_string(L, t, "content_type");
     const char *lines[LUA_HTTP_HEADERS_MAX + 1] = {NULL};
     const char *header_ct = NULL;
-    if (lua_getfield(L, t, "headers") == LUA_TTABLE)
+    if (opt_get(L, t, "headers") == LUA_TTABLE)
         header_lines(L, lua_gettop(L), lines, &header_ct);
     else if (!lua_isnil(L, -1))
         return luaL_error(L, "'headers' must be a table");

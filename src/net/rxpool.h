@@ -20,10 +20,9 @@
 
 // The two functions, declared where lwIP is given them (config/lwipopts.h):
 // sos_ooseq_limit() (TCP_OOSEQ_PBUFS_LIMIT) says how many buffers pcb's out-of-order queue may
-// hold now. sos_ip4_input() (LWIP_HOOK_IP4_INPUT) takes, and frees, a ping from a host whose
+// hold now. sos_ip4_input() (LWIP_HOOK_IP4_INPUT) puts every packet through the filter
+// (net/fw_in.h). Of what that lets in it takes, and frees, a ping from a host whose
 // link address isn't known, after asking for it, and returns 1; 0 leaves the packet to lwIP.
 // The reply to such a ping would sit in its buffer until the address is learned, or for 5 s.
-// It also drops what arrives over Wi-Fi for another interface's address, the tunnel's, or from one
-// in its subnet, except for the DHCP client.
 
 #endif
