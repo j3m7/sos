@@ -412,7 +412,8 @@ sees the stop by itself in all but long C calls. It is built with the contained 
   names no ranges: `core1_kind_t.boxed` is all it says. Its `patience_s` is how long it may ignore
   a stop, and its `cut` is called on core 0 when its task was cut off, with the reason.
 - **"Is it a boxed task's fault?" is asked of the hardware:** core 1, its MPU on, thread mode, and
-  not a late bus fault. No flag says so that could be wrong.
+  not a late bus fault. No flag says so that could be wrong. (A task that runs an unprivileged
+  program says so, and then only faults of the program's are contained: native.md §4.)
 - **The arena can still be run as code.** A window has no region, so the default map's permissions
   hold there. Everything outside core 1's windows and the first region is no-execute.
 - **An address is a write** when the MPU gave it: core 1 may read everything.

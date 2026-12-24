@@ -506,6 +506,12 @@ add_executable(test_core1_stoprule test_core1_stoprule.c ${SOS_ROOT}/src/core/co
 target_include_directories(test_core1_stoprule PRIVATE ${SOS_ROOT}/src)
 add_test(NAME core1_stoprule COMMAND test_core1_stoprule)
 
+# src/native/box_check.c: a native program's MPU table, addresses and frames (native.md §4, §5).
+add_executable(test_box_check test_box_check.c ${SOS_ROOT}/src/native/box_check.c
+    ${SOS_ROOT}/src/core/core1_regions.c)
+target_include_directories(test_box_check PRIVATE ${SOS_ROOT}/src)
+add_test(NAME box_check COMMAND test_box_check)
+
 # src/core/fault_rule.[ch]: which hard faults end only core 1's task, and their text (§5.6).
 add_executable(test_fault_rule test_fault_rule.c ${SOS_ROOT}/src/core/fault_rule.c)
 target_include_directories(test_fault_rule PRIVATE ${SOS_ROOT}/src)
@@ -1319,6 +1325,11 @@ add_test(NAME chat_psram COMMAND test_chat_psram)
 add_executable(test_irc_msg test_irc_msg.c ${SOS_ROOT}/src/irc/irc_msg.c ${SOS_ROOT}/src/shell/termtext.c)
 target_include_directories(test_irc_msg PRIVATE ${SOS_ROOT}/src)
 add_test(NAME irc_msg COMMAND test_irc_msg)
+# src/irc/irc_session.c: the login, PING, the sending rate, against a scripted server.
+add_executable(test_irc_session test_irc_session.c ${SOS_ROOT}/src/irc/irc_session.c ${SOS_ROOT}/src/irc/irc_msg.c
+    ${SOS_ROOT}/src/shell/termtext.c)
+target_include_directories(test_irc_session PRIVATE ${SOS_ROOT}/src)
+add_test(NAME irc_session COMMAND test_irc_session)
 
 # src/ssh/detach.c: detached SSH shells (docs/design/ssh-detach.md): the pool, the ring, attach
 # and cleanup, with the real shell_core.c (its shell_rebind() and friends); commands are faked.
@@ -2735,6 +2746,7 @@ if (TARGET micropython_host)                        # any script: compiler, inte
     sos_fuzz_use(python LINK micropython_host m Threads::Threads)
 endif()
 sos_fuzz(irc_msg ${SOS_ROOT}/src/irc/irc_msg.c ${SOS_ROOT}/src/shell/termtext.c)
+sos_fuzz(irc_session ${SOS_ROOT}/src/irc/irc_session.c ${SOS_ROOT}/src/irc/irc_msg.c ${SOS_ROOT}/src/shell/termtext.c)
 sos_fuzz(words ${SOS_ROOT}/src/shell/words.c ${SOS_ROOT}/src/shell/glob.c)
 sos_fuzz(mail_account ${SOS_ROOT}/src/mail/account.c ${SOS_ROOT}/src/mail/draft.c)
 sos_fuzz(mail_folder ${SOS_ROOT}/src/mail/folder.c ${SOS_ROOT}/src/mail/mutf7.c ${SOS_ROOT}/src/shell/termtext.c

@@ -1,0 +1,4 @@
+  :irc 001 sos :Welcome
+:a!b@c PRIVMSG #a :one
+:a!b@c PRIVMSG #a :two
+:a!b@c PRIVMSG #a :three
