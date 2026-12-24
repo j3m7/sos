@@ -80,6 +80,78 @@ no language, renamed; (2) core 0's side (`lua_host.c` and the shared part of `lu
 (a path on every request). They stay two unless native's is built first, in which case Python's
 `open()` may be better served by its handles. That is looked at when E starts.
 
+### 3.1 Core 1's side: the interface (step 3)
+
+Two new files, `src/script/script_core1.[ch]`, hold everything on core 1 that is a rule of SOS and not
+of a language. **The test of the split: no file of a language names `script_req`**, nor writes
+`script_left` or `script_out_head`; a check in `just lint` keeps it so. They read `script_job` (what was
+started) and what the interface returns.
+
+**Rules of the interface**
+
+- No `lua_State`, no callback into the language, and nothing below it raises or jumps. So a function
+  always gets to its own clean-up, and a language raises only once it is back in its own code.
+- Nothing below it allocates. A payload is returned as a pointer into `script_job.data`, good until the
+  next request; the language copies it.
+- A result is one of `SCRIPT_OK`, `SCRIPT_FAILED` (with the text) and `SCRIPT_STOPPED`. "Stopped" has no
+  text: Lua calls `interrupt()`, Python raises `KeyboardInterrupt`.
+- The text of a failure is `script_ans.error`, good until the next request. A function that makes a
+  request after the one that failed (a clean-up) copies the text first, into a `script_fail_t` of the
+  caller's.
+- Where a stop is looked at stays exactly as it is in each function today, including where it isn't
+  (between the pieces of a write).
+
+**What goes below it**
+
+| Group | Functions | The rule it holds |
+|---|---|---|
+| Transport | send a request and wait; write output | the counters and barriers, the wake, what the load accounting is told |
+| Stop and time | stop asked; a beat; wait until a time | a wait isn't busy; a tick's length at a time |
+| Paths | resolve against the script's directory; does it fit | the length limit |
+| Files | read a piece, with the mark; read a piece to run; write whole; copy; rename; remove; make a directory; stat; exists; list a page; let go of a list | a piece to run carries the first piece's mark; the kinds of a write's piece; a failed copy is removed |
+| HTTP | start; next piece; close; download to a file | `.part` only as a new file, renamed over the old one, kept if the old one is gone; which statuses go to the file; a request left open is dropped |
+| Asking core 0 | log, time, zone, reboot, wall, time sync, random, hash, tables, scan, resolve, ping, standard input, a question, the screen, mail | how each fills the request; where a text is cut |
+| The job | its result; the prompt's hand-over (wait for a line, a Tab or the end; done) | the order of the writes core 0 relies on |
+
+**What stays in `lua_core1.c`:** the bindings with their argument checks and messages, the hook and the
+running thread, the libraries, `require`'s search, the timers' table, loading and running, the errors'
+texts, `sos.fault`. An HTTP body kept in memory grows in Lua's buffer, piece by piece, so its loop is
+Lua's; the loop to a file isn't.
+
+**Two places need care**
+
+- *An error while a request is open.* `http_open` moves below the interface. Lua's to-be-closed guard
+  stays, and calls the close, which does nothing when none is open.
+- *A timer's wait* looks at the stop once more when its time has come, and `sos.sleep` doesn't. The
+  shared wait does as `sos.sleep`; the timers ask again after it.
+
+**Statics.** `script_left`, `script_req`, `script_out_head` and `http_open` are marked
+`CORE1_STATIC_SCRIPT`, a part of its own in core 1's section, between the runner's and Lua's, each
+8-byte aligned. The MPU's plan takes the section as one span, so it doesn't change. `start_job()` clears
+this part and then the language's own, which `script_lang_t` names, before it sets up anything of the
+new job. A static that both languages use and that is still marked as Lua's would keep the last job's
+value; the reviewer looks for one.
+
+**What doesn't move in this step:** `lua_mem.c`. `script_lang_t` already asks each language what
+memory it wants. Which parts are common is seen when Python's allocator is there to compare.
+
+**Proof.** The machine code changes here, unlike in steps 1 and 2, and no host test compiles
+`lua_core1.c` today. So:
+
+1. *First, a pull request of its own, before any code moves:* a host test that runs `lua_core1.c` with a
+   core 0 that answers inside the wake. It records every request, field by field, with its payload, and
+   all output and errors, for scripts that call each `sos` function, each refusal, and a stop and a
+   failure at every request.
+2. *Then the move,* with that record the same before and after, but for fields a request doesn't use
+   (today they hold what an earlier request left; core 0 must not read them, and the test says which
+   are used by each kind).
+3. The same test, against `script_core1.c` alone, stays: it is where Python's rules are tested too.
+4. On dev-3: the Lua tests, smoke, the hostile scripts of lua-arena.md §5.6 (this is code that runs
+   under the MPU), and times before and after for printing, small requests and reading a file. The
+   functions sit in another file afterwards, so the compiler may no longer inline them, and a list of
+   hot functions in the linker script has to name the new file. *Stop if* any of the three is more than
+   3 % slower and placement doesn't mend it.
+
 ## 4. The interpreter
 
 - **Version:** v1.29.0 (tag commit 0fd6c573). Licence MIT, and BSD-3-Clause for the regular
