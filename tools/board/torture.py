@@ -307,7 +307,10 @@ class Worker(threading.Thread):
         self.r.log(self.name, text)
 
     def count(self, **what):
-        self.phase.count(self.lane, **what)
+        """Work done while every worker was at it: a shift's last checks end one by one, and count
+        neither here nor in the phase's seconds."""
+        if not self.over.is_set():
+            self.phase.count(self.lane, **what)
 
     # the frame of every lane
     def run(self):
@@ -735,7 +738,7 @@ class SftpLane(Worker):
             want = self.model.files[f]
             self.match([] if hashlib.sha256(got).digest() == hashlib.sha256(want).digest() else
                        [f"{f}: {len(got)} bytes came back, other than the {len(want)} sent"], "get")
-            self.count(down=len(got), down_s=secs)
+            self.count(down=len(got), down_s=secs, downs=1)
 
     def verify(self):
         self.match(self.listing(), "ls")
@@ -767,7 +770,7 @@ class SftpLane(Worker):
         name, data = self.model.free_name(self.rng, "b", ".bin"), self.data()
         secs, _ = self.do([f"put {self.local(data)} {self.path(name)}"])
         self.model.files[name] = data
-        self.count(up=len(data), up_s=secs, ops=1)
+        self.count(up=len(data), up_s=secs, ups=1, ops=1)
         self.fetch_and_compare([name])
 
     def operation(self):
@@ -1014,6 +1017,7 @@ class Run:
         self.stop = threading.Event()       # the run ends
         self.frozen = threading.Event()     # ... at once: no worker sends another line
         self.slot_lost = self.abandoned = False
+        self.full = 0                       # connections refused with every session in use
         self.lock = threading.Lock()
         self.hard = self.couldnt = None
         self.interrupted = False
@@ -1117,8 +1121,13 @@ class Run:
             got = opener(user)
             failed = False
             return got
+        except boardio.Error:                   # lost after its login (scp)
+            failed = False
+            raise
         except LoginRefused as e:
             failed = e.kind != "all"            # the board doesn't count that one
+            if not failed:
+                self.full += 1
             self.log("run", f"{user}: connection refused ({e.kind}): {e}")
             raise
         finally:
@@ -1363,9 +1372,7 @@ class Run:
                     shift_ends = True
                 else:
                     shift_ends = False
-                t = self.clock.now()
                 self.dismiss(crew)          # with a last check of each worker's files
-                phase.seconds += self.clock.now() - t
                 shift += 1
                 if shift_ends:
                     break
@@ -1463,7 +1470,7 @@ class Run:
         self.last_minute = now
         p = self.phase
         s = p.samples[-1] if p.samples else {}
-        rates = ", ".join(f"{lane} {label} {every:.0f} {unit}" for lane, label, unit, _, every in p.rates())
+        rates = ", ".join(f"{lane} {label} {every:.0f} {unit}" for lane, label, unit, _, every, _ in p.rates())
         print(f"{(now - self.t0) / 60:4.0f} min  level {p.level} {p.name}: {rates or 'starting'}; heap "
               f"{s.get('heap_used', '-')} in use, largest block {s.get('heap_largest', '-')}"
               + (f", PSRAM {s['psram_used']}" if "psram_used" in s else "")
@@ -1524,7 +1531,7 @@ class Run:
                 "kind": self.kind, "seed": self.seed, "mode": "quick" if self.a.quick else "default",
                 "users": self.users, "began": self.began, "minutes": (self.clock.now() - self.t0) / 60,
                 "load": load, "limits": self.limits, "fail_total": self.fails.failed, "max_failed": self.a.max_failed,
-                "fail_most": self.fails.most, "failures": self.failures, "phases": self.phases,
+                "fail_most": self.fails.most, "full": self.full, "failures": self.failures, "phases": self.phases,
                 "warnings": self.warnings, "log_missed": self.monitor.logs.missed, "notes": self.notes}
 
     def cleanup(self):
@@ -1542,7 +1549,12 @@ class Run:
             return
         try:
             for u in self.users:
-                self.monitor.ask(f"rm -r {home_path(u, '', TOP)}", 600)
+                home = home_path(u, "", TOP)
+                self.monitor.ask(f"rm -r {home}", 600)
+                there = self.monitor.ask(f"ls -A {home}")
+                self.log("run", f"{home} after its removal: {there.strip()[:100]!r}")
+                if not re.search(r"no such|not found", there, re.I):
+                    self.note(f"{home} couldn't be removed: {there.strip()[:200]!r}")
         except (boardio.Error, OSError) as e:
             self.note(f"cleanup: {e}")
 
@@ -1616,6 +1628,10 @@ def main(argv=None):
     if console:
         console.over.set()
         console.join(3)
+        size = os.path.getsize(os.path.join(out, "console.log"))
+        with open(os.path.join(out, "report.md"), "a") as f:
+            f.write(f"\nThe console's capture: {size} bytes. A locked console may hold back what it would print, "
+                    "so little there is no proof that nothing happened.\n")
     with open(os.path.join(out, "report.md")) as f:
         print(f.readline().lstrip("# ").rstrip())
     for what, who, text in run.failures[:10]:

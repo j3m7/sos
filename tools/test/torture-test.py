@@ -451,7 +451,7 @@ def normal():
     check(set(r.phases[2].lanes) == {"files", "sftp"}, "both lanes at once at level 2")
     check(b.fail_most < 10 and b.turned_away == 0, f"{b.fail_most} failed connections counted by the board")
     check(not any(tt.TOP in p for p in b.files) and not b.sessions, "nothing left on the board")
-    check("Against level 1" in text and "largest free block" in text and text.startswith("# Torture run on fake: PASS"),
+    check("against level 1" in text and "largest free block" in text and text.startswith("# Torture run on fake: PASS"),
           "the report")
     with open(os.path.join(out, "samples.csv")) as f:
         check(len(f.readlines()) > 3, "samples.csv")
@@ -737,6 +737,23 @@ def parts():
           tl.refusal("tar: not enough memory: needs 9 KB") == "memory" and
           tl.refusal("cp: the card is full") == "full" and tl.refusal("copied 5 bytes") is None, "refusals")
     check(tl.JOBS_RE.search("sha256sum: too many background jobs (6 on the board)").group(2) == "6", "jobs refusal")
+    p = tl.Phase(2, "x", 2)
+    for free, block, shell, sftp in ((129, 34, "fits;", "several pieces"), (300, 200, "fits;", "in all) fits."),
+                                     (60, 20, "several pieces", "doesn't fit")):
+        p.samples = [{"heap_free": free * 1024, "heap_largest": block * 1024}]
+        a, b = tl.room_words(p).split("With those two, ")[1].split("; ")
+        check(shell in a + ";" and sftp in b, f"room at {free} KB, block {block}: {a}; {b}")
+    # a figure from too few isn't compared, and the harness's own log lines are set apart
+    one, two = tl.Phase(1, "a", 1), tl.Phase(2, "b", 2)
+    for ph, ops, arch in ((one, 20, 3), (two, 40, 19)):
+        ph.seconds = 60.0
+        ph.count("files", ops=ops, archives=arch, step_s=60.0)
+    facts = dict.fromkeys(("board", "verdict", "reason", "image", "kind", "seed", "mode", "began", "load",
+                           "fail_total", "max_failed", "fail_most", "full"), "x")
+    facts.update(users=["a"], minutes=2, limits=[], failures=[], phases=[one, two], log_missed=0, notes=[], warnings=[
+        "auth.log: err sshd: SSH connection from 10.0.0.1:1 rejected: all 3 sessions in use", "kern.log: err sd: bad"])
+    text = tl.report(facts)
+    check("| 200 % |" in text and "too few (3 and 19)" in text and "1 new warnings or errors, and 1 that" in text, text)
     r = tl.LogReader()
     check(r.new("a", "1\n2\n3", first=True) == [] and r.new("a", "2\n3\n4") == ["4"] and r.new("a", "2\n3\n4") == [], "log lines")
     check(r.new("a", "8\n9") == ["8", "9"] and r.missed == 1, "log lines that went by")

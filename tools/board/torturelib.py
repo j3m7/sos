@@ -269,15 +269,15 @@ class Phase:
             self.refusals[(lane, reason, expected)] += 1
 
     def rates(self):
-        """[(lane, figure, unit, for one worker, for all of them)]. One worker's rate is over the
+        """[(lane, figure, unit, for one worker, for all of them, how many it is from)]. One worker's rate is over the
         seconds its own steps took; all of them together, over the phase."""
         out = []
         for lane, c in sorted(self.lanes.items()):
-            for key, label, unit, scale in RATES:
+            for key, label, unit, scale, of in RATES:
                 busy = c[key + "_s"] if key + "_s" in c else c["step_s"]
                 if c[key] and busy > 0 and self.seconds > 0:
                     out.append((lane, label, unit, c[key] * scale / busy,
-                                c[key] * scale / self.seconds))
+                                c[key] * scale / self.seconds, c[of]))
         return out
 
     def least(self, key):
@@ -298,8 +298,12 @@ class Phase:
         return r
 
 
-RATES = (("ops", "file operations", "a minute", 60.0), ("archives", "archives", "a minute", 60.0),
-         ("up", "upload", "KB/s", 1 / 1024), ("down", "download", "KB/s", 1 / 1024))
+RATES = (("ops", "file operations", "a minute", 60.0, "ops"), ("archives", "archives", "a minute", 60.0, "archives"),
+         ("up", "upload", "KB/s", 1 / 1024, "ups"), ("down", "download", "KB/s", 1 / 1024, "downs"))
+ENOUGH = 10                                 # fewer than this many say nothing beside another figure
+# What the harness brings about itself: it kills clients, and may be back before the board has
+# freed their places.
+OWN_DOING_RE = re.compile(r"client disconnected: connection reset|rejected: all \d+ sessions in use")
 
 
 def pause_row(first, now):
@@ -318,10 +322,17 @@ def room_words(phase):
     free, block = phase.least("heap_free"), phase.least("heap_largest")
     if free is None:
         return "no reading of the heap"
-    parts = [f"one more {n} ({need} KB) " + ("fits" if free >= need * 1024 else "doesn't fit")
-             for n, need in NEEDS]
+    parts = []
+    for n, need in NEEDS:
+        if free < need * 1024:
+            fits = "doesn't fit"
+        elif block < need * 1024:
+            fits = "fits only in several pieces: more than the largest free block"
+        else:
+            fits = "fits"
+        parts.append(f"one more {n} ({need} KB in all) {fits}")
     return (f"no reading of the heap showed less than {kb(free)} free, or a largest free block under "
-            f"{kb(block)}; a dip between two readings isn't seen. By the total alone, " + ", ".join(parts) + ".")
+            f"{kb(block)}; a dip between two readings isn't seen. With those two, " + "; ".join(parts) + ".")
 
 
 def report(run):
@@ -337,9 +348,10 @@ def report(run):
             "has no core 1 work and no cron yet.", ""]
     out += ["## Limits found", "", "| Limit | Found |", "|---|---|"]
     out += [f"| {k} | {v} |" for k, v in f["limits"]]
-    out += ["", f"SSH connections that ended without a login: {f['fail_total']} (the run "
+    out += ["", f"SSH connections that failed as the board counts them: {f['fail_total']} (the run "
             f"ends itself at {f['max_failed']}). Each counted twice, as the board may, at most {f['fail_most']} "
             f"in 60 s; the harness stays under {FailCount.LIMIT}, the board refuses an address at 30.",
+            f"Refused because every session was in use, which it doesn't count: {f['full']}.",
             "", "Not told apart: over SFTP the board answers most refusals, memory among them, with a "
             "plain \"Failure\", listed as an unexpected answer. Memory not given back after a refusal "
             "shows only at the pauses.", ""]
@@ -352,15 +364,17 @@ def report(run):
                 f"without the pauses, {len(p.samples)} samples.", ""]
         rates = p.rates()
         if rates:
-            out += ["| Lane | Figure | One worker | All | Against level 1 |", "|---|---|---|---|---|"]
-            for lane, label, unit, one, every in rates:
-                was = base.get((lane, label))
+            out += ["| Lane | Figure | From | One worker | All | One worker against level 1 |",
+                    "|---|---|---|---|---|---|"]
+            for lane, label, unit, one, every, n in rates:
+                was, of = base.get((lane, label), (0, 0))
                 if p.level == 1:
-                    base[(lane, label)] = one
-                rel = f"{one / was * 100:.0f} %" if was and p.level != 1 else "-"
-                out.append(f"| {lane} | {label} | {one:.1f} {unit} | {every:.1f} {unit} | {rel} |")
+                    base[(lane, label)] = (one, n)
+                rel = "-" if not was or p.level == 1 else \
+                    f"{one / was * 100:.0f} %" if min(n, of) >= ENOUGH else f"too few ({of} and {n})"
+                out.append(f"| {lane} | {label} | {n} | {one:.1f} {unit} | {every:.1f} {unit} | {rel} |")
             out.append("")
-        out += [f"Room: {room_words(p)}", "", "| Every 30 s and at the pauses | Worst |", "|---|---|",
+        out += [f"Room: {room_words(p)}", "", "| At the readings, 30 s and more apart, and the pauses | Worst |", "|---|---|",
                 f"| heap free | {kb(p.least('heap_free'))} |",
                 f"| largest free block | {kb(p.least('heap_largest'))} |"]
         if p.least("psram_free") is not None:
@@ -392,7 +406,13 @@ def report(run):
             out.append("")
     out += ["## The log", ""]
     if f["warnings"]:
-        out += [f"{len(f['warnings'])} new warnings or errors:", "", "```"] + f["warnings"][:60] + ["```"]
+        own = [x for x in f["warnings"] if OWN_DOING_RE.search(x)]
+        other = [x for x in f["warnings"] if x not in own]
+        out += [f"{len(other)} new warnings or errors, and {len(own)} that the harness brings about itself "
+                "(clients killed, and back before the board had freed their places)."]
+        for what, lines in (("New", other), ("Its own", own)):
+            if lines:
+                out += ["", f"{what}:", "", "```"] + lines[:40] + ["```"]
     else:
         out.append("No new warning or error.")
     if f["log_missed"]:
