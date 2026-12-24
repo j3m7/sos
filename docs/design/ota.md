@@ -271,13 +271,16 @@ that starts. So `update` accepts one shape only, the one our build makes:
 
 - a loop of two blocks: the first within the first 4 KB, the second the signed image definition,
   which ends the file;
-- in the second, in this order: IMAGE_TYPE, VECTOR_TABLE (the image's first byte), ENTRY_POINT
-  (equal to the table's first two words), one LOAD_MAP covering the image from its first byte to
-  the block without a gap, HASH_DEF, SIGNATURE, HASH_VALUE;
+- in the second, in this order: IMAGE_TYPE (with the extra security bit picotool sets when it
+  signs), VECTOR_TABLE (the image's first byte), ENTRY_POINT (equal to the table's first two words),
+  LOAD_MAP, HASH_DEF, SIGNATURE, HASH_VALUE. An unsigned build's has no table, entry or signature;
+- the LOAD_MAP's one or two entries (flash, then the initialised data) follow each other from the
+  image's first byte to the block, without a gap;
 - HASH_DEF counts every word before SIGNATURE.
 
-Anything else is refused. A test runs this on the `sos.bin` just built, so that a picotool that
-writes another shape is noticed; the shape of an unsigned build is still to be read.
+So the hash is the SHA-256 of the file's first bytes, up to SIGNATURE. `src/core/updimg.c` checks
+this shape from the file's first and last bytes. Anything else is refused. A test runs this on the
+`sos.bin` just built, so that a picotool that writes another shape is noticed.
 
 The parser reads a file from outside. `bootkey.c` has a fuzzer (`tests/fuzz_bootkey.c`); what is
 added for the signature, the shape and the trial flag joins it.

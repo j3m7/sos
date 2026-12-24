@@ -838,6 +838,10 @@ add_test(NAME history COMMAND test_history)
 add_executable(test_slot test_slot.c ${SOS_ROOT}/src/core/slot.c)
 target_include_directories(test_slot PRIVATE ${SOS_ROOT}/src)
 add_test(NAME slot COMMAND test_slot)
+# src/core/updimg.c: the images `update install` takes.
+add_executable(test_updimg test_updimg.c ${SOS_ROOT}/src/core/updimg.c)
+target_include_directories(test_updimg PRIVATE ${SOS_ROOT}/src)
+add_test(NAME updimg COMMAND test_updimg)
 add_test(NAME slots_agree COMMAND ${CMAKE_COMMAND} -DROOT=${SOS_ROOT}
          -P ${CMAKE_CURRENT_SOURCE_DIR}/slots_test.cmake)
 
@@ -2443,6 +2447,7 @@ if (TARGET wolfcrypt_host)                          # what anyone can send to th
     sos_fuzz_use(wg LINK wolfcrypt_host)
 endif()
 sos_fuzz(bootkey ${SOS_ROOT}/src/core/bootkey.c)    # an image's metadata blocks (F205, #547)
+sos_fuzz(updimg ${SOS_ROOT}/src/core/updimg.c ${SOS_ROOT}/src/core/bootkey.c)   # `update install`'s images
 sos_fuzz(terminal ${SOS_ROOT}/src/shell/keys.c ${SOS_ROOT}/src/shell/termtext.c)
 if (TARGET lua_host)                                # sos.json.decode: what HTTPS servers send
     sos_fuzz(json ${SOS_ROOT}/src/lua/lua_json.c)
