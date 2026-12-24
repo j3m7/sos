@@ -1843,14 +1843,35 @@ TEST(a_question_taken_over_is_cancelled_as_ctrl_c_does) {
     CHECK(shell_question_cancel(&sh, on_answer, "root/2 took over 'x'"));
     CHECK_EQ(n_cancelled, 1);
     CHECK_EQ(n_answers, 0);
-    CHECK(sh.ask.fn == NULL);
+    CHECK(sh.ask.fn != on_answer);
     CHECK_EQ(sh.le.len, 0u);
-    CHECK(strstr(fake.out, "root/2 took over 'x'\ncancelled\nsos> ") != NULL);
-    CHECK(strstr(fake.out, "abc") == NULL);
+    CHECK(strstr(fake.out, "root/2 took over 'x'\ncancelled\nEnter goes on: ") != NULL);
     CHECK(!shell_question_cancel(&sh, on_answer, "again"));     // nothing left to take
+    // The rest of what was being typed is neither shown, nor run, nor remembered.
     int ran = n_executed;
-    type("\r");
-    CHECK_EQ(n_executed, ran);                  // the next line is a command again, not an answer
+    type("def\r");
+    CHECK_EQ(n_executed, ran);
+    CHECK_EQ(n_answers, 0);
+    CHECK(strstr(fake.out, "abc") == NULL && strstr(fake.out, "def") == NULL);
+    CHECK(memmem(sh.line, sizeof(sh.line), "ef", 2) == NULL);   // nor kept
+    type("\x1b[A\r");
+    CHECK_EQ(n_executed, ran);
+    type("say hi\r");
+    CHECK_EQ(n_executed, ran + 1);              // the next line is a command again
+    // An answer half typed goes the same way; with nothing typed the prompt is back at once.
+    start_ask(&io_plain);
+    shell_ask(&sh, "Name: ", false, on_answer, NULL);
+    type("rm notes");
+    CHECK(shell_question_cancel(&sh, on_answer, "root/2 took over 'x'"));
+    ran = n_executed;
+    type(".txt\r");
+    CHECK_EQ(n_executed, ran);
+    CHECK(sh.ask.fn == NULL);
+    start_ask(&io_plain);
+    shell_ask(&sh, "Name: ", false, on_answer, NULL);
+    CHECK(shell_question_cancel(&sh, on_answer, "root/2 took over 'x'"));
+    CHECK(sh.ask.fn == NULL);
+    CHECK(strstr(fake.out, "root/2 took over 'x'\ncancelled\nsos> ") != NULL);
 }
 
 TEST(a_timed_line_whose_question_is_taken_prints_no_timing_line) {
@@ -7428,9 +7449,11 @@ TEST(a_question_taken_over_leaves_a_search_and_hides_the_typed_line) {
     CHECK(shell_question_cancel(&sh, on_repl, "root/2 took over 'lua'"));
     CHECK(!sh.hist.search.on && sh.hist.pos == -1);
     CHECK_EQ(sh.le.len, 0u);
-    CHECK(sh.ask.fn == NULL || sh.ask.fn == on_repl);   // on_repl hears NULL and does not ask again
-    CHECK(strstr(fake.out, "\r\x1b[K\r\nroot/2 took over 'lua'\r\nsos> ") != NULL ||
-          strstr(fake.out, "\r\x1b[Kroot/2 took over 'lua'\r\nsos> ") != NULL);   // erased, then the note
+    CHECK(sh.ask.fn != on_repl);                        // on_repl hears NULL and does not ask again
+    CHECK(strstr(fake.out, "\r\x1b[K\r\nroot/2 took over 'lua'\r\nEnter goes on: ") != NULL ||
+          strstr(fake.out, "\r\x1b[Kroot/2 took over 'lua'\r\nEnter goes on: ") != NULL);
+                                                        // erased, then the note
+    type("\r");
     CHECK(strstr(fake.out, "^C") == NULL);
     CHECK(strstr(fake.out, "sos> ") != NULL);           // the shell's own prompt, below the note
     CHECK(strstr(fake.out, "reverse-i-search)'x': \r\n") == NULL);
@@ -7913,6 +7936,20 @@ TEST(a_stopped_jobs_question_is_taken_over_too) {
     CHECK_HAS("console took over 'ask'\n");
     CHECK_HAS("[1] failed: ask\n");
     CHECK_EQ(bg_used(&sh), 0);
+    // While a line runs into a file or a filter: the note is for the terminal.
+    type("ask &\r");
+    idle(2);
+    job_steps = 5;
+    clear_out();
+    type("job > /out.txt\r");
+    CHECK(shell_question_cancel(&sh, fake_answer, "console took over 'ask'"));
+    idle(8);
+    CHECK_HAS("console took over 'ask'\n");
+    CHECK(strstr(tee_card, "took over") == NULL && strstr(tee_card, "cancelled") == NULL);
+    CHECK(strstr(tee_card, "step") != NULL);
+    idle(3);
+    CHECK_EQ(bg_used(&sh), 0);
+    shell_end(&sh);
 }
 
 // For Lua's prompt and chat (shell.h): a question or job is found in the foreground or in a
@@ -8018,10 +8055,105 @@ TEST(one_question_at_a_time_over_the_real_shell_list) {
     CHECK(shell_question_holder(SHELL_QUESTIONS(asking)) == &other);
     clear_out();
     CHECK(shell_question_taken(&sh, "demo", SHELL_QUESTIONS(asking)));
-    CHECK_HAS("demo: busy: alice/2 has a question open: try again when it is answered\n");
+    CHECK_HAS("demo: busy: alice/2 has a question open: try again when it is answered (or taken "
+              "over: in 5:00 it has been open for 5 minutes)\n");
     shell_end(&other);                          // ended: the question went with it
     CHECK(!shell_question_taken(&sh, "demo", SHELL_QUESTIONS(asking)));
     shell_forget(&other);
+    shell_end(&sh);
+}
+
+// An ordinary user's question goes by its age, wherever it waits and whatever is typed meanwhile
+// (permissions.md §9): 5 minutes after its flow began, anyone who asks takes its place, once; and
+// a user never takes root's.
+static void form_step(shell_t *s, char *answer, void *arg);
+static const shell_answer_fn form[] = {form_step};
+static int form_dropped;
+
+static void form_step(shell_t *s, char *answer, void *arg) {
+    if (answer)
+        shell_ask(s, "Next: ", false, form_step, arg);      // the flow goes on
+    else
+        form_dropped++;
+}
+
+static bool form_start(shell_t *s) {
+    if (shell_question_taken(s, "demo", SHELL_QUESTIONS(form)))
+        return false;
+    shell_ask(s, "First: ", false, form_step, NULL);
+    return true;
+}
+
+TEST(a_users_question_goes_by_its_age) {
+    enum { MINUTE = 60000000 };
+    static shell_t alice, bob;
+    static fake_t afake, bfake;
+    start(&io_admin);                           // the console: root
+    memset(&afake, 0, sizeof(afake));
+    memset(&bfake, 0, sizeof(bfake));
+    shell_init(&alice, &io_noterm, &afake);
+    shell_set_user(&alice, 1000, "alice");
+    alice.slot = 2;
+    shell_init(&bob, &io_noterm, &bfake);
+    shell_set_user(&bob, 1001, "bob");
+    bob.slot = 3;
+    fake_now_us = 1000ull * MINUTE;
+    form_dropped = 0;
+    // Alice answers a question every minute, and the next one comes: the flow is what ages.
+    CHECK(form_start(&alice));
+    for (int i = 0; i < 4; i++) {
+        fake_now_us += MINUTE;
+        type_in(&alice, &afake, "x\r");
+        CHECK(alice.ask.fn == form_step);
+    }
+    CHECK(!form_start(&bob));
+    CHECK(!form_start(&sh));                    // root waits as well
+    CHECK_HAS("(or taken over: in 1:00 it has been open for 5 minutes)");
+    fake_now_us += MINUTE;
+    CHECK(form_start(&bob));                    // another user takes it
+    CHECK(alice.ask.fn == NULL && bob.ask.fn == form_step);
+    CHECK_EQ(form_dropped, 1);
+    type_in(&alice, &afake, "");
+    CHECK(strstr(afake.out, "bob/3 took over 'demo': it was open for 5 minutes; its question is "
+                            "dropped") != NULL);
+    // Bob's is new: its time starts now, for alice as for root.
+    CHECK(!form_start(&alice));
+    fake_now_us += 5ull * MINUTE;
+    CHECK(form_start(&sh));                     // root takes it
+    CHECK(bob.ask.fn == NULL && sh.ask.fn == form_step);
+    // Root's own is no user's to take, however old.
+    fake_now_us += 60ull * MINUTE;
+    CHECK(!form_start(&bob));
+    CHECK(!form_start(&alice));
+    CHECK(sh.ask.fn == form_step);
+    type("\x03");
+    CHECK_EQ(form_dropped, 3);
+    // In a stopped background job, her prompt used for other things: it ages all the same, and
+    // `fg` in between doesn't make it new.
+    static const shell_answer_fn asking[] = {fake_answer};
+    for (int fg = 0; fg < 2; fg++) {
+        type_in(&alice, &afake, "ask &\r");
+        for (int i = 0; i < 3; i++)
+            type_in(&alice, &afake, "");
+        CHECK(alice.ask.fn == NULL && shell_question_pending(&alice, fake_answer));
+        fake_now_us += 3ull * MINUTE;
+        type_in(&alice, &afake, fg ? "fg\r" : "say on\r");
+        for (int i = 0; i < 4; i++)
+            type_in(&alice, &afake, "");
+        CHECK_EQ(alice.ask.fn == fake_answer, fg);
+        fake_now_us += 1ull * MINUTE;
+        CHECK(shell_question_taken(&bob, "demo", SHELL_QUESTIONS(asking)));
+        fake_now_us += 1ull * MINUTE;
+        CHECK(!shell_question_taken(&bob, "demo", SHELL_QUESTIONS(asking)));
+        CHECK(!shell_question_pending(&alice, fake_answer));
+        CHECK(!strcmp(bob.question_cmd, "demo"));
+        for (int i = 0; i < 4; i++)
+            type_in(&alice, &afake, "");
+    }
+    shell_end(&alice);
+    shell_forget(&alice);
+    shell_end(&bob);
+    shell_forget(&bob);
     shell_end(&sh);
 }
 
@@ -11064,6 +11196,7 @@ TEST_MAIN(
     RUN(killing_a_stopped_job_cancels_its_question);
     RUN(ctrl_z_stops_the_foreground_job_bg_and_fg_resume_it);
     RUN(one_question_at_a_time_over_the_real_shell_list);
+    RUN(a_users_question_goes_by_its_age);
     RUN(a_full_table_of_shells_leaves_the_last_one_out_of_the_list);
     RUN(ctrl_z_at_the_cap_leaves_the_job_running);
     RUN(fg_of_a_job_that_asked_as_it_ended_closes_its_line);
