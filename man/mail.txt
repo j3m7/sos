@@ -132,8 +132,9 @@ DESCRIPTION
 
     The commands that read the card ('list', 'read', 'save', 'flag',
     'delete', 'move') take the folder as the server or 'mail folders' shows
-    it, with '/' or '.' between levels. A name that joins the levels with
-    another delimiter the server uses (':', say) isn't found.
+    it. A sync keeps the server's list of folders on the card, which says
+    how the server joins the levels of a name ('/', '.', ':'); before the
+    first one only '/' and '.' are understood.
 
     'mail save <name> <n> <part> [<folder>]' writes one part of message n
     (an attachment, by the part number 'mail read' lists) to
@@ -217,14 +218,28 @@ THE READER
         g              the same, to everyone it went to ('mail reply -a')
         m              write a new message: a draft as 'mail compose'
                        makes it, in the editor (also in an empty folder)
+        c              the account's folders (below)
         Tab            the next unread message
-        h, ?           the keys, on the bottom line
+        h, ?           a page of the keys; q goes back
         q              leave the reader (it stops a sync, a move or a
                        reply's making; during a send it ends the send and
                        says, as the screen comes back, whether the message
                        was sent, may have been sent or was not sent, and
                        whether the draft is kept; Ctrl-C says the same
                        and stays)
+
+    The status row says how many messages on the card are unread, when it
+    has nothing else to say.
+
+    c lists the folders: how many messages of each are on the card, unread
+    first, then in all, or 'not synced'; the name; and its use (sent,
+    trash). INBOX comes first, then the folders on the card, then the
+    server's others. The names are from the last sync, so this works
+    offline. Enter or Right opens the folder in the list, $ opens it and
+    syncs it, / finds a name, Left or q goes back. A folder that is on the
+    card but not in the server's list opens too, but $ is refused ('sync
+    INBOX first': that brings the list up to date); one that the server
+    no longer has can only be read, as no change to it could be sent.
 
     Saving the draft (Ctrl-S) and leaving the editor (Ctrl-Q) asks what to
     do with it, in the bottom row, as 'mail send' does after building the
@@ -257,8 +272,9 @@ THE READER
     / finds) except these, which are the reader's: Left goes back to the
     list; d, N, F, s, r, g and m act on the message and return to the list
     (r, g and m then open the editor, so the message is closed first); $
-    returns to the list and syncs the folder; J and K read the next and
-    the previous message; h lists the keys that apply. A
+    returns to the list and syncs the folder; c returns to it and lists
+    the folders; J and K read the next and the previous message; h opens
+    the page of keys. A
     key that can't act says why in the status row ('deleted: u undeletes',
     'not on the card: $ fetches it'), and nothing is printed; what a sync
     or a move says (its report, 'busy: a mail command is running in

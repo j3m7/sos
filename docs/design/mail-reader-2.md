@@ -1,6 +1,6 @@
 # The mail reader, phase 2: folders, tags, limit (design note, #967)
 
-Status (2026-12-23): **decided, nothing built yet.** The user took the five choices of §1 as
+Status (2026-12-23): **decided; the folders (§2, §3, §7: the first of §9) are built.** The user took the five choices of §1 as
 recommended. Phase 1 is [mail-reader.md](mail-reader.md); the card's files are
 [email-sync.md](email-sync.md) §4 to §6a. Read from main 4eccc513. Figures marked *est.* are not
 measured.

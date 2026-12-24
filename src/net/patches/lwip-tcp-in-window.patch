@@ -1,8 +1,11 @@
-# SOS patch to lwIP's src/core/tcp_in.c: two fixes from lwIP's master branch, made after the 2.2.1
+# SOS patch to lwIP's src/core/tcp_in.c: four fixes from lwIP's master branch, made after the 2.2.1
 # release that pico-sdk 2.3.1 pins, carried here as upstream committed them until an lwIP release,
-# and an SDK that ships it, has both. Applied at configure time by cmake/lwip_patch.cmake, which
+# and an SDK that ships it, has them, and two changes of SOS's own. Applied at configure time by cmake/lwip_patch.cmake, which
 # refuses to build if tcp_in.c is not the exact file this was made against.
 #
+#   3d896ba0a37f (2026-06-16): reading an option byte past the segment's options gives 0.
+#   6a3a9442077b (2026-11-16): the ACK that ends a handshake must have a sequence number in the
+#     receive window.
 #   3b94c1abb752ae416be47452b9c8c4a62a7eba22 (2026-11-16): an out-of-order segment is trimmed
 #     to the receive window before it is queued (a FIN past the window's edge is dropped from
 #     it), as segments added behind it already were.
@@ -10,17 +13,77 @@
 #     merged into an in-order segment that already fills the receive window; it stays queued
 #     until the window has moved on.
 #
-# Both hunks are upstream's code unchanged; only their line numbers differ from the commits
-# (the pinned file is 21 lines shorter above them). Upstream's tests for them are in its
-# test/unit/tcp/test_tcp_oos.c; SOS's are in tests/test_lwip_tcp_in.c, on the real lwIP with
+# SOS's own, marked "Changed by SOS" (lwIP's master has neither, 2026-12-23):
+#   - the segment size is set by the handshake's first SYN only, and holds for the connection.
+#   - the persist timer stops when an acknowledgement leaves nothing to send.
+#
+# The upstream hunks are its code unchanged; only their line numbers differ from the commits.
+# Upstream's tests for the window's are in its test/unit/tcp/test_tcp_oos.c; SOS's tests are in tests/test_lwip_tcp_in.c, on the real lwIP with
 # config/lwipopts.h and the window SOS holds connections to (src/net/tcpwnd.h).
 #
-# When the SDK's lwIP has both commits: delete this file and its entry in cmake/lwip_patch.cmake
+# When the SDK's lwIP has the four commits: keep only SOS's own two changes, or, if it has those
+# as well, delete this file and its entry in cmake/lwip_patch.cmake
 # (the SHA-256 check there stops the build when tcp_in.c changes, so it can't be forgotten).
 #
 --- src/core/tcp_in.c
 +++ src/core/tcp_in.c
-@@ -1516,6 +1516,14 @@
+@@ -850,7 +850,15 @@
+   pcb->keep_cnt_sent = 0;
+   pcb->persist_probe = 0;
+ 
+-  tcp_parseopt(pcb);
++  {
++    /* Changed by SOS: the segment size is the one the handshake set (RFC 9293, 3.7.1): from the
++       SYN here for a connection we open, in tcp_listen_input() for one we accept. */
++    u16_t agreed_mss = pcb->mss;
++    tcp_parseopt(pcb);
++    if ((pcb->state != SYN_SENT) || !(flags & TCP_SYN)) {
++      pcb->mss = agreed_mss;
++    }
++  }
+ 
+   if (flags & TCP_SYN) {
+     /* accept SYN only in 2 states: */
+@@ -937,6 +945,27 @@
+           tcp_rexmit(pcb);
+         }
+       } else if (flags & TCP_ACK) {
++        /* Check sequence-number acceptability before completing the
++         * handshake or notifying the application. */
++        if (pcb->rcv_wnd == 0) {
++          /* Window cannot be 0 here, just drop the packet. */
++          LWIP_DEBUGF(TCP_DEBUG, ("TCP has zero rcv_wnd in SYN_RCVD.\n"));
++          return ERR_OK;
++        } else {
++          u32_t wnd_end = pcb->rcv_nxt + pcb->rcv_wnd - 1;
++          u32_t seq_end = seqno + tcplen - 1;
++
++          if (tcplen == 0) {
++            if (!TCP_SEQ_BETWEEN(seqno, pcb->rcv_nxt, wnd_end)) {
++              tcp_ack_now(pcb);
++              return ERR_OK;
++            }
++          } else if (!TCP_SEQ_BETWEEN(seqno, pcb->rcv_nxt, wnd_end) &&
++                     !TCP_SEQ_BETWEEN(seq_end, pcb->rcv_nxt, wnd_end)) {
++            tcp_ack_now(pcb);
++            return ERR_OK;
++          }
++        }
+         /* expected ACK number? */
+         if (TCP_SEQ_BETWEEN(ackno, pcb->lastack + 1, pcb->snd_nxt)) {
+           pcb->state = ESTABLISHED;
+@@ -1311,6 +1340,10 @@
+         pcb->unsent_oversize = 0;
+       }
+ #endif /* TCP_OVERSIZE */
++      /* Changed by SOS: nothing left to send, so nothing to probe for. */
++      if (pcb->unsent == NULL) {
++        pcb->persist_backoff = 0;
++      }
+ 
+ #if LWIP_IPV6 && LWIP_ND6_TCP_REACHABILITY_HINTS
+       if (ip_current_is_v6()) {
+@@ -1516,6 +1549,14 @@
                /* inseg cannot have FIN here (already processed above) */
                if ((TCPH_FLAGS(next->tcphdr) & TCP_FIN) != 0 &&
                    (TCPH_FLAGS(inseg.tcphdr) & TCP_SYN) == 0) {
@@ -35,7 +98,7 @@
                  TCPH_SET_FLAG(inseg.tcphdr, TCP_FIN);
                  tcplen = TCP_TCPLEN(&inseg);
                }
-@@ -1651,7 +1659,21 @@
+@@ -1651,7 +1692,21 @@
          /* We get here if the incoming segment is out-of-sequence. */
  
  #if TCP_QUEUE_OOSEQ
@@ -58,3 +121,14 @@
          if (pcb->ooseq == NULL) {
            pcb->ooseq = tcp_seg_copy(&inseg);
  #if LWIP_TCP_SACK_OUT
+@@ -1904,6 +1959,10 @@
+ tcp_get_next_optbyte(void)
+ {
+   u16_t optidx = tcp_optidx++;
++  if (optidx >= tcphdr_optlen) {
++    /* Return 0 for any excess reads (like length fields) */
++    return LWIP_TCP_OPT_EOL;
++  }
+   if ((tcphdr_opt2 == NULL) || (optidx < tcphdr_opt1len)) {
+     u8_t *opts = (u8_t *)tcphdr + TCP_HLEN;
+     return opts[optidx];

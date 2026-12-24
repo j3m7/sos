@@ -22,6 +22,21 @@ Dovecot's default puts them at `.Sub`, so a Maildir reader set up like it shows 
 directory) and that a mapped name never holds a separator. The card compares names by their
 bytes (ext4), so folders whose names differ only in case ("Work", "work") are two directories.
 
+`mail_folder_unmap()` is the way back, for a folder the card has and no LIST names.
+
+## `folderlist.c`, `browse.c`: the server's folders kept on the card (mail-reader-2.md §2, §3)
+
+Each sync writes LIST's answer to `<state>/<account>/server-folders` (`sync_keep_list()` in
+`mail_cmd.c`: staged, only when it differs, a failure is a log line). `folderlist.c` is the file's
+format, parsed strictly and fuzzed (`fuzz_mail_folderlist`); a last line `+` marks a list that
+isn't whole. `mail_folder_resolve()` (`mail_read.c`) asks it first and takes its answer as final;
+without one it tries `/` and `.` between levels. A list that is there and can't be read (memory, the
+card) is neither: the lookup says so and guesses nothing. Lookups walk the file a line at a time in
+3 KB, as a move makes one with its connection open. A save that failed leaves the last good list.
+`mail_folder_standing()` says whether the server
+still has a folder. `browse.c` is what the reader's `c` shows: the saved list, the folders with a
+state file that it doesn't name, and their counts, read a folder at a time.
+
 ## `mail_cmd.c`, `store.c`: the command and the account files (board)
 
 `mail add <name>` (any user, for their own accounts; root for any user's as `<user>/<name>`) asks for the server, port, user, From address and app password;
@@ -230,6 +245,13 @@ folder in the bottom row (`list_ask()`, the last answer to start from), then `ma
 with the message's UID and the folder's UIDVALIDITY as they were when `s` was pressed, so a list
 that changed meanwhile moves the right message or refuses. The pager's client closes with `s` as
 it does with `d`.
+
+`c` opens the folder browser (`browse.c`) as a list view on top. Enter there calls `switch_to()`,
+which points the open mailbox at the folder (`mailbox_retarget()`, nothing allocated) and starts
+the reader's own notes afresh; the browser then closes, with `$` as its result when the folder is
+to be synced. A folder the list doesn't name goes by its name as shown, only if that finds it and
+no other; `$` in it is refused, and in one the server no longer has, `d`, `s`, `N` and `F` too.
+`h` opens a page of the keys, over the list or a message.
 
 `r`, `g` and `m` write. `r` and `g` (the list's, or the pager's, which closes first so the stack
 stays within four views) are `mail_reply_make()` by UID under the capture: its render hands over

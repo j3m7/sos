@@ -55,6 +55,7 @@ struct mailbox {
     tzrule_t tz;                            // the saved zone when the state was last read
     mail_fstate_t st;                       // st.r is recs
     uint32_t rows_n;
+    uint32_t unread;                        // STORED records not seen (make_rows())
     uint32_t keep;                          // entries the cache has room for
     uint32_t cached;                        // entries of cache->uid in use
     uint32_t newmap_n;                      // pairs of newmap[] in use (when newmap_built)
@@ -99,15 +100,22 @@ static void clear(mailbox_t *mb, mailbox_result_t why) {
     mb->st.uidvalidity = 0;
     mb->st.trash = false;
     mb->rows_n = 0;
+    mb->unread = 0;
     forget(mb);
     mb->status = why;
 }
 
 static void make_rows(mailbox_t *mb) {
     mb->rows_n = 0;
-    for (uint32_t i = mb->st.n; i-- > 0;)
-        if (is_row(&mb->recs[i]))
+    mb->unread = 0;
+    for (uint32_t i = mb->st.n; i-- > 0;) {
+        const mail_rec_t *r = &mb->recs[i];
+        if (is_row(r))
             mb->rows[mb->rows_n++] = (uint16_t)i;
+        if ((r->state & MAIL_REC_STORED) &&
+            !(mail_change_seen_flags(r->flags, r->pending) & IMAP_FLAG_SEEN))
+            mb->unread++;
+    }
 }
 
 // The records, read in pieces into recs[] (no copy of the file's bytes).
@@ -305,6 +313,10 @@ size_t mailbox_first_unread(const mailbox_t *mb) {
         if (!(mailbox_flags(mb, i) & IMAP_FLAG_SEEN) && !mailbox_deleted(mb, i))
             return i;
     return 0;
+}
+
+size_t mailbox_unread(const mailbox_t *mb) {
+    return mb->unread;
 }
 
 unsigned mailbox_attr(const mailbox_t *mb, size_t row) {

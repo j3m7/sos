@@ -22,7 +22,8 @@
     SD_FN("sd_wait_ready", COUNTCHECK_SD_TIMEOUT, true, false) \
     SD_FN("in_sd_spi_sectors", COUNTCHECK_SD_CMD, true, false) \
     SD_FN("sd_cmd", COUNTCHECK_SD_CMD, false, false) \
-    SD_FN("send_block", COUNTCHECK_SD_WRITE, true, true)
+    SD_FN("send_block", COUNTCHECK_SD_WRITE, true, true) \
+    SD_FN("finish_abandoned_block", COUNTCHECK_SD_WRITE, true, true)
 
 // DBG_PRINTF( calls in sd_card_spi.c (version 3.6.2): the guard compares.
 #define COUNTCHECK_SD_DBG_PRINTF_CALLS 51

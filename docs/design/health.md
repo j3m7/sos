@@ -2317,6 +2317,7 @@ keep to that.
   | `in_sd_spi_sectors` | `cmd` | the card's CSD register unreadable |
   | `sd_cmd`, outside an initialisation | `cmd` | a command unanswered (retried), refused for its CRC, or illegal |
   | `send_block`, through `error_message_printf()` | `write` | a data block refused by the card's token (CRC or write error) |
+  | `finish_abandoned_block`, the same way | `write` | a data block whose DMA didn't complete (#1118; added 2026-12-23) |
 
   `sd_cmd`'s lines during an initialisation are mostly the card's type (`V2-Version Card`,
   `R3/R7`), so they count only outside one: `sdcard.c` knows, since `init_layer()` wraps the

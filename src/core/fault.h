@@ -37,6 +37,8 @@ void sos_panic(const char *fmt, ...) __attribute__((noreturn));
 // Test builds only: reset now, leaving a record that says `sd fault reboot` fired before card
 // write `write_no` (files/sdfault.h). The next boot reports it like a fault: "last reset: ...".
 void fault_test_reset(uint32_t write_no) __attribute__((noreturn));
+// The same for `sd fault cut-reboot`: inside block `block_no` sent to the card.
+void fault_test_reset_block(uint32_t block_no) __attribute__((noreturn));
 
 // Test builds only (`crash canary`): overrun a local buffer in a protected function, so the stack
 // canary's check fails and the board resets with "stack smashing detected". Doesn't return.
