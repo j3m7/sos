@@ -40,6 +40,7 @@ typedef struct {
     bool collect;                       // fail each growth once: a full collection first
     unsigned at;                        // or only the at-th from here on (0: none)
     bool failed;
+    bool uncapped;                      // MEM_MAX doesn't hold: the harness's own growth
 } mem_t;
 
 static mem_t mem;
@@ -74,7 +75,7 @@ static void *alloc(void *ud, void *p, size_t osize, size_t nsize) {
             return NULL;
         }
         m->failed = false;
-        if (m->used - old + nsize > MEM_MAX)
+        if (!m->uncapped && m->used - old + nsize > MEM_MAX)
             return NULL;
     }
     void *q = realloc(p, nsize);
@@ -375,10 +376,13 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
         stop_after = stop;
         // Lua grows its stack with collections off, so a failure there isn't tried again: grown
         // before the allocator starts to fail. One input in four collects at every
-        // growth, the others where a call's input says.
+        // growth, the others where a call's input says. A program may have filled the memory: this
+        // growth is the harness's, so the cap doesn't hold for it.
         mem.collect = false;
+        mem.uncapped = true;
         if (!lua_checkstack(L, 200))
             abort();
+        mem.uncapped = false;
         mem.collect = (mode & 3) == 3;
         lua_pushcfunction(L, step);
         lua_pushvalue(L, 1);
