@@ -2103,6 +2103,7 @@ TEST(a_folder_list_that_cannot_be_read_refuses_and_is_asked_again) {
     fresh();
     folder(1);
     other_folder(".Old.Stuff", 2, 0);
+    server(1);
     folder_list("0008 2f INBOX\n");
     run_mail("mail");
     keys("c");
@@ -2113,6 +2114,32 @@ TEST(a_folder_list_that_cannot_be_read_refuses_and_is_asked_again) {
     no_lookup = false;
     keys("\r");
     CHECK(shows(t_rows - 1, "work Old/Stuff"));
+    fs_mem_fail(FS_MEM_OPEN, 1, FS_IO);                 // the browser's own read of it
+    keys("c");
+    CHECK(says("the saved folder list can't be read now"));
+    CHECK(shows(t_rows - 1, "the saved") && shows(0, "N"));
+    keys("c");
+    CHECK(shows(t_rows - 1, "work folders"));
+    keys("q");
+    no_lookup = true;                                   // and `$` where the browser went
+    another_shell_syncs_for("INBOX");
+    idle();
+    unsigned opens = reader_imap_opens;
+    keys("$");
+    CHECK(says("the saved folder list can't be read now"));
+    CHECK_EQ(reader_imap_opens, opens);
+    keys("q");
+    nothing_left();
+
+    fresh();                                            // a directory in its place is no list
+    folder(1);
+    other_folder(".Old.Stuff", 2, 0);
+    mkdirs(FLIST);
+    run_mail("mail open work Old/Stuff");
+    CHECK(shows(t_rows - 1, "work Old/Stuff"));
+    keys("c");
+    CHECK(shows(1, "Old/Stuff"));
+    keys("q");
     keys("q");
     nothing_left();
 

@@ -960,6 +960,8 @@ static void read_message(fshost_t *h, reader_t *r, size_t row) {
         list_message(l, "busy: a mail command is running in another shell");
         return;
     }
+    if (r->standing == MAIL_FOLDER_UNREAD)
+        look_up(r);                             // the seen mark depends on it
     bool header_only = mailbox_header_only(r->mb, row);
     r->note[0] = '\0';
     if (!(mailbox_flags(r->mb, row) & IMAP_FLAG_SEEN) && !header_only &&

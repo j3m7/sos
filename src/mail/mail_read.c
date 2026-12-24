@@ -66,8 +66,9 @@ static __attribute__((noinline)) bool there(const fs_cred_t *who, const char *pa
     return fs_stat(who, path, &st) == FS_OK;
 }
 
+// No list, for an open's error: a directory in its place is none either (no retry would help).
 static bool absent(fs_err_t err) {
-    return err == FS_NOENT || err == FS_NOPATH;
+    return err == FS_NOENT || err == FS_NOPATH || err == FS_ISDIR;
 }
 
 mail_flist_t *mail_flist_load(const fs_cred_t *who, const mail_ref_t *ref, bool *failed) {
@@ -78,8 +79,9 @@ mail_flist_t *mail_flist_load(const fs_cred_t *who, const mail_ref_t *ref, bool 
         absent(fs_stat(who, path, &st)))
         return NULL;                            // the usual case until a sync has run: no block
     mail_flist_t *l = heap_alloc_or_reclaim_in(HEAP_MAIL, FS_HEAP_FILES, sizeof(*l));
-    *failed = !l || fs_open(&l->f, who, path, FS_O_READ) != FS_OK;
-    if (*failed) {
+    fs_err_t err = l ? fs_open(&l->f, who, path, FS_O_READ) : FS_OK;
+    *failed = !l || (err != FS_OK && !absent(err));
+    if (!l || err != FS_OK) {
         heap_release(HEAP_MAIL, l);
         return NULL;
     }
