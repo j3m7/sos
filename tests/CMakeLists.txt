@@ -425,6 +425,16 @@ add_executable(test_pin_cmd_plus2 test_pin_cmd.c ${SOS_ROOT}/src/shell/pin_cmd.c
 target_include_directories(test_pin_cmd_plus2 PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
 set_target_properties(test_pin_cmd_plus2 PROPERTIES SOS_BOARD_PLUS2 ON)
 add_test(NAME pin_cmd_plus2 COMMAND test_pin_cmd_plus2)
+# src/shell/console_cmd.c: `console` and the UART console's setting (#1259).
+add_executable(test_console_cmd test_console_cmd.c ${SOS_ROOT}/src/shell/console_cmd.c
+    ${SOS_ROOT}/src/shell/rights.c ${SOS_ROOT}/src/core/featrec.c ${SOS_ROOT}/src/core/config.c
+    ${SOS_ROOT}/src/core/config_tlv.c ${SOS_ROOT}/src/core/pins.c)
+target_include_directories(test_console_cmd PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
+add_test(NAME console_cmd COMMAND test_console_cmd)
+add_executable(test_console_board test_console_board.c ${SOS_ROOT}/src/shell/console_board.c)
+target_include_directories(test_console_board PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/stubs/console_board ${SOS_ROOT}/src)
+add_test(NAME console_board COMMAND test_console_board)
 # src/shell/question.c: the takeover of an idle question is a recorded change that names the
 # question's own command (docs/design/users.md §8.1, §8.4).
 add_executable(test_question test_question.c ${SOS_ROOT}/src/shell/question.c ${SOS_ROOT}/src/shell/record.c)
@@ -1757,10 +1767,13 @@ if (EXISTS ${LUA_ROOT}/lua.h)
     sos_check_lstrlib(${LUA_ROOT})
     set(LUA_HOST_SOURCES)
     foreach(f lapi lcode lctype ldebug ldo ldump lfunc lgc llex lmem lobject lopcodes lparser
-              lstate lstring ltable ltm lundump lvm lzio lauxlib lbaselib ltablib lmathlib)
+              lstate lstring ltable ltm lundump lvm lzio lauxlib lbaselib ltablib lmathlib loadlib)
         list(APPEND LUA_HOST_SOURCES ${LUA_ROOT}/${f}.c)
     endforeach()
-    list(APPEND LUA_HOST_SOURCES ${SOS_ROOT}/src/lua/lstrlib_sos.c)
+    list(APPEND LUA_HOST_SOURCES ${SOS_ROOT}/src/lua/lstrlib_sos.c ${SOS_ROOT}/src/lua/lua_libtick.c)
+    # The loops of ltablib.c and loadlib.c check for a stop, as in the firmware (src/lua/lua_libtick.h).
+    set_source_files_properties(${LUA_ROOT}/ltablib.c ${LUA_ROOT}/loadlib.c PROPERTIES COMPILE_OPTIONS
+        "-include;${SOS_ROOT}/src/lua/lua_libtick.h")
     add_library(lua_host STATIC ${LUA_HOST_SOURCES})
     target_include_directories(lua_host PUBLIC ${LUA_ROOT} PRIVATE ${SOS_ROOT}/src)
     target_compile_options(lua_host PRIVATE -w)     # Lua's own code, not ours to warn about

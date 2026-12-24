@@ -9,7 +9,7 @@ serial console, or an SSH login as root), or *console only* (the serial console 
 board up or brings it back); *root to change* means any shell can show the value and only root
 can set it. When only some forms are restricted, they are marked in the first column.
 
-The same shell runs on the serial console (USB, mirrored on UART0) and in each SSH session. 'help'
+The same shell runs on the serial console (USB; see 'man console') and in each SSH session. 'help'
 lists the commands this channel may use, 'man' lists these pages, and 'man <topic>' shows one.
 
 A command is open to any user ('any'), needs root ('root'), or works on the serial console only
@@ -157,6 +157,7 @@ pasted are left out.
 | `temp`<br>`temp cal [<degrees> \| off]` *(root to change)* | any (marked forms: root) | the chip's temperature, and the lowest and highest since boot ([page](../man/temp.txt)) |
 | `power` | any | the supply voltage, and whether USB power is present ([page](../man/power.txt)) |
 | `clocks`<br>`clocks <name> <MHz>` *(root)*<br>`clocks <name> default` *(root)*<br>`clocks default` *(root)* | any (marked forms: root) | what the chip, its memories, the SD card and Wi-Fi run at; set it ([page](../man/clocks.txt)) |
+| `console`<br>`console uart on \| off` *(root)* | any (marked forms: root) | the ports the serial console is on ([page](../man/console.txt)) |
 | `core1`<br>`core1 stop    (its starter, root)` | any | what the second core runs, and stopping it ([page](../man/core1.txt)) |
 | `pin` *(root)*<br>`pin <n>` *(root)*<br>`pin <n> in [up \| down \| none]` *(root)*<br>`pin <n> out 0 \| 1` *(root)*<br>`pin <n> toggle` *(root)*<br>`pin <n> watch` *(root)* | root | read and set the board's GPIO pins ([page](../man/pin.txt)) |
 | `version` | any | firmware release, board serial, chip revision, how it is secured ([page](../man/version.txt)) |

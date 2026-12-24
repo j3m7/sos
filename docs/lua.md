@@ -310,7 +310,7 @@ stopped. What a script writes is its user's (`ls -l`).
 | `sos.http.post(url, body [, opts])` | HTTPS POST of the string `body` |
 | `sos.http.head(url [, opts])` | HTTPS HEAD: the status and headers |
 | `sos.http.download(url, path [, opts])` | HTTPS GET into a file on the card (see [HTTPS](#https)) |
-| `sos.http.request(opts)` | any method: `opts.url` and `opts.method` (default `GET`, or `POST` with a body) |
+| `sos.http.request(opts)` | any method: `opts.url` and `opts.method` (default `GET`, or `POST` with a body). Options are read from the table itself: a metatable's `__index` isn't asked |
 | `sos.sensors()`, `sos.mem()`, `sos.version()` | tables about the board (see [Board health](#board-health)) |
 | `sos.reset_reason()`, `sos.glitch()`, `sos.wifi.status()`, `sos.health()` | the same |
 | `sos.reboot([why])` | restart the board, logging `why` and the script's name. Refused (`nil` and a message) until the board has been up 10 minutes: a normal restart runs `/var/lua/autorun.lua` again, so a script that reboots at once would loop. Only a script started by root's schedule (`cron`) or the boot (`/var/lua/autorun.lua`) may call it; any other gets an error |
@@ -948,11 +948,13 @@ that fails is logged as a `daemon` warning, which the next run sends: at most on
 
 - **Stopping:** Ctrl-C ends the script even if it catches errors with `pcall` or `xpcall`: from
   then on, any code it runs outside a `pcall` raises "interrupted" again. A pattern match that
-  backtracks for minutes is stopped the same way: the matcher checks every 1024 steps (#483),
-  and so does `sos.la`, at each row of a factorization or solve and every 8192 elements
-  otherwise.
-  No other C call a script can make runs long: the rest of the libraries are bounded by the
-  script's memory limit, and every `sos` call that does work runs on core 0 with its own limits.
+  backtracks for minutes is stopped the same way: the matcher checks every 1024 steps (#483)
+  and every 64 KB scanned, and so do a plain search, `require`, the table library's `move`,
+  `insert`, `remove`, `concat` and `sort` (every 1024 elements), and `sos.la` (at each row of a factorization or
+  solve, and every 8192 elements otherwise). `getmetatable` gives `false` for SOS's own objects
+  (`sos.la.floats`, a screen, a directory's iterator).
+  The other library calls have no check, and none is known to run long: their work is bounded by
+  the script's memory limit, and every `sos` call that does work runs on core 0 with its own limits.
   Should one ever not return, core 0, SSH and the watchdog keep running. On a Pico Plus 2 W the
   script is then cut off 10 s after the stop and the next one can start: `dmesg` says so, and after
   `core1 stop` or at the prompt so does the script's shell (`lua: stopped: it ignored the stop, so

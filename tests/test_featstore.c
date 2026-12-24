@@ -237,14 +237,17 @@ TEST(erased) {
 
 // A setting that is on or off, and the only one there is: off takes its field out.
 TEST(the_only_field_taken_out) {
-    setup();
-    CHECK(!set(FEATREC_HTTPD_ON, "\x01"));
-    IS(FEATREC_HTTPD_ON, "\x01");
-    CHECK(!set(FEATREC_HTTPD_ON, ""));
-    IS(FEATREC_HTTPD_ON, "none");
-    CHECK(!lost);
-    CHECK(!set(FEATREC_HTTPD_ON, "\x01"));          // and on again
-    IS(FEATREC_HTTPD_ON, "\x01");
+    static const uint16_t tags[] = {FEATREC_HTTPD_ON, FEATREC_CONSOLE_UART};
+    for (size_t i = 0; i < sizeof(tags) / sizeof(tags[0]); i++) {
+        setup();
+        CHECK(!set(tags[i], "\x01"));
+        IS(tags[i], "\x01");
+        CHECK(!set(tags[i], ""));
+        IS(tags[i], "none");
+        CHECK(!lost);
+        CHECK(!set(tags[i], "\x01"));           // and on again
+        IS(tags[i], "\x01");
+    }
 }
 
 TEST(refused) {
