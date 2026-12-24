@@ -67,7 +67,9 @@ DESCRIPTION
                     say): WARN when it has made no progress for 30 s and isn't
                     waiting for anything (a long C call: Ctrl-C waits for it);
                     FAIL when a stop was asked and nothing has moved for 10 s
-                    (no new task until the call returns, or a reboot)
+                    (no new task until the call returns, or a reboot; on a
+                    Pico Plus 2 W the script is cut off instead). There, WARN
+                    until the next boot after a script's crash
         heap-sum    every 5 minutes: the heap's totals agree (what the
                     features hold is within what is in use; in use plus free
                     is the arena; on a Plus 2 W the same for the PSRAM pool);

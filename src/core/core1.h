@@ -47,7 +47,7 @@ typedef struct {
     void (*tick)(void);
     // The task writes nothing but core 1's stack, its own memory (which has an arena) and core 1's
     // statics, takes no lock and allocates nothing outside its arena: the runner has the MPU hold it
-    // to that while the entry runs (core/core1_mpu.h). In test builds, so far.
+    // to that while the entry runs (core/core1_mpu.h).
     // Then the task can be cut off: by a fault of its own, or once it has ignored a stop for
     // `patience_s` with no heartbeat and nothing it waits for (0: never). Core 1 is reset, and the
     // task is over (CORE1_DONE) without its entry having returned.
