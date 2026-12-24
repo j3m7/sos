@@ -548,6 +548,11 @@ add_executable(test_smtp test_smtp.c smtp_fake_server.c ${SOS_ROOT}/src/mail/smt
     ${SOS_ROOT}/src/mail/smtp_reply.c ${SOS_ROOT}/src/mail/mime_enc.c)
 target_include_directories(test_smtp PRIVATE ${SOS_ROOT}/src)
 add_test(NAME smtp COMMAND test_smtp)
+# src/mail/starttls.c: asking for TLS in the clear, and smtp.c after it (email.md §10).
+add_executable(test_starttls test_starttls.c smtp_fake_server.c ${SOS_ROOT}/src/mail/starttls.c
+    ${SOS_ROOT}/src/mail/smtp.c ${SOS_ROOT}/src/mail/smtp_reply.c ${SOS_ROOT}/src/mail/mime_enc.c)
+target_include_directories(test_starttls PRIVATE ${SOS_ROOT}/src)
+add_test(NAME starttls COMMAND test_starttls)
 add_executable(test_mail_state test_mail_state.c ${SOS_ROOT}/src/mail/state.c)
 target_include_directories(test_mail_state PRIVATE ${SOS_ROOT}/src)
 add_test(NAME mail_state COMMAND test_mail_state)
@@ -1304,6 +1309,11 @@ target_include_directories(test_chat_psram PRIVATE ${SOS_ROOT}/src ${SOS_ROOT}/l
 target_compile_definitions(test_chat_psram PRIVATE SOS_PSHEAP_RESET=1 SOS_CHAT_PSRAM=1)
 add_test(NAME chat_psram COMMAND test_chat_psram)
 
+# src/irc/irc_msg.c: IRC's lines and text (#949).
+add_executable(test_irc_msg test_irc_msg.c ${SOS_ROOT}/src/irc/irc_msg.c ${SOS_ROOT}/src/shell/termtext.c)
+target_include_directories(test_irc_msg PRIVATE ${SOS_ROOT}/src)
+add_test(NAME irc_msg COMMAND test_irc_msg)
+
 # src/ssh/detach.c: detached SSH shells (docs/design/ssh-detach.md): the pool, the ring, attach
 # and cleanup, with the real shell_core.c (its shell_rebind() and friends); commands are faked.
 add_executable(test_ssh_detach ${SOS_ROOT}/src/shell/rights.c test_ssh_detach.c stub_version.c ${SOS_ROOT}/src/core/version_text.c ${SOS_ROOT}/src/ssh/detach.c
@@ -1736,6 +1746,17 @@ if (EXISTS ${WOLFSSL_ROOT}/wolfcrypt/src/aes.c AND EXISTS ${WOLFSSH_ROOT}/src/in
         target_include_directories(test_tls_yield PRIVATE ${SOS_ROOT}/src)
         target_link_libraries(test_tls_yield PRIVATE wolfssl_host OpenSSL::SSL OpenSSL::Crypto)
         add_test(NAME tls_yield COMMAND test_tls_yield)
+        # src/tls/tls.c itself over a made-up TCP connection: the clear part before the handshake
+        # (STARTTLS, docs/design/email.md §10.2), ordinary TLS and plain connections.
+        add_executable(test_tls_conn test_tls_conn.c tls_yield_server.c ${SOS_ROOT}/src/tls/tls.c
+            ${SOS_ROOT}/src/tls/tls_errtext.c ${SOS_ROOT}/src/tls/tls_versions.c
+            ${SOS_ROOT}/src/tls/tls_admit.c ${SOS_ROOT}/src/time/timeconv.c
+            ${SOS_ROOT}/src/time/timetrust.c ${SOS_ROOT}/src/ssh/pico-sshd/ringbuffer.c
+            ${SOS_ROOT}/src/mail/starttls.c ${SOS_ROOT}/src/mail/smtp_reply.c)
+        target_include_directories(test_tls_conn PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs/tls_conn
+            ${CMAKE_CURRENT_SOURCE_DIR}/stubs/lwip_fake ${SOS_ROOT}/src ${SOS_ROOT}/src/ssh/pico-sshd/include)
+        target_link_libraries(test_tls_conn PRIVATE wolfssl_host OpenSSL::SSL OpenSSL::Crypto)
+        add_test(NAME tls_conn COMMAND test_tls_conn)
         # KeyUpdate requests while the client can't send (wolfssl-*-keyupdate.patch).
         add_executable(test_tls_keyupdate test_tls_keyupdate.c tls_yield_server.c)
         target_link_libraries(test_tls_keyupdate PRIVATE wolfssl_host OpenSSL::SSL OpenSSL::Crypto)
@@ -2655,6 +2676,14 @@ sos_fuzz(nts_ntp ${SOS_ROOT}/src/time/nts_ntp.c)
 sos_fuzz(certbundle ${SOS_ROOT}/src/tls/certbundle.c ${SOS_ROOT}/src/core/heaptag.c
     ${SOS_ROOT}/src/core/config.c ${SOS_ROOT}/src/core/config_tlv.c ${SOS_ROOT}/src/core/pins.c)
 sos_fuzz(config)                                    # includes config.c itself
+set(SETTAB_SRC ${SOS_ROOT}/src/core/settab.c ${SOS_ROOT}/src/core/setrecords.c
+    ${SOS_ROOT}/src/core/setrec.c ${SOS_ROOT}/src/core/config.c ${SOS_ROOT}/src/core/config_tlv.c
+    ${SOS_ROOT}/src/core/pins.c ${SOS_ROOT}/src/net/net_settings.c ${SOS_ROOT}/src/net/fw.c)
+sos_fuzz(settab ${SETTAB_SRC})
+# The tables of the settings (docs/design/settings-store.md §6).
+add_executable(test_settab test_settab.c ${SETTAB_SRC})
+target_include_directories(test_settab PRIVATE ${SOS_ROOT}/src)
+add_test(NAME settab COMMAND test_settab)
 sos_fuzz(setrec ${SOS_ROOT}/src/core/setrec.c ${SOS_ROOT}/src/core/config.c
     ${SOS_ROOT}/src/core/config_tlv.c ${SOS_ROOT}/src/core/pins.c)
 sos_fuzz(ping ${SOS_ROOT}/src/net/ping_msg.c)
@@ -2699,6 +2728,7 @@ if (TARGET micropython_host)                        # any script: compiler, inte
     sos_fuzz(python)
     sos_fuzz_use(python LINK micropython_host m Threads::Threads)
 endif()
+sos_fuzz(irc_msg ${SOS_ROOT}/src/irc/irc_msg.c ${SOS_ROOT}/src/shell/termtext.c)
 sos_fuzz(words ${SOS_ROOT}/src/shell/words.c ${SOS_ROOT}/src/shell/glob.c)
 sos_fuzz(mail_account ${SOS_ROOT}/src/mail/account.c ${SOS_ROOT}/src/mail/draft.c)
 sos_fuzz(mail_folder ${SOS_ROOT}/src/mail/folder.c ${SOS_ROOT}/src/mail/mutf7.c ${SOS_ROOT}/src/shell/termtext.c
@@ -2740,6 +2770,7 @@ sos_fuzz(mail_draft ${SOS_ROOT}/src/mail/draft.c ${SOS_ROOT}/src/mail/message.c
     ${SOS_ROOT}/src/mail/mime_enc.c ${SOS_ROOT}/src/time/timeconv.c)
 sos_fuzz(mail_reply ${MAIL_REPLY_SOURCES})
 sos_fuzz(smtp_reply ${SOS_ROOT}/src/mail/smtp_reply.c)
+sos_fuzz(starttls ${SOS_ROOT}/src/mail/starttls.c ${SOS_ROOT}/src/mail/smtp_reply.c)
 sos_fuzz(smtp_session ${SOS_ROOT}/src/mail/smtp.c ${SOS_ROOT}/src/mail/smtp_reply.c
     ${SOS_ROOT}/src/mail/mime_enc.c)
 sos_fuzz(mail_header ${SOS_ROOT}/src/mail/header.c ${SOS_ROOT}/src/time/timeconv.c)

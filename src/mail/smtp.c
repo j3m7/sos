@@ -403,6 +403,14 @@ bool smtp_start(smtp_t *s, const mail_io_t *io, const char *user, const char *pa
     return true;
 }
 
+bool smtp_start_greeted(smtp_t *s, const mail_io_t *io, const char *user, const char *password,
+                        size_t n, const char *domain, uint32_t now_ms) {
+    if (!smtp_start(s, io, user, password, n, domain, now_ms))
+        return false;
+    send_ehlo(s, SMTP_EHLO_LITERAL);
+    return s->st != SMTP_S_FAILED;
+}
+
 static bool waiting(const smtp_t *s) {
     return s->st != SMTP_S_READY && s->st != SMTP_S_DONE && s->st != SMTP_S_FAILED;
 }

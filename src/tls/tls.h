@@ -33,6 +33,8 @@ typedef struct WOLFSSL WOLFSSL;
 typedef enum {
     TLS_RESOLVING,      // DNS lookup
     TLS_CONNECTING,     // TCP connect
+    TLS_CLEAR,          // connected, TLS not begun (tls_opts_t.clear_first only): tls_clear_read()
+                        // and tls_clear_write(), then tls_start_tls()
     TLS_HANDSHAKE,      // TLS handshake and certificate check
     TLS_READY,          // tls_read()/tls_write() can be used
     TLS_CLOSED,         // the server closed the connection cleanly: close_notify, or for a plain
@@ -106,6 +108,11 @@ typedef struct {
     // SOS_TCP_WND_SMALL (8 segments), as most connections have; at most TCP_WND (bulk
     // downloads: fetch, #678). The buffer is allocated with the connection.
     uint32_t rx_window;
+    // Once connected, wait in TLS_CLEAR for tls_start_tls() instead of beginning the handshake:
+    // for a protocol that asks for TLS on the connection itself (SMTP's STARTTLS,
+    // docs/design/email.md §10.2). In every other way a TLS connection from the start:
+    // admission, the clock, the host name and the roots are checked before it connects.
+    bool clear_first;
 } tls_opts_t;
 
 // Start a connection. alpn may be NULL. `use` says whose it is: TLS_USER connections (requests
@@ -135,6 +142,21 @@ tls_state_t tls_poll(tls_conn_t *c);
 // The main loop, every pass: counts the connections still opening again for the heap's reserve
 // (#763), so one whose job is stopped stops counting once its deadline has passed.
 void tls_tick(void);
+
+// TLS_CLEAR only (-1 in any other state): bytes over the connection as they are, for the few lines
+// that ask the server for TLS. Nothing secret may go out here, and nothing read here is to be
+// believed later. Returns as tls_read() and tls_write(); after -1 the connection has failed.
+int tls_clear_read(tls_conn_t *c, void *buf, size_t len);
+int tls_clear_write(tls_conn_t *c, const void *buf, size_t len);
+
+// TLS_CLEAR: the server has agreed, so begin the handshake; tls_poll() carries it on. Fails the
+// connection if the server has sent anything that wasn't read: a server that agreed waits for
+// our hello, and what someone put in between must not pass for part of the TLS session. False if
+// it failed.
+bool tls_start_tls(tls_conn_t *c);
+
+// TLS_CLEAR: give up, with `why` as tls_error(): the server won't do TLS.
+void tls_clear_fail(tls_conn_t *c, const char *why);
 
 // Read up to len bytes. Returns the number read, 0 if nothing is available yet, or -1 when the
 // connection is closed or failed (then see tls_poll()).
