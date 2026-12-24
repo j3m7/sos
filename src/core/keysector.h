@@ -32,7 +32,7 @@ static inline keysector_state_t keysector_page_state(const uint8_t *page, size_t
     return ones ? KEYSECTOR_PAGE_ERASED : zeros ? KEYSECTOR_PAGE_ZEROED : KEYSECTOR_PAGE_DATA;
 }
 
-// The page as stored (read through the XIP window).
+// The page as stored (read with flashlayout_ptr()).
 const uint8_t *keysector_page(unsigned page);
 
 // Replace one page (FLASH_PAGE_SIZE bytes; NULL erases it), keeping the others. The sector is
