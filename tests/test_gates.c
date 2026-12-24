@@ -197,7 +197,7 @@ static const count_t expected[] = {
                                                    // (mine(): root's every entry, a user's theirs, the table's
                                                    // -u and stop, the credential of the run); cron_restart_allowed():
                                                    // root (a root entry's runner is root's); its channel is not the console
-    {"lua/lua_host.c", 0, 0, 3, 0, 0},             // `core1` names a root-started script "root"; root's script runs as nobody;
+    {"script/script_host.c", 0, 0, 3, 0, 0},             // `core1` names a root-started script "root"; root's script runs as nobody;
                                                    // a user's cron task is theirs, a root one nobody's
     {"script/script_rights.c", 0, 0, 3, 0, 0},           // who may stop the script: its starter, root; the uid it runs as;
                                                    // only a root entry's runner is "root's schedule"

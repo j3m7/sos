@@ -112,7 +112,7 @@ search for FAT32, 8.3, `altname` and `FS_FAT`. Each has to be confirmed when it'
 | `src/files/du.c` | Counting a directory's 32-byte slots (FAT32 directories record no size) | exFAT's recorded size |
 | `src/files/tar.c` | `FAT32_MAX` and "too large for FAT32" | |
 | `src/files/sdcard.c`, `sdcard.h` | `sdcard_exfat()` (both callers above go); FAT12/16/32 in `fs_type()` except for naming a refused card | |
-| Comments | 8.3 aliases in `rm.c:57`, `logreaders.c:18`, `lua_host.c:258`/`:295`, `lua_core1.c:462`, `cardpaths.h:14`, `sftp_fs.c:127`, `mail/folder.c:144`, `mail/folder.h:62`, `walk.h:21` | |
+| Comments | 8.3 aliases in `rm.c:57`, `logreaders.c:18`, `script_host.c:258`/`:295`, `lua_core1.c:462`, `cardpaths.h:14`, `sftp_fs.c:127`, `mail/folder.c:144`, `mail/folder.h:62`, `walk.h:21` | |
 | `tests/` | The FAT32 run of each case in `test_stage`, `test_rm_fatfs`, `test_path_fatfs`, `test_samepath_fatfs`, `test_logfile_fat`, `test_freecount`, `test_tar_fatfs`, `test_du_fatfs`, `test_mail_folder_fatfs`, the sftp and Lua card tests; FAT32 damage cases in `fsck_damage.c/.h`, `test_fsck*.c`; FAT32 seeds in `tests/fuzz/seeds.py` and `fat_model.h` | Every exFAT case; one new test that a FAT32 image is refused at mount and that `sd format` still works on it |
 | `docs/` | FAT32 in `docs/design/sd-check.md`, `fs-layout.md` (8.3 folding, the FAT32 board-run rows), `src/files/README.md`, `docs/files.md`, and the alias row of `globbing.md` (which becomes a note that it no longer applies) | |
 

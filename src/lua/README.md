@@ -4,27 +4,27 @@ Lua 5.5 (`lib/lua`) runs on the second core, so a script can compute flat out wi
 the main loop on core 0. Core 1 only computes. Anything that touches the system (the card, the
 log, the clock, a shell) is a request that core 0 answers.
 
-The files that name no language are in `src/script` (its README lists them): `script_held.c`,
-`script_rights.c` and others below.
+The files that name no language are in `src/script` (its README lists them): core 0's side
+(`script_host.c`), the mailbox (`script_bridge.h`) and others below. `lua_lang.c` describes Lua to them.
 
 ```
-core 1: lua_core1.c                     core 0: lua_host.c (main loop)
-  interpreter, `sos` library  ──req──►  lua_host_poll(): one request per pass
+core 1: lua_core1.c                     core 0: script_host.c (main loop)
+  interpreter, `sos` library  ──req──►  script_host_poll(): one request per pass
                               ◄──ans──  (files, log, time, HTTPS)
   print() ──► output ring buffer ─────► drained into the shell that started the script
 ```
 
-## `lua_bridge.h`: the shared state
+## `script_bridge.h`: the shared state
 
-- **One request mailbox** (`lua_req`): core 1 fills in the request (`LR_LOG`, `LR_TIME`,
+- **One request mailbox** (`script_req`): core 1 fills in the request (`LR_LOG`, `LR_TIME`,
   `LR_READ`, `LR_WRITE`, `LR_LIST` (and `LR_DIR_CLOSE`), `LR_REMOVE`, `LR_MKDIR`, and `LR_HTTP_REQUEST`,
   `LR_HTTP_READ`, `LR_HTTP_CLOSE` for `sos.http`), adds one to its number (`seq`), and waits
-  until the answer (`lua_ans`) has the same number.
+  until the answer (`script_ans`) has the same number.
 - **A 2 KB output ring buffer** for the script's output.
 - **Each side writes its own memory** (docs/design/lua-arena.md §5.4). What core 1 writes is in one
-  linker section (`core/core1_statics.h`: `lua_req`, `lua_left`, `lua_out_head`, and the
+  linker section (`core/core1_statics.h`: `script_req`, `script_left`, `script_out_head`, and the
   statics of the files that run there, marked `CORE1_STATIC_LUA`). What core 0 writes is outside it
-  (`lua_job`, `lua_ans`, `lua_out_tail`), and core 1 only reads it. A static that code on core 1
+  (`script_job`, `script_ans`, `script_out_tail`), and core 1 only reads it. A static that code on core 1
   writes needs the mark, and starts at 0.
 - **Core 0 takes nothing from core 1 on trust.** It copies a request once (`req_take()`), works on
   the copy, and bounds lengths and strings, those in the payload too (`req_text()`). The one pointer
@@ -52,16 +52,16 @@ core 1: lua_core1.c                     core 0: lua_host.c (main loop)
   `/var/lua/lib/?.lua;/var/lua/lib/?/init.lua;./?.lua;./?/init.lua`, set in `lua_port.h` from
   `core/cardpaths.h`; for a script started from a file, `lua_script.c` puts
   `<its directory>/?.lua;<its directory>/?/init.lua` in front, #1141, then a user's
-  `<home>/lib/?.lua;<home>/lib/?/init.lua`: `lua_job.home`, `/home/<name>` of the user the script
+  `<home>/lib/?.lua;<home>/lib/?/init.lua`: `script_job.home`, `/home/<name>` of the user the script
   runs as when that home is theirs, empty for root's scripts and "nobody"'s, set by `job_home()` in
-  `lua_host.c`; `lua -e` and the prompt get the lib alone) by reading the file
-  through core 0, like `sos.read`. Only "no such file" (`LUA_REQ_NOT_FOUND`), or a template whose
-  path would be over `LUA_PATH_MAX` (a deep script's directory), moves on to the next
+  `script_host.c`; `lua -e` and the prompt get the lib alone) by reading the file
+  through core 0, like `sos.read`. Only "no such file" (`SCRIPT_REQ_NOT_FOUND`), or a template whose
+  path would be over `SCRIPT_REQ_PATH_MAX` (a deep script's directory), moves on to the next
   template; any other failure, such as no SD card, is raised. `package.searchpath` is replaced to
   search the card too. Chunks load as text only, and there are no C modules (`package.loadlib`
   is removed, `cpath` is empty). Each nested `require` is one C nesting level.
 - **Arguments (#1135):** core 0 packs the words after `lua <file>` into one heap block
-  (`lua_job.args`, each word with its NUL; freed when the script ends) and core 1 unpacks them
+  (`script_job.args`, each word with its NUL; freed when the script ends) and core 1 unpacks them
   before the script's first line into the global `arg` and the main chunk's `...`
   (`lua_script.c`, pure Lua C API, `tests/test_lua_script.c`). They are bounded by the shell's
   line, 256 bytes. `lua -e`, the prompt, autorun and cron's scripts pass none.
@@ -102,15 +102,15 @@ core 1: lua_core1.c                     core 0: lua_host.c (main loop)
   (`flash_safe_execute_core_init()`), keeps core 1 warm between scripts and parks it 30 s after
   the last. Whether a script runs, the stop asked of it and its heartbeat are the runner's
   (`core1_task`); Lua's own state with core 0 (the request mailbox, the output ring, the job's
-  settings) stays in `lua_bridge.h`.
+  settings) stays in `script_bridge.h`.
 
-## `lua_host.c`: core 0's side
+## `script_host.c`: core 0's side
 
 - **The `lua` command** (`lua -e '…'` or `lua <file>`) runs the script as a shell job: the
   shell drains the output ring buffer as fast as its channel takes it.
 - **Background scripts** (`lua -b <file>`, and `/var/lua/autorun.lua` at boot) have no owner shell:
   `background` is set instead, and `script_alive()` (owner or background) is what lets requests
-  change files. `lua_host_poll()` drains their output into the log a line at a time (control
+  change files. `script_host_poll()` drains their output into the log a line at a time (control
   characters as `.`; long lines continue on the next), and logs how they ended. Each pass drains
   only what core 1 had written when it started: core 1 refills the buffer as it's drained, so
   "until it's empty" would never end with a script printing in a loop. At most 10 lines a second
@@ -122,18 +122,18 @@ core 1: lua_core1.c                     core 0: lua_host.c (main loop)
   a root entry's runner's and no shell's turned into "nobody" (a user's entry's runner is that user), and the start refused when the table has
   no record for the user. It stays with the job, since a `lua -b` script outlives its shell, and
   goes back to `FS_USER` in `finish()`; `user del` stops a script of the removed user's
-  (`lua_host_stop_user()`) and turns its record into "nobody"'s (`files_cred_removed()`);
-  a prompt stopped while its shell waits for a line is closed from `lua_host_poll()`, which hands
+  (`script_host_stop_user()`) and turns its record into "nobody"'s (`files_cred_removed()`);
+  a prompt stopped while its shell waits for a line is closed from `script_host_poll()`, which hands
   the shell back (`shell_cancel_question()`).
 - **The gate** (docs/design/groups.md §5): `start_job()` first asks `gate_refusal()`, for every
-  start (`lua <file>`, `-e`, the prompt, `-b`, cron's tasks through `lua_host_start_bg()`, the
+  start (`lua <file>`, `-e`, the prompt, `-b`, cron's tasks through `script_host_start_bg()`, the
   boot's autorun, and a script run by name, which is a `lua <file>` line): the starter's
   credential, `files_cred_of(script_gate_uid(sh, bg_uid))` (script_rights.c; never the script's, which
   is "nobody" for root's), must execute `/sys/bin/lua` (`stage_gate_allows()`, files/stage.c):
   `lua: not allowed (ls -l /sys/bin/lua)`. No card, not adopted, no file or one that can't be
   read: root only, the refusal saying why.
-  `lua_host_user_running()` is `group leave`'s word about a script that runs on.
-- **Autorun:** `autorun_check()` runs from `lua_host_poll()` 3 s after boot. Never from a card
+  `script_host_user_running()` is `group leave`'s word about a script that runs on.
+- **Autorun:** `autorun_check()` runs from `script_host_poll()` 3 s after boot. Never from a card
   that isn't adopted (`fs_card_not_adopted()`, docs/design/permissions.md §6): logged, not run. If the card won't
   mount yet but a card answered (slow, a passing error, a card job holding it), it tries again
   every 2 s (quietly) until 13 s, and then logs `lua: /var/lua/autorun.lua not started: ...`. No
@@ -143,7 +143,7 @@ core 1: lua_core1.c                     core 0: lua_host.c (main loop)
   at every boot.
 - **`sos.reboot`** (`LR_REBOOT`): `serve_reboot()` logs the script's tag and reason (kern, so
   it's in the same log as `reboot`) and restarts with `wdog_reboot()`, which `reboot` uses too.
-  It refuses in the first `LUA_REBOOT_MIN_S` (10 minutes) after boot, logging the refusal: a
+  It refuses in the first `SCRIPT_REBOOT_MIN_S` (10 minutes) after boot, logging the refusal: a
   normal restart doesn't count as a crash, so `/var/lua/autorun.lua` runs again, and without the wait a
   script that reboots at once would loop. It, like `sos.dmesg` (`serve_info()`), is for a
   script "started by root's schedule or the boot" only: `start_job()` sets `sched_started` from
@@ -152,11 +152,11 @@ core 1: lua_core1.c                     core 0: lua_host.c (main loop)
   will ask the entry's owner instead).
 - **The prompt** (`lua` alone) is a question (`shell_ask_eof`) whose answers are lines of Lua.
   Each line runs as a short shell job (`repl_step`): it hands the line to core 1
-  (`lua_job.repl_line`, then one more on `repl_seq`), shows the output, and asks again (`>` or `>>`).
+  (`script_job.repl_line`, then one more on `repl_seq`), shows the output, and asks again (`>` or `>>`).
   Ctrl-C while a line runs sets `cancel` and goes back to the prompt at once; the next line waits
   until core 1 has stopped the old one, and its leftover output is dropped. Ctrl-D (`SHELL_EOF`)
   or `exit` sets `repl_quit`. If the owner's shell is neither answering the prompt nor running
-  one of its jobs, its session has ended, and `lua_host_poll()` closes the prompt.
+  one of its jobs, its session has ended, and `script_host_poll()` closes the prompt.
 - **Timers** (`sos.every`, `sos.after`, `sos.cancel`) are kept in a registry table, id ->
   `{fn, due, every}` (`time_us_64()` microseconds). `run_timers()` runs after the main chunk
   returns: it waits for the earliest (looking for a stop at each tick), runs it with the traceback
@@ -167,7 +167,7 @@ core 1: lua_core1.c                     core 0: lua_host.c (main loop)
   their value; a syntax error at `<eof>` means the statement continues, and the text is kept for
   the next line. After a Ctrl-C it removes the hook that `interrupt()` left running every
   instruction, and doesn't print the "interrupted" error.
-- **`lua_host_poll()`** answers at most one request per main-loop pass, each a bounded amount
+- **`script_host_poll()`** answers at most one request per main-loop pass, each a bounded amount
   of work, so the watchdog, SSH and the console keep going whatever the script does.
 - **HTTPS (`sos.http`):** core 0 owns the script's one request (`net/http.h`). Core 1 sends
   `LR_HTTP_REQUEST` with a pointer to an `http_opts_t` on its stack, whose strings are in the
@@ -175,13 +175,13 @@ core 1: lua_core1.c                     core 0: lua_host.c (main loop)
   These requests stay pending across passes: each pass polls the connection once, and answers
   when the headers are in (status, reason, and the headers as `http_resp_t` stores them), or
   when there's body to hand over (`LR_HTTP_READ`, up to 4 KB per answer). They're served only
-  from the main loop (`lua_host_poll(true)`), never from a shell job, because the TLS
+  from the main loop (`script_host_poll(true)`), never from a shell job, because the TLS
   handshake needs stack and an SSH session's job runs deep inside `sshd_poll()`. Ctrl-C answers
   a pending one with "interrupted" at once. `http_request()` keeps a guard in a to-be-closed
   slot, so however the call ends with the body unread (an error, "not enough memory", Ctrl-C,
   `max_body`), it sends `LR_HTTP_CLOSE` and the TLS connection is freed while the script goes on.
   The `LR_HTTP_READ` answer that ends the body (`len` 0) carries the request's timings and TLS
-  figures (`lua_http_stats_t`), and after them the last hop's URL (`http_url()`), taken just
+  figures (`script_http_stats_t`), and after them the last hop's URL (`http_url()`), taken just
   before core 0 frees the request; the script adds them to the response table (`url`,
   `redirects`). The `redirects` option is `http_opts_t.max_redirects`; `http_start()` refuses it
   for anything but a plain GET or HEAD, and `allow_plain` stays false, so every hop is https.
@@ -193,7 +193,7 @@ core 1: lua_core1.c                     core 0: lua_host.c (main loop)
   the script's credential (`script_cred`), so a script has its starter's rights, an ordinary
   user's, and "nobody"'s when root or the console started it. Root's extra rights are for what
   root types, not for code it runs. A script file is run only if its credential may run it
-  (read and execute: `FS_O_EXEC`): `may_run()` in `lua_host.c` tests it at the command or the
+  (read and execute: `FS_O_EXEC`): `may_run()` in `script_host.c` tests it at the command or the
   task, and each read of the load (`script_held_read_id()` with `run` set, and the mark carrying
   the owner and mode) tests it again, so a file unmarked or given away while it loads is
   refused. The boot script and a root entry's Lua script are tested as "nobody"; a user's entry's script as that user. Once the script's shell is gone,
@@ -237,7 +237,7 @@ entries (`script_held_is_child()`).
 ## Pipes: `sos.stdin`, `lua_stdin.c`
 
 `<command> | lua <file>` (or `lua -e`) gives the script what the command before writes, as
-`sos.stdin` (#378). `lua_command()` sets `stdin_piped` when the script runs in the shell after a
+`sos.stdin` (#378). `script_host_command()` sets `stdin_piped` when the script runs in the shell after a
 `|` (`shell_input_piped()`); `lua -b`, `core1`, `core1 stop` and the prompt are refused after a
 `|` before they do anything. Without a pipe, `sos.stdin` is there but empty.
 
@@ -246,11 +246,11 @@ entries (`script_held_is_child()`).
   at the end (or with no pipe), and `result` < 0 with `input failed` when the command before
   failed or was stopped.
 - **Core 0:** only the script's own job step reads the pipe, since `shell_read_in()` needs the
-  shell to know which command is reading. `lua_step()` calls `serve_stdin()` before
-  `lua_host_poll(false)`; it answers when `shell_read_in()` gives bytes, the end
+  shell to know which command is reading. `job_step()` calls `serve_stdin()` before
+  `script_host_poll(false)`; it answers when `shell_read_in()` gives bytes, the end
   (`SHELL_IN_END`) or a failure (`SHELL_IN_FAILED`), and with 0 bytes leaves the request pending
   for the next pass, so the script waits on core 1 for the command before to write. `serve()`
-  (from `lua_host_poll()`) skips a pending `LR_STDIN` while the pipe is there, and answers it
+  (from `script_host_poll()`) skips a pending `LR_STDIN` while the pipe is there, and answers it
   itself only when there is nothing to wait for: no pipe (the end), or Ctrl-C or the shell gone
   (`interrupted`). `finish()` clears `stdin_piped`.
 - **`lua_stdin.c`** (pure Lua C API) builds the table around that read: `read([n])`, and
@@ -267,29 +267,29 @@ entries (`script_held_is_child()`).
   `tests/test_lua_input.c`) checks the prompt (80 bytes at most, control characters shown as
   `.`) and turns the answer into the line, `nil` (the end of input), or `nil` and why.
 - **Core 0:** the question is one of the shell's own (`shell_ask_eof()`), asked from the
-  script's job step (`serve_input()` in `lua_step()`) once the output ring is empty, so what the
+  script's job step (`serve_input()` in `job_step()`) once the output ring is empty, so what the
   script printed is on the screen first. The step then ends: while the question waits, the
   shell has the question and no job, and core 1 waits in `request()`. The answer
-  (`input_answer()`) fills the request and starts `lua_step()` again with `shell_run_job()`,
+  (`input_answer()`) fills the request and starts `job_step()` again with `shell_run_job()`,
   the way the prompt alternates between its question and a line's job. Ctrl-D is `SHELL_EOF`
-  (`result` 0); Ctrl-C is a NULL answer, which stops the script as Ctrl-C does in `lua_step()`.
+  (`result` 0); Ctrl-C is a NULL answer, which stops the script as Ctrl-C does in `job_step()`.
   The end of an SSH client's input is `SHELL_EOF` too (`shell_input_ended()`), but only once a
   script: asking again after it stops the script.
 - **Nobody to ask** is answered at once with an error: from `serve()` for a background script
   and at the prompt (`input_nobody()`), from `serve_input()` for a script with a pipe on
   either side or run as a line of a shell script (`shell_output_piped()`).
 - **A stopped script whose shell doesn't run:** the shell's job frees a script once its output is
-  out. After `core1 stop` the main loop's `lua_host_poll()` does it a second after core 1 is done if
+  out. After `core1 stop` the main loop's `script_host_poll()` does it a second after core 1 is done if
   the job hasn't (`stop_release()`: the client stopped reading, or the job is paused), and that
   output is lost. The job carries the script's number and ends when it finds it gone
   (`job_gone()`), so it never touches the next script (#1046).
-- **The question going away:** `lua_host_poll()` watches it with `shell_question_pending()`.
+- **The question going away:** `script_host_poll()` watches it with `shell_question_pending()`.
   Gone unanswered (the shell ended or was set up anew, an answer was refused as too long): the
   script is stopped. The script stopped from elsewhere (`core1 stop`) while it waits: the question
   is taken back (`shell_question_drop()`, with what was typed of an answer, so it can't become a
   command line) and the shell says so. An SSH connection that drops doesn't end the shell: one
   with a question open is detached (`shell_worth_keeping()`), so the script waits for `attach`,
-  `core1 stop`, or the release of the detached shell after 30 minutes. `lua_host_forget()` and `finish()` clear it
+  `core1 stop`, or the release of the detached shell after 30 minutes. `script_host_forget()` and `finish()` clear it
   too. As a background job of the shell (`lua ask.lua &`) the question is the job's, kept for
   `fg` (docs/design/jobs.md §3.4).
 
@@ -297,7 +297,7 @@ entries (`script_held_is_child()`).
 
 `sos.screen.open()` gives the script the terminal, drawn by rows (docs/lua.md, "A full screen").
 
-- **Core 1:** `LR_SCREEN`, its `offset` one of `LUA_SCREEN_OPEN`, `_DRAW`, `_KEY`, `_CLOSE`
+- **Core 1:** `LR_SCREEN`, its `offset` one of `SCRIPT_SCREEN_OPEN`, `_DRAW`, `_KEY`, `_CLOSE`
   (`lua_screen.h`, which also has the draw's format). `lua_screen.c` (pure Lua C API) is the
   screen object: `s:row()` packs a row's spans into the object's 4 KB buffer (the attributes as
   a NUL and two bytes in the text, a NUL in the text sent as DEL), a full buffer goes out as a
@@ -308,8 +308,8 @@ entries (`script_held_is_child()`).
   request and the reading of its answer, so it must not make a request itself.
 - **Core 0:** `serve_screen_open()`, from the script's job step once the output ring is empty,
   as `serve_input()` does, turns the job into the one view of a full-screen host
-  (`edit/fshost.h`). The view's step answers the script's requests as `lua_step()` does
-  (`lua_host_poll(false)`) and the screen's own (`lscr_serve()`); the open is answered once the
+  (`edit/fshost.h`). The view's step answers the script's requests as `job_step()` does
+  (`script_host_poll(false)`) and the screen's own (`lscr_serve()`); the open is answered once the
   terminal has said its size, or after 600 ms with 24 x 80. A key request waits in the view until
   a key, its time or the script stopping. `script_screen_view.c` (pure, host tested with the Lua side
   in `tests/test_lua_screen.c`) keeps each row's bytes (a heap block a row, grown as needed),
@@ -317,8 +317,8 @@ entries (`script_held_is_child()`).
   the row cut short rather than outgrow the row scratch, and queues the keys, a character past
   ASCII whole.
 - **Closing:** the script's close, its end (`CORE1_DONE`, seen by the view's step), Ctrl-C and
-  `core1 stop` close the view; `fshost_then()` then starts `lua_step()` again as the shell's job,
-  which shows the error and finishes as usual. A Ctrl-C ends it as a Ctrl-C ends `lua_step()`
+  `core1 stop` close the view; `fshost_then()` then starts `job_step()` again as the shell's job,
+  which shows the error and finishes as usual. A Ctrl-C ends it as a Ctrl-C ends `job_step()`
   (`^C`, the script stopped, no message). The session ending cancels the host, which stops the
   script the same way. Output the script printed while the screen was open is dropped from the
   ring and counted (`lscr_stop()`).
@@ -327,18 +327,18 @@ entries (`script_held_is_child()`).
   background of its shell. `serve()` leaves every other screen request to the view while it is
   open, untouched (a draw's length is the view's to read).
 
-## Board health: `lua_info.c`, `script_health.c`
+## Board health: `script_info.c`, `script_health.c`
 
 `sos.sensors`, `sos.mem`, `sos.version`, `sos.reset_reason`, `sos.glitch` and `sos.wifi.status`
 are one request, `LR_INFO`, with the table's number (`script_health_table_t`) in `offset`. Core 0
-(`script_health_fill()`) writes the table into the request's data as `lua_info.h` records: named
+(`script_health_fill()`) writes the table into the request's data as `script_info.h` records: named
 integers, floats, booleans and strings, and nested tables up to 4 deep. Core 1
-(`lua_info_push()`) turns them into one Lua table. So a new table needs code on core 0 only, and
+(`lua_info_push()`, `lua_info.c`) turns them into one Lua table. So a new table needs code on core 0 only, and
 the format is tested on the host (`tests/test_lua_info.c`). Each table is read without waiting
 (the sensors' latest readings, not new ones), so `LR_INFO` is answered in the same pass, from a
 shell job too. `sos.mem` adds `script`, the script's own allocation, which core 1 keeps.
 
-`sos.dmesg` is `LR_INFO` too (`LH_DMESG`), with its cursor in `lua_req.arg`. A record with an
+`sos.dmesg` is `LR_INFO` too (`LH_DMESG`), with its cursor in `script_req.arg`. A record with an
 empty name is appended to its table as a list item. Core 0 (`dmesg_table()`) writes as many
 entries as fit (`log_history_entry()`, which also says whether entries after the cursor were
 overwritten), with the cursor after the last one and `more`; core 1 asks again from that cursor
@@ -347,7 +347,7 @@ while `more` is set (at most 8 pages) and joins the pages into one list.
 `sos.health` is `LR_INFO` too (`LH_HEALTH`): core 0 writes the self-checks' latest results with
 `script_health_table()` (`script_health_table.c`, pure C over `core/health.h`'s registry, tested on
 the host in `tests/test_health.c`). It only reads results; no check is run for a script. Like
-`sos.dmesg` it comes in pages: `lua_req.arg` is the first check's index, core 0 writes the checks
+`sos.dmesg` it comes in pages: `script_req.arg` is the first check's index, core 0 writes the checks
 that fit with `next` and `more`, and core 1 asks again while `more` is set and joins the lists
 (a full registry with long texts is more than 4 KB; `tests/test_health_page.c`).
 
@@ -378,9 +378,9 @@ core 0 keeps one context (from the heap, `lua` in `mem`), freed after the final 
 begin, or when the script ends.
 
 `sos.hashfile` is the same request with a step of its own (`SCRIPT_HASH_FILE`, the path in
-`lua_req.path`): core 0 opens the file the first time (`files_hold()`, so the card isn't
+`script_req.path`): core 0 opens the file the first time (`files_hold()`, so the card isn't
 formatted or unmounted under it), then each request reads and hashes 4 KB pieces through
-`lua_job.data` for up to 20 ms (`HASH_FILE_STEP_US`, `sums.c`'s step) and answers the bytes hashed,
+`script_job.data` for up to 20 ms (`HASH_FILE_STEP_US`, `sums.c`'s step) and answers the bytes hashed,
 0 at the end. The bytes never go to core 1. Core 1 checks for Ctrl-C between requests; a hash
 left unfinished keeps its file open until the next begin, the end of the prompt line, or the
 end of the script (`script_hash_drop()`). Hex and base64 (`script_codec.c`) are pure C on core 1. Tested on the

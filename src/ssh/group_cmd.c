@@ -15,7 +15,7 @@
 #include "files/files.h"
 #endif
 #if SOS_HAVE_LUA
-#include "lua/lua_host.h"
+#include "script/script_host.h"
 #endif
 #include "shell/shell.h"
 #include "ssh/ssh_cmd.h"
@@ -192,7 +192,7 @@ static void group_change(shell_t *sh, const char *group, char *first, bool join)
     // A change counts at a runtime's next start; what runs keeps running (§6).
     if (!join)
         for (unsigned i = 0; i < n; i++)
-            if (lua_host_user_running(uids[i]))
+            if (script_host_user_running(uids[i]))
                 shell_eprintf(sh, "%s still has a script running (core1 stop)\n", names[i]);
 #endif
 }

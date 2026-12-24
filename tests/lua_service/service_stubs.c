@@ -25,11 +25,10 @@
 #include "files/sdcard.h"
 #include "files/stage.h"
 #include "hardware/sync.h"
-#include "lua/lua_fp.h"
-#include "lua/lua_host.h"
 #include "net/http.h"
 #include "pico/stdlib.h"
 #include "script/script_health.h"
+#include "script/script_host.h"
 #include "script/script_net.h"
 #include "time/timesync.h"
 
@@ -276,7 +275,7 @@ void stub_shell_gone(void) {
     if (job.fn)
         stub_shell_cancel();
     memset(&ask, 0, sizeof(ask));
-    lua_host_forget(&stub_sh);
+    script_host_forget(&stub_sh);
 }
 
 // --- HTTP and the network ------------------------------------------------------------------------
@@ -381,7 +380,10 @@ uint32_t sdcard_generation(void) { return stub_card; }
 files_card_t files_card(void) { return stub_card; }
 bool files_card_changed(files_card_t card) { return card != stub_card; }
 bool cron_is_runner(const shell_t *sh) { (void)sh; return false; }
-const stage_gate_t *stage_gate_find(const char *name) { (void)name; return NULL; }
+const stage_gate_t *stage_gate_find(const char *name) {
+    static const stage_gate_t lua = {"lua", "/sys/bin/lua", 0755};
+    return strcmp(name, lua.name) ? NULL : &lua;
+}
 bool stage_gate_allows(const fs_cred_t *who, const stage_gate_t *g, fs_err_t *why) {
     (void)who, (void)g, (void)why;
     return true;
@@ -434,7 +436,6 @@ size_t script_health_fill(script_health_table_t which, uint32_t arg, uint8_t *bu
     memset(buf, (int)which, cap);
     return cap;
 }
-void lua_fp_forget(void) {}
 bool timesync_request_nts(void) { return true; }
 const char *fault_last(void) { return NULL; }
 bool wdog_caused_reset(void) { return false; }

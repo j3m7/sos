@@ -6,6 +6,8 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "net/prefix.h"
+
 #define IP_LEN      20u                     // without options, the only kind that is taken
 
 static uint16_t get16(const uint8_t *p) {
@@ -89,17 +91,13 @@ bool fw_read(fw_packet_t *p, uint8_t interface, const uint8_t *head, size_t have
 
 // --- rules --------------------------------------------------------------------------------------
 
-static uint32_t mask(unsigned prefix) {
-    return prefix ? 0xffffffffu << (32 - prefix) : 0;
-}
-
 static bool to_service(const fw_packet_t *p, uint16_t port) {
     return port && p->protocol == FW_TCP && p->to_port == port;
 }
 
 static bool fits(const fw_set_t *s, const fw_rule_t *r, const fw_packet_t *p) {
     if ((r->interface != FW_ANY_INTERFACE && r->interface != p->interface) ||
-        ((p->from ^ r->from) & mask(r->prefix)))
+        ((p->from ^ r->from) & prefix_mask(r->prefix)))
         return false;
     switch ((fw_what_t)r->what) {
     case FW_ANY:
@@ -219,63 +217,8 @@ int fw_interface_number(const char *name) {
     return -1;
 }
 
-// The next word into out, which has room for the longest that means anything: a longer one comes out
-// as "?", which means nothing. False at the end.
-#define WORD    24u
-static bool next(const char **text, char out[WORD]) {
-    const char *t = *text;
-    while (*t == ' ' || *t == '\t')
-        t++;
-    size_t n = 0;
-    for (; *t && *t != ' ' && *t != '\t'; t++)
-        if (n++ < WORD - 1)
-            out[n - 1] = *t;
-    if (n >= WORD)
-        memcpy(out, "?", 2);
-    else
-        out[n] = '\0';
-    *text = t;
-    return n;
-}
-
-// A whole decimal number of at most max, up to `end`; -1 if it isn't one. No zeros before it: 010 is
-// eight to some programs.
-static long number(const char *s, char end, long max, const char **after) {
-    long v = 0;
-    const char *t = s;
-    for (; *t >= '0' && *t <= '9'; t++) {
-        v = v * 10 + (*t - '0');
-        if (v > max)
-            return -1;
-    }
-    if (t == s || *t != end || (*s == '0' && t > s + 1))
-        return -1;
-    if (after)
-        *after = t + 1;
-    return v;
-}
-
 static bool parse_from(fw_rule_t *r, const char *s) {
-    if (!strcmp(s, "any"))
-        return true;
-    char a[WORD];
-    size_t n = strcspn(s, "/");
-    memcpy(a, s, n);
-    a[n] = '\0';
-    long prefix = s[n] ? number(s + n + 1, '\0', 32, NULL) : 32;
-    if (prefix < 0)
-        return false;
-    uint32_t ip = 0;
-    const char *t = a;
-    for (int i = 0; i < 4; i++) {
-        long v = number(t, i < 3 ? '.' : '\0', 255, &t);
-        if (v < 0)
-            return false;
-        ip = ip << 8 | (uint32_t)v;
-    }
-    r->prefix = (uint8_t)prefix;
-    r->from = ip & mask(r->prefix);
-    return true;
+    return !strcmp(s, "any") || prefix_parse(s, &r->from, &r->prefix);
 }
 
 static bool ends_what(const char *w) {
@@ -283,7 +226,7 @@ static bool ends_what(const char *w) {
 }
 
 // What it is about, and its number if it has one. w: the word after `text`'s last, moved on.
-static const char *parse_what(fw_rule_t *r, const char **text, char w[WORD]) {
+static const char *parse_what(fw_rule_t *r, const char **text, char w[PREFIX_WORD]) {
     static const struct {
         const char *name;
         uint8_t what, with_number;          // with_number FW_ANY: takes none
@@ -301,7 +244,7 @@ static const char *parse_what(fw_rule_t *r, const char **text, char w[WORD]) {
         return "say what it is about: ssh, http, ping, icmp, tcp, udp, proto or any";
     r->what = kinds[k].what;
     r->number = kinds[k].number;
-    next(text, w);
+    prefix_word(text, w);
     if (ends_what(w) || kinds[k].with_number == FW_ANY)
         return r->what == FW_WHATS ? "proto needs IP's number for it, 0 to 255" : NULL;
     long v = -1;
@@ -312,44 +255,44 @@ static const char *parse_what(fw_rule_t *r, const char **text, char w[WORD]) {
                 v = icmp_types[i].number;
     bool port = r->what == FW_TCP_PORT || r->what == FW_UDP_PORT;
     if (v < 0)
-        v = number(w, '\0', port ? 65535 : 255, NULL);
+        v = prefix_number(w, '\0', port ? 65535 : 255, NULL);
     if (v < port)
         return port ? "a port is 1 to 65535"
                : r->what == FW_PROTOCOL ? "proto needs IP's number for it, 0 to 255"
                                         : "an ICMP type is echo, unreachable, time-exceeded or 0 to 255";
     r->number = (uint16_t)v;
-    next(text, w);
+    prefix_word(text, w);
     return NULL;
 }
 
 const char *fw_rule_parse(fw_rule_t *r, const char *text) {
-    char w[WORD];
+    char w[PREFIX_WORD];
     memset(r, 0, sizeof(*r));
     r->interface = FW_ANY_INTERFACE;
-    next(&text, w);
+    prefix_word(&text, w);
     unsigned v = 0;
     while (v <= FW_ALLOW && strcmp(w, verdicts[v]))
         v++;
     if (v > FW_ALLOW)
         return "a rule starts with allow, drop or reject";
     r->verdict = (uint8_t)v;
-    next(&text, w);
+    prefix_word(&text, w);
     const char *err = parse_what(r, &text, w);
     if (err)
         return err;
     if (!strcmp(w, "from")) {
-        next(&text, w);
+        prefix_word(&text, w);
         if (!parse_from(r, w))
             return "after 'from' comes an address, like 10.1.2.3 or 10.0.0.0/8, or any";
-        next(&text, w);
+        prefix_word(&text, w);
     }
     if (!strcmp(w, "on")) {
-        next(&text, w);
+        prefix_word(&text, w);
         int i = fw_interface_number(w);
         if (i < 0 && strcmp(w, "any"))
             return "after 'on' comes wifi, wg or any";
         r->interface = i < 0 ? FW_ANY_INTERFACE : (uint8_t)i;
-        next(&text, w);
+        prefix_word(&text, w);
     }
     return *w ? "a rule is: allow|drop|reject WHAT from ADDRESS on INTERFACE" : NULL;
 }
@@ -382,16 +325,11 @@ static void what_text(const fw_rule_t *r, char *out, size_t cap) {
 }
 
 void fw_rule_text(const fw_rule_t *r, char out[FW_RULE_TEXT]) {
-    char what[24], from[20] = "any";
+    char what[24], from[PREFIX_TEXT] = "any";
     const char *on = fw_interface_name(r->interface);
     what_text(r, what, sizeof(what));
-    if (r->prefix) {
-        int n = snprintf(from, sizeof(from), "%u.%u.%u.%u", (unsigned)(r->from >> 24),
-                         (unsigned)(r->from >> 16 & 255), (unsigned)(r->from >> 8 & 255),
-                         (unsigned)(r->from & 255));
-        if (r->prefix < 32)
-            snprintf(from + n, sizeof(from) - (size_t)n, "/%u", r->prefix);
-    }
+    if (r->prefix)
+        prefix_text(r->from, r->prefix, from);
     snprintf(out, FW_RULE_TEXT, "%s %s from %s on %s",
              r->verdict <= FW_ALLOW ? verdicts[r->verdict] : "?", what, from, on ? on : "any");
 }
@@ -417,7 +355,7 @@ static bool load_rule(fw_rule_t *r, const uint8_t *in) {
     bool port = r->what == FW_TCP_PORT || r->what == FW_UDP_PORT;
     bool byte = r->what == FW_ICMP_TYPE || r->what == FW_PROTOCOL;
     return r->verdict <= FW_ALLOW && r->what < FW_WHATS && r->prefix <= 32 &&
-           !(r->from & ~mask(r->prefix)) &&
+           !(r->from & ~prefix_mask(r->prefix)) &&
            (r->interface < FW_INTERFACES || r->interface == FW_ANY_INTERFACE) &&
            (port ? r->number > 0 : byte ? r->number < 256 : !r->number) && !in[10] && !in[11];
 }

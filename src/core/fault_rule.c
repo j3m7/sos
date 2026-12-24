@@ -32,10 +32,10 @@ void fault_describe(const fault_info_t *f, const char *panic, char *out, size_t 
     char at[24] = "", to[32] = "";
     if (f->pc)
         snprintf(at, sizeof(at), " at 0x%08lx", (unsigned long)f->pc);
-    // The MPU lets everything be read: what it refuses is a write (or running data as code, which
-    // gives no address).
+    // The MPU lets a script's C code read everything: what it refuses is a write (or running data as
+    // code, which gives no address). A program may not read either.
     if (f->cfsr & (CFSR_MMARVALID | CFSR_BFARVALID))
-        snprintf(to, sizeof(to), " (%s 0x%08lx)", f->cfsr & CFSR_MMARVALID ? "write to" : "address",
+        snprintf(to, sizeof(to), " (%s 0x%08lx)", f->cfsr & CFSR_MMARVALID && !f->program ? "write to" : "address",
                  (unsigned long)f->addr);
     snprintf(out, cap, "%s%s%s", fault_what(f->cfsr), at, to);
 }

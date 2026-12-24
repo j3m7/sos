@@ -208,7 +208,7 @@ const char *core1_start(const core1_kind_t *k, void *arg) {
     if (k->boxed && !core1_mpu_plan(&regions, stack, CORE1_STACK, &memory))
         return "its memory can't be protected (a bug)";
     if (k->boxed)
-        fault_contain(stack, CORE1_STACK);
+        fault_contain(stack, CORE1_STACK, false);
     stopping = (core1_stop_t){0};
 #endif
     kind = k;
@@ -332,12 +332,14 @@ bool core1_collect_fault(void) {
     log_msg(SOS_LOG_KERN | SOS_LOG_ERR,
             "core 1: pc 0x%08lx lr 0x%08lx CFSR 0x%08lx address 0x%08lx; only the task was ended",
             (unsigned long)f.pc, (unsigned long)f.lr, (unsigned long)f.cfsr, (unsigned long)f.addr);
-    faults++;
     unsigned long at = f.trap ? f.trap_at : f.pc;
-    if (at)
+    if (f.program)
+        ;                               // its own mistake, not the firmware's: no warning
+    else if (at)
         snprintf(last_fault, sizeof(last_fault), "%.18s faulted at 0x%08lx", name, at);
     else
         snprintf(last_fault, sizeof(last_fault), "%.18s: %.20s", name, fault_what(f.cfsr));
+    faults += !f.program;
     snprintf(why, sizeof(why), "%.32s stopped: %s", name, what);
     cut_off(why);
     return true;
@@ -416,7 +418,8 @@ health_step_t core1_check_step(void **state, bool cancel, health_result_t *out) 
         bgcheck_core1_in_t in;
         gather(&in);
         bgcheck_judge_core1(&check_state, &in, out);
-        // Until the next boot: a contained fault is a bug in the C code under the task.
+        // Until the next boot: these are bugs in the C code under a task (a program's own aren't
+        // counted).
         if (faults && out->status != HEALTH_FAIL) {
             out->status = HEALTH_WARN;
             snprintf(out->text, sizeof(out->text), "%.40s; %u since boot", last_fault, faults);

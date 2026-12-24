@@ -27,7 +27,7 @@ static const char *answer_why;
 static int fake_ask(const char *prompt, const char **line, size_t *len, const char **why) {
     asks++;
     snprintf(asked, sizeof(asked), "%s", prompt);
-    CHECK(strlen(prompt) <= LUA_INPUT_PROMPT_MAX);
+    CHECK(strlen(prompt) <= SCRIPT_INPUT_PROMPT_MAX);
     if (answer_kind > 0) {
         *line = answer_line;
         *len = answer_len;
@@ -136,9 +136,9 @@ TEST(control_characters_in_the_prompt_show_as_dots) {
 TEST(the_prompt_length_limit) {
     answer_with("x");
     char code[256];
-    snprintf(code, sizeof(code), "out = input(string.rep('p', %d))", LUA_INPUT_PROMPT_MAX);
-    CHECK(!strcmp(run(code), "x") && asks == 1 && strlen(asked) == LUA_INPUT_PROMPT_MAX);
-    snprintf(code, sizeof(code), "out = input(string.rep('p', %d))", LUA_INPUT_PROMPT_MAX + 1);
+    snprintf(code, sizeof(code), "out = input(string.rep('p', %d))", SCRIPT_INPUT_PROMPT_MAX);
+    CHECK(!strcmp(run(code), "x") && asks == 1 && strlen(asked) == SCRIPT_INPUT_PROMPT_MAX);
+    snprintf(code, sizeof(code), "out = input(string.rep('p', %d))", SCRIPT_INPUT_PROMPT_MAX + 1);
     CHECK(!strncmp(run(code), "raised: ", 8) && strstr(result, "prompt over 80 bytes"));
     CHECK(asks == 0);                           // refused before anything is asked
 }

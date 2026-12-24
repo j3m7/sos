@@ -46,22 +46,22 @@ static void tr(const char *fmt, ...) {
     vsnprintf(trace + len, sizeof(trace) - len, fmt, ap);
     va_end(ap);
 }
-void lua_info_begin(lua_info_t *w, uint8_t *buf, size_t cap) {
+void script_info_begin(script_info_t *w, uint8_t *buf, size_t cap) {
     memset(w, 0, sizeof(*w));
     w->buf = buf;
     w->cap = cap;
     trace[0] = '\0';
 }
-void lua_info_int(lua_info_t *w, const char *name, int64_t v) { (void)w; tr("%s=%lld ", name, (long long)v); }
-void lua_info_num(lua_info_t *w, const char *name, double v) { (void)w; tr("%s=%g ", name, v); }
-void lua_info_bool(lua_info_t *w, const char *name, bool v) { (void)w; tr("%s=%d ", name, v); }
-void lua_info_str(lua_info_t *w, const char *name, const char *s) {
+void script_info_int(script_info_t *w, const char *name, int64_t v) { (void)w; tr("%s=%lld ", name, (long long)v); }
+void script_info_num(script_info_t *w, const char *name, double v) { (void)w; tr("%s=%g ", name, v); }
+void script_info_bool(script_info_t *w, const char *name, bool v) { (void)w; tr("%s=%d ", name, v); }
+void script_info_str(script_info_t *w, const char *name, const char *s) {
     (void)w;
     if (s)
         tr("%s=%s ", name, s);
 }
-void lua_info_open(lua_info_t *w, const char *name) { (void)w; tr("{%s ", name); }
-void lua_info_close(lua_info_t *w) { (void)w; tr("} "); }
+void script_info_open(script_info_t *w, const char *name) { (void)w; tr("{%s ", name); }
+void script_info_close(script_info_t *w) { (void)w; tr("} "); }
 
 // --- test checks ---------------------------------------------------------------------------------
 
@@ -562,9 +562,9 @@ TEST(lua_record) {
     advance_s(7);
     health_inject("heap", HEALTH_WARN, "40 KB free");
     advance_s(3);
-    lua_info_t w;
+    script_info_t w;
     uint8_t buf[256];                           // the stand-in writer counts no bytes: room enough
-    lua_info_begin(&w, buf, sizeof(buf));
+    script_info_begin(&w, buf, sizeof(buf));
     script_health_table(&w, 0);
     CHECK(!strcmp(trace,
         "worst=warn boot_ms=0 {checks "
