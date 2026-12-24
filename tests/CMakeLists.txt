@@ -1181,6 +1181,12 @@ add_test(NAME tls_admit COMMAND test_tls_admit)
 add_executable(test_http_msg test_http_msg.c ${SOS_ROOT}/src/net/http_msg.c)
 target_include_directories(test_http_msg PRIVATE ${SOS_ROOT}/src)
 add_test(NAME http_msg COMMAND test_http_msg)
+# http_read()'s progress floor, over a fake connection.
+add_executable(test_http_floor test_http_floor.c ${SOS_ROOT}/src/net/http.c
+    ${SOS_ROOT}/src/net/http_msg.c ${SOS_ROOT}/src/shell/termtext.c
+    ${SOS_ROOT}/src/core/loopwake.c ${SOS_ROOT}/src/core/heaptag.c)
+target_include_directories(test_http_floor PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs/nts ${SOS_ROOT}/src)
+add_test(NAME http_floor COMMAND test_http_floor)
 
 # src/httpd: the web server's request head and the path it names (docs/design/httpd.md §4).
 add_executable(test_http_req test_http_req.c ${SOS_ROOT}/src/httpd/http_req.c)
@@ -1986,6 +1992,13 @@ add_executable(test_mail_sync ${MAIL_SYNC_SOURCES} ${FS_MEM_SRC})
 target_include_directories(test_mail_sync PRIVATE ${SOS_ROOT}/src)
 target_compile_definitions(test_mail_sync PRIVATE FS_MEM_ENTRIES=1024)
 add_test(NAME mail_sync COMMAND test_mail_sync)
+# The time limits against a server that never completes a command: the same sources.
+set(MAIL_LIMITS_SOURCES ${MAIL_SYNC_SOURCES})
+list(REMOVE_ITEM MAIL_LIMITS_SOURCES test_mail_sync.c)
+add_executable(test_mail_limits test_mail_limits.c ${MAIL_LIMITS_SOURCES} ${FS_MEM_SRC})
+target_include_directories(test_mail_limits PRIVATE ${SOS_ROOT}/src)
+target_compile_definitions(test_mail_limits PRIVATE FS_MEM_ENTRIES=1024)
+add_test(NAME mail_limits COMMAND test_mail_limits)
 # src/mail/change.c and sync.c's push (2d): local changes, a cut before each card step, and
 # what the next sync sends, against the fake server; through the file layer over its card in
 # memory (over ext4 as its twin).
@@ -3093,7 +3106,8 @@ sos_ext4_twin(test_httpd_file)
 sos_ext4_twin(test_httpd_conn)
 # src/net/wg_if.c: the WireGuard tunnel as an interface of the real lwIP above.
 if (TARGET lwip_host AND TARGET wolfcrypt_host)
-    add_executable(test_wg_if test_wg_if.c ${SOS_ROOT}/src/net/wg_if.c
+    # The test includes wg_if.c, to see that keys are gone.
+    add_executable(test_wg_if test_wg_if.c
         ${SOS_ROOT}/src/net/wg_proto.c ${SOS_ROOT}/src/core/heaptag.c)
     # wolfcrypt_host's user_settings.h before the firmware's, which lwip_host's config/ brings.
     target_include_directories(test_wg_if BEFORE PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs/wg
