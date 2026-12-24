@@ -18,8 +18,7 @@
 #include "core/core1_mem.h"
 #include "core/core1_regions.h"
 
-// The Plus 2 W only; release builds follow once test builds run quiet (§8).
-#if defined(SOS_TEST_COMMANDS) && defined(SOS_BOARD_PLUS2) && SOS_BOARD_PLUS2
+#if defined(SOS_BOARD_PLUS2) && SOS_BOARD_PLUS2         // a script has an arena only there
 #define CORE1_MPU 1
 #endif
 
