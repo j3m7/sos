@@ -190,7 +190,21 @@ const char *screen_finish_row(screen_t *s, size_t *len) {
 
 void screen_changed(screen_t *s) {
     s->dirty = true;
+    s->from = 0;
     s->drawing = false;                     // restart the frame
+}
+
+void screen_row_changed(screen_t *s, int r) {
+    if (!s->dirty) {
+        s->dirty = true;
+        s->from = r;
+    } else if (!s->drawing) {
+        if (r < s->from)
+            s->from = r;
+    } else if (s->draw_row >= r) {          // the frame is at that row or past it: from there again
+        s->from = r;                        // (the rows above it are done)
+        s->drawing = false;
+    }
 }
 
 void screen_invalidate(screen_t *s) {
@@ -235,10 +249,10 @@ size_t screen_draw(screen_t *s, char *out, size_t cap) {
         }
         if (cap - n < 16)
             return n;
-        if (s->begin)
+        if (s->begin && !s->from)
             s->begin(s->ctx);
         s->drawing = true;
-        s->draw_row = 0;
+        s->draw_row = s->from;
         n = screen_put(out, n, "\x1b[?25l", 6);    // hide the cursor while drawing
         if (s->clear) {
             n = screen_put(out, n, "\x1b[2J", 4);

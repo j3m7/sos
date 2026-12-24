@@ -193,7 +193,8 @@ loop of the start at what is left of two bounds, both of `ms`: the time since th
 works cost nothing, however many. With the budget spent, a wait still reads one byte, so every
 call ends soon and with its usual error. With no budget set (`sd_wait_budget(0)`), nothing changes.
 Only `card_wait_begin()` in `src/files/sdcard.c` sets one (`CARD_WAIT_MS`, 7 s), on core 0: for a
-mount, and for the start of a card for a card job or `sd format`.
+mount, and for the start of a card for a card job or `sd format`; and 1 s for the message at a login
+(`sdcard_short_wait_begin()`).
 `tests/sd_mount/test_sd_mount.c` mounts failed, slow and good cards through the whole driver.
 
 ### `sd_driver/SPI/sd_card_spi.c`: a block cut short on purpose (`sd fault cut`, test builds)
