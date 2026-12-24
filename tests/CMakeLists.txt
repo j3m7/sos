@@ -500,6 +500,12 @@ add_executable(test_core1_stoprule test_core1_stoprule.c ${SOS_ROOT}/src/core/co
 target_include_directories(test_core1_stoprule PRIVATE ${SOS_ROOT}/src)
 add_test(NAME core1_stoprule COMMAND test_core1_stoprule)
 
+# src/native/box_check.c: a native program's MPU table, addresses and frames (native.md §4, §5).
+add_executable(test_box_check test_box_check.c ${SOS_ROOT}/src/native/box_check.c
+    ${SOS_ROOT}/src/core/core1_regions.c)
+target_include_directories(test_box_check PRIVATE ${SOS_ROOT}/src)
+add_test(NAME box_check COMMAND test_box_check)
+
 # src/core/fault_rule.[ch]: which hard faults end only core 1's task, and their text (§5.6).
 add_executable(test_fault_rule test_fault_rule.c ${SOS_ROOT}/src/core/fault_rule.c)
 target_include_directories(test_fault_rule PRIVATE ${SOS_ROOT}/src)
