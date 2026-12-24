@@ -23,6 +23,7 @@
 #include <stddef.h>
 
 #include "core/config.h"
+#include "core/setrec.h"
 
 // Load the configuration (or seed it on first boot). Call once at startup, before Wi-Fi runs.
 void settings_init(void);
@@ -32,6 +33,14 @@ void settings_init(void);
 void settings_after_trial(void);
 // settings_init() could read what is stored, or found nothing stored.
 bool settings_readable(void);
+
+// A settings record's state (docs/design/settings-store.md §5), as last loaded or saved. id: core/
+// setrecords.h. info (may be NULL): its two copies.
+setrec_status_t settings_record(unsigned id, setrec_info_t *info);
+// The same, read from flash now, changing nothing that is in use.
+setrec_status_t settings_record_check(unsigned id, setrec_info_t *info);
+// A copy couldn't be written again: saves of this record fail until it can.
+bool settings_record_stuck(unsigned id);
 
 // The live configuration, to read. It changes only through the calls below.
 const sos_config_t *settings(void);
