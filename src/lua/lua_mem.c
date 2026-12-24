@@ -188,5 +188,5 @@ const char *lua_mem_start_admit(uint32_t limit, bool psram) {
                  script_opts_size_text(limit, asked, sizeof(asked)), (unsigned long)(most / 1024));
         return why;
     }
-    return fit == CORE1_MEM_NO_PSRAM ? LUA_START_REFUSED_PSRAM : LUA_START_REFUSED;
+    return fit == CORE1_MEM_NO_PSRAM ? SCRIPT_START_REFUSED_PSRAM : SCRIPT_START_REFUSED;
 }

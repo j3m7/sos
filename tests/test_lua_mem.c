@@ -224,7 +224,7 @@ static bool starts(size_t free_now, size_t largest_free) {
     fake_heap(free_now);
     largest = largest_free;
     const char *why = lua_mem_start_admit(128 * 1024, false);
-    CHECK(!why || !strcmp(why, LUA_START_REFUSED));
+    CHECK(!why || !strcmp(why, SCRIPT_START_REFUSED));
     return !why;
 }
 

@@ -2278,6 +2278,14 @@ static const char *lua_detail(void) {
     return slash ? slash + 1 : script_job.path;
 }
 
+// Core 1 was reset under the script; on core 0.
+static void lua_cut(const char *why) {
+#if LUA_ARENA
+    lua_fp_forget();
+#endif
+    script_host_cut(why);
+}
+
 const core1_kind_t lua_kind = {
     .name = "lua",
     .entry = lua_entry,
@@ -2288,7 +2296,7 @@ const core1_kind_t lua_kind = {
     .tick = lua_tick,
     .boxed = LUA_ARENA,
     .patience_s = 10,                   // BGCHECK_CORE1_STOP_US: when the health check fails
-    .cut = script_host_cut,
+    .cut = lua_cut,
     .show = script_host_show,
     .stop = script_host_stop,
 };

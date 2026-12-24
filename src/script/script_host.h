@@ -7,13 +7,15 @@
 #ifndef SOS_SCRIPT_HOST_H
 #define SOS_SCRIPT_HOST_H
 
+#include "script/script_lang.h"
 #include "script/script_opts.h"
 #include "shell/shell.h"
 
-// `lua <file>` or `lua -e <code>`: run a script on core 1 as a job of this shell. `lua` alone:
-// an interactive prompt. `lua -b <file>`: in the background (output to the log). A table's `runv` handler (shell.h): the file is
-// one word; the code is the words after -e, joined with single spaces (words_join()).
-void lua_command(shell_t *sh, int argc, char **argv);
+// A language's command (`lua`: lua/lua_lang.h): with a file or code (`lua <file>`, `lua -e <code>`), run
+// a script on core 1 as a job of this shell; alone, an interactive prompt; with `-b <file>`, in the
+// background (output to the log). The file is one word; the code is the words after its option,
+// joined with single spaces (words_join()).
+void script_host_command(shell_t *sh, int argc, char **argv, const script_lang_t *l);
 
 // Answer the running script's requests, log a background script's output, and start
 // /var/lua/autorun.lua a few seconds after boot. main_loop: called from the main loop itself, where HTTPS
@@ -36,8 +38,8 @@ bool script_host_in_psram(void);
 // then how it ended. script_host_bg_stop() asks it to stop, as `core1 stop` does; it ends at the next
 // script_host_poll() passes.
 typedef enum { SCRIPT_BG_RUNNING, SCRIPT_BG_OK, SCRIPT_BG_FAILED, SCRIPT_BG_STOPPED } script_bg_state_t;
-const char *script_host_start_bg(const char *path, const char *tag, const script_opts_t *opts,
-                              uint16_t uid, const char *name, uint32_t *handle);
+const char *script_host_start_bg(const script_lang_t *l, const char *path, const char *tag,
+                                 const script_opts_t *opts, uint16_t uid, const char *name, uint32_t *handle);
 script_bg_state_t script_host_bg_state(uint32_t handle);
 void script_host_bg_stop(uint32_t handle);
 

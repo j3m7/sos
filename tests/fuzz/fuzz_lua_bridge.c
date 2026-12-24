@@ -19,6 +19,7 @@
 #include "core/heaptag.h"
 #include "fs/fs.h"
 #include "fs/fs_mem.h"
+#include "lua/lua_lang.h"
 #include "script/script_host.h"
 
 #include "fuzz.h"
@@ -97,7 +98,8 @@ static void start(uint8_t how) {
         command(lines[how % 6]);
     } else {
         uint32_t handle;
-        script_host_start_bg("/f.lua", "cron 3", &(script_opts_t){0}, how & 8 ? 1000 : SHELL_UID_NOBODY,
+        script_host_start_bg(&lua_lang, "/f.lua", "cron 3", &(script_opts_t){0},
+                             how & 8 ? 1000 : SHELL_UID_NOBODY,
                           how & 8 ? "ann" : "", &handle);
     }
 }

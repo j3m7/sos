@@ -548,6 +548,7 @@ set(SOS_SOURCES_LUA
     src/script/script_rights.c
     src/script/script_net.c           # sos.wifi.scan, sos.net.resolve, sos.ping
     src/lua/lua_core1.c
+    src/lua/lua_lang.c
     src/script/script_http_ask.c
     src/script/script_codec.c
     src/lua/lua_complete.c

@@ -24,6 +24,7 @@
 #include "time/tzrule.h"
 #include "time/tzshow.h"
 #if SOS_HAVE_LUA
+#include "lua/lua_lang.h"
 #include "script/script_host.h"
 #endif
 #if SOS_HAVE_MAIL
@@ -134,7 +135,7 @@ const char *cron_port_untrusted(uint16_t uid, const char *path) {
 const char *cron_port_lua_start(const char *path, const char *tag, const script_opts_t *opts,
                                 uint16_t uid, const char *name, uint32_t *handle) {
 #if SOS_HAVE_LUA
-    return script_host_start_bg(path, tag, opts, uid, name, handle);
+    return script_host_start_bg(&lua_lang, path, tag, opts, uid, name, handle);
 #else
     (void)path;
     (void)tag;
