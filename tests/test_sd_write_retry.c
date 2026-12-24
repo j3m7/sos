@@ -34,6 +34,7 @@ typedef struct {
         uint32_t cont_sector_wrt;
         uint32_t n_wrt_blks_reqd;
         bool block_abandoned, block_refused;
+        int lost_write;
     } state;
 } sd_spi_if_t;
 typedef struct {
@@ -119,6 +120,10 @@ static block_dev_err_t stop_wr_tran(sd_card_t *c) {
     c->spi_if_p->state.ongoing_mlt_blk_wrt = false;
     c->spi_if_p->state.n_wrt_blks_reqd = 0;
     return SD_BLOCK_DEVICE_ERROR_NONE;
+}
+
+static block_dev_err_t stop_open_write(sd_card_t *c) {
+    return c->spi_if_p->state.ongoing_mlt_blk_wrt ? stop_wr_tran(c) : SD_BLOCK_DEVICE_ERROR_NONE;
 }
 
 static block_dev_err_t stop_failed_wr_tran(sd_card_t *c) {

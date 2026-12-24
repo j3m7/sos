@@ -277,6 +277,10 @@ fs_err_t fs_close_at(fs_file_t *f, int64_t mtime);
 fs_err_t fs_stat(const fs_cred_t *who, const char *path, fs_stat_t *st);
 fs_err_t fs_opendir(fs_dir_t *d, const fs_cred_t *who, const char *path);
 fs_err_t fs_readdir(fs_dir_t *d, fs_stat_t *st);        // st->name[0] == 0 at the end
+// The same entries in the same order, with only the name and the kind (don't use the rest), for
+// a caller that needs no more: over ext4 the entry's inode isn't read, which in a large directory
+// is a card read for nearly every entry (#1335).
+fs_err_t fs_readdir_name(fs_dir_t *d, fs_stat_t *st);
 uint64_t fs_dir_size(const fs_dir_t *d);                // the directory's own space
 fs_err_t fs_dir_id(const fs_dir_t *d, fs_id_t *id);     // its identity (fs_id_t)
 uint64_t fs_dir_tell(const fs_dir_t *d);                // a place to come back to

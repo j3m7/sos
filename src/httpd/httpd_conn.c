@@ -51,8 +51,10 @@ void httpd_conn_start(httpd_conn_t *c, const httpd_io_t *io, void *arg, http_req
     c->state = S_OPEN;
     if (req)
         http_req_init(req);
-    if (file)
+    if (file) {
         file->open = false;
+        file->step = 0;
+    }
 }
 
 static bool over(httpd_conn_t *c, httpd_env_t *env, bool cut) {
@@ -159,6 +161,9 @@ static __attribute__((noinline)) bool find(httpd_conn_t *c, httpd_env_t *env, ui
         if (!take_card(env))
             return false;
         switch (httpd_file_find(&p, c->file)) {
+        case HTTPD_FILE_MORE:           // the next name of the path in the next pass
+            env->again = true;
+            return false;
         case HTTPD_FILE_OK:
             status = 200;
             break;

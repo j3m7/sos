@@ -797,6 +797,35 @@ TEST(a_stop_or_a_read_error_anywhere) {
     setup();
 }
 
+// A name with many directories above it: one of them a piece of work, and a stop between any two.
+TEST(deep_names_a_directory_at_a_time) {
+    char name[96] = "";
+    for (int i = 0; i < 40; i++)
+        strcat(name, "d/");
+    strcat(name, "f");
+    zspec_t s[] = {{.name = name, .data = "deep"}, {.name = "after", .data = "after"}};
+    make(s, 2);
+    unsigned stops = 0;
+    for (int k = 1;; k++) {
+        setup();
+        store();
+        tick = 20000;
+        cancel_after = k;
+        run("unzip /a.zip -d /out");
+        CHECK(released());
+        if (!strstr(out, "Ctrl-C"))
+            break;
+        CHECK(!has("/out/after.part"));
+        stops++;
+    }
+    CHECK(stops > 40);
+    CHECK_HAS("2 files, 40 directories, 0 skipped: ");
+    char path[128];
+    snprintf(path, sizeof(path), "/out/%s", name);
+    CHECK(text(path, "deep"));
+    CHECK(text("/out/after", "after"));
+}
+
 TEST(the_archive_itself_is_never_written) {
     zspec_t s[] = {{.name = "a.zip", .data = "x"}};
     setup();
@@ -807,7 +836,35 @@ TEST(the_archive_itself_is_never_written) {
     CHECK(holds("/a.zip", zip, zip_len));
 }
 
+// The card changed while the directories are dated, all the entries being there: said, and failed.
+TEST(a_card_changed_while_directories_are_dated_is_a_stop) {
+    static char names[16][8];
+    static zspec_t d[16];
+    for (int left = 1; left <= 8; left += 7) {
+        setup();
+        for (unsigned k = 0; k < 16; k++) {
+            snprintf(names[k], sizeof(names[k]), "d%u/", k);
+            d[k] = (zspec_t){.name = names[k], .host = 3, .mode = 0040755};
+        }
+        make(d, 16);
+        store();
+        CHECK_EQ(fs_mkdir(&FS_SYSTEM, "/two"), FS_OK);
+        tick = 20000;
+        int failed = failed_calls;
+        run("unzip /a.zip -d /out");
+        CHECK_EQ(failed_calls, failed);
+        failed = failed_calls;
+        swap_after = steps - left;
+        run("unzip /a.zip -d /two");
+        CHECK_HAS("16 directories");            // every entry was there
+        CHECK_HAS("stopped: " FILES_CARD_CHANGED);
+        CHECK(failed_calls > 0);
+        CHECK(released());
+    }
+}
+
 TEST_MAIN(
+    RUN(a_card_changed_while_directories_are_dated_is_a_stop);
     RUN(the_table_follows_the_rule);
     RUN(archives_other_programs_made);
     RUN(stored_and_deflated_across_buffers);
@@ -832,5 +889,6 @@ TEST_MAIN(
     RUN(the_end_record_across_a_window);
     RUN(a_stop_or_a_read_error_anywhere);
     RUN(the_archive_itself_is_never_written);
+    RUN(deep_names_a_directory_at_a_time);
     fs_mem_reset();
 )
