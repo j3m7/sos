@@ -2,7 +2,7 @@ NAME
     intro - the SOS shell: where it runs, typing a line, who may run what
 
 DESCRIPTION
-    The same shell runs on the serial console (USB, mirrored on UART0) and in
+    The same shell runs on the serial console (USB; see 'man console') and in
     each SSH session. 'help' lists the commands this channel may use, 'man'
     lists these pages, and 'man <topic>' shows one.
 

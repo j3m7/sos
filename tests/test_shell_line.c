@@ -8797,6 +8797,42 @@ TEST(ctrl_c_on_a_done_notice_keeps_the_rest) {
     shell_end(&sh);
 }
 
+// Held output fits the room as it goes out, "\n" as "\r\n": what doesn't fit a console whose reader
+// has stopped is lost.
+TEST(held_output_fits_the_room_with_its_line_ends) {
+    start(&io_space);
+    fake_space = 2048;
+    type("gen 3000 &\r");
+    type("raw\r");
+    idle(12);
+    holdbuf_t *h = &sh.jobs.tab[0].held;
+    CHECK(h->len > 1000);
+    for (size_t i = 0; i < h->cap; i += 2)      // as if it had printed many short lines
+        h->buf[i] = '\n';
+    type("\x11");
+    fake_space = 100;
+    idle(1);                                    // the notice's own line, and a first piece
+    unsigned steps = 0, lines = 0;
+    while (sh.jobs.tab[0].held.len && steps < 200) {
+        clear_out();
+        idle(1);
+        size_t cost = fake.out_len;
+        for (size_t i = 0; i < fake.out_len; i++)
+            if (fake.out[i] == '\n') {
+                cost++;
+                lines++;
+            }
+        CHECK(cost <= 100);
+        if (sh.jobs.tab[0].held.len)
+            CHECK(cost >= 98);                  // and uses it
+        steps++;
+    }
+    CHECK(steps > 10 && steps < 200);
+    CHECK(lines > 10);
+    fake_space = -1;
+    shell_end(&sh);
+}
+
 // `kill %n` cancels the job (its step hears cancel, with "killed" as the reason) and shows its
 // notice and held output at once; a bad or finished job is said so.
 TEST(kill_stops_a_background_job) {
@@ -11253,6 +11289,7 @@ TEST_MAIN(
     RUN(a_shell_can_always_run_one_background_job_with_output);
     RUN(a_shell_can_always_start_one_background_job);
     RUN(ctrl_c_on_a_done_notice_keeps_the_rest);
+    RUN(held_output_fits_the_room_with_its_line_ends);
     RUN(kill_stops_a_background_job);
     RUN(the_session_end_cancels_background_jobs_the_lock_does_not);
     RUN(a_background_step_has_its_own_owner_and_no_terminal);

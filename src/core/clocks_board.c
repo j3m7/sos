@@ -15,7 +15,6 @@
 #include "hardware/structs/powman.h"
 #include "hardware/structs/qmi.h"
 #include "hardware/sync.h"
-#include "hardware/uart.h"
 #include "pico/cyw43_driver.h"
 #include "pico/stdlib.h"
 
@@ -89,9 +88,6 @@ static void switch_sys(unsigned mhz) {
     if (!clocks_sys_pll(mhz, &vco, &div1, &div2))
         return;
     stdio_flush();
-#ifdef uart_default
-    uart_default_tx_wait_blocking();
-#endif
     uint32_t irq = save_and_disable_interrupts();
 #if SOS_BOARD_PLUS2
     if (psram_is_available())
@@ -104,9 +100,6 @@ static void switch_sys(unsigned mhz) {
 #if SOS_BOARD_PLUS2
     if (psram_is_available())
         psram_retime(psram_cap_hz());
-#endif
-#ifdef uart_default
-    uart_set_baudrate(uart_default, PICO_DEFAULT_UART_BAUD_RATE);
 #endif
     restore_interrupts(irq);
     rtc_clock_changed();                        // its bus was set up at 150 MHz

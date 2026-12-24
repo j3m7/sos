@@ -289,6 +289,21 @@ The console asks for the console password before it takes any command (issue #64
   with `shell_end_because(sh, "the console locked")`, which the job reads with
   `shell_stop_reason()`.
 
+## `console_board.c`, `console_cmd.c`: the console's ports (the command host tested in test_console_cmd)
+
+- **USB** (#1259): output waits in TinyUSB's transmit buffer, 1 KB (`CFG_TUD_CDC_TX_BUFSIZE`), which
+  its interrupt sends. `console_usb_space()` is the console's `write_space`: what is free, and nothing
+  from three quarters full until half empty, so a job doesn't trickle through its step. `WAKE_CONSOLE_ROOM` comes once half the buffer is free and a job was
+  offered less than it could take. Output that isn't sized by the room (`help`, the log) still waits
+  for the host once the buffer is full, and after 0.5 s without progress the SDK drops it.
+- The buffer is emptied when a terminal closes the port and when one opens it: the next one
+  mustn't read it before the password. One packet (64 bytes) already with the USB block stays.
+  With the UART off, there is no room for two seconds after the terminal goes (closed, unplugged,
+  the host asleep), so a job waits for the lock to hold it.
+- **UART0** runs only with `console uart on`, saved in the feature record. It has no buffer, so it
+  holds the main loop for every byte, and paces the output for USB too. Nothing may touch its
+  registers once `console uart off` has put it in reset.
+
 ## `console_hold.c`, `holdbuf.c`: a console command behind the lock (host tested in test_login)
 
 When the console locks itself while a command runs or asks, `login.c` calls the `hold` hook.
