@@ -92,9 +92,10 @@ uint32_t fs_ext4_removal_refused(void);
 // Pico 2 W's 64 KB, so there a group is committed before them: a mkdir in a full directory five
 // deep takes 53 KB, a create that splits a large directory's index between 53 and 57, and the
 // delete of a file spread over five block groups 48.5. Two kinds change fewer blocks,
-// and may join a group that has left them less: a short write (43 to 44 KB on a full card
-// whose free blocks are scattered, into a file whose extent tree is two deep; 26 into a fragmented
-// file otherwise) and one inode's mode, owner or time (13 KB). An rmdir takes 44 KB but holds two
+// and may join a group that has left them less: a write (43 to 44 KB on a full card whose free
+// blocks are scattered, into a file whose extent tree is two deep; 26 into a fragmented file
+// otherwise; it asks again for its further blocks, below) and one inode's mode, owner or time
+// (13 KB). An rmdir takes 44 KB but holds two
 // blocks before it asks, which with the largest reserve is past the 64 KB: it asks for
 // FS_EXT4_RESERVE. With one reserve for all of them a
 // group had no room there, and each 4 KB of a copy was committed by itself.
@@ -105,7 +106,14 @@ uint32_t fs_ext4_removal_refused(void);
 // What the commit of an open group takes by itself, asked of the heap alone (the budget's part is
 // in the reserve of each call that joined): three blocks of the journal at once and their records.
 #define FS_EXT4_RESERVE_COMMIT (12u * 1024u)
-#define FS_EXT4_SHORT_WRITE   8192u         // a longer write may take blocks from many groups
+// A write asks for FS_EXT4_RESERVE_WRITE, which its first block fits (31 KB at most), and again
+// before each block it allocates (#1537): on a card whose free blocks are scattered every one
+// changes another group's bitmap and, on a card over 16 GB, another block of descriptors. A block
+// takes up to 22 KB with its commit, one that makes the file's extent tree grow by one or two
+// blocks 35 or 44, each new block having a bitmap and descriptors of its own. Without the room the
+// write goes on in a transaction of its own. Test: a_blocks_room_is_what_it_takes.
+#define FS_EXT4_RESERVE_BLOCK (24u * 1024u)
+#define FS_EXT4_RESERVE_TREE  (12u * 1024u)     // more for each new block of the tree
 
 // --- write grouping (docs/design/ext4.md §16; decisions 35 to 46) -----------------------------
 //

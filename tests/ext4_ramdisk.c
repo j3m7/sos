@@ -11,6 +11,7 @@
 #include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <sys/mman.h>
 #include <string.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -157,18 +158,32 @@ void ramdisk_wrap(ramdisk_t *rd, uint8_t *image, uint64_t bytes)
     rd->bd.part_size = bytes;
 }
 
+// A larger card than this is mapped: memory only for the pages written, and none promised for the rest.
+#define SPARSE (4ull << 30)
+
 bool ramdisk_open(ramdisk_t *rd, uint64_t bytes)
 {
-    uint8_t *image = calloc(1, (size_t)bytes);
-    if (!image)
-        return false;
+    uint8_t *image;
+    if (bytes > SPARSE) {
+        image = mmap(NULL, (size_t)bytes, PROT_READ | PROT_WRITE,
+                     MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
+        if (image == MAP_FAILED)
+            return false;
+    } else {
+        image = calloc(1, (size_t)bytes);
+        if (!image)
+            return false;
+    }
     ramdisk_wrap(rd, image, bytes);
     return true;
 }
 
 void ramdisk_close(ramdisk_t *rd)
 {
-    free(rd->image);
+    if (rd->image && rd->bytes > SPARSE)
+        munmap(rd->image, (size_t)rd->bytes);
+    else
+        free(rd->image);
     rd->image = NULL;
 }
 

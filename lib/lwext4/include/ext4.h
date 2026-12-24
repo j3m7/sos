@@ -119,6 +119,14 @@ extern int (*ext4_trans_start_hook)(void);
  * (ENOMEM) refuses the call, and the group stays open. NULL: none. */
 extern int (*ext4_trans_group_hook)(void);
 
+/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): asked by ext4_fwrite() before
+ * each block it allocates: does the transaction have room for one more, whose
+ * extent may take `tree` new blocks of the file's extent tree? False ends the
+ * call there: EOK with fewer bytes written than asked for, and the caller
+ * writes the rest in a call of its own; or ENOMEM, with nothing changed, when
+ * it is the call's first block. `first`: it is. NULL: always. */
+extern bool (*ext4_write_room_hook)(bool first, uint32_t tree);
+
 /* Changed by SOS (lib/lwext4/SOS-CHANGES.md): a transaction held open across
  * calls, a group (docs/design/ext4.md §16). Every writing call here starts a
  * transaction and stops it. While the hold is on, a start joins the transaction

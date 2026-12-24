@@ -1892,6 +1892,16 @@ On phase 3's plan (2026-12-14), each on the recommendation put to the user:
       file's writes share commits. A create or a delete on the Pico 2 W is still committed apart
       from the group before it. These figures are from cards of one group-descriptor block (up to
       16 GB): on a larger one a call that takes blocks far apart changes more of them.
+      *Changed 2026-12-24 (#1537):* a write of any length asks for 44 KB, and again before each
+      block it allocates. On a card whose free blocks are scattered every block of a file changes
+      another group's bitmap and, over 16 GB, another block of descriptors, so the length of a
+      write doesn't bound what it changes: in the Pico 2 W's 64 KB a 64 KB write could leave the
+      card read-only, and so could a 4 KB one at the extent that gives the file's tree a
+      second level. Measured to the end of the commit, a block takes up to 22 KB, and one for which the
+      tree grows by one or two blocks 31 or 44; it asks for 24, and 12 more for each block of the
+      tree. Without the room the write ends there and goes on in a transaction of its own; if that
+      has no room either, it fails with "no memory", the card writable. Where the free blocks
+      aren't scattered, writes of 16 to 64 KB share a commit now as short ones did.
       *Also 2026-12-22 (#1513):* freeing blocks is bounded by the block groups they lie in as well
       as by 1 MB. Each group adds its bitmap to the transaction (4.4 KB), and each 128 groups (16
       GB) a block of descriptors: a file with pieces in eight groups, or a directory of a few
