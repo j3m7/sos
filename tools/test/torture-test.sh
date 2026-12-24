@@ -7,6 +7,9 @@
 # slot held under that exact name, levels and lanes that aren't built refused. Exits with the
 # number of failed checks.
 #
+# Run by hand after a change to the harness: not in the host tests, CI or pr-ready, since the load test
+# is for sizing the board's limits.
+#
 # Usage: tools/test/torture-test.sh
 
 set -uo pipefail
