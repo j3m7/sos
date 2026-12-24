@@ -28,7 +28,7 @@
 #include "fuzz.h"
 #include "python/py_run.h"
 
-#define POLLS_MAX 4000ul
+#define POLLS_MAX 16000ul
 #define STACK (128 * 1024)              // for 24 KB on the board: the sanitizers' frames are larger
 #define STACK_SPARE (256 * 1024)        // what C may use past the limit: more is a missing check
 #define PROGRAM_MAX 16384u
