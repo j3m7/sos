@@ -74,6 +74,9 @@ static void group_add(shell_t *sh, const char *name) {
         shell_job_failed(sh);
         return;
     }
+    // As above, after a restart: the gid would be given again.
+    if (shell_refused_on_trial(sh, "group add"))
+        return;
     const char *err = config_group_add(settings(), name, &gid);
     if (err) {
         shell_eprintf(sh, "not added: %s\n", err);

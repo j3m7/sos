@@ -146,8 +146,8 @@ missing copy. An image on trial
 runs at 150 MHz, whatever `clocks sys` says: what became of a higher clock couldn't be saved, and
 the old image would take the new one's crash for the clock's. The setting counts again from the next
 start. A new host key can't be made on trial either, as it couldn't be stored: a board that needs one
-goes back, or is kept by hand. `config reset`, `setup`, `rootsecret forget`, `user add`, `user del` and
-`poweroff --halt` are refused as a whole. What an image writes to the card isn't covered: a release
+goes back, or is kept by hand. `config reset`, `setup`, `rootsecret forget`, `user add`, `user del`,
+`group add`, `tls roots add` and `poweroff --halt` are refused as a whole. What an image writes to the card isn't covered: a release
 that changes a format there says so.
 
 **The ROM's part of confirming**, `explicit_buy()` (`varm_launch_image.c:147-189`), in order:

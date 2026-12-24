@@ -457,6 +457,9 @@ TEST(users_stay_as_they_are_on_trial) {
     CHECK(!said("removed"));
     run("user", "add bob");
     CHECK(said("user add: on trial"));
+    run("group", "add team");
+    CHECK(said("group add: on trial"));
+    CHECK_EQ(config.group_count, 0);
     on_trial = false;
     CHECK_EQ(config.user_count, 1);
     CHECK_EQ(config.key_count, 1);
