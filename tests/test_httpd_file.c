@@ -13,11 +13,27 @@
 #endif
 
 static httpd_file_t f;
+static int calls;                       // of httpd_file_find(), for the last look-up
+
+// One look-up, to its end: at most one name of the path is asked about a call.
+static httpd_file_result_t find_all(const httpd_path_t *p, httpd_file_t *file) {
+    httpd_file_result_t r;
+    calls = 0;
+    do {
+        unsigned stats = fs_mem_calls(FS_MEM_STAT);
+        r = httpd_file_find(p, file);
+        CHECK(fs_mem_calls(FS_MEM_STAT) - stats <= 1);
+        CHECK(!file->open);
+        CHECK(++calls < 200);
+    } while (r == HTTPD_FILE_MORE && calls < 200);
+    CHECK_EQ(file->step, 0);
+    return r;
+}
 
 static httpd_file_result_t find(const char *target) {
     httpd_path_t p;
     CHECK_EQ(httpd_path_parse(target, &p), 0);
-    httpd_file_result_t r = httpd_file_find(&p, &f);
+    httpd_file_result_t r = find_all(&p, &f);
     CHECK_EQ(fs_mem_open_files(), 0);                   // nothing stays open, whatever the answer
     if (r == HTTPD_FILE_NONE)
         CHECK(f.why != NULL);
@@ -143,27 +159,51 @@ TEST(the_systems_directory) {
     refused_with("/var/www", 0, 0700, 0, 0755, "/");
 }
 
+// A path of many directories: a name a call, and nothing of the old card once it is another.
+TEST(deep_paths) {
+    card_new();
+    char path[256] = "/home/alice/public_html", target[256] = "/~alice/";
+    for (int i = 0; i < 40; i++) {
+        strcat(path, "/d");
+        card_dir(path, ALICE_UID, 0755);
+        strcat(target, "d/");
+    }
+    CHECK_EQ(find(target), HTTPD_FILE_NONE);            // no index.html there
+    strcat(path, "/index.html");
+    card_file(path, "deep", ALICE_UID, 0644);
+    CHECK_EQ(find(target), HTTPD_FILE_OK);
+    CHECK_EQ(calls, 43);                                // home, public_html, 40, index.html
+    CHECK(!strcmp(f.path, path));
+    httpd_path_t p;
+    CHECK_EQ(httpd_path_parse(target, &p), 0);
+    for (int i = 0; i < 20; i++)
+        CHECK_EQ(httpd_file_find(&p, &f), HTTPD_FILE_MORE);
+    fs_mem_card_change(true);
+    CHECK_EQ(httpd_file_find(&p, &f), HTTPD_FILE_DOWN);
+    CHECK_EQ(find(target), HTTPD_FILE_OK);              // from the start again
+}
+
 TEST(busy_and_down) {
     card_new();
     fs_file_t w;
     CHECK_EQ(fs_open(&w, &FS_SYSTEM, "/home/alice/public_html/vlm.json", FS_O_WRITE), FS_OK);
     httpd_path_t p;
     httpd_path_parse("/~alice/vlm.json", &p);
-    CHECK_EQ(httpd_file_find(&p, &f), HTTPD_FILE_BUSY);
+    CHECK_EQ(find_all(&p, &f), HTTPD_FILE_BUSY);
     fs_close(&w);
-    CHECK_EQ(httpd_file_find(&p, &f), HTTPD_FILE_OK);
+    CHECK_EQ(find_all(&p, &f), HTTPD_FILE_OK);
     fs_mem_fail(FS_MEM_OPEN, 1, FS_NOMEM);
-    CHECK_EQ(httpd_file_find(&p, &f), HTTPD_FILE_DOWN);
+    CHECK_EQ(find_all(&p, &f), HTTPD_FILE_DOWN);
     fs_mem_fail(FS_MEM_STAT, 2, FS_NOMEM);
-    CHECK_EQ(httpd_file_find(&p, &f), HTTPD_FILE_DOWN);
+    CHECK_EQ(find_all(&p, &f), HTTPD_FILE_DOWN);
     fs_mem_fail(FS_MEM_STAT, 1, FS_IO);
-    CHECK_EQ(httpd_file_find(&p, &f), HTTPD_FILE_NONE);
+    CHECK_EQ(find_all(&p, &f), HTTPD_FILE_NONE);
     fs_set_card_owners(FS_OWNERS_OTHER);                // a card that isn't adopted
-    CHECK_EQ(httpd_file_find(&p, &f), HTTPD_FILE_NONE);
+    CHECK_EQ(find_all(&p, &f), HTTPD_FILE_NONE);
     fs_set_card_owners(FS_OWNERS_OURS);
-    CHECK_EQ(httpd_file_find(&p, &f), HTTPD_FILE_OK);
+    CHECK_EQ(find_all(&p, &f), HTTPD_FILE_OK);
     fs_unmount();
-    CHECK_EQ(httpd_file_find(&p, &f), HTTPD_FILE_DOWN);
+    CHECK_EQ(find_all(&p, &f), HTTPD_FILE_DOWN);
 }
 
 static httpd_file_result_t read_at(uint64_t at, size_t n, const char *want) {
@@ -263,6 +303,7 @@ TEST_MAIN(
     RUN(links);
 #endif
     RUN(the_systems_directory);
+    RUN(deep_paths);
     RUN(busy_and_down);
     RUN(reading);
     RUN(long_paths);
