@@ -94,7 +94,8 @@ static void check(shell_t *sh, const char *target) {
     c->f.step = 0;
     int st = httpd_path_parse(target, &c->p);
     // Why something isn't served tells what is there, so a user asks about their own only.
-    bool own = shell_is_root(sh) || (c->p.user[0] && !strcmp(c->p.user, sh->user));
+    const char *user = sh->user;
+    bool own = shell_is_root(sh) || (c->p.user[0] && !strcmp(c->p.user, user));
     if (!st && own) {
         shell_run_job(sh, check_step, c);
         return;
@@ -107,7 +108,7 @@ static void check(shell_t *sh, const char *target) {
                       : st == 404      ? "names with a leading '.' are never served: 404"
                                        : "not a path a browser can ask for: 400");
     else
-        shell_eprintf(sh, "httpd: you can check your own pages: /~%s/...\n", sh->user);
+        shell_eprintf(sh, "httpd: you can check your own pages: /~%s/...\n", user);
     shell_job_failed(sh);
 }
 
