@@ -664,3 +664,7 @@ tree may take for it (`ext4_extent_new_blocks()`). On false the call ends as a s
 the bytes written so far, the file's size set, and the caller writes the rest in a call of its
 own. For the call's first block it is ENOMEM, before anything has changed. Without a hook nothing
 is different.
+A write that starts inside a block and gets no further block has none to hand to the device:
+`ext4_blocks_set_direct()` was called with a count of 0 (also when the card was full there), which
+the card's driver refuses, and the part written before it was lost. It is no longer called. (The
+missing check is upstream's too.)

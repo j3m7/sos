@@ -4108,6 +4108,48 @@ TEST(a_write_without_the_room_for_a_block_is_refused) {
     large_card_done(small);
 }
 
+// The same for a write that starts inside the file's last block: that part is written, and counts,
+// though the first whole block after it is refused.
+TEST(a_write_from_inside_a_block_keeps_that_part) {
+    ramdisk_t small = card_of(60ull << 30);
+    for (int grouped = 0; grouped < 2; grouped++) {
+        fs_file_t t;
+        size_t n = 0, put;
+        scatter_rand = 5;
+        write_scattered("/t", 1360);
+        CHECK_EQ(fs_open(&t, &FS_USER, "/t", FS_O_WRITE | FS_O_CREATE | FS_O_APPEND), FS_OK);
+        CHECK_EQ(fs_write(&t, big, 100, &n), FS_OK);
+        CHECK_EQ(fs_sync_all(), FS_OK);
+        if (grouped)
+            sync_groups_only();
+        ext4_mem_set_budget(52u * 1024u);
+        scatter = true;
+        CHECK_EQ(fs_write(&t, big + 100, 32768, &put), FS_NOMEM);
+        CHECK_EQ(put, 4096u - 100);
+        CHECK_EQ(fs_size(&t), 1361u * 4096);
+        CHECK_EQ(fs_tell(&t), 1361u * 4096);
+        CHECK_EQ(fs_ext4_read_only(), FS_EXT4_WRITABLE);
+        ext4_mem_set_budget(64u * 1024u);
+        CHECK_EQ(fs_write(&t, big + 100 + put, 32768 - put, &n), FS_OK);
+        scatter = false;
+        CHECK_EQ(fs_close(&t), FS_OK);
+        CHECK_EQ(fs_sync_all(), FS_OK);
+        ext4_mem_set_budget(0);
+        static char back[32768 + 100];
+        CHECK_EQ(fs_open(&t, &FS_USER, "/t", FS_O_READ), FS_OK);
+        CHECK_EQ(fs_seek(&t, 1360u * 4096), FS_OK);
+        CHECK_EQ(fs_read(&t, back, sizeof(back), &n), FS_OK);
+        CHECK_EQ(n, sizeof(back));
+        CHECK(!memcmp(back, big, sizeof(back)));
+        CHECK_EQ(fs_close(&t), FS_OK);
+        CHECK_EQ(fs_remove(&FS_USER, "/t"), FS_OK);
+        run_background();
+    }
+    fs_unmount();
+    CHECK_EQ(fsck(), 0);
+    large_card_done(small);
+}
+
 // Long scattered writes until the card is full, in 64 KB: the last says so, and the card stays
 // writable.
 TEST(long_writes_fill_a_scattered_card) {
@@ -5283,6 +5325,7 @@ TEST_MAIN(
     RUN(a_blocks_room_is_what_it_takes);
     RUN(a_write_to_a_scattered_large_card_leaves_it_writable);
     RUN(a_write_without_the_room_for_a_block_is_refused);
+    RUN(a_write_from_inside_a_block_keeps_that_part);
     RUN(long_writes_fill_a_scattered_card);
     RUN(grouped_rmdir_frees_wait_for_their_commit);
     RUN(grouped_sync_finishes_the_drivers_write);

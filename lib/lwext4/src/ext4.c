@@ -2556,8 +2556,11 @@ int ext4_fwrite(ext4_file *file, const void *buf, size_t size, size_t *wcnt)
 		if (r != EOK)
 			break;
 
-		r = ext4_blocks_set_direct(file->mp->fs.bdev, u8_buf, fblock_start,
-					   fblock_count);
+		/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): none to write
+		 * when the first block here was refused after a part block. */
+		if (fblock_count)
+			r = ext4_blocks_set_direct(file->mp->fs.bdev, u8_buf,
+						   fblock_start, fblock_count);
 		if (r != EOK)
 			break;
 

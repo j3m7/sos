@@ -1901,7 +1901,9 @@ On phase 3's plan (2026-12-14), each on the recommendation put to the user:
       tree grows by one or two blocks 31 or 44; it asks for 24, and 12 more for each block of the
       tree. Without the room the write ends there and goes on in a transaction of its own; if that
       has no room either, it fails with "no memory", the card writable. Where the free blocks
-      aren't scattered, writes of 16 to 64 KB share a commit now as short ones did.
+      aren't scattered, writes of 16 to 64 KB share a commit now as short ones did. The price: a
+      long write to a file whose tree is about to grow (near 1,020 or 1,360 pieces) takes up to
+      five times the commits until it has.
       *Also 2026-12-22 (#1513):* freeing blocks is bounded by the block groups they lie in as well
       as by 1 MB. Each group adds its bitmap to the transaction (4.4 KB), and each 128 groups (16
       GB) a block of descriptors: a file with pieces in eight groups, or a directory of a few

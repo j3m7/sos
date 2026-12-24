@@ -117,7 +117,7 @@ static int rd_bread(struct ext4_blockdev *bd, void *buf, uint64_t blk, uint32_t 
 {
     ramdisk_t *rd = of(bd);
     rd->reads++;
-    if (!in_range(rd, blk, cnt))
+    if (!cnt || !in_range(rd, blk, cnt))
         return EIO;
     memcpy(buf, rd->image + blk * 512, (size_t)cnt * 512);
     return EOK;
@@ -127,7 +127,7 @@ static int rd_bwrite(struct ext4_blockdev *bd, const void *buf, uint64_t blk, ui
 {
     ramdisk_t *rd = of(bd);
     rd->writes++;
-    if (!in_range(rd, blk, cnt))
+    if (!cnt || !in_range(rd, blk, cnt))
         return EIO;
     if (rd->fail_write_from && rd->writes >= rd->fail_write_from &&
         rd->writes - rd->fail_write_from < rd->fail_write_count)
