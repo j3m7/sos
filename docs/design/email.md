@@ -455,7 +455,7 @@ carries something across. So they are two separate things here:
 | Documents | `man mail` (the new question, iCloud's settings), `man tls`, `README.md` (lists STARTTLS as not offered), `src/mail/README.md`, the port question's error text |
 
 Estimates, not measured: about 400 lines with the settings, 2-3 KB of flash, no static RAM. Heap:
-under 1 KB for the clear part (the reply parser's 512-byte line is most of it), freed before the
+about 1 KB for the clear part (the reply parser's 512-byte line is most of it), freed before the
 handshake starts. The peak is therefore the same as on 465, on the Pico 2 W too.
 
 Time: two or three more round trips. From the host, the clear part took 0.1-0.7 s at nine services
@@ -472,7 +472,7 @@ Each one is a test (§10.5).
    allows a login without TLS.
 2. **Nothing of the user's in the clear.** `EHLO` sends the fixed literal. On 465 a server that
    refuses the literal gets a second `EHLO` with the From address's domain; in the clear there is
-   no second try, so such a server isn't supported on 587 and the error says why. (The nine
+   no second try, so such a server isn't supported on 587 and the error gives the server's answer. (The nine
    services timed in §10.3 took the literal; the others weren't asked with it.)
 3. **What the server sent early is refused.** After the `220` to `STARTTLS` a correct server sends
    nothing until our first TLS message. Any byte left over, in the module's buffer or in the
@@ -490,8 +490,8 @@ answer. That gives an error, as blocking the port would.
 
 ### 10.5 Testing
 
-- **Unit tests** for `starttls.c` and `smtp.c` with the scripted server the SMTP tests have
-  (`tests/smtp_fake_server.c`): `STARTTLS` missing; refused with 454, 500 and 502; extra bytes
+- **Unit tests** for `starttls.c` with a scripted server, and for `smtp.c` with the one the SMTP tests
+  have (`tests/smtp_fake_server.c`): `STARTTLS` missing; refused with 454, 500 and 502; extra bytes
   behind the `220`, in the same packet and in the next; a reply cut at every byte; a line without
   an end; a stall in each state. After each failure: no byte of the user name or password was
   written.

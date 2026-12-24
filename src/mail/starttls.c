@@ -114,8 +114,9 @@ starttls_state_t starttls_step(starttls_t *s) {
         unsigned code = smtp_reply_take(&s->r);
         if (!code)
             continue;                       // part of a reply: all of it used
-        // Nothing is owed to us but one reply at a time. After the last one this is what keeps
-        // text put in on the way out of the TLS session.
+        // Nothing is owed to us but one reply at a time. After the last one this, with
+        // tls_start_tls()'s look at what hasn't been read, keeps text put in on the way out of
+        // the TLS session.
         if (used < (size_t)r) {
             fail(s, "the server sent more than its answer before TLS began", NULL);
             break;

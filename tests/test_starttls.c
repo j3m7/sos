@@ -27,6 +27,7 @@ static const char *script[3];
 static size_t said, rpos;               // answers given out whole; bytes of the one going out
 static char sent[256];
 static size_t sent_len, rchunk, wchunk;
+static bool blocked;                    // writes find no room
 static bool hang_up;                    // close when there's nothing more to say
 
 static size_t commands(void) {
@@ -56,6 +57,8 @@ static int rd(void *ctx, uint8_t *buf, size_t cap) {
 
 static int wr(void *ctx, const uint8_t *buf, size_t n) {
     (void)ctx;
+    if (blocked)
+        return 0;
     if (wchunk && n > wchunk)
         n = wchunk;
     CHECK(sent_len + n < sizeof(sent));
@@ -139,10 +142,10 @@ TEST(every_other_answer_ends_it) {
 // Bytes behind an answer, in the same read: above all those behind the last one, which would
 // otherwise pass for the first words of the server TLS then vouches for.
 TEST(anything_behind_an_answer_ends_it) {
-    for (rchunk = 0; rchunk < 20; rchunk++) {
-        CHECK(refused(HI "250 x\r\n", CAPS, GO, ""));
-        CHECK(refused(HI, CAPS "250 more\r\n", GO, ""));
-    }
+    CHECK(refused(HI "250 x\r\n", CAPS, GO, "sent more than its answer"));
+    CHECK(refused(HI, CAPS "250 more\r\n", GO, "sent more than its answer"));
+    for (rchunk = 1; rchunk < 20; rchunk++)         // apart: these fail then or at the next answer
+        CHECK(refused(HI, CAPS "554 more\r\n", GO, ""));
     rchunk = 0;
     CHECK(refused(HI, CAPS, GO "250-x\r\n250 AUTH PLAIN\r\n", "sent more than its answer"));
     CHECK(refused(HI, CAPS, GO "\r\n", "sent more than its answer"));
@@ -165,6 +168,23 @@ TEST(a_server_cut_short_never_agrees) {
                 CHECK(st != STARTTLS_GO);
                 CHECK_EQ(st == STARTTLS_FAILED, close);
             }
+}
+
+// An answer to a command that hasn't gone out isn't one.
+TEST(an_answer_before_the_command_ends_it) {
+    static const mail_io_t io = {rd, wr, NULL};
+    script[0] = HI;
+    script[1] = CAPS;
+    said = rpos = sent_len = 0;
+    blocked = true;
+    starttls_start(&s, &io);
+    CHECK_EQ(starttls_step(&s), STARTTLS_EHLO);     // waits for room
+    CHECK_EQ(starttls_step(&s), STARTTLS_EHLO);
+    sent_len = 1;                                   // the server speaks as if EHLO had come
+    sent[0] = '\n';
+    CHECK_EQ(starttls_step(&s), STARTTLS_FAILED);
+    CHECK(strstr(starttls_error(&s), "before the command had been sent") != NULL);
+    blocked = false;
 }
 
 static int wr_fails(void *ctx, const uint8_t *buf, size_t n) {
@@ -232,6 +252,7 @@ TEST_MAIN(
     RUN(every_other_answer_ends_it);
     RUN(anything_behind_an_answer_ends_it);
     RUN(a_server_cut_short_never_agrees);
+    RUN(an_answer_before_the_command_ends_it);
     RUN(a_failed_write_ends_it);
     RUN(the_login_starts_with_ehlo_and_asks_again);
 )

@@ -96,6 +96,7 @@ static struct {
     tcp_connected_fn connected;
     char out[65536];                    // what the client wrote, and how much the server has had
     size_t out_len, out_taken;
+    tcpwnd_size_t wnd_at_close;
 } tcp;
 
 #define LOCKED() CHECK(lock > 0)
@@ -116,7 +117,12 @@ void tcp_recved(struct tcp_pcb *p, u16_t len) { LOCKED(); p->rcv_wnd = (tcpwnd_s
 u16_t tcp_sndbuf(const struct tcp_pcb *p) { (void)p; LOCKED(); return TCP_SND_BUF; }
 err_t tcp_output(struct tcp_pcb *p) { (void)p; LOCKED(); return ERR_OK; }
 void tcp_abort(struct tcp_pcb *p) { (void)p; LOCKED(); tcp.closed = true; }
-err_t tcp_close(struct tcp_pcb *p) { (void)p; LOCKED(); tcp.closed = true; return ERR_OK; }
+err_t tcp_close(struct tcp_pcb *p) {
+    LOCKED();
+    tcp.closed = true;
+    tcp.wnd_at_close = p->rcv_wnd;
+    return ERR_OK;
+}
 err_t tcp_connect(struct tcp_pcb *p, const ip_addr_t *a, u16_t port, tcp_connected_fn f) {
     (void)p;
     (void)a;
@@ -204,6 +210,12 @@ static void close_it(tls_conn_t *c) {
     srv = NULL;
 }
 
+// Everything that arrived was given back to the window (else lwIP resets instead of closing).
+static void close_whole(tls_conn_t *c) {
+    close_it(c);
+    CHECK_EQ(tcp.wnd_at_close, TCP_WND);
+}
+
 static void works(tls_conn_t *c) {
     char buf[32];
     CHECK_EQ(tls_write(c, "ping", 4), 4);
@@ -263,7 +275,7 @@ TEST(tls_from_the_start) {
     CHECK_EQ(tls_clear_read(c, b, sizeof(b)), -1);
     CHECK_EQ(tls_clear_write(c, "x", 1), -1);
     CHECK_EQ(tls_poll(c), TLS_READY);
-    close_it(c);
+    close_whole(c);
 }
 
 TEST(a_plain_connection) {
@@ -301,7 +313,7 @@ TEST(starttls_then_tls) {
     CHECK_EQ(handshake(c), TLS_READY);
     CHECK_EQ(opening, 0);
     works(c);
-    close_it(c);
+    close_whole(c);
 }
 
 // The certificate is checked as anywhere else: an unknown root, another name.

@@ -12,9 +12,10 @@
 // zero and asks again).
 //
 // There is no way on without TLS: a server that doesn't offer STARTTLS, or answers it with
-// anything but 220, ends it (someone on the way can take the offer out of the answer). So does a
-// server that sends more than the answer waited for, above all after agreeing: those bytes
-// would otherwise wait to be read as if TLS had carried them.
+// anything but 220, ends it (someone on the way can take the offer out of the answer). So do bytes
+// that came in the same read as an answer, behind it. That matters after the last answer, where they
+// would otherwise wait to be read as if TLS had carried them; ones that come later than that read are
+// refused by tls_start_tls(). An earlier answer sent too soon isn't always noticed, and does no harm.
 //
 // No clock here: the connection's own deadline covers this part (tls_open_ex()'s timeout).
 

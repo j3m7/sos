@@ -387,8 +387,8 @@ are printable ASCII only.
 The whole conversation before TLS on port 587 ([docs/design/email.md](../../docs/design/email.md)
 §10): the greeting, `EHLO [127.0.0.1]`, `STARTTLS`, the server's 220. It writes those two fixed
 lines and nothing else, and it isn't given the account, so it can't leak it. No `STARTTLS` offered,
-any other answer, or a byte behind an answer ends it: there is no login without TLS. It has no
-clock; the connection's timeout covers it. `smtp_start_greeted()` then starts `smtp.c` from zero with
+any other answer, or bytes behind an answer in the same read end it, and `tls_start_tls()` refuses
+what is still unread after the last one: there is no login without TLS. It has no clock; the connection's timeout covers it. `smtp_start_greeted()` then starts `smtp.c` from zero with
 a new `EHLO`, inside TLS. `test_starttls`, `fuzz_starttls`. Not used, and not in the firmware, until
 accounts have the setting.
 
