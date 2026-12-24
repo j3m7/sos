@@ -163,6 +163,9 @@ bool list_ask(list_t *l, int id, const char *label, const char *prefill, size_t 
 bool list_choose(list_t *l, int id, const char *question, const char *keys);
 // A question of the program's is open.
 bool list_asking(const list_t *l);
+// The user is typing at the list's own prompt, a search's text or a row's number: a program that
+// can choose when its rows change waits, since a number counted on the screen would mean another.
+bool list_typing(const list_t *l);
 // After LIST_ANSWER.
 const list_answer_t *list_answer(const list_t *l);
 

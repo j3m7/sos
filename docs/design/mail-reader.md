@@ -456,6 +456,8 @@ change later.
     syncs, as `d` and `s` close it and act. A sync that ends in another shell, or cron's, is read
     into an open list with no key: `mail_sync_count()` counts every sync's end in RAM, and the
     list's step, which the host runs at least once a second, compares it. Nothing on the card is
-    polled. It waits for an open question or a search, and for an open message to close. *Not
-    covered:* a flag, delete or move made in another shell shows at the reader's next read of the
-    state, as before; and a sync of several folders is read once, at its end.
+    polled. What came is said ("2 new messages"), as the cursor's row keeps its place and new mail
+    is above the screen in a long list. It waits for an open question, a search or row number
+    being typed, a running search, and for an open message to close. *Not covered:* a flag, delete
+    or move made in another shell shows at the reader's next read of the state, as before; and a
+    sync of several folders is read once, at its end.

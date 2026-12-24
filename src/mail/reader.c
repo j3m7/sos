@@ -6,10 +6,10 @@
 // message: the render `mail read` runs, under shell_capture_call(), writes the text to the
 // shell's view file, and the pager opens on it over the list. The pager's client only closes it
 // with the key it was given (d, N, F, s, r, g, m, $, J, K) and the list, which is the
-// one view a job drives, acts on that key in its `result`. A change (a flag, a delete, an undelete) is mail_change_*()
-// under the mail lock, taken for the call and given back: the lock is free at rest. After every
-// change the state is read again, not patched (design §3), and the cursor follows its message by
-// UID.
+// one view a job drives, acts on that key in its `result`. A change (a flag, a delete, an
+// undelete) is mail_change_*() under the mail lock, taken for the call and given back: the lock is
+// free at rest. After every change the state is read again, not patched (design §3), and the
+// cursor follows its message by UID.
 //
 // `$` syncs the folder shown and `s` moves a message: each runs the command's own code
 // (mail_sync_run(), mail_move_run()) under the same capture, the list stepping it a pass at a time
@@ -515,6 +515,26 @@ static void sync_done(fshost_t *h, reader_t *r, const char *text, size_t len, bo
     bool here = reload_after(h, r, true);
     const char *gone = here ? "" : "the message you were on is gone; ";
     snprintf(msg, sizeof(msg), "%s%.*s", gone, (int)(sizeof(msg) - 1 - strlen(gone)), said);
+    list_message(fslist_list(r->view), msg);
+}
+
+// A sync that ended in another shell, or cron's: the list as it is now, and what came said, since
+// in a list longer than the screen new mail is above the rows shown. Nothing new: not a word.
+static void synced_elsewhere(fshost_t *h, reader_t *r) {
+    uint32_t newest = mailbox_uid(r->mb, 0), uv = mailbox_uidvalidity(r->mb);
+    bool here = reload_after(h, r, true);
+    if (uv != mailbox_uidvalidity(r->mb))
+        newest = 0;                                     // other UIDs: every message is new
+    size_t n = 0, rows = mailbox_rows(r->mb);
+    while (n < rows && mailbox_uid(r->mb, n) > newest)
+        n++;
+    if (!n && here)
+        return;
+    char msg[PROMPT_MSG_MAX], came[32] = "";
+    if (n)
+        snprintf(came, sizeof(came), "%u new message%s", (unsigned)n, n == 1 ? "" : "s");
+    snprintf(msg, sizeof(msg), "%s%s%s", here ? "" : "the message you were on is gone",
+             here || !n ? "" : "; ", came);
     list_message(fslist_list(r->view), msg);
 }
 
@@ -1386,11 +1406,14 @@ static uint64_t client_step(fshost_t *h, fslist_t *v, void *arg) {
         reload_after(h, r, true);
     }
     // Another shell's sync (or cron's) ended since the folder was read: read again, as after `$`.
-    // Not under an open question or a search, which the new rows would stop: once they are done.
-    // The host steps the list at least every FSHOST_IDLE_US, so it is seen without a wake.
+    // Not under an open question: the one in Trash keeps only the message's UID, and apply() takes
+    // the UIDVALIDITY of the list as it is, so after a folder's reset "yes" would delete another
+    // message. Nor while a row's number is typed (it would mean another row) or a search runs
+    // (the new rows would stop it). The host steps the list at least every FSHOST_IDLE_US, so it
+    // is seen without a wake.
     if (r->syncs != mail_sync_count() && card_of(r) == CARD_SAME && !list_asking(l) &&
-        !list_busy(l))
-        reload_after(h, r, true);
+        !list_typing(l) && !list_busy(l))
+        synced_elsewhere(h, r);
     if (mailbox_rows(r->mb) || card_of(r) != CARD_SAME)
         return FSHOST_NONE;
     // An empty list is read again now and then: another shell's sync, or a read that failed once,

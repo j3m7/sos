@@ -139,6 +139,10 @@ bool list_asking(const list_t *l) {
     return l->asking;
 }
 
+bool list_typing(const list_t *l) {
+    return l->finding || l->jumping;
+}
+
 const list_answer_t *list_answer(const list_t *l) {
     return &l->answer;
 }

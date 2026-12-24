@@ -1885,7 +1885,7 @@ TEST(dollar_in_the_message_view_closes_it_and_syncs_the_folder) {
 }
 
 // `mail sync work INBOX` typed in another shell, run to its end; the reader's gets no pass.
-static void another_shell_syncs(void) {
+static void another_shell_syncs_for(const char *report) {
     static shell_t other;
     static fake_t term;
     static const char line[] = "mail sync work INBOX\r";
@@ -1904,9 +1904,13 @@ static void another_shell_syncs(void) {
     CHECK_EQ(mail_sync_count(), before + 1);
     for (int i = 0; i < 10; i++)
         shell_poll(&other);
-    CHECK(strstr(term.out, "2 new") != NULL);
+    CHECK(strstr(term.out, report) != NULL);
     CHECK(!lock_held());
     shell_end(&other);
+}
+
+static void another_shell_syncs(void) {
+    another_shell_syncs_for("2 new");
 }
 
 // The longest an idle view waits for its next step (fshost.h), then the passes that sets going.
@@ -1929,10 +1933,30 @@ TEST(a_sync_in_another_shell_shows_in_the_list_with_no_key) {
     CHECK(shows(0, "Subject 5") && shows(1, "Subject 4") && shows(2, "Subject 3"));
     CHECK_EQ(row_with("no summary"), -1);
     CHECK(shows(cursor_row(), "Subject 2"));
+    CHECK(says("2 new messages"));
     unsigned reads = fs_mem_calls(FS_MEM_OPEN);         // once, not at every pass after
     idle();
     idle();
     CHECK_EQ(fs_mem_calls(FS_MEM_OPEN), reads);
+    keys("q");
+    nothing_left();
+}
+
+TEST(a_sync_in_another_shell_says_a_message_gone_and_nothing_when_nothing_changed) {
+    fresh();
+    folder(3);
+    server(5);
+    fake_imap_drop(&reader_imap, 3);
+    run_mail("mail");                                   // on 3
+    another_shell_syncs();
+    idle();
+    CHECK_EQ(row_with("Subject 3"), -1);
+    CHECK(says("the message you were on is gone; 2 new messages"));
+    keys("j");
+    CHECK(!shows(t_rows - 1, "new message"));
+    another_shell_syncs_for("0 new");
+    idle();
+    CHECK(!shows(t_rows - 1, "new message"));
     keys("q");
     nothing_left();
 }
@@ -1963,6 +1987,41 @@ TEST(a_sync_in_another_shell_waits_for_the_open_message_or_question) {
     keys(CTRLC);
     CHECK(shows(0, "Subject 5"));
     CHECK(shows(cursor_row(), "Subject 3"));
+    keys("q");
+    nothing_left();
+}
+
+TEST(a_sync_in_another_shell_waits_for_a_typed_row_number_and_a_running_search) {
+    fresh();
+    folder(3);
+    server(5);
+    run_mail("mail");
+    keys("3");                                          // the row counted on the screen: Subject 1
+    CHECK(says("Row: 3"));
+    another_shell_syncs();
+    idle();
+    CHECK(shows(0, "Subject 3"));
+    keys("\r");
+    idle();
+    CHECK(shows(cursor_row(), "Subject 1"));
+    CHECK_EQ(row_with("Subject 5"), 0);
+    keys("q");
+    nothing_left();
+    fresh();
+    folder(120);                                        // several steps of a search
+    server(122);
+    run_mail("mail");
+    keys("j");
+    keys("/Subject 120");                               // the row above: all the way round
+    poll("\r");
+    CHECK(shows(cursor_row(), "Subject 119"));          // still at it
+    another_shell_syncs();
+    idle();
+    idle();
+    CHECK(shows(cursor_row(), "Subject 120"));          // it ran to its end, not stopped
+    CHECK(says("2 new messages"));                      // above the screen, so said
+    keys("\x1b[H");
+    CHECK(shows(0, "Subject 122"));
     keys("q");
     nothing_left();
 }
@@ -3516,7 +3575,9 @@ TEST_MAIN(
     RUN(h_and_the_question_mark_in_the_list_say_its_keys_in_an_empty_one_too);
     RUN(dollar_in_the_message_view_closes_it_and_syncs_the_folder);
     RUN(a_sync_in_another_shell_shows_in_the_list_with_no_key);
+    RUN(a_sync_in_another_shell_says_a_message_gone_and_nothing_when_nothing_changed);
     RUN(a_sync_in_another_shell_waits_for_the_open_message_or_question);
+    RUN(a_sync_in_another_shell_waits_for_a_typed_row_number_and_a_running_search);
     RUN(a_sync_in_another_shell_with_the_card_out_is_read_when_it_is_back);
     RUN(an_empty_list_is_read_again_and_a_sync_elsewhere_fills_it);
     RUN(the_account_list_tells_a_card_out_or_replaced_in_the_card_words);
