@@ -2119,13 +2119,23 @@ static fs_mount_t e_mount(fs_why_t *why, const char **kind, const char **refusal
         mounted = true;
         r = ext4_recover(MP);
         mount_info.recovered = r == EOK && jbd_recover_replayed;   // a log was there, replayed
-        if (r == EOK)
+        // A replay writes any block of the volume, so what the shape check looked at is looked
+        // at again before the journal is used and files are.
+        if (mount_info.recovered)
+            shape = ext4_shape_check(&want, shape_read, NULL, refusal_words, sizeof refusal_words);
+        if (shape == EXT4_SHAPE_IO)
+            r = EIO;
+        if (r == EOK && shape == EXT4_SHAPE_OK)
             r = ext4_journal_start(MP);
     }
-    if (r != EOK) {
+    if (r != EOK || shape != EXT4_SHAPE_OK) {
         ro = FS_EXT4_RO_WRITE_ERROR;            // nothing more written: the drop below
         let_go();
         ro = FS_EXT4_WRITABLE;
+        if (r == EOK) {
+            *refusal = refusal_words;
+            return FS_MOUNT_REFUSED;
+        }
         why_set(why, errno_words(r), r);
         return FS_MOUNT_FAILED;
     }

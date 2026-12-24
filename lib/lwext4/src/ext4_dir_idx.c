@@ -726,12 +726,20 @@ static int ext4_dir_dx_next_block(struct ext4_inode_ref *inode_ref,
 		}
 
 		/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): an index node
-		 * whose count is 0 or past its limit is damage, not read past
-		 * the block (listings walk this on every step). */
+		 * whose limit isn't the block's, or whose count is 0 or past
+		 * it, is damage, not read past the block (listings walk this
+		 * on every step). */
+		struct ext4_sblock *sb = &inode_ref->fs->sb;
+		uint32_t space = ext4_sb_get_block_size(sb) -
+				 sizeof(struct ext4_fake_dir_entry);
+		if (ext4_sb_feature_ro_com(sb, EXT4_FRO_COM_METADATA_CSUM))
+			space -= sizeof(struct ext4_dir_idx_tail);
+		space /= sizeof(struct ext4_dir_idx_entry);
 		struct ext4_dir_idx_climit *cl =
 		    (void *)((struct ext4_dir_idx_node *)b.data)->entries;
 		uint16_t n_cnt = ext4_dir_dx_climit_get_count(cl);
-		if (n_cnt == 0 || n_cnt > ext4_dir_dx_climit_get_limit(cl)) {
+		if (ext4_dir_dx_climit_get_limit(cl) != space || n_cnt == 0 ||
+		    n_cnt > space) {
 			ext4_block_set(inode_ref->fs->bdev, &b);
 			return EXT4_ERR_BAD_DX_DIR;
 		}
@@ -1816,7 +1824,15 @@ static int dir_after_dx(struct ext4_inode_ref *ref, struct dir_after *a)
 		return r == EXT4_ERR_BAD_DX_DIR || r == ENOMEM ? r : EIO;
 	}
 	bool later = false;
+	/* An index that names more leaves than the directory has blocks names
+	 * some twice: damage, and read as a directory without one. */
+	uint64_t leaves = ext4_inode_get_size(&fs->sb, ref->inode) /
+			  ext4_sb_get_block_size(&fs->sb);
 	for (;;) {
+		if (!leaves--) {
+			r = EXT4_ERR_BAD_DX_DIR;
+			break;
+		}
 		uint32_t leaf = ext4_dir_dx_entry_get_block(dx_block->position);
 		/* The leaf the cursor's hash leads to holds every key from the
 		 * cursor to where the next leaf starts, and a new one goes

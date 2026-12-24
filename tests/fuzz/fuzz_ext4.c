@@ -63,6 +63,22 @@ static void walk(const char *dir, int depth)
     ext4_dir_close(&d);
 }
 
+// A directory in hash order, as the file layer lists it.
+static void list(const char *dir)
+{
+    uint32_t dir_ino = 0;
+    struct ext4_inode inode;
+    if (ext4_raw_inode_fill(dir, &dir_ino, &inode) != EOK)
+        return;
+    uint32_t major = 0, minor = 0, ino = 0;
+    uint8_t type;
+    char name[256];
+    for (int i = 0; i < 400; i++) {
+        if (ext4_dir_entry_after(MP, dir_ino, i == 0, &major, &minor, &ino, &type, name) != EOK)
+            break;
+    }
+}
+
 int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
 {
     setup();
@@ -86,6 +102,8 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
         if (started) {
             walked = 0;
             walk(MP, 0);
+            list(MP);
+            list(MP "many");
             put(MP "many/new", 3000, 3);
             ext4_frename(MP "etc/deep/er/leaf", MP "many/moved");
             ext4_fremove(MP "frag-a");
