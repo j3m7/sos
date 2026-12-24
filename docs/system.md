@@ -60,6 +60,10 @@ Nothing blocks the loop for long: Wi-Fi connects in the background and console q
   waiting 7 s: not waited for any longer`), so that such a card doesn't reset the board, at boot
   above all. While it stays in, the log writer's retry holds the loop for up to those 7 s once a
   minute, without a line in the log: take the card out.
+- A card can hang so that it answers nothing until its power is cut (seen once, in a test). A
+  reset of the board, a flash or `sd mount` doesn't help, since the card keeps its power. The board
+  runs on without it, over the console and SSH, and says `mount failed: card not ready (19)`.
+  Unplug the board for some seconds, or take the card out and put it in again.
 - After a watchdog reset the boot log shows `last reset: watchdog timeout` and `uptime`
   appends `(last reset: watchdog timeout)`. Power-on and the `reboot` command don't count.
 - A hard fault (bad memory access, undefined instruction, stack overflow, on either core) or
