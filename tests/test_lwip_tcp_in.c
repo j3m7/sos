@@ -7,7 +7,8 @@
 // (net/tcpwnd.h), and data taken from the window only when the test says the application has
 // read it (tcp_recved), as pico-sshd does from the main loop. Segments go in at ip4_input(), as
 // the Wi-Fi driver's frames do. An lwIP assert ends the program (tests/stubs/lwip_host/arch/cc.h).
-// Also what a session may queue for sending, held to PICO_SSHD_TCP_SND_BUF at accept as pico-sshd
+// Also the segment size, the persist timer and the end of the handshake (the same patch), and
+// what a session may queue for sending, held to PICO_SSHD_TCP_SND_BUF at accept as pico-sshd
 // does, as the peer acknowledges it.
 
 #include <string.h>
@@ -127,9 +128,9 @@ static u32_t isn, my_isn;       // the peer's and lwIP's initial sequence number
 static u32_t acked;             // how much of lwIP's data the peer's segments acknowledge
 
 // One segment from the peer, `len` bytes of data at `off` past the first data byte.
-// A SYN carries an MSS option of TCP_MSS, as a client's does.
-static void segment(u32_t off, u8_t flags, u16_t len) {
-    u16_t opt = (flags & TCP_SYN) ? 4 : 0;
+// It offers a window of `wnd`, and carries an MSS option of `mss` unless that is 0.
+static void segment_with(u32_t off, u8_t flags, u16_t len, u16_t wnd, u16_t mss) {
+    u16_t opt = mss ? 4 : 0;
     u16_t tot = (u16_t)(40 + opt + len);
     static u8_t pkt[1600];
     memset(pkt, 'A', sizeof(pkt));
@@ -153,10 +154,10 @@ static void segment(u32_t off, u8_t flags, u16_t len) {
         u8_t *o = pkt + 40;
         o[0] = 2;               // MSS
         o[1] = 4;
-        o[2] = (u8_t)(TCP_MSS >> 8);
-        o[3] = (u8_t)(TCP_MSS & 0xff);
+        o[2] = (u8_t)(mss >> 8);
+        o[3] = (u8_t)(mss & 0xff);
     }
-    th->wnd = lwip_htons(65535);
+    th->wnd = lwip_htons(wnd);
     struct pbuf *seg = pbuf_alloc(PBUF_RAW, (u16_t)(tot - 20), PBUF_RAM);
     th->chksum = 0;
     pbuf_take(seg, pkt + 20, (u16_t)(tot - 20));
@@ -169,9 +170,13 @@ static void segment(u32_t off, u8_t flags, u16_t len) {
     pbuf_take(p, pkt, tot);
     ip4_input(p, &nif);
 }
+// The same with an open window. A SYN carries an MSS option of TCP_MSS, as a client's does.
+static void segment(u32_t off, u8_t flags, u16_t len) {
+    segment_with(off, flags, len, 65535, (flags & TCP_SYN) ? TCP_MSS : 0);
+}
 
-// A new connection to port 22, accepted and held to WND; nothing read yet.
-static void connect(void) {
+// The SYN of a new connection to port 22, and lwIP's answer.
+static void open_syn(void) {
     peer_port++;
     isn = 1000u * peer_port;
     conn = NULL;
@@ -180,10 +185,19 @@ static void connect(void) {
     segment(0, TCP_SYN, 0);
     CHECK(sent_flags & TCP_SYN);
     my_isn = sent_seq;
-    segment(0, TCP_ACK, 0);
+}
+
+// A new connection to port 22, accepted and held to WND; nothing read yet. The peer's last
+// handshake segment offers a window of `wnd`.
+static void connect_offering(u16_t wnd) {
+    open_syn();
+    segment_with(0, TCP_ACK, 0, wnd, 0);
     CHECK(conn != NULL);
     if (conn)
         CHECK_EQ(conn->rcv_wnd, WND);
+}
+static void connect(void) {
+    connect_offering(65535);
 }
 
 // `len` bytes from `off` on, in full-sized segments.
@@ -335,6 +349,160 @@ TEST(a_session_queues_at_most_its_send_buffer_however_it_is_acked) {
     done();
 }
 
+// lwIP's TCP timer, n times.
+static void ticks(unsigned n) {
+    while (n--)
+        tcp_tmr();
+}
+
+static void queue(u16_t len) {
+    static u8_t data[TCP_MSS];
+    CHECK_EQ(tcp_write(conn, data, len, TCP_WRITE_FLAG_COPY), ERR_OK);
+    tcp_output(conn);
+}
+
+// The segment size is the handshake's: an MSS option on a later segment changes nothing, and what
+// waits to be sent goes out as it was queued.
+TEST(the_segment_size_stays_as_the_handshake_agreed) {
+    connect_offering(20);
+    queue(31);                                  // more than the window: it waits
+    CHECK(conn->unsent != NULL && conn->unsent->len == 31);
+    segment_with(0, TCP_ACK, 0, 20, 10);
+    CHECK_EQ(conn->mss, TCP_MSS);
+    segment_with(0x40000000u, TCP_ACK, 0, 20, 700);
+    CHECK_EQ(conn->mss, TCP_MSS);
+    ticks(8);                                   // the persist timer sends the window's worth
+    CHECK(conn != NULL && errs == 0);
+    CHECK(conn->unacked != NULL && conn->unacked->len == 20);
+    CHECK(conn->unsent != NULL && conn->unsent->len == 11);
+    done();
+
+    connect_offering(0);                        // and writes that join what waits
+    queue(31);
+    segment_with(0, TCP_ACK | TCP_PSH, 21, 0, 536);
+    CHECK_EQ(conn->mss, TCP_MSS);
+    queue(1000);
+    segment_with(21, TCP_ACK | TCP_PSH, 100, 0, 536);
+    CHECK_EQ(conn->mss, TCP_MSS);
+    queue(200);
+    segment_with(121, TCP_ACK, 0, 65535, 0);    // the window opens: all of it goes out
+    CHECK(conn != NULL && errs == 0);
+    CHECK(conn->unsent == NULL && conn->unacked != NULL);
+    ack(1231);
+    CHECK(conn->unacked == NULL);
+    CHECK_EQ(tcp_sndbuf(conn), SND_CAP);
+    done();
+}
+
+// A SYN's own option still counts.
+TEST(the_syn_sets_the_segment_size) {
+    peer_port++;
+    isn = 1000u * peer_port;
+    conn = NULL;
+    acked = 0;
+    errs = 0;
+    segment_with(0, TCP_SYN, 0, 65535, 700);
+    my_isn = sent_seq;
+    segment(0, TCP_ACK, 0);
+    CHECK(conn != NULL);
+    if (conn)
+        CHECK_EQ(conn->mss, 700);
+    done();
+}
+
+// A SYN that comes again leaves the size as the first one and the interface's MTU set it.
+TEST(a_repeated_syn_keeps_the_segment_size) {
+    nif.mtu = 1420;
+    open_syn();
+    segment(0, TCP_SYN, 0);
+    segment(0, TCP_ACK, 0);
+    CHECK(conn != NULL);
+    if (conn)
+        CHECK_EQ(conn->mss, 1420 - 40);
+    nif.mtu = 1500;
+    done();
+}
+
+// tcp_write() cuts segments to half the largest window the peer has offered. When that is less
+// than what waits already, the segment that waits is left as it is and the data goes into new ones.
+TEST(a_waiting_segment_longer_than_new_ones_takes_no_more) {
+    static const u16_t waiting[] = { 21, 31 };      // more than the window of 20: it waits
+    for (unsigned i = 0; i < 2; i++) {
+        peer_port++;
+        isn = 1000u * peer_port;
+        conn = NULL;
+        acked = 0;
+        errs = 0;
+        segment_with(0, TCP_SYN, 0, 0, TCP_MSS);
+        my_isn = sent_seq;
+        segment_with(0, TCP_ACK, 0, 0, 0);
+        CHECK(conn != NULL);
+        if (!conn)
+            return;
+        static const u8_t data[31];                 // more to come: room is kept behind it
+        CHECK_EQ(tcp_write(conn, data, waiting[i], TCP_WRITE_FLAG_COPY | TCP_WRITE_FLAG_MORE),
+                 ERR_OK);
+        tcp_output(conn);
+        CHECK(conn->unsent_oversize > 0);
+        segment_with(0, TCP_ACK, 0, 20, 0);
+        CHECK(conn->unsent != NULL && conn->unsent->len == waiting[i]);
+        queue(35);
+        u32_t n = 0;
+        for (const struct tcp_seg *s = conn->unsent; s; s = s->next) {
+            CHECK(s->len <= (s == conn->unsent ? waiting[i] : 10));
+            n += s->len;
+        }
+        CHECK_EQ(n, waiting[i] + 35u);
+        segment(0, TCP_ACK, 0);                     // an open window: all of it goes out
+        CHECK(conn != NULL && errs == 0);
+        CHECK(conn->unsent == NULL);
+        ack(waiting[i] + 35u);
+        CHECK(conn->unacked == NULL);
+        CHECK_EQ(tcp_sndbuf(conn), SND_CAP);
+        done();
+    }
+}
+
+// Everything queued is acknowledged while the window is closed: the persist timer stops, and
+// starts again with the next data.
+TEST(the_persist_timer_stops_when_nothing_waits) {
+    connect_offering(30);
+    queue(31);
+    CHECK_EQ(conn->persist_backoff, 1);
+    ticks(8);                                   // 30 bytes sent, one waits
+    CHECK(conn->unsent != NULL && conn->unsent->len == 1);
+    acked = 30;
+    segment_with(0, TCP_ACK, 0, 0, 0);
+    CHECK_EQ(conn->persist_backoff, 1);
+    ticks(8);                                   // the window probe takes the last byte along
+    acked = 31;
+    segment_with(0, TCP_ACK, 0, 0, 0);
+    CHECK(conn->unsent == NULL && conn->unacked == NULL);
+    CHECK_EQ(conn->persist_backoff, 0);
+    ticks(40);
+    CHECK(conn != NULL && errs == 0);
+    queue(5);
+    CHECK_EQ(conn->persist_backoff, 1);
+    segment_with(0, TCP_ACK, 0, 1000, 0);       // the window opens
+    CHECK(conn->unsent == NULL && conn->unacked != NULL);
+    ack(5);
+    CHECK(conn->unacked == NULL);
+    done();
+}
+
+// The ACK that ends the handshake counts only with a sequence number in the window.
+TEST(a_handshake_ends_with_a_segment_in_the_window) {
+    open_syn();
+    segment(0x40000000u, TCP_ACK, 0);
+    CHECK(conn == NULL);
+    segment(0x40000000u, TCP_ACK, 10);
+    CHECK(conn == NULL);
+    segment(0, TCP_ACK, 10);
+    CHECK(conn != NULL);
+    CHECK_EQ(got, 10u);
+    done();
+}
+
 TEST_MAIN(
     IP4_ADDR(&me, 192, 168, 1, 2);
     IP4_ADDR(&peer, 192, 168, 1, 50);
@@ -355,4 +523,10 @@ TEST_MAIN(
     RUN(an_out_of_order_fin_on_the_windows_edge_waits_for_window);
     RUN(the_window_edge_counts_where_it_is_after_partial_reads);
     RUN(in_order_data_read_as_it_comes_is_untouched);
-    RUN(a_session_queues_at_most_its_send_buffer_however_it_is_acked);)
+    RUN(a_session_queues_at_most_its_send_buffer_however_it_is_acked);
+    RUN(the_segment_size_stays_as_the_handshake_agreed);
+    RUN(the_syn_sets_the_segment_size);
+    RUN(a_repeated_syn_keeps_the_segment_size);
+    RUN(a_waiting_segment_longer_than_new_ones_takes_no_more);
+    RUN(the_persist_timer_stops_when_nothing_waits);
+    RUN(a_handshake_ends_with_a_segment_in_the_window);)
