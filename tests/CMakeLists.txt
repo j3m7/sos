@@ -1705,14 +1705,22 @@ sos_add_micropython(micropython_host)
 # Its collector reads the C stack, so locals must be there and not on ASan's fake stack. Clang also
 # refuses two things upstream does on purpose: calls through a cast function pointer, and backward
 # jumps in bytecode as unsigned offsets; and it passes for GCC 4.2, for which upstream's collector
-# doesn't tell ASan about its reads.
+# doesn't tell ASan about its reads. And two that do no harm: memcpy() of no bytes from or to NULL
+# (an empty list's items), and a float too large for an integer as its hash (any number will do).
 if (SOS_TEST_SANITIZE)
+    target_compile_options(micropython_host PRIVATE -fno-sanitize=nonnull-attribute,float-cast-overflow)
     if (CMAKE_C_COMPILER_ID MATCHES "Clang")
         target_compile_options(micropython_host PRIVATE
             -fsanitize-address-use-after-return=never -fno-sanitize=function,pointer-overflow -fgnuc-version=5.0)
     else()
         target_compile_options(micropython_host PRIVATE --param=asan-use-after-return=0)
     endif()
+endif()
+# In the fuzz build the interpreter itself is instrumented: fuzz_python steers by its paths.
+if (SOS_FUZZ)
+    # Optimized, or a program takes 25 ms; but for one file, whose assembly clang refuses then.
+    target_compile_options(micropython_host PRIVATE -fsanitize=fuzzer-no-link -O1)
+    set_property(SOURCE ${SOS_ROOT}/lib/micropython/shared/runtime/gchelper_generic.c APPEND PROPERTY COMPILE_OPTIONS -O0)
 endif()
 add_executable(test_py_run test_py_run.c)
 target_include_directories(test_py_run PRIVATE ${SOS_ROOT}/src)
@@ -2606,6 +2614,10 @@ if (TARGET lua_host)                                # sos.json.decode: what HTTP
     endif()
     sos_fuzz(lua_la ${SOS_ROOT}/src/lua/lua_la.c)       # sos.la: every call a script can make
     sos_fuzz_use(lua_la LINK lua_host)
+endif()
+if (TARGET micropython_host)                        # any script: compiler, interpreter, modules
+    sos_fuzz(python)
+    sos_fuzz_use(python LINK micropython_host m Threads::Threads)
 endif()
 sos_fuzz(words ${SOS_ROOT}/src/shell/words.c ${SOS_ROOT}/src/shell/glob.c)
 sos_fuzz(mail_account ${SOS_ROOT}/src/mail/account.c ${SOS_ROOT}/src/mail/draft.c)

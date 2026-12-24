@@ -865,7 +865,7 @@ void mpz_set_from_bytes(mpz_t *z, bool big_endian, size_t len, const byte *buf) 
     z->len = 0;
     while (len) {
         while (len && num_bits < DIG_SIZE) {
-            d |= *buf << num_bits;
+            d |= (mpz_dig_t)*buf << num_bits; // Changed by SOS (SOS-CHANGES.md): not shifted as an int
             num_bits += 8;
             buf += delta;
             len--;
@@ -1112,7 +1112,7 @@ void mpz_shr_inpl(mpz_t *dest, const mpz_t *lhs, mp_uint_t rhs) {
                     break;
                 }
             }
-            if (n_whole < lhs->len && (lhs->dig[n_whole] & ((1 << n_part) - 1)) != 0) {
+            if (n_whole < lhs->len && (lhs->dig[n_whole] & (((mpz_dbl_dig_t)1 << n_part) - 1)) != 0) { // Changed by SOS (SOS-CHANGES.md): 1 was an int
                 round_up = 1;
             }
             if (round_up) {

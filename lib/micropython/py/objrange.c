@@ -42,7 +42,10 @@ static mp_obj_t range_it_iternext(mp_obj_t o_in) {
     mp_obj_range_it_t *o = MP_OBJ_TO_PTR(o_in);
     if ((o->step > 0 && o->cur < o->stop) || (o->step < 0 && o->cur > o->stop)) {
         mp_int_t cur = o->cur;
-        o->cur += o->step;
+        // Changed by SOS (SOS-CHANGES.md): past the largest integer it began again at the smallest.
+        if (__builtin_add_overflow(cur, o->step, &o->cur)) {
+            o->cur = o->stop;
+        }
         return mp_obj_new_int(cur);
     } else {
         return MP_OBJ_STOP_ITERATION;
@@ -110,7 +113,7 @@ static mp_obj_t range_make_new(const mp_obj_type_t *type, size_t n_args, size_t 
     return MP_OBJ_FROM_PTR(o);
 }
 
-static mp_int_t range_len(mp_obj_range_t *self) {
+static mp_uint_t range_full_len(mp_obj_range_t *self) {
     // When computing length, need to take into account step!=1 and step<0.
     // Changed by SOS (SOS-CHANGES.md): unsigned, so a range over most of the integers doesn't overflow.
     bool up = self->step > 0;
@@ -118,8 +121,11 @@ static mp_int_t range_len(mp_obj_range_t *self) {
         return 0;
     }
     mp_uint_t start = self->start, stop = self->stop, step = self->step;
-    mp_uint_t len = (up ? stop - start - 1 : start - stop - 1) / (up ? step : -step) + 1;
-    return len > MP_INT_MAX ? MP_INT_MAX : (mp_int_t)len;
+    return (up ? stop - start - 1 : start - stop - 1) / (up ? step : -step) + 1;
+}
+
+static mp_int_t range_len(mp_obj_range_t *self) {
+    return MIN(range_full_len(self), (mp_uint_t)MP_INT_MAX);
 }
 
 static mp_obj_t range_unary_op(mp_unary_op_t op, mp_obj_t self_in) {
@@ -153,24 +159,55 @@ static mp_obj_t range_binary_op(mp_binary_op_t op, mp_obj_t lhs_in, mp_obj_t rhs
 }
 #endif
 
+// Changed by SOS (SOS-CHANGES.md): from here, a start plus n steps is computed in a type that holds it,
+// and checked: a step that wrapped to 0 is divided by.
+#if MP_INT_MAX > INT32_MAX
+typedef __int128 range_wide_t;
+#else
+typedef int64_t range_wide_t;
+#endif
+
+static mp_int_t range_checked(range_wide_t v) {
+    if (v < MP_INT_MIN || v > MP_INT_MAX) {
+        mp_raise_msg(&mp_type_OverflowError, MP_ERROR_TEXT("number too big"));
+    }
+    return (mp_int_t)v;
+}
+
+// Where a slice stops: past the integers, at the last one, unless that is an item: only `start` can be.
+static mp_int_t range_stop_at(mp_int_t start, mp_int_t n, mp_int_t step) {
+    range_wide_t v = start + (range_wide_t)n * step;
+    if (v < MP_INT_MIN && start != MP_INT_MIN) {
+        v = MP_INT_MIN;
+    } else if (v > MP_INT_MAX && start != MP_INT_MAX) {
+        v = MP_INT_MAX;
+    }
+    return range_checked(v);
+}
+
 static mp_obj_t range_subscr(mp_obj_t self_in, mp_obj_t index, mp_obj_t value) {
     if (value == MP_OBJ_SENTINEL) {
         // load
         mp_obj_range_t *self = MP_OBJ_TO_PTR(self_in);
         mp_int_t len = range_len(self);
+        mp_uint_t full = range_full_len(self);
         #if MICROPY_PY_BUILTINS_SLICE
         if (mp_obj_is_type(index, &mp_type_slice)) {
+            range_checked(full);        // a slice's end may count from the range's
             mp_bound_slice_t slice;
             mp_obj_slice_indices(index, len, &slice);
             mp_obj_range_t *o = mp_obj_malloc(mp_obj_range_t, &mp_type_range);
-            o->start = self->start + slice.start * self->step;
-            o->stop = self->start + slice.stop * self->step;
-            o->step = slice.step * self->step;
+            o->start = range_stop_at(self->start, slice.start, self->step); // an empty slice's may be past the end
+            o->stop = range_stop_at(self->start, slice.stop, self->step);
+            o->step = range_checked((range_wide_t)slice.step * self->step);
             return MP_OBJ_FROM_PTR(o);
         }
         #endif
         size_t index_val = mp_get_index(self->base.type, len, index, false);
-        return mp_obj_new_int(self->start + index_val * self->step);
+        if (mp_obj_get_int(index) < 0) {
+            range_checked(full);        // counted from the range's end, not from the cut length's
+        }
+        return mp_obj_new_int(range_checked(self->start + (range_wide_t)index_val * self->step));
     } else {
         return MP_OBJ_NULL; // op not supported
     }
