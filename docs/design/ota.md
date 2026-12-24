@@ -1,10 +1,10 @@
 # Updating the firmware over the network: design note
 
-Status (2026-12-23): **design only, nothing is built, and nothing here has been tried on a
-board.** It rests on the code (main f589f70b), Pico SDK and picotool 2.3.1, the RP2350 datasheet,
-and the A4 boot ROM's source (pico-bootrom-rp2350 c6cdb17; file names below are its). One
-independent review is folded in. A figure marked *estimate* hasn't been measured. §10 lists what
-an experiment has to settle before the rest is built.
+Status (2026-12-23): **design only, no SOS code is built.** The slots, the trial, confirming and
+going back were tried on dev-3 with a small test image (§10). It rests on the code (main f589f70b),
+Pico SDK and picotool 2.3.1, the RP2350 datasheet, and the A4 boot ROM's source (pico-bootrom-rp2350
+c6cdb17; file names below are its). One independent review is folded in. A figure marked *estimate*
+hasn't been measured. §10 has what was tried, and what is still open.
 
 ## 1. The problem
 
@@ -84,7 +84,7 @@ when it is given that much at once, which is faster overall but holds interrupts
 sectors are erased one by one.
 
 **Memory.** Two 4 KB buffers on the heap (the sector being written, and the first sector held
-back), and one for confirming. All in SRAM: `flashop.c` refuses to program from anywhere else,
+back), and two for confirming (§7). All in SRAM: `flashop.c` refuses to program from anywhere else,
 but it doesn't see what the ROM's own calls are given. Not the stack.
 
 ## 5. One image for USB and for updates
@@ -150,7 +150,8 @@ there says so.
    the old image, whole.
 3. It erases the other slot's first sector, if the choice at boot marked it.
 
-So there is no moment without an image that starts. A cut between 2 and 3 can start the old image
+So there is no moment without an image that starts, as long as the ROM's write in 2 is right (§7,
+Confirming). A cut between 2 and 3 can start the old image
 again, and the update is undone though it was confirmed.
 
 **Which image starts later.** SOS images carry no version, so the two are equal, and the ROM treats
@@ -207,11 +208,31 @@ code says none of it.
 - **What the image says it is.** A record like `SOS-VERSION=`,
   `SOS-UPDATE=<board>/<carrier>/1`, for `update` to look for; the number says that it reads its
   stores from a slot and confirms itself. An image for a Pico 2 W, or from before this, is refused.
-- **Confirming** goes through `flashop_run()`, with the watchdog turned on again in the same
-  interrupts-off section. In that section the XIP cache is also **cleaned, then flushed**. The
-  flush, because the ROM does none and the last block would still read with the flag set. The
-  clean before it, because a flush throws away what the PSRAM hasn't been given yet. The A4 ROM
-  doesn't touch the PSRAM's setup here; the A2's source wasn't read.
+- **Confirming** goes through `flashop_run()`, but not as the SDK's `rom_explicit_buy()` does it.
+  **Called like that on a board with PSRAM, `explicit_buy()` returns 0 and leaves the new image
+  broken** (§10): the sector with the trial flag stays erased or half written. The SDK's PSRAM setup
+  (`psram_initialize_internal()`) sends its command and leaves the byte that comes back in the
+  QMI's receive queue. The ROM then reads every flash status one byte late, doesn't wait for the
+  erase, and programs a busy flash. So, from RAM, with interrupts off and core 1 stopped, as
+  `flash_range_erase()` does it:
+
+  1. copy the flag's sector to SRAM and clear the flag in the copy; clean the XIP cache (the
+     PSRAM's unwritten lines);
+  2. `connect_internal_flash()` and `flash_exit_xip()`, which empties the queue;
+  3. `explicit_buy()`;
+  4. `flash_start_xip()`, which flushes the cache (or the last block still reads with the flag set)
+     and sets the PSRAM up again; then the QSPI pads and window 0's registers as they were;
+  5. compare the sector with the copy and, if it is wrong, write it again from the copy;
+  6. `watchdog_enable()`.
+
+  **The ROM's return value says nothing about the sector**, so step 5 always runs. All six are one
+  section: the sector may hold code, so nothing that lies in flash runs before it reads right. That
+  rules out `memcmp()`, `psram_reinitialize()`, `watchdog_enable()` and SOS's wrapper around
+  `flash_range_program()`: the compare is a loop of its own, and the repair calls the SDK's
+  function, `__real_flash_range_program()`. The code, the stack and both 4 KB buffers (the copy, and
+  the ROM's own) are in SRAM, as the PSRAM is away from step 2 to step 4. If the ROM's write went
+  wrong in slot B, slot A may be erased already, and until step 5 is done no image starts. After it,
+  SOS checks the image's hash.
 - **`update`**, root only:
 
   | Command | Does |
@@ -274,23 +295,33 @@ added for the signature, the shape and the trial flag joins it.
   in the host key's first copy; an A3 or A4 ignores it (datasheet D.2.1).
 - **The table** is hashed. Signing it matters only with an OTP flag we don't set.
 
-## 10. To try first
+## 10. Tried on dev-3
 
-On dev-3, before step 2 is written, with a small test image and not SOS. The ROM's source answers
-what happens to two equal versions and in a power cut (§6); these confirm it and cover the rest:
+On 2026-12-23, with a 62 KB test image that isn't SOS, in §3's layout, on an A4 without secure boot,
+with the PSRAM set up as SOS does. The board's flash was saved before and put back after.
 
-1. Updates into B and into A: which slot starts after confirmation and a power cycle, and what is
-   erased, against §6's table. Then `update back`'s rewriting, both ways.
-2. After confirmation: the watchdog is on again (a hang restarts the board), and the PSRAM still
-   holds its contents.
-3. `picotool load` (`-f`, `-x`) and `provision.sh` on a board with a partition table, and an old
-   `flash.sh`, which doesn't pass `--ignore-partitions`.
+| Tried | Result |
+|---|---|
+| A trial that isn't confirmed | the ROM's watchdog (16.7 s) restarts the board, into the old slot |
+| Confirming as the SDK does, PSRAM set up (three times) | broken: once the board hung with its watchdog off, and was in BOOTSEL after it was plugged in again (why wasn't looked into); twice `explicit_buy()` returned 0 with the flag's sector erased or mostly so, and the other slot not erased though the ROM's flags said it was. After one of the two the board was reset, and the old image started |
+| The same, with only the receive queue emptied first | right, 154 ms |
+| The same, with only the clock divider set | broken: it returned 0 with the sector erased |
+| Confirming as in §7 (without the copy and the compare, and with the ROM's calls and `psram_reinitialize()` for step 4; core 1 in a loop in RAM, not stopped) | right each time, 57 ms into slot A, 99 ms into slot B (one erase more); a 64 KB pattern in the PSRAM intact |
+| Which slot after | as §6's table: confirming B erases A; confirming A leaves B, and A starts |
+| A hang after confirming, the watchdog on again | restarted, into the confirmed image |
+| `update back`'s rewriting | right from B into A and from A into B |
+| A reset at each stage of an install (4) and of going back (5) | the running image started every time |
+| A reset at 8 moments inside `explicit_buy()`, into slot B | up to 54 ms the old image started, from 58 ms the new one; always one of them |
+| `picotool load` at the start of flash, as `flash.sh` does | works, and overwrites the table; SOS starts |
+| `provision.sh`'s load, with the table in place | works |
+
+The resets were the chip's, not power cuts: the flash finished what it was doing. **Still open:** a
+real power cut during an erase or a program, §7's steps 4 and 5 as written there, putting the flag's
+sector back from `0x811000`, B starting when A's hash is bad, `picotool load -p`, the A2, and secure
+boot. dev-3 has none, and dev-1, which has, is a Pico 2 W: the ROM's part of §8 stays untested until
+there is a secured Plus.
 
 `rom_reboot()` never restarts with a delay of 0 (RP2350-E30): always pass one.
-
-dev-3 is an A4 without secure boot. A signed image refused by the ROM can't be tried on it, and
-dev-1, which has secure boot, is a Pico 2 W. The ROM's part of §8 stays untested until there is a
-secured Plus.
 
 ## 11. Steps
 
@@ -298,11 +329,11 @@ Each is a pull request that leaves `main` working.
 
 | # | What | Done when |
 |---|---|---|
-| 0 | §10's experiments | answers are in this note |
+| 0 | §10's experiments | done, 2026-12-23 |
 | 1 | the stores read through the untranslated window | both boards keep their settings and host key |
 | 2 | the partition table, `flash.sh`, the size limit, `update` (status only) | dev-3 runs from slot A, and from slot B, with its settings; smoke passes |
 | 3 | `update install`: checks, writing, signature | a good image starts; host tests cut the power after every erase and program, and one has the last block cross a sector; the fuzzer is clean |
-| 4 | the trial: deadline, `keep`, `back`, held saves, the update record | on dev-3: a good image confirms; one that hangs, one that crashes and one that never joins Wi-Fi all go back; a hang after confirming still restarts the board; `back` works from both slots |
+| 4 | the trial: deadline, `keep`, `back`, held saves, the update record | on dev-3: a good image confirms; one that hangs, one that crashes and one that never joins Wi-Fi all go back; a hang after confirming still restarts the board; the flag's sector reads back right after every confirmation; `back` works from both slots |
 
 Steps 2 to 4 are merged together or behind a build option: between 3 and 4 an update would have
 no way back.
