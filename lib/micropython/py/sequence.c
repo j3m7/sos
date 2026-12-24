@@ -28,6 +28,7 @@
 #include <string.h>
 
 #include "py/runtime.h"
+#include "py/cstack.h" // Changed by SOS (SOS-CHANGES.md)
 
 // Helpers for sequence types
 
@@ -132,6 +133,7 @@ bool mp_seq_cmp_bytes(mp_uint_t op, const byte *data1, size_t len1, const byte *
 // Special-case comparison function for sequences of mp_obj_t
 // Don't pass MP_BINARY_OP_NOT_EQUAL here
 bool mp_seq_cmp_objs(mp_uint_t op, const mp_obj_t *items1, size_t len1, const mp_obj_t *items2, size_t len2) {
+    mp_cstack_check(); // Changed by SOS (SOS-CHANGES.md): < and > on nested ones
     if (op == MP_BINARY_OP_EQUAL && len1 != len2) {
         return false;
     }

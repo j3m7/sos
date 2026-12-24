@@ -79,17 +79,21 @@ but names. It is reviewed as a move: one commit of renames, then the seams. It t
 
 ## 4. The interpreter
 
-- **Version:** v1.29.0 (tag commit 0fd6c573), pinned as a submodule in `lib/micropython`. Licence MIT.
-  Its own submodules (35 libraries) are not fetched: SOS compiles `py/` and a few files of `extmod/`
-  and `shared/`.
+- **Version:** v1.29.0 (tag commit 0fd6c573). Licence MIT, and BSD-3-Clause for the regular
+  expressions. `lib/micropython` is a copy of what SOS builds, 2.7 MB, as `lib/lwext4` is one; SOS's
+  changes are made in place and listed in its `SOS-CHANGES.md`. (This note first said a submodule.
+  That takes 69 MB per worktree, and `git clone --recurse-submodules`, which the README gives,
+  would fetch MicroPython's own 34 submodules too.)
 - **The build:** MicroPython generates headers from its sources and the configuration (the table of
   interned names, the module list) with Python scripts. Upstream has CMake rules for it
-  (`py/mkrules.cmake`). The host tests generate their own, since the configuration differs.
+  (`py/mkrules.cmake`), which `cmake/micropython.cmake` uses for the host tests and later the
+  firmware. The version and date in `sys.version` are the release's, so builds stay reproducible.
 - **SOS's port** is `src/python/mpconfigport.h`, the hooks (output, import, `open`, time) and the
   runner's kind.
 - **Heap:** its garbage-collected heap takes the arena directly: 2 MB in PSRAM by default, `-s` and
-  `-m` as for Lua. No TLSF. What isn't in that heap: 624 bytes of state (`mp_state_ctx`) and a few
-  words of modules.
+  `-m` as for Lua. No TLSF. What isn't in that heap: 624 bytes of state (`mp_state_ctx`)
+  and a few words of modules; with the collector's stack of 1,024 entries that §10.1 was measured
+  with, 4.4 KB. How small it can be is measured in step 2.
 - **Its statics** go in lua-arena.md §5.4's section. They are in upstream's files, where SOS's macro
   can't mark them, so the linker script names them, between two symbols of their own. The kind's
   entry clears that range at each start, so nothing carries over from one script to the next; the
@@ -100,12 +104,14 @@ but names. It is reviewed as a move: one commit of renames, then the seams. It t
 - **No shared allocator, no lock:** none of the compiled files calls `malloc`, and `printf` only in
   the example port's output function, which SOS replaces. The hooks SOS writes (time, the seed for
   `random`) must not take an SDK lock either: the hard stop rests on it (lua-arena.md §5.7).
-- **The C stack:** core 1's 32 KB. The interpreter checks a limit on every call and in its regular
-  expressions, and raises `RuntimeError`. The limit leaves room for the deepest C path below a
-  check and for an interrupt; it is measured, as Lua's 20 levels were. **Some recursion has no
-  check:** the compiler on deeply nested source, and comparing deeply nested lists,
-  dictionaries or tuples, or hashing nested tuples. SOS
-  adds the checks as a small patch; until each is found, an overflow is a contained fault (§5).
+- **The C stack:** core 1's 32 KB. The interpreter checks a limit on every call and when a regular
+  expression is matched, and raises `RuntimeError`. The limit leaves room for the deepest C path below
+  a check and for an interrupt; it is measured, as Lua's 20 levels were. **Some recursion has no check
+  upstream**, and overflowed in a trial: deeply nested source, comparing (`==`, `<`) nested lists,
+  tuples and dictionaries, hashing nested tuples, compiling a regular expression with nested groups,
+  and classes with several bases nested deeply. SOS adds the checks (`lib/micropython/SOS-CHANGES.md`).
+  Whether that is all of them isn't
+  proven: an overflow it misses is a contained fault (§5).
 - **Numbers:** double precision, as Lua's. A float is then an object in the heap, 16 bytes each, so
   arithmetic in a loop makes garbage. Single precision can avoid that but is a poor match for
   timestamps and for data shared with Lua. Its cost: arithmetic with floats takes about
@@ -280,6 +286,9 @@ Each step waits for the user's go. Each is a PR or a few.
    the update slots planned in ota.md are 4 MB.
 1. **The split** (§3). Host tests as they are; one run of the Lua tests and smoke on dev-3.
 2. **A minimal Python in a test build:** `python <file>`, `-e`, `print`, stopping, `import`, the gate.
+   The image links MicroPython from here on, so its two licence texts join the release's bundle and it
+   gets a row in the dependency table (`tools/release/licenses.sh`, `package.sh`, `deps.sh`, and their
+   tests).
    *Measured:* a loop, floats, strings and a full collection, in PSRAM and SRAM, against Lua; core 0's
    pass times beside each; the stack's peak.
    *Stop if* SSH is unusable beside a script that collects often, or if a plain loop is several

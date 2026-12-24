@@ -1,0 +1,78 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Julio Martinez
+//
+// MicroPython's configuration in SOS (docs/design/micropython.md §4 to §6).
+
+#ifndef SOS_PYTHON_MPCONFIGPORT_H
+#define SOS_PYTHON_MPCONFIGPORT_H
+
+#include <alloca.h>
+#include <limits.h>
+#include <stdint.h>
+
+typedef long mp_off_t;
+
+#ifndef SSIZE_MAX
+#define SSIZE_MAX INT_MAX
+#endif
+
+#define MICROPY_CONFIG_ROM_LEVEL        (30)    // upstream's "extra features"
+
+#define MICROPY_ENABLE_COMPILER         (1)
+#define MICROPY_ENABLE_GC               (1)
+#define MICROPY_STACK_CHECK             (1)
+#define MICROPY_FLOAT_IMPL              (MICROPY_FLOAT_IMPL_DOUBLE)
+#define MICROPY_LONGINT_IMPL            (MICROPY_LONGINT_IMPL_MPZ)
+#define MICROPY_ALLOC_GC_STACK_SIZE     (1024)
+#define MICROPY_OPT_COMPUTED_GOTO       (1)     // a faster main loop, as §10.1 was measured
+#define MICROPY_GC_STACK_ENTRY_TYPE     uint32_t        // an arena may have over 65,535 blocks
+#define MICROPY_PY_SYS_PLATFORM         "sos"
+
+// Stopping (§5): an exception first, then an abort nothing can catch. No scheduler: while one of
+// its callbacks runs neither is delivered.
+#define MICROPY_KBD_EXCEPTION           (1)
+#define MICROPY_ENABLE_VM_ABORT         (1)
+#define MICROPY_ENABLE_SCHEDULER        (0)
+void py_hook(void);                     // py_run.c
+#define MICROPY_VM_HOOK_LOOP            py_hook();
+
+// What a script must not reach (§6): raw memory, and code SOS didn't compile. py_run.c refuses to
+// compile with one of these on, whatever a later version's defaults are.
+#define MICROPY_PY_UCTYPES                      (0)
+#define MICROPY_PY_STRUCT_UNSAFE_TYPECODES      (0)
+#define MICROPY_PY_IO_IOBASE                    (0)
+#define MICROPY_PY_BUILTINS_MEMORYVIEW          (0)
+#define MICROPY_PY_MICROPYTHON_RINGIO           (0)
+#define MICROPY_EMIT_THUMB                      (0)
+#define MICROPY_EMIT_INLINE_THUMB               (0)
+#define MICROPY_EMIT_X64                        (0)
+#define MICROPY_PERSISTENT_CODE_LOAD            (0)
+#define MICROPY_PERSISTENT_CODE_SAVE            (0)
+#define MICROPY_PY_MARSHAL                      (0)
+#define MICROPY_PY_FUNCTION_ATTRS_CODE          (0)
+#define MICROPY_PY_BUILTINS_CODE                (0)
+#define MICROPY_PY_BUILTINS_COMPILE             (0)     // makes code objects; exec() takes text
+#define MICROPY_PY_MACHINE                      (0)
+#define MICROPY_PY_THREAD                       (0)
+#define MICROPY_PY_SYS_SETTRACE                 (0)
+
+// Needs SOS's services, which aren't there yet: files, import, input, the clock.
+#define MICROPY_ENABLE_EXTERNAL_IMPORT  (0)
+#define MICROPY_VFS                     (0)
+#define MICROPY_READER_VFS              (0)
+#define MICROPY_PY_BUILTINS_EXECFILE    (0)
+#define MICROPY_PY_SYS_STDFILES         (0)
+#define MICROPY_PY_BUILTINS_INPUT       (0)
+#define MICROPY_PY_TIME                 (0)
+#define MICROPY_PY_OS                   (0)
+#define MICROPY_PY_PLATFORM             (0)
+#define MICROPY_PY_ASYNCIO              (0)
+#define MICROPY_PY_SELECT               (0)
+#define MICROPY_PY_BUILTINS_HELP        (0)
+
+// io is StringIO and BytesIO, which json needs.
+#define MICROPY_PY_IO                   (1)
+#define MICROPY_PY_IO_BYTESIO           (1)
+#define MICROPY_PY_BINASCII_CRC32       (0)     // would bring upstream's inflate along
+
+#endif

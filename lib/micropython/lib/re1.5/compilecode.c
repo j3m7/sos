@@ -102,6 +102,7 @@ static const char *_compilecode(const char *re, ByteProg *prog, int sizecode)
                     re += 2;
             }
 
+            re1_5_stack_chk(); // Changed by SOS (SOS-CHANGES.md): nested groups
             re = _compilecode(re + 1, prog, sizecode);
             if (re == NULL || *re != ')') return NULL; // error, or no matching paren
 

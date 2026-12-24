@@ -1,0 +1,149 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Julio Martinez
+//
+// The runner's core: see py_run.h.
+
+#include "python/py_run.h"
+
+#include <string.h>
+
+#include "py/compile.h"
+#include "py/gc.h"
+#include "py/mphal.h"
+#include "py/runtime.h"
+#include "py/stackctrl.h"
+#include "shared/runtime/gchelper.h"
+
+// §6's list, checked after upstream's own defaults are in.
+#if MICROPY_PY_UCTYPES || MICROPY_PY_STRUCT_UNSAFE_TYPECODES || MICROPY_PY_IO_IOBASE || \
+    MICROPY_PY_BUILTINS_MEMORYVIEW || MICROPY_PY_MICROPYTHON_RINGIO || MICROPY_PY_MACHINE
+#error "a MicroPython feature that hands a script raw memory is on (micropython.md §6)"
+#endif
+#if MICROPY_EMIT_NATIVE || MICROPY_EMIT_INLINE_ASM || MICROPY_ENABLE_NATIVE_CODE || \
+    MICROPY_PERSISTENT_CODE_LOAD || MICROPY_MODULE_FROZEN_MPY || MICROPY_PY_MARSHAL || \
+    MICROPY_PY_FUNCTION_ATTRS_CODE || MICROPY_PY_BUILTINS_CODE
+#error "a MicroPython feature that runs code SOS didn't compile is on (micropython.md §6)"
+#endif
+#if MICROPY_ENABLE_SCHEDULER || MICROPY_PY_THREAD || MICROPY_PY_SYS_SETTRACE
+#error "the scheduler, threads or tracing is on (micropython.md §5, §6)"
+#endif
+
+static const py_ops_t *run_ops;         // the running script's; NULL while none runs
+static bool run_interrupted;            // KeyboardInterrupt has been raised
+static bool run_reporting;              // printing an error nothing caught
+
+void py_hook(void) {
+    if (!run_ops) {
+        return;
+    }
+    py_stop_t stop = run_ops->poll(run_ops->ctx);
+    if (stop == PY_ABORT) {
+        mp_sched_vm_abort();
+    } else if (stop == PY_INTERRUPT && !run_interrupted) {
+        run_interrupted = true;
+        mp_sched_keyboard_interrupt();
+    }
+}
+
+mp_uint_t mp_hal_stdout_tx_strn(const char *s, size_t len) {
+    if (run_ops) {
+        run_ops->write(run_ops->ctx, s, len, run_reporting);
+    }
+    return len;
+}
+
+void mp_hal_stdout_tx_strn_cooked(const char *s, size_t len) {
+    mp_hal_stdout_tx_strn(s, len);      // the shell makes its own line ends
+}
+
+// open() and io.open(): MicroPython's own tables name it. No files yet (micropython.md §7).
+static mp_obj_t py_open(size_t n, const mp_obj_t *args, mp_map_t *kw) {
+    (void)n;
+    (void)args;
+    (void)kw;
+    mp_raise_msg(&mp_type_OSError, MP_ERROR_TEXT("open: no files in this build"));
+}
+MP_DEFINE_CONST_FUN_OBJ_KW(mp_builtin_open_obj, 1, py_open);
+
+void gc_collect(void) {
+    gc_collect_start();
+    gc_helper_collect_regs_and_stack();
+    gc_collect_end();
+}
+
+// Only if an exception is raised outside py_run(), which would be a bug here: on core 1 a fault
+// that ends the script, in a test a crash.
+void nlr_jump_fail(void *val) {
+    (void)val;
+    __builtin_trap();
+}
+
+static py_result_t uncaught(mp_obj_t exc) {
+    const mp_obj_type_t *type = mp_obj_get_type(exc);
+    if (mp_obj_is_subclass_fast(type, &mp_type_SystemExit)) {
+        mp_obj_t code = mp_obj_exception_get_value(exc);
+        if (code == mp_const_none || code == MP_OBJ_NEW_SMALL_INT(0)) {
+            return PY_DONE;
+        }
+        if (!mp_obj_is_small_int(code)) {           // sys.exit("why"), as Python has it
+            run_reporting = true;
+            mp_obj_print(code, PRINT_STR);
+            mp_print_str(&mp_plat_print, "\n");
+        }
+        return PY_FAILED;
+    }
+    bool stopped = mp_obj_is_subclass_fast(type, &mp_type_KeyboardInterrupt);
+    run_reporting = true;
+    mp_obj_print_exception(&mp_plat_print, exc);
+    return stopped ? PY_STOPPED : PY_FAILED;
+}
+
+// The nlr buffers live in frames of their own: what nlr_jump() returns to must still be there, and
+// a local changed after nlr_push() can't be relied on.
+static py_result_t report(mp_obj_t exc) {
+    nlr_buf_t nlr;
+    if (nlr_push(&nlr) == 0) {          // an exception's __repr__ is the script's: it can raise too
+        nlr_set_abort(&nlr);
+        py_result_t r = uncaught(exc);
+        nlr_set_abort(NULL);
+        nlr_pop();
+        return r;
+    }
+    nlr_set_abort(NULL);
+    return nlr.ret_val ? PY_FAILED : PY_STOPPED;
+}
+
+static py_result_t run(const char *src, size_t len, const char *name) {
+    nlr_buf_t nlr;
+    if (nlr_push(&nlr) == 0) {
+        nlr_set_abort(&nlr);
+        mp_lexer_t *lex = mp_lexer_new_from_str_len(qstr_from_str(name), src, len, 0);
+        qstr source = lex->source_name;
+        mp_parse_tree_t tree = mp_parse(lex, MP_PARSE_FILE_INPUT);
+        mp_call_function_0(mp_compile(&tree, source, false));
+        nlr_set_abort(NULL);
+        nlr_pop();
+        return PY_DONE;
+    }
+    nlr_set_abort(NULL);
+    return nlr.ret_val ? report(MP_OBJ_FROM_PTR(nlr.ret_val)) : PY_STOPPED;
+}
+
+py_result_t py_run(const char *src, size_t len, const char *name, void *heap, size_t heap_len,
+                   size_t stack_limit, const py_ops_t *ops) {
+    if (heap_len < PY_HEAP_MIN) {
+        return PY_NO_HEAP;
+    }
+    memset(&mp_state_ctx, 0, sizeof(mp_state_ctx));     // whatever the last script left
+    run_interrupted = false;
+    run_reporting = false;
+    mp_stack_set_top(__builtin_frame_address(0));
+    mp_stack_set_limit(stack_limit);
+    gc_init(heap, (char *)heap + heap_len);
+    mp_init();
+    run_ops = ops;
+    py_result_t r = run(src, len, name);
+    run_ops = NULL;
+    mp_deinit();
+    return r;
+}

@@ -30,6 +30,7 @@
 
 #include "py/objtuple.h"
 #include "py/runtime.h"
+#include "py/cstack.h" // Changed by SOS (SOS-CHANGES.md)
 
 /******************************************************************************/
 /* tuple                                                                      */
@@ -133,6 +134,7 @@ mp_obj_t mp_obj_tuple_unary_op(mp_unary_op_t op, mp_obj_t self_in) {
         case MP_UNARY_OP_BOOL:
             return mp_obj_new_bool(self->len != 0);
         case MP_UNARY_OP_HASH: {
+            mp_cstack_check(); // Changed by SOS (SOS-CHANGES.md): nested tuples
             // start hash with pointer to empty tuple, to make it fairly unique
             mp_int_t hash = (mp_int_t)mp_const_empty_tuple;
             for (size_t i = 0; i < self->len; i++) {

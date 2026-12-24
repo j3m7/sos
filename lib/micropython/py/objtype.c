@@ -32,6 +32,7 @@
 
 #include "py/objtype.h"
 #include "py/runtime.h"
+#include "py/cstack.h" // Changed by SOS (SOS-CHANGES.md)
 
 #if MICROPY_DEBUG_VERBOSE // print debugging info
 #define DEBUG_PRINT (1)
@@ -73,6 +74,7 @@ static int instance_count_native_bases(const mp_obj_type_t *type, const mp_obj_t
             for (; item < top; ++item) {
                 assert(mp_obj_is_type(*item, &mp_type_type));
                 const mp_obj_type_t *bt = (const mp_obj_type_t *)MP_OBJ_TO_PTR(*item);
+                mp_cstack_check(); // Changed by SOS (SOS-CHANGES.md): deep classes with several bases
                 count += instance_count_native_bases(bt, last_native_base);
             }
             return count;
@@ -223,6 +225,7 @@ static void mp_obj_class_lookup(struct class_lookup_data *lookup, const mp_obj_t
                     // Not a "real" type
                     continue;
                 }
+                mp_cstack_check(); // Changed by SOS (SOS-CHANGES.md): as above
                 mp_obj_class_lookup(lookup, bt);
                 if (lookup->dest[0] != MP_OBJ_NULL) {
                     return;
@@ -1459,6 +1462,7 @@ bool mp_obj_is_subclass_fast(mp_const_obj_t object, mp_const_obj_t classinfo) {
 
             // iterate through the base objects
             for (; item < top; ++item) {
+                mp_cstack_check(); // Changed by SOS (SOS-CHANGES.md): as above
                 if (mp_obj_is_subclass_fast(*item, classinfo)) {
                     return true;
                 }

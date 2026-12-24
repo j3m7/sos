@@ -296,6 +296,25 @@ when to drop each, are in `lib/lwext4/SOS-CHANGES.md`:
 | `lib/lwext4/src/ext4.c`, `include/ext4.h` | `src/ext4.c`, `include/ext4.h` | `ext4_frename_replace()`: replace on rename in one transaction, the old file displaced; a long truncation's steps written one at a time; a failed commit's error returned; a directory removal that doesn't clear its entry is `EIO` (found by fuzzing) |
 | the rest of `lib/lwext4` | `src/...`, `include/...` | none |
 
+### MicroPython
+
+- Upstream: <https://github.com/micropython/micropython>
+- Copied at v1.29.0, commit `0fd6c573ea815774668bbb16b8e197c8822368b2` (`lib/micropython/UPSTREAM`)
+- Copyright (c) 2013-2026 Damien P. George, and others named in each file
+- License: MIT (`lib/micropython/LICENSE`). `lib/re1.5/` is Copyright (c) 2007-2009 Russ Cox,
+  Google Inc., and 2014 Paul Sokolovsky, BSD-3-Clause; its `LICENSE` is from its own upstream,
+  <https://github.com/pfalcon/re1.5>, since MicroPython's copy leaves the text out.
+
+`lib/micropython` holds what SOS builds of it, at upstream's paths. **No image links it yet:** the
+host tests do (docs/design/micropython.md §10). SOS's changes, with why and when to drop each, are
+in `lib/micropython/SOS-CHANGES.md`:
+
+| SOS path | Upstream path | SOS changes |
+|---|---|---|
+| `lib/micropython/py/compile.c`, `obj.c`, `objtuple.c`, `objtype.c`, `sequence.c`; `lib/re1.5/compilecode.c` | the same | A stack check where C code calls itself |
+| `lib/micropython/py/makeversionhdr.py` | the same | The version and date come from `UPSTREAM`, not from git and today |
+| the rest of `lib/micropython` | the same | none |
+
 ## Linked into the firmware (not copied)
 
 | Component | Source | License |
