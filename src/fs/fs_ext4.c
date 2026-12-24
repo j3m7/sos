@@ -556,6 +556,10 @@ static fs_err_t call_end(int r, bool writes) {
     if (dev.bd && dev.bd->write_error) {
         if (!call_refusing && err == FS_OK)
             err = FS_ROFS;
+        // No room because blocks that wait to be written to their place couldn't be: what failed
+        // is the card (#1580).
+        if (!call_refusing && err == FS_NOMEM && dev_failures != call_failures)
+            err = FS_IO;
         // The call that met the error may have emptied the cache partway (a read that needed
         // room), then gone on changing blocks it can leave clean. The next read that needs room
         // empties it again (decision 32), and the cache matches the card from then on: no call
@@ -2104,6 +2108,8 @@ static fs_mount_t e_mount(fs_why_t *why, const char **kind, const char **refusal
     }
     mount_info = (fs_ext4_mount_info_t){ .error_flag = (state[0] & 0x02) != 0 };
     dev.bd->write_error = 0;
+    const uint32_t failures = dev_failures;
+    const char *damaged = "the volume is damaged";
     int r = ext4_device_register(dev.bd, DEV);
     if (r != EOK) {
         why_set(why, errno_words(r), r);
@@ -2117,6 +2123,7 @@ static fs_mount_t e_mount(fs_why_t *why, const char **kind, const char **refusal
     r = ext4_mount(DEV, MP, false);
     if (r == EOK) {
         mounted = true;
+        damaged = "the journal or the volume is damaged";  // recovery reads every group too
         r = ext4_recover(MP);
         mount_info.recovered = r == EOK && jbd_recover_replayed;   // a log was there, replayed
         // A replay writes any block of the volume, so what the shape check looked at is looked
@@ -2136,7 +2143,10 @@ static fs_mount_t e_mount(fs_why_t *why, const char **kind, const char **refusal
             *refusal = refusal_words;
             return FS_MOUNT_REFUSED;
         }
-        why_set(why, errno_words(r), r);
+        // An EIO of lwext4's own, with every read and write done: what it read is wrong. The code
+        // stays EIO, for which the card is started afresh at the next try (files/sdcard.c).
+        bool answered = r == EIO && shape != EXT4_SHAPE_IO && dev_failures == failures;
+        why_set(why, answered ? damaged : errno_words(r), r);
         return FS_MOUNT_FAILED;
     }
     struct ext4_mount_stats st;

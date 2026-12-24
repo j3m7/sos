@@ -170,7 +170,9 @@ parameters and the shape check's reader (`fs_ext4_attach()`) before `fs_mount()`
   loses the whole group and leaves the card read-only; `fs_ext4_group_stats()` counts what
   was lost for the card's log line. Off: `FS_EXT4_GROUP_OFF`, one transaction a call.
 - **Errors:** an `EIO` is `FS_IO` when the card failed a read or write during the call (the
-  device's calls are wrapped and counted), `FS_CORRUPT` when lwext4 or SOS's checks found damage.
+  device's calls are wrapped and counted), `FS_CORRUPT` when lwext4 or SOS's checks found damage. A
+  call that found no room because the card failed a write is `FS_IO` too, not `FS_NOMEM`. A mount
+  tells the two kinds of `EIO` apart in its words; the code is `EIO` for both.
 - **Times:** new inodes and a directory whose entries change take the clock's time inside
   lwext4; a written file is stamped at its sync or close. 1970 to 2038, to the second.
 - **Directories** are read by a cursor (inode, generation, the last entry's hash key) in the

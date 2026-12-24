@@ -328,14 +328,19 @@ TEST(a_directory_full_of_subdirectories) {
 // --- read-only after an error ---------------------------------------------------------------
 
 // A card that stops taking writes in the middle of a call: the call fails, the card is
-// read-only, and the unmount writes nothing. Here the failure is the commit's, which leaves 7
-// of the cache's 8 blocks dirty with the lost mkdir. The first read that needs room drops them
-// all unwritten (decision 32), and from then on reads see the card: "/a" as written, no "/d".
-TEST(readonly_after_write_failure) {
+// read-only, and the unmount writes nothing. When its commit fails, the lost mkdir leaves nothing
+// in the cache. When the writes after the commit do, 7 of the cache's 8 blocks stay dirty: the
+// first read that needs room drops them all unwritten (decision 32). Reads then see the card:
+// "/a" as written, no "/d".
+//
+// `after` writes of the mkdir reach the card, and `dropped` blocks are left in the cache by it: none
+// when its commit failed, all it changed when they couldn't be written to their places.
+static void readonly_after(uint64_t after, uint32_t dropped) {
     setup();
     CHECK_EQ(write_file("/a", "kept", 4), FS_OK);
     CHECK_EQ(fs_ext4_read_only(), FS_EXT4_WRITABLE);
     card_fails_writes();
+    rd.fail_write_from += after;
     fs_err_t err = fs_mkdir(&FS_USER, "/d");
     CHECK(err != FS_OK);
     CHECK_EQ(fs_ext4_read_only(), FS_EXT4_RO_WRITE_ERROR);
@@ -348,8 +353,8 @@ TEST(readonly_after_write_failure) {
     CHECK_EQ(fs_stat(&FS_USER, "/d", &st), FS_NOENT);
     CHECK_EQ(fs_stat(&FS_USER, "/a", &st), FS_OK);
     CHECK_EQ(st.size, 4);
-    CHECK_EQ(fs_ext4_dropped(), 7);             // all the mkdir changed, the block in use too
-    CHECK(fs_ext4_drained());
+    CHECK_EQ(fs_ext4_dropped(), dropped);       // the block in use too
+    CHECK_EQ(fs_ext4_drained(), dropped != 0);
     CHECK_EQ(cache_differs(), 0);
     fs_file_t f;
     CHECK_EQ(fs_open(&f, &FS_USER, "/a", FS_O_READ), FS_OK);
@@ -368,6 +373,12 @@ TEST(readonly_after_write_failure) {
     mount_or_die();
     CHECK_EQ(fs_stat(&FS_USER, "/a", &st), FS_OK);
     CHECK_EQ(st.size, 4);
+    CHECK_EQ(exists("/d"), dropped != 0);       // committed: the replay finished it
+}
+
+TEST(readonly_after_write_failure) {
+    readonly_after(0, 0);
+    readonly_after(9, 7);                       // the log's: a descriptor, 7 blocks, the commit
 }
 
 // A written handle closes with FS_ROFS and stamps nothing; its slot is free afterwards.
@@ -4479,6 +4490,40 @@ TEST(a_short_heap_refuses_a_call_at_its_start) {
     }
 }
 
+// The card fails its writes on a short heap, with committed blocks waiting to be written to their
+// place: the call that finds no room because they can't be is refused for the card's error, not
+// for memory (#1580).
+TEST(a_failed_write_is_not_said_to_be_memory) {
+    fill_big();
+    unsigned failed = 0;
+    for (size_t op = 0; op < sizeof short_ops / sizeof short_ops[0]; op++) {
+        for (size_t kb = 1; kb <= 81; kb += 8) {
+            setup_grouped(FS_EXT4_GROUP_SYNC, 256, 8);
+            ext4_mem_set_budget(64u * 1024u);
+            CHECK_EQ(fs_mkdir(&FS_USER, "/d"), FS_OK);
+            CHECK_EQ(write_file("/d/log", big, 5000), FS_OK);
+            CHECK_EQ(write_file("/d/state", "before", 6), FS_OK);
+            ext4_cache_write_back("/", true);
+            CHECK_EQ(fs_sync_all(), FS_OK);
+            CHECK_EQ(write_file("/g", big, 3000), FS_OK);
+            heap_leaves(kb * 1024);
+            card_fails_writes();
+            const fs_err_t err = short_ops[op].run();
+            const bool ro = fs_ext4_read_only() == FS_EXT4_RO_WRITE_ERROR;
+            if (ro && err == FS_NOMEM)
+                fprintf(stderr, "%s, %zu KB: %s\n", short_ops[op].name, kb, fs_strerror(err));
+            CHECK(!ro || (err != FS_OK && err != FS_NOMEM));
+            failed += ro;
+            card_works();
+            heap_has_all();
+            ext4_mem_set_budget(0);
+            ext4_cache_write_back("/", false);
+            recover_and_check();
+        }
+    }
+    CHECK(failed > 0);
+}
+
 // A tree for the cases below, committed, and the heap at its reserve with the cache given back; what
 // lwext4 then holds.
 static size_t at_the_reserve(void) {
@@ -4990,6 +5035,7 @@ TEST_MAIN(
     RUN(grouped_one_failure_in_a_nonjoining_calls_commit);
     RUN(grouped_allocation_failures);
     RUN(a_short_heap_refuses_a_call_at_its_start);
+    RUN(a_failed_write_is_not_said_to_be_memory);
     RUN(the_heaps_reserve_is_given_back_after_a_call);
     RUN(the_heaps_reserve_is_given_back_by_a_read_only_card);
     RUN(a_listing_at_the_heaps_reserve_reads_little_twice);
