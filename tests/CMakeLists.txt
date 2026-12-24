@@ -1494,6 +1494,14 @@ if (TARGET wolfcrypt_host AND OpenSSL_FOUND)
     target_include_directories(test_setrec PRIVATE ${SOS_ROOT}/src)
     target_link_libraries(test_setrec PRIVATE wolfcrypt_host)
     add_test(NAME setrec COMMAND test_setrec)
+    # src/core/setstore.c: the record and its table together.
+    add_executable(test_setstore test_setstore.c ${SOS_ROOT}/src/core/setstore.c
+        ${SOS_ROOT}/src/core/settab.c ${SOS_ROOT}/src/core/setrecords.c ${SOS_ROOT}/src/core/setrec.c
+        ${SOS_ROOT}/src/core/seal.c ${SOS_ROOT}/src/core/config.c
+        ${SOS_ROOT}/src/core/config_tlv.c ${SOS_ROOT}/src/core/pins.c)
+    target_include_directories(test_setstore PRIVATE ${SOS_ROOT}/src)
+    target_link_libraries(test_setstore PRIVATE wolfcrypt_host)
+    add_test(NAME setstore COMMAND test_setstore)
     # src/core/featstore.c over it, and flashslot.c, with the flash in memory (tests/stubs/featstore).
     add_executable(test_featstore test_featstore.c ${SOS_ROOT}/src/core/featstore.c
         ${SOS_ROOT}/src/core/flashslot.c ${SOS_ROOT}/src/core/featrec.c ${SOS_ROOT}/src/core/seal.c

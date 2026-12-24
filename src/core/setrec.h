@@ -128,6 +128,13 @@ setrec_saved_t setrec_save(const setrec_store_t *store, const uint8_t *list, siz
 size_t setrec_plain(uint8_t id, const uint8_t *list, size_t len, const setrec_save_t *how,
                     uint8_t out[SETREC_SECTOR]);
 
+// The same without a buffer for the list: make() is called with the list that counts now in `list`,
+// *len long (0 if there is none), and puts the new one in its place. False: SETREC_REFUSED. It lies
+// in `work`, and is sealed where it is.
+typedef bool (*setrec_make_fn)(void *arg, uint8_t *list, size_t cap, size_t *len);
+setrec_saved_t setrec_save_made(const setrec_store_t *store, setrec_make_fn make, void *arg,
+                                const setrec_save_t *how, uint8_t *work);
+
 // Write a bad or older copy again from the one that counts, byte for byte. work: SETREC_SECTOR
 // bytes.
 // True if both copies are the same now; false if they aren't, or nothing here can be copied (no

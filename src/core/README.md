@@ -309,7 +309,9 @@ copies together again. Pure C, host tested (`tests/test_setrec.c`, `tests/fuzz/f
 What a record holds is a table (`settab.c`): a row for each setting says where it is in memory, how
 it is stored, its bounds, and whether it is secret. `setrecords.c` has the tables of the identity and
 the system record, `src/net/net_settings.c` that of the network. A record that can't be taken exactly
-is "newer" or "damaged"; nothing in it is left out or put right silently. To add a setting: a field
+is "newer" or "damaged"; nothing in it is left out or put right silently. `setstore.c` puts the
+record and its table together, with one answer for both, and saves through one 4 KB buffer without
+the heap. To add a setting: a field
 in the struct, a row with the next free tag, the new longest form, and the seeds.
 
 ## Root secret and key provider (`rootsecret.c`, `rootflash.c`, `keyprov.c`)

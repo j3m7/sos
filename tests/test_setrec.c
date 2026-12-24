@@ -429,6 +429,18 @@ TEST(provisioning) {
     CHECK_EQ(state(), 5);
 }
 
+// The old list is opened in `work`: a shorter new one must not leave its end there.
+TEST(the_buffer_holds_no_secret) {
+    setup();
+    CHECK_EQ(save(100, &how), SETREC_SAVED);
+    memset(work, 0, sizeof(work));
+    CHECK_EQ(save(1, &how), SETREC_SAVED);
+    unsigned left = 0;
+    for (size_t i = RECORD_LEN(1); i < sizeof(work); i++)
+        left += work[i] != 0;
+    CHECK_EQ(left, 0);
+}
+
 TEST(an_unsealed_record) {
     static uint8_t list[SETREC_MAX + 1], out[SETREC_SECTOR];
     setup();
@@ -535,5 +547,5 @@ TEST(lists) {
 TEST_MAIN(RUN(two_identical_copies); RUN(the_empty_and_the_longest_list); RUN(power_cuts_in_saves);
           RUN(power_cuts_in_repair_and_erase); RUN(damage_at_every_byte);
           RUN(a_sector_that_stays_bad); RUN(sealing_fails);
-          RUN(nothing_is_left_in_the_buffer); RUN(provisioning); RUN(an_unsealed_record);
+          RUN(nothing_is_left_in_the_buffer); RUN(provisioning); RUN(the_buffer_holds_no_secret); RUN(an_unsealed_record);
           RUN(other_keys_records_and_firmware); RUN(the_header_is_fixed); RUN(lists);)

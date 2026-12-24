@@ -418,7 +418,7 @@ bool mkconfig_record(const sos_config_t *cfg, uint8_t sector[SETREC_SECTOR]) {
     size_t len, used;
     memset(sector, 0xff, SETREC_SECTOR);
     if (settab_check(&settings_system_table, cfg, NULL) != SETTAB_OK ||
-        !settab_encode(&settings_system_table, cfg, false, NULL, 0, list, sizeof(list), &len))
+        !settab_encode(&settings_system_table, cfg, false, list, sizeof(list), &len))
         return false;
     uint8_t *copy = copies;
     used = setrec_plain(SETREC_SYSTEM, list, len, &how, copy);
