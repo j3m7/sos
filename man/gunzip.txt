@@ -39,8 +39,8 @@ PIPES
     '-', gunzip decompresses what the command before writes, to its
     output:
 
-      sos> fetch https://example.org/data.csv.gz - | gunzip > /data.csv
-      sos> cat old.log.gz | gunzip | grep error
+      alice@sos> fetch https://example.org/data.csv.gz - | gunzip > /data.csv
+      alice@sos> cat old.log.gz | gunzip | grep error
 
     The output waits for the next command (or the terminal) to take it,
     so a small input that decompresses to a lot only takes longer. A

@@ -8,7 +8,7 @@ DESCRIPTION
     Runs the line as if 'time' weren't there, with its pipes, '>' and '&',
     and when it ends prints how long it took, on a line of its own:
 
-        sos> time ls /
+        alice@sos> time ls /
         ...
         time: 1.234 s
 

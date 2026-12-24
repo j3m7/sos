@@ -6,8 +6,9 @@ SYNOPSIS
     hostname <name>      (root)
 
 DESCRIPTION
-    Shows the hostname, or sets it; the default is 'sos'. Saved; a new name
-    takes effect at the next Wi-Fi connect ('wifi connect').
+    Shows the hostname, or sets it; the default is 'sos'. Saved; the
+    prompt has a new name at once, the network at the next Wi-Fi connect
+    ('wifi connect').
 
 SEE ALSO
     net, wifi, config
