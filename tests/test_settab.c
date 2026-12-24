@@ -226,7 +226,10 @@ TEST(everything_at_its_longest) {
     CHECK_EQ(len, SYSTEM_LONGEST_UNSEALED - 1);
     CHECK(encode(&settings_system_table, true));    // sealed, it isn't written
     CHECK_EQ(len, SYSTEM_LONGEST - 1);
-    CHECK(!settab_encode(&settings_system_table, &a, true, NULL, 0, list, len - 1, &len) && !len);
+    size_t cap = len - 1;
+    CHECK(!settab_encode(&settings_system_table, &a, true, NULL, 0, list, cap, &len) && !len);
+    for (size_t i = 0; i < cap; i++)
+        CHECK(list[i] == 0);
 
     memset(&a, 0, sizeof(a));
     memset(a.identity.owner_secret, 1, sizeof(a.identity.owner_secret));
@@ -308,7 +311,8 @@ TEST(what_is_newer_and_what_is_damage) {
     static const struct { uint8_t at, to; settab_result_t r; } changes[] = {
         {0, 3, SETTAB_NEWER}, {1, FW_WHATS, SETTAB_NEWER}, {9, FW_INTERFACES, SETTAB_NEWER},
         {2, 0, SETTAB_DAMAGED}, {8, 33, SETTAB_DAMAGED}, {7, 1, SETTAB_DAMAGED},
-        {10, 1, SETTAB_NEWER}, {11, 1, SETTAB_NEWER}, {1, FW_SSH, SETTAB_NEWER}};
+        {10, 1, SETTAB_NEWER}, {11, 1, SETTAB_NEWER}, {1, FW_SSH, SETTAB_NEWER},
+        {3, 1, SETTAB_OK}};
     for (size_t i = 0; i < sizeof(changes) / sizeof(changes[0]); i++) {
         memcpy(v, rule, 12);
         v[changes[i].at] = changes[i].to;
@@ -357,7 +361,7 @@ TEST(one_too_many) {
     len = 0;
     setrec_add(list, &len, sizeof(list), 5, "key", 3);
     setrec_add(list, &len, sizeof(list), 5, "key", 3);
-    CHECK_EQ(settab_decode(&settings_identity_table, list, len, true, &b, &tag), SETTAB_DAMAGED);
+    CHECK_EQ(settab_decode(&settings_identity_table, list, len, true, &b, &tag), SETTAB_NEWER);
 }
 
 // Nothing secret is taken from an unsealed record, or written to one.
@@ -401,6 +405,10 @@ TEST(a_word_reserved_later) {
     }
     user(&a.system, 0, "root");
     CHECK(!comes_back(&settings_system_table, true));
+    user(&a.system, 0, "ann");
+    a.system.groups[0] = (config_group_t){.gid = CONFIG_UID_FIRST + 1, .name = "nobody"};
+    a.system.group_count = 1;
+    CHECK(comes_back(&settings_system_table, true));
     user(&a.system, 0, "Ann");
     CHECK(!comes_back(&settings_system_table, true));
 }

@@ -23,16 +23,16 @@ static bool subnet(const uint8_t *at, unsigned prefix) {
     return prefix <= 32 && (prefix == 32 || !(address(at) & (UINT32_MAX >> prefix)));
 }
 
-// A rule with something in a place that has none today, its two spare bytes or the number of a kind
-// that takes none, is newer firmware's.
+// A rule with something in a place that has none today is newer firmware's: its two spare bytes, the
+// number of a kind that takes none, the high byte of an ICMP type's or a protocol's.
 static settab_result_t rules_ok(const uint8_t *v, size_t len) {
     fw_set_t s = {0};
     for (size_t i = 0; i < len; i += FW_RULE_LEN) {
         const uint8_t *r = v + i;
-        bool number = r[1] == FW_ICMP_TYPE || r[1] == FW_PROTOCOL || r[1] == FW_TCP_PORT ||
-                      r[1] == FW_UDP_PORT;
+        bool port = r[1] == FW_TCP_PORT || r[1] == FW_UDP_PORT;
+        bool byte = r[1] == FW_ICMP_TYPE || r[1] == FW_PROTOCOL;
         if (r[0] > FW_ALLOW || r[1] >= FW_WHATS || r[10] || r[11] ||
-            (!number && (r[2] || r[3])) || (r[9] >= FW_INTERFACES && r[9] != FW_ANY_INTERFACE))
+            (!port && (r[3] || (!byte && r[2]))) || (r[9] >= FW_INTERFACES && r[9] != FW_ANY_INTERFACE))
             return SETTAB_NEWER;
     }
     return fw_rules_load(&s, v, len) ? SETTAB_OK : SETTAB_DAMAGED;

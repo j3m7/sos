@@ -14,8 +14,8 @@
 //   - A tag is never used again for something else, and never changes its type or length. A field
 //     no longer used stays in the table as SETTAB_RETIRED: it is read past and not written.
 //   - Bounds only ever get wider, and are the same in every build: the check functions of the rows
-//     and of together() too. A record that was good must never become "newer" by an update. What depends on the board or on
-//     other settings is checked where the value is used.
+//     and of together() too. A record that was good must never become "newer" by an update. What
+//     depends on the board or on other settings is checked where the value is used.
 //   - A field older firmware may ignore has SETREC_TAG_OPTIONAL in its tag. Anything else it
 //     doesn't know makes the whole record "newer" there.
 //

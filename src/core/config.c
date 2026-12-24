@@ -652,8 +652,8 @@ static unsigned groups_repair(sos_config_t *c, config_dropped_t *d) {
 
 // Networks, keys, users and groups. as_stored: by the rules of the new settings store, where the
 // first network must be valid too (here it may predate the checks) and a name needs only the right
-// form. Used networks first, each one valid after the first; no password without an SSID, the first network
-// included (loading clears a stray first password: repair_values).
+// form. Used networks first, each one valid after the first; no password without an SSID,
+// the first network included (loading clears a stray first password: repair_values).
 static bool lists_valid(const sos_config_t *c, bool as_stored) {
     bool used = true;
     for (unsigned i = 0; i < CONFIG_WIFI_NETS; i++) {

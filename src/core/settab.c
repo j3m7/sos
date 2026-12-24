@@ -120,8 +120,6 @@ static settab_result_t take(const settab_field_t *f, const setrec_field_t *in, u
                             uint8_t *rec) {
     uint8_t *at = rec + f->offset;
     if (f->kind == SETTAB_LIST) {
-        if (n && f->max == 1)
-            return SETTAB_DAMAGED;
         if (n >= (unsigned)f->max || in->len > f->longest)
             return SETTAB_NEWER;
         return f->get(rec, n, in->value, in->len);
