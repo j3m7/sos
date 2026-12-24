@@ -117,6 +117,10 @@ for everything that isn't an answer to the board's own traffic, so that nothing 
 Damaged means that neither copy of the record can be used: with one good copy the rules are read, and
 the other copy is written again. A board that never saved anything has the defaults.
 
+One case is accepted: `setup` over a damaged identity erases the old network record first. If saving
+then fails, or the power goes, the board counts as new and has the defaults, open. It has no Wi-Fi
+network configured then, so nothing can come in.
+
 ## 5. Not locking oneself out
 
 A rule can cut off the very session that set it. So, as on routers:
