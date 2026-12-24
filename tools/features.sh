@@ -221,6 +221,14 @@ if ((${#want[@]} == 0)) || [[ " ${want[*]} " == *" cache "* ]]; then
     cache_check || failed=1
 fi
 
+# What asks each image whether `update install` would take it (tests/image_shape.c).
+shape=build-features/image_shape
+mkdir -p build-features
+if ! "${CC:-cc}" -std=c11 -Isrc -o "$shape" tests/image_shape.c src/core/updimg.c src/core/bootkey.c; then
+    echo "features: tests/image_shape.c doesn't build" >&2
+    exit 1
+fi
+
 printf '%-20s %10s %8s  %s\n' combination text bss features
 for entry in "${combos[@]}"; do
     name=${entry%%:*}
@@ -259,7 +267,9 @@ for entry in "${combos[@]}"; do
     warnings=$(grep -c 'warning:' "$log" || true)
     read -r text _ bss _ < <(arm-none-eabi-size "$dir/sos.elf" | tail -1)
     printf '%-20s %10s %8s  %s\n' "$name" "$text" "$bss" "$features"
-    if ((warnings)); then
+    if ! "$shape" "$dir/sos.bin"; then
+        failed=1
+    elif ((warnings)); then
         printf '%-20s %d warnings: %s\n' "" "$warnings" "$log"
         failed=1
     elif [[ ${SOS_FEATURES_KEEP:-} != 1 ]]; then

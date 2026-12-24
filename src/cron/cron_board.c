@@ -13,6 +13,7 @@
 
 #include "chat/chat.h"
 #include "core/config.h"
+#include "core/flashop.h"
 #include "core/resetwhy.h"
 #include "core/settings.h"
 #include "files/files.h"
@@ -73,13 +74,13 @@ bool cron_port_off(void) {
     return settings()->cron_off != 0;
 }
 
-bool cron_port_set_off(bool off) {
+const char *cron_port_set_off(bool off) {
     uint8_t was = settings()->cron_off;
     settings()->cron_off = off ? 1 : 0;
     if (settings_save())
-        return true;
+        return NULL;
     settings()->cron_off = was;
-    return false;
+    return flashop_holding() ? FLASHOP_HELD_TEXT : "see dmesg";
 }
 
 uint32_t cron_port_marker(void) {

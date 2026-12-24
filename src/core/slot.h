@@ -43,8 +43,8 @@ bool slot_find_record(const uint8_t *image, size_t len, const char *mark, char *
 slot_id_t slot_running(void);
 
 // This image can run from a slot, and says so in a record that tools/flash.sh and `update` look
-// for: "SOS-UPDATE=<board>/<carrier>/<level>". Level 0: it finds its stores from a slot. (1, later:
-// it also confirms itself, so that it can be installed on trial.) NULL on a board without slots.
+// for: "SOS-UPDATE=<board>/<carrier>/<level>". Level 0: it finds its stores from a slot. 1: it
+// also confirms itself (core/updrun.h), so that it can be installed on trial. NULL on a board without slots.
 const char *slot_update_record(void);
 
 // A slot's bytes, wherever the running image is: through the uncached window that isn't
