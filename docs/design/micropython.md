@@ -1,0 +1,320 @@
+# MicroPython on core 1, beside Lua: design note
+
+Status (2026-12-23): **a design; no firmware is built, nothing was run on a board.** It adds Python
+as a second language for scripts: the same `sos` functions, rights and limits as Lua's, on the core 1
+parts that [lua-arena.md](lua-arena.md) builds. The interpreter was compiled for the board's CPU and
+tried on a PC (§10). One independent review against the code and MicroPython's source is folded in.
+§9 has the user's answers; §11 says what isn't verified.
+
+## 1. The goal, and what is not in it
+
+- **The goal:** `python plot.py data.csv` on a Pico Plus 2 W, with files, HTTPS, the screen and the
+  sensors through `import sos`, as a Lua script has them.
+- **Plus 2 W only**, as the arena is.
+- **One script at a time**, whichever language: core 1 is one. A Python script and a Lua script
+  can't run beside each other.
+- **Not in it, for later:** existing Pico scripts. They expect `machine`, `network` and `socket`.
+  Nothing here takes those names, so a later project can (§8).
+- **Never in it:** threads, `_thread`, a second copy of lwIP, a file system or a USB prompt of
+  MicroPython's own. SOS uses the interpreter (`py/`) and a few modules, not the `rp2` port.
+
+## 2. What rests on what
+
+| Piece | Where | Needs |
+|---|---|---|
+| A. The arena | lua-arena.md §8, step 1 | |
+| B. The section for core 1's statics; core 0's checks | step 2 | A |
+| C. The MPU, the contained fault, the hard stop | steps 3 and 4 | B |
+| D. `core1` and `core1 stop` | native.md §10, answer 5 | |
+| E. The shared services split from Lua | this note, §3 | B, C, D |
+| F. The interpreter as a kind | §4 to §6 | E |
+| G. The `sos` module | §7 | F |
+
+It doesn't need native.md's box, system calls or loader (§9, answer 2), nor lua-arena.md's float
+conversions: MicroPython has its own (`formatfloat.c`, `parsenum.c`), which don't allocate.
+
+## 3. The shared services
+
+A script asks core 0 for everything through one mailbox with 26 kinds of request, and prints into one
+ring. All of it is named after Lua and lives in `src/lua`. Most of it has nothing to do with Lua:
+
+| Part | Lines | Calls into the Lua interpreter |
+|---|---|---|
+| `lua_host.c`: core 0's side: starts, the gate, rights, every request, the background script, the screen, the prompt | 2,363 | none |
+| `lua_held.c`, `lua_health.c`, `lua_health_table.c`, `lua_net.c`, `lua_hash.c`, `lua_codec.c`, `lua_rights.c`, `lua_opts.c`, `lua_screen_view.c` | 1,650 | none |
+| `lua_core1.c`: core 1's side: the mailbox and the ring, then the `sos` functions | 2,218 | throughout |
+| `lua_json.c`, `lua_la.c`, `lua_date.c`, `lua_screen.c`, `lua_dir.c`, `lua_stdin.c`, `lua_info.c` and others | about 3,500 | in their bindings |
+| `lstrlib_sos.c` | 1,922 | Lua's own library, stays |
+
+(Lines on the branch `lua-arena`, 2026-12-23.)
+
+**The design:** a directory `src/script` that belongs to no language.
+
+- **Core 0's side moves whole.** What differs per language becomes a small description the starter
+  passes: the name for messages, the gate, the memory asked for, the core 1 kind, whether it has a
+  prompt. The rules on whose credential a script gets stay one piece of code. That is the point of
+  the split: a fix to rights or to a request's checks can't be made in one language and missed in
+  the other.
+- **Core 1's side gets a C interface** with no `lua_State` in it: send a request, write output, read
+  a piece of a file, resolve a path, sleep, ask whether to stop. An error comes back as a value and
+  a text; each language raises it its own way. The multi-step sequences (a write in chunks, a copy,
+  a download to `.part`) go below that interface, since they hold the subtle rules.
+- **What stays Lua's:** the `lua_State` bindings, the stop hook, the TLSF in `lua_mem.c`, the float
+  conversions, `lstrlib_sos.c`, Lua's prompt and completion.
+- **What is split inside a file:** `lua_mem.c` also says whether a script fits and what block and arena
+  to take, which any kind needs; what is in the block (TLSF's control block, the float reserve) stays
+  Lua's. `lua_script.c` packs the arguments. `lua_host.c` uses both. The timer
+  alarm and sleeping on it (lua-arena.md §5.4) are shared; only installing Lua's hook from it isn't.
+- **JSON, dates and `sos.la`** don't move in this step. JSON has MicroPython's own module; the date
+  arithmetic is separated from its bindings when Python needs it (§7); `sos.la` waits.
+
+**It changes no behaviour.** Same commands, messages and timings; the Lua tests pass with no change
+but names. It is reviewed as a move: one commit of renames, then the seams. It touches most of
+`src/lua`, so it needs a time when nobody else is changing that directory.
+
+**native.md §5's mailbox** (system calls: open files with handles) is a different shape from this one
+(a path on every request). They stay two unless native's is built first, in which case Python's
+`open()` may be better served by its handles. That is looked at when E starts.
+
+## 4. The interpreter
+
+- **Version:** v1.29.0 (tag commit 0fd6c573), pinned as a submodule in `lib/micropython`. Licence MIT.
+  Its own submodules (35 libraries) are not fetched: SOS compiles `py/` and a few files of `extmod/`
+  and `shared/`.
+- **The build:** MicroPython generates headers from its sources and the configuration (the table of
+  interned names, the module list) with Python scripts. Upstream has CMake rules for it
+  (`py/mkrules.cmake`). The host tests generate their own, since the configuration differs.
+- **SOS's port** is `src/python/mpconfigport.h`, the hooks (output, import, `open`, time) and the
+  runner's kind.
+- **Heap:** its garbage-collected heap takes the arena directly: 2 MB in PSRAM by default, `-s` and
+  `-m` as for Lua. No TLSF. What isn't in that heap: 624 bytes of state (`mp_state_ctx`) and a few
+  words of modules.
+- **Its statics** go in lua-arena.md §5.4's section. They are in upstream's files, where SOS's macro
+  can't mark them, so the linker script names them, between two symbols of their own. The kind's
+  entry clears that range at each start, so nothing carries over from one script to the next; the
+  rest of the section isn't its to clear, since the runner's own state is there too. The section has
+  no initial values: the 16 bytes MicroPython has in `.data` are set at the start or made read-only.
+  `random`'s state isn't zero at first either; with `MICROPY_PY_RANDOM_SEED_INIT_FUNC` set, importing
+  it after a clear seeds it.
+- **No shared allocator, no lock:** none of the compiled files calls `malloc`, and `printf` only in
+  the example port's output function, which SOS replaces. The hooks SOS writes (time, the seed for
+  `random`) must not take an SDK lock either: the hard stop rests on it (lua-arena.md §5.7).
+- **The C stack:** core 1's 32 KB. The interpreter checks a limit on every call and in its regular
+  expressions, and raises `RuntimeError`. The limit leaves room for the deepest C path below a
+  check and for an interrupt; it is measured, as Lua's 20 levels were. **Some recursion has no
+  check:** the compiler on deeply nested source, and comparing deeply nested lists,
+  dictionaries or tuples, or hashing nested tuples. SOS
+  adds the checks as a small patch; until each is found, an overflow is a contained fault (§5).
+- **Numbers:** double precision, as Lua's. A float is then an object in the heap, 16 bytes each, so
+  arithmetic in a loop makes garbage. Single precision can avoid that but is a poor match for
+  timestamps and for data shared with Lua. Its cost is measured in step 2.
+- **Integers have no size limit**, so one operation can run for a long time (§5).
+
+## 5. Stopping, and faults
+
+- **The check** is at the interpreter's own hook, run at each branch (`MICROPY_VM_HOOK_LOOP`): it
+  adds to the heartbeat and looks at `core1_stop_asked()`. It needs no timer interrupt, though
+  `sleep` uses core 1's alarm as Lua's does.
+- **Two stages.** A stop first raises `KeyboardInterrupt`, which Python programs expect and which
+  lets `finally` and `with` run. If the script is still running 2 s later it is aborted
+  (`mp_sched_vm_abort()`): that can't be caught, and nothing more of the script runs.
+- **Cleaning up can use what core 0 answers at once** (files, the log) and print, though output is
+  dropped if the ring is full. Nothing that waits: once a stop is asked, core 0 answers the requests
+  that wait (HTTP, network, input, the screen) with "interrupted", and sleeping ends.
+  That stays: it is what makes a stop quick.
+- **MicroPython's scheduler is left out** (`MICROPY_ENABLE_SCHEDULER`). While one of its callbacks
+  runs, a `KeyboardInterrupt` isn't delivered, and an abort inside one leaves the scheduler locked
+  for the rest of the session. Timers are SOS's (§7). Without it both stages work: tried on the PC,
+  the first with a `finally`, the second against `while True: try: ... except: pass`, after which
+  the interpreter ran the next code normally.
+- **One long C call sees neither:** a huge multiplication, sorting a big list, a regular expression
+  that backtracks, or a built-in fed by another (`sum(range(10**12))`: tried, the abort isn't seen).
+  The hard stop of lua-arena.md §5.7 ends it after 10 s, as for Lua. In Python this is easier to
+  write by accident.
+- **What is left open** is closed by core 0's end-of-script path, as after a Lua error. Text a script
+  wrote but hadn't flushed is lost on an abort.
+- **A fault** in the interpreter's C code ends the script (lua-arena.md §5.6). The messages, the
+  patience before a hard stop and the health check's wording come from the kind. For Lua such a fault
+  is never the script's own mistake (lua-arena.md §5.6), and the `core1` check warns until the next
+  boot. For Python that isn't so sure (§4, §6), and the texts say "the script or the interpreter".
+
+## 6. What a script must not be able to do
+
+The user's decision (§9, answer 2): Python is trusted as Lua is. It runs privileged; the MPU catches
+bugs and is not a wall against code that means it. So **no feature may be there that hands a script raw
+memory or runs code SOS didn't compile.** Lua's sandbox refuses bytecode for that reason. MicroPython
+is written for a script that owns the board, so this takes more, and several of these are **on by
+default** at the feature level proposed here:
+
+| Left out | Default | Why |
+|---|---|---|
+| `uctypes` (`MICROPY_PY_UCTYPES`) | **on** | reads and writes any address, by design |
+| `struct` and `array` codes `O`, `P`, `S` (`MICROPY_PY_STRUCT_UNSAFE_TYPECODES`) | **on** | turn a number into an address; upstream's name says so |
+| `io.IOBase`, streams written in Python (`MICROPY_PY_IO_IOBASE`) | **on** | gives the script an object over C's own buffer |
+| `memoryview` (`MICROPY_PY_BUILTINS_MEMORYVIEW`) | **on** | can outlive the memory it shows |
+| `micropython.schedule` (§5), `micropython.RingIO` | **on** | §5; keeps a caller's buffer (not examined further) |
+| Machine code: `@native`, `@viper`, `@asm_thumb` (`MICROPY_EMIT_*`) | off | runs any instruction, privileged |
+| `.mpy` files, frozen or from the card (`MICROPY_PERSISTENT_CODE_LOAD`) | off | the interpreter doesn't check bytecode |
+| `marshal`, a function's `__code__`, code objects (`MICROPY_PY_MARSHAL`, `MICROPY_PY_FUNCTION_ATTRS_CODE`) | off | the same, from inside a script |
+| `machine` (`mem32` and the like) | off | registers and memory; the name is kept for §8 |
+| `_thread`, `sys.settrace` | off | not needed; they add risk |
+
+- **The configuration says each one explicitly**, and a compile-time check fails the build if one is
+  on. A host test checks from Python that none can be reached.
+- **It costs some Python:** no `memoryview`, no stream classes of one's own.
+- **The list is not proven complete.** The first draft of this note missed four of the rows; the
+  review found them. What remains is the interpreter's own bugs, and we found no
+  claim of upstream's that it holds hostile scripts. So in practice **Python is a weaker hold on a
+  script than Lua**: whoever may start it should be trusted with the board. Hence the gate.
+- **The gate:** only members of a group named `python` may start Python (the user, §9, answer 3), and
+  root, as for every gate. This is groups.md §5's gate with nothing new in it: `/sys/bin/python` is
+  made `root:root` 0700, so until root opens it nobody else can. Root opens it once per card:
+
+  ```
+  group add python
+  chown root:python /sys/bin/python
+  chmod 0750 /sys/bin/python
+  group join python alice
+  ```
+
+  It is tested for every way to start one: a file, `-e`, the prompt, `-b`, cron, by name. SOS doesn't
+  make the group itself: no group is built in, and a gate names its group by number. `sd adopt` closes
+  the gate again (groups.md §5.2), which is the safe side. With no card
+  only root may. Someone taken out of the group can't start another script; one that runs goes on, as
+  for Lua.
+- **Rights:** Lua's, by the same code (§3). A script runs as who started it, root's as "nobody". No
+  shell commands, no GPIO.
+- New concerns found on the way go to #415, as Lua's do.
+
+## 7. What a script sees
+
+**The commands:** `python <file> [<arg>...]`, `python -e <code>`, `python` alone for a prompt; `-s`,
+`-m` and `-b` as for `lua`. `core1` shows and `core1 stop` stops it.
+
+**By name:** a file whose first line is `#!/sys/bin/python`. That is new code: run-by-name.md §4 knows
+Lua's line and refuses any other `#!`. The gate is a new row in the table in `src/files/stage.c`, and
+`/var/python/lib` a new root-owned directory in the card's layout.
+
+**The language's own ways come first.** Where Python has a usual way, that is what works. Except for
+the last row it is SOS's code to write, over the shared services:
+
+| Python | Served by |
+|---|---|
+| `print`, `input`, `sys.stdin`, `sys.stdout`, `sys.stderr`, `sys.argv`, `sys.exit` | the ring, the input requests |
+| `open()` for reading, writing and appending, text or binary; `with` | the file requests, and one change below |
+| `import` of `.py` files | the file requests |
+| `os.listdir`, `stat` (size, time, whether a directory), `remove`, `rename`, `mkdir` | the file requests |
+| `time.time`, `sleep`, `ticks_ms` | the clock, core 1's alarm |
+| `json`, `re`, `binascii`, `random`, `math`, `struct`, `heapq` | MicroPython's own |
+
+- **`open()` for writing needs a change in the requests.** Lua's calls write a file in one go; a
+  Python file stays open. Today each further piece opens the path again and makes the file if it is
+  gone, so a file renamed or removed meanwhile would come back as a second one, and only one card is
+  remembered for all writes. A continued write has to carry the file's identity, as
+  a chunked read does (`lua_file_mark_t`), and its card, and fail if either isn't the same any more.
+- **Reading** two files in turn opens each again for every piece, since core 0 holds one file at a
+  time. It works, slowly; whether it needs more is measured.
+- **Not offered:** reading and writing at once (`r+`), or changing the middle of a file. It raises an
+  error rather than doing something else.
+- **`import`** looks in the script's directory, then `~/lib`, then `/var/python/lib`; `~/lib` only for a
+  user's own script, not for root's or "nobody"'s, as run-by-name.md §7 has it for Lua. MicroPython
+  lets a file named `json.py` or `re.py` there replace its own module; SOS turns the order round, so
+  the built-in ones win, as Lua's do. No option does it; the port's own `mp_import_stat()` can, by not
+  finding a file whose name a built-in has (from reading, not tried).
+
+**`import sos`** is for what Python has no usual way for, with Lua's names and results, so
+docs/lua.md's descriptions hold for both:
+
+1. first: `sos.http`, `log`, `health` and its tables, `sensors`, `hash`, `hmac`, `mem`;
+2. then `sos.screen`, `every`/`after`, the network functions, the local dates;
+3. `sos.la` only if wanted: its matrices are Lua objects through and through.
+
+Errors are exceptions: `OSError` with the text Lua returns as its second result.
+
+## 8. Later: existing Pico scripts
+
+The user's words: "Lets start with sos.* now and work on compatibility later." What this note does
+for it: the names `machine`, `network` and `socket` stay free, and importing one says that SOS
+doesn't have it. What it will need: pins for scripts at all (#40, not decided for Lua either),
+sockets through the mailbox, and a rule on who may use them.
+
+## 9. Questions for the user, all answered
+
+1. **What is it for?** *Decided 2026-12-23:* scripts with `sos.*` first; compatibility with Pico
+   scripts later.
+2. **How far is it trusted?** *Decided 2026-12-23:* as Lua is, not in the native box. With it, as
+   proposed: no machine code.
+3. **Does answer 2 stand**, since the review showed how much of MicroPython hands out raw memory
+   (§6)? *Decided 2026-12-23:* "Yes, but only people on the python group can run python scripts."
+4. **The split of §3, and when?** *Decided 2026-12-23:* yes, as a PR of its own that changes no
+   behaviour, right after `core1 stop` lands. Sooner would collide with the arena work in the same
+   files. Without it there would be two copies of the code that enforces rights.
+5. **Ctrl-C and `core1 stop`?** *Decided 2026-12-23:* the two stages of §5: `KeyboardInterrupt`
+   first, an abort 2 s later. Ending the script at once, as Lua's stop does, would skip `finally` and
+   `with`.
+6. **The command's name?** *Decided 2026-12-23:* `python`, short and what people type. The language is
+   a subset, so `man python` and the prompt's greeting say that it is MicroPython.
+
+## 10. Build order and tests
+
+Each step waits for the user's go. Each is a PR or a few.
+
+0. **On the PC. Partly done 2026-12-23**, from the upstream tag, outside the repo:
+
+   | Compiled for the Cortex-M33, `-Os`, GCC 16.2 | Bytes of flash |
+   |---|---|
+   | the interpreter, basic features | 105,539 |
+   | the interpreter, the "extra" level proposed here | 120,096 |
+   | the same linked with `json`, `re`, `binascii`, `random`, `heapq`, the C and maths libraries | 159,528 |
+   | for comparison, all of Lua in the release image, its `sos` functions included | about 204,000 |
+
+   These builds had `uctypes`'s table entry but not its code, and no `sos` module, `open()` or
+   import. Several of §6's rows were still on; leaving them out makes it smaller. SOS already links
+   part of the libraries. The image is 2,116 KB, and
+   the update slots planned in ota.md are 4 MB.
+1. **The split** (§3). Host tests as they are; one run of the Lua tests and smoke on dev-3.
+2. **A minimal Python in a test build:** `python <file>`, `-e`, `print`, stopping, `import`, the gate.
+   *Measured:* a loop, floats, strings and a full collection, in PSRAM and SRAM, against Lua; core 0's
+   pass times beside each; the stack's peak.
+   *Stop if* SSH is unusable beside a script that collects often, or if a plain loop is several
+   times slower than Lua's.
+3. **Files and the first part of `sos`** (§7), and Python in release builds.
+4. **The prompt, the screen, timers, cron, by name, `man python`.**
+
+**Tests:**
+
+- **Host:** the port over the card in memory, as Lua's tests; the parts of upstream's own test suite
+  that fit the configuration (`tests/basics`, `float`, `extmod`); §6's list; stopping at each
+  stage; deep nesting in source and in data, which must raise and not fault; memory running out at
+  every allocation of a small script; a fuzzer for source text and one
+  for `json` and `re`, under ASan.
+- **dev-3:** under the MPU, that nothing faults; a provoked fault and a hard stop; a script that
+  collects without end while SSH is in use.
+
+## 11. Not verified
+
+- **Speed**, above all of the collector. It marks through the whole live heap, in PSRAM through the
+  16 KB cache both cores share. Nothing here has measured it, or what it does to core 0.
+- **The MPU:** that the interpreter writes nothing outside the arena, the stack and the section was
+  read from the compiled files' symbols, not watched. `sys.executable`'s object is in `.data`; that
+  module entry is left out.
+- **§6's list** is from reading v1.29.0's configuration. It needs a second look by someone trying to
+  get out, before anyone but root may start Python.
+- **`errno`:** whether the maths functions write it from core 1, which would fault under the MPU.
+- **Stack depths:** the unchecked recursion (§4) was seen on a 64-bit PC, not on the board.
+- **The abort in the middle of a prompt's line** leaves the state usable in one case tried.
+- **The generated headers** in SOS's build, with its warnings as errors.
+- **§3's table** counts names in the sources; parts marked "none" still speak of Lua in messages.
+
+## 12. Alternatives considered
+
+- **Python in the native box** (native.md): the stronger wall, and machine code could then be
+  allowed. It needs the system calls and the loader first. The user chose Lua's trust (§9). The C
+  interface of §3 is what would change if it moves there later.
+- **A second copy of the services for Python.** Lua stays untouched, but every fix to rights and
+  checks has to be made twice.
+- **The `rp2` port as it is.** It owns the board: USB, Wi-Fi, flash and both cores. It can't share
+  them with SOS.
+- **CircuitPython.** Built around its own board support and USB drive, and harder to embed.
+- **Python through WebAssembly** (#700). An interpreter run by an interpreter; the sandbox is good,
+  the speed isn't.
