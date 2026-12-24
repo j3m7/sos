@@ -150,6 +150,36 @@ goes back, or is kept by hand. `config reset`, `setup`, `rootsecret forget`, `us
 `group add`, `tls roots add` and `poweroff --halt` are refused as a whole. What an image writes to the card isn't covered: a release
 that changes a format there says so.
 
+**The commands, one by one** (2026-12-24, by reading every caller of the saves). A setting that can't
+be saved holds until the restart, and the command says so. That is only harmless if nothing else
+stays that rests on it:
+
+| Command | On trial |
+|---|---|
+| `setup`, `config reset`, `rootsecret forget`, `poweroff --halt`, `update install` | refused |
+| `user add`, `user del` | refused: the home on the card and the uid; the scheduled entries, the running script and the credential record |
+| `group add` | refused: files would keep a gid that is given out again |
+| `tls roots add` | refused: the file on the card would no longer be the approved one, and none of its roots trusted |
+| `wg setup` | refused: the private key would be gone, and the peer given its public half |
+| `cron on`, `cron off` | fails, and nothing changes |
+| `sd format`, encrypted | works; with no owner secret yet it fails after the question, before anything is erased |
+| `sd format`, plain | works; with no owner secret yet the card isn't marked as this configuration's: `sd adopt` later |
+| `sd adopt` | works, with the saved owner secret; without one it changes nothing |
+| `group del`, `group join`, `group leave` | until the restart; files keep their gid, and the group and its members are back as they were |
+| `key add`, `key del`, `tls roots approve`, `tls roots forget` | until the restart: **what was revoked is trusted again**, as the command's "not saved" says |
+| `passwd` | until the restart, then the old password; the count of wrong ones starts again either way |
+| `wifi`, `net ip`, `net dns`, `hostname`, `log`, `glitch`, `temp cal`, `sd clock`, `sd detect`, `sd group`, `timectl zone`, `timectl auto`, `timectl server` | until the restart; nothing else rests on them |
+| `timectl cal` | until the restart, which puts the saved calibration back into the clock chip |
+| `clocks` | without effect: these count from the next start, and weren't saved |
+| `wg on`, `httpd on` | `wg on` fails if it wasn't on already; `httpd on` changes nothing |
+| `wg off`, `httpd off` | off until the restart |
+| `timectl set`, `timectl floor reset` | work: the history is written on trial |
+| `cron add`, `mail add` and the other `mail` commands, `man install`, `timectl zone install`, files | work: only the card; `mail add` seals with the saved owner secret |
+
+There is no command that provisions a board or restores a configuration: both go over USB. The place to
+refuse for all of them is not the save, which comes after the change, but the command tables: a flag
+beside `SHELL_ROOT`, which the shell already checks for each word before it runs anything.
+
 **The ROM's part of confirming**, `explicit_buy()` (`varm_launch_image.c:147-189`), in order:
 
 1. It turns the **watchdog off**, and nothing turns it on again: `wdog_feed()` only reloads it. SOS
