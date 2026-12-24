@@ -35,11 +35,12 @@
 #define LUA_MEM_LOOK 4096
 
 // What a script on the shared heap may still take above its first allocations, checked before it
-// starts: a Lua state with SOS's libraries opened takes about 23 KB (measured on dev-1,
-// 2026-12-02: a trivial script's HEAP_LUA, less core 1's stack and the 6 KB block, was 23,144 to
-// 23,176 B). Less than that and the script would fail before its first line, so this is the
-// smallest start worth making; anything the script needs beyond it is the allocator's to refuse.
-#define LUA_START_MIN (24 * 1024)
+// starts. Measured on dev-1 (Lua 5.5, 2026-12-24) as the least free heap above the reserve and the
+// script's block with which a start runs: 25,336 bytes for an empty file or a single print, 29,528
+// for a file of a few lines, 32,984 for one of 20 lines. With less than this most scripts would
+// fail before or at their first lines, so it is the smallest start worth making; anything the
+// script needs beyond it is the allocator's to refuse.
+#define LUA_START_MIN (30 * 1024)
 
 #define LUA_START_REFUSED "not enough free memory to start a script (mem shows it)"
 #define LUA_START_REFUSED_PSRAM "not enough free PSRAM to start a script in it (mem shows it)"

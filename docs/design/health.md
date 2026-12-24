@@ -1677,26 +1677,25 @@ unmounted. Each figure is to be measured: the PASS texts carry their times.
 > writes only heap blocks it allocated. Two guards keep it off the stack whatever the layout: it
 > tests nothing when `__HeapLimit` is above `__StackBottom` (SKIP), and it FAILs, without writing
 > it, a block that would reach `__StackBottom`. The linker script also asserts that nothing else
-> is placed in the scratch banks. The tables and steps below are as first built, with the SCRATCH
-> parts struck by this note; the results table is current.
+> is placed in the scratch banks. The table of memory below and the results table are current; the
+> steps are as first built, with the SCRATCH parts struck by this note.
 
 **What can be tested, and what can't.** RP2350 has 520 KB of SRAM (datasheet §4.2: eight
 64 KB banks, 32 bits wide, word-striped four to each 256 KB, and the two 4 KB scratch banks),
-with no ECC or parity. In the debug build at main 11112a8:
+with no ECC or parity. In the Release build at main 034ed895 (2026-12-24; the heap's use and the
+168 KB below from dev-1, the same build with the test commands):
 
-| Memory | Where (dev-1 build) | Tested | Why |
+| Memory | Where (Pico 2 W) | Tested | Why |
 |---|---|---|---|
-| Free heap | the arena from `__end__` 0x2001e9d4 to `__HeapLimit` 0x2007e000 (381 KB), less what is in use (about 100 KB idle) | yes, in blocks the check allocates | heap blocks the check owns are memory nobody else can reach: `pico_malloc`'s mutex keeps core 1 out, interrupt handlers don't allocate (lwIP has its own pools, `MEM_LIBC_MALLOC` 0), and no DMA channel is pointed at memory its owner freed |
-| SCRATCH_Y | 0x20081000-0x20082000 (4 KB) | yes, in place, a 1 KB piece at a time, put back | `.scratch_y` is empty in the build (`__scratch_y_start__` = `__scratch_y_end__`), no source names it, and `config/ld/` moved the core 0 stack out of it; checked again at run time (below) |
-| Heap in use | blocks other code holds, core 1's 32 KB Lua stack among them (allocated at the first script and kept) | no | in use; its owners read and write it at any time, core 1 from the other core |
+| Free heap | the arena from `__end__` 0x200250c0 to `__HeapLimit` 0x20080000 (364 KB), less what is in use (92 KB with one SSH session open) | yes, in blocks the check allocates | heap blocks the check owns are memory nobody else can reach: `pico_malloc`'s mutex keeps core 1 out, interrupt handlers don't allocate (lwIP has its own pools, `MEM_LIBC_MALLOC` 0), and no DMA channel is pointed at memory its owner freed |
+| Heap in use | blocks other code holds, core 1's 32 KB stack among them while it runs a task and for 30 s after | no | in use; its owners read and write it at any time, core 1 from the other core |
 | Small free pieces | free chunks under 4 KB between blocks in use | no | the check allocates 4 KB blocks; smaller pieces would cost a step each for little memory |
-| Statics | `.data` and `.bss`, 125 KB: lwIP's heap (`MEM_SIZE` 32000) and pools, the CYW43 driver's buffers (written by its PIO and DMA from interrupts), FatFs's windows, the health registry, everything else | no | always in use, much of it written from interrupts or by DMA at any moment |
-| Core 0 stack | the top 8 KB of main RAM (`STACK0`) | no | in use by the code running and by every interrupt handler; its unused part is painted for `stackmon_peak()`, which a test would wipe |
-| SCRATCH_X | 0x20080000-0x20081000 (4 KB) | no (decided on review) | the linker reserves it as core 1's stack (`.stack1_dummy`). SOS starts core 1 on its own heap stack (`multicore_launch_core1_with_stack()`), so nothing seems to use it today, but a later `multicore_launch_core1()` would, silently; the code asserts at build time that the range it tests in place doesn't reach it |
+| Statics | everything below `__end__`, 148 KB: lwIP's heap (`MEM_SIZE`, 37 KB) and pools, the CYW43 driver's buffers (written by its PIO and DMA from interrupts), the health registry, everything else | no | always in use, much of it written from interrupts or by DMA at any moment |
+| Core 0 stack | SCRATCH_X and SCRATCH_Y, 0x20080000-0x20082000 (8 KB, `STACK0`, #787) | no | in use by the code running and by every interrupt handler; its unused part is painted for `stackmon_peak()`, which a test would wipe |
 | USB RAM, XIP cache, boot RAM | — | no | not main memory: TinyUSB's buffers, the flash cache, the boot ROM's state |
 
-So on an idle dev-1 the check reaches about 180 KB of free heap and SCRATCH_Y's 4 KB: about a
-third of the SRAM. Memory in use is tested only by being used.
+The check leaves 96 KB of the heap free, so on dev-1 with one SSH session open it reaches 168 KB:
+about a third of the SRAM. Memory in use is tested only by being used.
 
 **Which test.** March C- (van de Goor): `{w0}; up(r0,w1); up(r1,w0); down(r0,w1); down(r1,w0);
 {r0}`, ten accesses a word. It is the march test IEC 60730's class B RAM tests are usually built

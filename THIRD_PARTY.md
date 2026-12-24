@@ -296,6 +296,32 @@ when to drop each, are in `lib/lwext4/SOS-CHANGES.md`:
 | `lib/lwext4/src/ext4.c`, `include/ext4.h` | `src/ext4.c`, `include/ext4.h` | `ext4_frename_replace()`: replace on rename in one transaction, the old file displaced; a long truncation's steps written one at a time; a failed commit's error returned; a directory removal that doesn't clear its entry is `EIO` (found by fuzzing) |
 | the rest of `lib/lwext4` | `src/...`, `include/...` | none |
 
+### MicroPython
+
+- Upstream: <https://github.com/micropython/micropython>
+- Copied at v1.29.0, commit `0fd6c573ea815774668bbb16b8e197c8822368b2` (`lib/micropython/UPSTREAM`)
+- Copyright (c) 2013-2026 Damien P. George, and others named in each file
+- License: MIT (`lib/micropython/LICENSE`). `lib/re1.5/` is Copyright (c) 2007-2009 Russ Cox,
+  Google Inc., and 2014 Paul Sokolovsky, BSD-3-Clause; its `LICENSE` is from its own upstream,
+  <https://github.com/pfalcon/re1.5>, since MicroPython's copy leaves the text out.
+  The random number generator in `extmod/modrandom.c`, Yasmarang by Ilya Levin, is in the public
+  domain.
+- Some of SOS's changes use the code of pull requests open upstream, offered there under the same
+  MIT license: Adam Hassan's #20141, #20142, #20145, #20146 and #20151, and Angus Gratton's #20179.
+
+`lib/micropython` holds what SOS builds of it, at upstream's paths. **No image links it yet:** the
+host tests do (docs/design/micropython.md §10). SOS's changes, with why and when to drop each, are
+in `lib/micropython/SOS-CHANGES.md`:
+
+| SOS path | Upstream path | SOS changes |
+|---|---|---|
+| `lib/micropython/py/compile.c`, `emitcommon.c`, `obj.c`, `objset.c`, `objtuple.c`, `objtype.c`, `sequence.c`; `lib/re1.5/compilecode.c` | the same | A stack check where C code calls itself |
+| `lib/micropython/py/gc.c`, `misc.h`, `modstruct.c`, `obj.h`, `objarray.c`, `objlist.c`, `objrange.c`, `objstr.c`, `objstringio.c`, `objtuple.c`, `sequence.c`, `vstr.c` | the same | Sizes are checked before use |
+| `lib/micropython/py/map.c`, `obj.c`, `obj.h`, `objarray.c`, `objdict.c`, `objfloat.c`, `objlist.c`, `objtuple.c`, `runtime.c`, `sequence.c`; `extmod/modheapq.c` | the same | Lengths and containers are looked at again after a script's code ran |
+| `lib/micropython/py/modbuiltins.c`, `modmicropython.c`, `obj.h`, `objcell.c`, `objtype.c`, `parse.c`, `runtime.c`; `extmod/modre.c` | the same | Objects are what C takes them for |
+| `lib/micropython/py/makeversionhdr.py` | the same | The version and date come from `UPSTREAM`, not from git and today |
+| the rest of `lib/micropython` | the same | none |
+
 ## Linked into the firmware (not copied)
 
 | Component | Source | License |

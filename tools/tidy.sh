@@ -99,6 +99,9 @@ else
     # Ninja, as `just test` makes it: with another generator its next run starts over.
     cmake -G Ninja -S tests -B build-tests -DCMAKE_EXPORT_COMPILE_COMMANDS=ON >/dev/null
 fi
+# MicroPython's generated headers (cmake/micropython.cmake), which src/python includes.
+cmake --build build-tests --target micropython_headers >/dev/null ||
+    { echo "tidy: MicroPython's headers couldn't be made" >&2; exit 2; }
 if [[ -f build/compile_commands.json ]]; then
     reconfigure build
 else
