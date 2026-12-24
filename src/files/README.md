@@ -591,7 +591,7 @@ removal directory, and runs `e2fsck -fn` on every cut image.
   credential and groups against the file's owner, group and mode by `fs_access_ok()`, read as
   the system and never mounting a card. With no card, one that isn't adopted, no such file or one
   that can't be read (a read error, not a regular file) it is closed to all but root, `why`
-  saying which (`FS_NOCARD` for the first two). Lua's start asks it (`gate_refusal()`, lua_host.c).
+  saying which (`FS_NOCARD` for the first two). Lua's start asks it (`gate_refusal()`, script_host.c).
 
 ## `owners.c`: whose the card is, the repair, the homes (pure C over the file layer, host tested)
 

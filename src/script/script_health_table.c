@@ -15,35 +15,35 @@
 // length, "next", 8 bytes) and "more" (a bool: type, name length, "more", 1 byte).
 #define TAIL (1 + (2 + 4 + 8) + (2 + 4 + 1))
 
-void script_health_table(lua_info_t *w, unsigned from) {
+void script_health_table(script_info_t *w, unsigned from) {
     health_status_t worst = health_worst();
-    lua_info_str(w, "worst", health_status_name(worst));
-    lua_info_int(w, "boot_ms", health_boot_ms());
-    lua_info_open(w, "checks");
+    script_info_str(w, "worst", health_status_name(worst));
+    script_info_int(w, "boot_ms", health_boot_ms());
+    script_info_open(w, "checks");
     uint32_t now = health_now_s();
     unsigned i = from;
     bool more = false;
     for (; i < health_count(); i++) {
         const health_entry_t *e = health_entry(i);
-        lua_info_t saved = *w;
-        lua_info_open(w, "");
-        lua_info_str(w, "name", e->check->name);
-        lua_info_str(w, "status", health_status_name(e->result.status));
-        lua_info_str(w, "tier", health_tier_name(e->check->tier));
+        script_info_t saved = *w;
+        script_info_open(w, "");
+        script_info_str(w, "name", e->check->name);
+        script_info_str(w, "status", health_status_name(e->result.status));
+        script_info_str(w, "tier", health_tier_name(e->check->tier));
         if (e->result.status != HEALTH_NONE) {
-            lua_info_str(w, "text", e->result.text);
-            lua_info_int(w, "ago_s", now - e->at_s);
+            script_info_str(w, "text", e->result.text);
+            script_info_int(w, "ago_s", now - e->at_s);
         }
-        lua_info_int(w, "runs", e->runs);
-        lua_info_int(w, "fails", e->fails);
-        lua_info_close(w);
+        script_info_int(w, "runs", e->runs);
+        script_info_int(w, "fails", e->fails);
+        script_info_close(w);
         if (i > from && (w->failed || w->cap - w->len < TAIL)) {
             *w = saved;                         // the next page starts with this check
             more = true;
             break;
         }
     }
-    lua_info_close(w);
-    lua_info_int(w, "next", i);
-    lua_info_bool(w, "more", more);
+    script_info_close(w);
+    script_info_int(w, "next", i);
+    script_info_bool(w, "more", more);
 }

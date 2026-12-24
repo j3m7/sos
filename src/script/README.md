@@ -1,16 +1,23 @@
 # script: what scripts of any language share
 
-Files that serve a script on core 1 and name no language (docs/design/micropython.md §3). Lua uses
+Files that serve a script on core 1 whatever its language (docs/design/micropython.md §3). Lua uses
 them today; Python is to use the same ones, so a fix to a script's rights or to the checks on a
-request is made once. They still include some of `src/lua`'s
-headers (last paragraph); one of those, `lua_screen.h` for `script_screen_view.c`, brings in Lua's own
-`lua.h`, which step 2 is to end.
+request is made once. No file here includes an interpreter's header.
+
+A language describes itself to core 0 with a `script_lang_t` (`script_lang.h`): its name, its task on
+core 1, its memory and its prompt. Lua's is in `src/lua/lua_lang.c`. Whether a start is allowed, as whom the
+script runs, and every request are the same code for all.
 
 | File | What it is |
 |---|---|
+| `script_lang.h` | what core 0 has to know about a language |
+| `script_host.c` | core 0's side: the command, the start and its gate, every request, output, the prompt, the stop |
+| `script_bridge.h` | what the two cores share: the job, the request and its answer, the output ring |
+| `script_info.c` | the records a table crosses in (`sos.mem` and others): the writer |
+| `script_screen.h` | what crosses for a script's full screen |
 | `script_rights.c` | who may start, stop and see a script, and the uid it runs as |
 | `script_held.c` | the file or directory core 0 keeps open between a script's requests |
-| `script_opts.c` | the options before a script: `-p`, `-s`, `-m <size>`; cron's too |
+| `script_opts.c` | the options before a script (`-p`, `-s`, `-m <size>`; cron's too), and its arguments packed |
 | `script_hash.c` | hashes and HMAC on core 0, in steps |
 | `script_codec.c` | base64 and hex, on core 1 |
 | `script_http_ask.c` | an HTTP request packed into the mailbox, and unpacked with every length checked |
@@ -18,6 +25,6 @@ headers (last paragraph); one of those, `lua_screen.h` for `script_screen_view.c
 | `script_health.c`, `script_health_table.c` | read-only tables about the board |
 | `script_screen_view.c` | the full screen of a script: its rows and waiting keys |
 
-Still in `src/lua` and shared in all but name: core 0's side (`lua_host.c`), the mailbox
-(`lua_bridge.h`), the tables' format (`lua_info.h`), the screen's (`lua_screen.h`), and core 1's
-side of the mailbox (`lua_core1.c`). They move next. `src/lua/README.md` describes how the parts work together.
+Still Lua's here, until core 1's side moves too: the mailbox is in Lua's part of core 1's statics
+(`CORE1_STATIC_LUA`), what core 0 allocates for a script counts as Lua's (`HEAP_LUA`), and
+`script_host.c` starts `/var/lua/autorun.lua`. `src/lua/README.md` describes how the parts work together.

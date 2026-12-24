@@ -44,7 +44,7 @@
 #include "files/walk.h"
 #include "fs/fs.h"
 #if SOS_HAVE_LUA
-#include "lua/lua_host.h"
+#include "script/script_host.h"
 #endif
 #include "shell/script.h"
 

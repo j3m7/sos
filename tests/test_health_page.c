@@ -2,7 +2,7 @@
 // Copyright (C) 2026 Julio Martinez
 //
 // Unit tests for sos.health()'s paging (src/script/script_health_table.c, #1120): a full registry with
-// the longest texts is more than one LUA_REQ_DATA page, so core 0 writes it in pages that core 1
+// the longest texts is more than one SCRIPT_REQ_DATA page, so core 0 writes it in pages that core 1
 // joins. Here with the real writer (lua_info.c) and real Lua tables, as core 1 reads them.
 
 #include <stdarg.h>
@@ -13,7 +13,7 @@
 #include "lualib.h"
 #include "core/health.h"
 #include "core/log.h"
-#include "lua/lua_bridge.h"
+#include "script/script_bridge.h"
 #include "script/script_health_table.h"
 #include "lua/lua_info.h"
 #include "test.h"
@@ -31,7 +31,7 @@ static health_step_t step(void **s, bool c, health_result_t *o) {
 
 static char names[HEALTH_MAX][24];
 static health_check_t table[HEALTH_MAX];
-static uint8_t page[LUA_REQ_DATA];
+static uint8_t page[SCRIPT_REQ_DATA];
 
 // HEALTH_MAX checks with long names, every one run with a text of the longest length.
 static void setup(void) {
@@ -49,10 +49,10 @@ static void setup(void) {
 
 // Write the page from `from` and push it as a Lua table; false if it didn't fit or isn't well formed.
 static bool push_page(lua_State *L, unsigned from) {
-    lua_info_t w;
-    lua_info_begin(&w, page, sizeof(page));
+    script_info_t w;
+    script_info_begin(&w, page, sizeof(page));
     script_health_table(&w, from);
-    size_t len = lua_info_end(&w);
+    size_t len = script_info_end(&w);
     return len && lua_info_push(L, page, len);
 }
 

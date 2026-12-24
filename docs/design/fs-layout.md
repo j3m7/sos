@@ -343,7 +343,7 @@ The PR that lands the move says so.
   - `LOGFILE_DIR` (`core/logfile.h`);
   - `CERTSTORE_FILE` and the `"/certs"` strings in `tls/certadd.c` and `files/card_check.c`;
   - `TZZONE_DIR` (`time/tzzone.h`) and `MAN_DIR` (`man/man.c`);
-  - `LUA_PATH_DEFAULT` (`lua/lua_port.h`) and `AUTORUN_PATH` (`lua/lua_host.c`);
+  - `LUA_PATH_DEFAULT` (`lua/lua_port.h`) and `AUTORUN_PATH` (`script/script_host.c`);
   - `sd test`'s file (`files/sdcard.c`);
   - the mail paths: today `src/mail/account.h`'s comment; with Email Support's part 2,
     `src/mail/store.h`'s `MAIL_DIR` and `MAIL_ACCTS_DIR`. Whichever of the two PRs merges

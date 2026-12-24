@@ -185,8 +185,8 @@ but it is root who starts it:
 | Root's shell, root's schedule, the boot script | root |
 | A script, starting another runtime | the script's own credential |
 
-- **In the code:** every Lua start goes through `start_job()` ([src/lua/lua_host.c](../../src/lua/lua_host.c)):
-  the `lua` command, `lua_host_start_bg()` (cron and `lua -b`) and the boot script. The gate is
+- **In the code:** every Lua start goes through `start_job()` ([src/script/script_host.c](../../src/script/script_host.c)):
+  the `lua` command, `script_host_start_bg()` (cron and `lua -b`) and the boot script. The gate is
   tested there, before anything else and for every form, `lua -e` and the prompt included; not
   beside `may_run()`, which is only for a file.
 - **Not with the script's credential.** `start_job()`'s `cred` is already the script's, root's
@@ -316,13 +316,13 @@ id [<user>]                   uid, gid and groups (the caller's, or the user's)
    left), and `adopt_gates()` resets it in `sd adopt`, before the staging step and so before the
    id is written; a failure leaves the card not adopted. `start_job()` calls `gate_refusal()`
    first, before even "a script is already running", for every route (the `lua` command in all
-   its forms, `lua_host_start_bg()` for cron's tasks, the boot's autorun, and run-by-name, whose
+   its forms, `script_host_start_bg()` for cron's tasks, the boot's autorun, and run-by-name, whose
    `#!/sys/bin/lua` line is the same path as `BYNAME_LUA_PATH = CARD_GATE_LUA` and runs as a
    `lua <file>` line). The starter is `script_gate_uid()` (script_rights.c): the shell's user, or
    "nobody" for a shell on no channel; with no shell the entry's user, or root for root's
    schedule and the boot. `modes.c`'s `change()` records every `chmod` or `chown` that succeeds
    on `/sys/bin` or below. `group leave` says `<user> still has a script running (core1 stop)`
-   through `lua_host_user_running()`; `group del` says nothing of the kind, as §6 asks only of
+   through `script_host_user_running()`; `group del` says nothing of the kind, as §6 asks only of
    leave.)
 
 ## 11. What this changes in other notes

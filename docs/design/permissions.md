@@ -525,7 +525,7 @@ the table and stops the running task ([cron.md](cron.md)).
   bound (`shell_bind()` alone makes it "nobody"), so the line has that user's commands and
   files and no more, and starts in that user's home. Everything that resolves a task's
   paths starts there, at adding as at running: the runner's directory, the check of an
-  `sh` script, a Lua task's line and `lua_host_start_bg()` all start from `/` today, so a
+  `sh` script, a Lua task's line and `script_host_start_bg()` all start from `/` today, so a
   user's `sh tasks/x.sh` would have meant `/tasks/x.sh`. A Lua task has no runner shell
   (`cron_port_lua_start()`): the entry's uid goes with the start, and the script gets its
   credential by §8's mapping. A run whose user can't get a credential record (§8) is
@@ -905,7 +905,7 @@ Then:
 4. **Who runs what** (§8): a Lua script's credential, the fixed credentials checked one by
    one with their lint, `user del`.
    *Built:* `script_uid()` (`script_rights.c`) maps the starting shell to a uid, root's, cron's
-   runner's and no shell's to "nobody"; `start_job()` (`lua_host.c`) keeps
+   runner's and no shell's to "nobody"; `start_job()` (`script_host.c`) keeps
    `files_cred_own()` of it as `script_cred` for the job, refusing the start without a record,
    and every file call core 0 serves for the script is made with it (`script_held_t.who`,
    `script_hash_file()`, `samepath_move()`, `fs_may_change()` for writes). `samepath_move()` and
@@ -915,7 +915,7 @@ Then:
    homes and staging, `cron.tab`, the roots file, the manual and the zones, and mail's
    account files until step 6) and are listed with their reasons in
    `tools/lint-fixed-creds.allow`, which `tools/lint-fixed-creds.py` (`just lint`) holds the
-   tree to. `user del` stops a script of the user's (`lua_host_stop_user()`) and turns their
+   tree to. `user del` stops a script of the user's (`script_host_stop_user()`) and turns their
    record into "nobody"'s (`files_cred_removed()`, `files.c`; the uid gets none again until the
    restart); their sessions end at sshd's next pass, and their jobs, a mail command among them,
    with the shells. The lint's second half of §14, the places that run a file from the card,
@@ -1008,7 +1008,7 @@ Then:
    `script_read_at()` (`sh`, a script's `sh`, cron's script lines and the boot script, tested
    again at each line), Lua's `script_held_read_id()` with the `run` flag (each read of a loaded
    script; the mark carries the owner and mode, so a file given away or re-marked meanwhile is
-   `file_changed`), `lua_host.c`'s `may_run()` (at `lua`, `lua -b`, cron's `lua` and the autorun
+   `file_changed`), `script_host.c`'s `may_run()` (at `lua`, `lua -b`, cron's `lua` and the autorun
    at boot, which logs why it didn't start) and `cron_port_may_run()` (at `cron add`; the table
    isn't probed when it loads: the run's own open is the test that counts). §14's lint half is
    `tools/lint-fixed-creds.py` with `tools/lint-run-files.allow`: every `FS_O_EXEC` use outside
@@ -1026,7 +1026,7 @@ Then:
    run a script only after `chmod +x`; edited, and checked against their fakes
    (`tools/test/bench-test.sh`, `board-scripts-test.sh`), not run on a board.
    *The two review points.* (a) `config reset` without a restart: `user_reset_all()` stops
-   every user's running Lua script (`lua_host_stop_user()`) and hands every credential record
+   every user's running Lua script (`script_host_stop_user()`) and hands every credential record
    to "nobody" (`files_cred_removed()`) before the settings are erased; `user add` refuses a
    next uid that has no record (it was used before this boot) and says to restart first, so a
    new user can't be given an old uid while the old one's `lua -b` script or job still runs.
@@ -1039,7 +1039,7 @@ Then:
    run read and its mark), `test_cron_file.c` (the runner's test of a script), `test_cron.c`,
    `test_mail_cmd.c` (add, sent and remove as users), `test_user_cmd.c` (`config reset`), and the
    suites whose fixtures now belong to the user they run as (`tests/fs_own.h`). *Compiled only,
-   not run:* the board's own code (`lua_host.c`, `lua_core1.c`, `cron_board.c`, `shell.c`'s reset
+   not run:* the board's own code (`script_host.c`, `lua_core1.c`, `cron_board.c`, `shell.c`'s reset
    message), built in `build-release` with no warning; the board tools; the second measurements
    and the board run of §14 are not made.
    *After the review:* a root shell prints one warning line (`files_warn_untrusted()`,
@@ -1055,7 +1055,7 @@ Then:
    entry's user after the bind (`shell_set_user()`, the user's home as its directory, the
    credential from `files_cred()`; a user with no record is refused, a user who is none is
    dropped, at the read and at the start); a Lua task passes the uid and name to
-   `lua_host_start_bg()`, whose script is the user's (a root entry's stays "nobody"'s and
+   `script_host_start_bg()`, whose script is the user's (a root entry's stays "nobody"'s and
    the schedule's for `sos.reboot`). `cron_is_runner()` implies nobody nowhere any more: mail's
    caller, `cron_restart_allowed()` (plain root) and the question rule (`io->unattended`: an
    unattended shell never takes another's idle question) use the shell's own user, and a change
@@ -1074,12 +1074,12 @@ Then:
    root's first, then one for each user, the user who had a turn longest ago first; one due again
    while it waits or runs is skipped, said once and noted. *Output:* a user's goes to
    `cron.log` in their home as them (`cron_port_user_log()`, 64 KB then `cron.log.1`, the 10
-   lines a second as before), a user's Lua script's too (`lua_host.c`); the log has each run's
+   lines a second as before), a user's Lua script's too (`script_host.c`); the log has each run's
    start and end. *Notices:* a crash's switch-off, a skip and a refusal show in the owner's
    `cron` and `cron status`; a refusal is written to `cron.log`. A card not adopted loads none of
    its users' lines; `sd adopt` reads them to remove them. A line with two scripts warns for each.
    *Compiled only, not run:* `cron_board.c`,
-   `lua_host.c` (including its output to `cron.log`), `ssh_cmd.c`'s calls, `sdcard.c`'s log line. Also in this step: SFTP answers a refusal by
+   `script_host.c` (including its output to `cron.log`), `ssh_cmd.c`'s calls, `sdcard.c`'s log line. Also in this step: SFTP answers a refusal by
    the mode checks (`FS_ACCES`, `FS_NOEXEC`) as permission denied, not "no such file" or a
    failure (`sftp_fs.c`, and `wolfsftp-permission-denied.patch` for the server's own codes).
 

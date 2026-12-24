@@ -93,7 +93,7 @@ The ring (5.6 KB) is heap, tag `chat` in `mem`, and only while chat is in use (#
   no history. A fresh ring starts empty, and every peer's read position starts at its head.
 - **Lifetime.** A pointer into the ring lives only inside one call of `chat.c`: shells, jobs,
   SSH sessions and the Lua host hold a peer (static) and copies of text, never a message. All
-  of chat runs on core 0's main loop (a script's wall is served there by `lua_host.c`), and
+  of chat runs on core 0's main loop (a script's wall is served there by `script_host.c`), and
   `chat_poll()` is called between those calls, so when it frees the ring nothing points into it.
 
 Message text exists only in the ring: it's never logged or written to the card.

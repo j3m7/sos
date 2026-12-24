@@ -954,9 +954,9 @@ def lua_la():
 def lua_bridge():
     # fuzz_lua_bridge's input: how the script starts, then steps: [what] and what step() and the
     # fake core 1 (tests/lua_service) read for each. A length up to 4 is itself, 6 a whole payload.
-    with open(os.path.join(HERE, "../../src/lua/lua_bridge.h")) as f:
+    with open(os.path.join(HERE, "../../src/script/script_bridge.h")) as f:
         src = re.sub(r"//.*", "", f.read())
-    types = re.findall(r"\bLR_(\w+)", src[src.index("typedef enum"):src.index("} lua_req_type_t")])
+    types = re.findall(r"\bLR_(\w+)", src[src.index("typedef enum"):src.index("} script_req_type_t")])
     paths = {"/f.lua": 0, "/d": 1, "/d/a": 2, "/new": 3}
 
     def req(type_, path="/f.lua", off=0, size=0, arg=0, data=b"\6", run=0):

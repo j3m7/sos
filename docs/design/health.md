@@ -1382,11 +1382,11 @@ are the runner's (`core/core1.c`), shared by every task kind on core 1, and the 
 script is named as before. What follows was written when core 1 ran only Lua.
 
 **What a stuck core 1 does to the board today** (Reviewer's question), from `lua_core1.c` and
-`lua_host.c`:
+`script_host.c`:
 
 - **Nothing on core 0 waits for core 1.** Core 0 answers a script's requests from the main loop
-  and never blocks on it (`lua_host_poll()` polls `lua_req`; the shell job polls the job's state).
-- **Ctrl-C and `lua stop`** only set `lua_job.cancel`; the count hook (set by a 50 ms tick on
+  and never blocks on it (`script_host_poll()` polls `script_req`; the shell job polls the job's state).
+- **Ctrl-C and `lua stop`** only set `script_job.cancel`; the count hook (set by a 50 ms tick on
   core 1 since #1431; before, every 1000 Lua instructions) raises the error. A shell job stops waiting at once on Ctrl-C
   (the prompt comes back; the script is then "stopping" in `lua ps`), but a script inside a long
   C call (a pathological `string.find` pattern, `string.rep` of megabytes) runs no Lua
@@ -1404,12 +1404,12 @@ script is named as before. What follows was written when core 1 ran only Lua.
 
 So the check's FAIL says what the user loses: scripts, until the call returns or a reboot.
 
-**The heartbeat.** A new shared word pair in `lua_bridge.h`: `beats`, which core 1 increments in
+**The heartbeat.** A new shared word pair in `script_bridge.h`: `beats`, which core 1 increments in
 the hook (once per 50 ms tick since #1431, or every instruction after a stop) and in its own wait loops
 (`sos.sleep()` and the timers' wait, woken every 50 ms), and `waiting`, which core 1 sets while it waits
 for core 0 (`request()`: an HTTP request, a ping of up to 100 s, a file read), for room in the
 output buffer, or for the prompt's next line, and clears after. One increment per hook call
-costs nothing measurable. Core 0's check reads `lua_job.state`, `lua_job.cancel`,
+costs nothing measurable. Core 0's check reads `script_job.state`, `script_job.cancel`,
 `beats` and `waiting`, and keeps in its own state the last `beats` seen and when it last moved.
 
 **Rules.** A long C call (`sos.http` waiting on core 0) reads as waiting, not as a hang; a silent
@@ -1567,7 +1567,7 @@ characters; `health state-dump` prints both in full.
   `sos.health()`'s `reset` table gains `reason`, the same names (`cause` is unchanged).
 - **`resets`' history** is read in place: the newest 16 boot records, judged with
   `history_short_runs()`. Damaged and stray records are counted together.
-- **`core1`'s run time** is the script's own (`lua_host_job_seconds()`); its name is the file's base
+- **`core1`'s run time** is the script's own (`script_host_job_seconds()`); its name is the file's base
   name, `lua -e` or `lua prompt`. `waiting` is set in `request()`, while the output buffer is full,
   and while the prompt waits for a line; `beats` counts in the hook, `sos.sleep()` and the timers'
   wait.
@@ -2692,7 +2692,7 @@ other sources: the noise the `trng` check tests was not what the keys rested on.
   on the first boot.
 - **Refusals:** a seed asked for off core 0's main thread (core 1, or an interrupt) is refused:
   the master has no lock. Nothing does so today: core 1 runs only Lua (`lua_core1.c`), whose
-  `sos.random` is served on core 0 (`lua_host.c`), and whose other crypto (`script_hash.c`) is
+  `sos.random` is served on core 0 (`script_host.c`), and whose other crypto (`script_hash.c`) is
   hashes and HMACs only; lwIP's callbacks in interrupt context make no TLS or SSH objects
   (`server.c` makes the wolfSSH session in thread context).
 - **Reseeds:**

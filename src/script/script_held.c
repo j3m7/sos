@@ -221,7 +221,7 @@ static bool pack(const fs_stat_t *st, uint8_t *buf, uint32_t cap, uint32_t *used
 // place kept as "after this entry" stays right whatever the script deletes (#990). Entries made
 // between two pages: one whose key is after the place is seen, one before it isn't
 // (tests/test_script_held.c). A request that can make an entry in the held directory lets go of it
-// first (lua_host.c serve()), as FatFs needed: its places were byte offsets, and an open FatFs
+// first (script_host.c serve()), as FatFs needed: its places were byte offsets, and an open FatFs
 // DIR didn't see its directory grow past the size it opened with.
 static uint64_t entry_place(const script_held_t *h) {
     return fs_dir_tell(&h->d);

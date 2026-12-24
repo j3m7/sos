@@ -159,5 +159,5 @@ const char *script_hash_file(const fs_cred_t *who, const char *path, uint8_t *bu
     return err;
 }
 #else
-static void close_file(void) {}    // no card, no file (lua_host.c answers sos.hashfile)
+static void close_file(void) {}    // no card, no file (script_host.c answers sos.hashfile)
 #endif
