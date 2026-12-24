@@ -3,9 +3,9 @@ NAME
 
 SYNOPSIS
     update                                      (root)
-    update install <file>
-    update keep
-    update back
+    update install <file>                       (root)
+    update keep                                 (root)
+    update back                                 (root)
 
 DESCRIPTION
     A Pico Plus 2 W has room for two firmware images, in slots A and B. Alone,
