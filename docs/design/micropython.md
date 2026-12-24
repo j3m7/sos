@@ -4,7 +4,7 @@ Status (2026-12-23): **a design; no firmware is built, nothing was run on a boar
 as a second language for scripts: the same `sos` functions, rights and limits as Lua's, on the core 1
 parts that [lua-arena.md](lua-arena.md) builds. The interpreter was compiled for the board's CPU and
 tried on a PC (§10). One independent review against the code and MicroPython's source is folded in.
-§9 has the user's answers and the open questions; §11 what isn't verified.
+§9 has the user's answers; §11 says what isn't verified.
 
 ## 1. The goal, and what is not in it
 
@@ -89,7 +89,8 @@ but names. It is reviewed as a move: one commit of renames, then the seams. It t
   `-m` as for Lua. No TLSF. What isn't in that heap: 624 bytes of state (`mp_state_ctx`) and a few
   words of modules.
 - **Its statics** go in lua-arena.md §5.4's section. They are in upstream's files, where SOS's macro
-  can't mark them, so the linker script names them. The section is cleared at each start, so nothing carries
+  can't mark them, so the linker script names them. The section is cleared at each start, so nothing
+  carries
   over from one script to the next. `random`'s state isn't zero at first; with
   `MICROPY_PY_RANDOM_SEED_INIT_FUNC` set, importing it after a clear seeds it.
 - **No shared allocator, no lock:** none of the compiled files calls `malloc`, and `printf` only in
@@ -160,10 +161,10 @@ default** at the feature level proposed here:
 - **It costs some Python:** no `memoryview`, no stream classes of one's own.
 - **The list is not proven complete.** The first draft of this note missed four of the rows; the
   review found them. What remains is the interpreter's own bugs, and we found no
-  claim of upstream's that it holds hostile scripts. So in practice **Python is a weaker hold on a script than
-  Lua**: whoever may start it should be trusted with the board. Hence the gate.
+  claim of upstream's that it holds hostile scripts. So in practice **Python is a weaker hold on a
+  script than Lua**: whoever may start it should be trusted with the board. Hence the gate.
 - **The gate:** only members of a group named `python` may start Python (the user, §9, answer 3), and
-  root, who passes every gate. This is groups.md §5's gate with nothing new in it: `/sys/bin/python` is
+  root, as for every gate. This is groups.md §5's gate with nothing new in it: `/sys/bin/python` is
   made `root:root` 0700, so until root opens it nobody else can. Root opens it once per card:
 
   ```
@@ -234,7 +235,7 @@ for it: the names `machine`, `network` and `socket` stay free, and importing one
 doesn't have it. What it will need: pins for scripts at all (#40, not decided for Lua either),
 sockets through the mailbox, and a rule on who may use them.
 
-## 9. The user's answers, and open questions
+## 9. Questions for the user, all answered
 
 1. **What is it for?** *Decided 2026-12-23:* scripts with `sos.*` first; compatibility with Pico
    scripts later.
@@ -248,8 +249,8 @@ sockets through the mailbox, and a rule on who may use them.
 5. **Ctrl-C and `core1 stop`?** *Decided 2026-12-23:* the two stages of §5: `KeyboardInterrupt`
    first, an abort 2 s later. Ending the script at once, as Lua's stop does, would skip `finally` and
    `with`.
-6. **Open: the command's name.** *Recommended:* `python`, short and what people type. `micropython` is
-   more exact, since the language is a subset.
+6. **The command's name?** *Decided 2026-12-23:* `python`, short and what people type. The language is
+   a subset, so `man python` and the prompt's greeting say that it is MicroPython.
 
 ## 10. Build order and tests
 
@@ -265,7 +266,8 @@ Each step waits for the user's go. Each is a PR or a few.
    | for comparison, all of Lua in the release image, its `sos` functions included | about 204,000 |
 
    These builds had `uctypes`'s table entry but not its code, and no `sos` module, `open()` or
-   import. Several of §6's rows were still on; leaving them out makes it smaller. SOS already links part of the libraries. The image is 2,116 KB, and
+   import. Several of §6's rows were still on; leaving them out makes it smaller. SOS already links
+   part of the libraries. The image is 2,116 KB, and
    the update slots planned in ota.md are 4 MB.
 1. **The split** (§3). Host tests as they are; one run of the Lua tests and smoke on dev-3.
 2. **A minimal Python in a test build:** `python <file>`, `-e`, `print`, stopping, `import`, the gate.
@@ -280,7 +282,8 @@ Each step waits for the user's go. Each is a PR or a few.
 
 - **Host:** the port over the card in memory, as Lua's tests; the parts of upstream's own test suite
   that fit the configuration (`tests/basics`, `float`, `extmod`); §6's list; stopping at each
-  stage; deep nesting in source and in data, which must raise and not fault; memory running out at every allocation of a small script; a fuzzer for source text and one
+  stage; deep nesting in source and in data, which must raise and not fault; memory running out at
+  every allocation of a small script; a fuzzer for source text and one
   for `json` and `re`, under ASan.
 - **dev-3:** under the MPU, that nothing faults; a provoked fault and a hard stop; a script that
   collects without end while SSH is in use.
