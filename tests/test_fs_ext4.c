@@ -2272,6 +2272,67 @@ TEST(listing_of_a_directory_made_again) {
     CHECK_EQ(fsck(), 0);
 }
 
+// How many names a listing from a kept place gives.
+static int names_from(const char *path, uint64_t place) {
+    fs_dir_t d;
+    fs_stat_t st;
+    int n = 0;
+    CHECK_EQ(fs_opendir(&d, &FS_USER, path), FS_OK);
+    CHECK_EQ(fs_dir_seek(&d, place), FS_OK);
+    while (fs_readdir_name(&d, &st) == FS_OK && st.name[0])
+        n++;
+    fs_closedir(&d);
+    return n;
+}
+
+static uint64_t dir_bytes(const char *path, uint32_t *ino) {
+    fs_stat_t st;
+    struct ext4_inode_ref ref;
+    CHECK_EQ(fs_stat(&FS_USER, path, &st), FS_OK);
+    CHECK_EQ(ext4_fs_get_inode_ref(ext4_mount_fs("/"), st.id.ino, &ref), EOK);
+    uint64_t size = ext4_inode_get_size(&ext4_mount_fs("/")->sb, ref.inode);
+    CHECK_EQ(ext4_fs_put_inode_ref(&ref), EOK);
+    *ino = st.id.ino;
+    return size;
+}
+
+// The same, the new directory grown to the old one's size before it is listed, from a place in the
+// last leaf: only the inode's generation tells the two apart.
+TEST(listing_of_a_directory_made_again_as_large) {
+    static const uint8_t blocks[64 * 4096];
+    static by_hand_t hand;
+    const uint64_t place = 0xF000000000000000u;
+    setup();
+    CHECK_EQ(fs_mkdir(&FS_USER, "/e"), FS_OK);
+    char path[64];
+    for (int pass = 0; pass < 2; pass++)
+        for (int i = 0; i < 500; i++) {
+            snprintf(path, sizeof path, "/e/f%d", i);
+            CHECK_EQ(pass ? fs_remove(&FS_USER, path) : write_file(path, "", 0), FS_OK);
+        }
+    uint32_t was, ino;
+    uint64_t size = dir_bytes("/e", &was);
+    CHECK_EQ(names_from("/e", place), 0);
+    CHECK_EQ(write_file("/taker", "", 0), FS_OK);       // takes the freed blocks, not the inode
+    CHECK_EQ(fs_remove(&FS_USER, "/e"), FS_OK);
+    CHECK_EQ(write_file("/taker", blocks, sizeof blocks), FS_OK);
+    CHECK_EQ(fs_mkdir(&FS_USER, "/e"), FS_OK);
+    int n = 0;
+    while (dir_bytes("/e", &ino) < size && n < 1000) {
+        snprintf(path, sizeof path, "/e/g%d", n++);
+        CHECK_EQ(write_file(path, "", 0), FS_OK);
+    }
+    CHECK(ino == was && dir_bytes("/e", &ino) == size);         // or this tests nothing
+    read_by_hand(&hand, ino);
+    int want = 0;
+    for (int i = 0; i < hand.n; i++)
+        want += hand.e[i].hash >= place;
+    CHECK(want > 0);
+    CHECK_EQ(names_from("/e", place), want);
+    fs_unmount();
+    CHECK_EQ(fsck(), 0);
+}
+
 // Another card, its directory on the same inode and block with other files.
 TEST(listing_after_the_card_was_changed) {
     static uint8_t other[IMAGE_BYTES];
@@ -4878,6 +4939,7 @@ TEST_MAIN(
     RUN(listing_of_a_growing_directory_without_an_index);
     RUN(listing_after_an_empty_leaf_is_used_again);
     RUN(listing_of_a_directory_made_again);
+    RUN(listing_of_a_directory_made_again_as_large);
     RUN(listing_after_the_card_was_changed);
     RUN(names_only_listing_reads_no_inodes);
     RUN(card_read_failure_is_io);
