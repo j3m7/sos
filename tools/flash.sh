@@ -283,32 +283,49 @@ in_bootsel() {
     return 1
 }
 
-# load <options...>: `picotool load` for this board, and once more if it came up too late. Only
-# then: picotool says "Despite the reboot attempt, no accessible ... devices" when it gave up
-# looking, before the load began. A load that failed in any other way may have written something
-# and ends the run. SOS_FLASH_BOOTSEL_WAIT: how long to wait, in seconds (the tests').
-load() {
-    local status said end
-    set +e
+# load_once <options...>: `picotool load` for this board. 0: loaded. 1: the load never began, so
+# nothing was written: the board was too late for picotool, which then either fails ("Despite the
+# reboot attempt, no accessible ... devices") or, with the board's firmware still on USB, ends with
+# status 0 all the same. A load that began says "Loading into". Any other failure may have written
+# something, and ends the run.
+load_once() {
+    local status said
     picotool load "$@" "${ser[@]}" | tee "$work/load.log"
     status=${PIPESTATUS[0]}
-    set -e
-    [[ $status -ne 0 ]] || return 0
     said=$(tr -s '[:space:]' ' ' < "$work/load.log")        # picotool wraps its lines
-    [[ -n $serial && $said == *"Despite the reboot attempt, no accessible"* ]] || exit "$status"
+    if [[ $said == *"Loading into "* ]]; then
+        [[ $status -eq 0 ]] || exit "$status"
+        return 0
+    fi
+    [[ $status -eq 0 || $said == *"Despite the reboot attempt, no accessible"* ]] || exit "$status"
+    return 1
+}
+
+# load <options...>: load_once, and once more if the board came up too late.
+# SOS_FLASH_BOOTSEL_WAIT: how long to wait for it, in seconds (the tests').
+load() {
+    local end
+    load_once "$@" && return
+    if [[ -z $serial ]]; then
+        echo "flash: picotool ended without loading: the board wasn't in BOOTSEL in time." \
+            "Nothing was written." >&2
+        exit 1
+    fi
     echo "flash: picotool stopped looking for the board before it wrote anything; waiting for" \
         "${serial^^} in BOOTSEL"
     end=$((SECONDS + ${SOS_FLASH_BOOTSEL_WAIT:-20}))
     until in_bootsel; do
         if ((SECONDS >= end)); then
             echo "flash: ${serial^^} didn't show up in BOOTSEL. Nothing was written." >&2
-            exit "$status"
+            exit 1
         fi
         sleep 0.5
     done
     sleep 1                             # udev: until this user may open it
     echo "flash: it is there now; loading once more"
-    picotool load "$@" "${ser[@]}"
+    load_once "$@" && return
+    echo "flash: picotool didn't find it again. Nothing was written." >&2
+    exit 1
 }
 
 if [[ -n $slots ]]; then
