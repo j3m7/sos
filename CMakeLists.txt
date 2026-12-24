@@ -406,6 +406,7 @@ set(SOS_SOURCES
     src/time/tzrule.c
     src/time/tzshow.c
     src/time/tzzone.c
+    src/net/net_settings.c
     src/net/wifi.c
     src/net/wifi_cmd.c
     src/net/wifistat.c
