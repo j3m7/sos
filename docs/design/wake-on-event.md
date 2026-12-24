@@ -105,7 +105,7 @@ batch job loses more, 25 ms at the median; that is phase 1b (§3.5), after phase
 | SSH `accept`, `recv`, `sent` and `err` callbacks | `src/ssh/pico-sshd/server.c:735,314,300,384,800-803` | Connections, data in, output room freed, a dead connection. |
 | TLS `connected`, `recv` and `err` callbacks; TLS has no `sent` callback | `src/tls/tls.c:236,246,268,630` | HTTPS, mail, `fetch` and NTS key exchange. |
 | NTS's UDP receive (`q_udp_recv`), DNS answers, `ping`'s raw receive, the Wi-Fi scan result | `src/time/nts.c:304`, `src/net/resolve.c:51-55`, `src/net/ping.c:105,346`, `src/net/wifi.c:248` | Answers arriving. |
-| Core 1's request: `lua_req.pending = true; __sev();`, and its output ring | `src/lua/lua_core1.c:61-72,74-97` | Already signals; core 1 also sets the wake flag (§3.3). |
+| Core 1's request: `script_req.pending = true; __sev();`, and its output ring | `src/lua/lua_core1.c:61-72,74-97` | Already signals; core 1 also sets the wake flag (§3.3). |
 | `shell_hurry()`, 16 callers (12 in `src/files/`, one in `src/mail/mail_read.c`, and phase A's in `sshd.c`, `detach.c` and `chain_step()`) | `src/shell/shell_core.c:1793-1802` | Becomes the "ready" answer of a step (§3.4). |
 | Job stepping: `poll_fg()`, `poll_job()`, `bg_poll()`, `chain_step()`, `shell_sub_step()` | `src/shell/shell_core.c` | Where waits are kept and honoured (§3.4). |
 | `load` and `load polls`: the time asleep and the time between passes | `src/core/load.c`, `src/core/polltime.c` | Show the effect, unchanged. |
@@ -138,7 +138,7 @@ but each is a module static, so a getter is easy:
 | `login_poll` (`shell/login.c`) | disconnect grace 1 s; idle lock 10 min; password delay 1–30 s |
 | `chat_poll` | ring freed after 60 s |
 | `sshd_poll`, `ssh_server_service` | login grace 30 s or 5 s; drain 10 s without progress, 5 min in all; closing 2 s after the exit status; detached shells 30 min; busy log 10 s |
-| `lua_host_poll` | autorun 3 s then every 2 s; idle handle 2 s; core 1 parked after 30 s |
+| `script_host_poll` | autorun 3 s then every 2 s; idle handle 2 s; core 1 parked after 30 s |
 | `cron_poll` | the next wall-clock minute; table retry 10 s; task limit |
 | `sdcard_poll` | card-detect debounce 50 ms |
 | `logfile_poll` | flush 5 s after the first line; retries 5 s and 60 s; rotation (wall clock) |
@@ -178,7 +178,7 @@ pass rate:
   (`pico-sshd/server.c:1327,1357,1556` and after);
 - `chat_deliver()`'s "the rest on a later pass" (`chat/chat.c:343`);
 - a job held while its output backlog clears;
-- Lua network requests answered "again next pass" (`lua/lua_host.c:751`).
+- Lua network requests answered "again next pass" (`script/script_host.c:751`).
 
 **Polled hardware, no interrupt:** card detect (every pass), the BOOTSEL button in
 `rootsecret burn`, the glitch detector (1 s), the Wi-Fi link status, USB DTR.
@@ -270,12 +270,12 @@ while (!wake.bits && clock() < until)
   0x20000000–0x20082000, PSRAM and XIP included, every exclusive fails and the loop never ends,
   so the bits are a plain static in `.bss`. Each core's `SEV` reaches the other's event register,
   and the flag is sticky (§3.3, p. 82). Taking them is an atomic exchange with acquire order
-  (`__atomic_exchange_n(..., __ATOMIC_ACQUIRE)`), so core 0 reads `lua_req.pending` and other shared
+  (`__atomic_exchange_n(..., __ATOMIC_ACQUIRE)`), so core 0 reads `script_req.pending` and other shared
   data only after the take. `loop_wake()` sets, then `__dsb()`, then `__sev()`; a `__dmb()` doesn't
   order the `SEV`. The SDK's spin locks (software on the RP2350, the default) never `__wfe()`
   (`hardware/sync/spin_lock.h:312`), so they can't swallow the event. On core 1, `request()` sets
-  `lua_req.pending`, then `__dmb()`, then calls `loop_wake()`. In the other order, core 0 could
-  wake, take the bits and run `lua_host_poll()` before `pending` is visible, then sleep.
+  `script_req.pending`, then `__dmb()`, then calls `loop_wake()`. In the other order, core 0 could
+  wake, take the bits and run `script_host_poll()` before `pending` is visible, then sleep.
 - **Interrupts that bring no work go back to waiting.** CYW43 interrupts, USB traffic for other
   endpoints and alarms wake the `__wfe()`, find no bits and wait again. They don't start a
   342 µs pass (the idle pass cost measured in #1222). The cost of each such wake is a few
@@ -326,7 +326,7 @@ decision 8):
   good reason, and the gap keeps a peer's below any line that would leave them alone.
   `ping`'s raw pcb receives any ICMP while it runs, a smaller source of the same kind; it gets
   the same gap.
-- **Core 1 sets its own bits; the sleep doesn't look at `lua_req.pending`.** A request that
+- **Core 1 sets its own bits; the sleep doesn't look at `script_req.pending`.** A request that
   core 0 keeps open across passes (a Lua HTTP read waiting for the network) would otherwise stop
   the loop from ever sleeping. Its answer is woken by the TLS callback instead. Output wakes only
   when core 0 had drained all there was (the tail at the old head), or the ring passed half
@@ -335,7 +335,7 @@ decision 8):
   so a script that prints all the time still gets a pass each pass, as output work should: one
   with no terminal, whose lines go to the log, keeps core 0 running passes back to back while it
   prints. One whose terminal is full waits for room and doesn't wake the loop. The edge can be
-  missed when core 0 drains while core 1 writes. Phase 1 closes it two ways (`lua_core1.c`, `lua_host.c`):
+  missed when core 0 drains while core 1 writes. Phase 1 closes it two ways (`lua_core1.c`, `script_host.c`):
   - The terminal's drain stores the tail, then reads the head again, and core 1 stores the head,
     then reads the tail, with a barrier between each pair. So either core 0 sees the new bytes or
     core 1 sees the drained tail and wakes.
@@ -739,7 +739,7 @@ sleep stays at 5 ms and wakes come from events.
 | `src/core/loopwake.[ch]` (new, phase 1) | the wake bits, the due time, `loop_sleep()`, the counters; pure C apart from the barriers and `sev`, the clock and the wait given by `main.c`, host tested |
 | `src/main.c` (phase 1) | `loop_pass_begin()` at the top of a pass; `loop_sleep()` instead of `sleep_ms(5)` |
 | `src/shell/shell_core.c`, `shell.h` (phase 1) | `shell_hurry()` calls `loop_due_now()`; `shell_hurry_take()` removed, as the loop no longer takes a flag |
-| `src/lua/lua_core1.c`, `src/lua/lua_host.c` (phase 1) | core 1's hand-overs wake the loop (§3.3); a background drain that leaves bytes calls `loop_due_now()` |
+| `src/lua/lua_core1.c`, `src/script/script_host.c` (phase 1) | core 1's hand-overs wake the loop (§3.3); a background drain that leaves bytes calls `loop_due_now()` |
 | `src/ssh/pico-sshd/server.c`, `src/main.c` (phase 1b) | `WAKE_SSH_IN` in `ssh_server_accept`, `ssh_server_recv`, `ssh_server_err`, with decision 5's gap; `WAKE_CONSOLE` from the console input callback |
 | `src/ssh/pico-sshd/server.c`, `src/tls/tls.c`, `src/time/nts.c`, `src/net/resolve.c`, `src/net/ping.c`, `src/net/wifi.c` (phase 3) | the other wakes of §3.3 |
 | `src/core/loopwake.[ch]`, `src/ssh/sshd.c` (phase 1b) | `loop_step_more()`; the typing state: shell slots with input waiting, and `WAKE_SSH_IN` or `WAKE_CONSOLE` during a step |

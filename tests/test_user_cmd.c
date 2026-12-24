@@ -24,7 +24,7 @@
 #include "ssh/ssh_cmd.h"
 #include "files/files.h"
 #include "files/sdcard.h"
-#include "lua/lua_host.h"
+#include "script/script_host.h"
 #include "fs/fs.h"
 #include "ssh/sshd.h"
 #include "fs/fs.h"
@@ -148,18 +148,18 @@ fs_err_t sdcard_owners_user_added(uint16_t uid, const char *name) {
     return home_answer;
 }
 
-// What `user del` stops and hands to "nobody" (lua_host.h, files.h): the running script's starter
+// What `user del` stops and hands to "nobody" (script_host.h, files.h): the running script's starter
 // here, and the uids it was asked about.
 static uint16_t lua_running_uid;
 static int lua_stopped_uid = -1, cred_removed_uid = -1;
-bool lua_host_stop_user(uint16_t uid) {
+bool script_host_stop_user(uint16_t uid) {
     if (!lua_running_uid || uid != lua_running_uid)
         return false;
     lua_stopped_uid = uid;
     return true;
 }
-// `group leave`'s word about a script that runs on (lua_host.h, groups.md §6).
-bool lua_host_user_running(uint16_t uid) {
+// `group leave`'s word about a script that runs on (script_host.h, groups.md §6).
+bool script_host_user_running(uint16_t uid) {
     return lua_running_uid && uid == lua_running_uid;
 }
 // What `user del` asks cron to remove (cron.h): the uids asked about, and what is "removed".

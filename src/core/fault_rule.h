@@ -27,6 +27,7 @@
 // EXC_RETURN, the link register's value on entry to a handler.
 #define EXC_RETURN_PSP    (1u << 2)     // the frame is on the process stack
 #define EXC_RETURN_THREAD (1u << 3)     // taken from thread mode, not from another handler
+#define EXC_RETURN_SECURE (1u << 6)     // the frame is on a Secure stack
 
 // A panic, a failed assertion or a canary in a boxed task: it leaves this, then traps on purpose.
 enum { FAULT_TRAP_NONE, FAULT_TRAP_PANIC, FAULT_TRAP_STACK };
@@ -37,21 +38,37 @@ typedef struct {
     uint32_t addr;                      // MMFAR or BFAR, when cfsr says it is valid
     uint32_t trap;                      // FAULT_TRAP_*, and what it left:
     uint32_t trap_at, trap_arg;         // its caller; the message's address, or the stack pointer
+    bool program;                       // an unprivileged program's fault (docs/design/native.md §4):
+                                        // its mistake, and reads are refused too
 } fault_info_t;
 
-// The task that faulted could only have harmed its own memory: core 1, its MPU on, in the task's
-// own code (not an interrupt handler), and not a late report, which may be from before that.
-static inline __attribute__((always_inline)) bool fault_containable(unsigned core,
-                                                                     uint32_t exc_return,
-                                                                     uint32_t cfsr, bool mpu_on) {
-    return core == 1 && mpu_on && (exc_return & EXC_RETURN_THREAD) && !(cfsr & CFSR_IMPRECISERR);
+// Only a program runs on the process stack, or gets into the Non-secure state.
+static inline __attribute__((always_inline)) bool fault_of_program(uint32_t exc_return) {
+    return (exc_return & EXC_RETURN_PSP) || !(exc_return & EXC_RETURN_SECURE);
 }
 
-// The exception frame (r0-r3, r12, lr, pc, xpsr) was pushed, and is all in [lo, hi).
-static inline __attribute__((always_inline)) bool fault_frame_ok(uint32_t cfsr, uintptr_t frame,
-                                                                 uintptr_t lo, uintptr_t hi) {
-    return !(cfsr & (CFSR_STKOF | CFSR_MSTKERR | CFSR_STKERR)) && !(frame & 3) && frame >= lo &&
-           frame < hi && hi - frame >= 32;
+// The task that faulted could only have harmed its own memory: core 1, its MPU on, not in an interrupt
+// handler, and
+// - for a task held by the MPU itself (Lua's), not a late report, which may be from before that;
+// - for one that runs an unprivileged program (`program`), a fault of the program's, late or not: a
+//   program must not be able to reset the chip. (A late report that first arrives in the handler of
+//   its call still would; none is known to be possible from the memory it may write.) The runner beside it is privileged and may write
+//   everything, so its own fault is never contained.
+static inline __attribute__((always_inline)) bool fault_containable(unsigned core,
+                                                                     uint32_t exc_return,
+                                                                     uint32_t cfsr, bool mpu_on,
+                                                                     bool program) {
+    return core == 1 && mpu_on && (exc_return & EXC_RETURN_THREAD) &&
+           (program ? fault_of_program(exc_return) : !(cfsr & CFSR_IMPRECISERR));
+}
+
+// The exception frame (r0-r3, r12, lr, pc, xpsr) was pushed, and is all in [lo, hi). One from the
+// Non-secure state is on a stack of that state's, wherever its pointer says: never read.
+static inline __attribute__((always_inline)) bool fault_frame_ok(uint32_t cfsr, uint32_t exc_return,
+                                                                 uintptr_t frame, uintptr_t lo,
+                                                                 uintptr_t hi) {
+    return (exc_return & EXC_RETURN_SECURE) && !(cfsr & (CFSR_STKOF | CFSR_MSTKERR | CFSR_STKERR)) &&
+           !(frame & 3) && frame >= lo && frame < hi && hi - frame >= 32;
 }
 
 // "stack overflow", "bad memory access", ...

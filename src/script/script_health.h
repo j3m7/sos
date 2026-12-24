@@ -10,7 +10,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#include "lua/lua_info.h"
+#include "script/script_info.h"
 
 typedef enum {
     LH_SENSORS,                 // sos.sensors()
@@ -31,7 +31,7 @@ typedef enum {
     LH_TABLES
 } script_health_table_t;
 
-// Write table `which` into buf (lua_info.h records); `arg` is its argument (LH_DMESG's cursor).
+// Write table `which` into buf (script_info.h records); `arg` is its argument (LH_DMESG's cursor).
 // Returns the bytes used, or 0 if it didn't fit or `which` is unknown.
 size_t script_health_fill(script_health_table_t which, uint32_t arg, uint8_t *buf, size_t cap);
 

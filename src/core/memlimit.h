@@ -22,7 +22,7 @@
 #include <stdint.h>
 
 typedef enum {
-    MEMLIMIT_LUA,           // bytes a script may allocate (lua_job.mem_limit)
+    MEMLIMIT_LUA,           // bytes a script may allocate (script_job.mem_limit)
     MEMLIMIT_LUA_PSRAM,     // the same for a script in PSRAM (psram.md §6)
     MEMLIMIT_TAR_PATHS,     // paths `tar x` remembers (files/extract.h), a multiple of 512
     MEMLIMIT_GZIP_WINDOW,   // deflate's window in bytes, a power of two (files/gzw.c)

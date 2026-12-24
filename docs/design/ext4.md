@@ -381,7 +381,7 @@ layer is designed for it from phase 2 so that adding it changes no caller and no
 More than Lua is planned for core 1 (§3).
 
 - **What core 1 has today:** Lua's mailbox, 4 KB per main-loop pass, with requests that are
-  Lua's own (`lua_bridge.h`). Each new runtime would need the same again, and core 0 does all
+  Lua's own (`script_bridge.h`). Each new runtime would need the same again, and core 0 does all
   of core 1's file work, decryption included.
 - **One lock, at the layer's entry.** A recursive mutex that every `fs_*` call takes, and
   mount, unmount and `sd format` with them. It covers the open-file table, lwext4, the block
@@ -1892,6 +1892,19 @@ On phase 3's plan (2026-12-14), each on the recommendation put to the user:
       file's writes share commits. A create or a delete on the Pico 2 W is still committed apart
       from the group before it. These figures are from cards of one group-descriptor block (up to
       16 GB): on a larger one a call that takes blocks far apart changes more of them.
+      *Changed 2026-12-24 (#1537):* a write of any length asks for 44 KB, and again before each
+      block it allocates. On a card whose free blocks are scattered every block of a file changes
+      another group's bitmap and, over 16 GB, another block of descriptors, so the length of a
+      write doesn't bound what it changes: in the Pico 2 W's 64 KB a 64 KB write could leave the
+      card read-only, and so could a 4 KB one at the extent that gives the file's tree a
+      second level. Measured to the end of the commit, a block takes up to 22 KB, and one for which the
+      tree grows by one or two blocks 31 or 44; it asks for 24, and 12 more for each block of the
+      tree. Without the room the write ends there and goes on in a transaction of its own; if that
+      has no room either, it fails with "no memory", the card writable. Where the free blocks
+      aren't scattered, writes of 16 to 64 KB share a commit now as short ones did. The price: a
+      long write to a file whose tree is about to grow (seen at 1,019, 1,020 and 1,359 pieces)
+      takes up to a commit a block, 16 times as many for 64 KB, as 4 KB writes do. It stays so
+      while the new blocks join the file's last piece, since those add no entry to the tree.
       *Also 2026-12-22 (#1513):* freeing blocks is bounded by the block groups they lie in as well
       as by 1 MB. Each group adds its bitmap to the transaction (4.4 KB), and each 128 groups (16
       GB) a block of descriptors: a file with pieces in eight groups, or a directory of a few
@@ -2134,7 +2147,7 @@ backends.
   found; a directory without an index, one block on SOS's volumes, is scanned whole). A key
   doesn't change when its entry moves, so every entry there when the listing began is given
   once; one made during it may or may not be. `fs_dir_tell()` and `fs_dir_seek()` give and take
-  the key, 64 bits, and Lua's listing place (`lua_req.place`, `lua_ans.place`) is 64 bits with it. Over ext4 a
+  the key, 64 bits, and Lua's listing place (`script_req.place`, `script_ans.place`) is 64 bits with it. Over ext4 a
   listing's order is the hash's, not creation order: `ls` keeps the directory's order in
   phase 3 (the user's choice, the same day), so its output looks shuffled over ext4. Each step
   hashed the names of a leaf (about 100 at 4 KB); its cost on the board was measured in #1273

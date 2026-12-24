@@ -1,0 +1,2 @@
+A:irc.example 001 me :Welcome to the network me!me@host
+:irc.example 005 me CASEMAPPING=ascii CHANTYPES=# NICKLEN=32 :are supported

@@ -196,7 +196,7 @@ if (DEFINED PICO_SDK_PATH AND EXISTS ${LWIP_HOST_ROOT}/src/core/tcp_in.c)
         list(APPEND LWIP_HOST_SRC ${LWIP_HOST_ROOT}/src/core/ipv4/${f}.c)
     endforeach()
     add_library(lwip_host STATIC ${LWIP_HOST_SRC} ${SOS_ROOT}/src/net/rxpool.c     # its hooks
-        ${SOS_ROOT}/src/net/fw_in.c ${SOS_ROOT}/src/net/fw.c)
+        ${SOS_ROOT}/src/net/fw_in.c ${SOS_ROOT}/src/net/fw.c ${SOS_ROOT}/src/net/prefix.c)
     target_include_directories(lwip_host PRIVATE ${SOS_ROOT}/src)
     target_include_directories(lwip_host PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/stubs/lwip_host
         ${SOS_ROOT}/config ${LWIP_HOST_ROOT}/src/include)
@@ -224,7 +224,7 @@ if (DEFINED PICO_SDK_PATH AND EXISTS ${LWIP_HOST_ROOT}/src/core/tcp_in.c)
     add_test(NAME fw_in COMMAND test_fw_in)
     # The `fw` command over the real rules and trial.
     add_executable(test_fw_cmd test_fw_cmd.c ${SOS_ROOT}/src/net/fw_cmd.c ${SOS_ROOT}/src/net/fw_live.c
-        ${SOS_ROOT}/src/net/fw.c ${SOS_ROOT}/src/shell/rights.c)
+        ${SOS_ROOT}/src/net/fw.c ${SOS_ROOT}/src/net/prefix.c ${SOS_ROOT}/src/shell/rights.c)
     target_include_directories(test_fw_cmd BEFORE PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs/wg_board
         ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${CMAKE_CURRENT_SOURCE_DIR}/stubs/lwip_host
         ${SOS_ROOT}/src ${SOS_ROOT}/config ${LWIP_HOST_ROOT}/src/include)
@@ -499,6 +499,12 @@ add_test(NAME core1_regions COMMAND test_core1_regions)
 add_executable(test_core1_stoprule test_core1_stoprule.c ${SOS_ROOT}/src/core/core1_stoprule.c)
 target_include_directories(test_core1_stoprule PRIVATE ${SOS_ROOT}/src)
 add_test(NAME core1_stoprule COMMAND test_core1_stoprule)
+
+# src/native/box_check.c: a native program's MPU table, addresses and frames (native.md §4, §5).
+add_executable(test_box_check test_box_check.c ${SOS_ROOT}/src/native/box_check.c
+    ${SOS_ROOT}/src/core/core1_regions.c)
+target_include_directories(test_box_check PRIVATE ${SOS_ROOT}/src)
+add_test(NAME box_check COMMAND test_box_check)
 
 # src/core/fault_rule.[ch]: which hard faults end only core 1's task, and their text (§5.6).
 add_executable(test_fault_rule test_fault_rule.c ${SOS_ROOT}/src/core/fault_rule.c)
@@ -1309,6 +1315,16 @@ target_include_directories(test_chat_psram PRIVATE ${SOS_ROOT}/src ${SOS_ROOT}/l
 target_compile_definitions(test_chat_psram PRIVATE SOS_PSHEAP_RESET=1 SOS_CHAT_PSRAM=1)
 add_test(NAME chat_psram COMMAND test_chat_psram)
 
+# src/irc/irc_msg.c: IRC's lines and text (#949).
+add_executable(test_irc_msg test_irc_msg.c ${SOS_ROOT}/src/irc/irc_msg.c ${SOS_ROOT}/src/shell/termtext.c)
+target_include_directories(test_irc_msg PRIVATE ${SOS_ROOT}/src)
+add_test(NAME irc_msg COMMAND test_irc_msg)
+# src/irc/irc_session.c: the login, PING, the sending rate, against a scripted server.
+add_executable(test_irc_session test_irc_session.c ${SOS_ROOT}/src/irc/irc_session.c ${SOS_ROOT}/src/irc/irc_msg.c
+    ${SOS_ROOT}/src/shell/termtext.c)
+target_include_directories(test_irc_session PRIVATE ${SOS_ROOT}/src)
+add_test(NAME irc_session COMMAND test_irc_session)
+
 # src/ssh/detach.c: detached SSH shells (docs/design/ssh-detach.md): the pool, the ring, attach
 # and cleanup, with the real shell_core.c (its shell_rebind() and friends); commands are faked.
 add_executable(test_ssh_detach ${SOS_ROOT}/src/shell/rights.c test_ssh_detach.c stub_version.c ${SOS_ROOT}/src/core/version_text.c ${SOS_ROOT}/src/ssh/detach.c
@@ -1837,12 +1853,14 @@ if (EXISTS ${LUA_ROOT}/lua.h)
     target_include_directories(test_lua_complete PRIVATE ${SOS_ROOT}/src)
     target_link_libraries(test_lua_complete PRIVATE lua_host)
     add_test(NAME lua_complete COMMAND test_lua_complete)
-    add_executable(test_lua_info test_lua_info.c ${SOS_ROOT}/src/lua/lua_info.c)
+    add_executable(test_lua_info test_lua_info.c ${SOS_ROOT}/src/lua/lua_info.c
+        ${SOS_ROOT}/src/script/script_info.c)
     target_include_directories(test_lua_info PRIVATE ${SOS_ROOT}/src)
     target_link_libraries(test_lua_info PRIVATE lua_host)
     add_test(NAME lua_info COMMAND test_lua_info)
     # sos.health()'s pages (#1120): a full registry with long texts, through the real writer.
     add_executable(test_health_page ${SOS_ROOT}/src/core/loopwake.c test_health_page.c ${SOS_ROOT}/src/lua/lua_info.c
+        ${SOS_ROOT}/src/script/script_info.c
         ${SOS_ROOT}/src/script/script_health_table.c ${SOS_ROOT}/src/core/health.c)
     target_include_directories(test_health_page PRIVATE ${SOS_ROOT}/src)
     target_link_libraries(test_health_page PRIVATE lua_host)
@@ -1853,7 +1871,8 @@ if (EXISTS ${LUA_ROOT}/lua.h)
     target_link_libraries(test_lua_stdin PRIVATE lua_host)
     add_test(NAME lua_stdin COMMAND test_lua_stdin)
     # src/lua/lua_script.c: a script's arguments (#1135) and its directory on package.path (#1141).
-    add_executable(test_lua_script test_lua_script.c ${SOS_ROOT}/src/lua/lua_script.c)
+    add_executable(test_lua_script test_lua_script.c ${SOS_ROOT}/src/lua/lua_script.c
+        ${SOS_ROOT}/src/script/script_opts.c)
     target_include_directories(test_lua_script PRIVATE ${SOS_ROOT}/src)
     target_link_libraries(test_lua_script PRIVATE lua_host)
     add_test(NAME lua_script COMMAND test_lua_script)
@@ -2663,7 +2682,8 @@ function(sos_fuzz_use name)
     endforeach()
 endfunction()
 sos_fuzz(http ${SOS_ROOT}/src/net/http_msg.c ${SOS_ROOT}/src/files/path.c)
-sos_fuzz(fw ${SOS_ROOT}/src/net/fw.c)
+sos_fuzz(fw ${SOS_ROOT}/src/net/fw.c ${SOS_ROOT}/src/net/prefix.c)
+sos_fuzz(route ${SOS_ROOT}/src/net/route.c ${SOS_ROOT}/src/net/fw.c ${SOS_ROOT}/src/net/prefix.c)
 sos_fuzz(http_req ${SOS_ROOT}/src/httpd/http_req.c ${SOS_ROOT}/src/httpd/httpd_path.c)
 sos_fuzz(httpd_path ${SOS_ROOT}/src/httpd/httpd_path.c)
 sos_fuzz(nts_ke ${SOS_ROOT}/src/time/nts_ke.c)
@@ -2673,7 +2693,7 @@ sos_fuzz(certbundle ${SOS_ROOT}/src/tls/certbundle.c ${SOS_ROOT}/src/core/heapta
 sos_fuzz(config)                                    # includes config.c itself
 set(SETTAB_SRC ${SOS_ROOT}/src/core/settab.c ${SOS_ROOT}/src/core/setrecords.c
     ${SOS_ROOT}/src/core/setrec.c ${SOS_ROOT}/src/core/config.c ${SOS_ROOT}/src/core/config_tlv.c
-    ${SOS_ROOT}/src/core/pins.c ${SOS_ROOT}/src/net/net_settings.c ${SOS_ROOT}/src/net/fw.c)
+    ${SOS_ROOT}/src/core/pins.c ${SOS_ROOT}/src/net/net_settings.c ${SOS_ROOT}/src/net/fw.c ${SOS_ROOT}/src/net/prefix.c)
 sos_fuzz(settab ${SETTAB_SRC})
 # The tables of the settings (docs/design/settings-store.md §6).
 add_executable(test_settab test_settab.c ${SETTAB_SRC})
@@ -2699,9 +2719,9 @@ if (TARGET lua_host)                                # sos.json.decode: what HTTP
     sos_fuzz_use(lua_la LINK lua_host)
     if (TARGET wolfcrypt_host)
         # Core 0's side of a script, against a core 1 that writes anything (tests/lua_service).
-        set(LUA_SERVICE_SRC ${SOS_ROOT}/src/lua/lua_host.c ${SOS_ROOT}/src/script/script_held.c
+        set(LUA_SERVICE_SRC ${SOS_ROOT}/src/script/script_host.c ${SOS_ROOT}/src/script/script_held.c
             ${SOS_ROOT}/src/script/script_hash.c ${SOS_ROOT}/src/script/script_http_ask.c ${SOS_ROOT}/src/lua/lua_mem.c
-            ${SOS_ROOT}/src/script/script_opts.c ${SOS_ROOT}/src/script/script_rights.c ${SOS_ROOT}/src/lua/lua_script.c
+            ${SOS_ROOT}/src/lua/lua_lang.c ${SOS_ROOT}/src/script/script_opts.c ${SOS_ROOT}/src/script/script_rights.c
             ${SOS_ROOT}/src/script/script_screen_view.c ${SOS_ROOT}/src/edit/screen.c ${SOS_ROOT}/src/core/core1_mem.c
             ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/src/core/loopwake.c ${SOS_ROOT}/src/files/path.c
             ${SOS_ROOT}/src/files/samepath.c ${SOS_ROOT}/src/shell/words.c ${SOS_ROOT}/src/shell/rights.c
@@ -2723,6 +2743,8 @@ if (TARGET micropython_host)                        # any script: compiler, inte
     sos_fuzz(python)
     sos_fuzz_use(python LINK micropython_host m Threads::Threads)
 endif()
+sos_fuzz(irc_msg ${SOS_ROOT}/src/irc/irc_msg.c ${SOS_ROOT}/src/shell/termtext.c)
+sos_fuzz(irc_session ${SOS_ROOT}/src/irc/irc_session.c ${SOS_ROOT}/src/irc/irc_msg.c ${SOS_ROOT}/src/shell/termtext.c)
 sos_fuzz(words ${SOS_ROOT}/src/shell/words.c ${SOS_ROOT}/src/shell/glob.c)
 sos_fuzz(mail_account ${SOS_ROOT}/src/mail/account.c ${SOS_ROOT}/src/mail/draft.c)
 sos_fuzz(mail_folder ${SOS_ROOT}/src/mail/folder.c ${SOS_ROOT}/src/mail/mutf7.c ${SOS_ROOT}/src/shell/termtext.c
@@ -3277,11 +3299,15 @@ sos_ext4_twin(test_byname_fs)
 sos_ext4_twin(test_httpd_file)
 sos_ext4_twin(test_httpd_conn)
 # src/net/fw.c: the filter for incoming traffic (docs/design/firewall.md).
-add_executable(test_fw test_fw.c ${SOS_ROOT}/src/net/fw.c)
+add_executable(test_fw test_fw.c ${SOS_ROOT}/src/net/fw.c ${SOS_ROOT}/src/net/prefix.c)
 target_include_directories(test_fw PRIVATE ${SOS_ROOT}/src)
 add_test(NAME fw COMMAND test_fw)
+# src/net/route.c: routes (docs/design/routing.md).
+add_executable(test_route test_route.c ${SOS_ROOT}/src/net/route.c ${SOS_ROOT}/src/net/fw.c ${SOS_ROOT}/src/net/prefix.c)
+target_include_directories(test_route PRIVATE ${SOS_ROOT}/src)
+add_test(NAME route COMMAND test_route)
 # src/net/fw_live.c: its rules in use, and changes on trial.
-add_executable(test_fw_live test_fw_live.c ${SOS_ROOT}/src/net/fw_live.c ${SOS_ROOT}/src/net/fw.c)
+add_executable(test_fw_live test_fw_live.c ${SOS_ROOT}/src/net/fw_live.c ${SOS_ROOT}/src/net/fw.c ${SOS_ROOT}/src/net/prefix.c)
 target_include_directories(test_fw_live PRIVATE ${SOS_ROOT}/src)
 add_test(NAME fw_live COMMAND test_fw_live)
 

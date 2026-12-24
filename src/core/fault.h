@@ -33,11 +33,14 @@ bool fault_last_stack_smash(void);
 //
 // While core 1's MPU is on (core/core1_mpu.h) a hard fault, a panic, a failed assertion or a failed
 // canary in the task's own code doesn't reset the chip: the task could only write its own memory.
+// Of a task that runs an unprivileged program (docs/design/native.md §4) only the program's faults are
+// contained: the runner beside it may write everything, and its own reset the chip.
 // The handler keeps the record below and stays in a loop, until core 0 finds it and resets core 1
 // (core1_poll()).
 
-// Core 0, before a task that may be contained starts: the stack it will run on.
-void fault_contain(const void *stack, size_t len);
+// Core 0, before a task that may be contained starts: the stack it will run on (for a program: the
+// memory its stack is in), and whether it runs a program.
+void fault_contain(const void *stack, size_t len, bool program);
 // Core 0: core 1 has faulted and waits in the handler. `f` is what is known of it.
 bool fault_contained(fault_info_t *f);
 // The panic's message in `f`, if it is a string in this image, else NULL.

@@ -1777,7 +1777,7 @@ calls every function with them, so rows are short, shared, missing or of mixed k
 is several arguments, and sizes and ranges reach the integers' ends. The sanitizers are the
 check: the results' bits are `test_lua_la`'s. `FLA_DEBUG=1` prints each operation and its error.
 
-`lua_bridge` runs core 0's side of a script (`src/lua/lua_host.c` and what it is made of) against a
+`lua_bridge` runs core 0's side of a script (`src/script/script_host.c` and what it is made of) against a
 core 1 that writes anything, at any moment, into what the two share: requests, payloads, the output
 and its index, and bytes that change while core 0 works. `tests/lua_service/` has that core 1 (`fake_core1.c`, the
 only code there that writes the shared state) and stand-ins for the shell, HTTP and the rest. The

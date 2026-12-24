@@ -3,7 +3,7 @@
 //
 // What a script started from a file is given before its first line: the words after its name
 // (`lua <file> <arg>...`, #1135) and its own directory on package.path (#1141). Core 0 packs the
-// words when the job starts (lua_host.c); core 1 unpacks them in the script's state
+// words when the job starts (script_args_pack(), script_opts.h); core 1 unpacks them in the script's state
 // (lua_core1.c). Plain C and the Lua C API, so it's tested on the host (tests/test_lua_script.c).
 
 #ifndef SOS_LUA_SCRIPT_H
@@ -13,11 +13,7 @@
 
 #include "lua.h"
 
-// Pack `n` words into `buf`, each with its NUL ("a\0b c\0\0" for {"a", "b c", ""}), and return
-// the bytes that takes: 0 for no words. With `buf` NULL it only counts.
-size_t lua_script_pack(char *buf, int n, char *const *words);
-
-// The words of a packed block (`len` bytes, as lua_script_pack() made it), for the script:
+// The words of a packed block (`len` bytes, as script_args_pack() made it), for the script:
 //   - the global `arg`: arg[0] is `path` (the script, as it was resolved), arg[1] ... the words;
 //   - pushed on the stack in order, for the main chunk's `...`.
 // Returns how many it pushed. All strings, an empty word included. Allocates, so it can raise
