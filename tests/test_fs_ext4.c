@@ -4458,7 +4458,7 @@ static void first_new_after_old(unsigned held, size_t more, bool aligned, unsign
     sync_groups_only();
     ext4_cache_trim("/", true);
     ext4_mem_set_budget(1u << 20);
-    hold_blocks(held, more / 512 & 1);
+    hold_blocks(held, false);
     ext4_mem_stats_t ms;
     ext4_mem_stats(&ms);
     ext4_mem_set_budget(more ? ms.now + more : 64u * 1024u);
