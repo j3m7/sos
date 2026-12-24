@@ -343,6 +343,15 @@ TEST(provisioning_is_cut) {
     CHECK(n >= 8);                      // two copies of two records, erased and written
 }
 
+static void make_newer(uint8_t *p) {
+    p[SETREC_OFF_FORMAT]++;
+    uint32_t crc = config_crc_update(0, p, SETREC_OFF_CRC);
+    crc = config_crc_update(crc, p + SETREC_HEADER, p[SETREC_OFF_LEN] |
+                                                        (size_t)p[SETREC_OFF_LEN + 1] << 8);
+    for (unsigned i = 0; i < 4; i++)
+        p[SETREC_OFF_CRC + i] = (uint8_t)(crc >> 8 * i);
+}
+
 // An unsealed record beside another owner's: it gets nothing of theirs (their password least of all).
 TEST(an_unsealed_record_beside_an_identity) {
     static uint8_t plain[SETREC_SECTOR];
@@ -357,6 +366,16 @@ TEST(an_unsealed_record_beside_an_identity) {
     CHECK(!strcmp(settings()->hostname, "fresh"));
     CHECK(memcmp(before, settings_owner_secret(), sizeof(before)));
     CHECK(!settings_console_has_password());
+
+    // Nor does one from newer firmware stand in the way.
+    setup();
+    for (unsigned copy = 0; copy < 2; copy++)
+        make_newer(sector(SETREC_IDENTITY, copy));
+    memcpy(sector(SETREC_SYSTEM, 0), plain, sizeof(plain));
+    restart();
+    CHECK(!strcmp(settings()->hostname, "fresh") && settings_has_owner_secret());
+    restart();
+    CHECK(!strcmp(settings()->hostname, "fresh") && settings_has_owner_secret());
 
     // A console-only board takes none.
     setup();
@@ -497,15 +516,8 @@ TEST(damage) {
 TEST(newer) {
     setup();
     // The header alone says it.
-    for (unsigned copy = 0; copy < 2; copy++) {
-        uint8_t *p = sector(SETREC_IDENTITY, copy);
-        p[SETREC_OFF_FORMAT]++;
-        uint32_t crc = config_crc_update(0, p, SETREC_OFF_CRC);
-        crc = config_crc_update(crc, p + SETREC_HEADER, p[SETREC_OFF_LEN] |
-                                                            (size_t)p[SETREC_OFF_LEN + 1] << 8);
-        for (unsigned i = 0; i < 4; i++)
-            p[SETREC_OFF_CRC + i] = (uint8_t)(crc >> 8 * i);
-    }
+    for (unsigned copy = 0; copy < 2; copy++)
+        make_newer(sector(SETREC_IDENTITY, copy));
     writes = 0;
     restart();
     CHECK_EQ(settings_record(SETREC_IDENTITY, NULL), SETREC_NEWER);
@@ -515,6 +527,38 @@ TEST(newer) {
     CHECK_EQ(writes, 0);
     CHECK(settings_reset());
     CHECK(!settings_set(rtc_offset, 1));
+}
+
+// Only the identity is gone: what it left can't be opened, and doesn't come back under the next.
+TEST(leftovers_without_an_identity) {
+    setup();
+    uint8_t one = 1;
+    CHECK(!settings_network_change(open_wg, &one));
+    memset(sector(SETREC_IDENTITY, 0), 0xff, SETREC_SECTOR);
+    memset(sector(SETREC_IDENTITY, 1), 0xff, SETREC_SECTOR);
+    writes = 0;
+    restart();
+    CHECK_EQ(writes, 0);
+    CHECK_EQ(settings_record(SETREC_SYSTEM, NULL), SETREC_UNTRIED);
+    CHECK_EQ(settings()->rtc_offset, 0);
+    CHECK_EQ(settings_network()->policies, 0);
+    CHECK(!settings_make_owner());
+    CHECK_EQ(sector(SETREC_SYSTEM, 0)[0], 0xff);
+    CHECK_EQ(sector(SETREC_NETWORK, 1)[0], 0xff);
+    CHECK(!settings_set(rtc_offset, 1));
+    restart();
+    CHECK_EQ(settings()->rtc_offset, 1);
+}
+
+// `setup` was cancelled: a damaged record is safe from other commands again.
+TEST(setup_is_cancelled) {
+    setup();
+    sector(SETREC_SYSTEM, 0)[40] ^= 1;
+    sector(SETREC_SYSTEM, 1)[40] ^= 1;
+    restart();
+    CHECK(!settings_setup_begin());
+    settings_setup_end();
+    REFUSED(settings_set(rtc_offset, 1), "damaged");
 }
 
 TEST(reset) {
@@ -541,4 +585,5 @@ TEST_MAIN(RUN(a_change_is_kept); RUN(a_refused_change_leaves_nothing); RUN(witho
           RUN(a_password_that_is_not_saved_is_not_asked_for); RUN(a_provisioned_board);
           RUN(provisioning_is_cut); RUN(an_unsealed_record_beside_an_identity);
           RUN(provisioned_but_no_random_numbers); RUN(on_trial_nothing_is_written);
-          RUN(old_contents); RUN(damage); RUN(newer); RUN(reset);)
+          RUN(old_contents); RUN(damage); RUN(newer);
+          RUN(leftovers_without_an_identity); RUN(setup_is_cancelled); RUN(reset);)
