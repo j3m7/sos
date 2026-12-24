@@ -1,0 +1,433 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Julio Martinez
+//
+// src/tls/tls.c itself, with the firmware's wolfSSL, over a TCP connection made up here, against
+// an OpenSSL server (tls_yield_server.c). What it is for: TLS_CLEAR, the state before the handshake
+// for STARTTLS (tls_opts_t.clear_first, docs/design/email.md §10.2). The clear calls work there and
+// nowhere else, the ordinary ones don't; anything the server sent after agreeing ends the
+// connection, whether it came before tls_start_tls() or after; the certificate is checked as on
+// any connection; the deadline and the memory reserve hold while in the clear.
+//
+// Ordinary TLS and plain connections go through the same file, so each has a test too.
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include <wolfssl/wolfcrypt/settings.h>
+#include <wolfssl/ssl.h>
+
+#include "lwip/dns.h"
+#include "lwip/tcp.h"
+#include "pico/cyw43_arch.h"
+#include "pico/time.h"
+#include "core/board.h"
+#include "core/cryptoheap.h"
+#include "core/heap.h"
+#include "core/heaptag.h"
+#include "core/log.h"
+#include "core/loopwake.h"
+#include "mail/starttls.h"
+#include "net/resolve.h"
+#include "net/wg.h"
+#include "time/timesync.h"
+#include "tls/certstore.h"
+#include "tls/tls.h"
+#include "tls/trust.h"
+#include "tls_yield_server.h"
+
+#include "test.h"
+
+// --- the board around it ------------------------------------------------------------------------
+
+static uint64_t now_us = 1000000;
+static int lock;
+static unsigned opening;                // heap_reserve_opening()'s last
+static yield_cert_t anchor;
+
+uint64_t time_us_64(void) { return now_us; }
+void cyw43_arch_lwip_begin(void) { lock++; }
+void cyw43_arch_lwip_end(void) { CHECK(lock > 0); lock--; }
+void loop_wake(uint32_t classes) { (void)classes; }
+void loop_due(uint64_t at_us) { (void)at_us; }
+bool board_radio_ok(void) { return true; }
+bool timesync_clock_set(void) { return true; }
+size_t heap_free(void) { return 300000; }
+size_t heap_largest_free(void) { return 200000; }
+void heap_reserve_opening(unsigned n) { opening = n; }
+int64_t cryptoheap_in_use(void) { return 0; }
+void cryptoheap_watch(cryptoheap_watch_fn fn) { (void)fn; }
+void log_msg(int priority, const char *fmt, ...) { (void)priority; (void)fmt; }
+void *heap_alloc(heap_tag_t tag, size_t n) { (void)tag; return malloc(n); }
+void *heap_zalloc(heap_tag_t tag, size_t n) { (void)tag; return calloc(1, n); }
+void *heap_zalloc_in(heap_tag_t tag, heap_class_t cls, size_t n) { (void)tag; (void)cls; return calloc(1, n); }
+void heap_release(heap_tag_t tag, void *p) { (void)tag; free(p); }
+
+int tls_trust_load(WOLFSSL_CTX *ctx, const uint8_t *extra, size_t extra_len, bool dates_ok,
+                   const char **what) {
+    (void)extra;
+    (void)extra_len;
+    (void)dates_ok;
+    (void)what;
+    static unsigned char der[4096];
+    int n = yield_cert_der(anchor, der, sizeof(der));
+    return wolfSSL_CTX_load_verify_buffer(ctx, der, n, WOLFSSL_FILETYPE_ASN1);
+}
+
+err_t net_resolve(const char *name, ip_addr_t *addr, dns_found_callback found, void *arg) {
+    (void)name;
+    (void)found;
+    (void)arg;
+    addr->addr = 0x0100007f;
+    return ERR_OK;
+}
+const char *net_resolve_refused(void) { return ""; }
+bool wg_covers(const ip_addr_t *a) { (void)a; return false; }
+size_t certstore_setup_cost(void) { return 0; }
+
+// --- one TCP connection --------------------------------------------------------------------------
+
+static struct {
+    struct tcp_pcb pcb;
+    bool used, closed;
+    void *arg;
+    tcp_recv_fn recv;
+    tcp_err_fn err;
+    tcp_connected_fn connected;
+    char out[65536];                    // what the client wrote, and how much the server has had
+    size_t out_len, out_taken;
+} tcp;
+
+#define LOCKED() CHECK(lock > 0)
+struct tcp_pcb *tcp_new_ip_type(u8_t type) {
+    (void)type;
+    LOCKED();
+    memset(&tcp, 0, sizeof(tcp));
+    tcp.used = true;
+    tcp.pcb.rcv_wnd = TCP_WND;
+    return &tcp.pcb;
+}
+void tcp_arg(struct tcp_pcb *p, void *arg) { (void)p; LOCKED(); tcp.arg = arg; }
+void tcp_recv(struct tcp_pcb *p, tcp_recv_fn f) { (void)p; LOCKED(); tcp.recv = f; }
+void tcp_sent(struct tcp_pcb *p, tcp_sent_fn f) { (void)p; (void)f; LOCKED(); }
+void tcp_err(struct tcp_pcb *p, tcp_err_fn f) { (void)p; LOCKED(); tcp.err = f; }
+void tcp_nagle_disable(struct tcp_pcb *p) { (void)p; LOCKED(); }
+void tcp_recved(struct tcp_pcb *p, u16_t len) { LOCKED(); p->rcv_wnd = (tcpwnd_size_t)(p->rcv_wnd + len); }
+u16_t tcp_sndbuf(const struct tcp_pcb *p) { (void)p; LOCKED(); return TCP_SND_BUF; }
+err_t tcp_output(struct tcp_pcb *p) { (void)p; LOCKED(); return ERR_OK; }
+void tcp_abort(struct tcp_pcb *p) { (void)p; LOCKED(); tcp.closed = true; }
+err_t tcp_close(struct tcp_pcb *p) { (void)p; LOCKED(); tcp.closed = true; return ERR_OK; }
+err_t tcp_connect(struct tcp_pcb *p, const ip_addr_t *a, u16_t port, tcp_connected_fn f) {
+    (void)p;
+    (void)a;
+    (void)port;
+    LOCKED();
+    tcp.connected = f;
+    return ERR_OK;
+}
+err_t tcp_write(struct tcp_pcb *p, const void *data, u16_t len, u8_t flags) {
+    (void)p;
+    LOCKED();
+    CHECK(flags & TCP_WRITE_FLAG_COPY);
+    CHECK(tcp.out_len + len <= sizeof(tcp.out));
+    memcpy(tcp.out + tcp.out_len, data, len);
+    tcp.out_len += len;
+    return ERR_OK;
+}
+u8_t pbuf_free(struct pbuf *p) { (void)p; return 1; }
+
+// The server's bytes arrive (in pieces that fit a pbuf).
+static void arrive(const void *data, size_t n) {
+    const char *d = data;
+    while (n) {
+        size_t k = n < 1000 ? n : 1000;
+        struct pbuf p = {.payload = (void *)(uintptr_t)d, .len = (u16_t)k, .tot_len = (u16_t)k};
+        CHECK(tcp.pcb.rcv_wnd >= k);
+        tcp.pcb.rcv_wnd = (tcpwnd_size_t)(tcp.pcb.rcv_wnd - k);
+        CHECK_EQ(tcp.recv(tcp.arg, &tcp.pcb, &p, ERR_OK), ERR_OK);
+        d += k;
+        n -= k;
+    }
+}
+static void say(const char *text) { arrive(text, strlen(text)); }
+static void fin(void) { tcp.recv(tcp.arg, &tcp.pcb, NULL, ERR_OK); }
+static void reset(void) {              // lwIP has freed the pcb: nothing is left to close
+    tcp.closed = true;
+    tcp.err(tcp.arg, ERR_RST);
+}
+
+// --- helpers -------------------------------------------------------------------------------------
+
+static const yield_cert_t chain[] = {Y_LEAF, Y_INTER2, Y_INTER1};
+static yield_server_t *srv;
+
+static tls_conn_t *open_clear(const char *host) {
+    tls_opts_t o = {.clear_first = true};
+    tls_conn_t *c = tls_open_ex(host, 587, &o, 20000, TLS_USER);
+    CHECK(c != NULL);
+    CHECK_EQ(tls_poll(c), TLS_CONNECTING);
+    tcp.connected(tcp.arg, &tcp.pcb, ERR_OK);
+    CHECK_EQ(tls_poll(c), TLS_CLEAR);
+    return c;
+}
+
+// Once around: what each side wrote reaches the other.
+static void pump(void) {
+    static char buf[16384];
+    if (tcp.out_taken < tcp.out_len) {
+        yield_server_give(srv, tcp.out + tcp.out_taken, (int)(tcp.out_len - tcp.out_taken));
+        tcp.out_taken = tcp.out_len;
+    }
+    yield_server_step(srv);
+    int room = tcp.pcb.rcv_wnd < 4000 ? (int)tcp.pcb.rcv_wnd : 4000;
+    int n = room ? yield_server_take(srv, buf, room) : 0;
+    if (n > 0)
+        arrive(buf, (size_t)n);
+}
+
+static tls_state_t handshake(tls_conn_t *c) {
+    tls_state_t st = tls_poll(c);
+    for (int i = 0; i < 200 && st == TLS_HANDSHAKE; i++) {
+        pump();
+        st = tls_poll(c);
+    }
+    return st;
+}
+
+static void close_it(tls_conn_t *c) {
+    tls_close(c);
+    CHECK_EQ(lock, 0);
+    CHECK_EQ(opening, 0);
+    CHECK(!tcp.used || tcp.closed || !tcp.arg);
+    if (srv)
+        yield_server_free(srv);
+    srv = NULL;
+}
+
+static void works(tls_conn_t *c) {
+    char buf[32];
+    CHECK_EQ(tls_write(c, "ping", 4), 4);
+    yield_server_give(srv, tcp.out + tcp.out_taken, (int)(tcp.out_len - tcp.out_taken));
+    tcp.out_taken = tcp.out_len;
+    CHECK_EQ(yield_server_recv(srv, buf, sizeof(buf)), 4);
+    CHECK_EQ(yield_server_send(srv, "pong"), 4);
+    static char rec[4096];
+    int n;
+    while ((n = yield_server_take(srv, rec, sizeof(rec))) > 0)
+        arrive(rec, (size_t)n);
+    n = 0;
+    for (int i = 0; i < 10 && n == 0; i++)
+        n = tls_read(c, buf, sizeof(buf));
+    CHECK_EQ(n, 4);
+    CHECK(!memcmp(buf, "pong", 4));
+}
+
+static int clear_rd(void *ctx, uint8_t *buf, size_t cap) { return tls_clear_read(ctx, buf, cap); }
+static int clear_wr(void *ctx, const uint8_t *buf, size_t n) { return tls_clear_write(ctx, buf, n); }
+
+// The clear part as the board runs it (mail/starttls.c), up to the server's agreement.
+static void agree(tls_conn_t *c) {
+    static starttls_t s;
+    mail_io_t io = {clear_rd, clear_wr, c};
+    starttls_start(&s, &io);
+    say("220 mx.example ESMTP\r\n");
+    CHECK_EQ(starttls_step(&s), STARTTLS_EHLO);
+    say("250-mx.example\r\n250 STARTTLS\r\n");
+    CHECK_EQ(starttls_step(&s), STARTTLS_ASKED);
+    say("220 go\r\n");
+    CHECK_EQ(starttls_step(&s), STARTTLS_GO);
+    static const char want[] = "EHLO [127.0.0.1]\r\nSTARTTLS\r\n";
+    CHECK_EQ(tcp.out_len, sizeof(want) - 1);
+    CHECK(!memcmp(tcp.out, want, sizeof(want) - 1));
+    tcp.out_taken = tcp.out_len;
+}
+
+// --- tests ---------------------------------------------------------------------------------------
+
+TEST(tls_from_the_start) {
+    srv = yield_server_new(chain, 3, false);
+    tls_conn_t *c = tls_open(YIELD_HOST, 465, NULL, 20000, TLS_USER);
+    CHECK_EQ(tls_poll(c), TLS_CONNECTING);
+    CHECK_EQ(opening, 1);
+    char b[8];
+    CHECK_EQ(tls_clear_read(c, b, sizeof(b)), -1);  // no clear part on this one
+    CHECK(!tls_start_tls(c));
+    tcp.connected(tcp.arg, &tcp.pcb, ERR_OK);
+    CHECK_EQ(tls_poll(c), TLS_HANDSHAKE);
+    CHECK_EQ(tls_clear_write(c, "x", 1), -1);
+    CHECK(!tls_start_tls(c));
+    tls_clear_fail(c, "no");
+    CHECK_EQ(handshake(c), TLS_READY);
+    CHECK_EQ(opening, 0);
+    works(c);
+    CHECK_EQ(tls_clear_read(c, b, sizeof(b)), -1);
+    CHECK_EQ(tls_clear_write(c, "x", 1), -1);
+    CHECK_EQ(tls_poll(c), TLS_READY);
+    close_it(c);
+}
+
+TEST(a_plain_connection) {
+    tls_opts_t o = {.clear_first = true};           // means nothing there
+    tls_conn_t *c = tls_open_plain("127.0.0.1", 80, &o, 20000, TLS_USER);
+    CHECK_EQ(tls_poll(c), TLS_CONNECTING);
+    tcp.connected(tcp.arg, &tcp.pcb, ERR_OK);
+    CHECK_EQ(tls_poll(c), TLS_READY);
+    CHECK(!tls_start_tls(c));
+    say("hi");
+    char b[8];
+    CHECK_EQ(tls_read(c, b, sizeof(b)), 2);
+    fin();
+    CHECK_EQ(tls_read(c, b, sizeof(b)), -1);
+    CHECK_EQ(tls_poll(c), TLS_CLOSED);
+    close_it(c);
+}
+
+TEST(starttls_then_tls) {
+    srv = yield_server_new(chain, 3, false);
+    tls_conn_t *c = open_clear(YIELD_HOST);
+    CHECK_EQ(opening, 1);                           // its handshake's memory stays reserved
+    CHECK(!tls_is_plain(c));
+    char b[8];
+    CHECK_EQ(tls_read(c, b, sizeof(b)), -1);        // the ordinary calls carry nothing yet
+    CHECK_EQ(tls_write(c, "secret", 6), -1);
+    CHECK_EQ(tcp.out_len, 0);
+    CHECK_EQ(tls_poll(c), TLS_CLEAR);
+    agree(c);
+    now_us += 500000;
+    CHECK(tls_start_tls(c));
+    CHECK_EQ((unsigned char)tcp.out[tcp.out_taken], 0x16);     // the hello, at once
+    CHECK_EQ(tls_clear_write(c, "x", 1), -1);       // and no way back
+    CHECK_EQ(tls_clear_read(c, b, sizeof(b)), -1);
+    CHECK_EQ(handshake(c), TLS_READY);
+    CHECK_EQ(opening, 0);
+    works(c);
+    close_it(c);
+}
+
+// The certificate is checked as anywhere else: an unknown root, another name.
+TEST(starttls_checks_the_certificate) {
+    srv = yield_server_new(chain, 3, false);
+    anchor = Y_ROOT_OTHER;
+    tls_conn_t *c = open_clear(YIELD_HOST);
+    agree(c);
+    CHECK(tls_start_tls(c));
+    CHECK_EQ(handshake(c), TLS_FAILED);
+    close_it(c);
+    anchor = Y_ROOT;
+    srv = yield_server_new(chain, 3, false);
+    c = open_clear("other.sos.example");
+    agree(c);
+    CHECK(tls_start_tls(c));
+    CHECK_EQ(handshake(c), TLS_FAILED);
+    CHECK(strstr(tls_error(c), "name") != NULL);
+    close_it(c);
+}
+
+// Text put in behind the server's agreement: there already when TLS is to begin, or a moment
+// later. Neither is ever read as the server's.
+TEST(text_after_the_agreement_ends_it) {
+    for (size_t n = 1; n < 40; n++) {
+        tls_conn_t *c = open_clear(YIELD_HOST);
+        agree(c);
+        arrive("250-mx.example\r\n250 AUTH PLAIN LOGIN\r\n    ", n);
+        size_t before = tcp.out_len;
+        CHECK(!tls_start_tls(c));
+        CHECK_EQ(tls_poll(c), TLS_FAILED);
+        CHECK(strstr(tls_error(c), "after agreeing to TLS") != NULL);
+        CHECK_EQ(tcp.out_len, before);              // not even a hello
+        char b[8];
+        CHECK_EQ(tls_read(c, b, sizeof(b)), -1);
+        close_it(c);
+    }
+    srv = yield_server_new(chain, 3, false);
+    tls_conn_t *c = open_clear(YIELD_HOST);
+    agree(c);
+    CHECK(tls_start_tls(c));
+    say("250-mx.example\r\n250 AUTH PLAIN LOGIN\r\n");
+    CHECK_EQ(handshake(c), TLS_FAILED);
+    char b[8];
+    CHECK_EQ(tls_read(c, b, sizeof(b)), -1);
+    close_it(c);
+}
+
+TEST(the_clear_part_ends_in_time) {
+    tls_conn_t *c = open_clear(YIELD_HOST);
+    now_us += 19 * 1000000ull;
+    CHECK_EQ(tls_poll(c), TLS_CLEAR);
+    say("2");                                       // a byte now and then doesn't help
+    now_us += 1000001;
+    CHECK_EQ(tls_poll(c), TLS_FAILED);
+    CHECK(!strcmp(tls_error(c), "asking for TLS (STARTTLS) timed out"));
+    CHECK_EQ(opening, 0);
+    CHECK_EQ(tls_clear_write(c, "x", 1), -1);
+    CHECK(!tls_start_tls(c));
+    close_it(c);
+
+    srv = yield_server_new(chain, 3, false);        // the one deadline covers the handshake too
+    c = open_clear(YIELD_HOST);
+    agree(c);
+    now_us += 15 * 1000000ull;
+    CHECK(tls_start_tls(c));
+    now_us += 6 * 1000000ull;
+    CHECK_EQ(tls_poll(c), TLS_FAILED);
+    CHECK(!strcmp(tls_error(c), "TLS handshake timed out"));
+    close_it(c);
+}
+
+TEST(a_server_that_leaves_in_the_clear) {
+    char b[8];
+    tls_conn_t *c = open_clear(YIELD_HOST);
+    say("22");
+    fin();
+    CHECK_EQ(tls_clear_read(c, b, sizeof(b)), 2);   // what came before it first
+    CHECK_EQ(tls_clear_read(c, b, sizeof(b)), -1);
+    CHECK_EQ(tls_poll(c), TLS_FAILED);              // not TLS_CLOSED: nothing ended cleanly
+    CHECK(strstr(tls_error(c), "before TLS began") != NULL);
+    close_it(c);
+    c = open_clear(YIELD_HOST);
+    reset();
+    CHECK_EQ(tls_clear_read(c, b, sizeof(b)), -1);
+    CHECK_EQ(tls_poll(c), TLS_FAILED);
+    close_it(c);
+    c = open_clear(YIELD_HOST);
+    reset();
+    CHECK_EQ(tls_clear_write(c, "x", 1), -1);
+    CHECK_EQ(tls_poll(c), TLS_FAILED);
+    close_it(c);
+    c = open_clear(YIELD_HOST);                     // closed between the agreement and the hello
+    agree(c);
+    fin();
+    tls_start_tls(c);
+    CHECK_EQ(tls_poll(c), TLS_FAILED);
+    close_it(c);
+    c = open_clear(YIELD_HOST);
+    tls_clear_fail(c, "the server doesn't offer TLS");
+    CHECK_EQ(tls_poll(c), TLS_FAILED);
+    CHECK(!strcmp(tls_error(c), "the server doesn't offer TLS"));
+    CHECK_EQ(opening, 0);
+    close_it(c);
+}
+
+// The checks before a TLS connection hold for this kind too.
+TEST(an_ip_address_is_refused) {
+    tls_opts_t o = {.clear_first = true};
+    tls_conn_t *c = tls_open_ex("192.0.2.1", 587, &o, 20000, TLS_USER);
+    CHECK_EQ(tls_poll(c), TLS_FAILED);
+    CHECK(!strcmp(tls_error(c), TLS_IP_HOST));
+    tcp.used = false;
+    close_it(c);
+}
+
+TEST_MAIN(
+    yield_chain_make();
+    anchor = Y_ROOT;
+    tls_init();
+    RUN(tls_from_the_start);
+    RUN(a_plain_connection);
+    RUN(starttls_then_tls);
+    RUN(starttls_checks_the_certificate);
+    RUN(text_after_the_agreement_ends_it);
+    RUN(the_clear_part_ends_in_time);
+    RUN(a_server_that_leaves_in_the_clear);
+    RUN(an_ip_address_is_refused);
+)

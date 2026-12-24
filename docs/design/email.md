@@ -380,7 +380,7 @@ only the lookup scan is left (#357).
 
 ## 10. STARTTLS: study (2026-12-24)
 
-Status: a proposal; no code before the user decides (§10.7).
+Status: approved 2026-12-24, both steps (§10.7). Step 1 is written; nothing uses it before step 2.
 
 **In short:** worth doing for sending (SMTP, port 587), not for reading (IMAP, port 143). The
 reason is iCloud, which D1 lists as supported: its server takes mail only on 587, so an iCloud
@@ -495,9 +495,8 @@ answer. That gives an error, as blocking the port would.
   behind the `220`, in the same packet and in the next; a reply cut at every byte; a line without
   an end; a stall in each state. After each failure: no byte of the user name or password was
   written.
-- **A real TLS server on the host** for `tls.c`'s part. Its connection code is built only for the
-  board today, so the test covers the module with wolfSSL on both ends, and the board runs cover
-  `tls.c` itself.
+- **A real TLS server on the host** for `tls.c`'s part: `tests/test_tls_conn.c` runs `tls.c` itself,
+  with the firmware's wolfSSL, over a TCP connection made up in the test, against OpenSSL.
 - **Fuzzing:** a new fuzzer for the clear conversation; `fuzz_smtp_session` also starts at `EHLO`;
   `fuzz_mail_account` gets the new line.
 - **Board runs, both boards:** `smtp.gmail.com:587` with the test account that exists: the same
@@ -514,7 +513,10 @@ answer. That gives an error, as blocking the port would.
 Independent of these, and small: `mail add` could offer to save an account whose SMTP login fails
 for reading only. Not proposed here; with step 2 iCloud no longer needs it.
 
-### 10.7 To decide
+### 10.7 Decided
+
+The user agreed with the recommendations on 2026-12-24: yes to 1, no to 2. For the board runs there
+is a private server with STARTTLS besides Gmail; 3 is open.
 
 1. Build STARTTLS for SMTP as above? Recommended: yes, both steps. The alternative is to take
    iCloud out of D1 and the manual.

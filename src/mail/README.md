@@ -382,6 +382,16 @@ to the transport; `fuzz_mail_session` checks that, and that they go out at most 
 the AUTHENTICATE exchange, whatever the server sends. Server texts it keeps (errors, `[ALERT]`)
 are printable ASCII only.
 
+## `starttls.c`: asking for TLS in the clear (pure C, host tested, fuzzed)
+
+The whole conversation before TLS on port 587 ([docs/design/email.md](../../docs/design/email.md)
+§10): the greeting, `EHLO [127.0.0.1]`, `STARTTLS`, the server's 220. It writes those two fixed
+lines and nothing else, and it isn't given the account, so it can't leak it. No `STARTTLS` offered,
+any other answer, or a byte behind an answer ends it: there is no login without TLS. It has no
+clock; the connection's timeout covers it. `smtp_start_greeted()` then starts `smtp.c` from zero with
+a new `EHLO`, inside TLS. `test_starttls`, `fuzz_starttls`. Not used, and not in the firmware, until
+accounts have the setting.
+
 ## `smtp.c`, `smtp_reply.c`: sending (pure C, host tested, fuzzed; phase 4a)
 
 One SMTP submission session (docs/design/email-send.md §5.1) over `mail_io_t`, implicit TLS on

@@ -63,6 +63,15 @@ trust anchor for this connection only (copied; `trust.c`), and a callback that g
 the server sent, once, from the verify callback before wolfSSL's verdict. `tls roots add` uses
 the last two (docs/design/tls-roots-add.md §4.1, §4.3).
 
+With `opts.clear_first` the connection stops in `TLS_CLEAR` between `TLS_CONNECTING` and
+`TLS_HANDSHAKE`, for a protocol that asks for TLS in the clear (STARTTLS,
+[docs/design/email.md](../../docs/design/email.md) §10; nothing uses it yet). `tls_clear_read()` and
+`tls_clear_write()` work in that state only, `tls_read()` and `tls_write()` don't, so nothing meant
+for TLS can go out before it. `tls_start_tls()` begins the handshake, and refuses if the server has
+sent anything that wasn't read; `tls_clear_fail()` ends the connection with the caller's reason. The
+timeout and the memory kept for the handshake cover this state too. `tests/test_tls_conn.c` runs
+`tls.c` itself against an OpenSSL server, over a TCP connection made up in the test.
+
 `tls_open_plain(host, port, timeout_ms, use)` is the same connection without wolfSSL: it goes from
 `TLS_CONNECTING` straight to `TLS_READY`, and `tls_read()`/`tls_write()` move the TCP payload as
 it is, with the same ring buffer and window (`tcp_recved()` only as the caller reads). With the

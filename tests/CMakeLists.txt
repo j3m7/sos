@@ -541,6 +541,11 @@ add_executable(test_smtp test_smtp.c smtp_fake_server.c ${SOS_ROOT}/src/mail/smt
     ${SOS_ROOT}/src/mail/smtp_reply.c ${SOS_ROOT}/src/mail/mime_enc.c)
 target_include_directories(test_smtp PRIVATE ${SOS_ROOT}/src)
 add_test(NAME smtp COMMAND test_smtp)
+# src/mail/starttls.c: asking for TLS in the clear, and smtp.c after it (email.md §10).
+add_executable(test_starttls test_starttls.c smtp_fake_server.c ${SOS_ROOT}/src/mail/starttls.c
+    ${SOS_ROOT}/src/mail/smtp.c ${SOS_ROOT}/src/mail/smtp_reply.c ${SOS_ROOT}/src/mail/mime_enc.c)
+target_include_directories(test_starttls PRIVATE ${SOS_ROOT}/src)
+add_test(NAME starttls COMMAND test_starttls)
 add_executable(test_mail_state test_mail_state.c ${SOS_ROOT}/src/mail/state.c)
 target_include_directories(test_mail_state PRIVATE ${SOS_ROOT}/src)
 add_test(NAME mail_state COMMAND test_mail_state)
@@ -1722,6 +1727,17 @@ if (EXISTS ${WOLFSSL_ROOT}/wolfcrypt/src/aes.c AND EXISTS ${WOLFSSH_ROOT}/src/in
         target_include_directories(test_tls_yield PRIVATE ${SOS_ROOT}/src)
         target_link_libraries(test_tls_yield PRIVATE wolfssl_host OpenSSL::SSL OpenSSL::Crypto)
         add_test(NAME tls_yield COMMAND test_tls_yield)
+        # src/tls/tls.c itself over a made-up TCP connection: the clear part before the handshake
+        # (STARTTLS, docs/design/email.md §10.2), ordinary TLS and plain connections.
+        add_executable(test_tls_conn test_tls_conn.c tls_yield_server.c ${SOS_ROOT}/src/tls/tls.c
+            ${SOS_ROOT}/src/tls/tls_errtext.c ${SOS_ROOT}/src/tls/tls_versions.c
+            ${SOS_ROOT}/src/tls/tls_admit.c ${SOS_ROOT}/src/time/timeconv.c
+            ${SOS_ROOT}/src/time/timetrust.c ${SOS_ROOT}/src/ssh/pico-sshd/ringbuffer.c
+            ${SOS_ROOT}/src/mail/starttls.c ${SOS_ROOT}/src/mail/smtp_reply.c)
+        target_include_directories(test_tls_conn PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs/tls_conn
+            ${CMAKE_CURRENT_SOURCE_DIR}/stubs/lwip_fake ${SOS_ROOT}/src ${SOS_ROOT}/src/ssh/pico-sshd/include)
+        target_link_libraries(test_tls_conn PRIVATE wolfssl_host OpenSSL::SSL OpenSSL::Crypto)
+        add_test(NAME tls_conn COMMAND test_tls_conn)
         # KeyUpdate requests while the client can't send (wolfssl-*-keyupdate.patch).
         add_executable(test_tls_keyupdate test_tls_keyupdate.c tls_yield_server.c)
         target_link_libraries(test_tls_keyupdate PRIVATE wolfssl_host OpenSSL::SSL OpenSSL::Crypto)
@@ -2699,6 +2715,7 @@ sos_fuzz(mail_draft ${SOS_ROOT}/src/mail/draft.c ${SOS_ROOT}/src/mail/message.c
     ${SOS_ROOT}/src/mail/mime_enc.c ${SOS_ROOT}/src/time/timeconv.c)
 sos_fuzz(mail_reply ${MAIL_REPLY_SOURCES})
 sos_fuzz(smtp_reply ${SOS_ROOT}/src/mail/smtp_reply.c)
+sos_fuzz(starttls ${SOS_ROOT}/src/mail/starttls.c ${SOS_ROOT}/src/mail/smtp_reply.c)
 sos_fuzz(smtp_session ${SOS_ROOT}/src/mail/smtp.c ${SOS_ROOT}/src/mail/smtp_reply.c
     ${SOS_ROOT}/src/mail/mime_enc.c)
 sos_fuzz(mail_header ${SOS_ROOT}/src/mail/header.c ${SOS_ROOT}/src/time/timeconv.c)
