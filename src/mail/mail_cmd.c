@@ -27,6 +27,7 @@
 #include "mail/answered.h"
 #include "mail/change.h"
 #include "mail/folder.h"
+#include "mail/folderlist.h"
 #include "mail/mail_owner.h"
 #include "mail/mail_read.h"
 #include "mail/mail_save.h"
@@ -325,7 +326,8 @@ static void claim_state(shell_t *sh, const mail_ref_t *ref, const mail_account_t
             bool state = n > 6 && !strcmp(name + n - 6, ".state");
             bool index = (n > 4 && !strcmp(name + n - 4, ".idx")) ||  // its summaries (#961)
                          (n > 8 && !strcmp(name + n - 8, ".idx.new"));
-            if (w->st.kind == FS_KIND_DIR || !(state || index || !strcmp(name, "folders")))
+            if (w->st.kind == FS_KIND_DIR || !(state || index || !strcmp(name, "folders") ||
+                                                !strcmp(name, MAIL_FLIST_NAME)))
                 continue;
             int pn = snprintf(w->path, sizeof(w->path), "%s/%s", w->dir, name);
             if (pn < 0 || (size_t)pn >= sizeof(w->path))
@@ -1308,6 +1310,100 @@ static void sync_trash_and_targets(shell_t *sh, login_job_t *j, sync_work_t *w) 
             w->targets[i] = NULL;
 }
 
+// LIST's answer kept on the card for the reader's folder browser (folderlist.h), staged and only
+// when it differs from the file there. Every card call as the account's owner. A failure costs the
+// browser its news, not the sync: one line in the log.
+typedef struct {
+    fs_file_t f;
+    stage_t stage;
+    char path[MAIL_SYNC_PATH_MAX];
+    char line[MAIL_FLIST_LINE_MAX];
+    char have[MAIL_FLIST_LINE_MAX];
+    char out[1024];                         // the staged file's writes, gathered
+    size_t used;
+} flist_work_t;
+
+// Line i of the file for this LIST: the header, a line a folder (0 bytes for one it leaves out),
+// and at fs->n + 1 the mark that the server has more, if any was left out.
+static size_t flist_line(const folders_t *fs, unsigned i, char out[MAIL_FLIST_LINE_MAX]) {
+    if (i > fs->n) {
+        bool more = fs->dropped != 0;
+        for (unsigned k = 1; !more && k <= fs->n; k++)
+            more = flist_line(fs, k, out) == 0;
+        memcpy(out, MAIL_FLIST_MORE, sizeof(MAIL_FLIST_MORE) - 1);
+        return more ? sizeof(MAIL_FLIST_MORE) - 1 : 0;
+    }
+    if (i == 0) {
+        memcpy(out, MAIL_FLIST_HEADER, sizeof(MAIL_FLIST_HEADER) - 1);
+        return sizeof(MAIL_FLIST_HEADER) - 1;
+    }
+    const folder_t *f = &fs->f[i - 1];
+    return f->cut ? 0 : mail_flist_line(out, f->attrs, f->delim, fs->names + f->off, f->len);
+}
+
+static bool flist_same(const fs_cred_t *who, const folders_t *fs, flist_work_t *w) {
+    if (fs_open(&w->f, who, w->path, FS_O_READ) != FS_OK)
+        return false;
+    uint64_t total = 0;
+    bool same = true;
+    for (unsigned i = 0; same && i <= fs->n + 1; i++) {
+        size_t n = flist_line(fs, i, w->line), got = 0;
+        same = !n || (fs_read(&w->f, w->have, n, &got) == FS_OK && got == n &&
+                      !memcmp(w->have, w->line, n));
+        total += n;
+    }
+    same = same && fs_size(&w->f) == total;
+    fs_close(&w->f);
+    return same;
+}
+
+static fs_err_t flist_flush(flist_work_t *w) {
+    size_t wrote = 0;
+    fs_err_t err = w->used ? fs_write(&w->stage.f, w->out, w->used, &wrote) : FS_OK;
+    if (err == FS_OK && wrote != w->used)
+        err = FS_NOSPC;
+    w->used = 0;
+    return err;
+}
+
+static __attribute__((noinline)) void sync_keep_list(const login_job_t *j, const sync_work_t *sw) {
+    const folders_t *fs = sw->fs;
+    // Small (3 KB) and for the call only: no reserve kept, as the connection, still open, is in the
+    // room it was counted in (claim_work_t).
+    flist_work_t *w = heap_alloc_in(HEAP_MAIL, HEAP_FAST, sizeof(*w));
+    fs_err_t err = FS_OK;
+    if (w) {
+        w->used = 0;
+        if (!mail_path(MAIL_P_STATE, &j->ref, NULL, w->path, sizeof(w->path)))
+            err = FS_NAMETOOLONG;
+        else
+            err = mail_make_dirs(sw->who, w->path);
+        if (err == FS_OK &&
+            !mail_path(MAIL_P_STATE, &j->ref, MAIL_FLIST_NAME, w->path, sizeof(w->path)))
+            err = FS_NAMETOOLONG;
+        if (err == FS_OK && !flist_same(sw->who, fs, w) &&
+            (err = stage_open(&w->stage, sw->who, w->path)) == FS_OK) {
+            for (unsigned i = 0; err == FS_OK && i <= fs->n + 1; i++) {
+                size_t n = flist_line(fs, i, w->line);
+                if (n > sizeof(w->out) - w->used)
+                    err = flist_flush(w);
+                memcpy(w->out + w->used, w->line, n);
+                w->used += n;
+            }
+            if (err == FS_OK)
+                err = flist_flush(w);
+            if (err == FS_OK)
+                err = stage_commit(&w->stage);
+            else
+                stage_abort(&w->stage);
+        }
+    }
+    heap_release(HEAP_MAIL, w);
+    if (!w || err != FS_OK)
+        log_msg(SOS_LOG_DAEMON | SOS_LOG_WARNING, "mail: sync %s: the folder list isn't saved: %s",
+                j->a.name, w ? fs_strerror(err) : "out of memory");
+}
+
 // Whether `sync <folder>` names this folder: its server name, its shown name, or INBOX.
 static __attribute__((noinline)) bool only_matches(const char *only, const char *name,
                                                    size_t len) {
@@ -1548,6 +1644,7 @@ static bool sync_work(shell_t *sh, login_job_t *j) {
             fail(sh, "mail sync", j->a.name, "the card changed during the sync");
             return true;
         }
+        sync_keep_list(j, w);
         sync_trash_and_targets(sh, j, w);
         sync_choose(sh, j, w);
         if (w->failed || !sync_take_block(sh, j, w))

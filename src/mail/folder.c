@@ -97,6 +97,50 @@ const char *mail_folder_map(const char *name, size_t n, char delim, char *out, s
     return bad;
 }
 
+static int hex_value(char c) {
+    return c >= '0' && c <= '9' ? c - '0' : c >= 'A' && c <= 'F' ? c - 'A' + 10 : -1;
+}
+
+bool mail_folder_unmap(const char *mapped, char *out, size_t cap) {
+    if (cap == 0)
+        return false;
+    out[0] = '\0';
+    buf_t b = {out, cap, 0, false};
+    if (!mapped[0]) {
+        for (const char *p = "INBOX"; *p; p++)
+            put(&b, *p);
+    } else if (mapped[0] != '.') {
+        return false;
+    }
+    bool level = false;                         // the level so far has a character
+    for (const char *p = mapped[0] ? mapped + 1 : mapped; *p; p++) {
+        if (*p == '.') {
+            if (!level)
+                break;
+            put(&b, '/');
+            level = false;
+            continue;
+        }
+        char c = *p;
+        if (c == '%') {
+            int hi = hex_value(p[1]), lo = hi < 0 ? -1 : hex_value(p[2]);
+            if (lo < 0 || (hi | lo) == 0) {     // not two digits, or a NUL
+                level = false;
+                break;
+            }
+            c = (char)(hi << 4 | lo);
+            p += 2;
+        }
+        put(&b, c);
+        level = true;
+    }
+    if (b.full || (mapped[0] && !level)) {
+        out[0] = '\0';
+        return false;
+    }
+    return true;
+}
+
 static bool pickable(const mail_list_entry_t *e) {
     return e->len && !(e->attrs & (IMAP_LIST_NOSELECT | IMAP_LIST_NONEXISTENT)) &&
            !memchr(e->name, '\r', e->len) && !memchr(e->name, '\n', e->len) &&

@@ -1758,6 +1758,20 @@ target_include_directories(test_sd_write_retry PRIVATE ${CMAKE_CURRENT_BINARY_DI
     ${SDCARD_DIR}/include)
 add_test(NAME sd_write_retry COMMAND test_sd_write_retry)
 
+# The library's sd_card_spi.c and sd_spi.c whole, over a card that sees every byte of the SPI: what
+# is left after a block of a write is abandoned part way, and after a board reset inside one (#1118).
+# -funsigned-char: as on ARM (sd_wait_ready() compares a plain char with 0xFF).
+add_executable(test_sd_recover test_sd_recover.c ${SDCARD_SPI_C}
+    ${SDCARD_DIR}/sd_driver/SPI/sd_spi.c ${SDCARD_DIR}/sd_driver/sd_timeouts.c
+    ${SDCARD_DIR}/src/crc.c ${SDCARD_DIR}/src/util.c)
+target_include_directories(test_sd_recover SYSTEM PRIVATE stubs/sdspi
+    ${SDCARD_DIR}/sd_driver ${SDCARD_DIR}/sd_driver/SPI ${SDCARD_DIR}/include)
+set_source_files_properties(${SDCARD_SPI_C} ${SDCARD_DIR}/sd_driver/SPI/sd_spi.c
+    ${SDCARD_DIR}/sd_driver/sd_timeouts.c ${SDCARD_DIR}/src/crc.c ${SDCARD_DIR}/src/util.c
+    PROPERTIES COMPILE_OPTIONS "-w;-funsigned-char")
+target_compile_definitions(test_sd_recover PRIVATE USE_DBG_PRINTF=1)
+add_test(NAME sd_recover COMMAND test_sd_recover)
+
 # The library's read entry, sd_read_blocks(), cut out the same way (SOS's change: a multi-block
 # read never takes in the card's last sector, #1293), run by tests/test_sd_read_end.c against a
 # card whose read-ahead past its end spoils the stop, as dev-3's SDU1 does.
@@ -1861,6 +1875,11 @@ add_executable(test_mail_folder test_mail_folder.c ${SOS_ROOT}/src/mail/folder.c
     ${SOS_ROOT}/src/mail/mutf7.c ${SOS_ROOT}/src/shell/termtext.c ${SOS_ROOT}/src/files/path.c)
 target_include_directories(test_mail_folder PRIVATE ${SOS_ROOT}/src)
 add_test(NAME mail_folder COMMAND test_mail_folder)
+
+# src/mail/folderlist.c: the server's folders kept on the card (mail-reader-2.md §2).
+add_executable(test_mail_folderlist test_mail_folderlist.c ${SOS_ROOT}/src/mail/folderlist.c)
+target_include_directories(test_mail_folderlist PRIVATE ${SOS_ROOT}/src)
+add_test(NAME mail_folderlist COMMAND test_mail_folderlist)
 # src/mail/sync.c: a folder synced end to end, a small IMAP server (mail_fake_server.c) and a
 # card through the file layer: its card in memory (FS_MEM_SRC, room for 1024 entries), and over
 # ext4 as its twin, which also cuts the power after each write the card takes
@@ -1910,6 +1929,7 @@ add_test(NAME mailbox COMMAND test_mailbox)
 set(MAIL_READER_SOURCES test_mail_reader.c stub_version.c ${SOS_ROOT}/src/core/version_text.c
     ${SOS_ROOT}/src/mail/reader.c ${SOS_ROOT}/src/mail/mailbox.c ${SOS_ROOT}/src/mail/change.c
     ${SOS_ROOT}/src/mail/state.c ${SOS_ROOT}/src/mail/maildir.c ${SOS_ROOT}/src/mail/folder.c
+    ${SOS_ROOT}/src/mail/folderlist.c ${SOS_ROOT}/src/mail/browse.c
     ${SOS_ROOT}/src/mail/mutf7.c ${SOS_ROOT}/src/mail/mail_read.c ${SOS_ROOT}/src/mail/mime_view.c
     ${SOS_ROOT}/src/mail/mime_parse.c ${SOS_ROOT}/src/mail/mime_html.c ${MAIL_SUMMARY_SOURCES}
     ${SOS_ROOT}/src/files/stage.c
@@ -1938,6 +1958,7 @@ add_executable(test_mail_reader ${MAIL_READER_SOURCES})
 target_include_directories(test_mail_reader PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${CMAKE_CURRENT_SOURCE_DIR}/stubs_mail ${SOS_ROOT}/src
     ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(test_mail_reader PRIVATE wolfcrypt_host)
+target_link_options(test_mail_reader PRIVATE -Wl,--wrap=heap_alloc_in)    # no memory for a lookup
 target_compile_definitions(test_mail_reader PRIVATE FS_MEM_ENTRIES=1024)
 add_test(NAME mail_reader COMMAND test_mail_reader)
 # And over a PSRAM pool, as the Plus 2 W builds it (ext4, HEAP_BULK file buffers in the pool).
@@ -1945,6 +1966,7 @@ add_executable(test_mail_reader_psram ${MAIL_READER_SOURCES} ${SOS_PSHEAP_SRC})
 target_include_directories(test_mail_reader_psram PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${CMAKE_CURRENT_SOURCE_DIR}/stubs_mail ${SOS_ROOT}/src
     ${SOS_ROOT}/lib/tlsf ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(test_mail_reader_psram PRIVATE wolfcrypt_host)
+target_link_options(test_mail_reader_psram PRIVATE -Wl,--wrap=heap_alloc_in)    # no memory for a lookup
 target_compile_definitions(test_mail_reader_psram PRIVATE SOS_PSHEAP_RESET=1 SOS_MAIL_PSRAM=1
     FS_MEM_ENTRIES=1024)
 set_target_properties(test_mail_reader_psram PROPERTIES SOS_BOARD_PLUS2 ON)
@@ -1964,7 +1986,7 @@ add_test(NAME mail_outbox COMMAND test_mail_outbox)
 # and the fake servers (#516).
 set(MAIL_ALL_SOURCES ${SOS_ROOT}/src/mail/mail_cmd.c ${SOS_ROOT}/src/mail/mail_send.c
     ${SOS_ROOT}/src/mail/mail_read.c)
-foreach(f account answered change draft folder header imap_cmd imap_parse maildir mail_owner mailpath mail_save
+foreach(f account answered change draft folder folderlist header imap_cmd imap_parse maildir mail_owner mailpath mail_save
         message mime_b64 mime_cs mime_enc mime_hdr mime_html mime_parse mime_qp
         mime_view mutf7 outbox reply reply_mark session smtp smtp_reply state store summary sync
         index)
@@ -2431,6 +2453,8 @@ sos_fuzz(mail_folder ${SOS_ROOT}/src/mail/folder.c ${SOS_ROOT}/src/mail/mutf7.c 
 sos_fuzz(mail_pick ${SOS_ROOT}/src/mail/folder.c ${SOS_ROOT}/src/mail/mutf7.c ${SOS_ROOT}/src/shell/termtext.c
     ${SOS_ROOT}/src/files/path.c)
 sos_fuzz(mail_state ${SOS_ROOT}/src/mail/state.c)
+sos_fuzz(mail_folderlist ${SOS_ROOT}/src/mail/folderlist.c ${SOS_ROOT}/src/mail/folder.c
+    ${SOS_ROOT}/src/mail/mutf7.c ${SOS_ROOT}/src/shell/termtext.c ${SOS_ROOT}/src/files/path.c)
 # src/mail/sync.c against a hostile server (mail_fake_server.c, #430), through the file layer on
 # its card in memory (FS_MEM_SRC, room for 256 entries); on ext4 itself, test_mail_sync's twin.
 sos_fuzz(mail_sync ${CMAKE_CURRENT_SOURCE_DIR}/mail_fake_server.c ${SOS_ROOT}/src/mail/sync.c
