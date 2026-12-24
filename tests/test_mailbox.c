@@ -159,7 +159,7 @@ static size_t columns(const char *s) {
 
 // --- the row map ---------------------------------------------------------------------------------
 
-TEST(rows_are_the_stored_and_deleted_not_the_moved) {
+TEST(rows_are_the_stored_the_deleted_and_the_moved) {
     fresh();
     reset_lists();
     rec(1, MAIL_REC_STORED, IMAP_FLAG_SEEN);
@@ -176,22 +176,25 @@ TEST(rows_are_the_stored_and_deleted_not_the_moved) {
     CHECK_EQ(open_box(), MAILBOX_OK);
     CHECK_EQ(mailbox_status(mb), MAILBOX_OK);
     CHECK_EQ(mailbox_uidvalidity(mb), UV);
-    CHECK_EQ(mailbox_rows(mb), 5);
-    const uint32_t want[] = {8, 5, 3, 2, 1};
-    for (size_t i = 0; i < 5; i++) {
+    CHECK_EQ(mailbox_rows(mb), 6);
+    const uint32_t want[] = {8, 5, 4, 3, 2, 1};
+    for (size_t i = 0; i < 6; i++) {
         CHECK_EQ(mailbox_uid(mb, i), want[i]);
         size_t row = 99;
         CHECK(mailbox_find(mb, want[i], &row) && row == i);
     }
-    CHECK_EQ(mailbox_uid(mb, 5), 0);
+    CHECK_EQ(mailbox_uid(mb, 6), 0);
     size_t row = 0;
-    CHECK(!mailbox_find(mb, 4, &row) && !mailbox_find(mb, 6, &row) && !mailbox_find(mb, 7, &row));
+    CHECK(!mailbox_find(mb, 6, &row) && !mailbox_find(mb, 7, &row));
     CHECK(!mailbox_find(mb, 9, &row) && !mailbox_find(mb, 0, &row));
-    // 8 stored, 5 due, 3 deleted, 2 header only, 1 stored.
+    // 8 stored, 5 due, 4 moved, 3 deleted, 2 header only, 1 stored.
     CHECK(mailbox_on_card(mb, 0) && !mailbox_on_card(mb, 1) && !mailbox_on_card(mb, 2));
-    CHECK(mailbox_on_card(mb, 3) && mailbox_on_card(mb, 4));
-    CHECK(!mailbox_deleted(mb, 0) && !mailbox_deleted(mb, 1) && mailbox_deleted(mb, 2));
-    CHECK(!mailbox_header_only(mb, 0) && !mailbox_header_only(mb, 2) && mailbox_header_only(mb, 3));
+    CHECK(!mailbox_on_card(mb, 3) && mailbox_on_card(mb, 4) && mailbox_on_card(mb, 5));
+    CHECK(!mailbox_deleted(mb, 0) && !mailbox_deleted(mb, 2) && mailbox_deleted(mb, 3));
+    CHECK(!mailbox_moved(mb, 1) && mailbox_moved(mb, 2) && !mailbox_moved(mb, 3));
+    CHECK((mailbox_attr(mb, 2) & LIST_DIM) && strncmp(text(2, 100), "N  M", 4) == 0);
+    CHECK_EQ(mailbox_first_unread(mb), 1);
+    CHECK(!mailbox_header_only(mb, 0) && !mailbox_header_only(mb, 3) && mailbox_header_only(mb, 4));
     CHECK_EQ(mailbox_flags(mb, 0), IMAP_FLAG_SEEN | IMAP_FLAG_ANSWERED);
     CHECK_EQ(mailbox_flags(mb, 1), IMAP_FLAG_FLAGGED);
     CHECK_EQ(mailbox_flags(mb, 9), 0);
@@ -301,9 +304,8 @@ TEST(uid_to_row_after_rows_came_and_went) {
     CHECK(mailbox_find(mb, 50, &row) && row == 5);
     CHECK(mailbox_find(mb, 10, &row) && row == 9);
     CHECK(!mailbox_find(mb, 55, &row));
-    // 60 goes, 20 is deleted (stays), 110 and 120 arrive.
-    recs[5].state = MAIL_REC_MOVE;
-    recs[5].move_to = 2;
+    // 60 is given up on, 20 is deleted (stays), 110 and 120 arrive.
+    recs[5].state = MAIL_REC_OVERSIZED;
     recs[1].state = MAIL_REC_DELETE;
     rec(110, MAIL_REC_STORED, 0);
     rec(120, MAIL_REC_STORED, 0);
@@ -350,7 +352,8 @@ static void expect_window(size_t first, size_t n) {
             CHECK(has(i, want));
             CHECK(!has(i, "no summary"));
         } else {
-            CHECK(!has(i, want) && has(i, "(no summary: $ builds it)"));
+            CHECK(!has(i, want) && has(i, mailbox_deleted(mb, i) ? "(no summary)"
+                                                                 : "(no summary: $ builds it)"));
         }
     }
 }
@@ -893,16 +896,16 @@ TEST(a_reload_shows_what_mail_change_did) {
     CHECK(mailbox_msg_path(mb, 5, p, sizeof(p)));
     fs_stat_t fi;
     CHECK(fs_stat(&FS_SYSTEM, p, &fi) == FS_NOENT);     // the path of a file that isn't there
-    // A move: the row goes.
+    // A move: the row stays, dim, until a sync has sent it.
     CHECK(mail_change_move(&change, 3, 0) == NULL);
     CHECK_EQ(mailbox_reload(mb), MAILBOX_OK);
-    CHECK_EQ(mailbox_rows(mb), 5);
+    CHECK_EQ(mailbox_rows(mb), 6);
     size_t row = 0;
-    CHECK(!mailbox_find(mb, 3, &row) && mailbox_find(mb, 2, &row) && row == 3);
+    CHECK(mailbox_find(mb, 3, &row) && row == 3 && mailbox_moved(mb, 3) && !mailbox_on_card(mb, 3));
     // An undelete: the row is normal again, not on the card, its summary still there.
     CHECK(mail_change_undelete(&change, 5) == NULL);
     CHECK_EQ(mailbox_reload(mb), MAILBOX_OK);
-    CHECK_EQ(mailbox_rows(mb), 5);
+    CHECK_EQ(mailbox_rows(mb), 6);
     CHECK(mailbox_find(mb, 5, &row) && row == 1);
     CHECK(!mailbox_deleted(mb, 1) && !mailbox_on_card(mb, 1) && mailbox_attr(mb, 1) == LIST_BOLD);
     CHECK(strncmp(text(1, 100), "N   ", 4) == 0 && has(1, "S5x"));
@@ -1172,7 +1175,7 @@ TEST(a_mailbox_can_be_pointed_at_the_folder_a_sync_made) {
 }
 
 int main(void) {
-    RUN(rows_are_the_stored_and_deleted_not_the_moved);
+    RUN(rows_are_the_stored_the_deleted_and_the_moved);
     RUN(flags_have_the_pending_changes_applied);
     RUN(the_first_unread_row_and_the_attributes);
     RUN(a_state_that_is_missing_or_wrong_is_an_empty_list_with_its_reason);

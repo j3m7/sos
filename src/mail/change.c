@@ -26,7 +26,7 @@ static const char STATE_BAD[] = "the folder's state isn't valid; sync it again";
 static const char NO_SUCH[] = "no such message here";
 static const char NOT_FLAG[] = "not a flag that can be changed";
 static const char RESET[] = "the folder was reset since";
-static const char NOT_DELETED[] = "that message isn't marked deleted";
+static const char NOT_DELETED[] = "that message isn't deleted or moved";
 
 bool mail_change_final(const char *why) {
     return why == NOT_SYNCED || why == STATE_BAD || why == NO_SUCH || why == NOT_FLAG ||
@@ -190,8 +190,9 @@ mail_many_t *mail_many_start(const mail_change_t *c, mail_many_what_t what, cons
     m->l = l;
     for (uint32_t i = 0; i < n; i++) {
         const mail_rec_t *r = mail_fstate_find(&l->st, uids[i]);
-        uint8_t needs = what.op == MAIL_MANY_UNDELETE ? MAIL_REC_DELETE : MAIL_REC_STORED;
-        if (!r || ((r->state & MAIL_REC_MOVE) && what.op != MAIL_MANY_UNDELETE)) {
+        uint8_t needs = what.op == MAIL_MANY_UNDELETE ? MAIL_REC_DELETE | MAIL_REC_MOVE
+                                                      : MAIL_REC_STORED;
+        if (!r) {
             m->res.gone++;
         } else if (!(r->state & needs)) {
             m->res.passed++;
@@ -242,7 +243,7 @@ static void mark(const mail_many_t *m, mail_rec_t *r) {
         break;
     case MAIL_MANY_UNDELETE:
         // No bit says where the message is: the next sync downloads it again (sync.c file_due()),
-        // its flags as the server has them. The file went with the delete, so there is nothing
+        // its flags as the server has them. The file went with the delete or move, so there is nothing
         // else to do here.
         r->state = 0;
         break;
