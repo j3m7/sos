@@ -56,6 +56,12 @@ TEST(a_plain_get_has_no_type_and_no_headers) {
     CHECK(o.headers[0] == NULL);
     CHECK(o.body == NULL && o.body_len == 0);
     free(a);
+    get.content_type = "";                          // an empty one is still one
+    len = lua_http_pack(data, sizeof(data), &get);
+    a = copy(data, len);
+    CHECK(len > 0 && lua_http_unpack(a, len, &o));
+    CHECK(o.content_type && !*o.content_type);
+    free(a);
 }
 
 TEST(one_that_does_not_fit_is_not_packed) {

@@ -148,7 +148,7 @@ core 1: lua_core1.c                     core 0: lua_host.c (main loop)
   will ask the entry's owner instead).
 - **The prompt** (`lua` alone) is a question (`shell_ask_eof`) whose answers are lines of Lua.
   Each line runs as a short shell job (`repl_step`): it hands the line to core 1
-  (`lua_job.repl_line`, then `repl_cmd`), shows the output, and asks again (`>` or `>>`).
+  (`lua_job.repl_line`, then one more on `repl_seq`), shows the output, and asks again (`>` or `>>`).
   Ctrl-C while a line runs sets `cancel` and goes back to the prompt at once; the next line waits
   until core 1 has stopped the old one, and its leftover output is dropped. Ctrl-D (`SHELL_EOF`)
   or `exit` sets `repl_quit`. If the owner's shell is neither answering the prompt nor running

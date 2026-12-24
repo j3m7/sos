@@ -264,14 +264,14 @@ checks it like the rest.
   #415's "what core 0 trusts from core 1"; the field-by-field audit of `lua_host.c` is part of
   the step, and the review's first list for it is kept out of this public note.
 
-**Built (2026-12-24), with these differences:**
+**Built (2026-12-23), with these differences:**
 
 - **What core 0 writes left the section.** Besides core 0 keeping copies, the shared state is split by
   who writes it: the job's settings, the answers, the buffers' addresses, the ring's read index
   and the stop flag are ordinary statics of core 0's, which core 1 reads. So the protection
   covers them, and the section holds only what core 1 writes: the request, the ring's write
   index, what the script leaves at its end, the heartbeat, the wake bits, and the statics of the
-  code that runs there (about 850 bytes).
+  code that runs there (about 900 bytes).
 - **The task's state is outside too.** The runner changes it before and after the kind's entry,
   where the MPU is off, so with §5.5 on a script's bug can't make core 0 take it for finished. Until
   then it can, as before.

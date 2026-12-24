@@ -4,7 +4,7 @@
 // sos.http's request as it goes from core 1 to core 0 (LR_HTTP_REQUEST): packed into the payload,
 // so that core 0 follows no pointer of core 1's but the body's, whose bytes it only copies (up to
 // HTTP_BODY_MAX, more than a payload holds). Packed: lua_http_head_t, then the method, the URL, the
-// content type (empty: none) and the header lines, each ending in NUL.
+// content type and the header lines, each ending in NUL.
 
 #ifndef SOS_LUA_HTTP_ASK_H
 #define SOS_LUA_HTTP_ASK_H
@@ -22,6 +22,7 @@ typedef struct {
     uint32_t body_len;
     uint32_t timeout_ms;
     uint8_t max_redirects;
+    uint8_t has_type;                   // 0: no content type (an empty one is a header too)
 } lua_http_head_t;
 
 // Core 0's copy of a packed request, and the list of its header lines.

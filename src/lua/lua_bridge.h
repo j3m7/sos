@@ -12,8 +12,8 @@
 // marked it over (CORE1_DONE), so core 1 never sees them change. Whether a script runs, the stop asked of it
 // (Ctrl-C, `lua stop`) and its heartbeat are the runner's (core/core1.h).
 //
-// Hand-over is with flags plus memory barriers (__dmb) and events (__sev/__wfe): one side fills
-// the data, then sets the flag; the other side sees the flag, then reads the data.
+// Hand-over is with counters plus memory barriers (__dmb) and events (__sev/__wfe): one side fills
+// the data, then moves its counter; the other side sees that, then reads the data.
 
 #ifndef SOS_LUA_BRIDGE_H
 #define SOS_LUA_BRIDGE_H

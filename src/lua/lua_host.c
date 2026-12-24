@@ -805,6 +805,7 @@ static bool http_started;               // the pending LR_HTTP_REQUEST has been 
 static void http_drop(void) {
     http_close(http);
     http = NULL;
+    http_started = false;
 }
 
 _Static_assert(HTTP_HEADERS_MAX <= LUA_REQ_DATA, "the headers must fit in one answer");
@@ -1789,11 +1790,15 @@ static bool repl_tab(shell_t *sh, shell_value_fn fn, void *arg) {
     const char *p = (const char *)lua_job.data, *end = p + (len < LUA_REQ_DATA ? len : LUA_REQ_DATA);
     while (p < end) {
         size_t n_name = 0;
-        while (p < end && (lua_ans.path[n_name] = *p++) != '\0')
-            if (++n_name == sizeof(lua_ans.path))
-                return false;
+        bool whole = true;
+        for (char ch; p < end && (ch = *p++) != '\0';) {
+            whole = n_name < sizeof(lua_ans.path) - 1;
+            if (whole)
+                lua_ans.path[n_name++] = ch;
+        }
         lua_ans.path[n_name] = '\0';
-        fn(lua_ans.path, NULL, arg);
+        if (whole)
+            fn(lua_ans.path, NULL, arg);
     }
     return false;
 }

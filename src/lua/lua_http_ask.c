@@ -23,6 +23,7 @@ size_t lua_http_pack(uint8_t *out, size_t cap, const http_opts_t *o) {
         .body_len = (uint32_t)o->body_len,
         .timeout_ms = o->timeout_ms,
         .max_redirects = o->max_redirects,
+        .has_type = o->content_type != NULL,
     };
     size_t at = sizeof(h);
     if (cap < at || o->body_len > UINT32_MAX)
@@ -67,7 +68,7 @@ bool lua_http_unpack(lua_http_ask_t *ask, size_t len, http_opts_t *o) {
     *o = (http_opts_t){
         .method = method,
         .url = url,
-        .content_type = *type ? type : NULL,
+        .content_type = h.has_type ? type : NULL,
         .headers = ask->headers,
         .body = h.body,
         .body_len = h.body_len,
