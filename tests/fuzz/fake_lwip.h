@@ -88,6 +88,9 @@ void fake_all_hang_up(void);
 // Every client ACKs all it was sent so far.
 void fake_all_ack(void);
 
+// How often thread context has taken the lwIP lock.
+unsigned fake_lwip_lock_takes(void);
+
 // Whether thread context holds the lwIP lock now (cyw43_arch_lwip_begin() without its end).
 bool fake_lwip_locked(void);
 
