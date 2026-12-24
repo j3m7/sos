@@ -536,38 +536,51 @@ TEST(sftp_as_a_user_cannot_change_a_protected_path) {
     sftp_fs_serving_end();
 }
 
-// Ordinary users' sessions have 8 handles between them, 4 of them listings; root's session lists
-// and opens files past that, up to its own two of each, and a place given back is anyone's again.
-// An SFTP get in the middle when the file's owner, or root, changes it: the read fails, the client
-// sees the transfer fail, and the file can be opened again.
+// An SFTP get in the middle when the file's owner, or root, changes it: the next read fails, so that
+// the client doesn't take what it has for the whole file, and the file can be opened again.
 TEST(sftp_reader_loses_the_file_to_its_owner) {
-    for (int root = 0; root < 2; root++) {
+    enum { SHORTER, LONGER, REMOVED, REPLACED, MOVED, WAYS };
+    for (int i = 0; i < 2 * WAYS; i++) {
         setup();
-        const fs_cred_t *who = root ? &FS_ROOT : files_cred_of(ALICE);
+        const fs_cred_t *alice = files_cred_of(ALICE), *who = i % 2 ? &FS_ROOT : alice;
+        int way = i / 2;
         fs_file_t f;
         size_t put;
-        CHECK_EQ(fs_open(&f, files_cred_of(ALICE), "/var/inbox/a", FS_O_WRITE | FS_O_CREATE), FS_OK);
-        CHECK_EQ(fs_write(&f, "one two", 7, &put), FS_OK);
-        CHECK_EQ(fs_close(&f), FS_OK);
+        static const char *const names[] = { "/var/inbox/a", "/var/inbox/new" };
+        for (int n = 0; n < 2; n++) {
+            CHECK_EQ(fs_open(&f, alice, names[n], FS_O_WRITE | FS_O_CREATE), FS_OK);
+            CHECK_EQ(fs_write(&f, "one two", 7, &put), FS_OK);
+            CHECK_EQ(fs_close(&f), FS_OK);
+        }
         sftp_fs_serving(BOB, true);
-        int fd = sftp_fs_open("/var/inbox/a", SFTP_FS_READ);
+        int fd = sftp_fs_open(names[0], SFTP_FS_READ);
         CHECK(fd >= 0);
         unsigned char buf[8];
-        const unsigned at[2] = { 0, 0 };
-        CHECK_EQ(sftp_fs_pread(fd, buf, 4, at), 4);
-        CHECK_EQ(fs_open(&f, who, "/var/inbox/a", FS_O_WRITE | FS_O_CREATE | FS_O_TRUNC), FS_OK);
-        CHECK_EQ(fs_write(&f, "new", 3, &put), FS_OK);
-        CHECK_EQ(fs_close(&f), FS_OK);
-        CHECK(sftp_fs_pread(fd, buf, 4, at) < 0);               // never half old, half new
+        const unsigned start[2] = { 0, 0 }, on[2] = { 4, 0 };
+        CHECK_EQ(sftp_fs_pread(fd, buf, 4, start), 4);
+        if (way == SHORTER || way == LONGER) {
+            CHECK_EQ(fs_open(&f, who, names[0], FS_O_WRITE | FS_O_CREATE | FS_O_TRUNC), FS_OK);
+            CHECK_EQ(fs_write(&f, "new text", way == SHORTER ? 3 : 8, &put), FS_OK);
+            CHECK_EQ(fs_close(&f), FS_OK);
+        } else if (way == REMOVED) {
+            CHECK_EQ(fs_remove(who, names[0]), FS_OK);
+        } else {
+            CHECK_EQ(way == MOVED ? fs_rename(who, names[0], "/var/inbox/b", 0)
+                                  : fs_rename(who, names[1], names[0], FS_RENAME_REPLACE), FS_OK);
+        }
+        CHECK(sftp_fs_pread(fd, buf, 4, on) < 0);               // no end of file: a failure
+        CHECK(sftp_fs_pread(fd, buf, 4, start) < 0);
         CHECK_EQ(sftp_fs_close(fd), 0);
-        fd = sftp_fs_open("/var/inbox/a", SFTP_FS_READ);
-        CHECK(fd >= 0);
-        CHECK_EQ(sftp_fs_pread(fd, buf, 4, at), 3);
-        CHECK_EQ(sftp_fs_close(fd), 0);
+        fd = sftp_fs_open(names[0], SFTP_FS_READ);
+        CHECK_EQ(fd >= 0, way < REMOVED || way == REPLACED);
+        if (fd >= 0)
+            CHECK_EQ(sftp_fs_close(fd), 0);
         sftp_fs_serving_end();
     }
 }
 
+// Ordinary users' sessions have 8 handles between them, 4 of them listings; root's session lists
+// and opens files past that, up to its own two of each, and a place given back is anyone's again.
 TEST(sftp_keeps_handles_for_root) {
     setup();
     static fs_dir_t d[7];

@@ -315,8 +315,8 @@ FatFs would allow. Over lwext4 the table is all there is.
     group, its mode, or a directory anybody may write in).
   - **A refused change interrupts nobody.** The test of the caller's rights comes first, and a remove, a
     rename or a `chown` takes the file from its readers only once it is made. An open to write takes it
-    just before the backend's open, which may empty the file; if the card fails there, the readers
-    have lost it all the same.
+    just before the backend's open, which may empty the file; if the card fails there, or is full, the
+    readers have lost it all the same.
   - **What readers see:** a command and a script get the message, an SFTP transfer fails, `more` says
     that a read failed. The handle counts as open until it is closed, for `sd unmount` too.
 - **A reader may offer to give way** (`FS_O_YIELD`, for the web server: httpd.md §6). It never makes

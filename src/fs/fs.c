@@ -371,8 +371,11 @@ static bool gives_way(int i, const fs_cred_t *who, fs_key_t key) {
 }
 
 // Whether `who`, whose right to make the change was tested, may take the file from everyone who
-// has it open: FS_OK, else FS_BUSY. Changes nothing.
+// has it open: FS_OK, else FS_BUSY, or FS_ROFS where the change can't be made anyway. Changes
+// nothing.
 static fs_err_t may_take(const fs_cred_t *who, const char *path, fs_key_t key) {
+    if (backend->read_only && backend->read_only())
+        return FS_ROFS;
     if (fs_table_written(key))
         return FS_BUSY;
     unsigned n = fs_table_readers(key);
@@ -393,9 +396,13 @@ static void take_readers(const fs_cred_t *who, fs_key_t key) {
 }
 
 // A change that clear_to_change() let through was made: only now do the readers lose the file, so
-// that a refused one interrupts nobody. After FS_IO nobody knows how far it got.
-static void changed(const fs_cred_t *who, const fs_key_t *key, fs_err_t err) {
-    if ((err == FS_OK || err == FS_IO) && fs_table_readers(*key) > 0)
+// that a refused one interrupts nobody. After FS_IO nobody knows how far it got. A change that
+// `frees` the file (a remove, a replace of it) may cut it in steps, and stop after some of them for
+// want of room or memory, or as the card goes read-only: its readers must not take that for its end.
+static void changed(const fs_cred_t *who, const fs_key_t *key, fs_err_t err, bool frees) {
+    bool some = err == FS_IO ||
+                (frees && (err == FS_NOSPC || err == FS_NOMEM || err == FS_ROFS));
+    if ((err == FS_OK || some) && fs_table_readers(*key) > 0)
         take_readers(who, *key);
 }
 
@@ -423,8 +430,11 @@ static fs_err_t clear_to_change(const fs_cred_t *who, const char *path, unsigned
         return err;
     if (log)
         fs_table_yield(key, true);
-    if (fs_table_busy(key) && may_take(who, path, key) != FS_OK)
-        return FS_BUSY;
+    if (fs_table_busy(key)) {
+        err = may_take(who, path, key);
+        if (err != FS_OK)
+            return err;
+    }
     fs_table_give_way(key);
     *changing = key;
     return FS_OK;
@@ -509,9 +519,12 @@ static fs_err_t file_open(fs_file_t *f, const fs_cred_t *who, const char *path, 
                 fs_table_yield(key, !append_only);
             err = table_open(key, flags, write, &ticket, within);
             // Here the readers lose the file before the backend's open, which may empty it.
-            if (err == FS_BUSY && write && may_take(who, path, key) == FS_OK) {
-                take_readers(who, key);
-                err = table_open(key, flags, write, &ticket, within);
+            if (err == FS_BUSY && write) {
+                err = may_take(who, path, key);
+                if (err == FS_OK) {
+                    take_readers(who, key);
+                    err = table_open(key, flags, write, &ticket, within);
+                }
             }
             if (err != FS_OK)
                 return err;
@@ -869,7 +882,7 @@ fs_err_t fs_remove(const fs_cred_t *who, const char *path) {
         err = clear_to_change(who, path, FS_WANT_REMOVE, true, &key);
     if (err == FS_OK) {
         err = backend->remove(who, path);
-        changed(who, &key, err);
+        changed(who, &key, err, true);
     }
     fs_leave();
     return err;
@@ -895,9 +908,12 @@ fs_err_t fs_rename(const fs_cred_t *who, const char *from, const char *to, unsig
         err = clear_to_change(who, to, FS_WANT_MOVE_TO, false, &over);
     if (err == FS_OK) {
         err = flags ? backend->replace(who, from, to) : backend->rename(who, from, to);
-        changed(who, &source, err);
-        if (flags)
-            changed(who, &over, err);
+        // A name moved onto itself changes nothing.
+        bool same = flags ? source.hi == over.hi && source.lo == over.lo : !strcmp(from, to);
+        if (!same)
+            changed(who, &source, err, false);
+        if (flags && !same)
+            changed(who, &over, err, true);
     }
     fs_leave();
     return err;
@@ -952,7 +968,7 @@ fs_err_t fs_set_owner(const fs_cred_t *who, const char *path, uint16_t uid, uint
         err = clear_to_change(who, path, FS_WANT_ROOT, false, &key);
     if (err == FS_OK) {
         err = backend->set_owner(who, path, uid, gid);
-        changed(who, &key, err);
+        changed(who, &key, err, false);
     }
     fs_leave();
     return err;

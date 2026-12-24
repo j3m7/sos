@@ -1738,6 +1738,9 @@ TEST(a_refused_change_leaves_the_readers) {
     CHECK_EQ(fs_remove(&ALICE, "/w/f"), FS_ACCES);                  // the owner, but no right there
     CHECK_EQ(fs_set_mode(&FS_ROOT, "/w/f", 0444), FS_OK);
     CHECK_EQ(fs_open(&n, &ALICE, "/w/f", FS_O_WRITE), FS_ACCES);
+    CHECK_EQ(fs_set_mode(&FS_ROOT, "/w", 0777), FS_OK);
+    CHECK_EQ(fs_rename(&ALICE, "/w/f", "/w/f", 0), FS_OK);          // onto itself: nothing changes
+    CHECK_EQ(fs_rename(&FS_ROOT, "/w/f", "/w/f", FS_RENAME_REPLACE), FS_OK);
     reads_on(&r);
     CHECK_EQ(fs_close(&r), FS_OK);
     CHECK_EQ(fs_table_in_use(), 0);
