@@ -16,6 +16,7 @@
 #include "core/heaptag.h"
 #include "core/log.h"
 #include "core/loopwake.h"
+#include "files/card_logline.h"
 #include "files/sdcrypt.h"
 #include "shell/progline.h"
 #ifdef SOS_TEST_COMMANDS
@@ -258,9 +259,9 @@ void card_job_abandon(card_job_t *j) {
 static void drain_log(card_job_t *j) {
     char line[CARD_JOB_LINE + 3];
     while (ring_take(&j->log, line, sizeof(line))) {
-        unsigned priority = 0;
-        if (sscanf(line, "%2x", &priority) == 1 && strlen(line) >= 2)
-            log_msg((int)priority, "%s", line + 2);
+        int priority = card_logline_priority(line);
+        if (priority >= 0)
+            log_msg(priority, "%s", line + 2);
     }
 }
 
