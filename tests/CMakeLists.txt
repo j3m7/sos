@@ -1372,7 +1372,7 @@ add_test(NAME ssh_detach COMMAND test_ssh_detach)
 # behind the console's lock; the connection is faked.
 add_executable(test_sshc_tty ${SOS_ROOT}/src/shell/rights.c test_sshc_tty.c stub_version.c ${SOS_ROOT}/src/core/version_text.c ${SOS_ROOT}/src/ssh/detach.c
     ${SOS_ROOT}/src/ssh/sshc_shell.c ${SOS_ROOT}/src/ssh/sshc_term.c ${SOS_ROOT}/src/shell/console_hold.c
-    ${SOS_ROOT}/src/shell/shell_core.c ${SOS_ROOT}/src/core/loopwake.c stub_glob_fs.c ${SOS_ROOT}/src/shell/globexp.c ${SOS_ROOT}/src/shell/glob.c ${SOS_ROOT}/src/shell/holdbuf.c ${SOS_ROOT}/src/files/bigjob.c ${SOS_ROOT}/src/shell/fileform.c ${SOS_ROOT}/src/core/log.c ${SOS_ROOT}/src/shell/lineedit.c ${SOS_ROOT}/src/shell/pipe.c ${SOS_ROOT}/src/shell/words.c
+    ${SOS_ROOT}/src/shell/shell_core.c ${SOS_ROOT}/src/core/meter.c ${SOS_ROOT}/src/core/loopwake.c stub_glob_fs.c ${SOS_ROOT}/src/shell/globexp.c ${SOS_ROOT}/src/shell/glob.c ${SOS_ROOT}/src/shell/holdbuf.c ${SOS_ROOT}/src/files/bigjob.c ${SOS_ROOT}/src/shell/fileform.c ${SOS_ROOT}/src/core/log.c ${SOS_ROOT}/src/shell/lineedit.c ${SOS_ROOT}/src/shell/pipe.c ${SOS_ROOT}/src/shell/words.c
     ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/src/shell/complete.c ${SOS_ROOT}/src/shell/charwidth.c
     ${SOS_ROOT}/src/shell/keys.c ${SOS_ROOT}/src/shell/termtext.c)
 target_include_directories(test_sshc_tty PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
