@@ -54,7 +54,7 @@ These had no check, and core 1's stack is 32 KB. Each now raises `RuntimeError`.
 | `py/objstr.c`, `py/objlist.c`, `py/objtuple.c`, `py/objarray.c` | Repeating a sequence, and an array's size, use `m_size_mul()`; a width in a format has a limit |
 | `py/objstringio.c` | A write far past the end changes nothing when there is no memory for it; `seek()` and `flush()` on a closed stream are an error |
 | `py/modstruct.c` | Counts and totals have a limit; offsets are compared as sizes, not as pointers |
-| `py/objrange.c`, `py/mpz.c` | The length is computed unsigned; bytes made into an integer are shifted unsigned |
+| `py/objrange.c`, `py/mpz.c` | The length is computed unsigned; big integers shift no `int` |
 | `py/sequence.c`, `py/objstr.c` | A slice's step, `center()`'s width and `rsplit()`'s limit are cut to what the sequence needs |
 | `py/objstr.c`, `py/objstrunicode.c` | `splitlines()` and a character taken by its index stop at the string's end |
 | `py/runtime.c` | `divmod()` of the smallest small integer by -1 makes a big one |

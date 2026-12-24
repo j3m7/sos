@@ -1112,7 +1112,7 @@ void mpz_shr_inpl(mpz_t *dest, const mpz_t *lhs, mp_uint_t rhs) {
                     break;
                 }
             }
-            if (n_whole < lhs->len && (lhs->dig[n_whole] & ((1 << n_part) - 1)) != 0) {
+            if (n_whole < lhs->len && (lhs->dig[n_whole] & (((mpz_dbl_dig_t)1 << n_part) - 1)) != 0) { // Changed by SOS (SOS-CHANGES.md): 1 was an int
                 round_up = 1;
             }
             if (round_up) {

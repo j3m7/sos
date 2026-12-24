@@ -1421,6 +1421,10 @@ void gc_dump_alloc_table(const mp_print_t *print) {
                 /* this prints the MicroPython object type of the head block */
                 case AT_HEAD: {
                     void **ptr = (void **)(area->gc_pool_start + bl * BYTES_PER_BLOCK);
+                    #ifdef GC_POISON // Changed by SOS (SOS-CHANGES.md): the object may be shorter
+                    void *head = gc_get_ptr(ptr, 0);
+                    ptr = &head;
+                    #endif
                     if (*ptr == &mp_type_tuple) {
                         c = 'T';
                     } else if (*ptr == &mp_type_list) {
