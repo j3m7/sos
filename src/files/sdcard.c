@@ -1221,7 +1221,7 @@ static bool mount_in_time(shell_t *sh) {
     if (m == FS_MOUNT_REFUSED) {
         // Let go by the backend, so no later path call can mount it behind SOS's back (as for
         // no card above), and the key forgotten: an encrypted card's layer isn't kept for a
-        // card that isn't used. Nothing was written: a mount only reads.
+        // card that isn't used. Nothing was written, but for a journal replayed first.
         refused_kind = refusal;
         crypt_off();
         if (sh) {

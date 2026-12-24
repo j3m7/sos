@@ -56,4 +56,11 @@ STUB(sdvendor_read)
 STUB(stage_make_layout)
 STUB(tzshow)
 STUB(core1_mem_take)
+STUB(core1_tick_off)
+STUB(core1_tick_start)
+STUB(core1_tick_stop)
 STUB(core1_mem_give)
+
+// The linker script's ends of the heap, for core1_owns(), which a mount doesn't call either.
+extern char __end__, __HeapLimit;
+char __end__, __HeapLimit;
