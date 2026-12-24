@@ -633,10 +633,8 @@ static void ask_ready(shell_t *sh, const mail_send_ready_t *r, void *arg) {
         shell_printf(sh, "... (more)\n");
     shell_printf(sh, "-----\n");
     // What was typed while the build ran must not answer: the envelope hasn't been read yet.
-    if (!shell_in_background(sh)) {    // a background job's input is the foreground's (jobs.md)
-        memset(sh->ahead.buf, 0, sizeof(sh->ahead.buf));
-        sh->ahead.len = 0;
-    }
+    if (!shell_in_background(sh))         // a background job's input is the foreground's (jobs.md)
+        shell_ahead_drop(sh);
     // Bound by its number, not its address: a freed block can come back as another question's.
     shell_ask(sh, "Send? Type yes: ", false, on_answer, (void *)(uintptr_t)r->seq);
 }
