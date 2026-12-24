@@ -123,6 +123,26 @@ TEST(picking_trash_and_targets) {
     CHECK_EQ(trash, -1);
 }
 
+TEST(a_card_name_reads_back) {
+    static const char *const names[] = {"INBOX", "Work/2024/Q1", "a.b/50%", "x:y*z?", " edge ",
+                                        "INBOX/Sub", "Archiv&AOQ-"};
+    char back[MAIL_FOLDER_MAX + 1], want[MAIL_FOLDER_MAX + 1];
+    for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); i++) {
+        CHECK(!map(names[i], '/'));
+        CHECK(mail_folder_display(names[i], strlen(names[i]), want, sizeof(want)));
+        CHECK(mail_folder_unmap(out, back, sizeof(back)));
+        CHECK(!strcmp(back, want));
+    }
+    static const char *const bad[] = {"Work", ".", "..", ".a..b", ".a.", ".a%", ".a%2", ".a%2e",
+                                      ".a%00"};
+    for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
+        CHECK(!mail_folder_unmap(bad[i], back, sizeof(back)));
+        CHECK(back[0] == '\0');
+    }
+    CHECK(mail_folder_unmap(".abc", back, 4));
+    CHECK(!mail_folder_unmap(".abcd", back, 4));
+}
+
 int main(void) {
     RUN(inbox_is_the_maildir);
     RUN(levels_and_delimiters);
@@ -130,6 +150,7 @@ int main(void) {
     RUN(modified_utf7);
     RUN(length);
     RUN(picking_trash_and_targets);
+    RUN(a_card_name_reads_back);
     printf("%d checks, %d failed\n", test_checks, test_failures);
     return test_failures ? 1 : 0;
 }

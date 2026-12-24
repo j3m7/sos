@@ -375,6 +375,7 @@ TEST(sd_kinds) {
     // repeat sd_wait_ready's timeout).
     CHECK_EQ(countcheck_sd_kind("send_block", false, true), COUNTCHECK_SD_WRITE);
     CHECK_EQ(countcheck_sd_kind("send_block", false, false), COUNTCHECK_SD_NONE);
+    CHECK_EQ(countcheck_sd_kind("finish_abandoned_block", false, true), COUNTCHECK_SD_WRITE);
     CHECK_EQ(countcheck_sd_kind("chk_crc16", false, true), COUNTCHECK_SD_NONE);
     // The callers' repeats of an event counted above, and the initialisation's own lines.
     CHECK_EQ(countcheck_sd_kind("in_sd_read_blocks", false, false), COUNTCHECK_SD_NONE);

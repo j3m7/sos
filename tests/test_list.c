@@ -872,6 +872,11 @@ TEST(a_row_longer_than_the_buffer_is_cut) {
 TEST(the_status_row_has_the_programs_words_and_the_log_count) {
     plain();
     open_list(480, 10, 60, "");
+    list_set_title(&ls, "another title");
+    CHECK(!strcmp(ls.title, "another title"));
+    draw();
+    CHECK(strstr(t_line(9), "another title") != NULL);
+    list_set_title(&ls, "test");
     list_set_status(&ls, "3 new");
     list_goto(&ls, 11);
     draw();

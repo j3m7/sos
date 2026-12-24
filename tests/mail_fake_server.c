@@ -375,11 +375,13 @@ void fake_imap_answer(fake_imap_t *s, const char *line) {
         s->appends++;
         say(s, "%s OK [APPENDUID %u 1] appended\r\n", tag, (unsigned)s->uidvalidity);
     } else if (!strcmp(cmd, "LIST")) {
-        say(s, "* LIST (\\HasNoChildren) \"/\" \"INBOX\"\r\n");
+        char delim = s->delim ? s->delim : '/';
+        say(s, "* LIST (\\HasNoChildren) \"%c\" \"INBOX\"\r\n", delim);
         for (unsigned i = 0; i < s->nboxes; i++) {
             bool su = (caps & FAKE_CAP_SPECIALUSE) != 0;
-            say(s, "* LIST (\\HasNoChildren%s%s) \"/\" ",
-                s->boxes[i].trash && su ? " \\Trash" : "", s->boxes[i].sent && su ? " \\Sent" : "");
+            say(s, "* LIST (\\HasNoChildren%s%s) \"%c\" ",
+                s->boxes[i].trash && su ? " \\Trash" : "", s->boxes[i].sent && su ? " \\Sent" : "",
+                delim);
             say_quoted_name(s, s->boxes[i].name);
             say(s, "\r\n");
         }

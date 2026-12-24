@@ -566,6 +566,8 @@ set(SOS_SOURCES_MAIL
     src/mail/change.c
     src/mail/draft.c
     src/mail/folder.c
+    src/mail/folderlist.c
+    src/mail/browse.c
     src/mail/imap_cmd.c
     src/mail/imap_parse.c
     src/mail/header.c

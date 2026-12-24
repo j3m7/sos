@@ -123,6 +123,8 @@ bool mailbox_header_only(const mailbox_t *mb, size_t row);  // only its header i
 bool mailbox_on_card(const mailbox_t *mb, size_t row);      // its file is (STORED)
 // The first row from the top that is not seen and not marked deleted; 0 when there is none.
 size_t mailbox_first_unread(const mailbox_t *mb);
+// The messages on the card (their files are) that are not seen, as of the last read.
+size_t mailbox_unread(const mailbox_t *mb);
 // LIST_BOLD when the row is not seen, LIST_DIM when it is marked deleted (edit/list.h).
 unsigned mailbox_attr(const mailbox_t *mb, size_t row);
 // The path of message `uid`'s file ("<maildir>/cur/<name>") from its record, whatever the

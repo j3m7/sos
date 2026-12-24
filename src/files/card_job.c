@@ -195,9 +195,11 @@ static void release(card_job_t *j) {
 // An `sd fault` armed would fire on core 1 (test builds): the refusal, or NULL.
 static const char *fault_armed(void) {
 #ifdef SOS_TEST_COMMANDS
-    uint32_t read_at, reads;
-    sdfault_read_state(&read_at, &reads);
-    if (sdfault_state()->armed != SDFAULT_OFF || read_at)
+    uint32_t read_at, cut_at, n;
+    bool reset;
+    sdfault_read_state(&read_at, &n);
+    sdfault_cut_state(&cut_at, &n, &reset);
+    if (sdfault_state()->armed != SDFAULT_OFF || read_at || cut_at)
         return "an sd fault is armed, and it would fire on core 1: 'sd fault off' first";
 #endif
     return NULL;
