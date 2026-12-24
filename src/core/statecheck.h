@@ -20,21 +20,28 @@
 #include "core/failcount.h"
 #include "core/health.h"
 #include "core/roototp.h"
+#include "core/setrec.h"
 
-// --- config: both configuration records ---------------------------------------------------------
+// --- config: the three settings records (docs/design/settings-store.md §4, §5) ------------------
 
 typedef struct {
-    bool persistent;                    // settings_persistent(): the slots are past the image
-    config_slot_info_t slot[2];         // config_slot_info() through settings.c's store
+    setrec_status_t status;             // settings_record_check(): what is in flash now
+    setrec_info_t info;
+    bool stuck;                         // settings_record_stuck(): a copy that can't be written
+} statecheck_record_t;
+
+typedef struct {
+    bool persistent;                    // settings_persistent(): the sectors are past the image
+    statecheck_record_t identity, system, network;
 } statecheck_config_t;
 
-// The record in use is config_in_use()'s, what config_load() took at boot. Slots are named A and
-// B (0 and 1). PASS: in use sealed, the other empty or an older sealed record. WARN: in use plain
-// (not sealed yet; or written after a sealed one: a downgrade, provisioning or an interrupted
-// seal), the other slot damaged, sealed under another key, holding a record from newer firmware
-// (kept), or a refused plain record left; no record in use but a refused plain one. FAIL: no
-// usable record but one from newer firmware, a damaged or an unopened one, or the slots
-// unusable. SKIP: both empty.
+// The first that is so, the identity before the system before the network record, as the others
+// don't open without it. FAIL: a record from newer firmware, a damaged one, one that couldn't be
+// tried, records without the identity they were sealed with, a copy that can't be written (saves
+// fail), or the sectors unusable. WARN: provisioned and not sealed yet, one copy bad or
+// older (the next boot repairs it), an identity without a system record (a `setup` cut short).
+// SKIP: nothing saved. PASS: both copies of all there is are the same and open. A network record
+// that was never saved is no fault: its defaults are in use.
 void statecheck_judge_config(const statecheck_config_t *c, health_result_t *out);
 
 // --- rootsecret: the root secret's source against the OTP flags --------------------------------

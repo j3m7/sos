@@ -24,6 +24,7 @@
 #include "core/log.h"
 #include "core/loopwake.h"
 #include "core/resetwhy.h"
+#include "core/setrecords.h"
 #include "core/settings.h"
 #include "core/updimg.h"
 #include "core/version.h"
@@ -120,6 +121,16 @@ void updrun_boot(void) {
         r.reported = true;
         record_write(&r);
     }
+}
+
+// Does the running image find less than `had` says: no owner secret, or no network record that can be
+// used? Nobody may keep such an image, by hand neither: what it saves would be another owner's.
+static bool lost_config(void) {
+    return (had & UPDTRIAL_HAD_CONFIG) && (!settings_readable() || !settings_has_owner_secret());
+}
+
+static bool lost_network(void) {
+    return (had & UPDTRIAL_HAD_NETWORK) && settings_record(SETREC_NETWORK, NULL) != SETREC_OK;
 }
 
 // --- confirming ---------------------------------------------------------------------------------
@@ -241,6 +252,8 @@ const char *updrun_keep(const char *how) {
         return "the image's last sector is damaged: flash the board over USB";
     if (!flag_at)
         return "this image's trial flag can't be found";
+    if (lost_config() || lost_network())
+        return "this firmware can't read the settings the one before had; 'update back' returns to it";
     // The ROM and the flash's programming take these in SRAM only.
     uint8_t *want = heap_alloc(HEAP_FILES, SECTOR), *work = heap_alloc(HEAP_FILES, SECTOR);
     const char *err = want && work && in_sram(want) && in_sram(work) ? keep_with(want, work)
@@ -268,8 +281,8 @@ static updtrial_state_t state(void) {
     updtrial_state_t s = {
         .up_ms = loop_from_us ? (time_us_64() - loop_from_us) / 1000u : 0,
         .health_ok = true,
-        .config_ok = settings_readable() &&
-                     (!(had & UPDTRIAL_HAD_CONFIG) || settings_has_owner_secret()),
+        .config_ok = settings_readable() && !lost_config(),
+        .network_ok = !lost_network(),
         .wifi_wanted = c->wifi[0].ssid[0] || (had & UPDTRIAL_HAD_WIFI),
         .wifi_joined = wifi_up(),
         .ssh_wanted = c->key_count || (had & UPDTRIAL_HAD_SSH),
@@ -327,7 +340,9 @@ void updrun_start(slot_id_t slot, const char *version) {
     const sos_config_t *c = settings();
     r.had = (uint8_t)((settings_has_owner_secret() ? UPDTRIAL_HAD_CONFIG : 0u) |
                       (c->wifi[0].ssid[0] ? UPDTRIAL_HAD_WIFI : 0u) |
-                      (c->key_count ? UPDTRIAL_HAD_SSH : 0u));
+                      (c->key_count ? UPDTRIAL_HAD_SSH : 0u) |
+                      (settings_record(SETREC_NETWORK, NULL) == SETREC_OK ? UPDTRIAL_HAD_NETWORK
+                                                                          : 0u));
     snprintf(r.version, sizeof(r.version), "%s", version);
     if (!record_write(&r))              // the trial would not know what this image had
         return;

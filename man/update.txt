@@ -24,12 +24,14 @@ DESCRIPTION
         minute; Ctrl-C stops it.
 
     update keep
-        Keeps the firmware on trial now, without waiting.
+        Keeps the firmware on trial now, without waiting. Refused if it can't
+        read the settings that the firmware before it had.
 
     update back
         On trial: restarts into the firmware from before. Later: checks the
         older firmware in the other slot and starts it, on trial like a new
-        one. It may not read settings saved since the update.
+        one. It may not read settings saved since the update: if it can't, the
+        board is back on the newer firmware after 5 minutes.
 
     THE TRIAL. New firmware keeps itself after a minute if its health checks
     passed, it read its settings and, when they are set up, Wi-Fi has joined

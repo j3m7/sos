@@ -211,7 +211,12 @@ sector from there. Both copies are erased before an install writes the slot.
 Restoring the first sector alone would not do: the flag is in the last block, and without it the
 ROM would start the older image for good, with nothing to go back to. The running image stays
 confirmed until the older one has confirmed itself. `update back` warns that an older image may
-not read settings saved since.
+not read settings saved since. If it can't, it is given up like any other that lost them.
+
+**An image that can't read the settings** isn't well, and isn't kept, by `update keep` neither. The
+update record holds what the image before had: an owner secret, a network, a key, a network record
+(filter, tunnel). Without the owner secret or the network record `update keep` refuses; Wi-Fi or keys
+that are missing alone stop only the keeping by itself.
 
 **What a failed trial leaves behind.** The update record holds the version tried, its slot, and
 what became of it: written before the restart, completed at confirmation, and by the deadline just

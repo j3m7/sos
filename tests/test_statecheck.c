@@ -23,129 +23,125 @@ static bool says(const char *part) {
 
 // --- config ----------------------------------------------------------------------------------
 
-static statecheck_config_t cfg(config_slot_kind_t a, uint32_t seq_a, config_slot_kind_t b,
-                               uint32_t seq_b) {
-    statecheck_config_t c = {.persistent = true};
-    c.slot[0] = (config_slot_info_t){.kind = a, .format = 3, .sealed = true, .length = 2320,
-                                     .schema = CONFIG_SCHEMA, .min_schema = CONFIG_SCHEMA,
-                                     .seq = seq_a};
-    c.slot[1] = c.slot[0];
-    c.slot[1].kind = b;
-    c.slot[1].seq = seq_b;
-    return c;
+// A record with both copies good and the same, and one that was never saved.
+static statecheck_record_t good(uint32_t seq) {
+    return (statecheck_record_t){SETREC_OK, {SETREC_OK, {SETREC_COPY_GOOD, SETREC_COPY_GOOD}, 0,
+                                             false, seq}, false};
 }
 
-TEST(config_pass_two_sealed) {
-    statecheck_config_t c = cfg(CONFIG_SLOT_SEALED, 27, CONFIG_SLOT_SEALED, 28);
-    statecheck_judge_config(&c, &r);
-    CHECK_EQ(r.status, HEALTH_PASS);
-    CHECK(!strcmp(r.text, "rev 28 sealed, in use (B); A rev 27 sealed"));
+static statecheck_record_t never(void) {
+    return (statecheck_record_t){SETREC_NEVER, {.status = SETREC_NEVER, .use = -1}, false};
 }
 
-TEST(config_pass_other_empty) {
-    statecheck_config_t c = cfg(CONFIG_SLOT_SEALED, 5, CONFIG_SLOT_EMPTY, 0xffffffffu);
-    statecheck_judge_config(&c, &r);
-    CHECK_EQ(r.status, HEALTH_PASS);
-    CHECK(!strcmp(r.text, "rev 5 sealed, in use (A); B empty"));
+static statecheck_record_t unusable(setrec_status_t st, setrec_copy_t copy) {
+    return (statecheck_record_t){st, {.status = st, .copy = {copy, copy}, .use = -1, .seq = 9}, false};
 }
 
-TEST(config_warn_plain_not_sealed) {
-    statecheck_config_t c = cfg(CONFIG_SLOT_PLAIN, 3, CONFIG_SLOT_EMPTY, 0);
-    statecheck_judge_config(&c, &r);
-    CHECK_EQ(r.status, HEALTH_WARN);
-    CHECK(says("plain rev 3 (A) in use: not sealed yet"));
+static statecheck_config_t cfg;
+
+static health_status_t judged(void) {
+    statecheck_judge_config(&cfg, &r);
+    return r.status;
 }
 
-TEST(config_warn_plain_after_sealed) {
-    // The plain one is in use whatever the numbers (a downgrade starts again at 1).
-    statecheck_config_t c = cfg(CONFIG_SLOT_SEALED, 40, CONFIG_SLOT_PLAIN, 1);
-    statecheck_judge_config(&c, &r);
-    CHECK_EQ(r.status, HEALTH_WARN);
-    CHECK(!strcmp(r.text, "plain rev 1 (B) in use, written after sealing (downgrade?)"));
+static void fine(void) {
+    cfg = (statecheck_config_t){true, good(3), good(28), good(5)};
 }
 
-TEST(config_warn_other_damaged) {
-    config_slot_kind_t bad[] = {CONFIG_SLOT_JUNK, CONFIG_SLOT_BAD_HEADER, CONFIG_SLOT_BAD_CRC,
-                                CONFIG_SLOT_INVALID};
-    for (unsigned i = 0; i < 4; i++) {
-        statecheck_config_t c = cfg(bad[i], 27, CONFIG_SLOT_SEALED, 28);
-        statecheck_judge_config(&c, &r);
-        CHECK_EQ(r.status, HEALTH_WARN);
-        CHECK(says("no fallback"));
-        CHECK(says(config_slot_kind_name(bad[i])));
-    }
-    statecheck_config_t c = cfg(CONFIG_SLOT_BAD_CRC, 27, CONFIG_SLOT_SEALED, 28);
-    statecheck_judge_config(&c, &r);
-    CHECK(!strcmp(r.text, "rev 28 sealed, in use (B); A bad CRC: no fallback"));
+TEST(config_pass) {
+    fine();
+    CHECK_EQ(judged(), HEALTH_PASS);
+    CHECK(says("revs: identity 3, system 28, network 5; 2 copies"));
+    cfg.network = never();                              // its defaults are in use
+    CHECK_EQ(judged(), HEALTH_PASS);
+    CHECK(says("network -; 2 copies"));
+    cfg.identity = cfg.system = cfg.network = good(100000);     // as long as a sector lasts
+    CHECK_EQ(judged(), HEALTH_PASS);
+    CHECK(says("system 100000, network 100000; 2 copies"));
 }
 
-TEST(config_warn_other_unopened) {
-    statecheck_config_t c = cfg(CONFIG_SLOT_SEALED, 28, CONFIG_SLOT_UNOPENED, 27);
-    statecheck_judge_config(&c, &r);
-    CHECK_EQ(r.status, HEALTH_WARN);
-    CHECK(says("B doesn't open"));
+TEST(config_one_copy_bad) {
+    statecheck_record_t *rec[] = {&cfg.identity, &cfg.system, &cfg.network};
+    static const char *const name[] = {"identity: ", "system: ", "network: "};
+    static const struct { setrec_copy_t is; const char *text; } bad[] = {
+        {SETREC_COPY_EMPTY, "empty"}, {SETREC_COPY_DAMAGED, "damaged"},
+        {SETREC_COPY_UNOPENED, "doesn't open"}, {SETREC_COPY_GOOD, "older"}};
+    for (unsigned i = 0; i < 3; i++)
+        for (unsigned use = 0; use < 2; use++)
+            for (unsigned b = 0; b < 4; b++) {
+                char copy[16];
+                snprintf(copy, sizeof(copy), "copy %u", 2 - use);       // the other one
+                fine();
+                rec[i]->info.copy[1 - use] = bad[b].is;
+                rec[i]->info.use = (int)use;
+                rec[i]->info.unequal = true;
+                CHECK_EQ(judged(), HEALTH_WARN);
+                CHECK(says(name[i]) && says(copy) && says(bad[b].text) && says("a restart repairs"));
+                rec[i]->stuck = true;                   // it was tried, and can't be written
+                CHECK_EQ(judged(), HEALTH_FAIL);
+                CHECK(says(name[i]) && says(copy) && says("saves fail"));
+            }
 }
 
-TEST(config_warn_refused_left) {
-    statecheck_config_t c = cfg(CONFIG_SLOT_REFUSED, 1, CONFIG_SLOT_SEALED, 28);
-    statecheck_judge_config(&c, &r);
-    CHECK_EQ(r.status, HEALTH_WARN);
-    CHECK(says("refused plain left (console-only)"));
+TEST(config_a_record_that_cannot_be_used) {
+    statecheck_record_t *rec[] = {&cfg.identity, &cfg.system, &cfg.network};
+    static const char *const name[] = {"identity: ", "system: ", "network: "};
+    static const char *const then[] = {"not set up", "not set up", "network is closed"};
+    static const struct { setrec_status_t st; setrec_copy_t copy; const char *text; } gone[] = {
+        {SETREC_NEWER, SETREC_COPY_NEWER, "newer firmware's, kept"},
+        {SETREC_NEWER, SETREC_COPY_GOOD, "newer firmware's, kept"},     // the table said so
+        {SETREC_DAMAGED, SETREC_COPY_DAMAGED, "no good copy"},
+        {SETREC_DAMAGED, SETREC_COPY_UNOPENED, "no good copy"},
+        {SETREC_UNTRIED, SETREC_COPY_UNTRIED, "couldn't be opened now"}};
+    for (unsigned i = 0; i < 3; i++)
+        for (unsigned g = 0; g < 5; g++) {
+            fine();
+            *rec[i] = unusable(gone[g].st, gone[g].copy);
+            CHECK_EQ(judged(), HEALTH_FAIL);
+            CHECK(says(name[i]) && says(gone[g].text));
+            CHECK(says(gone[g].st == SETREC_UNTRIED ? "dmesg" : then[i]));
+        }
+    // Without an identity the others can't be tried: it is what is named.
+    fine();
+    cfg.identity = unusable(SETREC_DAMAGED, SETREC_COPY_DAMAGED);
+    cfg.system = cfg.network = unusable(SETREC_UNTRIED, SETREC_COPY_UNTRIED);
+    CHECK_EQ(judged(), HEALTH_FAIL);
+    CHECK(says("identity: no good copy"));
+    cfg.identity = never();
+    CHECK_EQ(judged(), HEALTH_FAIL);
+    CHECK(says("identity: missing"));
+    cfg.system = never();                               // the network record alone says it too
+    CHECK_EQ(judged(), HEALTH_FAIL);
+    // A record that is no use comes before another's bad copy.
+    fine();
+    cfg.identity.info.unequal = true;
+    cfg.identity.info.copy[1] = SETREC_COPY_DAMAGED;
+    cfg.network = unusable(SETREC_NEWER, SETREC_COPY_NEWER);
+    CHECK_EQ(judged(), HEALTH_FAIL);
+    CHECK(says("network: newer"));
+    cfg.network = good(5);                              // and so does one that can't be written
+    cfg.network.stuck = true;
+    CHECK_EQ(judged(), HEALTH_FAIL);
+    CHECK(says("network: copy 2 can't be written"));
 }
 
-TEST(config_warn_only_refused) {
-    statecheck_config_t c = cfg(CONFIG_SLOT_REFUSED, 1, CONFIG_SLOT_EMPTY, 0);
-    statecheck_judge_config(&c, &r);
-    CHECK_EQ(r.status, HEALTH_WARN);
-    CHECK(says("running unconfigured"));
-}
-
-TEST(config_fail_unopened) {
-    statecheck_config_t c = cfg(CONFIG_SLOT_UNOPENED, 3, CONFIG_SLOT_EMPTY, 0);
-    statecheck_judge_config(&c, &r);
-    CHECK_EQ(r.status, HEALTH_FAIL);
-    CHECK(says("doesn't open; running unconfigured"));
-}
-
-TEST(config_fail_damaged) {
-    statecheck_config_t c = cfg(CONFIG_SLOT_EMPTY, 0, CONFIG_SLOT_BAD_CRC, 9);
-    statecheck_judge_config(&c, &r);
-    CHECK_EQ(r.status, HEALTH_FAIL);
-    CHECK(!strcmp(r.text, "slot B bad CRC, no usable record; running on defaults"));
-}
-
-TEST(config_fail_not_persistent) {
-    statecheck_config_t c = cfg(CONFIG_SLOT_SEALED, 3, CONFIG_SLOT_EMPTY, 0);
-    c.persistent = false;
-    statecheck_judge_config(&c, &r);
-    CHECK_EQ(r.status, HEALTH_FAIL);
-    CHECK(says("settings aren't saved"));
-}
-
-TEST(config_skip_nothing_saved) {
-    statecheck_config_t c = cfg(CONFIG_SLOT_EMPTY, 0, CONFIG_SLOT_EMPTY, 0);
-    statecheck_judge_config(&c, &r);
-    CHECK_EQ(r.status, HEALTH_SKIP);
-}
-
-// A record from newer firmware is kept (docs/design/config-format.md §3.3): with nothing else
-// usable the board runs unconfigured (FAIL); beside the record in use it is a WARN.
-TEST(config_newer_firmware) {
-    statecheck_config_t c = cfg(CONFIG_SLOT_NEWER, 9, CONFIG_SLOT_EMPTY, 0);
-    c.slot[0].schema = CONFIG_SCHEMA + 1;
-    statecheck_judge_config(&c, &r);
-    CHECK_EQ(r.status, HEALTH_FAIL);
-    CHECK(says("A: newer firmware's (schema 14), kept; unconfigured"));
-    c = cfg(CONFIG_SLOT_SEALED, 4, CONFIG_SLOT_NEWER, 9);
-    c.slot[1].schema = CONFIG_SCHEMA + 1;
-    statecheck_judge_config(&c, &r);
-    CHECK_EQ(r.status, HEALTH_WARN);
-    CHECK(says("rev 4 sealed (A); B newer firmware's (schema 14), kept"));
-    // A newer record wins over a damaged one in what is reported.
-    c = cfg(CONFIG_SLOT_BAD_CRC, 3, CONFIG_SLOT_NEWER, 9);
-    statecheck_judge_config(&c, &r);
-    CHECK_EQ(r.status, HEALTH_FAIL);
-    CHECK(says("B: newer firmware's"));
+TEST(config_not_set_up) {
+    cfg = (statecheck_config_t){true, never(), never(), never()};
+    CHECK_EQ(judged(), HEALTH_SKIP);
+    CHECK(says("run setup"));
+    cfg.system = good(1);                               // just provisioned: sealing failed
+    cfg.system.info.copy[0] = SETREC_COPY_PLAIN;
+    cfg.system.info.copy[1] = SETREC_COPY_EMPTY;
+    CHECK_EQ(judged(), HEALTH_WARN);
+    CHECK(says("not sealed yet"));
+    fine();                                             // a `setup` cut short
+    cfg.system = cfg.network = never();
+    CHECK_EQ(judged(), HEALTH_WARN);
+    CHECK(says("system: never saved; run setup again"));
+    fine();
+    cfg.persistent = false;
+    CHECK_EQ(judged(), HEALTH_FAIL);
+    CHECK(says("none are saved"));
 }
 
 // --- rootsecret ------------------------------------------------------------------------------
@@ -714,20 +710,9 @@ TEST(wrap_lines) {
 }
 
 TEST_MAIN(
-    RUN(config_pass_two_sealed);
-    RUN(config_pass_other_empty);
-    RUN(config_warn_plain_not_sealed);
-    RUN(config_warn_plain_after_sealed);
-    RUN(config_warn_other_damaged);
-    RUN(config_warn_other_unopened);
-    RUN(config_warn_refused_left);
-    RUN(config_warn_only_refused);
-    RUN(config_fail_unopened);
-    RUN(config_fail_damaged);
-    RUN(config_fail_not_persistent);
-    RUN(config_skip_nothing_saved);
-    RUN(config_newer_firmware);
-    RUN(root_pass_otp);
+    RUN(config_pass); RUN(config_one_copy_bad);
+          RUN(config_a_record_that_cannot_be_used); RUN(config_not_set_up);
+          RUN(root_pass_otp);
     RUN(root_warn_otp_not_soft_locked);
     RUN(root_warn_otp_list_writable);
     RUN(root_pass_flash);

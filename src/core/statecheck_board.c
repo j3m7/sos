@@ -5,8 +5,9 @@
 // step gathers what its check reads and hands it to statecheck.c's judging. They read only:
 // nothing here writes flash, OTP or the card, or mounts a card.
 //
-// - config: each slot through settings.c's store (the seal key it holds for saves; nothing is
-//   derived again), one slot per step: an AES-GCM open of 2.2 KB and a CRC, a few milliseconds.
+// - config: each settings record through settings.c's store (the seal key it holds for saves; nothing
+//   is derived again), one record per step: an AES-GCM open of up to 2.8 KB and two CRCs, a few
+//   milliseconds. Two copies that are the same are opened once.
 // - rootsecret: what rootsource_init() recorded at boot, the soft-lock register of the
 //   secret's OTP page, and on an open board the in-place check of the flash record that
 //   `rootsecret` runs. No OTP row is read.
@@ -38,6 +39,7 @@
 #include "core/otpread.h"
 #include "core/rootflash.h"
 #include "core/rootsource.h"
+#include "core/setrecords.h"
 #include "core/settings.h"
 #include "core/slot.h"
 #include "ssh/hostkey_check.h"
@@ -69,28 +71,32 @@ _Static_assert(STATECHECK_SECURE_BOOT == OTP_DATA_CRIT1_SECURE_BOOT_ENABLE_BITS 
 
 // --- config ----------------------------------------------------------------------------------
 
-// The slot read by the first step, kept for the second. One check runs at a time (health.c), so
-// one copy does; *state points at it while the check is part-way.
+// The records read so far, one for each step. One check runs at a time (health.c), so one copy does;
+// *state points at the next while the check is part-way.
 static statecheck_config_t config_seen;
+static statecheck_record_t *const config_records[] = {&config_seen.identity, &config_seen.system,
+                                                      &config_seen.network};
+_Static_assert(SETREC_IDENTITY == 1 && SETREC_SYSTEM == 2 && SETREC_NETWORK == 3, "in that order");
 
 health_step_t statecheck_config_step(void **state, bool cancel, health_result_t *out) {
-    if (cancel) {
-        *state = NULL;
+    statecheck_record_t *const *at = *state;
+    unsigned i = at ? (unsigned)(at - config_records) : 0;
+    *state = NULL;
+    if (cancel)
         return HEALTH_DONE;
-    }
-    if (!*state) {
+    if (i == 0) {
         memset(&config_seen, 0, sizeof(config_seen));
         config_seen.persistent = settings_persistent();
-        if (!config_seen.persistent) {
-            statecheck_judge_config(&config_seen, out);
-            return HEALTH_DONE;
-        }
-        settings_config_slot(0, &config_seen.slot[0]);
-        *state = &config_seen;
-        return HEALTH_MORE;
     }
-    settings_config_slot(1, &config_seen.slot[1]);
-    *state = NULL;
+    if (config_seen.persistent) {
+        statecheck_record_t *r = config_records[i];
+        r->status = settings_record_check(i + 1, &r->info);
+        r->stuck = settings_record_stuck(i + 1);
+        if (++i < count_of(config_records)) {
+            *state = (void *)(uintptr_t)&config_records[i];
+            return HEALTH_MORE;
+        }
+    }
     statecheck_judge_config(&config_seen, out);
     return HEALTH_DONE;
 }
@@ -198,23 +204,26 @@ static void dump(health_print_fn print, void *arg, const char *fmt, ...) {
 }
 
 static void dump_config(health_print_fn print, void *arg) {
+    static const char *const name[] = {"identity", "system", "network"};
+    static const char *const kind[] = {"empty", "damaged", "unopened", "untried", "newer", "plain",
+                                       "good"};
+    static const char *const status[] = {"ok", "never saved", "damaged", "newer", "untried"};
+    _Static_assert(SETREC_COPY_GOOD + 1 == count_of(kind) && SETREC_UNTRIED + 1 == count_of(status),
+                   "a name for each");
     if (!settings_persistent()) {
-        dump(print, arg, "config: flash not usable (the image overlaps the slots)");
+        dump(print, arg, "config: flash not usable (the image overlaps the settings)");
         return;
     }
-    config_slot_info_t info[2];
-    for (unsigned i = 0; i < 2; i++) {
+    for (unsigned i = 0; i < count_of(name); i++) {
+        setrec_info_t info;
         uint64_t t0 = time_us_64();
-        settings_config_slot(i, &info[i]);
+        setrec_status_t st = settings_record_check(i + 1, &info);
         unsigned us = (unsigned)(time_us_64() - t0);
-        dump(print, arg, "config slot %c: %-14s format %u%s length %u seq %lu schema %u/%u "
-             "writer %s saved %lu  (%u us)", i ? 'B' : 'A', config_slot_kind_name(info[i].kind),
-             info[i].format, info[i].sealed ? " sealed" : "", info[i].length,
-             (unsigned long)info[i].seq, info[i].schema, info[i].min_schema,
-             info[i].writer[0] ? info[i].writer : "-", (unsigned long)info[i].saved_at, us);
+        dump(print, arg, "config %s: %s, copy 1 %s, copy 2 %s, in use %d, rev %lu%s%s  (%u us)",
+             name[i], status[st], kind[info.copy[0]], kind[info.copy[1]], info.use + 1,
+             (unsigned long)info.seq, info.unequal ? ", unequal" : "",
+             settings_record_stuck(i + 1) ? ", stuck" : "", us);
     }
-    int use = config_in_use(info);
-    dump(print, arg, "config in use: %s", use < 0 ? "none" : use ? "slot B" : "slot A");
 }
 
 static void dump_root(health_print_fn print, void *arg) {
