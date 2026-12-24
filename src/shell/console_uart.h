@@ -42,5 +42,6 @@ bool console_uart_typed(void);          // a byte came that the console hasn't r
 // that comes when there is more.
 int console_usb_space(void *ctx);
 uint32_t console_usb_wake(void *ctx);
+void console_usb_mounted(void);         // from tud_mount_cb() (main.c)
 
 #endif

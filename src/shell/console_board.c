@@ -23,7 +23,6 @@ _Static_assert(CFG_TUD_CDC_TX_BUFSIZE >= 2 * SHELL_ROOM_MAX, "an empty buffer of
 static void (*input_fn)(void *);
 static bool uart_on;
 static bool usb_open;                   // a terminal has the port (DTR); the callback's own
-static volatile uint32_t closed_ms;     // when the last one closed it, 0 for never
 static volatile bool room_wanted;       // a job was offered less than SHELL_ROOM_MAX
 
 void console_board_init(void (*input)(void *)) {
@@ -38,15 +37,19 @@ int console_usb_space(void *ctx) {
     (void)ctx;
     if (uart_on)                        // its wire paces the output, whatever USB's reader does
         return SHELL_ROOM_MAX;
+    // The terminal just went: a job waits until the console locks and holds it (console_hold.h), or
+    // the terminal is back. Later, or with none since boot, what is printed goes nowhere, at once.
+    // Seen here and not in a callback: a pulled cable or a sleeping host has none.
+    static uint64_t wait_until_us;
+    static bool was_open;
     if (!stdio_usb_connected()) {
-        // Just closed: a job waits until the console locks and holds it (console_hold.h), or the
-        // terminal is back. Later, or with none since boot, what is printed goes nowhere, at once.
-        uint32_t at = closed_ms;
-        // The + 1: `at` may be a millisecond ahead (its | 1).
-        if (at && to_ms_since_boot(get_absolute_time()) + 1 - at < 2 * LOGIN_DISCONNECT_MS)
-            return 0;
-        return SHELL_ROOM_MAX;
+        uint64_t now = time_us_64();
+        if (was_open)
+            wait_until_us = now + 2 * LOGIN_DISCONNECT_MS * 1000u;
+        was_open = false;
+        return now < wait_until_us ? 0 : SHELL_ROOM_MAX;
     }
+    was_open = true;
     room_wanted = true;                 // before the look: room that comes after it wakes the loop
     int room = (int)tud_cdc_write_available() / 2;
     if (room < SHELL_ROOM_MAX)
@@ -73,6 +76,11 @@ void tud_cdc_tx_complete_cb(uint8_t itf) {
     loop_wake(WAKE_CONSOLE_ROOM);
 }
 
+// A bus reset closes the port without saying so; the host configures the device after it.
+void console_usb_mounted(void) {
+    usb_open = false;
+}
+
 // The terminal opened or closed the port (DTR). What the last one didn't read must not be there for
 // the next, who hasn't given the password: emptied at both ends, as a write cut by the closing goes
 // on into the buffer. The packet already with the USB block (64 bytes at most) can't be taken back.
@@ -83,8 +91,6 @@ void tud_cdc_line_state_cb(uint8_t itf, bool dtr, bool rts) {
         return;
     usb_open = dtr;
     tud_cdc_write_clear();
-    if (!dtr)
-        closed_ms = to_ms_since_boot(get_absolute_time()) | 1u;     // never 0
     loop_wake(WAKE_CONSOLE_ROOM);
 }
 

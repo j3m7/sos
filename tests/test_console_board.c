@@ -18,7 +18,7 @@
 
 static uint32_t queued;                 // bytes in the transmit buffer
 static bool dtr;
-static uint32_t now_ms = 5000;
+static uint64_t now_ms = 5000;
 static uint32_t woken;
 uint32_t tud_cdc_write_available(void) { return CFG_TUD_CDC_TX_BUFSIZE - queued; }
 bool tud_cdc_write_clear(void) {
@@ -27,8 +27,7 @@ bool tud_cdc_write_clear(void) {
 }
 bool stdio_usb_init(void) { return true; }
 bool stdio_usb_connected(void) { return dtr; }
-absolute_time_t get_absolute_time(void) { return now_ms; }
-uint32_t to_ms_since_boot(absolute_time_t t) { return (uint32_t)t; }
+uint64_t time_us_64(void) { return now_ms * 1000; }
 void loop_wake(uint32_t classes) { woken |= classes; }
 
 static bool uart_up;
@@ -115,10 +114,30 @@ TEST(closing_empties_the_buffer) {
     tud_cdc_line_state_cb(0, true, true);       // RTS alone: the same terminal
     CHECK_EQ(queued, 700);
     line(false);
+    CHECK_EQ(console_usb_space(NULL), 0);       // the two seconds start when a job looks
     now_ms += 2 * LOGIN_DISCONNECT_MS + 1;      // no password set, so it never locks
     CHECK_EQ(console_usb_space(NULL), SHELL_ROOM_MAX);
     now_ms += 0x80000000u;                      // 25 days on
     CHECK_EQ(console_usb_space(NULL), SHELL_ROOM_MAX);
+}
+
+// A pulled cable or a sleeping host: not connected, and no callback says so.
+TEST(unplugged_waits_too) {
+    line(true);
+    CHECK_EQ(console_usb_space(NULL), SHELL_ROOM_MAX);
+    dtr = false;
+    CHECK_EQ(console_usb_space(NULL), 0);
+    now_ms += LOGIN_DISCONNECT_MS;
+    CHECK_EQ(console_usb_space(NULL), 0);
+    now_ms += LOGIN_DISCONNECT_MS;
+    CHECK_EQ(console_usb_space(NULL), SHELL_ROOM_MAX);
+    // The next host: its terminal is a new one, though the last was never seen to close.
+    console_usb_mounted();
+    queued = 30;
+    line(true);
+    CHECK_EQ(queued, 0);
+    line(false);
+    CHECK_EQ(console_usb_space(NULL), SHELL_ROOM_MAX);      // nothing was looking: nothing to keep
 }
 
 TEST(uart_is_left_alone_while_off) {
@@ -140,5 +159,6 @@ TEST_MAIN(
     RUN(room_is_half_of_what_is_free);
     RUN(wakes_at_half_and_until_empty);
     RUN(closing_empties_the_buffer);
+    RUN(unplugged_waits_too);
     RUN(uart_is_left_alone_while_off);
 )

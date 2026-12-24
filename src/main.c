@@ -234,7 +234,7 @@ static void log_last_reset(void) {
 // SDK's stdio_usb defines neither). A pulled cable isn't seen by itself (VBUS detection is forced
 // on), but the next host's enumeration is: the main loop locks an open console on each change.
 static volatile uint32_t usb_link_events;
-void tud_mount_cb(void) { usb_link_events++; loop_wake(WAKE_CONSOLE); }
+void tud_mount_cb(void) { console_usb_mounted(); usb_link_events++; loop_wake(WAKE_CONSOLE); }
 void tud_umount_cb(void) { usb_link_events++; loop_wake(WAKE_CONSOLE); }
 
 // The main loop's sleep (core/loopwake.h): the SDK's clock, and one wait for an event or until

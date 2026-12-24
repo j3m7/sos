@@ -298,7 +298,8 @@ The console asks for the console password before it takes any command (issue #64
   for the host once the buffer is full, and after 0.5 s without progress the SDK drops it.
 - The buffer is emptied when a terminal closes the port and when one opens it: the next one
   mustn't read it before the password. One packet (64 bytes) already with the USB block stays.
-  For two seconds after a close there is no room, so a job waits for the lock to hold it.
+  With the UART off, there is no room for two seconds after the terminal goes (closed, unplugged,
+  the host asleep), so a job waits for the lock to hold it.
 - **UART0** runs only with `console uart on`, saved in the feature record. It has no buffer, so it
   holds the main loop for every byte, and paces the output for USB too. Nothing may touch its
   registers once `console uart off` has put it in reset.
