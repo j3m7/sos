@@ -131,7 +131,7 @@ of its packets on the way to the access point that day, with the tunnel or witho
 | SFTP to the board and back, same file | 86 and 58 KB/s | 65 and 23 KB/s |
 | `fetch` of 2 MB, hash right | 184 KB/s | 122 KB/s |
 | Peer restarted while the board sends: back after | 15 s | 15 s |
-| Peer restarted while the board is idle | | called after 122 s |
+| Peer restarted while the board is idle | | called after 97 s, up after 122: the packet that opens the session was missing in the trace, the next keepalive did it |
 
 SSH logins and SFTP through the tunnel work on both boards. Not tried: a run of many hours. The longest renewal test is the host's 20 minutes (§3.1).
 
