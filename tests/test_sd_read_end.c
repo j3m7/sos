@@ -25,8 +25,10 @@ typedef struct {
         bool ongoing_mlt_blk_wrt;
     } state;
 } sd_spi_if_t;
+enum { STA_NOINIT = 1, STA_NODISK = 2 };
 typedef struct {
     struct {
+        unsigned m_Status;
         uint32_t sectors;
     } state;
     sd_spi_if_t *spi_if_p;
@@ -42,6 +44,10 @@ static void sd_acquire(sd_card_t *c) {
 }
 static void sd_release(sd_card_t *c) {
     (void)c;
+}
+static block_dev_err_t stop_open_write(sd_card_t *c) {  // none is open here (test_sd_recover.c)
+    (void)c;
+    return SD_BLOCK_DEVICE_ERROR_NONE;
 }
 
 // --- the card ------------------------------------------------------------------------------------
@@ -80,7 +86,7 @@ static block_dev_err_t in_sd_read_blocks(sd_card_t *c, uint8_t *buf, uint32_t at
 #include "sd_read_fns.inc"
 
 static sd_spi_if_t spi_if;              // no write open
-static sd_card_t sd = {{SECTORS}, &spi_if};
+static sd_card_t sd = {{0, SECTORS}, &spi_if};
 static uint8_t buf[64 * 512];
 
 static bool holds(uint32_t at, uint32_t n) {

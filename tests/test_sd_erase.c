@@ -97,6 +97,10 @@ static block_dev_err_t stop_wr_tran(sd_card_t *c) {
     return SD_BLOCK_DEVICE_ERROR_NONE;
 }
 
+static block_dev_err_t stop_open_write(sd_card_t *c) {
+    return c->spi_if_p->state.ongoing_mlt_blk_wrt ? stop_wr_tran(c) : SD_BLOCK_DEVICE_ERROR_NONE;
+}
+
 void sd_erase_busy_hook(void) {
     m.hooks++;
 }

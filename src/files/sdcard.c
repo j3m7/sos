@@ -250,6 +250,17 @@ static void clock_judge(sd_card_t *c, uint32_t errors_before, block_dev_err_t r)
     clock_slowed(was / 1000, r != SD_BLOCK_DEVICE_ERROR_NONE ? "an error" : "a retried error");
 }
 
+static volatile bool holding;           // sdcard_hold_begin() to sdcard_hold_end()
+
+// The driver fails every write and sync once the card has failed blocks of a write that was reported
+// as done (lib/sdcard/SOS-CHANGES.md): a file system may take the error for this write's own and
+// try again. A card job has no file system over it and judges the card by what each call says, so
+// it is told of each loss once.
+static void hold_told(sd_card_t *c, block_dev_err_t r) {
+    if (holding && r != SD_BLOCK_DEVICE_ERROR_NONE)
+        c->spi_if_p->state.lost_write = SD_BLOCK_DEVICE_ERROR_NONE;
+}
+
 // The driver's sync: closes a multi-block write it left open (CMD25) and waits for the card. A
 // write the layer was told worked may only be on the card once this succeeds (#247, #494), and
 // the read-ahead already holds its new sectors: if the sync fails, the card may still have the
@@ -260,6 +271,7 @@ static block_dev_err_t card_sync(sd_card_t *c) {
     block_dev_err_t r = c->sync(c);
     card_timed(t0);
     clock_judge(c, errors, r);
+    hold_told(c, r);
     if (r != SD_BLOCK_DEVICE_ERROR_NONE)
         readahead_drop(&ra);
     return r;
@@ -396,6 +408,7 @@ static block_dev_err_t write_blocks_fed(sd_card_t *c, const uint8_t *buf, uint32
     uint32_t errors = bus_errors();
     block_dev_err_t r = lib_write_blocks(c, buf, sector, count);
     clock_judge(c, errors, r);
+    hold_told(c, r);
     card_timed(t0);
     io_stats.writes++;
     io_stats.sectors += count;
@@ -1103,6 +1116,7 @@ static bool mount(shell_t *sh) {
     else if (ext4_card_attach(&why)) {          // the device, over the volume opened above
         // A recovery inside the mount is one long call: every block read or written feeds the
         // watchdog until it returns (docs/design/ext4.md §5.5).
+        card.spi_if_p->state.lost_write = SD_BLOCK_DEVICE_ERROR_NONE;   // a new mount writes
         bool was_long = long_call;
         long_call = true;
         m = fs_mount(&why, &kind, &refusal);
@@ -2446,7 +2460,6 @@ bool sdcard_volume_sync(void) {
 // the other `sd` commands refuse. Begun and ended on core 0; read and written from core 1 in
 // between, while core 0 leaves the card alone.
 
-static volatile bool holding;           // sdcard_hold_begin() to sdcard_hold_end()
 // sdcard_owner_gone() during the hold: no more reads or writes, and the layer turned off at the
 // end. Set on core 0, read on core 1; kept after the end, for the job's last words, until the next
 // hold begins.
@@ -2718,8 +2731,9 @@ void sdcard_hold_end(void) {
     if (!holding)
         return;
     card.pre_erase_blocks = 0;
-    if (!(card.state.m_Status & STA_NOINIT))
-        card_sync(&card);
+    if (!(card.state.m_Status & STA_NOINIT) && card_sync(&card) != SD_BLOCK_DEVICE_ERROR_NONE)
+        sd_log(SOS_LOG_DAEMON | SOS_LOG_ERR, "sd: the card failed the last write of %s",
+               hold_who ? hold_who : "a card job");
     forget_card();                              // crypt_off(), put off by sdcard_owner_gone()
     holding = false;
     hold_task = NULL;
@@ -2794,6 +2808,18 @@ void sd_block_cut_done(bool was_cut) {
            (unsigned long)blocks);
 }
 
+// The driver's hook: it stopped a multi-block write.
+bool sd_stop_fail_hook(void);
+bool sd_stop_fail_hook(void) {
+    if (!sdfault_stop())
+        return false;
+    uint32_t at, stops;
+    sdfault_stop_state(&at, &stops);
+    sd_log(SOS_LOG_DAEMON | SOS_LOG_WARNING, "sd: fault: the end of multi-block write %lu said to "
+           "have failed, on purpose (sd fault)", (unsigned long)stops);
+    return true;
+}
+
 static bool fault_count(const char *s, uint32_t *n) {
     size_t len = s ? strlen(s) : 0;
     if (!len || len > 9 || strspn(s, "0123456789") != len)
@@ -2818,8 +2844,13 @@ static void fault_show(shell_t *sh) {
     if (cut_at)
         shell_printf(sh, "armed: block %lu cut short%s; %lu sent since arming\n",
                      (unsigned long)cut_at, reset ? ", then a reset" : "", (unsigned long)blocks);
+    uint32_t stop_at, stops;
+    sdfault_stop_state(&stop_at, &stops);
+    if (stop_at)
+        shell_printf(sh, "armed: the end of multi-block write %lu fails; %lu ended since arming\n",
+                     (unsigned long)stop_at, (unsigned long)stops);
     if (!f->counting) {
-        if (!read_at && !cut_at)
+        if (!read_at && !cut_at && !stop_at)
             shell_printf(sh, "no fault armed\n");
         return;
     }
@@ -2832,7 +2863,7 @@ static void fault_show(shell_t *sh) {
                      (unsigned long)f->at, (unsigned long)f->writes);
 }
 
-// `sd fault [fail <N>|reboot <N>|read <N>|cut <N>|cut-reboot <N>|off]`.
+// `sd fault [fail <N>|reboot <N>|read <N>|cut <N>|cut-reboot <N>|stop <N>|off]`.
 static void cmd_fault(shell_t *sh, const char *what, const char *count) {
     if (!shell_is_root(sh)) {
         shell_refuse_root(sh, "sd fault");           // `&&` doesn't go on (#542)
@@ -2874,12 +2905,25 @@ static void cmd_fault(shell_t *sh, const char *what, const char *count) {
                what, (unsigned long)n);
         return;
     }
+    if (what && !strcmp(what, "stop") && !extra) {
+        if (!fault_count(count, &n) || !sdfault_arm_stop(n)) {
+            shell_printf(sh, "usage: sd fault stop <N>  (N: 1 to %lu, counting multi-block writes "
+                             "ended from now)\n", (unsigned long)SDFAULT_MAX_N);
+            return;
+        }
+        shell_printf(sh, "armed: the end of multi-block write %lu from now is said to have "
+                         "failed\n", (unsigned long)n);
+        sd_log(SOS_LOG_DAEMON | SOS_LOG_NOTICE, "sd: fault: stop armed at the end of multi-block "
+               "write %lu (test command)", (unsigned long)n);
+        return;
+    }
     sdfault_mode_t mode = !what ? SDFAULT_OFF
                         : !strcmp(what, "fail") ? SDFAULT_FAIL
                         : !strcmp(what, "reboot") ? SDFAULT_REBOOT : SDFAULT_OFF;
     if (mode == SDFAULT_OFF || extra || !fault_count(count, &n) || !sdfault_arm(mode, n)) {
-        shell_printf(sh, "usage: sd fault [fail <N>|reboot <N>|read <N>|cut <N>|cut-reboot <N>|off]  "
-                         "(N: 1 to %lu, counting card writes, reads or blocks from now)\n",
+        shell_printf(sh, "usage: sd fault [fail <N>|reboot <N>|read <N>|cut <N>|"
+                         "cut-reboot <N>|stop <N>|off]  "
+                         "(N: 1 to %lu, counting card writes, reads, blocks or ends from now)\n",
                      (unsigned long)SDFAULT_MAX_N);
         return;
     }
@@ -2892,7 +2936,7 @@ static void cmd_fault(shell_t *sh, const char *what, const char *count) {
     sd_log(SOS_LOG_DAEMON | SOS_LOG_NOTICE, "sd: fault: %s armed at card write %lu (test command)",
            what, (unsigned long)n);
 }
-#define SD_USAGE_FAULT "|fault [fail N|reboot N|read N|cut N|cut-reboot N|off]|rbench [N|dir PATH]"
+#define SD_USAGE_FAULT "|fault [fail N|reboot N|read N|cut N|cut-reboot N|stop N|off]|rbench [N|dir PATH]"
 
 // --- `sd rbench`: where a directory sector's read time goes (#357 option 1), test builds only ---
 //

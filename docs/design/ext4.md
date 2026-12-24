@@ -2206,7 +2206,8 @@ the open group first: a replace, a truncation, an emptying open, `fs_set_mode()`
   driver leaves a multi-block write open after its last block, and until it is closed the
   card may not have programmed what it was sent. The commits made at a limit don't ask for
   this; the next read, or write elsewhere on the card, closes it. A failure there is a write that
-  failed: the sync fails and the card is read-only;
+  failed: the driver keeps it, every write and sync after it fails, and with the first commit or
+  sync the card is read-only;
 - a close of a handle opened for writing, in the mode where closes commit;
 - a call that doesn't join;
 - the freed-blocks rule (below);
