@@ -2436,6 +2436,12 @@ TEST(tagged_deletes_in_trash_are_the_ones_the_question_counted) {
     CHECK(says("4 deleted"));
     CHECK_EQ(state_rec(5)->state, MAIL_REC_STORED);
     CHECK(state_rec(4)->state & MAIL_REC_PERMANENT);
+    keys("kkkkkt");                                     // 5's off: the others are deleted
+    size_t held = heap_tag_used(HEAP_MAIL);
+    keys(";d");
+    CHECK(says("no tagged message is there to delete"));
+    CHECK_EQ(heap_tag_used(HEAP_MAIL), held);
+    keys("kt");
     keys(";d");                                         // left open: its list is given back
     CHECK(says("delete 1 message permanently? (y/N)"));
     shell_end(&sh);

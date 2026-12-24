@@ -621,6 +621,8 @@ static void act_many(fshost_t *h, reader_t *r, int key) {
                 r->ask_uids[n++] = uids[i];
         r->ask_n = (uint32_t)n;
         if (!n) {
+            heap_release(HEAP_MAIL, r->ask_uids);
+            r->ask_uids = NULL;
             list_message(l, "no tagged message is there to delete");
             return;
         }
