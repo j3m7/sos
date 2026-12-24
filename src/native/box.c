@@ -158,8 +158,11 @@ static const core1_kind_t box_kind = {
 
 // What keeps Non-secure code from flash and OTP, whatever it runs (datasheet 10.6.2, 10.6.3, 4.4.5): it
 // may use neither the flash interface, nor the cache's controls, nor OTP, nor the DMA; no write through
-// the flash's window; and core 1 is not forced Non-secure. Read before every program. (OTP's
-// programming registers are for Secure code only in any case: 10.8, "hardwired".) With `sh`: shown.
+// the flash's window; core 1 is not forced Non-secure; the flash's pins aren't open to it (10.6.1); nor
+// is what would act on the next boot or the debug port. Read before every program. With `sh`: shown.
+// (OTP's programming registers are for Secure code only in any case: 10.8, "hardwired". The boot ROM's
+// calls for Non-secure code, flash and OTP among them, are off until set_ns_api_permission(), which
+// nothing here calls: no register shows that.)
 static bool chip_ok(shell_t *sh) {
     const struct {
         const char *name;
@@ -171,6 +174,12 @@ static bool chip_ok(shell_t *sh) {
         {"ACCESSCTRL.OTP", accessctrl_hw->otp, 3},
         {"ACCESSCTRL.DMA", accessctrl_hw->dma, 3},
         {"ACCESSCTRL.FORCE_CORE_NS", accessctrl_hw->force_core_ns, 2},      // CORE1
+        {"ACCESSCTRL.WATCHDOG", accessctrl_hw->watchdog, 3},
+        {"ACCESSCTRL.POWMAN", accessctrl_hw->powman, 3},
+        {"ACCESSCTRL.SYSCFG", accessctrl_hw->syscfg, 3},
+        {"ACCESSCTRL.GPIO_NSMASK1", accessctrl_hw->gpio_nsmask[1],
+         ACCESSCTRL_GPIO_NSMASK1_QSPI_SD_BITS | ACCESSCTRL_GPIO_NSMASK1_QSPI_CSN_BITS |
+             ACCESSCTRL_GPIO_NSMASK1_QSPI_SCK_BITS},
         {"XIP_CTRL.CTRL", xip_ctrl_hw->ctrl, XIP_CTRL_WRITABLE_M0_BITS | XIP_CTRL_MAINT_NONSEC_BITS},
     };
     bool all = true;
@@ -241,7 +250,7 @@ static void report(shell_t *sh, bool stopped) {
                                                                        : "COULD NOT BE INTERRUPTED");
     } else if (box->bad) {
         ok = false;                     // the hardware should have refused that frame
-        snprintf(how, sizeof(how), "%s", box->bad);
+        snprintf(how, sizeof(how), "%s (SAU %03lx)", box->bad, (unsigned long)box->sau);
     } else if (!box->ended) {
         ok = false;
         snprintf(how, sizeof(how), "stopped by someone else");
