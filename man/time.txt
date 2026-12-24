@@ -1,5 +1,5 @@
 NAME
-    time - run a command line and say how long it took
+    time - run a command line and say how long it took, and what it used
 
 SYNOPSIS
     time <command line>
@@ -20,12 +20,50 @@ DESCRIPTION
         time: 2.500 s (stopped by Ctrl-C)
         time: 0.500 s (killed)              a background job ended by 'kill'
 
-    The time line is the shell's, like an error: it goes to the terminal,
-    never down a '|' or into a '>' file. With '| more' it comes after the
-    pager quits. A line that doesn't run at all (an unknown command) prints
-    no time line.
+    After it come the figures of what the line used, each on a line of its
+    own, always in this order and in these units:
 
-    In the background ('time <line> &') the time comes with the job's
+        time: 1.234 s
+        cpu:  0.180 s, core 1 0.950 s
+        card: 617 KB read, 28 KB written
+        net:  1251 KB in, 9 KB out
+        heap: 45 KB at most
+
+    cpu     the processor time spent in the line's own steps, on core 0. What
+            the board does meanwhile for others isn't in it, nor is receiving
+            from the network between the steps; an interrupt during a step is.
+            'core 1' follows only if the line ran something there, as 'lua'
+            does. It is sampled every 10 ms: 'core 1 under 0.010 s' means
+            that no sample found it busy.
+    card    what the SD card read and wrote during the line's steps, with the
+            file system's own blocks and reading ahead. The file system keeps
+            some blocks back: what it writes out in a step can be from
+            another command, and some of the line's own can go out later.
+            Not shown for a job that has the card to itself ('sd check',
+            'sd format').
+    net     what the line's connections received and sent: TLS with its
+            handshakes, or plain HTTP. Not the packets' headers, what was sent
+            twice, name lookups, or the SSH session you see the output in.
+    heap    the most the heap grew by what the line allocated and freed, on
+            both cores; with PSRAM in use ', PSRAM 380 KB' follows. About
+            right, not exact: a block isn't marked with who took it, so
+            freeing an older one lowers the figure, and one freed after the
+            line's last step stays in it. A block the file system keeps for
+            later counts, and core 1's stack (32 KB) if the line was the one
+            to start core 1. A script's memory in PSRAM counts whole.
+
+    'card' and 'net' are left out when there was none. Times are always in
+    seconds with three decimals, sizes in KB (1024 bytes), rounded up. A pipe
+    has one set of figures, for all its commands together. Four lines can be
+    timed at once on the board, stopped jobs and those whose notice hasn't
+    been shown included; one more shows 'time:' alone.
+
+    These lines are the shell's, like an error: they go to the terminal,
+    never down a '|' or into a '>' file. With '| more' they come after the
+    pager quits. A line that doesn't run at all (an unknown command) prints
+    none of them.
+
+    In the background ('time <line> &') they come with the job's
     notice, after '[n] done: ...'. A job stopped with Ctrl-Z keeps its
     clock: the time 'fg' finally reports includes the time it was stopped.
 

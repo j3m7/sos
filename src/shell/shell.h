@@ -9,6 +9,7 @@
 #include <stdint.h>
 
 #include "core/log.h"
+#include "core/meter.h"
 #include "shell/holdbuf.h"
 #include "shell/keys.h"
 #include "shell/byname.h"
@@ -217,6 +218,7 @@ typedef struct {
     // `time <line>` (#1001): report how long it took when it ends, from time_from_us;
     // time_cancel: Ctrl-C stopped it (the foreground's only: never parked).
     bool timed, time_cancel;
+    meter_id_t meter;           // what the timed line uses (core/meter.h); 0: none
     uint64_t time_from_us;      // shell_now_us() when the timed line started
     // It runs as a script's line (shell_sub_start()): what it would print on the terminal goes
     // where the script's own output goes (route->outer), and it has no terminal. NULL else.
@@ -265,6 +267,7 @@ typedef struct {
     holdbuf_t held;             // its terminal output not yet shown; buf NULL until the first byte
     uint64_t started_us;
     bool timed;                 // DONE, and it was a `time` line: took_us goes with its notice
+    meter_id_t meter;           // ...and what it used; dropped with the notice, or the entry
     uint64_t took_us;
     uint32_t touched;           // when last started or stopped (a count): `fg` and `bg` take the
                                 // latest

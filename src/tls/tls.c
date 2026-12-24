@@ -3,7 +3,9 @@
 
 #include "tls/tls.h"
 #include "core/loopwake.h"
+#include "core/meter.h"
 #include "net/resolve.h"
+#include "net/route_out.h"
 #include "net/tcpwnd.h"
 #if SOS_HAVE_WIREGUARD
 #include "net/wg.h"
@@ -291,6 +293,7 @@ static int io_recv(WOLFSSL *ssl, char *buf, int sz, void *ctx) {
 #ifdef SOS_TLS_PROFILE
     c->prof.bytes += (uint32_t)n;
 #endif
+    meter_net_in((uint32_t)n);
     return (int)n;
 }
 
@@ -310,6 +313,8 @@ static int io_send(WOLFSSL *ssl, char *buf, int sz, void *ctx) {
     if (err == ERR_OK)
         tcp_output(c->pcb);
     cyw43_arch_lwip_end();
+    if (err == ERR_OK)
+        meter_net_out(len);
     return err == ERR_OK ? (int)len : WOLFSSL_CBIO_ERR_WANT_WRITE;
 }
 
@@ -632,7 +637,8 @@ static void start_connect(tls_conn_t *c) {
         return;
     }
     cyw43_arch_lwip_begin();
-    struct tcp_pcb *pcb = tcp_new_ip_type(IP_GET_TYPE(&c->addr));
+    bool route = route_out_reaches(&c->addr);
+    struct tcp_pcb *pcb = route ? tcp_new_ip_type(IP_GET_TYPE(&c->addr)) : NULL;
     if (pcb) {
         tcp_arg(pcb, c);
         tcp_recv(pcb, tcp_recv_cb);
@@ -652,7 +658,7 @@ static void start_connect(tls_conn_t *c) {
     c->pcb = pcb;
     cyw43_arch_lwip_end();
     if (!pcb) {
-        fail(c, "can't open a TCP connection");
+        fail(c, "%s", route ? "can't open a TCP connection" : "no route to host");
         return;
     }
     c->state = TLS_CONNECTING;
@@ -982,6 +988,7 @@ static int plain_read(tls_conn_t *c, uint8_t *buf, size_t len) {
         if (c->pcb)
             tcp_recved(c->pcb, (u16_t)n);       // n <= rx size < 64K
         cyw43_arch_lwip_end();
+        meter_net_in((uint32_t)n);
         return (int)n;
     }
     bool fin = c->peer_closed, failed = c->tcp_failed;
@@ -1012,8 +1019,10 @@ static int plain_write(tls_conn_t *c, const uint8_t *buf, size_t len) {
     if (err == ERR_OK)
         tcp_output(c->pcb);
     cyw43_arch_lwip_end();
-    if (err == ERR_OK)
+    if (err == ERR_OK) {
+        meter_net_out(n);
         return n;
+    }
     if (err == ERR_MEM)
         return 0;                               // queue full: try again later
     fail(c, "TCP write failed (%d)", (int)err);
