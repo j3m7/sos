@@ -47,6 +47,12 @@ static unsigned events, wrong_at, wakes, pieces, reads, keys, answers;
 static const char *broken;
 static const char *const *lines;
 static uint32_t line_sent;
+// What the prompt had left at the wake that said the line is done.
+static struct {
+    bool woken;
+    uint8_t incomplete;
+    uint32_t names_len;
+} line_done;
 
 uint64_t time_us_64(void) { return clock_us; }
 
@@ -102,22 +108,24 @@ __attribute__((format(printf, 1, 2))) static void say(const char *fmt, ...) {
     put(s, n < (int)sizeof(s) ? (size_t)n : sizeof(s) - 1);
 }
 
-// Bytes as text; more than 200 as their start, their number and their sum.
-static void bytes(const void *p, size_t n) {
+// Bytes as text; more than `most` as their start, their number and their sum.
+static void bytes_to(const void *p, size_t n, size_t most) {
     const uint8_t *b = p;
-    for (size_t i = 0; i < n && i < 200; i++) {
+    for (size_t i = 0; i < n && i < most; i++) {
         if (b[i] >= ' ' && b[i] < 127 && b[i] != '\\')
             put((const char *)b + i, 1);
         else
             say(b[i] == '\n' ? "\\n" : "\\%02x", b[i]);
     }
-    if (n > 200) {
+    if (n > most) {
         uint32_t h = 2166136261u;
         for (size_t i = 0; i < n; i++)
             h = (h ^ b[i]) * 16777619u;
         say("... (%zu bytes, %08" PRIx32 ")", n, h);
     }
 }
+
+static void bytes(const void *p, size_t n) { bytes_to(p, n, 200); }
 
 static void line(const char *what) {
     if (out_open)
@@ -149,7 +157,7 @@ static void drain(void) {
     for (uint32_t i = 0; i < used; i++)
         s[i] = script_job.out[(script_out_tail + i) % SCRIPT_OUT_SIZE];
     line("output ");
-    bytes(s, used);
+    bytes_to(s, used, sizeof(s));
     out_open = true;
     script_out_tail += used;
 }
@@ -242,6 +250,8 @@ static void serve_read(void) {
     uint32_t size = size_of(f), at = script_req.offset, n = at < size ? size - at : 0;
     if (n > SCRIPT_REQ_DATA)
         n = SCRIPT_REQ_DATA;
+    if (script_req.run && n > 16)
+        n = 16;                             // so that a script comes in several pieces, each with its mark
     for (uint32_t i = 0; i < n; i++)
         script_job.data[i] = card[f].text ? (uint8_t)card[f].text[at + i] : made(at + i);
     // The mark says which piece it was given with, so that the record shows whose mark comes back.
@@ -526,7 +536,20 @@ static void show(void) {
     say(" | beats %" PRIu32 " waits %" PRIu32 " wakes %u\n", core1_pulse.beats, core1_pulse.waits, wakes);
 }
 
+// What core 0 answers "interrupted" for as long as the stop is asked (script_host.c): what waits.
+static bool refused_by_a_stop(void) {
+    switch (script_req.type) {
+    case LR_SCAN: case LR_RESOLVE: case LR_PING: case LR_HTTP_REQUEST: case LR_HTTP_READ: case LR_HTTP_CLOSE:
+    case LR_STDIN: case LR_INPUT: case LR_SCREEN: return core1_task.stop;
+    default: return false;
+    }
+}
+
 static void prompt_answer(void) {
+    if (!line_done.woken)
+        broke("a line is done and core 0 wasn't woken after it was said");
+    else if (line_done.incomplete != script_left.repl_incomplete || line_done.names_len != script_left.repl_names_len)
+        broke("a line's result was written after it was said to be done");
     line("line done");
     say(" more %u names ", script_left.repl_incomplete);
     if (script_job.repl_complete && script_left.repl_names_len <= SCRIPT_REQ_DATA)
@@ -538,8 +561,14 @@ void loop_wake(uint32_t classes) {
     if (classes != WAKE_CORE1)
         broke("core 1 wakes the loop as something else");
     wakes++;
-    if (script_req.seq == script_ans.seq)
-        return;                             // output, or a line that is done
+    if (script_req.seq == script_ans.seq) { // output, or a line that is done
+        if (line_sent && script_left.repl_done == line_sent) {
+            line_done.woken = true;
+            line_done.incomplete = script_left.repl_incomplete;
+            line_done.names_len = script_left.repl_names_len;
+        }
+        return;
+    }
     if (script_req.seq != script_ans.seq + 1)
         broke("a request before the last one's answer");
     if (core1_pulse.waiting != CORE1_WAIT_CORE0)
@@ -553,7 +582,13 @@ void loop_wake(uint32_t classes) {
     script_ans.arg = script_req.arg;
     script_ans.mark = script_req.mark;
     script_ans.error[0] = '\0';
-    if (!now || wrong == WRONG_STOP) {
+    // At the event itself WRONG_STOP is the race: answered, and the stop asked just after.
+    if (!now && refused_by_a_stop()) {
+        http_open = false;
+        say("  refused: the script is being stopped\n");
+        gives(0, 0);
+        fails("interrupted");
+    } else if (!now || wrong == WRONG_STOP) {
         serve();
     } else {
         // Core 0 drops a web request that failed, and one whose script is stopped.
@@ -608,6 +643,7 @@ void fake_core0_waited_for(void) {
         bytes(s, strlen(s));
         say("\n");
         line_sent = ++script_job.repl_seq;
+        line_done.woken = false;
     } else {
         broke("core 1 waits for nothing it says");
         abort();
@@ -684,7 +720,7 @@ unsigned fake_core0_run(const fake_job_t *job, wrong_t w, unsigned at) {
     say(" ok %u, peak %s, %" PRIu32 " ms, waiting %u, beats %" PRIu32 " waits %" PRIu32
         " wakes %u%s, error ", script_left.ok, sane ? "sane" : "wrong", script_left.run_ms, core1_pulse.waiting,
         core1_pulse.beats, core1_pulse.waits, wakes, http_open ? ", a web request left open" : "");
-    bytes(script_left.error, error_len);
+    bytes_to(script_left.error, error_len, error_len);
     say("\n");
     free(mem.block);
     free(mem.arena);

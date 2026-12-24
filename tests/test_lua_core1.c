@@ -10,8 +10,12 @@
 // many runs, and a sum over their records. A difference is a change in what core 1 asks of core 0 or
 // says to the script. To see it, run this program before and after the change and compare:
 //
-//   test_lua_core1 --show <script> [<way> [<event>]]     the records themselves
-//   test_lua_core1 --write                               record.txt again, for a change that is meant
+//   test_lua_core1 --show <script|all> [<way> [<event>]]     the records themselves
+//   test_lua_core1 --write                                   record.txt again, for a change that is meant
+//
+// A new `sos` function gets a script here, and its requests a line in fake_core0.c's show() and serve();
+// then --write. The sums are a 64-bit build's. http-out-of-memory, nested-too-deep and the two no-room
+// scripts also depend on how much Lua allocates, so a new Lua, or a much larger `sos`, may need --write.
 
 #include <inttypes.h>
 #include <stdint.h>
@@ -39,11 +43,15 @@ static const char *const prompt_lines[] = {
     "if x then", "\x03" "print('after a reset')", "sos.sleep(120)", "sos.every(1, print)", "sos.input('?')",
     "#sos.http.get('https://a.example/200/big', {max_body = 10})", "sos.read('small')", NULL,
 };
+static const char *const prompt_at_home[] = {"sos.read('small')", "require('mine')", NULL};
 
 static const struct {
     const char *name;
     fake_job_t job;
 } scripts[] = {
+    {"names", {.code = "local function names(t, at) local k = {} for n in pairs(t) do k[#k + 1] = tostring(n) end "
+                       "table.sort(k) for _, n in ipairs(k) do print(at .. n) "
+                       "if type(t[n]) == 'table' then names(t[n], at .. n .. '.') end end end names(sos, 'sos.')"}},
     {"print", {.code = "print(1, 2.5, 'three', nil, true) print() print(('x'):rep(300))"}},
     {"output-full", {.code = "for i = 1, 3 do print(('line %d '):format(i):rep(300)) end print('end')"}},
     {"log", {.code = TRY "try(1, sos.log, 'hello') try(2, sos.log, 'bad', 'err') try(3, sos.log, 'x', 'loud') "
@@ -118,7 +126,9 @@ static const struct {
                                     "tell(3, sos.http.download, 'https://a.example/none/200', 'got') "
                                     "tell(4, sos.http.download, 'https://a.example/404', 'got') "
                                     "tell(5, sos.http.download, 'https://a.example/big/200', 'got', {max_body = 5000}) "
-                                    "tell(6, sos.http.download, 'https://a.example/200', ('p'):rep(260))"}},
+                                    "tell(6, sos.http.download, 'https://a.example/200', ('p'):rep(260)) "
+                                    "tell(7, sos.http.download, 'https://a.example/206', 'got') "
+                                    "tell(8, sos.http.download, 'https://a.example/201', 'got')"}},
     {"http-refused", {.code = TRY "local u = 'https://a.example/200' try(1, sos.http.get, 'a\\0b') "
                               "try(2, sos.http.get, u, {headers = 5}) try(3, sos.http.get, u, {headers = {5}}) "
                               "local h = {} for i = 1, 33 do h['X-' .. i] = 'v' end try(4, sos.http.get, u, {headers = h}) "
@@ -165,7 +175,7 @@ static const struct {
     {"no-room", {.limit = 16 * 1024, .code = "print(#('x'):rep(12000))"}},
     {"no-room-to-start", {.limit = 4 * 1024, .code = "print(1)"}},
     {"prompt", {.lines = prompt_lines}},
-    {"prompt-with-a-home", {.lines = prompt_lines + 13, .home = "/home/ann"}},
+    {"prompt-with-a-home", {.lines = prompt_at_home, .home = "/home/ann"}},
     {"codecs", {.code = TRY "try(1, sos.base64.encode, 'hello') try(2, sos.base64.decode, 'aGVsbG8=') "
                             "try(3, sos.base64.decode, '***') try(4, sos.json.encode, {1, 2, {a = true}}) "
                             "try(5, function() return sos.json.decode('[1, 2]')[2] end) try(6, sos.json.decode, '{')"}},
@@ -195,27 +205,46 @@ static void line_for(unsigned s, wrong_t wrong, unsigned events, char out[LINE_M
 
 static unsigned events_of(unsigned s) { return fake_core0_run(&scripts[s].job, WRONG_NOTHING, 0); }
 
+// The file's line for the script and way that `now` starts with, or "" if it has none.
+static void line_in(FILE *f, const char *now, char was[LINE_MAX_]) {
+    size_t names = (size_t)(strchr(strchr(now, ' ') + 1, ' ') + 1 - now);
+    rewind(f);
+    while (fgets(was, LINE_MAX_, f)) {
+        if (!strncmp(was, now, names)) {
+            was[strcspn(was, "\n")] = '\0';
+            return;
+        }
+    }
+    was[0] = '\0';
+}
+
 TEST(same_as_the_record) {
     FILE *f = fopen(RECORD_FILE, "r");
     CHECK(f != NULL);
     if (!f)
         return;
+    int failed = test_failures;
+    unsigned lines = 0;
     for (unsigned s = 0; s < SCRIPTS; s++) {
         unsigned events = events_of(s);
-        for (wrong_t w = WRONG_NOTHING; w < WRONG_KINDS; w++) {
-            char now[LINE_MAX_], was[LINE_MAX_] = "";
+        for (wrong_t w = WRONG_NOTHING; w < WRONG_KINDS; w++, lines++) {
+            char now[LINE_MAX_], was[LINE_MAX_];
             line_for(s, w, events, now);
-            if (!fgets(was, sizeof(was), f))
-                was[0] = '\0';
-            was[strcspn(was, "\n")] = '\0';
+            line_in(f, now, was);
             if (strcmp(now, was))
-                fprintf(stderr, "was: %s\nnow: %s\n", was, now);
+                fprintf(stderr, "was: %s\nnow: %s\n", was[0] ? was : "(not in the record)", now);
             CHECK(!strcmp(now, was));
         }
     }
-    char more[LINE_MAX_];
-    CHECK(!fgets(more, sizeof(more), f));
+    rewind(f);
+    for (int c; (c = fgetc(f)) != EOF; )
+        lines -= c == '\n';
+    CHECK_EQ(lines, 0);                          // else the file has lines for scripts that are gone
     fclose(f);
+    if (test_failures != failed)
+        fprintf(stderr, "Core 1 asks or says something else than before. To see what, compare\n"
+                        "    test_lua_core1 --show <script> <way>\n"
+                        "from before and after the change. If it is meant: test_lua_core1 --write\n");
 }
 
 TEST(the_mailbox_rules_are_kept) {
