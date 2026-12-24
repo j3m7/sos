@@ -905,23 +905,31 @@ jbd_revoke_entry_lookup(struct recover_info *info, ext4_fsblk_t block)
 	return RB_FIND(jbd_revoke, &info->revoke_root, &tmp);
 }
 
-/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): whether a logged superblock has
- * the layout of the mounted one, on which the block cache and the journal were
- * set up. What a mounted volume can change in it may differ: counts, times,
- * the large_file bit, blocks added to the last group. */
-static bool jbd_same_layout(struct ext4_sblock *a, struct ext4_sblock *b)
+/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): whether a logged superblock `a`
+ * has the layout of the mounted one, on which the block cache and the journal
+ * were set up. What a mounted volume can change in it may differ: free counts,
+ * times, the large_file bit, and its size, which Linux can grow while it is
+ * mounted (resize2fs): then the blocks fit the partition, and the inodes are
+ * those of the groups. */
+static bool jbd_same_layout(struct ext4_sblock *a, struct ext4_sblock *b,
+			    struct ext4_blockdev *bdev)
 {
 	const uint32_t incompat = ~(uint32_t)EXT4_FINCOM_RECOVER;
 	const uint32_t ro = ~(uint32_t)EXT4_FRO_COM_LARGE_FILE;
 
+	if (!b->blocks_per_group || a->blocks_per_group != b->blocks_per_group ||
+	    a->log_block_size != b->log_block_size)
+		return false;
+	uint64_t blocks = ext4_sb_get_blocks_cnt(a);
+	if (!blocks || blocks > bdev->part_size / ext4_sb_get_block_size(b) ||
+	    ext4_get32(a, inodes_count) != (uint64_t)ext4_block_group_cnt(a) *
+						   ext4_get32(b, inodes_per_group))
+		return false;
+
 	return a->magic == b->magic && a->rev_level == b->rev_level &&
 	       a->first_data_block == b->first_data_block &&
-	       a->log_block_size == b->log_block_size &&
 	       a->log_cluster_size == b->log_cluster_size &&
-	       a->blocks_per_group == b->blocks_per_group &&
 	       a->inodes_per_group == b->inodes_per_group &&
-	       a->inodes_count == b->inodes_count &&
-	       a->blocks_count_hi == b->blocks_count_hi &&
 	       a->first_inode == b->first_inode &&
 	       a->inode_size == b->inode_size && a->desc_size == b->desc_size &&
 	       a->journal_inode_number == b->journal_inode_number &&
@@ -931,8 +939,7 @@ static bool jbd_same_layout(struct ext4_sblock *a, struct ext4_sblock *b)
 	       !((ext4_get32(a, features_incompatible) ^
 		  ext4_get32(b, features_incompatible)) & incompat) &&
 	       !((ext4_get32(a, features_read_only) ^
-		  ext4_get32(b, features_read_only)) & ro) &&
-	       ext4_block_group_cnt(a) == ext4_block_group_cnt(b);
+		  ext4_get32(b, features_read_only)) & ro);
 }
 
 /**@brief  Replay a block in a transaction.
@@ -1003,7 +1010,7 @@ static void jbd_replay_block_tags(struct jbd_fs *jbd_fs,
 		 * one of another layout is damage. */
 		if (jbd_get32(&jbd_fs->sb, blocksize) <
 			    EXT4_SUPERBLOCK_OFFSET + EXT4_SUPERBLOCK_SIZE ||
-		    !jbd_same_layout(logged, &fs->sb)) {
+		    !jbd_same_layout(logged, &fs->sb, fs->bdev)) {
 			jbd_block_set(jbd_fs, &journal_block);
 			arg->error = EIO;
 			return;
@@ -1100,11 +1107,14 @@ static int jbd_build_revoke_tree(struct jbd_fs *jbd_fs,
 		record_len = 8;
 
 	/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): the bytes used include
-	 * the header and lie in the block. */
-	if (jbd_has_csum(&jbd_fs->sb))
-		room -= sizeof(struct jbd_revoke_tail);
+	 * the header and lie in the block. With checksums, those this library
+	 * writes include the block's tail too, which holds no record. */
 	if (count < sizeof(struct jbd_revoke_header) || count > room)
 		return EIO;
+	if (jbd_has_csum(&jbd_fs->sb))
+		room -= sizeof(struct jbd_revoke_tail);
+	if (count > room)
+		count = room;
 
 	nr_entries = (count - sizeof(struct jbd_revoke_header)) / record_len;
 

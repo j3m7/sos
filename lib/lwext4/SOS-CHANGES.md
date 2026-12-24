@@ -242,12 +242,16 @@ it. Offer upstream.
 `tests/test_ext4_checks.c` checks it, against logs written by hand and by e2fsprogs. Offer
 upstream. A failed check ends the recovery with `EIO`; the needs-recovery flag stays.
 
-- A revoke block's count includes its header and lies in the block (less the checksum's tail).
+- A revoke block's count includes its header and lies in the block. With journal checksums lwext4's
+  own writer counts the block's tail in, Linux's doesn't: both are taken, and the tail is never
+  read as a record of a full block.
 - A superblock in the log (block 0) has the layout of the mounted one, on which the block cache
   and the journal were set up (`jbd_same_layout()`): sizes, groups, inodes, the journal's inode, the
-  features. What a mounted volume changes in it may differ: counts, times, the large_file bit,
-  blocks added to the last group. With 1 KB blocks the superblock is block 1, and a logged block 0
-  is refused.
+  features. What a mounted volume changes in it may differ: free counts, times, the large_file
+  bit, and the volume's size, which Linux can grow while it is mounted; it then fits the partition
+  and has its groups' inodes. With 1 KB blocks the superblock is block 1: a logged block 0 is
+  refused, and block 1 is replayed as any other and then written over with the mounted one, as
+  before.
 - A pass over the log ends once it has gone over more blocks than the log has.
 
 SOS's mount also looks at the volume's shape again after a replay (`src/fs/fs_ext4.c`), and

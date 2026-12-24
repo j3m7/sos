@@ -16,6 +16,7 @@
 #include <unistd.h>
 
 #include <ext4.h>
+#include <ext4_crc32.h>
 #include <ext4_types.h>
 
 #include "ext4_ramdisk.h"
@@ -59,11 +60,37 @@ static bool flush(void) { return true; }
 
 static uint8_t *block(uint32_t n) { return rd.image + (uint64_t)n * bs; }
 
-// The volume's block that holds the journal's block n: the inode's direct blocks, the
-// single-indirect block's, then the double-indirect one's (ext4_mkfs()'s map).
+// The volume's block with block n of an inode of group 0, by its extents.
+static uint8_t *extent_block(const uint8_t *inode, uint32_t n) {
+    const uint8_t *e = inode + 0x28;
+    for (;;) {
+        const unsigned entries = e[2] + 256u * e[3], depth = e[6] + 256u * e[7];
+        const uint8_t *next = NULL;
+        for (unsigned i = 0; i < entries; i++) {
+            const uint8_t *x = e + 12 + 12 * i;
+            if (depth && le(x) <= n)
+                next = block(le(x + 4));
+            else if (!depth && n >= le(x) && n - le(x) < (unsigned)x[4] + 256u * x[5])
+                return block(le(x + 8) + n - le(x));
+        }
+        if (!next) {
+            fprintf(stderr, "no block %u in the file\n", (unsigned)n);
+            exit(1);
+        }
+        e = next;
+    }
+}
+
+static const uint8_t *inode_at(uint32_t ino) {
+    return block(le(block((bs == 1024 ? 1 : 0) + 1) + 8)) + (uint64_t)(ino - 1) * 256;
+}
+
+// The volume's block that holds the journal's block n: by its extents (mkfs.ext4), or by its map
+// (ext4_mkfs()): direct blocks, the single-indirect block's, then the double-indirect one's.
 static uint8_t *journal(uint32_t n) {
-    uint32_t first = bs == 1024 ? 1 : 0;
-    const uint8_t *ib = block(le(block(first + 1) + 8)) + 7 * 256 + 0x28;
+    const uint8_t *inode = inode_at(8), *ib = inode + 0x28;
+    if (le(inode + 0x20) & 0x80000)
+        return extent_block(inode, n);
     if (n < 12)
         return block(le(ib + 4 * n));
     n -= 12;
@@ -202,6 +229,43 @@ TEST(a_revoke_blocks_count_lies_in_it) {
     revokes(&ext4_format_small);
 }
 
+// The checksum of a block of the log (crc32c, the journal's uuid first) or of its superblock.
+static void sum(uint32_t n) {
+    uint8_t *b = journal(n);
+    const uint8_t *jsb = journal(0);
+    uint8_t *at = n == 0 ? b + 0xFC : be(b + 4) == COMMIT ? b + 0x10 : b + bs - 4;
+    be_put(at, 0);
+    uint32_t c = n ? ext4_crc32c(EXT4_CRC32_INIT, jsb + 0x30, 16) : EXT4_CRC32_INIT;
+    be_put(at, ext4_crc32c(c, b, n ? bs : 1024));
+}
+
+// With checksums a full block's count goes to its tail (Linux's) or past it (lwext4's).
+TEST(a_full_revoke_block_with_checksums_is_taken) {
+    for (unsigned small = 0; small < 2; small++) {
+        for (unsigned less = 0; less <= 4; less += 4) {
+            fresh(small ? &ext4_format_small : &ext4_format_default);
+            uint8_t *b = logged(1, REVOKE, SEQ);
+            be_put(b + 12, bs - less);
+            for (uint32_t at = 16; at < bs - 4; at += 4)
+                be_put(b + at, 1000 + at);
+            logged(2, COMMIT, SEQ);
+            logged(3, 0, 0);
+            in_use(1);
+            uint8_t *jsb = journal(0);
+            be_put(jsb + 0x28, be(jsb + 0x28) | 0x10);      // journal_checksum_v3
+            jsb[0x50] = 4;                                  // crc32c
+            sum(0);
+            sum(1);
+            sum(2);
+            check_mounts();
+            CHECK(fs_ext4_mount_info().recovered);
+            fs_unmount();
+            check_clean();
+            done();
+        }
+    }
+}
+
 // --- a superblock in the log ----------------------------------------------------------------------
 
 // A transaction of one block, whose place on the volume is `to`: its content, to be changed.
@@ -326,18 +390,80 @@ TEST(a_log_is_walked_round_once) {
 
 // --- volumes and logs of e2fsprogs' making ----------------------------------------------------------
 
+#define MKFS "mkfs.ext4 -q -F -b 4096 -I 256 -J size=4 -O ^64bit,^flex_bg,^metadata_csum," \
+    "^metadata_csum_seed,^orphan_file,^huge_file,^dir_nlink,^extra_isize,^ext_attr,^resize_inode "
+
+// The first `bytes` of a file, as a card of this size.
+static bool card_from(const char *dir, const char *name, uint64_t bytes) {
+    char path[256];
+    snprintf(path, sizeof path, "%s/%s", dir, name);
+    FILE *f = fopen(path, "rb");
+    params = &ext4_format_default;
+    bs = 4096;
+    bool ok = f && ramdisk_open(&rd, bytes) && fread(rd.image, 1, (size_t)bytes, f) == bytes;
+    if (f)
+        fclose(f);
+    return ok;
+}
+
+// A volume grown on Linux while mounted, and the card taken out before the log was empty: the log
+// holds the superblock of the grown volume, the card still the old one's sizes. Grown within its
+// group, and by a group.
+TEST(a_volume_grown_with_its_superblock_in_the_log) {
+    static const unsigned from_mb[] = { 100, 128 };
+    const char *tmp = getenv("TMPDIR");
+    char dir[200], cmd[1024];
+    snprintf(dir, sizeof dir, "%s/sos-ext4-XXXXXX", tmp && *tmp ? tmp : "/tmp");
+    CHECK(mkdtemp(dir) != NULL);
+    for (size_t i = 0; i < sizeof from_mb / sizeof from_mb[0]; i++) {
+        const unsigned to = from_mb[i] + 27 + 100 * (unsigned)i;
+        snprintf(cmd, sizeof cmd, "cd '%s' && rm -f image && truncate -s 256M image && "
+                 MKFS "image %uM >out 2>&1 && dd if=image of=one bs=4096 count=1 2>>out && "
+                 "e2fsck -fp image >>out 2>&1 && resize2fs image %uM >>out 2>&1 && "
+                 "truncate -s 256M image",    // (resize2fs cut it to the volume's size)
+                 dir, from_mb[i], to);
+        CHECK_EQ(system(cmd), 0);
+        CHECK(card_from(dir, "image", 256u << 20));
+        uint8_t old[4096];
+        snprintf(cmd, sizeof cmd, "%s/one", dir);
+        FILE *f = fopen(cmd, "rb");
+        CHECK(f && fread(old, 1, sizeof old, f) == sizeof old);
+        if (f)
+            fclose(f);
+        const uint32_t grown = le(rd.image + 1024 + 4);
+        CHECK_EQ(grown, to * 256u);
+        CHECK(le(old + 1024 + 4) < grown);
+        log_one(0);
+        memcpy(rd.image + 1024, old + 1024, 0x14);  // the counts: inodes, blocks, free ones
+        check_mounts();
+        CHECK(fs_ext4_mount_info().recovered);
+        fs_unmount();
+        CHECK_EQ(le(rd.image + 1024 + 4), grown);
+        check_clean();
+        // More blocks than the card has, or inodes that aren't the groups'.
+        for (unsigned bad = 0; bad < 2; bad++) {
+            uint8_t *sb = log_one(0) + 1024;
+            le_put(sb + (bad ? 0 : 4), bad ? le(sb) + 16 : (256u << 8) + 1);
+            check_fails_eio();
+        }
+        done();
+    }
+    snprintf(cmd, sizeof cmd, "rm -rf '%s'", dir);
+    CHECK_EQ(system(cmd), 0);
+}
+
 // Volumes made by mkfs.ext4 with SOS's features and otherwise different options, a transaction
 // written into the journal of each by debugfs: a file's block, the superblock's block and revoked
 // blocks. All are mounted and replayed, and e2fsck finds nothing.
 TEST(volumes_and_logs_of_e2fsprogs_are_taken) {
     static const char *const options[] = {
-        "-i 262144 -J size=4",
-        "-i 16384 -J size=4",
-        "-N 64 -J size=4",
-        "-i 65536 -J size=4 -m 0",
-        "-i 262144 -J size=4 -E stride=16,stripe_width=64,lazy_itable_init=1,hash_seed="
+        "-i 262144",
+        "-i 16384",
+        "-N 64",
+        "-i 65536 -m 0",
+        "-i 262144 -E stride=16,stripe_width=64,lazy_itable_init=1,hash_seed="
             "6e6f7468-696e-4720-a865-726520616761",
-        "-i 262144 -J size=4 -E lazy_journal_init=1,packed_meta_blocks=0 -e remount-ro -L a-label",
+        "-i 262144 -E lazy_journal_init=1,packed_meta_blocks=0 -e remount-ro -L a-label",
     };
     static const char *const logs[] = {
         "",                                             // nothing to replay
@@ -364,21 +490,12 @@ TEST(volumes_and_logs_of_e2fsprogs_are_taken) {
             CHECK(f && fputs(script, f) >= 0 && fclose(f) == 0);
             // The blocks written are block 0's content, twice, so any place takes them.
             snprintf(cmd, sizeof cmd,
-                     "cd '%s' && rm -f image && truncate -s %u image && mkfs.ext4 -q -F -b 4096 "
-                     "-I 256 -O ^64bit,^flex_bg,^metadata_csum,^metadata_csum_seed,^orphan_file,"
-                     "^huge_file,^dir_nlink,^extra_isize,^ext_attr,^resize_inode %s image "
+                     "cd '%s' && rm -f image && truncate -s %u image && " MKFS "%s image "
                      ">out 2>&1 && dd if=image of=one bs=4096 count=1 2>>out && "
                      "cat one one > block && if [ -s script ]; then debugfs -w -f script image "
                      ">>out 2>&1; fi", dir, (unsigned)(64u << 20), options[i]);
             CHECK_EQ(system(cmd), 0);
-            params = &ext4_format_default;
-            bs = 4096;
-            CHECK(ramdisk_open(&rd, 64u << 20));
-            snprintf(cmd, sizeof cmd, "%s/image", dir);
-            f = fopen(cmd, "rb");
-            CHECK(f && fread(rd.image, 1, (size_t)rd.bytes, f) == rd.bytes);
-            if (f)
-                fclose(f);
+            CHECK(card_from(dir, "image", 64u << 20));
             int before = test_failures;
             check_mounts();
             CHECK_EQ(fs_ext4_mount_info().recovered, *logs[j] != 0);
@@ -454,28 +571,6 @@ static int list(uint32_t dir, unsigned *names) {
     return r;
 }
 
-// The volume's block with the directory's block n, from its extents (a tree of one level at most).
-static uint8_t *dir_block(uint32_t dir, uint32_t n) {
-    uint8_t *table = block(le(block(2) + 8));
-    const uint8_t *e = table + (uint64_t)(dir - 1) * 256 + 0x28;
-    for (;;) {
-        const unsigned entries = e[2] + 256u * e[3], depth = e[6] + 256u * e[7];
-        const uint8_t *next = NULL;
-        for (unsigned i = 0; i < entries; i++) {
-            const uint8_t *x = e + 12 + 12 * i;
-            if (depth && le(x) <= n)
-                next = block(le(x + 4));
-            else if (!depth && n >= le(x) && n - le(x) < (unsigned)x[4] + 256u * x[5])
-                return block(le(x + 8) + n - le(x));
-        }
-        if (!next) {
-            fprintf(stderr, "no block %u in the directory\n", (unsigned)n);
-            exit(1);
-        }
-        e = next;
-    }
-}
-
 #define ROOT_ENTRIES 0x20               // after "." and "..", and the index's own 8 bytes
 #define NODE_ENTRIES 8                  // after an empty entry over the whole block
 
@@ -490,7 +585,7 @@ TEST(an_index_node_has_its_blocks_limit) {
         fprintf(stderr, "the directory isn't in group 0\n");
         exit(1);
     }
-    uint8_t *root = dir_block(dir, 0);
+    uint8_t *root = extent_block(inode_at(dir), 0);
     CHECK_EQ(root[0x1E], 1);            // two levels
     CHECK((root[ROOT_ENTRIES + 2] | root[ROOT_ENTRIES + 3] << 8) >= 2);
     unsigned names = 0;
@@ -504,7 +599,7 @@ TEST(an_index_node_has_its_blocks_limit) {
     CHECK_EQ(once, NAMES);
 
     // The second node, which a listing comes to by itself.
-    uint8_t *node = dir_block(dir, le(root + ROOT_ENTRIES + 8 + 4)) + NODE_ENTRIES;
+    uint8_t *node = extent_block(inode_at(dir), le(root + ROOT_ENTRIES + 8 + 4)) + NODE_ENTRIES;
     const unsigned limit = node[0] + 256u * node[1];
     CHECK_EQ(limit, (bs - 8) / 8);
     static const struct { int limit, count; } bad[] = {
@@ -554,7 +649,7 @@ TEST(empty_leaves_are_passed_over) {
     CHECK_EQ(names, 0);
 
     // Every entry of the index's root names its first node: more leaves than there are blocks.
-    uint8_t *root = dir_block(dir, 0) + ROOT_ENTRIES;
+    uint8_t *root = extent_block(inode_at(dir), 0) + ROOT_ENTRIES;
     const unsigned limit = root[0] + 256u * root[1];
     for (unsigned i = 1; i < limit; i++) {
         le_put(root + 8 * i, 0xF0000000u + 2 * i);
@@ -572,11 +667,13 @@ TEST_MAIN(
     }
     RUN(the_journals_start_lies_in_it);
     RUN(a_revoke_blocks_count_lies_in_it);
+    RUN(a_full_revoke_block_with_checksums_is_taken);
     RUN(a_logged_superblock_of_the_same_layout_is_replayed);
     RUN(a_logged_superblock_of_another_layout_ends_the_mount);
     RUN(a_logged_block_0_of_1_kb_ends_the_mount);
     RUN(what_a_replay_leaves_has_sos_shape);
     RUN(a_log_is_walked_round_once);
+    RUN(a_volume_grown_with_its_superblock_in_the_log);
     RUN(volumes_and_logs_of_e2fsprogs_are_taken);
     RUN(an_index_node_has_its_blocks_limit);
     RUN(empty_leaves_are_passed_over);
