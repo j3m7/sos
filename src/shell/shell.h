@@ -236,6 +236,8 @@ typedef struct {
     const char *chars;          // ...a word of these characters (shell_ask_complete_chars)
     char *hist;                 // its own Up/Down/Ctrl-R history (shell_ask_history); NULL: none
     size_t hist_size;
+    uint64_t started_us;        // shell_now_us() when its flow's first question was posed: one
+                                // asked by the answer to another keeps that one's
 } shell_question_t;
 
 typedef struct {
@@ -376,6 +378,7 @@ struct shell {
     const char *end_why;        // and why, if not the session's end (shell_end_because())
     const char *stop_why;       // why the job being cancelled stops, when not Ctrl-C (`kill`)
     shell_question_t ask;       // the pending question (shell_ask); ask.fn NULL: none
+    uint64_t answering_us;      // while an answer is being given: its question's started_us, or 0
     bool input_over;            // the answer being given is shell_input_ended()'s, not typed
     shell_jobs_t jobs;          // the background jobs
     // The session.
@@ -930,6 +933,8 @@ void shell_bg_command(shell_t *sh, int argc, char **argv);
 // question may wait in the foreground or in a stopped background job (jobs.md §3.4), the job may
 // run in either. True if `fn` is a question this shell waits on.
 bool shell_question_pending(const shell_t *sh, shell_answer_fn fn);
+// When the flow of that question, pending in this shell, posed its first (shell_question_t).
+uint64_t shell_question_started_us(const shell_t *sh, shell_answer_fn fn);
 // Drop that question, not answered, wherever it waits (its owner has gone): the foreground's as
 // shell_cancel_question() does, and with it what was typed of an answer, which must not become
 // a command line; a stopped job's, which then ends if it has no job left.

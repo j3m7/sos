@@ -584,7 +584,8 @@ static shell_question_t *asked(shell_t *sh) {
 void shell_ask(shell_t *sh, const char *ask_prompt, bool secret, shell_answer_fn answer, void *arg) {
     // A background job asks: kept in its entry for `fg`, never the foreground's (jobs.md §3.4).
     shell_question_t *q = sh->jobs.cur && !sh->jobs.msg_aside ? &sh->jobs.cur->ask : &sh->ask;
-    *q = (shell_question_t){.fn = answer, .arg = arg, .prompt = ask_prompt, .secret = secret};
+    *q = (shell_question_t){.fn = answer, .arg = arg, .prompt = ask_prompt, .secret = secret,
+                              .started_us = sh->answering_us ? sh->answering_us : shell_now_us()};
     sh->last_input_us = shell_now_us();     // a question just posed has not been idle yet
 }
 
@@ -679,8 +680,10 @@ static bool answer_question(shell_t *sh, char *answer) {
     if (!fn)
         return false;
     void *arg = sh->ask.arg;
+    sh->answering_us = sh->ask.started_us;
     sh->ask = (shell_question_t){0};    // cleared first: the callback may ask the next question
     fn(sh, answer, arg);
+    sh->answering_us = 0;
     return true;
 }
 
@@ -2618,9 +2621,19 @@ static void bg_unask(shell_t *sh, shell_bg_t *e) {
     for (int i = 0; i < 4 && e->ask.fn; i++) {
         shell_question_t q = e->ask;
         memset(&e->ask, 0, sizeof(e->ask));
+        sh->answering_us = q.started_us;
         q.fn(sh, NULL, q.arg);
+        sh->answering_us = 0;
     }
     memset(&e->ask, 0, sizeof(e->ask));
+}
+
+// What was being typed when the question went: the rest of that line, which is no command.
+static void line_ignored(shell_t *sh, char *answer, void *arg) {
+    (void)sh;
+    (void)arg;
+    if (answer)
+        wipe(answer, strlen(answer));
 }
 
 bool shell_question_cancel(shell_t *sh, shell_answer_fn fn, const char *note) {
@@ -2630,6 +2643,9 @@ bool shell_question_cancel(shell_t *sh, shell_answer_fn fn, const char *note) {
         // As Ctrl-C leaves a question, but the note comes as any asynchronous note does: the
         // prompt and what was typed at it are erased, the note printed, and the prompt drawn
         // again below it.
+        // Whoever is typing an answer, or was asked for a secret, may not have seen the note yet:
+        // the line up to Enter is read unseen and dropped, never run as a command.
+        const bool typing = sh->ask.secret || sh->le.len;
         history_edited(sh);
         if (sh->hist.search.on) {           // Ctrl-R: the search ends with the question, the line
             search_end(sh, false);          // typed before it with it (as the search's Ctrl-C)
@@ -2648,6 +2664,8 @@ bool shell_question_cancel(shell_t *sh, shell_answer_fn fn, const char *note) {
         pend_drop(sh);
         shown_forget(sh);
         unask_aside(sh);
+        if (typing && !sh->ask.fn)
+            shell_ask(sh, "Enter goes on: ", true, line_ignored, NULL);
         if (!sh->job.fn)
             prompt(sh);
         return true;
@@ -2656,8 +2674,10 @@ bool shell_question_cancel(shell_t *sh, shell_answer_fn fn, const char *note) {
         shell_bg_t *e = &sh->jobs.tab[i];
         if (e->state != SHELL_BG_STOPPED || e->ask.fn != fn)
             continue;
-        shell_printf(sh, "%s\n", note);    // shown at the prompt, or as it comes
+        shell_hide_input(sh);               // to the terminal, not into what a line runs into
+        shell_printf(sh, "%s\n", note);
         bg_unask(sh, e);
+        shell_show_input(sh);
         if (!e->job.fn) {                   // nothing left of it: it has ended, for its notice
             e->state = SHELL_BG_DONE;
             e->failed = true;
@@ -2677,6 +2697,15 @@ bool shell_question_pending(const shell_t *sh, shell_answer_fn fn) {
         if (sh->jobs.tab[i].state == SHELL_BG_STOPPED && sh->jobs.tab[i].ask.fn == fn)
             return true;
     return false;
+}
+
+uint64_t shell_question_started_us(const shell_t *sh, shell_answer_fn fn) {
+    if (sh->ask.fn == fn)
+        return sh->ask.started_us;
+    for (int i = 0; i < SHELL_BG_MAX; i++)
+        if (sh->jobs.tab[i].state == SHELL_BG_STOPPED && sh->jobs.tab[i].ask.fn == fn)
+            return sh->jobs.tab[i].ask.started_us;
+    return shell_now_us();
 }
 
 void shell_question_drop(shell_t *sh, shell_answer_fn fn) {
