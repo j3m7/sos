@@ -29,6 +29,7 @@
 #define HISTORY_CARRY_BOOTS 16          // boot records copied back when the sector is erased
 #define HISTORY_NONE    0xffffffffu     // an uptime or a time not known
 #define HISTORY_RTC_BY_HAND 1u          // an RTC record's uptime_s: set by `timectl set`, not a sync
+#define HISTORY_NTS_RESET   1u          // an NTS record's uptime_s: `timectl floor reset`, not a sync
 
 typedef enum {
     HISTORY_KIND_BOOT = 1,
@@ -42,7 +43,7 @@ typedef enum {
 
 // One record. Bytes on flash: 0 kind (0xff free); 1 reason (boot: resetwhy_t) or the RTC
 // calibration's steps (int8); 2-3 the boot number (wraps); 4-7 the uptime before the reset, s
-// (RTC: 0, or HISTORY_RTC_BY_HAND for `timectl set`; NTS: 0);
+// (RTC: 0, or HISTORY_RTC_BY_HAND for `timectl set`; NTS: 0, or HISTORY_NTS_RESET);
 // 8-11 the wall time (boot: at boot; RTC: what was written to it), Unix s; 12 extra (boot: the
 // glitch detectors fired; RTC: the crystal load in force, RTC_LOAD_* in tenths of a pF, 0 in the
 // records of firmware before #275, which wrote 0 there and never read it); 13 0xff, programmed to
@@ -145,8 +146,9 @@ void history_rtc_done(int slot);
 void history_rtc_by_hand(uint32_t t, int cal_steps, uint8_t load);
 
 // A strict NTS sync verified the time `t` and the floor moved a day or more: append an NTS
-// record. False if it wasn't written.
-bool history_nts_floor(uint32_t t);
+// record. Or (`reset`) root forgot the floor, which is `t` now: a record marked so. False if it
+// wasn't written.
+bool history_nts_floor(uint32_t t, bool reset);
 
 #ifdef SOS_TEST_COMMANDS
 // `health history-fill`: test records until the sector is full, so the next record (the next
