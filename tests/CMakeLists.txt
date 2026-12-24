@@ -910,6 +910,11 @@ if (BASH_EXE)
     add_test(NAME test_changed COMMAND ${BASH_EXE} ${SOS_ROOT}/tools/test/test-changed-test.sh)
     # tools/tidy-changed.sh: which sources a change checks.
     add_test(NAME tidy_changed COMMAND ${BASH_EXE} ${SOS_ROOT}/tools/test/tidy-changed-test.sh)
+    # tools/tidy-reads.py: which entries of the compile database are repeats.
+    find_program(CLANG_SCAN_DEPS_EXE clang-scan-deps)
+    if (CLANG_SCAN_DEPS_EXE)
+        add_test(NAME tidy_reads COMMAND ${BASH_EXE} ${SOS_ROOT}/tools/test/tidy-reads-test.sh)
+    endif()
     # tools/pr-ready.sh: what it says when main has moved.
     add_test(NAME pr_ready_main COMMAND ${BASH_EXE} ${SOS_ROOT}/tools/test/pr-ready-main-test.sh)
     # tools/seal-check.sh: a signed build seals again when picotool's seal wrote a bad signature.
@@ -3141,6 +3146,14 @@ if (TARGET wolfcrypt_host)
         no_data_at_boot
         no_data_at_the_retry_is_quiet_and_a_later_one_mounts
         an_encrypted_card_is_known_again_once_it_answers
+        the_retries_of_a_failed_card_are_short
+        a_short_retry_mounts_a_plain_card
+        a_short_retry_mounts_an_encrypted_card
+        a_short_retry_does_not_cut_a_recovery
+        a_short_retry_gives_the_owners_step_the_whole_time
+        a_slow_card_mounts_within_ten_minutes
+        sd_mount_by_hand_has_the_whole_time
+        after_an_empty_socket_a_retry_has_the_whole_time
         no_data_when_put_in
         sector_0_of_a_plain_card
         sector_0_of_an_encrypted_card

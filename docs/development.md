@@ -1162,8 +1162,8 @@ fallback; on a healthy board neither appears.
 
 To check the record on core 1, run the same overrun from Lua, which runs on core 1 (the image
 needs Lua): `lua -e 'sos.crash_canary()'` (test builds only). The boot log then says `on core 1`,
-and `sp` is inside Lua's stack. On a Pico Plus 2 W there is no reset: core 1's memory protection is
-on in test builds, so only the script ends (`lua: lua -e stopped: stack smashing detected at 0x...`).
+and `sp` is inside Lua's stack. On a Pico Plus 2 W there is no reset: core 1's memory protection
+is on, so only the script ends (`lua: lua -e stopped: stack smashing detected at 0x...`).
 
 `sos.fault(how)` (test builds, Pico Plus 2 W) does what that protection must refuse or contain
 ([lua-arena.md](design/lua-arena.md) §5.5 to §5.7). `how` is one of:
@@ -1400,9 +1400,18 @@ CMake file, `CMakePresets.json`, another file under `config/` or anything under 
 Both take `--shard I/N` (first) for the Ith of N parts of that work, as CI splits it (#1068): the
 work is a list of (database, file) pairs, sorted, and pair k goes to part (k mod N) + 1.
 `tools/tidy.sh --list` prints the pairs instead of checking them, and
-`tools/tidy-shard-check.sh N` checks that N parts cover every pair exactly once. `tools/tidy-including-check.sh`
+`tools/tidy-shard-check.sh N` checks that N parts cover every pair exactly once, that they read each
+of the host tests' files as often as the whole does, and that the repeats (below) were found.
+`tools/tidy-including-check.sh`
 checks `--including` against direct `#include` lines and its fallbacks. A change of a
 few sources (up to 12) isn't split: part 1 checks them all.
+
+clang-tidy reads a file once for every entry in its database, and each host test that builds a
+source adds one. `tools/tidy-reads.py` leaves out an entry that would read the same text as
+another: the same files included, the same options, and the same value for every macro of the
+command line that those files mention. If it can't tell, the entry is read, and if its scan
+fails, all are. `SOS_TIDY_ALL_READS=1 just tidy` reads every entry (over an hour of CPU for
+`src/fs` alone), and `tools/tidy.sh --list-reads` shows how often each file is read.
 
 `.clang-tidy` says which checks are on and, for each one turned off, why. For a finding that is
 wrong in one place, prefer a change the analyzer can follow (an explicit terminator, a zeroed

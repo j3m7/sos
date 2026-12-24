@@ -183,7 +183,8 @@ measured. `my_spi.c`'s part is not tested on the host.
 
 ### `sd_driver/SPI/sd_card_spi.c`, `sd_card_spi.h`: a limit on what a card may keep a caller waiting
 
-Added, SOS's own: `sd_wait_budget(ms)`, `sd_wait_progress()` and `sd_wait_spent()`. The driver's waits
+Added, SOS's own: `sd_wait_budget(ms)`, `sd_wait_raise(ms)`, `sd_wait_progress()` and
+`sd_wait_spent()`. The driver's waits
 are 2 s each, with up to three tries, and add up: a card that starts and then sends no data held
 core 0 for 12 to 36 s in one mount, past the watchdog's 8 s. While a budget is set, `wait_limit()`
 (the limit of #1118's failed writes) also ends `sd_wait_ready()`, `sd_wait_token()` and the ACMD41

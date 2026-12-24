@@ -381,6 +381,32 @@ TEST(readonly_after_write_failure) {
     readonly_after(9, 7);                       // the log's: a descriptor, 7 blocks, the commit
 }
 
+// On a read-only card no change can be made, so none takes a file from its readers (ext4.md §4.3).
+TEST(readonly_leaves_the_readers) {
+    setup();
+    const fs_cred_t bob = { .uid = 1002, .gid = 1002 };
+    CHECK_EQ(write_file("/a", "kept", 4), FS_OK);
+    CHECK_EQ(write_file("/b", "new", 3), FS_OK);
+    CHECK_EQ(fs_sync_all(), FS_OK);
+    fs_file_t r, w;
+    CHECK_EQ(fs_open(&r, &bob, "/a", FS_O_READ), FS_OK);
+    card_fails_writes();
+    CHECK(fs_mkdir(&FS_USER, "/d") != FS_OK);
+    card_works();
+    CHECK_EQ(fs_ext4_read_only(), FS_EXT4_RO_WRITE_ERROR);
+    CHECK_EQ(fs_open(&w, &FS_ROOT, "/a", FS_O_WRITE), FS_ROFS);
+    CHECK_EQ(fs_open(&w, &FS_USER, "/a", FS_O_WRITE | FS_O_CREATE | FS_O_TRUNC), FS_ROFS);
+    CHECK_EQ(fs_remove(&FS_ROOT, "/a"), FS_ROFS);
+    CHECK_EQ(fs_rename(&FS_ROOT, "/a", "/c", 0), FS_ROFS);
+    CHECK_EQ(fs_rename(&FS_ROOT, "/b", "/a", FS_RENAME_REPLACE), FS_ROFS);
+    CHECK_EQ(fs_set_owner(&FS_ROOT, "/a", 0, 0), FS_ROFS);
+    char buf[8];
+    size_t n;
+    CHECK_EQ(fs_read(&r, buf, sizeof buf, &n), FS_OK);
+    CHECK_EQ(n, 4);
+    CHECK_EQ(fs_close(&r), FS_OK);
+}
+
 // A written handle closes with FS_ROFS and stamps nothing; its slot is free afterwards.
 TEST(readonly_close_of_written_handle) {
     setup();
@@ -4948,6 +4974,7 @@ TEST_MAIN(
     RUN(stale_directory_size);
     RUN(a_directory_full_of_subdirectories);
     RUN(readonly_after_write_failure);
+    RUN(readonly_leaves_the_readers);
     RUN(readonly_close_of_written_handle);
     RUN(readonly_reads_go_on);
     RUN(budget_refuses_at_the_start);

@@ -183,6 +183,28 @@ bool fs_table_busy(fs_key_t key) {
     return e && (e->writer || e->blocking > 0 || e->aside > 0);
 }
 
+unsigned fs_table_readers(fs_key_t key) {
+    const entry_t *e = find(key);
+    return e ? (unsigned)e->blocking + e->aside : 0;
+}
+
+bool fs_table_written(fs_key_t key) {
+    const entry_t *e = find(key);
+    return e && e->writer;
+}
+
+void fs_table_take(fs_ticket_t *t) {
+    entry_t *e = entry_of(t);
+    if (!e || t->write || t->yields || fs_table_revoked(t))
+        return;
+    if (t->aside != e->aside_gen)
+        e->aside--;
+    else
+        e->blocking--;
+    e->revoked++;
+    t->taken = true;
+}
+
 bool fs_table_aside(const fs_ticket_t *t) {
     const entry_t *e = entry_of(t);
     return e && !t->write && !t->yields && t->aside != e->aside_gen;
@@ -190,7 +212,7 @@ bool fs_table_aside(const fs_ticket_t *t) {
 
 bool fs_table_revoked(const fs_ticket_t *t) {
     const entry_t *e = entry_of(t);
-    return e && !t->write && t->revoke != (t->yields ? e->yielding_gen : e->revoke_gen);
+    return e && !t->write && (t->taken || t->revoke != (t->yields ? e->yielding_gen : e->revoke_gen));
 }
 
 void fs_table_reset(void) {
