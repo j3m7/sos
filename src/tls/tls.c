@@ -360,13 +360,9 @@ static void note_leaf(tls_conn_t *c, const WOLFSSL_X509_STORE_CTX *store) {
         s->cert_known = true;
         s->cert_not_before = cert_date(dc->beforeDate, dc->beforeDateLen);
         s->cert_not_after = cert_date(dc->afterDate, dc->afterDateLen);
-        int n = dc->subjectCN && dc->subjectCNLen > 0 ? dc->subjectCNLen : 0;
-        snprintf(s->cert_subject, sizeof(s->cert_subject), "%.*s", n, n ? dc->subjectCN : "");
-        size_t m = strnlen(dc->issuer, sizeof(dc->issuer));      // cut to fit, on purpose
-        if (m >= sizeof(s->cert_issuer))
-            m = sizeof(s->cert_issuer) - 1;
-        memcpy(s->cert_issuer, dc->issuer, m);
-        s->cert_issuer[m] = '\0';
+        size_t n = dc->subjectCN && dc->subjectCNLen > 0 ? (size_t)dc->subjectCNLen : 0;
+        tls_name_text(s->cert_subject, sizeof(s->cert_subject), n ? dc->subjectCN : "", n);
+        tls_name_text(s->cert_issuer, sizeof(s->cert_issuer), dc->issuer, sizeof(dc->issuer));
     }
     wc_FreeDecodedCert(dc);
     if (c->use == TLS_SYSTEM)
@@ -396,11 +392,8 @@ static void note_untrusted(tls_conn_t *c, const WOLFSSL_X509_STORE_CTX *store) {
         return;
     wc_InitDecodedCert(dc, store->certs[depth].buffer, store->certs[depth].length, NULL);
     if (wc_ParseCert(dc, CERT_TYPE, NO_VERIFY, NULL) == 0) {
-        size_t m = strnlen(dc->issuer, sizeof(dc->issuer));
-        if (m >= sizeof(s->untrusted_issuer))
-            m = sizeof(s->untrusted_issuer) - 1;
-        memcpy(s->untrusted_issuer, dc->issuer, m);
-        s->untrusted_issuer[m] = '\0';
+        tls_name_text(s->untrusted_issuer, sizeof(s->untrusted_issuer), dc->issuer,
+                       sizeof(dc->issuer));
     }
     wc_FreeDecodedCert(dc);
     heap_release(HEAP_NET, dc);

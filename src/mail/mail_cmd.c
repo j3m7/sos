@@ -275,6 +275,7 @@ typedef struct {
     fs_stat_t st;                           // claim_state()'s listing, then
     fs_dir_t d;                             //   mail_answered_drop_all()'s
     fs_file_t f;                            // the owner stamp, then each state file
+    stage_t stage;                          // the new stamp
 } claim_work_t;
 
 // The local changes not yet sent in the state file at path (0 if it can't be read), read as
@@ -344,12 +345,30 @@ static void claim_state(shell_t *sh, const mail_ref_t *ref, const mail_account_t
                      a->name, (unsigned)states, (unsigned)pending);
         snprintf(w->path, sizeof(w->path), "%s/owner", w->dir);
     }
+    if (stamped && !strcmp(w->have, want))
+        return;                             // the same mailbox: its stamp stays as it is
+    // Staged: a cut leaves the old stamp or the new one, never an empty one, which the next
+    // `mail add` would take for another mailbox's.
     (void)mail_make_dirs(who, w->dir);
-    if (fs_open(&w->f, who, w->path, FS_O_WRITE | FS_O_CREATE | FS_O_TRUNC) == FS_OK) {
+    fs_err_t err = stage_open(&w->stage, who, w->path);
+    if (err == FS_OK) {
         size_t wr = 0;
-        fs_write(&w->f, want, (size_t)wn, &wr);
-        fs_close(&w->f);
+        err = fs_write(&w->stage.f, want, (size_t)wn, &wr);
+        if (err == FS_OK && wr != (size_t)wn)
+            err = FS_NOSPC;
+        if (err == FS_OK)
+            err = stage_commit(&w->stage);
+        else
+            stage_abort(&w->stage);
     }
+    // The old stamp must not stay: it would say that this mailbox's states are the other's. Emptied,
+    // it is nobody's, and the next `mail add` removes them.
+    if (err != FS_OK && stamped &&
+        fs_open(&w->f, who, w->path, FS_O_WRITE | FS_O_CREATE | FS_O_TRUNC) == FS_OK)
+        fs_close(&w->f);
+    if (err != FS_OK)
+        shell_eprintf(sh, "mail add: whose mailbox '%s' is couldn't be noted beside its sync state "
+                          "(%s)\n", a->name, fs_strerror(err));
 }
 
 static void logged_in(shell_t *sh, login_job_t *j) {
@@ -362,7 +381,7 @@ static void logged_in(shell_t *sh, login_job_t *j) {
         return;
     }
     // The state stamp's working space first: an account saved is an account claimed.
-    // Small (1.5 KB): stays in SRAM, not worth the pool (psram.md §5). The reserve isn't kept: the
+    // Small (1.9 KB): stays in SRAM, not worth the pool (psram.md §5). The reserve isn't kept: the
     // connection, still open, is in the room it was counted in (new_job()), and an account isn't
     // refused for that once both its logins worked.
     claim_work_t *cw = heap_alloc_in(HEAP_MAIL, HEAP_FAST, sizeof(*cw));
@@ -1484,7 +1503,9 @@ static __attribute__((noinline)) void sync_report(shell_t *sh, sync_work_t *w,
     if (st->refetched)                      // #531
         shell_printf(sh, " (%u downloaded again: their files had gone)",
                      (unsigned)st->refetched);
-    shell_printf(sh, "; %u kept of %u on the server", (unsigned)st->listed, (unsigned)st->exists);
+    if (!st->late || st->listed)            // stopped by its time limit before the listing: not known
+        shell_printf(sh, "; %u kept of %u on the server", (unsigned)st->listed,
+                     (unsigned)st->exists);
     if (st->reset)
         shell_printf(sh, " (the server reset the folder: its copy here started again)");
     if (st->pushed_flags)

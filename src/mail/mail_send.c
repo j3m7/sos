@@ -1307,6 +1307,7 @@ typedef struct {
     bool st_open;
     fs_file_t view;                         // the render's text
     bool view_open;
+    fs_err_t view_err;                      // the rendered text couldn't be opened
     files_hold_t view_hold;                 // the files hold while view is open (#849)
     mail_quote_t q;
     fs_err_t err;                           // the first write error
@@ -1462,6 +1463,9 @@ static bool reply_finish(shell_t *sh, reply_job_t *j, bool cut) {
                           "quoted\n");
     else if (j->no_text)
         shell_eprintf(sh, "mail reply: the message has no text part: nothing quoted\n");
+    else if (j->view_err != FS_OK)
+        shell_eprintf(sh, "mail reply: the message's text can't be read (%s): nothing quoted\n",
+                      fs_strerror(j->view_err));
     if (cut)
         shell_eprintf(sh, "mail reply: the quote was cut to fit the draft\n");
     if (unmarked)
@@ -1557,7 +1561,10 @@ static void reply_rendered(shell_t *sh, mime_view_status_t status, const char *o
     j->st_open = true;
     reply_write(j, j->head, j->head_len);
     j->no_text = status == MIME_VIEW_NO_TEXT;
-    if (status == MIME_VIEW_DONE && fs_open(&j->view, j->who, out_path, FS_O_READ) == FS_OK) {
+    // The rendered text is the shell's user's (mime_view.h), who may be root on another's account.
+    if (status == MIME_VIEW_DONE)
+        j->view_err = fs_open(&j->view, files_cred(sh), out_path, FS_O_READ);
+    if (status == MIME_VIEW_DONE && j->view_err == FS_OK) {
         j->view_open = true;
         j->view_hold = files_hold();
         mail_quote_init(&j->q, REPLY_QUOTE_MAX, reply_write, j);

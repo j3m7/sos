@@ -29,6 +29,10 @@ DESCRIPTION
     of headers, or a Content-Length or Transfer-Encoding line too long to
     read, fails the request with 'response headers too long'.
 
+    A response has 30 seconds to start, and may then pause for as long. Under
+    4 KB of body in a minute ends the request with 'the server is too slow',
+    so a live feed that sends a line now and then ends after a minute.
+
     Two requests ('http', 'fetch' over https or http, or a Lua script's
     sos.http, from any shells) can run at once; a third is refused until one
     finishes, and one more TLS connection is always kept free for time sync.

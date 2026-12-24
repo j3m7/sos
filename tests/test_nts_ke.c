@@ -205,6 +205,15 @@ TEST(malformed_records) {
     rec(NTS_KE_END, true, NULL, 0);
     CHECK_EQ(parse(&why), NTS_KE_INVALID);
 
+    static const char *const names[] = {"a b", "ntp\x1b[2J", "ntp\n", "ntp\x7f", "ntp\xc3\xa9"};
+    for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); i++) {
+        good_response(false);
+        rec(NTS_KE_NTPV4_SERVER, false, names[i], (uint16_t)strlen(names[i]));
+        rec(NTS_KE_END, true, NULL, 0);
+        CHECK_EQ(parse(&why), NTS_KE_INVALID);
+        CHECK(!strcmp(why, "malformed server record"));
+    }
+
     good_response(false);
     rec_u16(NTS_KE_NTPV4_PORT, false, 0);
     rec(NTS_KE_END, true, NULL, 0);
