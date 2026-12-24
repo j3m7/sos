@@ -1104,6 +1104,12 @@ target_link_options(test_cron_file PRIVATE -Wl,--wrap=fs_open -Wl,--wrap=fs_mkdi
     -Wl,--wrap=fs_rename -Wl,--wrap=fs_remove)
 add_test(NAME cron_file COMMAND test_cron_file)
 
+# src/files/motd.c: the message shown at a login.
+add_executable(test_motd test_motd.c ${SOS_ROOT}/src/files/motd.c ${SOS_ROOT}/src/files/path.c
+    ${SOS_ROOT}/src/core/heaptag.c ${FS_MEM_SRC})
+target_include_directories(test_motd PRIVATE ${SOS_ROOT}/src)
+add_test(NAME motd COMMAND test_motd)
+
 # src/time/tzshow.c: times shown to a person in the saved zone (#672), DST changes included.
 add_executable(test_tzshow test_tzshow.c ${SOS_ROOT}/src/time/tzshow.c ${SOS_ROOT}/src/time/tzrule.c
                ${SOS_ROOT}/src/time/timeconv.c)
@@ -3161,6 +3167,7 @@ sos_ext4_twin(test_samepath)
 sos_ext4_twin(test_logfile_fs)
 sos_ext4_twin(test_logreaders_cmds)
 sos_ext4_twin(test_cron_file)
+sos_ext4_twin(test_motd)
 sos_ext4_twin(test_script_fs)
 sos_ext4_twin(test_byname_fs)
 sos_ext4_twin(test_httpd_file)

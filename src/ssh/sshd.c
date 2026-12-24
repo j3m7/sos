@@ -32,6 +32,7 @@
 #include "shell/record.h"
 #if SOS_HAVE_FILES
 #include "files/files.h"
+#include "files/motd.h"
 #include "files/sdcard.h"
 #include "ssh/sftp_fs.h"
 #endif
@@ -708,6 +709,10 @@ static void session_start(unsigned i, ssh_session_t *ss) {
     shell_greet(&s->sh);
     shell_printf(&s->sh, "logged in as %s (%s%s)\n", s->sh.user,
                  strncmp(label, "key ", 4) ? "key " : "", label);
+#if SOS_HAVE_FILES
+    if (ss->pty)                        // for people: not in the output of a piped `ssh -T`
+        motd_show(&s->sh);
+#endif
     shell_show_input(&s->sh);
     session_register(s, i);
     if (detach_count()) {

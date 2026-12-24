@@ -87,6 +87,7 @@
 #include "files/ls.h"
 #include "files/gzip.h"
 #include "files/modes.h"
+#include "files/motd.h"
 #include "files/rm.h"
 #include "files/script_fs.h"
 #include "files/sdcard.h"
@@ -1957,6 +1958,9 @@ static bool console_rescue_allowed(const char *cmd) {
 static void console_opened(shell_t *sh) {
     log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE, "console: logged in");
     shell_greet(sh);
+#if SOS_HAVE_FILES
+    motd_show(sh);
+#endif
 }
 
 // No console password is set: a new board, a configuration from before console passwords, or

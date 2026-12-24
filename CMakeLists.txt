@@ -492,6 +492,7 @@ set(SOS_SOURCES_FILES
     src/files/du.c
     src/files/modes.c
     src/files/tail.c
+    src/files/motd.c
     src/files/glob_fs.c
     src/files/walk.c
     src/files/stage.c
