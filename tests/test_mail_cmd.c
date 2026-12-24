@@ -192,7 +192,10 @@ TEST(send_delivers_to_every_recipient) {
     write_file(DRAFTS "/hello", draft);
     const char *yes[] = {"yes"};
     stub_answers(1, yes);
+    W.sh.ahead.len = 1;                     // typed during the build: dropped before the question
+    W.sh.ahead.lost = true;
     CHECK(MAIL("mail", "send", ACCOUNT, "hello"));
+    CHECK(!W.sh.ahead.len && !W.sh.ahead.lost);
     CHECK(stub_most_holders >= 1);          // the draft, the .eml (#849)
     CHECK_EQ(stub_holders, 0);
     CHECK_EQ(W.asked, 1u);
