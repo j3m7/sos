@@ -131,9 +131,13 @@ What moved, and what explains it:
 - **`mail list` of 250 messages takes 1.3 s, not 13.3 s**: it reads the folder's summary index
   (#961) and no longer opens every message.
 - **Lua's string building is 43 % slower** (`lua.string` 1,260 to 1,798 ms), with the loop and
-  the hash unchanged. Nothing explains it yet. It repeats: 1,157 and 1,260 ms in two v0.1.0
-  runs, 1,798 and 1,797 ms in two runs of main, and the same direction on a board without a
-  card. A finding: #1142.
+  the hash unchanged. It repeats: 1,157 and 1,260 ms in two v0.1.0 runs, 1,798 and 1,797 ms in
+  two runs of main, and the same direction on a board without a card (#1142). **Much of it
+  may be where each build put the code in flash**: on 2026-12-24 the script took 1,383, 1,528 or
+  1,751 ms on a Pico 2 W with the same code (db32bb79) linked in three layouts, 27 % apart,
+  because the code of a loop competes for the 16 KB flash cache. The two images compared here
+  weren't linked again, so how much of the 43 % it explains isn't known. A difference of this
+  size in one Lua figure between two builds says little by itself.
 - **The idle heap is 4,364 bytes larger** (63,136 to 67,500, the same in every sample), the
   idle load reads 5 %, not 4 % (a whole-number figure, steady in each run), and the image is
   60,760 bytes larger (+3.5 %). The largest free block is unchanged.
@@ -232,8 +236,9 @@ stayed in SRAM; since then Lua scripts run in PSRAM there unless started with `l
   the direction expected of a window in PSRAM, which measured 8 % slower when it was moved
   there (#1125); `gzip`, which stays in SRAM, is not slower.
 - **`sha512sum` is 15 % slower** (396 against 464 KB/s) with `sha256sum` and `sha1sum` equal,
-  and **`lua.string` is 17 % faster** (1,484 against 1,798 ms). One run of this board, and no
-  explanation for either: to be looked at again when it is next measured.
+  and **`lua.string` is 17 % faster** (1,484 against 1,798 ms). One run of this board. The Lua
+  figure may be no more than the code's place in flash (above, measured on a Pico 2 W only);
+  `sha512sum`'s has no explanation yet. To be looked at again when it is next measured.
 - **Network-bound, no call**, and here less than ever: the two boards share one access point,
   and this run began 13 minutes after the Pico 2 W's. By the two runs' group times, its `ssh`,
   `net` and `lua` groups ran while the Pico 2 W was in its mail group. So this run's `ssh.*`,
