@@ -231,6 +231,10 @@ slot is the limit. The three sectors above them, from `0x810000`, are `update`'s
 reaches the stores fails the build and its outputs are deleted, so nothing too large is left to
 flash. `-DSOS_IMAGE_LIMIT=<bytes>` sets a smaller limit, to try the check.
 
+On the Pico Plus 2 W the hot code of Lua and of reading files comes first in flash, in two groups in a
+fixed order, so that its speed doesn't change with every build: `config/ld/plus2w/`, checked after
+every link ([design/code-placement.md](design/code-placement.md)).
+
 The core 0 stack is placed in the two scratch banks by the linker script overrides in
 `config/ld/` (#787), so the heap runs to the end of main RAM, straight under the stack. MSPLIM
 (`PICO_USE_STACK_GUARDS`) faults an overflow before it reaches the heap. The SDK's own core 1
