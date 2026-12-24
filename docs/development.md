@@ -944,6 +944,7 @@ or resets the board just before one, the nearest thing to a power cut that can b
 | `sd fault read <N>` | Card read N from now returns a CRC error, and the card isn't read: for the `sd-bus` health check ([health §9.9](design/health.md)). Counted apart from the writes. |
 | `sd fault cut <N>` | Block N (512 bytes) sent to the card from now has its DMA stopped part way, as a transfer that doesn't complete is (#1118). What the driver and the card do next is real. If the transfer had already ended, the log says "not cut": arm it again. |
 | `sd fault cut-reboot <N>` | The same, and the board resets at once, the card left inside the block with its power on. The next boot says "'sd fault cut-reboot' fired inside block N". |
+| `sd fault stop <N>` | The Nth multi-block write that the driver ends from now is said to have failed, as by a card that finds out while programming. Its blocks are on the card. Every write and sync after it fails until the next mount, so the card is read-only until then. |
 | `sd fault` | What's armed, or what fired, and the card writes counted since arming. |
 | `sd fault off` | Disarms them all and stops counting. |
 

@@ -1,0 +1,29 @@
+NAME
+    update - the board's two firmware slots
+
+SYNOPSIS
+    update                                      (root)
+
+DESCRIPTION
+    A Pico Plus 2 W has room for two firmware images, in slots A and B. This
+    shows which one runs, its version, and what the other slot holds:
+
+        sos# update
+        slot A: SOS v0.3.0, running
+        slot B: empty
+
+    'tools/flash.sh' puts the image in slot A over USB, and blanks slot B.
+    The settings, keys and history are outside the slots: both images use
+    the same ones.
+
+    A board with slots takes no .uf2 file copied to its USB drive: use
+    'tools/flash.sh' with the .bin.
+
+    A board that still has its firmware at the start of flash, from before
+    there were slots, says so: flash it once over USB. It keeps its settings.
+
+    Installing an image into the other slot from the board itself isn't
+    there yet. The Pico 2 W has no slots, and no 'update'.
+
+SEE ALSO
+    version, bootkey, config

@@ -78,6 +78,7 @@
 
 #include "fs/fs_mem.h"
 
+#include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -676,7 +677,7 @@ static fs_err_t m_opendir(fs_dir_store_t *s, const fs_cred_t *who, const char *p
     return FS_OK;
 }
 
-static fs_err_t m_readdir(fs_dir_store_t *s, fs_stat_t *st) {
+static fs_err_t m_readdir(fs_dir_store_t *s, fs_stat_t *st, bool names) {
     CALL(FS_MEM_READDIR);
     mem_dir_t *d = dir_of(s);
     if (live(d->node, d->serial) == NONE)
@@ -686,6 +687,11 @@ static fs_err_t m_readdir(fs_dir_store_t *s, fs_stat_t *st) {
         const node_t *nd = &nodes[d->pos];
         if (nd->used && nd->parent == d->node) {
             fill_stat((int)d->pos++, st);
+            if (names) {                // nothing else, so that a caller who uses it is caught
+                uint8_t kind = st->kind;
+                memset(st, 0, offsetof(fs_stat_t, name));
+                st->kind = kind;
+            }
             break;
         }
     }

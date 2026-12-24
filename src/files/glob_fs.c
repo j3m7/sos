@@ -81,7 +81,7 @@ static const char *dir_next(glob_fs_t *fs, bool *dir) {
     reader_t *r = reader_of(fs);
     if (too_slow(r))
         return NULL;
-    fs_err_t err = fs_readdir(&r->dir, &r->st);
+    fs_err_t err = fs_readdir_name(&r->dir, &r->st);
     if (err != FS_OK) {
         failed(r, fs_strerror(err));
         return NULL;
