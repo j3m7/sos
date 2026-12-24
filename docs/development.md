@@ -337,6 +337,21 @@ board's OTP holds; the file holds no private key. Raise a shared board's `min-im
 the people who share it, when a change makes older firmware unsafe on it.
 `tools/board/boards.sh list` prints what the file says.
 
+**A new settings format.** Firmware since the change to three settings records
+([settings-store.md](design/settings-store.md) §7) can't read what older firmware saved, nor the
+other way round. For a board with a `min-image`, `flash.sh` and `provision.sh` refuse either mix-up:
+an image that is too old, as always, and a new one as long as `min-image` is a commit from before the
+change. To change a board over, in one go:
+
+1. Look at what it will lose: `config`, `wg`, `mail`, `tls roots`, and `sd info` (an encrypted card
+   can't be opened afterwards).
+2. Raise its `min-image` to the commit you are about to flash.
+3. `tools/flash.sh` with the new image, then `just provision-all`.
+
+You should see the settings of the provisioning file in `config`. If you flashed the new image by
+mistake with `picotool`, change no setting and don't run `setup`: the old settings are still there, so flash the older image
+again.
+
 **The board's type.** `board` names the board as `PICO_BOARD` does (`cmake/board.cmake`):
 `pico2_w` when absent, or `pimoroni_pico_plus2_w_rp2350` for the Pimoroni Pico Plus 2 W.
 `flash.sh` reads the board an image was built for from its binary info (`picotool info -l`,
