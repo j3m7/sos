@@ -60,7 +60,7 @@ def out(text):
 
 
 def prompt():
-    out("sos# ")
+    out("root@sos# ")
 
 
 def info_text(st):

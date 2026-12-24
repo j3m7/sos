@@ -6,8 +6,17 @@
 #include <string.h>
 
 #include "core/core1.h"
+#ifdef SOS_BOX_TEST
+#include "native/box.h"
+#endif
 
 void core1_command(shell_t *sh, int argc, char **argv) {
+#ifdef SOS_BOX_TEST
+    if (argc > 1 && !strcmp(argv[1], "box")) {
+        box_command(sh, argc - 2, argv + 2);
+        return;
+    }
+#endif
     bool stop = argc == 2 && !strcmp(argv[1], "stop");
     if (argc > 1 && !stop) {
         shell_eprintf(sh, "usage: core1 [stop]\n");

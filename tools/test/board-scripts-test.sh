@@ -354,7 +354,7 @@ PY
 # tools/board/rootrun.py (what tools/man-install.sh and tz-install.sh run as root over `ssh -T`):
 # every line is typed, in order, even after one that failed; the status says whether each printed
 # what was expected; a login that isn't root's is refused before any connection; and both prompts
-# end a command (boardio.PROMPT_RE: "sos> " for a user, "sos# " for root).
+# end a command (boardio.PROMPT_RE: "alice@sos> " for a user, "root@sos# " for root).
 out=$(python3 -I - "$root/tools/board" <<'PY'
 import importlib.util, io, sys, contextlib
 sys.path.insert(0, sys.argv[1])
@@ -412,6 +412,14 @@ want("a login that isn't root's: status 2", rc, 2)
 want("and nothing typed", Fake.typed, [])
 want("prompts", [boardio.ends_with_prompt("a\nsos> "), boardio.ends_with_prompt("a\nsos# "),
                  boardio.ends_with_prompt("a\nsos"), boardio.ends_with_prompt("sos> a")],
+     [True, True, False, False])
+want("user@host prompts", [boardio.split_prompt(t) for t in
+                           ("a\nalice@my-board> ", "a\nroot@sos# ", "a\nroot@sos#", "x@y> a", "a > ")],
+     [("a\n", "alice@my-board> "), ("a\n", "root@sos# "), ("a\nroot@sos#", None),
+      ("x@y> a", None), ("a > ", None)])
+want("output right before a known prompt", boardio.split_prompt("doneroot@sos# ", "root@sos# "),
+     ("done", "root@sos# "))
+want("who is root", [boardio.is_root_prompt(p) for p in ("root@sos# ", "sos# ", "al@sos> ", None)],
      [True, True, False, False])
 print("\n".join(bad) if bad else "ok")
 PY

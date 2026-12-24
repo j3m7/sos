@@ -484,8 +484,7 @@ class Board:
                 last_data = time.monotonic()
         text = boardio.clean(ch.buf)
         ch.buf = ""
-        if boardio.ends_with_prompt(text):
-            text = text[:-boardio.PROMPT_LEN]
+        text = boardio.split_prompt(text, ch.last_prompt)[0]
         lines = text.split("\n")
         for i, l in enumerate(lines[:3]):               # the echoed command, wherever it is
             if l.rstrip().endswith(line.rstrip()):

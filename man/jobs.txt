@@ -11,9 +11,9 @@ DESCRIPTION
     once and the line runs on by itself, while you type other commands.
     It is numbered in this shell:
 
-        sos> fetch https://example.org/big.tgz /tmp/big.tgz &
+        alice@sos> fetch https://example.org/big.tgz /tmp/big.tgz &
         [1] fetch https://example.org/big.tgz /tmp/big.tgz
-        sos>
+        alice@sos>
 
     The '&' is the last word of the line, on its own and unquoted ('echo
     a&' prints "a&"). The whole line goes to the background, with its

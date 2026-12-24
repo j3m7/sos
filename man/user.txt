@@ -47,7 +47,7 @@ DESCRIPTION
     is listed for her ('key list'); an unknown name, or a key not listed for
     the name, is refused with the same words. 'user del' ends the user's open
     sessions at once. What a session may do depends on the user: root over
-    SSH ('ssh root@<device-ip>', prompt 'sos# ') has root's rights, as the
+    SSH ('ssh root@<device-ip>', prompt 'root@sos# ') has root's rights, as the
     console has, except for what only the console may do ('man intro'); any
     other user can look but not change. Every change root makes is recorded
     in the auth log with who made it, the key's fingerprint and comment, and

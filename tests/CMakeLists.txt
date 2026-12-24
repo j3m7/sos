@@ -115,6 +115,9 @@ add_test(NAME image_fits COMMAND ${CMAKE_COMMAND} -DROOT=${SOS_ROOT}
 # cmake/no-scanf.cmake: the build's check that scanf isn't in the image (#123).
 add_test(NAME no_scanf COMMAND ${CMAKE_COMMAND} -DROOT=${SOS_ROOT}
          -DWORK=${CMAKE_CURRENT_BINARY_DIR}/no_scanf -P ${CMAKE_CURRENT_SOURCE_DIR}/no_scanf_test.cmake)
+# cmake/no-box.cmake: the check that `core1 box` is in test builds only.
+add_test(NAME no_box COMMAND ${CMAKE_COMMAND} -DROOT=${SOS_ROOT}
+         -DWORK=${CMAKE_CURRENT_BINARY_DIR}/no_box -P ${CMAKE_CURRENT_SOURCE_DIR}/no_box_test.cmake)
 
 # A usage line or a command's error printed with shell_printf() reaches a pipe or a `>` file;
 # shell_eprintf() keeps it out (#369). tools/lint-messages.py, also part of `just lint`.
@@ -2254,7 +2257,7 @@ set(MAIL_READER_SOURCES test_mail_reader.c stub_version.c ${SOS_ROOT}/src/core/v
     ${SOS_ROOT}/src/mail/answered.c ${SOS_ROOT}/src/mail/draft.c ${SOS_ROOT}/src/mail/message.c
     ${SOS_ROOT}/src/mail/mime_enc.c ${SOS_ROOT}/src/mail/outbox.c ${SOS_ROOT}/src/mail/reply.c
     ${SOS_ROOT}/src/mail/reply_mark.c ${SOS_ROOT}/src/mail/smtp.c ${SOS_ROOT}/src/mail/smtp_reply.c
-    ${SOS_ROOT}/src/mail/smtp_conn.c ${SOS_ROOT}/src/mail/starttls.c)
+    ${SOS_ROOT}/src/mail/mail_net.c ${SOS_ROOT}/src/mail/smtp_conn.c ${SOS_ROOT}/src/mail/starttls.c)
 add_executable(test_mail_reader ${MAIL_READER_SOURCES})
 target_include_directories(test_mail_reader PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${CMAKE_CURRENT_SOURCE_DIR}/stubs_mail ${SOS_ROOT}/src
     ${CMAKE_CURRENT_SOURCE_DIR})
@@ -2287,7 +2290,7 @@ add_test(NAME mail_outbox COMMAND test_mail_outbox)
 # and the fake servers (#516).
 set(MAIL_ALL_SOURCES ${SOS_ROOT}/src/mail/mail_cmd.c ${SOS_ROOT}/src/mail/mail_send.c
     ${SOS_ROOT}/src/mail/mail_read.c)
-foreach(f account answered change draft folder folderlist header imap_cmd imap_parse maildir mail_owner mailpath mail_save
+foreach(f account answered change draft folder folderlist header imap_cmd imap_parse maildir mail_net mail_owner mailpath mail_save
         message mime_b64 mime_cs mime_enc mime_hdr mime_html mime_parse mime_qp
         mime_view mutf7 outbox reply reply_mark session smtp smtp_conn smtp_reply starttls state store summary sync
         index)

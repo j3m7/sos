@@ -43,7 +43,7 @@ DESCRIPTION
     The summary gives the size, time and rate, and the SHA-256 of what was
     written, computed as it was written, to compare with a published hash:
 
-      sos> fetch https://example.org/pkg-1.2.tar.gz /apps
+      alice@sos> fetch https://example.org/pkg-1.2.tar.gz /apps
       -> https://cdn.example.org/pkg-1.2.tar.gz
       200 OK: 183204 bytes (178.9 KB), application/gzip
       saved /apps/pkg-1.2.tar.gz: 183204 bytes in 2.4 s (74 KB/s)
@@ -69,7 +69,7 @@ DESCRIPTION
     connection is a failure as usual, and a body with a length or chunks
     must arrive whole, as over https.
 
-      sos> fetch http://192.168.1.20:8000/fw.bin
+      alice@sos> fetch http://192.168.1.20:8000/fw.bin
       http: not encrypted; check its hash
       200 OK: 5242880 bytes (5.0 MB), application/octet-stream
       saved /fw.bin: 5242880 bytes in 21.3 s (240 KB/s)
@@ -87,8 +87,8 @@ TO A PIPE
     With '-' for the file, the body is fetch's output instead: it goes to
     the command after the '|', exactly as received, and nothing is saved:
 
-      sos> fetch https://example.org/x.bin - | sha256sum
-      sos> fetch https://example.org/x.tar.gz - | tar x
+      alice@sos> fetch https://example.org/x.bin - | sha256sum
+      alice@sos> fetch https://example.org/x.tar.gz - | tar x
 
     fetch takes from the network only what the next command takes, so a
     slow one (a card write) holds the server back rather than filling
