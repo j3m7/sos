@@ -47,14 +47,46 @@ setrec_saved_t setstore_save(setstore_t *s, const void *rec, const setrec_save_t
     making_t m = {s, rec};
     setrec_saved_t r = setrec_save_made(s->store, make, &m, how, buf);
     wipe(buf, SETREC_SECTOR);
-    if (r == SETREC_SAVED || r == SETREC_SAVED_ONE)
+    if (r == SETREC_REFUSED)
+        return r;
+    // What is there now: a write that failed leaves the copies different, one that couldn't be
+    // sealed doesn't.
+    s->info = setrec_inspect(s->store, buf);
+    if (r == SETREC_NOT_SAVED) {
+        s->stuck = s->stuck || s->info.unequal || s->info.status != SETREC_OK;
+    } else {
         s->status = SETREC_OK;
+        s->tag = 0;
+        s->stuck = false;
+    }
     return r;
+}
+
+bool setstore_repair(setstore_t *s, uint8_t *buf) {
+    if (s->status != SETREC_OK || !s->info.unequal)
+        return true;
+    bool ok = setrec_repair(s->store, buf);
+    s->info = setrec_inspect(s->store, buf);
+    wipe(buf, SETREC_SECTOR);
+    s->stuck = !ok;
+    return ok;
+}
+
+setrec_status_t setstore_check(const setstore_t *s, setrec_info_t *info, uint8_t *buf) {
+    setrec_info_t now = setrec_inspect(s->store, buf);
+    if (info)
+        *info = now;
+    // Whole, and as loaded or saved here: its contents were judged then.
+    return now.status == SETREC_OK ? s->status : now.status;
 }
 
 bool setstore_erase(setstore_t *s) {
     bool ok = setrec_erase(s->store);
-    if (ok)
+    if (ok) {
         s->status = SETREC_NEVER;
+        s->info = (setrec_info_t){.status = SETREC_NEVER, .use = -1};
+        s->tag = 0;
+    }
+    s->stuck = !ok;
     return ok;
 }

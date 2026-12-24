@@ -19,11 +19,15 @@ typedef struct {
     const settab_t *table;
     // As last loaded, saved or erased. SETREC_UNTRIED before the first load: nothing is written.
     setrec_status_t status;
-    setrec_info_t info;         // the two copies, as last loaded; for `health`
+    setrec_info_t info;         // the two copies, as last loaded or saved
     uint16_t tag;               // the field that made it newer or damaged, 0 if none did
+    // A copy couldn't be written again. Saves try it first, so they fail and leave the good one
+    // alone, until it can be written.
+    bool stuck;
 } setstore_t;
 
-#define SETSTORE(store, table) {(store), (table), SETREC_UNTRIED, {SETREC_UNTRIED, {0}, -1, 0, 0}, 0}
+#define SETSTORE(store, table) \
+    {(store), (table), SETREC_UNTRIED, {SETREC_UNTRIED, {0}, -1, 0, 0}, 0, false}
 
 // Read the record into rec, zeroed unless SETREC_OK. *plain (may be NULL): it is unsealed.
 setrec_status_t setstore_load(setstore_t *s, void *rec, bool *plain, uint8_t *buf);
@@ -32,6 +36,13 @@ setrec_status_t setstore_load(setstore_t *s, void *rec, bool *plain, uint8_t *bu
 // its bounds.
 setrec_saved_t setstore_save(setstore_t *s, const void *rec, const setrec_save_t *how,
                              uint8_t *buf);
+
+// Write a bad or older copy again from the good one. True if both are the same now, or if there is
+// nothing to repair (no usable record, or an unsealed one, which only a save replaces).
+bool setstore_repair(setstore_t *s, uint8_t *buf);
+
+// What is in flash now, changing nothing here: setstore_load()'s answer, without the values.
+setrec_status_t setstore_check(const setstore_t *s, setrec_info_t *info, uint8_t *buf);
 
 // Erase it, whatever it holds.
 bool setstore_erase(setstore_t *s);

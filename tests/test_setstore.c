@@ -13,6 +13,7 @@
 static uint8_t flash[2][SETREC_SECTOR], buf[SETREC_SECTOR], list[SETREC_MAX];
 static size_t len;
 static bool have_random;
+static int bad = -1;                 // a copy that takes no write
 static sos_config_t cfg, got;
 
 static const uint8_t *copy_read(void *ctx, unsigned copy) {
@@ -22,6 +23,8 @@ static const uint8_t *copy_read(void *ctx, unsigned copy) {
 
 static bool copy_write(void *ctx, unsigned copy, const void *data, size_t n) {
     (void)ctx;
+    if ((int)copy == bad)
+        return false;
     memset(flash[copy], 0xff, SETREC_SECTOR);
     if (n)
         memcpy(flash[copy], data, n);
@@ -69,6 +72,7 @@ static setrec_saved_t save(const setrec_save_t *with) {
 }
 
 static void setup(void) {
+    bad = -1;
     memset(flash, 0xff, sizeof(flash));
     memset(&seal, 0, sizeof(seal));
     memset(seal.key, 0x42, sizeof(seal.key));
@@ -208,5 +212,55 @@ TEST(nothing_is_written) {
     CHECK(!memcmp(was, flash, sizeof(was)));
 }
 
+TEST(a_sector_goes_bad) {
+    for (int copy = 0; copy < 2; copy++) {
+        setup();
+        CHECK_EQ(boot(NULL), SETREC_NEVER);
+        CHECK_EQ(save(&how), SETREC_SAVED);
+        CHECK(!s.stuck && !s.info.unequal && setstore_repair(&s, buf));
+        flash[copy][40] ^= 1;
+        setrec_info_t now;
+        CHECK_EQ(setstore_check(&s, &now, buf), SETREC_OK);     // seen at once, nothing changed here
+        CHECK(now.unequal && now.copy[copy] == SETREC_COPY_DAMAGED && !s.info.unequal);
+        CHECK_EQ(boot(NULL), SETREC_OK);
+        CHECK(s.info.unequal);
+        bad = copy;
+        CHECK(!setstore_repair(&s, buf) && s.stuck);
+        static uint8_t good[SETREC_SECTOR];
+        memcpy(good, flash[1 - copy], sizeof(good));
+        cfg.log_rotate_days = 3;
+        CHECK_EQ(save(&how), SETREC_NOT_SAVED);                 // the only good copy isn't touched
+        CHECK(s.stuck && !memcmp(good, flash[1 - copy], sizeof(good)));
+        bad = -1;
+        CHECK_EQ(save(&how), SETREC_SAVED);                     // it was the supply, say
+        CHECK(!s.stuck && !s.info.unequal);
+        CHECK_EQ(boot(NULL), SETREC_OK);
+        CHECK(got.log_rotate_days == 3);
+
+        flash[copy][40] ^= 1;
+        CHECK_EQ(boot(NULL), SETREC_OK);
+        CHECK(setstore_repair(&s, buf) && !s.stuck && !s.info.unequal);
+        CHECK(!memcmp(flash[0], flash[1], SETREC_SECTOR));
+        flash[0][40] ^= 1;
+        flash[1][40] ^= 1;
+        CHECK_EQ(setstore_check(&s, NULL, buf), SETREC_DAMAGED);
+        CHECK_EQ(s.status, SETREC_OK);
+    }
+    setup();
+    CHECK_EQ(boot(NULL), SETREC_NEVER);
+    bad = 1;                                                    // the copy written second
+    CHECK_EQ(save(&how), SETREC_SAVED_ONE);
+    CHECK(!s.stuck && s.info.unequal);
+    CHECK(!setstore_erase(&s) || flash[1][0] == 0xff);
+    // Sealing that fails says nothing about a sector.
+    setup();
+    CHECK_EQ(boot(NULL), SETREC_NEVER);
+    CHECK_EQ(save(&how), SETREC_SAVED);
+    have_random = false;
+    CHECK_EQ(save(&how), SETREC_NOT_SAVED);
+    CHECK(!s.stuck);
+}
+
 TEST_MAIN(RUN(saved_and_loaded); RUN(a_provisioned_record); RUN(harmless_fields_stay);
-          RUN(newer_or_damaged_inside); RUN(nothing_is_written);)
+          RUN(newer_or_damaged_inside); RUN(nothing_is_written);
+          RUN(a_sector_goes_bad);)
