@@ -245,8 +245,9 @@ sockets through the mailbox, and a rule on who may use them.
 4. **The split of §3, and when?** *Decided 2026-12-23:* yes, as a PR of its own that changes no
    behaviour, right after `core1 stop` lands. Sooner would collide with the arena work in the same
    files. Without it there would be two copies of the code that enforces rights.
-5. **Open: Ctrl-C.** *Recommended:* the two stages of §5. The alternative is to end the script at
-   once, as Lua's stop does; `finally` and `with` then don't run.
+5. **Ctrl-C and `core1 stop`?** *Decided 2026-12-23:* the two stages of §5: `KeyboardInterrupt`
+   first, an abort 2 s later. Ending the script at once, as Lua's stop does, would skip `finally` and
+   `with`.
 6. **Open: the command's name.** *Recommended:* `python`, short and what people type. `micropython` is
    more exact, since the language is a subset.
 
