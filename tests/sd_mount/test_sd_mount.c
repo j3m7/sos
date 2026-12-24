@@ -524,6 +524,8 @@ bool fs_ext4_drained(void) { return false; }
 uint32_t fs_ext4_dropped(void) { return 0; }
 uint32_t fs_ext4_removal_refused(void) { return 0; }
 static bool dies_mounted;               // the card stops answering once it is mounted
+static bool owners_bad_block;           // or one block of what the owners' step reads is bad
+static unsigned owners_failed;          // how many of that step's reads failed then
 fs_owners_t owners_mount(const uint8_t *ours, const owners_user_t *users, unsigned n,
                          stage_say_fn say, void *arg) {
     (void)ours; (void)users; (void)n; (void)say; (void)arg;
@@ -533,6 +535,13 @@ fs_owners_t owners_mount(const uint8_t *ours, const owners_user_t *users, unsign
         cfg.all_bad = true;
         for (unsigned i = 0; i < 20; i++)
             sdcard_volume_read(SB_SECTOR + 8 + i, 1, block);
+    }
+    if (owners_bad_block) {
+        static uint8_t block[512];
+        cfg.read_as = READ_ERROR_TOKEN;
+        cfg.bad[cfg.n_bad++] = SB_SECTOR + 100;
+        for (unsigned i = 1; i <= 3; i++)
+            owners_failed += !sdcard_volume_read(SB_SECTOR + 100 * i, 1, block);
     }
     return FS_OWNERS_OURS;
 }
@@ -772,6 +781,116 @@ TEST(no_data_at_the_retry_is_quiet_and_a_later_one_mounts) {
     CHECK(result.call_ms < 1000);
 }
 
+// While a card that failed stays in, the retry of each minute gives it 2 s, and 7 s every 10 minutes.
+TEST(the_retries_of_a_failed_card_are_short) {
+    bad_card(READ_NO_TOKEN);
+    run(BY_BOOT);
+    CHECK_GIVEN_UP();
+    unsigned full = 0;
+    double held = 0;
+    for (int minute = 1; minute <= 30; minute++) {
+        host_sleep_us(60 * 1000000ull);
+        run(BY_RETRY);
+        CHECK_GIVEN_UP();
+        CHECK(result.call_ms < 2100 || result.call_ms > 6900);
+        full += result.call_ms > 6900;
+        held += result.call_ms;
+    }
+    CHECK(full >= 2 && full <= 3);
+    CHECK(held < 30 * 2000 + 3 * 5100);
+    CHECK_EQ(given_up, 1);              // the retries stay quiet
+}
+
+// The next retry mounts a card that works again: a plain and an encrypted one, one that needs as
+// long to start as it may, one with a journal to replay, none cut by the 2 s.
+static void works_again(uint32_t late_ms, unsigned blocks) {
+    CHECK_GIVEN_UP();
+    cfg.all_bad = false;
+    cfg.slow_ms = late_ms;
+    recovery_blocks = blocks;
+    host_sleep_us(60 * 1000000ull);
+    run(BY_RETRY);
+    CHECK(result.mounted);
+    CHECK_NO_RESET();
+}
+
+TEST(a_short_retry_mounts_a_plain_card) {
+    bad_card(READ_NO_TOKEN);
+    run(BY_BOOT);
+    works_again(0, 0);
+}
+
+TEST(a_short_retry_mounts_an_encrypted_card) {
+    encrypted_card();
+    cfg.read_as = READ_NO_TOKEN;
+    cfg.all_bad = true;
+    run(BY_BOOT);
+    works_again(0, 0);
+}
+
+TEST(a_short_retry_does_not_cut_a_recovery) {
+    bad_card(READ_NO_TOKEN);
+    run(BY_BOOT);
+    works_again(50, 1200);
+    CHECK(result.call_ms > 60000);
+}
+
+// Once the volume is mounted, the owners' step isn't cut by the 2 s: it would not be tried again.
+TEST(a_short_retry_gives_the_owners_step_the_whole_time) {
+    bad_card(READ_NO_TOKEN);
+    run(BY_BOOT);
+    owners_bad_block = true;            // given up after some seconds; the next ones are read
+    works_again(0, 0);
+    CHECK(result.call_ms > 4000);       // longer than the 2 s would have allowed
+    CHECK_EQ(owners_failed, 1);
+    CHECK_EQ(given_up, 1);              // the boot's
+}
+
+// A card too slow for the 2 s waits for the retry with all 7 s, or for `sd mount`, which has them
+// at once.
+TEST(a_slow_card_mounts_within_ten_minutes) {
+    bad_card(READ_NO_TOKEN);
+    run(BY_BOOT);
+    CHECK_GIVEN_UP();
+    cfg.all_bad = false;
+    cfg.slow_ms = 300;
+    int minutes = 0;
+    do {
+        host_sleep_us(60 * 1000000ull);
+        run(BY_RETRY);
+        CHECK_NO_RESET();
+    } while (!result.mounted && ++minutes < 20);
+    CHECK(minutes > 0 && minutes <= 10);
+}
+
+TEST(sd_mount_by_hand_has_the_whole_time) {
+    bad_card(READ_NO_TOKEN);
+    run(BY_BOOT);
+    CHECK_GIVEN_UP();
+    cfg.all_bad = false;
+    cfg.slow_ms = 300;
+    host_sleep_us(1000000);
+    run(BY_BOOT);                       // sdcard_mount(), as the command
+    CHECK(result.mounted);
+}
+
+// The card is taken out for a retry: the one put in then has all 7 s.
+TEST(after_an_empty_socket_a_retry_has_the_whole_time) {
+    bad_card(READ_NO_TOKEN);
+    run(BY_BOOT);
+    CHECK_GIVEN_UP();
+    cfg.silent = true;
+    host_sleep_us(60 * 1000000ull);
+    run(BY_RETRY);
+    CHECK(!result.mounted && result.call_ms < 1000);
+    cfg.silent = false;
+    cfg.all_bad = false;
+    cfg.slow_ms = 300;
+    host_sleep_us(60 * 1000000ull);
+    run(BY_RETRY);
+    CHECK(result.mounted);
+}
+
 // An encrypted card whose first sectors couldn't be read isn't taken for a plain one: once it
 // answers, the next try finds what it is.
 TEST(an_encrypted_card_is_known_again_once_it_answers) {
@@ -973,6 +1092,14 @@ int main(int argc, char **argv) {
     RUN(no_data_at_boot);
     RUN(no_data_at_the_retry_is_quiet_and_a_later_one_mounts);
     RUN(an_encrypted_card_is_known_again_once_it_answers);
+    RUN(the_retries_of_a_failed_card_are_short);
+    RUN(a_short_retry_mounts_a_plain_card);
+    RUN(a_short_retry_mounts_an_encrypted_card);
+    RUN(a_short_retry_does_not_cut_a_recovery);
+    RUN(a_short_retry_gives_the_owners_step_the_whole_time);
+    RUN(a_slow_card_mounts_within_ten_minutes);
+    RUN(sd_mount_by_hand_has_the_whole_time);
+    RUN(after_an_empty_socket_a_retry_has_the_whole_time);
     RUN(no_data_when_put_in);
     RUN(sector_0_of_a_plain_card);
     RUN(sector_0_of_an_encrypted_card);
