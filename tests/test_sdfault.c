@@ -136,7 +136,27 @@ TEST(a_cut_fires_once_at_n) {
     CHECK(!sdfault_cut());
 }
 
+TEST(a_failed_stop_fires_once_at_n) {
+    sdfault_off();
+    uint32_t at, stops;
+    CHECK(!sdfault_stop());             // none armed
+    CHECK(!sdfault_arm_stop(0));
+    CHECK(!sdfault_arm_stop(SDFAULT_MAX_N + 1));
+    CHECK(sdfault_arm_stop(2));
+    CHECK(!sdfault_stop());
+    sdfault_stop_state(&at, &stops);
+    CHECK_EQ(at, 2);
+    CHECK_EQ(stops, 1);
+    CHECK(!sdfault_cut());              // apart from the blocks
+    CHECK(sdfault_stop());
+    CHECK(!sdfault_stop());             // once
+    CHECK(sdfault_arm_stop(1));
+    sdfault_off();
+    CHECK(!sdfault_stop());
+}
+
 TEST_MAIN(
+    RUN(a_failed_stop_fires_once_at_n);
     RUN(a_cut_fires_once_at_n);
     RUN(read_fault_fires_once_at_n);
     RUN(off_by_default_and_not_counting);
