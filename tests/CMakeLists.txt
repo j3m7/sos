@@ -213,6 +213,7 @@ if (DEFINED PICO_SDK_PATH AND EXISTS ${LWIP_HOST_ROOT}/src/core/tcp_in.c)
     add_test(NAME lwip_tcp_in COMMAND test_lwip_tcp_in)
     # SOF_REUSEADDR on the SSH server's listener (#903): a restart binds through TIME_WAIT.
     add_executable(test_lwip_reuse test_lwip_reuse.c)
+    target_include_directories(test_lwip_reuse PRIVATE ${SOS_ROOT}/src)
     target_link_libraries(test_lwip_reuse PRIVATE lwip_host)
     add_test(NAME lwip_reuse COMMAND test_lwip_reuse)
     # src/net/rxpool.c, lwIP's hooks for what stays in the receive pool.

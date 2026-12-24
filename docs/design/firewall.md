@@ -1,8 +1,7 @@
 # A filter for incoming traffic: design note
 
 Status (2026-12-24): the design is agreed with the user (§8) and was reviewed against the code.
-The filter and the `fw` command are built, with rules that last until the next restart; saving them is
-next (§9). It is a general part of the network code, for every interface. Its companion is
+The filter and the `fw` command are built, and its rules are saved (§9). It is a general part of the network code, for every interface. Its companion is
 [routing.md](routing.md).
 
 ## 1. What it is for
@@ -115,7 +114,8 @@ for everything that isn't an answer to the board's own traffic, so that nothing 
   is in [settings-store.md](settings-store.md) §5; a new owner starts with the defaults.
 - `config reset` goes back to the defaults, for the rules in use too.
 
-Until the filter saves anything (§9), it starts with the defaults at every boot.
+Damaged means that neither copy of the record can be used: with one good copy the rules are read, and
+the other copy is written again. A board that never saved anything has the defaults.
 
 ## 5. Not locking oneself out
 
@@ -193,8 +193,8 @@ The user, 2026-12-24:
 |---|---|---|
 | 1 | rules and verdicts (`src/net/fw.c`) | host tests for every line of §3.2 and each verdict; a fuzzer over raw packets, IP options and bad lengths among them |
 | 2 | the hook, the policies; behaviour as today, but for IP options and the limits | the real lwIP on the host: both services, ping, DHCP, answers to every kind of request the board sends, `ping`'s errors, the limits |
-| 3a | `fw`, rules until the next restart, changes on trial | host tests; a board: locked out and back |
-| 3b | saved rules, after the change-over (settings-store.md §7, step 4) | host tests: never saved, damaged, newer; a board: damaged, provisioned |
+| 3a | `fw`, changes on trial | host tests; a board: locked out and back |
+| 3b | saved rules (settings-store.md) | host tests: never saved, damaged, newer; a board: damaged, provisioned |
 | 4 | a scan from outside, on a closed interface | a board against `nmap`: no answer at all |
 
 Each part gets an independent review, for security, before it is pushed.

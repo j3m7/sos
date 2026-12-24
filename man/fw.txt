@@ -23,7 +23,8 @@ DESCRIPTION
     packets were dropped, refused, or left unanswered because of the limit
     below.
 
-    Rules last until the next restart. They can't be saved yet.
+    Every change is saved at once and holds after a restart, but for one that is
+    on trial (see below).
 
 RULES
     A rule says what happens, what it is about, and if you like from where and
@@ -60,7 +61,18 @@ NOT LOCKING YOURSELF OUT
     you can't get in, wait: the change goes back by itself. Until then no
     other change is taken.
 
+    A change on trial isn't saved until it is kept: a restart ends it too.
+
     The USB console is never filtered. 'fw keep' works there too.
+
+DAMAGED SETTINGS
+    If the saved network settings are damaged, both copies of them, or come from
+    newer firmware, the board doesn't know what its rules were: every interface
+    is closed, and nobody gets in over the network. 'fw' and the log say so.
+
+    On the USB console, 'fw reset' starts anew after damage. The tunnel's
+    settings are lost with it ('wg setup'). For settings of newer firmware,
+    flash that firmware, or 'config reset' to erase them all.
 
 CONNECTIONS THERE ARE
     A new rule is for new connections. 'fw close' ends those to the board's
@@ -81,6 +93,9 @@ NOTES
     they are refused; 'fw' and 'fw test' work there.
 
     'fw reset' goes back to no rules and both interfaces open.
+
+    While new firmware is on trial ('update') no change is taken, as nothing can
+    be saved then.
 
 SEE ALSO
     net, wifi, wg, httpd, ssh
