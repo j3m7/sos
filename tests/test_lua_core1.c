@@ -260,8 +260,9 @@ TEST(the_mailbox_rules_are_kept) {
     CHECK(!broken);
 }
 
+// Beside the file first: a run that crashes leaves the old one.
 static int write_record(void) {
-    FILE *f = fopen(RECORD_FILE, "w");
+    FILE *f = fopen(RECORD_FILE ".new", "w");
     if (!f)
         return 1;
     for (unsigned s = 0; s < SCRIPTS; s++) {
@@ -272,7 +273,7 @@ static int write_record(void) {
             fprintf(f, "%s\n", now);
         }
     }
-    return fclose(f) != 0;
+    return fclose(f) != 0 || rename(RECORD_FILE ".new", RECORD_FILE) != 0;
 }
 
 // The records of the scripts called `name` ("all": every one), of one way and event or all of them.
