@@ -139,10 +139,11 @@ DESCRIPTION
                     tested from the chip (not the cache), 2 KB a step; about
                     45 s for 8 MB.
                     FAIL on a wrong read or broken lists. The pool is full
-                    meanwhile, so large blocks use the heap, except a 'lua
-                    -p' script's limit (mem limit lua-psram, or a running
-                    script's own 'lua -m'), left free and untested so such a
-                    script can run; SKIP when that is all the free memory.
+                    meanwhile, so large blocks use the heap, except one free
+                    piece of 2 MB (mem limit lua-psram), left untested so a
+                    Lua script can start, unless one runs in PSRAM already
+                    or starts meanwhile; SKIP when that is all the free
+                    memory.
                     Holds no gate
         sd-check    what the last 'sd check' of the unmounted card found and
                     how long ago: PASS, FAIL with the number of problems, or

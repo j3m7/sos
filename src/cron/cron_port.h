@@ -92,7 +92,7 @@ const char *cron_port_session(const shell_t *sh);
 // keeps a pointer to a shell lets go of it (Lua's prompt, mail's view).
 void cron_port_shell_gone(shell_t *sh);
 
-// A Lua task (`lua [-p] [-m <size>] <file>`): started as `lua -b` starts a script, with the line's
+// A Lua task (`lua [-p | -s] [-m <size>] <file>`): started as `lua -b` starts a script, with the line's
 // options (`opts`), its log lines tagged `tag`. NULL with *handle set, or why it can't start
 // (another script runs, not enough memory, -p without PSRAM, a build without Lua). Its state by
 // handle; a stop asked for ends it at a later poll.

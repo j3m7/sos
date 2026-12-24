@@ -2,10 +2,10 @@ NAME
     lua - run Lua scripts on the second core
 
 SYNOPSIS
-    lua [-p] [-m <size>] <file> [<arg>...]
-    lua [-p] [-m <size>] -e <code>
-    lua [-p] [-m <size>]
-    lua [-p] [-m <size>] -b <file> [<arg>...]
+    lua [-p | -s] [-m <size>] <file> [<arg>...]
+    lua [-p | -s] [-m <size>] -e <code>
+    lua [-p | -s] [-m <size>]
+    lua [-p | -s] [-m <size>] -b <file> [<arg>...]
     lua ps
     lua stop    (the script's starter, root)
     <command> | lua <file>
@@ -58,7 +58,7 @@ DESCRIPTION
     /var/bin, marked to run ('chmod +x'), whose first line is
     '#!/sys/bin/lua', is run by typing its name and the words, as
     'lua <file> <arg>...' ('plot data.csv 10'). The line may give -p and
-    -m <size> ('#!/sys/bin/lua -p -m 4M'), for a script that needs them
+    -m <size> ('#!/sys/bin/lua -m 4M'), for a script that needs them
     when it is run by its name. A first line that starts
     with '#!' is taken as a comment, in a script started by 'lua <file>'
     too, and the line numbers in messages stay the file's; only '#!': a
@@ -185,31 +185,34 @@ DESCRIPTION
     function returns nil, "no card on this board", require raises that error,
     and sos.http.download fails the same way when a response would be written
     to its file (a non-2xx response is still returned).
-    Each script may allocate up to 128 KB, and never the heap's last 64 KB,
-    which SSH and TLS need: beyond either it gets "not enough memory". A
-    script starts only with room for its stack and state above those 64 KB.
+    A script's memory has a limit: 128 KB on a Pico 2 W; on a Pico Plus 2 W
+    2 MB, in PSRAM. Beyond it the script gets "not enough memory". The
+    heap's last 64 KB, which SSH and TLS need, are never a script's: it
+    starts only with room above them, and on a Pico 2 W grows only while
+    they stay free.
 
-    -m <size> sets the limit for this run instead of the default
-    (128 KB, 2 MB with -p): a number of bytes, or of KB or MB with K or M
-    after it (lua -m 512K big.lua), from 16K to 8M. Any user may give it;
-    it is not saved. It only caps the script: the heap's last 64 KB stay
-    out of reach whatever the size, so in the heap a larger -m helps only
-    as far as the free memory goes. With -p the pool is the room
-    (lua -p -m 8M). 'lua ps' shows the limit, and sos.mem().script.limit
-    gives it to the script. The autorun script runs with the default; a
-    cron task takes -m and -p on its line (man cron).
+    -m <size> sets the limit for this run: a number of bytes, or of KB or MB
+    with K or M after it (lua -m 512K big.lua), from 16K to 8M. Any user may
+    give it; it is not saved. 'lua ps' shows the limit, and
+    sos.mem().script.limit gives it to the script. The autorun script runs
+    with the default; a cron task takes the options on its line (man cron).
 
-    PSRAM MODE: on a board with PSRAM (Pico Plus 2 W), -p before any form
-    that starts a script (lua -p <file>, -p -e, -p -b, lua -p for the
-    prompt) puts the script's memory in PSRAM instead of the heap: it takes
-    none of the 64 KB SSH and TLS need, and its limit is its own: 2 MB
-    unless -m gives another. PSRAM is slower: a script runs slower in it,
-    and while it runs the rest of the system slows too, as both cores share
-    the PSRAM's cache. So use -p for a script that needs the memory, not by
-    default. 'lua ps' says where a script's memory is, and its limit. On a
-    board without PSRAM, -p is refused ('lua: -p needs PSRAM, and this
-    board has none'); it is also refused when PSRAM hasn't 24 KB free ('not
-    enough free PSRAM to start a script in it').
+    ON A PICO PLUS 2 W a script gets its whole limit when it starts, as one
+    piece that is its own until it ends ('mem' shows it under 'lua'), so a
+    size that isn't free in one piece is refused at the start, with the
+    size that would fit. The piece is in PSRAM, or with -s in the heap:
+
+        lua big.lua         in PSRAM, 2 MB
+        lua -m 4M big.lua   in PSRAM, 4 MB
+        lua -s fast.lua     in the heap (SRAM), 64 KB
+
+    PSRAM is slower: a script runs slower in it, and while it runs the rest
+    of the system slows too, as both cores share the PSRAM's cache. So use
+    -s for a small script that has to be fast. -s in the heap takes from
+    what SSH and TLS use, so -m helps there only as far as the free memory
+    goes. -p says PSRAM, the default there, and is refused on a board without
+    it ('lua: -p needs PSRAM, and this board has none'). When PSRAM doesn't
+    answer, scripts run in the heap. On a Pico 2 W -s changes nothing.
     Full details: docs/lua.md in the repository.
 
 SEE ALSO

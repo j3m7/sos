@@ -283,4 +283,4 @@ pasted are left out.
 
 | Command | Where | What it does |
 |---|---|---|
-| `lua [-p] [-m <size>] <file> [<arg>...]`<br>`lua [-p] [-m <size>] -e <code>`<br>`lua [-p] [-m <size>]`<br>`lua [-p] [-m <size>] -b <file> [<arg>...]`<br>`lua ps`<br>`lua stop    (the script's starter, root)`<br>`<command> \| lua <file>`<br>`<command> \| lua -e <code>` | any | run Lua scripts on the second core ([page](../man/lua.txt)) |
+| `lua [-p \| -s] [-m <size>] <file> [<arg>...]`<br>`lua [-p \| -s] [-m <size>] -e <code>`<br>`lua [-p \| -s] [-m <size>]`<br>`lua [-p \| -s] [-m <size>] -b <file> [<arg>...]`<br>`lua ps`<br>`lua stop    (the script's starter, root)`<br>`<command> \| lua <file>`<br>`<command> \| lua -e <code>` | any | run Lua scripts on the second core ([page](../man/lua.txt)) |

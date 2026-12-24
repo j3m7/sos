@@ -339,6 +339,7 @@ set(SOS_SOURCES
     src/core/bgcheck.c
     src/core/bgcheck_board.c
     src/core/core1.c
+    src/core/core1_mem.c
     src/core/fullcheck.c
     src/core/fullcheck_board.c
     src/core/countcheck.c
