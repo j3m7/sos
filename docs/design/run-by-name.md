@@ -309,7 +309,7 @@ return main(...)
    channel have none. `lua -e` and the prompt of a user get it too (with no directory of their
    own, only `~/lib`, then the default).
 
-None depended on groups.md, whose gates came after and are built (§6).
+None depended on groups.md; its gates are built (§6).
 
 ## 13. What this changes in other notes
 

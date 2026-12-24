@@ -6,9 +6,9 @@
 > console's alone. Where this note gives a reason that needed the console ("SSH can't
 > ..."), read it for an ordinary user's SSH session.
 
-Status (2026-12-23): phases 1 to 4 are done. Phase 1 is #1188, its results §9.2; phase 2 was
+Status (2026-12-23): all five phases are done. Phase 1 is #1188, its results §9.2; phase 2 was
 #1195 (the layer), #1196 (the callers), #1197 (mail) and #1198 (FatFs's own code and the lint);
-phases 3 and 4 are below. The user made the decisions in §12 on 2026-12-11 and 2026-12-12,
+phases 3 and 4 are below; phase 5 is [permissions.md](permissions.md). The user made the decisions in §12 on 2026-12-11 and 2026-12-12,
 the last twelve (13 to 24) on the plan for phase 2; no question is open. lwext4 was read at
 commit `b2d8fe0` (2026-11-21); every statement about it below is from that reading unless
 marked measured or estimated. Decisions 35 to 46 (2026-12-15) are on grouping writes into one

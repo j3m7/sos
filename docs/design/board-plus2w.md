@@ -165,9 +165,9 @@ isn't a candidate.
 - Later (§5.4): the user's decision is to free them on the card-less image (§10, question 8),
   for `pin`, Lua and the Qw/ST connector. *Done* through the carrier
   (build-targets.md §3, #1090 and #1096): with none, `pins.c` reserves neither the RTC's pins
-  nor the card's. Two points this note left to that step: what a saved `pin` setting on those pins
-  does when an image with the slot boots, and the RTC probe on GP4/5 (`rtc.c:71-85`), which
-  runs at boot and must neither disturb nor be fooled by whatever the user wired there.
+  nor the card's. Of the two points this note left to that step, the RTC probe on GP4/5
+  is settled (with no carrier `rtc_init()` isn't called, build-targets.md §3), and there is no
+  saved `pin` setting to carry over to an image with the slot.
 
 ### 3.3 Sensors
 
@@ -427,7 +427,7 @@ From the datasheet's revision history (`docs/rp2350/rp2350-datasheet.pdf`, appen
   shouldn't break a configured PSRAM. The same holds for SOS's `flash_do_cmd()` (the JEDEC read,
   `health_board.c:166-171`). The cost and the check were measured in psram.md §8.1 (M3): about
   0.55 ms more per operation with dirty lines, and the PSRAM intact after every one.
-- PSRAM use (the heap's bulk class, Lua's PSRAM mode, the directory tables, mail and file
+- PSRAM use (the heap's bulk class, Lua's PSRAM mode, mail and file
   buffers) is a design of its own: [psram.md](psram.md). It is done, all its phases
   built (2026-12-19). Not TCP buffers: lwIP's pools stay in SRAM (psram.md §3.2).
 
