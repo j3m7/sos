@@ -7,7 +7,6 @@
 #include <string.h>
 
 #include "core/featstore.h"
-#include "core/flashop.h"
 #include "core/health.h"
 #include "core/keyprov.h"
 #include "core/random.h"
@@ -360,7 +359,7 @@ static void got_psk(shell_t *sh, char *answer, void *arg) {
 static void setup(shell_t *sh) {
     if (shell_question_taken(sh, "wg setup", SHELL_QUESTIONS(questions)))
         return;
-    const char *err = flashop_holding() ? FLASHOP_HELD_TEXT : featstore_unavailable();
+    const char *err = featstore_unavailable();
     if (err) {
         failed(sh, err);
         return;
@@ -427,7 +426,7 @@ static void wg_command(shell_t *sh, int argc, char **argv) {
 }
 
 static const shell_word_t wg_words[] = {
-    {"key", NULL, 0}, {"setup", NULL, SHELL_ROOT}, {"on", NULL, SHELL_ROOT},
+    {"key", NULL, 0}, {"setup", NULL, SHELL_ROOT | SHELL_SAVES}, {"on", NULL, SHELL_ROOT},
     {"off", NULL, SHELL_ROOT}, {NULL, NULL, 0},
 };
 const shell_cmd_t wg_commands[] = {

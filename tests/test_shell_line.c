@@ -10,6 +10,7 @@
 #include <stdlib.h>
 
 #include "core/heap.h"
+#include "core/settings.h"
 #include "core/heaptag.h"
 #ifdef SOS_SHELL_PSRAM
 #include "core/psheap.h"
@@ -8796,6 +8797,42 @@ TEST(ctrl_c_on_a_done_notice_keeps_the_rest) {
     shell_end(&sh);
 }
 
+// Held output fits the room as it goes out, "\n" as "\r\n": what doesn't fit a console whose reader
+// has stopped is lost.
+TEST(held_output_fits_the_room_with_its_line_ends) {
+    start(&io_space);
+    fake_space = 2048;
+    type("gen 3000 &\r");
+    type("raw\r");
+    idle(12);
+    holdbuf_t *h = &sh.jobs.tab[0].held;
+    CHECK(h->len > 1000);
+    for (size_t i = 0; i < h->cap; i += 2)      // as if it had printed many short lines
+        h->buf[i] = '\n';
+    type("\x11");
+    fake_space = 100;
+    idle(1);                                    // the notice's own line, and a first piece
+    unsigned steps = 0, lines = 0;
+    while (sh.jobs.tab[0].held.len && steps < 200) {
+        clear_out();
+        idle(1);
+        size_t cost = fake.out_len;
+        for (size_t i = 0; i < fake.out_len; i++)
+            if (fake.out[i] == '\n') {
+                cost++;
+                lines++;
+            }
+        CHECK(cost <= 100);
+        if (sh.jobs.tab[0].held.len)
+            CHECK(cost >= 98);                  // and uses it
+        steps++;
+    }
+    CHECK(steps > 10 && steps < 200);
+    CHECK(lines > 10);
+    fake_space = -1;
+    shell_end(&sh);
+}
+
 // `kill %n` cancels the job (its step hears cancel, with "killed" as the reason) and shows its
 // notice and held output at once; a bad or finished job is said so.
 TEST(kill_stops_a_background_job) {
@@ -9314,6 +9351,8 @@ TEST(a_script_runs_what_the_users_rights_allow) {
 // after it, flagged SHELL_ROOT or SHELL_CONSOLE is refused to a shell without that right before
 // its body runs. A table of the three kinds of word, run as the three actors: the console, root
 // over SSH and an ordinary user.
+static const char *cant_save;
+const char *settings_may_save(void) { return cant_save; }
 static void dispatch_body(shell_t *s, int argc, char **argv) {
     shell_printf(s, "<ran");
     for (int i = 0; i < argc; i++)
@@ -9323,13 +9362,49 @@ static void dispatch_body(shell_t *s, int argc, char **argv) {
 static const shell_word_t dispatch_sub[] = {
     {"read", NULL, 0}, {"change", NULL, SHELL_ROOT}, {"wipe", NULL, SHELL_CONSOLE},
     {"deep", (const shell_word_t[]){{"more", NULL, SHELL_ROOT}, {NULL, NULL, 0}}, 0},
+    {"add", NULL, SHELL_ROOT | SHELL_SAVES},
     {NULL, NULL, 0}};
 static const shell_cmd_t dispatch_cmds[] = {
+    {"savec", NULL, dispatch_body, NULL, SHELL_SAVES},
     {"anyc", NULL, dispatch_body, dispatch_sub, 0},
     {"rootc", NULL, dispatch_body, NULL, SHELL_ROOT},
     {"consolec", NULL, dispatch_body, NULL, SHELL_CONSOLE},
     {NULL, NULL, NULL, NULL, 0}};
 static const shell_cmd_t *const dispatch_tables[] = {dispatch_cmds, NULL};
+
+// A word flagged SHELL_SAVES: refused with the reason while nothing can be saved, and only then;
+// a shell without the right to it hears about that instead.
+TEST(the_dispatch_refuses_what_could_not_be_saved) {
+    static const struct {
+        const char *line, *says;
+    } rows[] = {{"anyc add bob", "anyc add: on trial"}, {"savec x", "savec: on trial"},
+                {"anyc read", "<ran anyc read>"}, {"anyc change", "<ran anyc change>"}};
+    for (unsigned i = 0; i < 2 * sizeof(rows) / sizeof(rows[0]); i++) {
+        cant_save = i % 2 ? NULL : "on trial";
+        start_as(&io_admin, 0, "root");
+        clear_out();
+        char text[48], *argv[8];
+        snprintf(text, sizeof(text), "%s", rows[i / 2].line);
+        int argc = 0;
+        for (char *w = strtok(text, " "); w && argc < 7; w = strtok(NULL, " "))
+            argv[argc++] = w;
+        argv[argc] = NULL;
+        CHECK(shell_dispatch(&sh, dispatch_tables, argc, argv));
+        CHECK_HAS(cant_save ? rows[i / 2].says : "<ran");
+        if (cant_save && i / 2 < 2)
+            CHECK_LACKS("<ran");
+        shell_end(&sh);
+    }
+    cant_save = "on trial";
+    start_as(&io_noterm, 1000, "alice");
+    clear_out();
+    char a[] = "anyc", b[] = "add", *argv[] = {a, b, NULL};
+    CHECK(shell_dispatch(&sh, dispatch_tables, 2, argv));
+    CHECK_HAS("needs root");
+    CHECK_LACKS("on trial");
+    shell_end(&sh);
+    cant_save = NULL;
+}
 
 TEST(the_dispatch_refuses_a_word_the_shell_has_no_right_to) {
     static const struct {
@@ -11214,6 +11289,7 @@ TEST_MAIN(
     RUN(a_shell_can_always_run_one_background_job_with_output);
     RUN(a_shell_can_always_start_one_background_job);
     RUN(ctrl_c_on_a_done_notice_keeps_the_rest);
+    RUN(held_output_fits_the_room_with_its_line_ends);
     RUN(kill_stops_a_background_job);
     RUN(the_session_end_cancels_background_jobs_the_lock_does_not);
     RUN(a_background_step_has_its_own_owner_and_no_terminal);
@@ -11239,6 +11315,7 @@ TEST_MAIN(
     RUN(a_script_runs_what_the_users_rights_allow);
     RUN(tab_follows_the_users_rights_and_the_channels);
     RUN(the_dispatch_refuses_a_word_the_shell_has_no_right_to);
+    RUN(the_dispatch_refuses_what_could_not_be_saved);
     RUN(a_script_changed_while_running_stops);
     RUN(scripts_nest_four_deep_at_most);
     RUN(ctrl_c_and_kill_stop_a_script_at_its_line);

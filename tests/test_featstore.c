@@ -43,7 +43,7 @@ void flash_range_program(uint32_t offset, const uint8_t *data, size_t len) {
     programs++;
 }
 static bool on_trial;
-bool flashop_holding(void) { return on_trial; }
+const char *settings_may_save(void) { return on_trial ? FLASHOP_HELD_TEXT : NULL; }
 bool flashop_run(flashop_store_t store, void (*fn)(void *), void *param) {
     (void)store;
     fn(param);
@@ -52,7 +52,7 @@ bool flashop_run(flashop_store_t store, void (*fn)(void *), void *param) {
 
 static sos_config_t cfg;
 static bool owner;
-sos_config_t *settings(void) { return &cfg; }
+const sos_config_t *settings(void) { return &cfg; }
 bool settings_has_owner_secret(void) { return owner; }
 static const char *held;
 const char *health_gate(uint32_t gate) { (void)gate; return held; }
@@ -237,14 +237,17 @@ TEST(erased) {
 
 // A setting that is on or off, and the only one there is: off takes its field out.
 TEST(the_only_field_taken_out) {
-    setup();
-    CHECK(!set(FEATREC_HTTPD_ON, "\x01"));
-    IS(FEATREC_HTTPD_ON, "\x01");
-    CHECK(!set(FEATREC_HTTPD_ON, ""));
-    IS(FEATREC_HTTPD_ON, "none");
-    CHECK(!lost);
-    CHECK(!set(FEATREC_HTTPD_ON, "\x01"));          // and on again
-    IS(FEATREC_HTTPD_ON, "\x01");
+    static const uint16_t tags[] = {FEATREC_HTTPD_ON, FEATREC_CONSOLE_UART};
+    for (size_t i = 0; i < sizeof(tags) / sizeof(tags[0]); i++) {
+        setup();
+        CHECK(!set(tags[i], "\x01"));
+        IS(tags[i], "\x01");
+        CHECK(!set(tags[i], ""));
+        IS(tags[i], "none");
+        CHECK(!lost);
+        CHECK(!set(tags[i], "\x01"));           // and on again
+        IS(tags[i], "\x01");
+    }
 }
 
 TEST(refused) {

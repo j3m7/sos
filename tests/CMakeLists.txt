@@ -195,7 +195,9 @@ if (DEFINED PICO_SDK_PATH AND EXISTS ${LWIP_HOST_ROOT}/src/core/tcp_in.c)
     foreach(f acd autoip dhcp etharp icmp igmp ip4_addr ip4 ip4_frag)
         list(APPEND LWIP_HOST_SRC ${LWIP_HOST_ROOT}/src/core/ipv4/${f}.c)
     endforeach()
-    add_library(lwip_host STATIC ${LWIP_HOST_SRC} ${SOS_ROOT}/src/net/rxpool.c)   # its hooks
+    add_library(lwip_host STATIC ${LWIP_HOST_SRC} ${SOS_ROOT}/src/net/rxpool.c     # its hooks
+        ${SOS_ROOT}/src/net/fw_in.c ${SOS_ROOT}/src/net/fw.c)
+    target_include_directories(lwip_host PRIVATE ${SOS_ROOT}/src)
     target_include_directories(lwip_host PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/stubs/lwip_host
         ${SOS_ROOT}/config ${LWIP_HOST_ROOT}/src/include)
     target_compile_options(lwip_host PRIVATE -w)    # lwIP's own code, not ours to warn about
@@ -215,6 +217,11 @@ if (DEFINED PICO_SDK_PATH AND EXISTS ${LWIP_HOST_ROOT}/src/core/tcp_in.c)
     target_include_directories(test_rxpool PRIVATE ${SOS_ROOT}/src)
     target_link_libraries(test_rxpool PRIVATE lwip_host)
     add_test(NAME rxpool COMMAND test_rxpool)
+    # src/net/fw_in.c, the filter for incoming traffic, in front of the same lwIP.
+    add_executable(test_fw_in test_fw_in.c)
+    target_include_directories(test_fw_in PRIVATE ${SOS_ROOT}/src)
+    target_link_libraries(test_fw_in PRIVATE lwip_host)
+    add_test(NAME fw_in COMMAND test_fw_in)
 else()
     message(WARNING "lwip_tcp_in test skipped: it needs the Pico SDK's lwIP (PICO_SDK_PATH)")
 endif()
@@ -418,6 +425,16 @@ add_executable(test_pin_cmd_plus2 test_pin_cmd.c ${SOS_ROOT}/src/shell/pin_cmd.c
 target_include_directories(test_pin_cmd_plus2 PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
 set_target_properties(test_pin_cmd_plus2 PROPERTIES SOS_BOARD_PLUS2 ON)
 add_test(NAME pin_cmd_plus2 COMMAND test_pin_cmd_plus2)
+# src/shell/console_cmd.c: `console` and the UART console's setting (#1259).
+add_executable(test_console_cmd test_console_cmd.c ${SOS_ROOT}/src/shell/console_cmd.c
+    ${SOS_ROOT}/src/shell/rights.c ${SOS_ROOT}/src/core/featrec.c ${SOS_ROOT}/src/core/config.c
+    ${SOS_ROOT}/src/core/config_tlv.c ${SOS_ROOT}/src/core/pins.c)
+target_include_directories(test_console_cmd PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
+add_test(NAME console_cmd COMMAND test_console_cmd)
+add_executable(test_console_board test_console_board.c ${SOS_ROOT}/src/shell/console_board.c)
+target_include_directories(test_console_board PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/stubs/console_board ${SOS_ROOT}/src)
+add_test(NAME console_board COMMAND test_console_board)
 # src/shell/question.c: the takeover of an idle question is a recorded change that names the
 # question's own command (docs/design/users.md §8.1, §8.4).
 add_executable(test_question test_question.c ${SOS_ROOT}/src/shell/question.c ${SOS_ROOT}/src/shell/record.c)
@@ -470,6 +487,11 @@ add_test(NAME core1_tick COMMAND test_core1_tick)
 add_executable(test_core1_regions test_core1_regions.c ${SOS_ROOT}/src/core/core1_regions.c)
 target_include_directories(test_core1_regions PRIVATE ${SOS_ROOT}/src)
 add_test(NAME core1_regions COMMAND test_core1_regions)
+
+# src/core/core1_stoprule.c: when a task that ignores a stop is cut off (lua-arena.md §5.7).
+add_executable(test_core1_stoprule test_core1_stoprule.c ${SOS_ROOT}/src/core/core1_stoprule.c)
+target_include_directories(test_core1_stoprule PRIVATE ${SOS_ROOT}/src)
+add_test(NAME core1_stoprule COMMAND test_core1_stoprule)
 
 # src/core/fault_rule.[ch]: which hard faults end only core 1's task, and their text (§5.6).
 add_executable(test_fault_rule test_fault_rule.c ${SOS_ROOT}/src/core/fault_rule.c)
@@ -1482,6 +1504,19 @@ if (TARGET wolfcrypt_host AND OpenSSL_FOUND)
     target_compile_definitions(test_featstore PRIVATE KEYPROV_TEST)
     target_link_libraries(test_featstore PRIVATE wolfcrypt_host)
     add_test(NAME featstore COMMAND test_featstore)
+
+    # src/core/settings.c: the one way to save, over the real records, sealing and flash writing.
+    add_executable(test_settings test_settings.c ${SOS_ROOT}/src/core/settings.c
+        ${SOS_ROOT}/src/core/flashslot.c ${SOS_ROOT}/src/core/seal.c ${SOS_ROOT}/src/core/keyprov.c
+        ${SOS_ROOT}/src/core/pwverify.c ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/src/core/config.c
+        ${SOS_ROOT}/src/core/config_tlv.c ${SOS_ROOT}/src/core/pins.c)
+    target_include_directories(test_settings BEFORE PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/stubs/featstore ${CMAKE_CURRENT_SOURCE_DIR}/stubs
+        ${SOS_ROOT}/src)
+    target_compile_definitions(test_settings PRIVATE KEYPROV_TEST)
+    target_link_libraries(test_settings PRIVATE wolfcrypt_host)
+    target_link_options(test_settings PRIVATE -Wl,--wrap=malloc)
+    add_test(NAME settings COMMAND test_settings)
 
     # src/mail/mailseal.c: mail account passwords sealed under the account key.
     add_executable(test_mailseal test_mailseal.c ${SOS_ROOT}/src/mail/mailseal.c

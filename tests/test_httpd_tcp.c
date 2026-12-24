@@ -81,7 +81,7 @@ const char *featstore_change(featstore_change_fn fn, void *arg) {
 static bool radio = true;
 bool board_radio_ok(void) { return radio; }
 static sos_config_t config = {.hostname = "sos"};
-sos_config_t *settings(void) { return &config; }
+const sos_config_t *settings(void) { return &config; }
 static settings_owner_gone_fn on_reset;
 void settings_on_owner_gone(settings_owner_gone_fn fn) {
     CHECK(!on_reset);                                   // added once, however often it starts
@@ -183,6 +183,7 @@ static err_t nif_init(struct netif *n) {
     n->output = nif_output;
     n->mtu = 1500;
     n->flags = NETIF_FLAG_UP | NETIF_FLAG_LINK_UP;
+    memcpy(n->name, "wg", 2);              // one the filter knows (src/net/fw_in.c)
     return ERR_OK;
 }
 

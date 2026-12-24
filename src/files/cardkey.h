@@ -52,7 +52,7 @@ bool cardkey_owners_id(uint8_t out[CARDKEY_OWNERS_ID_LEN]);
 bool cardkey_owner_ready(void);
 
 // Before formatting an encrypted card: make sure there is an owner secret, making one and
-// saving the configuration if there wasn't. False if that isn't possible.
-bool cardkey_ensure(void);
+// saving the configuration if there wasn't. NULL, or why that isn't possible.
+const char *cardkey_ensure(void);
 
 #endif

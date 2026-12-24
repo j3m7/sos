@@ -62,8 +62,33 @@ static void group_list(shell_t *sh) {
     }
 }
 
-static void group_add(shell_t *sh, const char *name) {
+typedef struct {
+    const char *name;
     uint16_t gid;
+    const uint16_t *uids;
+    unsigned n, bad;
+} group_change_t;
+
+static const char *add_change(sos_config_t *cfg, void *arg) {
+    group_change_t *g = arg;
+    return config_group_add(cfg, g->name, &g->gid);
+}
+
+static const char *del_change(sos_config_t *cfg, void *arg) {
+    return config_group_remove(cfg, arg);
+}
+
+static const char *join_change(sos_config_t *cfg, void *arg) {
+    group_change_t *g = arg;
+    return config_group_join(cfg, g->name, g->uids, g->n, &g->bad);
+}
+
+static const char *leave_change(sos_config_t *cfg, void *arg) {
+    group_change_t *g = arg;
+    return config_group_leave(cfg, g->name, g->uids, g->n, &g->bad);
+}
+
+static void group_add(shell_t *sh, const char *name) {
     // After `config reset` the ids start over, and one that had a user or a group may still be on
     // the card's files: a new group with that gid would open them, with group bits, to its
     // members. Until the board restarts no gid is given out (`user add` has its own gate, by its
@@ -74,17 +99,15 @@ static void group_add(shell_t *sh, const char *name) {
         shell_job_failed(sh);
         return;
     }
-    // As above, after a restart: the gid would be given again.
-    if (shell_refused_on_trial(sh, "group add"))
-        return;
-    const char *err = config_group_add(settings(), name, &gid);
+    group_change_t g = {.name = name};
+    const char *err = settings_change(add_change, &g);
     if (err) {
         shell_eprintf(sh, "not added: %s\n", err);
         shell_job_failed(sh);
         return;
     }
+    uint16_t gid = g.gid;
     groups_changed();
-    shell_save_settings(sh);
     shell_log_change(sh, "config: group added (%s, gid %u)", name, (unsigned)gid);
     shell_eprintf(sh, "added group %s (gid %u); 'group join %s <user>' adds members\n", name,
                   (unsigned)gid, name);
@@ -96,14 +119,13 @@ static void group_del(shell_t *sh, const char *name) {
     for (unsigned i = 0; gid >= 0 && i < settings()->group_count; i++)
         if (settings()->groups[i].gid == gid)
             members = settings()->groups[i].member_count;
-    const char *err = config_group_remove(settings(), name);
+    const char *err = settings_change(del_change, (void *)(uintptr_t)name);
     if (err) {
         shell_eprintf(sh, "not removed: %s\n", err);
         shell_job_failed(sh);
         return;
     }
     groups_changed();
-    shell_save_settings(sh);
     shell_log_change(sh, "config: group removed (%s, gid %d), %u member%s", name, gid, members,
                      members == 1 ? "" : "s");
     shell_eprintf(sh, "removed group %s\n", name);
@@ -116,7 +138,7 @@ static void group_del(shell_t *sh, const char *name) {
 // and the others still in the line's words; all checked before any is changed
 // (config_group_join()).
 static void group_change(shell_t *sh, const char *group, char *first, bool join) {
-    sos_config_t *c = settings();
+    const sos_config_t *c = settings();
     const char *verb = join ? "joined" : "left";
     uint16_t uids[CONFIG_MAX_USERS];
     const char *names[CONFIG_MAX_USERS];
@@ -141,19 +163,21 @@ static void group_change(shell_t *sh, const char *group, char *first, bool join)
         names[n] = name;
         uids[n++] = (uint16_t)uid;
     }
-    unsigned bad = 0;
-    const char *err = join ? config_group_join(c, group, uids, n, &bad)
-                           : config_group_leave(c, group, uids, n, &bad);
-    if (err) {
-        if (bad < n)
-            shell_eprintf(sh, "not changed: %s: %s\n", names[bad], err);
+    group_change_t g = {.name = group, .uids = uids, .n = n, .bad = n};
+    bool held = false;
+    const char *err = join ? settings_change(join_change, &g)
+                           : settings_take_away(leave_change, &g, &held);
+    if (held) {
+        shell_taken_away(sh, err, held);
+    } else if (err) {
+        if (g.bad < n)
+            shell_eprintf(sh, "not changed: %s: %s\n", names[g.bad], err);
         else
             shell_eprintf(sh, "not changed: %s\n", err);
         shell_job_failed(sh);
         return;
     }
     groups_changed();
-    shell_save_settings(sh);
     char list[MEMBERS_TEXT_MAX];
     size_t at = 0;
     list[0] = '\0';
@@ -278,7 +302,8 @@ static const shell_values_t group_names = SHELL_VALUES_INIT(tab_group_names);
 #define END {0}
 #define W(name) {name, NULL, 0}
 const shell_word_t group_words[] = {
-    W("list"), {"add", NULL, SHELL_ROOT}, {"del", SHELL_VALUES_OF(group_names), SHELL_ROOT},
+    W("list"), {"add", NULL, SHELL_ROOT | SHELL_SAVES},
+    {"del", SHELL_VALUES_OF(group_names), SHELL_ROOT},
     {"join", SHELL_VALUES_OF(group_names), SHELL_ROOT},
     {"leave", SHELL_VALUES_OF(group_names), SHELL_ROOT}, END};
 #undef W
