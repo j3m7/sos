@@ -89,16 +89,17 @@ but names. It is reviewed as a move: one commit of renames, then the seams. It t
   `-m` as for Lua. No TLSF. What isn't in that heap: 624 bytes of state (`mp_state_ctx`) and a few
   words of modules.
 - **Its statics** go in lua-arena.md §5.4's section. They are in upstream's files, where SOS's macro
-  can't mark them, so the linker script names them. All are set afresh at each start: the section is
-  zero-filled, `random`'s state starts from values that aren't zero, and nothing may carry over from
-  one script to the next.
+  can't mark them, so the linker script names them. The section is cleared at each start, so nothing carries
+  over from one script to the next. `random`'s state isn't zero at first; with
+  `MICROPY_PY_RANDOM_SEED_INIT_FUNC` set, importing it after a clear seeds it.
 - **No shared allocator, no lock:** none of the compiled files calls `malloc`, and `printf` only in
   the example port's output function, which SOS replaces. The hooks SOS writes (time, the seed for
   `random`) must not take an SDK lock either: the hard stop rests on it (lua-arena.md §5.7).
 - **The C stack:** core 1's 32 KB. The interpreter checks a limit on every call and in its regular
   expressions, and raises `RuntimeError`. The limit leaves room for the deepest C path below a
   check and for an interrupt; it is measured, as Lua's 20 levels were. **Some recursion has no
-  check:** the compiler on deeply nested source, and comparing or hashing deeply nested tuples. SOS
+  check:** the compiler on deeply nested source, and comparing deeply nested lists,
+  dictionaries or tuples, or hashing nested tuples. SOS
   adds the checks as a small patch; until each is found, an overflow is a contained fault (§5).
 - **Numbers:** double precision, as Lua's. A float is then an object in the heap, 16 bytes each, so
   arithmetic in a loop makes garbage. Single precision can avoid that but is a poor match for
@@ -113,8 +114,9 @@ but names. It is reviewed as a move: one commit of renames, then the seams. It t
 - **Two stages.** A stop first raises `KeyboardInterrupt`, which Python programs expect and which
   lets `finally` and `with` run. If the script is still running 2 s later it is aborted
   (`mp_sched_vm_abort()`): that can't be caught, and nothing more of the script runs.
-- **Cleaning up can write files and print, nothing else.** Once a stop is asked, core 0 answers
-  the requests that wait (HTTP, network, input, the screen) with "interrupted", and sleeping ends.
+- **Cleaning up can use what core 0 answers at once** (files, the log) and print, though output is
+  dropped if the ring is full. Nothing that waits: once a stop is asked, core 0 answers the requests
+  that wait (HTTP, network, input, the screen) with "interrupted", and sleeping ends.
   That stays: it is what makes a stop quick.
 - **MicroPython's scheduler is left out** (`MICROPY_ENABLE_SCHEDULER`). While one of its callbacks
   runs, a `KeyboardInterrupt` isn't delivered, and an abort inside one leaves the scheduler locked
@@ -156,9 +158,9 @@ default** at the feature level proposed here:
 - **The configuration says each one explicitly**, and a compile-time check fails the build if one is
   on. A host test checks from Python that none can be reached.
 - **It costs some Python:** no `memoryview`, no stream classes of one's own.
-- **The list is not proven complete.** The first draft of this note missed three of the rows; the
-  review found them. What remains is the interpreter's own bugs, and upstream doesn't treat a script
-  that breaks the interpreter as an attack. So in practice **Python is a weaker hold on a script than
+- **The list is not proven complete.** The first draft of this note missed four of the rows; the
+  review found them. What remains is the interpreter's own bugs, and we found no
+  claim of upstream's that it holds hostile scripts. So in practice **Python is a weaker hold on a script than
   Lua**: whoever may start it should be trusted with the board. Hence the gate, and question 6.
 - **The gate:** `/sys/bin/python`, made `root:root` **0700**: only root may start Python until root
   opens it to a group (groups.md §5). Lua's is 0755. With no card to read it from, only root.
@@ -190,8 +192,8 @@ the last row it is SOS's code to write, over the shared services:
 - **`open()` for writing needs a change in the requests.** Lua's calls write a file in one go; a
   Python file stays open. Today each further piece opens the path again and makes the file if it is
   gone, so a file renamed or removed meanwhile would come back as a second one, and only one card is
-  remembered for all writes. A continued write has to carry the file's identity, as a chunked read
-  does (`lua_file_mark_t`), and fail if it isn't that file any more.
+  remembered for all writes. A continued write has to carry the file's identity, as
+  a chunked read does (`lua_file_mark_t`), and its card, and fail if either isn't the same any more.
 - **Reading** two files in turn opens each again for every piece, since core 0 holds one file at a
   time. It works, slowly; whether it needs more is measured.
 - **Not offered:** reading and writing at once (`r+`), or changing the middle of a file. It raises an
@@ -199,7 +201,8 @@ the last row it is SOS's code to write, over the shared services:
 - **`import`** looks in the script's directory, then `~/lib`, then `/var/python/lib`; `~/lib` only for a
   user's own script, not for root's or "nobody"'s, as run-by-name.md §7 has it for Lua. MicroPython
   lets a file named `json.py` or `re.py` there replace its own module; SOS turns the order round, so
-  the built-in ones win, as Lua's do.
+  the built-in ones win, as Lua's do. No option does it; the port's own `mp_import_stat()` can, by not
+  finding a file whose name a built-in has (from reading, not tried).
 
 **`import sos`** is for what Python has no usual way for, with Lua's names and results, so
 docs/lua.md's descriptions hold for both:
@@ -248,7 +251,7 @@ Each step waits for the user's go. Each is a PR or a few.
    | for comparison, all of Lua in the release image, its `sos` functions included | about 204,000 |
 
    These builds had `uctypes`'s table entry but not its code, and no `sos` module, `open()` or
-   import. Most of §6's rows were still on; leaving them out makes it smaller. SOS already links part of the libraries. The image is 2,116 KB, and
+   import. Several of §6's rows were still on; leaving them out makes it smaller. SOS already links part of the libraries. The image is 2,116 KB, and
    the update slots planned in ota.md are 4 MB.
 1. **The split** (§3). Host tests as they are; one run of the Lua tests and smoke on dev-3.
 2. **A minimal Python in a test build:** `python <file>`, `-e`, `print`, stopping, `import`, the gate.
