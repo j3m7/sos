@@ -170,8 +170,8 @@ its own frame resumed with the runner's privilege.
   no overflow, and readable or writable as the call needs. Paths and data are copied into the
   mailbox before core 0 sees them. Core 0 never follows a pointer of the program's.
 - **Core 0 trusts the runner, not the values.** Lengths, handles and flags are checked there too.
-- **Every file call carries the starter's credential**, held by core 0, and goes through the same
-  checks as a script's (`files_write_allowed()`, owners, modes). Root's programs run as "nobody",
+- **Every file call carries the starter's credential**, held by core 0, and the file layer tests
+  owners and modes with it, as for a script's. Root's programs run as "nobody",
   as root's scripts do (question 1).
 
 **The calls**, sized by what a compiler and ordinary command-line programs use:
@@ -180,7 +180,7 @@ its own frame resumed with the runner's privilege.
 |---|---|---|
 | The program | `exit`; `seal`, if §6 needs it; its arguments and an environment are on its stack at the start | runner |
 | Memory | none: the arena is the program's from the start (§7 on `malloc`) | |
-| Files | `open` (with a mode), `close`, `read`, `write`, `lseek`, `fstat`, `stat`, `access`, `unlink`, `rename`, `mkdir`, `chmod` | core 0 |
+| Files | `open` (with a mode), `close`, `read`, `write`, `lseek`, `fstat`, `stat`, `access`, `unlink`, `rename`, `mkdir`, `rmdir`, `chmod` | core 0 |
 | Directories | `opendir`, `readdir`, `closedir` | core 0 |
 | Terminal | handles 0, 1 and 2: standard input (a pipe, or a line from the person), output, errors; `isatty` | core 0 |
 | Time | `time`, `clock` (microseconds since boot), `sleep` | runner; `time` core 0 |
@@ -507,7 +507,8 @@ way to a DMA channel, so what was checked stays as it was.
 | `open` with a mode | made with `FS_O_EXCL` first; only if this call made the file, `fs_set_mode()` with the mode under 022 |
 | `open` to empty a file that must exist | a check, then create and empty: the layer refuses emptying without creating |
 | `rename` | with `FS_RENAME_REPLACE` |
-| `unlink` | refuses a directory: the layer's remove takes an empty one |
+| `unlink`, `rmdir` | the first refuses a directory, the second anything else: the layer's remove takes both |
+| `readdir` | up to 32 names and kinds per request, since a request costs a pass of core 0's loop |
 | `fstat` | new in the layer, by the open file; asking by the path is wrong after a rename |
 | `access` | `fs_stat()` and the rule of `fs_access_ok()` for the starter |
 | a relative path | against the directory the program was started in; there is no `chdir` |
