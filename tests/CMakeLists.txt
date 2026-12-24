@@ -1355,6 +1355,18 @@ if (TARGET wolfcrypt_host AND OpenSSL_FOUND)
     target_link_libraries(test_seal PRIVATE wolfcrypt_host OpenSSL::Crypto)
     add_test(NAME seal COMMAND test_seal)
 
+    # src/core/k256.c: an image's signature, against OpenSSL's. With wolfCrypt's big numbers as the
+    # board has them, 32-bit digits included.
+    add_library(wolfcrypt_sp_host STATIC ${WOLFSSL_ROOT}/wolfcrypt/src/sp_int.c)
+    target_compile_definitions(wolfcrypt_sp_host PUBLIC WOLFSSL_SP_MATH_ALL SP_INT_BITS=4096
+        SP_WORD_SIZE=32 HAVE_ECC WC_NO_HARDEN)
+    target_compile_options(wolfcrypt_sp_host PRIVATE -w)
+    target_link_libraries(wolfcrypt_sp_host PUBLIC wolfcrypt_host)
+    add_executable(test_k256 test_k256.c ${SOS_ROOT}/src/core/k256.c ${SOS_ROOT}/src/core/heaptag.c)
+    target_include_directories(test_k256 PRIVATE ${SOS_ROOT}/src)
+    target_link_libraries(test_k256 PRIVATE wolfcrypt_sp_host OpenSSL::Crypto)
+    add_test(NAME k256 COMMAND test_k256)
+
     # src/core/featrec.c: the feature record (docs/design/wireguard.md §5.5), really sealed.
     add_executable(test_featrec test_featrec.c ${SOS_ROOT}/src/core/featrec.c
         ${SOS_ROOT}/src/core/seal.c ${SOS_ROOT}/src/core/config.c
