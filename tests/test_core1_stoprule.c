@@ -36,8 +36,6 @@ static unsigned run(void (*change)(unsigned i), unsigned step_ms, unsigned limit
 
 static void beats(unsigned i) { (void)i; look.beats++; }
 
-static void beats_seldom(unsigned i) { look.beats += i % 50 == 0; }
-
 // A new request each time, and each look falls into one.
 static void asks(unsigned i) {
     (void)i;
@@ -91,9 +89,29 @@ TEST(a_beat_starts_the_patience_again_but_not_for_ever) {
 
 TEST(a_beat_counts_as_the_counter_wraps) {
     begin();
-    look.beats = UINT32_MAX - 2;
-    CHECK_EQ(run(beats_seldom, 100, 50), 50);
+    look.beats = UINT32_MAX;
+    core1_stop_judge(&rule, &look, PATIENCE);
+    CHECK_EQ(run(NULL, 100, 9), 9);
+    look.beats++;                           // 0
+    CHECK_EQ(run(NULL, 100, 9), 9);
     CHECK_EQ(verdict, CORE1_STOP_GOES_ON);
+}
+
+// 50 s of beats before and after: the total starts afresh too.
+TEST(the_total_starts_afresh_after_a_prompt_or_a_stop_taken_back) {
+    for (int prompt = 0; prompt < 2; prompt++) {
+        begin();
+        CHECK_EQ(run(beats, 100, 50), 50);
+        if (prompt)
+            look.waiting = CORE1_WAIT_LINE;
+        else
+            look.asked = false;
+        CHECK_EQ(core1_stop_judge(&rule, &look, PATIENCE), CORE1_STOP_GOES_ON);
+        look.waiting = CORE1_WAIT_NONE;
+        look.asked = true;
+        CHECK_EQ(run(beats, 100, 50), 50);
+        CHECK_EQ(verdict, CORE1_STOP_GOES_ON);
+    }
 }
 
 TEST(one_wait_without_end_is_cut_off_at_the_total) {
@@ -136,6 +154,7 @@ TEST_MAIN(
     RUN(one_long_wait_is_let_go_on);
     RUN(a_beat_starts_the_patience_again_but_not_for_ever);
     RUN(a_beat_counts_as_the_counter_wraps);
+    RUN(the_total_starts_afresh_after_a_prompt_or_a_stop_taken_back);
     RUN(one_wait_without_end_is_cut_off_at_the_total);
     RUN(a_prompt_may_wait_for_its_line);
     RUN(time_core_0_did_not_look_hardly_counts);
