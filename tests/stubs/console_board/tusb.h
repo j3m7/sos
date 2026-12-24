@@ -5,7 +5,7 @@
 #pragma once
 #include <stdbool.h>
 #include <stdint.h>
-#define CFG_TUD_CDC_TX_BUFSIZE 2048
+#define CFG_TUD_CDC_TX_BUFSIZE 1024
 uint32_t tud_cdc_write_available(void);
 bool tud_cdc_write_clear(void);
 void tud_cdc_tx_complete_cb(uint8_t itf);

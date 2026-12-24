@@ -291,9 +291,9 @@ The console asks for the console password before it takes any command (issue #64
 
 ## `console_board.c`, `console_cmd.c`: the console's ports (the command host tested in test_console_cmd)
 
-- **USB** (#1259): output waits in TinyUSB's transmit buffer, 2 KB (`CFG_TUD_CDC_TX_BUFSIZE`), which
-  its interrupt sends. `console_usb_space()` is the console's `write_space`: half of what is free, as
-  `\n` goes out as `\r\n`. `WAKE_CONSOLE_ROOM` comes once half the buffer is free and a job was
+- **USB** (#1259): output waits in TinyUSB's transmit buffer, 1 KB (`CFG_TUD_CDC_TX_BUFSIZE`), which
+  its interrupt sends. `console_usb_space()` is the console's `write_space`: what is free, and nothing
+  from three quarters full until half empty, so a job doesn't trickle through its step. `WAKE_CONSOLE_ROOM` comes once half the buffer is free and a job was
   offered less than it could take. Output that isn't sized by the room (`help`, the log) still waits
   for the host once the buffer is full, and after 0.5 s without progress the SDK drops it.
 - The buffer is emptied when a terminal closes the port and when one opens it: the next one

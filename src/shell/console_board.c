@@ -16,9 +16,8 @@
 #include "shell/login.h"
 #include "tusb.h"
 
-// "\n" goes out as "\r\n", so output may take twice its bytes: half the free buffer is offered, and
-// an empty one still offers what every channel must (shell.h).
-_Static_assert(CFG_TUD_CDC_TX_BUFSIZE >= 2 * SHELL_ROOM_MAX, "an empty buffer offers SHELL_ROOM_MAX");
+// What every channel must offer when empty (shell.h).
+_Static_assert(CFG_TUD_CDC_TX_BUFSIZE >= SHELL_ROOM_MAX, "an empty buffer offers SHELL_ROOM_MAX");
 
 static void (*input_fn)(void *);
 static bool uart_on;
@@ -51,9 +50,19 @@ int console_usb_space(void *ctx) {
     }
     was_open = true;
     room_wanted = true;                 // before the look: room that comes after it wakes the loop
-    int room = (int)tud_cdc_write_available() / 2;
+    // Filled, then half emptied, before more is asked for. A job goes on in its step while it has
+    // room, and a packet leaves every millisecond or so: offered each packet's, it would hold the
+    // loop for its whole step to write a few bytes at a time.
+    static bool full;
+    uint32_t room = tud_cdc_write_available();
+    if (room < CFG_TUD_CDC_TX_BUFSIZE / 4)
+        full = true;
+    else if (room >= CFG_TUD_CDC_TX_BUFSIZE / 2)
+        full = false;
+    if (full)
+        return 0;
     if (room < SHELL_ROOM_MAX)
-        return room;
+        return (int)room;
     room_wanted = false;
     return SHELL_ROOM_MAX;
 }

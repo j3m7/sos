@@ -821,7 +821,7 @@ target_compile_definitions(sos PRIVATE
     PICO_CYW43_ARCH_DEBUG_ENABLED=0
     # The console's output buffer (shell/console_board.c, #1259): the SDK's 64 bytes make every
     # write wait for the host.
-    CFG_TUD_CDC_TX_BUFSIZE=2048
+    CFG_TUD_CDC_TX_BUFSIZE=1024
 )
 pico_set_linker_script_var(sos SOS_CORE0_STACK_SIZE ${SOS_CORE0_STACK_SIZE})
 # The board keeps UTC: localtime_r() and mktime() go to src/time/utc_libc.c, so the C library's

@@ -76,11 +76,19 @@ TEST(no_terminal_since_boot_takes_everything) {
     CHECK_EQ(console_usb_space(NULL), SHELL_ROOM_MAX);
 }
 
-TEST(room_is_half_of_what_is_free) {
+TEST(room_until_full_then_from_half) {
     line(true);
     CHECK_EQ(console_usb_space(NULL), SHELL_ROOM_MAX);
-    queued = 1000;
-    CHECK_EQ(console_usb_space(NULL), 524);
+    queued = 700;
+    CHECK_EQ(console_usb_space(NULL), 324);
+    queued = 800;
+    CHECK_EQ(console_usb_space(NULL), 0);
+    queued = 700;                               // draining: not yet
+    CHECK_EQ(console_usb_space(NULL), 0);
+    queued = 512;
+    CHECK_EQ(console_usb_space(NULL), 512);
+    queued = 700;                               // and filling again
+    CHECK_EQ(console_usb_space(NULL), 324);
     queued = CFG_TUD_CDC_TX_BUFSIZE;
     CHECK_EQ(console_usb_space(NULL), 0);
 }
@@ -99,7 +107,7 @@ TEST(wakes_at_half_and_until_empty) {
 }
 
 TEST(closing_empties_the_buffer) {
-    queued = 1500;
+    queued = 900;
     woken = 0;
     line(false);
     CHECK(queued == 0 && woken == WAKE_CONSOLE_ROOM);
@@ -156,7 +164,7 @@ TEST(uart_is_left_alone_while_off) {
 
 TEST_MAIN(
     RUN(no_terminal_since_boot_takes_everything);
-    RUN(room_is_half_of_what_is_free);
+    RUN(room_until_full_then_from_half);
     RUN(wakes_at_half_and_until_empty);
     RUN(closing_empties_the_buffer);
     RUN(unplugged_waits_too);
