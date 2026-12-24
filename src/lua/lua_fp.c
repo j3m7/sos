@@ -20,8 +20,9 @@
 #include "lua/lua_fp_pool.h"
 
 // What the library holds at once is bounded: it keeps each size of block it has used for the next
-// conversion, and no numeral (LUA_NUMERAL_MAX) or precision (99) asks for more of them. Measured on
-// the board: 4,528 bytes after some 6,000 conversions, the extremes among them.
+// conversion, and no numeral (LUA_NUMERAL_MAX) or precision (99) asks for more of them. The most
+// found is 5,448 bytes, over a few hundred thousand conversions chosen to be hard (in an
+// emulator; docs/design/lua-arena.md §5.3). Running out would be an assertion in the library.
 #define LUA_FP_RESERVE 8192
 
 typedef struct {
@@ -88,8 +89,11 @@ void *__wrap__realloc_r(struct _reent *r, void *p, size_t n);
 void __wrap__free_r(struct _reent *r, void *p);
 int *__wrap___errno(void);
 
-// The script's pool when `r` is its state. Core 0's calls never match: they carry the global one.
+// The script's pool when `r` is its state. Core 0's calls carry the global one; they don't look at
+// `fp` at all, which core 1 writes.
 static lua_fp_pool_t *pool_of(const struct _reent *r) {
+    if (get_core_num() != 1)
+        return NULL;
     lua_fp_t *f = fp;
     return f && r == &f->reent ? &f->pool : NULL;
 }
@@ -135,6 +139,6 @@ void __wrap__free_r(struct _reent *r, void *b) {
 }
 
 int *__wrap___errno(void) {
-    lua_fp_t *f = fp;
-    return f && get_core_num() == 1 ? &f->reent._errno : __real___errno();
+    lua_fp_t *f = get_core_num() == 1 ? fp : NULL;
+    return f ? &f->reent._errno : __real___errno();
 }
