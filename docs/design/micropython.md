@@ -5,7 +5,7 @@ as a second language for scripts: the same `sos` functions, rights and limits as
 parts that [lua-arena.md](lua-arena.md) builds. The interpreter was compiled for the board's CPU,
 tried on a PC (§10), and timed against Lua on dev-3 in a program of its own (§10.1). One
 independent review against the code and MicroPython's source is folded in; it didn't cover §10.1.
-§9 has the user's answers and one open question; §11 says what isn't verified.
+§9 has the user's answers; §11 says what isn't verified.
 
 ## 1. The goal, and what is not in it
 
@@ -240,7 +240,7 @@ for it: the names `machine`, `network` and `socket` stay free, and importing one
 doesn't have it. What it will need: pins for scripts at all (#40, not decided for Lua either),
 sockets through the mailbox, and a rule on who may use them.
 
-## 9. Questions for the user
+## 9. Questions for the user, all answered
 
 1. **What is it for?** *Decided 2026-12-23:* scripts with `sos.*` first; compatibility with Pico
    scripts later.
@@ -257,9 +257,8 @@ sockets through the mailbox, and a rule on who may use them.
 6. **The command's name?** *Decided 2026-12-23:* `python`, short and what people type. The language is
    a subset, so `man python` and the prompt's greeting say that it is MicroPython.
 
-7. **Open: is 3 times slower than Lua acceptable** (§10.1)? *Recommended:* yes, for what Python is
-   wanted for: fetching, text, files, automation. Calculation stays in Lua. If not, the plan stops
-   here, before the split.
+7. **Is 3 times slower than Lua acceptable** (§10.1)? **Yes** (2026-12-24): Python is there for
+   convenience, not speed. Calculation stays in Lua.
 
 ## 10. Build order and tests
 
@@ -335,8 +334,8 @@ What core 0 kept of its own speed beside a script, reading 8 KB of flash over an
 - **Running code is about 3 times slower than Lua's, and floats about 6.** So calculation belongs in
   Lua, and `sos.la` isn't worth porting for speed alone. Fetching, text, files and small automation
   are where Python fits.
-- **Step 2's stop rule** says "several times slower" for a plain loop. 3.1 is at the edge of that:
-  question 7.
+- **Step 2's stop rule** says "several times slower" for a plain loop. 3.1 is at the edge of that,
+  and accepted (question 7).
 - **Not tried, if speed matters later:** the interpreter's main loop in SRAM, and single precision
   floats, which need no object each.
 
