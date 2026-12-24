@@ -584,6 +584,17 @@ static fs_err_t m_file_id(const fs_file_store_t *s, fs_id_t *id) {
     return FS_OK;
 }
 
+static fs_err_t m_fstat(const fs_file_store_t *s, fs_stat_t *st) {
+    CALL(FS_MEM_FSTAT);
+    const mem_file_t *f = cfile_of(s);
+    int i = live(f->node, f->serial);
+    if (i < 0)
+        return FS_STALE;
+    fill_stat(i, st);
+    st->name[0] = 0;
+    return FS_OK;
+}
+
 static fs_err_t m_truncate(fs_file_store_t *s) {
     watch(FS_MEM_TRUNCATE, s);
     CALL(FS_MEM_TRUNCATE);
@@ -1036,7 +1047,7 @@ static void m_card_event(fs_card_event_t e) {
 
 const fs_backend_t fs_mem_backend = {
     .open = m_open, .read = m_read, .write = m_write, .seek = m_seek, .tell = m_tell,
-    .size = m_size, .file_id = m_file_id, .truncate = m_truncate, .sync = m_sync,
+    .size = m_size, .file_id = m_file_id, .fstat = m_fstat, .truncate = m_truncate, .sync = m_sync,
     .close = m_close, .stat = m_stat, .opendir = m_opendir, .readdir = m_readdir,
     .dir_size = m_dir_size, .dir_id = m_dir_id, .dir_tell = m_dir_tell,
     .dir_seek = m_dir_seek,

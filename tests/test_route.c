@@ -72,6 +72,22 @@ TEST(as_today) {
     FINDS(&t, 0, ROUTE_NONE, ROUTE_CONNECTED, FW_INTERFACES, 0);
 }
 
+TEST(special_addresses) {
+    route_table_t t = home();
+    FINDS(&t, A(169, 254, 5, 5), ROUTE_OK, ROUTE_LEASE, FW_WIFI, 0);
+    t.net[FW_WIFI].gateway = 0;
+    FINDS(&t, A(169, 254, 5, 5), ROUTE_OK, ROUTE_LEASE, FW_WIFI, 0);
+    FINDS(&t, A(169, 253, 5, 5), ROUTE_NONE, ROUTE_CONNECTED, FW_INTERFACES, 0);
+    t.unread = true;
+    FINDS(&t, A(169, 254, 5, 5), ROUTE_NONE, ROUTE_CONNECTED, FW_INTERFACES, 0);
+    t = home();
+    FINDS(&t, A(127, 0, 0, 1), ROUTE_NONE, ROUTE_CONNECTED, FW_INTERFACES, 0);
+    FINDS(&t, A(126, 0, 0, 1), ROUTE_OK, ROUTE_LEASE, FW_WIFI, A(192, 168, 1, 1));
+    add(&t, "default wg");
+    FINDS(&t, A(127, 0, 0, 1), ROUTE_NONE, ROUTE_CONNECTED, FW_INTERFACES, 0);
+    FINDS(&t, A(169, 254, 5, 5), ROUTE_OK, ROUTE_STATIC, FW_WG, 0);
+}
+
 TEST(the_longest_wins) {
     route_table_t t = home();
     add(&t, "10.0.0.0/8 wg");
@@ -405,7 +421,7 @@ TEST(as_saved) {
     CHECK(!route_load(&u, b, sizeof(b)));
 }
 
-TEST_MAIN(RUN(as_today); RUN(the_longest_wins); RUN(lost_not_leaked);
+TEST_MAIN(RUN(as_today); RUN(special_addresses); RUN(the_longest_wins); RUN(lost_not_leaked);
           RUN(by_the_interfaces_own_gateway); RUN(a_subnet_cant_take_the_internet);
           RUN(unread_has_no_default); RUN(gateway_of_an_interface); RUN(where_a_packet_may_come_in);
           RUN(our_addresses); RUN(put_and_take); RUN(as_text); RUN(as_saved);)
