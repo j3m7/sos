@@ -273,6 +273,16 @@ bool core1_reset(void) {
     return true;
 }
 
+// A task that ignores a stop is cut off (stop_poll()): its kind has a patience, and its box is on.
+static bool will_cut(const core1_kind_t *k) {
+#ifdef CORE1_MPU
+    return k->boxed && k->patience_s;
+#else
+    (void)k;
+    return false;
+#endif
+}
+
 // --- a boxed task cut off (docs/design/lua-arena.md §5.6, §5.7) --------------------------------------
 
 static unsigned faults;                 // contained since boot, for the `core1` health check
@@ -333,7 +343,7 @@ bool core1_collect_fault(void) {
 
 // A stop the task hasn't seen for its kind's patience, in one long C call.
 static void stop_poll(void) {
-    if (!core1_running() || !core1_task.stop || !kind->boxed || !kind->patience_s) {
+    if (!core1_running() || !core1_task.stop || !will_cut(kind)) {
         stop_us = 0;
         return;
     }
@@ -388,7 +398,9 @@ static void gather(bgcheck_core1_in_t *in) {
     const core1_kind_t *k = running ? kind : NULL;
     *in = (bgcheck_core1_in_t){
         .running = running,
-        .cancel = core1_task.stop,
+        // Not for one that is cut off just when the check would fail with "no new task until it
+        // returns", which it won't, and needn't.
+        .cancel = core1_task.stop && !(k && will_cut(k)),
         .waiting = running ? (bgcheck_wait_t)core1_pulse.waiting : BGCHECK_WAIT_NONE,
         .beats = core1_pulse.beats,
         .now_us = time_us_64(),
