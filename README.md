@@ -29,7 +29,8 @@ Releases are listed on the [releases page](https://github.com/j3m7/sos/releases)
   - `cron`, which runs command lines and scripts at set times.
 
   A shell whose connection drops is kept with its command still running, and `attach` picks it
-  up again. `who`, `wall` and `chat` let the people logged in talk to each other.
+  up again. `who`, `wall` and `chat` let the people logged in talk to each other, and `irc` is a
+  client for IRC servers.
 - **Users:** root and up to 7 other users (`user add`), each with their own SSH keys
   (`key add <user>`), a home directory and their own mail accounts. Files have owners and modes
   (`chmod`, `chown`, `ls -l`) that every file call honours, from the shell, SFTP or a script.

@@ -380,7 +380,7 @@ only the lookup scan is left (#357).
 
 ## 10. STARTTLS: study (2026-12-24)
 
-Status: approved 2026-12-24, both steps (§10.7). Both are written; the board runs of step 2 are owed.
+Status: approved 2026-12-24, both steps (§10.7). Both are written; the board runs of step 2 passed the same day, but not yet one against another provider than Gmail.
 
 **In short:** worth doing for sending (SMTP, port 587), not for reading (IMAP, port 143). The
 reason is iCloud, which D1 lists as supported: its server takes mail only on 587, so an iCloud
