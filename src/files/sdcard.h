@@ -62,8 +62,9 @@ const char *sdcard_busy(void);
 // Unmounts the card as `sd unmount` does: the key forgotten, and no quiet remount until `sd
 // mount`, a card put in or a reboot. `cause` (a constant string: "sd unmount", "poweroff") is
 // what the log line and a later refused mount say. The caller has looked at files_busy() and
-// sdcard_busy().
-void sdcard_unmount_by_hand(const char *cause);
+// sdcard_busy(). False if the card failed a write of the unmount, or one before it that it had taken:
+// it is unmounted all the same, and the last changes may be missing (the log says so).
+bool sdcard_unmount_by_hand(const char *cause);
 
 // Card detect (#191): watch the socket's switch on `gpio` (0..29, active low with the internal
 // pull-up), or -1 for none. Called once at boot from the configuration (sd_card_detect).

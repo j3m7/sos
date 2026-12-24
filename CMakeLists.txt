@@ -173,8 +173,15 @@ list(APPEND LUA_SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/src/lua/lstrlib_sos.c)
 # number; the SDK's lightweight printf (which SOS's own code uses) prints doubles with ~10 digits
 # and trailing zeros, so Lua uses the C library's. sos.json.encode gets a number's text from Lua
 # (lua_numbertocstring), so it writes what tostring does.
+# On the Plus 2 W it runs on a state and memory of the script's own (src/lua/lua_fp.h,
+# docs/design/lua-arena.md §5.3): core 1 stays out of the heap core 0 uses.
+if (SOS_BOARD_FAMILY STREQUAL "plus2")
+    set(SOS_LUA_SNPRINTF sos_lua_snprintf)
+else()
+    set(SOS_LUA_SNPRINTF __real_snprintf)
+endif()
 set_source_files_properties(${LUA_SOURCES} PROPERTIES
-    COMPILE_OPTIONS "-include;${CMAKE_CURRENT_SOURCE_DIR}/src/lua/lua_port.h;-Dsnprintf=__real_snprintf")
+    COMPILE_OPTIONS "-include;${CMAKE_CURRENT_SOURCE_DIR}/src/lua/lua_port.h;-Dsnprintf=${SOS_LUA_SNPRINTF}")
 # lcorolib.c's resume and close go through lua_core1.c, which keeps the running thread for the
 # stop check's tick (#1431, lua_port.h).
 set_source_files_properties(${LUA_ROOT}/lcorolib.c PROPERTIES COMPILE_DEFINITIONS SOS_LUA_COROLIB)
@@ -547,6 +554,9 @@ set(SOS_SOURCES_LUA
     src/lua/lua_seed.c
     src/lua/lua_repl.c
 )
+if (SOS_BOARD_FAMILY STREQUAL "plus2")
+    list(APPEND SOS_SOURCES_LUA src/lua/lua_fp.c src/lua/lua_fp_pool.c)
+endif()
 # MAIL: e-mail over IMAP (docs/design/email.md, email-sync.md).
 set(SOS_SOURCES_MAIL
     src/mail/account.c
@@ -807,6 +817,13 @@ pico_set_linker_script_var(sos SOS_CORE0_STACK_SIZE ${SOS_CORE0_STACK_SIZE})
 # caller is SFTP: with no card, nothing calls them.
 if (SOS_HAVE_FILES)
     target_link_options(sos PRIVATE -Wl,--wrap=localtime_r -Wl,--wrap=mktime)
+endif()
+# The C library's allocator and errno, for the float conversions Lua makes on core 1 with a state of
+# its own (src/lua/lua_fp.c); every other call goes on to the library.
+if (SOS_FEATURE_LUA AND SOS_BOARD_FAMILY STREQUAL "plus2")
+    foreach(sym _malloc_r _calloc_r _realloc_r _free_r __errno)
+        target_link_options(sos PRIVATE -Wl,--wrap=${sym})
+    endforeach()
 endif()
 # Every flash_range_program() goes through core/flashop.c, which refuses a source outside RAM
 # (a source in flash locks the chip up mid-write; #421).

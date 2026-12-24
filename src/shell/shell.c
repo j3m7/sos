@@ -100,7 +100,9 @@
 #endif
 #if SOS_HAVE_LUA
 #include "lua/lua_bridge.h"
+#include "lua/lua_fp.h"
 #include "lua/lua_host.h"
+#include "lua/lua_mem.h"
 #endif
 #include "net/fetch.h"
 #include "net/http.h"
@@ -805,6 +807,11 @@ static void cmd_mem(shell_t *sh) {
                      core1_stack_peak_kind(),
                      core1_up() ? "" : ", parked: the stack is given back");
 #ifdef SOS_TEST_COMMANDS
+#if SOS_HAVE_LUA && LUA_ARENA
+    if (lua_fp_peak())
+        shell_printf(sh, "float: %u peak of the %u bytes float conversions have on core 1\n",
+                     (unsigned)lua_fp_peak(), (unsigned)lua_fp_size());
+#endif
     if (memhold_count_in(HEAP_POOL_SRAM))
         shell_printf(sh, "held:  %u in %d blocks by 'mem hold' (counted in other above)\n",
                      (unsigned)memhold_bytes_in(HEAP_POOL_SRAM), memhold_count_in(HEAP_POOL_SRAM));
@@ -2620,7 +2627,11 @@ static bool poweroff_step(shell_t *sh, void *arg, bool cancel) {
                           "committed by then is lost (the log says how much)\n");
     // Also when the card isn't mounted: the log writer's retry would mount it (and write) after
     // the line below said it was safe.
-    sdcard_unmount_by_hand("poweroff");
+    if (!sdcard_unmount_by_hand("poweroff") && !lost) {
+        shell_eprintf(sh, "poweroff: the card failed its last writes: the last changes may be "
+                          "missing\n");
+        lost = true;
+    }
 #endif
     clocks_reboot();                    // a power cut from here on is no sign against the clock
     if (!p->halt) {

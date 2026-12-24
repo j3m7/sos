@@ -440,4 +440,8 @@ is tested on the host with a real Lua state (`tests/test_lua_complete.c`).
   overflow too.
 
 The same CMake rule makes Lua use the C library's `snprintf` (`-Dsnprintf=__real_snprintf`).
-The SDK's lightweight `snprintf` prints doubles with only about 10 digits.
+The SDK's lightweight `snprintf` prints doubles with only about 10 digits. On the Plus 2 W it is
+`sos_lua_snprintf()` (`lua_fp.c`), the same routine on a state and 8 KB of the script's own, as
+`strtod` is: the library allocates while it converts, and the link's `--wrap` sends the calls that
+carry this state to `lua_fp_pool.c` instead of the heap core 0 uses. The link fails without those
+options. A test build's `mem` shows the most the conversions have held.
