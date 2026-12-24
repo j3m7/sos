@@ -3562,6 +3562,81 @@ TEST(writes_join_a_group_that_holds_blocks) {
     CHECK_EQ(fsck(), 0);
 }
 
+// The settings at their ends, under the Pico 2 W's budget: each limit still bounds what a cut can
+// lose, which is what the group holds when a call returns. Two files in turn, 4 KB at a time.
+TEST(small_writes_keep_to_the_groups_settings) {
+    static const struct { const char *name; fs_ext4_group_t g; } w[] = {
+        {"the default", {FS_EXT4_GROUP_SYNC, FS_EXT4_GROUP_KB, FS_EXT4_GROUP_MS, 8}},
+        {"16 KB", {FS_EXT4_GROUP_SYNC, FS_EXT4_GROUP_KB_MIN, FS_EXT4_GROUP_MS, 8}},
+        {"4 blocks", {FS_EXT4_GROUP_SYNC, FS_EXT4_GROUP_KB, FS_EXT4_GROUP_MS,
+                      FS_EXT4_GROUP_BLOCKS_MIN}},
+        {"the largest", {FS_EXT4_GROUP_SYNC, FS_EXT4_GROUP_KB_MAX, FS_EXT4_GROUP_MS_MAX,
+                         FS_EXT4_GROUP_BLOCKS_MAX}},
+        {"100 ms", {FS_EXT4_GROUP_SYNC, FS_EXT4_GROUP_KB, FS_EXT4_GROUP_MS_MIN, 8}},
+        {"close", {FS_EXT4_GROUP_CLOSE, FS_EXT4_GROUP_KB, FS_EXT4_GROUP_MS, 8}},
+        {"off", {FS_EXT4_GROUP_OFF, FS_EXT4_GROUP_KB, FS_EXT4_GROUP_MS, 8}},
+    };
+    setup();
+    fill_big();
+    for (unsigned k = 0; k < sizeof w / sizeof w[0]; k++) {
+        const fs_ext4_group_t *g = &w[k].g;
+        fs_ext4_group_set(g);
+        ext4_mem_set_budget(64u * 1024u);
+        fs_file_t f[2];
+        for (unsigned i = 0; i < 2; i++)
+            CHECK_EQ(fs_open(&f[i], &FS_USER, i ? "/two" : "/one", FS_O_WRITE | FS_O_CREATE),
+                     FS_OK);
+        CHECK_EQ(fs_sync_all(), FS_OK);
+        uint64_t writes = rd.writes;
+        uint32_t before = commits(), seen = before, held = 0, most = 0, opened = 0, oldest = 0;
+        bool open = false;
+        for (unsigned at = 0; at < sizeof big; at += 4096)
+            for (unsigned i = 0; i < 2; i++) {
+                size_t n;
+                bool more;
+                if (!open) {
+                    opened = ticks_now;
+                    held = 0;
+                }
+                CHECK_EQ(fs_write(&f[i], big + at, 4096, &n), FS_OK);
+                if (commits() != seen) {        // before this write, or with it at a limit
+                    opened = ticks_now;
+                    held = 0;
+                }
+                seen = commits();
+                open = ext4_trans_group_blocks("/") >= 0;
+                held = open ? held + 4096 : 0;
+                most = held > most ? held : most;
+                CHECK(ext4_trans_group_blocks("/") < (int)g->blocks);
+                if (g->mode == FS_EXT4_GROUP_OFF)
+                    CHECK(!open);               // each write by itself, as it returns
+                ticks_now += 7;
+                CHECK_EQ(fs_background(&more), FS_OK);
+                seen = commits();
+                open = ext4_trans_group_blocks("/") >= 0;
+                if (open && ticks_now - opened > oldest)
+                    oldest = ticks_now - opened;
+            }
+        printf("  %s: %u commits of groups, %u card writes; at most %u KB, %u ms not committed\n",
+               w[k].name, (unsigned)(commits() - before), (unsigned)(rd.writes - writes),
+               (unsigned)most / 1024, (unsigned)oldest);
+        CHECK(most < g->kb * 1024);
+        CHECK(oldest <= g->ms);
+        CHECK_EQ(fs_close(&f[0]), FS_OK);
+        CHECK_EQ(fs_close(&f[1]), FS_OK);
+        if (g->mode == FS_EXT4_GROUP_CLOSE)
+            CHECK(ext4_trans_group_blocks("/") < 0);
+        CHECK_EQ(fs_sync_all(), FS_OK);
+        CHECK_EQ(fs_ext4_read_only(), FS_EXT4_WRITABLE);
+        ext4_mem_set_budget(0);
+        CHECK_EQ(fs_remove(&FS_USER, "/one"), FS_OK);
+        CHECK_EQ(fs_remove(&FS_USER, "/two"), FS_OK);
+        run_background();
+    }
+    fs_unmount();
+    CHECK_EQ(fsck(), 0);
+}
+
 // Every call that joins a group has room for itself in the Pico 2 W's 64 KB, whatever it holds
 // when it asks: none is refused, with grouping on or off. (An rmdir holds two blocks by then, and
 // at 58 KB was refused every time.)
@@ -5604,6 +5679,7 @@ TEST_MAIN(
     RUN(a_group_short_of_the_reserve_is_committed);
     RUN(writes_share_commits_under_the_boards_budget);
     RUN(writes_join_a_group_that_holds_blocks);
+    RUN(small_writes_keep_to_the_groups_settings);
     RUN(no_joining_call_is_refused_under_the_boards_budget);
     RUN(a_spread_file_is_removed_under_the_boards_budget);
     RUN(scattered_blocks_are_freed_under_the_boards_budget);
