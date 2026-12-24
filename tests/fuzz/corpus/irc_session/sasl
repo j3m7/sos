@@ -1,0 +1,7 @@
+ÿÿ:irc CAP * LS * :a b
+:irc CAP * LS :sasl=PLAIN,EXTERNAL
+:irc CAP sos ACK :sasl
+AUTHENTICATE +
+:irc 903 sos :ok
+:irc 001 sos :Welcome
+:a!b@c PRIVMSG sos :hi there
