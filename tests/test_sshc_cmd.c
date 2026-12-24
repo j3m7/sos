@@ -228,6 +228,7 @@ void files_say(shell_t *sh, int err, ...) {
     for (const char *p; (p = va_arg(ap, const char *));)
         files_put_name(sh, err, p);
     va_end(ap);
+    (err ? shell_ewrite : shell_write)(sh, "\n", 1);   // the real one ends its line
 }
 void files_part_exists(shell_t *sh, const char *cmd, const char *part) {
     shell_eprintf(sh, "%s: %s: exists (move or remove it)\n", cmd, part);

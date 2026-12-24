@@ -100,7 +100,7 @@ static void xfer_done(void *arg) {
 // "<cmd>: <name>: <why>", the name's control characters replaced; the command has failed.
 static void failed(xfer_t *x, const char *name, const char *why) {
     progline_clear(&x->line, x->sh);
-    files_say(x->sh, 1, x->cmd, ": ", (char *)NULL);
+    shell_eprintf(x->sh, "%s: ", x->cmd);
     files_put_name(x->sh, 1, name);
     shell_eprintf(x->sh, ": %s\n", why);
     x->any_failed = true;
@@ -241,7 +241,7 @@ static void summary(xfer_t *x, const char *what, const char *name) {
     uint64_t us = time_us_64() - x->start_us;
     char took[PROGLINE_FMT];
     progline_clear(&x->line, x->sh);
-    files_say(x->sh, 1, what, " ", (char *)NULL);
+    shell_eprintf(x->sh, "%s ", what);
     files_put_name(x->sh, 1, name);
     shell_eprintf(x->sh, ": %llu bytes in %s (%u KB/s)\n", (unsigned long long)x->s.moved,
                   progline_time(took, us), progline_rate_kbs(x->s.moved, us));
