@@ -689,9 +689,13 @@ TEST(closed_lets_dhcp_in) {
     udp(WG_THEM, 0x0a000032, 67, 68);
     receive(&wg);
     CHECK_EQ(fw_in_stats(FW_WG).dropped - was.dropped, 1);
-    dhcp_release_and_stop(&wifi);
-    dhcp_cleanup(&wifi);
+    dhcp_stop(&wifi);                                   // for a fixed address, as wifi.c does
     netif_set_addr(&wifi, &had, &mask, &none);
+    was = fw_in_stats(FW_WIFI);
+    udp(THEM, US, 67, 68);
+    CHECK_EQ(receive(&wifi), 0);
+    CHECK_EQ(fw_in_stats(FW_WIFI).dropped - was.dropped, 1);
+    dhcp_cleanup(&wifi);
 }
 
 int main(int argc, char **argv) {

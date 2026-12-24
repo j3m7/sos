@@ -12,6 +12,7 @@
 #include "lwip/netif.h"
 #include "lwip/pbuf.h"
 #include "lwip/priv/tcp_priv.h"
+#include "lwip/prot/dhcp.h"
 #include "lwip/prot/iana.h"
 #include "lwip/stats.h"
 #include "lwip/sys.h"
@@ -60,6 +61,12 @@ static bool source_ok(const ip4_addr_t *from, const struct netif *inp) {
             return false;
     }
     return true;
+}
+
+// Has it a DHCP client that is running? One that was stopped for a fixed address stays there.
+static bool asks_dhcp(const struct netif *n) {
+    const struct dhcp *d = netif_dhcp_data(n);
+    return d && d->state != DHCP_STATE_OFF;
 }
 
 // --- what answers the board (docs/design/firewall.md §2) ----------------------------------------
@@ -185,7 +192,7 @@ bool fw_in(struct pbuf *p, struct netif *inp) {
     // The DHCP server speaks before we have the network's address, or while we still have another
     // network's.
     if (pkt.protocol == FW_UDP && pkt.to_port == LWIP_IANA_PORT_DHCP_CLIENT &&
-        pkt.from_port == LWIP_IANA_PORT_DHCP_SERVER && netif_dhcp_data(inp))
+        pkt.from_port == LWIP_IANA_PORT_DHCP_SERVER && asks_dhcp(inp))
         return true;
     // lwIP takes a packet for any interface's address from any of them. Here each has only its own:
     // nobody on Wi-Fi is to reach the tunnel's, and the other way round.
