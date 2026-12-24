@@ -355,7 +355,7 @@ gzip    on
 
 | Command | Who | What |
 |---|---|---|
-| `httpd` | everyone | running or not, the port, connections now, and counts since the start: requests, by status, bytes, refused |
+| `httpd` | everyone | running or not, whether it starts at boot, the port, connections now, and counts since the start: requests, by status, bytes, refused |
 | `httpd start`, `httpd stop` | root | now, until the next boot |
 | `httpd on`, `httpd off` | root | at boot too: saves the setting, and starts or stops it now |
 | `httpd reload` | root | reads the rules file (step 4) |

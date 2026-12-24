@@ -2607,6 +2607,7 @@ static void fill_everything(sos_config_t *c) {
     c->log_rotate_minute = CONFIG_LOG_ROTATE_MINUTE_MAX;
     memset(c->tz_name, 'z', CONFIG_TZ_NAME_MAX);
     memset(c->tz_rule, 'r', CONFIG_TZ_RULE_MAX);
+    c->httpd_on = 1;
 }
 
 // Every field round-trips; a plain record leaves out the owner secret and the verifier, a
