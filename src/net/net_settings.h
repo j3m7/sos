@@ -25,7 +25,9 @@ enum { NET_ROUTE_WIFI = 0, NET_ROUTE_WG = 1, NET_ROUTE_UNREACHABLE = 255 };
 
 typedef struct {
     uint8_t rules, rule[FW_RULES][FW_RULE_LEN];     // fw_rule_save()'s form, in their order
-    uint8_t policies, policy[NET_POLICIES][2];      // interface, open (0 or 1); not listed: open
+    // Interface, open (0 or 1). One not listed has its own default, which for a later kind of
+    // interface may be closed: whoever loads the record starts from the filter's defaults.
+    uint8_t policies, policy[NET_POLICIES][2];
     uint8_t routes, route[NET_ROUTES][10];          // to, prefix, NET_ROUTE_*, gateway (0: none)
     uint8_t wg_on;                                  // start the tunnel at boot
     uint8_t wg_imported[IDENTITY_WG_KEY];           // used in place of the board's own key
