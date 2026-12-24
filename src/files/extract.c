@@ -475,6 +475,7 @@ void extract_entry_more(shell_t *sh, extract_t *x) {
         // Private, and the archive's bits at the end (dir_from()): never wider for a moment
         // (permissions.md §3), and open to the extractor until its entries are in.
         fs_err_t err = fs_mkdir_flags(who, x->dest, FS_O_PRIVATE);
+        wdog_feed();                        // the calls after it walk to a deep name up to five times
         way_t way = err == FS_EXIST ? in_the_way(sh, x) : WAY_CLEAR;
         if (way == WAY_OURS)                // made earlier in this run (make_parents(), or an
             dir_from(sh, x, who, e);        // earlier entry): this entry's, as GNU tar
@@ -535,7 +536,11 @@ void extract_file_end(shell_t *sh, extract_t *x) {
     if (!x->replace) {
         // Nothing was in the way when the entry started (or it wasn't asked, see extract_entry()):
         // the rename alone, which refuses a name that exists.
+        // The watchdog is fed around it: with the calls before and after, a deep name is walked to
+        // eight times in this one piece (see files_install_part()).
+        wdog_feed();
         err = fs_rename(who, x->part, x->dest, 0);
+        wdog_feed();
         way_t way = err == FS_EXIST ? in_the_way(sh, x) : WAY_CLEAR;
         if (way == WAY_SKIP) {
             fs_remove(who, x->part);
@@ -601,6 +606,7 @@ bool extract_end(shell_t *sh, extract_t *x, bool now) {
         if (!files_card_changed(x->hold))   // else the name is on another card now (#446)
             fs_remove(files_cred(sh), x->part);
         x->out_open = false;
+        wdog_feed();
     }
     bool more = date_dir(sh, x);
     while (now && more) {

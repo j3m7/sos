@@ -405,7 +405,7 @@ static void call_ahead(void) {
 // The words are fs_strerror()'s.
 // All of it is one piece of work: a job that let others in between would show them no file. Each
 // call walks to the name again, a second or two each on a slow card a hundred directories down, so
-// the watchdog is fed before each: at most five calls.
+// the watchdog is fed before each: at most four calls.
 files_install_t files_install_part(shell_t *sh, const char *cmd, const char *what,
                                    const char *part, const char *dest, bool replace,
                                    const char **why) {

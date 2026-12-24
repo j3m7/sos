@@ -2348,7 +2348,7 @@ TEST(xf_takes_deep_names_a_directory_at_a_time) {
     run("tar xf /a.tar -C /out");
     CHECK_HAS("0 files, 16 directories, 0 skipped: ");
     CHECK(step_lookups <= 6);
-    CHECK_EQ(feeds, 0);
+    CHECK_EQ(feeds, 16);                    // after each mkdir, none for a date
     CHECK_EQ(card_mtime("/out/d"), T_ARC);
     CHECK_EQ(card_mtime("/out/d/d/d"), T_ARC + 4);
     int whole = steps;
