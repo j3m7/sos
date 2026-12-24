@@ -6,6 +6,7 @@
 # and tools/provision.sh. The caller sets $work (a directory for picotool's output), $serial (the
 # board's, or empty: picotool takes the one attached, and a late one isn't waited for). This sets
 # ser, picotool's options that name the board. load() ends the calling script when the load failed.
+# After it, $load_said is what picotool said, on one line.
 
 # shellcheck disable=SC2154
 ser=()
@@ -27,13 +28,13 @@ in_bootsel() {
 # status 0 all the same. A load that began says "Loading into". Any other failure may have written
 # something, and ends the run.
 load_once() {
-    local status said st
+    local status st
     rm -f "$work/load.log"
     picotool load "$@" "${ser[@]}" | tee "$work/load.log"
     st=("${PIPESTATUS[@]}")
     status=${st[0]}
-    said=$(tr -s '[:space:]' ' ' < "$work/load.log")        # picotool wraps its lines
-    if [[ $said == *"Loading into "* ]]; then
+    load_said=$(tr -s '[:space:]' ' ' < "$work/load.log")   # picotool wraps its lines
+    if [[ $load_said == *"Loading into "* ]]; then
         [[ $status -eq 0 ]] || exit "$status"
         return 0
     fi
@@ -42,7 +43,7 @@ load_once() {
             "isn't known (picotool's status: $status). Look at the board, then run this again." >&2
         exit 1
     fi
-    [[ $status -eq 0 || $said == *"Despite the reboot attempt, no accessible"* ]] || exit "$status"
+    [[ $status -eq 0 || $load_said == *"Despite the reboot attempt, no accessible"* ]] || exit "$status"
     return 1
 }
 
