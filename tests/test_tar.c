@@ -1821,9 +1821,11 @@ TEST(cf_stops) {
     c_tree(e);
     // A file that shrinks while read: zeros to its header's size.
     shrinks_while_read("/t/rnd.bin");
+    failed_calls = 0;
     run("tar cf a.tar t/rnd.bin");
     fs_mem_watch(NULL);
     CHECK_HAS("tar: t/rnd.bin: shrank while read\ntar: t/rnd.bin: padded with zeros to its size\n");
+    CHECK_EQ(failed_calls, 1);              // the archive is made, the command fails
     size_t len;
     const uint8_t *a = card_data("/a.tar", &len);
     static const uint8_t zeros10k[10000];

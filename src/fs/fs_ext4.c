@@ -1001,7 +1001,9 @@ static fs_err_t e_open(fs_file_store_t *s, const fs_cred_t *who, const char *pat
     }
     if (flags & FS_O_APPEND)
         h->f.fpos = h->f.fsize;                 // once, here: not at each write
-    h->written = truncates || !at.ino;          // made or emptied: stamped at its close
+    // Made or emptied: stamped at its close. Not one made by a handle that only reads: it has its
+    // time from being made, and by the close somebody may have removed it and its inode be another's.
+    h->written = truncates || (!at.ino && (flags & FS_O_WRITE));
     *key = (fs_key_t){ h->f.inode, h->gen };
     return FS_OK;
 }
@@ -2001,6 +2003,10 @@ static fs_card_t e_card_id(void) {
     return card_gen;
 }
 
+static bool e_read_only(void) {
+    return ro != 0;
+}
+
 static fs_err_t e_key_of(const fs_cred_t *who, const char *path, unsigned want, fs_key_t *key) {
     at_t at;
     fs_err_t err = walk(who, path, path_a, &at, false);
@@ -2254,4 +2260,5 @@ const fs_backend_t fs_ext4_backend = {
     .space = e_space, .room = e_room,
     .card_id = e_card_id,
     .key_of = e_key_of,
+    .read_only = e_read_only,
 };

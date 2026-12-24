@@ -321,6 +321,54 @@ TEST(generations_wide) {
     CHECK_EQ(fs_table_in_use(), 0);
 }
 
+// One reader taken by itself (fs_table_take()): the others read on, and the counts come out whatever
+// a log's yield, a second take or a reset does before it closes.
+TEST(one_reader_taken) {
+    for (int how = 0; how < 5; how++) {
+        fs_table_reset();
+        fs_ticket_t a, b, w;
+        CHECK_EQ(fs_table_open(LOG, false, &a), FS_TABLE_OK);
+        CHECK_EQ(fs_table_open(LOG, false, &b), FS_TABLE_OK);
+        if (how == 1)
+            CHECK_EQ(fs_table_yield(LOG, false), 2);    // both stood aside first
+        CHECK_EQ(fs_table_readers(LOG), 2);
+        fs_table_take(&a);
+        fs_table_take(&a);
+        CHECK(fs_table_revoked(&a) && !fs_table_revoked(&b));
+        CHECK_EQ(fs_table_readers(LOG), 1);
+        CHECK(fs_table_busy(LOG));
+        if (how == 2)
+            CHECK_EQ(fs_table_yield(LOG, false), 1);    // only b
+        if (how == 3)
+            CHECK_EQ(fs_table_yield(LOG, true), 1);
+        if (how == 4) {
+            fs_table_reset();
+            CHECK_EQ(fs_table_open(LOG, false, &w), FS_TABLE_OK);   // takes the old slot
+            fs_table_take(&b);                          // outdated: nothing
+            fs_table_close(&a);
+            fs_table_close(&b);
+            CHECK_EQ(fs_table_readers(LOG), 1);
+            fs_table_close(&w);
+            CHECK_EQ(fs_table_in_use(), 0);
+            continue;
+        }
+        fs_table_close(&b);
+        CHECK(!fs_table_busy(LOG));
+        CHECK_EQ(fs_table_in_use(), 1);                 // a still holds its entry
+        CHECK_EQ(fs_table_open(LOG, true, &w), FS_TABLE_OK);
+        CHECK(fs_table_written(LOG));
+        fs_table_take(&w);                              // not a reader
+        CHECK(!fs_table_revoked(&w));
+        fs_table_close(&a);
+        CHECK_EQ(fs_table_open(LOG, false, &a), FS_TABLE_BUSY);
+        fs_table_close(&w);
+        CHECK_EQ(fs_table_in_use(), 0);
+        CHECK_EQ(fs_table_open(LOG, false, &a), FS_TABLE_OK);
+        CHECK(!fs_table_revoked(&a));
+        fs_table_close(&a);
+    }
+}
+
 // The card changed: the table is empty, and tickets from before do nothing when closed or asked
 // about, even once their slots hold new files.
 TEST(reset_outdates_tickets) {
@@ -404,6 +452,7 @@ TEST_MAIN(
     RUN(identity_reused_after_revoke);
     RUN(many_yields);
     RUN(generations_wide);
+    RUN(one_reader_taken);
     RUN(reset_outdates_tickets);
     RUN(reader_count_limit);
     RUN(in_use);

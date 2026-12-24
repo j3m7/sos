@@ -21,7 +21,9 @@ DESCRIPTION
     new, and with several needs new to be a directory. A directory can't be
     moved into itself or below itself (mv /a /a/b is refused). Case counts:
     mv docs Docs renames docs to Docs; mv d d is refused.
-    A file a running command has open can't be moved. Moving needs write
+    A file a running command has open can't be moved, unless it is yours (or
+    you are root) and other users are only reading it: their command then
+    stops ('the file was changed or removed meanwhile'). Moving needs write
     permission on both directories, as on Unix ('permission denied'):
     only root moves anything into or out of /sys or /var/conf, or moves
     /var itself, since they are root's. A name already taken is refused

@@ -165,7 +165,7 @@ int lua_held_read_id(lua_held_t *h, const char *path, uint64_t offset, uint32_t 
         h->opened_run = run;
         opened(h);
         // The mark (lua_file_mark_t). The time is read with the file open: nobody can open it
-        // to write meanwhile (FS_BUSY), so it is this open's.
+        // to write meanwhile (FS_BUSY, or this read is FS_REVOKED), so it is this open's.
         fs_id_t fid = {0, 0};
         fs_file_id(&h->f, &fid);
         uint64_t size = fs_size(&h->f);

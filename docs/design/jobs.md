@@ -330,7 +330,7 @@ and closes on every poll, and never holds the `FIL` between polls.** Rotation (`
 on the rotated path) is the "shrunk: start over" case above. Since fs/fat/logreaders.c, no reader
 holds the writer off (`cat`, SFTP, a script's held file): when the writer needs a file in
 `/sys/log`, its readers, found by the file's directory entry, give their lock slots back and read
-on while it appends, and a rotation ends them with "the log file was rotated: open it again"; `tail -f` keeps its open-read-close polling, which follows a rotation.
+on while it appends, and a rotation ends them with "the file was changed or removed meanwhile: open it again"; `tail -f` keeps its open-read-close polling, which follows a rotation.
 
 ## 5. `watch [-n <seconds>] <line>`
 

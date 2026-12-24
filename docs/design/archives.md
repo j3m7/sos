@@ -525,7 +525,8 @@ continues.
   (open for writing: `FS_BUSY` from the file layer at the open), anything not readable. A file
   dated 0 is not one: over ext4 a file has its date from the start, and 0 is 1970-01-01 (ext4.md
   §17, step 7). A file that ends early while read is padded with zeros to its header's size, as GNU
-  does, and said. Paths that don't exist: said and skipped. Nothing added: `nothing to archive`,
+  does, and said; the archive is made, and the command fails
+  (in a pipe the next command is told that its input failed). Paths that don't exist: said and skipped. Nothing added: `nothing to archive`,
   nothing installed.
 - Output to `<archive>.part`, renamed at the end (`files_install_part()`). Not replaced without
   `-f`. Ctrl-C or an error deletes the `.part`. Summary: `<archive>: <n> files, <n>
