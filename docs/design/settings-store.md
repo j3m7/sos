@@ -119,29 +119,35 @@ its settings are gone by then: provisioning wipes one.
 encrypted. Its layout stays the same for good, so that any firmware can tell "newer" from "damaged".
 After it comes a list of fields, as today.
 
-**How a copy is known to be good.** As today, by two checks:
+**How a copy is known to be good.** By two checks, the same as in today's configuration:
 
-- **A checksum** (CRC-32) in each copy, over the header and the contents as they are stored. It finds
-  damage: a torn write, a worn sector, a flipped bit. It needs no key, so even a board that can't open
-  a record can tell whether it is whole. It doesn't stop anyone who changes the record on purpose.
-- **The seal** (16 bytes, AES-GCM) covers the same bytes and can only be made with this board's key. It
-  finds a changed record, one from another board, and one put in another record's place. A provisioned
-  record is unsealed until its first boot, so until then it has the checksum only.
+- **A checksum** (CRC-32) in each copy, over the header and the contents as they are stored. It
+  finds damage: a torn write, a worn sector, a flipped bit. It needs no key, so even a board that
+  can't open a record can tell whether it is whole. It doesn't stop anyone who changes the record on
+  purpose.
+- **The seal** (AES-GCM: a 16-byte tag, and 12 bytes that differ each time) covers the same bytes
+  and can only be made with this board's key. It finds a changed record, one from another board, and
+  one put in another record's place. A provisioned record is unsealed until its first boot, so until
+  then it has the checksum only.
 
-Both are checked on both copies at boot, before a copy is used to repair the other, and in `health`,
-which names the bad one. Each copy is also **read back and checked right after it is written**, the
-first before the second is touched:
+From now on both are checked on both copies at boot, before a copy is used to repair the other, and
+in `health`, which names the bad one. Each copy is also **read back and checked right after it is
+written**, before the other is touched:
 
 | The check after writing fails for | Then |
 |---|---|
-| the first copy | the second still has the old state: it is not touched, the save fails, and the first is written again from it |
-| the second copy | the save counts, `health` warns, and the next boot repairs it |
+| the copy written first | the other is not touched and the save fails. If the other holds the old state, the first is written again from it |
+| the copy written second | the save counts, `health` warns, and the next boot repairs it |
 
 If a sector stays bad, `health` shows an error and later saves are refused: writing over the only
-good copy would risk everything at a power cut.
+good copy would risk everything at a power cut. `config reset` is not refused: it erases what it
+can, and says if a sector would not erase, as what it holds may come back.
 
-**Two identical copies.** A save writes copy 1, then copy 2, in the same call. If one is known to be
-bad, that one goes first.
+Provisioning differs: nothing is ever copied from the unsealed record. If that one can't be written
+over, the save fails, `health` shows an error, and nothing else is made under the new owner.
+
+**Two identical copies.** A save writes copy 1, then copy 2, in the same call. If one is bad or
+older than the other, that one goes first, so that a cut never leaves only the older state.
 
 | Power is cut while | Left | At the next boot |
 |---|---|---|
@@ -176,9 +182,8 @@ The boot then writes the bad or older copy again from the good one. So:
 - **A whole record that doesn't open** is damaged. If it **couldn't be tried** (no memory, a failed
   health check), the network stays closed, the console stays locked and the board tries again:
   nothing is erased, repaired or offered for reset.
-- **A boot never erases a record it can't use.** What an earlier owner left goes right before a new
-  identity is made, by `setup`, `config reset` or provisioning, and never the unsealed record
-  itself.
+- **A boot erases nothing just because it can't use it.** What an earlier owner left is erased only
+  right before a new identity is made, whatever makes it, and never the unsealed record.
 - `fw reset` clears the filter alone, or the whole record if it is damaged. The board's own
   WireGuard key survives.
 
@@ -192,7 +197,8 @@ in hardware would change it.
 not, provisioned or not, longest list. Loading, saving, the bounds and the size check follow from
 it.
 
-**One call saves:** `settings_change(record, fn, arg)`.
+**One call saves:** `settings_change(fn, arg)`, and the same for the network record. Commands don't
+see which record a setting is in.
 
 1. May this record be saved now? Not on trial, not if a health check forbids it, not over a damaged
    or newer record (`setup` and `fw reset` may replace a damaged one, only `config reset` a newer
@@ -202,9 +208,9 @@ it.
 3. Both copies in flash are written and checked. Then the change takes effect.
 
 If anything fails, nothing has changed, neither in flash nor in use. **Except for turning off and
-taking away:** `wg off`, `httpd off`, a removed key or user take effect at once even if they can't
-be saved, and the command says that they come back with a restart. What a failed write
-leaves is in §5.
+taking away:** `wg off`, `httpd off` and a removed key take effect at once even if they can't be
+saved, and the command says that they come back with a restart. (`user del` also changes the card,
+so it is refused.) What a failed write leaves is in §5.
 
 **Commands that do more than save**, such as `user add` (a home on the card) or `group add` (a
 number that files then carry), must ask question 1 before they start. They get a flag beside
