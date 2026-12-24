@@ -82,9 +82,6 @@ static void run_for(unsigned seconds) {
     }
 }
 
-// F096: three clients take the three slots and say nothing. With nobody refused, the last one
-// keeps the 30 s login grace; once a fourth is refused (they are too new for it to take the place
-// of one, #1448), they have 5 s.
 // A pass with nobody connected takes no lock (#1261); a connection is still picked up by the
 // next one.
 TEST(empty_slots_cost_no_lock) {
@@ -106,6 +103,9 @@ TEST(empty_slots_cost_no_lock) {
     fake_lwip_reset(true);
 }
 
+// F096: three clients take the three slots and say nothing. With nobody refused, the last one
+// keeps the 30 s login grace; once a fourth is refused (they are too new for it to take the place
+// of one, #1448), they have 5 s.
 TEST(grace_short_only_when_someone_waits) {
     sh_begin(SH_FRESH);
     for (unsigned i = 0; i < 3; i++) {
