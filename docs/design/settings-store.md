@@ -107,10 +107,11 @@ firmware adds.
 All else is one save: a user goes together with their keys and group memberships; rules, policies
 and routes change together.
 
-**Provisioning over USB:** the tool erases all six sectors and writes one unsealed system record. At
-boot an open board that finds one makes a new identity, seals the settings into the *other* copy
-first, and only then writes over the unsealed one. Until that is done the unsealed record counts
-before all others, and is never copied. A console-only board ignores it, as today.
+**Provisioning over USB:** the tool erases all six sectors and writes one unsealed system record, as
+copy 1. At boot an open board that finds one makes a new identity, seals the settings into the
+*other* copy first, and only then writes over the unsealed one. Until that is done the unsealed
+record counts before all others, and is never copied. A console-only board ignores it, as today, but
+its settings are gone by then: provisioning wipes one.
 
 ## 5. How a record is stored
 
@@ -140,18 +141,23 @@ The boot then writes the bad or older copy again from the good one. So:
 
 | | Never saved | Damaged | Newer |
 |---|---|---|---|
-| **identity** | a new board | nothing opens: the board has no settings; `config reset` starts over | the same, but only newer firmware or `config reset` ends it |
+| **identity** | a new board | no settings, and no sealed data opens. Like a new board it has no password: whoever is at the console can set it up as a new owner | the same, but `setup` refuses: only newer firmware or `config reset` ends it |
 | **system** | not set up | not set up; `setup` replaces it, cards still open | not set up |
 | **network** | the defaults | **closed**: no filter opening, no routes, no tunnel, until `fw reset` at the console | **closed**, until newer firmware or `config reset` |
 
-- **Newer** is whatever opens but which this firmware can't take exactly: an unknown field, a longer
-  list, a value out of bounds. So nothing is dropped silently, and nothing is written over it. A new
-  field can be marked harmless to ignore; older firmware then uses the record and keeps the field.
+- **Newer** is a higher format number in the header, whether the record opens or not, and whatever
+  opens but which this firmware can't take exactly: an unknown field, a longer list, a value out of
+  bounds. So nothing is dropped silently, and nothing is written over it. A new field can be marked
+  harmless to ignore; older firmware then uses the record and keeps the field.
+- **So that an upgrade never reads an old record as newer:** the table and its bounds are the same
+  in every build, bounds only ever widen, and retired field numbers stay in the table. What depends
+  on the board, such as a pin that is taken, is checked where it is used.
 - **A whole record that doesn't open** is damaged. If it **couldn't be tried** (no memory, a failed
-  health check), the network stays closed and the board tries again: nothing is erased, repaired or
-  offered for reset.
-- **A boot never erases a record.** Leftovers of an earlier owner go right before a new identity is
-  made.
+  health check), the network stays closed, the console stays locked and the board tries again:
+  nothing is erased, repaired or offered for reset.
+- **A boot never erases a record it can't use.** What an earlier owner left goes right before a new
+  identity is made, by `setup`, `config reset` or provisioning, and never the unsealed record
+  itself.
 - `fw reset` clears the filter alone, or the whole record if it is damaged. The board's own
   WireGuard key survives.
 
@@ -168,13 +174,16 @@ it.
 **One call saves:** `settings_change(record, fn, arg)`.
 
 1. May this record be saved now? Not on trial, not if a health check forbids it, not over a damaged
-   or newer record (only `setup`, `fw reset` and `config reset` may replace one).
-2. `fn` changes a copy, and the bounds are checked.
+   or newer record (`setup` and `fw reset` may replace a damaged one, only `config reset` a newer
+   one).
+2. `fn` changes a copy, taken from the heap for the moment (up to 2.8 KB), and the bounds are
+   checked.
 3. Both copies in flash are written. Then the change takes effect.
 
-If anything fails, nothing has changed, neither in flash nor in use. Today a failed save leaves the
-change in use until a restart. If only the second copy fails, the save counts, `health` warns, and
-the next boot repairs it.
+If anything fails, nothing has changed, neither in flash nor in use. **Except for turning off and
+taking away:** `wg off`, `httpd off`, a removed key or user take effect at once even if they can't
+be saved, and the command says that they come back with a restart. If only the second copy fails,
+the save counts, `health` warns, and the next boot repairs it.
 
 **Commands that do more than save**, such as `user add` (a home on the card) or `group add` (a
 number that files then carry), must ask question 1 before they start. They get a flag beside
@@ -195,9 +204,9 @@ converter would keep all the old readers and their tests, for three boards.
 |---|---|
 | Wi-Fi, host name, keys, time zone, console password | from the settings file, as always |
 | other settings, TLS roots approved on the board, groups | typed again |
-| users | made again, but their numbers can differ, and files on the card go by number. `sd adopt` gives homes back by name and what matches nobody to root |
+| users | made again, but their numbers can differ, and files on the card go by number. A home stays with its user only if name and number are both the same; `sd adopt` gives every other to root |
 | scheduled tasks | switched off by `sd adopt`: switch them on again |
-| SSH host key | new: each computer warns once |
+| SSH host key | new: each computer refuses to connect until its old line is removed (`ssh-keygen -R`) |
 | WireGuard (dev-1, dev-3) | set up again, and the peer needs the new public key |
 | mail accounts | add them again, their passwords no longer open. The mail stays |
 | **an encrypted card** | the board can't open it any more. A PC still can, with the key shown when it was formatted. **Without that key, copy off what is wanted first.** Formatting it is the user's to do. dev-1's was encrypted on 2026-12-17; `sd info` tells |
