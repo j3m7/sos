@@ -289,6 +289,9 @@ set(SOS_SOURCES
     src/core/decimal.c
     src/core/config_tlv.c
     src/core/settings.c
+    src/core/featrec.c
+    src/core/featstore.c
+    src/core/flashslot.c
     src/core/keysector.c
     src/core/rootsecret.c
     src/core/rootflash.c

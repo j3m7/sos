@@ -200,6 +200,7 @@ without `temp cal` still reads the configuration (and ignores it).
 | Flash, the sector below that | wrong console passwords (`failflash.c`) |
 | Flash, the sector below that | reset history and the RTC drift baseline (`history_board.c`, `uptime history`) |
 | Flash, the sector below that | the SSH host key's second copy (#410): written before the first, so a power cut while either is rewritten leaves the other; the copy that opens under the current owner is used and the other repaired to match |
+| Flash, 2 sectors below it | settings of single features (A/B records, `featstore.c`), sealed like the configuration: the web server's start at boot |
 
 The offsets are in `src/core/flashlayout.h`, which checks at build time that each store is
 below the one before it. Every store checks at boot that the image ends below its sector, and
@@ -209,7 +210,7 @@ it, never reads or writes it.
 The build checks it too (#412): after every link, `cmake/image-fits.cmake` compares the final
 `sos.bin` (sealed, as `flash` writes it) with the lowest store, the highest
 `FLASHLAYOUT_SECTOR_FROM_END(n)` in `flashlayout.h`, so a new store moves the limit. It prints
-the headroom (`image: 2020 KB of 4068 KB before the flash stores at 0x3f9000 (2047 KB free)`
+the headroom (`image: 2021 KB of 4060 KB before the flash stores at 0x3f7000 (2038 KB free)`
 for the debug build on 2026-12-23). An image that
 reaches the stores fails the build and its outputs are deleted, so nothing too large is left to
 flash. `-DSOS_IMAGE_LIMIT=<bytes>` sets a smaller limit, to try the check.

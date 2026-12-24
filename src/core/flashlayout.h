@@ -13,6 +13,8 @@
 //   -6  reset history and the RTC drift baseline (core/history_board.c)
 //   -7  the SSH host key's second copy (core/keysector.c, #410): its own sector, so that one
 //       erase (a rewrite of -1) can't take both copies
+//   -8  feature settings, slot B (core/featstore.c, docs/design/wireguard.md §5.5)
+//   -9  feature settings, slot A
 //
 // Older firmware knows only the sectors it had; a new store goes below the lowest, so older
 // firmware never reads or writes it. Board code only: it needs the SDK's flash sizes.
@@ -30,6 +32,8 @@
 #define FLASHLAYOUT_FAIL_OFFSET     FLASHLAYOUT_SECTOR_FROM_END(5)
 #define FLASHLAYOUT_HISTORY_OFFSET  FLASHLAYOUT_SECTOR_FROM_END(6)
 #define FLASHLAYOUT_HOSTKEY_COPY_OFFSET FLASHLAYOUT_SECTOR_FROM_END(7)
+#define FLASHLAYOUT_FEATURES_A_OFFSET FLASHLAYOUT_SECTOR_FROM_END(9)
+#define FLASHLAYOUT_FEATURES_OFFSET(slot) (FLASHLAYOUT_FEATURES_A_OFFSET + (slot) * FLASH_SECTOR_SIZE)
 
 // Each store below the one before it, none overlapping: a change to one offset that broke the
 // order fails the build.
@@ -45,6 +49,8 @@ _Static_assert(FLASHLAYOUT_HISTORY_OFFSET + FLASH_SECTOR_SIZE <= FLASHLAYOUT_FAI
                "the history sector below the failcount sector");
 _Static_assert(FLASHLAYOUT_HOSTKEY_COPY_OFFSET + FLASH_SECTOR_SIZE <= FLASHLAYOUT_HISTORY_OFFSET,
                "the host key's second copy below the history sector");
+_Static_assert(FLASHLAYOUT_FEATURES_OFFSET(1) + FLASH_SECTOR_SIZE <= FLASHLAYOUT_HOSTKEY_COPY_OFFSET,
+               "the feature settings below the host key's second copy");
 _Static_assert(FLASHLAYOUT_HOSTKEY_COPY_OFFSET % FLASH_SECTOR_SIZE == 0, "sectors are aligned");
 
 #endif

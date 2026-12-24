@@ -58,7 +58,7 @@ const config_tlv_field_t config_tlv_fields[] = {
     {36, CONFIG_TLV_KEY, 0, F(keys)},
     // Groups (docs/design/groups.md §4): added without a schema bump, older readers carry it.
     {37, CONFIG_TLV_GROUP, 0, F(groups)},
-    // 38 is kept for the web server (docs/design/httpd.md §8).
+    {38, CONFIG_TLV_RETIRED, 0, 0, 0},              // test images of 2026-12-23: docs/design/httpd.md §8
     {39, CONFIG_TLV_U16, 0, F(sd_clock)},                // docs/design/clocks.md §8
     {40, CONFIG_TLV_U8, 0, F(sys_clock)},
     {41, CONFIG_TLV_U8, 0, F(psram_clock)},

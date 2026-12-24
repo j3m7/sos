@@ -275,6 +275,21 @@ Only root may change the configuration (the console, or `ssh root@<host>`); see
 `shell_require_root()` in `shell/rights.c`. What stays on the serial console whoever the user is:
 `shell_require_console()`, `shell_refuse_console()`.
 
+## Feature settings (`featrec.c`, `featstore.c`)
+
+Settings of single features (WireGuard first), in a record of their own because the
+configuration's is full ([wireguard.md](../../docs/design/wireguard.md) §5.5).
+
+- **`featrec.c`, the format (pure C, host tested):** a list of `tag | length | value` fields,
+  always sealed, in two slots, the eighth and ninth sectors from the end. A save goes to the slot
+  not in use. Every feature's tags are in `featrec.h`.
+- **`featstore.c`, this board's side:** the key, made from the root secret and the owner secret, so
+  `config reset` or a new owner ends it. A feature reads its fields with `featstore_read()` and
+  changes them with `featstore_change()`, which keeps everyone else's and never saves over a
+  record it couldn't read for want of memory. Both are in every build, so a build without a
+  feature keeps its fields.
+- **`flashslot.c`** rewrites one record's sector, for these and the configuration.
+
 ## Root secret and key provider (`rootsecret.c`, `rootflash.c`, `keyprov.c`)
 
 The base for protecting what the board stores (issue #64). The saved configuration and the SSH
