@@ -52,6 +52,9 @@ void mp_cstack_check(void) {
     if (mp_cstack_usage() >= MP_STATE_THREAD(stack_limit)) {
         mp_raise_recursion_depth();
     }
+    #ifdef MICROPY_CSTACK_CHECK_HOOK // Changed by SOS (SOS-CHANGES.md): a stop gets into long C calls
+    MICROPY_CSTACK_CHECK_HOOK
+    #endif
 }
 
 #endif // MICROPY_STACK_CHECK
