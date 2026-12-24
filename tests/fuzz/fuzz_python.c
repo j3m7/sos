@@ -182,9 +182,17 @@ static const char *const callables[] = {
     "deque", "OrderedDict", "X", "L", "T", "I", "D", "f", "len", "iter", "repr", "hash", "sum", "max", "sorted", "enumerate",
     "reversed", "range", "slice", "property", "staticmethod", "io.StringIO", "io.BytesIO", "super", "next", "abs", "id",
 };
+// The largest are where this build's sizes end: the board's are 32 bits.
+#if UINTPTR_MAX > UINT32_MAX
+#define BITS(on64, on32) on64
+#else
+#define BITS(on64, on32) on32
+#endif
 static const char *const numbers[] = {
     "0", "1", "2", "3", "5", "9", "17", "40", "200", "5000", "-1", "-2", "-9", "255", "65535", "1 << 30", "1 << 31", "1 << 32",
-    "1 << 61", "(1 << 61) - 1", "(1 << 62) - 1", "1 << 62", "(1 << 63) - 1", "1 << 63", "1 << 64", "-1 << 62", "-1 << 63",
+    BITS("1 << 61", "1 << 29"), BITS("(1 << 61) - 1", "(1 << 29) - 1"), BITS("(1 << 62) - 1", "(1 << 30) - 1"),
+    BITS("1 << 62", "1 << 28"), BITS("(1 << 63) - 1", "(1 << 31) - 1"), "1 << 63", "1 << 64",
+    BITS("-1 << 62", "-1 << 30"), BITS("-1 << 63", "-1 << 31"),
     "None", "True", "1.5",
 };
 #define PICK(table) table[fuzz_byte(data, size) % (sizeof(table) / sizeof(table[0]))]
