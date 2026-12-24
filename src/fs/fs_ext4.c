@@ -466,9 +466,8 @@ static int trans_hook(void) {
 static size_t write_needs;
 
 static bool write_room_hook(bool first, uint32_t tree) {
-    if (first && !tree)
-        return true;                        // FS_EXT4_RESERVE_WRITE, asked for at the start
-    size_t need = FS_EXT4_RESERVE_BLOCK + tree * FS_EXT4_RESERVE_TREE;
+    size_t need = first && !tree ? FS_EXT4_RESERVE_FIRST
+                                 : FS_EXT4_RESERVE_BLOCK + tree * FS_EXT4_RESERVE_TREE;
     for (int trimmed = 0; trimmed < 2; trimmed++) {
         ext4_mem_stats_t s;
         ext4_mem_stats(&s);
@@ -479,7 +478,7 @@ static bool write_room_hook(bool first, uint32_t tree) {
             ext4_cache_trim(MP, false);
     }
     if (first)
-        write_needs = need + 5 * 1024;
+        write_needs = need + FS_EXT4_RESERVE_AGAIN;
     return false;
 }
 

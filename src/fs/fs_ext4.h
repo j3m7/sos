@@ -92,29 +92,34 @@ uint32_t fs_ext4_removal_refused(void);
 // Pico 2 W's 64 KB, so there a group is committed before them: a mkdir in a full directory five
 // deep takes 53 KB, a create that splits a large directory's index between 53 and 57, and the
 // delete of a file spread over five block groups 48.5. Two kinds change fewer blocks,
-// and may join a group that has left them less: a write (43 to 44 KB on a full card whose free
-// blocks are scattered, into a file whose extent tree is two deep; 26 into a fragmented file
-// otherwise; it asks again for its further blocks, below) and one inode's mode, owner or time
-// (13 KB). An rmdir takes 44 KB but holds two
+// and may join a group that has left them less: a write (one that allocates nothing changes the
+// inode at most; it asks again for each block it allocates, below) and one inode's mode, owner or
+// time (13 KB). An rmdir takes 44 KB but holds two
 // blocks before it asks, which with the largest reserve is past the 64 KB: it asks for
 // FS_EXT4_RESERVE. With one reserve for all of them a
 // group had no room there, and each 4 KB of a copy was committed by itself.
 // Tests: each_kind_of_call_fits_its_reserve, a_spread_file_is_removed_under_the_boards_budget.
 #define FS_EXT4_RESERVE_JOIN  (58u * 1024u)
-#define FS_EXT4_RESERVE_WRITE (44u * 1024u)
+#define FS_EXT4_RESERVE_WRITE (24u * 1024u)
 #define FS_EXT4_RESERVE_INODE (24u * 1024u)
 // What the commit of an open group takes by itself, asked of the heap alone (the budget's part is
 // in the reserve of each call that joined): three blocks of the journal at once and their records.
 #define FS_EXT4_RESERVE_COMMIT (12u * 1024u)
-// A write asks for FS_EXT4_RESERVE_WRITE, which its first block fits (31 KB at most, when the file's
-// extent tree doesn't grow for it), and again
-// before each block it allocates (#1537): on a card whose free blocks are scattered every one
+// A write asks for FS_EXT4_RESERVE_WRITE, and again before each block it allocates (#1537, #1544).
+// Its first block takes up to 30 KB with the commit, the inode's block and the first of the
+// descriptors among them: FS_EXT4_RESERVE_FIRST. Without that room nothing is changed yet, so the
+// open group is committed and the write starts again. Asking for the most at the start instead
+// (44 KB) left no room for a group of four blocks on the Pico 2 W: each 4 KB was committed alone.
+// The further ones: on a card whose free blocks are scattered every one
 // changes another group's bitmap and, on a card over 16 GB, another block of descriptors. A block
 // takes up to 22 KB with its commit, one that makes the file's extent tree grow by one or two
 // blocks 31 or 44, each new block having a bitmap and descriptors of its own. Without the room the
 // write goes on in a transaction of its own. Test: a_blocks_room_is_what_it_takes.
+#define FS_EXT4_RESERVE_FIRST (32u * 1024u)
 #define FS_EXT4_RESERVE_BLOCK (24u * 1024u)
 #define FS_EXT4_RESERVE_TREE  (12u * 1024u)     // more for each new block of the tree
+#define FS_EXT4_RESERVE_AGAIN (5u * 1024u)      // more at the start of the second try: the inode's
+                                                // block, held by the time the first block asks
 
 // --- write grouping (docs/design/ext4.md §16; decisions 35 to 46) -----------------------------
 //

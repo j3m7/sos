@@ -1905,6 +1905,13 @@ On phase 3's plan (2026-12-14), each on the recommendation put to the user:
       long write to a file whose tree is about to grow (seen at 1,019, 1,020 and 1,359 pieces)
       takes up to a commit a block, 16 times as many for 64 KB, as 4 KB writes do. It stays so
       while the new blocks join the file's last piece, since those add no entry to the tree.
+      *Changed 2026-12-24 (#1536, #1544):* a write asks for 24 KB at its start, no longer 44, and
+      its first block now asks as the further ones do: for 32 (30 measured, the inode's block and
+      the first of the descriptors with it). Without that room nothing is changed yet: the open
+      group is committed and the write starts again. The 44 KB left a group 20 of the Pico 2 W's
+      64, and one of four changed blocks holds 21: with four the group was committed before every
+      write, with three it wasn't, so the same `cp` ran at 90 or at 310 KB/s on dev-1. What a
+      write can take hasn't grown, and the soak mix at 64 KB stays writable (40 seeds).
       *Also 2026-12-22 (#1513):* freeing blocks is bounded by the block groups they lie in as well
       as by 1 MB. Each group adds its bitmap to the transaction (4.4 KB), and each 128 groups (16
       GB) a block of descriptors: a file with pieces in eight groups, or a directory of a few
@@ -2417,6 +2424,15 @@ file being copied was absent or whole, and the file being rewritten held only it
 (all of them, or none). `sync` with nothing held commits nothing; a small write waits for it
 or for the age. `poweroff` was checked on both boards (the refusals, the 10 s wait for an SFTP
 transfer, the unmount, `sd mount` after it), `--halt` on dev-3.
+
+Since 2026-12-24 a write asks for less at its start (#1536, #1544; decision 33). On dev-1 (Pico 2
+W, plain 60 GB card), a throwaway image that counted and could switch the figure at run time, each
+block after the first asked for as before and the first for 24 KB (32 in the change itself):
+
+| Asked at the start | `sd test`, 1 MB in 4 KB writes | `cp` of 1.36 MB | two `cp` at once | Commits |
+|---|---|---|---|---|
+| 44 KB | 119, 119 KB/s | 15.2, 14.9 s | 31.5, 32.5 s | 210, 289, 651 |
+| 24 KB | 1,300 KB/s | 3.3 s | 6.5 s | 5, 10, 26 |
 
 What these don't show: the 16 MB put varies from run to run (51 to 66 s on dev-3 in the
 default mode across the night's runs); nothing was run for longer than a few minutes, which
