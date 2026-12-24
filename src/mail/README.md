@@ -208,7 +208,9 @@ refusal says what is short, with figures. Only SRAM's part is counted: `mail_fil
 that log in; `mail_account_admission()` those that need little more than their account read. `mail
 sync` admits twice, the second time for the folders' block, taken after LIST. A block taken later
 can still fail, when other work took the memory meanwhile: that is "out of memory", or figures where
-the block is a folder's state. `mail move`'s change after its login is such a block: it isn't counted.
+the block is a folder's state. `mail move` loads the folder's state once before it connects, so that
+a state that doesn't fit is refused there, and makes its change after the logout, when the connection
+and its memory are gone (`login_job.after`, #1509).
 
 ## `reader.c`: `mail` and `mail open` (#967)
 

@@ -99,11 +99,18 @@ bool mail_msg_path(shell_t *sh, const char *cmd, const char *account, const char
 void mail_flag_cmd(shell_t *sh, const char *account, const char *number, const char *what,
                    const char *folder);
 void mail_delete_cmd(shell_t *sh, const char *account, const char *number, const char *folder);
-// `mail move`'s local half, once mail_cmd.c has checked the target against LIST and given it
-// its index in the account's targets file (the caller holds the lock): message `uid` of the
+// Before `mail move` connects, for a message chosen by its UID: the folder's state fits in memory
+// and has the message, under that UIDVALIDITY. (mail_msg_uid() is as much for a number.) Nothing
+// is held. False after saying why.
+bool mail_move_check(shell_t *sh, const char *account, const char *folder, uint32_t uid,
+                     uint32_t uidvalidity);
+// `mail move`'s local half, once mail_cmd.c has checked the target against LIST and closed the
+// connection, whose memory this may need (the caller holds the lock): message `uid` of the
 // folder, chosen when the folder's UIDVALIDITY was `uidvalidity` (a folder reset since refuses
-// the move). False after saying why.
+// the move), to the server's folder `target`, which goes in the account's targets file if it is
+// new there. A move refused for the message or the memory of its state adds no target; one that
+// fails while it is saved may have. False after saying why.
 bool mail_move_local(shell_t *sh, const char *account, const char *folder, uint32_t uid,
-                     uint32_t uidvalidity, unsigned target);
+                     uint32_t uidvalidity, const char *target);
 
 #endif
