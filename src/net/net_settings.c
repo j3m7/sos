@@ -32,7 +32,8 @@ static settab_result_t rules_ok(const uint8_t *v, size_t len) {
         bool port = r[1] == FW_TCP_PORT || r[1] == FW_UDP_PORT;
         bool byte = r[1] == FW_ICMP_TYPE || r[1] == FW_PROTOCOL;
         if (r[0] > FW_ALLOW || r[1] >= FW_WHATS || r[10] || r[11] ||
-            (!port && (r[3] || (!byte && r[2]))) || (r[9] >= FW_INTERFACES && r[9] != FW_ANY_INTERFACE))
+            (!port && (r[3] || (!byte && r[2]))) ||
+            (r[9] >= FW_INTERFACES && r[9] != FW_ANY_INTERFACE))
             return SETTAB_NEWER;
     }
     return fw_rules_load(&s, v, len) ? SETTAB_OK : SETTAB_DAMAGED;
@@ -106,5 +107,5 @@ static const settab_field_t network_fields[] = {
 
 const settab_t settings_network_table = {
     SETREC_NETWORK, "network", network_fields, sizeof(network_fields) / sizeof(network_fields[0]),
-    sizeof(settings_network_t), NULL,
+    sizeof(settings_network_t), NULL, false,
 };

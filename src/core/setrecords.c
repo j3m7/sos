@@ -75,7 +75,7 @@ static const settab_field_t identity_fields[] = {
 
 const settab_t settings_identity_table = {
     SETREC_IDENTITY, "identity", ROWS(identity_fields), sizeof(settings_identity_t),
-    identity_together,
+    identity_together, false,
 };
 
 // --- system -------------------------------------------------------------------------------------
@@ -274,4 +274,5 @@ static const settab_field_t system_fields[] = {
 
 const settab_t settings_system_table = {
     SETREC_SYSTEM, "system", ROWS(system_fields), sizeof(sos_config_t), system_together,
+    true,
 };

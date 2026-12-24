@@ -241,7 +241,7 @@ TEST(everything_at_its_longest) {
     a.identity.host_key_len = IDENTITY_HOST_KEY_MAX;
     CHECK(comes_back(&settings_identity_table, true));
     CHECK_EQ(len, IDENTITY_LONGEST);
-    CHECK(encode(&settings_identity_table, false) && len == 0);     // nothing of it unsealed
+    CHECK(!encode(&settings_identity_table, false) && len == 0);    // never unsealed
 
     memset(&a, 0, sizeof(a));
     settings_network_t *n = &a.network;
@@ -318,6 +318,14 @@ TEST(what_is_newer_and_what_is_damage) {
         v[changes[i].at] = changes[i].to;
         CHECK_EQ(one(net, 1, v, 12, true), changes[i].r);
     }
+    static const uint8_t icmp[12] = {FW_ALLOW, FW_ICMP_TYPE, 8, 0, 0, 0, 0, 0, 0, FW_ANY_INTERFACE};
+    CHECK_EQ(one(net, 1, icmp, 12, true), SETTAB_OK);
+    for (uint8_t what = 0; what < 2; what++) {
+        memcpy(v, icmp, 12);
+        v[1] = what ? FW_PROTOCOL : FW_ICMP_TYPE;
+        v[3] = 1;                                   // there is no type or protocol 264: newer
+        CHECK_EQ(one(net, 1, v, 12, true), SETTAB_NEWER);
+    }
     CHECK_EQ(one(net, 2, "\0\1\1\0", 4, true), SETTAB_OK);
     CHECK_EQ(one(net, 2, "\0\1\0\0", 4, true), SETTAB_DAMAGED);
     CHECK_EQ(one(net, 2, "\2\1", 2, true), SETTAB_NEWER);
@@ -334,7 +342,8 @@ TEST(what_is_newer_and_what_is_damage) {
     CHECK_EQ(one(net, 14, "\1\1\1\1", 4, true), SETTAB_OK);
 }
 
-// Encode what is full, and give it one more element (ARRAY) or entry (LIST) than this firmware takes.
+// Encode what is full, and give it one more element (ARRAY) or entry (LIST) than this firmware
+// takes.
 TEST(one_too_many) {
     for (size_t t = 1; t < TABLES; t++)
         for (size_t i = 0; i < tables[t]->count; i++) {
@@ -374,6 +383,13 @@ TEST(secrets_are_sealed) {
             if (f->flags & SETTAB_SECRET)
                 CHECK_EQ(one(tables[t], f->tag, v, n, false), SETTAB_DAMAGED);
         }
+    // Only the system record comes unsealed, an empty one of the others isn't taken either.
+    for (size_t t = 0; t < TABLES; t++) {
+        uint16_t tag;
+        CHECK_EQ(settab_decode(tables[t], list, 0, false, &b, &tag),
+                 t == 1 ? SETTAB_OK : SETTAB_DAMAGED);
+    }
+    CHECK_EQ(one(&settings_network_table, 4, "\1", 1, false), SETTAB_DAMAGED);
 }
 
 TEST(the_password_verifier) {

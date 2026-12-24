@@ -81,6 +81,7 @@ typedef struct {
     size_t count, size;         // rows; sizeof the struct
     // Do the fields fit together? Called with every field within its own bounds.
     settab_result_t (*together)(const void *rec);
+    bool unsealed;              // may it be unsealed? Only the one that provisioning writes
 } settab_t;
 
 // The list of a record into its struct, all of it. Not SETTAB_OK: *rec is zeroed, and *tag (may be

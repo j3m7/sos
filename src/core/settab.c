@@ -164,7 +164,7 @@ settab_result_t settab_decode(const settab_t *t, const uint8_t *list, size_t len
     size_t pos = 0, at = 0;
     setrec_field_t in;
     memset(rec, 0, t->size);
-    if (!setrec_list_ok(list, len))
+    if (!setrec_list_ok(list, len) || (!sealed && !t->unsealed))
         worst = SETTAB_DAMAGED;
     // To the end even after something newer: a malformed field further on is still damage.
     while (worst != SETTAB_DAMAGED && setrec_next(list, len, &pos, &in)) {
@@ -234,7 +234,7 @@ static bool put_field(const settab_field_t *f, const uint8_t *rec, uint8_t *list
 bool settab_encode(const settab_t *t, const void *rec, bool sealed, const uint8_t *was,
                    size_t was_len, uint8_t *list, size_t cap, size_t *len) {
     *len = 0;
-    bool ok = true;
+    bool ok = sealed || t->unsealed;
     for (size_t i = 0; ok && i < t->count; i++)
         if (allowed(&t->fields[i], sealed))
             ok = put_field(&t->fields[i], rec, list, cap, len);
@@ -254,7 +254,7 @@ bool settab_encode(const settab_t *t, const void *rec, bool sealed, const uint8_
 
 size_t settab_longest(const settab_t *t, bool sealed) {
     size_t n = 0;
-    for (size_t i = 0; i < t->count; i++) {
+    for (size_t i = 0; i < t->count && (sealed || t->unsealed); i++) {
         const settab_field_t *f = &t->fields[i];
         if (!allowed(f, sealed))
             continue;
