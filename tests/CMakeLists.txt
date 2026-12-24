@@ -2722,6 +2722,7 @@ if (TARGET lua_host)                                # sos.json.decode: what HTTP
         set(LUA_SERVICE_SRC ${SOS_ROOT}/src/script/script_host.c ${SOS_ROOT}/src/script/script_held.c
             ${SOS_ROOT}/src/script/script_hash.c ${SOS_ROOT}/src/script/script_http_ask.c ${SOS_ROOT}/src/lua/lua_mem.c
             ${SOS_ROOT}/src/lua/lua_lang.c ${SOS_ROOT}/src/script/script_opts.c ${SOS_ROOT}/src/script/script_rights.c
+            ${SOS_ROOT}/src/script/script_mail_ask.c
             ${SOS_ROOT}/src/script/script_screen_view.c ${SOS_ROOT}/src/edit/screen.c ${SOS_ROOT}/src/core/core1_mem.c
             ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/src/core/loopwake.c ${SOS_ROOT}/src/files/path.c
             ${SOS_ROOT}/src/files/samepath.c ${SOS_ROOT}/src/shell/words.c ${SOS_ROOT}/src/shell/rights.c
@@ -2734,7 +2735,8 @@ if (TARGET lua_host)                                # sos.json.decode: what HTTP
             ${CMAKE_CURRENT_SOURCE_DIR} ${SOS_ROOT}/lib/tlsf LINK lua_host wolfcrypt_host)
         foreach (t replay_lua_bridge fuzz_lua_bridge)
             if (TARGET ${t})
-                target_compile_definitions(${t} PRIVATE LUA_ARENA=1 SOS_HAVE_LUA=1 SOS_HAVE_FILES=1)
+                target_compile_definitions(${t} PRIVATE LUA_ARENA=1 SOS_HAVE_LUA=1 SOS_HAVE_FILES=1
+                    SOS_HAVE_MAIL=1)
             endif()
         endforeach()
     endif()
@@ -3387,8 +3389,8 @@ endif()
 if (TARGET test_mail_cmd AND TARGET lua_host)
     add_executable(test_script_mail test_script_mail.c mail_cmd_stubs.c smtp_fake_server.c
         mail_fake_server.c ${SOS_ROOT}/src/script/script_mail.c ${SOS_ROOT}/src/script/script_mail_ask.c
-        ${SOS_ROOT}/src/lua/lua_info.c ${SOS_ROOT}/src/shell/question.c ${SOS_ROOT}/src/shell/rights.c
-        ${SOS_ROOT}/src/shell/record.c ${MAIL_ALL_SOURCES} ${SOS_ROOT}/src/time/tzrule.c
+        ${SOS_ROOT}/src/lua/lua_info.c ${SOS_ROOT}/src/lua/lua_mail.c ${SOS_ROOT}/src/script/script_info.c
+        ${SOS_ROOT}/src/shell/question.c ${SOS_ROOT}/src/shell/rights.c ${SOS_ROOT}/src/shell/record.c ${MAIL_ALL_SOURCES} ${SOS_ROOT}/src/time/tzrule.c
         ${SOS_ROOT}/src/files/stage.c ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/core/heaptag.c
         ${SOS_ROOT}/src/shell/termtext.c stub_shell_waits.c ${FS_MEM_SRC})
     target_include_directories(test_script_mail PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs_mail

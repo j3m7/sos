@@ -14,6 +14,7 @@
 #include "files/files.h"
 #include "fs/fs_mem.h"
 #include "lua/lua_info.h"
+#include "lua/lua_mail.h"
 #include "mail/change.h"
 #include "mail/folderlist.h"
 #include "mail/imap.h"
@@ -27,6 +28,7 @@
 
 #include "lauxlib.h"
 #include "lua.h"
+#include "lualib.h"
 
 #include "fs_own.h"
 #include "test.h"
@@ -480,8 +482,121 @@ TEST(a_request_that_is_not_one) {
     CHECK(!strcmp(ask.to, name));
 }
 
+// --- sos.mail as a script has it (lua_mail.c), alice's -----------------------------------------------
+
+static size_t page_cap;                     // a page's size: small, for several
+static unsigned pages_asked;
+static script_mail_req_t ask_as_alice(const char *path, uint32_t uidvalidity) {
+    static char copy[256];
+    snprintf(copy, sizeof(copy), "%s", path);
+    return (script_mail_req_t){.uid = ALICE, .path = copy, .uidvalidity = uidvalidity};
+}
+
+static const char *op_page(lua_State *l, const char *path, uint32_t uidvalidity, uint32_t after,
+                           const uint8_t **at, uint32_t *len) {
+    (void)l;
+    script_mail_req_t q = ask_as_alice(path, uidvalidity);
+    const char *err = NULL;
+    q.after = after;
+    pages_asked++;
+    *at = out;
+    *len = (uint32_t)script_mail_list(&q, out, page_cap, &err);
+    return err;
+}
+
+static const char *op_move(lua_State *l, const char *path, uint32_t uidvalidity, uint32_t *uids,
+                           uint32_t n, const char *to, const uint8_t **at, uint32_t *len) {
+    (void)l;
+    static uint8_t payload[SCRIPT_MAIL_ASK_MAX];
+    script_mail_req_t q = ask_as_alice(path, uidvalidity);
+    const char *err = NULL;
+    size_t got = 0;
+    q.data = payload;
+    q.len = script_mail_pack(payload, sizeof(payload), uids, n, to, &q.count);
+    CHECK(q.len > 0);
+    while (!script_mail_move(&q, out, sizeof(out), &got, &err))
+        ;
+    *at = out;
+    *len = (uint32_t)got;
+    return err;
+}
+
+static bool lua_says(const char *code) {
+    static const lua_mail_ops_t o = {op_page, op_move};
+    lua_mail_push(L, &o);
+    lua_setglobal(L, "mail");
+    bool ok = luaL_loadstring(L, code) == LUA_OK && lua_pcall(L, 0, 1, 0) == LUA_OK;
+    if (!ok)
+        fprintf(stderr, "%s\n", lua_tostring(L, -1));
+    ok = ok && lua_toboolean(L, -1);
+    lua_settop(L, 0);
+    return ok;
+}
+
+// pcall(f, ...) fails with `why` in the message.
+#define FAILS "local function fails(why, ...) local ok, e = pcall(...) " \
+              "return not ok and e:find(why, 1, true) ~= nil end "
+
+TEST(a_script_lists_and_moves) {
+    for (page_cap = CAP; page_cap; page_cap = page_cap == CAP ? 420 : 0) {
+        world(5);
+        pages_asked = 0;
+        CHECK(lua_says("uids = {} for m in mail.messages('t1') do uids[#uids + 1] = m.uid uv = m.uidvalidity "
+                       "assert(m.path:find('^/var/mail/1000/t1/cur/.') and not m.name and m.size > 0) "
+                       "assert(m.seen ~= nil and m.flagged ~= nil and m.answered ~= nil) path = m.path end "
+                       "return table.concat(uids, ' ') == '11 12 13 14 15'"));
+        CHECK(page_cap == CAP ? pages_asked == 1 : pages_asked > 1);
+        lua_getglobal(L, "path");
+        fs_stat_t st;
+        CHECK_EQ(fs_stat(&FS_SYSTEM, lua_tostring(L, -1), &st), FS_OK);
+        lua_settop(L, 0);
+        // In any order, one twice, one that isn't there.
+        CHECK(lua_says("r = assert(mail.move('t1', 'INBOX', uv, {15, 11, 15, 99}, 'Lists/sos')) "
+                       "return r.moved == 2 and r.gone == 1 and r.passed == 0"));
+        // Each moved as it comes: none is skipped, and the end is the end again.
+        CHECK(lua_says("local seen, it = '', mail.messages('t1', 'INBOX') "
+                       "for m in it do seen = seen .. m.uid .. ' ' "
+                       "assert(mail.move('t1', '', uv, {m.uid}, 'Lists/sos').moved == 1) end "
+                       "return seen == '12 13 14 ' and it() == nil and it() == nil"));
+        CHECK(lua_says("for m in mail.messages('t1') do return false end return true"));
+        done();
+    }
+}
+
+TEST(what_a_script_is_refused) {
+    world(5);
+    page_cap = 420;
+    CHECK(lua_says("for m in mail.messages('t1') do uv = m.uidvalidity end return true"));
+    // A list that fails raises, at the start or on a later page; a move answers nil and why.
+    CHECK(lua_says(FAILS "return fails('none: ', mail.messages, 'none') "
+                         "and fails('t1/Nope: ', mail.messages, 't1', 'Nope')"));
+    CHECK(lua_says("local r, why = mail.move('t1', 'INBOX', uv, {11}, 'Nope') return r == nil and #why > 0"));
+    CHECK(lua_says("local r, why = mail.move('t1', 'INBOX', uv + 1, {11}, 'Lists/sos') "
+                   "return r == nil and why:find('reset') ~= nil"));
+    CHECK(lua_says("it = mail.messages('t1') return it().uid == 11"));
+    CHECK_EQ(fs_remove(&FS_SYSTEM, STATE "/INBOX.state"), FS_OK);
+    CHECK(lua_says(FAILS "return fails('t1: ', function() while it() do end end)"));
+    // Arguments that can't be: an error, and nothing asked of core 0.
+    pages_asked = 0;
+    CHECK(lua_says(FAILS "local many, m, l = {}, mail.move, mail.messages for i = 1, 501 do many[i] = i end "
+                   "for _, u in ipairs{{}, many, {0}, {-1}, {1 << 32}, {1.5}, {'x'}, {{}}} do "
+                   "  assert(fails('#4', m, 't1', 'INBOX', uv, u, 'Lists/sos')) end "
+                   "for _, v in ipairs{0, -1, 1 << 32} do assert(fails('#3', m, 't1', 'INBOX', v, {1}, 'x')) end "
+                   "for _, f in ipairs{'', 'a\\0b', ('f'):rep(256)} do "
+                   "  assert(fails('#5', m, 't1', 'INBOX', uv, {1}, f)) end "
+                   "for _, a in ipairs{'', 't1/x', 't1\\0'} do assert(fails('#1', l, a)) end "
+                   "return fails('#2', l, 't1', 'a\\0b') and fails('#2', l, 't1', ('f'):rep(253)) "
+                   "and fails('#4', m, 't1', 'INBOX', uv, 11, 'x')"));
+    CHECK_EQ(pages_asked, 0u);
+    done();
+}
+
 TEST_MAIN(
     L = luaL_newstate();
+    luaL_requiref(L, LUA_GNAME, luaopen_base, 1);
+    luaL_requiref(L, LUA_TABLIBNAME, luaopen_table, 1);
+    luaL_requiref(L, LUA_STRLIBNAME, luaopen_string, 1);
+    lua_settop(L, 0);
     RUN(a_folder_is_listed);
     RUN(pages_go_on_from_a_uid);
     RUN(whose_mail);
@@ -494,5 +609,7 @@ TEST_MAIN(
     RUN(a_script_stopped_anywhere);
     RUN(the_card_pulled_in_a_move);
     RUN(a_request_that_is_not_one);
+    RUN(a_script_lists_and_moves);
+    RUN(what_a_script_is_refused);
     lua_close(L);
 )

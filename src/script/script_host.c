@@ -41,6 +41,12 @@
 #include "fs/fs.h"
 #include "script/script_held.h"
 #endif
+#if SOS_HAVE_FILES && SOS_HAVE_MAIL
+#include "script/script_mail.h"
+#define SCRIPT_MAIL 1                   // sos.mail
+#else
+#define SCRIPT_MAIL 0
+#endif
 #include "lua/lua_lang.h"
 #include "net/http.h"
 #include "script/script_bridge.h"
@@ -962,6 +968,39 @@ static bool serve_net(void) {
     return true;
 }
 
+#if SCRIPT_MAIL
+// sos.mail (script_mail.c): true once answered. A move goes on from pass to pass; one whose script
+// is stopped is let go of (what it leaves: script_mail_drop()).
+static bool serve_mail(void) {
+    if (core1_stop_asked() || !script_alive()) {
+        script_mail_drop();
+        return !req_error("interrupted");
+    }
+    // As script_cred, like the script's file calls: a user removed meanwhile is "nobody".
+    script_mail_req_t q = {.uid = script_cred->uid, .path = script_ans.path, .uidvalidity = script_ans.arg};
+    size_t len = 0;
+    const char *err = NULL;
+    if (script_ans.type == LR_MAIL_LIST) {
+        q.after = script_ans.offset;
+        len = script_mail_list(&q, script_job.data, SCRIPT_REQ_DATA, &err);
+    } else {
+        q.count = script_ans.offset;
+        q.data = script_job.data;
+        q.len = script_ans.len;
+        if (!script_mail_move(&q, script_job.data, SCRIPT_REQ_DATA, &len, &err))
+            return false;
+    }
+    if (err)
+        req_error(err);
+    script_ans.len = (uint32_t)len;
+    return true;
+}
+
+static void mail_drop(void) { script_mail_drop(); }
+#else
+static void mail_drop(void) {}
+#endif
+
 // Answer the pending request, if it can be answered here and now.
 static void serve(bool main_loop) {
     bool kept_for_remove = held_before();       // what the script read is let go of, mostly
@@ -1029,6 +1068,17 @@ static void serve(bool main_loop) {
             loop_due(time_us_64() + SCRIPT_NET_POLL_US);
             return;
         }
+#if SCRIPT_MAIL
+    } else if (script_ans.type == LR_MAIL_LIST || script_ans.type == LR_MAIL_MOVE) {
+        if (!main_loop)
+            return;
+        script_ans.result = 0;
+        script_ans.error[0] = '\0';
+        if (!serve_mail()) {                    // a file a pass: the next one at once
+            loop_due_now();
+            return;
+        }
+#endif
     } else {
         script_ans.result = 0;
         script_ans.error[0] = '\0';
@@ -1146,6 +1196,7 @@ static void finish(void) {
     http_drop();
     http_started = false;
     script_net_drop();                     // a scan, lookup or ping the script didn't wait out
+    mail_drop();                           // a move, with the mail lock
     script_hash_drop();                    // one the script didn't finish
     heap_release(HEAP_LUA, owner_code);
     owner_code = NULL;

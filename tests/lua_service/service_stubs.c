@@ -29,6 +29,8 @@
 #include "pico/stdlib.h"
 #include "script/script_health.h"
 #include "script/script_host.h"
+#include "script/script_mail.h"
+#include "script/script_mail_ask.h"
 #include "script/script_net.h"
 #include "time/timesync.h"
 
@@ -365,8 +367,38 @@ bool script_net_serve(int type, const char *host, uint32_t count, uint8_t *out, 
 }
 void script_net_drop(void) { net_busy = false; }
 
+// sos.mail on core 0: a move takes three passes, its request copied and checked at the first, as
+// script_mail.c does.
+static unsigned mail_passes;
+size_t script_mail_list(const script_mail_req_t *q, uint8_t *out, size_t cap, const char **err) {
+    read_text(q->path);
+    *err = q->after % 2 ? "the folder was reset since" : NULL;
+    memset(out, 'm', cap);
+    return *err ? 0 : cap;
+}
+bool script_mail_move(const script_mail_req_t *q, uint8_t *out, size_t cap, size_t *len, const char **err) {
+    static script_mail_ask_t a;
+    *len = 0;
+    *err = NULL;
+    if (!mail_passes) {
+        read_text(q->path);
+        if (!script_mail_unpack(&a, q->data, q->len, q->count)) {
+            *err = "not a request";
+            return true;
+        }
+        read_text(a.to);
+    }
+    if (++mail_passes < 3)
+        return false;
+    mail_passes = 0;
+    memset(out, 'm', cap);
+    *len = cap;
+    return true;
+}
+void script_mail_drop(void) { mail_passes = 0; }
+
 int stub_held(void) {
-    return http_open + !!ask.fn + !!job.fn + !!fs.h + net_busy;
+    return http_open + !!ask.fn + !!job.fn + !!fs.h + net_busy + !!mail_passes;
 }
 
 // --- the card ----------------------------------------------------------------------------------------

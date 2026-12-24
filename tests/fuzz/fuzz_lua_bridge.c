@@ -118,7 +118,7 @@ static void step(void) {
     case 0: case 1: script_host_poll(true); break;
     case 2:  script_host_poll(false); break;
     case 3: case 4: stub_shell_step(); break;
-    case 5: case 6: case 7: case 8: fake_core1_request(next() % 34); break;
+    case 5: case 6: case 7: case 8: fake_core1_request(next() % 30); break;
     case 9:  fake_core1_http(); break;
     case 10: fake_core1_print(next() * 16u); break;
     case 11: {

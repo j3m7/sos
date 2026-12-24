@@ -234,6 +234,13 @@ the `for`'s to-be-closed value: a loop ended early sends `LR_DIR_CLOSE`, which c
 directory if it is that one. Core 0 keeps the directory open across an `LR_REMOVE` of one of its
 entries (`script_held_is_child()`).
 
+## Mail: `sos.mail`, `lua_mail.c`
+
+**`lua_mail.c`** (pure Lua C API) checks the arguments, turns pages of `LR_MAIL_LIST` into an iterator and
+makes a move's request (`LR_MAIL_MOVE`, packed by `script/script_mail_ask.c`). Core 0's side is
+`script/script_mail.c`, a file of a move a main-loop pass; `finish()` and a stop let go of a move under
+way, with the mail lock. `tests/test_script_mail.c` runs both over the mail commands' fake server.
+
 ## Pipes: `sos.stdin`, `lua_stdin.c`
 
 `<command> | lua <file>` (or `lua -e`) gives the script what the command before writes, as

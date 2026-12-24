@@ -33,7 +33,7 @@ typedef struct {
 } script_mail_req_t;
 
 // A page of the stored messages in rising UID order, those deleted or moved here left out, into
-// `out` (`cap` bytes) as lua_info.h records:
+// `out` (`cap` bytes) as script_info.h records:
 //   uidvalidity, dir: the directory of the messages' files,
 //   messages: a list of {uid, size, name: the file's in dir, seen, flagged, answered, header_only},
 //   next: `after` for the next page; not there on the last one.

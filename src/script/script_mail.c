@@ -15,7 +15,7 @@
 #include "files/holds.h"
 #include "files/sdcard.h"
 #include "fs/fs.h"
-#include "lua/lua_info.h"
+#include "script/script_info.h"
 #include "mail/change.h"
 #include "mail/folder.h"
 #include "mail/imap.h"
@@ -131,20 +131,20 @@ static const char *first_after(place_t *p, const mail_fstate_t *st, uint32_t cou
 }
 
 // One message at the writer's end; false, with the writer as it was, if there is no room.
-static bool put_message(lua_info_t *w, place_t *p, uint32_t uidvalidity, const mail_rec_t *r) {
+static bool put_message(script_info_t *w, place_t *p, uint32_t uidvalidity, const mail_rec_t *r) {
     if (!mail_rec_file(p->ref.who, p->maildir, uidvalidity, r, p->path, sizeof(p->path)))
         return true;                        // no path to give: as if it weren't there
-    lua_info_t was = *w;
+    script_info_t was = *w;
     unsigned flags = mail_change_seen_flags(r->flags, r->pending);
-    lua_info_open(w, "");
-    lua_info_int(w, "uid", r->uid);
-    lua_info_int(w, "size", r->size);
-    lua_info_str(w, "name", strrchr(p->path, '/') + 1);
-    lua_info_bool(w, "seen", flags & IMAP_FLAG_SEEN);
-    lua_info_bool(w, "flagged", flags & IMAP_FLAG_FLAGGED);
-    lua_info_bool(w, "answered", flags & IMAP_FLAG_ANSWERED);
-    lua_info_bool(w, "header_only", r->state & MAIL_REC_HEADER_ONLY);
-    lua_info_close(w);
+    script_info_open(w, "");
+    script_info_int(w, "uid", r->uid);
+    script_info_int(w, "size", r->size);
+    script_info_str(w, "name", strrchr(p->path, '/') + 1);
+    script_info_bool(w, "seen", flags & IMAP_FLAG_SEEN);
+    script_info_bool(w, "flagged", flags & IMAP_FLAG_FLAGGED);
+    script_info_bool(w, "answered", flags & IMAP_FLAG_ANSWERED);
+    script_info_bool(w, "header_only", r->state & MAIL_REC_HEADER_ONLY);
+    script_info_close(w);
     if (!w->failed)
         return true;
     *w = was;
@@ -164,7 +164,7 @@ static const char *read_header(place_t *p, uint32_t uidvalidity, mail_fstate_t *
     return uidvalidity && uidvalidity != st->uidvalidity ? RESET : NULL;
 }
 
-static const char *page(const script_mail_req_t *q, place_t *p, lua_info_t *w) {
+static const char *page(const script_mail_req_t *q, place_t *p, script_info_t *w) {
     mail_fstate_t st = {0};
     uint32_t count = 0, at = 0;
     const char *err = read_header(p, q->uidvalidity, &st, &count);
@@ -172,10 +172,10 @@ static const char *page(const script_mail_req_t *q, place_t *p, lua_info_t *w) {
         return err;
     if ((err = first_after(p, &st, count, q->after, &at)) != NULL)
         return err;
-    lua_info_int(w, "uidvalidity", st.uidvalidity);
+    script_info_int(w, "uidvalidity", st.uidvalidity);
     snprintf(p->path, sizeof(p->path), "%s/cur", p->maildir);
-    lua_info_str(w, "dir", p->path);
-    lua_info_open(w, "messages");
+    script_info_str(w, "dir", p->path);
+    script_info_open(w, "messages");
     if (w->failed || w->cap - w->len < 256 + TAIL)
         return "the answer didn't fit";     // not a caller's 4 KB
     w->cap -= TAIL;
@@ -196,9 +196,9 @@ static const char *page(const script_mail_req_t *q, place_t *p, lua_info_t *w) {
         at += n;
     }
     w->cap += TAIL;
-    lua_info_close(w);
+    script_info_close(w);
     if (full)
-        lua_info_int(w, "next", last);
+        script_info_int(w, "next", last);
     return NULL;
 }
 
@@ -212,8 +212,8 @@ size_t script_mail_list(const script_mail_req_t *q, uint8_t *out, size_t cap, co
         *err = NO_MEMORY;
         return 0;
     }
-    lua_info_t w;
-    lua_info_begin(&w, out, cap);
+    script_info_t w;
+    script_info_begin(&w, out, cap);
     *err = find(q, p);
     if (!*err) {
         fs_err_t e = fs_open(&p->f, p->ref.who, p->state, FS_O_READ);
@@ -222,7 +222,7 @@ size_t script_mail_list(const script_mail_req_t *q, uint8_t *out, size_t cap, co
             fs_close(&p->f);
     }
     heap_release(HEAP_MAIL, p);
-    size_t n = *err ? 0 : lua_info_end(&w);
+    size_t n = *err ? 0 : script_info_end(&w);
     if (!n && !*err)
         *err = "the answer didn't fit";
     return n;
@@ -337,12 +337,12 @@ bool script_mail_move(const script_mail_req_t *q, uint8_t *out, size_t cap, size
         *err = why ? why : CHANGED;
         return true;
     }
-    lua_info_t w;
-    lua_info_begin(&w, out, cap);
-    lua_info_int(&w, "moved", res.done);
-    lua_info_int(&w, "gone", res.gone);
-    lua_info_int(&w, "passed", res.passed);
-    *len = lua_info_end(&w);
+    script_info_t w;
+    script_info_begin(&w, out, cap);
+    script_info_int(&w, "moved", res.done);
+    script_info_int(&w, "gone", res.gone);
+    script_info_int(&w, "passed", res.passed);
+    *len = script_info_end(&w);
     if (!*len)
         *err = "the answer didn't fit";
     return true;
