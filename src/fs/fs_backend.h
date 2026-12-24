@@ -49,6 +49,7 @@ typedef struct fs_backend {
     uint64_t (*tell)(const fs_file_store_t *f);
     uint64_t (*size)(const fs_file_store_t *f);
     fs_err_t (*file_id)(const fs_file_store_t *f, fs_id_t *id);
+    fs_err_t (*fstat)(const fs_file_store_t *f, fs_stat_t *st);     // st comes zeroed; no name
     fs_err_t (*truncate)(fs_file_store_t *f);
     fs_err_t (*sync)(fs_file_store_t *f);
     // fs_sync_all(): everything written so far put on the card, with no handle. NULL in a

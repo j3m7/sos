@@ -21,6 +21,15 @@ itself: lwIP keeps it until the connection takes it. A segment over the bound is
 link address isn't known is left unanswered and the address asked for, so that no reply waits in
 its buffer for it.
 
+## Which way a packet goes
+
+`route_out.c` answers for lwIP, through two more hooks: which interface a packet leaves through and by
+which gateway, from the table of `route.c`. A packet that has an address of the board's leaves by the
+interface with that address; the rest go by the longest prefix. What has no way is lost with "no
+route", never sent another way. There are no static routes yet, so it is the interfaces' own subnets,
+and Wi-Fi's gateway for everything else. lwIP has no default interface
+(`docs/design/routing.md`).
+
 ## Connection state machine
 
 `wifi_poll()` moves through `W_OFF → W_SCANNING → W_CONNECTING → W_UP`, or `→ W_WAIT` after a
