@@ -1,9 +1,9 @@
 # The mail reader, phase 2: folders, tags, limit (design note, #967)
 
-Status (2026-12-23): **proposed; nothing built.** The choices in §1 are the user's to make; the
-text below assumes the recommended ones. Phase 1 is [mail-reader.md](mail-reader.md); the card's
-files are [email-sync.md](email-sync.md) §4 to §6a. Read from main 4eccc513. Figures marked *est.*
-are not measured.
+Status (2026-12-23): **decided, nothing built yet.** The user took the five choices of §1 as
+recommended. Phase 1 is [mail-reader.md](mail-reader.md); the card's files are
+[email-sync.md](email-sync.md) §4 to §6a. Read from main 4eccc513. Figures marked *est.* are not
+measured.
 
 Goal: move between folders, act on many messages at once, and narrow the list, without leaving the
 reader. As in phase 1 the reader adds no mail rules of its own: what it changes on the card is
@@ -11,9 +11,9 @@ what the `mail` commands change, and the next sync sends it.
 
 Tested on the Pico Plus 2 W, as phase 1; the Pico 2 W must build, and refuse in words.
 
-## 1. For the user to decide
+## 1. Decided by the user (2026-12-23)
 
-| # | Question | Recommended | Instead |
+| # | Question | Decided | Not chosen |
 |---|---|---|---|
 | 1 | Where the folder browser's names come from | **Each sync saves the server's folder list on the card** (a new small file, §2), so `c` opens at once and offline | Log in every time `c` is pressed (a few seconds, and a login's memory), or show only the folders already on the card |
 | 2 | How `s` asks for the folder | **`s` opens the folder list**, the cursor on the last folder used: `s` Enter repeats a move | Typed as today; the list only from `c` |
