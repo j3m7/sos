@@ -2662,6 +2662,27 @@ if (TARGET lua_host)                                # sos.json.decode: what HTTP
     endif()
     sos_fuzz(lua_la ${SOS_ROOT}/src/lua/lua_la.c)       # sos.la: every call a script can make
     sos_fuzz_use(lua_la LINK lua_host)
+    if (TARGET wolfcrypt_host)
+        # Core 0's side of a script, against a core 1 that writes anything (tests/lua_service).
+        set(LUA_SERVICE_SRC ${SOS_ROOT}/src/lua/lua_host.c ${SOS_ROOT}/src/lua/lua_held.c
+            ${SOS_ROOT}/src/lua/lua_hash.c ${SOS_ROOT}/src/lua/lua_http_ask.c ${SOS_ROOT}/src/lua/lua_mem.c
+            ${SOS_ROOT}/src/lua/lua_opts.c ${SOS_ROOT}/src/lua/lua_rights.c ${SOS_ROOT}/src/lua/lua_script.c
+            ${SOS_ROOT}/src/lua/lua_screen_view.c ${SOS_ROOT}/src/edit/screen.c ${SOS_ROOT}/src/core/core1_mem.c
+            ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/src/core/loopwake.c ${SOS_ROOT}/src/files/path.c
+            ${SOS_ROOT}/src/files/samepath.c ${SOS_ROOT}/src/shell/words.c ${SOS_ROOT}/src/shell/rights.c
+            ${SOS_ROOT}/src/shell/termtext.c ${SOS_ROOT}/src/shell/charwidth.c ${SOS_ROOT}/lib/tlsf/tlsf.c
+            ${CMAKE_CURRENT_SOURCE_DIR}/lua_service/fake_core1.c
+            ${CMAKE_CURRENT_SOURCE_DIR}/lua_service/service_stubs.c
+            ${CMAKE_CURRENT_SOURCE_DIR}/stub_sdcard_gen.c ${FS_MEM_SRC})
+        sos_fuzz(lua_bridge ${LUA_SERVICE_SRC})
+        sos_fuzz_use(lua_bridge INCLUDE ${CMAKE_CURRENT_SOURCE_DIR}/lua_service/include
+            ${CMAKE_CURRENT_SOURCE_DIR} ${SOS_ROOT}/lib/tlsf LINK lua_host wolfcrypt_host)
+        foreach (t replay_lua_bridge fuzz_lua_bridge)
+            if (TARGET ${t})
+                target_compile_definitions(${t} PRIVATE LUA_ARENA=1 SOS_HAVE_LUA=1 SOS_HAVE_FILES=1)
+            endif()
+        endforeach()
+    endif()
 endif()
 if (TARGET micropython_host)                        # any script: compiler, interpreter, modules
     sos_fuzz(python)
