@@ -9861,14 +9861,14 @@ TEST(time_reports_how_long_a_line_took) {
     type("time quiet\r");                      // no job: it ends at once
     CHECK_EQ(n_executed, 1);
     CHECK(!strcmp(executed[0], "quiet"));
-    CHECK_HAS("time: 0.000 s\ncpu:  0.000 s\nsos> ");
+    CHECK_HAS("time: 0.000 s\ncpu:  0.000 s\nheap: 0 KB at most\nsos> ");
     clear_out();
     job_steps = 3;
     job_partial = false;
     type("time job\r");
     fake_now_us += 1234567;                     // the clock moves while it runs
     idle(5);
-    CHECK_HAS("step 3\ntime: 1.234 s\ncpu:  0.000 s\nsos> ");
+    CHECK_HAS("step 3\ntime: 1.234 s\ncpu:  0.000 s\nheap: 0 KB at most\nsos> ");
     CHECK_EQ(count_in_out("time: "), 1);
     clear_out();
     fake_now_us += 75012000;
@@ -9891,7 +9891,7 @@ TEST(time_says_how_the_line_ended) {
     fake_now_us += 2500000;
     type("\x03");
     CHECK_HAS("^C\n");
-    CHECK_HAS("time: 2.500 s (stopped by Ctrl-C)\ncpu:  0.000 s\nsos> ");
+    CHECK_HAS("time: 2.500 s (stopped by Ctrl-C)\ncpu:  0.000 s\nheap: 0 KB at most\nsos> ");
     clear_out();
     type("time nosuch\r");                     // nothing ran: nothing timed
     CHECK_HAS("nosuch: unknown command");
@@ -9961,7 +9961,7 @@ TEST(time_keeps_the_commands_rights) {
     clear_out();
     type("time needadmin\r");                  // the same command runs, and refuses
     CHECK_HAS("(ssh root@<host>) or use the serial console\ntime: 0.000 s "
-              "(failed)\ncpu:  0.000 s\nsos> ");
+              "(failed)\ncpu:  0.000 s\nheap: 0 KB at most\nsos> ");
     CHECK_EQ(count_in_out("serial console"), 1);
     CHECK_LACKS("changed\n" "time");
     shell_end(&sh);
@@ -10053,7 +10053,7 @@ TEST(time_counts_the_lines_own_steps) {
     type("time job\r");
     fake_now_us += 1000000;                     // elsewhere on the board
     idle(5);
-    CHECK_HAS("cpu:  0.060 s\nsos> ");          // three steps
+    CHECK_HAS("cpu:  0.060 s\nheap: 0 KB at most\nsos> ");          // three steps
     CHECK_EQ(meter_in_use(), 0);
     clear_out();
     type("job\r");                              // a line without `time`: as before
@@ -10093,12 +10093,12 @@ TEST(time_shows_the_lines_traffic) {
     type("time job\r");
     card_sectors += 1000;                       // somebody else's
     idle(5);
-    CHECK_HAS("cpu:  0.000 s\ncard: 2 KB read, 2 KB written\nsos> ");
+    CHECK_HAS("cpu:  0.000 s\ncard: 2 KB read, 2 KB written\nheap: 0 KB at most\nsos> ");
     clear_out();
     job_bytes = 1024;
     type("time job\r");
     idle(5);
-    CHECK_HAS("cpu:  0.000 s\ncard: 2 KB read, 2 KB written\nnet:  3 KB in, 0 KB out\nsos> ");
+    CHECK_HAS("cpu:  0.000 s\ncard: 2 KB read, 2 KB written\nnet:  3 KB in, 0 KB out\nheap: 0 KB at most\nsos> ");
     clear_out();
     job_sectors = 0;
     job_bytes = 1;
@@ -10211,7 +10211,7 @@ TEST(time_keeps_the_commands_wildcards) {
     clear_out();
     type("time grep o *.log | wc\r");
     CHECK(!strcmp(executed[1], FILEFORM_CAT " grep B.log a.log"));
-    CHECK_HAS("6 6 62\ntime: 0.000 s\ncpu:  0.000 s\nsos> ");
+    CHECK_HAS("6 6 62\ntime: 0.000 s\ncpu:  0.000 s\nheap: 1 KB at most\nsos> ");
     shell_end(&sh);
 }
 

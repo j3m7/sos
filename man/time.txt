@@ -27,6 +27,7 @@ DESCRIPTION
         cpu:  0.180 s, core 1 0.950 s
         card: 617 KB read, 28 KB written
         net:  1251 KB in, 9 KB out
+        heap: 45 KB at most
 
     cpu     the processor time spent in the line's own steps, on core 0. What
             the board does meanwhile for others isn't in it, nor is receiving
@@ -43,6 +44,14 @@ DESCRIPTION
     net     what the line's connections received and sent: TLS with its
             handshakes, or plain HTTP. Not the packets' headers, what was sent
             twice, name lookups, or the SSH session you see the output in.
+    heap    the most the heap grew by what the line allocated and freed, on
+            both cores; with PSRAM in use ', PSRAM 380 KB' follows. About
+            right, not exact: a block isn't marked with who took it, so
+            freeing an older one lowers the figure, and one freed after the
+            line's last step stays in it. A block the file system keeps for
+            later counts, and core 1's stack (32 KB) if the line was the one
+            to start core 1. A script's memory in PSRAM counts whole.
+
     'card' and 'net' are left out when there was none. Times are always in
     seconds with three decimals, sizes in KB (1024 bytes), rounded up. A pipe
     has one set of figures, for all its commands together. Four lines can be
