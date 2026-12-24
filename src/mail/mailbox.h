@@ -39,6 +39,7 @@
 // summary cache (181 B a row kept: 64 rows, 12 KB, at the least, and 264, 48 KB, at the most;
 // mailbox_open()'s caller says) and the .idx.new's UID map (2000 x 8 B, filled only when a
 // stopped sync left one) are HEAP_BULK: 64 KB to 100 KB.
+// The tags (2000 x 4 B, HEAP_BULK too) are there only while something is tagged.
 
 #ifndef SOS_MAIL_MAILBOX_H
 #define SOS_MAIL_MAILBOX_H
@@ -125,6 +126,17 @@ bool mailbox_on_card(const mailbox_t *mb, size_t row);      // its file is (STOR
 size_t mailbox_first_unread(const mailbox_t *mb);
 // The messages on the card (their files are) that are not seen, as of the last read.
 size_t mailbox_unread(const mailbox_t *mb);
+
+// --- tags: the messages a `;` key acts on (docs/design/mail-reader-2.md §4) ----------------------
+// Kept by UID, here only: a reload keeps them (one whose message went stays, to be counted as gone
+// by what acts on it, until mailbox_tags_trim()), a reset of the folder or another one drops them.
+bool mailbox_tagged(const mailbox_t *mb, uint32_t uid);
+// Tagged, or not any more. The first tag takes 8 KB of HEAP_BULK, given back with the last: false if
+// there isn't room (or 2000 are tagged).
+bool mailbox_tag(mailbox_t *mb, uint32_t uid, bool on);
+size_t mailbox_tags(const mailbox_t *mb, const uint32_t **uids);    // how many; the UIDs, rising
+void mailbox_tags_trim(mailbox_t *mb);      // forget those that are not a row any more
+
 // LIST_BOLD when the row is not seen, LIST_DIM when it is marked deleted (edit/list.h).
 unsigned mailbox_attr(const mailbox_t *mb, size_t row);
 // The path of message `uid`'s file ("<maildir>/cur/<name>") from its record, whatever the
@@ -155,7 +167,7 @@ bool mailbox_row_cached(const mailbox_t *mb, size_t row);
 void mailbox_drop_summaries(mailbox_t *mb);
 
 // How a row of `cols` columns is divided: the flags (MAILBOX_FLAGS_W columns, as `NFAD`: N not
-// seen, F flagged, A answered, D marked deleted), a space, then
+// seen, F flagged, A answered, D marked deleted), a space (`*` on a tagged row), then
 //   date     MAILBOX_DATE_W columns "Mon dd hh:mm" in the saved zone, and a space, from
 //            MAILBOX_DATE_FROM columns up, else none
 //   sender   `sender` columns, a space

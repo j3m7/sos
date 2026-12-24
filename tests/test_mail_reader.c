@@ -2200,6 +2200,237 @@ TEST(a_folder_opened_before_the_list_had_it_takes_the_servers_name) {
     nothing_left();
 }
 
+// --- tags and `;` ----------------------------------------------------------------------------------
+
+static unsigned pending_of(uint32_t uid) {
+    mail_rec_t *r = state_rec(uid);
+    return r ? r->pending : 0xffffu;
+}
+
+// Passes until the tagged change ends.
+static void many_ends(void) {
+    for (int i = 0; i < 2000 && lock_held(); i++)
+        poll(NULL);
+    CHECK(!lock_held());
+    CHECK_EQ(stub_holders, 0);
+    settle();
+}
+
+TEST(t_tags_and_semicolon_changes_all_the_tagged) {
+    fresh();
+    folder(6);
+    run_mail("mail");
+    keys(";d");
+    CHECK(says("nothing is tagged: t tags"));
+    size_t held = heap_tag_used(HEAP_MAIL);
+#ifndef SOS_MAIL_PSRAM                                  // (there the tags are in the pool)
+    low_memory = true;
+    keys("t");
+    CHECK(says("not enough free memory to tag"));
+    CHECK(!shows(0, "*"));
+    low_memory = false;
+    keys("kt");
+    free_kb = 90;                                       // room for the capture, not for the sync
+    keys("$");
+    job_ends();
+    CHECK(says("clear the tags (T) and try again: "));
+    free_kb = 0;
+    keys("kt");
+    keys("k");
+#endif
+    keys("tt");                                         // 6 and 5
+    CHECK(heap_tag_used(HEAP_MAIL) > held);
+    CHECK(shows(0, "N   *Dec") && shows(1, "N   *Dec") && shows(2, "N    Dec"));
+    CHECK_EQ(cursor_row(), 2);
+    CHECK(says("2 tagged, 6 unread"));
+    keys("kt");                                         // 5's off again
+    CHECK(shows(1, "N    Dec") && says("1 tagged"));
+    keys("kt");
+    keys(";r");
+    CHECK(says("; works with d u N F"));
+    CHECK(shell_raw_mode(&sh));
+    keys(";N");
+    many_ends();
+    CHECK(says("2 marked read"));
+    CHECK(!bold(0) && !bold(1) && bold(2));
+    CHECK(shows(0, "    *Dec"));                        // the tags stay
+    keys(";N");                                         // all are: now none
+    many_ends();
+    CHECK(says("2 marked unread"));
+    CHECK(bold(0) && bold(1));
+    keys("GN");                                         // (1 is read)
+    keys("T;N");                                        // not all are: all are marked
+    many_ends();
+    CHECK(says("6 marked read"));
+    keys(";F");
+    many_ends();
+    CHECK(says("6 flagged"));
+    CHECK(shows(5, " F  *Dec"));
+    keys(";d");
+    many_ends();
+    CHECK(says("6 deleted"));
+    CHECK_EQ(count_cur(), 0u);
+    CHECK(dim(0) && dim(5));
+    keys(";F");
+    many_ends();
+    CHECK(says("nothing changed, 6 were deleted or not on the card"));
+    keys(";u");                                         // the tags are there to take it back
+    many_ends();
+    CHECK(says("6 undeleted"));
+    keys("T");                                          // all are tagged: none
+    CHECK_EQ(row_with("*Dec"), -1);
+    CHECK(!shows(t_rows - 1, "tagged"));
+    CHECK_EQ(heap_tag_used(HEAP_MAIL), held);           // their memory went with the last
+    keys("q");
+    nothing_left();
+}
+
+TEST(a_tagged_change_counts_what_went_and_follows_a_sync) {
+    fresh();
+    folder(4);
+    server(5);
+    fake_imap_drop(&reader_imap, 4);
+    run_mail("mail");
+    keys("T");
+    another_shell_syncs_for("INBOX");                   // 4 goes, 5 comes: the tags stay by UID
+    idle();
+    CHECK(shows(0, "Subject 5") && !shows(0, "*"));
+    CHECK(shows(1, "Subject 3") && shows(1, "*"));
+    keys("\x0c");
+    keys(";d");
+    many_ends();
+    CHECK(says("3 deleted, 1 was gone"));
+    CHECK(says("3 deleted") && !(state_rec(5)->state & MAIL_REC_DELETE));
+    keys("k");                                          // to 5
+    CHECK(says("3 tagged"));                            // the one that went is forgotten
+    keys("q");
+    nothing_left();
+}
+
+TEST(a_tagged_change_stopped_at_any_pass_by_ctrl_c_q_the_card_or_the_session) {
+    for (unsigned how = 0; how < 5; how++)
+        for (unsigned passes = 0; passes < 14; passes++) {
+            fresh();
+            folder(8);
+            run_mail("mail");
+            keys("T");
+            poll(";F");
+            for (unsigned i = 0; i < passes; i++)
+                poll(NULL);
+            bool running = lock_held();
+            CHECK_EQ(stub_holders, running ? 1 : 0);
+            if (how == 0) {
+                poll(CTRLC);
+                CHECK(!lock_held());
+                CHECK_EQ(stub_holders, 0);
+                CHECK(shell_raw_mode(&sh));
+                settle();
+                keys("q");
+            } else if (how == 1) {
+                poll("q");
+                settle();
+            } else if (how == 2) {
+                shell_end(&sh);
+            } else if (how == 3) {                      // pulled, then the same card again
+                mounted = false;
+                unsigned writes = fs_mem_calls(FS_MEM_WRITE), moves = fs_mem_calls(FS_MEM_RENAME);
+                settle();
+                CHECK_EQ(fs_mem_calls(FS_MEM_WRITE), writes);
+                CHECK_EQ(fs_mem_calls(FS_MEM_RENAME), moves);
+                CHECK(!lock_held());
+                mounted = true;
+                idle();
+                keys("q");
+            } else {                                    // another card: not a byte on it
+                card_id = 2;
+                unsigned writes = fs_mem_calls(FS_MEM_WRITE), moves = fs_mem_calls(FS_MEM_RENAME);
+                settle();
+                CHECK_EQ(fs_mem_calls(FS_MEM_WRITE), writes);
+                CHECK_EQ(fs_mem_calls(FS_MEM_RENAME), moves);
+                idle();                                 // (it may have been done, and at rest)
+                CHECK(!shell_raw_mode(&sh));
+            }
+            nothing_left();
+            unsigned changed = 0;                       // all of them, or none
+            for (uint32_t u = 1; u <= 8; u++)
+                changed += pending_of(u) != 0;
+            CHECK(changed == 0 || changed == 8);
+        }
+}
+
+// A read finds the file of a message whose change was cut after its rename.
+TEST(a_message_whose_record_names_its_old_file_is_read) {
+    fresh();
+    folder(2);
+    char from[160], to[160];
+    CHECK_EQ(fs_rename(&FS_SYSTEM, msg_path(2, 0, from, sizeof(from)),
+                       msg_path(2, IMAP_FLAG_FLAGGED, to, sizeof(to)), 0), FS_OK);
+    recs[1].pending = IMAP_FLAG_FLAGGED | IMAP_FLAG_FLAGGED << 8;
+    write_state();
+    run_mail("mail");
+    keys("\r");
+    CHECK(row_with("Body of message 2") >= 0);
+    keys("t");                                          // from the message: back, and tagged
+    CHECK(shows(0, "*Dec"));
+    keys("q");
+    nothing_left();
+}
+
+TEST(tagged_deletes_in_trash_ask_once_and_a_reset_refuses_them) {
+    fresh();
+    state_trash = true;
+    folder(5);
+    run_mail("mail");
+    keys("tt;d");
+    CHECK(says("delete 2 messages permanently? (y/N)"));
+    keys("n");
+    CHECK_EQ(count_cur(), 5u);
+    keys(";d");
+    keys("y");
+    many_ends();
+    CHECK(says("2 deleted"));
+    CHECK_EQ(count_cur(), 3u);
+    CHECK(state_rec(5)->state & MAIL_REC_PERMANENT);
+    keys("tt;d");
+    state_uv = UV + 1;                                  // reset while it asks
+    for (unsigned i = 0; i < 5; i++)
+        recs[i].state = MAIL_REC_STORED;
+    write_state();
+    keys("y");
+    many_ends();
+    CHECK(says("the folder was reset since"));
+    CHECK_EQ(count_cur(), 3u);
+    keys(";d");
+    CHECK(says("nothing is tagged"));                   // other messages have those UIDs now
+    keys("q");
+    nothing_left();
+    state_uv = UV;
+}
+
+TEST(a_tagged_change_with_the_lock_taken_or_the_folder_changed) {
+    fresh();
+    folder(3);
+    other_folder(".Archive", 3, 0);
+    run_mail("mail");
+    keys("T");
+    CHECK(mail_lock_take());
+    keys(";d");
+    CHECK(says("busy"));
+    CHECK_EQ(count_cur(), 3u);
+    mail_lock_release();
+    poll(";N");
+    poll("d");                                          // no key acts while it runs
+    CHECK(!lock_held() || says("wait, or Ctrl-C stops it"));
+    many_ends();
+    CHECK_EQ(count_cur(), 3u);
+    keys("cj\r");                                       // the tags are the folder's
+    CHECK(shows(t_rows - 1, "work Archive"));
+    keys(";d");
+    CHECK(says("nothing is tagged"));
+    keys("q");
+    nothing_left();
+}
+
 // Two card names that show alike: the one its name doesn't lead to isn't opened as the other.
 TEST(a_folder_whose_shown_name_finds_another_is_refused) {
     fresh();
@@ -4131,6 +4362,12 @@ TEST_MAIN(
     RUN(a_folder_list_that_cannot_be_read_refuses_and_is_asked_again);
     RUN(a_folder_opened_before_the_list_had_it_takes_the_servers_name);
     RUN(a_folder_whose_shown_name_finds_another_is_refused);
+    RUN(t_tags_and_semicolon_changes_all_the_tagged);
+    RUN(a_tagged_change_counts_what_went_and_follows_a_sync);
+    RUN(a_tagged_change_stopped_at_any_pass_by_ctrl_c_q_the_card_or_the_session);
+    RUN(a_message_whose_record_names_its_old_file_is_read);
+    RUN(tagged_deletes_in_trash_ask_once_and_a_reset_refuses_them);
+    RUN(a_tagged_change_with_the_lock_taken_or_the_folder_changed);
     RUN(the_browser_with_the_card_out_changed_or_short_of_memory);
     RUN(the_browser_and_the_keys_fit_over_the_account_list);
     RUN(new_mail_is_told_afresh_in_the_folder_changed_to);

@@ -386,6 +386,18 @@ const char *mail_change_move(const mail_change_t *c, uint32_t uid, unsigned targ
     return one(c, (mail_many_what_t){.op = MAIL_MANY_MOVE, .target = target}, uid);
 }
 
+bool mail_rec_file(const fs_cred_t *who, const char *maildir, uint32_t uidvalidity,
+                   const mail_rec_t *r, char *out, size_t cap) {
+    fs_stat_t st;
+    unsigned now = name_now(r);
+    if (now != r->name_flags && mail_maildir_path(maildir, r->uid, uidvalidity, r->name_flags, out, cap) &&
+        fs_stat(who, out, &st) == FS_NOENT &&
+        mail_maildir_path(maildir, r->uid, uidvalidity, now, out, cap) &&
+        fs_stat(who, out, &st) == FS_OK)
+        return true;
+    return mail_maildir_path(maildir, r->uid, uidvalidity, r->name_flags, out, cap);
+}
+
 const char *mail_targets_add(const fs_cred_t *who, const char *targets_file, const char *name,
                              int *index, mail_change_hook_fn hook, void *hook_arg) {
     size_t k = strlen(name);

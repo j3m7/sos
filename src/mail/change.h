@@ -24,6 +24,7 @@
 #include <stdint.h>
 
 #include "fs/fs.h"
+#include "mail/state.h"
 
 typedef bool (*mail_change_hook_fn)(void *arg, unsigned step);
 
@@ -125,6 +126,13 @@ const char *mail_many_end(mail_many_t *m, bool card_here, mail_many_result_t *re
 
 // The folder flags with a local change applied (what `mail list` shows).
 unsigned mail_change_seen_flags(uint16_t flags, uint16_t pending);
+
+// The path of the record's message in `maildir`, looked at on the card, as `who`: under its record's
+// name or, when that isn't there, under the one its flags give: a flag change cut after its rename
+// leaves the record behind until a complete sync. The record's name if neither is there. False if
+// the path doesn't fit.
+bool mail_rec_file(const fs_cred_t *who, const char *maildir, uint32_t uidvalidity,
+                   const mail_rec_t *r, char *out, size_t cap);
 
 // `name` (as LIST gave it) in the account's targets file, appended if new (staged), as `who`. Its
 // index in *index, or why not.
