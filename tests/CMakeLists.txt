@@ -842,6 +842,11 @@ add_test(NAME slot COMMAND test_slot)
 add_executable(test_updimg test_updimg.c ${SOS_ROOT}/src/core/updimg.c)
 target_include_directories(test_updimg PRIVATE ${SOS_ROOT}/src)
 add_test(NAME updimg COMMAND test_updimg)
+# src/core/updwrite.c: an image written to the idle slot, with the power cut at every point.
+add_executable(test_updwrite test_updwrite.c ${SOS_ROOT}/src/core/updwrite.c
+               ${SOS_ROOT}/src/core/updimg.c ${SOS_ROOT}/src/core/bootkey.c)
+target_include_directories(test_updwrite PRIVATE ${SOS_ROOT}/src)
+add_test(NAME updwrite COMMAND test_updwrite)
 add_test(NAME slots_agree COMMAND ${CMAKE_COMMAND} -DROOT=${SOS_ROOT}
          -P ${CMAKE_CURRENT_SOURCE_DIR}/slots_test.cmake)
 
