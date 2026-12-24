@@ -1,8 +1,13 @@
 # A torture test: every feature at once, for hours: design note
 
 Status (2026-12-24): **step 1 of §14 is built** (`tools/board/torture.py`, with `torturelib.py` and,
-shared with the permissions soak, `soaklib.py`), **and has not run on a board yet**; the rest is a
-design. Not in step 1, though §11 describes it: going on from a stopped run's directory; nor §9.2's check that memory is given back after a refusal, which only the pauses show. The note came out of a conversation with
+shared with the permissions soak, `soaklib.py`); the rest is a design. Its first `--quick` run, on
+the Pico Plus 2 W with fa8f7aad, passed: 22 minutes, two workers at level 2, no refusal nobody
+expected and no wrong file. That is a short run at a normal load, not yet the torture. Not in
+step 1, though described below: going on from a stopped run's directory (§11), and §9.2's check
+that memory is given back after a refusal, which only the pauses show.
+
+The note came out of a conversation with
 the user about how little the boards are stressed today. §2 has what the user decided there:
 every decision in it was put to the user and answered. One independent review against the code
 is folded in (2026-12-24, five rounds, the last a pass): it changed §4 and §5 most, where the first draft had the
