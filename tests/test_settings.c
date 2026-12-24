@@ -629,6 +629,20 @@ TEST(a_password_that_cannot_be_read) {
     sector(SETREC_IDENTITY, 1)[60] ^= 1;
     restart();
     CHECK(!settings_console_password_unknown());
+
+    // The same beside provisioned settings that bring no password.
+    static uint8_t was[2][SETREC_SECTOR];
+    setup();
+    CHECK(!settings_console_set_password("the old password"));
+    for (unsigned c = 0; c < 2; c++)
+        memcpy(was[c], sector(SETREC_IDENTITY, c), SETREC_SECTOR);
+    provision("bench", "");
+    for (unsigned c = 0; c < 2; c++)
+        memcpy(sector(SETREC_IDENTITY, c), was[c], SETREC_SECTOR);
+    no_root = true;
+    restart();
+    CHECK(settings_console_password_unknown() && !settings_console_has_password());
+    no_root = false;
 }
 
 // Provisioned, but the earlier owner's identity stayed, damaged.
