@@ -150,7 +150,8 @@ there says so.
    the old image, whole.
 3. It erases the other slot's first sector, if the choice at boot marked it.
 
-So there is no moment without an image that starts. A cut between 2 and 3 can start the old image
+So there is no moment without an image that starts, as long as the ROM's write in 2 is right (§7,
+Confirming). A cut between 2 and 3 can start the old image
 again, and the update is undone though it was confirmed.
 
 **Which image starts later.** SOS images carry no version, so the two are equal, and the ROM treats
@@ -215,17 +216,21 @@ code says none of it.
   erase, and programs a busy flash. So, from RAM, with interrupts off and core 1 stopped, as
   `flash_range_erase()` does it:
 
-  1. clean the XIP cache (the PSRAM's unwritten lines);
+  1. copy the flag's sector to SRAM and clear the flag in the copy; clean the XIP cache (the
+     PSRAM's unwritten lines);
   2. `connect_internal_flash()` and `flash_exit_xip()`, which empties the queue;
   3. `explicit_buy()`;
   4. `flash_flush_cache()`, or the last block still reads with the flag set; then
      `flash_enter_cmd_xip()`, the QSPI pads and window 0's registers as they were, and the PSRAM's
      setup again;
-  5. `watchdog_enable()`.
+  5. `watchdog_enable()`;
+  6. compare the sector with the copy and, if it is wrong, write it again from the copy.
 
-  Then SOS reads the sector back and compares it with what the ROM was given, and checks the image's
-  hash. **The ROM's return value says nothing about it.** If it is wrong, SOS writes the sector
-  again from RAM before anything restarts the board.
+  **The ROM's return value says nothing about the sector**, so step 6 always runs. All six are one
+  section: the sector may hold code, so nothing that lies in flash runs before it reads right. The
+  code, the stack and both 4 KB buffers (the copy, and the ROM's own) are in SRAM, as the PSRAM is
+  away from step 2 to step 4. If the ROM's write went wrong in slot B, slot A may be erased
+  already, and until step 6 is done no image starts. After it, SOS checks the image's hash.
 - **`update`**, root only:
 
   | Command | Does |
@@ -295,11 +300,11 @@ with the PSRAM set up as SOS does. The board's flash was saved before and put ba
 
 | Tried | Result |
 |---|---|
-| A trial that isn't confirmed | the ROM's watchdog restarts the board after about 15 s, into the old slot |
-| Confirming as the SDK does, PSRAM set up (three times) | broken: once the board hung with its watchdog off, and was in BOOTSEL after it was plugged in again (why wasn't looked into); twice `explicit_buy()` returned 0 with the flag's sector erased or mostly so, and the other slot not erased though the ROM's flags said it was. The old image still started where that was looked at |
+| A trial that isn't confirmed | the ROM's watchdog (16.7 s) restarts the board, into the old slot |
+| Confirming as the SDK does, PSRAM set up (three times) | broken: once the board hung with its watchdog off, and was in BOOTSEL after it was plugged in again (why wasn't looked into); twice `explicit_buy()` returned 0 with the flag's sector erased or mostly so, and the other slot not erased though the ROM's flags said it was. After one of the two the board was reset, and the old image started |
 | The same, with only the receive queue emptied first | right, 154 ms |
 | The same, with only the clock divider set | broken: it returned 0 with the sector erased |
-| Confirming as in §7 (steps 1 to 4) | right each time, 57 ms into slot A, 99 ms into slot B (one erase more); the PSRAM's contents intact |
+| Confirming as in §7 (without the copy and step 6; core 1 in a loop in RAM, not stopped) | right each time, 57 ms into slot A, 99 ms into slot B (one erase more); a 64 KB pattern in the PSRAM intact |
 | Which slot after | as §6's table: confirming B erases A; confirming A leaves B, and A starts |
 | A hang after confirming, the watchdog on again | restarted, into the confirmed image |
 | `update back`'s rewriting | right from B into A and from A into B |
@@ -308,10 +313,11 @@ with the PSRAM set up as SOS does. The board's flash was saved before and put ba
 | `picotool load` at the start of flash, as `flash.sh` does | works, and overwrites the table; SOS starts |
 | `provision.sh`'s load, with the table in place | works |
 
-The resets were the chip's, not power cuts: the flash finished what it was doing. **Still open:**
-a real power cut during an erase or a program, `picotool load -p`, the A2, and secure boot. dev-3
-has none, and dev-1, which has, is a Pico 2 W: the ROM's part of §8 stays untested until there is
-a secured Plus.
+The resets were the chip's, not power cuts: the flash finished what it was doing. **Still open:** a
+real power cut during an erase or a program, §7's step 6, putting the flag's sector back from
+`0x811000`, B starting when A's hash is bad, `picotool load -p`, the A2, and secure boot. dev-3 has
+none, and dev-1, which has, is a Pico 2 W: the ROM's part of §8 stays untested until there is a
+secured Plus.
 
 `rom_reboot()` never restarts with a delay of 0 (RP2350-E30): always pass one.
 
