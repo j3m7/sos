@@ -420,9 +420,11 @@ sees the stop by itself in all but long C calls. It is built with the contained 
   come back to the same place. Its stack is given back when the task ends, not at the reset: core
   0 may be in the middle of a request that reads it.
 - **psheap's lock is checked with the other two.**
-- **The hard stop's 10 s start again** whenever the task's heartbeat moves or it waits for
-  something, so it only ends a task stuck in C. The `core1` check no longer fails for a task that
-  will be cut off.
+- **When the hard stop comes** is a pure function (`core/core1_stoprule.h`). A heartbeat starts the
+  10 s again; one wait that goes on doesn't count, but a new one is no progress; time in which core 0
+  didn't look hardly counts. 60 s after the stop the task is cut off whatever it does. Only a
+  prompt that waits for its next line is left alone. The `core1` check no longer fails for a task
+  that will be cut off.
 - **A failed assertion in the C library is a panic now**, on both cores and in release builds too,
   with the expression as its message. It printed a line and hung until the watchdog.
 - **`sos.fault(how)`** (test builds, Plus 2 W) provokes each case ([development.md](../development.md)).

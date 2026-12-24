@@ -19,6 +19,7 @@
 #include "core/core1_check.h"
 #include "core/core1_mpu.h"
 #include "core/core1_statics.h"
+#include "core/core1_stoprule.h"
 #include "core/core1_tick.h"
 #include "core/fault.h"
 #include "core/heap.h"
@@ -82,8 +83,7 @@ const char *core1_stack_peak_kind(void) {
 
 #ifdef CORE1_MPU
 static core1_regions_t regions;         // a boxed task's, made by core 0 before its start
-static uint64_t stop_us;                // since when the task has ignored a stop; 0: it hasn't
-static uint32_t stop_beats;
+static core1_stop_t stopping;           // what a task asked to stop has shown since
 #endif
 
 static void core1_main(void) {
@@ -119,6 +119,7 @@ static void core1_main(void) {
 // a boxed one.
 static void hold(void) {
     multicore_reset_core1();            // nothing runs on the stack now
+    fault_contained_clear();            // one that came just before belongs to no later task
     core1_tick_off();
     if (painted)                        // not a launch that failed: its stack holds old heap
         last_peak = core1_stack_peak();
@@ -206,7 +207,7 @@ const char *core1_start(const core1_kind_t *k, void *arg) {
         return "its memory can't be protected (a bug)";
     if (k->boxed)
         fault_contain(stack, CORE1_STACK);
-    stop_us = 0;
+    stopping = (core1_stop_t){0};
 #endif
     kind = k;
     task_arg = arg;
@@ -318,11 +319,10 @@ static void cut_off(const char *why) {
 
 bool core1_collect_fault(void) {
     fault_info_t f;
-    if (!fault_contained(&f))
+    if (!core1_running() || !fault_contained(&f))
         return false;
     // Before anything is logged: that can write flash, which comes back here (core/flashop.c).
     hold();
-    fault_contained_clear();
     char what[112], why[160];
     fault_describe(&f, fault_panic_text(&f), what, sizeof(what));
     const char *name = task_label();
@@ -341,25 +341,23 @@ bool core1_collect_fault(void) {
     return true;
 }
 
-// A stop the task hasn't seen for its kind's patience, in one long C call.
+// A stop the task doesn't act on (core/core1_stoprule.h).
 static void stop_poll(void) {
-    if (!core1_running() || !core1_task.stop || !will_cut(kind)) {
-        stop_us = 0;
-        return;
-    }
-    uint32_t beats = core1_pulse.beats;
-    uint64_t now = time_us_64();
-    if (!stop_us || beats != stop_beats || core1_pulse.waiting != CORE1_WAIT_NONE) {
-        stop_us = now;
-        stop_beats = beats;
-        return;
-    }
-    if (now - stop_us < kind->patience_s * 1000000ull)
+    core1_stop_look_t look = {
+        .asked = core1_running() && core1_task.stop && will_cut(kind),
+        .waiting = core1_pulse.waiting,
+        .waits = core1_pulse.waits,
+        .beats = core1_pulse.beats,
+        .now_us = time_us_64(),
+    };
+    core1_stop_verdict_t v = core1_stop_judge(&stopping, &look, look.asked ? kind->patience_s : 0);
+    if (v == CORE1_STOP_GOES_ON)
         return;
     hold();
     log_msg(SOS_LOG_KERN | SOS_LOG_WARNING,
-            "core 1: %.32s ignored a stop for %u s: core 1 was reset", task_label(),
-            kind->patience_s);
+            v == CORE1_STOP_IGNORED ? "core 1: %.32s ignored a stop for %u s: core 1 was reset"
+                                    : "core 1: %.32s hadn't ended %u s after a stop: core 1 was reset",
+            task_label(), v == CORE1_STOP_IGNORED ? kind->patience_s : CORE1_STOP_TOTAL_S);
     cut_off("stopped: it ignored the stop, so core 1 was reset");
 }
 #else
