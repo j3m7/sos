@@ -361,6 +361,25 @@ TEST(a_gap_reads_as_zeros) {
     CHECK_EQ(sftp_fs_close(fd), 0);
 }
 
+// The largest gap, from an odd size: few writes, all but the first from a block's start.
+TEST(a_large_gap_is_written_in_large_pieces) {
+    setup();
+    static uint8_t all[5 + SFTP_FS_GAP_MAX];
+    size_t n = 0;
+    fs_mem_set_capacity(4 * SFTP_FS_GAP_MAX);
+    int before = writes();
+    CHECK_EQ(sftp_fs_truncate("/old", 5 + SFTP_FS_GAP_MAX), 0);
+    CHECK(writes() - before <= 33);
+    CHECK_EQ(fs_mem_get("/old", all, sizeof(all), &n), FS_OK);
+    CHECK_EQ(n, sizeof(all));
+    CHECK_MEM(all, "hello", 5);
+    size_t zeros = 0;
+    for (size_t i = 5; i < n; i++)
+        zeros += all[i] == 0;
+    CHECK_EQ(zeros, SFTP_FS_GAP_MAX);
+    fs_mem_set_capacity(FS_MEM_CAPACITY);
+}
+
 // F117: with APPEND every write goes at the end, whatever offset the client sends.
 TEST(append_writes_at_the_end) {
     setup();
@@ -802,6 +821,7 @@ TEST_MAIN(
     RUN(read_past_eof_leaves_the_size);
     RUN(a_short_seek_fails_the_write);
     RUN(a_gap_reads_as_zeros);
+    RUN(a_large_gap_is_written_in_large_pieces);
     RUN(append_writes_at_the_end);
     RUN(exclusive_create);
     RUN(exclusive_without_create_creates_nothing);

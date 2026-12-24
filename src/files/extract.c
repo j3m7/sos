@@ -59,6 +59,7 @@
 #include "core/heaptag.h"
 #include "core/log.h"
 #include "core/memlimit.h"
+#include "core/wdog.h"
 #include "files/partname.h"
 #include "files/path.h"
 #include "files/tar_parse.h"
@@ -273,13 +274,14 @@ static void dir_from(shell_t *sh, extract_t *x, const fs_cred_t *who, const extr
     dir_finish(who, &now);
 }
 
-// After the last entry, or a stop: the kept directories dated and given their modes. Not on
-// another card.
-static void date_dirs(shell_t *sh, extract_t *x) {
-    if (!files_card_changed(x->hold))
-        for (size_t i = 0; i < x->dates_n; i++)
-            dir_finish(files_cred(sh), &x->dates[i]);
-    x->dates_n = 0;
+// After the last entry, or a stop: the next of the kept directories dated and given its mode. False
+// when none is left. Not on another card.
+static bool date_dir(shell_t *sh, extract_t *x) {
+    if (files_card_changed(x->hold))
+        x->dates_done = x->dates_n;
+    if (x->dates_done < x->dates_n)
+        dir_finish(files_cred(sh), &x->dates[x->dates_done++]);
+    return x->dates_done < x->dates_n;
 }
 
 // A directory that was there before the run, which an entry names: narrowed to the entry's mode
@@ -298,49 +300,56 @@ static __attribute__((noinline)) void narrow_existing(extract_t *x, const fs_cre
 
 // --- extracting --------------------------------------------------------------------------------
 
-// The directories above x->dest, created where missing. False after saying why (skipped).
-static bool make_parents(shell_t *sh, extract_t *x, const char *name) {
+typedef enum {
+    PARENTS_THERE,
+    PARENTS_MORE,                   // one was asked for or made: call again
+    PARENTS_SKIPPED,                // said why
+} parents_t;
+
+// The directories above x->dest, created where missing: at most one of them asked of the card a
+// call, from x->parent_at on. A name may have about 120, and each question walks its path from the
+// root, so all of them in one piece of work would hold the main loop for many seconds.
+static parents_t make_parents(shell_t *sh, extract_t *x, const char *name) {
     const fs_cred_t *who = files_cred(sh);
     char dir[EXTRACT_PATH_LEN];
     strcpy(dir, x->dest);
     char *slash = strrchr(dir, '/');
     *slash = '\0';
-    if (!strcmp(dir, x->known_dir) || strlen(dir) <= strlen(x->target))
-        return true;
-    size_t base = strcmp(x->target, "/") ? strlen(x->target) : 0;
-    for (char *p = dir + base + 1;; p++) {
+    size_t len = strlen(dir), tlen = strlen(x->target);
+    if (!strcmp(dir, x->known_dir) || len <= tlen)
+        return PARENTS_THERE;
+    if (!x->parent_at)
+        x->parent_at = strcmp(x->target, "/") ? tlen + 1 : 1;
+    while (x->parent_at <= len) {
+        char *p = dir + x->parent_at++;
         if (*p && *p != '/')
             continue;
         char save = *p;
         *p = '\0';
         if (seen_has(x, dir)) {             // made by this run: no need to ask the card
             *p = save;
-            if (!save)
-                break;
             continue;
         }
         uint8_t kind;
         fs_err_t err = extract_kind_at(who, dir, &kind);
         if (err == FS_OK && kind != FS_KIND_DIR) {
             extract_skip(sh, x, name, "a file is in the way of its directory");
-            return false;
+            return PARENTS_SKIPPED;
         }
         if (err != FS_OK) {
             files_note_change(sh, dir);
             err = fs_mkdir(who, dir);
             if (err != FS_OK) {
                 extract_skip(sh, x, name, fs_strerror(err));
-                return false;
+                return PARENTS_SKIPPED;
             }
             seen_add(sh, x, dir);
             x->dirs++;
         }
-        *p = save;
-        if (!save)
-            break;
+        return PARENTS_MORE;
     }
     strcpy(x->known_dir, dir);
-    return true;
+    return PARENTS_THERE;
 }
 
 typedef enum {
@@ -438,7 +447,17 @@ void extract_entry(shell_t *sh, extract_t *x) {
     files_note_change(sh, x->dest);
     if (!dir)
         files_note_change(sh, x->part);
-    if (!make_parents(sh, x, name))
+    x->placing = true;
+    x->parent_at = 0;
+    extract_entry_more(sh, x);
+}
+
+void extract_entry_more(shell_t *sh, extract_t *x) {
+    const extract_entry_t *e = &x->entry;
+    const char *name = e->name;
+    parents_t parents = make_parents(sh, x, name);
+    x->placing = parents == PARENTS_MORE;
+    if (parents != PARENTS_THERE)
         return;
 
     // A file in a directory this run made can only be in the way if this run put it there:
@@ -448,7 +467,7 @@ void extract_entry(shell_t *sh, extract_t *x) {
     // and the decision is made then (extract_file_end()).
     const fs_cred_t *who = files_cred(sh);
     x->replace = false;
-    if (dir) {
+    if (e->dir) {
         // Private, and the archive's bits at the end (dir_from()): never wider for a moment
         // (permissions.md §3), and open to the extractor until its entries are in.
         fs_err_t err = fs_mkdir_flags(who, x->dest, FS_O_PRIVATE);
@@ -571,14 +590,20 @@ void extract_file_drop(shell_t *sh, extract_t *x, const char *why) {
     extract_skip(sh, x, x->entry.name, why);
 }
 
-void extract_end(shell_t *sh, extract_t *x) {
+bool extract_end(shell_t *sh, extract_t *x, bool now) {
+    x->placing = false;
     if (x->out_open) {
         fs_close(&x->out);
         if (!files_card_changed(x->hold))   // else the name is on another card now (#446)
             fs_remove(files_cred(sh), x->part);
         x->out_open = false;
     }
-    date_dirs(sh, x);
+    bool more = date_dir(sh, x);
+    while (now && more) {
+        wdog_feed();                        // at most EXTRACT_DIR_DATES, each a few long walks
+        more = date_dir(sh, x);
+    }
+    return !more;
 }
 
 void extract_free(extract_t *x) {

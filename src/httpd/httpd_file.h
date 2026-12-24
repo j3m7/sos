@@ -26,6 +26,7 @@
 
 typedef enum {
     HTTPD_FILE_OK,                      // *f is the file
+    HTTPD_FILE_MORE,                    // httpd_file_find(): not known yet, call it again
     HTTPD_FILE_DIR,                     // a directory that may be served, asked for without a '/'
     HTTPD_FILE_NONE,                    // nothing to serve: a 404, whatever the cause
     HTTPD_FILE_BUSY,                    // someone writes it, or the open-file table is full: later
@@ -43,12 +44,16 @@ typedef struct {
     // then the part of the way that was refused. NULL when all is well.
     const char *why;
     char path[HTTPD_CARD_PATH_MAX];
+    uint8_t step;                       // httpd_file_find()'s, 0 before and after a look-up,
+    uint16_t owner, next;               //   whose files it wants, and how far down the path it is
     bool open;
     fs_file_t file;                     // where it is stays the same while it is open
 } httpd_file_t;
 
-// Find what p names and see that it may be served and can be opened now. *f isn't open before or
-// after.
+// Find what p names and see that it may be served and can be opened now. One name of the path is
+// looked at a call, since each look walks the card from its root and a path may have over a hundred:
+// HTTPD_FILE_MORE until it is known, and the next call (with the same p and f) goes on. f->step is 0
+// for the first; *f isn't open before or after any.
 httpd_file_result_t httpd_file_find(const httpd_path_t *p, httpd_file_t *f);
 
 // Up to n bytes from `at`, into buf: HTTPD_FILE_OK with *got, 0 of them only at the end. Leaves

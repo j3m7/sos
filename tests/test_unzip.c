@@ -797,6 +797,35 @@ TEST(a_stop_or_a_read_error_anywhere) {
     setup();
 }
 
+// A name with many directories above it: one of them a piece of work, and a stop between any two.
+TEST(deep_names_a_directory_at_a_time) {
+    char name[96] = "";
+    for (int i = 0; i < 40; i++)
+        strcat(name, "d/");
+    strcat(name, "f");
+    zspec_t s[] = {{.name = name, .data = "deep"}, {.name = "after", .data = "after"}};
+    make(s, 2);
+    unsigned stops = 0;
+    for (int k = 1;; k++) {
+        setup();
+        store();
+        tick = 20000;
+        cancel_after = k;
+        run("unzip /a.zip -d /out");
+        CHECK(released());
+        if (!strstr(out, "Ctrl-C"))
+            break;
+        CHECK(!has("/out/after.part"));
+        stops++;
+    }
+    CHECK(stops > 40);
+    CHECK_HAS("2 files, 40 directories, 0 skipped: ");
+    char path[128];
+    snprintf(path, sizeof(path), "/out/%s", name);
+    CHECK(text(path, "deep"));
+    CHECK(text("/out/after", "after"));
+}
+
 TEST(the_archive_itself_is_never_written) {
     zspec_t s[] = {{.name = "a.zip", .data = "x"}};
     setup();
@@ -832,5 +861,6 @@ TEST_MAIN(
     RUN(the_end_record_across_a_window);
     RUN(a_stop_or_a_read_error_anywhere);
     RUN(the_archive_itself_is_never_written);
+    RUN(deep_names_a_directory_at_a_time);
     fs_mem_reset();
 )

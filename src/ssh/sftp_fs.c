@@ -276,18 +276,38 @@ int sftp_fs_pread(int fd, unsigned char *buf, int len, const unsigned int *offse
     return (int)n;
 }
 
-// Zeros from the end of the file up to pos (a gap a write leaves): true if all were written.
+// Zeros from the end of the file up to pos (a gap a write leaves): true if all were written. In
+// large pieces that end on the card's blocks: the whole gap is one request's, so one pass of the
+// main loop's, and small ones take the card many times as long.
+#define GAP_PIECE (32u * 1024)          // the most bytes a write
+#define GAP_PIECE_MIN (8u * 1024)       // the least, when memory is short; with less, refused
+#define GAP_ALIGN 4096u
+
 static bool fill_gap(fs_file_t *f, uint64_t size, uint64_t pos) {
-    static const uint8_t zeros[512];
     if (pos - size > SFTP_FS_GAP_MAX || !seek(f, size))
         return false;
-    while (fs_tell(f) < pos) {
-        uint64_t left = pos - fs_tell(f);
-        size_t want = left < sizeof(zeros) ? (size_t)left : sizeof(zeros), n;
-        if (fs_write(f, zeros, want, &n) != FS_OK || n != want)
+    size_t piece = GAP_PIECE;
+    uint8_t *zeros;
+    for (;; piece /= 2) {
+        size_t need = pos - size < piece ? (size_t)(pos - size) : piece;
+        zeros = heap_alloc_reserved_in(HEAP_FILES, FS_HEAP_FILES, need);
+        if (zeros) {
+            memset(zeros, 0, need);
+            break;
+        }
+        if (piece <= GAP_PIECE_MIN)
             return false;
     }
-    return true;
+    bool ok = true;
+    while (ok && fs_tell(f) < pos) {
+        uint64_t left = pos - fs_tell(f);
+        size_t want = piece - (size_t)(fs_tell(f) % GAP_ALIGN), n;
+        if (left < want)
+            want = (size_t)left;
+        ok = fs_write(f, zeros, want, &n) == FS_OK && n == want;
+    }
+    heap_release(HEAP_FILES, zeros);
+    return ok;
 }
 
 // A write the card took only part of says FS_NOSPC with what it took, which is the count wolfsftp.c

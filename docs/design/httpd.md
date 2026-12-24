@@ -213,6 +213,10 @@ so once a chunk is written the buffer is free. It is 2 segments (2,920 bytes), o
 most one card read: about 4 ms at the 719 KB/s measured on the Pico 2 W, plus the lookup
 (*estimate*).
 
+**One name of the path per pass** while a file is looked up (§5): each is a walk from the card's root,
+so a path of many directories checked in one pass would hold the loop for seconds. `httpd check` takes
+the same steps, as a job.
+
 **The loop has to be woken.** It sleeps up to 100 ms, so without a wake a download would crawl at
 one chunk per sleep, about 29 KB/s. The accept, receive and sent callbacks wake it with a class of
 their own, `WAKE_HTTPD` ([src/core/loopwake.h](../../src/core/loopwake.h)), whose passes are at least

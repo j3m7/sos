@@ -318,84 +318,84 @@ static bool print_step(shell_t *sh, sums_job_t *j) {
 typedef enum {
     NEXT_OPENED,                // a listed file is open, to hash
     NEXT_SAID,                  // a line was said and counted: call again (after room_for())
+    NEXT_AGAIN,                 // a piece of the list is behind, nothing said: call again
     NEXT_END,                   // the list ended, or couldn't be read (said)
     NEXT_WAIT,                  // a piped list has nothing more yet: come back next pass
 } next_t;
 
-// Go on to the next line of the list that names a file, and open the file. A line that isn't
-// checked is said and counted here.
+// One piece of the list: a read of it, or its next line, whose file is opened. A line that isn't
+// checked is said and counted here. A list may be all lines that say nothing, so the caller's step
+// looks at the time after each (check_step()).
 static next_t check_next(shell_t *sh, sums_job_t *j) {
-    for (;;) {
-        char *line;
-        size_t len;
-        sums_next_t n = sums_lines_next(&j->lines, j->list_eof, &line, &len);
-        if (n == SUMS_NEXT_END)
+    char *line;
+    size_t len;
+    sums_next_t n = sums_lines_next(&j->lines, j->list_eof, &line, &len);
+    if (n == SUMS_NEXT_END)
+        return NEXT_END;
+    if (n == SUMS_NEXT_MORE) {
+        size_t room;
+        char *to = sums_lines_room(&j->lines, &room);
+        if (j->list_pipe) {             // room >= 1: after SUMS_NEXT_MORE the buffer is
+            int got = shell_read_in(sh, to, room);  // never full (a long line is skipped)
+            if (got == 0)
+                return NEXT_WAIT;
+            if (got < 0) {                  // the end, or SHELL_IN_FAILED: what came so far
+                j->list_failed = got != SHELL_IN_END;   // is all there will be
+                j->list_eof = true;
+            } else {
+                j->lines.len += (size_t)got;
+            }
+            return NEXT_AGAIN;
+        }
+        size_t br;
+        fs_err_t err = fs_read(&j->list, to, room, &br);
+        if (err != FS_OK) {
+            say(sh, j->alg->cmd, j->list_name, fs_strerror(err));
             return NEXT_END;
-        if (n == SUMS_NEXT_MORE) {
-            size_t room;
-            char *to = sums_lines_room(&j->lines, &room);
-            if (j->list_pipe) {             // room >= 1: after SUMS_NEXT_MORE the buffer is
-                int got = shell_read_in(sh, to, room);  // never full (a long line is skipped)
-                if (got == 0)
-                    return NEXT_WAIT;
-                if (got < 0) {                  // the end, or SHELL_IN_FAILED: what came so far
-                    j->list_failed = got != SHELL_IN_END;   // is all there will be
-                    j->list_eof = true;
-                } else {
-                    j->lines.len += (size_t)got;
-                }
-                continue;
-            }
-            size_t br;
-            fs_err_t err = fs_read(&j->list, to, room, &br);
-            if (err != FS_OK) {
-                say(sh, j->alg->cmd, j->list_name, fs_strerror(err));
-                return NEXT_END;
-            }
-            j->lines.len += br;
-            j->list_eof = br == 0;
-            continue;
         }
-        if (n == SUMS_NEXT_LONG) {
-            shell_eprintf(sh, "line %u: too long\n", j->lines.line);
-            j->bad++;
-            return NEXT_SAID;
-        }
-        sums_line_kind_t k = sums_parse_line(line, len, j->alg->tag, j->alg->size, &j->entry);
-        if (k == SUMS_LINE_SKIP)
-            continue;
-        if (k == SUMS_LINE_BAD) {
-            j->bad++;
-            continue;
-        }
-        const char *name = j->entry.name;
-        j->name = name;
-        char path[PATH_LEN];
-        if (!sums_name_safe(name)) {
-            say(sh, NULL, name, "unsafe path");
-            j->unsafe++;
-            return NEXT_SAID;
-        }
-        if (!path_resolve(j->dir, name, path, sizeof(path))) {
-            say(sh, NULL, name, "path too long");
-            j->unreadable++;
-            return NEXT_SAID;
-        }
-        bool missing;
-        const char *why = open_file(files_cred(sh), j, path, &missing);
-        if (!why)
-            return NEXT_OPENED;
-        if (missing && j->ignore_missing) {
-            j->ignored++;               // not counted in the summary
-            continue;
-        }
-        say(sh, NULL, name, missing ? "missing" : why);
-        if (missing)
-            j->missing++;
-        else
-            j->unreadable++;
+        j->lines.len += br;
+        j->list_eof = br == 0;
+        return NEXT_AGAIN;
+    }
+    if (n == SUMS_NEXT_LONG) {
+        shell_eprintf(sh, "line %u: too long\n", j->lines.line);
+        j->bad++;
         return NEXT_SAID;
     }
+    sums_line_kind_t k = sums_parse_line(line, len, j->alg->tag, j->alg->size, &j->entry);
+    if (k == SUMS_LINE_SKIP)
+        return NEXT_AGAIN;
+    if (k == SUMS_LINE_BAD) {
+        j->bad++;
+        return NEXT_AGAIN;
+    }
+    const char *name = j->entry.name;
+    j->name = name;
+    char path[PATH_LEN];
+    if (!sums_name_safe(name)) {
+        say(sh, NULL, name, "unsafe path");
+        j->unsafe++;
+        return NEXT_SAID;
+    }
+    if (!path_resolve(j->dir, name, path, sizeof(path))) {
+        say(sh, NULL, name, "path too long");
+        j->unreadable++;
+        return NEXT_SAID;
+    }
+    bool missing;
+    const char *why = open_file(files_cred(sh), j, path, &missing);
+    if (!why)
+        return NEXT_OPENED;
+    if (missing && j->ignore_missing) {
+        j->ignored++;               // not counted in the summary
+        return NEXT_AGAIN;
+    }
+    say(sh, NULL, name, missing ? "missing" : why);
+    if (missing)
+        j->missing++;
+    else
+        j->unreadable++;
+    return NEXT_SAID;
 }
 
 static void check_summary(shell_t *sh, sums_job_t *j) {
@@ -437,7 +437,7 @@ static bool check_step(shell_t *sh, sums_job_t *j) {
             }
             if (n == NEXT_WAIT)
                 return true;
-            if (n == NEXT_SAID)
+            if (n == NEXT_SAID || n == NEXT_AGAIN)
                 continue;
         }
         if (!room_for(sh, OUT_ROOM))
