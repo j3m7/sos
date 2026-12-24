@@ -71,10 +71,10 @@ int sos_ip4_input(struct pbuf *p, struct netif *inp) {
     const ip4_addr_t *next = &src;
     if (!ip4_addr_netcmp(&src, netif_ip4_addr(inp), netif_ip4_netmask(inp)) &&
         !ip4_addr_islinklocal(&src))
-        next = netif_ip4_gw(inp);
+        next = sos_ip4_gateway(inp, &src);
     struct eth_addr *mac;
     const ip4_addr_t *found;
-    if (ip4_addr_isany(next) || etharp_find_addr(inp, next, &mac, &found) >= 0)
+    if (!next || etharp_find_addr(inp, next, &mac, &found) >= 0)
         return 0;
     etharp_request(inp, next);
     pbuf_free(p);

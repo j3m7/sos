@@ -5,6 +5,7 @@
 #include "core/loopwake.h"
 #include "core/meter.h"
 #include "net/resolve.h"
+#include "net/route_out.h"
 #include "net/tcpwnd.h"
 #if SOS_HAVE_WIREGUARD
 #include "net/wg.h"
@@ -636,7 +637,8 @@ static void start_connect(tls_conn_t *c) {
         return;
     }
     cyw43_arch_lwip_begin();
-    struct tcp_pcb *pcb = tcp_new_ip_type(IP_GET_TYPE(&c->addr));
+    bool route = route_out_reaches(&c->addr);
+    struct tcp_pcb *pcb = route ? tcp_new_ip_type(IP_GET_TYPE(&c->addr)) : NULL;
     if (pcb) {
         tcp_arg(pcb, c);
         tcp_recv(pcb, tcp_recv_cb);
@@ -656,7 +658,7 @@ static void start_connect(tls_conn_t *c) {
     c->pcb = pcb;
     cyw43_arch_lwip_end();
     if (!pcb) {
-        fail(c, "can't open a TCP connection");
+        fail(c, "%s", route ? "can't open a TCP connection" : "no route to host");
         return;
     }
     c->state = TLS_CONNECTING;

@@ -450,6 +450,34 @@ TEST(file_id) {
 // A directory's identity (fs_dir_id()): its inode, for Lua's listing to see that the directory
 // between two pages is the same one. Each directory has its own, which stays when it is opened
 // again, grows or is renamed; fs_stat() gives the same.
+// The open file's own facts: the size as written so far, the mode, no name.
+TEST(fstat_of_an_open_file) {
+    setup();
+    fs_file_t f, r;
+    fs_stat_t st, by_path;
+    CHECK_EQ(fs_open(&f, &FS_USER, "/a", FS_O_WRITE | FS_O_CREATE), FS_OK);
+    size_t put;
+    CHECK_EQ(fs_write(&f, "hello", 5, &put), FS_OK);
+    CHECK_EQ(fs_fstat(&f, &st), FS_OK);
+    CHECK_EQ(st.size, 5);
+    CHECK_EQ(st.kind, FS_KIND_FILE);
+    CHECK_EQ(st.mode, 0644);
+    CHECK_EQ(st.uid, FS_USER.uid);
+    CHECK(!st.name[0]);
+    CHECK_EQ(fs_close(&f), FS_OK);
+    CHECK_EQ(fs_fstat(&f, &st), FS_STALE);
+    CHECK_EQ(st.size, 0);
+
+    CHECK_EQ(fs_open(&r, &FS_USER, "/a", FS_O_READ), FS_OK);
+    CHECK_EQ(fs_fstat(&r, &st), FS_OK);
+    CHECK_EQ(fs_stat(&FS_USER, "/a", &by_path), FS_OK);
+    CHECK_EQ(st.id.ino, by_path.id.ino);
+    CHECK_EQ(st.id.gen, by_path.id.gen);
+    CHECK_EQ(st.mtime, by_path.mtime);
+    CHECK_EQ(st.size, 5);
+    CHECK_EQ(fs_close(&r), FS_OK);
+}
+
 TEST(dir_id) {
     setup();
     CHECK_EQ(fs_mkdir(&FS_USER, "/d"), FS_OK);
@@ -2745,6 +2773,7 @@ TEST_MAIN(
     RUN(space);
 #endif
     RUN(file_id);
+    RUN(fstat_of_an_open_file);
     RUN(dir_id);
     RUN(trailing_separator);
     RUN(directories_named_by_themselves);
