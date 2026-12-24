@@ -1398,6 +1398,9 @@ TEST(starttls_refused_saves_nothing) {
         {"250-x\r\n250 AUTH PLAIN LOGIN\r\n", "220 go\r\n", "doesn't offer TLS on this port"},
         {"501 no literals\r\n", "220 go\r\n", "refused EHLO: no literals"},
         {"250-x\r\n250 STARTTLS\r\n", "454 later\r\n", "refused to start TLS: later"},
+        {"250-x\r\n250 STARTTLS\r\n", "454 4.7.0 TLS not available due to a temporary reason, try "
+         "again in a few minutes\r\n", "TLS not available due to a temporary reason, try again in a "
+         "few minutes\n"},
         {"250-x\r\n250 STARTTLS\r\n", "220 go\r\n250 AUTH PLAIN\r\n", "more than its answer"},
         {"250-x\r\n250 STARTTLS\r\n", NULL, "asking for TLS (STARTTLS) timed out"},
         {NULL, NULL, "asking for TLS (STARTTLS) timed out"},
@@ -1463,6 +1466,35 @@ TEST(a_send_without_the_offer_of_tls) {
     CHECK(exists_file(DRAFTS "/hello"));
     CHECK(!exists_file(DRAFTS "/hello.maybe"));
     stub_done();
+}
+
+TEST(the_server_leaves_before_tls) {
+    world_starttls();
+    W.clear_close = true;
+    MAIL("mail", "check", ACCOUNT);
+    CHECK(stub_said("smtp.example.com:587: the server closed the connection before TLS began"));
+    CHECK_EQ(W.smtp.log_len, 0u);
+    stub_done();
+}
+
+// Ctrl-C while the server is silent in the clear, at any step: not sent, the draft as it was.
+TEST(ctrl_c_before_tls) {
+    unsigned in_clear = 0;
+    for (unsigned steps = 1; steps < 40; steps++) {
+        world_starttls();
+        W.clear_go = NULL;
+        const char *yes[] = {"yes"};
+        stub_answers(1, yes);
+        const char *const argv[] = {"mail", "send", ACCOUNT, "hello"};
+        CHECK(stub_mail_cancel(steps, 4, argv));
+        in_clear += W.clear_sent_len == strlen(CLEAR_LINES);
+        CHECK_EQ(W.smtp.messages, 0u);
+        CHECK(exists_file(DRAFTS "/hello") && !exists_file(DRAFTS "/hello.maybe"));
+        CHECK_EQ(W.tls_up, 0);
+        CHECK_EQ(heap_tag_used(HEAP_MAIL), 0);
+        stub_done();
+    }
+    CHECK(in_clear > 5);
 }
 
 // One question at a time (users.md §8.1): `mail add` and `mail remove` keep one question's state
@@ -4593,6 +4625,8 @@ TEST_MAIN(
     FREED(RUN(starttls_refused_saves_nothing));
     FREED(RUN(a_send_with_starttls));
     FREED(RUN(a_send_without_the_offer_of_tls));
+    FREED(RUN(the_server_leaves_before_tls));
+    FREED(RUN(ctrl_c_before_tls));
     FREED(RUN(add_keeps_the_mailboxs_stamp_whole));
     FREED(RUN(a_second_add_is_refused_while_the_first_is_asking));
     FREED(RUN(a_second_remove_is_refused_while_the_first_is_asking));

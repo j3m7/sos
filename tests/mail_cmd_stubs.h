@@ -50,6 +50,7 @@ typedef struct {
     // Before TLS, with clear_first: the answers to EHLO and STARTTLS (NULL: silence, and the
     // connection times out), and every byte the client sent there.
     const char *clear_caps, *clear_go;
+    bool clear_close;               // the server closes instead of answering EHLO
     char clear_sent[256];
     size_t clear_sent_len;
     unsigned imap_opens, smtp_opens;

@@ -2088,9 +2088,10 @@ static bool accounts_step(shell_t *sh, void *arg, bool cancel) {
         char pw[MAIL_PASSWORD_MAX + 1];
         const char *closed = mailkey_open(&j->a, pw, sizeof(pw));  // does it open? never shown
         keyprov_wipe(pw, sizeof(pw));
-        shell_printf(sh, "%-16s  %s:%u  smtp %s:%u%s  user %s  from %s  keep %u  sent %s%s\n", label,
-                     j->a.host, (unsigned)j->a.port, j->a.smtp, (unsigned)j->a.smtp_port,
-                     j->a.smtp_starttls ? " starttls" : "", j->a.user, j->a.from, j->a.cap, j->a.sent_append ? "append" : "server",
+        shell_printf(sh, "%-16s  %s:%u  smtp %s:%u%s  user %s  from %s  keep %u  sent %s%s\n",
+                     label, j->a.host, (unsigned)j->a.port, j->a.smtp, (unsigned)j->a.smtp_port,
+                     j->a.smtp_starttls ? " starttls" : "", j->a.user, j->a.from, j->a.cap,
+                     j->a.sent_append ? "append" : "server",
                      closed ? "  (password won't open: add the account again)" : "");
     }
     shell_job_ready(sh);

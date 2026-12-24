@@ -398,8 +398,8 @@ the handshake.
 
 ## `smtp.c`, `smtp_reply.c`: sending (pure C, host tested, fuzzed; phase 4a)
 
-One SMTP submission session (docs/design/email-send.md §5.1) over `mail_io_t`, implicit TLS on
-465 on the board, `tests/smtp_fake_server.c` in `test_smtp`.
+One SMTP submission session (docs/design/email-send.md §5.1) over `mail_io_t`, TLS on the
+board (from the start on 465, or after `starttls.c`'s part on 587), `tests/smtp_fake_server.c` in `test_smtp`.
 - **Login:** greeting, `EHLO [127.0.0.1]` (once more with the From domain on a 501), then
   `AUTH PLAIN` with the initial response, or `AUTH LOGIN`.
 - **Each message:** `MAIL FROM` (with `SIZE=` when offered), `RCPT TO` for each address, `DATA`,

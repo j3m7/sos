@@ -46,7 +46,8 @@ tls_state_t smtp_conn_poll(tls_conn_t *c, starttls_t **clear) {
             tls_clear_fail(c, starttls_error(*clear));  // unless the connection failed first
         smtp_conn_drop(clear);                  // before the handshake, which needs the room
         if (s == STARTTLS_GO)
-            (void)tls_start_tls(c);             // refused: the connection says why
+            // The hello goes out now, the rest on the next step. Refused: the connection says why.
+            return tls_start_tls(c) ? TLS_HANDSHAKE : tls_poll(c);
         return tls_poll(c);
     }
     if (*clear)

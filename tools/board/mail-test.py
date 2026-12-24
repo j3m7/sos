@@ -1033,7 +1033,8 @@ def console_steps(ch, run, a, cfg):
         run.check("mail check", "logged in to" in out and "and out again" in out)
         run.check("mail check logs in to SMTP too",
                   "(SMTP)..." in out
-                  and re.search(r"logged in to \S+ and smtp\.\S+ as", out) is not None)
+                  and re.search(r"logged in to \S+ and "
+                                + (re.escape(SMTP["host"]) or r"smtp\.\S+") + " as", out) is not None)
     run.check("mail check shows no password", not run.leaks(out))
 
     if a.folders:

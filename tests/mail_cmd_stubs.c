@@ -32,6 +32,7 @@
 #include "mail/reader.h"
 #include "time/timesync.h"
 #include "tls/tls.h"
+#include "tls/tls_errtext.h"
 #include "shell_nth_stub.h"
 
 stub_world_t W;
@@ -591,6 +592,7 @@ void stub_reset(void) {
     W.imap_opens = W.smtp_opens = 0;
     W.clear_caps = "250-smtp.example.com\r\n250 STARTTLS\r\n";
     W.clear_go = "220 go\r\n";
+    W.clear_close = false;
     memset(W.clear_sent, 0, sizeof(W.clear_sent));
     W.clear_sent_len = 0;
     W.imap_fail_connect = W.smtp_fail_connect = false;
@@ -930,7 +932,7 @@ struct tls_conn {
     bool clear;                         // TLS_CLEAR
     const char *say;                    // what the server says there, until it has been read
     unsigned quiet;                     // polls with nothing said
-    char why[128];
+    char why[TLS_ERROR_MAX];
 };
 
 tls_conn_t *tls_open(const char *host, uint16_t port, const char *alpn, uint32_t timeout_ms,
@@ -978,6 +980,10 @@ int tls_clear_read(tls_conn_t *c, void *buf, size_t len) {
     if (!c->clear || c->fail)
         return -1;
     size_t n = c->say ? strlen(c->say) : 0;
+    if (!n && W.clear_close && W.clear_sent_len) {
+        tls_clear_fail(c, "the server closed the connection before TLS began");
+        return -1;
+    }
     if (n > len)
         n = len;
     if (n) {
@@ -995,7 +1001,7 @@ int tls_clear_write(tls_conn_t *c, const void *buf, size_t len) {
     if (len > 8 && !memcmp(buf, "STARTTLS", 8))
         c->say = W.clear_go;
     else
-        c->say = W.clear_caps;
+        c->say = W.clear_close ? NULL : W.clear_caps;
     return (int)len;
 }
 

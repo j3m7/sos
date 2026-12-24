@@ -9,7 +9,7 @@
 
 // A connection's error text is kept in this many bytes (tls.c): the words below are written to
 // fit after "TLS handshake: ", with the error number.
-#define TLS_ERROR_MAX 96
+#define TLS_ERROR_MAX 192         // a mail server's refusal of STARTTLS is a sentence or two
 
 // What a failed wolfSSL call is reported as (tls.c's wolf_error()). Pure C over wolfSSL's error
 // and alert numbers, host tested (tests/test_tls_yield.c).
