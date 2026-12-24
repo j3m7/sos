@@ -1872,7 +1872,7 @@ add_test(NAME mailbox COMMAND test_mailbox)
 set(MAIL_READER_SOURCES test_mail_reader.c stub_version.c ${SOS_ROOT}/src/core/version_text.c
     ${SOS_ROOT}/src/mail/reader.c ${SOS_ROOT}/src/mail/mailbox.c ${SOS_ROOT}/src/mail/change.c
     ${SOS_ROOT}/src/mail/state.c ${SOS_ROOT}/src/mail/maildir.c ${SOS_ROOT}/src/mail/folder.c
-    ${SOS_ROOT}/src/mail/folderlist.c
+    ${SOS_ROOT}/src/mail/folderlist.c ${SOS_ROOT}/src/mail/browse.c
     ${SOS_ROOT}/src/mail/mutf7.c ${SOS_ROOT}/src/mail/mail_read.c ${SOS_ROOT}/src/mail/mime_view.c
     ${SOS_ROOT}/src/mail/mime_parse.c ${SOS_ROOT}/src/mail/mime_html.c ${MAIL_SUMMARY_SOURCES}
     ${SOS_ROOT}/src/files/stage.c

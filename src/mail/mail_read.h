@@ -20,16 +20,27 @@
 #include "shell/shell.h"
 
 // The account's saved folder list (folderlist.h), read as `who`: NULL when there is none, it
-// breaks a rule, can't be read, or there is no memory for it (12 KB while it is held; give it back
+// breaks a rule, can't be read, or there is no memory for it (13 KB while it is held; give it back
 // with heap_release(HEAP_MAIL, ...)).
+#define MAIL_FLIST_SHOWN_MAX (255 * 3 + 1)       // a name decoded to UTF-8
 typedef struct {
     fs_file_t f;                                // open only while it is read
     int n;
     bool more;                                  // the server has folders not in it
+    char shown[MAIL_FLIST_SHOWN_MAX];           // a lookup's scratch, off its callers' stack
     mail_flist_item_t item[MAIL_FLIST_MAX];
     char text[MAIL_FLIST_FILE_MAX];             // the file's bytes: the items' names are in it
 } mail_flist_t;
 mail_flist_t *mail_flist_load(const fs_cred_t *who, const mail_ref_t *ref);
+
+// What the saved list says of the folder with this card name ("" is INBOX, always known).
+typedef enum {
+    MAIL_FOLDER_UNKNOWN,                        // no list, or one that isn't whole and hasn't it
+    MAIL_FOLDER_LISTED,
+    MAIL_FOLDER_GONE,                           // a whole list hasn't it: the server has it no more
+} mail_standing_t;
+mail_standing_t mail_folder_standing(const fs_cred_t *who, const mail_ref_t *ref,
+                                     const char *mapped);
 
 // Where a folder is, as `mail list` finds it (the mail reader opens a folder the same way): from
 // what the user typed (INBOX, the server's name in modified UTF-7, or the name as shown; by the

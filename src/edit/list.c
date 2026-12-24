@@ -62,6 +62,15 @@ void list_message(list_t *l, const char *msg) {
         changed(l);
 }
 
+void list_set_title(list_t *l, const char *title) {
+    char now[sizeof(l->title)];
+    utf8_copy(now, sizeof(now), title);
+    if (strcmp(now, l->title)) {
+        strcpy(l->title, now);
+        changed(l);
+    }
+}
+
 void list_set_status(list_t *l, const char *text) {
     char now[sizeof(l->status)];
     utf8_copy(now, sizeof(now), text ? text : "");

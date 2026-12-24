@@ -27,6 +27,11 @@
 // session ends, Ctrl-C, the card pulled) is given up with mail_send_drop(), so nothing is left
 // built or half sent.
 //
+// `c` lists the account's folders (browse.h) over the list; Enter there points the open list at
+// the folder (switch_to()), into the same memory, and `$` syncs it besides. From then on the folder
+// goes by the server's name, which every command the reader runs looks up by the saved folder list
+// (mail_folder_resolve()). `h` opens a page of the keys, over the list or over a message.
+//
 // The card: the reader remembers files_card_last() at open. Unmounted (sdcard_mounted() false),
 // it keeps showing the rows it has and says so; mounted again as another card it closes, saying
 // "the card changed". The two are told apart because files_card_changed() is true for both.
@@ -51,6 +56,7 @@
 #include "files/sdcard.h"
 #include "fs/fs.h"
 #include "mail/account.h"
+#include "mail/browse.h"
 #include "mail/change.h"
 #include "mail/folder.h"
 #include "mail/imap.h"
@@ -68,6 +74,7 @@
 
 #define CTRL_C        0x03
 #define READER_SRAM   (12u << 10)   // the host, the list and this block: internal RAM (design §6)
+#define BROWSER_SRAM  (3u << 10)    // the browser's list view
 #define READ_CAPTURE  1024          // the render's words, if it fails: one line
 #define SYNC_CAPTURE  4096          // a one-folder sync's report: about 2 KB at most (design §4)
 #define MOVE_CAPTURE  1024          // a move's one line
@@ -107,8 +114,13 @@ static fshost_t *reader_host(void) {
 #define WAIT_ASK "a message is ready to send: answer its question first"
 
 // The program's own keys in the list: the keys string (fslist_new()'s, in build()), and these.
+#define LIST_KEYS "dNFus$rgmch?"
 static const int codes_first[] = {'\t', KEY_RIGHT, CTRL_C, 0};
 static const int codes_over[] = {'\t', KEY_RIGHT, KEY_LEFT, CTRL_C, 0};   // Left is back, as q
+
+// A folder the card has and the server hasn't (the saved list is whole and doesn't name it).
+#define NOT_ON_SERVER "the server doesn't have this folder any more: it can only be read"
+#define NOT_LISTED    "not in the server's folder list: sync INBOX first"
 
 // change.c's refusals that mean the list is out of date (change.h).
 #define WHY_GONE  "no such message here"
@@ -133,6 +145,10 @@ typedef struct {
     mail_ref_t ref;                 // whose it is, and the owner's credential for every file call
     char shown[TITLE_MAX + 1];      // the folder as the user typed it (INBOX), cut for the title
     char folder[IMAP_TOKEN_MAX + 1];    // ... whole, for the sync and the move ("": INBOX)
+    char mapped[MAIL_FOLDER_MAX + 1];   // its card name ("": INBOX, or not known yet)
+    mail_standing_t standing;       // what the saved folder list says of it
+    bool browsed;                   // it was picked in the browser: its name may be the card's only
+    browse_t *browse;               // the folder browser's, while it is on top
     char title[TITLE_MAX + 1];      // "<account> <folder>"
     char empty[2][96];              // what the list says with no rows: two, as it keeps the pointer
     unsigned empty_cur;
@@ -323,6 +339,10 @@ static void show_status(reader_t *r, list_t *l) {
         words = "sending: Ctrl-C stops it";
     else if (row != LIST_NO_ROW && unavailable(r, row))
         words = unavailable(r, row);
+    else if (mailbox_unread(r->mb)) {
+        snprintf(progress, sizeof(progress), "%zu unread", mailbox_unread(r->mb));
+        words = progress;
+    }
     list_set_status(l, words);
 }
 
@@ -393,6 +413,8 @@ static void writing_done(fshost_t *h, reader_t *r, job_t was, const char *text, 
                          bool failed);
 static void writing_stopped(fshost_t *h, reader_t *r, job_t was);
 static void drop_question(reader_t *r);
+static void show_keys(fshost_t *h);
+static void open_browser(fshost_t *h, reader_t *r);
 
 // A change key for message `uid`: the design's words for a marked or due row, the question for a
 // delete in Trash or a move's folder, else the change.
@@ -414,6 +436,10 @@ static void act(fshost_t *h, reader_t *r, int key, uint32_t uid) {
     }
     if (key == 'u' && !deleted) {
         list_message(l, "that message isn't marked deleted");
+        return;
+    }
+    if (r->standing == MAIL_FOLDER_GONE && (key == 'd' || key == 's' || key == 'N' || key == 'F')) {
+        list_message(l, NOT_ON_SERVER);     // no sync could send it, and this may be the only copy
         return;
     }
     if (key == 's') {
@@ -472,8 +498,15 @@ static void retarget(reader_t *r) {
     char mapped[MAIL_FOLDER_MAX + 1], state[MAIL_SYNC_PATH_MAX], maildir[MAIL_SYNC_PATH_MAX];
     if (mail_folder_resolve(r->ref.who, &r->ref, r->folder, mapped, sizeof(mapped), state,
                             sizeof(state)) &&
-        mail_folder_maildir(&r->ref, mapped, maildir, sizeof(maildir)))
+        mail_folder_maildir(&r->ref, mapped, maildir, sizeof(maildir))) {
         mailbox_retarget(r->mb, maildir, state);
+        snprintf(r->mapped, sizeof(r->mapped), "%s", mapped);
+    }
+}
+
+// What the saved folder list says of the folder, now that a sync may have written it.
+static void look_up(reader_t *r) {
+    r->standing = mail_folder_standing(r->ref.who, &r->ref, r->mapped);
 }
 
 // The folder's state again, and the list: new mail on top with the cursor and its screen row kept
@@ -497,6 +530,7 @@ static bool reload_after(fshost_t *h, reader_t *r, bool sync) {
     if (sync) {
         r->syncs = mail_sync_count();
         retarget(r);
+        look_up(r);
         mailbox_drop_summaries(r->mb);
     }
     refresh(r);
@@ -561,6 +595,10 @@ static void sync_job(shell_t *sh, void *arg) {
 static void start_sync(fshost_t *h, reader_t *r) {
     if (!card_ready(h, r))
         return;
+    if (r->browsed && r->standing != MAIL_FOLDER_LISTED) {
+        list_message(fslist_list(r->view), NOT_LISTED);
+        return;
+    }
     if (r->syncs != mail_sync_count())      // another shell's, not read yet ($ from a message)
         r->tell = true;
     r->syncs_before = mail_sync_count();
@@ -696,6 +734,72 @@ static void render_job(shell_t *sh, void *arg) {
     mime_view_render(sh, "mail read", r->msg_path, r->view_path, r->render_flags, rendered, r);
 }
 
+// `h`: the keys, a page of fixed lines over the list or a message. Whatever leaves it goes back.
+static const char *const key_lines[] = {
+    "In the list of messages",
+    "  Enter, Right   read the message",
+    "  d, u           delete it; undelete it",
+    "  N, F           mark it unread or read; flag or unflag it",
+    "  s              move it to another folder",
+    "  r, g, m        reply; reply to everyone; write a new message",
+    "  $              sync this folder with the server (Ctrl-C stops it)",
+    "  c              the other folders",
+    "  Tab            the next unread message",
+    "  /, n           search the rows; search again",
+    "  j, k, Space, b, Home, End, <number> Enter   move about",
+    "  q              leave",
+    "",
+    "In a message",
+    "  Space, b, j, k, /   page, scroll, find",
+    "  J, K           the next and the previous message",
+    "  d N F s r g m $ c   as in the list",
+    "  Left, q        back to the list",
+    "",
+    "In the folders",
+    "  Enter, Right   open the folder",
+    "  $              open it and sync it",
+    "  Left, q        back",
+};
+
+static size_t keys_count(void *ctx) {
+    (void)ctx;
+    return sizeof(key_lines) / sizeof(key_lines[0]);
+}
+
+static void keys_row(void *ctx, size_t i, char *out, size_t cap, size_t cols) {
+    (void)ctx;
+    (void)cols;
+    snprintf(out, cap, "%s", key_lines[i]);
+}
+
+static void keys_open(fshost_t *h, fslist_t *v, void *arg, size_t i) {
+    (void)v;
+    (void)arg;
+    (void)i;
+    fshost_close(h, 0);
+}
+
+static void keys_key(fshost_t *h, fslist_t *v, void *arg, int key, size_t i, bool tagged) {
+    (void)key;
+    (void)tagged;
+    keys_open(h, v, arg, i);
+}
+
+static const fslist_client_t keys_client = {.open = keys_open, .key = keys_key};
+static const int keys_codes[] = {KEY_LEFT, CTRL_C, 0};
+
+static void show_keys(fshost_t *h) {
+    list_source_t src = {.count = keys_count, .row = keys_row};
+    fslist_t *v = fslist_new(&keys_client, NULL, "mail keys (q goes back)", src, "h?");
+    if (!v) {
+        fshost_message(h, "out of memory");
+        return;
+    }
+    list_bind(fslist_list(v), keys_codes);
+    if (!fslist_show(v, h))                     // a full stack: the host has said so
+        fslist_discard(v);
+}
+
 // Left, and the keys the list acts on: the pager's client closes the view with the key as the
 // result (design §5), and it says the reader's keys for `h`. `u` is the pager's own (a message
 // that is open is not deleted).
@@ -710,6 +814,7 @@ static bool pager_key(fshost_t *h, void *arg, int key) {
     case 'g':
     case 'm':
     case '$':
+    case 'c':
     case 'J':
     case 'K':
         fshost_close(h, key);
@@ -719,8 +824,7 @@ static bool pager_key(fshost_t *h, void *arg, int key) {
         return true;
     case 'h':
     case '?':                           // the pager's help says `d` pages: here it deletes
-        fshost_message(h, "r reply, g all, m new, d del, N unread, F flag, s move, $ sync, "
-                          "J/K msg, q back");
+        show_keys(h);
         return true;
     default:
         return false;
@@ -831,7 +935,8 @@ static void read_message(fshost_t *h, reader_t *r, size_t row) {
     }
     bool header_only = mailbox_header_only(r->mb, row);
     r->note[0] = '\0';
-    if (!(mailbox_flags(r->mb, row) & IMAP_FLAG_SEEN) && !header_only) {
+    if (!(mailbox_flags(r->mb, row) & IMAP_FLAG_SEEN) && !header_only &&
+        r->standing != MAIL_FOLDER_GONE) {
         mail_change_t c = change_of(r);
         const char *refused = mail_change_flag(&c, uid, IMAP_FLAG_SEEN, true);
         if (refused && (!strcmp(refused, WHY_GONE) || !strcmp(refused, WHY_RESET))) {
@@ -1342,6 +1447,174 @@ static void writing_stopped(fshost_t *h, reader_t *r, job_t was) {
     }
 }
 
+// --- the folder browser: c -----------------------------------------------------------------------
+
+// The reader's names for a folder: `folder` for the commands ("": INBOX), `shown` for the user.
+static void set_names(reader_t *r, const char *folder, const char *shown) {
+    char both[MAIL_SPEC_MAX + 1 + 2 * TITLE_MAX];
+    snprintf(r->folder, sizeof(r->folder), "%s", folder);
+    cut_copy(r->shown, sizeof(r->shown), shown);
+    snprintf(both, sizeof(both), "%s %s", r->account, r->shown);
+    cut_copy(r->title, sizeof(r->title), both);
+}
+
+// The open list turned to another folder, in the same memory: its rows, its names, and the
+// reader's own notes from the start. NULL, or why not, with nothing changed. `listed`: the server's
+// list has it. On its own frame (noinline), with its paths.
+static __attribute__((noinline)) const char *switch_to(reader_t *r, const char *folder,
+                                                       const char *shown, const char *mapped,
+                                                       bool listed) {
+    char state[MAIL_SYNC_PATH_MAX], maildir[MAIL_SYNC_PATH_MAX], found[MAIL_FOLDER_MAX + 1];
+    if (folder[0] && !mapped[0])
+        return "that folder's name can't be kept on the card";
+    if (strlen(folder) > IMAP_TOKEN_MAX ||
+        !mail_folder_maildir(&r->ref, mapped, maildir, sizeof(maildir)) ||
+        !mail_path_folder(&r->ref, mapped, NULL, 0, state, sizeof(state)))
+        return "the folder's name is too long";
+    // A folder the list hasn't goes by its name as shown, which must find it and no other: every
+    // command the reader runs looks it up again. (The state file is then the same one.)
+    if (!listed && (!mail_folder_resolve(r->ref.who, &r->ref, folder, found, sizeof(found), state,
+                                         sizeof(state)) ||
+                    strcmp(found, mapped) != 0))
+        return "its name can't be told from another folder's";
+    if (mailbox_retarget(r->mb, maildir, state) == MAILBOX_BAD_PATH)
+        return "the folder's name is too long";
+    list_t *l = fslist_list(r->view);
+    snprintf(r->mapped, sizeof(r->mapped), "%s", mapped);
+    set_names(r, folder, shown);
+    list_set_title(l, r->title);
+    r->browsed = true;
+    look_up(r);
+    r->syncs = mail_sync_count();
+    r->stale = r->window_failed = false;
+    r->read_uid = r->ask_uid = r->ask_uv = r->reply_uid = 0;
+    mark_told(r);
+    set_empty(r);
+    r->empty_at = shell_now_us() + EMPTY_RETRY_US;
+    list_changed(l, LIST_KEEP);
+    list_goto(l, mailbox_first_unread(r->mb));
+    return NULL;
+}
+
+static size_t browser_count(void *ctx) {
+    return browse_rows(((reader_t *)ctx)->browse);
+}
+
+static void browser_row(void *ctx, size_t i, char *out, size_t cap, size_t cols) {
+    browse_text(((reader_t *)ctx)->browse, i, out, cap, cols);
+}
+
+static unsigned browser_attr(void *ctx, size_t i) {
+    return browse_unread(((reader_t *)ctx)->browse, i) ? LIST_BOLD : 0;
+}
+
+// The browser's folder i, opened in the list below; `sync`: and synced.
+static void browser_pick(fshost_t *h, fslist_t *v, reader_t *r, size_t i, bool sync) {
+    list_t *l = fslist_list(v);
+    char folder[IMAP_TOKEN_MAX + 1], shown[2 * TITLE_MAX], mapped[MAIL_FOLDER_MAX + 1];
+    if (card_of(r) == CARD_UNMOUNTED) {
+        list_message(l, "the card isn't mounted (sd mount)");
+        return;
+    }
+    if (card_of(r) == CARD_OTHER) {
+        fshost_close(h, 0);                     // the reader under it says so and closes
+        return;
+    }
+    if (sync && !browse_listed(r->browse, i)) {
+        list_message(l, NOT_LISTED);
+        return;
+    }
+    browse_folder(r->browse, i, folder, sizeof(folder), mapped, sizeof(mapped));
+    browse_shown(r->browse, i, shown, sizeof(shown));
+    // The folder already open keeps its place, unless it was opened by a name no sync knows.
+    if (strcmp(mapped, r->mapped) != 0 || (folder[0] && !mapped[0]) || !folder[0] != !r->folder[0] ||
+        (browse_listed(r->browse, i) && r->standing != MAIL_FOLDER_LISTED)) {
+        const char *why = switch_to(r, folder, shown, mapped, browse_listed(r->browse, i));
+        if (why) {
+            list_message(l, why);
+            return;
+        }
+    }
+    fshost_close(h, sync ? '$' : 0);
+}
+
+static void browser_open(fshost_t *h, fslist_t *v, void *arg, size_t i) {
+    browser_pick(h, v, arg, i, false);
+}
+
+static void browser_key(fshost_t *h, fslist_t *v, void *arg, int key, size_t i, bool tagged) {
+    list_t *l = fslist_list(v);
+    if (key == KEY_LEFT || key == CTRL_C)
+        fshost_close(h, 0);
+    else if (key == 'h' || key == '?')
+        list_message(l, "Enter opens the folder, $ opens and syncs it, / finds, q back");
+    else if (!tagged && i != LIST_NO_ROW)
+        browser_pick(h, v, arg, i, key == '$');
+}
+
+// A folder counted a step, so the names show at once and their numbers follow.
+static uint64_t browser_step(fshost_t *h, fslist_t *v, void *arg) {
+    reader_t *r = arg;
+    list_t *l = fslist_list(v);
+    card_state_t card = card_of(r);
+    if (card == CARD_OTHER) {
+        fshost_close(h, 0);
+        return FSHOST_NOW;
+    }
+    list_set_status(l, card == CARD_UNMOUNTED ? "the card isn't mounted" : "unread, total here");
+    if (card != CARD_SAME || !browse_count(r->browse))
+        return FSHOST_NONE;
+    list_redraw(l);
+    return FSHOST_NOW;
+}
+
+static void browser_closed(void *arg, bool cancelled) {
+    reader_t *r = arg;
+    (void)cancelled;
+    browse_close(r->browse);
+    r->browse = NULL;
+}
+
+static const fslist_client_t browser_client = {
+    .open = browser_open,
+    .key = browser_key,
+    .step = browser_step,
+    .closed = browser_closed,
+};
+
+static const int browser_codes[] = {KEY_RIGHT, KEY_LEFT, CTRL_C, 0};
+
+static void open_browser(fshost_t *h, reader_t *r) {
+    list_t *l = fslist_list(r->view);
+    char why[160];
+    if (!card_ready(h, r))
+        return;
+    if (mail_admission(browse_open_need() + BROWSER_SRAM, 0, "to list the folders", why,
+                       sizeof(why))) {
+        list_message(l, why);
+        return;
+    }
+    r->browse = browse_open(&r->ref);
+    list_source_t src = {.count = browser_count, .row = browser_row, .attr = browser_attr,
+                         .ctx = r};
+    char title[TITLE_MAX + 1];
+    snprintf(title, sizeof(title), "%.30s folders", r->account);
+    fslist_t *v = r->browse ? fslist_new(&browser_client, r, title, src, "$h?") : NULL;
+    if (!v) {
+        list_message(l, "out of memory");
+        browser_closed(r, false);
+        return;
+    }
+    list_bind(fslist_list(v), browser_codes);
+    list_goto(fslist_list(v), browse_find(r->browse, r->mapped));
+    if (browse_cut(r->browse))
+        list_message(fslist_list(v), "more folders are on the card than this list holds");
+    if (!fslist_show(v, h)) {                   // a full stack: the host has said so
+        fslist_discard(v);
+        browser_closed(r, false);
+    }
+}
+
 // --- the list's client ---------------------------------------------------------------------------
 
 static void client_open(fshost_t *h, fslist_t *v, void *arg, size_t i) {
@@ -1373,8 +1646,9 @@ static void client_key(fshost_t *h, fslist_t *v, void *arg, int key, size_t i, b
     } else if (key == '\t') {
         next_unread(r, l);
     } else if (key == 'h' || key == '?') {
-        list_message(l, "Enter read, d/u delete, N unread, F flag, s move, r/g/m write, $ sync, "
-                        "q quit");
+        show_keys(h);
+    } else if (key == 'c') {
+        open_browser(h, r);
     } else if (key == '$') {
         start_sync(h, r);
     } else if (key == 'm') {
@@ -1467,6 +1741,8 @@ static void client_result(fshost_t *h, fslist_t *v, void *arg, int result) {
         start_compose(h, r);
     } else if (result == '$') {
         start_sync(h, r);
+    } else if (result == 'c') {
+        open_browser(h, r);
     } else if (result)
         act(h, r, result, r->read_uid);
 }
@@ -1586,12 +1862,9 @@ static reader_t *build(shell_t *sh, const char *account, const char *folder, boo
     r->card = files_card_last();
     snprintf(r->account, sizeof(r->account), "%s", account);
     r->ref = ref;
-    cut_copy(r->shown, sizeof(r->shown), folder ? folder : "INBOX");
-    if (!inbox)
-        snprintf(r->folder, sizeof(r->folder), "%s", folder);
-    char both[MAIL_SPEC_MAX + 1 + 2 * TITLE_MAX];
-    snprintf(both, sizeof(both), "%s %s", account, r->shown);
-    cut_copy(r->title, sizeof(r->title), both);
+    set_names(r, inbox ? "" : folder, folder ? folder : "INBOX");
+    snprintf(r->mapped, sizeof(r->mapped), "%s", mapped);
+    look_up(r);
     r->syncs = mail_sync_count();
     mailbox_result_t m = mailbox_open(&r->mb, who, maildir, state, reader_keep());
     if (m == MAILBOX_NO_MEMORY || m == MAILBOX_BAD_PATH) {
@@ -1603,7 +1876,7 @@ static reader_t *build(shell_t *sh, const char *account, const char *folder, boo
     mark_told(r);
     list_source_t src = {.count = src_count, .row = src_row, .attr = src_attr,
                          .window = src_window, .ctx = r};
-    r->view = fslist_new(&reader_client, r, r->title, src, "dNFus$rgmh?");
+    r->view = fslist_new(&reader_client, r, r->title, src, LIST_KEYS);
     if (!r->view) {
         snprintf(why, cap, "out of memory");
         free_reader(r);

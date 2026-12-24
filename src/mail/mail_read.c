@@ -91,6 +91,29 @@ mail_flist_t *mail_flist_load(const fs_cred_t *who, const mail_ref_t *ref) {
     return l;
 }
 
+__attribute__((noinline)) mail_standing_t mail_folder_standing(const fs_cred_t *who,
+                                                               const mail_ref_t *ref,
+                                                               const char *mapped) {
+    if (!mapped[0])
+        return MAIL_FOLDER_LISTED;
+    mail_flist_t *l = mail_flist_load(who, ref);
+    if (!l)
+        return MAIL_FOLDER_UNKNOWN;
+    mail_standing_t is = l->more ? MAIL_FOLDER_UNKNOWN : MAIL_FOLDER_GONE;
+    char one[MAIL_FOLDER_MAX + 1];
+    for (int i = 0; i < l->n; i++) {
+        const mail_flist_item_t *it = &l->item[i];
+        if (!(it->attrs & (IMAP_LIST_NOSELECT | IMAP_LIST_NONEXISTENT)) &&
+            !mail_folder_map(l->text + it->off, it->len, it->delim, one, sizeof(one)) &&
+            !strcmp(one, mapped)) {
+            is = MAIL_FOLDER_LISTED;
+            break;
+        }
+    }
+    heap_release(HEAP_MAIL, l);
+    return is;
+}
+
 // The card name of the folder the server's saved list calls `folder`, or shows so: the one place
 // the server's own delimiter is known. The server's name first, as a shown one may be another's.
 // False if the list doesn't have it (or there is none); true with mapped "" if the card can't keep
@@ -106,9 +129,9 @@ static __attribute__((noinline)) bool listed(const fs_cred_t *who, const mail_re
         if (l->item[i].len == len && !memcmp(l->text + l->item[i].off, folder, len))
             at = i;
     for (int i = 0; i < l->n && at < 0; i++) {
-        char shown[IMAP_TOKEN_MAX * 3 + 1];
-        if (mail_folder_display(l->text + l->item[i].off, l->item[i].len, shown, sizeof(shown)) &&
-            !strcmp(shown, folder))
+        if (mail_folder_display(l->text + l->item[i].off, l->item[i].len, l->shown,
+                                sizeof(l->shown)) &&
+            !strcmp(l->shown, folder))
             at = i;
     }
     if (at >= 0 && mail_folder_map(l->text + l->item[at].off, l->item[at].len, l->item[at].delim,
