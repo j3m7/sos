@@ -275,7 +275,7 @@ TEST(lengths_are_only_hints) {
     PRINTS(LEN("9", "2") "import array\nprint(bytearray(L()), array.array('i', L()))", "bytearray(b'AA') array('i', [65, 65])\n");
     PRINTS("def f(*a): print(len(a))\n" LEN("-390", "60") "f(*L(), *[1] * 400)", "460\n");
     PRINTS("class G:\n def keys(s): return ['k%d' % i for i in range(15)]\n def __getitem__(s, k): return 1\n"
-           "def f(**k): print(len(k))\nf(**G(), **{'z%d' % i: i for i in range(500)})", "515\n");
+           "def f(**k): print(len(k))\nf(**G(), **{'z%d' % i: i for i in range(500)})\nf(**G(), x=1, y=2)", "515\n17\n");
 }
 
 // A container changed by the code of its own items, while C is walking it.

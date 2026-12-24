@@ -1792,6 +1792,7 @@ that way too; both then use the limits of 32 bits. It needs the 32-bit C library
 `just test` nor CI does this: they need no such package.
 
 ```sh
+tools/build-dir.sh build-fuzz32
 cmake -G Ninja -S tests -B build-fuzz32 -DCMAKE_C_COMPILER=clang -DSOS_FUZZ=ON \
       -DCMAKE_C_FLAGS=-m32 -DCMAKE_ASM_FLAGS=-m32 -DCMAKE_EXE_LINKER_FLAGS=-m32
 cmake --build build-fuzz32 --target test_py_run replay_python fuzz_python

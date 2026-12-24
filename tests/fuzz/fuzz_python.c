@@ -161,7 +161,7 @@ static const char *const uses[] = {
     "$.center(#)", "$.encode()", "$.decode()", "$.splitlines()", "$.startswith($, #)", "$.partition($)", "$.strip($)",
     "$.read(#)", "$.write($)", "$.seek(#)", "$.seek(#, #)", "$.readinto($, #)", "$.getvalue()", "$.close()",
     "$.readline()", "$.flush()", "$.to_bytes(#, 'big')", "int.from_bytes($, 'little')", "$.send($)", "$.throw($)",
-    "f(*$, *$)", "f(**$, **$)", "f(*$, z=$, **$)", "f(*$, *[1] * 40)", "heapq.heapify($)", "heapq.heappush($, $)",
+    "f(*$, *$)", "f(**$, **$)", "f(*$, **$, z=$)", "f(*$, *[1] * 40)", "heapq.heapify($)", "heapq.heappush($, $)",
     "heapq.heappop($)", "json.dumps($)", "json.loads($)", "json.load($)", "struct.pack('H3sf', $, $, $)",
     "struct.pack_into('HH', $, #, $, $)", "struct.unpack_from('HH', $, #)", "struct.unpack('4H', $)",
     "re.sub('(a)', $, 'abca')", "re.match('(a|b)*', $)", "$.match($)", "$.sub($, $)", "'%5s%r%d' % ($, $, $)",
