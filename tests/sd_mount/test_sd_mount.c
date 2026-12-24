@@ -1080,6 +1080,28 @@ TEST(a_recovery_that_meets_a_bad_block) {
     CHECK_GIVEN_UP();
 }
 
+// The message at a login (src/files/motd.c) from a card that failed after its mount: some reads, each
+// failing, in about a second altogether.
+static void short_wait_on(read_as_t as) {
+    plain_card();
+    run(BY_BOOT);
+    CHECK(result.mounted);
+    cfg.read_as = as;
+    cfg.all_bad = true;
+    pass_top();
+    t0_ns = now_ns;
+    static uint8_t buf[512];
+    sdcard_short_wait_begin();
+    for (uint32_t i = 0; i < 4; i++)
+        CHECK(!sdcard_volume_read(SB_SECTOR + 100 * (i + 1), 1, buf));
+    sdcard_short_wait_end();
+    CHECK(t_ms() < 1500);
+    CHECK(!expired);
+    CHECK_EQ(given_up, 1);              // and the log says so
+}
+TEST(a_short_wait_on_a_card_that_sends_no_data) { short_wait_on(READ_NO_TOKEN); }
+TEST(a_short_wait_on_a_card_busy_for_good) { short_wait_on(READ_BUSY); }
+
 int main(int argc, char **argv) {
     if (test_args(argc, argv))
         return 2;
@@ -1117,6 +1139,8 @@ int main(int argc, char **argv) {
     RUN(a_raw_job_on_a_failed_card_begins_in_time);
     RUN(another_card_put_in_after_a_failed_one_mounts);
     RUN(a_recovery_that_meets_a_bad_block);
+    RUN(a_short_wait_on_a_card_that_sends_no_data);
+    RUN(a_short_wait_on_a_card_busy_for_good);
     if (test_unknown_names())
         return 2;
     printf("%d checks, %d failed\n", test_checks, test_failures);

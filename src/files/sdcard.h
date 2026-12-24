@@ -45,6 +45,12 @@ fs_err_t sdcard_owners_user_added(uint16_t uid, const char *name);
 // Is a card mounted now? Never mounts one.
 bool sdcard_mounted(void);
 
+// Around a short read of the mounted card that nobody asked for (the message at a login): a card
+// that has failed keeps the caller about a second in all, not the driver's 2 s a wait and three
+// tries. Reads cut so fail as usual. Core 0, from the main loop; nothing else in between.
+void sdcard_short_wait_begin(void);
+void sdcard_short_wait_end(void);
+
 // What the card's file system holds back goes to the card (fs_sync_all(): over ext4 the open
 // group of writes, docs/design/ext4.md §16): the `sync` command, and `reboot` and `poweroff`
 // before they go on. Never mounts. NULL when it is there, or when there was nothing to do (no

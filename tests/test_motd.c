@@ -21,6 +21,18 @@ static bool card = true;
 bool sdcard_mounted(void) { return card; }
 uint32_t sdcard_generation(void) { return 1; }
 
+// The card is read inside the short wait, and nothing is printed in it.
+static bool short_wait;
+static unsigned short_waits;
+void sdcard_short_wait_begin(void) { CHECK(!short_wait); short_wait = true; short_waits++; }
+void sdcard_short_wait_end(void) { CHECK(short_wait); short_wait = false; }
+fs_err_t __real_fs_open(fs_file_t *f, const fs_cred_t *cred, const char *path, unsigned flags);
+fs_err_t __wrap_fs_open(fs_file_t *f, const fs_cred_t *cred, const char *path, unsigned flags);
+fs_err_t __wrap_fs_open(fs_file_t *f, const fs_cred_t *cred, const char *path, unsigned flags) {
+    CHECK(short_wait || (flags & FS_O_WRITE));
+    return __real_fs_open(f, cred, path, flags);
+}
+
 static const fs_cred_t alice = {.uid = 1000, .gid = 1000};
 static const fs_cred_t *who;
 const fs_cred_t *files_cred(const shell_t *sh) { (void)sh; return who; }
@@ -29,6 +41,7 @@ static char out[4096];
 static size_t out_len;
 void shell_write(shell_t *sh, const char *buf, size_t len) {
     (void)sh;
+    CHECK(!short_wait);
     CHECK(out_len + len < sizeof(out));
     memcpy(out + out_len, buf, len);
     out_len += len;
@@ -42,7 +55,8 @@ void shell_printf(shell_t *sh, const char *fmt, ...) {
     va_end(ap);
     shell_write(sh, line, strlen(line));
 }
-void shell_term_flush(shell_t *sh) { (void)sh; }
+static unsigned flushes;
+void shell_term_flush(shell_t *sh) { (void)sh; flushes++; }
 
 #define CUT "[/var/conf/motd is cut here: 1024 bytes at most]\n"
 
@@ -65,12 +79,15 @@ static const char *shown(void) {
     out_len = 0;
     out[0] = '\0';
     motd_show(&sh);
+    CHECK(!short_wait);
     return out;
 }
 
 TEST(the_file_is_shown) {
     put("Back at noon.\nBe kind.\n", 23);
     CHECK(!strcmp(shown(), "Back at noon.\nBe kind.\n"));
+    CHECK_EQ(flushes, 1u);                              // half a character at the end shows
+    CHECK_EQ(short_waits, 1u);
     put("no newline", 10);                              // the prompt still starts a line
     CHECK(!strcmp(shown(), "no newline\n"));
 }
@@ -88,6 +105,15 @@ TEST(nothing_to_show_is_silent) {
     CHECK_EQ(fs_mkdir(&FS_SYSTEM, "/var/conf"), FS_OK);
     CHECK_EQ(fs_mkdir(&FS_SYSTEM, MOTD_PATH), FS_OK);
     CHECK(!strcmp(shown(), ""));                        // a directory by the name
+}
+
+TEST(a_file_being_written_is_not_waited_for) {
+    put("old\n", 4);
+    fs_file_t f;
+    CHECK_EQ(fs_open(&f, &FS_ROOT, MOTD_PATH, FS_O_WRITE), FS_OK);
+    CHECK(!strcmp(shown(), ""));
+    CHECK_EQ(fs_close(&f), FS_OK);
+    CHECK(!strcmp(shown(), "old\n"));
 }
 
 TEST(it_is_read_as_the_user) {
@@ -120,6 +146,7 @@ TEST(a_long_file_is_cut) {
 int main(void) {
     RUN(the_file_is_shown);
     RUN(nothing_to_show_is_silent);
+    RUN(a_file_being_written_is_not_waited_for);
     RUN(it_is_read_as_the_user);
     RUN(a_long_file_is_cut);
     printf("%d checks, %d failed\n", test_checks, test_failures);

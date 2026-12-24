@@ -24,12 +24,14 @@ void motd_show(shell_t *sh) {
         return;
     size_t len = 0;
     bool cut = false;
+    sdcard_short_wait_begin();
     if (fs_open(&m->f, files_cred(sh), MOTD_PATH, FS_O_READ) == FS_OK) {
         cut = fs_size(&m->f) > MOTD_MAX;
         if (fs_read(&m->f, m->text, MOTD_MAX, &len) != FS_OK)
             len = 0;
         fs_close(&m->f);
     }
+    sdcard_short_wait_end();
     if (len && cut) {
         size_t end = len;
         while (end && m->text[end - 1] != '\n')

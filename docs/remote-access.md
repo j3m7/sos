@@ -65,7 +65,7 @@ ssh <device-ip>
 
 Root can leave a message for whoever logs in, in `/var/conf/motd` on the card
 (`edit /var/conf/motd`; `rm` it to stop). It is shown after the greeting of an SSH login with a
-terminal and of a console login, not to `scp`, `sftp` or piped commands (`ssh -T`). It is plain
+terminal and of a console login with its password, not to `scp`, `sftp` or piped commands (`ssh -T`). It is plain
 text: escape sequences don't pass, so no colours. At most 1024 bytes are shown; a longer file is
 cut after its last whole line, with a note. Without a mounted card there is no message, and a
 file made unreadable for others (`chmod 0600`) is shown to root alone.
