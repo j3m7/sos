@@ -509,6 +509,13 @@ add_executable(test_box_check test_box_check.c ${SOS_ROOT}/src/native/box_check.
 target_include_directories(test_box_check PRIVATE ${SOS_ROOT}/src)
 add_test(NAME box_check COMMAND test_box_check)
 
+# src/native/calls.c: core 0's side of a native program's file calls (native.md §12), over the file layer's
+# backend in memory.
+add_executable(test_native_calls test_native_calls.c ${SOS_ROOT}/src/native/calls.c
+    ${SOS_ROOT}/src/files/path.c ${FS_MEM_SRC})
+target_include_directories(test_native_calls PRIVATE ${SOS_ROOT}/src)
+add_test(NAME native_calls COMMAND test_native_calls)
+
 # src/native/load.c and load_fix.c: a native program's file laid out and its addresses put in (native.md
 # §12.1); and that load_fix() needs nothing outside itself, asked of the firmware's compiler.
 add_executable(test_native_load test_native_load.c ${SOS_ROOT}/src/native/load.c ${SOS_ROOT}/src/native/load_fix.c)
@@ -2883,6 +2890,9 @@ sos_fuzz(sftp_fs ${CMAKE_CURRENT_SOURCE_DIR}/record_stub.c ${SOS_ROOT}/src/core/
     ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/shell/words.c ${SOS_ROOT}/src/core/heaptag.c
     ${FS_MEM_SRC})
 sos_fuzz_use(sftp_fs INCLUDE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${CMAKE_CURRENT_SOURCE_DIR}/stubs/sftp)
+# A native program's requests as a hostile program would make them (src/native/calls.c).
+sos_fuzz(native_calls ${SOS_ROOT}/src/native/calls.c ${SOS_ROOT}/src/files/path.c ${FS_MEM_SRC})
+
 # A native program's file, and its tables alone.
 sos_fuzz(native_load ${SOS_ROOT}/src/native/load.c ${SOS_ROOT}/src/native/load_fix.c)
 sos_fuzz(native_fix ${SOS_ROOT}/src/native/load_fix.c)
@@ -3448,6 +3458,7 @@ sos_split_test(mail_sync_ext4 test_mail_sync_ext4
 # The replace sweep (about 50 s) beside the rest (about 45 s).
 sos_ext4_twin(test_stage NO_TEST)
 sos_ext4_twin(test_owners)
+sos_ext4_twin(test_native_calls)
 sos_split_test(stage_ext4 test_stage_ext4 replace_cuts=replace_survives_a_cut_anywhere)
 
 # A mount whole, from src/files/sdcard.c to the bytes on the SPI, by the time it takes with a card
