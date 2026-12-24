@@ -3,8 +3,8 @@
 Status (2026-12-24): **a design; nothing of it is built.** It came out of a conversation with
 the user about how little the boards are stressed today. §2 has what the user decided there:
 every decision in it was put to the user and answered. One independent review against the code
-is folded in (2026-12-24): it changed §4 and §5 most, where the first draft had the sessions,
-the shared slots and several limits wrong. §13 lists what is still not checked.
+is folded in (2026-12-24, two rounds): it changed §4 and §5 most, where the first draft had the
+sessions, the shared slots and several limits wrong. §13 lists what is still not checked.
 
 ## 1. The goal, and what is not in it
 
@@ -37,6 +37,8 @@ breaks into pieces over a night, whether typing still echoes, whether anything s
   and with the cause named when one is.
 - **One harness, a profile per board.** The Pico Plus 2 W is expected to carry everything at
   once; the Pico 2 W, with no PSRAM, is not (§10).
+- **No limit is built into it** (decision 14). The harness runs as much of each kind of work as
+  the board in front of it allows, so the load grows by itself when a limit is raised.
 - **Not in it:**
   - power cuts, injected card failures and forced Wi-Fi drops (decision 1);
   - `update install`: [ota.md](ota.md) still lists a power cut in `update back`'s rewriting as
@@ -66,6 +68,7 @@ The user's, from the conversation of 2026-12-24:
 | 11 | What it is for | **First, tuning the limits on the Plus 2 W,** which the user expects can be raised; **second, regressions** |
 | 12 | How the harness knows a board's limits | **It finds them at the start,** by trying until it is refused (§4.2), so an image with a limit raised needs no change to the harness |
 | 13 | Which limit is tuned first | **The SSH sessions,** then the TLS connections (§11.6): the ones a person meets, and the ones that cost the most heap |
+| 14 | Today's limits in the harness's design | **None is structural.** Three sessions is what the tool is there to raise, so the harness has no such figure of its own and its load scales as a limit grows (§5.1) |
 
 ## 3. What exists to build on
 
@@ -84,22 +87,23 @@ working as it does.
 
 ## 4. The limits the test fills
 
-Each limit is filled, and then one more is tried, which must be refused cleanly. These are also
-what the run is there to tune (decision 11). The figures are today's, the same on both boards
-but for the last row.
+Each limit is filled as far as the run can (§4.4), and then one more is tried, which must be
+refused cleanly. These are also what the run is there to tune (decision 11). The figures are
+today's, the same on both boards but for the last row, and the harness is built around none of
+them (decision 14, §4.2).
 
 | Resource | Limit today | Set by | Changed with |
 |---|---|---|---|
-| SSH sessions, shells and SFTP together | 3, of which **ordinary users may hold 2**: the last is kept for root (`ssh_login_admit()`) | `SOS_SSH_MAX_SESSIONS` | a build option, and the source (§4.3) |
+| SSH sessions, shells and SFTP together | 3. Ordinary users may hold all but one: the last is kept for root (`ssh_login_admit()`). A user may hold several | `SOS_SSH_MAX_SESSIONS` | a build option, and the source (§4.3) |
 | Detached shells | 2; a third shell that drops is ended, with no words | `SOS_SSH_MAX_DETACHED` | a definition at build time |
-| Background jobs | 3 a shell (4 with the foreground), 6 on the board, 16 KB of their held output on the board | `SHELL_JOBS_MAX`, `SOS_JOBS_BG_MAX`, `SHELL_HELD_MAX` | the source |
+| Background jobs | 3 a shell (4 with the foreground), 6 on the board; 4 KB of held output a job and 16 KB on the board, past which a job waits | `SHELL_JOBS_MAX`, `SOS_JOBS_BG_MAX`, `SHELL_HELD_MAX` | the source |
 | Handles open over SFTP, files and directories | 10 on the board and 6 directories, the last 2 of each root's; 2 directories a session | `sftp_fs.c` | the source |
 | Files open on the board | 16 files and 32 handles, the last 4 and 8 root's and the system's | `FS_TABLE_ENTRIES`, `FS_HANDLES` | the source |
-| Web server connections | 4 served and 2 waiting; one more is reset | `HTTPD_CONNS`, `HTTPD_WAITING` | the source |
+| Web server connections | 4 served and 2 waiting. A seventh gets no answer until a place frees; one that waits 30 s is reset | `HTTPD_CONNS`, `HTTPD_WAITING` | the source |
 | TLS connections | 3, of which people's requests may hold 2: one is kept for time sync | `tls_admit.h` | the source |
-| `cron` entries | 16: 4 a user, 12 for the users together, 4 always root's. One task runs at a time; a user's for 10 minutes at most | `CRON_MAX`, `man cron` | the source |
+| `cron` entries | 16. A user has 4 at most and the users together 12, so 4 are kept for root, who may have any number up to the 16. One task runs at a time; a user's for 10 minutes at most | `CRON_MAX`, `cron.c` | the source |
 | Filters in one line | 4 | `PIPE_STAGES_MAX` | the source |
-| Users and keys | root and 7 users, 8 keys in all | `core/config.h` | **not filled:** the run adds no user (§11.2) |
+| Users and keys | root and 7 users, 8 keys in all | `core/config.h` | the run adds no user (§11.2) |
 | Lua's memory, the paths `tar x` remembers, gzip's window, ext4's cache and budget, the editor's text | per board already (`core/memlimit.h`) | `mem limit` | at run time on a test image, until the next boot; ext4's are read when the card is mounted |
 
 ### 4.1 What only one may do at a time
@@ -111,25 +115,28 @@ in the words given, and the run counts it without failing (§9.3).
 |---|---|---|
 | The large-job slot (`files/bigjob.h`) | `tar` in both directions, `gzip`, `gunzip`, `zcat`, `unzip`, `fetch`, `man install`, `mail send`: one on the board | is refused as busy |
 | Core 1 | a Lua script or a card job | a script is refused; so is a `cron` entry that starts one: it isn't kept for later |
-| Mail | every mail command: one on the board, and a sync may take 15 minutes | is refused |
+| Mail | a mail command while it works on an account: one on the board, and a sync may take 15 minutes. The mail reader holds nothing while it waits for a key, `mail list` holds nothing, nor does a `mail send` question left open | is refused as busy; in the reader, the key says so |
 | People's TLS connections | `fetch`, `http`, `sos.http`, mail, `tls roots add`: two | "too many HTTP requests at once" |
 | A time sync | `timectl sync` and the board's own | "a sync is already running" |
-| The card, while a card job has it | everything that opens a file | has no card |
+| The card, while a card job has it | everything that opens a file | "the card is in use by" the job. A card unmounted by hand says it was unmounted by `sd unmount` |
 
 ### 4.2 The harness finds the limits
 
 The harness doesn't carry §4's figures. At the start of a run it opens sessions, connections
 and entries of each kind until the board refuses one, as a user and as root, since their shares
-differ. It writes what it found at the top of the report. An image built with five sessions is
-then run as it is (decision 12).
+differ. It writes what it found at the top of the report, and sizes its work from that (§5.1).
+An image built with five sessions is then run as it is, with more work going at once
+(decisions 12 and 14).
 
 Finding them must not lock the harness out. An address whose SSH connections end without a
-login 30 times in 60 s gets no new connection until it has stayed away for 60 s, and one that
-ends while every session is in use counts twice (`SSH_PENALTY_*`, `pico-sshd/server.c`;
-[remote-access.md](../remote-access.md)). A login refused because the last session is root's
-is such a connection. A refusal because all sessions are in use is not. Every lane comes from
-the workstation's one address, so the harness keeps one count of such endings for all of them,
-and holds it under 10 a minute.
+login 30 times within 60 s of the first gets no new connection until it has stayed away for
+60 s, and one that ends while every session is in use counts twice (`SSH_PENALTY_*`,
+`pico-sshd/server.c`; [remote-access.md](../remote-access.md)). A login refused because the
+last session is root's is such a connection; so is one of the harness's own logins that fails
+for any reason, or that a newer connection pushed out while every session was in use. A refusal
+because all sessions are in use is not. So the harness keeps one count of such endings for each
+address it connects from (the workstation's, and the tunnel's for lane 7), across all its
+lanes, and holds each under 10 in any 60 s.
 
 ### 4.3 What the session limit rests on
 
@@ -140,10 +147,10 @@ the run is what shows whether the others followed. For the sessions, from the se
   for an idle SFTP session and 73 KB while it transfers ([system.md](../system.md)). The heap is
   about 370 KB on both boards. What the Plus 2 W gains is what its PSRAM took out of the heap:
   Lua's state, `tar`'s buffers, most of ext4's cache.
-- **The option alone doesn't build.** `sshd.c` asserts that the console's three shells, the
-  sessions and the detached shells fit `SHELL_MAX_SHELLS`, which is exactly full today
-  (3 + 3 + 2 = 8), and that chat has a place for each (`CHAT_MAX_PEERS`, 4). `SHELL_MAX_SHELLS`
-  also sizes `rm`'s table.
+- **The option alone doesn't build.** `sshd.c` asserts that three shells (the console's, its
+  password shell while a command is held, and `cron`'s runner), the sessions and the detached
+  shells fit `SHELL_MAX_SHELLS`, which is exactly full today (3 + 3 + 2 = 8), and that chat has
+  a place for each session (`CHAT_MAX_PEERS`, 4). `SHELL_MAX_SHELLS` also sizes `rm`'s table.
 - **lwIP** (`config/lwipopts.h`): `MEMP_NUM_TCP_PCB` counts three sessions, two connections
   being refused and three opening, so a session more wants about two more; `MEM_SIZE` counts
   three sessions' outgoing data, and the share of connections that haven't logged in comes out
@@ -156,75 +163,104 @@ the run is what shows whether the others followed. For the sessions, from the se
 - **What follows by itself:** the main loop's wake bits (eight) and the users' share (all but
   one).
 
-So the first image with four sessions is a small change to the source, not only the option.
+So the first image with four sessions is a change to the source, not only the option. That is
+the firmware's side. The harness needs none (§5.1).
+
+### 4.4 What the run doesn't fill
+
+- **The SFTP handles and the board's open files:** OpenSSH's client holds few handles at a
+  time, and no lane opens 16 files (§13).
+- **The users' 12 `cron` entries:** two users have 8 between them. Root adds entries until the
+  table's 16 are used, so the table is filled; the users' share is filled only when the run is
+  given a third user.
+- **The users and keys:** the run adds none.
 
 ## 5. The lanes
 
-A lane is one thread of the harness with its own seed, its own user, its own directory on the
-card and its own model of what that directory holds. Lanes never write into each other's
-trees, so each can check its files whatever the others did. What they share is the board:
-memory, the card, the network, core 0's time, and the slots of §4 and §4.1.
+A lane is a kind of work. A worker is one running copy of a lane: a thread of the harness with
+its own seed, one of the run's users, a directory of its own in that user's home, and a model
+of what that directory holds. Workers never write into each other's trees, so each can check
+its files whatever the others did, and a user can have any number of them. What they share is
+the board: memory, the card, the network, core 0's time, and the slots of §4 and §4.1.
 
 | # | Lane | What it does | Needs |
 |---|---|---|---|
-| 1 | File churn | the permissions soak's mix (make, write, append, copy, move, remove, nested directories) with files up to a few MB; lines with four filters; nested `sh` scripts; three background jobs; `tar`, `gzip`, `gunzip`, `unzip`; checksums | a user's shell |
+| 1 | File churn | the permissions soak's mix (make, write, append, copy, move, remove, nested directories) with files up to a few MB; lines with four filters; nested `sh` scripts; background jobs; `tar`, `gzip`, `gunzip`, `unzip`; checksums | a user's shell |
 | 2 | SFTP bulk | uploads and downloads of several MB, each checked by SHA-256; `scp`; now and then the client is killed part way | a user's SFTP session |
 | 3 | Interactive | keys typed into `edit`, `more`, `watch` and the mail reader at a person's pace, each echo timed; a dropped connection in the middle of a command, then `attach`; rekeys | a user's shell |
-| 4 | Core 1 | Lua scripts in turn: linear algebra; one that fills its own memory limit; one that reads a file its user's lane 1 appends to; `sos.http`; timers. Started in the foreground, with `lua -b` and from `cron`; some stopped part way | a user's shell to start one; `lua -b` goes on without it |
+| 4 | Core 1 | Lua scripts in turn: linear algebra; one that fills its own memory limit; one that reads a file a lane 1 worker of the same user appends to; `sos.http`; timers. Started in the foreground, with `lua -b` and from `cron`; some stopped part way | a user's shell to start one; `lua -b` goes on without it |
 | 5 | Outbound | `fetch` and `http` to the harness's HTTPS server (§11.2): large bodies, slow answers, a connection reset in the middle, TLS 1.3 and 1.2; `ping` and DNS; `timectl sync`; `mail sync` of an account on the board every 10 to 15 minutes | a user's shell; a long `fetch` goes on in the background |
-| 6 | Inbound, no login | `GET`s from the web server of files lane 1 is rewriting; slow clients that hold its four connections and its two waiting places; 1400-byte pings 5 times a second; SSH connections that never log in, or offer a key the board doesn't know, inside §4.2's count | no session |
+| 6 | Inbound, no login | `GET`s from the web server of files a lane 1 worker is rewriting; slow clients that hold every place the server has, served and waiting; 1400-byte pings 5 times a second; SSH connections that never log in, or offer a key the board doesn't know, inside §4.2's count | no session |
 | 7 | WireGuard | one of the sessions comes through the tunnel. The tunnel is switched off and on at most once an hour, with no session on it: each switch writes the flash store | whichever session is on it |
-| 8 | `cron` and chat | each user's four `every 1m` entries and root's four (a line, a script, a Lua script), waiting their turn for the one runner; `wall` between the sessions, counted at the sessions that are at a prompt | a shell to set them; they run with none |
-| 9 | Separation | the permissions soak's tries in another user's home and in the system's directories, from whichever user each lane has: all must be refused | rides on 1 to 3 |
+| 8 | `cron` and chat | each user's entries up to the user's share and root's up to the table's end, `every 1m` (a line, a script, a Lua script), waiting their turn for the one runner; `wall` between the sessions, counted at the sessions that are at a prompt | a shell to set them; they run with none |
+| 9 | Separation | the permissions soak's tries in another user's home and in the system's directories, from whichever user each worker has: all must be refused | rides on 1 to 3 |
 | 10 | Monitor | `mem`, `load`, `health`, `sd info`, `wifi stats`, `uptime` and the log's new lines every 30 s; the console captured for the whole run when the board is on USB | root's session |
 
-### 5.1 Who has a session
+The mail work of lanes 3 and 5 runs as the user who owns the account `--mail` names: accounts
+are each user's own.
 
-Six lanes type commands (1 to 5 and 8) and the users have two sessions between them. So the
-lanes take turns, which §6 wants anyway:
+### 5.1 Filling what the board allows
 
-- **Root's session is the monitor's,** for the whole run. It is the session users can't have,
-  so it displaces no lane, and it is a third session held, which is the limit filled. Root's
-  four `cron` entries and root's file work at the card fill are typed there too.
-- **The two users' sessions follow a schedule** from the seed: which lane has which for the
-  next few minutes.
-- **Work goes on after its lane has left.** A lane starts long work in the background (three
-  jobs a shell, six on the board) and drops its connection: the shell is kept, detached, with
-  its jobs running, and the lane takes it up again with `attach` to read what they said. Two
-  shells can be kept that way. `cron`'s entries and `lua -b` need no session at all.
+The harness holds a pool for each thing it counted at the start (§4.2): the sessions users may
+hold, the detached shells, the background jobs, the web server's places, people's TLS
+connections, `cron`'s entries. It keeps every pool full, with workers drawn from the lanes by
+the seed. No figure of §4 appears in it (decision 14):
 
-At level 3 one moment then looks like this: root's session sampling; two users' sessions in two
-of lanes 1 to 5; two detached shells with background jobs, one of them holding the large-job
-slot; a script on core 1; `cron` starting a task every minute; the web server's six places
-taken; the tunnel up; pings and connections that don't log in arriving.
+- **Root's session is the monitor's,** for the whole run. It is the one users can't have, so
+  it takes nothing from the workers, and it is a session held. Root's `cron` entries and root's
+  part of the card fill are typed there too.
+- **Every session users may hold has a worker in it,** from lanes 1 to 5 and 8, changed every
+  few minutes. With today's three sessions that is two workers at a time; an image with six
+  runs five, say two file churns, two SFTP transfers and an interactive one, with nothing
+  changed in the harness.
+- **Work goes on after its worker has left,** which is how more runs than there are sessions.
+  A worker starts long work in the background, as many jobs as a shell and the board allow,
+  with their output sent to files (a job waits once its 4 KB of held output is full), and drops
+  its connection. The shell is kept, detached, with its jobs running, for as many shells as the
+  board keeps. The worker takes it up again with `attach`, within the 30 minutes an idle
+  detached shell is kept. `cron`'s entries and `lua -b` need no session at all.
+- **What only one may have doesn't grow** (§4.1). More sessions bring more of the work those
+  don't bind: file churn without archives, SFTP, typing, pipes, pings, plain requests. That is
+  also what more people on a real board would bring.
+
+With today's limits, one moment at level 3 looks like this: root's session sampling; two users'
+sessions with two workers; two detached shells with background jobs, one of them holding the
+large-job slot; a script on core 1; `cron` starting a task every minute; the web server's six
+places taken; the tunnel up; pings and connections that don't log in arriving.
+
+The report gives each lane's rate for one worker and for all of them, so a run at three
+sessions and a run at six can be set side by side (§11.5).
 
 ### 5.2 Taking turns at what only one may have
 
-The harness holds a token of its own for each row of §4.1, so two lanes don't both expect the
-large-job slot, core 1 or mail. Lane 5's `fetch` keeps lane 1's `tar` and `gzip` out for as long
-as it runs, and lane 3's mail reader keeps lane 5's sync out; the schedule gives each its time.
-Now and then a lane tries without the token, on purpose: that try must be refused in §4.1's
-words. A `cron` entry that starts a Lua script while lane 4 has core 1 is refused and logged,
-which is counted, not failed.
+The harness holds a token of its own for each row of §4.1, so two workers don't both expect the
+large-job slot or core 1. A `fetch` keeps every `tar` and `gzip` out for as long as it runs, and
+a mail sync makes the mail reader's keys say busy; the tokens give each its time. Now and then
+a worker tries without the token, on purpose: that try must be refused in §4.1's words. A
+`cron` entry that starts a Lua script while lane 4 has core 1 is refused and logged, which is
+counted, not failed.
 
-Each lane says, for every line it sends, which outcomes it expects. An outcome it expected is
+Each worker says, for every line it sends, which outcomes it expects. An outcome it expected is
 counted; anything else goes to §9. So the script that fills its own memory limit and says "not
 enough memory" is that script's limit reached, not the board short of memory.
 
 ### 5.3 Windows
 
-Two things stop the other lanes, so they get a time of their own every few hours:
+Two things stop the other work, so they get a time of their own every few hours:
 
 - **Card jobs.** `sd check` and `sd scan` need the card unmounted and held
-  ([card-jobs.md](card-jobs.md) §4). Every lane that uses the card stops; so do `http` and
-  `fetch` (the harness's root certificate is on the card, and without the card only the
-  built-in roots are trusted) and the web server's clients (it answers 503). What needs no card
-  goes on: the sessions, pings, the tunnel, chat, a script that opens no file after `sd check`
-  has given core 1 back. On a Plus 2 W the check is the full one, which falls back to the light
-  one when its tables don't fit the PSRAM pool in one piece: the run says which ran.
+  ([card-jobs.md](card-jobs.md) §4). Root starts them in the background (`&`), so the monitor
+  goes on sampling. Everything that uses the card stops; so do `http` and `fetch` (the
+  harness's root certificate is on the card, and without the card only the built-in roots are
+  trusted) and the web server's clients (it answers 503). What needs no card goes on: the
+  sessions, pings, the tunnel, chat, and between the two jobs a `lua -e` script, which is the
+  only kind that starts without a file. The log's files can't be read meanwhile, so the monitor
+  has only `dmesg`'s 4 KB for the window. On a Plus 2 W the check is the full one, which falls
+  back to the light one when its tables don't fit the PSRAM pool in one piece: the run says
+  which ran.
 - **The card fill.** Below root's reserve every user's write is refused, and so are `cron`'s
   log and a mail sync. One user fills the card as the permissions soak does, root still writes,
-  the fill is removed. Meanwhile "the card is full" is an expected outcome in every lane. The
+  the fill is removed. Meanwhile "the card is full" is an expected outcome for every worker. The
   fill is skipped, and the report says so, when the card has more free than a limit (the
   soak's is 8 GB): filling a large card takes too long.
 
@@ -248,7 +284,7 @@ deciding who leaves and who arrives next:
 | Level | What runs | What it is for |
 |---|---|---|
 | 1 | each lane alone, a few minutes each | the baseline every later figure is compared with; it also shows a broken lane before the long part |
-| 2 | normal heavy use: root's session and the two users' working, core 1 busy, `cron` running | the figures a person at the board would feel |
+| 2 | normal heavy use: a worker in every session, core 1 busy, `cron` running; no detached shells, no tries past a limit | the figures the people at the board would feel |
 | 3 | every lane, every limit of §4 filled, the tries past each limit and past §4.1's slots, the churn of §6, the windows of §5.3 | the torture, held for hours |
 | 4 | level 3 with memory held down in steps (`mem hold leave`, `mem hold psram leave`), then with the heap left free only in small pieces (`mem hold holes`) | how much room level 3 really has, and how the board behaves when it is short. A test image only (§12) |
 
@@ -257,7 +293,7 @@ deciding who leaves and who arrives next:
 ### 8.1 In every sample (30 s) and for every level
 
 - **Throughput:** each lane's rate (SFTP KB/s, file operations a minute, Lua iterations, web
-  requests) against its own level 1 figure.
+  requests), for one worker and for all of them, against its own level 1 figure.
 - **Responsiveness:** lane 3's echo times, and `load`'s longest pass of the last minute.
 - **Memory:** the heap in use, its top, the free total and the largest free block; the PSRAM
   pool's bytes in use and the count of large requests that went to the heap instead; each
@@ -329,12 +365,15 @@ detailed record is cleared at the boot after, so it is saved before anything res
 - a reset nobody asked for, a watchdog reset, a crash report;
 - the card read-only, or a card error counted;
 - a file whose contents or listing differ from its lane's model;
-- a session that stops answering, when nothing the harness did explains it (the address
-  refused under §4.2's rule is the harness's own fault, and ends the run as "couldn't run");
+- a session that stops answering, when nothing the harness did explains it;
 - an access to another user's files that went through;
 - a `health` FAIL. The `heap` row is the exception at level 4 and on a Pico 2 W: it fails
   under 16 KB free, which held memory and that board's load bring about by design. There it is
   counted.
+
+One more thing ends a run, and it is no verdict on the board: the harness finding itself
+refused under §4.2's rule. That is the harness's own failure, and the run ends as "couldn't
+run".
 
 ### 9.2 Limits: recorded, and the verdict is FAIL
 
@@ -343,8 +382,9 @@ detailed record is cleared at the boot after, so it is saved before anything res
 - a main loop pass over its limit, the stack over 6 KB;
 - the pauses' checks of §8.2 and §8.3;
 - a try past a limit of §4 or a slot of §4.1 that went through, or that was refused in other
-  words than its own. A limit with no words is checked by what happens: the third dropped
-  shell is gone, the seventh web connection is reset;
+  words than its own. A limit with no words is checked by what happens: a dropped shell past
+  the last kept one is gone; a web connection past the last waiting place gets no answer while
+  the places are held;
 - a refusal that left something half done: a partial file, a session lost, memory not given
   back.
 
@@ -367,7 +407,7 @@ The same harness, lanes and checks, with these differences:
 
 | | Pico Plus 2 W | Pico 2 W |
 |---|---|---|
-| Level 3 | every lane at once (§5.1) | root's session, the users' two and one heavy job (a `tar`, a Lua script, a mail sync, an SFTP transfer), taking turns through the lanes; no detached shells with jobs |
+| Level 3 | every pool full (§5.1) | a worker in every session and one heavy job at a time (a `tar`, a Lua script, a mail sync, an SFTP transfer), taking turns through the lanes; no detached shells with jobs |
 | "Not enough memory" below level 4 | a failure | counted; a failure only when it isn't clean |
 | Left out | nothing | the PSRAM figures, the full `sd check` (the light one runs), Lua's large memory limits |
 | Hard failures, the pauses, drift | §9 | the same |
@@ -394,9 +434,10 @@ holds seven users and eight keys in all, and a removed user's number isn't given
 **What you provide:**
 
 - **Two users on the board, and root,** each with a key on the workstation: `--users`, by
-  default the permissions soak's `jmartinez` and `claude`. A third user adds a third tree,
-  not a third session.
-- **A mail account already on the board,** belonging to the user whose lane syncs it:
+  default the permissions soak's `jmartinez` and `claude`. Two are enough at any session limit:
+  a user may hold several sessions, and each worker has a directory of its own. A third user
+  only lets the users' share of `cron` be filled (§4.4).
+- **A mail account already on the board,** belonging to one of the run's users:
   `--mail <account>`, as `stack-measure.py` takes one. The harness never reads
   `~/.config/sos/mail-test.env`: that file is `mail-test.py`'s alone. Without `--mail`, lane 5
   leaves mail out.
@@ -406,15 +447,19 @@ holds seven users and eight keys in all, and a removed user's number isn't given
 - **A name for the workstation that the board resolves.** The board refuses TLS to a bare
   address, so the harness's HTTPS server needs a name and a certificate for it.
 
-**What `torture.py setup` does,** as root, and can do again:
+**What `torture.py setup` does,** and can do again:
 
-- puts the archives, the Lua scripts and each user's `public_html` on the card;
-- makes the harness's own root and server certificates, keeps them outside the repository,
-  keeps a copy of the card's file of extra roots as it was, and adds its root (`tls roots add`);
-- switches the web server on with `httpd on`, which lasts across the run's reboot.
+- as each user, puts the archives, the Lua scripts and the user's `public_html` in that user's
+  home: a page is served only when everything from the home down is the user's own;
+- as root, makes the harness's own root and server certificates and keeps them outside the
+  repository, keeps a copy of the card's file of extra roots as it was, and adds its root with
+  `tls roots add <name>:<port>` against its own server, which sends the root with its chain.
+  That needs the board's clock set and the file already there approved, and asks for a "yes";
+- as root, switches the web server on with `httpd on`, which lasts across the run's reboot.
 
-**What `torture.py teardown` does:** removes the files, puts the roots' file back as it was
-and has it approved again, and sets `httpd` back to what it was.
+**What `torture.py teardown` does:** removes the files; puts the roots' file back as it was
+and has it approved again (`tls roots approve`, root's in any shell), or, on a board that had
+no such file, removes it and gives `tls roots forget`; and sets `httpd` back to what it was.
 
 ### 11.3 The run
 
@@ -507,8 +552,8 @@ together.
 `mem` has the heap in use, its top, the largest free block, the PSRAM pool with its count of
 requests that fell back, each feature's share and the stack's peak; `load` has the longest pass
 of each minute; `health`, `sd info`, `wifi stats`, `uptime` and the log have the rest. All of
-it can be read from root's SSH session (only `dmesg` needs root), so the run doesn't need the
-console, though it captures it when it can.
+it can be read from root's SSH session (the log and its files are root's; the rest is open to
+any user), so the run doesn't need the console, though it captures it when it can.
 
 That is also the image the result should speak for. A test image has more static data, so a
 slightly smaller heap, and more code in the main loop.
@@ -531,15 +576,14 @@ refuses a level the image can't do.
 - How long the full `sd check` takes on dev-3's card, for the window of §5.3. card-jobs.md has
   only an estimate.
 - How long the fill takes, and so the free space above which it is skipped.
-- Whether `tls roots approve`, which teardown needs, can be given over SSH or only on the
-  console.
 - Whether the console, which locks after 10 idle minutes, still shows the log's lines while
   locked: its capture over a whole run depends on it.
 - A userspace WireGuard peer that needs no root on the workstation. `tools/test/wg-interop.py`
   is no help: it runs the protocol code on the host inside a network namespace, which can't
   reach a board.
-- Filling the SFTP handles: OpenSSH's client holds few at a time, and the board tools use
-  only Python's standard library. Not covered until a client that holds several is written.
+- Filling the SFTP handles and the board's open files (§4.4): OpenSSH's client holds few at a
+  time, and the board tools use only Python's standard library. Not covered until a client that
+  holds several is written.
 - None of the times in §11.3.
 
 **Looked up by the review, for whoever builds it:**
@@ -548,12 +592,14 @@ refuses a level the image can't do.
   of §4.3, and `attach` replaces the caller's shell, so it takes no session either.
 - Root's `mem` over SSH needs a session, and root's is the one users can't have: it costs one
   idle shell, about 31 KB, for the whole run. That is why the monitor holds it (§5.1).
+- Card jobs are root's in any shell by the code (`sdcard.c`), though
+  [card-jobs.md](card-jobs.md)'s decision 7 still says the console. §5.3 relies on the code.
 
 ## 14. Build plan
 
 | Step | What | Shows |
 |---|---|---|
-| 1 | the harness's frame: lanes as threads, the session schedule and the tokens (§5.1, §5.2), each line's expected outcomes, the limits found at the start within the count of failed connections (§4.2), the monitor on root's session, the pauses, the timeline, the report with §8.4's figures; lanes 1, 2 and 10; levels 1 and 2. A host test with a fake board, as `perm-soak-test.sh` | **two lanes at once on dev-3, with memory compared at the pauses** |
+| 1 | the harness's frame: workers as threads, the pools sized from the limits found at the start, within the count of failed connections (§4.2, §5.1), the tokens and each line's expected outcomes (§5.2), the monitor on root's session, the pauses, the timeline, the report with §8.4's figures; lanes 1, 2 and 10; levels 1 and 2. A host test with a fake board, as `perm-soak-test.sh` | **two lanes at once on dev-3, with memory compared at the pauses** |
 | 2 | lanes 3, 4, 5 and 8, detached shells with background jobs, `setup` and `teardown`, the HTTPS server | most of the heap's users running together |
 | 3 | lanes 6, 7 and 9, the tries past each limit, the churn, level 3 | **the first night at level 3: how much room today's limits leave on the Plus 2 W** |
 | 4 | level 4 on a test image; `--limit` | the room measured, not estimated |
