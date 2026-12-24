@@ -1908,6 +1908,47 @@ if (EXISTS ${LUA_ROOT}/lua.h)
     target_link_libraries(test_lua_mem_arena PRIVATE lua_host)
     add_test(NAME lua_mem_arena COMMAND test_lua_mem_arena)
 
+    # src/lua/lua_core1.c, core 1's side of a script, whole: Lua compiled as in the firmware (lua_port.h),
+    # against a core 0 that answers each request on the spot (lua_core1/fake_core0.c). The seed is
+    # fixed and the cache of strings, which goes by addresses, has one place, so that tables and memory
+    # are the same in every run.
+    set(LUA_CORE1_VM)
+    foreach(f lapi lcode lctype ldebug ldo ldump lfunc lgc llex lmem lobject lopcodes lparser
+              lstate lstring ltable ltm lundump lvm lzio lauxlib lbaselib lmathlib ltablib
+              lutf8lib loadlib)
+        list(APPEND LUA_CORE1_VM ${LUA_ROOT}/${f}.c)
+    endforeach()
+    # core/core1_statics.h with sections, as on the board: a start clears Lua's.
+    set(LUA_CORE1_INCLUDE ${CMAKE_CURRENT_SOURCE_DIR}/lua_core1/include
+        ${CMAKE_CURRENT_SOURCE_DIR}/lua_service/include)
+    add_library(lua_core1_vm OBJECT ${LUA_CORE1_VM} ${SOS_ROOT}/src/lua/lstrlib_sos.c)
+    target_include_directories(lua_core1_vm PRIVATE ${LUA_CORE1_INCLUDE} ${LUA_ROOT}
+        ${SOS_ROOT}/src)
+    target_compile_definitions(lua_core1_vm PRIVATE STRCACHE_N=1 STRCACHE_M=1)
+    target_compile_options(lua_core1_vm PRIVATE -w "-Dluai_makeseed()=1u" "SHELL:-include ${SOS_ROOT}/src/lua/lua_port.h")
+    # Not the source files' own properties: lua_host compiles ltablib.c and loadlib.c too, with
+    # the same loops that check for a stop (above).
+    add_library(lua_core1_coro OBJECT ${LUA_ROOT}/lcorolib.c)
+    target_include_directories(lua_core1_coro PRIVATE ${LUA_CORE1_INCLUDE}
+        ${LUA_ROOT} ${SOS_ROOT}/src)
+    target_compile_definitions(lua_core1_coro PRIVATE SOS_LUA_COROLIB STRCACHE_N=1 STRCACHE_M=1)
+    target_compile_options(lua_core1_coro PRIVATE -w "SHELL:-include ${SOS_ROOT}/src/lua/lua_port.h")
+    file(GLOB LUA_CORE1_SRC CONFIGURE_DEPENDS ${SOS_ROOT}/src/lua/lua_*.c)
+    list(FILTER LUA_CORE1_SRC EXCLUDE REGEX "/lua_(lang|fp|fp_pool)\\.c$")   # core 0's; newlib's
+    add_executable(test_lua_core1 test_lua_core1.c lua_core1/fake_core0.c ${LUA_CORE1_SRC}
+        $<TARGET_OBJECTS:lua_core1_vm> $<TARGET_OBJECTS:lua_core1_coro>
+        ${SOS_ROOT}/src/script/script_codec.c ${SOS_ROOT}/src/script/script_http_ask.c
+        ${SOS_ROOT}/src/script/script_info.c ${SOS_ROOT}/src/script/script_opts.c
+        ${SOS_ROOT}/src/time/tzrule.c ${SOS_ROOT}/src/time/timeconv.c
+        ${SOS_ROOT}/src/core/core1_mem.c ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/lib/tlsf/tlsf.c)
+    target_include_directories(test_lua_core1 PRIVATE ${LUA_CORE1_INCLUDE}
+        ${CMAKE_CURRENT_SOURCE_DIR} ${LUA_ROOT} ${SOS_ROOT}/src ${SOS_ROOT}/lib/tlsf)
+    target_compile_definitions(test_lua_core1 PRIVATE LUA_ARENA=1 SOS_HAVE_FILES=1 SOS_HAVE_LUA=1
+        SOS_HAVE_MAIL=1 SOS_HAVE_HTTPD=1 SOS_HAVE_WIREGUARD=1 SOS_FEATURE_LIST="made up"
+        RECORD_FILE="${CMAKE_CURRENT_SOURCE_DIR}/lua_core1/record.txt")
+    target_link_libraries(test_lua_core1 PRIVATE m)
+    add_test(NAME lua_core1 COMMAND test_lua_core1)
+
     # src/lua/lua_repl.c, lua_guard.c: a prompt line whose own text can't be allocated says so and
     # the session goes on; an error outside any protected call ends the run instead of aborting.
     add_executable(test_lua_repl test_lua_repl.c ${SOS_ROOT}/src/lua/lua_repl.c
