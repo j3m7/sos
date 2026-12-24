@@ -2,30 +2,47 @@ NAME
     ls - list directories on the SD card
 
 SYNOPSIS
-    ls [-l] [<path>...]
+    ls [-aAlhF1] [<path>...]
 
 DESCRIPTION
-    Lists the directory (the working directory without a path): each entry
-    with its size and date. A path that is a file shows that file's line. With
-    several paths each directory comes after a '<path>:' line, and a blank
-    line separates it from what came before, as GNU ls does; one that can't be
-    read is reported, the others are still listed, and the command then counts
-    as failed. A job: it does a little work per pass of the main loop, so the
-    console, SSH and the watchdog keep going, and Ctrl-C stops it. The card
-    keeps dates in UTC; they are shown in the board's time zone with its name
-    ('14:03 CET'; 'UTC' with no zone set, see 'timectl zone'). Every entry
-    has a date, a file still being written ('tee', '>', 'cp', an SFTP upload)
-    too: its size and date are what the card has for it. A date of 0
-    (1970-01-01 00:00 UTC) is shown like any other.
+    Lists the names in the directory (the working directory without a path),
+    sorted, as GNU ls does: in columns on a terminal, one a line into a pipe
+    or a file. Capitals sort before small letters. Names that start with '.'
+    are left out. Options can be joined ('ls -la'); '--' ends them.
 
-    -l puts each entry's mode, owner and group before its size and date:
-    -rw-r--r--  alice     alice              120  2026-12-19 10:02 UTC     notes
+    -l  a line for each entry: its mode, owner, group, size in bytes, date
+        and name
+    -h  with -l, sizes in units of 1024, rounded up: 120, 4.0K, 13M
+    -a  names that start with '.' too, with '.' (the directory itself) and
+        '..' (the one above)
+    -A  the same without '.' and '..'
+    -F  a mark after the name: '/' a directory, '*' a file marked to run
+    -1  one name a line, on a terminal too
+
+    With several paths, those that are files come first; then each directory
+    after a '<path>:' line, with a blank line before it. One that can't be
+    read is reported, the others are still listed, and the command then
+    counts as failed. A job: it does a little work per pass of the main loop,
+    so the console, SSH and the watchdog keep going, and Ctrl-C stops it. A
+    directory too big to sort in the memory there is comes in several sorted
+    parts, and a message says so.
+
+    A line of -l:
+    -rw-r--r-- alice alice 120 Dec 19 10:02 UTC notes
     The mode is as 'chmod' sets it: d for a directory, then read, write
     and run for the owner, the group and others. Owners are the board's
     users ('user'), and 'nobody' a file made by a script. A group is a
     user's own or one of the groups ('group'). A number is a uid or gid
     that is no user or group here (a card from another board, or a removed
-    group). Modes are checked at every file call (see 'chmod').
+    group). Modes are checked at every file call (see 'chmod'). A
+    directory's size is the space its list of names takes.
+
+    The card keeps dates in UTC; they are shown in the board's time zone
+    with its name ('UTC' with no zone set, see 'timectl zone'). A date more
+    than six months ago, or in the future, has its year in place of the time:
+    'Dec 19  2025 UTC'. While the clock isn't set, most dates look like the
+    future. A file still being written ('tee', '>', 'cp', an SFTP upload)
+    shows the size and date the card has for it.
 
     SOS uses ext4 cards ('sd format' makes one); the card is mounted
     when first used. Paths are relative to the shell's working directory

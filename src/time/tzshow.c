@@ -30,6 +30,9 @@ static void put(const timeconv_cal_t *c, const char *abbr, int form, char *buf, 
     unsigned y = (unsigned)c->year % 10000u, mo = (unsigned)c->month % 100u,
              d = (unsigned)c->day % 100u, h = (unsigned)c->hour % 100u,
              mi = (unsigned)c->min % 100u, s = (unsigned)c->sec % 100u;
+    static const char mon[][4] = {"Jan", "Feb", "Mar", "Apr", "May", "Jun",
+                                  "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"};
+    const char *m = mon[(mo + 11) % 12];
     switch (form & ~TZSHOW_PAD) {
     case TZSHOW_DATE_TIME_SEC:
         snprintf(buf, len, "%04u-%02u-%02u %02u:%02u:%02u %s", y, mo, d, h, mi, s, abbr);
@@ -39,6 +42,12 @@ static void put(const timeconv_cal_t *c, const char *abbr, int form, char *buf, 
         break;
     case TZSHOW_DATE:
         snprintf(buf, len, "%04u-%02u-%02u %s", y, mo, d, abbr);
+        break;
+    case TZSHOW_MONTH_TIME:
+        snprintf(buf, len, "%s %2u %02u:%02u %s", m, d, h, mi, abbr);
+        break;
+    case TZSHOW_MONTH_YEAR:
+        snprintf(buf, len, "%s %2u  %04u %s", m, d, y, abbr);
         break;
     default:
         snprintf(buf, len, "%04u-%02u-%02u %02u:%02u %s", y, mo, d, h, mi, abbr);

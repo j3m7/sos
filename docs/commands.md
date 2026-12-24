@@ -230,7 +230,7 @@ pasted are left out.
 
 | Command | Where | What it does |
 |---|---|---|
-| `ls [-l] [<path>...]` | any | list directories on the SD card ([page](../man/ls.txt)) |
+| `ls [-aAlhF1] [<path>...]` | any | list directories on the SD card ([page](../man/ls.txt)) |
 | `cd [<dir>]` | any | change the working directory ([page](../man/cd.txt)) |
 | `pwd` | any | show the working directory ([page](../man/pwd.txt)) |
 | `cat <file>...` | any | print files ([page](../man/cat.txt)) |

@@ -680,7 +680,8 @@ cron, cron add, del, ...      the caller's own entries (were root's; the list wa
 cron add -u <user> ...        (root) an entry for that user
 ```
 
-- **`ls`** without `-l` is as today.
+- **`ls`** without `-l` is as today. (2026-12-23: `ls` now lays its output out as GNU `ls`
+  does, names alone without `-l`; `src/files/ls.c`.)
 - **`sh <file>` and `lua <file>`** refuse a file that whoever runs it may not execute,
   saying that `chmod +x` marks it (§3).
 - **Root's changes are recorded** (users.md §8.4): `chown`, a `chmod` by root of a file that

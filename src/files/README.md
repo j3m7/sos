@@ -249,8 +249,8 @@ goes back to its place with `fs_dir_seek()` (`src/fs`).
 
 ## `files.c`: the file commands
 
-`ls`, `cd`, `pwd`, `cat`, `cp`, `mv`, `rm`, `mkdir`, `echo`, in any shell (`> file` is the
-shell's redirect, a quiet `tee`: `pipe_file_*()` here). Each shell has
+`cd`, `pwd`, `cat`, `cp`, `mv`, `rm`, `mkdir`, `echo`, in any shell (`> file` is the
+shell's redirect, a quiet `tee`: `pipe_file_*()` here); `ls` is `ls.c`'s, below. Each shell has
 its own working directory (`shell_t.cwd`).
 
 - **Arguments:** the path commands take their words (`runv`, shell.h), each path one word, so a
@@ -259,8 +259,8 @@ its own working directory (`shell_t.cwd`).
   `resolve()` makes each word absolute against the working directory. `pwd` and `echo` take the
   joined text (`run`). `tests/test_files.c` runs them from typed lines over a card in memory.
 - **The card:** through the file layer (`src/fs`, #1196), as the command's shell
-  (`files_cred(sh)`): `ls` and Tab list with `fs_opendir()`/`fs_readdir()` (the dates from the
-  entry's UTC seconds, 0 included), `cat` and `cp` read and write `fs_file_t` handles in their
+  (`files_cred(sh)`): Tab lists with `fs_opendir()`/`fs_readdir()`,
+  `cat` and `cp` read and write `fs_file_t` handles in their
   jobs (`cp`'s in the PSRAM pool on the Plus 2 W, `FS_HEAP_FILES` in `fs/fs.h`; a handle holds
   no buffer and is no DMA target), and `mkdir`, `mv`, `cp`'s `.part` and tee's file go through `fs_mkdir()`,
   `fs_rename()`, `fs_remove()` and `fs_open()`. `pipe_file_open()` takes the line's shell for
@@ -268,7 +268,7 @@ its own working directory (`shell_t.cwd`).
   without an execute bit is `FS_NOEXEC`, "not marked to run: chmod +x".
   `files_sync_if_due()` syncs a layer handle about once a second.
 
-- **Jobs:** `ls`, `cat` and `cp` run as shell jobs, a bounded amount of work per main-loop pass
+- **Jobs:** `cat` and `cp` run as shell jobs, a bounded amount of work per main-loop pass
   (see `shell/`). Ctrl-C stops them, and a stopped `cp` removes its partial copy.
 - **Open files:** `files_hold()`/`files_release()` (`holds.h`) count the holders of open files:
   running jobs, SFTP transfers, a staged write while its `.new` is open (`stage.c`), Lua's
@@ -319,6 +319,24 @@ its own working directory (`shell_t.cwd`).
   `FS_ROOT` (root's flagged credential).
 - **`files_install_part()`** and **`samepath`** look names up and rename them through the layer
   (`files_install_part()` with `files_cred(sh)`); `samepath_stat_t` holds an `fs_stat_t`.
+
+## `ls.c`: ls
+
+GNU `ls`'s layout: names alone, sorted, in columns on a terminal (`shell_has_terminal()`,
+`shell_width()`) and one a line into a pipe or a file; `-l` a line each, its columns as wide as
+what is in them, the date from the entry's UTC seconds (0 included) in the saved zone.
+
+- **Order:** by code point (`glob_compare()`, as a pattern's matches), capitals before small letters. The
+  layer lists in hash order, so a directory is read whole, and closed, before it is printed.
+- **Memory:** entries go into 2 KB blocks and an array of pointers, `HEAP_BULK` and keeping the
+  heap's reserve, but for the first of each (taken with the job). When no more can be had, or at
+  4096 entries, what is held is sorted and printed and the reading goes on: everything is
+  listed, in sorted parts, with one message.
+- **Work per pass** is bounded, sorting included: a heap sort, an entry in as it is read, 64
+  out per turn of a pass.
+- **Differences from GNU:** a time names its zone (docs/time.md), errors are worded as SOS's
+  other commands', `-l` has no link count and no `total` line (the file layer gives neither), and
+  names aren't quoted.
 
 ## `tail.c`: `tail [<n>] <file>` and `tail -f` (host tested on the card in memory and over ext4)
 

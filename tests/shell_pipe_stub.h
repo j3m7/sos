@@ -59,10 +59,13 @@ __attribute__((weak)) int shell_read_in(shell_t *s, void *buf, size_t len) {
     return SHELL_IN_END;
 }
 
+// A file whose fake shell knows defines its own and SHELL_PIPE_STUB_OWN_PIPED.
+#ifndef SHELL_PIPE_STUB_OWN_PIPED
 __attribute__((weak)) bool shell_output_piped(const shell_t *s) {
     (void)s;
     return false;
 }
+#endif
 
 __attribute__((weak)) bool shell_input_piped(const shell_t *s) {
     (void)s;

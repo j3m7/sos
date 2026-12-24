@@ -114,16 +114,16 @@ t = ps.Model()
 t.apply(ps.Op("mkdir", "shell", "d1", None, None))
 t.apply(ps.Op("write", "shell", "a.txt", None, b"hello\n"))
 t.apply(ps.Op("write", "sftp", "d1/b.bin", None, b""))
-ls_top = ("drwxr-xr-x  claude    claude         <dir>  2026-12-19 10:02 UTC     d1/\n"
-          "-rw-r--r--  claude    claude             6  2026-12-19 10:02 UTC     a.txt\n")
-ls_d1 = "-rw-r--r--  claude    claude             0  2026-12-19 10:02 CET     b.bin\n"
-check(ps.check_listing(t, "claude", {"": ls_top + "1 file, 1 directory, 6 bytes\n", "d1": ls_d1 + "1 file, 0 directories, 0 bytes\n"}) == [], "a right listing, with its summary line")
-bad = ps.check_listing(t, "claude", {"": ls_top.replace(" 6 ", " 7 ").replace("claude    claude  ", "root      root    ", 1), "d1": ""})
+ls_top = ("-rw-r--r-- claude claude    6 Dec 19 10:02 UTC a.txt\n"
+          "drwxr-xr-x claude claude 4096 Dec 19  2025 UTC d1\n")
+ls_d1 = "-rw-r--r-- claude claude 0 Dec  9 10:02 CET b.bin\n"
+check(ps.check_listing(t, "claude", {"": ls_top, "d1": ls_d1}) == [], "a right listing")
+bad = ps.check_listing(t, "claude", {"": ls_top.replace(" 6 ", " 7 ").replace("claude claude", "root   root  ", 1), "d1": ""})
 check(any("owner" in p for p in bad) or any("7 bytes" in p for p in bad), f"size/owner: {bad}")
 check(any("b.bin: missing" in p for p in bad), "a missing file")
-extra = ps.check_listing(t, "claude", {"": ls_top + "-rw-r--r--  claude  claude  1  2026-12-19 10:02 UTC  zz\n", "d1": ls_d1})
+extra = ps.check_listing(t, "claude", {"": ls_top + "-rw-r--r-- claude claude    1 Dec 19 10:02 UTC zz\n", "d1": ls_d1})
 check(any("zz: on the board" in p for p in extra), "an extra file")
-check(ps.check_listing(t, "claude", {"": ls_top + "-rw-r--r--  claude  claude  1  2026-12-19 10:02 UTC  cron.log\n", "d1": ls_d1},
+check(ps.check_listing(t, "claude", {"": ls_top + "-rw-r--r-- claude claude    1 Dec 19 10:02 UTC cron.log\n", "d1": ls_d1},
                        ignore=("cron.log",)) == [], "ignored names")
 h = hashlib.sha256(b"hello\n").hexdigest()
 he = hashlib.sha256(b"").hexdigest()
