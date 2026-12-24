@@ -243,15 +243,22 @@ TEST(nesting_is_an_error) {
            "True True True\n");
 }
 
+// Sizes that only just wrap: the board's are 32 bits, the PC's usually 64.
+#if UINTPTR_MAX > UINT32_MAX
+#define BITS(on64, on32) on64
+#else
+#define BITS(on64, on32) on32
+#endif
+
 TEST(sizes_that_do_not_fit) {
-    FAILS("[1, 2] * ((1 << 60) + 1)", "MemoryError: ");
-    FAILS("(1, 2) * ((1 << 60) + 1)", "MemoryError: ");
-    FAILS("(b'x' * 65536) * ((1 << 48) + 1)", "MemoryError: ");
-    FAILS("from collections import deque\ndeque((), 1 << 61)", "MemoryError: ");
-    FAILS("import io\ns = io.BytesIO(b'abc')\ns.seek((1 << 63) - 1)\ns.write(b'A' * 100)", "MemoryError: ");
-    FAILS("import struct\nstruct.pack_into('4000000000000000000x4000000000000000000x', bytearray(8), 0)",
+    FAILS("[1, 2] * ((1 << " BITS("60", "29") ") + 1)", "MemoryError: ");
+    FAILS("(1, 2) * ((1 << " BITS("60", "29") ") + 1)", "MemoryError: ");
+    FAILS("(b'x' * 65536) * ((1 << " BITS("48", "16") ") + 1)", "MemoryError: ");
+    FAILS("from collections import deque\ndeque((), 1 << " BITS("61", "30") ")", "MemoryError: ");
+    FAILS("import io\ns = io.BytesIO(b'abc')\ns.seek((1 << " BITS("63", "31") ") - 1)\ns.write(b'A' * 100)", "MemoryError: ");
+    FAILS("import struct\nstruct.pack_into('" BITS("4000000000000000000x4000000000000000000x", "1000000000x1000000000x1000000000x") "', bytearray(8), 0)",
           "ValueError: ");
-    FAILS("import struct\nstruct.unpack_from('i', bytes(8), 1 << 61)", "ValueError: ");
+    FAILS("import struct\nstruct.unpack_from('i', bytes(8), 1 << " BITS("61", "30") ")", "ValueError: ");
     FAILS("'%999999999999d' % 1", "ValueError: ");
     PRINTS("import struct\nb = bytearray(8)\nstruct.pack_into('>Hx3sB', b, 1, 258, b'ab', 9)\n"
            "print(b, struct.unpack('>Hx3sB', b[1:]), struct.calcsize('b2i3h'), struct.calcsize('<bi'))",
@@ -268,7 +275,7 @@ TEST(lengths_are_only_hints) {
     PRINTS(LEN("9", "2") "import array\nprint(bytearray(L()), array.array('i', L()))", "bytearray(b'AA') array('i', [65, 65])\n");
     PRINTS("def f(*a): print(len(a))\n" LEN("-390", "60") "f(*L(), *[1] * 400)", "460\n");
     PRINTS("class G:\n def keys(s): return ['k%d' % i for i in range(15)]\n def __getitem__(s, k): return 1\n"
-           "def f(**k): print(len(k))\nf(**G(), **{'z%d' % i: i for i in range(500)})", "515\n");
+           "def f(**k): print(len(k))\nf(**G(), **{'z%d' % i: i for i in range(500)})\nf(**G(), x=1, y=2)", "515\n17\n");
 }
 
 // A container changed by the code of its own items, while C is walking it.
@@ -315,7 +322,7 @@ TEST(known_upstream) {
     FAILS("eval('1\\\\\\n')", "SyntaxError: ");
     PRINTS("print(eval('1'), eval('2 + 3 # x'), eval('4,\\n\\n'), eval('(5,\\n6)'))", "1 5 (4,) (5, 6)\n");
     PRINTS("print(__build_class__(lambda: 1, 'C'))", "<class 'C'>\n");
-    PRINTS("print('abc'.center(-5), 'a,b,c'.rsplit(',', 1 << 61), 'a,b,c'.rsplit(',', 1), ''.rsplit(','))",
+    PRINTS("print('abc'.center(-5), 'a,b,c'.rsplit(',', 1 << " BITS("61", "30") "), 'a,b,c'.rsplit(',', 1), ''.rsplit(','))",
            "abc ['a', 'b', 'c'] ['a,b', 'c'] ['']\n");
     FAILS("import sys\nclass M: pass\nm = M()\nm.__dict__ = 5\nsys.modules['mm'] = m\nfrom mm import *", "TypeError: ");
     PRINTS("import sys\nclass M: pass\nm = M()\nm.__all__ = ['a', 'b']\nm.a = 1\nm.b = 2\nsys.modules['mm'] = m\n"
