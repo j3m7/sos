@@ -1,9 +1,10 @@
 # Routing: design note
 
-Status (2026-12-24): the design is agreed with the user (§8) and was reviewed against the code.
-The table is built (`src/net/route.c`, phase 1 of §9), and nothing uses it yet. It is a general part of the network code, not one of the WireGuard tunnel's
-([wireguard.md](wireguard.md)). Its companion is the filter for incoming traffic,
-[firewall.md](firewall.md).
+Status (2026-12-24): the design is agreed with the user (§8) and was reviewed against the code. The
+table (`src/net/route.c`) and lwIP's hooks around it (`src/net/route_out.c`) are built, phases 1 and 2
+of §9. There is no way to set a route yet, so the board sends as before. It is a general part of the
+network code, not one of the WireGuard tunnel's ([wireguard.md](wireguard.md)). Its companion is the
+filter for incoming traffic, [firewall.md](firewall.md).
 
 ## 1. What it is for
 
@@ -74,8 +75,7 @@ most a dozen entries in RAM.
 address no interface has, it answers with a sink: a `netif` of our own that is never in lwIP's list,
 has no address, and whose output returns `ERR_RTE`. lwIP would otherwise fall back to its own
 choice (§2). So that nothing passes the hook, `netif_default` is unset too, right after the driver
-sets it (`CYW43_CB_TCPIP_INIT_EXTRA`). `ping`'s Tab completion reads it for the gateway, and will ask
-the table.
+sets it (`CYW43_CB_TCPIP_INIT_EXTRA`). `ping`'s Tab completion offers Wi-Fi's own gateway.
 
 `tcp_connect()` to the sink may still return `ERR_OK`, so what opens connections (`src/tls/tls.c`,
 `ping`, Lua's functions over them) asks the table first and reports rule 4.
