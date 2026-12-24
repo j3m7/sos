@@ -79,6 +79,35 @@ TEST(a_plain_search_is_stopped) {
     CHECK(ticks > 0);
 }
 
+// One step of the matcher that looks at a lot of text counts by the byte.
+TEST(long_steps_of_a_match_are_stopped) {
+    static const char *const finds[] = {
+        "local s = ('a'):rep(200000) return s:find('[' .. ('b'):rep(200000) .. 'a]*')",
+        "return ('('):rep(200000):find('%b()')",
+        "local s = ('a'):rep(400000) return s:find('^(' .. ('a'):rep(40) .. '.-)%1b')",
+        "return ('a'):rep(200000):find('%f[' .. ('b'):rep(200000) .. ']')",
+    };
+    for (size_t i = 0; i < sizeof(finds) / sizeof(finds[0]); i++) {
+        char out[256];
+        ticks = 0;
+        stop_after = 40;
+        CHECK(!run(finds[i], out, sizeof(out)));
+        CHECK(strstr(out, "interrupted") != NULL);
+        CHECK_EQ(ticks, 40u);
+    }
+    // %b checks by what it scans, not by its steps: 100 steps here, 100 x 100 000 bytes.
+    char out[256];
+    ticks = stop_after = 0;
+    CHECK(run("return ('('):rep(100000):sub(1, -1):find('%b()', 99901)", out, sizeof(out)));
+    unsigned few = ticks;
+    ticks = 0;
+    CHECK(run("local s = ('('):rep(100) .. ('x'):rep(100000) return s:find('%b()')", out, sizeof(out)));
+    CHECK(ticks > few + 100);
+    CHECK(run("return (('x(a(b)c)y'):match('%b()')) .. ('aXbXc'):gsub('[%u_-]', '.') .. ('abab'):match('(ab)%1')",
+              out, sizeof(out)));
+    CHECK(!strcmp(out, "(a(b)c)a.b.cab"));
+}
+
 // Each of these would go on for hours: the length is what the script says, not what it holds.
 TEST(the_table_library_s_loops_are_stopped) {
     static const char *const loops[] = {
@@ -128,6 +157,7 @@ TEST_MAIN(
     RUN(a_backtracking_match_is_stopped);
     RUN(a_long_match_nobody_stops_is_unaffected);
     RUN(a_plain_search_is_stopped);
+    RUN(long_steps_of_a_match_are_stopped);
     RUN(the_table_library_s_loops_are_stopped);
     RUN(the_table_library_nobody_stops_is_unaffected);
     lua_close(L);

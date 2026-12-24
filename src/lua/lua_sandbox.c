@@ -3,12 +3,24 @@
 //
 // Text-only loading for scripts (lua_sandbox.h).
 
+#include "lua/lua_port.h"            // first: Lua's headers take their settings from it
+
 #include "lua/lua_sandbox.h"
 
 #include <string.h>
 
 #include "lauxlib.h"
+#include "lstate.h"                     // allowhook, which the C API doesn't reach
 #include "lualib.h"
+
+// A reader that is a C function, with a stop check at each call. Upvalue 1: the reader.
+static int l_reader(lua_State *L) {
+    sos_lua_match_tick(L);
+    lua_settop(L, 0);
+    lua_pushvalue(L, lua_upvalueindex(1));
+    lua_call(L, 0, 1);
+    return 1;
+}
 
 // load(chunk [, chunkname [, mode [, env]]]) with the mode always "t". Upvalue 1: Lua's load.
 static int l_load(lua_State *L) {
@@ -22,6 +34,11 @@ static int l_load(lua_State *L) {
         lua_settop(L, 3);               // an env (argument 4) stays absent, as the caller left it
     lua_pushliteral(L, "t");
     lua_replace(L, 3);
+    if (lua_iscfunction(L, 1)) {
+        lua_pushvalue(L, 1);
+        lua_pushcclosure(L, l_reader, 1);
+        lua_replace(L, 1);
+    }
     lua_pushvalue(L, lua_upvalueindex(1));
     lua_insert(L, 1);
     lua_call(L, lua_gettop(L) - 1, LUA_MULTRET);
@@ -57,4 +74,8 @@ void lua_sandbox_metatables(lua_State *L) {
     lua_getglobal(L, "getmetatable");
     lua_pushcclosure(L, l_getmetatable, 1);
     lua_setglobal(L, "getmetatable");
+}
+
+void lua_sandbox_hooks_on(lua_State *co) {
+    co->allowhook = 1;
 }

@@ -399,9 +399,16 @@ void sos_lua_match_tick (lua_State *L);
 #endif
 __attribute__((weak)) void sos_lua_match_tick (lua_State *L) { (void)L; }
 CORE1_STATIC_LUA static unsigned sos_match_ticks;	/* since the last call */
-/* the plain search (lmemfind) checks once it has compared about this many bytes */
-#define SOS_FIND_TICK	65536
-CORE1_STATIC_LUA static size_t sos_find_bytes;	/* since the last call */
+/* Work inside one step counts by the byte: the plain search, bracket classes, %b, captures. */
+#define SOS_SCAN_TICK	65536
+CORE1_STATIC_LUA static size_t sos_scan_bytes;	/* since the last call */
+static void sos_scanned (lua_State *L, size_t n) {
+  sos_scan_bytes += n;
+  if (l_unlikely(sos_scan_bytes >= SOS_SCAN_TICK)) {
+    sos_scan_bytes = 0;
+    sos_lua_match_tick(L);
+  }
+}
 
 
 #define L_ESC		'%'
@@ -433,6 +440,7 @@ static const char *classend (MatchState *ms, const char *p) {
       return p+1;
     }
     case '[': {
+      const char *from = p;  /* SOS */
       if (*p == '^') p++;
       do {  /* look for a ']' */
         if (l_unlikely(p == ms->p_end))
@@ -440,6 +448,7 @@ static const char *classend (MatchState *ms, const char *p) {
         if (*(p++) == L_ESC && p < ms->p_end)
           p++;  /* skip escapes (e.g. '%]') */
       } while (*p != ']');
+      sos_scanned(ms->L, ct_diff2sz(p - from));  /* SOS */
       return p+1;
     }
     default: {
@@ -501,7 +510,10 @@ static int singlematch (MatchState *ms, const char *s, const char *p,
     switch (*p) {
       case '.': return 1;  /* matches any char */
       case L_ESC: return match_class(c, cast_uchar(*(p+1)));
-      case '[': return matchbracketclass(c, p, ep-1);
+      case '[': {
+        sos_scanned(ms->L, ct_diff2sz(ep - p));  /* SOS */
+        return matchbracketclass(c, p, ep-1);
+      }
       default:  return (cast_uchar(*p) == c);
     }
   }
@@ -517,12 +529,17 @@ static const char *matchbalance (MatchState *ms, const char *s,
     int b = *p;
     int e = *(p+1);
     int cont = 1;
+    const char *from = s;  /* SOS */
     while (++s < ms->src_end) {
       if (*s == e) {
-        if (--cont == 0) return s+1;
+        if (--cont == 0) {
+          sos_scanned(ms->L, ct_diff2sz(s - from));  /* SOS */
+          return s+1;
+        }
       }
       else if (*s == b) cont++;
     }
+    sos_scanned(ms->L, ct_diff2sz(s - from));  /* SOS */
   }
   return NULL;  /* string ends out of balance */
 }
@@ -585,6 +602,7 @@ static const char *match_capture (MatchState *ms, const char *s, int l) {
   size_t len;
   l = check_capture(ms, l);
   len = cast_sizet(ms->capture[l].len);
+  sos_scanned(ms->L, len);  /* SOS */
   if ((size_t)(ms->src_end-s) >= len &&
       memcmp(ms->capture[l].init, s, len) == 0)
     return s+len;
@@ -714,11 +732,7 @@ static const char *lmemfind (lua_State *L, const char *s1, size_t l1,
       else {  /* correct 'l1' and 's1' to try again */
         l1 -= ct_diff2sz(init - s1);
         s1 = init;
-        sos_find_bytes += l2 + 1;  /* SOS: a stop check in the plain search */
-        if (l_unlikely(sos_find_bytes >= SOS_FIND_TICK)) {
-          sos_find_bytes = 0;
-          sos_lua_match_tick(L);
-        }
+        sos_scanned(L, l2 + 1);  /* SOS */
       }
     }
     return NULL;  /* not found */

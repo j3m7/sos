@@ -104,6 +104,59 @@ TEST(the_language_is_lua_5_5) {
     CHECK(!strcmp(run("out = tostring(pcall(collectgarbage, 'setpause', 200))"), "false"));
 }
 
+// lua_core1.c's stop check, as the test sees it.
+static unsigned ticks, stop_after;
+void sos_lua_match_tick(lua_State *L);
+void sos_lua_match_tick(lua_State *L) {
+    if (++ticks >= stop_after && stop_after)
+        luaL_error(L, "interrupted");
+}
+
+TEST(a_reader_in_c_is_stopped) {
+    ticks = 0;
+    stop_after = 100;
+    // A reader that always has another piece: load() reads on for as long as it is let.
+    CHECK(strstr(run("local f, e = load(collectgarbage) out = tostring(f) .. '|' .. tostring(e)"),
+                 "interrupted") != NULL);
+    CHECK_EQ(ticks, 100u);
+    stop_after = 0;
+    // One that ends, or gives something else, does as before.
+    CHECK(!strcmp(run("local f, e = load(string.char) out = tostring(f) ~= 'nil' and 'ok'"), "ok"));
+    CHECK(strstr(run("local f, e = load(math and rawlen or type) out = tostring(e)"), "expected") != NULL);
+}
+
+static unsigned hooked;
+static void counting(lua_State *L, lua_Debug *ar) {
+    (void)L;
+    (void)ar;
+    hooked++;
+}
+static void failing(lua_State *L, lua_Debug *ar) {
+    (void)ar;
+    lua_sethook(L, counting, LUA_MASKCOUNT, 1);
+    luaL_error(L, "interrupted");
+}
+
+// A coroutine ended by an error from a hook, then closed: its __close code runs with hooks.
+TEST(hooks_run_while_a_failed_coroutine_is_closed) {
+    lua_State *L = luaL_newstate();
+    luaL_requiref(L, LUA_GNAME, luaopen_base, 1);
+    lua_pop(L, 1);
+    lua_State *co = lua_newthread(L);
+    CHECK(luaL_loadstring(co, "local x <close> = setmetatable({}, {__close = function() "
+                              "for i = 1, 100 do n = i end end}) while true do end") == LUA_OK);
+    lua_sethook(co, failing, LUA_MASKCOUNT, 50);
+    int n;
+    CHECK(lua_resume(co, L, 0, &n) == LUA_ERRRUN);
+    hooked = 0;
+    lua_sandbox_hooks_on(co);
+    CHECK(lua_closethread(co, L) == LUA_ERRRUN);        // the coroutine's own error
+    CHECK(hooked > 100);
+    lua_getglobal(L, "n");
+    CHECK_EQ((int)lua_tointeger(L, -1), 100);
+    lua_close(L);
+}
+
 // SOS's objects are userdata: a script doesn't get their metatables. Tables and strings as in Lua.
 TEST(userdata_keep_their_metatables) {
     lua_State *L = luaL_newstate();
@@ -136,4 +189,6 @@ TEST_MAIN(
     RUN(string_dump_is_gone);
     RUN(text_still_loads);
     RUN(userdata_keep_their_metatables);
+    RUN(a_reader_in_c_is_stopped);
+    RUN(hooks_run_while_a_failed_coroutine_is_closed);
 )

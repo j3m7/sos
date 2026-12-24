@@ -948,13 +948,13 @@ that fails is logged as a `daemon` warning, which the next run sends: at most on
 
 - **Stopping:** Ctrl-C ends the script even if it catches errors with `pcall` or `xpcall`: from
   then on, any code it runs outside a `pcall` raises "interrupted" again. A pattern match that
-  backtracks for minutes is stopped the same way: the matcher checks every 1024 steps (#483),
-  and so do a plain search (every 64 KB compared), the table library's `move`, `insert`, `remove`,
+  backtracks for minutes is stopped the same way: the matcher checks every 1024 steps (#483)
+  and every 64 KB scanned, and so do a plain search, the table library's `move`, `insert`, `remove`,
   `concat` and `sort` (every 1024 elements), and `sos.la` (at each row of a factorization or
   solve, and every 8192 elements otherwise). `getmetatable` gives `false` for SOS's own objects
   (`sos.la.floats`, a screen, a directory's iterator).
-  No other C call a script can make runs long: the rest of the libraries are bounded by the
-  script's memory limit, and every `sos` call that does work runs on core 0 with its own limits.
+  The other library calls have no check, and none is known to run long: their work is bounded by
+  the script's memory limit, and every `sos` call that does work runs on core 0 with its own limits.
   Should one ever not return, core 0, SSH and the watchdog keep running, but no other script
   can start until it does (docs/design/lua-stop.md has the core 1 reset designed for that).
 
