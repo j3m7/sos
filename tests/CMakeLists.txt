@@ -196,7 +196,7 @@ if (DEFINED PICO_SDK_PATH AND EXISTS ${LWIP_HOST_ROOT}/src/core/tcp_in.c)
         list(APPEND LWIP_HOST_SRC ${LWIP_HOST_ROOT}/src/core/ipv4/${f}.c)
     endforeach()
     add_library(lwip_host STATIC ${LWIP_HOST_SRC} ${SOS_ROOT}/src/net/rxpool.c     # its hooks
-        ${SOS_ROOT}/src/net/fw_in.c ${SOS_ROOT}/src/net/fw.c)
+        ${SOS_ROOT}/src/net/fw_in.c ${SOS_ROOT}/src/net/fw.c ${SOS_ROOT}/src/net/prefix.c)
     target_include_directories(lwip_host PRIVATE ${SOS_ROOT}/src)
     target_include_directories(lwip_host PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/stubs/lwip_host
         ${SOS_ROOT}/config ${LWIP_HOST_ROOT}/src/include)
@@ -224,7 +224,7 @@ if (DEFINED PICO_SDK_PATH AND EXISTS ${LWIP_HOST_ROOT}/src/core/tcp_in.c)
     add_test(NAME fw_in COMMAND test_fw_in)
     # The `fw` command over the real rules and trial.
     add_executable(test_fw_cmd test_fw_cmd.c ${SOS_ROOT}/src/net/fw_cmd.c ${SOS_ROOT}/src/net/fw_live.c
-        ${SOS_ROOT}/src/net/fw.c ${SOS_ROOT}/src/shell/rights.c)
+        ${SOS_ROOT}/src/net/fw.c ${SOS_ROOT}/src/net/prefix.c ${SOS_ROOT}/src/shell/rights.c)
     target_include_directories(test_fw_cmd BEFORE PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs/wg_board
         ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${CMAKE_CURRENT_SOURCE_DIR}/stubs/lwip_host
         ${SOS_ROOT}/src ${SOS_ROOT}/config ${LWIP_HOST_ROOT}/src/include)
@@ -1319,6 +1319,11 @@ add_test(NAME chat_psram COMMAND test_chat_psram)
 add_executable(test_irc_msg test_irc_msg.c ${SOS_ROOT}/src/irc/irc_msg.c ${SOS_ROOT}/src/shell/termtext.c)
 target_include_directories(test_irc_msg PRIVATE ${SOS_ROOT}/src)
 add_test(NAME irc_msg COMMAND test_irc_msg)
+# src/irc/irc_session.c: the login, PING, the sending rate, against a scripted server.
+add_executable(test_irc_session test_irc_session.c ${SOS_ROOT}/src/irc/irc_session.c ${SOS_ROOT}/src/irc/irc_msg.c
+    ${SOS_ROOT}/src/shell/termtext.c)
+target_include_directories(test_irc_session PRIVATE ${SOS_ROOT}/src)
+add_test(NAME irc_session COMMAND test_irc_session)
 
 # src/ssh/detach.c: detached SSH shells (docs/design/ssh-detach.md): the pool, the ring, attach
 # and cleanup, with the real shell_core.c (its shell_rebind() and friends); commands are faked.
@@ -2676,7 +2681,8 @@ function(sos_fuzz_use name)
     endforeach()
 endfunction()
 sos_fuzz(http ${SOS_ROOT}/src/net/http_msg.c ${SOS_ROOT}/src/files/path.c)
-sos_fuzz(fw ${SOS_ROOT}/src/net/fw.c)
+sos_fuzz(fw ${SOS_ROOT}/src/net/fw.c ${SOS_ROOT}/src/net/prefix.c)
+sos_fuzz(route ${SOS_ROOT}/src/net/route.c ${SOS_ROOT}/src/net/fw.c ${SOS_ROOT}/src/net/prefix.c)
 sos_fuzz(http_req ${SOS_ROOT}/src/httpd/http_req.c ${SOS_ROOT}/src/httpd/httpd_path.c)
 sos_fuzz(httpd_path ${SOS_ROOT}/src/httpd/httpd_path.c)
 sos_fuzz(nts_ke ${SOS_ROOT}/src/time/nts_ke.c)
@@ -2686,7 +2692,7 @@ sos_fuzz(certbundle ${SOS_ROOT}/src/tls/certbundle.c ${SOS_ROOT}/src/core/heapta
 sos_fuzz(config)                                    # includes config.c itself
 set(SETTAB_SRC ${SOS_ROOT}/src/core/settab.c ${SOS_ROOT}/src/core/setrecords.c
     ${SOS_ROOT}/src/core/setrec.c ${SOS_ROOT}/src/core/config.c ${SOS_ROOT}/src/core/config_tlv.c
-    ${SOS_ROOT}/src/core/pins.c ${SOS_ROOT}/src/net/net_settings.c ${SOS_ROOT}/src/net/fw.c)
+    ${SOS_ROOT}/src/core/pins.c ${SOS_ROOT}/src/net/net_settings.c ${SOS_ROOT}/src/net/fw.c ${SOS_ROOT}/src/net/prefix.c)
 sos_fuzz(settab ${SETTAB_SRC})
 # The tables of the settings (docs/design/settings-store.md §6).
 add_executable(test_settab test_settab.c ${SETTAB_SRC})
@@ -2737,6 +2743,7 @@ if (TARGET micropython_host)                        # any script: compiler, inte
     sos_fuzz_use(python LINK micropython_host m Threads::Threads)
 endif()
 sos_fuzz(irc_msg ${SOS_ROOT}/src/irc/irc_msg.c ${SOS_ROOT}/src/shell/termtext.c)
+sos_fuzz(irc_session ${SOS_ROOT}/src/irc/irc_session.c ${SOS_ROOT}/src/irc/irc_msg.c ${SOS_ROOT}/src/shell/termtext.c)
 sos_fuzz(words ${SOS_ROOT}/src/shell/words.c ${SOS_ROOT}/src/shell/glob.c)
 sos_fuzz(mail_account ${SOS_ROOT}/src/mail/account.c ${SOS_ROOT}/src/mail/draft.c)
 sos_fuzz(mail_folder ${SOS_ROOT}/src/mail/folder.c ${SOS_ROOT}/src/mail/mutf7.c ${SOS_ROOT}/src/shell/termtext.c
@@ -3291,11 +3298,15 @@ sos_ext4_twin(test_byname_fs)
 sos_ext4_twin(test_httpd_file)
 sos_ext4_twin(test_httpd_conn)
 # src/net/fw.c: the filter for incoming traffic (docs/design/firewall.md).
-add_executable(test_fw test_fw.c ${SOS_ROOT}/src/net/fw.c)
+add_executable(test_fw test_fw.c ${SOS_ROOT}/src/net/fw.c ${SOS_ROOT}/src/net/prefix.c)
 target_include_directories(test_fw PRIVATE ${SOS_ROOT}/src)
 add_test(NAME fw COMMAND test_fw)
+# src/net/route.c: routes (docs/design/routing.md).
+add_executable(test_route test_route.c ${SOS_ROOT}/src/net/route.c ${SOS_ROOT}/src/net/fw.c ${SOS_ROOT}/src/net/prefix.c)
+target_include_directories(test_route PRIVATE ${SOS_ROOT}/src)
+add_test(NAME route COMMAND test_route)
 # src/net/fw_live.c: its rules in use, and changes on trial.
-add_executable(test_fw_live test_fw_live.c ${SOS_ROOT}/src/net/fw_live.c ${SOS_ROOT}/src/net/fw.c)
+add_executable(test_fw_live test_fw_live.c ${SOS_ROOT}/src/net/fw_live.c ${SOS_ROOT}/src/net/fw.c ${SOS_ROOT}/src/net/prefix.c)
 target_include_directories(test_fw_live PRIVATE ${SOS_ROOT}/src)
 add_test(NAME fw_live COMMAND test_fw_live)
 
