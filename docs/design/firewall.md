@@ -117,22 +117,24 @@ for everything that isn't an answer to the board's own traffic, so that nothing 
   empty one, as a save cut by a power failure looks the same, and goes on with the other slot, which
   is older, or with none. So:
   - a change to rules, policies or routes is saved twice, into both slots. One damaged slot then
-    changes nothing, whichever it is, and neither does a power cut in either save;
-  - if neither slot is whole and both have something in them, that is damage, and closed. A first save
-    that was cut leaves the other slot blank, and two blank slots mean that nothing was ever saved:
-    both have the defaults.
+    changes nothing, whichever it is. (After a save that was cut only one slot has the newest rules,
+    until the next save.);
+  - with neither slot whole, it is damage, and closed, if **slot 1** has something in it, and else the
+    defaults. A first save writes slot 0 only, and so does the save that replaces a damaged record,
+    so a power cut in either leaves slot 1 telling which it was. `featrec_erase()` has to erase slot
+    1 first.
 - **Another feature's save must not end that.** Rules, routes and the tunnel's settings share the
   feature record, and `featstore_change()` replaces one that will never open, so `httpd on` would
   leave a record without rules, and the board open at the next boot. A record made that way gets a
   field, `FEATREC_NET_LOST`, that means the same as unreadable. `fw reset` and `route reset` each
   clear their half of it.
-- **A newly provisioned board has the defaults.** Provisioning makes a new owner, whose secret doesn't
-  open the old record. The boot that takes the provisioned settings in erases the feature record, so
-  that a routine step doesn't close the board to the network. That is the branch of `settings_init()`
-  for a plain record (`CONFIG_STORED_PLAIN`). The erasing comes before `save_with_owner()`: after a
-  power cut between the two the branch runs again. `featstore_init()` has to move before
-  `settings_init()` for it, or `featstore_erase()` does nothing. Only who can write the flash can make
-  a plain record, and could erase the feature record as well.
+- **A new owner has the defaults.** Provisioning and a first `setup` make a new owner, whose secret
+  doesn't open the old record, and a routine step mustn't close the board to the network. So whatever
+  makes a new owner erases the feature record first: in `save_with_owner()` (`src/core/settings.c`),
+  before the secret is made. After a power cut between the two it runs again. This also covers a
+  `config reset` that was cut halfway, and whatever else the flash held there before SOS.
+  `featstore_init()` has to move before `settings_init()` for it, or `featstore_erase()` does
+  nothing. Only who has the console or can write the flash can make a new owner.
 - `config reset` goes back to the defaults, for the rules in use too.
 
 ## 5. Not locking oneself out
