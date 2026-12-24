@@ -151,20 +151,26 @@ static bool put_message(lua_info_t *w, place_t *p, uint32_t uidvalidity, const m
     return false;
 }
 
-static const char *page(const script_mail_req_t *q, place_t *p, lua_info_t *w) {
-    mail_fstate_t st = {0};
-    uint32_t count = 0, at = 0;
+// The open state file's header, checked against the folder the script means (`uidvalidity`, or 0 for
+// any). NULL, or why not.
+static const char *read_header(place_t *p, uint32_t uidvalidity, mail_fstate_t *st, uint32_t *count) {
     size_t got = 0;
     fs_err_t e = fs_read(&p->f, p->piece, MAIL_STATE_HEADER, &got);
     if (e != FS_OK)
         return fs_strerror(e);
-    if (got != MAIL_STATE_HEADER || mail_fstate_header(p->piece, &st, &count) ||
-        fs_size(&p->f) != MAIL_STATE_HEADER + (uint64_t)count * MAIL_STATE_RECORD)
+    if (got != MAIL_STATE_HEADER || mail_fstate_header(p->piece, st, count) ||
+        fs_size(&p->f) != MAIL_STATE_HEADER + (uint64_t)*count * MAIL_STATE_RECORD)
         return STATE_BAD;
-    if (q->uidvalidity && q->uidvalidity != st.uidvalidity)
-        return RESET;
-    const char *err = first_after(p, &st, count, q->after, &at);
+    return uidvalidity && uidvalidity != st->uidvalidity ? RESET : NULL;
+}
+
+static const char *page(const script_mail_req_t *q, place_t *p, lua_info_t *w) {
+    mail_fstate_t st = {0};
+    uint32_t count = 0, at = 0;
+    const char *err = read_header(p, q->uidvalidity, &st, &count);
     if (err)
+        return err;
+    if ((err = first_after(p, &st, count, q->after, &at)) != NULL)
         return err;
     lua_info_int(w, "uidvalidity", st.uidvalidity);
     snprintf(p->path, sizeof(p->path), "%s/cur", p->maildir);
@@ -197,6 +203,10 @@ static const char *page(const script_mail_req_t *q, place_t *p, lua_info_t *w) {
 }
 
 size_t script_mail_list(const script_mail_req_t *q, uint8_t *out, size_t cap, const char **err) {
+    if (q->after && !q->uidvalidity) {      // the UIDs of a folder reset meanwhile start again
+        *err = "a page after the first needs the folder's uidvalidity";
+        return 0;
+    }
     place_t *p = place_new();
     if (!p) {
         *err = NO_MEMORY;
@@ -254,6 +264,16 @@ static const char *move_start(const script_mail_req_t *q, const script_mail_ask_
     case MAIL_FOLDER_UNREAD: return MAIL_LIST_UNREAD;
     default:                 break;
     }
+    // Before the target's name is added: the file of targets holds 255 and is never compacted.
+    mail_fstate_t st = {0};
+    uint32_t count;
+    fs_err_t e = fs_open(&p->f, p->ref.who, p->state, FS_O_READ);
+    if (e != FS_OK)
+        return fs_strerror(e);
+    err = read_header(p, q->uidvalidity, &st, &count);
+    fs_close(&p->f);
+    if (err)
+        return err;
     if (!mail_path(MAIL_P_STATE, &p->ref, "folders", p->path, sizeof(p->path)))
         return "the path is too long";
     int index = -1;

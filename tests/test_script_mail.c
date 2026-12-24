@@ -15,6 +15,8 @@
 #include "fs/fs_mem.h"
 #include "lua/lua_info.h"
 #include "mail/change.h"
+#include "mail/folderlist.h"
+#include "mail/imap.h"
 #include "mail/mail_cmd.h"
 #include "mail/mailkey.h"
 #include "mail/state.h"
@@ -146,6 +148,35 @@ static bool move_refused(const char *path, const char *to, const char *why) {
     return ended && !len && err && strstr(err, why);
 }
 
+// The messages' files in the INBOX, and whether the account's file of move targets is there.
+static unsigned files(void) {
+    fs_dir_t d;
+    static fs_stat_t st;
+    unsigned n = 0;
+    CHECK_EQ(fs_opendir(&d, &FS_SYSTEM, MAILDIR "/cur"), FS_OK);
+    while (fs_readdir(&d, &st) == FS_OK && st.name[0])
+        n++;
+    fs_closedir(&d);
+    return n;
+}
+
+static bool targets_file(void) {
+    fs_stat_t st;
+    return fs_stat(&FS_SYSTEM, STATE "/folders", &st) == FS_OK;
+}
+
+static unsigned listed(void) {
+    const char *err;
+    size_t len = list(ALICE, "t1", uv, 0, &err);
+    for (unsigned n = 0; n < 10; n++) {
+        char expr[32];
+        snprintf(expr, sizeof(expr), "#t.messages == %u", n);
+        if (holds(len, expr))
+            return n;
+    }
+    return UINT32_MAX;
+}
+
 TEST(a_folder_is_listed) {
     world(3);
     const char *err;
@@ -211,8 +242,15 @@ TEST(whose_mail) {
     CHECK(refused(1001, "alice/t1", 0, "no such account"));
     CHECK(refused(1002, "t1", 0, "no credential record"));
     CHECK(refused(ALICE, "none", 0, "no such account"));
-    CHECK(refused(ALICE, "", 0, ""));
-    CHECK(refused(ALICE, "../t1", 0, ""));
+    CHECK(refused(ALICE, "", 0, "account"));
+    CHECK(refused(ALICE, "../t1", 0, "account"));
+    const char *err;
+    fs_owners_t was = fs_card_owners();
+    fs_set_card_owners(FS_OWNERS_OTHER);
+    CHECK(refused(ALICE, "t1", 0, FS_OWNERS_OTHER_WHY));    // a foreign card: not even whether
+    CHECK(refused(ALICE, "none", 0, FS_OWNERS_OTHER_WHY));  // there is an account
+    fs_set_card_owners(was);
+    CHECK(list(ALICE, "t1", 0, 0, &err) > 0);
     CHECK(refused(ALICE, "a-name-longer-than-any", 0, "no such account"));
     done();
 }
@@ -220,7 +258,18 @@ TEST(whose_mail) {
 TEST(folders_that_cannot_be_listed) {
     world(1);
     CHECK(refused(ALICE, "t1/Lists/sos", 0, "hasn't been synced"));
+    // A state that is there for a name that climbed out of the directory: it isn't reached.
+    static uint8_t copy[4096];
+    size_t n = 0;
+    CHECK_EQ(fs_mem_get(STATE "/INBOX.state", copy, sizeof(copy), &n), FS_OK);
+    CHECK_EQ(fs_mem_put(TOP "/x.state", copy, n), FS_OK);
+    CHECK_EQ(fs_mem_put(TOP "/" CARD_MAIL_STATE_NAME "/x.state", copy, n), FS_OK);
+    own_paths(ALICE, TOP "/x.state", TOP "/" CARD_MAIL_STATE_NAME "/x.state", NULL);
+    CHECK(refused(ALICE, "t1/../x", 0, "hasn't been synced"));
     CHECK(refused(ALICE, "t1/../../x", 0, "hasn't been synced"));
+    const char *err;
+    CHECK_EQ(list(ALICE, "t1", 0, 11, &err), 0u);
+    CHECK(err && strstr(err, "after the first needs"));
     CHECK(refused(ALICE, "t1", 8, "reset since"));
     static const char junk[] = "not a state file, whatever it says it is";
     CHECK_EQ(fs_mem_put(STATE "/INBOX.state", junk, sizeof(junk)), FS_OK);
@@ -239,6 +288,7 @@ TEST(messages_are_moved) {
     CHECK(move("t1", uids, 4, "Lists/sos", 100, &len, &err));
     CHECK(err == NULL);
     CHECK(holds(len, "t.moved == 2 and t.gone == 1 and t.passed == 0"));
+    CHECK_EQ(files(), 3u);                  // theirs are off the card, before any sync
     CHECK_EQ(W.imap_opens, opens);
     len = list(ALICE, "t1", uv, 0, &err);
     CHECK(holds(len, "#t.messages == 3 and t.messages[2].uid == 13"));
@@ -282,7 +332,55 @@ TEST(moves_that_are_refused) {
     size_t len = list(ALICE, "t1", uv, 0, &err);
     CHECK(holds(len, "#t.messages == 1"));
     CHECK_EQ(W.imap.nops, 0u);
+    CHECK(!targets_file());                 // no refusal left a name in it
     done();
+}
+
+// No sync could send a move out of a folder the server hasn't, and it may be the only copy.
+TEST(a_folder_the_server_lost) {
+    world(1);
+    size_t len, at = strlen(MAIL_FLIST_HEADER);
+    const char *err;
+    CHECK(MAIL("mail", "sync", "t1", "Lists/sos"));
+    len = list(ALICE, "t1/Lists/sos", 0, 0, &err);
+    CHECK(lua_info_push(L, out, len));
+    lua_setglobal(L, "t");
+    CHECK(luaL_dostring(L, "return t.uidvalidity, t.messages[1].uid") == LUA_OK);
+    uv = (uint32_t)lua_tointeger(L, 1);
+    uint32_t there[] = {(uint32_t)lua_tointeger(L, 2)};
+    lua_settop(L, 0);
+    char text[1024] = MAIL_FLIST_HEADER;
+    at += mail_flist_line(text + at, 0, '/', "INBOX", 5);
+    CHECK_EQ(fs_mem_put(STATE "/" MAIL_FLIST_NAME, text, at), FS_OK);
+    own_under(ALICE, STATE "/" MAIL_FLIST_NAME, TOP);
+    CHECK(there[0] != 0);
+    if (!there[0])
+        return;
+    CHECK(move("t1/Lists/sos", there, 1, "INBOX", 100, &len, &err));
+    CHECK(err && strstr(err, "doesn't have this folder any more"));
+    CHECK(list(ALICE, "t1/Lists/sos", uv, there[0] - 1, &err) > 0);
+    done();
+}
+
+// The card failing at every open of a move in turn: said, and all moved or nothing.
+TEST(a_move_with_a_failing_card) {
+    const uint32_t uids[] = {11, 12, 13};
+    unsigned unread = 0, moves = 0;
+    for (unsigned nth = 1; nth < 40 && moves < 2; nth++) {
+        world(4);
+        size_t len = 0;
+        const char *err = NULL;
+        fs_mem_fail(FS_MEM_OPEN, nth, FS_IO);
+        CHECK(move("t1", uids, 3, "Lists/sos", 100, &len, &err));
+        fs_mem_fail(FS_MEM_OPEN, 0, FS_OK);
+        CHECK((err != NULL) == (len == 0));
+        CHECK_EQ(listed(), err ? 4u : 1u);
+        unread += err && strstr(err, "folder list can't be read now");
+        moves += !err;
+        done();
+    }
+    CHECK(unread >= 2);                     // looking the target up, then asking for its name
+    CHECK_EQ(moves, 2u);
 }
 
 // Stopped after every number of passes: all of the messages moved, or none, and the next sync says
@@ -311,16 +409,32 @@ TEST(a_script_stopped_anywhere) {
     CHECK(none > 0 && all > 1);
 }
 
+// At every pass in turn: "the card changed" with nothing moved, or the move's counts once it stands.
 TEST(the_card_pulled_in_a_move) {
-    const uint32_t uids[] = {11, 12};
-    size_t len;
-    const char *err = NULL;
-    world(2);
-    CHECK(!move("t1", uids, 2, "Lists/sos", 1, &len, &err));
-    W.gen++;                                // another card, mounted meanwhile
-    CHECK(script_mail_move(&req, out, sizeof(out), &len, &err));
-    CHECK(err && !strcmp(err, "the card changed"));
-    done();
+    const uint32_t uids[] = {11, 12, 13};
+    unsigned none = 0, all = 0;
+    for (unsigned passes = 1; passes < 50; passes++) {
+        world(4);
+        size_t len = 0;
+        const char *err = NULL;
+        if (move("t1", uids, 3, "Lists/sos", passes, &len, &err)) {
+            done();
+            break;
+        }
+        W.gen++;                            // another card, mounted meanwhile
+        CHECK(script_mail_move(&req, out, sizeof(out), &len, &err));
+        if (err) {
+            CHECK(!strcmp(err, "the card changed") && !len);
+            CHECK_EQ(listed(), 4u);
+            none++;
+        } else {
+            CHECK(holds(len, "t.moved == 3"));
+            CHECK_EQ(listed(), 1u);
+            all++;
+        }
+        done();
+    }
+    CHECK(none > 0 && all > 0);
 }
 
 TEST(a_request_that_is_not_one) {
@@ -365,6 +479,8 @@ TEST_MAIN(
     RUN(messages_are_moved);
     RUN(a_folder_named_as_shown);
     RUN(moves_that_are_refused);
+    RUN(a_folder_the_server_lost);
+    RUN(a_move_with_a_failing_card);
     RUN(a_script_stopped_anywhere);
     RUN(the_card_pulled_in_a_move);
     RUN(a_request_that_is_not_one);

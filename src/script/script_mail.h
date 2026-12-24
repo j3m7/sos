@@ -25,7 +25,7 @@ typedef struct {
     const char *path;           // "<account>" or "<account>/<folder>": the folder as `mail folders`
                                 // shows it or as the server names it; none: INBOX
     uint32_t uidvalidity;       // the folder's when its messages were listed. A list's first page
-                                // may give 0 for any; a move may not
+                                // may give 0 for any; a later page or a move may not
     uint32_t after;             // a list: the messages with a UID over this one (0: from the start)
     uint32_t count;             // a move: the UIDs in data
     const uint8_t *data;        // a move: script_mail_ask.h's bytes, which core 1 can write: copied
@@ -37,7 +37,8 @@ typedef struct {
 //   uidvalidity, dir: the directory of the messages' files,
 //   messages: a list of {uid, size, name: the file's in dir, seen, flagged, answered, header_only},
 //   next: `after` for the next page; not there on the last one.
-// The bytes, or 0 with *err set. Reads the state file only, in one call.
+// The bytes, or 0 with *err set. All in one call, a look at the file included for a message with an
+// unsent flag change: `cap` bounds that work, about 35 messages for a request's 4 KB.
 size_t script_mail_list(const script_mail_req_t *q, uint8_t *out, size_t cap, const char **err);
 
 // Move the pending move on, starting it from *q when none is. False while it isn't finished: call
@@ -46,7 +47,8 @@ size_t script_mail_list(const script_mail_req_t *q, uint8_t *out, size_t cap, co
 bool script_mail_move(const script_mail_req_t *q, uint8_t *out, size_t cap, size_t *len,
                       const char **err);
 
-// Let go of a move under way (Ctrl-C, the script ended), with its lock and its hold on the card.
+// Let go of a move under way, with its lock and its hold on the card. On every way a script ends or
+// is stopped: until it is let go of, script_mail_move() goes on with it, whatever *q says.
 void script_mail_drop(void);
 
 #endif
