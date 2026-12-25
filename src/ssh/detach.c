@@ -265,6 +265,11 @@ void detach_poll(uint64_t now, bool (*listed)(uint16_t uid, const uint8_t *key, 
         ssh_shell_t *s = detached[i];
         if (!s)
             continue;
+        // Before the shell's step: a key or user that was removed runs nothing more.
+        if (listed && !listed(s->uid, s->key, s->key_len)) {
+            release(i, "its key is no longer listed for its user");
+            continue;
+        }
         s->pass_output = 0;
         if (!s->logged_out)
             shell_poll(&s->sh);
@@ -275,8 +280,6 @@ void detach_poll(uint64_t now, bool (*listed)(uint16_t uid, const uint8_t *key, 
             loop_wake(WAKE_LOOP);           // the shell's, after its poll: room next pass
         if (s->logged_out) {
             release(i, "logged out");
-        } else if (listed && !listed(s->uid, s->key, s->key_len)) {
-            release(i, "its key is no longer listed for its user");
         } else if (shell_busy(&s->sh)) {
             s->idle_us = 0;
         } else if (!s->idle_us) {

@@ -812,9 +812,12 @@ TEST(a_key_no_longer_listed_for_its_user_frees) {
     gone_key = 0;
     detach_poll(1, listed);
     CHECK_EQ(n_freed, 0);
+    CHECK(jb.steps > 0);
+    int steps = jb.steps;
     gone_key = 50;                                  // bob's key is removed
     gone_uid = ANY_USER;
     detach_poll(2, listed);
+    CHECK_EQ(jb.steps, steps);                      // it runs nothing more
     CHECK_EQ(n_freed, 1);
     CHECK(was_freed("bob", "its key is no longer listed for its user"));
     CHECK_EQ(jb.cancels, 1);                        // its job cancelled by shell_end()

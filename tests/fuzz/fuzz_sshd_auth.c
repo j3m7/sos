@@ -54,6 +54,7 @@ uint64_t time_us_64(void) { return now; }
 // never reads the count (clang's -Wunused-but-set-global, #1129).
 static char stub_log[256];
 __attribute__((unused)) static unsigned stub_disconnects;
+__attribute__((unused)) static unsigned stub_server_lines;     // pico-sshd's own, through log_cb()
 static bool stub_disconnected[SOS_SSH_MAX_SESSIONS];
 static bool stub_worth_keeping;
 // What shells were told (shell_printf) and the last name and slot chat was given.
@@ -72,6 +73,7 @@ void log_msg(int priority, const char *fmt, ...) {
 }
 void log_vmsg_prefixed(int priority, const char *prefix, const char *fmt, va_list ap) {
     (void)priority; (void)prefix; (void)fmt; (void)ap;
+    stub_server_lines++;
 }
 
 ssh_server_t *ssh_server_new(unsigned max_sessions, size_t rxbuf_size, size_t txbuf_size) {

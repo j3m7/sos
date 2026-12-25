@@ -8,6 +8,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "hardware/sync.h"
 #include "pico/cyw43_arch.h"
 
 #include <wolfssl/wolfcrypt/settings.h>
@@ -135,13 +136,37 @@ static void compute_host_fingerprint(const uint8_t *der, uint32_t der_len) {
 
 // --- pico-sshd callbacks -----------------------------------------------------
 
+// Whether one more line may go to the auth log about a connection that isn't logged in, or a login
+// refused. They have a limit (log_spare_t), so that they don't take the place of the logins and
+// changes in the log's files; "accepted publickey" has none.
+static log_spare_t no_login_spare;
+
+static bool no_login_line(void) {
+    unsigned left_out;
+    uint32_t irq = save_and_disable_interrupts();   // log_cb() runs in interrupts too
+    bool ok = log_spare_take(&no_login_spare, time_us_64(), &left_out);
+    restore_interrupts(irq);
+    if (!ok) {
+        if (left_out)
+            log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE, "sshd: many connections without a login: most "
+                    "messages about them are left out from here");
+        return false;
+    }
+    if (left_out)
+        log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE, "sshd: %u messages about connections without a login "
+                "were left out before this", left_out);
+    return true;
+}
+
 // Server messages go to the system log. pico-sshd's levels are syslog's, like the log module's.
 // Called in interrupt context too (the server's lwIP callbacks), so nothing is formatted here:
 // the log drops a message above its level before formatting, formats the others once, and
 // defers printing (#105). pico-sshd marks the messages about logins and connections with
-// syslog's LOG_AUTH: those go to the auth log, the rest to daemon.
+// syslog's LOG_AUTH: those go to the auth log, the rest to daemon; LOG_NOLOGIN: no_login_line().
 static __attribute__((format(printf, 2, 3))) void log_cb(int priority, const char *format, ...) {
-    int facility = (priority & ~LOG_PRIMASK) == LOG_AUTH ? SOS_LOG_AUTH : SOS_LOG_DAEMON;
+    if ((priority & LOG_NOLOGIN) && !no_login_line())
+        return;
+    int facility = priority & LOG_AUTH ? SOS_LOG_AUTH : SOS_LOG_DAEMON;
     va_list ap;
     va_start(ap, format);
     log_vmsg_prefixed(facility | (priority & LOG_PRIMASK), "sshd: ", format, ap);
@@ -217,16 +242,25 @@ static bool verified_cb(void *ctx, const byte *login, word32 login_len, const by
         // can't keep reconnecting to hold the last slot against root. `ordinary` excludes this
         // session: its key is recorded only when this returns true.
         ssh_admit_t a = admit(*user, SOS_SSH_MAX_SESSIONS);
-        if (a == SSH_ADMIT_OK)
+        if (a == SSH_ADMIT_OK) {
+            // "accepted connection" counted this one before anybody knew: a login gives it back, so
+            // frequent logins leave the others' messages their room.
+            uint32_t irq = save_and_disable_interrupts();
+            if (no_login_spare.used)
+                no_login_spare.used--;
+            restore_interrupts(irq);
             return true;
+        }
         const char *name = config_user_name(settings(), *user);
-        log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE, "sshd: a login as %s refused: %s", name ? name : "?",
-                ssh_admit_why(a));
+        if (no_login_line())
+            log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE, "sshd: a login as %s refused: %s",
+                    name ? name : "?", ssh_admit_why(a));
         return false;
     }
     // The offer let it through and this did not: the users or keys changed in between. pico-sshd
     // logs the refusal with the name and the key; this says which reason it was.
-    log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE, "sshd: a verified login refused: %s", ssh_login_why(r));
+    if (no_login_line())
+        log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE, "sshd: a verified login refused: %s", ssh_login_why(r));
     return false;
 }
 
@@ -669,8 +703,9 @@ static bool session_login_ok(unsigned i, ssh_session_t *ss) {
         return true;
     }
     const char *user = config_user_name(settings(), ss->auth_user);
-    log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE, "sshd: a login as %s refused: %s (session %u)",
-            user ? user : "?", ssh_admit_why(r), i + 1);
+    if (no_login_line())
+        log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE, "sshd: a login as %s refused: %s (session %u)",
+                user ? user : "?", ssh_admit_why(r), i + 1);
     if (!ss->sftp) {                        // SFTP's channel carries packets, not text
         char msg[128];
         int n = snprintf(msg, sizeof(msg), "%s\r\n", ssh_admit_tell(r));
