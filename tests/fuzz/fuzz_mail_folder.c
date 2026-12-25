@@ -2,7 +2,7 @@
 // Copyright (C) 2026 Julio Martinez
 //
 // src/mail/folder.c with any server name. Input: [delimiter][name...]. Checked: a name that maps
-// gives "" (INBOX) or "." + levels that pass path_remote_name_check() and hold no '/' or '\'; and the
+// gives "" (INBOX) or "." + levels that pass path_remote_name_check() and hold no '/'; and the
 // mapping is reversible: undoing the %XX escapes level by level gives back the decoded server
 // name, levels joined with its delimiter (so two server names never share a directory).
 
@@ -35,7 +35,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
     }
     if (out[0] == '\0')
         return 0;                               // INBOX
-    if (out[0] != '.' || strchr(out, '/') || strchr(out, '\\') || path_remote_name_check(out))
+    if (out[0] != '.' || strchr(out, '/') || path_remote_name_check(out))
         abort();
     size_t u = mutf7_decode((const char *)data, size, decoded, sizeof(decoded));
     if (u == 0)

@@ -590,7 +590,7 @@ def index_steps(ch, run):
                   all(s >= 32 and (s - 32) % 176 == 0 for s, _ in idx.values()),
                   ", ".join(f"{n} {s}" for n, (s, _) in sorted(idx.items())))
         out = cmd(ch, run, f"ls -1A {MAILROOT}/{ACCOUNT}/cur", timeout=60)
-        files = len(re.findall(r"^\S+\.sos;2,\S*\s*$", out, re.M))
+        files = len(re.findall(r"^\S+\.sos:2,\S*\s*$", out, re.M))
         size = idx.get("INBOX.idx", (0, ""))[0]
         run.check("INBOX.idx has a record per message in cur/", size == 32 + 176 * files,
                   f"{size} bytes, {files} files")
@@ -637,7 +637,7 @@ def refetch_steps(ch, run):
     next mail sync. The account's own mail only; the file is the sync's to rewrite."""
     print("== refetch (#531)")
     out = cmd(ch, run, f"ls -1A {MAILROOT}/{ACCOUNT}/cur", timeout=60)
-    m = re.search(r"(\d+\.\d+\.sos;2,[DFRST]*)\s*$", out, re.M)
+    m = re.search(r"(\d+\.\d+\.sos:2,[DFRST]*)\s*$", out, re.M)
     run.check("a message file to remove", m is not None)
     if not m:
         return
@@ -960,7 +960,7 @@ def sync_steps(ch, run, a, cfg):
               is not None)
     run.check("mail list shows no password", not run.leaks(out))
     out = cmd(ch, run, f"ls -1A {MAILROOT}/{ACCOUNT}/cur", timeout=60)
-    run.check("Maildir files in cur/", re.search(r"\.sos;2,[DFRST]*\s*$", out, re.M)
+    run.check("Maildir files in cur/", re.search(r"\.sos:2,[DFRST]*\s*$", out, re.M)
               is not None)
     out = cmd(ch, run, f"mail sync {ACCOUNT}", timeout=300)
     why = refusal(out)

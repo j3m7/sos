@@ -17,8 +17,9 @@
 //      sets cut to 1000 characters; never a plain EXPUNGE. The state is saved after them.
 //   3. FETCH <from>:* (UID FLAGS RFC822.SIZE) for the newest `cap` messages. A record the server
 //      no longer lists among them is removed, the flags of the rest updated, and the state saved
-//      before anything else (its file goes in step 5). An EXPUNGE or a smaller EXISTS while
-//      the listing is out makes it untrustworthy: then nothing is removed this time.
+//      before anything else (its file goes in step 5). A stored message whose flags changed has
+//      its file renamed to them (mail/maildir.h), one rename a step. An EXPUNGE or a smaller
+//      EXISTS while the listing is out makes it untrustworthy: then nothing is removed this time.
 //   4. Each listed message not yet on the card is downloaded, newest first: UID FETCH <uid>
 //      BODY.PEEK[] (BODY.PEEK[HEADER] over the size cap) into tmp/, written in 4 KB blocks,
 //      then moved into cur/ and its record added. One already in cur/ under its exact name (a
@@ -27,8 +28,10 @@
 //      most those downloads.
 //   5. Once everything is downloaded, a reconcile pass over cur/ deletes each file whose name is
 //      ours but no record's (pruned, an old UIDVALIDITY's, a second copy after a lost state),
-//      and adopts a file renamed to other flags when it is its message's only one.
-//      So a cut anywhere leaves at most a file too many, never a record without its file.
+//      and renames a file under other flags than its record's to the record's name when it is
+//      its message's only one (a rename that a cut or a failure left undone, a Maildir client's).
+//      So a cut anywhere leaves at most a file too many or a name behind its record, never a
+//      record without its file.
 //   6. The summary index (#961, mail/index.h): each download's Date, From and Subject are scanned
 //      as it is written, and its record appended to <folder>.idx.new before the next state save.
 //      After the last save of a sync that wasn't stopped, records are made for stored messages
@@ -160,8 +163,10 @@ typedef struct {
                                     // more local changes than the account's cap keeps (#527)
     uint32_t refetched;             // records whose file had gone from cur/: downloaded again
                                     // (#531)
-    uint32_t adopted;               // files already in cur/ taken as their message's: under its
-                                    // exact name before downloading, or renamed (reconcile)
+    uint32_t adopted;               // files already in cur/ taken as their message's, under its
+                                    // exact name, before downloading
+    uint32_t renamed;               // files renamed to their record's flags: changed on the
+                                    // server (the listing), or found under others (reconcile)
     bool stopped;                   // by mail_sync_stop() or a cap: the rest waits for next time
     bool late;                      // ...by the sync's time limit (MAIL_SYNC_DEADLINE_WHY)
     bool cut;                       // ...and the session was ended to stop a batch's download

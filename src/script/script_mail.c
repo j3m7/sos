@@ -80,6 +80,8 @@ static const char *find(const script_mail_req_t *q, place_t *p) {
         return "no credential record for this user: the board needs a restart";
     if (!mail_store_exists(&p->ref))
         return "no such account";
+    if ((err = mail_old_store(&p->ref)) != NULL)
+        return err;                         // an older SOS's mail: not read, not changed
     switch (mail_folder_resolve(p->ref.who, &p->ref, folder, p->mapped, sizeof(p->mapped), p->state,
                                 sizeof(p->state))) {
     case MAIL_FIND_OK:          break;
@@ -132,7 +134,9 @@ static const char *first_after(place_t *p, const mail_fstate_t *st, uint32_t cou
 
 // One message at the writer's end; false, with the writer as it was, if there is no room.
 static bool put_message(script_info_t *w, place_t *p, uint32_t uidvalidity, const mail_rec_t *r) {
-    if (!mail_rec_file(p->ref.who, p->maildir, uidvalidity, r, p->path, sizeof(p->path)))
+    // The name its record gives, not looked at on the card (a stat a message): where the file is
+    // unless a rename was left undone, which the next complete sync puts right.
+    if (!mail_rec_path(p->maildir, uidvalidity, r, p->path, sizeof(p->path)))
         return true;                        // no path to give: as if it weren't there
     script_info_t was = *w;
     unsigned flags = mail_change_seen_flags(r->flags, r->pending);
@@ -158,6 +162,9 @@ static const char *read_header(place_t *p, uint32_t uidvalidity, mail_fstate_t *
     fs_err_t e = fs_read(&p->f, p->piece, MAIL_STATE_HEADER, &got);
     if (e != FS_OK)
         return fs_strerror(e);
+    const char *other = mail_fstate_refused(p->piece, got);
+    if (other)
+        return other;                       // another version of SOS's: not read (state.h)
     if (got != MAIL_STATE_HEADER || mail_fstate_header(p->piece, st, count) ||
         fs_size(&p->f) != MAIL_STATE_HEADER + (uint64_t)*count * MAIL_STATE_RECORD)
         return STATE_BAD;
@@ -312,7 +319,7 @@ static const char *move_begin(const script_mail_req_t *q) {
 
 // The end of the move, finished or not: its lock, hold and memory go back.
 static const char *move_end(mail_many_result_t *res) {
-    const char *err = job.many ? mail_many_end(job.many, !files_card_changed(job.hold), res) : NULL;
+    const char *err = job.many ? mail_many_end(job.many, res) : NULL;
     files_release(job.hold);
     heap_release(HEAP_MAIL, job.at);
     memset(&job, 0, sizeof(job));

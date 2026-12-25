@@ -25,7 +25,8 @@ phase 4.
 - FatFs directory operations cost time in proportion to the folder (1.1 ms per directory
   sector on dev-1). At 500 messages a rename into `cur/` takes 182 ms and a flag rename 353 ms. A
   rename in a ~24,000-message folder would pass the 8 s watchdog. So the copy is **capped per
-  folder**, and **flags don't live in file names**.
+  folder**, and **flags don't live in file names**. *Since ext4 (#1230):* a rename is 50 to 90
+  ms whatever the folder's size (ext4.md E5), and the names carry the current flags (P2).
 - The parser hands everything on as raw server data: names, subjects and file names are
   filtered for the terminal and checked with `path_name_check()` before use (imap.h).
 
@@ -160,20 +161,56 @@ it and PC Maildir readers don't list it as a folder. `_state` can't be an accoun
 - **Folder names:** INBOX is the Maildir itself, and its children keep it as their first level
   (`.INBOX.Sub`, apart from a top-level `Sub`; Dovecot's default would use `.Sub`). Otherwise
   the server's name decoded from modified UTF-7 (phase 1), the delimiter it
-  reports becomes `.`, and `%` itself, `.` inside a name, the bytes FAT refuses
-  (`\ / : * ? " < > |`) and controls become `%XX`. Escaping `%` makes the mapping reversible:
-  `a%2Eb` and `a.b` on the server stay two names on the card. A collision found after mapping (or
-  in FAT's case-insensitive names, below) is refused. Each piece goes through `path_name_check()`,
-  so a server name like `..`
-  or `../conf` can't leave `/var/mail/<name>`. A name that is too long for FAT, or that collides with
-  another in FAT's case-insensitive names (`Work`, `work`), isn't synced, and `mail folders`
-  says why. *Since ext4 phase 4, step 7 (#1409):* names are their bytes, so `Work` and `work`
-  are two directories and no case collision is refused; a name too long for the card (255
-  bytes) still isn't synced.
+  reports becomes `.`, and `%` itself, `.` inside a name, `/` and controls become `%XX`: what
+  Maildir++ and a path need, and no more. Escaping `%` makes the mapping reversible:
+  `a%2Eb` and `a.b` on the server stay two names on the card. Each piece goes through
+  `path_remote_name_check()`, so a server name like `..`
+  or `../conf` can't leave the account's Maildir. Names are their bytes (ext4 phase 4, step 7,
+  #1409), so `Work` and `work` are two directories; a name too long for the card (255 bytes)
+  isn't synced, and `mail folders` says why. *Before #1230* the bytes FAT refused
+  (`\ : * ? " < > |`) and a space at either end of a level were escaped too: `x:y` was
+  `.x%3Ay` and is `.x:y` now.
 - **Message files:** written to `tmp/` while they download (synced once a second, as `fetch`
-  does), then moved to `cur/` (P2 says how their names show flags). Name:
-  `<uid>.<uidvalidity>.sos` plus the info part; the UID makes a file findable without
-  scanning.
+  does), then moved to `cur/`. Name: `<uid>.<uidvalidity>.sos` plus Maildir's info part,
+  `:2,<flags>` (`12.1700000000.sos:2,FS`); the UID makes a file findable without scanning. The
+  flags are the message's current ones, and a flag change renames the file (P2, §6a). *Before
+  #1230* the separator was `;` (FAT refused `:`) and the name kept the flags of the download.
+- **Mail stored before #1230** isn't converted. Its state files begin `SOSMST1`, where today's
+  begin `SOSMST2` (src/mail/state.h). Every command that names an account whose INBOX state
+  (or, without one, whose first state file) is such a file is refused before anything is read,
+  changed or sent and before any connection, with the two directories to remove
+  (`mail_old_store()`, asked by `mail_ref_resolve()` and by `sos.mail`'s lookup: one open and
+  one read a command). With no state file at all, the first entries of the INBOX's `cur/` say it
+  (32 at most, up to the first name of SOS's): `;2,` files whose state directory was removed are
+  still an older SOS's mail, and a sync would fetch every message again beside files nothing
+  removes. An account never synced pays one stat for that. After the two directories are
+  removed, a sync fetches the mail again. Local changes not yet sent are in the state, so they
+  go with it: `mail sync` before the update sends them.
+- **A single folder** in the old form, in a store that is otherwise today's (put together by
+  hand), fails alone. The sync loads the state first; with none (or a broken one) it reads
+  `cur/` up to the first name of SOS's, an entry a step. An old state or an old name fails the
+  folder before its directories are made, `tmp/` is emptied or the server is asked to open it;
+  it is never started again as a broken state is. A `:2,` name there is a first sync cut before
+  its first save, and goes on. For a folder whose state is old, `mail list`, `change.c` and
+  `sos.mail` refuse with the same words (`MAIL_OLD_STATE`), not with "sync it again", and the
+  reader with a shorter line of its own. A folder with old files and no state is, to them, a
+  folder that hasn't been synced, and they say so: they look at no directory, and the `mail
+  sync` they name is what refuses it. A folder the sync refuses ends that `mail sync`, as any
+  failed folder does: the folders after it aren't tried.
+- **The look at `cur/` has no limit of its own.** It reads an entry a step until the first name
+  of SOS's, and looks at neither the sync's time limit nor its stop flag: with very many files
+  of other programs in a `cur/` that has no state, a scheduled sync runs past its limit by that
+  walk. A Ctrl-C ends it at once all the same (the job's end shuts the directory).
+- **A state of any other form** (a file that begins `SOSMST` and is neither `SOSMST2` nor
+  `SOSMST1`: a later SOS's, most likely) is refused the same way, at the account and at the
+  folder, with words that name nothing to remove (`MAIL_OTHER_STATE`): starting such a folder
+  again would write this form over it and drop the changes it holds. A file that begins no
+  `SOSMST`, or is shorter than the eight bytes of the magic, is a broken state as before: the
+  sync starts the folder again and says so, keeping the files it finds.
+- **Names of SOS's form in a store are SOS's.** A standard Maildir file from a host called
+  `sos` (`1700000000.4242.sos:2,S`) has the same form: copied into `cur/`, it is taken for a
+  message of ours with no record, and a complete sync removes it. Other files belong elsewhere;
+  names of any other form in `cur/` are left alone.
 - **Size:** a message over the per-message cap (P5) is stored as its header only, marked in the
   state. `mail read` says so and shows its decoded header (phase 3, email-mime.md D4); fetching
   its parts from the server comes later, with the session code.
@@ -183,8 +220,9 @@ it and PC Maildir readers don't list it as a folder. `_state` can't be an accoun
 The state file per folder holds UIDVALIDITY, the highest UID seen, MODSEQ when the server has
 CONDSTORE, and one 16-byte record per kept message: UID (4), size (4), flags and local flag
 changes still to send (2 + 2), stored or header-only and a local delete or move pending (1), the
-move's target folder index (1), the flags in the file's name as downloaded (1: P2 never renames
-it, so this finds the file without scanning the directory), spare (1). src/mail/state.h has the
+move's target folder index (1), spare (2). The file's name follows from the record: its flags
+are the server's with the change still to send applied (`mail_rec_name_flags()`), so the file
+is found without scanning the directory. src/mail/state.h has the
 exact layout. Records are fixed size and sorted by UID. A sync loads the folder's table
 (at most the cap), works on it, and writes it back through `files/stage.h` (staged in
 `/var/tmp`, then moved into place; fs-layout.md §4), so a reset never leaves half a table.
@@ -204,7 +242,8 @@ read-only (`EXAMINE`, steps 1 and 3-5); step 2 comes with 2d:
    `max(1, EXISTS - cap + 1)`. EXISTS is the current one: step 2's moves expunge messages, and
    the `EXPUNGE` and `EXISTS` responses they bring update it before `<seq>` is computed. On a
    24,000-message INBOX that asks about 500 messages, never all of them. The answer gives the current flags (server wins over
-   local changes already pushed) and shows what was expunged. A kept message the server no
+   local changes already pushed) and shows what was expunged. A stored message whose flags
+   changed has its file renamed to them, one rename a step (§6a). A kept message the server no
    longer lists is deleted locally; one that fell below the cap is deleted locally too (P1 says
    how many stay).
 4. **Download** each kept message not yet on the card, newest first, several per command (§5a):
@@ -230,7 +269,9 @@ change loads its own, so one copy is held at a time (#1370).
 
 Cost at the default cap of 500 on dev-1: from phase 0's figures, about 0.25 s of card time a
 message for the first sync (~2 minutes for 500, plus the download), and only new messages after
-that. No call nears the watchdog: at the 2000 maximum a rename takes about 0.7 s.
+that. No call nears the watchdog: at the 2000 maximum a rename takes about 0.7 s. (FatFs's
+figures. On ext4 a rename is 50 to 90 ms at any size, ext4.md E5; a sync that finds the flags
+of N stored messages changed adds N of them.)
 
 ### 5a. Several messages per UID FETCH (#439)
 
@@ -304,7 +345,10 @@ Status: implemented (#439). After #438 a first sync spends ~90 ms of card time p
 - **Ctrl-C, a cut, a dropped connection:** only `tmp/batch.part` is in progress, and it's
   deleted or left in `tmp/`, which step 0 empties at the next sync. Messages finished earlier in the batch are in `cur/` with
   their records. If a cut comes before the next state save, their files are adopted by name at
-  the next sync (#438): they're never fetched twice, and no record ever lacks its file.
+  the next sync (#438): a file under exactly the name the listing's flags give is taken as it
+  is and not fetched again. One whose flags changed on the server meanwhile isn't found under
+  that name: it is fetched again, and the reconcile pass removes the old copy. No record ever
+  lacks its file.
 - **Reconcile and prune** don't change: they run on records and `cur/`, not on how the files
   came.
 - **Timing stats:** `dl_us` becomes per batch, summed. `downloaded` stays per message.
@@ -351,8 +395,8 @@ network time went. That is the place to start the next time throughput is in que
 
 What `mail read`, `mail flag`, `mail delete` and `mail move` change locally, how a sync pushes
 it, and the order that keeps a cut harmless. The reconcile pass of #436 is the crash recovery
-for local renames: a file renamed to other flags while its record still names the old flags is
-adopted (its flags taken into the record).
+for renames: a file found under other flags than its record's is renamed to the record's. The
+record is the truth and is never changed to match a name.
 
 **As built** (src/mail/change.c, host-buildable with a step hook, so `test_mail_change` and
 `fuzz_mail_sync` cut before every card step; `mail move` alone logs in, to check its target
@@ -360,7 +404,7 @@ against LIST). **Commands** (any shell; no network except `mail move`; refused w
 board's one mail lock, so a sync never reads a state another command is changing):
 
 - `mail read <account> <n> [folder]`: as in 2c, and marks the message `\Seen` if it wasn't (one
-  flag change, below: a rename and two state saves, about half a second). Not for a header-only
+  flag change, below: a state save and a rename). Not for a header-only
   message: its text hasn't been read. If the change is refused (no memory, the card), the message
   is shown all the same, and `mail read: not marked seen: <why>` is on the screen when the pager
   closes.
@@ -371,15 +415,21 @@ board's one mail lock, so a sync never reads a state another command is changing
 **The record.** `pending` (16 bits) holds a local flag change: bits 0-4 say which flags changed
 (IMAP_FLAG_* positions), bits 8-12 their new values. The push sends `+FLAGS` for each changed
 flag set to 1 and `-FLAGS` for each set to 0, whatever the server's flags meanwhile: the local
-change is what the owner asked for. `name_flags` stays the flags in the file's name.
+change is what the owner asked for. The file is named by the server's flags as last seen with
+`pending` applied (`mail_rec_name_flags()`), which is also what `mail list` shows.
 
 **Locally, in this order:**
 
-- *Flags:* (a) set the change in `pending`, `name_flags` unchanged, and save the state; (b) rename
-  the file to the new flags; (c) set `name_flags` to them and save. A cut after (a) leaves a
-  consistent record whose change is still pushed (the file keeps its old name until a later
-  flag change or adoption). A cut after (b) leaves a file the record doesn't name, which the
-  next complete sync adopts, with `pending` intact. Nothing is lost.
+- *Flags:* (a) set the change in `pending` and save the state; (b) rename the file to its
+  flags. The state goes first because it is what the next sync pushes: after (a) the change
+  stands, whatever happens to the name. A cut between the two, or a rename the card refuses,
+  leaves the file under its old flags. It is still found (`mail_rec_file()` looks under the
+  record's flags, then under the others), read, flagged again and deleted as before, and the
+  next complete sync's reconcile pass renames it. The other order would leave a name that no
+  record explains, and taking a name for a change could send the server a flag nobody set.
+  Nothing is lost either way. One flag change is one staged state save and one rename (before
+  #1230: two saves and one rename). A change of many messages (the reader's marks, `sos.mail`)
+  saves the state once, then renames a file a step.
 - *Delete:* mark the record `MAIL_REC_DELETE` and clear `MAIL_REC_STORED`, save the state, then
   delete the file. A cut after the save leaves a file whose record isn't STORED: the reconcile
   pass deletes a file whose record is DELETE or MOVE (a rule added in 2d). Never a STORED
@@ -400,10 +450,24 @@ change is what the owner asked for. `name_flags` stays the flags in the file's n
   (`mail_change_t.uidvalidity`: a delete, move, undelete or flag chosen from a list shown earlier)
   is refused with "the folder was reset since" when another sync has reset the folder meanwhile.
 
-**Server flags vs. the file's name.** The listing updates a record's `flags` to the server's; a
-file isn't renamed for that (a rename per changed message would cost a sync seconds). So the
-name says the flags at download or at the last local change, and `flags` the server's: `mail
-list` shows `flags` with `pending` applied.
+**Server flags and the file's name.** The listing updates a record's `flags` to the server's,
+and a stored message whose name no longer says them is renamed there and then, one rename a
+step (ext4.md §4.6 rule 5: no step holds the card for long), before the state is saved. A
+stop (Ctrl-C) and the sync's time limit are honoured before each rename, as before each
+download. The renames count towards the periodic save like downloads do, and a sync that
+stops or fails with renames not yet saved saves the state as it ends (while the card is the one
+it started on; after a failure from `mail_sync_step()`'s own frame, not from under the step
+that failed), so only a power cut leaves a record that names another file than the card has.
+The two can't be made one write, and don't need to be: a cut after some renames leaves files
+that a state from before doesn't name, the next sync's listing gives the same flags again, and
+its reconcile pass renames whatever is still under other flags. A file that is there twice (a copy
+made by hand) keeps the one under its record's name, as before. So a name is right after
+every complete sync, and between a cut and the next one it is the old name or the new, never
+neither. The cost is one rename (50 to 90 ms on ext4) for each stored message whose flags
+changed on the server since the last sync; before #1230 the listing cost the card nothing and
+the names went stale. A sync whose listing can't be trusted still renames, and removes
+nothing. A file renamed from outside (a Maildir client over the card, SFTP) is not a flag
+change: the next complete sync renames it back.
 
 **The folder index for `move_to`:** a record has one byte for the target. Targets are kept in
 `<state dir>/<account>/folders`: one server folder name per line (as LIST gave it, modified
@@ -492,7 +556,10 @@ flagged `\Deleted`, with a message saying so; a plain `EXPUNGE` is never sent. T
 - **P1 Cap:** the newest **500** messages per folder by default, settable per account up to
   **2000**.
 - **P2 Flags in file names:** the flags a message had at download are in its name, which is never
-  renamed after; `.state` is the truth.
+  renamed after; `.state` is the truth. *Changed with ext4 (#1230, decision 25 of ext4.md):*
+  the name is Maildir's own, `:2,<flags>`, with the message's current flags, and a flag change
+  renames the file (§6a). `.state` is still the truth: it is saved first, and a name that
+  differs is renamed to it.
 - **P3 Delete:** move to the account's Trash (SPECIAL-USE `\Trash`).
 - **P4 Where accounts are kept:** a file per account on the card in a console-only
   `/var/conf/mail/`, the password sealed for this board and owner and bound to the host and user

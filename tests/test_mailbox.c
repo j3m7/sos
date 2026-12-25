@@ -76,7 +76,7 @@ static bool state_trash;
 
 static void rec(uint32_t uid, unsigned state, unsigned flags) {
     recs[nrecs++] = (mail_rec_t){.uid = uid, .size = 100, .flags = (uint16_t)flags,
-                                 .state = (uint8_t)state, .name_flags = (uint8_t)(flags & 0x1f)};
+                                 .state = (uint8_t)state};
 }
 
 static void write_state(uint32_t uv) {
@@ -166,7 +166,6 @@ TEST(rows_are_the_stored_the_deleted_and_the_moved) {
     rec(1, MAIL_REC_STORED, IMAP_FLAG_SEEN);
     rec(2, MAIL_REC_STORED | MAIL_REC_HEADER_ONLY, 0);
     rec(3, MAIL_REC_DELETE, 0);
-    recs[nrecs - 1].name_flags = 0;
     rec(4, MAIL_REC_MOVE, 0);
     recs[nrecs - 1].move_to = 1;
     rec(5, 0, IMAP_FLAG_FLAGGED);                       // undeleted: its file is due
@@ -279,6 +278,20 @@ TEST(a_state_that_is_missing_or_wrong_is_an_empty_list_with_its_reason) {
         CHECK_EQ(open_box(), MAILBOX_INVALID);
         CHECK(mb != NULL && mailbox_rows(mb) == 0);
     }
+    // Another version of SOS's (state.h): told apart, whatever its size, so that the reader
+    // doesn't say "sync it again".
+    static const char *const other[] = {"SOSMST1\n", "SOSMST3\n"};
+    for (int k = 0; k < 4; k++) {
+        memcpy(bad, good, n);
+        memcpy(bad, other[k / 2], 8);
+        CHECK_EQ(fs_mem_put(STATE, bad, k % 2 ? n - 3 : n), FS_OK);
+        CHECK_EQ(mailbox_reload(mb), MAILBOX_OTHER);
+        CHECK(mailbox_rows(mb) == 0 && mailbox_uidvalidity(mb) == 0);
+        CHECK_EQ(open_box(), MAILBOX_OTHER);
+        CHECK(mb != NULL && mailbox_rows(mb) == 0);
+    }
+    CHECK_EQ(fs_mem_put(STATE, "SOSMST3", 7), FS_OK);   // shorter than the magic: a broken file
+    CHECK_EQ(mailbox_reload(mb), MAILBOX_INVALID);
     // Over the largest file.
     static uint8_t huge[MAIL_STATE_FILE_MAX + 16];
     memset(huge, 0, sizeof(huge));
@@ -860,9 +873,9 @@ TEST(a_new_index_with_a_count_is_not_read) {
 
 // --- changes made through change.c ---------------------------------------------------------------
 
-static void put_message_file(uint32_t uid, unsigned name_flags) {
+static void put_message_file(uint32_t uid, unsigned flags) {
     char p[160];
-    CHECK(mail_maildir_path(MAILDIR, uid, UV, name_flags, p, sizeof(p)));
+    CHECK(mail_maildir_path(MAILDIR, uid, UV, flags, p, sizeof(p)));
     CHECK_EQ(fs_mem_put(p, "x", 1), FS_OK);
 }
 
@@ -921,20 +934,27 @@ TEST(a_message_path_is_its_files) {
     rec(4, MAIL_REC_STORED, IMAP_FLAG_SEEN | IMAP_FLAG_FLAGGED);
     rec(9, MAIL_REC_DELETE, 0);
     rec(12, MAIL_REC_STORED, 0);
-    recs[0].name_flags = IMAP_FLAG_SEEN;                // renamed since: the name's flags rule
     write_state(UV);
     CHECK_EQ(open_box(), MAILBOX_OK);
     char p[160], want[160];
+    CHECK(mailbox_msg_path(mb, 4, p, sizeof(p)));       // no file: the name its record gives
+    CHECK(mail_maildir_path(MAILDIR, 4, UV, IMAP_FLAG_SEEN | IMAP_FLAG_FLAGGED, want, sizeof(want)));
+    CHECK(!strcmp(p, want));
+    put_message_file(4, IMAP_FLAG_SEEN);                // a rename left undone: where the file is
     CHECK(mailbox_msg_path(mb, 4, p, sizeof(p)));
     CHECK(mail_maildir_path(MAILDIR, 4, UV, IMAP_FLAG_SEEN, want, sizeof(want)));
+    CHECK(!strcmp(p, want));
+    put_message_file(4, IMAP_FLAG_SEEN | IMAP_FLAG_FLAGGED);    // both: its record's
+    CHECK(mailbox_msg_path(mb, 4, p, sizeof(p)));
+    CHECK(mail_maildir_path(MAILDIR, 4, UV, IMAP_FLAG_SEEN | IMAP_FLAG_FLAGGED, want, sizeof(want)));
     CHECK(!strcmp(p, want));
     CHECK(!strcmp(mailbox_maildir(mb), MAILDIR) && !strcmp(mailbox_state_file(mb), STATE));
     CHECK(mailbox_msg_path(mb, 9, p, sizeof(p)));       // a marked one's too
     CHECK(mailbox_msg_path(mb, 12, p, sizeof(p)));
-    CHECK(strstr(p, "/cur/12.77.sos;2,") != NULL);
+    CHECK(strstr(p, "/cur/12.77.sos:2,") != NULL);
     CHECK(!mailbox_msg_path(mb, 5, p, sizeof(p)) && !mailbox_msg_path(mb, 0, p, sizeof(p)));
     CHECK(!mailbox_msg_path(mb, 12, p, 20));            // doesn't fit
-    CHECK(mail_maildir_path(MAILDIR, 12, UV, 0, p, sizeof(p)) && strstr(p, ";2,") != NULL);
+    CHECK(mail_maildir_path(MAILDIR, 12, UV, 0, p, sizeof(p)) && strstr(p, ":2,") != NULL);
 }
 
 // --- the layout ----------------------------------------------------------------------------------

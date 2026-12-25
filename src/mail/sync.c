@@ -18,7 +18,9 @@
 #include "mail/maildir.h"
 
 typedef enum {
-    PH_DIRS, PH_CLEAN, PH_LOAD, PH_EXAMINE, PH_EXAMINE_WAIT, PH_PUSH, PH_PUSH_WAIT, PH_LIST,
+    // The state first, and with none a look at cur/: a folder another version of SOS stored is
+    // refused before anything of it is made, removed or asked of the server.
+    PH_LOAD, PH_LOOK, PH_DIRS, PH_CLEAN, PH_EXAMINE, PH_EXAMINE_WAIT, PH_PUSH, PH_PUSH_WAIT, PH_LIST,
     PH_LIST_WAIT,
     PH_PRUNE, PH_DOWNLOAD, PH_DL_WAIT, PH_RECONCILE, PH_SAVE,
     PH_IX_IDX, PH_IX_NEW, PH_IX_FILL, PH_IX_MERGE,  // the summary index's pass, after the last save
@@ -57,8 +59,13 @@ struct mail_sync {
     bool trash_checked;                 // unconfirmed deletes in Trash dropped (once)
     uint8_t steps[3];
     uint32_t pi, pe;
-    char set[1040];
+    char set[1040];                     // after the push: the name a file is renamed from
+                                        // (rename_file()), and the reconcile pass's paths, off
+                                        // the stack
     unsigned since_save;
+    unsigned names_unsaved;             // files renamed for the listing's flags since the last
+                                        // save: a sync that fails saves their records (fail(),
+                                        // mail_sync_step())
     phase_t after_save;                 // where PH_SAVE goes next
     bool card_changed;                  // opts.card_gen moved: the card is never touched again
     // The download under way (§5a): a batch of messages of one kind in one UID FETCH. Each
@@ -94,7 +101,9 @@ struct mail_sync {
     uint64_t part_seen;                 // its bytes, kept or not
     int part_over_k;                    // at fetch(): the batch index it was over the limit of
     int part_to;                        // at fetch(): PART_NONE, PART_DISCARD or a batch index
-    char dl_tmp[MAIL_SYNC_PATH_MAX];    // tmp/batch.part
+    char dl_tmp[MAIL_SYNC_PATH_MAX];    // tmp/batch.part; with no download open (the listing's
+                                        // records, the reconcile pass): the name a file is
+                                        // renamed to, off the stack
     // The download's data on its way to the card, in whole blocks (#433: one small f_write per
     // piece the parser hands on cost about half of each message's time on an encrypted card).
     // After the downloads the same bytes hold the index pass's files.
@@ -162,9 +171,18 @@ size_t mail_sync_size(unsigned cap) {
            MAIL_STATE_HEADER + (size_t)MAIL_STATE_RECORD * cap;
 }
 
+static bool card_same(mail_sync_t *y);
+
 static void fail(mail_sync_t *y, const char *what, const char *detail) {
     if (y->phase == PH_FAILED)
         return;
+    // Files were renamed for the listing's flags and their records not saved yet (they count
+    // towards the periodic save): kept counted, and mail_sync_step() saves the state as the
+    // failed step returns, so that a sync that fails leaves every record naming its file. Only
+    // a power cut parts them, and the next sync's reconcile pass puts that right. Not on
+    // another card.
+    if (!(y->phase >= PH_PRUNE && y->phase <= PH_RECONCILE && card_same(y)))
+        y->names_unsaved = 0;
     if (detail && detail[0])
         snprintf(y->error, sizeof(y->error), "%s: %s", what, detail);
     else
@@ -225,6 +243,29 @@ static bool msg_path(mail_sync_t *y, char *out, const char *sub, uint32_t uid, u
     char name[MAIL_FILE_NAME_MAX + 1];
     return mail_maildir_name(uid, y->st.uidvalidity, flags & 0x1f, name, sizeof(name)) &&
            path(out, y->o.maildir, sub, name);
+}
+
+// The flags message `uid`'s file is named by when the server's are `flags`: with its record's
+// local change not yet sent applied, if it has a record (mail_rec_name_flags()).
+static unsigned named_by(mail_sync_t *y, uint32_t uid, unsigned flags) {
+    const mail_rec_t *r = mail_fstate_find(&y->st, uid);
+    mail_rec_t as = {.flags = (uint16_t)flags, .pending = r ? r->pending : 0};
+    return mail_rec_name_flags(&as);
+}
+
+// A stored record's file, from the name its flags gave before (`was`) to the one they give now:
+// one card call. The record is the truth and is saved with the sync's next save: the renames
+// count towards the periodic one, and a sync that stops or fails before it saves then (stop_now(),
+// mail_sync_step()). So only a power cut leaves a record and its file apart, and then, as after a rename
+// that fails or for a file that isn't under `was` (an earlier cut, a Maildir client's rename),
+// the reconcile pass puts the name right. The paths are in the sync's block, not on the stack
+// (no download is open and the push is over: dl_tmp and set are free).
+static void rename_file(mail_sync_t *y, const mail_rec_t *r, unsigned was) {
+    y->names_unsaved++;                     // the record's flags, whatever the rename does
+    if (msg_path(y, y->set, "/cur/", r->uid, was) &&
+        msg_path(y, y->dl_tmp, "/cur/", r->uid, mail_rec_name_flags(r)) &&
+        fs_rename(y->o.who, y->set, y->dl_tmp, 0) == FS_OK)
+        y->stats.renamed++;
 }
 
 // --- the session's calls ------------------------------------------------------------------------
@@ -591,6 +632,11 @@ static bool load_trimmed(mail_sync_t *y, fs_file_t *f) {
     if (err == FS_OK && got != MAIL_STATE_HEADER)
         err = FS_CORRUPT;
     const char *bad = err == FS_OK ? mail_fstate_header(rec, &y->st, &count) : NULL;
+    const char *other = bad ? mail_fstate_refused(rec, MAIL_STATE_HEADER) : NULL;
+    if (other) {
+        fail(y, other, NULL);
+        return false;
+    }
     if (!bad && err == FS_OK &&
         fs_size(f) != MAIL_STATE_HEADER + (uint64_t)count * MAIL_STATE_RECORD)
         bad = "the size doesn't match the record count";
@@ -642,13 +688,17 @@ static bool load_trimmed(mail_sync_t *y, fs_file_t *f) {
 
 // The folder's state, or none when it has no state file yet (or a broken one: it starts again,
 // keeping the files it finds, see step_download). Any other error fails the folder: starting
-// again then would save an empty state over one that may hold local changes not yet pushed.
-static bool load_state(mail_sync_t *y) {
+// again then would save an empty state over one that may hold local changes not yet pushed. So
+// does a state of another version of SOS (mail_fstate_refused()). *none: there is no state
+// to go by (no file, or a broken one), so cur/ is looked at before anything is made
+// (step_look()).
+static bool load_state(mail_sync_t *y, bool *none) {
     fs_file_t f;                            // where the FIL was
     y->st.n = 0;
     y->st.uidvalidity = 0;
     fs_err_t err = fs_open(&f, y->o.who, y->o.state_file, FS_O_READ);
-    if (err == FS_NOENT || err == FS_NOPATH || err == FS_NOTDIR)
+    *none = err == FS_NOENT || err == FS_NOPATH || err == FS_NOTDIR;
+    if (*none)
         return true;
     if (err != FS_OK) {
         fail(y, "the folder's state can't be read", err_text(err));
@@ -658,6 +708,7 @@ static bool load_state(mail_sync_t *y) {
     if (fs_size(&f) > y->file_cap) {        // more records than the account now keeps
         bool ok = load_trimmed(y, &f);
         fs_close(&f);
+        *none = ok && y->stats.state_broken;
         return ok;
     }
     err = fs_read(&f, y->file, y->file_cap, &got);
@@ -667,8 +718,16 @@ static bool load_state(mail_sync_t *y) {
         return false;
     }
     if (mail_fstate_parse(y->file, got, &y->st) != NULL) {
+        // Another version's state is not a broken one: starting again would write over it, with
+        // the changes it holds, and leave its files beside the new ones. Nothing here is touched.
+        const char *other = mail_fstate_refused(y->file, got);
+        if (other) {
+            fail(y, other, NULL);
+            return false;
+        }
         y->st.n = 0;                        // no usable state: the folder starts again
         y->stats.state_broken = got > 0;    // ...and the report says so (#527)
+        *none = true;
     }
     return true;
 }
@@ -677,6 +736,7 @@ static bool load_state(mail_sync_t *y) {
 // /var/mail), then moved into place in one rename, so a power cut leaves the old state or the new
 // one; the sweep at mount removes what a cut left in staging.
 static bool save_state(mail_sync_t *y) {
+    y->names_unsaved = 0;                   // saved by this, or not to be tried again
     // The index's waiting records first: the state is written over them. (Not while a download's
     // file is open: none is when the state is saved.)
     if (y->ix_pend && !y->f_open) {
@@ -758,7 +818,7 @@ bool mail_sync_start(mail_sync_t *y, mail_session_t *s, const mail_sync_opts_t *
         return false;
     }
     mail_session_handler(s, &handler, y);
-    y->phase = PH_DIRS;
+    y->phase = PH_LOAD;
     return true;
 }
 
@@ -834,6 +894,43 @@ static bool send(mail_sync_t *y, imap_cmd_t *c, uint32_t now_ms) {
     return true;
 }
 
+// A folder with no state to go by: one entry of its cur/ per step, up to the first whose name is
+// SOS's. One of the form before #1230 (";2,") is an older SOS's mail whose state is gone:
+// refused like its state would be, with nothing made, removed or fetched, or the messages would
+// be downloaded again beside files nothing ever removes. One of this form is a first sync cut
+// before its first save: it goes on, and adopts them. Other names are someone's own files and
+// are passed by. No cur/ is a folder not synced yet. The entry on its own frame (noinline); the
+// path in the sync's block (no download is open).
+static __attribute__((noinline)) void step_look(mail_sync_t *y) {
+    fs_stat_t fi;
+    uint32_t uid, uv;
+    if (!y->d_open) {
+        fs_err_t err = path(y->dl_tmp, y->o.maildir, "/cur", NULL)
+                           ? fs_opendir(&y->d, y->o.who, y->dl_tmp)
+                           : FS_NAMETOOLONG;
+        if (err == FS_OK)
+            dir_opened(y);
+        else if (err == FS_NOENT || err == FS_NOPATH || err == FS_NOTDIR || err == FS_NAMETOOLONG)
+            y->phase = PH_DIRS;             // (a name too long: step_dirs() says so)
+        else                                // closed: not taken for a folder with no old mail
+            fail(y, "the folder's files can't be looked at", err_text(err));
+        return;
+    }
+    fs_err_t err = fs_readdir_name(&y->d, &fi);
+    if (err != FS_OK) {
+        fail(y, "the folder's files can't be looked at", err_text(err));
+        return;
+    }
+    if (fi.name[0] && mail_maildir_old(fi.name)) {
+        fail(y, MAIL_OLD_STATE, NULL);
+        return;
+    }
+    if (fi.name[0] && !mail_maildir_parse(fi.name, &uid, &uv))
+        return;                             // not SOS's: the next entry
+    dir_shut(y);
+    y->phase = PH_DIRS;
+}
+
 static void step_dirs(mail_sync_t *y) {
     char p[MAIL_SYNC_PATH_MAX];
     static const char *const subs[] = {"/tmp", "/new", "/cur"};
@@ -875,7 +972,7 @@ static void step_clean(mail_sync_t *y) {
         return;
     }
     dir_shut(y);
-    y->phase = PH_LOAD;
+    y->phase = PH_EXAMINE;
 }
 
 static bool pending_any(const mail_sync_t *y) {
@@ -1218,8 +1315,6 @@ static void step_list(mail_sync_t *y, uint32_t now_ms) {
         y->phase = PH_LIST_WAIT;
 }
 
-static listed_t *find_listed(mail_sync_t *y, uint32_t uid);
-
 // The listed messages, by UID (sequence order is UID order; unreported ones dropped).
 static void listed(mail_sync_t *y) {
     if (mail_session_result(y->s) != IMAP_OK) {
@@ -1245,18 +1340,10 @@ static void listed(mail_sync_t *y) {
     }
     y->list_n = k;
     y->stats.listed = k;
+    // A listing that can't be trusted goes through step_prune too: the flags of the messages
+    // it did name are as the server has them now (F028), and nothing is removed.
     y->i = y->st.n;
-    y->phase = y->stats.unreliable ? PH_DOWNLOAD : PH_PRUNE;
-    if (y->stats.unreliable) {
-        // The flags of the messages it did name are as the server has them now (F028): the
-        // refresh step_prune does for a full listing, without its removals.
-        for (uint32_t i = 0; i < y->st.n; i++) {
-            const listed_t *l = find_listed(y, y->st.r[i].uid);
-            if (l)
-                y->st.r[i].flags = l->flags;
-        }
-        y->i = y->list_n;
-    }
+    y->phase = PH_PRUNE;
 }
 
 static listed_t *find_listed(mail_sync_t *y, uint32_t uid) {
@@ -1271,17 +1358,37 @@ static listed_t *find_listed(mail_sync_t *y, uint32_t uid) {
     return lo < y->list_n && y->list[lo].uid == uid ? &y->list[lo] : NULL;
 }
 
-// The records only: kept (flags updated) or removed. Their files are deleted later, by the
-// reconcile pass, after the state without them has been saved: a cut anywhere leaves at most a
+// The records: kept (flags updated) or removed. A removed record's file is deleted later, by the
+// reconcile pass, after the state without it has been saved: a cut anywhere leaves at most a
 // file no record names (the next complete sync deletes it), never a record without its file.
-static void step_prune(mail_sync_t *y) {
+// A kept record whose flags changed has its file renamed to them (maildir.h), one rename a step
+// (docs/design/ext4.md §4.6 rule 5): the step ends there and the next goes on. Ctrl-C and the
+// sync's time limit stop it before a rename, like the downloads: the records done so far are
+// saved, each naming its file, and the rest keep their flags and names for the next sync.
+static void step_prune(mail_sync_t *y, uint32_t now_ms) {
     while (y->i > 0) {
-        mail_rec_t *r = &y->st.r[--y->i];
+        mail_rec_t *r = &y->st.r[y->i - 1];
         listed_t *l = find_listed(y, r->uid);
         if (l) {
+            unsigned was = mail_rec_name_flags(r);
+            uint16_t had = r->flags;
             r->flags = l->flags;
+            if ((r->state & MAIL_REC_STORED) && mail_rec_name_flags(r) != was) {
+                if (y->stop || late(y, now_ms)) {
+                    r->flags = had;         // not renamed: its record stays as its file is
+                    stop_now(y, y->stop ? "stopped" : MAIL_SYNC_DEADLINE_WHY);
+                    return;
+                }
+                y->i--;
+                rename_file(y, r, was);
+                return;
+            }
+            y->i--;
             continue;
         }
+        y->i--;
+        if (y->stats.unreliable)
+            continue;                       // this listing can't say what's gone
         if (mail_rec_pending(r))
             y->stats.dropped_pending++;     // the server wins: gone there, change dropped
         mail_fstate_remove(&y->st, r->uid);
@@ -1294,6 +1401,7 @@ static void step_prune(mail_sync_t *y) {
         y->after_save = PH_DOWNLOAD;
         return;
     }
+    y->since_save = y->names_unsaved;       // the renamed count towards the periodic save
     y->phase = PH_DOWNLOAD;
 }
 
@@ -1309,19 +1417,62 @@ static void seen_rec(mail_sync_t *y, const mail_rec_t *r) {
 //   - deleted when no record has its UID, or its UIDVALIDITY is an old one;
 //   - kept when it is exactly its record's file;
 //   - with another name (other flags): deleted when the record's own file is there too (a
-//     message downloaded again after a lost state), else adopted: the record takes the name's
-//     flags. A Maildir client renames to change flags (phase 2d will, and anyone over SFTP can),
-//     so a file renamed before its state was saved is the only copy and must stay.
+//     message downloaded again after a lost state), else kept and renamed to its record's name:
+//     it is the message's only copy. The record is the truth, so the name follows it, whoever
+//     left it behind: a flag change cut between its save and its rename, a rename that failed,
+//     a Maildir client or someone over SFTP (their rename is no flag change here).
 // Other names are left alone (someone's own files). Ctrl-C ends the pass at once.
+
+// What the pass does with the entry of cur/ it has just read.
+typedef enum {
+    RC_NONE,                                // nothing: not ours to judge, or its record's file
+    RC_RENAME,                              // to its record's name
+    RC_REMOVE,
+    RC_END,                                 // no more entries
+} reconcile_t;
+
+// One entry read and judged, on its own frame (noinline): the entry is large, and the rename or
+// removal it asks for is made by step_reconcile() from a small frame, no deeper than the
+// listing's rename. The paths are left in the sync's block: the file in `set`, its record's name
+// in `dl_tmp` (no download is open and the push is over, as in rename_file()). *rec is the
+// record of a file to rename.
+static __attribute__((noinline)) reconcile_t reconcile_entry(mail_sync_t *y, mail_rec_t **rec) {
+    fs_stat_t fi;                           // where the FILINFO was
+    if (fs_readdir(&y->d, &fi) != FS_OK || !fi.name[0])
+        return RC_END;
+    uint32_t uid, uv;
+    if (fi.kind == FS_KIND_DIR || !mail_maildir_parse(fi.name, &uid, &uv))
+        return RC_NONE;
+    mail_rec_t *r = mail_fstate_find(&y->st, uid);
+    char own[MAIL_FILE_NAME_MAX + 1];
+    // A record deleted or moved here (not STORED) has no file to keep (2d: its file goes
+    // after the state is saved; a cut between leaves this one).
+    bool ours = r && (r->state & MAIL_REC_STORED) && uv == y->st.uidvalidity &&
+                mail_maildir_name(uid, uv, mail_rec_name_flags(r), own, sizeof(own));
+    if (ours && !strcmp(own, fi.name)) {
+        seen_rec(y, r);
+        return RC_NONE;                     // its record's file
+    }
+    if (!path(y->set, y->o.maildir, "/cur/", fi.name))
+        return RC_NONE;
+    if (!ours)
+        return RC_REMOVE;
+    *rec = r;
+    if (path(y->dl_tmp, y->o.maildir, "/cur/", own))
+        return RC_RENAME;
+    seen_rec(y, r);                         // no room for its record's name: kept as it is
+    return RC_NONE;
+}
+
 static void step_reconcile(mail_sync_t *y) {
-    char p[MAIL_SYNC_PATH_MAX];
     if (y->stop) {
         dir_shut(y);
         stop_now(y, "stopped");
         return;
     }
     if (!y->d_open) {
-        if (!path(p, y->o.maildir, "/cur", NULL) || fs_opendir(&y->d, y->o.who, p) != FS_OK) {
+        if (!path(y->set, y->o.maildir, "/cur", NULL) ||
+            fs_opendir(&y->d, y->o.who, y->set) != FS_OK) {
             y->phase = PH_SAVE;             // nothing to reconcile with: done
             y->after_save = PH_DONE;
             return;
@@ -1330,34 +1481,24 @@ static void step_reconcile(mail_sync_t *y) {
         memset(y->rec_seen, 0, sizeof(y->rec_seen));
         return;
     }
-    fs_stat_t fi;                           // where the FILINFO was
-    if (fs_readdir(&y->d, &fi) == FS_OK && fi.name[0]) {
-        uint32_t uid, uv;
-        if (fi.kind == FS_KIND_DIR || !mail_maildir_parse(fi.name, &uid, &uv))
-            return;
-        mail_rec_t *r = mail_fstate_find(&y->st, uid);
-        char own[MAIL_FILE_NAME_MAX + 1];
-        // A record deleted or moved here (not STORED) has no file to keep (2d: its file goes
-        // after the state is saved; a cut between leaves this one).
-        bool ours = r && (r->state & MAIL_REC_STORED) && uv == y->st.uidvalidity &&
-                    mail_maildir_name(uid, uv, r->name_flags, own, sizeof(own));
-        if (ours && !strcmp(own, fi.name)) {
-            seen_rec(y, r);
-            return;                         // its record's file
+    mail_rec_t *named = NULL;
+    reconcile_t todo = reconcile_entry(y, &named);
+    if (todo == RC_RENAME) {
+        // One call: the rename itself says whether the record's own file is there (FS_EXIST).
+        // Any other failure leaves the file where it is, still its message's (the walk met it).
+        fs_err_t err = fs_rename(y->o.who, y->set, y->dl_tmp, 0);
+        if (err == FS_EXIST) {
+            todo = RC_REMOVE;
+        } else {
+            seen_rec(y, named);
+            if (err == FS_OK)
+                y->stats.renamed++;
         }
-        if (ours) {
-            if (!path(p, y->o.maildir, "/cur/", own) || !there(y->o.who, p)) {
-                seen_rec(y, r);
-                r->name_flags = (uint8_t)(mail_maildir_flags(fi.name) & 0x1f);
-                y->stats.adopted++;         // renamed (flags changed) before a save: kept
-                y->since_save++;
-                return;
-            }
-        }
-        if (path(p, y->o.maildir, "/cur/", fi.name) && fs_remove(y->o.who, p) == FS_OK)
-            y->stats.cleaned++;
-        return;
     }
+    if (todo == RC_REMOVE && fs_remove(y->o.who, y->set) == FS_OK)
+        y->stats.cleaned++;
+    if (todo != RC_END)
+        return;
     dir_shut(y);
     y->phase = PH_SAVE;
     y->after_save = PH_DONE;
@@ -1448,8 +1589,7 @@ static bool keep_record(mail_sync_t *y, const mail_rec_t *r) {
         return mail_fstate_add(&y->st, r);
     have->state = (uint8_t)(have->state | r->state);
     have->size = r->size;
-    have->flags = r->flags;
-    have->name_flags = r->name_flags;
+    have->flags = r->flags;                 // a change not yet sent stays (named_by())
     return true;
 }
 
@@ -1520,7 +1660,7 @@ static void step_download(mail_sync_t *y, uint32_t now_ms) {
         return;
     }
     char cur[MAIL_SYNC_PATH_MAX];
-    if (!msg_path(y, cur, "/cur/", l->uid, l->flags)) {
+    if (!msg_path(y, cur, "/cur/", l->uid, named_by(y, l->uid, l->flags))) {
         fail(y, "a message's file name doesn't fit", NULL);
         return;
     }
@@ -1531,7 +1671,6 @@ static void step_download(mail_sync_t *y, uint32_t now_ms) {
         mail_rec_t r = {
             .uid = l->uid, .size = l->size, .flags = l->flags,
             .state = (uint8_t)(MAIL_REC_STORED | (header ? MAIL_REC_HEADER_ONLY : 0)),
-            .name_flags = (uint8_t)(l->flags & 0x1f),
         };
         if (!keep_record(y, &r)) {
             fail(y, "a message's record can't be added", NULL);
@@ -1598,7 +1737,8 @@ static void finish_part(mail_sync_t *y) {
     }
     if (keep) {
         char cur[MAIL_SYNC_PATH_MAX];
-        fs_err_t err = msg_path(y, cur, "/cur/", y->batch[to].uid, y->batch[to].flags)
+        fs_err_t err = msg_path(y, cur, "/cur/", y->batch[to].uid,
+                                named_by(y, y->batch[to].uid, y->batch[to].flags))
                            ? fs_rename(y->o.who, y->dl_tmp, cur, 0)
                            : FS_INVAL;
         if (err == FS_EXIST) {              // there already (a state lost after its download)
@@ -1614,7 +1754,6 @@ static void finish_part(mail_sync_t *y) {
         mail_rec_t r = {
             .uid = y->batch[to].uid, .size = y->batch[to].size, .flags = y->batch[to].flags,
             .state = (uint8_t)(MAIL_REC_STORED | (y->dl_header ? MAIL_REC_HEADER_ONLY : 0)),
-            .name_flags = (uint8_t)(y->batch[to].flags & 0x1f),
         };
         if (!keep_record(y, &r)) {
             fail(y, "a message's record can't be added", NULL);
@@ -1923,9 +2062,10 @@ static void ix_step_fill(mail_sync_t *y, uint32_t now_ms) {
     y->ix_left--;
     const mail_rec_t *r = &y->st.r[y->ix_i];
     char p[MAIL_SYNC_PATH_MAX];
-    if (!msg_path(y, p, "/cur/", r->uid, r->name_flags) ||
+    if (!msg_path(y, p, "/cur/", r->uid, mail_rec_name_flags(r)) ||
         fs_open(&y->ix.fa, y->o.who, p, FS_O_READ) != FS_OK)
-        return;                             // gone meanwhile: its list line says so
+        return;                             // gone meanwhile, or under a name the reconcile pass
+                                            // has yet to put right: its list line says so
     y->ix_fa_open = true;
     y->ix_fa_hold = files_hold();
     mail_hdr_scan_init(&y->scan);
@@ -2125,19 +2265,22 @@ static mail_sync_result_t sync_step(mail_sync_t *y, uint32_t now_ms) {
     if (ss == MAIL_S_BUSY)
         return MAIL_SYNC_RUNNING;
     switch (y->phase) {
+    case PH_LOAD: {
+        bool none = false;
+        if (load_state(y, &none))
+            y->phase = none ? PH_LOOK : PH_DIRS;
+        break;
+    }
+    case PH_LOOK: step_look(y); break;
     case PH_DIRS: step_dirs(y); break;
     case PH_CLEAN: step_clean(y); break;
-    case PH_LOAD:
-        if (load_state(y))
-            y->phase = PH_EXAMINE;
-        break;
     case PH_EXAMINE: step_examine(y, now_ms); break;
     case PH_EXAMINE_WAIT: examined(y); break;
     case PH_PUSH: step_push(y, now_ms); break;
     case PH_PUSH_WAIT: pushed(y); break;
     case PH_LIST: step_list(y, now_ms); break;
     case PH_LIST_WAIT: listed(y); break;
-    case PH_PRUNE: step_prune(y); break;
+    case PH_PRUNE: step_prune(y, now_ms); break;
     case PH_DOWNLOAD: step_download(y, now_ms); break;
     case PH_DL_WAIT: downloaded(y); break;
     case PH_RECONCILE: step_reconcile(y); break;
@@ -2172,6 +2315,11 @@ mail_sync_result_t mail_sync_step(mail_sync_t *y, uint32_t now_ms) {
         y->sync_held = true;
     }
     mail_sync_result_t r = sync_step(y, now_ms);
+    // A step that failed with files renamed and their records unsaved (fail()): the state is
+    // saved here, from this frame and not from under the step's. Its files are closed and the
+    // error is said; a save that fails changes neither.
+    if (r == MAIL_SYNC_FAILED && y->names_unsaved)
+        (void)save_state(y);
     if (y->phase >= PH_IX_IDX)
         hold_drop(y);
     return r;

@@ -306,6 +306,13 @@ Which readers on a computer can use the card as it is:
 For the others, a small host-side script can copy the card's Maildir and rename `;2,` to `:2,`.
 That's the one departure from the standard; it's forced by the file system.
 
+**Since the card is ext4 (#1230) this section is history.** ext4 allows `:` (ext4.md, decision
+25), so the names are Maildir's own: `<uid>.<uidvalidity>.sos:2,<flags>`, the flags current
+(a flag change renames the file; email-sync.md §4, §6a, P2). A Maildir reader on a computer
+that mounts the card needs no setting for the separator. Folder names escape only `%`, `.`,
+`/` and controls. Mail stored with `;2,` names isn't converted: it is removed and fetched again
+(`man mail`, "Updating").
+
 ### 9.2 Layout and sync
 
 Maildir++, the layout Dovecot uses by default and mbsync and NeoMutt read: the account's
@@ -318,6 +325,7 @@ directory is INBOX, and each other folder is a subdirectory named `.` + the fold
     .Sent/{tmp,new,cur}/
     .Archive.2025/...       folder names after modified UTF-7 decoding; "." in a name and
                             characters FAT refuses are escaped; path_name_check() (§6)
+                            (since #1230 only "%", ".", "/" and controls: §9.1)
 /mail/<account>.sos/        SOS's own files, outside the Maildir++ tree
     account                 server, user, From address (no secret)
     <folder>.state          UIDVALIDITY, the highest UID seen, UID -> file name map
@@ -326,7 +334,8 @@ directory is INBOX, and each other folder is a subdirectory named `.` + the fold
 Readers: NeoMutt opens each directory as a mailbox (`mailboxes` per folder); Dovecot (if the
 separator problem were solved) uses its default `maildir:` location.
 
-- **Names carry the IMAP UID** (`<time>.U<uid>.sos;2,<flags>`), so a sync matches local files
+- **Names carry the IMAP UID** (`<time>.U<uid>.sos;2,<flags>`; as built
+  `<uid>.<uidvalidity>.sos:2,<flags>`), so a sync matches local files
   to server messages without opening them. If `UIDVALIDITY` changes, the folder is
   re-downloaded.
 - **`mail sync [folder]`** (a shell job, Ctrl-C safe): fetch messages with UIDs

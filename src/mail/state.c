@@ -7,7 +7,15 @@
 
 #include <string.h>
 
-static const char magic[8] = {'S', 'O', 'S', 'M', 'S', 'T', '1', '\n'};
+static const char magic[8] = {'S', 'O', 'S', 'M', 'S', 'T', '2', '\n'};
+static const char magic_old[8] = {'S', 'O', 'S', 'M', 'S', 'T', '1', '\n'};
+
+const char *mail_fstate_refused(const uint8_t *buf, size_t len) {
+    static const char old[] = MAIL_OLD_STATE, other[] = MAIL_OTHER_STATE;
+    if (len < sizeof(magic) || memcmp(buf, magic, 6) != 0 || !memcmp(buf, magic, sizeof(magic)))
+        return NULL;                        // this form's, or no state file of any form
+    return !memcmp(buf, magic_old, sizeof(magic_old)) ? old : other;
+}
 
 static uint16_t get16(const uint8_t *p) {
     return (uint16_t)(p[0] | p[1] << 8);
@@ -75,11 +83,11 @@ const char *mail_fstate_record(const uint8_t *p, const mail_fstate_t *st, uint32
                                mail_rec_t *r) {
     *r = (mail_rec_t){
         .uid = get32(p), .size = get32(p + 4), .flags = get16(p + 8),
-        .pending = get16(p + 10), .state = p[12], .move_to = p[13], .name_flags = p[14],
+        .pending = get16(p + 10), .state = p[12], .move_to = p[13],
     };
     if (r->uid <= last)
         return "the records aren't in UID order";
-    if (p[15] != 0 || (r->name_flags & ~0x1fu) || !state_ok(r->state) ||
+    if (p[14] != 0 || p[15] != 0 || !state_ok(r->state) ||
         !pending_ok(r->pending) || (!(r->state & MAIL_REC_MOVE) && r->move_to))
         return "a record isn't valid";
     if (st->uidnext && r->uid >= st->uidnext)
@@ -89,6 +97,11 @@ const char *mail_fstate_record(const uint8_t *p, const mail_fstate_t *st, uint32
 
 bool mail_rec_pending(const mail_rec_t *r) {
     return (r->pending & 0x1f) || (r->state & (MAIL_REC_DELETE | MAIL_REC_MOVE));
+}
+
+unsigned mail_rec_name_flags(const mail_rec_t *r) {
+    unsigned mask = r->pending & 0x1f, values = (r->pending >> 8) & 0x1f;
+    return ((r->flags & ~mask) | values) & 0x1f;
 }
 
 const char *mail_fstate_parse(const uint8_t *buf, size_t len, mail_fstate_t *st) {
@@ -124,8 +137,7 @@ size_t mail_fstate_write(const mail_fstate_t *st, uint8_t *out, size_t cap) {
         return 0;
     for (uint32_t i = 0; i < st->n; i++)
         if (st->r[i].uid == 0 || (i && st->r[i].uid <= st->r[i - 1].uid) ||
-            !state_ok(st->r[i].state) || (st->r[i].name_flags & ~0x1fu) ||
-            !pending_ok(st->r[i].pending) ||
+            !state_ok(st->r[i].state) || !pending_ok(st->r[i].pending) ||
             (st->uidnext && st->r[i].uid >= st->uidnext))
             return 0;
     memset(out, 0, len);
@@ -145,7 +157,6 @@ size_t mail_fstate_write(const mail_fstate_t *st, uint8_t *out, size_t cap) {
         put16(p + 10, r->pending);
         p[12] = r->state;
         p[13] = (r->state & MAIL_REC_MOVE) ? r->move_to : 0;
-        p[14] = r->name_flags;
     }
     return len;
 }
@@ -173,7 +184,7 @@ mail_rec_t *mail_fstate_find(mail_fstate_t *st, uint32_t uid) {
 bool mail_fstate_add(mail_fstate_t *st, const mail_rec_t *rec) {
     bool found;
     if (rec->uid == 0 || st->n >= st->cap || st->n >= MAIL_STATE_MAX || !state_ok(rec->state) ||
-        !pending_ok(rec->pending) || (rec->name_flags & ~0x1fu))
+        !pending_ok(rec->pending))
         return false;
     uint32_t i = locate(st, rec->uid, &found);
     if (found)

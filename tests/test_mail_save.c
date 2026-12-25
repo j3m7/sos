@@ -136,7 +136,7 @@ void shell_run_job(shell_t *sh, shell_job_fn step, void *arg) {
 }
 
 // mail_read.c's lookup: the message file the test put there (or a refusal).
-static const char *msg_for_lookup = "/var/mail/1000/a/cur/1.7.sos;2,";
+static const char *msg_for_lookup = "/var/mail/1000/a/cur/1.7.sos:2,";
 static bool lookup_header_only;
 bool mail_msg_path(shell_t *sh, const char *cmd, const char *account, const char *number,
                    const char *folder, char *out, size_t cap, bool *header_only) {

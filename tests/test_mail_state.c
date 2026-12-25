@@ -6,6 +6,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "mail/imap.h"
 #include "mail/state.h"
 
 #include "test.h"
@@ -38,7 +39,6 @@ TEST(round_trip) {
     r.state = MAIL_REC_MOVE;
     r.move_to = 3;
     r.pending = 0x0101;                                   // \Seen changed, to set
-    r.name_flags = 0x11;
     CHECK(mail_fstate_find(&st, 3500) == NULL);           // 4000 - 7k never hits 3500
     CHECK(mail_fstate_add(&st, &r));
     // #484's three oversized forms: header due, header kept, given up.
@@ -113,6 +113,47 @@ TEST(find_add_remove) {
     CHECK(!mail_fstate_add(&tiny, &c));                         // full
 }
 
+// A state of another version of SOS is told apart from a broken file: the form before #1230 is
+// an older SOS's mail, any other "SOSMST" another version's. Both are refused and never started
+// again (state.h). What begins no "SOSMST", or is shorter than the magic, is a broken file.
+TEST(the_other_forms_are_known) {
+    static uint8_t buf[MAIL_STATE_FILE_MAX];
+    mail_rec_t two[2];
+    mail_fstate_t s = {.cap = 2, .r = two, .uidvalidity = 7};
+    size_t n = mail_fstate_write(&s, buf, sizeof(buf));
+    CHECK_EQ(n, MAIL_STATE_HEADER);
+    CHECK(mail_fstate_refused(buf, n) == NULL);
+    CHECK(mail_fstate_parse(buf, n, &s) == NULL);
+    buf[6] = '1';
+    const char *old = mail_fstate_refused(buf, n);
+    CHECK(old && !strcmp(old, MAIL_OLD_STATE) && mail_fstate_refused(buf, 8) == old);
+    CHECK(mail_fstate_parse(buf, n, &s) != NULL);           // and never read as this form
+    CHECK(!mail_fstate_refused(buf, 7) && !mail_fstate_refused(buf, 0));
+    static const char *const others[] = {"SOSMST3\n", "SOSMST0\n", "SOSMSTx\n", "SOSMST2\r",
+                                         "SOSMST10"};
+    for (size_t i = 0; i < sizeof(others) / sizeof(others[0]); i++) {
+        memcpy(buf, others[i], 8);
+        const char *other = mail_fstate_refused(buf, n);
+        CHECK(other && !strcmp(other, MAIL_OTHER_STATE) && other != old);
+        CHECK(mail_fstate_parse(buf, n, &s) != NULL);
+    }
+    CHECK(!mail_fstate_refused((const uint8_t *)"not a state", 11));
+    CHECK(!mail_fstate_refused((const uint8_t *)"SOSMSX2\n", 8));
+    CHECK(!mail_fstate_refused((const uint8_t *)"SOSMST3", 7));    // shorter than the magic
+}
+
+// The flags a message's file is named by: the server's, with the change not yet sent applied.
+TEST(name_flags) {
+    mail_rec_t r = rec(1);
+    r.flags = IMAP_FLAG_SEEN | IMAP_FLAG_ANSWERED | IMAP_FLAG_RECENT;
+    CHECK_EQ(mail_rec_name_flags(&r), IMAP_FLAG_SEEN | IMAP_FLAG_ANSWERED);     // \Recent: none
+    r.pending = (uint16_t)(IMAP_FLAG_SEEN | IMAP_FLAG_FLAGGED | IMAP_FLAG_FLAGGED << 8);
+    CHECK_EQ(mail_rec_name_flags(&r), IMAP_FLAG_ANSWERED | IMAP_FLAG_FLAGGED);  // seen cleared
+    r.flags = 0;
+    r.pending = 0x1f1f;
+    CHECK_EQ(mail_rec_name_flags(&r), 0x1f);
+}
+
 TEST(what_doesnt_parse) {
     fresh();
     for (uint32_t u = 1; u <= 3; u++) {
@@ -139,10 +180,10 @@ TEST(what_doesnt_parse) {
     copy[MAIL_STATE_HEADER + 13] = 2;                            // move_to without MOVE
     CHECK(mail_fstate_parse(copy, n, &back) != NULL);
     memcpy(copy, file, n);
-    copy[MAIL_STATE_HEADER + 14] = 0x20;                         // a name flag past DFRST's bits
+    copy[MAIL_STATE_HEADER + 14] = 1;                            // the spare bytes
     CHECK(mail_fstate_parse(copy, n, &back) != NULL);
     memcpy(copy, file, n);
-    copy[MAIL_STATE_HEADER + 15] = 1;                            // the spare byte
+    copy[MAIL_STATE_HEADER + 15] = 1;
     CHECK(mail_fstate_parse(copy, n, &back) != NULL);
     memcpy(copy, file, n);
     copy[24] = 4;                                                // count says 4
@@ -199,6 +240,8 @@ TEST(move_targets) {
 int main(void) {
     RUN(round_trip);
     RUN(find_add_remove);
+    RUN(the_other_forms_are_known);
+    RUN(name_flags);
     RUN(what_doesnt_parse);
     RUN(keep_from);
     RUN(move_targets);
