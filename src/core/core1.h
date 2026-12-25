@@ -56,6 +56,9 @@ typedef struct {
     // task is over (CORE1_DONE) without its entry having returned.
     bool boxed;
     uint8_t patience_s;
+    // The task may be a program that never asks SOS for anything and so can't see a stop: being cut off
+    // after its patience is then how it stops, nothing it did wrong.
+    bool stops_by_cut;
     // A boxed kind that runs an unprivileged program (docs/design/native.md §4): it makes the MPU table
     // itself, on core 0, of the task's memory; false when it can't. Core 1 is reset after each of its
     // tasks, however it ended, before the memory is freed. NULL: the runner makes the table.

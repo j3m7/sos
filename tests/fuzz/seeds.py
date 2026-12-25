@@ -415,6 +415,23 @@ def sftp_fs():
           s_setstat(3, b"/s.txt", v=4) + s_setstat(3, b"/s.txt", v=0x80000000) +
           s_open(b"/s.txt", FA_READ) + s_setstat(4, fd=0, v=9) + s_close(0) +
           b"".join(s_setstat(2, p, v=1700000000) + s_setstat(3, p, v=0) for p in protected))
+    # Paths at the file layer's limit, 511 bytes, and one byte past it (#1427), under /pub, where
+    # the target's session may write. A byte 0x1f in a path is 50 bytes 'a' to the target, so
+    # `run` is a name of 250 bytes.
+    run = b"/" + b"\x1f" * 5
+    a, b = b"/pub" + run, b"/pub" + run + run
+    at511, also511, at512 = b + b"/1234", b + b"/abcd", b + b"/12345"
+    write("sftp_fs", "long", s_path_op("mkdir", a) + s_path_op("mkdir", b) +
+          s_open(at511, FA_WRITE | FA_CREAT | FA_TRUNC) + s_write(0, b"at 511") +
+          s_setstat(5, fd=0, v=1700000000) + s_setstat(4, fd=0, v=4) + s_close(0) +
+          s_setstat(1, at511) + s_setstat(2, at511, v=1700000000) + s_setstat(3, at511, v=2) +
+          s_open(at511, FA_READ) + s_read(0, 64) + s_close(0) +
+          s_rename(at511, also511) + s_rename(also511, also511) + s_rename(also511, at512) +
+          s_rename(at512, also511) + s_rename(a, b + b"/in") +
+          s_open(at512, FA_WRITE | FA_CREAT) + s_path_op("mkdir", at512) +
+          s_path_op("remove", at512) + s_path_op("rmdir", at512) + s_setstat(3, at512, v=0) +
+          s_path_op("mkdir", b + run) + s_open(b + run + b"/f", FA_WRITE | FA_CREAT) +
+          s_path_op("remove", also511) + s_path_op("rmdir", b) + s_path_op("rmdir", a))
 
 
 # --- sshd_auth: the trusted keys, then steps (fuzz_sshd_auth.c LLVMFuzzerTestOneInput) --------
@@ -625,6 +642,31 @@ def sftp():
         fx(14, 5, p("/d") + attrs()), fx(18, 6, p("/d") + p("/d/x")),
     ]
     write("sftp", "sftp-move-apart", sftp_session(*apart))
+    # Paths at the limit, 511 bytes (#1427): an upload, its attributes, a rename with both names
+    # long, a listing. Then paths past it, which every request refuses: 512 bytes, and one of
+    # 2000. The stream is cut as a client cuts it: no message is longer than the packet size the
+    # server gave. Both seeds stay near the size of the others, which sets the length libFuzzer
+    # mutates up to.
+    a = "/" + "a" * 250
+    b = a + "/" + "b" * 250
+    at511, also511, at512 = b + "/12345678", b + "/abcdefgh", b + "/123456789"
+    long = [
+        fx(14, 1, p(a) + attrs()), fx(14, 2, p(b) + attrs()),                     # MKDIR
+        fx(3, 3, p(at511) + struct.pack(">I", FXF_WRITE | FXF_CREAT) + attrs(perm=0o644)),
+        fx(6, 4, handle(0) + struct.pack(">Q", 0) + ssh_str(b"long\n")), fx(4, 5, handle(0)),
+        fx(17, 6, p(at511)), fx(18, 7, p(at511) + p(also511)),                    # STAT, RENAME
+        fx(11, 8, p(b)), fx(12, 9, handle(1)), fx(4, 10, handle(1)),              # OPENDIR
+        fx(13, 11, p(also511)),                                                   # REMOVE
+    ]
+    write("sftp", "sftp-long", sftp_session(*long, split=1024))
+    too_long = [
+        fx(16, 1, p(at512)), fx(14, 2, p(at512) + attrs()),                       # REALPATH, MKDIR
+        fx(3, 3, p(at512) + struct.pack(">I", FXF_WRITE | FXF_CREAT) + attrs()),
+        fx(11, 4, p(at512)), fx(13, 5, p(at512)),                                 # OPENDIR, REMOVE
+        fx(17, 6, p(b + "/" + "c" * 1497)),                                       # STAT, 2000 bytes
+        fx(16, 7, p("/")),
+    ]
+    write("sftp", "sftp-too-long", sftp_session(*too_long, split=1024))
     # The channel layer: a shell, window and packet sizes, data before and after EOF, a second
     # channel, refused requests, a global request, a rekey's start, ignore/debug.
     write("sftp", "login-shell",

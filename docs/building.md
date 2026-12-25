@@ -184,9 +184,9 @@ Which number a release bumps:
 
 ### Build features
 
-Five parts of SOS can be left out of the image at compile time
+Six parts of SOS can be left out of the image at compile time
 ([design/build-targets.md](design/build-targets.md) §4). Each is a plain CMake option, on by
-default:
+default (`NATIVE` on the Pico Plus 2 W with a card only):
 
 | Option | What it is |
 |---|---|
@@ -195,10 +195,13 @@ default:
 | `SOS_FEATURE_HTTPD` | the web server, `httpd` ([design/httpd.md](design/httpd.md)) |
 | `SOS_FEATURE_WIREGUARD` | the WireGuard tunnel, `wg` ([design/wireguard.md](design/wireguard.md)) |
 | `SOS_FEATURE_IRC` | the IRC client, `irc` ([design/irc.md](design/irc.md)) |
+| `SOS_FEATURE_NATIVE` | programs compiled from C, `native` ([design/native.md](design/native.md) §12): the Pico Plus 2 W with a card only, refused elsewhere |
 
-Two more are off by default, and only for the Pico Plus 2 W: `SOS_FEATURE_NATIVE`, programs compiled from
-C, `native` ([design/native.md](design/native.md) §12), and `SOS_FEATURE_PYTHON`, Python scripts,
+One more is off by default, and only for the Pico Plus 2 W: `SOS_FEATURE_PYTHON`, Python scripts,
 `python` ([design/micropython.md](design/micropython.md) §7), which also needs `SOS_FEATURE_LUA`.
+
+A build directory keeps the choice it was configured with: one from before 2026-12-25 still has
+`NATIVE` off, until it is configured with `-DSOS_FEATURE_NATIVE=ON` or made again.
 
 Everything else is always built: the security core (root secret, sealed configuration, console
 password, health checks, watchdog), the network (Wi-Fi, TLS, HTTP, NTS, SSH), the SD card's file

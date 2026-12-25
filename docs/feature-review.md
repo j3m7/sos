@@ -1266,7 +1266,7 @@ export SOS_FLASH_SERIAL=F94525FD61D9A1CC
    Then `just flash build-reduced $SOS_FLASH_SERIAL`, answer `y`.
    You should see: the board flashed and restarted. Reopen picocom and log in.
 4. **[console]** `version`
-   You should see: `features: none (off: LUA MAIL HTTPD WIREGUARD IRC)`.
+   You should see: `features: none (off: LUA MAIL HTTPD WIREGUARD IRC NATIVE PYTHON)`.
 5. `lua`, `mail`, `httpd`, `wg`, `irc`
    You should see: each answers `<command>: unknown command (try 'help')`.
 6. `ls /`, `dmesg | more` (then `q`), `sd unmount`, `sd mount`, `sd check`, `net`
@@ -1275,8 +1275,8 @@ export SOS_FLASH_SERIAL=F94525FD61D9A1CC
    file commands, the pager, `sd check` and the network are in every image.
 7. **[host]** Put main back: `cmake --preset debug && cmake --build --preset debug`, then
    `just flash debug $SOS_FLASH_SERIAL`, and `rm -rf build-reduced`.
-   You should see: after login, `version` shows a `features:` line with everything on and no
-   `(off: ...)`; `ssh $B` logs in.
+   You should see: after login, `version` shows
+   `features: LUA MAIL HTTPD WIREGUARD IRC (off: NATIVE PYTHON)` (a Pico 2 W has neither of the two); `ssh $B` logs in.
 
 ## 21. Disruptive steps (optional)
 
