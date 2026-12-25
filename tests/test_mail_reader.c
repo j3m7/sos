@@ -161,7 +161,13 @@ static bool account_append;                 // the account keeps a copy of what 
 // are its, /var/mail/1000/<name>.
 #define OWNER 1000
 static const fs_cred_t owner_cred = {.uid = OWNER, .gid = OWNER, .flags = 0};
+// How often the store was asked about an account, and whether ever about one that isn't a name
+// (a ref that was never filled in: its name isn't one mail_ref_make() lets through).
+static unsigned store_asked, store_asked_garbage;
 bool mail_store_exists(const mail_ref_t *ref) {
+    store_asked++;
+    if (!memchr(ref->name, '\0', sizeof(ref->name)) || !mail_name_ok(ref->name) || !ref->who)
+        store_asked_garbage++;
     for (unsigned i = 0; ref->uid == OWNER && i < n_accounts; i++)
         if (!strcmp(ref->name, accounts[i]))
             return true;
@@ -1242,7 +1248,65 @@ TEST(the_mail_of_an_older_sos_is_not_opened) {
     CHECK(exists(msg_path(1, 0, path, sizeof(path))) && exists(msg_path(2, 0, path, sizeof(path))));
 }
 
+// From the list of accounts the refusal is one short line, which fits 80 columns with the
+// longest name and says where the full words are: the list cuts its message line at the
+// screen's width, and the full words name two paths.
 static void other_folder(const char *mapped, unsigned n, unsigned seen);
+
+TEST(the_account_list_says_an_older_soss_mail_in_a_line_that_fits) {
+    fresh();
+    folder(1);
+    accounts[0] = "a234567890123456";                   // the longest name
+    accounts[n_accounts++] = "home";
+    static uint8_t raw[MAIL_STATE_FILE_MAX];
+    size_t n = 0;
+    CHECK_EQ(fs_mem_get(STATE, raw, sizeof(raw), &n), FS_OK);   // an empty folder's state will do
+    raw[6] = '1';                                       // "SOSMST1\n"
+    mkdirs("/var/mail/1000/_state/a234567890123456");
+    CHECK_EQ(put_mine("/var/mail/1000/_state/a234567890123456/INBOX.state", raw, n), FS_OK);
+    run_mail("mail");
+    CHECK(shell_raw_mode(&sh));
+    CHECK(row_with("a234567890123456") >= 0 && row_with("home") >= 0);
+    keys("\r");                                         // the first
+    static const char line[] = "a234567890123456: its mail isn't read: mail sync a234567890123456 "
+                               "says why";
+    CHECK(sizeof(line) - 1 < 80 && size_cols == 80);
+    CHECK(shows(t_rows - 1, line));
+    CHECK(shows(0, "a234567890123456"));                // still the list of accounts
+    keys("q");
+    CHECK(!shell_raw_mode(&sh));
+    nothing_left();
+    run_mail("mail open a234567890123456");             // on the shell's line: the words, whole
+    CHECK(!shell_raw_mode(&sh));
+    CHECK(strstr(shell_error(), "a234567890123456: its mail was stored by an older SOS and is not "
+                                "read: rm -r /var/mail/1000/a234567890123456 "
+                                "/var/mail/1000/_state/a234567890123456, then mail sync"));
+    nothing_left();
+    accounts[0] = "work";
+}
+
+// An account that can't be named this way (another user's, by a user who isn't root; a user who
+// doesn't exist; no name) is "no such account", and the store is never asked about an account
+// nothing filled in.
+TEST(mail_open_of_a_name_that_is_refused_asks_the_store_nothing) {
+    fresh();
+    folder(2);
+    static const char *const typed[] = {"mail open alice/work", "mail open /work",
+                                        "mail open nosuchuser/work", "mail open work/"};
+    for (size_t i = 0; i < sizeof(typed) / sizeof(typed[0]); i++) {
+        store_asked = store_asked_garbage = 0;
+        run_mail(typed[i]);
+        CHECK(!shell_raw_mode(&sh));
+        CHECK(strstr(shell_error(), "no such account (mail accounts lists them)"));
+        CHECK_EQ(store_asked, 0u);
+        CHECK_EQ(store_asked_garbage, 0u);
+        nothing_left();
+    }
+    run_mail("mail open nobody");                       // a name of the right kind: asked, once
+    CHECK(strstr(shell_error(), "mail: nobody: no such account (mail accounts lists them)"));
+    CHECK(store_asked >= 1 && store_asked_garbage == 0);
+    nothing_left();
+}
 
 // A folder whose state is another version of SOS's, in a store that is otherwise this form's:
 // its list is empty and says so, in a line that fits; not "sync it again", which can't help.
@@ -5038,6 +5102,8 @@ TEST_MAIN(
     RUN(a_folder_without_messages_says_why_and_still_opens);
     RUN(mail_open_names_the_account_and_the_folder_and_refuses_what_it_cannot_open);
     RUN(the_mail_of_an_older_sos_is_not_opened);
+    RUN(the_account_list_says_an_older_soss_mail_in_a_line_that_fits);
+    RUN(mail_open_of_a_name_that_is_refused_asks_the_store_nothing);
     RUN(a_folder_of_another_version_says_so_in_its_empty_list);
     RUN(mail_with_no_account_or_a_broken_one_says_so);
     RUN(mail_refuses_without_a_card_and_when_the_memory_is_short);
