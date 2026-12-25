@@ -93,9 +93,11 @@ enum {
 
 #define STR_(n) #n
 #define STR(n) STR_(n)
+#define TOO_DEEP "more than " STR(HTTPD_DEPTH_MAX) " directories deep"
 
-static bool too_deep(const httpd_path_t *p) {
-    unsigned n = p->dir && p->path[0];
+// Whether `p` is over the limit, its last name counted as a directory if `dir`.
+static bool too_deep(const httpd_path_t *p, bool dir) {
+    unsigned n = dir && p->path[0];
     for (const char *s = p->path; *s; s++)
         n += *s == '/';
     return n > HTTPD_DEPTH_MAX;
@@ -105,8 +107,8 @@ static bool too_deep(const httpd_path_t *p) {
 static httpd_file_result_t begin(const httpd_path_t *p, httpd_file_t *f) {
     memset(f, 0, sizeof(*f));
     f->card = fs_card_id();
-    if (too_deep(p))
-        return refuse(f, "more than " STR(HTTPD_DEPTH_MAX) " directories deep");
+    if (too_deep(p, p->dir))
+        return refuse(f, TOO_DEEP);
     if (!p->user[0]) {
         f->who = &FS_USER;
         strcpy(f->path, CARD_WWW);
@@ -143,8 +145,8 @@ static httpd_file_result_t found(httpd_file_t *f, const fs_stat_t *st) {
 // The path's last name was looked at.
 static httpd_file_result_t arrived(const httpd_path_t *p, httpd_file_t *f, const fs_stat_t *st) {
     if (st->kind == FS_KIND_DIR) {
-        if (!p->dir)
-            return HTTPD_FILE_DIR;
+        if (!p->dir)                    // no redirect to a path that is refused
+            return too_deep(p, true) ? refuse(f, TOO_DEEP) : HTTPD_FILE_DIR;
         strcat(f->path, "/" HTTPD_INDEX);
         f->step = AT_INDEX;
         return HTTPD_FILE_MORE;

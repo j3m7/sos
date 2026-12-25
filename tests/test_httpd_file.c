@@ -202,6 +202,17 @@ TEST(too_deep) {
     CHECK(!strcmp(f.why, "more than 32 directories deep"));
     CHECK_EQ(calls, 1);
     CHECK_EQ(fs_mem_calls(FS_MEM_STAT), stats);
+
+    // A directory without its '/': the last one that is served is a redirect, the next is not.
+    char path[256] = "/home/alice/public_html";
+    strcpy(target, "/~alice");
+    for (int i = 0; i <= HTTPD_DEPTH_MAX; i++) {
+        strcat(path, "/d");
+        card_dir(path, ALICE_UID, 0755);
+        strcat(target, "/d");
+        CHECK_EQ(find(target), i < HTTPD_DEPTH_MAX ? HTTPD_FILE_DIR : HTTPD_FILE_NONE);
+    }
+    CHECK(!strcmp(f.why, "more than 32 directories deep"));
 }
 
 TEST(busy_and_down) {
