@@ -24,7 +24,7 @@
     (128 + HTTPD_PAGE_NAME_MAX * (3 + HTTPD_PAGE_SHOWN) + HTTPD_PAGE_WHEN_MAX * HTTPD_PAGE_SHOWN)
 #define HTTPD_PAGE_START_MAX                                                                      \
     (400 + 2 * (CONFIG_USER_NAME_MAX + 4 + HTTPD_PATH_MAX) * HTTPD_PAGE_SHOWN)
-#define HTTPD_PAGE_END_MAX 512
+#define HTTPD_PAGE_END_MAX 128
 
 // Each puts its piece at out, NUL-terminated, and returns its length; 0 if it doesn't fit.
 size_t httpd_page_start(const httpd_path_t *p, char *out, size_t size);
