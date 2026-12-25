@@ -681,7 +681,6 @@ set(SOS_SOURCES_NATIVE
     src/native/box_check.c
     src/native/box_chip.c
     src/native/box_switch.c
-    src/native/calls.c
     src/native/load.c
     src/native/load_fix.c
     src/native/run_call.c
@@ -695,6 +694,9 @@ set(SOS_SOURCES_PYTHON
 )
 if (NOT SOS_FEATURE_LUA)
     list(APPEND SOS_SOURCES_NATIVE src/script/script_rights.c)
+endif()
+if (SOS_FEATURE_NATIVE OR SOS_FEATURE_PYTHON)
+    list(APPEND SOS_SOURCES src/files/openfiles.c)       # a program's or a script's open files
 endif()
 if (SOS_HAVE_FILES)                             # its settings are a file
     list(APPEND SOS_SOURCES_IRC src/irc/irc_secret.c src/irc/irc_setup.c src/irc/irc_store.c)
@@ -814,7 +816,7 @@ if (NOT SOS_CORE0_STACK_SIZE EQUAL 8192)
     message(FATAL_ERROR "SOS_CORE0_STACK_SIZE is ${SOS_CORE0_STACK_SIZE}: core 0's stack is the "
         "two scratch banks, 0x2000 bytes (config/ld/memory_ram.incl)")
 endif()
-# Concurrent SSH sessions. An idle shell session holds ~31 KB of heap (its buffers, wolfSSH's
+# Concurrent SSH sessions. An idle shell session holds ~27 KB of heap (its buffers, wolfSSH's
 # session and channel, the shell), an idle SFTP one ~36 KB, up to ~73 KB while it transfers.
 set(SOS_SSH_MAX_SESSIONS 3 CACHE STRING "Maximum concurrent SSH sessions")
 # A session's receive windows until it is known to be SFTP, which then grows them (TCP to
