@@ -188,4 +188,5 @@ TEST_MAIN(
     RUN(an_arena_in_sram_or_none);
     RUN(a_table_that_reaches_what_privileged_code_keeps_is_refused);
     RUN(a_table_that_can_not_be_exact_is_refused);
+    RUN(a_ticks_frame_goes_on_the_stack_part_or_nowhere);
 )
