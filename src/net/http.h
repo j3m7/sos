@@ -13,7 +13,9 @@
 // request goes over a plain TCP connection from tls/ (tls_open_plain()): the same DNS, timeouts,
 // flow control and connection slots, nothing protecting the bytes. Redirects are followed only
 // when the caller asks (http_opts_t.max_redirects); otherwise the caller sees the 3xx status and
-// the Location header. Compressed responses aren't requested.
+// the Location header. A compressed (gzip) response is asked for only when the caller wants it
+// (http_opts_t.gzip) and a decoder's memory is free; http_read() then gives the data, decoded
+// (docs/design/http-gzip.md).
 
 #ifndef SOS_HTTP_H
 #define SOS_HTTP_H
@@ -70,6 +72,11 @@ typedef struct {
     // 0 for the usual 8 segments; TCP_WND for a bulk download such as fetch's (#678), which
     // goes as fast as window / round-trip time allows.
     uint32_t rx_window;
+    // The answer may come gzip-compressed: asked for when a decoder's memory (files/gz.h) can
+    // be taken before the request goes out, and otherwise not, so that the answer comes plain.
+    // http_read() gives the data either way; http_decoded() says which it was. The headers
+    // stay as the server sent them (Content-Length counts the compressed bytes).
+    bool gzip;
 } http_opts_t;
 
 typedef struct http_req http_req_t;
@@ -88,6 +95,10 @@ int http_read(http_req_t *r, void *buf, size_t len);
 
 // The response: status, reason and headers (http_resp_header()). Valid from HTTP_BODY on.
 const http_resp_t *http_response(const http_req_t *r);
+
+// True if the body came gzip-compressed and http_read() decodes it (http_opts_t.gzip). Valid
+// from HTTP_BODY on.
+bool http_decoded(const http_req_t *r);
 
 const char *http_error(const http_req_t *r);
 

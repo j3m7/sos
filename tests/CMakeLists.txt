@@ -1340,9 +1340,19 @@ add_test(NAME http_msg COMMAND test_http_msg)
 # http_read()'s progress floor, over a fake connection.
 add_executable(test_http_floor test_http_floor.c ${SOS_ROOT}/src/net/http.c
     ${SOS_ROOT}/src/net/http_msg.c ${SOS_ROOT}/src/shell/termtext.c
-    ${SOS_ROOT}/src/core/loopwake.c ${SOS_ROOT}/src/core/heaptag.c)
+    ${SOS_ROOT}/src/core/loopwake.c ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/src/files/gz.c)
 target_include_directories(test_http_floor PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs/nts ${SOS_ROOT}/src)
+target_link_libraries(test_http_floor PRIVATE zlib_host)    # http.c's decoder (defined below)
 add_test(NAME http_floor COMMAND test_http_floor)
+# A gzip answer through http_read() (docs/design/http-gzip.md), over a fake connection.
+add_executable(test_http_gzip test_http_gzip.c ${SOS_ROOT}/src/net/http.c
+    ${SOS_ROOT}/src/net/http_msg.c ${SOS_ROOT}/src/shell/termtext.c
+    ${SOS_ROOT}/src/core/loopwake.c ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/src/files/gz.c
+    ${SOS_ROOT}/src/files/gzw.c)
+target_include_directories(test_http_gzip PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs/nts ${SOS_ROOT}/src)
+target_compile_options(test_http_gzip PRIVATE -O2)  # a hundred answers a byte at a time, the sanitizers on
+target_link_libraries(test_http_gzip PRIVATE zlib_host)
+add_test(NAME http_gzip COMMAND test_http_gzip)
 
 # src/httpd: the web server's request head and the path it names (docs/design/httpd.md §4).
 add_executable(test_http_req test_http_req.c ${SOS_ROOT}/src/httpd/http_req.c)
@@ -3791,6 +3801,8 @@ if (TARGET wolfcrypt_host)
         a_card_slow_to_say_so
         a_slow_card_is_not_cut
         a_bad_place_is_logged_once
+        a_refused_format_leaves_a_plain_card
+        a_refused_format_leaves_an_encrypted_card
         psram_goes_through_sram_on_a_plain_card
         psram_goes_through_sram_on_an_encrypted_card
         a_constant_goes_through_sram_on_a_plain_card)

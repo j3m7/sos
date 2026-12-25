@@ -56,6 +56,8 @@ failure, then back to `W_SCANNING`. It logs each change.
   of the same networks, bounded by `SCAN_MAX_APS`; `begin_attempt()` clears them before its own
   scan). The answer
   frees them (`wifi_names_stop()`), and so does `wifi_poll()` 10 minutes after their last use.
+- **`wifi scan`:** every access point a scan hears, one a line with its channel, signal, address
+  and name: [A scan](#a-scan).
 - **Configuration copies:** the scan callback runs in interrupt context, and the console edits
   the live configuration in place. So each attempt copies the saved networks (under the
   driver's lock), and the callback and the join use only the copy. The callback writes its
@@ -148,6 +150,60 @@ in the same room). The same loss with a lower transmit power, and with the other
 `time`'s `cpu:` line is what to compare two builds by on such a network: it was the same to 3 %
 in every run, while the time on the clock moved by 20 to 30 % for a download and up to four
 times for the print.
+
+## A scan
+
+`wifi scan` lists every access point around, where the connection's scans keep only those of
+the saved networks and Tab's names one entry a name. `wifi_scan_start()` allocates the list (tag
+`wifi`, 48 entries of 44 bytes, the strongest: `wifi_names.c`, pure C, host-tested), the
+command's job calls `wifi_scan_step()` every 50 ms, and `wifi_scan_stop()` frees it.
+
+- **A scan of its own.** It waits for a scan that already runs (a connection attempt's, Tab's)
+  to end and then starts one, since the list of a scan joined half way would miss channels. It
+  waits 5 s at most and then starts its own all the same: the driver takes a scan for running
+  until the chip reports its end, also one the chip never took. Its own may take 10 s
+  (`SCAN_TIMEOUT_MS`). Only one list at a time: a second `wifi scan` meanwhile is refused. The
+  driver can't end a scan, so after Ctrl-C the chip finishes its pass and nothing keeps what it
+  hears. `wifi_poll()` moves the scan on as well as the job, so a job stopped with Ctrl-Z stops
+  collecting when its scan ends; it keeps its list, and others are refused, until it is
+  continued or ended.
+- **Other scans meanwhile.** The callback and the chip's one scan are shared, as before this
+  command: Tab's names or `sos.wifi.scan()` asked for while a scan runs join it half way and get
+  the channels still to come, and a connection attempt that starts meanwhile works from what
+  the running scan still hears. `wifi scan` adds one more scan that this can happen beside.
+- **The channel.** The driver passes on the low byte of the chip's `chanspec`, which is where
+  the signal is centred: for an access point 40 MHz wide the middle of its two channels (6 for
+  one on 4 that also uses 8), a channel nobody is on and not the one `wifi stats` shows once
+  connected. The chip's record goes on behind the driver's struct in the same event, and
+  `scan_result()` reads the primary channel there (`ctl_ch`, with `n_cap`), only from a record
+  of the version this chip firmware sends (109, which the driver's struct describes) and long
+  enough; a firmware with another version gets the middle shown until the places are checked.
+  `wifi_station_channels()` believes the primary channel only if it lies 2 from the middle, and
+  the list shows `4+8`. Each new driver version needs a
+  look at `cyw43_scan_result_internal_t` (`cyw43_ll.c`): the two places are fixed numbers here.
+- **Names** are a stranger's 0 to 32 bytes. `wifi_station_name()` turns control characters and
+  DEL into '.', so a name can't start a line of the list; what else a terminal could act on (the
+  C1 controls as bytes or as UTF-8, broken UTF-8, invisible characters) the shell's filter
+  replaces in all terminal output (`shell/termtext.h`). Into a pipe or a file the bytes above
+  ASCII go as they were sent. A hidden network sends no name or NUL bytes; if another reading
+  of the same access point has the name, the entry takes it.
+- **Who:** any user. The names are what every device near hears, `wifi` shows the access point
+  connected to, and a script may scan too (`sos.wifi.scan()`).
+
+What a scan costs, on a Pico 2 W connected at -32 dBm (dev-2): the command takes 0.67 s (11
+runs, all within 1 ms), and the chip leaves the connection's channel for each other one in turn.
+A ping every 100 ms from a machine on the same network, with six scans in 40 s, two runs:
+
+| | beside a scan | otherwise |
+|---|---:|---:|
+| median | 7 to 9 ms | 5 to 6 ms |
+| 95th percentile | 110 to 125 ms | 16 to 31 ms |
+| slowest | 150 to 200 ms | 40 to 66 ms |
+
+In the second run 1 ping of 83 beside a scan was lost and 1 of 317 otherwise (the first run
+lost 3 of 400, not placed). The SSH sessions stayed through some 30 scans. Not measured: a scan
+while not connected, a download's speed beside scans, and a Pico Plus 2 W. One scan heard 4 to
+8 access points where the next heard others: the weak ones come and go.
 
 ## Keepalive
 
@@ -274,7 +330,10 @@ http_start() → HTTP_CONNECTING (tls/: DNS, TCP, handshake) → HTTP_SENDING �
   then closes, so the server slows down rather than memory filling up. Each request holds
   about 6 KB besides its TLS connection.
 - **Requests:** the options are copied (body up to 16 KB). The client always sends `Host`,
-  `User-Agent: sos`, `Accept-Encoding: identity` (it can't decompress) and `Connection: close`.
+  `User-Agent: sos`, `Accept-Encoding: identity` and `Connection: close`. A caller that sets
+  `http_opts_t.gzip` (scripts: `sos.http`'s `gzip` option) gets `Accept-Encoding: gzip` when a
+  decoder's memory can be taken before the request goes out, and `http_read()` then gives a
+  gzip answer's data, decoded by `files/gz.c` ([docs/design/http-gzip.md](../../docs/design/http-gzip.md)).
   Extra headers can't override those or the framing headers, and can't contain control
   characters, so a header value can't inject a line.
 - **Responses** are parsed by `http_msg.c` (pure C, host tested). It's incremental: any split
@@ -314,7 +373,7 @@ http_start() → HTTP_CONNECTING (tls/: DNS, TCP, handshake) → HTTP_SENDING �
 - **Untrusted roots:** when the handshake fails because no trusted root signs the chain,
   `tls/` notes the issuer it couldn't verify (`tls_stats_t.untrusted_issuer`), for messages
   that say which root to add.
-- **Not done yet:** keep-alive, compression, proxies.
+- **Not done yet:** keep-alive, compression other than gzip, proxies.
 
 `http get|head|post` (any shell, `docs/commands.md`) runs a request as a shell job, for
 testing. Lua scripts use the client through `sos.http` (`src/lua/README.md`), from any shell.

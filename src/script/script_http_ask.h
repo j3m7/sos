@@ -23,6 +23,7 @@ typedef struct {
     uint32_t timeout_ms;
     uint8_t max_redirects;
     uint8_t has_type;                   // 0: no content type (an empty one is a header too)
+    uint8_t gzip;                       // http_opts_t.gzip
 } script_http_head_t;
 
 // Core 0's copy of a packed request, and the list of its header lines.
