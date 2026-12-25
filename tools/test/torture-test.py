@@ -1087,10 +1087,19 @@ def quiet_after_failure():
             sh.drop()
             b.boot = b.clock.now()
         when_paused(r, fault, lambda: False)
-    code, r, b, _, _ = run("quiet", {"sessions": 7}, during=later)
+    code, r, b, text, _ = run("quiet", {"sessions": 7}, during=later)
     check(code == 1 and r.hard and b.core1 is None and b.kept == [None, None] and not b.cron and not b.left_open,
           f"nothing runs on after a failure: {code} {r.hard} {b.core1} {b.kept} {b.cron} {b.left_open} {r.notes}")
     check(any(tt.TOP in p for p in b.files), "the files stay")
+    check("nothing of it runs there" in text, "the report says so")
+
+    def theirs(b, r):
+        def fault():
+            b.core1 = ["bob", "/home/bob/sims/torture/run.lua", [], b.clock.now() + 1e6, True]
+            b.boot = b.clock.now()
+        when_paused(r, fault, lambda: False)
+    code, r, b, _, _ = run("quiet-theirs", args=["--level", "2", "--only", "files"], during=theirs)
+    check(code == 1 and r.hard and b.core1, f"somebody else's script goes on: {code} {r.hard} {b.core1}")
 
 
 def slot_lost():

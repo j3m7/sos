@@ -1793,7 +1793,7 @@ class Run:
         self.detached = Pool(0)
         self.cron = {u: Pool(0) for u in self.users}
         self.cron_ours, self.cron_on, self.cron_lua_at = {}, False, float("-inf")
-        self.cron_asked = set()
+        self.cron_asked, self.quieted = set(), False
         self.spins = None                   # names a script that surely has core 1 now
         self.polls = False                  # a test image, with `load polls`
         self.ears, self.words = {}, 0
@@ -2493,7 +2493,8 @@ class Run:
         return "PASS", 0
 
     def facts(self, verdict):
-        reason = (f"Stopped by a hard failure, {self.hard}. The run's files are still on the board; nothing of it runs there." if self.hard else
+        reason = (f"Stopped by a hard failure, {self.hard}. The run's files are still on the board; " +
+                  ("nothing of it runs there." if self.quieted else "something of it may still run there (see the notes).") if self.hard else
                   f"No verdict on the board: {self.couldnt}" if self.couldnt else "")
         load = ", ".join(f"{x:.0f}" for x in os.getloadavg())
         return {"board": self.board, "verdict": verdict, "reason": reason, "image": self.image,
@@ -2517,17 +2518,21 @@ class Run:
 
     def quiet(self):
         """After a hard failure, once what the board says of it is saved: ends what would go on
-        running there, since the next person's work is measured beside it. The files stay."""
+        running there, since the next person's work is measured beside it. The files stay. Open
+        programs their workers have ended before. A shell whose connection broke by itself can't be
+        told from a person's: it is only noted."""
         self.last_slot = -1e9
         try:
             self.check_slot()
-            if self.slot_silent or not self.monitor.sh:
+            if self.slot_lost or self.slot_silent or not self.monitor.sh:
                 raise CouldntRun("the slot isn't surely ours, or root's session is gone")
             self.cron_clear()
-            if re.search(rf"^/home/\S+/{TOP}/\S+.*: started by ", self.monitor.ask("core1"), re.M):
+            ours = "|".join(map(re.escape, self.users))
+            if re.search(rf"^/home/(?:{ours})/{TOP}/\S+.*: started by ", self.monitor.ask("core1"), re.M):
                 self.monitor.ask("core1 stop")
             if any(re.search(rf"\b{u}\b", x) for u in self.users for x in self.attached()[1]):
                 self.end_detached()
+            self.quieted = True
         except (boardio.Error, OSError, Unexpected, CouldntRun, LoginRefused, Stopped, Hard) as e:
             self.note(f"after the failure, something of the run may still be running on the board: {e}")
 

@@ -425,8 +425,9 @@ the others.
 
 Every lane stops at once, the harness saves `mem`, `health`, `uptime`, the log and the console's
 capture, and leaves its files on the board for a look. Nothing of it goes on running there: its `cron`
-entries, its script on core 1, its detached shells and open programs are ended, since the next person's
-work would be measured beside them. `uptime` prints a crash's report in any shell; the
+entries, its script on core 1, its detached `tail -f` shells and open programs are ended, since the next person's
+work would be measured beside them. A shell whose connection broke by itself looks like a person's, so the
+report only names it. `uptime` prints a crash's report in any shell; the
 detailed record is cleared at the boot after, so it is saved before anything restarts the board.
 
 - a reset nobody asked for, a watchdog reset, a crash report;
