@@ -562,7 +562,8 @@ Asked after the review, one at a time.
   heap, at 7 or 8 regions and with every read on core 1 to account for. The preparation is the
   same, so it can follow once write protection has run quiet.
 - **Core 1 unprivileged, or in the non-secure state.** A real boundary: every `sos` request
-  becomes a call across it. For the security model (#415), not for this.
+  becomes a call across it. For the security model (#415), not for this. Planned since
+  2026-12-25 in [script-box.md](script-box.md), where requests stay a mailbox.
 
 ## 13. Later: native programs on core 1
 

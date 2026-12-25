@@ -92,6 +92,18 @@ static void put_offset(buf_t *b, int32_t offset) {
     put2(b, (int)(a / 60 % 60));
 }
 
+// ISO 8601's week: its number, and in *year the year it is one of.
+static int iso_week(const timeconv_cal_t *c, int *year) {
+    // The week is its Thursday's year's.
+    int64_t day = timeconv_days_from_civil(c->year, c->month, c->day), thursday = day - (c->wday + 6) % 7 + 3;
+    *year = c->year;
+    if (thursday < timeconv_days_from_civil(c->year, 1, 1))
+        --*year;
+    else if (thursday >= timeconv_days_from_civil(c->year + 1, 1, 1))
+        ++*year;
+    return (int)((thursday - timeconv_days_from_civil(*year, 1, 1)) / 7) + 1;
+}
+
 static bool format(buf_t *b, const char *fmt, const when_t *w, const char **bad);
 
 // One conversion (the character after '%'); false if it isn't one this formatter knows.
@@ -99,6 +111,7 @@ static bool format(buf_t *b, const char *fmt, const when_t *w, const char **bad)
 static bool convert(buf_t *b, char c, const when_t *w) {
     const timeconv_cal_t *cal = &w->cal;
     const char *sub = NULL;
+    int year;
     switch (c) {
     case 'a': put(b, wday_names[cal->wday], 3); break;
     case 'A': puts_(b, wday_names[cal->wday]); break;
@@ -112,6 +125,8 @@ static bool convert(buf_t *b, char c, const when_t *w) {
     case 'x': sub = "%m/%d/%y"; break;
     case 'e': putnum(b, cal->day, 2, ' '); break;
     case 'F': sub = "%Y-%m-%d"; break;
+    case 'g': iso_week(cal, &year), put2(b, (year % 100 + 100) % 100); break;
+    case 'G': iso_week(cal, &year), putnum(b, year, 1, '0'); break;
     case 'H': put2(b, cal->hour); break;
     case 'I': put2(b, cal->hour % 12 ? cal->hour % 12 : 12); break;
     case 'j': putnum(b, yday_of(cal), 3, '0'); break;
@@ -127,6 +142,9 @@ static bool convert(buf_t *b, char c, const when_t *w) {
     case 'T':
     case 'X': sub = "%H:%M:%S"; break;
     case 'u': putnum(b, cal->wday ? cal->wday : 7, 1, '0'); break;
+    case 'U': put2(b, (yday_of(cal) + 6 - cal->wday) / 7); break;
+    case 'V': put2(b, iso_week(cal, &year)); break;
+    case 'W': put2(b, (yday_of(cal) + 6 - (cal->wday + 6) % 7) / 7); break;
     case 'w': putnum(b, cal->wday, 1, '0'); break;
     case 'y': put2(b, cal->year % 100); break;
     case 'Y': putnum(b, cal->year, 1, '0'); break;
@@ -145,11 +163,15 @@ static bool format(buf_t *b, const char *fmt, const when_t *w, const char **bad)
             put(b, p, 1);
             continue;
         }
-        if (!convert(b, p[1], w)) {
+        // E and O ask for a locale's other forms, which the C locale doesn't have.
+        const char *c = p + 1;
+        if ((*c == 'E' && c[1] && strchr("cCxXyY", c[1])) || (*c == 'O' && c[1] && strchr("deHImMSuUVwWy", c[1])))
+            c++;
+        if (!convert(b, *c, w)) {
             *bad = p;
             return false;
         }
-        p++;
+        p = c;
     }
     return true;
 }
@@ -205,7 +227,7 @@ void lua_date_push(lua_State *L, const char *fmt, int64_t t, const tzrule_t *zon
     int n = lua_date_format_in(out, sizeof(out), fmt, t, zone, &bad);
     if (n < 0) {
         if (*bad)
-            luaL_error(L, "invalid conversion '%%%c' to 'sos.date'", bad[1] ? bad[1] : ' ');
+            luaL_error(L, "invalid conversion '%%%c' in a date's format", bad[1] ? bad[1] : ' ');
         luaL_error(L, "date text longer than %d bytes", LUA_DATE_OUT_MAX - 1);
     }
     lua_pushlstring(L, out, (size_t)n);

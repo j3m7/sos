@@ -57,8 +57,10 @@ replace questions, and the pager's "Search: " all go through it.
   prompt's (nothing was asked; a message is gone with the key), still typing, entered, chosen,
   or cancelled. The view keeps only which question is open (`finding`, `replacing`).
 - **Drawing:** `prompt_row()` renders the line and `prompt_cursor()` places the cursor after a
-  text prompt's text, both through `screen_put_text()`, so the layout rules are screen.c's. A
-  view whose bottom line is also its status row (the pager) asks `prompt_shown()` first.
+  text prompt's text, both laid out as `screen_put_text()` does, so the rules are screen.c's. On
+  a narrow terminal (#1343) a text prompt shows the end of its text, where the typing is, and a
+  choice its question up to the '?' and then its keys: "replace? (y/n/a)". A view whose bottom
+  line is also its status row (the pager) asks `prompt_shown()` first.
 - **The host** puts what it has to say (an open refused, what a view above said as it closed)
   straight into the view's `prompt_t`, which the view hands over when it starts.
 

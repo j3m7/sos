@@ -15,6 +15,7 @@
 
 #include "fs/fs_mem.h"
 #include "lua/lua_file.h"
+#include "lua/lua_os.h"
 #include "script/script_core1.h"
 #include "script/script_files.h"
 
@@ -104,7 +105,20 @@ static void stopped_check(lua_State *L) {
         luaL_error(L, "interrupted");
 }
 
+static int64_t clock_now;                      // 0: not set
+static uint32_t chance;
+static int left_with;
+
+script_result_t script_time(int64_t *t) { *t = clock_now; return clock_now ? SCRIPT_OK : SCRIPT_FAILED; }
+script_result_t script_random(void *to, size_t len) { memcpy(to, &chance, len); chance += chance != 7; return SCRIPT_OK; }
+
+static int leave(lua_State *L, int status) { left_with = status; return luaL_error(L, "left"); }
+static uint64_t ran_us(void) { return 1500000; }
+
 static int libraries(lua_State *L) {
+    static const lua_os_ops_t os = {stopped_check, leave, ran_us};
+    lua_os_push(L, &os);
+    lua_setglobal(L, "os");
     luaL_requiref(L, LUA_GNAME, luaopen_base, 1);
     luaL_requiref(L, LUA_TABLIBNAME, luaopen_table, 1);
     luaL_requiref(L, LUA_STRLIBNAME, luaopen_string, 1);
@@ -132,9 +146,9 @@ static bool run(const char *src) {
     if (!ok)
         snprintf(err, sizeof(err), "%s", lua_tostring(L, -1));
     char end[160];
-    if (!lua_file_end(end, sizeof(end)) && ok) {
+    if (!lua_file_end(L, end, sizeof(end)) && ok) {
         ok = false;
-        snprintf(err, sizeof(err), "left open: %s", end);
+        snprintf(err, sizeof(err), "%s", end);
     }
     lua_close(L);
     CHECK_EQ(used, 0);
@@ -344,7 +358,7 @@ static lua_Integer by_chance(lua_CFunction open_io, const char *name, int seed) 
     CHECK_EQ(r, LUA_OK);
     lua_Integer sum = lua_tointeger(L, -1);
     char end[160];
-    CHECK(lua_file_end(end, sizeof(end)));
+    CHECK(lua_file_end(L, end, sizeof(end)));
     lua_close(L);
     const char *bad;
     while (script_files_close_one(&bad)) {}
@@ -367,6 +381,70 @@ TEST(as_luas_own) {
     }
     unlink(name);
     limit = 128 * 1024;
+}
+
+TEST(os_files) {
+    setup();
+    give("/home/a", "old");
+    give("/home/b", "new");
+    PRINTS("print(os.rename('b', 'a')) print(os.remove('b')) print(io.open('a'):read('a'))",
+           "true\nnil b: no such file 2\nnew\n");
+    PRINTS("print(select('#', os.rename('none', 'a')), (select(3, os.rename('none', 'a')))) print(io.open('a'):read('a'))",
+           "3 2\nnew\n");
+    // One of its own that it lost hold of is not in the way.
+    PRINTS("io.open('c', 'w'):write('x') print(os.rename('c', 'd')) io.open('d'):read(1) print(os.remove('d'))",
+           "true\ntrue\n");
+    PRINTS("local f = io.open('e', 'w') print((select(3, os.remove('e')))) f:close() print(os.remove('e'))", "16\ntrue\n");
+    CHECK_EQ(fs_mkdir(&ANN, "/home/dir"), FS_OK);
+    PRINTS("print(os.remove('dir')) print((select(3, os.remove('dir'))))", "true\n2\n");
+    FAILS("os.remove('a\\0b')", "NUL byte");
+    PRINTS("print((select(3, os.remove(('x'):rep(300)))), (select(3, os.rename('a', ('x'):rep(300)))))", "36 36\n");
+    chance = 5;
+    PRINTS("local a, b = os.tmpname(), os.tmpname() print(a, b) assert(io.open(a, 'w')):write('t')",
+           "/home/lua_00000005 /home/lua_00000006\n");
+    fs_stat_t st;
+    CHECK_EQ(fs_stat(&FS_SYSTEM, "/home/lua_00000005", &st), FS_OK);
+    CHECK(st.size == 1 && (st.mode & 0777) == 0600);
+    PRINTS("print(os.tmpname()) print(pcall(os.tmpname))",
+           "/home/lua_00000007\nfalse unable to generate a unique filename\n");
+    leave_at = 1;                               // nobody else's
+    CHECK(run("print(os.remove('a'))") && strstr(out, "nil"));
+    leave_at = 0;
+    ANN.uid = ANN.gid = 1000;
+    HAS("/home/a", "new");
+}
+
+TEST(os_rest) {
+    setup();
+    clock_now = 0;
+    FAILS("os.time()", "the clock isn't set");
+    FAILS("os.date()", "the clock isn't set");
+    clock_now = 1750000000;                     // 2025-06-15 15:06:40
+    PRINTS("print(os.time(), os.date('!%H:%M'), os.clock(), os.difftime(5, 3))", "1750000000 15:06 1.5 2.0\n");
+    PRINTS("print(os.date()) print(os.date('%c', 0))", "Sun Jun 15 15:06:40 2025\nThu Jan  1 00:00:00 1970\n");
+    strcpy(script_job.tz_name, "America/Los_Angeles");
+    strcpy(script_job.tz_rule, "PST8PDT,M3.2.0,M11.1.0");
+    PRINTS("print(os.date('%H:%M %Z'), os.date('!%H'), os.date('*t').hour, os.date('*t').isdst)", "08:06 PDT 15 8 true\n");
+    PRINTS("local t = {year = 2024, month = 14, day = 1, hour = 25} print(os.time(t), t.year, t.month, t.day, t.hour, t.isdst)",
+           "1738486800 2025 2 2 1 false\n");
+    PRINTS("for i = 1, 40 do local t = os.time() + i * 799999 assert(os.time(os.date('*t', t)) == t) end", "");
+    script_job.tz_name[0] = '\0';
+    FAILS("os.date('%Q')", "invalid conversion");
+    FAILS("os.time({year = 2024})", "missing in date table");
+    PRINTS("print(os.getenv('HOME'), os.getenv('USER'), os.getenv('PATH'))", "nil nil nil\n");
+    strcpy(script_job.home, "/home/ann");
+    PRINTS("print(os.getenv('HOME'), os.getenv('USER'), os.getenv('PATH'))", "/home/ann ann nil\n");
+    script_job.home[0] = '\0';
+    PRINTS("print(os.setlocale(), os.setlocale('C'), os.setlocale('', 'time'), os.setlocale('de'))", "C C C nil\n");
+    PRINTS("print(os.execute()) print(os.execute('ls'))", "false\nnil exit 127\n");
+    static const struct { const char *how; int status; } ends[] = {{"", 0}, {"true", 0}, {"false", 1}, {"7, true", 7}};
+    for (unsigned i = 0; i < 4; i++) {
+        char src[40];
+        snprintf(src, sizeof(src), "os.exit(%s)", ends[i].how);
+        left_with = -1;
+        FAILS(src, "left");
+        CHECK_EQ(left_with, ends[i].status);
+    }
 }
 
 // Never closed by the script.
@@ -401,6 +479,8 @@ TEST(card_troubles) {
            "3\nfile (closed)\n");
     FAILS("local f <close> = io.open('a', 'w') f:write(('x'):rep(900))", "a: ");
     FAILS("local f <close> = io.open('a', 'w') f:write(('x'):rep(900)) error('mine')", "mine");
+    // One that an error hid is said at the end, whatever became of the error.
+    FAILS("pcall(function() local f <close> = io.open('a', 'w') f:write(('x'):rep(900)) error('mine') end)", "a: ");
     FAILS("io.open('a', 'w'):write(('x'):rep(900)) collectgarbage() io.open('a')", "a: ");
     setup();
     give("/home/a", "abc\n");
@@ -451,6 +531,6 @@ TEST(memory_runs_out) {
     limit = 128 * 1024;
 }
 
-TEST_MAIN(RUN(write_and_read); RUN(refusals); RUN(mixed); RUN(buffer); RUN(pieces); RUN(ends); RUN(as_luas_own);
+TEST_MAIN(RUN(write_and_read); RUN(refusals); RUN(mixed); RUN(buffer); RUN(pieces); RUN(ends); RUN(as_luas_own); RUN(os_files); RUN(os_rest);
           RUN(forgotten); RUN(card_troubles);
           RUN(rights_change); RUN(stopped); RUN(memory_runs_out);)

@@ -7,7 +7,6 @@
 
 #include <string.h>
 
-#include "hardware/structs/sau.h"
 #include "hardware/sync.h"
 #include "pico/time.h"
 
@@ -132,22 +131,9 @@ static void begin(native_task_t *t, uint32_t entry, uint32_t top, uint32_t back,
     t->regs.r4_r11[9 - 4] = r9;
 }
 
-// Core 1's own attribution unit as the ROM leaves it: Non-secure code reaches the boot ROM only.
-static bool sau_ok(void) {
-    bool ok = !(sau_hw->ctrl & M33_SAU_CTRL_ALLNS_BITS);
-    for (uint32_t i = 0; i < (sau_hw->type & 0xff); i++) {
-        sau_hw->rnr = i;
-        __dsb();
-        uint32_t limit = sau_hw->rlar;
-        if ((limit & M33_SAU_RLAR_ENABLE_BITS) && (limit | 31) > 0x7fff)
-            ok = false;
-    }
-    return ok;
-}
-
 static native_end_t run(native_task_t *t) {
     const load_t *l = &t->at;
-    if (!sau_ok())
+    if (!box_sau_ok(NULL))
         return NATIVE_BAD_CHIP;
     // What the last user left. The code region is core 0's to clear: it is read-only here already, for
     // this code too. The beats say that it goes on; once the program runs there are none.
@@ -175,7 +161,7 @@ static native_end_t run(native_task_t *t) {
     *f = load_fixes(l, (uint8_t *)(uintptr_t)l->mem.code.start);
     begin(t, l->routine_at, top, (l->routine_at + fix_len()) | 1, (uint32_t[3]){ top }, 0);
     box_go(&t->regs);
-    if (!box_frame(&l->mem, t->regs.psp, t->regs.exc_return))
+    if (!box_frame(l->mem.data, t->regs.psp, t->regs.exc_return))
         return NATIVE_BAD_STACK;
     if (*(uint32_t *)(uintptr_t)t->regs.psp)
         return NATIVE_DAMAGED;
@@ -186,7 +172,7 @@ static native_end_t run(native_task_t *t) {
         if (core1_stop_asked())
             return NATIVE_STOPPED;
         box_go(&t->regs);
-        if (!box_frame(&l->mem, t->regs.psp, t->regs.exc_return))
+        if (!box_frame(l->mem.data, t->regs.psp, t->regs.exc_return))
             return NATIVE_BAD_STACK;
         uint32_t *frame = (uint32_t *)(uintptr_t)t->regs.psp;
         uint32_t was[BOX_FRAME_BASIC / 4];      // r0 to r3, r12, lr, pc, xPSR

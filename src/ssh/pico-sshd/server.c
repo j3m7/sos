@@ -1430,18 +1430,22 @@ static int user_auth_result_cb(byte result, WS_UserAuthData *auth_data, void *ct
 		ssh_server_get_pubkey_hash(auth_data->sf.publicKey.publicKey, klen, hash, sizeof(hash));
 		ipaddr_ntoa_r(&ss->remote_ip, ip, sizeof(ip));
 		if (result == WOLFSSH_USERAUTH_SUCCESS) {
+			if (st)
+				st->auth_refused_why = NULL;
 			if (klen > sizeof(ss->auth_key))
 				refused = "the key is too long to record";
 			else if (!st || !st->auth_verified_cb ||
 				 !st->auth_verified_cb(st->auth_cb_ctx, auth_data->username,
 						auth_data->usernameSz,
 						auth_data->sf.publicKey.publicKey, klen, &user))
-				refused = "no such user, or the key is not listed for that user";
+				refused = st && st->auth_refused_why ? st->auth_refused_why :
+					"no such user, or the key is not listed for that user";
 		}
 		if (refused) {
+			/* The key last: the log cuts a long line, and the reason must be in it. */
 			LOG_MSG(LOG_AUTH | LOG_NOLOGIN | LOG_NOTICE, "SSH publickey refused for %s"
-				" (SHA256:%s) from %s (session %u): %s",
-				name, hash, ip, ss->index + 1, refused);
+				" from %s (session %u): %s (SHA256:%s)",
+				name, ip, ss->index + 1, refused, hash);
 			ret = WS_USER_AUTH_E;
 		} else if (result == WOLFSSH_USERAUTH_SUCCESS) {
 			LOG_MSG(LOG_AUTH | LOG_NOTICE, "SSH accepted publickey for %s"

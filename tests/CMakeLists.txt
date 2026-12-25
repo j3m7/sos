@@ -538,9 +538,10 @@ add_executable(test_core1_stoprule test_core1_stoprule.c ${SOS_ROOT}/src/core/co
 target_include_directories(test_core1_stoprule PRIVATE ${SOS_ROOT}/src)
 add_test(NAME core1_stoprule COMMAND test_core1_stoprule)
 
-# src/native/box_check.c: a native program's MPU table, addresses and frames (native.md §4, §5).
+# src/native/box_check.c and src/core/core1_box_frame.c: a native program's MPU table and addresses, and
+# the frame a call leaves (native.md §4, §5).
 add_executable(test_box_check test_box_check.c ${SOS_ROOT}/src/native/box_check.c
-    ${SOS_ROOT}/src/core/core1_regions.c)
+    ${SOS_ROOT}/src/core/core1_box_frame.c ${SOS_ROOT}/src/core/core1_regions.c)
 target_include_directories(test_box_check PRIVATE ${SOS_ROOT}/src)
 add_test(NAME box_check COMMAND test_box_check)
 
@@ -571,6 +572,7 @@ add_test(NAME native_run COMMAND test_native_run)
 # src/native/run_core1.c, core 1's side whole, with the code region read-only as the MPU has it (needs Linux's mmap).
 add_executable(test_native_core1 test_native_core1.c ${SOS_ROOT}/src/native/run_core1.c ${SOS_ROOT}/src/native/run_call.c
     ${SOS_ROOT}/src/native/load.c ${SOS_ROOT}/src/native/load_fix.c ${SOS_ROOT}/src/native/box_check.c
+    ${SOS_ROOT}/src/core/core1_box_frame.c ${SOS_ROOT}/src/core/core1_box_sau.c
     ${SOS_ROOT}/src/core/core1_regions.c ${SOS_ROOT}/src/core/core1_wait.c)
 target_include_directories(test_native_core1 PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/native_core1/include ${SOS_ROOT}/src)
 target_compile_definitions(test_native_core1 PRIVATE NATIVE_DATA="${CMAKE_CURRENT_SOURCE_DIR}/data/native")
@@ -2371,10 +2373,13 @@ add_test(NAME lua_dir COMMAND test_lua_dir)
 # src/lua/lua_file.c: io.open with a real Lua state in 128 KB, over script_files.c and the calls it serves
 # (src/files/openfiles.c) on the layer's card in memory: every mode, reads and writes mixed, files never closed,
 # a full or failing card, a stop at each call, memory running out, and chance work as Lua's own io does it.
-add_executable(test_lua_file test_lua_file.c ${SOS_ROOT}/src/lua/lua_file.c ${SOS_ROOT}/src/script/script_files.c
+# And src/lua/lua_os.c, Lua's os, over the same.
+add_executable(test_lua_file test_lua_file.c ${SOS_ROOT}/src/lua/lua_file.c ${SOS_ROOT}/src/lua/lua_os.c
+    ${SOS_ROOT}/src/lua/lua_date.c ${SOS_ROOT}/src/time/timeconv.c ${SOS_ROOT}/src/time/tzrule.c ${SOS_ROOT}/src/script/script_files.c
     ${SOS_ROOT}/src/files/openfiles.c ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/core/heaptag.c ${FS_MEM_SRC}
     ${LUA_ROOT}/liolib.c)                       # Lua's own, to compare with
 set_source_files_properties(${LUA_ROOT}/liolib.c PROPERTIES COMPILE_OPTIONS -w)
+target_compile_definitions(test_lua_file PRIVATE SOS_HAVE_FILES=1)
 target_include_directories(test_lua_file PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/lua_core1/include ${SOS_ROOT}/src)
 target_link_libraries(test_lua_file PRIVATE lua_host)
 add_test(NAME lua_file COMMAND test_lua_file)
@@ -3305,6 +3310,7 @@ if (TARGET wolfssh_host)
     add_test(NAME sshd_poll COMMAND test_sshd_poll)
     # pico-sshd's auth log lines from its two wolfSSH callbacks (#522): server.c included.
     add_executable(test_sshd_authlog test_sshd_authlog.c ${SOS_ROOT}/src/ssh/pico-sshd/ringbuffer.c
+        ${SOS_ROOT}/src/ssh/ssh_login.c ${SOS_ROOT}/src/core/config.c
         ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/fake_lwip.c ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/memcard.c
         ${WOLFSSH_HOST_SFTP_SRC})
     target_include_directories(test_sshd_authlog BEFORE PRIVATE ${SSHD_HARNESS_INCLUDE}
