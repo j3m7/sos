@@ -155,9 +155,9 @@ return main(...)
 ```
 
 - The launcher puts the app's directory on `package.path`, so `require "axis"` in `main.lua`
-  finds `axis.lua` beside it. `dofile` and `loadfile` don't exist in SOS: `load(io.lines(path, 4096))` is
-  how a file is run. `load` keeps `...` as the launcher's arguments, and `io.lines` gives the whole
-  file, or `nil` and a reason, which the inner `assert` shows. `main.lua` needs to be readable, not
+  finds `axis.lua` beside it. `dofile` and `loadfile` don't exist in SOS: `load` with
+  `io.lines(path, 4096)` is how a file is run. `load` keeps `...` as the launcher's arguments, and `io.lines` gives
+  it the whole file in pieces, or raises why it can't be opened. `main.lua` needs to be readable, not
   executable.
 - **Root's apps run as "nobody"** (a script root starts does), so everything a root-installed app reads
   must be readable by others: the launcher 0755, `/var/apps/<name>` 0755, its files 0644. The
@@ -320,7 +320,8 @@ Failures return `nil` and a message. There's no `debug`, `os` is [below](#os), a
 metamethods aren't supported (`setmetatable` refuses them; use a `<close>` variable). Code loads as Lua source only, never as precompiled bytecode (Lua doesn't
 check bytecode, so a crafted chunk could reach memory outside the script): `load` takes text
 only (a mode other than `"t"` gets `nil` and a message, and so does a binary chunk), and
-`string.dump` isn't there. `dofile` and `loadfile` aren't either: use `load(io.lines(path, 4096))`.
+`string.dump` isn't there. `dofile` and `loadfile` aren't either: use `load(io.lines(path, 4096), "@" .. path)` (with the name: `io.lines` gives
+more than one value, and `load` alone would take the others for its own).
 
 ## Open files
 
@@ -342,8 +343,8 @@ for i = 1, 1000 do f:write(sos.date(), " ", i, "\n") end
 | `f:flush()` | what is in the buffer goes to the file |
 | `f:close()` | the same, and closes it; `nil` and why if that fails |
 
-- **Small writes belong in one open file:** 500 short lines appended take 0.2 s that way, and more than 2.5 s with
-  the file opened for each. 10,000 short lines are read in 0.65 s on a Pico 2 W.
+- **Small writes belong in one open file:** 500 short lines appended take 0.2 s that way, and far
+  longer with the file opened for each. 10,000 short lines are read in 0.65 s on a Pico 2 W.
 - **A file is somebody's while it is open.** Others may read what you read, but nobody else can open a file you
   are writing, not even your own script a second time, and `os.remove` on it says it is in use.
   Six can be open at once.
@@ -444,7 +445,7 @@ one stops with `attempt to call a nil value (field 'read')`. What to write inste
 | Was | Is now |
 |---|---|
 | `sos.read(path)` | `local f = assert(io.open(path))`, `local s = f:read("a")`, `f:close()` |
-| `sos.read(path, offset, n)` | the same with `f:seek("set", offset)` and `f:read(n)`, which at the end is `nil` where the old one gave `""` |
+| `sos.read(path, offset, n)` | the same with `f:seek("set", offset)` and `f:read(n)` (`f:read(32768)` where there was no `n`), which at the end is `nil` where the old one gave `""` |
 | `sos.lines(path)` | `io.lines(path)` |
 | `sos.write(path, s)` | `local f = assert(io.open(path, "w"))`, `f:write(s)`, `assert(f:close())` |
 | `sos.append(path, s)` | the same with `"a"` |
@@ -461,7 +462,8 @@ one stops with `attempt to call a nil value (field 'read')`. What to write inste
 - **`os.rename` replaces what is at `to`.** Nothing renames only if the name is free any more. Looking first is not
   the same: a file that someone else puts there in between is replaced.
 - **Close a file after reading it.** The old functions left nothing open. Six files can be open at once, and nobody
-  can write to one, or remove it, while a script has it open.
+  can write to one, or remove it, while a script has it open. To follow a file that grows, close it after each look:
+  what adds to it in that moment is still told it is in use, and has to try again.
 - **A listing with sizes takes longer,** since each `lfs.attributes` asks the card again: 400 files take 3.7 s on a
   Pico 2 W, where `sos.dir` took 0.9 s, and about 1.1 s on a Pico Plus 2 W, where it took 0.08 s. Ask only for the
   names that matter. The names alone are as quick as before.
@@ -960,7 +962,9 @@ read error) return `nil` and a message.
 
 ```lua
 -- check a download against the hash published with it ("<hex>  update.bin")
-local want = io.lines("/fw/update.bin.sha256")():match("^%x+")
+local f = assert(io.open("/fw/update.bin.sha256"))
+local want = f:read():match("^%x+")
+f:close()
 local got, err = sos.hashfile("/fw/update.bin")
 print(got == want and "OK" or ("FAILED: " .. (got or err)))
 ```
@@ -973,7 +977,9 @@ anything that isn't base64 it returns `nil` and a message.
 ```lua
 -- a webhook signed like GitHub's: X-Hub-Signature-256: sha256=<hex HMAC of the body>
 local body = '{"text": "disk almost full"}'
-local key = io.lines("/secret.txt", "a")()
+local f = assert(io.open("/secret.txt"))
+local key = f:read("a")
+f:close()
 local sig = "sha256=" .. sos.hmac("sha256", key, body)
 sos.http.post("https://hooks.example/sos", body,
               {content_type = "application/json", headers = {["X-Hub-Signature-256"] = sig}})

@@ -212,7 +212,7 @@ local main = assert(load(io.lines("/var/apps/plot/main.lua", 4096), "@/var/apps/
 return main(...)
 ```
 
-- `dofile` and `loadfile` don't exist in SOS (`lua_core1.c`, lua.md: "use `load(io.lines(path, 4096))`");
+- `dofile` and `loadfile` don't exist in SOS (`lua_core1.c`, lua.md: "use `load(io.lines(path, 4096), "@" .. path)`");
   `load` keeps `...` as the launcher's arguments. `io.lines` gives the whole file in 4 KB
   pieces, or raises the reason; `main.lua` needs
   read, not execute. The example is run once on a board before

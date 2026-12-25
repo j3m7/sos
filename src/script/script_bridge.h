@@ -205,16 +205,15 @@ typedef struct {
 
 // A file as a chunked read's open found it (LR_READ, script_held_read_id(), #698, #1270): the
 // next chunk, which may open the file again by name, compares it with this to see a file
-// replaced, cut or rewritten in place between the two. 24 bytes; all 0:
-// nothing to compare.
+// replaced, cut or rewritten in place between the two. 24 bytes; all 0: nothing to
+// compare.
 typedef struct {
     uint32_t ino, gen;              // fs_file_id(): the inode and generation
     uint32_t size;                  // fs_size(), UINT32_MAX for 4 GiB or more (a chunked read
                                     // stops there)
     uint32_t mtime;                 // fs_stat()'s, its two halves xored: compared for equality
     uint32_t owner;                 // fs_stat()'s uid, and its gid << 16
-    uint32_t mode;                  // SCRIPT_MARK_MODE | its permission bits; 0 where the reader
-                                    // compares none
+    uint32_t mode;                  // SCRIPT_MARK_MODE | its permission bits
 } script_file_mark_t;
 // Set in a mark's `mode`: owner and mode are the file's, to be compared by the next chunk of a
 // read to run (a script's own, permissions.md §4): a file given away or unmarked between two

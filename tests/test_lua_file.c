@@ -49,6 +49,7 @@ bool script_path_to(char to[SCRIPT_REQ_PATH_MAX], const char *p) {
 
 static script_held_t held;
 static unsigned lists, list_fails_at;           // pages asked for; the one that fails (0: none)
+static unsigned list_closes;                    // directories core 0 was told to let go of
 
 script_result_t script_list(const char *path, uint64_t *place, uint32_t *id, const uint8_t **data, uint32_t *len,
                             int64_t *count) {
@@ -65,6 +66,7 @@ script_result_t script_list(const char *path, uint64_t *place, uint32_t *id, con
 }
 
 void script_list_close(const char *path) {
+    list_closes++;
     char whole[SCRIPT_REQ_PATH_MAX];
     if (held.kind == SCRIPT_HELD_DIR && path_resolve("/", path, whole, sizeof(whole)) && !strcmp(held.path, whole))
         script_held_release(&held);
@@ -626,6 +628,14 @@ TEST(lfs_here) {
            "if #f > 2 and not f:find('^new') then n = n + 1 if n % 20 == 0 then for _ in lfs.dir('/home') do inner = inner + 1 break end "
            "io.open('new' .. n, 'w'):close() end end end print(n, inner)", "400 20\n");
     PRINTS("for f in lfs.dir('.') do if #f > 2 then os.remove(f) end end", "");
+    // A loop left early tells core 0 at once, by a break or an error; one that ran to its end has nothing to tell.
+    list_closes = 0;
+    PRINTS("for f in lfs.dir('.') do end", "");
+    CHECK_EQ(list_closes, 0u);
+    PRINTS("for f in lfs.dir('.') do break end", "");
+    CHECK_EQ(list_closes, 1u);
+    PRINTS("print(pcall(function() for f in lfs.dir('.') do error('left', 0) end end))", "false left\n");
+    CHECK_EQ(list_closes, 2u);
     // A directory that was left is in nobody's way, closed or not.
     PRINTS("lfs.mkdir('d') local _, d = lfs.dir('d') print(d:next()) print(lfs.rmdir('d')) "
            "lfs.mkdir('d') for f in lfs.dir('d') do break end print(lfs.rmdir('d'))", ".\ntrue\ntrue\n");
