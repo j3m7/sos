@@ -28,6 +28,7 @@
 #define CARD_SD_TEST_FILE   CARD_SYS_TMP "/sd-test" // `sd test`'s file (files/sdcard.c)
 #define CARD_SYS_BIN        CARD_SYS "/bin"         // the runtimes' gates, one file each (files/stage.h)
 #define CARD_GATE_NATIVE    CARD_SYS_BIN "/native"  // ... programs compiled from C: root only, until root opens it
+#define CARD_GATE_PYTHON    CARD_SYS_BIN "/python"  // ... Python: the same (micropython.md §6)
 #define CARD_GATE_LUA       CARD_SYS_BIN "/lua"     // who may start Lua: by its mode (groups.md §5)
 
 // --- the top ----------------------------------------------------------------------------------

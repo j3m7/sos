@@ -202,13 +202,10 @@ memory it wants. Which parts are common is seen when Python's allocator is there
   `-m` as for Lua. No TLSF. What isn't in that heap: 624 bytes of state (`mp_state_ctx`)
   and a few words of modules; with the collector's stack of 1,024 entries that §10.1 was measured
   with, 4.4 KB. How small it can be is measured in step 2.
-- **Its statics** go in lua-arena.md §5.4's section. They are in upstream's files, where SOS's macro
-  can't mark them, so the linker script names them, between two symbols of their own. The kind's
-  entry clears that range at each start, so nothing carries over from one script to the next; the
-  rest of the section isn't its to clear, since the runner's own state is there too. The section has
-  no initial values: the 16 bytes MicroPython has in `.data` are set at the start or made read-only.
-  `random`'s state isn't zero at first either; with `MICROPY_PY_RANDOM_SEED_INIT_FUNC` set, importing
-  it after a clear seeds it.
+- **Its statics** go in lua-arena.md §5.4's section, in a part of their own (`CORE1_STATIC_PYTHON`). There
+  are few, so SOS's copy marks them in place (`MICROPY_PORT_STATIC`, SOS-CHANGES.md). Core 0 clears the part
+  before each start, so nothing carries over from one script to the next. The section has no initial values:
+  `random` is seeded when it is imported (`MICROPY_PY_RANDOM_SEED_INIT_FUNC`), from core 0's random numbers.
 - **No shared allocator, no lock:** none of the compiled files calls `malloc`, and `printf` only in
   the example port's output function, which SOS replaces. The hooks SOS writes (time, the seed for
   `random`) must not take an SDK lock either: the hard stop rests on it (lua-arena.md §5.7).
@@ -407,6 +404,9 @@ Each step waits for the user's go. Each is a PR or a few.
    pass times beside each; the stack's peak.
    *Stop if* SSH is unusable beside a script that collects often, or if a plain loop is several
    times slower than Lua's.
+   *Built 2026-12-24*, but for `import` and the measurements: `python <file>`, `-e` and `-b` with `-p`, `-s` and
+   `-m`, `print`, `sys.argv`, both stages of a stop, the gate. In no preset. It adds 137 KB of flash and 4.5 KB of
+   SRAM to the Plus 2 W release image.
 3. **Files and the first part of `sos`** (§7), and Python in release builds.
 4. **The prompt, the screen, timers, cron, by name, `man python`.**
 

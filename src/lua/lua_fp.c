@@ -35,6 +35,7 @@ typedef struct {
 
 CORE1_STATIC_LUA static lua_fp_t *volatile fp;  // the running script's; NULL while none runs
 CORE1_STATIC_LUA static size_t last_peak;
+CORE1_STATIC static int core1_errno;            // for a task without such a state: Python's maths
 
 size_t lua_fp_size(void) {
     return sizeof(lua_fp_t);
@@ -145,6 +146,8 @@ void __wrap__free_r(struct _reent *r, void *b) {
 }
 
 int *__wrap___errno(void) {
-    lua_fp_t *f = get_core_num() == 1 ? fp : NULL;
-    return f ? &f->reent._errno : __real___errno();
+    if (get_core_num() != 1)
+        return __real___errno();
+    lua_fp_t *f = fp;
+    return f ? &f->reent._errno : &core1_errno;
 }

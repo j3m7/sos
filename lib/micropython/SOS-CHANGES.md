@@ -24,7 +24,7 @@ docs/design/micropython.md §6, and run `test_py_run`.
 Each is marked in the code with `Changed by SOS` and this file's name.
 
 Upstream's interpreter is written for a script that owns the board. In SOS it runs beside the rest,
-so an error in a script must end as an exception. All but the last change below serve that. They were
+so an error in a script must end as an exception. All but the last two changes below serve that. They were
 found by trial and by reading, on 2026-12-24, and `tests/test_py_run.c` tests them. **They aren't
 proven complete:** more such places are likely. Drop each when upstream has its own; where one is
 known upstream, its issue or pull request is named below (looked up on 2026-12-24). SOS has offered
@@ -126,6 +126,14 @@ These had no check, and core 1's stack is 32 KB. Each now raises `RuntimeError`.
 | `super()` whose object was assigned to | #17728 |
 | `from x import *` | #19621 |
 | `eval()` and a last backslash | #17817 |
+
+### Where the variables go
+
+`py/mpstate.c` and `extmod/modrandom.c`: `MICROPY_PORT_STATIC` in front of the state, `random`'s and
+"seeded" (which has no initial value any more). SOS's configuration makes it the linker section core 1 may
+write (`src/core/core1_statics.h`). An update may bring a new variable: `arm-none-eabi-nm` on
+`libmicropython.a` must show none in `.bss`, and in `.data` only `mp_sys_executable_obj`, which nothing
+uses. Keep it as long as a script runs under the MPU.
 
 ### `py/makeversionhdr.py`: the version comes from `UPSTREAM`
 

@@ -313,8 +313,8 @@ when to drop each, are in `lib/lwext4/SOS-CHANGES.md`:
 - Some of SOS's changes use the code of pull requests open upstream, offered there under the same
   MIT license: Adam Hassan's #20141 to #20143, #20145, #20146, #20148, #20151, #20153, #20157 and #20158, and Angus Gratton's #20179.
 
-`lib/micropython` holds what SOS builds of it, at upstream's paths. **No image links it yet:** the
-host tests do (docs/design/micropython.md §10). SOS's changes, with why and when to drop each, are
+`lib/micropython` holds what SOS builds of it, at upstream's paths. Only an image
+built with `SOS_FEATURE_PYTHON` links it, which no preset sets (docs/design/micropython.md §10). SOS's changes, with why and when to drop each, are
 in `lib/micropython/SOS-CHANGES.md`:
 
 | SOS path | Upstream path | SOS changes |

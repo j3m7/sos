@@ -30,4 +30,5 @@
 mp_dynamic_compiler_t mp_dynamic_compiler = {0};
 #endif
 
-mp_state_ctx_t mp_state_ctx;
+// Changed by SOS (SOS-CHANGES.md): in core 1's statics.
+MICROPY_PORT_STATIC mp_state_ctx_t mp_state_ctx;

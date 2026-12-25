@@ -16,6 +16,17 @@ typedef long mp_off_t;
 #define SSIZE_MAX INT_MAX
 #endif
 
+// Upstream's few variables go where core 1 may write (core/core1_statics.h). They are zero at each start;
+// an initial value would be lost, so `random` is seeded when it is imported.
+#if defined(PICO_ON_DEVICE) && PICO_ON_DEVICE
+#define MICROPY_PORT_STATIC __attribute__((section(".core1_statics.python")))
+#else
+#define MICROPY_PORT_STATIC
+#endif
+#define MICROPY_MODULE_BUILTIN_INIT     (1)
+#define MICROPY_PY_RANDOM_SEED_INIT_FUNC (py_seed())
+unsigned long py_seed(void);            // py_run.c
+
 #define MICROPY_CONFIG_ROM_LEVEL        (30)    // upstream's "extra features"
 
 #define MICROPY_ENABLE_COMPILER         (1)

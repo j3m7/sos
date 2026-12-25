@@ -668,9 +668,11 @@ TEST(the_layout_makes_the_gate) {
     CHECK(gate_is(0, 0, 0755));
     size_t n;
     const stage_gate_t *g = stage_gates(&n);
-    CHECK_EQ(n, 2);
+    CHECK_EQ(n, 3);
     // A program compiled from C: closed to all but root until root opens it (native.md §12.4).
     CHECK(!strcmp(g[1].name, "native") && !strcmp(g[1].path, "/sys/bin/native") && g[1].mode == 0700);
+    CHECK(!strcmp(g[2].name, "python") && !strcmp(g[2].path, "/sys/bin/python") && g[2].mode == 0700);
+    CHECK(!stage_gate_allows(&ALICE, &g[2], NULL) && stage_gate_allows(&FS_ROOT, &g[2], NULL));
     CHECK_EQ(mount(), FS_OWNERS_OURS);
     CHECK(may_start(&ALICE));                           // Lua: so the card is one gates are read from
     CHECK(!stage_gate_allows(&ALICE, &g[1], NULL) && !stage_gate_allows(&FS_USER, &g[1], NULL));
