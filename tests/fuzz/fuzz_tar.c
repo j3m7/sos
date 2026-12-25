@@ -31,7 +31,9 @@ static uint64_t mix(uint64_t h, const void *p, size_t n) {
 }
 
 static void check_name(const char *name) {
-    static char out[256], full[300], norm[300];
+    // As extract.c cleans a name: into TAR_NAME_MAX bytes (its join to the target then has the
+    // card's limit of 511 bytes, which this target doesn't model).
+    static char out[TAR_NAME_MAX], full[TAR_NAME_MAX + 16], norm[TAR_NAME_MAX + 16];
     bool stripped = false;
     if (tar_name_clean(name, out, sizeof(out), &stripped))
         return;
