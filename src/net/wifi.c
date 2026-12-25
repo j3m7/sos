@@ -161,7 +161,10 @@ static absolute_time_t names_until;
 // `wifi scan`'s access points (wifi_scan_start()): allocated while one runs. scan_result()
 // adds to them, in the driver's context, only while stations_collect is set, which the main
 // loop changes under the driver's lock; once it's clear the list is the main loop's alone.
-#define STATIONS_WAIT_MS (15 * 1000)    // for another scan to end, then for ours: each takes 1-3 s
+#define STATIONS_WAIT_MS (15 * 1000)    // for another scan to end, then for ours: each under 1 s
+#define SCAN_BSS_VERSION 109            // wl_bss_info's, in a scan result
+#define SCAN_N_CAP_AT    93             // from the start of cyw43_ev_scan_result_t
+#define SCAN_CTL_CH_AT   100
 static wifi_station_t *stations;
 static unsigned stations_count;
 static bool stations_full;
@@ -271,9 +274,20 @@ static int scan_result(void *env, const cyw43_ev_scan_result_t *r) {
         return 0;
     if (names)                          // every network, for an SSID question's Tab
         wifi_names_add(names, &names_count, r->ssid, r->ssid_len, r->rssi);
-    if (stations_collect)               // every access point, for `wifi scan`
+    if (stations_collect) {             // every access point, for `wifi scan`
+        // The driver's `channel` is the low byte of the chip's chanspec: the middle of the
+        // signal, which for an access point 40 MHz wide is not the channel it is on. The
+        // chip's record goes on behind the driver's struct in the same event (cyw43_ll.c,
+        // cyw43_scan_result_internal_t, 12 bytes into ours): n_cap and ctl_ch, the primary
+        // channel. Read only from a record of the version the driver knows, long enough.
+        const uint8_t *raw = (const uint8_t *)r;
+        bool known = r->_0[3] == SCAN_BSS_VERSION && r->_0[4] > SCAN_CTL_CH_AT - 12;
+        uint8_t channel, second;
+        wifi_station_channels(r->channel, known && raw[SCAN_N_CAP_AT],
+                              known ? raw[SCAN_CTL_CH_AT] : 0, &channel, &second);
         wifi_stations_add(stations, &stations_count, &stations_full, r->bssid, r->ssid,
-                          r->ssid_len, r->channel, r->rssi);
+                          r->ssid_len, channel, second, r->rssi);
+    }
     unsigned net;
     for (net = 0; net < net_count; net++)
         if (r->ssid_len == strlen(nets[net].ssid) && !memcmp(r->ssid, nets[net].ssid, r->ssid_len))

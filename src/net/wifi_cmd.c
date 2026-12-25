@@ -518,8 +518,14 @@ static bool scan_step(shell_t *sh, void *arg, bool cancel) {
         char name[WIFI_NAME_LEN_MAX + 1];
         wifi_station_name(&s[i], name);
         bool hidden = wifi_station_hidden(&s[i]);
-        shell_printf(sh, "%c %7u  %4d dBm  %02x:%02x:%02x:%02x:%02x:%02x  %s\n",
-                     up && !memcmp(r.bssid, s[i].bssid, 6) ? '*' : ' ', (unsigned)s[i].channel,
+        char channel[12];               // "13+9": 40 MHz wide, on 13 and using 9 too
+        if (s[i].second)
+            snprintf(channel, sizeof(channel), "%u+%u", (unsigned)s[i].channel,
+                     (unsigned)s[i].second);
+        else
+            snprintf(channel, sizeof(channel), "%u", (unsigned)s[i].channel);
+        shell_printf(sh, "%c %7s  %4d dBm  %02x:%02x:%02x:%02x:%02x:%02x  %s\n",
+                     up && !memcmp(r.bssid, s[i].bssid, 6) ? '*' : ' ', channel,
                      (int)s[i].rssi, s[i].bssid[0], s[i].bssid[1], s[i].bssid[2], s[i].bssid[3],
                      s[i].bssid[4], s[i].bssid[5], hidden ? "(hidden)" : name);
         if (s[i].channel < 15)

@@ -80,7 +80,7 @@ static const uint8_t *mac(unsigned n) {
 }
 
 static void heard(unsigned n, const char *ssid, size_t len, unsigned channel, int rssi) {
-    wifi_stations_add(aps, &ap_count, &ap_full, mac(n), (const uint8_t *)ssid, len, channel, rssi);
+    wifi_stations_add(aps, &ap_count, &ap_full, mac(n), (const uint8_t *)ssid, len, channel, 0, rssi);
 }
 
 static bool is(unsigned i, unsigned n, const char *name, unsigned channel, int rssi) {
@@ -108,6 +108,29 @@ TEST(one_entry_an_address_strongest_first) {
     heard(1, "home", 4, 4, -50);        // stronger: moves up, with that reading's channel
     CHECK(ap_count == 3 && is(1, 1, "home", 4, -50) && is(2, 3, "cafe", 6, -60));
     CHECK(!ap_full);
+}
+
+TEST(the_channel_an_access_point_is_on) {
+    uint8_t ch, second;
+    wifi_station_channels(6, true, 6, &ch, &second);    // 20 MHz
+    CHECK(ch == 6 && second == 0);
+    wifi_station_channels(6, true, 4, &ch, &second);    // 40 MHz, on 4 and using 8
+    CHECK(ch == 4 && second == 8);
+    wifi_station_channels(9, true, 11, &ch, &second);   // 40 MHz, on 11 and using 7
+    CHECK(ch == 11 && second == 7);
+    wifi_station_channels(6, false, 4, &ch, &second);   // not 802.11n: no primary channel given
+    CHECK(ch == 6 && second == 0);
+    wifi_station_channels(6, true, 0, &ch, &second);    // nonsense is not believed
+    CHECK(ch == 6 && second == 0);
+    wifi_station_channels(6, true, 11, &ch, &second);
+    CHECK(ch == 6 && second == 0);
+    wifi_station_channels(3, true, 200, &ch, &second);
+    CHECK(ch == 3 && second == 0);
+    forget();
+    wifi_stations_add(aps, &ap_count, &ap_full, mac(1), (const uint8_t *)"wide", 4, 4, 8, -50);
+    CHECK(ap_count == 1 && aps[0].channel == 4 && aps[0].second == 8);
+    wifi_stations_add(aps, &ap_count, &ap_full, mac(1), (const uint8_t *)"wide", 4, 4, 0, -40);
+    CHECK(ap_count == 1 && aps[0].second == 0);         // the stronger reading's
 }
 
 TEST(a_hidden_network_and_its_name) {
@@ -166,6 +189,7 @@ TEST_MAIN(
     RUN(a_prefix_is_another_name);
     RUN(full_list_keeps_the_strongest);
     RUN(one_entry_an_address_strongest_first);
+    RUN(the_channel_an_access_point_is_on);
     RUN(a_hidden_network_and_its_name);
     RUN(a_strangers_name_cant_reach_the_terminal_or_forge_a_line);
     RUN(a_full_list_keeps_the_strongest_and_says_so);

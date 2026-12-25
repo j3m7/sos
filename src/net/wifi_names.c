@@ -50,8 +50,21 @@ bool wifi_station_hidden(const wifi_station_t *s) {
     return no_name(s->ssid, s->ssid_len);
 }
 
+void wifi_station_channels(unsigned middle, bool n, unsigned primary, uint8_t *channel,
+                           uint8_t *second) {
+    *channel = (uint8_t)middle;
+    *second = 0;
+    if (!n || primary < 1 || primary > 14)
+        return;
+    if (primary + 2 == middle || middle + 2 == primary) {
+        *channel = (uint8_t)primary;
+        *second = (uint8_t)(2 * middle - primary);
+    }
+}
+
 void wifi_stations_add(wifi_station_t *list, unsigned *count, bool *full, const uint8_t bssid[6],
-                       const uint8_t *ssid, size_t len, unsigned channel, int rssi) {
+                       const uint8_t *ssid, size_t len, unsigned channel, unsigned second,
+                       int rssi) {
     if (len > WIFI_NAME_LEN_MAX)
         return;
     unsigned n = *count;
@@ -89,6 +102,7 @@ void wifi_stations_add(wifi_station_t *list, unsigned *count, bool *full, const 
         e.ssid_len = (uint8_t)len;
     }
     e.channel = (uint8_t)channel;
+    e.second = (uint8_t)second;
     e.rssi = (int16_t)rssi;
     // Take the entry out, then put it back where its reading sorts it (strongest first).
     while (i > 0 && list[i - 1].rssi < e.rssi) {
