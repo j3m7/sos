@@ -2754,6 +2754,42 @@ TEST(a_folder_of_an_older_sos_in_a_store_of_this_form_is_refused_alone) {
     stub_done();
 }
 
+// This form's files with no state directory (it was removed, or the first sync was cut before
+// its first save), and someone's own file among them: not an older SOS's mail. The sync goes on,
+// fetches nothing twice, and stamps the state directory it makes with whose mailbox it is, as
+// `mail add` does: a later `mail add` of the name for another mailbox then drops these states.
+TEST(mail_of_this_form_without_its_state_is_synced_and_stamped) {
+    world(false);
+    three_messages();
+    CHECK(MAIL("mail", "sync", ACCOUNT));
+    CHECK_EQ(W.failed, 0u);
+    remove_tree(STATEDIR);
+    write_file(MAILDIR "/cur/0notes.txt", "mine");
+    write_file(MAILDIR "/cur/1700000000.M1P1.host;2,S", "another program's");
+    W.out_len = W.err_len = 0;
+    W.out[0] = W.err[0] = '\0';
+    CHECK(MAIL("mail", "sync", ACCOUNT));
+    CHECK_EQ(W.failed, 0u);
+    CHECK(!stub_said("older SOS") && !stub_said("3 new"));
+    CHECK_EQ(files_in(MAILDIR "/cur"), 5u);
+    CHECK(exists_file(STATEDIR "/INBOX.state"));
+    char own[160];
+    size_t got = 0;
+    CHECK_EQ(fs_mem_get(STATEDIR "/owner", own, sizeof(own) - 1, &got), FS_OK);
+    own[got] = '\0';
+    CHECK(!strcmp(own, "imap.example.com\nme@example.com\n"));
+    fs_stat_t st;
+    CHECK_EQ(fs_stat(&FS_SYSTEM, STATEDIR "/owner", &st), FS_OK);
+    CHECK_EQ(st.uid, OWNER_UID);
+    int64_t stamped = st.mtime;
+    CHECK_EQ(fs_set_times(&FS_SYSTEM, STATEDIR "/owner", 1000000000), FS_OK);
+    CHECK(MAIL("mail", "sync", ACCOUNT));           // there already: not written again
+    CHECK_EQ(fs_stat(&FS_SYSTEM, STATEDIR "/owner", &st), FS_OK);
+    CHECK(st.mtime == 1000000000 && stamped != 1000000000);
+    CHECK_EQ(W.failed, 0u);
+    stub_done();
+}
+
 // --- mail owner --------------------------------------------------------------------------------
 
 static void synced_for_alice(void) {
@@ -3277,8 +3313,8 @@ TEST(sync_takes_its_block_after_list) {
         CHECK_EQ(W.failed, 1u);
         CHECK(strstr(W.imap.log, "LIST") != NULL);
         CHECK(strstr(W.imap.log, "EXAMINE") == NULL);
-        CHECK_EQ(files_in(STATEDIR), 1u);           // what LIST said, and no folder's state
-        CHECK(exists_file(STATEDIR "/server-folders"));
+        CHECK_EQ(files_in(STATEDIR), 2u);           // what LIST said, the stamp, no folder's state
+        CHECK(exists_file(STATEDIR "/server-folders") && exists_file(STATEDIR "/owner"));
         CHECK_EQ(heap_tag_used(HEAP_MAIL), 0);
         lock_is_free();
     }
@@ -5181,6 +5217,7 @@ TEST_MAIN(
     FREED(RUN(the_mail_of_an_older_sos_is_refused_and_left_alone));
     FREED(RUN(the_mail_of_another_version_is_refused_and_left_alone));
     FREED(RUN(a_folder_of_an_older_sos_in_a_store_of_this_form_is_refused_alone));
+    FREED(RUN(mail_of_this_form_without_its_state_is_synced_and_stamped));
     FREED(RUN(a_store_in_the_old_shape_is_refused_in_both_forms));
     FREED(RUN(mail_owner_gives_an_account_and_its_mail_to_another_user));
     FREED(RUN(mail_owner_is_roots_and_refuses_what_it_cannot_do));

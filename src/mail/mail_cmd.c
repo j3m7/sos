@@ -1587,6 +1587,34 @@ static fs_err_t flist_flush(flist_work_t *w) {
     return err;
 }
 
+// The stamp `mail add` writes beside an account's states (claim_state()), for a state directory
+// that has none: one made anew since, after its removal by hand (man mail, UPDATING). This sync
+// takes the states there for this mailbox's, so it says whose they are; without the stamp a
+// later `mail add` of the name for another mailbox would keep them. Staged, as there.
+static fs_err_t sync_stamp(const login_job_t *j, const fs_cred_t *who, flist_work_t *w) {
+    if (!mail_path(MAIL_P_STATE, &j->ref, "owner", w->path, sizeof(w->path)))
+        return FS_NAMETOOLONG;
+    fs_err_t err = fs_open(&w->f, who, w->path, FS_O_READ);
+    if (err == FS_OK)
+        fs_close(&w->f);
+    if (err != FS_NOENT)
+        return err;
+    int n = snprintf(w->out, sizeof(w->out), "%s\n%s\n", j->a.host, j->a.user);
+    if (n < 0 || (size_t)n >= sizeof(w->out))
+        return FS_NAMETOOLONG;
+    if ((err = stage_open(&w->stage, who, w->path)) != FS_OK)
+        return err;
+    size_t wrote = 0;
+    err = fs_write(&w->stage.f, w->out, (size_t)n, &wrote);
+    if (err == FS_OK && wrote != (size_t)n)
+        err = FS_NOSPC;
+    if (err != FS_OK) {
+        stage_abort(&w->stage);
+        return err;
+    }
+    return stage_commit(&w->stage);
+}
+
 static __attribute__((noinline)) void sync_keep_list(const login_job_t *j, const sync_work_t *sw) {
     const folders_t *fs = sw->fs;
     // Small (3 KB) and for the call only: no reserve kept, as the connection, still open, is in the
@@ -1599,6 +1627,12 @@ static __attribute__((noinline)) void sync_keep_list(const login_job_t *j, const
             err = FS_NAMETOOLONG;
         else
             err = mail_make_dirs(sw->who, w->path);
+        if (err == FS_OK && (err = sync_stamp(j, sw->who, w)) != FS_OK) {
+            log_msg(SOS_LOG_DAEMON | SOS_LOG_WARNING,
+                    "mail: sync %s: whose mailbox it is isn't noted beside its state: %s",
+                    j->a.name, fs_strerror(err));
+            err = FS_OK;                    // the list all the same
+        }
         if (err == FS_OK &&
             !mail_path(MAIL_P_STATE, &j->ref, MAIL_FLIST_NAME, w->path, sizeof(w->path)))
             err = FS_NAMETOOLONG;
