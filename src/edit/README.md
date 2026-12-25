@@ -228,10 +228,12 @@ the mail reader (#967) will be the first command to stack them.
 
 ## `taskscreen.c`: the screen of what runs on core 1
 
-A view of the host for a script's `sos.screen`, and for native programs later (docs/design/native.md §13): rows
+A view of the host for a script's `sos.screen` and a native program's screen calls (docs/design/native.md §13): rows
 the task sends, keys that wait until it asks. The kind of task gives a table (`taskscreen_ops_t`): is it still
 there, its other requests, its output (dropped meanwhile), its request for the screen and the answer, and the job
 to go on with. `serve` only answers: it must not end or free the task, since the view looks at it after.
+`taskscreen_abi.h` has the calls, the draw's format and the keys' numbers, which are a promise to native programs:
+`keys.h`'s own codes change with every new key, so `lsv_key_code()` turns them into those.
 
 ## `fsterm.c`: the terminal side of a full-screen job
 

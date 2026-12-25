@@ -8,7 +8,8 @@
 #include <string.h>
 
 #include "core/heaptag.h"
-#include "script/script_screen.h"
+#include "edit/taskscreen_abi.h"
+#include "files/openfiles_abi.h"
 #include "shell/keys.h"
 
 static unsigned get16(const uint8_t *p) {
@@ -31,38 +32,34 @@ static bool set_row(lsv_row_t *row, const uint8_t *text, size_t n) {
     return true;
 }
 
-bool lsv_draw(lsv_t *v, const uint8_t *data, size_t len, int rows, int cols, bool *end,
-              const char **why) {
+int lsv_draw(lsv_t *v, const uint8_t *data, size_t len, int rows, int cols, bool *end) {
     *end = false;
-    if (len < SCRIPT_SCREEN_HEAD) {
-        *why = "a draw without its header";
-        return false;
-    }
+    if (len < SOS_SCREEN_HEAD)
+        return SOS_EINVAL;
     unsigned flags = data[0];
+    if (flags & ~(unsigned)SOS_SCREEN_DRAW_KNOWN)
+        return SOS_EINVAL;
     v->crow = (int)get16(data + 1);
     v->ccol = (int)get16(data + 3);
-    v->cshown = (flags & SCRIPT_SCREEN_DRAW_CURSOR) != 0;
-    size_t i = SCRIPT_SCREEN_HEAD;
+    v->cshown = (flags & SOS_SCREEN_DRAW_CURSOR) != 0;
+    size_t i = SOS_SCREEN_HEAD;
     while (i < len) {
-        if (len - i < SCRIPT_SCREEN_ROW_HEAD) {
-            *why = "a draw cut short";
-            return false;
+        if (len - i < SOS_SCREEN_ROW_HEAD) {
+            return SOS_EINVAL;
         }
         unsigned r = get16(data + i), n = get16(data + i + 2);
-        i += SCRIPT_SCREEN_ROW_HEAD;
+        i += SOS_SCREEN_ROW_HEAD;
         if (n > len - i) {
-            *why = "a draw cut short";
-            return false;
+            return SOS_EINVAL;
         }
         size_t keep = n < LSV_ROW_MAX(cols) ? n : LSV_ROW_MAX(cols);
         if ((int)r < rows && r < SCREEN_ROWS_MAX && !set_row(&v->row[r], data + i, keep)) {
-            *why = "not enough memory for the screen's rows";
-            return false;
+            return SOS_ENOMEM;
         }
         i += n;
     }
-    *end = (flags & SCRIPT_SCREEN_DRAW_END) != 0;
-    return true;
+    *end = (flags & SOS_SCREEN_DRAW_END) != 0;
+    return 0;
 }
 
 // --- rendering -----------------------------------------------------------------------------------
@@ -79,17 +76,17 @@ static size_t sgr(char *out, size_t n, unsigned a) {
         unsigned bit;
         char code;
     } flag[] = {
-        {SCRIPT_SCREEN_A_BOLD, '1'},
-        {SCRIPT_SCREEN_A_DIM, '2'},
-        {SCRIPT_SCREEN_A_UNDERLINE, '4'},
-        {SCRIPT_SCREEN_A_REVERSE, '7'},
+        {SOS_SCREEN_A_BOLD, '1'},
+        {SOS_SCREEN_A_DIM, '2'},
+        {SOS_SCREEN_A_UNDERLINE, '4'},
+        {SOS_SCREEN_A_REVERSE, '7'},
     };
     for (size_t i = 0; i < sizeof(flag) / sizeof(flag[0]); i++)
         if (a & flag[i].bit) {
             s[k++] = ';';
             s[k++] = flag[i].code;
         }
-    unsigned fg = (a >> SCRIPT_SCREEN_A_FG_SHIFT) & 0xf, bg = (a >> SCRIPT_SCREEN_A_BG_SHIFT) & 0xf;
+    unsigned fg = (a >> SOS_SCREEN_A_FG_SHIFT) & 0xf, bg = (a >> SOS_SCREEN_A_BG_SHIFT) & 0xf;
     if (fg >= 1 && fg <= 8) {
         s[k++] = ';';
         s[k++] = '3';
@@ -116,12 +113,12 @@ size_t lsv_render(const lsv_t *v, int r, int cols, char *out) {
     unsigned attr = 0, shown = 0;           // as the script set it, and as the terminal has it
     size_t i = 0, col = 0;
     while (i < row->len && col < (size_t)cols) {
-        if (t[i] == SCRIPT_SCREEN_ATTR) {
+        if (t[i] == SOS_SCREEN_ATTR) {
             attr = i + 2 < row->len ? (unsigned)t[i + 1] | (unsigned)t[i + 2] << 8 : 0;
             i += 3;
             continue;
         }
-        const unsigned char *z = memchr(t + i, SCRIPT_SCREEN_ATTR, row->len - i);
+        const unsigned char *z = memchr(t + i, SOS_SCREEN_ATTR, row->len - i);
         size_t seg = z ? (size_t)(z - t) : row->len;
         while (i < seg && col < (size_t)cols) {
             unit_t u = screen_unit(t + i, seg - i, col);
@@ -152,12 +149,39 @@ static void push(lsv_t *v, uint32_t k) {
     v->keys[v->khead++ % LSV_KEYS] = k;
 }
 
+// The numbers are the tasks' for good (edit/taskscreen_abi.h); keys.h's change with every new key.
+uint32_t lsv_key_code(int key) {
+    static const struct {
+        int key;
+        uint32_t code;
+    } CODE[] = {
+        {KEY_UP, SOS_KEY_UP}, {KEY_DOWN, SOS_KEY_DOWN}, {KEY_RIGHT, SOS_KEY_RIGHT}, {KEY_LEFT, SOS_KEY_LEFT},
+        {KEY_HOME, SOS_KEY_HOME}, {KEY_END, SOS_KEY_END}, {KEY_INSERT, SOS_KEY_INSERT},
+        {KEY_DELETE, SOS_KEY_DELETE}, {KEY_PGUP, SOS_KEY_PGUP}, {KEY_PGDN, SOS_KEY_PGDN},
+        {KEY_WORD_LEFT, SOS_KEY_CTRL_LEFT}, {KEY_WORD_RIGHT, SOS_KEY_CTRL_RIGHT},
+        {KEY_WORD_DELETE, SOS_KEY_ALT_D}, {KEY_WORD_BACKSPACE, SOS_KEY_ALT_BACKSPACE},
+        {KEY_CTRL_HOME, SOS_KEY_CTRL_HOME}, {KEY_CTRL_END, SOS_KEY_CTRL_END},
+        {KEY_SHIFT_UP, SOS_KEY_SHIFT_UP}, {KEY_SHIFT_DOWN, SOS_KEY_SHIFT_DOWN},
+        {KEY_SHIFT_RIGHT, SOS_KEY_SHIFT_RIGHT}, {KEY_SHIFT_LEFT, SOS_KEY_SHIFT_LEFT},
+        {KEY_SHIFT_HOME, SOS_KEY_SHIFT_HOME}, {KEY_SHIFT_END, SOS_KEY_SHIFT_END},
+        {KEY_SHIFT_PGUP, SOS_KEY_SHIFT_PGUP}, {KEY_SHIFT_PGDN, SOS_KEY_SHIFT_PGDN},
+        {KEY_SHIFT_WORD_LEFT, SOS_KEY_SHIFT_CTRL_LEFT}, {KEY_SHIFT_WORD_RIGHT, SOS_KEY_SHIFT_CTRL_RIGHT},
+        {KEY_SHIFT_CTRL_HOME, SOS_KEY_SHIFT_CTRL_HOME}, {KEY_SHIFT_CTRL_END, SOS_KEY_SHIFT_CTRL_END},
+    };
+    for (size_t i = 0; i < sizeof(CODE) / sizeof(CODE[0]); i++)
+        if (CODE[i].key == key)
+            return CODE[i].code;
+    return 0;
+}
+
 void lsv_key(lsv_t *v, int key) {
     if (key < 0)
         return;
     if (key >= 0x100) {                     // KEY_*: a character under way is abandoned
         v->need = 0;
-        push(v, (uint32_t)key);
+        uint32_t code = lsv_key_code(key);
+        if (code)
+            push(v, code);
         return;
     }
     unsigned c = (unsigned)key;
@@ -165,7 +189,7 @@ void lsv_key(lsv_t *v, int key) {
         v->cp = v->cp << 6 | (c & 0x3f);
         if (--v->need == 0 && v->cp >= 0x80 && v->cp < 0x110000 &&
             !(v->cp >= 0xd800 && v->cp < 0xe000))
-            push(v, SCRIPT_SCREEN_CHAR + v->cp);
+            push(v, SOS_KEY_CHAR + v->cp);
         return;
     }
     v->need = 0;                            // a character cut short is dropped
@@ -184,7 +208,7 @@ void lsv_key(lsv_t *v, int key) {
 }
 
 void lsv_resized(lsv_t *v) {
-    push(v, SCRIPT_SCREEN_RESIZE);
+    push(v, SOS_KEY_RESIZE);
 }
 
 int lsv_take(lsv_t *v, uint32_t *out, int max) {

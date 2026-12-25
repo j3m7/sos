@@ -188,6 +188,7 @@ its own frame resumed with the runner's privilege.
 | Terminal | handles 0, 1 and 2: standard input (a pipe, or a line from the person), output, errors; `isatty` | core 0; `isatty` runner, told at the start: with `&` it is true for the input alone, as `fg` lets the person answer |
 | Time | `time`, `clock` (microseconds since boot), `sleep` | runner; `time` core 0 |
 | Paths | `getcwd`; `realpath` in the library | core 0 |
+| Full screen | `screen_open`, `screen_draw`, `screen_key`, `screen_close` (§13) | core 0 |
 
 **What the compiler calls**, counted while it built itself and the C library: `open`, `close`,
 `read`, `write`, `lseek`, `fcntl`, `isatty`, `stat`, `unlink`, `getdents`, `getcwd`, `getpid` (for
@@ -646,7 +647,7 @@ Nothing was reset.
 
 ## 13. A full screen for programs
 
-Status (2026-12-25): step 1 of §13.6 is written, the calls are not. A program reads whole lines and
+Status (2026-12-25): steps 1 and 2 of §13.6 are written; no program has used the calls on a board yet. A program reads whole lines and
 prints text, so an editor, a pager or a game can't be written for it. Scripts have what those need:
 `sos.screen` ([lua.md](../lua.md), "A full screen"). Programs get the same, over the same code on core 0.
 The first program to use it is Tetris, whose rules are written and tested in `sos-native`.
@@ -660,7 +661,7 @@ knows no mailbox, no core 1 and no shell of its own.
 
 | Part | Today | Then |
 |---|---|---|
-| The rows, their attributes, the queue of keys | `script_screen_view.c`, already without a script in it | shared as it is |
+| The rows, their attributes, the queue of keys | `script_screen_view.c`, already without a script in it | shared where it is |
 | The view: the terminal's size, waiting for a key, a new size, Ctrl-C, Ctrl-L, closing | `script_host.c`, tied to its mailbox and job | shared, `edit/taskscreen.c`: takes a request, gives an answer or "not yet" |
 | The mailbox, whose job it is, what runs once the screen has closed | `script_host.c` | stays with each: `script_host.c`, `run_host.c` |
 | What the programmer sees | `lua_screen.c`: rows, attributes and keys by name | stays Lua's. C has `screen.h` in `sos-native` |
@@ -693,7 +694,7 @@ shell after `core1 stop` belongs to that shell until its next step, as today; th
 | 40 | `SCREEN_CLOSE` | | 0, also when none is open |
 
 - **The order of the checks:** the span first (`EFAULT`), then its length (`EINVAL`).
-- **A draw** is what scripts send today (`script_screen.h`): a header with the cursor and "the frame is complete",
+- **A draw** is what scripts send too (`edit/taskscreen_abi.h`): a header with the cursor and "the frame is complete",
   then rows, each with its number, its length and its text. In the text a zero byte and two more switch
   the attributes. More than 4 KB goes in several draws, the last one with that flag. A draw longer than 4 KB is
   refused, not cut: half a row would be no draw. After `EINVAL` or `ENOMEM` the rows before the bad one are
@@ -790,7 +791,7 @@ stop has overtaken. Core 0 keeps the time limit, as for scripts.
 |---|---|---|
 | Before | Tetris's rules in `sos-native`, no firmware (done): the same games from the PC's compiler and from ours | on the PC, in the emulator |
 | 1 | The view leaves `script_host.c`, no change in behaviour. Two commits: the table put in where the code is, then the move alone. Between steps 2 and 3 of the scripts' own box (script-box.md §10) | the host tests of the screen; a short board run with an app that has one |
-| 2 | The header, the key table, the four calls; `man native`, §5's table | host tests: every refusal of §13.2, each end of §13.4; the fuzzers of native calls and of the script bridge know the new requests, no new target |
+| 2 | The header, the key table, the four calls; `man native`, §5's table | host tests: every refusal of §13.2, each end of §13.4; the script bridge's fuzzer drives the shared view, no new target |
 | 3 | `screen.h` and Tetris in `sos-native`; the emulator gets the four calls | the emulator with keys from a file; hostile programs: spans outside its memory, broken draws, escapes in the text, no pause, no calls with the screen open |
 | | **A board run**, with the user's yes as for any with hostile programs: those, then Tetris from the PC's compiler and from `cc` on the board | dev-3 |
 
