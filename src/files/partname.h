@@ -10,7 +10,7 @@
 //   LINEEDIT_MAX (256) bytes, so 256 - 3 = 253 bytes (PARTNAME_PATH_BYTES; the user's choice of
 //   2026-12-05, so a left-over temporary can always be removed at the prompt). That is also
 //   within PATH_LEN's 255 (files.c, rm.c, walk.c). A path that needs quotes (a space) takes 2
-//   more: docs/files.md gives the Lua way, sos.remove(), which takes 255 bytes.
+//   more: docs/files.md gives the Lua way, os.remove(), which takes 255 bytes.
 // When the directory's path leaves no room for even one character of the name, there is no such
 // temporary: false, and the write is refused up front ("path too long"). Every writer (cp,
 // gzip/gunzip, tar x, unzip, tar c's archive, fetch, sos.http.download) takes its name from here

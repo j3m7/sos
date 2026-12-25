@@ -47,7 +47,6 @@
 #include "script/script_http_ask.h"
 #include "lua/lua_json.h"
 #include "lua/lua_la.h"
-#include "lua/lua_dir.h"
 #include "lua/lua_stdin.h"
 #include "script/script_health.h"
 #include "lua/lua_info.h"
@@ -469,69 +468,9 @@ static script_result_t read_file(lua_State *L, const char *path, bool run) {
     return SCRIPT_OK;
 }
 
-// sos.read(path): the whole file. With an offset, lua_read_push()'s range over range_chunk().
-static int l_read(lua_State *L) {
-    return read_file(L, path_arg(L, 1), false) == SCRIPT_OK ? 1 : fail(L);
-}
-
 // load_script()'s read of the script's own file, opened to run.
 static int l_read_script(lua_State *L) {
     return read_file(L, path_arg(L, 1), true) == SCRIPT_OK ? 1 : fail(L);
-}
-
-// sos.lines's chunk reader (lua_stdin.h): chunk(path, offset, id, stamp) -> the bytes there
-// ("" at the end) and the file's mark as two integers (lua_mark_push()), or nil and why. Not in
-// the sos table.
-static int l_read_chunk(lua_State *L) {
-    const char *path = path_arg(L, 1);
-    lua_Integer off = luaL_checkinteger(L, 2);
-    script_file_mark_t mark = lua_mark_check(L, 3);
-    if (off < 0 || off > 0xffffffff)
-        return luaL_error(L, "a file past 4 GiB");
-    if (core1_stop_asked())
-        return interrupt(L);
-    const uint8_t *data;
-    uint32_t len;
-    if (script_read_marked(path, (uint32_t)off, &mark, &data, &len) != SCRIPT_OK)
-        return fail(L);
-    lua_pushlstring(L, (const char *)data, len);
-    lua_mark_push(L, &mark);
-    return 3;
-}
-
-_Static_assert(LUA_READ_CHUNK == SCRIPT_REQ_DATA, "a short chunk means the file's end");
-
-// sos.read(path, offset)'s chunk reader (lua_read_chunk_fn, lua_stdin.h): the path is the
-// argument at 1. The bytes are good until the next request.
-static int range_chunk(lua_State *L, uint32_t offset, script_file_mark_t *mark, const char **data,
-                       size_t *len) {
-    const char *path = path_arg(L, 1);
-    if (core1_stop_asked())
-        interrupt(L);                           // raises
-    const uint8_t *bytes;
-    uint32_t n;
-    if (script_read_marked(path, offset, mark, &bytes, &n) != SCRIPT_OK) {
-        fail(L);
-        return -1;
-    }
-    *data = (const char *)bytes;
-    *len = n;
-    return 0;
-}
-
-static int write_file(lua_State *L, bool append) {
-    const char *path = path_arg(L, 1);
-    size_t len;
-    const char *s = luaL_checklstring(L, 2, &len);
-    return done(L, script_write(path, append, s, len));
-}
-
-// sos.rename(from, to [, replace]): to must not exist, unless replace is true and it's a file.
-static int l_rename(lua_State *L) {
-    char from[SCRIPT_REQ_PATH_MAX], to[SCRIPT_REQ_PATH_MAX];
-    resolve_path(L, luaL_checkstring(L, 1), from);
-    resolve_path(L, luaL_checkstring(L, 2), to);
-    return done(L, script_rename(from, to, lua_toboolean(L, 3)));
 }
 
 // sos.copy(from, to): the file's bytes copied, 4 KB a request each way; returns the size. to is
@@ -557,66 +496,6 @@ static int l_copy(lua_State *L) {
     lua_pushfstring(L, "%s: %s", luaL_checkstring(L, why.writing ? 2 : 1), why.text);
     return 2;
 }
-
-// sos.stat(path): {size=, dir=, time=}, or nil and why ("no such file" if nothing is there).
-static int l_stat(lua_State *L) {
-    script_stat_t st;
-    if (script_stat(path_arg(L, 1), &st) != SCRIPT_OK)
-        return fail(L);
-    lua_createtable(L, 0, 3);
-    lua_pushinteger(L, (lua_Integer)st.size);
-    lua_setfield(L, -2, "size");
-    lua_pushboolean(L, st.dir);
-    lua_setfield(L, -2, "dir");
-    if (st.dated) {
-        lua_pushinteger(L, (lua_Integer)st.time);
-        lua_setfield(L, -2, "time");
-    }
-    return 1;
-}
-
-// sos.exists(path): true or false; nil and why if it can't tell (no card).
-static int l_exists(lua_State *L) {
-    script_stat_t st;
-    script_result_t r = script_stat(path_arg(L, 1), &st);
-    if (r != SCRIPT_NOT_FOUND)
-        return done(L, r);
-    lua_pushboolean(L, 0);
-    return 1;
-}
-
-static int l_write(lua_State *L) { return write_file(L, false); }
-static int l_append(lua_State *L) { return write_file(L, true); }
-
-// sos.dir's and sos.list's pages (lua_dir.h): one request each, after the place *resume.
-static const char *list_page(lua_State *L, const char *path, uint64_t *resume, uint32_t *id,
-                             const uint8_t **data, uint32_t *len, int64_t *count) {
-    if (core1_stop_asked())
-        interrupt(L);                           // raises
-    return script_list(path, resume, id, data, len, count) == SCRIPT_OK ? NULL : script_error();
-}
-
-// A sos.dir loop ended early: core 0 lets go of its directory now.
-static void list_close(lua_State *L, const char *path) {
-    (void)L;
-    script_list_close(path);
-}
-
-// sos.list([path]): every entry in one table (lua_dir.h). sos.dir([path]): an iterator.
-static int l_list(lua_State *L) {
-    if (lua_gettop(L) == 0)
-        lua_pushstring(L, ".");
-    return lua_dir_list(L, path_arg(L, 1));
-}
-
-static int l_dir(lua_State *L) {
-    if (lua_gettop(L) == 0)
-        lua_pushstring(L, ".");
-    return lua_dir_open(L, path_arg(L, 1));
-}
-
-static int l_remove(lua_State *L) { return done(L, script_remove(path_arg(L, 1))); }
-static int l_mkdir(lua_State *L) { return done(L, script_mkdir(path_arg(L, 1))); }
 
 // A request answered "interrupted" because the script is being stopped: stop now.
 static void check_cancel(lua_State *L) {
@@ -1463,7 +1342,7 @@ static const luaL_Reg wifi_lib[] = {
 // sos.features(): what this image was built with (docs/design/build-features.md §7), as
 // {LUA=true, MAIL=false, ...}, and its features line as `line`. No request: it's the build's.
 // What is always built (the network, chat, the pager...) has no entry (build-targets.md §4);
-// FILES, the card's, comes from the carrier: false on a board with none, where sos.read and the
+// FILES, the card's, comes from the carrier: false on a board with none, where io.open and the
 // other file functions answer nil, "no card on this board" (script_bridge.h, SCRIPT_NO_CARD).
 static int l_features(lua_State *L) {
     static const struct {
@@ -1491,19 +1370,16 @@ static int l_features(lua_State *L) {
 
 static const luaL_Reg sos_lib[] = {
     {"log", l_log},       {"time", l_time},     {"uptime", l_uptime}, {"sleep", l_sleep},
-    {"read", l_read},     {"write", l_write},   {"append", l_append}, {"list", l_list},
-    {"dir", l_dir},
-    {"remove", l_remove}, {"mkdir", l_mkdir},   {"every", l_every},   {"after", l_after},
-    {"cancel", l_cancel}, {"sensors", l_sensors}, {"mem", l_mem},     {"version", l_version},
+    {"every", l_every},   {"after", l_after},   {"cancel", l_cancel}, {"sensors", l_sensors},
+    {"mem", l_mem},       {"version", l_version},
     {"reset_reason", l_reset_reason},           {"glitch", l_glitch}, {"dmesg", l_dmesg},
     {"reboot", l_reboot}, {"date", l_date},     {"clock", l_clock},   {"hash", l_hash},
     {"localdate", l_localdate},                 {"localtime", l_localtime}, {"zone", l_zone},
     {"hmac", l_hmac},     {"health", l_health},
     {"who", l_who},       {"wall", l_wall},
     {"hashfile", l_hashfile},
-    {"clock_sync", l_clock_sync},               {"random", l_random}, {"rename", l_rename},
-    {"copy", l_copy},     {"stat", l_stat},     {"exists", l_exists}, {"features", l_features},
-    {"ping", l_ping},
+    {"clock_sync", l_clock_sync},               {"random", l_random}, {"copy", l_copy},
+    {"features", l_features},                   {"ping", l_ping},
 #ifdef SOS_TEST_COMMANDS
     {"spin", l_spin},     {"crash_canary", l_crash_canary},
 #if LUA_ARENA
@@ -1568,7 +1444,7 @@ static int l_xpcall(lua_State *L) {
 //
 // The standard package library, with its file searchers replaced: package.searchers is
 // {preload, sd}. The sd searcher tries each template of package.path in turn ('?' replaced by the
-// module name, '.' in the name by '/'), reading files through core 0 like sos.read. Text only:
+// module name, '.' in the name by '/'), reading files through core 0. Text only:
 // no precompiled chunks, and no C modules (no package.loadlib, empty cpath).
 
 // Find `name` along `path`. Found: pushes the file's contents and its path, returns true. Not
@@ -1744,7 +1620,6 @@ static int open_io(lua_State *L) {
 #endif
 
 static int open_sos(lua_State *L) {
-    lua_dir_init(L, list_page, list_close);
     luaL_newlib(L, sos_lib);
     lua_stdin_push(L, l_stdin_read);
     lua_setfield(L, -2, "stdin");
@@ -1752,10 +1627,6 @@ static int open_sos(lua_State *L) {
     lua_setfield(L, -2, "input");
     lua_screen_push(L, &screen_ops);
     lua_setfield(L, -2, "screen");
-    lua_lines_push(L, l_read_chunk);
-    lua_setfield(L, -2, "lines");
-    lua_read_push(L, l_read, range_chunk);     // sos.read: the whole file, or a range (#698)
-    lua_setfield(L, -2, "read");
     luaL_newlib(L, http_lib);
     lua_setfield(L, -2, "http");
     luaL_newlib(L, wifi_lib);
@@ -1819,7 +1690,7 @@ static void open_libs(lua_State *L) {
     lua_getglobal(L, "xpcall");
     lua_pushcclosure(L, l_xpcall, 1);
     lua_setglobal(L, "xpcall");
-    // These read files with C stdio, which isn't the SD card: use sos.read() + load().
+    // These read files with C stdio, which isn't the SD card: read it with io.open() and load() it.
     lua_pushnil(L);
     lua_setglobal(L, "dofile");
     lua_pushnil(L);

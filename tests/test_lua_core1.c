@@ -41,10 +41,10 @@
 static const char *const prompt_lines[] = {
     "x = 6 * 7", "x", "for i = 1, 2 do", "print(i) end", "nosuch.field", "\tsos.ha", "\tnosuch.x",
     "if x then", "\x03" "print('after a reset')", "sos.sleep(120)", "sos.every(1, print)", "sos.input('?')",
-    "#sos.http.get('https://a.example/200/big', {max_body = 10})", "sos.read('small')", NULL,
+    "#sos.http.get('https://a.example/200/big', {max_body = 10})", "io.open('small'):read('a')", NULL,
 };
 static const char *const prompt_exit[] = {"print(1)", "pcall(os.exit)", "print('went on')", NULL};
-static const char *const prompt_at_home[] = {"sos.read('small')", "require('mine')", NULL};
+static const char *const prompt_at_home[] = {"io.open('small'):read('a')", "require('mine')", NULL};
 
 static const struct {
     const char *name;
@@ -73,41 +73,22 @@ static const struct {
     {"os-exit-in-a-timer", {.code = "sos.every(0.02, function() print('t') os.exit(true) end)"}},
     {"os-exit-past-a-timer", {.code = "sos.after(3600, print) return pcall(os.exit, 3)"}},
     {"os-exit-past-a-coroutine", {.code = "coroutine.wrap(function() local c = coroutine.create(os.exit) coroutine.resume(c, 1) "
-                                          "sos.remove('small') sos.sleep(3600) end)() print('went on')"}},
+                                          "os.remove('small') sos.sleep(3600) end)() print('went on')"}},
     {"os-exit-and-a-file", {.code = "local f <close> = io.open('small', 'a') f:write('abc') os.exit()"}},
     {"os-exit-at-the-prompt", {.lines = prompt_exit}},
     {"sleep", {.code = TRY "try(1, sos.sleep, 120) try(2, sos.sleep, 0) try(3, sos.sleep, -5) try(4, sos.sleep, 50) "
                            "print(sos.uptime())"}},
     {"sleep-caught", {.code = "for i = 1, 3 do print(pcall(sos.sleep, 60)) end print('went on')"}},
-    {"read", {.code = TRY "try(1, sos.read, 'small') try(2, sos.read, '/w/empty') try(3, sos.read, 'none') "
-                          "local s = sos.read('big') print(s and #s) s = sos.read('even') print(s and #s) "
-                          "try(4, sos.read, ('p'):rep(260))"}},
-    {"read-a-range", {.code = TRY "try(1, sos.read, 'small', 4, 3) try(2, sos.read, 'big', 4000, 200) "
-                                  "try(3, sos.read, 'big', 9990) try(4, sos.read, 'none', 1) "
-                                  "local s = sos.read('big', 100, 9000) print(s and #s)"}},
-    {"lines", {.code = TRY "try(1, function() for l in sos.lines('small') do print(l) end end) "
-                           "try(2, function() local n = 0 for l in sos.lines('big') do n = n + #l end return n end) "
-                           "try(3, function() for l in sos.lines('none') do print(l) end end)"}},
-    {"write", {.code = TRY "try(1, sos.write, 'a', 'text') try(2, sos.write, '/w/b', '') "
-                           "try(3, sos.write, 'c', ('0123456789'):rep(900)) try(4, sos.append, 'a', 'more') "
-                           "try(5, sos.append, 'a', ('ab'):rep(3000)) try(6, sos.write, 'a')"}},
     {"open", {.code = TRY "try(1, io.open, 'none') try(2, function() local f <close> = io.open('small') "
                           "for l in f:lines() do print(l) end print(f:seek('set', 4), f:read('a')) end) "
                           "try(3, function() local f = io.open('/w/b', 'w') f:write('a', 5, ('xy'):rep(3000)) "
                           "print(f:seek()) return f:close() end) "
                           "try(4, function() local f = io.open('big', 'r+') print(#f:read(5000)) f:write('z') end) "
                           "io.open('c', 'a'):write('left open')"}},
-    {"rename", {.code = TRY "try(1, sos.rename, 'a', 'b') try(2, sos.rename, 'a', '/x/b', true) "
-                            "try(3, sos.rename, 'a', ('p'):rep(260))"}},
     {"copy", {.code = TRY "try(1, sos.copy, 'small', 'b') try(2, sos.copy, 'empty', 'b') try(3, sos.copy, 'big', 'b') "
                           "try(4, sos.copy, 'even', 'b') try(5, sos.copy, 'small', '/w/small') "
                           "try(6, sos.copy, 'none', 'b')"}},
-    {"stat", {.code = SHOW "tell(1, sos.stat, 'small') tell(2, sos.stat, '/w') tell(3, sos.stat, 'none') "
-                           "tell(4, sos.exists, 'small') tell(5, sos.exists, 'none') tell(6, sos.remove, 'a') "
-                           "tell(7, sos.mkdir, 'd') tell(8, sos.features)"}},
-    {"list", {.code = SHOW "tell(1, sos.list) tell(2, sos.list, '/d') "
-                           "tell(3, function() for e in sos.dir('/d') do print(show(e)) end end) "
-                           "tell(4, function() for e in sos.dir() do print(show(e)) break end end)"}},
+    {"features", {.code = SHOW "tell(1, sos.features)"}},
     {"lfs", {.code = SHOW "print(lfs) local lfs = require 'lfs' tell(1, lfs.attributes, 'small') tell(2, lfs.attributes, 'none', 'mode') "
                           "tell(3, function() for f in lfs.dir('/d') do print(f) end end) "
                           "tell(4, function() for f in lfs.dir('/d') do print(f) if f ~= '.' and f ~= '..' then break end end end) "
@@ -168,7 +149,7 @@ static const struct {
     {"http-out-of-memory", {.limit = 48 * 1024,
                             .code = "local t = {} print(pcall(function() while true do "
                                     "t[#t + 1] = sos.http.get('https://a.example/big/200').body end end)) t = nil "
-                                    "print(sos.exists('small'))"}},
+                                    "print(io.open('small') ~= nil)"}},
     {"stdin", {.code = TRY "try(1, sos.stdin.read) try(2, sos.stdin.read, 5) try(3, sos.stdin.read, 0) "
                            "try(4, function() local n = 0 for l in sos.stdin.lines() do n = n + #l end return n end)"}},
     {"io-streams", {.code = TRY "io.write('name', '? ') try(1, io.read) io.write('again? ') try(2, io.read, 'L', 'n') try(3, io.read, 3) "
@@ -207,9 +188,9 @@ static const struct {
                         "error('the last word')"}},
     {"error-not-text", {.code = "error({})"}},
     {"closed-on-a-stop", {.code = "local t <close> = setmetatable({}, {__close = function() print('closing') "
-                                  "sos.log('closing') end}) for i = 1, 3 do sos.sleep(40) sos.read('small') end"}},
-    {"stop-caught", {.code = "for i = 1, 4 do print(pcall(function() sos.sleep(60) return sos.read('small') end)) end "
-                             "for i = 1, 3 do print(i, sos.exists('small')) end"}},
+                                  "sos.log('closing') end}) for i = 1, 3 do sos.sleep(40) io.open('small'):close() end"}},
+    {"stop-caught", {.code = "for i = 1, 4 do print(pcall(function() sos.sleep(60) return io.open('small'):read('a') end)) end "
+                             "for i = 1, 3 do print(i, io.open('small') ~= nil) end"}},
     {"no-room", {.limit = 16 * 1024, .code = "print(#('x'):rep(12000))"}},
     {"no-room-to-start", {.limit = 4 * 1024, .code = "print(1)"}},
     {"prompt", {.lines = prompt_lines}},

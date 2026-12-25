@@ -156,7 +156,7 @@ def background():
             return True, "skipped: a script already runs in the background"
         # The tick goes to the log (root reads it with dmesg) and to a file of the script's own.
         ssh.run("echo 'sos.every(2, function() sos.log(\"smoke tick\") "
-                "sos.write(\"/smoke-lua/tick.txt\", \"smoke tick\") end)' > /smoke-lua/tick.lua")
+                "io.open(\"/smoke-lua/tick.txt\", \"w\"):write(\"smoke tick\"):close() end)' > /smoke-lua/tick.lua")
         mark(ssh, "tick.lua")
         ssh.run("lua -b /smoke-lua/tick.lua")
         ps = ssh.run("core1")
@@ -165,9 +165,10 @@ def background():
             return False, f"core1 doesn't list it: {ps[:200]!r}"
         time.sleep(5)
         # The log is root's (dmesg); an ordinary login sees the tick in the script's own file.
-        log = ssh.run("dmesg -f user | tail 5") if is_root(ssh) else ssh.run("cat /smoke-lua/tick.txt")
+        # Read once the script has stopped: while it writes, its file is in use.
         ssh.run("core1 stop")
         after = ssh.run("core1")
+        log = ssh.run("dmesg -f user | tail 5") if is_root(ssh) else ssh.run("cat /smoke-lua/tick.txt")
         if "smoke tick" not in log:
             return False, f"no tick in the log: {log[-200:]!r}"
         if "/smoke-lua/tick.lua" in after:

@@ -75,7 +75,7 @@ writes (`fetch <url> - | sha256sum`, `tar c dir | gzip > d.tgz`); see
   path of about 247 bytes or more; a few less when the name starts with a character of several
   bytes), the write is refused up front: `path too long`. A path that needs
   quotes (a space in it) takes 2 bytes more than the line may have left; remove such a
-  left-over from Lua instead: `sos.remove("<path>")` takes up to 255 bytes.
+  left-over from Lua instead: `os.remove("<path>")` takes up to 255 bytes.
 - **`tar x` and `unzip` write a deep file through the target directory.** They extract entries
   into directories with longer paths than you can type (next item). A file with no room for a
   `.part` beside it is written in the directory you extract into, as `tar-<8 hex
@@ -87,7 +87,7 @@ writes (`fetch <url> - | sha256sum`, `tar c dir | gzip > d.tgz`); see
   it is in its place. Only the file the command wrote is renamed from there: if the name has
   another file by then, or none, the entry is skipped and says so. A power cut can
   leave one such file there: remove it with `rm <target>/tar-<digits>.part`, or, when the
-  target's path needs quotes, with `sos.remove()` as above. A later run
+  target's path needs quotes, with `os.remove()` as above. A later run
   draws new digits, so it is not in its way.
 - **How long a path can be.** A path you type has at most 255 bytes, in every command. A tree
   can hold longer ones, for example after a directory in it was renamed to a longer name.

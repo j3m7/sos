@@ -1444,7 +1444,10 @@ local function mine()
   local uids, uv, n, keep, t = {}, nil, 0, nil, sos.uptime()
   for m in list("t1", box) do
     n = n + 1
-    local k = (sos.read(m.path, 0, 4096) or ""):match("Subject: sos%-test " .. run .. " #(%d)")
+    local f = io.open(m.path)
+    local head = f and f:read(4096) or ""
+    if f then f:close() end
+    local k = head:match("Subject: sos%-test " .. run .. " #(%d)")
     if k == "3" then keep = m.uid elseif k then uids[#uids + 1] = m.uid end
     if k then uv = m.uidvalidity end
   end

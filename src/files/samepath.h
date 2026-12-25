@@ -6,7 +6,7 @@
 // (fs_stat_t.id: a file with two names, made on a computer). Another case or a trailing dot is
 // another name. A directory moved into itself would lose the tree on a file system that doesn't
 // check (FatFs's f_rename() didn't), and the layer's own refusal says less: every rename (mv,
-// SFTP, sos.rename) asks samepath_move() first.
+// SFTP, a script) asks samepath_move() first.
 //
 // Core 0 only (static buffers); the card must be mounted. Paths are absolute, as path_resolve()
 // makes them. The lookups go through the file layer (fs_stat()), one a path.

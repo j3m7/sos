@@ -23,7 +23,7 @@ meant: `--show` prints the runs, `--write` makes the file again.
 ## `script_bridge.h`: the shared state
 
 - **One request mailbox** (`script_req`): core 1 fills in the request (`LR_LOG`, `LR_TIME`,
-  `LR_READ`, `LR_WRITE`, `LR_LIST` (and `LR_DIR_CLOSE`), `LR_REMOVE`, `LR_MKDIR`, and `LR_HTTP_REQUEST`,
+  `LR_READ`, `LR_WRITE`, `LR_LIST` (and `LR_DIR_CLOSE`), `LR_REMOVE`, and `LR_HTTP_REQUEST`,
   `LR_HTTP_READ`, `LR_HTTP_CLOSE` for `sos.http`), adds one to its number (`seq`), and waits
   until the answer (`script_ans`) has the same number.
 - **A 2 KB output ring buffer** for the script's output.
@@ -63,7 +63,7 @@ meant: `--show` prints the runs, `--write` makes the file again.
   `<home>/lib/?.lua;<home>/lib/?/init.lua`: `script_job.home`, `/home/<name>` of the user the script
   runs as when that home is theirs, empty for root's scripts and "nobody"'s, set by `job_home()` in
   `script_host.c`; `lua -e` and the prompt get the lib alone) by reading the file
-  through core 0, like `sos.read`. Only "no such file" (`SCRIPT_REQ_NOT_FOUND`), or a template whose
+  through core 0 (`LR_READ`). Only "no such file" (`SCRIPT_REQ_NOT_FOUND`), or a template whose
   path would be over `SCRIPT_REQ_PATH_MAX` (a deep script's directory), moves on to the next
   template; any other failure, such as no SD card, is raised. `package.searchpath` is replaced to
   search the card too. Chunks load as text only, and there are no C modules (`package.loadlib`
@@ -211,14 +211,13 @@ meant: `--show` prints the runs, `--write` makes the file again.
 
 ## Files
 
-`sos.rename` and `sos.stat` are requests of their own (`LR_RENAME`, `LR_STAT`); a rename checks
-both paths as the script (the layer's test), and refuses one entry (the same path, or one file under
-two names) or a directory moved into itself (`samepath_move()`, #492). `sos.copy` first asks core
-0 whether `from` and `to` are one entry (`LR_SAME`), then alternates `LR_READ` and `LR_WRITE`, 4
-KB each. `sos.http.download` writes to `<path>.part` and renames it over `path` (`LR_RENAME` with
-replace, in one step) once the body is complete. A write's chunks are marked (`LR_WRITE_FIRST`,
-`LR_WRITE_APPEND`, then `LR_WRITE_MORE`): the host takes the card the first chunk lands on and
-refuses the rest, and a cleanup remove after a failed write (`LR_REMOVE_CLEANUP`), once the card
+What a script opens, renames, removes and looks at goes through `LR_FILES`, the calls of
+`files/openfiles.h` (`lua_io.c`, `lua_os.c`, `lua_lfs.c`). `sos.copy` first asks core
+0 whether `from` and `to` are one entry (`LR_SAME`, `samepath_move()`, #492), then alternates `LR_READ` and
+`LR_WRITE`, 4 KB each. `sos.http.download` writes to `<path>.part` and renames it over `path` (`LR_RENAME`,
+in one step) once the body is complete. `LR_STAT` is Python's import looking for a module. A write's chunks are
+marked (`LR_WRITE_FIRST` or `LR_WRITE_NEW`, then `LR_WRITE_MORE`): the host takes the card the first chunk lands on and
+refuses the rest, and the remove after a failed write (`LR_REMOVE`), once the card
 changed, so a write never continues on a card put back in its place (#446; the host's file
 service, not a Lua permission, #415). `sos.sd.info` is a health table (`LH_SD`) from
 `sdcard_info()`.
@@ -229,9 +228,8 @@ Core 0 answers these requests through the file layer (`src/fs`, docs/design/ext4
 it; nothing on core 1 calls the layer. Results are worded by
 `fs_strerror()`.
 
-`sos.list` and `sos.dir` (#990) are built by **`lua_dir.c`** (pure Lua C API, tested on the host
-over `script_held.c` on the layer's card in memory and over ext4: `tests/test_lua_dir.c`) on a page
-function `lua_core1.c` gives it: one `LR_LIST` each. A page goes on from a *place* in the
+`lfs.dir` (`lua_lfs.c`, tested on the host over `script_held.c`: `tests/test_lua_file.c`) asks for a page of
+names at a time (`LR_LIST`, #990). A page goes on from a *place* in the
 directory (`fs_dir_tell()` after the last entry, `script_held_list()`), carried by core 1 with the
 directory's identity (`fs_dir_id()`), so a loop that removes entries skips none and nested loops
 each keep their own. A directory opened again (after idle, another request, the other loop of a
@@ -239,10 +237,9 @@ nested pair) goes to its place with `fs_dir_seek()` (over FatFs it was `ffx_dir_
 change to FatFs, #1036), not by reading every entry before it.
 The place goes back to the layer as it came out of it, all 64
 bits of `fs_dir_tell()` in the request (over ext4 it is a hash key, docs/design/ext4.md §15), and
-one the layer refuses ends the listing. `sos.dir`'s iterator is
+one the layer refuses ends the listing. The directory object is
 the `for`'s to-be-closed value: a loop ended early sends `LR_DIR_CLOSE`, which closes core 0's
-directory if it is that one. Core 0 keeps the directory open across an `LR_REMOVE` of one of its
-entries (`script_held_is_child()`).
+directory if it is that one.
 
 ## Mail: `sos.mail`, `lua_mail.c`
 

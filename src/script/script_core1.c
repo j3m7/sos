@@ -196,48 +196,10 @@ static script_result_t write_piece(const char *path, uint32_t kind, const void *
     return request(LR_WRITE);
 }
 
-script_result_t script_write(const char *path, bool append, const void *data, size_t len) {
-    const char *s = data;
-    size_t done = 0;
-    do {
-        size_t n = len - done < SCRIPT_REQ_DATA ? len - done : SCRIPT_REQ_DATA;
-        script_result_t r = write_piece(path, done ? LR_WRITE_MORE : append ? LR_WRITE_APPEND : LR_WRITE_FIRST,
-                                        s + done, n);
-        if (r != SCRIPT_OK)
-            return r;
-        done += n;
-    } while (done < len);
-    return SCRIPT_OK;
-}
-
-static script_result_t rename_to(const char *from, const char *to, uint32_t flags) {
-    set_path(from);
-    memcpy(script_job.data, to, strlen(to) + 1);
-    script_req.offset = flags;                  // LR_RENAME_REPLACE, LR_RENAME_FINISH
-    return request(LR_RENAME);
-}
-
-script_result_t script_rename(const char *from, const char *to, bool replace) {
-    return rename_to(from, to, replace ? LR_RENAME_REPLACE : 0);
-}
-
-static script_result_t remove_file(const char *path, uint32_t how) {
-    set_path(path);
-    script_req.offset = how;
-    return request(LR_REMOVE);
-}
-
-script_result_t script_remove(const char *path) { return remove_file(path, 0); }
-
-script_result_t script_mkdir(const char *path) {
-    set_path(path);
-    script_req.offset = 0;
-    return request(LR_MKDIR);
-}
-
 // What the last write made, after a failure: whether it can be removed changes nothing.
 static void clean_up(const char *path) {
-    remove_file(path, LR_REMOVE_CLEANUP);
+    set_path(path);
+    request(LR_REMOVE);
 }
 
 // Whether both name one entry on the card, as core 0 compares them (samepath.h: the same path, or one
@@ -410,7 +372,9 @@ script_result_t script_http_file_done(const char *part, uint64_t total) {
 
 script_result_t script_http_put_in_place(const char *part, const char *file, script_fail_t *why) {
     why->writing = why->compared = false;
-    script_result_t r = rename_to(part, file, LR_RENAME_REPLACE | LR_RENAME_FINISH);
+    set_path(part);
+    memcpy(script_job.data, file, strlen(file) + 1);
+    script_result_t r = request(LR_RENAME);
     if (r != SCRIPT_OK)
         keep_error(why);
     if (r != SCRIPT_OK)

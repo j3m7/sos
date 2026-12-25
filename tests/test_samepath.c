@@ -8,7 +8,7 @@
 // moved into itself, a file onto itself and a path past the buffers before the card sees them.
 // The buffers hold the file layer's longest path, 511 bytes (#1427, tests/longtree.h): SFTP
 // renames such paths.
-// sos.rename (src/script/script_host.c, core 0) asks the same samepath_move(); it has no host build.
+// A download put in place (src/script/script_host.c, core 0) asks the same samepath_move(); it has no host build.
 // Every lookup is the caller's credential's (permissions.md §8).
 //
 // Both cards keep ext4's rules: a name is its bytes, so another case or a trailing dot names

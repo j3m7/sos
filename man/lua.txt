@@ -64,7 +64,7 @@ DESCRIPTION
     yours in /home/<you>/apps (make it), with a launcher in a bin: its
     first line '#!/sys/bin/lua', then
         package.path = "/var/apps/plot/?.lua;" .. package.path
-        local main = assert(load(assert(sos.read("/var/apps/plot/main.lua")),
+        local main = assert(load(io.lines("/var/apps/plot/main.lua", 4096),
             "@/var/apps/plot/main.lua", "t"))
         return main(...)
     ('chmod +x' the launcher). Root's scripts run as "nobody", so a root app's
@@ -132,21 +132,16 @@ DESCRIPTION
     file, then, for a script a user starts, /home/<user>/lib, then
     /var/lua/lib, then the working directory; Lua source only),
     and the 'sos' library:
-    sos.read/write/append/list/remove/mkdir, rename/copy/stat/exists,
-    sos.dir (a directory's entries one at a time, any size, in constant
-    memory; the loop may remove what it is given; sos.list gathers them all
-    and fits some hundreds) and
-    sos.lines (a file's lines, any size, in constant memory; sos.read(path,
-    offset [, n]) reads up to 32 KB from an offset; both detect a file
-    replaced, or cut below the place reached, while they read, but an
-    in-place rewrite may go unnoticed; to follow a file that grows, call
-    sos.read(path, offset) again at the place reached: it gives what was
-    added since, "" if nothing) and
+    sos.copy (a file) and
     sos.sd.info for files; Lua's own io (io.open, io.write, io.lines,
     io.read: what is piped in, else a line typed at the shell) and os
     (os.rename, os.remove, os.date in local time, os.exit...);
     LuaFileSystem's lfs, by 'require "lfs"' (lfs.dir, lfs.attributes,
-    lfs.symlinkattributes, lfs.mkdir, lfs.rmdir, lfs.currentdir);
+    lfs.symlinkattributes, lfs.mkdir, lfs.rmdir, lfs.currentdir). sos.read,
+    write, append, lines, list, dir, stat, exists, mkdir, remove and rename
+    are gone: use io.open, io.lines, os.remove, os.rename (it replaces a
+    file at the new name), lfs.dir (it gives "." and ".." too),
+    lfs.attributes and lfs.mkdir. Then
     sos.time, sos.uptime,
     sos.date (os.date's formats, in UTC), sos.localdate, sos.localtime and
     sos.zone (the same in the board's time zone, 'timectl zone'), sos.clock,
@@ -186,7 +181,7 @@ DESCRIPTION
     until the board has been up 10 minutes. sos.reboot and sos.dmesg work only
     in a script that root's schedule (cron) or the boot (/var/lua/autorun.lua)
     started: any other script, root's by hand too, gets an error. There is
-    no io, os or debug.
+    no debug.
     Failures return nil and a message.
     On a board with no card, sos.features().FILES is false: every file
     function returns nil, "no card on this board", require raises that error,
