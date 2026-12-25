@@ -182,9 +182,13 @@ bool core1_owns(const void *ptr, size_t len) {
 }
 
 const char *core1_start(const core1_kind_t *k, void *arg) {
-    static char busy[48];
+    static char busy[80];
     if (core1_task.state != CORE1_IDLE) {
-        snprintf(busy, sizeof(busy), "core 1 is running %s", kind ? kind->name : "a task");
+        // After Ctrl-C the prompt is back at once, and a task that never looks takes a second to end.
+        snprintf(busy, sizeof(busy),
+                 core1_task.stop ? "core 1 is still stopping %.24s: try again in a second"
+                                 : "core 1 is running %.24s",
+                 kind ? kind->name : "a task");
         return busy;
     }
     if (k->stack > CORE1_STACK)

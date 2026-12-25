@@ -567,7 +567,9 @@ way to a DMA channel, so what was checked stays as it was.
   unbroken wait up to 60 s, and an idle prompt any time. Before it goes back into the program, the
   runner says it waits no more. One that makes no call is cut off after 1 s. The kind is boxed with a
   patience of 1 s and never says it made progress, so the runner's one way of cutting a task off does
-  it, with its check that no lock is held; `core1 box`'s direct reset isn't used.
+  it, with its check that no lock is held; `core1 box`'s direct reset isn't used. The prompt is
+  back at once, so for that second another start is refused as "still stopping".
+- **A dropped connection** leaves the program running with its shell, as any job (ssh-detach.md).
 - **Who may stop and see it:** its starter and root, as for scripts. `user del` stops the user's program,
   as it stops their script. A program started with `&` is a job of its session and ends with it.
 - **Without a stop** a program may run for as long as it likes, and the `core1` health check doesn't warn.
