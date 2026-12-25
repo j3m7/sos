@@ -584,8 +584,8 @@ encryption layer, the fault hook and the counters.
   SRAM on the Pico 2 W); smaller ones are `HEAP_FAST`. Block-sized allocations are the cache's
   data and the journal's and directory code's temporaries: none holds a key.
 - **The cache's records** (`struct ext4_buf`, 88 bytes for each block in the cache) have one block
-  in SRAM, taken at mount with a slot for each block of the threshold
-  (`ext4_mem_records()`): 5,640 bytes on the Plus 2 W, 712 on the Pico 2 W. One at a time they
+  in SRAM, taken at mount with a slot for each block of the threshold, or as many as the budget
+  has room for blocks if that is fewer (`ext4_mem_records()`): 5,640 bytes on the Plus 2 W, 712 on the Pico 2 W. One at a time they
   ended up all over SRAM under load and stayed, and the largest free piece fell to 110,000 bytes
   after a short load with six SSH sessions (2026-12-24). With every slot in use a record is an
   allocation of its own, as before: a transaction on the Pico 2 W can hold more than 8 (21 at
