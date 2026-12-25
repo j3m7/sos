@@ -51,11 +51,18 @@ sdk_c=$(awk -F' *[|] *' '{print $4}' <<<"$sdk_row")
 [[ $sdk_v =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && $sdk_c =~ ^[0-9a-f]{40}$ ]] ||
     { echo "notes: no Pico SDK version and commit in $deps" >&2; exit 1; }
 
-# schema <rev>: the config schema the firmware at <rev> writes (src/core/config.h, the normal
-# build's, not the test bump's); empty before the define existed.
-schema() {
-    git show "$1:src/core/config.h" 2>/dev/null |
-        sed -nE 's/^#define CONFIG_SCHEMA ([0-9]+)$/\1/p' | head -1
+# stored <rev>: how the firmware at <rev> stores the settings: "settings format N" (src/core/setrec.h)
+# or, before that, "config schema N" (src/core/config.h); empty before either existed.
+stored() {
+    local n
+    n=$(git show "$1:src/core/setrec.h" 2>/dev/null |
+        sed -nE 's/^#define SETREC_FORMAT +([0-9]+)u?$/\1/p' | head -1)
+    # In the tree before it was in use: then the old one is still there.
+    local old
+    old=$(git show "$1:src/core/config.h" 2>/dev/null |
+        sed -nE 's/^#define CONFIG_SCHEMA ([0-9]+)$/\1/p' | head -1)
+    if [[ -n $old ]]; then echo "config schema $old"
+    elif [[ -n $n ]]; then echo "settings format $n"; fi
 }
 
 echo "## SOS $tag"
@@ -69,7 +76,7 @@ fi
 echo
 echo "### Upgrade facts"
 echo
-now=$(schema "$commit")
+now=$(stored "$commit")
 # Compared with the last release that isn't a candidate: where people upgrade from. A candidate
 # is also compared with the candidate before it, if there is one since that release.
 release=$(git describe --tags --abbrev=0 --match 'v[0-9]*' --exclude '*-rc.*' "$commit^" 2>/dev/null || true)
@@ -82,16 +89,19 @@ if [[ $tag == *-rc.* ]]; then
         prevs+=("$cand")
     fi
 fi
-echo "- Saved configuration: this release writes config schema ${now:-?}."
+echo "- Saved configuration: this release writes ${now:-?}."
 if [[ -z $release ]]; then
     echo "- The first release: no earlier one to compare with."
 fi
 for prev in "${prevs[@]}"; do
-    was=$(schema "$prev")
+    was=$(stored "$prev")
     if [[ -n $now && $now == "$was" ]]; then
-        echo "- $prev wrote the same schema: going back to $prev keeps the configuration."
+        echo "- $prev wrote the same: going back to $prev keeps the configuration."
     else
-        echo "- **$prev wrote schema ${was:-older}: going back to $prev or older loses the saved configuration** (back up the config sectors first, docs/configuration.md)."
+        echo "- **$prev wrote ${was:-an older format}: going back to $prev or older loses the saved configuration** (back up the config sectors first, docs/configuration.md)."
+        if [[ $now == settings* && $was != settings* ]]; then
+            echo "- **This release can't read what $prev saved:** set the board up or provision it again."
+        fi
     fi
 done
 echo

@@ -9,6 +9,7 @@
 
 static updtrial_state_t healthy(uint64_t ms) {
     return (updtrial_state_t){.up_ms = ms, .health_ok = true, .config_ok = true,
+                              .network_ok = true,
                               .wifi_wanted = true, .wifi_joined = true,
                               .ssh_wanted = true, .ssh_listening = true};
 }
@@ -26,10 +27,12 @@ TEST(a_healthy_image) {
 
 // Every combination: kept only with all that is wanted, else given up at the deadline, not before.
 TEST(every_state) {
-    for (unsigned b = 0; b < 64; b++) {
+    for (unsigned b = 0; b < 128; b++) {
         updtrial_state_t s = {.health_ok = b & 1, .config_ok = b & 2, .wifi_wanted = b & 4,
-                              .wifi_joined = b & 8, .ssh_wanted = b & 16, .ssh_listening = b & 32};
-        bool good = (b & 1) && (b & 2) && (!(b & 4) || ((b & 8) && (!(b & 16) || (b & 32))));
+                              .wifi_joined = b & 8, .ssh_wanted = b & 16, .ssh_listening = b & 32,
+                              .network_ok = b & 64};
+        bool good = (b & 1) && (b & 2) && (b & 64) &&
+                    (!(b & 4) || ((b & 8) && (!(b & 16) || (b & 32))));
         CHECK_EQ(updtrial_waits_for(&s) == NULL, good);
         s.up_ms = UPDTRIAL_DEADLINE_MS - 1;
         CHECK_EQ(updtrial_judge(&s), good ? UPDTRIAL_KEEP : UPDTRIAL_WAIT);

@@ -1,11 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// Unit tests for src/net/wg_conf.c: the tunnel's settings in the feature record, and as typed.
+// Unit tests for src/net/wg_conf.c: the tunnel's settings from the records, and as typed.
 
 #include "test.h"
 
-#include "core/featrec.h"
 #include "net/wg_conf.h"
 
 // A key pair of `wg genkey | wg pubkey`'s form: bytes 0..31.
@@ -21,42 +20,56 @@ static wg_conf_t full(void) {
     return c;
 }
 
+static settings_identity_t id;
+static settings_network_t net;
+
 TEST(round_trip) {
-    uint8_t list[512];
-    size_t len = 0;
     wg_conf_t c = full(), got;
-    CHECK(featrec_put(list, &len, sizeof(list), 900, "other", 5));      // another feature's
-    CHECK(wg_conf_put(list, &len, sizeof(list), &c));
-    wg_conf_get(list, len, &got);
+    memset(&net, 0, sizeof(net));
+    net.routes = 1;                             // another feature's
+    memcpy(id.wg_private, c.priv, 32);
+    wg_conf_put(&c, &net);
+    wg_conf_get(&id, &net, &got);
     CHECK_MEM(&got, &c, sizeof(c));
     CHECK(wg_conf_complete(&got));
+    for (unsigned i = 0; i < 32; i++)
+        CHECK_EQ(net.wg_imported[i], 0);        // the board's own key isn't here
     c.have_psk = c.on = false;                  // taken out again, not left behind
-    CHECK(wg_conf_put(list, &len, sizeof(list), &c));
-    wg_conf_get(list, len, &got);
-    CHECK(!got.have_psk && !got.on);
+    strcpy(c.host, "b");
+    wg_conf_put(&c, &net);
+    wg_conf_get(&id, &net, &got);
+    CHECK(!got.have_psk && !got.on && !strcmp(got.host, "b"));
     CHECK_EQ(got.psk[0], 0);
-    size_t n;
-    const uint8_t *v = featrec_get(list, len, 900, &n);
-    CHECK(v && n == 5 && !memcmp(v, "other", 5));
-    CHECK(!wg_conf_put(list, &len, len, &(wg_conf_t){.have_psk = true}) || len <= sizeof(list));
+    CHECK_EQ(net.wg_host[2], 0);
+    CHECK_EQ(net.routes, 1);
 }
 
-TEST(bad_fields_count_as_missing) {
-    uint8_t list[512] = {0};
-    size_t len = 0;
+TEST(an_imported_key) {
     wg_conf_t c = full(), got;
-    wg_conf_get(list, 0, &got);
+    memset(&net, 0, sizeof(net));
+    memset(id.wg_private, 9, 32);
+    c.imported = true;
+    wg_conf_put(&c, &net);
+    wg_conf_get(&id, &net, &got);
+    CHECK_MEM(&got, &c, sizeof(c));             // before the board's own
+    c.imported = false;
+    wg_conf_put(&c, &net);
+    wg_conf_get(&id, &net, &got);
+    CHECK(got.have_priv && !got.imported && got.priv[0] == 9);
+}
+
+TEST(what_cannot_be_used_counts_as_missing) {
+    wg_conf_t c = full(), got;
+    memset(&net, 0, sizeof(net));
+    memset(&id, 0, sizeof(id));
+    wg_conf_get(&id, &net, &got);
     CHECK(!wg_conf_complete(&got));
-    CHECK(wg_conf_put(list, &len, sizeof(list), &c));
-    size_t was = len;
-    CHECK(featrec_put(list, &len, sizeof(list), 1, "short", 5));
-    wg_conf_get(list, len, &got);
+    wg_conf_put(&c, &net);
+    wg_conf_get(&id, &net, &got);
     CHECK(!got.have_priv && got.have_peer);
-    len = was = 0;
-    CHECK(wg_conf_put(list, &len, sizeof(list), &c));
-    CHECK(featrec_put(list, &len, sizeof(list), 4, "a b", 3));
-    CHECK(featrec_put(list, &len, sizeof(list), 7, "\x21", 1));         // a prefix of 33
-    wg_conf_get(list, len, &got);
+    strcpy(net.wg_host, "a b");
+    net.wg_prefix = 32;
+    wg_conf_get(&id, &net, &got);
     CHECK(!got.host[0] && !got.prefix && !wg_conf_complete(&got));
 }
 
@@ -126,5 +139,5 @@ TEST(keepalives) {
     CHECK_EQ(c.keepalive_s, 0);
 }
 
-TEST_MAIN(RUN(round_trip); RUN(bad_fields_count_as_missing); RUN(keys); RUN(endpoints);
+TEST_MAIN(RUN(round_trip); RUN(an_imported_key); RUN(what_cannot_be_used_counts_as_missing); RUN(keys); RUN(endpoints);
           RUN(addresses); RUN(keepalives);)

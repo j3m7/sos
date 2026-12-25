@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// tools/host/mkconfig.c: the provisioning file parser and the config image it produces, checked
-// by loading the image the way the device does.
+// tools/host/mkconfig.c: the provisioning file parser and the settings record it produces, checked
+// by loading it the way the device does, and the file picotool loads.
 
 #define _POSIX_C_SOURCE 200809L     // umask, chmod
 #include "mkconfig.h"
@@ -17,12 +17,28 @@
 // A second key, another type, and the same one with a letter changed (key_n() makes more).
 #define KEY2 "ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBBJYwefdIfYjG5Vfsih2eq16zeCC4jakEGQKVYqHlpaPeH1gxQ8yWgi4r8BeoggJql5W6m/HevYH2MLYXoo94v8= bob@desk"
 
-static const uint8_t *rd(void *ctx, unsigned slot) {
-    return (const uint8_t *)ctx + slot * CONFIG_SLOT_SIZE;
+static const uint8_t *rd(void *ctx, unsigned copy) {
+    return (const uint8_t *)ctx + copy * SETREC_SECTOR;
 }
-static bool wr(void *ctx, unsigned slot, const void *d, size_t n) {
-    (void)ctx; (void)slot; (void)d; (void)n;
+static bool wr(void *ctx, unsigned copy, const void *d, size_t n) {
+    (void)ctx; (void)copy; (void)d; (void)n;
     return false;
+}
+
+static uint8_t flash[2 * SETREC_SECTOR];        // the system record's two copies
+
+// Builds the record and loads it into *back as an open board does.
+static bool load_back(const sos_config_t *cfg, sos_config_t *back) {
+    static uint8_t list[SETREC_MAX];
+    size_t len;
+    memset(flash, 0xff, sizeof(flash));
+    if (!mkconfig_record(cfg, flash))
+        return false;
+    const setrec_store_t store = {rd, wr, NULL, flash, NULL, SETREC_SYSTEM, true};
+    setrec_info_t info;
+    return setrec_load(&store, list, &len, &info) == SETREC_OK &&
+           info.copy[0] == SETREC_COPY_PLAIN && info.copy[1] == SETREC_COPY_EMPTY &&
+           settab_decode(&settings_system_table, list, len, false, back, NULL) == SETTAB_OK;
 }
 
 static const char *parse(const char *text, sos_config_t *cfg) {
@@ -47,12 +63,8 @@ TEST(full_file_loads_like_on_the_device) {
                  "nts_sync_hours = 24\n"
                  "rtc_cal_ppm = 92\n"
                  "temp_cal = 1.8\n", &cfg));
-    static uint8_t image[MKCONFIG_IMAGE_SIZE];
-    CHECK(mkconfig_image(&cfg, image));
-    const config_store_t store = {rd, wr, image, NULL, false, NULL, NULL };
-    uint32_t seq = 0;
-    CHECK(config_load(&store, &back, &seq));
-    CHECK_EQ(seq, 1);
+    CHECK(load_back(&cfg, &back));
+    CHECK_EQ(flash[SETREC_OFF_SEQ], 1);
     CHECK(!strcmp(back.wifi[0].ssid, "My Network"));       // inner space kept, ends trimmed
     CHECK(!strcmp(back.wifi[0].password, "correct horse"));
     CHECK_EQ(back.wifi_powersave, 1);
@@ -71,20 +83,56 @@ TEST(full_file_loads_like_on_the_device) {
     CHECK_EQ(back.ntp_sync_hours, 24);
     CHECK_EQ(back.rtc_offset, 21);                      // 92 ppm fast: 21 steps of 4.34 ppm
     CHECK_EQ(back.temp_offset, 18);                     // temp_cal = 1.8
-    // A format 3 record, plain, saying the provisioning tool wrote it and when.
-    config_slot_info_t info;
-    config_slot_info(&store, 0, &info);
-    CHECK_EQ(info.kind, CONFIG_SLOT_PLAIN);
-    CHECK_EQ(info.format, 3);
-    CHECK_EQ(info.schema, CONFIG_SCHEMA);
-    CHECK(!strcmp(info.writer, "mkconfig"));
-    CHECK(info.saved_at > 1700000000u);                 // the host's clock: after 2023
-    // The second slot is erased, so nothing the board had saved survives.
-    for (size_t i = CONFIG_SLOT_SIZE; i < MKCONFIG_IMAGE_SIZE; i++)
-        if (image[i] != 0xff) {
-            CHECK(0 && "second slot not erased");
-            break;
+    // Unsealed, saying the provisioning tool wrote it and when.
+    CHECK_EQ(flash[SETREC_OFF_FLAGS], 0);
+    CHECK(!strcmp((const char *)flash + SETREC_OFF_WRITER, "mkconfig"));
+    CHECK((flash[SETREC_OFF_TIME + 3] & 0xffu) >= 0x65);        // the host's clock: after 2023
+}
+
+// Every block of the file: where it goes, and that all but the record is erased.
+TEST(the_file_for_picotool) {
+    static uint8_t sector[SETREC_SECTOR], uf2[MKCONFIG_UF2_SIZE], seen[16];
+    static const uint32_t sizes[] = {4u << 20, 16u << 20};
+    sos_config_t cfg;
+    CHECK(!parse("hostname = bench1\n", &cfg));
+    CHECK(mkconfig_record(&cfg, sector));
+    for (unsigned k = 0; k < 2; k++) {
+        mkconfig_uf2(sector, sizes[k], uf2);
+        memset(seen, 0, sizeof(seen));
+        uint32_t last = 0, blocks = MKCONFIG_UF2_SIZE / 512;
+        for (uint32_t n = 0; n < blocks; n++) {
+            uint32_t w[8], end;
+            const uint8_t *b = uf2 + 512 * n;
+            memcpy(w, b, sizeof(w));
+            memcpy(&end, b + 508, 4);
+            CHECK(w[0] == 0x0a324655 && w[1] == 0x9e5d5157 && w[2] == 0x2000 && w[4] == 256 &&
+                  w[5] == n && w[6] == blocks && w[7] == 0xe48bff57 && end == 0x0ab16f30);
+            CHECK(w[3] > last);
+            last = w[3];
+            uint32_t below = 0x10000000u + sizes[k] - w[3];         // to the end of flash
+            uint32_t from_end = (below + SETREC_SECTOR - 1) / SETREC_SECTOR;
+            CHECK(from_end >= 1 && from_end <= 9);
+            seen[from_end & 15]++;
+            for (unsigned i = 0; i < 256; i++)
+                if (b[32 + i] != (from_end == 2 ? sector[w[3] % SETREC_SECTOR + i] : 0xff)) {
+                    CHECK(0 && "a block's bytes");
+                    break;
+                }
         }
+        for (unsigned i = 0; i < 16; i++)       // not 4 to 6: the root secret and two more
+            CHECK_EQ(seen[i], (i >= 1 && i <= 3) || (i >= 7 && i <= 9) ? 16 : 0);
+    }
+}
+
+// What the table refuses isn't written.
+TEST(a_bad_value_is_refused) {
+    static uint8_t sector[SETREC_SECTOR];
+    sos_config_t cfg;
+    CHECK(!parse("hostname = a\n", &cfg));
+    cfg.ntp_sync_hours = CONFIG_NTP_SYNC_HOURS_MAX + 1;
+    CHECK(!mkconfig_record(&cfg, sector));
+    for (size_t i = 0; i < sizeof(sector); i++)
+        CHECK(sector[i] == 0xff);
 }
 
 TEST(empty_file_gives_defaults) {
@@ -129,26 +177,22 @@ TEST(errors_name_the_line) {
     CHECK(e != NULL);
 }
 
-// console_password travels in the plain image (the board turns it into a verifier when it
+// console_password travels in the unsealed record (the board turns it into a verifier when it
 // seals the record); a bad one is refused with its line number.
 TEST(console_password_line) {
     sos_config_t cfg, back;
     CHECK(!parse("wifi_ssid = net\nconsole_password = open sesame 123\n", &cfg));
     CHECK(!strcmp(cfg.console_password, "open sesame 123"));
-    static uint8_t image[MKCONFIG_IMAGE_SIZE];
-    CHECK(mkconfig_image(&cfg, image));
-    const config_store_t store = {rd, wr, image, NULL, false, NULL, NULL };
-    CHECK(config_load(&store, &back, NULL));
+    CHECK(load_back(&cfg, &back));
     CHECK(!strcmp(back.console_password, "open sesame 123"));
-    CHECK_EQ(back.console_iterations, 0);               // no verifier: the tool can't make one
     const char *err = parse("wifi_ssid = net\nconsole_password = short\n", &cfg);
     CHECK(err != NULL && strstr(err, "line 2") != NULL);
-    // Without the line there's no password in the image.
+    // Without the line there's no password in the record.
     CHECK(!parse("wifi_ssid = net\n", &cfg));
     CHECK_EQ(cfg.console_password[0], '\0');
 }
 
-// tz = <name> is looked up in tz/zones.bundle, as on the board, and both fields go into the image.
+// tz = <name> is looked up in tz/zones.bundle, as on the board, and both fields go into the record.
 // #191: the card-detect pin, stored plus one.
 TEST(sd_card_detect_line) {
     sos_config_t cfg;
@@ -173,21 +217,18 @@ TEST(time_zone_line) {
     CHECK(!parse("wifi_ssid = net\ntz = europe/madrid\n", &cfg));
     CHECK(!strcmp(cfg.tz_name, "Europe/Madrid"));
     CHECK(!strcmp(cfg.tz_rule, "CET-1CEST,M3.5.0,M10.5.0/3"));
-    static uint8_t image[MKCONFIG_IMAGE_SIZE];
-    CHECK(mkconfig_image(&cfg, image));
-    const config_store_t store = {rd, wr, image, NULL, false, NULL, NULL };
-    CHECK(config_load(&store, &back, NULL));
+    CHECK(load_back(&cfg, &back));
     CHECK(!strcmp(back.tz_name, "Europe/Madrid"));
     CHECK(!strcmp(back.tz_rule, "CET-1CEST,M3.5.0,M10.5.0/3"));
     CHECK(!parse("tz = Europe/Madrid\ntz = UTC\n", &cfg));
     CHECK_EQ(cfg.tz_name[0], '\0');
     // A second tz line leaves nothing of the first: the record still loads back as cfg (#552).
-    CHECK(mkconfig_image(&cfg, image));
+    CHECK(load_back(&cfg, &back));
     CHECK(!parse("tz = UTC\ntz = Europe/Madrid\n", &cfg));
-    CHECK(mkconfig_image(&cfg, image));
+    CHECK(load_back(&cfg, &back));
     CHECK(!parse("tz = America/Los_Angeles\ntz = Asia/Tokyo\n", &cfg));   // longer, then shorter
     CHECK(!strcmp(cfg.tz_name, "Asia/Tokyo"));
-    CHECK(mkconfig_image(&cfg, image));
+    CHECK(load_back(&cfg, &back));
     const char *err = parse("wifi_ssid = net\ntz = Europe/Madird\n", &cfg);
     CHECK(err && strstr(err, "line 2: tz: no zone Europe/Madird") &&
           strstr(err, "did you mean Europe/Madrid"));
@@ -229,10 +270,7 @@ TEST(several_wifi_networks_in_order) {
                  "wifi_ssid = phone\n"                  // open: no password line
                  "wifi_ssid = work\n"
                  "wifi_password = battery staple\n", &cfg));
-    static uint8_t image[MKCONFIG_IMAGE_SIZE];
-    CHECK(mkconfig_image(&cfg, image));
-    const config_store_t store = {rd, wr, image, NULL, false, NULL, NULL };
-    CHECK(config_load(&store, &back, NULL));
+    CHECK(load_back(&cfg, &back));
     CHECK_EQ(config_wifi_count(&back), 3);
     CHECK(!strcmp(back.wifi[0].ssid, "home"));
     CHECK(!strcmp(back.wifi[0].password, "correct horse"));
@@ -266,23 +304,23 @@ TEST(bad_wifi_lists_name_the_line) {
 // #480 (F262): the record holds the passwords in the clear, so the file is 0600 whatever the
 // umask, and an existing file is narrowed to 0600 too.
 TEST(record_file_is_private) {
-    static uint8_t image[MKCONFIG_IMAGE_SIZE];
-    memset(image, 0x5a, sizeof(image));
-    const char *path = "mkconfig-test.bin";
+    static uint8_t uf2[MKCONFIG_UF2_SIZE];
+    memset(uf2, 0x5a, sizeof(uf2));
+    const char *path = "mkconfig-test.uf2";
     remove(path);
     mode_t old = umask(0);
-    CHECK(mkconfig_write(path, image));
+    CHECK(mkconfig_write(path, uf2));
     struct stat st;
     CHECK_EQ(stat(path, &st), 0);
     CHECK_EQ(st.st_mode & 0777, 0600u);
-    CHECK_EQ((long long)st.st_size, (long long)MKCONFIG_IMAGE_SIZE);
+    CHECK_EQ((long long)st.st_size, (long long)MKCONFIG_UF2_SIZE);
     CHECK_EQ(chmod(path, 0644), 0);
-    CHECK(mkconfig_write(path, image));
+    CHECK(mkconfig_write(path, uf2));
     CHECK_EQ(stat(path, &st), 0);
     CHECK_EQ(st.st_mode & 0777, 0600u);
     umask(old);
     remove(path);
-    CHECK(!mkconfig_write("no-such-dir/mkconfig-test.bin", image));
+    CHECK(!mkconfig_write("no-such-dir/mkconfig-test.uf2", uf2));
 }
 
 
@@ -316,15 +354,8 @@ TEST(ssh_key_users_make_the_users_in_file_order) {
     CHECK_EQ(cfg.keys[1].uids[1], 1000);                // zed again: the same user, not a new one
     CHECK_EQ(config_next_uid(&cfg), 1002);
     // The record reads back as it was built, and loads on a board as the file says.
-    static uint8_t image[MKCONFIG_IMAGE_SIZE];
-    CHECK(mkconfig_image(&cfg, image));
-    const config_store_t store = {rd, wr, image, NULL, false, NULL, NULL };
-    CHECK(config_load(&store, &back, NULL));
+    CHECK(load_back(&cfg, &back));
     CHECK_MEM(&back, &cfg, sizeof(cfg));
-    config_slot_info_t info;
-    config_slot_info(&store, 0, &info);
-    CHECK_EQ(info.schema, CONFIG_SCHEMA);
-    CHECK_EQ(info.min_schema, CONFIG_SCHEMA_MIN_WRITE);
 }
 
 TEST(ssh_key_for_root_alone_makes_no_user) {
@@ -469,10 +500,7 @@ TEST(sha256_vectors) {
 TEST(roots_file_pins_the_files_hash) {
     sos_config_t cfg, back;
     CHECK(!parse("roots_file = " CERTS_DIR "/root_a.pem\n", &cfg));
-    static uint8_t image[MKCONFIG_IMAGE_SIZE];
-    CHECK(mkconfig_image(&cfg, image));
-    const config_store_t store = {rd, wr, image, NULL, false, NULL, NULL };
-    CHECK(config_load(&store, &back, NULL));
+    CHECK(load_back(&cfg, &back));
     CHECK(!strcmp(hex(back.certs_hash), ROOT_A_SHA256));
     // A relative path is looked up beside the provisioning file.
     mkconfig_set_dir(CERTS_DIR);
@@ -547,6 +575,8 @@ TEST_MAIN(
     RUN(glitch_detector_line);
     RUN(console_password_line);
     RUN(full_file_loads_like_on_the_device);
+    RUN(the_file_for_picotool);
+    RUN(a_bad_value_is_refused);
     RUN(empty_file_gives_defaults);
     RUN(errors_name_the_line);
     RUN(record_file_is_private);

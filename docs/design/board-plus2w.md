@@ -195,6 +195,9 @@ start of flash (`binary start: 0x10000000`), and seven 4 KB stores counted from 
 flash (`src/core/flashlayout.h:8-32`, `FLASHLAYOUT_SECTOR_FROM_END(n)` =
 `PICO_FLASH_SIZE_BYTES - n * 4 KB`):
 
+(As it was then: since 2026-12 the settings are three records with a second copy each, in -1 to -3
+and -7 to -9, and `src/core/flashlayout.h` has the list.)
+
 | From the end | Store | Plus 2 W offset |
 |---|---|---|
 | -1 | SSH host key, first copy (`keysector.c`) | `0xfff000` |

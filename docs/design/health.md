@@ -636,52 +636,37 @@ board uses. §9.4 records what the build settled.
 
 | Check | First run | Period | Steps | Estimated longest step |
 |---|---|---|---|---|
-| `config` | 40 s | 1 h | 2 (one slot each) | about 3.5 ms (CRC-32 over 2.2 KB, about 0.6 ms; AES-GCM open, about 2 to 3 ms) |
+| `config` | 40 s | 1 h | 3 (one record each) | not measured with the records of settings-store.md (one configuration slot of 2.2 KB took about 3.5 ms) |
 | `rootsecret` | 45 s | 1 h | 1 | under 0.1 ms (open board: two 256-byte pages checked in place) |
 | `otp` | 50 s | 1 h | 1 | about 0.3 ms (75 raw and 64 corrected row reads, one SHA-256 of 64 bytes) |
 | `failcount` | 55 s | 1 h | 1 | under 0.5 ms (one 4 KB sector scanned in place) |
 | `hostkey` | 60 s | 1 h | 1 | under 0.2 ms (SHA-256 of one 256-byte page) |
 | `card` | 90 s | 6 h | 1, then 1 per 2 KB of `/certs/roots.pem` | about 5 ms (two `f_stat` calls on an encrypted card; 2 KB read, decrypted and hashed) |
 
-#### `config`: both configuration records
+#### `config`: the three settings records
 
-**Reads:** the two slots through `settings.c`'s store, with a new pure function in `config.c`,
-`config_slot_info(store, slot, &info)`, host tested in `tests/test_config.c`. Its contract:
-it reports a slot's **kind and sequence number only, never the record's contents** (the opened
-record goes into the scratch buffer `slot_read()` already uses, and is wiped there). `slot_read()`
-becomes a mapping of it, so loading and checking can't disagree. `config_in_use(info[2])` (pure)
-picks the record in use by `scan()`'s rule (the plain one before a sealed one; else the higher
-sequence number), which is what `config_load()` takes at boot. `settings.c` exposes both with
-`settings_config_slot()` (the store is static there) and whether flash is usable
-(`settings_persistent()`).
+**Reads:** identity, system and network ([settings-store.md](settings-store.md) §4), each as it is in
+flash now, through `settings_record_check()`: its status, the state of its two copies and its
+number, never its contents. What is in use doesn't change. `settings_record_stuck()` says whether a
+copy could not be written again.
 
-Kinds: `empty` (header all 0xff or all zero: erased, or blanked by `config reset`), `junk` (no
-magic, not empty), `bad-header` (magic, unknown version or length), `bad-crc`, `refused` (a plain
-record, CRC right, on a store that refuses plain), `unopened` (sealed, CRC right, doesn't open),
-`invalid` (opens, contents out of bounds), `plain`, `sealed`, and since format 3 (#351,
-docs/design/config-format.md §3.3) `newer firmware` (intact, but a schema this firmware can't
-read: kept, never in use).
-
-| Status | When | Text (dev-1 or example) |
+| Status | When | Text (example) |
 |---|---|---|
-| PASS | in use: sealed; other slot empty or an older sealed record | `rev 28 sealed, in use (slot B); slot A rev 27 sealed` |
-| WARN | in use: plain, the other slot not sealed (an open board; `settings_init()` seals a plain record at boot, so one still plain means that sealing failed: its fix is the sealing at the next boot, see dmesg) | `rev 3 plain, in use (slot A): not sealed yet (see dmesg)` |
-| WARN | in use: plain, with a sealed record in the other slot. `scan()` takes a plain record before a sealed one whatever the sequence numbers, so this is a plain record written after the sealing: older firmware after a downgrade, provisioning, or a seal interrupted before the plain copy was erased | `rev 3 plain, in use (slot A): written after sealing (downgrade, provisioning or an interrupted seal)` |
-| WARN | in use: sealed; other slot `junk`, `bad-header`, `bad-crc` or `invalid` | `rev 28 sealed, in use (slot B); slot A damaged (bad CRC): no fallback` |
-| WARN | in use: sealed; other slot `unopened` | `...; slot A sealed under another key (old root secret?)` |
-| WARN | in use: sealed; other slot `refused`. Only on a store that refuses plain records (a console-only board): on one that accepts them, the plain record would be the one in use (above). `config_scrub_plain()` erases it at boot, so one still there means that erase failed | `...; slot A: refused plain record left (console-only)` |
-| WARN | nothing in use, a `refused` record (console-only board) | `plain record refused (console-only board); running unconfigured` |
-| WARN | in use: sealed; other slot from newer firmware (kept, §3.3) | `rev 4 sealed (A); B newer firmware's (schema 11), kept` |
-| FAIL | nothing in use, a slot from newer firmware (it wins over damaged or unopened ones) | `A: newer firmware's (schema 11), kept; unconfigured` |
-| FAIL | nothing in use, a slot `unopened` | `sealed record doesn't open (another root secret?); running unconfigured` |
-| FAIL | nothing in use, a slot damaged (any damaged kind) | `slot A damaged (bad CRC), no usable record; running on defaults` |
-| FAIL | flash not usable | `firmware overlaps the config slots; settings aren't saved` |
-| SKIP | both slots empty | `nothing saved yet (run setup)` |
+| PASS | both copies of all there is are the same and open; a network record that was never saved is no fault | `revs: identity 3, system 28, network 5; 2 copies` |
+| WARN | one copy is empty, damaged, older or doesn't open: the boot repairs it | `system: copy 2 damaged; a restart repairs it` |
+| WARN | the system record is provisioning's: the boot should have sealed it | `system: provisioned, not sealed yet (see dmesg)` |
+| WARN | an identity and no system record: a `setup` cut short | `system: never saved; run setup again` |
+| FAIL | a copy can't be written: saves fail before the good one is touched | `network: copy 1 can't be written; saves fail` |
+| FAIL | newer firmware's | `network: newer firmware's, kept; the network is closed` |
+| FAIL | no copy can be used | `identity: no good copy; not set up` |
+| FAIL | it couldn't be tried: no memory, a health check | `system: couldn't be opened now (see dmesg)` |
+| FAIL | no identity, but something else is stored | `identity: missing, so nothing else opens; not set up` |
+| FAIL | flash not usable | `firmware overlaps the settings; none are saved` |
+| SKIP | nothing stored | `nothing saved yet (run setup)` |
 
-Two steps, one slot each (each opens at most one sealed record). No retry or repair:
-`config reset` and `setup` are the commands that change it. The static scratch buffer is shared
-with `config_save()`; both run only on core 0 from the main loop, never interleaved (a check
-step runs to completion).
+The first that is so is shown: a record that can't be used before a bad copy, and the identity before
+the system before the network record, as the others don't open without it. Three steps, one record
+each. No retry or repair here: the boot repairs, `setup`, `fw reset` and `config reset` replace.
 
 #### `rootsecret`: the root secret's source against the OTP flags
 
@@ -893,10 +878,6 @@ the host test fails any tested text that reaches 63 (it may have been cut). Wher
 
 | Check | §9.3 | As built |
 |---|---|---|
-| `config` | `rev 3 plain, in use (slot A): written after sealing (downgrade, ...)` | `plain rev 3 (A) in use, written after sealing (downgrade?)` |
-| `config` | `rev 3 plain, in use (slot A): not sealed yet (see dmesg)` | `plain rev 3 (A) in use: not sealed yet (see dmesg)` |
-| `config` | `...; slot A damaged (bad CRC): no fallback` | `rev 28 sealed, in use (B); A bad CRC: no fallback` |
-| `config` | `sealed record doesn't open (another root secret?); running unconfigured` | `sealed record in A doesn't open; running unconfigured` |
 | `otp` | `image key in no valid slot: it won't start after a reset (running on)` | `image key in no valid slot: no boot after a reset; running on` |
 | `otp` | `secure boot, debug on; slots 0,1 valid: dev keys 1,2; image key slot 0` | `secure boot on, debug on; valid 0=dev1 1=dev2; image key in 0` |
 | `otp` | `CRIT1 rows ... written since reset or damaged` | `CRIT1 rows 0x05 vs latched 0x01: written since reset/damaged` |
@@ -913,11 +894,6 @@ build, where a dev key in a valid slot is named in the PASS.
 
 **Also settled:**
 
-- `config` reads slot A in its first step and slot B in its second. A save between the two
-  writes only the slot not in use, so the pair it judges is still consistent; a `config reset`
-  between them gives one stale result, put right at the next run.
-- `config`'s FAIL for "nothing usable" takes `unopened` before a damaged slot (it says more),
-  and a damaged slot before a `refused` one.
 - `hostkey` after `hostkey_erase()`: WARN `erased: new key at next boot; sshd serves the old
   one`. The FAIL `stored record changed since loaded` is kept for a page that changed without
   hostkey.c writing it.

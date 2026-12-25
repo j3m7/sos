@@ -183,9 +183,9 @@ and an explicit policy of the filter's for `wg`.
 
 | In the network record (settings-store.md §4) | Bytes, with the 4 of each field's header |
 |---|---|
-| `FEATREC_ROUTES`: 8 of 10 bytes | 84 |
-| `FEATREC_WG_ALLOWED`: 4 of 5 bytes | 24 |
-| `FEATREC_WG_DNS`: 2 of 4 bytes | 12 |
+| the routes: 8 of 10 bytes | 84 |
+| the networks behind the peer: 4 of 5 bytes | 24 |
+| the tunnel's DNS servers: 2 of 4 bytes | 12 |
 
 ## 8. Decisions
 
