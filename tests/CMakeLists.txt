@@ -161,6 +161,7 @@ add_executable(test_shell_line test_shell_line.c stub_version.c ${SOS_ROOT}/src/
     ${SOS_ROOT}/src/shell/complete.c ${SOS_ROOT}/src/shell/charwidth.c ${SOS_ROOT}/src/shell/keys.c
     ${SOS_ROOT}/src/shell/termtext.c ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/shell/clear_cmd.c)
 target_include_directories(test_shell_line PRIVATE ${SOS_ROOT}/src)
+target_link_options(test_shell_line PRIVATE -Wl,--wrap=heap_zalloc_in)    # no memory for a job's entry
 add_test(NAME shell_line COMMAND test_shell_line)
 # And over a PSRAM pool (psram.md §7 phase 3, #1162): the same cases with `| more`'s capture,
 # watch's, the chains' rings and the glob lists in the pool, then that they land and grow there,
@@ -171,6 +172,7 @@ add_executable(test_shell_line_psram test_shell_line.c ${SOS_ROOT}/src/shell/byn
     ${SOS_ROOT}/src/shell/termtext.c ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/shell/clear_cmd.c
     ${SOS_PSHEAP_SRC})
 target_include_directories(test_shell_line_psram PRIVATE ${SOS_ROOT}/src ${SOS_ROOT}/lib/tlsf)
+target_link_options(test_shell_line_psram PRIVATE -Wl,--wrap=heap_zalloc_in)    # no memory for a job's entry
 target_compile_definitions(test_shell_line_psram PRIVATE SOS_PSHEAP_RESET=1 SOS_SHELL_PSRAM=1)
 add_test(NAME shell_line_psram COMMAND test_shell_line_psram)
 
