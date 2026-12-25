@@ -199,7 +199,8 @@ typedef enum {
 
 // A file as a chunked read's open found it (LR_READ, script_held_read_id(), #698, #1270): the
 // next chunk, which may open the file again by name, compares it with this to see a file
-// replaced, cut or rewritten in place between the two. 24 bytes; all 0: nothing to compare.
+// replaced, cut or rewritten in place between the two. 24 bytes; all 0, or SCRIPT_MARK_FRESH:
+// nothing to compare.
 typedef struct {
     uint32_t ino, gen;              // fs_file_id(): the inode and generation
     uint32_t size;                  // fs_size(), UINT32_MAX for 4 GiB or more (a chunked read
@@ -227,7 +228,7 @@ typedef struct {
     uint64_t place;                 // LR_LIST: the place to go on from (64 bits: fs_dir_tell(),
                                     // over ext4 a hash key)
     uint32_t arg;                   // LR_INFO: the table's argument
-    script_file_mark_t mark;           // LR_READ: the mark an earlier chunk gave (all 0: none)
+    script_file_mark_t mark;           // LR_READ: the mark an earlier chunk gave (none: all 0 or FRESH)
     uint8_t run;                    // LR_READ: the read is the script's own, opened to run (the
                                     // starter's read and execute, permissions.md §4)
     uint32_t len;

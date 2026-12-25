@@ -424,6 +424,7 @@ TEST(a_new_reading_at_the_end_sees_the_file_as_it_is) {
         int r = script_held_read_id(&h, "/f.txt", 100, 1, 0, &fresh, buf, CHUNK, &got, &id);
         CHECK_EQ(r, now == DELETED ? FS_NOENT : FS_OK);
         CHECK_EQ(got, now == APPENDED ? 4u : now == REPLACED ? 200u : 0u);
+        CHECK_EQ(h.opens, opens + 1);
         if (now == APPENDED)
             CHECK(!memcmp(buf, "tail", 4));
         if (now == REPLACED)
@@ -431,6 +432,26 @@ TEST(a_new_reading_at_the_end_sees_the_file_as_it_is) {
         script_held_release(&h);
         card_end();
     }
+}
+
+// The same at offset 0, for a whole read (no mark): an empty file filled, or deleted, since.
+TEST(an_empty_file_read_again_is_looked_at) {
+    card_new();
+    CHECK(layer_put_file("/q.txt", 0, 3, 0));
+    memset(&h, 0, sizeof(h));
+    size_t got = 99;
+    uint8_t buf[CHUNK];
+    CHECK_EQ(script_held_read(&h, "/q.txt", 0, 1, 0, buf, CHUNK, &got), FS_OK);
+    CHECK_EQ(got, 0u);
+    change("/q.txt", true, 0, "job", 3, false, DAY_LATER);
+    CHECK_EQ(script_held_read(&h, "/q.txt", 0, 1, 0, buf, CHUNK, &got), FS_OK);
+    CHECK_EQ(got, 3u);
+    change("/q.txt", false, 0, NULL, 0, true, DAY_LATER2);
+    CHECK_EQ(script_held_read(&h, "/q.txt", 0, 1, 0, buf, CHUNK, &got), FS_OK);
+    CHECK_EQ(got, 0u);
+    CHECK_EQ(fs_remove(&FS_SYSTEM, "/q.txt"), FS_OK);
+    CHECK_EQ(script_held_read(&h, "/q.txt", 0, 1, 0, buf, CHUNK, &got), FS_NOENT);
+    card_end();
 }
 
 // The files hold (#849): held while the file or directory is open, given back at every close
@@ -1081,6 +1102,7 @@ TEST_MAIN(
     RUN(a_file_rewritten_in_place_is_refused);
     RUN(the_end_reached_compares_the_mark);
     RUN(a_new_reading_at_the_end_sees_the_file_as_it_is);
+    RUN(an_empty_file_read_again_is_looked_at);
     RUN(a_file_is_opened_once_and_read_whole);
     RUN(root_takes_a_held_file);
     RUN(a_held_file_cant_be_replaced_and_a_card_change_refuses);

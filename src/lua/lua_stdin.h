@@ -37,7 +37,7 @@ void lua_lines_push(lua_State *L, lua_CFunction chunk);
 // n bytes (at most and by default LUA_READ_RANGE_MAX) from `offset`, "" at or past the end, nil
 // and why on failure, all from one file. Offsets stop at 4 GiB - 1. The range is read through
 // chunk(): the bytes at `offset` (*len 0 at the end; LUA_READ_CHUNK unless at the end) checked
-// against *mark (the previous chunk's; all 0: none), which it sets to this chunk's, returning
+// against *mark (the previous chunk's; the first's: SCRIPT_MARK_FRESH), which it sets to this chunk's, returning
 // 0; or, failed, it pushes nil and why and returns -1 (it may raise, as Ctrl-C does). The bytes
 // go straight into one n-byte buffer, so a range takes at most twice n of the script's memory
 // (128 KB): no pieces.
