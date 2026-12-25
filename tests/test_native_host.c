@@ -177,7 +177,7 @@ uint16_t script_uid(const shell_t *s) { return s->uid ? s->uid : SHELL_UID_NOBOD
 uint16_t script_gate_uid(const shell_t *s, uint16_t bg) { (void)bg; return s->uid; }
 const fs_cred_t *files_cred_own(uint16_t uid) {
     static fs_cred_t own;
-    own = FS_USER;
+    own = uid ? FS_USER : FS_ROOT;
     own.uid = uid;
     return no_cred ? NULL : &own;
 }

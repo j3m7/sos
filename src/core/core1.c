@@ -184,10 +184,13 @@ bool core1_owns(const void *ptr, size_t len) {
 const char *core1_start(const core1_kind_t *k, void *arg) {
     static char busy[80];
     if (core1_task.state != CORE1_IDLE) {
-        // After Ctrl-C the prompt is back at once, and a task that never looks takes a second to end.
+        // After Ctrl-C the prompt is back at once, and a task that never looks takes a second to end. A
+        // task that waits for a line has ended the one it was stopped in, and one that is over is its
+        // shell's to collect.
+        bool ends = core1_running() && core1_task.stop && core1_pulse.waiting != CORE1_WAIT_LINE;
         snprintf(busy, sizeof(busy),
-                 core1_task.stop ? "core 1 is still stopping %.24s: try again in a second"
-                                 : "core 1 is running %.24s",
+                 ends ? "core 1 is still stopping %.24s: try again in a second"
+                      : "core 1 is running %.24s",
                  kind ? kind->name : "a task");
         return busy;
     }
