@@ -77,8 +77,10 @@ void *heap_zalloc_in(heap_tag_t tag, heap_class_t cls, size_t n) { (void)tag; (v
 void *heap_alloc_reserved_in(heap_tag_t tag, heap_class_t cls, size_t n) { (void)tag; (void)cls; return malloc(n); }
 void *heap_alloc_reserved(heap_tag_t tag, size_t n) { (void)tag; return malloc(n); }
 void heap_release(heap_tag_t tag, void *p) { (void)tag; free(p); }
-bool heap_pool_ready(heap_pool_t pool) { return pool == HEAP_POOL_SRAM; }
-heap_pool_t heap_pool_of(const void *p) { (void)p; return HEAP_POOL_SRAM; }
+bool heap_pool_ready(heap_pool_t pool) { return pool == HEAP_POOL_SRAM || psram; }
+heap_pool_t heap_pool_of(const void *p) {
+    return in_test_psram(p, 1) ? HEAP_POOL_PSRAM : HEAP_POOL_SRAM;
+}
 
 // --- the board's key for cards, its settings and its health ------------------------------------------
 
@@ -775,6 +777,53 @@ TEST(a_short_wait_after_a_write_that_never_ends) {
     trace("  held for %.1f ms\n", t_ms());
     CHECK(!expired);
 }
+// A buffer in PSRAM (SFTP's file data, ext4's cache blocks) never reaches the card's DMA: writes and
+// reads of it go through SRAM, whatever their length and wherever in PSRAM they begin.
+static void psram_goes_through_sram(void) {
+    enum { MAX = 65 };                          // over the SRAM buffers' size, and not a multiple
+    static uint8_t pool[(MAX + 2) * 512], want[MAX * 512];
+    static const uint32_t counts[] = { 1, 2, 7, 8, 9, MAX };
+    static const size_t offs[] = { 0, 4, 333 };
+    psram = pool;
+    psram_len = sizeof(pool);
+    run(BY_BOOT);
+    CHECK(result.mounted);
+    uint8_t fill = 1;
+    for (unsigned c = 0; c < sizeof(counts) / sizeof(counts[0]); c++)
+        for (unsigned o = 0; o < sizeof(offs) / sizeof(offs[0]); o++) {
+            size_t len = counts[c] * 512u;
+            for (size_t i = 0; i < len; i++)
+                want[i] = (uint8_t)(i * 7 + i / 512 + fill);
+            fill++;
+            memset(pool, 0, sizeof(pool));
+            memcpy(pool + offs[o], want, len);
+            CHECK(sdcard_volume_write(SB_SECTOR + 1000, counts[c], pool + offs[o]));
+            CHECK(sdcard_volume_sync());
+            CHECK(!memcmp(pool + offs[o], want, len));      // only read
+            memset(pool, 0, sizeof(pool));
+            CHECK(sdcard_volume_read(SB_SECTOR + 1000, counts[c], pool + offs[o]));
+            CHECK(!memcmp(pool + offs[o], want, len));
+        }                                       // (main() checks the transfers' addresses)
+}
+TEST(psram_goes_through_sram_on_a_plain_card) { plain_card(); psram_goes_through_sram(); }
+TEST(psram_goes_through_sram_on_an_encrypted_card) { encrypted_card(); psram_goes_through_sram(); }
+
+// Constants, in flash on the board: a block of zeros at the end of an archive, or in a hole.
+TEST(a_constant_goes_through_sram_on_a_plain_card) {
+    static const uint8_t zeros[1024], text[512] = "not all zeros";
+    static uint8_t in[1536];
+    plain_card();
+    run(BY_BOOT);
+    CHECK(result.mounted);
+    memset(in, 0xa5, sizeof(in));
+    CHECK(sdcard_volume_write(SB_SECTOR + 1000, 3, in));
+    CHECK(sdcard_volume_write(SB_SECTOR + 1000, 2, zeros));
+    CHECK(sdcard_volume_write(SB_SECTOR + 1002, 1, text));
+    CHECK(sdcard_volume_sync());
+    CHECK(sdcard_volume_read(SB_SECTOR + 1000, 3, in));
+    CHECK(!memcmp(in, zeros, 1024));
+    CHECK(!memcmp(in + 1024, text, 512));
+}
 TEST(a_short_wait_on_a_card_that_sends_no_data) { short_wait_on(READ_NO_TOKEN); }
 TEST(a_short_wait_on_a_card_busy_for_good) { short_wait_on(READ_BUSY); }
 
@@ -1000,8 +1049,12 @@ int main(int argc, char **argv) {
     RUN(a_card_slow_to_say_so);
     RUN(a_slow_card_is_not_cut);
     RUN(a_bad_place_is_logged_once);
+    RUN(psram_goes_through_sram_on_a_plain_card);
+    RUN(psram_goes_through_sram_on_an_encrypted_card);
+    RUN(a_constant_goes_through_sram_on_a_plain_card);
     if (test_unknown_names())
         return 2;
+    CHECK_EQ(slow_transfers, 0);                // in every case: DMA from and to SRAM only
     printf("%d checks, %d failed\n", test_checks, test_failures);
     return test_failures ? 1 : 0;
 }

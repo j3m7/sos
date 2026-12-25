@@ -1159,7 +1159,14 @@ static void fill_block(sd_card_t *sd_card_p) {
 // it refuses the block; one that keeps it all the same has it written again (send_all_blocks()).
 // The error line is what counts it (src/core/countcheck_names.h): it has no other trace.
 static void finish_abandoned_block(sd_card_t *sd_card_p) {
-    EMSG_PRINTF("a block's transfer did not complete: ending the block for the card to refuse\n");
+    const spi_t *spi_p = sd_card_p->spi_if_p->spi;
+    // Short enough for a log line (160).
+    EMSG_PRINTF("a block's transfer did not complete, ended for the card to refuse: DMA %s, "
+                "from %08lx, left %lu/%lu, ctrl %08lx/%08lx, SPI %lx/%lx\n",
+                spi_p->failed.dma_late ? "on" : "done", (unsigned long)spi_p->failed.tx_at,
+                (unsigned long)spi_p->failed.tx_left, (unsigned long)spi_p->failed.rx_left,
+                (unsigned long)spi_p->failed.tx_ctrl, (unsigned long)spi_p->failed.rx_ctrl,
+                (unsigned long)spi_p->failed.sr, (unsigned long)spi_p->failed.ris);
     write_failing(0);
     sd_card_p->spi_if_p->state.block_abandoned = true;
     sd_card_p->spi_if_p->state.block_refused = true;
