@@ -270,14 +270,26 @@ static void new_size(tty_t *x, sshc_t *c) {
     x->resized = x->attached = false;
 }
 
-static bool over(tty_t *x, sshc_t *c, sshc_state_t state) {
-    shell_t *sh = x->sh;
-    restore(x);
-    // What was typed for the other machine isn't for this one's prompt.
+// The terminal is the shell's again. What was typed for the other machine isn't for this one's prompt.
+static void give_back(tty_t *x) {
     char buf[TYPED];
-    for (unsigned i = 0; !x->leave && i < DROP_READS && shell_read_bytes(sh, buf, sizeof(buf)) > 0; i++) {
+    restore(x);
+    for (unsigned i = 0; !x->leave && i < DROP_READS && shell_read_bytes(x->sh, buf, sizeof(buf)) > 0; i++) {
     }
     keyprov_wipe(buf, sizeof(buf));
+}
+
+static void tty_ended(shell_t *sh, void *arg) {
+    tty_t *x = arg;
+    x->sh = sh;
+    give_back(x);
+    if (x->started && !x->away && !sh->io->detached)
+        put_text(x, "\r\n");             // the other machine's prompt stands there
+}
+
+static bool over(tty_t *x, sshc_t *c, sshc_state_t state) {
+    shell_t *sh = x->sh;
+    give_back(x);
     if (state == SSHC_FAILED) {
         shell_eprintf(sh, "ssh: %s\n", sshc_error(c));
         shell_job_failed(sh);
@@ -396,6 +408,6 @@ void sshc_shell(shell_t *sh, const sshc_target_t *to) {
     }
     x->sh = sh;
     sshc_start_t s = {.cmd = "ssh", .to = *to, .what = SSHC_SHELL, .work = tty_work,
-                      .key = tty_key, .done = tty_done, .arg = x};
+                      .key = tty_key, .ended = tty_ended, .done = tty_done, .arg = x};
     sshc_run(sh, &s);
 }

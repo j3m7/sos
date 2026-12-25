@@ -257,6 +257,20 @@ until someone attaches or the server goes. A command that prints nothing can't b
 is cut off with a detached session; `man ssh` says so. Once logged in, a session that isn't detached (behind
 the console's lock too), `ssh <host> <command>` and a transfer never end this way.
 
+### 7.3 Ending it from another shell
+
+`ssh -O exit`, OpenSSH's own form, ends the board's connection for its user and for root
+(`sshc_run_end()`). `ssh stop` couldn't be the command: it connects to a host of that name. `ssh` alone
+lists the connection: everyone sees the command, the user and the shell, as in the refusal when it is
+busy; only its user and root see where it goes to.
+
+The command only marks the connection; `sshc_run_poll()` closes it, in the same pass of the main loop or
+the next. It doesn't wait for the connection's job, which may take no step for a long time: stopped with
+Ctrl-Z, behind a pager that waits for a key, or with a client that doesn't read. So the board's one
+connection is free at once. A question that is open is cancelled. Otherwise the job finds the connection
+gone at its next step, gives its terminal back, frees what else it holds (up to 16 KB of `scp`'s) and
+tells its user who ended it. In a detached shell that line waits for `attach`. The log names both.
+
 ## 8. The terminal
 
 [terminal-sink.md](terminal-sink.md) filters everything a command prints. `ssh <host> <command>`,

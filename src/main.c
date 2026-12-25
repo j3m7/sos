@@ -465,6 +465,9 @@ int main(void) {
         wdog_feed();
         // The wakes before this pass: its polls find their work.
         uint32_t woke = loop_pass_begin();
+#if SOS_HAVE_FILES
+        sdcard_pass_begin();            // what a failing card may keep this pass waiting
+#endif
         load_pass_begin(&sos_load, time_us_64());
         if (woke && !(woke & ~WAKE_STRANGERS))  // a peer not logged in drives it (decision 5)
             load_pass_peer(&sos_load);
@@ -594,7 +597,8 @@ int main(void) {
         POLL_MARK("sdcard");
         sdcard_poll();                  // a card taken out or put in, or one that stopped answering
         POLL_MARK("logfile");
-        logfile_poll();                 // new messages to the log files
+        if (!sdcard_put_off())
+            logfile_poll();             // new messages to the log files
 #endif
 #ifdef SOS_TEST_COMMANDS
         POLL_MARK("memhold");

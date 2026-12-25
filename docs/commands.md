@@ -165,7 +165,7 @@ pasted are left out.
 | `health`<br>`health run [<name>]` *(root)*<br>`health full` *(root)* | any (marked forms: root) | self-checks of the board: the latest result of each ([page](../man/health.txt)) |
 | `man led` | — | what the board's LED patterns mean ([page](../man/led.txt)) |
 | `net`<br>`net dns [<address> [<address>] \| auto]` *(root to change)*<br>`net ip [<address>/<prefix> <gateway> \| auto]` *(root to change)* | any (marked forms: root) | Wi-Fi link state, address, DNS and ARP counters ([page](../man/net.txt)) |
-| `ssh`<br>`ssh [-p <port>] [-l <user>] [<user>@]<host> [<command>...]` | any | a shell or a command on another machine; the SSH server's status ([page](../man/ssh.txt)) |
+| `ssh`<br>`ssh [-p <port>] [-l <user>] [<user>@]<host> [<command>...]`<br>`ssh -O exit    (whoever made the connection, root)` | any | a shell or a command on another machine; the SSH server's status ([page](../man/ssh.txt)) |
 | `ssh-keygen [-f]`<br>`ssh-keygen -y \| -l`<br>`ssh-keygen -F <host>[:<port>]`<br>`ssh-keygen -R <host>[:<port>]` | any | your key for logging in to other machines, and known hosts ([page](../man/ssh-keygen.txt)) |
 | `attach`<br>`attach d<n>`<br>`attach <n>` | any | get back a shell that an SSH connection left running ([page](../man/attach.txt)) |
 | `dmesg [-f <facility>]` *(root)*<br>`dmesg -w [-f <facility>]` *(root)* | root | the system log kept in memory ([page](../man/dmesg.txt)) |

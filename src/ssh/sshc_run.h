@@ -32,6 +32,9 @@ typedef struct {
     sshc_work_fn work;
     // Set: once logged in the job has the terminal (shell_run_bytes(), whose key() this is).
     void (*key)(shell_t *sh, int key, void *arg);
+    // Set: the connection was ended from outside (sshc_run_end()) while the job worked; the terminal is
+    // made ready for a line that says so. work() isn't called any more, done() is next.
+    void (*ended)(shell_t *sh, void *arg);
     // Once, however it ended, after the last work(): free `arg`. Also when sshc_run() fails.
     void (*done)(void *arg);
     void *arg;
@@ -58,9 +61,15 @@ size_t sshc_run_room(shell_t *sh, bool err);
 void sshc_run_wait(shell_t *sh, const sshc_t *c);
 
 // Once a pass: ends the connection whose prompt or question nobody has answered or typed at for
-// SSHC_IDLE_US.
+// SSHC_IDLE_US, and the one sshc_run_end() was called for.
 void sshc_run_poll(void);
 // From work(): says, and logs, that it ends for having been idle; the command has failed.
 void sshc_run_idle(shell_t *sh);
+
+// `ssh -O exit`: ends the board's connection, for its user and root, and says what it did, or why not.
+// sshc_run_poll() closes it, in the same pass or the next, whether or not its job can go on.
+void sshc_run_end(shell_t *sh);
+// For `ssh`: a line on the connection, if there is one. Where to is told to its user and root only.
+void sshc_run_show(shell_t *sh);
 
 #endif
