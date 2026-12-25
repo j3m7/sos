@@ -652,6 +652,9 @@ TEST(allocation_failures) {
         uint64_t allocs = ramdisk_allocs - before;
         for (uint64_t k = 1; k <= allocs; k++) {
             setup();
+            ext4_mem_stats_t m;
+            ext4_mem_stats(&m);
+            CHECK_EQ(m.record_slots, 0);
             ops[i].prep();
             ramdisk_alloc_fail_at = ramdisk_allocs + k;
             fs_err_t err = ops[i].run();
