@@ -180,9 +180,9 @@ typed the console shows nothing: no greeting, no log lines, no messages from oth
 - The Wi-Fi chip sends a frame up to 15 times before it gives it up (`wifi retries`; the chip's
   own figure is 5). A frame given up is lost, and TCP sends it again only 200 to 300 ms later:
   on a busy channel that showed as stalls in SSH sessions. More tries make it rare; the frames
-  waiting behind one that is tried again pay for it (the slowest packet in a hundred 36 ms late,
-  not 20, beside a download). It counts for frames sent in aggregates, which with an 802.11n
-  access point is nearly all data. It applies at once;
+  waiting behind one that is tried again pay for it (a ping beside a download: the slowest round
+  trip in a hundred 36 ms, not 20). It counts for frames sent in aggregates (802.11n), which were
+  nearly all the frames given up where it was measured. It applies at once;
   [why 15](../src/net/README.md#tries-of-a-frame).
 - While connected, SOS announces its address once a minute (a gratuitous ARP). Without it, a
   device that sends nothing stops receiving broadcasts (seen with the Pico 2 W within minutes,
