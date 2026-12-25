@@ -1,7 +1,7 @@
 # Packages: design note
 
-Status (2026-12-25): **proposed, nothing built.** `pkg` installs, lists and removes apps that come
-as one tar file each, and checks what they need. It builds on [archives.md](archives.md) (`tar`,
+Status (2026-12-25): **design; §12's step 1 is written, not reviewed.** `pkg` downloads, installs,
+lists and removes apps that come as one signed tar file each, and checks what they need. It builds on [archives.md](archives.md) (`tar`,
 `files/extract.h`) and [run-by-name.md](run-by-name.md) §7, which left an `app install` for later.
 
 ## 1. The problem
@@ -14,23 +14,27 @@ as one tar file each, and checks what they need. It builds on [archives.md](arch
 
 ## 2. Decisions
 
-All are recommendations until the user takes them.
-
-| # | Question | Recommended |
+| # | Question | Answer |
 |---|---|---|
-| 1 | Where needed packages come from | The archives named, and the directory they are in. No downloads in the first version (§6) |
-| 2 | Who installs where | Root's shell: the system, `/var`. A user's shell: their own home. No option for it (§4) |
-| 3 | May a user's package use a system one | No: each area is complete in itself (§4) |
-| 4 | Version rules | "At least this version" only; one version of a package per area (§3) |
-| 5 | Scripts run at install or removal | None, ever |
-| 6 | What `pkg` is written in | C, in the firmware: root's Lua scripts run as "nobody", so a Lua `pkg` couldn't write `/var` |
+| 1 | Where packages come from | **Taken** (the user): downloaded from a repository, `sos-apps` made public if that takes it (§6). An archive on the card works too |
+| 2 | May a user's package use a system one | **Taken:** no, each area is complete in itself (§4) |
+| 3 | Version rules | **Taken:** "at least this version" only; one version of a package per area (§3) |
+| 4 | Who installs system packages | **Taken:** root only (§4) |
+| 5 | Signatures | **Taken:** packages are signed, and the trusted keys are a file on the card (§7) |
+| 6 | The signature's form | *Recommended:* OpenSSH's (`ssh-keygen -Y sign`), Ed25519 keys only (§7) |
+| 7 | What is signed | *Recommended:* `PKG`, which holds every file's SHA-256 (§3) |
+| 8 | Unsigned packages | *Recommended:* refused, but for `--unsigned` with an archive on the card; never for a download (§7) |
+| 9 | Where the trusted keys are | *Recommended:* `/var/conf/pkg/keys`, root's, for system and users' installs alike (§7) |
+| 10 | Scripts run at install or removal | *Recommended:* none, ever |
+| 11 | What `pkg` is written in | *Recommended:* C, in the firmware: root's Lua scripts run as "nobody", so a Lua `pkg` couldn't write `/var` |
 
 ## 3. The package
 
 A `.tar` or `.tgz` named `<name>-<version>.tgz`, laid out as it lands:
 
 ```text
-apps/foil/PKG          what it is: the archive's first entry
+apps/foil/PKG          what it is, and every file's hash: the archive's first entry
+apps/foil/PKG.sig      PKG's signature: the second
 apps/foil/foil.lua     the app and its modules
 bin/foil               its launchers
 man/foil.txt           its manual pages (system installs only: man reads /var/man)
@@ -43,19 +47,21 @@ name: foil
 version: 1.2.0
 about: 2D airfoil analysis
 needs: airfoils >= 1.0.0, tui
-bin: foil foil-polars
-man: foil
 board: psram
+file: 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08 apps/foil/foil.lua
+file: 60303ae22b998861bce3b28f33eec1be758a213c86c93c076dbe9f558c11c752 bin/foil
 ```
 
-- **`name`:** `a-z`, `0-9` and `-`, at most 32 bytes. **`version`:** one to three numbers with dots,
-  compared as numbers. Both are required; the rest are optional.
-- **`needs`:** names, each with `>= <version>` or without.
+- **`name`** is the first line, **`version`** the second. A name is `a-z`, `0-9` and `-`, starting with a
+  letter, at most 32 bytes. A version is one to three numbers with dots, compared as numbers (`1.2` is `1.2.0`).
+- **`needs`:** up to 8 names, each with `>= <version>` or without.
 - **`board: psram`:** refused on a board without PSRAM.
+- **`file`:** every other file but `PKG.sig`, with its SHA-256, sorted by path as bytes. A path is
+  `apps/<name>/...`, `bin/<name to type>` or `man/<topic>.txt`; nothing else can be listed.
+- **The archive must match the list.** An entry that isn't listed, a link, a file whose hash differs or
+  a listed file that is missing refuses the whole package.
 - An unknown key is refused, so an older SOS doesn't half understand a newer package.
-- **`PKG` comes first,** so everything in §5's first step is known before the app's files are read.
-- **Only these paths:** `apps/<name>/...`, and the `bin/` and `man/` files that `PKG` names. Anything
-  else, a link included, refuses the whole package.
+- `PKG` is at most 32 KB: about 250 files.
 
 ## 4. Where it goes
 
@@ -78,20 +84,28 @@ board: psram
 ## 5. The commands
 
 ```text
-pkg install [-f] <archive>...    install or update
+pkg install [-f] <name>...       download and install or update, with what it needs
+pkg install [-f] [--unsigned] <archive>...    the same from the card (a word with a / or .tgz)
+pkg update [<name>...]           what the repository has newer; no name: everything in this area
+pkg available [<text>]           what the repository has
 pkg remove <name>...
 pkg list                         this shell's area, then the system's
-pkg info <name>|<archive>        PKG, and for an archive what is missing
+pkg info <name>|<archive>        PKG, who signed it, and for an archive what is missing
+pkg key                          the trusted keys: name and fingerprint
+pkg key add <file>               root: shows the fingerprint, asks for 'yes'
+pkg key remove <name>            root
 ```
 
 **Install:**
 
-1. **Check, changing nothing.** Read each `PKG`. For a need that isn't met, look for
-   `<need>-<version>.tgz` beside the archive and take the highest version. Put them in order, needs first.
+1. **Check, changing nothing installed.** Read each `PKG` and check its signature. For a need that isn't met,
+   an archive is looked for beside the one named, or in the repository's index if a name was given.
+   Put them in order, needs first.
    Refuse, with every reason at once: a need not met, a circle, an update that an installed package's
    `needs` doesn't allow, a `bin` name that is a built-in's, or that another package or file has.
    An older version, or the same one, needs `-f`.
-2. **Unpack** into `apps/.new`, private to whoever installs, with `files/extract.h`.
+2. **Unpack** into `apps/.new`, private to whoever installs, with `files/extract.h`,
+   checking each file against `PKG`.
 3. **Put in place** by renames: the old `apps/<name>` to `apps/.old`, the new one in, then the pages,
    then the launchers. Delete `.old`.
 
@@ -106,15 +120,53 @@ pkg info <name>|<archive>        PKG, and for an archive what is missing
 **Remove:** refused while an installed package needs it. Launchers go first, then pages, then the
 directory. What it needed stays.
 
-## 6. What it doesn't do
+## 6. Downloads
 
-- **No downloads.** `fetch` gets an archive. An index at a URL can come later without changing the
-  package: it would only find archives for step 1.
-- **No signatures.** Root decides what to trust, as with `tar xf` today. They belong with downloads.
+- **The repository** is a directory at an `https://` URL: a file `index` and the archives beside it.
+  Built in: `https://raw.githubusercontent.com/j3m7/sos-apps/packages/`, a branch that holds only
+  those. The built-in TLS roots reach that host: `man install` uses it. It serves public repositories
+  only without a login.
+- **Another one:** its URL in `/var/conf/pkg/source`, root's. One repository at a time.
+- **`index`** has a block per archive: `name`, `version`, `about`, `needs`, `board`, `archive` (the file
+  name) and `size`. Up to 64 KB.
+- **The index is a hint, not trusted.** It says what to fetch. Everything it said is read again from
+  the signed `PKG`, and a name or version that differs is refused. So it isn't signed. What a
+  dishonest server could still do is hide an update or offer an older signed version; an older one
+  doesn't replace a newer without `-f`.
+- **Downloads go to `apps/.new`** and are deleted after the install. No redirects.
+- An archive's name holds its version, and a published one is never changed. A fix is a new version.
+- **What would be downloaded** is listed with sizes before it starts.
+
+## 7. Signatures and trusted keys
+
+- **The signature is OpenSSH's** (SSHSIG, `ssh-keygen -Y sign -n sos-package`), over `PKG`. The tools
+  to make a key, protect it with a passphrase, sign and check are on every computer, and the release tags
+  are signed this way already. The name `sos-package` in it keeps a signature made for
+  something else, such as a git commit, from passing for a package's.
+- **Ed25519 keys and SHA-512 only.** Both are in the firmware for SSH.
+- **`PKG` holds the hashes,** so one short check at the start covers every file. The package stays
+  one file, and works from a card with no network.
+- **The trusted keys are `/var/conf/pkg/keys`,** a line each as in `authorized_keys`:
+  `ssh-ed25519 AAAA... <name>`. `/var/conf` is root's, so only root adds one, with `pkg key add` or an
+  editor. Users' installs use the same keys. A line that can't be read is skipped and named by `pkg key`.
+- **No hash of that file is kept in the configuration,** unlike the TLS roots'. Whoever can change it
+  behind SOS's back, with the card in a PC, can change `/var/apps` as easily.
+- **No key is built in.** A new card trusts nobody until `pkg key add`; `just provision-files` can
+  copy the file.
+- **`--unsigned`** takes an archive on the card with no signature, or one by an unknown key, and says
+  so. It is for one's own apps while writing them. It gives nothing `tar xf` doesn't. A signature
+  that is there and wrong, or a file that doesn't match its hash, is refused even then.
+- **`pkg list` marks** what was installed unsigned or by a key no longer trusted. Removing a key
+  doesn't remove its packages.
+- **The signing key** should be one of its own, not the release key, and stays on the user's computer.
+
+## 8. What it doesn't do
+
+- **No signed index, no key expiry, no revocation list:** removing a key is by hand.
 - **No upper version limits, alternatives, or removal of unused packages.**
-- **No `pkg pack` on the board** at first: a script in `sos-apps` makes the archives.
+- **No `pkg pack` on the board** at first: a script in `sos-apps` makes, signs and lists the archives.
 
-## 7. The apps there are
+## 9. The apps there are
 
 | Package | Needs |
 |---|---|
@@ -130,22 +182,25 @@ directory. What it needed stays.
   would be a circle.
 - A native program is a package too: the program in `bin`, its other files in `apps/<name>`.
 
-## 8. Cost
+## 10. Cost
 
 - **Memory:** nothing while idle. A run holds what `tar x` holds, and takes the same one-at-a-time turn
   (`files/bigjob.h`). The parsed `PKG` files come on top, at most 32 packages a run.
 - **Flash:** to be measured. The unpacking is there already.
 
-## 9. Tests
+## 11. Tests
 
 Host tests only, but for one short board run at the end (an install, an update and a removal, as root
-and as a user): `PKG`'s parser (and a fuzz target), versions, order and circles, each refusal, paths
+and as a user): `PKG`'s parser and the signature reader (each with a fuzz target), signatures made by
+`ssh-keygen`, versions, order and circles, each refusal, paths
 outside §3, and a cut after each write of step 3 for one small package.
 
-## 10. Build plan
+## 12. Build plan
 
-1. **`PKG`, versions and the order:** pure C, no card. Can start at once.
+1. **`PKG`, versions, the order, signatures and keys:** pure C, no card (`src/pkg/`). **Written.**
 2. **`tar`'s reading loop shared:** today it is inside `tar.c`'s job. After the changes to
    `files/extract.c` now in work.
-3. **`pkg` itself,** with `man pkg`.
-4. **In `sos-apps`:** a `PKG` for each app and the script that packs them; `install.sh` goes.
+3. **`pkg` for archives on the card,** with `pkg key` and `man pkg`.
+4. **Downloads:** the index, `install <name>`, `update`, `available`.
+5. **In `sos-apps`:** a `PKG` for each app, the script that packs and signs, the `packages` branch;
+   the repository made public; `install.sh` goes.

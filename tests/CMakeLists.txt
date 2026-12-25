@@ -3039,6 +3039,19 @@ add_test(NAME settab COMMAND test_settab)
 sos_fuzz(setrec ${SOS_ROOT}/src/core/setrec.c ${SOS_ROOT}/src/core/config.c
     ${SOS_ROOT}/src/core/pins.c)
 sos_fuzz(ping ${SOS_ROOT}/src/net/ping_msg.c)
+# src/pkg: packages' PKG files, plans and signatures (docs/design/packages.md).
+if (TARGET wolfcrypt_host)
+    set(PKG_SRC ${SOS_ROOT}/src/pkg/pkgfile.c ${SOS_ROOT}/src/pkg/pkgplan.c ${SOS_ROOT}/src/pkg/sshsig.c
+        ${SOS_ROOT}/src/shell/byname.c ${SOS_ROOT}/src/script/script_opts.c
+        ${SOS_ROOT}/src/man/man_topic.c
+        ${SOS_ROOT}/src/core/config.c ${SOS_ROOT}/src/core/pins.c)
+    add_executable(test_pkg test_pkg.c ${PKG_SRC})
+    target_include_directories(test_pkg PRIVATE ${SOS_ROOT}/src)
+    target_link_libraries(test_pkg PRIVATE wolfcrypt_host)
+    add_test(NAME pkg COMMAND test_pkg)
+    sos_fuzz(pkg ${PKG_SRC})
+    sos_fuzz_use(pkg LINK wolfcrypt_host)
+endif()
 if (TARGET wolfcrypt_host)                          # what anyone can send to the tunnel's port
     sos_fuzz(wg ${SOS_ROOT}/src/net/wg_proto.c)
     sos_fuzz_use(wg LINK wolfcrypt_host)
