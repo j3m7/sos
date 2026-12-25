@@ -172,6 +172,12 @@ typedef enum {
     // A key waits as long as the script asked, or until Ctrl-C, `core1 stop` or the shell going.
     LR_SCREEN,                      // offset: SCRIPT_SCREEN_*, arg: a key's wait in ms, data/len:
                                     // a draw -> data: the size (and keys), result: keys
+    // The mail of the user the script runs as (script_mail.h), answered from the main loop. path:
+    // "<account>[/<folder>]", arg: the folder's UIDVALIDITY.
+    LR_MAIL_LIST,                   // arg 0: any; offset: after this UID -> data/len: records, a page
+    LR_MAIL_MOVE,                   // offset: messages, data/len: their UIDs and the target
+                                    // (script_mail_ask.h) -> once moved, data/len: records {moved,
+                                    // gone, passed}. Ctrl-C before that answers it with an error
 } script_req_type_t;
 
 // LR_WRITE's offset: one write is a first chunk, then continuations, all on core 1 in a row. The

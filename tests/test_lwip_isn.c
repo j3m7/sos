@@ -26,6 +26,7 @@
 #include "pico/platform.h"
 #include "pico/time.h"
 #include "test.h"
+#include "fw_open.h"
 
 // What lwIP needs from the port and from SOS (NO_SYS: no threads, so no locking).
 sys_prot_t sys_arch_protect(void) {
@@ -209,6 +210,7 @@ TEST_MAIN(
     IP4_ADDR(&mask, 255, 255, 255, 0);
     IP4_ADDR(&gw, 192, 168, 1, 1);
     lwip_init();
+    fw_open();
     netif_add(&nif, &me, &mask, &gw, NULL, nif_init, ip4_input);
     netif_set_default(&nif);
     netif_set_up(&nif);

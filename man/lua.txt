@@ -161,7 +161,13 @@ DESCRIPTION
     are left); sos.wifi.scan,
     sos.net.resolve and sos.ping; sos.http.get/post/head/request and
     sos.http.download (into a file) for HTTPS (the response includes how long
-    the request took; redirects only with the redirects option); tables about
+    the request took; redirects only with the redirects option);
+    sos.mail.messages(account [, folder]) (an iterator over the messages of
+    a mail folder on the card: uid, uidvalidity, path, size, seen, flagged,
+    answered) and sos.mail.move(account, folder, uidvalidity, uids, to) (up
+    to 500 at once, to a folder the server has; the next 'mail sync' sends
+    the move), both for the script's user's own mail, so not in a script
+    root starts, and only in images with mail; tables about
     the board: sos.sensors, sos.mem, sos.version (with the release tag and
     commit), sos.reset_reason, sos.glitch, sos.wifi.status and sos.health
     (the self-checks' latest results); sos.dmesg for the system log (with a

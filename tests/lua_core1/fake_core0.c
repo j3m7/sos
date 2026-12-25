@@ -392,6 +392,31 @@ static void serve_http_read(void) {
     gives(n, 0);
 }
 
+// Two pages of two messages; a move's answer.
+static void serve_mail(bool empty) {
+    script_info_t w;
+    script_info_begin(&w, script_job.data, SCRIPT_REQ_DATA);
+    if (script_req.type == LR_MAIL_LIST) {
+        uint32_t after = script_req.offset;
+        script_info_str(&w, "dir", "/var/mail/me/INBOX/cur");
+        script_info_int(&w, "uidvalidity", 7);
+        script_info_int(&w, "next", after < 2 && !empty ? 2 : 0);
+        script_info_open(&w, "messages");
+        for (uint32_t i = 1; i <= 2 && !empty; i++) {
+            char name[16];
+            snprintf(name, sizeof(name), "m%u", (unsigned)(after + i));
+            script_info_open(&w, "");
+            script_info_int(&w, "uid", after + i);
+            script_info_str(&w, "name", name);
+            script_info_close(&w);
+        }
+        script_info_close(&w);
+    } else {
+        script_info_int(&w, "moved", script_req.offset);
+    }
+    info_end(&w);
+}
+
 static void serve_screen(void) {
     uint8_t *d = script_job.data;
     int n = 0;
@@ -455,6 +480,7 @@ static void serve(void) {
             gives((size_t)sprintf((char *)d, "typed %u", answers), 1);
         break;
     case LR_SCREEN: serve_screen(); break;
+    case LR_MAIL_LIST: case LR_MAIL_MOVE: serve_mail(false); break;
     default: break;                         // done, with nothing to say
     }
 }
@@ -529,6 +555,16 @@ static void show(void) {
             bytes(text, script_req.len <= SCRIPT_REQ_DATA ? script_req.len : 0);
         }
         break;
+    case LR_MAIL_LIST:
+        say("MAIL_LIST %.256s uidvalidity %" PRIu32 " after %" PRIu32, p, script_req.arg, script_req.offset);
+        break;
+    case LR_MAIL_MOVE:
+        say("MAIL_MOVE %.256s uidvalidity %" PRIu32 " messages %" PRIu32 " ", p, script_req.arg, script_req.offset);
+        if (script_req.len > SCRIPT_REQ_DATA)
+            broke("a move larger than the payload");
+        else
+            bytes(text, script_req.len);
+        break;
     default:
         say("request %d, which this test doesn't know", (int)script_req.type);
         broke("a request this test doesn't know");
@@ -540,7 +576,8 @@ static void show(void) {
 static bool refused_by_a_stop(void) {
     switch (script_req.type) {
     case LR_SCAN: case LR_RESOLVE: case LR_PING: case LR_HTTP_REQUEST: case LR_HTTP_READ: case LR_HTTP_CLOSE:
-    case LR_STDIN: case LR_INPUT: case LR_SCREEN: return core1_task.stop;
+    case LR_STDIN: case LR_INPUT: case LR_SCREEN: case LR_MAIL_LIST: case LR_MAIL_MOVE:
+        return core1_task.stop;
     default: return false;
     }
 }
@@ -605,8 +642,11 @@ void loop_wake(uint32_t classes) {
         else if (wrong == WRONG_STOP_FAILS)
             fails("interrupted");
         else if (wrong == WRONG_GARBLED && (script_req.type == LR_INFO || script_req.type == LR_SCAN ||
-                                            script_req.type == LR_RESOLVE || script_req.type == LR_PING))
+                                            script_req.type == LR_RESOLVE || script_req.type == LR_PING ||
+                                            script_req.type == LR_MAIL_LIST || script_req.type == LR_MAIL_MOVE))
             memset(script_job.data, 0xee, 40), gives(40, 0);
+        else if (wrong == WRONG_EMPTY && script_req.type == LR_MAIL_LIST)
+            serve_mail(true);               // its table always has a list (script_mail.c)
         else
             memset(script_job.data, 0, SCRIPT_REQ_DATA);
     }

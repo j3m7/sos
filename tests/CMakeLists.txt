@@ -137,9 +137,12 @@ if (PYTHON3_EXE)
     # (permissions.md §8, §14).
     add_test(NAME lint_fixed_creds COMMAND ${PYTHON3_EXE} ${SOS_ROOT}/tools/lint-fixed-creds.py ${SOS_ROOT})
     add_test(NAME lint_fixed_creds_check COMMAND ${SOS_ROOT}/tools/test/lint-fixed-creds-test.sh)
+    # tools/gen_charwidth.py: src/shell/charwidth_table.h is what it generates, compared when this
+    # python3 has the Unicode version the table was made from.
+    add_test(NAME charwidth_table COMMAND ${PYTHON3_EXE} ${SOS_ROOT}/tools/gen_charwidth.py --check)
 else()
     # Said, so a missing interpreter isn't a quietly shorter suite (CI fails on the warning, #551).
-    message(WARNING "python3 not found: the lint_messages, lint_console_only, lint_fs_headers, lint_sd_log and lint_fixed_creds tests are skipped")
+    message(WARNING "python3 not found: the lint_messages, lint_console_only, lint_fs_headers, lint_sd_log, lint_fixed_creds and charwidth_table tests are skipped")
 endif()
 
 # src/ssh/pico-sshd/ringbuffer.c: buffers for all SSH session I/O.
@@ -214,6 +217,7 @@ if (DEFINED PICO_SDK_PATH AND EXISTS ${LWIP_HOST_ROOT}/src/core/tcp_in.c)
     add_test(NAME lwip_tcp_in COMMAND test_lwip_tcp_in)
     # SOF_REUSEADDR on the SSH server's listener (#903): a restart binds through TIME_WAIT.
     add_executable(test_lwip_reuse test_lwip_reuse.c)
+    target_include_directories(test_lwip_reuse PRIVATE ${SOS_ROOT}/src)
     target_link_libraries(test_lwip_reuse PRIVATE lwip_host)
     add_test(NAME lwip_reuse COMMAND test_lwip_reuse)
     # src/net/rxpool.c, lwIP's hooks for what stays in the receive pool.
@@ -1015,6 +1019,14 @@ if (BASH_EXE)
     add_test(NAME lint_printf COMMAND ${BASH_EXE} ${SOS_ROOT}/tools/test/lint-printf-test.sh)
     # tools/lint-keys.sh and the pre-commit hook: no private key committed (#502).
     add_test(NAME lint_keys COMMAND ${BASH_EXE} ${SOS_ROOT}/tools/test/lint-keys-test.sh)
+    # tools/lint-shell.sh and the pre-commit hook: shellcheck on the scripts a commit adds or
+    # changes, whatever their names, and on all of them when its settings change.
+    find_program(SHELLCHECK_EXE shellcheck)
+    if (SHELLCHECK_EXE)
+        add_test(NAME lint_shell COMMAND ${BASH_EXE} ${SOS_ROOT}/tools/test/lint-shell-test.sh)
+    else()
+        message(WARNING "shellcheck not found: the lint_shell test is skipped")
+    endif()
     # cmake/version.cmake against a scratch repository with release tags (issue #658).
     add_test(NAME version_cmake COMMAND ${BASH_EXE} ${SOS_ROOT}/tools/test/version-cmake-test.sh)
     # tools/release/gate.sh: a release is a tag on main whose CI passed (#658).
@@ -2012,6 +2024,7 @@ if (EXISTS ${LUA_ROOT}/lua.h)
     add_executable(test_lua_core1 test_lua_core1.c lua_core1/fake_core0.c ${LUA_CORE1_SRC}
         $<TARGET_OBJECTS:lua_core1_vm> $<TARGET_OBJECTS:lua_core1_coro>
         ${SOS_ROOT}/src/script/script_codec.c ${SOS_ROOT}/src/script/script_http_ask.c
+        ${SOS_ROOT}/src/script/script_mail_ask.c
         ${SOS_ROOT}/src/script/script_info.c ${SOS_ROOT}/src/script/script_opts.c
         ${SOS_ROOT}/src/time/tzrule.c ${SOS_ROOT}/src/time/timeconv.c
         ${SOS_ROOT}/src/core/core1_mem.c ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/lib/tlsf/tlsf.c)
@@ -2860,6 +2873,7 @@ if (TARGET lua_host)                                # sos.json.decode: what HTTP
         set(LUA_SERVICE_SRC ${SOS_ROOT}/src/script/script_host.c ${SOS_ROOT}/src/script/script_held.c
             ${SOS_ROOT}/src/script/script_hash.c ${SOS_ROOT}/src/script/script_http_ask.c ${SOS_ROOT}/src/lua/lua_mem.c
             ${SOS_ROOT}/src/lua/lua_lang.c ${SOS_ROOT}/src/script/script_opts.c ${SOS_ROOT}/src/script/script_rights.c
+            ${SOS_ROOT}/src/script/script_mail_ask.c
             ${SOS_ROOT}/src/script/script_screen_view.c ${SOS_ROOT}/src/edit/screen.c ${SOS_ROOT}/src/core/core1_mem.c
             ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/src/core/loopwake.c ${SOS_ROOT}/src/files/path.c
             ${SOS_ROOT}/src/files/samepath.c ${SOS_ROOT}/src/shell/words.c ${SOS_ROOT}/src/shell/rights.c
@@ -2872,7 +2886,8 @@ if (TARGET lua_host)                                # sos.json.decode: what HTTP
             ${CMAKE_CURRENT_SOURCE_DIR} ${SOS_ROOT}/lib/tlsf LINK lua_host wolfcrypt_host)
         foreach (t replay_lua_bridge fuzz_lua_bridge)
             if (TARGET ${t})
-                target_compile_definitions(${t} PRIVATE LUA_ARENA=1 SOS_HAVE_LUA=1 SOS_HAVE_FILES=1)
+                target_compile_definitions(${t} PRIVATE LUA_ARENA=1 SOS_HAVE_LUA=1 SOS_HAVE_FILES=1
+                    SOS_HAVE_MAIL=1)
             endif()
         endforeach()
     endif()
@@ -3523,6 +3538,22 @@ sos_ext4_twin(test_mailbox)
 sos_ext4_twin(test_mail_reader)
 if (TARGET test_mail_cmd)
     sos_ext4_twin(test_mail_cmd)
+endif()
+# src/script/script_mail.c: sos.mail on core 0, over the mail commands' world; its answers read
+# into a Lua table, as a script gets them.
+if (TARGET test_mail_cmd AND TARGET lua_host)
+    add_executable(test_script_mail test_script_mail.c mail_cmd_stubs.c smtp_fake_server.c
+        mail_fake_server.c ${SOS_ROOT}/src/script/script_mail.c ${SOS_ROOT}/src/script/script_mail_ask.c
+        ${SOS_ROOT}/src/lua/lua_info.c ${SOS_ROOT}/src/lua/lua_mail.c ${SOS_ROOT}/src/script/script_info.c
+        ${SOS_ROOT}/src/shell/question.c ${SOS_ROOT}/src/shell/rights.c ${SOS_ROOT}/src/shell/record.c ${MAIL_ALL_SOURCES} ${SOS_ROOT}/src/time/tzrule.c
+        ${SOS_ROOT}/src/files/stage.c ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/core/heaptag.c
+        ${SOS_ROOT}/src/shell/termtext.c stub_shell_waits.c ${FS_MEM_SRC})
+    target_include_directories(test_script_mail PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs_mail
+        ${SOS_ROOT}/src ${CMAKE_CURRENT_SOURCE_DIR})
+    target_compile_definitions(test_script_mail PRIVATE FS_MEM_ENTRIES=4096)
+    target_link_libraries(test_script_mail PRIVATE wolfcrypt_host lua_host tzshow_host)
+    add_test(NAME script_mail COMMAND test_script_mail)
+    sos_ext4_twin(test_script_mail)
 endif()
 # Each power-cut sweep (one sync's writes, 30 s to 110 s) is its own case, the first sync's in
 # two (its even and odd cuts), beside the rest.

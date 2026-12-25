@@ -53,6 +53,9 @@
 #include "lua/lua_fp.h"
 #include "lua/lua_input.h"
 #include "lua/lua_screen.h"
+#if SOS_HAVE_FILES && SOS_HAVE_MAIL
+#include "lua/lua_mail.h"
+#endif
 #include "lua/lua_mem.h"
 #include "lua/lua_sleep.h"
 #include "net/http.h"
@@ -1700,6 +1703,42 @@ static int l_ping(lua_State *L) {
     return net_request(L, LR_PING, host, (uint32_t)count);
 }
 
+#if SOS_HAVE_FILES && SOS_HAVE_MAIL
+// sos.mail's requests (lua_mail.h).
+static const char *mail_request(lua_State *L, const char *path, uint32_t uidvalidity,
+                                const uint8_t **data, uint32_t *len) {
+    memcpy(script_req.path, path, strlen(path) + 1);    // shorter than SCRIPT_REQ_PATH_MAX
+    script_req.arg = uidvalidity;
+    request();
+    check_cancel(L);
+    *data = script_job.data;
+    *len = script_ans.len;
+    return script_ans.result < 0 ? script_ans.error : NULL;
+}
+
+static const char *mail_page(lua_State *L, const char *path, uint32_t uidvalidity, uint32_t after,
+                             const uint8_t **data, uint32_t *len) {
+    check_cancel(L);
+    script_req.type = LR_MAIL_LIST;
+    script_req.offset = after;
+    return mail_request(L, path, uidvalidity, data, len);
+}
+
+static const char *mail_move(lua_State *L, const char *path, uint32_t uidvalidity, uint32_t *uids,
+                             uint32_t n, const char *to, const uint8_t **data, uint32_t *len) {
+    check_cancel(L);
+    size_t size = script_mail_pack(script_job.data, SCRIPT_REQ_DATA, uids, n, to, &script_req.offset);
+    if (!size)
+        return "not a request to move messages";
+    script_req.type = LR_MAIL_MOVE;
+    script_req.len = (uint32_t)size;
+    return mail_request(L, path, uidvalidity, data, len);
+}
+_Static_assert(SCRIPT_MAIL_ASK_MAX <= SCRIPT_REQ_DATA, "a move must fit in a request");
+
+static const lua_mail_ops_t mail_ops = {mail_page, mail_move};
+#endif
+
 static const luaL_Reg net_lib[] = {
     {"resolve", l_net_resolve}, {NULL, NULL},
 };
@@ -2025,6 +2064,10 @@ static int open_sos(lua_State *L) {
 #if SOS_HAVE_FILES
     luaL_newlib(L, sd_lib);
     lua_setfield(L, -2, "sd");
+#if SOS_HAVE_MAIL
+    lua_mail_push(L, &mail_ops);
+    lua_setfield(L, -2, "mail");
+#endif
 #endif
     luaL_newlib(L, ssh_lib);
     lua_setfield(L, -2, "ssh");
