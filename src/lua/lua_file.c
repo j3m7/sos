@@ -189,15 +189,17 @@ static int f_close(lua_State *L) {
     return 1;
 }
 
-// A <close> variable's end. What couldn't be written is an error, unless there is one already.
+// A <close> variable's end. What couldn't be written is an error, or kept for the end if there is one already.
 static int f_scope_end(lua_State *L) {
     handle_t *h = luaL_checkudata(L, 1, HANDLE);
     bool error = !lua_isnoneornil(L, 2);
     lua_settop(L, 1);
-    if (h->f && f_close(L) == 3 && !error) {
-        lua_pop(L, 1);
+    if (!h->f || f_close(L) != 3)
+        return 0;
+    lua_pop(L, 1);
+    if (!error)
         return lua_error(L);
-    }
+    lua_rawsetp(L, LUA_REGISTRYINDEX, (const void *)&files);      // for lua_file_end(): nobody has heard of it
     return 0;
 }
 
@@ -534,6 +536,11 @@ static int f_seek(lua_State *L) {
     return 1;
 }
 
+bool lua_file_close_lost(lua_State *L) {
+    lua_gc(L, LUA_GCCOLLECT);               // it makes no request
+    return close_lost(L);
+}
+
 // --- io.open -----------------------------------------------------------------------------------------------
 
 static bool flags_of(const char *mode, uint32_t *flags) {
@@ -572,8 +579,7 @@ static int io_open(lua_State *L) {
     lua_rawsetp(L, LUA_REGISTRYINDEX, f);   // before the call: this may run out of memory
     bool ok = call(SOS_CALL_OPEN, flags, 0666, path, strlen(path), &fd, NULL, NULL);
     if (!ok && (fd == SOS_EBUSY || fd == SOS_EMFILE || fd == SOS_ENFILE)) {
-        lua_gc(L, LUA_GCCOLLECT);           // a lost file may be in the way; this makes no request
-        if (close_lost(L))
+        if (lua_file_close_lost(L))         // one may be in the way
             ok = call(SOS_CALL_OPEN, flags, 0666, path, strlen(path), &fd, NULL, NULL);
     }
     if (!ok) {
@@ -612,14 +618,17 @@ void lua_file_push(lua_State *L, void (*stop)(lua_State *L)) {
     luaL_newlib(L, io);
 }
 
-bool lua_file_end(char *why, size_t cap) {
-    bool ok = true;
+bool lua_file_end(lua_State *L, char *why, size_t cap) {
+    bool ok = lua_rawgetp(L, LUA_REGISTRYINDEX, (const void *)&files) != LUA_TSTRING;    // allocates nothing
+    if (!ok)
+        snprintf(why, cap, "%s", lua_tostring(L, -1));
+    lua_pop(L, 1);
     for (file_t *f = files; f; f = f->next) {
         int32_t e;
         const char *w = f->dirty ? put(NULL, f, f->buf, f->len, &e) : NULL;
         f->dirty = false;
         if (w && ok)
-            snprintf(why, cap, "%s: %s", f->name, w);
+            snprintf(why, cap, "a file it left open: %s: %s", f->name, w);
         ok = ok && !w;
     }
     files = NULL;

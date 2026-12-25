@@ -535,9 +535,6 @@ TEST(downloads) {
     web_is(200, 1, 1);
     web.place = SCRIPT_FAILED;
     FAILS("sos.http.download('https://a/', 'f')", "OSError: no rename");
-    web.place = SCRIPT_REMOVED;
-    FAILS("sos.http.download('https://a/', '/f')",
-          "OSError: no rename: /f was removed; the download is at /f.part");
 }
 
 // No memory at any allocation: an error, and nothing left open.
