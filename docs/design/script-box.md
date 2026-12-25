@@ -147,7 +147,14 @@ As built (step 4): the call is `CORE1_USER_CALL_LINE`. The runner sets its mark,
 run with privilege, which may read only what the task can't write), waits for core 0's wake
 between two looks, and takes the mark away. For a task without privilege core 0 takes "waiting
 for a line" from that mark alone (`core1_user_in_line()`); the heartbeat's word for it counts
-for nothing there.
+for nothing there. The stop rule, the health check and the "still stopping" message all go by
+it. And a Ctrl-C at the open prompt of such a script asks for a stop when the script is not
+inside that wait: it still runs the line before, whatever it said of it. An honest prompt is
+then a few instructions from its wait, where a stop does nothing and the next line takes it
+back. Run on a Plus 2 W in a test build (`sos.fault("line")`: the prompt says its line is over
+and runs for 40 s, saying that it waits): its owner's Ctrl-C ended it after the patience, 10.1 s,
+with "ignored a stop for 10 s" in the log; with privilege the same prompt ran on, as it had
+since step 2.
 
 As built (step 3), in `core/core1_user.[ch]`: a kind says that its entry can run without
 privilege (`core1_kind_t.user`; Python's does, Lua's not until step 4), and core 0 decides at
