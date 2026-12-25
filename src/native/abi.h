@@ -20,6 +20,20 @@ enum {
     // 0 to 29: the calls on files and directories (files/openfiles_abi.h).
     // The program itself.
     SOS_CALL_EXIT = 30,                 // status: its low 8 bits. Doesn't return
+    SOS_CALL_ISATTY = 31,               // file: 1 for 0, 1 or 2 when a person is at the other end, else 0
+    SOS_CALL_GETCWD = 32,               // to, bytes: the path's bytes with its zero, or -SOS_ERANGE
+    // Time, in microseconds.
+    SOS_CALL_TIME = 33,                 // to (int64_t): since 1970, UTC; -SOS_EAGAIN: the clock isn't set
+    SOS_CALL_CLOCK = 34,                // to (int64_t): since the board's start; it never goes back
+    SOS_CALL_SLEEP = 35,                // how long: its low word, its high word
+};
+
+// Reading file 0: a pipe's bytes, or a line the person typed, its end included, which a program may take
+// in parts. 0 is the end: Ctrl-D, the pipe's, or nothing to read from. -SOS_EIO: what was piped in failed.
+
+enum {                                  // errors of these calls; the others are the files'
+    SOS_EAGAIN = 11,
+    SOS_ERANGE = 34,
 };
 
 #endif

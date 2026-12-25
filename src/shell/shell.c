@@ -3229,7 +3229,7 @@ static const shell_cmd_t commands[] = {
     {"lua", NULL, lua_command, lua_words, SHELL_PATH | SHELL_STDIN},
 #endif
 #if SOS_HAVE_NATIVE
-    {"native", NULL, native_command, NULL, SHELL_PATH},
+    {"native", NULL, native_command, NULL, SHELL_PATH | SHELL_STDIN},
 #endif
 #if SOS_HAVE_PYTHON
     {"python", NULL, python_command, NULL, SHELL_PATH},

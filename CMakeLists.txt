@@ -351,6 +351,7 @@ set(SOS_SOURCES
     src/core/bgcheck_board.c
     src/core/core1.c
     src/core/core1_tick.c
+    src/core/core1_wait.c
     src/core/core1_regions.c
     src/core/core1_mpu.c
     src/core/core1_stoprule.c

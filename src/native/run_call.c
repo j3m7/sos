@@ -46,6 +46,18 @@ native_look_t native_look(const box_mem_t *mem, uint32_t number, const uint32_t 
     switch (number) {
     case SOS_CALL_EXIT:
         return (native_look_t){ .what = NATIVE_EXIT, .value = (int32_t)(a[0] & 0xff) };
+    case SOS_CALL_ISATTY:
+        return (native_look_t){ .what = NATIVE_TTY, .value = (int32_t)a[0] };
+    case SOS_CALL_GETCWD:
+        return into(mem, by_number(number, cut(a[1]), 0), a[0], a[1]);
+    case SOS_CALL_TIME:
+        return into(mem, by_number(number, 0, 0), a[0], sizeof(int64_t));
+    case SOS_CALL_CLOCK:
+        if (!box_may(mem, a[0], sizeof(int64_t), true))
+            return answer(-SOS_EFAULT);
+        return (native_look_t){ .what = NATIVE_CLOCK, .at = a[0] };
+    case SOS_CALL_SLEEP:
+        return (native_look_t){ .what = NATIVE_SLEEP, .us = (uint64_t)a[1] << 32 | a[0] };
     case SOS_CALL_WRITE:
         if (!box_may(mem, a[1], a[2], false))
             return answer(-SOS_EFAULT);

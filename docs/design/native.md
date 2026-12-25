@@ -2,7 +2,8 @@
 
 Status (2026-12-24): phases 0 to 2 of §9 are done: the compiler was measured on a PC, and the box (§4)
 held in its test on a board, in test builds only. **Phase 3 (§12) is under way:** programs load,
-run, print and exit (§12.7), in builds with `NATIVE` on; files and standard input come next. The note covers the work between the firmware and the user's goal: compiled programs as a kind of core 1
+run, print, use files, read their input, know the time and exit, in builds with `NATIVE` on (§12.7).
+Starting by name comes next. The note covers the work between the firmware and the user's goal: compiled programs as a kind of core 1
 task, and in the end a C compiler on the board that compiles itself. It builds on
 [lua-arena.md](lua-arena.md) (its §13 lists what the two share) and takes the place
 [groups.md](groups.md) §5 kept for a `native` runtime. §10 has the
@@ -182,9 +183,9 @@ its own frame resumed with the runner's privilege.
 | Memory | none: the arena is the program's from the start (§7 on `malloc`) | |
 | Files | `open` (with a mode), `close`, `read`, `write`, `lseek`, `fstat`, `stat`, `access`, `unlink`, `rename`, `mkdir`, `rmdir`, `chmod` | core 0 |
 | Directories | `opendir`, `readdir`, `closedir` | core 0 |
-| Terminal | handles 0, 1 and 2: standard input (a pipe, or a line from the person), output, errors; `isatty` | core 0 |
+| Terminal | handles 0, 1 and 2: standard input (a pipe, or a line from the person), output, errors; `isatty` | core 0; `isatty` runner, told at the start |
 | Time | `time`, `clock` (microseconds since boot), `sleep` | runner; `time` core 0 |
-| Paths | `getcwd`; `realpath` in the library | runner, told at the start |
+| Paths | `getcwd`; `realpath` in the library | core 0 |
 
 **What the compiler calls**, counted while it built itself and the C library: `open`, `close`,
 `read`, `write`, `lseek`, `fcntl`, `isatty`, `stat`, `unlink`, `getdents`, `getcwd`, `getpid` (for
@@ -578,6 +579,15 @@ way to a DMA channel, so what was checked stays as it was.
   as it stops their script. A program started with `&` is a job of its session and ends with it.
 - **Without a stop** a program may run for as long as it likes, and the `core1` health check doesn't warn.
 - **Its output** goes through a ring, as a script's does, and the program waits while it is full.
+- **Its input** is a pipe's bytes, or a line at a time from the person. For a line the shell asks its own
+  question, once everything the program has printed is out, so the line is edited as any other; what the
+  program put in front of it on that row (at most 80 characters, no colours) is the question's text. A
+  program may take a line in parts. Ctrl-D is the end of the input, and one may read on after it. Ctrl-C
+  there ends the program. In a line whose output goes into a pipe there is nobody to ask: that is the end
+  at once. When the shell's own input is over (`ssh -T`), a program that reads on after it was told so is
+  stopped.
+- **Sleeping** is the wait scripts have (`core1_wait_until()`), which needs core 1's tick. The tick is on
+  only while the program sleeps, so that no interrupt comes while its own code runs.
 
 ### 12.5 The other repository
 

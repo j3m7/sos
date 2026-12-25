@@ -9,8 +9,11 @@
 
 #include "hardware/structs/sau.h"
 #include "hardware/sync.h"
+#include "pico/time.h"
 
 #include "core/core1.h"
+#include "core/core1_tick.h"
+#include "core/core1_wait.h"
 
 // load_fix(), alone in its section (load_fix.c), and after it the call it returns to.
 extern const uint8_t __start_native_fix[], __stop_native_fix[];
@@ -103,6 +106,17 @@ static bool ask(native_task_t *t, native_look_t *w) {
     return true;
 }
 
+void native_tick(void) {}
+
+// The tick is on only for this: while the program itself runs, no interrupt comes to core 1.
+static bool nap(uint64_t us) {
+    uint64_t now = time_us_64(), until = us < UINT64_MAX - now ? now + us : UINT64_MAX;
+    core1_tick_resume();
+    bool came = core1_wait_until(until);
+    core1_tick_stop();
+    return came;
+}
+
 // Registers for a start at `entry` with the stack at `top`: all zero but `a`, lr and r9.
 static void begin(native_task_t *t, uint32_t entry, uint32_t top, uint32_t back, const uint32_t a[3],
                   uint32_t r9) {
@@ -181,13 +195,32 @@ static native_end_t run(native_task_t *t) {
             t->status = w.value;
             return NATIVE_EXITED;
         }
-        if (w.what == NATIVE_PRINT) {
-            if (!print(t, (const char *)(uintptr_t)w.at, w.len))
-                return NATIVE_STOPPED;
+        bool stopped = false;
+        switch (w.what) {
+        case NATIVE_PRINT:
+            stopped = !print(t, (const char *)(uintptr_t)w.at, w.len);
             w.value = (int32_t)w.len;
-        } else if (w.what == NATIVE_ASK && !ask(t, &w)) {
-            return NATIVE_STOPPED;
+            break;
+        case NATIVE_ASK:
+            stopped = !ask(t, &w);
+            break;
+        case NATIVE_TTY:
+            w.value = (uint32_t)w.value < 3 && t->tty[w.value];
+            break;
+        case NATIVE_CLOCK: {
+            int64_t now = (int64_t)time_us_64();
+            memcpy((void *)(uintptr_t)w.at, &now, sizeof now);
+            break;
         }
+        case NATIVE_SLEEP:
+            stopped = !nap(w.us);
+            break;
+        case NATIVE_ANSWER:
+        case NATIVE_EXIT:
+            break;
+        }
+        if (stopped)
+            return NATIVE_STOPPED;
         // All of it again: the program may have had the answer put over it, for a pc and xPSR of its choice.
         was[0] = (uint32_t)w.value;
         memcpy(frame, was, sizeof was);
@@ -196,5 +229,6 @@ static native_end_t run(native_task_t *t) {
 
 void native_entry(void *task) {
     native_task_t *t = task;
+    core1_tick_stop();                  // the runner has just started it: see nap()
     t->end = run(t);
 }
