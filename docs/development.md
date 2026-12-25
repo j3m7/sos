@@ -18,7 +18,7 @@ submodules and point the build at them in `local.cmake`:
 ```sh
 cd <deps-dir>
 git clone --depth 1 -b 2.3.1 --recurse-submodules --shallow-submodules https://github.com/raspberrypi/pico-sdk.git
-git clone --depth 1 -b v5.9.4-stable https://github.com/wolfSSL/wolfssl.git
+git clone --depth 1 -b v5.9.6-stable https://github.com/wolfSSL/wolfssl.git
 git clone --depth 1 -b v1.6.0-stable https://github.com/wolfSSL/wolfssh.git
 git clone --depth 1 -b v5.5.1 https://github.com/lua/lua.git
 git clone https://github.com/madler/zlib.git      # then check out the commit the submodule pins

@@ -1,5 +1,4 @@
-SOS's own change to wolfSSL v5.9.4-stable (not an upstream commit), applied to internal.c after
-wolfssl-internal-keyupdate.patch.
+SOS's own change to wolfSSL v5.9.6-stable (not an upstream commit), applied to internal.c.
 
 What it changes: a TLS 1.2 client refuses a ServerKeyExchange whose ECDHE curve it did not offer
 in supported_groups (ECC_CURVE_ERROR), before any work on that curve. Upstream's
@@ -13,7 +12,7 @@ Drop this once wolfSSL checks the curve itself.
 
 --- src/internal.c
 +++ src/internal.c
-@@ -36366,6 +36366,12 @@
+@@ -40455,6 +40455,12 @@
      if ((curveOid = CheckCurveId(b)) < 0) {
          return ECC_CURVE_ERROR;
      }

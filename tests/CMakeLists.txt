@@ -1910,7 +1910,7 @@ if (EXISTS ${WOLFSSL_ROOT}/wolfcrypt/src/aes.c AND EXISTS ${WOLFSSH_ROOT}/src/in
             ${CMAKE_CURRENT_SOURCE_DIR}/stubs/lwip_fake ${SOS_ROOT}/src ${SOS_ROOT}/src/ssh/pico-sshd/include)
         target_link_libraries(test_tls_conn PRIVATE wolfssl_host OpenSSL::SSL OpenSSL::Crypto)
         add_test(NAME tls_conn COMMAND test_tls_conn)
-        # KeyUpdate requests while the client can't send (wolfssl-*-keyupdate.patch).
+        # KeyUpdate requests while the client can't send.
         add_executable(test_tls_keyupdate test_tls_keyupdate.c tls_yield_server.c)
         target_link_libraries(test_tls_keyupdate PRIVATE wolfssl_host OpenSSL::SSL OpenSSL::Crypto)
         add_test(NAME tls_keyupdate COMMAND test_tls_keyupdate)
