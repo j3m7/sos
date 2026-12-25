@@ -1,8 +1,8 @@
 # A filter for incoming traffic: design note
 
 Status (2026-12-24): the design is agreed with the user (§8) and was reviewed against the code.
-The filter and the `fw` command are built, and its rules are saved (§9). It is a general part of the network code, for every interface. Its companion is
-[routing.md](routing.md).
+The filter and the `fw` command are built, and the rules are saved (§9). It is a general part of the
+network code, for every interface. Its companion is [routing.md](routing.md).
 
 ## 1. What it is for
 
