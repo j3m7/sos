@@ -340,6 +340,15 @@ TEST(a_session_ended_by_root_is_not_kept_or_taken_over) {
     sshd_poll();
     CHECK(slot_shell[2] == bob);                // not the one that ended
     CHECK_EQ(detach_count(), 0);
+
+    reset();                                    // bob's own session is ended as he attaches to d1:
+    bob_detached();                             // d1 isn't what root named, and stays
+    bob = login(2, key_a, sizeof(key_a), bob_uid);
+    attach_request[2] = 1;
+    bob->ended = true;
+    session_attach(2, &sessions[2]);
+    CHECK(slot_shell[2] == bob);
+    CHECK_EQ(detach_count(), 1);
 }
 
 TEST(what_logout_cannot_end_it_says) {

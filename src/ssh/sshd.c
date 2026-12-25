@@ -824,6 +824,8 @@ static void session_attach(unsigned i, ssh_session_t *ss) {
     int req = attach_request[i];
     attach_request[i] = 0;
     ssh_shell_t *self = slot_shell[i];
+    if (self->ended)                        // root ends this session next pass: it takes none along
+        return;
     ssh_shell_t *t = NULL;
     unsigned k = 0;
     if (req > 0) {
