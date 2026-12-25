@@ -538,9 +538,10 @@ add_executable(test_core1_stoprule test_core1_stoprule.c ${SOS_ROOT}/src/core/co
 target_include_directories(test_core1_stoprule PRIVATE ${SOS_ROOT}/src)
 add_test(NAME core1_stoprule COMMAND test_core1_stoprule)
 
-# src/native/box_check.c: a native program's MPU table, addresses and frames (native.md §4, §5).
+# src/native/box_check.c and src/core/core1_box_frame.c: a native program's MPU table and addresses, and
+# the frame a call leaves (native.md §4, §5).
 add_executable(test_box_check test_box_check.c ${SOS_ROOT}/src/native/box_check.c
-    ${SOS_ROOT}/src/core/core1_regions.c)
+    ${SOS_ROOT}/src/core/core1_box_frame.c ${SOS_ROOT}/src/core/core1_regions.c)
 target_include_directories(test_box_check PRIVATE ${SOS_ROOT}/src)
 add_test(NAME box_check COMMAND test_box_check)
 
@@ -571,6 +572,7 @@ add_test(NAME native_run COMMAND test_native_run)
 # src/native/run_core1.c, core 1's side whole, with the code region read-only as the MPU has it (needs Linux's mmap).
 add_executable(test_native_core1 test_native_core1.c ${SOS_ROOT}/src/native/run_core1.c ${SOS_ROOT}/src/native/run_call.c
     ${SOS_ROOT}/src/native/load.c ${SOS_ROOT}/src/native/load_fix.c ${SOS_ROOT}/src/native/box_check.c
+    ${SOS_ROOT}/src/core/core1_box_frame.c ${SOS_ROOT}/src/core/core1_box_sau.c
     ${SOS_ROOT}/src/core/core1_regions.c ${SOS_ROOT}/src/core/core1_wait.c)
 target_include_directories(test_native_core1 PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/native_core1/include ${SOS_ROOT}/src)
 target_compile_definitions(test_native_core1 PRIVATE NATIVE_DATA="${CMAKE_CURRENT_SOURCE_DIR}/data/native")

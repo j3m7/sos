@@ -3,8 +3,8 @@
 //
 // The chip's own locks behind the box (docs/design/native.md §4), looked at before every program. Core 0.
 
-#ifndef SOS_BOX_CHIP_H
-#define SOS_BOX_CHIP_H
+#ifndef SOS_CORE1_BOX_CHIP_H
+#define SOS_CORE1_BOX_CHIP_H
 
 #include <stdbool.h>
 
