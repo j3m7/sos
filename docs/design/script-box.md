@@ -87,9 +87,10 @@ The regions are a list of what is allowed. An address in none of them faults.
 | 4 | the script's SRAM block | read, write |
 | 5 | the arena in PSRAM; none with `-s` | read, write |
 
-Six of the eight regions, five for an SRAM script. Nothing is both writable and executable.
-As built, region 1 is two regions, seven in all: the code placed in RAM (read, execute), then
-the statics a script reads (read only, with a 32-byte edge between, `__core1_reads_data`).
+Nothing is both writable and executable. As built, region 1 is two regions: the code placed
+in RAM (read, execute), then the statics a script reads (read only, with a 32-byte edge
+between, `__core1_reads_data`). That makes seven of the eight regions, six for a script
+without an arena of its own.
 Core 0 writes bytes of the script's own choosing into those statics, a path or a line typed
 to it, and they must not be something it can run.
 
@@ -236,7 +237,8 @@ polls a flag.
 
   As built (step 1): the span is the start of `.data` on the Plus 2 W, from
   `__core1_reads_start` to `__core1_reads_end`, both on a 32-byte boundary
-  (`config/ld/plus2w/section_default_data.incl`). First all the code that runs from RAM, the
+  (`config/ld/plus2w/section_default_data.incl`; since step 3 with a third boundary where the
+  code ends, and a region for each part, §3). First all the code that runs from RAM, the
   SDK's and the hot code's alike, about 8.4 KB: it is code of the image like any in flash.
   Then the statics marked `CORE1_READS` (`core/core1_statics.h`), 1.4 KB: the job, the answer,
   the output ring's read index, the task's state and memory record, the stack guard's value.
@@ -431,8 +433,8 @@ Each is a PR of its own. No step needs a soak; the board runs are short.
 - The size of the privileged part of the stack with a fault inside a tick. Without a tick
   (step 3) it is 448 of 4096 bytes.
 - How long a Python sleep is. Its task has no tick, so no alarm of its own ends a sleep: it
-  ends at the next event on the board, which is soon while a login is busy and may be up to
-  0.1 s later when the board is idle. That is so on main too, with and without privilege, and
+  ends at the next event on the board, which is soon while a login is busy (50 sleeps of 10 ms
+  took 0.56 s both ways) and may be up to 0.1 s later when the board is idle. That is so on main too, with and without privilege, and
   is left for the step that brings the tick; the sleep call is where it would be mended.
 - Step 3 ran Python's cases once, on one board, with short scripts: no long run, no script in
   the background, no two logins running scripts in turn, no Python app. Nothing of Lua runs
