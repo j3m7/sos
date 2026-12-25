@@ -16,8 +16,15 @@
 // job, SFTP and the log writer; the rule dates from FatFs's lock table of 16), so the walk keeps
 // at most WALK_OPEN of them open. Going deeper
 // closes the outermost open level; coming back to it opens it again and reads past the entries it
-// already gave, one per call (docs/design/archives.md §6.7 has the same rule for `tar c`). The
-// depth is bounded only by the path: WALK_PATH_LEN, as the file commands' PATH_LEN.
+// already gave, one per call (docs/design/archives.md §6.7 has the same rule for `tar c`).
+//
+// How far it reaches (#1427): an entry whose absolute path is up to 511 bytes (WALK_PATH_LEN with
+// its NUL: the file layer's own longest, FS_EXT4_PATH_MAX), whatever the commands take as a typed
+// path (255 bytes; a tree gets longer paths when a directory in it is renamed or moved deeper).
+// And WALK_LEVELS directories deep, the start counted: the level records are most of the walk's
+// size, so the depth has a limit of its own, which short names meet before the path's
+// ("/t/a/a/a/..."). An entry past either is given as a WALK_ERROR, left alone, and the walk goes
+// on.
 //
 // Changing the tree while walking it: the caller may delete the entry it was just given (a file
 // at WALK_FILE, a directory at its WALK_LEAVE) and must then call walk_removed(), so that a level
@@ -52,13 +59,18 @@
 
 #include "fs/fs.h"
 
-#define WALK_PATH_LEN 256               // absolute paths on the card, '\0' included
-#define WALK_LEVELS   (WALK_PATH_LEN / 2)   // "/x" per level: deeper doesn't fit the path
+#define WALK_PATH_LEN 512               // absolute paths on the card, '\0' included
+#define WALK_LEVELS   128               // directories being walked at once: the start, and 127
+                                        // levels below it
 #define WALK_OPEN     4                 // directories open at a time
 
-// walk_next()'s error beyond the layer's codes (fs_err_t): a name that doesn't fit WALK_PATH_LEN
-// after its directory's path (walk_path() is the directory; the fs_stat_t the entry).
+// walk_next()'s errors beyond the layer's codes (fs_err_t), worded by walk_strerror():
+// a name that doesn't fit WALK_PATH_LEN after its directory's path (walk_path() is the directory;
+// the fs_stat_t the entry),
 #define WALK_TOO_LONG 100
+// and a directory WALK_LEVELS below the start (the 129th counting the start): not entered,
+// nothing in it given (walk_path() is the directory, the fs_stat_t its own).
+#define WALK_TOO_DEEP 101
 
 typedef enum {
     WALK_FILE,      // a file: walk_path(), its fs_stat_t (anything not a directory: a link,
@@ -67,10 +79,11 @@ typedef enum {
                     // path's from fs_stat(); "/" isn't looked up: zeroed but for FS_KIND_DIR)
     WALK_LEAVE,     // that directory's entries are all given: walk_path() is it again, its
                     // handle closed (it may be deleted now). No fs_stat_t.
-    WALK_ERROR,     // *err (fs_err_t or WALK_TOO_LONG): walk_path() couldn't be opened, read or
-                    // named. A directory that fails gets no WALK_LEAVE: its entries not given are
-                    // skipped, and the walk goes on with the next entry of its parent. The start
-                    // path missing is an error too (FS_NOENT or FS_NOPATH), then WALK_END.
+    WALK_ERROR,     // *err (fs_err_t, WALK_TOO_LONG or WALK_TOO_DEEP): walk_path() couldn't be
+                    // opened, read, named or entered. A directory that fails gets no
+                    // WALK_LEAVE: its entries not given are skipped, and the walk goes on with
+                    // the next entry of its parent. The start path missing is an error too
+                    // (FS_NOENT or FS_NOPATH), then WALK_END.
     WALK_MORE,      // a step taken with nothing to give (an entry read past, ".", ".."): call
                     // again
     WALK_END,       // all done (walk_stop() still due)
@@ -105,8 +118,13 @@ walk_event_t walk_next(walk_t *w, fs_stat_t *st, int *err);
 // The entry walk_next() just gave: its absolute path. Valid until the next walk_next().
 const char *walk_path(const walk_t *w);
 
-// Directories entered and not yet left (0 before the start and after the end).
+// Directories entered and not yet left (0 before the start and after the end; WALK_LEVELS at
+// most).
 int walk_depth(const walk_t *w);
+
+// The words for a WALK_ERROR's *err: "path too long", "too many directories deep", else the
+// layer's own (fs_strerror()).
+const char *walk_strerror(int err);
 
 // Right after a WALK_ENTER: the directory's recorded size, from its open handle (fs_dir_size():
 // the blocks it holds). 0 for the root and at any other time.

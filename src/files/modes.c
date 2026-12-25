@@ -26,11 +26,14 @@
 #include "files/sdcard.h"
 #include "files/walk.h"
 
-#define PATH_LEN  WALK_PATH_LEN
+#define PATH_LEN  256           // a typed path, resolved: up to 255 bytes, and its NUL. -R's walk
+                                // below it reaches further (WALK_PATH_LEN, #1427).
 #define ARGS_MAX  8             // paths per command
 #define STEP_US   20000         // work per job step before letting the main loop run
 #define STEP_MAX  64            // and at most this many walk steps
-#define LINE_MAX  (PATH_LEN + 96)
+#define LINE_MAX  (WALK_PATH_LEN + 256 + 96)    // a message at most: a walked directory, a name
+                                                // (255 bytes), why
+_Static_assert(LINE_MAX <= SHELL_ROOM_MAX, "an output offers that much when it is empty");
 #define SPEC_MAX  32
 #define CHMOD_USAGE "chmod [-R] <mode> <path>..."
 #define CHOWN_USAGE "chown [-R] <user>[:<group>] <path>..."
@@ -203,6 +206,14 @@ static void say(shell_t *sh, const modes_job_t *j, const char *path, const char 
     files_say(sh, true, cmd_of(j), ": ", path, ": ", why, NULL);
 }
 
+// "<cmd>: <dir>/<name>: <why>", for a name the walk couldn't join to its directory. Not inlined:
+// the longer call's words are on the stack only while it runs, not in modes_step()'s frame.
+static __attribute__((noinline)) void say_entry(shell_t *sh, const modes_job_t *j,
+                                                const char *dir, const char *name,
+                                                const char *why) {
+    files_say(sh, true, cmd_of(j), ": ", dir, "/", name, ": ", why, NULL);
+}
+
 // The words for a refusal: the layer's FS_ACCES is a directory on the way that can't be entered, or
 // the owner's: only the owner and root change a mode, and only root an owner.
 static const char *why_not(const modes_job_t *j, fs_err_t err) {
@@ -320,9 +331,10 @@ static bool modes_step(shell_t *sh, void *arg, bool cancel) {
         case WALK_ERROR:
             if (depth == 0)
                 say(sh, j, j->arg[j->cur], fs_strerror((fs_err_t)err));
-            else
-                say(sh, j, walk_path(&j->walk),
-                    err == WALK_TOO_LONG ? "path too long" : fs_strerror((fs_err_t)err));
+            else if (err == WALK_TOO_LONG)      // the name after its directory, as rm and du say it
+                say_entry(sh, j, walk_path(&j->walk), st.name, walk_strerror(err));
+            else                                // (too deep: the directory, left as it was)
+                say(sh, j, walk_path(&j->walk), walk_strerror(err));
             j->failed = true;
             break;
         case WALK_LEAVE:

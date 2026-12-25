@@ -56,6 +56,10 @@ typedef struct {
     uint32_t locals, datas, region;     // for load_fixes()
 } load_t;
 
+// The arena for a program that says how much heap it needs (the header's field, `cc -heap-size=N`): 0 when
+// it doesn't, or isn't a program; `most` at most. `routine` and `args` as for load_layout().
+uint32_t load_wish(const uint8_t head[LOAD_HEAD], uint32_t routine, uint32_t args, uint32_t most);
+
 // Where the architecture section is, 0 when `head` isn't a program's this firmware can run (*why).
 uint32_t load_arch_at(const uint8_t head[LOAD_HEAD], uint64_t file, const char **why);
 
