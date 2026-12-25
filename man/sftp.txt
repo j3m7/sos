@@ -1,0 +1,35 @@
+NAME
+    sftp - look around on another machine and copy files, from a prompt
+
+SYNOPSIS
+    sftp [-P <port>] [<user>@]<host>[:<dir>]
+
+DESCRIPTION
+    Logs in as 'ssh' does and shows a prompt, 'sftp>'. Put quotes around a
+    name with spaces.
+
+    ls [-l] [<dir>]          what is there. -l adds sizes, dates and names
+                             that start with a dot. At most 2000 entries,
+                             hidden ones counted.
+    cd <dir>                 go to a directory there
+    pwd                      say which one it is
+    lcd <dir>                go to a directory on the card, for this prompt
+    lpwd                     say which one it is
+    get [-f] <file> [<to>]   copy a file to the card. -f replaces one there
+    put <file> [<to>]        copy a file from the card, replacing one there
+    mkdir <dir>              make a directory there
+    rmdir <dir>              remove an empty one
+    rm <file>                remove a file there
+    rename <old> <new>       rename or move something there
+    help                     this list
+    bye                      the end; exit, quit and Ctrl-D do the same
+
+    Ctrl-C ends it too, also during a copy. Files are copied as 'scp' does.
+    It needs a terminal: use 'scp' in scripts and cron.
+
+    The board makes one SSH connection at a time, so 'ssh' and 'scp' in
+    another session wait until this one has ended. A prompt nobody has used
+    for 5 minutes can be taken over by them.
+
+SEE ALSO
+    scp, ssh, ssh-keygen

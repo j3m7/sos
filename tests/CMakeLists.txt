@@ -1391,6 +1391,15 @@ add_executable(test_ssh_detach ${SOS_ROOT}/src/shell/rights.c test_ssh_detach.c 
     ${SOS_ROOT}/src/shell/keys.c ${SOS_ROOT}/src/shell/termtext.c)
 target_include_directories(test_ssh_detach PRIVATE ${SOS_ROOT}/src)
 add_test(NAME ssh_detach COMMAND test_ssh_detach)
+# src/ssh/sshc_shell.c: an interactive session to another machine, in the real shell, detached and
+# behind the console's lock; the connection is faked.
+add_executable(test_sshc_tty ${SOS_ROOT}/src/shell/rights.c test_sshc_tty.c stub_version.c ${SOS_ROOT}/src/core/version_text.c ${SOS_ROOT}/src/ssh/detach.c
+    ${SOS_ROOT}/src/ssh/sshc_shell.c ${SOS_ROOT}/src/ssh/sshc_term.c ${SOS_ROOT}/src/shell/console_hold.c
+    ${SOS_ROOT}/src/shell/shell_core.c ${SOS_ROOT}/src/core/meter.c ${SOS_ROOT}/src/core/loopwake.c stub_glob_fs.c ${SOS_ROOT}/src/shell/globexp.c ${SOS_ROOT}/src/shell/glob.c ${SOS_ROOT}/src/shell/holdbuf.c ${SOS_ROOT}/src/files/bigjob.c ${SOS_ROOT}/src/shell/fileform.c ${SOS_ROOT}/src/core/log.c ${SOS_ROOT}/src/shell/lineedit.c ${SOS_ROOT}/src/shell/pipe.c ${SOS_ROOT}/src/shell/words.c
+    ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/src/shell/complete.c ${SOS_ROOT}/src/shell/charwidth.c
+    ${SOS_ROOT}/src/shell/keys.c ${SOS_ROOT}/src/shell/termtext.c)
+target_include_directories(test_sshc_tty PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
+add_test(NAME sshc_tty COMMAND test_sshc_tty)
 # And over a PSRAM pool (core/psheap.c over a buffer, psram.md §7 phase 3, #1164): the same cases
 # with the ring in the pool, then that it lands there and a full pool's fallback to SRAM.
 add_executable(test_ssh_detach_psram test_ssh_detach.c ${SOS_ROOT}/src/shell/rights.c stub_version.c ${SOS_ROOT}/src/core/version_text.c ${SOS_ROOT}/src/ssh/detach.c
@@ -1710,6 +1719,50 @@ if (EXISTS ${WOLFSSL_ROOT}/wolfcrypt/src/aes.c AND EXISTS ${WOLFSSH_ROOT}/src/in
     target_link_libraries(test_wolfssh_host PRIVATE wolfssh_host)
     add_test(NAME wolfssh_host COMMAND test_wolfssh_host)
 
+    # The SSH client (docs/design/ssh-client.md): its plain parts, and its connection against
+    # wolfSSH's server and OpenSSH's sshd (tests/sshc_rig.h; skipped without one).
+    set(SSHC_CORE_SRC ${SOS_ROOT}/src/core/seal.c ${SOS_ROOT}/src/core/keyprov.c
+        ${SOS_ROOT}/src/core/config.c ${SOS_ROOT}/src/core/pins.c)
+    set(SSHC_KEY_SRC ${SOS_ROOT}/src/ssh/sshc_target.c ${SOS_ROOT}/src/ssh/sshc_known.c
+        ${SOS_ROOT}/src/ssh/sshc_key.c ${SSHC_CORE_SRC})
+    set(SSHC_SRC ${SSHC_KEY_SRC} ${SOS_ROOT}/src/ssh/sshc.c ${SOS_ROOT}/src/core/heaptag.c
+        ${CMAKE_CURRENT_SOURCE_DIR}/sshc_rig.c)
+    add_executable(test_sshc_known test_sshc_known.c ${SSHC_KEY_SRC})
+    target_include_directories(test_sshc_known PRIVATE ${SOS_ROOT}/src)
+    target_link_libraries(test_sshc_known PRIVATE wolfssl_host)
+    add_test(NAME sshc_known COMMAND test_sshc_known)
+
+    add_executable(test_sshc_term test_sshc_term.c ${SOS_ROOT}/src/ssh/sshc_term.c
+        ${SOS_ROOT}/src/shell/termtext.c)
+    target_include_directories(test_sshc_term PRIVATE ${SOS_ROOT}/src)
+    add_test(NAME sshc_term COMMAND test_sshc_term)
+    foreach (t sshc sshc_openssh)
+        add_executable(test_${t} test_sshc.c ${SSHC_SRC})
+        target_include_directories(test_${t} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs
+            ${SOS_ROOT}/src)
+        target_link_libraries(test_${t} PRIVATE wolfssh_host)
+        add_test(NAME ${t} COMMAND test_${t})
+    endforeach()
+    target_compile_definitions(test_sshc_openssh PRIVATE SSHC_OPENSSH)
+    add_executable(test_sshc_cmd test_sshc_cmd.c ${SOS_ROOT}/src/ssh/sshc.c
+        ${SOS_ROOT}/src/ssh/sshc_cmd.c ${SOS_ROOT}/src/ssh/sshc_run.c
+        ${SOS_ROOT}/src/ssh/sshc_files.c ${SOS_ROOT}/src/ssh/sshc_keybase.c
+        ${SOS_ROOT}/src/mail/mailkey.c ${SOS_ROOT}/src/mail/mailseal.c
+        ${SOS_ROOT}/src/mail/account.c ${SOS_ROOT}/src/mail/draft.c
+        ${SOS_ROOT}/src/ssh/sshc_shell.c ${SOS_ROOT}/src/ssh/sshc_term.c
+        ${SOS_ROOT}/src/shell/termtext.c
+        ${SOS_ROOT}/src/ssh/sftpc.c ${SOS_ROOT}/src/ssh/sftpc_cmd.c ${SOS_ROOT}/src/shell/words.c
+        ${SOS_ROOT}/src/shell/progline.c ${SOS_ROOT}/src/shell/charwidth.c
+        ${SOS_ROOT}/src/net/fetchline.c
+        ${SSHC_KEY_SRC} ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/src/files/path.c
+        ${SOS_ROOT}/src/core/loopwake.c ${SOS_ROOT}/src/shell/rights.c
+        ${CMAKE_CURRENT_SOURCE_DIR}/sshc_rig.c ${FS_MEM_SRC})
+    target_include_directories(test_sshc_cmd PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs
+        ${SOS_ROOT}/src)
+    target_link_libraries(test_sshc_cmd PRIVATE wolfssh_host)
+    add_test(NAME sshc_cmd COMMAND test_sshc_cmd)
+    set_tests_properties(sshc_openssh PROPERTIES SKIP_RETURN_CODE 77)
+
     # `tls roots add`'s building blocks (docs/design/tls-roots-add.md §11 phase 1):
     # src/tls/certcheck.c, certchain.c and trust.c with the firmware's wolfSSL, over the
     # certificates in tests/data/certs (tools/make-cert-fixtures.sh).
@@ -2004,6 +2057,7 @@ if (EXISTS ${LUA_ROOT}/lua.h)
     add_executable(test_lua_core1 test_lua_core1.c lua_core1/fake_core0.c ${LUA_CORE1_SRC}
         $<TARGET_OBJECTS:lua_core1_vm> $<TARGET_OBJECTS:lua_core1_coro>
         ${SOS_ROOT}/src/script/script_codec.c ${SOS_ROOT}/src/script/script_http_ask.c
+        ${SOS_ROOT}/src/script/script_mail_ask.c
         ${SOS_ROOT}/src/script/script_info.c ${SOS_ROOT}/src/script/script_opts.c
         ${SOS_ROOT}/src/time/tzrule.c ${SOS_ROOT}/src/time/timeconv.c
         ${SOS_ROOT}/src/core/core1_mem.c ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/lib/tlsf/tlsf.c)
@@ -2852,6 +2906,7 @@ if (TARGET lua_host)                                # sos.json.decode: what HTTP
         set(LUA_SERVICE_SRC ${SOS_ROOT}/src/script/script_host.c ${SOS_ROOT}/src/script/script_held.c
             ${SOS_ROOT}/src/script/script_hash.c ${SOS_ROOT}/src/script/script_http_ask.c ${SOS_ROOT}/src/lua/lua_mem.c
             ${SOS_ROOT}/src/lua/lua_lang.c ${SOS_ROOT}/src/script/script_opts.c ${SOS_ROOT}/src/script/script_rights.c
+            ${SOS_ROOT}/src/script/script_mail_ask.c
             ${SOS_ROOT}/src/script/script_screen_view.c ${SOS_ROOT}/src/edit/screen.c ${SOS_ROOT}/src/core/core1_mem.c
             ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/src/core/loopwake.c ${SOS_ROOT}/src/files/path.c
             ${SOS_ROOT}/src/files/samepath.c ${SOS_ROOT}/src/shell/words.c ${SOS_ROOT}/src/shell/rights.c
@@ -2864,7 +2919,8 @@ if (TARGET lua_host)                                # sos.json.decode: what HTTP
             ${CMAKE_CURRENT_SOURCE_DIR} ${SOS_ROOT}/lib/tlsf LINK lua_host wolfcrypt_host)
         foreach (t replay_lua_bridge fuzz_lua_bridge)
             if (TARGET ${t})
-                target_compile_definitions(${t} PRIVATE LUA_ARENA=1 SOS_HAVE_LUA=1 SOS_HAVE_FILES=1)
+                target_compile_definitions(${t} PRIVATE LUA_ARENA=1 SOS_HAVE_LUA=1 SOS_HAVE_FILES=1
+                    SOS_HAVE_MAIL=1)
             endif()
         endforeach()
     endif()
@@ -3008,6 +3064,12 @@ if (TARGET wolfcrypt_host)
     add_test(NAME sshd_attach COMMAND test_sshd_attach)
 endif()
 
+# The SFTP client's protocol, against OpenSSH's sftp-server where there is one.
+add_executable(test_sftpc test_sftpc.c ${SOS_ROOT}/src/ssh/sftpc.c)
+target_include_directories(test_sftpc PRIVATE ${SOS_ROOT}/src)
+add_test(NAME sftpc COMMAND test_sftpc)
+sos_fuzz(sftpc ${SOS_ROOT}/src/ssh/sftpc.c)
+
 # pico-sshd's real server.c, with real wolfSSH, over a fake lwIP (tests/fuzz/fake_lwip.c) and a
 # card in memory with a protected-path oracle (tests/fuzz/memcard.c), set up as sshd.c sets it
 # up: tests/fuzz/sshd_harness.c (docs/design/sshd-server-fuzz.md). Three targets drive it:
@@ -3024,6 +3086,22 @@ if (TARGET wolfssh_host)
     set(SSHD_HARNESS_INCLUDE ${CMAKE_CURRENT_SOURCE_DIR}/stubs/lwip_fake
         ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src/ssh/pico-sshd/include
         ${CMAKE_CURRENT_SOURCE_DIR}/wolfssh_host)
+    # The client's side: what a server sends it, and its files.
+    sos_fuzz(sshc ${SOS_ROOT}/src/ssh/sshc_known.c ${SOS_ROOT}/src/ssh/sshc_key.c
+        ${SSHC_CORE_SRC} ${SOS_ROOT}/src/core/heaptag.c)
+    sos_fuzz_use(sshc INCLUDE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${CMAKE_CURRENT_SOURCE_DIR}
+        LINK wolfssh_host)
+    sos_fuzz(sshc_known ${SSHC_KEY_SRC})
+    sos_fuzz_use(sshc_known LINK wolfssl_host)
+    sos_fuzz(sshc_term ${SOS_ROOT}/src/ssh/sshc_term.c ${SOS_ROOT}/src/shell/termtext.c)
+    # Its recorded sessions still replay past their logins.
+    add_executable(sshc_seed_check fuzz/fuzz_sshc.c ${SOS_ROOT}/src/ssh/sshc_known.c
+        ${SOS_ROOT}/src/ssh/sshc_key.c ${SSHC_CORE_SRC} ${SOS_ROOT}/src/core/heaptag.c)
+    target_include_directories(sshc_seed_check PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs
+        ${CMAKE_CURRENT_SOURCE_DIR} ${SOS_ROOT}/src)
+    target_compile_definitions(sshc_seed_check PRIVATE SSHC_SEED_CHECK)
+    target_link_libraries(sshc_seed_check PRIVATE wolfssh_host)
+    add_test(NAME sshc_seeds COMMAND sshc_seed_check ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/sshc)
     set(sshd_harness_targets)
     sos_fuzz(sshd_tcp ${SSHD_HARNESS_SRC})
     sos_fuzz(ssh ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/ssh_server.c ${SSHD_HARNESS_SRC})
@@ -3515,6 +3593,22 @@ sos_ext4_twin(test_mailbox)
 sos_ext4_twin(test_mail_reader)
 if (TARGET test_mail_cmd)
     sos_ext4_twin(test_mail_cmd)
+endif()
+# src/script/script_mail.c: sos.mail on core 0, over the mail commands' world; its answers read
+# into a Lua table, as a script gets them.
+if (TARGET test_mail_cmd AND TARGET lua_host)
+    add_executable(test_script_mail test_script_mail.c mail_cmd_stubs.c smtp_fake_server.c
+        mail_fake_server.c ${SOS_ROOT}/src/script/script_mail.c ${SOS_ROOT}/src/script/script_mail_ask.c
+        ${SOS_ROOT}/src/lua/lua_info.c ${SOS_ROOT}/src/lua/lua_mail.c ${SOS_ROOT}/src/script/script_info.c
+        ${SOS_ROOT}/src/shell/question.c ${SOS_ROOT}/src/shell/rights.c ${SOS_ROOT}/src/shell/record.c ${MAIL_ALL_SOURCES} ${SOS_ROOT}/src/time/tzrule.c
+        ${SOS_ROOT}/src/files/stage.c ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/core/heaptag.c
+        ${SOS_ROOT}/src/shell/termtext.c stub_shell_waits.c ${FS_MEM_SRC})
+    target_include_directories(test_script_mail PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs_mail
+        ${SOS_ROOT}/src ${CMAKE_CURRENT_SOURCE_DIR})
+    target_compile_definitions(test_script_mail PRIVATE FS_MEM_ENTRIES=4096)
+    target_link_libraries(test_script_mail PRIVATE wolfcrypt_host lua_host tzshow_host)
+    add_test(NAME script_mail COMMAND test_script_mail)
+    sos_ext4_twin(test_script_mail)
 endif()
 # Each power-cut sweep (one sync's writes, 30 s to 110 s) is its own case, the first sync's in
 # two (its even and odd cuts), beside the rest.

@@ -743,6 +743,11 @@ SOS_CONSOLE_PASSWORD=... tools/board/mail-test.py --who NAME --folders --sync
 tools/board/lock.sh release --who NAME
 ```
 
+`--script --user <name>` tests `sos.mail` ([lua.md](lua.md#mail)): the console gives the account to that
+ordinary user (`mail owner`), whose Lua script lists three such messages in `sos-test` and moves two of
+them to `sos-test/moved`; the host checks the server after the sync. The account is then given back
+to root and removed as in any run. The user must be allowed to run `lua`.
+
 The account comes from `~/.config/sos/mail-test.env` (or `$MAIL_TEST_ENV`): three lines,
 `MAIL_TEST_HOST=`, `MAIL_TEST_USER=` and `MAIL_TEST_APP_PASSWORD=`, mode 600, outside any
 repository. Without the file the run is skipped. Only this script reads it. The password goes to
@@ -1731,6 +1736,14 @@ The harness's checks (the server comes to rest, every slot is given back) apply 
   wolfSSH's SFTP server (`wolfsftp.c` through `src/ssh/sftp_wolf.c`) with no decryption in the
   way. Its seeds come from `seeds.py`; ctest's `sftp_seeds` checks they still get as far as
   their names say.
+
+Four cover the SSH client ([design/ssh-client.md](design/ssh-client.md)). `sshc`: what a server
+sends, through `src/ssh/sshc.c` and wolfSSH's client, from the version line on (the sessions
+`seed-ready-*` replay past their logins; ctest's `sshc_seeds` checks they still do, and
+`build-tests/test_sshc --record <file>` and `test_sshc_openssh --record <file>` record them again),
+or in the clear from the login or from the running command on. `sshc_known`: the known hosts file,
+the sealed key's file and a typed host. `sftpc`: the answers an SFTP server gives `scp` and
+`sftp`. `sshc_term`: what an interactive session sends to the terminal, and what is typed into it.
 
 `sshd_tcp` runs pico-sshd's real `server.c`, set up as `sshd.c` sets it up, with real wolfSSH,
 over a fake lwIP (`tests/fuzz/fake_lwip.c`,

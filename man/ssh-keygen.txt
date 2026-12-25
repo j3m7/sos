@@ -1,0 +1,43 @@
+NAME
+    ssh-keygen - your key for logging in to other machines, and known hosts
+
+SYNOPSIS
+    ssh-keygen [-f]
+    ssh-keygen -y | -l
+    ssh-keygen -F <host>[:<port>]
+    ssh-keygen -R <host>[:<port>]
+
+DESCRIPTION
+    Without an option it makes an Ed25519 key pair for you and prints the
+    public line. Put that line in ~/.ssh/authorized_keys on each machine you
+    want to log in to with 'ssh', or give it to 'key add' on another SOS
+    board. This key is for logging in from the board; the keys that may log
+    in to it are 'key'.
+
+    -f    make a new pair in the place of the one there. Machines that have
+          the old line don't take the new key: give them the new line.
+    -y    print the public line again
+    -l    print the key's fingerprint
+    -F    print the lines of your known hosts file that name a host
+    -R    take them out, so that the next connection asks about its key. For
+          a machine that was set up anew. A line with several names or a
+          wildcard is taken out whole. Lines marked @revoked or
+          @cert-authority stay.
+
+FILES
+    /home/<you>/.ssh/id_ed25519.sos    your key pair
+    /home/<you>/.ssh/known_hosts       the hosts you trust, as OpenSSH's
+
+    For root they are in /var/conf/ssh. The files must be yours, and nobody
+    else may be able to write them ('ls -l', 'chmod go-w'), or they aren't
+    used. A known_hosts file copied from a computer works, with its hashed
+    names, wildcards and @revoked lines. Certificates (@cert-authority)
+    aren't supported.
+
+    The private half is sealed for this board and this owner. The file is of
+    no use on another board or a computer, and there is no way to get the key
+    out. After 'config reset' or a new provisioning it can't be opened any
+    more: make a new one with -f.
+
+SEE ALSO
+    ssh, key, config
