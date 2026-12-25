@@ -317,8 +317,12 @@ its own working directory (`shell_t.cwd`).
   `timectl zone install` pass `FS_SYSTEM` (fixed sources), `tls roots add`, `sd test` and
   `psram` (root commands) their shell's cred, and `mail add`'s account store
   `FS_ROOT` (root's flagged credential).
-- **`files_install_part()`** and **`samepath`** look names up and rename them through the layer
-  (`files_install_part()` with `files_cred(sh)`); `samepath_stat_t` holds an `fs_stat_t`.
+- **`files_install_part()`** puts a finished `.part` in place by one rename through the layer,
+  as the shell (`files_cred(sh)`): with `FS_RENAME_REPLACE` when the caller replaces (`cp`, `-f`),
+  so the name has the old file or the new one whenever the power goes. An old file that is open
+  or isn't the caller's to replace stays, and so does the `.part`, which is said
+  (`FILES_KEPT`). Its callers: `cp`, `gzip`/`gunzip`, `tar c`, `fetch`, `scp`/`sftp` downloads.
+- **`samepath`** looks names up through the layer; `samepath_stat_t` holds an `fs_stat_t`.
 
 ## `ls.c`: ls
 

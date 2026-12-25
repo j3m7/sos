@@ -116,14 +116,20 @@ int files_group_gid(const char *name);
 // Returns fs_sync()'s result, or FS_OK when no sync was due.
 fs_err_t files_sync_if_due(fs_file_t *f, uint64_t *synced_at);
 
-// A finished `<dest>.part` (closed) put in place of `dest`: fetch's download, gunzip's output.
+// A finished `<dest>.part` (closed) put in place of `dest` by one rename: fetch's download,
+// gunzip's output. With `replace` a file at `dest` is replaced in the same step, so the name has
+// the old file or the new one whenever the power goes (FS_RENAME_REPLACE, fs.h).
 // Returns FILES_INSTALLED when `part` is `dest` now. On a failure *why says why (static text),
-// and the result says what became of `part`:
-// - FILES_NOT_INSTALLED: nothing on the card changed (an old `dest` is still there); the caller
-//   deletes `part`. Refusals: `dest` is a directory, or exists and `replace` is false.
-// - FILES_KEPT: `part` must not be deleted, and where things are has been printed (see .c).
-// Messages start with `cmd`; `what` names the new file in them ("download", "output"). The names
-// change through the file layer as `sh` (files_cred()); the layer's test of owner and
+// and the result says what becomes of `part`:
+// - FILES_NOT_INSTALLED: the caller deletes `part`; an old `dest` is still there. Refusals:
+//   `dest` is a directory, or exists and `replace` is false.
+// - FILES_KEPT: the old `dest` can't be replaced (it is open, or isn't the caller's to replace)
+//   and is still there. `part` must not be deleted; why and where it is have been printed.
+// Before this call the caller gives `part` what it keeps of the old file: fs_take_mode(), which
+// asks the file at `dest`, so it comes first. A reset between the two leaves the old file under
+// its name, and the whole `part` with that mode (and owner) beside it.
+// Messages start with `cmd`; `what` names the new file in them ("download", "output"). The name
+// changes through the file layer as `sh` (files_cred()); the layer's test of owner and
 // mode applies to both names.
 typedef enum {
     FILES_INSTALLED,

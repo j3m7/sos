@@ -19,8 +19,13 @@ DESCRIPTION
     so a cut download never looks finished. A <file>.part already there is
     someone's file: fetch refuses ('exists (move or remove it)') and leaves
     it. An existing <file> isn't replaced
-    without -f; with -f it is moved aside to <file>.old until the download
-    has taken its name, so a failed rename loses neither.
+    without -f; with -f the download takes its place in one step, so the
+    name has the old file or the new one, also if the power goes in
+    between. A <file> that a running command has open isn't replaced, nor
+    one that isn't yours to replace: fetch says why ('in use by another
+    command', 'permission denied') and where the download is ('the
+    download is in <file>.part'), and leaves both. That holds for a log
+    file in /sys/log that someone is reading too.
 
     Only a 200 or 203 status saves anything: the whole file. Any other
     status (a 206 Partial Content or 204 No Content too) prints the status

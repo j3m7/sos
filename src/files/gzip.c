@@ -11,7 +11,7 @@
 // is the limit, and a full card stops gunzip (or gzip) with "card full". The output is renamed
 // from <name>.part to <name> only when the input ended cleanly; any error, Ctrl-C or the session
 // ending deletes the .part. The input is deleted after success unless -k. An existing <name> is
-// not replaced without -f, and with -f it is moved aside while the output takes its name
+// not replaced without -f, and with -f the output takes its place in one step
 // (files_install_part()). gzip works the same way the other way round: <name> to
 // <name>.gz.part, renamed to <name>.gz at the end of the input.
 //

@@ -417,8 +417,9 @@ continues.
   (`extract_stage_t`): its mode, its name. A stop or a failure in between deletes the `.part`,
   unless the card was changed (the name is another card's then) or the delete fails, which is said.
 - **With `-f`** the new file replaces the old one by one rename (`FS_RENAME_REPLACE`), so the name
-  has one or the other whenever the power goes. (Until 2026-12 the old one went aside to
-  `<name>.old` first, as `files_install_part()` does for the other commands.)
+  has one or the other whenever the power goes, as for the other commands
+  (`files_install_part()`, which keeps the `.part` when the old file is in use; `tar x` deletes
+  it and skips the entry).
 - **No overwrite by default** (differs from Unix tar, which overwrites): an existing file is
   skipped (`<name>: exists`) unless `-f`. An existing directory is fine (merged). A file where a
   directory is needed, or the other way round: refused for that entry.
@@ -536,8 +537,9 @@ continues.
   (in a pipe the next command is told that its input failed). Paths that don't exist: said and skipped. Nothing added: `nothing to archive`,
   nothing installed.
 - Output to `<archive>.part`, renamed at the end (`files_install_part()`). Not replaced without
-  `-f`. Ctrl-C or an error deletes the `.part`. Summary: `<archive>: <n> files, <n>
-  directories, <n> skipped: <size> read in <time> (<n> KB/s, <n> files/s), <bytes> bytes made`,
+  `-f`; with it, by that one rename. Ctrl-C or an error deletes the `.part`. Summary:
+  `<archive>: <n> files, <n> directories, <n> skipped: <size> read in <time> (<n> KB/s, <n>
+  files/s), <bytes> bytes made`,
   the bytes the archive's on the card (#679; the progress line and log line as for `xf`).
 - `cz`: through `gzw.c` (§5.4 settings); heap: the job (~14 KB) + `GZW_HEAP` + 64 KB free.
 - Host tests: archives made here are listed and extracted by GNU tar and bsdtar, and theirs by

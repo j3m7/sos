@@ -20,8 +20,15 @@ DESCRIPTION
     pattern that matches one source gives the two-path form: 'cp *.cfg new'
     with one match copies it to the name new, and with several needs new to
     be a directory. The copy goes to <to>.part and takes the name <to> only
-    when it is whole (an existing <to> is moved aside to <to>.old for the
-    swap, then removed). A job: Ctrl-C stops it and removes the .part, as
+    when it is whole. An existing <to> is replaced in one step: the name
+    has the old file or the new one, also if the power goes in between. A
+    <to> that a running command has open isn't replaced, nor one that isn't
+    yours to replace: cp says why ('in use by another command',
+    'permission denied') and where the copy is ('the copy is in
+    <to>.part'), and leaves both. That holds for a log file in /sys/log
+    that someone is reading too. As for rm, root and the file's owner go
+    first when other users are only reading it. A job: Ctrl-C stops it and
+    removes the .part, as
     does the console locking itself; an existing <to> stays as it was. A
     <to>.part already there is someone's file: cp refuses ('exists (move or
     remove it)') and leaves it. A <to> whose name is too long to take
