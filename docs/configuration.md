@@ -50,6 +50,7 @@ Public key: ssh-ed25519 AAAAC3Nza... julio@laptop    (for root; paste ~/.ssh/id_
 | `wifi` / `wifi set` / `wifi connect` | show the networks / change the first network (password not echoed) / reconnect |
 | `wifi add` / `wifi remove <n>` / `wifi prefer <n>` | save another network (up to 5) / forget one / move one to the front; the board joins the first saved network in reach |
 | `wifi power on` / `wifi power off` | Wi-Fi power saving (default off; see below) |
+| `wifi retries <n>` / `wifi retries default` | how many times the Wi-Fi chip sends a frame before it gives it up (1 to 32; default 15; see below) |
 | `wifi country US` / `wifi country worldwide` | radio rules to follow (two-letter country; default worldwide; after reboot) |
 | `wifi stats` / `wifi stats chip` | signal, noise and packet counters, for chasing packet loss / plus the chip's raw counters |
 | `ping <host> [<count>]` | is a host reachable? ICMP echo requests, one a second (default 4), with round-trip times and loss |
@@ -176,6 +177,11 @@ typed the console shows nothing: no greeting, no log lines, no messages from oth
 - Wi-Fi power saving is off by default. With it on, the radio sleeps between beacons when
   idle: lower power, but the first packet after a quiet spell can take a little longer. It
   applies at once.
+- The Wi-Fi chip sends a frame up to 15 times before it gives it up (`wifi retries`; the chip's
+  own figure is 5). A frame given up is lost, and TCP sends it again only 200 to 300 ms later:
+  on a busy channel that showed as stalls in SSH sessions. More tries make it rare, and cost
+  the frames waiting behind a few milliseconds. It applies at once;
+  [why 15](../src/net/README.md#tries-of-a-frame).
 - While connected, SOS announces its address once a minute (a gratuitous ARP). Without it, a
   device that sends nothing stops receiving broadcasts (seen with the Pico 2 W within minutes,
   power saving on or off), so after the router forgets it (~20 minutes here) clients get

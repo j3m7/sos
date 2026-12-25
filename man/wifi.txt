@@ -6,6 +6,7 @@ SYNOPSIS
     wifi set | add | remove <n> | prefer <n> | connect     (root)
     wifi country <XX> | worldwide                          (root)
     wifi power [on | off]                            (change: root)
+    wifi retries [<n> | default]                     (change: root)
     wifi stats [chip]
     wifi iovar <name> [<value>]                            (root)
     wifi keepalive on | off                                (root)
@@ -13,7 +14,7 @@ SYNOPSIS
 DESCRIPTION
     'wifi' lists the saved networks, numbered in the order they are preferred,
     each with whether a password is set and the connected one marked, then
-    the connection state, power saving and country.
+    the connection state, power saving, tries of a frame and country.
 
     'wifi set' changes the first network: it asks for the SSID (Tab offers the
     networks around) and the password (not echoed), saves them and reconnects.
@@ -37,6 +38,15 @@ DESCRIPTION
     'wifi power on|off' turns power saving on or off (saved; default off).
     With it on the radio sleeps between beacons when idle: lower power, but
     the first packet after a quiet spell can take a little longer.
+
+    'wifi retries <n>' sets how many times the Wi-Fi chip sends a frame
+    before it gives it up: 1 to 32, or 'default' for 15. Saved, and it
+    applies at once. A frame the chip gives up is lost, and a TCP connection
+    sends it again only 200 to 300 ms later, which shows as a stall; on a
+    busy channel more tries make that rare. The price: while the chip keeps
+    trying one frame the ones behind it wait, some milliseconds more with 15
+    than with the chip's own 5. 'wifi retries' shows the tries in use, and
+    'wifi stats chip' the frames given up (txfail).
 
     'wifi stats' is for chasing packet loss: signal, noise floor, channel,
     access point and transmit rate; packets sent, received and dropped per

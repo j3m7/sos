@@ -503,6 +503,10 @@ static void connected(void) {
     cyw43_wifi_get_bssid(&cyw43_state, b);
     cyw43_wifi_get_rssi(&cyw43_state, &rssi);
     join_rssi = rssi;
+    // Each time the link comes up, so a chip that was started again has them too. A reconnect
+    // alone keeps them (seen on a Pico 2 W), and before the link is up no frame of ours is
+    // aggregated.
+    wifi_apply_retries();
     log_msg(SOS_LOG_DAEMON | SOS_LOG_NOTICE, "wifi: connected to '%s', ip %s (access point "
             "%02x:%02x:%02x:%02x:%02x:%02x, %d dBm)", nets[cur].ssid, ip, b[0], b[1], b[2], b[3],
             b[4], b[5], (int)rssi);
@@ -561,6 +565,22 @@ void wifi_apply_power(void) {
     if (err)
         log_msg(SOS_LOG_DAEMON | SOS_LOG_WARNING,
                 "wifi: setting power saving %s failed (%d)", on ? "on" : "off", err);
+}
+
+bool wifi_apply_retries(void) {
+    if (!board_radio_ok())          // the chip's driver didn't start (#546)
+        return false;
+    // Read back: the chip answers a value it doesn't take with success and keeps the one it had.
+    uint32_t want = config_wifi_retries(settings()), got = 0;
+    int err = wifi_iovar_set("ampdu_retry_limit", want);
+    if (!err)
+        err = wifi_iovar_get("ampdu_retry_limit", &got);
+    if (err || got != want) {
+        log_msg(SOS_LOG_DAEMON | SOS_LOG_WARNING, "wifi: the chip didn't take %u tries of a frame "
+                "(result %d, it has %u)", (unsigned)want, err, err ? 0u : (unsigned)got);
+        return false;
+    }
+    return true;
 }
 
 uint32_t wifi_country_code(void) {

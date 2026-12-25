@@ -460,6 +460,7 @@ static void cmd_help(shell_t *sh) {
         shell_printf(sh, "wifi set|connect  change the first network / reconnect\n");
         shell_printf(sh, "wifi add|remove <n>|prefer <n>  more networks: the first in reach is used\n");
         shell_printf(sh, "wifi power on|off Wi-Fi power saving (default off)\n");
+        shell_printf(sh, "wifi retries <n>|default  tries of a frame by the Wi-Fi chip (default 15)\n");
         shell_printf(sh, "wifi country <XX>|worldwide  radio rules to follow, e.g. US (after reboot)\n");
         shell_printf(sh, "wifi keepalive on|off  testing: stop announcing the address (until reboot)\n");
         shell_printf(sh, "wifi iovar <name> [<value>]  debugging: read or set a Wi-Fi chip variable\n");

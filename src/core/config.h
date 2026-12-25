@@ -87,6 +87,13 @@
 #define CONFIG_GLITCH_DETECTOR_OFF     9
 #define CONFIG_GLITCH_DETECTOR_MAX     9
 #define CONFIG_GLITCH_DEFAULT_MODE     4        // armed at sensitivity 3
+// How many times the Wi-Fi chip sends a frame before it gives it up (`wifi retries`). The chip's
+// own figure is 5. With it, on a busy channel, the chip gave up 2 to 6 % of the frames it sent,
+// and each one costs a TCP connection 200 to 300 ms before it is sent again; with 15 it gave up
+// 0.2 % (src/net/README.md, "Tries of a frame"). The chip takes no more than 32.
+#define CONFIG_WIFI_RETRIES_MIN     1
+#define CONFIG_WIFI_RETRIES_MAX     32
+#define CONFIG_WIFI_RETRIES_DEFAULT 15
 #define CONFIG_WIFI_EXTRA 4
 #define CONFIG_WIFI_NETS  (1 + CONFIG_WIFI_EXTRA)
 
@@ -148,6 +155,9 @@ typedef struct {
     // SHA-256 of the approved /certs/roots.pem (extra TLS roots on the SD card); all zero = none.
     uint8_t certs_hash[CONFIG_CERTS_HASH_LEN];
     uint8_t wifi_powersave;                     // 1 = Wi-Fi power saving on; 0 = off (default)
+    // Tries of a frame by the Wi-Fi chip: CONFIG_WIFI_RETRIES_MIN to _MAX; 0 = not set, which is
+    // CONFIG_WIFI_RETRIES_DEFAULT (config_wifi_retries()).
+    uint8_t wifi_retries;
     // RTC calibration: the PCF8523 offset register's value, -64..63 steps of 4.34 ppm; positive
     // slows the RTC. 0 = none.
     int8_t rtc_offset;
@@ -237,6 +247,11 @@ const char *config_check_hostname(const char *hostname);
 const char *config_check_console_password(const char *password);
 // Empty (worldwide) or two capital letters.
 const char *config_check_country(const char *country);
+// The tries of a frame in use: the saved ones, or the default.
+unsigned config_wifi_retries(const sos_config_t *cfg);
+// `wifi retries`' word, and a provisioning file's: a number in range, or "default". *out is what
+// wifi_retries then holds (0 for the default). False for anything else, with *out untouched.
+bool config_parse_wifi_retries(const char *s, uint8_t *out);
 // A DNS name or IPv4 address: letters, digits, '-' and '.', no empty labels.
 const char *config_check_ntp_server(const char *server);
 

@@ -116,6 +116,39 @@ the chip's country back and logs a warning when it differs from the saved one.
 `wifi_start()` applies the setting after enabling station mode, which resets the driver to its
 default. `wifi power on|off` and `config reset` apply it straight away.
 
+## Tries of a frame
+
+`wifi_apply_retries()` gives the chip the saved tries of a frame (`wifi retries`, 1 to 32; 15
+unless set): its `ampdu_retry_limit`, how often it sends a frame of an aggregate before it gives
+it up. The chip's own figure is 5. `wifi.c` sets it each time the link comes up, and
+`wifi retries <n>` at once; the value is read back, since the chip answers one it doesn't take
+with success, and a chip that didn't take it is logged and otherwise left alone.
+
+Why 15. A frame the chip gives up is lost. For an SSH session, which has at most three segments on
+their way, that is nearly always a retransmission timeout, 200 to 300 ms
+(`TCP_TMR_INTERVAL`, `config/lwipopts.h`). Measured in December 2026 on two Pico 2 W, near
+the access point at -32 to -41 dBm on channel 4, 5 and 15 tries in turn in one run, each sample
+125 KB that a Lua script prints over SSH or a 3 MB HTTPS download:
+
+| | board 1, 5 tries | 15 tries | board 2, 5 tries | 15 tries |
+|---|---:|---:|---:|---:|
+| frames given up (`txfail`), of those sent | 2.9 to 3.7 % | 0.2 to 0.3 % | 2.0 to 3.2 % | 0.1 to 0.2 % |
+| TCP segments sent again, all print samples | 30 in 18 | 3 in 18 | 10 in 24 | 1 in 24 |
+| the print, median | 0.53 s | 0.52 s | 0.43 s | 0.42 s |
+| the print, slowest | 1.74 s | 0.79 s | 1.22 s | 0.46 s |
+| the download, median | 6.75 s (6 samples) | 6.33 s | 5.67 s (8 samples) | 5.77 s |
+
+So the stalls go, and nothing gets faster otherwise. The price is that the frames behind one the
+chip keeps trying wait: a ping every 200 ms beside the downloads on board 2 had a median of 4.8
+and 5.0 ms, a 95th percentile of 11.9 and 14.5 ms, a 99th of 20 and 36 ms and a worst of 28 and
+53 ms, with 2 of 292 lost at 5 tries and none of 282 at 15. Not measured: values between 5 and
+15, a weak signal, power saving on, a Pico Plus 2 W (which gave up 0.2 % of its frames at 5 tries
+in the same room). The same loss with a lower transmit power, and with the other boards idle.
+
+`time`'s `cpu:` line is what to compare two builds by on such a network: it was the same to 3 %
+in every run, while the time on the clock moved by 20 to 30 % for a download and up to four
+times for the print.
+
 ## Keepalive
 
 While connected, `wifi_poll()` sends a gratuitous ARP (a broadcast saying "this IP address is at this MAC address") every 60 s.

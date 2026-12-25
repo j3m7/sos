@@ -294,6 +294,9 @@ static const char *apply(sos_config_t *cfg, const char *name, const char *value,
         cfg->wifi_powersave = !strcmp(value, "on");
         return NULL;
     }
+    if (!strcmp(name, "wifi_retries"))
+        return config_parse_wifi_retries(value, &cfg->wifi_retries)
+                   ? NULL : "must be 1 to 32, or default";
     if (!strcmp(name, "rtc_cal_ppm")) {
         int32_t mppm;
         int steps;

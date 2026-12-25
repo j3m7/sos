@@ -80,7 +80,7 @@ few that change rarely, and nothing planned needs more than 4 KB.
 | Record | Holds | Longest | Left of 4,036 |
 |---|---|---|---|
 | **identity** | owner secret, console password, SSH host key, the WireGuard key the board made | 356 | 3,680 |
-| **system** | the rest of the configuration, `httpd on`, the console on the UART | 2,835 | 1,201 |
+| **system** | the rest of the configuration, `httpd on`, the console on the UART, the Wi-Fi chip's tries of a frame | 2,840 | 1,196 |
 | **network** | filter, routes, the tunnel's peer, addresses and DNS, an imported key | 533 (4 peers: about 1,050) | 3,503 |
 
 - **The identity** is sealed with the root secret, the other two with the root secret and the owner
