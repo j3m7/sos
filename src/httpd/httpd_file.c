@@ -32,10 +32,22 @@ static httpd_file_result_t refuse(httpd_file_t *f, const char *why) {
     return HTTPD_FILE_NONE;
 }
 
+// What httpd_file_find() looks at next (f->step).
+enum {
+    AT_START,                           // nothing yet
+    AT_HOME,                            // the user's home
+    AT_TOP,                             // their public_html, or the system's directory
+    AT_PATH,                            // the next name of the path, from f->next
+    AT_INDEX,                           // the directory's index.html
+    AT_LIST,                            // there is none: the directory itself again, to list it
+    AT_GZ,                              // the ".gz" copy of the file that was found
+};
+
 // f->path as it stands: `owner`'s, and changed by nobody else. *st gets it.
 static httpd_file_result_t check(httpd_file_t *f, uint16_t owner, fs_stat_t *st) {
     fs_err_t err = fs_stat(f->who, f->path, st);
     if (err != FS_OK) {
+        f->absent = err == FS_NOENT && f->step == AT_INDEX;
         f->why = fs_strerror(err);
         return outside(err);
     }
@@ -57,6 +69,7 @@ void httpd_file_close(httpd_file_t *f) {
     if (f->open)
         fs_close(&f->file);
     f->open = false;
+    httpd_list_close(&f->list);
 }
 
 // Open f->path, which must be the file `id` names.
@@ -81,16 +94,6 @@ static fs_err_t read_open(httpd_file_t *f, uint64_t at, void *buf, size_t n, siz
     fs_err_t err = fs_seek(&f->file, at);
     return err == FS_OK ? fs_read(&f->file, buf, n, got) : err;
 }
-
-// What httpd_file_find() looks at next (f->step).
-enum {
-    AT_START,                           // nothing yet
-    AT_HOME,                            // the user's home
-    AT_TOP,                             // their public_html, or the system's directory
-    AT_PATH,                            // the next name of the path, from f->next
-    AT_INDEX,                           // the directory's index.html
-    AT_GZ,                              // the ".gz" copy of the file that was found
-};
 
 #define STR_(n) #n
 #define STR(n) STR_(n)
@@ -186,6 +189,31 @@ static httpd_file_result_t arrived(const httpd_path_t *p, httpd_file_t *f, const
     return p->dir ? refuse(f, "is a file, and was asked for with a '/'") : found_plain(f, st, gzip);
 }
 
+// The directory has no index.html at all. One that is there and isn't served never comes here: taking
+// a page off the web must not put a list in its place.
+static httpd_file_result_t no_index(httpd_file_t *f, const httpd_conf_t *conf) {
+    if (!conf->listings)
+        return HTTPD_FILE_NONE;
+    f->path[strlen(f->path) - strlen("/" HTTPD_INDEX)] = '\0';
+    f->why = NULL;
+    f->step = AT_LIST;
+    return HTTPD_FILE_MORE;
+}
+
+// Checked in the same call as it is opened: its owner may have put another in its place since.
+static httpd_file_result_t open_list(const httpd_path_t *p, httpd_file_t *f, fs_stat_t *st) {
+    httpd_file_result_t r = check_dir(f, f->owner, st);
+    if (r != HTTPD_FILE_OK)
+        return r;
+    if (!(st->mode & 04u))
+        return refuse(f, "has no " HTTPD_INDEX ", and others can't read it, so it isn't listed");
+    fs_err_t err = httpd_list_open(&f->list, p, f->who, f->owner, f->path);
+    if (err == FS_OK)
+        return HTTPD_FILE_LIST;
+    f->why = fs_strerror(err);
+    return outside(err);
+}
+
 // Look at one name. The fs_stat_t (288 bytes) is this frame's alone.
 static __attribute__((noinline)) httpd_file_result_t look(const httpd_path_t *p, const httpd_conf_t *conf,
                                                           bool gzip, httpd_file_t *f) {
@@ -207,8 +235,12 @@ static __attribute__((noinline)) httpd_file_result_t look(const httpd_path_t *p,
         f->step = AT_PATH;
         return p->path[0] ? HTTPD_FILE_MORE : arrived(p, f, &st, gzip);
     }
+    if (f->step == AT_LIST)
+        return open_list(p, f, &st);
     if (f->step == AT_INDEX) {
         r = check(f, f->owner, &st);
+        if (f->absent)
+            return no_index(f, conf);
         if (r != HTTPD_FILE_OK)
             return r;
         return st.kind == FS_KIND_FILE ? found_plain(f, &st, gzip) : refuse(f, "isn't a file");

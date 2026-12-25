@@ -169,7 +169,7 @@ static const char *a_userdir(httpd_conf_t *c, span_t v) {
 }
 
 static const char *a_line(httpd_conf_t *c, span_t rest, unsigned *once) {
-    enum { USERDIR = 1, CONNECTIONS = 2, GZIP = 4 };
+    enum { USERDIR = 1, CONNECTIONS = 2, GZIP = 4, LISTINGS = 8 };
     span_t key = word(&rest);
     if (is(key, "type"))
         return a_type(c, rest);
@@ -177,9 +177,10 @@ static const char *a_line(httpd_conf_t *c, span_t rest, unsigned *once) {
         return a_header(c, rest);
     unsigned bit = is(key, "userdir")       ? USERDIR
                    : is(key, "connections") ? CONNECTIONS
-                   : is(key, "gzip")        ? GZIP : 0;
+                   : is(key, "gzip")        ? GZIP
+                   : is(key, "listings")    ? LISTINGS : 0;
     if (!bit && !is(key, "host"))
-        return "not a setting: type, header, host, userdir, connections or gzip";
+        return "not a setting: type, header, host, userdir, connections, gzip or listings";
     span_t v = word(&rest);
     if (!v.n || rest.n)
         return "this setting takes one word";
@@ -195,6 +196,10 @@ static const char *a_line(httpd_conf_t *c, span_t rest, unsigned *once) {
             return "connections is 2 to 4";
         c->connections = (uint8_t)(v.s[0] - '0');
         return NULL;
+    }
+    if (bit == LISTINGS) {
+        c->listings = is(v, "on");
+        return c->listings || is(v, "off") ? NULL : "listings is on or off";
     }
     c->gzip = is(v, "on");
     return c->gzip || is(v, "off") ? NULL : "gzip is on or off";

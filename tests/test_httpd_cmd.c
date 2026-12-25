@@ -192,8 +192,9 @@ TEST(status) {
     CHECK(!strcmp(type(&alice, NULL, NULL),
                   "running on port 80, 1 connection open, 2 waiting; doesn't start at boot\n"
                   "rules: /var/conf/httpd.conf\n"
+                  "directory listings: off\n"
                   "requests: 10 (4 sent, 1 redirected, 3 refused, 2 unavailable)\n"
-                  "sent: 5000000000 bytes of files\n"
+                  "sent: 5000000000 bytes of files and listings\n"
                   "connections cut short: 5, turned away: 3\n"));
     st.rules = HTTPD_FROM_DEFAULTS;
     CHECK(strstr(type(&alice, NULL, NULL), "rules: the defaults (no /var/conf/httpd.conf)\n"));
@@ -255,6 +256,31 @@ TEST(check_with_rules) {
     CHECK_EQ(heap_tag_used(HEAP_HTTP), 0);
 }
 
+TEST(check_a_listing) {
+    unsigned line;
+    card_new();
+    running = true;
+    CHECK(!strcmp(type(&alice, "check", "/~alice/plots/"),
+                  "not served: /home/alice/public_html/plots/index.html: no such file\n"
+                  "(directory listings are off: man httpd)\n"));
+    CHECK(failed);
+    CHECK(!strstr(type(&alice, "check", "/~alice/plots/x"), "listings"));
+    CHECK(!strstr(type(&alice, "check", "/~alice/none/"), "listings"));
+    CHECK(!httpd_conf_parse("listings on", 11, &rules, &line));
+    CHECK(strstr(type(&alice, NULL, NULL), "directory listings: on\n") != NULL);
+    CHECK(!strcmp(type(&alice, "check", "/~alice/plots/"),
+                  "listed: /home/alice/public_html/plots has no index.html\n"));
+    CHECK(!failed);
+    card_own("/home/alice/public_html/plots", ALICE_UID, 0711);
+    CHECK(strstr(type(&alice, "check", "/~alice/plots/"), "so it isn't listed\n") != NULL);
+    card_own("/home/alice/public_html/plots", ALICE_UID, 0755);
+    card_file("/home/alice/public_html/plots/index.html", "x", ALICE_UID, 0600);
+    CHECK(strstr(type(&alice, "check", "/~alice/plots/"), "index.html: others can't read it") != NULL);
+    CHECK_EQ(heap_tag_used(HEAP_HTTP), 0);
+    rules = httpd_conf_defaults;
+    running = false;
+}
+
 TEST(check) {
     card_new();
     CHECK(!strcmp(type(&alice, "check", "/~alice/vlm.json"),
@@ -295,4 +321,5 @@ TEST_MAIN(
     RUN(reload);
     RUN(check);
     RUN(check_with_rules);
+    RUN(check_a_listing);
 )

@@ -50,7 +50,7 @@ typedef struct {
     uint32_t requests;                  // answered, whatever the answer
     uint32_t ok, redirected, refused, unavailable;      // 2xx, 3xx, 4xx, 5xx
     uint32_t cut;                       // ended early: a limit, a changed file, a lost client
-    uint64_t bytes;                     // of files, written to the transport
+    uint64_t bytes;                     // of files and lists, written to the transport
 } httpd_stats_t;
 
 // What a step needs from the server, and says back.

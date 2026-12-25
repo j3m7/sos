@@ -8,6 +8,7 @@
 
 #include "httpd/httpd_file.h"
 #include "httpd_card.h"
+#include "httpd_heap.h"
 #ifdef SOS_EXT4_TWIN_TEST
 #include <ext4.h>
 #endif
@@ -25,6 +26,7 @@ static httpd_file_result_t find_all(const httpd_path_t *p, httpd_file_t *file) {
         unsigned stats = fs_mem_calls(FS_MEM_STAT);
         r = httpd_file_find(p, conf, gzip, file);
         CHECK(fs_mem_calls(FS_MEM_STAT) - stats <= 1);
+        CHECK(r == HTTPD_FILE_LIST || !file->list);
         CHECK(!file->open);
         CHECK(++calls < 200);
     } while (r == HTTPD_FILE_MORE && calls < 200);

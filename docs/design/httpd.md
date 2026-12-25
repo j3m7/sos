@@ -1,7 +1,7 @@
 # A web server for users' files: design note (#1441)
 
-Status (2026-12-25): **all four steps of §13 are built**: the server, its command, starting at
-boot, and the rules file (#1548). The decisions in §2 are the user's, from
+Status (2026-12-25): **all five steps of §13 are built**: the server, its command, starting at
+boot, the rules file (#1548) and directory listings (#1618). The decisions in §2 are the user's, from
 #1441 and the discussion of 2026-12-22, 8 to 10 and 12 to 14 as recommended. Decision 11 is this note's
 own. One independent review of step 1 and of this text
 against the code is folded in. A figure marked *estimate* hasn't been measured. It builds on
@@ -14,8 +14,8 @@ write Plotly figures as JSON, which a static page draws. Today the files must be
 SFTP first. A small read-only HTTP server lets a browser on the local network load them from the
 card: `http://sos/~alice/?f=vlm.json`.
 
-**Out of scope:** uploads, POST, scripts, directory listings, ranges, conditional requests,
-logins. HTTPS isn't built, but the design keeps its place (§10).
+**Out of scope:** uploads, POST, scripts, ranges, conditional requests, logins. Directory listings
+were too, until #1618 (§6.1). HTTPS isn't built, but the design keeps its place (§10).
 
 ## 2. Decisions
 
@@ -35,6 +35,7 @@ logins. HTTPS isn't built, but the design keeps its place (§10).
 | 12 | Names starting with `.` | **Taken:** never served |
 | 13 | A home that group or others can write | **Taken:** its `public_html` isn't served. Otherwise a member of a group alice opens her home to could rename her `private` to `public_html`, and all of it, being hers, would pass §5 |
 | 14 | The `Host` header | **Taken:** a request is answered only when `Host` is an IPv4 address, the hostname, `<hostname>.local`, or a name the rules file adds (step 4); otherwise 421. Otherwise a website anywhere could point its own name at the board (DNS rebinding) and read what is published through a visitor's browser |
+| 15 | Directory listings (#1618) | **Taken (2026-12-25):** a directory without an `index.html` can show a page of what is in it. **Off by default:** only `listings on` in the rules file turns it on. Without that line, or without the file, the answer is the 404 there always was |
 
 ## 3. Shape
 
@@ -45,6 +46,7 @@ New directory `src/httpd/`:
 | `http_req.c` | the request head: an incremental parser. Pure C, no heap | host tests, a fuzzer |
 | `httpd_path.c` | the request's path to a user and a path below their directory. Pure C | host tests, a fuzzer |
 | `httpd_host.c` | the names it answers to (decision 14). Pure C | host tests |
+| `httpd_list.c`, `httpd_page.c` | a directory being listed, and its page (§6.1). The page is pure C | host tests, a fuzzer |
 | `httpd_file.c` | the ownership check, opening, reading a chunk | host tests over the in-memory and ext4 backends |
 | `httpd_conn.c` | one connection's states and time limits, over `httpd_io_t` | host tests with a fake transport and clock |
 | `httpd_tcp.c` | `httpd_io_t` over lwIP: the listener, accept, windows | the board |
@@ -113,6 +115,8 @@ interface ([src/tls/tls.h](../../src/tls/tls.h)).
   `/~alice?f=vlm.json` works. With empty segments refused it can't start with `//`, which a
   browser would take for another host. The response's head is built in the chunk buffer (§6);
   a `Location` that doesn't fit there gets 414.
+  With `listings on` (decision 15), a directory that has no `index.html` gets a page of its contents
+  (§6.1) instead of the 404.
 - **Responses** carry `Content-Type` (by extension; `application/octet-stream` if unknown),
   `Content-Length`, `Connection: close` and `X-Content-Type-Options: nosniff`. `.json` files also
   get `Cache-Control: no-cache`, built in, so that a solver run again shows its new results.
@@ -225,6 +229,79 @@ one chunk per sleep, about 29 KB/s. The accept, receive and sent callbacks wake 
 their own, `WAKE_HTTPD` ([src/core/loopwake.h](../../src/core/loopwake.h)), whose passes are at least
 `LOOP_GAP_US` apart, as `WAKE_SSH_PRE`'s are: strangers cause them. `loop_sleep()` names
 `WAKE_SSH_PRE` alone for that, so its mask changes too, and `WAKE_CLASSES`.
+
+### 6.1 Listing a directory
+
+With `listings on`, for a path that ends in `/`:
+
+**When.** The directory passed §5's walk, and passes it again as it is opened, the look at its `index.html` said that there is no such name,
+and others may read the directory (`mode & 004`). In every other case it is the 404. So:
+
+- an `index.html` that is there and isn't served (`chmod 600`, not the user's, a directory) still gives
+  the 404. Taking a page off the web must not put a list in its place;
+- `chmod 711 <directory>` keeps one directory from being listed and goes on serving its files, as
+  decision 10 does for a file. An `index.html` does it too.
+
+**What is listed.** What a request for it would be given, by the same tests as §5, on the owner, mode
+and kind that `fs_readdir()` gives with each name, so no entry needs a second look: files that are the
+user's (root's under `/var/www`), that no group or other can write and that others can read
+(and their owner, with whose rights they are read);
+directories likewise, but for the read bit, which serving what is in them doesn't need. Left out as
+well: names that start with `.`, names with a control character, and those whose path would be past §4's
+limits, or, directly in `/var/www`, that start with `~`, since a request for them is refused or means
+something else. A directory whose own list or page would be a 404 is still
+shown, as its files may be served and a request for it without the `/` gets the 301. A `.gz` copy is a
+file with a name of its own, and is shown.
+
+**The page** is HTML in UTF-8: a title with the path, a link to the parent (not at the top of a
+`public_html` or of `/var/www`), and a table row for each name with its size and the date in the
+board's time zone. A `/` follows a directory's name.
+
+- **A name is somebody else's text.** Shown, `&`, `<`, `>`, `"` and `'` are escaped, and bytes that
+  aren't UTF-8 become U+FFFD. In the link, every byte but letters, digits and `-._` is
+  percent-encoded, and the link starts with `./`, so that a name such as `javascript:x` can't be read
+  as a scheme.
+- **Headers:** `Content-Type: text/html; charset=utf-8`, `Cache-Control: no-cache`,
+  `Connection: close`, `nosniff`. The rules file's `header` lines go with files, so not with this page.
+- **`HEAD`** opens the directory, so that its status is `GET`'s, and sends the same head.
+
+**Order.** The card gives names in hash order (ext4.md §4), and sorting them on the board would take
+memory for a stranger's request that grows with the directory. So they are sent in the card's order,
+and a script in the page, the same few lines in every page and with no name in it, sorts the rows in
+the browser: directories first, then by name. Without scripts the list is complete and unsorted.
+
+**How it is made.** The directory is opened once and stays open; each pass of the main loop reads at
+most 4 entries into a buffer, and writes when the buffer has a full segment or the list is at its end.
+At 1.1 to 1.6 ms an entry with the cache warm that is about 6 ms a pass on the Plus 2 W, and up to
+about 22 ms on the Pico 2 W, whose entries took up to 5.6 ms (#1335; *estimate*). The board run
+measures a pass; the 4 is what to change.
+
+**Memory.** The buffer is a segment and the longest line (a 255-byte name, 3 bytes for each in the link
+and up to 6 shown): 4.2 KB, with the directory's handle and the entry last read (288 bytes) about
+4.5 KB, for a listing only and of the same class as the head's buffers. The receive buffer (2.9 KB) is
+gone by then. No memory, or less than the 64 KB reserve left: 503. Four listings at once take about
+31 KB with their connections, against §7's 24 KB at most.
+
+**Length.** It isn't known at the start, so there is no `Content-Length`: the page ends when the
+connection does (RFC 9112 §6.3), for HTTP/1.0 and 1.1 alike. A listing that fails on the way is
+aborted, a reset and not an end, so a browser can tell that it is cut. Chunked coding would say the same
+thing in more code.
+
+**Limits.** 1,000 entries are read, the ones left out counted, so that a directory of hidden files costs
+no more than another. The page then ends with a line that says that there are more. The time limits are
+§7's; the whole response gets its 30 s, and 1 s more for each 8 KB as they are made.
+
+**What an open directory costs others:** one of the 24 handles that ordinary users have between them.
+It isn't in the open-file table, as a file is: the backend keeps a cursor, so nobody's remove, rename
+or create waits for it or is refused. With no handle free: 503.
+
+**When the directory changes** meanwhile, each name that was there all the time is listed once, and one
+made or removed on the way may or may not be. If the directory itself is removed, or the card goes, the
+connection is aborted. As with a file, a `chmod` counts from the next request.
+
+**`httpd check <path>/`** says that a directory would be listed, or why not: listings are off, there is
+an `index.html` that isn't served (and why), or others can't read the directory. `httpd` says whether
+listings are on.
 
 ## 7. Memory, connections and time limits
 
@@ -359,6 +436,8 @@ gzip    on
 - `userdir` is one name: no `/`, not starting with `.`, at most 32 bytes.
 - `host sos.lan` (repeated) adds a name to those the server answers to.
 - `connections` is 2 to 4. A reload cuts nobody off: with fewer, the next one waits longer.
+- `listings on` (decision 15, §6.1): a directory without an `index.html` shows what is in it.
+  Off without the line.
 - `gzip on`: when the client accepts gzip and `<file>.gz` passes §5 as well, it is sent with
   `Content-Encoding: gzip` and the plain file's type. This is how `plotly.min.js` (3.5 MB, about
   1 MB compressed) can live on the card. A copy that is refused, or being written, gives the file
@@ -435,6 +514,14 @@ HTTPS. They would also need the users' pages kept apart from any page with right
   replaced, cut and removed between chunks; a replace that succeeds during a transfer; every time
   limit with a fake clock; no memory at each allocation; and the whole server over the SDK's own lwIP
   with a simulated client (`test_httpd_tcp`): waiting, closing, the send budget and the packet buffers.
+- **Listings (§6.1), host:** with the setting off, every answer byte for byte what it was; each entry
+  against §5, one refusal at a time, and that each name shown is then served or redirected when it is
+  asked for; an `index.html` that isn't served; the escaping, with the characters above, bytes that
+  aren't UTF-8 and names of 255 bytes; the entry limit; entries made and removed between passes, and the
+  directory removed; no memory and no handle; every time limit. A fuzzer for the page's lines (any name
+  in; no `<`, `"` or bare `&` of its own out, and the link decodes to the name), by hand.
+- **Listings, board:** 100 and 1,000 entries on both boards: the time for the page and the longest
+  pass, with an SSH session's echo beside it. A few minutes.
 - **Fuzzers:** `fuzz_http_req`, `fuzz_httpd_path` (whatever comes out has no `..`, no empty
   segment and no NUL) and `fuzz_httpd_conf`, by hand only: the file is root's own.
 - **Board (step 2),** since timing and the network are the risk: the solver's page in a real
@@ -451,6 +538,7 @@ HTTPS. They would also need the users' pages kept apart from any page with right
 | 2 | the option, `httpd_file.c`, `httpd_conn.c`, `httpd_tcp.c`, `/var/www`, `httpd`, `start`, `stop`, `check`; the measurements; the manual page | **the solver's plots in a browser** |
 | 3 | `httpd on` and `off`, the setting | it survives a reboot |
 | 4 | the rules file, `reload`, `.gz` copies | plotly.js served from the card |
+| 5 | listings (§6.1, #1618) | a directory of results without a page of its own |
 
 Step 4 can wait until step 2 has been used for a while: its defaults may turn out to be enough.
 

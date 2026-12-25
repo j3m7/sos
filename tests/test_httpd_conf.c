@@ -52,6 +52,11 @@ TEST(defaults) {
     }
     CHECK_EQ(c.connections, 4);
     CHECK(!c.gzip && !strcmp(c.userdir, "public_html"));
+    CHECK(!c.listings);                                 // off unless a line says so
+    CHECK(!parse("gzip on\n") && !c.listings);
+    CHECK(!parse("listings off\n") && !c.listings);
+    CHECK(!parse("listings on\n") && c.listings && !c.gzip);
+    CHECK(parse("listings on\nlistings on\n") != NULL && line == 2);
     CHECK(!type("/a.html") && !strcmp(headers("/a.html"), ""));
 }
 
@@ -83,7 +88,7 @@ TEST(header_patterns) {
 // Each is refused, at line 2, with something to say.
 TEST(refused) {
     static const char *const bad[] = {
-        "listings", "GZIP on", "gzip", "gzip yes", "gzip on off", "connections 1", "connections 5",
+        "listings", "listings yes", "GZIP on", "gzip", "gzip yes", "gzip on off", "connections 1", "connections 5",
         "connections 04", "connections", "connections 3x", "userdir", "userdir .ssh", "userdir ..",
         "userdir a/b", "userdir /etc", "userdir a b", "userdir 123456789012345678901234567890123",
         "host", "host *", "host .lan", "host .", "host a:80", "host a/b", "host a b",
