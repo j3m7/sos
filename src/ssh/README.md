@@ -259,6 +259,30 @@ reported failed removes and renames as successes.
   `e/f/../../f` is refused where `e/../f` is taken). `files/samepath.c`'s buffers, which
   RENAME's check uses, hold 511 bytes too. Host tests: `tests/test_sftp_long_wolfssh.c` (every
   request through `wolfsftp.c`), `tests/test_sftp_fs.c`, `tests/test_samepath.c`.
+
+  The stack this costs (Pico 2 W, Release): `RecvRealPath`'s frame goes from 1,152 to 1,664
+  bytes, `RecvRename`'s from 632 to 1,144, `CanonicalizePath`'s from 536 to 1,048 (it runs when a
+  session's start directory is set), `RecvOpen`'s from 552 to 808, the other path handlers' by
+  256. Measured on a Pico 2 W on 2026-12-25 (one request between `mem stack reset` and `mem`,
+  the lowest of five runs), with 976 added for the interrupt chain measured the same day
+  ([development.md](../../docs/development.md), "Measuring core 0's stack"), against the line
+  of 6,144:
+
+  | Request, paths of 511 bytes | Peak | With 976 | Highest single reading |
+  |---|---|---|---|
+  | RENAME, both names | 3,928 | 4,904 | 4,232 |
+  | `put` of a new file (STAT, OPEN, WRITE, CLOSE) | 2,996 | 3,972 | 3,480 |
+  | `cd` (REALPATH, STAT) | 2,412 | 3,388 | 3,000 |
+  | REMOVE | 3,048 | 4,024 | 3,304 |
+  | MKDIR | 2,776 | 3,752 | 3,100 |
+
+  A sum over the call graph is higher than anything measured: every frame from `main()`
+  through lwext4 and the card driver, taking the branch where a card write fails and is logged
+  at the deepest point, gives 5,244 for RENAME, 6,220 with the 976: 76 bytes over the line and
+  1,972 under the stack's 8 KB. The same sum on the tree before this change is 5,780 (its OPEN;
+  its RENAME 5,708). That branch was never run on a board: no stack measurement so far had a
+  failed card write in it. The user accepted the change with that bound on 2026-12-25, for
+  this change only; the line stands for everything else.
 - **`sftp_fs.c`** provides the file functions, through the file layer too:
   positioned reads and writes (so resumed transfers work), overwriting, and correct error codes.
   Uploads are synced about once a second while they run (`files_sync_if_due()`, as `tee` and
