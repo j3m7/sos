@@ -13,7 +13,7 @@
 typedef struct {
     size_t total;       // the whole heap
     size_t used;        // allocated now
-    size_t arena;       // taken from the heap by malloc so far (the high-water mark)
+    size_t arena;       // taken from the heap by malloc so far (falls when the top goes back)
 } heap_info_t;
 
 heap_info_t heap_info(void);

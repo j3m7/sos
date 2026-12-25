@@ -102,8 +102,8 @@ The log's messages also go to the SD card, one file per facility in `/sys/log` (
 
 ## Heap (`heap.c`)
 
-`heap_info()` gives the heap's size, what's allocated and malloc's high-water mark (`mem` shows
-them); `heap_free()` what's left, which TLS checks before opening a connection. The SDK wraps
+`heap_info()` gives the heap's size, what's allocated and how far up malloc has taken it (`mem`
+shows them; `heap_init()` has `free()` give a free top back from 8 KB, so that falls again); `heap_free()` what's left, which TLS checks before opening a connection. The SDK wraps
 malloc, calloc, realloc and free in a mutex so the two cores never allocate at once, but not
 `mallinfo()`, which walks malloc's free lists. So `heap.c` also defines newlib's
 `__malloc_lock()`/`__malloc_unlock()` (no-ops by default) with a recursive mutex: reading the
