@@ -452,7 +452,8 @@ script stuck in C ended 10 s after Ctrl-C.
   script's pointers live.
 - **§5.4's section and the script's SRAM block** are writable by design. What core 0 reads there is
   checked for safety, not for truth: a damaged heartbeat, for one, can put off the hard stop, up to
-  the 60 s limit, or beyond it if it looks like a prompt waiting for a line.
+  the 60 s limit. Beyond it only while core 0 itself has the prompt open and the heartbeat says
+  "waiting for a line" (script-box.md §3): leaving the prompt ends that.
 - **The Pico 2 W**, by decision.
 
 ## 7. Costs

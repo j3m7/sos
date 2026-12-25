@@ -183,6 +183,10 @@ static void step(void) {
     }
     default: break;
     }
+    // "At the prompt" is core 0's own: only with a script running and a question open in the shell,
+    // whatever core 1 has written (the stop rule, core/core1_stoprule.h, goes by it).
+    must(!script_host_at_prompt() || (script_host_running() && stub_shell_question()),
+         "at the prompt with no prompt open");
 }
 
 // Core 1 is done with it, and the shell and the main loop go on as they do.

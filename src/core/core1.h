@@ -56,6 +56,10 @@ typedef struct {
     // task is over (CORE1_DONE) without its entry having returned.
     bool boxed;
     uint8_t patience_s;
+    // Core 0's own answer to "is this task at a prompt of mine, waiting for a line?", for the
+    // heartbeat's CORE1_WAIT_LINE, which the task writes and core 0 doesn't believe by itself
+    // (core/core1_stoprule.h). NULL: it never is.
+    bool (*at_prompt)(void);
     // A boxed kind that runs an unprivileged program (docs/design/native.md §4): it makes the MPU table
     // itself, on core 0, of the task's memory; false when it can't. Core 1 is reset after each of its
     // tasks, however it ended, before the memory is freed. NULL: the runner makes the table.
@@ -75,6 +79,14 @@ enum { CORE1_IDLE, CORE1_START, CORE1_RUNNING, CORE1_DONE };
 // What the task is waiting for, if anything (the heartbeat, below). The `core1` health check says
 // it, and `load` doesn't count a waiting core 1 as busy.
 enum { CORE1_WAIT_NONE, CORE1_WAIT_CORE0, CORE1_WAIT_OUTPUT, CORE1_WAIT_LINE, CORE1_WAIT_SLEEP };
+
+// What core 0 takes a task's word `waiting` for (the heartbeat is memory the task writes): a line
+// only at a prompt core 0 has open itself, and nothing for a value that is none of the waits.
+static inline uint8_t core1_wait_seen(uint8_t waiting, bool prompt) {
+    if (waiting > CORE1_WAIT_SLEEP || (waiting == CORE1_WAIT_LINE && !prompt))
+        return CORE1_WAIT_NONE;
+    return waiting;
+}
 
 // Shared between the cores. Single words: no tearing. Core 1 changes the state only in the runner,
 // outside the task's entry, so this isn't among the statics a task writes (core/core1_statics.h):

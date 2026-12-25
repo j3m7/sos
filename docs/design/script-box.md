@@ -110,11 +110,22 @@ Each item either moves or stops being believed:
 
 | The runner's static | What happens to it |
 |---|---|
-| the tick's record (`core1_tick.c`), from which the handler sets the alarm | moves to `.core1_priv`; the sleep is a call |
-| the heartbeat and what the task waits for (`core1_pulse`) | stays writable, since the interpreter writes it. Core 0 believes "waiting for a line" only while it has a line open for that script itself, and nothing a script writes holds back the limit of 60 s for a stop |
+| the tick's record (`core1_tick.c`), from which the handler sets the alarm | moves to `.core1_priv` (step 2, done; while scripts run with privilege the write guard leaves that part writable with the statics); the sleep is a call (step 3) |
+| the heartbeat and what the task waits for (`core1_pulse`) | stays writable, since the interpreter writes it. Core 0 believes "waiting for a line" only while it has a line open for that script itself, and nothing a script writes holds back the limit of 60 s for a stop (step 2, done: below) |
 | the record a panic leaves before it traps (`fault.c`) | stays writable. Core 0 prints one of its words as a number and follows the other only if it points into the image, as today |
 | the wake bits (`loopwake.c`) | stay writable: a false wake costs one pass of the main loop |
 | the error number for Python's maths (`lua_fp.c`) | stays writable: the script's own |
+
+As built (step 2): a kind says through `at_prompt` whether core 0 has its prompt open, which
+for scripts is the question the shell holds for the prompt's next line: core 0's own state.
+`core1_wait_seen()` is what core 0 takes the heartbeat's wait for: a line only with that, and
+nothing for a value that is no wait. The stop rule, the `core1` health check and the "still
+stopping" message go by it. Beats and waits still restart the patience of 10 s, never the 60 s.
+
+What is left: at an open prompt a script that says it waits for a line and runs instead is
+not cut off, since core 0 can't tell whether the line before has ended: the word for that is
+the script's too. It holds core 1 and its own memory for as long as its user stays at the
+prompt. Leaving the prompt, or the session ending, closes the question, and the limits run.
 
 **Where the code being the image makes a difference** to native.md §4:
 

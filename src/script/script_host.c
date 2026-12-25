@@ -1979,6 +1979,13 @@ static void repl_ask(shell_t *sh) {
     shell_ask_history(sh, repl_hist, repl_hist ? SHELL_HISTORY_BYTES : 0);
 }
 
+// Core 0's own knowledge that the prompt is open: the question repl_ask() put to the owner's shell
+// is still there. Between a line's answer and the next question (a line that runs, a Tab, leaving)
+// it isn't, whatever core 1 says of itself.
+bool script_host_at_prompt(void) {
+    return repl && owner && shell_question_pending(owner, repl_answer);
+}
+
 // Core 1 has ended the session (it couldn't start, or after exit): report and finish.
 static bool repl_ended(shell_t *sh) {
     drain(sh);
