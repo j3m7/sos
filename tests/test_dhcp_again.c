@@ -46,7 +46,7 @@ unsigned int sos_tcp_isn(unsigned int local_ip, unsigned short local_port, unsig
 }
 
 #define SERVER  0xc0a80101u                 // 192.168.1.1
-#define OFFERED 0xc0a80143u                 // 192.168.1.67
+#define OFFERED 0xc0a80132u                 // 192.168.1.50
 #define DHCP_AT (14 + 20 + 8)               // in a frame sent: after the Ethernet, IP and UDP headers
 #define OPTIONS 240                         // in a DHCP message: after the fixed part and the cookie
 
