@@ -217,10 +217,14 @@ static const count_t expected[] = {
     {"files/untrusted.c", 0, 0, 1, 0, 0},                // the warning is for a root shell only
     {"files/byname_fs.c", 0, 0, 1, 0, 0},                // root's run-by-name search has no home bin, only /var/bin
     {"ssh/sftp_fs.c", 0, 0, 2, 0, 0},              // a client's chown is root's (permissions.md §10); a root session's changes are recorded
+    {"ssh/sshc_files.c", 0, 0, 1, 0, 0},           // the client's files: root's are in /var/conf/ssh, a user's at home
     // Channels: not the user.
     {"cron/cron_board.c", 0, 0, 0, 0, 1},          // the session name
     {"edit/fsterm.c", 0, 0, 0, 0, 3},              // the log hold
     {"ssh/detach.c", 0, 0, 0, 0, 1},               // a detached shell's channel is no console
+    {"ssh/sshc_run.c", 0, 0, 2, 0, 3},             // without a card only root on the console may connect out, and is asked each time; vt100
+    {"ssh/sshc_shell.c", 0, 0, 0, 0, 4},           // the terminal is asked its size (again after the lock), and put
+                                                   // back when stopped
     {"ssh/sshd.c", 0, 0, 2, 0, 1},                 // a session's channel; detached commands; root's seat
 };
 
@@ -515,7 +519,8 @@ static const saver_t savers[] = {
     {"files/sdcard.c", "cmd_detect", ONLY_SAVES},
     {"files/sdcard.c", "cmd_group", ONLY_SAVES},
     {"httpd/httpd.c", "httpd_set_at_boot", "httpd on saves first; httpd off stops the server either way"},
-    {"net/fw_cmd.c", "reset", "it replaces a damaged record first, and changes the rules only if that went well"},
+    {"net/fw_cmd.c", "save", "its callers use the rules only if that went well; a trial isn't begun if it can't be saved"},
+    {"net/fw_cmd.c", "replace", "fw reset, over a damaged record: the same"},
     {"net/wg.c", "wg_save_private", "wg setup is flagged"},
     {"net/wg.c", "wg_save", "wg setup is flagged; wg on saves first; wg off stops the tunnel either way"},
     {"net/wifi_cmd.c", "cmd_dns", ONLY_SAVES},

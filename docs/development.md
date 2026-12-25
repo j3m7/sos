@@ -743,6 +743,11 @@ SOS_CONSOLE_PASSWORD=... tools/board/mail-test.py --who NAME --folders --sync
 tools/board/lock.sh release --who NAME
 ```
 
+`--script --user <name>` tests `sos.mail` ([lua.md](lua.md#mail)): the console gives the account to that
+ordinary user (`mail owner`), whose Lua script lists three such messages in `sos-test` and moves two of
+them to `sos-test/moved`; the host checks the server after the sync. The account is then given back
+to root and removed as in any run. The user must be allowed to run `lua`.
+
 The account comes from `~/.config/sos/mail-test.env` (or `$MAIL_TEST_ENV`): three lines,
 `MAIL_TEST_HOST=`, `MAIL_TEST_USER=` and `MAIL_TEST_APP_PASSWORD=`, mode 600, outside any
 repository. Without the file the run is skipped. Only this script reads it. The password goes to
@@ -1312,9 +1317,11 @@ compile database exists.
 
 ## Git hooks
 
-`.githooks/pre-commit` refuses a commit whose generated files are stale: `docs/commands.md`
-(built from `man/*.txt` by `tools/man-bundle.sh`) and the time zone bundle (see "Time zone
-bundle" below). Turn it on once per clone (every worktree of the clone shares the setting):
+`.githooks/pre-commit` refuses a commit that stages a private key, whose generated files are
+stale, or that adds or changes a shell script shellcheck faults. The generated files are
+`docs/commands.md` (built from `man/*.txt` by `tools/man-bundle.sh`) and the time zone bundle
+(see "Time zone bundle" below). Turn it on once per clone (every worktree of the clone shares the
+setting):
 
 ```sh
 git config core.hooksPath .githooks
@@ -1323,8 +1330,11 @@ git config core.hooksPath .githooks
 It runs `tools/man-bundle.sh --check` on the staged files, not the working tree, and only when
 the commit touches `man/`, `docs/commands.md` or the two scripts. If it refuses, run
 `tools/man-bundle.sh` and stage `docs/commands.md`. If merging a branch that also changed the
-pages conflicts there, regenerate it instead of resolving the conflict by hand. `git commit --no-verify` skips the hook. Nothing checks this on GitHub; the host test
-`man-bundle` (`ctest`) runs the same check.
+pages conflicts there, regenerate it instead of resolving the conflict by hand.
+
+`git commit --no-verify` skips the hook, and a clone may not have it turned on, so the hook is
+only the early warning: CI runs every one of its checks on each pull request, the host tests
+`man-bundle` and `tz-bundle` (`ctest`) and `just lint` for the scripts and the keys.
 
 **`man/pages.tar.gz`**, the archive `man install` downloads, is not rebuilt with the pages: it is
 binary, so any two branches that rebuilt it would conflict. Leave it out of a pull request that
@@ -1333,12 +1343,18 @@ stale one. Until then `man install` on an image of `main` gives the pages as las
 board with this checkout's pages, run `tools/man-install.sh root@<host>`. A branch that already
 rebuilt it and conflicts takes main's: `git checkout origin/main -- man/pages.tar.gz`.
 
-The hook also runs [shellcheck](https://www.shellcheck.net/) on the staged shell scripts when
-the commit touches one (or `.shellcheckrc`), and refuses the commit if it reports anything. Fix
-the script, or, for a finding that is wrong in that place, add a
-`# shellcheck disable=SCnnnn` line above it saying why. Without shellcheck installed the hook
-skips this with a note. `just lint` (or `tools/lint-shell.sh`) checks every script in the working
-tree; `.shellcheckrc` holds the settings.
+The hook also runs [shellcheck](https://www.shellcheck.net/) on the shell scripts the commit
+adds or changes, as staged, and refuses the commit if it reports anything. A script is a file
+whose first line is a `sh` or `bash` shebang, whatever its name. Fix the script, or, for a
+finding that is wrong in that place, add a `# shellcheck disable=SCnnnn` line above it saying
+why. A script the commit doesn't touch isn't checked, so another script's finding (a newer
+shellcheck's, say) doesn't hold the commit up; a commit that changes `.shellcheckrc` or
+`tools/lint-shell.sh` checks them all. When a script takes in another by a fixed path (`.`,
+`source`), shellcheck reads that one too, changed or not (`external-sources` in
+`.shellcheckrc`), so the script gets the same findings here as in `just lint`. Without
+shellcheck installed the hook skips this with a note. `just lint` (or `tools/lint-shell.sh`)
+checks every script in the working tree; `.shellcheckrc` holds the settings. The host test
+`lint_shell` tries the hook and the script in a scratch repository.
 
 **Private keys.** The repository is public, so a key committed once is published for good. The
 hook refuses, on every commit, a staged file holding a private key and any file under `keys/`
@@ -1720,6 +1736,14 @@ The harness's checks (the server comes to rest, every slot is given back) apply 
   wolfSSH's SFTP server (`wolfsftp.c` through `src/ssh/sftp_wolf.c`) with no decryption in the
   way. Its seeds come from `seeds.py`; ctest's `sftp_seeds` checks they still get as far as
   their names say.
+
+Four cover the SSH client ([design/ssh-client.md](design/ssh-client.md)). `sshc`: what a server
+sends, through `src/ssh/sshc.c` and wolfSSH's client, from the version line on (the sessions
+`seed-ready-*` replay past their logins; ctest's `sshc_seeds` checks they still do, and
+`build-tests/test_sshc --record <file>` and `test_sshc_openssh --record <file>` record them again),
+or in the clear from the login or from the running command on. `sshc_known`: the known hosts file,
+the sealed key's file and a typed host. `sftpc`: the answers an SFTP server gives `scp` and
+`sftp`. `sshc_term`: what an interactive session sends to the terminal, and what is typed into it.
 
 `sshd_tcp` runs pico-sshd's real `server.c`, set up as `sshd.c` sets it up, with real wolfSSH,
 over a fake lwIP (`tests/fuzz/fake_lwip.c`,

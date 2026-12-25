@@ -306,6 +306,7 @@ stopped. What a script writes is its user's (`ls -l`).
 | `sos.wifi.scan()` | the Wi-Fi networks around, strongest first: `{ {ssid=, rssi=}, ... }` (a scan takes about half a second; the names a question's Tab offers come from the same scan) |
 | `sos.net.resolve(host)` | the host's IPv4 address as text (a DNS lookup, up to 20 s), or `nil` and why |
 | `sos.ping(host [, count])` | `count` echo requests (4 by default, at most 100), one a second, as `ping` sends them; then `{address=, sent=, received=, errors=, not_sent=, min_ms=, avg_ms=, max_ms=}` (the times only if something answered), or `nil` and why (Wi-Fi down, the lookup failed). The script waits meanwhile; Ctrl-C stops it |
+| `sos.mail.messages(account [, folder])`, `sos.mail.move(account, folder, uidvalidity, uids, to)` | the messages of a mail folder on the card, and messages moved to another folder (see [Mail](#mail)). Only in images built with MAIL |
 | `sos.http.get(url [, opts])` | HTTPS GET: `{status=, reason=, headers=, headers_left_out=, body=, url=, redirects=, headers_ms=, elapsed_ms=, tls=}` (see [HTTPS](#https)) |
 | `sos.http.post(url, body [, opts])` | HTTPS POST of the string `body` |
 | `sos.http.head(url [, opts])` | HTTPS HEAD: the status and headers |
@@ -559,6 +560,45 @@ local r, err = sos.http.post("https://ntfy.example/alerts", "disk almost full",
                              {headers = {Title = "sos"}})
 if not r then print("failed: " .. err) elseif r.status ~= 200 then print(r.status, r.reason) end
 ```
+
+## Mail
+
+`sos.mail` works on the mail that `mail sync` has put on the card, of the user the script runs as
+and of nobody else. A script root starts runs as "nobody", who has no mail: start one that files
+mail as its user (from their shell, or their `cron`). Nothing here uses the network.
+
+```lua
+local uids, uv = {}, nil
+for m in sos.mail.messages("work") do             -- the INBOX; or ("work", "Lists/sos")
+  local head = sos.read(m.path, 0, 4096)
+  if head:find("\nList%-Id:[^\n]*sos%-dev") then
+    uids[#uids + 1], uv = m.uid, m.uidvalidity
+  end
+  if #uids == 500 then break end                  -- the most for one move
+end
+if uv then
+  local r, why = sos.mail.move("work", "INBOX", uv, uids, "Lists/sos")
+  print(r and r.moved .. " moved" or why)
+end
+```
+
+- **`sos.mail.messages(account [, folder])`** is an iterator over the folder's messages, oldest UID
+  first: `{uid=, uidvalidity=, path=, size=, seen=, flagged=, answered=, header_only=}`. `path` is the
+  message's file, for `sos.read` and `sos.lines`; with `header_only` it has the header alone.
+  `folder` is a name as `mail folders` shows it, the INBOX by default. Messages
+  deleted or moved on the board, and not synced yet, don't come. It holds one page (some 35
+  messages) at a time, and the loop may move the messages it is given. It raises an error for an
+  account or folder that isn't there, and for a folder the server reset while the loop runs.
+- **`sos.mail.move(account, folder, uidvalidity, uids, to)`** moves 1 to 500 messages of `folder`
+  (`"INBOX"`) to the folder `to`, as `;s` in the mail reader does: they leave `folder` on
+  the board at once, and the next `mail sync` moves them on the server. `uidvalidity` is the one the
+  messages came with: a UID means nothing without it. `to` must be a folder the last sync found
+  on the server; none is made. It returns `{moved=, gone=, passed=}` (`gone`: not in the folder any more;
+  `passed`: deleted or moved already, or not on the card), or `nil` and why: another mail command is at
+  work, the folder was reset, not enough free memory for the folder's state. Then nothing has moved.
+- **Ctrl-C** during a move leaves all of its messages moved or none.
+
+There is no call to delete, to send or to mark a message.
 
 ## Dates and the clock
 

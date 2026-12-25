@@ -207,7 +207,7 @@ reach it. Not reported upstream unless an item says so.
     file's SHA-256) adds `WOLFSSH_SFTP_DIRS_FULL(ssh)` (0 upstream) to OPENDIR's check of
     wolfSSH's handle cap: `src/ssh/sftp_wolf.c` adds SOS's own directory limits there
     (`sftp_fs_dirs_full()`), so a refusal gets the same FAILURE status as wolfSSH's cap.
-11. Two upstream commits made after v1.6.0-stable, and one change of SOS's own, carried as patches until a wolfSSH release
+11. Two upstream commits made after v1.6.0-stable, and changes of SOS's own, carried as patches until a wolfSSH release
     has them (`cmake/wolfssh_patch.cmake`; each patch's header names its commit and what it
     leaves out):
     - `src/ssh/patches/wolfsftp-readdir-bound.patch`, commit eba6020 ("sftp: bound READDIR
@@ -223,6 +223,10 @@ reach it. Not reported upstream unless an item says so.
       were initialized"), applied to `internal.c`, which takes the place of upstream's in the
       build (`tests/test_wolfssh_host.c` fails each key allocation of an ECDH key exchange in
       turn).
+    - `src/ssh/patches/wolfssh-client.patch`, SOS's own, for its SSH client
+      (docs/design/ssh-client.md): the password callback may say that it has none yet
+      (`WS_AUTH_PENDING`, and the request is made at a later call), and a client refuses a packet
+      larger than `WOLFSSH_CLIENT_MAX_PACKET_SZ` (`tests/test_sshc.c`).
 12. Two wolfSSL upstream commits made after v5.9.4-stable, carried as patches until a wolfSSL
     release has them, and one change of SOS's own (`cmake/wolfssl_patch.cmake`, checked against each file's SHA-256; the
     patched copies take the place of upstream's files in the firmware and the host tests; each

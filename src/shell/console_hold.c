@@ -108,7 +108,9 @@ shell_t *console_hold(shell_t *console) {
         return NULL;
     memset(mem, 0, sizeof(*mem));
     holdbuf_init(&held, mem->buf, sizeof(mem->buf));
-    if (console->job.key) {
+    if (console->job.key && console->job.bytes == console->job.key) {
+        shell_raw_key(console, KEY_LOCKED);     // another machine's program: the job knows what it set
+    } else if (console->job.key) {
         // A full-screen program: its page (a file, a mail) must not stay on the locked screen, nor
         // the note and the question be drawn inside it. Leave the alternate screen, with the
         // cursor shown and autowrap back on; KEY_ATTACHED enters it again on resume.

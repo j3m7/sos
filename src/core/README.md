@@ -188,7 +188,7 @@ Two layers:
   |---|---|---|
   | identity (`settings_identity()`) | the owner secret, the console password's verifier, the SSH host key, the board's WireGuard key | the root secret's key (`KEYPROV_CONFIG_SEAL`) |
   | system (`settings()`) | `sos_config_t` | a key from the root secret and the owner secret |
-  | network (`settings_network()`) | the WireGuard tunnel; later the filter's rules and the routes | another such key |
+  | network (`settings_network()`) | the filter's rules, the WireGuard tunnel; later the routes | another such key |
 
   - **One way to change:** `settings_change()`, `settings_identity_change()` and
     `settings_network_change()`: a function edits a copy, which is checked and written to flash, and
