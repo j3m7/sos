@@ -227,6 +227,9 @@ system (`WOLFSSH_USER_FILESYSTEM`): `sftp_wolf.c` defines every file macro `wolf
 FatFs port, used until #1196, ignored the request's file offset, couldn't overwrite a file, and
 reported failed removes and renames as successes.
 
+- **Large buffers** (requests and replies with their file data, the grown channel window) are in PSRAM
+  on a Pico Plus 2 W, through `WOLFSSH_SFTP_BUFFER_MALLOC` (`config/user_settings.h`,
+  `core/cryptoheap.h`).
 - **Directories and attributes** go through the file layer (`fs/`), as the credential of the session being served (below): listings
   (`fs_opendir()`, `fs_readdir()`; an open directory is a heap block, since wolfSSH copies its
   handles and a layer handle must stay where it was opened) and STAT, LSTAT, FSTAT

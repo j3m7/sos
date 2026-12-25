@@ -10,6 +10,9 @@
 //
 // Directory handles through the same dispatch: OPENDIR and CLOSE reach src/ssh/sftp_fs.c, which
 // counts them per session, and the session's end gives every place back.
+//
+// Built a second time as the Plus 2 W has it (SOS_SFTP_PSRAM): the same cases over a PSRAM pool, and
+// a session's large buffers in it, wiped when they are freed (core/cryptoheap.h).
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -19,6 +22,14 @@
 #include "fuzz/sshd_harness.h"
 #include "fs/fs.h"
 #include "test.h"
+#ifdef SOS_SFTP_PSRAM
+#include <wolfssl/wolfcrypt/settings.h>
+#include <wolfssl/wolfcrypt/types.h>
+
+#include "core/cryptoheap.h"
+#include "core/heaptag.h"
+#include "core/psheap.h"
+#endif
 
 // --- building the client's messages --------------------------------------------------------------
 
@@ -295,7 +306,153 @@ TEST(directory_handles_are_counted_and_freed_at_the_end) {
     CHECK_EQ(sftp_fs_dirs_open(), 0);               // the session's end closed them
 }
 
+#ifdef SOS_SFTP_PSRAM
+// --- the large buffers in a PSRAM pool --------------------------------------------------------------
+
+#define POOL   (256 * 1024)
+#define WINDOW 16384                        // PICO_SSHD_SSH_WND: an SFTP session's channel buffer
+static _Alignas(16) uint8_t region[POOL];
+
+void psheap_lock_enter(void) {}
+void psheap_lock_exit(void) {}
+
+static void pool_on(void) {
+    psheap_reset_for_test();
+    memset(region, 0, sizeof(region));
+    CHECK(psheap_init(region, sizeof(region)));
+    cryptoheap_init();
+}
+
+static size_t in_pool(void) {
+    return heap_tag_used_in(HEAP_FILES, HEAP_POOL_PSRAM);
+}
+
+#define MARK "a file's own words;"          // the file's data is this, over and over
+#define MARK_LEN (sizeof(MARK) - 1)
+#define DATA_LEN 3000
+
+static bool mark_in_region(void) {
+    for (size_t i = 0; i + MARK_LEN <= sizeof(region); i++)
+        if (!memcmp(region + i, MARK, MARK_LEN))
+            return true;
+    return false;
+}
+
+// An SFTP packet too large for sftp(): in channel messages of at most 1,000 bytes.
+static void sftp_long(const uint8_t *pkt, size_t n) {
+    while (n) {
+        size_t part = n < 1000 ? n : 1000;
+        uint8_t m[1016], *q = m;
+        *q++ = 94;
+        q = put32(q, 0);
+        q = putstr(q, pkt, part);
+        msg(m, (size_t)(q - m));
+        pkt += part;
+        n -= part;
+    }
+}
+
+// A file written with one WRITE and read back with one READ of 32 KB, over one session. The bytes
+// of the session's in the pool while it is open are returned.
+static size_t put_and_get(uint32_t *got) {
+    static uint8_t pkt[DATA_LEN + 64], data[DATA_LEN];
+    for (size_t i = 0; i < DATA_LEN; i++)
+        data[i] = (uint8_t)MARK[i % MARK_LEN];
+    const uint8_t handle0[8] = {0};
+    uint8_t b[64], *p;
+    nmsgs = 0;
+    sftp_session();
+    p = putstr(b, "/up.txt", 7);                    // OPEN to read and write: handle 0
+    p = put32(p, 0x3);
+    p = put32(p, 0);
+    sftp(3, 1, b, (size_t)(p - b));
+    p = pkt + 4;                                    // WRITE
+    *p++ = 6;
+    p = put32(p, 2);
+    p = putstr(p, handle0, sizeof(handle0));
+    p = put32(put32(p, 0), 0);
+    p = putstr(p, data, DATA_LEN);
+    put32(pkt, (uint32_t)(p - pkt - 4));
+    sftp_long(pkt, (size_t)(p - pkt));
+    p = putstr(b, handle0, sizeof(handle0));        // READ
+    p = put32(put32(put32(p, 0), 0), 32768);
+    sftp(5, 3, b, (size_t)(p - b));
+
+    sh_begin(SH_LOGGED_IN);
+    CHECK_EQ(fs_set_owner(&FS_SYSTEM, "/up.txt", FS_UID_NOBODY, FS_UID_NOBODY), FS_OK);
+    send_all();
+    CHECK_EQ(sh_reached(), SH_SFTP);
+    collect();
+    CHECK_EQ(status_of(2), FX_OK);
+    *got = 0;
+    for (size_t off = 0; off + 13 <= nstream; off += 4 + get32(stream + off))
+        if (stream[off + 4] == 103 && get32(stream + off + 5) == 3) {       // DATA
+            *got = get32(stream + off + 9);
+            CHECK(*got >= DATA_LEN && off + 13 + DATA_LEN <= nstream &&
+                  !memcmp(stream + off + 13, data, DATA_LEN));
+            break;
+        }
+    size_t held = in_pool();
+    sh_end();
+    return held;
+}
+
+TEST(large_buffers_are_in_the_pool_and_wiped) {
+    pool_on();
+    uint32_t got;
+    int64_t net = cryptoheap_in_use();
+    size_t peak = heap_tag_peak(HEAP_FILES);
+    size_t held = put_and_get(&got);
+    CHECK(got >= DATA_LEN);
+    CHECK(held >= WINDOW);                          // the grown window, for the session's life
+    CHECK(heap_tag_peak(HEAP_FILES) >= peak + WINDOW + 32768);  // and the READ's reply beside it
+    CHECK_EQ(in_pool(), 0);                         // all given back at its end
+    CHECK_EQ(cryptoheap_in_use(), net);
+    CHECK(!mark_in_region());
+    CHECK(psheap_check());
+}
+
+TEST(a_full_pool_falls_back) {
+    pool_on();
+    void *fill = psheap_alloc(psheap_largest_free());
+    CHECK(fill != NULL);
+    uint32_t got;
+    int64_t net = cryptoheap_in_use();
+    CHECK(put_and_get(&got) < CRYPTOHEAP_BULK_MIN);
+    CHECK(got >= DATA_LEN);                         // the transfer goes on in SRAM
+    CHECK_EQ(cryptoheap_in_use(), net);
+    psheap_free(fill);
+}
+
+TEST(the_libraries_free_and_resize_pool_blocks) {
+    pool_on();
+    int64_t net = cryptoheap_in_use();
+    uint8_t *small = cryptoheap_alloc_bulk(CRYPTOHEAP_BULK_MIN - 1);
+    CHECK(small && !psheap_owns(small));            // small ones stay where they were
+    XFREE(small, NULL, DYNAMIC_TYPE_TMP_BUFFER);
+    uint8_t *p = cryptoheap_alloc_bulk(2000);
+    CHECK(p && psheap_owns(p));
+    CHECK_EQ(cryptoheap_in_use(), net);             // not the libraries' SRAM
+    CHECK_EQ(in_pool(), heap_usable(p));
+    memcpy(p, MARK, MARK_LEN);
+    p = XREALLOC(p, 40000, NULL, DYNAMIC_TYPE_TMP_BUFFER);
+    CHECK(p && psheap_owns(p) && !memcmp(p, MARK, MARK_LEN));
+    p = XREALLOC(p, 2 * POOL, NULL, DYNAMIC_TYPE_TMP_BUFFER);               // on to SRAM
+    CHECK(p && !psheap_owns(p) && !memcmp(p, MARK, MARK_LEN));
+    XFREE(p, NULL, DYNAMIC_TYPE_TMP_BUFFER);
+    CHECK(!mark_in_region());
+    CHECK_EQ(in_pool(), 0);
+}
+#define RUN_PSRAM                                       \
+    RUN(large_buffers_are_in_the_pool_and_wiped);       \
+    RUN(a_full_pool_falls_back);                        \
+    RUN(the_libraries_free_and_resize_pool_blocks);
+#else
+#define RUN_PSRAM
+#endif
+
 TEST_MAIN(
     RUN(setstat_and_fsetstat_reach_sos);
     RUN(directory_handles_are_counted_and_freed_at_the_end);
+    RUN_PSRAM
 )

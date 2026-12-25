@@ -14,10 +14,17 @@ patched here. A candidate for upstream as it is.
 
 --- src/internal.c
 +++ src/internal.c
-@@ -9091,6 +9091,46 @@
+@@ -9091,6 +9091,53 @@
  }
  
  
++/* SOS: where a grown window's buffer comes from (a port may define it; WFREE()
++ * must take what it gives). */
++#ifndef WOLFSSH_SFTP_BUFFER_MALLOC
++#define WOLFSSH_SFTP_BUFFER_MALLOC(sz, heap) \
++    WMALLOC((sz), (heap), DYNTYPE_BUFFER)
++#endif
++
 +/* SOS: grow an open channel's receive window to windowSz bytes. Its input
 + * buffer is reallocated to that size and the peer is credited the difference
 + * (through ChannelCreditWindow(), so credit that can't go out now is parked as
@@ -41,7 +48,7 @@ patched here. A candidate for upstream as it is.
 +    if (windowSz > WINDOW_SZ_UPPER_BOUND)
 +        return WS_BAD_ARGUMENT;
 +
-+    buf = (byte*)WMALLOC(windowSz, in->heap, DYNTYPE_BUFFER);
++    buf = (byte*)WOLFSSH_SFTP_BUFFER_MALLOC(windowSz, in->heap);
 +    if (buf == NULL)
 +        return WS_MEMORY_E;
 +    /* The buffer is linear: data is at [idx, length). */

@@ -25,4 +25,13 @@ int64_t cryptoheap_in_use(void);
 typedef void (*cryptoheap_watch_fn)(int64_t in_use, size_t block);
 void cryptoheap_watch(cryptoheap_watch_fn fn);
 
+// Memory for one of an SFTP session's large buffers: a request or a reply with its file data, the
+// channel's receive window. From the PSRAM pool if the board has one with room, under HEAP_FILES;
+// else, and for less than CRYPTOHEAP_BULK_MIN bytes, as every other allocation of the libraries'.
+// Freed as any of theirs (XFREE), which wipes a block of the pool first. Never for keys or a
+// session's state (docs/design/psram.md §3.3). Main loop only. wolfSSH's code calls it through
+// WOLFSSH_SFTP_BUFFER_MALLOC (config/user_settings.h).
+#define CRYPTOHEAP_BULK_MIN 1024u
+void *cryptoheap_alloc_bulk(size_t n);
+
 #endif

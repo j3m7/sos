@@ -136,6 +136,10 @@ void *heap_zalloc(heap_tag_t tag, size_t n) {
     return p;
 }
 
+size_t heap_usable(void *p) {
+    return in_ps(p) ? psheap_usable(p) : malloc_usable_size(p);
+}
+
 void heap_release(heap_tag_t tag, void *p) {
     if (!p)
         return;

@@ -130,6 +130,8 @@ void *heap_alloc_psram_top(heap_tag_t tag, size_t n);
 // PSRAM block that can't grow fails (NULL, kept) rather than moving to SRAM. Its _reserved and
 // _or_reclaim resizes only need the pool to have room.
 heap_pool_t heap_pool_of(const void *p);
+// The bytes a block really has, in either pool (malloc_usable_size() for one in SRAM).
+size_t heap_usable(void *p);
 // Has this board a PSRAM pool (set up at boot)?
 bool heap_pool_ready(heap_pool_t pool);
 // A pool's free bytes and the largest request it surely meets now: SRAM's are heap_free() and
