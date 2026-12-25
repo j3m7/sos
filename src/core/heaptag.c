@@ -13,6 +13,7 @@
 #include "core/heaptag.h"
 
 #include "core/heap.h"
+#include "core/meter.h"
 #include "core/psheap.h"
 
 #include <malloc.h>
@@ -91,7 +92,12 @@ static const bool built[HEAP_TAGS] = {
     [HEAP_IRC] = SOS_HAVE_IRC,
 };
 
+// `time`'s count (core/meter.h); most host tests link no meter.c.
+#pragma weak meter_heap
+
 static void grew(heap_tag_t tag, heap_pool_t pool, size_t n) {
+    if (meter_heap)
+        meter_heap(pool == HEAP_POOL_PSRAM, (int32_t)n);
     if (pool == HEAP_POOL_PSRAM)
         atomic_fetch_add(&tags[tag].psram, n);
     size_t now = atomic_fetch_add(&tags[tag].used, n) + n;
@@ -101,6 +107,8 @@ static void grew(heap_tag_t tag, heap_pool_t pool, size_t n) {
 }
 
 static void shrank(heap_tag_t tag, heap_pool_t pool, size_t n) {
+    if (meter_heap)
+        meter_heap(pool == HEAP_POOL_PSRAM, -(int32_t)n);
     atomic_fetch_sub(&tags[tag].used, n);
     if (pool == HEAP_POOL_PSRAM)
         atomic_fetch_sub(&tags[tag].psram, n);

@@ -46,6 +46,7 @@
 #include "core/wdog.h"
 #include "core/load.h"
 #include "core/loopwake.h"
+#include "core/meter.h"
 #ifdef SOS_TEST_COMMANDS
 #include "core/memhold.h"
 #include "core/polltime.h"
@@ -261,10 +262,29 @@ static volatile uint32_t core1_busy_us;     // added by the timer, taken by the 
 
 static bool core1_sample(repeating_timer_t *t) {
     (void)t;
-    if (core1_task.state == CORE1_RUNNING && core1_pulse.waiting == CORE1_WAIT_NONE)
+    if (core1_task.state == CORE1_RUNNING && core1_pulse.waiting == CORE1_WAIT_NONE) {
         core1_busy_us += CORE1_SAMPLE_US;   // nothing interrupts this: the pass's take retries
+        meter_core1_sample(CORE1_SAMPLE_US);
+    }
     return true;
 }
+
+// For `time` (core/meter.h): whose allocation is it?
+meter_where_t meter_where(void) {
+    return __get_current_exception() ? METER_INTERRUPT
+           : get_core_num() ? METER_CORE1 : METER_CORE0;
+}
+
+#if SOS_HAVE_FILES
+// For `time` (core/meter.h). The low halves: single loads, and only differences count.
+bool meter_card_sectors(uint32_t *read, uint32_t *written) {
+    if (card_job_name())
+        return false;
+    *read = (uint32_t)sdstat.since_boot.sectors_read;
+    *written = (uint32_t)sdstat.since_boot.sectors_written;
+    return true;
+}
+#endif
 
 // Core 1's busy time since the last call; the timer runs while a task may.
 static uint32_t core1_take(void) {
