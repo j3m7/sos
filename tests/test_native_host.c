@@ -181,7 +181,12 @@ const fs_cred_t *files_cred_own(uint16_t uid) {
     own.uid = uid;
     return no_cred ? NULL : &own;
 }
-const fs_cred_t *files_cred_of(uint16_t uid) { (void)uid; return &FS_USER; }
+const fs_cred_t *files_cred_of(uint16_t uid) {
+    static fs_cred_t of;
+    of = FS_USER;
+    of.uid = uid;
+    return &of;
+}
 void files_home_dir(uint16_t uid, const char *name, char *to, size_t cap) {
     (void)uid;
     snprintf(to, cap, "/home/%s", name);
@@ -190,7 +195,8 @@ void files_warn_untrusted(shell_t *s, const char *cmd, const char *path) { (void
 static const stage_gate_t gate = { "native", "/sys/bin/native", 0700 };
 const stage_gate_t *stage_gate_find(const char *name) { return strcmp(name, "native") ? NULL : &gate; }
 bool stage_gate_allows(const fs_cred_t *who, const stage_gate_t *g, fs_err_t *why) {
-    (void)who, (void)g;
+    (void)g;
+    CHECK_EQ(who->uid, sh.uid);         // asked for who typed it, not for whom it runs as
     *why = FS_OK;
     return !gate_shut;
 }
@@ -358,6 +364,18 @@ TEST(refusals) {
         fresh();
         native(lines[i]);
         CHECK(failed && !job && said[0]);
+        nothing_held();
+    }
+    for (int root = 0; root < 2; root++) {      // someone else's, for them alone: root's runs as nobody
+        fresh();
+        CHECK_EQ(fs_set_owner(&FS_SYSTEM, "/prog", 1001, 1001), FS_OK);
+        CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/prog", 0700), FS_OK);
+        if (root) {
+            sh.uid = 0;
+            strcpy(sh.user, "root");
+        }
+        native("native /prog");
+        CHECK(failed && !job && strstr(said, fs_strerror(FS_ACCES)));
         nothing_held();
     }
     fresh();                            // no execute flag; not a program
