@@ -3,8 +3,9 @@
 Status (2026-12-25): **both steps built and merged** (`http_opts_t.gzip`, `take_decoder()` and
 `read_decoded()` in `src/net/http.c`, the `gzip` option and `decoded` in `sos.http`,
 `tests/test_http_gzip.c`; the browser of sos-apps asks for it). Run on a Pico Plus 2 W: it
-works, and the answer is the same byte for byte, but **a download to the card is not faster**
-with it: most of its time seems to be the writing of the card (§7). The user gave the go for the
+works, and the answer is the same byte for byte. At first **a download to the card was not
+faster** with it: the decoder's pieces came to the card in sizes that made each write several
+times as costly. §7 has the measurements and the repair (a body's pieces are whole). The user gave the go for the
 work ("lets start with compression"); the decisions in §2 are recommendations until the user
 has read them.
 
@@ -128,21 +129,60 @@ the card with and without `gzip = true` (the script is `gz2.lua`, outside the re
 - The decoder's peak was 39,900 bytes under `zlib`, its window in PSRAM; free heap before each
   request was 244 KB either way, and `zlib` was back at 0 afterwards. The handshake took 294 to 449 ms, the headers came after
   about 540 ms.
-- **Why it is no faster, as far as measured.** The same 1.4 MB file copied on the card from
-  Lua, 4 KB at a time (`sos.read` and `sos.append`), takes 5.7 s; reading it alone takes
-  1.9 s. A download hands the card pieces of at most 4 KB (`SCRIPT_REQ_DATA`), and each piece
-  is a request of its own that opens the file, writes and closes it (`script_http_to_file()`
-  in `src/script/script_core1.c`, `serve_write()` on core 0), as `sos.append` does. That
-  puts the writing at roughly 4 s of a download that takes 6.5 s at best: an estimate from the
-  copy (5.7 s less 1.9 s), not a measurement of the download itself.
-- **Not measured:** the decoder's own time on the board, which may eat what the network
-  gains; a request that keeps the answer in memory (`sos.http.get`), where nothing is written;
-  more than one run of the smaller page.
+- **Not measured:** a request that keeps the answer in memory (`sos.http.get`), where nothing
+  is written; more than one run of the smaller page; a Pico 2 W.
 - What compression does give today: about 80% fewer bytes over Wi-Fi, and answers from
   servers that compress whatever the request says can be read by a caller that asks, when
   the memory for a decoder is free (without it the request says `identity`, and such a
   server's bytes come as they are).
 
-The next step for the time a page takes is therefore most likely the download's write path
-(the file kept open across pieces, larger writes), not this decoder. It is not started; the
-user decides.
+### Why it was no faster: the pieces' sizes
+
+A first guess, from a file copied in Lua, was that the download's open, write and close for
+every 4 KB was the cost. Measured, it is not. The same page again on dev-3, on images of main
+(444eed10, d07e2ac1) with counters added in the client, the script's file service, the ext4
+layer's commits and the card's driver. Seconds; the counts are what the card was asked inside
+the write calls:
+
+| | Whole | In write calls | Card writes | Card reads | Waiting for the card |
+|---|---|---|---|---|---|
+| `fetch` to the card | 3.0 to 3.6 | 1.5 to 1.6 | 372 | 1 | 0.16 |
+| `sos.http.download`, plain | 6.3 to 7.0 | 1.6 to 1.9 | 402 | 31 | 0.5 |
+| `sos.http.download`, gzip | 7.1 to 8.2 | 5.6 to 5.9 | 1250, 1323 | 676, 677 | 2.8 to 3.4 |
+| ... its file kept open (a test switch) | 6.9, 7.0 | 4.9, 5.0 | 1221, 1291 | 655 | 2.7, 2.8 |
+| ... and its pieces gathered to 16 KB | 3.9 | 2.2 | 466 | 169 | 0.85 |
+| 338 whole 4 KB pieces, `sos.append`, no network | 2.2 | 1.4 | 389 | 0 | 0.14 |
+| the same through one `io.open` file | 1.95 | 1.5 | 389 | 0 | 0.14 |
+
+- In the gzip download the network, TLS and the decoder together take under 0.5 s of core 0's
+  time (TLS 0.1 s, the decoder 0.3 s): compression does what it should. Opening and closing
+  the file for each piece is 0.4 s.
+- The card's writes are the rest, and the reason is the pieces' sizes. Core 0 answered each
+  request for body data with what it had, up to 4 KB. A plain body nearly always fills the
+  answer. The decoder's output doesn't: some answers were short, and from the first short one
+  on, every 4 KB the script wrote began and ended inside a block of the file system. The ext4
+  layer then reads a sector at each end and writes the piece as three or four card commands,
+  none of which goes on with the driver's open write, so each waits for the card.
+- Whole 4 KB pieces written back to back are fast whether the file stays open or not (the last
+  two rows), so neither the open and close nor the pace of the writes is the cause, and
+  keeping the file open doesn't repair it (the fourth row).
+- The ext4 commits are 5 to 8 a download and 0.2 to 0.5 s in every row. A write request waits
+  1 to 2 ms before core 0 takes it up, 0.3 to 0.7 s a download, in fast and slow rows alike.
+
+**The repair** is in the answer, not in the write: `serve_http_read()` holds a partly filled
+piece until it is full or the body ends (`script_http_piece()` in
+`src/script/script_http_ask.c`, with its tests in `tests/test_script_http_ask.c`). Every
+piece but the last is then a whole 4 KB, for `sos.http.download` and `sos.http.get` alike and
+for Python's. Nothing is seen later than before: a script gets a body only when all of it has
+come, the timeouts are `http_read()`'s, which is still called in every pass, and a stop is
+looked for first in every pass. It takes 4 bytes of SRAM (the count held) on both boards, and
+how the file is made, replaced and cleaned up is as it was.
+
+Left as they are:
+
+- A write that isn't a whole block is as costly as before in the ext4 layer, for whatever
+  else makes one (`sos.append` with pieces of odd sizes).
+- A plain download by a script takes about 6 s where `fetch` takes 3 for the same page. That
+  time is spent waiting for body data, not on the card; these counters don't say why.
+- Keeping the download's file open and writing 16 KB at a time would save about 0.5 s more,
+  for a buffer of that size and new cases at a cancel and on a full card.

@@ -98,9 +98,161 @@ TEST(a_damaged_request_is_refused_or_stays_inside) {
     free(a);
 }
 
+// A body as http_read() gives it: `steps` are what each call returns at most (0: nothing now; under
+// 0: the end, or the failure, from then on), cut to what the caller has room for; the bytes count
+// up from 0, so that one lost, repeated or out of place shows.
+typedef struct {
+    const int *steps;
+    size_t n, at;
+    int left;                           // of the step at `at`
+    uint32_t next;                      // the next byte's number
+    unsigned calls;
+} body_t;
+
+static int body_read(void *from, void *buf, size_t len) {
+    body_t *b = from;
+    b->calls++;
+    CHECK(len > 0);
+    if (b->at >= b->n)
+        return -1;
+    if (b->steps[b->at] < 0)
+        return -1;                      // and again at every later call
+    if (b->steps[b->at] == 0) {
+        b->at++;
+        return 0;
+    }
+    if (!b->left)
+        b->left = b->steps[b->at];
+    int n = b->left < (int)len ? b->left : (int)len;
+    for (int i = 0; i < n; i++)
+        ((uint8_t *)buf)[i] = (uint8_t)(b->next++ * 7u);
+    b->left -= n;
+    if (!b->left)
+        b->at++;
+    return n;
+}
+
+// The passes until the body's end: the pieces' sizes in `sizes` (up to `max`), each one's bytes
+// checked. Returns how many pieces came; *waits counts the passes that gave none.
+static size_t take_all(body_t *b, size_t cap, uint32_t *sizes, size_t max, unsigned *waits) {
+    uint8_t *buf = malloc(cap);         // its own size: a write past a piece is a sanitizer's error
+    uint32_t held = 0, seen = 0;
+    size_t pieces = 0;
+    *waits = 0;
+    for (unsigned pass = 0; pass < 1000000; pass++) {
+        script_http_piece_t p = script_http_piece(body_read, b, buf, cap, &held);
+        if (p == SCRIPT_HTTP_PIECE_WAIT) {
+            CHECK(held < cap);
+            ++*waits;
+            continue;
+        }
+        if (p == SCRIPT_HTTP_PIECE_END) {
+            CHECK_EQ(held, 0);
+            break;
+        }
+        CHECK(held > 0 && held <= cap);
+        for (uint32_t i = 0; i < held; i++)
+            if (buf[i] != (uint8_t)((seen + i) * 7u)) {
+                CHECK(!"a byte of the body is not in its place");
+                break;
+            }
+        seen += held;
+        if (pieces < max)
+            sizes[pieces] = held;
+        pieces++;
+        held = 0;                       // given: the caller's part
+    }
+    CHECK_EQ(seen, b->next);            // all of it came, and nothing twice
+    free(buf);
+    return pieces;
+}
+
+TEST(a_piece_is_held_until_it_is_whole) {
+    // What a decoder gives: any sizes, with nothing in between.
+    static const int steps[] = {100, 0, 3000, 0, 0, 996, 500, 0, 4096, 0, 3000, 596, -1};
+    body_t b = { .steps = steps, .n = sizeof(steps) / sizeof(steps[0]) };
+    uint32_t sizes[8];
+    unsigned waits;
+    CHECK_EQ(take_all(&b, 4096, sizes, 8, &waits), 3);
+    CHECK_EQ(sizes[0], 4096);
+    CHECK_EQ(sizes[1], 4096);
+    CHECK_EQ(sizes[2], 4096);
+    CHECK_EQ(waits, 5);                 // one for each "nothing now", none of them a piece
+}
+
+TEST(the_last_piece_comes_at_the_end_whatever_its_size) {
+    static const int steps[] = {4096, 0, 10, 0, 20, -1};
+    body_t b = { .steps = steps, .n = sizeof(steps) / sizeof(steps[0]) };
+    uint32_t sizes[4];
+    unsigned waits;
+    CHECK_EQ(take_all(&b, 4096, sizes, 4, &waits), 2);
+    CHECK_EQ(sizes[0], 4096);
+    CHECK_EQ(sizes[1], 30);
+
+    // The end, or a failure, right after a partly filled piece: in the same pass, and the pass
+    // after it says that nothing is left.
+    static const int cut[] = {1, -1};
+    body_t c = { .steps = cut, .n = 2 };
+    uint8_t buf[16];
+    uint32_t held = 0;
+    CHECK_EQ(script_http_piece(body_read, &c, buf, sizeof(buf), &held), SCRIPT_HTTP_PIECE_READY);
+    CHECK_EQ(held, 1);
+    held = 0;
+    CHECK_EQ(script_http_piece(body_read, &c, buf, sizeof(buf), &held), SCRIPT_HTTP_PIECE_END);
+    CHECK_EQ(held, 0);
+}
+
+TEST(a_body_of_whole_pieces_and_an_empty_one) {
+    static const int exact[] = {8192, -1};
+    body_t b = { .steps = exact, .n = 2 };
+    uint32_t sizes[4];
+    unsigned waits;
+    CHECK_EQ(take_all(&b, 4096, sizes, 4, &waits), 2);
+    CHECK_EQ(sizes[0], 4096);
+    CHECK_EQ(sizes[1], 4096);
+    CHECK_EQ(waits, 0);
+    CHECK_EQ(b.calls, 3);               // a full piece is given without asking for more
+
+    static const int none[] = {0, 0, -1};
+    body_t e = { .steps = none, .n = 3 };
+    CHECK_EQ(take_all(&e, 4096, sizes, 4, &waits), 0);
+    CHECK_EQ(waits, 2);                 // nothing held: the caller's own wait, as before
+}
+
+TEST(any_body_comes_whole_in_whole_pieces) {
+    srand(20261225);
+    for (int round = 0; round < 200; round++) {
+        int steps[64];
+        size_t n = 0, total = 0;
+        while (n < 62) {
+            int s = rand() % 5 == 0 ? 0 : 1 + rand() % (rand() % 3 ? 300 : 9000);
+            steps[n++] = s;
+            total += (size_t)s;
+        }
+        steps[n++] = -1;
+        size_t cap = (size_t[]){7, 64, 512, 4096}[rand() % 4];
+        body_t b = { .steps = steps, .n = n };
+        static uint32_t sizes[100000];
+        unsigned waits;
+        size_t pieces = take_all(&b, cap, sizes, sizeof(sizes) / sizeof(sizes[0]), &waits);
+        CHECK_EQ(pieces, (total + cap - 1) / cap);
+        for (size_t i = 0; i + 1 < pieces; i++)
+            if (sizes[i] != cap) {
+                CHECK(!"a piece before the last is not whole");
+                break;
+            }
+        if (pieces)
+            CHECK_EQ(sizes[pieces - 1], total - (pieces - 1) * cap);
+    }
+}
+
 TEST_MAIN(
     RUN(a_request_comes_out_as_it_went_in);
     RUN(a_plain_get_has_no_type_and_no_headers);
     RUN(one_that_does_not_fit_is_not_packed);
     RUN(a_damaged_request_is_refused_or_stays_inside);
+    RUN(a_piece_is_held_until_it_is_whole);
+    RUN(the_last_piece_comes_at_the_end_whatever_its_size);
+    RUN(a_body_of_whole_pieces_and_an_empty_one);
+    RUN(any_body_comes_whole_in_whole_pieces);
 )
