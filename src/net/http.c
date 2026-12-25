@@ -8,7 +8,6 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <strings.h>
 
 #include "pico/time.h"
 
@@ -103,23 +102,24 @@ static void drop_decoder(http_req_t *r) {
 
 // A decoder for this request's answer, taken now or kept from the hop before: true if there is
 // one. Only if the heap then still has its reserve and a handshake's room (the connection isn't
-// open yet): otherwise the request doesn't ask for gzip, and nothing can fail for memory once
-// a compressed answer is on its way.
+// open yet), that room in one piece (a connection's large blocks must fit in the largest free
+// one, tls_admit.h: the decoder mustn't be why it is refused). Otherwise the request doesn't
+// ask for gzip, and nothing can fail for memory once a compressed answer is on its way.
 static bool take_decoder(http_req_t *r) {
     r->decoding = r->raw_done = false;
     r->gz_in_len = 0;
-    if (r->gz)
-        return gz_reset(r->gz);
-    if (!heap_admits(gz_heap_sram() + heap_reserve() + TLS_HEAP_NEEDED))
-        return false;
-    r->gz = heap_zalloc(HEAP_HTTP, sizeof(*r->gz));
-    if (!r->gz)
-        return false;
-    if (!gz_init(r->gz)) {
+    if (!r->gz) {
+        if (!heap_admits(gz_heap_sram() + heap_reserve() + TLS_HEAP_NEEDED))
+            return false;
+        r->gz = heap_zalloc(HEAP_HTTP, sizeof(*r->gz));
+        if (r->gz && !gz_init(r->gz))
+            drop_decoder(r);
+    } else if (!gz_reset(r->gz)) {
         drop_decoder(r);
-        return false;
     }
-    return true;
+    if (r->gz && heap_pool_largest_free(HEAP_POOL_SRAM) < TLS_HEAP_NEEDED)
+        drop_decoder(r);
+    return r->gz != NULL;
 }
 
 static void refresh_deadline(http_req_t *r) {
@@ -314,11 +314,9 @@ static void read_headers(http_req_t *r) {
             progress_restart(&r->body_progress, (uint32_t)(r->headers_us / 1000));
             refresh_deadline(r);
             // A decoder in hand is for a gzip body. Any other answer (no encoding, or one that
-            // wasn't asked for) is read as it comes, and so is one with no body.
-            char enc[16];
-            const char *e = r->gz ? http_resp_header(&r->resp, "content-encoding", enc, sizeof(enc))
-                                  : NULL;
-            if (e && r->resp.state != HTTP_P_DONE && (!strcasecmp(e, "gzip") || !strcasecmp(e, "x-gzip")))
+            // wasn't asked for) is read as it comes, and so is one with no body. The parser
+            // says which: the Content-Encoding line may not be among the headers kept.
+            if (r->gz && r->resp.encoding == HTTP_ENC_GZIP && r->resp.state != HTTP_P_DONE)
                 r->decoding = true;
             else
                 drop_decoder(r);
@@ -331,6 +329,10 @@ static void read_headers(http_req_t *r) {
 }
 
 static void check_timeout(http_req_t *r) {
+    // A gzip body with data in hand for the caller (in the decoder, in rx, or the body all
+    // read) waits for the caller, not for the server.
+    if (r->decoding && (r->raw_done || r->gz_in_len || gz_pending(r->gz)))
+        return;
     if (r->state < HTTP_DONE && time_us_64() > r->deadline_us) {
         static const char *const what[] = {"connecting", "sending the request",
                                            "waiting for the response", "reading the body"};
@@ -378,8 +380,13 @@ static int read_decoded(http_req_t *r, void *buf, size_t len) {
         if (r->gz_in_len || gz_pending(r->gz)) {
             size_t made = 0;
             bool ok = gz_feed(r->gz, &r->gz_in, &r->gz_in_len, buf, len, &made);
-            if (made)
+            if (made) {
+                // The floor counts the data the caller gets: compressed bytes that make none
+                // (padding without end, say) are no progress.
+                progress_add(&r->body_progress, made);
+                refresh_deadline(r);            // as a piece of a plain body does
                 return (int)made;               // an error found after it is said by the next call
+            }
             if (!ok || r->gz_in_len) {
                 fail(r, "the compressed answer is damaged: %s",
                      r->gz->error ? r->gz->error : "data after its end");
@@ -411,10 +418,8 @@ static int read_decoded(http_req_t *r, void *buf, size_t len) {
         }
         if (r->resp.state == HTTP_P_DONE)
             r->raw_done = true;
-        if (r->gz_in_len) {
-            progress_add(&r->body_progress, r->gz_in_len);
+        if (r->gz_in_len)
             refresh_deadline(r);
-        }
     }
     r->starved = true;
     check_timeout(r);

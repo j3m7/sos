@@ -562,6 +562,7 @@ static result_t *run_all(const char *resp, bool head, bool eof) {
         CHECK_MEM(results[i].body, results[0].body, results[0].body_len);
         CHECK(results[i].p.error == results[0].p.error);
         CHECK_EQ(results[i].p.left_out, results[0].p.left_out);
+        CHECK_EQ(results[i].p.encoding, results[0].p.encoding);
         CHECK_EQ(results[i].p.hdr_len, results[0].p.hdr_len);
         CHECK_MEM(results[i].p.hdr, results[0].p.hdr, results[0].p.hdr_len);
     }
@@ -814,6 +815,59 @@ static void made_fill(char fill, size_t n) {
 
 // #1146: a header line that doesn't fit is left out and counted; the rest of the response is
 // as if it hadn't been sent. github.com's redirect carries a 4.2 KB Content-Security-Policy.
+// What the Content-Encoding lines say is noted from the lines as they are read: the body's
+// coding is known whether or not the line had room among the headers kept.
+static http_encoding_t encoding_of(const char *lines) {
+    made_start();
+    made_text("HTTP/1.1 200 OK\r\n");
+    made_text(lines);
+    made_text("Content-Length: 2\r\n\r\nok");
+    result_t *r = run_all(made, false, false);
+    CHECK_EQ(r->p.state, HTTP_P_DONE);
+    return (http_encoding_t)r->p.encoding;
+}
+
+TEST(resp_content_encoding) {
+    CHECK_EQ(encoding_of("Server: x\r\n"), HTTP_ENC_NONE);
+    CHECK_EQ(encoding_of("Content-Encoding: identity\r\n"), HTTP_ENC_NONE);
+    CHECK_EQ(encoding_of("Content-Encoding:\r\n"), HTTP_ENC_NONE);
+    CHECK_EQ(encoding_of("Content-Encoding: gzip\r\n"), HTTP_ENC_GZIP);
+    CHECK_EQ(encoding_of("content-encoding:  X-GZip \r\n"), HTTP_ENC_GZIP);
+    CHECK_EQ(encoding_of("Content-Encoding: identity\r\nContent-Encoding: gzip\r\n"), HTTP_ENC_GZIP);
+    CHECK_EQ(encoding_of("Content-Encoding: br\r\n"), HTTP_ENC_OTHER);
+    CHECK_EQ(encoding_of("Content-Encoding: gzip, gzip\r\n"), HTTP_ENC_OTHER);
+    CHECK_EQ(encoding_of("Content-Encoding: gzip\r\nContent-Encoding: gzip\r\n"), HTTP_ENC_OTHER);
+    CHECK_EQ(encoding_of("Content-Encoding: br\r\nContent-Encoding: gzip\r\n"), HTTP_ENC_OTHER);
+
+    // after headers that filled the store: not kept, noted all the same
+    made_start();
+    made_text("HTTP/1.1 200 OK\r\nX-A: ");
+    made_fill('a', 4070);
+    made_text("\r\nContent-Encoding: gzip\r\nContent-Length: 2\r\n\r\nok");
+    result_t *r = run_all(made, false, false);
+    CHECK_EQ(r->p.state, HTTP_P_DONE);
+    CHECK(!http_resp_has_header(&r->p, "content-encoding"));
+    CHECK(r->p.left_out >= 1);
+    CHECK_EQ(r->p.encoding, HTTP_ENC_GZIP);
+
+    // a line too long to read whole: whatever it said, not known to be gzip
+    made_start();
+    made_text("HTTP/1.1 200 OK\r\nX-A: ");
+    made_fill('a', 4070);
+    made_text("\r\nContent-Encoding: gzip");
+    made_fill(' ', 200);
+    made_text("\r\nContent-Length: 2\r\n\r\nok");
+    r = run_all(made, false, false);
+    CHECK_EQ(r->p.state, HTTP_P_DONE);
+    CHECK_EQ(r->p.encoding, HTTP_ENC_OTHER);
+
+    // an interim response's line says nothing of the real one's body
+    r = run_all("HTTP/1.1 103 Early Hints\r\nContent-Encoding: gzip\r\n\r\n"
+                "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok", false, false);
+    CHECK_EQ(r->p.state, HTTP_P_DONE);
+    CHECK_EQ(r->p.encoding, HTTP_ENC_NONE);
+}
+
 TEST(resp_long_header_left_out) {
     made_start();
     made_text("HTTP/1.1 302 Found\r\nServer: test\r\nContent-Security-Policy: ");
@@ -1194,6 +1248,7 @@ TEST_MAIN(
     RUN(resp_status_lines);
     RUN(resp_framing_refused);
     RUN(resp_cut_short);
+    RUN(resp_content_encoding);
     RUN(resp_long_header_left_out);
     RUN(resp_long_location);
     RUN(resp_headers_fill_the_store);

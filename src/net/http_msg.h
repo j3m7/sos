@@ -24,7 +24,8 @@
 // on (#1146: sites send single lines of 4 KB and more, a Content-Security-Policy say, that no
 // client here uses). http_resp_t.left_out counts them. Never left out unnoticed: a
 // Content-Length or Transfer-Encoding line (the parser acts on them: one that can't be read
-// whole fails the response) and Location (location_left_out, for the client that follows it).
+// whole fails the response), Content-Encoding (http_resp_t.encoding, noted from the line as it
+// is read, kept or not) and Location (location_left_out, for the client that follows it).
 #define HTTP_HEADERS_MAX  4096
 // Room past the kept headers for the line being read, so that a short line (a Content-Length
 // or Transfer-Encoding line is under 32 bytes unless a server pads it) is read whole even when
@@ -130,6 +131,14 @@ typedef enum {
     HTTP_P_ERROR,           // see http_resp_t.error
 } http_parse_state_t;
 
+// How the body is encoded, by the response's Content-Encoding lines, whether or not they were
+// kept among the headers.
+typedef enum {
+    HTTP_ENC_NONE,          // no such line, or `identity`
+    HTTP_ENC_GZIP,          // one line: gzip (or x-gzip)
+    HTTP_ENC_OTHER,         // anything else: another coding, several of them, a line cut short
+} http_encoding_t;
+
 typedef struct {
     http_parse_state_t state;
     bool head;                      // response to HEAD: no body whatever the headers say
@@ -152,6 +161,7 @@ typedef struct {
     bool line_over;                 // the line being read is longer than the room: its end is gone
     unsigned left_out;              // header lines of this response that weren't kept
     bool location_left_out;         // one of them was the first Location (http_resp_location())
+    uint8_t encoding;               // http_encoding_t: what the Content-Encoding lines said
     size_t hdr_read;                // bytes of status lines and headers so far
     bool line_cr;                   // last byte of the line so far was CR
     unsigned chunk_line;            // length of the chunk-size or trailer line so far

@@ -45,12 +45,19 @@ compressed request bodies, and `Accept-Encoding` for `fetch`.
 - **The request.** `begin()`, if the caller asked, takes a decoder when
   `heap_admits(gz_heap_sram() + heap_reserve() + TLS_HEAP_NEEDED)`, that is when the heap then
   still has its reserve and the room this connection's handshake is about to need, and only
-  then writes `Accept-Encoding: gzip` in place of `identity`. A redirect's next request uses
-  the same decoder again (`gz_reset()`).
+  then writes `Accept-Encoding: gzip` in place of `identity`. With the decoder taken, the
+  largest free block must still be `TLS_HEAP_NEEDED`: a connection's large blocks have to fit
+  in one piece (`tls_admit()`), and the decoder mustn't be why a connection is refused that
+  would have opened without it. If not, the decoder is given back and the request goes plain.
+  A redirect's next request uses the same decoder again (`gz_reset()`), after the same check.
 - **The answer.** When the headers are in: `Content-Encoding: gzip` or `x-gzip` with a decoder
-  in hand turns decoding on. Any other answer gives the decoder back at once (no encoding: the
-  usual case for pictures and small answers), and is read as today; a caller that asked sees
-  from `http_decoded()` that the body is as sent.
+  in hand turns decoding on. The parser notes the encoding from the line as it reads it
+  (`http_resp_t.encoding`), because the line may not be among the 4 KB of headers kept: a site
+  with a long `Content-Security-Policy` before it would otherwise have its compressed body
+  handed over as it came. Any other answer gives the decoder back at once (no encoding: the
+  usual case for pictures and small answers; another coding, two of them, or a line too long
+  to read whole), and is read as today; a caller that asked sees from `http_decoded()` that the
+  body is as sent.
 - **Reading.** `http_read()` passes each piece of the body (after chunking, as now) to
   `gz_feed()` with the caller's buffer as the output. Input the decoder hasn't taken yet stays
   where it is, in the request's 1 KB receive buffer, and is given again on the next call before
@@ -60,8 +67,12 @@ compressed request bodies, and `Accept-Encoding` for `fetch`.
   whether the data ended cleanly; only then is the request done. A HEAD, a 204/304 and an empty
   body need no gzip data at all.
 - **Limits.** A small answer that inflates to a great deal ("zip bomb") makes only as much data
-  as the caller reads: `max_body` stops it in a script (64 KB in memory by default), the card's
-  free space in a download. The progress floor counts the bytes off the connection, as now.
+  as the caller reads: `max_body` stops it in a script (32 KB in memory by default), the card's
+  free space in a download. The progress floor (4 KB a minute) counts the data handed to the
+  caller, not the bytes off the connection: compressed bytes that make no data (gzip allows
+  zeros after its end, and a server could send them for ever) end the request as a body that
+  trickles does. The time allowed between pieces starts again with each piece of data handed
+  over, as for a plain body, and doesn't run while data is in hand for the caller.
 - **Time.** Inflate runs on core 0 inside `http_read()`, for at most the caller's buffer a call
   (4 KB for a script): the same work per step as `gunzip`'s.
 
@@ -79,7 +90,10 @@ comes plain. One decoder a request, two user requests at most (`TLS_MAX_USER_CON
   an answer in pieces of every size, chunked and with a length, read with buffers from 1 byte
   up; no encoding in the answer; no memory for a decoder (the request must not ask); a damaged
   body, a body cut short, data after the end; a redirect before the compressed answer; a small
-  body that inflates to megabytes read to a limit. All of it well under a second.
+  body that inflates to megabytes read to a limit; the encoding line after headers that filled
+  the store; a body ended by the close; two gzip members; a HEAD and a 304; padding without
+  end; a slow caller. All of it well under a second.
+- `tests/test_http_msg.c`: what the parser notes of the Content-Encoding lines.
 - `tests/test_script_http_ask.c`: the option crosses to core 0.
 - One board run on a Pico Plus 2 W: the browser's Wikipedia page with and without the option,
   the same text out, the two times, the heap before and after.

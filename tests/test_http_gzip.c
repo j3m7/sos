@@ -26,8 +26,9 @@
 static uint64_t now_us = 1000000;
 uint64_t time_us_64(void) { return now_us; }
 
-static size_t heap_free_now = 8u << 20;
+static size_t heap_free_now = 8u << 20, heap_largest_now = 8u << 20;
 size_t heap_free(void) { return heap_free_now; }
+size_t heap_largest_free(void) { return heap_largest_now; }
 
 // --- the connection: each one opened plays the next answer ------------------------------------------
 
@@ -113,6 +114,8 @@ typedef struct {
 } buf_t;
 
 static void put(buf_t *b, const void *p, size_t n) {
+    if (!n)
+        return;
     if (b->len + n > b->cap) {
         b->cap = (b->len + n) * 2 + 64;
         b->p = realloc(b->p, b->cap);
@@ -176,6 +179,18 @@ static void answer(const char *head, const uint8_t *body, size_t len, size_t chu
     answers[n_answers++] = (answer_t){b.p, b.len, false};
 }
 
+// The answer `head` and, after its blank line, `body` with no length: the close ends it.
+static void answer_to_close(const char *head, const uint8_t *body, size_t len, bool reset) {
+    buf_t b = {0};
+    put(&b, head, strlen(head));
+    put(&b, "\r\n", 2);
+    put(&b, body, len);
+    answers[n_answers++] = (answer_t){b.p, b.len, reset};
+}
+
+static uint64_t idle_step_us = 1000;        // the clock, per read that had nothing
+static const char *method = "GET";
+
 static void script_reset(void) {
     for (unsigned i = 0; i < n_answers; i++)
         free(answers[i].bytes);
@@ -183,7 +198,9 @@ static void script_reset(void) {
     memset(asked_len, 0, sizeof(asked_len));
     n_answers = opened = 0;
     piece = 1024;
-    heap_free_now = 8u << 20;
+    idle_step_us = 1000;
+    method = "GET";
+    heap_free_now = heap_largest_now = 8u << 20;
 }
 
 #define OK_GZIP "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Encoding: gzip\r\n"
@@ -191,7 +208,7 @@ static void script_reset(void) {
 
 static http_req_t *start(bool gzip, unsigned redirects) {
     const char *err = NULL;
-    http_opts_t o = {.method = "GET", .url = "https://www.example/", .gzip = gzip,
+    http_opts_t o = {.method = method, .url = "https://www.example/", .gzip = gzip,
                      .max_redirects = (uint8_t)redirects};
     http_req_t *r = http_start(&o, &err);
     CHECK(r != NULL);
@@ -213,7 +230,7 @@ static buf_t read_all(http_req_t *r, size_t cap, size_t limit, http_state_t *end
         CHECK(n <= (int)cap);
         if (n == 0) {
             idle++;
-            now_us += 1000;
+            now_us += idle_step_us;
             continue;
         }
         idle = 0;
@@ -226,6 +243,8 @@ static buf_t read_all(http_req_t *r, size_t cap, size_t limit, http_state_t *end
 static bool same(buf_t a, const uint8_t *p, size_t len) {
     return a.len == len && (len == 0 || !memcmp(a.p, p, len));
 }
+
+static void expect_damaged(const char *what, const char *why);
 
 // --- the tests ------------------------------------------------------------------------------------------
 
@@ -349,7 +368,161 @@ TEST(without_memory_for_a_decoder_the_request_does_not_ask) {
     CHECK(strstr(asked[0], "\r\nAccept-Encoding: gzip\r\n") != NULL);
     http_close(r);
     free(got.p);
+
+    // ...and that room in one piece: a connection's large blocks need it (tls_admit.h)
+    script_reset();
+    answer(OK_PLAIN, page.p, page.len, 0);
+    heap_largest_now = TLS_HEAP_NEEDED - 1;
+    r = start(true, 0);
+    CHECK_EQ(heap_tag_used(HEAP_ZLIB), 0);
+    got = read_all(r, 512, SIZE_MAX, &end);
+    CHECK(end == HTTP_DONE && same(got, page.p, page.len) && !http_decoded(r));
+    CHECK(strstr(asked[0], "\r\nAccept-Encoding: identity\r\n") != NULL);
+    http_close(r);
+    free(got.p);
     free(page.p);
+}
+
+// #1146's answers: a header line of several KB fills the headers kept, and the Content-Encoding
+// line after it isn't among them. The body is decoded all the same.
+TEST(the_encoding_is_known_when_its_line_was_not_kept) {
+    buf_t page = text(3000);
+    buf_t gz = gzip_of(page.p, page.len);
+    buf_t head = {0};
+    static const char first[] = "HTTP/1.1 200 OK\r\nContent-Security-Policy: ";
+    static const char then[] = "\r\nContent-Encoding: gzip\r\n";
+    put(&head, first, strlen(first));
+    for (int i = 0; i < 4060; i++)              // kept, and leaves no room for the next line
+        put(&head, "p", 1);
+    put(&head, then, sizeof(then));             // with its NUL: answer() takes a string
+    script_reset();
+    answer((const char *)head.p, gz.p, gz.len, 0);
+    http_req_t *r = start(true, 0);
+    http_state_t end;
+    buf_t got = read_all(r, 512, SIZE_MAX, &end);
+    CHECK(end == HTTP_DONE && same(got, page.p, page.len) && http_decoded(r));
+    CHECK(!http_resp_has_header(http_response(r), "content-encoding"));
+    http_close(r);
+    free(got.p);
+    free(head.p);
+    free(page.p);
+    free(gz.p);
+}
+
+TEST(a_body_that_the_close_ends) {
+    buf_t page = text(9000);
+    buf_t gz = gzip_of(page.p, page.len);
+    script_reset();
+    answer_to_close(OK_GZIP, gz.p, gz.len, false);
+    piece = 100;
+    http_req_t *r = start(true, 0);
+    http_state_t end;
+    buf_t got = read_all(r, 512, SIZE_MAX, &end);
+    CHECK(end == HTTP_DONE && same(got, page.p, page.len) && http_decoded(r));
+    http_close(r);
+    free(got.p);
+
+    script_reset();                             // closed properly, halfway through the data
+    answer_to_close(OK_GZIP, gz.p, gz.len / 2, false);
+    expect_damaged("half the data, then the close", "the compressed answer is damaged: ");
+    free(page.p);
+    free(gz.p);
+}
+
+TEST(two_gzip_members_are_one_body) {
+    buf_t page = text(6000);
+    buf_t a = gzip_of(page.p, 2500), b = gzip_of(page.p + 2500, 3500);
+    put(&a, b.p, b.len);
+    script_reset();
+    answer(OK_GZIP, a.p, a.len, 0);
+    piece = 13;
+    http_req_t *r = start(true, 0);
+    http_state_t end;
+    buf_t got = read_all(r, 300, SIZE_MAX, &end);
+    CHECK(end == HTTP_DONE && same(got, page.p, page.len));
+    http_close(r);
+    free(got.p);
+    free(a.p);
+    free(b.p);
+    free(page.p);
+}
+
+TEST(an_answer_without_a_body_takes_no_decoder_along) {
+    script_reset();
+    method = "HEAD";
+    answers[n_answers++] = (answer_t){(uint8_t *)strdup(OK_GZIP "Content-Length: 500\r\n\r\n"),
+                                      strlen(OK_GZIP "Content-Length: 500\r\n\r\n"), false};
+    http_req_t *r = start(true, 0);
+    http_state_t end;
+    buf_t got = read_all(r, 64, SIZE_MAX, &end);
+    CHECK(end == HTTP_DONE && got.len == 0 && !http_decoded(r));
+    CHECK_EQ(heap_tag_used(HEAP_ZLIB), 0);
+    http_close(r);
+    free(got.p);
+
+    script_reset();
+    answer("HTTP/1.1 304 Not Modified\r\nContent-Encoding: gzip\r\n", (const uint8_t *)"", 0, 0);
+    r = start(true, 0);
+    got = read_all(r, 64, SIZE_MAX, &end);
+    CHECK(end == HTTP_DONE && got.len == 0 && !http_decoded(r));
+    CHECK_EQ(heap_tag_used(HEAP_ZLIB), 0);
+    http_close(r);
+    free(got.p);
+}
+
+// Compressed bytes that make no data (zeros after the end, which gzip allows as padding) are
+// no progress: the floor ends the request, as it ends a body that trickles.
+TEST(padding_without_end_is_a_server_too_slow) {
+    buf_t page = text(2000);
+    buf_t gz = gzip_of(page.p, page.len);
+    size_t zeros = 64 * 1024;
+    uint8_t *body = calloc(1, gz.len + zeros);
+    memcpy(body, gz.p, gz.len);
+    script_reset();
+    answer(OK_GZIP, body, gz.len + zeros, 0);
+    piece = 8;
+    idle_step_us = 500000;
+    http_req_t *r = start(true, 0);
+    http_state_t end;
+    buf_t got = read_all(r, 512, SIZE_MAX, &end);
+    if (end != HTTP_FAILED)
+        printf("  %zu bytes, state %d, \"%s\"\n", got.len, (int)end, http_error(r));
+    CHECK(end == HTTP_FAILED && strstr(http_error(r), "the server is too slow") != NULL);
+    CHECK(same(got, page.p, page.len));
+    http_close(r);
+    free(got.p);
+    free(body);
+    free(page.p);
+    free(gz.p);
+}
+
+// Data in hand for a caller that is slow to take it isn't the server's lateness: the timeout
+// between pieces doesn't run on it.
+TEST(a_slow_caller_does_not_time_out_on_data_in_hand) {
+    buf_t page = text(50000);
+    buf_t gz = gzip_of(page.p, page.len);
+    script_reset();
+    answer(OK_GZIP, gz.p, gz.len, 0);
+    piece = 4096;
+    http_req_t *r = start(true, 0);
+    buf_t got = {0};
+    uint8_t one[256];
+    bool failed = false;
+    for (int i = 0; i < 100000 && !failed; i++) {
+        int n = http_read(r, one, sizeof(one));
+        if (n < 0)
+            break;
+        put(&got, one, (size_t)n);
+        now_us += 2 * 1000000;                  // the caller, busy elsewhere: 2 s a read
+        failed = http_poll(r) == HTTP_FAILED;
+    }
+    if (failed)
+        printf("  after %zu bytes: %s\n", got.len, http_error(r));
+    CHECK(!failed && http_poll(r) == HTTP_DONE && same(got, page.p, page.len));
+    http_close(r);
+    free(got.p);
+    free(page.p);
+    free(gz.p);
 }
 
 static void expect_damaged(const char *what, const char *why) {
@@ -478,6 +651,12 @@ TEST_MAIN(
     RUN(an_answer_that_is_not_gzip_is_read_as_it_comes);
     RUN(gzip_is_named_in_either_case_and_by_its_old_name);
     RUN(without_memory_for_a_decoder_the_request_does_not_ask);
+    RUN(the_encoding_is_known_when_its_line_was_not_kept);
+    RUN(a_body_that_the_close_ends);
+    RUN(two_gzip_members_are_one_body);
+    RUN(an_answer_without_a_body_takes_no_decoder_along);
+    RUN(padding_without_end_is_a_server_too_slow);
+    RUN(a_slow_caller_does_not_time_out_on_data_in_hand);
     RUN(damage_and_a_cut_fail_the_request);
     RUN(an_empty_body_needs_no_gzip_data);
     RUN(a_redirect_leads_to_a_gzip_answer);
