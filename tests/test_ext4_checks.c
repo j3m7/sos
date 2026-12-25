@@ -744,6 +744,14 @@ TEST(files_of_other_layouts_are_read_right) {
         if (f)
             fclose(f);
         CHECK_EQ(size, i == 2 ? 41059 : files[i].size);
+        if (i == 1) {                       // perm's third block is the one put at 9005
+            bool moved = size >= 3 * 4096;
+            for (size_t k = 0; moved && k < 4096; k++) {
+                size_t at = 5 * 4096 + k;
+                moved = want[2 * 4096 + k] == (uint8_t)(at * 11 + (at >> 12) * 29 + 3);
+            }
+            CHECK(moved);
+        }
         for (size_t k = 0; k + 4096 <= size; k += 4096) {   // a block of zeros: a hole, or unwritten
             size_t z = 0;
             while (z < 4096 && !want[k + z])
