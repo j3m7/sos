@@ -2401,13 +2401,15 @@ add_test(NAME lua_dir COMMAND test_lua_dir)
 # src/lua/lua_file.c: io.open with a real Lua state in 128 KB, over script_files.c and the calls it serves
 # (src/files/openfiles.c) on the layer's card in memory: every mode, reads and writes mixed, files never closed,
 # a full or failing card, a stop at each call, memory running out, and chance work as Lua's own io does it.
-# And src/lua/lua_os.c, Lua's os, over the same.
+# And src/lua/lua_os.c, Lua's os, and src/lua/lua_lfs.c, lfs, over the same.
 add_executable(test_lua_file test_lua_file.c ${SOS_ROOT}/src/lua/lua_file.c ${SOS_ROOT}/src/lua/lua_os.c
+    ${SOS_ROOT}/src/lua/lua_lfs.c ${SOS_ROOT}/src/script/script_held.c ${CMAKE_CURRENT_SOURCE_DIR}/stub_sdcard_gen.c
     ${SOS_ROOT}/src/lua/lua_date.c ${SOS_ROOT}/src/time/timeconv.c ${SOS_ROOT}/src/time/tzrule.c ${SOS_ROOT}/src/script/script_files.c
     ${SOS_ROOT}/src/files/openfiles.c ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/core/heaptag.c ${FS_MEM_SRC}
     ${LUA_ROOT}/liolib.c)                       # Lua's own, to compare with
 set_source_files_properties(${LUA_ROOT}/liolib.c PROPERTIES COMPILE_OPTIONS -w)
-target_compile_definitions(test_lua_file PRIVATE SOS_HAVE_FILES=1)
+target_compile_definitions(test_lua_file PRIVATE SOS_HAVE_FILES=1 FS_MEM_ENTRIES=1024
+    LFS_SCRIPT="${CMAKE_CURRENT_SOURCE_DIR}/lfs_same.lua")
 target_include_directories(test_lua_file PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/lua_core1/include ${SOS_ROOT}/src)
 target_link_libraries(test_lua_file PRIVATE lua_host)
 add_test(NAME lua_file COMMAND test_lua_file)

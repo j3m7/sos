@@ -735,8 +735,9 @@ static bool flags_of(const char *mode, uint32_t *flags) {
 static int open_file(lua_State *L, const char *name, uint32_t flags) {
     char path[SCRIPT_REQ_PATH_MAX];
     int32_t fd;
-    if (!script_path_to(path, name))
-        return failed(L, name, "path too long", SOS_ENAMETOOLONG);
+    const char *why = lua_file_path(path, name, &fd);
+    if (why)
+        return failed(L, name, why, fd);
     stopped(L);
     close_lost(L);
     handle_t *h = lua_newuserdatauv(L, sizeof(*h), 0);
@@ -764,7 +765,23 @@ static int open_file(lua_State *L, const char *name, uint32_t flags) {
     return 1;
 }
 
-static const char *name_at(lua_State *L, int arg) {
+void lua_file_stopped(lua_State *L) { stopped(L); }
+
+const char *lua_file_path(char path[SCRIPT_REQ_PATH_MAX], const char *name, int32_t *e) {
+    *e = *name ? SOS_ENAMETOOLONG : SOS_ENOENT;
+    if (!*name)
+        return "no such file";
+    return script_path_to(path, name) ? NULL : "path too long";
+}
+
+bool lua_file_ask(lua_State *L, uint32_t number, uint32_t a, const char *path, size_t len, int32_t *value) {
+    stopped(L);
+    if (call(number, a, 0, path, len, value, NULL, NULL))
+        return true;
+    return *value == SOS_EBUSY && lua_file_close_lost(L) && call(number, a, 0, path, len, value, NULL, NULL);
+}
+
+const char *lua_file_name(lua_State *L, int arg) {
     size_t len;
     const char *name = luaL_checklstring(L, arg, &len);
     luaL_argcheck(L, strlen(name) == len, arg, "the path contains a NUL byte");
@@ -772,7 +789,7 @@ static const char *name_at(lua_State *L, int arg) {
 }
 
 static int io_open(lua_State *L) {
-    const char *name = name_at(L, 1), *mode = luaL_optstring(L, 2, "r");
+    const char *name = lua_file_name(L, 1), *mode = luaL_optstring(L, 2, "r");
     uint32_t flags = 0;
     luaL_argcheck(L, flags_of(mode, &flags), 2, "invalid mode");
     return open_file(L, name, flags);
@@ -810,7 +827,7 @@ static int io_write(lua_State *L) {
 static int io_default(lua_State *L, int which, uint32_t flags) {
     if (!lua_isnoneornil(L, 1)) {
         if (lua_type(L, 1) == LUA_TSTRING || lua_type(L, 1) == LUA_TNUMBER) {
-            if (open_file(L, name_at(L, 1), flags) != 1) {
+            if (open_file(L, lua_file_name(L, 1), flags) != 1) {
                 return luaL_error(L, "%s", lua_tostring(L, -2));
             }
         } else {
@@ -848,7 +865,7 @@ static int io_lines(lua_State *L) {
         default_first(L, 0);
         return lines_of(L, 0);
     }
-    if (open_file(L, name_at(L, 1), SOS_O_RDONLY) != 1) {
+    if (open_file(L, lua_file_name(L, 1), SOS_O_RDONLY) != 1) {
         return luaL_error(L, "%s", lua_tostring(L, -2));
     }
     lua_replace(L, 1);

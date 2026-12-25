@@ -68,12 +68,13 @@ typedef struct {
     uint64_t arc_read, arc_size;    // archive bytes read, and its size (0 from a pipe)
     const uint8_t *cur;             // tar bytes not yet given to the parser
     size_t cur_len;
-    // Gzipped, so that a file's data is written in whole 4 KB pieces from its start (a write
-    // that doesn't begin at a block's edge costs the card more): while a file is open the
-    // decoder's output is gathered until gz_buf is full before the parser gets it (`gather`),
-    // and what gz_buf holds of a file when its data begins is moved to gz_buf's start first
-    // (`align`). With no file open the parser gets it as it comes (a listing, a slow pipe).
-    bool gather;                    // cur is gz_buf and more is decoded behind cur_len
+    // So that a file's data is written in whole 4 KB pieces from its start (a write that
+    // doesn't begin at a block's edge costs the card more): the parser's bytes are in a
+    // window (gz_buf gzipped, else in_buf); while a file is open the window is filled before
+    // the parser gets it (`gather`), and what it holds of a file when its data begins is
+    // moved to its start first (`align`). With no file open the parser gets the bytes as
+    // they come (a listing, a slow pipe).
+    bool gather;                    // cur is the window's start and more goes behind cur_len
     bool align;                     // an entry was just given to extract.h
     size_t in_pos, in_len;          // gzipped: in_buf[in_pos..in_len) read, not yet decoded
     size_t line_len;                // tf: a line in x.line waiting for room
@@ -266,14 +267,19 @@ static bool sniff(shell_t *sh, tarjob_t *j) {
     return true;
 }
 
-// More tar bytes into j->cur: a read, or (gzipped) a decode behind what gz_buf holds, until it
-// is full or nothing more comes. Returns false when the job is over (and ended), else true.
+// The window: where the parser's bytes are.
+static uint8_t *window(tarjob_t *j) {
+    return j->gz ? j->gz_buf : j->in_buf;
+}
+
+// More tar bytes into the window, behind what it holds: a read, or (gzipped) a decode. Returns
+// false when the job is over (and ended), else true.
 static bool refill(shell_t *sh, tarjob_t *j) {
+    if (!j->cur_len)
+        j->cur = window(j);                 // (with bytes in it, it is there: `gather`)
     if (j->gz && (j->in_pos < j->in_len || gz_pending(&j->gzs))) {
         const uint8_t *in = j->in_buf + j->in_pos;
         size_t left = j->in_len - j->in_pos, made;
-        if (!j->cur_len)
-            j->cur = j->gz_buf;             // (with bytes in it, it is there: `gather`)
         bool ok = gz_feed(&j->gzs, &in, &left, j->gz_buf + j->cur_len,
                           sizeof(j->gz_buf) - j->cur_len, &made);
         j->in_pos = j->in_len - left;
@@ -297,11 +303,14 @@ static bool refill(shell_t *sh, tarjob_t *j) {
             return bad_header(sh, j);
         return finish(sh, j, NULL);         // one zero block and the end (GNU accepts it)
     }
+    // Gzipped: into in_buf, for the decoder. Plain: into the window, behind what it holds.
+    uint8_t *to = j->gz ? j->in_buf : j->in_buf + j->cur_len;
+    size_t room = j->gz ? sizeof(j->in_buf) : sizeof(j->in_buf) - j->cur_len;
     size_t br;
     if (j->from_pipe) {
         if (!j->sniffed)
             return sniff(sh, j);
-        int n = shell_read_in(sh, j->in_buf, sizeof(j->in_buf));
+        int n = shell_read_in(sh, to, room);
         if (n == 0) {
             j->waiting = true;              // nothing piped in yet: come back next pass
             return true;
@@ -311,7 +320,7 @@ static bool refill(shell_t *sh, tarjob_t *j) {
         br = n > 0 ? (size_t)n : 0;
         j->arc_read += br;
     } else {
-        fs_err_t err = fs_read(&j->in, j->in_buf, sizeof(j->in_buf), &br);
+        fs_err_t err = fs_read(&j->in, to, room, &br);
         if (err != FS_OK)
             return finish(sh, j, fs_strerror(err));
         j->arc_read += br;
@@ -320,9 +329,10 @@ static bool refill(shell_t *sh, tarjob_t *j) {
     if (j->gz) {
         j->in_pos = 0;
         j->in_len = br;
-    } else {
-        j->cur = j->in_buf;
-        j->cur_len = br;
+    } else {                                // a file gives all that was asked for, a pipe may not
+        j->cur_len += br;
+        j->gather = j->x.out_open && j->cur_len < sizeof(j->in_buf) &&
+                    j->cur_len < j->tar.left;
     }
     return true;
 }
@@ -343,12 +353,13 @@ static bool advance(shell_t *sh, tarjob_t *j) {
         j->cur_len = 0;                     // what follows the end marker isn't read as tar
     if (j->align) {
         j->align = false;
-        // A file's data begins, and not all of it is here: to gz_buf's start, and more behind.
-        // (Not after a decode error: what is here goes to the parser, then the error is said.)
-        if (j->gz && j->x.out_open && j->cur_len < j->tar.entry.size && j->cur != j->gz_buf &&
-            j->gzs.state != GZ_FAILED) {
-            memmove(j->gz_buf, j->cur, j->cur_len);
-            j->cur = j->gz_buf;
+        // A file's data begins, and not all of it is here: to the window's start, and more
+        // behind. (Not after a decode error: what is here goes to the parser, then the error
+        // is said.)
+        if (j->x.out_open && j->cur_len < j->tar.entry.size && j->cur != window(j) &&
+            !(j->gz && j->gzs.state == GZ_FAILED)) {
+            memmove(window(j), j->cur, j->cur_len);
+            j->cur = window(j);
             j->gather = true;
         }
     }

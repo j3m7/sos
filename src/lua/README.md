@@ -50,7 +50,8 @@ meant: `--show` prints the runs, `--write` makes the file again.
 
 - **Each script gets a fresh Lua state** with the safe standard libraries (base, string, table,
   math, utf8, coroutine, package) plus `sos` and `os` (`lua_os.c`). There's no `debug`, and `io` (`lua_file.c`)
-  has no `popen` or `tmpfile`.
+  has no `popen` or `tmpfile`. `lfs` (`lua_lfs.c`) is in `package.preload`: a script that doesn't `require` it
+  has nothing of it in memory.
 - **Text only:** every chunk loads as source, never bytecode, which Lua doesn't verify (a
   crafted chunk reads and writes outside the Lua stack, #476). SOS's loaders pass mode `"t"`,
   and `lua_sandbox.c` wraps the global `load` to do the same and removes `string.dump`.
