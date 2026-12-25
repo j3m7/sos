@@ -97,6 +97,7 @@ typedef struct {
     uint32_t run_s;                     // how long the task has been running
     const char *name;                   // "loop.lua", "lua -e", "lua prompt"
     const char *beat;                   // what a beat is: "hooks", "blocks"; NULL: "beats"
+    bool program;                       // it may compute for ever without a beat: a stop cuts it off anyway
 } bgcheck_core1_in_t;
 
 // Kept by the check between runs (zeroed at boot).

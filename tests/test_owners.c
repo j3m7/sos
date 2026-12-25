@@ -668,7 +668,15 @@ TEST(the_layout_makes_the_gate) {
     CHECK(gate_is(0, 0, 0755));
     size_t n;
     const stage_gate_t *g = stage_gates(&n);
-    CHECK_EQ(n, 1);
+    CHECK_EQ(n, 2);
+    // A program compiled from C: closed to all but root until root opens it (native.md §12.4).
+    CHECK(!strcmp(g[1].name, "native") && !strcmp(g[1].path, "/sys/bin/native") && g[1].mode == 0700);
+    CHECK_EQ(mount(), FS_OWNERS_OURS);
+    CHECK(may_start(&ALICE));                           // Lua: so the card is one gates are read from
+    CHECK(!stage_gate_allows(&ALICE, &g[1], NULL) && !stage_gate_allows(&FS_USER, &g[1], NULL));
+    CHECK(stage_gate_allows(&FS_ROOT, &g[1], NULL));
+    CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/sys/bin/native", 0755), FS_OK);
+    CHECK(stage_gate_allows(&ALICE, &g[1], NULL));
     CHECK(!strcmp(g[0].name, "lua") && !strcmp(g[0].path, GATE) && g[0].mode == 0755);
     CHECK(stage_gate_find("lua") == &g[0]);
     CHECK(stage_gate_find("wasm") == NULL && stage_gate_find(NULL) == NULL);
@@ -714,6 +722,7 @@ TEST(the_repair_makes_a_missing_gate_and_keeps_one_root_changed) {
     CHECK(gate_is(0, 0, 0755));
     CHECK(strstr(said, "owners: /sys/bin/lua was missing: made, root's, 0755\n") != NULL);
     CHECK_EQ(fs_remove(&FS_SYSTEM, GATE), FS_OK);
+    CHECK_EQ(fs_remove(&FS_SYSTEM, "/sys/bin/native"), FS_OK);
     CHECK_EQ(fs_remove(&FS_SYSTEM, "/sys/bin"), FS_OK);
     said[0] = '\0';
     CHECK_EQ(mount(), FS_OWNERS_OURS);
@@ -814,6 +823,7 @@ TEST(a_gate_that_is_missing_or_cant_be_read) {
     CHECK(!stage_gate_allows(&ALICE, g, &why));
     CHECK_EQ(why, FS_NOENT);
     CHECK(!may_start(&FS_USER) && may_start(&FS_ROOT));
+    CHECK_EQ(fs_remove(&FS_SYSTEM, "/sys/bin/native"), FS_OK);
     CHECK_EQ(fs_remove(&FS_SYSTEM, "/sys/bin"), FS_OK);
     CHECK(!stage_gate_allows(&ALICE, g, &why));
     CHECK(why == FS_NOPATH || why == FS_NOENT);
@@ -906,6 +916,7 @@ TEST(adopt_resets_the_gates) {
     // Missing, with its directory: the mount's repair, run by the adopt, makes them.
     former_card();
     CHECK_EQ(fs_remove(&FS_SYSTEM, GATE), FS_OK);
+    CHECK_EQ(fs_remove(&FS_SYSTEM, "/sys/bin/native"), FS_OK);
     CHECK_EQ(fs_remove(&FS_SYSTEM, "/sys/bin"), FS_OK);
     CHECK_EQ(mount(), FS_OWNERS_OTHER);
     CHECK_EQ(owners_adopt(&FS_ROOT, OURS, users, NUSERS, cron_off, say, NULL, &rep),

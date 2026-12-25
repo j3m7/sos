@@ -56,6 +56,8 @@ combos=(
     # Release image its board passes run.
     "plus2w:--features-of plus2w"
     "plus2w-release:--preset release --features-of plus2w"
+    "plus2w-native:--features-of plus2w -DSOS_FEATURE_NATIVE=ON"
+    "plus2w-native-no-lua-test:--features-of plus2w -DSOS_FEATURE_NATIVE=ON -DSOS_FEATURE_LUA=OFF -DSOS_TEST_COMMANDS=ON"
     # Each board with no carrier (docs/design/build-targets.md §3), Debug and Release: no card
     # code, MAIL and HTTPD off. Then the joints of no card with Lua off and with the test
     # commands.

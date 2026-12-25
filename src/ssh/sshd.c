@@ -38,6 +38,7 @@
 #endif
 #include "ssh/detach.h"
 #include "ssh/ssh_login.h"
+#include "native/native.h"
 #if SOS_HAVE_LUA
 #include "script/script_host.h"
 #endif
@@ -580,6 +581,9 @@ static void free_shell(ssh_shell_t *s, const char *reason) {
 #endif
 #if SOS_HAVE_LUA
     script_host_forget(&s->sh);                // a Lua prompt there ends
+#endif
+#if SOS_HAVE_NATIVE
+    native_forget(&s->sh);
 #endif
     heap_release(HEAP_SHELL, s);
 }
