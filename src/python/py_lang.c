@@ -5,7 +5,6 @@
 
 #include "python/py_lang.h"
 
-#include "core/core1_statics.h"
 #include "core/heaptag.h"
 #include "script/script_bridge.h"
 #include "script/script_host.h"
@@ -40,8 +39,6 @@ const script_lang_t py_lang = {
     .title = "Python",
     .code_opt = "-e",
     .kind = &py_kind,
-    .statics = __core1_python_start,
-    .statics_end = __core1_python_end,
     .limit = MEMLIMIT_LUA,                      // a script's limit, whatever its language
     .limit_psram = MEMLIMIT_LUA_PSRAM,
     .want = want,

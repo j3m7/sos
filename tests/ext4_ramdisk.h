@@ -70,7 +70,8 @@ bool ramdisk_mark(ramdisk_t *rd);
 void ramdisk_to_mark(ramdisk_t *rd);
 
 // `e2fsck -fn` over a copy of the image: its exit status (0 clean, 4 errors left uncorrected,
-// 8 operational error), or -1 when it couldn't be run. With `out` set, its output goes there.
+// 8 operational error), or -1 when it couldn't be run (a full $TMPDIR, say). With `out`
+// set, its output goes there, or why it wasn't run.
 // Where e2fsck finds nothing, SOS's own check (files/fscheck.h) must find nothing either, on
 // every image of every test: else RAMDISK_CHECK_DISAGREES, with what it said in `out`.
 #define RAMDISK_CHECK_DISAGREES 100

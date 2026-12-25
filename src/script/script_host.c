@@ -62,7 +62,8 @@
 #include "script/script_net.h"
 #include "script/script_opts.h"
 #include "script/script_rights.h"
-#include "script/script_screen.h"
+#include "edit/taskscreen_abi.h"
+#include "files/openfiles_abi.h"
 #include "shell/words.h"
 #include "time/timesync.h"
 
@@ -1081,17 +1082,17 @@ static void serve(bool main_loop) {
         // the view's to read.
         bool stopping = core1_stop_asked() || !script_alive();
         if (!stopping && (taskscreen_is_open() ||
-                          (script_ans.offset == SCRIPT_SCREEN_OPEN && !input_nobody())))
+                          (script_ans.offset == SOS_CALL_SCREEN_OPEN && !input_nobody())))
             return;
         script_ans.result = 0;
         script_ans.error[0] = '\0';
         script_ans.len = 0;
         if (stopping)
             req_error("interrupted");
-        else if (script_ans.offset == SCRIPT_SCREEN_OPEN)
+        else if (script_ans.offset == SOS_CALL_SCREEN_OPEN)
             req_error(background ? "no screen: the script runs in the background"
                                  : at_prompt("no screen"));
-        else if (script_ans.offset != SCRIPT_SCREEN_CLOSE)    // (a close of a closed screen is done)
+        else if (script_ans.offset != SOS_CALL_SCREEN_CLOSE)    // (a close of a closed screen is done)
             req_error("the screen isn't open");
     } else if (script_ans.type == LR_HTTP_REQUEST || script_ans.type == LR_HTTP_READ ||
                script_ans.type == LR_HTTP_CLOSE) {
@@ -1609,18 +1610,28 @@ static bool screen_over(void) {
 static bool screen_request(taskscreen_req_t *r) {
     if (!req_take() || script_ans.type != LR_SCREEN)
         return false;                   // (served by script_host_poll(), or not yet)
-    *r = (taskscreen_req_t){ .op = script_ans.offset, .ms = script_ans.arg, .len = script_ans.len,
-                             .data = script_job.data };
+    *r = (taskscreen_req_t){ .op = script_ans.offset, .ms = script_ans.arg, .room = SOS_SCREEN_DATA,
+                             .len = script_ans.len, .data = script_job.data };
     return true;
 }
 
-static void screen_answer(int64_t result, uint32_t len, const char *why) {
+static void screen_done(int64_t result, uint32_t len, const char *why) {
     script_ans.error[0] = '\0';
     if (why)
         req_error(why);
     script_ans.result = result;
     script_ans.len = len;
     req_done();
+}
+
+// The view's answer, an error in a script's words.
+static void screen_answer(int32_t value, uint32_t len) {
+    screen_done(value < 0 ? -1 : value, len,
+                value >= 0             ? NULL
+                : value == -SOS_ENOMEM ? "not enough memory for the screen's rows"
+                : value == -SOS_EBUSY  ? "a screen is already open"
+                : value == -SOS_EINVAL ? "a draw that isn't one"
+                                       : "unknown request");
 }
 
 // The screen has closed: the script's own job again; or the session ended, and it stops.
@@ -1653,17 +1664,17 @@ static const taskscreen_ops_t screen_ops = {
 // own (a pipe, a shell script's line, the background).
 static bool serve_screen_open(shell_t *sh) {
     taskscreen_req_t r;
-    if (!screen_request(&r) || r.op != SCRIPT_SCREEN_OPEN || core1_stop_asked() || out_waiting() ||
+    if (!screen_request(&r) || r.op != SOS_CALL_SCREEN_OPEN || core1_stop_asked() || out_waiting() ||
         taskscreen_is_open())
         return false;                   // (a stopping script's is answered by serve())
-    const char *why;
+    const char *why = NULL;
     if (stdin_piped || shell_output_piped(sh) || shell_in_background(sh))
         why = shell_in_background(sh) ? "no screen: the script runs in the background"
                                       : "no screen: the script runs in a pipe or a shell script";
-    else
-        why = taskscreen_start(sh, &screen_ops, JOB_ARG, lang->name);
+    else if (!taskscreen_start(sh, &screen_ops, JOB_ARG, lang->name))
+        why = "not enough memory for the screen";
     if (why)
-        screen_answer(-1, 0, why);
+        screen_done(-1, 0, why);
     return !why;
 }
 
@@ -1998,9 +2009,9 @@ static const char *start_job(const script_lang_t *l, shell_t *sh, const char *co
     }
 #endif
     lang = l;
-    // Nothing of the last script's, on either side.
-    core1_statics_clear(__core1_script_start, __core1_script_end);
-    core1_statics_clear(l->statics, l->statics_end);
+    // Nothing of the last script's, on either side: every script's statics and each language's, the
+    // other one's too (its last script's state is not this one's to read).
+    core1_statics_clear_scripts();
     memset(&script_job, 0, sizeof(script_job));
     memset(&script_ans, 0, sizeof(script_ans));     // the last script's answer: a path, a message, an error
     taken = 0;

@@ -20,6 +20,8 @@
 #include "core/loopwake.h"
 #include "core/settings.h"
 #include "net/wifi_names.h"
+#include "net/dhcp_again.h"
+#include "net/wifi_addrask.h"
 #include "net/wifi_keywait.h"
 #include "net/wifi_pick.h"
 
@@ -138,6 +140,7 @@ static unsigned switch_tries;
 static bool verified;                   // the second scan (W_VERIFY) has run this attempt
 static bool join_bssid_set;             // this attempt joins join_bssid, not just the name
 static wifi_keywait_t keywait;          // the chip's wait for the first key message, by round
+static wifi_addrask_t addrask;          // the request for an address, sent again while joining
 static uint8_t join_bssid[6];
 static bool keepalive = true;
 static absolute_time_t next_keepalive;
@@ -369,6 +372,18 @@ static void poll_key_wait(void) {
         set_key_wait(ms);
 }
 
+// While joining: with the link up and DHCP still asking for an address, its request is sent
+// again at the times net/wifi_addrask.h gives (the access point may not have answered the
+// first one, sent the instant the link was up). Not with a fixed address, not while DHCP asks
+// to keep an address it has, and not once connected: net/dhcp_again.h.
+static void poll_address_ask(void) {
+    cyw43_arch_lwip_begin();
+    if (wifi_addrask_poll(&addrask, to_ms_since_boot(get_absolute_time()),
+                          dhcp_again_wanted(sta())))
+        dhcp_again(sta());
+    cyw43_arch_lwip_end();
+}
+
 // Ask the chip to join: the access point chosen by the scan, or any with the network's name.
 static int join(void) {
     const config_wifi_net_t *n = &nets[cur];
@@ -384,6 +399,7 @@ static int join(void) {
     // first round gets the short one (net/wifi_keywait.h). The association is seconds away.
     if (!err)
         set_key_wait(wifi_keywait_join(&keywait));
+    addrask = (wifi_addrask_t){0};      // the link is down: no wait for an address is running
     return err;
 }
 
@@ -896,9 +912,14 @@ static void poll_due(void) {
         if (keepalive)
             loop_due(to_us_since_boot(next_keepalive));
         break;
-    default:                            // scanning, joining, verifying: the deadlines are later
+    default: {                          // scanning, joining, verifying: the deadlines are later
         loop_due(now + JOIN_POLL_US);
+        uint32_t ask = state == W_CONNECTING
+            ? wifi_addrask_due(&addrask, to_ms_since_boot(get_absolute_time())) : UINT32_MAX;
+        if (ask < JOIN_POLL_US / 1000u)
+            loop_due(now + ask * 1000u);
         break;
+    }
     }
 }
 
@@ -924,6 +945,7 @@ void wifi_poll(void) {
         // state isn't left for W_VERIFY or W_UP with the short wait still in the chip. (A link
         // that drops between the two reads is found lost in W_UP, and the new join sets it.)
         poll_key_wait();
+        poll_address_ask();
         if (link != CYW43_LINK_BADAUTH)
             badauth_seen = false;
         else if (!badauth_seen) {

@@ -311,7 +311,7 @@ way, with the mail lock. `tests/test_script_mail.c` runs both over the mail comm
 
 `sos.screen.open()` gives the script the terminal, drawn by rows (docs/lua.md, "A full screen").
 
-- **Core 1:** `LR_SCREEN`, its `offset` one of `SCRIPT_SCREEN_OPEN`, `_DRAW`, `_KEY`, `_CLOSE`
+- **Core 1:** `LR_SCREEN`, its `offset` one of `SOS_CALL_SCREEN_OPEN`, `_DRAW`, `_KEY`, `_CLOSE`
   (`lua_screen.h`, which also has the draw's format). `lua_screen.c` (pure Lua C API) is the
   screen object: `s:row()` packs a row's spans into the object's 4 KB buffer (the attributes as
   a NUL and two bytes in the text, a NUL in the text sent as DEL), a full buffer goes out as a

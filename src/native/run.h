@@ -22,6 +22,7 @@
 #define NATIVE_ARGS_MAX 4096u           // bytes of arguments and environment, their pointers included
 #define NATIVE_WORDS    32              // arguments at most
 #define NATIVE_LINE     257u            // a line typed, with its newline
+#define NATIVE_LAST     256u            // bytes kept of what isn't shown while its screen is open
 
 // --- run_call.c ------------------------------------------------------------------------------------
 
@@ -89,6 +90,7 @@ typedef struct {
     openfiles_ans_t ans;
     uint8_t data[SOS_IO_MAX];           // before the start: a piece of the program on its way into PSRAM
     char line[NATIVE_LINE];             // core 0's alone: what the person typed, until it is read
+    char last[NATIVE_LAST];             // ... and the end of what it printed under its screen
 } native_task_t;
 
 void native_entry(void *task);          // core 1

@@ -19,7 +19,7 @@
 #if SOS_HAVE_FILES && SOS_HAVE_MAIL
 #include "script/script_mail_ask.h"
 #endif
-#include "script/script_screen.h"
+#include "edit/taskscreen_abi.h"
 
 CORE1_STATIC_SCRIPT script_left_t script_left;
 CORE1_STATIC_SCRIPT script_req_t script_req;
@@ -121,6 +121,10 @@ void script_print(const char *s, size_t len) {
 
 script_result_t script_wait_until(uint64_t until) {
     return core1_wait_until(until) ? SCRIPT_OK : SCRIPT_STOPPED;
+}
+
+uint64_t script_now_us(void) {
+    return core1_now_us();
 }
 
 // --- paths -------------------------------------------------------------------------------------------------
@@ -554,7 +558,7 @@ static void screen_size(int *rows, int *cols) {
 }
 
 script_result_t script_screen_open(int *rows, int *cols) {
-    script_result_t r = screen_request(SCRIPT_SCREEN_OPEN, 0);
+    script_result_t r = screen_request(SOS_CALL_SCREEN_OPEN, 0);
     if (r == SCRIPT_OK) {
         out_from = script_out_head;     // what was printed before is under the screen
         screen_size(rows, cols);
@@ -564,24 +568,24 @@ script_result_t script_screen_open(int *rows, int *cols) {
 
 script_result_t script_screen_draw(const void *data, size_t len) {
     memcpy(script_job.data, data, len);
-    return screen_request(SCRIPT_SCREEN_DRAW, (uint32_t)len);
+    return screen_request(SOS_CALL_SCREEN_DRAW, (uint32_t)len);
 }
-_Static_assert(SCRIPT_SCREEN_DATA <= SCRIPT_REQ_DATA, "a draw must fit in a request");
+_Static_assert(SOS_SCREEN_DATA <= SCRIPT_REQ_DATA, "a draw must fit in a request");
 
 script_result_t script_screen_key(uint32_t ms, uint32_t *keys, int *n, int *rows, int *cols) {
     script_req.arg = ms;
-    script_result_t r = screen_request(SCRIPT_SCREEN_KEY, 0);
+    script_result_t r = screen_request(SOS_CALL_SCREEN_KEY, 0);
     if (r != SCRIPT_OK)
         return r;
     screen_size(rows, cols);
-    *n = script_ans.result > SCRIPT_SCREEN_KEYS_MAX ? SCRIPT_SCREEN_KEYS_MAX : (int)script_ans.result;
+    *n = script_ans.result > SOS_SCREEN_KEYS_MAX ? SOS_SCREEN_KEYS_MAX : (int)script_ans.result;
     memcpy(keys, script_job.data + 4, (size_t)*n * sizeof(uint32_t));
     return SCRIPT_OK;
 }
-_Static_assert(4 + SCRIPT_SCREEN_KEYS_MAX * 4 <= SCRIPT_REQ_DATA, "a key answer must fit in a request");
+_Static_assert(4 + SOS_SCREEN_KEYS_MAX * 4 <= SCRIPT_REQ_DATA, "a key answer must fit in a request");
 
 void script_screen_close(void) {
-    screen_request(SCRIPT_SCREEN_CLOSE, 0);
+    screen_request(SOS_CALL_SCREEN_CLOSE, 0);
     out_from = script_out_head;         // what was printed meanwhile was never shown
 }
 

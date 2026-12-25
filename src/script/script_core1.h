@@ -55,6 +55,9 @@ void script_print(const char *s, size_t len);
 // Sleep until the clock says `until`: SCRIPT_STOPPED once a stop is asked before that. (Not looked at when
 // the time has come: a caller that cares asks again.)
 script_result_t script_wait_until(uint64_t until);
+// The clock, in microseconds since the start: what a script's code reads in place of time_us_64(),
+// which needs the timer and so privilege (core/core1_wait.h).
+uint64_t script_now_us(void);
 
 // --- paths ----------------------------------------------------------------------------------------------
 
@@ -169,7 +172,7 @@ script_result_t script_ask(const char *prompt, const char **line, size_t *len);
 // The same, the prompt being what the script printed last, if that has not ended its line.
 script_result_t script_ask_here(const char **line, size_t *len);
 script_result_t script_screen_open(int *rows, int *cols);
-script_result_t script_screen_draw(const void *data, size_t len);      // at most SCRIPT_SCREEN_DATA
+script_result_t script_screen_draw(const void *data, size_t len);      // at most SOS_SCREEN_DATA
 script_result_t script_screen_key(uint32_t ms, uint32_t *keys, int *n, int *rows, int *cols);
 void script_screen_close(void);
 

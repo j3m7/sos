@@ -101,7 +101,7 @@ void __attribute__((naked, noinline, no_instrument_function)) box_go(box_regs_t 
         "pop {r3-r11, pc}\n");
 }
 
-void box_switch_init(void) {
+void box_switch_init(bool doubles) {
     current = NULL;
     // Both cores use one vector table; core 0 makes no supervisor call.
     exception_handler_t was = exception_get_vtable_handler(SVCALL_EXCEPTION);
@@ -115,7 +115,17 @@ void box_switch_init(void) {
     cp &= ~(M33_CPACR_CP1_BITS | M33_CPACR_CP2_BITS | M33_CPACR_CP3_BITS | M33_CPACR_CP5_BITS |
             M33_CPACR_CP6_BITS);
     cp |= M33_CPACR_CP10_BITS | M33_CPACR_CP11_BITS;
+    if (doubles)
+        cp |= M33_CPACR_CP4_BITS;
     m33_hw->cpacr = cp;
+    if (doubles) {
+        // Three writes restore all of its state, the engaged flag too (datasheet 3.6.2): zeros.
+        __dsb();
+        __isb();
+        __asm volatile("mcrr p4, #0, %0, %0, c0\n"
+                       "mcrr p4, #0, %0, %0, c1\n"
+                       "mcrr p4, #0, %0, %0, c2\n" : : "r"(0));
+    }
 
     // The floating point registers go into the frame at once: a late write could land in memory that
     // is no longer the program's.

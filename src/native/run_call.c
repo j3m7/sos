@@ -110,6 +110,21 @@ native_look_t native_look(const box_mem_t *mem, uint32_t number, const uint32_t 
         l.in[1] = (native_part_t){ a[2], a[3] };
         l.req.len += a[3];
         return l;
+    case SOS_CALL_SCREEN_OPEN:
+        return into(mem, by_number(number, cut(a[1]), 0), a[0], a[1]);
+    case SOS_CALL_SCREEN_DRAW:          // too long is refused, not cut: half a row is no draw
+        if (!box_may(mem, a[0], a[1], false))
+            return answer(-SOS_EFAULT);
+        if (a[1] > SOS_SCREEN_DATA)
+            return answer(-SOS_EINVAL);
+        l = by_number(number, 0, 0);
+        l.in[0] = (native_part_t){ a[0], a[1] };
+        l.req.len = a[1];
+        return l;
+    case SOS_CALL_SCREEN_KEY:
+        return into(mem, by_number(number, cut(a[1]), a[2]), a[0], a[1]);
+    case SOS_CALL_SCREEN_CLOSE:
+        return by_number(number, 0, 0);
     default:
         return answer(-SOS_ENOSYS);
     }

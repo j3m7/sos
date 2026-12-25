@@ -39,6 +39,15 @@ DESCRIPTION
     core 1 at a time, so a program can't be piped into another, or into a
     Lua script. An exit status other than 0 fails the command.
 
+    A program may take the whole terminal and read single keys, as a script
+    does with sos.screen: an editor or a game. It says what each row shows;
+    colours and attributes are SOS's to write, and any other escape shows as
+    '?'. Ctrl-C ends it and gives the screen back, and so does every other
+    end; Ctrl-L draws the screen again. There is no such screen for one in a
+    pipe, an 'sh' script or the background. What a program prints meanwhile
+    isn't shown; if it then fails, the last 256 bytes are, once the screen is
+    back. The calls are in src/edit/taskscreen_abi.h.
+
     -m <size> sets its memory: a number of bytes, or of KB or MB with K or M
     after it ('native -m 4M ./sort big.txt'), from 16K to 8M. Without it a
     program gets 2 MB, or more if its file asks for a larger heap (the

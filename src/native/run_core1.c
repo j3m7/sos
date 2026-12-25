@@ -150,7 +150,7 @@ static native_end_t run(native_task_t *t) {
     if (!wait_for(t, NATIVE_LOADED))
         return NATIVE_STOPPED;
 
-    box_switch_init();
+    box_switch_init(false);
     __dsb();
     __isb();                            // the code was written as data
 

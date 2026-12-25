@@ -27,7 +27,7 @@
 #include "script/script_http_ask.h"
 #include "script/script_info.h"
 #include "script/script_opts.h"
-#include "script/script_screen.h"
+#include "edit/taskscreen_abi.h"
 
 #define REQUEST_US 5000u                    // a request's time: a tick comes every ten
 #define EVENTS_MAX 3000u                    // more: the script doesn't end
@@ -413,12 +413,12 @@ static void serve_mail(bool empty) {
 static void serve_screen(void) {
     uint8_t *d = script_job.data;
     int n = 0;
-    if (script_req.offset == SCRIPT_SCREEN_KEY) {
-        static const uint32_t typed[] = {'x', 27, SCRIPT_SCREEN_RESIZE};
+    if (script_req.offset == SOS_CALL_SCREEN_KEY) {
+        static const uint32_t typed[] = {'x', 27, SOS_KEY_RESIZE};
         if (keys < sizeof(typed) / sizeof(typed[0]))
             memcpy(d + 4, &typed[keys++], 4), n = 1;
     }
-    if (script_req.offset != SCRIPT_SCREEN_DRAW)
+    if (script_req.offset != SOS_CALL_SCREEN_DRAW)
         d[0] = 24, d[1] = 0, d[2] = 80, d[3] = 0;
     gives(0, n);
 }
@@ -595,9 +595,9 @@ static void show(void) {
     case LR_INPUT: say("INPUT%s ", script_req.arg ? " here" : ""); bytes(text, strlen(text)); break;
     case LR_SCREEN:
         say("SCREEN %" PRIu32, script_req.offset);
-        if (script_req.offset == SCRIPT_SCREEN_KEY)
+        if (script_req.offset == SOS_CALL_SCREEN_KEY)
             say(" wait %" PRIu32, script_req.arg);
-        if (script_req.offset == SCRIPT_SCREEN_DRAW) {
+        if (script_req.offset == SOS_CALL_SCREEN_DRAW) {
             say(" ");
             bytes(text, script_req.len <= SCRIPT_REQ_DATA ? script_req.len : 0);
         }
@@ -748,8 +748,7 @@ void fake_core0_waited_for(void) {
 // --- a run ------------------------------------------------------------------------------------------
 
 unsigned fake_core0_run(const fake_job_t *job, wrong_t w, unsigned at) {
-    core1_statics_clear(__core1_script_start, __core1_script_end);   // as script_host.c's start_job()
-    core1_statics_clear(__core1_lua_start, __core1_lua_end);
+    core1_statics_clear_scripts();              // as script_host.c's start_job()
     memset(&script_job, 0, sizeof(script_job));
     memset(&script_ans, 0, sizeof(script_ans));
     memset(&core1_pulse, 0, sizeof(core1_pulse));

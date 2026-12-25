@@ -170,10 +170,10 @@ typedef enum {
     LR_INPUT,                       // data: the prompt (NUL-terminated, lua_input.h), arg: 1 if it
                                     // is what the script has printed already -> result
                                     // 1: data/len the line; 0: the end of input (Ctrl-D)
-    // The script's full screen (sos.screen, script_screen.h): opened from the script's job step,
+    // The script's full screen (sos.screen, edit/taskscreen_abi.h): opened from the script's job step,
     // which becomes a view of the full-screen host while it is open; that view answers the rest.
     // A key waits as long as the script asked, or until Ctrl-C, `core1 stop` or the shell going.
-    LR_SCREEN,                      // offset: SCRIPT_SCREEN_*, arg: a key's wait in ms, data/len:
+    LR_SCREEN,                      // offset: SOS_CALL_SCREEN_*, arg: a key's wait in ms, data/len:
                                     // a draw -> data: the size (and keys), result: keys
     // The mail of the user the script runs as (script_mail.h), answered from the main loop. path:
     // "<account>[/<folder>]", arg: the folder's UIDVALIDITY.
