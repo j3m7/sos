@@ -84,6 +84,12 @@ static int put_last(uint64_t off, uint8_t v, uint32_t len) {
     return ext4_block_writebytes_last(&dev, off, b, len, true);
 }
 
+// The device's bytes at `off`, read through the block device: as the device has them.
+static bool reads_right(uint64_t off, uint32_t len) {
+    static uint8_t b[4 * SECTOR];
+    return ext4_block_readbytes(&dev, off, b, len) == EOK && !memcmp(b, disk + off, len);
+}
+
 // disk[off..off+len) is all `v`.
 static bool is(uint64_t off, uint8_t v, uint32_t len) {
     for (uint32_t i = 0; i < len; i++)
@@ -225,6 +231,53 @@ TEST(a_new_start_ends_it) {
     CHECK_EQ(ext4_block_fini(&dev), EOK);
 }
 
+// Reads in part use the remembered sector too: a file read piece by piece goes on in the
+// sector its last piece ended in.
+TEST(a_read_goes_on_in_the_sector) {
+    fresh();
+    for (size_t i = 0; i < sizeof disk; i++)
+        disk[i] = (uint8_t)(i * 7 + (i >> 9));
+    CHECK(reads_right(10, 100));
+    CHECK(reads_right(110, 100));
+    CHECK(reads_right(210, 302));           // to the sector's end
+    CHECK_EQ(reads, 1);
+    CHECK(reads_right(SECTOR + 100, 3 * SECTOR));   // a part, whole sectors, a part
+    CHECK_EQ(reads, 4);
+    CHECK(reads_right(4 * SECTOR + 100, 50));       // goes on in the last one
+    CHECK_EQ(reads, 4);
+    // Written in part, then read: the sector is the one written, with no read.
+    CHECK_EQ(put(8 * SECTOR + 10, 1, 10), EOK);
+    unsigned before = reads;
+    CHECK(reads_right(8 * SECTOR, 100));
+    CHECK_EQ(reads, before);
+}
+
+// A sector read in part, then written over from another buffer, is read from the device again.
+TEST(a_read_after_another_write_reads_again) {
+    fresh();
+    memset(disk, 9, sizeof disk);
+    CHECK(reads_right(SECTOR + 10, 100));
+    CHECK_EQ(put(0, 2, 3 * SECTOR), EOK);
+    unsigned before = reads;
+    CHECK(reads_right(SECTOR + 10, 100));
+    CHECK_EQ(reads - before, 1);
+    // A failed read: nothing is taken from the buffer afterwards.
+    CHECK(reads_right(8 * SECTOR + 10, 100));
+    static uint8_t b[SECTOR];
+    fail_read = true;
+    CHECK(ext4_block_readbytes(&dev, 9 * SECTOR + 10, b, 100) != EOK);
+    CHECK(reads_right(9 * SECTOR + 10, 100));
+    CHECK(reads_right(8 * SECTOR + 10, 100));
+    fail_read = true;
+    CHECK(ext4_block_readbytes(&dev, 10 * SECTOR + 10, b, 100) != EOK);
+    CHECK(reads_right(9 * SECTOR + 120, 100));
+    // A failed write elsewhere, and the device changed behind it.
+    fail_write = true;
+    CHECK(put(20 * SECTOR, 3, 2 * SECTOR) != EOK);
+    disk[9 * SECTOR + 300] ^= 0xff;
+    CHECK(reads_right(9 * SECTOR + 250, 100));
+}
+
 TEST_MAIN(
     RUN(a_sector_gone_on_in_is_read_once);
     RUN(last_bytes_need_no_read);
@@ -233,4 +286,6 @@ TEST_MAIN(
     RUN(a_failed_write_elsewhere_ends_it);
     RUN(a_failed_read_ends_it);
     RUN(a_new_start_ends_it);
+    RUN(a_read_goes_on_in_the_sector);
+    RUN(a_read_after_another_write_reads_again);
 )

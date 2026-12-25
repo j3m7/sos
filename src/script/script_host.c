@@ -67,16 +67,18 @@
 #include "shell/words.h"
 #include "time/timesync.h"
 
-script_job_t script_job;                      // core 0's (script_bridge.h)
-script_ans_t script_ans;
-volatile uint32_t script_out_tail;
+CORE1_READS script_job_t script_job;          // core 0's (script_bridge.h), which core 1 reads
+CORE1_READS script_ans_t script_ans;
+CORE1_READS volatile uint32_t script_out_tail;
 
 // The language of the script that runs, or ran last; NULL before the first. Changed only in
 // start_job(), once no script runs.
 static const script_lang_t *lang;
 static shell_t *owner;                  // shell that started the script; NULL once it's gone
-static char *owner_code;                // code given on the command line, freed when the script ends
-static char *owner_args;                // the words after a script's name (script_job.args), likewise
+// The words after a script's name, core 0's own copy for `core1`, freed when the script ends. What the
+// script reads (script_job.args, and script_job.code) is another copy, in its own block: it may write
+// there, so core 0 doesn't read that one again.
+static char *owner_args;
 static bool background;                 // started with `-b` or at boot: output to the log
 // Who started the running script (permissions.md §8, §10), recorded at its start: `core1 stop` and
 // the path and arguments `core1` shows are for them and root. The uid is kept, since `owner`
@@ -1242,13 +1244,20 @@ static void repl_hist_free(void) {
 // The script's memory (the language's `want`): the request payload, the output ring and, on the Plus 2 W,
 // its arena. The runner holds it from start_job() until core1_end(), in finish(); core 1 uses it
 // only between CORE1_START and CORE1_DONE. NULL when it can't be had.
-static const core1_mem_t *take_memory(uint32_t limit, bool psram) {
+//
+// `line` more bytes come after the language's own in the SRAM block, at *at: for the command line's
+// code or arguments, which the script must be able to read where nothing else of core 0's is
+// (docs/design/script-box.md §4).
+static const core1_mem_t *take_memory(uint32_t limit, bool psram, size_t line, char **at) {
     core1_mem_want_t want = lang->want(limit, psram);
+    size_t own = want.block;
+    want.block += line;
     const core1_mem_t *mem = core1_memory_take(&want);
     if (!mem)
         return NULL;
     script_job.data = lang->req_data(mem);
     script_job.out = lang->out_buf(mem);
+    *at = (char *)mem->block + own;
     return mem;
 }
 
@@ -1279,8 +1288,6 @@ static void finish(void) {
     script_net_drop();                     // a scan, lookup or ping the script didn't wait out
     mail_drop();                           // a move, with the mail lock
     script_hash_drop();                    // one the script didn't finish
-    heap_release(HEAP_LUA, owner_code);
-    owner_code = NULL;
     script_job.code = NULL;
     heap_release(HEAP_LUA, owner_args);
     owner_args = NULL;
@@ -2197,30 +2204,30 @@ static const char *start_job(const script_lang_t *l, shell_t *sh, const char *co
     core1_statics_clear(__core1_script_start, __core1_script_end);
     core1_statics_clear(l->statics, l->statics_end);
     memset(&script_job, 0, sizeof(script_job));
-    script_ans.seq = taken = 0;
+    memset(&script_ans, 0, sizeof(script_ans));     // the last script's answer: a path, a message, an error
+    taken = 0;
     script_out_tail = 0;
     // Core 1's stack (if parked), then the script's memory, above the reserve (#710): in that order,
     // so that what is said to fit is what is left beside the stack.
     if (!core1_stack_take())
         return SCRIPT_START_REFUSED;
     const char *no_room = l->admit(limit, psram);
-    const core1_mem_t *mem = no_room ? NULL : take_memory(limit, psram);
+    size_t code_len = code ? strlen(code) : 0;
+    size_t args_len = !code && path ? script_args_pack(NULL, nargs, args) : 0;
+    char *line = NULL;
+    const core1_mem_t *mem =
+        no_room ? NULL : take_memory(limit, psram, code ? code_len + 1 : args_len, &line);
     if (!mem) {
         give_memory();
         return no_room ? no_room : psram ? SCRIPT_START_REFUSED_PSRAM : SCRIPT_START_REFUSED;
     }
     if (code) {
-        owner_code = heap_strdup(HEAP_LUA, code);
-        if (!owner_code) {
-            give_memory();
-            return "out of memory";
-        }
-        script_job.code = owner_code;
-        script_job.code_len = strlen(owner_code);
+        memcpy(line, code, code_len + 1);
+        script_job.code = line;
+        script_job.code_len = code_len;
         snprintf(job_desc, sizeof(job_desc), "%s %s %s", l->name, l->code_opt, code);
         snprintf(job_tag, sizeof(job_tag), "%s %s", l->name, l->code_opt);
     } else if (path) {
-        size_t args_len = script_args_pack(NULL, nargs, args);
         if (args_len) {
             owner_args = heap_alloc(HEAP_LUA, args_len);
             if (!owner_args) {
@@ -2228,7 +2235,8 @@ static const char *start_job(const script_lang_t *l, shell_t *sh, const char *co
                 return "out of memory";
             }
             script_args_pack(owner_args, nargs, args);
-            script_job.args = owner_args;
+            memcpy(line, owner_args, args_len);
+            script_job.args = line;
             script_job.args_len = args_len;
         }
         snprintf(script_job.path, sizeof(script_job.path), "%s", path);
@@ -2264,8 +2272,6 @@ static const char *start_job(const script_lang_t *l, shell_t *sh, const char *co
         ++job_gen;
     const char *why = core1_start(l->kind, NULL);
     if (why) {
-        heap_release(HEAP_LUA, owner_code);
-        owner_code = NULL;
         script_job.code = NULL;
         heap_release(HEAP_LUA, owner_args);
         owner_args = NULL;

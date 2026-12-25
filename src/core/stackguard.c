@@ -6,6 +6,8 @@
 
 #include "core/stackguard.h"
 
+#include "core/core1_statics.h"
+
 #include "hardware/regs/trng.h"
 #include "hardware/resets.h"
 #include "hardware/structs/rosc.h"
@@ -33,7 +35,7 @@
 #define SEED_ERRORS_MAX    8u           // CRNGT or von Neumann errors before giving up
 #define SEED_POLLS         2000000u     // ~25 ms at 150 MHz: the bound if the TRNG stalls
 
-uintptr_t __stack_chk_guard;
+CORE1_READS uintptr_t __stack_chk_guard;       // every guarded function reads it, a task's too
 static bool from_trng;
 
 // One step of a 32-bit mixing function (MurmurHash3's finaliser applied per word).

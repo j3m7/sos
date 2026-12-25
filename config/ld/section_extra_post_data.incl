@@ -5,10 +5,17 @@
  * 32 bytes at both ends, the MPU's step. Moving __bss_end__ past them makes the SDK's startup code
  * clear them with .bss. Each kind of core 1 task has a part of its own. (Whole objects can go in a part too, but
  * .bss comes first and would take their statics: it needs an EXCLUDE_FILE for them.)
+ *
+ * Before them, with 32-byte edges of its own, what privileged code on core 1 trusts (CORE1_PRIV,
+ * docs/design/script-box.md §3): no part of what a task without privilege may write, but next to
+ * it, so that one region can cover both for a task that runs with privilege. Cleared with .bss too.
  */
 SECTIONS
 {
     .core1_statics (NOLOAD) : ALIGN(32) {
+        __core1_priv_start = .;
+        *(.core1_priv*)
+        . = ALIGN(32);
         __core1_statics_start = .;
         *(.core1_statics.runner*)
         . = ALIGN(8);
@@ -28,6 +35,7 @@ SECTIONS
         __core1_statics_end = .;
     } > RAM
     __bss_end__ = __core1_statics_end;
+    ASSERT((__core1_priv_start & 31) == 0, "core 1's privileged statics must start on a 32-byte boundary")
     ASSERT((__core1_statics_start & 31) == 0 && (__core1_statics_end & 31) == 0,
            "core 1's statics must start and end on a 32-byte boundary (the MPU's step)")
 }

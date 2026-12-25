@@ -289,6 +289,17 @@ foreach(hook CYW43_FAIL_FAST_CHECK CYW43_WARN CYW43_PRINTF)
             "(cyw43_config.h): config/cyw43_sos.h's hook wouldn't be used")
     endif()
 endforeach()
+# src/net/wifi.c reads two flags of the driver's join state, which the driver keeps to itself
+# (KEY_WAIT_LINK and KEY_WAIT_KEYED there): a driver that changes them stops here.
+file(READ ${PICO_CYW43_DRIVER_PATH}/src/cyw43_ctrl.c sos_cyw43_ctrl)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+    ${PICO_CYW43_DRIVER_PATH}/src/cyw43_ctrl.c)
+foreach(flag "WIFI_JOIN_STATE_LINK +\\(0x0400\\)" "WIFI_JOIN_STATE_KEYED +\\(0x0800\\)")
+    if (NOT sos_cyw43_ctrl MATCHES "#define ${flag}")
+        message(FATAL_ERROR "the CYW43 driver's join state flags changed (cyw43_ctrl.c, "
+            "${flag}): review KEY_WAIT_LINK and KEY_WAIT_KEYED in src/net/wifi.c")
+    endif()
+endforeach()
 
 # --- SOS firmware ------------------------------------------------------------
 # One directory per subsystem; see src/README.md.
@@ -426,6 +437,7 @@ set(SOS_SOURCES
     src/net/rxpool.c
     src/net/net_check.c
     src/net/wifi_pick.c
+    src/net/wifi_keywait.c
     src/net/wifi_names.c
     src/net/ping.c
     src/net/resolve.c
@@ -930,7 +942,7 @@ pico_add_linker_script_override_path(sos ${CMAKE_CURRENT_SOURCE_DIR}/config/ld
 # The Plus 2 W's hot code in fixed places (docs/design/code-placement.md); checked after every link.
 if (SOS_BOARD_FAMILY STREQUAL "plus2")
     pico_add_linker_script_override_path(sos ${CMAKE_CURRENT_SOURCE_DIR}/config/ld/plus2w
-        FILES default_text_excludes.incl)
+        FILES default_text_excludes.incl section_default_data.incl)
 endif()
 
 target_link_libraries(sos
@@ -1409,6 +1421,18 @@ if (SOS_BOARD_FAMILY STREQUAL "plus2")
                 -DLIST=${CMAKE_CURRENT_SOURCE_DIR}/config/ld/plus2w/default_text_excludes.incl
                 -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/hot-code.cmake
         COMMENT "Checking that the hot code is in its groups"
+        VERBATIM)
+    # What a script's task on core 1 may reach in RAM (docs/design/script-box.md §4).
+    set(script_objects "$<JOIN:$<TARGET_OBJECTS:sos>,\n>\n")
+    if (SOS_FEATURE_PYTHON)             # the interpreter is a library of its own
+        string(APPEND script_objects "$<JOIN:$<TARGET_OBJECTS:micropython>,\n>\n")
+    endif()
+    file(GENERATE OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/sos-objects.txt CONTENT "${script_objects}")
+    add_custom_command(TARGET sos POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -DNM=${CMAKE_NM} -DELF=$<TARGET_FILE:sos> -DMAP=$<TARGET_FILE:sos>.map
+                -DOBJECTS=${CMAKE_CURRENT_BINARY_DIR}/sos-objects.txt "-DREMOVE=${sos_outputs}"
+                -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/core1-reads.cmake
+        COMMENT "Checking what a script's task reaches in RAM"
         VERBATIM)
 endif()
 if (NOT SOS_TEST_COMMANDS)

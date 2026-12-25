@@ -11,10 +11,11 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "core/core1_statics.h"
 #include "lauxlib.h"
 #include "lua.h"
 
-static char null_marker;                        // its address is sos.json.null
+CORE1_STATIC_LUA static char null_marker;       // its address is sos.json.null; never read
 
 void lua_json_push_null(lua_State *L) {
     lua_pushlightuserdata(L, &null_marker);
