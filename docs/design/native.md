@@ -492,14 +492,16 @@ way to a DMA channel, so what was checked stays as it was.
 
 | Where | What is checked |
 |---|---|
-| Runner (core 1, privileged) | the frame is in the program's data (`box_frame()`); the number is known; every span is in the program's memory, readable or writable as needed (`box_may()`), of no length too, before it is touched; a path's zero byte is looked for only up to 256 bytes and the end of its region. Then it **copies** into the mailbox |
+| Runner (core 1, privileged) | the frame is in the program's data (`box_frame()`); the number is known; every span is in the program's memory, readable or writable as needed (`box_may()`), of no length too, before it is touched; a path comes with its length, at most 255. Then it **copies** into the mailbox |
 | Core 0 | copies the request's words first and uses only the copy; number, length (at most 4 KB), flags (unknown bits are refused), `whence`, offset; a handle is an index into its own table, in range, open and of the right kind; the path as any path of a script's |
 
 - **No pointer crosses.** The mailbox has numbers and bytes. Its answer has a length, which the runner
   checks against what the program asked for before it copies.
-- **A request is published by writing its number last.** Core 0 serves none once the task is cut or done,
+- **A request is published by one word written last.** Core 0 serves none once the task is cut or done,
   and drops the answer to one it was working on. One that takes several passes (standard input, a pipe)
   is cancelled then.
+- **The registers a call returns with** are the runner's copy, put back after the answer: a program could
+  have an answer written over them on its stack.
 - **Nothing leaks in an answer.** The structures a program gets are types of their own with fixed layouts,
   zeroed before they are filled.
 - **Errors** are the usual C numbers, from one table that covers every `fs_err_t`. An unknown call number
@@ -544,7 +546,7 @@ way to a DMA channel, so what was checked stays as it was.
   memory. The main loop drives this, not the shell's job, which may be gone with its session. What was
   written stays, as after a killed program elsewhere: nothing is removed or rolled back. A write core 0
   had begun is finished or fails as a whole request of at most 4 KB, so no lock of the file system is
-  left; the program's files stay locked for others only until these closes. An error at a close is
+  left; only one behind a gap can end half way, with some of the gap's zeros and none of its bytes; the program's files stay locked for others only until these closes. An error at a close is
   printed. No other core 1 task starts before that is done.
 
 ### 12.4 Starting and stopping

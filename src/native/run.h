@@ -15,6 +15,7 @@
 #include "native/abi.h"
 #include "native/box_check.h"
 #include "native/box_switch.h"
+#include "native/calls.h"
 #include "native/load.h"
 
 #define NATIVE_OUT      2048u           // the output's ring
@@ -27,15 +28,24 @@ typedef enum {
     NATIVE_ANSWER,                      // `value` is the call's answer
     NATIVE_EXIT,                        // over, with status `value`
     NATIVE_PRINT,                       // `len` bytes at `at`, checked, to the terminal; that's the answer
+    NATIVE_ASK,                         // core 0's: `req`, with its data from `in`, the answer's to `out`
 } native_do_t;
+
+typedef struct {
+    uint32_t at, len;
+} native_part_t;
 
 typedef struct {
     native_do_t what;
     int32_t value;
     uint32_t at, len;
+    native_req_t req;                   // req.len is that of the two parts of `in` together
+    native_part_t in[2];                // one after the other
+    native_part_t out;                  // the most the answer's data may be
 } native_look_t;
 
-// What the call `number` with the words `a` asks for. Every span is checked before anyone touches it.
+// What the call `number` with the words `a` asks for. Every span is checked before anyone touches it, and
+// no address goes into `req`.
 native_look_t native_look(const box_mem_t *mem, uint32_t number, const uint32_t a[4]);
 
 // argv, envp and their strings as they lie at address `at` (8-byte aligned): the bytes that takes, a
@@ -46,6 +56,7 @@ uint32_t native_args(uint8_t *out, uint32_t at, int argc, char *const *argv, int
 // --- the two sides ---------------------------------------------------------------------------------
 
 typedef enum { NATIVE_CLEARING, NATIVE_READY, NATIVE_LOADED } native_stage_t;
+typedef enum { NATIVE_NO_MAIL, NATIVE_ASKED, NATIVE_ANSWERED } native_mail_t;
 typedef enum {
     NATIVE_RUNS, NATIVE_EXITED, NATIVE_STOPPED, NATIVE_DAMAGED, NATIVE_BAD_STACK, NATIVE_BAD_CHIP,
 } native_end_t;
@@ -64,7 +75,12 @@ typedef struct {
     volatile uint32_t head;             // bytes ever put into `out`
     volatile uint32_t tail;             // ... and taken: core 0's
     char out[NATIVE_OUT];
-    uint8_t data[SOS_IO_MAX];           // a piece of the file on its way into PSRAM
+    // A call for core 0. Core 1 fills `req` and `data` and says ASKED, last; then they are core 0's until it
+    // has filled `ans` and `data` and says ANSWERED.
+    volatile native_mail_t mail;
+    native_req_t req;
+    native_ans_t ans;
+    uint8_t data[SOS_IO_MAX];           // before the start: a piece of the program on its way into PSRAM
 } native_task_t;
 
 void native_entry(void *task);          // core 1

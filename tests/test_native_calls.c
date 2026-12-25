@@ -531,6 +531,30 @@ TEST(everything_is_closed_at_the_end) {
     CHECK_EQ(fs_remove(&ALICE, "/home/b"), FS_OK);
 }
 
+TEST(the_log_is_roots) {
+    // The log's directory as stage.c makes it (0700): refused as the file layer refuses the shell's `cat`.
+    static const fs_cred_t NOBODY = { .uid = 65534, .gid = 65534 };
+    static const fs_cred_t *const WHO[] = { &NOBODY, &ALICE };
+    for (size_t i = 0; i < 2; i++) {
+        setup();
+        CHECK_EQ(fs_mkdir(&FS_SYSTEM, "/sys"), FS_OK);
+        CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/sys", 0755), FS_OK);
+        CHECK_EQ(fs_mkdir(&FS_SYSTEM, "/sys/log"), FS_OK);
+        fs_file_t f;
+        CHECK_EQ(fs_open(&f, &FS_SYSTEM, "/sys/log/syslog", FS_O_WRITE | FS_O_CREATE), FS_OK);
+        CHECK_EQ(fs_close(&f), FS_OK);
+        CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/sys/log/syslog", 0644), FS_OK);     // the directory alone keeps them out
+        CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/sys/log", 0700), FS_OK);
+        CHECK(native_calls_begin(&c, WHO[i], "/"));
+        CHECK_EQ(fs_open(&f, WHO[i], "/sys/log/syslog", FS_O_READ), FS_ACCES);
+        CHECK_EQ(c_open("/sys/log/syslog", SOS_O_RDONLY, 0), -SOS_EACCES);
+        CHECK_EQ(c_open("/sys/log/syslog", SOS_O_WRONLY, 0), -SOS_EACCES);
+        CHECK_EQ(c_open("/sys/log/new", SOS_O_WRONLY | SOS_O_CREAT, 0600), -SOS_EACCES);
+        CHECK_EQ(on_path(SOS_CALL_OPENDIR, "/sys/log", 0, 0), -SOS_EACCES);
+        CHECK_EQ(on_path(SOS_CALL_UNLINK, "/sys/log/syslog", 0, 0), -SOS_EACCES);
+    }
+}
+
 TEST(every_error_has_a_number) {
     CHECK_EQ(native_errno(FS_OK), 0);
     for (int e = FS_OK + 1; e <= FS_NOEXEC; e++)
@@ -557,5 +581,6 @@ TEST_MAIN(
     RUN(another_card);
     RUN(a_reader_that_lost_its_file);
     RUN(everything_is_closed_at_the_end);
+    RUN(the_log_is_roots);
     RUN(every_error_has_a_number);
 )

@@ -87,6 +87,7 @@ const uint8_t *fake_conn_output(const fake_conn_t *c, size_t *len);
 void fake_all_hang_up(void);
 // Every client ACKs all it was sent so far.
 void fake_all_ack(void);
+void fake_snd_buf(size_t bytes);                // what a connection sends ahead of its ACKs (TCP_SND_BUF)
 
 // How often thread context has taken the lwIP lock.
 unsigned fake_lwip_lock_takes(void);
