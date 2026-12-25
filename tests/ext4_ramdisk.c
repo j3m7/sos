@@ -233,8 +233,7 @@ static void verify_failed(const char *what, uint64_t piece)
     abort();
 }
 
-// SOS_RAMDISK_VERIFY: no piece differs from the kept image unless it is noted as written and,
-// with `file`, e2fsck's file is the image.
+// Is SOS_RAMDISK_VERIFY set?
 static bool verifying(void)
 {
     static int on = -1;
@@ -243,6 +242,8 @@ static bool verifying(void)
     return on;
 }
 
+// SOS_RAMDISK_VERIFY: no piece differs from the kept image unless it is noted as written and,
+// with `file`, e2fsck's file is the image.
 static void verify(const ramdisk_t *rd, bool file)
 {
     if (!verifying())
