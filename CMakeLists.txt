@@ -681,7 +681,6 @@ set(SOS_SOURCES_NATIVE
     src/native/box_check.c
     src/native/box_chip.c
     src/native/box_switch.c
-    src/native/calls.c
     src/native/load.c
     src/native/load_fix.c
     src/native/run_call.c
@@ -695,6 +694,9 @@ set(SOS_SOURCES_PYTHON
 )
 if (NOT SOS_FEATURE_LUA)
     list(APPEND SOS_SOURCES_NATIVE src/script/script_rights.c)
+endif()
+if (SOS_FEATURE_NATIVE OR SOS_FEATURE_PYTHON)
+    list(APPEND SOS_SOURCES src/files/openfiles.c)       # a program's or a script's open files
 endif()
 if (SOS_HAVE_FILES)                             # its settings are a file
     list(APPEND SOS_SOURCES_IRC src/irc/irc_secret.c src/irc/irc_setup.c src/irc/irc_store.c)

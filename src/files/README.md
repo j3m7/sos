@@ -629,6 +629,15 @@ the shell and the log (`sd: adopt: ...`).
 `files_home_dir()` (files.c) is where a user's shell, SFTP session and `cd` alone start: the home
 when it is a directory of theirs, else `/`. `tests/test_owners.c`, and its ext4 twin.
 
+## `openfiles.c`: open files for core 1 (pure C but for the layer, host tested)
+
+The files and directories that a program on core 1 has open, by number, and the calls on them: open, read,
+write, seek, stat, rename and so on, in C's terms. It knows no mailbox, core or shell: the owner passes a
+request, 4 KB for its data and the credential, calls it again on the next pass while it isn't finished, and
+closes what is left open at the end. Native programs use it (docs/design/native.md §12). The calls' numbers,
+flags, errors and structures are in `openfiles_abi.h`, a promise to programs on the card. Built with `NATIVE`
+or `PYTHON`. `tests/test_openfiles.c`, its ext4 twin, and `fuzz_openfiles`.
+
 ## `path.c`: paths (pure C, host tested)
 
 - **`path_resolve()`** turns a path typed in a shell into an absolute one, with `.` and `..`

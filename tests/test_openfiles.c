@@ -1,22 +1,22 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// src/native/calls.c: a native program's file calls as core 0 serves them (docs/design/native.md
-// §12.2, §12.3), over the file layer's backend in memory: what C expects of each, and requests no
-// honest runner would send.
+// src/files/openfiles.c: the calls on files of a native program or a script, as core 0 serves them
+// (docs/design/native.md §12.2, §12.3), over the file layer's backend in memory: what C expects of each, and
+// requests no honest runner would send.
 
 #include <stdbool.h>
 #include <stdint.h>
 #include <string.h>
 
+#include "files/openfiles.h"
 #include "fs/fs_mem.h"
-#include "native/calls.h"
 
 #include "test.h"
 
-static native_calls_t c;
+static openfiles_t c;
 static uint8_t data[SOS_IO_MAX];
-static native_ans_t ans;
+static openfiles_ans_t ans;
 static int passes;                      // of the last request
 
 static const fs_cred_t ALICE = { .uid = 1000, .gid = 1000 };
@@ -29,13 +29,13 @@ static void setup(void) {
     CHECK_EQ(fs_mkdir(&FS_SYSTEM, "/home"), FS_OK);
     CHECK_EQ(fs_set_owner(&FS_SYSTEM, "/home", 1000, 1000), FS_OK);
     CHECK_EQ(fs_mkdir(&FS_SYSTEM, "/etc"), FS_OK);
-    CHECK(native_calls_begin(&c, &ALICE, "/home"));
+    CHECK(openfiles_begin(&c, &ALICE, "/home"));
 }
 
 static int32_t serve(uint32_t number, uint32_t a0, uint32_t a1, uint32_t a2, uint32_t a3, uint32_t len) {
-    native_req_t req = { number, { a0, a1, a2, a3 }, len };
+    openfiles_req_t req = { number, { a0, a1, a2, a3 }, len };
     passes = 1;
-    while (!native_calls_serve(&c, &req, data, &ans) && passes < 1000)
+    while (!openfiles_serve(&c, &req, data, &ans) && passes < 1000)
         passes++;
     return ans.value;
 }
@@ -284,7 +284,7 @@ TEST(gaps) {
     c_lseek(fd, 9999, SOS_SEEK_SET);
     CHECK_EQ(c_read(fd, 3), 2);
     CHECK(!memcmp(data, "\0z", 2));
-    c_lseek(fd, 10001 + (int64_t)NATIVE_GAP_MAX + 1, SOS_SEEK_SET);
+    c_lseek(fd, 10001 + (int64_t)OPENFILES_GAP_MAX + 1, SOS_SEEK_SET);
     CHECK_EQ(c_write(fd, "z"), -SOS_EFBIG);
     CHECK_EQ(c_lseek(fd, 0, SOS_SEEK_END), 10001);
     // Nothing to write: no gap is filled.
@@ -364,7 +364,7 @@ TEST(rights) {
     CHECK_EQ(on_path(SOS_CALL_ACCESS, "/etc", 8, 0), -SOS_EINVAL);
     put("a", "secret");
     CHECK_EQ(on_path(SOS_CALL_CHMOD, "a", 0600, 0), 0);
-    CHECK(native_calls_begin(&c, &BOB, "/home"));
+    CHECK(openfiles_begin(&c, &BOB, "/home"));
     CHECK_EQ(c_open("a", SOS_O_RDONLY, 0), -SOS_EACCES);
     CHECK_EQ(on_path(SOS_CALL_ACCESS, "a", SOS_R_OK, 0), -SOS_EACCES);
     CHECK_EQ(on_path(SOS_CALL_CHMOD, "a", 0644, 0), -SOS_EACCES);
@@ -377,7 +377,7 @@ TEST(rights) {
 
 TEST(numbers) {
     setup();
-    for (int i = 0; i < NATIVE_FILES; i++) {
+    for (int i = 0; i < OPENFILES_FILES; i++) {
         char name[] = "f0";
         name[1] = (char)('0' + i);
         CHECK_EQ(c_open(name, SOS_O_WRONLY | SOS_O_CREAT, 0644), SOS_FD_FIRST + i);
@@ -469,13 +469,13 @@ TEST(hostile_requests) {
 
 TEST(a_long_path_from_a_deep_directory) {
     setup();
-    char cwd[NATIVE_PATH + 8];
+    char cwd[OPENFILES_PATH + 8];
     memset(cwd, 'x', sizeof cwd);
     cwd[0] = '/';
-    cwd[NATIVE_PATH] = 0;
-    CHECK(!native_calls_begin(&c, &ALICE, cwd));
-    cwd[NATIVE_PATH - 1] = 0;
-    CHECK(native_calls_begin(&c, &ALICE, cwd));
+    cwd[OPENFILES_PATH] = 0;
+    CHECK(!openfiles_begin(&c, &ALICE, cwd));
+    cwd[OPENFILES_PATH - 1] = 0;
+    CHECK(openfiles_begin(&c, &ALICE, cwd));
     CHECK_EQ(c_open("a", SOS_O_RDONLY, 0), -SOS_ENAMETOOLONG);
     CHECK_EQ(c_open("/home", SOS_O_RDONLY, 0), -SOS_EISDIR);
 }
@@ -516,17 +516,17 @@ TEST(everything_is_closed_at_the_end) {
     CHECK_EQ(c_open("b", SOS_O_WRONLY | SOS_O_CREAT, 0644), 4);
     CHECK_EQ(on_path(SOS_CALL_OPENDIR, "/", 0, 0), 0);
     c_lseek(fd, 9000, SOS_SEEK_SET);
-    native_req_t req = { SOS_CALL_WRITE, { (uint32_t)fd }, 1 };
-    CHECK(!native_calls_serve(&c, &req, data, &ans));
+    openfiles_req_t req = { SOS_CALL_WRITE, { (uint32_t)fd }, 1 };
+    CHECK(!openfiles_serve(&c, &req, data, &ans));
     fs_err_t err;
     fs_mem_fail(FS_MEM_CLOSE, 1, FS_IO);
-    CHECK(native_calls_close_one(&c, &err));
+    CHECK(openfiles_close_one(&c, &err));
     CHECK_EQ(err, FS_IO);
-    CHECK(native_calls_close_one(&c, &err));
+    CHECK(openfiles_close_one(&c, &err));
     CHECK_EQ(err, FS_OK);
-    CHECK(native_calls_close_one(&c, &err));
+    CHECK(openfiles_close_one(&c, &err));
     CHECK_EQ(err, FS_OK);
-    CHECK(!native_calls_close_one(&c, &err));
+    CHECK(!openfiles_close_one(&c, &err));
     CHECK_EQ(fs_remove(&ALICE, "/home/a"), FS_OK);          // busy no more
     CHECK_EQ(fs_remove(&ALICE, "/home/b"), FS_OK);
 }
@@ -543,9 +543,9 @@ TEST(the_log_is_roots) {
         fs_file_t f;
         CHECK_EQ(fs_open(&f, &FS_SYSTEM, "/sys/log/syslog", FS_O_WRITE | FS_O_CREATE), FS_OK);
         CHECK_EQ(fs_close(&f), FS_OK);
-        CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/sys/log/syslog", 0644), FS_OK);     // the directory alone keeps them out
+        CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/sys/log/syslog", 0644), FS_OK); // the directory keeps them out
         CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/sys/log", 0700), FS_OK);
-        CHECK(native_calls_begin(&c, WHO[i], "/"));
+        CHECK(openfiles_begin(&c, WHO[i], "/"));
         CHECK_EQ(fs_open(&f, WHO[i], "/sys/log/syslog", FS_O_READ), FS_ACCES);
         CHECK_EQ(c_open("/sys/log/syslog", SOS_O_RDONLY, 0), -SOS_EACCES);
         CHECK_EQ(c_open("/sys/log/syslog", SOS_O_WRONLY, 0), -SOS_EACCES);
@@ -556,9 +556,9 @@ TEST(the_log_is_roots) {
 }
 
 TEST(every_error_has_a_number) {
-    CHECK_EQ(native_errno(FS_OK), 0);
+    CHECK_EQ(openfiles_errno(FS_OK), 0);
     for (int e = FS_OK + 1; e <= FS_NOEXEC; e++)
-        CHECK(native_errno((fs_err_t)e) > 0);
+        CHECK(openfiles_errno((fs_err_t)e) > 0);
 }
 
 TEST_MAIN(
