@@ -295,6 +295,66 @@ TEST(stored_and_deflated_across_buffers) {
     CHECK_EQ(failed_calls, 0);
 }
 
+// Writes that begin where the file's size isn't whole 4 KB pieces: none, if every write but a
+// file's last is a whole piece.
+static unsigned ragged_writes;
+static void whole_pieces(fs_mem_op_t op, fs_id_t id, uint64_t size) {
+    (void)id;
+    if (op == FS_MEM_WRITE && size % 4096)
+        ragged_writes++;
+}
+
+// A deflated file's data goes to the card in whole 4 KB pieces and, at its end, what is left;
+// what is left of a file whose CRC is wrong isn't written; and a failure of that last write
+// stops the run as any other does.
+TEST(deflated_data_is_written_in_whole_pieces) {
+    static char big[300000];
+    for (size_t i = 0; i < sizeof(big); i++)
+        big[i] = (char)(i * 7 + i / 251 + (i >> 11) * (i % 13));
+    zspec_t s[] = {
+        {.name = "d.bin", .data = big, .len = sizeof(big), .method = 8},
+        {.name = "d4096", .data = big, .len = 4096, .method = 8},
+        {.name = "d8192", .data = big, .len = 8192, .method = 8},
+        {.name = "d5000", .data = big, .len = 5000, .method = 8},
+        {.name = "small", .data = "end\n", .method = 8},
+        {.name = "empty", .method = 8},
+        {.name = "bad", .data = big, .len = 10000, .method = 8, .crc_add = 1},
+    };
+    setup();
+    make(s, 7);
+    store();
+    ragged_writes = 0;
+    fs_mem_watch(whole_pieces);
+    unsigned before = fs_mem_calls(FS_MEM_WRITE);
+    run("unzip /a.zip -d /out");
+    fs_mem_watch(NULL);
+    CHECK(released());
+    CHECK_EQ(ragged_writes, 0);
+    //                                           d.bin  d4096 d8192 d5000 small empty bad
+    CHECK_EQ(fs_mem_calls(FS_MEM_WRITE) - before, 74u + 1 + 2 + 2 + 1 + 0 + 2);
+    CHECK(holds("/out/d.bin", big, sizeof(big)));
+    CHECK(holds("/out/d4096", big, 4096));
+    CHECK(holds("/out/d8192", big, 8192));
+    CHECK(holds("/out/d5000", big, 5000));
+    CHECK(text("/out/small", "end\n"));
+    CHECK(holds("/out/empty", "", 0));
+    CHECK(!has("/out/bad"));
+    CHECK_HAS("unzip: bad: CRC error: the data is corrupt");
+    CHECK_HAS("6 files, 0 directories, 1 skipped");
+    CHECK_EQ(entries_in("/out"), 6);
+
+    // The last write of d5000, its 904 bytes, finds the card full.
+    setup();
+    make(s + 3, 1);
+    store();
+    fs_mem_fail(FS_MEM_WRITE, 2, FS_NOSPC);
+    run("unzip /a.zip -d /out");
+    fs_mem_fail(FS_MEM_WRITE, 0, FS_OK);
+    CHECK(released());
+    CHECK_HAS("card full");
+    CHECK_EQ(entries_in("/out"), 0);
+}
+
 TEST(the_words) {
     zspec_t s = {.name = "f", .data = "new"};
     static const char *const bad[] = {
@@ -1183,6 +1243,7 @@ TEST_MAIN(
     RUN(the_table_follows_the_rule);
     RUN(archives_other_programs_made);
     RUN(stored_and_deflated_across_buffers);
+    RUN(deflated_data_is_written_in_whole_pieces);
     RUN(the_words);
     RUN(an_existing_file_needs_o);
     RUN(unsafe_names);
