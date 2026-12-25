@@ -287,7 +287,10 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
         card_fail((op & 0x08) && (op >> 7));
         switch (op & 7) {
         case 0: {
-            int flags = fuzz_byte(&data, &size) | (fuzz_byte(&data, &size) & 0x80) << 1;
+            // Two statements: in one expression the order of the two reads is the compiler's
+            // choice, and GCC (the replay) and Clang (the fuzzer) chose differently.
+            int flags = fuzz_byte(&data, &size);
+            flags |= (fuzz_byte(&data, &size) & 0x80) << 1;
             char *p = take_path(&data, &size);
             int fd = p ? sftp_fs_open(p, flags) : -1;
             free(p);
