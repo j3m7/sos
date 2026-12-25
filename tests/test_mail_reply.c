@@ -394,6 +394,23 @@ TEST(the_mark_of_a_path) {
     CHECK(mail_reply_mark_of_path("/var/mail", "t1", "/var/mail/t1/.Recur/cur/5.9.sos:2,RS", &m));
     CHECK_STR(m.folder, ".Recur");
     CHECK(m.uid == 5 && m.uidvalidity == 9);
+    // The characters FAT refused are a folder name's own since #1230 (folder.h): a reply in such
+    // a folder gets its mark like any other, and the mark is written and read back.
+    static const char *const names[] = {".a\\b", ".Lists.a\\b", ".x:y", ".what?", ".a*b <c> |d",
+                                        ". ends in a space ", ".50%25"};
+    for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); i++) {
+        char path[160], text[MAIL_REPLY_MARK_MAX];
+        mail_reply_mark_t back;
+        snprintf(path, sizeof(path), "/var/mail/t1/%s/cur/8.3.sos:2,S", names[i]);
+        memset(&m, 0, sizeof(m));
+        CHECK(mail_reply_mark_of_path("/var/mail", "t1", path, &m));
+        CHECK_STR(m.folder, names[i]);
+        CHECK(m.uid == 8 && m.uidvalidity == 3);
+        snprintf(m.message_id, sizeof(m.message_id), "<a@b>");
+        size_t n = mail_reply_mark_format(&m, text, sizeof(text));
+        CHECK(n > 0 && mail_reply_mark_parse(text, n, &back));
+        CHECK_STR(back.folder, names[i]);
+    }
     static const char *bad[] = {
         "/var/mail/t2/cur/42.7.sos",            // another account
         "/var/mail/t1x/cur/42.7.sos",
