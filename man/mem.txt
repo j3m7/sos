@@ -24,7 +24,8 @@ DESCRIPTION
     couldn't meet them. Each feature then has two columns, its bytes in the heap
     (sram) and in the pool (psram); the peak counts both, and 'other' is
     the heap's alone. 'shell' is the
-    SSH sessions' shells, about 4.5 KB for each login. 'chat' is the wall
+    SSH sessions' shells, about 3.5 KB for each login, and every shell's
+    background jobs, about 0.4 KB each. 'chat' is the wall
     and chat messages, about 6 KB, held only while chat is in use. A build
     without Lua or mail leaves their tags out ('version' shows the features
     line).

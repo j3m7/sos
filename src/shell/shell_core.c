@@ -2242,8 +2242,9 @@ void shell_raw_key(shell_t *sh, int key) {
 
 void shell_attached(shell_t *sh) {
     for (int i = 0; i < SHELL_BG_MAX; i++) {
-        shell_bg_t *e = &sh->jobs.tab[i];
-        e->replay = e->state == SHELL_BG_RUNNING && (e->held.len || e->held.dropped);
+        shell_bg_t *e = sh->jobs.tab[i];
+        if (e)
+            e->replay = e->state == SHELL_BG_RUNNING && (e->held.len || e->held.dropped);
     }
 }
 
@@ -2369,9 +2370,8 @@ bool shell_screen_held(const shell_t *sh) {
 // output: it is busy.
 static bool bg_any(const shell_t *sh, bool running_only) {
     for (int i = 0; i < SHELL_BG_MAX; i++) {
-        const shell_bg_t *e = &sh->jobs.tab[i];
-        if (running_only ? e->state == SHELL_BG_RUNNING && !e->paused
-                         : e->state != SHELL_BG_FREE)
+        const shell_bg_t *e = sh->jobs.tab[i];
+        if (e && (!running_only || (e->state == SHELL_BG_RUNNING && !e->paused)))
             return true;
     }
     return false;
@@ -2527,7 +2527,7 @@ static bool bg_holds(const shell_t *sh) {
 static size_t shell_held(const shell_t *sh) {
     size_t n = 0;
     for (int i = 0; i < SHELL_BG_MAX; i++)
-        n += sh->jobs.tab[i].held.cap;
+        n += sh->jobs.tab[i] ? sh->jobs.tab[i]->held.cap : 0;
     return n;
 }
 
@@ -2587,12 +2587,16 @@ static void bg_put(shell_t *sh, const char *buf, size_t len) {
     holdbuf_put(h, buf, len);
 }
 
-static void bg_free(shell_bg_t *e) {
+// Release an entry of this shell's, with what it held: nothing may use `e` after.
+static void bg_free(shell_t *sh, shell_bg_t *e) {
     ring_free(e);
     meter_drop(&e->meter);              // a notice nobody saw; and a line that ended without one
     meter_drop(&e->job.meter);
-    memset(e, 0, sizeof(*e));
-    holdbuf_init(&e->held, NULL, 0);
+    for (int i = 0; i < SHELL_BG_MAX; i++)
+        if (sh->jobs.tab[i] == e)
+            sh->jobs.tab[i] = NULL;
+    wipe(e, sizeof(*e));                // what was typed doesn't stay in the heap (the line)
+    heap_release(HEAP_SHELL, e);
 }
 
 // shell_t's running context into `c`, leaving shell_t's idle; and back. The pipeline's stages
@@ -2654,9 +2658,9 @@ void shell_bigjob_busy(shell_t *sh, const char *prefix, const char *other) {
         return;
     }
     for (int i = 0; holder && i < SHELL_BG_MAX; i++) {
-        const shell_bg_t *b = &sh->jobs.tab[i];
+        const shell_bg_t *b = sh->jobs.tab[i];
         // The entry being stepped has its context in shell_t: it is the one asking.
-        if (b != sh->jobs.cur && b->state != SHELL_BG_FREE && b->job.owner &&
+        if (b && b != sh->jobs.cur && b->job.owner &&
             holder == (const void *)(uintptr_t)b->job.owner) {
             shell_eprintf(sh, "%sbusy: %s is running in job %u\n", prefix, other, b->id);
             return;
@@ -2758,8 +2762,8 @@ bool shell_question_cancel(shell_t *sh, shell_answer_fn fn, const char *note) {
         return true;
     }
     for (int i = 0; i < SHELL_BG_MAX; i++) {
-        shell_bg_t *e = &sh->jobs.tab[i];
-        if (e->state != SHELL_BG_STOPPED || e->ask.fn != fn)
+        shell_bg_t *e = sh->jobs.tab[i];
+        if (!e || e->state != SHELL_BG_STOPPED || e->ask.fn != fn)
             continue;
         shell_hide_input(sh);               // to the terminal, not into what a line runs into
         shell_printf(sh, "%s\n", note);
@@ -2775,24 +2779,28 @@ bool shell_question_cancel(shell_t *sh, shell_answer_fn fn, const char *note) {
     return false;
 }
 
+// The stopped background job that asks this question, or NULL.
+static const shell_bg_t *bg_asking(const shell_t *sh, shell_answer_fn fn) {
+    for (int i = 0; i < SHELL_BG_MAX; i++) {
+        const shell_bg_t *e = sh->jobs.tab[i];
+        if (e && e->state == SHELL_BG_STOPPED && e->ask.fn == fn)
+            return e;
+    }
+    return NULL;
+}
+
 bool shell_question_pending(const shell_t *sh, shell_answer_fn fn) {
     if (!fn)
         return false;
-    if (sh->ask.fn == fn)               // the foreground's, also while a background job steps
-        return true;
-    for (int i = 0; i < SHELL_BG_MAX; i++)
-        if (sh->jobs.tab[i].state == SHELL_BG_STOPPED && sh->jobs.tab[i].ask.fn == fn)
-            return true;
-    return false;
+    // The foreground's, also while a background job steps.
+    return sh->ask.fn == fn || bg_asking(sh, fn) != NULL;
 }
 
 uint64_t shell_question_started_us(const shell_t *sh, shell_answer_fn fn) {
     if (sh->ask.fn == fn)
         return sh->ask.started_us;
-    for (int i = 0; i < SHELL_BG_MAX; i++)
-        if (sh->jobs.tab[i].state == SHELL_BG_STOPPED && sh->jobs.tab[i].ask.fn == fn)
-            return sh->jobs.tab[i].ask.started_us;
-    return shell_now_us();
+    const shell_bg_t *e = bg_asking(sh, fn);
+    return e ? e->ask.started_us : shell_now_us();
 }
 
 void shell_question_drop(shell_t *sh, shell_answer_fn fn) {
@@ -2804,8 +2812,8 @@ void shell_question_drop(shell_t *sh, shell_answer_fn fn) {
         shell_cancel_question(sh);
     }
     for (int i = 0; i < SHELL_BG_MAX; i++) {
-        shell_bg_t *e = &sh->jobs.tab[i];
-        if (e->state != SHELL_BG_STOPPED || e->ask.fn != fn)
+        shell_bg_t *e = sh->jobs.tab[i];
+        if (!e || e->state != SHELL_BG_STOPPED || e->ask.fn != fn)
             continue;
         memset(&e->ask, 0, sizeof(e->ask));
         if (!e->job.fn) {              // nothing left of it: it has ended, for its notice
@@ -2826,7 +2834,7 @@ bool shell_job_is(const shell_t *sh, shell_job_fn fn, const void *arg) {
     if (job_matches(&sh->job, fn, arg) || (sh->jobs.fg && job_matches(sh->jobs.fg, fn, arg)))
         return true;
     for (int i = 0; i < SHELL_BG_MAX; i++)
-        if (sh->jobs.tab[i].state != SHELL_BG_FREE && job_matches(&sh->jobs.tab[i].job, fn, arg))
+        if (sh->jobs.tab[i] && job_matches(&sh->jobs.tab[i]->job, fn, arg))
             return true;
     return false;
 }
@@ -2890,13 +2898,13 @@ static void bg_step(shell_t *sh, shell_bg_t *e, bool cancel) {
 // (wake-on-event.md §3.4).
 static bool bg_steppable(const shell_bg_t *e) {
     // Not while `fg` shows what it held: it would add as fast as that drains.
-    return e->state == SHELL_BG_RUNNING && e->showing != SHOW_FG;
+    return e && e->state == SHELL_BG_RUNNING && e->showing != SHOW_FG;
 }
 
 static void bg_poll(shell_t *sh) {
     for (int i = 0; i < SHELL_BG_MAX; i++) {
         int k = (sh->jobs.turn + i) % SHELL_BG_MAX;
-        shell_bg_t *e = &sh->jobs.tab[k];
+        shell_bg_t *e = sh->jobs.tab[k];
         if (bg_steppable(e) && !job_held(&e->job)) {
             sh->jobs.turn = (unsigned char)((k + 1) % SHELL_BG_MAX);
             bg_step(sh, e, false);
@@ -2904,8 +2912,8 @@ static void bg_poll(shell_t *sh) {
         }
     }
     for (int k = 0; k < SHELL_BG_MAX; k++)  // when each one's next turn is due (job_due())
-        if (bg_steppable(&sh->jobs.tab[k]) && sh->jobs.tab[k].job.fn)
-            job_due(&sh->jobs.tab[k].job);
+        if (bg_steppable(sh->jobs.tab[k]) && sh->jobs.tab[k]->job.fn)
+            job_due(&sh->jobs.tab[k]->job);
 }
 
 // The session ends: every background job is cancelled and its entry freed, output and all.
@@ -2915,18 +2923,19 @@ static void bg_end_all(shell_t *sh) {
         log_msg(SOS_LOG_DAEMON | SOS_LOG_NOTICE, "shell: %u background job%s ended (%s)", n,
                 n == 1 ? "" : "s", sh->end_why ? sh->end_why : "the session ended");
     for (int i = 0; i < SHELL_BG_MAX; i++) {
-        shell_bg_t *e = &sh->jobs.tab[i];
-        if (e->state == SHELL_BG_RUNNING || e->state == SHELL_BG_STOPPED)
+        shell_bg_t *e = sh->jobs.tab[i];
+        if (!e)
+            continue;
+        if (e->state != SHELL_BG_DONE)
             bg_step(sh, e, true);
-        if (e->state != SHELL_BG_FREE)
-            bg_free(e);
+        bg_free(sh, e);
     }
 }
 
 static unsigned bg_count(const shell_t *sh) {
     unsigned n = 0;
     for (int i = 0; i < SHELL_BG_MAX; i++)
-        n += sh->jobs.tab[i].state != SHELL_BG_FREE;
+        n += sh->jobs.tab[i] != NULL;
     return n;
 }
 
@@ -2963,7 +2972,7 @@ static void show_end(shell_t *sh, shell_bg_t *e, bool cancelled) {
         return;
     }
     if (how == SHOW_NOTICE && !(cancelled && shell_ending(sh))) {
-        bg_free(e);
+        bg_free(sh, e);
         return;
     }
     if (!e->held.len && !e->held.dropped)
@@ -2972,8 +2981,12 @@ static void show_end(shell_t *sh, shell_bg_t *e, bool cancelled) {
 
 static bool fg_install(shell_t *sh, shell_bg_t *e);
 
+// `arg` is the entry's place in the table, not the entry: shell_end_background() may release it
+// while it is shown (the client's input ended), and another job's may be there by the next step.
 static bool show_step(shell_t *sh, void *arg, bool cancel) {
-    shell_bg_t *e = arg;
+    shell_bg_t *e = *(shell_bg_t **)arg;
+    if (!e || e->showing == SHOW_NONE)
+        return false;
     holdbuf_t *h = &e->held;
     if (cancel) {
         show_end(sh, e, true);
@@ -3025,6 +3038,15 @@ static bool show_step(shell_t *sh, void *arg, bool cancel) {
     return true;
 }
 
+// Show what entry `e` holds, as `how` (SHOW_*): the shell's job from here.
+static void show_start(shell_t *sh, shell_bg_t *e, unsigned char how) {
+    for (int i = 0; i < SHELL_BG_MAX; i++)
+        if (sh->jobs.tab[i] == e) {
+            e->showing = how;
+            shell_run_job(sh, show_step, (void *)&sh->jobs.tab[i]);
+        }
+}
+
 // "[n] done: <line>" (failed, killed), then its held output, shown by a job; the entry is freed
 // once all of it has been shown.
 static void notice_start(shell_t *sh, shell_bg_t *e) {
@@ -3041,11 +3063,10 @@ static void notice_start(shell_t *sh, shell_bg_t *e) {
         meter_drop(&e->meter);
     }
     if (!e->held.len && !e->held.dropped) {
-        bg_free(e);
+        bg_free(sh, e);
         return;
     }
-    e->showing = SHOW_NOTICE;
-    shell_run_job(sh, show_step, e);
+    show_start(sh, e, SHOW_NOTICE);
 }
 
 // At the prompt, nothing typed ahead or asked: the notice of the finished job with the lowest
@@ -3057,7 +3078,9 @@ static void bg_notice(shell_t *sh) {
         return;
     shell_bg_t *e = NULL;
     for (int i = 0; i < SHELL_BG_MAX; i++) {
-        shell_bg_t *b = &sh->jobs.tab[i];
+        shell_bg_t *b = sh->jobs.tab[i];
+        if (!b)
+            continue;
         // After `attach` (shell_attached()): a running job's held output, once. A job that
         // has ended or stopped since says so in its own notice (its output with it, or kept
         // for `fg`), and one already shown (`jobs -o`) has nothing left: neither replays.
@@ -3075,8 +3098,7 @@ static void bg_notice(shell_t *sh) {
     if (e->replay) {                        // "[n] running: <line>", then what it held
         e->replay = false;
         shell_printf(sh, "[%u] running: %s\n", e->id, e->line);
-        e->showing = SHOW_OUT;
-        shell_run_job(sh, show_step, e);
+        show_start(sh, e, SHOW_OUT);
     } else if (e->state == SHELL_BG_STOPPED) {  // one line; its output stays held for `fg`
         e->told = true;
         shell_printf(sh, "[%u] stopped: %s (%s; 'fg %%%u')\n", e->id, e->line, e->why, e->id);
@@ -3100,41 +3122,46 @@ static unsigned cmd_flags(shell_t *sh, const char *name) {
     return flags_in(shell_command_tables(sh), name);
 }
 
-// A free entry for `<line> &`, within the caps (§3.2), with its id; NULL after saying why. Every
-// entry that isn't free counts: running, or finished with its notice not yet shown.
+// A new entry for `<line> &` or Ctrl-Z, within the caps (§3.2), with its id, RUNNING; NULL after
+// saying why, no memory for it included. Every entry counts: running, stopped, or finished with its
+// notice not yet shown.
 static shell_bg_t *bg_admit(shell_t *sh, const char *who) {
-    shell_bg_t *e = NULL;
+    shell_bg_t **slot = NULL;
     unsigned ids = 0;
     for (int i = 0; i < SHELL_BG_MAX; i++) {
-        if (sh->jobs.tab[i].state == SHELL_BG_FREE) {
-            if (!e)
-                e = &sh->jobs.tab[i];
-        } else {
-            ids |= 1u << sh->jobs.tab[i].id;
-        }
+        if (sh->jobs.tab[i])
+            ids |= 1u << sh->jobs.tab[i]->id;
+        else if (!slot)
+            slot = &sh->jobs.tab[i];
     }
-    if (!e) {
+    if (!slot) {
         shell_eprintf(sh, "%s: this shell has %d background jobs already ('jobs')\n", who,
                       SHELL_BG_MAX);
         return NULL;
     }
-    int board = 0;
+    unsigned board = 0;
     shell_t *o;
     for (unsigned i = 0; (o = shell_nth(i)) != NULL; i++)
-        for (int k = 0; k < SHELL_BG_MAX; k++)
-            board += o->jobs.tab[k].state != SHELL_BG_FREE;
+        board += bg_count(o);
     // The board's count, except for a shell's first entry: every shell can run one background
     // job, whatever the others hold (§3.2); the board goes over by one a shell at most.
     if (board >= SOS_JOBS_BG_MAX && ids) {
-        shell_eprintf(sh, "%s: too many background jobs (%d on the board)\n", who, board);
+        shell_eprintf(sh, "%s: too many background jobs (%u on the board)\n", who, board);
         return NULL;
     }
     unsigned id = 1;
     while (ids & (1u << id))
         id++;
-    bg_free(e);
+    // In SRAM as the shell is (psram.md §3.3): it holds a line as typed.
+    shell_bg_t *e = heap_zalloc_in(HEAP_SHELL, HEAP_INTERNAL, sizeof(*e));
+    if (!e) {
+        shell_eprintf(sh, "%s: out of memory for a background job\n", who);
+        return NULL;
+    }
+    holdbuf_init(&e->held, NULL, 0);
+    e->state = SHELL_BG_RUNNING;
     e->id = (unsigned char)id;
-    return e;
+    return *slot = e;
 }
 
 // `[%]n`: this shell's background job with that id, or NULL after saying so.
@@ -3145,8 +3172,8 @@ static shell_bg_t *job_named(shell_t *sh, const char *cmd, const char *arg) {
         id = id * 10 + (unsigned)(*p++ - '0');
     if (!*p && id)
         for (int i = 0; i < SHELL_BG_MAX; i++)
-            if (sh->jobs.tab[i].state != SHELL_BG_FREE && sh->jobs.tab[i].id == id)
-                return &sh->jobs.tab[i];
+            if (sh->jobs.tab[i] && sh->jobs.tab[i]->id == id)
+                return sh->jobs.tab[i];
     shell_eprintf(sh, "%s: no job %s in this shell ('jobs')\n", cmd, arg);
     shell_job_failed(sh);
     return NULL;
@@ -3192,8 +3219,7 @@ void shell_jobs_command(shell_t *sh, int argc, char **argv) {
                          ? " (paused: the board's held output is full: other shells hold it)" : "");
             return;
         }
-        e->showing = SHOW_OUT;
-        shell_run_job(sh, show_step, e);
+        show_start(sh, e, SHOW_OUT);
         return;
     }
     if (argc != 1) {
@@ -3205,8 +3231,8 @@ void shell_jobs_command(shell_t *sh, int argc, char **argv) {
     bool any = false;
     for (unsigned id = 1; id <= SHELL_BG_MAX + 1; id++) {
         for (int i = 0; i < SHELL_BG_MAX; i++) {
-            const shell_bg_t *e = &sh->jobs.tab[i];
-            if (e->state == SHELL_BG_FREE || e->id != id)
+            const shell_bg_t *e = sh->jobs.tab[i];
+            if (!e || e->id != id)
                 continue;
             any = true;
             char age[16];
@@ -3267,7 +3293,7 @@ static bool fg_install(shell_t *sh, shell_bg_t *e) {
     time_off(&sh->job);                     // `time fg`: the job's own figures, if any, not fg's
     ctx_give(sh, &e->job);
     memset(&e->job, 0, sizeof(e->job));     // the shell's now
-    bg_free(e);
+    bg_free(sh, e);
     // It asked as it ended: no job is left to end its line, which mustn't stay open (a `>` file,
     // filters, `| grep` swallowing the terminal's output). As poll_job() does when a job ends
     // with a question: the filters close, and what they hold is shown.
@@ -3333,7 +3359,9 @@ static bool fg_stop(shell_t *sh) {
 static shell_bg_t *job_latest(shell_t *sh, bool stopped_only) {
     shell_bg_t *e = NULL;
     for (int i = 0; i < SHELL_BG_MAX; i++) {
-        shell_bg_t *b = &sh->jobs.tab[i];
+        shell_bg_t *b = sh->jobs.tab[i];
+        if (!b)
+            continue;
         bool ok = b->state == SHELL_BG_STOPPED || (!stopped_only && b->state == SHELL_BG_RUNNING);
         if (ok && (!e || b->touched > e->touched))
             e = b;
@@ -3368,8 +3396,7 @@ void shell_fg_command(shell_t *sh, int argc, char **argv) {
     }
     shell_printf(sh, "%s\n", e->line);
     if (e->held.len || e->held.dropped) {   // what it held first, then the job itself
-        e->showing = SHOW_FG;
-        shell_run_job(sh, show_step, e);
+        show_start(sh, e, SHOW_FG);
         return;
     }
     fg_install(sh, e);
