@@ -108,6 +108,8 @@ uint32_t core1_user_stack_low(void);
 core1_user_end_t core1_user_ended(void);
 const char *core1_user_end_text(core1_user_end_t e);
 void core1_user_forget(void);
+// Core 0, when it cuts such a task off: the privileged stack's depth is measured for the statistics.
+void core1_user_cut(void);
 
 // Core 0: the task is inside its wait for a line. The runner's word, from memory the task can't
 // write: the heartbeat's CORE1_WAIT_LINE is the task's own and counts for nothing here.

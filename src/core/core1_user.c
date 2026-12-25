@@ -32,6 +32,7 @@ static bool on = true;                  // core 0's
 // The runner's own, on core 1: in no region of the task's.
 CORE1_PRIV static volatile uint32_t ended;
 CORE1_PRIV static core1_user_stats_t stats;
+CORE1_PRIV static core1_span_t priv_at;     // the privileged part of the stack while such a task has it
 
 // The tick of a task without privilege (docs/design/script-box.md §3.1), and its wait for a line.
 // The runner's and the alarm handler's, both on core 1; core 0 reads `in_line` and, with core 1
@@ -148,6 +149,14 @@ static uint32_t deepest(core1_span_t s) {
     return (uint32_t)((uintptr_t)top - (uintptr_t)p);
 }
 
+// Core 0, with core 1 held or reset: the task was cut off and its runner never got to the end. How
+// deep the privileged part went is still there to read: a fault's handler runs on it too.
+void core1_user_cut(void) {
+    if (priv_at.end)
+        stats.stack_priv = deepest(priv_at);
+    priv_at = (core1_span_t){0};
+}
+
 // --- the tick (§3.1) -----------------------------------------------------------------------------------
 
 // The task runs the kind's tick next, on a frame of its own below the one at `psp`, and comes back by
@@ -212,6 +221,7 @@ void core1_user_run(const core1_kind_t *k, void *arg, core1_span_t stack, core1_
     stats.clear_us = (uint32_t)(time_us_64() - t0);
 
     paint_below(stack_priv);
+    priv_at = stack_priv;
     // This stack is the runner's and the handlers' from here on. Below its part is the task's, which
     // privileged code may write: a limit, so that going too deep is a fault and not a write there.
     __asm volatile("msr msplim, %0" : : "r"(stack_priv.start));
@@ -301,6 +311,7 @@ void core1_user_run(const core1_kind_t *k, void *arg, core1_span_t stack, core1_
     tk.on = false;
     __asm volatile("msr msplim, %0" : : "r"(0));
     stats.stack_priv = deepest(stack_priv);
+    priv_at = (core1_span_t){0};
 }
 
 #endif

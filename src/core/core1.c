@@ -220,13 +220,18 @@ static bool at_prompt(void) {
     return kind && kind->at_prompt && kind->at_prompt();
 }
 
-static uint8_t waiting_seen(void) {
+// What the task waits for, by the word core 0 goes by. Without privilege the wait for a line is the
+// runner's word, never the task's own in the heartbeat.
+static uint8_t waiting_word(void) {
     uint8_t waiting = core1_pulse.waiting;
-    // Without privilege the wait for a line is the runner's word, never the task's.
     if (task_user)
         waiting = core1_user_in_line() ? CORE1_WAIT_LINE
                   : waiting == CORE1_WAIT_LINE ? CORE1_WAIT_NONE : waiting;
-    return core1_wait_seen(waiting, at_prompt());
+    return waiting;
+}
+
+static uint8_t waiting_seen(void) {
+    return core1_wait_seen(waiting_word(), at_prompt());
 }
 
 const char *core1_ready(const core1_kind_t *k) {
@@ -426,6 +431,10 @@ static void cut_off(const char *why) {
     if (lock_left())
         panic("core 1 was cut off inside a lock");
     core1_pulse.waiting = CORE1_WAIT_NONE;
+#ifdef CORE1_USER
+    if (task_user)
+        core1_user_cut();
+#endif
     if (kind->cut)
         kind->cut(why);
     __dmb();
@@ -486,7 +495,7 @@ static bool collect_user(void) {
 static void stop_poll(void) {
     core1_stop_look_t look = {
         .asked = core1_running() && core1_task.stop && will_cut(kind),
-        .waiting = core1_pulse.waiting,
+        .waiting = waiting_word(),
         .prompt = at_prompt(),
         .waits = core1_pulse.waits,
         .beats = core1_pulse.beats,

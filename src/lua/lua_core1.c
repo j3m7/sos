@@ -106,6 +106,7 @@ CORE1_STATIC_LUA static lua_State *volatile running_L;
 
 #ifdef SOS_TEST_COMMANDS
 CORE1_STATIC_LUA static volatile bool fault_in_tick;        // sos.fault("irq")
+CORE1_STATIC_LUA static bool fault_at_prompt;               // sos.fault("line")
 #endif
 
 // The runner's tick (lua_kind.tick), from an interrupt on core 1.
@@ -394,8 +395,9 @@ static volatile uint32_t *past_stack(void) {
     return p;
 }
 
-// Says to core 0 that it waits for a line, and runs instead, for 40 s: what a script can write in the
-// heartbeat is not what core 0 goes by when the script has no privilege (script-box.md §3).
+// Says to core 0 that it waits for a line, and runs instead, for 40 s, once its line is said to be over
+// and core 0 has the prompt open for the next: what a script can write in the heartbeat is not what core 0
+// goes by when the script has no privilege (script-box.md §3).
 static void says_it_waits(void) {
     uint64_t until = script_now_us() + 40000000;
     while (script_now_us() < until)
@@ -421,7 +423,8 @@ static void fault_in_flash_wait(void) {
 // (docs/design/lua-arena.md §5.5, §5.6). "read" is allowed, and returns true; a write that gets
 // through returns false; everything else ends the script, "irq" resets the board. Without privilege
 // (docs/design/script-box.md) "read" ends the script too, "irq" ends only the script, since the tick's
-// function is then the script's own code, and "flash" is refused. "line" returns after 40 s.
+// function is then the script's own code, and "flash" is refused. "line" returns true, and the prompt
+// then runs for 40 s in place of its next wait, saying that it waits.
 static int l_fault(lua_State *L) {
     static const char *const how[] = {"read", "bss", "block", "stack", "arena", "end", "code",
                                       "overflow", "panic", "assert", "canary", "undefined", "hang",
@@ -461,7 +464,7 @@ static int l_fault(lua_State *L) {
         fault_in_flash_wait();
         break;
     default:
-        says_it_waits();
+        fault_at_prompt = true;                     // run_repl(), once this line is over
         lua_pushboolean(L, true);
         return 1;
     }
@@ -1812,6 +1815,12 @@ static void run_repl(lua_State *L) {
         if (leaving)
             break;                                  // the session ends: core 0 sees core 1 done
         script_prompt_done(incomplete);
+#if defined(SOS_TEST_COMMANDS) && LUA_ARENA
+        if (fault_at_prompt) {                      // the line is said to be over, and core 0 asks for the next
+            fault_at_prompt = false;
+            says_it_waits();
+        }
+#endif
     }
 }
 
