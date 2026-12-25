@@ -3543,6 +3543,10 @@ sos_ext4_twin(test_tar)
 sos_ext4_twin(test_unzip)
 sos_ext4_twin(test_tar_limits xf_remembers_what_mem_limit_tar_sets)
 sos_ext4_twin(test_files)
+# These two run with the RAM disk's check of itself (SOS_RAMDISK_VERIFY, ext4_ramdisk.h): what
+# it puts back at a reset, goes back to at a power cut and gives e2fsck to read is held to whole
+# copies. test_files changes cards, test_mail_outbox cuts the power.
+set_tests_properties(files_ext4 PROPERTIES ENVIRONMENT SOS_RAMDISK_VERIFY=1)
 sos_ext4_twin(test_rm)
 sos_ext4_twin(test_sftp_fs)
 sos_ext4_twin(test_cred)
@@ -3638,6 +3642,7 @@ sos_ext4_twin(test_mime_view)
 sos_ext4_twin(test_mail_save)
 if (TARGET test_mail_outbox)
     sos_ext4_twin(test_mail_outbox)
+    set_tests_properties(mail_outbox_ext4 PROPERTIES ENVIRONMENT SOS_RAMDISK_VERIFY=1)
 endif()
 # The case that cuts every change at every step and stops the sync after it at every point
 # (425 rounds, about 33 s) is a sweep beside the rest (about 12 s).
