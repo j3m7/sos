@@ -75,8 +75,12 @@ typedef struct {
     };
     const char *failed;             // zcat: the decoder's error, said once its output is printed
     bool eof;                       // the input file has been read to its end
+    bool ended;                     // gunzip: the input ended cleanly (gz_finish() said so)
     size_t in_pos, in_len;          // in_buf[in_pos..in_len): read, not yet decoded
-    size_t out_pos, out_len;        // out_buf[out_pos..out_len): decoded, not yet written
+    // out_buf[out_pos..out_len): decoded or encoded, not yet written. To a file it is gathered
+    // until out_buf is full, so that every write but the last is a whole 4 KB and begins at a
+    // block's edge (docs/design/ext4.md §19.5); zcat, -c and a pipe get it as it comes.
+    size_t out_pos, out_len;
     uint64_t t0, synced_at;
     uint8_t in_buf[GZ_BUF];
     uint8_t out_buf[GZ_BUF];
@@ -225,7 +229,7 @@ static bool start_coder(shell_t *sh, gzjob_t *j) {
     j->coder_ready = false;
     j->open = true;
     j->failed = NULL;
-    j->eof = false;
+    j->eof = j->ended = false;
     j->in_pos = j->in_len = j->out_pos = j->out_len = 0;
     j->t0 = j->synced_at = time_us_64();
     return true;
@@ -319,18 +323,38 @@ static bool put_out(shell_t *sh, gzjob_t *j) {
     return true;
 }
 
+// Where the coder's next bytes go, and how many fit: behind what out_buf holds for a file, at
+// its start once everything in it is written.
+static uint8_t *out_room(gzjob_t *j, size_t *room) {
+    if (j->out_pos == j->out_len)
+        j->out_pos = j->out_len = 0;
+    *room = sizeof(j->out_buf) - j->out_len;
+    return j->out_buf + j->out_len;
+}
+
+// What out_buf holds at a file's end, less than a whole buffer: written before the file is
+// done. True when there was something (a piece of work: the file isn't done yet, or has failed).
+static bool put_rest(shell_t *sh, gzjob_t *j) {
+    if (j->out_pos == j->out_len)
+        return false;
+    put_out(sh, j);
+    return true;
+}
+
 // gzip's piece of work once input is read: deflate it (a 4 KB buffer's worth at most), or, at
 // the end of the input, the member's end; when that has been written, install the output.
 static void encode(shell_t *sh, gzjob_t *j) {
     if (gzw_done(&j->gzw)) {
-        file_done(sh, j);
+        if (!put_rest(sh, j))
+            file_done(sh, j);
         return;
     }
     const uint8_t *in = j->in_buf + j->in_pos;
-    size_t left = j->in_len - j->in_pos;
-    bool ok = gzw_feed(&j->gzw, &in, &left, j->eof, j->out_buf, sizeof(j->out_buf), &j->out_len);
+    size_t left = j->in_len - j->in_pos, room, made;
+    uint8_t *out = out_room(j, &room);
+    bool ok = gzw_feed(&j->gzw, &in, &left, j->eof, out, room, &made);
     j->in_pos = j->in_len - left;
-    j->out_pos = 0;
+    j->out_len += made;
     if (!ok)
         file_failed(sh, j, j->gzw.error);
 }
@@ -338,7 +362,7 @@ static void encode(shell_t *sh, gzjob_t *j) {
 // One bounded piece of work on the open file: write, read, decode or encode. Returns false when
 // zcat must wait for the terminal.
 static bool advance(shell_t *sh, gzjob_t *j) {
-    if (j->out_pos < j->out_len) {
+    if (j->out_pos < j->out_len && (j->to_out || j->out_len == sizeof(j->out_buf))) {
         size_t before = j->out_pos;
         if (!put_out(sh, j))
             return true;                    // failed: the file is closed
@@ -379,20 +403,26 @@ static bool advance(shell_t *sh, gzjob_t *j) {
     }
     if (j->in_pos < j->in_len || gz_pending(&j->gz)) {
         const uint8_t *in = j->in_buf + j->in_pos;
-        size_t left = j->in_len - j->in_pos;
-        bool ok = gz_feed(&j->gz, &in, &left, j->out_buf, sizeof(j->out_buf), &j->out_len);
+        size_t left = j->in_len - j->in_pos, room, made;
+        uint8_t *out = out_room(j, &room);
+        bool ok = gz_feed(&j->gz, &in, &left, out, room, &made);
         j->in_pos = j->in_len - left;
-        j->out_pos = 0;
+        j->out_len += made;
         if (!ok && j->to_out)
             j->failed = j->gz.error;        // after what came before the error
         else if (!ok)
             file_failed(sh, j, j->gz.error);
         return true;
     }
-    if (gz_finish(&j->gz))
-        file_done(sh, j);
-    else
+    // The input's end is judged before the rest is written: an input cut short says so, and
+    // writes nothing more.
+    if (!j->ended && !gz_finish(&j->gz)) {
         file_failed(sh, j, j->gz.error);
+        return true;
+    }
+    j->ended = true;
+    if (!put_rest(sh, j))
+        file_done(sh, j);
     return true;
 }
 

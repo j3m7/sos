@@ -3028,12 +3028,14 @@ Plus 2 W, 208 on the Pico 2 W; no SRAM.
 - **The write commands.** The card driver sends a write of one sector as a command of its
   own and ends the open multi-block write for it, so a ragged piece stays three commands.
   With a changed rule in the driver (one sector goes on in, and opens, a multi-block write)
-  the first row above was 3.7 s and `gunzip` 3.5 s in the same run. That is a change in
-  `lib/sdcard` with its own risk; it is being tried on more cards and is not on `main`.
+  the first row above was 3.7 s and `gunzip` 3.5 s in the same run. That was tried on a
+  second make of card, where it changed nothing (1.75 s with and without it): the gain is
+  the slow old card's. It would be a change in `lib/sdcard` with its own risk, and it
+  was dropped.
 - **Whole pieces are still twice as fast.** The sector two ragged pieces share is written
   twice whatever the rule. A writer of much data that can fill its buffer before writing
-  should: `fetch`, `sos.http` and `io.open` do; the codec writers (`gunzip`, `gzip`,
-  `tar`, `unzip`) don't yet.
+  should: `fetch`, `sos.http`, `io.open`, `gunzip`, `gzip`, `unzip` and `tar` with a
+  gzipped archive do (`docs/design/archives.md`); `tar` with a plain archive doesn't yet.
 - **Small writes.** A write of less than a sector rewrites that sector each time. Only a
   buffer in the writer changes that.
 

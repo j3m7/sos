@@ -76,6 +76,9 @@ typedef struct {
     uint32_t left;                  // Z_FILE: of the entry's data, not read yet
     uint32_t made, crc;             // and its bytes made so far
     size_t in_pos, in_len;          // and in_buf[in_pos..in_len) read, not yet decoded
+    size_t out_len;                 // deflated: out_buf[0..out_len) decoded, not yet written. It
+                                    // is gathered until out_buf is full, so that every write
+                                    // but a file's last is a whole 4 KB at a block's edge
     unsigned bad;                   // entries whose data was bad
     size_t line_len;                // -l: a line in x.line waiting for room
     zip_entry_t e;
@@ -352,7 +355,7 @@ static const char *placed(shell_t *sh, zipjob_t *j) {
     j->left = e->packed;
     j->made = 0;
     j->crc = (uint32_t)crc32(0, NULL, 0);
-    j->in_pos = j->in_len = 0;
+    j->in_pos = j->in_len = j->out_len = 0;
     uint8_t local[ZIP_LOCAL_LEN];
     uint64_t at = j->base + e->offset;
     const char *why = read_at(j, at, local, sizeof(local));
@@ -388,12 +391,19 @@ static const char *start_entry(shell_t *sh, zipjob_t *j) {
     return placed(sh, j);
 }
 
+// All of the file's data is read or decoded: NULL if its size and CRC-32 are the directory's,
+// or what is wrong with it.
+static const char *file_wrong(const zipjob_t *j) {
+    if (j->made != j->e.size || j->left || j->in_pos < j->in_len)
+        return DAMAGED_SIZE;
+    return j->crc == j->e.crc ? NULL : "CRC error: the data is corrupt";
+}
+
 // All of the file's data is out: in place if its size and CRC-32 are the directory's.
 static void end_file(shell_t *sh, zipjob_t *j) {
-    if (j->made != j->e.size || j->left || j->in_pos < j->in_len) {
-        drop(sh, j, DAMAGED_SIZE);
-    } else if (j->crc != j->e.crc) {
-        drop(sh, j, "CRC error: the data is corrupt");
+    const char *wrong = file_wrong(j);
+    if (wrong) {
+        drop(sh, j, wrong);
     } else {
         extract_file_end(sh, &j->x);
         j->state = Z_FILE_END;
@@ -404,6 +414,11 @@ static void end_file(shell_t *sh, zipjob_t *j) {
 static const char *file_data(shell_t *sh, zipjob_t *j) {
     bool stored = j->e.method == ZIP_STORED;
     if (stored ? !j->left && j->in_pos == j->in_len : j->gzs.state == GZ_ENDED) {
+        if (j->out_len && !file_wrong(j)) {     // what is left of a good file, less than 4 KB
+            size_t n = j->out_len;
+            j->out_len = 0;
+            return extract_write(&j->x, j->out_buf, n);
+        }
         end_file(sh, j);
         return NULL;
     }
@@ -429,11 +444,12 @@ static const char *file_data(shell_t *sh, zipjob_t *j) {
     size_t n = j->in_len - j->in_pos;
     if (stored) {
         j->in_pos = j->in_len;
-    } else {
+    } else {                                // behind what out_buf holds; it is never full here
         size_t in_left = n;
-        bool ok = gz_feed(&j->gzs, &data, &in_left, j->out_buf, sizeof(j->out_buf), &n);
+        bool ok = gz_feed(&j->gzs, &data, &in_left, j->out_buf + j->out_len,
+                          sizeof(j->out_buf) - j->out_len, &n);
         j->in_pos = j->in_len - in_left;
-        data = j->out_buf;
+        data = j->out_buf + j->out_len;
         if (!ok) {
             drop(sh, j, j->gzs.error);
             return NULL;
@@ -445,7 +461,13 @@ static const char *file_data(shell_t *sh, zipjob_t *j) {
     }
     j->made += (uint32_t)n;
     j->crc = (uint32_t)crc32(j->crc, data, (uInt)n);
-    return n ? extract_write(&j->x, data, n) : NULL;
+    if (stored)                             // read in whole pieces from the data's start
+        return n ? extract_write(&j->x, data, n) : NULL;
+    j->out_len += n;
+    if (j->out_len < sizeof(j->out_buf))
+        return NULL;
+    j->out_len = 0;
+    return extract_write(&j->x, j->out_buf, sizeof(j->out_buf));
 }
 
 // --- the job ------------------------------------------------------------------------------------
