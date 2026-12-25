@@ -1944,7 +1944,7 @@ static void time_line(shell_t *sh, uint64_t us, const char *how) {
 
 // "cpu:  0.180 s, core 1 0.950 s" (#1014): the line's processor time, core 1's if it had a task
 // there. That one is sampled every 10 ms, so a short task can have none counted. Then the card's
-// and the network's traffic (#1015), if there was any. man/time.txt has the format: programs
+// and the network's traffic (#1015), if there was any, and the heap's peak (#1016). man/time.txt has the format: programs
 // read it.
 static void time_figures(shell_t *sh, meter_id_t id) {
     meter_figures_t f;
@@ -1968,6 +1968,10 @@ static void time_figures(shell_t *sh, meter_id_t id) {
         shell_eprintf(sh, "net:  %llu KB in, %llu KB out\n",
                       (unsigned long long)((f.net_in + 1023) / 1024),
                       (unsigned long long)((f.net_out + 1023) / 1024));
+    shell_eprintf(sh, "heap: %lu KB at most", (unsigned long)((f.heap_peak[0] + 1023) / 1024));
+    if (f.heap_peak[1])
+        shell_eprintf(sh, ", PSRAM %lu KB", (unsigned long)((f.heap_peak[1] + 1023) / 1024));
+    shell_eprintf(sh, "\n");
 }
 
 // The line isn't timed, or no longer: its meter goes back.

@@ -7,7 +7,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-// What a `time <line>` used (#1014, #1015). The shell takes a meter for the line and enters it around the
+// What a `time <line>` used (#1014 to #1016). The shell takes a meter for the line and enters it around the
 // line's own code: its start, its steps, its keys and answers, wherever the line runs (the
 // foreground, a background entry, a detached shell). What runs outside that isn't counted.
 //
@@ -28,6 +28,7 @@ typedef struct {
     uint32_t core1_ms;          // that task's busy time, by the sampler
     uint64_t card_read, card_written;   // sectors the card moved while core 0 was in its code
     uint64_t net_in, net_out;   // bytes its connections took and queued (tls/tls.c)
+    uint32_t heap_peak[2];      // the most the heap grew by what it allocated and freed: SRAM, PSRAM
 } meter_figures_t;
 
 meter_id_t meter_take(void);                    // 0: the table is full
@@ -49,6 +50,15 @@ void meter_core1_sample(uint32_t us);
 // Bytes a connection took from, or queued for, its peer: for the meter entered now, if any.
 void meter_net_in(uint32_t n);
 void meter_net_out(uint32_t n);
+
+// core/heaptag.c, on either core: a block taken (n > 0) or freed. For the meter entered now, or on
+// core 1 for the line that started its task; an interrupt's are nobody's. Blocks don't know their
+// owner, so one the line frees counts as less though another took it, and one of the line's freed
+// outside its code stays counted.
+void meter_heap(bool psram, int32_t n);
+// Who runs here (main.c; always core 0 in a host build without one).
+typedef enum { METER_CORE0, METER_CORE1, METER_INTERRUPT } meter_where_t;
+meter_where_t meter_where(void);
 
 // The card's sector counts since boot, for the difference across the line's code (main.c; none in
 // a host build without one). False while they can't be told apart: a card job on core 1 moves

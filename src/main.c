@@ -269,6 +269,12 @@ static bool core1_sample(repeating_timer_t *t) {
     return true;
 }
 
+// For `time` (core/meter.h): whose allocation is it?
+meter_where_t meter_where(void) {
+    return __get_current_exception() ? METER_INTERRUPT
+           : get_core_num() ? METER_CORE1 : METER_CORE0;
+}
+
 #if SOS_HAVE_FILES
 // For `time` (core/meter.h). The low halves: single loads, and only differences count.
 bool meter_card_sectors(uint32_t *read, uint32_t *written) {

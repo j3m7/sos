@@ -167,7 +167,53 @@ TEST(connection_bytes) {
     meter_drop(&a);
 }
 
+static meter_where_t here;
+meter_where_t meter_where(void) {
+    return here;
+}
+
+// The peak of what was taken less what was freed, by pool; core 1's goes to the line that started
+// its task, also between that line's steps; an interrupt's and other code's to nobody.
+TEST(heap) {
+    meter_id_t a = meter_take();
+    meter_figures_t f;
+    meter_heap(false, 5000);
+    meter_id_t was = meter_enter(a, 0);
+    meter_heap(false, 1000);
+    meter_heap(false, 500);
+    meter_heap(false, -1200);
+    meter_heap(false, 700);
+    here = METER_INTERRUPT;
+    meter_heap(false, 9000);
+    here = METER_CORE0;
+    meter_core1_start();
+    meter_leave(was, 1);
+    here = METER_CORE1;
+    meter_heap(false, 600);
+    meter_heap(true, 4000);
+    here = METER_CORE0;
+    meter_heap(true, 9000);
+    CHECK(meter_read(a, 1, &f));
+    CHECK_EQ(f.heap_peak[0], 1600);
+    CHECK_EQ(f.heap_peak[1], 4000);
+    meter_core1_end();
+    here = METER_CORE1;
+    meter_heap(false, 9000);                    // after the task: nobody's
+    here = METER_CORE0;
+    CHECK(meter_read(a, 1, &f));
+    CHECK_EQ(f.heap_peak[0], 1600);
+    meter_drop(&a);
+    a = meter_take();                           // a line that only frees: 0, not a huge number
+    was = meter_enter(a, 2);
+    meter_heap(false, -800);
+    meter_leave(was, 3);
+    CHECK(meter_read(a, 3, &f));
+    CHECK_EQ(f.heap_peak[0], 0);
+    meter_drop(&a);
+}
+
 TEST_MAIN(
+    RUN(heap);
     RUN(sectors);
     RUN(connection_bytes);
     RUN(only_the_entered_time_counts);

@@ -13,7 +13,8 @@
 _Static_assert(METERS == 1 << PLACE_BITS, "a number holds the place");
 
 static struct {
-    meter_figures_t f;
+    meter_figures_t f;                  // heap_peak: from the two below
+    _Atomic int32_t heap[2], peak[2];   // both cores count here
     uint8_t turn;
     volatile bool used;
 } table[METERS];
@@ -25,6 +26,7 @@ static bool since_card;                 // those two are known
 static volatile meter_id_t core1_id;    // the line that core 1's task belongs to
 
 #pragma weak meter_card_sectors
+#pragma weak meter_where
 
 static int place(meter_id_t id) {
     int k = id & (METERS - 1);
@@ -36,6 +38,10 @@ meter_id_t meter_take(void) {
         if (table[k].used)
             continue;
         table[k].f = (meter_figures_t){0};
+        for (int i = 0; i < 2; i++) {
+            atomic_store(&table[k].heap[i], 0);
+            atomic_store(&table[k].peak[i], 0);
+        }
         table[k].turn = (uint8_t)(table[k].turn % TURNS + 1);
         atomic_signal_fence(memory_order_seq_cst);      // the sampler's interrupt: all of it or none
         table[k].used = true;
@@ -91,6 +97,8 @@ bool meter_read(meter_id_t id, uint64_t now_us, meter_figures_t *out) {
     if (id == active)
         count(now_us);
     *out = table[k].f;
+    for (int i = 0; i < 2; i++)
+        out->heap_peak[i] = (uint32_t)atomic_load(&table[k].peak[i]);
     return true;
 }
 
@@ -111,6 +119,19 @@ void meter_net_out(uint32_t n) {
     int k = place(active);
     if (k >= 0)
         table[k].f.net_out += n;
+}
+
+void meter_heap(bool psram, int32_t n) {
+    meter_where_t here = meter_where ? meter_where() : METER_CORE0;
+    if (here == METER_INTERRUPT)
+        return;
+    int k = place(here == METER_CORE1 ? core1_id : active);
+    if (k < 0)
+        return;
+    int32_t now = atomic_fetch_add(&table[k].heap[psram], n) + n;
+    int32_t peak = atomic_load(&table[k].peak[psram]);
+    while (now > peak && !atomic_compare_exchange_weak(&table[k].peak[psram], &peak, now))
+        ;
 }
 
 void meter_core1_start(void) {
