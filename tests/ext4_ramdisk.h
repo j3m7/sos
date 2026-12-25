@@ -35,6 +35,7 @@ typedef struct {
     // kept one, and whether it is still good (a put-back ends it).
     uint8_t *mark, *marked;
     bool mark_good;
+    uint8_t *mark_whole;        // SOS_RAMDISK_VERIFY: a whole copy of the image at the mark
 } ramdisk_t;
 
 // A zeroed image of `bytes` (a multiple of 512). The test registers rd->bd with lwext4.
@@ -48,9 +49,11 @@ void ramdisk_close(ramdisk_t *rd);
 // saving the image for e2fsck, cost what was written and not the image's size. The image changes
 // only through the device, or to bytes it held since ramdisk_keep() in a piece the device wrote
 // since (a recorded write played again): anything else needs a ramdisk_put_back() first.
-// With SOS_RAMDISK_VERIFY set in the environment, each put-back and each e2fsck first compares
-// the whole image with the kept one outside the noted pieces, and e2fsck's file with the image:
-// a difference stops the run. false: no memory or no file (the image must be whole 4 KB pieces).
+// With SOS_RAMDISK_VERIFY set in the environment, the short cuts are held to whole copies, and a
+// difference stops the run: before each put-back, mark, return to the mark and e2fsck run, no
+// piece differs from the kept image unless a write was noted for it; at each e2fsck run, its
+// file is the whole image; after each return to the mark, the image is a whole copy taken at
+// the mark. false: no memory or no file (the image must be whole 32 KB).
 bool ramdisk_keep(ramdisk_t *rd);
 void ramdisk_put_back(ramdisk_t *rd);
 // A second point to go back to, after ramdisk_keep() (the start of a record of writes, for the

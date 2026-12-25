@@ -179,8 +179,9 @@ void ramdisk_close(ramdisk_t *rd)
         free(rd->written);
         free(rd->mark);
         free(rd->marked);
+        free(rd->mark_whole);
         close(rd->kept_fd);
-        rd->kept = rd->written = rd->mark = rd->marked = NULL;
+        rd->kept = rd->written = rd->mark = rd->marked = rd->mark_whole = NULL;
     }
     if (rd->image && rd->bytes > SPARSE)
         munmap(rd->image, (size_t)rd->bytes);
@@ -234,12 +235,17 @@ static void verify_failed(const char *what, uint64_t piece)
 
 // SOS_RAMDISK_VERIFY: no piece differs from the kept image unless it is noted as written and,
 // with `file`, e2fsck's file is the image.
-static void verify(const ramdisk_t *rd, bool file)
+static bool verifying(void)
 {
     static int on = -1;
     if (on < 0)
         on = getenv("SOS_RAMDISK_VERIFY") != NULL;
-    if (!on)
+    return on;
+}
+
+static void verify(const ramdisk_t *rd, bool file)
+{
+    if (!verifying())
         return;
     uint8_t got[PIECE];
     for (uint64_t piece = 0; piece < rd->bytes / PIECE; piece++) {
@@ -341,6 +347,11 @@ bool ramdisk_mark(ramdisk_t *rd)
             memcpy(rd->mark + piece * PIECE, rd->kept + piece * PIECE, PIECE);
     }
     memcpy(rd->marked, rd->written, bits);
+    if (verifying()) {
+        if (!rd->mark_whole && !(rd->mark_whole = malloc((size_t)rd->bytes)))
+            return false;
+        memcpy(rd->mark_whole, rd->image, (size_t)rd->bytes);
+    }
     rd->mark_good = true;
     return true;
 }
@@ -361,8 +372,8 @@ void ramdisk_to_mark(ramdisk_t *rd)
         if (is_written(rd, piece))
             memcpy(rd->image + piece * PIECE, rd->mark + piece * PIECE, PIECE);
     }
-    if (getenv("SOS_RAMDISK_VERIFY") && memcmp(rd->image, rd->mark, (size_t)rd->bytes)) {
-        fprintf(stderr, "ramdisk: SOS_RAMDISK_VERIFY: the image isn't the mark's\n");
+    if (verifying() && memcmp(rd->image, rd->mark_whole, (size_t)rd->bytes)) {
+        fprintf(stderr, "ramdisk: SOS_RAMDISK_VERIFY: the image isn't the one at the mark\n");
         abort();
     }
 }

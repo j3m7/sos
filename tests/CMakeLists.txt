@@ -3541,9 +3541,9 @@ sos_ext4_twin(test_tar)
 sos_ext4_twin(test_unzip)
 sos_ext4_twin(test_tar_limits xf_remembers_what_mem_limit_tar_sets)
 sos_ext4_twin(test_files)
-# These two run with the RAM disk's check of itself (ext4_ramdisk.h): the image put back at a
-# reset, the one a power cut goes back to and the file e2fsck reads are each compared in full
-# with what a whole copy gives. test_files changes cards, test_mail_outbox cuts the power.
+# These two run with the RAM disk's check of itself (SOS_RAMDISK_VERIFY, ext4_ramdisk.h): what
+# it puts back at a reset, goes back to at a power cut and gives e2fsck to read is held to whole
+# copies. test_files changes cards, test_mail_outbox cuts the power.
 set_tests_properties(files_ext4 PROPERTIES ENVIRONMENT SOS_RAMDISK_VERIFY=1)
 sos_ext4_twin(test_rm)
 sos_ext4_twin(test_sftp_fs)
