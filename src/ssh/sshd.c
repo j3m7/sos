@@ -38,6 +38,7 @@
 #include "ssh/sftp_fs.h"
 #endif
 #include "ssh/detach.h"
+#include "ssh/ssh_limits.h"
 #include "ssh/ssh_login.h"
 #include "native/native.h"
 #if SOS_HAVE_LUA
@@ -49,18 +50,14 @@
 
 #define SSH_KEY_TYPE        "ssh-ed25519"     // the host key's type
 
-#ifndef SOS_SSH_MAX_SESSIONS
-#define SOS_SSH_MAX_SESSIONS 3
-#endif
-
-_Static_assert(SOS_SSH_MAX_SESSIONS + 1 <= CHAT_MAX_PEERS, "chat: a peer for every shell");
+_Static_assert(SOS_SSH_MAX_SHELLS + 1 <= CHAT_MAX_PEERS, "chat: a peer for every shell");
 // One size for a login's key wherever it is kept, and room for every key the configuration can
 // list: a longer one would be refused at login as too long to record (ssh_login_check()).
 _Static_assert(SSH_LOGIN_KEY_MAX == SSH_AUTH_KEY_MAX, "the login check knows a session's record");
 _Static_assert(SSH_KEY_BLOB_MAX == SSH_AUTH_KEY_MAX, "a shell keeps the whole of its login's key");
 _Static_assert(CONFIG_KEY_BLOB_MAX <= SSH_AUTH_KEY_MAX, "every key that can be listed can log in");
 _Static_assert(SHELL_USER_MAX == CONFIG_USER_NAME_MAX, "a shell holds the whole of a user's name");
-_Static_assert(3 + SOS_SSH_MAX_SESSIONS + SOS_SSH_MAX_DETACHED <= SHELL_MAX_SHELLS,
+_Static_assert(3 + SOS_SSH_MAX_SHELLS + SOS_SSH_MAX_DETACHED <= SHELL_MAX_SHELLS,
                "shell_nth(): the console (and its password shell while a command is held, "
                "shell/console_hold.h), cron's runner (cron/cron.c) and every SSH shell, live or "
                "detached");
@@ -229,6 +226,25 @@ static ssh_admit_t admit(uint16_t uid, unsigned self) {
     return ssh_login_admit_slots(ordinary, SOS_SSH_MAX_SESSIONS, self, root, has_cred);
 }
 
+// May slot `self`'s session be what it now says it is, a shell or SFTP? A shell counts once
+// session_login_ok() has let it start, SFTP from its request on (sftp_admit_cb()): each is asked
+// for after the ones before it are counted, so two that start in one pass can't refuse each other.
+static ssh_admit_t admit_kind(uint16_t uid, unsigned self, bool sftp) {
+    static const ssh_limits_t limits = { SOS_SSH_MAX_SESSIONS, SOS_SSH_MAX_SHELLS, SOS_SSH_MAX_SFTP };
+    ssh_slot_kind_t kind[SOS_SSH_MAX_SESSIONS];
+    bool ordinary[SOS_SSH_MAX_SESSIONS];
+    for (unsigned k = 0; k < SOS_SSH_MAX_SESSIONS; k++) {
+        const ssh_session_t *o = ssh_server_session(server, k);
+        bool has_cred, live = o->cstate == CS_ACCEPT || o->cstate == CS_CONNECT;
+        ordinary[k] = !user_cred(o->auth_user, &has_cred);
+        kind[k] = !live ? SSH_SLOT_OTHER : o->sftp ? SSH_SLOT_SFTP
+                : slot_admitted[k] && slot_admitted[k] == o->session_id ? SSH_SLOT_SHELL
+                                                                      : SSH_SLOT_OTHER;
+    }
+    bool has_cred;
+    return ssh_login_admit_kind(kind, ordinary, &limits, self, user_cred(uid, &has_cred), sftp);
+}
+
 // The decision, made again where the signature has been verified (pico-sshd's
 // user_auth_result_cb()): the same check on the verified request's name and key, and the user it
 // finds is recorded beside the key. Refusing here stops a login the offer let through.
@@ -261,6 +277,20 @@ static bool verified_cb(void *ctx, const byte *login, word32 login_len, const by
     // logs the refusal with the name and the key; this says which reason it was.
     if (no_login_line())
         log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE, "sshd: a verified login refused: %s", ssh_login_why(r));
+    return false;
+}
+
+// A logged-in client asks for SFTP (pico-sshd's sftp_admit_cb). Refused here, its request fails and
+// the client says so ("subsystem request failed").
+static bool sftp_admit_cb(void *ctx, ssh_session_t *ss) {
+    (void)ctx;
+    ssh_admit_t r = admit_kind(ss->auth_user, ss->index, true);
+    if (r == SSH_ADMIT_OK)
+        return true;
+    const char *user = config_user_name(settings(), ss->auth_user);
+    if (no_login_line())
+        log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE, "sshd: SFTP for %s refused: %s (session %u)",
+                user ? user : "?", ssh_admit_why(r), ss->index + 1);
     return false;
 }
 
@@ -353,6 +383,7 @@ bool sshd_start(const uint8_t *hostkey, uint32_t hostkey_len) {
     server->auth_cb = auth_cb;
     server->auth_verified_cb = verified_cb;
     server->auth_cb_ctx = NULL;
+    server->sftp_admit_cb = sftp_admit_cb;
 #if SOS_HAVE_FILES
     server->sftp_step_cb = sftp_step_cb;
 #endif
@@ -482,6 +513,8 @@ static ssh_shell_t *slot_shell[SOS_SSH_MAX_SESSIONS];
 // shell, which attaching frees): 0 = none, n > 0 = detached shell d<n>, n < 0 = take over the
 // shell of session -n.
 static int attach_request[SOS_SSH_MAX_SESSIONS];
+// The session of each slot that root ended (`logout <n>`), by its session_id; 0 = none. end_asked().
+static uint32_t end_request[SOS_SSH_MAX_SESSIONS];
 
 static ssh_shell_t *shell_of(const shell_t *sh) {
     for (unsigned i = 0; i < SOS_SSH_MAX_SESSIONS; i++)
@@ -698,6 +731,8 @@ static bool session_login_ok(unsigned i, ssh_session_t *ss) {
         return false;
     }
     ssh_admit_t r = admit(ss->auth_user, i);
+    if (r == SSH_ADMIT_OK && !ss->sftp)     // SFTP's kind was asked at its request
+        r = admit_kind(ss->auth_user, i, false);
     if (r == SSH_ADMIT_OK) {
         slot_admitted[i] = ss->session_id;
         return true;
@@ -769,12 +804,28 @@ static void session_start(unsigned i, ssh_session_t *ss) {
     }
 }
 
+// Tell a session's client why it ends, and end it: its shell has left the slot, or is about to be
+// freed. A full-screen program's terminal goes back to its own screen first.
+static void session_dismiss(ssh_session_t *ss, const shell_t *sh, const char *why) {
+    ss->busy = false;                       // its closing waits for no shell of ours
+    if (sh) {
+        char msg[128];
+        int n = snprintf(msg, sizeof(msg), "%s\r\n[%s]\r\n",
+                         sh->job.key ? "\x1b[?1049l\x1b[?25h\x1b[?7h" : "", why);
+        ssh_session_write(ss, msg, n);
+        ssh_session_send_output(ss);
+    }
+    ssh_session_disconnect(ss);
+}
+
 // Carry out slot i's `attach`, now that its shell's pass has returned: the shell that ran it is
 // freed and the one asked for takes the slot. What it names is checked again: a pass has gone by.
 static void session_attach(unsigned i, ssh_session_t *ss) {
     int req = attach_request[i];
     attach_request[i] = 0;
     ssh_shell_t *self = slot_shell[i];
+    if (self->ended)                        // root ends this session next pass: it takes none along
+        return;
     ssh_shell_t *t = NULL;
     unsigned k = 0;
     if (req > 0) {
@@ -785,7 +836,7 @@ static void session_attach(unsigned i, ssh_session_t *ss) {
         if (t && !detach_wanted(t))
             t = NULL;
     }
-    if (!t || !detach_login_matches(t, self->uid, self->key, self->key_len)) {
+    if (!t || t->ended || !detach_login_matches(t, self->uid, self->key, self->key_len)) {
         shell_hide_input(&self->sh);
         shell_printf(&self->sh, "attach: it has gone in the meantime\n");
         shell_show_input(&self->sh);
@@ -794,18 +845,12 @@ static void session_attach(unsigned i, ssh_session_t *ss) {
     char addr[48];
     client_address(ss, addr, sizeof(addr));
     if (req < 0) {                          // take over a session whose client may be gone
-        ssh_session_t *old = ssh_server_session(server, k);
-        char msg[128];
-        // A full-screen program's terminal goes back to its own screen first.
-        int n = snprintf(msg, sizeof(msg), "%s\r\n[taken over by a new login from %s]\r\n",
-                         t->sh.job.key ? "\x1b[?1049l\x1b[?25h\x1b[?7h" : "", addr);
+        char why[80];
+        snprintf(why, sizeof(why), "taken over by a new login from %s", addr);
         chat_unregister(&t->sh);
         slot_shell[k] = NULL;               // its session_id stays: no new shell starts there
         attach_request[k] = 0;
-        old->busy = false;                  // its closing waits for no shell of ours
-        ssh_session_write(old, msg, n);
-        ssh_session_send_output(old);
-        ssh_session_disconnect(old);
+        session_dismiss(ssh_server_session(server, k), &t->sh, why);
     }
     session_end(i);                         // the shell that ran `attach`
     ss->busy = false;
@@ -848,6 +893,7 @@ void sshd_stop(void) {
         session_end(i);
         session_ids[i] = 0;
         slot_admitted[i] = 0;
+        end_request[i] = 0;
     }
     ssh_server_destroy(server);         // closes the connections and the listener
     server = NULL;
@@ -856,19 +902,51 @@ void sshd_stop(void) {
     log_msg(SOS_LOG_DAEMON | SOS_LOG_NOTICE, "sshd: stopped");
 }
 
+// Lets go of the shells of all sessions that are over. Before any new one starts: its place may be
+// one they have left, and the tables of shells (SHELL_MAX_SHELLS, CHAT_MAX_PEERS) hold no more
+// than there are places.
+static void free_over_shells(void) {
+    for (unsigned i = 0; i < server->max_sessions; i++) {
+        const ssh_session_t *ss = ssh_server_session(server, i);
+        if (ss->cstate != CS_CONNECT) {
+            session_dropped(i);
+            session_ids[i] = 0;
+            slot_admitted[i] = 0;
+        } else if (session_ids[i] != ss->session_id) {
+            session_end(i);             // the slot's earlier login, if it had a shell
+        }
+    }
+}
+
+// Carry out root's `logout <n>`, outside every shell's step. By the session's id: the slot may be
+// someone else's by now, and a connection that has dropped since takes its shell with it, which
+// would be detached otherwise.
+static void end_asked(void) {
+    for (unsigned i = 0; i < server->max_sessions; i++) {
+        uint32_t id = end_request[i];
+        if (!id)
+            continue;
+        end_request[i] = 0;
+        ssh_session_t *ss = ssh_server_session(server, i);
+        const ssh_shell_t *s = slot_shell[i];
+        if (ss->session_id == id && ss->cstate == CS_CONNECT)
+            session_dismiss(ss, s ? &s->sh : NULL, "root ended this session");
+        if (session_ids[i] == id)
+            session_end(i);
+    }
+}
+
 void sshd_poll(void) {
     if (!server)
         return;
     ssh_server_service(server);     // all wolfSSH work happens here, not in lwIP callbacks
 
+    end_asked();
+    free_over_shells();
     for (unsigned i = 0; i < server->max_sessions; i++) {
         ssh_session_t *ss = ssh_server_session(server, i);
-        if (ss->cstate != CS_CONNECT) {
-            session_dropped(i);
-            session_ids[i] = 0;
-            slot_admitted[i] = 0;
+        if (ss->cstate != CS_CONNECT)
             continue;
-        }
         if (ss->auth_key_len && !login_listed(ss->auth_user, ss->auth_key, ss->auth_key_len)) {
             // Its key is no longer listed for its user (`key del`, `key del <n> <user>`, `user
             // del`, `config reset`): the session ends now, shell or SFTP, and the shell is freed,
@@ -888,7 +966,6 @@ void sshd_poll(void) {
         }
         if (ss->sftp) {                     // served by the SSH server itself (no shell)
             if (session_ids[i] != ss->session_id) {
-                session_end(i);             // the slot's earlier login, if it had a shell
                 session_ids[i] = ss->session_id;
                 if (!session_login_ok(i, ss))
                     continue;
@@ -899,7 +976,7 @@ void sshd_poll(void) {
             continue;
         }
         if (session_ids[i] != ss->session_id) {
-            session_end(i);
+            free_over_shells();         // a `logout` in this very pass, too
             session_ids[i] = ss->session_id;
             session_start(i, ss);
         }
@@ -1003,6 +1080,58 @@ void sshd_attach(shell_t *sh, const char *arg) {
     } else if (!shell_jobs_warn(sh, "attach", ATTACH_KEEP)) {
         attach_request[self->slot] = -(int)k;
     }
+}
+
+void sshd_logout(shell_t *sh, const char *arg) {
+    if (!shell_require_root(sh))
+        return;
+    bool kept = arg[0] == 'd';
+    const char *digits = arg + kept;
+    char *end = NULL;
+    unsigned long n = *digits >= '1' && *digits <= '9' ? strtoul(digits, &end, 10) : 0;
+    char by[LOG_LINE_MAX / 2], why[64] = "";
+    ssh_shell_t *s = NULL;
+    ssh_session_t *ss = NULL;
+    if (!n || *end)
+        snprintf(why, sizeof(why), "a session's number: <n>, or d<n> for a detached one");
+    else if (kept && (n > SOS_SSH_MAX_DETACHED || !(s = detach_get((unsigned)n - 1))))
+        snprintf(why, sizeof(why), "no detached session d%lu", n);
+    else if (!kept && (!server || n > server->max_sessions ||
+                       (ss = ssh_server_session(server, (unsigned)n - 1))->cstate == CS_NONE))
+        snprintf(why, sizeof(why), "no session %lu", n);
+    else if (!kept)
+        s = slot_shell[n - 1];
+    if (why[0]) {
+        shell_eprintf(sh, "logout: %s ('ssh' lists them)\n", why);
+        shell_job_failed(sh);
+        return;
+    }
+    if (s && sh == &s->sh) {
+        shell_eprintf(sh, "logout: that is this session: 'logout' alone ends it\n");
+        shell_job_failed(sh);
+        return;
+    }
+    if (ss && ss->cstate != CS_CONNECT) {
+        shell_eprintf(sh, "logout: session %lu %s\n", n, ss->cstate == CS_CLOSING
+                      ? "is ending already" : "hasn't logged in yet; it has 30 s at most");
+        shell_job_failed(sh);
+        return;
+    }
+    const char *user = "?", *what = "detached session d";
+    if (s) {
+        s->ended = true;
+        user = s->sh.user;
+    }
+    if (ss) {
+        end_request[n - 1] = ss->session_id;
+        user = config_user_name(settings(), ss->auth_user);
+        what = ss->sftp ? "SFTP session " : "session ";
+    }
+    shell_by(sh, by, sizeof(by));
+    log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE, "sshd: %s%lu of %s ended by %s", what, n,
+            user ? user : "?", by);
+    shell_printf(sh, "logout: ending %s's %s%lu\n", user ? user : "?", what, n);
+    loop_due_now();
 }
 
 void sshd_attach_values(shell_t *sh, shell_value_fn fn, void *arg) {

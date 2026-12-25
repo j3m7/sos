@@ -36,7 +36,6 @@ import argparse
 import functools
 import hashlib
 import io
-import math
 import os
 import random
 import re
@@ -58,7 +57,7 @@ from soaklib import (  # noqa: E402
     parse_sd_errors, parse_uptime, plan_one, random_text, sd_grew, sftp_line, shell_line)
 from torturelib import (  # noqa: E402
     ALL_IN_USE_RE, Clock, CouldntRun, Ear, FILTERS_RE, FailCount, JOBS_RE, KEPT_FOR_ROOT, LOG_PROBLEM_RE,
-    LogReader, MISSED_RE, PENALTY_RE, Phase, Pool, STACK_LIMIT, Screen, Timeline, Token,
+    LogReader, MISSED_RE, NO_PLACE_RE, PENALTY_RE, Phase, Pool, SHELL_KEPT_FOR_ROOT, STACK_LIMIT, Screen, Timeline, Token,
     parse_mem, parse_pass, parse_polls, parse_pools, pause_row, refusal, report, take_walls)
 
 TOP = "torture"                         # the run's directory in each user's home
@@ -81,7 +80,8 @@ class Hard(SoakFailure):
 
 class LoginRefused(Exception):
     """A connection that ended before its login. kind: 'denied' (the login was refused), 'all'
-    (every session in use: refused before any login, which the board doesn't count) or 'gone'."""
+    (every session in use: refused before any login, which the board doesn't count), 'place' (logged
+    in, but no place for a shell, or for SFTP: not counted either) or 'gone'."""
 
     def __init__(self, kind, text):
         super().__init__(text)
@@ -91,6 +91,8 @@ class LoginRefused(Exception):
     def read(cls, text):
         if ALL_IN_USE_RE.search(text):
             return cls("all", ALL_IN_USE_RE.search(text).group(0))
+        if NO_PLACE_RE.search(text):
+            return cls("place", NO_PLACE_RE.search(text).group(0))
         denied = "Permission denied" in text or "refused for the name" in text      # boardio.Ssh's words
         return cls("denied" if denied else "gone", text.strip()[-300:])
 
@@ -450,6 +452,8 @@ class Target:
         except subprocess.TimeoutExpired:
             raise boardio.Error("scp: not done in 600 s") from None
         said = p.stderr.strip()
+        if p.returncode and NO_PLACE_RE.search(said):
+            raise LoginRefused.read(said)
         # VERBOSE has ssh say when it has logged in: a connection lost after that is the session's.
         if p.returncode and "Authenticated to " in said and SCP_NO_LOGIN_RE.search(said):
             raise boardio.Error(f"scp: the connection was lost after the login: {said[-300:]!r}")
@@ -1802,6 +1806,7 @@ class Run:
         self.image = self.kind = "?"
         self.psram = False
         self.sessions = self.jobs_shell = self.filters = 1
+        self.sftp_places = None             # places of SFTP's own that users may hold, beside sessions
         self.jobs = Pool(1)
         self.scripts = {}
         for n in sorted(os.listdir(SCRIPTS)):
@@ -1964,8 +1969,8 @@ class Run:
             failed = False
             raise
         except LoginRefused as e:
-            failed = e.kind != "all"            # the board doesn't count that one
-            if not failed:
+            failed = e.kind not in ("all", "place")     # the board doesn't count those
+            if e.kind == "all":
                 self.full += 1
             self.log("run", f"{user}: connection refused ({e.kind}): {e}")
             raise
@@ -2053,7 +2058,7 @@ class Run:
         """§4.2: sessions of each kind opened until the board refuses one, then the jobs, the
         filters, the cron entries and the detached shells. The try past the users' share comes before the monitor logs in: root's session
         would make it one past them all."""
-        held, share = [], None
+        held, files, share, own = [], [], None, False
         try:
             while share is None and len(held) < MOST_SESSIONS:
                 u = self.users[len(held) % len(self.users)]
@@ -2067,18 +2072,26 @@ class Run:
                     share = len(held)
                     if e.kind == "all":
                         self.limit("no session was kept for root", "limits", str(e))
+                    own = e.kind == "place"         # the shells' places are used up, not SFTP's
             if not share:
                 raise CouldntRun("no user could log in" if not held else
                                  f"no session limit found in {MOST_SESSIONS} logins")
-            self.sessions = share
+            self.sessions = shells = share
+            if own:                             # with a shell fewer: else the login itself is refused, as
+                held.pop().close()              # the users' share of the sessions would be used up
+                self.clock.sleep(2)
+                share += self.find_sftp_places(files)
+                u = self.users[len(held) % len(self.users)]
+                held.append(self.connect(u, self.target.shell))
             self.monitor.open()
             there = [x for x in self.monitor.ask("who").splitlines()
                      if x.strip() and "console" not in x and "(detached" not in x]
             if len(there) > share + 1:
                 raise CouldntRun("another login is on the board, so its limits can't be found: " + "; ".join(there))
-            if KEPT_FOR_ROOT not in self.monitor.ask("dmesg"):
+            words = SHELL_KEPT_FOR_ROOT if own else KEPT_FOR_ROOT
+            if words not in self.monitor.ask("dmesg"):
                 self.limit("the user past the share was refused in other words", "limits",
-                           f"the log hasn't {KEPT_FOR_ROOT!r}")
+                           f"the log hasn't {words!r}")
             try:
                 self.once(self.users[0], self.target.shell).close()
                 self.limit("a session past them all went through", "limits", f"{share} users' and root's held")
@@ -2089,6 +2102,11 @@ class Run:
                 if every != share + 1:
                     self.limit("the session past them all was refused in other words", "limits", str(e))
             self.limits += [("SSH sessions", every), ("SSH sessions users may hold", share)]
+            if own:
+                self.limits += [("... of them shells", shells), ("... of them SFTP", self.sftp_places)]
+            for s in files:
+                s.close()
+            files = []
             self.find_jobs([(s, self.users[i % len(self.users)]) for i, s in enumerate(held)] +
                            [(self.monitor.sh, self.users[0])])
             self.find_filters(held[0])
@@ -2097,10 +2115,42 @@ class Run:
             if max(self.a.level) >= 3:              # nothing below level 3 needs it, and it takes
                 self.find_detached(held)            # every place other users' dropped shells have
         finally:
-            for s in held:
+            for s in held + files:
                 s.close()
         self.limits.append(("Web server, TLS", "not looked for yet (steps 2 and 3)"))
         self.clock.sleep(2)
+
+    def find_sftp_places(self, files):
+        """SFTP sessions opened, into `files`, until the board has no place for another one."""
+        while len(files) < MOST_SESSIONS:
+            self.stopped()
+            self.check_slot()
+            try:
+                files.append(self.once(self.users[len(files) % len(self.users)], self.target.sftp))
+            except LoginRefused as e:
+                if e.kind != "place":
+                    raise CouldntRun(f"looking for SFTP's limit: {e}") from None
+                self.sftp_places = len(files)
+                return len(files)
+        raise CouldntRun(f"no SFTP limit found in {MOST_SESSIONS} logins")
+
+    def cast(self, deck, workers, shift):
+        """The lane of each worker in a shift. Every lane has a worker when there are enough; who does
+        what changes each shift. Where SFTP has places of its own, its lane fills those and the
+        others take turns in the shells'."""
+        rest = [n for n in deck if n != "sftp"]
+        if self.sftp_places is None or workers == 1 or not rest:
+            return [deck[(shift * workers + i) % len(deck)] for i in range(workers)]
+        files = min(self.sftp_places, workers - 1) if "sftp" in deck else 0
+        shells = workers - files
+        return ["sftp"] * files + [rest[(shift * shells + i) % len(rest)] for i in range(shells)]
+
+    def mixes(self, deck, workers):
+        """How many shifts until the first cast comes again."""
+        first, n = sorted(self.cast(deck, workers, 0)), 1
+        while sorted(self.cast(deck, workers, n)) != first:
+            n += 1
+        return n
 
     def find_jobs(self, shells):
         """`tail -f` in the background ([(shell, whose file)], root's shell too). The first shell
@@ -2274,7 +2324,10 @@ class Run:
         if 1 in a.level:
             phases += [(1, f"{n} alone", [n], 1, one) for n in lanes]
         if 2 in a.level:
-            phases.append((2, "a worker in every session", lanes, self.sessions, two))
+            n = self.sessions
+            if self.sftp_places is not None and "sftp" in lanes:
+                n = n + self.sftp_places if len(lanes) > 1 else self.sftp_places
+            phases.append((2, "a worker in every session", lanes, n, two))
         return phases
 
     def run_phase(self, level, name, lanes, workers, seconds):
@@ -2287,7 +2340,7 @@ class Run:
         random.Random(f"{self.seed}:{level}:{name}").shuffle(deck)
         # More lanes than sessions: they take turns, the same mixes over and over. All of them come up
         # in a phase and the first once more, each with a pause, so that one mix has two to compare.
-        mixes = len(deck) // math.gcd(len(deck), workers)
+        mixes = self.mixes(deck, workers)
         if mixes > 1:
             shift_s = min(shift_s, seconds / (mixes + 1))
         end, shift = self.clock.now() + seconds, 0
@@ -2300,8 +2353,7 @@ class Run:
         crew = []
         try:
             while self.clock.now() < end and not self.stopping():
-                # Every lane has a worker when there are enough; who does what changes each shift.
-                cast = [deck[(shift * workers + i) % len(deck)] for i in range(workers)]
+                cast = self.cast(deck, workers, shift)
                 if mixes > 1:
                     next_pause = self.clock.now() + min(60, shift_s / 2)
                 crew = [LANES[l](self, phase, i, self.users[(i + shift) % len(self.users)], shift)

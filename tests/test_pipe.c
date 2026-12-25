@@ -131,6 +131,8 @@ byname_kind_t shell_byname(shell_t *s, const char *word, int nwords, char *path,
     snprintf(path, psize, "/var/bin/%s", base);
     if (!strcmp(base, "app"))
         return BYNAME_LUA;
+    if (!strcmp(base, "prog"))
+        return BYNAME_NATIVE;
     if (!strcmp(base, "tool"))
         return nwords ? (snprintf(msg, msize, "%s: a shell script takes no words", base),
                          BYNAME_REFUSED)
@@ -708,6 +710,8 @@ TEST(a_stage_that_is_a_script_is_looked_up_after_a_pipe) {
     CHECK(at[0] == 1);
     CHECK_STR(byname_asked, "app");
     CHECK_EQ(byname_nwords, 0);
+    CHECK_EQ(find_stages("ls | prog 1 2", at, &says), 1);   // a native program does too
+    CHECK_EQ(byname_nwords, 2);
     CHECK_EQ(find_stages("ls | app 1 \"b c\" | rd", at, &says), 2);
     CHECK(at[0] == 1 && at[1] == 5);
     CHECK_EQ(find_stages("ls | app x y | grep z", at, &says), 1);     // a filter after it

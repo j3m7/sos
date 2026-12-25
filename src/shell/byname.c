@@ -72,6 +72,9 @@ byname_kind_t byname_first_line(const char *head, size_t n, script_opts_t *opts,
         *opts = o;
     if (shown && size)
         shown[0] = '\0';
+    const size_t magic = sizeof(BYNAME_NATIVE_MAGIC) - 1;
+    if (n >= magic && !memcmp(head, BYNAME_NATIVE_MAGIC, magic))
+        return BYNAME_NATIVE;
     if (n < 2 || head[0] != '#' || head[1] != '!')
         return BYNAME_SH;
     size_t from = blanks(head, 2, n);
@@ -103,7 +106,7 @@ byname_kind_t byname_first_line(const char *head, size_t n, script_opts_t *opts,
     return BYNAME_REFUSED;
 }
 
-// The file at `path`, by its first line: its kind. BYNAME_REFUSED with *why (the file system's
+// The file at `path`, by its first bytes: its kind. BYNAME_REFUSED with *why (the file system's
 // reason it can't be read) or, with *why NULL, `shown` the interpreter's line (byname_first_line()).
 static byname_kind_t kind_of(const byname_card_t *card, void *ctx, const char *path,
                              script_opts_t *opts, char *shown, size_t ssize, const char **why) {
@@ -214,15 +217,15 @@ bool byname_which(const char *word, const char *user, const byname_card_t *card,
     else if (kind == BYNAME_REFUSED)
         snprintf(out, size, "%s (unknown interpreter '%s')", path, shown);
     else {
-        // A run's order: Lua's gate first (start_job()), then the execute mark, for the credential
-        // the script runs as.
-        const char *no = kind == BYNAME_LUA && card->lua_gate ? card->lua_gate(ctx) : NULL;
+        // A run's order: the gate first (start_job() and native's start()), then the execute mark, for
+        // the credential it runs as.
+        const char *no = byname_is_app(kind) && card->gate ? card->gate(ctx, kind) : NULL;
         if (no)
-            snprintf(out, size, "%s (lua, not allowed: %s)", path, no);
+            snprintf(out, size, "%s (%s, not allowed: %s)", path, byname_runner(kind), no);
         else if (card->may_exec && !card->may_exec(ctx, path, kind))
             snprintf(out, size, "%s (not marked to run)", path);
         else
-            snprintf(out, size, "%s (%s)", path, kind == BYNAME_LUA ? "lua" : "sh");
+            snprintf(out, size, "%s (%s)", path, byname_runner(kind));
     }
     return true;
 }
@@ -265,8 +268,7 @@ size_t byname_names(const char *prefix, size_t limit, const char *user, const by
     bool home = user && *user;
     size_t budget = limit ? limit : (size_t)-1;     // names still to look at, both directories
     size_t given = 0;
-    bool gate_known = false;
-    const char *gate = NULL;
+    bool asked[2] = {false, false}, shut[2] = {false, false};      // the gates: Lua's, native programs'
     for (int dir = home ? 0 : 1; dir < 2; dir++) {
         if (!dir_path(dir, user, NULL, s->path, sizeof(s->path)))
             continue;
@@ -293,18 +295,19 @@ size_t byname_names(const char *prefix, size_t limit, const char *user, const by
             char shown[1];
             const char *why;
             byname_kind_t kind = kind_of(card, ctx, s->path, NULL, shown, sizeof(shown), &why);
-            if (why || (kind != BYNAME_LUA && kind != BYNAME_SH))
+            if (why || kind == BYNAME_REFUSED)
                 continue;
-            if (kind == BYNAME_LUA) {
-                if (!gate_known && card->lua_gate) {
-                    gate = card->lua_gate(ctx);
-                    gate_known = true;
+            if (byname_is_app(kind)) {
+                const int g = kind == BYNAME_NATIVE;
+                if (!asked[g] && card->gate) {
+                    shut[g] = card->gate(ctx, kind) != NULL;
+                    asked[g] = true;
                 }
-                if (gate)
+                if (shut[g])
                     continue;
             }
-            // Execute is asked for the credential the run will use: a Lua script's is not the
-            // starter's (root's Lua runs as "nobody").
+            // Execute is asked for the credential the run will use: an app's is not the starter's
+            // (root's runs as "nobody").
             if (card->may_exec && !card->may_exec(ctx, s->path, kind))
                 continue;
             fn(name, kind, arg);

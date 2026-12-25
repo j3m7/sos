@@ -16,8 +16,8 @@
 // - no more message bytes than the sync's byte cap were written;
 // - tmp/ is empty after a finished sync;
 // - the state file parses, its records are in UID order and below UIDNEXT, and every stored
-//   record's file is in cur/ under exactly its name, after any run (skipped only while the
-//   state still holds this input's own damage);
+//   record's file is in cur/ under some flags after any run, and under exactly its record's
+//   after a complete sync (skipped only while the state still holds this input's own damage);
 // - after a complete sync (DONE, not stopped, the listing trusted): cur/'s names are exactly
 //   records' names (any state), no more than the cap (orphans, duplicates and renamed copies
 //   are reconciled), adopted + cleaned is at most the files cur/ held before, and every message
@@ -25,7 +25,7 @@
 //   record or a file under its exact current name (adopted, not downloaded); only a message
 //   whose file had other flags and no record may lose it, when its new download fails;
 // - a listing that saw an EXPUNGE marks the sync unreliable, and an unreliable sync removes,
-//   cleans and deletes nothing that was in cur/;
+//   cleans and deletes nothing that was in cur/ (it may rename a file to the listing's flags);
 // - nothing outside the folder's Maildir and its state file is there, and the staging area
 //   (/var/tmp) is empty again;
 // - every file in cur/ holds exactly the body of an answer labelled with its UID (§5a: batches
@@ -33,8 +33,8 @@
 //   after the body, answers in reverse order, a short or long body for one of several);
 // - no step finishes more than one download (one rename a step, the session held meanwhile);
 // - the card has bytes and entries to spare (check_room(): a full card is no lie of the server's).
-// Between syncs the input can also rename a message's file to other flags (it must be adopted)
-// or put a copy beside it under other flags (it must be cleaned).
+// Between syncs the input can also rename a message's file to other flags (it must be renamed
+// back to its record's) or put a copy beside it under other flags (it must be cleaned).
 //
 // FMS_DEBUG=1 in the environment prints each round and each lie (to read a crash).
 
@@ -223,18 +223,6 @@ static bool read_state(void) {
     return mail_fstate_parse(buf, got, &st_now) == NULL;
 }
 
-// UIDs whose only file this input renamed (touch_cur): until a complete sync adopts it, their
-// record's file is missing by the test's hand, not the engine's.
-static uint32_t renamed[8];
-static unsigned nrenamed;
-
-static bool was_renamed(uint32_t uid) {
-    for (unsigned i = 0; i < nrenamed; i++)
-        if (renamed[i] == uid)
-            return true;
-    return false;
-}
-
 static void check_state(void) {
     if (!read_state()) {
         fs_file_t f;
@@ -249,20 +237,18 @@ static void check_state(void) {
             FAIL("out of order or repeated");
         if (st_now.uidnext && r->uid >= st_now.uidnext)
             FAIL("a record at or past UIDNEXT");
-        char name[MAIL_FILE_NAME_MAX + 1], p[128];
-        fs_stat_t fi;
-        if (!(r->state & MAIL_REC_STORED))
-            continue;
-        mail_maildir_name(r->uid, st_now.uidvalidity, r->name_flags, name, sizeof(name));
-        snprintf(p, sizeof(p), MAILDIR "/cur/%s", name);
-        if (fs_stat(&FS_SYSTEM, p, &fi) != FS_OK && !was_renamed(r->uid))
+        // Under its record's flags or, until a complete sync, others: a rename the sync was
+        // stopped before or after (the state is saved apart), or this input's own (touch_cur).
+        if ((r->state & MAIL_REC_STORED) && cur_file(r->uid, st_now.uidvalidity) < 0)
             FAIL("a stored record without its file");
     }
 }
 
+static bool in_cur(const char *name);
+
 // After a complete sync: every file of ours in cur/ is exactly a record's (any state: a pending
-// delete still has its file), at most `cap` of them; check_state() saw that every stored
-// record's file is there.
+// delete still has its file), at most `cap` of them, and every stored record's file is under the
+// name its flags give (a file under other flags was renamed).
 static void check_exact(unsigned cap) {
     fs_dir_t d;
     fs_stat_t fi;
@@ -277,14 +263,14 @@ static void check_exact(unsigned cap) {
             for (uint32_t i = 0; i < st_now.n && !named; i++) {
                 char name[MAIL_FILE_NAME_MAX + 1];
                 const mail_rec_t *r = &st_now.r[i];
-                named = mail_maildir_name(r->uid, st_now.uidvalidity, r->name_flags, name,
-                                          sizeof(name)) && !strcmp(name, fi.name);
+                named = mail_maildir_name(r->uid, st_now.uidvalidity, mail_rec_name_flags(r),
+                                          name, sizeof(name)) && !strcmp(name, fi.name);
             }
             if (!named) {
                 fprintf(stderr, "  stray: %s; state uv %u:", fi.name, (unsigned)st_now.uidvalidity);
                 for (uint32_t i = 0; i < st_now.n; i++)
                     fprintf(stderr, " %u/%#x/%#x", (unsigned)st_now.r[i].uid, st_now.r[i].state,
-                            st_now.r[i].name_flags);
+                            mail_rec_name_flags(&st_now.r[i]));
                 fprintf(stderr, "\n");
                 FAIL("a file in cur/ no record names after a complete sync");
             }
@@ -293,6 +279,14 @@ static void check_exact(unsigned cap) {
     }
     if (files > cap)
         FAIL("more messages kept than the cap");
+    for (uint32_t i = 0; i < st_now.n; i++) {
+        char name[MAIL_FILE_NAME_MAX + 1];
+        const mail_rec_t *r = &st_now.r[i];
+        if ((r->state & MAIL_REC_STORED) &&
+            !(mail_maildir_name(r->uid, st_now.uidvalidity, mail_rec_name_flags(r), name,
+                                sizeof(name)) && in_cur(name)))
+            FAIL("a stored record's file isn't under its flags after a complete sync");
+    }
 }
 
 // What a file of this message may hold at most (sync.c's dl_limit).
@@ -374,9 +368,7 @@ static void touch_cur(unsigned k, unsigned flags, bool copy) {
     if (getenv("FMS_DEBUG"))
         fprintf(stderr, "  %s %s -> %s\n", copy ? "copy" : "rename", from, to);
     if (!copy) {
-        if (fs_rename(&FS_SYSTEM, pf, pt, 0) == FS_OK &&
-            nrenamed < sizeof(renamed) / sizeof(renamed[0]))
-            renamed[nrenamed++] = uid;
+        (void)fs_rename(&FS_SYSTEM, pf, pt, 0);
         return;
     }
     fs_file_t a, b;
@@ -453,7 +445,6 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
         FAIL("no /var on an empty card");
 
     fake_imap_init(&srv);
-    nrenamed = 0;
     srv.choose = choose;
     srv.out_max = 1u << 20;
     srv.big = 20000;
@@ -629,9 +620,13 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
         check_cur(size_cap, sz_uid, sz, nsz);
         check_routing();
         if (unreliable)
-            for (unsigned i = 0; i < ncur; i++)
-                if (!in_cur(cur_names[i]))
+            for (unsigned i = 0; i < ncur; i++) {
+                // A message's file may have been renamed to the flags the listing gave.
+                uint32_t uid, uv;
+                if (!in_cur(cur_names[i]) &&
+                    !(mail_maildir_parse(cur_names[i], &uid, &uv) && cur_file(uid, uv) >= 0))
                     FAIL("an unreliable sync deleted a file");
+            }
         if (finished && count(MAILDIR "/tmp"))
             FAIL("a download left in tmp/ after DONE");
         // The state is checked unless it still holds this input's damage (no sync has
@@ -640,12 +635,10 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
             damaged = false;                        // a finished sync wrote the state anew
         if (!damaged)
             check_state();
-        if (complete) {
-            check_exact(cap);                       // renamed copies adopted by now
-            nrenamed = 0;
-        }
+        if (complete)
+            check_exact(cap);                       // renamed copies have their records' names
         // After a complete sync, every listed message that had a file (any flags: a renamed
-        // only copy is adopted, not deleted) still has one.
+        // only copy is kept, not deleted) still has one.
         if (complete) {
             for (unsigned i = 0; i < nlist; i++) {
                 bool still = false;                 // not expunged meanwhile (FAKE_EXPUNGE)

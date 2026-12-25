@@ -31,9 +31,10 @@
 #include <stdint.h>
 
 #include "shell/shell.h"
+#include "ssh/ssh_limits.h"
 
 #ifndef CHAT_MAX_PEERS
-#define CHAT_MAX_PEERS 4        // the console and SOS_SSH_MAX_SESSIONS (3) SSH sessions
+#define CHAT_MAX_PEERS (1 + SOS_SSH_MAX_SHELLS)  // the console and the SSH shells
 #endif
 #define CHAT_RING 16            // messages kept
 #define CHAT_HISTORY 5          // chat lines shown on joining, while the ring is still held

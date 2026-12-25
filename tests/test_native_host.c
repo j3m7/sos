@@ -179,7 +179,7 @@ static char prompt[128];
 static bool prompt_here;                // shell_ask_here(): the program printed it
 static const char *piped_in;            // what a pipe gives, a byte string at a time; NULL: nothing yet
 static int pipe_over;                    // once that is taken: SHELL_IN_END, SHELL_IN_FAILED or 0
-static bool in_pipe, out_pipe, terminal, clock_set;
+static bool in_pipe, out_pipe, terminal, session_terminal = true, clock_set;
 char shell_eof[] = "";
 void shell_ask_eof(shell_t *s, const char *p, shell_answer_fn answer, void *arg) {
     (void)s;
@@ -199,6 +199,7 @@ void shell_question_drop(shell_t *s, shell_answer_fn fn) {
 void shell_hide_input(shell_t *s) { (void)s; }
 void shell_show_input(shell_t *s) { (void)s; }
 bool shell_has_terminal(shell_t *s) { (void)s; return terminal; }
+bool shell_session_terminal(shell_t *s) { (void)s; return session_terminal; }
 bool shell_input_piped(const shell_t *s) { (void)s; return in_pipe; }
 bool shell_output_piped(const shell_t *s) { (void)s; return out_pipe; }
 int shell_read_in(shell_t *s, void *buf, size_t len) {
@@ -937,11 +938,12 @@ TEST(asks_in_the_background) {
     static shell_bg_t entry;
     fresh();
     terminal = false;                   // what the shell says of a background job
+    sh.jobs.cur = &entry;
     native("native /prog");
     loaded();
+    CHECK(t->tty[0] && !t->tty[1] && !t->tty[2]);   // it may ask: `fg` lets the person answer
     core1_prints("name? ");
     reads(9);
-    sh.jobs.cur = &entry;
     step(false);
     sh.jobs.cur = NULL;
     CHECK(!strcmp(prompt, "name? ") && prompt_here);
@@ -950,6 +952,26 @@ TEST(asks_in_the_background) {
     core1_ends(NATIVE_EXITED, 0);
     step(false);
     nothing_held();
+}
+
+TEST(nobody_to_ask_in_the_background) {
+    static shell_bg_t entry;
+    for (int i = 0; i < 3; i++) {       // its input from a pipe, its output into one, `ssh -T`
+        fresh();
+        terminal = false;
+        in_pipe = i == 0;
+        out_pipe = i == 1;
+        session_terminal = i != 2;
+        sh.jobs.cur = &entry;
+        native("native /prog");
+        loaded();
+        CHECK(!t->tty[0] && !t->tty[1]);
+        session_terminal = true;
+        sh.jobs.cur = NULL;
+        core1_ends(NATIVE_EXITED, 0);
+        step(false);
+        nothing_held();
+    }
 }
 
 TEST(stops_at_a_question) {
@@ -1135,6 +1157,7 @@ TEST_MAIN(
     RUN(a_question_waits_for_the_output);
     RUN(what_is_in_front_of_the_line);
     RUN(asks_in_the_background);
+    RUN(nobody_to_ask_in_the_background);
     RUN(stops_at_a_question);
     RUN(from_a_pipe);
     RUN(time_and_directory);

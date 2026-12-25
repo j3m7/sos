@@ -823,7 +823,7 @@ if (NOT SOS_CORE0_STACK_SIZE EQUAL 8192)
 endif()
 # Concurrent SSH sessions. An idle shell session holds ~27 KB of heap (its buffers, wolfSSH's
 # session and channel, the shell), an idle SFTP one ~36 KB, up to ~73 KB while it transfers.
-set(SOS_SSH_MAX_SESSIONS 3 CACHE STRING "Maximum concurrent SSH sessions")
+# How many there are at once, by board: src/ssh/ssh_limits.h.
 # A session's receive windows until it is known to be SFTP, which then grows them (TCP to
 # PICO_SSHD_TCP_WND, config/lwipopts.h; SSH to DEFAULT_WINDOW_SZ, config/user_settings.h). A
 # shell keeps these for its life, and each costs that much heap: the TCP one in rb_tcp_in, the
@@ -870,7 +870,6 @@ string(TIMESTAMP SOS_BUILD_EPOCH "%s" UTC)
 set_source_files_properties(src/time/timesync.c src/core/fault.c PROPERTIES
     COMPILE_DEFINITIONS SOS_BUILD_EPOCH=${SOS_BUILD_EPOCH}LL)
 target_compile_definitions(sos PRIVATE
-    SOS_SSH_MAX_SESSIONS=${SOS_SSH_MAX_SESSIONS}
     SOS_SSH_TCP_WND_INITIAL_SEGS=${SOS_SSH_TCP_WND_INITIAL_SEGS}
     SOS_SSH_WND_INITIAL=${SOS_SSH_WND_INITIAL}
     SOS_WATCHDOG_MS=${SOS_WATCHDOG_MS}

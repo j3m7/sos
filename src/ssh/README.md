@@ -24,11 +24,13 @@ lists every change. It runs wolfSSH over lwIP's raw TCP API.
   return `ERR_MEM`, so lwIP delivers the data again later.
 - **All wolfSSH work is in thread context.** `ssh_server_service()` runs the key exchange,
   authentication and channel I/O there, and so does connection teardown.
-- **Sessions:** up to `SOS_SSH_MAX_SESSIONS` (3) run at once, each an `ssh_session_t`. Ordinary users hold at most
+- **Sessions:** up to `SOS_SSH_MAX_SESSIONS` (`ssh_limits.h`: 3, on a Pico Plus 2 W 6) run at once, each an `ssh_session_t`. Ordinary users hold at most
   `SOS_SSH_MAX_SESSIONS - 1` of them and the last is kept for root (permissions.md §11):
   `verified_cb()` decides it where the login is verified, so a refusal is a failed login (it
   stays in `CS_ACCEPT` and the address penalty counts it), and `session_login_ok()` asks again at
-  the session's start. `admit()` counts the other slots whose login is recorded as an ordinary
+  the session's start. On a Plus 2 W the six are 4 places for shells and 2 for SFTP
+  (`admit_kind()`, `ssh_login_admit_kind()`), asked once the session says which it is: SFTP at its
+  request (`sftp_admit_cb()`, so the client is told), a shell where it starts. `admit()` counts the other slots whose login is recorded as an ordinary
   user's (shell or SFTP; a detached shell has no slot) and asks `ssh_login_admit_slots()`. Root, by the `FS_CRED_ROOT` flag of its
   credential and never by uid 0, is always admitted and does not count against the users. The
   same check refuses a user who has no credential record of their own (`files_cred_own()`: the

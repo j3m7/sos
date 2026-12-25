@@ -159,6 +159,7 @@ pasted are left out.
 | `clocks`<br>`clocks <name> <MHz>` *(root)*<br>`clocks <name> default` *(root)*<br>`clocks default` *(root)* | any (marked forms: root) | what the chip, its memories, the SD card and Wi-Fi run at; set it ([page](../man/clocks.txt)) |
 | `console`<br>`console uart on \| off` *(root)* | any (marked forms: root) | the ports the serial console is on ([page](../man/console.txt)) |
 | `core1`<br>`core1 stop    (its starter, root)` | any | what the second core runs, and stopping it ([page](../man/core1.txt)) |
+| `native [-m <size>] <file> [<arg>...]`<br>`<name> [<arg>...]`<br>`<command> \| native <file> [<arg>...]` | any | run compiled C programs on the second core (test builds) ([page](../man/native.txt)) |
 | `pin` *(root)*<br>`pin <n>` *(root)*<br>`pin <n> in [up \| down \| none]` *(root)*<br>`pin <n> out 0 \| 1` *(root)*<br>`pin <n> toggle` *(root)*<br>`pin <n> watch` *(root)* | root | read and set the board's GPIO pins ([page](../man/pin.txt)) |
 | `version` | any | firmware release, board serial, chip revision, how it is secured ([page](../man/version.txt)) |
 | `mem` | any | heap and stack use, by feature ([page](../man/mem.txt)) |
@@ -171,7 +172,7 @@ pasted are left out.
 | `dmesg [-f <facility>]` *(root)*<br>`dmesg -w [-f <facility>]` *(root)* | root | the system log kept in memory ([page](../man/dmesg.txt)) |
 | `logger [-p <level>] <message>` | any | add a line to the system log ([page](../man/logger.txt)) |
 | `log`<br>`log console <level>` *(root)*<br>`log history <level>` *(root)*<br>`log file <level>` *(root)*<br>`log rotate` *(root)*<br>`log rotate every <N>d` *(root)*<br>`log rotate at <HH:MM>` *(root)* | any (marked forms: root) | the log levels, the log files on the card and their rotation ([page](../man/log.txt)) |
-| `logout`<br>`exit`<br>`Ctrl-D (on an empty line)` | any | end this session, or lock the console ([page](../man/logout.txt)) |
+| `logout`<br>`exit`<br>`Ctrl-D (on an empty line)`<br>`logout <n> \| d<n>` *(root)* | any (marked forms: root) | end this session, or lock the console; end another session ([page](../man/logout.txt)) |
 | `sync` | any | write what the card's file system still holds back ([page](../man/sync.txt)) |
 | `poweroff` *(root)*<br>`poweroff --halt` *(console only)* | any (marked forms: console only or root) | get the board ready to lose power ([page](../man/poweroff.txt)) |
 | `reboot` *(root)* | root | restart the device ([page](../man/reboot.txt)) |

@@ -13,7 +13,7 @@
 //
 // After each sync, abort() unless:
 // - every STORED record has its file in cur/: after a complete sync under exactly its name,
-//   else under some flags (a flag change cut after its rename waits for adoption);
+//   else under some flags (a flag change cut before its rename waits for the rename);
 // - a pending flag change that's gone after the sync holds on the server (cleared only after
 //   the server took it), unless the message left the folder;
 // - every folder name on the wire was in that sync's LIST, quoted properly (or a literal), with
@@ -111,8 +111,8 @@ static bool in_cur(uint32_t uid, uint32_t uv, unsigned flags) {
     return fs_stat(&FS_SYSTEM, p, &fi) == FS_OK;
 }
 
-// A file of message uid in cur/ under any flags (a flag change cut after its rename leaves the
-// file under the new flags until a complete sync adopts it).
+// A file of message uid in cur/ under any flags (a flag change cut before its rename leaves the
+// file under the old flags until a complete sync renames it).
 static bool in_cur_any(uint32_t uid, uint32_t uv) {
     for (unsigned f = 0; f < 32; f++)
         if (in_cur(uid, uv, f))
@@ -557,14 +557,14 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
 
         // Records and files.
         // Every stored record has its file: after a complete sync under exactly its name, else
-        // under some flags (a flag change cut after its rename, adopted at the next complete one).
+        // under some flags (a flag change cut before its rename, renamed by the next complete one).
         bool now_ok = read_state();
         for (uint32_t i = 0; now_ok && i < st.n; i++) {
             if (!(st.r[i].state & MAIL_REC_STORED))
                 continue;
             if (!in_cur_any(st.r[i].uid, st.uidvalidity))
                 FAIL("a stored record without its file");
-            if (complete && !in_cur(st.r[i].uid, st.uidvalidity, st.r[i].name_flags))
+            if (complete && !in_cur(st.r[i].uid, st.uidvalidity, mail_rec_name_flags(&st.r[i])))
                 FAIL("a stored record not under its name after a complete sync");
         }
 

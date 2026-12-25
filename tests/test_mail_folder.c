@@ -50,9 +50,12 @@ TEST(levels_and_delimiters) {
 TEST(escapes_keep_names_apart) {
     CHECK(maps_to("50%", '/', ".50%25"));
     CHECK(maps_to("a%2Eb", '/', ".a%252Eb"));                // stays apart from "a.b"
-    CHECK(maps_to("x:y*z?", '/', ".x%3Ay%2Az%3F"));
-    CHECK(maps_to("q\"<>|\\", '/', ".q%22%3C%3E%7C%5C"));
-    CHECK(maps_to(" lead and trail ", '/', ".%20lead and trail%20"));
+    // Only what Maildir++ and the path need: the bytes FAT refused and a space at either end are
+    // a name's own on ext4 (#1230).
+    CHECK(maps_to("x:y*z?", '/', ".x:y*z?"));
+    CHECK(maps_to("q\"<>|\\", '/', ".q\"<>|\\"));
+    CHECK(maps_to(" lead and trail ", '/', ". lead and trail "));
+    CHECK(maps_to("a/ b /c", '/', ".a. b .c"));
     CHECK(maps_to("..", '/', ".%2E%2E"));
     CHECK(maps_to("../certs", '/', ".%2E%2E.certs"));        // never leaves the Maildir
     CHECK(map("a\x01" "b", '/') != NULL);                    // not modified UTF-7 at all

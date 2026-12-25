@@ -116,14 +116,23 @@ int files_group_gid(const char *name);
 // Returns fs_sync()'s result, or FS_OK when no sync was due.
 fs_err_t files_sync_if_due(fs_file_t *f, uint64_t *synced_at);
 
-// A finished `<dest>.part` (closed) put in place of `dest`: fetch's download, gunzip's output.
+// A finished `<dest>.part` (closed) put in place of `dest` by one rename: fetch's download,
+// gunzip's output. With `replace` a file at `dest` is replaced in the same step, so the name has
+// the old file or the new one whenever the power goes (FS_RENAME_REPLACE, fs.h).
 // Returns FILES_INSTALLED when `part` is `dest` now. On a failure *why says why (static text),
-// and the result says what became of `part`:
-// - FILES_NOT_INSTALLED: nothing on the card changed (an old `dest` is still there); the caller
-//   deletes `part`. Refusals: `dest` is a directory, or exists and `replace` is false.
-// - FILES_KEPT: `part` must not be deleted, and where things are has been printed (see .c).
-// Messages start with `cmd`; `what` names the new file in them ("download", "output"). The names
-// change through the file layer as `sh` (files_cred()); the layer's test of owner and
+// and the result says what becomes of `part`:
+// - FILES_NOT_INSTALLED: the caller deletes `part`; what was at `dest` is still there. `dest` is
+//   a directory, or exists and `replace` is false, or nothing is there and the rename failed.
+// - FILES_KEPT: with `replace`, the old file at `dest` couldn't be replaced, whatever the reason
+//   (it is open, it isn't the caller's to replace, the card is full or failed), and is still
+//   there. `part` must not be deleted; why and where it is have been printed.
+// Before the rename `part` takes what it keeps of the old file (fs_take_mode(), which asks the
+// file at `dest`): its mode, and for root its owner and group; a new name gets `fresh` under the
+// mask (FS_MODE_FILE, or a copy's source's). The rename is made only when that was read and
+// given; a failure there is answered as the rename's. A reset between the two leaves the old
+// file under its name, and the whole `part` with that mode (and owner) beside it.
+// Messages start with `cmd`; `what` names the new file in them ("download", "output"). The name
+// changes through the file layer as `sh` (files_cred()); the layer's test of owner and
 // mode applies to both names.
 typedef enum {
     FILES_INSTALLED,
@@ -132,7 +141,7 @@ typedef enum {
 } files_install_t;
 files_install_t files_install_part(shell_t *sh, const char *cmd, const char *what,
                                    const char *part, const char *dest, bool replace,
-                                   const char **why);
+                                   unsigned fresh, const char **why);
 
 // Make every directory above `path` (absolute; "/sys/man/ls.txt" makes /sys and /sys/man), and
 // with `self` true, `path` itself too, through the file layer as `who`. A directory that exists

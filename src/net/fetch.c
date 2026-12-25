@@ -229,15 +229,14 @@ static fs_err_t flush(fetch_job_t *j) {
     return files_sync_if_due(&j->f, &j->synced_at);
 }
 
-// The .part is complete and closed: put it in place of <file> (files_install_part(), which moves
-// an old <file> aside with -f). NULL, or why not. When the .part must be kept, j->created is
+// The .part is complete and closed: put it in place of <file> (files_install_part(), which
+// replaces an old <file> with -f). NULL, or why not. When the .part must be kept, j->created is
 // cleared and j->kept set, so finish() neither deletes it nor says "nothing saved"; the helper
 // has said where the download is.
 static const char *install(shell_t *sh, fetch_job_t *j) {
     const char *why;
-    fs_take_mode(j->who, j->part, j->path, FS_MODE_FILE);     // permissions.md §5
     files_install_t r = files_install_part(sh, "fetch", "download", j->part, j->path, j->force,
-                                           &why);
+                                           FS_MODE_FILE, &why);   // permissions.md §5
     if (r == FILES_KEPT) {
         j->created = false;
         j->kept = true;

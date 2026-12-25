@@ -295,6 +295,10 @@ static void set_empty(reader_t *r) {
     case MAILBOX_INVALID:
         snprintf(next, sizeof(r->empty[0]), "the folder's state isn't valid; sync it again");
         break;
+    case MAILBOX_OTHER:                     // a sync can't help: what does is in the page
+        snprintf(next, sizeof(r->empty[0]),
+                 "stored by another version of SOS and not read by this one: man mail");
+        break;
     case MAILBOX_UNREADABLE:
         snprintf(next, sizeof(r->empty[0]), "the folder can't be read from the card");
         break;
@@ -780,7 +784,7 @@ static void many_end(reader_t *r, bool stopped, char *said, size_t cap) {
     mail_many_result_t res;
     char msg[PROMPT_MSG_MAX];
     bool here = card_of(r) == CARD_SAME;
-    const char *why = mail_many_end(r->many, here, &res);
+    const char *why = mail_many_end(r->many, &res);
     r->many = NULL;
     r->job = JOB_NONE;
     files_release(r->many_hold);
@@ -2477,7 +2481,14 @@ static reader_t *build(shell_t *sh, const char *account, const char *folder, boo
     mail_ref_t ref;
     const char *bad = mail_ref_resolve(sh, account, &ref);
     if (bad) {
-        snprintf(why, cap, "%s: %s", account, bad);
+        // Mail of another version of SOS, opened from the list of accounts (`back`): its words
+        // are longer than the list's message line, which is cut at the screen's width. A short
+        // line that says where they are (73 characters with the longest name). On the shell's
+        // line they are whole.
+        if (back && mail_old_refusal(bad))
+            snprintf(why, cap, "%s: its mail isn't read: mail sync %s says why", account, account);
+        else
+            snprintf(why, cap, "%s: %s", account, bad);
         return NULL;
     }
     const fs_cred_t *who = ref.who;
@@ -2702,8 +2713,13 @@ void mail_reader_run(shell_t *sh, const char *account, const char *folder) {
         return;
     }
     if (account) {
+        // `ref` is filled when the resolve has nothing against the name, and when what it has
+        // is mail_old_store()'s refusal: never looked at after any other.
         mail_ref_t ref;
-        if (mail_ref_resolve(sh, account, &ref) || !mail_store_exists(&ref))
+        const char *bad = mail_ref_resolve(sh, account, &ref);
+        if (mail_old_refusal(bad) && mail_store_exists(&ref))
+            failed_with(sh, account, bad);              // another version's mail, in full
+        else if (bad || !mail_store_exists(&ref))
             failed_with(sh, account, "no such account (mail accounts lists them)");
         else
             run_folder(sh, account, folder);

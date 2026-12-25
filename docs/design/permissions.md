@@ -346,7 +346,12 @@ Unix's, cut down to what the board has.
     replaces it, the file keeps its owner and group too, so what root corrects for a user (a
     mail draft, a page in `public_html`) is still the user's. Anybody else's save of a file
     that isn't theirs, which the group's or others' bits allowed, makes it theirs: only root
-    gives a file away;
+    gives a file away. A replace goes ahead only when the old file's owner and mode were read
+    and given to the new one (`fs_take_mode()`, which takes a name as new only when the look
+    says there is none): failing that, nothing is renamed, the old file stays as it was, and
+    the new one stays under its temporary name, with mode 0600 (`cp`, `fetch`, `gunzip`, `gzip`,
+    `tar c`, `scp` and `sftp` say where it is; the editor says `only saved as`), or is
+    removed (a staged file, a script's download);
   - `cp` to a new name gives the copy the source's bits under the mask of §3; the copy's
     owner is who copied.
 
@@ -723,8 +728,11 @@ own `jobs`, `kill`, `fg`, `bg`, `attach` (already per user: users.md §5.4).
 ## 11. Room kept for root
 
 - **One SSH session.** Ordinary users hold at most 2 of the 3 sessions; the third is taken
-  only by a login as root. This is the open item of users.md §13: without it users can keep
-  root out from afar. The guarantee covers logged-in users: it is decided where the login is
+  only by a login as root. On a Pico Plus 2 W, with 4 places for shells and 2 for SFTP (the user,
+  2026-12-24), they hold at most 3 shells and 2 SFTP sessions, and the fourth shell is root's. With
+  both SFTP places taken root gets no SFTP session either, but has the shell to end one from
+  (`logout <n>`). This is the open item of users.md §13: without it users can keep root out from
+  afar. The guarantee covers logged-in users: it is decided where the login is
   verified, so a refused user has a failed login (penalized like one) and no session. A
   connection that has not logged in yet, from anyone, can't keep the slot: when all are in
   use, a new connection takes the place of one older than 2 s (5 s once it has offered a

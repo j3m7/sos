@@ -159,6 +159,10 @@ A detached shell that runs `exit` or `logout` (typed ahead before the drop) can'
 is not NULL. It marks the shell, and the next poll frees it with the log reason `logged out`.
 It doesn't sit idle for 30 minutes.
 
+Root's `logout <n>` and `logout d<n>` mark the shell (`ended`) and the session's id; the next
+`sshd_poll()` ends them, outside every shell's step. A marked shell is neither detached when its
+connection drops nor attached to.
+
 Once a slot's shell has moved (detached, or taken over in §5.5), sshd clears `ss->busy` for that
 slot and stops setting it from the shell. Otherwise the old session's `CS_CLOSING` could wait
 for a shell it no longer has, because a client's EOF waits on `ss->busy`.

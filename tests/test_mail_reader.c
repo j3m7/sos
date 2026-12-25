@@ -161,7 +161,13 @@ static bool account_append;                 // the account keeps a copy of what 
 // are its, /var/mail/1000/<name>.
 #define OWNER 1000
 static const fs_cred_t owner_cred = {.uid = OWNER, .gid = OWNER, .flags = 0};
+// How often the store was asked about an account, and whether ever about one that isn't a name
+// (a ref that was never filled in: its name isn't one mail_ref_make() lets through).
+static unsigned store_asked, store_asked_garbage;
 bool mail_store_exists(const mail_ref_t *ref) {
+    store_asked++;
+    if (!memchr(ref->name, '\0', sizeof(ref->name)) || !mail_name_ok(ref->name) || !ref->who)
+        store_asked_garbage++;
     for (unsigned i = 0; ref->uid == OWNER && i < n_accounts; i++)
         if (!strcmp(ref->name, accounts[i]))
             return true;
@@ -523,7 +529,7 @@ static const char *msg_path(uint32_t uid, unsigned flags, char *out, size_t cap)
 
 static void rec(uint32_t uid, unsigned state, unsigned flags) {
     recs[nrecs++] = (mail_rec_t){.uid = uid, .size = 100, .flags = (uint16_t)flags,
-                                 .state = (uint8_t)state, .name_flags = (uint8_t)(flags & 0x1f)};
+                                 .state = (uint8_t)state};
 }
 
 static void idx_add(uint32_t uid) {
@@ -603,7 +609,7 @@ static bool exists(const char *path) {
 static bool file_of(uint32_t uid) {
     mail_rec_t *r = state_rec(uid);
     char path[160];
-    return r && exists(msg_path(uid, r->name_flags, path, sizeof(path)));
+    return r && exists(msg_path(uid, mail_rec_name_flags(r), path, sizeof(path)));
 }
 
 // --- what is on the screen -------------------------------------------------------------------------
@@ -732,7 +738,6 @@ TEST(enter_reads_the_message_in_the_pager_and_marks_it_seen_in_the_file_it_renam
     CHECK(shows(t_rows - 1, "work INBOX 1/3"));         // the status row names the message
     CHECK(eff(3) & IMAP_FLAG_SEEN);                     // read: seen, as `mail read` does it
     CHECK(!exists(old_path) && exists(new_path));       // ... and the file under its new name
-    CHECK_EQ(state_rec(3)->name_flags & IMAP_FLAG_SEEN, IMAP_FLAG_SEEN);
     CHECK(!lock_held());                                     // the render gave the mail lock back
     char text[4096];
     size_t n = 0;
@@ -1214,6 +1219,114 @@ TEST(mail_open_names_the_account_and_the_folder_and_refuses_what_it_cannot_open)
     CHECK(shell_raw_mode(&sh));
     keys("q");
     nothing_left();
+}
+
+// The mail of an SOS from before #1230 (the state's form of then): the reader opens nothing of
+// it, named or as the only account, and says what to remove, whole. The state stays as it is.
+TEST(the_mail_of_an_older_sos_is_not_opened) {
+    fresh();
+    folder(2);
+    static uint8_t was[MAIL_STATE_FILE_MAX], is[MAIL_STATE_FILE_MAX];
+    size_t n_was = 0, n_is = 0;
+    CHECK_EQ(fs_mem_get(STATE, was, sizeof(was), &n_was), FS_OK);
+    was[6] = '1';                                       // "SOSMST1\n"
+    CHECK_EQ(put_mine(STATE, was, n_was), FS_OK);
+    static const char *const typed[] = {"mail open work", "mail", "mail open work INBOX"};
+    for (size_t i = 0; i < sizeof(typed) / sizeof(typed[0]); i++) {
+        fake.out_len = 0;
+        fake.out[0] = '\0';
+        run_mail(typed[i]);
+        CHECK(!shell_raw_mode(&sh));
+        CHECK(strstr(shell_error(), "work: its mail was stored by an older SOS and is not read: "
+                                    "rm -r /var/mail/1000/work /var/mail/1000/_state/work, then "
+                                    "mail sync"));
+        nothing_left();
+    }
+    CHECK_EQ(fs_mem_get(STATE, is, sizeof(is), &n_is), FS_OK);
+    CHECK(n_is == n_was && !memcmp(is, was, n_was));
+    char path[160];
+    CHECK(exists(msg_path(1, 0, path, sizeof(path))) && exists(msg_path(2, 0, path, sizeof(path))));
+}
+
+// From the list of accounts the refusal is one short line, which fits 80 columns with the
+// longest name and says where the full words are: the list cuts its message line at the
+// screen's width, and the full words name two paths.
+static void other_folder(const char *mapped, unsigned n, unsigned seen);
+
+TEST(the_account_list_says_an_older_soss_mail_in_a_line_that_fits) {
+    fresh();
+    folder(1);
+    accounts[0] = "a234567890123456";                   // the longest name
+    accounts[n_accounts++] = "home";
+    static uint8_t raw[MAIL_STATE_FILE_MAX];
+    size_t n = 0;
+    CHECK_EQ(fs_mem_get(STATE, raw, sizeof(raw), &n), FS_OK);   // an empty folder's state will do
+    raw[6] = '1';                                       // "SOSMST1\n"
+    mkdirs("/var/mail/1000/_state/a234567890123456");
+    CHECK_EQ(put_mine("/var/mail/1000/_state/a234567890123456/INBOX.state", raw, n), FS_OK);
+    run_mail("mail");
+    CHECK(shell_raw_mode(&sh));
+    CHECK(row_with("a234567890123456") >= 0 && row_with("home") >= 0);
+    keys("\r");                                         // the first
+    static const char line[] = "a234567890123456: its mail isn't read: mail sync a234567890123456 "
+                               "says why";
+    CHECK(sizeof(line) - 1 < 80 && size_cols == 80);
+    CHECK(shows(t_rows - 1, line));
+    CHECK(shows(0, "a234567890123456"));                // still the list of accounts
+    keys("q");
+    CHECK(!shell_raw_mode(&sh));
+    nothing_left();
+    run_mail("mail open a234567890123456");             // on the shell's line: the words, whole
+    CHECK(!shell_raw_mode(&sh));
+    CHECK(strstr(shell_error(), "a234567890123456: its mail was stored by an older SOS and is not "
+                                "read: rm -r /var/mail/1000/a234567890123456 "
+                                "/var/mail/1000/_state/a234567890123456, then mail sync"));
+    nothing_left();
+    accounts[0] = "work";
+}
+
+// An account that can't be named this way (another user's, by a user who isn't root; a user who
+// doesn't exist; no name) is "no such account", and the store is never asked about an account
+// nothing filled in.
+TEST(mail_open_of_a_name_that_is_refused_asks_the_store_nothing) {
+    fresh();
+    folder(2);
+    static const char *const typed[] = {"mail open alice/work", "mail open /work",
+                                        "mail open nosuchuser/work", "mail open work/"};
+    for (size_t i = 0; i < sizeof(typed) / sizeof(typed[0]); i++) {
+        store_asked = store_asked_garbage = 0;
+        run_mail(typed[i]);
+        CHECK(!shell_raw_mode(&sh));
+        CHECK(strstr(shell_error(), "no such account (mail accounts lists them)"));
+        CHECK_EQ(store_asked, 0u);
+        CHECK_EQ(store_asked_garbage, 0u);
+        nothing_left();
+    }
+    run_mail("mail open nobody");                       // a name of the right kind: asked, once
+    CHECK(strstr(shell_error(), "mail: nobody: no such account (mail accounts lists them)"));
+    CHECK(store_asked >= 1 && store_asked_garbage == 0);
+    nothing_left();
+}
+
+// A folder whose state is another version of SOS's, in a store that is otherwise this form's:
+// its list is empty and says so, in a line that fits; not "sync it again", which can't help.
+TEST(a_folder_of_another_version_says_so_in_its_empty_list) {
+    fresh();
+    folder(2);
+    other_folder(".Lists", 2, 0);
+    static uint8_t raw[MAIL_STATE_FILE_MAX];
+    size_t n = 0;
+    CHECK_EQ(fs_mem_get("/var/mail/1000/_state/work/.Lists.state", raw, sizeof(raw), &n), FS_OK);
+    for (int form = 0; form < 2; form++) {
+        raw[6] = form ? '3' : '1';
+        CHECK_EQ(put_mine("/var/mail/1000/_state/work/.Lists.state", raw, n), FS_OK);
+        run_mail("mail open work Lists");
+        CHECK(shell_raw_mode(&sh));
+        CHECK(row_with("stored by another version of SOS and not read by this one: man mail") >= 0);
+        CHECK(row_with("sync it again") < 0);
+        keys("q");
+        nothing_left();
+    }
 }
 
 TEST(mail_with_no_account_or_a_broken_one_says_so) {
@@ -1960,7 +2073,7 @@ static void other_folder(const char *mapped, unsigned n, unsigned seen) {
     for (uint32_t i = 0; i < n; i++) {
         unsigned fl = i < seen ? IMAP_FLAG_SEEN : 0;
         r[i] = (mail_rec_t){.uid = i + 1, .size = 10, .state = MAIL_REC_STORED,
-                            .flags = (uint16_t)fl, .name_flags = (uint8_t)fl};
+                            .flags = (uint16_t)fl};
         char text[160];
         snprintf(text, sizeof(text), "From: Bob <bob@example.com>\r\nSubject: Other %u\r\n\r\n"
                  "Body of other %u\r\n", (unsigned)i + 1, (unsigned)i + 1);
@@ -4988,6 +5101,10 @@ TEST_MAIN(
     RUN(tab_goes_to_the_next_unread_message_and_says_when_there_is_none);
     RUN(a_folder_without_messages_says_why_and_still_opens);
     RUN(mail_open_names_the_account_and_the_folder_and_refuses_what_it_cannot_open);
+    RUN(the_mail_of_an_older_sos_is_not_opened);
+    RUN(the_account_list_says_an_older_soss_mail_in_a_line_that_fits);
+    RUN(mail_open_of_a_name_that_is_refused_asks_the_store_nothing);
+    RUN(a_folder_of_another_version_says_so_in_its_empty_list);
     RUN(mail_with_no_account_or_a_broken_one_says_so);
     RUN(mail_refuses_without_a_card_and_when_the_memory_is_short);
     RUN(several_accounts_show_their_list_first_and_enter_opens_one);

@@ -69,6 +69,143 @@ uint16_t mail_caller_uid(const shell_t *sh) {
     return sh->uid;
 }
 
+// mail_old_store()'s words, and before them its scratch for the paths it looks at (so the
+// buffer is written even when the answer is NULL): nothing of it on the stack. The longest words
+// are 146 characters with a name of 16 and a uid of five digits, so a line that puts the
+// account's name before them takes up to 164: more than the reader's list shows, which is why it
+// has a short line of its own for this (reader.c build()).
+static char old_words[176];
+static const char old_oom[] = "not enough free memory to look at the account's mail";
+
+bool mail_old_refusal(const char *why) {
+    return why && (why == old_words || why == old_oom);
+}
+
+// The first bytes of the state file at `path`, read as `who`: *other is NULL, or the words that
+// refuse a state of that form (mail_fstate_refused()).
+static fs_err_t state_form(const fs_cred_t *who, const char *path, const char **other) {
+    fs_file_t f;
+    uint8_t head[8];
+    size_t got = 0;
+    fs_err_t err = fs_open(&f, who, path, FS_O_READ);
+    if (err != FS_OK)
+        return err;
+    err = fs_read(&f, head, sizeof(head), &got);
+    fs_close(&f);
+    *other = err == FS_OK ? mail_fstate_refused(head, got) : NULL;
+    return err;
+}
+
+// Whether `path` is a directory. The stat on its own frame (noinline).
+static __attribute__((noinline)) bool dir_there(const fs_cred_t *who, const char *path) {
+    fs_stat_t st;
+    return fs_stat(who, path, &st) == FS_OK && st.kind == FS_KIND_DIR;
+}
+
+// mail_old_store()'s look into a directory, on the heap for the call.
+typedef struct {
+    fs_dir_t d;
+    fs_stat_t ent;
+    // "/var/mail/65535/_state/" and a name of MAIL_NAME_MAX fit in 40.
+    char dir[48], path[48 + 1 + sizeof(((fs_stat_t *)0)->name)];
+} old_look_t;
+
+#define OLD_LOOK_FILES 32                   // entries of the INBOX's cur/ looked at
+
+const char *mail_old_store(const mail_ref_t *ref) {
+    // No card: nothing to look at, and the command's own mount says so. Without the owner's
+    // credential nothing of the account is opened either (mail_ref_resolve()).
+    if (!ref->who || !sdcard_mount(NULL))
+        return NULL;
+    // The INBOX's state says it for nearly every account: one open and one read, no memory taken.
+    const char *other = NULL;               // a state of another form: state.h's words for it
+    bool old = false;
+    fs_err_t err = mail_path(MAIL_P_STATE, ref, "INBOX.state", old_words, sizeof(old_words))
+                       ? state_form(ref->who, old_words, &other)
+                       : FS_NAMETOOLONG;
+    bool none = err == FS_NOPATH || err == FS_NOTDIR;   // no state directory, so no state file
+    old_look_t *w = NULL;
+    if (err == FS_NOENT) {
+        // A state directory without it (the INBOX never synced): the first state file there is.
+        if (!(w = heap_alloc_or_reclaim_in(HEAP_MAIL, FS_HEAP_FILES, sizeof(*w))))
+            return old_oom;                 // closed: not taken for an account with no old mail
+        err = mail_path(MAIL_P_STATE, ref, NULL, w->dir, sizeof(w->dir))
+                  ? fs_opendir(&w->d, ref->who, w->dir)
+                  : FS_NAMETOOLONG;
+        bool open = err == FS_OK;
+        none = true;
+        while (err == FS_OK) {
+            if ((err = fs_readdir_name(&w->d, &w->ent)) != FS_OK || !w->ent.name[0])
+                break;
+            size_t n = strlen(w->ent.name);
+            if (w->ent.kind != FS_KIND_FILE || n < 6 || strcmp(w->ent.name + n - 6, ".state") != 0)
+                continue;
+            snprintf(w->path, sizeof(w->path), "%s/%s", w->dir, w->ent.name);
+            err = state_form(ref->who, w->path, &other);
+            none = false;
+            break;                          // one says it: an account's are one firmware's
+        }
+        if (open)
+            fs_closedir(&w->d);
+    }
+    // No state file at all: an older SOS's mail whose state directory was removed is still its
+    // mail, and a sync would fetch every message again beside files nothing removes. The first
+    // message files of the INBOX say it (the sync looks at each folder's the same way before it
+    // makes or asks anything, sync.c step_look()). An account never synced pays one stat.
+    if (none && (err == FS_OK || err == FS_NOENT || err == FS_NOPATH || err == FS_NOTDIR) &&
+        mail_path(MAIL_P_MAILDIR, ref, "cur", old_words, sizeof(old_words)) &&
+        dir_there(ref->who, old_words)) {
+        if (!w && !(w = heap_alloc_or_reclaim_in(HEAP_MAIL, FS_HEAP_FILES, sizeof(*w))))
+            return old_oom;
+        err = fs_opendir(&w->d, ref->who, old_words);
+        bool open = err == FS_OK;
+        uint32_t uid, uv;
+        for (unsigned k = 0; err == FS_OK && k < OLD_LOOK_FILES; k++) {
+            if ((err = fs_readdir_name(&w->d, &w->ent)) != FS_OK || !w->ent.name[0])
+                break;
+            old = mail_maildir_old(w->ent.name);
+            if (old || mail_maildir_parse(w->ent.name, &uid, &uv))
+                break;                      // the first of SOS's says it
+        }
+        if (open)
+            fs_closedir(&w->d);
+    }
+    if (w)
+        heap_release(HEAP_MAIL, w);
+    if (old || (other && !strcmp(other, MAIL_OLD_STATE))) {
+        // The two directories, each written where the words have got to.
+        static const char first[] = "its mail was stored by an older SOS and is not read: rm -r ";
+        static const char last[] = ", then mail sync";
+        size_t n = sizeof(first) - 1;
+        memcpy(old_words, first, n + 1);
+        if (mail_path(MAIL_P_MAILDIR, ref, NULL, old_words + n, sizeof(old_words) - n)) {
+            n += strlen(old_words + n);
+            if (n + 1 < sizeof(old_words))
+                old_words[n++] = ' ';
+            if (mail_path(MAIL_P_STATE, ref, NULL, old_words + n, sizeof(old_words) - n)) {
+                n += strlen(old_words + n);
+                snprintf(old_words + n, sizeof(old_words) - n, "%s", last);
+                return old_words;
+            }
+        }
+        err = FS_NAMETOOLONG;
+    } else if (other) {
+        // Not this one's to say what to remove: a later SOS reads it.
+        snprintf(old_words, sizeof(old_words),
+                 "its mail was stored by another version of SOS and is not read by this one "
+                 "(man mail)");
+        return old_words;
+    }
+    // No state directory is no mail yet. Anything else the card says is closed: a state that
+    // can't be read is not taken for one that isn't another version's.
+    if (err != FS_OK && err != FS_NOENT && err != FS_NOPATH && err != FS_NOTDIR) {
+        snprintf(old_words, sizeof(old_words), "its mail on the card can't be looked at: %s",
+                 fs_strerror(err));
+        return old_words;
+    }
+    return NULL;
+}
+
 const char *mail_ref_resolve(const shell_t *sh, const char *spec, mail_ref_t *ref) {
     uint16_t caller = mail_caller_uid(sh);
     const char *err = mail_ref_parse(caller, spec, ref);
@@ -80,7 +217,7 @@ const char *mail_ref_resolve(const shell_t *sh, const char *spec, mail_ref_t *re
             return "no credential record for this user: the board needs a restart";
         ref->who = &FS_ROOT;
     }
-    return err;
+    return err ? err : mail_old_store(ref);
 }
 
 bool mail_ref_for(shell_t *sh, const char *cmd, const char *spec, mail_ref_t *ref) {
@@ -1450,6 +1587,34 @@ static fs_err_t flist_flush(flist_work_t *w) {
     return err;
 }
 
+// The stamp `mail add` writes beside an account's states (claim_state()), for a state directory
+// that has none: one made anew since, after its removal by hand (man mail, UPDATING). This sync
+// takes the states there for this mailbox's, so it says whose they are; without the stamp a
+// later `mail add` of the name for another mailbox would keep them. Staged, as there.
+static fs_err_t sync_stamp(const login_job_t *j, const fs_cred_t *who, flist_work_t *w) {
+    if (!mail_path(MAIL_P_STATE, &j->ref, "owner", w->path, sizeof(w->path)))
+        return FS_NAMETOOLONG;
+    fs_err_t err = fs_open(&w->f, who, w->path, FS_O_READ);
+    if (err == FS_OK)
+        fs_close(&w->f);
+    if (err != FS_NOENT)
+        return err;
+    int n = snprintf(w->out, sizeof(w->out), "%s\n%s\n", j->a.host, j->a.user);
+    if (n < 0 || (size_t)n >= sizeof(w->out))
+        return FS_NAMETOOLONG;
+    if ((err = stage_open(&w->stage, who, w->path)) != FS_OK)
+        return err;
+    size_t wrote = 0;
+    err = fs_write(&w->stage.f, w->out, (size_t)n, &wrote);
+    if (err == FS_OK && wrote != (size_t)n)
+        err = FS_NOSPC;
+    if (err != FS_OK) {
+        stage_abort(&w->stage);
+        return err;
+    }
+    return stage_commit(&w->stage);
+}
+
 static __attribute__((noinline)) void sync_keep_list(const login_job_t *j, const sync_work_t *sw) {
     const folders_t *fs = sw->fs;
     // Small (3 KB) and for the call only: no reserve kept, as the connection, still open, is in the
@@ -1462,6 +1627,12 @@ static __attribute__((noinline)) void sync_keep_list(const login_job_t *j, const
             err = FS_NAMETOOLONG;
         else
             err = mail_make_dirs(sw->who, w->path);
+        if (err == FS_OK && (err = sync_stamp(j, sw->who, w)) != FS_OK) {
+            log_msg(SOS_LOG_DAEMON | SOS_LOG_WARNING,
+                    "mail: sync %s: whose mailbox it is isn't noted beside its state: %s",
+                    j->a.name, fs_strerror(err));
+            err = FS_OK;                    // the list all the same
+        }
         if (err == FS_OK &&
             !mail_path(MAIL_P_STATE, &j->ref, MAIL_FLIST_NAME, w->path, sizeof(w->path)))
             err = FS_NAMETOOLONG;

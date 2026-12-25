@@ -185,13 +185,15 @@ static void save(fshost_t *h, fsedit_t *v, void *arg, char *buf, size_t cap) {
             fs_remove(who, tmp);
         } else {
             // The old one is removed first, as FatFs couldn't rename over a file. If the rename
-            // then fails, the text is safe under the temporary name.
-            fs_take_mode(who, tmp, e->path, FS_MODE_FILE);
-            fs_err_t ur = fs_remove(who, e->path);
+            // then fails, the text is safe under the temporary name. The old one goes only when
+            // its mode (and for root its owner) was read and given to the new one: failing
+            // that, it stays, and the text is under the temporary name, as after a failed rename.
+            err = fs_take_mode(who, tmp, e->path, FS_MODE_FILE);
+            fs_err_t ur = err == FS_OK ? fs_remove(who, e->path) : FS_OK;
             if (ur != FS_OK && ur != FS_NOENT) {
                 fs_remove(who, tmp);
                 err = ur;
-            } else if ((err = fs_rename(who, tmp, e->path, 0)) != FS_OK) {
+            } else if (err != FS_OK || (err = fs_rename(who, tmp, e->path, 0)) != FS_OK) {
                 // Still "modified": quitting warns, and Ctrl-S tries again.
                 e->tmp_ours = true;
                 files_release(hold);

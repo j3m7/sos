@@ -48,7 +48,7 @@ unless the user asked for that. When in doubt, take the shortest test that shows
 
 ## The slow ext4 sweeps
 
-39 host tests are slow: the sweeps, which cut the power after every write of a workload, fail
+41 host tests are slow: the sweeps, which cut the power after every write of a workload, fail
 every allocation in it, or stop a mail sync or a folder's listing at every step, and the three
 longest ext4 suites (`fs_ext4`, `mail_sync_ext4`, `stage_ext4`). They are about 70% of the suite's CPU time, and carry the ctest label `sweep`
 (`tests/CMakeLists.txt`).

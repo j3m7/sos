@@ -10,7 +10,11 @@
 // The file, little-endian:
 //
 //   header (32 bytes)
-//     magic        8   "SOSMST1\n"
+//     magic        8   "SOSMST2\n" ("SOSMST1\n" was the form before #1230: its records had the
+//                      flags of the file's name in a byte, its message files ";2," for ":2," and
+//                      other folder escapes. Such a state is an older SOS's mail, and any other
+//                      "SOSMST" another version's: refused, mail_fstate_refused(), never read,
+//                      changed or taken for no state)
 //     uidvalidity  4   the server's UIDVALIDITY when these records were made (never 0)
 //     uidnext      4   the highest UID seen + 1 (0: unknown)
 //     modseq       8   HIGHESTMODSEQ with CONDSTORE, else 0
@@ -25,9 +29,7 @@
 //                      positions), bits 8-12 their new values (a value bit only with its flag)
 //     state        1   MAIL_REC_* bits
 //     move_to      1   with MAIL_REC_MOVE: the target folder's index in the account's list
-//     name_flags   1   the flags in the message file's name, as downloaded (P2: never renamed),
-//                      so its file can be named without scanning: IMAP_FLAG_* bits 0-4 only
-//     spare        1   0
+//     spare        2   0
 //
 // The file is exactly 32 + 16 × count bytes, count is at most MAIL_STATE_MAX.
 
@@ -63,7 +65,6 @@ typedef struct {
     uint32_t uid, size;
     uint16_t flags, pending;
     uint8_t state, move_to;
-    uint8_t name_flags;
 } mail_rec_t;
 
 typedef struct {
@@ -87,8 +88,30 @@ const char *mail_fstate_header(const uint8_t *buf, mail_fstate_t *st, uint32_t *
 const char *mail_fstate_record(const uint8_t *p, const mail_fstate_t *st, uint32_t last,
                                mail_rec_t *r);
 
+// Whether the file's first `len` bytes begin a state of another form than this one's: NULL, or the
+// words that refuse it. MAIL_OLD_STATE for the form before this one ("SOSMST1\n", above);
+// MAIL_OTHER_STATE for any other file that begins "SOSMST" (a later SOS's, most likely: what to
+// remove is not this one's to say). Every reader of a state file asks, and refuses the folder
+// with these words (the sync, change.c, `mail list` and the commands that read a message,
+// sos.mail) or with a line of its own that says the same (the reader's list); an account's
+// commands are refused before, with mail_old_store()'s words, which name the directories
+// (mail_cmd.h). None takes such a file for a broken state, which a sync starts again: bytes
+// that begin no "SOSMST", or fewer than the magic's eight, are that, as they were.
+const char *mail_fstate_refused(const uint8_t *buf, size_t len);
+#define MAIL_OLD_STATE                                                                             \
+    "the folder was stored by an older SOS and is not read: remove the account's mail and state "  \
+    "directories (man mail), then mail sync"
+#define MAIL_OTHER_STATE                                                                           \
+    "the folder was stored by another version of SOS and is not read by this one (man mail)"
+
 // A record with a local change not yet sent: a flag change, a delete or a move.
 bool mail_rec_pending(const mail_rec_t *r);
+
+// The flags a record's message file is named by (mail/maildir.h): the server's as last seen with
+// the local change not yet sent applied, which is what `mail list` shows. IMAP_FLAG_* bits 0-4.
+// The record is the truth: a file found under other flags is renamed to these (a sync's
+// reconcile pass), never the record changed to the name.
+unsigned mail_rec_name_flags(const mail_rec_t *r);
 
 // The file's bytes for st into out (cap bytes, at least MAIL_STATE_HEADER + 16 × st->n). Its
 // length, or 0 if it doesn't fit or st isn't valid (unsorted, a zero UID, no UIDVALIDITY).

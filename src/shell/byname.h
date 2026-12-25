@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// Running a script by its name (docs/design/run-by-name.md): the words that may be looked up, where
+// Running a script or a program by its name (docs/design/run-by-name.md): the words that may be looked up, where
 // they are looked for, and what a file's first line says it is. A first word that no command table
 // knows is looked for as a file in the caller's `bin` directories; the first regular file found
-// is read for its first line (`#!/sys/bin/lua` is Lua, no `#!` is a shell script), and the line
-// becomes `lua [-p | -s] [-m <size>] <file> <words>`, with the options of the first line, or `sh <file>`.
+// is read for its first bytes (a native program's magic, `#!/sys/bin/lua` for Lua, no `#!` for a shell
+// script), and the line becomes `native <file> <words>`, `lua [-p | -s] [-m <size>] <file> <words>`, with
+// the options of the first line, or `sh <file>`.
 //
 // Pure C over two callbacks: the card is behind byname_card_t (files/byname_fs.c implements it over
 // the file layer, as the shell's user; the host tests fake it).
@@ -35,6 +36,7 @@ typedef enum {
     BYNAME_NOT,                     // no such script: the word is unknown, say so as before
     BYNAME_SH,                      // a shell script: run it as `sh <path>`
     BYNAME_LUA,                     // a Lua script: run it as `lua <path> <words>`
+    BYNAME_NATIVE,                  // a native program: run it as `native <path> <words>`
     BYNAME_REFUSED,                 // found, and refused: the message says why
 } byname_kind_t;
 
@@ -48,12 +50,16 @@ typedef enum {
 // (script_host.c, docs/design/groups.md §5).
 #define BYNAME_LUA_PATH CARD_GATE_LUA
 
+// What a native program's file starts with (native/load.c reads the rest). In a build without them too:
+// such a file is never taken for a shell script.
+#define BYNAME_NATIVE_MAGIC "YAFF"
+
 // Is `word` a name that may be looked for: ASCII letters, digits, '-', '_' and '.', not starting
 // with '-' or '.', 1 to BYNAME_NAME_MAX bytes. An option, a path, `.` and `..` are not.
 bool byname_name_ok(const char *word);
 
 // What the first `n` bytes of a file say (`n` <= BYNAME_READ_MAX; fewer than BYNAME_READ_MAX means
-// the end of the file was read): BYNAME_LUA for a first line of `#!`, spaces or tabs,
+// the end of the file was read): BYNAME_NATIVE for BYNAME_NATIVE_MAGIC; BYNAME_LUA for a first line of `#!`, spaces or tabs,
 // "/sys/bin/lua", `lua`'s options before a script (script_opts.h: -p, -m <size>) if any, between spaces
 // or tabs, an optional CR, and then LF or the end of the file, with the options in *opts (NULL: not
 // wanted; zeroed for the other kinds); BYNAME_SH for a file that doesn't start with `#!`;
@@ -63,6 +69,16 @@ bool byname_name_ok(const char *word);
 // that isn't printable ASCII shown as '?'. `shown` is "" for the other two.
 byname_kind_t byname_first_line(const char *head, size_t n, script_opts_t *opts, char *shown,
                                 size_t size);
+
+// Does it take words after its name, and read a pipe? A shell script does neither.
+static inline bool byname_is_app(byname_kind_t kind) {
+    return kind == BYNAME_LUA || kind == BYNAME_NATIVE;
+}
+
+// The command that runs it: "lua", "native" or "sh".
+static inline const char *byname_runner(byname_kind_t kind) {
+    return kind == BYNAME_LUA ? "lua" : kind == BYNAME_NATIVE ? "native" : "sh";
+}
 
 // The card, for byname_find(). `ctx` is the caller's.
 typedef struct {
@@ -82,14 +98,15 @@ typedef struct {
     // kept) stopped it short. A directory the caller can't list, or that isn't there: 0.
     size_t (*list)(void *ctx, const char *dir, const char *prefix, size_t plen,
                    char (*names)[BYNAME_NAME_MAX + 1], size_t max, bool *more);
-    // May the file run as `kind` says (BYNAME_SH or BYNAME_LUA): read and execute, for the
-    // credential the run tests it with, as `sh` and `lua` do before they run it. That is the
-    // caller's for a shell script and, for Lua, the credential the script runs as (root's is
-    // "nobody": script_uid()), not the starter's.
+    // May the file run as `kind` says (any but BYNAME_NOT and BYNAME_REFUSED): read and execute, for
+    // the credential the run tests it with, as `sh`, `lua` and `native` do before they run it. That is
+    // the caller's for a shell script and, for Lua and a native program, the credential it runs as
+    // (root's is "nobody": script_uid()), not the starter's.
     bool (*may_exec)(void *ctx, const char *path, byname_kind_t kind);
-    // NULL when the caller may start Lua (its gate, docs/design/groups.md §5, tested with the
-    // starter's credential), else why not, in words for "not allowed: ..." ("ls -l /sys/bin/lua").
-    const char *(*lua_gate)(void *ctx);
+    // NULL when the caller may start what runs a `kind` (its gate, docs/design/groups.md §5, tested with
+    // the starter's credential; a shell script has none), else why not, in words for "not allowed: ..."
+    // ("ls -l /sys/bin/lua").
+    const char *(*gate)(void *ctx, byname_kind_t kind);
 } byname_card_t;
 
 // Find what `word` names and what it is. `user` is the shell's user, whose `bin` is searched
@@ -98,7 +115,7 @@ typedef struct {
 // working directory; any other that passes byname_name_ok() is looked for in the directories,
 // never the working directory, and the first regular file of that name wins whether or not it may
 // run. `path` (`psize` bytes, BYNAME_PATH_MAX is enough) gets the file's absolute path for
-// BYNAME_SH and BYNAME_LUA, and *opts (NULL: not wanted) the first line's options for BYNAME_LUA;
+// all kinds but the refusal, and *opts (NULL: not wanted) the first line's options for BYNAME_LUA;
 // `msg` (`msize` bytes) the reason for BYNAME_REFUSED.
 byname_kind_t byname_find(const char *word, const char *user, int nwords, const byname_card_t *card,
                           void *ctx, char *path, size_t psize, script_opts_t *opts, char *msg,
@@ -108,8 +125,8 @@ byname_kind_t byname_find(const char *word, const char *user, int nwords, const 
 // those): the lookup of byname_find() for a caller with `user`'s bin (NULL: /var/bin alone), and
 // the words that follow the name, as `out` (`size` bytes, BYNAME_WHICH_MAX is enough: a path and
 // the longest verdict). The verdict is the reason a real run gives, in a run's order: the file is
-// read, Lua's gate, then the execute mark (for the credential the script runs as):
-//   "/var/bin/plot (lua)"     "/home/alice/bin/x (sh)"
+// read, the gate (Lua's, native programs'), then the execute mark (for the credential it runs as):
+//   "/var/bin/plot (lua)"     "/home/alice/bin/x (sh)"     "/var/bin/cc (native)"
 //   "/home/c/bin/nox (not marked to run)"       found, but the caller may not execute it
 //   "/var/bin/plot (lua, not allowed: ls -l /sys/bin/lua)"      Lua's gate refuses the caller
 //   "/var/bin/p (unknown interpreter '/usr/bin/env lua')"       "/var/bin/p (can't be read: <why>)"
@@ -131,14 +148,13 @@ typedef struct {
 // isn't one asks nothing of the card.
 bool byname_prefix_ok(const char *prefix);
 
-// Called with a name the caller may run; `kind` is BYNAME_SH or BYNAME_LUA.
+// Called with a name the caller may run, and its kind.
 typedef void (*byname_name_fn)(const char *name, byname_kind_t kind, void *arg);
 
 // The names, in the lookup's order of directories (the caller's `bin`, then /var/bin) and by name
 // within each, that start with `prefix` and that the caller may run: a regular file whose name
-// passes byname_name_ok(), that the caller may execute, whose first line makes it a shell script
-// or Lua (an unreadable file and an unknown interpreter are left out), and for Lua that the gate
-// lets the caller start. A name in the user's bin hides /var/bin's, runnable or not, as the lookup
+// passes byname_name_ok(), that the caller may execute, whose first bytes give it a kind (an unreadable
+// file and an unknown interpreter are left out), and that the kind's gate lets the caller start. A name in the user's bin hides /var/bin's, runnable or not, as the lookup
 // stops at the first regular file. At most BYNAME_TAB_MAX names of each directory are looked at,
 // `prefix` matched first, so a large directory costs a bounded number of reads; with `limit` not 0,
 // at most that many names in all (Tab uses BYNAME_TAB_LIMIT). *more says some limit stopped the

@@ -620,6 +620,9 @@ end
 - **`sos.mail.messages(account [, folder])`** is an iterator over the folder's messages, oldest UID
   first: `{uid=, uidvalidity=, path=, size=, seen=, flagged=, answered=, header_only=}`. `path` is the
   message's file, for `sos.read` and `sos.lines`; with `header_only` it has the header alone.
+  After a power cut in the middle of a flag change or a sync, a message's file can be under
+  its earlier flags until the next complete `mail sync`: `path` then names a file that isn't
+  there, and reading it fails.
   `folder` is a name as `mail folders` shows it, the INBOX by default. Messages
   deleted or moved on the board, and not synced yet, don't come. It holds one page (some 35
   messages) at a time, and the loop may move the messages it is given. It raises an error for an

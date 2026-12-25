@@ -110,7 +110,7 @@ them (decision 14, §4.2). The one it carries is the 30 minutes an idle detached
 
 | Resource | Limit today | Set by | Changed with |
 |---|---|---|---|
-| SSH sessions, shells and SFTP together | 3. Ordinary users may hold all but one: the last is kept for root (`ssh_login_admit()`). A user may hold several | `SOS_SSH_MAX_SESSIONS` | a build option, and the source (§4.3) |
+| SSH sessions, shells and SFTP together | 3 on a Pico 2 W. Ordinary users may hold all but one: the last is kept for root (`ssh_login_admit()`). A user may hold several. 6 on a Plus 2 W: 4 shells, the last of them root's, and 2 SFTP (`ssh_login_admit_kind()`) | `src/ssh/ssh_limits.h` | the source (§4.3) |
 | Detached shells | 2. A third shell that drops is ended, with no words, when both kept ones are busy; an idle one (its jobs ended, or only waiting) is freed at once to make room. An idle one is kept 30 minutes | `SOS_SSH_MAX_DETACHED`, `SSH_DETACH_KEEP_US` | a definition at build time; the source |
 | Background jobs | 3 a shell (4 with the foreground), 6 on the board; 4 KB of held output a job and 16 KB on the board, past which a job waits. Neither board figure binds a shell's first: every shell may run one job and hold 1 KB whatever the others have, so the board can be over by one a shell. A finished job counts until its notice is shown | `SHELL_JOBS_MAX`, `SOS_JOBS_BG_MAX`, `SHELL_HELD_MAX` | the source |
 | Handles open over SFTP, files and directories | 10 on the board and 6 directories, the last 2 of each root's; 2 directories a session | `sftp_fs.c` | the source |
@@ -157,6 +157,9 @@ Some limits are only found from the right state:
   "Permission denied"), with "the last session is kept for root" in the log. That one is
   counted below. It happens only while root holds no session, so this try is made at the
   start, before the monitor logs in, and the monitor reads the log's line once it has.
+  Where shells and SFTP have places of their own, the shell past the users' share logs in and is
+  told "the last shell session is kept for root"; SFTP's places are then found the same way, with
+  one shell closed, as the login itself is refused once users hold all their sessions.
 
 **Two figures the harness does carry,** because finding them by trying costs a lockout or half
 an hour: the rule about failed connections below, and the 30 minutes an idle detached shell is
@@ -178,21 +181,27 @@ lanes, and holds each under 10 in any 60 s.
 Raising a limit is firmware work, and outside this note. But a limit is rarely one number, and
 the run is what shows whether the others followed. For the sessions, from the session code:
 
-- **Memory.** Each session holds heap in SRAM, not PSRAM: about 27 KB for an idle shell, 35 KB
-  for an idle SFTP session and 73 KB while it transfers ([system.md](../system.md)). The heap is
+- **Memory.** Each session holds heap in SRAM: about 27 KB for an idle shell, 35 KB for an idle
+  SFTP session and 73 KB while it transfers, 23 KB on a Plus 2 W, whose PSRAM holds the large
+  buffers ([system.md](../system.md)). With its four shells open and two transfers running, a
+  Plus 2 W had 160 KB of SRAM free, 132 KB of it in one piece (dev-3, 2026-12-24). With work in
+  every session (level 2, `--quick`, 17 minutes) it came down to 92 KB, the largest piece to
+  14 KB: 29 of 132 Lua starts by hand, 2 of `cron`'s and 10 `gzip` and `tar czf` runs were
+  refused for memory, and nothing else went wrong. The heap is
   about 370 KB on both boards. What the Plus 2 W gains is what its PSRAM took out of the heap:
   Lua's state, `tar`'s buffers, most of ext4's cache.
-- **The option alone doesn't build.** `sshd.c` asserts that three shells (the console's, its
-  password shell while a command is held, and `cron`'s runner), the sessions and the detached
-  shells fit `SHELL_MAX_SHELLS`, which is exactly full today (3 + 3 + 2 = 8), and that chat has
-  a place for each session (`CHAT_MAX_PEERS`, 4). `SHELL_MAX_SHELLS` also sizes `rm`'s table.
-- **lwIP** (`config/lwipopts.h`): `MEMP_NUM_TCP_PCB` counts three sessions, two connections
-  being refused and three opening, so a session more wants about two more; `MEM_SIZE` counts
-  three sessions' outgoing data, and the share of connections that haven't logged in comes out
+- **The tables follow** `src/ssh/ssh_limits.h` (since the Plus 2 W has six sessions): `sshd.c`
+  asserts that three shells (the console's, its password shell while a command is held, and
+  `cron`'s runner), the SSH shells and the detached ones fit `SHELL_MAX_SHELLS` (8, on a Plus 2 W
+  9), and that chat has a place for each shell (`CHAT_MAX_PEERS`, 4 and 5). `SHELL_MAX_SHELLS`
+  also sizes `rm`'s table. `ping` has a run for each shell and a script (5 and 6).
+- **lwIP** (`config/lwipopts.h`) follows too: `MEMP_NUM_TCP_PCB` counts the sessions, as many
+  connections opening and those being refused, two more for each session; `MEM_SIZE` counts
+  the sessions' outgoing data, and the share of connections that haven't logged in comes out
   of the same heap. The listen backlog is the session count.
 - **What doesn't grow with the sessions:** the SFTP handles (10, and 6 directories at 2 a
   session), the files and handles of §4, the background jobs (6) and their held output (16 KB),
-  the logger's one rate for all shells, `ping`'s five runs ("a shell each and a Lua").
+  the logger's one rate for all shells.
 - **Chosen for three:** the Plus 2 W's default for a script's memory in SRAM
   (`core/memlimit.h`), and `tests/test_ssh_login.c`'s three slots.
 - **What follows by itself:** the main loop's wake bits (eight) and the users' share (all but
@@ -247,8 +256,9 @@ drawn from the lanes by the seed. No figure of §4 is written into it but the tw
   part of the card fill are typed there too.
 - **Every session users may hold has a worker in it,** from lanes 1 to 5 and 8, changed every
   few minutes. With today's three sessions that is two workers at a time; an image with six
-  runs five, say two file churns, two SFTP transfers and an interactive one, with nothing
-  changed in the harness.
+  runs five, say two file churns, two SFTP transfers and an interactive one. Where SFTP has
+  places of its own (the Plus 2 W's 2), its lane fills those and the others take turns in the
+  shells'.
 - **Work goes on after its worker has left,** which is how more runs than there are sessions.
   A worker starts long work in the background, as many jobs as a shell and the board allow,
   with their output sent to files (a job waits once its 4 KB of held output is full), and drops
@@ -314,9 +324,9 @@ Fragmentation comes from blocks of different sizes and lifetimes being taken and
 changing order. So at level 3 the lanes come and go, each on its own period, with the seed
 deciding who leaves and who arrives next:
 
-- **large blocks that come and go:** a shell (about 27 KB), an SFTP session (35 KB, 73 KB while
-  it transfers), a TLS connection (it starts only with 64 KB free, and wants 29 to 41 KB of it
-  in one block for its two buffers), core 1's stack (32 KB, kept for 30 s after a script ends),
+- **large blocks that come and go:** a shell (about 27 KB), an SFTP session (35 KB; while it
+  transfers 73 KB, on a Plus 2 W 23 KB), a TLS connection (it starts only with 64 KB free, and
+  wants 29 to 41 KB of it in one block for its two buffers), core 1's stack (32 KB, kept for 30 s after a script ends),
   `tar`'s and gzip's buffers;
 - **small blocks that stay between them:** `cron` entries added and removed, a detached shell
   with its 4 KB of kept output, an unanswered `mail send` question (8 KB), chat's messages,

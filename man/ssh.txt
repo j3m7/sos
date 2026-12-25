@@ -108,19 +108,22 @@ THE SERVER
     trusted key. Only public-key login is accepted, with one of the keys 'key
     list' shows, and the login name must be a user ('user') the key is listed
     for: a name that is no user and an unlisted key are both refused with
-    'Permission denied'. Up to 3
-    sessions at once, of which ordinary users hold at most 2: the last is
-    kept for root, and a user who logs in when two are held is refused like
-    a failed login, with the reason in the log (root's own sessions do not
-    count against that limit). A user the board has no credential record
-    for is refused too (the board needs a restart). A connection has 30
-    s to log in (5 s once another has been refused because every session was
-    busy). When every session is in use, a new connection takes the
-    place of one that hasn't logged in after 2 s (5 s if it has offered a
-    listed key, time for a passphrase); logged-in sessions are never ended for
-    one. An address whose connections end without a login 30 times within a
-    minute (15 while every session is in use) is refused
-    until it has stayed away for a minute.
+    'Permission denied'. Up to 3 sessions at once, of which ordinary users
+    hold at most 2: the last is kept for root, and a user who logs in when
+    two are held is refused like a failed login, with the reason in the
+    log (root's own sessions do not count against that limit). On a Pico
+    Plus 2 W up to 6: 4 shells, of which ordinary users hold at most 3,
+    and 2 SFTP sessions, root's among them. A shell too many is told so
+    and closed; for SFTP the client says "subsystem request failed". A
+    user the board has no credential record for is refused too (the board
+    needs a restart). A connection has 30 s to log in (5 s once another
+    has been refused because every session was busy). When every session
+    is in use, a new connection takes the place of one that hasn't logged
+    in after 2 s (5 s if it has offered a listed key, time for a
+    passphrase); logged-in sessions are never ended for one. An address
+    whose connections end without a login 30 times within a minute (15
+    while every session is in use) is refused until it has stayed away for
+    a minute.
 
     The Ed25519 host key is made when the board is first set up and sealed in
     flash for the board's owner: erasing the configuration ('config reset',

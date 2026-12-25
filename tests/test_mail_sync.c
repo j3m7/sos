@@ -44,6 +44,10 @@ static unsigned backfill;                               // opts.backfill (0: no 
 static uint32_t backfill_ms;                            // opts.backfill_ms (0: the default)
 static uint32_t step_ms;                                // sync_once: the clock moves this a step
 static int stop_at_step = -1;                           // mail_sync_stop() after that step
+// When the sync has renamed that many files (0: never): Ctrl-C, the link gone, or the clock
+// moved past the time limit `time_limit_ms` (0: no limit).
+static unsigned stop_at_renamed, close_at_renamed, late_at_renamed;
+static uint32_t time_limit_ms;
 static int last_steps;                                  // steps the last sync took
 static int save_now_at_step = -1;   // Ctrl-C as mail_cmd does it: mail_sync_save_now() then end
 static int gen_at_step = -1;        // the card's generation moves after that step
@@ -158,6 +162,7 @@ static void sync_begin(void) {
         .clock_us = with_clock ? tick_clock : NULL,
         .card_gen = with_gen ? fake_gen : NULL, .gen = gen_begun, .backfill = backfill,
         .backfill_ms = backfill_ms,
+        .deadline = time_limit_ms != 0, .deadline_ms = now + time_limit_ms,
     };
     CHECK(mail_sync_start(y, &sess, &o));
 }
@@ -183,6 +188,17 @@ static mail_sync_result_t sync_once(bool stop_after_first) {
             mail_sync_stop(y);
         if (i == stop_at_step)
             mail_sync_stop(y);
+        unsigned renamed = mail_sync_stats(y)->renamed;
+        if (renamed && renamed == stop_at_renamed)
+            mail_sync_stop(y);
+        if (renamed && renamed == close_at_renamed) {
+            srv.in_pos = srv.in_len;
+            srv.closed = true;
+        }
+        if (renamed && renamed == late_at_renamed) {
+            now += time_limit_ms;
+            late_at_renamed = 0;
+        }
         last_steps = i + 1;
         if (i == gen_at_step)
             gen_now++;
@@ -308,6 +324,8 @@ static void fresh_card(void) {
     backfill = 0;
     backfill_ms = step_ms = 0;
     stop_at_step = save_now_at_step = gen_at_step = -1;
+    stop_at_renamed = close_at_renamed = late_at_renamed = 0;
+    time_limit_ms = 0;
     who = &FS_USER;
     probe_unmount = false;
     unmount_refused = unmount_landed = unmount_unsaved = 0;
@@ -327,7 +345,6 @@ TEST(a_first_sync_and_the_next) {
     CHECK_EQ(loaded.n, 3);
     CHECK_EQ(loaded.uidvalidity, 1000);
     CHECK_EQ(loaded.uidnext, 13);
-    CHECK_EQ(loaded.r[0].name_flags, IMAP_FLAG_SEEN);
     // The file holds the message as sent.
     char name[64], p[128];
     mail_maildir_name(11, 1000, 0, name, sizeof(name));
@@ -337,18 +354,20 @@ TEST(a_first_sync_and_the_next) {
     CHECK(card_read(p, got, sizeof(got) - 1, &n));
     CHECK(!strcmp(got, srv.msgs[1].text));
 
-    // Next: 11 gone on the server, 13 new, 10 now flagged (its file keeps its name).
+    // Next: 11 gone on the server, 13 new, 10 now flagged (its file is renamed to its flags).
     drop(11);
     add(13, 0, "four");
     srv.msgs[0].flags |= IMAP_FLAG_FLAGGED;
     CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);
     CHECK_EQ(mail_sync_stats(y)->downloaded, 1);
     CHECK_EQ(mail_sync_stats(y)->removed, 1);
-    CHECK(!on_card(11, 0) && on_card(13, 0) && on_card(10, IMAP_FLAG_SEEN));
+    CHECK(!on_card(11, 0) && on_card(13, 0));
+    CHECK(on_card(10, IMAP_FLAG_SEEN | IMAP_FLAG_FLAGGED) && !on_card(10, IMAP_FLAG_SEEN));
+    CHECK_EQ(mail_sync_stats(y)->renamed, 1);
+    CHECK_EQ(files_in_sub("/cur"), 3);
     CHECK(load());
     CHECK_EQ(loaded.n, 3);
     CHECK_EQ(loaded.r[0].flags, IMAP_FLAG_SEEN | IMAP_FLAG_FLAGGED);
-    CHECK_EQ(loaded.r[0].name_flags, IMAP_FLAG_SEEN);
 
     // Nothing new: nothing downloaded.
     CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);
@@ -449,8 +468,8 @@ static bool files_are_their_messages(void) {
         char want[4096], got[4096], name[MAIL_FILE_NAME_MAX + 1], p[160];
         size_t n = 0;
         const char *body = fake_imap_body(&srv, k, want, &n);
-        mail_maildir_name(loaded.r[i].uid, loaded.uidvalidity, loaded.r[i].name_flags, name,
-                          sizeof(name));
+        mail_maildir_name(loaded.r[i].uid, loaded.uidvalidity,
+                          mail_rec_name_flags(&loaded.r[i]), name, sizeof(name));
         snprintf(p, sizeof(p), "%s/cur/%s", maildir, name);
         size_t len = 0;
         if (!card_read(p, got, sizeof(got), &len))
@@ -993,8 +1012,8 @@ static bool records_have_files(void) {
         char name[MAIL_FILE_NAME_MAX + 1], p[160];
         if (!(loaded.r[i].state & MAIL_REC_STORED))
             continue;
-        mail_maildir_name(loaded.r[i].uid, loaded.uidvalidity, loaded.r[i].name_flags, name,
-                          sizeof(name));
+        mail_maildir_name(loaded.r[i].uid, loaded.uidvalidity,
+                          mail_rec_name_flags(&loaded.r[i]), name, sizeof(name));
         snprintf(p, sizeof(p), "%s/cur/%s", maildir, name);
         if (!exists(p))
             return false;
@@ -1190,7 +1209,7 @@ static void remove_file_of(uint32_t uid) {
     const mail_rec_t *r = mail_fstate_find(&loaded, uid);
     CHECK(r != NULL);
     char name[64], p[160];
-    mail_maildir_name(uid, loaded.uidvalidity, r ? r->name_flags : 0, name, sizeof(name));
+    mail_maildir_name(uid, loaded.uidvalidity, r ? mail_rec_name_flags(r) : 0, name, sizeof(name));
     snprintf(p, sizeof(p), "%s/cur/%s", maildir, name);
     CHECK(card_rm(p));
 }
@@ -1298,27 +1317,89 @@ TEST(an_unreliable_listing_still_refreshes_flags) {
           (mail_fstate_find(&loaded, 3)->flags & IMAP_FLAG_SEEN));
 }
 
-// A file renamed to other flags (a Maildir client, 2d, SFTP) before its state was saved is the
-// only copy: adopted, not deleted. A second copy next to the record's own file is deleted.
-TEST(a_renamed_file_is_adopted_and_a_duplicate_deleted) {
+// A file under other flags than its record's (a Maildir client's or an SFTP rename, a rename of
+// ours left undone) is its message's only copy: kept, and renamed to its record's name, since the
+// state is the truth. A second copy next to the record's own file is deleted.
+TEST(a_renamed_file_is_kept_under_its_records_name_and_a_duplicate_deleted) {
     fresh_card();
     add(1, 0, "a");
     CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);
-    char from[160], to[160];
-    snprintf(from, sizeof(from), "%s/cur/1.1000.sos;2,", maildir);
-    snprintf(to, sizeof(to), "%s/cur/1.1000.sos;2,S", maildir);
-    CHECK(card_mv(from, to));                 // read elsewhere: renamed with S
+    char own[160], other[160];
+    snprintf(own, sizeof(own), "%s/cur/1.1000.sos:2,", maildir);
+    snprintf(other, sizeof(other), "%s/cur/1.1000.sos:2,S", maildir);
+    CHECK(card_mv(own, other));               // read elsewhere: renamed with S
+    srv.log_len = 0;
     CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);
-    CHECK_EQ(mail_sync_stats(y)->adopted, 1);
+    CHECK_EQ(mail_sync_stats(y)->renamed, 1);
     CHECK_EQ(mail_sync_stats(y)->cleaned, 0);
-    CHECK(exists(to));                                  // kept
-    CHECK(load() && loaded.r[0].name_flags == IMAP_FLAG_SEEN);
+    CHECK_EQ(mail_sync_stats(y)->downloaded, 0);        // kept, not fetched again
+    CHECK(exists(own) && !exists(other));
+    CHECK(load() && loaded.r[0].flags == 0 && loaded.r[0].pending == 0);
+    CHECK(!strstr(srv.log, "STORE"));                   // the rename is no flag change here
     CHECK(records_have_files());
-    // A copy under the old name next to it (the record's file now has S): deleted.
-    CHECK(card_write(from, "", 0, false));
+    // A copy under other flags next to the record's own file: deleted.
+    CHECK(card_write(other, "", 0, false));
     CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);
     CHECK_EQ(mail_sync_stats(y)->cleaned, 1);
-    CHECK(!exists(from) && exists(to));
+    CHECK_EQ(mail_sync_stats(y)->renamed, 0);
+    CHECK(exists(own) && !exists(other));
+}
+
+// Flags changed on the server: each stored message's file is renamed to them, one a step, and the
+// state follows. A rename that fails leaves the file where it was, still found, and the next
+// sync's reconcile pass renames it.
+TEST(changed_flags_rename_the_files) {
+    fresh_card();
+    for (uint32_t u = 1; u <= 6; u++)
+        add(u, u == 6 ? IMAP_FLAG_SEEN : 0, "m");
+    CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);
+    CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);         // nothing new: its steps to compare with
+    int steps = last_steps;
+    for (unsigned i = 0; i < 4; i++)                    // 1 to 4 read elsewhere
+        srv.msgs[i].flags = IMAP_FLAG_SEEN;
+    srv.msgs[5].flags = IMAP_FLAG_FLAGGED;              // 6: no longer seen, flagged
+    unsigned renames = fs_mem_calls(FS_MEM_RENAME);
+    fs_mem_fail(FS_MEM_RENAME, 2, FS_IO);               // the second one's
+    CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);
+    CHECK_EQ(mail_sync_stats(y)->renamed, 5);           // four at the listing, one by the reconcile
+    // A step each. Over ext4 the pass may meet the file it renamed again under its new name
+    // (a listing in hash order): one more step, and nothing done in it.
+    CHECK(last_steps >= steps + 5 && last_steps <= steps + 6);
+    // Five at the listing (one refused), that one again in the reconcile pass, and the state's:
+    // the renames ask for no save of their own.
+    CHECK_EQ(fs_mem_calls(FS_MEM_RENAME) - renames, 5 + 1 + 1);
+    for (uint32_t u = 1; u <= 4; u++)
+        CHECK(on_card(u, IMAP_FLAG_SEEN) && !on_card(u, 0));
+    CHECK(on_card(5, 0) && on_card(6, IMAP_FLAG_FLAGGED) && !on_card(6, IMAP_FLAG_SEEN));
+    CHECK_EQ(files_in_sub("/cur"), 6);
+    CHECK(records_have_files() && files_are_their_messages());
+    renames = fs_mem_calls(FS_MEM_RENAME);
+    CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);         // nothing changed: nothing renamed
+    CHECK_EQ(mail_sync_stats(y)->renamed, 0);
+    CHECK_EQ(fs_mem_calls(FS_MEM_RENAME) - renames, 1); // the state's
+}
+
+static unsigned refuse_store(void *arg, const char *cmd) {
+    (void)arg;
+    return !strcmp(cmd, "UID STORE") ? FAKE_REFUSE : 0;
+}
+
+// A local change not yet sent is in the name too: flags changed on the server meanwhile rename
+// the file to both.
+TEST(a_file_is_named_by_the_servers_flags_and_the_change_not_yet_sent) {
+    fresh_card();
+    add(1, 0, "a");
+    CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);
+    CHECK(load());
+    loaded.r[0].pending = (uint16_t)(IMAP_FLAG_SEEN | (IMAP_FLAG_SEEN << 8));  // \Seen, to set
+    save_loaded();                                      // saved, cut before its rename
+    srv.msgs[0].flags = IMAP_FLAG_FLAGGED;              // flagged elsewhere
+    srv.choose = refuse_store;                          // and the change stays waiting
+    CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);
+    srv.choose = NULL;
+    CHECK(load() && loaded.r[0].pending == 0x0101 && loaded.r[0].flags == IMAP_FLAG_FLAGGED);
+    CHECK(on_card(1, IMAP_FLAG_SEEN | IMAP_FLAG_FLAGGED));
+    CHECK_EQ(files_in_sub("/cur"), 1);
 }
 
 // #433: the data goes to the card in 4 KB blocks; messages across and exactly on a block edge
@@ -1376,8 +1457,8 @@ TEST(a_renamed_file_and_a_lost_state) {
     cap = 3;
     CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);
     char from[160], to[160];
-    snprintf(from, sizeof(from), "%s/cur/1.1000.sos;2,", maildir);
-    snprintf(to, sizeof(to), "%s/cur/1.1000.sos;2,D", maildir);
+    snprintf(from, sizeof(from), "%s/cur/1.1000.sos:2,", maildir);
+    snprintf(to, sizeof(to), "%s/cur/1.1000.sos:2,D", maildir);
     CHECK(card_mv(from, to));
     card_rm(STATE);
     CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);
@@ -1476,6 +1557,266 @@ TEST(an_unreadable_state_fails_the_folder) {
     CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);
     CHECK(load());
     CHECK_EQ(loaded.n, 3);
+}
+
+// Everything under `dir`, as one number: each entry's path, kind, size and bytes, whatever the
+// order the directory gives them in. `*n` counts the entries.
+static uint64_t tree_sum(const char *dir, unsigned *n) {
+    static uint8_t data[FAKE_IMAP_TEXT_MAX + MAIL_STATE_FILE_MAX];
+    fs_dir_t d;
+    fs_stat_t st;
+    uint64_t sum = 0;
+    if (fs_opendir(&d, &FS_SYSTEM, dir) != FS_OK)
+        return 0;
+    while (fs_readdir(&d, &st) == FS_OK && st.name[0]) {
+        char p[320];
+        snprintf(p, sizeof(p), "%s/%s", dir, st.name);
+        uint64_t h = 1469598103934665603ull;
+        for (const char *c = p; *c; c++)
+            h = (h ^ (uint8_t)*c) * 1099511628211ull;
+        h = (h ^ st.kind) * 1099511628211ull;
+        (*n)++;
+        if (st.kind == FS_KIND_DIR) {
+            h += tree_sum(p, n);
+        } else {
+            size_t got = 0;
+            CHECK(card_read(p, data, sizeof(data), &got));
+            for (size_t i = 0; i < got; i++)
+                h = (h ^ data[i]) * 1099511628211ull;
+            h = (h ^ got) * 1099511628211ull;
+        }
+        sum += h;
+    }
+    fs_closedir(&d);
+    return sum;
+}
+
+// A leftover of a cut download in tmp/ and no new/: what a sync's first steps would remove and
+// make (step_clean, step_dirs), so a folder that is refused must show both as they were.
+static void untidy_folder(void) {
+    char p[160];
+    snprintf(p, sizeof(p), "%s/tmp/batch.part", maildir);
+    CHECK(card_write(p, "half", 4, false));
+    snprintf(p, sizeof(p), "%s/new", maildir);
+    CHECK(card_rm(p));
+}
+
+// A state of another version of SOS is not a broken state: the folder fails and is not started
+// again. The form before #1230 is an older SOS's, any other "SOSMST" another version's. The
+// whole tree stays as it is (the state's bytes, the files, a leftover in tmp/, a missing new/),
+// and the server isn't asked about the folder at all, whatever the state had waiting and
+// whatever the server has dropped since. The same when the state is larger than the account
+// keeps (the trimmed load).
+TEST(an_older_state_fails_the_folder_and_is_left_alone) {
+    fresh_card();
+    for (uint32_t u = 1; u <= 6; u++)
+        add(u, 0, "m");
+    cap = 8;
+    CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);
+    CHECK(load() && loaded.n == 6);
+    loaded.r[0].pending = IMAP_FLAG_SEEN | IMAP_FLAG_SEEN << 8;     // a flag change waiting
+    loaded.r[1].state = MAIL_REC_DELETE;                            // and a delete
+    save_loaded();
+    static uint8_t was[MAIL_STATE_FILE_MAX];
+    size_t n_was = 0;
+    CHECK(card_read(STATE, was, sizeof(was), &n_was));
+    untidy_folder();
+    drop(3);                                // gone on the server: its file would be removed
+    add(7, 0, "new");
+    static const char *const form[] = {"SOSMST1\n", "SOSMST3\n"};
+    static const char *const words[] = {"stored by an older SOS", "another version of SOS"};
+    for (int pass = 0; pass < 4; pass++) {
+        memcpy(was, form[pass / 2], 8);
+        CHECK(card_write(STATE, was, n_was, false));
+        unsigned n_before = 0, n_after = 0;
+        uint64_t before = tree_sum("/var/mail", &n_before);
+        cap = pass % 2 ? 4 : 8;             // 4: fewer than the state holds
+        srv.log_len = 0;
+        srv.log[0] = '\0';
+        CHECK_EQ(sync_once(false), MAIL_SYNC_FAILED);
+        CHECK(strstr(mail_sync_error(y), words[pass / 2]) != NULL);
+        CHECK(tree_sum("/var/mail", &n_after) == before);
+        CHECK(n_before == n_after && n_before >= 6 + 4);
+        CHECK_EQ(files_in_sub("/cur"), 6u);
+        CHECK_EQ(files_in_sub("/tmp"), 1u);
+        CHECK(on_card(3, 0) && !on_card(7, 0));
+        CHECK(!strstr(srv.log, "EXAMINE") && !strstr(srv.log, "SELECT") &&
+              !strstr(srv.log, "STORE") && !strstr(srv.log, "EXPUNGE") &&
+              !strstr(srv.log, "APPEND") && !strstr(srv.log, "MOVE") && !strstr(srv.log, "COPY"));
+    }
+    cap = 8;
+}
+
+// The files of cur/, renamed from this form's names to those of before #1230 (";2," for ":2,").
+static unsigned names_as_before(void) {
+    fs_dir_t d;
+    static fs_stat_t st;
+    static char names[16][MAIL_FILE_NAME_MAX + 1];
+    char dir[160], from[1024], to[1024];            // room for any name (the Fortify build asks)
+    unsigned n = 0;
+    snprintf(dir, sizeof(dir), "%s/cur", maildir);
+    if (fs_opendir(&d, &FS_SYSTEM, dir) != FS_OK)
+        return 0;
+    while (n < 16 && fs_readdir(&d, &st) == FS_OK && st.name[0])
+        if (strstr(st.name, ".sos:2,") && strlen(st.name) < sizeof(names[0]))
+            strcpy(names[n++], st.name);
+    fs_closedir(&d);
+    for (unsigned i = 0; i < n; i++) {
+        snprintf(from, sizeof(from), "%s/%s", dir, names[i]);
+        snprintf(to, sizeof(to), "%s/%s", dir, names[i]);
+        *strstr(to, ".sos:2,") = '\0';
+        snprintf(to + strlen(to), sizeof(to) - strlen(to), ".sos;2,%s",
+                 strstr(names[i], ":2,") + 3);
+        CHECK(card_mv(from, to));
+    }
+    return n;
+}
+
+// An older SOS's files whose state is gone (its directory removed, say): still its mail. The
+// folder is refused before anything is made, removed or asked of the server: no state is
+// written, no message fetched again beside files that nothing would ever remove. The look goes
+// past other people's files, one a step.
+TEST(old_names_without_a_state_are_refused_and_left_alone) {
+    fresh_card();
+    for (uint32_t u = 1; u <= 4; u++)
+        add(u, u == 2 ? IMAP_FLAG_SEEN : 0, "m");
+    CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);
+    int plain = last_steps;
+    CHECK_EQ(names_as_before(), 4u);
+    char p[160];
+    for (int pass = 0; pass < 3; pass++) {
+        if (pass == 0) {
+            CHECK(card_rm(STATE));
+            untidy_folder();
+        }
+        if (pass == 1)
+            CHECK(card_write(STATE, "", 0, false));     // a state that is no state: the same
+        if (pass == 2) {
+            CHECK(card_rm(STATE));
+            snprintf(p, sizeof(p), "%s/cur/notes.txt", maildir);
+            CHECK(card_write(p, "mine", 4, false));     // someone's own files among them
+            snprintf(p, sizeof(p), "%s/cur/1700000000.M1P1.host;2,S", maildir);
+            CHECK(card_write(p, "other", 5, false));
+        }
+        unsigned n_before = 0, n_after = 0;
+        uint64_t before = tree_sum("/var/mail", &n_before);
+        srv.log_len = 0;
+        srv.log[0] = '\0';
+        CHECK_EQ(sync_once(false), MAIL_SYNC_FAILED);
+        CHECK(!strcmp(mail_sync_error(y), MAIL_OLD_STATE));
+        CHECK(last_steps < plain);
+        CHECK(tree_sum("/var/mail", &n_after) == before && n_after == n_before);
+        CHECK_EQ(files_in_sub("/tmp"), 1u);
+        CHECK(!strstr(srv.log, "EXAMINE") && !strstr(srv.log, "SELECT") &&
+              !strstr(srv.log, "FETCH"));
+    }
+    CHECK(!exists(STATE));
+}
+
+// This form's files with no state are a first sync cut before its first save (or a state lost):
+// the sync goes on and adopts them. So does a folder with only someone's own files in cur/, a
+// name of another program's with ';' among them: neither is an older SOS's mail.
+TEST(new_names_or_foreign_ones_without_a_state_are_synced) {
+    fresh_card();
+    for (uint32_t u = 1; u <= 4; u++)
+        add(u, 0, "m");
+    CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);
+    CHECK(card_rm(STATE));
+    srv.log_len = 0;
+    CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);
+    CHECK_EQ(mail_sync_stats(y)->downloaded, 0);        // adopted by name
+    CHECK(load() && loaded.n == 4 && records_have_files());
+    CHECK_EQ(files_in_sub("/cur"), 4u);
+
+    fresh_card();
+    add(1, 0, "m");
+    char p[160];
+    CHECK(fs_mkdir(&FS_SYSTEM, "/var/mail/work") == FS_OK);
+    snprintf(p, sizeof(p), "%s/cur", maildir);
+    CHECK(fs_mkdir(&FS_SYSTEM, p) == FS_OK);
+    own_paths(who->uid, "/var/mail/work", p, NULL);
+    snprintf(p, sizeof(p), "%s/cur/notes.txt", maildir);
+    CHECK(card_write(p, "mine", 4, false));
+    snprintf(p, sizeof(p), "%s/cur/1700000000.M1P1.host;2,S", maildir);
+    CHECK(card_write(p, "other", 5, false));
+    snprintf(p, sizeof(p), "%s/cur/1.1000.sos;2,X", maildir);   // no flags SOS ever wrote
+    CHECK(card_write(p, "odd", 3, false));
+    CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);
+    CHECK_EQ(mail_sync_stats(y)->downloaded, 1);
+    CHECK_EQ(files_in_sub("/cur"), 4u);                 // the three left alone, and the message
+    CHECK(on_card(1, 0) && exists(p));
+}
+
+// Every STORED record's file is under exactly the name its record gives, and cur/ holds no
+// other file.
+static bool records_name_their_files(void) {
+    unsigned stored = 0;
+    if (!load())
+        return false;
+    for (uint32_t i = 0; i < loaded.n; i++) {
+        if (!(loaded.r[i].state & MAIL_REC_STORED))
+            continue;
+        stored++;
+        if (!on_card(loaded.r[i].uid, mail_rec_name_flags(&loaded.r[i])))
+            return false;
+    }
+    return files_in_sub("/cur") == stored;
+}
+
+// The listing's renames don't run ahead of the saved state: Ctrl-C, the time limit, or the
+// link gone between two of them, or during the downloads after them, leaves every record
+// naming its file. Only a power cut can part them (the sweeps). The next sync finishes.
+TEST(a_sync_cut_at_the_listings_renames_leaves_every_record_naming_its_file) {
+    for (int how = 0; how < 5; how++) {
+        // All but one of the folder's messages are read elsewhere. In the last case that is
+        // enough renames for the periodic save, which then comes before the link goes: the
+        // failure has nothing left to save, and doesn't save again.
+        const unsigned old = how == 4 ? MAIL_SYNC_SAVE_EVERY + 1 : 5, read = old - 1;
+        const bool in_download = how >= 3;
+        fresh_card();
+        for (uint32_t u = 1; u <= old; u++)
+            add(u, 0, "m");
+        CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);
+        for (unsigned i = 0; i < read; i++)
+            srv.msgs[i].flags = IMAP_FLAG_SEEN;
+        add(old + 1, 0, "new");
+        unsigned drop_it = FAKE_DROP;
+        time_limit_ms = how == 2 ? 600000 : 0;
+        switch (how) {
+        case 0: stop_at_renamed = 2; break;             // Ctrl-C after the second rename
+        case 1: close_at_renamed = 2; break;            // the link gone there
+        case 2: late_at_renamed = 2; break;             // the time limit there
+        default:                                        // the link gone during the download
+            srv.choose = only_uid_cmds;
+            srv.choose_arg = &drop_it;
+            break;
+        }
+        unsigned renames = fs_mem_calls(FS_MEM_RENAME);
+        mail_sync_result_t r = sync_once(false);
+        srv.choose = NULL;
+        stop_at_renamed = close_at_renamed = late_at_renamed = 0;
+        time_limit_ms = 0;
+        const unsigned renamed = in_download ? read : 2;
+        // The files renamed, and the state's save: once.
+        CHECK_EQ(fs_mem_calls(FS_MEM_RENAME) - renames, renamed + 1u);
+        const mail_sync_stats_t *st = mail_sync_stats(y);
+        CHECK_EQ(r, how == 1 || in_download ? MAIL_SYNC_FAILED : MAIL_SYNC_DONE);
+        CHECK_EQ(st->renamed, renamed);
+        if (how == 0 || how == 2) {
+            CHECK(st->stopped);
+            CHECK(!strcmp(st->stop_why, how == 0 ? "stopped" : MAIL_SYNC_DEADLINE_WHY));
+        }
+        CHECK(records_name_their_files());
+        unsigned seen = 0;
+        for (uint32_t i = 0; i < loaded.n; i++)
+            seen += (loaded.r[i].flags & IMAP_FLAG_SEEN) != 0;
+        CHECK_EQ(seen, renamed);
+        CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);     // and the next one finishes
+        CHECK_EQ(mail_sync_stats(y)->renamed, read - renamed);
+        CHECK(records_name_their_files() && loaded.n == old + 1);
+        for (uint32_t u = 1; u <= read; u++)
+            CHECK(on_card(u, IMAP_FLAG_SEEN));
+    }
 }
 
 // The sync's open download and the directory it walks hold the files layer (#849); a cancel
@@ -1690,13 +2031,27 @@ TEST(other_files_are_left_alone) {
 #define IDX_NEW "/var/mail/_state/work/INBOX.idx.new"
 
 // The summary `mail list` makes of record r's file: its first 16 KB through the scan.
-static bool summary_of_file(const mail_rec_t *r, mail_summary_t *out) {
+// A record's file read: under the name its flags give or, when a sync was cut between a rename
+// and the state's save, under other flags (as mail_rec_file() finds it). The record's own name
+// is read at once; the others are looked for only when it isn't there. False if there is none.
+static bool rec_read(const mail_rec_t *r, char *buf, size_t room, size_t *got) {
     char name[MAIL_FILE_NAME_MAX + 1], p[160];
+    unsigned own = mail_rec_name_flags(r);
+    for (unsigned k = 0; k <= 32; k++) {
+        if (k && k - 1 == own)
+            continue;
+        mail_maildir_name(r->uid, loaded.uidvalidity, k ? k - 1 : own, name, sizeof(name));
+        snprintf(p, sizeof(p), "%s/cur/%s", maildir, name);
+        if ((k == 0 || exists(p)) && card_read(p, buf, room, got))
+            return true;
+    }
+    return false;
+}
+
+static bool summary_of_file(const mail_rec_t *r, mail_summary_t *out) {
     static char buf[MAIL_HDR_WINDOW];
-    mail_maildir_name(r->uid, loaded.uidvalidity, r->name_flags, name, sizeof(name));
-    snprintf(p, sizeof(p), "%s/cur/%s", maildir, name);
     size_t got = 0;
-    if (!card_read(p, buf, sizeof(buf), &got))
+    if (!rec_read(r, buf, sizeof(buf), &got))
         return false;
     mail_hdr_scan_t s;
     mail_hdr_scan_init(&s);
@@ -1714,11 +2069,8 @@ static bool skip_damaged;
 
 static bool file_is_message(const mail_rec_t *m) {
     static char buf[FAKE_IMAP_TEXT_MAX + 1];
-    char name[MAIL_FILE_NAME_MAX + 1], p[160];
-    mail_maildir_name(m->uid, loaded.uidvalidity, m->name_flags, name, sizeof(name));
-    snprintf(p, sizeof(p), "%s/cur/%s", maildir, name);
     size_t got = 0;
-    if (!card_read(p, buf, sizeof(buf) - 1, &got))
+    if (!rec_read(m, buf, sizeof(buf) - 1, &got))
         return false;
     for (unsigned i = 0; i < srv.n; i++)
         if (srv.msgs[i].uid == m->uid)
@@ -1821,7 +2173,7 @@ TEST(the_index_keeps_what_waits_to_be_sent) {
         CHECK(load());
         mail_rec_t *m = mail_fstate_find(&loaded, 2);
         char name[MAIL_FILE_NAME_MAX + 1], p[160];
-        mail_maildir_name(2, loaded.uidvalidity, m->name_flags, name, sizeof(name));
+        mail_maildir_name(2, loaded.uidvalidity, mail_rec_name_flags(m), name, sizeof(name));
         snprintf(p, sizeof(p), "%s/cur/%s", maildir, name);
         CHECK_EQ(fs_remove(&FS_SYSTEM, p), FS_OK);
         m->state = waits[k];                            // no Trash and no targets: it can't be sent
@@ -1893,7 +2245,7 @@ TEST(the_backfill_completes_the_index) {
     CHECK(card_rm(IDX));
     CHECK(load());
     char name[MAIL_FILE_NAME_MAX + 1], p[160];
-    mail_maildir_name(loaded.r[2].uid, loaded.uidvalidity, loaded.r[2].name_flags, name,
+    mail_maildir_name(loaded.r[2].uid, loaded.uidvalidity, mail_rec_name_flags(&loaded.r[2]), name,
                       sizeof(name));
     snprintf(p, sizeof(p), "%s/cur/%s", maildir, name);
     put_file(p, "", 0);
@@ -2107,13 +2459,67 @@ TEST(the_backfill_runs_for_its_time) {
 
 // --- the index through power cuts and the real Ctrl-C (#1098 review) -----------------------------
 
+// The messages a scenario had stored before the sync under test: UIDs 1 to ix_before.
+static uint32_t ix_before;
+
 // A scenario on a fresh card, ready for the sync under test.
 static void ix_setup_plain(void) {
     fresh_card();
     add_n(1, 23);
+    ix_before = 0;
 }
 
-// Backfill and merge: a .idx with the oldest 4 of 15, and 3 new messages.
+// Each of those messages has its one file: under the flags it was stored with (none) or under
+// the server's now, which the sync under test renames it to (a rename leaves one or the other,
+// never both and never neither), and a file that is renamed is whole. `exact`: under the
+// server's, as a complete sync leaves it. One walk of cur/ for the names (no look-up for each),
+// and the renamed files read back.
+static bool ix_old_files(bool exact) {
+    static char buf[FAKE_IMAP_TEXT_MAX + 1];
+    static fs_stat_t st;
+    enum { MOST = 32 };
+    unsigned files[MOST + 1] = {0};
+    bool renamed[MOST + 1] = {false};
+    char name[MAIL_FILE_NAME_MAX + 1], p[160];
+    fs_dir_t d;
+    if (ix_before == 0)
+        return true;
+    if (ix_before > MOST)
+        return false;
+    snprintf(p, sizeof(p), "%s/cur", maildir);
+    if (fs_opendir(&d, &FS_SYSTEM, p) != FS_OK)
+        return false;
+    while (fs_readdir_name(&d, &st) == FS_OK && st.name[0]) {
+        uint32_t uid, uv;
+        if (!mail_maildir_parse(st.name, &uid, &uv) || uid > ix_before)
+            continue;
+        unsigned want = srv.msgs[uid - 1].flags & 0x1f;
+        files[uid]++;
+        mail_maildir_name(uid, uv, want, name, sizeof(name));
+        renamed[uid] = !strcmp(st.name, name);
+        mail_maildir_name(uid, uv, 0, name, sizeof(name));
+        if (uv != srv.uidvalidity || (!renamed[uid] && strcmp(st.name, name) != 0))
+            files[uid] = MOST;                          // under flags it never had
+    }
+    fs_closedir(&d);
+    for (uint32_t u = 1; u <= ix_before; u++) {
+        unsigned want = srv.msgs[u - 1].flags & 0x1f;
+        if (srv.msgs[u - 1].uid != u || files[u] != 1 || (exact && !renamed[u]))
+            return false;
+        if (!want)
+            continue;                                   // not renamed: the sweep reads it elsewhere
+        size_t got = 0;
+        mail_maildir_name(u, srv.uidvalidity, renamed[u] ? want : 0, name, sizeof(name));
+        snprintf(p, sizeof(p), "%s/cur/%s", maildir, name);
+        if (!card_read(p, buf, sizeof(buf) - 1, &got) || got != strlen(srv.msgs[u - 1].text) ||
+            memcmp(buf, srv.msgs[u - 1].text, got) != 0)
+            return false;
+    }
+    return true;
+}
+
+// Backfill and merge: a .idx with the oldest 4 of 15, and 3 new messages. Two of the 15 were read
+// or flagged elsewhere since, so the sync under test renames their files (#1230).
 static void ix_setup_backfill(void) {
     static uint8_t keep[MAIL_INDEX_HEADER + 15 * MAIL_INDEX_RECORD];
     fresh_card();
@@ -2126,6 +2532,9 @@ static void ix_setup_backfill(void) {
     memcpy(keep, h, sizeof(h));
     put_file(IDX, keep, MAIL_INDEX_HEADER + 4 * MAIL_INDEX_RECORD);
     add_n(16, 3);
+    srv.msgs[4].flags = IMAP_FLAG_SEEN;                         // UID 5
+    srv.msgs[8].flags = IMAP_FLAG_SEEN | IMAP_FLAG_FLAGGED;     // UID 9
+    ix_before = 15;
 }
 
 #ifdef SOS_EXT4_TWIN_TEST
@@ -2146,6 +2555,7 @@ static void ix_setup_stale_new(void) {
     memcpy(b, h, sizeof(h));
     put_file(IDX_NEW, b, got);
     CHECK(card_rm(IDX) && card_rm(STATE));
+    ix_before = 0;
     srv.uidvalidity = 3000;
     srv.n = 0;
     char subj[32];
@@ -2158,7 +2568,8 @@ static void ix_setup_stale_new(void) {
 // A power cut after every write the card took during the sync: after the cut (the image with
 // the writes up to it and no others, mounted again, ext4's journal replayed, the staging swept)
 // the volume is sound, whatever index is there is right, and the next sync leaves it right
-// and complete. The sync runs once and its writes are recorded; each cut is made of the record,
+// and complete. A message stored before has its one file all along, under its old flags or its
+// new ones, and under the new ones once the next sync is complete. The sync runs once and its writes are recorded; each cut is made of the record,
 // and the server is as that sync left it, which a sync doesn't change.
 //
 // Grouping is off for it: with it on, a whole stage commit lands in one transaction and no cut
@@ -2178,7 +2589,8 @@ static void ix_power_cuts(void (*setup)(void), const char *name, unsigned stride
     CHECK_EQ(fs_sync_all(), FS_OK);
     unsigned total = fs_mem_ext4_recorded();
     CHECK(total > 200);
-    unsigned wrong = 0, wrong_next = 0, unsound = 0;
+    unsigned wrong = 0, wrong_next = 0, unsound = 0, lost = 0, misnamed = 0;
+    CHECK_EQ(mail_sync_stats(y)->renamed, ix_before ? 2 : 0);
     skip_damaged = true;
     for (unsigned k = first; k <= total; k += stride) {
         fs_mem_ext4_cut(k);
@@ -2187,17 +2599,25 @@ static void ix_power_cuts(void (*setup)(void), const char *name, unsigned stride
         stage_sweep(&FS_SYSTEM, NULL, NULL);
         if (!index_check(k == total ? -1 : -2) && wrong++ < 3)
             printf("  %s: cut after write %u: the index is wrong\n", name, k);
+        if (!ix_old_files(k == total) && lost++ < 3)
+            printf("  %s: cut after write %u: a stored message's file is lost or doubled\n", name,
+                   k);
         // The next sync: the index right again, and complete when that sync is (one the cut's
         // damage fails leaves .idx.new for later, rightly).
         bool done = sync_once(false) == MAIL_SYNC_DONE && !mail_sync_stats(y)->stopped;
         if (!index_check(done ? -1 : -2) && wrong_next++ < 3)
             printf("  %s: cut after write %u: wrong after the next sync\n", name, k);
+        if (!ix_old_files(done) && misnamed++ < 3)
+            printf("  %s: cut after write %u: a file not under its flags after the next sync\n",
+                   name, k);
     }
     skip_damaged = false;
     printf("  %s: %u writes, a cut after every %u from %u\n", name, total, stride, first);
     CHECK_EQ(unsound, 0u);
     CHECK_EQ(wrong, 0u);
     CHECK_EQ(wrong_next, 0u);
+    CHECK_EQ(lost, 0u);
+    CHECK_EQ(misnamed, 0u);
     fs_ext4_group_set(&group);
 }
 
@@ -2222,7 +2642,8 @@ TEST(the_index_through_power_cuts_past_an_old_idx_new) {
 
 // Ctrl-C as mail_cmd.c does it (mail_sync_save_now(), then mail_sync_end()) at every step: the
 // index is always right, and the next sync completes it. Inside the index pass the state is
-// already saved, so it says so.
+// already saved, so it says so. The backfill's two renames (ix_setup_backfill)
+// are stopped before, between and after: each file is there once, and the next sync names it.
 TEST(the_index_after_save_now_anywhere) {
     void (*const setups[])(void) = {ix_setup_plain, ix_setup_backfill};
     for (size_t s = 0; s < 2; s++) {
@@ -2235,8 +2656,10 @@ TEST(the_index_after_save_now_anywhere) {
             sync_once(false);
             save_now_at_step = -1;
             CHECK(index_check(-2));
+            CHECK(ix_old_files(false));                 // a renamed file is there, once
             CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);
             CHECK(index_is_complete(-1));
+            CHECK(ix_old_files(true));                  // and under the server's flags now
         }
     }
 }
@@ -2333,7 +2756,9 @@ int main(int argc, char **argv) {
     RUN(a_pending_delete_is_not_downloaded);
     RUN(a_short_listing_removes_nothing);
     RUN(an_unreliable_listing_still_refreshes_flags);
-    RUN(a_renamed_file_is_adopted_and_a_duplicate_deleted);
+    RUN(a_renamed_file_is_kept_under_its_records_name_and_a_duplicate_deleted);
+    RUN(changed_flags_rename_the_files);
+    RUN(a_file_is_named_by_the_servers_flags_and_the_change_not_yet_sent);
     RUN(large_messages_through_the_write_buffer);
     RUN(a_lost_state_keeps_what_is_there);
     RUN(a_renamed_file_and_a_lost_state);
@@ -2345,6 +2770,10 @@ int main(int argc, char **argv) {
     RUN(a_sync_goes_as_its_cred);
     RUN(a_changed_card_is_never_written);
     RUN(an_unreadable_state_fails_the_folder);
+    RUN(an_older_state_fails_the_folder_and_is_left_alone);
+    RUN(old_names_without_a_state_are_refused_and_left_alone);
+    RUN(new_names_or_foreign_ones_without_a_state_are_synced);
+    RUN(a_sync_cut_at_the_listings_renames_leaves_every_record_naming_its_file);
     RUN(a_refused_write_says_the_cards_reason);
     RUN(batches_of_messages);
     RUN(a_batch_is_of_one_kind);

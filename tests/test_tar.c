@@ -1250,6 +1250,31 @@ TEST(cf_never_overwrites_a_part) {
     check_released();
 }
 
+// With -f the new archive takes the old one's place by one rename. An old one that someone has
+// open stays, and the new one is kept in its .part, which is said.
+TEST(cf_f_replaces_an_archive_and_keeps_the_new_one_while_the_old_is_open) {
+    setup();
+    static tt_entry_t e[32];
+    c_tree(e);
+    card_mk("/a.tar", false, "old", 3);
+    fs_file_t reader;
+    CHECK_EQ(fs_open(&reader, &FS_ROOT, "/a.tar", FS_O_READ), FS_OK);
+    run("tar cf a.tar t -f");
+    CHECK_HAS("tar: /a.tar: in use by another command\ntar: the archive is in /a.tar.part\n");
+    CHECK_HAS("tar: a.tar: not replaced\n");
+    CHECK(card_text("/a.tar", "old"));
+    size_t len = 0;
+    CHECK(card_data("/a.tar.part", &len) && len >= 10240);
+    CHECK_EQ(fs_close(&reader), FS_OK);
+    check_released();
+    card_remove("/a.tar.part");
+    run("tar cf a.tar t -f");
+    CHECK_HAS("a.tar: 6 files, ");
+    CHECK(card_data("/a.tar", &len) && len >= 10240);
+    CHECK(!card_has_part());
+    check_released();
+}
+
 TEST(cf_stops_when_the_card_changes_and_deletes_nothing) {
     setup();
     tick = 5000;                            // little work a step: many steps
@@ -1532,10 +1557,10 @@ TEST(a_254_byte_names_temporary_is_cut) {
     CHECK_EQ(failed_calls, 0);
     CHECK(card_text(name, "long\n"));
     CHECK_EQ(card_count("/"), 2);                       // the archive and the file: no temporary
-    // Over the file that is there now, -f. Someone's file with the name an older SOS moved it aside
-    // to is neither in the way nor touched.
+    // Over the file that is there now, -f. Someone's file named as this one, cut, with ".old" is
+    // neither in the way nor touched.
     card_mk(name, false, "older and longer\n", 17);
-    CHECK(old_name(old, sizeof(old), name));
+    snprintf(old, sizeof(old), "%.249s.old", name);
     card_mk(old, false, "mine", 4);
     run("tar xf /a.tar -f");
     CHECK_HAS("1 files, 0 directories, 0 skipped");
@@ -3216,6 +3241,7 @@ TEST_MAIN(
     RUN(xf_stops_when_the_card_changes_and_deletes_nothing);
     RUN(xf_never_overwrites_a_part);
     RUN(cf_never_overwrites_a_part);
+    RUN(cf_f_replaces_an_archive_and_keeps_the_new_one_while_the_old_is_open);
     RUN(xf_v7_b256_signed_global);
     RUN(xf_an_unreadable_date_gets_the_extraction_time);
     RUN(tf_lists_and_says_what_xf_would_skip);

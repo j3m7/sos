@@ -1,10 +1,11 @@
 NAME
-    logout - end this session, or lock the console
+    logout - end this session, or lock the console; end another session
 
 SYNOPSIS
     logout
     exit
     Ctrl-D (on an empty line)
+    logout <n> | d<n>    (root)
 
 DESCRIPTION
     Over SSH, ends the session. On the console, locks it: it asks for the
@@ -28,5 +29,12 @@ DESCRIPTION
     ('passwd'), or any command when there isn't the memory (7 KB) to hold
     it; the console says so.
 
+    With a number, root ends another SSH session, a shell's or an SFTP
+    session's: <n> as 'ssh' lists it, or d<n> for a detached one. Its jobs
+    end with it, and nothing of it is kept for 'attach'. A shell's user sees
+    '[root ended this session]'; an SFTP client sees the connection close,
+    and a file it was sending is cut off. The log names both. The user can
+    log in again: to prevent that, take away the key ('key del').
+
 SEE ALSO
-    passwd, intro
+    ssh, attach, key, passwd, intro

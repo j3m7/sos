@@ -41,18 +41,18 @@ complete_dir_t shell_list_dir(shell_t *sh, const char *dir, complete_entry_fn fn
 
 // The scripts a first word can name (docs/design/run-by-name.md §8), for the caller `sh`: the
 // names that start with `prefix` that it may run (shell_byname_names(), byname.h), and whether a
-// word names a Lua app, whose words complete as file names as `lua`'s do (shell_byname_lua_app()).
+// word names an app (Lua's, a native program), whose words complete as file names as `lua`'s do (shell_byname_app()).
 typedef size_t (*complete_apps_fn)(shell_t *sh, const char *prefix, size_t limit,
                                    byname_name_fn fn, void *arg, bool *more);
-typedef bool (*complete_lua_app_fn)(shell_t *sh, const char *word);
+typedef bool (*complete_is_app_fn)(shell_t *sh, const char *word);
 
 typedef struct {
     const shell_cmd_t *const *tables;   // NULL-terminated (shell_command_tables())
     unsigned granted;           // the SHELL_ROOT and SHELL_CONSOLE words to offer (shell_rights())
     complete_dir_fn list_dir;   // file names; NULL for none
-    shell_t *sh;                // passed to list_dir, list_apps and lua_app
+    shell_t *sh;                // passed to list_dir, list_apps and is_app
     complete_apps_fn list_apps; // names of scripts to offer with the commands; NULL for none
-    complete_lua_app_fn lua_app;    // NULL: no first word but a command's has words to complete
+    complete_is_app_fn is_app;      // NULL: no first word but a command's has words to complete
 } complete_src_t;
 
 // Where the text Tab completes is on the line, and how it is spelt there.
@@ -77,8 +77,8 @@ typedef struct {
 // come from a function (SHELL_VALUES_OF, shell.h) are offered like the others, when they pass
 // the same check as file names.
 //
-// The first word is also a script: the names of list_apps (only Lua apps after a '|'), except those
-// of a command, which comes first (docs/design/run-by-name.md §3). One that lua_app says is a Lua app
+// The first word is also a script: the names of list_apps (only apps after a '|'), except those
+// of a command, which comes first (docs/design/run-by-name.md §3). One that is_app says is an app
 // takes paths after it, as `lua` does.
 //
 // Calls `fn` with each match that starts with the de-quoted text (byte for byte: a file name is

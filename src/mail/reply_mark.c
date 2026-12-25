@@ -20,7 +20,7 @@ static bool folder_ok(const char *f) {
         return false;
     for (size_t i = 0; i < n; i++) {
         unsigned char c = (unsigned char)f[i];
-        if (c < 0x20 || c == 0x7f || c == '/' || c == '\\')
+        if (c < 0x20 || c == 0x7f || c == '/')
             return false;
     }
     return true;

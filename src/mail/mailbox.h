@@ -57,6 +57,8 @@ typedef enum {
     MAILBOX_OK,
     MAILBOX_NOT_SYNCED,         // no state file: the list is empty; a sync makes it
     MAILBOX_INVALID,            // the state doesn't parse: empty; the next sync starts again
+    MAILBOX_OTHER,              // the state is another version of SOS's (state.h,
+                                // mail_fstate_refused()): empty, and no sync reads it
     MAILBOX_UNREADABLE,         // the card couldn't be read: empty (a later reload may work)
     MAILBOX_NO_MEMORY,          // mailbox_open() only: nothing allocated, *mb is NULL
     MAILBOX_BAD_PATH,           // mailbox_open() only: a path too long; *mb is NULL
@@ -86,7 +88,7 @@ size_t mailbox_open_need(size_t keep);
 // Open the folder whose Maildir is `maildir` and whose state file is `state_file` (both copied;
 // files are read as `who`, which must outlive the mailbox), and read its state. Unless
 // MAILBOX_NO_MEMORY or MAILBOX_BAD_PATH, *mb is a mailbox: with MAILBOX_NOT_SYNCED,
-// MAILBOX_INVALID or MAILBOX_UNREADABLE its list is empty (the reader says why, and a sync and
+// MAILBOX_INVALID, MAILBOX_OTHER or MAILBOX_UNREADABLE its list is empty (the reader says why, and a sync and
 // mailbox_reload() fill it). `keep`: the rows it keeps summaries for, taken as MAILBOX_KEEP_MIN
 // at least and MAILBOX_KEEP_MAX at most; the caller asks mailbox_window() for no more.
 mailbox_result_t mailbox_open(mailbox_t **mb, const fs_cred_t *who, const char *maildir,
