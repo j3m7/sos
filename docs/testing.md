@@ -48,9 +48,9 @@ unless the user asked for that. When in doubt, take the shortest test that shows
 
 ## The slow ext4 sweeps
 
-40 host tests are slow: the sweeps, which cut the power after every write of a workload or fail
-every allocation in it, and the three longest ext4 suites (`fs_ext4`, `mail_sync_ext4`,
-`stage_ext4`). They are about 70% of the suite's CPU time, and carry the ctest label `sweep`
+42 host tests are slow: the sweeps, which cut the power after every write of a workload, fail
+every allocation in it, or stop a mail sync or a folder's listing at every step, and the three
+longest ext4 suites (`fs_ext4`, `mail_sync_ext4`, `stage_ext4`). They are about 70% of the suite's CPU time, and carry the ctest label `sweep`
 (`tests/CMakeLists.txt`).
 
 - `just pr-ready` and CI on a pull request run a sweep only when the change touches what its
@@ -63,7 +63,7 @@ every allocation in it, and the three longest ext4 suites (`fs_ext4`, `mail_sync
   merge. A red `main` is fixed or reverted before anything else merges.
 - The ext4 tests without the label run on every change: one sweep, `fs_ext4_cuts_staged`, and
   each command's own tests over ext4 among them.
-- `just test` runs everything; `just test -LE sweep` leaves these 40 out.
+- `just test` runs everything; `just test -LE sweep` leaves these 42 out.
 - A new test that takes over about 20 s of a core needs the user's yes ([Ask first](#ask-first)); one that
   takes it by sweeping then gets the label (`sos_sweep()`).
 

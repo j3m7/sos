@@ -87,7 +87,8 @@ function(sos_split_test name exe)
 endfunction()
 
 # The slow tests over the ext4 RAM disk: the sweeps (a workload cut after every write, or with
-# every allocation failed) and the three longest suites, 20 s to 150 s of a core each and about 70% of the suite's CPU time. They get
+# every allocation failed, or a mail sync or listing stopped at every step) and the three longest
+# suites, 20 s to 150 s of a core each and about 70% of the suite's CPU time. They get
 # the ctest label "sweep": tools/test-changed.py (pr-ready, CI on a pull request) leaves them out
 # when a change touches nothing they are built from; `just test`, main and the nightly run them.
 #   sos_sweep(<ctest name regex>...)      at the end of this file: the tests must exist
@@ -3593,9 +3594,17 @@ sos_ext4_twin(test_mail_save)
 if (TARGET test_mail_outbox)
     sos_ext4_twin(test_mail_outbox)
 endif()
-sos_ext4_twin(test_mail_change)
+# The case that cuts every change at every step and stops the sync after it at every point
+# (425 rounds, about 33 s) is a sweep beside the rest (about 12 s).
+sos_ext4_twin(test_mail_change NO_TEST)
+sos_split_test(mail_change_ext4 test_mail_change_ext4
+    every_stop=every_change_of_many_cut_then_a_stopped_sync_then_a_complete_one)
 sos_ext4_twin(test_mailbox)
-sos_ext4_twin(test_mail_reader)
+# The listing of a folder of 300 stopped at every pass, five ways (60 rounds, about 33 s): a sweep
+# beside the rest (about 40 s).
+sos_ext4_twin(test_mail_reader NO_TEST)
+sos_split_test(mail_reader_ext4 test_mail_reader_ext4
+    every_pass=a_limit_stopped_at_any_pass_shows_every_message)
 if (TARGET test_mail_cmd)
     sos_ext4_twin(test_mail_cmd)
 endif()
@@ -3692,4 +3701,5 @@ endif()
 # are the longest suites over ext4 without their sweeps.
 sos_sweep("^ext4_cuts_4k_" "^ext4_journal_nomem$" "^fs_ext4_two_failures_" "^fs_ext4_cuts_staged_"
     "^fs_ext4_cuts_(appends|rewrites|soak)" "^mail_sync_ext4_cuts_" "^stage_ext4_replace_cuts$"
-    "^fs_ext4$" "^mail_sync_ext4$" "^stage_ext4$")
+    "^fs_ext4$" "^mail_sync_ext4$" "^stage_ext4$"
+    "^mail_change_ext4_every_stop$" "^mail_reader_ext4_every_pass$")
