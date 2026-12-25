@@ -184,7 +184,7 @@ from the sizes of what it allocates; not measured on a board), and is admitted w
 from a heap of about 330 KB shared with up to three incoming sessions, TLS and Lua. So:
 
 - One outgoing connection at a time on the board. A second is refused, naming the user and shell that
-  have it and the command, not the host. How long one may be held isn't limited yet.
+  have it and the command, not the host. One nobody uses ends after 30 minutes (§7.2).
   One waiting at a question for five minutes can be taken over, by the shell's usual rule
   (`shell_question_taken()`).
 - It takes one of the connection slots HTTPS requests use, since it uses their transport (§7).
@@ -235,9 +235,26 @@ heap use of its own.
 | A download shorter than the size the server gave | kept, said, and the command has failed. With `-f` and a file already there: that one stays as it is, and what came is deleted |
 | A download | what the card has room for; no size the server states is allocated |
 
-A command and an interactive session have no time limit. After a minute in which nothing was sent, a
+A command and an interactive session have no time limit while they are used (§7.2). After a minute in which nothing was sent, a
 message that asks for no answer goes out, so that TCP finds out when the server is gone; `~.` ends a
 session at once.
+
+### 7.2 A connection nobody uses
+
+It would keep the board's only one, so it ends after 30 minutes (`SSHC_IDLE_MIN`), with a note on the
+terminal and a line in the log:
+
+- **At a question or `sftp`'s prompt:** nothing was typed there for so long (`sshc_run_poll()`, once a
+  pass of the main loop: no job runs while a question is open).
+- **An interactive session in a detached shell:** nothing of the session's data came or went for so long,
+  counted from when the shell was detached at the earliest. Messages that only keep the connection alive
+  don't count.
+
+What the remote shell is doing isn't guessed. A program that prints is in use, and so is one that
+waits because the 16 KB window is full, however long: a forgotten `top` holds the connection
+until someone attaches or the server goes. A command that prints nothing can't be told from a prompt and
+is cut off with a detached session; `man ssh` says so. A session with a terminal, one behind the
+console's lock, `ssh <host> <command>` and a transfer never end this way.
 
 ## 8. The terminal
 

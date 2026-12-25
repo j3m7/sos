@@ -29,7 +29,8 @@ DESCRIPTION
 
     The board makes one SSH connection at a time, so 'ssh' and 'scp' in
     another session wait until this one has ended. A prompt nobody has used
-    for 5 minutes can be taken over by them.
+    for 5 minutes can be taken over by them, and one nobody has used for 30
+    minutes ends by itself.
 
 SEE ALSO
     scp, ssh, ssh-keygen

@@ -112,6 +112,34 @@ void sshc_run_ask(shell_t *sh, const char *prompt, sshc_line_fn line) {
     shell_ask_eof(sh, prompt, on_answer, run);
 }
 
+void sshc_run_idle(shell_t *sh) {
+    shell_eprintf(sh, "%s: closed: this shell was detached, and nothing came or went for %u minutes\n",
+                  run->s.cmd, SSHC_IDLE_MIN);
+    shell_log_change(sh, "ssh: to %s@%s: closed: detached, and idle for %u minutes", run->user,
+                     run->name, SSHC_IDLE_MIN);
+    shell_job_failed(sh);
+}
+
+void sshc_run_poll(void) {
+    if (!run)
+        return;
+    shell_t *sh = run->sh;
+    uint64_t since = shell_question_started_us(sh, on_answer);      // now, if none is open
+    if (sh->ask.fn == on_answer && sh->last_input_us > since)
+        since = sh->last_input_us;      // someone is typing at it
+    if (shell_now_us() - since < SSHC_IDLE_US) {
+        loop_due(since + SSHC_IDLE_US);
+        return;
+    }
+    char note[80], what[SSHC_USER_MAX + KNOWN_NAME_MAX + 2];
+    snprintf(note, sizeof(note), "%s: closed: nothing typed here for %u minutes", run->s.cmd,
+             SSHC_IDLE_MIN);
+    snprintf(what, sizeof(what), "%s@%s", run->user, run->name);
+    if (shell_question_cancel(sh, on_answer, note))                 // on_answer() has ended `run`
+        shell_log_change(sh, "ssh: to %s: closed: its question was idle for %u minutes", what,
+                         SSHC_IDLE_MIN);
+}
+
 // --- the host's key ------------------------------------------------------------------------------
 
 #if SOS_HAVE_FILES
