@@ -17,8 +17,12 @@ extern const uint8_t __start_native_fix[], __stop_native_fix[];
 #define SVC_0 0xdf00u                   // svc #0
 #define CLEAR_STEP (64 * 1024u)
 
+static uint32_t fix_bytes(void) {
+    return (uint32_t)((uintptr_t)__stop_native_fix - (uintptr_t)__start_native_fix);
+}
+
 static uint32_t fix_len(void) {
-    return ((uint32_t)(__stop_native_fix - __start_native_fix) + 3) & ~3u;
+    return (fix_bytes() + 3) & ~3u;
 }
 
 uint32_t native_fix_size(void) {
@@ -26,7 +30,7 @@ uint32_t native_fix_size(void) {
 }
 
 void native_fix_copy(uint8_t *to) {
-    memcpy(to, __start_native_fix, (size_t)(__stop_native_fix - __start_native_fix));
+    memcpy(to, __start_native_fix, fix_bytes());
     uint32_t back = SVC_0 << 16 | SVC_0;
     memcpy(to + fix_len(), &back, 4);
 }
