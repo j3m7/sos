@@ -63,6 +63,7 @@ native_look_t native_look(const box_mem_t *mem, uint32_t number, const uint32_t 
     case SOS_CALL_READDIR:
         return into(mem, by_number(number, a[0], cut(a[2])), a[1], a[2]);
     case SOS_CALL_CLOSE:
+    case SOS_CALL_FSYNC:
     case SOS_CALL_CLOSEDIR:
         return by_number(number, a[0], 0);
     case SOS_CALL_LSEEK:

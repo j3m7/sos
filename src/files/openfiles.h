@@ -54,6 +54,7 @@ typedef struct {
 //   lseek     number, whence, offset low, high; the new offset is the answer's data (int64_t)
 //   fstat, readdir   number, bytes                  stat      bytes            path
 //   access    SOS_R_OK...              path         unlink, rmdir, opendir     path
+//   fsync     number
 typedef struct {
     uint32_t number;                    // SOS_CALL_*
     uint32_t arg[4];

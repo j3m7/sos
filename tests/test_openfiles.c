@@ -464,7 +464,7 @@ TEST(hostile_requests) {
     CHECK_EQ(serve(SOS_CALL_OPEN, SOS_O_RDONLY, 0, 0, 0, SOS_PATH_MAX), 3);
     CHECK_EQ(serve(SOS_CALL_READ, 3, 0xFFFFFFFFu, 0, 0, 0), SOS_IO_MAX);
     CHECK_EQ(serve(SOS_CALL_NONE, 0, 0, 0, 0, 0), -SOS_ENOSYS);
-    CHECK_EQ(serve(14, 0, 0, 0, 0, 0), -SOS_ENOSYS);
+    CHECK_EQ(serve(15, 0, 0, 0, 0, 0), -SOS_ENOSYS);
     CHECK_EQ(serve(23, 0, 0, 0, 0, 0), -SOS_ENOSYS);
     CHECK_EQ(serve(0xFFFFFFFFu, 0, 0, 0, 0, 0), -SOS_ENOSYS);
 }
@@ -636,6 +636,27 @@ TEST(which_error_it_was) {
     c_close(fd);
 }
 
+TEST(synced_to_the_card) {
+    setup();
+    put("a", "hello");
+    int32_t fd = c_open("a", SOS_O_WRONLY, 0);
+    fs_mem_fail(FS_MEM_SYNC, 1, FS_IO);
+    CHECK_EQ(c_write(fd, "x"), 1);
+    CHECK_EQ(serve(SOS_CALL_FSYNC, (uint32_t)fd, 0, 0, 0, 0), -SOS_EIO);   // it is the layer's sync
+    CHECK_EQ(ans.err, FS_IO);
+    CHECK_EQ(serve(SOS_CALL_FSYNC, (uint32_t)fd, 0, 0, 0, 0), 0);
+    CHECK_EQ(c_write(fd, "y"), 1);                                          // open, and where it was
+    CHECK_EQ(c_close(fd), 0);
+    CHECK(holds("a", "xyllo"));
+    CHECK_EQ(serve(SOS_CALL_FSYNC, (uint32_t)fd, 0, 0, 0, 0), -SOS_EBADF);
+    fd = c_open("a", SOS_O_RDONLY, 0);
+    CHECK_EQ(serve(SOS_CALL_FSYNC, (uint32_t)fd, 0, 0, 0, 0), 0);
+    fs_mem_reset();
+    CHECK_EQ(serve(SOS_CALL_FSYNC, (uint32_t)fd, 0, 0, 0, 0), -SOS_EIO);
+    CHECK_EQ(ans.err, FS_STALE);
+    c_close(fd);
+}
+
 TEST(every_error_has_a_number) {
     CHECK_EQ(openfiles_errno(FS_OK), 0);
     for (int e = FS_OK + 1; e <= FS_NOEXEC; e++)
@@ -665,5 +686,6 @@ TEST_MAIN(
     RUN(the_log_is_roots);
     RUN(holds_while_open);
     RUN(which_error_it_was);
+    RUN(synced_to_the_card);
     RUN(every_error_has_a_number);
 )

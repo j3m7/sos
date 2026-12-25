@@ -180,7 +180,7 @@ its own frame resumed with the runner's privilege.
 |---|---|---|
 | The program | `exit`; `seal`, if §6 needs it; its arguments and an environment are on its stack at the start | runner |
 | Memory | none: the arena is the program's from the start (§7 on `malloc`) | |
-| Files | `open` (with a mode), `close`, `read`, `write`, `lseek`, `fstat`, `stat`, `access`, `unlink`, `rename`, `mkdir`, `rmdir`, `chmod` | core 0 |
+| Files | `open` (with a mode), `close`, `read`, `write`, `fsync`, `lseek`, `fstat`, `stat`, `access`, `unlink`, `rename`, `mkdir`, `rmdir`, `chmod` | core 0 |
 | Directories | `opendir`, `readdir`, `closedir` | core 0 |
 | Terminal | handles 0, 1 and 2: standard input (a pipe, or a line from the person), output, errors; `isatty` | core 0 |
 | Time | `time`, `clock` (microseconds since boot), `sleep` | runner; `time` core 0 |

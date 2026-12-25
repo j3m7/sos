@@ -410,6 +410,8 @@ static int32_t by_file(openfiles_t *c, const openfiles_req_t *req, uint8_t *data
     switch (req->number) {
     case SOS_CALL_CLOSE:
         return answer(c, file_close(n));
+    case SOS_CALL_FSYNC:
+        return answer(c, fs_sync(&n->f));
     case SOS_CALL_READ:
         return !(n->f.flags & FS_O_READ) ? -SOS_EBADF
              : do_read(c, n, arg[1] < SOS_IO_MAX ? arg[1] : SOS_IO_MAX, data, len);
@@ -457,6 +459,7 @@ static bool serve(openfiles_t *c, const openfiles_req_t *req, uint8_t *data, ope
         return !n || do_write(c, n, data, req->len, &ans->value);
     }
     case SOS_CALL_CLOSE:
+    case SOS_CALL_FSYNC:
     case SOS_CALL_READ:
     case SOS_CALL_LSEEK:
     case SOS_CALL_FSTAT:
