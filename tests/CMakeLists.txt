@@ -2381,17 +2381,6 @@ add_executable(test_script_held test_script_held.c layer_files.c ${SOS_ROOT}/src
 target_include_directories(test_script_held PRIVATE ${SOS_ROOT}/src)
 target_compile_definitions(test_script_held PRIVATE FS_MEM_ENTRIES=4096)
 add_test(NAME script_held COMMAND test_script_held)
-# src/lua/lua_dir.c: sos.dir and sos.list (#990) with a real Lua state capped at 128 KB, over
-# script_held.c: thousands of entries in fixed memory where sos.list runs out, a loop that removes
-# what it is given, an early end letting go, failures, nested loops; through the file layer over
-# its card in memory (room for 16384 entries; over ext4 as its twin).
-add_executable(test_lua_dir test_lua_dir.c layer_files.c ${SOS_ROOT}/src/lua/lua_dir.c
-    ${SOS_ROOT}/src/script/script_held.c ${CMAKE_CURRENT_SOURCE_DIR}/stub_sdcard_gen.c
-    ${SOS_ROOT}/src/files/path.c ${FS_MEM_SRC})
-target_include_directories(test_lua_dir PRIVATE ${SOS_ROOT}/src)
-target_compile_definitions(test_lua_dir PRIVATE FS_MEM_ENTRIES=16384)
-target_link_libraries(test_lua_dir PRIVATE lua_host)
-add_test(NAME lua_dir COMMAND test_lua_dir)
 # src/lua/lua_file.c: io.open with a real Lua state in 128 KB, over script_files.c and the calls it serves
 # (src/files/openfiles.c) on the layer's card in memory: every mode, reads and writes mixed, files never closed,
 # a full or failing card, a stop at each call, memory running out, and chance work as Lua's own io does it.
@@ -3789,7 +3778,6 @@ if (TARGET test_tz_install)
     sos_ext4_twin(test_man_install)
 endif()
 sos_ext4_twin(test_script_held)
-sos_ext4_twin(test_lua_dir)
 sos_ext4_twin(test_mime_view)
 sos_ext4_twin(test_mail_save)
 if (TARGET test_mail_outbox)

@@ -127,15 +127,14 @@ typedef enum {
     LR_READ,                        // path, offset -> data/len (len 0: end of file)
     LR_WRITE,                       // path, data/len, offset: LR_WRITE_* (below)
     LR_LIST,                        // path, place: the place to go on from (0: the start),
-                                    // arg: the directory's identity (0: none) -> data: entries,
+                                    // arg: the directory's identity (0: none) -> data: names,
                                     // result: count, place: the next place, arg: the identity
                                     // (script_held_list(), #990)
-    LR_DIR_CLOSE,                   // path: a sos.dir loop over it has ended: let go of it if
+    LR_DIR_CLOSE,                   // path: an lfs.dir loop over it has ended: let go of it if
                                     // it is what core 0 holds (nothing else is let go)
-    LR_REMOVE,                      // path, offset: 1 cleaning up after a failed write (below)
-    LR_MKDIR,                       // path
-    LR_RENAME,                      // path: from, data: to (NUL-terminated), offset:
-                                    // LR_RENAME_* (below; 1: replace a file already at `to`)
+    LR_REMOVE,                      // path: the file the last write made, after it failed (below)
+    LR_RENAME,                      // path: that file, a download's .part, data: where it goes
+                                    // (NUL-terminated), in place of a file already there (below)
     LR_STAT,                        // path -> data: script_stat_t (result SCRIPT_REQ_NOT_FOUND: none)
     LR_SAME,                        // path: from, data: to (NUL-terminated) -> result 1 if they
                                     // name one entry, as the card resolves them (#492), else 0
@@ -199,21 +198,14 @@ typedef struct {
 // card is pulled and one put back, the path names a file on the card mounted then (#446).
 #define LR_WRITE_FIRST   0          // create or truncate
 #define LR_WRITE_MORE    1          // append: the rest of the same write
-#define LR_WRITE_APPEND  2          // append: the first chunk of sos.append-style writes
-#define LR_WRITE_NEW     3          // a new file only, refused if one is there: a download's
+#define LR_WRITE_NEW     2          // a new file only, refused if one is there: a download's
                                     // .part, which is never someone else's file (#556)
-// LR_REMOVE's offset 1: the file the last write made, removed after that write failed. Refused
-// once the card changed since the write's first chunk, like a continuation.
-#define LR_REMOVE_CLEANUP 1
-// LR_RENAME's offset: bit 0 replaces a file at `to`, in one step; LR_RENAME_FINISH, the rename that puts the
-// last write's file (a download's .part) in place, is refused once the card changed since that
-// write's first chunk: `to` would be a file on the card put in since.
-#define LR_RENAME_REPLACE 1
-#define LR_RENAME_FINISH  2
+// LR_REMOVE and LR_RENAME are for the last write's file alone: refused once the card changed since that
+// write's first chunk, as a continuation is. The path would name a file on the card put in since.
 
 // A file as a chunked read's open found it (LR_READ, script_held_read_id(), #698, #1270): the
 // next chunk, which may open the file again by name, compares it with this to see a file
-// replaced, cut or rewritten in place between the two. 24 bytes; all 0, or SCRIPT_MARK_FRESH:
+// replaced, cut or rewritten in place between the two. 24 bytes; all 0:
 // nothing to compare.
 typedef struct {
     uint32_t ino, gen;              // fs_file_id(): the inode and generation
@@ -222,16 +214,12 @@ typedef struct {
     uint32_t mtime;                 // fs_stat()'s, its two halves xored: compared for equality
     uint32_t owner;                 // fs_stat()'s uid, and its gid << 16
     uint32_t mode;                  // SCRIPT_MARK_MODE | its permission bits; 0 where the reader
-                                    // compares none (sos.lines carries the first four only)
+                                    // compares none
 } script_file_mark_t;
 // Set in a mark's `mode`: owner and mode are the file's, to be compared by the next chunk of a
 // read to run (a script's own, permissions.md §4): a file given away or unmarked between two
 // pieces is not the one that was allowed to run.
 #define SCRIPT_MARK_MODE 0x10000u
-// A request's `mode` alone, the rest 0: a new reading begins at this offset (sos.read(path, offset)),
-// with nothing to compare. If the last one reached the file's end there, the file is looked at again
-// (#1674).
-#define SCRIPT_MARK_FRESH 0x20000u
 
 // Core 1's: the request. The payload is in script_job.data.
 typedef struct {
@@ -243,7 +231,7 @@ typedef struct {
                                     // over ext4 a hash key)
     uint32_t arg;                   // LR_INFO: the table's argument
     union {
-        script_file_mark_t mark;       // LR_READ: the mark an earlier chunk gave (none: all 0 or FRESH)
+        script_file_mark_t mark;       // LR_READ: the mark an earlier chunk gave (none: all 0)
         script_call_t call;            // LR_FILES
     };
     uint8_t run;                    // LR_READ: the read is the script's own, opened to run (the
@@ -291,7 +279,7 @@ typedef struct {
     bool dated;
 } script_stat_t;
 
-// LR_LIST packs entries into data as: uint32 size, uint8 is_dir, name, NUL; result = count,
+// LR_LIST packs names into data, each with its NUL; result = count,
 // len = bytes used. A listing that doesn't fit continues with the place and arg the last answer
 // gave: a place in the directory, not a count, so deleting entries between pages skips none.
 

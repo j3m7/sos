@@ -156,7 +156,7 @@ def background():
             return True, "skipped: a script already runs in the background"
         # The tick goes to the log (root reads it with dmesg) and to a file of the script's own.
         ssh.run("echo 'sos.every(2, function() sos.log(\"smoke tick\") "
-                "sos.write(\"/smoke-lua/tick.txt\", \"smoke tick\") end)' > /smoke-lua/tick.lua")
+                "io.open(\"/smoke-lua/tick.txt\", \"w\"):write(\"smoke tick\"):close() end)' > /smoke-lua/tick.lua")
         mark(ssh, "tick.lua")
         ssh.run("lua -b /smoke-lua/tick.lua")
         ps = ssh.run("core1")

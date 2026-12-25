@@ -151,7 +151,7 @@ NO_CARRIER_STEPS = [
     ("log: no files", absent("log", r"^files:"), None),
     ("health: no card rows", absent("health", r"^(card|sd-bus|sd-check) "), None),
     ("sd: not a command", "sd", [r"unknown command"]),
-    ("lua: no card", "lua -e 'print(sos.features().FILES, sos.read(\"/x\"))'",
+    ("lua: no card", "lua -e 'print(sos.features().FILES, io.open(\"/x\"))'",
      [r"^false\tnil\t" + NO_CARRIER_TEXT + "$"]),
     ("lua: require", "lua -e 'print(pcall(require, \"nosuch\"))'", [NO_CARRIER_TEXT]),
     ("fetch: no file", "fetch https://letsencrypt.org/robots.txt", [r"usage: fetch .*no card"]),

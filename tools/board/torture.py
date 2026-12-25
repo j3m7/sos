@@ -1264,7 +1264,7 @@ class Core1Lane(ShellLane):
         if not re.match(r"[0-9a-f]{64} \d+\s*$", out):
             raise Unexpected(line, out)
         self.match([] if out.split() == [hashlib.sha256(data).hexdigest(), str(len(data))] else
-                   [f"a script read other than the {len(data)} bytes appended: {out.strip()}"], "sos.read")
+                   [f"a script read other than the {len(data)} bytes appended: {out.strip()}"], "io.open")
 
     def timers(self):
         n = self.rng.randrange(10, 40)

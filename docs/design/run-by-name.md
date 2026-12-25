@@ -208,13 +208,13 @@ With no links, an app that is more than one file lives in a directory, with a la
 
 #!/sys/bin/lua
 package.path = "/var/apps/plot/?.lua;" .. package.path
-local main = assert(load(assert(sos.read("/var/apps/plot/main.lua")), "@/var/apps/plot/main.lua", "t"))
+local main = assert(load(io.lines("/var/apps/plot/main.lua", 4096), "@/var/apps/plot/main.lua", "t"))
 return main(...)
 ```
 
-- `dofile` and `loadfile` don't exist in SOS (`lua_core1.c`, lua.md: "use `load(sos.read(path))`");
-  `load` keeps `...` as the launcher's arguments. `sos.read` returns the whole file (in 4 KB
-  pieces underneath) or `nil` and a reason, which the inner `assert` shows; `main.lua` needs
+- `dofile` and `loadfile` don't exist in SOS (`lua_core1.c`, lua.md: "use `load(io.lines(path, 4096))`");
+  `load` keeps `...` as the launcher's arguments. `io.lines` gives the whole file in 4 KB
+  pieces, or raises the reason; `main.lua` needs
   read, not execute. The example is run once on a board before
   it goes in docs/lua.md.
 - `/var/apps` joins the layout as root 0755; a user's are in `~/apps`, which nothing makes.

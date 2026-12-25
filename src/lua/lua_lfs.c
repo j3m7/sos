@@ -40,24 +40,12 @@ static const char *next_page(lua_State *L, int arg, dir_t *d) {
     if (r != SCRIPT_OK)
         return script_error();
     len = len < SCRIPT_REQ_DATA ? len : SCRIPT_REQ_DATA;
-    // Each entry is its size (4 bytes), whether it is a directory, and the name: the names alone, in place.
-    char *names = (char *)script_job.data;
-    uint32_t from = 0, to = 0;
-    while (count-- > 0 && len - from > 5) {
-        uint32_t n = (uint32_t)strnlen(names + from + 5, len - from - 5);
-        memmove(names + to, names + from + 5, n);
-        names[to + n] = '\0';
-        from += 5 + n + 1;
-        to += n + 1;
-        if (from >= len)
-            break;
-    }
-    lua_pushlstring(L, names, to);          // may raise: the object is as it was, and the page asked for again
+    lua_pushlstring(L, (const char *)data, len);    // may raise: the object is as it was, and the page asked for again
     lua_setiuservalue(L, arg, NAMES);
     d->place = place;
     d->id = id;
     d->at = 0;
-    d->len = to;
+    d->len = len;
     return NULL;
 }
 
@@ -76,7 +64,7 @@ static int dir_next(lua_State *L) {
         d->dots++;
         return 1;
     }
-    if (d->at == d->len && d->len) {
+    if (d->at >= d->len && d->len) {
         const char *why = next_page(L, 1, d);
         if (why) {
             d->closed = true;

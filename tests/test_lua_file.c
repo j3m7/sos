@@ -616,6 +616,16 @@ TEST(lfs_here) {
     PRINTS("local n = 0 for f in lfs.dir('.') do if #f > 2 then n = n + 1 assert(os.remove(f)) end end print(n) "
            "for f in lfs.dir('.') do print(f) end", "900\n.\n..\n");
     limit = 128 * 1024;
+    // A loop in a loop, and a loop that adds to its own directory: each name that was there comes once.
+    for (int i = 0; i < 400; i++) {
+        char path[80];
+        snprintf(path, sizeof(path), "/home/a-name-of-some-length-%04d", i);
+        give(path, "");
+    }
+    PRINTS("local n, inner, seen = 0, 0, {} for f in lfs.dir('.') do assert(not seen[f]) seen[f] = true "
+           "if #f > 2 and not f:find('^new') then n = n + 1 if n % 20 == 0 then for _ in lfs.dir('/home') do inner = inner + 1 break end "
+           "io.open('new' .. n, 'w'):close() end end end print(n, inner)", "400 20\n");
+    PRINTS("for f in lfs.dir('.') do if #f > 2 then os.remove(f) end end", "");
     // A directory that was left is in nobody's way, closed or not.
     PRINTS("lfs.mkdir('d') local _, d = lfs.dir('d') print(d:next()) print(lfs.rmdir('d')) "
            "lfs.mkdir('d') for f in lfs.dir('d') do break end print(lfs.rmdir('d'))", ".\ntrue\ntrue\n");

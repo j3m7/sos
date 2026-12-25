@@ -200,7 +200,7 @@ static void sftp_handle(void) {
     finish();
 }
 
-// A script reading a log file in chunks (sos.read): held open between requests. A
+// A script reading a log file in chunks (sos.copy): held open between requests. A
 // rotation ends the read with the error, and the handle is let go; the idle close and the
 // release (the script's end) close it too.
 static void lua_held_file(void) {

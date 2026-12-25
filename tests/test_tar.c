@@ -4704,7 +4704,7 @@ TEST(xf_a_deep_file_needs_a_target_directory_it_can_write_in) {
 // files with room beside them are extracted as ever, and so is a deep directory, which needs no
 // temporary. The temporary left at the limit is removed by `rm` with a line of 256 bytes, the
 // longest that can be typed; with quotes around its path (a space in it) the line would have
-// two more, and Lua's sos.remove() takes such a path, of up to 255 bytes (docs/files.md).
+// two more, and Lua's os.remove() takes such a path, of up to 255 bytes (docs/files.md).
 TEST(xf_a_deep_file_needs_a_target_path_with_room_for_its_temporary) {
     static uint8_t a[32 << 10];
     static char target[260], line[320], want[900], left[600];
