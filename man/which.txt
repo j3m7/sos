@@ -6,14 +6,16 @@ SYNOPSIS
 
 DESCRIPTION
     For each name, says what typing it as a command would run, for you: the
-    same lookup the command line makes (built-ins first, then a script found
-    in /home/<you>/bin and /var/bin; 'man intro', "RUNNING A SCRIPT BY ITS
-    NAME"). It runs nothing and never looks in a card that isn't mounted:
-    with no card, a name that isn't a built-in is "not found".
+    same lookup the command line makes (built-ins first, then a script or a
+    program found in /home/<you>/bin and /var/bin; 'man intro', "RUNNING A
+    SCRIPT BY ITS NAME"). It runs nothing and never looks in a card that
+    isn't mounted: with no card, a name that isn't a built-in is "not
+    found".
 
     ls: built-in
     plot: /var/bin/plot (lua)
     x: /home/alice/bin/x (sh)
+    cc: /var/bin/cc (native)
     y: not found
 
     A script that is found but may not run says why, in words:

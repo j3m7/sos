@@ -223,7 +223,7 @@ static const char *prepare(const shell_t *sh, const fs_cred_t *cred, const core1
     return why;
 }
 
-// argv[0] is the program as it was typed, `path` the same resolved.
+// argv[0] is the program as `native` was given it (by name: its whole path), `path` the same resolved.
 static const char *start(shell_t *sh, const char *path, int argc, char *const *argv, uint32_t limit) {
     static char why_not[64];
     if (cron_is_runner(sh))
@@ -271,7 +271,10 @@ static const char *start(shell_t *sh, const char *path, int argc, char *const *a
         tail_ok = true;
         piped = shell_input_piped(sh);
         bool person = shell_has_terminal(sh) && !shell_output_piped(sh);
-        task->tty[0] = person && !piped;
+        // In the background its output has no terminal, but `fg` lets the person answer (input_step()): a
+        // program that asks first whether it may, shows its question.
+        task->tty[0] = !piped && (person || (shell_in_background(sh) && !shell_output_piped(sh) &&
+                                             shell_session_terminal(sh)));
         task->tty[1] = task->tty[2] = person;
         starter_uid = sh->uid;
         snprintf(starter_name, sizeof starter_name, "%s", sh->user);

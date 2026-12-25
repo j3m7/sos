@@ -185,6 +185,9 @@ RUNNING A SCRIPT BY ITS NAME
     file must be readable and marked to run for whoever runs it ('chmod +x
     <file>': a new file isn't), as 'lua <file>' and 'sh <file>' need.
 
+    In an image with native programs, a compiled one runs by its name in
+    the same way ('man native'): with words, and after a '|' as a Lua script.
+
     A name is looked for at the start of a line, also after 'time' or 'watch'
     and with a '&' or a '>'; after a '|' too, where a Lua script reads the
     pipe as 'lua' does ('dmesg | plot') and a shell script is refused, as

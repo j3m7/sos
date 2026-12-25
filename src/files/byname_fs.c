@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// Running a script by its name, the card's side (docs/design/run-by-name.md): shell_byname()
+// Running a script or a program by its name, the card's side (docs/design/run-by-name.md): shell_byname()
 // (shell/shell.h) over the file layer. The search and the first line are shell/byname.c's; here
 // are the questions it asks of the card, each as the shell's user (files_cred()), so a directory
 // or file the user may not reach is passed over or refused with the layer's own reason.
@@ -14,7 +14,7 @@
 #include "files/path.h"
 #include "files/sdcard.h"
 #include "files/stage.h"
-#if SOS_HAVE_LUA
+#if SOS_HAVE_LUA || SOS_HAVE_NATIVE
 #include "script/script_rights.h"
 #endif
 #include "fs/fs.h"
@@ -107,17 +107,22 @@ static __attribute__((noinline)) size_t list(void *ctx, const char *dir, const c
     return n;
 }
 
+// Does this firmware have what runs a `kind`?
+static bool in_build(byname_kind_t kind) {
+    return kind == BYNAME_LUA ? SOS_HAVE_LUA : kind == BYNAME_NATIVE ? SOS_HAVE_NATIVE : true;
+}
+
 // May the file run as `kind` says: read and execute for the credential the run tests (may_run() in
-// script_host.c, script_fs.c). A Lua script's is the one it runs as, "nobody" for root's shell
-// (script_uid()), so what root can run by name is what its Lua can read and execute; a shell
-// script's is the caller's. A small handle, in SRAM as head()'s.
+// script_host.c, script_fs.c; start() in native/run_host.c). A Lua script's and a native program's is the
+// one it runs as, "nobody" for root's shell (script_uid()), so what root can run by name is what that can
+// read and execute; a shell script's is the caller's. A small handle, in SRAM as head()'s.
 static bool may_exec(void *ctx, const char *path, byname_kind_t kind) {
     const lookup_t *l = ctx;
-#if SOS_HAVE_LUA
-    const fs_cred_t *who = kind == BYNAME_LUA ? files_cred_own(script_uid(l->sh)) : l->who;
-#else
-    if (kind == BYNAME_LUA)                 // no Lua in this build: a Lua app can't run at all
+    if (!in_build(kind))
         return false;
+#if SOS_HAVE_LUA || SOS_HAVE_NATIVE
+    const fs_cred_t *who = byname_is_app(kind) ? files_cred_own(script_uid(l->sh)) : l->who;
+#else
     const fs_cred_t *who = l->who;
 #endif
     if (!who)
@@ -132,22 +137,26 @@ static bool may_exec(void *ctx, const char *path, byname_kind_t kind) {
     return ok;
 }
 
-// Lua's gate (docs/design/groups.md §5), as start_job() tests it (gate_refusal() in script_host.c):
-// the caller's credential is the starter's, a shell with no channel being nobody. NULL if Lua may
-// be started, else why, for `which`'s "not allowed: ...".
-static const char *lua_gate(void *ctx) {
+// The gate of what runs a `kind` (docs/design/groups.md §5), as a start tests it (gate_refusal() in
+// script_host.c and native/run_host.c): the caller's credential is the starter's, a shell with no channel
+// being nobody. NULL if it may be started, else why, for `which`'s "not allowed: ...".
+static const char *gate(void *ctx, byname_kind_t kind) {
     lookup_t *l = ctx;
-    const stage_gate_t *g = stage_gate_find("lua");
+    if (kind == BYNAME_NATIVE && !SOS_HAVE_NATIVE)
+        return "not in this firmware";
+    const char *name = byname_runner(kind);
+    const stage_gate_t *g = stage_gate_find(name);
     fs_err_t err = FS_OK;
     if (!g || stage_gate_allows(l->who, g, &err))
         return NULL;
     if (err == FS_OK)
-        return "ls -l " CARD_GATE_LUA;
-    if (err == FS_EXIST)
-        return CARD_GATE_LUA " is not a regular file";
-    if (err == FS_NOCARD)
-        return "no adopted card to read " CARD_GATE_LUA " from";
-    snprintf(l->why, sizeof(l->why), "can't read " CARD_GATE_LUA " (%s)", fs_strerror(err));
+        snprintf(l->why, sizeof(l->why), "ls -l %s", g->path);
+    else if (err == FS_EXIST)
+        snprintf(l->why, sizeof(l->why), "%s is not a regular file", g->path);
+    else if (err == FS_NOCARD)
+        snprintf(l->why, sizeof(l->why), "no adopted card to read %s from", g->path);
+    else
+        snprintf(l->why, sizeof(l->why), "can't read %s (%s)", g->path, fs_strerror(err));
     return l->why;
 }
 
@@ -174,7 +183,7 @@ static const char *search_user(const lookup_t *l) {
     return NULL;
 }
 
-static const byname_card_t card = {is_file, head, resolve, list, may_exec, lua_gate};
+static const byname_card_t card = {is_file, head, resolve, list, may_exec, gate};
 
 // Nothing to look in: no card mounted now, or one that isn't adopted (permissions.md §6), where
 // root's credential would still get through. Never mounts one: a mistyped word must not start
@@ -208,10 +217,10 @@ __attribute__((noinline)) bool shell_byname_which(shell_t *sh, const char *word,
     return byname_which(word, search_user(&l), &card, &l, out, size);
 }
 
-// Is `word` a Lua app the caller's shell would run by that name: Tab then completes file names
+// Is `word` an app (Lua's or a native program) the caller's shell would run by that name: Tab then completes file names
 // after it, as after `lua`. The path is in the scratch block, not on the stack: Tab is in the
 // console's input path.
-__attribute__((noinline)) bool shell_byname_lua_app(shell_t *sh, const char *word) {
+__attribute__((noinline)) bool shell_byname_app(shell_t *sh, const char *word) {
     if (!sh || !word || no_card() || (!strchr(word, '/') && !byname_name_ok(word)))
         return false;
     byname_scratch_t *s = fs_files_alloc(HEAP_FILES, sizeof(*s));
@@ -219,10 +228,10 @@ __attribute__((noinline)) bool shell_byname_lua_app(shell_t *sh, const char *wor
         return false;
     char msg[1];
     lookup_t l = {.sh = sh, .who = files_cred(sh)};
-    bool lua = byname_find(word, search_user(&l), 1, &card, &l, s->path, sizeof(s->path), NULL,
-                           msg, sizeof(msg)) == BYNAME_LUA;
+    bool app = byname_is_app(byname_find(word, search_user(&l), 1, &card, &l, s->path, sizeof(s->path), NULL,
+                           msg, sizeof(msg)));
     heap_release(HEAP_FILES, s);
-    return lua;
+    return app;
 }
 
 // The names the caller may run that start with `prefix` (Tab, `help`): byname_names() over the
