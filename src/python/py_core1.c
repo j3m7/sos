@@ -4,10 +4,12 @@
 // A Python script on core 1: py_run.c's interpreter over script/script_core1.h's services
 // (docs/design/micropython.md §4, §5).
 
+#include <stdio.h>
 #include <string.h>
 
 #include "pico/stdlib.h"
 
+#include "core/cardpaths.h"
 #include "core/core1.h"
 #include "core/core1_statics.h"
 #include "python/py_lang.h"
@@ -26,8 +28,8 @@
 #define PY_ABORT_US 2000000
 
 CORE1_STATIC_PYTHON static uint64_t stop_seen_us;       // when the stop was first seen; 0: not yet
-CORE1_STATIC_PYTHON static uint32_t file_at;            // the script file: read so far
-CORE1_STATIC_PYTHON static script_file_mark_t file_mark;
+CORE1_STATIC_PYTHON static script_file_mark_t file_mark; // the file being read: its last piece
+CORE1_STATIC_PYTHON static char home_lib[SCRIPT_HOME_MAX + 4];  // <the user's home>/lib
 CORE1_STATIC_PYTHON static size_t report_len;           // of script_job_error()'s text
 
 static py_stop_t poll(void *ctx) {
@@ -69,13 +71,35 @@ static void write_text(void *ctx, const char *s, size_t len, bool err) {
         script_print(s, len);
 }
 
-static const char *read_file(void *ctx, const unsigned char **data, size_t *len) {
+static const char *read_file(void *ctx, const char *path, uint32_t offset, const unsigned char **data,
+                             size_t *len) {
     (void)ctx;
+    if (!offset)
+        memset(&file_mark, 0, sizeof(file_mark));
     uint32_t n;
-    if (script_read_to_run(script_job.path, file_at, &file_mark, data, &n) != SCRIPT_OK)
+    script_result_t r;
+    if (path) {
+        const char *whole = script_path(path);
+        if (!whole)
+            return "path too long";
+        r = script_read_marked(whole, offset, &file_mark, data, &n);
+    } else {
+        r = script_read_to_run(script_job.path, offset, &file_mark, data, &n);
+    }
+    if (r != SCRIPT_OK)
         return script_error();
-    file_at += n;
     *len = n;
+    return NULL;
+}
+
+static const char *stat_file(void *ctx, const char *path, py_kind_t *kind) {
+    (void)ctx;
+    script_stat_t st;
+    const char *whole = script_path(path);
+    script_result_t r = whole ? script_stat(whole, &st) : SCRIPT_NOT_FOUND;
+    if (r != SCRIPT_OK && r != SCRIPT_NOT_FOUND)
+        return script_error();
+    *kind = r == SCRIPT_NOT_FOUND ? PY_IS_NOTHING : st.dir ? PY_IS_DIR : PY_IS_FILE;
     return NULL;
 }
 
@@ -89,15 +113,18 @@ static uint32_t seed(void *ctx) {
 
 static void py_entry(void *arg) {
     (void)arg;
-    static const py_ops_t ops = {write_text, poll, read_file, seed, NULL};
+    static const py_ops_t ops = {write_text, poll, read_file, stat_file, seed, NULL};
     uint64_t t0 = time_us_64();
     script_job_begin();
+    if (script_job.home[0])
+        snprintf(home_lib, sizeof(home_lib), "%s/lib", script_job.home);
     py_script_t script = {
         .name = script_job.code ? "-e" : script_job.path,
         .code = script_job.code,
         .code_len = script_job.code_len,
         .args = script_job.args,
         .args_len = script_job.args_len,
+        .lib = {script_job.home[0] ? home_lib : NULL, CARD_PYTHON_LIB},
     };
     size_t used;
     py_result_t r = py_run(&script, script_job.mem->arena, script_job.mem->arena_len, PY_STACK, &ops, &used);

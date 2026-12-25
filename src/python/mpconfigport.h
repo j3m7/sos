@@ -69,8 +69,9 @@ void py_enter_hook(void);
 #define MICROPY_PY_THREAD                       (0)
 #define MICROPY_PY_SYS_SETTRACE                 (0)
 
-// Needs SOS's services, which aren't there yet: files, import, input, the clock.
-#define MICROPY_ENABLE_EXTERNAL_IMPORT  (0)
+#define MICROPY_ENABLE_EXTERNAL_IMPORT  (1)     // py_run.c's mp_import_stat() and mp_lexer_new_from_file()
+
+// Needs SOS's services, which aren't there yet: files, input, the clock.
 #define MICROPY_VFS                     (0)
 #define MICROPY_READER_VFS              (0)
 #define MICROPY_PY_BUILTINS_EXECFILE    (0)

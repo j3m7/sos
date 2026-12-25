@@ -340,8 +340,11 @@ the last row it is SOS's code to write, over the shared services:
 - **`import`** looks in the script's directory, then `~/lib`, then `/var/python/lib`; `~/lib` only for a
   user's own script, not for root's or "nobody"'s, as run-by-name.md §7 has it for Lua. MicroPython
   lets a file named `json.py` or `re.py` there replace its own module; SOS turns the order round, so
-  the built-in ones win, as Lua's do. No option does it; the port's own `mp_import_stat()` can, by not
-  finding a file whose name a built-in has (from reading, not tried).
+  the built-in ones win, as Lua's do (a change in `py/builtinimport.c`, SOS-CHANGES.md): importing one
+  asks nothing of the card.
+  *Built 2026-12-24*, packages included. Each place costs the card up to two looks per module (a directory
+  of the name, then the file). A module is read as the script is, a piece at a time, and one that changes
+  meanwhile is an error. For `-e` the first place is the working directory.
 
 **`import sos`** is for what Python has no usual way for, with Lua's names and results, so
 docs/lua.md's descriptions hold for both:
@@ -406,7 +409,7 @@ Each step waits for the user's go. Each is a PR or a few.
    pass times beside each; the stack's peak.
    *Stop if* SSH is unusable beside a script that collects often, or if a plain loop is several
    times slower than Lua's.
-   *Built 2026-12-24*, but for `import` and the measurements: `python <file>`, `-e` and `-b` with `-p`, `-s` and
+   *Built 2026-12-24*, but for the measurements: `python <file>`, `import`, `-e` and `-b` with `-p`, `-s` and
    `-m`, `print`, `sys.argv`, both stages of a stop, the gate. In no preset. It adds 137 KB of flash and 1.4 KB of
    SRAM to the Plus 2 W release image.
 3. **Files and the first part of `sos`** (§7), and Python in release builds.
