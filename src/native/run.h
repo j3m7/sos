@@ -21,6 +21,7 @@
 #define NATIVE_OUT      2048u           // the output's ring
 #define NATIVE_ARGS_MAX 4096u           // bytes of arguments and environment, their pointers included
 #define NATIVE_WORDS    32              // arguments at most
+#define NATIVE_LINE     257u            // a line typed, with its newline
 
 // --- run_call.c ------------------------------------------------------------------------------------
 
@@ -29,6 +30,10 @@ typedef enum {
     NATIVE_EXIT,                        // over, with status `value`
     NATIVE_PRINT,                       // `len` bytes at `at`, checked, to the terminal; that's the answer
     NATIVE_ASK,                         // core 0's: `req`, with its data from `in`, the answer's to `out`
+    NATIVE_TTY,                         // whether file `value` is a terminal
+    NATIVE_CLOCK,                       // the time since the start, to `at`, checked
+    NATIVE_SLEEP,                       // `us`
+    NATIVE_HEAP,                        // where its free memory is, to `at`, checked
 } native_do_t;
 
 typedef struct {
@@ -39,7 +44,8 @@ typedef struct {
     native_do_t what;
     int32_t value;
     uint32_t at, len;
-    openfiles_req_t req;                   // req.len is that of the two parts of `in` together
+    uint64_t us;
+    openfiles_req_t req;                // req.len is that of the two parts of `in` together
     native_part_t in[2];                // one after the other
     native_part_t out;                  // the most the answer's data may be
 } native_look_t;
@@ -65,6 +71,7 @@ typedef enum {
 typedef struct {
     load_t at;
     uint32_t argc, argv, envp;
+    bool tty[3];                        // file 0, 1, 2: a person is at the other end
     // Core 1 clears the data region and says READY; core 0 clears the code region, which core 1 can't
     // write, reads the file into both and says LOADED.
     volatile native_stage_t stage;
@@ -81,9 +88,11 @@ typedef struct {
     openfiles_req_t req;
     openfiles_ans_t ans;
     uint8_t data[SOS_IO_MAX];           // before the start: a piece of the program on its way into PSRAM
+    char line[NATIVE_LINE];             // core 0's alone: what the person typed, until it is read
 } native_task_t;
 
 void native_entry(void *task);          // core 1
+void native_tick(void);                 // its interrupt while the program sleeps: nothing to do in it
 
 // The bytes of code load_layout() has to leave room for, and those bytes put at `to` (core 0).
 uint32_t native_fix_size(void);

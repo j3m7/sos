@@ -9,6 +9,7 @@
 
 #include <stdio.h>
 #include <string.h>
+#include <sys/time.h>
 
 #include "hardware/sync.h"
 #include "pico/time.h"
@@ -28,6 +29,7 @@
 #include "native/run.h"
 #include "script/script_opts.h"
 #include "script/script_rights.h"
+#include "time/timesync.h"
 
 #define NATIVE_MEM (2u * 1024 * 1024)   // the arena without -m
 #define CLEAR_STEP (16 * 1024u)         // of the code region per pass
@@ -50,10 +52,19 @@ static char starter_name[CONFIG_USER_NAME_MAX + 1];
 static char desc[96];                   // the program's path, cut to fit
 static char *args;                      // argv and envp as they go into its memory
 static uint32_t args_len;
-static openfiles_t *calls;           // the program's open files
-static openfiles_req_t req;                // the call being served, core 0's own copy
+static openfiles_t *calls;              // the program's open files
+static openfiles_req_t req;             // the call being served, core 0's own copy
 static bool serving;
 static char close_error[64];            // of a file the program left open; "": none
+// Its standard input.
+static bool piped;                      // a pipe comes into its line
+static bool asking;                     // its shell waits for a line from the person; no step runs then
+static bool over_told;                  // it has had the end because the shell's input is over
+static uint32_t line_len, line_at;      // of task->line: typed, and read of it
+// What it has written of the terminal's current line: a question is put behind that.
+static char tail[80 + 1];
+static uint32_t tail_len;
+static bool tail_ok;                    // it is all there, and nothing in it but text
 
 static uint32_t out_waiting(void) {
     uint32_t n = task->head - task->tail;
@@ -66,8 +77,14 @@ static void file_done(void) {
     file_open = false;
 }
 
+_Static_assert(NATIVE_LINE == SHELL_LINE_MAX + 1, "a line of the shell's and a newline");
+static void input_answer(shell_t *sh, char *answer, void *arg);
+
 static void finish(void) {
     file_done();
+    if (asking && owner)                // every way here ends the question first: a guard
+        shell_question_drop(owner, input_answer);
+    asking = false;
     heap_release(HEAP_NATIVE, args);
     args = NULL;
     heap_release(HEAP_NATIVE, calls);   // nothing in it is open: files_closed()
@@ -106,7 +123,7 @@ static void native_show(shell_t *sh) {
     }
     char size[24];
     shell_printf(sh, "%s: started by %s, %s, for %lu s, %s of memory\n", desc, starter_text(),
-                 core1_stop_asked() ? "stopping" : "running", s,
+                 core1_stop_asked() ? "stopping" : asking ? "waiting for a line" : "running", s,
                  script_opts_size_text(task->at.mem.data.end - task->at.mem.code.start, size, sizeof size));
 }
 
@@ -124,7 +141,8 @@ static void native_stop(shell_t *sh) {
 
 static const core1_kind_t native_kind = {
     .name = "native", .entry = native_entry, .stack = 2048, .detail = native_detail, .boxed = true,
-    .patience_s = 1, .plan = native_plan, .cut = native_cut, .show = native_show, .stop = native_stop,
+    .patience_s = 1, .tick = native_tick, .plan = native_plan, .cut = native_cut,
+    .show = native_show, .stop = native_stop,
 };
 
 // --- the start ---------------------------------------------------------------------------------------
@@ -248,7 +266,13 @@ static const char *start(shell_t *sh, const char *path, int argc, char *const *a
     if (!why) {
         piece = piece_done = cleared = 0;
         load_error[0] = cut_why[0] = close_error[0] = '\0';
-        serving = false;
+        serving = asking = over_told = false;
+        line_len = line_at = tail_len = 0;
+        tail_ok = true;
+        piped = shell_input_piped(sh);
+        bool person = shell_has_terminal(sh) && !shell_output_piped(sh);
+        task->tty[0] = person && !piped;
+        task->tty[1] = task->tty[2] = person;
         starter_uid = sh->uid;
         snprintf(starter_name, sizeof starter_name, "%s", sh->user);
         snprintf(desc, sizeof desc, "%s", path);
@@ -312,6 +336,69 @@ static void load_step(void) {
     __sev();
 }
 
+static void answered(int32_t value, uint32_t len) {
+    task->ans = (openfiles_ans_t){ .value = value, .len = len };
+    serving = false;
+    __dmb();
+    task->mail = NATIVE_ANSWERED;
+    __sev();
+}
+
+static bool reads_input(void) {
+    return serving && req.number == SOS_CALL_READ && req.arg[0] == 0;
+}
+
+// What is left of the line typed; false: nothing.
+static bool from_line(void) {
+    uint32_t n = line_len - line_at;
+    if (!n)
+        return false;
+    if (n > req.arg[1])
+        n = req.arg[1];
+    memcpy(task->data, task->line + line_at, n);
+    line_at += n;
+    answered((int32_t)n, n);
+    return true;
+}
+
+// The calls that aren't about files. A read of the input that has to wait is left to job_step().
+static bool serve_own(void) {
+    switch (req.number) {
+    case SOS_CALL_READ:
+        if (!reads_input())
+            return false;
+        if (!req.arg[1])
+            answered(0, 0);
+        else if (!from_line())
+            loop_due_now();
+        return true;
+    case SOS_CALL_GETCWD: {
+        uint32_t n = (uint32_t)strlen(calls->cwd) + 1;
+        if (n > req.arg[0]) {
+            answered(-SOS_ERANGE, 0);
+            return true;
+        }
+        memcpy(task->data, calls->cwd, n);
+        answered((int32_t)n, n);
+        return true;
+    }
+    case SOS_CALL_TIME: {
+        struct timeval tv;
+        gettimeofday(&tv, NULL);
+        int64_t us = (int64_t)tv.tv_sec * 1000000 + tv.tv_usec;
+        if (!timesync_clock_set()) {
+            answered(-SOS_EAGAIN, 0);
+            return true;
+        }
+        memcpy(task->data, &us, sizeof us);
+        answered(0, sizeof us);
+        return true;
+    }
+    default:
+        return false;
+    }
+}
+
 // The program's call, if it has made one. It waits meanwhile, so `data` is core 0's.
 static void serve(void) {
     if (!serving) {
@@ -320,14 +407,18 @@ static void serve(void) {
         __dmb();
         req = task->req;
         serving = true;
+        if (serve_own())
+            return;
     }
+    if (reads_input())
+        return;
     openfiles_ans_t ans;
     if (!openfiles_serve(calls, &req, task->data, &ans)) {
         loop_due_now();                 // a write behind a gap: some of it per pass
         return;
     }
-    serving = false;
     task->ans = ans;
+    serving = false;
     __dmb();
     task->mail = NATIVE_ANSWERED;
     __sev();
@@ -354,6 +445,12 @@ static void finish_unseen(void) {
 void native_poll(void) {
     if (!task)
         return;
+    // Its question went away with the shell's line or session: nobody will answer.
+    if (asking && owner && !shell_question_pending(owner, input_answer)) {
+        asking = false;
+        owner = NULL;
+        core1_stop();
+    }
     if (core1_running()) {
         if (file_open && !core1_stop_asked()) {
             __dmb();
@@ -370,6 +467,19 @@ void native_poll(void) {
     }
     if (!files_closed())
         return;
+    // Ended while its shell waited for a line (`core1 stop`): no step runs there to notice it.
+    if (asking && owner) {
+        shell_t *sh = owner;
+        shell_hide_input(sh);
+        shell_question_drop(sh, input_answer);
+        asking = false;
+        shell_eprintf(sh, "native: %s: %s\n", desc, cut_why[0] ? cut_why : "stopped ('core1 stop')");
+        if (close_error[0])
+            shell_eprintf(sh, "native: %s: %s\n", desc, close_error);
+        shell_show_input(sh);
+        finish();
+        return;
+    }
     // Over. Its shell's job collects it; without one, or when that shell doesn't take its output after a
     // stop from elsewhere, this does.
     if (!owner) {
@@ -382,6 +492,22 @@ void native_poll(void) {
             finish_unseen();
         else
             loop_due(stop_free_at);
+    }
+}
+
+static void note_tail(const char *s, uint32_t n) {
+    for (uint32_t i = 0; i < n; i++) {
+        unsigned char c = (unsigned char)s[i];
+        if (c == '\r')
+            continue;                   // the shell's filter lets none through
+        if (c == '\n') {
+            tail_len = 0;
+            tail_ok = true;
+        } else if (c < 0x20 || c == 0x7f || tail_len == sizeof tail - 1) {
+            tail_ok = false;
+        } else {
+            tail[tail_len++] = (char)c;
+        }
     }
 }
 
@@ -398,6 +524,7 @@ static void drain(shell_t *sh) {
         if (n > (uint32_t)space)
             n = (uint32_t)space;
         shell_write(sh, task->out + from, n);
+        note_tail(task->out + from, n);
         __dmb();
         task->tail += n;
         left -= n;
@@ -430,6 +557,74 @@ static void report(shell_t *sh) {
     shell_job_failed(sh);
 }
 
+static bool job_step(shell_t *sh, void *arg, bool cancel);
+
+// The program reads its input, and all it printed before is out. True: the question is the shell's now,
+// and its answer starts the job again.
+static bool input_step(shell_t *sh) {
+    if (piped) {
+        uint32_t want = req.arg[1] < sizeof task->data ? req.arg[1] : sizeof task->data;
+        int n = shell_read_in(sh, task->data, want);
+        if (n > 0)
+            answered(n, (uint32_t)n);
+        else if (n == SHELL_IN_END)
+            answered(0, 0);
+        else if (n < 0)
+            answered(-SOS_EIO, 0);      // what came is incomplete
+        return false;
+    }
+    if (shell_output_piped(sh)) {       // in a pipe, or a line of a shell script: nobody to ask
+        answered(0, 0);
+        return false;
+    }
+    // The shell draws the line again as it is edited, from its question on: that is what the program has
+    // put in front of it, which is on the screen already.
+    tail[tail_len] = '\0';
+    asking = true;
+    bool person = shell_has_terminal(sh) || shell_in_background(sh);    // (then for `fg` to ask)
+    bool shown = tail_ok && tail_len && person;
+    shell_ask_eof(sh, shown ? tail : "", input_answer, (void *)(uintptr_t)gen);
+    if (shown || !person)   // (what may not be drawn again keeps a row of its own)
+        shell_ask_here(sh);
+    return true;
+}
+
+// A line; SHELL_EOF for Ctrl-D; NULL for Ctrl-C, which stops the program as it does while it runs. When the
+// shell's input itself is over (`ssh -T` with a file), a program that asks again after it was told so is
+// stopped: it could go on asking for ever.
+static void input_answer(shell_t *sh, char *answer, void *arg) {
+    if ((uint32_t)(uintptr_t)arg != gen || !task || owner != sh)
+        return;
+    asking = false;
+    if (answer == SHELL_EOF && sh->input_over) {
+        if (over_told) {
+            shell_eprintf(sh, "native: %s: stopped (it asked again after the input ended)\n", desc);
+            shell_job_failed(sh);
+            answer = NULL;
+        }
+        over_told = true;
+    }
+    if (!answer) {
+        owner = NULL;                   // native_poll() finishes up
+        core1_stop();
+        return;
+    }
+    tail_len = 0;                       // the person's Enter ended the line
+    tail_ok = true;
+    if (reads_input() && core1_running() && !core1_stop_asked()) {
+        if (answer == SHELL_EOF) {
+            answered(0, 0);
+        } else {
+            line_len = (uint32_t)strnlen(answer, SHELL_LINE_MAX);
+            memcpy(task->line, answer, line_len);
+            task->line[line_len++] = '\n';
+            line_at = 0;
+            from_line();
+        }
+    }
+    shell_run_job(sh, job_step, (void *)(uintptr_t)gen);
+}
+
 static bool job_step(shell_t *sh, void *arg, bool cancel) {
     if ((uint32_t)(uintptr_t)arg != gen || !task) {
         if (!cancel) {
@@ -444,6 +639,8 @@ static bool job_step(shell_t *sh, void *arg, bool cancel) {
         return false;
     }
     drain(sh);
+    if (reads_input() && core1_running() && !core1_stop_asked() && !out_waiting() && input_step(sh))
+        return false;
     if (core1_running() || out_waiting() || !files_closed())
         return true;
     report(sh);
@@ -455,6 +652,7 @@ void native_forget(shell_t *sh) {
     if (!task || !sh || owner != sh)
         return;
     owner = NULL;
+    asking = false;                     // its question went with the shell
     core1_stop();
 }
 
