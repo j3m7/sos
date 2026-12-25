@@ -410,7 +410,7 @@ Each step waits for the user's go. Each is a PR or a few.
    pass times beside each; the stack's peak.
    *Stop if* SSH is unusable beside a script that collects often, or if a plain loop is several
    times slower than Lua's.
-   *Built 2026-12-24*, but for the measurements: `python <file>`, `import`, `-e` and `-b` with `-p`, `-s` and
+   *Built 2026-12-24*, measured in §10.2: `python <file>`, `import`, `-e` and `-b` with `-p`, `-s` and
    `-m`, `print`, `sys.argv`, both stages of a stop, the gate. In no preset. It adds 137 KB of flash and 1.4 KB of
    SRAM to the Plus 2 W release image.
 3. **Files and the first part of `sos`** (§7), and Python in release builds.
@@ -470,6 +470,30 @@ What core 0 kept of its own speed beside a script, reading 8 KB of flash over an
 
 **Its limits:** one run of each. No SSH, Wi-Fi or card was active, so what core 0 kept is a stand-in for
 SOS's own work. Lua ran without its stop hook, and neither ran under the MPU.
+
+### 10.2 The `python` command on dev-3
+
+Measured 2026-12-24 in SOS itself, 218 MHz, under the MPU, compiled with `-Os`: `time`, the best of three, in
+seconds.
+
+| Script | Python, PSRAM | Lua, PSRAM | Python, SRAM | Lua, SRAM |
+|---|---|---|---|---|
+| 300,000 integer steps | 1.11 | 0.35 | 1.05 | 0.30 |
+| `fib(22)` | 0.36 | 0.17 | 0.31 | 0.12 |
+| 100,000 float steps | 2.34 | 0.24 | 1.50 | 0.21 |
+| 20,000 strings | 3.73 | 2.89 | 3.09 | 1.18 |
+| 60,000 small lists | 0.85 | 3.50 | 0.53 | 1.78 |
+| an empty script | 0.05 | 0.04 | 0.01 | 0.03 |
+
+- **Python is for convenience, not for calculation.** Floats take 10 times as long as Lua's in PSRAM and 7 times in
+  SRAM. Each result is a new object in the heap (a double doesn't fit MicroPython's word), where Lua's is a
+  value in place; that PSRAM costs so much more than SRAM fits it. Single precision, or a representation that
+  holds a float in the word, would avoid the object; neither was tried.
+- **Core 1's stack** reached 25 of 32 KB, in the test of deep nesting.
+- **A file with very many long constants compiles slowly.** For each string of more than 10 characters (and
+  each float) the compiler compares all those before it in the file. 1,500 functions with one each, 84 KB, took
+  15.8 s to import. The time goes with the square of their number: on a PC, the same file with one repeated
+  string took a sixth of the time or less.
 
 ## 11. Not verified
 
