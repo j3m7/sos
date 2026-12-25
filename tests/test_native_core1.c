@@ -245,7 +245,7 @@ TEST(file_calls) {
     go("hello-O2", (call_t[]){ EXIT(0) }, 1);                           // for the addresses
     uint32_t hello = t.at.piece[LOAD_DATA].to, heap = t.at.heap;
     fresh();
-    mail_answer = (openfiles_ans_t){ 100, 100 };
+    mail_answer = (openfiles_ans_t){ .value = 100, .len = 100 };
     call_t c[] = {
         { .number = SOS_CALL_OPEN, .a = { hello, 5, SOS_O_WRONLY } },   // an answer longer than it has room for
         { .number = SOS_CALL_READ, .a = { 3, heap, 100 } },
@@ -275,7 +275,7 @@ TEST(file_calls) {
     CHECK_EQ(t.mail, NATIVE_NO_MAIL);
     // Less than it has room for: the rest isn't touched.
     fresh();
-    mail_answer = (openfiles_ans_t){ 10, 10 };
+    mail_answer = (openfiles_ans_t){ .value = 10, .len = 10 };
     CHECK_EQ(go("hello-O2", (call_t[]){ { .number = SOS_CALL_READ, .a = { 3, heap, 100 } }, EXIT(0) }, 2),
              NATIVE_EXITED);
     CHECK_EQ(answers[0], 10);
@@ -283,13 +283,13 @@ TEST(file_calls) {
         CHECK_EQ(arena[heap - BASE + i], i < 10 ? 0x3c : 0);
     // Over the registers it returns with: they are as they were, but for the answer in r0.
     fresh();
-    mail_answer = (openfiles_ans_t){ 32, 32 };
+    mail_answer = (openfiles_ans_t){ .value = 32, .len = 32 };
     CHECK_EQ(go("hello-O2", (call_t[]){ { .number = SOS_CALL_READ, .over_frame = true }, EXIT(0) }, 2), NATIVE_EXITED);
     CHECK_EQ(answers[0], 32);
     CHECK_EQ(n_mails, 1);
     // An error's answer brings nothing.
     fresh();
-    mail_answer = (openfiles_ans_t){ -SOS_ENOENT, 0 };
+    mail_answer = (openfiles_ans_t){ .value = -SOS_ENOENT };
     CHECK_EQ(go("hello-O2", (call_t[]){ { .number = SOS_CALL_READ, .a = { 3, heap, 100 } }, EXIT(0) }, 2),
              NATIVE_EXITED);
     CHECK_EQ(answers[0], (uint32_t)-SOS_ENOENT);

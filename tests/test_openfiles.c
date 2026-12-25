@@ -12,6 +12,7 @@
 #include "files/openfiles.h"
 #include "fs/fs_mem.h"
 
+#include "holds_count.h"
 #include "test.h"
 
 static openfiles_t c;
@@ -23,6 +24,7 @@ static const fs_cred_t ALICE = { .uid = 1000, .gid = 1000 };
 static const fs_cred_t BOB = { .uid = 1001, .gid = 1001 };
 
 static void setup(void) {
+    holds_out = 0;
     fs_mem_reset();
     fs_init(&fs_mem_backend);
     CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/", 0755), FS_OK);
@@ -492,6 +494,7 @@ TEST(another_card) {
     CHECK_EQ(c_lseek(fd, 0, SOS_SEEK_END), -SOS_EIO);
     CHECK_EQ(serve(SOS_CALL_FSTAT, (uint32_t)fd, SOS_IO_MAX, 0, 0, 0), -SOS_EIO);
     CHECK_EQ(serve(SOS_CALL_READDIR, 0, SOS_IO_MAX, 0, 0, 0), -SOS_EIO);
+    CHECK_EQ(ans.err, FS_STALE);
     CHECK_EQ(c_close(fd), -SOS_EIO);
     CHECK_EQ(c_close(fd), -SOS_EBADF);
 }
@@ -555,6 +558,68 @@ TEST(the_log_is_roots) {
     }
 }
 
+// What is open holds the card, and nothing else does: `sd unmount` asks for the holds.
+TEST(holds_while_open) {
+    setup();
+    CHECK_EQ(c_open("no", SOS_O_RDONLY, 0), -SOS_ENOENT);
+    CHECK_EQ(on_path(SOS_CALL_OPENDIR, "no", 0, 0), -SOS_ENOENT);
+    CHECK_EQ(holds_out, 0);
+    int32_t a = c_open("a", SOS_O_RDWR | SOS_O_CREAT, 0644), b = c_open("b", SOS_O_RDWR | SOS_O_CREAT, 0644);
+    CHECK_EQ(holds_out, 2);
+    CHECK_EQ(on_path(SOS_CALL_OPENDIR, "/", 0, 0), 0);
+    CHECK_EQ(holds_out, 3);
+    CHECK_EQ(c_write(a, "x"), 1);
+    c_stat("a");
+    CHECK_EQ(holds_out, 3);
+    CHECK_EQ(c_close(a), 0);
+    CHECK_EQ(c_close(a), -SOS_EBADF);
+    CHECK_EQ(holds_out, 2);
+    fs_mem_fail(FS_MEM_CLOSE, 1, FS_IO);
+    CHECK_EQ(c_close(b), -SOS_EIO);     // closed all the same
+    CHECK_EQ(holds_out, 1);
+    CHECK_EQ(serve(SOS_CALL_CLOSEDIR, 0, 0, 0, 0, 0), 0);
+    CHECK_EQ(serve(SOS_CALL_CLOSEDIR, 0, 0, 0, 0, 0), -SOS_EBADF);
+    CHECK_EQ(holds_out, 0);
+    CHECK_EQ(c_open("a", SOS_O_RDONLY, 0), 3);
+    CHECK_EQ(on_path(SOS_CALL_OPENDIR, "/", 0, 0), 0);
+    fs_err_t err;
+    CHECK(openfiles_close_one(&c, &err));
+    CHECK_EQ(holds_out, 1);
+    CHECK(openfiles_close_one(&c, &err));
+    CHECK_EQ(holds_out, 0);
+}
+
+// The layer's error beside the number, for whoever words it.
+TEST(which_error_it_was) {
+    setup();
+    static const fs_err_t LAYERS[] = { FS_IO, FS_NOCARD, FS_CORRUPT };      // one number for the three
+    put("a", "hello");
+    for (size_t i = 0; i < sizeof LAYERS / sizeof *LAYERS; i++) {
+        int32_t fd = c_open("a", SOS_O_RDWR, 0);
+        CHECK_EQ(ans.err, FS_OK);
+        fs_mem_fail(FS_MEM_WRITE, 1, LAYERS[i]);
+        CHECK_EQ(c_write(fd, "x"), -SOS_EIO);
+        CHECK_EQ(ans.err, LAYERS[i]);
+        CHECK_EQ(c_write(fd, "h"), 1);
+        CHECK_EQ(ans.err, FS_OK);       // not the last call's
+        fs_mem_fail(FS_MEM_CLOSE, 1, LAYERS[i]);
+        CHECK_EQ(c_close(fd), -SOS_EIO);
+        CHECK_EQ(ans.err, LAYERS[i]);
+    }
+    CHECK_EQ(c_open("no", SOS_O_RDONLY, 0), -SOS_ENOENT);
+    CHECK_EQ(ans.err, FS_NOENT);
+    // The refusals that aren't the layer's.
+    CHECK_EQ(c_read(9, 1), -SOS_EBADF);
+    CHECK_EQ(ans.err, FS_OK);
+    CHECK_EQ(c_open("a", 3, 0), -SOS_EINVAL);
+    CHECK_EQ(ans.err, FS_OK);
+    int32_t fd = c_open("a", SOS_O_RDWR, 0);
+    c_lseek(fd, 6 + (int64_t)OPENFILES_GAP_MAX, SOS_SEEK_SET);
+    CHECK_EQ(c_write(fd, "x"), -SOS_EFBIG);
+    CHECK_EQ(ans.err, FS_OK);
+    c_close(fd);
+}
+
 TEST(every_error_has_a_number) {
     CHECK_EQ(openfiles_errno(FS_OK), 0);
     for (int e = FS_OK + 1; e <= FS_NOEXEC; e++)
@@ -582,5 +647,7 @@ TEST_MAIN(
     RUN(a_reader_that_lost_its_file);
     RUN(everything_is_closed_at_the_end);
     RUN(the_log_is_roots);
+    RUN(holds_while_open);
+    RUN(which_error_it_was);
     RUN(every_error_has_a_number);
 )

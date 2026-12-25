@@ -3068,6 +3068,7 @@ sos_fuzz(sftp_fs ${CMAKE_CURRENT_SOURCE_DIR}/record_stub.c ${SOS_ROOT}/src/core/
 sos_fuzz_use(sftp_fs INCLUDE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${CMAKE_CURRENT_SOURCE_DIR}/stubs/sftp)
 # A native program's requests as a hostile program would make them (src/files/openfiles.c).
 sos_fuzz(openfiles ${SOS_ROOT}/src/files/openfiles.c ${SOS_ROOT}/src/files/path.c ${FS_MEM_SRC})
+sos_fuzz_use(openfiles INCLUDE ${CMAKE_CURRENT_SOURCE_DIR})
 
 # A native program's file, and its tables alone.
 sos_fuzz(native_load ${SOS_ROOT}/src/native/load.c ${SOS_ROOT}/src/native/load_fix.c)

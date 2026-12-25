@@ -30,7 +30,7 @@ files_card_t files_card_last(void);
 
 // Whatever keeps a file or directory open from one main-loop pass to the next holds the files
 // layer meanwhile: file commands, SFTP handles, the pager, a staged write (files/stage.c), a
-// script's held file (script/script_held.c). `sd format` and `sd unmount` refuse while any hold
+// script's held file (script/script_held.c), a program's open files (files/openfiles.c). `sd format` and `sd unmount` refuse while any hold
 // counts (files_busy()), since they would cut the open file.
 // files_hold() returns the hold, to give back with files_release() exactly once. A hold counts
 // only for the card it was taken on: once another mount happened (a card pulled and mounted

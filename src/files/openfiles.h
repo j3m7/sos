@@ -14,6 +14,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "files/holds.h"
 #include "files/openfiles_abi.h"
 #include "fs/fs.h"
 
@@ -25,11 +26,13 @@
 typedef struct {
     fs_file_t f;
     int64_t pos;                        // the program's; never past what fits
+    files_hold_t hold;                  // while it is open
     bool open, append;
 } openfile_t;
 
 typedef struct {
     fs_dir_t d;
+    files_hold_t hold;
     bool open;
 } opendir_t;
 
@@ -40,6 +43,7 @@ typedef struct {
     openfile_t files[OPENFILES_FILES];
     opendir_t dirs[OPENFILES_DIRS];
     char path[OPENFILES_PATH], path2[OPENFILES_PATH];     // work, too large for the stack
+    fs_err_t err;                       // of the call being served
 } openfiles_t;
 
 // A request as the runner writes it: numbers, and `len` bytes of data (a path, two, or a write's).
@@ -59,6 +63,8 @@ typedef struct {
 typedef struct {
     int32_t value;                      // the call's answer, or -SOS_E*
     uint32_t len;                       // bytes of data that go with it
+    fs_err_t err;                       // value < 0: the layer's error, which says more than the number (no
+                                        // card, a damaged one); FS_OK when the refusal isn't the layer's
 } openfiles_ans_t;
 
 // False when `cwd` is too long. `who` is copied.

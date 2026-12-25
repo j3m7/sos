@@ -45,6 +45,27 @@ bool openfiles_begin(openfiles_t *c, const fs_cred_t *who, const char *cwd) {
     return path_resolve("/", cwd, c->cwd, sizeof c->cwd);
 }
 
+// A call's answer from the layer's: 0, or an error's number negated, and the error kept for ans->err.
+static int32_t answer(openfiles_t *c, fs_err_t err) {
+    c->err = err;
+    return -openfiles_errno(err);
+}
+
+// What is open holds the files layer (files/holds.h): the card isn't unmounted or formatted under it.
+static fs_err_t file_close(openfile_t *n) {
+    n->open = false;                    // whatever the close says
+    fs_err_t err = fs_close(&n->f);
+    files_release(n->hold);
+    return err;
+}
+
+static fs_err_t dir_close(opendir_t *d) {
+    d->open = false;
+    fs_err_t err = fs_closedir(&d->d);
+    files_release(d->hold);
+    return err;
+}
+
 static openfile_t *file_of(openfiles_t *c, uint32_t n) {
     uint32_t i = n - SOS_FD_FIRST;      // a number below it becomes a huge one
     return i < OPENFILES_FILES && c->files[i].open ? &c->files[i] : NULL;
@@ -126,7 +147,7 @@ static int32_t do_open(openfiles_t *c, ending_t end, uint32_t flags, uint32_t mo
         fs_stat_t st;
         fs_err_t there = stat_as(c, end, &st);
         return there == FS_OK || (there == FS_NOENT && (flags & SOS_O_CREAT)) ? -SOS_EISDIR
-                                                                             : -openfiles_errno(there);
+                                                                             : answer(c, there);
     }
     int i = 0;
     while (i < OPENFILES_FILES && c->files[i].open)
@@ -143,8 +164,9 @@ static int32_t do_open(openfiles_t *c, ending_t end, uint32_t flags, uint32_t mo
     if (err == FS_EXIST && !(flags & SOS_O_EXCL))
         err = file_there(c, n, access_of[way], flags & SOS_O_TRUNC);
     if (err != FS_OK)
-        return -openfiles_errno(err);
+        return answer(c, err);
     n->open = true;
+    n->hold = files_hold();
     n->append = flags & SOS_O_APPEND;
     return SOS_FD_FIRST + i;
 }
@@ -157,7 +179,7 @@ static fs_err_t size_of(const openfile_t *n, int64_t *size) {
     return err;
 }
 
-static int32_t do_read(openfile_t *n, uint32_t want, uint8_t *data, uint32_t *len) {
+static int32_t do_read(openfiles_t *c, openfile_t *n, uint32_t want, uint8_t *data, uint32_t *len) {
     int64_t size;
     fs_err_t err = size_of(n, &size);
     if (err == FS_OK && n->pos < size)
@@ -168,18 +190,18 @@ static int32_t do_read(openfile_t *n, uint32_t want, uint8_t *data, uint32_t *le
         err = fs_read(&n->f, data, n->pos < size ? want : 0, &got);
     n->pos += (int64_t)got;
     *len = (uint32_t)got;
-    return got || err == FS_OK ? (int32_t)got : -openfiles_errno(err);
+    return got || err == FS_OK ? (int32_t)got : answer(c, err);
 }
 
 // False: part of a gap is filled, and there is more. *value comes as -SOS_EBADF.
-static bool do_write(openfile_t *n, const uint8_t *data, uint32_t len, int32_t *value) {
+static bool do_write(openfiles_t *c, openfile_t *n, const uint8_t *data, uint32_t len, int32_t *value) {
     if (!(n->f.flags & FS_O_WRITE))
         return true;                    // *value is -SOS_EBADF
     int64_t size;
     size_t put = 0;
     fs_err_t err = size_of(n, &size);
     if (!len) {
-        *value = -openfiles_errno(err);
+        *value = answer(c, err);
         return true;
     }
     if (err == FS_OK && n->append)
@@ -201,11 +223,11 @@ static bool do_write(openfile_t *n, const uint8_t *data, uint32_t len, int32_t *
     if (err == FS_OK)
         err = fs_write(&n->f, data, len, &put);
     n->pos += (int64_t)put;
-    *value = put ? (int32_t)put : -openfiles_errno(err == FS_OK ? FS_NOSPC : err);
+    *value = put ? (int32_t)put : answer(c, err == FS_OK ? FS_NOSPC : err);
     return true;
 }
 
-static int32_t do_lseek(openfile_t *n, const uint32_t *arg, uint8_t *data, uint32_t *len) {
+static int32_t do_lseek(openfiles_t *c, openfile_t *n, const uint32_t *arg, uint8_t *data, uint32_t *len) {
     int64_t base = 0, by = (int64_t)((uint64_t)arg[3] << 32 | arg[2]), to;
     fs_err_t err = FS_OK;
     switch (arg[1]) {
@@ -215,7 +237,7 @@ static int32_t do_lseek(openfile_t *n, const uint32_t *arg, uint8_t *data, uint3
     default:           return -SOS_EINVAL;
     }
     if (err != FS_OK)
-        return -openfiles_errno(err);
+        return answer(c, err);
     if (__builtin_add_overflow(base, by, &to) || to < 0)
         return -SOS_EINVAL;
     n->pos = to;
@@ -224,10 +246,10 @@ static int32_t do_lseek(openfile_t *n, const uint32_t *arg, uint8_t *data, uint3
     return 0;
 }
 
-static int32_t give_stat(fs_err_t err, const fs_stat_t *st, uint32_t room, uint8_t *data,
+static int32_t give_stat(openfiles_t *c, fs_err_t err, const fs_stat_t *st, uint32_t room, uint8_t *data,
                          uint32_t *len) {
     if (err != FS_OK)
-        return -openfiles_errno(err);
+        return answer(c, err);
     uint32_t kind = st->kind == FS_KIND_DIR  ? SOS_S_IFDIR
                   : st->kind == FS_KIND_FILE ? SOS_S_IFREG
                   : st->kind == FS_KIND_LINK ? SOS_S_IFLNK : 0;
@@ -250,7 +272,7 @@ static int32_t give_stat(fs_err_t err, const fs_stat_t *st, uint32_t room, uint8
     return (int32_t)give;
 }
 
-static int32_t do_access(const openfiles_t *c, ending_t end, uint32_t want) {
+static int32_t do_access(openfiles_t *c, ending_t end, uint32_t want) {
     if (want & ~(SOS_R_OK | SOS_W_OK | SOS_X_OK))
         return -SOS_EINVAL;
     fs_stat_t st;
@@ -258,32 +280,32 @@ static int32_t do_access(const openfiles_t *c, ending_t end, uint32_t want) {
     if (err == FS_OK && want &&
         !fs_access_ok(&c->who, st.uid, st.gid, st.mode, st.kind == FS_KIND_DIR, want))
         err = FS_ACCES;
-    return -openfiles_errno(err);
+    return answer(c, err);
 }
 
 // The layer removes a file or an empty directory; C has a call for each.
-static int32_t do_remove(const openfiles_t *c, ending_t end, bool dir) {
+static int32_t do_remove(openfiles_t *c, ending_t end, bool dir) {
     fs_stat_t st;
     fs_err_t err = stat_as(c, end, &st);
     if (err == FS_OK && (st.kind == FS_KIND_DIR) != dir)
         err = dir ? FS_NOTDIR : FS_ISDIR;
     if (err == FS_OK && end == END_DOT)     // "d/." isn't a name d could be removed by
         err = FS_INVAL;
-    return -openfiles_errno(err == FS_OK ? fs_remove(&c->who, c->path) : err);
+    return answer(c, err == FS_OK ? fs_remove(&c->who, c->path) : err);
 }
 
-static int32_t do_chmod(const openfiles_t *c, ending_t end, uint32_t mode) {
+static int32_t do_chmod(openfiles_t *c, ending_t end, uint32_t mode) {
     fs_stat_t st;
     fs_err_t err = stat_as(c, end, &st);
-    return -openfiles_errno(err == FS_OK ? fs_set_mode(&c->who, c->path, mode) : err);
+    return answer(c, err == FS_OK ? fs_set_mode(&c->who, c->path, mode) : err);
 }
 
-static int32_t do_mkdir(const openfiles_t *c, ending_t end, uint32_t asked) {
+static int32_t do_mkdir(openfiles_t *c, ending_t end, uint32_t asked) {
     unsigned mode = asked & 01777 & ~FS_UMASK;
     fs_stat_t st;
     if (end == END_DOT) {               // never a new name: it is there, or its directory isn't
         fs_err_t there = stat_as(c, end, &st);
-        return there == FS_OK ? -SOS_EEXIST : -openfiles_errno(there);
+        return there == FS_OK ? -SOS_EEXIST : answer(c, there);
     }
     fs_err_t err = fs_mkdir_flags(&c->who, c->path, FS_O_PRIVATE);      // as file_make()
     if (err == FS_OK && mode != FS_MODE_DIR_PRIVATE) {
@@ -291,7 +313,7 @@ static int32_t do_mkdir(const openfiles_t *c, ending_t end, uint32_t asked) {
         if (err != FS_OK)
             (void)fs_remove(&c->who, c->path);
     }
-    return -openfiles_errno(err);
+    return answer(c, err);
 }
 
 static int32_t do_opendir(openfiles_t *c) {
@@ -302,11 +324,14 @@ static int32_t do_opendir(openfiles_t *c) {
         return -SOS_EMFILE;
     memset(&c->dirs[i], 0, sizeof c->dirs[i]);
     fs_err_t err = fs_opendir(&c->dirs[i].d, &c->who, c->path);
-    c->dirs[i].open = err == FS_OK;
-    return err == FS_OK ? i : -openfiles_errno(err);
+    if (err != FS_OK)
+        return answer(c, err);
+    c->dirs[i].open = true;
+    c->dirs[i].hold = files_hold();
+    return i;
 }
 
-static int32_t do_readdir(opendir_t *d, uint32_t room, uint8_t *data, uint32_t *len) {
+static int32_t do_readdir(openfiles_t *c, opendir_t *d, uint32_t room, uint8_t *data, uint32_t *len) {
     if (room < SOS_DIRENT_MAX)
         return -SOS_EINVAL;
     room = room < SOS_IO_MAX ? room : SOS_IO_MAX;
@@ -315,7 +340,7 @@ static int32_t do_readdir(opendir_t *d, uint32_t room, uint8_t *data, uint32_t *
         fs_stat_t st;
         fs_err_t err = fs_readdir_name(&d->d, &st);
         if (err != FS_OK && !at)
-            return -openfiles_errno(err);
+            return answer(c, err);
         if (err != FS_OK || !st.name[0])
             break;                      // an error comes again at the next call
         uint32_t name = (uint32_t)strlen(st.name) + 1;
@@ -349,7 +374,7 @@ static int32_t do_rename(openfiles_t *c, uint32_t first, uint32_t len, const uin
         return -SOS_EINVAL;
     fs_stat_t st;
     fs_err_t err = stat_as(c, from == END_NAME ? to : from, &st);       // either slash: a directory moves
-    return -openfiles_errno(err == FS_OK ? fs_rename(&c->who, c->path, c->path2, FS_RENAME_REPLACE)
+    return answer(c, err == FS_OK ? fs_rename(&c->who, c->path, c->path2, FS_RENAME_REPLACE)
                                       : err);
 }
 
@@ -371,7 +396,7 @@ static int32_t by_path(openfiles_t *c, const openfiles_req_t *req, uint8_t *data
     default: {                          // SOS_CALL_STAT
         fs_stat_t st;
         fs_err_t err = stat_as(c, end, &st);
-        return give_stat(err, &st, arg[0], data, len);
+        return give_stat(c, err, &st, arg[0], data, len);
     }
     }
 }
@@ -384,17 +409,16 @@ static int32_t by_file(openfiles_t *c, const openfiles_req_t *req, uint8_t *data
         return -SOS_EBADF;
     switch (req->number) {
     case SOS_CALL_CLOSE:
-        n->open = false;                // whatever the close says
-        return -openfiles_errno(fs_close(&n->f));
+        return answer(c, file_close(n));
     case SOS_CALL_READ:
         return !(n->f.flags & FS_O_READ) ? -SOS_EBADF
-             : do_read(n, arg[1] < SOS_IO_MAX ? arg[1] : SOS_IO_MAX, data, len);
+             : do_read(c, n, arg[1] < SOS_IO_MAX ? arg[1] : SOS_IO_MAX, data, len);
     case SOS_CALL_LSEEK:
-        return do_lseek(n, arg, data, len);
+        return do_lseek(c, n, arg, data, len);
     default: {                          // SOS_CALL_FSTAT
         fs_stat_t st;
         fs_err_t err = fs_fstat(&n->f, &st);
-        return give_stat(err, &st, arg[1], data, len);
+        return give_stat(c, err, &st, arg[1], data, len);
     }
     }
 }
@@ -403,15 +427,12 @@ static int32_t by_dir(openfiles_t *c, const openfiles_req_t *req, uint8_t *data,
     opendir_t *d = dir_of(c, req->arg[0]);
     if (!d)
         return -SOS_EBADF;
-    if (req->number == SOS_CALL_CLOSEDIR) {
-        d->open = false;
-        return -openfiles_errno(fs_closedir(&d->d));
-    }
-    return do_readdir(d, req->arg[1], data, len);
+    if (req->number == SOS_CALL_CLOSEDIR)
+        return answer(c, dir_close(d));
+    return do_readdir(c, d, req->arg[1], data, len);
 }
 
-bool openfiles_serve(openfiles_t *c, const openfiles_req_t *req, uint8_t *data, openfiles_ans_t *ans) {
-    *ans = (openfiles_ans_t){ 0 };
+static bool serve(openfiles_t *c, const openfiles_req_t *req, uint8_t *data, openfiles_ans_t *ans) {
     if (req->len > SOS_IO_MAX) {
         ans->value = -SOS_EINVAL;
         return true;
@@ -433,7 +454,7 @@ bool openfiles_serve(openfiles_t *c, const openfiles_req_t *req, uint8_t *data, 
     case SOS_CALL_WRITE: {
         openfile_t *n = file_of(c, req->arg[0]);
         ans->value = -SOS_EBADF;
-        return !n || do_write(n, data, req->len, &ans->value);
+        return !n || do_write(c, n, data, req->len, &ans->value);
     }
     case SOS_CALL_CLOSE:
     case SOS_CALL_READ:
@@ -451,18 +472,24 @@ bool openfiles_serve(openfiles_t *c, const openfiles_req_t *req, uint8_t *data, 
     }
 }
 
+bool openfiles_serve(openfiles_t *c, const openfiles_req_t *req, uint8_t *data, openfiles_ans_t *ans) {
+    *ans = (openfiles_ans_t){ 0 };
+    c->err = FS_OK;
+    bool done = serve(c, req, data, ans);
+    ans->err = ans->value < 0 ? c->err : FS_OK;
+    return done;
+}
+
 bool openfiles_close_one(openfiles_t *c, fs_err_t *err) {
     for (int i = 0; i < OPENFILES_FILES; i++) {
         if (c->files[i].open) {
-            c->files[i].open = false;
-            *err = fs_close(&c->files[i].f);
+            *err = file_close(&c->files[i]);
             return true;
         }
     }
     for (int i = 0; i < OPENFILES_DIRS; i++) {
         if (c->dirs[i].open) {
-            c->dirs[i].open = false;
-            *err = fs_closedir(&c->dirs[i].d);
+            *err = dir_close(&c->dirs[i]);
             return true;
         }
     }

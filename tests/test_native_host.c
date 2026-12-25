@@ -25,6 +25,7 @@
 #include "pico/time.h"
 #include "script/script_rights.h"
 
+#include "holds_count.h"
 #include "test.h"
 
 #define BASE 0x11200000u
@@ -258,6 +259,7 @@ static void fresh(void) {
 static void nothing_held(void) {
     CHECK(!kind && !memory.block && !stack_taken);
     CHECK_EQ(fs_mem_open_files(), 0);
+    CHECK_EQ(holds_out, 0);
     CHECK_EQ(heap_tag_used_in(HEAP_NATIVE, HEAP_POOL_SRAM), 0);
     CHECK(!native_stop_user(1000));
 }

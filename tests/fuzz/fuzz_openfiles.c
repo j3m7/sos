@@ -4,7 +4,7 @@
 // A native program's requests to core 0 (src/files/openfiles.c), any number, words and bytes, one after
 // another over one program's open files, on a card in memory. Aborts if a request changes what only
 // root may, answers with more than was asked for or outside the calls' promise, never ends, writes
-// past the data, or leaves something open after the closes.
+// past the data, or leaves something open, or the card held, after the closes.
 
 #include <stdlib.h>
 #include <string.h>
@@ -16,6 +16,7 @@
 
 #include "ext4_model.h"
 #include "fuzz.h"
+#include "holds_count.h"
 
 #define CAPACITY (64u * 1024)
 #define GUARD 64u
@@ -145,6 +146,8 @@ int LLVMFuzzerTestOneInput(const uint8_t *in, size_t size) {
                        : req.number == SOS_CALL_LSEEK ? 8 : 0;
         if (ans.len > asked || ans.len > SOS_IO_MAX || (ans.value < 0 && ans.len))
             abort();
+        if ((ans.value >= 0 && ans.err != FS_OK) || (ans.err != FS_OK && -openfiles_errno(ans.err) != ans.value))
+            abort();
         if (ans.value < -SOS_ESTALE || (ans.value > 0 && req.number == SOS_CALL_WRITE &&
                                         (uint32_t)ans.value > req.len))
             abort();
@@ -157,7 +160,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *in, size_t size) {
     while (openfiles_close_one(&c, &err))
         if (++closes > OPENFILES_FILES + OPENFILES_DIRS)
             abort();
-    if (fs_table_in_use())
+    if (fs_table_in_use() || holds_out)
         abort();
     return 0;
 }
