@@ -10,10 +10,10 @@ programs), and replaces lua-arena.md §5.5's write guard.
 
 Each has a recommendation; none is taken.
 
-1. **Is it the only way a script runs on the Plus 2 W?** Recommended: yes, for Lua and Python,
-   in every build, once step 5 of §10 is in and the test builds have run quiet. Release builds
-   get no switch back to the privileged way, since a switch is a way out. Test builds keep
-   one, to time both ways.
+1. **Is it the only way a script runs on the Plus 2 W?** *Decided 2026-12-25:* yes, for Lua
+   and Python, with a switch back to the privileged way in test builds only, to time both
+   ways. A switch in a release build would be a way out. The plan's timing, not part of the
+   answer: it becomes so with step 5 of §10, once the test builds have run quiet.
 2. **The start costs 0.1 s for each MB of arena**, because the memory is cleared before the
    script gets it (§6): 0.19 s more at the default of 2 MB, 1 ms with `-s`. Recommended: accept
    it for the first build. A script that wants a quick start asks for a small arena. Clearing
