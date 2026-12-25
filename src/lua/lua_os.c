@@ -126,54 +126,42 @@ static int failed(lua_State *L, const char *name, const char *why, int32_t e) {
     return 3;
 }
 
-static const char *name_at(lua_State *L, int arg) {
-    size_t len;
-    const char *s = luaL_checklstring(L, arg, &len);
-    luaL_argcheck(L, strlen(s) == len, arg, "the path contains a NUL byte");
-    return s;
-}
-
 static bool ask(uint32_t number, uint32_t a, uint32_t b, const char *data, size_t len, int32_t *value) {
     const uint8_t *got;
     uint32_t n;
     return script_call(&(script_call_t){number, {a, b}}, data, len, value, &got, &n) == SCRIPT_OK;
 }
 
-// On a file or two by path. One in use may be the script's own that it lost hold of: closed, and tried again.
-static bool ask_path(lua_State *L, uint32_t number, uint32_t a, const char *data, size_t len, int32_t *value) {
-    ops->stopped(L);
-    if (ask(number, a, 0, data, len, value))
-        return true;
-    return *value == SOS_EBUSY && lua_file_close_lost(L) && ask(number, a, 0, data, len, value);
-}
-
 static int os_remove(lua_State *L) {
-    const char *name = name_at(L, 1);
+    const char *name = lua_file_name(L, 1);
     char path[SCRIPT_REQ_PATH_MAX];
     int32_t e;
-    if (!script_path_to(path, name))
-        return failed(L, name, "path too long", SOS_ENAMETOOLONG);
+    const char *why = lua_file_path(path, name, &e);
+    if (why)
+        return failed(L, name, why, e);
     size_t len = strlen(path);
-    if (!ask_path(L, SOS_CALL_UNLINK, 0, path, len, &e) &&
-        (e != SOS_EISDIR || !ask_path(L, SOS_CALL_RMDIR, 0, path, len, &e)))
+    if (!lua_file_ask(L, SOS_CALL_UNLINK, 0, path, len, &e) &&
+        (e != SOS_EISDIR || !lua_file_ask(L, SOS_CALL_RMDIR, 0, path, len, &e)))
         return failed(L, name, script_error(), e);
     lua_pushboolean(L, true);
     return 1;
 }
 
 static int os_rename(lua_State *L) {
-    const char *from = name_at(L, 1), *to = name_at(L, 2);
+    const char *from = lua_file_name(L, 1), *to = lua_file_name(L, 2);
     char paths[PATHS];
     int32_t e;
-    if (!script_path_to(paths, from))
-        return failed(L, from, "path too long", SOS_ENAMETOOLONG);
+    const char *why = lua_file_path(paths, from, &e);
+    if (why)
+        return failed(L, from, why, e);
     size_t first = strlen(paths);
     char second[SCRIPT_REQ_PATH_MAX];
-    if (!script_path_to(second, to))
-        return failed(L, to, "path too long", SOS_ENAMETOOLONG);
+    why = lua_file_path(second, to, &e);
+    if (why)
+        return failed(L, to, why, e);
     size_t len = strlen(second);
     memcpy(paths + first, second, len);
-    if (!ask_path(L, SOS_CALL_RENAME, (uint32_t)first, paths, first + len, &e))
+    if (!lua_file_ask(L, SOS_CALL_RENAME, (uint32_t)first, paths, first + len, &e))
         return failed(L, NULL, script_error(), e);
     lua_pushboolean(L, true);
     return 1;
