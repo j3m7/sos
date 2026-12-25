@@ -416,6 +416,10 @@ static int session_columns(void *ctx) {
     return ss->pty ? (int)ss->term_cols : -1;
 }
 
+static int session_rows(void *ctx) {
+    return ((const ssh_session_t *)ctx)->term_rows;
+}
+
 static ssh_shell_t *shell_of(const shell_t *sh);
 
 static const shell_io_t session_io = {
@@ -429,6 +433,7 @@ static const shell_io_t session_io = {
     .out_backlog = session_out_backlog,
     .room_wake = session_room_wake,
     .columns = session_columns,
+    .rows = session_rows,
     .identity = session_identity,
 };
 

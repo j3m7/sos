@@ -1,0 +1,201 @@
+SOS's own changes for its SSH client (docs/design/ssh-client.md), not from upstream, carried as a
+patch to src/internal.c by cmake/wolfssh_patch.cmake (after wolfssh-preauth-packet.patch, whose
+lines it follows). All are candidates for upstream as they are.
+
+1. A client's password callback may answer WOLFSSH_USERAUTH_WOULD_BLOCK, as a server's may:
+   wolfSSH_connect() then gives WS_AUTH_PENDING, and calling it again asks the callback again. So
+   the password is asked for only when the server wants one, without waiting in the callback.
+2. WOLFSSH_CLIENT_MAX_PACKET_SZ (config/user_settings.h): the largest packet a client takes. A
+   server's data packets keep to the 4 KB the client announces, so it holds for the whole session.
+   Unset, wolfSSH behaves as upstream.
+3. SendKexDhInit() and SendChannelTerminalRequest() take their large buffers (the public key, the
+   ML-KEM key, the terminal's modes) from the heap, not the stack: 3.5 KB and 4 KB of it. The key
+   material is wiped before it is freed.
+4. WOLFSSH_CLIENT_TERMINAL (config/user_settings.h): a client without an operating system's terminal
+   says its type and size through the terminal resize context, instead of "xterm", 80 by 24.
+
+--- src/internal.c
++++ src/internal.c
+@@ -14847,6 +14847,14 @@
+                     ssh->acceptState < ACCEPT_CLIENT_USERAUTH_DONE)
+                 maxPacketSz = WOLFSSH_PREAUTH_MAX_PACKET_SZ;
+ #endif
++#ifdef WOLFSSH_CLIENT_MAX_PACKET_SZ
++    #if WOLFSSH_CLIENT_MAX_PACKET_SZ < 1024 || \
++            WOLFSSH_CLIENT_MAX_PACKET_SZ > MAX_PACKET_SZ
++        #error "WOLFSSH_CLIENT_MAX_PACKET_SZ: 1024 to MAX_PACKET_SZ"
++    #endif
++            if (ssh->ctx->side == WOLFSSH_ENDPOINT_CLIENT)
++                maxPacketSz = WOLFSSH_CLIENT_MAX_PACKET_SZ;
++#endif
+             if (ssh->curSz > maxPacketSz - (word32)peerMacSz - UINT32_SZ) {
+                 WLOG(WS_LOG_DEBUG, "Packet length overflow: size = %u",
+                         ssh->curSz);
+@@ -19254,12 +19262,16 @@
+     int ret = WS_SUCCESS;
+     byte msgId = MSGID_KEXDH_INIT;
+     byte expectMsgId = MSGID_KEXDH_REPLY;
+-    byte e[MAX_KEX_KEY_SZ+1]; /* plus 1 in case of padding. */
+-    word32 eSz = (word32)sizeof(e);
++    byte* e; /* on the heap: MAX_KEX_KEY_SZ is up to 3 KB */
++    word32 eSz = MAX_KEX_KEY_SZ + 1; /* plus 1 in case of padding. */
+     byte  ePad = 0;
+ 
+     WLOG(WS_LOG_DEBUG, "Entering SendKexDhInit()");
+ 
++    e = (byte*)WMALLOC(MAX_KEX_KEY_SZ + 1, ssh->ctx->heap, DYNTYPE_BUFFER);
++    if (e == NULL)
++        return WS_MEMORY_E;
++
+     switch (ssh->handshake->kexId) {
+ #ifndef WOLFSSH_NO_DH_GROUP1_SHA1
+         case ID_DH_GROUP1_SHA1:
+@@ -19435,12 +19447,17 @@
+     !defined(WOLFSSH_NO_NISTP384_MLKEM1024_SHA384) || \
+     !defined(WOLFSSH_NO_CURVE25519_MLKEM768_SHA256)
+         if (ret == WS_SUCCESS && ssh->handshake->useMlKem) {
+-            MlKemKey kem;
++            MlKemKey* kem;
+             word32 length_publickey = 0;
+             word32 length_privatekey = 0;
+             int mlKemType = WC_ML_KEM_768;
+ 
+-            WMEMSET(&kem, 0, sizeof(kem));
++            kem = (MlKemKey*)WMALLOC(sizeof(MlKemKey), ssh->ctx->heap,
++                                     DYNTYPE_PRIVKEY);
++            if (kem == NULL)
++                ret = WS_MEMORY_E;
++            else
++                WMEMSET(kem, 0, sizeof(MlKemKey));
+ 
+ #ifndef WOLFSSH_NO_NISTP384_MLKEM1024_SHA384
+             if (ssh->handshake->kexId == ID_NISTP384_MLKEM1024_SHA384) {
+@@ -19449,20 +19466,20 @@
+ #endif
+ 
+             if (ret == 0) {
+-                ret = wc_MlKemKey_Init(&kem, mlKemType, ssh->ctx->heap,
++                ret = wc_MlKemKey_Init(kem, mlKemType, ssh->ctx->heap,
+                                        INVALID_DEVID);
+             }
+ 
+             if (ret == 0) {
+-                ret = wc_MlKemKey_MakeKey(&kem, ssh->rng);
++                ret = wc_MlKemKey_MakeKey(kem, ssh->rng);
+             }
+ 
+             if (ret == 0) {
+-                ret = wc_MlKemKey_PublicKeySize(&kem, &length_publickey);
++                ret = wc_MlKemKey_PublicKeySize(kem, &length_publickey);
+             }
+ 
+             if (ret == 0) {
+-                ret = wc_MlKemKey_PrivateKeySize(&kem, &length_privatekey);
++                ret = wc_MlKemKey_PrivateKeySize(kem, &length_privatekey);
+             }
+ 
+             if (ret == 0) {
+@@ -19470,17 +19487,21 @@
+                  * this assumes the PQ public key is bigger than the ECC public
+                  * key. */
+                 XMEMCPY(e + length_publickey, e, eSz);
+-                ret = wc_MlKemKey_EncodePublicKey(&kem, e, length_publickey);
++                ret = wc_MlKemKey_EncodePublicKey(kem, e, length_publickey);
+                 eSz += length_publickey;
+             }
+ 
+             if (ret == 0) {
+-                ret = wc_MlKemKey_EncodePrivateKey(&kem, ssh->handshake->x,
++                ret = wc_MlKemKey_EncodePrivateKey(kem, ssh->handshake->x,
+                                                    length_privatekey);
+                 ssh->handshake->xSz = length_privatekey;
+             }
+ 
+-            wc_MlKemKey_Free(&kem);
++            if (kem != NULL) {
++                wc_MlKemKey_Free(kem);
++                wc_ForceZero(kem, sizeof(MlKemKey));
++                WFREE(kem, ssh->ctx->heap, DYNTYPE_PRIVKEY);
++            }
+         }
+ #endif /* ML-KEM hybrid algorithms */
+         if (ret == 0) {
+@@ -19541,6 +19562,9 @@
+         ret = wolfSSH_SendPacket(ssh);
+     }
+ 
++    wc_ForceZero(e, MAX_KEX_KEY_SZ + 1);
++    WFREE(e, ssh->ctx->heap, DYNTYPE_BUFFER);
++
+     WLOG(WS_LOG_DEBUG, "Leaving SendKexDhInit(), ret = %d", ret);
+     return ret;
+ }
+@@ -22551,7 +22575,13 @@
+             if (authType & WOLFSSH_USERAUTH_PASSWORD) {
+                 ret = ssh->ctx->userAuthCb(WOLFSSH_USERAUTH_PASSWORD,
+                         &authData, ssh->userAuthCtx);
+-                if (ret != WOLFSSH_USERAUTH_SUCCESS) {
++                if (ret == WOLFSSH_USERAUTH_WOULD_BLOCK) {
++                    /* No password yet. The packet that led here is kept
++                     * (DoPacket()), and handled again at the next call. */
++                    WLOG(WS_LOG_DEBUG, "SUAR: Password pending");
++                    ret = WS_AUTH_PENDING;
++                }
++                else if (ret != WOLFSSH_USERAUTH_SUCCESS) {
+                     WLOG(WS_LOG_DEBUG, "SUAR: Couldn't get password");
+                     ret = WS_FATAL_ERROR;
+                     authType &= ~WOLFSSH_USERAUTH_PASSWORD;
+@@ -24167,7 +24197,7 @@
+     WOLFSSH_CHANNEL* channel;
+     const char cType[] = "pty-req";
+     const char* term = NULL;
+-    byte mode[TERMINAL_MODES_MAX_SZ];
++    byte* mode = NULL; /* on the heap: 4 KB */
+     word32 termSz = 0, typeSz = 0, modeSz = 0;
+     word32 w = 0, h = 0, pxW = 0, pxH = 0;
+     int modeRet;
+@@ -24178,16 +24208,33 @@
+         ret = WS_BAD_ARGUMENT;
+ 
+     if (ret == WS_SUCCESS) {
++        mode = (byte*)WMALLOC(TERMINAL_MODES_MAX_SZ, ssh->ctx->heap,
++                DYNTYPE_BUFFER);
++        if (mode == NULL)
++            ret = WS_MEMORY_E;
++        else
++            WMEMSET(mode, 0, TERMINAL_MODES_MAX_SZ);
++    }
++
++    if (ret == WS_SUCCESS) {
+         GetTerminalInfo(&w, &h, &pxW, &pxH, &term);
+         if (term == NULL) {
+             term = "xterm";
+         }
++    #ifdef WOLFSSH_CLIENT_TERMINAL
++        if (ssh->termCtx != NULL) {
++            const struct wolfssh_client_terminal* t = ssh->termCtx;
++            term = t->name;
++            w = t->columns;
++            h = t->rows;
++        }
++    #endif
+         termSz = (word32)WSTRLEN(term);
+         typeSz = (word32)WSTRLEN(cType);
+ 
+         /* a negative or oversized result would wrap the packet size */
+         modeRet = CreateMode(ssh, mode);
+-        if (modeRet < 0 || (word32)modeRet > (word32)sizeof(mode))
++        if (modeRet < 0 || modeRet > TERMINAL_MODES_MAX_SZ)
+             ret = WS_FATAL_ERROR;
+         else
+             modeSz = (word32)modeRet;
+@@ -24263,6 +24310,9 @@
+     if (ret == WS_SUCCESS)
+         ret = wolfSSH_SendPacket(ssh);
+ 
++    if (mode != NULL)
++        WFREE(mode, ssh->ctx->heap, DYNTYPE_BUFFER);
++
+     WLOG(WS_LOG_DEBUG, "Leaving SendChannelTerminalRequest(), ret = %d", ret);
+     return ret;
+ }

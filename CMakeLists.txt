@@ -448,6 +448,14 @@ set(SOS_SOURCES
     src/ssh/group_cmd.c
     src/ssh/hostkey.c
     src/ssh/hostkey_check.c
+    src/ssh/sshc.c
+    src/ssh/sshc_cmd.c
+    src/ssh/sshc_key.c
+    src/ssh/sshc_known.c
+    src/ssh/sshc_run.c
+    src/ssh/sshc_shell.c
+    src/ssh/sshc_target.c
+    src/ssh/sshc_term.c
     src/chat/chat.c
     src/edit/fshost.c
     src/edit/fslist.c
@@ -518,7 +526,13 @@ set(SOS_SOURCES_FILES
     src/files/cardid.c
     src/tls/certstore.c
     src/tls/certadd.c
+    src/mail/mailkey.c                          # what seals users' SSH keys too
+    src/mail/mailseal.c
     src/ssh/sftp_fs.c
+    src/ssh/sftpc.c
+    src/ssh/sftpc_cmd.c
+    src/ssh/sshc_files.c
+    src/ssh/sshc_keybase.c
     src/edit/edit.c
     src/edit/fsedit.c
     src/man/man.c
@@ -604,9 +618,7 @@ set(SOS_SOURCES_MAIL
     src/mail/message.c
     src/mail/limit.c
     src/mail/mailbox.c
-    src/mail/mailkey.c
     src/mail/mailpath.c
-    src/mail/mailseal.c
     src/mail/mutf7.c
     src/mail/outbox.c
     src/mail/reader.c

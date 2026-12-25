@@ -1178,7 +1178,103 @@ sys.exit(3)
         write("python", "program-%d" % n, bytes([35, 0]) + bytes(r.randrange(256) for _ in range(160)))
 
 
+# --- sshc: what a server sends the SSH client in the clear (fuzz_sshc.c); its recorded sessions,
+# seed-ready-*, are made by `test_sshc --record` and `test_sshc_openssh --record` ---------------
+
+def sshc():
+    service = m(b"\x06" + ssh_str(b"ssh-userauth"))
+
+    def refused(ways):
+        return m(b"\x33" + ssh_str(ways) + b"\0")
+
+    success = m(b"\x34")
+    opened = m(b"\x5b" + struct.pack(">IIII", 0, 0, 0x10000, 0x8000))
+    ok = m(b"\x63" + struct.pack(">I", 0))
+
+    def data(b, err=False):
+        return m((b"\x5f" if err else b"\x5e") + struct.pack(">I", 0) +
+                 (struct.pack(">I", 1) if err else b"") + ssh_str(b))
+
+    status = m(b"\x62" + struct.pack(">I", 0) + ssh_str(b"exit-status") + b"\0" +
+               struct.pack(">I", 3))
+    end = status + m(b"\x60" + struct.pack(">I", 0)) + m(b"\x61" + struct.pack(">I", 0))
+    write("sshc", "password", bytes([1]) + service + refused(b"publickey,password") + success +
+          opened + ok + data(b"hello") + data(b"oops", True) + end)
+    write("sshc", "key", bytes([1 | 8]) + service + refused(b"publickey") + success + opened + ok +
+          data(b"hello") + end)
+    write("sshc", "three", bytes([1 | 4]) + service + refused(b"password") * 4)
+    write("sshc", "banner", bytes([1 | 16]) + service +
+          m(b"\x35" + ssh_str(b"Welcome\r\n") + ssh_str(b"")) + refused(b"password") + success)
+    write("sshc", "refused", bytes([1]) + service + refused(b"keyboard-interactive"))
+    write("sshc", "session", bytes([2]) + data(b"x" * 900) + data(b"y" * 300, True) +
+          m(b"\x5d" + struct.pack(">II", 0, 5000)) + end)
+    write("sshc", "no-close", bytes([2 | 4 | 16]) + data(b"x") + m(b"\x60" + struct.pack(">I", 0)))
+    write("sshc", "disconnect", bytes([2]) +
+          m(b"\x01" + struct.pack(">I", 2) + ssh_str(b"bye") + ssh_str(b"")))
+    write("sshc", "web", bytes([0]) + b"HTTP/1.1 400 Bad Request\r\n\r\n")
+
+
+def sshc_known():
+    b64 = "AAAAC3NzaC1lZDI1NTE5AAAAIEFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFB"
+    line = "nas.example.org ssh-ed25519 " + b64
+    for name, text in (("match", "# mine\n" + line + " a comment\n"),
+                       ("list", "10.0.0.1,NAS.example.org ssh-ed25519 " + b64),
+                       ("other", line.replace("QUFB\0", "QUFC").replace("IEFB", "IEFC") + "\n"),
+                       ("revoked", "@revoked * ssh-ed25519 " + b64 + "\n" + line + "\n"),
+                       ("hashed", "|1|aaaa=|bbbb= ssh-ed25519 " + b64 + "\r\n"),
+                       ("cut", line[:60] + "\n" + "x" * 1100 + "\n" + line)):
+        write("sshc_known", name, bytes([0, 6]) + text.encode())
+    sealed = base64.b64encode(bytes(60)).decode()
+    write("sshc_known", "key", bytes([1]) + (
+        "SOS sealed SSH key 1\npublic ssh-ed25519 " + b64 + " alice@sos\nsealed " + sealed +
+        "\n").encode())
+    write("sshc_known", "target", bytes([2]) + b"alice@nas.example.org:file")
+    write("sshc_known", "port", bytes([2]) + b"65535")
+
+
+# --- sshc_term: an interactive session's terminal (fuzz_sshc_term.c): [piece], then the bytes ------
+
+def sshc_term():
+    for name, text in (("shell", b"\x1b[?2004h\x1b[01;32mjulia@nas\x1b[00m:~$ ls\r\n\x1b[?2004l"),
+                       ("vi", b"\x1b[?1049h\x1b[?1h\x1b=\x1b[1;24r\x1b[?12;25h\x1b[H\x1b[2J~\r\n\x1b(0lqk\x1b(B"),
+                       ("dropped", b"\x1b]0;title\x07a\x1bP1$r\x1b\\b\x1b[6n\x1b[>c\x1b[?1000;1006h"),
+                       ("text", "gr\u00fc\u00df \u6f22 \U0001f600 \u202e\u009b".encode() + b"\x9b1m"),
+                       ("typed", b"~?\r~~\x1b[24;80R\r~."),
+                       ("size", b"\x1b[?1049h\x1b[?7l\x1b[999;999H\x1b[6n")):
+        write("sshc_term", name, bytes([2]) + text)
+
+
+# --- sftpc: a server's SFTP answers (fuzz_sftpc.c): [operation][piece], then the packets ----------
+
+def sftpc():
+    def p(type_, id_, body=b""):
+        return ssh_str(bytes([type_]) + struct.pack(">I", id_) + body)
+
+    def status(id_, code):
+        return p(101, id_, struct.pack(">I", code) + ssh_str(b"Failure") + ssh_str(b"en"))
+
+    handle = p(102, 0, ssh_str(b"h\0\0\1"))
+    attrs = struct.pack(">IQIIIII", 15, 5, 1000, 1000, 0o100644, 1700000000, 1700000000)
+    entry = ssh_str(b"file") + ssh_str(b"-rw-r--r--    1 u g 5 Nov 14 2023 file") + attrs
+    rest = b"".join(status(i, 1) for i in range(2, 6))
+    write("sftpc", "get", bytes([0, 255]) + handle + p(103, 1, ssh_str(b"d" * 4096)) + rest +
+          status(6, 0))
+    write("sftpc", "get-short", bytes([0, 6]) + handle + p(103, 1, ssh_str(b"d" * 600)) +
+          b"".join(p(103, i, ssh_str(b"e" * 4096)) for i in range(2, 5)) +
+          b"".join(status(i, 1) for i in range(5, 9)) + status(9, 0))
+    write("sftpc", "list", bytes([1, 40]) + handle + p(104, 1, struct.pack(">I", 2) + entry * 2) +
+          status(2, 1) + status(3, 0))
+    write("sftpc", "put", bytes([2, 255]) + handle + b"".join(status(i, 0) for i in range(1, 18)))
+    write("sftpc", "stat", bytes([3, 255]) + p(105, 0, attrs) +
+          p(104, 1, struct.pack(">I", 1) + ssh_str(b"/home/a") + ssh_str(b"") + bytes(4)) +
+          status(2, 4))
+    write("sftpc", "whole", bytes([6, 255, 0, 0xc3, 0x50]) + bytes([255, 3, 0, 40, 255, 255, 1]))
+    write("sftpc", "whole-small", bytes([7, 2, 0, 0, 9, 0, 0, 0]))
+    write("sftpc", "refused", bytes([0, 255]) + status(0, 3))
+
+
 for f in (http, nts_ke, nts_ntp, certbundle, setrec, settab, ping, terminal, words, tzrule,
           sums, gz, tar, unzip, sftp_fs, sshd_auth, sftp, certchain, path, sshd_tcp,
-          mail_sync, mail_push, mail_pick, mime_message, mime_roundtrip, lua_la, lua_bridge, python):
+          mail_sync, mail_push, mail_pick, mime_message, mime_roundtrip, lua_la, lua_bridge, python,
+          sshc, sshc_known, sftpc, sshc_term):
     f()

@@ -55,6 +55,10 @@ enum {
     // its channel was replaced, an SSH shell attached again (ssh/detach.h). The program redraws
     // for the new terminal (fsterm_attached).
     KEY_ATTACHED,
+    // Never decoded from input: to a job that takes what is typed as bytes (shell_run_bytes), just
+    // before the console is locked. The job puts the terminal back and draws nothing until
+    // KEY_ATTACHED (shell/console_hold.c).
+    KEY_LOCKED,
     // Never decoded from input either: an SSH client's window changed size (a window-change
     // request, ssh/sshd.c). The program asks the terminal its size again (fsterm_resized), as
     // for Ctrl-L. The console has no such signal.
