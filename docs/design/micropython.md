@@ -82,6 +82,9 @@ no language, renamed; (2) core 0's side (`lua_host.c` and the shared part of `lu
 
 ### 3.1 Core 1's side: the interface (step 3)
 
+(Built, 2026-12-24, as described here. Times on dev-3 before and after are in code-placement.md §2: small
+file requests changed by 3 to 4 % with the order of the code in flash, not with the move.)
+
 Two new files, `src/script/script_core1.[ch]`, hold everything on core 1 that is a rule of SOS and not
 of a language. **The test of the split: no file of a language names `script_req`**, nor writes
 `script_left` or `script_out_head`; a check in `just lint` keeps it so. They read `script_job` (what was
