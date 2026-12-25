@@ -561,6 +561,14 @@ TEST(without_a_reader_the_end_is_still_seen) {
         sshc_pump(c);
     }
     CHECK(sshc_quiet_us(c) >= quiet + 120000000);
+    bool err;
+    uint8_t got[16];
+    rig_skip_us += 1000000;
+    uint64_t now = time_us_64();
+    CHECK(sshc_read(c, got, sizeof(got), &err) == 10 && sshc_quiet_us(c) >= now);
+    rig_skip_us += 1000000;
+    now = time_us_64();
+    CHECK(sshc_write(c, "x", 1) == 1 && sshc_quiet_us(c) >= now);
     for (int i = 0; i < 400; i++) {
         int n = wolfSSH_stream_send(rig_server(), much, sizeof(much));
         sent += n > 0 ? (size_t)n : 0;

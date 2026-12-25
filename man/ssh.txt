@@ -68,9 +68,9 @@ CONNECTING TO ANOTHER MACHINE
     session whose shell on the board is detached (see 'attach') when nothing
     comes from the other machine. A command there that prints nothing for 30
     minutes looks the same as a prompt, so in a detached session it is cut
-    off too: start a long one with nohup, or in tmux or screen. 'ssh <host>
-    <command>', a copy, and a session with you at its terminal, or on a
-    locked console, have no such limit.
+    off too: start a long one with nohup, or in tmux or screen. Once logged
+    in, 'ssh <host> <command>', a copy, and a session that isn't detached
+    have no such limit, also while the console is locked.
 
     Each login to another machine is in the log, with 'unattended' where
     nobody could be asked, and so is each one refused.

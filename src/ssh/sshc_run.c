@@ -36,6 +36,8 @@ typedef struct {
     bool logged;
     unsigned unread;                    // lines of the known hosts that couldn't be compared
     shell_t *sh;                        // whose it is
+    bool detached;                      // it was, at the last sshc_run_poll()
+    uint64_t back_us;                   // when it was attached again
 #if SOS_HAVE_FILES
     sshc_place_t place;
     sshc_key_t key;
@@ -127,6 +129,11 @@ void sshc_run_poll(void) {
     uint64_t since = shell_question_started_us(sh, on_answer);      // now, if none is open
     if (sh->ask.fn == on_answer && sh->last_input_us > since)
         since = sh->last_input_us;      // someone is typing at it
+    if (run->detached && !sh->io->detached)
+        run->back_us = shell_now_us();  // or has come back to read it
+    run->detached = sh->io->detached;
+    if (run->back_us > since)
+        since = run->back_us;
     if (shell_now_us() - since < SSHC_IDLE_US) {
         loop_due(since + SSHC_IDLE_US);
         return;

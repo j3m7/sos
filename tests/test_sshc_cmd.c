@@ -690,6 +690,18 @@ TEST(a_question_nobody_answers_ends_it) {
     SAYS("ssh: closed: nothing typed here for 30 minutes");
     LOGGED("closed: its question was idle for 30 minutes");
     alice.last_input_us = 0;
+    // `attach` gives it the time anew.
+    static const shell_io_t detached_io = {.name = "ssh (detached)", .detached = true};
+    SERVER();
+    type(&alice, "ssh nas.example.org true");
+    alice.io = &detached_io;
+    minutes(SSHC_IDLE_MIN - 1);
+    alice.io = &ssh_io;
+    minutes(0);
+    minutes(SSHC_IDLE_MIN - 1);
+    CHECK(asked(&alice));
+    minutes(2);
+    CHECK(!asked(&alice));
     // The connection is free again. While it works, no question is open: it has all the time.
     SERVER();
     char line[] = "nas.example.org", cmd[] = "true", name[] = "ssh";

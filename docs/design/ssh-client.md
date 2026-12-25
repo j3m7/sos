@@ -245,7 +245,8 @@ It would keep the board's only one, so it ends after 30 minutes (`SSHC_IDLE_MIN`
 terminal and a line in the log:
 
 - **At a question or `sftp`'s prompt:** nothing was typed there for so long (`sshc_run_poll()`, once a
-  pass of the main loop: no job runs while a question is open).
+  pass of the main loop: no job runs while a question is open), also behind the console's lock. Attaching
+  a detached shell starts the time anew.
 - **An interactive session in a detached shell:** nothing of the session's data came or went for so long,
   counted from when the shell was detached at the earliest. Messages that only keep the connection alive
   don't count.
@@ -253,8 +254,8 @@ terminal and a line in the log:
 What the remote shell is doing isn't guessed. A program that prints is in use, and so is one that
 waits because the 16 KB window is full, however long: a forgotten `top` holds the connection
 until someone attaches or the server goes. A command that prints nothing can't be told from a prompt and
-is cut off with a detached session; `man ssh` says so. A session with a terminal, one behind the
-console's lock, `ssh <host> <command>` and a transfer never end this way.
+is cut off with a detached session; `man ssh` says so. Once logged in, a session that isn't detached (behind
+the console's lock too), `ssh <host> <command>` and a transfer never end this way.
 
 ## 8. The terminal
 
