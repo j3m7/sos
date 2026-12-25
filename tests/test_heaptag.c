@@ -5,6 +5,7 @@
 
 #include "core/heaptag.h"
 #include "core/heap.h"
+#include "core/meter.h"
 
 #include "test.h"
 
