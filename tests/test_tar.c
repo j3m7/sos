@@ -2612,6 +2612,8 @@ static void end_run(int which) {
     run(end_over(which) ? "tar xf /a.tar -C /out -f" : "tar xf /a.tar -C /out");
 }
 
+static fs_stat_t mode_of(const char *path);
+
 // What is at the file's path: one of the whole files, or nothing where there was none. `seen`
 // notes which.
 static bool end_whole(int which, unsigned *seen) {
@@ -2796,10 +2798,18 @@ TEST(xf_a_power_cut_at_any_write_leaves_a_whole_file) {
         CHECK_EQ(fs_sync_all(), FS_OK);
         unsigned n = fs_mem_ext4_recorded();
         CHECK(n > 3);
-        unsigned in_target = 0;
+        unsigned in_target = 0, private_in_place = 0;
         for (unsigned k = 0; k <= n; k++) {
             fs_mem_ext4_cut(k);
             CHECK(end_whole(which, &seen));
+            // A new file in its place has the archive's mode: it had it under its temporary's
+            // name. AWAY: it is private until it has it (the rename, then the mode).
+            const char *path = end_path(which);
+            if (card_text(path, end_new) || card_text(path, end_last)) {
+                unsigned mode = mode_of(path).mode;
+                CHECK(mode == 0644 || (mode == 0600 && which == AWAY && k < n));
+                private_in_place += mode == 0600;
+            }
             // AWAY: what a cut leaves in the target directory is the one temporary, under a name
             // that `rm` takes, and it can be removed.
             char left[300];
@@ -2810,6 +2820,7 @@ TEST(xf_a_power_cut_at_any_write_leaves_a_whole_file) {
             }
         }
         CHECK(which != AWAY || in_target > 0);
+        CHECK_EQ(private_in_place > 0, which == AWAY);
         CHECK(seen & (which == TWICE ? 4u : 2u));
         CHECK(seen & (end_over(which) ? 1u : 8u));
     }
@@ -2980,8 +2991,6 @@ TEST(xf_dates_103_directories_with_paths_of_30_bytes) {
 // A stop gives every directory in the pool its date and its mode before the command ends, in
 // that one step (a directory left private would stay so: a later run only narrows one that is
 // there), the watchdog fed between them: two calls to the card for each.
-static fs_stat_t mode_of(const char *path);
-
 TEST(xf_stopped_gives_every_kept_directory_its_date_and_mode) {
     enum { N = 40 };
     static char names[N][8];
