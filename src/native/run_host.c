@@ -498,7 +498,9 @@ void native_poll(void) {
 static void note_tail(const char *s, uint32_t n) {
     for (uint32_t i = 0; i < n; i++) {
         unsigned char c = (unsigned char)s[i];
-        if (c == '\n' || c == '\r') {
+        if (c == '\r')
+            continue;                   // the shell's filter lets none through
+        if (c == '\n') {
             tail_len = 0;
             tail_ok = true;
         } else if (c < 0x20 || c == 0x7f || tail_len == sizeof tail - 1) {

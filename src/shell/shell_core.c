@@ -646,7 +646,8 @@ void shell_ask_eof(shell_t *sh, const char *ask_prompt, shell_answer_fn answer, 
 }
 
 void shell_ask_here(shell_t *sh) {
-    if (asked(sh) == &sh->ask && sh->ask.fn)
+    // At a line's start its text isn't there any more: `fg`'s line or a message came after it.
+    if (asked(sh) == &sh->ask && sh->ask.fn && (!sh->term.at_line_start || !sh->ask.prompt[0]))
         sh->ask.here = true;
 }
 

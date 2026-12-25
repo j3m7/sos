@@ -1842,6 +1842,23 @@ static bool here_step(shell_t *s, void *arg, bool cancel) {
     return false;
 }
 
+// The same with a pause between the two: it asks once here_steps is 1.
+static int here_steps;
+static bool here_late_step(shell_t *s, void *arg, bool cancel) {
+    (void)arg;
+    if (cancel)
+        return false;
+    if (!here_steps) {
+        shell_write(s, here_prints, strlen(here_prints));
+        here_steps = 2;
+    }
+    if (here_steps == 2)
+        return true;
+    shell_ask_eof(s, here_prompt, on_answer, NULL);
+    shell_ask_here(s);
+    return false;
+}
+
 TEST(a_question_the_job_printed) {
     here_prints = "hello\nname? ";
     here_prompt = "name? ";
@@ -1866,6 +1883,28 @@ TEST(a_question_the_job_printed) {
     CHECK(strstr(fake.out + at, "note\nname? bo") != NULL);
     type("b\r");
     CHECK(!strcmp(answers[0], "bob"));
+    // Something else came between the text and the question: it is drawn again.
+    for (int fg = 0; fg < 2; fg++) {
+        start_ask(&io_plain);
+        shell_run_job(&sh, here_late_step, NULL);
+        here_steps = 0;
+        type("");
+        CHECK_OUT("hello\nname? ");
+        if (fg) {
+            type("\x1a");
+            type("fg\r");
+        } else {
+            shell_hide_input(&sh);
+            shell_printf(&sh, "note\n");
+            shell_show_input(&sh);
+        }
+        here_steps = 1;
+        type("");
+        size_t end = strlen("\nname? ");
+        CHECK(fake.out_len > end && !strcmp(fake.out + fake.out_len - end, "\nname? "));
+        type("bob\r");
+        CHECK(n_answers == 1 && !strcmp(answers[0], "bob"));
+    }
     // The next question is one of the usual kind.
     shell_write(&sh, "x", 1);
     shell_ask(&sh, "Q: ", false, on_answer, NULL);

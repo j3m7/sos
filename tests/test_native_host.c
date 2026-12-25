@@ -908,7 +908,7 @@ TEST(a_question_waits_for_the_output) {
 
 TEST(what_is_in_front_of_the_line) {
     static const struct { const char *printed, *prompt; bool terminal; } S[] = {
-        { "a\nb: ", "b: ", true }, { "a\n", "", true }, { "", "", true }, { "50%\r100% ", "100% ", true },
+        { "a\nb: ", "b: ", true }, { "a\n", "", true }, { "", "", true }, { "50%\r100% ", "50%100% ", true },
         { "\033[1mb: ", "", true }, { "b: ", "", false },
         // 80 characters, and one more.
         { "\n01234567890123456789012345678901234567890123456789012345678901234567890123456789",
