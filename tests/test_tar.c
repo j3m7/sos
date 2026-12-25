@@ -38,6 +38,9 @@
 #include "files/tar_write.h"
 #include "shell/shell.h"
 #include "tar_tools.h"
+#ifdef SOS_EXT4_TWIN_TEST
+#include "fs_mem_ext4.h"
+#endif
 #include "test.h"
 #include "time/tzshow.h"
 
@@ -222,7 +225,8 @@ static unsigned lookups_at;
 static unsigned lookups_now(void) {
     return fs_mem_calls(FS_MEM_OPEN) + fs_mem_calls(FS_MEM_STAT) + fs_mem_calls(FS_MEM_REMOVE) +
            2 * fs_mem_calls(FS_MEM_RENAME) + fs_mem_calls(FS_MEM_MKDIR) +
-           fs_mem_calls(FS_MEM_SET_TIMES) + fs_mem_calls(FS_MEM_KEY_OF);
+           fs_mem_calls(FS_MEM_SET_TIMES) + fs_mem_calls(FS_MEM_SET_MODE) +
+           fs_mem_calls(FS_MEM_KEY_OF);
 }
 
 static unsigned lookups(void) {
@@ -299,6 +303,7 @@ size_t heap_free(void) {
 static char *out;
 static size_t out_len, out_cap;
 static int write_space;         // what shell_write_space() says
+static int appears_at;          // someone else makes /out/d/f before this step (0: never)
 static int cancel_after;        // shell_run_job cancels the job after this many steps (0: never)
 static bool paced;              // shell_write must fit write_space (tf's lines)
 
@@ -508,6 +513,8 @@ void shell_run_job(shell_t *sh, shell_job_fn step, void *arg) {
             fs_mem_card_change(true);       // the mount forgets every directory open before
         }
         steps++;
+        if (steps == appears_at)
+            CHECK_EQ(fs_mem_put("/out/d/f", "theirs\n", 7), FS_OK);
         if (heap_more_at && steps == heap_more_at)
             heap_free_now = heap_more;
         if (!said_at && out && strstr(out, "too many names"))
@@ -1494,9 +1501,9 @@ static int card_count(const char *dir) {
 }
 
 // A name of 254 bytes at the root (the longest PATH_LEN holds): "<name>.part" would be 259
-// bytes, past any name a card keeps, so the temporary's name is cut (files/partname.h), and so is
-// the ".old" name the file there goes aside to under -f.
-TEST(a_254_byte_names_temporary_and_old_name_are_cut) {
+// bytes, past any name a card keeps, so the temporary's name is cut (files/partname.h). Under -f
+// the file there is replaced in one step, with no name of its own in between.
+TEST(a_254_byte_names_temporary_is_cut) {
     setup();
     char name[300] = "/";
     memset(name + 1, 'n', 254);
@@ -1525,28 +1532,16 @@ TEST(a_254_byte_names_temporary_and_old_name_are_cut) {
     CHECK_EQ(failed_calls, 0);
     CHECK(card_text(name, "long\n"));
     CHECK_EQ(card_count("/"), 2);                       // the archive and the file: no temporary
-    // Over the file that is there now, -f: it goes aside to the name cut for ".old" while the
-    // new one takes its place (#883: refused as too long, after the whole extraction).
+    // Over the file that is there now, -f. Someone's file with the name an older SOS moved it aside
+    // to is neither in the way nor touched.
     card_mk(name, false, "older and longer\n", 17);
+    CHECK(old_name(old, sizeof(old), name));
+    card_mk(old, false, "mine", 4);
     run("tar xf /a.tar -f");
     CHECK_HAS("1 files, 0 directories, 0 skipped");
     CHECK(card_text(name, "long\n"));
-    CHECK_EQ(card_count("/"), 2);
-    // That name there already, someone's: the file isn't replaced and neither is touched; the
-    // new one stays in its temporary, and the line names both cut names whole.
-    CHECK(old_name(old, sizeof(old), name));
-    CHECK(strlen(old) < strlen(name));
-    card_mk(name, false, "older and longer\n", 17);
-    card_mk(old, false, "mine", 4);
-    run("tar xf /a.tar -f");
-    snprintf(want, sizeof(want), "tar: %s: can't move it aside to %s: ", name, old);
-    CHECK_HAS(want);
-    snprintf(want, sizeof(want), "tar: the file is in %s\n", temp);
-    CHECK_HAS(want);
-    CHECK_HAS("1 skipped");
-    CHECK(card_text(name, "older and longer\n"));
     CHECK(card_text(old, "mine"));
-    CHECK(card_text(temp, "long\n"));
+    CHECK_EQ(card_count("/"), 3);
     check_released();
 }
 
@@ -1680,7 +1675,7 @@ TEST(xf_looks_names_up_few_times) {
     // source, which must not be open (none before the .part's create, FS_O_EXCL, and none of
     // the free name, which a plain rename can't take). And the .part's mode, the archive's, set
     // after its private create (fs_set_mode(): one look for the owner, one for the change).
-    const unsigned most = 40 * 5 + 12;
+    const unsigned most = 40 * 6 + 12;
     unsigned looked = lookups();
     CHECK(looked <= most);
     if (looked > most)
@@ -2304,7 +2299,7 @@ TEST(xf_takes_deep_names_a_directory_at_a_time) {
     static char path[92], dirs[16][92];
     static entry_t e[17];
     static uint8_t a[64 << 10];
-    for (unsigned k = 0; k < 44; k++)
+    for (unsigned k = 0; k < 30; k++)
         memcpy(path + 2 * k, "d/", 3);
     strcat(path, "f");
     setup();
@@ -2318,17 +2313,16 @@ TEST(xf_takes_deep_names_a_directory_at_a_time) {
     snprintf(out_path, sizeof(out_path), "/out/%s", path);
     unsigned mkdirs = fs_mem_calls(FS_MEM_MKDIR), stats = fs_mem_calls(FS_MEM_STAT);
     run("tar xf /a.tar -C /out");
-    CHECK_EQ(fs_mem_calls(FS_MEM_MKDIR) - mkdirs, 44);
+    CHECK_EQ(fs_mem_calls(FS_MEM_MKDIR) - mkdirs, 30);
     CHECK_EQ(fs_mem_calls(FS_MEM_STAT) - stats, 3);     // the archive and /out, and the first
-    CHECK_HAS("1 files, 44 directories, 0 skipped: ");
+    CHECK_HAS("1 files, 30 directories, 0 skipped: ");
     CHECK(card_text(out_path, "deep\n"));
-    CHECK(steps > 44);
-    CHECK(step_lookups <= 6);
+    CHECK(steps > 30);
+    CHECK(step_lookups <= 4);
     run("tar xf /a.tar -C /out -f");        // all there: looked up only
     CHECK_HAS("1 files, 0 directories, 0 skipped: ");
-    CHECK(steps > 44);
-    CHECK_EQ(step_lookups, 10);             // replacing the file, one piece (files_install_part())
-    CHECK_EQ(feeds, 4);                     // before each of its card calls
+    CHECK(steps > 30);
+    CHECK(step_lookups <= 4);               // replacing the file is one rename
     check_released();
 
     cancel_after = 20;
@@ -2352,8 +2346,7 @@ TEST(xf_takes_deep_names_a_directory_at_a_time) {
     tick = 20000;
     run("tar xf /a.tar -C /out");
     CHECK_HAS("0 files, 16 directories, 0 skipped: ");
-    CHECK(step_lookups <= 6);
-    CHECK_EQ(feeds, 16);                    // after each mkdir, none for a date
+    CHECK(step_lookups <= 4);
     CHECK_EQ(card_mtime("/out/d"), T_ARC);
     CHECK_EQ(card_mtime("/out/d/d/d"), T_ARC + 4);
     int whole = steps;
@@ -2368,15 +2361,15 @@ TEST(xf_takes_deep_names_a_directory_at_a_time) {
     check_released();
 }
 
-// 64 directories in all, the target's among them, and no more: past them an entry is skipped, and
+// 32 directories in all, the target's among them, and no more: past them an entry is skipped, and
 // nothing of it is made. A listing says so of a name too deep for any target.
-TEST(xf_at_most_64_directories_deep) {
+TEST(xf_at_most_32_directories_deep) {
     static char at_most[128], dir_at_most[128], file_past[131], dir_past[131];
     static uint8_t a[64 << 10];
-    for (unsigned k = 0; k < 62; k++)
+    for (unsigned k = 0; k < 30; k++)
         memcpy(at_most + 2 * k, "d/", 3);
     strcpy(dir_at_most, at_most);
-    strcat(at_most, "d/f");                 // 63 below /out
+    strcat(at_most, "d/f");                 // 31 below /out
     strcat(dir_at_most, "e");
     snprintf(file_past, sizeof(file_past), "d/%s", at_most);
     snprintf(dir_past, sizeof(dir_past), "d/%s", dir_at_most);
@@ -2388,8 +2381,8 @@ TEST(xf_at_most_64_directories_deep) {
     failed_calls = 0;
     run("tar xf /a.tar -C /out");
     CHECK_EQ(failed_calls, 1);
-    CHECK_HAS("/f: more than 64 directories deep\n");
-    CHECK_HAS("/e/: more than 64 directories deep\n");
+    CHECK_HAS("/f: more than 32 directories deep\n");
+    CHECK_HAS("/e/: more than 32 directories deep\n");
     CHECK_HAS("0 files, 0 directories, 2 skipped: ");
     CHECK(!card_dir("/out/d"));
     check_released();
@@ -2398,12 +2391,12 @@ TEST(xf_at_most_64_directories_deep) {
     card_add("/a.tar", false, a, archive_of(a, sizeof(a), e, 5));
     card_add("/out", true, "", 0);
     run("tar xf /a.tar -C /out");
-    CHECK_HAS("2 files, 64 directories, 2 skipped: ");
+    CHECK_HAS("2 files, 32 directories, 2 skipped: ");
     char path[140];
     snprintf(path, sizeof(path), "/out/%s", at_most);
     CHECK(card_text(path, "deep\n"));
     CHECK(card_text("/out/after", "after\n"));
-    run("tar tf /a.tar");                   // in the root file_past has 64, dir_past too
+    run("tar tf /a.tar");                   // in the root file_past has 32, dir_past too
     CHECK_NOT("directories deep");
     run("tar xf /a.tar -C /");
     CHECK_NOT("directories deep");
@@ -2416,9 +2409,178 @@ TEST(xf_at_most_64_directories_deep) {
     setup();
     card_add("/a.tar", false, a, archive_of(a, sizeof(a), &one, 1));
     run("tar tf /a.tar");
-    CHECK_HAS("/f  (more than 64 directories deep)\n");
+    CHECK_HAS("/f  (more than 32 directories deep)\n");
     check_released();
 }
+
+// The end of a file is several pieces of work. The archive's d/f, onto one that is there with -f,
+// or twice in the archive (the later one wins), or new: wherever the run ends, d/f is the old file or
+// a new one, whole, and no .part is left.
+enum { OVER_OLD, TWICE, NEW, END_CASES };
+static const char end_old[] = "the old one, longer\n", end_new[] = "new\n";
+static const char end_last[] = "last one\n";
+#ifdef SOS_EXT4_TWIN_TEST                   // each run formats a card: the first case is enough where
+#define END_MOST 1                          // the layer above decides
+#else
+#define END_MOST END_CASES
+#endif
+
+static void end_setup(int which) {
+    static uint8_t a[32 << 10];
+    entry_t e[] = {{"d/f", end_new, T_ARC}, {"d/f", end_last, T_ARC + 2}};
+    setup();
+    card_add("/a.tar", false, a, archive_of(a, sizeof(a), e, which == TWICE ? 2 : 1));
+    card_mk("/out", true, "", 0);
+    if (which == OVER_OLD) {
+        card_mk("/out/d", true, "", 0);
+        card_mk("/out/d/f", false, end_old, sizeof(end_old) - 1);
+    }
+    tick = 20000;                           // each step is one piece of work
+}
+
+static void end_run(int which) {
+    run(which == OVER_OLD ? "tar xf /a.tar -C /out -f" : "tar xf /a.tar -C /out");
+}
+
+// What is at d/f: one of the whole files, or nothing where there was none. `seen` notes which.
+static bool end_whole(int which, unsigned *seen) {
+    int got = card_text("/out/d/f", end_old) ? 1 : card_text("/out/d/f", end_new) ? 2 :
+              card_text("/out/d/f", end_last) ? 4 : !card_has("/out/d/f") ? 8 : 0;
+    *seen |= (unsigned)got;
+    return which == OVER_OLD ? got == 1 || got == 2 : got == 2 || got == 8 ||
+           (got == 4 && which == TWICE);
+}
+
+TEST(xf_stopped_at_any_piece_leaves_a_whole_file) {
+    for (int which = 0; which < END_CASES; which++) {
+        unsigned seen = 0;
+        int k = 1;
+        for (; k < 100; k++) {
+            end_setup(which);
+            cancel_after = k;
+            end_run(which);
+            cancel_after = 0;
+            CHECK(end_whole(which, &seen));
+            CHECK(!card_has_part());
+            check_released();
+            if (!strstr(out, "stopped"))
+                break;
+        }
+        CHECK(k > 6 && k < 100);
+        CHECK_EQ(seen, which == OVER_OLD ? 1 | 2 : which == TWICE ? 2 | 4 | 8 : 2 | 8);
+        CHECK(step_lookups <= 4);
+    }
+}
+
+// The card pulled and put back between any two pieces: the run stops, the file is whole. A .part may
+// stay then, since the name may be another card's.
+TEST(xf_a_card_change_at_any_piece_leaves_a_whole_file) {
+    for (int which = 0; which < END_MOST; which++) {
+        unsigned seen = 0;
+        int k = 1;
+        do {
+            end_setup(which);
+            swap_after = k;
+            end_run(which);
+            swap_after = 0;
+            CHECK(end_whole(which, &seen));
+            CHECK(!swapped || strstr(out, "stopped: "));
+            check_released();
+        } while (swapped && ++k < 100);
+        CHECK(k > 6 && k < 100);
+    }
+}
+
+// Someone else makes the file while the run writes its own, in a directory the run made, so that
+// nothing was asked before: theirs stays without -f, and is replaced with it.
+TEST(xf_a_file_that_appears_meanwhile) {
+    for (int force = 0; force < 2; force++) {
+        unsigned kept = 0, replaced = 0;
+        for (int k = 3; k < 12; k++) {
+            end_setup(NEW);
+            appears_at = k;
+            run(force ? "tar xf /a.tar -C /out -f" : "tar xf /a.tar -C /out");
+            appears_at = 0;
+            bool theirs = card_text("/out/d/f", "theirs\n");
+            CHECK(theirs || card_text("/out/d/f", end_new));
+            if (strstr(out, "exists (-f replaces it)")) {
+                CHECK(!force && theirs);
+                kept++;
+            } else if (!theirs) {
+                replaced++;
+            }
+            CHECK(!card_has_part());
+            check_released();
+        }
+        CHECK(force ? replaced > 0 : kept > 0);
+    }
+}
+
+// Each call to the card failing once, and failing from then on.
+TEST(xf_a_failure_at_any_piece_leaves_a_whole_file) {
+    static const fs_mem_op_t ops[] = {FS_MEM_OPEN, FS_MEM_WRITE, FS_MEM_CLOSE, FS_MEM_STAT,
+                                      FS_MEM_MKDIR, FS_MEM_KEY_OF, FS_MEM_SET_MODE, FS_MEM_RENAME,
+                                      FS_MEM_REMOVE};
+#ifdef SOS_EXT4_TWIN_TEST
+    static const fs_err_t errs[] = {FS_NOMEM};
+#else
+    static const fs_err_t errs[] = {FS_NOMEM, FS_IO, FS_NOSPC, FS_BUSY};
+#endif
+    for (int which = 0; which < END_MOST; which++) {
+        for (size_t o = 0; o < sizeof(ops) / sizeof(ops[0]); o++) {
+            for (size_t e = 0; e < 2 * sizeof(errs) / sizeof(errs[0]); e++) {
+                bool from = e % 2;
+                unsigned seen = 0, nth = 1;
+                for (bool failed = true; failed && nth < 60; nth++) {
+                    end_setup(which);
+                    unsigned before = fs_mem_calls(ops[o]);
+                    (from ? fs_mem_fail_from : fs_mem_fail)(ops[o], nth, errs[e / 2]);
+                    end_run(which);
+                    failed = fs_mem_calls(ops[o]) - before >= nth;
+                    fs_mem_fail(ops[o], 0, FS_OK);
+                    CHECK(end_whole(which, &seen));
+                    if (card_has_part())            // only if it couldn't be deleted, and then said
+                        CHECK_HAS("f.part is left (remove it)\n");
+                    check_released();
+                }
+                CHECK(nth < 60);
+            }
+        }
+    }
+    // The one that matters most: a .part whose name can't be given, nor the .part deleted.
+    end_setup(OVER_OLD);
+    fs_mem_fail_from(FS_MEM_RENAME, 1, FS_NOMEM);
+    fs_mem_fail_from(FS_MEM_REMOVE, 1, FS_NOMEM);
+    end_run(OVER_OLD);
+    fs_mem_fail(FS_MEM_RENAME, 0, FS_OK);
+    fs_mem_fail(FS_MEM_REMOVE, 0, FS_OK);
+    CHECK_HAS("tar: d/f: f.part is left (remove it)\n");
+    CHECK_HAS("0 files, 0 directories, 1 skipped: ");
+    CHECK(card_text("/out/d/f", end_old));
+    CHECK(card_has("/out/d/f.part"));
+}
+
+#ifdef SOS_EXT4_TWIN_TEST
+// The power going after any write: a .part may be left then, as documented, but never no file where
+// there was one, nor a piece of one.
+TEST(xf_a_power_cut_at_any_write_leaves_a_whole_file) {
+    for (int which = 0; which < END_CASES; which++) {
+        unsigned seen = 0;
+        end_setup(which);
+        fs_mem_ext4_record();
+        end_run(which);
+        CHECK_EQ(fs_sync_all(), FS_OK);
+        unsigned n = fs_mem_ext4_recorded();
+        CHECK(n > 3);
+        for (unsigned k = 0; k <= n; k++) {
+            fs_mem_ext4_cut(k);
+            CHECK(end_whole(which, &seen));
+        }
+        CHECK(seen & (which == TWICE ? 4u : 2u));
+        CHECK(seen & (which == OVER_OLD ? 1u : 8u));
+    }
+}
+#endif
 
 // The first DIR_DATES (16) directories made from entries are dated after the last entry; past
 // them, a directory is dated as it is made, and the log says so once: the card stamps a
@@ -2530,7 +2692,7 @@ TEST(xf_dates_directories_when_stopped) {
     setup();
     card_add("/a.tar", false, a, n);
     card_add("/out", true, "", 0);
-    cancel_after = 5;
+    cancel_after = 7;                       // f.txt has its name
     tick = 20000;                           // a piece of work a step
     run("tar xf /a.tar -C /out");
     CHECK_HAS("stopped: Ctrl-C\n");
@@ -2541,7 +2703,7 @@ TEST(xf_dates_directories_when_stopped) {
     setup();
     card_add("/a.tar", false, a, n);
     card_add("/out", true, "", 0);
-    swap_after = 5;
+    swap_after = 7;
     tick = 20000;
     run("tar xf /a.tar -C /out");
     CHECK(swapped);
@@ -2778,7 +2940,9 @@ TEST(xf_remembers_what_mem_limit_tar_sets) {
     CHECK_NOT("tar: d/f4098.txt");                                          // remembered: replaced
     CHECK_HAS("4103 files, 1 directories, 0 skipped: ");
     CHECK(card_text("/out/d/F4000.TXT", "x"));
-    CHECK(files_most >= job + 9 * hash_block());                             // a ninth block
+    // A ninth block. At least its 4096 bytes each: what hash_block() finds is a little more, and
+    // not the same each time under glibc's malloc (it may get a freed chunk not worth splitting).
+    CHECK(files_most >= job + 9 * 4096);
     CHECK(files_most <= job + 9 * hash_block() + 512);
     check_released();
 
@@ -3058,7 +3222,14 @@ TEST_MAIN(
     RUN(tf_is_paced_by_the_terminal);
     RUN(xf_safety_rules);
     RUN(xf_takes_deep_names_a_directory_at_a_time);
-    RUN(xf_at_most_64_directories_deep);
+    RUN(xf_at_most_32_directories_deep);
+    RUN(xf_stopped_at_any_piece_leaves_a_whole_file);
+    RUN(xf_a_card_change_at_any_piece_leaves_a_whole_file);
+    RUN(xf_a_file_that_appears_meanwhile);
+    RUN(xf_a_failure_at_any_piece_leaves_a_whole_file);
+#ifdef SOS_EXT4_TWIN_TEST
+    RUN(xf_a_power_cut_at_any_write_leaves_a_whole_file);
+#endif
     RUN(xf_pax_and_long_names);
     RUN(existing_files_need_f);
     RUN(stops_leave_no_part);
@@ -3071,7 +3242,7 @@ TEST_MAIN(
     RUN(cf_skips);
     RUN(cf_depth_and_name_limits);
     RUN(cf_names_xf_can_restore);
-    RUN(a_254_byte_names_temporary_and_old_name_are_cut);
+    RUN(a_254_byte_names_temporary_is_cut);
     RUN(cf_refuses_an_archive_with_no_room_for_its_temporary);
     RUN(xf_dates_a_file_synced_just_before_its_close);
     RUN(xf_checks_the_gzip_trailer_after_the_end_marker);
