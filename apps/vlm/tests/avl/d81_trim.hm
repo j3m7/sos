@@ -1,0 +1,10 @@
+HINGE
+VERSION 1.0
+Standard axis orientation,  X fwd, Z down         
+  5.250000000000000E+02  6.000000000000000E+00      | Sref, Cref
+   5  | # controls
+ -7.046778802509925E-03  flap              | Control Hinge Moments (referred to Sref, Cref) : Chinge, Control
+  1.623598438037066E-02  slat              | Control Hinge Moments (referred to Sref, Cref) : Chinge, Control
+ -6.578269626613710E-19  aileron           | Control Hinge Moments (referred to Sref, Cref) : Chinge, Control
+ -5.084648725133121E-03  elevator          | Control Hinge Moments (referred to Sref, Cref) : Chinge, Control
+ -5.099856678350473E-05  rudder            | Control Hinge Moments (referred to Sref, Cref) : Chinge, Control

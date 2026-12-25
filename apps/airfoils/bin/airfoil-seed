@@ -1,0 +1,13 @@
+# airfoil-seed: fills the airfoil database (~/airfoils) with the UIUC Airfoil Coordinates Database
+# (Michael Selig, University of Illinois). A shell script, installed by install.sh as
+# ~/bin/airfoil-seed. Takes about 6 minutes; run again after a stop, it goes on. An airfoil already
+# there with other coordinates is refused, not replaced:
+# the archive has a few that are refused, so a failed import doesn't stop this.
+cd
+-mkdir airfoil-seed.tmp
+cd airfoil-seed.tmp
+fetch -f https://m-selig.ae.illinois.edu/ads/archives/coord_seligFmt.zip
+unzip -o coord_seligFmt.zip
+-airfoil-import --quick coord_seligFmt
+cd
+rm -r airfoil-seed.tmp

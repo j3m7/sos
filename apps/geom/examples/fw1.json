@@ -1,0 +1,16 @@
+{"format": 2, "name": "fw1", "main": "wing",
+ "surfaces": [
+  {"name": "wing", "mirror": true,
+   "at": {"x": 0.075, "y": 0, "z": 0},
+   "root": {"chord": 0.30, "twist": 0, "airfoil": "e387"},
+   "panels": [
+     {"span": 0.25, "sweep": 20, "dihedral": 2, "twist": -1.25, "chord": 0.24},
+     {"span": 0.35, "sweep": 20, "dihedral": 2, "twist": -1.75, "chord": 0.15, "airfoil": "sd7037"}],
+   "controls": [
+     {"name": "elevon",  "eta": [0.25, 1.0], "cf": [0.25, 0.25], "gain": 1, "sign": 1},
+     {"name": "aileron", "eta": [0.25, 1.0], "cf": [0.25, 0.25], "gain": 1, "sign": -1}]},
+  {"name": "winglet", "mirror": true,
+   "attach": {"to": "wing", "station": 2, "align": "qc"},
+   "panels": [{"span": 0.10, "sweep": 30, "dihedral": 80, "chord": 0.08}]}],
+ "vlm": {"cdp": 0,
+   "surfaces": {"wing": {"nc": 8, "panels": {"1": {"ns": 4}, "2": {"ns": 6, "spacing": "sine-tip"}}}}}}

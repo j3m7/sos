@@ -43,6 +43,9 @@ jobs:
   # The features jobs build nothing when no file goes into the firmware or its build
   # (`firmware`): not documents, the manual's pages, tests/, the justfile or scripts, but
   # man/pages.tar.gz (the image holds its hash) and the scripts the build runs.
+  # apps/ and sdk/ start only lint and their own jobs: `apps` for the apps in Lua, `sdk` for sdk/ and the
+  # apps in C (the headers programs share with the firmware, and what
+  # the emulator takes from it, start it too). The justfile has both recipes: it starts both.
   changes:
     name: what the PR changes
     runs-on: ubuntu-latest
@@ -52,6 +55,8 @@ jobs:
       c: ${{ steps.paths.outputs.c }}
       tidy: ${{ steps.paths.outputs.tidy }}
       firmware: ${{ steps.paths.outputs.firmware }}
+      apps: ${{ steps.paths.outputs.apps }}
+      sdk: ${{ steps.paths.outputs.sdk }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: github.event_name == 'pull_request'
@@ -61,13 +66,21 @@ jobs:
         env:
           EVENT: ${{ github.event_name }}
         run: |
-          code=true c=true tidy=true firmware=true
+          code=true c=true tidy=true firmware=true apps=true sdk=true
           if [[ $EVENT == pull_request ]]; then
             # --no-renames: a file moved from src/ into docs/ lists both paths.
             mapfile -t files < <(git diff --no-renames --name-only HEAD^1 HEAD)
-            code=false c=false tidy=false firmware=false
-            ((${#files[@]})) || code=true c=true tidy=true firmware=true
+            code=false c=false tidy=false firmware=false apps=false sdk=false
+            ((${#files[@]})) || code=true c=true tidy=true firmware=true apps=true sdk=true
             for f in "${files[@]}"; do
+              case $f in
+                .github/workflows/ci.yml | justfile) apps=true sdk=true ;;
+                apps/*.[ch] | apps/tetris/* | apps/cc/*) sdk=true; continue ;;      # in nothing but
+                apps/*) apps=true; continue ;;                                      # their own jobs
+                sdk/*) sdk=true; continue ;;
+                src/native/* | src/core/core1_regions.* | src/edit/taskscreen_abi.h | \
+                src/files/openfiles_abi.h) sdk=true ;;
+              esac
               if [[ $f != docs/* || $f == docs/commands.md ]]; then
                 echo "not documentation: $f"
                 code=true
@@ -91,7 +104,8 @@ jobs:
             done
             echo "${#files[@]} file(s) changed"
           fi
-          printf '%s\n' "code=$code" "c=$c" "tidy=$tidy" "firmware=$firmware" | tee -a "$GITHUB_OUTPUT"
+          printf '%s\n' "code=$code" "c=$c" "tidy=$tidy" "firmware=$firmware" \
+            "apps=$apps" "sdk=$sdk" | tee -a "$GITHUB_OUTPUT"
 
   host:
     name: host tests and lint
@@ -147,6 +161,43 @@ jobs:
           fi
       - name: just lint
         run: just lint
+
+  # The apps in Lua (apps/) under plain Lua 5.5.
+  apps:
+    name: apps
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.apps != 'false' }}
+    runs-on: ubuntu-latest
+    container: archlinux:latest
+    timeout-minutes: 15
+    steps:
+      - name: tools
+        run: pacman -Syu --noconfirm git just lua >/dev/null
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: just test-apps
+        run: just test-apps
+
+  # The C library, the example programs (sdk/) and Tetris, compiled by the compiler that boards run
+  # and started in an emulated processor. The compiler compiling itself (sdk/tests/self.sh) takes
+  # half an hour of processor time and is run by hand.
+  sdk:
+    name: C programs
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.sdk != 'false' }}
+    runs-on: ubuntu-latest
+    container: archlinux:latest
+    timeout-minutes: 25
+    steps:
+      - name: tools
+        run: |
+          pacman -Syu --noconfirm base-devel git just python >/dev/null
+          python -m venv /opt/emulator
+          /opt/emulator/bin/pip install -q unicorn==2.1.4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: just test-sdk
+        env:
+          PYTHON: /opt/emulator/bin/python
+        run: just test-sdk
 
   # Overflows that stay inside one object, such as a copy past one struct field into the next:
   # ASan (the job above) doesn't see them. The host tests, and every fuzz target's replay of its

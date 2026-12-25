@@ -1,0 +1,19 @@
+# A 1.2 m flying wing, about its size in the .avl file, in grams and millimetres of mass data,
+# with what a mass file can hold: multipliers, adders, comments, bad lines, products of inertia.
+Lunit = 1.0 m
+Munit = 0.001 kg
+Tunit = 1.0 s
+g   = 9.81
+rho = 1.225
+this line is not data
+* 1.0  0.001 0.001 0.001  1e-6 1e-6 1e-6 1e-6 1e-6 1e-6
+!  m     x    y    z     Ixx    Iyy    Izz   Ixy  Ixz  Iyz
+ 120.0   60.  0.   0.    20e3  180e3  190e3                   ! battery and motor
+  45.0  105.  10.  5.     1e3    2e3    3e3   100. 200. 50.   ! receiver, off centre
++  0.0    0.  0.  0.010
+ 210.0, 190., 300., 0.,  1700e3, 900e3, 2600e3                ! right wing
+ 210.0  190. -300.  0.   1700e3  900e3  2600e3                ! left wing
++  0.0  0.020
+* 1.1
+  12.5  300.  590.  20.
+  12.5  300. -590.  20.
