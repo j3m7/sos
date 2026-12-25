@@ -447,12 +447,12 @@ TEST(heap_end_past_guard) {
 
 TEST(core1_paths) {
     bgcheck_core1_state_t st = {0};
-    bgcheck_core1_in_t in = {false, false, BGCHECK_WAIT_NONE, 0, S(10), 0, NULL, NULL};
+    bgcheck_core1_in_t in = {false, false, BGCHECK_WAIT_NONE, 0, S(10), 0, NULL, NULL, false};
     bgcheck_judge_core1(&st, &in, &r);
     CHECK_EQ(r.status, HEALTH_SKIP);
     CHECK(is("no task running"));
 
-    in = (bgcheck_core1_in_t){true, false, BGCHECK_WAIT_NONE, 100, S(20), 2, "loop.lua", NULL};
+    in = (bgcheck_core1_in_t){true, false, BGCHECK_WAIT_NONE, 100, S(20), 2, "loop.lua", NULL, false};
     bgcheck_judge_core1(&st, &in, &r);          // first sight
     CHECK_EQ(r.status, HEALTH_PASS);
     CHECK(is("loop.lua running 2 s"));
@@ -488,6 +488,14 @@ TEST(core1_paths) {
     CHECK_EQ(r.status, HEALTH_WARN);
     CHECK(is("loop.lua in one C call for 31 s: Ctrl-C waits for it"));
 
+    // But a native program's own computing: its beats end when it starts, and Ctrl-C ends it at once.
+    bgcheck_core1_state_t other = st;
+    in.program = true;
+    bgcheck_judge_core1(&other, &in, &r);
+    CHECK_EQ(r.status, HEALTH_PASS);
+    CHECK(is("loop.lua running 82 s"));
+    in.program = false;
+
     // Stopped: 10 s with no beat after the stop is a FAIL.
     in.cancel = true;
     in.now_us = S(135);
@@ -511,7 +519,7 @@ TEST(core1_paths) {
 
 TEST(core1_stop_obeyed) {
     bgcheck_core1_state_t st = {0};
-    bgcheck_core1_in_t in = {true, false, BGCHECK_WAIT_NONE, 1, S(0), 0, "x.lua", NULL};
+    bgcheck_core1_in_t in = {true, false, BGCHECK_WAIT_NONE, 1, S(0), 0, "x.lua", NULL, false};
     bgcheck_judge_core1(&st, &in, &r);
     in.cancel = true;
     in.beats = 50;                              // the hook runs every instruction after a stop

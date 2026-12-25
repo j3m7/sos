@@ -16,8 +16,8 @@ typedef struct __attribute__((packed)) {
 enum { CODE, DATA };                    // a relocation's section; 2 and 3 never come
 
 // The address of an offset into a section, 0 when there is none.
-static inline __attribute__((always_inline)) uint32_t address(const load_fix_t *f, uint32_t section,
-                                                              uint32_t offset) {
+static inline __attribute__((always_inline, no_instrument_function))
+uint32_t address(const load_fix_t *f, uint32_t section, uint32_t offset) {
     if (section == CODE)
         return offset < f->text ? f->text_at + offset : 0;
     if (section != DATA || offset > f->region)      // the end is an address too
@@ -26,7 +26,7 @@ static inline __attribute__((always_inline)) uint32_t address(const load_fix_t *
 }
 
 #if defined(PICO_ON_DEVICE) && PICO_ON_DEVICE
-__attribute__((section(".native_fix")))
+__attribute__((section("native_fix"), no_instrument_function))
 #endif
 int load_fix(load_fix_t *f) {
     // A label's address (&&here) has no relocation: its entry holds the offset into the code. Entries

@@ -35,7 +35,13 @@ sos_feature(MAIL     "Mail over IMAP: mail" ${sos_files_default})
 sos_feature(HTTPD    "The web server: httpd" ${sos_files_default})
 sos_feature(WIREGUARD "The WireGuard tunnel: wg" ON)
 sos_feature(IRC      "The IRC client: irc" ON)
-foreach(f MAIL HTTPD)
+# Programs compiled from C (docs/design/native.md): in no preset yet, and only for the board whose memory
+# protection and PSRAM it is made for.
+sos_feature(NATIVE   "Native programs on core 1: native (Plus 2 W only)" OFF)
+if (SOS_FEATURE_NATIVE AND NOT PICO_BOARD STREQUAL "pimoroni_pico_plus2_w_rp2350")
+    message(FATAL_ERROR "SOS_FEATURE_NATIVE=ON is for the Pico Plus 2 W only (docs/design/native.md §12)")
+endif()
+foreach(f MAIL HTTPD NATIVE)
     if (SOS_FEATURE_${f} AND NOT SOS_HAVE_FILES)
         message(FATAL_ERROR "SOS_FEATURE_${f}=ON needs a card, and SOS_CARRIER=${SOS_CARRIER} has "
             "none: configure with -DSOS_FEATURE_${f}=OFF (docs/design/build-targets.md §4)")

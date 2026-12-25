@@ -158,6 +158,15 @@ bool script_host_stop_user(uint16_t uid) {
     lua_stopped_uid = uid;
     return true;
 }
+static uint16_t native_running_uid;
+static int native_stopped_uid = -1;
+bool native_stop_user(uint16_t uid);
+bool native_stop_user(uint16_t uid) {
+    if (!native_running_uid || uid != native_running_uid)
+        return false;
+    native_stopped_uid = uid;
+    return true;
+}
 // `group leave`'s word about a script that runs on (script_host.h, groups.md §6).
 bool script_host_user_running(uint16_t uid) {
     return lua_running_uid && uid == lua_running_uid;
@@ -365,19 +374,21 @@ TEST(user_del_stops_her_script_and_hands_her_record_to_nobody) {
     fresh(true);
     run("user", "add alice");
     run("user", "add bob");
-    lua_running_uid = 1001;                         // bob's script runs
-    lua_stopped_uid = cred_removed_uid = -1;
+    lua_running_uid = native_running_uid = 1001;    // bob's script and program run
+    lua_stopped_uid = native_stopped_uid = cred_removed_uid = -1;
     run("user", "del alice");
     CHECK_EQ(lua_stopped_uid, -1);
+    CHECK_EQ(native_stopped_uid, -1);
     CHECK_EQ(cred_removed_uid, 1000);
     CHECK(!said("Lua script"));
     run("user", "del nosuch");
     CHECK_EQ(cred_removed_uid, 1000);
     run("user", "del bob");
     CHECK_EQ(lua_stopped_uid, 1001);
+    CHECK_EQ(native_stopped_uid, 1001);
     CHECK_EQ(cred_removed_uid, 1001);
     CHECK(said("stopping bob's Lua script"));
-    lua_running_uid = 0;
+    lua_running_uid = native_running_uid = 0;
 }
 
 // `config reset` (permissions.md §8): before the users are erased every script of theirs is
@@ -387,13 +398,14 @@ TEST(config_reset_stops_every_script_and_records_and_a_reused_uid_is_refused) {
     fresh(true);
     run("user", "add alice");
     run("user", "add bob");
-    lua_running_uid = 1001;                         // bob's script runs
-    lua_stopped_uid = cred_removed_uid = -1;
+    lua_running_uid = native_running_uid = 1001;    // bob's script and program run
+    lua_stopped_uid = native_stopped_uid = cred_removed_uid = -1;
     cred_removed_count = 0;
-    CHECK_EQ(user_reset_all(), 1);
+    CHECK_EQ(user_reset_all(), 2);
     CHECK_EQ(lua_stopped_uid, 1001);
+    CHECK_EQ(native_stopped_uid, 1001);
     CHECK_EQ(cred_removed_count, 2);                // alice's and bob's
-    lua_running_uid = 0;
+    lua_running_uid = native_running_uid = 0;
     CHECK_EQ(user_reset_all(), 0);                  // no script now, the records go again
     // After the reset the uids start over; the first one has no record in this run.
     config_defaults(&config);

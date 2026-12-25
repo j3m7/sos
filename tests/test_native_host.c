@@ -1,0 +1,594 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Julio Martinez
+//
+// src/native/run_host.c: core 0's side of a native program, from the command to the end, over the file
+// layer's card in memory and a core 1 that does what each test says. After every one nothing is held: no
+// file, no memory, not core 1.
+
+#define _GNU_SOURCE
+#include <stdarg.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/mman.h>
+
+#include "core/core1.h"
+#include "core/heap.h"
+#include "core/loopwake.h"
+#include "cron/cron.h"
+#include "files/files.h"
+#include "files/stage.h"
+#include "fs/fs_mem.h"
+#include "hardware/sync.h"
+#include "native/box_chip.h"
+#include "native/native.h"
+#include "native/run.h"
+#include "pico/time.h"
+#include "script/script_rights.h"
+
+#include "test.h"
+
+#define BASE 0x11200000u
+#define MOST (4u * 1024 * 1024)
+
+static uint8_t *const arena = (uint8_t *)(uintptr_t)BASE;
+static shell_t sh, other;
+
+// --- core 1 ------------------------------------------------------------------------------------------
+
+core1_task_t core1_task;
+static core1_mem_t memory;
+static native_task_t *t;                // what core 1 was given, while it has it
+static const core1_kind_t *kind;
+static bool stack_taken, no_stack, no_memory, no_start;
+static unsigned ends;                   // how often core 1 was given back
+static size_t asked;
+
+bool core1_stack_take(void) { return stack_taken = !no_stack; }
+const core1_mem_t *core1_memory_take(const core1_mem_want_t *want) {
+    asked = want->arena;
+    if (no_memory || memory.block || want->arena > MOST)
+        return NULL;
+    memory = (core1_mem_t){ .block = malloc(want->block), .block_len = want->block, .arena = arena,
+                            .arena_len = want->arena };
+    memset(memory.block, 0xa5, want->block);
+    memset(arena, 0xa5, want->arena);   // what the last user left
+    return &memory;
+}
+void core1_memory_give(void) {
+    free(memory.block);
+    memory = (core1_mem_t){ 0 };
+    stack_taken = false;
+}
+const char *core1_start(const core1_kind_t *k, void *arg) {
+    if (kind)
+        return "core 1 is running something";
+    if (no_start)
+        return "core 1 didn't start";
+    core1_regions_t r;
+    CHECK(k->boxed && k->patience_s == 1 && k->plan(&r, &memory));
+    CHECK_EQ(r.n, 2);
+    CHECK_EQ(r.at[0].start, BASE);
+    CHECK_EQ(r.at[0].end, r.at[1].start);
+    CHECK_EQ(r.at[1].end, BASE + memory.arena_len);
+    CHECK_EQ(r.may[0], CORE1_MAY_USER | CORE1_MAY_RUN);
+    CHECK_EQ(r.may[1], CORE1_MAY_USER | CORE1_MAY_WRITE);
+    kind = k;
+    t = arg;
+    core1_task = (core1_task_t){ .state = CORE1_RUNNING };
+    return NULL;
+}
+void core1_end(void) {
+    CHECK_EQ(core1_task.state, CORE1_DONE);
+    ends++;
+    kind = NULL;
+    t = NULL;
+    core1_task.state = CORE1_IDLE;
+    core1_memory_give();
+}
+const core1_kind_t *core1_kind(void) { return kind; }
+bool core1_running(void) { return core1_task.state == CORE1_RUNNING; }
+uint32_t core1_task_seconds(void) { return 5; }
+void core1_stop(void) {
+    if (kind)
+        core1_task.stop = true;
+}
+
+static void core1_clears(void) {
+    memset((void *)(uintptr_t)t->at.mem.data.start, 0, t->at.mem.data.end - t->at.mem.data.start);
+    t->stage = NATIVE_READY;
+}
+static void core1_ends(native_end_t end, int status) {
+    t->end = end;
+    t->status = status;
+    core1_task.state = CORE1_DONE;
+}
+static void core1_prints(const char *s) {
+    for (; *s; s++)
+        t->out[t->head++ % NATIVE_OUT] = *s;
+}
+
+void native_entry(void *task) { (void)task; }     // never called: the test is core 1
+
+// The made-up routine: room for more than one step of the clearing, of which little is written.
+#define FIX 24u
+uint32_t native_fix_size(void) { return 40000; }
+void native_fix_copy(uint8_t *to) { memset(to, 0x77, FIX); }
+
+// --- the shell ---------------------------------------------------------------------------------------
+
+static char said[4096], out[8192];
+static shell_job_fn job;
+static void *job_arg;
+static bool failed;
+static int space = 4096;
+
+static void say(char *to, size_t cap, const char *fmt, va_list ap) {
+    size_t n = strlen(to);
+    vsnprintf(to + n, cap - n, fmt, ap);
+}
+void shell_printf(shell_t *s, const char *fmt, ...) {
+    (void)s;
+    va_list ap;
+    va_start(ap, fmt);
+    say(said, sizeof said, fmt, ap);
+    va_end(ap);
+}
+void shell_eprintf(shell_t *s, const char *fmt, ...) {
+    (void)s;
+    va_list ap;
+    va_start(ap, fmt);
+    say(said, sizeof said, fmt, ap);
+    va_end(ap);
+}
+void shell_write(shell_t *s, const char *buf, size_t len) {
+    (void)s;
+    size_t n = strlen(out);
+    if (len < sizeof out - n) {
+        memcpy(out + n, buf, len);
+        out[n + len] = '\0';
+    }
+}
+int shell_write_space(shell_t *s) { (void)s; return space; }
+void shell_job_failed(shell_t *s) { (void)s; failed = true; }
+void shell_run_job(shell_t *s, shell_job_fn step, void *arg) { (void)s; job = step; job_arg = arg; }
+
+static bool step(bool cancel) {
+    if (!job)
+        return false;
+    bool more = job(&sh, job_arg, cancel);
+    if (!more)
+        job = NULL;
+    return more;
+}
+
+// --- the rest ----------------------------------------------------------------------------------------
+
+static uint64_t now = 1000000;
+static bool from_cron, gate_shut, chip_open, no_cred;
+uint64_t time_us_64(void) { return now; }
+void core0_turn(void) {}
+void loop_wake(uint32_t classes) { (void)classes; }
+void loop_due(uint64_t at) { (void)at; }
+void loop_due_now(void) {}
+bool cron_is_runner(const shell_t *s) { (void)s; return from_cron; }
+bool box_chip_ok(shell_t *s) { (void)s; return !chip_open; }
+bool script_may_control(const shell_t *s, uint16_t starter) { return !s->uid || s->uid == starter; }
+uint16_t script_uid(const shell_t *s) { return s->uid ? s->uid : SHELL_UID_NOBODY; }
+uint16_t script_gate_uid(const shell_t *s, uint16_t bg) { (void)bg; return s->uid; }
+const fs_cred_t *files_cred_own(uint16_t uid) {
+    static fs_cred_t own;
+    own = uid ? FS_USER : FS_ROOT;
+    own.uid = uid;
+    return no_cred ? NULL : &own;
+}
+const fs_cred_t *files_cred_of(uint16_t uid) {
+    static fs_cred_t of;
+    of = FS_USER;
+    of.uid = uid;
+    return &of;
+}
+void files_home_dir(uint16_t uid, const char *name, char *to, size_t cap) {
+    (void)uid;
+    snprintf(to, cap, "/home/%s", name);
+}
+void files_warn_untrusted(shell_t *s, const char *cmd, const char *path) { (void)s, (void)cmd, (void)path; }
+static const stage_gate_t gate = { "native", "/sys/bin/native", 0700 };
+const stage_gate_t *stage_gate_find(const char *name) { return strcmp(name, "native") ? NULL : &gate; }
+bool stage_gate_allows(const fs_cred_t *who, const stage_gate_t *g, fs_err_t *why) {
+    (void)g;
+    CHECK_EQ(who->uid, sh.uid);         // asked for who typed it, not for whom it runs as
+    *why = FS_OK;
+    return !gate_shut;
+}
+
+// --- helpers -----------------------------------------------------------------------------------------
+
+static uint8_t file[16384];
+static size_t file_len;
+
+static void fresh(void) {
+    fs_mem_reset();
+    fs_init(&fs_mem_backend);
+    char path[512];
+    snprintf(path, sizeof path, "%s/tables-O2", NATIVE_DATA);
+    FILE *f = fopen(path, "rb");
+    if (!f)
+        abort();
+    file_len = fread(file, 1, sizeof file, f);
+    fclose(f);
+    CHECK_EQ(fs_mem_put("/prog", file, file_len), FS_OK);
+    CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/prog", 0755), FS_OK);
+    memset(&sh, 0, sizeof sh);
+    memset(&other, 0, sizeof other);
+    sh.uid = 1000;
+    strcpy(sh.user, "ann");
+    strcpy(sh.cwd, "/");
+    other.uid = 1001;
+    no_stack = no_memory = no_start = from_cron = gate_shut = chip_open = no_cred = failed = false;
+    said[0] = out[0] = '\0';
+    ends = 0;
+    space = 4096;
+}
+
+static void nothing_held(void) {
+    CHECK(!kind && !memory.block && !stack_taken);
+    CHECK_EQ(fs_mem_open_files(), 0);
+    CHECK_EQ(heap_tag_used_in(HEAP_NATIVE, HEAP_POOL_SRAM), 0);
+    CHECK(!native_stop_user(1000));
+}
+
+static void native(const char *line) {
+    static char words[256];
+    char *argv[40];
+    int argc = 0;
+    snprintf(words, sizeof words, "%s", line);
+    for (char *w = strtok(words, " "); w && argc < 40; w = strtok(NULL, " "))
+        argv[argc++] = w;
+    said[0] = '\0';
+    failed = false;
+    native_command(&sh, argc, argv);
+}
+
+static void polls(unsigned n) {
+    while (n--)
+        native_poll();
+}
+
+static void loaded(void) {
+    core1_clears();
+    unsigned n = 0;
+    for (; t->stage != NATIVE_LOADED && n < 1000; n++)
+        native_poll();
+    CHECK(t->stage == NATIVE_LOADED);
+}
+
+// --- tests -------------------------------------------------------------------------------------------
+
+static void one_run(void) {
+    fresh();
+    native("native -m 256K prog one two");
+    CHECK(t && job && !failed);
+    CHECK_EQ(asked, 256 * 1024);
+    CHECK_EQ(fs_mem_open_files(), 1);
+    polls(5);                           // core 1 hasn't cleared it yet: nothing is put in
+    CHECK_EQ(arena[0], 0xa5);
+    loaded();
+    CHECK_EQ(fs_mem_open_files(), 0);
+    // Every byte is the file's, the routine's, the arguments' or zero.
+    static uint8_t want[256 * 1024];
+    const load_t *l = &t->at;
+    memset(want, 0, sizeof want);
+    for (int i = 0; i < LOAD_PIECES; i++)
+        memcpy(want + (l->piece[i].to - BASE), file + l->piece[i].from, l->piece[i].len);
+    memset(want + (l->routine_at - BASE), 0x77, FIX);
+    CHECK(!memcmp(want, arena, l->stack_top - BASE));
+    // The arguments.
+    CHECK_EQ(t->argc, 3);
+    CHECK_EQ(t->argv, l->stack_top);
+    static const char *const words[] = { "prog", "one", "two", NULL, "USER=ann", "PWD=/", "HOME=/home/ann", NULL };
+    CHECK_EQ(t->envp, t->argv + 16);
+    for (uint32_t i = 0; i < 8; i++) {
+        uint32_t at;
+        memcpy(&at, arena + (t->argv - BASE) + 4 * i, 4);
+        CHECK(words[i] ? at >= l->stack_top && at < l->mem.data.end && !strcmp((char *)arena + (at - BASE), words[i])
+                       : !at);
+    }
+    core1_prints("hello\n");
+    CHECK(step(false));
+    CHECK(!strcmp(out, "hello\n"));
+    core1_prints("bye\n");
+    core1_ends(NATIVE_EXITED, 0);
+    polls(3);                           // the shell's job collects it, not the loop
+    CHECK_EQ(ends, 0);
+    CHECK(!step(false));
+    CHECK(!strcmp(out, "hello\nbye\n"));
+    CHECK(!failed && !said[0]);
+    CHECK_EQ(ends, 1);
+    nothing_held();
+}
+
+TEST(a_run) {
+    one_run();
+    one_run();                          // and again: as clean as the first
+}
+
+TEST(how_it_ends) {
+    static const struct { native_end_t end; int status; const char *says; } S[] = {
+        { NATIVE_EXITED, 3, "" }, { NATIVE_STOPPED, 0, "native: /prog: stopped\n" },
+        { NATIVE_DAMAGED, 0, "native: /prog: the program file is damaged\n" },
+        { NATIVE_BAD_STACK, 0, "native: /prog: a call from a stack that isn't its own\n" },
+        { NATIVE_BAD_CHIP, 0, "native: /prog: core 1's SAU lets Non-secure code out of the boot ROM: not started\n" },
+    };
+    for (size_t i = 0; i < sizeof S / sizeof *S; i++) {
+        fresh();
+        native("native /prog");
+        CHECK_EQ(asked, 2 * 1024 * 1024);
+        loaded();
+        core1_ends(S[i].end, S[i].status);
+        CHECK(!step(false));
+        CHECK(failed && !strcmp(said, S[i].says));
+        nothing_held();
+    }
+    fresh();                            // cut off by a fault
+    native("native /prog");
+    loaded();
+    kind->cut("/prog stopped: read of 0x20000000");
+    core1_task.state = CORE1_DONE;
+    CHECK(!step(false));
+    CHECK(failed && !strcmp(said, "native: /prog stopped: read of 0x20000000\n"));
+    nothing_held();
+}
+
+// Every refusal and failure before core 1 has it.
+TEST(refusals) {
+    static bool *const flags[] = { &from_cron, &gate_shut, &chip_open, &no_cred, &no_stack, &no_memory, &no_start };
+    static const char *const why[] = {
+        "not from a schedule or the boot script", "not allowed (ls -l /sys/bin/native)",
+        "the chip's settings would let Non-secure code reach flash or OTP",
+        "no credential record for this user: the board needs a restart",
+        "not enough memory (native -m <size> asks for less)", "not enough memory (native -m <size> asks for less)",
+        "core 1 didn't start",
+    };
+    for (size_t i = 0; i < sizeof flags / sizeof *flags; i++) {
+        fresh();
+        *flags[i] = true;
+        native("native /prog");
+        CHECK(failed && !job && strstr(said, why[i]));
+        nothing_held();
+    }
+    static const char *const lines[] = {
+        "native", "native -m", "native -m 1 /prog", "native -x", "native /none", "native -m 16K /prog",
+        "native /prog 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32",
+    };
+    for (size_t i = 0; i < sizeof lines / sizeof *lines; i++) {
+        fresh();
+        native(lines[i]);
+        CHECK(failed && !job && said[0]);
+        nothing_held();
+    }
+    for (int root = 0; root < 2; root++) {      // someone else's, for them alone: root's runs as nobody
+        fresh();
+        CHECK_EQ(fs_set_owner(&FS_SYSTEM, "/prog", 1001, 1001), FS_OK);
+        CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/prog", 0700), FS_OK);
+        if (root) {
+            sh.uid = 0;
+            strcpy(sh.user, "root");
+        }
+        native("native /prog");
+        CHECK(failed && !job && strstr(said, fs_strerror(FS_ACCES)));
+        nothing_held();
+    }
+    fresh();                            // no execute flag; not a program
+    CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/prog", 0644), FS_OK);
+    native("native /prog");
+    CHECK(failed && !job);
+    nothing_held();
+    fresh();
+    CHECK_EQ(fs_mem_put("/prog", "#!/sys/bin/lua\n", 15), FS_OK);
+    native("native /prog");
+    CHECK(failed && strstr(said, "not a program file"));
+    nothing_held();
+    fresh();
+    fs_mem_fail(FS_MEM_READ, 1, FS_IO);
+    native("native /prog");
+    CHECK(failed && strstr(said, "can't be read"));
+    nothing_held();
+}
+
+TEST(a_read_that_fails) {
+    fresh();
+    native("native /prog");
+    core1_clears();
+    fs_mem_fail_from(FS_MEM_READ, fs_mem_calls(FS_MEM_READ) + 1, FS_IO);
+    polls(1000);
+    CHECK(core1_stop_asked());
+    CHECK_EQ(fs_mem_open_files(), 0);
+    CHECK(t->stage != NATIVE_LOADED);
+    core1_ends(NATIVE_STOPPED, 0);
+    CHECK(!step(false));
+    CHECK(failed && strstr(said, "/prog: the file can't be read, or was cut short"));
+    CHECK_EQ(ends, 1);
+    nothing_held();
+    // The next one isn't blamed for it.
+    fresh();
+    native("native /prog");
+    loaded();
+    core1_ends(NATIVE_EXITED, 0);
+    CHECK(!step(false));
+    CHECK(!failed && !said[0]);
+}
+
+TEST(ctrl_c) {
+    for (int when = 0; when < 3; when++) {
+        fresh();
+        native("native /prog");
+        if (when == 1) {                // in the middle of loading
+            core1_clears();
+            polls(2);
+            CHECK(t->stage == NATIVE_READY);
+        } else if (when == 2) {
+            loaded();
+        }
+        CHECK(!step(true));
+        CHECK(core1_stop_asked());
+        polls(50);
+        CHECK(when == 2 || t->stage != NATIVE_LOADED);  // nothing is loaded for a stopped one
+        core1_prints("lost");
+        polls(1);
+        CHECK_EQ(t->tail, t->head);
+        core1_ends(NATIVE_STOPPED, 0);
+        polls(3);
+        CHECK_EQ(ends, 1);
+        nothing_held();
+    }
+    fresh();                            // the session ends
+    native("native /prog");
+    loaded();
+    native_forget(&other);
+    CHECK(!core1_stop_asked());
+    native_forget(&sh);
+    CHECK(core1_stop_asked());
+    core1_ends(NATIVE_STOPPED, 0);
+    polls(1);
+    CHECK_EQ(ends, 1);
+    nothing_held();
+    job = NULL;
+}
+
+// `core1 stop` while its shell takes no output: freed after a second, and the old job, when it goes on,
+// doesn't take the next program for its own.
+TEST(stopped_from_elsewhere) {
+    fresh();
+    native("native /prog");
+    loaded();
+    space = 0;
+    core1_prints("stuck");
+    CHECK(step(false));
+    kind->stop(&other);                 // another user's
+    CHECK(failed && !core1_stop_asked());
+    kind->show(&other);
+    CHECK(strstr(said, "a native program is running, started by ann") && !strstr(said, "/prog"));
+    said[0] = '\0';
+    kind->show(&sh);
+    CHECK(strstr(said, "/prog: started by ann, running, for 5 s, 2 MB of memory"));
+    kind->stop(&sh);
+    CHECK(core1_stop_asked());
+    core1_ends(NATIVE_STOPPED, 0);
+    CHECK(step(false));                 // its output still waits
+    polls(3);
+    CHECK_EQ(ends, 0);
+    now += 999999;
+    polls(1);
+    CHECK_EQ(ends, 0);
+    now += 1;
+    polls(1);
+    CHECK_EQ(ends, 1);
+    nothing_held();
+    shell_job_fn old = job;
+    void *old_arg = job_arg;
+    native("native /prog");             // the next one
+    CHECK(t != NULL);
+    said[0] = '\0';
+    CHECK(!old(&sh, old_arg, false));
+    CHECK(strstr(said, "the program was stopped"));
+    CHECK(t && ends == 1);
+    CHECK(!old(&sh, old_arg, true));
+    CHECK(t && !core1_stop_asked());
+    core1_prints("late");               // ended by itself: it waits for its shell as long as it takes
+    core1_ends(NATIVE_EXITED, 0);
+    CHECK(step(false));
+    polls(3);
+    now += 10000000;
+    polls(3);
+    CHECK_EQ(ends, 1);
+    space = 4096;
+    CHECK(!step(false));
+    CHECK_EQ(ends, 2);
+    nothing_held();
+    native("native /prog");             // a stop again: its own second
+    space = 0;
+    core1_prints("stuck");
+    kind->stop(&sh);
+    core1_ends(NATIVE_STOPPED, 0);
+    polls(3);
+    CHECK_EQ(ends, 2);
+    now += 1000000;
+    polls(1);
+    CHECK_EQ(ends, 3);
+    job = NULL;
+    nothing_held();
+}
+
+TEST(user_del_and_a_second_start) {
+    fresh();
+    native("native /prog");
+    shell_job_fn first = job;
+    native("native /prog");
+    CHECK(failed && strstr(said, "core 1 is running"));
+    CHECK(t && job == first && fs_mem_open_files() == 1);
+    CHECK(!native_stop_user(1001) && !core1_stop_asked());
+    CHECK(native_stop_user(1000) && core1_stop_asked());
+    core1_ends(NATIVE_STOPPED, 0);
+    CHECK(!step(false));
+    nothing_held();
+    fresh();                            // root's isn't any user's
+    sh.uid = 0;
+    strcpy(sh.user, "root");
+    native("native /prog");
+    CHECK(t && !native_stop_user(0) && !core1_stop_asked());
+    CHECK(!step(true));
+    core1_ends(NATIVE_STOPPED, 0);
+    polls(1);
+    nothing_held();
+    fresh();                            // nor is one that nobody started
+    sh.uid = SHELL_UID_NOBODY;
+    native("native /prog");
+    CHECK(t && !native_stop_user(SHELL_UID_NOBODY) && !core1_stop_asked());
+    CHECK(!step(true));
+    core1_ends(NATIVE_STOPPED, 0);
+    polls(1);
+    nothing_held();
+}
+
+TEST(much_output) {
+    fresh();
+    native("native /prog");
+    loaded();
+    space = 200;                        // 100 of ours at a time
+    for (int i = 0; i < 20; i++) {
+        core1_prints("0123456789012345678901234567890123456789012345678901234567890123456789");
+        for (int k = 0; k < 20 && t->tail != t->head; k++)
+            CHECK(step(false));
+    }
+    CHECK_EQ(strlen(out), 1400);
+    CHECK_EQ(t->tail, t->head);
+    t->head = t->tail + 100000;         // a head that can't be: no more than the ring is shown
+    out[0] = '\0';
+    space = 100000;
+    CHECK(step(false));
+    core1_ends(NATIVE_EXITED, 0);
+    CHECK(strlen(out) <= NATIVE_OUT);
+    t->tail = t->head;
+    CHECK(!step(false));
+    nothing_held();
+}
+
+static void map_arena(void) {
+    if (mmap(arena, MOST, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE, -1, 0) !=
+        arena) {
+        perror("the arena's address");
+        exit(1);
+    }
+}
+
+TEST_MAIN(
+    map_arena();
+    RUN(a_run);
+    RUN(how_it_ends);
+    RUN(refusals);
+    RUN(a_read_that_fails);
+    RUN(ctrl_c);
+    RUN(stopped_from_elsewhere);
+    RUN(user_del_and_a_second_start);
+    RUN(much_output);
+)

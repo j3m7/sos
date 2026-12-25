@@ -101,6 +101,7 @@
 #include "files/unzip.h"
 #include "man/man.h"
 #endif
+#include "native/native.h"
 #if SOS_HAVE_LUA
 #include "lua/lua_fp.h"
 #include "lua/lua_lang.h"
@@ -3219,6 +3220,9 @@ static const shell_cmd_t commands[] = {
 #endif
 #if SOS_HAVE_LUA
     {"lua", NULL, lua_command, lua_words, SHELL_PATH | SHELL_STDIN},
+#endif
+#if SOS_HAVE_NATIVE
+    {"native", NULL, native_command, NULL, SHELL_PATH},
 #endif
 #if SOS_HAVE_FILES
     {"edit", NULL, edit_command, NULL, SHELL_PATH | SHELL_GLOB | SHELL_SCREEN},

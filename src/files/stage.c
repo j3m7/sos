@@ -342,8 +342,11 @@ fs_err_t stage_put_right(const fs_cred_t *who, const char *path, unsigned mode, 
 
 static const stage_gate_t gates[] = {
     { "lua", CARD_GATE_LUA, 0755 },
+#if SOS_HAVE_NATIVE
+    { "native", CARD_GATE_NATIVE, 0700 },
+#endif
 };
-_Static_assert(sizeof(CARD_GATE_LUA) <= STAGE_WHERE_MAX, "STAGE_WHERE_MAX holds every gate");
+_Static_assert(sizeof(CARD_GATE_NATIVE) <= STAGE_WHERE_MAX, "STAGE_WHERE_MAX holds every gate");
 
 const stage_gate_t *stage_gates(size_t *n) {
     *n = sizeof(gates) / sizeof(gates[0]);
