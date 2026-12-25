@@ -351,6 +351,19 @@ static int write_bgroup_block(struct ext4_blockdev *bd,
 
 		memcpy(b.data, aux_info->bg_desc_blk, block_size);
 
+		/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): the UNINIT flags
+		 * tell init_bgs() what to make, and it clears them in the main
+		 * copy only. A backup copy goes out without them. */
+		if (j != 0) {
+			uint32_t dsc_size = ext4_sb_get_desc_size(aux_info->sb);
+			uint32_t at;
+
+			for (at = 0; at + dsc_size <= block_size; at += dsc_size)
+				ext4_bg_clear_flag((void *)(b.data + at),
+					EXT4_BLOCK_GROUP_BLOCK_UNINIT |
+					EXT4_BLOCK_GROUP_INODE_UNINIT);
+		}
+
 		ext4_bcache_set_dirty(b.buf);
 		r = ext4_block_set(bd, &b);
 		if (r != EOK)
