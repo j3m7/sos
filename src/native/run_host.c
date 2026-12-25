@@ -292,7 +292,7 @@ static const char *start(shell_t *sh, const char *path, int argc, char *const *a
         snprintf(starter_name, sizeof starter_name, "%s", sh->user);
         snprintf(desc, sizeof desc, "%s", path);
         owner = sh;
-        meter = sh->job.meter;
+        meter = meter_enter(0, 0);      // the one entered: a script's line has none of its own
         if (!++gen)
             ++gen;
         why = core1_start(&native_kind, task);
@@ -466,9 +466,7 @@ static void finish_unseen(void) {
     finish();
 }
 
-void native_poll(void) {
-    if (!task)
-        return;
+static void poll_task(void) {
     // Its question went away with the shell's line or session: nobody will answer.
     if (asking && owner && !shell_question_pending(owner, input_answer)) {
         asking = false;
@@ -476,7 +474,6 @@ void native_poll(void) {
         core1_stop();
     }
     if (core1_running()) {
-        meter_id_t was = meter_enter(meter, time_us_64());
         if (file_open && !core1_stop_asked()) {
             __dmb();
             if (task->stage == NATIVE_READY)
@@ -484,7 +481,6 @@ void native_poll(void) {
         }
         if (task->stage == NATIVE_LOADED && !core1_stop_asked())
             serve();
-        meter_leave(was, time_us_64());
         if (!owner) {
             task->tail = task->head;    // nobody to show it to
             __sev();
@@ -519,6 +515,14 @@ void native_poll(void) {
         else
             loop_due(stop_free_at);
     }
+}
+
+void native_poll(void) {
+    if (!task)
+        return;
+    meter_id_t was = meter_enter(meter, time_us_64());
+    poll_task();
+    meter_leave(was, time_us_64());
 }
 
 static void note_tail(const char *s, uint32_t n) {

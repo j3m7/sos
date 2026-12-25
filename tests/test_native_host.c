@@ -231,7 +231,8 @@ static unsigned entered;                // how often the line's was
 meter_id_t meter_enter(meter_id_t id, uint64_t at) {
     (void)at;
     meter_id_t was = metered;
-    metered = id;
+    if (id)                             // 0 changes nothing
+        metered = id;
     entered += id == 7;
     return was;
 }
@@ -466,9 +467,10 @@ TEST(loads_in_shares) {
     unsigned passes[2];
     for (int slow = 0; slow < 2; slow++) {
         fresh();
-        sh.job.meter = 7;
-        entered = 0;
+        metered = 7;                    // `time native /prog`, or a line of a script under `time`
         native("native /prog");
+        metered = 0;
+        entered = 0;
         core1_clears();
         tick = slow ? 15000 : 0;
         for (passes[slow] = 0; t->stage != NATIVE_LOADED && passes[slow] < 1000; passes[slow]++)
