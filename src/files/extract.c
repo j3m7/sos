@@ -36,8 +36,9 @@
 // of its own. The run keeps them in the job, in a pool (EXTRACT_DATES_POOL: the date, the mode and
 // the path below the target of each, so dozens of them); one that doesn't fit in what is left of
 // it is dated as its entry comes and the log says so once, so such a one keeps the extraction's
-// date. A stopped run sets the dates it kept too, unless the card changed (its paths are another
-// card's).
+// date. A stopped run sets the dates it kept for the first EXTRACT_STOP_DIRS of them, and leaves
+// the others as they were made, with the extraction's (stop_dirs(), #1748); none when the card
+// changed (its paths are another card's).
 //
 // Paths (#1427): an entry's path on the card may be 511 bytes, the layer's longest; the archive
 // and the target directory are typed, 255 at most. No path is on the stack: the job has the
@@ -63,8 +64,10 @@
 // Modes (permissions.md §3, §10): the archive's bits under the mask, never set-uid or set-gid,
 // sticky on a directory only. A directory this run makes is private until the end and gets its
 // entry's mode with its date (dir_finish()), so a 0500 one doesn't shut out its own entries once
-// modes are checked; one that was there before, and is the extractor's, is narrowed to its
-// entry's bits as the entry comes (narrow_existing()).
+// modes are checked; one made on the way to an entry in it is made as any directory
+// (FS_MODE_DIR), and gets its own entry's mode the same way if one comes; one that was there
+// before, and is the extractor's, is narrowed to its entry's bits as the entry comes
+// (narrow_existing()).
 //
 // The card through the file layer (src/fs/fs.h), as the shell (files_cred()): every name comes
 // from the archive or the command line, so root's paths are root's alone, by the
@@ -89,6 +92,9 @@
 #include "files/tar_parse.h"
 #include "files/walk.h"
 
+// Logged once when a stop leaves directories as they were made (stop_dirs()).
+#define DIR_STOP_PAST "%s: stopped: %u directories keep the time of extraction; they stay as " \
+                      "they were made, or have the archive's mode where it is narrower"
 // Logged once when a run makes a directory that its pool of dates has no room for.
 #define DIR_DATES_PAST "%s: more directories than it keeps dates for: the rest may not keep the " \
                        "archive's dates or modes"
@@ -274,6 +280,21 @@ static uint16_t made_mode(const extract_entry_t *e) {
 // copied in and out.
 
 #define DIR_DATED 0x8000u           // in a record's mode: the date is the entry's
+// In a record's mode: the directory was made on the way to an entry in it (make_parents()), as
+// any directory is, FS_MODE_DIR; without it, by its own entry, private. It says what the card
+// has, so a later entry for the directory leaves it as it is. A mode the directory was made
+// with is not set again (kept_load()), and a stop compares with it (stop_dirs()).
+#define DIR_OPEN  0x4000u
+// In x->mode of a directory to finish (dir_finish()): its mode is to be set.
+#define DIR_SET   0x2000u
+#define DIR_BITS  07777u            // the mode's own bits
+
+_Static_assert(!((DIR_DATED | DIR_OPEN | DIR_SET) & DIR_BITS), "the marks are not bits of a mode");
+
+// The mode a directory has on the card as this run made it, from its record's mode.
+static unsigned made_with(unsigned kept) {
+    return kept & DIR_OPEN ? FS_MODE_DIR : FS_MODE_DIR_PRIVATE;
+}
 
 _Static_assert(EXTRACT_DATE_HEAD == sizeof(int64_t) + 2 * sizeof(uint16_t), "a record's head");
 
@@ -283,7 +304,15 @@ static uint16_t kept_len(const uint8_t *rec) {
     return len;
 }
 
-// The entry `e`'s date and mode into the record at `rec`, of a path of `len` bytes.
+// Its mode, with DIR_DATED and DIR_OPEN.
+static uint16_t kept_mode(const uint8_t *rec) {
+    uint16_t mode;
+    memcpy(&mode, rec + 8, sizeof(mode));
+    return mode;
+}
+
+// The entry `e`'s date and mode (with DIR_OPEN, if so) into the record at `rec`, of a path of
+// `len` bytes.
 static void kept_put(uint8_t *rec, const extract_entry_t *e, uint16_t mode, uint16_t len) {
     if (e->dated)
         mode |= DIR_DATED;
@@ -299,7 +328,8 @@ static size_t below(const extract_t *x) {
 }
 
 // The record at `rec` made the directory to finish: its date and mode into x->mtime, x->dated
-// and x->mode, its whole path into x->work (it fits: what was kept was x->dest less the target).
+// and x->mode (with DIR_SET, unless it was made with that mode), its whole path into x->work (it
+// fits: what was kept was x->dest less the target).
 // In a frame of its own: not under dir_finish()'s calls to the card.
 static __attribute__((noinline)) void kept_load(extract_t *x, const uint8_t *rec) {
     size_t at = below(x), len = kept_len(rec);
@@ -307,7 +337,9 @@ static __attribute__((noinline)) void kept_load(extract_t *x, const uint8_t *rec
     memcpy(&x->mtime, rec, sizeof(x->mtime));
     memcpy(&mode, rec + 8, sizeof(mode));
     x->dated = (mode & DIR_DATED) != 0;
-    x->mode = mode & (uint16_t)~DIR_DATED;
+    x->mode = mode & DIR_BITS;
+    if (x->mode != made_with(mode))
+        x->mode |= DIR_SET;
     memcpy(x->work, x->target, at - 1);
     x->work[at - 1] = '/';
     memcpy(x->work + at, rec + EXTRACT_DATE_HEAD, len);
@@ -317,17 +349,18 @@ static __attribute__((noinline)) void kept_load(extract_t *x, const uint8_t *rec
 // The directory `path`'s date and mode (x->mtime, x->dated, x->mode), now: no room in the pool,
 // or at the end. Its mode last: a directory made private is the extractor's to fill until then,
 // and an archive's 0500 or 0000 directory would otherwise shut its own entries out once modes are
-// checked (permissions.md §15 step 7). A failure leaves it as it was: the result is not looked at.
-// One of the two a call; true once both are done.
+// checked (permissions.md §15 step 7). The mode only when it is to be set (DIR_SET): not one the
+// directory was made with. A failure leaves it as it was: the result is not looked at. One of
+// the two a call; true once both are done.
 static bool dir_finish(const fs_cred_t *who, extract_t *x, const char *path) {
-    bool mode = x->mode != FS_MODE_DIR_PRIVATE;
+    bool mode = (x->mode & DIR_SET) != 0;
     if (x->dated && !x->dir_mode) {
         fs_set_times(who, path, x->mtime);
         x->dir_mode = mode;
         return !mode;
     }
     if (mode)
-        fs_set_mode(who, path, x->mode);
+        fs_set_mode(who, path, x->mode & DIR_BITS);
     x->dir_mode = false;
     return true;
 }
@@ -343,14 +376,19 @@ static void say_undated(shell_t *sh, extract_t *x) {
     x->said_undated = true;
 }
 
-// The directory x->dest, made by this run (private, by its entry; or by make_parents(), as any new
-// directory, 0755: only an entry for it sets its mode), has the entry `e`: its date and mode kept
-// for the end (dir_finish()). One already kept takes the later entry's, as GNU tar gives it; with
-// no date in the entry the directory keeps the extraction's, the later entry deciding here too.
-// With no room left in the pool for it both are set next (EXTRACT_DIR; the mode only if it keeps
-// the owner's rwx; else the directory stays private), and the log says so once. A date the card
-// can't hold is refused (FS_INVAL) and the directory keeps the extraction's.
-static void dir_from(shell_t *sh, extract_t *x, const extract_entry_t *e) {
+// The directory x->dest, made by this run, has the entry `e`: its date and mode kept for the end
+// (dir_finish()). `before`: it was there when the entry came, made on the way to an entry in it
+// (make_parents(): as any new directory, FS_MODE_DIR, and only an entry for it sets its mode) or
+// by an earlier entry of its own; else this entry made it, private. One already kept takes the
+// later entry's, as GNU tar gives it; with no date in the entry the directory keeps the
+// extraction's, the later entry deciding here too. Its record goes on saying how it was made,
+// unless this entry has just made it (someone removed it meanwhile): then it is private, as the
+// record of any directory its entry made says. One made before that is not kept yet was made
+// on the way: its own entry would have kept it, or found no room, and then there is none now
+// either (the pool only fills); the record says so (DIR_OPEN).
+// With no room left in the pool for it both are set next (EXTRACT_DIR), and the log says so once.
+// A date the card can't hold is refused (FS_INVAL) and the directory keeps the extraction's.
+static void dir_from(shell_t *sh, extract_t *x, const extract_entry_t *e, bool before) {
     const char *rel = x->dest + below(x);
     uint16_t mode = made_mode(e), len = (uint16_t)strlen(rel);
     if (!e->dated)
@@ -358,12 +396,12 @@ static void dir_from(shell_t *sh, extract_t *x, const extract_entry_t *e) {
     uint8_t *rec = x->dates, *end = x->dates + x->dates_used;
     for (; rec < end; rec += EXTRACT_DATE_HEAD + kept_len(rec)) {
         if (kept_len(rec) == len && !memcmp(rec + EXTRACT_DATE_HEAD, rel, len)) {
-            kept_put(rec, e, mode, len);
+            kept_put(rec, e, mode | (before ? kept_mode(rec) & DIR_OPEN : 0), len);
             return;
         }
     }
     if (EXTRACT_DATE_HEAD + (size_t)len <= sizeof(x->dates) - x->dates_used) {
-        kept_put(end, e, mode, len);
+        kept_put(end, e, before ? mode | DIR_OPEN : mode, len);
         memcpy(end + EXTRACT_DATE_HEAD, rel, len);
         x->dates_used = (uint16_t)(x->dates_used + EXTRACT_DATE_HEAD + len);
         return;
@@ -371,14 +409,26 @@ static void dir_from(shell_t *sh, extract_t *x, const extract_entry_t *e) {
     if (!x->said_dates)
         log_msg(SOS_LOG_USER | SOS_LOG_INFO, DIR_DATES_PAST, x->cmd);
     x->said_dates = true;
-    // Its mode now only if it keeps the owner's rwx: a 0500 or 0000 directory would shut out its
-    // own entries still to come. Otherwise it stays private (0700), and the log line says so.
-    // Kept where a file's are: of x->dest, until the entry's end.
+    // Entries may still come into it, so the owner's rwx stays: a 0500 or 0000 directory would
+    // shut them out. One this entry made is private and stays so unless the mode keeps the three
+    // (the log line says so). One made before has FS_MODE_DIR, or what an earlier entry of its
+    // own left: it gets the entry's bits with the owner's three, always (never more than the
+    // entry's and the owner's). Kept where a file's are: of x->dest, until the entry's end.
     x->mtime = e->mtime;
     x->dated = e->dated;
-    x->mode = (mode & 0700u) != 0700u ? FS_MODE_DIR_PRIVATE : mode;
+    if (before)
+        x->mode = mode | 0700u | DIR_SET;
+    else
+        x->mode = (mode & 0700u) != 0700u || mode == FS_MODE_DIR_PRIVATE ? 0 : mode | DIR_SET;
     x->stage = EXTRACT_DIR;
     x->placing = true;
+}
+
+bool extract_stop_leaves(const extract_t *x) {
+    unsigned wait = 0;
+    for (size_t at = x->dates_at; at < x->dates_used && wait <= EXTRACT_STOP_DIRS; wait++)
+        at += EXTRACT_DATE_HEAD + (size_t)kept_len(x->dates + at);
+    return wait > EXTRACT_STOP_DIRS;
 }
 
 bool extract_dates_lost(const extract_t *x) {
@@ -397,6 +447,39 @@ static bool date_dir(shell_t *sh, extract_t *x) {
             x->dates_at = (uint16_t)(x->dates_at + EXTRACT_DATE_HEAD + kept_len(rec));
     }
     return x->dates_at < x->dates_used;
+}
+
+// The kept directories at a stop, all in this one pass (a stopped job is not stepped again), the
+// watchdog fed after each call to the card. The pass asks the card no more for them than it could
+// when the list held 16 (#1748): the first EXTRACT_STOP_DIRS still waiting, in the archive's
+// order (as the old list had them), get their date and mode, two calls each at most. Every one
+// past those keeps the time of extraction, and the mode it was made with wherever that has no
+// bit the entry's mode lacks: private (0700) for one its entry made, FS_MODE_DIR for one made on
+// the way to an entry (DIR_OPEN). Where the entry's mode lacks one (not the owner's rwx: 0500,
+// 0000; for one made on the way also 0750, 0711, 0700), it gets the entry's mode, in one call:
+// nothing more comes into it now (dir_from() holds a mode back while entries may come).
+// The log says once how many were past the first ones. Not on another card (date_dir()).
+static __attribute__((noinline)) void stop_dirs(shell_t *sh, extract_t *x) {
+    for (unsigned whole = 0; whole < EXTRACT_STOP_DIRS && x->dates_at < x->dates_used;) {
+        uint16_t at = x->dates_at;
+        date_dir(sh, x);
+        wdog_feed();
+        whole += x->dates_at != at;
+    }
+    unsigned left = 0;
+    for (; x->dates_at < x->dates_used; left++) {
+        const uint8_t *rec = x->dates + x->dates_at;
+        unsigned mode = kept_mode(rec) & DIR_BITS, made = made_with(kept_mode(rec));
+        bool narrower = (mode & made) != made;
+        if (narrower) {
+            kept_load(x, rec);
+            fs_set_mode(files_cred(sh), x->work, x->mode & DIR_BITS);
+            wdog_feed();
+        }
+        x->dates_at = (uint16_t)(x->dates_at + EXTRACT_DATE_HEAD + kept_len(rec));
+    }
+    if (left)
+        log_msg(SOS_LOG_USER | SOS_LOG_INFO, DIR_STOP_PAST, x->cmd, left);
 }
 
 // A directory that was there before the run, which an entry names: narrowed to the entry's mode
@@ -703,7 +786,7 @@ static void place(shell_t *sh, extract_t *x) {
         fs_err_t err = fs_mkdir_flags(who, x->dest, FS_O_PRIVATE);
         way_t way = err == FS_EXIST ? in_the_way(sh, x) : WAY_CLEAR;
         if (way == WAY_OURS)                // made earlier in this run (make_parents(), or an
-            dir_from(sh, x, e);             // earlier entry): this entry's, as GNU tar
+            dir_from(sh, x, e, true);       // earlier entry): this entry's, as GNU tar
         if (way != WAY_CLEAR)
             return;                         // merged, or skipped
         if (err != FS_OK) {
@@ -711,7 +794,7 @@ static void place(shell_t *sh, extract_t *x) {
             return;
         }
         seen_add(sh, x, x->dest);
-        dir_from(sh, x, e);                 // the entry's date (UTC, as the card keeps it), mode
+        dir_from(sh, x, e, false);          // the entry's date (UTC, as the card keeps it), mode
         x->dirs++;
         if (x->verbose)
             say(sh, x, x->rel, "directory");
@@ -904,7 +987,8 @@ void extract_file_drop(shell_t *sh, extract_t *x, const char *why) {
 
 bool extract_end(shell_t *sh, extract_t *x, bool now) {
     // Stopped with an entry under way: its .part goes, or its directory is finished. On another
-    // card the name is someone else's (#446).
+    // card the name is someone else's (#446). Both are bounded: one temporary (a look at it when
+    // it is in the target directory, and its delete), one directory (its date and its mode).
     bool part = x->out_open || (x->placing && x->stage >= EXTRACT_MODE && x->stage <= EXTRACT_DROP);
     bool late = x->placing && x->stage == EXTRACT_DIR, same_card = !files_card_changed(x->hold);
     if (x->out_open)
@@ -916,12 +1000,10 @@ bool extract_end(shell_t *sh, extract_t *x, bool now) {
         wdog_feed();
     if (part || late)
         wdog_feed();
-    bool more = date_dir(sh, x);
-    while (now && more) {
-        wdog_feed();                        // at most two for each directory in the pool
-        more = date_dir(sh, x);
-    }
-    return !more;
+    if (!now)
+        return !date_dir(sh, x);            // one call to the card; the step has its time
+    stop_dirs(sh, x);                       // the one pass there is: bounded there
+    return true;
 }
 
 void extract_free(extract_t *x) {
