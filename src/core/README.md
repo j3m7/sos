@@ -165,6 +165,11 @@ which also counts SOS's own SSH and TLS blocks (certificates are `HEAP_CERTS`'s)
 (`cryptoheap_watch()`) is told the total after each allocation: `tls.c` keeps each
 connection's peak with it.
 
+`cryptoheap_alloc_bulk()` gives an SFTP session's large buffers a place in the PSRAM pool, where the
+board has one with room (under `HEAP_FILES`, not in `cryptoheap_in_use()`). The libraries free such a
+block as any other, and it is wiped then
+([docs/design/psram.md](../../docs/design/psram.md) §3.3).
+
 ## Configuration
 
 Two layers:

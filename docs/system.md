@@ -42,6 +42,11 @@ Boot, Wi-Fi, configuration and SSH server messages go to the system log:
   `notice` unless `-p` says otherwise), tagged with the shell it came from. At most 10 a second
   from all shells together, so sessions flooding it can't push a login out of the history
   before it's written.
+- Messages about SSH connections that aren't logged in, and each ordinary user's own changes (`cron`,
+  `mail`, `ssh-keygen`), have a limit too, so they don't push the logins and root's changes out of
+  `auth.log`: 100 at once, then one every four minutes. The log says where it begins to leave some
+  out, and how many they were (`sshd: 212 messages about connections without a login were left out
+  before this`). Logins that succeed, their ends and root's changes are always written.
 - `log console <level>` sets what the console prints (default `notice`); `log history <level>`
   what's kept for `dmesg` (default `info`). Levels: err, warning, notice, info, debug. Console
   only to change; `log` shows the levels in any shell.
@@ -278,7 +283,7 @@ data), shared by everything on both cores. These are the figures measured on dev
 | What | Heap it takes |
 |---|---|
 | A fresh boot | 28 KB in use with no SSH session (20 KB of it the ext4 cache, with a card in), about 54 KB with one shell |
-| Each SSH session | a shell about 27 KB idle (82 KB for three); an SFTP session about 35 KB idle, 73 KB while it transfers (dev-2 and dev-3, 2026-12-19; the shell from 31 KB measured on 2026-12-24, less the 4 KB saved since). A shell keeps small receive windows (2 TCP segments, a 4 KB SSH window); an SFTP session grows them to 8 segments and 16 KB for its transfers |
+| Each SSH session | a shell about 27 KB idle (82 KB for three); an SFTP session about 35 KB idle, 73 KB while it transfers; on a Pico Plus 2 W 23 KB while it transfers, with 48 KB in PSRAM, and idle less than 35 KB, not measured (dev-2 and dev-3, 2026-12-19, the Plus 2 W on dev-3 2026-12-24; the shell from 31 KB measured on 2026-12-24, less the 4 KB saved since). A shell keeps small receive windows (2 TCP segments, a 4 KB SSH window); an SFTP session grows them to 8 segments and 16 KB for its transfers |
 | An `ssh` to another machine | admitted only if 100 KB is free above the 64 KB reserve and 18 KB in one block; one at a time on the board ([ssh-client.md](design/ssh-client.md) §6) |
 | A big `tar x` of a gzipped archive | its job 24 KB, zlib 40 KB, and up to 32 KB of remembered paths (4,096 at 8 bytes, taken only while 64 KB stays free); on a Pico Plus 2 W the job, zlib's 32 KB window and the paths, up to 16,384 in 128 KB, are in PSRAM while it has room (#1171); see [`man tar`](../man/tar.txt), MEMORY |
 | A TLS connection (`http`, `fetch`, Lua `sos.http`, mail, time sync) | admitted only if 64 KB is free (plus 64 KB for each handshake still under way; 32 KB for plain http), and if its receive buffer and wolfSSL's 18 KB record buffer fit together in the largest free block: 29.4 KB for most connections, 40.8 KB for an https `fetch` ([tls.md](tls.md)) |

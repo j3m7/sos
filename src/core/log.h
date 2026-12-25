@@ -141,4 +141,41 @@ bool log_quota_take(log_quota_t *q, unsigned per_sec);
 // The number dropped since the last call, and resets it: report it once a message goes through.
 unsigned log_quota_dropped(log_quota_t *q);
 
+// A limit over days, for lines of the auth log that somebody else can cause without end (its files
+// keep 2 MB): LOG_SPARE of them at once, then one each LOG_SPARE_US, with a line where leaving out
+// begins and one with the number. At 150 bytes a line that is 160 KB a day for the connections, and
+// up to 320 KB for a user, whose changes can take two lines each. So one source alone needs days to
+// push the logins and root's changes out. Zero-initialize; one per source.
+#define LOG_SPARE    100u
+#define LOG_SPARE_US 240000000u
+typedef struct {
+    uint64_t since_us;          // what was used is given back from here on
+    unsigned used;
+    unsigned left_out;
+} log_spare_t;
+
+// True if one more line may go in, with *left_out the number refused since the last one that did, to
+// be said before it when not 0. False, and counted, if not: *left_out is 1 for the first of them, to
+// be said once, else 0.
+// `now_us`: the time since boot. No lock: a source in interrupt context brings its own.
+static inline bool log_spare_take(log_spare_t *q, uint64_t now_us, unsigned *left_out) {
+    uint64_t back = (now_us - q->since_us) / LOG_SPARE_US;
+    if (back >= q->used) {
+        q->used = 0;
+        q->since_us = now_us;
+    } else {
+        q->used -= (unsigned)back;
+        q->since_us += back * LOG_SPARE_US;
+    }
+    *left_out = 0;
+    if (q->used >= LOG_SPARE) {
+        *left_out = ++q->left_out == 1;
+        return false;
+    }
+    q->used++;
+    *left_out = q->left_out;
+    q->left_out = 0;
+    return true;
+}
+
 #endif

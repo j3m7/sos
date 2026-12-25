@@ -174,7 +174,7 @@ static const count_t expected[] = {
     {"shell/rights.c", 1, 1, 1, 1, 0},
     {"shell/question.c", 0, 0, 2, 0, 1},           // names the console in "who has the question"; takes
                                                    // an idle question only between root shells
-    {"shell/record.c", 0, 0, 0, 1, 0},             // "on the console" in the record of a change
+    {"shell/record.c", 0, 0, 1, 1, 0},             // "on the console" in the record of a change; root's are never left out
     // shell.c: root gates (config, log, load, health, temp, mem test, crash...) and the
     // console's own (§8.2: setup, config reset, passwd, rootsecret forget and burn, poweroff
     // --halt: 3 require_console, 5 is_console with the help text and Tab's lines for them).
