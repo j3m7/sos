@@ -128,14 +128,55 @@ The leave doesn't mend a second fault, which the same starts showed: after the a
 and the association the key exchange doesn't complete, the chip gives it up after 5 s and joins
 again by itself, 6.5 s a round. That is what made 6 of the 18 starts later: five were connected
 at 12.8 to 15.3 s and one, after three rounds, at 28.9 s (three of the six were traced; the others
-fit by their time). It comes without a leave as well, where it makes the 21 s, and its cause is
-not known. A longer wait after the leave doesn't remove it: with 0.6 s in place of 0.1 s, in turn,
-three of five starts had it against none of five.
+fit by their time). It comes without a leave as well, where it makes the 21 s. A longer wait
+after the leave doesn't remove it: with 0.6 s in place of 0.1 s, in turn, three of five starts
+had it against none of five. [The wait for the key exchange](#the-wait-for-the-key-exchange)
+has what was found about it since, and what is done.
 
 Not covered: a restart nobody asked for (a crash, the watchdog, a power cut shorter than the
 access point's memory) and a flash over USB; after those the first attempt may fail as before,
 and the second works. Tried with one access point model only; with one that drops the old
 connection by itself the leave changes nothing but the 100 ms.
+
+## The wait for the key exchange
+
+After the association the access point starts the key exchange, and the chip, which does the
+exchange itself, waits for its first message. The driver sets that wait to 5 s with every join
+request (`bsscfg:sup_wpa_tmo`, its `CYW_EAPOL_KEY_TIMEOUT`); when it runs out the chip reports
+the round given up and the driver asks it to join again, which takes another 1.5 s.
+
+Measured in December 2026 on a Pico 2 W and one access point (a home mesh model, WPA2, no
+management frame protection): after about one association in three the first message never
+came. Of 20 traced starts 6 had one such round. In each of them the access point had accepted
+the association (status 0); during the 5 s the chip received 36 to 44 of its 46 or so beacons and
+3 to 8 management frames addressed to it, and not one data frame; and the driver's second round
+worked. In a good round the keys were there 14 to 36 ms after the association. Asking for
+management frame protection or not made no difference (3 of 10 starts each). Whether the access
+point sends the message at all in such a round isn't known: that takes a capture over the air.
+Nothing on the board removes it, so the board waits less.
+
+`wifi.c` sets the wait to 1 s after each join request, for that request's first round, and puts
+the driver's 5 s back for every round after it (`wifi_keywait.c` decides, `wifi_keywait.h` has
+the rules). An access point that is honestly slow with its first message gets through in the
+second round, as before; with 1 s in every round the driver's authors saw two that never got
+through, which is where its 5 s come from.
+
+- A join request is each `cyw43_arch_wifi_connect_*()` call: every attempt, `wifi connect`, the
+  join after a dropped link, the move to a stronger access point, and the request repeated while
+  the network isn't found. The driver's own rejoin after a round given up is not one.
+- The chip has no event for SOS here. While joining, `wifi_poll()` looks at the driver's join
+  state every 100 ms: associated without the keys, then neither that nor the link, is a round
+  given up. (Two flags the driver keeps to itself; `CMakeLists.txt` stops the build if their
+  values change.)
+- The wait is only set while the chip isn't waiting: after the join request (the association is
+  seconds away), when a round has just been given up (the next begins about 1.5 s later), and
+  once the link is up, so that a join the chip makes by itself later has the 5 s too. Whether
+  the chip keeps a running wait when the value changes under it isn't known, and isn't tried: a
+  main loop that looks more than 0.8 s late leaves the wait alone and watches the next round.
+
+Also measured there: of the 2.9 s between a join request and the authentication, 2.2 s are the
+chip working the key out of the passphrase, at every request (0.73 s when it is handed the
+key).
 
 ## Country
 
