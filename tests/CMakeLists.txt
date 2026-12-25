@@ -115,6 +115,9 @@ add_test(NAME image_fits COMMAND ${CMAKE_COMMAND} -DROOT=${SOS_ROOT}
 # cmake/no-scanf.cmake: the build's check that scanf isn't in the image (#123).
 add_test(NAME no_scanf COMMAND ${CMAKE_COMMAND} -DROOT=${SOS_ROOT}
          -DWORK=${CMAKE_CURRENT_BINARY_DIR}/no_scanf -P ${CMAKE_CURRENT_SOURCE_DIR}/no_scanf_test.cmake)
+# cmake/hot-code.cmake: the Plus 2 W build's check that the hot code is in its groups.
+add_test(NAME hot_code COMMAND ${CMAKE_COMMAND} -DROOT=${SOS_ROOT}
+         -DWORK=${CMAKE_CURRENT_BINARY_DIR}/hot_code -P ${CMAKE_CURRENT_SOURCE_DIR}/hot_code_test.cmake)
 # cmake/no-box.cmake: the check that `core1 box` is in test builds only.
 add_test(NAME no_box COMMAND ${CMAKE_COMMAND} -DROOT=${SOS_ROOT}
          -DWORK=${CMAKE_CURRENT_BINARY_DIR}/no_box -P ${CMAKE_CURRENT_SOURCE_DIR}/no_box_test.cmake)

@@ -891,6 +891,11 @@ endif()
 target_link_options(sos PRIVATE -Wl,--wrap=flash_range_program)
 pico_add_linker_script_override_path(sos ${CMAKE_CURRENT_SOURCE_DIR}/config/ld
     FILES memory_ram.incl sections_stack.incl section_end.incl section_extra_post_data.incl)
+# The Plus 2 W's hot code in fixed places (docs/design/code-placement.md); checked after every link.
+if (SOS_BOARD_FAMILY STREQUAL "plus2")
+    pico_add_linker_script_override_path(sos ${CMAKE_CURRENT_SOURCE_DIR}/config/ld/plus2w
+        FILES default_text_excludes.incl)
+endif()
 
 target_link_libraries(sos
     pico_stdlib
@@ -1353,6 +1358,14 @@ add_custom_command(TARGET sos POST_BUILD
             -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/no-scanf.cmake
     COMMENT "Checking that scanf isn't in the image (#123)"
     VERBATIM)
+if (SOS_BOARD_FAMILY STREQUAL "plus2")
+    add_custom_command(TARGET sos POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -DNM=${CMAKE_NM} -DELF=$<TARGET_FILE:sos> "-DREMOVE=${sos_outputs}"
+                -DLIST=${CMAKE_CURRENT_SOURCE_DIR}/config/ld/plus2w/default_text_excludes.incl
+                -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/hot-code.cmake
+        COMMENT "Checking that the hot code is in its groups"
+        VERBATIM)
+endif()
 if (NOT SOS_TEST_COMMANDS)
     add_custom_command(TARGET sos POST_BUILD
         COMMAND ${CMAKE_COMMAND} -DNM=${CMAKE_NM} -DELF=$<TARGET_FILE:sos> "-DREMOVE=${sos_outputs}"
