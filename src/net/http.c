@@ -100,11 +100,16 @@ static void drop_decoder(http_req_t *r) {
     r->gz_in_len = 0;
 }
 
+// The most a connection about to open asks of one free block (tls_admit.h): its receive window
+// with wolfSSL's largest block (under 42 KB), or the card's approved roots file (64 KB at most)
+// with its margin.
+#define GZIP_BLOCK_LEFT (TLS_HEAP_NEEDED + TLS_SETUP_MARGIN)
+
 // A decoder for this request's answer, taken now or kept from the hop before: true if there is
 // one. Only if the heap then still has its reserve and a handshake's room (the connection isn't
-// open yet), that room in one piece (a connection's large blocks must fit in the largest free
-// one, tls_admit.h: the decoder mustn't be why it is refused). Otherwise the request doesn't
-// ask for gzip, and nothing can fail for memory once a compressed answer is on its way.
+// open yet), and the largest free block is still one a connection can ask for: the decoder
+// mustn't be why a connection is refused. Otherwise the request doesn't ask for gzip, and
+// nothing can fail for memory once a compressed answer is on its way.
 static bool take_decoder(http_req_t *r) {
     r->decoding = r->raw_done = false;
     r->gz_in_len = 0;
@@ -114,10 +119,10 @@ static bool take_decoder(http_req_t *r) {
         r->gz = heap_zalloc(HEAP_HTTP, sizeof(*r->gz));
         if (r->gz && !gz_init(r->gz))
             drop_decoder(r);
-    } else if (!gz_reset(r->gz)) {
-        drop_decoder(r);
+    } else if (!heap_admits(heap_reserve() + TLS_HEAP_NEEDED) || !gz_reset(r->gz)) {
+        drop_decoder(r);                        // a redirect's next hop: the same question again
     }
-    if (r->gz && heap_pool_largest_free(HEAP_POOL_SRAM) < TLS_HEAP_NEEDED)
+    if (r->gz && heap_pool_largest_free(HEAP_POOL_SRAM) < GZIP_BLOCK_LEFT)
         drop_decoder(r);
     return r->gz != NULL;
 }

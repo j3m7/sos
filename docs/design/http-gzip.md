@@ -46,10 +46,11 @@ compressed request bodies, and `Accept-Encoding` for `fetch`.
   `heap_admits(gz_heap_sram() + heap_reserve() + TLS_HEAP_NEEDED)`, that is when the heap then
   still has its reserve and the room this connection's handshake is about to need, and only
   then writes `Accept-Encoding: gzip` in place of `identity`. With the decoder taken, the
-  largest free block must still be `TLS_HEAP_NEEDED`: a connection's large blocks have to fit
-  in one piece (`tls_admit()`), and the decoder mustn't be why a connection is refused that
-  would have opened without it. If not, the decoder is given back and the request goes plain.
-  A redirect's next request uses the same decoder again (`gz_reset()`), after the same check.
+  largest free block must still be 80 KB (`GZIP_BLOCK_LEFT`): a connection's large blocks have
+  to fit in one piece (`tls_admit()`: its window and wolfSSL's block; `tls_admit_setup()`: the
+  card's roots file, 64 KB at most, and its margin), and the decoder mustn't be why a
+  connection is refused that would have opened without it. If not, the decoder is given back and the request goes plain.
+  A redirect's next request uses the same decoder again (`gz_reset()`), after the same checks.
 - **The answer.** When the headers are in: `Content-Encoding: gzip` or `x-gzip` with a decoder
   in hand turns decoding on. The parser notes the encoding from the line as it reads it
   (`http_resp_t.encoding`), because the line may not be among the 4 KB of headers kept: a site

@@ -36,6 +36,7 @@ typedef struct {
     uint8_t *bytes;
     size_t len;
     bool reset;                 // ends without close_notify
+    bool stall;                 // doesn't end: nothing more comes
 } answer_t;
 
 static answer_t answers[4];
@@ -63,7 +64,7 @@ static const answer_t *playing(void) { return &answers[opened - 1]; }
 bool tls_is_plain(const tls_conn_t *c) { (void)c; return false; }
 tls_state_t tls_poll(tls_conn_t *c) {
     (void)c;
-    if (sent < playing()->len)
+    if (sent < playing()->len || playing()->stall)
         return TLS_READY;
     return playing()->reset ? TLS_FAILED : TLS_CLOSED;
 }
@@ -84,7 +85,7 @@ int tls_read(tls_conn_t *c, void *buf, size_t len) {
     (void)c;
     const answer_t *a = playing();
     if (sent == a->len)
-        return -1;
+        return a->stall ? 0 : -1;
     size_t n = a->len - sent;
     n = n < len ? n : len;
     n = n < piece ? n : piece;
@@ -176,7 +177,7 @@ static void answer(const char *head, const uint8_t *body, size_t len, size_t chu
         put(&b, line, (size_t)snprintf(line, sizeof(line), "Content-Length: %zu\r\n\r\n", len));
         put(&b, body, len);
     }
-    answers[n_answers++] = (answer_t){b.p, b.len, false};
+    answers[n_answers++] = (answer_t){b.p, b.len, false, false};
 }
 
 // The answer `head` and, after its blank line, `body` with no length: the close ends it.
@@ -185,7 +186,7 @@ static void answer_to_close(const char *head, const uint8_t *body, size_t len, b
     put(&b, head, strlen(head));
     put(&b, "\r\n", 2);
     put(&b, body, len);
-    answers[n_answers++] = (answer_t){b.p, b.len, reset};
+    answers[n_answers++] = (answer_t){b.p, b.len, reset, false};
 }
 
 static uint64_t idle_step_us = 1000;        // the clock, per read that had nothing
@@ -372,7 +373,7 @@ TEST(without_memory_for_a_decoder_the_request_does_not_ask) {
     // ...and that room in one piece: a connection's large blocks need it (tls_admit.h)
     script_reset();
     answer(OK_PLAIN, page.p, page.len, 0);
-    heap_largest_now = TLS_HEAP_NEEDED - 1;
+    heap_largest_now = TLS_HEAP_NEEDED + TLS_SETUP_MARGIN - 1;
     r = start(true, 0);
     CHECK_EQ(heap_tag_used(HEAP_ZLIB), 0);
     got = read_all(r, 512, SIZE_MAX, &end);
@@ -451,7 +452,7 @@ TEST(an_answer_without_a_body_takes_no_decoder_along) {
     script_reset();
     method = "HEAD";
     answers[n_answers++] = (answer_t){(uint8_t *)strdup(OK_GZIP "Content-Length: 500\r\n\r\n"),
-                                      strlen(OK_GZIP "Content-Length: 500\r\n\r\n"), false};
+                                      strlen(OK_GZIP "Content-Length: 500\r\n\r\n"), false, false};
     http_req_t *r = start(true, 0);
     http_state_t end;
     buf_t got = read_all(r, 64, SIZE_MAX, &end);
@@ -519,6 +520,37 @@ TEST(a_slow_caller_does_not_time_out_on_data_in_hand) {
     if (failed)
         printf("  after %zu bytes: %s\n", got.len, http_error(r));
     CHECK(!failed && http_poll(r) == HTTP_DONE && same(got, page.p, page.len));
+    http_close(r);
+    free(got.p);
+
+    // one read, then well past the timeout with decoded data still in hand: not the server's
+    script_reset();
+    answer(OK_GZIP, gz.p, gz.len, 0);
+    piece = 4096;
+    r = start(true, 0);
+    int n = 0;
+    for (int i = 0; i < 100 && n == 0; i++)
+        n = http_read(r, one, sizeof(one));
+    CHECK_EQ(n, (int)sizeof(one));
+    now_us += 40 * 1000000;
+    CHECK(http_poll(r) == HTTP_BODY);
+    http_state_t end;
+    got = read_all(r, 512, SIZE_MAX, &end);
+    CHECK(end == HTTP_DONE && got.len == page.len - sizeof(one));
+    http_close(r);
+    free(got.p);
+
+    // ...but a server that stops halfway, nothing in hand, is timed out as ever
+    script_reset();
+    answer(OK_GZIP, gz.p, gz.len, 0);
+    answers[0].len -= gz.len / 2;
+    answers[0].stall = true;
+    idle_step_us = 1000000;
+    r = start(true, 0);
+    got = read_all(r, 512, SIZE_MAX, &end);
+    if (end != HTTP_FAILED)
+        printf("  %zu bytes, state %d\n", got.len, (int)end);
+    CHECK(end == HTTP_FAILED && !strcmp(http_error(r), "timed out reading the body"));
     http_close(r);
     free(got.p);
     free(page.p);
