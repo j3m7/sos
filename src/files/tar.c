@@ -184,7 +184,9 @@ static void list_summary(shell_t *sh, tarjob_t *j) {
 // The end, cleanly or not (`why`): the .part deleted, the directories dated, the summary. True
 // while directories are left, one a call (`now`: all of them at once).
 static bool end_step(shell_t *sh, tarjob_t *j, const char *why, bool now) {
-    if (!j->ending)                         // what ended it first stays the reason
+    // What ended it first stays the reason. A stop while the directories are being dated is one
+    // when it leaves some as they were made.
+    if (!j->ending || (now && !j->why && !j->list && extract_stop_leaves(&j->x)))
         j->why = why;
     if (!j->why && !j->list && extract_dates_lost(&j->x))
         j->why = FILES_CARD_CHANGED;

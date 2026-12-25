@@ -172,11 +172,14 @@ void shell_job_ready(shell_t *s) {
 
 static int steps;
 static int cancel_after;        // the job is cancelled after this many steps (0: never)
+static const char *cancel_at;   // or before the first step that finds this path on the card
 static int swap_after;          // the card is changed after this many (0: never)
 
 void shell_run_job(shell_t *sh, shell_job_fn step, void *arg) {
     for (steps = 0;; steps++) {
-        if (cancel_after && steps == cancel_after) {
+        fs_stat_t at;
+        if ((cancel_after && steps == cancel_after) ||
+            (cancel_at && fs_stat(&FS_SYSTEM, cancel_at, &at) == FS_OK)) {
             if (step(sh, arg, true))
                 abort();
             return;
@@ -201,6 +204,7 @@ static void host_setup(void) {
     heap_free_now = 300 * 1024;
     write_space = 4096;
     cancel_after = swap_after = 0;
+    cancel_at = NULL;
     tick = 1000;
     memset(&sh, 0, sizeof(sh));
     sh.io = &io_console;

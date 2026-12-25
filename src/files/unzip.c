@@ -113,7 +113,9 @@ static bool end_step(shell_t *sh, zipjob_t *j, const char *why, bool now) {
         if (why)
             shell_eprintf(sh, "stopped: %s\n", why);
     } else {
-        if (j->state != Z_END)              // what ended it first stays the reason
+        // What ended it first stays the reason. A stop while the directories are being dated
+        // is one when it leaves some as they were made.
+        if (j->state != Z_END || (now && !j->why && extract_stop_leaves(&j->x)))
             j->why = why;
         if (!j->why && extract_dates_lost(&j->x))
             j->why = FILES_CARD_CHANGED;

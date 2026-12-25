@@ -1008,6 +1008,71 @@ TEST(a_deep_files_temporary_is_in_the_target_directory) {
     }
 }
 
+// A stopped run gives the first 16 directories that wait their date and mode in its last pass
+// and leaves the others as they were made, private and with the time of extraction; one whose
+// mode takes a right from the owner gets that mode (#1748; tests/test_tar.c has the counts).
+TEST(stopped_dates_sixteen_directories_and_leaves_the_rest_private) {
+    enum { N = 20 };
+    static char names[N][8];
+    zspec_t s[N + 1];
+    memset(s, 0, sizeof(s));
+    for (int k = 0; k < N; k++) {
+        snprintf(names[k], sizeof(names[k]), "d%02d/", k);
+        s[k] = (zspec_t){.name = names[k], .host = 3, .mode = k == 18 ? 0040500 : 0040750};
+    }
+    s[N] = (zspec_t){.name = "f", .data = "x"};
+    make(s, N + 1);
+    setup();
+    store();
+    cancel_at = "/out/d19";
+    tick = 20000;                                   // a piece of work a step
+    unsigned times = fs_mem_calls(FS_MEM_SET_TIMES), modes = fs_mem_calls(FS_MEM_SET_MODE);
+    failed_calls = 0;
+    run("unzip /a.zip -d /out");
+    CHECK_HAS("0 files, 20 directories, 0 skipped");
+    CHECK_HAS("stopped: Ctrl-C\n");
+    CHECK_EQ(failed_calls, 1);
+    CHECK_EQ(fs_mem_calls(FS_MEM_SET_TIMES) - times, 16);
+    CHECK_EQ(fs_mem_calls(FS_MEM_SET_MODE) - modes, 16 + 1);
+    for (int k = 0; k < N; k++) {
+        char path[16];
+        fs_stat_t st;
+        snprintf(path, sizeof(path), "/out/d%02d", k);
+        CHECK(stat_of(path, &st));
+        CHECK_EQ(st.mtime, k < 16 ? T_DOS : T_NOW);
+        CHECK_EQ(st.mode & 07777, k < 16 ? 0750 : k == 18 ? 0500 : 0700);
+    }
+    CHECK(!has("/out/f"));
+    CHECK(released());
+    // Stopped while it dates them after the last entry, when one is done: 16 more get theirs,
+    // and it is a stop, said and failed.
+    int all = 0;
+    for (int left = 0; left <= 18; left += 18) {    // 0: not stopped
+        setup();
+        store();
+        tick = 20000;
+        cancel_after = left ? all - 2 * left : 0;   // two passes for each, and the last
+        failed_calls = 0;
+        run("unzip /a.zip -d /out");
+        if (!left)
+            all = steps;
+    }
+    CHECK_HAS("1 files, 20 directories, 0 skipped");
+    CHECK_HAS("stopped: Ctrl-C\n");
+    CHECK_EQ(failed_calls, 1);
+    int dated = 0;
+    for (int k = 0; k < N; k++) {
+        char path[16];
+        fs_stat_t st;
+        snprintf(path, sizeof(path), "/out/d%02d", k);
+        CHECK(stat_of(path, &st));
+        dated += st.mtime == T_DOS;
+        CHECK_EQ(st.mode & 07777, st.mtime == T_DOS ? 0750 : k == 18 ? 0500 : 0700);
+    }
+    CHECK_EQ(dated, 1 + 16);
+    CHECK(released());
+}
+
 // The rule of 'tar x' for a path too deep: 32 directories in all, the target's among them. The
 // deepest entry allowed is extracted, one a level deeper is skipped by name, the rest of the
 // archive is extracted, and the line fails. The listing says so of a name too deep for any
@@ -1108,6 +1173,7 @@ TEST_MAIN(
     RUN(the_archive_itself_is_never_written);
     RUN(deep_names_a_directory_at_a_time);
     RUN(a_stop_or_a_failure_while_replacing);
+    RUN(stopped_dates_sixteen_directories_and_leaves_the_rest_private);
     RUN(too_deep_is_skipped);
     RUN(an_entry_at_511_bytes_is_extracted_and_one_at_512_refused);
     RUN(a_deep_files_temporary_is_in_the_target_directory);

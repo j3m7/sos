@@ -36,8 +36,9 @@
 // of its own. The run keeps them in the job, in a pool (EXTRACT_DATES_POOL: the date, the mode and
 // the path below the target of each, so dozens of them); one that doesn't fit in what is left of
 // it is dated as its entry comes and the log says so once, so such a one keeps the extraction's
-// date. A stopped run sets the dates it kept too, unless the card changed (its paths are another
-// card's).
+// date. A stopped run sets the dates it kept for the first EXTRACT_STOP_DIRS of them, and leaves
+// the others private with the extraction's (stop_dirs(), #1748); none when the card changed (its
+// paths are another card's).
 //
 // Paths (#1427): an entry's path on the card may be 511 bytes, the layer's longest; the archive
 // and the target directory are typed, 255 at most. No path is on the stack: the job has the
@@ -90,6 +91,8 @@
 #include "files/walk.h"
 
 // Logged once when a run makes a directory that its pool of dates has no room for.
+#define DIR_STOP_PAST "%s: stopped: %u directories keep the time of extraction; they stay " \
+                      "private, or have the archive's mode where it is narrower"
 #define DIR_DATES_PAST "%s: more directories than it keeps dates for: the rest may not keep the " \
                        "archive's dates or modes"
 
@@ -283,6 +286,13 @@ static uint16_t kept_len(const uint8_t *rec) {
     return len;
 }
 
+// Its mode, with DIR_DATED.
+static uint16_t kept_mode(const uint8_t *rec) {
+    uint16_t mode;
+    memcpy(&mode, rec + 8, sizeof(mode));
+    return mode;
+}
+
 // The entry `e`'s date and mode into the record at `rec`, of a path of `len` bytes.
 static void kept_put(uint8_t *rec, const extract_entry_t *e, uint16_t mode, uint16_t len) {
     if (e->dated)
@@ -381,6 +391,13 @@ static void dir_from(shell_t *sh, extract_t *x, const extract_entry_t *e) {
     x->placing = true;
 }
 
+bool extract_stop_leaves(const extract_t *x) {
+    unsigned wait = 0;
+    for (size_t at = x->dates_at; at < x->dates_used && wait <= EXTRACT_STOP_DIRS; wait++)
+        at += EXTRACT_DATE_HEAD + (size_t)kept_len(x->dates + at);
+    return wait > EXTRACT_STOP_DIRS;
+}
+
 bool extract_dates_lost(const extract_t *x) {
     return x->dates_at < x->dates_used && files_card_changed(x->hold);
 }
@@ -397,6 +414,39 @@ static bool date_dir(shell_t *sh, extract_t *x) {
             x->dates_at = (uint16_t)(x->dates_at + EXTRACT_DATE_HEAD + kept_len(rec));
     }
     return x->dates_at < x->dates_used;
+}
+
+// The kept directories at a stop, all in this one pass (a stopped job is not stepped again), the
+// watchdog fed after each call to the card. The pass asks the card no more for them than it could
+// when the list held 16 (#1748): the first EXTRACT_STOP_DIRS still waiting, in the archive's
+// order (parents before what is in them, as the old list had them), get their date and mode,
+// two calls each at most. Every one past those stays as it was made: private, with the time of
+// extraction, which gives group and others no more than its entry's mode would. Only one whose
+// mode takes a right from the owner (not rwx: 0500, 0000) gets that mode, in one call and without
+// its date, since private it would be more open than the archive has it; nothing more comes
+// into it now (dir_from() holds such a mode back for the same reason while entries may come).
+// The log says once how many were past the first ones. Not on another card (date_dir()).
+static __attribute__((noinline)) void stop_dirs(shell_t *sh, extract_t *x) {
+    for (unsigned whole = 0; whole < EXTRACT_STOP_DIRS && x->dates_at < x->dates_used;) {
+        uint16_t at = x->dates_at;
+        date_dir(sh, x);
+        wdog_feed();
+        whole += x->dates_at != at;
+    }
+    unsigned left = 0;
+    for (; x->dates_at < x->dates_used; left++) {
+        const uint8_t *rec = x->dates + x->dates_at;
+        uint16_t mode = kept_mode(rec) & (uint16_t)~DIR_DATED;
+        bool narrower = (mode & 0700u) != 0700u;
+        if (narrower) {
+            kept_load(x, rec);
+            fs_set_mode(files_cred(sh), x->work, mode);
+            wdog_feed();
+        }
+        x->dates_at = (uint16_t)(x->dates_at + EXTRACT_DATE_HEAD + kept_len(rec));
+    }
+    if (left)
+        log_msg(SOS_LOG_USER | SOS_LOG_INFO, DIR_STOP_PAST, x->cmd, left);
 }
 
 // A directory that was there before the run, which an entry names: narrowed to the entry's mode
@@ -904,7 +954,8 @@ void extract_file_drop(shell_t *sh, extract_t *x, const char *why) {
 
 bool extract_end(shell_t *sh, extract_t *x, bool now) {
     // Stopped with an entry under way: its .part goes, or its directory is finished. On another
-    // card the name is someone else's (#446).
+    // card the name is someone else's (#446). Both are bounded: one temporary (a look at it when
+    // it is in the target directory, and its delete), one directory (its date and its mode).
     bool part = x->out_open || (x->placing && x->stage >= EXTRACT_MODE && x->stage <= EXTRACT_DROP);
     bool late = x->placing && x->stage == EXTRACT_DIR, same_card = !files_card_changed(x->hold);
     if (x->out_open)
@@ -916,12 +967,10 @@ bool extract_end(shell_t *sh, extract_t *x, bool now) {
         wdog_feed();
     if (part || late)
         wdog_feed();
-    bool more = date_dir(sh, x);
-    while (now && more) {
-        wdog_feed();                        // at most two for each directory in the pool
-        more = date_dir(sh, x);
-    }
-    return !more;
+    if (!now)
+        return !date_dir(sh, x);            // one call to the card; the step has its time
+    stop_dirs(sh, x);                       // the one pass there is: bounded there
+    return true;
 }
 
 void extract_free(extract_t *x) {

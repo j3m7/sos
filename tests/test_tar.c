@@ -311,6 +311,10 @@ static int appears_at;          // someone else makes /out/d/f before this step 
 // Someone else removes this file, once it is there, and the directory it is in (NULL: nobody).
 static const char *vanish_file, *vanish_dir;
 static int cancel_after;        // shell_run_job cancels the job after this many steps (0: never)
+static const char *cancel_at;   // or before the first step that finds this path on the card
+// What the pass that stopped the job asked of the card: dates set, modes set, names in all
+// (lookups_now()).
+static unsigned stop_times, stop_modes, stop_lookups;
 // The temporary a run makes in its target directory for a deep file (far_next() names it), looked
 // at before each step: at how many steps it was there, and at how many of them not private.
 static char far_path[300];      // "": not looked at
@@ -526,8 +530,13 @@ void shell_run_job(shell_t *sh, shell_job_fn step, void *arg) {
     files_sram_most = 0;
     said_at = 0;
     while (true) {
-        if (cancel_after && steps == cancel_after) {
+        if ((cancel_after && steps == cancel_after) || (cancel_at && card_has(cancel_at))) {
+            unsigned times = fs_mem_calls(FS_MEM_SET_TIMES), modes = fs_mem_calls(FS_MEM_SET_MODE);
+            unsigned before = lookups_now();
             CHECK(!step(sh, arg, true));
+            stop_times = fs_mem_calls(FS_MEM_SET_TIMES) - times;
+            stop_modes = fs_mem_calls(FS_MEM_SET_MODE) - modes;
+            stop_lookups = lookups_now() - before;
             return;
         }
         if (swap_after && steps == swap_after) {
@@ -655,6 +664,8 @@ static void setup(void) {
     write_space = 4096;
     paced = false;
     cancel_after = 0;
+    cancel_at = NULL;
+    stop_times = stop_modes = stop_lookups = 0;
     swap_after = 0;
     swapped = false;
     tick = 1000;
@@ -2993,53 +3004,6 @@ TEST(xf_dates_103_directories_with_paths_of_30_bytes) {
 }
 #endif
 
-// A stop gives every directory in the pool its date and its mode before the command ends, in
-// that one step (a directory left private would stay so: a later run only narrows one that is
-// there), the watchdog fed between them: two calls to the card for each.
-TEST(xf_stopped_gives_every_kept_directory_its_date_and_mode) {
-    enum { N = 40 };
-    static char names[N][8];
-    static uint8_t a[64 << 10];
-    size_t n = 0;
-    for (unsigned k = 0; k < N; k++) {
-        snprintf(names[k], sizeof(names[k]), "k%02u", k);
-        n += tarw_header_owned(a + n, names[k], true, 0, T_ARC + 2 * k, 0750, 0, 0);
-    }
-    n += tarw_header_owned(a + n, "f", false, 1, T_ARC, 0644, 0, 0);
-    memcpy(a + n, "x", 1);
-    memset(a + n + 1, 0, tarw_pad(1));
-    n += 1 + tarw_pad(1);
-    size_t end = (size_t)tarw_end(n);
-    memset(a + n, 0, end);
-    n += end;
-    int stopped = 0;
-    for (int k = N; k < N + 8 && !stopped; k++) {      // the first stop after the last directory
-        setup();
-        card_add("/a.tar", false, a, n);
-        card_add("/out", true, "", 0);
-        cancel_after = k;
-        tick = 20000;                       // a piece of work a step
-        feeds = 0;
-        unsigned times = fs_mem_calls(FS_MEM_SET_TIMES), modes = fs_mem_calls(FS_MEM_SET_MODE);
-        run("tar xf /a.tar -C /out");
-        cancel_after = 0;
-        if (!card_dir("/out/k39") || !out || !strstr(out, "stopped: Ctrl-C\n"))
-            continue;
-        stopped = k;
-        for (unsigned d = 0; d < N; d++) {
-            char path[16];
-            snprintf(path, sizeof(path), "/out/%.7s", names[d]);
-            CHECK_EQ(card_mtime(path), T_ARC + 2 * d);
-            CHECK_EQ(mode_of(path).mode, 0750);
-        }
-        CHECK_EQ(fs_mem_calls(FS_MEM_SET_TIMES) - times, N);
-        CHECK(fs_mem_calls(FS_MEM_SET_MODE) - modes >= N);
-        CHECK(feeds >= 2 * N - 1);
-        check_released();
-    }
-    CHECK(stopped);
-}
-
 // A directory's own entry after its files (find -depth's order): the run made the directory on
 // the way to the first file (make_parents()), and its entry, when it comes, gives it the date,
 // set after the last entry. So does an entry after a directory made on the way to a
@@ -3646,6 +3610,196 @@ static size_t put_end(uint8_t *a, size_t n) {
     return n + end;
 }
 
+// A stopped run is not stepped again: its last pass gives the first 16 directories that wait
+// (EXTRACT_STOP_DIRS, in the archive's order) their date and mode, two calls to the card each,
+// the watchdog fed between them. The others stay as they were made, private and with the time
+// of extraction; one whose mode takes a right from the owner (0500, 0000) gets that mode, in
+// one call, and no date. The log says how many were left, once (#1748).
+//
+// `n` directories "<prefix>NNN" with dates T_ARC + 2k and mode 0750, then a file; `narrow` lists
+// the ones with another mode (index, mode; ended by a mode over 07777). The run is stopped once
+// the last directory is made.
+typedef struct {
+    unsigned at, mode;
+} stop_dir_t;
+
+static const char *stop_name(const char *prefix, unsigned k) {
+    static char name[40];
+    snprintf(name, sizeof(name), "%s%03u", prefix, k);
+    return name;
+}
+
+static unsigned stop_mode(const stop_dir_t *narrow, unsigned k) {
+    for (; narrow->mode <= 07777; narrow++)
+        if (narrow->at == k)
+            return narrow->mode;
+    return 0750;
+}
+
+static void stop_run(const char *prefix, unsigned n, const stop_dir_t *narrow) {
+    static uint8_t a[256 << 10];
+    static char last[64];
+    size_t len = 0;
+    for (unsigned k = 0; k < n; k++)
+        put_dir(a, &len, stop_name(prefix, k), T_ARC + 2 * k, stop_mode(narrow, k));
+    put_file(a, &len, "f", "x", T_ARC, 0644);
+    len = put_end(a, len);
+    setup();
+    card_add("/a.tar", false, a, len);
+    card_add("/out", true, "", 0);
+    snprintf(last, sizeof(last), "/out/%s", stop_name(prefix, n - 1));
+    cancel_at = last;
+    tick = 20000;                           // a piece of work a step
+    run("tar xf /a.tar -C /out");
+    CHECK_HAS("stopped: Ctrl-C\n");
+    CHECK(!card_has("/out/f"));
+    CHECK(!card_has_part());
+}
+
+// What the stop left of those directories: the first 16 as the archive has them, the others
+// private with the time of the run, unless the archive's mode is narrower for the owner.
+static void stop_check(const char *prefix, unsigned n, const stop_dir_t *narrow) {
+    for (unsigned k = 0; k < n; k++) {
+        char path[64];
+        snprintf(path, sizeof(path), "/out/%s", stop_name(prefix, k));
+        unsigned mode = stop_mode(narrow, k);
+        bool whole = k < EXTRACT_STOP_DIRS;
+        CHECK_EQ(card_mtime(path), whole ? T_ARC + 2 * k : T_NOW);
+        CHECK_EQ(mode_of(path).mode, whole || (mode & 0700) != 0700 ? mode : 0700);
+    }
+}
+
+TEST(xf_stopped_dates_sixteen_directories_and_leaves_the_rest_private) {
+    static const stop_dir_t narrow[] = {{3, 0500}, {20, 0500}, {21, 0000}, {22, 0700}, {23, 0755},
+                                        {0, 010000}};
+    stop_run("k", 40, narrow);
+    CHECK_HAS("0 files, 40 directories, 0 skipped: ");
+    stop_check("k", 40, narrow);
+    CHECK_EQ(stop_times, EXTRACT_STOP_DIRS);
+    CHECK_EQ(stop_modes, EXTRACT_STOP_DIRS + 2);    // and the two past them that are narrower
+    CHECK(feeds >= 2 * EXTRACT_STOP_DIRS + 2);
+    CHECK_EQ(log_lines, 2);                 // what was left, and the summary
+    CHECK(!strcmp(log_first, "tar: stopped: 24 directories keep the time of extraction; they stay "
+                             "private, or have the archive's mode where it is narrower"));
+    check_released();
+}
+
+#ifndef SOS_EXT4_TWIN_TEST
+// With the pool full that pass asks the card what it asked when the list held 16: twice 16
+// calls, one for each narrower directory past them, and the few of the entry under way. With
+// 103 directories of 30 bytes, and with the most the names here allow: 313, of one and two
+// bytes (334 would fit with a name of one byte each).
+TEST(xf_stopped_with_the_pool_full_asks_the_card_no_more_than_for_sixteen) {
+    static const stop_dir_t some[] = {{5, 0500}, {50, 0500}, {60, 0000}, {0, 010000}};
+    stop_run("pppppppppppppppppppppppppp-", 103, some);
+    CHECK_HAS("0 files, 103 directories, 0 skipped: ");
+    stop_check("pppppppppppppppppppppppppp-", 103, some);
+    CHECK_EQ(stop_times, EXTRACT_STOP_DIRS);
+    CHECK_EQ(stop_modes, EXTRACT_STOP_DIRS + 2);
+    CHECK(stop_lookups <= 2 * (2 * EXTRACT_STOP_DIRS + 2) + 4);
+    CHECK_EQ(log_lines, 2);
+    CHECK(strstr(log_first, "tar: stopped: 87 directories keep the time of extraction; ") != NULL);
+    check_released();
+
+    enum { ONE = 36, N = ONE + (EXTRACT_DATES_POOL - ONE * (EXTRACT_DATE_HEAD + 1)) /
+                             (EXTRACT_DATE_HEAD + 2) };
+    _Static_assert(N == 313, "the count the comment gives");
+    static const char set[] = "abcdefghijklmnopqrstuvwxyz0123456789";
+    static uint8_t a[256 << 10];
+    static char names[N][4], path[16];
+    size_t len = 0;
+    for (unsigned k = 0; k < N; k++) {
+        unsigned two = k - ONE;
+        if (k < ONE)
+            snprintf(names[k], sizeof(names[k]), "%c", set[k]);
+        else
+            snprintf(names[k], sizeof(names[k]), "%c%c", set[two / ONE], set[two % ONE]);
+        unsigned mode = k == 100 ? 0500 : k == 200 ? 0000 : k == N - 2 ? 0300 : 0755;
+        put_dir(a, &len, names[k], T_ARC + 2 * k, mode);
+    }
+    put_file(a, &len, "file", "x", T_ARC, 0644);
+    len = put_end(a, len);
+    setup();
+    card_add("/a.tar", false, a, len);
+    card_add("/out", true, "", 0);
+    snprintf(path, sizeof(path), "/out/%s", names[N - 1]);
+    cancel_at = path;
+    tick = 20000;
+    run("tar xf /a.tar -C /out");
+    CHECK_HAS("0 files, 313 directories, 0 skipped: ");
+    CHECK_HAS("stopped: Ctrl-C\n");
+    CHECK_EQ(log_lines, 2);                 // all of them were in the pool: no line about room
+    CHECK(strstr(log_first, "tar: stopped: 297 directories keep the time of extraction; ") != NULL);
+    CHECK_EQ(stop_times, EXTRACT_STOP_DIRS);
+    CHECK_EQ(stop_modes, EXTRACT_STOP_DIRS + 3);
+    CHECK(stop_lookups <= 2 * (2 * EXTRACT_STOP_DIRS + 3) + 4);
+    for (unsigned k = 0; k < N; k++) {
+        unsigned mode = k == 100 ? 0500 : k == 200 ? 0000 : k == N - 2 ? 0300 : 0700;
+        snprintf(path, sizeof(path), "/out/%s", names[k]);
+        CHECK_EQ(card_mtime(path), k < EXTRACT_STOP_DIRS ? T_ARC + 2 * k : T_NOW);
+        CHECK_EQ(mode_of(path).mode, k < EXTRACT_STOP_DIRS ? 0755u : mode);
+    }
+    check_released();
+}
+
+// The log's line is about directories left as they were made. With 16 waiting, or fewer, the
+// stop finishes them all and the log has the summary alone; with 17 it names the one. A run
+// stopped while it is dating them after the last entry, one a pass, does 16 more: with 17 left
+// that is a stop, said and failed; with 16 left all have their dates and the run ended well.
+TEST(xf_stopped_says_in_the_log_only_what_it_left) {
+    static const stop_dir_t none[] = {{0, 010000}};
+    stop_run("k", 16, none);
+    stop_check("k", 16, none);
+    CHECK_EQ(log_lines, 1);
+    CHECK(strstr(log_first, "0 files, 16 directories") != NULL);
+    stop_run("k", 17, none);
+    stop_check("k", 17, none);
+    CHECK_EQ(log_lines, 2);
+    CHECK(strstr(log_first, "tar: stopped: 1 directories keep the time of extraction; ") != NULL);
+    check_released();
+
+    enum { N = 40 };
+    static uint8_t a[64 << 10];
+    size_t len = 0;
+    for (unsigned k = 0; k < N; k++)
+        put_dir(a, &len, stop_name("k", k), T_ARC + 2 * k, 0750);
+    len = put_end(a, len);
+    int all = 0;
+    for (unsigned left = 0; left <= 17; left = left ? left + 1 : 16) {  // 0: not stopped
+        setup();
+        card_add("/a.tar", false, a, len);
+        card_add("/out", true, "", 0);
+        tick = 20000;
+        cancel_after = left ? all - 2 * (int)left : 0;      // two passes for each
+        failed_calls = 0;
+        run("tar xf /a.tar -C /out");
+        if (!left)
+            all = steps;
+        unsigned dated = 0;
+        for (unsigned k = 0; k < N; k++) {
+            char path[16];
+            snprintf(path, sizeof(path), "/out/%s", stop_name("k", k));
+            bool whole = card_mtime(path) == T_ARC + 2 * k;
+            CHECK(whole ? dated == k : card_mtime(path) == T_NOW);  // the first ones
+            CHECK_EQ(mode_of(path).mode, whole ? 0750 : 0700);
+            dated += whole;
+        }
+        CHECK_EQ(dated, left == 17 ? N - 1 : N);
+        CHECK_EQ(stop_times, left ? EXTRACT_STOP_DIRS : 0);
+        CHECK_EQ(stop_modes, stop_times);
+        CHECK_EQ(log_lines, left == 17 ? 2 : 1);
+        CHECK_EQ(failed_calls, left == 17);
+        if (left == 17) {
+            CHECK_HAS("stopped: Ctrl-C\n");
+            CHECK(strstr(log_first, "tar: stopped: 1 directories keep the time of ") != NULL);
+        } else {
+            CHECK_NOT("stopped");
+        }
+        check_released();
+    }
+}
+#endif
+
 // An archive whose deepest file lands at exactly 511 bytes under the target is extracted whole,
 // with its bytes, modes and dates; an entry that would land at 512 is refused by its name and the
 // rest goes on. Plain and gzipped. The file at 511 is in a directory too deep for a temporary
@@ -4208,7 +4362,11 @@ TEST(a_card_changed_while_directories_are_dated_is_a_stop) {
 }
 
 TEST_MAIN(
-    RUN(xf_stopped_gives_every_kept_directory_its_date_and_mode);
+    RUN(xf_stopped_dates_sixteen_directories_and_leaves_the_rest_private);
+#ifndef SOS_EXT4_TWIN_TEST
+    RUN(xf_stopped_with_the_pool_full_asks_the_card_no_more_than_for_sixteen);
+    RUN(xf_stopped_says_in_the_log_only_what_it_left);
+#endif
     RUN(xf_extracts_an_entry_at_511_bytes_and_refuses_one_at_512);
     RUN(xf_a_deep_file_through_the_target_directory_meets_what_is_in_its_way);
     RUN(xf_a_deep_files_temporary_stays_private_until_it_is_in_place);
