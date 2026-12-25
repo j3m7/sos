@@ -16,7 +16,7 @@ lists and removes apps that come as one signed tar file each, and checks what th
 
 | # | Question | Answer |
 |---|---|---|
-| 1 | Where packages come from | **Taken** (the user): downloaded from a repository, `sos-apps` made public if that takes it (§6). An archive on the card works too |
+| 1 | Where packages come from | **Taken** (the user): downloaded from a repository (§6): a branch of `sos`, where the apps are to live (`apps/`, the user, 2026-12-25). An archive on the card works too |
 | 2 | May a user's package use a system one | **Taken:** no, each area is complete in itself (§4) |
 | 3 | Version rules | **Taken:** "at least this version" only; one version of a package per area (§3) |
 | 4 | Who installs system packages | **Taken:** root only (§4) |
@@ -123,7 +123,7 @@ directory. What it needed stays.
 ## 6. Downloads
 
 - **The repository** is a directory at an `https://` URL: a file `index` and the archives beside it.
-  Built in: `https://raw.githubusercontent.com/j3m7/sos-apps/packages/`, a branch that holds only
+  Built in: `https://raw.githubusercontent.com/j3m7/sos/packages/`, a branch that holds only
   those. The built-in TLS roots reach that host: `man install` uses it. It serves public repositories
   only without a login.
 - **Another one:** its URL in `/var/conf/pkg/source`, root's. One repository at a time.
@@ -164,7 +164,7 @@ directory. What it needed stays.
 
 - **No signed index, no key expiry, no revocation list:** removing a key is by hand.
 - **No upper version limits, alternatives, or removal of unused packages.**
-- **No `pkg pack` on the board** at first: a script in `sos-apps` makes, signs and lists the archives.
+- **No `pkg pack` on the board** at first: a script in `apps/` makes, signs and lists the archives.
 
 ## 9. The apps there are
 
@@ -202,5 +202,5 @@ outside §3, and a cut after each write of step 3 for one small package.
    `files/extract.c` now in work.
 3. **`pkg` for archives on the card,** with `pkg key` and `man pkg`.
 4. **Downloads:** the index, `install <name>`, `update`, `available`.
-5. **In `sos-apps`:** a `PKG` for each app, the script that packs and signs, the `packages` branch;
-   the repository made public; `install.sh` goes.
+5. **In `apps/`:** a `PKG` for each app, the script that packs and signs, the `packages` branch;
+   `install.sh` goes. `cc` can be a package too, with its source offered as `native/LICENCES.md` says.
