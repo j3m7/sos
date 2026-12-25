@@ -1804,6 +1804,38 @@ static size_t gzip_stored(const uint8_t *in, size_t n, uint8_t *dst, size_t cap)
     return r == Z_STREAM_END ? len : 0;
 }
 
+// A gzipped archive damaged inside a large file's data, where the decoder sees it (a stored
+// block whose length doesn't match its complement), with decoded bytes of the file still held:
+// the run stops with the decoder's words, waits for nothing, and the file isn't left behind.
+TEST(xf_stops_at_a_decode_error_inside_a_file) {
+    static uint8_t data[100000], gz[128 << 10];
+    setup();
+    card_mk("/w", true, "", 0);
+    for (size_t i = 0; i < sizeof(data); i++)
+        data[i] = (uint8_t)(i * 7 + i / 251);
+    CHECK(card_mk("/w/a.bin", false, data, sizeof(data)));
+    CHECK(card_mk("/w/b.txt", false, "after\n", 6));
+    run("tar cf /p.tar w");
+    size_t n;
+    const uint8_t *tar = card_data("/p.tar", &n);
+    size_t gn = tar ? gzip_stored(tar, n, gz, sizeof(gz)) : 0;
+    CHECK(gn > n);
+    // The stored blocks: a byte, the length and its complement, the data. The second one's
+    // complement is spoiled; it begins inside a.bin's data.
+    size_t at = 10 + 5 + ((size_t)gz[11] | (size_t)gz[12] << 8);
+    CHECK(at > 4096 && at + 5 < sizeof(data));
+    if (at + 5 < sizeof(data))
+        gz[at + 3] ^= 0xff;
+    card_remove("/p.tar");
+    CHECK(card_add("/p.tgz", false, gz, gn));
+    card_mk("/out", true, "", 0);
+    run("tar xf p.tgz -C /out");
+    CHECK_HAS("stopped: invalid stored block lengths");
+    CHECK(!card_has("/out/w/a.bin") && !card_has("/out/w/b.txt"));
+    CHECK(!card_has_part());
+    check_released();
+}
+
 TEST(xf_checks_the_gzip_trailer_after_the_end_marker) {
     setup();
     card_mk("/d", true, "", 0);
@@ -4343,6 +4375,7 @@ TEST_MAIN(
     RUN(a_254_byte_names_temporary_is_cut);
     RUN(cf_refuses_an_archive_with_no_room_for_its_temporary);
     RUN(xf_dates_a_file_synced_just_before_its_close);
+    RUN(xf_stops_at_a_decode_error_inside_a_file);
     RUN(xf_checks_the_gzip_trailer_after_the_end_marker);
     RUN(xf_looks_names_up_few_times);
     RUN(tar_keeps_modes_and_gives_files_to_the_extractor);

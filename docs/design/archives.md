@@ -478,10 +478,12 @@ continues.
 - Heap: 512-byte block buffer, 4 KB write buffer, the name buffer; plus §5.2's ~40 KB when
   gzipped. Same heap rule.
 - Gzipped, a file's data is written in whole 4 KB pieces from its start (a write that doesn't
-  begin at a block's edge costs the card more): the decoder's output is gathered until its
-  4 KB buffer is full before the parser sees it, and what the buffer holds of a file when its
-  data begins is moved to the buffer's start first (not when all of the file is there). From a
-  pipe too: the buffer waits for more input, and the input's end gives the parser what is left.
+  begin at a block's edge costs the card more): while a file is open the decoder's output is
+  gathered until its 4 KB buffer is full before the parser sees it, and what the buffer holds
+  of a file when its data begins is moved to the buffer's start first (not when all of the
+  file is there). From a pipe too: the buffer waits for more input, and the input's end gives
+  the parser what is left. With no file open (a listing, between files) the parser gets the
+  bytes as they come.
 
 ### 6.5 Dates and modes
 
