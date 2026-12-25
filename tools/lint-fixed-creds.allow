@@ -30,6 +30,7 @@ src/core/psramtest_board.c:m2_step | M2_FILE, the test's own fixed file
 
 # The schedule's table: /var/conf/cron.tab, .part and .old (cron.c names them), root's.
 src/cron/cron_file.c:"#define CRON_CRED (&FS_ROOT)" | cron.tab and its .part and .old, fixed paths only root changes; scripts run on the runner's shell
+src/cron/cron_file.c:cron_port_write | cron.tab.part takes cron.tab's mode and not its owner: the table stays root's (fs_take_mode())
 
 # The card's check at mount and the TLS roots: fixed paths of the layout.
 src/files/card_check.c:path_kind | LOGFILE_DIR and CARD_TLS_DIR, the layout's fixed directories
