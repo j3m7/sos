@@ -9,6 +9,10 @@
 //
 // A path of 512 bytes can't be made by its name (the layer refuses it: FS_NAMETOOLONG). It comes
 // about as it does on a board: a directory above it is renamed to a longer name.
+//
+// And the room a command asks for before it writes (longtree_room_t): a client that offers one
+// byte less than the command's longest line, so that a step that asked for less than its line
+// would write past what it was given.
 
 #ifndef SOS_TEST_LONGTREE_H
 #define SOS_TEST_LONGTREE_H
@@ -20,7 +24,7 @@
 #include "fs/fs_mem.h"
 #include "test.h"
 
-#define LONGTREE_PATH 640       // room for any path here, the one of 512 bytes included
+#define LONGTREE_PATH 800       // room for any path here: 767 bytes is the longest (longtree_worst())
 #define LONGTREE_FILE 10        // each file's bytes
 
 // `p` gets one more name: '/' and `n` bytes of `c`.
@@ -113,6 +117,29 @@ static inline void longtree_shorten(longtree_t *t) {
     CHECK_EQ(fs_rename(&FS_SYSTEM, was, t->a, 0), FS_OK);
 }
 
+// The longest line a walk's command writes: a directory at 511 bytes (`t->empty`, not empty here)
+// holding a file whose name has 255 bytes, which no walk can join to it ("path too long").
+// `t->over` is that path, 767 bytes, `t->over_name` its name. Beside it `t->file`, at 511. So 4
+// directories and 1 file within reach, and one file past it. The directory is made short, with
+// the file in it, and moved to its place.
+static inline void longtree_worst(longtree_t *t) {
+    longtree_paths(t, 200, false);
+    longtree_dir("/t");
+    longtree_dir(t->a);
+    longtree_dir(t->b);
+    longtree_file(t->file);
+    char was[LONGTREE_PATH] = "/t/x";
+    longtree_dir(was);
+    longtree_name(was, 'n', 255);
+    longtree_file(was);
+    CHECK_EQ(fs_rename(&FS_SYSTEM, "/t/x", t->empty, 0), FS_OK);
+    strcpy(t->over, t->empty);
+    longtree_name(t->over, 'n', 255);
+    t->over_name = strrchr(t->over, '/') + 1;
+    CHECK_EQ(strlen(t->empty), 511);
+    CHECK_EQ(strlen(t->over), 767);
+}
+
 // "/t" and `n` times "/d" below it.
 static inline void longtree_deep_path(char *p, int n) {
     strcpy(p, "/t");
@@ -144,6 +171,40 @@ static inline bool longtree_deep_has(int n) {
     strcat(f, "/f");
     fs_stat_t st;
     return fs_stat(&FS_SYSTEM, f, &st) == FS_OK;
+}
+
+// A slow client, for a test's own shell_job_room() and writes. While `tight` is set, each ask is
+// offered `tight` bytes first: a command that needs more waits (its step ends), and its next ask
+// gets all it wants; one that asked for `tight` or less goes on with `tight` bytes, and
+// longtree_room_wrote() fails the test when it writes more than that. Set `tight` to a line's
+// length less 1 to show that the room asked for covers the line.
+typedef struct {
+    int tight;                  // 0: off
+    bool waited;                // the last ask was refused
+    int left;                   // of the room the last ask gave
+    int refused;                // asks refused
+} longtree_room_t;
+
+// The answer to an ask for `need` bytes, when the test's own rule gave `space`.
+static inline bool longtree_room_ask(longtree_room_t *r, int need, int space) {
+    if (space < need || !r->tight)
+        return space >= need;
+    if (need > r->tight && !r->waited) {
+        r->waited = true;
+        r->left = 0;
+        r->refused++;
+        return false;
+    }
+    r->left = r->waited ? need : r->tight;
+    r->waited = false;
+    return true;
+}
+
+static inline void longtree_room_wrote(longtree_room_t *r, size_t len) {
+    if (!r->tight)
+        return;
+    CHECK(len <= (size_t)r->left);          // written past the room the ask gave
+    r->left = len <= (size_t)r->left ? r->left - (int)len : 0;
 }
 
 #endif

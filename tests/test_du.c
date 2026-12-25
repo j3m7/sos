@@ -50,9 +50,12 @@ static char out[1 << 17];
 static size_t out_len;
 static bool blocked;            // shell_write_space() said 0 and wasn't asked since
 
+static longtree_room_t room;    // a slow client's room, when a test sets room.tight (longtree.h)
+
 void shell_write(shell_t *s, const char *buf, size_t len) {
     (void)s;
     CHECK(!blocked);
+    longtree_room_wrote(&room, len);
     if (len > sizeof(out) - 1 - out_len)
         len = sizeof(out) - 1 - out_len;
     memcpy(out + out_len, buf, len);
@@ -151,6 +154,12 @@ void shell_run_job(shell_t *sh, shell_job_fn step, void *arg) {
 static const shell_io_t io_ssh = {.name = "ssh", .console = false};
 static shell_t sh;
 
+// du asks for its room here (stub_shell_waits.c's is weak): by the rule above, and by the slow
+// client's.
+bool shell_job_room(shell_t *s, int need) {
+    return longtree_room_ask(&room, need, shell_write_space(s));
+}
+
 static void run(const char *line) {
     char buf[512];
     char *argv[12];
@@ -179,6 +188,20 @@ static void run(const char *line) {
             fprintf(stderr, "  output: \"%s\"\n  lacks: \"%s\"\n", out, (text));            \
     } while (0)
 
+// The lines of the output.
+static int out_lines(void) {
+    int n = 0;
+    for (const char *o = out; (o = strchr(o, '\n')); o++)
+        n++;
+    return n;
+}
+
+// Whether the output's last line ends in `tail`.
+static bool out_ends(const char *tail) {
+    size_t n = strlen(tail);
+    return out_len >= n && !strcmp(out + out_len - n, tail);
+}
+
 // --- the card -------------------------------------------------------------------------------
 
 static uint32_t cluster;           // the card's unit: an ext4 block
@@ -192,6 +215,7 @@ static void card(void) {
     sh.io = &io_ssh;
     strcpy(sh.cwd, "/");
     cancel_at = no_room_every = card_change_at = 0;
+    room = (longtree_room_t){0};
     fs_volume_t vol;
     fs_why_t why = { 0 };
     CHECK_EQ(fs_volume(&vol, 0, &why), FS_OK);
@@ -400,7 +424,8 @@ TEST(du_counts_a_tree_that_reaches_511_bytes) {
     snprintf(want, sizeof(want), "  %s\n", t.b);
     CHECK_HAS(want);
     CHECK_HAS("          20 ");             // both files' bytes, in /t's line
-    CHECK_HAS("  /t (2 files, 4 directories)\n");
+    CHECK(out_ends("  /t (2 files, 4 directories)\n"));
+    CHECK_EQ(out_lines(), 4);               // a line for each directory: no other
     CHECK_EQ(failed_calls, 0);
     card_end();
 }
@@ -414,9 +439,10 @@ TEST(du_reports_what_it_cannot_read) {
     run("du -s -b /t");
     char want[LONGTREE_PATH + 32];
     snprintf(want, sizeof(want), "du: %s: path too long\n", t.over);
-    CHECK_HAS(want);
+    CHECK(!strncmp(out, want, strlen(want)));
     CHECK_HAS("          20 ");
-    CHECK_HAS("  /t (2 files, 4 directories, 1 unreadable)\n");
+    CHECK(out_ends("  /t (2 files, 4 directories, 1 unreadable)\n"));
+    CHECK_EQ(out_lines(), 2);               // what it couldn't read, and /t's line: no other
     CHECK_EQ(failed_calls, 1);
     card_end();
 }
@@ -431,19 +457,46 @@ TEST(du_reports_what_is_too_many_directories_deep) {
     char p[LONGTREE_PATH], line[LONGTREE_PATH + 96];
     longtree_deep_path(p, 128);
     snprintf(line, sizeof(line), "du: %s: too many directories deep\n", p);
-    CHECK_HAS(line);
+    CHECK(!strncmp(out, line, strlen(line)));
     CHECK_HAS("        1280 ");             // 128 files of 10 bytes
-    CHECK_HAS("  /t (128 files, 128 directories, 1 unreadable)\n");
+    CHECK(out_ends("  /t (128 files, 128 directories, 1 unreadable)\n"));
+    CHECK_EQ(out_lines(), 2);               // the directory not entered, and /t's line: no other
     CHECK_EQ(failed_calls, 1);
     longtree_deep_path(p, 100);             // 202 bytes: a path that can be typed
     snprintf(line, sizeof(line), "du -b %s", p);
     run(line);
     snprintf(line, sizeof(line), "  %s (31 files, 31 directories)\n", p);
-    CHECK_HAS(line);
+    CHECK(out_ends(line));
     longtree_deep_path(p, 130);             // each directory's line: the deepest, 262 bytes
     snprintf(line, sizeof(line), "  %s\n", p);
     CHECK_HAS(line);
+    CHECK_EQ(out_lines(), 31);              // a line for each directory: no other
     CHECK_EQ(failed_calls, 0);
+    card_end();
+}
+
+// The longest line du writes, to a slow client: a name of 255 bytes in a directory at 511
+// (longtree_worst()). The client offers one byte less than the line: du waits, then writes the
+// line whole, once, and the directories' lines after it. A step that asked for less room than
+// its line needs would write past what it was given (longtree.h's room).
+TEST(du_waits_for_room_for_its_longest_line) {
+    card();
+    longtree_t t;
+    longtree_worst(&t);
+    char worst[LONGTREE_PATH + 32], line[LONGTREE_PATH + 32];
+    snprintf(worst, sizeof(worst), "du: %s: path too long\n", t.over);
+    CHECK_EQ(strlen(worst), 787);
+    room.tight = (int)strlen(worst) - 1;
+    run("du -b /t");
+    CHECK(room.refused > 0);
+    room.tight = 0;
+    CHECK(!strncmp(out, worst, strlen(worst)));                 // first, whole,
+    CHECK(!strstr(out + strlen(worst), "path too long"));       // and once
+    snprintf(line, sizeof(line), "  %s\n", t.empty);            // its directory's line, whole
+    CHECK_HAS(line);
+    CHECK(out_ends("  /t (1 file, 4 directories, 1 unreadable)\n"));
+    CHECK_EQ(out_lines(), 5);               // that, and a line for each directory: no other
+    CHECK_EQ(failed_calls, 1);
     card_end();
 }
 
@@ -528,6 +581,7 @@ TEST_MAIN(
     RUN(du_counts_a_tree_that_reaches_511_bytes);
     RUN(du_reports_what_it_cannot_read);
     RUN(du_reports_what_is_too_many_directories_deep);
+    RUN(du_waits_for_room_for_its_longest_line);
     RUN(du_refuses_a_typed_path_of_256_bytes);
     RUN(du_big_slow_and_stopped);
     RUN(du_a_colon_or_a_control_character_is_a_names_byte);

@@ -35,6 +35,7 @@
 #define STEP_MAX  64            // and at most this many walk steps
 #define LINE_MAX  (WALK_PATH_LEN + 256 + 64)    // a line at most: the sizes and a walked path;
                                                 // or a walked directory, a name (255 bytes), why
+_Static_assert(LINE_MAX <= SHELL_ROOM_MAX, "an output offers that much when it is empty");
 #define USAGE     "du [-s] [-b] [<path>...]"
 
 typedef struct {

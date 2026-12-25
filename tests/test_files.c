@@ -164,8 +164,11 @@ static void term_out(shell_t *s, const char *buf, size_t len);
 
 static bool producing;          // run() is running a line's command into its stages
 
+static longtree_room_t room;    // a slow client's room, when a test sets room.tight (longtree.h)
+
 // As shell_core.c: the line's command writes into its pipeline.
 void shell_write(shell_t *s, const char *buf, size_t len) {
+    longtree_room_wrote(&room, len);
     if (producing && s->job.pipe.first)
         pipe_write(&s->job.pipe, buf, len);
     else
@@ -177,6 +180,7 @@ void shell_write(shell_t *s, const char *buf, size_t len) {
 static int messages, failed_calls;
 
 void shell_ewrite(shell_t *s, const char *buf, size_t len) {
+    longtree_room_wrote(&room, len);
     term_out(s, buf, len);
     messages++;
 }
@@ -266,6 +270,12 @@ void shell_printf(shell_t *sh, const char *fmt, ...) {
 int shell_write_space(shell_t *sh) {
     (void)sh;
     return 1024;
+}
+
+// A job asks for its room here (stub_shell_waits.c's is weak): by the rule above, and by the
+// slow client's.
+bool shell_job_room(shell_t *s, int need) {
+    return longtree_room_ask(&room, need, shell_write_space(s));
 }
 
 // rm -r's one line per run (rm.c); the tree itself is test_rm's, on this card and over ext4.
@@ -418,6 +428,7 @@ static void setup(void) {
     term_width = 0;
     cancel_after = 0;
     files_free = SIZE_MAX;
+    room = (longtree_room_t){0};
     memset(&sh, 0, sizeof(sh));
     sh.io = &io_console;
     sh.uid = SHELL_UID_ROOT;
@@ -1503,6 +1514,35 @@ TEST(chmod_and_chown_say_what_is_too_many_directories_deep) {
     CHECK_EQ(failed_calls, 0);
 }
 
+// The longest line chmod -R and chown -R write, to a slow client: a name of 255 bytes in a
+// directory at 511 (longtree_worst()). The client offers one byte less than the line: the
+// command waits, then writes the line whole, once, and no other. A step that asked for less room
+// than its line needs would write past what it was given (longtree.h's room).
+TEST(chmod_and_chown_wait_for_room_for_their_longest_line) {
+    setup();
+    longtree_t t;
+    longtree_worst(&t);
+    char worst[LONGTREE_PATH + 32];
+    failed_calls = 0;
+    snprintf(worst, sizeof(worst), "chmod: %s: path too long\n", t.over);
+    CHECK_EQ(strlen(worst), 790);
+    room.tight = (int)strlen(worst) - 1;
+    run("chmod -R go-rx /t");
+    CHECK(room.refused > 0);
+    CHECK_OUT(worst);
+    CHECK_EQ(stat_at(t.file).mode, 0600);
+    CHECK_EQ(stat_at(t.empty).mode, 0700);
+    snprintf(worst, sizeof(worst), "chown: %s: path too long\n", t.over);
+    room.refused = 0;
+    run("chown -R alice /t");
+    CHECK(room.refused > 0);
+    room.tight = 0;
+    CHECK_OUT(worst);
+    CHECK_EQ(stat_at(t.file).uid, 1000);
+    CHECK_EQ(stat_at(t.empty).uid, 1000);
+    CHECK_EQ(failed_calls, 2);
+}
+
 // What is typed stays at 255 bytes: a path that resolves to 256 is refused before anything is
 // changed, with -R too.
 TEST(chmod_and_chown_refuse_a_typed_path_of_256_bytes) {
@@ -2496,6 +2536,7 @@ TEST_MAIN(
     RUN(chown_is_roots_and_refuses_an_open_file);
     RUN(chmod_and_chown_reach_511_bytes_and_say_what_is_past_it);
     RUN(chmod_and_chown_say_what_is_too_many_directories_deep);
+    RUN(chmod_and_chown_wait_for_room_for_their_longest_line);
     RUN(chmod_and_chown_refuse_a_typed_path_of_256_bytes);
     RUN(cp_gives_a_new_copy_the_sources_mode_and_keeps_a_replaced_ones);
     RUN(ls_lists_several_paths);

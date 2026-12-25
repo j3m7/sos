@@ -33,6 +33,7 @@
 #define STEP_MAX  64            // and at most this many walk steps
 #define LINE_MAX  (WALK_PATH_LEN + 256 + 96)    // a message at most: a walked directory, a name
                                                 // (255 bytes), why
+_Static_assert(LINE_MAX <= SHELL_ROOM_MAX, "an output offers that much when it is empty");
 #define SPEC_MAX  32
 #define CHMOD_USAGE "chmod [-R] <mode> <path>..."
 #define CHOWN_USAGE "chown [-R] <user>[:<group>] <path>..."

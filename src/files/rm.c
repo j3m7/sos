@@ -55,6 +55,7 @@
 #define STEP_MAX  64            // and at most this many walk steps
 #define LINE_MAX  (WALK_PATH_LEN + 256 + 64)    // one entry's line at most: a walked directory,
                                                 // a name (255 bytes), why
+_Static_assert(LINE_MAX <= SHELL_ROOM_MAX, "an output offers that much when it is empty");
 #define USAGE     "rm [-r [-v]] <path>..."
 #define RM_STEP   8             // paths started in one step at most
 
