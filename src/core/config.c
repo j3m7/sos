@@ -430,6 +430,8 @@ bool config_lists_valid(const sos_config_t *c) {
         const config_wifi_net_t *n = &c->wifi[i];
         if (!terminated(n->ssid, sizeof(n->ssid)) || !terminated(n->password, sizeof(n->password)))
             return false;
+        if (!n->password[0] && config_wifi_has_psk(n))     // no key without a passphrase
+            return false;
         if (!n->ssid[0]) {
             used = false;
             if (n->password[0])
@@ -853,6 +855,38 @@ bool config_wifi_remove(sos_config_t *cfg, unsigned index) {
     memmove(&cfg->wifi[index], &cfg->wifi[index + 1],
             (CONFIG_WIFI_NETS - index - 1) * sizeof(cfg->wifi[0]));
     wipe(&cfg->wifi[CONFIG_WIFI_NETS - 1], sizeof(cfg->wifi[0]));
+    return true;
+}
+
+bool config_wifi_has_psk(const config_wifi_net_t *net) {
+    uint8_t any = 0;
+    for (unsigned i = 0; i < sizeof(net->psk); i++)
+        any |= net->psk[i];
+    return any != 0;
+}
+
+bool config_wifi_set_psk(sos_config_t *cfg, const char *ssid, const char *password,
+                         const uint8_t psk[CONFIG_WIFI_PSK_LEN],
+                         const uint8_t check[CONFIG_WIFI_PSK_CHECK_LEN]) {
+    int i = config_wifi_find(cfg, ssid);
+    config_wifi_net_t with = {0};
+    memcpy(with.psk, psk, sizeof(with.psk));
+    bool ok = i >= 0 && password[0] && !strcmp(cfg->wifi[i].password, password) &&
+              config_wifi_has_psk(&with);
+    if (ok) {
+        memcpy(cfg->wifi[i].psk, psk, sizeof(cfg->wifi[i].psk));
+        memcpy(cfg->wifi[i].psk_check, check, sizeof(cfg->wifi[i].psk_check));
+    }
+    wipe(&with, sizeof(with));
+    return ok;
+}
+
+bool config_wifi_clear_psk(sos_config_t *cfg, const char *ssid) {
+    int i = config_wifi_find(cfg, ssid);
+    if (i < 0)
+        return false;
+    wipe(cfg->wifi[i].psk, sizeof(cfg->wifi[i].psk));
+    wipe(cfg->wifi[i].psk_check, sizeof(cfg->wifi[i].psk_check));
     return true;
 }
 

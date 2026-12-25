@@ -23,6 +23,7 @@
 #include "core/log.h"
 #include "core/settings.h"
 #include "net/wifi.h"
+#include "net/wifi_psk.h"
 #include "net/wifistat.h"
 #if SOS_HAVE_WIREGUARD
 #include "net/wg_cmd.h"
@@ -249,10 +250,11 @@ void wifi_show(shell_t *sh) {
     for (unsigned i = 0; i < n; i++) {
         config_wifi_net_t net;
         config_wifi_get(c, i, &net);
-        shell_printf(sh, "wifi network %u: %s, %s%s\n", i + 1, net.ssid,
+        shell_printf(sh, "wifi network %u: %s, %s%s%s\n", i + 1, net.ssid,
                      net.password[0] ? "password set" : "open network",
+                     wifi_key_stored(&net) ? ", key stored" : "",
                      now && !strcmp(now, net.ssid) ? " (connected)" : "");
-        memset(&net, 0, sizeof(net));
+        wifi_psk_wipe(&net, sizeof(net));
     }
     shell_printf(sh, "wifi state:    %s\n", wifi_state());
     shell_printf(sh, "wifi power:    saving %s\n", c->wifi_powersave ? "on" : "off");
@@ -575,11 +577,11 @@ void wifi_command(shell_t *sh, char *args) {
         const char *now = wifi_ssid();
         bool was_connected = now && !strcmp(now, net.ssid);
         if (shell_change_failed(sh, settings_change(remove_change, &(unsigned){(unsigned)i}))) {
-            memset(&net, 0, sizeof(net));
+            wifi_psk_wipe(&net, sizeof(net));
             return;
         }
         shell_log_change(sh, "config: Wi-Fi network '%s' removed", net.ssid);
-        memset(&net, 0, sizeof(net));
+        wifi_psk_wipe(&net, sizeof(net));
         if (!config_wifi_count(settings()))
             shell_eprintf(sh, "warning: no Wi-Fi network left\n");
         if (was_connected)
@@ -698,6 +700,7 @@ static void tab_wifi_numbers(shell_t *sh, shell_value_fn fn, void *arg) {
         snprintf(n, sizeof(n), "%u", i + 1);
         fn(n, net.ssid, arg);
     }
+    wifi_psk_wipe(&net, sizeof(net));   // the copies hold the passphrase and the key
 }
 
 static const shell_values_t wifi_numbers = SHELL_VALUES_INIT(tab_wifi_numbers);

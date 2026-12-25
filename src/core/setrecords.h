@@ -45,8 +45,10 @@ extern const settab_t settings_system_table;
 
 // The longest lists, checked against the tables by tests/test_settab.c.
 #define IDENTITY_LONGEST        356u
-#define SYSTEM_LONGEST          2840u
-#define SYSTEM_LONGEST_UNSEALED (SYSTEM_LONGEST + 4u + CONFIG_CONSOLE_PW_MAX)
+#define SYSTEM_LONGEST          3225u
+// Unsealed: with the console password, without the networks' keys (five entries of 4 + 73).
+#define SYSTEM_WIFI_KEYS        385u
+#define SYSTEM_LONGEST_UNSEALED (SYSTEM_LONGEST - SYSTEM_WIFI_KEYS + 4u + CONFIG_CONSOLE_PW_MAX)
 _Static_assert(IDENTITY_LONGEST + SETTAB_ROOM <= SETREC_MAX &&
                SYSTEM_LONGEST_UNSEALED + SETTAB_ROOM <= SETREC_MAX, "room for newer firmware");
 

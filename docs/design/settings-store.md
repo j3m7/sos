@@ -190,7 +190,9 @@ The boot then writes the bad or older copy again from the good one. So:
   opens but which this firmware can't take exactly: an unknown field, a longer list, a value out of
   bounds, something in a place that has no use yet. So nothing is dropped silently, and nothing is
   written over it. A new field can be marked harmless to ignore; older firmware then uses the record
-  and keeps the field.
+  and keeps the field. One thing is left out on loading: a Wi-Fi network's stored key (such a
+  field, `src/net/README.md`, "The stored key") whose network is no longer in the record, because
+  older firmware removed the network and kept the key.
 - **What no firmware writes is damage:** a wrong length, a field twice, an unsealed secret, one part
   of the password without the others; in the network record also an impossible address or port, and a
   route or an interface's policy twice.

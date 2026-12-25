@@ -106,6 +106,50 @@ static size_t wifi_put(const void *rec, unsigned n, uint8_t v[SETTAB_ENTRY_MAX])
     return 1 + name + pass;
 }
 
+// A network's key (net/wifi_psk.h): the name's length, the name, the key, its check value. It
+// goes to the network of that name, which is in the list before it. One for a network that isn't
+// there, is open or has a key already is left out: firmware from before this field keeps the
+// entries as they are while it removes or changes networks. Whether a key is the passphrase's
+// is for its check value to say, where it is used.
+#define WIFI_PSK_ENTRY(name) (1u + (name) + CONFIG_WIFI_PSK_LEN + CONFIG_WIFI_PSK_CHECK_LEN)
+static settab_result_t wifi_psk_get(void *rec, unsigned n, const uint8_t *v, size_t len) {
+    sos_config_t *c = rec;
+    size_t name = len ? v[0] : 0;
+    (void)n;
+    if (!name || name > CONFIG_SSID_MAX || len != WIFI_PSK_ENTRY(name) || memchr(v + 1, 0, name))
+        return SETTAB_DAMAGED;
+    for (unsigned i = 0; i < CONFIG_WIFI_NETS; i++) {
+        config_wifi_net_t *net = &c->wifi[i];
+        if (strnlen(net->ssid, CONFIG_SSID_MAX) != name || memcmp(net->ssid, v + 1, name))
+            continue;
+        if (net->password[0] && !config_wifi_has_psk(net)) {
+            memcpy(net->psk, v + 1 + name, sizeof(net->psk));
+            memcpy(net->psk_check, v + 1 + name + sizeof(net->psk), sizeof(net->psk_check));
+            if (!config_wifi_has_psk(net))      // an all-zero key is none
+                memset(net->psk_check, 0, sizeof(net->psk_check));
+        }
+        break;
+    }
+    return SETTAB_OK;
+}
+
+// Entry n: the key of the n-th network that has one.
+static size_t wifi_psk_put(const void *rec, unsigned n, uint8_t v[SETTAB_ENTRY_MAX]) {
+    const sos_config_t *c = rec;
+    for (unsigned i = 0; i < CONFIG_WIFI_NETS; i++) {
+        const config_wifi_net_t *net = &c->wifi[i];
+        size_t name = strnlen(net->ssid, CONFIG_SSID_MAX);
+        if (!name || !net->password[0] || !config_wifi_has_psk(net) || n--)
+            continue;
+        v[0] = (uint8_t)name;
+        memcpy(v + 1, net->ssid, name);
+        memcpy(v + 1 + name, net->psk, sizeof(net->psk));
+        memcpy(v + 1 + name + sizeof(net->psk), net->psk_check, sizeof(net->psk_check));
+        return WIFI_PSK_ENTRY(name);
+    }
+    return 0;
+}
+
 // A user: uid, name.
 static settab_result_t user_get(void *rec, unsigned n, const uint8_t *v, size_t len) {
     sos_config_t *c = rec;
@@ -274,6 +318,11 @@ static const settab_field_t system_fields[] = {
     // 5 tries, and keeps the value for the firmware that knows it.
     {.tag = 36 | SETREC_TAG_OPTIONAL, .kind = SETTAB_U8, .flags = SETTAB_UNSET, SYS(wifi_retries),
      .min = CONFIG_WIFI_RETRIES_MIN, .max = CONFIG_WIFI_RETRIES_MAX},
+    // The networks' keys, behind the networks (tag 6) they belong to. Firmware from before this
+    // field may ignore them: it joins with the passphrases. Never in what provisioning writes.
+    {.tag = 37 | SETREC_TAG_OPTIONAL, .kind = SETTAB_LIST, .flags = SETTAB_SECRET | SETTAB_KEY,
+     SYS(wifi), .max = CONFIG_WIFI_NETS, .longest = WIFI_PSK_ENTRY(CONFIG_SSID_MAX),
+     .get = wifi_psk_get, .put = wifi_psk_put},
 };
 
 const settab_t settings_system_table = {
