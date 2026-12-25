@@ -5890,8 +5890,40 @@ TEST(a_remembered_directory_asks_each_user) {
         CHECK_EQ(fs_set_owner(&FS_SYSTEM, "/p/d", 1002, 1002), FS_OK);
         CHECK_EQ(stat_as(&OTHER_USER, "/p/d/f"), FS_OK);
         CHECK_EQ(stat_as(&DIR_OWNER, "/p/d/f"), FS_ACCES);
+        // On the way to a directory in it, remembered with the rights of `/p/d`.
+        CHECK_EQ(stat_as(&OTHER_USER, "/p/d/sub/x"), FS_NOENT);
+        CHECK_EQ(fs_set_owner(&FS_SYSTEM, "/p/d", 1001, 1001), FS_OK);
+        CHECK_EQ(stat_as(&OTHER_USER, "/p/d/sub/x"), FS_ACCES);
+        CHECK_EQ(stat_as(&DIR_OWNER, "/p/d/sub/x"), FS_NOENT);
+        CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/p/d", 0755), FS_OK);
+        CHECK_EQ(stat_as(&OTHER_USER, "/p/d/sub/x"), FS_NOENT);
+        CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/p/d", 0700), FS_OK);
+        CHECK_EQ(stat_as(&OTHER_USER, "/p/d/sub/x"), FS_ACCES);
         remembered_done();
     }
+}
+
+// A damaged card: an entry typed as a file names a directory that is remembered. A mode set by that
+// name is the directory's, and counts at once.
+TEST(a_remembered_directory_under_a_files_name) {
+    remembered_dirs(FS_EXT4_GROUP_OFF);
+    CHECK_EQ(fs_mkdir(&FS_USER, "/p/d/sub"), FS_OK);
+    CHECK_EQ(write_file("/p/file", "", 0), FS_OK);
+    struct ext4_fs *fs = ext4_mount_fs("/");
+    struct ext4_inode_ref p;
+    struct ext4_dir_search_result res;
+    const uint32_t d = inode_of("/p/d");
+    CHECK_EQ(ext4_fs_get_inode_ref(fs, inode_of("/p"), &p), EOK);
+    CHECK_EQ(ext4_dir_find_entry(&res, &p, "file", 4), EOK);
+    const uint32_t was = ext4_dir_en_get_inode(res.dentry);
+    ext4_dir_en_set_inode(res.dentry, d);       // in the cache: enough for the calls below
+    CHECK_EQ(stat_as(&OTHER_USER, "/p/d/sub/x"), FS_NOENT);
+    CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/p/file", 0700), FS_OK);
+    CHECK_EQ(stat_as(&OTHER_USER, "/p/d/sub/x"), FS_ACCES);
+    ext4_dir_en_set_inode(res.dentry, was);
+    CHECK_EQ(ext4_dir_destroy_result(&p, &res), EOK);
+    CHECK_EQ(ext4_fs_put_inode_ref(&p), EOK);
+    remembered_done();
 }
 
 // Renamed, a directory is found by its new name alone; one that takes the old name is another.
@@ -5993,7 +6025,7 @@ TEST(a_remembered_directory_of_a_lost_group_is_gone) {
 
 // What it is for: work on files in one directory doesn't read the way there for each. Without the
 // memory a create took 29 reads, a stat 9, a read 20, a copy 49 and a removal 31; the limits lie
-// between that and what it takes now (23, 0.1, 2, 28, 24), so that no exception to the forgetting
+// between that and what it takes now (16, 0.1, 2, 22, 17), so that no exception to the forgetting
 // goes unnoticed.
 static double reads_each(uint64_t from, unsigned n) {
     return (double)(rd.reads - from) / n;
@@ -6059,14 +6091,100 @@ TEST(files_in_one_directory_cost_few_reads) {
     each[4] = reads_each(from, N);
     printf("  reads a file: create %.1f, stat %.1f, read %.1f, copy %.1f, remove %.1f\n", each[0],
            each[1], each[2], each[3], each[4]);
-    CHECK(each[0] < 26);
+    CHECK(each[0] < 19);
     CHECK(each[1] < 1);
     CHECK(each[2] < 4);
-    CHECK(each[3] < 31);
-    CHECK(each[4] < 27);
+    CHECK(each[3] < 25);
+    CHECK(each[4] < 20);
     ext4_mem_set_budget(0);
     rd.bd.bc->cnt = blocks;
     remembered_done();
+}
+
+// What tar and unzip do for each small file: is the name there, a .part file made, written, closed
+// with its date, given its mode, renamed (src/files/extract.c). It took 112 reads a file before
+// directories were remembered.
+TEST(an_unpacked_file_costs_few_reads) {
+    enum { N = 100 };
+    static const char *const dirs[] = { "/var", "/var/tmp", "/var/tmp/unpacked", "/var/tmp/unpacked/d" };
+    setup();
+    fill_big();
+    sync_groups_only();
+    fs_ext4_check_names = false;
+    for (int i = 0; i < 4; i++)
+        CHECK_EQ(fs_mkdir(&FS_USER, dirs[i]), FS_OK);
+    uint32_t blocks = rd.bd.bc->cnt;
+    rd.bd.bc->cnt = 8;                          // the Pico 2 W's cache and budget
+    ext4_mem_set_budget(64u * 1024u);
+    char name[64], part[72];
+    fs_file_t f;
+    size_t n;
+    uint64_t from = rd.reads;
+    for (int i = 0; i < N; i++) {
+        snprintf(name, sizeof name, "/var/tmp/unpacked/d/file%03d.txt", i);
+        snprintf(part, sizeof part, "%s.part", name);
+        CHECK_EQ(stat_as(&FS_USER, name), FS_NOENT);
+        CHECK_EQ(fs_open(&f, &FS_USER, part,
+                         FS_O_WRITE | FS_O_CREATE | FS_O_EXCL | FS_O_PRIVATE), FS_OK);
+        CHECK_EQ(fs_write(&f, big, 3000, &n), FS_OK);
+        CHECK_EQ(fs_close_at(&f, 1766600000), FS_OK);
+        CHECK_EQ(fs_set_mode(&FS_USER, part, 0644), FS_OK);
+        CHECK_EQ(fs_rename(&FS_USER, part, name, 0), FS_OK);
+    }
+    double each = reads_each(from, N);
+    printf("  %.1f reads a file\n", each);
+    CHECK(each < 28);
+    from = rd.reads;
+    for (int i = 0; i < N; i++) {
+        snprintf(name, sizeof name, "/var/tmp/unpacked/d/file%03d.txt", i);
+        CHECK_EQ(fs_set_owner(&FS_SYSTEM, name, 1001, 1001), FS_OK);
+        CHECK_EQ(stat_as(&FS_USER, name), FS_OK);
+    }
+    each = reads_each(from, N);
+    printf("  %.1f reads an owner set\n", each);
+    CHECK(each < 8);
+    ext4_mem_set_budget(0);
+    rd.bd.bc->cnt = blocks;
+    remembered_done();
+}
+
+// A start lwext4 can't begin at is refused with nothing changed: a file, a removed directory's
+// inode (also as Linux leaves one: still a directory, without links), a rest of more than one name.
+// A directory's rename walks to its new name from the root
+// whatever it is given, and so still finds that it would go into itself.
+TEST(a_wrong_start_is_refused) {
+    setup();
+    CHECK_EQ(fs_mkdir(&FS_USER, "/p"), FS_OK);
+    CHECK_EQ(fs_mkdir(&FS_USER, "/p/d"), FS_OK);
+    CHECK_EQ(fs_mkdir(&FS_USER, "/gone"), FS_OK);
+    CHECK_EQ(write_file("/p/f", "x", 1), FS_OK);
+    fs_stat_t st;
+    CHECK_EQ(fs_stat(&FS_USER, "/p/f", &st), FS_OK);
+    const uint32_t p = inode_of("/p"), d = inode_of("/p/d"), gone = inode_of("/gone");
+    CHECK_EQ(fs_remove(&FS_USER, "/gone"), FS_OK);
+    const struct ext4_walk_from bad[] = {
+        { .dir = st.id.ino, .name = 3 }, { .dir = gone, .name = 3 }, { .dir = 2, .name = 1 },
+    }, right = { .dir = p, .name = 3 };
+    ext4_file f;
+    const uint64_t writes = rd.writes;
+    for (int i = 0; i < 3; i++) {
+        CHECK_EQ(ext4_fopen_from(&f, "/p/new", O_WRONLY | O_CREAT, NULL, &bad[i]), EIO);
+        CHECK_EQ(ext4_fremove_from("/p/f", &bad[i]), EIO);
+        CHECK_EQ(ext4_frename_from("/p/f", "/p/g", &bad[i], &right), EIO);
+        CHECK_EQ(ext4_frename_from("/p/f", "/p/g", &right, &bad[i]), EIO);
+    }
+    CHECK_EQ(rd.writes, writes);
+    CHECK_EQ(rd.bd.write_error, 0);
+    set_links("/p/d", 0);
+    CHECK_EQ(ext4_fopen_from(&f, "/p/d/new", O_WRONLY | O_CREAT, NULL,
+                             &(struct ext4_walk_from){ d, 5 }), EIO);
+    set_links("/p/d", 2);
+    CHECK_EQ(ext4_frename_from("/p", "/p/d/p", NULL, &(struct ext4_walk_from){ d, 5 }), EINVAL);
+    CHECK_EQ(ext4_frename_from("/p/f", "/p/g", &right, &right), EOK);
+    CHECK(exists("/p/g"));
+    CHECK(!exists("/p/f"));
+    CHECK_EQ(fs_ext4_read_only(), FS_EXT4_WRITABLE);
+    recover_and_check();
 }
 
 TEST_MAIN(
@@ -6167,11 +6285,14 @@ TEST_MAIN(
     RUN(a_large_directory_grows_in_what_is_held_mkdir);
     RUN(a_smaller_card_after_a_larger_one_takes_files);
     RUN(a_remembered_directory_asks_each_user);
+    RUN(a_remembered_directory_under_a_files_name);
     RUN(a_remembered_directory_is_renamed);
     RUN(a_remembered_directorys_inode_is_used_again);
     RUN(a_remembered_directory_is_of_its_card);
     RUN(a_remembered_directory_of_a_lost_group_is_gone);
     RUN(files_in_one_directory_cost_few_reads);
+    RUN(an_unpacked_file_costs_few_reads);
+    RUN(a_wrong_start_is_refused);
     RUN(a_write_into_a_hole);
     RUN(a_write_into_a_hole_whose_allocation_fails);
     RUN(a_hole_without_extents_is_refused);

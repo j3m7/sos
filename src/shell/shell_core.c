@@ -578,7 +578,10 @@ static void prompt(shell_t *sh) {
         sh->shown.prompt_cols = (unsigned)text_columns(sp, len);
         wipe(sp, sizeof(sp));   // the query is typed text
     } else {
-        shell_printf(sh, "%s", p);
+        if (sh->ask.fn && sh->ask.here)
+            sh->ask.here = false;           // the command printed it: from now on it is ours to draw
+        else
+            shell_printf(sh, "%s", p);
         sh->shown.prompt_cols = (unsigned)prompt_columns(p);
     }
     sh->hist.search.dirty = false;   // the prompt on screen is the current one
@@ -640,6 +643,19 @@ char shell_eof[] = "";
 void shell_ask_eof(shell_t *sh, const char *ask_prompt, shell_answer_fn answer, void *arg) {
     shell_ask(sh, ask_prompt, false, answer, arg);
     asked(sh)->eof = true;
+}
+
+// At a line's start the text of a question isn't there any more: `fg`'s line or a message came after it.
+static void ask_here_check(shell_t *sh) {
+    if (sh->term.at_line_start && sh->ask.prompt && sh->ask.prompt[0])
+        sh->ask.here = false;
+}
+
+void shell_ask_here(shell_t *sh) {
+    if (asked(sh)->fn)
+        asked(sh)->here = true;
+    if (!sh->jobs.cur)                  // a background job's: when `fg` poses it, its output shown
+        ask_here_check(sh);
 }
 
 static void wipe(void *p, size_t n) {
@@ -3303,6 +3319,7 @@ static bool fg_install(shell_t *sh, shell_bg_t *e) {
         lineedit_clear(&sh->le);
         pend_drop(sh);
         sh->ask = q;
+        ask_here_check(sh);
     }
     if (sh->job.fn && sh->job.key)
         shell_raw_key(sh, KEY_ATTACHED);    // it drew nothing while in the background
@@ -5042,7 +5059,7 @@ static void poll_job(shell_t *sh) {
                     return;
             }
         }
-        if (!sh->term.at_line_start)
+        if (!sh->term.at_line_start && !(sh->ask.fn && sh->ask.here))
             write_out(sh, "\n", 1);
         prompt(sh);
     }

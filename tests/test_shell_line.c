@@ -120,6 +120,7 @@ static const shell_io_t io_admin = {        // the console: its lock (login_gate
 
 // --- fake command module ---------------------------------------------------------------------
 
+static bool here_step(shell_t *s, void *arg, bool cancel);
 static char executed[16][SHELL_LINE_MAX + 1];
 
 // The shell's clock (weak in shell_core.c): `time <line>` reads it (#1001).
@@ -1149,6 +1150,10 @@ bool shell_execute(shell_t *sh, int argc, char **argv) {
         shell_ask(sh, "Really? ", false, fake_answer, NULL);
         return true;
     }
+    if (!strcmp(cmd, "askhere")) {          // a job that prints its question itself
+        shell_run_job(sh, here_step, NULL);
+        return true;
+    }
     if (!strcmp(cmd, "askodd")) {           // a prompt with U+E0100 (a variation selector the
         // filter hides, of no width by itself) and a sequence broken after its first byte
         shell_ask(sh, "a\xf3\xa0\x84\x80" "b\xe2? ", false, fake_answer, NULL);
@@ -1333,7 +1338,7 @@ static const shell_cmd_t t_readers[] = {      // commands that read a pipe (SHEL
 // The fake commands scripts run (shell_sub_check() looks them up): hidden from Tab.
 #define H(name) {name, NULL, NULL, NULL, SHELL_HIDDEN}
 static const shell_cmd_t t_script[] = {
-    H("sh"), H("say"), H("fails"), H("ask"), H("asksecret"), H("job"), H("jobnow"), H("raw"),
+    H("sh"), H("say"), H("fails"), H("ask"), H("askhere"), H("asksecret"), H("job"), H("jobnow"), H("raw"),
     H("quiet"), H("chdir"), H("pwdx"), H("needadmin"), H("needconsole"), H("probe"), H("ctl"), H("src"),
     {"jobg", NULL, NULL, NULL, SHELL_HIDDEN | SHELL_GLOB},
     H("rejoin"), {"rejoing", NULL, NULL, NULL, SHELL_HIDDEN | SHELL_GLOB},
@@ -1828,6 +1833,93 @@ TEST(answer_goes_to_callback_not_command) {
     CHECK_OUT("Name:   bob  \nsos> ");          // back to the normal prompt
     type("x\r");
     CHECK_EQ(n_executed, 1);                    // next line is a command again
+}
+
+// A job prints the question itself and asks it there (shell_ask_here()).
+static const char *here_prints, *here_prompt;
+static bool here_step(shell_t *s, void *arg, bool cancel) {
+    (void)arg;
+    if (cancel)
+        return false;
+    shell_write(s, here_prints, strlen(here_prints));
+    shell_ask_eof(s, here_prompt, on_answer, NULL);
+    shell_ask_here(s);
+    return false;
+}
+
+// The same with a pause between the two: it asks once here_steps is 1.
+static int here_steps;
+static bool here_late_step(shell_t *s, void *arg, bool cancel) {
+    (void)arg;
+    if (cancel)
+        return false;
+    if (!here_steps) {
+        shell_write(s, here_prints, strlen(here_prints));
+        here_steps = 2;
+    }
+    if (here_steps == 2)
+        return true;
+    shell_ask_eof(s, here_prompt, on_answer, NULL);
+    shell_ask_here(s);
+    return false;
+}
+
+TEST(a_question_the_job_printed) {
+    here_prints = "hello\nname? ";
+    here_prompt = "name? ";
+    for (int crlf = 0; crlf < 2; crlf++) {
+        start_ask(crlf ? &io_crlf : &io_plain);
+        shell_run_job(&sh, here_step, NULL);
+        type("");
+        CHECK_OUT(crlf ? "hello\r\nname? " : "hello\nname? ");
+        type("bob\r");
+        CHECK(n_answers == 1 && !strcmp(answers[0], "bob"));
+        CHECK_OUT(crlf ? "hello\r\nname? bob\r\nsos> " : "hello\nname? bob\nsos> ");
+    }
+    // A message from outside: from then on the row is the shell's to draw, the question with it.
+    start_ask(&io_plain);
+    shell_run_job(&sh, here_step, NULL);
+    type("");
+    type("bo");
+    size_t at = fake.out_len;
+    shell_hide_input(&sh);
+    shell_printf(&sh, "note\n");
+    shell_show_input(&sh);
+    CHECK(strstr(fake.out + at, "note\nname? bo") != NULL);
+    type("b\r");
+    CHECK(!strcmp(answers[0], "bob"));
+    // Something else came between the text and the question: it is drawn again.
+    for (int fg = 0; fg < 2; fg++) {
+        start_ask(&io_plain);
+        shell_run_job(&sh, here_late_step, NULL);
+        here_steps = 0;
+        type("");
+        CHECK_OUT("hello\nname? ");
+        if (fg) {
+            type("\x1a");
+            type("fg\r");
+        } else {
+            shell_hide_input(&sh);
+            shell_printf(&sh, "note\n");
+            shell_show_input(&sh);
+        }
+        here_steps = 1;
+        type("");
+        size_t end = strlen("\nname? ");
+        CHECK(fake.out_len > end && !strcmp(fake.out + fake.out_len - end, "\nname? "));
+        type("bob\r");
+        CHECK(n_answers == 1 && !strcmp(answers[0], "bob"));
+    }
+    // The next question is one of the usual kind.
+    shell_write(&sh, "x", 1);
+    shell_ask(&sh, "Q: ", false, on_answer, NULL);
+    CHECK(!sh.ask.here);
+    // With no terminal: not a byte that the job didn't print.
+    here_prompt = "";
+    start_ask(&io_noterm);
+    shell_run_job(&sh, here_step, NULL);
+    type("");
+    CHECK_OUT("hello\r\nname? ");
 }
 
 TEST(secret_answer_is_not_echoed) {
@@ -7853,6 +7945,26 @@ TEST(a_background_question_stops_and_fg_poses_it) {
     shell_end(&sh);
 }
 
+TEST(a_background_job_that_printed_its_question) {
+    here_prints = "hello\nname? ";
+    here_prompt = "name? ";
+    start_ask(&io_plain);
+    type("askhere &\r");
+    idle(3);
+    CHECK(sh.ask.fn == NULL);
+    CHECK_HAS("[1] stopped: askhere (asks a question; 'fg %1')\n");
+    CHECK_LACKS("name?");
+    type("say free\r");                     // the shell is
+    clear_out();
+    type("fg\r");
+    idle(3);
+    CHECK_OUT("fg\naskhere\nhello\nname? ");
+    type("bob\r");
+    CHECK(n_answers == 1 && !strcmp(answers[0], "bob"));
+    CHECK_EQ(bg_used(&sh), 0);
+    shell_end(&sh);
+}
+
 TEST(a_background_full_screen_program_stops_until_fg) {
     start(&io_plain);
     type("raw &\r");
@@ -11368,6 +11480,7 @@ TEST_MAIN(
     RUN(control_character_cancels_escape);
     RUN(state_is_reset_by_init);
     RUN(answer_goes_to_callback_not_command);
+    RUN(a_question_the_job_printed);
     RUN(secret_answer_is_not_echoed);
     RUN(empty_answer_is_passed);
     RUN(ctrl_c_cancels_question);
@@ -11651,6 +11764,7 @@ TEST_MAIN(
     RUN(only_a_last_unquoted_word_and_sends_to_the_background);
     RUN(full_screen_programs_are_refused_with_and);
     RUN(a_background_question_stops_and_fg_poses_it);
+    RUN(a_background_job_that_printed_its_question);
     RUN(a_background_full_screen_program_stops_until_fg);
     RUN(killing_a_stopped_job_cancels_its_question);
     RUN(ctrl_z_stops_the_foreground_job_bg_and_fg_resume_it);
