@@ -466,7 +466,7 @@ continues.
   said, as when someone removed the directory meanwhile (which is how a host test gets
   there). Nothing is written elsewhere, and no temporary is left.
 - Ctrl-C, a read error or a bad header stops; the current `.part` is deleted, files already
-  extracted stay. The summary counts them, with the size written, the time and the rate (#679):
+  extracted stay (directories still to date: §6.5, "A stop and the pool"). The summary counts them, with the size written, the time and the rate (#679):
   `<n> files, <n> directories, <n> skipped: <size> [from <archive size>] in <time> (<n> KB/s,
   <n> files/s)`, then `stopped: <why>` when it stopped. On a terminal (not into a pipe, not
   with `v`, not while detached) a progress line is redrawn at most twice a second, with the
@@ -533,6 +533,26 @@ continues.
   directories than it keeps dates for: the rest may not keep the archive's dates or modes`); a
   shorter one after it may still fit.
   At the end each path is put together again from the target and the pool.
+- *A stop and the pool (#1748).* A stopped job is not stepped again, so its end is one pass of
+  the main loop, and every call to the card in it makes that pass longer (4.0 s were measured
+  with about 25 directories waiting, 11 deep). The pass therefore does for the waiting
+  directories what it could do when the list held 16: the first `EXTRACT_STOP_DIRS` (16) of
+  them, in the archive's order, get their date and mode, two calls each
+  (`stop_dirs()`). The others stay as they were made: private (0700), with the time of
+  extraction. That gives group and others nothing the archive's mode wouldn't. Only a mode that
+  takes a right from the owner (not `rwx`: 0500, 0000) is still set, in one call and without the
+  date, as private the directory would be more open than the archive has it. The order is the
+  pool's, parents before what is in them, as the old list had them: an archive with up to 16
+  directories waiting ends as it always did, and what is left is never more open than asked,
+  whichever sixteen are finished. The log has one line when any were left (`<cmd>: stopped: <n>
+  directories keep the time of extraction; they stay private, or have the archive's mode where
+  it is narrower`); the terminal has the summary and `stopped: <why>`. That is so too for a
+  stop while the directories are being dated after the last entry, when more than 16 still
+  wait; with 16 or fewer the stop finishes them and the run ends as a clean one. The entry
+  under way costs that pass a fixed few calls more: its temporary deleted, or its directory
+  finished. A later run doesn't repair such a directory (one that is there is only narrowed):
+  `chmod`, or remove it and extract again. An archive of many directories with owner-narrowed
+  modes is the one case that still makes a call for each.
 
 ### 6.6 Listing (`tf`)
 
