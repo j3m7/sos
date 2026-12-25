@@ -72,7 +72,8 @@ writes (`fetch <url> - | sha256sum`, `tar c dir | gzip > d.tgz`); see
   left-over one: the temporary's name stays within the 255 bytes a name may have on the card,
   and its whole path within 253 bytes, so that `rm <path>` fits in a typed line (256 bytes). The
   cut never splits a character. With no room for even one character of the name (a directory
-  path of 247 bytes or more), the write is refused up front: `path too long`. A path that needs
+  path of about 247 bytes or more; a few less when the name starts with a character of several
+  bytes), the write is refused up front: `path too long`. A path that needs
   quotes (a space in it) takes 2 bytes more than the line may have left; remove such a
   left-over from Lua instead: `sos.remove("<path>")` takes up to 255 bytes.
 - **`tar x` and `unzip` write a deep file through the target directory.** They extract entries
@@ -81,8 +82,12 @@ writes (`fetch <url> - | sha256sum`, `tar c dir | gzip > d.tgz`); see
   digits>.part` or `unzip-<8 hex digits>.part`, and renamed into its place when it is whole.
   That path is within the same 253 bytes. You must be allowed to write in the target
   directory, and its own path may have at most 235 bytes for `tar` and 233 for `unzip`;
-  otherwise the entry is skipped with the reason and the rest is extracted. A power cut can
-  leave one such file there: remove it with `rm <target>/tar-<digits>.part`. A later run
+  otherwise the entry is skipped with the reason and the rest is extracted. The temporary is
+  private (0600) while it is in the target directory: the file gets the archive's mode once
+  it is in its place. Only the file the command wrote is renamed from there: if the name has
+  another file by then, or none, the entry is skipped and says so. A power cut can
+  leave one such file there: remove it with `rm <target>/tar-<digits>.part`, or, when the
+  target's path needs quotes, with `sos.remove()` as above. A later run
   draws new digits, so it is not in its way.
 - **How long a path can be.** A path you type has at most 255 bytes, in every command. A tree
   can hold longer ones, for example after a directory in it was renamed to a longer name.
@@ -301,8 +306,9 @@ archives work, long names included. The listing goes through pipes (`tar tf x.tg
 Full rules in `man tar`; design: [docs/design/archives.md](design/archives.md) §6.
 
 - **Names are checked first.** A leading `/` is removed; names with `..`, entries whose whole
-  path would be over 511 bytes, paths over 32 directories deep, links, devices and FIFOs are
-  skipped with the reason, and the rest is extracted. A path you may not write (by its owner and
+  path would be over 511 bytes, paths over 32 directories deep (the target's counted, so
+  `rm -r` reaches everything a run unpacked; the command fails at its end), links, devices and
+  FIFOs are skipped with the reason, and the rest is extracted. A path you may not write (by its owner and
   mode) is skipped with `permission denied`, as for `cp`.
 - **Nothing half-written, nothing replaced silently:** each file is written to `<name>.part`
   and renamed at its end; Ctrl-C, a damaged archive or a full card stops with `stopped: <why>`,

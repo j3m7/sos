@@ -378,7 +378,9 @@ continues.
 - **`..` anywhere** in the name: refused (`<name>: unsafe path`). Also `.` components are
   dropped and empty components (`a//b`) joined.
 - **At most 32 directories** in the whole path, the target's included: a deeper entry is refused
-  (`<name>: more than 32 directories deep`), and the command fails at its end.
+  (`<name>: more than 32 directories deep`), and the command fails at its end. So a tree walk
+  (`rm -r`, `du`) started at the first directory of an entry's path reaches all of it: the walk
+  enters its start and 127 directories below (`WALK_LEVELS`; extract.c holds the two together).
 - **Never outside the target:** after joining, the path must stay under the target directory.
   With no links on FAT and `..` refused, that holds by construction; the check is still made
   (`path_resolve()` and a prefix compare).
@@ -427,19 +429,31 @@ continues.
   entry).
 - **A deep file's temporary is in the target directory (#1427).** `partname.h` gives a
   temporary only where its whole path fits 253 bytes, so that a typed `rm` removes a leftover.
-  A file whose directory's path has 247 bytes or more has none beside it. It is written to
-  `<target>/<cmd>-<8 hex digits>.part` (`far_name()`; the digits from `get_rand_64()`, drawn
-  for each file) and renamed from there to its place: the same card, so the same rename with
-  the same replace rule, the same mode and date set on the temporary before, and the same
-  delete after a stop or a failure. One at a time, as there is one open file. The checks are
+  A file for which `part_name()` has none (its directory's path leaves no room for one character
+  of its name before `.part`: at about 247 bytes, a few less for a name that starts with a
+  character of several bytes, and a name like `x.part` whose cut form would be itself) is
+  written to `<target>/<cmd>-<8 hex digits>.part` (`far_open()`; the digits from
+  `get_rand_64()`, drawn for each file) and renamed from there to its place: the same card, so
+  the same rename with the same replace rule, the same date set at the close, and the same
+  delete after a stop or a failure. Two things differ. It stays private (0600) for as long as
+  it is in the target directory: there is no `EXTRACT_MODE` pass for it, and the file gets the
+  archive's mode under its own name in the pass of the rename, so a stop, a failure or a power
+  cut between the two leaves a private file in place. And its identity (`fs_id_t`) is taken at
+  the create; the rename, and any delete, is made only while the file under the name still has
+  it, asked in the same pass (nothing else calls the layer between two calls of one pass: core 0
+  alone calls it, a job step at a time). A name that has another file by then, or none, is left
+  as it is and the entry skipped (`<name>: <path> is no longer the file written for it:
+  skipped`). That pass asks the card seven names where the others ask four at most, three of
+  them the temporary's own. One at a time, as there is one open file. The checks are
   made before anything is created: the target's path must leave room for that name (at most 235
   bytes for `tar`, 233 for `unzip`; else `<name>: path too long: no room for its temporary
   (extract into a directory with a shorter path)`), and the create is the layer's test of the
   target directory (`<name>: can't make its temporary <path>: permission denied`). The entry
   is skipped and extraction goes on. Messages name this temporary by its whole path. No run
   looks for leftovers: one from a power cut stays until removed (`rm
-  <target>/tar-<digits>.part`), and is in no later file's way, which draws other digits; the
-  same digits would be `exists (move or remove it)`, as for any `.part`.
+  <target>/tar-<digits>.part`; with a target that needs quotes the line can be two bytes too
+  long to type, and Lua's `sos.remove()` takes it), and is in no later file's way, which draws
+  other digits; the same digits would be `exists (move or remove it)`, as for any `.part`.
 - **No overwrite by default** (differs from Unix tar, which overwrites): an existing file is
   skipped (`<name>: exists`) unless `-f`. An existing directory is fine (merged). A file where a
   directory is needed, or the other way round: refused for that entry.
@@ -516,7 +530,8 @@ continues.
   its date, mode and length (12 bytes) and its path below the target, one after the other. That
   is 103 directories with paths of 30 bytes, 16 with 260, 8 with the longest. A directory that
   doesn't fit in what is left is dated as it is made, and the log says so once (`<cmd>: more
-  directories than it keeps dates for: the rest may not keep the archive's dates or modes`).
+  directories than it keeps dates for: the rest may not keep the archive's dates or modes`); a
+  shorter one after it may still fit.
   At the end each path is put together again from the target and the pool.
 
 ### 6.6 Listing (`tf`)

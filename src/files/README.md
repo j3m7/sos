@@ -483,8 +483,9 @@ includes, no SOS warnings).
 - **`extract.c`:** what an archive's entry becomes on the card, apart from the archive's format, for
   `tar x` and `unzip`. A file's data goes
   to its `<name>.part`; with no room for one beside the file within `partname.h`'s 253 bytes
-  (a directory path of 247 bytes or more), to `<target>/<cmd>-<8 hex digits>.part` (#1427;
-  archives.md §6.4). Each file is renamed into place, over an
+  (`part_name()` says so: a directory path of about 247 bytes or more), to
+  `<target>/<cmd>-<8 hex digits>.part` (#1427; archives.md §6.4), which stays private there
+  and is renamed only while it is the file the run made (its `fs_id_t`). Each file is renamed into place, over an
   old one with `FS_RENAME_REPLACE` (`-f`). An entry's path may have 511 bytes
   (`EXTRACT_PATH_LEN`); the archive's and the target's are typed, 255. The job holds the
   paths (`dest`, `part`, `work`): none is on the stack, and the last parent found whole is

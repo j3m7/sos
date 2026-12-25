@@ -35,6 +35,9 @@
 #define EXTRACT_TYPED_LEN 256
 #define EXTRACT_LINE_MAX  (2 * TAR_NAME_MAX + 96)
 // The most directories a path may have, from the card's root on, the target's own included.
+// So what is extracted is within the reach of the tree walk (walk.h: `rm -r`, `du`): a walk
+// started at the first directory of an entry's path enters that one and WALK_LEVELS - 1 (127)
+// below it, and an entry has at most 31 below its first (extract.c holds the two together).
 #define EXTRACT_DEPTH_MAX 32
 // Directories dated after the last entry: a pool of 4,352 bytes (4.2 KB of the job: what sixteen
 // records with a whole path took until #1427), a directory after the other with no gap. Each takes
@@ -61,6 +64,8 @@
 typedef enum {
     EXTRACT_PLACE,                  // the directories above the entry, then the entry itself
     // The file's data is written and its .part closed. Until it has its name, a stop deletes it.
+    // A temporary in the target directory (`far`) has no EXTRACT_MODE: it stays private there,
+    // and the file gets its mode under its own name, in the pass that renames it.
     EXTRACT_MODE,                   // the .part given its mode
     EXTRACT_MOVE,                   // the .part to its name, if that is free
     EXTRACT_LOOK,                   // it wasn't: may what is there be replaced?
@@ -122,9 +127,12 @@ typedef struct {
     size_t seen_blocks;             // the most this run takes (`mem limit tar`, at its start)
     uint64_t seen_key[2];           // the hash's key, drawn for the run
     size_t seen_n;                  // hashes kept, the last block's filling first
+    uint16_t dates_used, dates_at;  // the pool's bytes in use; where extract_end()'s next starts
     uint64_t synced_at;
     uint8_t dates[EXTRACT_DATES_POOL];  // directories made from an entry, dated at the end
-    size_t dates_used, dates_at;    // its bytes in use, and where extract_end()'s next one starts
+    // The identity of the temporary made in the target directory (`far`), from its open: only
+    // the file this run wrote is renamed into place from there, or deleted.
+    fs_id_t far_id;
     // The current file's temporary. Its whole path is never over 253 bytes (partname.h's rule):
     // beside the file when that fits, else in the target directory (`far`).
     char part[EXTRACT_TYPED_LEN];

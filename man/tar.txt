@@ -42,7 +42,11 @@ SAFETY
     - a path over 511 bytes, the target directory's and the name
       together: 'name too long' (see LONG PATHS)
     - more than 32 directories in the entry's whole path, the target's
-      included: 'more than 32 directories deep', and the command fails
+      included: 'more than 32 directories deep'. Only that entry is
+      skipped, the rest of the archive is extracted, and the command
+      fails at its end (in a script or a pipeline, the line counts as
+      failed). So what tar unpacks, 'rm -r' can remove: it goes 128
+      directories deep
     - a name is its bytes: one that differs only in case from another is
       another file. The same name twice: the later one wins, as on Unix
     - links (SOS makes none), devices and FIFOs are skipped, never written
@@ -62,9 +66,9 @@ WRITING
     bytes (a typed 'rm <path>' line can remove a left-over one). One that
     can't be deleted after a failure is said: '<name>.part is left (remove
     it)'.
-    A file whose directory leaves no room for that (the directory's path
-    has 247 bytes or more) is written in the target directory instead,
-    and renamed from there into its place (see LONG PATHS).
+    A file whose directory's path leaves no room for even one character
+    of its name before '.part' is written in the target directory
+    instead, and renamed from there into its place (see LONG PATHS).
     Directories are made as needed. Files and directories get the date
     and the mode stored in the archive, less group and others' write and
     any set-uid or set-gid bit; the owner is whoever extracts, whatever
@@ -116,20 +120,32 @@ LONG PATHS
     is the longest the card's file layer takes. A longer one is skipped
     ('name too long') and the rest is extracted.
 
-    A file in a directory whose path has 247 bytes or more has no room for
-    a '.part' beside it that you could still remove with a typed line. It
-    is written in the target directory as 'tar-<8 hex digits>.part', the
-    digits new for each file, and renamed into its place when whole. What
-    is there is replaced or kept by the same rules as for any entry. So:
+    A file in a directory whose path has about 247 bytes or more (a few
+    less when its name starts with a character of several bytes) has no
+    room for a '.part' beside it that you could still remove with a
+    typed line. It is written in the target directory as 'tar-<8 hex
+    digits>.part', the digits new for each file, and renamed into its
+    place when whole. What is there is replaced or kept by the same
+    rules as for any entry. So:
     - you need to be allowed to write in the target directory itself,
       else: 'can't make its temporary <path>: permission denied', and
       the entry is skipped
     - the target directory's own path must leave room for that name: with
       more than 235 bytes the entry is skipped ('path too long: no room
       for its temporary (extract into a directory with a shorter path)')
+    - the temporary is private (only you can read it) for as long as it
+      is in the target directory. The file gets the archive's mode once
+      it is in its place; if the power goes just then, it is in place
+      and still private
+    - only the file tar wrote is renamed into place. If that name has
+      another file by then, or none, the entry is skipped ('<path> is no
+      longer the file written for it: skipped') and what is there stays
     - after a power cut, one such file may be left in the target
       directory. 'ls' there shows it; remove it with 'rm
-      <target>/tar-<digits>.part'. It is in no later run's way
+      <target>/tar-<digits>.part'. It is in no later run's way. When
+      the target's path has a space, the quotes it needs can make that
+      line two bytes too long to type: remove it from Lua then, with
+      sos.remove("<path>")
     Files with shorter paths are written beside their name, as above.
 
     Other commands still refuse a path over 255 bytes, so you can't 'cat'
