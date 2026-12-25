@@ -35,9 +35,9 @@
 #define EXTRACT_TYPED_LEN 256
 #define EXTRACT_LINE_MAX  (2 * TAR_NAME_MAX + 96)
 // The most directories a path may have, from the card's root on, the target's own included.
-// So what is extracted is within the reach of the tree walk (walk.h: `rm -r`, `du`): a walk
-// started at the first directory of an entry's path enters that one and WALK_LEVELS - 1 (127)
-// below it, and an entry has at most 31 below its first (extract.c holds the two together).
+// So what is extracted is within the reach of the tree walk (walk.h: `rm -r`, `du`), started at
+// `/` too: a walk enters its start and WALK_LEVELS - 1 (127) directories below it, and an entry
+// has at most these 32 below `/` (extract.c holds the two together).
 #define EXTRACT_DEPTH_MAX 32
 // Directories dated after the last entry: a pool of 4,352 bytes (4.2 KB of the job: what sixteen
 // records with a whole path took until #1427), a directory after the other with no gap. Each takes

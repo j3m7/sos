@@ -100,9 +100,9 @@ _Static_assert(sizeof(((extract_t *)0)->part) > PARTNAME_PATH_BYTES,
                "a temporary's path is at most PARTNAME_PATH_BYTES, beside its file or elsewhere");
 _Static_assert(EXTRACT_PATH_LEN - 1 <= UINT16_MAX, "a path's length fits 16 bits");
 _Static_assert(EXTRACT_DATES_POOL <= UINT16_MAX, "a place in the pool fits 16 bits");
-// What is extracted, `rm -r` can remove: the walk enters its start and WALK_LEVELS - 1 directories
-// below it, and an entry's path has at most EXTRACT_DEPTH_MAX directories, the first included.
-_Static_assert(EXTRACT_DEPTH_MAX <= WALK_LEVELS, "a tree walk reaches every entry extracted");
+// What is extracted, `rm -r` can remove, from `/` too: the walk enters its start and WALK_LEVELS - 1
+// directories below it, and an entry's path has at most EXTRACT_DEPTH_MAX directories below `/`.
+_Static_assert(EXTRACT_DEPTH_MAX < WALK_LEVELS, "a tree walk reaches every entry extracted");
 _Static_assert(EXTRACT_PATH_LEN <= WALK_PATH_LEN, "and takes its path");
 
 // --- output ------------------------------------------------------------------------------------
