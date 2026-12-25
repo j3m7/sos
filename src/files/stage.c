@@ -297,6 +297,10 @@ static const stage_layout_t layout[] = {
     { CARD_WWW, 0755, true },
     { CARD_LUA, 0755, true },
     { CARD_LUA_LIB, 0755, true },
+#if SOS_HAVE_PYTHON
+    { CARD_PYTHON, 0755, true },
+    { CARD_PYTHON_LIB, 0755, true },
+#endif
     { CARD_USER_MAN, 0755, true },
     { CARD_INBOX, 01777, true },
     { CARD_VAR_TMP, 0755, true },
@@ -306,7 +310,7 @@ static const stage_layout_t layout[] = {
 FITS(CARD_HOME); FITS(CARD_SYS_BIN); FITS(CARD_LOG_DIR); FITS(CARD_MAN_DIR); FITS(CARD_TZ_DIR); FITS(CARD_SYS_TMP);
 FITS(CARD_TLS_DIR); FITS(CARD_MAIL_ACCOUNTS); FITS(CARD_CONF_TMP);
 FITS(CARD_BIN); FITS(CARD_APPS); FITS(CARD_WWW); FITS(CARD_LUA_LIB); FITS(CARD_USER_MAN); FITS(CARD_INBOX); FITS(CARD_VAR_TMP);
-FITS(CARD_LOST_FOUND);
+FITS(CARD_LOST_FOUND); FITS(CARD_PYTHON_LIB);
 #undef FITS
 
 const stage_layout_t *stage_layout(size_t *n) {

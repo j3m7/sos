@@ -24,7 +24,7 @@ docs/design/micropython.md §6, and run `test_py_run`.
 Each is marked in the code with `Changed by SOS` and this file's name.
 
 Upstream's interpreter is written for a script that owns the board. In SOS it runs beside the rest,
-so an error in a script must end as an exception. All but the last three changes below serve that. They were
+so an error in a script must end as an exception. All but the last four changes below serve that. They were
 found by trial and by reading, on 2026-12-24, and `tests/test_py_run.c` tests them. **They aren't
 proven complete:** more such places are likely. Drop each when upstream has its own; where one is
 known upstream, its issue or pull request is named below (looked up on 2026-12-24). SOS has offered
@@ -134,6 +134,15 @@ These had no check, and core 1's stack is 32 KB. Each now raises `RuntimeError`.
 write (`src/core/core1_statics.h`). An update may bring a new variable: `arm-none-eabi-nm` on
 `libmicropython.a` must show none in `.bss`, and in `.data` only `mp_sys_executable_obj`, which nothing
 uses. Keep it as long as a script runs under the MPU.
+
+### Built-in modules win over files
+
+`py/builtinimport.c`: upstream looks for a file first for `json`, `re`, `random` and the other modules it calls
+extensible, so that a port's user can replace them. In SOS a file of that name in a script's directory or a
+library's isn't found, as Lua's `require` has it. Keep it.
+
+The same file passes over a `sys.path` entry with a NUL in it: a port gets the path as a C string, so what
+comes before the NUL would be run whatever its name.
 
 ### `math.lgamma()` calls `lgamma_r()`
 

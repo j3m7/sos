@@ -585,6 +585,8 @@ static void serve_stat(void) {
             req_error(fs_strerror(err));
             if (not_found(err))
                 script_ans.result = SCRIPT_REQ_NOT_FOUND;
+            else if (err == FS_ACCES)
+                script_ans.result = SCRIPT_REQ_REFUSED;
             return;
         }
     }
