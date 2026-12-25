@@ -124,6 +124,10 @@ static int fake_range_chunk(lua_State *L, uint32_t off, script_file_mark_t *mark
     static char buf[4096];
     const char *err;
     script_file_mark_t expect = *mark;
+    static const script_file_mark_t none, fresh = {.mode = SCRIPT_MARK_FRESH};
+    CHECK(memcmp(&expect, &none, sizeof(none)));    // a range's first chunk says so (#1674)
+    if (!memcmp(&expect, &fresh, sizeof(fresh)))
+        expect = none;
     if (fake_bytes(off, &expect, buf, len, mark, &err) < 0) {
         lua_pushnil(L);
         lua_pushstring(L, err);

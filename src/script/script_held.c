@@ -135,10 +135,19 @@ int script_held_read_id(script_held_t *h, const char *path, uint64_t offset, uin
                      size_t *got, script_file_mark_t *mark) {
     *got = 0;
     bool held;
+    bool fresh = expect && expect->mode == SCRIPT_MARK_FRESH;
+    if (fresh)
+        expect = NULL;                          // nothing to compare
     int r = same(h, SCRIPT_HELD_FILE, path, card, &held);
     if (r != FS_OK)
         return r;
     h->used_us = now_us;
+    // The end as it was then: the file may have changed. Offset 0 is an empty file's end, and always
+    // a new reading: no loop asks for it twice.
+    if (held && h->ended && (fresh || offset == 0)) {
+        script_held_release(h);
+        held = false;
+    }
     // A read to run needs the test of execute at an open of its own: a handle opened to read only
     // is let go and opened again for it (permissions.md §4).
     bool run = h->run;
