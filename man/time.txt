@@ -1,5 +1,5 @@
 NAME
-    time - run a command line and say how long it took
+    time - run a command line and say how long it took, and what it used
 
 SYNOPSIS
     time <command line>
@@ -20,12 +20,29 @@ DESCRIPTION
         time: 2.500 s (stopped by Ctrl-C)
         time: 0.500 s (killed)              a background job ended by 'kill'
 
-    The time line is the shell's, like an error: it goes to the terminal,
-    never down a '|' or into a '>' file. With '| more' it comes after the
-    pager quits. A line that doesn't run at all (an unknown command) prints
-    no time line.
+    After it come the figures of what the line used, each on a line of its
+    own, always in this order and in these units:
 
-    In the background ('time <line> &') the time comes with the job's
+        time: 1.234 s
+        cpu:  0.180 s, core 1 0.950 s
+
+    cpu     the processor time spent in the line's own steps, on core 0. What
+            the board does meanwhile for others isn't in it, nor is receiving
+            from the network between the steps; an interrupt during a step is.
+            'core 1' follows only if the line ran something there, as 'lua'
+            does. It is sampled every 10 ms: 'core 1 under 0.010 s' means
+            that no sample found it busy.
+
+    Times are always in seconds with three decimals. A pipe has one set of
+    figures, for all its commands together. If more than four lines are being
+    timed at once on the board, the others show 'time:' alone.
+
+    These lines are the shell's, like an error: they go to the terminal,
+    never down a '|' or into a '>' file. With '| more' they come after the
+    pager quits. A line that doesn't run at all (an unknown command) prints
+    none of them.
+
+    In the background ('time <line> &') they come with the job's
     notice, after '[n] done: ...'. A job stopped with Ctrl-Z keeps its
     clock: the time 'fg' finally reports includes the time it was stopped.
 

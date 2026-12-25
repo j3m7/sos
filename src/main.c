@@ -46,6 +46,7 @@
 #include "core/wdog.h"
 #include "core/load.h"
 #include "core/loopwake.h"
+#include "core/meter.h"
 #ifdef SOS_TEST_COMMANDS
 #include "core/memhold.h"
 #include "core/polltime.h"
@@ -261,8 +262,10 @@ static volatile uint32_t core1_busy_us;     // added by the timer, taken by the 
 
 static bool core1_sample(repeating_timer_t *t) {
     (void)t;
-    if (core1_task.state == CORE1_RUNNING && core1_pulse.waiting == CORE1_WAIT_NONE)
+    if (core1_task.state == CORE1_RUNNING && core1_pulse.waiting == CORE1_WAIT_NONE) {
         core1_busy_us += CORE1_SAMPLE_US;   // nothing interrupts this: the pass's take retries
+        meter_core1_sample(CORE1_SAMPLE_US);
+    }
     return true;
 }
 
