@@ -492,12 +492,12 @@ way to a DMA channel, so what was checked stays as it was.
 
 | Where | What is checked |
 |---|---|
-| Runner (core 1, privileged) | the frame is in the program's data (`box_frame()`); the number is known; every span is in the program's memory, readable or writable as needed (`box_may()`), of no length too, before it is touched; a path's zero byte is looked for only up to 256 bytes and the end of its region. Then it **copies** into the mailbox |
+| Runner (core 1, privileged) | the frame is in the program's data (`box_frame()`); the number is known; every span is in the program's memory, readable or writable as needed (`box_may()`), of no length too, before it is touched; a path comes with its length, at most 255. Then it **copies** into the mailbox |
 | Core 0 | copies the request's words first and uses only the copy; number, length (at most 4 KB), flags (unknown bits are refused), `whence`, offset; a handle is an index into its own table, in range, open and of the right kind; the path as any path of a script's |
 
 - **No pointer crosses.** The mailbox has numbers and bytes. Its answer has a length, which the runner
   checks against what the program asked for before it copies.
-- **A request is published by writing its number last.** Core 0 serves none once the task is cut or done,
+- **A request is published by one word written last.** Core 0 serves none once the task is cut or done,
   and drops the answer to one it was working on. One that takes several passes (standard input, a pipe)
   is cancelled then.
 - **Nothing leaks in an answer.** The structures a program gets are types of their own with fixed layouts,

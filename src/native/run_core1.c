@@ -74,6 +74,35 @@ static bool print(native_task_t *t, const char *s, uint32_t n) {
     return true;
 }
 
+// Core 0's answer to a call, its data where the program wants it; false when a stop came.
+static bool ask(native_task_t *t, native_look_t *w) {
+    uint8_t *to = t->data;
+    for (int i = 0; i < 2; i++) {       // their sum is at most SOS_IO_MAX (native_look())
+        if (w->in[i].len)
+            memcpy(to, (const void *)(uintptr_t)w->in[i].at, w->in[i].len);
+        to += w->in[i].len;
+    }
+    t->req = w->req;
+    __dmb();
+    t->mail = NATIVE_ASKED;
+    core1_pulse.waits++;
+    core1_pulse.waiting = CORE1_WAIT_CORE0;
+    core1_wake();
+    while (t->mail != NATIVE_ANSWERED && !core1_stop_asked())
+        __wfe();
+    core1_pulse.waiting = CORE1_WAIT_NONE;
+    if (t->mail != NATIVE_ANSWERED)
+        return false;                   // core 0 may be at it: neither is touched again
+    __dmb();
+    w->value = t->ans.value;
+    if (t->ans.len > w->out.len)
+        w->value = -SOS_EIO;            // never: core 0 was told how much
+    else if (t->ans.len)
+        memcpy((void *)(uintptr_t)w->out.at, t->data, t->ans.len);
+    t->mail = NATIVE_NO_MAIL;
+    return true;
+}
+
 // Registers for a start at `entry` with the stack at `top`: all zero but `a`, lr and r9.
 static void begin(native_task_t *t, uint32_t entry, uint32_t top, uint32_t back, const uint32_t a[3],
                   uint32_t r9) {
@@ -156,6 +185,8 @@ static native_end_t run(native_task_t *t) {
             if (!print(t, (const char *)(uintptr_t)w.at, w.len))
                 return NATIVE_STOPPED;
             w.value = (int32_t)w.len;
+        } else if (w.what == NATIVE_ASK && !ask(t, &w)) {
+            return NATIVE_STOPPED;
         }
         frame[0] = (uint32_t)w.value;
     }
