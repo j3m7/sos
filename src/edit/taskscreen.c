@@ -1,0 +1,231 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Julio Martinez
+//
+// The full screen of what runs on core 1. See taskscreen.h.
+
+#include "edit/taskscreen.h"
+
+#include <string.h>
+
+#include "pico/stdlib.h"
+
+#include "core/heaptag.h"
+#include "edit/screen.h"
+#include "script/script_screen.h"
+#include "script/script_screen_view.h"
+
+// The first answer waits this long for the terminal's size, after which it is the screen's
+// default (24 x 80); fsterm.c draws its first frame by then too.
+#define SCREEN_SIZE_WAIT_US 600000u
+
+typedef struct {
+    screen_t scr;
+    lsv_t v;
+    const taskscreen_ops_t *ops;
+    void *job;                          // its task's (ops->there())
+    const char *name;                   // ... and its language, say: the next task's may be another by the end
+    bool sized;                         // the terminal has said its size
+    bool opened;                        // the open has been answered
+    uint64_t open_by;                   // ... at the latest then
+    bool key_asked;                     // a key request is waiting, until key_until (0: no limit)
+    uint64_t key_until;
+    bool closing;                       // the task closed it, or it ended
+    uint32_t dropped;                   // bytes printed while it was open
+} lscr_t;
+
+static lscr_t *lscr;                    // the open screen's view; NULL when none
+static bool screen_interrupted;         // Ctrl-C on it: the task ends as a Ctrl-C ends one
+
+bool taskscreen_is_open(void) {
+    return lscr != NULL;
+}
+
+void taskscreen_forget(void) {
+    lscr = NULL;
+}
+
+bool taskscreen_interrupted(void) {
+    bool was = screen_interrupted;
+    screen_interrupted = false;
+    return was;
+}
+
+static void put16(uint8_t *p, unsigned v) {
+    p[0] = (uint8_t)(v & 0xff);
+    p[1] = (uint8_t)(v >> 8);
+}
+
+// The size as the task gets it, at data[0..3].
+static void screen_size_out(const lscr_t *s, uint8_t *data) {
+    put16(data, (unsigned)s->scr.rows);
+    put16(data + 2, (unsigned)s->scr.cols);
+}
+
+static void lscr_begin(void *ctx) {
+    (void)ctx;
+}
+
+static size_t lscr_render(void *ctx, int r, char *out) {
+    lscr_t *s = ctx;
+    return lsv_render(&s->v, r, s->scr.cols, out);
+}
+
+static void lscr_cursor(void *ctx, int *row, int *col, bool *shown) {
+    lscr_t *s = ctx;
+    *row = s->v.crow + 1;
+    *col = s->v.ccol + 1;
+    *shown = s->v.cshown && s->v.crow < s->scr.rows && s->v.ccol < s->scr.cols;
+    if (!*shown)
+        *row = *col = 1;
+}
+
+static void lscr_key(fshost_t *h, void *self, int key) {
+    lscr_t *s = self;
+    if (key == 0x03) {                  // Ctrl-C: the task stops, as anywhere else
+        if (s->ops->there(s->job))
+            screen_interrupted = true;
+        fshost_close(h, 0);
+        return;
+    }
+    if (key == 0x0c) {                  // Ctrl-L: drawn again, the size asked again
+        screen_invalidate(&s->scr);
+        fshost_ask_size(h);
+        return;
+    }
+    lsv_key(&s->v, key);
+}
+
+static void lscr_resize(void *self, int rows, int cols) {
+    lscr_t *s = self;
+    int was_rows = s->scr.rows, was_cols = s->scr.cols;
+    screen_resize(&s->scr, rows, cols);
+    // Once the task has a size (the open's answer, perhaps the default before the terminal
+    // said its own), a different one is a key.
+    if (s->opened && (s->scr.rows != was_rows || s->scr.cols != was_cols))
+        lsv_resized(&s->v);
+    s->sized = true;
+}
+
+// The task's request to the open screen, if one waits. Returns when the step is next due.
+static uint64_t lscr_serve(fshost_t *h, lscr_t *s, uint64_t now) {
+    taskscreen_req_t r;
+    if (!s->ops->request(&r))
+        return FSHOST_NOW;
+    const char *why;
+    bool end;
+    switch (r.op) {
+    case SCRIPT_SCREEN_DRAW:
+        if (!lsv_draw(&s->v, r.data, r.len < SCRIPT_SCREEN_DATA ? r.len : SCRIPT_SCREEN_DATA, s->scr.rows,
+                      s->scr.cols, &end, &why)) {
+            s->ops->answer(-1, 0, why);
+            break;
+        }
+        if (end)
+            screen_changed(&s->scr);
+        s->ops->answer(0, 0, NULL);
+        break;
+    case SCRIPT_SCREEN_KEY: {
+        if (!s->key_asked) {
+            s->key_asked = true;
+            s->key_until = r.ms == SCRIPT_SCREEN_FOREVER ? 0 : now + (uint64_t)r.ms * 1000u;
+        }
+        bool due = s->key_until && now >= s->key_until;
+        if (!lsv_has_keys(&s->v) && !due && r.ms != 0)
+            return s->key_until ? s->key_until : FSHOST_NONE;
+        s->key_asked = false;
+        uint32_t keys[SCRIPT_SCREEN_KEYS_MAX];
+        int n = lsv_take(&s->v, keys, SCRIPT_SCREEN_KEYS_MAX);
+        screen_size_out(s, r.data);
+        memcpy(r.data + 4, keys, (size_t)n * sizeof(uint32_t));
+        s->ops->answer(n, 4 + (uint32_t)n * 4, NULL);
+        break;
+    }
+    case SCRIPT_SCREEN_CLOSE:
+        s->closing = true;
+        fshost_close(h, 0);
+        s->ops->answer(0, 0, NULL);
+        break;
+    case SCRIPT_SCREEN_OPEN:
+        if (s->closing)
+            return FSHOST_NOW;          // another, once this one has gone: its job's
+        s->ops->answer(-1, 0, "a screen is already open");
+        break;
+    default:
+        s->ops->answer(-1, 0, "unknown request");
+        break;
+    }
+    return FSHOST_NOW;
+}
+
+static uint64_t lscr_step(fshost_t *h, void *self) {
+    lscr_t *s = self;
+    if (!s->ops->there(s->job)) {       // freed by `core1 stop`: ops->then() says so
+        s->closing = true;
+        fshost_close(h, 0);
+        return FSHOST_NOW;
+    }
+    s->ops->serve();
+    s->dropped += s->ops->drop_output();
+    if (s->ops->over()) {
+        s->closing = true;              // ... or was stopped: its job says how
+        fshost_close(h, 0);
+        return FSHOST_NOW;
+    }
+    if (s->closing)
+        return FSHOST_NOW;
+    uint64_t now = time_us_64();
+    if (!s->opened) {
+        if (!s->sized && now < s->open_by)
+            return s->open_by;
+        s->opened = true;
+        taskscreen_req_t r;
+        if (s->ops->request(&r) && r.op == SCRIPT_SCREEN_OPEN) {
+            screen_size_out(s, r.data);
+            s->ops->answer(0, 4, NULL);
+        }
+        return FSHOST_NOW;
+    }
+    return lscr_serve(h, s, now);
+}
+
+static void lscr_stop(fshost_t *h, void *self, bool cancel) {
+    lscr_t *s = self;
+    if (s->dropped && !cancel && !screen_interrupted)
+        fshost_say(h, false, "%s: %lu bytes printed while the screen was open were dropped",
+                   s->name, (unsigned long)s->dropped);
+}
+
+static void lscr_free(void *self) {
+    lscr_t *s = self;
+    lsv_free(&s->v);
+    heap_release(HEAP_EDIT, s);
+    if (lscr == s)
+        lscr = NULL;
+}
+
+static const fsview_ops_t lscr_ops = {
+    .key = lscr_key,
+    .step = lscr_step,
+    .resize = lscr_resize,
+    .stop = lscr_stop,
+    .free = lscr_free,
+};
+
+const char *taskscreen_start(shell_t *sh, const taskscreen_ops_t *ops, void *job, const char *name) {
+    fshost_t *h = fshost_new();
+    lscr_t *s = h ? heap_zalloc(HEAP_EDIT, sizeof(*s)) : NULL;
+    if (!s) {
+        fshost_discard(h);
+        return "not enough memory for the screen";
+    }
+    screen_init(&s->scr, lscr_begin, lscr_render, lscr_cursor, s);
+    s->ops = ops;
+    s->job = job;
+    s->name = name;
+    s->open_by = time_us_64() + SCREEN_SIZE_WAIT_US;
+    lscr = s;
+    screen_interrupted = false;
+    fshost_then(h, ops->then, job);
+    fshost_run(h, sh, &lscr_ops, s, &s->scr, NULL);
+    return NULL;
+}
