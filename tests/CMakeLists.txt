@@ -3344,7 +3344,9 @@ endforeach()
 # seeds; --seeds, --from and --steps for longer runs by hand.
 add_executable(test_fs_diff test_fs_diff.c ${FS_EXT4_TEST_SOURCES} ${SOS_ROOT}/src/fs/fs_mem.c)
 target_include_directories(test_fs_diff PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${SOS_ROOT}/src)
-target_compile_definitions(test_fs_diff PRIVATE FS_MEM_ENTRIES=1024)
+# FS_MEM_CHECK_INDEX: fs_mem.c's index of names is held to a scan of every entry at each lookup,
+# over this test's random sequences of makes, removals and renames.
+target_compile_definitions(test_fs_diff PRIVATE FS_MEM_ENTRIES=1024 FS_MEM_CHECK_INDEX=1)
 target_link_libraries(test_fs_diff PRIVATE sos_ext4_host)
 add_test(NAME fs_diff COMMAND test_fs_diff)
 # The users alone: no root to pass every rights test (docs/design/permissions.md §3).
