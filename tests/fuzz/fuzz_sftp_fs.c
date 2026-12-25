@@ -158,7 +158,8 @@ void shell_run_job(shell_t *sh, shell_job_fn step, void *arg) { (void)sh; (void)
 // "/") and joins what's left with '/'; a path that doesn't fit its buffer is refused. So no "."
 // or ".." name reaches sftp_fs.c (a raw "/var/log/../x" read as staying, as exFAT did, is
 // for the shell's paths, fuzz_path.c). Returns false where wolfSSH refuses the request.
-#define WOLFSSH_PATH 256                // GetAndCleanPath()'s buffers: WOLFSSH_MAX_FILENAME
+#define WOLFSSH_PATH 512                // GetAndCleanPath()'s buffers: WOLFSSH_MAX_FILENAME, as
+                                        // src/ssh/sftp_wolf.c sets it (#1427)
 
 // wolfSSH's own separators (port.h, WOLFSSH_SFTP_DELIM): it splits a client's path on '\\' too,
 // so no '\\' reaches sftp_fs.c from a client.
@@ -203,18 +204,31 @@ static bool wolfssh_realpath(const char *in, char *out, size_t n) {
 
 // A path from the input: a length byte, then that many bytes (a NUL inside ends it earlier, as
 // on the wire), then as wolfSSH passes it on, in a buffer of exactly its size plus the NUL (so
-// reading past the end is ASan's to see). NULL where wolfSSH would refuse it; the caller frees
-// it.
+// reading past the end is ASan's to see). A RUN_BYTE among them stands for RUN_LEN bytes 'a', so
+// that a short input holds a path at the file layer's limit, 511 bytes, and paths past it. NULL
+// where wolfSSH would refuse it (GetAndCleanPath() takes a path of up to WOLFSSH_PATH - 1 bytes
+// as it was sent, and as many once cleaned); the caller frees it.
+#define RUN_BYTE 0x1f
+#define RUN_LEN  50
+
 static char *take_path(const uint8_t **data, size_t *size) {
     size_t n = fuzz_byte(data, size) % 96;
     if (n > *size)
         n = *size;
-    char raw[96], clean[WOLFSSH_PATH];
-    memcpy(raw, *data, n);
-    raw[n] = '\0';
+    char raw[96 * RUN_LEN], clean[WOLFSSH_PATH];
+    size_t rlen = 0;
+    for (size_t i = 0; i < n; i++) {
+        if ((*data)[i] == RUN_BYTE) {
+            memset(raw + rlen, 'a', RUN_LEN);
+            rlen += RUN_LEN;
+        } else {
+            raw[rlen++] = (char)(*data)[i];
+        }
+    }
+    raw[rlen] = '\0';
     *data += n;
     *size -= n;
-    if (!wolfssh_realpath(raw, clean, sizeof(clean)))
+    if (strlen(raw) >= WOLFSSH_PATH || !wolfssh_realpath(raw, clean, sizeof(clean)))
         return NULL;
     size_t len = strlen(clean);
     char *p = malloc(len + 1);
