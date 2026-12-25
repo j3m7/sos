@@ -366,6 +366,26 @@ TEST(the_mail_of_an_older_sos_is_refused) {
     done();
 }
 
+// One folder's state in another version's form, in a store that is otherwise this one's: that
+// folder is refused with the words for it, not as a state to sync again, and the rest is read.
+TEST(a_folder_of_another_version_is_refused) {
+    world(2);
+    static uint8_t copy[4096];
+    size_t n = 0;
+    const char *err;
+    CHECK_EQ(fs_mem_get(STATE "/INBOX.state", copy, sizeof(copy), &n), FS_OK);
+    static const char *const form[] = {"SOSMST1\n", "SOSMST3\n"};
+    static const char *const words[] = {MAIL_OLD_STATE, MAIL_OTHER_STATE};
+    for (int i = 0; i < 2; i++) {
+        memcpy(copy, form[i], 8);
+        CHECK_EQ(fs_mem_put(STATE "/.Lists.sos.state", copy, n), FS_OK);
+        own_paths(ALICE, STATE "/.Lists.sos.state", NULL);
+        CHECK(refused(ALICE, "t1/Lists/sos", 0, words[i]));
+        CHECK(list(ALICE, "t1", 0, 0, &err) > 0);       // the INBOX as ever
+    }
+    done();
+}
+
 // No sync could send a move out of a folder the server hasn't, and it may be the only copy.
 TEST(a_folder_the_server_lost) {
     world(1);
@@ -630,6 +650,7 @@ TEST_MAIN(
     RUN(a_folder_named_as_shown);
     RUN(moves_that_are_refused);
     RUN(the_mail_of_an_older_sos_is_refused);
+    RUN(a_folder_of_another_version_is_refused);
     RUN(a_folder_the_server_lost);
     RUN(a_move_with_a_failing_card);
     RUN(a_script_stopped_anywhere);

@@ -295,6 +295,10 @@ static void set_empty(reader_t *r) {
     case MAILBOX_INVALID:
         snprintf(next, sizeof(r->empty[0]), "the folder's state isn't valid; sync it again");
         break;
+    case MAILBOX_OTHER:                     // a sync can't help: what does is in the page
+        snprintf(next, sizeof(r->empty[0]),
+                 "stored by another version of SOS and not read by this one: man mail");
+        break;
     case MAILBOX_UNREADABLE:
         snprintf(next, sizeof(r->empty[0]), "the folder can't be read from the card");
         break;

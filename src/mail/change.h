@@ -50,7 +50,8 @@ typedef struct {
 //   "no such message here"                 uid isn't a STORED record (gone, deleted or moved)
 //   "the folder hasn't been synced"        no state file
 //   "the folder's state isn't valid; sync it again"
-//   MAIL_OLD_STATE (state.h)               the state is an older SOS's: nothing is changed
+//   MAIL_OLD_STATE, MAIL_OTHER_STATE       the state is another version of SOS's (state.h):
+//                                          nothing is changed
 //   "not a flag that can be changed"       flag isn't one IMAP_FLAG_* bit 0-4
 //   "no such move target"                  target >= MAIL_TARGETS_MAX
 //   "the folder was reset since"           c->uidvalidity set and not the folder's

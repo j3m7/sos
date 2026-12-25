@@ -278,6 +278,20 @@ TEST(a_state_that_is_missing_or_wrong_is_an_empty_list_with_its_reason) {
         CHECK_EQ(open_box(), MAILBOX_INVALID);
         CHECK(mb != NULL && mailbox_rows(mb) == 0);
     }
+    // Another version of SOS's (state.h): told apart, whatever its size, so that the reader
+    // doesn't say "sync it again".
+    static const char *const other[] = {"SOSMST1\n", "SOSMST3\n"};
+    for (int k = 0; k < 4; k++) {
+        memcpy(bad, good, n);
+        memcpy(bad, other[k / 2], 8);
+        CHECK_EQ(fs_mem_put(STATE, bad, k % 2 ? n - 3 : n), FS_OK);
+        CHECK_EQ(mailbox_reload(mb), MAILBOX_OTHER);
+        CHECK(mailbox_rows(mb) == 0 && mailbox_uidvalidity(mb) == 0);
+        CHECK_EQ(open_box(), MAILBOX_OTHER);
+        CHECK(mb != NULL && mailbox_rows(mb) == 0);
+    }
+    CHECK_EQ(fs_mem_put(STATE, "SOSMST3", 7), FS_OK);   // shorter than the magic: a broken file
+    CHECK_EQ(mailbox_reload(mb), MAILBOX_INVALID);
     // Over the largest file.
     static uint8_t huge[MAIL_STATE_FILE_MAX + 16];
     memset(huge, 0, sizeof(huge));

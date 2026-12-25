@@ -69,8 +69,21 @@ uint16_t mail_caller_uid(const shell_t *sh) {
     return sh->uid;
 }
 
-// The first bytes of the state file at `path`, read as `who`: whether they are the old form's.
-static fs_err_t state_is_old(const fs_cred_t *who, const char *path, bool *old) {
+// mail_old_store()'s words, and before them its scratch for the paths it looks at (so the
+// buffer is written even when the answer is NULL): nothing of it on the stack. The longest words
+// are 146 characters with a name of 16 and a uid of five digits, so a line that puts the
+// account's name before them takes up to 164: more than the reader's list shows, which is why it
+// has a short line of its own for this (reader.c build()).
+static char old_words[176];
+static const char old_oom[] = "not enough free memory to look at the account's mail";
+
+bool mail_old_refusal(const char *why) {
+    return why && (why == old_words || why == old_oom);
+}
+
+// The first bytes of the state file at `path`, read as `who`: *other is NULL, or the words that
+// refuse a state of that form (mail_fstate_refused()).
+static fs_err_t state_form(const fs_cred_t *who, const char *path, const char **other) {
     fs_file_t f;
     uint8_t head[8];
     size_t got = 0;
@@ -79,37 +92,48 @@ static fs_err_t state_is_old(const fs_cred_t *who, const char *path, bool *old) 
         return err;
     err = fs_read(&f, head, sizeof(head), &got);
     fs_close(&f);
-    *old = err == FS_OK && mail_fstate_old(head, got);
+    *other = err == FS_OK ? mail_fstate_refused(head, got) : NULL;
     return err;
 }
 
+// Whether `path` is a directory. The stat on its own frame (noinline).
+static __attribute__((noinline)) bool dir_there(const fs_cred_t *who, const char *path) {
+    fs_stat_t st;
+    return fs_stat(who, path, &st) == FS_OK && st.kind == FS_KIND_DIR;
+}
+
+// mail_old_store()'s look into a directory, on the heap for the call.
+typedef struct {
+    fs_dir_t d;
+    fs_stat_t ent;
+    // "/var/mail/65535/_state/" and a name of MAIL_NAME_MAX fit in 40.
+    char dir[48], path[48 + 1 + sizeof(((fs_stat_t *)0)->name)];
+} old_look_t;
+
+#define OLD_LOOK_FILES 32                   // entries of the INBOX's cur/ looked at
+
 const char *mail_old_store(const mail_ref_t *ref) {
-    // The words, and before them the path looked at: short enough for the reader's line of 160
-    // with the account's name before it, and nothing of it on the stack.
-    static char words[176];
     // No card: nothing to look at, and the command's own mount says so. Without the owner's
     // credential nothing of the account is opened either (mail_ref_resolve()).
     if (!ref->who || !sdcard_mount(NULL))
         return NULL;
     // The INBOX's state says it for nearly every account: one open and one read, no memory taken.
+    const char *other = NULL;               // a state of another form: state.h's words for it
     bool old = false;
-    fs_err_t err = mail_path(MAIL_P_STATE, ref, "INBOX.state", words, sizeof(words))
-                       ? state_is_old(ref->who, words, &old)
+    fs_err_t err = mail_path(MAIL_P_STATE, ref, "INBOX.state", old_words, sizeof(old_words))
+                       ? state_form(ref->who, old_words, &other)
                        : FS_NAMETOOLONG;
+    bool none = err == FS_NOPATH || err == FS_NOTDIR;   // no state directory, so no state file
+    old_look_t *w = NULL;
     if (err == FS_NOENT) {
         // A state directory without it (the INBOX never synced): the first state file there is.
-        struct {
-            fs_dir_t d;
-            fs_stat_t ent;
-            // "/var/mail/65535/_state/" and a name of MAIL_NAME_MAX fit in 40.
-            char dir[48], path[48 + 1 + sizeof(((fs_stat_t *)0)->name)];
-        } *w = heap_alloc_or_reclaim_in(HEAP_MAIL, FS_HEAP_FILES, sizeof(*w));
-        if (!w)                             // closed: not taken for an account with no old mail
-            return "not enough free memory to look at the account's mail";
+        if (!(w = heap_alloc_or_reclaim_in(HEAP_MAIL, FS_HEAP_FILES, sizeof(*w))))
+            return old_oom;                 // closed: not taken for an account with no old mail
         err = mail_path(MAIL_P_STATE, ref, NULL, w->dir, sizeof(w->dir))
                   ? fs_opendir(&w->d, ref->who, w->dir)
                   : FS_NAMETOOLONG;
         bool open = err == FS_OK;
+        none = true;
         while (err == FS_OK) {
             if ((err = fs_readdir_name(&w->d, &w->ent)) != FS_OK || !w->ent.name[0])
                 break;
@@ -117,37 +141,67 @@ const char *mail_old_store(const mail_ref_t *ref) {
             if (w->ent.kind != FS_KIND_FILE || n < 6 || strcmp(w->ent.name + n - 6, ".state") != 0)
                 continue;
             snprintf(w->path, sizeof(w->path), "%s/%s", w->dir, w->ent.name);
-            err = state_is_old(ref->who, w->path, &old);
+            err = state_form(ref->who, w->path, &other);
+            none = false;
             break;                          // one says it: an account's are one firmware's
         }
         if (open)
             fs_closedir(&w->d);
-        heap_release(HEAP_MAIL, w);
     }
-    if (old) {
+    // No state file at all: an older SOS's mail whose state directory was removed is still its
+    // mail, and a sync would fetch every message again beside files nothing removes. The first
+    // message files of the INBOX say it (the sync looks at each folder's the same way before it
+    // makes or asks anything, sync.c step_look()). An account never synced pays one stat.
+    if (none && (err == FS_OK || err == FS_NOENT || err == FS_NOPATH || err == FS_NOTDIR) &&
+        mail_path(MAIL_P_MAILDIR, ref, "cur", old_words, sizeof(old_words)) &&
+        dir_there(ref->who, old_words)) {
+        if (!w && !(w = heap_alloc_or_reclaim_in(HEAP_MAIL, FS_HEAP_FILES, sizeof(*w))))
+            return old_oom;
+        err = fs_opendir(&w->d, ref->who, old_words);
+        bool open = err == FS_OK;
+        uint32_t uid, uv;
+        for (unsigned k = 0; err == FS_OK && k < OLD_LOOK_FILES; k++) {
+            if ((err = fs_readdir_name(&w->d, &w->ent)) != FS_OK || !w->ent.name[0])
+                break;
+            old = mail_maildir_old(w->ent.name);
+            if (old || mail_maildir_parse(w->ent.name, &uid, &uv))
+                break;                      // the first of SOS's says it
+        }
+        if (open)
+            fs_closedir(&w->d);
+    }
+    if (w)
+        heap_release(HEAP_MAIL, w);
+    if (old || (other && !strcmp(other, MAIL_OLD_STATE))) {
         // The two directories, each written where the words have got to.
         static const char first[] = "its mail was stored by an older SOS and is not read: rm -r ";
         static const char last[] = ", then mail sync";
         size_t n = sizeof(first) - 1;
-        memcpy(words, first, n + 1);
-        if (mail_path(MAIL_P_MAILDIR, ref, NULL, words + n, sizeof(words) - n)) {
-            n += strlen(words + n);
-            if (n + 1 < sizeof(words))
-                words[n++] = ' ';
-            if (mail_path(MAIL_P_STATE, ref, NULL, words + n, sizeof(words) - n)) {
-                n += strlen(words + n);
-                snprintf(words + n, sizeof(words) - n, "%s", last);
-                return words;
+        memcpy(old_words, first, n + 1);
+        if (mail_path(MAIL_P_MAILDIR, ref, NULL, old_words + n, sizeof(old_words) - n)) {
+            n += strlen(old_words + n);
+            if (n + 1 < sizeof(old_words))
+                old_words[n++] = ' ';
+            if (mail_path(MAIL_P_STATE, ref, NULL, old_words + n, sizeof(old_words) - n)) {
+                n += strlen(old_words + n);
+                snprintf(old_words + n, sizeof(old_words) - n, "%s", last);
+                return old_words;
             }
         }
         err = FS_NAMETOOLONG;
+    } else if (other) {
+        // Not this one's to say what to remove: a later SOS reads it.
+        snprintf(old_words, sizeof(old_words),
+                 "its mail was stored by another version of SOS and is not read by this one "
+                 "(man mail)");
+        return old_words;
     }
     // No state directory is no mail yet. Anything else the card says is closed: a state that
-    // can't be read is not taken for one that isn't old.
+    // can't be read is not taken for one that isn't another version's.
     if (err != FS_OK && err != FS_NOENT && err != FS_NOPATH && err != FS_NOTDIR) {
-        snprintf(words, sizeof(words), "its mail on the card can't be looked at: %s",
+        snprintf(old_words, sizeof(old_words), "its mail on the card can't be looked at: %s",
                  fs_strerror(err));
-        return words;
+        return old_words;
     }
     return NULL;
 }

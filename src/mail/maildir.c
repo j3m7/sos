@@ -57,23 +57,11 @@ static bool number(const char **s, char end, uint32_t *out) {
     return true;
 }
 
-unsigned mail_maildir_flags(const char *name) {
-    uint32_t uid, uv;
-    const char *info = strstr(name, ":2,");
-    if (!mail_maildir_parse(name, &uid, &uv) || !info)
-        return 0;
-    unsigned flags = 0;
-    for (const char *p = info + 3; *p; p++)
-        flags |= *p == 'D' ? IMAP_FLAG_DRAFT : *p == 'F' ? IMAP_FLAG_FLAGGED
-               : *p == 'R' ? IMAP_FLAG_ANSWERED : *p == 'S' ? IMAP_FLAG_SEEN
-               : *p == 'T' ? IMAP_FLAG_DELETED : 0;
-    return flags;
-}
-
-bool mail_maildir_parse(const char *name, uint32_t *uid, uint32_t *uv) {
+// A name with `info` (six characters) between its numbers and its flags.
+static bool parse(const char *name, const char *info, uint32_t *uid, uint32_t *uv) {
     const char *p = name;
     uint32_t u, v;
-    if (!number(&p, '.', &u) || !number(&p, '.', &v) || strncmp(p, "sos:2,", 6) != 0)
+    if (!number(&p, '.', &u) || !number(&p, '.', &v) || strncmp(p, info, 6) != 0)
         return false;
     p += 6;
     // The flags: a subset of DFRST, in that order, each at most once.
@@ -88,4 +76,13 @@ bool mail_maildir_parse(const char *name, uint32_t *uid, uint32_t *uv) {
     *uid = u;
     *uv = v;
     return true;
+}
+
+bool mail_maildir_parse(const char *name, uint32_t *uid, uint32_t *uv) {
+    return parse(name, "sos:2,", uid, uv);
+}
+
+bool mail_maildir_old(const char *name) {
+    uint32_t uid, uv;
+    return parse(name, "sos;2,", &uid, &uv);
 }

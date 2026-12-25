@@ -168,11 +168,15 @@ static mailbox_result_t read_state(mailbox_t *mb) {
     mailbox_result_t res = MAILBOX_OK;
     uint32_t count = 0;
     size_t got = 0;
-    if (size < MAIL_STATE_HEADER || size > MAIL_STATE_FILE_MAX ||
-        (size - MAIL_STATE_HEADER) % MAIL_STATE_RECORD != 0)
+    // The first bytes before the size is judged: another version's state may be of any size.
+    if (size >= 8 && fs_read(&mb->f, mb->piece, MAIL_STATE_HEADER, &got) != FS_OK)
+        res = MAILBOX_UNREADABLE;
+    else if (mail_fstate_refused(mb->piece, got))
+        res = MAILBOX_OTHER;
+    else if (size < MAIL_STATE_HEADER || size > MAIL_STATE_FILE_MAX ||
+             (size - MAIL_STATE_HEADER) % MAIL_STATE_RECORD != 0)
         res = MAILBOX_INVALID;
-    else if (fs_read(&mb->f, mb->piece, MAIL_STATE_HEADER, &got) != FS_OK ||
-             got != MAIL_STATE_HEADER)
+    else if (got != MAIL_STATE_HEADER)
         res = MAILBOX_UNREADABLE;
     else if (mail_fstate_header(mb->piece, &mb->st, &count) != NULL ||
              size != MAIL_STATE_HEADER + (uint64_t)count * MAIL_STATE_RECORD)

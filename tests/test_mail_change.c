@@ -856,36 +856,40 @@ static const mail_many_what_t flagged = {.op = MAIL_MANY_FLAG, .flag = IMAP_FLAG
                                          .on = true};
 static const mail_many_what_t deleted = {.op = MAIL_MANY_DELETE};
 
-// A state in the form before #1230 is an older SOS's mail: every change is refused with the words
-// that say so, one message or many, and neither the state nor a file is touched. The refusal is
-// not a final one: a kept \Answered mark waits (answered.h).
+// A state of another version of SOS (the form before #1230, an older SOS's; any other "SOSMST",
+// another version's): every change is refused with the words that say so, one message or many,
+// and neither the state nor a file is touched. The refusal is not a final one: a kept \Answered
+// mark waits (answered.h).
 TEST(a_change_to_an_older_state_is_refused_and_nothing_touched) {
     fresh();
     three();
     static uint8_t was[MAIL_STATE_FILE_MAX], is[MAIL_STATE_FILE_MAX];
     size_t n_was = 0, n_is = 0;
     CHECK_EQ(fs_mem_get(STATE, was, sizeof(was), &n_was), FS_OK);
-    was[6] = '1';                                                   // "SOSMST1\n"
-    CHECK_EQ(fs_mem_put(STATE, was, n_was), FS_OK);
-    own_paths(FS_UID_NOBODY, STATE, NULL);
-    unsigned renames = fs_mem_calls(FS_MEM_RENAME);
-    const uint32_t uids[] = {1, 2};
-    mail_many_result_t res;
-    const char *why[] = {
-        mail_change_flag(&change, 1, IMAP_FLAG_SEEN, true),
-        mail_change_delete(&change, 2),
-        mail_change_undelete(&change, 2),
-        mail_change_move(&change, 3, 0),
-        many(&change, seen, uids, 2, 100, &res),
-        many(&change, deleted, uids, 2, 100, &res),
-    };
-    for (size_t i = 0; i < sizeof(why) / sizeof(why[0]); i++)
-        CHECK(why[i] && strstr(why[i], "stored by an older SOS") && !mail_change_final(why[i]));
-    CHECK_EQ(fs_mem_calls(FS_MEM_RENAME), renames);
-    CHECK_EQ(fs_mem_get(STATE, is, sizeof(is), &n_is), FS_OK);
-    CHECK(n_is == n_was && !memcmp(is, was, n_was));
-    CHECK_EQ(files_in_cur(), 3u);
-    CHECK(on_card(1, 0) && on_card(2, 0) && on_card(3, IMAP_FLAG_SEEN));
+    for (int form = 0; form < 2; form++) {
+        was[6] = form ? '3' : '1';                                  // "SOSMST1\n", "SOSMST3\n"
+        CHECK_EQ(fs_mem_put(STATE, was, n_was), FS_OK);
+        own_paths(FS_UID_NOBODY, STATE, NULL);
+        unsigned renames = fs_mem_calls(FS_MEM_RENAME);
+        const uint32_t uids[] = {1, 2};
+        mail_many_result_t res;
+        const char *why[] = {
+            mail_change_flag(&change, 1, IMAP_FLAG_SEEN, true),
+            mail_change_delete(&change, 2),
+            mail_change_undelete(&change, 2),
+            mail_change_move(&change, 3, 0),
+            many(&change, seen, uids, 2, 100, &res),
+            many(&change, deleted, uids, 2, 100, &res),
+        };
+        for (size_t i = 0; i < sizeof(why) / sizeof(why[0]); i++)
+            CHECK(why[i] && !strcmp(why[i], form ? MAIL_OTHER_STATE : MAIL_OLD_STATE) &&
+                  !mail_change_final(why[i]));
+        CHECK_EQ(fs_mem_calls(FS_MEM_RENAME), renames);
+        CHECK_EQ(fs_mem_get(STATE, is, sizeof(is), &n_is), FS_OK);
+        CHECK(n_is == n_was && !memcmp(is, was, n_was));
+        CHECK_EQ(files_in_cur(), 3u);
+        CHECK(on_card(1, 0) && on_card(2, 0) && on_card(3, IMAP_FLAG_SEEN));
+    }
 }
 
 TEST(a_change_of_many_saves_the_state_once_and_is_pushed) {

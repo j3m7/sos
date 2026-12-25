@@ -366,8 +366,11 @@ static list_job_t *load(shell_t *sh, const char *cmd, const char *account, const
     j->st.cap = n;
     j->st.r = j->recs;
     if (mail_fstate_parse(raw, got, &j->st) != NULL) {
+        // Another version of SOS's: a sync can't help, and its words say what does.
+        const char *other = mail_fstate_refused(raw, got);
         heap_release(HEAP_MAIL, j);
-        shell_eprintf(sh, "%s: the folder's state isn't valid; sync it again\n", cmd);
+        shell_eprintf(sh, "%s: %s\n", cmd,
+                      other ? other : "the folder's state isn't valid; sync it again");
         shell_job_failed(sh);
         return NULL;
     }

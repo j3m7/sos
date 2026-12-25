@@ -18,7 +18,9 @@
 #include "mail/maildir.h"
 
 typedef enum {
-    PH_DIRS, PH_CLEAN, PH_LOAD, PH_EXAMINE, PH_EXAMINE_WAIT, PH_PUSH, PH_PUSH_WAIT, PH_LIST,
+    // The state first, and with none a look at cur/: a folder another version of SOS stored is
+    // refused before anything of it is made, removed or asked of the server.
+    PH_LOAD, PH_LOOK, PH_DIRS, PH_CLEAN, PH_EXAMINE, PH_EXAMINE_WAIT, PH_PUSH, PH_PUSH_WAIT, PH_LIST,
     PH_LIST_WAIT,
     PH_PRUNE, PH_DOWNLOAD, PH_DL_WAIT, PH_RECONCILE, PH_SAVE,
     PH_IX_IDX, PH_IX_NEW, PH_IX_FILL, PH_IX_MERGE,  // the summary index's pass, after the last save
@@ -615,8 +617,9 @@ static bool load_trimmed(mail_sync_t *y, fs_file_t *f) {
     if (err == FS_OK && got != MAIL_STATE_HEADER)
         err = FS_CORRUPT;
     const char *bad = err == FS_OK ? mail_fstate_header(rec, &y->st, &count) : NULL;
-    if (bad && mail_fstate_old(rec, MAIL_STATE_HEADER)) {
-        fail(y, MAIL_OLD_STATE, NULL);
+    const char *other = bad ? mail_fstate_refused(rec, MAIL_STATE_HEADER) : NULL;
+    if (other) {
+        fail(y, other, NULL);
         return false;
     }
     if (!bad && err == FS_OK &&
@@ -671,13 +674,16 @@ static bool load_trimmed(mail_sync_t *y, fs_file_t *f) {
 // The folder's state, or none when it has no state file yet (or a broken one: it starts again,
 // keeping the files it finds, see step_download). Any other error fails the folder: starting
 // again then would save an empty state over one that may hold local changes not yet pushed. So
-// does a state in the form before this one (mail_fstate_old()).
-static bool load_state(mail_sync_t *y) {
+// does a state of another version of SOS (mail_fstate_refused()). *none: there is no state
+// to go by (no file, or a broken one), so cur/ is looked at before anything is made
+// (step_look()).
+static bool load_state(mail_sync_t *y, bool *none) {
     fs_file_t f;                            // where the FIL was
     y->st.n = 0;
     y->st.uidvalidity = 0;
     fs_err_t err = fs_open(&f, y->o.who, y->o.state_file, FS_O_READ);
-    if (err == FS_NOENT || err == FS_NOPATH || err == FS_NOTDIR)
+    *none = err == FS_NOENT || err == FS_NOPATH || err == FS_NOTDIR;
+    if (*none)
         return true;
     if (err != FS_OK) {
         fail(y, "the folder's state can't be read", err_text(err));
@@ -687,6 +693,7 @@ static bool load_state(mail_sync_t *y) {
     if (fs_size(&f) > y->file_cap) {        // more records than the account now keeps
         bool ok = load_trimmed(y, &f);
         fs_close(&f);
+        *none = ok && y->stats.state_broken;
         return ok;
     }
     err = fs_read(&f, y->file, y->file_cap, &got);
@@ -696,14 +703,16 @@ static bool load_state(mail_sync_t *y) {
         return false;
     }
     if (mail_fstate_parse(y->file, got, &y->st) != NULL) {
-        // An older SOS's state is not a broken one: starting again would write over it, with the
-        // changes it holds, and leave its files beside the new ones. Nothing here is touched.
-        if (mail_fstate_old(y->file, got)) {
-            fail(y, MAIL_OLD_STATE, NULL);
+        // Another version's state is not a broken one: starting again would write over it, with
+        // the changes it holds, and leave its files beside the new ones. Nothing here is touched.
+        const char *other = mail_fstate_refused(y->file, got);
+        if (other) {
+            fail(y, other, NULL);
             return false;
         }
         y->st.n = 0;                        // no usable state: the folder starts again
         y->stats.state_broken = got > 0;    // ...and the report says so (#527)
+        *none = true;
     }
     return true;
 }
@@ -793,7 +802,7 @@ bool mail_sync_start(mail_sync_t *y, mail_session_t *s, const mail_sync_opts_t *
         return false;
     }
     mail_session_handler(s, &handler, y);
-    y->phase = PH_DIRS;
+    y->phase = PH_LOAD;
     return true;
 }
 
@@ -869,6 +878,43 @@ static bool send(mail_sync_t *y, imap_cmd_t *c, uint32_t now_ms) {
     return true;
 }
 
+// A folder with no state to go by: one entry of its cur/ per step, up to the first whose name is
+// SOS's. One of the form before #1230 (";2,") is an older SOS's mail whose state is gone:
+// refused like its state would be, with nothing made, removed or fetched, or the messages would
+// be downloaded again beside files nothing ever removes. One of this form is a first sync cut
+// before its first save: it goes on, and adopts them. Other names are someone's own files and
+// are passed by. No cur/ is a folder not synced yet. The entry on its own frame (noinline); the
+// path in the sync's block (no download is open).
+static __attribute__((noinline)) void step_look(mail_sync_t *y) {
+    fs_stat_t fi;
+    uint32_t uid, uv;
+    if (!y->d_open) {
+        fs_err_t err = path(y->dl_tmp, y->o.maildir, "/cur", NULL)
+                           ? fs_opendir(&y->d, y->o.who, y->dl_tmp)
+                           : FS_NAMETOOLONG;
+        if (err == FS_OK)
+            dir_opened(y);
+        else if (err == FS_NOENT || err == FS_NOPATH || err == FS_NOTDIR || err == FS_NAMETOOLONG)
+            y->phase = PH_DIRS;             // (a name too long: step_dirs() says so)
+        else                                // closed: not taken for a folder with no old mail
+            fail(y, "the folder's files can't be looked at", err_text(err));
+        return;
+    }
+    fs_err_t err = fs_readdir_name(&y->d, &fi);
+    if (err != FS_OK) {
+        fail(y, "the folder's files can't be looked at", err_text(err));
+        return;
+    }
+    if (fi.name[0] && mail_maildir_old(fi.name)) {
+        fail(y, MAIL_OLD_STATE, NULL);
+        return;
+    }
+    if (fi.name[0] && !mail_maildir_parse(fi.name, &uid, &uv))
+        return;                             // not SOS's: the next entry
+    dir_shut(y);
+    y->phase = PH_DIRS;
+}
+
 static void step_dirs(mail_sync_t *y) {
     char p[MAIL_SYNC_PATH_MAX];
     static const char *const subs[] = {"/tmp", "/new", "/cur"};
@@ -910,7 +956,7 @@ static void step_clean(mail_sync_t *y) {
         return;
     }
     dir_shut(y);
-    y->phase = PH_LOAD;
+    y->phase = PH_EXAMINE;
 }
 
 static bool pending_any(const mail_sync_t *y) {
@@ -2191,12 +2237,15 @@ static mail_sync_result_t sync_step(mail_sync_t *y, uint32_t now_ms) {
     if (ss == MAIL_S_BUSY)
         return MAIL_SYNC_RUNNING;
     switch (y->phase) {
+    case PH_LOAD: {
+        bool none = false;
+        if (load_state(y, &none))
+            y->phase = none ? PH_LOOK : PH_DIRS;
+        break;
+    }
+    case PH_LOOK: step_look(y); break;
     case PH_DIRS: step_dirs(y); break;
     case PH_CLEAN: step_clean(y); break;
-    case PH_LOAD:
-        if (load_state(y))
-            y->phase = PH_EXAMINE;
-        break;
     case PH_EXAMINE: step_examine(y, now_ms); break;
     case PH_EXAMINE_WAIT: examined(y); break;
     case PH_PUSH: step_push(y, now_ms); break;

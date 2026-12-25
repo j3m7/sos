@@ -10,8 +10,11 @@
 static const char magic[8] = {'S', 'O', 'S', 'M', 'S', 'T', '2', '\n'};
 static const char magic_old[8] = {'S', 'O', 'S', 'M', 'S', 'T', '1', '\n'};
 
-bool mail_fstate_old(const uint8_t *buf, size_t len) {
-    return len >= sizeof(magic_old) && !memcmp(buf, magic_old, sizeof(magic_old));
+const char *mail_fstate_refused(const uint8_t *buf, size_t len) {
+    static const char old[] = MAIL_OLD_STATE, other[] = MAIL_OTHER_STATE;
+    if (len < sizeof(magic) || memcmp(buf, magic, 6) != 0 || !memcmp(buf, magic, sizeof(magic)))
+        return NULL;                        // this form's, or no state file of any form
+    return !memcmp(buf, magic_old, sizeof(magic_old)) ? old : other;
 }
 
 static uint16_t get16(const uint8_t *p) {

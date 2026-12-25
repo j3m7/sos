@@ -1540,10 +1540,54 @@ TEST(an_unreadable_state_fails_the_folder) {
     CHECK_EQ(loaded.n, 3);
 }
 
-// A state in the form before #1230 is an older SOS's mail, not a broken state: the folder fails
-// and is not started again. The state's bytes and the files stay as they are, and the server gets
-// no command that changes anything, whatever the state had waiting and whatever the server has
-// dropped since. The same when the state is larger than the account keeps (the trimmed load).
+// Everything under `dir`, as one number: each entry's path, kind, size and bytes, whatever the
+// order the directory gives them in. `*n` counts the entries.
+static uint64_t tree_sum(const char *dir, unsigned *n) {
+    static uint8_t data[FAKE_IMAP_TEXT_MAX + MAIL_STATE_FILE_MAX];
+    fs_dir_t d;
+    fs_stat_t st;
+    uint64_t sum = 0;
+    if (fs_opendir(&d, &FS_SYSTEM, dir) != FS_OK)
+        return 0;
+    while (fs_readdir(&d, &st) == FS_OK && st.name[0]) {
+        char p[320];
+        snprintf(p, sizeof(p), "%s/%s", dir, st.name);
+        uint64_t h = 1469598103934665603ull;
+        for (const char *c = p; *c; c++)
+            h = (h ^ (uint8_t)*c) * 1099511628211ull;
+        h = (h ^ st.kind) * 1099511628211ull;
+        (*n)++;
+        if (st.kind == FS_KIND_DIR) {
+            h += tree_sum(p, n);
+        } else {
+            size_t got = 0;
+            CHECK(card_read(p, data, sizeof(data), &got));
+            for (size_t i = 0; i < got; i++)
+                h = (h ^ data[i]) * 1099511628211ull;
+            h = (h ^ got) * 1099511628211ull;
+        }
+        sum += h;
+    }
+    fs_closedir(&d);
+    return sum;
+}
+
+// A leftover of a cut download in tmp/ and no new/: what a sync's first steps would remove and
+// make (step_clean, step_dirs), so a folder that is refused must show both as they were.
+static void untidy_folder(void) {
+    char p[160];
+    snprintf(p, sizeof(p), "%s/tmp/batch.part", maildir);
+    CHECK(card_write(p, "half", 4, false));
+    snprintf(p, sizeof(p), "%s/new", maildir);
+    CHECK(card_rm(p));
+}
+
+// A state of another version of SOS is not a broken state: the folder fails and is not started
+// again. The form before #1230 is an older SOS's, any other "SOSMST" another version's. The
+// whole tree stays as it is (the state's bytes, the files, a leftover in tmp/, a missing new/),
+// and the server isn't asked about the folder at all, whatever the state had waiting and
+// whatever the server has dropped since. The same when the state is larger than the account
+// keeps (the trimmed load).
 TEST(an_older_state_fails_the_folder_and_is_left_alone) {
     fresh_card();
     for (uint32_t u = 1; u <= 6; u++)
@@ -1554,27 +1598,134 @@ TEST(an_older_state_fails_the_folder_and_is_left_alone) {
     loaded.r[0].pending = IMAP_FLAG_SEEN | IMAP_FLAG_SEEN << 8;     // a flag change waiting
     loaded.r[1].state = MAIL_REC_DELETE;                            // and a delete
     save_loaded();
-    static uint8_t was[MAIL_STATE_FILE_MAX], is[MAIL_STATE_FILE_MAX];
-    size_t n_was = 0, n_is = 0;
+    static uint8_t was[MAIL_STATE_FILE_MAX];
+    size_t n_was = 0;
     CHECK(card_read(STATE, was, sizeof(was), &n_was));
-    was[6] = '1';                                                   // "SOSMST1\n"
-    CHECK(card_write(STATE, was, n_was, false));
+    untidy_folder();
     drop(3);                                // gone on the server: its file would be removed
     add(7, 0, "new");
-    for (int pass = 0; pass < 2; pass++) {
-        cap = pass ? 4 : 8;                 // 4: fewer than the state holds
+    static const char *const form[] = {"SOSMST1\n", "SOSMST3\n"};
+    static const char *const words[] = {"stored by an older SOS", "another version of SOS"};
+    for (int pass = 0; pass < 4; pass++) {
+        memcpy(was, form[pass / 2], 8);
+        CHECK(card_write(STATE, was, n_was, false));
+        unsigned n_before = 0, n_after = 0;
+        uint64_t before = tree_sum("/var/mail", &n_before);
+        cap = pass % 2 ? 4 : 8;             // 4: fewer than the state holds
         srv.log_len = 0;
         srv.log[0] = '\0';
         CHECK_EQ(sync_once(false), MAIL_SYNC_FAILED);
-        CHECK(strstr(mail_sync_error(y), "stored by an older SOS") != NULL);
-        CHECK(card_read(STATE, is, sizeof(is), &n_is));
-        CHECK(n_is == n_was && !memcmp(is, was, n_was));
+        CHECK(strstr(mail_sync_error(y), words[pass / 2]) != NULL);
+        CHECK(tree_sum("/var/mail", &n_after) == before);
+        CHECK(n_before == n_after && n_before >= 6 + 4);
         CHECK_EQ(files_in_sub("/cur"), 6u);
+        CHECK_EQ(files_in_sub("/tmp"), 1u);
         CHECK(on_card(3, 0) && !on_card(7, 0));
-        CHECK(!strstr(srv.log, "STORE") && !strstr(srv.log, "EXPUNGE") &&
+        CHECK(!strstr(srv.log, "EXAMINE") && !strstr(srv.log, "SELECT") &&
+              !strstr(srv.log, "STORE") && !strstr(srv.log, "EXPUNGE") &&
               !strstr(srv.log, "APPEND") && !strstr(srv.log, "MOVE") && !strstr(srv.log, "COPY"));
     }
     cap = 8;
+}
+
+// The files of cur/, renamed from this form's names to those of before #1230 (";2," for ":2,").
+static unsigned names_as_before(void) {
+    fs_dir_t d;
+    static fs_stat_t st;
+    static char names[16][MAIL_FILE_NAME_MAX + 1];
+    char dir[160], from[224], to[224];
+    unsigned n = 0;
+    snprintf(dir, sizeof(dir), "%s/cur", maildir);
+    if (fs_opendir(&d, &FS_SYSTEM, dir) != FS_OK)
+        return 0;
+    while (n < 16 && fs_readdir(&d, &st) == FS_OK && st.name[0])
+        if (strstr(st.name, ".sos:2,") && strlen(st.name) < sizeof(names[0]))
+            strcpy(names[n++], st.name);
+    fs_closedir(&d);
+    for (unsigned i = 0; i < n; i++) {
+        snprintf(from, sizeof(from), "%s/%s", dir, names[i]);
+        snprintf(to, sizeof(to), "%s/%s", dir, names[i]);
+        *strstr(to, ".sos:2,") = '\0';
+        snprintf(to + strlen(to), sizeof(to) - strlen(to), ".sos;2,%s",
+                 strstr(names[i], ":2,") + 3);
+        CHECK(card_mv(from, to));
+    }
+    return n;
+}
+
+// An older SOS's files whose state is gone (its directory removed, say): still its mail. The
+// folder is refused before anything is made, removed or asked of the server: no state is
+// written, no message fetched again beside files that nothing would ever remove. The look goes
+// past other people's files, one a step.
+TEST(old_names_without_a_state_are_refused_and_left_alone) {
+    fresh_card();
+    for (uint32_t u = 1; u <= 4; u++)
+        add(u, u == 2 ? IMAP_FLAG_SEEN : 0, "m");
+    CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);
+    int plain = last_steps;
+    CHECK_EQ(names_as_before(), 4u);
+    char p[160];
+    for (int pass = 0; pass < 3; pass++) {
+        if (pass == 0) {
+            CHECK(card_rm(STATE));
+            untidy_folder();
+        }
+        if (pass == 1)
+            CHECK(card_write(STATE, "", 0, false));     // a state that is no state: the same
+        if (pass == 2) {
+            CHECK(card_rm(STATE));
+            snprintf(p, sizeof(p), "%s/cur/notes.txt", maildir);
+            CHECK(card_write(p, "mine", 4, false));     // someone's own files among them
+            snprintf(p, sizeof(p), "%s/cur/1700000000.M1P1.host;2,S", maildir);
+            CHECK(card_write(p, "other", 5, false));
+        }
+        unsigned n_before = 0, n_after = 0;
+        uint64_t before = tree_sum("/var/mail", &n_before);
+        srv.log_len = 0;
+        srv.log[0] = '\0';
+        CHECK_EQ(sync_once(false), MAIL_SYNC_FAILED);
+        CHECK(!strcmp(mail_sync_error(y), MAIL_OLD_STATE));
+        CHECK(last_steps < plain);
+        CHECK(tree_sum("/var/mail", &n_after) == before && n_after == n_before);
+        CHECK_EQ(files_in_sub("/tmp"), 1u);
+        CHECK(!strstr(srv.log, "EXAMINE") && !strstr(srv.log, "SELECT") &&
+              !strstr(srv.log, "FETCH"));
+    }
+    CHECK(!exists(STATE));
+}
+
+// This form's files with no state are a first sync cut before its first save (or a state lost):
+// the sync goes on and adopts them. So does a folder with only someone's own files in cur/, a
+// name of another program's with ';' among them: neither is an older SOS's mail.
+TEST(new_names_or_foreign_ones_without_a_state_are_synced) {
+    fresh_card();
+    for (uint32_t u = 1; u <= 4; u++)
+        add(u, 0, "m");
+    CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);
+    CHECK(card_rm(STATE));
+    srv.log_len = 0;
+    CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);
+    CHECK_EQ(mail_sync_stats(y)->downloaded, 0);        // adopted by name
+    CHECK(load() && loaded.n == 4 && records_have_files());
+    CHECK_EQ(files_in_sub("/cur"), 4u);
+
+    fresh_card();
+    add(1, 0, "m");
+    char p[160];
+    CHECK(fs_mkdir(&FS_SYSTEM, "/var/mail/work") == FS_OK);
+    snprintf(p, sizeof(p), "%s/cur", maildir);
+    CHECK(fs_mkdir(&FS_SYSTEM, p) == FS_OK);
+    own_paths(who->uid, "/var/mail/work", p, NULL);
+    snprintf(p, sizeof(p), "%s/cur/notes.txt", maildir);
+    CHECK(card_write(p, "mine", 4, false));
+    snprintf(p, sizeof(p), "%s/cur/1700000000.M1P1.host;2,S", maildir);
+    CHECK(card_write(p, "other", 5, false));
+    snprintf(p, sizeof(p), "%s/cur/1.1000.sos;2,X", maildir);   // no flags SOS ever wrote
+    CHECK(card_write(p, "odd", 3, false));
+    CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);
+    CHECK_EQ(mail_sync_stats(y)->downloaded, 1);
+    CHECK_EQ(files_in_sub("/cur"), 4u);                 // the three left alone, and the message
+    CHECK(on_card(1, 0) && exists(p));
 }
 
 // The sync's open download and the directory it walks hold the files layer (#849); a cancel
@@ -2509,6 +2660,8 @@ int main(int argc, char **argv) {
     RUN(a_changed_card_is_never_written);
     RUN(an_unreadable_state_fails_the_folder);
     RUN(an_older_state_fails_the_folder_and_is_left_alone);
+    RUN(old_names_without_a_state_are_refused_and_left_alone);
+    RUN(new_names_or_foreign_ones_without_a_state_are_synced);
     RUN(a_refused_write_says_the_cards_reason);
     RUN(batches_of_messages);
     RUN(a_batch_is_of_one_kind);

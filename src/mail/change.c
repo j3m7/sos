@@ -27,8 +27,8 @@ static const char NO_SUCH[] = "no such message here";
 static const char NOT_FLAG[] = "not a flag that can be changed";
 static const char RESET[] = "the folder was reset since";
 static const char NOT_DELETED[] = "that message isn't deleted or moved";
-// Not final: the mail of an older SOS is removed by hand, and a kept \Answered mark waits for that.
-static const char OLD[] = MAIL_OLD_STATE;
+// Not final, and not here: the state of another version of SOS (mail_fstate_refused()'s words).
+// Such mail is removed by hand, and a kept \Answered mark waits for that.
 
 bool mail_change_final(const char *why) {
     return why == NOT_SYNCED || why == STATE_BAD || why == NO_SUCH || why == NOT_FLAG ||
@@ -79,8 +79,9 @@ static loaded_t *load(const fs_cred_t *who, const char *state_file, const char *
     fs_err_t err = fs_read(&f, l->raw, (size_t)size, &got);
     fs_close(&f);
     if (err != FS_OK || mail_fstate_parse(l->raw, got, &l->st) != NULL) {
-        // Not read: may pass too. An older SOS's state: not this one's to change.
-        *why = err != FS_OK ? fs_strerror(err) : mail_fstate_old(l->raw, got) ? OLD : STATE_BAD;
+        // Not read: may pass too. Another version's state: not this one's to change.
+        const char *other = err == FS_OK ? mail_fstate_refused(l->raw, got) : NULL;
+        *why = err != FS_OK ? fs_strerror(err) : other ? other : STATE_BAD;
         heap_release(HEAP_MAIL, l);
         return NULL;
     }

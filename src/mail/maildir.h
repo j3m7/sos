@@ -32,8 +32,9 @@ bool mail_maildir_path(const char *maildir, uint32_t uid, uint32_t uv, unsigned 
 // False if it isn't a name mail_maildir_name() makes.
 bool mail_maildir_parse(const char *name, uint32_t *uid, uint32_t *uv);
 
-// The flags (IMAP_FLAG_*) in the info part of a name mail_maildir_parse() accepts; 0 for any
-// other name.
-unsigned mail_maildir_flags(const char *name);
+// Whether `name` is a message file's name as SOS made them before #1230, with ";2," for ":2,".
+// Such a file is an older SOS's mail: nothing here reads, renames or removes it (state.h,
+// mail_fstate_refused(); the sync's look at a folder with no state).
+bool mail_maildir_old(const char *name);
 
 #endif

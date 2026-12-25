@@ -47,15 +47,27 @@ TEST(parse) {
     for (unsigned f = 0; f < 32; f++) {                                 // every name round-trips
         mail_maildir_name(77, 88, f, out, sizeof(out));
         CHECK(mail_maildir_parse(out, &uid, &uv) && uid == 77 && uv == 88);
-        CHECK_EQ(mail_maildir_flags(out), f);
+        CHECK(!mail_maildir_old(out));
     }
-    CHECK_EQ(mail_maildir_flags("1.1.sos:2,SF"), 0);                    // not a name of ours
-    CHECK_EQ(mail_maildir_flags("notes.txt"), 0);
+}
+
+// The names an SOS from before #1230 gave its message files: known, so that they are refused and
+// never taken for someone's own files or for this form's.
+TEST(the_names_before) {
+    CHECK(mail_maildir_old("4392.626565732.sos;2,FS"));
+    CHECK(mail_maildir_old("1.1.sos;2,"));
+    CHECK(mail_maildir_old("4294967295.4294967295.sos;2,DFRST"));
+    CHECK(!mail_maildir_old("1.1.sos:2,S"));                            // this form's
+    CHECK(!mail_maildir_old("1.1.sos;2,SF"));                           // not a name SOS made
+    CHECK(!mail_maildir_old("0.1.sos;2,"));
+    CHECK(!mail_maildir_old("1700000000.M12P0.host;2,S"));              // another program's
+    CHECK(!mail_maildir_old("notes.txt") && !mail_maildir_old(""));
 }
 
 int main(void) {
     RUN(names);
     RUN(parse);
+    RUN(the_names_before);
     printf("%d checks, %d failed\n", test_checks, test_failures);
     return test_failures ? 1 : 0;
 }

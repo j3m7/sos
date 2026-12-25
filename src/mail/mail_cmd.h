@@ -38,17 +38,27 @@ bool mail_ref_for(shell_t *sh, const char *cmd, const char *spec, mail_ref_t *re
 // command that names an account is.
 const char *mail_ref_resolve(const shell_t *sh, const char *spec, mail_ref_t *ref);
 
-// Whether the account's mail on the card was stored by an SOS from before #1230 (message files
-// named ";2,", the state's form before this one, mail/state.h): NULL if not, else the words, which
-// name the two directories to remove; then a sync fetches the mail again. Nothing is converted, and
-// nothing of such a store is read, changed or deleted, nor anything on the server touched for it:
-// every entry point asks first (mail_ref_resolve(), and sos.mail's lookup, script/script_mail.c).
+// Whether the account's mail on the card was stored by another version of SOS: NULL if not, else
+// the words that refuse it. An SOS from before #1230 (message files named ";2,", the state's
+// form before this one, mail/state.h): the words name the two directories to remove; then a sync
+// fetches the mail again. Any other form of state (a later SOS's): the words say so and name
+// nothing to remove. Nothing is converted, and nothing of such a store is read, changed or
+// deleted, nor a connection made for it: every entry point asks first (mail_ref_resolve(), and
+// sos.mail's lookup, script/script_mail.c).
 // It reads the first bytes of the INBOX's state, one open and one read with no memory taken, or
 // without one those of the first state file in the account's state directory: one firmware wrote
-// them all. A state the card won't give is refused too, in the card's words; no state directory
-// is no mail yet. A folder's state met later in the old form (a store put together by hand) is
-// refused where it is read, with MAIL_OLD_STATE.
+// them all. With no state file at all it looks at the first entries of the INBOX's cur/ (32 at
+// most, up to the first name of SOS's): old names with their state directory removed are still
+// an older SOS's mail. An account never synced pays one stat for that. What the card won't give
+// is refused too, in the card's words. A folder met later in another form (a store put together
+// by hand, another folder's files with no state) is refused where it is read, with
+// MAIL_OLD_STATE or MAIL_OTHER_STATE.
+// The words are in one static buffer, which also holds the paths looked at meanwhile: use them
+// before the next call.
 const char *mail_old_store(const mail_ref_t *ref);
+// Whether `why` is one of mail_old_store()'s refusals, as mail_ref_resolve() returns them: then
+// (and for no other refusal of the resolve) the ref was filled in.
+bool mail_old_refusal(const char *why);
 
 // The uid mail takes the shell's accounts to be: its user's (cron's runner is nobody's: none).
 uint16_t mail_caller_uid(const shell_t *sh);

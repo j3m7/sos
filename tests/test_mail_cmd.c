@@ -2533,10 +2533,12 @@ static void state_as_before(const char *path) {
 }
 
 // Whether the last command was refused as an older SOS's mail, with the words that say what to
-// remove, and reached no server.
+// remove (or, `other_words` given, with those), and reached no server.
+static const char *other_words;
 static bool refused_as_old(const char *what) {
-    bool ok = stub_said("its mail was stored by an older SOS and is not read") &&
-              stub_said("rm -r " MAILDIR " " STATEDIR ", then mail sync") &&
+    bool ok = (other_words ? stub_said(other_words) && !stub_said("rm -r")
+                           : stub_said("its mail was stored by an older SOS and is not read") &&
+                             stub_said("rm -r " MAILDIR " " STATEDIR ", then mail sync")) &&
               W.imap_opens == 0 && W.smtp_opens == 0 && W.asked == 0 && W.failed >= 1;
     if (!ok) {
         printf("  %s: failed %u, imap %u, smtp %u, asked %u\n", what, W.failed, W.imap_opens,
@@ -2549,35 +2551,22 @@ static bool refused_as_old(const char *what) {
     return ok;
 }
 
-// An account whose mail an SOS from before #1230 stored (message files named ";2,", the state in
-// its old form), with a flag change and a delete waiting to be sent. Nothing converts it: every
-// command that names the account is refused with the words that say what to remove, whoever types
-// it and cron's runner too. Afterwards every file of the user's mail is what it was, by name and
-// by byte, and neither server was connected to: so no STORE, EXPUNGE, APPEND, MOVE or COPY. Once
-// the two directories are removed by hand, a sync fetches the mail again.
-TEST(the_mail_of_an_older_sos_is_refused_and_left_alone) {
-    world(true);                                    // a sent message's copy would be APPENDed
-    three_messages();
-    CHECK(MAIL("mail", "sync", ACCOUNT));
-    CHECK(MAIL("mail", "flag", ACCOUNT, "1", "flagged"));
-    CHECK(MAIL("mail", "delete", ACCOUNT, "3"));
-    CHECK_EQ(W.failed, 0u);
-    write_file(DRAFTS "/d1", draft);
-    CHECK_EQ(name_as_before(MAILDIR "/cur"), 2u);   // the deleted one's file is gone
-    CHECK_EQ(name_as_before(MAILDIR "/.Sent/cur"), 3u);
-    state_as_before(STATEDIR "/INBOX.state");
-    state_as_before(STATEDIR "/.Sent.state");
+// Every command that names the account, typed by its owner, run by cron for her and typed by
+// root, is refused as another version's mail. Afterwards every file of the user's mail is what it
+// was, by name and by byte, nothing is left in staging, the account is still hers, and neither
+// server was connected to: so no STORE, EXPUNGE, APPEND, MOVE or COPY.
+static void every_command_is_refused_and_nothing_changes(void) {
     tree_t before = {0}, after = {0};
     tree_of(MAIL_TOP, &before);
-    CHECK(before.n > 10);
+    CHECK(before.n > 5);
     W.imap.log_len = 0;
     W.imap.log[0] = '\0';
     W.imap_opens = W.smtp_opens = 0;
+    W.imap.appends = W.smtp.messages = 0;
     W.asked = 0;
     W.out_len = W.err_len = 0;
     W.out[0] = W.err[0] = '\0';
     W.failed = 0;
-
     static const char *const typed[][6] = {
         {"mail", "sync", ACCOUNT},
         {"mail", "sync", ACCOUNT, "Sent"},
@@ -2619,7 +2608,7 @@ TEST(the_mail_of_an_older_sos_is_refused_and_left_alone) {
     CHECK(refused_as_old("owner"));
     W.ssh_root = false;
     CHECK(MAIL("mail", "accounts"));                // names no account: lists them as ever
-    CHECK(stub_said(ACCOUNT) && !stub_said("older SOS"));
+    CHECK(stub_said(ACCOUNT) && !stub_said("older SOS") && !stub_said("another version"));
     CHECK_EQ(W.failed, 0u);
 
     tree_of(MAIL_TOP, &after);
@@ -2632,28 +2621,136 @@ TEST(the_mail_of_an_older_sos_is_refused_and_left_alone) {
     CHECK_EQ(W.imap.log_len, 0u);                   // not one command, so none that changes
     CHECK_EQ(W.imap.appends, 0u);
     CHECK_EQ(W.smtp.messages, 0u);
+    W.out_len = W.err_len = 0;
+    W.out[0] = W.err[0] = '\0';
+    W.failed = 0;
+}
+
+// An account whose mail an SOS from before #1230 stored (message files named ";2,", the state in
+// its old form), with a flag change and a delete waiting to be sent. Nothing converts it: every
+// command that names the account is refused with the words that say what to remove, whoever types
+// it and cron's runner too. Afterwards every file of the user's mail is what it was, by name and
+// by byte, and neither server was connected to: so no STORE, EXPUNGE, APPEND, MOVE or COPY. The
+// same when the INBOX's state is gone (another folder's says it) and when the whole state
+// directory is (the INBOX's files say it). Once the two directories are removed by hand, a sync
+// fetches the mail again.
+TEST(the_mail_of_an_older_sos_is_refused_and_left_alone) {
+    world(true);                                    // a sent message's copy would be APPENDed
+    three_messages();
+    CHECK(MAIL("mail", "sync", ACCOUNT));
+    CHECK(MAIL("mail", "flag", ACCOUNT, "1", "flagged"));
+    CHECK(MAIL("mail", "delete", ACCOUNT, "3"));
+    CHECK_EQ(W.failed, 0u);
+    write_file(DRAFTS "/d1", draft);
+    CHECK_EQ(name_as_before(MAILDIR "/cur"), 2u);   // the deleted one's file is gone
+    CHECK_EQ(name_as_before(MAILDIR "/.Sent/cur"), 3u);
+    state_as_before(STATEDIR "/INBOX.state");
+    state_as_before(STATEDIR "/.Sent.state");
+    other_words = NULL;
+    every_command_is_refused_and_nothing_changes();
 
     // An account whose INBOX has no state (never synced, or its state lost): another folder's
     // state says it.
     CHECK_EQ(fs_remove(&FS_SYSTEM, STATEDIR "/INBOX.state"), FS_OK);
-    W.out_len = W.err_len = 0;
-    W.out[0] = W.err[0] = '\0';
-    W.failed = 0;
-    CHECK(MAIL("mail", "sync", ACCOUNT));
-    CHECK(refused_as_old("sync, by Sent's state"));
-    CHECK(MAIL("mail", "send", ACCOUNT, "d1"));
-    CHECK(refused_as_old("send, by Sent's state"));
-    CHECK_EQ(files_in(MAILDIR "/cur"), 2u);
+    every_command_is_refused_and_nothing_changes();
+
+    // The state directory removed and the Maildir left: the files are still an older SOS's. A
+    // sync would fetch every message again beside them. With someone's own file listed before
+    // them, too.
+    remove_tree(STATEDIR);
+    every_command_is_refused_and_nothing_changes();
+    CHECK(!exists_file(STATEDIR));
+    write_file(MAILDIR "/cur/0notes.txt", "mine");
+    every_command_is_refused_and_nothing_changes();
+    CHECK(!exists_file(STATEDIR));
+    CHECK_EQ(files_in(MAILDIR "/cur"), 3u);
 
     // What the words say to do, done by hand: the two directories go, and a sync fetches the
     // mail again. The draft, in its own directory, is still there.
-    remove_tree(MAILDIR);
-    remove_tree(STATEDIR);
+    remove_tree(MAILDIR);                           // (the state directory went above)
     CHECK(MAIL("mail", "sync", ACCOUNT));
     CHECK(stub_said("INBOX: 3 new") && stub_said("Sent: 3 new"));
     CHECK_EQ(W.failed, 0u);
     CHECK_EQ(name_as_before(MAILDIR "/cur"), 3u);   // three files named ":2,"
     CHECK_EQ(files_in(DRAFTS), 1u);
+    stub_done();
+}
+
+// A state that begins "SOSMST" and is neither this form nor the one before is another version
+// of SOS's (a later one's, most likely). It is not a broken state, which a sync starts again:
+// every command is refused, with words that name nothing to remove, and nothing changes. The
+// change it had waiting is still in it.
+TEST(the_mail_of_another_version_is_refused_and_left_alone) {
+    world(true);
+    three_messages();
+    CHECK(MAIL("mail", "sync", ACCOUNT));
+    CHECK(MAIL("mail", "flag", ACCOUNT, "1", "flagged"));
+    CHECK_EQ(W.failed, 0u);
+    write_file(DRAFTS "/d1", draft);
+    static const char *const states[] = {STATEDIR "/INBOX.state", STATEDIR "/.Sent.state"};
+    for (int i = 0; i < 2; i++) {
+        static uint8_t raw[MAIL_STATE_FILE_MAX];
+        size_t got = 0;
+        CHECK_EQ(fs_mem_get(states[i], raw, sizeof(raw), &got), FS_OK);
+        raw[6] = '3';                               // "SOSMST3\n"
+        CHECK_EQ(fs_mem_put(states[i], raw, got), FS_OK);
+        own_mine(states[i]);
+    }
+    other_words = "its mail was stored by another version of SOS and is not read by this one "
+                  "(man mail)";
+    every_command_is_refused_and_nothing_changes();
+    CHECK_EQ(fs_remove(&FS_SYSTEM, STATEDIR "/INBOX.state"), FS_OK);    // Sent's says it too
+    every_command_is_refused_and_nothing_changes();
+    other_words = NULL;
+    stub_done();
+}
+
+// A store that is this form's in its INBOX and an older SOS's in another folder (put together by
+// hand): the account's commands run, and that folder alone is refused, by its state or, with
+// its state gone, by its files. Nothing of it changes: no state is made for it, no directory, and
+// no message of it is fetched again.
+TEST(a_folder_of_an_older_sos_in_a_store_of_this_form_is_refused_alone) {
+    world(true);
+    three_messages();
+    CHECK(MAIL("mail", "sync", ACCOUNT));
+    CHECK_EQ(W.failed, 0u);
+    CHECK_EQ(name_as_before(MAILDIR "/.Sent/cur"), 3u);
+    for (int pass = 0; pass < 2; pass++) {
+        if (pass == 0)
+            state_as_before(STATEDIR "/.Sent.state");
+        else
+            CHECK_EQ(fs_remove(&FS_SYSTEM, STATEDIR "/.Sent.state"), FS_OK);
+        write_file(MAILDIR "/.Sent/tmp/batch.part", "half");    // a sync would remove it
+        tree_t before = {0}, after = {0};
+        tree_of(MAILDIR "/.Sent", &before);
+        W.imap.log_len = 0;
+        W.imap.log[0] = '\0';
+        W.out_len = W.err_len = 0;
+        W.out[0] = W.err[0] = '\0';
+        W.failed = 0;
+        CHECK(MAIL("mail", "sync", ACCOUNT));
+        CHECK(stub_said("Sent: the folder was stored by an older SOS and is not read: remove the "
+                        "account's mail and state directories (man mail), then mail sync"));
+        CHECK(stub_said("INBOX: "));                // the INBOX is synced as ever
+        CHECK(W.failed >= 1);
+        unsigned opened = 0;                        // the folders the server was asked to open
+        for (const char *at = W.imap.log; (at = strstr(at, "EXAMINE")) != NULL; at++)
+            opened++;
+        for (const char *at = W.imap.log; (at = strstr(at, "SELECT")) != NULL; at++)
+            opened++;
+        CHECK_EQ(opened, 1u);                       // the INBOX, and not Sent
+        if (pass == 0) {                            // its list says the same, not "sync it again"
+            W.out_len = W.err_len = 0;
+            W.out[0] = W.err[0] = '\0';
+            CHECK(MAIL("mail", "list", ACCOUNT, "Sent"));
+            CHECK(stub_said("mail list: the folder was stored by an older SOS and is not read"));
+            CHECK(!stub_said("sync it again"));
+        }
+        tree_of(MAILDIR "/.Sent", &after);
+        CHECK(after.n == before.n && after.sum == before.sum);
+        CHECK_EQ(files_in(MAILDIR "/.Sent/cur"), 3u);
+        CHECK(pass == 0 || !exists_file(STATEDIR "/.Sent.state"));
+    }
     stub_done();
 }
 
@@ -5082,6 +5179,8 @@ TEST_MAIN(
     FREED(RUN(root_names_any_account_and_sees_them_all));
     FREED(RUN(a_scheduled_mail_command_is_its_users));
     FREED(RUN(the_mail_of_an_older_sos_is_refused_and_left_alone));
+    FREED(RUN(the_mail_of_another_version_is_refused_and_left_alone));
+    FREED(RUN(a_folder_of_an_older_sos_in_a_store_of_this_form_is_refused_alone));
     FREED(RUN(a_store_in_the_old_shape_is_refused_in_both_forms));
     FREED(RUN(mail_owner_gives_an_account_and_its_mail_to_another_user));
     FREED(RUN(mail_owner_is_roots_and_refuses_what_it_cannot_do));

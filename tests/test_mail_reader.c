@@ -1242,6 +1242,29 @@ TEST(the_mail_of_an_older_sos_is_not_opened) {
     CHECK(exists(msg_path(1, 0, path, sizeof(path))) && exists(msg_path(2, 0, path, sizeof(path))));
 }
 
+static void other_folder(const char *mapped, unsigned n, unsigned seen);
+
+// A folder whose state is another version of SOS's, in a store that is otherwise this form's:
+// its list is empty and says so, in a line that fits; not "sync it again", which can't help.
+TEST(a_folder_of_another_version_says_so_in_its_empty_list) {
+    fresh();
+    folder(2);
+    other_folder(".Lists", 2, 0);
+    static uint8_t raw[MAIL_STATE_FILE_MAX];
+    size_t n = 0;
+    CHECK_EQ(fs_mem_get("/var/mail/1000/_state/work/.Lists.state", raw, sizeof(raw), &n), FS_OK);
+    for (int form = 0; form < 2; form++) {
+        raw[6] = form ? '3' : '1';
+        CHECK_EQ(put_mine("/var/mail/1000/_state/work/.Lists.state", raw, n), FS_OK);
+        run_mail("mail open work Lists");
+        CHECK(shell_raw_mode(&sh));
+        CHECK(row_with("stored by another version of SOS and not read by this one: man mail") >= 0);
+        CHECK(row_with("sync it again") < 0);
+        keys("q");
+        nothing_left();
+    }
+}
+
 TEST(mail_with_no_account_or_a_broken_one_says_so) {
     fresh();
     n_accounts = 0;
@@ -5015,6 +5038,7 @@ TEST_MAIN(
     RUN(a_folder_without_messages_says_why_and_still_opens);
     RUN(mail_open_names_the_account_and_the_folder_and_refuses_what_it_cannot_open);
     RUN(the_mail_of_an_older_sos_is_not_opened);
+    RUN(a_folder_of_another_version_says_so_in_its_empty_list);
     RUN(mail_with_no_account_or_a_broken_one_says_so);
     RUN(mail_refuses_without_a_card_and_when_the_memory_is_short);
     RUN(several_accounts_show_their_list_first_and_enter_opens_one);

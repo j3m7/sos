@@ -162,6 +162,9 @@ static const char *read_header(place_t *p, uint32_t uidvalidity, mail_fstate_t *
     fs_err_t e = fs_read(&p->f, p->piece, MAIL_STATE_HEADER, &got);
     if (e != FS_OK)
         return fs_strerror(e);
+    const char *other = mail_fstate_refused(p->piece, got);
+    if (other)
+        return other;                       // another version of SOS's: not read (state.h)
     if (got != MAIL_STATE_HEADER || mail_fstate_header(p->piece, st, count) ||
         fs_size(&p->f) != MAIL_STATE_HEADER + (uint64_t)*count * MAIL_STATE_RECORD)
         return STATE_BAD;
