@@ -39,8 +39,10 @@ bool core1_mpu_plan(core1_regions_t *t, const void *stack, size_t stack_len, con
         sram[ns++] = arena;
     else
         psram[np++] = arena;
-    core1_span_t statics = span(__core1_statics_start,
-                                (uintptr_t)__core1_statics_end - (uintptr_t)__core1_statics_start);
+    // Core 1's statics, and before them what privileged code on core 1 keeps: a task under this
+    // plan runs with privilege, and its sleep and its tick write there.
+    core1_span_t statics = span(__core1_priv_start,
+                                (uintptr_t)__core1_statics_end - (uintptr_t)__core1_priv_start);
     // Vectors, code that runs from RAM, .data and .bss; then the heap and core 0's stack.
     core1_regions_add(t, (core1_span_t){SRAM_BASE, statics.start}, CORE1_MAY_RUN);
     core1_regions_except(t, (core1_span_t){statics.end, SRAM_END}, 0, sram, ns);

@@ -130,6 +130,8 @@ void shell_ask_eof(shell_t *sh, const char *prompt, shell_answer_fn answer, void
     ask.fn = answer;
     ask.arg = arg;
 }
+bool shell_has_terminal(shell_t *sh) { (void)sh; return true; }
+void shell_ask_here(shell_t *sh) { (void)sh; }
 void shell_ask_complete_chars(shell_t *sh, shell_ask_complete_fn complete, const char *chars) {
     (void)sh, (void)chars;
     ask.tab = complete;
@@ -248,6 +250,7 @@ void stub_screen_size(int rows, int cols) {
         fs.ops->resize(fs.self, rows, cols);
 }
 
+bool stub_shell_job(void) { return job.fn; }
 bool stub_shell_step(void) {
     if (fs.ops)
         return screen_step();

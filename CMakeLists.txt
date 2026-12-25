@@ -437,6 +437,8 @@ set(SOS_SOURCES
     src/net/rxpool.c
     src/net/net_check.c
     src/net/wifi_pick.c
+    src/net/dhcp_again.c
+    src/net/wifi_addrask.c
     src/net/wifi_keywait.c
     src/net/wifi_psk.c
     src/net/wifi_names.c
@@ -599,6 +601,7 @@ set(SOS_SOURCES_LUA
     src/lua/lua_input.c
     src/lua/lua_screen.c
     src/script/script_screen_view.c
+    src/edit/taskscreen.c
     src/lua/lua_json.c
     src/lua/lua_la.c            # sos.la
     src/lua/lua_sandbox.c
@@ -672,6 +675,8 @@ set(SOS_SOURCES_HTTPD
     src/httpd/httpd_conn.c
     src/httpd/httpd_file.c
     src/httpd/httpd_host.c
+    src/httpd/httpd_list.c
+    src/httpd/httpd_page.c
     src/httpd/httpd_path.c
     src/httpd/httpd_rules.c
     src/httpd/httpd_tcp.c
@@ -724,7 +729,7 @@ if (SOS_HAVE_FILES)
     list(APPEND SOS_SOURCES ${SOS_SOURCES_FILES})
     if (SOS_FEATURE_LUA)
         list(APPEND SOS_SOURCES src/script/script_held.c     # a script's open file or directory
-            src/lua/lua_file.c)
+            src/lua/lua_file.c src/lua/lua_lfs.c)
     endif()
     if (SOS_FEATURE_LUA OR SOS_FEATURE_PYTHON)
         list(APPEND SOS_SOURCES src/script/script_files.c)   # the files a script keeps open

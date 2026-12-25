@@ -3028,12 +3028,28 @@ Plus 2 W, 208 on the Pico 2 W; no SRAM.
 - **The write commands.** The card driver sends a write of one sector as a command of its
   own and ends the open multi-block write for it, so a ragged piece stays three commands.
   With a changed rule in the driver (one sector goes on in, and opens, a multi-block write)
-  the first row above was 3.7 s and `gunzip` 3.5 s in the same run. That is a change in
-  `lib/sdcard` with its own risk; it is being tried on more cards and is not on `main`.
+  the first row above was 3.7 s and `gunzip` 3.5 s in the same run. That was tried on a
+  second make of card, where it changed nothing (1.75 s with and without it): the gain is
+  the slow old card's. It would be a change in `lib/sdcard` with its own risk, and it
+  was dropped.
 - **Whole pieces are still twice as fast.** The sector two ragged pieces share is written
   twice whatever the rule. A writer of much data that can fill its buffer before writing
-  should: `fetch`, `sos.http` and `io.open` do; the codec writers (`gunzip`, `gzip`,
-  `tar`, `unzip`) don't yet.
+  should: `fetch`, `sos.http`, `io.open`, `gunzip`, `gzip`, `unzip` and `tar` do
+  (`docs/design/archives.md`).
+  What that gave the archive commands, on a Pico 2 W with a 64 GB card (one tree with a
+  1.38 MB text file and six smaller ones, two runs each, seconds before and with):
+
+  | Command | Before | Whole pieces |
+  |---|---|---|
+  | `gunzip` of the 1.38 MB file | 4.24, 4.49 | 2.60, 2.54 |
+  | `unzip` | 5.72, 6.66 | 3.52, 3.52 |
+  | `tar xzf` | 5.55, 5.56 | 3.50, 3.54 |
+  | `tar xf` (plain) | 4.78, 4.74 | 4.33, 4.65 |
+  | `tar czf` | 5.69, 5.71 | 4.86, 4.86 |
+  | `tar cf` (plain) | 3.41, 3.38 | 2.99, 2.98 |
+
+  A plain archive gains least: its files' data was already written in whole sectors, only
+  not at the blocks' edges.
 - **Small writes.** A write of less than a sector rewrites that sector each time. Only a
   buffer in the writer changes that.
 

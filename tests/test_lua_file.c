@@ -13,11 +13,14 @@
 #include "lua.h"
 #include "lualib.h"
 
+#include "files/path.h"
 #include "fs/fs_mem.h"
 #include "lua/lua_file.h"
+#include "lua/lua_lfs.h"
 #include "lua/lua_os.h"
 #include "script/script_core1.h"
 #include "script/script_files.h"
+#include "script/script_held.h"
 
 #include "holds_count.h"
 #include "test.h"
@@ -44,6 +47,29 @@ bool script_path_to(char to[SCRIPT_REQ_PATH_MAX], const char *p) {
     return n > 0 && n < SCRIPT_REQ_PATH_MAX;
 }
 
+static script_held_t held;
+static unsigned lists, list_fails_at;           // pages asked for; the one that fails (0: none)
+
+script_result_t script_list(const char *path, uint64_t *place, uint32_t *id, const uint8_t **data, uint32_t *len,
+                            int64_t *count) {
+    if (++asked == stop_at)
+        stop = true;
+    char whole[SCRIPT_REQ_PATH_MAX];
+    CHECK(path_resolve("/", path, whole, sizeof(whole)));       // as serve_list(), script_host.c
+    held.who = &ANN;
+    int r = ++lists == list_fails_at ? FS_IO : script_held_list(&held, whole, place, id, 0, 0, payload,
+                                                              sizeof(payload), len, count);
+    why = r == SCRIPT_HELD_FILE_CHANGED ? "changed" : r ? fs_strerror((fs_err_t)r) : NULL;
+    *data = payload;
+    return r ? SCRIPT_FAILED : SCRIPT_OK;
+}
+
+void script_list_close(const char *path) {
+    char whole[SCRIPT_REQ_PATH_MAX];
+    if (held.kind == SCRIPT_HELD_DIR && path_resolve("/", path, whole, sizeof(whole)) && !strcmp(held.path, whole))
+        script_held_release(&held);
+}
+
 script_result_t script_call(const script_call_t *c, const void *data, size_t len, int32_t *value,
                             const uint8_t **got, uint32_t *got_len) {
     CHECK(len <= SCRIPT_REQ_DATA && c->number < sizeof(calls) / sizeof(calls[0]));
@@ -52,6 +78,7 @@ script_result_t script_call(const script_call_t *c, const void *data, size_t len
         stop = true;
     if (asked == leave_at)
         ANN.uid = ANN.gid = 1001;
+    script_held_release(&held);                 // as held_before(), script_host.c
     if (data != payload)
         memcpy(payload, data, len);
     openfiles_req_t q = {.number = c->number, .len = (uint32_t)len};
@@ -105,6 +132,49 @@ static void stopped_check(lua_State *L) {
         luaL_error(L, "interrupted");
 }
 
+static const char *piped[4], *typed[4];         // what comes in, a piece at a time
+static unsigned piped_at, typed_at;
+static const char REFUSED[] = "";
+static bool input_fails;
+
+script_result_t script_stdin(uint32_t want, const uint8_t **data, uint32_t *len) {
+    why = "input failed";
+    *len = 0;
+    if (input_fails)
+        return SCRIPT_FAILED;
+    const char *s = piped[piped_at] ? piped[piped_at++] : "";
+    CHECK(strlen(s) <= want);
+    *len = (uint32_t)strlen(s);
+    memcpy(payload, s, *len);
+    *data = payload;
+    return SCRIPT_OK;
+}
+
+script_result_t script_ask_here(const char **line, size_t *len) {
+    *line = NULL;
+    *len = 0;
+    if (!typed[0])
+        return SCRIPT_FAILED;                   // nobody to ask
+    CHECK(typed_at < 4);
+    const char *s = typed[typed_at++];
+    if (s == REFUSED)
+        return SCRIPT_FAILED;
+    if (s) {
+        *len = strlen(s);
+        memcpy(payload, s, *len);
+        *line = (const char *)payload;
+    }
+    return SCRIPT_OK;
+}
+
+void script_print(const char *s, size_t len) {
+    if (len < sizeof(out) - out_len) {
+        memcpy(out + out_len, s, len);
+        out_len += len;
+        out[out_len] = '\0';
+    }
+}
+
 static int64_t clock_now;                      // 0: not set
 static uint32_t chance;
 static int left_with;
@@ -114,6 +184,14 @@ script_result_t script_random(void *to, size_t len) { memcpy(to, &chance, len); 
 
 static int leave(lua_State *L, int status) { left_with = status; return luaL_error(L, "left"); }
 static uint64_t ran_us(void) { return 1500000; }
+
+static const char *late;                        // a file somebody else makes meanwhile
+
+static int l_late(lua_State *L) {
+    (void)L;
+    CHECK_EQ(fs_mem_put(late, "", 0), FS_OK);
+    return 0;
+}
 
 static int libraries(lua_State *L) {
     static const lua_os_ops_t os = {stopped_check, leave, ran_us};
@@ -125,7 +203,9 @@ static int libraries(lua_State *L) {
     luaL_requiref(L, LUA_MATHLIBNAME, luaopen_math, 1);
     lua_file_push(L, stopped_check);
     lua_setglobal(L, "io");
+    luaL_requiref(L, "lfs", lua_lfs_open, 1);
     lua_register(L, "print", l_print);
+    lua_register(L, "late", l_late);
     return 0;
 }
 
@@ -135,7 +215,7 @@ static unsigned left_open;                      // files core 0 closed after the
 static bool run(const char *src) {
     out_len = 0;
     out[0] = err[0] = '\0';
-    used = most = left_open = asked = wrote = uneven = 0;
+    used = most = left_open = asked = wrote = uneven = lists = 0;
     stop = false;
     memset(calls, 0, sizeof(calls));
     lua_State *L = lua_newstate(take, NULL, 1);
@@ -152,6 +232,7 @@ static bool run(const char *src) {
     }
     lua_close(L);
     CHECK_EQ(used, 0);
+    script_held_release(&held);
     const char *bad;
     while (script_files_close_one(&bad))
         left_open++;
@@ -226,13 +307,12 @@ TEST(refusals) {
     FAILS("io.open('a', 'rw')", "invalid mode");
     FAILS("io.open('a', '')", "invalid mode");
     FAILS("io.open('a\\0b')", "NUL");
-    FAILS("io.open('a'):read('n')", "tonumber()");
     FAILS("io.open('a'):read('x')", "invalid format");
     FAILS("io.open('a'):read(-1)", "negative");
     FAILS("local f = io.open('a') f:close() f:read()", "closed file");
     FAILS("local f = io.open('a') local n = f:lines() f:close() n()", "already closed");
     FAILS("io.open('a').read({})", "io.file expected");
-    PRINTS("local n = 0 for k in pairs(io) do n = n + 1 end print(n, io.popen, io.lines)", "1 nil nil\n");
+    PRINTS("local n = 0 for k in pairs(io) do n = n + 1 end print(n, io.popen, io.tmpfile)", "12 nil nil\n");
     PRINTS("print(select(3, io.open(('p'):rep(300))))", "36\n");
 }
 
@@ -340,11 +420,22 @@ TEST(ends) {
     "    if R(12) == 1 and last ~= 'r' then f:flush() end end f:close() end " \
     "local f = io.open(name) note(f:read('a')) f:close() return sum"
 
-static lua_Integer by_chance(lua_CFunction open_io, const char *name, int seed) {
+// Numbers, good and bad ones run together, and what each leaves for the next read.
+#define NUMBERS "local io, name, seed = ... math.randomseed(seed) local R = math.random local sum = 0 " \
+    "local parts = {'0', '1', '12', '0x', '0X1f', '.', '.5', 'e', 'e5', 'E-3', 'p4', '-', '+', ' ', '\\n', '\\t ', 'a', 'f', 'nan', 'inf', " \
+    "  '9223372036854775807', '9223372036854775808', ('7'):rep(150), '1e400', 'x', ','} " \
+    "local f = assert(io.open(name, 'w')) for i = 1, 400 do f:write(parts[R(#parts)]) end f:close() f = io.open(name) " \
+    "for i = 1, 2000 do local v = f:read('n') local rest = f:read(R(0, 1)) " \
+    "  local s = tostring(v) .. math.type(v or 0) .. tostring(rest) " \
+    "  for k = 1, #s do sum = (sum * 31 + s:byte(k)) % 1000003 end if not rest then break end end f:close() " \
+    "f = io.open(name, 'w') f:write('3 4.5 x') f:close() local n = 0 " \
+    "for a, b in io.lines(name, 'n', 'n') do n = n + a + (b or 0) end assert(n == 7.5) return sum"
+
+static lua_Integer by_chance(lua_CFunction open_io, const char *name, int seed, const char *script) {
     lua_State *L = lua_newstate(take, NULL, 1);
     lua_pushcfunction(L, libraries);
     CHECK_EQ(lua_pcall(L, 0, 0, 0), LUA_OK);
-    if (luaL_loadstring(L, CHANCE) != LUA_OK)
+    if (luaL_loadstring(L, script) != LUA_OK)
         printf("%s\n", lua_tostring(L, -1));
     if (open_io)
         luaL_requiref(L, "own", open_io, 0);
@@ -374,13 +465,79 @@ TEST(as_luas_own) {
     for (int seed = 1; seed <= 25; seed++) {
         setup();
         limit = 4096 * 1024;
-        lua_Integer own = by_chance(luaopen_io, name, seed), ours = by_chance(NULL, "/home/a", seed);
+        lua_Integer own = by_chance(luaopen_io, name, seed, CHANCE), ours = by_chance(NULL, "/home/a", seed, CHANCE);
         if (own != ours)
             printf("seed %d\n", seed);
         CHECK_EQ(ours, own);
     }
+    for (int seed = 1; seed <= 100; seed++) {
+        setup();
+        limit = 4096 * 1024;
+        lua_Integer own = by_chance(luaopen_io, name, seed, NUMBERS), ours = by_chance(NULL, "/home/a", seed, NUMBERS);
+        if (own != ours)
+            printf("numbers, seed %d\n", seed);
+        CHECK_EQ(ours, own);
+    }
     unlink(name);
     limit = 128 * 1024;
+}
+
+static void comes_in(const char *const from_pipe[4], const char *const from_person[4]) {
+    memset(piped, 0, sizeof(piped));
+    memset(typed, 0, sizeof(typed));
+    if (from_pipe)
+        memcpy(piped, from_pipe, sizeof(piped));
+    if (from_person)
+        memcpy(typed, from_person, sizeof(typed));
+    piped_at = typed_at = 0;
+    input_fails = false;
+}
+#define L4(...) (const char *const[4]){__VA_ARGS__}
+
+TEST(streams) {
+    setup();
+    comes_in(L4("one\ntw", "o\n3 rest", "\nend"), L4("never"));
+    PRINTS("print(io.read(), io.read('L'), io.read('n'), io.read(2), io.read(0)) print(io.read('a')) print(io.read('a'), io.read())",
+           "one two\n 3  r \nest\nend\n nil\n");
+    CHECK_EQ(typed_at, 0);                      // nobody is asked after a pipe
+    comes_in(L4("a\nb\n"), NULL);
+    PRINTS("for l in io.lines() do io.write('[', l, ']') end print(io.read())", "[a][b]nil\n");
+    comes_in(NULL, L4("ann", "", "42 x"));
+    PRINTS("print(io.read()) print(#io.read()) print(io.read('n', 'l')) print(io.read(), io.stdin:read())",
+           "ann\n0\n42  x\nnil nil\n");
+    CHECK_EQ(typed_at, 4);                      // the end is not asked for twice
+    comes_in(NULL, L4(REFUSED, "later"));
+    PRINTS("print(io.read()) print(io.read())", "nil\nlater\n");     // a refusal is not the end
+    PRINTS("print(io.stdin, io.stdout, io.stderr) io.write('x') io.flush() io.output('fl') io.write('kept') io.flush() "
+           "print(io.close(), io.open('fl'):read('a')) print(io.input())",
+           "file (stdin) file (stdout) file (stdout)\nxtrue kept\nfile (stdin)\n");
+    FAILS("io.close(nil)", "bad argument #1");
+    FAILS("io.lines('none')", ":1: none: no such file");
+    comes_in(NULL, NULL);
+    PRINTS("print(io.read(), io.read('a'), io.read(5))", "nil  nil\n");
+    comes_in(NULL, NULL);
+    input_fails = true;
+    PRINTS("print(io.read())", "nil stdin: input failed 5\n");
+    FAILS("for l in io.lines() do end", "input failed");
+    comes_in(NULL, NULL);
+    PRINTS("io.write('a', 1, 2.5) io.stdout:write('b'):write('c\\n') io.stderr:write('e\\n') io.stdout:flush() "
+           "print(io.stdout:setvbuf('no'), io.type(io.stdout), io.type(5))", "a12.5bc\ne\ntrue file nil\n");
+    FAILS("io.write({})", "bad argument #1");
+    FAILS("io.read('x')", "bad argument #1");
+    PRINTS("print(io.stdin:close()) print(io.stdout:read()) print(io.stdin:write('x')) print((io.stdin:seek())) "
+           "do local f <close> = io.stdin end print(io.type(io.stdin))",
+           "nil cannot close standard file\nnil stdout: not open for reading 9\nnil stdin: not open for writing 9\nnil\nfile\n");
+    // Another file as the input or the output.
+    PRINTS("io.output('a') io.write('x\\ny\\n') io.close() print(io.type(io.output())) print(pcall(io.write, 'z')) "
+           "io.output(io.stdout) io.input('a') print(io.read(), io.read(), io.read()) io.close(io.input()) print(pcall(io.read))",
+           "closed file\nfalse default output file is closed\nx y nil\nfalse default input file is closed\n");
+    PRINTS("for l in io.lines('a') do io.write(l, ';') end local f for l, x in io.lines('a', 1, 1) do io.write(l) end "
+           "local n, _, _, h = io.lines('a') print(io.type(h)) while n() do end print(io.type(h), pcall(n))",
+           "x;y;xyfile\nclosed file false file is already closed\n");
+    PRINTS("for i = 1, 20 do for l in io.lines('a') do break end end print('closed each time')", "closed each time\n");
+    FAILS("io.lines('none')", "none: no such file");
+    FAILS("io.input('none')", "none: no such file");
+    PRINTS("print(io.popen, io.tmpfile)", "nil nil\n");
 }
 
 TEST(os_files) {
@@ -412,6 +569,101 @@ TEST(os_files) {
     leave_at = 0;
     ANN.uid = ANN.gid = 1000;
     HAS("/home/a", "new");
+}
+
+// Run with LuaFileSystem 1.9.0 on Linux it prints the same, but for the errors' words (tests/lfs_same.lua).
+TEST(lfs_as_the_library) {
+    static char script[8192];
+    FILE *f = fopen(LFS_SCRIPT, "r");
+    CHECK(f != NULL);
+    size_t n = f ? fread(script, 1, sizeof(script) - 1, f) : 0;
+    if (f)
+        fclose(f);
+    script[n] = '\0';
+    CHECK(n > 0 && n < sizeof(script) - 1);
+    setup();
+    PRINTS(script,
+           "true\ntrue\nnil string 17\nnil string 2\n"
+           ". .. a b.txt sub\n"
+           "file 5 rw-r--r-- 1 true\ndirectory rwxr-xr-x\ntrue file\n"
+           "nil cannot obtain information from file 'none' 2\nnil 20\nnil 2\n"
+           "invalid attribute name 'nosuch'\ninvalid attribute name '7'\n"
+           "cannot open none\ncannot open b.txt\n"
+           "function userdata nil true\n. .. true\nclosed directory\nclosed directory\n"
+           "nil string 39\nnil string 20\nnil string 2\n"
+           "a a/x a/x/y a/x/y/z a/x/y/z/file b.txt sub\n"
+           "file nil could not obtain link target 22\ntrue\nnil\n");
+}
+
+TEST(lfs_here) {
+    setup();
+    PRINTS("print(lfs.currentdir()) print(lfs.link, lfs.lock, lfs.touch, lfs.chdir)", "/home\nnil nil nil nil\n");
+    PRINTS("print(lfs.mkdir('')) print(lfs.attributes('')) print(pcall(lfs.dir, '')) print(os.remove(''))",
+           "nil no such file 2\nnil cannot obtain information from file '': no such file 2\nfalse cannot open : no such file\n"
+           "nil : no such file 2\n");
+    PRINTS("print((select(3, lfs.mkdir(('x'):rep(300)))))", "36\n");
+    FAILS("lfs.dir('a\\0b')", "NUL byte");
+    PRINTS("print(lfs.attributes('/', 'mode'))", "directory\n");
+    // Many pages, in the memory of one, removed while they are given; each name once.
+    for (int i = 0; i < 900; i++) {
+        char path[80];
+        snprintf(path, sizeof(path), "/home/a-name-of-some-length-%04d", i);
+        give(path, "");
+    }
+    limit = 60 * 1024;
+    PRINTS("local n = 0 for f in lfs.dir('.') do n = n + 1 end print(n)", "902\n");
+    CHECK(lists > 5);
+    PRINTS("local n = 0 for f in lfs.dir('.') do if #f > 2 then n = n + 1 assert(os.remove(f)) end end print(n) "
+           "for f in lfs.dir('.') do print(f) end", "900\n.\n..\n");
+    limit = 128 * 1024;
+    // A directory that was left is in nobody's way, closed or not.
+    PRINTS("lfs.mkdir('d') local _, d = lfs.dir('d') print(d:next()) print(lfs.rmdir('d')) "
+           "lfs.mkdir('d') for f in lfs.dir('d') do break end print(lfs.rmdir('d'))", ".\ntrue\ntrue\n");
+    for (int i = 0; i < 300; i++) {
+        char path[80];
+        snprintf(path, sizeof(path), "/home/a-name-of-some-length-%04d", i);
+        give(path, "");
+    }
+    // Cut short is said, not taken for the end; and it stays ended.
+    list_fails_at = 2;
+    PRINTS("local it, d = lfs.dir('.') local ok, why repeat ok, why = pcall(it, d) until not ok print(why) print(pcall(it, d))",
+           "cannot read /home/.: the card failed a read or write (sd shows the counts)\nfalse bad argument #1 to '?' (closed directory)\n");
+    list_fails_at = 0;
+    stop_at = 2;
+    FAILS("for f in lfs.dir('.') do end", "interrupted");
+    stop_at = 0;
+    CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/home", 0700), FS_OK);
+    leave_at = 1;
+    CHECK(run("print((select(3, lfs.attributes('x')))) print(pcall(lfs.dir, '.'))"));
+    CHECK(strstr(out, "13\nfalse") != NULL);
+    leave_at = 0;
+    ANN.uid = ANN.gid = 1000;
+    // An empty directory is looked at again by the next listing.
+    PRINTS("lfs.mkdir('q') for f in lfs.dir('q') do end", "");
+    late = "/home/q/new";
+    PRINTS("for f in lfs.dir('q') do end late() for f in lfs.dir('q') do print(f) end", ".\n..\nnew\n");
+    // Memory that runs out at any place, and the loop gone on with after it: each name once, all of them.
+    setup();
+    for (int i = 0; i < 400; i++) {
+        char path[80];
+        snprintf(path, sizeof(path), "/home/%0*d", i % 7 == 0 || i > 200 ? 40 : 4, i);
+        give(path, "");
+    }
+    unsigned ran_out = 0;
+    for (limit = 24 * 1024; limit < 60 * 1024; limit += 128) {
+        if (run("local it, d = lfs.dir('.') local n, sum, failed = 0, 0, 0 while true do "
+                "local ok, f = pcall(it, d) if not ok then assert(f == 'not enough memory') failed = failed + 1 keep = nil assert(failed < 9) "
+                "elseif not f then break elseif f ~= '.' and f ~= '..' then n = n + 1 sum = sum + tonumber(f) "
+                "if n == 1 then keep = {} pcall(function() while true do keep[#keep + 1] = ('k'):rep(500) .. #keep end end) "
+                "keep[#keep] = nil end end end print(n, sum, failed > 0)")) {
+            CHECK(!strncmp(out, "400 79800 ", 10));
+            ran_out += strstr(out, "true") != NULL;
+        } else if (!strstr(err, "not enough memory")) {
+            CHECK(limit < 28 * 1024 && strstr(err, "assertion failed"));       // too little for any page
+        }
+    }
+    CHECK(ran_out > 20);
+    limit = 128 * 1024;
 }
 
 TEST(os_rest) {
@@ -531,6 +783,7 @@ TEST(memory_runs_out) {
     limit = 128 * 1024;
 }
 
-TEST_MAIN(RUN(write_and_read); RUN(refusals); RUN(mixed); RUN(buffer); RUN(pieces); RUN(ends); RUN(as_luas_own); RUN(os_files); RUN(os_rest);
+TEST_MAIN(RUN(write_and_read); RUN(refusals); RUN(mixed); RUN(buffer); RUN(pieces); RUN(ends); RUN(as_luas_own); RUN(streams); RUN(os_files); RUN(os_rest);
+          RUN(lfs_as_the_library); RUN(lfs_here);
           RUN(forgotten); RUN(card_troubles);
           RUN(rights_change); RUN(stopped); RUN(memory_runs_out);)

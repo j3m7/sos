@@ -18,7 +18,8 @@
 
 // --- the runner --------------------------------------------------------------------------------
 
-const core1_kind_t lua_kind = {.name = "lua", .boxed = true, .patience_s = 10, .cut = script_host_cut};
+const core1_kind_t lua_kind = {.name = "lua", .boxed = true, .patience_s = 10, .cut = script_host_cut,
+                               .at_prompt = script_host_at_prompt};
 core1_task_t core1_task;
 CORE1_STATIC core1_pulse_t core1_pulse;
 // Core 1's half of the mailbox (script_core1.c's on the board).

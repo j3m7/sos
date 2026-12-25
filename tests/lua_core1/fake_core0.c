@@ -60,6 +60,7 @@ void core1_stop(void) { core1_task.stop = true; }
 void script_host_cut(const char *why) { (void)why; }
 void script_host_show(struct shell *sh) { (void)sh; }
 void script_host_stop(struct shell *sh) { (void)sh; }
+bool script_host_at_prompt(void) { return false; }
 void fault_test(const char *how);
 void fault_test(const char *how) { (void)how; abort(); }
 void fault_test_canary(void);
@@ -458,6 +459,20 @@ static void serve_files(void) {
         break;
     }
     case SOS_CALL_WRITE: gives(0, script_req.len); break;
+    case SOS_CALL_STAT: {
+        d[script_req.len < SCRIPT_REQ_DATA ? script_req.len : 0] = '\0';
+        int of = file((const char *)d);
+        if (of < 0) {
+            fails("no such file");
+            script_ans.arg = SOS_ENOENT;
+            break;
+        }
+        sos_stat_t st = {.bytes = sizeof(st), .mode = SOS_S_IFREG | 0640, .size = size_of(of), .mtime = 1766500000,
+                         .ino = 12, .uid = 1000, .gid = 1000};
+        memcpy(d, &st, sizeof(st));
+        gives(sizeof(st), sizeof(st));
+        break;
+    }
     case SOS_CALL_LSEEK: {
         int64_t to = (int64_t)(arg[2] | (uint64_t)arg[3] << 32) + (arg[1] == SOS_SEEK_CUR ? at : 0);
         at = (uint32_t)to;
@@ -585,7 +600,7 @@ static void show(void) {
     case LR_HTTP_READ: say("HTTP_READ"); break;
     case LR_HTTP_CLOSE: say("HTTP_CLOSE"); break;
     case LR_STDIN: say("STDIN %" PRIu32, script_req.offset); break;
-    case LR_INPUT: say("INPUT "); bytes(text, strlen(text)); break;
+    case LR_INPUT: say("INPUT%s ", script_req.arg ? " here" : ""); bytes(text, strlen(text)); break;
     case LR_SCREEN:
         say("SCREEN %" PRIu32, script_req.offset);
         if (script_req.offset == SCRIPT_SCREEN_KEY)

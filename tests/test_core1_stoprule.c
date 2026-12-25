@@ -17,8 +17,8 @@ static core1_stop_verdict_t verdict;
 static void begin(void) {
     rule = (core1_stop_t){0};
     verdict = CORE1_STOP_GOES_ON;
-    look = (core1_stop_look_t){.asked = true, .waiting = CORE1_WAIT_NONE, .waits = 7, .beats = 100,
-                               .now_us = 5000000};
+    look = (core1_stop_look_t){.asked = true, .waiting = CORE1_WAIT_NONE, .prompt = true, .waits = 7,
+                               .beats = 100, .now_us = 5000000};
     CHECK_EQ(core1_stop_judge(&rule, &look, PATIENCE), CORE1_STOP_GOES_ON);
 }
 
@@ -148,6 +148,61 @@ TEST(a_stop_taken_back_starts_afresh) {
     CHECK_EQ(verdict, CORE1_STOP_GOES_ON);
 }
 
+// --- a task that writes its heartbeat as it likes (docs/design/script-box.md §3) ----------------
+
+// It says it waits for a line, and core 0 has no prompt open for it: a task that runs.
+static void says_line(unsigned i) { (void)i; look.waiting = CORE1_WAIT_LINE; }
+static void says_line_and_beats(unsigned i) { look.waiting = CORE1_WAIT_LINE; look.beats += i; }
+static void says_line_now_and_then(unsigned i) {
+    look.waiting = i % 3 ? CORE1_WAIT_LINE : CORE1_WAIT_NONE;
+    look.beats++;
+    look.waits += i;
+}
+static void says_no_wait_there_is(unsigned i) { look.waiting = (uint8_t)(5 + i % 250); look.beats++; }
+static void says_anything(unsigned i) {
+    look.waiting = (uint8_t)(i * 7u);
+    look.waits = i * 2654435761u;
+    look.beats = i * 40503u;
+}
+
+TEST(a_line_the_task_only_says_it_waits_for_is_no_prompt) {
+    begin();
+    look.prompt = false;
+    CHECK_EQ(run(says_line, 100, 1000), PATIENCE);
+    CHECK_EQ(verdict, CORE1_STOP_IGNORED);
+}
+
+TEST(nothing_a_task_writes_puts_off_the_total) {
+    void (*const hostile[])(unsigned) = {says_line_and_beats, says_line_now_and_then, says_no_wait_there_is,
+                                         says_anything, beats};
+    for (unsigned h = 0; h < sizeof(hostile) / sizeof(hostile[0]); h++)
+        for (unsigned step = 20; step <= 500; step += 160) {
+            begin();
+            look.prompt = false;
+            CHECK(run(hostile[h], step, 1000) <= CORE1_STOP_TOTAL_S);
+            CHECK(verdict != CORE1_STOP_GOES_ON);
+        }
+}
+
+// The prompt is core 0's knowledge: when it closes (a line was typed, or the prompt is left), the
+// clocks run, whatever the task goes on saying.
+TEST(the_clocks_run_once_core_0_closes_the_prompt) {
+    begin();
+    CHECK_EQ(run(says_line_and_beats, 100, 300), 300);          // at the open prompt: left alone
+    CHECK_EQ(verdict, CORE1_STOP_GOES_ON);
+    look.prompt = false;
+    CHECK(run(says_line_and_beats, 100, 1000) <= CORE1_STOP_TOTAL_S);
+    CHECK_EQ(verdict, CORE1_STOP_TOO_LONG);
+}
+
+TEST(what_core_0_takes_a_wait_for) {
+    for (unsigned w = 0; w < 256; w++) {
+        CHECK_EQ(core1_wait_seen((uint8_t)w, true), w <= CORE1_WAIT_SLEEP ? w : CORE1_WAIT_NONE);
+        CHECK_EQ(core1_wait_seen((uint8_t)w, false),
+                 w <= CORE1_WAIT_SLEEP && w != CORE1_WAIT_LINE ? w : CORE1_WAIT_NONE);
+    }
+}
+
 TEST_MAIN(
     RUN(silence_ends_at_the_patience);
     RUN(new_waits_are_no_progress);
@@ -159,4 +214,8 @@ TEST_MAIN(
     RUN(a_prompt_may_wait_for_its_line);
     RUN(time_core_0_did_not_look_hardly_counts);
     RUN(a_stop_taken_back_starts_afresh);
+    RUN(a_line_the_task_only_says_it_waits_for_is_no_prompt);
+    RUN(nothing_a_task_writes_puts_off_the_total);
+    RUN(the_clocks_run_once_core_0_closes_the_prompt);
+    RUN(what_core_0_takes_a_wait_for);
 )

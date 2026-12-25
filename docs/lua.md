@@ -322,8 +322,8 @@ stopped. What a script writes is its user's (`ls -l`).
 | `sos.la.lu`, `.solve`, `.sub`, `.comb`, `.gather`, `.gdot`, `.mv`, `.getcol`, `.setcol`, `.floats` | dense linear algebra on tables of numbers or single-precision vectors, in C (see [Linear algebra](#linear-algebra)) |
 | `sos.dmesg([cursor])` | the system log's entries, and a cursor to read only newer ones next time (see [The log](#the-log)); allowed only to a script started by root's schedule or the boot, as `sos.reboot` |
 
-Failures return `nil` and a message. There's no `debug`, `os` is [below](#os), and `io` has only `io.open` (see
-[Open files](#open-files)): scripts reach the system only through `sos` and those. `__gc`
+Failures return `nil` and a message. There's no `debug`, `os` is [below](#os), and `io` has no `popen` and no `tmpfile` (see
+[Open files](#open-files) and [Input and output](#input-and-output)): scripts reach the system only through `sos` and those. `__gc`
 metamethods aren't supported (`setmetatable` refuses them; use a `<close>` variable). Code loads as Lua source only, never as precompiled bytecode (Lua doesn't
 check bytecode, so a crafted chunk could reach memory outside the script): `load` takes text
 only (a mode other than `"t"` gets `nil` and a message, and so does a binary chunk), and
@@ -342,7 +342,7 @@ for i = 1, 1000 do f:write(sos.date(), " ", i, "\n") end
 
 | Method | What it does |
 |---|---|
-| `f:read(...)` | `"l"` a line (the default), `"L"` with its newline, `"a"` the rest, or a number of bytes. There is no `"n"`: use `tonumber()` on a line |
+| `f:read(...)` | `"l"` a line (the default), `"L"` with its newline, `"a"` the rest, `"n"` a number, or a number of bytes |
 | `f:lines(...)` | an iterator with the same formats |
 | `f:write(...)` | strings and numbers; returns `f` |
 | `f:seek([whence [, offset]])` | `"set"`, `"cur"` or `"end"`; returns the place |
@@ -366,6 +366,34 @@ for i = 1, 1000 do f:write(sos.date(), " ", i, "\n") end
   the card, which takes about a second more, so a power cut may lose the last of it.
 - `"w"` empties the file at once. To replace a file others read, write a new one and `os.rename()` it over.
 
+## Input and output
+
+The rest of Lua's `io`:
+
+| Function | What it does |
+|---|---|
+| `io.write(...)` | prints strings and numbers as they are: no newline, no tabs |
+| `io.read(...)` | reads the script's input, with `f:read()`'s formats |
+| `io.lines([path, ...])` | an iterator over a file's lines, closed when the loop ends, or over the input |
+| `io.stdin`, `io.stdout`, `io.stderr` | the input and output as files. `io.stderr` goes where `io.stdout` does; none can be closed or moved in |
+| `io.input([file])`, `io.output([file])` | the file `io.read` and `io.write` use, or another one in its place (a file, or a path to open) |
+| `io.flush()` | the output's `f:flush()` |
+| `io.close([file])` | closes a file, without one the output's |
+| `io.type(x)` | `"file"`, `"closed file"`, or `nil` for anything else |
+
+- **The input** is what is piped into the script (`cat f | lua count.lua`). With nothing piped in, the person at the
+  shell is asked for a line, behind what the script printed last:
+
+  ```lua
+  io.write("name? ")
+  local name = io.read()
+  ```
+
+  Ctrl-D ends the input, and it stays ended. [Asking a question](#asking-a-question) says how such a line is edited
+  and stopped. Where there is nobody to ask (a background script, cron, a pipe on the output side, the `lua` prompt)
+  the input is simply at its end: `nil`. The same goes for a script whose screen is open, until it closes it.
+- `io.read` and `sos.stdin` take from the same pipe: use one of them, since `io.read` reads ahead.
+
 ## os
 
 `os` is Lua's own, so that scripts written for Lua elsewhere run here:
@@ -383,6 +411,39 @@ for i = 1, 1000 do f:write(sos.date(), " ", i, "\n") end
 | `os.execute([command])` | no command can be run: `false` without one, else `nil, "exit", 127` |
 
 A failed `rename` or `remove` returns `nil`, why, and a number (2: no such file, 13: not allowed, 16: in use).
+
+## lfs
+
+Directories, as LuaFileSystem has them. It isn't a global: `local lfs = require "lfs"`.
+
+| Function | What it does in SOS |
+|---|---|
+| `lfs.dir(path)` | for a loop over the names in a directory, in no order, `.` and `..` too; raises if it can't be read. Its second value has `next()` and `close()` |
+| `lfs.attributes(path [, name])` | a table, or the one named: `mode` (`"file"`, `"directory"`, `"link"`), `size`, `modification` (seconds since 1970), `permissions` (`"rw-r--r--"`), `uid`, `gid`, `ino` and more. A table given in place of a name is filled |
+| `lfs.mkdir(path)`, `lfs.rmdir(path)` | make a directory; remove an empty one |
+| `lfs.currentdir()` | the directory relative paths start from |
+| `lfs.symlinkattributes(path [, name])` | as `lfs.attributes`, which follows no link either; where a link leads (`target`) isn't told |
+
+```lua
+local lfs = require "lfs"
+local function walk(dir)
+  for name in lfs.dir(dir) do
+    if name ~= "." and name ~= ".." then
+      local path = dir .. "/" .. name
+      if lfs.attributes(path, "mode") == "directory" then walk(path) else print(path) end
+    end
+  end
+end
+walk(lfs.currentdir())
+```
+
+- A failure is `nil`, why, and a number, as `os.remove`'s; `lfs.dir` raises instead.
+- A directory of any size goes through in at most about 4 KB, and a loop within a loop takes that again; the loop may
+  remove what it is given. Where LuaFileSystem's loop just ends when the card fails, this one raises.
+- The card keeps one time, so `access` and `change` are `modification`. `nlink` is always 1, `dev` and `rdev` 0;
+  `blocks` and `blksize` aren't there, as on Windows.
+- `..` is taken off a path as text, as everywhere in SOS: `none/..` is there even where `none` isn't.
+- There is no `chdir`, `touch`, `link`, `lock`, `unlock`, `lock_dir` or `setmode`.
 
 ## Asking a question
 
@@ -420,8 +481,8 @@ if answer == "y" then print(sos.remove("/var/log/" .. name)) end
 - **The prompt** is one line of at most 80 bytes; control characters in it (a newline, an
   escape sequence) show as `.`, since the shell redraws it in place. Print anything longer
   first: what the script printed before the question is on the screen before it. A line the
-  script left unfinished (`io.write("name: ")`) is ended there, so the question's own text
-  belongs in the prompt.
+  script left unfinished (`io.write("name: ")`) stays in front of an `io.read()`, but not of a
+  `sos.input()`, whose text belongs in its prompt.
 - **Typed ahead:** lines typed (or piped into `ssh -T`) while the script runs wait their turn
   and answer its questions in order. The shell keeps 256 bytes of them while the script works
   between two questions: with more it says `input over 256 bytes while a job ran; some lost`,

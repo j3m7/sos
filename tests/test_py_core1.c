@@ -35,6 +35,7 @@ uint64_t time_us_64(void) { return now += 10; }                     // each look
 void script_host_cut(const char *why) { (void)why; }
 void script_host_show(shell_t *sh) { (void)sh; }
 void script_host_stop(shell_t *sh) { (void)sh; }
+bool script_host_at_prompt(void) { return false; }
 const char *script_error(void) { return file_error; }
 void script_job_begin(void) { error[0] = '\0'; }
 char *script_job_error(size_t *cap) { *cap = sizeof(error); return error; }

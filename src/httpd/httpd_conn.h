@@ -50,7 +50,7 @@ typedef struct {
     uint32_t requests;                  // answered, whatever the answer
     uint32_t ok, redirected, refused, unavailable;      // 2xx, 3xx, 4xx, 5xx
     uint32_t cut;                       // ended early: a limit, a changed file, a lost client
-    uint64_t bytes;                     // of files, written to the transport
+    uint64_t bytes;                     // of files and lists, written to the transport
 } httpd_stats_t;
 
 // What a step needs from the server, and says back.
@@ -60,6 +60,7 @@ typedef struct {
     uint8_t *chunk;                     // the server's one buffer: nothing lives in it between steps
     size_t chunk_size;
     httpd_stats_t *stats;
+    uint64_t (*clock)(void);            // the time now, in microseconds
     bool crowded;                       // other connections wait for a place
     bool card;                          // the card may be used: taken by the first step that does
     bool again;                         // set: more could be done at once

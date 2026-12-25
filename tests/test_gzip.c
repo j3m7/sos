@@ -715,6 +715,106 @@ TEST(gzip_replaces_x_with_x_gz) {
     check_released();
 }
 
+// Writes that begin where the file's size isn't whole 4 KB pieces: none, if every write but a
+// file's last is a whole piece.
+static unsigned ragged_writes;
+static void whole_pieces(fs_mem_op_t op, fs_id_t id, uint64_t size) {
+    (void)id;
+    if (op == FS_MEM_WRITE && size % 4096)
+        ragged_writes++;
+}
+
+// A file's output goes to the card in whole 4 KB pieces and, at the end, what is left: as many
+// writes as its size needs, each beginning at a multiple of 4 KB, and no empty one after a size
+// that is whole pieces (docs/design/ext4.md §19.5).
+TEST(a_files_output_is_written_in_whole_pieces) {
+    setup();
+    ragged_writes = 0;
+    fs_mem_watch(whole_pieces);
+    card_put("/text.txt.gz", "text.txt.gz");
+    unsigned before = fs_mem_calls(FS_MEM_WRITE);
+    run("gunzip text.txt.gz");
+    CHECK(card_is("/text.txt", "text.txt"));
+    CHECK_EQ(fs_mem_calls(FS_MEM_WRITE) - before, (28893 + 4095) / 4096);
+    card_put("/big.gz", "zeros1m.gz");
+    before = fs_mem_calls(FS_MEM_WRITE);
+    run("gunzip big.gz");
+    CHECK_EQ(card_len("/big"), 1u << 20);
+    CHECK_EQ(fs_mem_calls(FS_MEM_WRITE) - before, (1u << 20) / 4096);
+    before = fs_mem_calls(FS_MEM_WRITE);
+    run("gzip -1 text.txt");
+    CHECK(!card_has("/text.txt"));
+    size_t z = card_len("/text.txt.gz");
+    CHECK(z > 2 * 4096);
+    CHECK_EQ(fs_mem_calls(FS_MEM_WRITE) - before, (z + 4095) / 4096);
+    CHECK_EQ(ragged_writes, 0);
+    fs_mem_watch(NULL);
+    CHECK(gunzips_to("/text.txt.gz", "text.txt"));
+    check_released();
+}
+
+static unsigned said(const char *text) {
+    unsigned n = 0;
+    for (const char *p = out; (p = strstr(p, text)); p += strlen(text))
+        n++;
+    return n;
+}
+
+// The last write, of what was left, fails: said once, no output, no .part, the input kept.
+TEST(a_failed_last_write_fails_the_file) {
+    setup();
+    card_put("/text.txt.gz", "text.txt.gz");
+    fs_mem_fail(FS_MEM_WRITE, (28893 + 4095) / 4096, FS_IO);
+    run("gunzip text.txt.gz");
+    CHECK_EQ(said("gunzip: "), 1);
+    CHECK_HAS("gunzip: text.txt.gz: ");
+    CHECK(!card_has("/text.txt") && !card_has("/text.txt.part"));
+    CHECK(card_has("/text.txt.gz"));
+    check_released();
+
+    setup();
+    card_put("/text.txt", "text.txt");
+    run("gzip -1 -k text.txt");
+    size_t z = card_len("/text.txt.gz");
+    CHECK(z % 4096);
+    out_clear();
+    fs_mem_fail(FS_MEM_WRITE, (unsigned)((z + 4095) / 4096), FS_IO);
+    run("gzip -1 -k -f text.txt");
+    CHECK_EQ(said("gzip: "), 1);
+    CHECK_HAS("gzip: text.txt: ");
+    CHECK(!card_has("/text.txt.gz.part"));
+    CHECK_EQ(card_len("/text.txt.gz"), z);      // the one there before stays
+    CHECK(card_is("/text.txt", "text.txt"));
+    check_released();
+}
+
+// An input cut short (truncated.gz: all of text.txt's 28893 bytes, no trailer) is found out
+// before what was left is written: the whole pieces went out, the last 221 bytes don't.
+TEST(a_cut_input_writes_nothing_more) {
+    setup();
+    card_put("/f.gz", "truncated.gz");
+    unsigned before = fs_mem_calls(FS_MEM_WRITE);
+    run("gunzip f.gz");
+    CHECK_EQ(fs_mem_calls(FS_MEM_WRITE) - before, 28893 / 4096);
+    CHECK_EQ(said("gunzip: "), 1);
+    CHECK_HAS("gunzip: f.gz: ");
+    CHECK(!card_has("/f") && !card_has("/f.part"));
+    CHECK(card_has("/f.gz"));
+    check_released();
+
+    // And after a good file in the same command: each file's end is judged for itself.
+    setup();
+    card_put("/a.gz", "text.txt.gz");
+    card_put("/f.gz", "truncated.gz");
+    run("gunzip a.gz f.gz");
+    CHECK(card_is("/a", "text.txt") && !card_has("/a.gz"));
+    CHECK_EQ(said("gunzip: "), 1);
+    CHECK_HAS("gunzip: f.gz: ");
+    CHECK(!card_has("/f") && !card_has("/f.part"));
+    CHECK(card_has("/f.gz"));
+    check_released();
+}
+
 TEST(gzip_levels_and_k) {
     size_t size[10] = {0};
     static const char *const lines[] = {"gzip -k1 /t", "gzip -k -6 /t", "gzip -9 -k /t",
@@ -1191,6 +1291,9 @@ TEST_MAIN(
     RUN(connections_opening_raise_the_keep);
     RUN(protected_paths_and_usage);
     RUN(gzip_replaces_x_with_x_gz);
+    RUN(a_files_output_is_written_in_whole_pieces);
+    RUN(a_failed_last_write_fails_the_file);
+    RUN(a_cut_input_writes_nothing_more);
     RUN(gzip_levels_and_k);
     RUN(gzip_empty_and_many_files);
     RUN(gunzip_many_files_keep_the_starting_directory);

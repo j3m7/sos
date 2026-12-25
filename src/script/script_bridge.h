@@ -108,6 +108,9 @@ void script_host_cut(const char *why);
 struct shell;
 void script_host_show(struct shell *sh);
 void script_host_stop(struct shell *sh);
+// The kinds' at_prompt (core/core1.h): the owner's shell has the prompt's question open, so the
+// script is where a line is waited for as far as core 0 itself knows.
+bool script_host_at_prompt(void);
 
 // The prompt's line, or its Tab, is with core 1.
 static inline bool script_repl_busy(void) {
@@ -165,7 +168,8 @@ typedef enum {
     // job step as a question of that shell, and answered when the person does, so this waits as
     // long as they take. Ctrl-C at the question, `core1 stop` and the shell going answer it at
     // once with an error; so does a script with nobody to ask (in the background, in a pipe).
-    LR_INPUT,                       // data: the prompt (NUL-terminated, lua_input.h) -> result
+    LR_INPUT,                       // data: the prompt (NUL-terminated, lua_input.h), arg: 1 if it
+                                    // is what the script has printed already -> result
                                     // 1: data/len the line; 0: the end of input (Ctrl-D)
     // The script's full screen (sos.screen, script_screen.h): opened from the script's job step,
     // which becomes a view of the full-screen host while it is open; that view answers the rest.

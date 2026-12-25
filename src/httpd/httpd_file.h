@@ -16,6 +16,7 @@
 
 #include "fs/fs.h"
 #include "httpd/httpd_conf.h"
+#include "httpd/httpd_list.h"
 #include "httpd/httpd_path.h"
 
 #define HTTPD_INDEX "index.html"
@@ -29,6 +30,7 @@ typedef enum {
     HTTPD_FILE_OK,                      // *f is the file
     HTTPD_FILE_MORE,                    // httpd_file_find(): not known yet, call it again
     HTTPD_FILE_DIR,                     // a directory that may be served, asked for without a '/'
+    HTTPD_FILE_LIST,                    // a directory to list: f->list is open
     HTTPD_FILE_NONE,                    // nothing to serve: a 404, whatever the cause
     HTTPD_FILE_BUSY,                    // someone writes it, or the open-file table is full: later
     HTTPD_FILE_DOWN,                    // no card, or no memory
@@ -49,6 +51,8 @@ typedef struct {
     uint8_t step;                       // httpd_file_find()'s, 0 before and after a look-up,
     uint16_t owner, next;               //   whose files it wants, and how far down the path it is
     bool gz;                            // it is the file's ".gz" copy, and path ends so
+    bool absent;                        // the directory at the path's end has no index.html
+    httpd_list_t *list;                 // HTTPD_FILE_LIST's, until httpd_file_close()
     bool open;
     fs_file_t file;                     // where it is stays the same while it is open
 } httpd_file_t;
@@ -56,7 +60,7 @@ typedef struct {
 // Find what p names and see that it may be served and can be opened now. One name of the path is
 // looked at a call, since each look walks the card from its root and a path may have over a hundred:
 // HTTPD_FILE_MORE until it is known, and the next call (with the same p and f) goes on. f->step is 0
-// for the first; *f isn't open before or after any. With `gzip`, the file's ".gz" copy is found in
+// for the first; *f isn't open before or after any, but for the list of HTTPD_FILE_LIST. With `gzip`, the file's ".gz" copy is found in
 // its place when there is one that may be served too.
 httpd_file_result_t httpd_file_find(const httpd_path_t *p, const httpd_conf_t *conf, bool gzip,
                                     httpd_file_t *f);

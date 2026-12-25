@@ -182,13 +182,22 @@ bool core1_owns(const void *ptr, size_t len) {
     return within(p, len, (uintptr_t)&__end__, (uintptr_t)&__HeapLimit - (uintptr_t)&__end__);
 }
 
+// Core 0's own knowledge of the task's prompt, and the heartbeat's wait as far as core 0 believes it.
+static bool at_prompt(void) {
+    return kind && kind->at_prompt && kind->at_prompt();
+}
+
+static uint8_t waiting_seen(void) {
+    return core1_wait_seen(core1_pulse.waiting, at_prompt());
+}
+
 const char *core1_ready(const core1_kind_t *k) {
     static char busy[80];
     if (core1_task.state != CORE1_IDLE) {
         // After Ctrl-C the prompt is back at once, and a task that never looks takes a second to end. A
         // task that waits for a line has ended the one it was stopped in, and one that is over is its
         // shell's to collect.
-        bool ends = core1_running() && core1_task.stop && core1_pulse.waiting != CORE1_WAIT_LINE;
+        bool ends = core1_running() && core1_task.stop && waiting_seen() != CORE1_WAIT_LINE;
         snprintf(busy, sizeof(busy),
                  ends ? "core 1 is still stopping %.24s: try again in a second"
                       : "core 1 is running %.24s",
@@ -375,6 +384,7 @@ static void stop_poll(void) {
     core1_stop_look_t look = {
         .asked = core1_running() && core1_task.stop && will_cut(kind),
         .waiting = core1_pulse.waiting,
+        .prompt = at_prompt(),
         .waits = core1_pulse.waits,
         .beats = core1_pulse.beats,
         .now_us = time_us_64(),
@@ -383,6 +393,14 @@ static void stop_poll(void) {
     if (v == CORE1_STOP_GOES_ON)
         return;
     hold();
+    if (v == CORE1_STOP_IGNORED && kind->stops_by_cut) {
+        char why[128];
+        log_msg(SOS_LOG_KERN | SOS_LOG_INFO, "core 1: %.32s stopped: it made no call, so core 1 was reset",
+                task_label());
+        snprintf(why, sizeof(why), "%s: stopped", task_label());
+        cut_off(why);
+        return;
+    }
     log_msg(SOS_LOG_KERN | SOS_LOG_WARNING,
             v == CORE1_STOP_IGNORED ? "core 1: %.32s ignored a stop for %u s: core 1 was reset"
                                     : "core 1: %.32s hadn't ended %u s after a stop: core 1 was reset",
@@ -428,7 +446,7 @@ static void gather(bgcheck_core1_in_t *in) {
         // Not for one that is cut off just when the check would fail with "no new task until it
         // returns", which it won't, and needn't.
         .cancel = core1_task.stop && !(k && will_cut(k)),
-        .waiting = running ? (bgcheck_wait_t)core1_pulse.waiting : BGCHECK_WAIT_NONE,
+        .waiting = running ? (bgcheck_wait_t)waiting_seen() : BGCHECK_WAIT_NONE,
         .beats = core1_pulse.beats,
         .now_us = time_us_64(),
         .run_s = core1_task_seconds(),

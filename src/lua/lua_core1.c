@@ -61,6 +61,7 @@
 #include "lua/lua_os.h"
 #if SOS_HAVE_FILES
 #include "lua/lua_file.h"
+#include "lua/lua_lfs.h"
 #endif
 #include "lua/lua_sleep.h"
 #include "net/http.h"
@@ -1735,7 +1736,7 @@ static int open_os(lua_State *L) {
 
 #if SOS_HAVE_FILES
 
-// `io` has only `open` (lua_file.h).
+// `io`, but for popen and tmpfile (lua_file.h).
 static int open_io(lua_State *L) {
     lua_file_push(L, stop_check);
     return 1;
@@ -1805,6 +1806,12 @@ static void open_libs(lua_State *L) {
         lua_pop(L, 1);
     }
     setup_package(L);
+#if SOS_HAVE_FILES
+    luaL_getsubtable(L, LUA_REGISTRYINDEX, LUA_PRELOAD_TABLE);
+    lua_pushcfunction(L, lua_lfs_open);         // `require "lfs"`: nothing of it is there before
+    lua_setfield(L, -2, "lfs");
+    lua_pop(L, 1);
+#endif
     lua_register(L, "print", l_print);
     lua_getglobal(L, "setmetatable");
     lua_pushcclosure(L, l_setmetatable, 1);
@@ -2046,4 +2053,5 @@ const core1_kind_t lua_kind = {
     .cut = lua_cut,
     .show = script_host_show,
     .stop = script_host_stop,
+    .at_prompt = script_host_at_prompt,
 };

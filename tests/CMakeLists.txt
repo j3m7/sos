@@ -234,6 +234,11 @@ if (DEFINED PICO_SDK_PATH AND EXISTS ${LWIP_HOST_ROOT}/src/core/tcp_in.c)
     target_include_directories(test_rxpool PRIVATE ${SOS_ROOT}/src)
     target_link_libraries(test_rxpool PRIVATE lwip_host)
     add_test(NAME rxpool COMMAND test_rxpool)
+    # src/net/dhcp_again.c, the request for an address sent again, over the same lwIP's DHCP client.
+    add_executable(test_dhcp_again test_dhcp_again.c ${SOS_ROOT}/src/net/dhcp_again.c)
+    target_include_directories(test_dhcp_again PRIVATE ${SOS_ROOT}/src)
+    target_link_libraries(test_dhcp_again PRIVATE lwip_host)
+    add_test(NAME dhcp_again COMMAND test_dhcp_again)
     # src/net/fw_in.c, the filter for incoming traffic, in front of the same lwIP.
     add_executable(test_fw_in test_fw_in.c)
     target_include_directories(test_fw_in PRIVATE ${SOS_ROOT}/src)
@@ -421,6 +426,11 @@ add_test(NAME resolve COMMAND test_resolve)
 add_executable(test_wifi_pick test_wifi_pick.c ${SOS_ROOT}/src/net/wifi_pick.c)
 target_include_directories(test_wifi_pick PRIVATE ${SOS_ROOT}/src)
 add_test(NAME wifi_pick COMMAND test_wifi_pick)
+
+# src/net/wifi_addrask.c: when the request for an address is sent again while joining.
+add_executable(test_wifi_addrask test_wifi_addrask.c ${SOS_ROOT}/src/net/wifi_addrask.c)
+target_include_directories(test_wifi_addrask PRIVATE ${SOS_ROOT}/src)
+add_test(NAME wifi_addrask COMMAND test_wifi_addrask)
 
 # src/net/wifi_keywait.c: the chip's wait for the first key message, by round of a join.
 add_executable(test_wifi_keywait test_wifi_keywait.c ${SOS_ROOT}/src/net/wifi_keywait.c)
@@ -1370,6 +1380,10 @@ add_test(NAME http_req COMMAND test_http_req)
 add_executable(test_httpd_path test_httpd_path.c ${SOS_ROOT}/src/httpd/httpd_path.c)
 target_include_directories(test_httpd_path PRIVATE ${SOS_ROOT}/src)
 add_test(NAME httpd_path COMMAND test_httpd_path)
+add_executable(test_httpd_page test_httpd_page.c ${SOS_ROOT}/src/httpd/httpd_page.c
+    ${SOS_ROOT}/src/httpd/httpd_path.c)
+target_include_directories(test_httpd_page PRIVATE ${SOS_ROOT}/src)
+add_test(NAME httpd_page COMMAND test_httpd_page)
 add_executable(test_httpd_host test_httpd_host.c ${SOS_ROOT}/src/httpd/httpd_host.c
     ${SOS_ROOT}/src/httpd/httpd_conf.c)
 target_include_directories(test_httpd_host PRIVATE ${SOS_ROOT}/src)
@@ -1384,6 +1398,8 @@ add_test(NAME httpd_conf COMMAND test_httpd_conf)
 add_executable(test_httpd_cmd test_httpd_cmd.c ${SOS_ROOT}/src/httpd/httpd_cmd.c
     ${SOS_ROOT}/src/httpd/httpd_file.c ${SOS_ROOT}/src/httpd/httpd_path.c
     ${SOS_ROOT}/src/httpd/httpd_conf.c ${SOS_ROOT}/src/httpd/httpd_rules.c
+    ${SOS_ROOT}/src/httpd/httpd_list.c ${SOS_ROOT}/src/httpd/httpd_page.c
+    ${SOS_ROOT}/src/time/tzshow.c ${SOS_ROOT}/src/time/tzrule.c ${SOS_ROOT}/src/time/timeconv.c
     ${SOS_ROOT}/src/shell/rights.c ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/core/heaptag.c
     ${FS_MEM_SRC})
 target_include_directories(test_httpd_cmd PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
@@ -1395,9 +1411,12 @@ foreach(t httpd_file httpd_conn)
     add_executable(test_${t} test_${t}.c ${SOS_ROOT}/src/httpd/httpd_file.c
         ${SOS_ROOT}/src/httpd/httpd_conn.c ${SOS_ROOT}/src/httpd/httpd_path.c
         ${SOS_ROOT}/src/httpd/http_req.c ${SOS_ROOT}/src/httpd/httpd_host.c
-        ${SOS_ROOT}/src/httpd/httpd_conf.c ${SOS_ROOT}/src/files/path.c ${FS_MEM_SRC})
+        ${SOS_ROOT}/src/httpd/httpd_conf.c ${SOS_ROOT}/src/files/path.c
+        ${SOS_ROOT}/src/httpd/httpd_list.c ${SOS_ROOT}/src/httpd/httpd_page.c
+        ${SOS_ROOT}/src/time/tzshow.c ${SOS_ROOT}/src/time/tzrule.c ${SOS_ROOT}/src/time/timeconv.c ${FS_MEM_SRC})
     target_include_directories(test_${t} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
         ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
+    target_compile_definitions(test_${t} PRIVATE FS_MEM_ENTRIES=1100)   # a directory past the list's limit
     add_test(NAME ${t} COMMAND test_${t})
 endforeach()
 
@@ -2394,13 +2413,15 @@ add_test(NAME lua_dir COMMAND test_lua_dir)
 # src/lua/lua_file.c: io.open with a real Lua state in 128 KB, over script_files.c and the calls it serves
 # (src/files/openfiles.c) on the layer's card in memory: every mode, reads and writes mixed, files never closed,
 # a full or failing card, a stop at each call, memory running out, and chance work as Lua's own io does it.
-# And src/lua/lua_os.c, Lua's os, over the same.
+# And src/lua/lua_os.c, Lua's os, and src/lua/lua_lfs.c, lfs, over the same.
 add_executable(test_lua_file test_lua_file.c ${SOS_ROOT}/src/lua/lua_file.c ${SOS_ROOT}/src/lua/lua_os.c
+    ${SOS_ROOT}/src/lua/lua_lfs.c ${SOS_ROOT}/src/script/script_held.c ${CMAKE_CURRENT_SOURCE_DIR}/stub_sdcard_gen.c
     ${SOS_ROOT}/src/lua/lua_date.c ${SOS_ROOT}/src/time/timeconv.c ${SOS_ROOT}/src/time/tzrule.c ${SOS_ROOT}/src/script/script_files.c
     ${SOS_ROOT}/src/files/openfiles.c ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/core/heaptag.c ${FS_MEM_SRC}
     ${LUA_ROOT}/liolib.c)                       # Lua's own, to compare with
 set_source_files_properties(${LUA_ROOT}/liolib.c PROPERTIES COMPILE_OPTIONS -w)
-target_compile_definitions(test_lua_file PRIVATE SOS_HAVE_FILES=1)
+target_compile_definitions(test_lua_file PRIVATE SOS_HAVE_FILES=1 FS_MEM_ENTRIES=1024
+    LFS_SCRIPT="${CMAKE_CURRENT_SOURCE_DIR}/lfs_same.lua")
 target_include_directories(test_lua_file PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/lua_core1/include ${SOS_ROOT}/src)
 target_link_libraries(test_lua_file PRIVATE lua_host)
 add_test(NAME lua_file COMMAND test_lua_file)
@@ -3005,6 +3026,7 @@ function(sos_fuzz_by_hand)
     sos_fuzz(${ARGV})
 endfunction()
 sos_fuzz_by_hand(httpd_conf ${SOS_ROOT}/src/httpd/httpd_conf.c)   # root's own file, not a stranger's
+sos_fuzz_by_hand(httpd_page ${SOS_ROOT}/src/httpd/httpd_page.c ${SOS_ROOT}/src/httpd/httpd_path.c)
 sos_fuzz(nts_ke ${SOS_ROOT}/src/time/nts_ke.c)
 sos_fuzz(nts_ntp ${SOS_ROOT}/src/time/nts_ntp.c)
 sos_fuzz(certbundle ${SOS_ROOT}/src/tls/certbundle.c ${SOS_ROOT}/src/core/heaptag.c
@@ -3054,7 +3076,7 @@ if (TARGET lua_host)                                # sos.json.decode: what HTTP
             ${SOS_ROOT}/src/script/script_hash.c ${SOS_ROOT}/src/script/script_http_ask.c ${SOS_ROOT}/src/lua/lua_mem.c ${SOS_ROOT}/src/script/script_mem.c
             ${SOS_ROOT}/src/lua/lua_lang.c ${SOS_ROOT}/src/script/script_opts.c ${SOS_ROOT}/src/script/script_rights.c
             ${SOS_ROOT}/src/script/script_mail_ask.c
-            ${SOS_ROOT}/src/script/script_screen_view.c ${SOS_ROOT}/src/edit/screen.c ${SOS_ROOT}/src/core/core1_mem.c
+            ${SOS_ROOT}/src/script/script_screen_view.c ${SOS_ROOT}/src/edit/taskscreen.c ${SOS_ROOT}/src/edit/screen.c ${SOS_ROOT}/src/core/core1_mem.c
             ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/src/core/loopwake.c ${SOS_ROOT}/src/files/path.c
             ${SOS_ROOT}/src/files/samepath.c ${SOS_ROOT}/src/shell/words.c ${SOS_ROOT}/src/shell/rights.c
             ${SOS_ROOT}/src/shell/termtext.c ${SOS_ROOT}/src/shell/charwidth.c ${SOS_ROOT}/lib/tlsf/tlsf.c
@@ -3317,6 +3339,10 @@ if (TARGET wolfssh_host)
     target_include_directories(test_sftp_readdir_wolfssh PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
     target_compile_definitions(test_sftp_readdir_wolfssh PRIVATE WOLFSSH_MAX_SFTP_READDIR=5)
     add_test(NAME sftp_readdir_wolfssh COMMAND test_sftp_readdir_wolfssh)
+    # Paths of 511 bytes in every SFTP request, and 512 or more refused with a status (#1427).
+    add_executable(test_sftp_long_wolfssh test_sftp_long_wolfssh.c ${SSHD_HARNESS_SRC})
+    target_include_directories(test_sftp_long_wolfssh PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+    add_test(NAME sftp_long_wolfssh COMMAND test_sftp_long_wolfssh)
     # The shell's buffers: a shell login gets them, an SFTP session none, even asking for a shell.
     add_executable(test_sshd_rings test_sshd_rings.c ${SSHD_HARNESS_SRC})
     target_include_directories(test_sshd_rings PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
@@ -3347,7 +3373,7 @@ if (TARGET wolfssh_host)
     add_test(NAME sshd_authlog COMMAND test_sshd_authlog)
     foreach (t ssh_replay_check sshd_tcp_record test_sshd_lifecycle test_sftp_setstat_wolfssh
              test_sftp_wolfssh_psram
-             test_sftp_readdir_wolfssh
+             test_sftp_readdir_wolfssh test_sftp_long_wolfssh
              test_sshd_rings test_sshd_drain test_sshd_write_wait test_sshd_poll)
         target_include_directories(${t} BEFORE PRIVATE ${SSHD_HARNESS_INCLUDE} ${SOS_ROOT}/src)
         target_link_libraries(${t} PRIVATE wolfssh_host)
@@ -3596,6 +3622,7 @@ foreach(t test_cred test_du test_gzip test_gzip_psram test_logreaders_cmds test_
           fuzz_sftp_fs replay_sshd_tcp fuzz_sshd_tcp ssh_replay_check replay_sftp fuzz_sftp
           replay_ssh fuzz_ssh
           sshd_tcp_record test_sftp_readdir_wolfssh test_sftp_setstat_wolfssh test_sftp_wolfssh_psram test_sshd_drain
+          test_sftp_long_wolfssh
           test_sshd_lifecycle test_sshd_rings test_sshd_poll)
     if (TARGET ${t})
         target_sources(${t} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stub_rm_cwd.c)
@@ -3618,6 +3645,7 @@ target_sources(test_mime_view PRIVATE stub_shell_waits.c)
 target_sources(test_rm PRIVATE stub_shell_waits.c)
 target_sources(test_samepath PRIVATE stub_shell_waits.c)
 target_sources(test_sftp_fs PRIVATE stub_shell_waits.c)
+target_sources(test_sftp_long_wolfssh PRIVATE stub_shell_waits.c)
 target_sources(test_sftp_readdir_wolfssh PRIVATE stub_shell_waits.c)
 target_sources(test_sftp_setstat_wolfssh PRIVATE stub_shell_waits.c)
 target_sources(test_sshd_authlog PRIVATE stub_shell_waits.c)
@@ -3690,6 +3718,7 @@ sos_ext4_twin(test_cred)
 if (TARGET test_sftp_readdir_wolfssh)
     sos_ext4_twin(test_sftp_readdir_wolfssh)
     sos_ext4_twin(test_sftp_setstat_wolfssh)
+    sos_ext4_twin(test_sftp_long_wolfssh)
 endif()
 sos_ext4_twin(test_glob_fs)
 sos_ext4_twin(test_tail)
@@ -3762,11 +3791,14 @@ if (TARGET lwip_host)
         ${SOS_ROOT}/src/httpd/httpd_file.c ${SOS_ROOT}/src/httpd/httpd_path.c
         ${SOS_ROOT}/src/httpd/http_req.c ${SOS_ROOT}/src/httpd/httpd_host.c
         ${SOS_ROOT}/src/httpd/httpd_conf.c ${SOS_ROOT}/src/httpd/httpd_rules.c
+        ${SOS_ROOT}/src/httpd/httpd_list.c ${SOS_ROOT}/src/httpd/httpd_page.c
+        ${SOS_ROOT}/src/time/tzshow.c ${SOS_ROOT}/src/time/tzrule.c ${SOS_ROOT}/src/time/timeconv.c
         ${SOS_ROOT}/src/core/loopwake.c ${SOS_ROOT}/src/files/path.c ${FS_MEM_SRC}
          ${SOS_ROOT}/src/core/config.c
     ${SOS_ROOT}/src/core/pins.c)
     target_include_directories(test_httpd_tcp BEFORE PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
         ${CMAKE_CURRENT_SOURCE_DIR}/stubs/httpd ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
+    target_compile_definitions(test_httpd_tcp PRIVATE FS_MEM_ENTRIES=256)
     target_link_libraries(test_httpd_tcp PRIVATE lwip_host)
     add_test(NAME httpd_tcp COMMAND test_httpd_tcp)
 endif()

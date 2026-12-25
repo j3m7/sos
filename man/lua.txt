@@ -142,8 +142,12 @@ DESCRIPTION
     in-place rewrite may go unnoticed; to follow a file that grows, call
     sos.read(path, offset) again at the place reached: it gives what was
     added since, "" if nothing) and
-    sos.sd.info for files; Lua's own os (os.rename, os.remove, os.date in
-    local time, os.exit...); sos.time, sos.uptime,
+    sos.sd.info for files; Lua's own io (io.open, io.write, io.lines,
+    io.read: what is piped in, else a line typed at the shell) and os
+    (os.rename, os.remove, os.date in local time, os.exit...);
+    LuaFileSystem's lfs, by 'require "lfs"' (lfs.dir, lfs.attributes,
+    lfs.symlinkattributes, lfs.mkdir, lfs.rmdir, lfs.currentdir);
+    sos.time, sos.uptime,
     sos.date (os.date's formats, in UTC), sos.localdate, sos.localtime and
     sos.zone (the same in the board's time zone, 'timectl zone'), sos.clock,
     sos.clock_sync, sos.who and sos.wall (only in images with chat),

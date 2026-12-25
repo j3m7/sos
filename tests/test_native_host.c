@@ -551,6 +551,15 @@ TEST(how_it_ends) {
         CHECK(failed && !strcmp(said, S[i].says));
         nothing_held();
     }
+    fresh();                            // stopped without having made a call: as any other stop
+    native("native /prog");
+    loaded();
+    CHECK(kind->stops_by_cut && kind->patience_s == 1);
+    kind->cut("/prog: stopped");
+    core1_task.state = CORE1_DONE;
+    CHECK(!step(false));
+    CHECK(failed && !strcmp(said, "native: /prog: stopped\n"));
+    nothing_held();
     fresh();                            // cut off by a fault
     native("native /prog");
     loaded();
