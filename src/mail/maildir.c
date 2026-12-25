@@ -26,7 +26,7 @@ size_t mail_maildir_name(uint32_t uid, uint32_t uv, unsigned flags, char *out, s
     if (flags & IMAP_FLAG_DELETED)
         f[k++] = 'T';
     f[k] = '\0';
-    int n = snprintf(out, cap, "%u.%u.sos;2,%s", (unsigned)uid, (unsigned)uv, f);
+    int n = snprintf(out, cap, "%u.%u.sos:2,%s", (unsigned)uid, (unsigned)uv, f);
     return n < 0 || (size_t)n >= cap ? 0 : (size_t)n;
 }
 
@@ -59,7 +59,7 @@ static bool number(const char **s, char end, uint32_t *out) {
 
 unsigned mail_maildir_flags(const char *name) {
     uint32_t uid, uv;
-    const char *info = strstr(name, ";2,");
+    const char *info = strstr(name, ":2,");
     if (!mail_maildir_parse(name, &uid, &uv) || !info)
         return 0;
     unsigned flags = 0;
@@ -73,7 +73,7 @@ unsigned mail_maildir_flags(const char *name) {
 bool mail_maildir_parse(const char *name, uint32_t *uid, uint32_t *uv) {
     const char *p = name;
     uint32_t u, v;
-    if (!number(&p, '.', &u) || !number(&p, '.', &v) || strncmp(p, "sos;2,", 6) != 0)
+    if (!number(&p, '.', &u) || !number(&p, '.', &v) || strncmp(p, "sos:2,", 6) != 0)
         return false;
     p += 6;
     // The flags: a subset of DFRST, in that order, each at most once.

@@ -389,9 +389,9 @@ TEST(the_mark) {
 TEST(the_mark_of_a_path) {
     mail_reply_mark_t m;
     memset(&m, 0, sizeof(m));
-    CHECK(mail_reply_mark_of_path("/var/mail", "t1", "/var/mail/t1/cur/42.7.sos;2,", &m));
+    CHECK(mail_reply_mark_of_path("/var/mail", "t1", "/var/mail/t1/cur/42.7.sos:2,", &m));
     CHECK(m.folder[0] == '\0' && m.uid == 42 && m.uidvalidity == 7);
-    CHECK(mail_reply_mark_of_path("/var/mail", "t1", "/var/mail/t1/.Recur/cur/5.9.sos;2,RS", &m));
+    CHECK(mail_reply_mark_of_path("/var/mail", "t1", "/var/mail/t1/.Recur/cur/5.9.sos:2,RS", &m));
     CHECK_STR(m.folder, ".Recur");
     CHECK(m.uid == 5 && m.uidvalidity == 9);
     static const char *bad[] = {

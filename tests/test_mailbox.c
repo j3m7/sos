@@ -931,10 +931,10 @@ TEST(a_message_path_is_its_files) {
     CHECK(!strcmp(mailbox_maildir(mb), MAILDIR) && !strcmp(mailbox_state_file(mb), STATE));
     CHECK(mailbox_msg_path(mb, 9, p, sizeof(p)));       // a marked one's too
     CHECK(mailbox_msg_path(mb, 12, p, sizeof(p)));
-    CHECK(strstr(p, "/cur/12.77.sos;2,") != NULL);
+    CHECK(strstr(p, "/cur/12.77.sos:2,") != NULL);
     CHECK(!mailbox_msg_path(mb, 5, p, sizeof(p)) && !mailbox_msg_path(mb, 0, p, sizeof(p)));
     CHECK(!mailbox_msg_path(mb, 12, p, 20));            // doesn't fit
-    CHECK(mail_maildir_path(MAILDIR, 12, UV, 0, p, sizeof(p)) && strstr(p, ";2,") != NULL);
+    CHECK(mail_maildir_path(MAILDIR, 12, UV, 0, p, sizeof(p)) && strstr(p, ":2,") != NULL);
 }
 
 // --- the layout ----------------------------------------------------------------------------------

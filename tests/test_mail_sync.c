@@ -1305,8 +1305,8 @@ TEST(a_renamed_file_is_adopted_and_a_duplicate_deleted) {
     add(1, 0, "a");
     CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);
     char from[160], to[160];
-    snprintf(from, sizeof(from), "%s/cur/1.1000.sos;2,", maildir);
-    snprintf(to, sizeof(to), "%s/cur/1.1000.sos;2,S", maildir);
+    snprintf(from, sizeof(from), "%s/cur/1.1000.sos:2,", maildir);
+    snprintf(to, sizeof(to), "%s/cur/1.1000.sos:2,S", maildir);
     CHECK(card_mv(from, to));                 // read elsewhere: renamed with S
     CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);
     CHECK_EQ(mail_sync_stats(y)->adopted, 1);
@@ -1376,8 +1376,8 @@ TEST(a_renamed_file_and_a_lost_state) {
     cap = 3;
     CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);
     char from[160], to[160];
-    snprintf(from, sizeof(from), "%s/cur/1.1000.sos;2,", maildir);
-    snprintf(to, sizeof(to), "%s/cur/1.1000.sos;2,D", maildir);
+    snprintf(from, sizeof(from), "%s/cur/1.1000.sos:2,", maildir);
+    snprintf(to, sizeof(to), "%s/cur/1.1000.sos:2,D", maildir);
     CHECK(card_mv(from, to));
     card_rm(STATE);
     CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);
