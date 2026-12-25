@@ -44,7 +44,9 @@ DESCRIPTION
     entered, and it stays with everything in it: run 'rm -r' on a
     directory further down first, then on the tree again. For a path too
     long, give a directory above it a shorter name with 'mv', then run
-    'rm -r' again.
+    'rm -r' again. Where many short names leave no path you can type
+    that reaches far enough down, move a directory from down there to a
+    shorter place with 'mv', and run 'rm -r' on it there.
 
     Refused, each path before anything of it is deleted (the other paths
     still go):

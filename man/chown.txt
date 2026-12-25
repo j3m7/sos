@@ -33,7 +33,10 @@ DESCRIPTION
     deep, counting the one you name. A name past the 511 bytes ("path too
     long") is reported and left as it was. So is a directory deeper than
     that ("too many directories deep"), with everything in it: run the
-    command again on a directory further down.
+    command again on a directory further down. Where no path you can type
+    reaches far enough down, or for a path too long, move a directory
+    from down there to a shorter place with 'mv', and run the command on
+    it there.
 
     'config reset' leaves files with the owners and gids they had, and the
     ids start again at 1000 after a restart: root should 'chown' or remove

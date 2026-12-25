@@ -82,8 +82,12 @@ writes (`fetch <url> - | sha256sum`, `tar c dir | gzip > d.tgz`); see
   the one you name (#1427). Past either limit they report the entry (`path too long`, `too many
   directories deep`), leave it as it was, go on with the rest and fail. A directory that is too
   deep is not entered: run the command on a directory further down. For a path that is too
-  long, give a directory above it a shorter name with `mv`. The other commands refuse a path
-  over 255 bytes.
+  long, give a directory above it a shorter name with `mv`. Starting further down isn't always
+  enough: under many short names (255 directories of one byte each) no path you can type
+  reaches the last ones. Then move a directory from down there to a shorter place with `mv`,
+  and run the command on it there. The other commands refuse a path over 255 bytes. A line
+  that carries such a path can be longer than 512 bytes, which `grep` matches in pieces
+  (`man grep`).
 - **A slow SSH client** slows `cat` down instead of losing output. Printing a file over SSH runs
   at about 130 KB/s (encryption-bound); copying on an unencrypted card at about 580 KB/s.
 - **What reaches the terminal is text.** `cat`, and every other command, shows controls,
