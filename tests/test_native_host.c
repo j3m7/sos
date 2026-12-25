@@ -937,11 +937,12 @@ TEST(asks_in_the_background) {
     static shell_bg_t entry;
     fresh();
     terminal = false;                   // what the shell says of a background job
+    sh.jobs.cur = &entry;
     native("native /prog");
     loaded();
+    CHECK(t->tty[0] && !t->tty[1] && !t->tty[2]);   // it may ask: `fg` lets the person answer
     core1_prints("name? ");
     reads(9);
-    sh.jobs.cur = &entry;
     step(false);
     sh.jobs.cur = NULL;
     CHECK(!strcmp(prompt, "name? ") && prompt_here);
@@ -950,6 +951,24 @@ TEST(asks_in_the_background) {
     core1_ends(NATIVE_EXITED, 0);
     step(false);
     nothing_held();
+}
+
+TEST(nobody_to_ask_in_the_background) {
+    static shell_bg_t entry;
+    for (int i = 0; i < 2; i++) {       // its input from a pipe, or its output into one
+        fresh();
+        terminal = false;
+        in_pipe = !i;
+        out_pipe = i;
+        sh.jobs.cur = &entry;
+        native("native /prog");
+        loaded();
+        CHECK(!t->tty[0] && !t->tty[1]);
+        sh.jobs.cur = NULL;
+        core1_ends(NATIVE_EXITED, 0);
+        step(false);
+        nothing_held();
+    }
 }
 
 TEST(stops_at_a_question) {
@@ -1135,6 +1154,7 @@ TEST_MAIN(
     RUN(a_question_waits_for_the_output);
     RUN(what_is_in_front_of_the_line);
     RUN(asks_in_the_background);
+    RUN(nobody_to_ask_in_the_background);
     RUN(stops_at_a_question);
     RUN(from_a_pipe);
     RUN(time_and_directory);
