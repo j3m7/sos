@@ -330,6 +330,51 @@ second trusted key (`ssh -i <other key> $B`); skip them if you have only one.
 21. **[console]** `attach`
     You should see: `attach: SSH sessions only`.
 
+### Connecting to other machines
+
+`$H` is this machine's address as the board sees it, with an SSH server you can log in to; a
+second SOS board does as well for everything but the commands (it refuses them).
+
+1. **[ssh]** `ssh-keygen`, then `ssh-keygen` again, then `ls -l /home/<you>/.ssh` (root: `/var/conf/ssh`)
+   You should see: a public line `ssh-ed25519 AAAA... <you>@<board>`; the second refused, there
+   being a key already; `id_ed25519.sos` with `-rw-------`.
+2. **[host]** Add that line to `~/.ssh/authorized_keys`, and show the host's own fingerprint:
+   `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub`
+3. **[ssh]** `ssh <login>@$H uname -a`
+   You should see: the same fingerprint, and the question. Answer `no`: `Not trusted`. Again with
+   `yes`: the command's output, with no password asked. Again: the output at once, no question.
+4. **[ssh]** `ssh <login>@$H 'echo out; echo err >&2; exit 3' > /tmp.txt`, then `cat /tmp.txt`
+   You should see: `err` and `ssh: the command's status is 3` on the screen, `out` in the file.
+   `rm /tmp.txt`.
+5. **[ssh]** `ssh nobody@$H true`
+   You should see: `nobody@$H's password: `, nothing shown as you type, `Wrong password.` and
+   three tries. Ctrl-C at the question ends it.
+6. **[ssh]** `ssh-keygen -F $H`, then `edit /home/<you>/.ssh/known_hosts` and change a letter in the middle of the
+   key; `ssh <login>@$H true`
+   You should see: the line; then `THE KEY OF ... HAS CHANGED` and a refusal, with no question.
+   `ssh-keygen -R $H` takes the line out, and the next `ssh` asks again.
+7. **[ssh]** `ssh <login>@$H 'head -c 3000000 /dev/urandom' | sha256sum`, and `mem` in another session meanwhile
+   You should see: a hash, the board usable meanwhile, and the heap back where it was afterwards.
+8. **[ssh]** `scp <login>@$H:sos-review/r.bin /review/s.bin` (section 11 makes the file), then
+   `sha256sum /review/s.bin`; `scp /review/s.bin <login>@$H:sos-review/s.bin`
+   You should see: a progress line, `saved ...` with the rate, the file's hash; and
+   **[host]** `sha256sum s.bin` the same. `scp` it down again: `exists (-f replaces it)`.
+9. **[ssh]** `sftp <login>@$H`, then `ls -l`, `cd sos-review`, `pwd`, `get r.bin`, `put s.bin`, `help`, `bye`
+   You should see: the listing, the directory, `exists` or `saved`, `sent`, and the shell's
+   prompt back.
+10. **[ssh]** Start `scp` of a large file, and Ctrl-C it.
+   You should see: `scp: stopped: Ctrl-C`, no `.part` left on the card, and `mem` as before.
+11. **[ssh]** `ssh <login>@$H`, then `stty size`, `ls --color`, `vi` (`:q`), `top` (`q`); change the window's
+   size and `stty size` again; Ctrl-C a `sleep 100`; `exit`
+   You should see: the window's size, both times; colours; full-screen programs drawn right; the
+   session still there after Ctrl-C; `ssh: the session has ended` and a normal prompt after `exit`.
+12. **[console]** `ssh <login>@$H`, then `stty size; echo $TERM`, then Enter and `~.`
+   You should see: the terminal's size, `vt100`, and the board's prompt back.
+13. **[ssh]** `ssh <login>@$H`, `vi`, then close the terminal's window; log in again and `attach`
+   You should see: `vi` drawn again whole.
+14. **[root]** `dmesg -f auth | tail 5`
+   You should see: `ssh: to <login>@...: logged in (key), by ...` for each login.
+
 ## 6. Messages between sessions
 
 Keep one SSH session open beside the console.
