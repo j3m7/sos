@@ -424,7 +424,9 @@ the others.
 ### 9.1 Hard failures: the run stops
 
 Every lane stops at once, the harness saves `mem`, `health`, `uptime`, the log and the console's
-capture, and the board is left as it is. `uptime` prints a crash's report in any shell; the
+capture, and leaves its files on the board for a look. Nothing of it goes on running there: its `cron`
+entries, its script on core 1, its detached shells and open programs are ended, since the next person's
+work would be measured beside them. `uptime` prints a crash's report in any shell; the
 detailed record is cleared at the boot after, so it is saved before anything restarts the board.
 
 - a reset nobody asked for, a watchdog reset, a crash report;

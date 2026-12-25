@@ -390,7 +390,7 @@ class Shell:
             return f"stopping {c[1]}".encode()
         if not c:
             return b"nothing is running on core 1"
-        if c[0] != self.user:
+        if self.user not in (c[0], "root"):
             return f"a script is running, started by {c[0]}, for 3 s".encode()
         return (f"{c[1]}{''.join(' ' + a for a in c[2])}: started by {c[0]}, {'in the background' if c[4] else 'ssh'}, running, "
                 "for 3 s, state in PSRAM, limit 2 MB").encode()
@@ -642,12 +642,14 @@ class Tty:
                 return
             self.program, self.path, self.shown = w[0], w[-1], {}
             self.lines, self.at, self.saved, self.tenths, self.warned = [""], 0, "", 20, False
+            self.keyed = False
             self.out += b"\x1b[?1049h\x1b[?7l\x1b[999;999H\x1b[6n"
             return
         text = self.sh.run(line)
         self.out += ((text + "\n" if text else "") + self.last_prompt).replace("\n", "\r\n").encode()
 
     def key(self, k):
+        self.keyed = True
         if self.program == "edit":
             if k == "\x11":
                 if self.saved or self.warned:
@@ -679,7 +681,7 @@ class Tty:
             rows[23] = f"\x1b[7m t1.txt      line {cursor[0]}/{cursor[0]} col {cursor[1]} \x1b[m"
             rows[24] = self.saved
         elif self.program == "more":
-            rows[24] = f"\x1b[7m text.txt        lines {self.at + 1}-{self.at + 23}/... 3% \x1b[m"
+            rows[24] = "q quits, h lists the keys" if not self.keyed else f"\x1b[7m text.txt        lines {self.at + 1}-{self.at + 23}/... 3% \x1b[m"
         else:
             rows[1] = f"Every {self.tenths // 10}.{self.tenths % 10} s: mem        up 0:01:02"
         self.out += b"\x1b[?25l"
@@ -847,8 +849,8 @@ def cron_writes_wrong():
         when_paused(r, lambda: setattr(b, "cron_wrong", "echo bad"), lambda: False)
     code, r, b, text, _ = run("cron-bad", args=["--level", "2", "--only", "cron", "--minutes", "5"], during=later)
     check(code == 1 and r.hard and r.hard.check == "contents", f"a wrong run of cron's: {code} {r.hard} {r.couldnt}")
-    left = [e for e in b.cron.values() if "/torture/" in e["what"]]
-    check(left and all(e["what"] in text for e in left), "the entries left after a hard failure are in the report")
+    check(not b.cron and any("/torture/" in p for p in b.files), f"after a hard failure no entry runs on, the files stay: {b.cron}")
+    check("still on the board: `cron del" not in text, "and the report names none")
 
 
 def one_limit(name, only, fault, want, minutes="5"):
@@ -964,10 +966,6 @@ def left_program():
     t.start("more /home/alice/f", lambda: True)
     t.close(ours=False)
     check(b.left_open == ["more"], "nothing typed on a board that isn't ours any more")
-    t = tt.Typist(Tty(b, "alice"))
-    t.start("edit /home/alice/f", lambda: True)
-    t.close(hard=True)
-    check(b.left_open == ["more", "edit"], "nor after a hard failure")
 
 
 def anothers_detached():
@@ -1075,6 +1073,24 @@ def hard_leaves_all():
     code, r, b, _, out = run("hard", {"sessions": 5}, ["--level", "2", "--minutes", "5"], later)
     check(code == 1 and len(trees(b)) == 4, f"every worker's tree left: {code} {sorted(trees(b))}")
     check(os.path.exists(os.path.join(out, "failure", "tail-400-auth.log.txt")), "the log files saved")
+
+
+def quiet_after_failure():
+    """A failure with a script on core 1, a shell detached and a program open: all of it ended."""
+    def later(b, r):
+        r.a.level, r.plan = [3], lambda: [(3, "x", ["typing", "core1", "cron", "files"], 4, 300)]
+
+        def fault():
+            b.core1 = ["alice", "/home/jmartinez/torture/seed/spin.lua", [], b.clock.now() + 1e6, True]
+            sh = Shell(b, "claude")
+            sh.line("tail -f /home/claude/torture/made-by-torture &")
+            sh.drop()
+            b.boot = b.clock.now()
+        when_paused(r, fault, lambda: False)
+    code, r, b, _, _ = run("quiet", {"sessions": 7}, during=later)
+    check(code == 1 and r.hard and b.core1 is None and b.kept == [None, None] and not b.cron and not b.left_open,
+          f"nothing runs on after a failure: {code} {r.hard} {b.core1} {b.kept} {b.cron} {b.left_open} {r.notes}")
+    check(any(tt.TOP in p for p in b.files), "the files stay")
 
 
 def slot_lost():
@@ -1397,7 +1413,7 @@ with tempfile.TemporaryDirectory() as TMP, contextlib.redirect_stdout(io.StringI
              lambda: one_limit("short", "core1", lambda b: setattr(b, "lua_kb", 64), {"refused: memory"}),
              lambda: one_limit("unstopped", "core1", lambda b: setattr(b, "nostop", True),
                                {"`core1 stop` didn't end a script in 30 s"}),
-             interrupted_then_corrupt, hard_leaves_all, slot_lost, no_such_user, most_failed,
+             interrupted_then_corrupt, hard_leaves_all, quiet_after_failure, slot_lost, no_such_user, most_failed,
              anothers_login, login_during_the_search, normal, five_sessions, corrupt, reset, locked_out, leak, interrupted, not_ours, never_locks_out, parts,
              lambda: memory(True, False, {"refused: memory"}),
              lambda: memory(True, True, {"refused: memory", "a refusal left something half done"}),

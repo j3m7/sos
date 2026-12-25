@@ -22,7 +22,7 @@
 # /home/<user>/torture, and removes that at the end, with the cron entries it added (never another).
 # Only cron itself writes elsewhere: a run of an entry that is refused, as a Lua one is while core 1
 # has a script, adds a line to the user's own ~/cron.log.
-# After a hard failure the board is left as it is, and the report names the entries still on it.
+# After a hard failure the files stay as they are, for a look; nothing of the run goes on running.
 # Ctrl-C ends the run after each worker's step and cleans up; a second one ends it at once.
 #
 # For sizing a board's limits, not a standard test: nothing of it, its own test included, is in the
@@ -76,7 +76,7 @@ PAUSE_COLUMNS = ["utc", "level", "phase", "label", "mix", "heap_used", "heap_top
 
 
 class Hard(SoakFailure):
-    """A hard failure (§9.1): every lane stops, and the board is left as it is."""
+    """A hard failure (§9.1): every lane stops, and its files stay on the board."""
 
 
 class LoginRefused(Exception):
@@ -283,8 +283,9 @@ class Typist(Lines):
                 if said is not None:
                     return said
             if time.monotonic() > end:
-                raise boardio.Error(f"{what}: not on the screen after {self.LIMIT:.0f} s: "
-                                    f"{dict(sorted(self.screen.rows.items()))}"[:600])
+                rows = sorted(self.screen.rows.items(), reverse=True)       # the last row says most
+                raise boardio.Error(f"{what}: not on the screen after {self.LIMIT:.0f} s, from the last row up: "
+                                    f"{[(n, x.strip()[:120]) for n, x in rows]}"[:900])
             self._read(0.5)
         return None
 
@@ -316,11 +317,10 @@ class Typist(Lines):
         self.write(key)
         self.expect(done, key, 30)
 
-    def close(self, ours=True, hard=False):
+    def close(self, ours=True):
         """ours: the board's slot is still the run's. A program left open is ended first, as the
-        board would keep the shell for it, detached, for good; not after a hard failure, which
-        leaves the board as it is."""
-        if ours and not hard and self.screen.alt:
+        board would keep the shell for it, detached, for good."""
+        if ours and self.screen.alt:
             try:
                 for keys in ("\x11", "\x11", "q"):   # edit: out, whatever was typed; more and watch: q
                     self.write(keys)
@@ -1090,7 +1090,7 @@ class TypingLane(ShellLane):
 
     def hang_up(self):
         if self.session:
-            self.session.close(ours=not self.r.slot_lost, hard=bool(self.r.hard))
+            self.session.close(ours=not self.r.slot_lost)
             self.session = None
         super().hang_up()
 
@@ -1145,9 +1145,10 @@ class TypingLane(ShellLane):
         def line():
             m = screen.shows(where)
             return int(m.group(1)) if m else 0
-        self.begin(f"more {path}", lambda: line() == 1)
+        # Its bottom row begins with a hint, and says the lines from the first key on.
+        self.begin(f"more {path}", lambda: "q quits" in screen.text(Tty.ROWS) or line() == 1)
         for _ in range(self.rng.randrange(15, 30)):
-            now = line()
+            now = line() or 1
             key = self.rng.choice("jjk  b" if now > 2 * Tty.ROWS else "j ")
             self.key("more", key, {"j": lambda: line() == now + 1, "k": lambda: line() == now - 1,
                                    " ": lambda: line() > now, "b": lambda: 0 < line() < now}[key])
@@ -2244,7 +2245,7 @@ class Run:
     def end_detached(self):
         """Takes up each detached shell of ours and ends it: its job would go on for good."""
         for u in self.users:
-            sh = self.connect(u, self.target.shell)
+            sh = self.connect(u, self.target.shell, saving=self.frozen.is_set())
             try:
                 for _ in range(MOST_DETACHED):
                     m = re.search(r"^(d\d+) +tail -f \S*/torture/", sh.run("attach"), re.M)
@@ -2462,6 +2463,7 @@ class Run:
             self.guard(steps)
             if self.hard:
                 self.monitor.save(os.path.join(self.out, "failure"), self.hard.check == "reset")
+                self.quiet()
             else:
                 self.cleanup()
         except KeyboardInterrupt:
@@ -2491,7 +2493,7 @@ class Run:
         return "PASS", 0
 
     def facts(self, verdict):
-        reason = (f"Stopped by a hard failure, {self.hard}. The board was left as it was." if self.hard else
+        reason = (f"Stopped by a hard failure, {self.hard}. The run's files are still on the board; nothing of it runs there." if self.hard else
                   f"No verdict on the board: {self.couldnt}" if self.couldnt else "")
         load = ", ".join(f"{x:.0f}" for x in os.getloadavg())
         return {"board": self.board, "verdict": verdict, "reason": reason, "image": self.image,
@@ -2500,6 +2502,34 @@ class Run:
                 "load": load, "limits": self.limits, "fail_total": self.fails.failed, "max_failed": self.a.max_failed,
                 "fail_most": self.fails.most, "full": self.full, "failures": self.failures, "phases": self.phases,
                 "warnings": self.warnings, "log_missed": self.monitor.logs.missed, "notes": self.notes}
+
+    def cron_clear(self):
+        """Every cron entry of ours gone, in root's session."""
+        for u, what in list(self.cron_asked):   # the connection was lost before the answer
+            listing = self.monitor.ask("cron")
+            m = re.search(rf"^(\d+) .* user=\S+ .*{re.escape(what)}$", listing, re.M)
+            if m:
+                self.cron_added(u, int(m.group(1)), what)
+            else:
+                self.cron_sent(u, what, answered=True)
+        for u, n in list(self.cron_ours):
+            self.cron_delete(u, [n], self.monitor.ask)
+
+    def quiet(self):
+        """After a hard failure, once what the board says of it is saved: ends what would go on
+        running there, since the next person's work is measured beside it. The files stay."""
+        self.last_slot = -1e9
+        try:
+            self.check_slot()
+            if self.slot_silent or not self.monitor.sh:
+                raise CouldntRun("the slot isn't surely ours, or root's session is gone")
+            self.cron_clear()
+            if re.search(rf"^/home/\S+/{TOP}/\S+.*: started by ", self.monitor.ask("core1"), re.M):
+                self.monitor.ask("core1 stop")
+            if any(re.search(rf"\b{u}\b", x) for u in self.users for x in self.attached()[1]):
+                self.end_detached()
+        except (boardio.Error, OSError, Unexpected, CouldntRun, LoginRefused, Stopped, Hard) as e:
+            self.note(f"after the failure, something of the run may still be running on the board: {e}")
 
     def cleanup(self):
         """The run's directories gone. Its workers have left: root's session does it."""
@@ -2515,15 +2545,7 @@ class Run:
             self.note("root's session was never open: what was made on the board is still there")
             return
         try:
-            for u, what in list(self.cron_asked):   # the connection was lost before the answer
-                listing = self.monitor.ask("cron")
-                m = re.search(rf"^(\d+) .* user=\S+ .*{re.escape(what)}$", listing, re.M)
-                if m:
-                    self.cron_added(u, int(m.group(1)), what)
-                else:
-                    self.cron_sent(u, what, answered=True)
-            for u, n in list(self.cron_ours):
-                self.cron_delete(u, [n], self.monitor.ask)
+            self.cron_clear()
             for u in self.users:
                 home = home_path(u, "", TOP)
                 self.monitor.ask(f"rm -r {home}", 600)
