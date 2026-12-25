@@ -695,7 +695,7 @@ shell after `core1 stop` belongs to that shell until its next step, as today; th
   then rows, each with its number, its length and its text. In the text a zero byte and two more switch
   the attributes. More than 4 KB goes in several draws, the last one with that flag. A draw longer than 4 KB is
   refused, not cut: half a row would be no draw. After `EINVAL` or `ENOMEM` the rows before the bad one are
-  applied, and the frame isn't shown. Unknown flags in the header are refused, as `open` does with its own,
+  applied, and the frame isn't shown. Unknown flags in the header are refused before any row is applied, as `open` does with its own,
   so that a program can find out what it runs on.
 - **An answer to `SCREEN_KEY`** has as many keys as there is room for, 64 at most. The others stay queued; today's
   code always takes up to 64.
@@ -760,8 +760,9 @@ The terminal's state is core 0's, in the shell's full-screen host. The program i
 
 **Its last words.** What is printed while the screen is open can't be shown there. A script's error comes another way,
 but a C program's are such prints: `perror()` and `exit(1)`, a failed `assert`. So core 0 keeps the last 256 bytes of
-what it drops, and shows them from the start of a line once the screen is gone, if the program ended with a
-failure. That needs no help from the program and covers `abort()` and libraries. Otherwise the number of
+what it drops, and shows them once the screen is gone, if the program ended with a failure while it was open: a
+status other than 0, a fault, a bad call or a cut-off, not the person's Ctrl-C. They start at a whole character
+and go out as its normal output does, through the same filter. That needs no help from the program and covers `abort()` and libraries. Otherwise the number of
 bytes dropped is said, as for scripts. Dropped text never goes into the note of what stands in front of a
 question (`note_tail()`), so that stays true after a close.
 
