@@ -159,28 +159,42 @@ bool ext4_mem_hold(size_t need)
     return ok;
 }
 
+// A big one from what is held for the call.
+static void *held_big(size_t n)
+{
+    if (n > held_block)
+        return NULL;
+    void *p = held_get(HELD_BIG);
+    if (!p) {
+        p = held_get(HELD_BIG_RESERVE);
+        ext4_mem_reserve_used |= p != NULL;
+    }
+    return p;
+}
+
 // What is held for the call, then the heap above its reserve, then the clean cache given back, then
 // the reserve (ext4.md §12, 33). In a call that took from the reserve already the cache comes last.
+// What the cache gives back may be held again (ext4_user_free()), so that is looked at once more.
 static void *raw_alloc(size_t n, bool big)
 {
-    if (big && n <= held_block) {
-        void *h = held_get(HELD_BIG);
-        if (!h) {
-            h = held_get(HELD_BIG_RESERVE);
-            ext4_mem_reserve_used |= h != NULL;
-        }
-        if (h)
-            return h;
-    }
+    void *p = big ? held_big(n) : NULL;
+    if (p)
+        return p;
     bool used = ext4_mem_reserve_used;
-    void *p = ext4_mem_raw_alloc(n, big, false);
-    if (!p && !used && reclaim())
-        p = ext4_mem_raw_alloc(n, big, false);
+    p = ext4_mem_raw_alloc(n, big, false);
+    if (!p && !used && reclaim()) {
+        p = big ? held_big(n) : NULL;
+        if (!p)
+            p = ext4_mem_raw_alloc(n, big, false);
+    }
     if (p)
         return p;
     p = ext4_mem_raw_alloc(n, big, true);
-    if (!p && used && reclaim())
-        p = ext4_mem_raw_alloc(n, big, true);
+    if (!p && used && reclaim()) {
+        p = big ? held_big(n) : NULL;
+        if (!p)
+            p = ext4_mem_raw_alloc(n, big, true);
+    }
     // A small one from the held pieces' room.
     while (!p && !big && held[HELD_SMALL]) {
         ext4_mem_raw_free(held_get(HELD_SMALL));

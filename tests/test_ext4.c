@@ -960,6 +960,44 @@ TEST(the_growth_is_the_budgets_room_split_by_kind)
     ramdisk_close(&rd);
 }
 
+// A big request that finds nothing held and no room in the heap asks for the clean cache. What that
+// gives back is held again for the call, and the request must find it there.
+static void *clean_block;
+
+static void give_clean_block(void)
+{
+    ext4_user_free(clean_block);
+    clean_block = NULL;
+}
+
+TEST(a_block_the_cache_gives_back_serves_the_request)
+{
+    size_t big = ext4_mem_big;
+    ext4_mem_reserve_used = false;
+    for (int used = 0; used < 2; used++) {                  // the reserve untouched, and used
+        CHECK(ext4_mem_hold(big + big / 8));
+        void *p[4];
+        int n = 0;
+        ramdisk_heap = ramdisk_heap_used + 1;               // the heap has nothing more to give
+        while (n < 4 && (p[n] = ext4_user_malloc(big)) != NULL)
+            n++;                                            // all that is held
+        CHECK(n >= 1 && n < 4);
+        ext4_mem_reserve_used = used;
+        clean_block = p[--n];
+        ext4_mem_reclaim = give_clean_block;
+        void *q = ext4_user_malloc(big);
+        CHECK(q != NULL);
+        CHECK(clean_block == NULL);
+        ext4_mem_reclaim = NULL;
+        ramdisk_heap = 0;
+        ext4_user_free(q);
+        while (n)
+            ext4_user_free(p[--n]);
+        ext4_mem_hold_end();
+        ext4_mem_reserve_used = false;
+    }
+}
+
 // The board's per-block count against the PSRAM pool (#1372 review), in figures: whole blocks of
 // ext4_mem_big plus the header, after the caller's share and the slack, only if a free run holds
 // one block and the slack.
@@ -1005,5 +1043,6 @@ TEST_MAIN(
     RUN(the_mount_gives_back_all_it_allocates);
     RUN(the_budget_refuses);
     RUN(the_growth_is_the_budgets_room_split_by_kind);
+    RUN(a_block_the_cache_gives_back_serves_the_request);
     RUN(the_pool_takes_whole_blocks);
 )
