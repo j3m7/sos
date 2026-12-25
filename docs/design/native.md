@@ -713,8 +713,11 @@ shell after `core1 stop` belongs to that shell until its next step, as today; th
   doesn't run meanwhile. Core 0 checks number, length and every row again. Lengths are compared with what
   is left, never added or multiplied first.
 - **The shared code doesn't rely on that.** A script's payload lies where the script can write, also once scripts
-  are unprivileged ([#1741](https://github.com/j3m7/sos/pull/1741): their requests stay a mailbox). So the view reads each length once, copies a row's text before it
-  looks at it, and never goes back to the payload.
+  are unprivileged ([#1741](https://github.com/j3m7/sos/pull/1741): their requests stay a mailbox), and at any
+  moment, also while core 0 serves the request. So the view reads each length and offset once into a variable of
+  its own, checks that and uses only that; it copies a row's text before it looks at it. What it keeps between
+  requests (the size, the time limit of a key wait, the keys not taken yet) is in core 0's memory and is never read
+  back from a payload.
 - **No escape sequence of a program's reaches the terminal.** Text is laid out in `edit`'s cells: a control character,
   an escape, a character that hides or reorders others, or a broken one shows as `?`. Core 0 writes
   the switches for the attributes itself. A row is cut at the right edge.
