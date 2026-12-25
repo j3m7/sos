@@ -207,7 +207,11 @@ void shell_set_user(shell_t *sh, uint16_t uid, const char *name) {
     snprintf(sh->user, sizeof(sh->user), "%s", name);
 }
 void shell_greet(shell_t *sh) { (void)sh; }
-void shell_poll(shell_t *sh) { (void)sh; }
+__attribute__((unused)) static void (*stub_shell_poll)(shell_t *sh);   // a test's: what a shell does
+void shell_poll(shell_t *sh) {
+    if (stub_shell_poll)
+        stub_shell_poll(sh);
+}
 void shell_job_ready(shell_t *sh) { (void)sh; }  // the main loop's sleep (#1079): none here
 bool shell_busy(const shell_t *sh) { (void)sh; return false; }
 bool shell_fg_busy(const shell_t *sh) { (void)sh; return false; }

@@ -175,7 +175,7 @@ check "password login refused" 'grep -q "Permission denied" <<<"$out"' "$out"
 # ~8.5 lists the sessions (all slots in use again). The others log out at ~9.5.
 echo "3. concurrent sessions ($max)"
 for i in $(seq 1 "$sftps"); do
-    { sleep 9; echo bye; } | timeout 20 sftp -b - "${ssh_opts[@]}" "$user@$host" >"$work/f$i.out" 2>&1 &
+    { sleep 11; echo bye; } | timeout 20 sftp -b - "${ssh_opts[@]}" "$user@$host" >"$work/f$i.out" 2>&1 &
 done
 for i in $(seq 1 "$shells"); do
     if [[ $i == 1 ]]; then

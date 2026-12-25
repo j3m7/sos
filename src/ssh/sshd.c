@@ -889,14 +889,10 @@ void sshd_stop(void) {
     log_msg(SOS_LOG_DAEMON | SOS_LOG_NOTICE, "sshd: stopped");
 }
 
-void sshd_poll(void) {
-    if (!server)
-        return;
-    ssh_server_service(server);     // all wolfSSH work happens here, not in lwIP callbacks
-
-    // The shells of sessions that are over first, all of them: a new one's place may be one they
-    // have left, and the tables of shells (SHELL_MAX_SHELLS, CHAT_MAX_PEERS) hold no more than
-    // there are places.
+// Lets go of the shells of all sessions that are over. Before any new one starts: its place may be
+// one they have left, and the tables of shells (SHELL_MAX_SHELLS, CHAT_MAX_PEERS) hold no more
+// than there are places.
+static void free_over_shells(void) {
     for (unsigned i = 0; i < server->max_sessions; i++) {
         const ssh_session_t *ss = ssh_server_session(server, i);
         if (ss->cstate != CS_CONNECT) {
@@ -907,6 +903,14 @@ void sshd_poll(void) {
             session_end(i);             // the slot's earlier login, if it had a shell
         }
     }
+}
+
+void sshd_poll(void) {
+    if (!server)
+        return;
+    ssh_server_service(server);     // all wolfSSH work happens here, not in lwIP callbacks
+
+    free_over_shells();
     for (unsigned i = 0; i < server->max_sessions; i++) {
         ssh_session_t *ss = ssh_server_session(server, i);
         if (ss->cstate != CS_CONNECT)
@@ -940,6 +944,7 @@ void sshd_poll(void) {
             continue;
         }
         if (session_ids[i] != ss->session_id) {
+            free_over_shells();         // a `logout` in this very pass, too
             session_ids[i] = ss->session_id;
             session_start(i, ss);
         }

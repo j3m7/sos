@@ -185,6 +185,30 @@ TEST(a_place_left_and_taken_in_one_pass_is_one_shell) {
     CHECK_EQ(stub_chat_most, 4);
 }
 
+// The same with a shell that ends itself (`logout`) in the pass, before the new one's slot is
+// looked at.
+static const shell_t *logs_out;
+static void logout_poll(shell_t *sh) {
+    if (sh == logs_out)
+        sessions[0].cstate = CS_CLOSING;        // as ssh_session_disconnect() leaves it
+}
+
+TEST(a_logout_and_a_login_in_one_pass_are_one_shell) {
+    reset();
+    stub_chat_most = 0;
+    for (int i = 0; i < 4; i++)
+        CHECK_EQ(opens("root", false), i);
+    int a = begins("root");
+    CHECK_EQ(a, 4);
+    sessions[a].cstate = CS_CONNECT;
+    logs_out = &slot_shell[0]->sh;
+    stub_shell_poll = logout_poll;
+    sshd_poll();
+    stub_shell_poll = NULL;
+    CHECK(slot_shell[0] == NULL && slot_shell[a] != NULL && !stub_disconnected[a]);
+    CHECK_EQ(stub_chat_most, 4);
+}
+
 TEST_MAIN(
     RUN(four_shells_and_two_sftp_at_once);
     RUN(the_last_shell_is_roots);
@@ -193,4 +217,5 @@ TEST_MAIN(
     RUN(two_that_start_together_do_not_refuse_each_other);
     RUN(a_shell_that_ends_gives_its_place_back);
     RUN(a_place_left_and_taken_in_one_pass_is_one_shell);
+    RUN(a_logout_and_a_login_in_one_pass_are_one_shell);
 )
