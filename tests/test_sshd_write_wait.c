@@ -8,6 +8,7 @@
 //   - enough to send, not to take input in: it only sends, and the input waits for the main loop;
 //   - less: it doesn't wait at all; what doesn't fit is dropped, as for a client that isn't
 //     reading (once per stall), and the session carries on once the output drains.
+// And what the two buffers of a shell session must hold (SSHD_SHELL_IN_BUF, SSHD_SHELL_OUT_BUF).
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -17,6 +18,7 @@
 #include "fuzz/sshd_harness.h"
 #include "pico-sshd.h"
 #include "pico/stdlib.h"
+#include "ssh/sshd.h"
 #include "test.h"
 
 // The SSH_STACK_* figures in server.c: 3096 to take input in, 1952 to send, 2048 for interrupts.
@@ -217,9 +219,77 @@ TEST(without_room_the_write_drops_at_once_and_the_session_carries_on) {
     end();
 }
 
+// `help` twice, typed ahead, on a link that acknowledges nothing for longer than a write waits: all
+// of both is kept (SSHD_SHELL_OUT_BUF). The second is read once half the ring is free.
+TEST(a_long_output_survives_a_link_that_stands_still) {
+    static char help[7535];                         // its size on a Pico Plus 2 W, 2026-12-24
+    memset(help, 'h', sizeof(help));
+    fake_snd_buf(3 * TCP_MSS);                      // PICO_SSHD_TCP_SND_BUF (config/lwipopts.h)
+    ssh_session_t *ss = logged_in();
+    sh_stack_room(SIZE_MAX);
+    for (int i = 0; i < 2; i++) {
+        CHECK(ssh_ringbuffer_free(&ss->rb_out) >= ss->rb_out.size / 2);
+        CHECK_EQ(ssh_session_write(ss, help, sizeof(help)), (int)sizeof(help));
+        CHECK(!ss->output_stalled);
+        ssh_session_send_output(ss);
+        passes(2);
+    }
+    end();
+    fake_snd_buf(TCP_SND_BUF);
+}
+
+// A paste: a line longer than the input ring holds (SSHD_SHELL_IN_BUF), then many short ones, faster
+// than the shell reads. What has no place waits in wolfSSH's channel buffer: all of it arrives, in
+// order. Each round is within the 4 KB window a client has.
+TEST(a_paste_larger_than_the_input_buffer_arrives_whole) {
+    enum { PIECE = 1000, PIECES = 3, ROUNDS = 5, ALL = PIECE * PIECES * ROUNDS };
+    static char paste[ALL], got[ALL + 1];
+    size_t at = 0, have = 0;
+    for (; at < 2500; at++)
+        paste[at] = (char)('a' + at % 23);
+    for (unsigned line = 0; at < ALL; line++) {
+        char s[32];
+        int n = snprintf(s, sizeof(s), "\recho line %u", line);
+        for (int i = 0; i < n && at < ALL; i++)
+            paste[at++] = s[i];
+    }
+    ssh_session_t *ss = logged_in();
+    sh_stack_room(SIZE_MAX);
+    at = 0;
+    for (int r = 0; r < ROUNDS; r++) {
+        for (int k = 0; k < PIECES; k++, at += PIECE) {     // the shell reads nothing meanwhile
+            static uint8_t b[16 + PIECE];
+            uint8_t *p = b;
+            *p++ = 94;                              // CHANNEL_DATA
+            p = put32(p, 0);
+            p = putstr(p, paste + at, PIECE);
+            msg(b, (size_t)(p - b));
+            deliver();
+            fake_pass_begin();
+            ssh_server_service(sh_server());
+        }
+        CHECK_EQ(ssh_ringbuffer_used(&ss->rb_in), (size_t)SSHD_SHELL_IN_BUF);   // full
+        for (int i = 0; i < 400 && have < at; i++) {
+            int n = ssh_session_read(ss, got + have, (int)(have + 37 < ALL ? 37 : ALL - have));
+            CHECK(n >= 0);
+            have += (size_t)(n > 0 ? n : 0);
+            if (i % 5 == 0) {
+                fake_all_ack();
+                fake_pass_begin();
+                ssh_server_service(sh_server());
+            }
+        }
+        CHECK_EQ(have, at);
+    }
+    CHECK(!memcmp(got, paste, ALL));
+    end();
+}
+
 TEST_MAIN(
     RUN(with_room_the_write_takes_input_in_while_it_waits);
     RUN(with_room_only_to_send_the_input_waits_for_the_main_loop);
     RUN(with_room_only_to_send_acks_make_room);
     RUN(without_room_the_write_drops_at_once_and_the_session_carries_on);
+    RUN(a_long_output_survives_a_link_that_stands_still);
+    RUN(a_paste_larger_than_the_input_buffer_arrives_whole);
 )

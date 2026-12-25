@@ -50,6 +50,10 @@ static char starter_name[CONFIG_USER_NAME_MAX + 1];
 static char desc[96];                   // the program's path, cut to fit
 static char *args;                      // argv and envp as they go into its memory
 static uint32_t args_len;
+static native_calls_t *calls;           // the program's open files
+static native_req_t req;                // the call being served, core 0's own copy
+static bool serving;
+static char close_error[64];            // of a file the program left open; "": none
 
 static uint32_t out_waiting(void) {
     uint32_t n = task->head - task->tail;
@@ -66,6 +70,8 @@ static void finish(void) {
     file_done();
     heap_release(HEAP_NATIVE, args);
     args = NULL;
+    heap_release(HEAP_NATIVE, calls);   // nothing in it is open: files_closed()
+    calls = NULL;
     owner = NULL;
     task = NULL;
     stop_elsewhere = false;
@@ -233,8 +239,16 @@ static const char *start(shell_t *sh, const char *path, int argc, char *const *a
         why = prepare(sh, cred, mem, argc, argv);
     }
     if (!why) {
+        calls = heap_zalloc(HEAP_NATIVE, sizeof *calls);
+        if (!calls)
+            why = "out of memory";
+        else if (!native_calls_begin(calls, cred, sh->cwd))
+            why = "path too long";
+    }
+    if (!why) {
         piece = piece_done = cleared = 0;
-        load_error[0] = cut_why[0] = '\0';
+        load_error[0] = cut_why[0] = close_error[0] = '\0';
+        serving = false;
         starter_uid = sh->uid;
         snprintf(starter_name, sizeof starter_name, "%s", sh->user);
         snprintf(desc, sizeof desc, "%s", path);
@@ -247,6 +261,8 @@ static const char *start(shell_t *sh, const char *path, int argc, char *const *a
         file_done();
         heap_release(HEAP_NATIVE, args);
         args = NULL;
+        heap_release(HEAP_NATIVE, calls);
+        calls = NULL;
         owner = NULL;
         task = NULL;
         core1_memory_give();
@@ -296,6 +312,45 @@ static void load_step(void) {
     __sev();
 }
 
+// The program's call, if it has made one. It waits meanwhile, so `data` is core 0's.
+static void serve(void) {
+    if (!serving) {
+        if (task->mail != NATIVE_ASKED)
+            return;
+        __dmb();
+        req = task->req;
+        serving = true;
+    }
+    native_ans_t ans;
+    if (!native_calls_serve(calls, &req, task->data, &ans)) {
+        loop_due_now();                 // a write behind a gap: some of it per pass
+        return;
+    }
+    serving = false;
+    task->ans = ans;
+    __dmb();
+    task->mail = NATIVE_ANSWERED;
+    __sev();
+}
+
+// Core 1 is done with the program. What that left open is closed, one per pass; true when nothing is.
+static bool files_closed(void) {
+    fs_err_t err;
+    if (!native_calls_close_one(calls, &err))
+        return true;
+    if (err != FS_OK && !close_error[0])
+        snprintf(close_error, sizeof close_error, "a file it left open: %s", fs_strerror(err));
+    loop_due_now();
+    return false;
+}
+
+// The end without the shell's job: what report() would have said of its files goes to the log.
+static void finish_unseen(void) {
+    if (close_error[0])
+        log_msg(SOS_LOG_USER | SOS_LOG_WARNING, "native: %s: %s", desc, close_error);
+    finish();
+}
+
 void native_poll(void) {
     if (!task)
         return;
@@ -305,22 +360,26 @@ void native_poll(void) {
             if (task->stage == NATIVE_READY)
                 load_step();
         }
+        if (task->stage == NATIVE_LOADED && !core1_stop_asked())
+            serve();
         if (!owner) {
             task->tail = task->head;    // nobody to show it to
             __sev();
         }
         return;
     }
+    if (!files_closed())
+        return;
     // Over. Its shell's job collects it; without one, or when that shell doesn't take its output after a
     // stop from elsewhere, this does.
     if (!owner) {
-        finish();
+        finish_unseen();
     } else if (stop_elsewhere) {
         uint64_t now = time_us_64();
         if (!stop_free_at)
             stop_free_at = now + STOP_OUTPUT_US;
         if (now >= stop_free_at)
-            finish();
+            finish_unseen();
         else
             loop_due(stop_free_at);
     }
@@ -349,6 +408,10 @@ static void drain(shell_t *sh) {
 }
 
 static void report(shell_t *sh) {
+    if (close_error[0]) {
+        shell_eprintf(sh, "native: %s: %s\n", desc, close_error);
+        shell_job_failed(sh);
+    }
     if (cut_why[0]) {
         shell_eprintf(sh, "native: %s\n", cut_why);
     } else if (load_error[0]) {
@@ -381,7 +444,7 @@ static bool job_step(shell_t *sh, void *arg, bool cancel) {
         return false;
     }
     drain(sh);
-    if (core1_running() || out_waiting())
+    if (core1_running() || out_waiting() || !files_closed())
         return true;
     report(sh);
     finish();

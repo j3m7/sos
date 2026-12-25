@@ -23,9 +23,90 @@ static bool answers(native_look_t l, int32_t value) {
 }
 
 TEST(numbers) {
-    static const uint32_t UNKNOWN[] = { 0, 1, 2, 3, 5, 13, 20, 29, 31, 100, 0x7fffffff, 0xffffffff };
+    static const uint32_t UNKNOWN[] = { 0, 14, 19, 23, 29, 31, 100, 0x7fffffff, 0xffffffff };
     for (size_t i = 0; i < sizeof UNKNOWN / sizeof *UNKNOWN; i++)
         CHECK(answers(look(UNKNOWN[i], 1, 0x11202000, 4), -SOS_ENOSYS));
+}
+
+// What each call sends core 0: its numbers, what goes along, and where an answer may go.
+TEST(asks) {
+    enum { D = 0x11202000, C = 0x11200000, END = 0x11210000 };
+    static const struct {
+        uint32_t number, a[4], arg[2], in[2][2], out[2];
+    } S[] = {
+        { SOS_CALL_OPEN, { C, 5, SOS_O_RDWR, 0644 }, { SOS_O_RDWR, 0644 }, { { C, 5 } }, { 0 } },
+        { SOS_CALL_OPEN, { D, 0, 0, 0 }, { 0 }, { { D, 0 } }, { 0 } },
+        { SOS_CALL_OPEN, { END - 255, 255, 0, 0 }, { 0 }, { { END - 255, 255 } }, { 0 } },
+        { SOS_CALL_CLOSE, { 3, 7, 7, 7 }, { 3 }, { { 0 } }, { 0 } },
+        { SOS_CALL_READ, { 3, D, 100 }, { 3, 100 }, { { 0 } }, { D, 100 } },
+        { SOS_CALL_READ, { 0, D, 0xe000 }, { 0, 4096 }, { { 0 } }, { D, 4096 } },
+        { SOS_CALL_WRITE, { 3, C, 10 }, { 3 }, { { C, 10 } }, { 0 } },
+        { SOS_CALL_WRITE, { 0xffffffff, D, 5000 }, { 0xffffffff }, { { D, 4096 } }, { 0 } },
+        { SOS_CALL_FSTAT, { 4, D, 40 }, { 4, 40 }, { { 0 } }, { D, 40 } },
+        { SOS_CALL_STAT, { C, 5, D, 48 }, { 48 }, { { C, 5 } }, { D, 48 } },
+        { SOS_CALL_ACCESS, { C, 5, 4 }, { 4 }, { { C, 5 } }, { 0 } },
+        { SOS_CALL_UNLINK, { C, 5, 9, 9 }, { 0 }, { { C, 5 } }, { 0 } },
+        { SOS_CALL_RENAME, { C, 5, D, 255 }, { 5 }, { { C, 5 }, { D, 255 } }, { 0 } },
+        { SOS_CALL_MKDIR, { C, 5, 0700 }, { 0700 }, { { C, 5 } }, { 0 } },
+        { SOS_CALL_RMDIR, { C, 5 }, { 0 }, { { C, 5 } }, { 0 } },
+        { SOS_CALL_CHMOD, { C, 5, 0600 }, { 0600 }, { { C, 5 } }, { 0 } },
+        { SOS_CALL_OPENDIR, { C, 5 }, { 0 }, { { C, 5 } }, { 0 } },
+        { SOS_CALL_READDIR, { 1, D, 9999 }, { 1, 4096 }, { { 0 } }, { D, 4096 } },
+        { SOS_CALL_CLOSEDIR, { 1 }, { 1 }, { { 0 } }, { 0 } },
+    };
+    for (size_t i = 0; i < sizeof S / sizeof *S; i++) {
+        native_look_t l = native_look(&MEM, S[i].number, S[i].a);
+        CHECK_EQ(l.what, NATIVE_ASK);
+        CHECK_EQ(l.req.number, S[i].number);
+        CHECK_EQ(l.req.arg[0], S[i].arg[0]);
+        CHECK_EQ(l.req.arg[1], S[i].arg[1]);
+        CHECK_EQ(l.req.arg[2] | l.req.arg[3], 0);
+        CHECK_EQ(l.req.len, S[i].in[0][1] + S[i].in[1][1]);
+        for (int k = 0; k < 2; k++) {
+            CHECK_EQ(l.in[k].at, S[i].in[k][0]);
+            CHECK_EQ(l.in[k].len, S[i].in[k][1]);
+        }
+        CHECK_EQ(l.out.at, S[i].out[0]);
+        CHECK_EQ(l.out.len, S[i].out[1]);
+    }
+}
+
+// Every span of every call: not its own, or not to be written.
+TEST(asks_with_bad_spans) {
+    enum { D = 0x11202000, C = 0x11200000 };
+    static const struct { uint32_t at, len; bool readable; } BAD[] = {
+        { 0, 5, false }, { 0x20000000, 5, false }, { 0x1120fffe, 5, false }, { 0x11200ffe, 5, false },
+        { 0xfffffffe, 5, false }, { 0x11210000, 1, false }, { C, 5, true },
+    };
+    static const struct { uint32_t number; int at, len; bool writes; } SPAN[] = {
+        { SOS_CALL_OPEN, 0, 1, false }, { SOS_CALL_STAT, 0, 1, false }, { SOS_CALL_STAT, 2, 3, true },
+        { SOS_CALL_ACCESS, 0, 1, false }, { SOS_CALL_UNLINK, 0, 1, false }, { SOS_CALL_RENAME, 0, 1, false },
+        { SOS_CALL_RENAME, 2, 3, false }, { SOS_CALL_MKDIR, 0, 1, false }, { SOS_CALL_RMDIR, 0, 1, false },
+        { SOS_CALL_CHMOD, 0, 1, false }, { SOS_CALL_OPENDIR, 0, 1, false }, { SOS_CALL_READ, 1, 2, true },
+        { SOS_CALL_FSTAT, 1, 2, true }, { SOS_CALL_READDIR, 1, 2, true }, { SOS_CALL_WRITE, 1, 2, false },
+        { SOS_CALL_LSEEK, 1, -1, true },
+    };
+    for (size_t i = 0; i < sizeof SPAN / sizeof *SPAN; i++) {
+        for (size_t k = 0; k < sizeof BAD / sizeof *BAD; k++) {
+            uint32_t a[4] = { D, 5, D, 5 };
+            if (SPAN[i].at == 1)
+                a[0] = 3;
+            a[SPAN[i].at] = BAD[k].at;
+            if (SPAN[i].len >= 0)
+                a[SPAN[i].len] = BAD[k].len;
+            native_look_t l = native_look(&MEM, SPAN[i].number, a);
+            if (BAD[k].readable && !SPAN[i].writes)
+                CHECK_EQ(l.what, NATIVE_ASK);
+            else
+                CHECK(answers(l, -SOS_EFAULT));
+        }
+    }
+    // Paths too long, whatever they point to: the request's data has room for two of the longest.
+    static const uint32_t LONG[] = { SOS_PATH_MAX + 1, 5000, 0xffffffff };
+    for (size_t k = 0; k < 3; k++) {
+        CHECK(answers(look(SOS_CALL_OPEN, D, LONG[k], 0), -SOS_ENAMETOOLONG));
+        CHECK(answers(native_look(&MEM, SOS_CALL_RENAME, (uint32_t[4]){ D, 5, D, LONG[k] }), -SOS_ENAMETOOLONG));
+    }
 }
 
 TEST(exits) {
@@ -51,8 +132,6 @@ TEST(writes) {
         { 1, 0x11201fff, 2, -SOS_EFAULT, 0 }, { 1, 0x11200fff, 2, -SOS_EFAULT, 0 },
         { 1, 0x111fffff, 1, -SOS_EFAULT, 0 }, { 1, 0, 4, -SOS_EFAULT, 0 }, { 1, 0x20000000, 4, -SOS_EFAULT, 0 },
         { 1, 0xfffffffe, 4, -SOS_EFAULT, 0 }, { 1, 0x10000000, 4, -SOS_EFAULT, 0 },
-        { 0, 0x11202000, 5, -SOS_EBADF, 0 }, { 3, 0x11202000, 5, -SOS_EBADF, 0 },
-        { 0xffffffff, 0x11202000, 5, -SOS_EBADF, 0 }, { 0x101, 0x11202000, 5, -SOS_EBADF, 0 },
     };
     for (size_t i = 0; i < sizeof S / sizeof *S; i++) {
         native_look_t l = look(SOS_CALL_WRITE, S[i].file, S[i].at, S[i].len);
@@ -121,6 +200,8 @@ TEST(arguments_that_do_not_fit) {
 
 TEST_MAIN(
     RUN(numbers);
+    RUN(asks);
+    RUN(asks_with_bad_spans);
     RUN(exits);
     RUN(writes);
     RUN(arguments);

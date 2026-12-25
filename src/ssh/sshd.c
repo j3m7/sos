@@ -69,6 +69,8 @@ static ssh_server_t *server;
 // SESSION_POLL_OUTPUT_BUDGET the shell gets no more input until the next main-loop pass, so a
 // burst of piped commands can't hold up the USB console and the other sessions for seconds.
 #define SESSION_POLL_OUTPUT_BUDGET 2048
+_Static_assert(SSHD_SHELL_OUT_BUF >= 2 * SESSION_POLL_OUTPUT_BUDGET,
+               "a pass's output budget fits in the half of the buffer kept free for it");
 static uint32_t session_poll_output[SOS_SSH_MAX_SESSIONS];
 // The budget, not the session's output buffer, gave a job less room in this pass, once more than
 // half of it was used: the room is back at the next pass (session_ready()).
@@ -309,7 +311,7 @@ bool sshd_start(const uint8_t *hostkey, uint32_t hostkey_len) {
     detach_set_free(free_shell);            // how detach.c ends a detached shell it lets go
     compute_host_fingerprint(hostkey, hostkey_len);
 
-    if (!(server = ssh_server_new(SOS_SSH_MAX_SESSIONS, 4096, 8192))) {
+    if (!(server = ssh_server_new(SOS_SSH_MAX_SESSIONS, SSHD_SHELL_IN_BUF, SSHD_SHELL_OUT_BUF))) {
         log_msg(SOS_LOG_DAEMON | SOS_LOG_ERR, "sshd: out of memory");
         return false;
     }

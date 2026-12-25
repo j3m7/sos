@@ -11,19 +11,88 @@ static native_look_t answer(int32_t value) {
     return (native_look_t){ .what = NATIVE_ANSWER, .value = value };
 }
 
+// No call moves more: what it did move is its answer.
+static uint32_t cut(uint32_t bytes) {
+    return bytes < SOS_IO_MAX ? bytes : SOS_IO_MAX;
+}
+
+// A request with a path of the program's, its other numbers in `x`.
+static native_look_t with_path(const box_mem_t *mem, uint32_t number, const uint32_t a[4], uint32_t x0,
+                               uint32_t x1) {
+    if (a[1] > SOS_PATH_MAX)
+        return answer(-SOS_ENAMETOOLONG);
+    if (!box_may(mem, a[0], a[1], false))
+        return answer(-SOS_EFAULT);
+    return (native_look_t){ .what = NATIVE_ASK, .in = { { a[0], a[1] } },
+                            .req = { .number = number, .arg = { x0, x1 }, .len = a[1] } };
+}
+
+// The same with room at `to` for an answer of `bytes`.
+static native_look_t into(const box_mem_t *mem, native_look_t l, uint32_t to, uint32_t bytes) {
+    if (l.what != NATIVE_ASK)
+        return l;
+    if (!box_may(mem, to, bytes, true))
+        return answer(-SOS_EFAULT);
+    l.out = (native_part_t){ to, cut(bytes) };
+    return l;
+}
+
+static native_look_t by_number(uint32_t number, uint32_t x0, uint32_t x1) {
+    return (native_look_t){ .what = NATIVE_ASK, .req = { .number = number, .arg = { x0, x1 } } };
+}
+
 native_look_t native_look(const box_mem_t *mem, uint32_t number, const uint32_t a[4]) {
+    native_look_t l;
     switch (number) {
     case SOS_CALL_EXIT:
         return (native_look_t){ .what = NATIVE_EXIT, .value = (int32_t)(a[0] & 0xff) };
     case SOS_CALL_WRITE:
-        if (a[0] != 1 && a[0] != 2)
-            return answer(-SOS_EBADF);
         if (!box_may(mem, a[1], a[2], false))
             return answer(-SOS_EFAULT);
+        if (a[0] != 1 && a[0] != 2) {
+            l = by_number(number, a[0], 0);
+            l.in[0] = (native_part_t){ a[1], cut(a[2]) };
+            l.req.len = l.in[0].len;
+            return l;
+        }
         if (!a[2])
             return answer(0);
-        return (native_look_t){ .what = NATIVE_PRINT, .at = a[1],
-                                .len = a[2] < SOS_IO_MAX ? a[2] : SOS_IO_MAX };
+        return (native_look_t){ .what = NATIVE_PRINT, .at = a[1], .len = cut(a[2]) };
+    case SOS_CALL_READ:
+    case SOS_CALL_FSTAT:
+    case SOS_CALL_READDIR:
+        return into(mem, by_number(number, a[0], cut(a[2])), a[1], a[2]);
+    case SOS_CALL_CLOSE:
+    case SOS_CALL_CLOSEDIR:
+        return by_number(number, a[0], 0);
+    case SOS_CALL_LSEEK:
+        l = into(mem, by_number(number, a[0], a[2]), a[1], sizeof(int64_t));
+        if (l.what == NATIVE_ASK)       // the box has it readable too
+            memcpy(&l.req.arg[2], (const void *)(uintptr_t)a[1], sizeof(int64_t));
+        return l;
+    case SOS_CALL_OPEN:
+        return with_path(mem, number, a, a[2], a[3]);
+    case SOS_CALL_ACCESS:
+    case SOS_CALL_MKDIR:
+    case SOS_CALL_CHMOD:
+        return with_path(mem, number, a, a[2], 0);
+    case SOS_CALL_UNLINK:
+    case SOS_CALL_RMDIR:
+    case SOS_CALL_OPENDIR:
+        return with_path(mem, number, a, 0, 0);
+    case SOS_CALL_STAT:
+        return into(mem, with_path(mem, number, a, cut(a[3]), 0), a[2], a[3]);
+    case SOS_CALL_RENAME:
+        l = with_path(mem, number, a, a[1], 0);
+        if (l.what != NATIVE_ASK)
+            return l;
+        if (a[3] > SOS_PATH_MAX)
+            return answer(-SOS_ENAMETOOLONG);
+        if (!box_may(mem, a[2], a[3], false))
+            return answer(-SOS_EFAULT);
+        l.in[1] = (native_part_t){ a[2], a[3] };
+        l.req.len += a[3];
+        return l;
     default:
         return answer(-SOS_ENOSYS);
     }

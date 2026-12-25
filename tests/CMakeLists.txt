@@ -575,7 +575,7 @@ target_compile_definitions(test_native_core1 PRIVATE NATIVE_DATA="${CMAKE_CURREN
 add_test(NAME native_core1 COMMAND test_native_core1)
 # src/native/run_host.c, core 0's side whole.
 add_executable(test_native_host test_native_host.c ${SOS_ROOT}/src/native/run_host.c ${SOS_ROOT}/src/native/run_call.c
-    ${SOS_ROOT}/src/native/load.c ${SOS_ROOT}/src/native/box_check.c ${SOS_ROOT}/src/core/core1_regions.c
+    ${SOS_ROOT}/src/native/calls.c ${SOS_ROOT}/src/native/load.c ${SOS_ROOT}/src/native/box_check.c ${SOS_ROOT}/src/core/core1_regions.c
     ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/script/script_opts.c ${SOS_ROOT}/src/core/heaptag.c ${FS_MEM_SRC})
 target_include_directories(test_native_host PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/native_core1/include ${SOS_ROOT}/src)
 target_compile_definitions(test_native_host PRIVATE NATIVE_DATA="${CMAKE_CURRENT_SOURCE_DIR}/data/native")
@@ -3300,6 +3300,8 @@ add_library(sos_ext4_host STATIC ${SOS_EXT4_SOURCES} ext4_ramdisk.c ext4_workloa
     ${SOS_ROOT}/src/files/fscheck.c)     # ramdisk_e2fsck() holds it to e2fsck's word
 target_include_directories(sos_ext4_host PUBLIC ${SOS_ROOT}/src ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(sos_ext4_host PUBLIC lwext4_host)
+# Every directory src/fs/fs_ext4.c remembers is compared with the card's at each use (#1331).
+target_compile_definitions(sos_ext4_host PUBLIC FS_EXT4_CHECK_NAMES)
 add_executable(test_ext4 test_ext4.c)
 target_link_libraries(test_ext4 PRIVATE sos_ext4_host)
 add_test(NAME ext4 COMMAND test_ext4)
