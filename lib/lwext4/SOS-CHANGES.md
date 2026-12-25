@@ -547,6 +547,23 @@ gains `journal_sequence`: the first transaction's number, or 1 if 0. `ext4_forma
 UUID's first four bytes, random at each `sd format`, so an old volume's numbers don't follow
 the new one's. Linux's `mke2fs` zeroes the journal by default instead.
 
+### `src/ext4_mkfs.c`: the backup group descriptors go out without the UNINIT flags
+
+Found with `e2fsck` on images whose main superblock was damaged (#1705); offer upstream.
+
+`ext4_mkfs()` sets `BLOCK_UNINIT` and `INODE_UNINIT` in every group's descriptor and writes the
+descriptors after the main superblock and after each backup. The flags are its note to itself:
+`init_bgs()` then takes each group once, and `ext4_fs_get_block_group_ref()` makes the bitmaps of a
+group that has them, zeroes its inode table, clears them and writes the descriptor back, to the main
+copy only: nothing in lwext4 writes a backup copy after that first step. So every backup said for
+good that no group had been used, on a volume without `uninit_bg` or `metadata_csum` (`ext4_mkfs()`
+makes neither), where the flags aren't allowed. `e2fsck` reads a backup when the main superblock is
+unusable. It said "Group descriptor N marked uninitialized without feature set" for each group, and
+a look-only run (`-n`), which leaves the flags, then took every inode for unused and reported every
+name in every directory. `write_bgroup_block()` now clears the two flags in each backup copy as it
+writes it. The main copy is written as before, and nothing is written twice. `tests/test_ext4.c`
+reads every copy of a new volume.
+
 ### `src/ext4.c`, `src/ext4_trans.c`, `include/ext4.h`, `include/ext4_fs.h`: a transaction held open across calls
 
 docs/design/ext4.md §5.2, 8 and §16 (#1324). SOS's addition; Linux's jbd2 does the same with

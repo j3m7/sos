@@ -965,6 +965,12 @@ def lua_bridge():
     def raw(b):                                     # a payload of these bytes
         return bytes([200 + len(b)]) + b
 
+    def call(n, *args, data=b""):                   # LR_FILES: a call (openfiles_abi.h) on open files
+        def word_(v):
+            return b"\x60" + struct.pack("<I", v)
+        return (bytes([5, types.index("FILES"), 0, 0]) + word_(len(data)) + bytes([0, 0, 0]) + raw(data) +
+                bytes([n]) + b"".join(map(word_, (args + (0,) * 4)[:4])))
+
     def screen(op, **k):
         return req("SCREEN", off=op, **k)
 
@@ -1011,6 +1017,17 @@ def lua_bridge():
             req("WRITE", "/new", 1, 4, data=word), req("STAT", "/new"), req("LIST", "/d"),
             req("DIR_CLOSE", "/d"), req("RENAME", "/new", 1, data=b"\2"), req("SAME", "/d/a", data=b"\2"),
             req("REMOVE", "/d/a"), req("MKDIR", "/new"), req("REMOVE", "/new"))) + end + both,
+        "open-files": code + b"".join(r + both for r in (
+            call(1, 0o102, 0o644, data=b"/new"), call(4, 3, data=b"abc"), call(5, 3, 0), call(3, 3, 9),
+            call(1, 0, data=b"/f.lua"), call(5, 3, 2, 4000), call(4, 3, data=b"z"), req("REMOVE", "/new"),
+            call(7, 40, data=b"/new"), call(6, 3, 40), call(20, data=b"/d"), call(21, 0, 4096), call(2, 3),
+            call(10, 4, data=b"/new/two"), call(9, data=b"/two"), call(2, 9), call(23))) + end + both * 6,
+        "open-files-left": code + call(1, 0o102, 0o644, data=b"/new") + both + call(4, 3, data=b"abc") + both +
+                           call(1, 0, data=b"/f.lua") + both + call(20, data=b"/d") + both + end + both * 6,
+        "open-files-cut": background + call(1, 0o102, 0o644, data=b"/new") + poll + call(4, 3, data=b"abc") +
+                          poll + cut + poll * 6,
+        "open-files-gone": code + call(1, 0o102, 0o644, data=b"/new") + both + gone + call(4, 3, data=b"a") +
+                           both + end + poll * 6,
         "files-end-held": code + req("READ", size=6) + both + end + both,
         "files-cut-held": background + req("LIST", "/d") + poll + cut + poll,
         "files-shell-gone": code + req("WRITE", "/new", 0, 4, data=word) + both + gone +

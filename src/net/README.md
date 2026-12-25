@@ -330,7 +330,10 @@ http_start() → HTTP_CONNECTING (tls/: DNS, TCP, handshake) → HTTP_SENDING �
   then closes, so the server slows down rather than memory filling up. Each request holds
   about 6 KB besides its TLS connection.
 - **Requests:** the options are copied (body up to 16 KB). The client always sends `Host`,
-  `User-Agent: sos`, `Accept-Encoding: identity` (it can't decompress) and `Connection: close`.
+  `User-Agent: sos`, `Accept-Encoding: identity` and `Connection: close`. A caller that sets
+  `http_opts_t.gzip` (scripts: `sos.http`'s `gzip` option) gets `Accept-Encoding: gzip` when a
+  decoder's memory can be taken before the request goes out, and `http_read()` then gives a
+  gzip answer's data, decoded by `files/gz.c` ([docs/design/http-gzip.md](../../docs/design/http-gzip.md)).
   Extra headers can't override those or the framing headers, and can't contain control
   characters, so a header value can't inject a line.
 - **Responses** are parsed by `http_msg.c` (pure C, host tested). It's incremental: any split
@@ -370,7 +373,7 @@ http_start() → HTTP_CONNECTING (tls/: DNS, TCP, handshake) → HTTP_SENDING �
 - **Untrusted roots:** when the handshake fails because no trusted root signs the chain,
   `tls/` notes the issuer it couldn't verify (`tls_stats_t.untrusted_issuer`), for messages
   that say which root to add.
-- **Not done yet:** keep-alive, compression, proxies.
+- **Not done yet:** keep-alive, compression other than gzip, proxies.
 
 `http get|head|post` (any shell, `docs/commands.md`) runs a request as a shell job, for
 testing. Lua scripts use the client through `sos.http` (`src/lua/README.md`), from any shell.

@@ -425,7 +425,8 @@ size_t http_request_build(const http_request_t *req, char *buf, size_t size, con
     puts_(&o, "\r\n");
     if (!own_agent)
         puts_(&o, "User-Agent: sos\r\n");
-    puts_(&o, "Accept-Encoding: identity\r\nConnection: close\r\n");
+    puts_(&o, req->gzip ? "Accept-Encoding: gzip\r\n" : "Accept-Encoding: identity\r\n");
+    puts_(&o, "Connection: close\r\n");
     if (req->content_type) {
         puts_(&o, "Content-Type: ");
         puts_(&o, req->content_type);
@@ -500,6 +501,7 @@ static void headers_complete(http_resp_t *p) {
         }
         p->state = HTTP_P_STATUS;               // 100 Continue etc.: the real response follows
         p->hdr_len = 0;
+        p->encoding = HTTP_ENC_NONE;
         return;
     }
     if (p->chunked && p->has_length) {
@@ -571,6 +573,8 @@ static void header_line(http_resp_t *p, size_t n, bool over) {
             set_error(p, "response headers too long");
             return;
         }
+        if (ieq(s, name_len, "content-encoding"))
+            p->encoding = HTTP_ENC_OTHER;       // whatever it says, it isn't known to be gzip
         leave_out(p, s, name_len);
         return;
     }
@@ -606,10 +610,16 @@ static void header_line(http_resp_t *p, size_t n, bool over) {
             return;
         }
         p->chunked = true;
+    } else if (ieq(s, name_len, "content-encoding")) {
+        // Noted here, so that a body's coding is known even when the line isn't kept.
+        if (v_len && !ieq(v, v_len, "identity")) {
+            bool gzip = ieq(v, v_len, "gzip") || ieq(v, v_len, "x-gzip");
+            p->encoding = gzip && p->encoding == HTTP_ENC_NONE ? HTTP_ENC_GZIP : HTTP_ENC_OTHER;
+        }
     }
 
     // Read whole, in the slack past the store, but the entry has no room: acted on above
-    // (Content-Length, Transfer-Encoding), not kept.
+    // (Content-Length, Transfer-Encoding, Content-Encoding), not kept.
     if (p->hdr_len + name_len + 1 + v_len + 1 > HTTP_HEADERS_MAX) {
         leave_out(p, s, name_len);
         return;

@@ -127,6 +127,15 @@
     exc_sp->prev_exc = NULL; \
 } while (0)
 
+// SOS: slots above the stack are cleared when a call or a loop is done with them. The collector scans the whole
+// frame, and what a slot still names counts as used (SOS-CHANGES.md). The port may clear the C stack below too.
+#define CLEAR_POPPED(n) do { \
+        for (size_t i_ = 1, n_ = (n); i_ <= n_; ++i_) { \
+            sp[i_] = MP_OBJ_NULL; \
+        } \
+        MICROPY_PORT_AFTER_CALL \
+} while (0)
+
 #define POP_EXC_BLOCK() \
     exc_sp--; /* pop back to previous exception handler */ \
     CLEAR_SYS_EXC_INFO() /* just clear sys.exc_info(), not compliant, but it shouldn't be used in 1st place */
@@ -797,6 +806,7 @@ unwind_jump:;
                     mp_obj_t value = mp_iternext_allow_raise(obj);
                     if (value == MP_OBJ_STOP_ITERATION) {
                         sp -= MP_OBJ_ITER_BUF_NSLOTS; // pop the exhausted iterator
+                        CLEAR_POPPED(MP_OBJ_ITER_BUF_NSLOTS);
                         ip += ulab; // jump to after for-block
                     } else {
                         PUSH(value); // push the next iteration value
@@ -981,7 +991,9 @@ unwind_jump:;
                         }
                     }
                     #endif
+                    code_state->sp = sp + (unum & 0xff) + ((unum >> 7) & 0x1fe); // SOS: how far an exception clears
                     SET_TOP(mp_call_function_n_kw(*sp, unum & 0xff, (unum >> 8) & 0xff, sp + 1));
+                    CLEAR_POPPED((unum & 0xff) + ((unum >> 7) & 0x1fe));
                     DISPATCH();
                 }
 
@@ -1027,7 +1039,9 @@ unwind_jump:;
                         }
                     }
                     #endif
+                    code_state->sp = sp + (unum & 0xff) + ((unum >> 7) & 0x1fe) + 1; // SOS: how far an exception clears
                     SET_TOP(mp_call_method_n_kw_var(false, unum, sp));
+                    CLEAR_POPPED((unum & 0xff) + ((unum >> 7) & 0x1fe) + 1);
                     DISPATCH();
                 }
 
@@ -1066,7 +1080,9 @@ unwind_jump:;
                         }
                     }
                     #endif
+                    code_state->sp = sp + (unum & 0xff) + ((unum >> 7) & 0x1fe) + 1; // SOS: how far an exception clears
                     SET_TOP(mp_call_method_n_kw(unum & 0xff, (unum >> 8) & 0xff, sp));
+                    CLEAR_POPPED((unum & 0xff) + ((unum >> 7) & 0x1fe) + 1);
                     DISPATCH();
                 }
 
@@ -1112,7 +1128,9 @@ unwind_jump:;
                         }
                     }
                     #endif
+                    code_state->sp = sp + (unum & 0xff) + ((unum >> 7) & 0x1fe) + 2; // SOS: how far an exception clears
                     SET_TOP(mp_call_method_n_kw_var(true, unum, sp));
+                    CLEAR_POPPED((unum & 0xff) + ((unum >> 7) & 0x1fe) + 2);
                     DISPATCH();
                 }
 
@@ -1413,6 +1431,8 @@ exception_handler:
                     DECODE_ULABEL; // the jump offset if iteration finishes; for labels are always forward
                     code_state->ip = ip + ulab; // jump to after for-block
                     code_state->sp -= MP_OBJ_ITER_BUF_NSLOTS; // pop the exhausted iterator
+                    mp_obj_t *sp = code_state->sp;
+                    CLEAR_POPPED(MP_OBJ_ITER_BUF_NSLOTS);
                     goto outer_dispatch_loop; // continue with dispatch loop
                 } else if (*code_state->ip == MP_BC_YIELD_FROM) {
                     // StopIteration inside yield from call means return a value of
@@ -1478,6 +1498,10 @@ unwind_loop:
                 // catch exception and pass to byte code
                 code_state->ip = exc_sp->handler;
                 mp_obj_t *sp = MP_TAGPTR_PTR(exc_sp->val_sp);
+                MICROPY_PORT_AFTER_RAISE    // SOS, and the next
+                if (code_state->sp > sp) {
+                    CLEAR_POPPED((size_t)(code_state->sp - sp));
+                }
                 // save this exception in the stack so it can be used in a reraise, if needed
                 exc_sp->prev_exc = nlr.ret_val;
                 // push exception object so it can be handled by bytecode
