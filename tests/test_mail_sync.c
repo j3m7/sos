@@ -1652,7 +1652,7 @@ static unsigned names_as_before(void) {
     fs_dir_t d;
     static fs_stat_t st;
     static char names[16][MAIL_FILE_NAME_MAX + 1];
-    char dir[160], from[224], to[224];
+    char dir[160], from[1024], to[1024];            // room for any name (the Fortify build asks)
     unsigned n = 0;
     snprintf(dir, sizeof(dir), "%s/cur", maildir);
     if (fs_opendir(&d, &FS_SYSTEM, dir) != FS_OK)

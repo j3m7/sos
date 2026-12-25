@@ -2509,7 +2509,7 @@ static unsigned name_as_before(const char *dir) {
             strcpy(names[n++], fi.name);
     fs_closedir(&d);
     for (unsigned i = 0; i < n; i++) {
-        char from[256], to[256];
+        char from[640], to[640];                    // room for any name (the Fortify build asks)
         snprintf(from, sizeof(from), "%s/%s", dir, names[i]);
         snprintf(to, sizeof(to), "%s/%s", dir, names[i]);
         *strstr(to + strlen(dir), ":2,") = ';';
