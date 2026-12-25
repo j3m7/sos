@@ -665,7 +665,18 @@ knows no mailbox, no core 1 and no shell of its own.
 
 What the shared view asks of its kind is a small table: is the task still there, serve its other requests,
 take its printed text (dropped and counted while the screen is open), the request that waits, its
-answer, and the job to go on with. MicroPython has no screen yet and can use the same table.
+answer, and the job to go on with. MicroPython has no screen yet and can use the same table. Four rules for it:
+
+- **"Serve its other requests" only serves.** It never ends or frees the task: for a program that is `serve()`
+  under `poll_task()`'s conditions (loaded, no stop asked), not `poll_task()`, which frees the task
+  after a `core1 stop` whose output nobody takes. For a script it is `script_host_poll(false)`, as today.
+- **"Is it still there"** compares the run's number too, not only that there is a task. Freeing a task without
+  its shell (`finish_unseen()`) makes the view forget it, or the next program would find the screen taken.
+- **A request for the screen waits** as a read of the person's line does, and doesn't fall through to the
+  file calls. Without an open view, draw, key and close are answered at once: no step of the job would do it.
+- **A view that is closing answers nothing.** After Ctrl-C it stays until the shell's next pass.
+
+**Errors** are numbers in the shared view. `script_host.c` turns them into the sentences scripts get now.
 
 **One owner.** Core 1 runs one task, a script or a program, so there is one screen at most. One closing on a
 shell after `core1 stop` belongs to that shell until its next step, as today; the next task may open its own.
@@ -679,10 +690,15 @@ shell after `core1 stop` belongs to that shell until its next step, as today; th
 | 39 | `SCREEN_KEY` | to, bytes, how many ms at most: 0 none, 2^32 - 1 no limit | how many keys, 0 when the time is over; the size, then a `uint32_t` a key |
 | 40 | `SCREEN_CLOSE` | | 0, also when none is open |
 
+- **The order of the checks:** the span first (`EFAULT`), then its length (`EINVAL`).
 - **A draw** is what scripts send today (`script_screen.h`): a header with the cursor and "the frame is complete",
   then rows, each with its number, its length and its text. In the text a zero byte and two more switch
   the attributes. More than 4 KB goes in several draws, the last one with that flag. A draw longer than 4 KB is
-  refused, not cut: half a row would be no draw.
+  refused, not cut: half a row would be no draw. After `EINVAL` or `ENOMEM` the rows before the bad one are
+  applied, and the frame isn't shown. Unknown flags in the header are refused, as `open` does with its own,
+  so that a program can find out what it runs on.
+- **An answer to `SCREEN_KEY`** has as many keys as there is room for, 64 at most. The others stay queued; today's
+  code always takes up to 64.
 - **It becomes a promise.** Today both ends are in one image and the format may change. The constants
   move to a header of their own without other SOS headers, as `openfiles_abi.h` is, and from the first
   release with these calls the format only grows. Attribute bits 12 to 15 are free, and colours 9 to 15: they are ignored,
@@ -691,7 +707,9 @@ shell after `core1 stop` belongs to that shell until its next step, as today; th
   that numbers itself, where a key added in the middle moves the rest. Core 1's Lua code comes from the
   same image, so that is right for Lua and wrong for programs. The new header gives each key a fixed number, core 0
   translates with one table for both kinds, and a key the table doesn't have isn't sent. A program
-  skips codes it doesn't know.
+  skips codes it doesn't know. So that no new key is lost without a word, for Lua too, a host test goes through the
+  whole enumeration, which gets an end marker: each key is in the table, or in the short list of those the
+  shell's full-screen host takes itself. Lua's names change to the new numbers in step 2, not in step 1.
 - **A new size** is a key too. The size comes with every answer to `SCREEN_KEY`, so no other call is needed.
 - **There is no "key released".** A terminal doesn't send it; a key held down repeats as the terminal repeats it.
 - **For a game's tick,** the program asks for a key with the time to its next step as the limit.
@@ -703,7 +721,7 @@ shell after `core1 stop` belongs to that shell until its next step, as today; th
 | Input or output is a pipe or a file; a line of a shell script; started with `&` | `SCREEN_OPEN` gives `ENOTTY` (25, new) |
 | A second open; reading file 0 while the screen is open, as its question would be under it | `EBUSY` |
 | No memory for it, or for a row | `ENOMEM`; for a row the screen stays open, and the rows before it are applied |
-| A draw or a key without an open screen; a draw cut short; room for no key | `EINVAL` |
+| A draw or a key without an open screen; a draw cut short or over 4 KB; room for no key, or not for the size | `EINVAL` |
 | A shell that is detached | the calls go on: rows are kept, no key comes, and attaching draws the whole screen (ssh-detach.md §6) |
 
 ### 13.3 Safety
@@ -723,8 +741,9 @@ shell after `core1 stop` belongs to that shell until its next step, as today; th
   the switches for the attributes itself. A row is cut at the right edge.
 - **A program can draw what looks like a prompt of the board's own**, over the whole terminal. A script can
   today. Ctrl-C always leaves it, and no key typed there reaches anything but the program.
-- **Memory on core 0:** a row keeps at most what its columns can show, 200 rows and 64 keys at most, and taken only
-  above the heap's reserve. As with a script's.
+- **Memory on core 0:** a row keeps at most 15 bytes a column. A program can make 80 x 24 hold about 29 KB for as
+  long as it runs, and a terminal of 200 x 400 all that the heap has above its reserve, which is never touched.
+  It is so for scripts today.
 
 ### 13.4 The terminal is given back
 
@@ -738,6 +757,13 @@ The terminal's state is core 0's, in the shell's full-screen host. The program i
 | `core1 stop`, `user del` | the wait for a key ends at once, as any wait of the runner's; the view closes at its next step |
 | A program without calls, cut off after 1 s | the same: nothing is asked of core 1 |
 | A dropped connection | detached and drawn again (above); if its shell ends, the program is stopped |
+
+**Its last words.** What is printed while the screen is open can't be shown there. A script's error comes another way,
+but a C program's are such prints: `perror()` and `exit(1)`, a failed `assert`. So core 0 keeps the last 256 bytes of
+what it drops, and shows them from the start of a line once the screen is gone, if the program ended with a
+failure. That needs no help from the program and covers `abort()` and libraries. Otherwise the number of
+bytes dropped is said, as for scripts. Dropped text never goes into the note of what stands in front of a
+question (`note_tail()`), so that stays true after a close.
 
 **The stop rule** (§12.4) needs nothing new. A key wait is the runner's wait for core 0's answer: it looks
 for the stop, it is one unbroken wait however long, and core 0 drops the answer to a request that a
