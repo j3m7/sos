@@ -20,6 +20,7 @@
 #undef htonl
 #undef ntohs
 #undef ntohl
+#include "fw_open.h"
 #include "wg_lwip_port.h"
 
 #include "lwip/inet_chksum.h"
@@ -255,6 +256,7 @@ int main(int argc, char **argv) {
     IP4_ADDR(&mask, 255, 255, 255, 0);
     IP4_ADDR(&gw, 192, 168, 1, 1);
     lwip_init();
+    fw_open();
     netif_add(&wifi, &ip, &mask, &gw, NULL, wifi_init, ip4_input);
     netif_set_default(&wifi);
     netif_set_up(&wifi);

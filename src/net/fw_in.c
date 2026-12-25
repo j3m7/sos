@@ -23,7 +23,7 @@
 #define QUOTE               (IP_LEN + 8u)   // what an ICMP error quotes
 #define CODE_PROHIBITED     13u             // "communication administratively prohibited"
 
-static fw_set_t set = {.open = {[FW_WIFI] = true, [FW_WG] = true}};
+static fw_set_t set;                        // closed until it is given the saved rules
 static fw_limit_t limits[FW_INTERFACES];
 static fw_in_stats_t stats[FW_INTERFACES];
 static bool (*pings)(uint16_t id, uint32_t to);

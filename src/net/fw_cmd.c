@@ -16,8 +16,6 @@
 #include "net/fw_live.h"
 #include "ssh/sshd.h"
 
-#define NOT_SAVED "until the next restart: rules aren't saved yet"
-
 void fw_help(shell_t *sh) {
     shell_printf(sh, "fw                the filter for incoming traffic: its rules, and what it refused\n");
     shell_printf(sh, "fw test <what> from <address> [on <if>]   would it get in, and by which rule\n");
@@ -37,7 +35,26 @@ static void use(void) {
     cyw43_arch_lwip_end();
 }
 
+static bool unread;                         // closed because the saved settings can't be read
+
+static void load(void) {
+    const char *why = settings_unread(SETREC_NETWORK);
+    unread = why != NULL;
+    if (!fw_live_load(why ? NULL : settings_network()))
+        log_msg(SOS_LOG_AUTH | SOS_LOG_ERR, "fw: every interface is closed: %s",
+                why ? why : "the saved rules can't be used");
+}
+
+void fw_boot(void) {
+    load();
+    fw_in_use(fw_live());                   // without lwIP's lock: there is no network yet
+}
+
 void fw_poll(void) {
+    if (unread && !settings_unread(SETREC_NETWORK)) {       // `setup` replaced damaged settings
+        load();
+        use();
+    }
     uint64_t now = time_us_64(), left = fw_live_left(now);
     if (left)
         loop_due(now + left);
@@ -48,6 +65,7 @@ void fw_poll(void) {
 }
 
 void fw_forget(void) {
+    unread = false;
     fw_live_forget();
     use();
 }
@@ -63,6 +81,9 @@ static void on_trial(shell_t *sh) {
 
 static void status(shell_t *sh) {
     const fw_set_t *s = fw_live();
+    const char *why = unread ? settings_unread(SETREC_NETWORK) : NULL;
+    if (why)
+        shell_printf(sh, "Every interface is closed: %s\n", why);
     shell_printf(sh, "interface  policy  dropped  refused  over the limit\n");
     for (unsigned i = 0; i < FW_INTERFACES; i++) {
         cyw43_arch_lwip_begin();
@@ -176,23 +197,50 @@ static bool who(shell_t *sh, fw_who_t *w) {
     return false;
 }
 
-static void change(shell_t *sh, const fw_set_t *s, const char *what) {
+static const char *put(settings_network_t *net, void *arg) {
+    fw_live_put(arg, net);
+    return NULL;
+}
+
+static const char *save(const fw_set_t *s) {
+    return settings_network_change(put, (void *)(uintptr_t)s);
+}
+
+// Over a damaged record: the network's other settings start anew.
+static const char *replace(const fw_set_t *s) {
+    return settings_network_replace(put, (void *)(uintptr_t)s);
+}
+
+// False: it isn't in use, and why has been said.
+static bool change(shell_t *sh, const fw_set_t *s, const char *what, fw_save_fn how) {
     fw_who_t w;
     if (!who(sh, &w))
-        return;
-    fw_live_result_t r = fw_live_change(s, &w, time_us_64());
+        return false;
+    // What couldn't be kept isn't tried either.
+    const char *why = how == save ? settings_network_may_save() : NULL;
+    if (why) {
+        failed(sh, why);
+        return false;
+    }
+    fw_live_result_t r = fw_live_change(s, &w, time_us_64(), how, &why);
     if (r == FW_LIVE_BUSY) {
         failed(sh, "the last change is still on trial: 'fw keep' it first, or wait");
         on_trial(sh);
-        return;
+        return false;
     }
+    if (r == FW_LIVE_NOT_SAVED) {
+        failed(sh, why);
+        return false;
+    }
+    unread = false;
     use();
     shell_log_change(sh, "fw: %s%s", what, r == FW_LIVE_TRIAL ? ", on trial" : "");
     if (r == FW_LIVE_TRIAL)
         shell_eprintf(sh, "This refuses new SSH sessions like yours. In use for %u s: log in again and type\n"
                           "'fw keep' there, or it goes back.\n", (unsigned)(FW_TRIAL_US / 1000000));
     else
-        shell_eprintf(sh, "fw: %s (" NOT_SAVED ")\n", what);
+        shell_eprintf(sh, "fw: %s\n", what);
+    return true;
 }
 
 // A whole number from 1 to max, or 0.
@@ -235,7 +283,7 @@ static void add(shell_t *sh, int argc, char **argv) {
     s.rules++;
     fw_rule_text(&r, text);
     snprintf(what, sizeof(what), "rule %u added: %s", at, text);
-    change(sh, &s, what);
+    change(sh, &s, what, save);
 }
 
 static void del(shell_t *sh, const char *word) {
@@ -250,7 +298,7 @@ static void del(shell_t *sh, const char *word) {
     snprintf(what, sizeof(what), "rule %u deleted: %s", at, text);
     memmove(&s.rule[at - 1], &s.rule[at], (s.rules - at) * sizeof(s.rule[0]));
     s.rules--;
-    change(sh, &s, what);
+    change(sh, &s, what, save);
 }
 
 static void policy(shell_t *sh, const char *interface, const char *word) {
@@ -264,42 +312,32 @@ static void policy(shell_t *sh, const char *interface, const char *word) {
     char what[32];
     s.open[i] = open;
     snprintf(what, sizeof(what), "%s is %s", interface, word);
-    change(sh, &s, what);
+    change(sh, &s, what, save);
 }
 
 static void keep(shell_t *sh) {
     fw_who_t w;
     if (!who(sh, &w))
         return;
-    const char *err = fw_live_keep(&w, time_us_64());
+    const char *err = fw_live_keep(&w, time_us_64(), save);
     if (err) {
         failed(sh, err);
         return;
     }
     shell_log_change(sh, "fw: the change on trial is kept");
-    shell_eprintf(sh, "fw: kept (" NOT_SAVED ")\n");
-}
-
-static const char *nothing(settings_network_t *net, void *arg) {
-    (void)net;
-    (void)arg;
-    return NULL;
+    shell_eprintf(sh, "fw: kept\n");
 }
 
 // Also the way out of a damaged record: the network's settings start anew, the tunnel's too.
 static void reset(shell_t *sh) {
-    if (settings_record(SETREC_NETWORK, NULL) == SETREC_DAMAGED) {
-        const char *err = settings_network_replace(nothing, NULL);
-        if (err) {
-            failed(sh, err);
-            return;
-        }
-        shell_log_change(sh, "fw: damaged network settings replaced");
-        shell_eprintf(sh, "fw: the saved network settings were damaged and start anew, the tunnel's "
-                          "too ('wg setup')\n");
-    }
+    bool damaged = settings_record(SETREC_NETWORK, NULL) == SETREC_DAMAGED;
     fw_set_t s = fw_live_defaults();
-    change(sh, &s, "back to the defaults: no rules, all open");
+    if (!change(sh, &s, "back to the defaults: no rules, all open", damaged ? replace : save) ||
+        !damaged)
+        return;
+    shell_log_change(sh, "fw: damaged network settings replaced");
+    shell_eprintf(sh, "fw: the saved network settings were damaged and start anew, the tunnel's "
+                      "too ('wg setup')\n");
 }
 
 // End what the rules in use wouldn't let in any more.

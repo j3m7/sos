@@ -21,6 +21,7 @@
 #include "lwip/tcp.h"
 
 #include "test.h"
+#include "fw_open.h"
 
 #include "core/board.h"
 #include "core/heaptag.h"
@@ -662,6 +663,7 @@ TEST(at_boot) {
 
 static void net_up(void) {
     lwip_init();
+    fw_open();
     ip4_addr_t mask;
     IP4_ADDR(&me, 10, 0, 0, 1);
     IP4_ADDR(&peer, 10, 0, 0, 2);
