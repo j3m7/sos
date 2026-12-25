@@ -98,7 +98,7 @@ static int read_range(lua_State *L) {
     luaL_Buffer b;
     char *dst = luaL_buffinitsize(L, &b, (size_t)n);
     size_t got = 0;
-    script_file_mark_t mark = {0, 0, 0, 0, 0, 0};
+    script_file_mark_t mark = {.mode = SCRIPT_MARK_FRESH};     // the first chunk's: a new reading
     for (;;) {                                  // one request even for n 0 (its failure shows)
         const char *data;
         size_t len;

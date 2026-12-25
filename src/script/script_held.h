@@ -121,6 +121,10 @@ int script_held_read(script_held_t *h, const char *path, uint64_t offset, uint32
 //     setting times);
 //   - refused past 4 GiB: the size is capped there (UINT32_MAX), so an append to a file
 //     already over 4 GiB keeps the size and moves the time.
+// Once a read has reached the end, the next one there is answered from the place kept, without
+// opening the file: the last, empty read of a loop. Not with SCRIPT_MARK_FRESH in `expect`
+// (script_bridge.h): a new reading that begins there sees what was appended, cut, replaced or
+// deleted since (#1674).
 int script_held_read_id(script_held_t *h, const char *path, uint64_t offset, uint32_t card,
                      uint64_t now_us, const script_file_mark_t *expect, void *buf, size_t cap,
                      size_t *got, script_file_mark_t *mark);

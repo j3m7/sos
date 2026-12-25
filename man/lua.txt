@@ -139,7 +139,8 @@ DESCRIPTION
     sos.lines (a file's lines, any size, in constant memory; sos.read(path,
     offset [, n]) reads up to 32 KB from an offset; both detect a file
     replaced, or cut below the place reached, while they read, but an
-    in-place rewrite may go unnoticed) and
+    in-place rewrite may go unnoticed; a sos.read from where the last one
+    ended gives what was added since, "" if nothing) and
     sos.sd.info for files; sos.time, sos.uptime,
     sos.date (os.date's formats, in UTC), sos.localdate, sos.localtime and
     sos.zone (the same in the board's time zone, 'timectl zone'), sos.clock,

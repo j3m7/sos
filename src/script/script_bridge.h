@@ -213,6 +213,10 @@ typedef struct {
 // read to run (a script's own, permissions.md §4): a file given away or unmarked between two
 // pieces is not the one that was allowed to run.
 #define SCRIPT_MARK_MODE 0x10000u
+// A request's `mode` alone, the rest 0: a new reading begins at this offset (sos.read(path, offset)),
+// with nothing to compare. If the last one reached the file's end there, the file is looked at again
+// (#1674).
+#define SCRIPT_MARK_FRESH 0x20000u
 
 // Core 1's: the request. The payload is in script_job.data.
 typedef struct {

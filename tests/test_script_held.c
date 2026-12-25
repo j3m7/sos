@@ -391,6 +391,48 @@ TEST(the_end_reached_compares_the_mark) {
     card_end();
 }
 
+// #1674: a new reading that begins where the last one reached the end (sos.read(path, offset)) looks
+// at the file again: appended to, cut, replaced or deleted since.
+TEST(a_new_reading_at_the_end_sees_the_file_as_it_is) {
+    static const script_file_mark_t fresh = {.mode = SCRIPT_MARK_FRESH};
+    enum { SAME, APPENDED, CUT, REPLACED, DELETED, CASES };
+    for (int now = 0; now < CASES; now++) {
+        card_new();
+        CHECK(layer_put_file("/f.txt", 100, 3, 0));
+        CHECK(layer_put_file("/other", 300, 4, 0));
+        memset(&h, 0, sizeof(h));
+        size_t got;
+        script_file_mark_t id;
+        uint8_t buf[CHUNK];
+        CHECK_EQ(script_held_read_id(&h, "/f.txt", 0, 1, 0, &fresh, buf, CHUNK, &got, &id), FS_OK);
+        CHECK_EQ(got, 100u);
+        if (now == APPENDED) {
+            change("/f.txt", true, 0, "tail", 4, false, DAY_LATER);
+        } else if (now == CUT) {
+            change("/f.txt", false, 50, NULL, 0, true, DAY_LATER);
+        } else if (now == REPLACED || now == DELETED) {
+            CHECK_EQ(fs_remove(&FS_SYSTEM, "/f.txt"), FS_OK);
+            if (now == REPLACED)
+                CHECK_EQ(fs_rename(&FS_SYSTEM, "/other", "/f.txt", 0), FS_OK);
+        }
+        // A loop's last read, which begins nothing: the end it reached, without another open.
+        uint32_t opens = h.opens;
+        CHECK_EQ(script_held_read_id(&h, "/f.txt", 100, 1, 0, &id, buf, CHUNK, &got, &id), FS_OK);
+        CHECK_EQ(got, 0u);
+        CHECK_EQ(h.opens, opens);
+        got = 99;
+        int r = script_held_read_id(&h, "/f.txt", 100, 1, 0, &fresh, buf, CHUNK, &got, &id);
+        CHECK_EQ(r, now == DELETED ? FS_NOENT : FS_OK);
+        CHECK_EQ(got, now == APPENDED ? 4u : now == REPLACED ? 200u : 0u);
+        if (now == APPENDED)
+            CHECK(!memcmp(buf, "tail", 4));
+        if (now == REPLACED)
+            CHECK_EQ(buf[0], layer_pattern("/other", 4, 100));
+        script_held_release(&h);
+        card_end();
+    }
+}
+
 // The files hold (#849): held while the file or directory is open, given back at every close
 // (the end, idle, another request, an error, release), never twice.
 extern int stub_holders, stub_bad_releases;
@@ -1038,6 +1080,7 @@ TEST_MAIN(
     RUN(identity_refuses_a_replaced_or_cut_file);
     RUN(a_file_rewritten_in_place_is_refused);
     RUN(the_end_reached_compares_the_mark);
+    RUN(a_new_reading_at_the_end_sees_the_file_as_it_is);
     RUN(a_file_is_opened_once_and_read_whole);
     RUN(root_takes_a_held_file);
     RUN(a_held_file_cant_be_replaced_and_a_card_change_refuses);
