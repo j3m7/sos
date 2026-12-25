@@ -197,6 +197,25 @@ mount, and for the start of a card for a card job or `sd format`; and 1 s for th
 (`sdcard_short_wait_begin()`).
 `tests/sd_mount/test_sd_mount.c` mounts failed, slow and good cards through the whole driver.
 
+Without a budget, `sd_wait_turn(ms)` limits the waits that fail in one turn of the caller's loop
+(SOS: a pass of the main loop, `CARD_PASS_MS`, 7 s, `sdcard_pass_begin()`). They are over when the
+watchdog was last fed `ms` ago (`sd_wait_unfed_hook()`, a weak function: without it, or on core 1
+under a card job, nothing is limited). A command that feeds it itself has the whole time again after
+each feed. While none has failed since then each wait has its usual 2 s, so the first read that fails keeps its three tries. After one, the last
+second is kept for waits as long as the SD specification lets a card that works take: 100 ms for a
+read's data (`SD_WAIT_DATA_MS`), 500 ms of busy after a write (`SD_WAIT_BUSY_MS`; SDXC's, SDHC has
+250 ms). So the card still serves the rest of the turn if it can. A turn in which no wait failed cuts
+none under those times, however late. `sd_wait_turn_failed()` says how long the failed ones took.
+`tests/sd_mount/test_sd_badblock.c` runs the log writer over a card with one bad block.
+
+### `sd_driver/SPI/sd_card_spi.c`, `sd_card_constants.h`: a data error token ends the wait
+
+A card that can't read a sector may send a data error token (`0000xxxx`, not 0) in place of the start
+token, and no data after it. `sd_wait_token()` passed over it and waited its 2 s out, on each of the
+three tries. It now returns at once, with `SD_BLOCK_DEVICE_ERROR_READ` (added); the tries stay three.
+The time until the token counts as a failed wait. The debug line is the same one, so it is counted
+as before (`timeout`, docs/design/health.md §9.9). Not reported upstream.
+
 ### `sd_driver/SPI/sd_card_spi.c`: a block cut short on purpose (`sd fault cut`, test builds)
 
 `send_block()` calls `sd_block_cut_hook()` once the block's DMA has started: true makes the wait

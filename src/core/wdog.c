@@ -34,10 +34,17 @@ void wdog_rearm(void) {
 #endif
 }
 
+static uint32_t fed_ms;
+
 void wdog_feed(void) {
 #if SOS_WATCHDOG_MS
     watchdog_update();
 #endif
+    fed_ms = to_ms_since_boot(get_absolute_time());
+}
+
+uint32_t wdog_unfed_ms(void) {
+    return to_ms_since_boot(get_absolute_time()) - fed_ms;
 }
 
 bool wdog_caused_reset(void) {
