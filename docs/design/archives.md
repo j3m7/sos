@@ -422,9 +422,17 @@ continues.
 ### 6.4 Writing files
 
 - Each file is written to `<name>.part` and renamed at its end, so an interrupted extraction
-  leaves no half file under a real name. The end of a file is one change to the card a pass
-  (`extract_stage_t`): its mode, its name. A stop or a failure in between deletes the `.part`,
+  leaves no half file under a real name. The `.part` is made private, and its close gives it
+  the archive's date and mode together (`fs_close_as()`, permissions.md §5): both go to the
+  open file, in the close's one write of it, so neither asks the card for a name. The end of a
+  file is then one change to the card a pass (`extract_stage_t`): the close, its name. A close
+  that fails, or a mode the file layer refuses, skips the entry and says why, as a rename that
+  fails does. A stop or a failure in between deletes the `.part`,
   unless the card was changed (the name is another card's then) or the delete fails, which is said.
+  The rename goes by the `.part`'s name with no look at it first: while the `.part` is open to
+  write, the file layer refuses to remove it, rename it, replace onto it or open it to empty
+  or write it, for every credential (`FS_BUSY`), and when it is closed it has its mode. The
+  mode is given to the file this run wrote; from its close on that file has its mode.
 - **With `-f`** the new file replaces the old one by one rename (`FS_RENAME_REPLACE`), so the name
   has one or the other whenever the power goes, as for the other commands (`files_install_part()`,
   which keeps the `.part` when the old file can't be replaced; `tar x` deletes it and skips the
@@ -438,7 +446,7 @@ continues.
   `get_rand_64()`, drawn for each file) and renamed from there to its place: the same card, so
   the same rename with the same replace rule, the same date set at the close, and the same
   delete after a stop or a failure. Two things differ. It stays private (0600) for as long as
-  it is in the target directory: there is no `EXTRACT_MODE` pass for it, and the file gets the
+  it is in the target directory: its close gives it no mode, and the file gets the
   archive's mode under its own name in the pass of the rename, so a stop, a failure or a power
   cut between the two leaves a private file in place. And its identity (`fs_id_t`) is taken at
   the create; the rename, and any delete, is made only while the file under the name still has

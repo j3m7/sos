@@ -27,10 +27,11 @@
 // pipe), the rate and the current entry's directory. Every message clears it first.
 //
 // Dates: the card keeps UTC (time/README.md), as the header does, so the date is stored as it is.
-// A file gets it as its .part closes (fs_close_at(): no lookup). A directory is dated after the
-// last entry (fs_set_times()), as GNU tar does: every entry made in a directory stamps it (ext4.md
-// §4.4), so a date set as it is made would not last. A directory this run made gets the date of
-// its directory entry, also one that comes after the directory was made (by make_parents() for an
+// A file gets it as its .part closes (fs_close_as(), fs_close_at(): no lookup). A directory is
+// dated after the last entry (fs_set_times()), as GNU tar does: every entry made in a directory
+// stamps it (ext4.md §4.4), so a date set as it is made would not last. A directory this run
+// made gets the date of its directory entry,
+// also one that comes after the directory was made (by make_parents() for an
 // earlier name, find -depth's order), and the later one of an entry listed twice, as GNU tar does;
 // one that was there before the run keeps its own, as does one made on the way that has no entry
 // of its own. The run keeps them in the job, in a pool (EXTRACT_DATES_POOL: the date, the mode and
@@ -73,8 +74,11 @@
 //   at a time). A name that has another file by then is left as it is, and the entry skipped.
 //
 // Modes (permissions.md §3, §10): the archive's bits under the mask, never set-uid or set-gid,
-// sticky on a directory only. A directory this run makes is private until the end and gets its
-// entry's mode with its date (dir_finish()), so a 0500 one doesn't shut out its own entries once
+// sticky on a directory only. A file is written private and gets its bits as its temporary
+// closes, in the close's own write (fs_close_as(): the open file's mode, so no lookup); one
+// written in the target directory gets them under its own name, as said above. A directory this
+// run makes is private until the end and gets its entry's mode with its date
+// (dir_finish()), so a 0500 one doesn't shut out its own entries once
 // modes are checked; one made on the way to an entry in it is made as any directory
 // (FS_MODE_DIR), and gets its own entry's mode the same way if one comes; one that was there
 // before, and is the extractor's, is narrowed to its entry's bits as the entry comes
@@ -1023,17 +1027,24 @@ static void file_placed(shell_t *sh, extract_t *x) {
     }
 }
 
-// The current file's data has all been written: close it, dated. The rest is one stage a pass.
+// The current file's data has all been written: close it, dated and with its mode. The rest is
+// one stage a pass.
 void extract_file_end(shell_t *sh, extract_t *x) {
     x->out_open = false;
-    // Closed with the entry's date, in the close's own write of the directory entry (#681): no
-    // lookup of the name afterwards. A date the card can't hold closes plainly, and the file keeps
-    // the extraction's; so does an entry with no date, closed plainly here.
-    fs_err_t err = x->dated ? fs_close_at(&x->out, x->mtime) : fs_close(&x->out);
+    // Closed with the entry's date, in the close's own write of the file (#681): no lookup of the
+    // name afterwards. A date the card can't hold closes plainly, and the file keeps the
+    // extraction's; so does an entry with no date, closed plainly here. A temporary beside its
+    // file gets the archive's mode in that same write (fs_close_as()): the mode is set on the
+    // file this run wrote, with no lookup either. One in the target directory stays private
+    // (file_placed() gives the mode), as does a file whose mode is the private one it was made
+    // with. A close that fails, or a mode the layer refuses, skips the entry and says why.
+    fs_err_t err;
+    if (!x->far && x->mode != FS_MODE_FILE_PRIVATE)
+        err = fs_close_as(&x->out, files_cred(sh), x->dated ? &x->mtime : NULL, x->mode);
+    else
+        err = x->dated ? fs_close_at(&x->out, x->mtime) : fs_close(&x->out);
     if (err != FS_OK)
         not_placed(sh, x, fs_strerror(err));
-    else if (x->mode != FS_MODE_FILE_PRIVATE && !x->far)    // the archive's bits, whatever was
-        next(x, EXTRACT_MODE);                              // there before; file_placed() for far
     else
         next(x, x->replace ? EXTRACT_REPLACE : EXTRACT_MOVE);
 }
@@ -1047,13 +1058,13 @@ void extract_entry_more(shell_t *sh, extract_t *x) {
     case EXTRACT_PLACE:
         place(sh, x);
         break;
-    case EXTRACT_MODE:
-        fs_set_mode(who, x->part, x->mode);
-        next(x, x->replace ? EXTRACT_REPLACE : EXTRACT_MOVE);
-        break;
     case EXTRACT_MOVE:
         // Nothing was in the way when the entry started (or it wasn't asked, see place()): the
-        // rename alone, which refuses a name that exists.
+        // rename alone, which refuses a name that exists. It goes by the temporary's name, with
+        // no look at it first: while the temporary is open to write, the layer refuses to remove
+        // it, rename it, replace onto it or open it to empty or write it, for every credential
+        // (FS_BUSY, the open-file table), and when it is closed it has its mode
+        // (extract_file_end()). (One in the target directory is looked at: far_still().)
         if (x->far && !far_still(sh, x))
             break;
         err = fs_rename(who, x->part, x->dest, 0);
@@ -1126,7 +1137,7 @@ bool extract_end(shell_t *sh, extract_t *x, bool now) {
     // card the name is someone else's (#446). Both are bounded: one temporary (a look at it when
     // it is in the target directory, and its delete), one directory (a look at it, its date and
     // its mode).
-    bool part = x->out_open || (x->placing && x->stage >= EXTRACT_MODE && x->stage <= EXTRACT_DROP);
+    bool part = x->out_open || (x->placing && x->stage >= EXTRACT_MOVE && x->stage <= EXTRACT_DROP);
     bool late = x->placing && x->stage == EXTRACT_DIR, same_card = !files_card_changed(x->hold);
     if (x->out_open)
         fs_close(&x->out);
