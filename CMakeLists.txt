@@ -951,6 +951,7 @@ target_link_libraries(sos pico_multicore)
 if (SOS_FEATURE_PYTHON)
     include(cmake/micropython.cmake)
     sos_add_micropython(micropython)
+    sos_add_python_sos(sos micropython)
     target_link_libraries(sos micropython)
 endif()
 

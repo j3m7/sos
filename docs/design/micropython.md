@@ -356,6 +356,20 @@ docs/lua.md's descriptions hold for both:
 
 Errors are exceptions: `OSError` with the text Lua returns as its second result.
 
+*The first part, built 2026-12-24* (`src/python/py_sos.c`): `sos.http` (`get`, `post`, `head`, `download`,
+`request`), `log`, `hash`, `hmac`, `hashfile`, `health`, `sensors`, `mem`, `version`, `reset_reason`, `glitch`,
+`clock`, `who`, `dmesg`, `wifi.status`, `ssh.status`, `tls.roots`, `sd.info`. It adds 7 KB of flash and no SRAM.
+docs/lua.md describes them; in Python:
+
+- A table is a dict (`sos.sensors()["temp"]`), a list of them a list. A text from the board that isn't UTF-8 has a
+  `?` for every byte outside ASCII.
+- `sos.http`'s options are keyword arguments: `sos.http.post(url, body, content_type="application/json")`;
+  `request(url, method="PUT", body=...)` has the URL as its argument, too. The response's `body` is bytes:
+  `json.loads()` takes it as it is, `.decode()` makes a str of it.
+- `dmesg()` returns the tuple `(entries, cursor, lost)`.
+- `mem()["script"]` has `used` and `limit`, without Lua's `peak`, which MicroPython doesn't keep. `used`
+  counts what the collector hasn't freed yet.
+
 ## 8. Later: existing Pico scripts
 
 The user's words: "Lets start with sos.* now and work on compatibility later." What this note does
