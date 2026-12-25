@@ -8,6 +8,40 @@
 
 #include "test.h"
 
+// `time`'s count (core/meter.h): what heaptag.c tells it.
+static int32_t line_heap;
+static unsigned line_calls;
+void meter_heap(bool psram, int32_t n) {
+    CHECK(!psram);
+    line_heap += n;
+    line_calls++;
+}
+
+// A timed line's figure has every feature's blocks but the file system's, taken or freed: those
+// are the shared cache's and journal's, freed in whoever's step.
+TEST(the_file_systems_blocks_are_no_lines) {
+    line_heap = 0;
+    line_calls = 0;
+    void *a = heap_alloc(HEAP_EXT4, 4096);
+    void *b = heap_zalloc_in(HEAP_EXT4, HEAP_BULK, 4096);
+    a = heap_realloc(HEAP_EXT4, a, 9000);
+    CHECK(a != NULL && b != NULL);
+    CHECK(heap_tag_used(HEAP_EXT4) >= 9000 + 4096);     // `mem` has them
+    heap_release(HEAP_EXT4, a);
+    heap_release(HEAP_EXT4, b);
+    CHECK_EQ(heap_tag_used(HEAP_EXT4), 0);
+    CHECK_EQ(line_calls, 0);
+    for (int t = 0; t < HEAP_TAGS; t++) {
+        if (t == HEAP_EXT4)
+            continue;
+        void *p = heap_alloc((heap_tag_t)t, 1000);
+        CHECK(p != NULL);
+        CHECK_EQ(line_heap, heap_tag_used((heap_tag_t)t));
+        heap_release((heap_tag_t)t, p);
+        CHECK_EQ(line_heap, 0);
+    }
+}
+
 TEST(alloc_and_release) {
     size_t peak0 = heap_tag_peak(HEAP_FILES);
     CHECK_EQ(heap_tag_used(HEAP_FILES), 0);
@@ -199,6 +233,7 @@ TEST(bulk_sram_part_without_a_pool) {
 }
 
 TEST_MAIN(
+    RUN(the_file_systems_blocks_are_no_lines);
     RUN(alloc_and_release);
     RUN(tags_are_separate);
     RUN(realloc_follows_the_size);

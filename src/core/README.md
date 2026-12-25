@@ -113,7 +113,8 @@ figures on core 0 can't race a Lua script allocating on core 1.
 line's own code, which the shell brackets with `meter_enter()` and `meter_leave()`, and core 1's for
 a task that code started (`core1_start()` notes the line; the 10 ms sampler in `main.c` counts), the
 card's sectors across that code, and the bytes `tls.c` takes and queues in it (#1015), and what
-`heaptag.c` allocates and frees for it on either core (#1016). The
+`heaptag.c` allocates and frees for it on either core (#1016), but for the file system's blocks, which
+are shared and freed in anybody's step. The
 meters are a table of four, known by numbers that go stale when a meter is dropped, so nothing
 points at one that is gone.
 
