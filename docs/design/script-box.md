@@ -99,7 +99,8 @@ they are not calls.
 
 **What privileged code on core 1 trusts** is out of the script's reach: the switch's own
 variables and the saved registers go into a linker section that is in no region
-(`.core1_priv`), which privileged code writes through the default map. Regions 0 and 1 are
+(`.core1_priv`: the mark `CORE1_PRIV`, a named part of `.bss`, which lies between region 1
+and region 2), which privileged code writes through the default map. Regions 0 and 1 are
 read-only for the runner too, as a native program's code is: only core 0 writes what lies in
 region 1.
 
@@ -162,8 +163,24 @@ polls a flag.
   (code-placement.md). In the prototype's image that was about 2 KB of variables and up to
   3 KB of routines. The rest of `.data` and `.bss` is in no region. The list is found as
   lua-arena.md found its own: a read it missed is a fault with its address, in the test builds.
-- **The command line's code and arguments** are on core 0's heap today. Core 0 copies them into
-  the script's block before the start.
+
+  As built (step 1): the span is the start of `.data` on the Plus 2 W, from
+  `__core1_reads_start` to `__core1_reads_end`, both on a 32-byte boundary
+  (`config/ld/plus2w/section_default_data.incl`). First all the code that runs from RAM, the
+  SDK's and the hot code's alike, about 8.4 KB: it is code of the image like any in flash.
+  Then the statics marked `CORE1_READS` (`core/core1_statics.h`), 1.4 KB: the job, the answer,
+  the output ring's read index, the task's state and memory record, the stack guard's value.
+  They start at zero like any static, but being in `.data` their zeros are in the image. A
+  check after every link (`cmake/core1-reads.cmake`) reads the linker's map and the objects of
+  the script side: a section of theirs in RAM outside this span and core 1's statics, or a
+  name they use there, fails the build. It found two statics of the script side outside:
+  `sos.json`'s null marker, now among Lua's statics, and the padding Lua's `string.dump`
+  writes from, which the linker script puts in the span by name. What the C library reads on
+  its own (§12) the check can't see.
+- **The command line's code and arguments** were on core 0's heap. Core 0 copies them into
+  the script's block before the start (step 1): the block is asked that much larger, and the
+  copy lies after the language's own part. `core1` shows the arguments from a copy of core 0's
+  own, since a script may write its block.
 - **The heap and core 0's stack:** no region. Only the script's stack part and its block.
 - **PSRAM:** only the arena. The pool around it, and PSRAM's uncached address, are in no region.
 - **Flash:** only the image, which is the same for every board of a release and holds no
@@ -300,7 +317,7 @@ Each is a PR of its own. No step needs a soak; the board runs are short.
 | Step | What | Cost | Tests |
 |---|---|---|---|
 | 0 | The switch, its frame check and its chip checks move to `src/core` (§7); no change in behaviour | none | native's host tests; its escape programs on a board, with the user's yes as for any board run |
-| 1 | The linker sections of §4 and `.core1_priv`; core 0 copies the command line into the block. Scripts still run privileged | about 100 bytes of RAM for alignment | a build check that the script side's objects name nothing in RAM outside its sections; the Lua and Python tests; one board run |
+| 1 | The linker sections of §4 and `.core1_priv`; core 0 copies the command line into the block. Scripts still run privileged | 1.5 KB of flash on the Plus 2 W, no RAM; nothing on the Pico 2 W | a build check that the script side's objects name nothing in RAM outside its sections; the Lua and Python tests; one board run |
 | 2 | The runner's part of region 2 (§3): the tick's record moves, core 0 stops believing the heartbeat's "waiting for a line" and lets nothing put off the 60 s. Scripts still run privileged | none | host tests of the stop rule with a hostile heartbeat; `fuzz_lua_bridge` |
 | 3 | Python unprivileged in test builds, behind a switch: the plan, the calls for the end, the clock and the sleep, the coprocessor and its build check, the privileged part of the stack. Python first, since it needs no tick | about 1 KB of flash | host tests of the plan and the frame checks; on a board: Python's tests, §2's attempts and native's adapted, both ways timed |
 | 4 | The tick's delivery (§3.1), and with it Lua unprivileged in test builds | a few hundred bytes of flash | host tests of rules 1, 2 and 5; on a board: hostile cases for rules 2 and 4 (a stack pointer in the arena, a frame changed under the function), the Lua tests, the apps, both ways timed |
@@ -323,8 +340,9 @@ Each is a PR of its own. No step needs a soak; the board runs are short.
   command line through a call made for the test, let the tick's handler call into Lua
   after a check of one pointer, and left the runner's statics as they are. §3, §3.1 and §4
   replace all four; none of the replacements has run, and §3.1 is from reading only.
-- Whether the linker can put region 1's two halves (initialized and zero-filled) side by
-  side. If not, it is two regions, seven of eight.
+- What the C library and the compiler's helpers read in RAM on their own when a script calls
+  them (`_impure_ptr`, the locale's tables): the build check sees only names the script side
+  itself uses. A run without privilege finds the rest, in step 3.
 - The size of the privileged part of the stack with a fault inside a tick.
 - Only a benchmark and the fault tests ran: not the prompt (`lua` with no file), a script in
   the background, timers, `sos.http`, `sos.mail`, the screen, or any app.

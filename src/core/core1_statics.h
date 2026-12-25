@@ -18,6 +18,19 @@
 //
 // Core 0 reads some of these: a bug on core 1 can leave anything in them, so core 0 checks what it
 // finds there before it acts on it.
+//
+// Two more marks, for a task that runs without privilege (docs/design/script-box.md §3, §4), which
+// reaches only what is in a region of its own:
+//
+//     CORE1_READS script_job_t script_job;             // core 0 writes it, the task reads it
+//     CORE1_PRIV static box_regs_t *volatile current;  // privileged code on core 1 believes it
+//
+// CORE1_READS puts a static into the span a task may read and never write, .core1_reads, beside
+// the code that runs from RAM (config/ld/plus2w/section_default_data.incl). It is part of .data, so
+// an initial value is kept. Only the Plus 2 W has that span. CORE1_PRIV is a name in .bss and
+// nothing more: .bss is in no region, so out of a task's reach, and the name says that this static
+// must stay so. cmake/core1-reads.cmake checks after every link that the script side keeps to the
+// two places.
 
 #ifndef SOS_CORE1_STATICS_H
 #define SOS_CORE1_STATICS_H
@@ -30,6 +43,13 @@
 #define CORE1_STATIC_SCRIPT __attribute__((section(".core1_statics.script")))
 #define CORE1_STATIC_LUA __attribute__((section(".core1_statics.lua")))
 #define CORE1_STATIC_PYTHON __attribute__((section(".core1_statics.python")))
+#define CORE1_PRIV __attribute__((section(".bss.core1_priv")))
+#if defined(SOS_BOARD_PLUS2) && SOS_BOARD_PLUS2
+#define CORE1_READS __attribute__((section(".core1_reads")))
+extern char __core1_reads_start[], __core1_reads_end[];             // 32-byte aligned, RAM code first
+#else
+#define CORE1_READS
+#endif
 
 extern char __core1_statics_start[], __core1_statics_end[];         // the whole, 32-byte aligned
 extern char __core1_script_start[], __core1_script_end[];           // every script's
@@ -45,6 +65,8 @@ static inline void core1_statics_clear(char *start, char *end) {
 #define CORE1_STATIC_SCRIPT
 #define CORE1_STATIC_LUA
 #define CORE1_STATIC_PYTHON
+#define CORE1_PRIV
+#define CORE1_READS
 #endif
 
 #endif

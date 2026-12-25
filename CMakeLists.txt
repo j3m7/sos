@@ -927,7 +927,7 @@ pico_add_linker_script_override_path(sos ${CMAKE_CURRENT_SOURCE_DIR}/config/ld
 # The Plus 2 W's hot code in fixed places (docs/design/code-placement.md); checked after every link.
 if (SOS_BOARD_FAMILY STREQUAL "plus2")
     pico_add_linker_script_override_path(sos ${CMAKE_CURRENT_SOURCE_DIR}/config/ld/plus2w
-        FILES default_text_excludes.incl)
+        FILES default_text_excludes.incl section_default_data.incl)
 endif()
 
 target_link_libraries(sos
@@ -1406,6 +1406,18 @@ if (SOS_BOARD_FAMILY STREQUAL "plus2")
                 -DLIST=${CMAKE_CURRENT_SOURCE_DIR}/config/ld/plus2w/default_text_excludes.incl
                 -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/hot-code.cmake
         COMMENT "Checking that the hot code is in its groups"
+        VERBATIM)
+    # What a script's task on core 1 may reach in RAM (docs/design/script-box.md §4).
+    set(script_objects "$<JOIN:$<TARGET_OBJECTS:sos>,\n>\n")
+    if (SOS_FEATURE_PYTHON)             # the interpreter is a library of its own
+        string(APPEND script_objects "$<JOIN:$<TARGET_OBJECTS:micropython>,\n>\n")
+    endif()
+    file(GENERATE OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/sos-objects.txt CONTENT "${script_objects}")
+    add_custom_command(TARGET sos POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -DNM=${CMAKE_NM} -DELF=$<TARGET_FILE:sos> -DMAP=$<TARGET_FILE:sos>.map
+                -DOBJECTS=${CMAKE_CURRENT_BINARY_DIR}/sos-objects.txt "-DREMOVE=${sos_outputs}"
+                -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/core1-reads.cmake
+        COMMENT "Checking what a script's task reaches in RAM"
         VERBATIM)
 endif()
 if (NOT SOS_TEST_COMMANDS)
