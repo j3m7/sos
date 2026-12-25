@@ -25,6 +25,7 @@
 #include "core/heap.h"
 #include "core/heaptag.h"
 #include "core/log.h"
+#include "core/meter.h"
 #include "core/psheap.h"
 
 _Static_assert((int)BGCHECK_WAIT_CORE0 == (int)CORE1_WAIT_CORE0 &&
@@ -221,6 +222,7 @@ const char *core1_start(const core1_kind_t *k, void *arg) {
     painted = true;                     // core 1 paints the stack before the entry
     core1_pulse.waiting = CORE1_WAIT_NONE;
     started_us = time_us_64();
+    meter_core1_start();                // before the task runs: its time is the line's that started it
     __dmb();
     core1_task.state = CORE1_START;
     __sev();
@@ -234,6 +236,7 @@ void core1_end(void) {
     if (kind->plan && launched)
         hold();                         // nothing the program left pending outlives it
 #endif
+    meter_core1_end();
     kind = NULL;
     task_arg = NULL;
     core1_mem_give(&memory);
