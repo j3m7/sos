@@ -233,6 +233,24 @@ there is no address: 50 ms after it first sees that, and then after twice the ti
 50, 150, 350, 750, 1550 and 3150 ms (`wifi_addrask.c` decides, `wifi_addrask.h` has the rules).
 After these six nothing more is sent here.
 
+The same board and access point, 40 starts by `reboot`, without and with it in turn (one
+image with a switch; the wait is from the key exchange's end to the address, seen by a look
+that comes every 100 ms):
+
+| | without | with |
+|---|---|---|
+| the wait for the address, middle value | 1.63 s | 0.20 s |
+| at most 0.5 s | 3 of 19 | 19 of 20 |
+| more than 2.5 s (lwIP's first repeat didn't bring it) | 4 of 19: 3.6, 4.0, 5.6, 7.6 s | none; the longest 0.86 s |
+| connected after the start, middle value | 8.90 s | 7.41 s |
+
+Of the 20 starts with it, 17 had the address after the first request sent again, two after the
+third and one after the fourth. The twentieth start without it isn't in the table: its first
+two attempts ended before the association ("connection failed"), which the address has no part
+in. Three starts without it had the address within 0.1 s, so the access point does answer the
+first request now and then (two of the three followed a round of the key exchange given up).
+The connected times are of the starts without such a round.
+
 - The request is lwIP's own repeat, brought forward (`dhcp_again.c`): under lwIP's lock its
   DHCP timer is set to run out and its tick is called, then the timer and the repeat count are
   put back. So a discover is repeated as lwIP would repeat it, an answer to any of them counts,
