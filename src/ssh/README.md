@@ -243,6 +243,18 @@ reported failed removes and renames as successes.
   2026-12-12: every file is `-rwxr-xr-x` (the port said `----------` or `-r--r--r--` for one
   without FAT's archive bit), and a date of 0 lists as 1979-11-30 00:00, whatever the time.
 
+- **Paths of up to 511 bytes** (#1427), the file layer's longest. wolfSSH's limit,
+  `WOLFSSH_MAX_FILENAME` (256), sizes the path arrays in `wolfsftp.c`'s request handlers and, in
+  `wolfssh/internal.h`, the two names of an `SFTP_OFST`, three of which are in every session's
+  `WOLFSSH`. `sftp_wolf.c` sets it to 512 after wolfSSH's headers and before `wolfsftp.c`: the
+  handlers' arrays grow (on the stack, while a request is served) and a session keeps its size.
+  `patches/wolfsftp-long-paths.patch` makes the one place that fills an `SFTP_OFST` check
+  against the field, and makes every request answer a path that is too long with a FAILURE
+  status: upstream REALPATH, MKDIR, OPEN, OPENDIR and REMOVE returned an error with no reply,
+  which ends the session. A path is too long at 512 bytes as sent, or once a relative name is
+  joined to the start directory (`wolfSSH_RealPath()`). `files/samepath.c`'s buffers, which
+  RENAME's check uses, hold 511 bytes too. Host tests: `tests/test_sftp_long_wolfssh.c` (every
+  request through `wolfsftp.c`), `tests/test_sftp_fs.c`, `tests/test_samepath.c`.
 - **`sftp_fs.c`** provides the file functions, through the file layer too:
   positioned reads and writes (so resumed transfers work), overwriting, and correct error codes.
   Uploads are synced about once a second while they run (`files_sync_if_due()`, as `tee` and

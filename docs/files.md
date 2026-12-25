@@ -85,9 +85,11 @@ writes (`fetch <url> - | sha256sum`, `tar c dir | gzip > d.tgz`); see
   long, give a directory above it a shorter name with `mv`. Starting further down isn't always
   enough: under many short names (255 directories of one byte each) no path you can type
   reaches the last ones. Then move a directory from down there to a shorter place with `mv`,
-  and run the command on it there. The other commands refuse a path over 255 bytes. A line
-  that carries such a path can be longer than 512 bytes, which `grep` matches in pieces
-  (`man grep`).
+  and run the command on it there. The other commands refuse a path over 255 bytes. SFTP
+  takes paths of up to 511 bytes in every request (see
+  [File transfer](#file-transfer-sftp)): from a computer it reads, renames and removes a
+  file whose path is too long to type. A line that carries such a path can be longer than
+  512 bytes, which `grep` matches in pieces (`man grep`).
 - **A slow SSH client** slows `cat` down instead of losing output. Printing a file over SSH runs
   at about 130 KB/s (encryption-bound); copying on an unencrypted card at about 580 KB/s.
 - **What reaches the terminal is text.** `cat`, and every other command, shows controls,
@@ -445,6 +447,17 @@ sftp> get notes.txt
 - Listings show each file's real mode, owner and group (as uids). An upload takes the mode the
   client sends, less group and others' write, so a file private on the computer is private on
   the board.
+- A path has at most 511 bytes, the longest the card's file layer takes (#1427), in every
+  request: uploads and downloads, listings, `mkdir`, `rmdir`, `rm`, `rename` (both names) and
+  attribute changes. That is more than the 255 bytes of a path typed on the board, so SFTP
+  reaches files deep in a tree that the shell's commands can't name. The limit holds for the
+  path as the client sends it, and again once a relative name is joined to the directory the
+  session starts in. A longer path is refused with a failure. Nothing is cut: no file or
+  directory is made, changed or removed under a shorter name, and the session goes on. A
+  listing shows every name in a directory, also one whose own path would be longer than 511
+  bytes. Such an entry can't be named until a directory above it gets a shorter name. The
+  board's own `scp` and `sftp` commands are the other end: there a path on the card is a typed
+  one, 255 bytes.
 - `scp` (OpenSSH 9.0 and later) copies over SFTP and works. `scp -O` doesn't: the old protocol
   needs an exec request, which SOS refuses (see [Remote access](remote-access.md#running-commands-without-logging-in)).
 - About 250–300 KB/s up and 170–200 KB/s down (2 MB files, over Wi-Fi that loses a few percent of
