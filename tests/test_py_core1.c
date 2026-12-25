@@ -13,6 +13,7 @@
 #include "pico/stdlib.h"
 
 #include "core/core1.h"
+#include "core/core1_tick.h"
 #include "python/py_lang.h"
 #include "script/script_core1.h"
 #include "script/script_host.h"

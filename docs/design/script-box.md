@@ -150,8 +150,10 @@ for a line" from that mark alone (`core1_user_in_line()`); the heartbeat's word 
 for nothing there. The stop rule, the health check and the "still stopping" message all go by
 it. And a Ctrl-C at the open prompt of such a script asks for a stop when the script is not
 inside that wait: it still runs the line before, whatever it said of it. An honest prompt is
-then a few instructions from its wait, where a stop does nothing and the next line takes it
-back. Run on a Plus 2 W in a test build (`sos.fault("line")`: the prompt says its line is over
+then on its way to its wait (a few instructions, or at its start the clearing of its arena,
+in which no script code runs), where a stop does nothing and the next line takes it back. A
+line typed meanwhile is handed over only once the runner says the script is in its wait, so
+a line can't take back a stop from a script that isn't. Run on a Plus 2 W in a test build (`sos.fault("line")`: the prompt says its line is over
 and runs for 40 s, saying that it waits): its owner's Ctrl-C ended it after the patience, 10.1 s,
 with "ignored a stop for 10 s" in the log; with privilege the same prompt ran on, as it had
 since step 2.
@@ -253,7 +255,9 @@ wrote them before the task goes on there, so the function can change neither whe
 continues nor its status word. The registers a function must keep (r4 to r11, s16 to s31) are
 the function's to keep, as in any call: one that doesn't spoils only its own script. A tick
 that meets the runner is noted, and the runner enters it before the task runs again, the first
-one before the entry itself. A tick during a tick's function is dropped. A tick is skipped
+one before the entry itself. (One that lands between the runner's look and the switch, or on
+another handler above the task, stays noted until the task's next call or the end of the
+next tick's function: at worst one period late.) A tick during a tick's function is dropped. A tick is skipped
 while the task's stack pointer is not in its stack part or has less than 32 bytes above the
 part's start; the stop check it would have installed then doesn't come, and the stop rule's
 patience ends such a script.

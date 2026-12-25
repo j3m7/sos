@@ -68,6 +68,7 @@ core1_user_end_t core1_user_ended(void) {
 void core1_user_forget(void) {
     ended = CORE1_USER_FINE;
     tk.on = tk.in_line = false;         // a task that was cut off left them as they were
+    priv_at = (core1_span_t){0};        // ... and one that core 0 reset without a cut, this
 }
 
 bool core1_user_in_line(void) {
@@ -291,6 +292,7 @@ void core1_user_run(const core1_kind_t *k, void *arg, core1_span_t stack, core1_
             // core 0 writes its word and then wakes this core, so the look after a wake sees it.
             // A stop doesn't end it: at a prompt core 0 answers a stop with "leave", as it always did.
             tk.in_line = true;
+            core1_wake();                       // core 0 may hold a line back until this is set
             __wfe();
             for (;;) {
                 bool leave = false;

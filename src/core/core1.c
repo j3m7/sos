@@ -53,8 +53,8 @@ CORE1_READS static core1_mem_t memory;  // the task's, from core1_memory_take() 
 #define STACK_PATTERN 0x5a5aa5a5u
 // With the part above the task's that stays privileged when a task runs without privilege
 // (core/core1_user.h); a task with privilege has all of it: in a build with CORE1_USER 4 KB more than
-// in any other, so a Lua script that only just fits there can overflow in a normal image (until Lua
-// runs without privilege too).
+// in any other, so a script that only just fits there with the switch off (`core1 user off`) can
+// overflow in a normal image.
 #define STACK_ALL (CORE1_STACK + CORE1_STACK_PRIV)
 
 static uint32_t *stack;                 // STACK_ALL bytes from the heap; grows down to here,
