@@ -74,8 +74,8 @@ script_result_t script_read(const char *path, uint32_t offset, const uint8_t **d
 // replaced, given away or unmarked between two pieces stops the load (permissions.md §4).
 script_result_t script_read_to_run(const char *path, uint32_t offset, script_file_mark_t *mark,
                                    const uint8_t **data, uint32_t *len);
-// A piece compared with *mark (script_held_read_id(): all 0: nothing to compare), which then is this
-// piece's.
+// A piece compared with *mark (script_held_read_id()), which then is this piece's. Nothing is compared if
+// it is all 0, or SCRIPT_MARK_FRESH: a new reading, for its first piece (script_bridge.h).
 script_result_t script_read_marked(const char *path, uint32_t offset, script_file_mark_t *mark,
                                    const uint8_t **data, uint32_t *len);
 
