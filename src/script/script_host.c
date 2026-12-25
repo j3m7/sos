@@ -64,9 +64,6 @@
 script_job_t script_job;                      // core 0's (script_bridge.h)
 script_ans_t script_ans;
 volatile uint32_t script_out_tail;
-CORE1_STATIC_LUA script_left_t script_left;   // core 1's
-CORE1_STATIC_LUA script_req_t script_req;
-CORE1_STATIC_LUA volatile uint32_t script_out_head;
 
 // The language of the script that runs, or ran last; NULL before the first. Changed only in
 // start_job(), once no script runs.
@@ -2107,7 +2104,8 @@ static const char *start_job(const script_lang_t *l, shell_t *sh, const char *co
 #endif
     lang = l;
     // Nothing of the last script's, on either side.
-    core1_statics_clear(__core1_lua_start, __core1_lua_end);
+    core1_statics_clear(__core1_script_start, __core1_script_end);
+    core1_statics_clear(l->statics, l->statics_end);
     memset(&script_job, 0, sizeof(script_job));
     script_ans.seq = taken = 0;
     script_out_tail = 0;

@@ -88,6 +88,7 @@ lint:
     tools/lint-fs-headers.py
     tools/lint-sd-log.py
     tools/lint-fixed-creds.py
+    tools/lint-script-core1.sh
 
 # clang-tidy on SOS's C sources (checks in .clang-tidy); extra arguments: only those files
 tidy *files:

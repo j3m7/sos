@@ -5,6 +5,7 @@
 
 #include "lua/lua_lang.h"
 
+#include "core/core1_statics.h"
 #include "lua.h"
 #include "lua/lua_complete.h"
 #include "lua/lua_core1.h"
@@ -16,6 +17,8 @@ const script_lang_t lua_lang = {
     .title = "Lua",
     .code_opt = "-e",
     .kind = &lua_kind,
+    .statics = __core1_lua_start,
+    .statics_end = __core1_lua_end,
     .limit = MEMLIMIT_LUA,
     .limit_psram = MEMLIMIT_LUA_PSRAM,
     .want = lua_mem_want,
