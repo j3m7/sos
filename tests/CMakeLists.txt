@@ -2004,6 +2004,7 @@ if (EXISTS ${LUA_ROOT}/lua.h)
     add_executable(test_lua_core1 test_lua_core1.c lua_core1/fake_core0.c ${LUA_CORE1_SRC}
         $<TARGET_OBJECTS:lua_core1_vm> $<TARGET_OBJECTS:lua_core1_coro>
         ${SOS_ROOT}/src/script/script_codec.c ${SOS_ROOT}/src/script/script_http_ask.c
+        ${SOS_ROOT}/src/script/script_mail_ask.c
         ${SOS_ROOT}/src/script/script_info.c ${SOS_ROOT}/src/script/script_opts.c
         ${SOS_ROOT}/src/time/tzrule.c ${SOS_ROOT}/src/time/timeconv.c
         ${SOS_ROOT}/src/core/core1_mem.c ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/lib/tlsf/tlsf.c)
@@ -2852,6 +2853,7 @@ if (TARGET lua_host)                                # sos.json.decode: what HTTP
         set(LUA_SERVICE_SRC ${SOS_ROOT}/src/script/script_host.c ${SOS_ROOT}/src/script/script_held.c
             ${SOS_ROOT}/src/script/script_hash.c ${SOS_ROOT}/src/script/script_http_ask.c ${SOS_ROOT}/src/lua/lua_mem.c
             ${SOS_ROOT}/src/lua/lua_lang.c ${SOS_ROOT}/src/script/script_opts.c ${SOS_ROOT}/src/script/script_rights.c
+            ${SOS_ROOT}/src/script/script_mail_ask.c
             ${SOS_ROOT}/src/script/script_screen_view.c ${SOS_ROOT}/src/edit/screen.c ${SOS_ROOT}/src/core/core1_mem.c
             ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/src/core/loopwake.c ${SOS_ROOT}/src/files/path.c
             ${SOS_ROOT}/src/files/samepath.c ${SOS_ROOT}/src/shell/words.c ${SOS_ROOT}/src/shell/rights.c
@@ -2864,7 +2866,8 @@ if (TARGET lua_host)                                # sos.json.decode: what HTTP
             ${CMAKE_CURRENT_SOURCE_DIR} ${SOS_ROOT}/lib/tlsf LINK lua_host wolfcrypt_host)
         foreach (t replay_lua_bridge fuzz_lua_bridge)
             if (TARGET ${t})
-                target_compile_definitions(${t} PRIVATE LUA_ARENA=1 SOS_HAVE_LUA=1 SOS_HAVE_FILES=1)
+                target_compile_definitions(${t} PRIVATE LUA_ARENA=1 SOS_HAVE_LUA=1 SOS_HAVE_FILES=1
+                    SOS_HAVE_MAIL=1)
             endif()
         endforeach()
     endif()
@@ -3515,6 +3518,22 @@ sos_ext4_twin(test_mailbox)
 sos_ext4_twin(test_mail_reader)
 if (TARGET test_mail_cmd)
     sos_ext4_twin(test_mail_cmd)
+endif()
+# src/script/script_mail.c: sos.mail on core 0, over the mail commands' world; its answers read
+# into a Lua table, as a script gets them.
+if (TARGET test_mail_cmd AND TARGET lua_host)
+    add_executable(test_script_mail test_script_mail.c mail_cmd_stubs.c smtp_fake_server.c
+        mail_fake_server.c ${SOS_ROOT}/src/script/script_mail.c ${SOS_ROOT}/src/script/script_mail_ask.c
+        ${SOS_ROOT}/src/lua/lua_info.c ${SOS_ROOT}/src/lua/lua_mail.c ${SOS_ROOT}/src/script/script_info.c
+        ${SOS_ROOT}/src/shell/question.c ${SOS_ROOT}/src/shell/rights.c ${SOS_ROOT}/src/shell/record.c ${MAIL_ALL_SOURCES} ${SOS_ROOT}/src/time/tzrule.c
+        ${SOS_ROOT}/src/files/stage.c ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/core/heaptag.c
+        ${SOS_ROOT}/src/shell/termtext.c stub_shell_waits.c ${FS_MEM_SRC})
+    target_include_directories(test_script_mail PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs_mail
+        ${SOS_ROOT}/src ${CMAKE_CURRENT_SOURCE_DIR})
+    target_compile_definitions(test_script_mail PRIVATE FS_MEM_ENTRIES=4096)
+    target_link_libraries(test_script_mail PRIVATE wolfcrypt_host lua_host tzshow_host)
+    add_test(NAME script_mail COMMAND test_script_mail)
+    sos_ext4_twin(test_script_mail)
 endif()
 # Each power-cut sweep (one sync's writes, 30 s to 110 s) is its own case, the first sync's in
 # two (its even and odd cuts), beside the rest.

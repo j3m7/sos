@@ -667,6 +667,10 @@ if (SOS_HAVE_FILES)
     if (SOS_FEATURE_LUA)
         list(APPEND SOS_SOURCES src/script/script_held.c)    # a script's open file or directory
     endif()
+    if (SOS_FEATURE_LUA AND SOS_FEATURE_MAIL)
+        list(APPEND SOS_SOURCES src/script/script_mail.c src/script/script_mail_ask.c  # sos.mail
+            src/lua/lua_mail.c)
+    endif()
 else()
     list(APPEND SOS_SOURCES src/ssh/sftp_none.c)   # the SFTP entry points pico-sshd calls
 endif()
