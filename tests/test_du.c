@@ -3,8 +3,9 @@
 //
 // du (src/files/du.c, #680) over the tree walker, through the file layer over its card in memory
 // (src/fs/fs_mem.c), and over ext4 as test_du_ext4 (tests/fs_mem_ext4.c): per directory lines
-// and -s, -b, a file and several paths as arguments, a missing path, a name whose path is too
-// long, a directory bigger than one step, a slow client, Ctrl-C and a card change, and the
+// and -s, -b, a file and several paths as arguments, a missing path, a tree that reaches 511
+// bytes, a name whose path is too long and a directory too many levels down (tests/longtree.h),
+// a typed path too long, a directory bigger than one step, a slow client, Ctrl-C and a card change, and the
 // layer's refusal of a ':' or a control character. On the twin alone, the space-used figure is
 // checked against what the ext4 card itself lost (its free blocks before and after the tree was
 // made, tests/fs_mem_ext4.h): files rounded up to blocks, and directories' own blocks, a
@@ -31,6 +32,7 @@
 #endif
 #include "shell/charwidth.h"
 #include "shell/shell.h"
+#include "longtree.h"
 #include "test.h"
 
 // --- what du needs around it ----------------------------------------------------------------
@@ -48,9 +50,12 @@ static char out[1 << 17];
 static size_t out_len;
 static bool blocked;            // shell_write_space() said 0 and wasn't asked since
 
+static longtree_room_t room;    // a slow client's room, when a test sets room.tight (longtree.h)
+
 void shell_write(shell_t *s, const char *buf, size_t len) {
     (void)s;
     CHECK(!blocked);
+    longtree_room_wrote(&room, len);
     if (len > sizeof(out) - 1 - out_len)
         len = sizeof(out) - 1 - out_len;
     memcpy(out + out_len, buf, len);
@@ -149,6 +154,12 @@ void shell_run_job(shell_t *sh, shell_job_fn step, void *arg) {
 static const shell_io_t io_ssh = {.name = "ssh", .console = false};
 static shell_t sh;
 
+// du asks for its room here (stub_shell_waits.c's is weak): by the rule above, and by the slow
+// client's.
+bool shell_job_room(shell_t *s, int need) {
+    return longtree_room_ask(&room, need, shell_write_space(s));
+}
+
 static void run(const char *line) {
     char buf[512];
     char *argv[12];
@@ -177,6 +188,20 @@ static void run(const char *line) {
             fprintf(stderr, "  output: \"%s\"\n  lacks: \"%s\"\n", out, (text));            \
     } while (0)
 
+// The lines of the output.
+static int out_lines(void) {
+    int n = 0;
+    for (const char *o = out; (o = strchr(o, '\n')); o++)
+        n++;
+    return n;
+}
+
+// Whether the output's last line ends in `tail`.
+static bool out_ends(const char *tail) {
+    size_t n = strlen(tail);
+    return out_len >= n && !strcmp(out + out_len - n, tail);
+}
+
 // --- the card -------------------------------------------------------------------------------
 
 static uint32_t cluster;           // the card's unit: an ext4 block
@@ -190,6 +215,7 @@ static void card(void) {
     sh.io = &io_ssh;
     strcpy(sh.cwd, "/");
     cancel_at = no_room_every = card_change_at = 0;
+    room = (longtree_room_t){0};
     fs_volume_t vol;
     fs_why_t why = { 0 };
     CHECK_EQ(fs_volume(&vol, 0, &why), FS_OK);
@@ -385,31 +411,113 @@ TEST(du_lines_and_arguments) {
     lines();
 }
 
-// A name whose path doesn't fit: said, counted as unreadable, the rest summed, the command fails.
-static void too_long(void) {
+// A tree whose deepest entries are at 511 bytes, the longest path the card takes (#1427): all
+// of it is counted, and a directory's line is whole at that length.
+TEST(du_counts_a_tree_that_reaches_511_bytes) {
     card();
-    char p[400] = "/t";
-    dir(p);
-    put("/t/short", 10);
-    for (int i = 0; i < 2; i++) {
-        size_t len = strlen(p);
-        p[len] = '/';
-        memset(p + len + 1, 'a' + i, 100);
-        p[len + 101] = '\0';
-        dir(p);
-    }
-    size_t len = strlen(p);
-    snprintf(p + len, sizeof(p) - len, "/%s", "a file name that is long enough to go past the path limit 256");
-    put(p, 10);
+    longtree_t t;
+    longtree_long(&t, false);
+    run("du -b /t");
+    char want[LONGTREE_PATH + 32];
+    snprintf(want, sizeof(want), "  %s\n", t.empty);
+    CHECK_HAS(want);
+    snprintf(want, sizeof(want), "  %s\n", t.b);
+    CHECK_HAS(want);
+    CHECK_HAS("          20 ");             // both files' bytes, in /t's line
+    CHECK(out_ends("  /t (2 files, 4 directories)\n"));
+    CHECK_EQ(out_lines(), 4);               // a line for each directory: no other
+    CHECK_EQ(failed_calls, 0);
+    card_end();
+}
+
+// A name whose path would be 512 bytes: said whole, counted as unreadable, the rest summed, the
+// command fails.
+TEST(du_reports_what_it_cannot_read) {
+    card();
+    longtree_t t;
+    longtree_long(&t, true);
     run("du -s -b /t");
-    CHECK_HAS("a file name that is long enough to go past the path limit 256: path too long\n");
-    CHECK_HAS("  /t (1 file, 3 directories, 1 unreadable)\n");
+    char want[LONGTREE_PATH + 32];
+    snprintf(want, sizeof(want), "du: %s: path too long\n", t.over);
+    CHECK(!strncmp(out, want, strlen(want)));
+    CHECK_HAS("          20 ");
+    CHECK(out_ends("  /t (2 files, 4 directories, 1 unreadable)\n"));
+    CHECK_EQ(out_lines(), 2);               // what it couldn't read, and /t's line: no other
     CHECK_EQ(failed_calls, 1);
     card_end();
 }
 
-TEST(du_reports_what_it_cannot_read) {
-    too_long();
+// A tree deeper than the walk goes (WALK_LEVELS: /t and 127 directories below it): the directory
+// 128 below /t is said and counted as unreadable, nothing in it is counted, the rest is summed
+// and the command fails. Started further down, du counts it.
+TEST(du_reports_what_is_too_many_directories_deep) {
+    card();
+    longtree_deep(130, 0);
+    run("du -s -b /t");
+    char p[LONGTREE_PATH], line[LONGTREE_PATH + 96];
+    longtree_deep_path(p, 128);
+    snprintf(line, sizeof(line), "du: %s: too many directories deep\n", p);
+    CHECK(!strncmp(out, line, strlen(line)));
+    CHECK_HAS("        1280 ");             // 128 files of 10 bytes
+    CHECK(out_ends("  /t (128 files, 128 directories, 1 unreadable)\n"));
+    CHECK_EQ(out_lines(), 2);               // the directory not entered, and /t's line: no other
+    CHECK_EQ(failed_calls, 1);
+    longtree_deep_path(p, 100);             // 202 bytes: a path that can be typed
+    snprintf(line, sizeof(line), "du -b %s", p);
+    run(line);
+    snprintf(line, sizeof(line), "  %s (31 files, 31 directories)\n", p);
+    CHECK(out_ends(line));
+    longtree_deep_path(p, 130);             // each directory's line: the deepest, 262 bytes
+    snprintf(line, sizeof(line), "  %s\n", p);
+    CHECK_HAS(line);
+    CHECK_EQ(out_lines(), 31);              // a line for each directory: no other
+    CHECK_EQ(failed_calls, 0);
+    card_end();
+}
+
+// The longest line du writes, to a slow client: a name of 255 bytes in a directory at 511
+// (longtree_worst()). The client offers one byte less than the line: du waits, then writes the
+// line whole, once, and the directories' lines after it. A step that asked for less room than
+// its line needs would write past what it was given (longtree.h's room).
+TEST(du_waits_for_room_for_its_longest_line) {
+    card();
+    longtree_t t;
+    longtree_worst(&t);
+    char worst[LONGTREE_PATH + 32], line[LONGTREE_PATH + 32];
+    snprintf(worst, sizeof(worst), "du: %s: path too long\n", t.over);
+    CHECK_EQ(strlen(worst), 787);
+    room.tight = (int)strlen(worst) - 1;
+    run("du -b /t");
+    CHECK(room.refused > 0);
+    room.tight = 0;
+    CHECK(!strncmp(out, worst, strlen(worst)));                 // first, whole,
+    CHECK(!strstr(out + strlen(worst), "path too long"));       // and once
+    snprintf(line, sizeof(line), "  %s\n", t.empty);            // its directory's line, whole
+    CHECK_HAS(line);
+    CHECK(out_ends("  /t (1 file, 4 directories, 1 unreadable)\n"));
+    CHECK_EQ(out_lines(), 5);               // that, and a line for each directory: no other
+    CHECK_EQ(failed_calls, 1);
+    card_end();
+}
+
+// What is typed stays at 255 bytes: a path of 256 is refused before anything is read.
+TEST(du_refuses_a_typed_path_of_256_bytes) {
+    card();
+    char p[300] = "/", line[320], want[352];
+    memset(p + 1, 'n', 254);                // 255 bytes
+    dir(p);
+    snprintf(line, sizeof(line), "du -s %s", p);
+    run(line);
+    snprintf(want, sizeof(want), "  %s (0 files, 1 directory)\n", p);
+    CHECK_HAS(want);
+    CHECK_EQ(failed_calls, 0);
+    p[255] = 'n';                           // 256
+    dir(p);
+    snprintf(line, sizeof(line), "du -s %s", p);
+    run(line);
+    CHECK_OUT("du: path too long\n");
+    CHECK_EQ(failed_calls, 1);
+    card_end();
 }
 
 // More entries than a step, a slow client (nothing written without room: the stub checks),
@@ -470,7 +578,11 @@ TEST_MAIN(
     RUN(du_counts_the_blocks_an_emptied_directory_keeps);
 #endif
     RUN(du_lines_and_arguments);
+    RUN(du_counts_a_tree_that_reaches_511_bytes);
     RUN(du_reports_what_it_cannot_read);
+    RUN(du_reports_what_is_too_many_directories_deep);
+    RUN(du_waits_for_room_for_its_longest_line);
+    RUN(du_refuses_a_typed_path_of_256_bytes);
     RUN(du_big_slow_and_stopped);
     RUN(du_a_colon_or_a_control_character_is_a_names_byte);
 )

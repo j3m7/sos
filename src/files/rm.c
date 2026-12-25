@@ -15,7 +15,8 @@
 // mode at each call (permissions.md §4): /sys, /var itself and /var/conf are root's, and a
 // directory is emptied entry by entry, each tested on its way out.
 //
-// An entry that can't go (open by another command: FS_BUSY; read-only) is
+// An entry that can't go (open by another command: FS_BUSY; read-only; a path over 511 bytes; a
+// directory 128 levels below the tree's top, walk.h) is
 // reported with its path and the reason, the rest is still deleted, the directories above it
 // stay (not empty), and the command fails with the count left. One log line per `rm -r`, not
 // one per file. Every lookup, open and delete goes through the file layer as the shell
@@ -48,10 +49,13 @@
 #endif
 #include "shell/script.h"
 
-#define PATH_LEN  WALK_PATH_LEN
+#define PATH_LEN  256           // a typed path, resolved: up to 255 bytes, and its NUL. The walk
+                                // below it reaches further (WALK_PATH_LEN, #1427).
 #define STEP_US   20000         // work per job step before letting the main loop run
 #define STEP_MAX  64            // and at most this many walk steps
-#define LINE_MAX  (2 * PATH_LEN + 64)   // one entry's line at most: a directory, a name, why
+#define LINE_MAX  (WALK_PATH_LEN + 256 + 64)    // one entry's line at most: a walked directory,
+                                                // a name (255 bytes), why
+_Static_assert(LINE_MAX <= SHELL_ROOM_MAX, "an output offers that much when it is empty");
 #define USAGE     "rm [-r [-v]] <path>..."
 #define RM_STEP   8             // paths started in one step at most
 
@@ -191,9 +195,10 @@ static bool tree_step(shell_t *sh, rmr_job_t *j) {
             break;
         }
         case WALK_ERROR:
+            // Too long: the name after its directory. Too deep: the directory not entered,
+            // which stays with what is in it.
             left(sh, j, walk_path(&j->walk), err == WALK_TOO_LONG ? st.name : NULL,
-                 err == WALK_TOO_LONG ? "path too long"
-                                      : fs_strerror((fs_err_t)err));
+                 walk_strerror(err));
             break;
         case WALK_MORE:
             break;
