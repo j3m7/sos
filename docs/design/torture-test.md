@@ -184,7 +184,7 @@ the run is what shows whether the others followed. For the sessions, from the se
 - **Memory.** Each session holds heap in SRAM: about 27 KB for an idle shell, 35 KB for an idle
   SFTP session and 73 KB while it transfers, 23 KB on a Plus 2 W, whose PSRAM holds the large
   buffers ([system.md](../system.md)). With its four shells open and two transfers running, a
-  Plus 2 W had 160 KB of SRAM free, 135 KB of it in one piece (dev-3, 2026-12-24). With work in
+  Plus 2 W had 160 KB of SRAM free, 132 KB of it in one piece (dev-3, 2026-12-24). With work in
   every session (level 2, `--quick`, 17 minutes) it came down to 92 KB, the largest piece to
   14 KB: 29 of 132 Lua starts by hand, 2 of `cron`'s and 10 `gzip` and `tar czf` runs were
   refused for memory, and nothing else went wrong. The heap is
