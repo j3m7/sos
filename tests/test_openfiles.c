@@ -636,6 +636,23 @@ TEST(which_error_it_was) {
     c_close(fd);
 }
 
+// Who it is belongs to the caller's record, which may change while files are open.
+TEST(rights_as_they_are_now) {
+    setup();
+    static fs_cred_t who;
+    who = ALICE;
+    put("a", "secret");
+    CHECK_EQ(on_path(SOS_CALL_CHMOD, "a", 0600, 0), 0);
+    CHECK(openfiles_begin(&c, &who, "/home"));
+    int32_t fd = c_open("a", SOS_O_RDONLY, 0);
+    CHECK_EQ(fd, 3);
+    who = BOB;
+    CHECK_EQ(c_open("a", SOS_O_RDONLY, 0), -SOS_EACCES);
+    CHECK_EQ(on_path(SOS_CALL_CHMOD, "a", 0644, 0), -SOS_EACCES);
+    CHECK_EQ(serve(SOS_CALL_READ, (uint32_t)fd, 6, 0, 0, 0), 6);            // open files stay open
+    CHECK_EQ(c_close(fd), 0);
+}
+
 TEST(synced_to_the_card) {
     setup();
     put("a", "hello");
@@ -686,6 +703,7 @@ TEST_MAIN(
     RUN(the_log_is_roots);
     RUN(holds_while_open);
     RUN(which_error_it_was);
+    RUN(rights_as_they_are_now);
     RUN(synced_to_the_card);
     RUN(every_error_has_a_number);
 )
