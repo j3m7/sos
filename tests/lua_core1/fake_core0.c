@@ -458,6 +458,20 @@ static void serve_files(void) {
         break;
     }
     case SOS_CALL_WRITE: gives(0, script_req.len); break;
+    case SOS_CALL_STAT: {
+        d[script_req.len < SCRIPT_REQ_DATA ? script_req.len : 0] = '\0';
+        int of = file((const char *)d);
+        if (of < 0) {
+            fails("no such file");
+            script_ans.arg = SOS_ENOENT;
+            break;
+        }
+        sos_stat_t st = {.bytes = sizeof(st), .mode = SOS_S_IFREG | 0640, .size = size_of(of), .mtime = 1766500000,
+                         .ino = 12, .uid = 1000, .gid = 1000};
+        memcpy(d, &st, sizeof(st));
+        gives(sizeof(st), sizeof(st));
+        break;
+    }
     case SOS_CALL_LSEEK: {
         int64_t to = (int64_t)(arg[2] | (uint64_t)arg[3] << 32) + (arg[1] == SOS_SEEK_CUR ? at : 0);
         at = (uint32_t)to;

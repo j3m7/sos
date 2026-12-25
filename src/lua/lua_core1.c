@@ -61,6 +61,7 @@
 #include "lua/lua_os.h"
 #if SOS_HAVE_FILES
 #include "lua/lua_file.h"
+#include "lua/lua_lfs.h"
 #endif
 #include "lua/lua_sleep.h"
 #include "net/http.h"
@@ -1805,6 +1806,12 @@ static void open_libs(lua_State *L) {
         lua_pop(L, 1);
     }
     setup_package(L);
+#if SOS_HAVE_FILES
+    luaL_getsubtable(L, LUA_REGISTRYINDEX, LUA_PRELOAD_TABLE);
+    lua_pushcfunction(L, lua_lfs_open);         // `require "lfs"`: nothing of it is there before
+    lua_setfield(L, -2, "lfs");
+    lua_pop(L, 1);
+#endif
     lua_register(L, "print", l_print);
     lua_getglobal(L, "setmetatable");
     lua_pushcclosure(L, l_setmetatable, 1);

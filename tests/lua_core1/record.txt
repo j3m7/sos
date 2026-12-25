@@ -187,6 +187,13 @@ list empty 14 815bb6a8d0e100da
 list garbled 14 3d7163a8a7bbb382
 list stop 14 59fd5d65f78137b9
 list stop-fails 14 db22747c9db8b4d2
+lfs nothing 1 b96e9f78a4ac0a77
+lfs fails 10 a623e68e93306d0b
+lfs not-found 10 0f529e1d12dab279
+lfs empty 10 ff2cb9b8a0d7d468
+lfs garbled 10 0061acb9ecd62b50
+lfs stop 10 0a56bc4cfd3e7d8c
+lfs stop-fails 10 cd81909335bec2e0
 hash nothing 1 c48f1cbef0e4ec25
 hash fails 26 80189a389dd6e1a5
 hash not-found 26 b692f866713ce84d

@@ -412,6 +412,38 @@ The rest of Lua's `io`:
 
 A failed `rename` or `remove` returns `nil`, why, and a number (2: no such file, 13: not allowed, 16: in use).
 
+## lfs
+
+Directories, as LuaFileSystem has them. It isn't a global: `local lfs = require "lfs"`.
+
+| Function | What it does in SOS |
+|---|---|
+| `lfs.dir(path)` | for a loop over the names in a directory, in no order, `.` and `..` too; raises if it can't be read. Its second value has `next()` and `close()` |
+| `lfs.attributes(path [, name])` | a table, or the one named: `mode` (`"file"`, `"directory"`, `"link"`), `size`, `modification` (seconds since 1970), `permissions` (`"rw-r--r--"`), `uid`, `gid`, `ino` and more. A table given in place of a name is filled |
+| `lfs.mkdir(path)`, `lfs.rmdir(path)` | make a directory; remove an empty one |
+| `lfs.currentdir()` | the directory relative paths start from |
+| `lfs.symlinkattributes(path [, name])` | as `lfs.attributes`, which follows no link either |
+
+```lua
+local lfs = require "lfs"
+local function walk(dir)
+  for name in lfs.dir(dir) do
+    if name ~= "." and name ~= ".." then
+      local path = dir .. "/" .. name
+      if lfs.attributes(path, "mode") == "directory" then walk(path) else print(path) end
+    end
+  end
+end
+walk(lfs.currentdir())
+```
+
+- A failure is `nil`, why, and a number, as `os.remove`'s; `lfs.dir` raises instead.
+- A directory of any size goes through in little memory, any number of them at once, and the loop may remove what it
+  is given. Where LuaFileSystem's loop just ends when the card fails, this one raises.
+- The card keeps one time, so `access` and `change` are `modification`. `nlink` is always 1, `dev` and `rdev` 0;
+  `blocks` and `blksize` aren't there, as on Windows.
+- There is no `chdir`, `touch`, `link`, `lock`, `unlock`, `lock_dir` or `setmode`.
+
 ## Asking a question
 
 `sos.input([prompt])` shows `prompt` and waits for a line typed in the shell that started the

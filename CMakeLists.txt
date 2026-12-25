@@ -725,7 +725,7 @@ if (SOS_HAVE_FILES)
     list(APPEND SOS_SOURCES ${SOS_SOURCES_FILES})
     if (SOS_FEATURE_LUA)
         list(APPEND SOS_SOURCES src/script/script_held.c     # a script's open file or directory
-            src/lua/lua_file.c)
+            src/lua/lua_file.c src/lua/lua_lfs.c)
     endif()
     if (SOS_FEATURE_LUA OR SOS_FEATURE_PYTHON)
         list(APPEND SOS_SOURCES src/script/script_files.c)   # the files a script keeps open
