@@ -48,9 +48,11 @@ DESCRIPTION
             both cores; with PSRAM in use ', PSRAM 380 KB' follows. About
             right, not exact: a block isn't marked with who took it, so
             freeing an older one lowers the figure, and one freed after the
-            line's last step stays in it. A block the file system keeps for
-            later counts, and core 1's stack (32 KB) if the line was the one
-            to start core 1. A script's memory in PSRAM counts whole.
+            line's last step stays in it. The file system's own memory isn't
+            in it: its cache and journal are shared by all commands ('mem'
+            shows them as 'ext4'). Core 1's stack (32 KB) counts if the line
+            was the one to start core 1. A script's memory in PSRAM counts
+            whole.
 
     'card' and 'net' are left out when there was none. Times are always in
     seconds with three decimals, sizes in KB (1024 bytes), rounded up. A pipe
