@@ -88,7 +88,7 @@
 #define CONFIG_GLITCH_DETECTOR_MAX     9
 #define CONFIG_GLITCH_DEFAULT_MODE     4        // armed at sensitivity 3
 // How many times the Wi-Fi chip sends a frame before it gives it up (`wifi retries`). The chip's
-// own figure is 5. With it, on a busy channel, the chip gave up 2 to 6 % of the frames it sent,
+// own figure is 5. With it, on a busy channel, the chip gave up 2 to 4 % of the frames it sent,
 // and each one costs a TCP connection 200 to 300 ms before it is sent again; with 15 it gave up
 // 0.2 % (src/net/README.md, "Tries of a frame"). The chip takes no more than 32.
 #define CONFIG_WIFI_RETRIES_MIN     1

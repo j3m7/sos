@@ -159,7 +159,7 @@ TEST(errors_name_the_line) {
     CHECK(e != NULL);
     e = parse("wifi_retries = 33\n", &cfg);
     CHECK(e && strstr(e, "1 to 32"));
-    CHECK(!parse("wifi_retries = default\n", &cfg) && cfg.wifi_retries == 0);
+    CHECK(!parse("wifi_retries = 20\nwifi_retries = default\n", &cfg) && cfg.wifi_retries == 0);
     e = parse("wifi_country = usa\n", &cfg);
     CHECK(e != NULL);
     e = parse("nts_sync_hours = 9999\n", &cfg);

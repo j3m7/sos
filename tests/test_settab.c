@@ -497,7 +497,8 @@ TEST(a_known_optional_field) {
 }
 
 // The Wi-Fi chip's tries of a frame came after the format was fixed, marked as one older firmware
-// may ignore. Older firmware is this table without that row, its last.
+// may ignore. Older firmware is this table without that row, its last: the field added after
+// this one moves the test's `older` on, and until then it fails here.
 TEST(the_wifi_retries_and_older_firmware) {
     const settab_t *sys = &settings_system_table;
     const settab_field_t *last = &sys->fields[sys->count - 1];

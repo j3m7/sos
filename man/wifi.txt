@@ -41,12 +41,15 @@ DESCRIPTION
 
     'wifi retries <n>' sets how many times the Wi-Fi chip sends a frame
     before it gives it up: 1 to 32, or 'default' for 15. Saved, and it
-    applies at once. A frame the chip gives up is lost, and a TCP connection
-    sends it again only 200 to 300 ms later, which shows as a stall; on a
-    busy channel more tries make that rare. The price: while the chip keeps
-    trying one frame the ones behind it wait, some milliseconds more with 15
-    than with the chip's own 5. 'wifi retries' shows the tries in use, and
-    'wifi stats chip' the frames given up (txfail).
+    applies at once. It counts for the frames the chip sends in aggregates,
+    which with an 802.11n access point is nearly all of its data. A frame
+    the chip gives up is lost, and a TCP connection sends it again only 200
+    to 300 ms later, which shows as a stall; on a busy channel more tries
+    make that rare. The price: while the chip keeps trying one frame the
+    ones behind it wait. Measured beside a download, with 15 tries and with
+    the chip's own 5: the same median, and the slowest packet in a hundred
+    36 ms late, not 20. 'wifi retries' shows the saved setting, and 'wifi
+    stats chip' the frames given up (txfail).
 
     'wifi stats' is for chasing packet loss: signal, noise floor, channel,
     access point and transmit rate; packets sent, received and dropped per

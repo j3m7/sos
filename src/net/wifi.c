@@ -568,16 +568,21 @@ void wifi_apply_power(void) {
 }
 
 bool wifi_apply_retries(void) {
-    if (!board_radio_ok())          // the chip's driver didn't start (#546)
-        return false;
+    if (!board_radio_ok())          // the chip's driver didn't start (#546): no chip to tell
+        return true;
     // Read back: the chip answers a value it doesn't take with success and keeps the one it had.
     uint32_t want = config_wifi_retries(settings()), got = 0;
     int err = wifi_iovar_set("ampdu_retry_limit", want);
     if (!err)
         err = wifi_iovar_get("ampdu_retry_limit", &got);
-    if (err || got != want) {
-        log_msg(SOS_LOG_DAEMON | SOS_LOG_WARNING, "wifi: the chip didn't take %u tries of a frame "
-                "(result %d, it has %u)", (unsigned)want, err, err ? 0u : (unsigned)got);
+    if (err) {
+        log_msg(SOS_LOG_DAEMON | SOS_LOG_WARNING,
+                "wifi: setting %u tries of a frame failed (%d)", (unsigned)want, err);
+        return false;
+    }
+    if (got != want) {
+        log_msg(SOS_LOG_DAEMON | SOS_LOG_WARNING, "wifi: the chip didn't take %u tries of a frame, "
+                "it has %u", (unsigned)want, (unsigned)got);
         return false;
     }
     return true;

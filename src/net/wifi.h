@@ -42,7 +42,8 @@ void wifi_apply_power(void);
 // Give the chip the saved tries of a frame (config_wifi_retries(): `wifi retries`, 15 unless set):
 // how often it sends a frame of an aggregate before it gives it up ("ampdu_retry_limit", 5 in the
 // chip). At once, and wifi.c does it each time the link comes up. False if the chip didn't take
-// the value, which is logged; Wi-Fi works on with the tries the chip has.
+// the value, which is logged; Wi-Fi works on with the tries the chip has. True also when the
+// chip's driver never started: there is nothing to tell then.
 bool wifi_apply_retries(void);
 
 // The keepalive announcement (on at boot). Off is only for testing: the device can then become
