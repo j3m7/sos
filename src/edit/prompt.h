@@ -93,8 +93,8 @@ bool prompt_shown(const prompt_t *p);
 // The line's contents over `cols` columns, appended to out at n (after screen_row_start());
 // returns the new n. A text prompt: its label and the text; when they don't fit, the end of the
 // text, with a column left for the cursor, and a long label cut from its start. A choice: its
-// question; when it doesn't fit, up to its last '?', then its keys, "replace? (y/n/a)".
-// Otherwise the message, cut at the width.
+// question; when it doesn't fit, up to its last '?', then its keys, "replace? (y/n/a)"
+// (cut with "…" if even that is too long). Otherwise the message, cut at the width.
 size_t prompt_row(const prompt_t *p, char *out, size_t n, size_t cols);
 // With a text prompt open: the column (1-based) the cursor goes to, after the text, at most
 // `cols`. False otherwise: the cursor is the view's.

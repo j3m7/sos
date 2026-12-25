@@ -163,8 +163,9 @@ static size_t text_parts(const prompt_t *p, size_t cols, const char **label, con
     return lw + width(*text);
 }
 
-// A choice's question. One that doesn't fit is shown up to its question mark, cut if need be, with
-// its keys after it, since they are what the user must see: "replace? (y/n/a)".
+// A choice's question. One that doesn't fit is shown up to its question mark, with its keys after
+// it, since they are what the user must see: "replace? (y/n/a)". If that is still too long, it is
+// cut with a mark, so that a number cut in two doesn't read as another one.
 static size_t choice_row(const prompt_t *p, char *out, size_t n, size_t cols) {
     if (width(p->question) <= cols)
         return screen_put_text(out, n, p->question, cols, NULL);
@@ -174,7 +175,11 @@ static size_t choice_row(const prompt_t *p, char *out, size_t n, size_t cols) {
     if (mark)
         mark[1] = '\0';
     size_t keys = 2 * strlen(p->keys) + 2;  // " (y/n/a)" without the last '/', and its ')'
-    n = screen_put_text(out, n, q, cols > keys ? cols - keys : 0, NULL);
+    size_t room = cols > keys ? cols - keys : 0;
+    bool cut = room && width(q) > room;
+    n = screen_put_text(out, n, q, cut ? room - 1 : room, NULL);
+    if (cut)
+        n = screen_put(out, n, "…", strlen("…"));
     if (keys > cols)
         return screen_put_text(out, n, p->keys, cols, NULL);
     for (size_t i = 0; p->keys[i]; i++) {

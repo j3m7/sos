@@ -407,7 +407,7 @@ TEST(a_narrow_screen_shows_a_choices_keys) {
     CHECK(!strcmp(row(40), "replace? Y yes, N no, A all, Ctrl-C stop"));
     CHECK(!strcmp(row(39), "replace? (y/n/a)"));
     CHECK(!strcmp(row(20), "replace? (y/n/a)"));
-    CHECK(!strcmp(row(12), "repl (y/n/a)"));
+    CHECK(!strcmp(row(12), "rep… (y/n/a)"));
     CHECK(!strcmp(row(8), " (y/n/a)"));
     CHECK(!strcmp(row(3), "yna"));
     CHECK_EQ(prompt_key(&p, 'a'), PROMPT_CHOSE);        // as before
@@ -415,11 +415,14 @@ TEST(a_narrow_screen_shows_a_choices_keys) {
     CHECK(!strcmp(row(30), "replace all 12? (y/n)"));
     prompt_choose(&p, "delete permanently? (y/N)", "yn");
     CHECK(!strcmp(row(25), "delete permanently? (y/N)"));
-    CHECK(!strcmp(row(24), "delete permanently (y/n)"));
-    CHECK(!strcmp(row(20), "delete permane (y/n)"));
+    CHECK(!strcmp(row(24), "delete permanentl… (y/n)"));
+    CHECK(!strcmp(row(20), "delete perman… (y/n)"));
     prompt_choose(&p, HAN HAN HAN HAN HAN HAN HAN " no mark", "yn");
-    CHECK(!strcmp(row(20), HAN HAN HAN HAN HAN HAN HAN " (y/n)"));
-    CHECK(!strcmp(row(19), HAN HAN HAN HAN HAN HAN " (y/n)"));      // not half of one
+    CHECK(!strcmp(row(20), HAN HAN HAN HAN HAN HAN "… (y/n)"));
+    CHECK(!strcmp(row(18), HAN HAN HAN HAN HAN "… (y/n)"));         // not half of one
+    prompt_choose(&p, "replace all 1234? It can't be undone. Y/N", "yn");
+    CHECK(!strcmp(row(23), "replace all 1234? (y/n)"));
+    CHECK(!strcmp(row(20), "replace all 1… (y/n)"));                // not "all 12"
 }
 
 // A message while a choice is open waits under it (a sync's words don't hide the question),
