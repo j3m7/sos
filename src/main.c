@@ -19,7 +19,6 @@
 #include "core/fault.h"
 #include "core/clocks.h"
 #include "core/glitchdet.h"
-#include "core/keysector.h"
 #include "core/ledpat.h"
 #include "core/history.h"
 #include "core/resetwhy.h"
@@ -27,7 +26,6 @@
 #include "core/keyprov.h"
 #include "core/log.h"
 #include "core/failflash.h"
-#include "core/featstore.h"
 #include "core/rngkeys.h"
 #include "core/rootsource.h"
 #include "core/consoleonly.h"
@@ -48,6 +46,7 @@
 #include "core/wdog.h"
 #include "core/load.h"
 #include "core/loopwake.h"
+#include "core/meter.h"
 #ifdef SOS_TEST_COMMANDS
 #include "core/memhold.h"
 #include "core/polltime.h"
@@ -263,10 +262,29 @@ static volatile uint32_t core1_busy_us;     // added by the timer, taken by the 
 
 static bool core1_sample(repeating_timer_t *t) {
     (void)t;
-    if (core1_task.state == CORE1_RUNNING && core1_pulse.waiting == CORE1_WAIT_NONE)
+    if (core1_task.state == CORE1_RUNNING && core1_pulse.waiting == CORE1_WAIT_NONE) {
         core1_busy_us += CORE1_SAMPLE_US;   // nothing interrupts this: the pass's take retries
+        meter_core1_sample(CORE1_SAMPLE_US);
+    }
     return true;
 }
+
+// For `time` (core/meter.h): whose allocation is it?
+meter_where_t meter_where(void) {
+    return __get_current_exception() ? METER_INTERRUPT
+           : get_core_num() ? METER_CORE1 : METER_CORE0;
+}
+
+#if SOS_HAVE_FILES
+// For `time` (core/meter.h). The low halves: single loads, and only differences count.
+bool meter_card_sectors(uint32_t *read, uint32_t *written) {
+    if (card_job_name())
+        return false;
+    *read = (uint32_t)sdstat.since_boot.sectors_read;
+    *written = (uint32_t)sdstat.since_boot.sectors_written;
+    return true;
+}
+#endif
 
 // Core 1's busy time since the last call; the timer runs while a task may.
 static uint32_t core1_take(void) {
@@ -365,12 +383,10 @@ int main(void) {
     rootsource_init();                  // OTP, the flash record, or nothing: starts the key provider
     failflash_init();                   // wrong console passwords so far, before the console starts
     settings_init();
-    featstore_init();                   // the base of the key single features' settings have
     clocks_boot();                      // the system clock it says, before anything else is started
     console_uart_boot();                // the console on the UART's pins too, if it was turned on
     core1_tick_init();                  // core 1's timer alarm, before anything starts a task on it
     tzshow_source(saved_tz_rule);       // times on screen in the saved zone (#672)
-    keysector_scrub_retired();          // an old firmware's SD device key, in the clear (#409)
     sensors_init();                     // a temperature, kept from before the detector is armed
     glitchdet_start(config_glitch_mode(settings()->glitch_detector));   // armed unless set otherwise
     timesync_apply_cal();               // the RTC's calibration is a setting

@@ -128,17 +128,14 @@ static void fix_crc(uint8_t *copy) {
         copy[SETREC_OFF_CRC + i] = (uint8_t)(crc >> (8 * i));
 }
 
-// What tools/provision.sh will write: unsealed, into copy 0.
+// What tools/provision.sh writes: unsealed, into copy 0.
 static void provision(uint8_t what) {
-    uint8_t *p = flash[0];
-    size_t len = make(p + SETREC_HEADER, what, 20u + what);
-    memset(p, 0, SETREC_HEADER);
-    memcpy(p, "SOSR", 4);
-    p[SETREC_OFF_FORMAT] = SETREC_FORMAT;
-    p[SETREC_OFF_ID] = store.id;
-    p[SETREC_OFF_SEQ] = 1;
-    p[SETREC_OFF_LEN] = (uint8_t)len;
-    fix_crc(p);
+    static uint8_t list[SETREC_MAX], out[SETREC_SECTOR];
+    size_t len = make(list, what, 20u + what);
+    size_t n = setrec_plain(store.id, list, len, &how, out);
+    CHECK_EQ(n, SETREC_HEADER + len);
+    memset(flash[0], 0xff, SETREC_SECTOR);
+    memcpy(flash[0], out, n);
 }
 
 #define RECORD_LEN(state) (SETREC_HEADER + 4u + 20u + (state) + SEALER_OVERHEAD)
@@ -379,7 +376,7 @@ TEST(sealing_fails) {
     save(5, &how);
     memcpy(before, flash, sizeof(flash));
     seal.random = NULL;
-    CHECK_EQ(save(6, &how), SETREC_NOT_SAVED);
+    CHECK_EQ(save(6, &how), SETREC_NOT_SEALED);
     CHECK(!memcmp(flash, before, sizeof(flash)));
 }
 
@@ -430,6 +427,46 @@ TEST(provisioning) {
     stuck = 1;
     CHECK_EQ(save(6, &how), SETREC_NOT_SAVED);
     CHECK_EQ(state(), 5);
+}
+
+// The old list is opened in `work`: a shorter new one must not leave its end there.
+TEST(the_buffer_holds_no_secret) {
+    setup();
+    CHECK_EQ(save(100, &how), SETREC_SAVED);
+    memset(work, 0, sizeof(work));
+    CHECK_EQ(save(1, &how), SETREC_SAVED);
+    unsigned left = 0;
+    for (size_t i = RECORD_LEN(1); i < sizeof(work); i++)
+        left += work[i] != 0;
+    CHECK_EQ(left, 0);
+}
+
+TEST(an_unsealed_record) {
+    static uint8_t list[SETREC_MAX + 1], out[SETREC_SECTOR];
+    setup();
+    store.plain = true;
+    memset(flash[0], 0xff, SETREC_SECTOR);
+    // The longest and the empty list, and what the header says.
+    size_t len = make(list, 3, SETREC_MAX - 4);
+    CHECK_EQ(setrec_plain(store.id, list, len, &how, out), SETREC_HEADER + SETREC_MAX);
+    memcpy(flash[0], out, SETREC_SECTOR);
+    CHECK_EQ(load(), SETREC_OK);
+    CHECK_EQ(got_len, len);
+    CHECK_MEM(got, list, len);
+    CHECK_EQ(info.seq, 1);
+    CHECK_EQ(out[SETREC_OFF_FLAGS], 0);
+    CHECK_EQ(out[SETREC_OFF_TIME] | out[SETREC_OFF_TIME + 1] << 8, 1000);
+    CHECK_MEM(out + SETREC_OFF_WRITER, how.writer, SETREC_WRITER_LEN);      // cut short, no NUL
+    CHECK_EQ(setrec_plain(store.id, NULL, 0, &how, out), SETREC_HEADER);
+    memcpy(flash[0], out, SETREC_SECTOR);
+    CHECK_EQ(load(), SETREC_OK);
+    CHECK_EQ(got_len, 0);
+    // Refused, with nothing in the buffer.
+    memset(out, 0xee, sizeof(out));
+    CHECK_EQ(setrec_plain(store.id, list, SETREC_MAX + 1, &how, out), 0);
+    CHECK_EQ(setrec_plain(store.id, list, 3, &how, out), 0);
+    for (size_t i = 0; i < sizeof(out); i++)
+        CHECK(out[i] == 0);
 }
 
 TEST(other_keys_records_and_firmware) {
@@ -510,5 +547,5 @@ TEST(lists) {
 TEST_MAIN(RUN(two_identical_copies); RUN(the_empty_and_the_longest_list); RUN(power_cuts_in_saves);
           RUN(power_cuts_in_repair_and_erase); RUN(damage_at_every_byte);
           RUN(a_sector_that_stays_bad); RUN(sealing_fails);
-          RUN(nothing_is_left_in_the_buffer); RUN(provisioning);
+          RUN(nothing_is_left_in_the_buffer); RUN(provisioning); RUN(the_buffer_holds_no_secret); RUN(an_unsealed_record);
           RUN(other_keys_records_and_firmware); RUN(the_header_is_fixed); RUN(lists);)

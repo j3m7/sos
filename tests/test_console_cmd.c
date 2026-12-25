@@ -2,14 +2,12 @@
 // Copyright (C) 2026 Julio Martinez
 //
 // Unit tests for src/shell/console_cmd.c: who may turn the UART console on, what is saved, and what
-// a boot and `config reset` do with it, with the port and the record stood in for.
+// a boot and `config reset` do with it, with the port and the settings stood in for.
 
 #include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
 
-#include "core/featrec.h"
-#include "core/featstore.h"
 #include "core/log.h"
 #include "core/settings.h"
 #include "shell/console_uart.h"
@@ -46,24 +44,18 @@ void log_msg(int priority, const char *fmt, ...) {
     logs++;
 }
 
-static settings_owner_gone_fn gone;
-void settings_on_owner_gone(settings_owner_gone_fn fn) { gone = fn; }
-
-static uint8_t record[64];
-static size_t record_len;
-static const char *why_not;             // the record can't be read or saved
-static bool is_lost;
+static sos_config_t config;
+static const char *why_not;             // the settings can't be read or saved
 static int saves;
-const char *featstore_read(featstore_read_fn fn, void *arg, bool *lost) {
-    *lost = is_lost;
-    if (!why_not)
-        fn(record, record_len, arg);
+const sos_config_t *settings(void) { return &config; }
+const char *settings_unread(unsigned id) {
+    CHECK_EQ(id, SETREC_SYSTEM);
     return why_not;
 }
-const char *featstore_change(featstore_change_fn fn, void *arg) {
-    if (why_not && !is_lost)
+const char *settings_set_bytes(size_t offset, const void *from, size_t len) {
+    if (why_not)
         return why_not;
-    CHECK(fn(record, &record_len, sizeof(record), arg));
+    memcpy((uint8_t *)&config + offset, from, len);
     saves++;
     return NULL;
 }
@@ -117,7 +109,7 @@ TEST(off_answers_first) {
     CHECK(strstr(type(&alice, "uart", "off", NULL), "needs root") != NULL);
     CHECK(running && saves == 1);
     CHECK(!strcmp(type(&root, "uart", "off", NULL), "console: uart off\n"));
-    CHECK(!running && saves == 2 && record_len == 0);
+    CHECK(!running && saves == 2 && !config.console_uart);
     CHECK_EQ(said_before_stop, strlen(out));    // the answer went out on the UART too
     console_uart_boot();
     CHECK(!running);
@@ -129,20 +121,15 @@ TEST(not_saved_changes_nothing) {
     CHECK(!strcmp(type(&root, "uart", "on", NULL), "console: not saved: no owner secret\n"));
     CHECK(failed && !running && saves == was);
     console_uart_boot();
-    CHECK(!running && logs);
+    CHECK(!running);
     CHECK(strstr(type(&root, NULL, NULL, NULL), "can't be read") != NULL);
-    is_lost = true;                             // another owner's: off, and a save replaces it
-    console_uart_boot();
-    CHECK(strstr(type(&root, NULL, NULL, NULL), "can't be read") == NULL);
     why_not = NULL;
-    is_lost = false;
 }
 
 TEST(config_reset_turns_it_off_at_the_next_boot) {
     type(&root, "uart", "on", NULL);
     CHECK(running);
-    gone();
-    record_len = 0;
+    config.console_uart = 0;                    // settings_reset()
     CHECK(running);                             // its answer, and `setup`, may be on this port
     CHECK(strstr(type(&root, NULL, NULL, NULL), "; off from the next boot") != NULL);
     int was = saves;

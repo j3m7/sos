@@ -20,7 +20,7 @@
 
 // --- the setting and `console` (console_cmd.c, host tested) ----------------------------------------
 
-// Once at boot, after featstore_init() and clocks_boot() (the baud rate comes from its clock):
+// Once at boot, after settings_init() and clocks_boot() (the baud rate comes from its clock):
 // starts the UART if the setting says so.
 void console_uart_boot(void);
 

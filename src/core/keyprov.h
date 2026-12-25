@@ -34,14 +34,13 @@
 // What a key is for. The labels are part of the stored formats: changing one changes the key,
 // and what was sealed with the old key can no longer be opened. Add new purposes at the end.
 enum {
-    KEYPROV_CONFIG_SEAL,        // "SOS v1 config seal": seals the saved configuration
-    KEYPROV_HOSTKEY_SEAL,       // "SOS v1 host key seal": seals the SSH host key
+    KEYPROV_CONFIG_SEAL,        // "SOS v1 config seal": seals the settings' identity record
     KEYPROV_CONSOLE_PASSWORD,   // "SOS v1 console password": keys the password verifier
     KEYPROV_SD_WRAP_BASE,       // "SOS v1 sd card wrap base": with the owner secret, wraps cards
     KEYPROV_MAIL_SEAL_BASE,     // "SOS v1 mail secret seal": with the owner secret, seals mail
                                 // account passwords (mail/mailkey.h)
     KEYPROV_FEATURES_SEAL_BASE, // "SOS v1 feature settings": with the owner secret, seals the
-                                // feature record (core/featstore.h)
+                                // system and the network record (core/settings.c)
     KEYPROV_PURPOSES
 };
 
