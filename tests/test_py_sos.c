@@ -171,6 +171,7 @@ static struct {
     unsigned fail_at;
     bool open, cert;
     int sent, closes;
+    uint64_t room;                              // what the first request for a piece said it takes
     script_result_t place;
 } web;
 
@@ -216,9 +217,14 @@ static const uint8_t *end_payload(void) {
     return data_buf;
 }
 
-script_result_t script_http_next(const uint8_t **data, uint32_t *len) {
+script_result_t script_http_next(const uint8_t **data, uint32_t *len, uint64_t room) {
     CHECK(web.open);
     unsigned at = (unsigned)++web.sent;
+    // What is still taken: the limit, less each piece given so far.
+    if (at == 1)
+        web.room = room;
+    else
+        CHECK_EQ(room, web.room - (uint64_t)(at - 1) * (uint64_t)web.piece_len);
     if (web.stop_at == at) {
         stop = true;
         return SCRIPT_STOPPED;
@@ -487,10 +493,13 @@ TEST(web_requests_end) {
     CHECK(!web.open && web.closes == 1);
     web_is(200, 8, 4096);
     PRINTS("print(len(sos.http.get('a')['body']))", "32768\n");
+    CHECK_EQ(web.room, 32768);                  // core 0 is told what is still taken, down to 0
     web_is(200, 1, 5);
     FAILS("sos.http.get('a', max_body=4)", "larger than 4 bytes");
+    CHECK_EQ(web.room, 4);
     web_is(200, 1, 5);
     PRINTS("print(len(sos.http.get('a', max_body=5)['body']))", "5\n");
+    CHECK_EQ(web.room, 5);
     web_is(200, 5, 100);
     web.fail_at = 3;
     FAILS("sos.http.get('a')", "OSError: gone wrong");

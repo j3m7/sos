@@ -27,8 +27,10 @@ uint32_t wdog_unfed_ms(void);
 bool wdog_caused_reset(void);
 
 // Restart now, as `reboot` and Lua's sos.reboot() do: what the log files haven't written yet goes
-// to the card first. Doesn't return. The caller logs why. The next boot doesn't count it as a
-// watchdog timeout (wdog_caused_reset()), so /autorun.lua runs after it.
+// to the card first, and the board then leaves the Wi-Fi network if it is on one (0.1 s more;
+// about 2 s at most, with a chip that doesn't answer). Doesn't return. The caller logs why. The
+// next boot doesn't count it as a watchdog timeout (wdog_caused_reset()), so /autorun.lua runs
+// after it.
 void wdog_reboot(void) __attribute__((noreturn));
 
 #if SOS_BOARD_PLUS2

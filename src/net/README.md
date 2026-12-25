@@ -95,6 +95,48 @@ SSH server starts, and NTS syncs, once it's true. `wifi set` and `wifi connect` 
 call `wifi_reconnect()`, and so do `wifi add` when not connected and `wifi remove` of the
 network in use. `wifi_ssid()` names the network connected to. A changed hostname applies at the next connect.
 
+## Leaving before a restart
+
+A restart that was asked for (`reboot`, an update's install, a script's `sos.reboot()`:
+everything that goes through `before_reset()` in `core/wdog.c`) ends with
+`wifi_leave_for_restart()`: if the board is on a network or joining one, the chip is asked to
+leave it (`cyw43_wifi_leave()`, the same request as `poweroff --halt`'s `wifi_stop()`), and the
+restart waits 100 ms for that frame to go out. It comes last, after the log files and the card,
+because nothing goes over the network once the board has left. It can't keep a restart from
+happening: there is one request to the chip, the driver waits at most 1 s to send it and 1 s for
+the answer, and the restart follows whatever the answer; the watchdog is fed just before. A hard
+fault, a panic and the watchdog's own reset don't pass here and leave nothing. Nor does the
+restart of a clock setting that failed: it comes before Wi-Fi starts, or with the chip down.
+
+Why. An access point that isn't told keeps the board's connection after the restart. Measured in
+December 2026 on a Pico 2 W and one access point (a home mesh model): for some seconds after
+the restart it went on sending to the board, which the chip answered with deauthentication
+frames (reason 7), and it left the new start's first authentication unanswered. The chip gave up
+3.2 s after the join was asked for, and the second attempt, about 5 s later, worked.
+
+| before the restart | starts | first attempt | connected, after the start |
+|---|---:|---|---|
+| nothing (as before this) | 34 | failed in 30 | 12.4 to 16.4 s as a rule, 21 s at times |
+| the board left the network | 18 | worked in 18 | 7.3 to 8.9 s in 12, later in 6 (below) |
+
+After a leave the authentication was answered every time, 2.9 s after the join was asked for, and
+no deauthentication frame was seen where the chip's events were traced. Waiting 10 s before the
+first attempt also worked (3 of 3) and costs more than it saves; a lower transmit power changed
+nothing (3 of 3 failed).
+
+The leave doesn't mend a second fault, which the same starts showed: after the authentication
+and the association the key exchange doesn't complete, the chip gives it up after 5 s and joins
+again by itself, 6.5 s a round. That is what made 6 of the 18 starts later: five were connected
+at 12.8 to 15.3 s and one, after three rounds, at 28.9 s (three of the six were traced; the others
+fit by their time). It comes without a leave as well, where it makes the 21 s, and its cause is
+not known. A longer wait after the leave doesn't remove it: with 0.6 s in place of 0.1 s, in turn,
+three of five starts had it against none of five.
+
+Not covered: a restart nobody asked for (a crash, the watchdog, a power cut shorter than the
+access point's memory) and a flash over USB; after those the first attempt may fail as before,
+and the second works. Tried with one access point model only; with one that drops the old
+connection by itself the leave changes nothing but the 100 ms.
+
 ## Country
 
 `wifi_country_code()` gives the saved country (`wifi_country`, two letters) to

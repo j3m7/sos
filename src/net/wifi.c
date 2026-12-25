@@ -586,6 +586,19 @@ void wifi_stop(void) {
         cyw43_wifi_leave(&cyw43_state, CYW43_ITF_STA);
 }
 
+bool wifi_leave_for_restart(void) {
+    // Only with something to leave: a join under way or done. Before wifi_start(), with no saved
+    // network, between attempts or while scanning the chip is on no network, and it is not asked.
+    if (!board_radio_ok() || !sta_up() ||
+        (state != W_CONNECTING && state != W_VERIFY && state != W_UP))
+        return false;
+    // One request to the chip. The driver's waits are limited: up to 1 s until the chip lets it
+    // send (cyw43_ll.c, the stall loop) and up to 1 s for the answer (CYW43_IOCTL_TIMEOUT_US, as
+    // the SDK's cyw43_configport.h sets it). A chip that doesn't take it is no reason not to
+    // restart.
+    return cyw43_wifi_leave(&cyw43_state, CYW43_ITF_STA) == 0;
+}
+
 void wifi_apply_power(void) {
     if (!board_radio_ok())          // the chip's driver didn't start (#546)
         return;

@@ -2396,6 +2396,7 @@ static void let_go(void) {
     ext4_trans_group_hook = NULL;
     ext4_write_room_hook = NULL;
     ext4_mem_reclaim = NULL;
+    ext4_mem_records_end();
 }
 
 static char refusal_words[96];
@@ -2403,6 +2404,15 @@ static char refusal_words[96];
 static bool shape_read(void *ctx, uint64_t off, void *buf, size_t len) {
     (void)ctx;
     return dev.read(dev.read_ctx, off, buf, len);
+}
+
+// The slots of the cache's records: one for each block of its threshold, but no more than the
+// budget has room for blocks (a test build's `mem limit` can set a threshold far past that).
+static unsigned record_slots(void) {
+    ext4_mem_stats_t s;
+    ext4_mem_stats(&s);
+    size_t most = s.budget / dev.params->block_size, want = CONFIG_BLOCK_DEV_CACHE_SIZE;
+    return (unsigned)(s.budget && most < want ? most : want);
 }
 
 static fs_mount_t e_mount(fs_why_t *why, const char **kind, const char **refusal) {
@@ -2448,6 +2458,7 @@ static fs_mount_t e_mount(fs_why_t *why, const char **kind, const char **refusal
     ext4_trans_group_hook = group_hook;
     ext4_write_room_hook = write_room_hook;
     ext4_mem_reclaim = reclaim_cache;
+    ext4_mem_records(sizeof(struct ext4_buf), record_slots());
     r = ext4_mount(DEV, MP, false);
     if (r == EOK) {
         mounted = true;

@@ -2,8 +2,8 @@
 // Copyright (C) 2026 Julio Martinez
 //
 // Core 0's side of a native program: see native.h and run.h. The file is opened and its header read at
-// the start, since the layout decides what core 1 protects; the rest is read in native_poll(), 4 KB per
-// pass, into memory that core 1 has cleared and doesn't touch meanwhile.
+// the start, since the layout decides what core 1 protects; the rest is read in native_poll(), LOAD_US
+// per pass, into memory that core 1 has cleared and doesn't touch meanwhile.
 
 #include "native/native.h"
 
@@ -20,6 +20,8 @@
 #include "core/heap.h"
 #include "core/log.h"
 #include "core/loopwake.h"
+#include "core/memlimit.h"
+#include "core/meter.h"
 #include "cron/cron.h"
 #include "files/files.h"
 #include "files/path.h"
@@ -31,8 +33,9 @@
 #include "script/script_rights.h"
 #include "time/timesync.h"
 
-#define NATIVE_MEM (2u * 1024 * 1024)   // the arena without -m
-#define CLEAR_STEP (16 * 1024u)         // of the code region per pass
+#define NATIVE_MEM (2u * 1024 * 1024)   // the arena without -m, unless the program asks for more
+#define LOAD_US 20000u                  // work per pass while it is loaded, as the file commands'
+#define CLEAR_STEP (16 * 1024u)         // of the code region between two looks at the clock
 #define STOP_OUTPUT_US 1000000u         // what it printed has this long to go out after `core1 stop`
 
 static native_task_t *task;             // NULL: none
@@ -44,6 +47,7 @@ static uint32_t cleared;                // bytes of the code region, before the 
 static char load_error[80];             // why the file couldn't be loaded; "": it could
 static char cut_why[160];               // why core 1 was reset under it; "": it wasn't
 static shell_t *owner;                  // whose job it is; NULL once that has gone
+static meter_id_t meter;                // `time`'s of its line: core 0's work for it counts there
 static uint32_t gen;                    // the job's argument: which program it is of
 static bool stop_elsewhere;             // `core1 stop` was asked
 static uint64_t stop_free_at;
@@ -168,16 +172,18 @@ static bool read_at(uint32_t at, void *to, uint32_t n) {
     return fs_seek(&file, at) == FS_OK && fs_read(&file, to, n, &got) == FS_OK && got == n;
 }
 
+// The arena without -m. What is wrong with the file is prepare()'s to say.
+static uint32_t own_size(const uint8_t head[LOAD_HEAD]) {
+    uint32_t n = load_wish(head, native_fix_size(), NATIVE_ARGS_MAX, MEMLIMIT_LUA_MAX);
+    return n > NATIVE_MEM ? n : NATIVE_MEM;
+}
+
 // The file is open. Its layout in the memory taken for it, and its arguments.
-static const char *prepare(const shell_t *sh, const fs_cred_t *cred, const core1_mem_t *mem, int argc,
-                           char *const *argv) {
-    uint8_t head[LOAD_HEAD], arch[LOAD_ARCH];
+static const char *prepare(const shell_t *sh, const fs_cred_t *cred, const core1_mem_t *mem,
+                           const uint8_t head[LOAD_HEAD], int argc, char *const *argv) {
+    uint8_t arch[LOAD_ARCH];
     const char *why;
     uint64_t size = fs_size(&file);
-    if (size < LOAD_HEAD)
-        return "not a program file";
-    if (!read_at(0, head, sizeof head))
-        return "the file can't be read";
     uint32_t arch_at = load_arch_at(head, size, &why);
     if (!arch_at)
         return why;
@@ -246,15 +252,21 @@ static const char *start(shell_t *sh, const char *path, int argc, char *const *a
     file_open = true;
     files_warn_untrusted(sh, "native", path);
 
+    uint8_t head[LOAD_HEAD];
+    if (fs_size(&file) < LOAD_HEAD || !read_at(0, head, sizeof head)) {
+        why = fs_size(&file) < LOAD_HEAD ? "not a program file" : "the file can't be read";
+        file_done();
+        return why;
+    }
     core1_mem_want_t want = { .tag = HEAP_NATIVE, .block = sizeof(native_task_t),
-                              .arena = limit ? limit : NATIVE_MEM, .pool = HEAP_POOL_PSRAM };
+                              .arena = limit ? limit : own_size(head), .pool = HEAP_POOL_PSRAM };
     const core1_mem_t *mem = NULL;
     if (!core1_stack_take() || !(mem = core1_memory_take(&want)))
         why = "not enough memory (native -m <size> asks for less)";
     if (!why) {
         task = (native_task_t *)(void *)mem->block;
         memset(task, 0, sizeof *task);
-        why = prepare(sh, cred, mem, argc, argv);
+        why = prepare(sh, cred, mem, head, argc, argv);
     }
     if (!why) {
         calls = heap_zalloc(HEAP_NATIVE, sizeof *calls);
@@ -280,6 +292,7 @@ static const char *start(shell_t *sh, const char *path, int argc, char *const *a
         snprintf(starter_name, sizeof starter_name, "%s", sh->user);
         snprintf(desc, sizeof desc, "%s", path);
         owner = sh;
+        meter = meter_enter(0, 0);      // the one entered: a script's line has none of its own
         if (!++gen)
             ++gen;
         why = core1_start(&native_kind, task);
@@ -299,8 +312,8 @@ static const char *start(shell_t *sh, const char *path, int argc, char *const *a
 
 // --- while it runs -----------------------------------------------------------------------------------
 
-// One step of the loading: core 1 has cleared the memory and waits.
-static void load_step(void) {
+// One step of the loading: core 1 has cleared the memory and waits. False: it is over, or the file is bad.
+static bool load_part(void) {
     const load_t *l = &task->at;
     uint8_t *arena = (uint8_t *)(uintptr_t)l->mem.code.start;
     uint32_t code = l->mem.code.end - l->mem.code.start;
@@ -308,26 +321,25 @@ static void load_step(void) {
         uint32_t n = code - cleared < CLEAR_STEP ? code - cleared : CLEAR_STEP;
         memset(arena + cleared, 0, n);
         cleared += n;
-        loop_due_now();
-        return;
+        return true;
     }
     while (piece < LOAD_PIECES && piece_done == l->piece[piece].len)
         piece++, piece_done = 0;
     if (piece < LOAD_PIECES) {
         const load_piece_t *p = &l->piece[piece];
-        uint32_t n = p->len - piece_done;
-        if (n > sizeof task->data)
-            n = sizeof task->data;
+        // Up to the file's next block: a read across two of them takes three card commands, not one.
+        uint32_t n = sizeof task->data - (p->from + piece_done) % sizeof task->data;
+        if (n > p->len - piece_done)
+            n = p->len - piece_done;
         if (!read_at(p->from + piece_done, task->data, n)) {
             snprintf(load_error, sizeof load_error, "the file can't be read, or was cut short");
             file_done();
             core1_stop();
-            return;
+            return false;
         }
         memcpy(arena + (p->to - l->mem.code.start) + piece_done, task->data, n);
         piece_done += n;
-        loop_due_now();
-        return;
+        return true;
     }
     file_done();
     native_fix_copy(arena + (l->routine_at - l->mem.code.start));
@@ -337,6 +349,16 @@ static void load_step(void) {
     __dmb();
     task->stage = NATIVE_LOADED;
     __sev();
+    return false;
+}
+
+static void load_step(void) {
+    uint64_t began = time_us_64();
+    while (load_part())
+        if (time_us_64() - began >= LOAD_US) {
+            loop_due_now();
+            return;
+        }
 }
 
 static void answered(int32_t value, uint32_t len) {
@@ -445,9 +467,7 @@ static void finish_unseen(void) {
     finish();
 }
 
-void native_poll(void) {
-    if (!task)
-        return;
+static void poll_task(void) {
     // Its question went away with the shell's line or session: nobody will answer.
     if (asking && owner && !shell_question_pending(owner, input_answer)) {
         asking = false;
@@ -496,6 +516,14 @@ void native_poll(void) {
         else
             loop_due(stop_free_at);
     }
+}
+
+void native_poll(void) {
+    if (!task)
+        return;
+    meter_id_t was = meter_enter(meter, time_us_64());
+    poll_task();
+    meter_leave(was, time_us_64());
 }
 
 static void note_tail(const char *s, uint32_t n) {

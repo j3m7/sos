@@ -102,8 +102,8 @@ The log's messages also go to the SD card, one file per facility in `/sys/log` (
 
 ## Heap (`heap.c`)
 
-`heap_info()` gives the heap's size, what's allocated and malloc's high-water mark (`mem` shows
-them); `heap_free()` what's left, which TLS checks before opening a connection. The SDK wraps
+`heap_info()` gives the heap's size, what's allocated and how far up malloc has taken it (`mem`
+shows them; `heap_init()` has `free()` give a free top back from 8 KB, so that falls again); `heap_free()` what's left, which TLS checks before opening a connection. The SDK wraps
 malloc, calloc, realloc and free in a mutex so the two cores never allocate at once, but not
 `mallinfo()`, which walks malloc's free lists. So `heap.c` also defines newlib's
 `__malloc_lock()`/`__malloc_unlock()` (no-ops by default) with a recursive mutex: reading the
@@ -569,7 +569,9 @@ If a pass takes longer than `SOS_WATCHDOG_MS` (default 8000; `0` disables it), t
 resets. After such a reset, `uptime` and the boot log say so.
 
 `wdog_reboot()` (`reboot`, Lua's `sos.reboot()`) flushes the log files, commits what the card's
-file system holds back (`fs_sync_for_reset()`: over ext4, the open group of writes) and resets.
+file system holds back (`fs_sync_for_reset()`: over ext4, the open group of writes), leaves the
+Wi-Fi network if the board is on one (`wifi_leave_for_restart()`: `src/net/README.md`, "Leaving
+before a restart") and resets. A fault's or the watchdog's reset does none of this.
 `wdog_halt()` is `poweroff --halt`'s end: core 0 stays in it, feeding the watchdog and blinking
 the LED five times a second, until a reset or a power cycle.
 

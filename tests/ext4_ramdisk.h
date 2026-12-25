@@ -90,6 +90,8 @@ extern size_t ramdisk_pool_free;
 // blocks can be held at once whatever the bytes, as on a heap in pieces (0: no limit).
 extern size_t ramdisk_heap, ramdisk_heap_used, ramdisk_heap_reserve;
 extern unsigned ramdisk_heap_runs, ramdisk_heap_bigs;
+// A request of exactly this many bytes finds no room, and isn't counted in ramdisk_allocs; 0: none.
+extern size_t ramdisk_refuse;
 // Another user of the heap takes all that is left as soon as a call may have changed something
 // (ext4_mem_admitted), until its end: it has only what was held for it.
 extern bool ramdisk_heap_closes;

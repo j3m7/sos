@@ -7,11 +7,14 @@ SYNOPSIS
 DESCRIPTION
     Restarts the board at once. The log files' lines still in memory are
     written first, and what the card's file system holds back is committed
-    (as 'sync' does). The configuration is in flash and the clock
-    comes back from the RTC, so nothing is lost but SSH sessions, running jobs
-    and the chat. A reboot doesn't count as a watchdog or fault reset in
-    'uptime'. After a crash or watchdog reset, '/var/lua/autorun.lua' is
-    skipped until the next normal boot, which a reboot is.
+    (as 'sync' does). Then the board leaves the Wi-Fi network, so that the
+    access point doesn't keep the old connection, which can make the next
+    start's first attempt to join fail. The configuration is in flash and
+    the clock comes back from the RTC, so nothing is lost but SSH sessions,
+    running jobs and the chat. A reboot doesn't count as a watchdog or
+    fault reset in 'uptime'. After a crash or watchdog reset,
+    '/var/lua/autorun.lua' is skipped until the next normal boot, which a
+    reboot is.
 
     Root's only, on the console or over SSH: any other user is refused. A
     scheduled task (cron) still may, until each entry has an owner of its own.

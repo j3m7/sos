@@ -71,6 +71,22 @@ uint32_t load_arch_at(const uint8_t head[LOAD_HEAD], uint64_t file, const char *
     return *why ? 0 : h.arch_at;
 }
 
+uint32_t load_wish(const uint8_t head[LOAD_HEAD], uint32_t routine, uint32_t args, uint32_t most) {
+    yaff_t h;
+    memcpy(&h, head, sizeof h);
+    if (memcmp(h.magic, "YAFF", 4) || h.version != 6 || h.heap == UINT32_MAX)
+        return 0;
+    // load_layout()'s parts, each rounded up by the most its alignment can take. Its relocations lie where
+    // the heap will be.
+    uint64_t relocs = ((uint64_t)h.local_relocs + h.data_relocs) * 8;
+    uint64_t stack = h.stack == UINT32_MAX ? LOAD_STACK : h.stack;
+    uint64_t n = (uint64_t)h.code + h.plt + routine + h.data + h.bss + h.got + args +
+                 (h.heap > relocs ? h.heap : relocs) + (stack < LOAD_STACK_MIN ? LOAD_STACK_MIN : stack) +
+                 h.data_align + 2 * CORE1_REGION_STEP + 64;
+    n = up(n, 4096);
+    return n < most ? (uint32_t)n : most;
+}
+
 const char *load_layout(load_t *l, const uint8_t head[LOAD_HEAD], const uint8_t arch[LOAD_ARCH],
                         uint64_t file, core1_span_t arena, uint32_t routine, uint32_t args) {
     memset(l, 0, sizeof *l);

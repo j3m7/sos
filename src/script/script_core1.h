@@ -121,8 +121,10 @@ typedef struct {
 // the same, the next one or the job's end drops it.
 script_result_t script_http_start(const http_opts_t *o, script_http_answer_t *a);
 // The next piece; *len 0: the end, with a script_http_stats_t at *data and the last URL behind it. After
-// SCRIPT_STOPPED the request is still open.
-script_result_t script_http_next(const uint8_t **data, uint32_t *len);
+// SCRIPT_STOPPED the request is still open. Every piece but the last is a whole SCRIPT_REQ_DATA, which
+// core 0 waits for; `room` is how much more of the body the caller takes, so that one which is already
+// more comes at once.
+script_result_t script_http_next(const uint8_t **data, uint32_t *len, uint64_t room);
 void script_http_close(void);
 // Whether an answer with this status is the file asked for (#514); else its body is the reason why not.
 bool script_http_is_file(int status);

@@ -426,6 +426,14 @@ TEST(heap_mallinfo_inconsistent) {
     bgcheck_judge_heap(&h, &r);
     CHECK_EQ(r.status, HEALTH_WARN);
     CHECK(is("heap ends 200 KB in, arena 210 KB"));
+    // A second reading, the top given back since the first: its end belongs to its arena.
+    h = heap_ok();
+    h.a.tags = 97 * 1024;
+    h.b.free -= 40 * 1024;
+    h.b.arena -= 40 * 1024;
+    h.end = h.start + h.b.arena;
+    bgcheck_judge_heap(&h, &r);
+    CHECK_EQ(r.status, HEALTH_PASS);
 }
 
 TEST(heap_end_past_guard) {

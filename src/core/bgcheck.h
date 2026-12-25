@@ -68,7 +68,7 @@ typedef struct {
 typedef struct {
     bgcheck_heap_read_t a, b;           // b: read again 1 ms later if a showed the tags over
     uintptr_t start;                    // __end__: where the heap starts
-    uintptr_t end;                      // sbrk(0): where it ends now
+    uintptr_t end;                      // sbrk(0): where it ends now, read with b
     uintptr_t limit;                    // the lower of __HeapLimit and __StackLimit
     uintptr_t msplim;                   // core 0's stack guard (MSPLIM); 0 if none
 } bgcheck_heap_t;
