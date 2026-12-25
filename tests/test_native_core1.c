@@ -14,9 +14,11 @@
 #include <sys/mman.h>
 
 #include "core/core1.h"
+#include "core/core1_tick.h"
 #include "hardware/structs/sau.h"
 #include "hardware/sync.h"
 #include "native/run.h"
+#include "pico/time.h"
 
 #include "test.h"
 
@@ -49,6 +51,7 @@ static unsigned n_calls, entries, stop_at_entry;
 static char printed[16384];
 static size_t n_printed;
 static bool core0_drains, core0_loads, stop_when_waiting, spoil;
+static bool tty[3];
 static uint32_t first[4], first_r9, first_sp, first_pc;
 
 static void code_may(int prot) {
@@ -108,8 +111,25 @@ void core0_turn(void) {
 
 void box_switch_init(void) {}
 
+// The clock, which goes on only in a sleep, and the tick, which must be off while the program runs.
+static uint64_t now;
+static bool ticks;
+static unsigned naps;
+static uint64_t stop_at;                // a stop is asked then; 0: never
+uint64_t time_us_64(void) { return now; }
+void core1_tick_resume(void) { ticks = true; }
+void core1_tick_stop(void) { ticks = false; }
+void core1_sleep(uint64_t until) {
+    CHECK(ticks && core1_pulse.waiting == CORE1_WAIT_SLEEP);
+    naps++;
+    now += until - now < CORE1_TICK_US ? until - now : CORE1_TICK_US;
+    if (stop_at && now >= stop_at)
+        core1_task.stop = true;
+}
+
 void box_go(box_regs_t *r) {
     CHECK_EQ(r->psp % 8, 0);
+    CHECK(!ticks && core1_pulse.waiting == CORE1_WAIT_NONE);
     CHECK_EQ(r->psplim, t.at.stack_low);
     uint32_t *frame = (uint32_t *)(uintptr_t)r->psp;
     if (entries++ == 0) {               // load_fix(), and the call it returns to
@@ -189,7 +209,10 @@ static native_end_t go(const char *name, const call_t *c, unsigned n) {
     code_may(PROT_READ | PROT_WRITE);
     memset(arena, DIRTY, BYTES);
     code_may(PROT_READ);
+    memcpy(t.tty, tty, sizeof tty);
+    ticks = true;                       // the runner starts the tick
     native_entry(&t);
+    CHECK(!ticks);
     code_may(PROT_READ | PROT_WRITE);
     core1_task.stop = false;
     drain();
@@ -203,6 +226,10 @@ static void fresh(void) {
     mail_answer = (openfiles_ans_t){ 0 };
     stop_when_waiting = spoil = false;
     stop_at_entry = 0;
+    now = 5000000;
+    naps = 0;
+    stop_at = 0;
+    memset(tty, 0, sizeof tty);
 }
 
 #define EXIT(n) { .number = SOS_CALL_EXIT, .a = { n } }
@@ -354,6 +381,53 @@ static void map_arena(void) {
     }
 }
 
+TEST(clock_and_terminal) {
+    fresh();
+    go("hello-O2", (call_t[]){ EXIT(0) }, 1);                           // for the address
+    uint32_t heap = t.at.heap;
+    fresh();
+    tty[1] = tty[2] = true;
+    static const uint32_t FILES[] = { 0, 1, 2, 3, 0xffffffff };
+    call_t c[9];
+    for (int i = 0; i < 5; i++)
+        c[i] = (call_t){ .number = SOS_CALL_ISATTY, .a = { FILES[i] } };
+    c[5] = (call_t){ .number = SOS_CALL_CLOCK, .a = { heap } };
+    c[6] = (call_t){ .number = SOS_CALL_CLOCK, .a = { 0x20000000 } };
+    c[7] = (call_t){ .number = SOS_CALL_HEAP, .a = { heap + 8 } };
+    c[8] = (call_t)EXIT(0);
+    CHECK_EQ(go("hello-O2", c, 9), NATIVE_EXITED);
+    for (int i = 0; i < 5; i++)
+        CHECK_EQ(answers[i], i == 1 || i == 2);
+    CHECK_EQ(answers[5], 0);
+    CHECK_EQ((int32_t)answers[6], -SOS_EFAULT);
+    int64_t got;
+    memcpy(&got, arena + heap - BASE, sizeof got);
+    CHECK_EQ(got, 5000000);
+    uint32_t room[2];
+    memcpy(room, arena + heap + 8 - BASE, sizeof room);
+    CHECK(room[0] == heap && room[1] == t.at.stack_low && room[0] < room[1]);
+    CHECK_EQ(n_mails, 0);               // core 0 has no part in it
+}
+
+TEST(sleeps) {
+    fresh();
+    CHECK_EQ(go("hello-O2", (call_t[]){ { .number = SOS_CALL_SLEEP, .a = { 120000 } },
+                                        { .number = SOS_CALL_SLEEP }, EXIT(0) }, 3), NATIVE_EXITED);
+    CHECK_EQ(answers[0], 0);
+    CHECK_EQ(answers[1], 0);
+    CHECK_EQ(now, 5120000);
+    CHECK_EQ(naps, 3);
+    // The high word counts, the longest one doesn't wrap, and a stop ends either.
+    static const uint32_t LONG[][2] = { { 0, 1 }, { 0xffffffff, 0xffffffff } };
+    for (int i = 0; i < 2; i++) {
+        fresh();
+        stop_at = 5000000 + 10 * CORE1_TICK_US;
+        CHECK_EQ(go("hello-O2", (call_t[]){ { .number = SOS_CALL_SLEEP, .a = { LONG[i][0], LONG[i][1] } }, EXIT(0) }, 2),
+                 NATIVE_STOPPED);
+        CHECK_EQ(now, stop_at);
+    }
+}
+
 TEST_MAIN(
     map_arena();
     RUN(a_run);
@@ -361,4 +435,6 @@ TEST_MAIN(
     RUN(file_calls);
     RUN(stops);
     RUN(damage);
+    RUN(clock_and_terminal);
+    RUN(sleeps);
 )

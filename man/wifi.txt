@@ -7,6 +7,7 @@ SYNOPSIS
     wifi country <XX> | worldwide                          (root)
     wifi power [on | off]                            (change: root)
     wifi retries [<n> | default]                     (change: root)
+    wifi scan
     wifi stats [chip]
     wifi iovar <name> [<value>]                            (root)
     wifi keepalive on | off                                (root)
@@ -50,6 +51,19 @@ DESCRIPTION
     15 tries and with the chip's own 5: the same median round trip, and the
     slowest in a hundred took 36 ms, not 20. 'wifi retries' shows the saved
     setting, and 'wifi stats chip' the frames given up (txfail).
+
+    'wifi scan' lists the access points around, the strongest first: the
+    channel each is on, its signal, its address and its network's name. '*'
+    marks the one connected to. Several lines with one name are a network
+    with several access points. '4+8' is an access point 40 MHz wide: on
+    channel 4 and using channel 8 too, which is most of the band. The last
+    line counts the access points on each channel. A network that hides its
+    name shows as '(hidden)', and control characters in a name as '.'. At
+    most 48 are listed, the strongest. A weak one isn't heard by every scan:
+    run it a few times.
+    A scan takes 0.7 s. For it the chip leaves its own channel again and
+    again, so a packet in that time may wait up to 0.2 s; connections stay.
+    One scan at a time; Ctrl-C ends the command.
 
     'wifi stats' is for chasing packet loss: signal, noise floor, channel,
     access point and transmit rate; packets sent, received and dropped per

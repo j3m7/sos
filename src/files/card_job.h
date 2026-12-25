@@ -100,6 +100,9 @@ card_job_t *card_job_begin(shell_t *sh, const card_job_ops_t *ops, size_t work_l
 void card_job_abandon(card_job_t *job);
 // Start the task and the shell job that shows it.
 void card_job_run(shell_t *sh, card_job_t *job);
+// Between the two, for a job whose core 0 part changes the card before card_job_run(): NULL, and
+// then card_job_run() in the same pass isn't refused; or why it would be.
+const char *card_job_ready(const card_job_t *job);
 
 // Core 1, from ops->run.
 void card_job_say(card_job_t *job, const char *fmt, ...) __attribute__((format(printf, 2, 3)));

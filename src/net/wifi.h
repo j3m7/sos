@@ -17,6 +17,8 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#include "net/wifi_names.h"
+
 // The saved country as the driver's code, for cyw43_arch_init_with_country().
 uint32_t wifi_country_code(void);
 
@@ -95,6 +97,23 @@ void wifi_names_stop(void);
 // Are names being collected (a question's Tab, or a script's scan)? So a script's scan stops only
 // a collection it started itself.
 bool wifi_names_active(void);
+
+// `wifi scan`: every access point a scan hears, with its address and channel (wifi_names.h has
+// the list). One at a time, and a scan of its own: wifi_scan_start() returns NULL, or why not
+// (no radio, no memory, another one collecting); then wifi_scan_step() until it isn't
+// WIFI_SCAN_RUNNING. It first waits, 5 s at most, for a scan already running (a connection
+// attempt's, Tab's) to end, since that one is part heard. After WIFI_SCAN_DONE wifi_scan_results() gives the
+// list, strongest first, which stays as it is until wifi_scan_stop() frees it. Stop always,
+// also to give up meanwhile: the chip then finishes its pass on its own (the driver can't end
+// one), and nothing keeps what it hears. The scan ends on its own also if nobody steps
+// (wifi_poll() sees to it); the list is then kept, and other callers refused, until the stop.
+// While the chip scans it leaves the connection's channel for each other one in turn, so
+// traffic waits: src/net/README.md, "A scan", has the figures.
+typedef enum { WIFI_SCAN_RUNNING, WIFI_SCAN_DONE, WIFI_SCAN_FAILED } wifi_scan_t;
+const char *wifi_scan_start(void);
+wifi_scan_t wifi_scan_step(void);
+const wifi_station_t *wifi_scan_results(unsigned *count, bool *full);
+void wifi_scan_stop(void);
 
 // The SSID of the network connected to, or NULL while not connected.
 const char *wifi_ssid(void);

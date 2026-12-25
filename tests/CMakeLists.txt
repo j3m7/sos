@@ -569,7 +569,7 @@ add_test(NAME native_run COMMAND test_native_run)
 # src/native/run_core1.c, core 1's side whole, with the code region read-only as the MPU has it (needs Linux's mmap).
 add_executable(test_native_core1 test_native_core1.c ${SOS_ROOT}/src/native/run_core1.c ${SOS_ROOT}/src/native/run_call.c
     ${SOS_ROOT}/src/native/load.c ${SOS_ROOT}/src/native/load_fix.c ${SOS_ROOT}/src/native/box_check.c
-    ${SOS_ROOT}/src/core/core1_regions.c)
+    ${SOS_ROOT}/src/core/core1_regions.c ${SOS_ROOT}/src/core/core1_wait.c)
 target_include_directories(test_native_core1 PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/native_core1/include ${SOS_ROOT}/src)
 target_compile_definitions(test_native_core1 PRIVATE NATIVE_DATA="${CMAKE_CURRENT_SOURCE_DIR}/data/native")
 add_test(NAME native_core1 COMMAND test_native_core1)
@@ -2132,7 +2132,7 @@ if (EXISTS ${LUA_ROOT}/lua.h)
     list(FILTER LUA_CORE1_SRC EXCLUDE REGEX "/lua_(lang|fp|fp_pool)\\.c$")   # core 0's; newlib's
     add_executable(test_lua_core1 test_lua_core1.c lua_core1/fake_core0.c ${LUA_CORE1_SRC}
         $<TARGET_OBJECTS:lua_core1_vm> $<TARGET_OBJECTS:lua_core1_coro>
-        ${SOS_ROOT}/src/script/script_core1.c
+        ${SOS_ROOT}/src/script/script_core1.c ${SOS_ROOT}/src/core/core1_wait.c
         ${SOS_ROOT}/src/script/script_codec.c ${SOS_ROOT}/src/script/script_http_ask.c
         ${SOS_ROOT}/src/script/script_mail_ask.c
         ${SOS_ROOT}/src/script/script_info.c ${SOS_ROOT}/src/script/script_opts.c ${SOS_ROOT}/src/script/script_mem.c
@@ -3801,6 +3801,8 @@ if (TARGET wolfcrypt_host)
         a_card_slow_to_say_so
         a_slow_card_is_not_cut
         a_bad_place_is_logged_once
+        a_refused_format_leaves_a_plain_card
+        a_refused_format_leaves_an_encrypted_card
         psram_goes_through_sram_on_a_plain_card
         psram_goes_through_sram_on_an_encrypted_card
         a_constant_goes_through_sram_on_a_plain_card)

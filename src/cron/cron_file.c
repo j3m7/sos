@@ -131,7 +131,7 @@ const char *cron_port_write(const char *path, const char *buf, size_t len) {
     if (!why && n > 5 && n - 5 < sizeof(dest) && !strcmp(path + n - 5, ".part")) {
         memcpy(dest, path, n - 5);
         dest[n - 5] = '\0';
-        fs_take_mode(CRON_CRED, path, dest, FS_MODE_FILE_PRIVATE);
+        fs_take_mode(&FS_SYSTEM, path, dest, FS_MODE_FILE_PRIVATE);     // it stays root's
     }
     return why;
 }

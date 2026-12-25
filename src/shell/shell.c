@@ -380,6 +380,7 @@ static void cmd_help(shell_t *sh) {
     shell_printf(sh, "key [list]        trusted SSH public keys, and whom each is for\n");
     console_help(sh);
     shell_printf(sh, "wifi              Wi-Fi networks and state\n");
+    shell_printf(sh, "wifi scan         the access points around: channel, signal, address, network\n");
     shell_printf(sh, "wifi stats [chip] signal, noise, packet and pool counters [and the chip's]\n");
 #if SOS_HAVE_FILES
     shell_printf(sh, "sd [info]         SD card status ('clocks sd': its clock)\n");
@@ -3230,7 +3231,7 @@ static const shell_cmd_t commands[] = {
     {"lua", NULL, lua_command, lua_words, SHELL_PATH | SHELL_STDIN},
 #endif
 #if SOS_HAVE_NATIVE
-    {"native", NULL, native_command, NULL, SHELL_PATH},
+    {"native", NULL, native_command, NULL, SHELL_PATH | SHELL_STDIN},
 #endif
 #if SOS_HAVE_PYTHON
     {"python", NULL, python_command, NULL, SHELL_PATH | SHELL_STDIN},

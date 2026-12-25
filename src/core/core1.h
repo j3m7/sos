@@ -117,6 +117,10 @@ bool core1_owns(const void *p, size_t len);
 // parked, its stack is taken from the heap (leaving the reserve) and it is launched, and this
 // waits up to 100 ms for it to accept flash lockouts.
 const char *core1_start(const core1_kind_t *kind, void *arg);
+// All of core1_start() that can be refused, but a box: NULL, and then core 1 waits, launched, for a
+// core1_start() of this kind in the same pass, which starts it; or why not. For a caller that has
+// something to do first that can't be taken back.
+const char *core1_ready(const core1_kind_t *kind);
 // The task has ended (CORE1_DONE) and its client has collected it: core 1 is free again.
 void core1_end(void);
 // The task's kind while one holds core 1 (from its start until core1_end()), else NULL.

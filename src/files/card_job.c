@@ -411,6 +411,11 @@ static bool step(shell_t *sh, void *arg, bool cancel) {
     return true;
 }
 
+const char *card_job_ready(const card_job_t *j) {
+    const char *no = fault_armed();
+    return no ? no : core1_ready(&j->ops->kind);
+}
+
 void card_job_run(shell_t *sh, card_job_t *j) {
     // Again: a question between begin and run (sd probe's) leaves time to arm one.
     const char *no = fault_armed();
