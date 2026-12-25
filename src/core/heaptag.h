@@ -13,14 +13,16 @@
 // needs no size and blocks carry no header; the pools' own bookkeeping per block isn't counted.
 // Pure C, safe from both cores.
 typedef enum {
-    HEAP_NET,       // SSH and TLS: all of wolfSSL/wolfSSH, session buffers, SFTP files.
+    HEAP_NET,       // SSH and TLS: all of wolfSSL/wolfSSH (but SFTP's large buffers in PSRAM:
+                    // HEAP_FILES), session buffers, SFTP files.
                     // Named "ssh/tls".
                     // wolfCrypt's hooks don't say who asks, so its other users count here too,
                     // network or not: card encryption, sealed records, passwords, the RNG
     HEAP_LUA,       // the script's state and its source
     HEAP_EDIT,      // the editor's text, the pager's, and the shell's pipeline buffers; the
                     // captures, pipe rings and glob lists are bulk (docs/design/psram.md §5)
-    HEAP_FILES,     // ls, cat, cp, format, sha256sum, gunzip's buffers
+    HEAP_FILES,     // ls, cat, cp, format, sha256sum, gunzip's buffers; in PSRAM, SFTP's large
+                    // buffers too (core/cryptoheap.h)
     HEAP_HTTP,      // http requests
     HEAP_TIME,      // NTS time sync
     HEAP_PING,      // ping runs
@@ -130,6 +132,8 @@ void *heap_alloc_psram_top(heap_tag_t tag, size_t n);
 // PSRAM block that can't grow fails (NULL, kept) rather than moving to SRAM. Its _reserved and
 // _or_reclaim resizes only need the pool to have room.
 heap_pool_t heap_pool_of(const void *p);
+// The bytes a block really has, in either pool (malloc_usable_size() for one in SRAM).
+size_t heap_usable(void *p);
 // Has this board a PSRAM pool (set up at boot)?
 bool heap_pool_ready(heap_pool_t pool);
 // A pool's free bytes and the largest request it surely meets now: SRAM's are heap_free() and
@@ -138,6 +142,9 @@ size_t heap_pool_free(heap_pool_t pool);
 size_t heap_pool_largest_free(heap_pool_t pool);
 // HEAP_BULK requests that went to SRAM since boot: every one on a board without PSRAM.
 size_t heap_bulk_fallbacks(void);
+// Counts one more, for a caller that asked the pool itself (heap_alloc_from()) and went to SRAM its
+// own way: core/cryptoheap.c.
+void heap_bulk_fell_back(void);
 // The part of `bulk` bytes of HEAP_BULK requests, about to be made, that would land in SRAM now:
 // none when the PSRAM pool's largest free block holds them all (with HEAP_BULK_SLACK for the
 // blocks' headers), else all of them. For an admission check that guards SRAM (psram.md §4.3):

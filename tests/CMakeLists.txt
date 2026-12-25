@@ -3201,6 +3201,16 @@ if (TARGET wolfssh_host)
     add_executable(test_sftp_setstat_wolfssh test_sftp_setstat_wolfssh.c ${SSHD_HARNESS_SRC})
     target_include_directories(test_sftp_setstat_wolfssh PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
     add_test(NAME sftp_setstat_wolfssh COMMAND test_sftp_setstat_wolfssh)
+    # And as the Plus 2 W has it (psram.md §3.3): an SFTP session's large buffers in a PSRAM pool.
+    # internal.c is built again here, for its part of them (the grown channel window).
+    add_executable(test_sftp_wolfssh_psram test_sftp_setstat_wolfssh.c ${SSHD_HARNESS_SRC}
+        ${SOS_WOLFSSH_INTERNAL_C} ${SOS_ROOT}/src/core/cryptoheap.c ${SOS_PSHEAP_SRC})
+    target_include_directories(test_sftp_wolfssh_psram PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
+        ${SOS_ROOT}/lib/tlsf)
+    target_compile_definitions(test_sftp_wolfssh_psram PRIVATE SOS_PSHEAP_RESET=1 SOS_SFTP_PSRAM=1)
+    set_target_properties(test_sftp_wolfssh_psram PROPERTIES SOS_BOARD_PLUS2 ON)
+    set_source_files_properties(${SOS_WOLFSSH_INTERNAL_C} PROPERTIES COMPILE_OPTIONS -w)
+    add_test(NAME sftp_wolfssh_psram COMMAND test_sftp_wolfssh_psram)
     # READDIR's bound per reply, set small so the card in memory can hold a larger directory
     # (the firmware's is 32, config/user_settings.h), and a failed allocation in it
     # (tests/test_sftp_readdir_wolfssh.c).
@@ -3236,6 +3246,7 @@ if (TARGET wolfssh_host)
     target_link_libraries(test_sshd_authlog PRIVATE wolfssh_host)
     add_test(NAME sshd_authlog COMMAND test_sshd_authlog)
     foreach (t ssh_replay_check sshd_tcp_record test_sshd_lifecycle test_sftp_setstat_wolfssh
+             test_sftp_wolfssh_psram
              test_sftp_readdir_wolfssh
              test_sshd_rings test_sshd_drain test_sshd_write_wait test_sshd_poll)
         target_include_directories(${t} BEFORE PRIVATE ${SSHD_HARNESS_INCLUDE} ${SOS_ROOT}/src)
@@ -3473,7 +3484,7 @@ foreach(t test_cred test_du test_gzip test_gzip_psram test_logreaders_cmds test_
           test_wolfssh_host replay_sftp_fs
           fuzz_sftp_fs replay_sshd_tcp fuzz_sshd_tcp ssh_replay_check replay_sftp fuzz_sftp
           replay_ssh fuzz_ssh
-          sshd_tcp_record test_sftp_readdir_wolfssh test_sftp_setstat_wolfssh test_sshd_drain
+          sshd_tcp_record test_sftp_readdir_wolfssh test_sftp_setstat_wolfssh test_sftp_wolfssh_psram test_sshd_drain
           test_sshd_lifecycle test_sshd_rings test_sshd_poll)
     if (TARGET ${t})
         target_sources(${t} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stub_rm_cwd.c)
