@@ -108,6 +108,66 @@ static uint32_t sb32(const ramdisk_t *rd, unsigned off)
     return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24;
 }
 
+// With sparse_super, groups 0 and 1 and the powers of 3, 5 and 7 hold a superblock, and a copy of
+// the group descriptors after it.
+static bool has_copy(uint32_t g)
+{
+    if (g < 2)
+        return true;
+    for (uint32_t b = 3; b <= 7; b += 2) {
+        uint32_t n = b;
+        while (n < g)
+            n *= b;
+        if (n == g)
+            return true;
+    }
+    return false;
+}
+
+// No copy of the group descriptors says BLOCK_UNINIT or INODE_UNINIT, and e2fsck, sent to a
+// backup by a wiped main superblock, doesn't say so either.
+static void no_copy_is_marked(const ext4_format_params_t *p, uint64_t bytes, unsigned want_copies,
+                              unsigned want_blocks)
+{
+    ramdisk_t rd;
+    CHECK(ramdisk_open(&rd, bytes));
+    CHECK_EQ(ext4_format(&rd.bd, p, uuid, NULL), EOK);
+    // s_first_data_block, s_blocks_per_group
+    const uint32_t first = sb32(&rd, 0x14), per_group = sb32(&rd, 0x20);
+    const uint32_t groups = ext4_format_geometry(p, bytes).groups;
+    CHECK_EQ((groups * 32 + p->block_size - 1) / p->block_size, want_blocks);
+    unsigned copies = 0;
+    for (uint32_t g = 0; g < groups; g++) {
+        if (!has_copy(g))
+            continue;
+        copies++;
+        const uint8_t *d = rd.image + (first + (uint64_t)g * per_group + 1) * p->block_size;
+        unsigned marked = 0;
+        for (uint32_t i = 0; i < groups; i++)
+            marked += (d[i * 32 + 0x12] & 0x03) != 0;   // bg_flags: INODE_UNINIT 1, BLOCK_UNINIT 2
+        CHECK_EQ(marked, 0);
+    }
+    CHECK_EQ(copies, want_copies);
+    memset(rd.image + 1024, 0, 1024);
+    CHECK_EQ(ramdisk_e2fsck(&rd, fsck_out, sizeof fsck_out), 4);    // the backup's counts are old
+    CHECK(strstr(fsck_out, "trying backup blocks") != NULL);
+    CHECK(strstr(fsck_out, "uninitialized") == NULL);
+    CHECK(strstr(fsck_out, "UNINIT") == NULL);
+    ramdisk_close(&rd);
+}
+
+// lwext4's formatter marks every group BLOCK_UNINIT and INODE_UNINIT for its own second step,
+// which makes the bitmaps and clears the marks in the main copy of the descriptors. The backup
+// copies went out with the marks and kept them (#1705), on a volume without the feature that
+// allows them. e2fsck reads a backup when the main superblock is damaged: looking only, it then
+// took every inode for unused and complained of every name in every directory.
+TEST(no_backup_descriptor_is_marked_uninitialised)
+{
+    no_copy_is_marked(&ext4_format_default, 260 * MB, 2, 1);    // 3 groups, a backup in group 1
+    // 1 KB blocks: 33 groups of 8 MB, their descriptors in two blocks, backups up to group 27.
+    no_copy_is_marked(&ext4_format_small, 264 * MB, 8, 2);
+}
+
 // `sd format inodes <KB>` (ext4.md §5.6), on sizes that end in a full group, a partial one
 // kept and a partial one dropped (with its inodes), at ratios from the least to the most: what
 // ext4_format_geometry() says is what the superblock has; the volume is clean, takes files,
@@ -928,6 +988,7 @@ TEST_MAIN(
     }
     RUN(the_default_format_is_clean_and_of_its_shape);
     RUN(the_small_format_is_clean_and_of_its_shape);
+    RUN(no_backup_descriptor_is_marked_uninitialised);
     RUN(another_inode_ratio_formats_clean_and_mounts_as_the_default);
     RUN(files_survive_a_remount_at_4k);
     RUN(files_survive_a_remount_at_1k);
