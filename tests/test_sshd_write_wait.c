@@ -217,9 +217,29 @@ TEST(without_room_the_write_drops_at_once_and_the_session_carries_on) {
     end();
 }
 
+// `help` twice, typed ahead, on a link that acknowledges nothing for longer than a write waits: all
+// of both is kept (SSHD_SHELL_OUT_BUF). The second is read once half the ring is free.
+TEST(a_long_output_survives_a_link_that_stands_still) {
+    static char help[7535];                         // its size on a Pico Plus 2 W, 2026-12-24
+    memset(help, 'h', sizeof(help));
+    fake_snd_buf(3 * TCP_MSS);                      // PICO_SSHD_TCP_SND_BUF (config/lwipopts.h)
+    ssh_session_t *ss = logged_in();
+    sh_stack_room(SIZE_MAX);
+    for (int i = 0; i < 2; i++) {
+        CHECK(ssh_ringbuffer_free(&ss->rb_out) >= ss->rb_out.size / 2);
+        CHECK_EQ(ssh_session_write(ss, help, sizeof(help)), (int)sizeof(help));
+        CHECK(!ss->output_stalled);
+        ssh_session_send_output(ss);
+        passes(2);
+    }
+    end();
+    fake_snd_buf(TCP_SND_BUF);
+}
+
 TEST_MAIN(
     RUN(with_room_the_write_takes_input_in_while_it_waits);
     RUN(with_room_only_to_send_the_input_waits_for_the_main_loop);
     RUN(with_room_only_to_send_acks_make_room);
     RUN(without_room_the_write_drops_at_once_and_the_session_carries_on);
+    RUN(a_long_output_survives_a_link_that_stands_still);
 )

@@ -9,6 +9,16 @@
 
 #include "shell/shell.h"
 
+// A shell session's buffers, allocated at its login and held for its life (#1459).
+// Input, decrypted but not read by the shell yet: more of it waits in wolfSSH's channel buffer
+// (SOS_SSH_WND_INITIAL), and the client's window makes the rest wait there.
+// Output, not handed to wolfSSH yet. Input is held back while less than half of it is free, but one
+// command may then print more than that half at once (`help`: 7.5 KB), and what finds no room for
+// half a second is dropped. So this one is large enough for `help` on a link that stands still for
+// a moment (tests/test_sshd_write_wait.c); with 4 KB or 6 KB its end was lost.
+#define SSHD_SHELL_IN_BUF  1024
+#define SSHD_SHELL_OUT_BUF 8192
+
 // Start the SSH server on port 22 with the given host key (DER), accepting up to
 // SOS_SSH_MAX_SESSIONS concurrent sessions. Each session gets its own shell instance; sessions
 // are not part of the global stdio console. A shell whose connection drops while it has

@@ -813,7 +813,7 @@ if (NOT SOS_CORE0_STACK_SIZE EQUAL 8192)
     message(FATAL_ERROR "SOS_CORE0_STACK_SIZE is ${SOS_CORE0_STACK_SIZE}: core 0's stack is the "
         "two scratch banks, 0x2000 bytes (config/ld/memory_ram.incl)")
 endif()
-# Concurrent SSH sessions. An idle shell session holds ~31 KB of heap (its buffers, wolfSSH's
+# Concurrent SSH sessions. An idle shell session holds ~27 KB of heap (its buffers, wolfSSH's
 # session and channel, the shell), an idle SFTP one ~36 KB, up to ~73 KB while it transfers.
 set(SOS_SSH_MAX_SESSIONS 3 CACHE STRING "Maximum concurrent SSH sessions")
 # A session's receive windows until it is known to be SFTP, which then grows them (TCP to
