@@ -647,8 +647,8 @@ Nothing was reset.
 
 ## 13. A full screen for programs
 
-Status (2026-12-25): steps 1 and 2 of §13.6 are written; no program has used the calls on a board yet. A program reads whole lines and
-prints text, so an editor, a pager or a game can't be written for it. Scripts have what those need:
+Status (2026-12-25): steps 1 to 3 of §13.6 are written and were tried on a board (§13.6). Without these calls a program reads whole
+lines and prints text, so an editor, a pager or a game can't be written for it. Scripts have what those need:
 `sos.screen` ([lua.md](../lua.md), "A full screen"). Programs get the same, over the same code on core 0.
 The first program to use it is Tetris, whose rules are written and tested in `sos-native`.
 
@@ -797,6 +797,20 @@ stop has overtaken. Core 0 keeps the time limit, as for scripts.
 
 What Tetris is to show, since that is what it is for: how long a frame takes from draw to answer, how late
 a key is, whether a piece falls on time while the board is busy, and what is awkward to write.
+
+On a board (Pico Plus 2 W, over SSH, 2026-12-25, one short run each):
+
+| | |
+|---|---|
+| Tetris, one frame from draw to answer | 4.4 ms on average, 5.6 ms at most |
+| A piece that falls by time | 1.8 ms late on average, 2.0 ms at most |
+| Key to picture, network included | 20 to 23 ms median, 119 ms at most |
+| A key in another session's shell, the board idle | 12 ms median, 52 ms at most |
+| The same while a program draws without a pause (about 100 whole screens a second) | 26 ms median, 175 ms at most |
+| Ctrl-C to the prompt, from a loop without a call | 17 to 22 ms; core 1 is free about a second later, and until then says "try again in a second" |
+
+Every wrong call got its error, a fault and a failed `exit` gave the terminal back with the last words, and so did
+Ctrl-C, `core1 stop` and Ctrl-C after a dropped connection. The program built by `cc` on the board was as fast.
 
 ### 13.7 Not verified
 
