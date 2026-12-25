@@ -126,7 +126,8 @@ class Pool:
 # --- reading the board's answers ---------------------------------------------------------------
 
 BUSY_RE = re.compile(r"^(?:\S+: )*busy: \S+ is running (?:in|in another) ", re.M)
-NOMEM_RE = re.compile(r"not enough memory|out of memory", re.I)
+NOMEM_RE = re.compile(r"not enough (?:free )?(?:memory|PSRAM)|out of memory", re.I)
+CORE1_RE = re.compile(r"a script is already running|core 1 is running")
 JOBS_RE = re.compile(r"this shell has (\d+) background jobs already|"
                      r"too many background jobs \((\d+) on the board\)")
 FILTERS_RE = re.compile(r": (\d+) filters in a line at most")
@@ -136,9 +137,11 @@ PENALTY_RE = re.compile(r"too many connections from \S+ without a login", re.I)
 
 
 def refusal(out):
-    """Why the board turned a line away: 'busy', 'memory', 'full', 'jobs', or None."""
+    """Why the board turned a line away: 'busy', 'core1', 'memory', 'full', 'jobs', or None."""
     if BUSY_RE.search(out):
         return "busy"
+    if CORE1_RE.search(out):
+        return "core1"
     if NOMEM_RE.search(out):
         return "memory"
     if re.search(r"no space|card (?:is )?full", out, re.I):
@@ -192,6 +195,130 @@ def parse_pools(out):
     v = list(map(int, m.groups()))
     return {"packets": (v[1], v[0], v[2]), "segments": tuple(v[3:6]),
             "connections": tuple(v[6:9]), "heap": tuple(v[9:12])}
+
+
+def parse_polls(out):
+    """`load polls` (a test image's; src/shell/shell.c cmd_load_polls()): {seconds, max_us, card_calls,
+    card_us, sections: {name: its part of the longest pass in us}}. None on a release image, whose
+    `load` has no such word."""
+    m = re.search(r"^(\d+) s, \d+ passes: work [\d.]+ us avg, (\d+) us max \(", out, re.M)
+    if not m:
+        return None
+    r = {"seconds": int(m.group(1)), "max_us": int(m.group(2)), "card_calls": 0, "card_us": 0}
+    m = re.search(r"in the longest pass (\d+) calls, (\d+) us, longest \d+ us", out)
+    if m:
+        r["card_calls"], r["card_us"] = int(m.group(1)), int(m.group(2))
+    r["sections"] = {m.group(1): int(m.group(2)) for m in re.finditer(
+        r"^(\S.*?) +\d+ +[\d.]+ +\d+ +\d+ +[\d.]+% +(\d+)$", out, re.M)}
+    return r
+
+
+# --- wall (src/chat/chat.c) -------------------------------------------------------------------
+
+# A message as another shell prints it, on one row when it is short, and what it says instead when
+# the shell came too late for some. One may come in the middle of a command's output, between two
+# lines of it: it is taken out before the output is read.
+WALL_RE = re.compile(r"\[wall [^\]\n]*\] ")
+MISSED_RE = re.compile(r"^\((\d+) messages? missed\)(?:\n|\Z)", re.M)
+
+
+
+def take_walls(text):
+    """(text without the messages in it, the messages). A long one goes on in rows behind two spaces
+    once a row is full (chat.c wrap(): 79 columns, or one less than the terminal has); from 70
+    characters a row counts as full, since some characters are two columns wide."""
+    rest, said = "", []
+    while True:
+        m = WALL_RE.search(text)
+        if not m:
+            return rest + text, said
+        rest += text[:m.start()]
+        row, _, text = text[m.start():].partition("\n")
+        words = row[m.end() - m.start():]
+        while len(row) >= 70 and text.startswith("  "):
+            row, _, text = text.partition("\n")
+            words += row[2:]
+        said.append(words.strip())
+
+
+class Ear:
+    """What one session at a prompt has shown of the others' messages."""
+
+    def __init__(self):
+        self.seen, self.missed = set(), 0
+        self.asked = float("-inf")          # when its last answered line was sent: all that had
+        self.closed = False                 # come before it has been read
+
+
+# --- a full-screen program's screen (src/edit/screen.c, fsterm.c) -------------------------------
+
+class Screen:
+    """The rows a terminal would show, from what a full-screen program sends it: the cursor put
+    somewhere, a row or all of it erased, text. Attributes are left out."""
+
+    SEQ = re.compile(rb"\x1b\[(\??)([\d;]*)([@-~])|\x1b[()][A-Za-z0-9]|\x1b[=>78]")
+
+    def __init__(self):
+        self.rows, self.row, self.col = {}, 1, 1
+        self.alt = False                    # the program has the screen
+        self.asked = 0                      # questions for the terminal's size, not answered yet
+        self.held = b""
+
+    def feed(self, data):
+        data, self.held, i = self.held + data, b"", 0
+        while i < len(data):
+            c = data[i]
+            if c == 0x1b:
+                m = self.SEQ.match(data, i)
+                if m:
+                    self.sequence(m)
+                    i = m.end()
+                elif len(data) - i < 16:    # cut short: the rest is still to come
+                    self.held = data[i:]
+                    return
+                else:
+                    i += 1
+            elif c < 0x20:
+                if c == 13:
+                    self.col = 1
+                elif c == 10:
+                    self.row += 1
+                elif c == 8:
+                    self.col = max(1, self.col - 1)
+                i += 1
+            else:
+                end = i
+                while end < len(data) and data[end] >= 0x20:
+                    end += 1
+                text = data[i:end].decode("utf-8", "replace")
+                was = self.rows.get(self.row, "").ljust(self.col - 1)
+                self.rows[self.row] = was[:self.col - 1] + text + was[self.col - 1 + len(text):]
+                self.col += len(text)
+                i = end
+
+    def sequence(self, m):
+        if m.group(3) is None:
+            return
+        what, n = m.group(3), [int(x or 0) for x in m.group(2).split(b";")]
+        if what == b"H":
+            self.row, self.col = max(1, n[0]), max(1, n[1] if len(n) > 1 else 1)
+        elif what == b"K":
+            self.rows[self.row] = self.rows.get(self.row, "")[:self.col - 1]
+        elif what == b"J":
+            self.rows.clear()
+        elif what == b"n" and n[0] == 6:
+            self.asked += 1
+        elif m.group(1) and n[0] == 1049:
+            self.alt = what == b"h"
+            self.rows.clear()
+
+    def text(self, row=None):
+        """A row's text, the cursor's own by default."""
+        return self.rows.get(self.row if row is None else row, "")
+
+    def shows(self, pattern):
+        """The first match of pattern in any row, or None."""
+        return next((m for m in (re.search(pattern, x) for x in list(self.rows.values())) if m), None)
 
 
 LOG_PROBLEM_RE = re.compile(r"^\S+ (?:warning|warn|error|err|crit|alert|emerg)\b", re.I)
@@ -258,6 +385,7 @@ class Phase:
         self.lanes = collections.defaultdict(collections.Counter)
         self.refusals = collections.Counter()       # (lane, reason, expected) -> count
         self.samples, self.pauses = [], []
+        self.echoes = {}                            # program -> [ms from a key to its echo]
         self.lock = threading.Lock()
 
     def count(self, lane, **what):
@@ -267,6 +395,15 @@ class Phase:
     def refused(self, lane, reason, expected):
         with self.lock:
             self.refusals[(lane, reason, expected)] += 1
+
+    def echo(self, program, ms):
+        with self.lock:
+            self.echoes.setdefault(program, []).append(ms)
+
+    def typed(self):
+        """[(program, keys, median ms, worst ms)]"""
+        with self.lock:
+            return [(n, len(v), sorted(v)[len(v) // 2], max(v)) for n, v in sorted(self.echoes.items())]
 
     def rates(self):
         """[(lane, figure, unit, for one worker, for all of them, how many it is from)]. One worker's rate is over the
@@ -299,11 +436,14 @@ class Phase:
 
 
 RATES = (("ops", "file operations", "a minute", 60.0, "ops"), ("archives", "archives", "a minute", 60.0, "archives"),
+         ("scripts", "Lua scripts", "a minute", 60.0, "scripts"),
+         ("cron_runs", "scheduled runs", "a minute", 60.0, "cron_runs"),
          ("up", "upload", "KB/s", 1 / 1024, "ups"), ("down", "download", "KB/s", 1 / 1024, "downs"))
 ENOUGH = 10                                 # fewer than this many say nothing beside another figure
 # What the harness brings about itself: it kills clients, and may be back before the board has
-# freed their places.
-OWN_DOING_RE = re.compile(r"client disconnected: connection reset|rejected: all \d+ sessions in use")
+# freed their places; and a scheduled script of its own comes due while another of its own runs.
+OWN_DOING_RE = re.compile(r"client disconnected: connection reset|rejected: all \d+ sessions in use|"
+                          r"cron: entry \d+ of \S+ 'lua \S*/torture/\S* refused: a script is already running")
 
 
 def pause_row(first, now):
@@ -335,6 +475,13 @@ def room_words(phase):
             f"{kb(block)}; a dip between two readings isn't seen. With those two, " + "; ".join(parts) + ".")
 
 
+def polls_words(p):
+    """Where the time of the longest pass went, in one line, from parse_polls()."""
+    top = sorted(((us, n) for n, us in p["sections"].items() if us), reverse=True)[:3]
+    return (f"{p['max_us'] / 1000:.0f} ms: " + ", ".join(f"{n} {us / 1000:.1f}" for us, n in top)
+            + (f"; the card {p['card_us'] / 1000:.1f} in {p['card_calls']} calls" if p["card_calls"] else ""))
+
+
 def report(run):
     """report.md's text, from what the run collected (a dict; see torture.py's Run.facts())."""
     f = run
@@ -344,8 +491,9 @@ def report(run):
     out += [f"- image: {f['image']}", f"- board: {f['kind']}", f"- seed: {f['seed']}; "
             f"mode: {f['mode']}; users: {', '.join(f['users'])}", f"- began {f['began']}, "
             f"ran {f['minutes']:.0f} minutes", f"- workstation load average: {f['load']}",
-            f"- lanes built so far: 1 (files), 2 (sftp), 10 (monitor); levels 1 and 2. Level 2 "
-            "has no core 1 work and no cron yet.", ""]
+            "- lanes built so far: 1 (files), 2 (sftp), 3 (typing, without the mail reader), 4 (core1, "
+            "without sos.http), 8 (cron, with wall) and 10 (the monitor); levels 1 and 2. Nothing goes "
+            "out over TLS yet, and nothing comes in but SSH.", ""]
     out += ["## Limits found", "", "| Limit | Found |", "|---|---|"]
     out += [f"| {k} | {v} |" for k, v in f["limits"]]
     out += ["", f"SSH connections that failed as the board counts them: {f['fail_total']} (the run "
@@ -374,6 +522,17 @@ def report(run):
                     f"{one / was * 100:.0f} %" if min(n, of) >= ENOUGH else f"too few ({of} and {n})"
                 out.append(f"| {lane} | {label} | {n} | {one:.1f} {unit} | {every:.1f} {unit} | {rel} |")
             out.append("")
+        typed = p.typed()
+        if typed:
+            out += ["| Typing in | Keys | Median echo | Worst | Median against level 1 |", "|---|---|---|---|---|"]
+            for n, keys, mid, worst in typed:
+                was, of = base.get(("echo", n), (0, 0))
+                if p.level == 1:
+                    base[("echo", n)] = (mid, keys)
+                rel = "-" if not was or p.level == 1 else \
+                    f"{mid / was * 100:.0f} %" if min(keys, of) >= ENOUGH else f"too few ({of} and {keys})"
+                out.append(f"| {n} | {keys} | {mid:.0f} ms | {worst:.0f} ms | {rel} |")
+            out.append("")
         out += [f"Room: {room_words(p)}", "", "| At the readings, 30 s and more apart, and the pauses | Worst |", "|---|---|",
                 f"| heap free | {kb(p.least('heap_free'))} |",
                 f"| largest free block | {kb(p.least('heap_largest'))} |"]
@@ -398,6 +557,11 @@ def report(run):
                     "smaller by |", "|---|---|---|---|---|---|"]
             out += [f"| {x['label']} | {x['mix']} | {x['heap_used']} | {x['heap_largest']} | "
                     f"{x['held_more']} | {x['block_less']} |" for x in p.pauses]
+            polls = [(x["label"], x["polls"]) for x in p.pauses if x.get("polls")]
+            if polls:
+                out += ["", "The longest pass of the main loop up to each pause's readings, those included, "
+                        "and the parts of the loop it went to in ms (`load polls`):", ""]
+                out += [f"- pause {n}, over {x['seconds']} s: {polls_words(x)}" for n, x in polls]
             out += ["", "The pauses have no limit yet (decision 10): read them, no verdict here.", ""]
         if p.refusals:
             out += ["| Refused | Why | Expected | Times |", "|---|---|---|---|"]
