@@ -255,7 +255,7 @@ top of any of these (lwIP/CYW43 processing, a driver's log line, a nested timer 
 interrupt). A write that finds the SSH output buffer full waits for room, handling the client's
 messages meanwhile, only when the stack left under it holds that work and the interrupts' share
 (`SSH_STACK_*` in `src/ssh/pico-sshd/server.c`). Otherwise its output is dropped, as for a
-client that isn't reading. An `ssh` to another machine goes about 4.2 KB deep, from the summed frames
+client that isn't reading. An `ssh` to another machine goes about 4.4 KB deep, from the summed frames
 of a release build (2026-12-24, not measured on a board): in the exchange of keys, where the ML-KEM
 answer is opened. wolfSSH's largest client frames are on the heap for that
 (`src/ssh/patches/wolfssh-client.patch`). The `mem` command also shows how deep the last Lua script

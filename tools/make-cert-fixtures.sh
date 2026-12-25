@@ -31,6 +31,7 @@
 #                    have it, "SOS Test Root Z" (#1145)
 #   leaf_z.pem       "z.example", signed by root Z
 #   zero_z.pem       "zero.example", signed by root Z, with serial number 0 itself
+#   root_s.pem       self-signed CA with a '/', a '+' and a '\' in its name, "SOS A/B+C\D"
 
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -188,3 +189,9 @@ openssl x509 -req -in "$tmp/zero_z.csr" -CA "$out/root_z.pem" -CAkey "$tmp/root_
 for f in "$out"/*.pem; do
     printf '%-24s %s\n' "$(basename "$f")" "$(openssl x509 -in "$f" -noout -subject -nameopt oneline)"
 done
+
+# With -subj a '\' takes the next character as it is.
+ec root_s
+openssl req -new -x509 -key "$tmp/root_s.key" -subj '/O=SOS\/CN=Test/CN=SOS A\/B\+C\\D' \
+    -days 36500 -sha256 -extensions root -config <(cat /etc/ssl/openssl.cnf "$tmp/ext.cnf") \
+    -out "$out/root_s.pem"

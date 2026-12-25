@@ -1799,6 +1799,7 @@ if (EXISTS ${WOLFSSL_ROOT}/wolfcrypt/src/aes.c AND EXISTS ${WOLFSSH_ROOT}/src/in
     target_compile_definitions(test_certchain PRIVATE
         CERTS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data/certs")
     target_link_libraries(test_certchain PRIVATE wolfssl_host)
+    target_link_options(test_certchain PRIVATE -Wl,--wrap=wc_ecc_verify_hash,--wrap=wc_RsaSSL_VerifyInline)
     add_test(NAME certchain COMMAND test_certchain)
     # And over a PSRAM pool (psram.md §7 phase 3, #1163): the same cases with the DER and the
     # bundle's base64 in the pool, then a full pool's fallback to SRAM.
@@ -1809,6 +1810,7 @@ if (EXISTS ${WOLFSSL_ROOT}/wolfcrypt/src/aes.c AND EXISTS ${WOLFSSH_ROOT}/src/in
     target_compile_definitions(test_certchain_psram PRIVATE
         CERTS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data/certs" SOS_PSHEAP_RESET=1 SOS_CERTS_PSRAM=1)
     target_link_libraries(test_certchain_psram PRIVATE wolfssl_host)
+    target_link_options(test_certchain_psram PRIVATE -Wl,--wrap=wc_ecc_verify_hash,--wrap=wc_RsaSSL_VerifyInline)
     add_test(NAME certchain_psram COMMAND test_certchain_psram)
 
     # src/tls/certadd.c: `tls roots add` from the chain sent to the file written, against a fake
