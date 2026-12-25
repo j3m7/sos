@@ -250,8 +250,10 @@ gzip [-k] [-f] [-1..-9] <file>...
 - Output to `<name>.part`, renamed when the input ended cleanly. An existing `<name>` is not
   replaced without `-f`. The input is deleted after success unless `-k` (Unix behaviour).
 - The gzip header's file name and date are ignored: the output name comes from the input name.
-- Per step: inflate until 4 KB of output or the input buffer (4 KB) is used, write, repeat until
-  `STEP_US`. A small input can produce huge output (a "zip bomb"); a step's bounded output and
+- Per step: inflate until 4 KB of output or the input buffer (4 KB) is used, repeat until
+  `STEP_US`. To a file the output is written when its 4 KB buffer is full, and what is left
+  at the input's end, so every write but the last is a whole 4 KB (a write that doesn't begin
+  at a block's edge costs the card more); `zcat`, `-c` and a pipe get it as it comes. A small input can produce huge output (a "zip bomb"); a step's bounded output and
   the card's free space are the only limits. A full card stops with `card full` and deletes the
   `.part`.
 - Heap: zlib's inflate state (~7 KB) + the 32 KB window + 2 × 4 KB buffers ≈ 47 KB. Refused when

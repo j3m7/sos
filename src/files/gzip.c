@@ -75,6 +75,7 @@ typedef struct {
     };
     const char *failed;             // zcat: the decoder's error, said once its output is printed
     bool eof;                       // the input file has been read to its end
+    bool ended;                     // gunzip: the input ended cleanly (gz_finish() said so)
     size_t in_pos, in_len;          // in_buf[in_pos..in_len): read, not yet decoded
     // out_buf[out_pos..out_len): decoded or encoded, not yet written. To a file it is gathered
     // until out_buf is full, so that every write but the last is a whole 4 KB and begins at a
@@ -228,7 +229,7 @@ static bool start_coder(shell_t *sh, gzjob_t *j) {
     j->coder_ready = false;
     j->open = true;
     j->failed = NULL;
-    j->eof = false;
+    j->eof = j->ended = false;
     j->in_pos = j->in_len = j->out_pos = j->out_len = 0;
     j->t0 = j->synced_at = time_us_64();
     return true;
@@ -413,12 +414,15 @@ static bool advance(shell_t *sh, gzjob_t *j) {
             file_failed(sh, j, j->gz.error);
         return true;
     }
-    if (put_rest(sh, j))
-        return true;
-    if (gz_finish(&j->gz))
-        file_done(sh, j);
-    else
+    // The input's end is judged before the rest is written: an input cut short says so, and
+    // writes nothing more.
+    if (!j->ended && !gz_finish(&j->gz)) {
         file_failed(sh, j, j->gz.error);
+        return true;
+    }
+    j->ended = true;
+    if (!put_rest(sh, j))
+        file_done(sh, j);
     return true;
 }
 
