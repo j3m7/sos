@@ -1439,10 +1439,10 @@ static void whole_pieces(fs_mem_op_t op, fs_id_t id, uint64_t size) {
         ragged_writes++;
 }
 
-// Gzipped, an archive is written in whole 4 KB pieces and what is left at its end, and so is
-// each file taken out of one, from a file and from a pipe: as many writes as the sizes need,
-// each beginning at a multiple of 4 KB.
-TEST(gzipped_archives_and_their_files_are_written_in_whole_pieces) {
+// An archive is written in whole 4 KB pieces and what is left at its end, and so is each file
+// taken out of one, from a file and from a pipe, gzipped and plain: as many writes as the
+// sizes need, each beginning at a multiple of 4 KB.
+TEST(archives_and_their_files_are_written_in_whole_pieces) {
     static const struct {
         const char *name;
         size_t size;
@@ -1452,52 +1452,54 @@ TEST(gzipped_archives_and_their_files_are_written_in_whole_pieces) {
         {"/w/h4097", 4097}, {"/w/i600", 600},
     };
     static uint8_t data[40000];
-    setup();
-    card_mk("/w", true, "", 0);
-    unsigned pieces = 0;
-    for (size_t k = 0; k < sizeof(files) / sizeof(files[0]); k++) {
-        for (size_t i = 0; i < files[k].size; i++)  // compresses a little, and not evenly
-            data[i] = (uint8_t)(i % 97 < 40 ? 'a' + k : i * 7 + i / 251 + (i >> 11) * (i % 13) + k);
-        CHECK(card_mk(files[k].name, false, data, files[k].size));
-        pieces += (unsigned)((files[k].size + 4095) / 4096);
+    for (int gz = 1; gz >= 0; gz--) {
+        setup();
+        card_mk("/w", true, "", 0);
+        unsigned pieces = 0;
+        for (size_t k = 0; k < sizeof(files) / sizeof(files[0]); k++) {
+            for (size_t i = 0; i < files[k].size; i++)  // compresses a little, and not evenly
+                data[i] = (uint8_t)(i % 97 < 40 ? 'a' + k : i * 7 + i / 251 + (i >> 11) * (i % 13) + k);
+            CHECK(card_mk(files[k].name, false, data, files[k].size));
+            pieces += (unsigned)((files[k].size + 4095) / 4096);
+        }
+        ragged_writes = 0;
+        fs_mem_watch(whole_pieces);
+        unsigned before = fs_mem_calls(FS_MEM_WRITE);
+        run(gz ? "tar czf /a w" : "tar cf /a w");
+        CHECK_HAS("a: 10 files, 1 directories, ");
+        size_t len;
+        const uint8_t *a = card_data("/a", &len);
+        CHECK(a && len > 3 * 4096);
+        CHECK_EQ(fs_mem_calls(FS_MEM_WRITE) - before, (len + 4095) / 4096);
+        CHECK_EQ(ragged_writes, 0);
+
+        card_mk("/out", true, "", 0);
+        before = fs_mem_calls(FS_MEM_WRITE);
+        run("tar xf a -C /out");
+        CHECK_HAS("10 files, 1 directories, 0 skipped: ");
+        CHECK_EQ(fs_mem_calls(FS_MEM_WRITE) - before, pieces);
+        CHECK_EQ(ragged_writes, 0);
+        CHECK(same_tree("/w", "/out/w"));
+        check_released();
+
+        // From a pipe, 700 bytes a read with nothing between them.
+        a = card_data("/a", &len);
+        memcpy(in_data, a, len);
+        in_len = len;
+        in_pos = 0;
+        in_piped = true;
+        in_fails = in_gap = false;
+        card_mk("/out2", true, "", 0);
+        before = fs_mem_calls(FS_MEM_WRITE);
+        run("tar x -C /out2");
+        in_piped = false;
+        fs_mem_watch(NULL);
+        CHECK_HAS("10 files, 1 directories, 0 skipped: ");
+        CHECK_EQ(fs_mem_calls(FS_MEM_WRITE) - before, pieces);
+        CHECK_EQ(ragged_writes, 0);
+        CHECK(same_tree("/w", "/out2/w"));
+        check_released();
     }
-    ragged_writes = 0;
-    fs_mem_watch(whole_pieces);
-    unsigned before = fs_mem_calls(FS_MEM_WRITE);
-    run("tar czf /a.tgz w");
-    CHECK_HAS("a.tgz: 10 files, 1 directories, ");
-    size_t len;
-    const uint8_t *a = card_data("/a.tgz", &len);
-    CHECK(a && len > 3 * 4096 && len % 4096);
-    CHECK_EQ(fs_mem_calls(FS_MEM_WRITE) - before, (len + 4095) / 4096);
-    CHECK_EQ(ragged_writes, 0);
-
-    card_mk("/out", true, "", 0);
-    before = fs_mem_calls(FS_MEM_WRITE);
-    run("tar xf a.tgz -C /out");
-    CHECK_HAS("10 files, 1 directories, 0 skipped: ");
-    CHECK_EQ(fs_mem_calls(FS_MEM_WRITE) - before, pieces);
-    CHECK_EQ(ragged_writes, 0);
-    CHECK(same_tree("/w", "/out/w"));
-    check_released();
-
-    // From a pipe, 700 bytes a read with nothing between them.
-    a = card_data("/a.tgz", &len);
-    memcpy(in_data, a, len);
-    in_len = len;
-    in_pos = 0;
-    in_piped = true;
-    in_fails = in_gap = false;
-    card_mk("/out2", true, "", 0);
-    before = fs_mem_calls(FS_MEM_WRITE);
-    run("tar x -C /out2");
-    in_piped = false;
-    fs_mem_watch(NULL);
-    CHECK_HAS("10 files, 1 directories, 0 skipped: ");
-    CHECK_EQ(fs_mem_calls(FS_MEM_WRITE) - before, pieces);
-    CHECK_EQ(ragged_writes, 0);
-    CHECK(same_tree("/w", "/out2/w"));
-    check_released();
 }
 
 TEST(cf_names_as_given) {
@@ -1885,6 +1887,56 @@ TEST(x_from_a_pipe_does_not_wait_past_a_files_end) {
     in_piped = in_fails = false;
     CHECK_HAS("input failed");
     CHECK(card_holds("/out/w/a.bin", data, sizeof(data)));
+    CHECK(!card_has_part());
+    check_released();
+}
+
+// The same for a plain archive: the pipe fails right behind the file's data, before the
+// padding to its 512 bytes.
+TEST(x_plain_from_a_pipe_does_not_wait_past_a_files_end) {
+    static uint8_t data[5000];
+    setup();
+    card_mk("/w", true, "", 0);
+    for (size_t i = 0; i < sizeof(data); i++)
+        data[i] = (uint8_t)(i * 7 + i / 251);
+    CHECK(card_mk("/w/a.bin", false, data, sizeof(data)));
+    run("tar cf /p.tar w");
+    size_t n;
+    const uint8_t *tar = card_data("/p.tar", &n);
+    in_len = 512 + 512 + sizeof(data);      // w/'s header, a.bin's header, its data
+    CHECK(tar && n > in_len);
+    if (tar)
+        memcpy(in_data, tar, in_len);
+    in_pos = 0;
+    in_piped = true;
+    in_fails = true;
+    in_gap = false;
+    card_mk("/out", true, "", 0);
+    run("tar x -C /out");
+    in_piped = in_fails = false;
+    CHECK_HAS("input failed");
+    CHECK(card_holds("/out/w/a.bin", data, sizeof(data)));
+    CHECK(!card_has_part());
+    check_released();
+}
+
+// The last write of a plain archive, what was left after its whole pieces, fails: no archive,
+// no .part.
+TEST(cf_whose_last_write_fails_makes_no_archive) {
+    static uint8_t data[20000];
+    setup();
+    card_mk("/w", true, "", 0);
+    for (size_t i = 0; i < sizeof(data); i++)
+        data[i] = (uint8_t)(i * 7 + i / 251);
+    CHECK(card_mk("/w/a.bin", false, data, sizeof(data)));
+    run("tar cf /a.tar w");
+    size_t len;
+    CHECK(card_data("/a.tar", &len) && len > 4096 && len % 4096);
+    fs_mem_fail(FS_MEM_WRITE, (unsigned)((len + 4095) / 4096), FS_IO);
+    run("tar cf /b.tar w");
+    fs_mem_fail(FS_MEM_WRITE, 0, FS_OK);
+    CHECK_HAS("b.tar not made");
+    CHECK(!card_has("/b.tar"));
     CHECK(!card_has_part());
     check_released();
 }
@@ -4807,7 +4859,7 @@ TEST_MAIN(
     RUN(cf_round_trip);
     RUN(cf_stops_when_the_card_changes_and_deletes_nothing);
     RUN(czf_round_trip);
-    RUN(gzipped_archives_and_their_files_are_written_in_whole_pieces);
+    RUN(archives_and_their_files_are_written_in_whole_pieces);
     RUN(cf_names_as_given);
     RUN(cf_skips);
     RUN(cf_depth_and_name_limits);
@@ -4818,6 +4870,8 @@ TEST_MAIN(
     RUN(xf_stops_at_a_decode_error_inside_a_file);
     RUN(x_from_a_pipe_does_not_wait_past_a_files_end);
     RUN(czf_whose_last_write_fails_makes_no_archive);
+    RUN(x_plain_from_a_pipe_does_not_wait_past_a_files_end);
+    RUN(cf_whose_last_write_fails_makes_no_archive);
     RUN(xf_checks_the_gzip_trailer_after_the_end_marker);
     RUN(xf_looks_names_up_few_times);
     RUN(tar_keeps_modes_and_gives_files_to_the_extractor);
