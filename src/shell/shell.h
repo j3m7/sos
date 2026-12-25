@@ -228,7 +228,7 @@ typedef struct {
     shell_wait_t wait;          // what its last step waits for (shell_job_wait_until() etc.)
 } shell_job_t;
 
-typedef enum { SHELL_BG_FREE, SHELL_BG_RUNNING, SHELL_BG_STOPPED, SHELL_BG_DONE } shell_bg_state_t;
+typedef enum { SHELL_BG_RUNNING = 1, SHELL_BG_STOPPED, SHELL_BG_DONE } shell_bg_state_t;
 
 // A question (shell_ask() and the calls that follow it). The one at the prompt is shell_t's own
 // (`ask`): the next line goes to `fn` instead of a command. One a background job asked is kept in
@@ -248,8 +248,10 @@ typedef struct {
                                 // asked by the answer to another keeps that one's
 } shell_question_t;
 
+// A background job's entry: allocated (HEAP_SHELL) when a line goes to the background (`&`, Ctrl-Z)
+// and released with its notice, or when `fg` takes the job: a shell without one holds none.
 typedef struct {
-    unsigned char id;           // %n: 1, 2, 3 (the smallest free); 0 while the entry is free
+    unsigned char id;           // %n: 1, 2, 3 (the smallest free)
     unsigned char state;        // shell_bg_state_t
     unsigned char showing;      // its held output is on the screen now: SHOW_* (shell_core.c)
     bool failed;                // it called shell_job_failed(), or was ended (why)
@@ -334,7 +336,7 @@ typedef struct {
 // Background jobs (docs/design/jobs.md). While one is stepped, `cur` is its entry and `fg`
 // points at the foreground's context, set aside (shell_t's `job` is the entry's then).
 typedef struct {
-    shell_bg_t tab[SHELL_BG_MAX];
+    shell_bg_t *tab[SHELL_BG_MAX];  // NULL: free
     shell_bg_t *cur;
     shell_job_t *fg;
     unsigned char turn;         // the entry the next background step starts looking at
