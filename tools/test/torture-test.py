@@ -964,6 +964,10 @@ def left_program():
     t.start("more /home/alice/f", lambda: True)
     t.close(ours=False)
     check(b.left_open == ["more"], "nothing typed on a board that isn't ours any more")
+    t = tt.Typist(Tty(b, "alice"))
+    t.start("edit /home/alice/f", lambda: True)
+    t.close(hard=True)
+    check(b.left_open == ["more", "edit"], "nor after a hard failure")
 
 
 def anothers_detached():

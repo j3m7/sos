@@ -316,10 +316,11 @@ class Typist(Lines):
         self.write(key)
         self.expect(done, key, 30)
 
-    def close(self, ours=True):
-        """ours: the board's slot is still the run's. A program left open is ended first: the board
-        would keep the shell for it, detached, for good."""
-        if ours and self.screen.alt:
+    def close(self, ours=True, hard=False):
+        """ours: the board's slot is still the run's. A program left open is ended first, as the
+        board would keep the shell for it, detached, for good; not after a hard failure, which
+        leaves the board as it is."""
+        if ours and not hard and self.screen.alt:
             try:
                 for keys in ("\x11", "\x11", "q"):   # edit: out, whatever was typed; more and watch: q
                     self.write(keys)
@@ -1089,7 +1090,7 @@ class TypingLane(ShellLane):
 
     def hang_up(self):
         if self.session:
-            self.session.close(ours=not self.r.slot_lost)
+            self.session.close(ours=not self.r.slot_lost, hard=bool(self.r.hard))
             self.session = None
         super().hang_up()
 
@@ -1419,8 +1420,8 @@ class CronLane(ShellLane):
                 continue
             e.told = m.group(1)
             why = self.why_refused(n) if m.group(2) == "refused" else ""
+            e.turned_away += m.group(2) == "refused"    # recorded here: "never ran" would say it again
             if e.kind == "lua" and "a script is already running" in why:
-                e.turned_away += 1
                 self.phase.refused(self.lane, "core1", True)
             else:
                 self.r.limit(f"a cron entry's run {m.group(2)}", self.name,
@@ -2173,9 +2174,11 @@ class Run:
         try:
             while True:
                 self.stopped()
+                self.cron_sent(user, what)
                 out = sh.run(f"cron add every 366d limit=2 -- '{what}'")
                 m = re.search(r"^cron: entry (\d+) added: ", out, re.M)
                 if not m:
+                    self.cron_sent(user, what, answered=True)
                     break
                 added.append(int(m.group(1)))
                 self.cron_added(user, added[-1], what)
