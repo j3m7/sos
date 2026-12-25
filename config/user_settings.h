@@ -190,6 +190,13 @@ extern "C"
 #define SOS_SSH_WND_INITIAL 4096
 #endif
 #define PICO_SSHD_SSH_WND_INITIAL SOS_SSH_WND_INITIAL
+/* An SFTP session's large buffers, its requests and replies with their file data (src/ssh/sftp_wolf.c)
+   and its grown channel window (src/ssh/patches/wolfssh-channel-grow.patch), go to PSRAM on a board
+   that has it (core/cryptoheap.h; docs/design/psram.md §3.3). Elsewhere they are WMALLOC()'s. */
+#if defined(SOS_BOARD_PLUS2) && SOS_BOARD_PLUS2 && !defined(__ASSEMBLER__)
+#include "../src/core/cryptoheap.h"
+#define WOLFSSH_SFTP_BUFFER_MALLOC(n, h) cryptoheap_alloc_bulk(n)
+#endif
 /* Until a user is authenticated, packets are held to 8 KB instead of MAX_PACKET_SZ's 35,000
    bytes (src/ssh/patches/wolfssh-preauth-packet.patch). The largest then, a client's KEXINIT,
    is about 2 KB: logins are by Ed25519 or ECDSA key only. */

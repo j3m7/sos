@@ -43,6 +43,9 @@ extern "C"
 /* Syslog facility for the messages about logins and connections; OR-ed into the priority
    passed to log_cb. The others carry no facility (the application picks one). */
 #define LOG_AUTH      (4 << 3)
+/* With LOG_AUTH: the message is about a connection that isn't logged in, so anybody can cause it
+   (SOS: sshd.c limits these). */
+#define LOG_NOLOGIN   (1 << 10)
 
 
 #ifdef __cplusplus

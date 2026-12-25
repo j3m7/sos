@@ -302,6 +302,14 @@ static int SFTP_GetAttributes_Handle(WOLFSSH *ssh, WFD fd, char *name, WS_SFTP_F
 #define PRINTF(...) ((void)0)
 #endif
 
+// wolfsftp.c's buffers (DYNTYPE_BUFFER: requests, replies, paths) go where the build says, its
+// states and names (the other types) where they always did. WFREE() takes them all.
+#ifdef WOLFSSH_SFTP_BUFFER_MALLOC
+#undef WMALLOC
+#define WMALLOC(s, h, t) \
+    ((t) == DYNTYPE_BUFFER ? WOLFSSH_SFTP_BUFFER_MALLOC((s), (h)) : XMALLOC((s), (h), (t)))
+#endif
+
 // wolfSSH's src/wolfsftp.c with SOS's patches, made in the build directory (SOS_WOLFSFTP_C, set
 // by cmake/wolfssh_patch.cmake).
 #include SOS_WOLFSFTP_C

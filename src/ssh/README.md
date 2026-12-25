@@ -80,6 +80,9 @@ lists every change. It runs wolfSSH over lwIP's raw TCP API.
 - **Log facility:** messages about connections and logins (accepted, refused, timed out,
   disconnected, address penalized) carry syslog's `LOG_AUTH`; accepted and failed keys name the
   client's address. `sshd.c`'s `log_cb` puts those in the auth log and the rest in daemon.
+  Those about a connection with no verified key carry `LOG_NOLOGIN` too: `no_login_line()` lets 100
+  through at once, then one each four minutes, and says where it leaves some out and how many. A
+  login and its end are always logged.
 
 ## `sshd.c`: SOS's side
 
@@ -227,6 +230,9 @@ system (`WOLFSSH_USER_FILESYSTEM`): `sftp_wolf.c` defines every file macro `wolf
 FatFs port, used until #1196, ignored the request's file offset, couldn't overwrite a file, and
 reported failed removes and renames as successes.
 
+- **Large buffers** (requests and replies with their file data, the grown channel window) are in PSRAM
+  on a Pico Plus 2 W, through `WOLFSSH_SFTP_BUFFER_MALLOC` (`config/user_settings.h`,
+  `core/cryptoheap.h`).
 - **Directories and attributes** go through the file layer (`fs/`), as the credential of the session being served (below): listings
   (`fs_opendir()`, `fs_readdir()`; an open directory is a heap block, since wolfSSH copies its
   handles and a layer handle must stay where it was opened) and STAT, LSTAT, FSTAT

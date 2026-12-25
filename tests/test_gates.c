@@ -174,7 +174,7 @@ static const count_t expected[] = {
     {"shell/rights.c", 1, 1, 1, 1, 0},
     {"shell/question.c", 0, 0, 2, 0, 1},           // names the console in "who has the question"; takes
                                                    // an idle question only between root shells
-    {"shell/record.c", 0, 0, 0, 1, 0},             // "on the console" in the record of a change
+    {"shell/record.c", 0, 0, 1, 1, 0},             // "on the console" in the record of a change; root's are never left out
     // shell.c: root gates (config, log, load, health, temp, mem test, crash...) and the
     // console's own (§8.2: setup, config reset, passwd, rootsecret forget and burn, poweroff
     // --halt: 3 require_console, 5 is_console with the help text and Tab's lines for them).
@@ -186,7 +186,7 @@ static const count_t expected[] = {
     // Other root gates: what changes the configuration or the card.
     {"ssh/ssh_cmd.c", 3, 0, 0, 0, 0},              // user and key add and del
     {"ssh/group_cmd.c", 2, 0, 0, 0, 0},            // group add and del, join and leave (groups.md §7)
-    {"net/wifi_cmd.c", 12, 0, 0, 0, 0},
+    {"net/wifi_cmd.c", 13, 0, 0, 0, 0},
     {"shell/console_cmd.c", 1, 0, 1, 0, 0},        // `console uart on` and `off`; and help
     {"httpd/httpd_cmd.c", 1, 0, 2, 0, 0},          // `httpd start`, `stop`, `on` and `off`; `check` of others' pages, and help
     {"net/fw_cmd.c", 1, 0, 1, 0, 0},               // every change to the filter; help
@@ -261,7 +261,7 @@ TEST(every_rights_gate_is_accounted_for) {
 static const flags_t expected_flags[] = {
     // The tables: the words of each command that only root, or only the console, gets.
     {"shell/shell.c", 47, 6, 0},                   // SHELL_CONSOLE: the six of §8.2, named below
-    {"net/wifi_cmd.c", 11, 0, 0},
+    {"net/wifi_cmd.c", 12, 0, 0},
     {"shell/console_cmd.c", 2, 0, 0},              // console uart on and off
     {"httpd/httpd_cmd.c", 4, 0, 0},                // httpd start, stop, on and off
     {"net/fw_cmd.c", 8, 0, 0},                     // all but `fw` and `fw test`
@@ -377,7 +377,7 @@ static const fn_gate_t fn_expected[] = {
     {"files/sdcard.c", "sdcard_command", 0, 0, 2, 0},
     {"net/wifi_cmd.c", "cmd_dns", 1, 0, 0, 0},
     {"net/wifi_cmd.c", "cmd_ip", 1, 0, 0, 0},
-    {"net/wifi_cmd.c", "wifi_command", 10, 0, 0, 0},
+    {"net/wifi_cmd.c", "wifi_command", 11, 0, 0, 0},
     {"shell/shell.c", "cmd_config", 0, 1, 0, 0},
     {"shell/shell.c", "cmd_dmesg", 0, 0, 1, 0},
     {"shell/shell.c", "cmd_glitch", 1, 0, 0, 0},
@@ -425,6 +425,7 @@ static const form_gate_t form_expected[] = {
     {"net/wifi_cmd.c", "!strncmp(args, \"iovar \", 6)", "shell_require_root("},
     {"net/wifi_cmd.c", "!strncmp(args, \"country \", 8)", "shell_require_root("},
     {"net/wifi_cmd.c", "!strcmp(args, \"power on\")", "shell_require_root("},
+    {"net/wifi_cmd.c", "!strncmp(args, \"retries \", 8)", "shell_require_root("},
     {"files/sdcard.c", "!strcmp(sub, \"mount\")", "shell_is_root("},
     {"files/sdcard.c", "!strcmp(sub, \"unmount\")", "shell_is_root("},
 };
@@ -842,6 +843,7 @@ TEST(the_forms_of_the_design_lists_carry_the_marks_they_should) {
         // §8.1: the Wi-Fi and network settings
         {"wifi", "wifi set", "root"}, {"wifi", "wifi country", "root"},
         {"wifi", "wifi power", "change"}, {"wifi", "wifi keepalive", "root"},
+        {"wifi", "wifi retries", "change"},
         {"net", "net dns", "change"}, {"net", "net ip", "change"},
         // the trusted roots
         {"tls", "tls roots add", "root"}, {"tls", "tls roots approve", "root"},

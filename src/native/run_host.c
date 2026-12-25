@@ -50,8 +50,8 @@ static char starter_name[CONFIG_USER_NAME_MAX + 1];
 static char desc[96];                   // the program's path, cut to fit
 static char *args;                      // argv and envp as they go into its memory
 static uint32_t args_len;
-static native_calls_t *calls;           // the program's open files
-static native_req_t req;                // the call being served, core 0's own copy
+static openfiles_t *calls;           // the program's open files
+static openfiles_req_t req;                // the call being served, core 0's own copy
 static bool serving;
 static char close_error[64];            // of a file the program left open; "": none
 
@@ -242,7 +242,7 @@ static const char *start(shell_t *sh, const char *path, int argc, char *const *a
         calls = heap_zalloc(HEAP_NATIVE, sizeof *calls);
         if (!calls)
             why = "out of memory";
-        else if (!native_calls_begin(calls, cred, sh->cwd))
+        else if (!openfiles_begin(calls, cred, sh->cwd))
             why = "path too long";
     }
     if (!why) {
@@ -321,8 +321,8 @@ static void serve(void) {
         req = task->req;
         serving = true;
     }
-    native_ans_t ans;
-    if (!native_calls_serve(calls, &req, task->data, &ans)) {
+    openfiles_ans_t ans;
+    if (!openfiles_serve(calls, &req, task->data, &ans)) {
         loop_due_now();                 // a write behind a gap: some of it per pass
         return;
     }
@@ -336,7 +336,7 @@ static void serve(void) {
 // Core 1 is done with the program. What that left open is closed, one per pass; true when nothing is.
 static bool files_closed(void) {
     fs_err_t err;
-    if (!native_calls_close_one(calls, &err))
+    if (!openfiles_close_one(calls, &err))
         return true;
     if (err != FS_OK && !close_error[0])
         snprintf(close_error, sizeof close_error, "a file it left open: %s", fs_strerror(err));

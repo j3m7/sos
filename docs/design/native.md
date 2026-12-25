@@ -180,7 +180,7 @@ its own frame resumed with the runner's privilege.
 |---|---|---|
 | The program | `exit`; `seal`, if §6 needs it; its arguments and an environment are on its stack at the start | runner |
 | Memory | none: the arena is the program's from the start (§7 on `malloc`) | |
-| Files | `open` (with a mode), `close`, `read`, `write`, `lseek`, `fstat`, `stat`, `access`, `unlink`, `rename`, `mkdir`, `rmdir`, `chmod` | core 0 |
+| Files | `open` (with a mode), `close`, `read`, `write`, `fsync`, `lseek`, `fstat`, `stat`, `access`, `unlink`, `rename`, `mkdir`, `rmdir`, `chmod` | core 0 |
 | Directories | `opendir`, `readdir`, `closedir` | core 0 |
 | Terminal | handles 0, 1 and 2: standard input (a pipe, or a line from the person), output, errors; `isatty` | core 0 |
 | Time | `time`, `clock` (microseconds since boot), `sleep` | runner; `time` core 0 |
@@ -540,6 +540,8 @@ way to a DMA channel, so what was checked stays as it was.
 - **An open file is locked, unlike on Linux.** One open to write can't be opened by anyone else, even to
   read; one that is open can't be removed or replaced, but for a reader root or the owner takes it from.
   These give `EBUSY`, and a reader that lost its file `ESTALE`. A card pulled out gives `EIO`.
+  A file or directory a program has open holds the card, as a script's does: `sd unmount` and `sd format`
+  refuse until it is closed.
 - **When the program ends, however it ends**, its entry has returned or it was cut off, so nothing of
   it runs. Core 0 closes the program's own handles, one per pass of its loop (`fs_close_owner()` can't:
   every credential is core 0's), and then calls `core1_end()`, which resets core 1 and frees the

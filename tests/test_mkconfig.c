@@ -55,6 +55,7 @@ TEST(full_file_loads_like_on_the_device) {
                  "  wifi_ssid = My Network  \r\n"
                  "wifi_password=correct horse\n"
                  "wifi_powersave = on\n"
+                 "wifi_retries = 20\n"
                  "wifi_country = US\n"
                  "hostname = bench1\n"
                  "ssh_user = dev\n"
@@ -68,6 +69,7 @@ TEST(full_file_loads_like_on_the_device) {
     CHECK(!strcmp(back.wifi[0].ssid, "My Network"));       // inner space kept, ends trimmed
     CHECK(!strcmp(back.wifi[0].password, "correct horse"));
     CHECK_EQ(back.wifi_powersave, 1);
+    CHECK_EQ(back.wifi_retries, 20);
     CHECK(!strcmp(back.wifi_country, "US"));
     CHECK(!strcmp(back.hostname, "bench1"));
     // ssh_user = dev: retired, accepted and ignored (an old file still parses).
@@ -155,6 +157,9 @@ TEST(errors_name_the_line) {
     CHECK(e && strstr(e, "ssh_key"));
     e = parse("wifi_powersave = maybe\n", &cfg);
     CHECK(e != NULL);
+    e = parse("wifi_retries = 33\n", &cfg);
+    CHECK(e && strstr(e, "1 to 32"));
+    CHECK(!parse("wifi_retries = 20\nwifi_retries = default\n", &cfg) && cfg.wifi_retries == 0);
     e = parse("wifi_country = usa\n", &cfg);
     CHECK(e != NULL);
     e = parse("nts_sync_hours = 9999\n", &cfg);
