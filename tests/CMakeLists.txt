@@ -1004,6 +1004,14 @@ if (BASH_EXE)
     add_test(NAME lint_printf COMMAND ${BASH_EXE} ${SOS_ROOT}/tools/test/lint-printf-test.sh)
     # tools/lint-keys.sh and the pre-commit hook: no private key committed (#502).
     add_test(NAME lint_keys COMMAND ${BASH_EXE} ${SOS_ROOT}/tools/test/lint-keys-test.sh)
+    # tools/lint-shell.sh and the pre-commit hook: shellcheck on the scripts a commit adds or
+    # changes, whatever their names, and on all of them when its settings change.
+    find_program(SHELLCHECK_EXE shellcheck)
+    if (SHELLCHECK_EXE)
+        add_test(NAME lint_shell COMMAND ${BASH_EXE} ${SOS_ROOT}/tools/test/lint-shell-test.sh)
+    else()
+        message(WARNING "shellcheck not found: the lint_shell test is skipped")
+    endif()
     # cmake/version.cmake against a scratch repository with release tags (issue #658).
     add_test(NAME version_cmake COMMAND ${BASH_EXE} ${SOS_ROOT}/tools/test/version-cmake-test.sh)
     # tools/release/gate.sh: a release is a tag on main whose CI passed (#658).

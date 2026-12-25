@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Julio Martinez
 #
-# Refuses a commit that stages a private key, whose generated files are stale, or whose shell
-# scripts shellcheck finds fault with. Enabled once per clone with
+# Refuses a commit that stages a private key, whose generated files are stale, or that adds or
+# changes a shell script shellcheck finds fault with. Enabled once per clone with
 #
 #   git config core.hooksPath .githooks
 #
@@ -55,20 +55,37 @@ if grep -qE '^(tz/|tools/tz-bundle\.sh$)' <<<"$staged"; then
     fi
 fi
 
-# Shell scripts: shellcheck (tools/lint-shell.sh) on the staged versions, when the commit touches
-# a script or .shellcheckrc. Skipped, with a note, where shellcheck isn't installed.
-if grep -qE '(\.sh$|^\.githooks/|^tools/host/pico-vm-attach$|^\.shellcheckrc$)' <<<"$staged"; then
-    if command -v shellcheck >/dev/null; then
-        sc=$(mktemp -d)
-        trap 'rm -rf "${tmp:-}" "${tzc:-}" "$sc"' EXIT
+# Shell scripts: shellcheck (tools/lint-shell.sh) on the staged versions of the scripts the commit
+# adds or changes. A script is a file whose first line is a sh or bash shebang, as for `just
+# lint`, whatever its name. One the commit leaves alone isn't checked here: `just lint` and CI
+# check them all, so a finding there doesn't hold up a commit that didn't make it. All of them
+# are checked when the commit touches .shellcheckrc or tools/lint-shell.sh, which say what is
+# checked and how. Skipped, with a note, where shellcheck isn't installed.
+mapfile -d '' -t changed < <(git diff --cached --name-only -z --diff-filter=ACMRT)
+every=false
+if grep -qE '^(\.shellcheckrc|tools/lint-shell\.sh)$' <<<"$staged"; then
+    every=true
+fi
+if $every || ((${#changed[@]})); then
+    sc=$(mktemp -d)
+    trap 'rm -rf "${tmp:-}" "${tzc:-}" "$sc"' EXIT
+    if $every; then
         git checkout-index -a --prefix="$sc/"
-        if ! out=$(bash "$sc/tools/lint-shell.sh" "$sc" 2>&1); then
-            echo "$out" >&2
-            echo >&2
-            echo "pre-commit: shellcheck found problems in the staged scripts (above)." >&2
-            exit 1
-        fi
+        only=()
     else
+        # The changed files, and what the check itself needs.
+        { printf '%s\0' "${changed[@]}"; git ls-files -z -- .shellcheckrc tools/lint-shell.sh; } |
+            git checkout-index -z --stdin --prefix="$sc/"
+        only=(--only "${changed[@]}")
+    fi
+    rc=0
+    out=$(bash "$sc/tools/lint-shell.sh" "$sc" "${only[@]}" 2>&1) || rc=$?
+    if ((rc == 2)) && ! command -v shellcheck >/dev/null; then
         echo "pre-commit: shellcheck isn't installed; the shell scripts weren't checked." >&2
+    elif ((rc)); then
+        echo "$out" >&2
+        echo >&2
+        echo "pre-commit: shellcheck found problems in the staged scripts (above)." >&2
+        exit 1
     fi
 fi
