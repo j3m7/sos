@@ -486,6 +486,54 @@ TEST(loads_in_shares) {
     CHECK(passes[0] == 1 && passes[1] > 1);
 }
 
+static uint64_t read_from;
+static unsigned read_calls, read_ends, read_across;
+
+static fs_err_t seek_seen(fs_file_store_t *f, uint64_t pos) {
+    read_from = pos;
+    return fs_mem_backend.seek(f, pos);
+}
+static fs_err_t read_seen(fs_file_store_t *f, void *buf, size_t n, size_t *got) {
+    read_calls++;
+    read_ends += (read_from + n) % 4096 == 0;
+    read_across += n && read_from / 4096 != (read_from + n - 1) / 4096;
+    return fs_mem_backend.read(f, buf, n, got);
+}
+
+// No read of the program goes across two of the file's blocks, which would be three card commands: its
+// parts begin anywhere in the file.
+TEST(loads_block_by_block) {
+    fresh();
+    native("native /prog");
+    load_piece_t data = t->at.piece[LOAD_DATA];
+    loaded();
+    core1_ends(NATIVE_EXITED, 0);
+    CHECK(!step(false));
+    uint32_t more = 10000;              // the same program with longer data
+    size_t end = data.from + data.len;
+    CHECK(end < file_len && file_len + more <= sizeof file);
+    memmove(file + end + more, file + end, file_len - end);
+    memset(file + end, 0, more);
+    file_len += more;
+    data.len += more;
+    memcpy(file + 16, &data.len, 4);
+    CHECK_EQ(fs_mem_put("/prog", file, file_len), FS_OK);
+    fs_backend_t seen = fs_mem_backend;
+    seen.read = read_seen;
+    seen.seek = seek_seen;
+    fs_init(&seen);
+    read_calls = read_ends = read_across = 0;
+    native("native /prog");
+    CHECK(t->at.piece[LOAD_DATA].from % 4096 && t->at.piece[LOAD_DATA].len == data.len);
+    loaded();
+    CHECK_EQ(read_across, 0);
+    CHECK(read_ends > 0);
+    CHECK(read_calls <= 2 + LOAD_PIECES + file_len / 4096);     // two for the header, one per part and block
+    core1_ends(NATIVE_EXITED, 0);
+    CHECK(!step(false));
+    nothing_held();
+}
+
 TEST(how_it_ends) {
     static const struct { native_end_t end; int status; const char *says; } S[] = {
         { NATIVE_EXITED, 3, "" }, { NATIVE_STOPPED, 0, "native: /prog: stopped\n" },
@@ -1215,6 +1263,7 @@ TEST_MAIN(
     RUN(a_run);
     RUN(memory_a_program_asks_for);
     RUN(loads_in_shares);
+    RUN(loads_block_by_block);
     RUN(how_it_ends);
     RUN(refusals);
     RUN(a_read_that_fails);

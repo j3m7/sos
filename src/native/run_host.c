@@ -327,9 +327,10 @@ static bool load_part(void) {
         piece++, piece_done = 0;
     if (piece < LOAD_PIECES) {
         const load_piece_t *p = &l->piece[piece];
-        uint32_t n = p->len - piece_done;
-        if (n > sizeof task->data)
-            n = sizeof task->data;
+        // Up to the file's next block: a read across two of them takes three card commands, not one.
+        uint32_t n = sizeof task->data - (p->from + piece_done) % sizeof task->data;
+        if (n > p->len - piece_done)
+            n = p->len - piece_done;
         if (!read_at(p->from + piece_done, task->data, n)) {
             snprintf(load_error, sizeof load_error, "the file can't be read, or was cut short");
             file_done();
