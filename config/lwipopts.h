@@ -137,6 +137,7 @@ const struct ip4_addr *sos_ip4_gateway(const struct netif *n, const struct ip4_a
 // a fetch both sending at once (2 x 12,320 + 13,860 = 38,500), tcp_write() gets ERR_MEM: TLS
 // and SSH try again once acknowledgements free some, and nothing is lost. The sessions' share
 // stays bounded by this either way; at TCP_SND_BUF each, 3 sessions alone could take 36,960.
+// With 6 sessions (the Pico Plus 2 W) the heap has 13,860 more, their share: 40,040 of 45,860.
 #define PICO_SSHD_TCP_SND_BUF       (3 * TCP_MSS)
 #define TCP_SND_QUEUELEN            ((4 * (TCP_SND_BUF) + (TCP_MSS - 1)) / (TCP_MSS))
 #define LWIP_TCP_KEEPALIVE          1

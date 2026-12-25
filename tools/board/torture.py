@@ -452,6 +452,8 @@ class Target:
         except subprocess.TimeoutExpired:
             raise boardio.Error("scp: not done in 600 s") from None
         said = p.stderr.strip()
+        if p.returncode and NO_PLACE_RE.search(said):
+            raise LoginRefused.read(said)
         # VERBOSE has ssh say when it has logged in: a connection lost after that is the session's.
         if p.returncode and "Authenticated to " in said and SCP_NO_LOGIN_RE.search(said):
             raise boardio.Error(f"scp: the connection was lost after the login: {said[-300:]!r}")

@@ -702,9 +702,10 @@ static err_t ssh_close_session(ssh_session_t *ss)
 	err_t err = ERR_OK;
 
 	cyw43_arch_lwip_begin();
-	/* Never logged in: counts against its address. */
+	/* Never logged in: counts against its address. Not if its login went through and there was
+	   no place for SFTP: a client that tries again isn't guessing. */
 	bool never_logged_in = ss->cstate == CS_ACCEPT;
-	bool penalized = never_logged_in &&
+	bool penalized = never_logged_in && !ss->sftp_refused &&
 		penalty_note_failure(st, &ss->remote_ip, all_slots_in_use(st) ? SSH_PENALTY_FULL : 1);
 	ss->cstate = CS_NONE;
 	ss->login[0] = 0;
@@ -1063,6 +1064,7 @@ static void session_take(ssh_session_t *ss, struct tcp_pcb *pcb)
 	ss->setup_pending = true;
 	ss->eof_received = false;
 	ss->sftp = false;
+	ss->sftp_refused = false;
 	ss->busy = false;
 	ss->exit_sent = false;
 	ss->output_stalled = false;
@@ -1555,8 +1557,10 @@ static int channel_req_subsys_cb(WOLFSSH_CHANNEL *channel, void *ctx)
 	   already runs a shell can't turn into an SFTP one. */
 	if (ss && cmd && wolfSSH_ChannelGetSessionCommandSz(channel) == 4 && !strcmp(cmd, "sftp") &&
 	    channel == wolfSSH_ChannelNext(ss->ssh, NULL) && ss->cstate == CS_ACCEPT) {
-		if (st->sftp_admit_cb && !st->sftp_admit_cb(st->auth_cb_ctx, ss))
+		if (st->sftp_admit_cb && !st->sftp_admit_cb(st->auth_cb_ctx, ss)) {
+			ss->sftp_refused = true;
 			return WS_ERROR;
+		}
 		ss->sftp = true;
 		return WS_SUCCESS;
 	}

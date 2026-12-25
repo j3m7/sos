@@ -185,17 +185,18 @@ the run is what shows whether the others followed. For the sessions, from the se
   for an idle SFTP session and 73 KB while it transfers ([system.md](../system.md)). The heap is
   about 370 KB on both boards. What the Plus 2 W gains is what its PSRAM took out of the heap:
   Lua's state, `tar`'s buffers, most of ext4's cache.
-- **The option alone doesn't build.** `sshd.c` asserts that three shells (the console's, its
-  password shell while a command is held, and `cron`'s runner), the sessions and the detached
-  shells fit `SHELL_MAX_SHELLS`, which is exactly full today (3 + 3 + 2 = 8), and that chat has
-  a place for each session (`CHAT_MAX_PEERS`, 4). `SHELL_MAX_SHELLS` also sizes `rm`'s table.
-- **lwIP** (`config/lwipopts.h`): `MEMP_NUM_TCP_PCB` counts three sessions, two connections
-  being refused and three opening, so a session more wants about two more; `MEM_SIZE` counts
-  three sessions' outgoing data, and the share of connections that haven't logged in comes out
+- **The tables follow** `src/ssh/ssh_limits.h` (since the Plus 2 W has six sessions): `sshd.c`
+  asserts that three shells (the console's, its password shell while a command is held, and
+  `cron`'s runner), the SSH shells and the detached ones fit `SHELL_MAX_SHELLS` (8, on a Plus 2 W
+  9), and that chat has a place for each shell (`CHAT_MAX_PEERS`, 4 and 5). `SHELL_MAX_SHELLS`
+  also sizes `rm`'s table. `ping` has a run for each shell and a script (5 and 6).
+- **lwIP** (`config/lwipopts.h`) follows too: `MEMP_NUM_TCP_PCB` counts the sessions, as many
+  connections opening and those being refused, two more for each session; `MEM_SIZE` counts
+  the sessions' outgoing data, and the share of connections that haven't logged in comes out
   of the same heap. The listen backlog is the session count.
 - **What doesn't grow with the sessions:** the SFTP handles (10, and 6 directories at 2 a
   session), the files and handles of §4, the background jobs (6) and their held output (16 KB),
-  the logger's one rate for all shells, `ping`'s five runs ("a shell each and a Lua").
+  the logger's one rate for all shells.
 - **Chosen for three:** the Plus 2 W's default for a script's memory in SRAM
   (`core/memlimit.h`), and `tests/test_ssh_login.c`'s three slots.
 - **What follows by itself:** the main loop's wake bits (eight) and the users' share (all but

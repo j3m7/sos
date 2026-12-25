@@ -113,7 +113,11 @@ max=$(sed -n 's/^sessions: *[0-9]* of \([0-9]*\).*/\1/p' <<<"$status")
 in_use=$(sed -n 's/^sessions: *\([0-9]*\) of.*/\1/p' <<<"$status")
 heap_start=$(heap_in_use <<<"$status")
 uptime_start=$(uptime_s <<<"$status")
-echo "session slots: $max"
+# A Pico Plus 2 W's 6 are 4 for shells and 2 for SFTP (src/ssh/ssh_limits.h); elsewhere any is either.
+sftps=0
+[[ $max == 6 ]] && sftps=2
+shells=$((max - sftps))
+echo "session slots: $max ($sftps of them for SFTP only)"
 if [[ $in_use -gt 1 ]]; then
     echo "other sessions are active ($((in_use - 1))); results may be wrong. Continue anyway in 5 s..."
     sleep 5
@@ -170,7 +174,10 @@ check "password login refused" 'grep -q "Permission denied" <<<"$out"' "$out"
 # connection is refused. Session 1 logs out at ~4.5; at ~6 a new login takes its slot and at
 # ~8.5 lists the sessions (all slots in use again). The others log out at ~9.5.
 echo "3. concurrent sessions ($max)"
-for i in $(seq 1 "$max"); do
+for i in $(seq 1 "$sftps"); do
+    { sleep 9; echo bye; } | timeout 20 sftp -b - "${ssh_opts[@]}" "$user@$host" >"$work/f$i.out" 2>&1 &
+done
+for i in $(seq 1 "$shells"); do
     if [[ $i == 1 ]]; then
         session 1 -- "marker_$i" "" "" logout >"$work/s$i.out" &
     else
@@ -186,7 +193,11 @@ echo "5. slot reuse"
 reuse=$(session -- uptime ssh logout)
 check "new login gets the freed slot" 'grep -q "^up " <<<"$reuse"' "$(tail -2 <<<"$reuse")"
 wait
-for i in $(seq 1 "$max"); do
+for i in $(seq 1 "$sftps"); do
+    check "SFTP session $i was open beside them" '! grep -qiE "failed|closed|denied|too many" "$work/f$i.out"' \
+        "$(tail -2 "$work/f$i.out")"
+done
+for i in $(seq 1 "$shells"); do
     out=$(cat "$work/s$i.out")
     foreign=$(grep -o 'marker_[0-9]*' <<<"$out" | grep -vc "^marker_$i$")
     check "session $i saw only its own output" '[[ $foreign == 0 ]] && grep -q "marker_$i: unknown command" <<<"$out"' \

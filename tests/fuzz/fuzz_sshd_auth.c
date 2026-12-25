@@ -161,8 +161,26 @@ static void check_text(const char *s, size_t max) {
             abort();
 }
 
+// The shells in chat, and the most there were at once: the real table has a place for each.
+#define STUB_CHAT_N 16
+static const shell_t *stub_chat_on[STUB_CHAT_N];
+__attribute__((unused)) static unsigned stub_chat_most;
+
 bool chat_register(shell_t *sh, unsigned slot, const char *name, const char *from) {
-    (void)sh;
+    unsigned on = 0, hole = STUB_CHAT_N;
+    for (unsigned i = 0; i < STUB_CHAT_N; i++) {
+        if (stub_chat_on[i] == sh)
+            stub_chat_on[i] = NULL;
+        if (stub_chat_on[i])
+            on++;
+        else if (hole == STUB_CHAT_N)
+            hole = i;
+    }
+    if (hole == STUB_CHAT_N)
+        abort();
+    stub_chat_on[hole] = sh;
+    if (++on > stub_chat_most)
+        stub_chat_most = on;
     if (slot < 1 || slot > SOS_SSH_MAX_SESSIONS)
         abort();
     // The name is the session's user, which has the rules of a user's name.
@@ -173,7 +191,11 @@ bool chat_register(shell_t *sh, unsigned slot, const char *name, const char *fro
     stub_chat_slot = slot;
     return true;
 }
-void chat_unregister(shell_t *sh) { (void)sh; }
+void chat_unregister(shell_t *sh) {
+    for (unsigned i = 0; i < STUB_CHAT_N; i++)
+        if (stub_chat_on[i] == sh)
+            stub_chat_on[i] = NULL;
+}
 void chat_deliver(shell_t *sh) { (void)sh; }
 void shell_bind(shell_t *sh, const shell_io_t *io, void *ctx) {
     memset(sh, 0, sizeof(*sh));

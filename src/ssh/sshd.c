@@ -894,14 +894,23 @@ void sshd_poll(void) {
         return;
     ssh_server_service(server);     // all wolfSSH work happens here, not in lwIP callbacks
 
+    // The shells of sessions that are over first, all of them: a new one's place may be one they
+    // have left, and the tables of shells (SHELL_MAX_SHELLS, CHAT_MAX_PEERS) hold no more than
+    // there are places.
     for (unsigned i = 0; i < server->max_sessions; i++) {
-        ssh_session_t *ss = ssh_server_session(server, i);
+        const ssh_session_t *ss = ssh_server_session(server, i);
         if (ss->cstate != CS_CONNECT) {
             session_dropped(i);
             session_ids[i] = 0;
             slot_admitted[i] = 0;
-            continue;
+        } else if (session_ids[i] != ss->session_id) {
+            session_end(i);             // the slot's earlier login, if it had a shell
         }
+    }
+    for (unsigned i = 0; i < server->max_sessions; i++) {
+        ssh_session_t *ss = ssh_server_session(server, i);
+        if (ss->cstate != CS_CONNECT)
+            continue;
         if (ss->auth_key_len && !login_listed(ss->auth_user, ss->auth_key, ss->auth_key_len)) {
             // Its key is no longer listed for its user (`key del`, `key del <n> <user>`, `user
             // del`, `config reset`): the session ends now, shell or SFTP, and the shell is freed,
@@ -921,7 +930,6 @@ void sshd_poll(void) {
         }
         if (ss->sftp) {                     // served by the SSH server itself (no shell)
             if (session_ids[i] != ss->session_id) {
-                session_end(i);             // the slot's earlier login, if it had a shell
                 session_ids[i] = ss->session_id;
                 if (!session_login_ok(i, ss))
                     continue;
@@ -932,7 +940,6 @@ void sshd_poll(void) {
             continue;
         }
         if (session_ids[i] != ss->session_id) {
-            session_end(i);
             session_ids[i] = ss->session_id;
             session_start(i, ss);
         }

@@ -162,6 +162,29 @@ TEST(a_shell_that_ends_gives_its_place_back) {
     CHECK(opens("alice", false) >= 0);
 }
 
+// A shell that ends in the pass a new one starts in, whichever slot is looked at first: the new one
+// has the place, and there is never a shell more than places (chat's table, the shells').
+TEST(a_place_left_and_taken_in_one_pass_is_one_shell) {
+    reset();
+    stub_chat_most = 0;
+    int s[4];
+    for (int i = 0; i < 4; i++)
+        s[i] = opens("root", false);
+    CHECK_EQ(stub_chat_most, 4);
+    closes(s[0]);                               // slot 0 is free, and a shell too
+    CHECK_EQ(opens("root", true), s[0]);        // (SFTP, so that the next shell's slot is above)
+    int last = opens("root", false);
+    CHECK(last > s[3]);
+    closes(s[0]);
+    int a = begins("root");                     // in slot 0, below the one that ends
+    CHECK_EQ(a, s[0]);
+    sessions[a].cstate = CS_CONNECT;
+    sessions[last].cstate = CS_CLOSING;
+    sshd_poll();
+    CHECK(!stub_disconnected[a] && slot_shell[a] != NULL && slot_shell[last] == NULL);
+    CHECK_EQ(stub_chat_most, 4);
+}
+
 TEST_MAIN(
     RUN(four_shells_and_two_sftp_at_once);
     RUN(the_last_shell_is_roots);
@@ -169,4 +192,5 @@ TEST_MAIN(
     RUN(a_fifth_shell_is_refused_even_roots);
     RUN(two_that_start_together_do_not_refuse_each_other);
     RUN(a_shell_that_ends_gives_its_place_back);
+    RUN(a_place_left_and_taken_in_one_pass_is_one_shell);
 )

@@ -634,6 +634,50 @@ TEST(a_login_gone_invalid_is_served_nothing_more) {
     sh_end();
 }
 
+// No place for an SFTP session (sftp_admit_cb): its request fails, nothing is served, and the
+// connection isn't one that never logged in: it doesn't count against its address, however often.
+static bool sftp_places;
+static unsigned sftp_asked;
+static bool admit_cb(void *ctx, ssh_session_t *ss) {
+    (void)ctx; (void)ss;
+    sftp_asked++;
+    return sftp_places;
+}
+
+static unsigned penalty_fails(void) {
+    unsigned n = 0;
+    for (unsigned i = 0; i < SSH_PENALTY_SLOTS; i++)
+        n += sh_server()->penalties[i].fails;
+    return n;
+}
+
+static void session_that_asks(bool places) {
+    static const uint8_t hang_up[] = {0x20, 0};      // its FIN
+    nmsgs = 0;
+    sftp_asked = 0;
+    sftp_places = places;
+    sftp_session();
+    sh_begin(SH_LOGGED_IN);
+    sh_server()->sftp_admit_cb = admit_cb;
+    big_dir(3);
+    send_all();
+    CHECK_EQ(sftp_asked, 1);
+    CHECK_EQ(sh_reached() == SH_SFTP, places);
+    CHECK_EQ(ssh_server_session(sh_server(), 0)->sftp, places);
+    event(hang_up, sizeof(hang_up));
+    for (int i = 0; i < 40 && ssh_server_session(sh_server(), 0)->cstate != CS_NONE; i++)
+        sh_pass();
+}
+
+TEST(sftp_refused_at_its_request_is_no_failed_login) {
+    session_that_asks(false);
+    CHECK_EQ(ssh_server_session(sh_server(), 0)->cstate, CS_NONE);      // its slot is free
+    CHECK_EQ(penalty_fails(), 0);
+    sh_end();
+    session_that_asks(true);
+    sh_end();
+}
+
 // The names in the NAME reply to `id`, each followed by a space, added to out.
 static void add_names(uint32_t id, char *out, size_t cap) {
     static char text[4096];
@@ -937,6 +981,7 @@ TEST_MAIN(
     RUN(a_failed_allocation_in_readdir_keeps_nothing);
     RUN(a_session_is_named_around_every_step_and_served_as_its_user);
     RUN(a_login_gone_invalid_is_served_nothing_more);
+    RUN(sftp_refused_at_its_request_is_no_failed_login);
     RUN(an_empty_directory_is_at_its_end_at_once);
     RUN(a_listing_left_half_way_keeps_nothing);
     RUN(two_listings_at_once_keep_apart);
