@@ -13,7 +13,7 @@
 #include "httpd/httpd_conn.h"
 
 #define HTTPD_PORT 80
-#define HTTPD_CONNS 4                   // served at once
+#define HTTPD_CONNS HTTPD_CONNS_MAX     // served at once, or fewer by the rules file
 #define HTTPD_WAITING 2                 // open and waiting for a place, or half-open
 
 extern const httpd_io_t httpd_tcp_io;
@@ -22,6 +22,8 @@ extern const httpd_io_t httpd_tcp_io;
 const char *httpd_tcp_open(void);
 // Stop listening, and reset the connections that wait. Those taken are the caller's to abort.
 void httpd_tcp_close(void);
+// How many are served at once from now on; those taken already stay.
+void httpd_tcp_places(unsigned n);
 
 // The connection that has waited longest, for httpd_tcp_io: NULL when none waits. One that has
 // waited too long is reset instead; *due is lowered to when the next one will have.

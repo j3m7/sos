@@ -6,6 +6,7 @@ SYNOPSIS
     httpd check <url path>
     httpd start | stop                          (root)
     httpd on | off                              (root)
+    httpd reload                                (root)
 
 DESCRIPTION
     Serves files over plain HTTP on port 80 to anyone on the network, with
@@ -25,10 +26,10 @@ DESCRIPTION
         sos$ httpd check /~alice/plot.html
         served: /home/alice/public_html/plot.html (5120 bytes, ...)
 
-    'httpd' alone says whether it runs, whether it starts at boot, and what
-    it has served since it was started. Requests aren't logged. 'httpd check'
-    says why a page is or isn't served: a browser only ever sees 404. You can
-    check your own pages, root anybody's.
+    'httpd' alone says whether it runs, or why it couldn't start, whether
+    it starts at boot, and what it has served since it was started. Requests
+    aren't logged. 'httpd check' says why a page is or isn't served: a
+    browser only ever sees 404. You can check your own pages, root anybody's.
 
 WHAT IS SERVED
     Everything from your home down to the file must be yours (root's, for
@@ -38,7 +39,8 @@ WHAT IS SERVED
     (700).
 
     The file must be readable by others. 'chmod 600 <file>' takes a page
-    off the web and leaves it where it is.
+    off the web and leaves it where it is. If you made a compressed copy
+    of it (RULES, gzip), that is a file of its own: do the same to it.
 
     Names that start with '.' are never served, and neither are files
     outside those two directories, nor more than 32 directories below
@@ -54,15 +56,55 @@ WHAT IS SERVED
 
 WHAT IT ANSWERS TO
     The board's address, its name, and its name with '.local' where the
-    network has one (the board doesn't announce it). Any other name, a
-    router's 'sos.lan' too, gets 421: it stops a web site from pointing its
-    own name at the board to read it through a visitor's browser.
+    network has one (the board doesn't announce it). Any other name gets
+    421: it stops a web site from pointing its own name at the board to
+    read it through a visitor's browser. If your router gives the board a
+    name of its own, such as 'sos.lan', add it with 'host' (RULES).
+
+RULES
+    /var/conf/httpd.conf changes how the server answers. It needn't exist:
+    every setting has a default. It must be root's, and nobody else may be
+    able to write it. The server reads it when it starts, and at 'httpd
+    reload'. If something in it is wrong, 'reload' says which line and
+    keeps the rules it had, and the server doesn't start.
+
+        # a comment
+        host        sos.lan
+        type        .csv    text/csv
+        header      *.html  Cache-Control: max-age=60
+        userdir     public_html
+        connections 4
+        gzip        on
+
+    host         another name the server answers to (at most 4 lines)
+    type         the content type for an extension, in any case (16)
+    header       a header for the files whose name fits, in the same
+                 case: '*' stands for any characters (8). If two lines
+                 give a file the same header, the later one counts. Not
+                 for the headers the server sets itself, such as
+                 Content-Length.
+    userdir      the directory in a user's home that is served
+    connections  how many are served at once, 2 to 4
+    gzip         'on': to a browser that takes gzip, <file>.gz is sent
+                 when it is there and may be served too. Off by default.
+
+    With gzip on, a big script loads faster from a compressed copy:
+
+        sos$ gzip -kf plotly.min.js
+
+    Do that again whenever the file changes: the server doesn't compare
+    the two. A copy can also be asked for by its own name.
+
+    The file is at most 4 KB, and the text of its types, headers and hosts
+    640 bytes together.
+
+    What is served, and to whom, can't be changed here (WHAT IS SERVED).
 
 LIMITS
-    GET and HEAD only. 4 connections at once, and 2 more may wait. A
-    request must arrive within 10 seconds, and a client that takes nothing
-    for 15 is cut off. Plain HTTP: anyone on the network can read what is
-    sent.
+    GET and HEAD only. 4 connections at once, unless the rules say fewer,
+    and 2 more may wait. A request must arrive within 10 seconds, and a
+    client that takes nothing for 15 is cut off. Plain HTTP: anyone on the
+    network can read what is sent.
 
     'config reset' stops it, and it no longer starts at boot.
 

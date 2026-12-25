@@ -31,7 +31,6 @@ typedef enum {
     SCRIPT_FAILED,                  // script_error() says why
     SCRIPT_NOT_FOUND,               // ... no such file
     SCRIPT_REFUSED,                 // script_stat(): ... the user may not look there
-    SCRIPT_REMOVED,                 // a rename: ... and the file that was at the target is gone
     // Those below have no text of core 0's: the language has its own.
     SCRIPT_SAME,                    // a copy onto itself
     SCRIPT_TOO_LONG,                // a path, a name, a key, or a web request
@@ -137,7 +136,7 @@ script_result_t script_http_to_file(const char *part, uint64_t limit, uint64_t *
                                     script_fail_t *why);
 // After it, with the payload taken: a body of nothing makes an empty file.
 script_result_t script_http_file_done(const char *part, uint64_t total);
-// `part` over `file`. It is removed if that fails, but not after SCRIPT_REMOVED: it is all there is then.
+// `part` over `file`. If that fails, `part` is removed and `file` is as it was.
 script_result_t script_http_put_in_place(const char *part, const char *file, script_fail_t *why);
 
 // --- the rest of what core 0 answers -------------------------------------------------------------------

@@ -586,6 +586,7 @@ set(SOS_SOURCES_LUA
     src/script/script_codec.c
     src/lua/lua_complete.c
     src/lua/lua_date.c
+    src/lua/lua_os.c
     src/lua/lua_guard.c
     src/script/script_hash.c
     src/script/script_health.c
@@ -666,10 +667,12 @@ set(SOS_SOURCES_HTTPD
     src/httpd/http_req.c
     src/httpd/httpd.c
     src/httpd/httpd_cmd.c
+    src/httpd/httpd_conf.c
     src/httpd/httpd_conn.c
     src/httpd/httpd_file.c
     src/httpd/httpd_host.c
     src/httpd/httpd_path.c
+    src/httpd/httpd_rules.c
     src/httpd/httpd_tcp.c
 )
 # WIREGUARD: the tunnel (docs/design/wireguard.md).

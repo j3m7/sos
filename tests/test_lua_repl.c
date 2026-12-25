@@ -79,6 +79,7 @@ static int traceback(lua_State *L) {
 }
 
 static bool stopping;
+static bool is_stopping(void) { return stopping; }
 
 // A prompt session's state: the libraries, 1 = message handler, 2 = no unfinished statement.
 static lua_State *session(size_t cap) {
@@ -99,7 +100,7 @@ static lua_State *session(size_t cap) {
 }
 
 static bool line(lua_State *L, const char *text) {
-    bool more = lua_repl_line(L, text, l_print, &stopping);
+    bool more = lua_repl_line(L, text, l_print, is_stopping);
     CHECK_EQ(lua_gettop(L), 2);
     return more;
 }

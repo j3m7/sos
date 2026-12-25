@@ -24,7 +24,7 @@ static lua_State *L;
 static const char *const formats[] = {
     "%a", "%A", "%b", "%B", "%c", "%C", "%d", "%D", "%e", "%F", "%h", "%H", "%I", "%j",
     "%m", "%M", "%n", "%p", "%r", "%R", "%S", "%t", "%T", "%u", "%w", "%x", "%X", "%y",
-    "%Y", "%z", "%%", LUA_DATE_DEFAULT, "day %j of %Y, %A %e %B, %I:%M %p", "",
+    "%Y", "%z", "%%", "%g", "%G", "%U", "%V", "%W", "%Ec", "%EY", "%Od", "%OV", LUA_DATE_DEFAULT, "day %j of %Y, %A %e %B, %I:%M %p", "",
 };
 
 static unsigned compared, mismatches;
