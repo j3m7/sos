@@ -12,10 +12,10 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "files/openfiles.h"
 #include "native/abi.h"
 #include "native/box_check.h"
 #include "native/box_switch.h"
-#include "native/calls.h"
 #include "native/load.h"
 
 #define NATIVE_OUT      2048u           // the output's ring
@@ -39,7 +39,7 @@ typedef struct {
     native_do_t what;
     int32_t value;
     uint32_t at, len;
-    native_req_t req;                   // req.len is that of the two parts of `in` together
+    openfiles_req_t req;                   // req.len is that of the two parts of `in` together
     native_part_t in[2];                // one after the other
     native_part_t out;                  // the most the answer's data may be
 } native_look_t;
@@ -78,8 +78,8 @@ typedef struct {
     // A call for core 0. Core 1 fills `req` and `data` and says ASKED, last; then they are core 0's until it
     // has filled `ans` and `data` and says ANSWERED.
     volatile native_mail_t mail;
-    native_req_t req;
-    native_ans_t ans;
+    openfiles_req_t req;
+    openfiles_ans_t ans;
     uint8_t data[SOS_IO_MAX];           // before the start: a piece of the program on its way into PSRAM
 } native_task_t;
 

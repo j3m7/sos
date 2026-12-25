@@ -1,45 +1,50 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// Core 0's side of a native program's file calls (docs/design/native.md §12.2, §12.3): the program's
-// open files, and each request checked and served through the file layer with the starter's
-// credential. The runner checked it before; nothing here relies on that. No pointer comes with a
-// request. Pure but for the layer, tested on the host. Core 0 only.
+// The open files of what core 1 runs, on core 0: a native program's (docs/design/native.md §12.2, §12.3)
+// or a script's. Each request is checked and served through the file layer with the credential given at
+// the start. Whoever passes a request on may have checked it; nothing here relies on that. No pointer
+// comes with one, and no mailbox, core or shell is known here. Pure but for the layer, tested on the host.
+// Core 0 only.
 
-#ifndef SOS_NATIVE_CALLS_H
-#define SOS_NATIVE_CALLS_H
+#ifndef SOS_FILES_OPENFILES_H
+#define SOS_FILES_OPENFILES_H
 
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
+#include "files/holds.h"
+#include "files/openfiles_abi.h"
 #include "fs/fs.h"
-#include "native/abi.h"
 
-#define NATIVE_FILES 6                  // of the layer's 16, 12 of them for ordinary users
-#define NATIVE_DIRS  2
-#define NATIVE_GAP_MAX (1024u * 1024)   // the most a write may leave to fill behind it
-#define NATIVE_PATH 512                 // a resolved path, as long as the card takes
+#define OPENFILES_FILES 6               // of the layer's 16, 12 of them for ordinary users
+#define OPENFILES_DIRS  2
+#define OPENFILES_GAP_MAX (1024u * 1024)   // the most a write may leave to fill behind it
+#define OPENFILES_PATH 512                 // a resolved path, as long as the card takes
 
 typedef struct {
     fs_file_t f;
     int64_t pos;                        // the program's; never past what fits
+    files_hold_t hold;                  // while it is open
     bool open, append;
-} native_file_t;
+} openfile_t;
 
 typedef struct {
     fs_dir_t d;
+    files_hold_t hold;
     bool open;
-} native_dir_t;
+} opendir_t;
 
 // One program's. It must not move while anything is open (fs_file_t).
 typedef struct {
     fs_cred_t who;
-    char cwd[NATIVE_PATH];
-    native_file_t files[NATIVE_FILES];
-    native_dir_t dirs[NATIVE_DIRS];
-    char path[NATIVE_PATH], path2[NATIVE_PATH];     // work, too large for the stack
-} native_calls_t;
+    char cwd[OPENFILES_PATH];
+    openfile_t files[OPENFILES_FILES];
+    opendir_t dirs[OPENFILES_DIRS];
+    char path[OPENFILES_PATH], path2[OPENFILES_PATH];     // work, too large for the stack
+    fs_err_t err;                       // of the call being served
+} openfiles_t;
 
 // A request as the runner writes it: numbers, and `len` bytes of data (a path, two, or a write's).
 //
@@ -53,15 +58,18 @@ typedef struct {
     uint32_t number;                    // SOS_CALL_*
     uint32_t arg[4];
     uint32_t len;
-} native_req_t;
+} openfiles_req_t;
 
 typedef struct {
     int32_t value;                      // the call's answer, or -SOS_E*
     uint32_t len;                       // bytes of data that go with it
-} native_ans_t;
+    fs_err_t err;                       // value < 0: the file layer's error for it, which says more than the
+                                        // number (no card, a damaged one); FS_OK when it has none (a
+                                        // number that isn't open, flags that aren't known)
+} openfiles_ans_t;
 
 // False when `cwd` is too long. `who` is copied.
-bool native_calls_begin(native_calls_t *c, const fs_cred_t *who, const char *cwd);
+bool openfiles_begin(openfiles_t *c, const fs_cred_t *who, const char *cwd);
 
 // Serve a request. `req` is a copy of core 0's own; `data` is SOS_IO_MAX bytes, the request's and
 // then the answer's. A read is cut to that; a write's `len` over it is refused, since its bytes
@@ -70,12 +78,11 @@ bool native_calls_begin(native_calls_t *c, const fs_cred_t *who, const char *cwd
 // nothing. What the layer does in one call can take longer than moving 4 KB, as for the shell's
 // commands: the end of a directory that once held very many names, removing or emptying a large
 // file on a full card (docs/design/ext4.md).
-bool native_calls_serve(native_calls_t *c, const native_req_t *req, uint8_t *data,
-                        native_ans_t *ans);
+bool openfiles_serve(openfiles_t *c, const openfiles_req_t *req, uint8_t *data, openfiles_ans_t *ans);
 
 // Close one thing the program left open, *err its close. False when nothing was open.
-bool native_calls_close_one(native_calls_t *c, fs_err_t *err);
+bool openfiles_close_one(openfiles_t *c, fs_err_t *err);
 
-int32_t native_errno(fs_err_t err);     // 0 for FS_OK, else SOS_E*
+int32_t openfiles_errno(fs_err_t err);  // 0 for FS_OK, else SOS_E*
 
 #endif
