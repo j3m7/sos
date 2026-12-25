@@ -51,6 +51,7 @@ typedef struct {
     char last[PASTE_LEN];               // the latest bytes typed
     const char *note;                   // to be shown when there is room
     unsigned cols, rows;                // as the terminal said; 0: it didn't
+    uint64_t alone_us;                  // since when the shell is detached; 0: it isn't
     uint64_t size_us;                   // when a program there asked for the size; 0: answered
     uint64_t room_us;                   // since when the terminal has no room; 0: it has
     uint64_t typed_us;                  // when something was last typed
@@ -306,11 +307,30 @@ static bool no_room(tty_t *x, sshc_t *c) {
     return true;
 }
 
+// Nobody is there (its shell is detached), and nothing came or went for as long. A server that waits for
+// room has more to say: something runs there. So may something that prints nothing, which can't be told
+// from a shell's prompt.
+static bool idle(tty_t *x, const sshc_t *c) {
+    if (!x->sh->io->detached) {
+        x->alone_us = 0;
+        return false;
+    }
+    uint64_t now = time_us_64(), quiet = sshc_quiet_us(c);
+    if (!x->alone_us)
+        x->alone_us = now;
+    return quiet && now - (quiet > x->alone_us ? quiet : x->alone_us) >= SSHC_IDLE_US;
+}
+
 static bool tty_work(shell_t *sh, sshc_t *c, sshc_state_t state, void *arg) {
     tty_t *x = arg;
     x->sh = sh;
     uint64_t t0 = time_us_64();
     unsigned cols, rows;
+    if (state == SSHC_READY && idle(x, c)) {
+        x->left = true;                         // no terminal to put back
+        sshc_run_idle(sh);
+        return false;
+    }
     if (!x->started && sh->io->console && console_held())
         x->away = true;                         // locked during the login, before keys came here
     if (!x->started && (x->away || sh->io->detached))

@@ -578,6 +578,7 @@ set(SOS_SOURCES_LUA
     src/script/script_health.c
     src/script/script_health_table.c
     src/script/script_info.c
+    src/script/script_mem.c
     src/script/script_core1.c
     src/lua/lua_info.c
     src/lua/lua_input.c
@@ -685,6 +686,11 @@ set(SOS_SOURCES_NATIVE
     src/native/run_call.c
     src/native/run_core1.c
     src/native/run_host.c
+)
+# PYTHON: MicroPython (docs/design/micropython.md). The interpreter and py_run.c are a library, below.
+set(SOS_SOURCES_PYTHON
+    src/python/py_core1.c
+    src/python/py_lang.c
 )
 if (NOT SOS_FEATURE_LUA)
     list(APPEND SOS_SOURCES_NATIVE src/script/script_rights.c)
@@ -942,6 +948,11 @@ sos_lwip_patched()
 # The core 1 runner (src/core/core1.c), built whatever runs on core 1: Lua, the card jobs, `psram
 # test`. Also makes malloc mutex-protected, which a task on core 1 needs.
 target_link_libraries(sos pico_multicore)
+if (SOS_FEATURE_PYTHON)
+    include(cmake/micropython.cmake)
+    sos_add_micropython(micropython)
+    target_link_libraries(sos micropython)
+endif()
 
 pico_set_program_name(sos "SOS")
 pico_set_program_description(sos "Small/Secure OS")

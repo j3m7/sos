@@ -27,6 +27,7 @@
 #include "core/log.h"
 #include "shell/shell.h"
 #include "shell/words.h"
+#include "bg_entry.h"
 #include "test.h"
 #include "core/loopwake.h"
 #include "vt_model.h"
@@ -2925,7 +2926,7 @@ TEST(a_scripts_line_waits_as_the_script) {
         idle(25);
         CHECK_EQ(nap_steps, 3);                 // the line ended
         idle(5);
-        CHECK(!sh.job.fn && !sh.jobs.tab[0].job.fn);
+        CHECK(!sh.job.fn && !bg_at(&sh, 0)->job.fn);
         shell_end(&sh);
     }
 }
@@ -2957,8 +2958,8 @@ TEST(a_waiting_line_with_a_file_still_ticks) {
     nap_reset(1000);
     type("nap 10000 > /f &\r");
     idle(2);
-    CHECK(sh.jobs.tab[0].job.fn != NULL);
-    uint64_t at = sh.jobs.tab[0].job.wait.at;
+    CHECK(bg_at(&sh, 0)->job.fn != NULL);
+    uint64_t at = bg_at(&sh, 0)->job.wait.at;
     CHECK(at != 0 && at <= fake_now_us + 500000);
     int naps = nap_steps;
     idle(90);                                   // 450 ms: still held
@@ -3858,7 +3859,7 @@ TEST(capture_refuses_job_control_and_lists_jobs) {
     job_partial = false;
     job_silent = 1000;                          // holds no output: `fg` would install it at once
     type("job &\r");
-    CHECK(sh.jobs.tab[0].state == SHELL_BG_RUNNING);
+    CHECK(bg_at(&sh, 0)->state == SHELL_BG_RUNNING);
     type("raw\r");
     clear_out();
     char *text;
@@ -3872,7 +3873,7 @@ TEST(capture_refuses_job_control_and_lists_jobs) {
         CHECK_EQ(capture(refused[i], 4096, &text, &len, &failed, &why), SHELL_CAPTURE_GONE);
         CHECK(why && strstr(why, "can't be watched") && n_executed == before);
         CHECK(sh.job.fn == fake_raw_step && sh.job.key == fake_raw_key);
-        CHECK(sh.jobs.tab[0].state == SHELL_BG_RUNNING && !piped_now());
+        CHECK(bg_at(&sh, 0)->state == SHELL_BG_RUNNING && !piped_now());
     }
     CHECK(strstr(why, "edit") != NULL);
     CHECK(capture("jobs -o %1", 4096, &text, &len, &failed, &why) == SHELL_CAPTURE_GONE &&
@@ -3885,19 +3886,19 @@ TEST(capture_refuses_job_control_and_lists_jobs) {
     CHECK(text && strstr(text, "[1] running") != NULL);
     heap_release(HEAP_EDIT, text);
     CHECK_OUT("");
-    CHECK(sh.job.fn == fake_raw_step && sh.jobs.tab[0].state == SHELL_BG_RUNNING);
+    CHECK(sh.job.fn == fake_raw_step && bg_at(&sh, 0)->state == SHELL_BG_RUNNING);
     // The console locks while watch runs (it goes on behind the lock): still refused.
     no_tables = true;
     int before = n_executed;
     CHECK_EQ(capture("fg", 4096, &text, &len, &failed, &why), SHELL_CAPTURE_GONE);
     CHECK(why && strstr(why, "can't be watched") && n_executed == before);
-    CHECK(sh.jobs.tab[0].state == SHELL_BG_RUNNING && sh.job.fn == fake_raw_step);
+    CHECK(bg_at(&sh, 0)->state == SHELL_BG_RUNNING && sh.job.fn == fake_raw_step);
     no_tables = false;
     type("\x11");                               // leave the full-screen job
     type("kill %1\r");
-    for (int i = 0; i < 8 && sh.jobs.tab[0].state; i++)
+    for (int i = 0; i < 8 && bg_at(&sh, 0)->state; i++)
         type("\r");
-    CHECK(!sh.jobs.tab[0].state);
+    CHECK(!bg_at(&sh, 0)->state);
     job_silent = 0;
 }
 
@@ -3954,9 +3955,9 @@ TEST(capture_survives_background_steps) {
     CHECK(sh.job.fn == fake_raw_step && sh.job.key == fake_raw_key);
     CHECK(!strstr(fake.out, "step"));           // held, not on the full-screen job's terminal
     type("\x11");                               // leave the full-screen job
-    for (int i = 0; i < 8 && sh.jobs.tab[0].state; i++)
+    for (int i = 0; i < 8 && bg_at(&sh, 0)->state; i++)
         type("\r");                             // the background job ends; its notice is shown
-    CHECK(!sh.jobs.tab[0].state);                      // nothing left for the next test
+    CHECK(!bg_at(&sh, 0)->state);                      // nothing left for the next test
 }
 
 // #718 with #724: Ctrl-Z while watch (a full-screen job) runs a captured job is watch's key:
@@ -3972,7 +3973,7 @@ TEST(capture_ctrl_z_is_the_full_screen_jobs_key) {
     type("\x1a");                               // Ctrl-Z
     CHECK(n_raw_keys >= 1 && raw_keys_got[n_raw_keys - 1] == 0x1a);
     for (int i = 0; i < SHELL_BG_MAX; i++)
-        CHECK(!sh.jobs.tab[i].state);                 // nothing stopped
+        CHECK(!bg_at(&sh, i)->state);                 // nothing stopped
     CHECK(sh.job.fn == fake_raw_step && sh.job.key == fake_raw_key);
     char *text = NULL;
     size_t len = 0;
@@ -4601,7 +4602,7 @@ TEST(full_screen_job_gets_ctrl_z_and_shift_keys) {
     type("\x1b[1;2C");                          // Shift+Right
     CHECK(n_raw_keys >= 2 && raw_keys_got[0] == 0x1a && raw_keys_got[1] == KEY_SHIFT_RIGHT);
     for (int i = 0; i < SHELL_BG_MAX; i++)
-        CHECK(!sh.jobs.tab[i].state);                 // nothing stopped
+        CHECK(!bg_at(&sh, i)->state);                 // nothing stopped
     CHECK(sh.job.fn == fake_raw_step);
     type("\x11");                               // the raw job ends
     clear_out();
@@ -7745,14 +7746,14 @@ TEST(a_question_refused_in_a_chain_leaves_the_lines_file_alone) {
 static int bg_used(const shell_t *s) {
     int n = 0;
     for (int i = 0; i < SHELL_BG_MAX; i++)
-        n += s->jobs.tab[i].state != SHELL_BG_FREE;
+        n += s->jobs.tab[i] != NULL;
     return n;
 }
 
 static size_t held_now(const shell_t *s) {
     size_t n = 0;
     for (int i = 0; i < SHELL_BG_MAX; i++)
-        n += s->jobs.tab[i].held.cap;
+        n += bg_at(s, i)->held.cap;
     return n;
 }
 
@@ -7880,7 +7881,7 @@ TEST(killing_a_stopped_job_cancels_its_question) {
     job_ask_step = 2;
     type("job &\r");
     idle(4);
-    CHECK_EQ(sh.jobs.tab[0].state, SHELL_BG_STOPPED);
+    CHECK_EQ(bg_at(&sh, 0)->state, SHELL_BG_STOPPED);
     CHECK_EQ(job_cancels, 0);
     clear_out();
     type("kill %1\r");
@@ -7905,7 +7906,7 @@ TEST(ctrl_z_stops_the_foreground_job_bg_and_fg_resume_it) {
     type("\x1a");
     CHECK_HAS("^Z\n[1] stopped: job\n");
     CHECK(!shell_job_running(&sh));
-    CHECK_EQ(sh.jobs.tab[0].state, SHELL_BG_STOPPED);
+    CHECK_EQ(bg_at(&sh, 0)->state, SHELL_BG_STOPPED);
     int calls = job_calls;
     idle(4);
     CHECK_EQ(job_calls, calls);
@@ -8043,9 +8044,9 @@ TEST(questions_and_jobs_are_found_in_background_entries) {
     CHECK_EQ(n_executed, ran);
     job_steps = 30;
     type("job &\r");
-    CHECK(shell_job_is(&sh, fake_job, sh.jobs.tab[0].job.arg));
+    CHECK(shell_job_is(&sh, fake_job, bg_at(&sh, 0)->job.arg));
     CHECK(!shell_job_is(&sh, fake_job, &sh));       // the same function for something else
-    CHECK(!shell_job_is(&sh, fake_raw_step, sh.jobs.tab[0].job.arg));
+    CHECK(!shell_job_is(&sh, fake_raw_step, bg_at(&sh, 0)->job.arg));
     type("kill %1\r");
     idle(3);
     CHECK(!shell_job_is(&sh, fake_job, NULL));
@@ -8396,7 +8397,7 @@ TEST(bg_refuses_a_line_ending_in_more) {
     clear_out();
     type("bg\r");
     CHECK_HAS("bg: [1] ends in | more: 'fg %1'");
-    CHECK_EQ(sh.jobs.tab[0].state, SHELL_BG_STOPPED);
+    CHECK_EQ(bg_at(&sh, 0)->state, SHELL_BG_STOPPED);
     type("kill %1\r");
     idle(3);
     CHECK_EQ(bg_used(&sh), 0);
@@ -8427,7 +8428,7 @@ TEST(ctrl_z_with_a_question_marks_it_asking) {
     job_steps = 40;
     type("askjob\r");
     type("\x1a");
-    CHECK_EQ(sh.jobs.tab[0].state, SHELL_BG_STOPPED);
+    CHECK_EQ(bg_at(&sh, 0)->state, SHELL_BG_STOPPED);
     clear_out();
     type("bg\r");
     CHECK_HAS("bg: [1] asks a question: 'fg %1' answers it");
@@ -8465,7 +8466,7 @@ TEST(a_question_asked_on_the_way_out_ends_cleanly) {
     idle(4);
     CHECK_EQ(askend_steps, 1);
     CHECK_HAS("[1] stopped: askend (asks a question; 'fg %1')\n");
-    CHECK(sh.jobs.tab[0].job.fn == NULL);
+    CHECK(bg_at(&sh, 0)->job.fn == NULL);
     clear_out();
     type("kill %1\r");
     idle(4);
@@ -8483,7 +8484,7 @@ TEST(ctrl_c_at_the_prompt_leaves_background_jobs) {
     type("abc\x03");
     idle(2);
     CHECK_EQ(gen_cancels, 0);
-    CHECK_EQ(sh.jobs.tab[0].state, SHELL_BG_RUNNING);
+    CHECK_EQ(bg_at(&sh, 0)->state, SHELL_BG_RUNNING);
     shell_end(&sh);
 }
 
@@ -8645,13 +8646,13 @@ TEST(a_full_ring_pauses_its_job_until_shown) {
     gen_ends = 0;
     type("gen 6000 &\r");
     idle(20);
-    CHECK_EQ(sh.jobs.tab[0].held.len, (size_t)SHELL_JOB_RING);
-    CHECK_EQ(sh.jobs.tab[0].held.dropped, 0u);
-    CHECK_EQ(sh.jobs.tab[0].state, SHELL_BG_RUNNING);
+    CHECK_EQ(bg_at(&sh, 0)->held.len, (size_t)SHELL_JOB_RING);
+    CHECK_EQ(bg_at(&sh, 0)->held.dropped, 0u);
+    CHECK_EQ(bg_at(&sh, 0)->state, SHELL_BG_RUNNING);
     clear_out();
     type("jobs\r");
     CHECK_HAS("[1] running");
-    CHECK(sh.jobs.tab[0].paused);
+    CHECK(bg_at(&sh, 0)->paused);
     CHECK(!shell_busy(&sh));
     CHECK_HAS("gen 6000  (paused: 'jobs -o' shows its output)");
     CHECK_HAS("4096 bytes of output held");
@@ -8677,9 +8678,9 @@ TEST(a_job_waiting_for_more_room_than_is_left_is_paused) {
     start(&io_plain);
     type("chunky 6000 1000 &\r");
     idle(20);
-    CHECK_EQ(sh.jobs.tab[0].held.len, (size_t)4000);
-    CHECK_EQ(sh.jobs.tab[0].state, SHELL_BG_RUNNING);
-    CHECK(sh.jobs.tab[0].paused);
+    CHECK_EQ(bg_at(&sh, 0)->held.len, (size_t)4000);
+    CHECK_EQ(bg_at(&sh, 0)->state, SHELL_BG_RUNNING);
+    CHECK(bg_at(&sh, 0)->paused);
     CHECK(!shell_busy(&sh));
     clear_out();
     type("jobs\r");
@@ -8693,8 +8694,8 @@ TEST(a_job_waiting_for_more_room_than_is_left_is_paused) {
     job_silent = 40;
     type("job &\r");                           // silent, with the whole ring's room
     idle(4);
-    CHECK_EQ(sh.jobs.tab[0].state, SHELL_BG_RUNNING);
-    CHECK(!sh.jobs.tab[0].paused);
+    CHECK_EQ(bg_at(&sh, 0)->state, SHELL_BG_RUNNING);
+    CHECK(!bg_at(&sh, 0)->paused);
     CHECK(shell_busy(&sh));
     type("kill %1\r");
     idle(4);
@@ -8709,10 +8710,10 @@ TEST(a_job_that_ignores_the_room_is_not_paused) {
     job_partial = false;
     type("job &\r");
     idle(700);
-    CHECK_EQ(sh.jobs.tab[0].held.len, (size_t)SHELL_JOB_RING);
-    CHECK(sh.jobs.tab[0].held.dropped > 0);
-    CHECK_EQ(sh.jobs.tab[0].state, SHELL_BG_RUNNING);
-    CHECK(!sh.jobs.tab[0].paused);
+    CHECK_EQ(bg_at(&sh, 0)->held.len, (size_t)SHELL_JOB_RING);
+    CHECK(bg_at(&sh, 0)->held.dropped > 0);
+    CHECK_EQ(bg_at(&sh, 0)->state, SHELL_BG_RUNNING);
+    CHECK(!bg_at(&sh, 0)->paused);
     CHECK(shell_busy(&sh));
     clear_out();
     type("jobs\r");
@@ -8736,18 +8737,18 @@ TEST(held_output_stops_at_16_kb_on_the_board) {
     }
     CHECK_EQ(held_now(&sh) + held_now(&sh2), (size_t)SHELL_HELD_MAX);
     for (int i = 0; i < SHELL_BG_MAX; i++) {
-        CHECK_EQ(sh.jobs.tab[i].held.dropped, 0u);
-        CHECK_EQ(sh2.jobs.tab[i].held.dropped, 0u);
+        CHECK_EQ(bg_at(&sh, i)->held.dropped, 0u);
+        CHECK_EQ(bg_at(&sh2, i)->held.dropped, 0u);
     }
-    CHECK_EQ(sh2.jobs.tab[1].state, SHELL_BG_RUNNING);
-    CHECK(sh2.jobs.tab[1].held.cap < SHELL_JOB_RING);  // the last could not grow to 4 KB
+    CHECK_EQ(bg_at(&sh2, 1)->state, SHELL_BG_RUNNING);
+    CHECK(bg_at(&sh2, 1)->held.cap < SHELL_JOB_RING);  // the last could not grow to 4 KB
     clear_out();
     type("jobs -o 1\r");                        // shown: its ring is freed, others grow
     idle(20);
     for (int i = 0; i < 20; i++)
         type_in(&sh2, &fake2, "");
     // Job 1 of sh takes 1 KB back for the rest of its output; the paused one gets the other 3.
-    CHECK_EQ(sh2.jobs.tab[1].held.cap, (size_t)3 * 1024);
+    CHECK_EQ(bg_at(&sh2, 1)->held.cap, (size_t)3 * 1024);
     CHECK(held_now(&sh) + held_now(&sh2) <= (size_t)SHELL_HELD_MAX);
     shell_end(&sh2);
     shell_forget(&sh2);
@@ -8785,10 +8786,10 @@ TEST(a_shell_can_always_run_one_background_job_with_output) {
     type_in(&sh3, &fake3, "chunky 600 200 &\r");
     for (int i = 0; i < 40; i++)
         type_in(&sh3, &fake3, "");
-    CHECK_EQ(sh3.jobs.tab[0].state, SHELL_BG_RUNNING);
-    CHECK_EQ(sh3.jobs.tab[0].held.len, (size_t)1000);
-    CHECK_EQ(sh3.jobs.tab[1].state, SHELL_BG_RUNNING);
-    CHECK(sh3.jobs.tab[1].paused && sh3.jobs.tab[1].held.cap == 0);
+    CHECK_EQ(bg_at(&sh3, 0)->state, SHELL_BG_RUNNING);
+    CHECK_EQ(bg_at(&sh3, 0)->held.len, (size_t)1000);
+    CHECK_EQ(bg_at(&sh3, 1)->state, SHELL_BG_RUNNING);
+    CHECK(bg_at(&sh3, 1)->paused && bg_at(&sh3, 1)->held.cap == 0);
     CHECK_EQ(held_now(&sh) + held_now(&sh2) + held_now(&sh3),
              (size_t)SHELL_HELD_MAX + RING_STEP_TEST);
     fake3.out_len = 0;
@@ -8838,6 +8839,83 @@ TEST(a_shell_can_always_start_one_background_job) {
     shell_end(&sh);
 }
 
+// The entries are allocated as jobs start (HEAP_SHELL). shell_core.c's calls come here first.
+static bool no_entry;                           // the next ones get no memory
+void *__real_heap_zalloc_in(heap_tag_t tag, heap_class_t cls, size_t n);
+void *__wrap_heap_zalloc_in(heap_tag_t tag, heap_class_t cls, size_t n);
+void *__wrap_heap_zalloc_in(heap_tag_t tag, heap_class_t cls, size_t n) {
+    if (no_entry && tag == HEAP_SHELL)
+        return NULL;
+    return __real_heap_zalloc_in(tag, cls, n);
+}
+
+// A shell without background jobs holds no memory for them, and a job's goes with its notice.
+TEST(a_background_job_holds_memory_only_while_it_is_there) {
+    start(&io_plain);
+    size_t before = heap_tag_used(HEAP_SHELL);
+    type("gen 100 &\r");
+    idle(20);
+    CHECK_HAS("[1] done: gen 100\n");
+    CHECK_EQ(heap_tag_used(HEAP_SHELL), before);
+    type("gen 100000 &\r");
+    CHECK(heap_tag_used(HEAP_SHELL) - before >= sizeof(shell_bg_t));
+    type("gen 100000 &\r");
+    CHECK(heap_tag_used(HEAP_SHELL) - before >= 2 * sizeof(shell_bg_t));
+    shell_end(&sh);                             // the session's end releases them too
+    CHECK_EQ(heap_tag_used(HEAP_SHELL), before);
+}
+
+// No memory for a job's entry: `&` starts nothing and says so in one line; Ctrl-Z leaves the job
+// in the foreground, running.
+TEST(no_memory_for_a_background_job) {
+    start(&io_plain);
+    no_entry = true;
+    type("gen 100 &\r");
+    CHECK_HAS("&: out of memory for a background job\n");
+    CHECK_LACKS("[1]");
+    CHECK_EQ(bg_used(&sh), 0);
+    CHECK(!shell_busy(&sh));                    // nothing started
+    clear_out();
+    job_steps = 6;
+    job_partial = false;
+    type("job\r");
+    type("\x1a");
+    CHECK_HAS("Ctrl-Z: out of memory for a background job\n");
+    CHECK_EQ(bg_used(&sh), 0);
+    no_entry = false;
+    idle(10);
+    CHECK_HAS("step 6\n");                      // it ran on to its end
+    CHECK(!shell_job_running(&sh));
+    clear_out();
+    type("gen 100 &\r");                        // and with memory again, one starts
+    CHECK_HAS("[1] gen 100\n");
+    shell_end(&sh);
+}
+
+// The background jobs end while one's output is being shown (the client's input ended, sshd.c):
+// the showing ends too, and touches nothing of the entry, which is gone.
+TEST(background_jobs_end_while_one_is_shown) {
+    start(&io_space);
+    fake_space = 100;
+    type("gen 3000 &\r");
+    type("raw\r");
+    idle(12);
+    type("\x11");
+    idle(1);
+    CHECK(sh.job.fn != NULL && bg_at(&sh, 0)->showing);
+    shell_end_background(&sh, "the input ended");
+    CHECK_EQ(bg_used(&sh), 0);
+    CHECK_EQ(held_now(&sh), 0u);
+    fake_space = 2048;
+    idle(2);
+    CHECK(sh.job.fn == NULL);
+    clear_out();
+    type("help\r");
+    CHECK_HAS("<help>");
+    fake_space = -1;
+    shell_end(&sh);
+}
+
 // #755: a done notice starts by itself at the prompt; Ctrl-C then cuts it, but what the job
 // held is kept for `jobs -o` (said so), and the notice doesn't start again by itself.
 TEST(ctrl_c_on_a_done_notice_keeps_the_rest) {
@@ -8848,13 +8926,13 @@ TEST(ctrl_c_on_a_done_notice_keeps_the_rest) {
     idle(12);
     type("\x11");                               // back at the prompt: the notice starts
     idle(1);
-    CHECK(sh.jobs.tab[0].state == SHELL_BG_DONE && sh.jobs.tab[0].held.len > 0);
-    size_t held = sh.jobs.tab[0].held.len;
+    CHECK(bg_at(&sh, 0)->state == SHELL_BG_DONE && bg_at(&sh, 0)->held.len > 0);
+    size_t held = bg_at(&sh, 0)->held.len;
     clear_out();
     type("\x03");                               // Ctrl-C
     idle(5);
-    CHECK_EQ(sh.jobs.tab[0].state, SHELL_BG_DONE);
-    CHECK(sh.jobs.tab[0].held.len > 0 && sh.jobs.tab[0].held.len <= held && !sh.jobs.tab[0].showing);
+    CHECK_EQ(bg_at(&sh, 0)->state, SHELL_BG_DONE);
+    CHECK(bg_at(&sh, 0)->held.len > 0 && bg_at(&sh, 0)->held.len <= held && !bg_at(&sh, 0)->showing);
     CHECK_HAS("[1] the rest is kept: 'jobs -o %1' shows it\n");
     CHECK(sh.job.fn == NULL);                      // not started again
     clear_out();
@@ -8877,7 +8955,7 @@ TEST(held_output_fits_the_room_with_its_line_ends) {
     type("gen 3000 &\r");
     type("raw\r");
     idle(12);
-    holdbuf_t *h = &sh.jobs.tab[0].held;
+    holdbuf_t *h = &sh.jobs.tab[0]->held;
     CHECK(h->len > 1000);
     for (size_t i = 0; i < h->cap; i += 2)      // as if it had printed many short lines
         h->buf[i] = '\n';
@@ -8885,7 +8963,7 @@ TEST(held_output_fits_the_room_with_its_line_ends) {
     fake_space = 100;
     idle(1);                                    // the notice's own line, and a first piece
     unsigned steps = 0, lines = 0;
-    while (sh.jobs.tab[0].held.len && steps < 200) {
+    while (bg_at(&sh, 0)->held.len && steps < 200) {
         clear_out();
         idle(1);
         size_t cost = fake.out_len;
@@ -8895,7 +8973,7 @@ TEST(held_output_fits_the_room_with_its_line_ends) {
                 lines++;
             }
         CHECK(cost <= 100);
-        if (sh.jobs.tab[0].held.len)
+        if (bg_at(&sh, 0)->held.len)
             CHECK(cost >= 98);                  // and uses it
         steps++;
     }
@@ -11600,6 +11678,9 @@ TEST_MAIN(
     RUN(held_output_stops_at_16_kb_on_the_board);
     RUN(a_shell_can_always_run_one_background_job_with_output);
     RUN(a_shell_can_always_start_one_background_job);
+    RUN(a_background_job_holds_memory_only_while_it_is_there);
+    RUN(no_memory_for_a_background_job);
+    RUN(background_jobs_end_while_one_is_shown);
     RUN(ctrl_c_on_a_done_notice_keeps_the_rest);
     RUN(held_output_fits_the_room_with_its_line_ends);
     RUN(kill_stops_a_background_job);

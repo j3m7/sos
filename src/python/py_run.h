@@ -10,6 +10,7 @@
 
 #include <stdbool.h>
 #include <stddef.h>
+#include <stdint.h>
 
 #define PY_HEAP_MIN 8192u               // less isn't tried
 
@@ -24,6 +25,10 @@ typedef struct {
     void (*write)(void *ctx, const char *s, size_t len, bool err);
     // Asked at every branch the script takes, so it must be quick.
     py_stop_t (*poll)(void *ctx);
+    // The script file's next piece, good until the next call; *len 0: its end. NULL, or why it can't be
+    // read. Only called while a script without `code` is compiled.
+    const char *(*read)(void *ctx, const unsigned char **data, size_t *len);
+    uint32_t (*seed)(void *ctx);        // for `random`
     void *ctx;
 } py_ops_t;
 
@@ -34,10 +39,18 @@ typedef enum {
     PY_NO_HEAP,                         // the heap is too small to start
 } py_result_t;
 
-// Runs `src` (len bytes, called `name` in error messages) with the garbage-collected heap in
-// heap[0..heap_len). stack_limit is what the script may use of the C stack from here on. One at a
-// time. Nothing carries over from one run to the next.
-py_result_t py_run(const char *src, size_t len, const char *name, void *heap, size_t heap_len,
-                   size_t stack_limit, const py_ops_t *ops);
+typedef struct {
+    const char *name;                   // in error messages, and sys.argv[0]
+    const char *code;                   // its text, code_len bytes; NULL: from ops->read
+    size_t code_len;
+    const char *args;                   // sys.argv[1..]: words ended by a 0 each, args_len bytes in all
+    size_t args_len;
+} py_script_t;
+
+// Runs a script with the garbage-collected heap in heap[0..heap_len). stack_limit is what the script may
+// use of the C stack from here on. *used, unless NULL: the heap in use at the end. One at a time. Nothing
+// carries over from one run to the next (on the board core 0 clears `random`'s state before a start).
+py_result_t py_run(const py_script_t *script, void *heap, size_t heap_len, size_t stack_limit,
+                   const py_ops_t *ops, size_t *used);
 
 #endif

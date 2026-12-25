@@ -54,7 +54,7 @@ if (SOS_TEST_FORTIFY)
 endif()
 # The host tests test the full build: every feature on (cmake/features.cmake,
 # docs/design/build-features.md decision 4: SOS_HAVE_<NAME> is always defined).
-foreach(f LUA MAIL HTTPD WIREGUARD IRC NATIVE)
+foreach(f LUA MAIL HTTPD WIREGUARD IRC NATIVE PYTHON)
     add_compile_definitions(SOS_HAVE_${f}=1)
 endforeach()
 # The board family (cmake/board.cmake, core/pins.h): the Pico 2 family, except for a target that
@@ -84,10 +84,14 @@ function(sos_split_test name exe)
         list(APPEND all ${tests})
     endforeach()
     add_test(NAME ${name} COMMAND ${exe} --except ${all})
+    # A program that doesn't read its arguments would run every test in each part, and pass.
+    add_test(NAME ${name}_takes_names COMMAND ${exe} no_such_test)
+    set_tests_properties(${name}_takes_names PROPERTIES PASS_REGULAR_EXPRESSION "no test named no_such_test")
 endfunction()
 
 # The slow tests over the ext4 RAM disk: the sweeps (a workload cut after every write, or with
-# every allocation failed) and the three longest suites, 20 s to 150 s of a core each and about 70% of the suite's CPU time. They get
+# every allocation failed, or a mail sync or listing stopped at every step) and the three longest
+# suites, 20 s to 150 s of a core each and about 70% of the suite's CPU time. They get
 # the ctest label "sweep": tools/test-changed.py (pr-ready, CI on a pull request) leaves them out
 # when a change touches nothing they are built from; `just test`, main and the nightly run them.
 #   sos_sweep(<ctest name regex>...)      at the end of this file: the tests must exist
@@ -161,6 +165,7 @@ add_executable(test_shell_line test_shell_line.c stub_version.c ${SOS_ROOT}/src/
     ${SOS_ROOT}/src/shell/complete.c ${SOS_ROOT}/src/shell/charwidth.c ${SOS_ROOT}/src/shell/keys.c
     ${SOS_ROOT}/src/shell/termtext.c ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/shell/clear_cmd.c)
 target_include_directories(test_shell_line PRIVATE ${SOS_ROOT}/src)
+target_link_options(test_shell_line PRIVATE -Wl,--wrap=heap_zalloc_in)    # no memory for a job's entry
 add_test(NAME shell_line COMMAND test_shell_line)
 # And over a PSRAM pool (psram.md §7 phase 3, #1162): the same cases with `| more`'s capture,
 # watch's, the chains' rings and the glob lists in the pool, then that they land and grow there,
@@ -171,6 +176,7 @@ add_executable(test_shell_line_psram test_shell_line.c ${SOS_ROOT}/src/shell/byn
     ${SOS_ROOT}/src/shell/termtext.c ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/shell/clear_cmd.c
     ${SOS_PSHEAP_SRC})
 target_include_directories(test_shell_line_psram PRIVATE ${SOS_ROOT}/src ${SOS_ROOT}/lib/tlsf)
+target_link_options(test_shell_line_psram PRIVATE -Wl,--wrap=heap_zalloc_in)    # no memory for a job's entry
 target_compile_definitions(test_shell_line_psram PRIVATE SOS_PSHEAP_RESET=1 SOS_SHELL_PSRAM=1)
 add_test(NAME shell_line_psram COMMAND test_shell_line_psram)
 
@@ -1963,6 +1969,12 @@ target_include_directories(test_py_run PRIVATE ${SOS_ROOT}/src)
 find_package(Threads REQUIRED)
 target_link_libraries(test_py_run PRIVATE micropython_host m Threads::Threads)
 add_test(NAME py_run COMMAND test_py_run)
+# src/python/py_core1.c over it: a script as a task on core 1. (The sanitizers' frames are larger.)
+add_executable(test_py_core1 test_py_core1.c ${SOS_ROOT}/src/python/py_core1.c)
+target_include_directories(test_py_core1 PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/lua_core1/include ${SOS_ROOT}/src)
+target_compile_definitions(test_py_core1 PRIVATE PY_STACK=524288)
+target_link_libraries(test_py_core1 PRIVATE micropython_host m Threads::Threads)
+add_test(NAME py_core1 COMMAND test_py_core1)
 endif()
 
 # src/lua/lua_complete.c: Tab at the Lua prompt, with a real Lua state. LUA_ROOT: as for the
@@ -2045,7 +2057,7 @@ if (EXISTS ${LUA_ROOT}/lua.h)
     add_test(NAME lua_screen COMMAND test_lua_screen)
 
     # src/lua/lua_mem.c: a script's allocator keeps the heap's reserve, and the start check (#710).
-    add_executable(test_lua_mem test_lua_mem.c ${SOS_ROOT}/src/lua/lua_mem.c
+    add_executable(test_lua_mem test_lua_mem.c ${SOS_ROOT}/src/lua/lua_mem.c ${SOS_ROOT}/src/script/script_mem.c
         ${SOS_ROOT}/src/script/script_opts.c ${SOS_ROOT}/src/core/core1_mem.c
         ${SOS_ROOT}/src/core/heaptag.c)
     target_include_directories(test_lua_mem PRIVATE ${SOS_ROOT}/src)
@@ -2053,7 +2065,7 @@ if (EXISTS ${LUA_ROOT}/lua.h)
     add_test(NAME lua_mem COMMAND test_lua_mem)
     # The same over an arena of the script's own (the Plus 2 W, docs/design/lua-arena.md), in the
     # PSRAM pool and in SRAM.
-    add_executable(test_lua_mem_arena test_lua_mem_arena.c ${SOS_ROOT}/src/lua/lua_mem.c
+    add_executable(test_lua_mem_arena test_lua_mem_arena.c ${SOS_ROOT}/src/lua/lua_mem.c ${SOS_ROOT}/src/script/script_mem.c
         ${SOS_ROOT}/src/script/script_opts.c ${SOS_ROOT}/src/core/core1_mem.c
         ${SOS_ROOT}/src/core/heaptag.c ${SOS_PSHEAP_SRC})
     target_include_directories(test_lua_mem_arena PRIVATE ${SOS_ROOT}/src ${SOS_ROOT}/lib/tlsf)
@@ -2093,7 +2105,7 @@ if (EXISTS ${LUA_ROOT}/lua.h)
         ${SOS_ROOT}/src/script/script_core1.c
         ${SOS_ROOT}/src/script/script_codec.c ${SOS_ROOT}/src/script/script_http_ask.c
         ${SOS_ROOT}/src/script/script_mail_ask.c
-        ${SOS_ROOT}/src/script/script_info.c ${SOS_ROOT}/src/script/script_opts.c
+        ${SOS_ROOT}/src/script/script_info.c ${SOS_ROOT}/src/script/script_opts.c ${SOS_ROOT}/src/script/script_mem.c
         ${SOS_ROOT}/src/time/tzrule.c ${SOS_ROOT}/src/time/timeconv.c
         ${SOS_ROOT}/src/core/core1_mem.c ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/lib/tlsf/tlsf.c)
     target_include_directories(test_lua_core1 PRIVATE ${LUA_CORE1_INCLUDE}
@@ -2939,7 +2951,7 @@ if (TARGET lua_host)                                # sos.json.decode: what HTTP
     if (TARGET wolfcrypt_host)
         # Core 0's side of a script, against a core 1 that writes anything (tests/lua_service).
         set(LUA_SERVICE_SRC ${SOS_ROOT}/src/script/script_host.c ${SOS_ROOT}/src/script/script_held.c
-            ${SOS_ROOT}/src/script/script_hash.c ${SOS_ROOT}/src/script/script_http_ask.c ${SOS_ROOT}/src/lua/lua_mem.c
+            ${SOS_ROOT}/src/script/script_hash.c ${SOS_ROOT}/src/script/script_http_ask.c ${SOS_ROOT}/src/lua/lua_mem.c ${SOS_ROOT}/src/script/script_mem.c
             ${SOS_ROOT}/src/lua/lua_lang.c ${SOS_ROOT}/src/script/script_opts.c ${SOS_ROOT}/src/script/script_rights.c
             ${SOS_ROOT}/src/script/script_mail_ask.c
             ${SOS_ROOT}/src/script/script_screen_view.c ${SOS_ROOT}/src/edit/screen.c ${SOS_ROOT}/src/core/core1_mem.c
@@ -3376,7 +3388,9 @@ endforeach()
 # seeds; --seeds, --from and --steps for longer runs by hand.
 add_executable(test_fs_diff test_fs_diff.c ${FS_EXT4_TEST_SOURCES} ${SOS_ROOT}/src/fs/fs_mem.c)
 target_include_directories(test_fs_diff PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${SOS_ROOT}/src)
-target_compile_definitions(test_fs_diff PRIVATE FS_MEM_ENTRIES=1024)
+# FS_MEM_CHECK_INDEX: fs_mem.c's index of names is held to a scan of every entry at each lookup,
+# over this test's random sequences of makes, removals and renames.
+target_compile_definitions(test_fs_diff PRIVATE FS_MEM_ENTRIES=1024 FS_MEM_CHECK_INDEX=1)
 target_link_libraries(test_fs_diff PRIVATE sos_ext4_host)
 add_test(NAME fs_diff COMMAND test_fs_diff)
 # The users alone: no root to pass every rights test (docs/design/permissions.md §3).
@@ -3623,9 +3637,17 @@ sos_ext4_twin(test_mail_save)
 if (TARGET test_mail_outbox)
     sos_ext4_twin(test_mail_outbox)
 endif()
-sos_ext4_twin(test_mail_change)
+# The case that cuts every change at every step and stops the sync after it at every point
+# (425 rounds, about 33 s) is a sweep beside the rest (about 12 s).
+sos_ext4_twin(test_mail_change NO_TEST)
+sos_split_test(mail_change_ext4 test_mail_change_ext4
+    every_stop=every_change_of_many_cut_then_a_stopped_sync_then_a_complete_one)
 sos_ext4_twin(test_mailbox)
-sos_ext4_twin(test_mail_reader)
+# The listing of a folder of 300 stopped at every pass, five ways (60 rounds, about 33 s): a sweep
+# beside the rest (about 40 s).
+sos_ext4_twin(test_mail_reader NO_TEST)
+sos_split_test(mail_reader_ext4 test_mail_reader_ext4
+    every_pass=a_limit_stopped_at_any_pass_shows_every_message)
 if (TARGET test_mail_cmd)
     sos_ext4_twin(test_mail_cmd)
 endif()
@@ -3722,4 +3744,5 @@ endif()
 # are the longest suites over ext4 without their sweeps.
 sos_sweep("^ext4_cuts_4k_" "^ext4_journal_nomem$" "^fs_ext4_cuts_staged_"
     "^fs_ext4_cuts_(appends|rewrites|soak)" "^mail_sync_ext4_cuts_" "^stage_ext4_replace_cuts$"
-    "^fs_ext4$" "^mail_sync_ext4$" "^stage_ext4$")
+    "^fs_ext4$" "^mail_sync_ext4$" "^stage_ext4$"
+    "^mail_change_ext4_every_stop$" "^mail_reader_ext4_every_pass$")

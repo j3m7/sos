@@ -316,7 +316,7 @@ second trusted key (`ssh -i <other key> $B`); skip them if you have only one.
     `d1` and `d2`, and `dmesg` has a line saying there was no room to detach.
 19. **[host]** `ssh $B`, then `attach d1`, then `mem`
     You should see: `attach d1` works as in step 12, and `attach` alone also lists `d2`. `mem`
-    has a `shell` line: about 4.5 KB for each login plus 4 KB for each detached shell. Ctrl-C,
+    has a `shell` line: about 3.5 KB for each login plus 4 KB for each detached shell. Ctrl-C,
     then `attach d2`, Ctrl-C, and `logout`: `mem` on the console then shows the `shell` line at 0.
 20. **[ssh]** `lua -e 'print(sos.ssh.status().detached)'`
     You should see: the number of detached shells (0 or more).

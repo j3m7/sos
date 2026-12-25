@@ -196,8 +196,9 @@ default:
 | `SOS_FEATURE_WIREGUARD` | the WireGuard tunnel, `wg` ([design/wireguard.md](design/wireguard.md)) |
 | `SOS_FEATURE_IRC` | the IRC client, `irc` ([design/irc.md](design/irc.md)) |
 
-One more is off by default, and only for the Pico Plus 2 W: `SOS_FEATURE_NATIVE`, programs compiled from
-C, `native` ([design/native.md](design/native.md) §12).
+Two more are off by default, and only for the Pico Plus 2 W: `SOS_FEATURE_NATIVE`, programs compiled from
+C, `native` ([design/native.md](design/native.md) §12), and `SOS_FEATURE_PYTHON`, Python scripts,
+`python` ([design/micropython.md](design/micropython.md) §7), which also needs `SOS_FEATURE_LUA`.
 
 Everything else is always built: the security core (root secret, sealed configuration, console
 password, health checks, watchdog), the network (Wi-Fi, TLS, HTTP, NTS, SSH), the SD card's file

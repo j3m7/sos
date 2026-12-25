@@ -73,6 +73,7 @@ struct sshc {
     char pw[SSHC_PASSWORD_MAX + 1];
     const char *login;
     bool eof_in, eof_wanted, eof_sent;
+    uint64_t data_us;               // when the session's data last came or went
     bool size_due, redraw;          // the terminal's size is still to be sent
     unsigned cols, rows;
     char algos[KNOWN_ALGOS_MAX];    // wolfSSH keeps the pointer, not the list
@@ -403,7 +404,7 @@ static void handshake(sshc_t *c) {
     if (ret == WS_SUCCESS) {
         c->state = SSHC_READY;
         c->deadline_us = 0;
-        c->sent_us = time_us_64();
+        c->sent_us = c->data_us = time_us_64();
         return;
     }
     int err = cause(c, ret);
@@ -571,14 +572,17 @@ size_t sshc_read(sshc_t *c, void *buf, size_t len, bool *err_out) {
         int n = wolfSSH_extended_data_read(c->ssh, buf, (word32)len);
         if (n > 0) {
             *err_out = true;
+            c->data_us = time_us_64();
             return (size_t)n;
         }
         // Once the output has ended, stream_read() says only that: the exit status and the close
         // come through the worker, as a new exchange of keys does.
         int ret = c->eof_in ? wolfSSH_worker(c->ssh, NULL)
                             : wolfSSH_stream_read(c->ssh, buf, (word32)len);
-        if (ret > 0)
+        if (ret > 0) {
+            c->data_us = time_us_64();
             return (size_t)ret;
+        }
         if (!c->eof_in && cause(c, ret) == WS_REKEYING)
             ret = wolfSSH_worker(c->ssh, NULL);
         if (!event(c, ret))
@@ -587,9 +591,22 @@ size_t sshc_read(sshc_t *c, void *buf, size_t len, bool *err_out) {
     return 0;
 }
 
+// What the server may still send before something is read.
+static size_t window_left(const sshc_t *c) {
+    return c->ssh->channelList ? c->ssh->channelList->windowSz : 0;
+}
+
 void sshc_pump(sshc_t *c) {
+    // The window tells that data came: the worker's answer is another during an exchange of keys.
+    size_t left = window_left(c);
     while (c->state == SSHC_READY && event(c, wolfSSH_worker(c->ssh, NULL))) {
     }
+    if (window_left(c) < left)
+        c->data_us = time_us_64();
+}
+
+uint64_t sshc_quiet_us(const sshc_t *c) {
+    return window_left(c) ? c->data_us : 0;
 }
 
 size_t sshc_read_err(sshc_t *c, void *buf, size_t len) {
@@ -607,8 +624,10 @@ size_t sshc_write(sshc_t *c, const void *buf, size_t len) {
             return 0;
     }
     int ret = wolfSSH_stream_send(c->ssh, (byte *)(uintptr_t)buf, (word32)len);
-    if (ret > 0)
+    if (ret > 0) {
+        c->data_us = time_us_64();
         return (size_t)ret;
+    }
     event(c, ret);
     return 0;
 }

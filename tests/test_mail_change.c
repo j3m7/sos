@@ -1064,7 +1064,9 @@ TEST(a_change_goes_as_its_cred) {
     CHECK(fs_stat(&FS_SYSTEM, to, &fi) == FS_NOENT);                           // removed as the console
 }
 
-int main(void) {
+int main(int argc, char **argv) {
+    if (test_args(argc, argv))
+        return 2;
     fake_imap_init(&srv);
     RUN(a_change_without_room_for_the_state_is_refused);
     RUN(a_flag_change_is_pushed);
@@ -1107,6 +1109,8 @@ int main(void) {
     RUN(a_change_goes_as_its_cred);
     fake_imap_free(&srv);
     free(y);
+    if (test_unknown_names())
+        return 2;
     printf("%d checks, %d failed\n", test_checks, test_failures);
     return test_failures ? 1 : 0;
 }

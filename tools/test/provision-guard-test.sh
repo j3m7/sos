@@ -17,6 +17,11 @@ prov=$root/tools/provision.sh
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 failed=0
+# Each run of provision.sh builds the tool that makes the settings: the first run's is kept and
+# given to the later ones, which ask for it with the same command (cc-once.sh).
+mkdir "$tmp/cc"
+ln -s "$root/tools/test/cc-once.sh" "$tmp/cc-once"     # HOSTCC is words: no space in its path
+export SOS_TEST_CC=${HOSTCC:-cc} SOS_TEST_CC_KEPT=$tmp/cc HOSTCC=$tmp/cc-once
 bench=CCCCCCCCCCCCCCCC         # the shared board, "bench"
 other=AAAAAAAAAAAAAAAA
 
@@ -184,7 +189,7 @@ real() {        # real <expected status> <picotool's commands> <text> <descripti
     echo "${state:-0009}" > "$tmp/usb-late/1-4/idProduct"
     echo "$plus" > "$tmp/usb-late/1-4/serial"
     out=$(env PATH="$tmp/bin:$PATH" "$T" SOS_USB_DEVICES="$tmp/usb-late" SOS_FLASH_BOOTSEL_WAIT=2 \
-          "$@" timeout 120 "$prov" -w "$tmp/work" -s $plus "$tmp/provision.conf" 2>&1 < /dev/null) ||
+          SOS_FLASH_BOOTSEL_SETTLE=0 "$@" timeout 120 "$prov" -w "$tmp/work" -s $plus "$tmp/provision.conf" 2>&1 < /dev/null) ||
         status=$?
     n=$(grep -c "^load -v --ignore-partitions .*/settings.uf2 -t uf2 -f --ser $plus\$" "$tmp/calls")
     got=$(cut -d' ' -f1 "$tmp/calls" | xargs)
@@ -201,8 +206,15 @@ state=000f real 1 "load reboot" "was written to board $plus, but it couldn't be 
     FAKE_REBOOT_STATUS=3
 real 0 "load load reboot" "provisioned board $plus" "a late board" FAKE_LATE=1 FAKE_STATUS=249 FAKE_SHOWS=1
 real 0 "load load reboot" "loading once more" "status 0 without a load" FAKE_LATE=1 FAKE_STATUS=0 FAKE_SHOWS=1
-real 1 "load" "Nothing was written" "status 0 without a load, and never there" FAKE_LATE=1 FAKE_STATUS=0
+real 1 "load" "Nothing was written" "status 0 without a load, and never there" FAKE_LATE=1 FAKE_STATUS=0 \
+    SOS_FLASH_BOOTSEL_WAIT=1
 real 7 "load" "Loading into" "a load that failed half way" FAKE_LOAD_STATUS=7 FAKE_SHOWS=1
+
+# cc-once.sh at work: the runs above asked for one tool, with one command.
+if [[ $(wc -l < "$tmp/cc/built") -ne 1 ]]; then
+    echo "FAIL: the tool was compiled $(wc -l < "$tmp/cc/built") times, not once"
+    failed=$((failed + 1))
+fi
 
 if [[ $failed -eq 0 ]]; then
     echo "provision guard: all checks passed"

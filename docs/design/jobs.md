@@ -84,9 +84,11 @@ typedef struct {
 
 How the table is held (settled when building phase 1, 2026-12-02): today's `job`, `job_arg`,
 `key`, the question fields, `pipe` and `chain` **stay in `shell_t` as the context of the job that
-runs now**. `shell_t` keeps `bg[SHELL_JOBS_MAX - 1]`, the background entries (the struct above
+runs now**. `shell_t` keeps `jobs.tab[SHELL_JOBS_MAX - 1]`, the background entries (the struct above
 without `foreground`: the foreground is `shell_t`'s own fields), and `cur`, the entry being
-stepped now. Around a background job's step its context is swapped in and the foreground's set
+stepped now. An entry is allocated when a line goes to the background and released with its notice
+or by `fg` (#1459: 352 B each, which every shell held three of); without the memory for one, `&`
+starts nothing and says so, and Ctrl-Z leaves the job in the foreground. Around a background job's step its context is swapped in and the foreground's set
 aside, then swapped back (a pipeline's stages point at their pipeline, so `pipe_move()` moves one
 and re-points them). Inside a step every existing call (`shell_run_job()`, `shell_ask()`,
 `shell_job_failed()`, `shell_write_space()`, `pipe_*`) keeps its meaning, and the 42 tests of the
@@ -268,13 +270,13 @@ job's capture never happens: `page_now()` only applies to the foreground.
   after a move: ^Z on a foreground `tar` left the shell as the holder for the next foreground
   line, and `fg` freed an entry that a new `&` line could take, #719.)
 - TLS admission (`tls_admit`) already counts connections and heap across everything; unchanged.
-- Heap per background job: its own argument (unchanged) plus its ring while output is held, up
+- Heap per background job: its entry (352 B, #1459), its own argument (unchanged) and its ring while output is held, up
   to 4 KB, all rings together at most 16 KB (§3.2). The ring allocation goes through the
   reserve check (`HEAP_RESERVE`, #541) as the pager's capture does; a ring that can't grow
   keeps the newest output it has room for and the replay says how much was lost, never the job.
-- Memory in `shell_t`: 3 background entries (the question state, the pipeline of 116 bytes,
-  ~100 B of the rest); the costing on #652 measured ~800 B per shell, static for the console,
-  heap for SSH shells. No background job gets a `shell_t` of its own.
+- Memory in `shell_t`: 3 pointers to background entries (each entry the question state, the
+  pipeline and the rest); until #1459 the entries themselves, about 1 KB in every shell. No
+  background job gets a `shell_t` of its own.
 - Phase 1 takes the `bigjob` owner change early: a background `tar` and a foreground `fetch` in
   the same shell would otherwise share the shell as owner and both run. Callers pass
   `shell_job_owner(sh)`; the line identity and the message wording ("job %n") came in phase 4.

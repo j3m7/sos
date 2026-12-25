@@ -216,11 +216,81 @@ static bool is_sep(char c) {
     return c == '/';
 }
 
+// The index of names. find() is asked for every name of every path, and node_new() for a free
+// entry: a scan of all FS_MEM_ENTRIES for each made a suite with a large card (tar's 16,500
+// entries) spend nearly all its time here. So the entries in use hang in chains by a hash of
+// their directory and name (idx_head[] and idx_next[] hold an entry's index + 1, 0 for none), and
+// free_from is an index below which no entry is free. Nothing a caller can see changes: find()
+// gives the lowest entry of that name in that directory and node_new() takes the lowest free
+// entry, as the scans did, and a listing still goes by position in nodes[]. Whoever changes an
+// entry's name or directory takes it out of the index first (idx_del()) and puts it back after
+// (idx_add()). With FS_MEM_CHECK_INDEX defined (test_fs_diff's build), both ask the scans too,
+// and a different answer stops the run.
+#define IDX_BUCKETS (FS_MEM_ENTRIES < 64 ? 64 : FS_MEM_ENTRIES)
+static int idx_head[IDX_BUCKETS], idx_next[FS_MEM_ENTRIES];
+static int free_from;
+
+static unsigned idx_hash(int dir, const char *name) {
+    uint32_t h = 2166136261u ^ (uint32_t)dir;                   // FNV-1a
+    for (const unsigned char *p = (const unsigned char *)name; *p; p++)
+        h = (h ^ *p) * 16777619u;
+    return h % IDX_BUCKETS;
+}
+
+static void idx_add(int i) {
+    if (i < 0 || i >= FS_MEM_ENTRIES)
+        return;
+    unsigned b = idx_hash(nodes[i].parent, nodes[i].name);
+    idx_next[i] = idx_head[b];
+    idx_head[b] = i + 1;
+}
+
+// A chain longer than the entries there are doesn't end: an entry was put in twice.
+static void idx_step(int *steps) {
+    if (++*steps > FS_MEM_ENTRIES) {
+        fprintf(stderr, "fs_mem: the index of names is broken: a chain without an end\n");
+        abort();
+    }
+}
+
+static void idx_del(int i) {
+    int steps = 0;
+    if (i < 0 || i >= FS_MEM_ENTRIES)
+        return;
+    for (int *at = &idx_head[idx_hash(nodes[i].parent, nodes[i].name)]; *at; at = &idx_next[*at - 1]) {
+        idx_step(&steps);
+        if (*at == i + 1) {
+            *at = idx_next[i];
+            idx_next[i] = 0;
+            return;
+        }
+    }
+}
+
+#ifdef FS_MEM_CHECK_INDEX
+static void idx_differs(const char *what, int said, int scan) {
+    fprintf(stderr, "fs_mem: %s: the index says %d, a scan %d\n", what, said, scan);
+    abort();
+}
+#endif
+
 static int find(int dir, const char *name) {
-    for (int i = 0; i < FS_MEM_ENTRIES; i++)
+    int found = NONE, steps = 0;
+    for (int at = idx_head[idx_hash(dir, name)]; at; at = idx_next[at - 1]) {
+        int i = at - 1;
+        idx_step(&steps);
+        if (nodes[i].parent == dir && !strcmp(nodes[i].name, name) && (found == NONE || i < found))
+            found = i;
+    }
+#ifdef FS_MEM_CHECK_INDEX
+    int scan = NONE;
+    for (int i = 0; i < FS_MEM_ENTRIES && scan == NONE; i++)
         if (nodes[i].used && nodes[i].parent == dir && !strcmp(nodes[i].name, name))
-            return i;
-    return NONE;
+            scan = i;
+    if (scan != found)
+        idx_differs(name, found, scan);
+#endif
+    return found;
 }
 
 typedef struct {
@@ -338,7 +408,12 @@ static void dir_changed(int dir) {
 
 // `owner`: NULL for uid and gid 0 and 0644 or 0755.
 static int node_new(int parent, const char *name, bool dir, const fs_owner_t *owner) {
-    for (int i = 0; i < FS_MEM_ENTRIES; i++) {
+#ifdef FS_MEM_CHECK_INDEX
+    for (int i = 0; i < free_from; i++)
+        if (!nodes[i].used)
+            idx_differs("a free entry", free_from, i);
+#endif
+    for (int i = free_from; i < FS_MEM_ENTRIES; i++) {
         if (nodes[i].used)
             continue;
         node_t *nd = &nodes[i];
@@ -347,9 +422,12 @@ static int node_new(int parent, const char *name, bool dir, const fs_owner_t *ow
                         .mode = owner ? owner->mode : dir ? FS_MODE_DIR : FS_MODE_FILE,
                         .uid = owner ? owner->uid : 0, .gid = owner ? owner->gid : 0 };
         strcpy(nd->name, name);
+        idx_add(i);
+        free_from = i + 1;
         dir_changed(parent);
         return i;
     }
+    free_from = FS_MEM_ENTRIES;
     return NONE;
 }
 
@@ -358,7 +436,11 @@ static void node_free(int i) {
         return;
     used_bytes -= nodes[i].size;
     free(nodes[i].data);
+    if (nodes[i].used)
+        idx_del(i);
     nodes[i] = (node_t){ 0 };
+    if (i < free_from)
+        free_from = i;
 }
 
 // The file's contents become `size` bytes long (new bytes zero), or FS_NOSPC with nothing
@@ -859,8 +941,10 @@ static fs_err_t rename_(const fs_cred_t *who, const char *from, const char *to, 
         if (nd->dir && wt.dir != ROOT && under(wt.dir, wf.node))
             return FS_INVAL;            // a directory into itself
     }
+    idx_del(wf.node);
     nd->parent = wt.dir;
     strcpy(nd->name, wt.name);
+    idx_add(wf.node);
     dir_changed(wf.dir);
     if (wt.dir != wf.dir)
         dir_changed(wt.dir);
@@ -1233,8 +1317,11 @@ fs_err_t fs_mem_force_name(const char *path, const char *name) {
     fs_err_t err = walk(NULL, path, &w);
     if (err != FS_OK)
         return err;
-    if (w.node == NONE || w.node == ROOT || strlen(name) >= sizeof(nodes[0].name))
+    // No entry (NONE) or the root (ROOT): both below 0.
+    if (w.node < 0 || w.node >= FS_MEM_ENTRIES || strlen(name) >= sizeof(nodes[0].name))
         return FS_NOENT;
+    idx_del(w.node);
     strcpy(nodes[w.node].name, name);
+    idx_add(w.node);
     return FS_OK;
 }
