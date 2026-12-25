@@ -270,9 +270,20 @@ memory for a stranger's request that grows with the directory. So they are sent 
 and a script in the page, the same few lines in every page and with no name in it, sorts the rows in
 the browser: directories first, then by name. Without scripts the list is complete and unsorted.
 
-**How it is made.** The directory is opened once and stays open; each pass of the main loop reads at
+**How it is made.** The directory is opened once and stays open. Each pass of the main loop reads at
 most 4 entries into a buffer, and none once 5 ms have gone by, and writes when the buffer has a full
-segment or the list is at its end.
+segment or the list is at its end. Measured on the boards with 1,000 files of 45-character names
+(2026-12-25); a name whose inode isn't in the cache takes a read of the card, or several, so one name
+alone can be over the 5 ms:
+
+| | a pass, mean | longest | over 10 ms | the page |
+|---|---|---|---|---|
+| Pico 2 W, 4 entries a pass | 9.0 ms | 25 ms | 58 % | 3.6 s |
+| **Pico 2 W, and 5 ms at most** | 5.9 ms | 15 ms | 4 % | 4.2 s |
+| Plus 2 W, 4 entries a pass | 3.1 ms | 22 ms | 3 % | 1.5 to 1.9 s |
+
+A directory of 100 took 0.3 s on the Pico 2 W. With two such lists of 1,000 running all the time, the
+median echo of typing over SSH went from 19.5 to 24.2 ms there.
 
 **Memory.** The buffer is a segment and the longest line (a 255-byte name, 3 bytes for each in the link
 and up to 6 shown): 4.2 KB, with the directory's handle and the entry last read (288 bytes) about
