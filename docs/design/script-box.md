@@ -1,8 +1,9 @@
 # Lua and Python without privilege on the Plus 2 W: design note
 
-Status (2026-12-25): a plan, written before any code for main; nothing of it is built. The
-user's decisions are in §1. A throwaway prototype ran on a Pico Plus 2 W the same day; its
-figures are in §2 and what it did not show is in §12. Input to
+Status (2026-12-25): steps 0 to 3 of §10 are built; Python runs so in test builds of the Plus 2 W,
+Lua not yet, and no normal build has any of it. The user's decisions are in §1. A throwaway
+prototype ran on a Pico Plus 2 W the same day, before any code for main; its figures are in §2
+and what it did not show is in §12. Input to
 #415 (the Lua security model). It builds on [lua-arena.md](lua-arena.md) (a script's own memory,
 the contained fault, the hard stop) and on [native.md](native.md) §4 (the box for native
 programs), and replaces lua-arena.md §5.5's write guard.
@@ -110,7 +111,7 @@ Each item either moves or stops being believed:
 
 | The runner's static | What happens to it |
 |---|---|
-| the tick's record (`core1_tick.c`), from which the handler sets the alarm | moves to `.core1_priv` (step 2, done; while scripts run with privilege the write guard leaves that part writable with the statics); the sleep is a call (step 3) |
+| the tick's record (`core1_tick.c`), from which the handler sets the alarm | moves to `.core1_priv` (step 2, done; while scripts run with privilege the write guard leaves that part writable with the statics); the sleep is a call (step 3, done) |
 | the heartbeat and what the task waits for (`core1_pulse`) | stays writable, since the interpreter writes it. Core 0 believes "waiting for a line" only while it has a line open for that script itself, and nothing a script writes holds back the limit of 60 s for a stop (step 2, done: below) |
 | the record a panic leaves before it traps (`fault.c`) | stays writable. Core 0 prints one of its words as a number and follows the other only if it points into the image, as today |
 | the wake bits (`loopwake.c`) | stay writable: a false wake costs one pass of the main loop |
@@ -132,9 +133,47 @@ not cut off by its owner's Ctrl-C, since core 0 can't tell whether the line befo
 ended: the word for that is the script's too. It holds core 1 and its own memory for as
 long as its user stays at the prompt, as an honest prompt left open does. Leaving the
 prompt, the session ending, or anybody's `core1 stop` closes that, and the limits run. The
-way to close it, in step 3 or 4: the wait for a line becomes a call like the sleep. The
+way to close it, in step 4 (Python has no prompt): the wait for a line becomes a call like the sleep. The
 privileged side marks "in the line wait" in `.core1_priv`, waits for core 0's words itself,
 and takes the mark away before it returns; core 0 then goes by that mark, not the heartbeat.
+
+As built (step 3), in `core/core1_user.[ch]`: a kind says that its entry can run without
+privilege (`core1_kind_t.user`; Python's does, Lua's not until step 4), and core 0 decides at
+each start. In test builds of the Plus 2 W it does, with a switch back for timing (`core1 user
+on|off`, on at boot); no other build has the code. The runner then takes core 1's stack as 32 KB
+for the task and 4 KB above it for itself and the handlers, with the main stack's limit at the
+border, so that going too deep there is a fault and not a write into the task's part. Three of
+the four calls are in: the end (where the entry returns to), the clock and the sleep, by `svc
+#0` with the number in `r12`. The clock and the wait a task's code uses ask first whether they
+run without privilege (`core1_now_us()`, `core1_wait_until()`; a script's `script_now_us()`),
+since the same code runs both ways. A call with the stack pointer outside the task's stack
+part, or one the runner doesn't know, ends the task with a message, as a fault does. The sleep
+call first takes the event its own way in has set, or the wait would end at once and a
+sleeping script would spin.
+
+What is cleared before the entry: the block when core 0 takes it, before it is laid out; the
+arena by the runner on core 1, 0.19 s for 2 MB; the stack part by the runner's paint; each
+kind's statics by its client; the panic's record and Python's error number with them. The
+heartbeat's counters and the wake bits are not: they count what the firmware did, and hold
+nothing of a user's.
+
+A fault of the task is reported as before, with one difference in words: a read can fault now,
+so the message says "address" where the write guard's said "write to". It still counts as a
+fault of the firmware's C code in the `core1` health check, which a native program's doesn't.
+
+Measured on a Pico Plus 2 W with a test image (2026-12-25, one run, three rounds each way with
+the switch): a Python benchmark's computing cases (integers, calls, floats, `math`, strings,
+lists, a sort, allocation) are within 1.5 % of each other with and without privilege, with the
+same results; so are files, a request to core 0, a hash, sleeping and printing, within 2 %. A
+read of the clock is the one thing that costs: 7 µs more each (20,000 reads took 296 ms, 148 ms
+with privilege), the price of the call. A start takes 0.19 s longer with the default arena of
+2 MB (0.24 s against 0.045 s for `python -e pass`), 0.39 s longer with 4 MB, and nothing
+measurable with the arena in SRAM (`-s`): all of it is the clearing, by decision 2. The runner
+and the handlers used 448 of the 4096 bytes of their part of the stack; that is without a tick,
+so the size stays until step 4 has measured one. Text made from doubles and `math`'s results
+print the same both ways. 62 small programs ran in the box, the native box's attempts to get
+out among them (`core1 user list`): each ended only its task, the board did not reset, and a
+script, Lua and the C compiler ran after them.
 
 **Where the code being the image makes a difference** to native.md §4:
 
@@ -235,6 +274,12 @@ for them later.
   core 1 clears it by itself is not verified, and nothing depends on it.
 - **After a script**, what it left in the coprocessor is read by nobody: the other kinds of
   task are the firmware's own.
+
+As built (step 3): `box_switch_init(true)` opens coprocessor 4 and clears it; native programs
+pass false. The check after every Plus 2 W link is `cmake/core1-doubles.cmake`: the objects of
+the runner, the switch, the tick, the fault handler, the MPU's code, the wake, and the SDK's
+launch and flash pause must call none of the compiler's double routines. It reads whole
+objects, so it also holds core 0's code in those files to the rule.
 
 ## 6. What changes for scripts and apps
 
@@ -373,8 +418,12 @@ Each is a PR of its own. No step needs a soak; the board runs are short.
   would hide the first one's message), the tick's alarm number (from the sleep, which
   becomes a call), and the allocator's own statics behind the wrapped `malloc`. The task's
   kind, which every `errno` of Python's reads, was one more and is marked now.
-- The size of the privileged part of the stack with a fault inside a tick.
-- Only a benchmark and the fault tests ran: not the prompt (`lua` with no file), a script in
+- The size of the privileged part of the stack with a fault inside a tick. Without a tick
+  (step 3) it is 448 of 4096 bytes.
+- Step 3 ran Python's cases once, on one board, with short scripts: no long run, no script in
+  the background, no two logins running scripts in turn, no Python app. Nothing of Lua runs
+  without privilege yet.
+- Of the prototype, only a benchmark and the fault tests ran: not the prompt (`lua` with no file), a script in
   the background, timers, `sos.http`, `sos.mail`, the screen, or any app.
 - Python's file case failed for a reason of the test's own, so its file speed is not measured.
 - An arena of 1 MB or of 8 MB was not timed; the 1 MB figure is from the rate.
