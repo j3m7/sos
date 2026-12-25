@@ -1,35 +1,35 @@
 # Lua and Python without privilege on the Plus 2 W: design note
 
-Status (2026-12-25): a plan, written before any code for main. A throwaway prototype ran on a
-Pico Plus 2 W the same day; its figures are in §2 and what it did not show is in §12. Input to
+Status (2026-12-25): a plan, written before any code for main; nothing of it is built. The
+user's decisions are in §1. A throwaway prototype ran on a Pico Plus 2 W the same day; its
+figures are in §2 and what it did not show is in §12. Input to
 #415 (the Lua security model). It builds on [lua-arena.md](lua-arena.md) (a script's own memory,
 the contained fault, the hard stop) and on [native.md](native.md) §4 (the box for native
 programs), and replaces lua-arena.md §5.5's write guard.
 
-## 1. Decisions for the user
+## 1. Decisions (the user, 2026-12-25)
 
-Each has a recommendation; none is taken.
+All six are answered; nothing is open. None of them is a yes to building: that is asked
+separately.
 
-1. **Is it the only way a script runs on the Plus 2 W?** *Decided 2026-12-25:* yes, for Lua
-   and Python, with a switch back to the privileged way in test builds only, to time both
-   ways. A switch in a release build would be a way out. The plan's timing, not part of the
-   answer: it becomes so with step 5 of §10, once the test builds have run quiet.
-2. **The start costs 0.1 s for each MB of arena**, because the memory is cleared before the
-   script gets it (§6): 0.19 s more at the default of 2 MB, 1 ms with `-s`. Recommended: accept
-   it for the first build. A script that wants a quick start asks for a small arena. Clearing
-   memory only as it is first used would make the cost follow use; it is not designed here (§6).
-3. **The stack.** Core 1's 32 KB must also hold the privileged side now. Recommended: the script
-   keeps its 32 KB and the block grows by the privileged part, 2 to 4 KB of heap while a script
-   runs (the size is measured in step 3). The other way, 28 KB for the script, is what the
-   prototype ran, and it would need Lua's nesting limit of 20 checked again.
-4. **The double coprocessor stays open to scripts.** Recommended: yes (§5). It is 2 to 7 times
-   faster than doubles in software, and the rule it needs is small.
-5. **The Pico 2 W stays without it.** Recommended: yes, as decided on 2026-12-19 for the arena
-   (§9). The limits of decision 6 would apply to both boards, since core 0 applies them.
-6. **Limits on what a script may ask for** (its starter's files, the network, mail) are not in
-   this note. §8 lists what is checked today. Whether some scripts run with less than their
-   starter may do (no network, one directory, budgets) is #415's question; recommended: decide
-   it after the memory is closed, as a note of its own.
+1. **It is the only way a script runs on the Plus 2 W**, for Lua and Python, with a switch
+   back to the privileged way in test builds only, to time both ways. A switch in a release
+   build would be a way out. The plan's timing, not part of the answer: it becomes so with
+   step 5 of §10, once the test builds have run quiet.
+2. **The slower start is accepted for the first version.** It costs 0.1 s for each MB of
+   arena, because the memory is cleared before the script gets it (§6): 0.19 s more at the
+   default of 2 MB, 1 ms with `-s`. A script that wants a quick start asks for a small arena.
+   Clearing memory only as it is first used would make the cost follow use; it is not
+   designed here (§6).
+3. **The stack is made bigger.** The script keeps its 32 KB, and core 1's block grows by the
+   privileged part, 2 to 4 KB of heap while a script runs; the size is measured in step 3.
+   The prototype's way, 28 KB for the script, is not taken.
+4. **The double coprocessor stays open to scripts** (§5).
+5. **The Pico 2 W stays without it** (§9), as decided on 2026-12-19 for the arena.
+6. **Limits on what a script may ask for are a later decision.** For now a script has all
+   the rights of the user who started it, as today (§8). Whether some scripts run with less
+   (no network, one directory, budgets) gets a note of its own, with no date; it is #415's
+   question.
 
 ## 2. What was measured
 
@@ -213,7 +213,7 @@ for them later.
   wanted.
 - **Core 1 is reset after every script**, not 30 s after the last. The start after it costs
   nothing that could be measured; that was measured for `-s` only. Its stack is freed at once.
-- **The stack:** decision 3.
+- **The stack:** as today for the script, 32 KB (decision 3).
 - **Speed:** a clock read costs 1.8 µs more. Nothing else moved.
 - **Nothing else** is meant to change: the same `sos` functions, the same limits on memory,
   the same messages for a fault. What was not run under it is in §12.
@@ -263,7 +263,7 @@ are shown as dots before they are sent; a pipe or a file gets the bytes as writt
 background only printable text is kept. A screen (`sos.screen`) draws through the editor's own
 cells, which show such characters as `?`.
 
-**What nothing limits today**, and decision 6 is about:
+**What nothing limits today**, and stays so by decision 6 until a note of its own:
 
 - The right to run scripts is tested once, at the start. After it, the network is open to any
   script: no switch per script, no list of hosts, and the firewall looks at incoming packets
@@ -289,8 +289,8 @@ firmware.
 - **Dropping the privilege without a block of its own** would close the peripherals and the
   flash to a script, but leave core 0's heap writable, and core 0 can then be made to do the
   rest. Not a boundary, so not worth building.
-- **What can be had** is everything core 0 does: the checks of §8, and any limit decision 6
-  brings.
+- **What can be had** is everything core 0 does: the checks of §8, and any limit the later
+  note of decision 6 brings.
 
 ## 10. Steps
 
