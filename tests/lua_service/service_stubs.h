@@ -15,6 +15,7 @@
 
 extern shell_t stub_sh;
 extern bool stub_piped_in, stub_piped_out;
+extern bool stub_failed;                // shell_job_failed() was called
 extern uint8_t stub_http_step;          // what an HTTP request does next
 extern int stub_room;                   // shell_write_space()
 extern uint32_t stub_card;              // the card's number: another one is a changed card
