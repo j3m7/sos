@@ -170,7 +170,7 @@ static void summary(shell_t *sh, ping_run_t *r) {
 static const char *send_error(err_t err) {
     switch (err) {
     case ERR_RTE:
-        return "no route (Wi-Fi down?)";
+        return "no route (see 'route')";
     case ERR_MEM:
     case ERR_BUF:
         return "out of memory";
