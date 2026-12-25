@@ -15,7 +15,9 @@
 static uint alarm_no;
 static void (*tick_fn)(void);
 
-CORE1_STATIC static core1_tick_t tick;
+// Privileged code's own: the handler sets the alarm from it, so a task without privilege must not
+// be able to write it (docs/design/script-box.md §3).
+CORE1_PRIV static core1_tick_t tick;
 
 static uint irq_no(void) {
     return timer_hardware_alarm_get_irq_num(timer_hw, alarm_no);
