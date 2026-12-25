@@ -27,7 +27,7 @@
 #include "files/path.h"
 #include "files/stage.h"
 #include "fs/fs.h"
-#include "native/box_chip.h"
+#include "core/core1_box_chip.h"
 #include "native/run.h"
 #include "script/script_opts.h"
 #include "script/script_rights.h"

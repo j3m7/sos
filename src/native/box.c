@@ -9,17 +9,16 @@
 #include <stdio.h>
 #include <string.h>
 
-#include "hardware/structs/sau.h"
 #include "hardware/sync.h"
 #include "pico/multicore.h"
 #include "pico/time.h"
 
 #include "core/core1.h"
+#include "core/core1_box.h"
+#include "core/core1_box_chip.h"
 #include "core/fault.h"
 #include "native/box_check.h"
-#include "native/box_chip.h"
 #include "native/box_progs.h"
-#include "native/box_switch.h"
 
 #define ARENA    (64 * 1024u)
 #define STACK    (4 * 1024u)            // the program's, at the end of its data
@@ -67,28 +66,9 @@ static uint32_t out_put(box_t *b, const char *s, uint32_t n) {
     return n;
 }
 
-// Core 1's own attribution unit: on, everything Secure but the boot ROM, as the ROM leaves it. Then
-// Non-secure code reaches neither SRAM nor flash nor PSRAM.
-static bool sau_ok(box_t *b) {
-    uint32_t ctrl = sau_hw->ctrl, regions = 0;
-    bool ok = !(ctrl & M33_SAU_CTRL_ALLNS_BITS);
-    for (uint32_t i = 0; i < (sau_hw->type & 0xff); i++) {
-        sau_hw->rnr = i;
-        __dsb();
-        uint32_t limit = sau_hw->rlar;
-        if (!(limit & M33_SAU_RLAR_ENABLE_BITS))
-            continue;
-        regions |= 1u << i;
-        if ((limit | 31) > 0x7fff)
-            ok = false;
-    }
-    b->sau = ctrl | regions << 8;
-    return ok;
-}
-
 static void box_entry(void *arg) {
     box_t *b = arg;
-    if (!sau_ok(b)) {
+    if (!box_sau_ok(&b->sau)) {
         b->bad = "core 1's SAU lets Non-secure code out of the boot ROM: not started";
         return;
     }
@@ -112,7 +92,7 @@ static void box_entry(void *arg) {
     t = time_us_64();
     while (!b->ended) {
         box_go(&b->regs);
-        if (!box_frame(&b->mem, b->regs.psp, b->regs.exc_return)) {
+        if (!box_frame(b->mem.data, b->regs.psp, b->regs.exc_return)) {
             b->bad = "a call from a stack that isn't its own";
             break;
         }

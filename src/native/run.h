@@ -15,7 +15,7 @@
 #include "files/openfiles.h"
 #include "native/abi.h"
 #include "native/box_check.h"
-#include "native/box_switch.h"
+#include "core/core1_box.h"
 #include "native/load.h"
 
 #define NATIVE_OUT      2048u           // the output's ring

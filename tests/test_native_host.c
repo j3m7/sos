@@ -19,7 +19,7 @@
 #include "files/stage.h"
 #include "fs/fs_mem.h"
 #include "hardware/sync.h"
-#include "native/box_chip.h"
+#include "core/core1_box_chip.h"
 #include "native/native.h"
 #include "native/run.h"
 #include "pico/time.h"
