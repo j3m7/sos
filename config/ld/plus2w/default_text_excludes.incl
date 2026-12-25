@@ -146,4 +146,23 @@ sos_hot_files_start = .;
     *timeconv.c.o(.text.timeconv_to_cal .text.timeconv_to_cal.*)
 sos_hot_files_end = .;
 
+/* C's maths library goes to RAM (the next line, the SDK's). Not these files of it, which only Python uses
+ * (docs/design/micropython.md §4): 9 KB for erf(), gamma(), lgamma() and what they call. */
+*libm.a:libm_a-e_exp.o(.text .text.* .rodata .rodata.*)
+*libm.a:libm_a-e_log.o(.text .text.* .rodata .rodata.*)
+*libm.a:libm_a-er_lgamma.o(.text .text.* .rodata .rodata.*)
+*libm.a:libm_a-e_tgamma.o(.text .text.* .rodata .rodata.*)
+*libm.a:libm_a-k_cos.o(.text .text.* .rodata .rodata.*)
+*libm.a:libm_a-k_sin.o(.text .text.* .rodata .rodata.*)
+*libm.a:libm_a-math_err.o(.text .text.* .rodata .rodata.*)
+*libm.a:libm_a-s_erf.o(.text .text.* .rodata .rodata.*)
+*libm.a:libm_a-s_fabs.o(.text .text.* .rodata .rodata.*)
+*libm.a:libm_a-s_finite.o(.text .text.* .rodata .rodata.*)
+*libm.a:libm_a-s_fpclassify.o(.text .text.* .rodata .rodata.*)
+*libm.a:libm_a-s_modf.o(.text .text.* .rodata .rodata.*)
+*libm.a:libm_a-s_nearbyint.o(.text .text.* .rodata .rodata.*)
+*libm.a:libm_a-s_rint.o(.text .text.* .rodata .rodata.*)
+*libm.a:libm_a-wr_lgamma.o(.text .text.* .rodata .rodata.*)
+*libm.a:libm_a-w_tgamma.o(.text .text.* .rodata .rodata.*)
+
 *(EXCLUDE_FILE(*libgcc.a: *libm.a:) .text*)

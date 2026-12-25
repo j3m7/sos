@@ -54,6 +54,11 @@ static void write_text(void *ctx, const char *s, size_t len, bool err) {
     }
 }
 
+static uint32_t seed(void *ctx) {
+    (void)ctx;
+    return 1;
+}
+
 static py_stop_t poll(void *ctx) {
     job_t *j = ctx;
     if (++j->polls >= POLLS_MAX) {
@@ -66,8 +71,8 @@ static job_t *next;                     // the scripts' thread's: it lives on, s
 static sem_t go, done;                  // longer than a short script
 
 static void run(job_t *j) {
-    const py_ops_t ops = {write_text, poll, j};
-    py_result_t r = py_run(j->src, j->len, "f.py", j->heap, j->heap_len, STACK, &ops);
+    const py_ops_t ops = {write_text, poll, NULL, seed, j};
+    py_result_t r = py_run(&(py_script_t){"f.py", j->src, j->len, NULL, 0}, j->heap, j->heap_len, STACK, &ops, NULL);
     if (j->debug) {
         printf("[result %d, %lu polls]\n", r, j->polls);
     }

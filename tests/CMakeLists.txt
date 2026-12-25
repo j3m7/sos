@@ -54,7 +54,7 @@ if (SOS_TEST_FORTIFY)
 endif()
 # The host tests test the full build: every feature on (cmake/features.cmake,
 # docs/design/build-features.md decision 4: SOS_HAVE_<NAME> is always defined).
-foreach(f LUA MAIL HTTPD WIREGUARD IRC NATIVE)
+foreach(f LUA MAIL HTTPD WIREGUARD IRC NATIVE PYTHON)
     add_compile_definitions(SOS_HAVE_${f}=1)
 endforeach()
 # The board family (cmake/board.cmake, core/pins.h): the Pico 2 family, except for a target that
@@ -1967,6 +1967,12 @@ target_include_directories(test_py_run PRIVATE ${SOS_ROOT}/src)
 find_package(Threads REQUIRED)
 target_link_libraries(test_py_run PRIVATE micropython_host m Threads::Threads)
 add_test(NAME py_run COMMAND test_py_run)
+# src/python/py_core1.c over it: a script as a task on core 1. (The sanitizers' frames are larger.)
+add_executable(test_py_core1 test_py_core1.c ${SOS_ROOT}/src/python/py_core1.c)
+target_include_directories(test_py_core1 PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/lua_core1/include ${SOS_ROOT}/src)
+target_compile_definitions(test_py_core1 PRIVATE PY_STACK=524288)
+target_link_libraries(test_py_core1 PRIVATE micropython_host m Threads::Threads)
+add_test(NAME py_core1 COMMAND test_py_core1)
 endif()
 
 # src/lua/lua_complete.c: Tab at the Lua prompt, with a real Lua state. LUA_ROOT: as for the
@@ -2049,7 +2055,7 @@ if (EXISTS ${LUA_ROOT}/lua.h)
     add_test(NAME lua_screen COMMAND test_lua_screen)
 
     # src/lua/lua_mem.c: a script's allocator keeps the heap's reserve, and the start check (#710).
-    add_executable(test_lua_mem test_lua_mem.c ${SOS_ROOT}/src/lua/lua_mem.c
+    add_executable(test_lua_mem test_lua_mem.c ${SOS_ROOT}/src/lua/lua_mem.c ${SOS_ROOT}/src/script/script_mem.c
         ${SOS_ROOT}/src/script/script_opts.c ${SOS_ROOT}/src/core/core1_mem.c
         ${SOS_ROOT}/src/core/heaptag.c)
     target_include_directories(test_lua_mem PRIVATE ${SOS_ROOT}/src)
@@ -2057,7 +2063,7 @@ if (EXISTS ${LUA_ROOT}/lua.h)
     add_test(NAME lua_mem COMMAND test_lua_mem)
     # The same over an arena of the script's own (the Plus 2 W, docs/design/lua-arena.md), in the
     # PSRAM pool and in SRAM.
-    add_executable(test_lua_mem_arena test_lua_mem_arena.c ${SOS_ROOT}/src/lua/lua_mem.c
+    add_executable(test_lua_mem_arena test_lua_mem_arena.c ${SOS_ROOT}/src/lua/lua_mem.c ${SOS_ROOT}/src/script/script_mem.c
         ${SOS_ROOT}/src/script/script_opts.c ${SOS_ROOT}/src/core/core1_mem.c
         ${SOS_ROOT}/src/core/heaptag.c ${SOS_PSHEAP_SRC})
     target_include_directories(test_lua_mem_arena PRIVATE ${SOS_ROOT}/src ${SOS_ROOT}/lib/tlsf)
@@ -2097,7 +2103,7 @@ if (EXISTS ${LUA_ROOT}/lua.h)
         ${SOS_ROOT}/src/script/script_core1.c
         ${SOS_ROOT}/src/script/script_codec.c ${SOS_ROOT}/src/script/script_http_ask.c
         ${SOS_ROOT}/src/script/script_mail_ask.c
-        ${SOS_ROOT}/src/script/script_info.c ${SOS_ROOT}/src/script/script_opts.c
+        ${SOS_ROOT}/src/script/script_info.c ${SOS_ROOT}/src/script/script_opts.c ${SOS_ROOT}/src/script/script_mem.c
         ${SOS_ROOT}/src/time/tzrule.c ${SOS_ROOT}/src/time/timeconv.c
         ${SOS_ROOT}/src/core/core1_mem.c ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/lib/tlsf/tlsf.c)
     target_include_directories(test_lua_core1 PRIVATE ${LUA_CORE1_INCLUDE}
@@ -2943,7 +2949,7 @@ if (TARGET lua_host)                                # sos.json.decode: what HTTP
     if (TARGET wolfcrypt_host)
         # Core 0's side of a script, against a core 1 that writes anything (tests/lua_service).
         set(LUA_SERVICE_SRC ${SOS_ROOT}/src/script/script_host.c ${SOS_ROOT}/src/script/script_held.c
-            ${SOS_ROOT}/src/script/script_hash.c ${SOS_ROOT}/src/script/script_http_ask.c ${SOS_ROOT}/src/lua/lua_mem.c
+            ${SOS_ROOT}/src/script/script_hash.c ${SOS_ROOT}/src/script/script_http_ask.c ${SOS_ROOT}/src/lua/lua_mem.c ${SOS_ROOT}/src/script/script_mem.c
             ${SOS_ROOT}/src/lua/lua_lang.c ${SOS_ROOT}/src/script/script_opts.c ${SOS_ROOT}/src/script/script_rights.c
             ${SOS_ROOT}/src/script/script_mail_ask.c
             ${SOS_ROOT}/src/script/script_screen_view.c ${SOS_ROOT}/src/edit/screen.c ${SOS_ROOT}/src/core/core1_mem.c

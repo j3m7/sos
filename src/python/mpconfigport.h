@@ -16,6 +16,17 @@ typedef long mp_off_t;
 #define SSIZE_MAX INT_MAX
 #endif
 
+// Upstream's few variables go where core 1 may write (core/core1_statics.h). They are zero at each start;
+// an initial value would be lost, so `random` is seeded when it is imported.
+#if defined(PICO_ON_DEVICE) && PICO_ON_DEVICE
+#define MICROPY_PORT_STATIC __attribute__((section(".core1_statics.python")))
+#else
+#define MICROPY_PORT_STATIC
+#endif
+#define MICROPY_MODULE_BUILTIN_INIT     (1)
+#define MICROPY_PY_RANDOM_SEED_INIT_FUNC (py_seed())
+unsigned long py_seed(void);            // py_run.c
+
 #define MICROPY_CONFIG_ROM_LEVEL        (30)    // upstream's "extra features"
 
 #define MICROPY_ENABLE_COMPILER         (1)
@@ -23,7 +34,7 @@ typedef long mp_off_t;
 #define MICROPY_STACK_CHECK             (1)
 #define MICROPY_FLOAT_IMPL              (MICROPY_FLOAT_IMPL_DOUBLE)
 #define MICROPY_LONGINT_IMPL            (MICROPY_LONGINT_IMPL_MPZ)
-#define MICROPY_ALLOC_GC_STACK_SIZE     (1024)
+#define MICROPY_ALLOC_GC_STACK_SIZE     (256)   // 1 KB of SRAM; past it the collector walks the heap again
 #define MICROPY_OPT_COMPUTED_GOTO       (1)     // a faster main loop, as §10.1 was measured
 #define MICROPY_GC_STACK_ENTRY_TYPE     uint32_t        // an arena may have over 65,535 blocks
 #define MICROPY_PY_SYS_PLATFORM         "sos"

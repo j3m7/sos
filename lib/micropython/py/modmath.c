@@ -217,7 +217,12 @@ MATH_FUN_1(gamma, tgamma_func)
 MATH_FUN_1(gamma, tgamma)
 #endif
 // lgamma(x): return the natural logarithm of the gamma function of x
-MATH_FUN_1(lgamma, lgamma)
+// Changed by SOS (SOS-CHANGES.md): lgamma() stores the sign in the C library's own state.
+static mp_float_t sos_lgamma(mp_float_t x) {
+    int sign;
+    return lgamma_r(x, &sign);
+}
+MATH_FUN_1(lgamma, sos_lgamma)
 #endif
 // TODO: fsum
 

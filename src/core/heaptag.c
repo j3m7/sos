@@ -70,6 +70,7 @@ static const char *const names[HEAP_TAGS] = {
     [HEAP_EXT4] = "ext4",
     [HEAP_IRC] = "irc",
     [HEAP_NATIVE] = "native",
+    [HEAP_PYTHON] = "python",
 };
 
 // The tags whose only users are a feature's own files (CMakeLists.txt, SOS_SOURCES_<NAME>).
@@ -92,6 +93,7 @@ static const bool built[HEAP_TAGS] = {
     [HEAP_EXT4] = SOS_HAVE_FILES,       // lwext4's allocator (fs/ext4_mem_board.c)
     [HEAP_IRC] = SOS_HAVE_IRC,
     [HEAP_NATIVE] = SOS_HAVE_NATIVE,
+    [HEAP_PYTHON] = SOS_HAVE_PYTHON,
 };
 
 // `time`'s count (core/meter.h); most host tests link no meter.c.

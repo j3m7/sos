@@ -5,7 +5,6 @@
 
 #include "lua/lua_mem.h"
 
-#include <stdio.h>
 #include <string.h>
 
 #include "core/core1.h"
@@ -14,7 +13,7 @@
 #include "core/memlimit.h"
 #include "lua/lua_fp.h"
 #include "script/script_bridge.h"
-#include "script/script_opts.h"
+#include "script/script_mem.h"
 
 #if LUA_ARENA
 #include "tlsf.h"
@@ -173,20 +172,5 @@ void *lua_mem_alloc(void *ud, void *ptr, size_t osize, size_t nsize) {
 
 const char *lua_mem_start_admit(uint32_t limit, bool psram) {
     core1_mem_want_t want = lua_mem_want(limit, psram);
-    size_t most;
-    core1_mem_fit_t fit = core1_mem_fits(&want, LUA_ARENA ? 0 : LUA_START_MIN, &most);
-    if (fit == CORE1_MEM_FITS)
-        return NULL;
-    most &= ~(size_t)1023;                      // said in whole KB
-    if (most > MEMLIMIT_LUA_MAX)
-        most = MEMLIMIT_LUA_MAX;
-    if (most >= LUA_START_MIN && most < limit) {
-        static char why[96];
-        char asked[24];
-        snprintf(why, sizeof(why), "not enough free %s for a script of %s (-m %luK would fit)",
-                 fit == CORE1_MEM_NO_PSRAM ? "PSRAM" : "memory",
-                 script_opts_size_text(limit, asked, sizeof(asked)), (unsigned long)(most / 1024));
-        return why;
-    }
-    return fit == CORE1_MEM_NO_PSRAM ? SCRIPT_START_REFUSED_PSRAM : SCRIPT_START_REFUSED;
+    return script_mem_admit(&want, LUA_ARENA ? 0 : LUA_START_MIN, limit, LUA_START_MIN);
 }

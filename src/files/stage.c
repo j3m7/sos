@@ -345,8 +345,12 @@ static const stage_gate_t gates[] = {
 #if SOS_HAVE_NATIVE
     { "native", CARD_GATE_NATIVE, 0700 },
 #endif
+#if SOS_HAVE_PYTHON
+    { "python", CARD_GATE_PYTHON, 0700 },
+#endif
 };
-_Static_assert(sizeof(CARD_GATE_NATIVE) <= STAGE_WHERE_MAX, "STAGE_WHERE_MAX holds every gate");
+_Static_assert(sizeof(CARD_GATE_NATIVE) <= STAGE_WHERE_MAX && sizeof(CARD_GATE_PYTHON) <= STAGE_WHERE_MAX,
+               "STAGE_WHERE_MAX holds every gate");
 
 const stage_gate_t *stage_gates(size_t *n) {
     *n = sizeof(gates) / sizeof(gates[0]);

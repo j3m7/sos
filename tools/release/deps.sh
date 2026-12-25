@@ -94,6 +94,8 @@ sdcard_v=$(upstream "$sdcard" tag)
 sdcard_c=$(upstream "$sdcard" commit)
 lwext4_d=$(upstream "$lwext4" date)
 lwext4_c=$(upstream "$lwext4" commit)
+micropython_v=$(upstream "$root/lib/micropython" tag)
+micropython_c=$(upstream "$root/lib/micropython" commit)
 lua_c=$(commit "$lua")
 zlib_c=$(commit "$zlib")
 
@@ -105,5 +107,6 @@ echo "| wolfSSL | $wolfssl_v | $wolfssl_c |"
 echo "| wolfSSH | $wolfssh_v | $wolfssh_c |"
 echo "| SD card library (carlk3; lib/sdcard, with SOS's changes) | $sdcard_v | $sdcard_c |"
 echo "| lwext4 (lib/lwext4, with SOS's changes) | master, $lwext4_d | $lwext4_c |"
+echo "| MicroPython (lib/micropython, with SOS's changes; only with \`SOS_FEATURE_PYTHON\`, in no preset) | $micropython_v | $micropython_c |"
 echo "| Lua | $lua_major.$lua_minor.$lua_rev | $lua_c |"
 echo "| zlib | $zlib_v | $zlib_c |"

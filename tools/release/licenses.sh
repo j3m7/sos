@@ -124,6 +124,9 @@ if grep -q 'LWEXT4_XATTR_SOURCES\|ext4_xattr' "$lwext4_users"; then
     exit 1
 fi
 take "$lwext4/LICENSE" lwext4-gpl-2.0
+# MicroPython, in images with SOS_FEATURE_PYTHON only (no preset has it), and the regular expressions in it.
+take lib/micropython/LICENSE micropython-mit
+take lib/micropython/lib/re1.5/LICENSE micropython-re1.5-bsd-3-clause
 take "$zlib/LICENSE" zlib
 take src/shell/UNICODE-LICENSE.txt unicode              # the column-width table's data
 # Lua's license is the comment at the end of lua.h, from its copyright line to the comment's end.
