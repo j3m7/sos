@@ -1407,9 +1407,10 @@ walk the path again inside lwext4.
 - *Rights are not remembered as an answer.* What is kept is the directory's owner and mode, and each
   use asks them for the user who asks, in the order a walk does. That a name is missing isn't kept.
 - *Forgetting is the rule.* A call that starts a transaction or joins a group forgets them all before
-  it changes anything. Four kinds of call say that they don't, since they change no directory's name,
-  place, owner or mode: creating a file, writing one, stamping a time, and removing a file in one
-  step (a large one is moved to the removal directory first, which forgets).
+  it changes anything. Some kinds of call say that they don't, since they change no directory's name,
+  place, owner or mode: creating a file, writing one, stamping a time, removing a file in one step (a
+  large one is moved to the removal directory first, which forgets), and, since #1695, setting a
+  file's mode or owner and renaming a file to a name that is free.
 - *An unmount forgets,* and on a read-only card nothing remembered is used: a directory made in a
   group that was lost is still in the cache then, until a read empties it.
 - In the host tests every remembered answer is compared with the card's, the owner and mode too

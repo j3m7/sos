@@ -376,6 +376,15 @@ static const dir_kept_t *dirs_find(uint32_t dir, const char *name, size_t len) {
     return NULL;
 }
 
+// Whether a change to `ino`, which a directory entry of type `type` names, leaves all this as it
+// is: a file, and not on a damaged card a directory looked through under another entry.
+static bool dirs_apart(uint32_t ino, uint8_t type) {
+    for (unsigned i = 0; i < DIRS_KEPT; i++)
+        if (dirs[i].dir == ino)
+            return false;
+    return type == EXT4_DE_REG_FILE;
+}
+
 // lwext4's question before a call that doesn't join commits the open group
 // (ext4_trans_group_hook): short of heap for it, the call is refused and the group stays open.
 // From here the budget refuses nothing, as in group_commit(); the call's end takes that back.
@@ -1933,6 +1942,7 @@ static fs_err_t rename_(const fs_cred_t *who, const char *from, const char *to, 
         return FS_ROFS;
     // A plain rename joins: the file it names and the name commit together (decision 41).
     call_start();
+    call_keeps_names = dirs_apart(a.ino, a.type);
     call_hold = name_hold(b.parent, path_b + b.name, false);
     group_join(GROUP_ALLOCS, FS_EXT4_RESERVE_JOIN);
     return call_end(group_joined(ext4_frename(path_a, path_b), 0), true);
@@ -2189,6 +2199,7 @@ static fs_err_t e_set_mode(const fs_cred_t *who, const char *path, unsigned mode
     // older file is lost alone, and the file keeps its old mode (a chmod that narrows one is
     // the same risk as any group's, bounded by its age; sync, fsync or close ends it sooner).
     call_start();
+    call_keeps_names = dirs_apart(at.ino, at.type);
     group_join(GROUP_PLAIN, FS_EXT4_RESERVE_INODE);
     int r = ext4_mode_set(path_a, mode & 07777);
     return call_end(group_joined(r, 0), true);
@@ -2204,6 +2215,7 @@ static fs_err_t e_set_owner(const fs_cred_t *who, const char *path, uint16_t uid
     if (ro)
         return FS_ROFS;
     call_start();                               // joins like e_set_mode() (#1457)
+    call_keeps_names = dirs_apart(at.ino, at.type);
     group_join(GROUP_PLAIN, FS_EXT4_RESERVE_INODE);
     int r = ext4_owner_set(path_a, uid, gid);
     return call_end(group_joined(r, 0), true);
