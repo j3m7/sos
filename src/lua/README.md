@@ -49,8 +49,8 @@ meant: `--show` prints the runs, `--write` makes the file again.
 ## `lua_core1.c`: the interpreter
 
 - **Each script gets a fresh Lua state** with the safe standard libraries (base, string, table,
-  math, utf8, coroutine, package) plus `sos`. There's no `os` or `debug`, and `io` is only
-  `io.open` (`lua_file.c`).
+  math, utf8, coroutine, package) plus `sos` and `os` (`lua_os.c`). There's no `debug`, and `io` (`lua_file.c`)
+  has no `popen` or `tmpfile`.
 - **Text only:** every chunk loads as source, never bytecode, which Lua doesn't verify (a
   crafted chunk reads and writes outside the Lua stack, #476). SOS's loaders pass mode `"t"`,
   and `lua_sandbox.c` wraps the global `load` to do the same and removes `string.dump`.
@@ -87,7 +87,8 @@ meant: `--show` prints the runs, `--write` makes the file again.
     run before every instruction, in the current thread and the main one, and raise
     "interrupted" each time. A script that catches the error ends at its next instruction
     outside a `pcall`, and the main chunk is never inside one. Coroutines inherit the hook from
-    the thread that creates them, and one resumed later gets the tick's.
+    the thread that creates them, and one resumed later gets the tick's. `os.exit()` ends a
+    script the same way, with a status of its own (`leaving`).
   - **Two places Lua runs code with hooks off** are closed off. `xpcall` is wrapped, so its
     message handler is skipped while stopping: an error raised by the hook runs the handler with
     hooks off. `setmetatable` is wrapped to refuse `__gc`, since finalizers also run with hooks
@@ -214,7 +215,7 @@ both paths as the script (the layer's test), and refuses one entry (the same pat
 two names) or a directory moved into itself (`samepath_move()`, #492). `sos.copy` first asks core
 0 whether `from` and `to` are one entry (`LR_SAME`), then alternates `LR_READ` and `LR_WRITE`, 4
 KB each. `sos.http.download` writes to `<path>.part` and renames it over `path` (`LR_RENAME` with
-replace) once the body is complete. A write's chunks are marked (`LR_WRITE_FIRST`,
+replace, in one step) once the body is complete. A write's chunks are marked (`LR_WRITE_FIRST`,
 `LR_WRITE_APPEND`, then `LR_WRITE_MORE`): the host takes the card the first chunk lands on and
 refuses the rest, and a cleanup remove after a failed write (`LR_REMOVE_CLEANUP`), once the card
 changed, so a write never continues on a card put back in its place (#446; the host's file

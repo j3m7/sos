@@ -165,7 +165,8 @@ typedef enum {
     // job step as a question of that shell, and answered when the person does, so this waits as
     // long as they take. Ctrl-C at the question, `core1 stop` and the shell going answer it at
     // once with an error; so does a script with nobody to ask (in the background, in a pipe).
-    LR_INPUT,                       // data: the prompt (NUL-terminated, lua_input.h) -> result
+    LR_INPUT,                       // data: the prompt (NUL-terminated, lua_input.h), arg: 1 if it
+                                    // is what the script has printed already -> result
                                     // 1: data/len the line; 0: the end of input (Ctrl-D)
     // The script's full screen (sos.screen, script_screen.h): opened from the script's job step,
     // which becomes a view of the full-screen host while it is open; that view answers the rest.
@@ -201,9 +202,9 @@ typedef struct {
 // LR_REMOVE's offset 1: the file the last write made, removed after that write failed. Refused
 // once the card changed since the write's first chunk, like a continuation.
 #define LR_REMOVE_CLEANUP 1
-// LR_RENAME's offset: bit 0 replaces a file at `to`; LR_RENAME_FINISH, the rename that puts the
+// LR_RENAME's offset: bit 0 replaces a file at `to`, in one step; LR_RENAME_FINISH, the rename that puts the
 // last write's file (a download's .part) in place, is refused once the card changed since that
-// write's first chunk: the unlink of `to` would hit the card put in since.
+// write's first chunk: `to` would be a file on the card put in since.
 #define LR_RENAME_REPLACE 1
 #define LR_RENAME_FINISH  2
 
@@ -274,10 +275,6 @@ extern script_ans_t script_ans;
 // LR_READ result when the file or a directory on its path doesn't exist (require tries the next
 // path; any other failure, such as no SD card, stops the search).
 #define SCRIPT_REQ_NOT_FOUND (-2)
-
-// LR_RENAME result with LR_RENAME_REPLACE: the file at `to` was removed, then the rename failed.
-// Neither is at `to` now: a download keeps its .part (#519).
-#define SCRIPT_REQ_RENAME_REMOVED (-3)
 
 // LR_STAT result when the script's user may not look there.
 #define SCRIPT_REQ_REFUSED (-4)

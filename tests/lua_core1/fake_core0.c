@@ -139,7 +139,7 @@ const char *fake_core0_record(size_t *len) {
 }
 
 const char *fake_core0_wrong_name(wrong_t w) {
-    static const char *const names[] = {"nothing", "fails", "not-found", "removed", "empty",
+    static const char *const names[] = {"nothing", "fails", "not-found", "empty",
                                         "garbled", "stop", "stop-fails"};
     return names[w];
 }
@@ -585,7 +585,7 @@ static void show(void) {
     case LR_HTTP_READ: say("HTTP_READ"); break;
     case LR_HTTP_CLOSE: say("HTTP_CLOSE"); break;
     case LR_STDIN: say("STDIN %" PRIu32, script_req.offset); break;
-    case LR_INPUT: say("INPUT "); bytes(text, strlen(text)); break;
+    case LR_INPUT: say("INPUT%s ", script_req.arg ? " here" : ""); bytes(text, strlen(text)); break;
     case LR_SCREEN:
         say("SCREEN %" PRIu32, script_req.offset);
         if (script_req.offset == SCRIPT_SCREEN_KEY)
@@ -687,8 +687,6 @@ void loop_wake(uint32_t classes) {
             fails("the fake core 0 says no");
         else if (wrong == WRONG_NOT_FOUND)
             missing();
-        else if (wrong == WRONG_REMOVED)
-            fails("rename failed"), script_ans.result = SCRIPT_REQ_RENAME_REMOVED;
         else if (wrong == WRONG_STOP_FAILS)
             fails("interrupted");
         else if (wrong == WRONG_GARBLED && (script_req.type == LR_INFO || script_req.type == LR_SCAN ||

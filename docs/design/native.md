@@ -1,9 +1,11 @@
 # Native programs on core 1, up to a C compiler that compiles itself: design note
 
-Status (2026-12-24): phases 0 to 2 of §9 are done: the compiler was measured on a PC, and the box (§4)
+Status (2026-12-25): phases 0 to 2 of §9 are done: the compiler was measured on a PC, and the box (§4)
 held in its test on a board, in test builds only. **Phase 3 (§12) is under way:** programs load,
-run, print, use files, read their input, know the time and exit, in builds with `NATIVE` on (§12.7).
-Starting by name comes next. The note covers the work between the firmware and the user's goal: compiled programs as a kind of core 1
+run, print, use files, read their input, know the time, start by their name and exit, and a C compiler
+runs as one. The command `native` is in every Plus 2 W image with a card (§12); the compiler
+is a program on the card, in no image, and has not built itself on a board yet.
+The note covers the work between the firmware and the user's goal: compiled programs as a kind of core 1
 task, and in the end a C compiler on the board that compiles itself. It builds on
 [lua-arena.md](lua-arena.md) (its §13 lists what the two share) and takes the place
 [groups.md](groups.md) §5 kept for a `native` runtime. §10 has the
@@ -403,8 +405,8 @@ host like the rest of SOS.
 ## 12. Phase 3 in detail
 
 Programs written in C and built on the PC run from the card. All of it is behind a build option,
-`SOS_FEATURE_NATIVE`, off in every preset and refused for any board but the Plus 2 W, until the user
-wants it in normal images. An independent review against the code and the compiler's source is folded in.
+`SOS_FEATURE_NATIVE`: on by default for the Plus 2 W with a card (the user's decision, 2026-12-25; off in
+every preset until then), and refused for any other board. An independent review against the code and the compiler's source is folded in.
 
 ### 12.1 The loader
 
@@ -576,7 +578,7 @@ way to a DMA channel, so what was checked stays as it was.
   unbroken wait up to 60 s, and an idle prompt any time. Before it goes back into the program, the
   runner says it waits no more. One that makes no call is cut off after 1 s. The kind is boxed with a
   patience of 1 s and never says it made progress, so the runner's one way of cutting a task off does
-  it, with its check that no lock is held; `core1 box`'s direct reset isn't used. The prompt is
+  it, with its check that no lock is held (it is said and logged as any stop, not as a warning); `core1 box`'s direct reset isn't used. The prompt is
   back at once, so for that second another start is refused as "still stopping".
 - **A dropped connection** leaves the program running with its shell, as any job (ssh-detach.md).
 - **Who may stop and see it:** its starter and root, as for scripts. `user del` stops the user's program,
@@ -641,3 +643,163 @@ Nothing was reset.
 - The compiler had 10 files open at most, counted on the PC (§5); a program gets 6. To be settled with the
   compiler.
 - Whether the library copes with files that are locked while open (§12.3): PR 4 shows it.
+
+## 13. A full screen for programs
+
+Status (2026-12-25): a design; no code yet, and the code waits for the user's go. A program reads whole lines and
+prints text, so an editor, a pager or a game can't be written for it. Scripts have what those need:
+`sos.screen` ([lua.md](../lua.md), "A full screen"). Programs get the same, over the same code on core 0.
+The first program to use it is Tetris, whose rules are written and tested in `sos-native`.
+
+### 13.1 What is shared
+
+`sos.screen` came first and works, so its core 0 side is taken out of the script host, and native programs become
+its second user. A second screen for programs, with Lua moved to it later, would mean two for a while and a
+change to one that has no fault. `files/openfiles.c` is the pattern: it serves scripts and programs, and
+knows no mailbox, no core 1 and no shell of its own.
+
+| Part | Today | Then |
+|---|---|---|
+| The rows, their attributes, the queue of keys | `script_screen_view.c`, already without a script in it | shared as it is |
+| The view: the terminal's size, waiting for a key, a new size, Ctrl-C, Ctrl-L, closing | `script_host.c`, tied to its mailbox and job | shared, `edit/taskscreen.c`: takes a request, gives an answer or "not yet" |
+| The mailbox, whose job it is, what runs once the screen has closed | `script_host.c` | stays with each: `script_host.c`, `run_host.c` |
+| What the programmer sees | `lua_screen.c`: rows, attributes and keys by name | stays Lua's. C has `screen.h` in `sos-native` |
+
+What the shared view asks of its kind is a small table: is the task still there, serve its other requests,
+take its printed text (dropped and counted while the screen is open), the request that waits, its
+answer, and the job to go on with. MicroPython has no screen yet and can use the same table. Four rules for it:
+
+- **"Serve its other requests" only serves.** It never ends or frees the task: for a program that is `serve()`
+  under `poll_task()`'s conditions (loaded, no stop asked), not `poll_task()`, which frees the task
+  after a `core1 stop` whose output nobody takes. For a script it is `script_host_poll(false)`, as today.
+- **"Is it still there"** compares the run's number too, not only that there is a task. Freeing a task without
+  its shell (`finish_unseen()`) makes the view forget it, or the next program would find the screen taken.
+- **A request for the screen waits** as a read of the person's line does, and doesn't fall through to the
+  file calls. Without an open view, draw, key and close are answered at once: no step of the job would do it.
+- **A view that is closing answers nothing.** After Ctrl-C it stays until the shell's next pass.
+
+**Errors** are numbers in the shared view. `script_host.c` turns them into the sentences scripts get now.
+
+**One owner.** Core 1 runs one task, a script or a program, so there is one screen at most. One closing on a
+shell after `core1 stop` belongs to that shell until its next step, as today; the next task may open its own.
+
+### 13.2 The calls
+
+| Number | Call | Words | Answer |
+|---|---|---|---|
+| 37 | `SCREEN_OPEN` | to, bytes | 0, and the size: `uint16_t` rows, columns |
+| 38 | `SCREEN_DRAW` | from, bytes (at most 4 KB) | 0 |
+| 39 | `SCREEN_KEY` | to, bytes, how many ms at most: 0 none, 2^32 - 1 no limit | how many keys, 0 when the time is over; the size, then a `uint32_t` a key |
+| 40 | `SCREEN_CLOSE` | | 0, also when none is open |
+
+- **The order of the checks:** the span first (`EFAULT`), then its length (`EINVAL`).
+- **A draw** is what scripts send today (`script_screen.h`): a header with the cursor and "the frame is complete",
+  then rows, each with its number, its length and its text. In the text a zero byte and two more switch
+  the attributes. More than 4 KB goes in several draws, the last one with that flag. A draw longer than 4 KB is
+  refused, not cut: half a row would be no draw. After `EINVAL` or `ENOMEM` the rows before the bad one are
+  applied, and the frame isn't shown. Unknown flags in the header are refused before any row is applied, as `open` does with its own,
+  so that a program can find out what it runs on.
+- **An answer to `SCREEN_KEY`** has as many keys as there is room for, 64 at most. The others stay queued; today's
+  code always takes up to 64.
+- **It becomes a promise.** Today both ends are in one image and the format may change. The constants
+  move to a header of their own without other SOS headers, as `openfiles_abi.h` is, and from the first
+  release with these calls the format only grows. Attribute bits 12 to 15 are free, and colours 9 to 15: they are ignored,
+  so a program that uses a later one is still readable on older firmware.
+- **Key codes need numbers of their own.** Scripts are sent the values of `shell/keys.h`, an enumeration
+  that numbers itself, where a key added in the middle moves the rest. Core 1's Lua code comes from the
+  same image, so that is right for Lua and wrong for programs. The new header gives each key a fixed number, core 0
+  translates with one table for both kinds, and a key the table doesn't have isn't sent. A program
+  skips codes it doesn't know. So that no new key is lost without a word, for Lua too, a host test goes through the
+  whole enumeration, which gets an end marker: each key is in the table, or in the short list of those the
+  shell's full-screen host takes itself. Lua's names change to the new numbers in step 2, not in step 1.
+- **A new size** is a key too. The size comes with every answer to `SCREEN_KEY`, so no other call is needed.
+- **There is no "key released".** A terminal doesn't send it; a key held down repeats as the terminal repeats it.
+- **For a game's tick,** the program asks for a key with the time to its next step as the limit.
+
+**When there is no screen:**
+
+| | |
+|---|---|
+| Input or output is a pipe or a file; a line of a shell script; started with `&` | `SCREEN_OPEN` gives `ENOTTY` (25, new) |
+| A second open; reading file 0 while the screen is open, as its question would be under it | `EBUSY` |
+| No memory for it, or for a row | `ENOMEM`; for a row the screen stays open, and the rows before it are applied |
+| A draw or a key without an open screen; a draw cut short or over 4 KB; room for no key, or not for the size | `EINVAL` |
+| A shell that is detached | the calls go on: rows are kept, no key comes, and attaching draws the whole screen (ssh-detach.md §6) |
+
+### 13.3 Safety
+
+- **Checks and copies** are §12.2's. The runner checks the whole span against the program's memory and its length
+  against 4 KB, copies it into the mailbox, and only then asks core 0. The program can't reach the mailbox and
+  doesn't run meanwhile. Core 0 checks number, length and every row again. Lengths are compared with what
+  is left, never added or multiplied first.
+- **The shared code doesn't rely on that.** A script's payload lies where the script can write, also once scripts
+  are unprivileged ([#1741](https://github.com/j3m7/sos/pull/1741): their requests stay a mailbox), and at any
+  moment, also while core 0 serves the request. So the view reads each length and offset once into a variable of
+  its own, checks that and uses only that; it copies a row's text before it looks at it. What it keeps between
+  requests (the size, the time limit of a key wait, the keys not taken yet) is in core 0's memory and is never read
+  back from a payload.
+- **No escape sequence of a program's reaches the terminal.** Text is laid out in `edit`'s cells: a control character,
+  an escape, a character that hides or reorders others, or a broken one shows as `?`. Core 0 writes
+  the switches for the attributes itself. A row is cut at the right edge.
+- **A program can draw what looks like a prompt of the board's own**, over the whole terminal. A script can
+  today. Ctrl-C always leaves it, and no key typed there reaches anything but the program.
+- **Memory on core 0:** a row keeps at most 15 bytes a column. A program can make 80 x 24 hold about 29 KB for as
+  long as it runs, and a terminal of 200 x 400 all that the heap has above its reserve, which is never touched.
+  It is so for scripts today.
+
+### 13.4 The terminal is given back
+
+The terminal's state is core 0's, in the shell's full-screen host. The program is never needed to restore it.
+
+| The end | What happens |
+|---|---|
+| `SCREEN_CLOSE` | the shell's screen comes back; the program goes on |
+| `exit` with the screen open, a fault, a bad call | the view sees that core 1 is done and closes; then the job says how it ended, on the shell's screen |
+| Ctrl-C | the view takes the key itself: it closes, `^C`, and the program is stopped as without a screen |
+| `core1 stop`, `user del` | the wait for a key ends at once, as any wait of the runner's; the view closes at its next step |
+| A program without calls, cut off after 1 s | the same: nothing is asked of core 1 |
+| A dropped connection | detached and drawn again (above); if its shell ends, the program is stopped |
+
+**Its last words.** What is printed while the screen is open can't be shown there. A script's error comes another way,
+but a C program's are such prints: `perror()` and `exit(1)`, a failed `assert`. So core 0 keeps the last 256 bytes of
+what it drops, and shows them once the screen is gone, if the program ended with a failure while it was open: a
+status other than 0, a fault, a bad call or a cut-off, not the person's Ctrl-C. They start at a whole character
+and go out as its normal output does, through the same filter. That needs no help from the program and covers `abort()` and libraries. Otherwise the number of
+bytes dropped is said, as for scripts. Dropped text never goes into the note of what stands in front of a
+question (`note_tail()`), so that stays true after a close.
+
+**The stop rule** (§12.4) needs nothing new. A key wait is the runner's wait for core 0's answer: it looks
+for the stop, it is one unbroken wait however long, and core 0 drops the answer to a request that a
+stop has overtaken. Core 0 keeps the time limit, as for scripts.
+
+### 13.5 What it costs
+
+- **Without a screen in use:** no memory but two or three words. The code is there already for
+  scripts; what programs add is measured in step 2. If scripts are left out of a build, programs bring it in.
+- **In use:** about 7 KB of the board's memory on a terminal of 80 columns, plus the rows' text; nothing in the program but what it
+  builds its draws in, up to 4 KB.
+- **Time:** a frame is one draw and one wait for a key, so two passes of core 0's loop. Nobody has measured that for
+  a program. Joining the two calls would save one pass; it is not done before the figures ask for it.
+- **A program that draws without a pause** keeps core 0 as busy as one that writes without a pause. Each
+  request is at most 4 KB, one is served per pass, and rows go out only as the connection takes them, so
+  frames in between are skipped.
+
+### 13.6 The steps
+
+| | What | Tested |
+|---|---|---|
+| Before | Tetris's rules in `sos-native`, no firmware (done): the same games from the PC's compiler and from ours | on the PC, in the emulator |
+| 1 | The view leaves `script_host.c`, no change in behaviour. Two commits: the table put in where the code is, then the move alone. Between steps 2 and 3 of the scripts' own box (script-box.md §10) | the host tests of the screen; a short board run with an app that has one |
+| 2 | The header, the key table, the four calls; `man native`, §5's table | host tests: every refusal of §13.2, each end of §13.4; the fuzzers of native calls and of the script bridge know the new requests, no new target |
+| 3 | `screen.h` and Tetris in `sos-native`; the emulator gets the four calls | the emulator with keys from a file; hostile programs: spans outside its memory, broken draws, escapes in the text, no pause, no calls with the screen open |
+| | **A board run**, with the user's yes as for any with hostile programs: those, then Tetris from the PC's compiler and from `cc` on the board | dev-3 |
+
+What Tetris is to show, since that is what it is for: how long a frame takes from draw to answer, how late
+a key is, whether a piece falls on time while the board is busy, and what is awkward to write.
+
+### 13.7 Not verified
+
+- That one pass per call is fast enough at the highest levels, where a row takes 7 ms: several rows
+  would then fall between two frames, which is right for the game if it looks right.
+- That the view needs nothing else of the script host than the table in §13.1 names: read, not tried.
+- What a full-screen program does under `ssh -T` or on the locked console: to be as with a script's.

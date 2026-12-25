@@ -35,9 +35,15 @@ sos_feature(MAIL     "Mail over IMAP: mail" ${sos_files_default})
 sos_feature(HTTPD    "The web server: httpd" ${sos_files_default})
 sos_feature(WIREGUARD "The WireGuard tunnel: wg" ON)
 sos_feature(IRC      "The IRC client: irc" ON)
-# Programs compiled from C (docs/design/native.md): in no preset yet, and only for the board whose memory
-# protection and PSRAM it is made for.
-sos_feature(NATIVE   "Native programs on core 1: native (Plus 2 W only)" OFF)
+# Programs compiled from C (docs/design/native.md): on by default where they can run, on the board whose
+# memory protection and PSRAM they are made for, with a card. A build directory configured while the default
+# was OFF keeps that.
+if (SOS_HAVE_FILES AND PICO_BOARD STREQUAL "pimoroni_pico_plus2_w_rp2350")
+    set(sos_native_default ON)
+else()
+    set(sos_native_default OFF)
+endif()
+sos_feature(NATIVE   "Native programs on core 1: native (Plus 2 W only)" ${sos_native_default})
 if (SOS_FEATURE_NATIVE AND NOT PICO_BOARD STREQUAL "pimoroni_pico_plus2_w_rp2350")
     message(FATAL_ERROR "SOS_FEATURE_NATIVE=ON is for the Pico Plus 2 W only (docs/design/native.md §12)")
 endif()

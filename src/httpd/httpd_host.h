@@ -11,9 +11,11 @@
 
 #include <stdbool.h>
 
-// `host` is the Host header's value: true for an IPv4 address, `hostname` or "<hostname>.local",
-// in any case, with or without a port and one '.' at the end. "" (an HTTP/1.0 request without
+#include "httpd/httpd_conf.h"
+
+// `host` is the Host header's value: true for an IPv4 address, `hostname`, "<hostname>.local" or
+// one of the rules file's names, in any case, with or without a port and one '.' at the end. "" (an HTTP/1.0 request without
 // one, which no browser sends) is true too.
-bool httpd_host_ok(const char *host, const char *hostname);
+bool httpd_host_ok(const char *host, const char *hostname, const httpd_conf_t *conf);
 
 #endif

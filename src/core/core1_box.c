@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// The switch between the runner and a program: see box_switch.h.
+// The switch between the runner and a program: see core1_box.h.
 
-#include "native/box_switch.h"
+#include "core/core1_box.h"
 
 #include <stddef.h>
 
@@ -13,12 +13,14 @@
 #include "hardware/sync.h"
 #include "pico/platform.h"
 
+#include "core/core1_statics.h"
+
 _Static_assert(offsetof(box_regs_t, psp) == 32 && offsetof(box_regs_t, exc_return) == 36 &&
                offsetof(box_regs_t, psplim) == 40 && offsetof(box_regs_t, runner_exc) == 44 &&
                offsetof(box_regs_t, s16_s31) == 48, "the assembly's offsets");
 
 // The program that runs, or ran last. Privileged memory: in no region of the program's.
-static box_regs_t *volatile current __attribute__((used));
+CORE1_PRIV static box_regs_t *volatile current __attribute__((used));
 
 // Whose call it is follows from EXC_RETURN alone, which the hardware makes: bit 2, the process stack,
 // which only a program uses. Never from the call's number or a register, which a program chooses.

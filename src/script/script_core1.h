@@ -31,7 +31,6 @@ typedef enum {
     SCRIPT_FAILED,                  // script_error() says why
     SCRIPT_NOT_FOUND,               // ... no such file
     SCRIPT_REFUSED,                 // script_stat(): ... the user may not look there
-    SCRIPT_REMOVED,                 // a rename: ... and the file that was at the target is gone
     // Those below have no text of core 0's: the language has its own.
     SCRIPT_SAME,                    // a copy onto itself
     SCRIPT_TOO_LONG,                // a path, a name, a key, or a web request
@@ -137,7 +136,7 @@ script_result_t script_http_to_file(const char *part, uint64_t limit, uint64_t *
                                     script_fail_t *why);
 // After it, with the payload taken: a body of nothing makes an empty file.
 script_result_t script_http_file_done(const char *part, uint64_t total);
-// `part` over `file`. It is removed if that fails, but not after SCRIPT_REMOVED: it is all there is then.
+// `part` over `file`. If that fails, `part` is removed and `file` is as it was.
 script_result_t script_http_put_in_place(const char *part, const char *file, script_fail_t *why);
 
 // --- the rest of what core 0 answers -------------------------------------------------------------------
@@ -175,6 +174,8 @@ script_result_t script_mail_move_to(const char *path, uint32_t uidvalidity, uint
 script_result_t script_stdin(uint32_t most, const uint8_t **data, uint32_t *len);     // *len 0: the end
 // *line NULL: the end of input. The prompt is shorter than SCRIPT_REQ_DATA.
 script_result_t script_ask(const char *prompt, const char **line, size_t *len);
+// The same, the prompt being what the script printed last, if that has not ended its line.
+script_result_t script_ask_here(const char **line, size_t *len);
 script_result_t script_screen_open(int *rows, int *cols);
 script_result_t script_screen_draw(const void *data, size_t len);      // at most SCRIPT_SCREEN_DATA
 script_result_t script_screen_key(uint32_t ms, uint32_t *keys, int *n, int *rows, int *cols);

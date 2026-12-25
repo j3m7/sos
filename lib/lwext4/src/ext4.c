@@ -2414,6 +2414,23 @@ int ext4_fread(ext4_file *file, void *buf, size_t size, size_t *rcnt)
 
 		/* Do we get an unwritten range? */
 		if (fblock != 0) {
+			/* Added by SOS (lib/lwext4/SOS-CHANGES.md): the blocks
+			 * that follow this one on the device are read with
+			 * it, the request's last, partial one too. */
+			uint32_t more = 0;
+			while (len < size) {
+				ext4_fsblk_t next;
+				r = ext4_fs_get_inode_dblk_idx(
+				    &ref, iblock_idx + more + 1, &next, true);
+				if (r != EOK)
+					goto Finish;
+				if (next != fblock + more + 1)
+					break;
+				more++;
+				len += size - len > block_size ? block_size
+							       : size - len;
+			}
+
 			uint64_t off = fblock * block_size + unalg;
 			r = ext4_block_readbytes(file->mp->fs.bdev, off, u8_buf, len);
 			if (r != EOK)
@@ -2431,7 +2448,7 @@ int ext4_fread(ext4_file *file, void *buf, size_t size, size_t *rcnt)
 		if (rcnt)
 			*rcnt += len;
 
-		iblock_idx++;
+		iblock_idx = (uint32_t)(file->fpos / block_size);
 	}
 
 	while (size >= block_size) {
@@ -2457,7 +2474,27 @@ int ext4_fread(ext4_file *file, void *buf, size_t size, size_t *rcnt)
 			fblock_count++;
 		}
 
-		if (fblock_start) {
+		/* Added by SOS (lib/lwext4/SOS-CHANGES.md): the request's
+		 * last, partial block is read with the run it follows on the
+		 * device. */
+		size_t tail = 0;
+		if (fblock_start && iblock_idx + fblock_count == iblock_last &&
+		    size > (size_t)block_size * fblock_count) {
+			r = ext4_fs_get_inode_dblk_idx(&ref, iblock_last,
+						       &fblock, true);
+			if (r != EOK)
+				goto Finish;
+			if (fblock == fblock_start + fblock_count)
+				tail = size - (size_t)block_size * fblock_count;
+		}
+
+		if (tail) {
+			r = ext4_block_readbytes(
+			    file->mp->fs.bdev, fblock_start * block_size,
+			    u8_buf, block_size * fblock_count + (uint32_t)tail);
+			if (r != EOK)
+				goto Finish;
+		} else if (fblock_start) {
 			r = ext4_blocks_get_direct(file->mp->fs.bdev, u8_buf,
 						   fblock_start, fblock_count);
 			if (r != EOK)
@@ -2467,13 +2504,13 @@ int ext4_fread(ext4_file *file, void *buf, size_t size, size_t *rcnt)
 			memset(u8_buf, 0, block_size * fblock_count);
 		}
 
-		size -= block_size * fblock_count;
-		u8_buf += block_size * fblock_count;
-		file->fpos += block_size * fblock_count;
+		size -= block_size * fblock_count + tail;
+		u8_buf += block_size * fblock_count + tail;
+		file->fpos += block_size * fblock_count + tail;
 		iblock_idx += fblock_count;
 
 		if (rcnt)
-			*rcnt += block_size * fblock_count;
+			*rcnt += block_size * fblock_count + tail;
 	}
 
 	if (size) {
@@ -2524,9 +2561,11 @@ static int ext4_write_zeros(struct ext4_blockdev *bdev, uint64_t off,
 
 /* Changed by SOS (lib/lwext4/SOS-CHANGES.md): `len` bytes at `at` in the
  * file's block iblock, which lies below the file's end. A block allocated for
- * them (there was a hole) gets zeros in the rest. */
+ * them (there was a hole) gets zeros in the rest. `last`: the file ends with
+ * these bytes or before them (ext4_block_writebytes_last()). */
 static int ext4_write_part(struct ext4_inode_ref *ref, ext4_lblk_t iblock,
-			   uint32_t at, const uint8_t *buf, size_t len)
+			   uint32_t at, const uint8_t *buf, size_t len,
+			   bool last)
 {
 	struct ext4_blockdev *bdev = ref->fs->bdev;
 	uint32_t block_size = ext4_sb_get_block_size(&ref->fs->sb);
@@ -2549,7 +2588,7 @@ static int ext4_write_part(struct ext4_inode_ref *ref, ext4_lblk_t iblock,
 		if (r != EOK)
 			return r;
 	}
-	return ext4_block_writebytes(bdev, off + at, buf, len);
+	return ext4_block_writebytes_last(bdev, off + at, buf, len, last);
 }
 
 int ext4_fwrite(ext4_file *file, const void *buf, size_t size, size_t *wcnt)
@@ -2623,6 +2662,10 @@ int ext4_fwrite(ext4_file *file, const void *buf, size_t size, size_t *wcnt)
 		return EINVAL;
 	}
 
+	/* Added by SOS (lib/lwext4/SOS-CHANGES.md): the file ends where this
+	 * write ends, or before: behind its last bytes nothing needs keeping. */
+	const bool to_end = file->fpos + size >= file->fsize;
+
 	iblock_last = (uint32_t)((file->fpos + size) / block_size);
 	iblk_idx = (uint32_t)(file->fpos / block_size);
 	ifile_blocks = (uint32_t)((file->fsize + block_size - 1) / block_size);
@@ -2641,7 +2684,8 @@ int ext4_fwrite(ext4_file *file, const void *buf, size_t size, size_t *wcnt)
 		if (r != EOK)
 			goto Finish;
 		first = false;
-		r = ext4_write_part(&ref, iblk_idx, unalg, u8_buf, len);
+		r = ext4_write_part(&ref, iblk_idx, unalg, u8_buf, len,
+				    to_end && len == size);
 		if (r == ENOSPC && !tree)
 			goto out_fsize;
 		if (r != EOK)
@@ -2767,7 +2811,8 @@ int ext4_fwrite(ext4_file *file, const void *buf, size_t size, size_t *wcnt)
 
 	if (size) {
 		if (iblk_idx < ifile_blocks) {
-			r = ext4_write_part(&ref, iblk_idx, 0, u8_buf, size);
+			r = ext4_write_part(&ref, iblk_idx, 0, u8_buf, size,
+					    to_end);
 			if (r == ENOSPC && !tree)
 				goto out_fsize;
 		} else {
@@ -2775,9 +2820,9 @@ int ext4_fwrite(ext4_file *file, const void *buf, size_t size, size_t *wcnt)
 			if (r != EOK)
 				/*Node size sholud be updated.*/
 				goto out_fsize;
-			r = ext4_block_writebytes(file->mp->fs.bdev,
-						  fblk * block_size, u8_buf,
-						  size);
+			r = ext4_block_writebytes_last(file->mp->fs.bdev,
+						       fblk * block_size,
+						       u8_buf, size, true);
 		}
 		if (r != EOK)
 			goto Finish;

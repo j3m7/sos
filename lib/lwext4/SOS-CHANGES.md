@@ -739,3 +739,46 @@ last name is in, and that name's place in the path. The backend has just found b
 isn't a directory in use, or that leaves more than one name, is `EIO` before anything changes. A
 directory's rename walks to the new name from the root all the same, since that walk refuses to move
 it into itself. `ext4_mode_set_inode()` and `ext4_owner_set_inode()` take the inode the path names.
+
+### `src/ext4_blockdev.c`, `src/ext4.c`, `include/ext4_blockdev.h`: a sector written in part is read only when it must be
+
+Not offered upstream yet.
+
+`ext4_block_writebytes()` read a physical block (a card's 512-byte sector) before each write that
+covered it in part, changed the bytes in `ph_bbuf` and wrote it back: one read at each ragged end
+of every write. A file written piece by piece goes on in the sector it last wrote, so nearly all
+of those reads fetched what `ph_bbuf` had just held; and behind a file's last bytes there is
+nothing to keep. On a card each read also ends the driver's open multi-block write. With the
+changes:
+- `ph_bbuf` is known to hold a block as the device has it (`ph_bbuf_blk`, `ph_bbuf_held` in the
+  interface): the one last read into it or written from it, set in `ext4_bdif_bread()` and
+  `ext4_bdif_bwrite()`, the only two calls of lwext4's that reach the device. Any other write
+  that covers that block, any write that fails, a read into `ph_bbuf` that fails,
+  and `ext4_block_init()` end it. Code outside lwext4 that fills
+  `ph_bbuf` itself, or writes the device past lwext4 while it is mounted, calls
+  `ext4_block_forget()` (`src/fs/ext4_card.c` does). Tested by `tests/test_ext4_held.c`.
+- `ext4_block_writebytes()` reads a block it covers in part only if `ph_bbuf` doesn't hold it.
+  Nothing is held back: the same sectors are written in the same order as before.
+- `ext4_block_writebytes_last()` takes `last`: nothing behind these bytes needs keeping up to the
+  end of their physical block. Then the last block isn't read: the rest of it is written as it
+  is held, or as zeros (before, as whatever the card had there). `ext4_fwrite()` says so for the
+  bytes that end at or past the file's size, `ext4_write_part()` passes it on.
+
+### `src/ext4.c`, `src/ext4_blockdev.c`: a read across blocks that follow each other is one read
+
+Not offered upstream yet.
+
+`ext4_fread()` read a request in three parts: up to the first block's end, the whole blocks, and
+the rest in the last block, each a read of the device of its own, also where the blocks follow
+each other on it. A 4 KB read that begins 512 bytes into a block was two reads, and one that
+begins inside a sector three. With the changes:
+- the first part takes with it the blocks that follow its block on the device, the request's
+  last, partial one too; and the whole blocks take the last, partial one with them when it
+  follows them. Holes are read as before (zeros, no device read).
+- `ext4_block_readbytes()` doesn't read a sector that `ph_bbuf` holds (see the change above): a
+  file read piece by piece goes on in the sector its last read ended in.
+
+Tested by `tests/test_fs_ext4_ragged.c` (the reads counted and held to limits, files whose blocks
+lie in turn on the device read in pieces of several sizes), `tests/test_ext4_held.c`, and
+`tests/test_ext4_checks.c` (files with holes, blocks out of order and an unwritten range, made
+by e2fsprogs).

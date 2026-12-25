@@ -29,6 +29,7 @@ typedef struct {
                                         //   refusal's neither, whatever is wrong with the rest
     const char *target;                 // the request target, in buf: printable ASCII, no spaces
     const char *host;                   // the Host header's value, in buf ("": an HTTP/1.0 request without)
+    bool gzip;                          // Accept-Encoding takes gzip, by name
     uint16_t len;                       // bytes of buf used
     uint16_t line;                      // where the line being read starts
     uint8_t blanks;                     // bytes of empty lines before the request line

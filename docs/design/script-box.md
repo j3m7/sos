@@ -1,0 +1,361 @@
+# Lua and Python without privilege on the Plus 2 W: design note
+
+Status (2026-12-25): a plan, written before any code for main; nothing of it is built. The
+user's decisions are in §1. A throwaway prototype ran on a Pico Plus 2 W the same day; its
+figures are in §2 and what it did not show is in §12. Input to
+#415 (the Lua security model). It builds on [lua-arena.md](lua-arena.md) (a script's own memory,
+the contained fault, the hard stop) and on [native.md](native.md) §4 (the box for native
+programs), and replaces lua-arena.md §5.5's write guard.
+
+## 1. Decisions (the user, 2026-12-25)
+
+All six are answered; nothing is open. Building: steps 0 to 4 of §10 were approved by the user
+on 2026-12-25; step 5 needs a new yes.
+
+1. **It is the only way a script runs on the Plus 2 W**, for Lua and Python, with a switch
+   back to the privileged way in test builds only, to time both ways. A switch in a release
+   build would be a way out. The plan's timing, not part of the answer: it becomes so with
+   step 5 of §10, once the test builds have run quiet.
+2. **The slower start is accepted for the first version.** It costs 0.1 s for each MB of
+   arena, because the memory is cleared before the script gets it (§6): 0.19 s more at the
+   default of 2 MB, 1 ms with `-s`. A script that wants a quick start asks for a small arena.
+   Clearing memory only as it is first used would make the cost follow use; it is not
+   designed here (§6).
+3. **The stack is made bigger.** The script keeps its 32 KB, and core 1's block grows by the
+   privileged part, 2 to 4 KB of heap while a script runs; the size is measured in step 3.
+   The prototype's way, 28 KB for the script, is not taken.
+4. **The double coprocessor stays open to scripts** (§5).
+5. **The Pico 2 W stays without it** (§9), as decided on 2026-12-19 for the arena.
+6. **Limits on what a script may ask for are a later decision.** For now a script has all
+   the rights of the user who started it, as today (§8). Whether some scripts run with less
+   (no network, one directory, budgets) gets a note of its own, with no date; it is #415's
+   question.
+
+## 2. What was measured
+
+One image on dev-3 (Pico Plus 2 W), a switch at run time, each case three times each way, the
+same results both ways in every case.
+
+| | Privileged | Unprivileged |
+|---|---|---|
+| Lua: integer loop, calls, floats, strings, tables, sort, JSON, linear solve, SHA-256, files | | within 1 %, the runs' own spread |
+| Python: the same kind of cases, eight of them | | within 0.5 % |
+| A clock read (`sos.uptime()`, `time.ticks_us()`) | 3.1 µs | 5.0 µs |
+| An empty supervisor call, there and back | | 1.8 µs |
+| 300 `sos.exists` requests | 204 ms | 208 ms |
+| Start of `lua -e 'x=1'`, 2 MB in PSRAM | 0.036 s | 0.228 s |
+| The same, 4 MB | 0.036 s | 0.42 s |
+| The same, `-s` (64 KB in SRAM) | 0.023 s | 0.024 s |
+| Heap while a script runs (`mem`) | | the same |
+| Stack: the benchmark's deepest | | 4.2 KB of the script's 28 KB, 0.4 KB of the privileged 4 KB |
+| Image | | about 1 KB of flash, under 100 bytes of static RAM |
+
+Doubles, 200,000 operations each, the same both ways:
+
+| | Coprocessor | Software |
+|---|---|---|
+| Add | 0.16 µs | 0.49 µs |
+| Multiply | 0.25 µs | 0.45 µs |
+| Divide | 0.40 µs | 3.0 µs |
+
+Fifteen attempts from inside a script (a test-only call that reads, writes or runs what it is
+told): reading core 0's heap and stack, the flash past the image, the settings store, the boot
+ROM, a timer, the other peripherals' bus, the MPU's registers; writing RAM and the watchdog;
+turning the MPU off; taking privilege; masking interrupts. Fourteen ended only the script, or did
+nothing. The fifteenth, reading the firmware's static variables, was left open in the prototype
+and is closed by §4. lua-arena.md's nine fault tests behaved as before. The board never
+restarted.
+
+## 3. The box for a script
+
+A script's interpreter is the firmware's own code, so nothing is loaded: the kind's entry is
+entered unprivileged, on the process stack, through the switch native programs use (§7). The
+runner stays privileged on the main stack. Everything in native.md §4 that is not about a
+program's file holds for a script too: the Non-secure state is closed, the stack has a limit the
+script can't change, coprocessors 0 and 7 are closed, core 1 is reset after every script before
+its memory is freed, a fault ends the script, a fault in the runner's own code resets the chip.
+
+The regions are a list of what is allowed. An address in none of them faults.
+
+| Region | Covers | The script may |
+|---|---|---|
+| 0 | the firmware image in flash, from its start to its end | read, execute |
+| 1 | what a script reads in RAM (§4) | read, execute |
+| 2 | the statics core 1 writes (lua-arena.md §5.4) | read, write |
+| 3 | the script's part of core 1's stack | read, write |
+| 4 | the script's SRAM block | read, write |
+| 5 | the arena in PSRAM; none with `-s` | read, write |
+
+Six of the eight regions, five for an SRAM script. Nothing is both writable and executable.
+
+**What the runner does for a script** is four supervisor calls: end, the clock, sleep until a
+time, and the return from the tick's function (§3.1). They are a table of the script kinds'
+own, beside native programs' table: the same entry, the same checks of the frame, and the
+runner picks the table by the kind. Their numbers need not be permanent, since the interpreter
+and the firmware are one image. The clock and the sleep get one wrapper for both interpreters
+(`script_now_us()` and the wait in `script_core1.h`); nothing else on a script's path reads a
+peripheral. Requests to core 0 stay as they are, a mailbox in region 2 that core 0 reads (§8):
+they are not calls.
+
+**What privileged code on core 1 trusts** is out of the script's reach: the switch's own
+variables and the saved registers go into a linker section that is in no region
+(`.core1_priv`: the mark `CORE1_PRIV`; it lies just before region 2 with 32-byte edges of its
+own, so that while the write guard still exists one region can cover both for a script that
+runs with privilege), which privileged code writes through the default map. Regions 0 and 1 are
+read-only for the runner too, as a native program's code is: only core 0 writes what lies in
+region 1.
+
+**Region 2 has a part of the runner's**, which a native program can't reach and a script can.
+Each item either moves or stops being believed:
+
+| The runner's static | What happens to it |
+|---|---|
+| the tick's record (`core1_tick.c`), from which the handler sets the alarm | moves to `.core1_priv`; the sleep is a call |
+| the heartbeat and what the task waits for (`core1_pulse`) | stays writable, since the interpreter writes it. Core 0 believes "waiting for a line" only while it has a line open for that script itself, and nothing a script writes holds back the limit of 60 s for a stop |
+| the record a panic leaves before it traps (`fault.c`) | stays writable. Core 0 prints one of its words as a number and follows the other only if it points into the image, as today |
+| the wake bits (`loopwake.c`) | stay writable: a false wake costs one pass of the main loop |
+| the error number for Python's maths (`lua_fp.c`) | stays writable: the script's own |
+
+**Where the code being the image makes a difference** to native.md §4:
+
+- A script can jump to any instruction of the image, the switch's own `svc` and its write of
+  the privilege bit included. The first counts as a call of the script's, because the handler
+  decides by the exception's return value alone, never by a number or an address; the second
+  does nothing without privilege. That rule of the handler's is why this is safe, and it stays.
+- Nothing left over means region 2 as well, the runner's part included, and the registers:
+  all of them start at zero, the floating point unit's too.
+- The check of the security attribution on core 1 is in `src/core` with the chip check.
+
+### 3.1 The tick
+
+Today the tick's handler calls `lua_sethook()` on the running state. That function follows
+pointers kept in the script's memory and writes where they point, so it can't run in a handler
+once the script is not trusted. The handler instead makes the script run that function itself,
+next, and a call returns to where the script was. Python needs none of it: its interpreter
+polls a flag.
+
+1. **Only when the tick interrupted the script itself**: the handler's own return value says
+   thread mode on the process stack. A tick that hits the runner while it serves a call, or
+   the switch between the two stacks, only leaves a note, and the runner acts on it before it
+   enters the script again. The handler needs that return value, so the script kinds get a
+   small entry in assembly.
+2. **The new frame goes on the script's stack part and nowhere else.** The stack pointer is
+   the script's to set, and it may point at the arena or at region 2. The frame check is
+   against the stack part alone, and for room above the stack's limit; if either fails, this
+   tick is skipped. A fault of the handler there would be the firmware's and reset the chip.
+3. **What was interrupted is kept by the privileged side**: the old stack pointer and return
+   value in `.core1_priv`, never on the script's stack. The interrupted frame may hold
+   floating point registers and the new one doesn't, so the handler returns with a return
+   value of its own.
+4. **The interrupted frame is in memory the script can write while its function runs.** It is
+   checked again before the return to it, as native's runner checks after each call, so that
+   a changed status word can't fault inside the return.
+5. **One at a time.** A second tick meanwhile only leaves the note. The return call with
+   nothing to return to ends the script.
+6. **The new frame's status word** has the Thumb bit and nothing else.
+
+## 4. Reads of the firmware's memory
+
+- **Static variables.** Today region 0 covers everything from the start of SRAM to core 1's
+  statics, readable. That goes. What a script's code does read there is gathered into one
+  place, which becomes region 1: the settings and answers core 0 writes for it (the job, the
+  answer, the stop flag, the output ring's read index, the task's memory record), the C
+  library's few read-only words, and the routines placed in RAM that a script calls
+  (code-placement.md). In the prototype's image that was about 2 KB of variables and up to
+  3 KB of routines. The rest of `.data` and `.bss` is in no region. The list is found as
+  lua-arena.md found its own: a read it missed is a fault with its address, in the test builds.
+
+  As built (step 1): the span is the start of `.data` on the Plus 2 W, from
+  `__core1_reads_start` to `__core1_reads_end`, both on a 32-byte boundary
+  (`config/ld/plus2w/section_default_data.incl`). First all the code that runs from RAM, the
+  SDK's and the hot code's alike, about 8.4 KB: it is code of the image like any in flash.
+  Then the statics marked `CORE1_READS` (`core/core1_statics.h`), 1.4 KB: the job, the answer,
+  the output ring's read index, the task's state and memory record, the stack guard's value.
+  They start at zero like any static, but being in `.data` their zeros are in the image. A
+  check after every link (`cmake/core1-reads.cmake`) reads the linker's map and the objects of
+  the script side: a section of theirs in RAM outside this span and core 1's statics, or a
+  name they use there, fails the build. It found two statics of the script side outside:
+  `sos.json`'s null marker, now among Lua's statics, and the padding Lua's `string.dump`
+  writes from, which the linker script puts in the span by name. The check sees only what
+  the script side's own objects name: what a function they call reads (§12) it can't see.
+
+  The stack guard's value is among them, and both cores share it: a script can read the value
+  core 0's functions are guarded with. That is so today, and stays so while there is one value.
+- **The command line's code and arguments** were on core 0's heap. Core 0 copies them into
+  the script's block before the start (step 1): the block is asked that much larger, and the
+  copy lies after the language's own part. `core1` shows the arguments from a copy of core 0's
+  own, since a script may write its block.
+- **The heap and core 0's stack:** no region. Only the script's stack part and its block.
+- **PSRAM:** only the arena. The pool around it, and PSRAM's uncached address, are in no region.
+- **Flash:** only the image, which is the same for every board of a release and holds no
+  secret of a board. The settings, the host key, the root secret and the other update slot are
+  outside it, and the stores are read through the flash's untranslated address, which is in no
+  region either. The boot ROM is closed.
+- **Peripherals, the processor's own registers, the other core's registers:** no region.
+- **The script's own memory** holds nothing left over: the arena, the block, the stack part and
+  all of region 2 are cleared before the start (§6), and the registers start at zero.
+
+A script may run any code of the image, with its own rights: firmware code called that way
+faults at its first touch of anything outside the regions.
+
+## 5. The double coprocessor
+
+Each core has its own, and core 1's is given to the script: the box opens coprocessor 4 for it
+and writes zero to its three state registers before the start, so nothing is left of an earlier
+user. Coprocessor 5 stays closed. Native programs keep it closed; the same rule would open it
+for them later.
+
+- **The rule:** privileged code on core 1 uses no doubles while a script is in its box: the
+  runner, the tick, the fault handler, the pause for a flash write. A build check reads the
+  objects for it (none do today). The function the tick makes the script run uses none either.
+- **A tick half way through an operation** then leaves the coprocessor as it was, and the
+  operation goes on after the return. Should a handler ever need doubles, the SDK's routines
+  save and restore an operation they interrupt.
+- **A fault half way** ends the script; the next start clears the state. Whether the reset of
+  core 1 clears it by itself is not verified, and nothing depends on it.
+- **After a script**, what it left in the coprocessor is read by nobody: the other kinds of
+  task are the firmware's own.
+
+## 6. What changes for scripts and apps
+
+- **Start time**, by the size of the arena, since all of it is cleared first:
+
+  | Arena | Start, today | Start, unprivileged |
+  |---|---|---|
+  | `-s`, 64 KB in SRAM | 0.023 s | 0.024 s |
+  | 1 MB | 0.036 s | about 0.13 s |
+  | 2 MB, the default | 0.036 s | 0.23 s |
+  | 4 MB | 0.036 s | 0.42 s |
+
+  A command that is a script pays it at each use. Clearing as memory is first used (a fault in
+  the arena above the cleared part clears the next piece and goes on) would make a small script
+  start as fast as today. Lua's allocator writes at the far end of its pool when it is set up,
+  so the pool would have to be given in pieces; Python's heap is not looked at. A later step if
+  wanted.
+- **Core 1 is reset after every script**, not 30 s after the last. The start after it costs
+  nothing that could be measured; that was measured for `-s` only. Its stack is freed at once.
+- **The stack:** as today for the script, 32 KB (decision 3).
+- **Speed:** a clock read costs 1.8 µs more. Nothing else moved.
+- **Nothing else** is meant to change: the same `sos` functions, the same limits on memory,
+  the same messages for a fault. What was not run under it is in §12.
+
+## 7. How it joins the native box, and what goes
+
+- **The switch is in `src/core`** as `core1_box.[ch]` (step 0, done), with its names (`box_go`,
+  `box_switch_init`, `box_regs_t`), the frame check (`core1_box_frame.c`), the chip check
+  (`core1_box_chip.[ch]`) and core 1's attribution check (`core1_box_sau.c`). The loader, the
+  calls and native's runner stay in `src/native`.
+- **`box_switch_init()` gets a parameter**, whether the double coprocessor is open to what
+  runs; closed for native programs.
+- **Every kind with a box has a plan** (`core1_kind_t.plan`), and a script kind's plan is §3's
+  table. A kind with a plan has core 1 reset after every task, as today. The reset is what
+  makes floating point registers saved late harmless, so it is not there to be dropped later
+  for a quicker start.
+- **What goes from the write guard** (lua-arena.md §5.5), with step 5: the read-only
+  regions around the stack, the block and the arena; the form of the region table that says
+  "everything read-only but these"; the cover of PSRAM's uncached address; and `.boxed`, whose
+  readers (the fault and cut-off rules) ask for the plan instead.
+- **What stays:** the arena, the statics section, the float conversions that take no lock, the
+  contained fault, the hard stop, core 0's checks of what core 1 hands over.
+- **lua-arena.md §6's list gets shorter:** "not a security boundary", "reads" and
+  "peripherals" go. A DMA transfer is still not checked by the MPU, and a script can start none.
+
+## 8. What remains: the requests to core 0
+
+With the memory closed, a script acts on the rest of the board only through its requests. Core
+0 copies a request's fields once into its own memory, checks the copy and uses only the copy
+(lua-arena.md §5.4). A payload stays in the script's block: it is read within the copied
+length, and copied first wherever its content is checked. `fuzz_lua_bridge` plays a core 1
+that writes anything at any moment.
+
+| Requests (`script_bridge.h`) | Done as | What core 0 checks | Limits |
+|---|---|---|---|
+| Files: `LR_READ`, `LR_WRITE`, `LR_REMOVE`, `LR_RENAME`, `LR_STAT`, `LR_SAME`, `LR_MKDIR`, `LR_LIST`, `LR_DIR_CLOSE`, and the calls on open files (`LR_FILES`, `files/openfiles_abi.h`) | the starter's user; root's script as "nobody" | the file layer tests owner and mode at every call; a path is copied, terminated and resolved; lengths, offsets and file numbers are bounded | 4096 bytes a request; one file and one directory held, 6 files and 2 directories open; an ordinary user's writes stop at the card's reserve |
+| `LR_HASH` | a file: as above | length, algorithm, step | one at a time |
+| `LR_HTTP_REQUEST`, `_READ`, `_CLOSE` | nobody in particular: any script | HTTPS only; the request is copied, then unpacked; the body must lie in the script's own memory, and is copied; method and headers | one request a script; two such connections on the board; 4096 bytes a read |
+| `LR_SCAN`, `LR_RESOLVE`, `LR_PING` | any script | the name's length, the count | 5 s; 20 s; one ping a second |
+| `LR_MAIL_LIST`, `LR_MAIL_MOVE` | the starter's user, and only that user's accounts; root's script has none | account and folder; the folder's validity number; the list is copied once | a page of 4096 bytes; 500 messages a move |
+| `LR_STDIN`, `LR_INPUT`, `LR_SCREEN` | the terminal of the shell that started it; refused in the background or in a pipe | lengths, every row, the operation | 4096 bytes; 200 rows; 64 keys waiting |
+| `LR_TIME`, `LR_TIMESYNC`, `LR_RANDOM`, `LR_INFO` | any script; the system log only for a script root's schedule started | the table's number, lengths | a page of 4096 bytes; a sync once in 300 s for all scripts |
+| `LR_LOG`, `LR_WALL` | any script | the level; the text is copied | 10 lines a second, shared |
+| `LR_REBOOT` | only a script root's schedule or the boot started | the reason is copied | not in the first 600 s after a start |
+
+A script's output is not a request. On a terminal, escape sequences and control characters
+are shown as dots before they are sent; a pipe or a file gets the bytes as written; in the
+background only printable text is kept. A screen (`sos.screen`) draws through the editor's own
+cells, which show such characters as `?`.
+
+**What nothing limits today**, and stays so by decision 6 until a note of its own:
+
+- The right to run scripts is tested once, at the start. After it, the network is open to any
+  script: no switch per script, no list of hosts, and the firewall looks at incoming packets
+  only (firewall.md).
+- A script reads and writes whatever its user may.
+- No budget on processor time, run time (a scheduled task has one), the number of requests,
+  bytes written to the card or bytes sent.
+
+The memory wall changes one thing here: these become the whole of what a script can do,
+whatever is wrong in the interpreter. Today a fault in the interpreter's C code is outside all
+of them.
+
+## 9. The Pico 2 W
+
+Nothing of this is built for it. A script there shares the heap with the firmware and its
+interpreter runs privileged, as lua-arena.md §4 decided: what a script can do is what the
+language and its requests allow, and a fault in the interpreter's C code is a fault of the
+firmware.
+
+- **Regions are not what is missing**: five of eight would do. Memory is: the wall needs the
+  script's memory in one block, which is `-s` on the Plus (64 KB set aside while a script runs).
+  The user decided against that on the Pico 2 W on 2026-12-19, for its peak heap.
+- **Dropping the privilege without a block of its own** would close the peripherals and the
+  flash to a script, but leave core 0's heap writable, and core 0 can then be made to do the
+  rest. Not a boundary, so not worth building.
+- **What can be had** is everything core 0 does: the checks of §8, and any limit the later
+  note of decision 6 brings.
+
+## 10. Steps
+
+Each is a PR of its own. No step needs a soak; the board runs are short.
+
+| Step | What | Cost | Tests |
+|---|---|---|---|
+| 0 | The switch, its frame check and its chip checks move to `src/core` (§7); no change in behaviour | none | native's host tests; its escape programs on a board, with the user's yes as for any board run |
+| 1 | The linker sections of §4 and `.core1_priv`; core 0 copies the command line into the block. Scripts still run privileged | 1.5 KB of flash on the Plus 2 W, and 32 bytes of RAM where native programs are built in; nothing on the Pico 2 W | a build check that the script side's objects name nothing in RAM outside its sections; the Lua and Python tests; one board run |
+| 2 | The runner's part of region 2 (§3): the tick's record moves, core 0 stops believing the heartbeat's "waiting for a line" and lets nothing put off the 60 s. Scripts still run privileged | none | host tests of the stop rule with a hostile heartbeat; `fuzz_lua_bridge` |
+| 3 | Python unprivileged in test builds, behind a switch: the plan, the calls for the end, the clock and the sleep, the coprocessor and its build check, the privileged part of the stack. Python first, since it needs no tick | about 1 KB of flash | host tests of the plan and the frame checks; on a board: Python's tests, §2's attempts and native's adapted, both ways timed |
+| 4 | The tick's delivery (§3.1), and with it Lua unprivileged in test builds | a few hundred bytes of flash | host tests of rules 1, 2 and 5; on a board: hostile cases for rules 2 and 4 (a stack pointer in the arena, a frame changed under the function), the Lua tests, the apps, both ways timed |
+| 5 | Every Plus 2 W build; the write guard goes (§7); the documents | flash goes down | the full check before a PR, one board run of the apps on a normal image |
+| 6 | Core 0's side read again with a hostile script in mind, `fuzz_lua_bridge` widened for what the steps added | none | the fuzzer's own run |
+
+## 11. Names agreed with the other sessions
+
+- With the native box's owner, who read this note against native.md: `core/core1_box.[ch]`,
+  `.core1_priv`, `.plan` for every kind, a table of calls per kind, `svc #0` with the number in
+  `r12` as native programs have it. §3's table of the runner's statics and §3.1's rules are
+  that reading's.
+- With the session that makes Lua's `io` and `os` standard: no request is added or renamed by
+  that work; files kept open go through the calls of `files/openfiles_abi.h`, which core 0
+  checks one by one; `script_now_us()` is free.
+
+## 12. Not verified
+
+- **The prototype is not the design.** It left the static variables readable, fetched the
+  command line through a call made for the test, let the tick's handler call into Lua
+  after a check of one pointer, and left the runner's statics as they are. §3, §3.1 and §4
+  replace all four; none of the replacements has run, and §3.1 is from reading only.
+- What a function the script side calls reads in RAM: the build check sees only names the
+  script side's own objects use. A run without privilege finds the rest, in steps 3 and 4.
+  Step 1's review followed the calls in a linked image and found these outside the spans,
+  not yet checked for whether a script can make them run: the locale (`__global_locale`,
+  from the float conversion), `environ` (from `getenv`, if Lua's `package` library is ever
+  opened), the record of the program in `fault.c` (from a failed stack guard: a second fault
+  would hide the first one's message), the tick's alarm number (from the sleep, which
+  becomes a call), and the allocator's own statics behind the wrapped `malloc`. The task's
+  kind, which every `errno` of Python's reads, was one more and is marked now.
+- The size of the privileged part of the stack with a fault inside a tick.
+- Only a benchmark and the fault tests ran: not the prompt (`lua` with no file), a script in
+  the background, timers, `sos.http`, `sos.mail`, the screen, or any app.
+- Python's file case failed for a reason of the test's own, so its file speed is not measured.
+- An arena of 1 MB or of 8 MB was not timed; the 1 MB figure is from the rate.
+- No host test and no check before a PR ran on the prototype's code.

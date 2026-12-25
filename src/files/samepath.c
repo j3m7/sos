@@ -9,7 +9,8 @@
 
 #include "fs/fs.h"
 
-#define SAMEPATH_MAX 256                // as the file commands' paths (a name: 255 bytes)
+#define SAMEPATH_MAX 512                // the file layer's longest path, 511 bytes (#1427):
+                                        // SFTP renames such paths; the commands' are shorter
 
 // `path` with its separators made single and no '/' at the end, into out; false if it doesn't
 // fit. A name is its bytes on the card (ext4), so this is the path as the card names it.

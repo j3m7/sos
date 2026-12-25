@@ -43,6 +43,7 @@ static const char *const prompt_lines[] = {
     "if x then", "\x03" "print('after a reset')", "sos.sleep(120)", "sos.every(1, print)", "sos.input('?')",
     "#sos.http.get('https://a.example/200/big', {max_body = 10})", "sos.read('small')", NULL,
 };
+static const char *const prompt_exit[] = {"print(1)", "pcall(os.exit)", "print('went on')", NULL};
 static const char *const prompt_at_home[] = {"sos.read('small')", "require('mine')", NULL};
 
 static const struct {
@@ -62,6 +63,19 @@ static const struct {
                         .code = TRY "try(1, sos.localdate) try(2, sos.zone) try(3, sos.localdate, '%H %Z', 0) "
                                     "try(4, sos.localtime, {year = 2026, month = 7, day = 2})"}},
     {"time-in-a-bad-zone", {.zone = "nonsense", .code = "print(sos.zone()) print(sos.localdate('%H', 0))"}},
+    {"os", {.zone = "PST8PDT,M3.2.0,M11.1.0", .home = "/home/ann",
+            .code = TRY "try(1, os.time) try(2, os.date) try(3, os.date, '!%H', 0) try(4, os.date, '%H %Z', 0) "
+                        "try(5, os.getenv, 'HOME') try(6, os.execute, 'ls') try(7, os.remove, 'none') "
+                        "try(8, os.rename, 'none', 'b') print(type(os.clock()))"}},
+    {"os-exit", {.code = "print(1) print(pcall(function() pcall(os.exit) print('caught') end)) print('went on')"}},
+    {"os-exit-failed", {.code = "local f = io.open('small', 'r') xpcall(function() os.exit(3) end, print) print('went on')"}},
+    {"os-exit-in-a-coroutine", {.code = "coroutine.wrap(function() coroutine.wrap(os.exit)(false) end)() print('went on')"}},
+    {"os-exit-in-a-timer", {.code = "sos.every(0.02, function() print('t') os.exit(true) end)"}},
+    {"os-exit-past-a-timer", {.code = "sos.after(3600, print) return pcall(os.exit, 3)"}},
+    {"os-exit-past-a-coroutine", {.code = "coroutine.wrap(function() local c = coroutine.create(os.exit) coroutine.resume(c, 1) "
+                                          "sos.remove('small') sos.sleep(3600) end)() print('went on')"}},
+    {"os-exit-and-a-file", {.code = "local f <close> = io.open('small', 'a') f:write('abc') os.exit()"}},
+    {"os-exit-at-the-prompt", {.lines = prompt_exit}},
     {"sleep", {.code = TRY "try(1, sos.sleep, 120) try(2, sos.sleep, 0) try(3, sos.sleep, -5) try(4, sos.sleep, 50) "
                            "print(sos.uptime())"}},
     {"sleep-caught", {.code = "for i = 1, 3 do print(pcall(sos.sleep, 60)) end print('went on')"}},
@@ -153,6 +167,14 @@ static const struct {
                                     "print(sos.exists('small'))"}},
     {"stdin", {.code = TRY "try(1, sos.stdin.read) try(2, sos.stdin.read, 5) try(3, sos.stdin.read, 0) "
                            "try(4, function() local n = 0 for l in sos.stdin.lines() do n = n + #l end return n end)"}},
+    {"io-streams", {.code = TRY "io.write('name', '? ') try(1, io.read) io.write('again? ') try(2, io.read, 'L', 'n') try(3, io.read, 3) "
+                                "io.stderr:write('a', 1, '\\n') try(4, function() local n = 0 for l in io.lines() do n = n + #l end return n end) "
+                                "try(5, io.read, 'a') try(6, io.read)"}},
+    // What stands in front of the question: the last line only, and none that couldn't be drawn again.
+    {"io-prompts", {.code = "for _, p in ipairs{'one\\ntwo? ', 'tab\\t? ', ('p'):rep(80), ('p'):rep(81), '\\n', "
+                            "('w'):rep(5000) .. '\\nwrapped? '} do io.write(p) io.read() sos.input() end"}},
+    {"io-lines", {.code = TRY "try(1, function() for l in io.lines('small') do print(l) end end) try(2, function() io.lines('none') end) "
+                              "io.output('new') io.write('x') print(io.type(io.output())) io.close() try(3, io.write, 'y')"}},
     {"input", {.code = TRY "try(1, sos.input, 'name? ') try(2, sos.input) try(3, sos.input, ('q'):rep(200))"}},
     {"screen", {.code = TRY "local s, why = sos.screen.open() print(s and s:size(), why) if s then "
                             "s:row(1, 'top') s:row(2, {'a', {'b', 'bold red'}}) s:cursor(1, 2) try(1, s.flush, s) "

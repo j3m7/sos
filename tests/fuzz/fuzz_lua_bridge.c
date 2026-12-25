@@ -20,6 +20,8 @@
 #include "fs/fs.h"
 #include "fs/fs_mem.h"
 #include "lua/lua_lang.h"
+#include "lua/lua_mem.h"
+#include "script/script_bridge.h"
 #include "script/script_host.h"
 
 #include "fuzz.h"
@@ -101,6 +103,17 @@ static void start(uint8_t how) {
     }
     if (how % 6 < 5) {
         command(lines[how % 6]);
+        // What a script reads of its command line is a copy in its own block, after the language's part.
+        if (idle && script_host_running() && how % 6 < 2) {
+            const core1_mem_t *mem = script_job.mem;
+            const char *line = how % 6 ? script_job.args : script_job.code;
+            size_t len = how % 6 ? script_job.args_len : script_job.code_len + 1;
+            must(line && len == (how % 6 ? 4 : 2) && !memcmp(line, how % 6 ? "a\0b" : "x", len),
+                 "a script's command line isn't what was typed");
+            must((const uint8_t *)line >= (const uint8_t *)lua_mem_out_buf(mem) + SCRIPT_OUT_SIZE &&
+                 (const uint8_t *)line + len <= mem->block + mem->block_len,
+                 "a script's command line isn't in its block");
+        }
     } else {
         uint32_t handle;
         script_host_start_bg(&lua_lang, "/f.lua", "cron 3", &(script_opts_t){0},

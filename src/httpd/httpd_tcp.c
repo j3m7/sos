@@ -47,6 +47,7 @@ typedef struct {
 static slot_t slots[SLOTS];
 static struct tcp_pcb *listener;
 static uint32_t turned_away;
+static unsigned places = HTTPD_CONNS;   // how many are served at once
 
 // lwIP lock held. The pcb is lwIP's alone from here on.
 static void forget(slot_t *s) {
@@ -143,7 +144,7 @@ static err_t on_accept(void *arg, struct tcp_pcb *pcb, err_t err) {
     }
     // One that must wait for a place counts in the listener's backlog until it has one. One the
     // loop will take in its next pass doesn't, so a browser's next connection can open meanwhile.
-    if (taken + waiting >= HTTPD_CONNS)
+    if (taken + waiting >= places)
         tcp_backlog_delayed(pcb);
     *s = (slot_t){.use = WAITING, .pcb = pcb, .since = time_us_64()};
     tcpwnd_hold(pcb, RX_SIZE);
@@ -154,6 +155,12 @@ static err_t on_accept(void *arg, struct tcp_pcb *pcb, err_t err) {
     tcp_err(pcb, on_err);
     loop_wake(WAKE_HTTPD);
     return ERR_OK;
+}
+
+void httpd_tcp_places(unsigned n) {
+    cyw43_arch_lwip_begin();
+    places = n;
+    cyw43_arch_lwip_end();
 }
 
 const char *httpd_tcp_open(void) {

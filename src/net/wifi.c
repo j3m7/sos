@@ -20,6 +20,7 @@
 #include "core/loopwake.h"
 #include "core/settings.h"
 #include "net/wifi_names.h"
+#include "net/wifi_keywait.h"
 #include "net/wifi_pick.h"
 
 #define CONNECT_TIMEOUT_MS  30000   // one attempt
@@ -136,6 +137,7 @@ static bool prefer_bssid;               // join the scan's strongest by address 
 static unsigned switch_tries;
 static bool verified;                   // the second scan (W_VERIFY) has run this attempt
 static bool join_bssid_set;             // this attempt joins join_bssid, not just the name
+static wifi_keywait_t keywait;          // the chip's wait for the first key message, by round
 static uint8_t join_bssid[6];
 static bool keepalive = true;
 static absolute_time_t next_keepalive;
@@ -339,6 +341,34 @@ static unsigned cur_aps(void) {
     return n;
 }
 
+// The chip's wait for a message of the key exchange ("bsscfg:sup_wpa_tmo", as the driver sets it
+// in cyw43_ll_wifi_join()). Only called while the chip isn't waiting: net/wifi_keywait.h.
+static void set_key_wait(unsigned ms) {
+    uint8_t buf[32] = "bsscfg:sup_wpa_tmo";
+    const size_t n = sizeof("bsscfg:sup_wpa_tmo");
+    uint32_t words[2] = {0, ms};        // the chip's first network (the station), the wait
+    memcpy(buf + n, words, sizeof(words));
+    int err = cyw43_ioctl(&cyw43_state, CYW43_IOCTL_SET_VAR, n + sizeof(words), buf, CYW43_ITF_STA);
+    if (err)                            // the driver's own wait stays, or the short one: both work
+        log_msg(SOS_LOG_DAEMON | SOS_LOG_DEBUG, "wifi: key wait of %u ms not set (%d)", ms, err);
+}
+
+// While joining: is the chip associated and waiting for the keys, is the link up? The driver's
+// join state has a flag for each event of a join (cyw43_ctrl.c, WIFI_JOIN_STATE_LINK and _KEYED;
+// CMakeLists.txt checks their values), and takes them all back when a round is given up.
+#define KEY_WAIT_LINK   0x0400u
+#define KEY_WAIT_KEYED  0x0800u
+static void poll_key_wait(void) {
+    cyw43_arch_lwip_begin();
+    uint32_t js = cyw43_state.wifi_join_state;
+    bool up = netif_is_link_up(sta());
+    cyw43_arch_lwip_end();
+    unsigned ms = wifi_keywait_poll(&keywait, to_ms_since_boot(get_absolute_time()),
+                                    (js & KEY_WAIT_LINK) && !(js & KEY_WAIT_KEYED), up);
+    if (ms)
+        set_key_wait(ms);
+}
+
 // Ask the chip to join: the access point chosen by the scan, or any with the network's name.
 static int join(void) {
     const config_wifi_net_t *n = &nets[cur];
@@ -347,9 +377,14 @@ static int join(void) {
     cyw43_arch_lwip_end();
     // No channel is passed: with the scan's channel (cyw43_wifi_join's last argument) the join
     // never completed on this chip firmware.
-    if (join_bssid_set)
-        return cyw43_arch_wifi_connect_bssid_async(n->ssid, join_bssid, n->password, auth_mode());
-    return cyw43_arch_wifi_connect_async(n->ssid, n->password, auth_mode());
+    int err = join_bssid_set
+        ? cyw43_arch_wifi_connect_bssid_async(n->ssid, join_bssid, n->password, auth_mode())
+        : cyw43_arch_wifi_connect_async(n->ssid, n->password, auth_mode());
+    // The driver set the chip's wait for the first key message to its 5 s with the request; the
+    // first round gets the short one (net/wifi_keywait.h). The association is seconds away.
+    if (!err)
+        set_key_wait(wifi_keywait_join(&keywait));
+    return err;
 }
 
 // Log the access points the scan saw of the current network.
@@ -885,6 +920,10 @@ void wifi_poll(void) {
         break;
     case W_CONNECTING:
         link = cyw43_tcpip_link_status(&cyw43_state, CYW43_ITF_STA);
+        // After the status: a link that `link` has seen up is up for this look as well, so this
+        // state isn't left for W_VERIFY or W_UP with the short wait still in the chip. (A link
+        // that drops between the two reads is found lost in W_UP, and the new join sets it.)
+        poll_key_wait();
         if (link != CYW43_LINK_BADAUTH)
             badauth_seen = false;
         else if (!badauth_seen) {

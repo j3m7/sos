@@ -117,6 +117,15 @@ static void put_encoded(out_t *o, const char *s) {
     }
 }
 
+size_t httpd_path_encode(const char *s, char *out, size_t size) {
+    out_t o = {.buf = out, .size = size};
+    put_encoded(&o, s);
+    if (o.overflow || !size)
+        return 0;
+    out[o.len] = '\0';
+    return o.len;
+}
+
 size_t httpd_path_location(const httpd_path_t *p, char *out, size_t size) {
     out_t o = {.buf = out, .size = size};
     put(&o, '/');

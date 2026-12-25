@@ -277,6 +277,7 @@ Unix's, cut down to what the board has.
 | `/sys/tmp`, `/var/conf/tmp` | root | 0700 | |
 | `/var`, `/var/conf`, `/var/conf/tls` | root | 0755 | |
 | `/var/conf/cron.tab` | root | 0600 | Each user's lines are theirs to see (§8.1) |
+| `/var/conf/httpd.conf` | root | as made | The web server's rules, if root writes one; not read if anyone else may write it ([httpd.md](httpd.md) §8) |
 | `/var/conf/mail`, `/var/conf/mail/<uid>` | root | 0700 | An account's file names its server and login; the firmware writes it for the account's owner (§9) |
 | `/var/mail` | root | 0755 | |
 | `/var/mail/<uid>` | the user | 0700 | New: a user's accounts and all their mail, in today's shape one level down (§9) |
