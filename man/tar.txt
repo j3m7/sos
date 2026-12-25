@@ -40,6 +40,8 @@ SAFETY
     - a leading / is removed (said once): names stay under the target
     - a name with '..' in it: 'unsafe path'
     - a name over 255 bytes: 'name too long'
+    - more than 64 directories in the entry's whole path, the target's
+      included: 'more than 64 directories deep', and the command fails
     - a name is its bytes: one that differs only in case from another is
       another file. The same name twice: the later one wins, as on Unix
     - links (SOS makes none), devices and FIFOs are skipped, never written

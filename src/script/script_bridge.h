@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// Shared state between the Lua interpreter on core 1 (src/lua/lua_core1.c) and core 0
+// Shared state between a script on core 1 (src/script/script_core1.c, for its language) and core 0
 // (src/script/script_host.c). Core 1 never touches the SD card, the network, the log or the shells: it
 // asks core 0 through a single request mailbox and writes script output into a ring buffer that
 // core 0 drains into the shell that started the script.
@@ -39,8 +39,8 @@
 #define SCRIPT_REBOOT_WHY_MAX 100      // the most of sos.reboot()'s reason that's logged
 #define SCRIPT_TIMESYNC_MIN_S 300      // sos.clock_sync(): at most one sync started per 5 minutes
 
-// Who writes what decides where it is (docs/design/lua-arena.md §5.4). What core 1 writes is in Lua's
-// part of core 1's statics (core/core1_statics.h): script_left, script_req, script_out_head. What core 0
+// Who writes what decides where it is (docs/design/lua-arena.md §5.4). What core 1 writes is in the
+// scripts' part of core 1's statics (core/core1_statics.h): script_left, script_req, script_out_head. What core 0
 // writes is not, so nothing on core 1 can change it once the rest of the memory is protected:
 // script_job, script_ans, script_out_tail. A bug on core 1 can leave anything at all in the first kind and
 // in the two buffers, at any moment: core 0 copies what it is about to use once, checks the copy
