@@ -27,7 +27,8 @@
 #include "script/script_core1.h"
 #endif
 
-#define BUFFER 1024
+#define BUFFER 1024                     // a file's to begin with
+#define ROOM   SOS_IO_MAX               // once a script goes on through it, if there is memory
 #define FILES  16                       // numbers seen here; core 0's limit is far below
 
 typedef struct _py_open_t {
@@ -35,9 +36,17 @@ typedef struct _py_open_t {
     struct _py_open_t *next;            // on the list of those with something to write
     int fd;                             // -1: closed
     bool readable, writable, dirty;
-    uint16_t at, len;                   // read ahead: buf[at..len); to write: buf[0..len)
+    bool appends;                       // every write goes to the end
+    bool ended;                         // what is in buf is all there is: the next read needn't ask
+    bool on;                            // it filled buf once and goes on from there
+    bool tight;                         // no memory for ROOM: not tried again, since a try may collect
+    bool placed;                        // `place` is known
+    uint16_t at, len, room;             // read ahead: buf[at..len); to write: buf[0..len)
+    uint32_t place;                     // core 0's place in the file, its low bits: pieces end on multiples of
+                                        // `room`, since the card layer reads what a piece shares
     mp_obj_t name;
-    byte buf[BUFFER];
+    byte *buf;                          // `first`, or ROOM bytes
+    byte first[BUFFER];
 } py_open_t;
 
 MP_REGISTER_ROOT_POINTER(struct _py_open_t *py_dirty_files);
@@ -171,6 +180,7 @@ static void write_out(py_open_t *f, const byte *data, size_t len) {
         if (!n) {
             os_error(SOS_ENOSPC, f->name, "card full");
         }
+        f->place += (uint32_t)n;
         data += n;
         len -= n;
         if (len) {
@@ -187,11 +197,14 @@ static int64_t move(py_open_t *f, int64_t offset, uint32_t whence) {
     call_on(f->name, &c, NULL, 0, &got, &len);
     int64_t to;
     memcpy(&to, got, sizeof(to));
+    f->place = (uint32_t)to;
+    f->placed = !f->appends || whence == SOS_SEEK_END;
     return to;
 }
 
 // Nothing in the buffer after it: the card's position is the script's.
 static void settle(py_open_t *f) {
+    f->ended = f->on = false;
     if (f->dirty) {
         size_t len = f->len;
         clean(f);                       // before a write that raises: it isn't tried again
@@ -201,6 +214,66 @@ static void settle(py_open_t *f) {
         f->at = f->len = 0;
         if (back) {
             move(f, back, SOS_SEEK_CUR);
+        }
+    }
+}
+
+// The buffer is empty. A larger one for a script that goes on, if there is memory.
+static void grow(py_open_t *f) {
+    if (f->on && f->room < ROOM && !f->tight) {
+        byte *b = m_new_maybe(byte, ROOM);
+        f->tight = !b;
+        if (b) {
+            f->buf = b;
+            f->room = ROOM;
+        }
+    }
+}
+
+static void to_write(py_open_t *f, size_t len) {
+    f->len = (uint16_t)len;
+    if (len && !f->dirty) {
+        f->dirty = true;
+        f->next = MP_STATE_VM(py_dirty_files);
+        MP_STATE_VM(py_dirty_files) = f;
+    }
+}
+
+// `len` bytes more to write. What goes to core 0 ends where a piece of the file does, so that none is read
+// back to be completed; the rest stays in the buffer. A failure raises, and the piece being written is dropped.
+static void add(py_open_t *f, const byte *s, size_t len) {
+    while (len || f->len >= f->room - f->place % f->room) {
+        if (!f->len) {
+            grow(f);
+        }
+        size_t whole = f->room - f->place % f->room;        // from `place` to the piece's end
+        bool full = f->len >= whole, long_one = !f->len && len >= whole;
+        if ((full || long_one) && !f->placed) {
+            move(f, 0, SOS_SEEK_END);   // appended to: only the end says where
+        } else if (full) {
+            py_enter_hook();
+            size_t rest = f->len - whole;
+            clean(f);                   // before a write that raises: it isn't tried again
+            write_out(f, f->buf, whole);
+            memmove(f->buf, f->buf + whole, rest);
+            to_write(f, rest);
+            f->on = true;
+        } else if (long_one) {
+            size_t n = SOS_IO_MAX - f->place % SOS_IO_MAX;
+            if (n > len) {
+                n = len - (f->place + (uint32_t)len) % f->room;
+            }
+            py_enter_hook();
+            write_out(f, s, n);
+            f->on = true;
+            s += n;
+            len -= n;
+        } else {
+            size_t n = len < whole - f->len ? len : whole - f->len;
+            memcpy(f->buf + f->len, s, n);
+            to_write(f, f->len + n);
+            s += n;
+            len -= n;
         }
     }
 }
@@ -225,13 +298,27 @@ static mp_uint_t file_read(mp_obj_t self, void *to, mp_uint_t size, int *errcode
     }
     if (f->at == f->len && size) {
         const uint8_t *got;
-        uint32_t len, most = size <= BUFFER ? BUFFER : size < SOS_IO_MAX ? (uint32_t)size : SOS_IO_MAX;
+        uint32_t len;
         f->at = f->len = 0;
+        if (f->ended) {                 // said once without asking: a file that grew is read on by the next
+            f->ended = false;
+            return 0;
+        }
+        grow(f);
+        // Someone who seeks between reads gets the small piece again, whatever the buffer's size.
+        uint32_t most = f->on ? f->room : BUFFER;
+        bool direct = size > most;
+        if (direct) {
+            most = size < SOS_IO_MAX ? (uint32_t)size : SOS_IO_MAX;
+        }
         call_on(f->name, &(script_call_t){SOS_CALL_READ, {(uint32_t)f->fd, most}}, NULL, 0, &got, &len);
-        if (most > BUFFER) {
+        f->ended = len && script_call_at_end();
+        f->place += len;
+        if (direct) {
             memcpy(to, got, len);
             return len;
         }
+        f->on = true;
         memcpy(f->buf, got, len);
         f->len = (uint16_t)len;
     }
@@ -249,20 +336,11 @@ static mp_uint_t file_write(mp_obj_t self, const void *from, mp_uint_t size, int
         return MP_STREAM_ERROR;
     }
     py_enter_hook();
-    if (!f->dirty || size > (mp_uint_t)(BUFFER - f->len)) {
-        settle(f);
+    if (!f->dirty && (f->len || f->ended)) {
+        settle(f);                      // it was read from
+        f->placed = f->placed && !f->appends;
     }
-    if (size >= BUFFER) {
-        write_out(f, from, size);
-    } else if (size) {
-        if (!f->dirty) {
-            f->dirty = true;
-            f->next = MP_STATE_VM(py_dirty_files);
-            MP_STATE_VM(py_dirty_files) = f;
-        }
-        memcpy(f->buf + f->len, from, size);
-        f->len = (uint16_t)(f->len + size);
-    }
+    add(f, from, size);
     return size;
 }
 
@@ -389,8 +467,13 @@ static mp_obj_t py_open(size_t n, const mp_obj_t *args, mp_map_t *kw) {
     f->fd = -1;
     f->readable = (flags & 3) != SOS_O_WRONLY;
     f->writable = (flags & 3) != SOS_O_RDONLY;
-    f->dirty = false;
+    f->appends = flags & SOS_O_APPEND;
+    f->placed = !f->appends;
+    f->dirty = f->ended = f->on = f->tight = false;
     f->at = f->len = 0;
+    f->place = 0;
+    f->room = BUFFER;
+    f->buf = f->first;
     f->name = a[FILE_].u_obj;
     int32_t fd = call_path(SOS_CALL_OPEN, f->name, flags, 0666, NULL, NULL);
     if (fd < 0 || fd >= FILES) {

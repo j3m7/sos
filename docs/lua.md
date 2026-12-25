@@ -360,7 +360,8 @@ for i = 1, 1000 do f:write(sos.date(), " ", i, "\n") end
 - **Close it, or use `<close>`.** A file whose variable is gone stays open until the collector finds it and the
   script calls `io.open()` again, or until the script ends. What it held is written then; if that fails, the script
   fails. An `io.open()` refused as in use or for too many files makes the collector look first.
-- **Each open file takes 1 KB of the script's memory** for its buffer. Small writes gather there: after Ctrl-C,
+- **Each open file takes 1 KB of the script's memory** for its buffer, and 4 KB more once the script goes on
+  through it, if there is room. Small writes gather there: after Ctrl-C,
   what wasn't flushed is lost. `f:flush()` gives it to the file, as `sos.append` does; neither waits until it is on
   the card, which takes about a second more, so a power cut may lose the last of it.
 - `"w"` empties the file at once. To replace a file others read, write a new one and `sos.rename()` it over.
