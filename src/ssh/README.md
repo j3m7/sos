@@ -252,8 +252,11 @@ reported failed removes and renames as successes.
   `patches/wolfsftp-long-paths.patch` makes the one place that fills an `SFTP_OFST` check
   against the field, and makes every request answer a path that is too long with a FAILURE
   status: upstream REALPATH, MKDIR, OPEN, OPENDIR and REMOVE returned an error with no reply,
-  which ends the session. A path is too long at 512 bytes as sent, or once a relative name is
-  joined to the start directory (`wolfSSH_RealPath()`). `files/samepath.c`'s buffers, which
+  which ends the session (a malformed request, its string longer than the request, still does:
+  that is upstream's and unchanged). A path is too long at 512 bytes as sent, or when a
+  relative name, joined to the start directory, passes 511 bytes at any step
+  (`wolfSSH_RealPath()` takes the names one by one, so a detour through `..` counts:
+  `e/f/../../f` is refused where `e/../f` is taken). `files/samepath.c`'s buffers, which
   RENAME's check uses, hold 511 bytes too. Host tests: `tests/test_sftp_long_wolfssh.c` (every
   request through `wolfsftp.c`), `tests/test_sftp_fs.c`, `tests/test_samepath.c`.
 - **`sftp_fs.c`** provides the file functions, through the file layer too:

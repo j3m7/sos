@@ -321,6 +321,8 @@ static int SFTP_GetAttributes_Handle(WOLFSSH *ssh, WFD fd, char *name, WS_SFTP_F
 // (src/ssh/patches/wolfsftp-long-paths.patch).
 _Static_assert(sizeof(((SFTP_OFST *)0)->from) == 256 && sizeof(((SFTP_OFST *)0)->to) == 256,
                "SFTP_OFST's names are wolfSSH's size: a session doesn't grow");
+_Static_assert(WOLFSSH_MAX_FILENAME == 256,
+               "wolfSSH's own limit, not one from config/user_settings.h: see the comment above");
 #undef WOLFSSH_MAX_FILENAME
 #define WOLFSSH_MAX_FILENAME 512
 

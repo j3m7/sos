@@ -477,9 +477,11 @@ sftp> get notes.txt
   request: uploads and downloads, listings, `mkdir`, `rmdir`, `rm`, `rename` (both names) and
   attribute changes. That is more than the 255 bytes of a path typed on the board, so SFTP
   reaches files deep in a tree that the shell's commands can't name. The limit holds for the
-  path as the client sends it, and again once a relative name is joined to the directory the
-  session starts in. A longer path is refused with a failure. Nothing is cut: no file or
-  directory is made, changed or removed under a shorter name, and the session goes on. A
+  path as the client sends it, and for a relative name as it is joined to the directory the
+  session starts in, one name at a time: a detour through `..` counts, so `e/f/../../f` can be
+  refused where `e/../f` is taken. A longer path is refused with a failure. Nothing is cut: no
+  file or directory is made, changed or removed under a shorter name, and after such a refusal
+  the session goes on (a request that is malformed still ends it, as before). A
   listing shows every name in a directory, also one whose own path would be longer than 511
   bytes. Such an entry can't be named until a directory above it gets a shorter name. The
   board's own `scp` and `sftp` commands are the other end: there a path on the card is a typed
