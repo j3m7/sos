@@ -181,7 +181,8 @@ meant: `--show` prints the runs, `--write` makes the file again.
   script's Lua state: core 0 reads them while core 1 waits, and `http_start()` copies them.
   These requests stay pending across passes: each pass polls the connection once, and answers
   when the headers are in (status, reason, and the headers as `http_resp_t` stores them), or
-  when there's body to hand over (`LR_HTTP_READ`, up to 4 KB per answer). They're served only
+  when a piece of the body is whole (`LR_HTTP_READ`: 4 KB, less only at the body's end or when it is
+  already more than the script takes; `script_http_piece()`). They're served only
   from the main loop (`script_host_poll(true)`), never from a shell job, because the TLS
   handshake needs stack and an SSH session's job runs deep inside `sshd_poll()`. Ctrl-C answers
   a pending one with "interrupted" at once. `http_request()` keeps a guard in a to-be-closed

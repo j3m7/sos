@@ -349,7 +349,8 @@ script_result_t script_http_start(const http_opts_t *o, script_http_answer_t *a)
     return SCRIPT_OK;
 }
 
-script_result_t script_http_next(const uint8_t **data, uint32_t *len) {
+script_result_t script_http_next(const uint8_t **data, uint32_t *len, uint64_t room) {
+    script_req.offset = room < UINT32_MAX ? (uint32_t)room : UINT32_MAX;
     script_result_t r = with_payload(request(LR_HTTP_READ), data, len);
     if (core1_stop_asked())
         return SCRIPT_STOPPED;                  // still open: the caller closes it
@@ -375,7 +376,7 @@ script_result_t script_http_to_file(const char *part, uint64_t limit, uint64_t *
     why->writing = why->compared = false;
     for (;;) {
         uint32_t n;
-        r = script_http_next(end, &n);
+        r = script_http_next(end, &n, limit - *total);
         if (r == SCRIPT_STOPPED || (r == SCRIPT_OK && n == 0))
             return r;
         if (r != SCRIPT_OK)
