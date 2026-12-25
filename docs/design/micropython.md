@@ -356,6 +356,27 @@ docs/lua.md's descriptions hold for both:
 
 Errors are exceptions: `OSError` with the text Lua returns as its second result.
 
+*The first part, built 2026-12-24* (`src/python/py_sos.c`): `sos.http` (`get`, `post`, `head`, `download`,
+`request`), `log`, `hash`, `hmac`, `hashfile`, `health`, `sensors`, `mem`, `version`, `reset_reason`, `glitch`,
+`clock`, `who`, `dmesg`, `wifi.status`, `ssh.status`, `tls.roots`, `sd.info`. It adds 7 KB of flash and no SRAM.
+docs/lua.md describes them; in Python:
+
+- A table is a dict (`sos.sensors()["temp"]`), a list of them a list. A text from the board that isn't UTF-8 has a
+  `?` for every byte outside ASCII.
+- `sos.http`'s options are keyword arguments: `sos.http.post(url, body, content_type="application/json")`;
+  `request(url, method="PUT", body=...)` has the URL as its argument, too. The response's `body` is bytes:
+  `json.loads()` takes it as it is, `.decode()` makes a str of it.
+- After Ctrl-C, a `finally` can still log, hash and read the tables; a web request there raises `OSError:
+  interrupted`.
+- `dmesg()` returns the tuple `(entries, cursor, lost)`.
+- `mem()["script"]` has `used` and `limit`, without Lua's `peak`, which MicroPython doesn't keep. `used`
+  counts what the collector hasn't freed yet.
+
+Measured on dev-3 on 2026-12-24 (218 MHz, PSRAM): an HTTPS page takes core 1 0.07 to 0.09 s, 0.05 s from Lua;
+`sensors()` and `health()` 0.06 s, 0.04 s from Lua. Both of these include the interpreter's start. The board's log
+reaches "wifi: connecting" 2.83 s after a restart with Python in the image and 2.87 s without it (two restarts
+each): Python doesn't slow the start.
+
 ## 8. Later: existing Pico scripts
 
 The user's words: "Lets start with sos.* now and work on compatibility later." What this note does

@@ -136,6 +136,10 @@ void *heap_zalloc(heap_tag_t tag, size_t n) {
     return p;
 }
 
+size_t heap_usable(void *p) {
+    return in_ps(p) ? psheap_usable(p) : malloc_usable_size(p);
+}
+
 void heap_release(heap_tag_t tag, void *p) {
     if (!p)
         return;
@@ -390,6 +394,10 @@ heap_pool_info_t heap_pool_info(heap_pool_t pool) {
     i.free = i.total > i.used ? i.total - i.used : 0;
     i.largest = heap_pool_largest_free(pool);
     return i;
+}
+
+void heap_bulk_fell_back(void) {
+    atomic_fetch_add(&bulk_fallbacks, 1);
 }
 
 size_t heap_bulk_fallbacks(void) {
