@@ -135,6 +135,14 @@ static int n_executed;
 // "job": starts a job that prints "step N" for job_steps steps (without a final newline when
 // job_partial), then finishes. Records cancels.
 static int job_steps, job_calls, job_cancels;
+static uint32_t job_step_us;            // each call of its step takes this long (#1014)
+static uint32_t job_sectors, job_bytes; // each call of its step moves these (#1015)
+static uint32_t card_sectors;
+bool meter_card_sectors(uint32_t *read, uint32_t *written) {
+    *read = *written = card_sectors;
+    return true;
+}
+static uint32_t job_core1_ms;           // its first step starts a task on core 1, busy this long
 static bool job_partial;
 static int job_drop_step;               // the step at which it drops what was typed ahead
 static int job_arg_token;
@@ -166,6 +174,15 @@ static bool wait_step(shell_t *sh, void *arg, bool cancel) {
 }
 
 static bool fake_job(shell_t *sh, void *arg, bool cancel) {
+    fake_now_us += job_step_us;
+    card_sectors += job_sectors;
+    meter_net_in(job_bytes);
+    if (job_core1_ms && !job_calls) {
+        meter_core1_start();
+        for (uint32_t ms = 10; ms <= job_core1_ms; ms += 10)
+            meter_core1_sample(10000);
+        meter_core1_end();
+    }
     CHECK(arg == &job_arg_token);
     piped_seen = shell_output_piped(sh);
     call_seen = shell_captured_for_view(sh);
@@ -1398,6 +1415,7 @@ static void start(const shell_io_t *io) {
     fake_cols = 0;
     pass_us = 0;
     n_executed = 0;
+    job_step_us = job_core1_ms = job_sectors = job_bytes = 0;
     bn_reset();
     fake_now_us = 0;
     no_tables = false;
@@ -9843,14 +9861,14 @@ TEST(time_reports_how_long_a_line_took) {
     type("time quiet\r");                      // no job: it ends at once
     CHECK_EQ(n_executed, 1);
     CHECK(!strcmp(executed[0], "quiet"));
-    CHECK_HAS("time: 0.000 s\nsos> ");
+    CHECK_HAS("time: 0.000 s\ncpu:  0.000 s\nheap: 0 KB at most\nsos> ");
     clear_out();
     job_steps = 3;
     job_partial = false;
     type("time job\r");
     fake_now_us += 1234567;                     // the clock moves while it runs
     idle(5);
-    CHECK_HAS("step 3\ntime: 1.234 s\nsos> ");
+    CHECK_HAS("step 3\ntime: 1.234 s\ncpu:  0.000 s\nheap: 0 KB at most\nsos> ");
     CHECK_EQ(count_in_out("time: "), 1);
     clear_out();
     fake_now_us += 75012000;
@@ -9873,7 +9891,7 @@ TEST(time_says_how_the_line_ended) {
     fake_now_us += 2500000;
     type("\x03");
     CHECK_HAS("^C\n");
-    CHECK_HAS("time: 2.500 s (stopped by Ctrl-C)\nsos> ");
+    CHECK_HAS("time: 2.500 s (stopped by Ctrl-C)\ncpu:  0.000 s\nheap: 0 KB at most\nsos> ");
     clear_out();
     type("time nosuch\r");                     // nothing ran: nothing timed
     CHECK_HAS("nosuch: unknown command");
@@ -9943,7 +9961,7 @@ TEST(time_keeps_the_commands_rights) {
     clear_out();
     type("time needadmin\r");                  // the same command runs, and refuses
     CHECK_HAS("(ssh root@<host>) or use the serial console\ntime: 0.000 s "
-              "(failed)\nsos> ");
+              "(failed)\ncpu:  0.000 s\nheap: 0 KB at most\nsos> ");
     CHECK_EQ(count_in_out("serial console"), 1);
     CHECK_LACKS("changed\n" "time");
     shell_end(&sh);
@@ -10025,6 +10043,163 @@ TEST(time_goes_on_while_detached) {
     shell_end(&sh);
 }
 
+// The processor time (#1014) is what the line's own steps took: not the time between them, nor
+// another line's. Every way a line can end gives its meter back.
+TEST(time_counts_the_lines_own_steps) {
+    start(&io_plain);
+    job_steps = 3;
+    job_partial = false;
+    job_step_us = 20000;
+    type("time job\r");
+    fake_now_us += 1000000;                     // elsewhere on the board
+    idle(5);
+    CHECK_HAS("cpu:  0.060 s\nheap: 0 KB at most\nsos> ");          // three steps
+    CHECK_EQ(meter_in_use(), 0);
+    clear_out();
+    type("job\r");                              // a line without `time`: as before
+    idle(5);
+    CHECK_LACKS("cpu: ");
+    clear_out();
+    type("time job | rdecho\r");                // a pipe: one figure for the line
+    idle(8);
+    CHECK_EQ(count_in_out("cpu:  0.060 s\n"), 1);
+    clear_out();
+    type("time job &\r");                       // with the notice; a line meanwhile isn't in it
+    type("quiet\r");
+    idle(20);
+    CHECK_HAS("done: time job\ntime: ");
+    CHECK_HAS("cpu:  0.060 s\n");
+    CHECK_EQ(meter_in_use(), 0);
+    clear_out();
+    job_core1_ms = 950;
+    type("time job\r");
+    idle(5);
+    CHECK_HAS("cpu:  0.060 s, core 1 0.950 s\n");
+    clear_out();
+    job_core1_ms = 9;                           // shorter than a sample: never "0.000"
+    type("time job\r");
+    idle(5);
+    CHECK_HAS(", core 1 under 0.010 s\n");
+    shell_end(&sh);
+}
+
+// The traffic lines (#1015) come after the processor time, in this order, only when there was any,
+// in KB rounded up.
+TEST(time_shows_the_lines_traffic) {
+    start(&io_plain);
+    job_steps = 3;
+    job_partial = false;
+    job_sectors = 1;
+    type("time job\r");
+    card_sectors += 1000;                       // somebody else's
+    idle(5);
+    CHECK_HAS("cpu:  0.000 s\ncard: 2 KB read, 2 KB written\nheap: 0 KB at most\nsos> ");
+    clear_out();
+    job_bytes = 1024;
+    type("time job\r");
+    idle(5);
+    CHECK_HAS("cpu:  0.000 s\ncard: 2 KB read, 2 KB written\nnet:  3 KB in, 0 KB out\nheap: 0 KB at most\nsos> ");
+    clear_out();
+    job_sectors = 0;
+    job_bytes = 1;
+    type("time job\r");
+    idle(5);
+    CHECK_LACKS("card: ");
+    CHECK_HAS("net:  1 KB in, 0 KB out\n");
+    shell_end(&sh);
+}
+
+// The meter goes with the line (Ctrl-Z, fg, a dropped connection) and back to the table however
+// the line ends: killed while it waits, its question taken, the notice never seen, the shell gone.
+TEST(time_gives_its_meter_back) {
+    start(&io_plain);
+    job_partial = false;
+    job_step_us = 10000;
+    CHECK_EQ(meter_in_use(), 0);
+    job_steps = 100;
+    type("time job\r");
+    idle(1);
+    type("\x1a");
+    CHECK_EQ(meter_in_use(), 1);                // stopped: it keeps its meter
+    job_steps = 0;
+    type("fg\r");
+    idle(5);
+    CHECK_HAS("cpu:  0.");
+    CHECK_EQ(meter_in_use(), 0);
+    static const char *const stopped[] = {"job\r", "time job\r", "ask &\r", "time ask &\r"};
+    for (int i = 0; i < 4; i++) {               // `time fg`: its own meter goes as the job's comes
+        job_steps = 100;
+        feed(stopped[i]);
+        feed(i < 2 ? "\x1a" : "");
+        idle(3);
+        job_steps = 0;
+        type("time fg\r");
+        feed(i < 2 ? "" : "yes\r");
+        idle(5);
+        CHECK_EQ(meter_in_use(), 0);
+    }
+    job_steps = 100;
+    type("time job\r");
+    type("\x03");
+    CHECK_EQ(meter_in_use(), 0);
+    type("time job\r");
+    type("\x1a");
+    type("kill %1\r");                          // killed while stopped
+    idle(5);
+    CHECK_EQ(meter_in_use(), 0);
+    type("time nosuch\r");
+    type("time nosuch &\r");
+    idle(3);
+    CHECK_EQ(meter_in_use(), 0);
+    type("time ask\r");
+    CHECK_EQ(meter_in_use(), 1);
+    CHECK(shell_question_cancel(&sh, fake_answer, "console took over 'ask'"));
+    CHECK_EQ(meter_in_use(), 0);
+    type("time ask &\r");                       // its question waits in the entry, and is taken
+    idle(3);
+    CHECK_EQ(meter_in_use(), 1);
+    CHECK(shell_question_cancel(&sh, fake_answer, "console took over 'ask'"));
+    idle(5);
+    CHECK_EQ(meter_in_use(), 0);
+    type("time job\r");                         // the shell ends: in the foreground,
+    shell_end(&sh);
+    CHECK_EQ(meter_in_use(), 0);
+    start(&io_plain);
+    job_steps = 100;
+    type("time job &\r");                       // in the background,
+    shell_end(&sh);
+    CHECK_EQ(meter_in_use(), 0);
+    start(&io_plain);
+    job_steps = 100;
+    type("time job &\r");
+    type("job\r");
+    job_steps = 0;
+    idle(1);                                    // over, its notice perhaps not shown,
+    shell_end(&sh);
+    CHECK_EQ(meter_in_use(), 0);
+    start(&io_crlf);
+    job_steps = 100;
+    type("time job\r");
+    shell_rebind(&sh, &io_gone, &fake);         // and detached, never attached again
+    idle(2);
+    CHECK_EQ(meter_in_use(), 1);
+    shell_end(&sh);
+    CHECK_EQ(meter_in_use(), 0);
+}
+
+// With every meter taken the line runs, and shows its elapsed time only.
+TEST(time_without_a_meter) {
+    start(&io_plain);
+    meter_id_t held[METERS];
+    for (int i = 0; i < METERS; i++)
+        held[i] = meter_take();
+    type("time quiet\r");
+    CHECK_HAS("time: 0.000 s\nsos> ");
+    for (int i = 0; i < METERS; i++)
+        meter_drop(&held[i]);
+    shell_end(&sh);
+}
+
 // The prefix goes before globbing (#970): the command after it expands its patterns as it does
 // bare, the file form included.
 TEST(time_keeps_the_commands_wildcards) {
@@ -10036,7 +10211,7 @@ TEST(time_keeps_the_commands_wildcards) {
     clear_out();
     type("time grep o *.log | wc\r");
     CHECK(!strcmp(executed[1], FILEFORM_CAT " grep B.log a.log"));
-    CHECK_HAS("6 6 62\ntime: 0.000 s\nsos> ");
+    CHECK_HAS("6 6 62\ntime: 0.000 s\ncpu:  0.000 s\nheap: 1 KB at most\nsos> ");
     shell_end(&sh);
 }
 
@@ -11422,6 +11597,10 @@ TEST_MAIN(
     RUN(time_keeps_the_commands_rights);
     RUN(time_through_background_and_ctrl_z);
     RUN(time_goes_on_while_detached);
+    RUN(time_counts_the_lines_own_steps);
+    RUN(time_shows_the_lines_traffic);
+    RUN(time_gives_its_meter_back);
+    RUN(time_without_a_meter);
     RUN(time_keeps_the_commands_wildcards);
     RUN(time_tab_completes_the_command);
     POOL_CASES
