@@ -1,5 +1,5 @@
 # The update slots are where src/core/slot.h says, in tools/slots.json (the partition table) and in
-# tools/flash.sh (what it writes and blanks). ctest slots_agree:
+# tools/flash.sh (what it writes and blanks, with the kept sector of updrun.h). ctest slots_agree:
 #   cmake -DROOT=<checkout> -P slots_test.cmake
 
 file(READ "${ROOT}/src/core/slot.h" header)
@@ -9,6 +9,12 @@ foreach(n SLOT_SIZE SLOT_A_OFFSET SLOT_B_OFFSET)
     endif()
     math(EXPR ${n} "${CMAKE_MATCH_1}")
 endforeach()
+
+file(READ "${ROOT}/src/core/updrun.h" updrun)
+if (NOT updrun MATCHES "#define UPDRUN_FIRST_OFFSET +(0x[0-9a-fA-F]+)u")
+    message(FATAL_ERROR "slots: no UPDRUN_FIRST_OFFSET in updrun.h")
+endif()
+set(UPDRUN_FIRST_OFFSET ${CMAKE_MATCH_1})
 
 file(READ "${ROOT}/tools/slots.json" json)
 foreach(i 0 1)
@@ -32,10 +38,13 @@ file(READ "${ROOT}/tools/flash.sh" sh)
 math(EXPR a "${SLOT_A_OFFSET}" OUTPUT_FORMAT HEXADECIMAL)
 math(EXPR b "0x10000000 + ${SLOT_B_OFFSET}" OUTPUT_FORMAT HEXADECIMAL)
 math(EXPR b_end "${b} + 4096" OUTPUT_FORMAT HEXADECIMAL)
-foreach(text "head -c \$((${a} - table))" "picotool erase -r ${b} ${b_end} ")
+math(EXPR kept "0x10000000 + ${UPDRUN_FIRST_OFFSET}" OUTPUT_FORMAT HEXADECIMAL)
+math(EXPR kept_end "${kept} + 4096" OUTPUT_FORMAT HEXADECIMAL)
+foreach(text "head -c \$((${a} - table))" "picotool erase -r ${b} ${b_end} "
+        "picotool erase -r ${kept} ${kept_end} ")
     string(FIND "${sh}" "${text}" at)
     if (at EQUAL -1)
         message(FATAL_ERROR "slots: flash.sh doesn't have: ${text}")
     endif()
 endforeach()
-message("slots: slot.h, slots.json and flash.sh agree")
+message("slots: slot.h, updrun.h, slots.json and flash.sh agree")

@@ -44,7 +44,8 @@
 #                                   gate's rule, tools/release/gate.sh)
 #   board_check_tag <tag> <commit> <name>  a release image's tag is here, names its commit, and
 #                                   is on origin/main (or origin/release/vX.Y for a patch)
-#   board_check_commit <commit> <what>  the commit contains the board's min-image
+#   board_check_commit <commit> <what>  the commit contains the board's min-image,
+#                                       and can read the settings the board has
 #   board_check_slot [take]         a shared board's slot is the caller's; with `take`, a person
 #                                   at a terminal with no SOS_BOARD_WHO gets it for the run
 #                                   ($board_took=1: the caller releases it with board_release)
@@ -251,6 +252,17 @@ board_check_commit() {      # board_check_commit <full commit> <what is built fr
         echo "$nm: REFUSED. $2 is built from ${1:0:12}, which doesn't contain" >&2
         echo "  ${board_min[$board_serial]} (${floor:0:12}, min-image in $boards_conf): older" >&2
         echo "  firmware can't run on $nm. Merge current main and build again." >&2
+        exit 3
+    fi
+    # The settings changed their format once (docs/design/settings-store.md §7): firmware with
+    # src/core/setstore.c finds nothing it can use on a board from before it, which then has no
+    # network and no password. The floor says which kind the board is: raised to a commit with that
+    # file when the board is changed over, just before its new firmware goes on.
+    if git -C "$git_dir" cat-file -e "$1:src/core/setstore.c" 2>/dev/null &&
+       ! git -C "$git_dir" cat-file -e "$floor:src/core/setstore.c" 2>/dev/null; then
+        echo "$nm: REFUSED. $2 is built from ${1:0:12}, which can't read the settings $nm has:" >&2
+        echo "  they are stored another way since the change to three records. The board must be" >&2
+        echo "  provisioned again, on purpose: docs/development.md, \"A new settings format\"." >&2
         exit 3
     fi
     echo "$nm: $2 built from ${1:0:12}, which contains ${floor:0:12}"

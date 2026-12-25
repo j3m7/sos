@@ -62,9 +62,11 @@ void shell_ask(shell_t *sh, const char *prompt, bool secret, shell_answer_fn ans
 void log_msg(int priority, const char *fmt, ...) { (void)priority; (void)fmt; }
 
 static sos_config_t conf;
+static uint8_t owner_secret[CONFIG_OWNER_SECRET_LEN];
 static bool have_owner = true;
 const sos_config_t *settings(void) { return &conf; }
 bool settings_has_owner_secret(void) { return have_owner; }
+const uint8_t *settings_owner_secret(void) { return owner_secret; }
 bool random_bytes(void *ctx, uint8_t *o, size_t len) {
     static uint8_t n;
     (void)ctx;
@@ -104,7 +106,7 @@ static void reset(void) {
     CHECK_EQ(fs_set_owner(&FS_SYSTEM, "/home/bob", 1001, 1001), FS_OK);
     CHECK_EQ(fs_mkdir(&FS_SYSTEM, "/var"), FS_OK);
     CHECK_EQ(fs_mkdir_flags(&FS_SYSTEM, "/var/conf", FS_O_PRIVATE), FS_OK);
-    memset(conf.owner_secret, 3, sizeof(conf.owner_secret));
+    memset(owner_secret, 3, sizeof(owner_secret));
     have_owner = true;
     no_home = false;
     alice.ask.fn = NULL;
@@ -305,9 +307,9 @@ TEST(what_ends_a_saved_password) {
     strcpy(d.nick, "other");                        // the nickname can change alone
     CHECK(irc_store_open(&d, pw));
     // Another owner secret, or none.
-    conf.owner_secret[0] ^= 1;
+    owner_secret[0] ^= 1;
     CHECK(!irc_store_open(&c, pw));
-    conf.owner_secret[0] ^= 1;
+    owner_secret[0] ^= 1;
     CHECK(irc_store_open(&c, pw));
     have_owner = false;
     CHECK(!irc_store_open(&c, pw));
@@ -326,7 +328,7 @@ TEST(no_two_uses_share_a_key) {
     reset();
     uint8_t base[KEYPROV_KEY_LEN], key[MAILKEY_USES + 1][MAIL_KEY_LEN];
     CHECK(keyprov_derive(KEYPROV_MAIL_SEAL_BASE, base));
-    CHECK(mailseal_account_key(base, conf.owner_secret, sizeof(conf.owner_secret),
+    CHECK(mailseal_account_key(base, owner_secret, sizeof(owner_secret),
                                key[MAILKEY_USES]));
     // (That is mail's: an account sealed by mailkey_seal() opens with it.)
     mail_account_t a = {.owner = 1000, .name = "work", .host = "imap.example.org", .port = 993,

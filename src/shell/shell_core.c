@@ -23,6 +23,7 @@
 #include "core/heaptag.h"
 #include "core/log.h"
 #include "core/loopwake.h"
+#include "core/meter.h"
 #include "files/bigjob.h"
 #if SOS_HAVE_FILES
 #include "files/glob_fs.h"
@@ -696,7 +697,9 @@ static bool answer_question(shell_t *sh, char *answer) {
     void *arg = sh->ask.arg;
     sh->answering_us = sh->ask.started_us;
     sh->ask = (shell_question_t){0};    // cleared first: the callback may ask the next question
+    meter_id_t was = meter_enter(sh->job.meter, shell_now_us());
     fn(sh, answer, arg);
+    meter_leave(was, shell_now_us());
     sh->answering_us = 0;
     return true;
 }
@@ -1939,6 +1942,44 @@ static void time_line(shell_t *sh, uint64_t us, const char *how) {
                   (unsigned)(ms % 1000), how);
 }
 
+// "cpu:  0.180 s, core 1 0.950 s" (#1014): the line's processor time, core 1's if it had a task
+// there. That one is sampled every 10 ms, so a short task can have none counted. Then the card's
+// and the network's traffic (#1015), if there was any, and the heap's peak (#1016). man/time.txt has the format: programs
+// read it.
+static void time_figures(shell_t *sh, meter_id_t id) {
+    meter_figures_t f;
+    if (!meter_read(id, shell_now_us(), &f))
+        return;                         // no meter was free: the elapsed time only
+    uint64_t ms = f.cpu_us / 1000;
+    shell_eprintf(sh, "cpu:  %llu.%03u s", (unsigned long long)(ms / 1000),
+                  (unsigned)(ms % 1000));
+    if (f.core1 && f.core1_ms)
+        shell_eprintf(sh, ", core 1 %lu.%03u s", (unsigned long)(f.core1_ms / 1000),
+                      (unsigned)(f.core1_ms % 1000));
+    else if (f.core1)
+        shell_eprintf(sh, ", core 1 under 0.010 s");
+    shell_eprintf(sh, "\n");
+    // KB, rounded up, so that a line that moved anything never says 0 for all of it.
+    if (f.card_read || f.card_written)
+        shell_eprintf(sh, "card: %llu KB read, %llu KB written\n",
+                      (unsigned long long)((f.card_read + 1) / 2),
+                      (unsigned long long)((f.card_written + 1) / 2));
+    if (f.net_in || f.net_out)
+        shell_eprintf(sh, "net:  %llu KB in, %llu KB out\n",
+                      (unsigned long long)((f.net_in + 1023) / 1024),
+                      (unsigned long long)((f.net_out + 1023) / 1024));
+    shell_eprintf(sh, "heap: %lu KB at most", (unsigned long)((f.heap_peak[0] + 1023) / 1024));
+    if (f.heap_peak[1])
+        shell_eprintf(sh, ", PSRAM %lu KB", (unsigned long)((f.heap_peak[1] + 1023) / 1024));
+    shell_eprintf(sh, "\n");
+}
+
+// The line isn't timed, or no longer: its meter goes back.
+static void time_off(shell_job_t *j) {
+    j->timed = j->time_cancel = false;
+    meter_drop(&j->meter);
+}
+
 // The foreground's timed line has ended when the prompt comes back with nothing of it left:
 // no job, question or chain (a stopped or backgrounded line took `timed` along: ctx_take()).
 static void time_done(shell_t *sh) {
@@ -1948,7 +1989,8 @@ static void time_done(shell_t *sh) {
     time_line(sh, shell_now_us() - sh->job.time_from_us,
               sh->job.time_cancel ? " (stopped by Ctrl-C)"
               : sh->job.failed || sh->job.pipe.failed ? " (failed)" : "");
-    sh->job.time_cancel = false;
+    time_figures(sh, sh->job.meter);
+    time_off(&sh->job);
 }
 
 // `time` typed as the line's first word, unquoted, and a SHELL_PREFIX command: dropped from the
@@ -1985,7 +2027,7 @@ static void run_line(shell_t *sh, char *cmd) {
     if (!*cmd)
         return;
     sh->lines++;                            // for logout's "again, in a row"
-    sh->job.timed = sh->job.time_cancel = false;    // `time` sets it below (#1001)
+    time_off(&sh->job);                     // `time` sets it below (#1001)
     sh->job.failed = false;                 // the line's own, from here (a job it starts and
     sh->job.pipe.failed = false;                // Ctrl-Z sends to the background takes them along;
                                             // a line without stages leaves pipe.failed set)
@@ -2050,8 +2092,12 @@ static void run_line(shell_t *sh, char *cmd) {
         sh->job.timed = timed;
         sh->job.time_cancel = false;
         sh->job.time_from_us = shell_now_us();
-        if (!run_words(sh, &w, argc))       // nothing ran (an unknown command): nothing timed
-            sh->job.timed = false;
+        sh->job.meter = timed ? meter_take() : 0;
+        meter_id_t was = meter_enter(sh->job.meter, sh->job.time_from_us);
+        bool ran = run_words(sh, &w, argc);
+        meter_leave(was, shell_now_us());
+        if (!ran)                           // nothing ran (an unknown command): nothing timed
+            time_off(&sh->job);
         if (!sh->job.fn && !sh->job.chain)         // nothing runs on: its words are done with
             glob_release(&sh->glob_line);
     }
@@ -2188,7 +2234,9 @@ void shell_rebind(shell_t *sh, const shell_io_t *io, void *ctx) {
 void shell_raw_key(shell_t *sh, int key) {
     if (sh->job.fn && sh->job.key) {
         sh->job.wait = (shell_wait_t){0};   // a key ends any wait (§3.4)
+        meter_id_t was = meter_enter(sh->job.meter, shell_now_us());
         sh->job.key(sh, key, sh->job.arg);
+        meter_leave(was, shell_now_us());
     }
 }
 
@@ -2406,7 +2454,7 @@ static void end_session(shell_t *sh, const char *why, bool all) {
         bg_end_all(sh);
     sh->ending = false;
     sh->end_why = NULL;
-    sh->job.timed = sh->job.time_cancel = false;  // a timed line the session ended: nothing to say
+    time_off(&sh->job);         // a timed line the session ended: nothing to say
     sh->ask = (shell_question_t){0};
     shell_clear_history(sh);    // the session's commands don't wait in RAM for the next one
     // Nor what was typed: the line being edited, the last line entered (an answer, a password
@@ -2520,6 +2568,8 @@ static void bg_put(shell_t *sh, const char *buf, size_t len) {
 
 static void bg_free(shell_bg_t *e) {
     ring_free(e);
+    meter_drop(&e->meter);              // a notice nobody saw; and a line that ended without one
+    meter_drop(&e->job.meter);
     memset(e, 0, sizeof(*e));
     holdbuf_init(&e->held, NULL, 0);
 }
@@ -2624,6 +2674,8 @@ static void bg_settle(shell_t *sh, shell_bg_t *e, bool more, bool cancel) {
     if (sh->job.timed) {                    // `time ... &` (#1001): its time goes with its notice
         e->timed = true;
         e->took_us = shell_now_us() - sh->job.time_from_us;
+        e->meter = sh->job.meter;
+        sh->job.meter = 0;
         sh->job.timed = false;
     }
     e->state = SHELL_BG_DONE;
@@ -2672,7 +2724,7 @@ bool shell_question_cancel(shell_t *sh, shell_answer_fn fn, const char *note) {
         shell_printf(sh, "%s\n", note);
         // A `time <line>` that asked: the wait for an answer is not the command's time, and
         // nobody here stopped it: no timing line follows (Ctrl-C's says "stopped by Ctrl-C").
-        sh->job.timed = sh->job.time_cancel = false;
+        time_off(&sh->job);
         lineedit_wipe_kill(&sh->le);
         lineedit_clear(&sh->le);
         pend_drop(sh);
@@ -2759,7 +2811,7 @@ bool shell_job_is(const shell_t *sh, shell_job_fn fn, const void *arg) {
 }
 
 // One step of a background job (or its cancel: `kill`, the session's end).
-static void bg_step(shell_t *sh, shell_bg_t *e, bool cancel) {
+static void bg_step_in(shell_t *sh, shell_bg_t *e, bool cancel) {
     shell_job_t fg;
     bg_enter(sh, e, &fg);
     e->paused = false;                  // set again if this step finds no room and waits
@@ -2805,6 +2857,12 @@ static void bg_step(shell_t *sh, shell_bg_t *e, bool cancel) {
     }
     bg_settle(sh, e, more && !cancel, cancel);
     bg_leave(sh, e);
+}
+
+static void bg_step(shell_t *sh, shell_bg_t *e, bool cancel) {
+    meter_id_t was = meter_enter(e->job.meter, shell_now_us());
+    bg_step_in(sh, e, cancel);
+    meter_leave(was, shell_now_us());
 }
 
 // One step of one running background job a pass, in turn (§3.2). A job that waits takes no turn
@@ -2958,6 +3016,8 @@ static void notice_start(shell_t *sh, shell_bg_t *e) {
         e->timed = false;
         time_line(sh, e->took_us, e->why && !strcmp(e->why, "killed") ? " (killed)"
                                   : e->failed ? " (failed)" : "");
+        time_figures(sh, e->meter);
+        meter_drop(&e->meter);
     }
     if (!e->held.len && !e->held.dropped) {
         bg_free(e);
@@ -3183,6 +3243,7 @@ static bool fg_install(shell_t *sh, shell_bg_t *e) {
         return sh->job.fn != NULL;
     }
     shell_question_t q = e->ask;
+    time_off(&sh->job);                     // `time fg`: the job's own figures, if any, not fg's
     ctx_give(sh, &e->job);
     memset(&e->job, 0, sizeof(e->job));     // the shell's now
     bg_free(e);
@@ -3810,10 +3871,13 @@ static void run_background(shell_t *sh, words_t *w, int argc, const char *line, 
     memcpy(sh->job.pipe.name, e->line, sizeof(e->line));
     sh->job.timed = timed;                      // the job's context: it goes with the entry
     sh->job.time_from_us = shell_now_us();
+    sh->job.meter = timed ? meter_take() : 0;
+    meter_id_t was = meter_enter(sh->job.meter, sh->job.time_from_us);
     if (!run_words(sh, w, argc)) {
         e->failed = true;               // it didn't run: an unknown command, a bad stage
-        sh->job.timed = false;              // nothing timed
+        time_off(&sh->job);                 // nothing timed
     }
+    meter_leave(was, shell_now_us());
     bg_settle(sh, e, sh->job.fn != NULL, false);
     bg_leave(sh, e);
 }
@@ -4950,10 +5014,14 @@ static void poll_fg(shell_t *sh) {
                 loop_due(sh->job.wait.at);  // room wakes the loop as it goes out
             return;             // its output is still going out: step it once that has
         }
+        // The whole of it is the line's (#1014): a `>` file is closed, and the filters write
+        // their last lines, after the last step.
+        meter_id_t was = meter_enter(sh->job.meter, shell_now_us());
         if (sh->job.key)
             poll_raw(sh);
         else
             poll_job(sh);
+        meter_leave(was, shell_now_us());
         if (!sh->job.fn && sh->ahead.len)
             loop_due_now();     // the job ended with input typed during it: the next pass
         return;

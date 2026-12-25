@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// The WireGuard tunnel's settings (docs/design/wireguard.md §5.5): their fields in the feature
-// record (core/featrec.h), and the forms people type and see. Pure C, host tested.
+// The WireGuard tunnel's settings (docs/design/wireguard.md §5.5): from the settings records
+// identity and network, and the forms people type and see. Pure C, host tested.
 
 #ifndef SOS_WG_CONF_H
 #define SOS_WG_CONF_H
@@ -12,6 +12,7 @@
 #include <stdint.h>
 
 #include "core/config.h"
+#include "net/net_settings.h"
 
 #define WG_CONF_KEY         32u
 #define WG_CONF_KEY_TEXT    45u             // base64 and a NUL
@@ -21,19 +22,19 @@
 
 typedef struct {
     bool have_priv, have_peer, have_psk;
+    bool imported;                          // priv isn't the board's own
     bool on;                                // start it at boot
     uint8_t priv[WG_CONF_KEY], peer_pub[WG_CONF_KEY], psk[WG_CONF_KEY];
     char host[WG_CONF_HOST_MAX + 1];        // the peer's name or address; "": not set up
     uint16_t port;
     uint8_t addr[4], prefix;                // ours inside the tunnel
     uint16_t keepalive_s;
-    bool lost;                              // what is saved doesn't open: 'wg setup' replaces it
 } wg_conf_t;
 
-// Read them from the record's list. A field that is missing or malformed is as if not set.
-void wg_conf_get(const uint8_t *list, size_t len, wg_conf_t *c);
-// Put them in the list, in place of those there. False if there's no room: use the list no more.
-bool wg_conf_put(uint8_t *list, size_t *len, size_t cap, const wg_conf_t *c);
+// Take them from the records. A peer's name or an address that can't be used is as if not set.
+void wg_conf_get(const settings_identity_t *id, const settings_network_t *net, wg_conf_t *c);
+// Put them in the network record, all but the board's own key, which is the identity's.
+void wg_conf_put(const wg_conf_t *c, settings_network_t *net);
 
 // Is all there that a tunnel needs?
 bool wg_conf_complete(const wg_conf_t *c);

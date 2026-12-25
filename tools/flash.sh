@@ -55,7 +55,8 @@
 #
 # Where it goes: an image that can run from an update slot (docs/design/ota.md §3) says so with a
 # record, SOS-UPDATE=. It is loaded with the partition table (tools/slots.json) into slot A, and
-# slot B is blanked, so that the image flashed is the one that starts. Any other image goes at the
+# slot B is blanked, so that the image flashed is the one that starts. What the board kept for
+# `update back` is blanked too: there is no older image to go back to. Any other image goes at the
 # start of flash, over a partition table if there was one. The stores at the end of flash stay as
 # they are either way.
 #
@@ -277,9 +278,10 @@ serial=${serial:-${SOS_FLASH_SERIAL:-}}
 
 if [[ -n $slots ]]; then
     # One file from the start of flash: the table, blank up to slot A, the image. Then slot B's
-    # first sector is blanked. In that order, so that a load cut short leaves what is in B to
-    # start. -F: the board stays in BOOTSEL in between. (tests/slots_test.cmake holds the
-    # offsets here to src/core/slot.h and tools/slots.json.)
+    # first sector is blanked, and the copy of one that `update back` would put back there. In that
+    # order, so that a load cut short leaves what is in B to start. -F: the board stays in BOOTSEL
+    # in between. (tests/slots_test.cmake holds the offsets here to src/core/slot.h, updrun.h and
+    # tools/slots.json.)
     picotool partition create --quiet "$root/tools/slots.json" "$work/table.bin" -t bin
     table=$(stat -c %s "$work/table.bin")
     ((table > 0 && table <= 4096)) || { echo "the partition table is $table bytes" >&2; exit 1; }
@@ -287,6 +289,7 @@ if [[ -n $slots ]]; then
         > "$work/flash.bin"
     load -v --ignore-partitions "$work/flash.bin" -t bin -o 0x10000000 -F
     picotool erase -r 0x10410000 0x10411000 -F "${ser[@]}"
+    picotool erase -r 0x10810000 0x10811000 -F "${ser[@]}"
     picotool reboot "${ser[@]}"
     exit 0
 fi

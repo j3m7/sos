@@ -116,22 +116,23 @@ run 0 "would load" "the shared board attached, another named" SOS_USB_DEVICES="$
 run 3 "Nobody holds bench's slot" "named, free slot" -- -s $bench
 
 # The flash size follows the board's type (board =, docs/design/board-plus2w.md §6.2): the
-# record goes in the three sectors below the end, 0x103fd000 on 4 MB, 0x10ffd000 on 16 MB.
+# settings go 9 and 3 sectors below the end: 0x103f7000 and 0x103fd000 on 4 MB, 0x10ff7000 and
+# 0x10ffd000 on 16 MB.
 plus=DDDDDDDDDDDDDDDD
 cp "$tmp/boards.conf" "$tmp/boards-types.conf"
 printf '[%s]\nname = plus\nboard = pimoroni_pico_plus2_w_rp2350\n' "$plus" >> "$tmp/boards-types.conf"
 T=SOS_BOARDS_CONF=$tmp/boards-types.conf
-run 0 "at 0x10ffd000" "a Plus 2 W: 16 MB from its type" "$T" -- -s $plus
+run 0 "at 0x10ff7000 and at 0x10ffd000" "a Plus 2 W: 16 MB from its type" "$T" -- -s $plus
 run 0 "pimoroni_pico_plus2_w_rp2350, 16777216 bytes" "... and says so" "$T" -- -s $plus
-run 0 "at 0x10ffd000" "a Plus 2 W, -f agreeing" "$T" -- -s $plus -f 16777216
-run 0 "at 0x10ffd000" "a Plus 2 W, -f agreeing with a leading 0 (not octal)" "$T" \
+run 0 "at 0x10ff7000 and at 0x10ffd000" "a Plus 2 W, -f agreeing" "$T" -- -s $plus -f 16777216
+run 0 "at 0x10ff7000 and at 0x10ffd000" "a Plus 2 W, -f agreeing with a leading 0 (not octal)" "$T" \
     -- -s $plus -f 016777216
 run 2 "the flash size in bytes" "-f in hex: refused" "$T" -- -s $plus -f 0x1000000
 run 3 "whose flash is 16777216 bytes" "a Plus 2 W, a 4 MB -f (build/'s ninja provision)" "$T" \
     -- -s $plus -f 4194304
-run 0 "at 0x103fd000" "another board without board =: pico2_w, 4 MB" "$T" -- -s $other
-run 0 "at 0x103fd000" "no boards.conf: the default 4 MB" SOS_BOARDS_CONF="$tmp/absent" --
-run 0 "at 0x10ffd000" "no boards.conf: -f as given" SOS_BOARDS_CONF="$tmp/absent" -- -f 16777216
+run 0 "at 0x103f7000 and at 0x103fd000" "another board without board =: pico2_w, 4 MB" "$T" -- -s $other
+run 0 "at 0x103f7000 and at 0x103fd000" "no boards.conf: the default 4 MB" SOS_BOARDS_CONF="$tmp/absent" --
+run 0 "at 0x10ff7000 and at 0x10ffd000" "no boards.conf: -f as given" SOS_BOARDS_CONF="$tmp/absent" -- -f 16777216
 "$root/tools/board/lock.sh" take --board bench --who tester --expect 5 --note t >/dev/null
 run 3 "this board is pico2_w" "the shared board (pico2_w), a 16 MB -f" "$T" \
     -- -s $bench -f 16777216
@@ -185,7 +186,7 @@ real() {        # real <expected status> <picotool's commands> <text> <descripti
     out=$(env PATH="$tmp/bin:$PATH" "$T" SOS_USB_DEVICES="$tmp/usb-late" SOS_FLASH_BOOTSEL_WAIT=2 \
           "$@" timeout 120 "$prov" -w "$tmp/work" -s $plus "$tmp/provision.conf" 2>&1 < /dev/null) ||
         status=$?
-    n=$(grep -c "^load -v --ignore-partitions .* -o 0x10ffd000 -f --ser $plus\$" "$tmp/calls")
+    n=$(grep -c "^load -v --ignore-partitions .*/settings.uf2 -t uf2 -f --ser $plus\$" "$tmp/calls")
     got=$(cut -d' ' -f1 "$tmp/calls" | xargs)
     if [[ $status -ne $want || $got != "$steps" || $n -ne $(grep -o load <<< "$steps" | wc -l) || $out != *"$text"* ||
           ( $want -ne 0 && $out == *"provisioned board"* ) ]]; then
