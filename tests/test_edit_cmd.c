@@ -239,6 +239,31 @@ TEST(a_save_keeps_the_files_mode) {
     quit();
 }
 
+// Root's save of a user's file leaves it that user's, private or not.
+TEST(roots_save_keeps_the_files_owner) {
+    reset();
+    cred = &FS_ROOT;
+    put("/x", "old\n", DAY + 2 * HOUR);
+    CHECK_EQ(fs_set_mode(&FS_ROOT, "/x", 0600), FS_OK);
+    CHECK_EQ(fs_set_owner(&FS_ROOT, "/x", 1000, 1001), FS_OK);
+    CHECK(edit("/x"));
+    key('N');
+    key(CTRL_S);
+    CHECK(strstr(message(), "saved") != NULL);
+    fs_stat_t st;
+    CHECK_EQ(fs_stat(&FS_ROOT, "/x", &st), FS_OK);
+    CHECK_EQ(st.uid, 1000);
+    CHECK_EQ(st.gid, 1001);
+    CHECK_EQ(st.mode, 0600);
+    CHECK(!strcmp(text_of("/x"), "Nold\n"));
+    key('M');                                   // and the next save finds it as it was left
+    key(CTRL_S);
+    CHECK(strstr(message(), "saved") != NULL);
+    CHECK_EQ(fs_stat(&FS_ROOT, "/x", &st), FS_OK);
+    CHECK_EQ(st.uid, 1000);
+    quit();
+}
+
 // A newer x.~edit beside x is a finished save cut before its rename: it is what opens, and
 // Ctrl-S installs it (F183).
 TEST(a_newer_tilde_edit_is_a_finished_save) {
@@ -300,6 +325,27 @@ TEST(our_own_leftover_is_replaced) {
     CHECK(strstr(message(), "only saved as") != NULL);
     key(CTRL_S);
     CHECK(strstr(message(), "saved") != NULL);
+    CHECK(!strcmp(text_of("/x"), "Zold\n"));
+    quit();
+}
+
+// The old file goes only when its mode was read and given to the new one: a look that fails
+// leaves it as it was, and the text under x.~edit, as a failed rename does. The next Ctrl-S saves.
+TEST(a_save_keeps_the_old_file_when_its_mode_cant_be_taken) {
+    reset();
+    put("/x", "old\n", DAY + 2 * HOUR);
+    CHECK(edit("/x"));
+    key('Z');
+    unsigned removes = fs_mem_calls(FS_MEM_REMOVE), renames = fs_mem_calls(FS_MEM_RENAME);
+    fs_mem_fail(FS_MEM_SET_MODE, 1, FS_IO);
+    key(CTRL_S);
+    CHECK(strstr(message(), "only saved as") != NULL);
+    CHECK(!strcmp(text_of("/x"), "old\n"));
+    CHECK(!strcmp(text_of("/x.~edit"), "Zold\n"));
+    CHECK_EQ(fs_mem_calls(FS_MEM_REMOVE), removes);
+    CHECK_EQ(fs_mem_calls(FS_MEM_RENAME), renames);
+    key(CTRL_S);
+    CHECK(strstr(message(), "saved") != NULL && !strstr(message(), "only"));
     CHECK(!strcmp(text_of("/x"), "Zold\n"));
     quit();
 }
@@ -602,9 +648,11 @@ TEST_MAIN(
     RUN(someone_elses_tilde_edit_survives_a_save);
     RUN(a_newer_tilde_edit_is_a_finished_save);
     RUN(a_save_keeps_the_files_mode);
+    RUN(roots_save_keeps_the_files_owner);
     RUN(only_a_tilde_edit_is_recovered);
     RUN(a_file_changed_since_open_is_not_overwritten_unasked);
     RUN(our_own_leftover_is_replaced);
+    RUN(a_save_keeps_the_old_file_when_its_mode_cant_be_taken);
     RUN(a_size_past_four_gigabytes_is_too_big);
     RUN(a_window_change_goes_to_the_terminal_side);
     RUN(nothing_of_the_text_is_left_in_what_is_given_back);

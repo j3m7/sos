@@ -42,6 +42,9 @@ bool ssh_login_valid(const sos_config_t *cfg, uint16_t uid, const uint8_t *key, 
 typedef enum {
     SSH_ADMIT_OK,
     SSH_ADMIT_LAST_FOR_ROOT,        // the last session is kept for root
+    SSH_ADMIT_SHELL_FOR_ROOT,       // the last of the shells' places is kept for root
+    SSH_ADMIT_SHELLS_FULL,          // the shells' places are all taken
+    SSH_ADMIT_SFTP_FULL,            // SFTP's places are all taken
     SSH_ADMIT_NO_CRED,              // no credential record for this user, and no room for one
 } ssh_admit_t;
 
@@ -59,6 +62,24 @@ ssh_admit_t ssh_login_admit(bool root, bool has_cred, unsigned ordinary_held, un
 // being verified). The one place the count is made, so the tests run what the board runs.
 ssh_admit_t ssh_login_admit_slots(const bool *ordinary, unsigned n, unsigned self, bool root,
                                   bool has_cred);
+
+// The board's places (ssh/ssh_limits.h): sessions in all, and how many of them may be shells and how
+// many SFTP. Where either kind takes any place, both are `sessions`.
+typedef struct {
+    unsigned sessions, shells, sftp;
+} ssh_limits_t;
+
+// A slot, as the rule about the kinds sees it. A login says which kind it is only after it has been
+// admitted: until then it is SSH_SLOT_OTHER, as a free slot is.
+typedef enum { SSH_SLOT_OTHER, SSH_SLOT_SHELL, SSH_SLOT_SFTP } ssh_slot_kind_t;
+
+// May the session in slot `self`, whose login ssh_login_admit_slots() let through, be a shell, or
+// SFTP? At most `shells` and `sftp` of them, root's included, and ordinary users hold at most
+// shells - 1 shells, so root always finds a place for one. `kind[k]` and `ordinary[k]`: slot k's
+// session (lim->sessions slots); `self` isn't counted. With no places of their own for the kinds
+// this refuses nothing that ssh_login_admit_slots() lets through.
+ssh_admit_t ssh_login_admit_kind(const ssh_slot_kind_t *kind, const bool *ordinary,
+                                 const ssh_limits_t *lim, unsigned self, bool root, bool sftp);
 
 // The auth log's words for a refusal, and what the user is told (a sentence, no newline).
 const char *ssh_admit_why(ssh_admit_t r);

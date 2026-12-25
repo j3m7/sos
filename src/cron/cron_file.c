@@ -131,7 +131,9 @@ const char *cron_port_write(const char *path, const char *buf, size_t len) {
     if (!why && n > 5 && n - 5 < sizeof(dest) && !strcmp(path + n - 5, ".part")) {
         memcpy(dest, path, n - 5);
         dest[n - 5] = '\0';
-        fs_take_mode(CRON_CRED, path, dest, FS_MODE_FILE_PRIVATE);
+        // It stays root's. A failure leaves it private, which is what the table is anyway: the
+        // rename that follows is cron's own (cron_port_rename()).
+        fs_take_mode(&FS_SYSTEM, path, dest, FS_MODE_FILE_PRIVATE);
     }
     return why;
 }

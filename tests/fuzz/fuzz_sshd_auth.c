@@ -161,8 +161,26 @@ static void check_text(const char *s, size_t max) {
             abort();
 }
 
+// The shells in chat, and the most there were at once: the real table has a place for each.
+#define STUB_CHAT_N 16
+static const shell_t *stub_chat_on[STUB_CHAT_N];
+__attribute__((unused)) static unsigned stub_chat_most;
+
 bool chat_register(shell_t *sh, unsigned slot, const char *name, const char *from) {
-    (void)sh;
+    unsigned on = 0, hole = STUB_CHAT_N;
+    for (unsigned i = 0; i < STUB_CHAT_N; i++) {
+        if (stub_chat_on[i] == sh)
+            stub_chat_on[i] = NULL;
+        if (stub_chat_on[i])
+            on++;
+        else if (hole == STUB_CHAT_N)
+            hole = i;
+    }
+    if (hole == STUB_CHAT_N)
+        abort();
+    stub_chat_on[hole] = sh;
+    if (++on > stub_chat_most)
+        stub_chat_most = on;
     if (slot < 1 || slot > SOS_SSH_MAX_SESSIONS)
         abort();
     // The name is the session's user, which has the rules of a user's name.
@@ -173,7 +191,11 @@ bool chat_register(shell_t *sh, unsigned slot, const char *name, const char *fro
     stub_chat_slot = slot;
     return true;
 }
-void chat_unregister(shell_t *sh) { (void)sh; }
+void chat_unregister(shell_t *sh) {
+    for (unsigned i = 0; i < STUB_CHAT_N; i++)
+        if (stub_chat_on[i] == sh)
+            stub_chat_on[i] = NULL;
+}
 void chat_deliver(shell_t *sh) { (void)sh; }
 void shell_bind(shell_t *sh, const shell_io_t *io, void *ctx) {
     memset(sh, 0, sizeof(*sh));
@@ -185,7 +207,11 @@ void shell_set_user(shell_t *sh, uint16_t uid, const char *name) {
     snprintf(sh->user, sizeof(sh->user), "%s", name);
 }
 void shell_greet(shell_t *sh) { (void)sh; }
-void shell_poll(shell_t *sh) { (void)sh; }
+__attribute__((unused)) static void (*stub_shell_poll)(shell_t *sh);   // a test's: what a shell does
+void shell_poll(shell_t *sh) {
+    if (stub_shell_poll)
+        stub_shell_poll(sh);
+}
 void shell_job_ready(shell_t *sh) { (void)sh; }  // the main loop's sleep (#1079): none here
 bool shell_busy(const shell_t *sh) { (void)sh; return false; }
 bool shell_fg_busy(const shell_t *sh) { (void)sh; return false; }
@@ -230,6 +256,12 @@ void shell_eprintf(shell_t *sh, const char *fmt, ...) {     // attach's messages
     snprintf(stub_eprinted + used, sizeof(stub_eprinted) - used, "%s", line);
 }
 void shell_job_failed(shell_t *sh) { (void)sh; }
+bool shell_require_root(shell_t *sh) {
+    if (!shell_is_root(sh))
+        shell_eprintf(sh, "root only\n");
+    return shell_is_root(sh);
+}
+void shell_by(const shell_t *sh, char *out, size_t len) { snprintf(out, len, "%s", sh->user); }
 bool sdcard_mount(shell_t *sh) { (void)sh; return true; }
 // SFTP's file functions (ssh/sftp_fs.h): what the last SFTP step named, for test_sshd_keydel.c,
 // which includes this file and reads them. The fuzz program itself only sets them.

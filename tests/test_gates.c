@@ -228,7 +228,7 @@ static const count_t expected[] = {
     {"ssh/sshc_run.c", 0, 0, 4, 0, 5},             // without a card only root on the console may connect out, and is asked each time; vt100; root may end another user's connection (ssh -O exit), whose shell is named by where it is
     {"ssh/sshc_shell.c", 0, 0, 0, 0, 4},           // the terminal is asked its size (again after the lock), and put
                                                    // back when stopped
-    {"ssh/sshd.c", 0, 0, 2, 0, 1},                 // a session's channel; detached commands; root's seat
+    {"ssh/sshd.c", 1, 0, 2, 0, 1},                 // logout <n>; a session's channel; detached commands; root's seat
 };
 
 static const count_t *expect_of(const char *path) {
@@ -843,7 +843,7 @@ TEST(the_forms_of_the_design_lists_carry_the_marks_they_should) {
         // §8.1: the Wi-Fi and network settings
         {"wifi", "wifi set", "root"}, {"wifi", "wifi country", "root"},
         {"wifi", "wifi power", "change"}, {"wifi", "wifi keepalive", "root"},
-        {"wifi", "wifi retries", "change"},
+        {"wifi", "wifi retries", "change"}, {"wifi", "wifi scan", "any"},
         {"net", "net dns", "change"}, {"net", "net ip", "change"},
         // the trusted roots
         {"tls", "tls roots add", "root"}, {"tls", "tls roots approve", "root"},

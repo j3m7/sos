@@ -24,6 +24,7 @@
 #include "native/run.h"
 #include "pico/time.h"
 #include "script/script_rights.h"
+#include "time/timesync.h"
 
 #include "holds_count.h"
 #include "test.h"
@@ -109,6 +110,7 @@ static void core1_prints(const char *s) {
 }
 
 void native_entry(void *task) { (void)task; }     // never called: the test is core 1
+void native_tick(void) {}
 
 // The made-up routine: room for more than one step of the clearing, of which little is written.
 #define FIX 24u
@@ -170,6 +172,48 @@ int shell_write_space(shell_t *s) { (void)s; return space; }
 void shell_job_failed(shell_t *s) { (void)s; failed = true; }
 void shell_run_job(shell_t *s, shell_job_fn step, void *arg) { (void)s; job = step; job_arg = arg; }
 
+// The shell's question, and a pipe into the line.
+static shell_answer_fn question;
+static void *question_arg;
+static char prompt[128];
+static bool prompt_here;                // shell_ask_here(): the program printed it
+static const char *piped_in;            // what a pipe gives, a byte string at a time; NULL: nothing yet
+static int pipe_over;                    // once that is taken: SHELL_IN_END, SHELL_IN_FAILED or 0
+static bool in_pipe, out_pipe, terminal, session_terminal = true, clock_set;
+char shell_eof[] = "";
+void shell_ask_eof(shell_t *s, const char *p, shell_answer_fn answer, void *arg) {
+    (void)s;
+    CHECK(!question);
+    question = answer;
+    question_arg = arg;
+    snprintf(prompt, sizeof prompt, "%s", p);
+    prompt_here = false;
+}
+void shell_ask_here(shell_t *s) { (void)s; prompt_here = true; }
+bool shell_question_pending(const shell_t *s, shell_answer_fn fn) { (void)s; return question == fn; }
+void shell_question_drop(shell_t *s, shell_answer_fn fn) {
+    (void)s;
+    CHECK(question == fn);
+    question = NULL;
+}
+void shell_hide_input(shell_t *s) { (void)s; }
+void shell_show_input(shell_t *s) { (void)s; }
+bool shell_has_terminal(shell_t *s) { (void)s; return terminal; }
+bool shell_session_terminal(shell_t *s) { (void)s; return session_terminal; }
+bool shell_input_piped(const shell_t *s) { (void)s; return in_pipe; }
+bool shell_output_piped(const shell_t *s) { (void)s; return out_pipe; }
+int shell_read_in(shell_t *s, void *buf, size_t len) {
+    (void)s;
+    size_t n = piped_in ? strlen(piped_in) : 0;
+    if (!n)
+        return pipe_over;
+    n = n < len ? n : len;
+    memcpy(buf, piped_in, n);
+    piped_in += n;
+    return (int)n;
+}
+bool timesync_clock_set(void) { return clock_set; }
+
 static bool step(bool cancel) {
     if (!job)
         return false;
@@ -227,6 +271,33 @@ bool stage_gate_allows(const fs_cred_t *who, const stage_gate_t *g, fs_err_t *wh
     return !gate_shut;
 }
 
+// The person answers: a line, shell_eof, or NULL for Ctrl-C.
+static void person(const char *line) {
+    char text[SHELL_LINE_MAX];
+    CHECK(question != NULL);
+    if (!question)
+        abort();
+    shell_answer_fn fn = question;
+    question = NULL;
+    if (line && line != shell_eof)
+        snprintf(text, sizeof text, "%s", line);
+    fn(&sh, !line ? NULL : line == shell_eof ? shell_eof : text, question_arg);
+}
+
+// The program reads file 0, up to `most` bytes: core 0 has the request.
+static void reads(uint32_t most) {
+    t->req = (openfiles_req_t){ .number = SOS_CALL_READ, .arg = { 0, most } };
+    t->mail = NATIVE_ASKED;
+    native_poll();
+}
+
+static bool got(const char *want) {
+    bool same = t->mail == NATIVE_ANSWERED && t->ans.value == (int32_t)strlen(want) &&
+                t->ans.len == strlen(want) && !memcmp(t->data, want, strlen(want));
+    t->mail = NATIVE_NO_MAIL;
+    return same;
+}
+
 // --- helpers -----------------------------------------------------------------------------------------
 
 static uint8_t file[16384];
@@ -254,9 +325,15 @@ static void fresh(void) {
     said[0] = out[0] = '\0';
     ends = 0;
     space = 4096;
+    question = NULL;
+    piped_in = NULL;
+    pipe_over = 0;
+    in_pipe = out_pipe = false;
+    terminal = clock_set = true;
 }
 
 static void nothing_held(void) {
+    CHECK(!question);
     CHECK(!kind && !memory.block && !stack_taken);
     CHECK_EQ(fs_mem_open_files(), 0);
     CHECK_EQ(holds_out, 0);
@@ -734,6 +811,336 @@ static void map_arena(void) {
     }
 }
 
+TEST(lines_from_a_person) {
+    fresh();
+    native("native /prog");
+    loaded();
+    CHECK(t->tty[0] && t->tty[1] && t->tty[2]);
+    core1_prints("hello\nname? ");
+    reads(100);
+    CHECK(!question);                   // from the job's step alone, and after what was printed
+    CHECK(!step(false));
+    CHECK(!strcmp(out, "hello\nname? "));
+    CHECK(!strcmp(prompt, "name? "));
+    polls(5);
+    CHECK_EQ(t->mail, NATIVE_ASKED);
+    person("ann b");
+    CHECK(got("ann b\n"));
+    CHECK(job != NULL);
+    // In parts, without another question; then the next one, behind an empty line.
+    reads(100);
+    CHECK(step(false) == false && question && !prompt[0]);
+    person("abcdef");
+    CHECK(got("abcdef\n"));
+    reads(4);
+    step(false);
+    person("abcdef");
+    CHECK(got("abcd"));
+    reads(2);
+    CHECK(!question && got("ef"));
+    reads(9);
+    CHECK(!question && got("\n"));
+    reads(0);
+    CHECK(!question && got(""));
+    // An empty line is a newline; Ctrl-D is the end, and one may ask again after it.
+    reads(9);
+    step(false);
+    person("");
+    CHECK(got("\n"));
+    for (int i = 0; i < 3; i++) {
+        reads(9);
+        step(false);
+        person(shell_eof);
+        CHECK(got(""));
+    }
+    // The longest line there is.
+    static char longest[SHELL_LINE_MAX];
+    memset(longest, 'x', sizeof longest - 1);
+    reads(SOS_IO_MAX);
+    step(false);
+    person(longest);
+    CHECK_EQ(t->ans.value, SHELL_LINE_MAX);
+    CHECK(t->data[SHELL_LINE_MAX - 1] == '\n' && t->data[SHELL_LINE_MAX - 2] == 'x');
+    t->mail = NATIVE_NO_MAIL;
+    core1_ends(NATIVE_EXITED, 0);
+    CHECK(!step(false));
+    CHECK(!failed && !said[0]);
+    CHECK_EQ(ends, 1);
+    nothing_held();
+    // What one left of a line is not the next one's.
+    native("native /prog");
+    loaded();
+    reads(2);
+    step(false);
+    person("rest");
+    CHECK(got("re"));
+    core1_ends(NATIVE_EXITED, 0);
+    step(false);
+    native("native /prog");
+    loaded();
+    reads(9);
+    CHECK_EQ(t->mail, NATIVE_ASKED);
+    step(false);
+    person("x");
+    CHECK(got("x\n"));
+    core1_ends(NATIVE_EXITED, 0);
+    step(false);
+    nothing_held();
+}
+
+TEST(a_question_waits_for_the_output) {
+    fresh();
+    native("native /prog");
+    loaded();
+    core1_prints("name? ");
+    reads(9);
+    space = 0;
+    CHECK(step(false) && !question);
+    CHECK(step(false) && !question);
+    space = 4096;
+    CHECK(!step(false));
+    CHECK(question && !strcmp(prompt, "name? ") && !strcmp(out, "name? "));
+    person("x");
+    CHECK(got("x\n"));
+    core1_ends(NATIVE_EXITED, 0);
+    step(false);
+    nothing_held();
+}
+
+TEST(what_is_in_front_of_the_line) {
+    static const struct { const char *printed, *prompt; bool terminal; } S[] = {
+        { "a\nb: ", "b: ", true }, { "a\n", "", true }, { "", "", true }, { "50%\r100% ", "50%100% ", true },
+        { "\033[1mb: ", "", true }, { "b: ", "", false },
+        // 80 characters, and one more.
+        { "\n01234567890123456789012345678901234567890123456789012345678901234567890123456789",
+          "01234567890123456789012345678901234567890123456789012345678901234567890123456789", true },
+        { "\n012345678901234567890123456789012345678901234567890123456789012345678901234567890", "", true },
+    };
+    for (size_t i = 0; i < sizeof S / sizeof *S; i++) {
+        fresh();
+        terminal = S[i].terminal;
+        native("native /prog");
+        loaded();
+        CHECK(t->tty[1] == terminal && t->tty[0] == terminal);
+        core1_prints(S[i].printed);
+        reads(9);
+        step(false);
+        CHECK(!strcmp(prompt, S[i].prompt));
+        CHECK_EQ(prompt_here, S[i].prompt[0] || !terminal);
+        person(NULL);
+        core1_ends(NATIVE_STOPPED, 0);
+        polls(2);
+        nothing_held();
+    }
+}
+
+TEST(asks_in_the_background) {
+    static shell_bg_t entry;
+    fresh();
+    terminal = false;                   // what the shell says of a background job
+    sh.jobs.cur = &entry;
+    native("native /prog");
+    loaded();
+    CHECK(t->tty[0] && !t->tty[1] && !t->tty[2]);   // it may ask: `fg` lets the person answer
+    core1_prints("name? ");
+    reads(9);
+    step(false);
+    sh.jobs.cur = NULL;
+    CHECK(!strcmp(prompt, "name? ") && prompt_here);
+    person("x");
+    CHECK(got("x\n"));
+    core1_ends(NATIVE_EXITED, 0);
+    step(false);
+    nothing_held();
+}
+
+TEST(nobody_to_ask_in_the_background) {
+    static shell_bg_t entry;
+    for (int i = 0; i < 3; i++) {       // its input from a pipe, its output into one, `ssh -T`
+        fresh();
+        terminal = false;
+        in_pipe = i == 0;
+        out_pipe = i == 1;
+        session_terminal = i != 2;
+        sh.jobs.cur = &entry;
+        native("native /prog");
+        loaded();
+        CHECK(!t->tty[0] && !t->tty[1]);
+        session_terminal = true;
+        sh.jobs.cur = NULL;
+        core1_ends(NATIVE_EXITED, 0);
+        step(false);
+        nothing_held();
+    }
+}
+
+TEST(stops_at_a_question) {
+    // Ctrl-C there.
+    fresh();
+    native("native /prog");
+    loaded();
+    reads(9);
+    step(false);
+    person(NULL);
+    CHECK(core1_stop_asked() && !job);
+    core1_ends(NATIVE_STOPPED, 0);
+    polls(2);
+    CHECK_EQ(ends, 1);
+    nothing_held();
+    // `core1 stop` from another shell, a reset of core 1, and an open file with it.
+    for (int cut = 0; cut < 2; cut++) {
+        fresh();
+        CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/", 0777), FS_OK);
+        native("native /prog");
+        loaded();
+        CHECK_EQ(call(SOS_CALL_OPEN, SOS_O_RDWR | SOS_O_CREAT, 0644, "f").value, 3);
+        reads(9);
+        step(false);
+        if (cut)
+            kind->cut("core 1 was reset");
+        else
+            kind->stop(&sh);
+        said[0] = '\0';
+        core1_ends(NATIVE_STOPPED, 0);
+        polls(3);
+        CHECK(strstr(said, cut ? "native: /prog: core 1 was reset\n" : "native: /prog: stopped ('core1 stop')\n"));
+        CHECK_EQ(ends, 1);
+        nothing_held();
+    }
+    // The question goes away with the shell's line, and with its session.
+    for (int gone = 0; gone < 2; gone++) {
+        fresh();
+        native("native /prog");
+        loaded();
+        reads(9);
+        step(false);
+        question = NULL;
+        if (gone)
+            native_forget(&sh);
+        polls(1);
+        CHECK(core1_stop_asked());
+        core1_ends(NATIVE_STOPPED, 0);
+        polls(2);
+        CHECK_EQ(ends, 1);
+        nothing_held();
+    }
+    // A stop between the read and the question: none is asked.
+    fresh();
+    native("native /prog");
+    loaded();
+    reads(9);
+    kind->stop(&sh);
+    CHECK(step(false) && !question);
+    core1_ends(NATIVE_STOPPED, 0);
+    CHECK(!step(false));
+    nothing_held();
+    // Stopped while it asks, and answered before the main loop has seen that: nothing is handed over.
+    fresh();
+    native("native /prog");
+    loaded();
+    reads(9);
+    step(false);
+    core1_stop();
+    person("late");
+    CHECK_EQ(t->mail, NATIVE_ASKED);
+    core1_ends(NATIVE_STOPPED, 0);
+    step(false);
+    polls(2);
+    CHECK_EQ(ends, 1);
+    nothing_held();
+    // The shell's input is over: the end once, then a stop.
+    fresh();
+    native("native /prog");
+    loaded();
+    sh.input_over = true;
+    reads(9);
+    step(false);
+    person(shell_eof);
+    CHECK(got("") && !core1_stop_asked());
+    reads(9);
+    step(false);
+    person(shell_eof);
+    CHECK(core1_stop_asked() && failed && strstr(said, "asked again"));
+    core1_ends(NATIVE_STOPPED, 0);
+    polls(2);
+    nothing_held();
+    native("native /prog");             // the next one is told once too
+    loaded();
+    reads(9);
+    step(false);
+    person(shell_eof);
+    CHECK(got("") && !core1_stop_asked());
+    core1_ends(NATIVE_EXITED, 0);
+    step(false);
+    nothing_held();
+}
+
+TEST(from_a_pipe) {
+    fresh();
+    in_pipe = true;
+    native("native /prog");
+    loaded();
+    CHECK(!t->tty[0] && t->tty[1]);
+    reads(4);
+    CHECK(step(false));                 // nothing there yet
+    CHECK_EQ(t->mail, NATIVE_ASKED);
+    piped_in = "one two";
+    CHECK(step(false));
+    CHECK(got("one "));
+    reads(100);
+    step(false);
+    CHECK(got("two"));
+    pipe_over = SHELL_IN_END;
+    for (int i = 0; i < 2; i++) {
+        reads(100);
+        step(false);
+        CHECK(got(""));
+    }
+    pipe_over = SHELL_IN_FAILED;
+    reads(100);
+    step(false);
+    CHECK_EQ(t->ans.value, -SOS_EIO);
+    t->mail = NATIVE_NO_MAIL;
+    CHECK(!question);
+    core1_ends(NATIVE_EXITED, 0);
+    step(false);
+    nothing_held();
+    // Its output goes into one: nobody to ask.
+    fresh();
+    out_pipe = true;
+    native("native /prog");
+    loaded();
+    CHECK(!t->tty[0] && !t->tty[1] && !t->tty[2]);
+    reads(9);
+    CHECK(step(false));
+    CHECK(got("") && !question);
+    core1_ends(NATIVE_EXITED, 0);
+    step(false);
+    nothing_held();
+}
+
+TEST(time_and_directory) {
+    fresh();
+    strcpy(sh.cwd, "/home/ann");
+    native("native /prog");
+    loaded();
+    openfiles_ans_t r = call(SOS_CALL_GETCWD, 100, 0, NULL);
+    CHECK(r.value == 10 && r.len == 10 && !strcmp((char *)t->data, "/home/ann"));
+    CHECK_EQ(call(SOS_CALL_GETCWD, 10, 0, NULL).value, 10);
+    r = call(SOS_CALL_GETCWD, 9, 0, NULL);
+    CHECK(r.value == -SOS_ERANGE && !r.len);
+    r = call(SOS_CALL_TIME, 0, 0, NULL);
+    int64_t us;
+    memcpy(&us, t->data, sizeof us);
+    CHECK(r.value == 0 && r.len == 8 && us > 1700000000ll * 1000000);
+    clock_set = false;
+    r = call(SOS_CALL_TIME, 0, 0, NULL);
+    CHECK(r.value == -SOS_EAGAIN && !r.len);
+    core1_ends(NATIVE_EXITED, 0);
+    step(false);
+    nothing_held();
+}
+
 TEST_MAIN(
     map_arena();
     RUN(a_run);
@@ -746,4 +1153,12 @@ TEST_MAIN(
     RUN(files);
     RUN(files_of_a_stopped_one);
     RUN(much_output);
+    RUN(lines_from_a_person);
+    RUN(a_question_waits_for_the_output);
+    RUN(what_is_in_front_of_the_line);
+    RUN(asks_in_the_background);
+    RUN(nobody_to_ask_in_the_background);
+    RUN(stops_at_a_question);
+    RUN(from_a_pipe);
+    RUN(time_and_directory);
 )

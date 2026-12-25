@@ -49,6 +49,7 @@ static bool with_pty;                           // the next login asks for a ter
 static ssh_shell_t *login(unsigned slot, const uint8_t *key, size_t len, uint16_t uid) {
     ssh_session_t *ss = &sessions[slot];
     memset(ss, 0, sizeof(*ss));
+    ss->index = slot;
     ss->cstate = CS_CONNECT;
     ss->session_id = next_id++;
     snprintf(ss->login, sizeof(ss->login), "u%u", slot);
@@ -269,6 +270,116 @@ TEST(an_attached_shell_keeps_its_user) {
     CHECK_EQ(detach_count(), 0);
 }
 
+// logout <n> and d<n>: root's, by the numbers `ssh` lists.
+TEST(root_ends_a_session_and_nobody_else_does) {
+    reset();
+    ssh_shell_t *root = login(0, key_a, sizeof(key_a), SHELL_UID_ROOT);
+    const ssh_shell_t *bob = login(1, key_a, sizeof(key_a), bob_uid);
+    ssh_shell_t *al = login(2, key_a, sizeof(key_a), alice_uid);
+    forget_output();
+    sshd_logout(&al->sh, "2");
+    sshd_poll();
+    CHECK(slot_shell[1] == bob && stub_disconnects == 0);           // not alice's to end
+    sshd_logout(&root->sh, "2");
+    CHECK(slot_shell[1] == bob);                                    // not inside root's own step
+    CHECK(strstr(stub_printed, "ending bob's session 2") != NULL);
+    CHECK(strstr(stub_log, "session 2 of bob ended by root") != NULL);
+    sshd_poll();
+    CHECK(slot_shell[1] == NULL && stub_disconnected[1]);
+    CHECK_EQ(stub_disconnects, 1);
+    CHECK_EQ(detach_count(), 0);                                    // though worth keeping
+    CHECK(slot_shell[0] == root && slot_shell[2] == al);
+    // SFTP has no shell: its connection ends.
+    sessions[1].cstate = CS_CONNECT;
+    sessions[1].session_id = next_id++;
+    sessions[1].sftp = true;
+    stub_disconnected[1] = false;
+    sshd_poll();
+    CHECK(!stub_disconnected[1]);
+    sshd_logout(&root->sh, "2");
+    CHECK(strstr(stub_printed, "bob's SFTP session 2") != NULL);
+    sshd_poll();
+    CHECK(stub_disconnected[1]);
+}
+
+TEST(root_ends_a_detached_session) {
+    reset();
+    bob_detached();
+    ssh_shell_t *root = login(0, key_a, sizeof(key_a), SHELL_UID_ROOT);
+    forget_output();
+    CHECK_EQ(detach_count(), 1);
+    sshd_logout(&root->sh, "d1");
+    CHECK(strstr(stub_printed, "bob's detached session d1") != NULL);
+    sshd_poll();
+    CHECK_EQ(detach_count(), 0);
+}
+
+// The connection drops, or its user attaches to the shell, before it is ended: it ends all the
+// same. A login that has the slot by then isn't touched.
+TEST(a_session_ended_by_root_is_not_kept_or_taken_over) {
+    reset();
+    ssh_shell_t *root = login(0, key_a, sizeof(key_a), SHELL_UID_ROOT);
+    login(1, key_a, sizeof(key_a), bob_uid);
+    sshd_logout(&root->sh, "2");
+    drop(1);
+    CHECK_EQ(detach_count(), 0);
+
+    login(1, key_a, sizeof(key_a), bob_uid);
+    sshd_logout(&root->sh, "2");
+    const ssh_shell_t *next = login(1, key_a, sizeof(key_a), alice_uid);
+    CHECK(next == slot_shell[1] && next->uid == alice_uid);
+    sshd_poll();
+    CHECK(slot_shell[1] == next && !stub_disconnected[1]);
+
+    reset();
+    bob_detached();
+    root = login(0, key_a, sizeof(key_a), SHELL_UID_ROOT);
+    ssh_shell_t *bob = login(2, key_a, sizeof(key_a), bob_uid);
+    sshd_attach(&bob->sh, "d1");
+    sshd_logout(&root->sh, "d1");
+    sshd_poll();
+    CHECK(slot_shell[2] == bob);                // not the one that ended
+    CHECK_EQ(detach_count(), 0);
+
+    reset();                                    // bob's own session is ended as he attaches to d1:
+    bob_detached();                             // d1 isn't what root named, and stays
+    bob = login(2, key_a, sizeof(key_a), bob_uid);
+    attach_request[2] = 1;
+    bob->ended = true;
+    session_attach(2, &sessions[2]);
+    CHECK(slot_shell[2] == bob);
+    CHECK_EQ(detach_count(), 1);
+}
+
+TEST(what_logout_cannot_end_it_says) {
+    reset();
+    ssh_shell_t *root = login(0, key_a, sizeof(key_a), SHELL_UID_ROOT);
+    static const struct { const char *arg, *says; } cases[] = {
+        {"1", "that is this session"}, {"3", "no session 3"}, {"9", "no session 9"},
+        {"d1", "no detached session d1"}, {"d9", "no detached session d9"},
+        {"0", "a session's number"}, {"2x", "a session's number"}, {"-1", "a session's number"},
+        {"d", "a session's number"}, {" 1", "a session's number"}, {"bob", "a session's number"},
+        {"99999999999999999999", "no session"},
+    };
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        forget_output();
+        sshd_logout(&root->sh, cases[i].arg);
+        CHECK(strstr(stub_eprinted, cases[i].says) != NULL);
+        CHECK(stub_printed[0] == '\0');
+    }
+    sessions[1].cstate = CS_ACCEPT;
+    forget_output();
+    sshd_logout(&root->sh, "2");
+    CHECK(strstr(stub_eprinted, "hasn't logged in yet") != NULL);
+    sessions[1].cstate = CS_CLOSING;
+    forget_output();
+    sshd_logout(&root->sh, "2");
+    CHECK(strstr(stub_eprinted, "is ending already") != NULL);
+    sessions[1].cstate = CS_NONE;
+    sshd_poll();
+    CHECK(slot_shell[0] == root && stub_disconnects == 0);
+}
+
 int main(void) {
     RUN(the_greeting_lists_only_the_same_users_detached_shells);
     RUN(the_greeting_lists_nothing_for_the_same_user_on_another_key);
@@ -279,6 +390,10 @@ int main(void) {
     RUN(a_request_for_a_shell_that_is_not_the_users_is_refused_when_it_runs);
     RUN(ssh_shows_a_detached_commands_to_its_user_and_the_console_only);
     RUN(an_attached_shell_keeps_its_user);
+    RUN(root_ends_a_session_and_nobody_else_does);
+    RUN(root_ends_a_detached_session);
+    RUN(a_session_ended_by_root_is_not_kept_or_taken_over);
+    RUN(what_logout_cannot_end_it_says);
     sshd_stop();
     printf("%d checks, %d failed\n", test_checks, test_failures);
     return test_failures != 0;

@@ -16,6 +16,7 @@
 #include "shell/lineedit.h"
 #include "shell/pipe.h"
 #include "shell/termtext.h"
+#include "ssh/ssh_limits.h"
 
 // Minimal line-oriented shell. Each instance has its own line buffer and talks to one channel
 // (the USB/UART console, an SSH session, ...) through a shell_io_t, so sessions don't share
@@ -239,6 +240,7 @@ typedef struct {
     const char *prompt;
     bool secret;                // don't echo the answer (passwords)
     bool eof;                   // Ctrl-D on an empty line answers SHELL_EOF (shell_ask_eof)
+    bool here;                  // its text is on the cursor's row already (shell_ask_here); until posed
     shell_ask_complete_fn complete;     // Tab's answers to it (shell_ask_complete); NULL: none
     bool words;                 // ...for its last word only (shell_ask_complete_words)
     const char *chars;          // ...a word of these characters (shell_ask_complete_chars)
@@ -533,7 +535,7 @@ bool shell_execute(shell_t *sh, int argc, char **argv);
 bool shell_dispatch(shell_t *sh, const shell_cmd_t *const *tables, int argc, char **argv);
 
 // Running a script by its name (shell/byname.h, docs/design/run-by-name.md): what `word`, a first
-// word no command table knows, names for this shell: a Lua or shell script found in its user's
+// word no command table knows, names for this shell: a script or a native program found in its user's
 // `bin` and /var/bin (or the file a word with '/' names), its absolute path in `path` (`psize`
 // bytes, BYNAME_PATH_MAX is enough), or BYNAME_REFUSED with `msg` (`msize` bytes) saying why.
 // *opts (NULL: not wanted) gets the options a Lua script's first line gives `lua`.
@@ -549,9 +551,9 @@ byname_kind_t shell_byname(shell_t *sh, const char *word, int nwords, char *path
 // files/byname_fs.c; shell_core.c has a weak default, always "not found".
 bool shell_byname_which(shell_t *sh, const char *word, char *out, size_t size);
 
-// Is `word` (a name, or a path) a Lua app that this shell would start by that name: Tab completes
+// Is `word` (a name, or a path) an app (Lua's or a native program) that this shell would start by that name: Tab completes
 // file names after it, as after `lua`. Same implementation and default.
-bool shell_byname_lua_app(shell_t *sh, const char *word);
+bool shell_byname_app(shell_t *sh, const char *word);
 
 // The names this shell's user may run, from its `bin` and /var/bin, that start with `prefix`
 // (byname_names(): Tab and `help`); `fn` gets each; `limit` the most names looked at in all (0: the
@@ -753,6 +755,14 @@ void shell_ask_history(shell_t *sh, char *buf, size_t size);
 // prompt: Ctrl-D on an empty line answers SHELL_EOF ("end of input") instead of logging out.
 // Compare the answer's pointer with SHELL_EOF; it reads as "".
 void shell_ask_eof(shell_t *sh, const char *prompt, shell_answer_fn answer, void *arg);
+
+// The question just asked is on the screen already: the command printed `prompt` itself, as the start of
+// the cursor's row, and the answer is typed right behind it. No new line is started for it, and the
+// shell prints `prompt` only when it has to draw the row again. With no terminal nothing is ever drawn:
+// there `prompt` may be "" whatever stands on the row. When something else was printed since (the cursor
+// is at a line's start), it is asked as any other. A background job's is posed by `fg`, behind the output
+// that `fg` shows.
+void shell_ask_here(shell_t *sh);
 extern char shell_eof[];
 #define SHELL_EOF shell_eof
 
@@ -895,6 +905,8 @@ unsigned shell_width(shell_t *sh);
 // while the shell is detached (its io says -1). For output drawn in place (shell/progline.h) or
 // said only to a person watching; it says nothing about pipes (shell_output_piped()).
 bool shell_has_terminal(shell_t *sh);
+// The same of the session a background job belongs to: can `fg` bring the job before a person?
+bool shell_session_terminal(shell_t *sh);
 int shell_write_space(shell_t *sh);
 
 // For commands outside shell.c: true for a root shell (shell_require_root()) or on the serial
@@ -1109,7 +1121,7 @@ uint64_t shell_now_us(void);
 // shell_forget(). i from 0; NULL past the last. For commands that must not pull a directory from
 // under another session (`rm -r`, #675). Main loop only. SHELL_MAX_SHELLS holds the console and
 // every SSH shell, live or detached (sshd.c checks it at compile time).
-#define SHELL_MAX_SHELLS 8
+#define SHELL_MAX_SHELLS (5 + SOS_SSH_MAX_SHELLS)
 shell_t *shell_nth(unsigned i);
 
 // The shell's memory is about to be freed (after shell_end()): it leaves shell_nth()'s list.

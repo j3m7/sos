@@ -57,6 +57,9 @@ void sshd_status(shell_t *sh);
 void sshd_attach(shell_t *sh, const char *arg);
 // Tab's values for `attach`: those labels, with the command each one runs.
 void sshd_attach_values(shell_t *sh, shell_value_fn fn, void *arg);
+// `logout <n> | d<n>`: root ends SSH session n (a shell's or SFTP's) or detached shell d<n>, by the
+// numbers sshd_status() lists. It ends at the next sshd_poll(), its jobs with it, never detached.
+void sshd_logout(shell_t *sh, const char *arg);
 // For `who`: one line per detached shell, by name.
 void sshd_who_detached(shell_t *sh);
 

@@ -1018,6 +1018,67 @@ TEST(set_owner_rights) {
     CHECK_EQ(fs_set_owner(&FS_ROOT, "/none", 0, 0), FS_NOENT);
 }
 
+// What a file written under a temporary name takes from the one it replaces: the mode, and when
+// root replaces it, the owner and group.
+TEST(take_mode_and_roots_owner) {
+    setup();
+    CHECK_EQ(make_file(&ALICE, "/old", 0), FS_OK);
+    CHECK_EQ(fs_set_owner(&FS_ROOT, "/old", 1001, 1005), FS_OK);
+    CHECK_EQ(fs_set_mode(&FS_ROOT, "/old", 0664), FS_OK);
+    CHECK_EQ(make_file(&FS_ROOT, "/r", FS_O_PRIVATE), FS_OK);
+    CHECK_EQ(fs_take_mode(&FS_ROOT, "/r", "/old", FS_MODE_FILE), FS_OK);
+    CHECK_EQ(stat_of("/r").uid, 1001);
+    CHECK_EQ(stat_of("/r").gid, 1005);
+    CHECK_EQ(stat_of("/r").mode, 0664);
+    // A private file too: the mode there is nothing to change, the owner is.
+    CHECK_EQ(fs_set_mode(&FS_ROOT, "/old", 0600), FS_OK);
+    CHECK_EQ(make_file(&FS_ROOT, "/p", FS_O_PRIVATE), FS_OK);
+    CHECK_EQ(fs_take_mode(&FS_ROOT, "/p", "/old", FS_MODE_FILE), FS_OK);
+    CHECK_EQ(stat_of("/p").uid, 1001);
+    CHECK_EQ(stat_of("/p").mode, 0600);
+    // Root is the flag, whatever uid comes with it: a file of that uid's is not root's.
+    CHECK_EQ(fs_set_owner(&FS_ROOT, "/old", ROOT_1000.uid, ROOT_1000.gid), FS_OK);
+    CHECK_EQ(make_file(&ROOT_1000, "/q", FS_O_PRIVATE), FS_OK);
+    CHECK_EQ(stat_of("/q").uid, 0);
+    CHECK_EQ(fs_take_mode(&ROOT_1000, "/q", "/old", FS_MODE_FILE), FS_OK);
+    CHECK_EQ(stat_of("/q").uid, ROOT_1000.uid);
+    // The firmware's own stay root's, and a new name is whose it was written as.
+    CHECK_EQ(make_file(&FS_SYSTEM, "/s", FS_O_PRIVATE), FS_OK);
+    CHECK_EQ(fs_take_mode(&FS_SYSTEM, "/s", "/old", FS_MODE_FILE), FS_OK);
+    CHECK_EQ(stat_of("/s").uid, 0);
+    CHECK_EQ(make_file(&FS_ROOT, "/n", FS_O_PRIVATE), FS_OK);
+    CHECK_EQ(fs_take_mode(&FS_ROOT, "/n", "/none", FS_MODE_FILE), FS_OK);
+    CHECK_EQ(stat_of("/n").uid, 0);
+    CHECK_EQ(stat_of("/n").mode, 0644);
+    // An ordinary user's replacement is that user's, and no file is given to anybody.
+    CHECK_EQ(fs_set_mode(&FS_ROOT, "/old", 0666), FS_OK);
+    CHECK_EQ(make_file(&BOB, "/b", FS_O_PRIVATE), FS_OK);
+    CHECK_EQ(fs_take_mode(&BOB, "/b", "/old", FS_MODE_FILE), FS_OK);
+    CHECK_EQ(stat_of("/b").uid, 1002);
+    CHECK_EQ(stat_of("/b").mode, 0666);
+    // No file at the target only when the look says so. A directory missing on the way to it
+    // is a new name too.
+    CHECK_EQ(make_file(&FS_ROOT, "/m", FS_O_PRIVATE), FS_OK);
+    CHECK_EQ(fs_take_mode(&FS_ROOT, "/m", "/nodir/none", FS_MODE_FILE), FS_OK);
+    CHECK_EQ(stat_of("/m").mode, 0644);
+    // A look that fails is returned, with nothing changed: the file is root's and private.
+    CHECK_EQ(make_file(&FS_ROOT, "/k", FS_O_PRIVATE), FS_OK);
+    hook_fail(HOOK_STAT, 1, FS_IO);
+    CHECK_EQ(fs_take_mode(&FS_ROOT, "/k", "/old", FS_MODE_FILE), FS_IO);
+    CHECK_EQ(stat_of("/k").uid, 0);
+    CHECK_EQ(stat_of("/k").mode, 0600);
+    // An owner that can't be given (the file is open) is returned, and the mode isn't given.
+    fs_file_t w;
+    CHECK_EQ(fs_open(&w, &FS_ROOT, "/k", FS_O_WRITE), FS_OK);
+    CHECK_EQ(fs_take_mode(&FS_ROOT, "/k", "/old", FS_MODE_FILE), FS_BUSY);
+    CHECK_EQ(fs_close(&w), FS_OK);
+    CHECK_EQ(stat_of("/k").uid, 0);
+    CHECK_EQ(stat_of("/k").mode, 0600);
+    CHECK_EQ(fs_take_mode(&FS_ROOT, "/k", "/old", FS_MODE_FILE), FS_OK);
+    CHECK_EQ(stat_of("/k").uid, ROOT_1000.uid);
+    CHECK_EQ(stat_of("/k").mode, 0666);
+}
+
 // --- the access test (docs/design/permissions.md §3, §4) ---------------------------------------
 
 // Each of the seven calls that change a path: FS_USER is refused on what is root's before
@@ -2792,6 +2853,7 @@ TEST_MAIN(
     RUN(create_mask);
     RUN(set_mode_rights);
     RUN(set_owner_rights);
+    RUN(take_mode_and_roots_owner);
     RUN(root_owned_paths_change_only_for_root);
     RUN(access_file_bits_by_class);
     RUN(access_directory_bits_by_class);

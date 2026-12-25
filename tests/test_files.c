@@ -6,8 +6,9 @@
 // memory (src/fs/fs_mem.c). And the command tables' rule (shell_tables_check(),
 // src/shell/cmdcheck.c) over files_commands and over tables made to break it. ls's listing, and
 // when a file that tee, `>` or cp is writing gets synced (#218), with the real src/shell/pipe.c
-// for the redirect. And files_install_part() (fetch's and gunzip's .part put in place), with
-// renames and deletes made to fail.
+// for the redirect. And files_install_part() (fetch's and gunzip's .part put in place by one
+// rename), with the rename refused or failing, and cp over a file that is there, stopped, failing
+// and (over ext4) cut by the power anywhere.
 
 #include <stdarg.h>
 #include <stdint.h>
@@ -28,6 +29,9 @@
 #include "files/sdcard.h"
 #include "fs/fs_mem.h"
 #include "fs/fs_vol.h"
+#ifdef SOS_EXT4_TWIN_TEST
+#include "fs_mem_ext4.h"
+#endif
 #include "script/script_host.h"
 #include "shell/complete.h"
 #include "shell/fileform.h"
@@ -1591,7 +1595,7 @@ TEST(cp_keeps_the_old_destination_and_never_clobbers_a_part) {
     run("cp big copy");                         // a whole copy replaces it
     CHECK(!strncmp(out, "copied 200 bytes", 16));
     CHECK(!strcmp(card_data("/copy"), data));
-    CHECK(!card_has("/copy.part") && !card_has("/copy.old"));
+    CHECK(!card_has("/copy.part"));
     card_add("/other.part", false, "mine");
     run("cp big other");
     CHECK(strstr(out, "cp: other.part: exists (move or remove it)") != NULL);
@@ -1624,6 +1628,11 @@ TEST(cp_gives_a_new_copy_the_sources_mode_and_keeps_a_replaced_ones) {
     CHECK_EQ(stat_at("/run.lua").uid, 1000);
     sh.uid = SHELL_UID_ROOT;
     sh.io = &io_console;
+    run("cp /wide /run.lua");                   // root's over a user's: still the user's
+    CHECK(!strcmp(card_data("/run.lua"), "w"));
+    CHECK_EQ(stat_at("/run.lua").mode, 0755);
+    CHECK_EQ(stat_at("/run.lua").uid, 1000);
+    CHECK_EQ(stat_at("/run.lua").gid, 1000);
     run("cp /text /home/t");                    // a private source makes a private copy
     CHECK_EQ(stat_at("/home/t").mode, 0600);
     CHECK_EQ(stat_at("/home/t").uid, 0);
@@ -1677,9 +1686,15 @@ TEST(echo_and_pwd_still_get_the_joined_text) {
 
 // --- files_install_part(): a finished .part put in place --------------------------------------
 
-static files_install_t install(bool replace, const char **why) {
+static files_install_t install_at(const char *dest, bool replace, const char **why) {
+    static char part[64];
+    snprintf(part, sizeof(part), "%s.part", dest);
     out_clear();
-    return files_install_part(&sh, "cmd", "output", "/f.part", "/f", replace, why);
+    return files_install_part(&sh, "cmd", "output", part, dest, replace, FS_MODE_FILE, why);
+}
+
+static files_install_t install(bool replace, const char **why) {
+    return install_at("/f", replace, why);
 }
 
 TEST(install_puts_the_part_in_place) {
@@ -1692,16 +1707,26 @@ TEST(install_puts_the_part_in_place) {
     CHECK(!card_has("/f.part"));
     CHECK_OUT("");
 
-    setup();                                // replacing: moved aside, then removed
+    setup();                                // replacing: one rename, no other name on the way
     card_add("/f", false, "old");
+    card_add("/f.old", false, "older");     // someone's: not in the way, not touched
     card_add("/f.part", false, "new");
     CHECK_EQ(install(true, &why), FILES_INSTALLED);
+    CHECK(why == NULL);
     CHECK(!strcmp(card_data("/f"), "new"));
-    CHECK(!card_has("/f.old") && !card_has("/f.part"));
-    CHECK_EQ(fs_mem_calls(FS_MEM_RENAME), 2);
+    CHECK(!strcmp(card_data("/f.old"), "older") && !card_has("/f.part"));
+    CHECK_EQ(fs_mem_calls(FS_MEM_RENAME), 1);
+    CHECK_EQ(fs_mem_calls(FS_MEM_REMOVE), 0);
+    CHECK_OUT("");
+
+    setup();                                // asked to replace, and nothing there
+    card_add("/f.part", false, "new");
+    CHECK_EQ(install(true, &why), FILES_INSTALLED);
+    CHECK(!strcmp(card_data("/f"), "new") && !card_has("/f.part"));
     CHECK_OUT("");
 }
 
+// Nothing changes, and the .part is the caller's to delete.
 TEST(install_refuses_without_replace_or_onto_a_directory) {
     const char *why;
     setup();
@@ -1710,75 +1735,361 @@ TEST(install_refuses_without_replace_or_onto_a_directory) {
     CHECK_EQ(install(false, &why), FILES_NOT_INSTALLED);
     CHECK(!strcmp(why, "exists (-f replaces it)"));
     CHECK(!strcmp(card_data("/f"), "old") && !strcmp(card_data("/f.part"), "new"));
-
-    setup();
-    card_add("/f", true, NULL);
-    card_add("/f.part", false, "new");
-    CHECK_EQ(install(true, &why), FILES_NOT_INSTALLED);
-    CHECK(!strcmp(why, "is a directory"));
-    CHECK_EQ(fs_mem_calls(FS_MEM_RENAME), 0);
-}
-
-// Step 1 fails (here because a .old is already there, which is never overwritten): both kept,
-// both named.
-TEST(install_keeps_both_when_the_old_file_cant_move_aside) {
-    const char *why;
-    setup();
-    card_add("/f", false, "old");
-    card_add("/f.old", false, "older");
-    card_add("/f.part", false, "new");
-    CHECK_EQ(install(true, &why), FILES_KEPT);
-    CHECK(!strcmp(why, "not replaced"));
-    CHECK(!strcmp(card_data("/f"), "old") && !strcmp(card_data("/f.old"), "older") &&
-          !strcmp(card_data("/f.part"), "new"));
-    CHECK_OUT("cmd: /f: can't move it aside to /f.old: already exists\n"
-              "cmd: the output is in /f.part\n");
-}
-
-// Step 2 fails: the old file is put back, and the caller may delete the .part.
-TEST(install_puts_the_old_file_back_when_the_part_cant_take_its_name) {
-    const char *why;
-    setup();
-    card_add("/f", false, "old");
-    card_add("/f.part", false, "new");
-    fs_mem_fail(FS_MEM_RENAME, 2, FS_ACCES);   // the second rename
-    CHECK_EQ(install(true, &why), FILES_NOT_INSTALLED);
-    CHECK(why != NULL);
-    CHECK(!strcmp(card_data("/f"), "old") && !card_has("/f.old"));
-    CHECK(!strcmp(card_data("/f.part"), "new"));
     CHECK_OUT("");
 
-    setup();                                // and without an old file
+    for (int replace = 0; replace < 2; replace++) {
+        setup();
+        card_add("/f", true, NULL);
+        card_add("/f.part", false, "new");
+        CHECK_EQ(install(replace, &why), FILES_NOT_INSTALLED);
+        CHECK(!strcmp(why, "is a directory"));
+        CHECK(card_dir("/f") && !strcmp(card_data("/f.part"), "new"));
+        CHECK_OUT("");
+
+        // Someone else's directory in a sticky directory: the rename says "permission denied"
+        // there, and it is a directory all the same.
+        setup();
+        card_add("/tmp", true, NULL);
+        card_add("/tmp/f", true, NULL);
+        card_add("/tmp/f.part", false, "new");
+        CHECK_EQ(fs_set_mode(&FS_ROOT, "/tmp", 01777), FS_OK);
+        CHECK_EQ(fs_set_owner(&FS_ROOT, "/tmp/f", 1001, 1001), FS_OK);
+        CHECK_EQ(fs_set_owner(&FS_ROOT, "/tmp/f.part", 1000, 1000), FS_OK);
+        sh.uid = 1000;
+        sh.io = &io_ssh_files;
+        CHECK_EQ(install_at("/tmp/f", replace, &why), FILES_NOT_INSTALLED);
+        CHECK(!strcmp(why, "is a directory"));
+        CHECK(card_dir("/tmp/f") && !strcmp(card_data("/tmp/f.part"), "new"));
+        CHECK_OUT("");
+    }
+}
+
+// The old file open by someone who doesn't give way (here root reads it): it isn't replaced. It
+// stays, its reader reads on, the new file stays in its .part, and both are said. In /sys/log as
+// anywhere: a replace takes no log file from its reader.
+TEST(install_keeps_the_part_while_the_old_file_is_open) {
+    static const char *const dests[] = {"/f", "/sys/log/f"};
+    static const char *const said[] = {
+        "cmd: /f: in use by another command\ncmd: the output is in /f.part\n",
+        "cmd: /sys/log/f: in use by another command\ncmd: the output is in /sys/log/f.part\n"};
+    for (int i = 0; i < 2; i++) {
+        const char *why, *dest = dests[i];
+        char part[32], got[4];
+        size_t n = 0;
+        fs_file_t f;
+        setup();
+        card_add("/sys", true, NULL);
+        card_add("/sys/log", true, NULL);
+        snprintf(part, sizeof(part), "%s.part", dest);
+        card_add(dest, false, "old");
+        card_add(part, false, "new");
+        CHECK_EQ(fs_open(&f, &FS_ROOT, dest, FS_O_READ), FS_OK);
+        CHECK_EQ(install_at(dest, true, &why), FILES_KEPT);
+        CHECK(!strcmp(why, "not replaced"));
+        CHECK_OUT(said[i]);
+        CHECK(!strcmp(card_data(dest), "old") && !strcmp(card_data(part), "new"));
+        CHECK_EQ(fs_read(&f, got, 3, &n), FS_OK);       // the reader still has its file
+        CHECK(n == 3 && !memcmp(got, "old", 3));
+        CHECK_EQ(fs_close(&f), FS_OK);
+        CHECK_EQ(install_at(dest, true, &why), FILES_INSTALLED);    // and afterwards it goes
+        CHECK(!strcmp(card_data(dest), "new") && !card_has(part));
+        CHECK_OUT("");
+
+        // An ordinary user's reader gives way to root, as for a remove: the file is replaced, and
+        // the reader's next read says so.
+        card_add(part, false, "newer");
+        CHECK_EQ(fs_open(&f, &FS_USER, dest, FS_O_READ), FS_OK);
+        CHECK_EQ(install_at(dest, true, &why), FILES_INSTALLED);
+        CHECK(!strcmp(card_data(dest), "newer") && !card_has(part));
+        CHECK_EQ(fs_read(&f, got, 3, &n), FS_REVOKED);
+        fs_close(&f);
+
+        // So does the file's owner reading it. A writer gives way to nobody: kept again.
+        card_add(part, false, "newest");
+        CHECK_EQ(fs_set_owner(&FS_ROOT, dest, FS_USER.uid, FS_USER.gid), FS_OK);
+        CHECK_EQ(fs_open(&f, &FS_USER, dest, FS_O_READ), FS_OK);
+        CHECK_EQ(install_at(dest, true, &why), FILES_INSTALLED);
+        CHECK(!strcmp(card_data(dest), "newest") && !card_has(part));
+        CHECK_EQ(stat_at(dest).uid, FS_USER.uid);
+        CHECK_EQ(fs_read(&f, got, 3, &n), FS_REVOKED);
+        fs_close(&f);
+        card_add(part, false, "last");
+        CHECK_EQ(fs_open(&f, &FS_ROOT, dest, FS_O_WRITE), FS_OK);
+        CHECK_EQ(install_at(dest, true, &why), FILES_KEPT);
+        CHECK_OUT(said[i]);
+        CHECK(!strcmp(card_data(dest), "newest") && !strcmp(card_data(part), "last"));
+        CHECK_EQ(fs_close(&f), FS_OK);
+    }
+}
+
+// In a sticky directory another user's file isn't one's own to replace: kept and said the same way.
+TEST(install_keeps_the_part_when_the_old_file_is_someone_elses) {
+    const char *why;
+    setup();
+    card_add("/tmp", true, NULL);
+    card_add("/tmp/f", false, "old");
+    card_add("/tmp/f.part", false, "new");
+    CHECK_EQ(fs_set_mode(&FS_ROOT, "/tmp", 01777), FS_OK);
+    CHECK_EQ(fs_set_owner(&FS_ROOT, "/tmp/f", 1001, 1001), FS_OK);
+    CHECK_EQ(fs_set_owner(&FS_ROOT, "/tmp/f.part", 1000, 1000), FS_OK);
+    sh.uid = 1000;
+    sh.io = &io_ssh_files;
+    CHECK_EQ(install_at("/tmp/f", true, &why), FILES_KEPT);
+    CHECK(!strcmp(why, "not replaced"));
+    CHECK_OUT("cmd: /tmp/f: permission denied\ncmd: the output is in /tmp/f.part\n");
+    CHECK(!strcmp(card_data("/tmp/f"), "old") && !strcmp(card_data("/tmp/f.part"), "new"));
+    CHECK_EQ(stat_at("/tmp/f").uid, 1001);
+}
+
+// A replace goes ahead only when the old file's owner and mode were read and given to the new
+// one (fs_take_mode()). Failing that, there is no rename: the old file is as it was, the new one
+// is kept in its .part, private or the old file's owner's already, and both are said.
+TEST(install_takes_the_old_files_owner_and_mode_first) {
+    static const fs_mem_op_t ops[] = {FS_MEM_STAT, FS_MEM_SET_OWNER, FS_MEM_SET_MODE};
+    const char *why = NULL;
+    for (size_t o = 0; o <= sizeof(ops) / sizeof(ops[0]); o++) {
+        setup();
+        card_add("/f", false, "old");
+        card_add("/f.part", false, "new");
+        CHECK_EQ(fs_set_owner(&FS_ROOT, "/f", 1000, 1001), FS_OK);
+        CHECK_EQ(fs_set_mode(&FS_ROOT, "/f", 0640), FS_OK);
+        CHECK_EQ(fs_set_owner(&FS_ROOT, "/f.part", 0, 0), FS_OK);
+        CHECK_EQ(fs_set_mode(&FS_ROOT, "/f.part", 0600), FS_OK);
+        if (o == sizeof(ops) / sizeof(ops[0])) {        // nothing fails: the new one, the user's
+            CHECK_EQ(install(true, &why), FILES_INSTALLED);
+            fs_stat_t st = stat_at("/f");
+            CHECK(!strcmp(card_data("/f"), "new") && !card_has("/f.part"));
+            CHECK(st.uid == 1000 && st.gid == 1001 && st.mode == 0640);
+            break;
+        }
+        fs_mem_fail(ops[o], 1, FS_IO);
+        CHECK_EQ(install(true, &why), FILES_KEPT);
+        CHECK(why && !strcmp(why, "not replaced"));
+        CHECK(strstr(out, "cmd: the output is in /f.part\n") != NULL);
+        CHECK_EQ(fs_mem_calls(FS_MEM_RENAME), 0);
+        fs_stat_t st = stat_at("/f"), pt = stat_at("/f.part");
+        CHECK(!strcmp(card_data("/f"), "old") && !strcmp(card_data("/f.part"), "new"));
+        CHECK(st.uid == 1000 && st.gid == 1001 && st.mode == 0640);
+        CHECK_EQ(pt.mode, 0600);
+        CHECK_EQ(pt.uid, ops[o] == FS_MEM_SET_MODE ? 1000 : 0);
+    }
+    // A new name whose look fails: no rename either, and the caller deletes the .part.
+    setup();
     card_add("/f.part", false, "new");
-    fs_mem_fail(FS_MEM_RENAME, 1, FS_ACCES);   // the first
+    fs_mem_fail(FS_MEM_STAT, 1, FS_IO);
     CHECK_EQ(install(true, &why), FILES_NOT_INSTALLED);
+    CHECK(why && !strcmp(why, fs_strerror(FS_IO)));
+    CHECK_EQ(fs_mem_calls(FS_MEM_RENAME), 0);
     CHECK(!card_has("/f") && !strcmp(card_data("/f.part"), "new"));
+    CHECK_OUT("");
+    // No directory on the way to the name is a new name: the rename then says what is missing.
+    setup();
+    card_add("/f.part", false, "new");
+    out_clear();
+    CHECK_EQ(files_install_part(&sh, "cmd", "output", "/f.part", "/none/f", true, FS_MODE_FILE,
+                                &why),
+             FILES_NOT_INSTALLED);
+    CHECK_EQ(fs_mem_calls(FS_MEM_RENAME), 1);
+    CHECK(!strcmp(card_data("/f.part"), "new"));
+    CHECK_OUT("");
 }
 
-// Steps 2 and the putting back both fail: the old file at .old, the new one in the .part.
-TEST(install_keeps_both_when_the_old_file_cant_be_put_back) {
-    const char *why;
+// The rename fails for any other reason. With an old file there, which is as it was, the new
+// one is kept in its .part and both are said: a full card, no memory, a failed card, a card that
+// can't be written. With nothing there, nothing is printed and the caller deletes the .part.
+TEST(install_fails_and_leaves_the_old_file) {
+#ifdef SOS_EXT4_TWIN_TEST                   // each run formats a card: two errors are enough where
+    static const fs_err_t errs[] = {FS_NOSPC, FS_NOMEM};    // the helper decides
+#else
+    static const fs_err_t errs[] = {FS_NOSPC, FS_NOMEM, FS_IO, FS_ROFS};
+#endif
+    for (size_t e = 0; e < sizeof(errs) / sizeof(errs[0]); e++) {
+        for (int old = 0; old < 2; old++) {
+            const char *why = NULL;
+            char said[160];
+            setup();
+            if (old)
+                card_add("/f", false, "old");
+            card_add("/f.part", false, "new");
+            fs_mem_fail(FS_MEM_RENAME, 1, errs[e]);
+            CHECK_EQ(install(true, &why), old ? FILES_KEPT : FILES_NOT_INSTALLED);
+            CHECK(why && !strcmp(why, old ? "not replaced" : fs_strerror(errs[e])));
+            CHECK(old ? !strcmp(card_data("/f"), "old") : !card_has("/f"));
+            CHECK(!strcmp(card_data("/f.part"), "new"));
+            CHECK_EQ(fs_mem_calls(FS_MEM_RENAME), 1);
+            snprintf(said, sizeof(said), "cmd: /f: %s\ncmd: the output is in /f.part\n",
+                     fs_strerror(errs[e]));
+            CHECK_OUT(old ? said : "");
+        }
+    }
+    // No look at the name succeeds, before or after: taken as a file there, and the new one is
+    // kept.
+    const char *why = NULL;
+    char said[160];
     setup();
     card_add("/f", false, "old");
     card_add("/f.part", false, "new");
-    fs_mem_fail_from(FS_MEM_RENAME, 2, FS_ACCES);  // the second and the third (the last)
+    fs_mem_fail_from(FS_MEM_STAT, 1, FS_IO);
     CHECK_EQ(install(true, &why), FILES_KEPT);
-    CHECK(!strcmp(card_data("/f.old"), "old") && !strcmp(card_data("/f.part"), "new"));
-    CHECK(!card_has("/f"));
-    CHECK_OUT("cmd: the old file is in /f.old\ncmd: the output is in /f.part\n");
-}
-
-// Step 3 fails: the new file is in place; the .old is only reported.
-TEST(install_says_when_the_old_file_cant_be_removed) {
-    const char *why;
+    fs_mem_fail(FS_MEM_STAT, 0, FS_OK);
+    snprintf(said, sizeof(said), "cmd: /f: %s\ncmd: the output is in /f.part\n",
+             fs_strerror(FS_IO));
+    CHECK_OUT(said);
+    CHECK_EQ(fs_mem_calls(FS_MEM_RENAME), 0);
+    CHECK(!strcmp(card_data("/f"), "old") && !strcmp(card_data("/f.part"), "new"));
+    // The .part itself isn't there: nothing to keep, and nothing said to be anywhere.
     setup();
     card_add("/f", false, "old");
-    card_add("/f.part", false, "new");
-    fs_mem_fail_from(FS_MEM_REMOVE, 1, FS_ACCES);  // every remove
-    CHECK_EQ(install(true, &why), FILES_INSTALLED);
-    CHECK(!strcmp(card_data("/f"), "new") && !strcmp(card_data("/f.old"), "old"));
-    CHECK_OUT("cmd: /f.old: permission denied (the old file; remove it by hand)\n");
+    CHECK_EQ(install(true, &why), FILES_NOT_INSTALLED);
+    CHECK(why && !strcmp(why, fs_strerror(FS_NOENT)));
+    CHECK(!strcmp(card_data("/f"), "old"));
+    CHECK_OUT("");
+    // Without -f a refusal of the rename is never "kept": there is no old file it protects.
+    for (int old = 0; old < 2; old++) {
+        setup();
+        if (old)
+            card_add("/f", false, "old");
+        card_add("/f.part", false, "new");
+        fs_mem_fail(FS_MEM_RENAME, 1, FS_BUSY);
+        CHECK_EQ(install(false, &why), FILES_NOT_INSTALLED);
+        CHECK(why && !strcmp(why, fs_strerror(FS_BUSY)));
+        CHECK_OUT("");
+    }
 }
+
+// --- cp over a file that is there: wherever it ends, the name has the old file or the new one,
+// whole (the pattern of test_tar.c's xf_*_leaves_a_whole_file) ----------------------------------
+
+static const char over_old[] = "the old copy, the longer one\n", over_new[] = "the new copy\n";
+
+// /new to copy, as root, to /copy: over the old one, a user's, or (`over` false) to a new name.
+// Someone's /copy.old is there: never in the way, never touched. A few steps to the copy.
+static void over_setup(bool over) {
+    setup();
+    card_add("/new", false, over_new);
+    if (over) {
+        card_add("/copy", false, over_old);
+        CHECK_EQ(fs_set_owner(&FS_ROOT, "/copy", 1000, 1001), FS_OK);
+        CHECK_EQ(fs_set_mode(&FS_ROOT, "/copy", 0640), FS_OK);
+    }
+    card_add("/copy.old", false, "mine");
+    fs_mem_read_max(1);
+    tick = 5000;                            // 3 bytes a step
+}
+
+// What /copy is: 1 the old file, 2 the new one, 4 not there; 0 for anything else, and for a
+// /copy.old that isn't as it was.
+static unsigned over_is(bool over, unsigned *seen) {
+    const char *d = card_data("/copy");
+    unsigned got = !d ? 4 : !strcmp(d, over_old) ? 1 : !strcmp(d, over_new) ? 2 : 0;
+    const char *o = card_data("/copy.old");
+    if (!o || strcmp(o, "mine") || got == (over ? 4 : 1))
+        got = 0;
+    *seen |= got;
+    return got;
+}
+
+// The file at /copy, the old one or the new, is the user's and has the old one's mode
+// (fs_take_mode()).
+static bool over_is_the_users(void) {
+    fs_stat_t st = stat_at("/copy");
+    return st.uid == 1000 && st.gid == 1001 && st.mode == 0640;
+}
+
+// Stops and failures are decided above the card: these two run on the card in memory only (each
+// run formats a card on the twin), and the twin has the power cuts.
+#ifndef SOS_EXT4_TWIN_TEST
+TEST(cp_over_a_file_stopped_at_any_step_leaves_it_whole) {
+    for (int over = 0; over < 2; over++) {
+        unsigned seen = 0;
+        int k = 1;
+        for (; k < 100; k++) {
+            over_setup(over);
+            cancel_after = k;
+            run("cp new copy");
+            cancel_after = 0;
+            unsigned got = over_is(over, &seen);
+            CHECK(got != 0);
+            CHECK_EQ(got == 2, strstr(out, "copied ") != NULL);
+            CHECK(!over || over_is_the_users());
+            CHECK(!card_has("/copy.part"));
+            if (!strstr(out, "stopped"))
+                break;
+        }
+        CHECK(k > 2 && k < 100);
+        CHECK_EQ(seen, over ? 1 | 2 : 2 | 4);
+    }
+}
+
+// Each call to the card failing once, and failing from then on. A .part is left only where cp
+// said so, or where its removal is what failed; a copy that is kept fails the command and says
+// that the old file wasn't replaced.
+TEST(cp_over_a_file_with_any_call_failing_leaves_it_whole) {
+    static const fs_mem_op_t ops[] = {FS_MEM_OPEN, FS_MEM_READ, FS_MEM_WRITE, FS_MEM_SYNC,
+                                      FS_MEM_CLOSE, FS_MEM_STAT, FS_MEM_KEY_OF, FS_MEM_SET_MODE,
+                                      FS_MEM_SET_OWNER, FS_MEM_RENAME, FS_MEM_REMOVE};
+    static const fs_err_t errs[] = {FS_IO, FS_NOMEM, FS_NOSPC, FS_BUSY, FS_ACCES};
+    unsigned kept = 0;
+    for (size_t o = 0; o < sizeof(ops) / sizeof(ops[0]); o++) {
+        for (size_t e = 0; e < 2 * sizeof(errs) / sizeof(errs[0]); e++) {
+            bool from = e % 2;
+            unsigned seen = 0, nth = 1;
+            for (bool failed = true; failed && nth < 60; nth++) {
+                over_setup(true);
+                unsigned before = fs_mem_calls(ops[o]);
+                (from ? fs_mem_fail_from : fs_mem_fail)(ops[o], nth, errs[e / 2]);
+                failed_calls = 0;
+                run("cp new copy");
+                failed = fs_mem_calls(ops[o]) - before >= nth;
+                fs_mem_fail(ops[o], 0, FS_OK);
+                unsigned got = over_is(true, &seen);
+                CHECK(got != 0);
+                CHECK_EQ(got == 2, strstr(out, "copied ") != NULL);
+                // The name has the old file as it was, or the new one with the user's owner and
+                // the old mode, whichever call failed.
+                CHECK(over_is_the_users());
+                bool said = strstr(out, "cp: the copy is in /copy.part\n") != NULL;
+                CHECK(card_has("/copy.part") || !said);
+                if (card_has("/copy.part")) {
+                    CHECK(said || ops[o] == FS_MEM_REMOVE);
+                    CHECK(!said || !strcmp(card_data("/copy.part"), over_new));
+                    CHECK(!said || (got == 1 && failed_calls == 1 &&
+                                    strstr(out, "cp: /copy: not replaced\n") != NULL));
+                    kept += said;
+                }
+                // The last steps, the old file's owner and mode and then the rename: whatever
+                // one fails with, the copy is kept.
+                CHECK((ops[o] != FS_MEM_RENAME && ops[o] != FS_MEM_SET_OWNER &&
+                       ops[o] != FS_MEM_SET_MODE) || !failed || said);
+            }
+            CHECK(nth < 60);
+        }
+    }
+    CHECK(kept >= 30);                      // those three, with each error, once and from then on
+}
+#else
+// The power going after any write of a copy over a file: a .part may be left then, but the name
+// never has less than a whole file, the old one or the new, and it is always the user's.
+TEST(cp_over_a_file_cut_by_the_power_at_any_write_leaves_it_whole) {
+    unsigned seen = 0;
+    over_setup(true);
+    fs_mem_ext4_record();
+    run("cp new copy");
+    CHECK(strstr(out, "copied ") != NULL);
+    CHECK_EQ(fs_sync_all(), FS_OK);
+    unsigned n = fs_mem_ext4_recorded();
+    CHECK(n > 3);
+    for (unsigned k = 0; k <= n; k++) {
+        fs_mem_ext4_cut(k);
+        CHECK(over_is(true, &seen) != 0);
+        CHECK(over_is_the_users());
+    }
+    CHECK_EQ(seen, 1 | 2);
+    CHECK(!card_has("/copy.part"));                 // after the last write: all of it
+    CHECK_EQ(fs_mem_ext4_removing(), 0);            // the old file is gone, not queued
+    CHECK(fs_mem_ext4_sound());
+}
+#endif
 
 // files_cred(): the layer's cred for a shell, by whether the user is root (#1196). Root may
 // change a protected path on any channel (the console's, or over SSH: step 5); an ordinary user's
@@ -2086,10 +2397,16 @@ TEST_MAIN(
     RUN(echo_and_pwd_still_get_the_joined_text);
     RUN(install_puts_the_part_in_place);
     RUN(install_refuses_without_replace_or_onto_a_directory);
-    RUN(install_keeps_both_when_the_old_file_cant_move_aside);
-    RUN(install_puts_the_old_file_back_when_the_part_cant_take_its_name);
-    RUN(install_keeps_both_when_the_old_file_cant_be_put_back);
-    RUN(install_says_when_the_old_file_cant_be_removed);
+    RUN(install_keeps_the_part_while_the_old_file_is_open);
+    RUN(install_keeps_the_part_when_the_old_file_is_someone_elses);
+    RUN(install_takes_the_old_files_owner_and_mode_first);
+    RUN(install_fails_and_leaves_the_old_file);
+#ifndef SOS_EXT4_TWIN_TEST
+    RUN(cp_over_a_file_stopped_at_any_step_leaves_it_whole);
+    RUN(cp_over_a_file_with_any_call_failing_leaves_it_whole);
+#else
+    RUN(cp_over_a_file_cut_by_the_power_at_any_write_leaves_it_whole);
+#endif
     RUN(cp_keeps_the_old_destination_and_never_clobbers_a_part);
     RUN(files_cred_follows_the_write_rule);
     RUN(a_credential_carries_the_users_groups);

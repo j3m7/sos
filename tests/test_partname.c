@@ -82,8 +82,6 @@ TEST(a_directory_too_long_for_a_temporary_is_refused) {
     char p[1200], w[1200];
     strcat(rep(p, "/", "d", 246), "/f");                        // 248 bytes before "f"
     CHECK(!part_name(out, sizeof(out), p));
-    CHECK(old_name(out, sizeof(out), p));                       // "f.old": 253 bytes
-    CHECK(!old_name(out, sizeof(out), strcat(rep(p, "/", "d", 247), "/f")));     // 249 before
     strcat(rep(p, "/", "d", 245), "/f");                        // 247 before: "f.part" fits
     CHECK(is(p, strcat(strcpy(w, p), ".part")));
     CHECK_EQ(strlen(out), 253);
@@ -98,28 +96,14 @@ TEST(it_says_when_the_name_does_not_fit) {
     CHECK(part_name(nine, sizeof(nine), "/abc") && !strcmp(nine, "/abc.part"));
 }
 
-// "<path>.old" (#883): cut the same way, with its 4-byte suffix.
-TEST(old_name_is_cut_like_part) {
-    char p[600], w[600];
-    CHECK(old_name(out, sizeof(out), "/a/b") && !strcmp(out, "/a/b.old"));
-    CHECK(old_name(out, sizeof(out), rep(p, "/d/", "x", 246)) &&
-          !strcmp(out, strcat(rep(w, "/d/", "x", 246), ".old")));          // 253 bytes: room
-    CHECK(old_name(out, sizeof(out), rep(p, "/d/", "x", 251)) &&
-          !strcmp(out, strcat(rep(w, "/d/", "x", 246), ".old")));
-    CHECK(old_name(out, sizeof(out), rep(p, "/", GRIN, 63)) &&
-          !strcmp(out, strcat(rep(w, "/", GRIN, 62), ".old")));          // 248 bytes of room
-}
-
 // A name at the limit that ends in the suffix would be cut to itself: one character more is cut,
-// so the temporary is never the file. A name is its bytes: ".OLD" is another name than ".old".
+// so the temporary is never the file. A name is its bytes: ".PART" is another name than ".part".
 TEST(a_cut_name_is_never_the_name_itself) {
     char p[600], w[600];
-    strcat(rep(p, "/d/", "x", 246), ".old");                                 // 253 bytes
-    CHECK(old_name(out, sizeof(out), p) && !strcmp(out, strcat(rep(w, "/d/", "x", 245), ".old")));
-    strcat(rep(p, "/d/", "x", 246), ".OLD");
-    CHECK(old_name(out, sizeof(out), p) && !strcmp(out, strcat(rep(w, "/d/", "x", 246), ".old")));
-    strcat(rep(p, "/d/", "x", 245), ".part");
+    strcat(rep(p, "/d/", "x", 245), ".part");                                // 253 bytes
     CHECK(is(p, strcat(rep(w, "/d/", "x", 244), ".part")));
+    strcat(rep(p, "/d/", "x", 245), ".PART");
+    CHECK(is(p, strcat(rep(w, "/d/", "x", 245), ".part")));
 }
 
 // Every directory depth and name length, ASCII and 3-byte names: the temporary is the path's own
@@ -162,7 +146,6 @@ TEST_MAIN(
     RUN(a_subdirectory_name_is_cut_to_the_path_limit);
     RUN(a_directory_too_long_for_a_temporary_is_refused);
     RUN(it_says_when_the_name_does_not_fit);
-    RUN(old_name_is_cut_like_part);
     RUN(a_cut_name_is_never_the_name_itself);
     RUN(every_temporary_is_addressable);
 )

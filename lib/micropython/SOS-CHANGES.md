@@ -135,6 +135,15 @@ write (`src/core/core1_statics.h`). An update may bring a new variable: `arm-non
 `libmicropython.a` must show none in `.bss`, and in `.data` only `mp_sys_executable_obj`, which nothing
 uses. Keep it as long as a script runs under the MPU.
 
+### A frame holds nothing it has popped
+
+`py/vm.c`: the arguments of a call, an exhausted iterator, and what an exception leaves above the handler's
+stack are cleared in the frame. Upstream leaves them there until something else is pushed so deep, and the
+collector, which scans the whole frame, takes them for uses. For memory that is only late; a file lost in
+`print(1, open("a").readline())` stayed open, and `open("a", "r+")` on the next line was refused.
+`MICROPY_PORT_AFTER_CALL`, or `_RAISE` in a handler, is run there as well: the port clears the part of the C stack that calls on files
+have used (`py_stack_clean()` in `src/python/py_run.c`), which is scanned too. Keep it as long as lost files are closed by a collection.
+
 ### Built-in modules win over files
 
 `py/builtinimport.c`: upstream looks for a file first for `json`, `re`, `random` and the other modules it calls

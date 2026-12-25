@@ -376,6 +376,15 @@ static const dir_kept_t *dirs_find(uint32_t dir, const char *name, size_t len) {
     return NULL;
 }
 
+// Whether a change to `ino`, which a directory entry of type `type` names, leaves all this as it
+// is: a file, and not on a damaged card a directory looked through under another entry.
+static bool dirs_apart(uint32_t ino, uint8_t type) {
+    for (unsigned i = 0; i < DIRS_KEPT; i++)
+        if (dirs[i].dir == ino)
+            return false;
+    return type == EXT4_DE_REG_FILE;
+}
+
 // lwext4's question before a call that doesn't join commits the open group
 // (ext4_trans_group_hook): short of heap for it, the call is refused and the group stays open.
 // From here the budget refuses nothing, as in group_commit(); the call's end takes that back.
@@ -816,6 +825,49 @@ static int resolve(const char *canon, uint32_t *ino) {
     }
 }
 
+#ifdef FS_EXT4_CHECK_NAMES
+// The host tests' check of a start handed to lwext4: a walk of the whole path on the card, nothing
+// remembered, must lead to the same directory, and to the same file in it (or none). A failed read
+// says nothing.
+static void check_from(const char *canon, const at_t *at) {
+    dir_kept_t was[DIRS_KEPT];
+    memcpy(was, dirs, sizeof was);
+    uint32_t dir = ROOT_INO, ino = ROOT_INO;
+    int r = EOK;
+    for (const char *p = canon + 1; r == EOK && *p;) {
+        size_t n = strcspn(p, "/");
+        uint8_t type = 0;
+        dir = ino;
+        ino = 0;
+        r = lookup_on_card(NULL, dir, p, n, &ino, &type);
+        if (!p[n])
+            break;
+        p += n + 1;
+    }
+    memcpy(dirs, was, sizeof dirs);
+    if (r == EIO || r == ENOMEM ||
+        (dir == at->parent && ino == at->ino && canon[at->name - 1] == '/' &&
+         !strchr(canon + at->name, '/')))
+        return;
+    fprintf(stderr, "start: %s from directory %u, inode %u; on the card: %u, inode %u\n", canon,
+            (unsigned)at->parent, (unsigned)at->ino, (unsigned)dir, (unsigned)ino);
+    abort();
+}
+#endif
+
+// For lwext4, where its own walk to a file may begin: at the directory this call's walk() found
+// for the last name of `canon` (#1695). Asked before the call_start() of the change; no call in
+// between has moved or removed a directory on the way.
+static struct ext4_walk_from from_parent(const char *canon, const at_t *at) {
+#ifdef FS_EXT4_CHECK_NAMES
+    if (fs_ext4_check_names)
+        check_from(canon, at);
+#else
+    (void)canon;
+#endif
+    return (struct ext4_walk_from){ .dir = at->parent, .name = (uint32_t)at->name };
+}
+
 static fs_err_t walk(const fs_cred_t *who, const char *path, char *buf, at_t *at, bool writes) {
     if (!mounted)
         return FS_NOCARD;
@@ -1009,6 +1061,17 @@ static fs_err_t file_access(const fs_cred_t *who, const at_t *at, unsigned flags
                ? FS_NOEXEC : FS_ACCES;
 }
 
+// The inode behind a file's entry is a file's, and in use. On a damaged card it can be
+// another: FS_CORRUPT, and the card read-only when the open is one that writes (decision 34).
+static fs_err_t is_a_file(uint32_t ino, bool writes) {
+    uint32_t links = 0, mode = 0;
+    call_start();
+    int r = inode_info(ino, NULL, &links, &mode);
+    if (r == EOK && (!links || kind_of_mode(mode) != FS_KIND_FILE))
+        r = EIO;
+    return call_end(r, writes);
+}
+
 // The test of key_of(): what the call that is about to be made would need of what `at` names.
 static fs_err_t want_access(const fs_cred_t *who, const at_t *at, unsigned want) {
     if (!who || !at->ino || at->origin)
@@ -1105,6 +1168,8 @@ static fs_err_t e_open(fs_file_store_t *s, const fs_cred_t *who, const char *pat
         // The test comes before anything is changed: a truncating open empties nothing it is
         // refused (permissions.md §4).
         err = file_access(who, &at, flags);
+        if (err == FS_OK)
+            err = is_a_file(at.ino, flags & (FS_O_WRITE | FS_O_TRUNC));
         if (err != FS_OK)
             return err;
     } else if (!(flags & FS_O_CREATE)) {
@@ -1150,6 +1215,9 @@ static fs_err_t e_open(fs_file_store_t *s, const fs_cred_t *who, const char *pat
         of |= O_CREAT;                          // its directory is there: walk() saw it
     if (in_place)
         of |= O_TRUNC;                          // its own transactions, after the group's commit
+    struct ext4_walk_from from = { 0 };
+    if (!at.ino)
+        from = from_parent(path_a, &at);
     call_start();
     if (!at.ino) {
         call_keeps_names = true;
@@ -1159,7 +1227,8 @@ static fs_err_t e_open(fs_file_store_t *s, const fs_cred_t *who, const char *pat
     struct ext4_inode_owner owner = made_by(who, false, flags);
     // A file that is there and stays as it is: by the inode walk() found, not by a second walk.
     int r = at.ino && !truncates ? ext4_fopen_inode(&h->f, MP, at.ino, of)
-                                 : ext4_fopen_owned(&h->f, path_a, of, &owner);
+                                 : ext4_fopen_from(&h->f, path_a, of, &owner,
+                                                   at.ino ? NULL : &from);
     if (!at.ino)
         r = group_joined(r, 0);
     err = call_end(r, !at.ino || truncates);
@@ -1838,11 +1907,12 @@ static fs_err_t e_remove(const fs_cred_t *who, const char *path) {
         if (err != FS_OK)
             return err;
     }
+    struct ext4_walk_from from = from_parent(path_a, &at);
     call_start();
     call_keeps_names = true;                        // a file's name goes, no directory's
     call_hold = is_long ? FS_EXT4_HOLD_NAME : 0;    // its extent tree goes too
     group_join(GROUP_FREES, FS_EXT4_RESERVE_JOIN);
-    return call_end(group_joined(ext4_fremove(path_a), 0), true);
+    return call_end(group_joined(ext4_fremove_from(path_a, &from), 0), true);
 }
 
 // `path_a` onto `path_b`, whose file (`displaced`, a file: the caller checked) moves to the
@@ -1932,10 +2002,18 @@ static fs_err_t rename_(const fs_cred_t *who, const char *from, const char *to, 
     if (ro)
         return FS_ROFS;
     // A plain rename joins: the file it names and the name commit together (decision 41).
+    bool file = a.type == EXT4_DE_REG_FILE;
+    struct ext4_walk_from a_from = { 0 }, b_from = { 0 };
+    if (file) {
+        a_from = from_parent(path_a, &a);
+        b_from = from_parent(path_b, &b);
+    }
     call_start();
+    call_keeps_names = dirs_apart(a.ino, a.type);
     call_hold = name_hold(b.parent, path_b + b.name, false);
     group_join(GROUP_ALLOCS, FS_EXT4_RESERVE_JOIN);
-    return call_end(group_joined(ext4_frename(path_a, path_b), 0), true);
+    int r = ext4_frename_from(path_a, path_b, file ? &a_from : NULL, file ? &b_from : NULL);
+    return call_end(group_joined(r, 0), true);
 }
 
 static fs_err_t e_rename(const fs_cred_t *who, const char *from, const char *to) {
@@ -2188,9 +2266,13 @@ static fs_err_t e_set_mode(const fs_cred_t *who, const char *path, unsigned mode
     // create it was grouped with, the file goes too, private as it began; a mode set on an
     // older file is lost alone, and the file keeps its old mode (a chmod that narrows one is
     // the same risk as any group's, bounded by its age; sync, fsync or close ends it sooner).
+    bool file = at.type == EXT4_DE_REG_FILE;
+    if (file)
+        from_parent(path_a, &at);               // the host tests' check
     call_start();
+    call_keeps_names = dirs_apart(at.ino, at.type);
     group_join(GROUP_PLAIN, FS_EXT4_RESERVE_INODE);
-    int r = ext4_mode_set(path_a, mode & 07777);
+    int r = ext4_mode_set_inode(path_a, file ? at.ino : 0, mode & 07777);
     return call_end(group_joined(r, 0), true);
 }
 
@@ -2203,9 +2285,13 @@ static fs_err_t e_set_owner(const fs_cred_t *who, const char *path, uint16_t uid
         return FS_NOENT;
     if (ro)
         return FS_ROFS;
+    bool file = at.type == EXT4_DE_REG_FILE;
+    if (file)
+        from_parent(path_a, &at);
     call_start();                               // joins like e_set_mode() (#1457)
+    call_keeps_names = dirs_apart(at.ino, at.type);
     group_join(GROUP_PLAIN, FS_EXT4_RESERVE_INODE);
-    int r = ext4_owner_set(path_a, uid, gid);
+    int r = ext4_owner_set_inode(path_a, file ? at.ino : 0, uid, gid);
     return call_end(group_joined(r, 0), true);
 }
 

@@ -979,9 +979,22 @@ fs_err_t fs_set_mode(const fs_cred_t *who, const char *path, unsigned mode) {
 
 fs_err_t fs_take_mode(const fs_cred_t *who, const char *path, const char *dest, unsigned fresh) {
     static fs_stat_t st;            // 288 bytes off the stack; core 0 alone calls the layer
-    unsigned mode = fs_stat(who, dest, &st) == FS_OK && st.kind == FS_KIND_FILE
-                        ? st.mode & 0777u
-                        : fresh & 0777u & ~FS_UMASK;
+    // A new name only when the look says there is none (the name, or a directory on the way to
+    // it). Any other answer is the caller's: nothing was changed, and it doesn't go on.
+    fs_err_t look = fs_stat(who, dest, &st);
+    if (look != FS_OK && !not_found(look))
+        return look;
+    bool over = look == FS_OK && st.kind == FS_KIND_FILE;
+    unsigned mode = over ? st.mode & 0777u : fresh & 0777u & ~FS_UMASK;
+    // Root's save or copy over somebody's file leaves it theirs. The firmware's own files
+    // (FS_SYSTEM) are never made anybody's. The owner first, then the mode: a failure of either
+    // is returned, and the file is private still.
+    if (over && (who->flags & FS_CRED_ROOT) && (st.uid || st.gid)) {
+        uint16_t uid = st.uid, gid = st.gid;
+        fs_err_t err = fs_set_owner(who, path, uid, gid);
+        if (err != FS_OK)
+            return err;
+    }
     return mode == FS_MODE_FILE_PRIVATE ? FS_OK : fs_set_mode(who, path, mode);
 }
 

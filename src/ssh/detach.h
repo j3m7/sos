@@ -41,6 +41,7 @@ typedef struct {
     char dropped_last;              // the newest of them ('\n': the ring starts on a whole line)
     uint32_t pass_output;           // output this pass, while detached (SSH_DETACH_BUDGET)
     bool logged_out;                // ran `exit`/`logout` while detached: freed on the next pass
+    bool ended;                     // root ended it (`logout <n>`): freed on the next pass, attached or not
 } ssh_shell_t;
 
 // How sshd frees a shell (shell_end(), chat, Lua, the heap), and why, for the log. Set once

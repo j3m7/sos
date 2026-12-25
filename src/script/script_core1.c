@@ -13,7 +13,7 @@
 
 #include "core/core1.h"
 #include "core/core1_statics.h"
-#include "core/core1_tick.h"
+#include "core/core1_wait.h"
 #include "script/script_hash.h"
 #include "script/script_http_ask.h"
 #if SOS_HAVE_FILES && SOS_HAVE_MAIL
@@ -120,18 +120,7 @@ void script_print(const char *s, size_t len) {
 }
 
 script_result_t script_wait_until(uint64_t until) {
-    script_result_t r = SCRIPT_OK;
-    core1_pulse.waiting = CORE1_WAIT_SLEEP;     // not busy: the load accounting (core/load.h)
-    while (time_us_64() < until) {              // a tick's length at a time, however long (#897)
-        if (core1_stop_asked()) {
-            r = SCRIPT_STOPPED;
-            break;
-        }
-        core1_pulse.beats++;
-        core1_sleep(until);
-    }
-    core1_pulse.waiting = CORE1_WAIT_NONE;
-    return r;
+    return core1_wait_until(until) ? SCRIPT_OK : SCRIPT_STOPPED;
 }
 
 // --- paths -------------------------------------------------------------------------------------------------
@@ -329,6 +318,15 @@ script_result_t script_list(const char *path, uint64_t *place, uint32_t *id, con
 void script_list_close(const char *path) {
     set_path(path);
     request(LR_DIR_CLOSE);
+}
+
+script_result_t script_call(const script_call_t *call, const void *data, size_t len, int32_t *value,
+                            const uint8_t **got, uint32_t *got_len) {
+    script_req.call = *call;
+    set_data(data, len);
+    script_result_t r = with_payload(request(LR_FILES), got, got_len);
+    *value = r == SCRIPT_OK ? (int32_t)script_ans.result : (int32_t)script_ans.arg;
+    return r;
 }
 
 // --- web requests ------------------------------------------------------------------------------------------

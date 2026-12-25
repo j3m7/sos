@@ -15,8 +15,7 @@
 // temporary: false, and the write is refused up front ("path too long"). Every writer (cp,
 // gzip/gunzip, tar x, tar c's archive, fetch, sos.http.download) takes its name from here and
 // keeps it for its cleanup, and opens it with FS_O_EXCL: one already there, a long name's
-// cut one too, is someone's file. The name an existing file is moved aside to while the new one
-// takes its place, "<path>.old", is cut the same way (old_name(), #883).
+// cut one too, is someone's file.
 // Header-only: no file layer, so it builds wherever its writers do.
 
 #ifndef SOS_PARTNAME_H
@@ -44,15 +43,14 @@ static inline size_t partname_seq(unsigned char c) {
     return c >= 0xF0 && c < 0xF8 ? 4 : c >= 0xE0 && c < 0xF0 ? 3 : c >= 0xC0 && c < 0xE0 ? 2 : 1;
 }
 
-// `path` with `suffix` after it into out[cap], its last component first cut on a character boundary
+// `path` with ".part" after it into out[cap], its last component first cut on a character boundary
 // so that the name with the suffix is at most PARTNAME_NAME_BYTES - `less` bytes, and the whole
 // path at most PARTNAME_PATH_BYTES - `less` bytes. False if not even one character of the name
 // fits, or the result doesn't fit in `cap`.
-static inline bool partname_with(char *out, size_t cap, const char *path, const char *suffix,
-                                 size_t less) {
+static inline bool partname_cut(char *out, size_t cap, const char *path, size_t less) {
     const char *slash = strrchr(path, '/');
     const char *base = slash ? slash + 1 : path;
-    size_t slen = strlen(suffix), dir = (size_t)(base - path);
+    size_t slen = sizeof(PARTNAME_SUFFIX) - 1, dir = (size_t)(base - path);
     if (dir + slen + less >= PARTNAME_PATH_BYTES || slen + less >= PARTNAME_NAME_BYTES)
         return false;                       // no byte left for the name
     size_t bytes_room = PARTNAME_PATH_BYTES - less - dir - slen;
@@ -77,29 +75,18 @@ static inline bool partname_with(char *out, size_t cap, const char *path, const 
     if (keep + slen + 1 > cap)
         return false;
     memcpy(out, path, keep);
-    memcpy(out + keep, suffix, slen + 1);
+    memcpy(out + keep, PARTNAME_SUFFIX, slen + 1);
     return true;
 }
 
-// `path` + `suffix`, cut as partname_with() says. A cut name can come out as `path` itself (a
-// name at the limit ending in the suffix): then one character more is cut (one byte less room),
-// which makes it shorter than `path` and so a different name.
-static inline bool partname_side(char *out, size_t cap, const char *path, const char *suffix) {
-    if (!partname_with(out, cap, path, suffix, 0))
-        return false;
-    return strcmp(out, path) || partname_with(out, cap, path, suffix, 1);
-}
-
 // The temporary name for `path` into out[cap]: false if there is none SOS can address, or it
-// doesn't fit in `cap`.
+// doesn't fit in `cap`. A cut name can come out as `path` itself (a name at the limit ending in
+// ".part"): then one character more is cut (one byte less room), which makes it shorter than
+// `path` and so a different name.
 static inline bool part_name(char *out, size_t cap, const char *path) {
-    return partname_side(out, cap, path, PARTNAME_SUFFIX);
-}
-
-// Where files_install_part() moves an existing `path` aside while the new file takes its place:
-// "<path>.old", cut like the temporary (#883). False if it doesn't fit.
-static inline bool old_name(char *out, size_t cap, const char *path) {
-    return partname_side(out, cap, path, ".old");
+    if (!partname_cut(out, cap, path, 0))
+        return false;
+    return strcmp(out, path) || partname_cut(out, cap, path, 1);
 }
 
 #endif

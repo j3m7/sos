@@ -34,7 +34,7 @@
 // SSH for a logged-in SFTP session: not typing (decision 8), so it ends no batch step.
 #define WAKE_SSH_SFTP (1u << 3)
 // SSH for logged-in shell session `slot`: data in, connection lost (pico-sshd/server.c).
-#define WAKE_SSH_SLOTS 8                // slots with a bit of their own (SOS_SSH_MAX_SESSIONS)
+#define WAKE_SSH_SLOTS 8                // slots with a bit of their own (SOS_SSH_MAX_SESSIONS: at most 6)
 #define WAKE_SSH_IN(slot) (1u << (4 + (slot)))
 #define WAKE_SSH_IN_ALL (((1u << WAKE_SSH_SLOTS) - 1) << 4)
 // SSH output room freed for logged-in shell session `slot` (pico-sshd/server.c's sent callback,

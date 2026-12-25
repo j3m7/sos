@@ -384,78 +384,76 @@ fs_err_t files_make_dirs(const fs_cred_t *who, const char *path, bool self) {
     return FS_OK;
 }
 
-// Before a card call of files_install_part(). The host tests that link no wdog.c feed nothing.
+// Before the card call of files_install_part(). The host tests that link no wdog.c feed nothing.
 #pragma weak wdog_feed
 static void call_ahead(void) {
     if (wdog_feed)
         wdog_feed();
 }
 
-// Replacing a file (`replace`, and `dest` exists) moves it aside first, so that whichever step
-// fails, neither the old file nor the new one is lost:
-//   1. dest -> dest.old (old_name(): a long name is cut like the .part's, #883). An existing
-//      dest.old is never overwritten: the layer refuses to rename onto it (FS_EXIST), and that is
-//      a failure of this step. On failure the new file stays in the .part, and both names are
-//      printed (FILES_KEPT).
-//   2. part -> dest. On failure dest.old is renamed back to dest (FILES_NOT_INSTALLED, the
-//      caller deletes the .part); if even that fails, the old file is at dest.old and the new
-//      one in the .part, and both are printed (FILES_KEPT).
-//   3. dest.old removed; if that fails it is only said (the new file is in place).
-// Without an old file only step 2 runs, and its failure is FILES_NOT_INSTALLED.
+// "No such name" from the layer: the name, or a directory on the way to it.
+static bool no_name(fs_err_t err) {
+    return err == FS_NOENT || err == FS_NOPATH || err == FS_NOTDIR;
+}
+
+// What is at `dest` after a failed install: its kind (fs_kind_t), DEST_NONE when the layer says
+// there is no such name, DEST_UNKNOWN when the look failed. A frame of its own for the fs_stat_t,
+// as kind_at().
+enum { DEST_NONE = -1, DEST_UNKNOWN = -2 };
+static __attribute__((noinline)) int dest_at(const fs_cred_t *who, const char *dest) {
+    fs_stat_t st;
+    fs_err_t err = fs_stat(who, dest, &st);
+    return err == FS_OK ? (int)st.kind : no_name(err) ? DEST_NONE : DEST_UNKNOWN;
+}
+
+// One rename puts the .part in place. With `replace` it is a replacing one (FS_RENAME_REPLACE): a
+// file at `dest` gives way in the same change to the card, so the name has the old file or the
+// new one whenever the power goes, and no other name is used on the way. Without it the rename
+// refuses a name that is there.
+// First the .part takes what it keeps of the file at `dest` (fs_take_mode(): its mode, and for
+// root its owner and group; `fresh` for a new name). The rename is made only when that was read
+// and given: a failure there is a failure of the install, handled as the rename's.
+// After a failure, one look at `dest` decides what becomes of the .part:
+// - a directory is there: "is a directory", and the caller deletes the .part, with or without
+//   `replace` (in a sticky directory the rename says "permission denied" for someone's
+//   directory before it says what it is);
+// - without `replace`: the caller deletes it;
+// - with `replace` and an old file there, which is as it was: the .part stays, whatever the
+//   failure (the file is open, isn't the caller's to replace in a sticky directory, the card is
+//   full or failed): a long download isn't thrown away. Why, and where the new file is, are
+//   printed (FILES_KEPT). A look that fails counts as a file there. The .part is private
+//   still, or has the old file's mode and owner already;
+// - with `replace` and nothing there: the caller deletes it.
 // The words are fs_strerror()'s.
-// All of it is one piece of work: a job that let others in between would show them no file. Each
-// call walks to the name again, a second or two each on a slow card a hundred directories down, so
-// the watchdog is fed before each: at most four calls.
+// The rename walks to both names, a second or two on a slow card a hundred directories down, so
+// the watchdog is fed before it (after the mode was taken, which is card calls too), and after
+// it for what the caller does next.
 files_install_t files_install_part(shell_t *sh, const char *cmd, const char *what,
                                    const char *part, const char *dest, bool replace,
-                                   const char **why) {
+                                   unsigned fresh, const char **why) {
     const fs_cred_t *who = files_cred(sh);
-    fs_stat_t st;
-    char old[PATH_LEN + 8];     // <dest>.old (old_name(): a name too long for it cut first)
-    bool aside = false;
-    fs_err_t err;
     call_ahead();
-    if (fs_stat(who, dest, &st) == FS_OK) {
-        if (st.kind == FS_KIND_DIR) {
-            *why = "is a directory";
-            return FILES_NOT_INSTALLED;
-        }
-        if (!replace) {
-            *why = "exists (-f replaces it)";
-            return FILES_NOT_INSTALLED;
-        }
-        if (!old_name(old, sizeof(old), dest)) {
-            *why = "path too long";
-            return FILES_NOT_INSTALLED;
-        }
+    fs_err_t err = fs_take_mode(who, part, dest, fresh);
+    if (err == FS_OK) {
         call_ahead();
-        err = fs_rename(who, dest, old, 0);
-        if (err != FS_OK) {
-            files_say(sh, true, cmd, ": ", dest, ": can't move it aside to ", old, ": ",
-                      fs_strerror(err), NULL);
-            files_say(sh, true, cmd, ": the ", what, " is in ", part, NULL);
-            *why = "not replaced";
-            return FILES_KEPT;
-        }
-        aside = true;
+        err = fs_rename(who, part, dest, replace ? FS_RENAME_REPLACE : 0);
     }
     call_ahead();
-    err = fs_rename(who, part, dest, 0);
-    call_ahead();
-    if (err != FS_OK) {
-        *why = fs_strerror(err);
-        if (aside && fs_rename(who, old, dest, 0) != FS_OK) {
-            files_say(sh, true, cmd, ": the old file is in ", old, NULL);
-            files_say(sh, true, cmd, ": the ", what, " is in ", part, NULL);
-            return FILES_KEPT;
-        }
+    if (err == FS_OK) {
+        *why = NULL;
+        return FILES_INSTALLED;
+    }
+    int at = dest_at(who, dest);
+    *why = at == FS_KIND_DIR             ? fs_strerror(FS_ISDIR)
+           : err == FS_EXIST && !replace ? "exists (-f replaces it)"
+                                         : fs_strerror(err);
+    // The .part itself gone (no such name, with one at `dest`): there is nothing to keep.
+    if (!replace || at == FS_KIND_DIR || at == DEST_NONE || no_name(err))
         return FILES_NOT_INSTALLED;
-    }
-    if (aside && (err = fs_remove(who, old)) != FS_OK)
-        files_say(sh, true, cmd, ": ", old, ": ", fs_strerror(err),
-                  " (the old file; remove it by hand)", NULL);
-    *why = NULL;
-    return FILES_INSTALLED;
+    files_say(sh, true, cmd, ": ", dest, ": ", *why, NULL);
+    files_say(sh, true, cmd, ": the ", what, " is in ", part, NULL);
+    *why = "not replaced";
+    return FILES_KEPT;
 }
 
 // --- users and groups by name (without modes.c) ---------------------------------------------------
@@ -1094,9 +1092,8 @@ static void cp_close(shell_t *sh, cp_job_t *j, fs_err_t err, bool cancel, bool g
         const char *why;
         // A new <to> gets the source's bits under the mask; a <to> that is there keeps its own
         // (cp onto a script leaves it marked to run).
-        fs_take_mode(files_cred(sh), j->part_path, j->dst_path, j->src_mode);
         files_install_t r = files_install_part(sh, "cp", "copy", j->part_path, j->dst_path,
-                                               true, &why);
+                                               true, j->src_mode, &why);
         if (r != FILES_INSTALLED) {
             if (r == FILES_NOT_INSTALLED)
                 fs_remove(files_cred(sh), j->part_path);

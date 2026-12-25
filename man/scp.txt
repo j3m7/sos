@@ -19,8 +19,13 @@ DESCRIPTION
     A download is written to <file>.part and gets its name when it is
     complete, so a cut one never looks finished. A file already on the card
     is only replaced with -f, and never by a download that is shorter than
-    the server said. An upload replaces a file already there, and
-    one that is cut leaves what had arrived.
+    the server said. The download takes its place in one step. When the old
+    file can't be replaced, it stays as it was and the download stays in
+    <file>.part: scp says why and where ('the download is in <file>.part').
+    That is so when a running command has the old file open, when it is
+    another user's file in a sticky directory, and when the card is full or
+    fails at that step. An upload replaces a file already there, and one
+    that is cut leaves what had arrived.
 
     If a file fails, that is said and the next one is tried; the command has
     then failed. Ctrl-C stops it all. A server silent for 60 s is given up.
