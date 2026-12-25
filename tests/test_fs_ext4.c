@@ -3765,6 +3765,7 @@ TEST(a_large_scattered_directory_is_removed_under_the_boards_budget) {
         for (int cut = 0; cut <= 1; cut++) {
             fs_ext4_group_set(&(fs_ext4_group_t){ grouped ? FS_EXT4_GROUP_SYNC : FS_EXT4_GROUP_OFF,
                                                   256, FS_EXT4_GROUP_MS, 8 });
+            fs_ext4_check_names = cut;          // once without: a remembered /dir would show here
             empty_scattered_dir(5000);
             fs_stat_t st;
             CHECK_EQ(fs_stat(&FS_USER, "/dir", &st), FS_OK);
@@ -3799,6 +3800,7 @@ TEST(a_large_scattered_directory_is_removed_under_the_boards_budget) {
             CHECK_EQ(fsck(), 0);
             mount_or_die();
         }
+    fs_ext4_check_names = true;
     large_card_done(small);
 }
 

@@ -750,7 +750,8 @@ static int lookup_on_card(const fs_cred_t *who, uint32_t dir, const char *name, 
 }
 
 #ifdef FS_EXT4_CHECK_NAMES
-// The host tests' check of every remembered answer against the card's. A failed read says nothing.
+// The host tests' check of every remembered answer against the card's, the directory's owner and
+// mode with it. A failed read says nothing.
 bool fs_ext4_check_names = true;
 static void check_kept(const fs_cred_t *who, uint32_t dir, const char *name, size_t len, int r,
                        uint32_t ino) {
@@ -759,8 +760,10 @@ static void check_kept(const fs_cred_t *who, uint32_t dir, const char *name, siz
     dir_kept_t was[DIRS_KEPT];
     memcpy(was, dirs, sizeof was);
     int c = lookup_on_card(who, dir, name, len, &real, &type);
+    bool same = c == r && (c != EOK || (real == ino && type == EXT4_DE_DIR &&
+                                        !memcmp(&dirs[0], &was[0], sizeof was[0])));
     memcpy(dirs, was, sizeof dirs);
-    if (c == EIO || c == ENOMEM || (c == r && (c != EOK || (real == ino && type == EXT4_DE_DIR))))
+    if (same || c == EIO || c == ENOMEM)
         return;
     fprintf(stderr, "remembered: %.*s in %u: %d, inode %u; on the card: %d, inode %u\n", (int)len,
             name, (unsigned)dir, r, (unsigned)ino, c, (unsigned)real);

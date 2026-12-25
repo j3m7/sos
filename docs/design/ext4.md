@@ -1408,10 +1408,12 @@ walk the path again inside lwext4.
   use asks them for the user who asks, in the order a walk does. That a name is missing isn't kept.
 - *Forgetting is the rule.* A call that starts a transaction or joins a group forgets them all before
   it changes anything. Four kinds of call say that they don't, since they change no directory's name,
-  place, owner or mode: creating a file, writing one, stamping a time, and removing a file.
+  place, owner or mode: creating a file, writing one, stamping a time, and removing a file in one
+  step (a large one is moved to the removal directory first, which forgets).
 - *An unmount forgets,* and on a read-only card nothing remembered is used: a directory made in a
   group that was lost is still in the cache then, until a read empties it.
-- In the host tests every remembered answer is compared with the card's (`FS_EXT4_CHECK_NAMES`).
+- In the host tests every remembered answer is compared with the card's, the owner and mode too
+  (`FS_EXT4_CHECK_NAMES`).
 
 **Read-ahead on under ext4** (decision §12, 49; #1333), measured the same day on dev-3's
 encrypted card, main at 1c6b6811 against the change, three runs of each command with the card
