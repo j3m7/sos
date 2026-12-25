@@ -547,7 +547,7 @@ static void psk_advance(void) {
         // Not for a key that couldn't be saved or checked: on trial, without an owner secret.
         if (settings_may_save() || !settings_has_owner_secret())
             return;
-        psk_job = heap_alloc(HEAP_WIFI, sizeof(*psk_job));
+        psk_job = heap_alloc_in(HEAP_WIFI, HEAP_INTERNAL, sizeof(*psk_job));   // it holds secrets
         if (psk_job && !wifi_psk_start(psk_job, nets[cur].password, nets[cur].ssid))
             psk_drop();
         psk_began_ms = to_ms_since_boot(get_absolute_time());
@@ -585,7 +585,11 @@ static void begin_attempt(void) {
     const sos_config_t *c = settings();
     unsigned count = config_wifi_count(c);
     psk_drop();                         // it reads nets, which changes below
-    if (!count) {
+    if (!count) {                       // none left: their passphrases and keys go from here too
+        cyw43_arch_lwip_begin();
+        wifi_psk_wipe(nets, sizeof(nets));
+        net_count = 0;
+        cyw43_arch_lwip_end();
         state = W_OFF;
         return;
     }
@@ -604,7 +608,7 @@ static void begin_attempt(void) {
         wifi_apply_power();             // enabling sets the SDK's default power mode again
     }
     static config_wifi_net_t now[CONFIG_WIFI_NETS];     // 685 bytes: not on the stack
-    memset(now, 0, sizeof(now));
+    wifi_psk_wipe(now, sizeof(now));
     for (unsigned i = 0; i < count; i++)
         config_wifi_get(c, i, &now[i]);
     // A scan past its deadline may still be running, so under the driver's lock.
@@ -613,7 +617,7 @@ static void begin_attempt(void) {
     memcpy(nets, now, sizeof(nets));
     net_count = count;
     cyw43_arch_lwip_end();
-    memset(now, 0, sizeof(now));
+    wifi_psk_wipe(now, sizeof(now));
     if (changed) {                      // the failures counted were for other networks
         reset_failures();
         prefer_bssid = false;

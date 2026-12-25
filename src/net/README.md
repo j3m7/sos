@@ -196,11 +196,11 @@ cost the same one round.)
   given up. (Two flags the driver keeps to itself; `CMakeLists.txt` stops the build if their
   values change.)
 - The wait is only set while the chip isn't waiting: after the join request (the association is
-  0.7 s away with the stored key, 2.9 s without), when a round has just been given up (the next begins about 1.5 s later), and
-  once the link is up, so that a join the chip makes by itself later has the 5 s too. Whether
-  the chip keeps a running wait when the value changes under it isn't known, and isn't tried: a
-  main loop that looks more than 0.8 s late leaves the wait alone and watches the next round,
-  which is then short as well.
+  0.7 s away with the stored key, 2.9 s without), when a round has just been given up (the
+  next begins about 1.5 s later), and once the link is up, so that a join the chip makes by
+  itself later has the 5 s too. Whether the chip keeps a running wait when the value changes
+  under it isn't known, and isn't tried: a main loop that looks more than 0.8 s late leaves
+  the wait alone and watches the next round, which is then short as well.
 
 Also measured there: of the 2.9 s between a join request and the authentication, 2.2 s are the
 chip working the key out of the passphrase, at every request (0.73 s when it is handed the
@@ -215,12 +215,15 @@ and hands the chip the key in the passphrase's place, as 64 hex digits.
 
 - **When:** a few seconds after a connection made with the passphrase, in slices of the main
   loop. So a key is only ever saved for a passphrase the access point has taken, and the first
-  join of a new network or a new passphrase is as slow as before.
+  join of a new network or a new passphrase is as slow as before. While the settings can't be
+  saved (new firmware on trial) none is worked out; the next connection after that does it.
 - **Where:** in the system settings record, sealed like the passphrase, in a field of its own
   that firmware from before it ignores and keeps (it joins with the passphrase). Never in the
   unsealed record that provisioning writes: a provisioned board works its keys out itself.
   `config reset`, `wifi remove` and a new passphrase for the name remove it; `wifi` says "key
-  stored" and nothing more. It is in RAM where the passphrase is.
+  stored" and nothing more. It is in RAM where the passphrase is. (A network removed by
+  firmware from before the field leaves its key in the sealed record, unused, until this
+  firmware next saves the settings.)
 - **Whose it is:** with each key a check value is saved, made from the board's owner secret, the
   name, the passphrase and the key. A key whose check value doesn't fit is not used and is
   worked out again: older firmware changed the passphrase and kept the field, or the settings

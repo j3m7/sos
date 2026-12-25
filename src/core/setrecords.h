@@ -50,6 +50,7 @@ extern const settab_t settings_system_table;
 #define SYSTEM_WIFI_KEYS        385u
 #define SYSTEM_LONGEST_UNSEALED (SYSTEM_LONGEST - SYSTEM_WIFI_KEYS + 4u + CONFIG_CONSOLE_PW_MAX)
 _Static_assert(IDENTITY_LONGEST + SETTAB_ROOM <= SETREC_MAX &&
+               SYSTEM_LONGEST + SETTAB_ROOM <= SETREC_MAX &&
                SYSTEM_LONGEST_UNSEALED + SETTAB_ROOM <= SETREC_MAX, "room for newer firmware");
 
 #endif

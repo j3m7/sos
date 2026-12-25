@@ -80,7 +80,7 @@ few that change rarely, and nothing planned needs more than 4 KB.
 | Record | Holds | Longest | Left of 4,036 |
 |---|---|---|---|
 | **identity** | owner secret, console password, SSH host key, the WireGuard key the board made | 356 | 3,680 |
-| **system** | the rest of the configuration, `httpd on`, the console on the UART, the Wi-Fi chip's tries of a frame | 2,840 | 1,196 |
+| **system** | the rest of the configuration, `httpd on`, the console on the UART, the Wi-Fi chip's tries of a frame, the Wi-Fi networks' stored keys | 3,225 | 811 |
 | **network** | filter, routes, the tunnel's peer, addresses and DNS, an imported key | 533 (4 peers: about 1,050) | 3,503 |
 
 - **The identity** is sealed with the root secret, the other two with the root secret and the owner
@@ -191,8 +191,10 @@ The boot then writes the bad or older copy again from the good one. So:
   bounds, something in a place that has no use yet. So nothing is dropped silently, and nothing is
   written over it. A new field can be marked harmless to ignore; older firmware then uses the record
   and keeps the field. One thing is left out on loading: a Wi-Fi network's stored key (such a
-  field, `src/net/README.md`, "The stored key") whose network is no longer in the record, because
-  older firmware removed the network and kept the key.
+  field, `src/net/README.md`, "The stored key") that has no network to go to. Older firmware keeps
+  the keys as they are while it removes a network or makes it an open one; a second key for a
+  network is left out the same way. Such a key stays in the sealed record until this firmware
+  next saves it.
 - **What no firmware writes is damage:** a wrong length, a field twice, an unsealed secret, one part
   of the password without the others; in the network record also an impossible address or port, and a
   route or an interface's policy twice.
