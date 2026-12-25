@@ -426,15 +426,18 @@ static __attribute__((noinline)) int dest_at(const fs_cred_t *who, const char *d
 // - with `replace` and nothing there: the caller deletes it.
 // The words are fs_strerror()'s.
 // The rename walks to both names, a second or two on a slow card a hundred directories down, so
-// the watchdog is fed before it, and after it for what the caller does next.
+// the watchdog is fed before it (after the mode was taken, which is card calls too), and after
+// it for what the caller does next.
 files_install_t files_install_part(shell_t *sh, const char *cmd, const char *what,
                                    const char *part, const char *dest, bool replace,
                                    unsigned fresh, const char **why) {
     const fs_cred_t *who = files_cred(sh);
     call_ahead();
     fs_err_t err = fs_take_mode(who, part, dest, fresh);
-    if (err == FS_OK)
+    if (err == FS_OK) {
+        call_ahead();
         err = fs_rename(who, part, dest, replace ? FS_RENAME_REPLACE : 0);
+    }
     call_ahead();
     if (err == FS_OK) {
         *why = NULL;
