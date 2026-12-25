@@ -1821,7 +1821,7 @@ TEST(xf_stops_at_a_decode_error_inside_a_file) {
     size_t gn = tar ? gzip_stored(tar, n, gz, sizeof(gz)) : 0;
     CHECK(gn > n);
     // The stored blocks: a byte, the length and its complement, the data. The second one's
-    // complement is spoiled; it begins inside a.bin's data.
+    // complement is spoiled; it begins inside a.bin's data, whichever file comes first.
     size_t at = 10 + 5 + ((size_t)gz[11] | (size_t)gz[12] << 8);
     CHECK(at > 4096 && at + 5 < sizeof(data));
     if (at + 5 < sizeof(data))
@@ -1831,7 +1831,7 @@ TEST(xf_stops_at_a_decode_error_inside_a_file) {
     card_mk("/out", true, "", 0);
     run("tar xf p.tgz -C /out");
     CHECK_HAS("stopped: invalid stored block lengths");
-    CHECK(!card_has("/out/w/a.bin") && !card_has("/out/w/b.txt"));
+    CHECK(!card_has("/out/w/a.bin"));       // (b.txt comes before or after it, as the card lists)
     CHECK(!card_has_part());
     check_released();
 }
