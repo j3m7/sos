@@ -2,10 +2,13 @@
 // Copyright (C) 2026 Julio Martinez
 //
 // Message file names in the Maildir (docs/design/email-sync.md §4, P2): "<uid>.<uidvalidity>.sos"
-// plus Maildir's info part ":2,<flags>". The flags are those the server had when the message was
-// downloaded, in ASCII order (D draft, F flagged, R replied, S seen, T trashed); the state file
-// holds the flags since. The UID in the name finds a message's file without scanning the
-// directory. Pure C, host-tested.
+// plus Maildir's info part ":2,<flags>", in ASCII order (D draft, F flagged, R replied, S seen,
+// T trashed). The flags are the message's as `mail list` shows them: the server's as last seen
+// with a local change not yet sent applied (mail_rec_name_flags(), state.h). A flag change
+// renames the file. The state file stays the truth: it is saved first, and a name left behind (a
+// cut, a rename that failed, a Maildir client's rename) is found all the same (mail_rec_file(),
+// change.h) and put right by the next complete sync. The UID in the name finds a message's file
+// without scanning the directory. Pure C, host-tested.
 
 #ifndef SOS_MAIL_MAILDIR_H
 #define SOS_MAIL_MAILDIR_H
@@ -20,8 +23,8 @@
 // Its length, or 0 if uid or uv is 0 or it doesn't fit.
 size_t mail_maildir_name(uint32_t uid, uint32_t uv, unsigned flags, char *out, size_t cap);
 
-// A message's path in its folder's Maildir: "<maildir>/cur/<name>", the name as above with the
-// flags in the record's name_flags. False if the name can't be made or the path doesn't fit.
+// A message's path in its folder's Maildir: "<maildir>/cur/<name>", the name as above. False if
+// the name can't be made or the path doesn't fit.
 bool mail_maildir_path(const char *maildir, uint32_t uid, uint32_t uv, unsigned flags, char *out,
                        size_t cap);
 

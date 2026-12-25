@@ -523,7 +523,7 @@ static const char *msg_path(uint32_t uid, unsigned flags, char *out, size_t cap)
 
 static void rec(uint32_t uid, unsigned state, unsigned flags) {
     recs[nrecs++] = (mail_rec_t){.uid = uid, .size = 100, .flags = (uint16_t)flags,
-                                 .state = (uint8_t)state, .name_flags = (uint8_t)(flags & 0x1f)};
+                                 .state = (uint8_t)state};
 }
 
 static void idx_add(uint32_t uid) {
@@ -603,7 +603,7 @@ static bool exists(const char *path) {
 static bool file_of(uint32_t uid) {
     mail_rec_t *r = state_rec(uid);
     char path[160];
-    return r && exists(msg_path(uid, r->name_flags, path, sizeof(path)));
+    return r && exists(msg_path(uid, mail_rec_name_flags(r), path, sizeof(path)));
 }
 
 // --- what is on the screen -------------------------------------------------------------------------
@@ -732,7 +732,6 @@ TEST(enter_reads_the_message_in_the_pager_and_marks_it_seen_in_the_file_it_renam
     CHECK(shows(t_rows - 1, "work INBOX 1/3"));         // the status row names the message
     CHECK(eff(3) & IMAP_FLAG_SEEN);                     // read: seen, as `mail read` does it
     CHECK(!exists(old_path) && exists(new_path));       // ... and the file under its new name
-    CHECK_EQ(state_rec(3)->name_flags & IMAP_FLAG_SEEN, IMAP_FLAG_SEEN);
     CHECK(!lock_held());                                     // the render gave the mail lock back
     char text[4096];
     size_t n = 0;
@@ -1960,7 +1959,7 @@ static void other_folder(const char *mapped, unsigned n, unsigned seen) {
     for (uint32_t i = 0; i < n; i++) {
         unsigned fl = i < seen ? IMAP_FLAG_SEEN : 0;
         r[i] = (mail_rec_t){.uid = i + 1, .size = 10, .state = MAIL_REC_STORED,
-                            .flags = (uint16_t)fl, .name_flags = (uint8_t)fl};
+                            .flags = (uint16_t)fl};
         char text[160];
         snprintf(text, sizeof(text), "From: Bob <bob@example.com>\r\nSubject: Other %u\r\n\r\n"
                  "Body of other %u\r\n", (unsigned)i + 1, (unsigned)i + 1);

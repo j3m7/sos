@@ -6,6 +6,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "mail/imap.h"
 #include "mail/state.h"
 
 #include "test.h"
@@ -38,7 +39,6 @@ TEST(round_trip) {
     r.state = MAIL_REC_MOVE;
     r.move_to = 3;
     r.pending = 0x0101;                                   // \Seen changed, to set
-    r.name_flags = 0x11;
     CHECK(mail_fstate_find(&st, 3500) == NULL);           // 4000 - 7k never hits 3500
     CHECK(mail_fstate_add(&st, &r));
     // #484's three oversized forms: header due, header kept, given up.
@@ -113,6 +113,18 @@ TEST(find_add_remove) {
     CHECK(!mail_fstate_add(&tiny, &c));                         // full
 }
 
+// The flags a message's file is named by: the server's, with the change not yet sent applied.
+TEST(name_flags) {
+    mail_rec_t r = rec(1);
+    r.flags = IMAP_FLAG_SEEN | IMAP_FLAG_ANSWERED | IMAP_FLAG_RECENT;
+    CHECK_EQ(mail_rec_name_flags(&r), IMAP_FLAG_SEEN | IMAP_FLAG_ANSWERED);     // \Recent: none
+    r.pending = (uint16_t)(IMAP_FLAG_SEEN | IMAP_FLAG_FLAGGED | IMAP_FLAG_FLAGGED << 8);
+    CHECK_EQ(mail_rec_name_flags(&r), IMAP_FLAG_ANSWERED | IMAP_FLAG_FLAGGED);  // seen cleared
+    r.flags = 0;
+    r.pending = 0x1f1f;
+    CHECK_EQ(mail_rec_name_flags(&r), 0x1f);
+}
+
 TEST(what_doesnt_parse) {
     fresh();
     for (uint32_t u = 1; u <= 3; u++) {
@@ -139,10 +151,10 @@ TEST(what_doesnt_parse) {
     copy[MAIL_STATE_HEADER + 13] = 2;                            // move_to without MOVE
     CHECK(mail_fstate_parse(copy, n, &back) != NULL);
     memcpy(copy, file, n);
-    copy[MAIL_STATE_HEADER + 14] = 0x20;                         // a name flag past DFRST's bits
+    copy[MAIL_STATE_HEADER + 14] = 1;                            // the spare bytes
     CHECK(mail_fstate_parse(copy, n, &back) != NULL);
     memcpy(copy, file, n);
-    copy[MAIL_STATE_HEADER + 15] = 1;                            // the spare byte
+    copy[MAIL_STATE_HEADER + 15] = 1;
     CHECK(mail_fstate_parse(copy, n, &back) != NULL);
     memcpy(copy, file, n);
     copy[24] = 4;                                                // count says 4
@@ -199,6 +211,7 @@ TEST(move_targets) {
 int main(void) {
     RUN(round_trip);
     RUN(find_add_remove);
+    RUN(name_flags);
     RUN(what_doesnt_parse);
     RUN(keep_from);
     RUN(move_targets);

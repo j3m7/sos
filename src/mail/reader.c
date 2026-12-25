@@ -780,7 +780,7 @@ static void many_end(reader_t *r, bool stopped, char *said, size_t cap) {
     mail_many_result_t res;
     char msg[PROMPT_MSG_MAX];
     bool here = card_of(r) == CARD_SAME;
-    const char *why = mail_many_end(r->many, here, &res);
+    const char *why = mail_many_end(r->many, &res);
     r->many = NULL;
     r->job = JOB_NONE;
     files_release(r->many_hold);

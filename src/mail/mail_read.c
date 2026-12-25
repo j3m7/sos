@@ -492,7 +492,14 @@ static __attribute__((noinline)) bool file_summary(list_job_t *j, const mail_rec
     char path[MAIL_SYNC_PATH_MAX];
     fs_file_t f;                            // where the FIL was
     size_t total = 0;
-    if (!msg_file(j, r, path, sizeof(path)) || fs_open(&f, j->who, path, FS_O_READ) != FS_OK)
+    // Under its record's name, with no look at the card first (a list without an index does this
+    // for every message); only when it isn't there, wherever a rename left undone has it.
+    if (!mail_rec_path(j->maildir, j->st.uidvalidity, r, path, sizeof(path)))
+        return false;
+    fs_err_t err = fs_open(&f, j->who, path, FS_O_READ);
+    if (err == FS_NOENT && msg_file(j, r, path, sizeof(path)))
+        err = fs_open(&f, j->who, path, FS_O_READ);
+    if (err != FS_OK)
         return false;
     mail_hdr_scan_init(&j->scan);
     while (!mail_hdr_scan_done(&j->scan)) {
@@ -731,9 +738,9 @@ void mail_read_cmd(shell_t *sh, const char *account, const char *number, const c
     if (ok) {
         mail_rec_t was = *r, now = was;                     // change_of() gives r back
         header_only = (was.state & MAIL_REC_HEADER_ONLY) != 0;
-        now.name_flags = (uint8_t)(seen_flags(&was) & 0x1f);
-        if (!header_only && !(now.name_flags & IMAP_FLAG_SEEN)) {   // read: \Seen
-            now.name_flags |= IMAP_FLAG_SEEN;
+        if (!header_only && !(seen_flags(&was) & IMAP_FLAG_SEEN)) {     // read: \Seen
+            // As the change marks it.
+            now.pending = (uint16_t)(now.pending | IMAP_FLAG_SEEN | IMAP_FLAG_SEEN << 8);
             mail_change_t c = change_of(&j);
             const char *why = mail_change_flag(&c, was.uid, IMAP_FLAG_SEEN, true);
             // The message is shown all the same. Said before the pager takes the alternate
@@ -741,9 +748,9 @@ void mail_read_cmd(shell_t *sh, const char *account, const char *number, const c
             if (why)
                 shell_eprintf(sh, "mail read: not marked seen: %s\n", why);
         }
-        // Its file: under its new name if the change got as far as the rename, refused or not.
-        ok = (msg_file(j, &now, path, sizeof(path)) && there(j->who, path)) ||
-             msg_file(j, &was, path, sizeof(path));
+        // Its file: under its new name, or the old one if the change didn't get as far as the
+        // rename (mail_rec_file() looks for both).
+        ok = msg_file(j, &now, path, sizeof(path));
     }
     heap_release(HEAP_MAIL, j);
     if (!ok) {

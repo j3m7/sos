@@ -382,8 +382,8 @@ TEST(sync_two_folders_then_list_and_read) {
     CHECK(MAIL("mail", "read", ACCOUNT, "2"));
     CHECK_EQ(W.views, 1u);
     CHECK_EQ(W.failed, 0u);
-    // Its file renamed by a change that was cut before the record had the new name: still read.
-    char name[MAIL_FILE_NAME_MAX + 1], from[200], to[200];
+    // A change that was cut before its file was renamed (the record has the flag, the file its
+    // old name): still listed and read.
     size_t got = 0;
     static uint8_t raw[MAIL_STATE_FILE_MAX];
     static mail_rec_t recs[MAIL_STATE_MAX];
@@ -391,12 +391,7 @@ TEST(sync_two_folders_then_list_and_read) {
     CHECK_EQ(fs_mem_get(STATEDIR "/INBOX.state", raw, sizeof(raw), &got), FS_OK);
     CHECK(mail_fstate_parse(raw, got, &st) == NULL && st.n == 3);
     mail_rec_t *r = &recs[1];
-    mail_maildir_name(r->uid, st.uidvalidity, r->name_flags, name, sizeof(name));
-    snprintf(from, sizeof(from), MAILDIR "/cur/%s", name);
-    r->pending = IMAP_FLAG_FLAGGED | IMAP_FLAG_FLAGGED << 8;
-    mail_maildir_name(r->uid, st.uidvalidity, r->name_flags | IMAP_FLAG_FLAGGED, name, sizeof(name));
-    snprintf(to, sizeof(to), MAILDIR "/cur/%s", name);
-    CHECK_EQ(fs_rename(&FS_SYSTEM, from, to, 0), FS_OK);
+    r->pending = (uint16_t)(r->pending | IMAP_FLAG_FLAGGED | IMAP_FLAG_FLAGGED << 8);
     size_t len = mail_fstate_write(&st, raw, sizeof(raw));
     CHECK_EQ(fs_mem_put(STATEDIR "/INBOX.state", raw, len), FS_OK);
     CHECK_EQ(fs_remove(&FS_SYSTEM, STATEDIR "/INBOX.idx"), FS_OK);  // the list reads the files
@@ -638,7 +633,7 @@ static void old_list(void) {
             continue;
         num++;
         char name[MAIL_FILE_NAME_MAX + 1], path[320];
-        mail_maildir_name(r->uid, st.uidvalidity, r->name_flags, name, sizeof(name));
+        mail_maildir_name(r->uid, st.uidvalidity, mail_rec_name_flags(r), name, sizeof(name));
         snprintf(path, sizeof(path), MAILDIR "/cur/%s", name);
         size_t len = old_read_head(path, buf);
         char date[16 + TZRULE_ABBR_MAX] = "-", from[64] = "", subject[96] = "", field[200];
@@ -782,7 +777,8 @@ TEST(list_prints_what_it_printed_before) {
     uint32_t seed = 961;
     for (uint32_t i = 0; i < st.n; i++) {
         char name[MAIL_FILE_NAME_MAX + 1], path[320];
-        mail_maildir_name(st.r[i].uid, st.uidvalidity, st.r[i].name_flags, name, sizeof(name));
+        mail_maildir_name(st.r[i].uid, st.uidvalidity, mail_rec_name_flags(&st.r[i]), name,
+                          sizeof(name));
         snprintf(path, sizeof(path), MAILDIR "/cur/%s", name);
         put_bytes(path, msg, list_message(i, msg, sizeof(msg), &seed));
     }
@@ -3444,12 +3440,21 @@ TEST(read_says_why_the_seen_mark_was_refused) {
     CHECK_EQ(W.views, 2u);
     CHECK(!first_is_new());
     stub_done();
-    // Refused after the rename (the save of the new name): shown from the file's new name.
+    // The rename refused, after the save: the mark stands (the state is the truth), nothing is
+    // said, and the message is shown from the file under its old name.
     synced();
-    fs_mem_fail(FS_MEM_WRITE, 2, FS_NOSPC);
+    fs_mem_fail(FS_MEM_RENAME, 2, FS_IO);       // the first rename puts the state in place
     CHECK(MAIL("mail", "read", ACCOUNT, "3"));
-    CHECK(strstr(W.err, "mail read: not marked seen: ") != NULL);
+    fs_mem_fail(FS_MEM_RENAME, 0, FS_OK);
+    CHECK(!stub_said("not marked seen"));
     CHECK_EQ(W.views, 1u);
+    CHECK_EQ(W.failed, 0u);
+    char old_name[MAIL_SYNC_PATH_MAX];
+    CHECK(mail_maildir_path(MAILDIR, 11, W.imap.uidvalidity, 0, old_name, sizeof(old_name)));
+    CHECK(exists_file(old_name));
+    CHECK(!first_is_new());
+    CHECK(MAIL("mail", "read", ACCOUNT, "3"));  // and read again from there
+    CHECK_EQ(W.views, 2u);
     CHECK_EQ(W.failed, 0u);
     stub_done();
 #ifndef SOS_MAIL_PSRAM                          // (a pool takes the state: no reserve to run into)

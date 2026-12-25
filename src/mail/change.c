@@ -129,14 +129,12 @@ unsigned mail_change_seen_flags(uint16_t flags, uint16_t pending) {
 
 typedef struct {
     uint16_t rec;                       // its record's index
-    uint8_t want;                       // a flag change: the file's name when it is done
+    uint8_t had;                        // the flags its file was named by before the change
 } item_t;
 
 typedef enum {
-    PH_LOOK,                            // the files of records whose name may be out of date
     PH_SAVE,                            // step 1
     PH_FILES,                           // step 2, one a call
-    PH_NAMES,                           // step 3 (flags)
     PH_DONE,
 } phase_t;
 
@@ -146,15 +144,10 @@ struct mail_many {
     loaded_t *l;
     phase_t phase;
     uint32_t n, at;                     // items, and the next one of the phase
-    uint32_t renamed;                   // names in the records that the card's state hasn't yet
     mail_many_result_t res;
     const char *why;
     item_t item[];
 };
-
-static unsigned name_now(const mail_rec_t *r) {
-    return mail_change_seen_flags(r->flags, r->pending) & 0x1f;
-}
 
 mail_many_t *mail_many_start(const mail_change_t *c, mail_many_what_t what, const uint32_t *uids,
                              uint32_t n, const char **why) {
@@ -178,7 +171,7 @@ mail_many_t *mail_many_start(const mail_change_t *c, mail_many_what_t what, cons
     }
     // A change of one, or of a screenful, is a few hundred bytes; 2000 are 8 KB.
     mail_many_t *m = heap_alloc_or_reclaim_in(HEAP_MAIL, n > 64 ? HEAP_BULK : HEAP_FAST,
-                                              sizeof(*m) + (size_t)n * sizeof(item_t));
+                                              sizeof(*m) + (size_t)n * sizeof(m->item[0]));
     if (!m) {
         heap_release(HEAP_MAIL, l);
         *why = "not enough free memory for the change";
@@ -206,21 +199,6 @@ mail_many_t *mail_many_start(const mail_change_t *c, mail_many_what_t what, cons
     if (!m->n)                              // nothing to do, or all already so
         m->phase = PH_DONE;
     return m;
-}
-
-// A flag change that was cut after its rename left the record naming the file by its old flags.
-// Put right before this change is saved: after it the flags no longer tell the name the file has.
-static void look(mail_many_t *m, mail_rec_t *r) {
-    char path[PATH_MAX_];
-    fs_stat_t st;
-    unsigned now = name_now(r);
-    if (m->what.op == MAIL_MANY_UNDELETE || now == r->name_flags)
-        return;
-    if (file_of(&m->c, m->l, r->uid, r->name_flags, path) &&
-        fs_stat(m->c.who, path, &st) != FS_NOENT)
-        return;
-    if (file_of(&m->c, m->l, r->uid, now, path) && fs_stat(m->c.who, path, &st) == FS_OK)
-        r->name_flags = (uint8_t)now;
 }
 
 static void mark(const mail_many_t *m, mail_rec_t *r) {
@@ -252,18 +230,23 @@ static void mark(const mail_many_t *m, mail_rec_t *r) {
     r->pending = 0;
 }
 
-static void touch_file(mail_many_t *m, const item_t *it) {
-    mail_rec_t *r = &m->l->st.r[it->rec];
+// Step 2 for one message, after its record was marked and saved: its file, under the name it had
+// (`had`), is renamed to the one its record gives now (a flag change) or removed (a delete, a
+// move). A file that isn't under `had` (an earlier change cut before its rename, a Maildir
+// client's rename) is looked for under the other flags by the rename or the removal itself, which
+// needs no stat and nothing more on the stack. What fails here is left as it is: the change
+// stands, and the sync's reconcile pass renames or deletes the file.
+static void touch_file(mail_many_t *m, const mail_rec_t *r, unsigned had) {
     char from[PATH_MAX_], to[PATH_MAX_];
-    if (!file_of(&m->c, m->l, r->uid, r->name_flags, from))
+    bool flag = m->what.op == MAIL_MANY_FLAG;
+    unsigned now = flag ? mail_rec_name_flags(r) : had;
+    if ((flag && now == had) || !file_of(&m->c, m->l, r->uid, had, from) ||
+        !file_of(&m->c, m->l, r->uid, now, to))
         return;
-    if (m->what.op != MAIL_MANY_FLAG) {
-        fs_remove(m->c.who, from);          // left behind, the sync's reconcile pass deletes it
-    } else if (it->want != r->name_flags && file_of(&m->c, m->l, r->uid, it->want, to) &&
-               fs_rename(m->c.who, from, to, 0) == FS_OK) {
-        r->name_flags = it->want;           // else the change stands; the name waits
-        m->renamed++;
-    }
+    fs_err_t err = flag ? fs_rename(m->c.who, from, to, 0) : fs_remove(m->c.who, from);
+    for (unsigned f = 0; err == FS_NOENT && f < 32; f++)
+        if (f != had && f != now && file_of(&m->c, m->l, r->uid, f, from))
+            err = flag ? fs_rename(m->c.who, from, to, 0) : fs_remove(m->c.who, from);
 }
 
 static bool stop(mail_many_t *m, const char *why) {
@@ -275,24 +258,13 @@ static bool stop(mail_many_t *m, const char *why) {
 bool mail_many_step(mail_many_t *m) {
     mail_rec_t *recs = m->l->st.r;
     switch (m->phase) {
-    case PH_LOOK:
-        // Most records name their file right and cost nothing: on to the first that may not.
-        while (m->at < m->n) {
-            mail_rec_t *r = &recs[m->item[m->at++].rec];
-            if (name_now(r) != r->name_flags) {
-                look(m, r);
-                return true;
-            }
-        }
-        m->phase = PH_SAVE;
-        return true;
     case PH_SAVE:
         if (!step(&m->c, 1))
             return stop(m, "cut");
         for (uint32_t i = 0; i < m->n; i++) {
             mail_rec_t *r = &recs[m->item[i].rec];
+            m->item[i].had = (uint8_t)mail_rec_name_flags(r);
             mark(m, r);
-            m->item[i].want = (uint8_t)name_now(r);
         }
         if ((m->why = save(&m->c, m->l)) != NULL)
             return stop(m, m->why);
@@ -303,17 +275,10 @@ bool mail_many_step(mail_many_t *m) {
     case PH_FILES:
         if (!step(&m->c, 2))
             return stop(m, "cut");
-        touch_file(m, &m->item[m->at++]);
-        if (m->at < m->n)
+        touch_file(m, &recs[m->item[m->at].rec], m->item[m->at].had);
+        if (++m->at < m->n)
             return true;
-        m->phase = m->renamed ? PH_NAMES : PH_DONE;
-        return m->renamed != 0;
-    case PH_NAMES:
-        if (!step(&m->c, 3))
-            return stop(m, "cut");
         m->phase = PH_DONE;
-        m->renamed = 0;
-        m->why = save(&m->c, m->l);
         return false;
     case PH_DONE:
         break;
@@ -326,10 +291,7 @@ void mail_many_progress(const mail_many_t *m, uint32_t *at, uint32_t *n) {
     *at = m->phase == PH_FILES ? m->at : m->phase > PH_FILES ? m->n : 0;
 }
 
-const char *mail_many_end(mail_many_t *m, bool card_here, mail_many_result_t *res) {
-    // Stopped among the renames: the names given so far are saved, as they would be at the end.
-    if ((m->phase == PH_FILES || m->phase == PH_NAMES) && m->renamed && card_here)
-        m->why = save(&m->c, m->l);
+const char *mail_many_end(mail_many_t *m, mail_many_result_t *res) {
     m->res.left = m->phase == PH_FILES ? m->n - m->at : 0;
     if (!m->res.saved && m->n)              // stopped or refused before the change was made
         m->res.done = 0;
@@ -350,7 +312,7 @@ static const char *one(const mail_change_t *c, mail_many_what_t what, uint32_t u
         return why;
     while (mail_many_step(m))
         ;
-    why = mail_many_end(m, true, &res);
+    why = mail_many_end(m, &res);
     if (res.gone)
         return NO_SUCH;
     if (res.passed)
@@ -397,13 +359,21 @@ const char *mail_change_refused(mail_fstate_t *st, uint32_t uid, uint32_t uidval
 bool mail_rec_file(const fs_cred_t *who, const char *maildir, uint32_t uidvalidity,
                    const mail_rec_t *r, char *out, size_t cap) {
     fs_stat_t st;
-    unsigned now = name_now(r);
-    if (now != r->name_flags && mail_maildir_path(maildir, r->uid, uidvalidity, r->name_flags, out, cap) &&
-        fs_stat(who, out, &st) == FS_NOENT &&
-        mail_maildir_path(maildir, r->uid, uidvalidity, now, out, cap) &&
-        fs_stat(who, out, &st) == FS_OK)
-        return true;
-    return mail_maildir_path(maildir, r->uid, uidvalidity, r->name_flags, out, cap);
+    unsigned named = mail_rec_name_flags(r);
+    if (!mail_maildir_path(maildir, r->uid, uidvalidity, named, out, cap))
+        return false;
+    if (fs_stat(who, out, &st) != FS_NOENT)
+        return true;                        // there, or the card can't say: the caller's open will
+    for (unsigned f = 0; f < 32; f++)
+        if (f != named && mail_maildir_path(maildir, r->uid, uidvalidity, f, out, cap) &&
+            fs_stat(who, out, &st) == FS_OK)
+            return true;
+    return mail_maildir_path(maildir, r->uid, uidvalidity, named, out, cap);
+}
+
+bool mail_rec_path(const char *maildir, uint32_t uidvalidity, const mail_rec_t *r, char *out,
+                   size_t cap) {
+    return mail_maildir_path(maildir, r->uid, uidvalidity, mail_rec_name_flags(r), out, cap);
 }
 
 const char *mail_targets_add(const fs_cred_t *who, const char *targets_file, const char *name,

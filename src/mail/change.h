@@ -9,13 +9,15 @@
 //
 // Each change runs in the order that a cut anywhere leaves harmless, and calls `hook` before
 // each card step (false: stop there, as a cut would):
-//   flag:          1 save the change in `pending`, 2 rename the file, 3 save the new name
+//   flag:          1 save the change in `pending`, 2 rename the file to its flags (maildir.h)
 //   delete, move:  1 save the record as DELETE or MOVE, 2 delete the file
 //   undelete:      1 save the record with no state (the next sync downloads the message again)
 //   targets add:   1 the staged write of the targets file with the new name
-// A cut after flag step 1 still pushes the change (the file keeps its old name); after step 2
-// the next complete sync adopts the renamed file. A cut after delete/move step 1 leaves a file
-// the reconcile pass deletes. Never a STORED record without its file.
+// The state is saved first because it is the truth: from step 1 the change stands and is pushed.
+// A cut after flag step 1 leaves the file under its old flags: mail_rec_file() still finds it,
+// and the next complete sync's reconcile pass renames it to its record's. A cut after
+// delete/move step 1 leaves a file the reconcile pass deletes. Never a STORED record without its
+// file.
 
 #ifndef SOS_MAIL_CHANGE_H
 #define SOS_MAIL_CHANGE_H
@@ -84,9 +86,8 @@ const char *mail_change_refused(mail_fstate_t *st, uint32_t uid, uint32_t uidval
 
 // A change of many messages (docs/design/mail-reader-2.md §4), of which the calls above are the case
 // of one: the state is read once and saved once with every record marked (step 1: from there the
-// change stands), then the files are renamed or removed one a call (step 2), then for flags the
-// state is saved again with the new names (step 3). A cut leaves for each message what it leaves
-// for one. The caller holds the mail lock from start to end, holds the card (files_hold()), and
+// change stands), then the files are renamed or removed one a call (step 2). A cut leaves for each
+// message what it leaves for one. The caller holds the mail lock from start to end, holds the card (files_hold()), and
 // checks before every step that it is the same one.
 typedef enum {
     MAIL_MANY_FLAG,                     // `flag` (one IMAP_FLAG_* bit 0-4) set to `on`
@@ -122,20 +123,25 @@ mail_many_t *mail_many_start(const mail_change_t *c, mail_many_what_t what, cons
 bool mail_many_step(mail_many_t *m);
 // Files done, of how many.
 void mail_many_progress(const mail_many_t *m, uint32_t *at, uint32_t *n);
-// The end, after the last step or before (a stop: with the change made, the names given so far are
-// saved). `card_here` false: the card is out or another one, and nothing is written. Frees m. NULL,
-// or what failed (res->saved says whether the change stands all the same).
-const char *mail_many_end(mail_many_t *m, bool card_here, mail_many_result_t *res);
+// The end, after the last step or before (a stop). Nothing is written here: the card may be out
+// or another one. Frees m. NULL, or what failed (res->saved says whether the change stands all
+// the same).
+const char *mail_many_end(mail_many_t *m, mail_many_result_t *res);
 
 // The folder flags with a local change applied (what `mail list` shows).
 unsigned mail_change_seen_flags(uint16_t flags, uint16_t pending);
 
-// The path of the record's message in `maildir`, looked at on the card, as `who`: under its record's
-// name or, when that isn't there, under the one its flags give: a flag change cut after its rename
-// leaves the record behind until a complete sync. The record's name if neither is there. False if
-// the path doesn't fit.
+// The path of the record's message in `maildir`, looked at on the card, as `who`: under the name
+// its record gives (mail_rec_name_flags(): one stat) or, when that isn't there, under whichever
+// other flags it is: a rename that a cut or a failure left undone, or someone else's, leaves the
+// name behind until a complete sync. The record's name if none is there. False if the path doesn't
+// fit.
 bool mail_rec_file(const fs_cred_t *who, const char *maildir, uint32_t uidvalidity,
                    const mail_rec_t *r, char *out, size_t cap);
+// The same without looking at the card: the name the record gives, where the file is unless a
+// rename was left undone (for a list of many, which can't pay a stat a message).
+bool mail_rec_path(const char *maildir, uint32_t uidvalidity, const mail_rec_t *r, char *out,
+                   size_t cap);
 
 // `name` (as LIST gave it) in the account's targets file, appended if new (staged), as `who`. Its
 // index in *index, or why not.

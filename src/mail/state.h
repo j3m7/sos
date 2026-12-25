@@ -25,9 +25,7 @@
 //                      positions), bits 8-12 their new values (a value bit only with its flag)
 //     state        1   MAIL_REC_* bits
 //     move_to      1   with MAIL_REC_MOVE: the target folder's index in the account's list
-//     name_flags   1   the flags in the message file's name, as downloaded (P2: never renamed),
-//                      so its file can be named without scanning: IMAP_FLAG_* bits 0-4 only
-//     spare        1   0
+//     spare        2   0
 //
 // The file is exactly 32 + 16 × count bytes, count is at most MAIL_STATE_MAX.
 
@@ -63,7 +61,6 @@ typedef struct {
     uint32_t uid, size;
     uint16_t flags, pending;
     uint8_t state, move_to;
-    uint8_t name_flags;
 } mail_rec_t;
 
 typedef struct {
@@ -89,6 +86,12 @@ const char *mail_fstate_record(const uint8_t *p, const mail_fstate_t *st, uint32
 
 // A record with a local change not yet sent: a flag change, a delete or a move.
 bool mail_rec_pending(const mail_rec_t *r);
+
+// The flags a record's message file is named by (mail/maildir.h): the server's as last seen with
+// the local change not yet sent applied, which is what `mail list` shows. IMAP_FLAG_* bits 0-4.
+// The record is the truth: a file found under other flags is renamed to these (a sync's
+// reconcile pass), never the record changed to the name.
+unsigned mail_rec_name_flags(const mail_rec_t *r);
 
 // The file's bytes for st into out (cap bytes, at least MAIL_STATE_HEADER + 16 × st->n). Its
 // length, or 0 if it doesn't fit or st isn't valid (unsorted, a zero UID, no UIDVALIDITY).
