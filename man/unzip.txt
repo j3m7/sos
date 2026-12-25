@@ -51,6 +51,16 @@ SAFETY
     to '<name>.part' and renamed at their end. Encrypted entries and other
     compression methods are skipped, saying so.
 
+    An entry is extracted when its whole path, the target directory's and
+    its name together, has up to 511 bytes; a longer one is skipped ('name
+    too long'). A file in a directory whose path has 247 bytes or more is
+    written in the target directory as 'unzip-<8 hex digits>.part' and
+    renamed into its place when whole. For that you must be allowed to
+    write in the target directory, and its own path may have at most 233
+    bytes. After a power cut one such file may be left there: remove it
+    with 'rm <target>/unzip-<digits>.part'. 'man tar' (LONG PATHS) has the
+    messages, and how to reach such files with other commands.
+
     Each file's size and CRC-32 are checked. One that doesn't match is
     deleted and skipped with the reason, the rest are extracted, and the
     line counts as failed. A CRC finds damage, not tampering: compare the
