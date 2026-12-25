@@ -33,10 +33,23 @@
 // its directory entry, also one that comes after the directory was made (by make_parents() for an
 // earlier name, find -depth's order), and the later one of an entry listed twice, as GNU tar does;
 // one that was there before the run keeps its own, as does one made on the way that has no entry
-// of its own. The run keeps the first EXTRACT_DIR_DATES of them (path and date) in the job; past
-// that one is dated as its entry comes and the log says so once, so the rest keep the extraction's
+// of its own. The run keeps them in the job, in a pool (EXTRACT_DATES_POOL: the date, the mode and
+// the path below the target of each, so dozens of them); one that doesn't fit in what is left of
+// it is dated as its entry comes and the log says so once, so such a one keeps the extraction's
 // date. A stopped run sets the dates it kept too, unless the card changed (its paths are another
 // card's).
+//
+// Paths (#1427): an entry's path on the card may be 511 bytes, the layer's longest; the archive
+// and the target directory are typed, 255 at most. No path is on the stack: the job has the
+// entry's (dest), its temporary's (part) and a scratch one (work).
+//
+// The temporary: beside the file, "<name>.part", wherever partname.h's rule lets it be (its whole
+// path within 253 bytes, so that a leftover can be removed with one typed `rm` line). A file whose
+// directory leaves no room for that (the directory's path is 247 bytes or more) is written in the
+// target directory instead, as "<target>/<cmd>-<8 hex digits>.part", the digits drawn for each
+// file, and renamed from there into its place: the same card, so the same rename, and the same
+// steps after it. That path is within the 253 bytes too. A target whose own path leaves no room
+// for it (over 235 bytes for `tar`) refuses the entry up front.
 //
 // Modes (permissions.md §3, §10): the archive's bits under the mask, never set-uid or set-gid,
 // sticky on a directory only. A directory this run makes is private until the end and gets its
@@ -66,8 +79,16 @@
 #include "files/path.h"
 #include "files/tar_parse.h"
 
-// Logged once when a run makes more directories than it can date at its end.
-#define DIR_DATES_PAST "%s: over %u directories: the rest may not keep the archive's dates or modes"
+// Logged once when a run makes a directory that its pool of dates has no room for.
+#define DIR_DATES_PAST "%s: more directories than it keeps dates for: the rest may not keep the " \
+                       "archive's dates or modes"
+
+// A file's temporary in the target directory: "<target>/<cmd>-<FAR_HEX digits>.part".
+#define FAR_HEX 8
+
+_Static_assert(sizeof(((extract_t *)0)->part) > PARTNAME_PATH_BYTES,
+               "a temporary's path is at most PARTNAME_PATH_BYTES, beside its file or elsewhere");
+_Static_assert(EXTRACT_PATH_LEN - 1 <= UINT16_MAX, "a path's length fits 16 bits");
 
 // --- output ------------------------------------------------------------------------------------
 
@@ -101,6 +122,12 @@ static void say_with(shell_t *sh, extract_t *x, const char *name, const char *ot
 
 static void say(shell_t *sh, extract_t *x, const char *name, const char *why) {
     say_with(sh, x, name, NULL, why);
+}
+
+// The current file's temporary as a message names it: its name beside the file, its whole path
+// when it is in the target directory, where nobody would look for it.
+static const char *part_shown(const extract_t *x) {
+    return x->far ? x->part : path_basename(x->part);
 }
 
 void extract_skip(shell_t *sh, extract_t *x, const char *name, const char *why) {
@@ -226,20 +253,69 @@ static uint16_t made_mode(const extract_entry_t *e) {
     return (uint16_t)(e->mode & keep & ~FS_UMASK);
 }
 
-// A directory's date and mode, now (past EXTRACT_DIR_DATES, or at the end). Its mode last: a
-// directory made private is the extractor's to fill until then, and an archive's 0500 or 0000
-// directory would otherwise shut its own entries out once modes are checked (permissions.md §15
-// step 7). A failure leaves it as it was: the result is not looked at.
+// --- the pool of directories to date (extract.h) -------------------------------------------------
+// A record: the date (8 bytes), the mode with DIR_DATED (2), the path's length (2), in the
+// machine's byte order, then the path below the target. Records start at any byte, so they are
+// copied in and out.
+
+#define DIR_DATED 0x8000u           // in a record's mode: the date is the entry's
+
+_Static_assert(EXTRACT_DATE_HEAD == sizeof(int64_t) + 2 * sizeof(uint16_t), "a record's head");
+
+static uint16_t kept_len(const uint8_t *rec) {
+    uint16_t len;
+    memcpy(&len, rec + 10, sizeof(len));
+    return len;
+}
+
+// The entry `e`'s date and mode into the record at `rec`, of a path of `len` bytes.
+static void kept_put(uint8_t *rec, const extract_entry_t *e, uint16_t mode, uint16_t len) {
+    if (e->dated)
+        mode |= DIR_DATED;
+    memcpy(rec, &e->mtime, sizeof(e->mtime));
+    memcpy(rec + 8, &mode, sizeof(mode));
+    memcpy(rec + 10, &len, sizeof(len));
+}
+
+// Where x->dest's path below the target starts.
+static size_t below(const extract_t *x) {
+    size_t tlen = strlen(x->target);
+    return tlen > 1 ? tlen + 1 : 1;         // "/out" + "/"; the root is its own '/'
+}
+
+// The record at `rec` made the directory to finish: its date and mode into x->mtime, x->dated
+// and x->mode, its whole path into x->work. False if that can't be a path (never: what was kept
+// was a path of this run). In a frame of its own: not under dir_finish()'s calls to the card.
+static __attribute__((noinline)) bool kept_load(extract_t *x, const uint8_t *rec) {
+    size_t at = below(x), len = kept_len(rec);
+    if (at + len >= sizeof(x->work))
+        return false;
+    uint16_t mode;
+    memcpy(&x->mtime, rec, sizeof(x->mtime));
+    memcpy(&mode, rec + 8, sizeof(mode));
+    x->dated = (mode & DIR_DATED) != 0;
+    x->mode = mode & (uint16_t)~DIR_DATED;
+    memcpy(x->work, x->target, at - 1);
+    x->work[at - 1] = '/';
+    memcpy(x->work + at, rec + EXTRACT_DATE_HEAD, len);
+    x->work[at + len] = '\0';
+    return true;
+}
+
+// The directory `path`'s date and mode (x->mtime, x->dated, x->mode), now: no room in the pool,
+// or at the end. Its mode last: a directory made private is the extractor's to fill until then,
+// and an archive's 0500 or 0000 directory would otherwise shut its own entries out once modes are
+// checked (permissions.md §15 step 7). A failure leaves it as it was: the result is not looked at.
 // One of the two a call; true once both are done.
-static bool dir_finish(const fs_cred_t *who, extract_t *x, const extract_dir_t *d) {
-    bool mode = d->mode != FS_MODE_DIR_PRIVATE;
-    if (d->dated && !x->dir_mode) {
-        fs_set_times(who, d->path, d->mtime);
+static bool dir_finish(const fs_cred_t *who, extract_t *x, const char *path) {
+    bool mode = x->mode != FS_MODE_DIR_PRIVATE;
+    if (x->dated && !x->dir_mode) {
+        fs_set_times(who, path, x->mtime);
         x->dir_mode = mode;
         return !mode;
     }
     if (mode)
-        fs_set_mode(who, d->path, d->mode);
+        fs_set_mode(who, path, x->mode);
     x->dir_mode = false;
     return true;
 }
@@ -259,52 +335,55 @@ static void say_undated(shell_t *sh, extract_t *x) {
 // directory, 0755: only an entry for it sets its mode), has the entry `e`: its date and mode kept
 // for the end (dir_finish()). One already kept takes the later entry's, as GNU tar gives it; with
 // no date in the entry the directory keeps the extraction's, the later entry deciding here too.
-// Past EXTRACT_DIR_DATES both are set next (EXTRACT_DIR; the mode only if it keeps the owner's rwx;
-// else the directory stays private), and the log says so once. A date the card can't hold is
-// refused (FS_INVAL) and the directory keeps the extraction's.
+// With no room left in the pool for it both are set next (EXTRACT_DIR; the mode only if it keeps
+// the owner's rwx; else the directory stays private), and the log says so once. A date the card
+// can't hold is refused (FS_INVAL) and the directory keeps the extraction's.
 static void dir_from(shell_t *sh, extract_t *x, const extract_entry_t *e) {
-    extract_dir_t now = { .mtime = e->mtime, .dated = e->dated, .mode = made_mode(e) };
+    const char *rel = x->dest + below(x);
+    uint16_t mode = made_mode(e), len = (uint16_t)strlen(rel);
     if (!e->dated)
         say_undated(sh, x);
-    for (size_t i = 0; i < x->dates_n; i++) {
-        if (!strcmp(x->dates[i].path, x->dest)) {
-            x->dates[i].mtime = now.mtime;
-            x->dates[i].dated = now.dated;
-            x->dates[i].mode = now.mode;
+    uint8_t *rec = x->dates, *end = x->dates + x->dates_used;
+    for (; rec < end; rec += EXTRACT_DATE_HEAD + kept_len(rec)) {
+        if (kept_len(rec) == len && !memcmp(rec + EXTRACT_DATE_HEAD, rel, len)) {
+            kept_put(rec, e, mode, len);
             return;
         }
     }
-    if (x->dates_n < EXTRACT_DIR_DATES) {
-        extract_dir_t *d = &x->dates[x->dates_n++];
-        *d = now;
-        strcpy(d->path, x->dest);
+    if (EXTRACT_DATE_HEAD + (size_t)len <= sizeof(x->dates) - x->dates_used) {
+        kept_put(end, e, mode, len);
+        memcpy(end + EXTRACT_DATE_HEAD, rel, len);
+        x->dates_used += EXTRACT_DATE_HEAD + len;
         return;
     }
     if (!x->said_dates)
-        log_msg(SOS_LOG_USER | SOS_LOG_INFO, DIR_DATES_PAST, x->cmd, (unsigned)EXTRACT_DIR_DATES);
+        log_msg(SOS_LOG_USER | SOS_LOG_INFO, DIR_DATES_PAST, x->cmd);
     x->said_dates = true;
-    strcpy(now.path, x->dest);
     // Its mode now only if it keeps the owner's rwx: a 0500 or 0000 directory would shut out its
     // own entries still to come. Otherwise it stays private (0700), and the log line says so.
-    if ((now.mode & 0700u) != 0700u)
-        now.mode = FS_MODE_DIR_PRIVATE;
-    x->late = now;
+    // Kept where a file's are: of x->dest, until the entry's end.
+    x->mtime = e->mtime;
+    x->dated = e->dated;
+    x->mode = (mode & 0700u) != 0700u ? FS_MODE_DIR_PRIVATE : mode;
     x->stage = EXTRACT_DIR;
     x->placing = true;
 }
 
 bool extract_dates_lost(const extract_t *x) {
-    return x->dates_done < x->dates_n && files_card_changed(x->hold);
+    return x->dates_at < x->dates_used && files_card_changed(x->hold);
 }
 
 // After the last entry, or a stop: the next of the kept directories given its date or its mode.
 // False when none is left. Not on another card.
 static bool date_dir(shell_t *sh, extract_t *x) {
     if (files_card_changed(x->hold))
-        x->dates_done = x->dates_n;
-    if (x->dates_done < x->dates_n && dir_finish(files_cred(sh), x, &x->dates[x->dates_done]))
-        x->dates_done++;
-    return x->dates_done < x->dates_n;
+        x->dates_at = x->dates_used;
+    if (x->dates_at < x->dates_used) {
+        const uint8_t *rec = x->dates + x->dates_at;
+        if (!kept_load(x, rec) || dir_finish(files_cred(sh), x, x->work))
+            x->dates_at += EXTRACT_DATE_HEAD + kept_len(rec);
+    }
+    return x->dates_at < x->dates_used;
 }
 
 // A directory that was there before the run, which an entry names: narrowed to the entry's mode
@@ -344,14 +423,23 @@ static bool parent_made(const extract_t *x, char *path) {
 // call, from x->parent_at on. A name may have EXTRACT_DEPTH_MAX, and each question walks its path
 // from the root, so all of them in one piece of work would hold the main loop for seconds. In a
 // directory this run made nothing is expected, so there the next is made without asking first.
-static parents_t make_parents(shell_t *sh, extract_t *x, const char *name) {
+// The directory it is at is in x->work, put there anew at each call.
+//
+// The last directory found whole is remembered by its length and its hash under the run's key
+// (known_len, known_hash), not its text. Another directory of that length with the same hash
+// (2^-64 for a pair) would be taken as there without being asked for or made: then the entry's own
+// step fails as it does for a directory someone removed meanwhile (the mkdir, the temporary's
+// create or the rename into place says "no such directory"), the entry is skipped and
+// said, and nothing is written anywhere else.
+static __attribute__((noinline)) parents_t make_parents(shell_t *sh, extract_t *x,
+                                                         const char *name) {
     const fs_cred_t *who = files_cred(sh);
-    char dir[EXTRACT_PATH_LEN];
+    char *dir = x->work;
     strcpy(dir, x->dest);
     char *slash = strrchr(dir, '/');
     *slash = '\0';
-    size_t len = strlen(dir), tlen = strlen(x->target);
-    if (!strcmp(dir, x->known_dir) || len <= tlen)
+    size_t len = (size_t)(slash - dir), tlen = strlen(x->target);
+    if (len <= tlen || (len == x->known_len && path_hash(x, dir) == x->known_hash))
         return PARENTS_THERE;
     if (!x->parent_at)
         x->parent_at = strcmp(x->target, "/") ? tlen + 1 : 1;
@@ -388,7 +476,8 @@ static parents_t make_parents(shell_t *sh, extract_t *x, const char *name) {
         }
         return PARENTS_MORE;
     }
-    strcpy(x->known_dir, dir);
+    x->known_len = (uint16_t)len;
+    x->known_hash = path_hash(x, dir);
     return PARENTS_THERE;
 }
 
@@ -434,6 +523,60 @@ static way_t in_the_way(shell_t *sh, extract_t *x) {
     return WAY_REPLACE;
 }
 
+// --- a temporary in the target directory ---------------------------------------------------------
+
+// Said for a file with no room for a temporary beside it, when the target directory's own path
+// leaves none for the one written there either.
+#define FAR_NO_ROOM "path too long: no room for its temporary (extract into a directory with a " \
+                    "shorter path)"
+
+// Where the current entry's temporary will be, decided before anything is made for it: beside
+// the file (x->part), or with no room there in the target directory (x->far; named when it is
+// made, far_name()). A directory needs none. NULL, or why the entry can't have one: the target's
+// path is too long for "<target>/<cmd>-<digits>.part" to be one that `rm <path>` takes
+// (partname.h's rule). In a frame of its own, as far_name(): not under the card's calls.
+static __attribute__((noinline)) const char *temporary_for(extract_t *x, bool dir) {
+    x->part[0] = '\0';
+    x->far = !dir && !part_name(x->part, sizeof(x->part), x->dest);
+    if (!x->far)
+        return NULL;
+    size_t len = below(x) + strlen(x->cmd) + 1 + FAR_HEX + sizeof(PARTNAME_SUFFIX) - 1;
+    return len <= PARTNAME_PATH_BYTES ? NULL : FAR_NO_ROOM;
+}
+
+// The current file's temporary in the target directory, into x->part: digits drawn anew, so one
+// left behind by a run that lost its power is not in a later file's way.
+static __attribute__((noinline)) void far_name(extract_t *x) {
+    size_t at = below(x), clen = strlen(x->cmd);
+    char *p = x->part;
+    memcpy(p, x->target, at - 1);
+    p += at - 1;
+    *p++ = '/';
+    memcpy(p, x->cmd, clen);
+    p += clen;
+    *p++ = '-';
+    uint32_t r = (uint32_t)get_rand_64();
+    for (unsigned k = 0; k < FAR_HEX; k++, r <<= 4)
+        *p++ = "0123456789abcdef"[r >> 28];
+    memcpy(p, PARTNAME_SUFFIX, sizeof(PARTNAME_SUFFIX));
+}
+
+// "<cmd>: <name>: can't make its temporary <part>: <why>\n": the reason is the target
+// directory's, where nobody would look for it, so the path is said whole.
+static __attribute__((noinline)) void say_far_not_made(shell_t *sh, extract_t *x, const char *why) {
+    size_t len = 0;
+    extract_add(x, &len, x->cmd, false);
+    extract_add(x, &len, ": ", false);
+    extract_add(x, &len, x->entry.name, true);
+    extract_add(x, &len, ": can't make its temporary ", false);
+    extract_add(x, &len, x->part, true);
+    extract_add(x, &len, ": ", false);
+    extract_add(x, &len, why, false);
+    extract_add(x, &len, "\n", false);
+    progline_clear(&x->prog, sh);
+    shell_ewrite(sh, x->line, len);
+}
+
 void extract_entry(shell_t *sh, extract_t *x) {
     const extract_entry_t *e = &x->entry;
     const char *name = e->name;
@@ -459,8 +602,7 @@ void extract_entry(shell_t *sh, extract_t *x) {
     // checked all the same.
     char *norm = x->work;           // kept in the job, off core 0's stack (#306)
     size_t tlen = strlen(x->target);
-    if (!path_join(x->target, x->rel, x->dest, sizeof(x->dest)) ||
-        !part_name(x->part, sizeof(x->part), x->dest)) {
+    if (!path_join(x->target, x->rel, x->dest, sizeof(x->dest))) {
         extract_skip(sh, x, name, "name too long");
         return;
     }
@@ -475,12 +617,17 @@ void extract_entry(shell_t *sh, extract_t *x) {
         x->too_deep = true;
         return;
     }
-    if (!strcmp(x->dest, x->arc) || !strcmp(x->part, x->arc)) {
+    why = temporary_for(x, dir);
+    if (why) {
+        extract_skip(sh, x, name, why);
+        return;
+    }
+    if (!strcmp(x->dest, x->arc) || (x->part[0] && !strcmp(x->part, x->arc))) {
         extract_skip(sh, x, name, "is the archive itself");
         return;
     }
     files_note_change(sh, x->dest);
-    if (!dir)
+    if (x->part[0])
         files_note_change(sh, x->part);
     x->placing = true;
     x->stage = EXTRACT_PLACE;
@@ -527,13 +674,19 @@ static void place(shell_t *sh, extract_t *x) {
     }
     if ((seen_has(x, x->dest) || !parent_made(x, x->dest)) && in_the_way(sh, x) == WAY_SKIP)
         return;
+    if (x->far) {                       // extract_entry() saw that it fits
+        far_name(x);
+        files_note_change(sh, x->part);
+    }
     // FS_O_EXCL: never someone's .part (#556). Private until its mode is set, at its end.
     fs_err_t err = fs_open(&x->out, who, x->part,
                            FS_O_WRITE | FS_O_CREATE | FS_O_EXCL | FS_O_PRIVATE);
     if (err != FS_OK) {
         if (err == FS_EXIST) {          // named, whole (#886): a long name's is cut (partname.h)
-            say_with(sh, x, name, path_basename(x->part),
-                     "exists (move or remove it)");
+            say_with(sh, x, name, part_shown(x), "exists (move or remove it)");
+            x->skipped++;
+        } else if (x->far) {            // the target directory's reason, not the file's own
+            say_far_not_made(sh, x, fs_strerror(err));
             x->skipped++;
         } else {
             extract_skip(sh, x, name, fs_strerror(err));
@@ -553,7 +706,7 @@ static void place(shell_t *sh, extract_t *x) {
 static void drop_part(shell_t *sh, extract_t *x) {
     fs_err_t err = fs_remove(files_cred(sh), x->part);
     if (err != FS_OK && err != FS_NOENT)
-        say_with(sh, x, x->entry.name, path_basename(x->part), "is left (remove it)");
+        say_with(sh, x, x->entry.name, part_shown(x), "is left (remove it)");
 }
 
 static void next(extract_t *x, extract_stage_t stage) {
@@ -640,7 +793,7 @@ void extract_entry_more(shell_t *sh, extract_t *x) {
         drop_part(sh, x);
         break;
     case EXTRACT_DIR:
-        x->placing = !dir_finish(who, x, &x->late);
+        x->placing = !dir_finish(who, x, x->dest);
         break;
     }
 }
@@ -685,13 +838,13 @@ bool extract_end(shell_t *sh, extract_t *x, bool now) {
     x->out_open = x->placing = false;
     if (part && same_card)
         drop_part(sh, x);
-    while (late && same_card && !dir_finish(files_cred(sh), x, &x->late))
+    while (late && same_card && !dir_finish(files_cred(sh), x, x->dest))
         wdog_feed();
     if (part || late)
         wdog_feed();
     bool more = date_dir(sh, x);
     while (now && more) {
-        wdog_feed();                        // at most two for each of EXTRACT_DIR_DATES
+        wdog_feed();                        // at most two for each directory in the pool
         more = date_dir(sh, x);
     }
     return !more;

@@ -13,9 +13,12 @@
 //   more: docs/files.md gives the Lua way, sos.remove(), which takes 255 bytes.
 // When the directory's path leaves no room for even one character of the name, there is no such
 // temporary: false, and the write is refused up front ("path too long"). Every writer (cp,
-// gzip/gunzip, tar x, tar c's archive, fetch, sos.http.download) takes its name from here and
-// keeps it for its cleanup, and opens it with FS_O_EXCL: one already there, a long name's
+// gzip/gunzip, tar x, unzip, tar c's archive, fetch, sos.http.download) takes its name from here
+// and keeps it for its cleanup, and opens it with FS_O_EXCL: one already there, a long name's
 // cut one too, is someone's file.
+// `tar x` and `unzip` reach deeper directories than a typed path does (#1427). There a file with
+// no room for a temporary beside it gets one in the directory extracted into, under a short name
+// of its own, held to the same PARTNAME_PATH_BYTES (files/extract.c).
 // Header-only: no file layer, so it builds wherever its writers do.
 
 #ifndef SOS_PARTNAME_H

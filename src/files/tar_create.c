@@ -17,11 +17,15 @@
 //
 // Skipped with a note, the archive still made: the archive itself and its .part, a file being
 // written (busy because it is open for writing: the layer refuses a second open), anything that
-// can't be opened or read, names too long for the reader (TAR_NAME_MAX), directories deeper than
-// LEVELS, paths given that don't exist. A file that shrinks while it is read is padded with zeros
-// to the size its header gave. The archive is written to <archive>.part and put in place with
-// files_install_part() at the end, replacing an existing one only with -f. Ctrl-C, a write error
-// or a full card deletes the .part; so does an archive with nothing in it.
+// can't be opened or read, names too long for `tar x` to restore (REL_MAX: 510 bytes, so that
+// "/<name>" is a path the card takes), entries whose own path on the card is past the layer's 511
+// bytes (ABS_LEN; a directory moved deeper leaves such), directories deeper than LEVELS, paths
+// given that don't exist. A name over 100 bytes that has no ustar prefix split goes in a pax
+// record (tar_write.c), which `tar x`, GNU tar and bsdtar read. A file that shrinks while it is
+// read is padded with zeros to the size its header gave. The archive is written to
+// <archive>.part and put in place with files_install_part() at the end, replacing an existing
+// one only with -f. Ctrl-C, a write error or a full card deletes the .part; so does an archive
+// with nothing in it.
 //
 // Progress (#679): as tar.c's: the summary's size (file data read), time and rate, a progress
 // line on a terminal without v, and one log line at the end, also when stopped.
@@ -32,7 +36,7 @@
 // The card through the file layer (src/fs/fs.h), as the shell (files_cred()), its results worded
 // by fs_strerror().
 //
-// Memory: the job (two file handles, the walk, paths, two 4 KB buffers: ~13 KB), in the PSRAM pool
+// Memory: the job (two file handles, the walk, paths, two 4 KB buffers: ~12 KB), in the PSRAM pool
 // on a board with one (FS_HEAP_FILES, fs/fs.h), and, for `cz`, zlib's ~54 KB in SRAM (gzw_heap(),
 // at the default settings). Refused when what lands in SRAM would leave less than HEAP_KEEP free;
 // and one at a time across the shells (files/bigjob.h).
@@ -49,6 +53,7 @@
 #include "core/log.h"
 #include "core/loopwake.h"
 #include "files/bigjob.h"
+#include "files/extract.h"
 #include "files/files.h"
 #include "files/gzw.h"
 #include "files/partname.h"
@@ -59,8 +64,14 @@
 #include "fs/fs.h"
 #include "shell/progline.h"
 
-#define PATH_LEN    256             // a path of up to 255 bytes, and its NUL
-#define ABS_LEN     (PATH_LEN + TAR_NAME_MAX)   // -C's directory, '/', and a stored name
+#define PATH_LEN    256             // a typed path of up to 255 bytes, and its NUL
+#define ABS_LEN     512             // an entry's path on the card: the layer's 511 bytes, its NUL
+// The longest stored name: what tar_parse.c reads back, with a directory's '/', and what `tar x`
+// can restore: "/" + the name within its 511 bytes, extracting into the root (#557, F067, #1427).
+// Deeper -C directories leave less.
+#define REL_MAX     (TAR_NAME_MAX - 2 < ABS_LEN - 2 ? TAR_NAME_MAX - 2 : ABS_LEN - 2)
+
+_Static_assert(ABS_LEN == EXTRACT_PATH_LEN, "what `tar c` stores, `tar x` restores");
 #define STEP_US     20000           // work per job step before letting the main loop run
 #define BUF         4096            // a file's data read, and deflate's output
 // Heap left free while a job runs: heap_reserve(), 64 KB and 64 KB more for each TLS connection
@@ -404,12 +415,11 @@ static __attribute__((noinline)) bool read_entry(shell_t *sh, tarc_t *j, level_t
     l->read++;
     size_t name_len = strlen(st.name);
     size_t abs_sep = l->abs_len > 1 ? 1 : 0, rel_sep = l->rel_len ? 1 : 0;
-    // The stored name must fit what tar_parse.c reads back, with a directory's '/', and what
-    // tar xf can restore: "/" + the name under PATH_LEN, extracting into the root (#557, F067).
-    // Deeper -C directories leave less.
-    size_t rel_max = TAR_NAME_MAX - 2 < PATH_LEN - 2 ? TAR_NAME_MAX - 2 : PATH_LEN - 2;
+    // Never cut: an entry whose path the card's own calls wouldn't take (ABS_LEN), or whose
+    // stored name `tar x` couldn't restore (REL_MAX), is said and left out. With these limits the
+    // first test decides: a stored name is shorter than its path.
     if (l->abs_len + abs_sep + name_len >= ABS_LEN ||
-        l->rel_len + rel_sep + name_len > rel_max) {
+        l->rel_len + rel_sep + name_len > REL_MAX) {
         char *rel = j->rel + l->rel_len;
         snprintf(rel, TAR_NAME_MAX - l->rel_len, "%s%s", rel_sep ? "/" : "", st.name);
         skip(sh, j, j->rel, "name too long, skipped");
