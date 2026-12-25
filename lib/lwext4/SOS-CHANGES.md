@@ -433,6 +433,12 @@ inode, and its path may have changed since it opened (its directory renamed). Th
 stamps a written file when it closes, so `ext4_inode_mtime_set()` sets the modification time of
 an inode by number, in a transaction of its own; the change time becomes the time hook's.
 
+`ext4_inode_stamp()` is the same call with a fourth argument that says what to set: the
+modification time (`EXT4_STAMP_MTIME`), the permission bits (`EXT4_STAMP_MODE`, the bits in its
+low 12), or both. A close that gives a file a mode (`fs_close_as()`) sets both through one
+reference to the inode, written once in the one transaction. `ext4_inode_mtime_set()` calls it
+with the time alone.
+
 ### `src/ext4_fs.c`: new files 0644, new directories 0755
 
 docs/design/ext4.md §4.5. SOS's default; not for upstream.

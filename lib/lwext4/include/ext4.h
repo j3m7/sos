@@ -815,6 +815,26 @@ int ext4_inode_generation(const char *mount_point, uint32_t ino,
 int ext4_inode_mtime_set(const char *mount_point, uint32_t ino,
 			 uint32_t mtime);
 
+#define EXT4_STAMP_MTIME 0x10000u
+#define EXT4_STAMP_MODE  0x20000u
+
+/**@brief   Added by SOS: ext4_inode_mtime_set() for a file as it is closed,
+ *          which may give it its permission bits too. Both go into the one
+ *          write of the inode, in the one transaction: after a power cut the
+ *          inode has both or neither.
+ *
+ * @param   mount_point Mount point.
+ * @param   ino Inode number.
+ * @param   mtime The modification time, set with EXT4_STAMP_MTIME (the
+ *          change time then as ext4_inode_mtime_set() sets it); without it
+ *          both times stay.
+ * @param   what EXT4_STAMP_MTIME, EXT4_STAMP_MODE or both; with
+ *          EXT4_STAMP_MODE the permission bits (07777) are its low 12 bits.
+ *
+ * @return  Standard error code.*/
+int ext4_inode_stamp(const char *mount_point, uint32_t ino, uint32_t mtime,
+		     uint32_t what);
+
 /**@brief   The first used entry at or after an offset in a directory.
  *
  * An offset from an earlier call stays good after the directory changes: the
