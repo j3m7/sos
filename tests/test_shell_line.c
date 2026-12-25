@@ -120,6 +120,7 @@ static const shell_io_t io_admin = {        // the console: its lock (login_gate
 
 // --- fake command module ---------------------------------------------------------------------
 
+static bool here_step(shell_t *s, void *arg, bool cancel);
 static char executed[16][SHELL_LINE_MAX + 1];
 
 // The shell's clock (weak in shell_core.c): `time <line>` reads it (#1001).
@@ -1149,6 +1150,10 @@ bool shell_execute(shell_t *sh, int argc, char **argv) {
         shell_ask(sh, "Really? ", false, fake_answer, NULL);
         return true;
     }
+    if (!strcmp(cmd, "askhere")) {          // a job that prints its question itself
+        shell_run_job(sh, here_step, NULL);
+        return true;
+    }
     if (!strcmp(cmd, "askodd")) {           // a prompt with U+E0100 (a variation selector the
         // filter hides, of no width by itself) and a sequence broken after its first byte
         shell_ask(sh, "a\xf3\xa0\x84\x80" "b\xe2? ", false, fake_answer, NULL);
@@ -1333,7 +1338,7 @@ static const shell_cmd_t t_readers[] = {      // commands that read a pipe (SHEL
 // The fake commands scripts run (shell_sub_check() looks them up): hidden from Tab.
 #define H(name) {name, NULL, NULL, NULL, SHELL_HIDDEN}
 static const shell_cmd_t t_script[] = {
-    H("sh"), H("say"), H("fails"), H("ask"), H("asksecret"), H("job"), H("jobnow"), H("raw"),
+    H("sh"), H("say"), H("fails"), H("ask"), H("askhere"), H("asksecret"), H("job"), H("jobnow"), H("raw"),
     H("quiet"), H("chdir"), H("pwdx"), H("needadmin"), H("needconsole"), H("probe"), H("ctl"), H("src"),
     {"jobg", NULL, NULL, NULL, SHELL_HIDDEN | SHELL_GLOB},
     H("rejoin"), {"rejoing", NULL, NULL, NULL, SHELL_HIDDEN | SHELL_GLOB},
@@ -7940,6 +7945,26 @@ TEST(a_background_question_stops_and_fg_poses_it) {
     shell_end(&sh);
 }
 
+TEST(a_background_job_that_printed_its_question) {
+    here_prints = "hello\nname? ";
+    here_prompt = "name? ";
+    start_ask(&io_plain);
+    type("askhere &\r");
+    idle(3);
+    CHECK(sh.ask.fn == NULL);
+    CHECK_HAS("[1] stopped: askhere (asks a question; 'fg %1')\n");
+    CHECK_LACKS("name?");
+    type("say free\r");                     // the shell is
+    clear_out();
+    type("fg\r");
+    idle(3);
+    CHECK_OUT("fg\naskhere\nhello\nname? ");
+    type("bob\r");
+    CHECK(n_answers == 1 && !strcmp(answers[0], "bob"));
+    CHECK_EQ(bg_used(&sh), 0);
+    shell_end(&sh);
+}
+
 TEST(a_background_full_screen_program_stops_until_fg) {
     start(&io_plain);
     type("raw &\r");
@@ -11739,6 +11764,7 @@ TEST_MAIN(
     RUN(only_a_last_unquoted_word_and_sends_to_the_background);
     RUN(full_screen_programs_are_refused_with_and);
     RUN(a_background_question_stops_and_fg_poses_it);
+    RUN(a_background_job_that_printed_its_question);
     RUN(a_background_full_screen_program_stops_until_fg);
     RUN(killing_a_stopped_job_cancels_its_question);
     RUN(ctrl_z_stops_the_foreground_job_bg_and_fg_resume_it);

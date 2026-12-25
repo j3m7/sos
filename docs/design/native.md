@@ -585,8 +585,9 @@ way to a DMA channel, so what was checked stays as it was.
   the line; more than 80 characters or colours can't be, and such a question starts a row of its own. A
   program may take a line in parts. Ctrl-D is the end of the input, and one may read on after it. Ctrl-C
   there ends the program. In a line whose output goes into a pipe there is nobody to ask: that is the end
-  at once. When the shell's own input is over (`ssh -T`), a program that reads on after it was told so is
-  stopped.
+  at once. With `&` it stops with "asks a question", and `fg` asks it; `cron` runs no program at all. When the shell's own input is over (`ssh -T`), a program that reads on after it was told so is
+  stopped. A program can print what looks like a prompt of the board's own, as a script can; what is typed
+  at it is shown on the screen, which a password never is.
 - **Its free memory** is what `SOS_CALL_HEAP` says, for the library's allocator.
 - **Sleeping** is the wait scripts have (`core1_wait_until()`), which needs core 1's tick. The tick is on
   only while the program sleeps: while its own code runs, the pause a flash write asks for is the only

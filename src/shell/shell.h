@@ -759,8 +759,8 @@ void shell_ask_eof(shell_t *sh, const char *prompt, shell_answer_fn answer, void
 // the cursor's row, and the answer is typed right behind it. No new line is started for it, and the
 // shell prints `prompt` only when it has to draw the row again. With no terminal nothing is ever drawn:
 // there `prompt` may be "" whatever stands on the row. When something else was printed since (the cursor
-// is at a line's start), it is asked as any other. A background job's question is posed by `fg` as
-// any other.
+// is at a line's start), it is asked as any other. A background job's is posed by `fg`, behind the output
+// that `fg` shows.
 void shell_ask_here(shell_t *sh);
 extern char shell_eof[];
 #define SHELL_EOF shell_eof

@@ -645,10 +645,17 @@ void shell_ask_eof(shell_t *sh, const char *ask_prompt, shell_answer_fn answer, 
     asked(sh)->eof = true;
 }
 
+// At a line's start the text of a question isn't there any more: `fg`'s line or a message came after it.
+static void ask_here_check(shell_t *sh) {
+    if (sh->term.at_line_start && sh->ask.prompt && sh->ask.prompt[0])
+        sh->ask.here = false;
+}
+
 void shell_ask_here(shell_t *sh) {
-    // At a line's start its text isn't there any more: `fg`'s line or a message came after it.
-    if (asked(sh) == &sh->ask && sh->ask.fn && (!sh->term.at_line_start || !sh->ask.prompt[0]))
-        sh->ask.here = true;
+    if (asked(sh)->fn)
+        asked(sh)->here = true;
+    if (!sh->jobs.cur)                  // a background job's: when `fg` poses it, its output shown
+        ask_here_check(sh);
 }
 
 static void wipe(void *p, size_t n) {
@@ -3312,6 +3319,7 @@ static bool fg_install(shell_t *sh, shell_bg_t *e) {
         lineedit_clear(&sh->le);
         pend_drop(sh);
         sh->ask = q;
+        ask_here_check(sh);
     }
     if (sh->job.fn && sh->job.key)
         shell_raw_key(sh, KEY_ATTACHED);    // it drew nothing while in the background
