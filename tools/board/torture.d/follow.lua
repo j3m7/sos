@@ -9,8 +9,6 @@ local path, out, last = arg[1], arg[2], arg[3] .. "\n"
 local at, got, till = 0, {}, sos.uptime() + 150
 local why = "no last line"
 while sos.uptime() < till do
-  sos.stat(path)    -- any other request than a read lets go of the file: a read at the end that an
-                    -- earlier one reached is answered without a look at what came since
   local s, err = sos.read(path, at, 4096)
   if s and #s > 0 then
     at = at + #s
