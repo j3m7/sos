@@ -12,12 +12,13 @@
 //   INBOX (any case)       ""            the Maildir itself
 //   Work/2024 (delim '/')  ".Work.2024"  each level a component, joined with '.'
 //   Archiv&AOQ-            ".Archivä"    modified UTF-7 decoded to UTF-8
-//   a.b, 50%, x:y          ".a%2Eb", ".50%25", ".x%3Ay"
+//   a.b, 50%, x:y          ".a%2Eb", ".50%25", ".x:y"
 //
-// Within a component, '%' itself, '.', the bytes FAT refused (\ / : * ? " < > |), control bytes,
-// and a space at either end become %XX (upper-case hex), so the mapping is reversible and two
-// server names never map to one card name byte for byte. The result is checked with
-// path_remote_name_check(): a server name can't name anything but one directory inside the Maildir.
+// Within a component, '%' itself, '.', '/' and control bytes become %XX (upper-case hex): what
+// Maildir++ and the path need, and no more (the card is ext4, where any other byte is a name's
+// own). So the mapping is reversible and two server names never map to one card name byte for
+// byte. The result is checked with path_remote_name_check(): a server name can't name anything
+// but one directory inside the Maildir.
 
 #ifndef SOS_MAIL_FOLDER_H
 #define SOS_MAIL_FOLDER_H

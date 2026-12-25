@@ -26,8 +26,11 @@ static bool is_inbox(const char *s, size_t n) {
     return true;
 }
 
+// What Maildir++ and the path need written as %XX: '.' (the level separator), '/' (a path's),
+// '%' itself (so the mapping reads back), and control bytes. Any other byte is a name's own on
+// ext4 (decision 25).
 static bool must_escape(unsigned char c) {
-    return c < 0x20 || c == 0x7f || c == '%' || c == '.' || strchr("\\/:*?\"<>|", c) != NULL;
+    return c < 0x20 || c == 0x7f || c == '%' || c == '.' || c == '/';
 }
 
 typedef struct {
@@ -79,8 +82,7 @@ const char *mail_folder_map(const char *name, size_t n, char delim, char *out, s
             put(&b, '.');
         for (size_t k = start; k < i; k++) {
             unsigned char c = (unsigned char)utf8[k];
-            bool edge_space = c == ' ' && (k == start || k + 1 == i);
-            if (must_escape(c) || edge_space)
+            if (must_escape(c))
                 put_escaped(&b, c);
             else
                 put(&b, (char)c);
