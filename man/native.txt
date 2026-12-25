@@ -18,7 +18,8 @@ DESCRIPTION
     <file> is a program in the format YAFF version 6, as the project's
     compiler on a PC writes it. It must be readable and marked to run
     ('chmod +x <file>') for the user it runs as. The words after it are the
-    program's arguments; options for 'native' come before the file.
+    program's arguments, 32 with its own name at most; options for 'native'
+    come before the file.
 
     A program runs by its name too, as a script does ('man intro'): one in
     /home/<you>/bin or /var/bin, or './hello' for a file in the working
@@ -26,14 +27,16 @@ DESCRIPTION
 
     It works on the card's files as the user who started it, and what it
     writes is that user's. One that root starts works as "nobody" (uid
-    65534): it never has root's rights. It has up to 10 files open at once.
+    65534): it never has root's rights. It may have 6 files and 2 directories
+    open at once.
 
     Ctrl-C stops it, as 'core1 stop' does from another shell ('man core1').
     Its output can go to a file or a pipe, and after a '|' it reads what the
-    command before writes. With '&' it runs in the background; a question it
-    asks there waits for 'fg'. One task runs on core 1 at a time, so a
-    program can't be piped into another, or into a Lua script. An exit
-    status other than 0 fails the command.
+    command before writes. One whose output goes to a file or a pipe finds
+    the end of its input at once: nobody is there to ask. With '&' it runs
+    in the background; a question it asks there waits for 'fg'. One task
+    runs on core 1 at a time, so a program can't be piped into another, or
+    into a Lua script. An exit status other than 0 fails the command.
 
     -m <size> sets its memory: a number of bytes, or of KB or MB with K or M
     after it ('native -m 4M cc hello.c'), from 16K to 8M. Without it a

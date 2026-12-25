@@ -635,5 +635,6 @@ Nothing was reset.
   be, and a pointer to before the first object of the data becomes one into the code. An alignment over
   4096 and a pointer to the linker's `_end` are refused as damage. A global variable of the program's own
   that is called `end` gets the linker's address too, and is refused: to be fixed in the compiler.
-- That 10 open files are enough for the compiler was counted on the PC (§5).
+- The compiler had 10 files open at most, counted on the PC (§5); a program gets 6. To be settled with the
+  compiler.
 - Whether the library copes with files that are locked while open (§12.3): PR 4 shows it.

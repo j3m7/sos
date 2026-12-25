@@ -223,7 +223,7 @@ static const char *prepare(const shell_t *sh, const fs_cred_t *cred, const core1
     return why;
 }
 
-// argv[0] is the program as it was typed, `path` the same resolved.
+// argv[0] is the program as `native` was given it (by name: its whole path), `path` the same resolved.
 static const char *start(shell_t *sh, const char *path, int argc, char *const *argv, uint32_t limit) {
     static char why_not[64];
     if (cron_is_runner(sh))
