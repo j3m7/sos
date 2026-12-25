@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// Unit tests for src/net/wg.c: settings from the feature store, the wait for the network and the
+// Unit tests for src/net/wg.c: its settings, the wait for the network and the
 // peer's address, a peer that moves. The interface (net/wg_if.h) and the board are stood in for.
 
 #include <stdarg.h>
@@ -9,7 +9,6 @@
 #include "test.h"
 
 #include "core/board.h"
-#include "core/featstore.h"
 #include "core/log.h"
 #include "core/loopwake.h"
 #include "core/random.h"
@@ -52,24 +51,21 @@ void loop_due(uint64_t at) {
 }
 void loop_due_now(void) { due = 0; }
 
-// The store: a list in memory.
-static uint8_t store[FEATREC_MAX];
-static size_t store_len;
+// The settings, in memory.
+static settings_identity_t identity;
+static settings_network_t network_rec;
 static const char *store_err;
-static bool store_lost;
-const char *featstore_read(featstore_read_fn fn, void *arg, bool *lost) {
-    *lost = store_lost;
-    if (!store_err)
-        fn(store, store_len, arg);
+const settings_identity_t *settings_identity(void) { return &identity; }
+const settings_network_t *settings_network(void) { return &network_rec; }
+const char *settings_unread(unsigned id) {
+    CHECK_EQ(id, SETREC_NETWORK);
     return store_err;
 }
-const char *featstore_change(featstore_change_fn fn, void *arg) {
-    if (store_err && !store_lost)
-        return store_err;
-    CHECK(fn(store, &store_len, sizeof(store), arg));
-    store_err = NULL;
-    store_lost = false;
-    return NULL;
+const char *settings_network_change(settings_network_fn fn, void *arg) {
+    return store_err ? store_err : fn(&network_rec, arg);
+}
+const char *settings_identity_change(settings_identity_fn fn, void *arg) {
+    return store_err ? store_err : fn(&identity, arg);
 }
 
 // Lookups: answered at once, later, or refused.
@@ -147,9 +143,9 @@ static wg_conf_t conf;
 static void fresh(void) {
     wg_off();
     radio = network = clock_checked = true;
-    store_len = 0;
+    memset(&identity, 0, sizeof(identity));
+    memset(&network_rec, 0, sizeof(network_rec));
     store_err = up_err = NULL;
-    store_lost = false;
     lookups = ups = logs = 0;
     dns_says = ERR_INPROGRESS;
     IP_ADDR4(&dns_addr, 203, 0, 113, 7);
@@ -161,6 +157,10 @@ static void fresh(void) {
     memset(conf.priv, 1, 32);
     memset(conf.peer_pub, 2, 32);
     fake_now += 1000000000;
+}
+
+static void save_conf(void) {
+    CHECK(!wg_save(&conf) && !wg_save_private(conf.priv));
 }
 
 static void poll(void) {
@@ -177,7 +177,7 @@ static const char *waiting(void) {
 
 static void running(void) {
     fresh();
-    CHECK(!wg_save(&conf));
+    save_conf();
     CHECK(!wg_on());
     dns_says = ERR_OK;
     poll();
@@ -189,25 +189,15 @@ TEST(load_and_save) {
     wg_conf_t c;
     CHECK(!wg_load(&c));
     CHECK(!wg_conf_complete(&c));
-    CHECK(!wg_save(&conf));
+    network_rec.routes = 1;
+    save_conf();
     CHECK(!wg_load(&c));
     CHECK_MEM(&c, &conf, sizeof(c));
-    store_err = "the saved settings don't open";
-    store_lost = true;
-    CHECK(strstr(wg_load(&c), "don't open") && c.lost);
-    CHECK(!wg_save(&conf));                     // another owner's: replaced
-    CHECK(!wg_load(&c) && !c.lost);
-    store_err = "no memory";
-    CHECK(strstr(wg_load(&c), "no memory") && !c.lost && !c.have_priv);
-    CHECK(strstr(wg_save(&conf), "no memory"));
-}
-
-TEST(other_features_settings_stay) {
-    fresh();
-    CHECK(featrec_put(store, &store_len, sizeof(store), 900, "x", 1));
-    CHECK(!wg_save(&conf));
-    size_t n;
-    CHECK(featrec_get(store, store_len, 900, &n) && n == 1);
+    CHECK_EQ(network_rec.routes, 1);            // another feature's stay
+    store_err = "the saved network settings are damaged";
+    CHECK(strstr(wg_load(&c), "damaged") && !c.have_priv);
+    CHECK(strstr(wg_save(&conf), "damaged"));
+    CHECK(strstr(wg_save_private(conf.priv), "damaged"));
 }
 
 TEST(boot) {
@@ -215,11 +205,11 @@ TEST(boot) {
     wg_boot();
     CHECK(!wg_is_on() && !logs);                // nothing saved, nothing said
     CHECK(owner_gone != NULL);
-    CHECK(!wg_save(&conf));
+    save_conf();
     wg_boot();
     CHECK(!wg_is_on());
     conf.on = true;
-    CHECK(!wg_save(&conf));
+    save_conf();
     wg_boot();
     CHECK(wg_is_on());
     wg_off();
@@ -236,7 +226,7 @@ TEST(boot) {
 TEST(starts_when_all_is_there) {
     fresh();
     CHECK(strstr(wg_on(), "isn't set up"));
-    CHECK(!wg_save(&conf));
+    save_conf();
     network = false;
     CHECK(!wg_on());
     CHECK(claimed && !up);                      // its addresses, before anything else is there
@@ -275,7 +265,7 @@ TEST(starts_when_all_is_there) {
 
 TEST(tries_again) {
     fresh();
-    CHECK(!wg_save(&conf));
+    save_conf();
     CHECK(!wg_on());
     poll();
     dns_answer(false);
@@ -307,7 +297,7 @@ TEST(tries_again) {
 
 TEST(an_old_answer_is_dropped) {
     fresh();
-    CHECK(!wg_save(&conf));
+    save_conf();
     CHECK(!wg_on());
     poll();
     dns_found_callback old = dns_fn;
@@ -368,6 +358,6 @@ TEST(covers) {
     CHECK(!up && !wg_covers(&in));
 }
 
-TEST_MAIN(RUN(load_and_save); RUN(other_features_settings_stay); RUN(boot);
+TEST_MAIN(RUN(load_and_save);  RUN(boot);
           RUN(starts_when_all_is_there); RUN(tries_again); RUN(an_old_answer_is_dropped);
           RUN(the_peer_moves); RUN(covers); wg_off();)

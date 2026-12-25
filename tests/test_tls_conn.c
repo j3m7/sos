@@ -29,6 +29,7 @@
 #include "core/loopwake.h"
 #include "mail/starttls.h"
 #include "net/resolve.h"
+#include "net/route_out.h"
 #include "net/wg.h"
 #include "time/timesync.h"
 #include "tls/certstore.h"
@@ -83,6 +84,8 @@ err_t net_resolve(const char *name, ip_addr_t *addr, dns_found_callback found, v
 }
 const char *net_resolve_refused(void) { return ""; }
 bool wg_covers(const ip_addr_t *a) { (void)a; return false; }
+static bool no_route;
+bool route_out_reaches(const ip_addr_t *a) { (void)a; CHECK(lock > 0); return !no_route; }
 size_t certstore_setup_cost(void) { return 0; }
 
 // --- one TCP connection --------------------------------------------------------------------------
@@ -421,6 +424,19 @@ TEST(a_server_that_leaves_in_the_clear) {
 }
 
 // The checks before a TLS connection hold for this kind too.
+// Told at once: lwIP would take the connection and wait for a timeout.
+TEST(no_route_is_told_at_once) {
+    memset(&tcp, 0, sizeof(tcp));
+    no_route = true;
+    tls_conn_t *c = tls_open_plain("127.0.0.1", 25, NULL, 20000, TLS_USER);
+    CHECK(c != NULL);
+    CHECK_EQ(tls_poll(c), TLS_FAILED);
+    CHECK(!strcmp(tls_error(c), "no route to host"));
+    CHECK(!tcp.used);
+    close_it(c);
+    no_route = false;
+}
+
 TEST(an_ip_address_is_refused) {
     tls_opts_t o = {.clear_first = true};
     tls_conn_t *c = tls_open_ex("192.0.2.1", 587, &o, 20000, TLS_USER);
@@ -441,5 +457,6 @@ TEST_MAIN(
     RUN(text_after_the_agreement_ends_it);
     RUN(the_clear_part_ends_in_time);
     RUN(a_server_that_leaves_in_the_clear);
+    RUN(no_route_is_told_at_once);
     RUN(an_ip_address_is_refused);
 )

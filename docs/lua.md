@@ -840,9 +840,9 @@ sos.http.post("https://hooks.example/sos", body, {content_type = "application/js
 ## Linear algebra
 
 `sos.la` does the loops of dense linear algebra in C, for scripts that solve large systems (a
-panel method, a boundary layer, a vortex lattice). An LU factorization's inner loop costs about
-5 µs a multiply-add in Lua on the board, so a 400 by 400 LU factorization (21 million of them)
-takes about two minutes in Lua; these functions run the same loops in C.
+panel method, a boundary layer, a vortex lattice). An LU factorization's inner loop costs 3.5 to
+4 µs a multiply-add in Lua on the board, so a 200 by 200 LU factorization (2.7 million of them)
+takes 9 s in Lua on a Pico Plus 2 W; these functions run the same loops in C ([Sizes and times](#sizes-and-times)).
 
 Vectors and matrix rows are ordinary tables of numbers indexed from 1, and a matrix is a table
 of rows (`a[i][j]`). Each function's arithmetic is the Lua expression given here, in the same
@@ -874,7 +874,7 @@ solved.
 
 **Single precision.** The board has no hardware for doubles: each double operation goes through the
 DCP coprocessor's routines, and costs about as much in C as the memory traffic of a Lua table, so C
-gains only two to four times over Lua on doubles. Single precision has a hardware unit, and a
+gains only 2.5 to 5.5 times over Lua on doubles. Single precision has a hardware unit, and a
 `floats(n)` vector takes 4 bytes an element instead of a table's 9. Every function takes `floats`
 for its vectors of numbers and its matrix rows (all `floats` or all tables, as the first row is),
 but not for the index vectors `idx` and `indx`, which hold integers. It works in single precision
@@ -887,7 +887,7 @@ single-precision one, in the order the Lua shows, so a script can check the bits
 whatever the operands. Single precision suits a matrix whose error the method forgives, such as a
 Newton iteration's Jacobian; the residuals, and a system whose solution is the answer, are better
 left in doubles. When every vector is `floats` and holds the range, the loops run on plain arrays
-(on dev-3 an LU step cost 0.13 µs an element in SRAM against 1.1 µs in doubles). Reading or writing
+(in a 100 by 100 LU on a Pico 2 W, about 0.09 µs an element against 0.7 µs in doubles). Reading or writing
 one element of a `floats` vector from Lua goes through a metamethod, about 13 µs in SRAM and 25 µs
 in PSRAM against 0.7 µs for a table's: keep element access out of inner loops, and move columns
 with `getcol` and `setcol`.
@@ -903,6 +903,35 @@ end
 local indx = assert(sos.la.lu(a, n))
 sos.la.solve(a, n, indx, b)      -- b is now x with A x = (1, 2, 3)
 ```
+
+### Sizes and times
+
+Measured on 2026-12-24 with release builds, a script of 3 KB, rows made with `table.create` or
+`floats`. The largest system whose matrix, right-hand side and factorization fit the script's
+memory:
+
+| Board, memory | Doubles (tables) | Single precision (`floats`) |
+|---|---|---|
+| Pico 2 W, 128 KB | 100 unknowns, 0.23 s | 150 unknowns, 0.10 s |
+| Pico Plus 2 W, 2 MB (PSRAM) | 473 unknowns, 50 s | 708 unknowns, 51 s |
+| Pico Plus 2 W, `lua -s`, 64 KB | 49 unknowns, 0.02 s | 74 unknowns, 0.01 s |
+
+The times are `lu`'s. `solve` with its factors takes 0.26 s and 0.15 s for the two large systems on
+the Plus 2 W, and 0.01 s or less for the others.
+
+`lu` against the same factorization written in Lua:
+
+| Board | n | Lua | Doubles | `floats` |
+|---|---|---|---|---|
+| Pico 2 W | 60 | 0.28 s | 0.051 s | 0.007 s |
+| Pico 2 W | 100 | 1.15 s | 0.23 s | 0.030 s |
+| Pico Plus 2 W | 60 | 0.29 s | 0.084 s | 0.012 s |
+| Pico Plus 2 W | 100 | 1.25 s | 0.45 s | 0.11 s |
+| Pico Plus 2 W | 200 | 9.2 s | 3.7 s | 1.1 s |
+
+The Plus 2 W's processor runs faster, yet `lu` takes longer there: its matrix is in PSRAM, behind a
+16 KB cache shared with the code. For a matrix small enough, `lua -s` (SRAM) is quicker: in doubles
+about 0.5 µs a multiply-add (n = 49), against 1.2 µs in PSRAM (n = 60).
 
 ## The log
 

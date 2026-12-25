@@ -186,14 +186,36 @@ static bool copy_over(const setrec_store_t *store, unsigned from, uint8_t *work)
     return write_copy(store, 1 - from, work, n);
 }
 
-setrec_saved_t setrec_save(const setrec_store_t *store, const uint8_t *list, size_t len,
-                           const setrec_save_t *how, uint8_t *work) {
-    if (len > SETREC_MAX || !setrec_list_ok(list, len))
-        return SETREC_REFUSED;
-    setrec_info_t was = setrec_inspect(store, work);
+// All of the header but the CRC.
+static void header(uint8_t *copy, uint8_t id, uint8_t flags, uint32_t seq, size_t stored,
+                   const setrec_save_t *how) {
+    memset(copy, 0, SETREC_HEADER);
+    put(copy, 4, MAGIC);
+    copy[SETREC_OFF_FORMAT] = SETREC_FORMAT;
+    copy[SETREC_OFF_ID] = id;
+    copy[SETREC_OFF_FLAGS] = flags;
+    put(copy + SETREC_OFF_SEQ, 4, seq);
+    put(copy + SETREC_OFF_LEN, 2, (uint32_t)stored);
+    put(copy + SETREC_OFF_TIME, 4, how->time);
+    if (how->writer)
+        memcpy(copy + SETREC_OFF_WRITER, how->writer, strnlen(how->writer, SETREC_WRITER_LEN));
+}
+
+// The list is made, and sealed, where the blob's ciphertext goes (sealer.h).
+#define LIST_AT (SETREC_HEADER + SEALER_NONCE_LEN)
+
+setrec_saved_t setrec_save_made(const setrec_store_t *store, setrec_make_fn make, void *arg,
+                                const setrec_save_t *how, uint8_t *work) {
+    uint8_t *list = work + LIST_AT;
+    size_t len;
+    setrec_info_t was = inspect(store, list, &len);
     if (was.status == SETREC_NEWER || was.status == SETREC_UNTRIED ||
         (was.status == SETREC_DAMAGED && !how->replace_damaged))
+        return SETREC_REFUSED;              // inspect() left nothing in `list`
+    if (!make(arg, list, SETREC_MAX, &len) || len > SETREC_MAX || !setrec_list_ok(list, len)) {
+        wipe(work, SETREC_SECTOR);
         return SETREC_REFUSED;
+    }
 
     // The copy that doesn't count goes first; copy 0 if none does, or both are the same. But if
     // copy 0 is what makes this "damaged" and not "never saved" (whole, unusable, and copy 1 is
@@ -203,25 +225,19 @@ setrec_saved_t setrec_save(const setrec_store_t *store, const uint8_t *list, siz
         first = 1;
     bool over_plain = was.use >= 0 && was.copy[was.use] == SETREC_COPY_PLAIN;
 
-    static const uint8_t none[4] = {0};
     if (len == 0) {
-        list = none;
-        len = sizeof(none);
+        len = 4;
+        memset(list, 0, len);
     }
     size_t stored = len + SEALER_OVERHEAD, total = SETREC_HEADER + stored;
-    memset(work, 0, SETREC_HEADER);
-    put(work, 4, MAGIC);
-    work[SETREC_OFF_FORMAT] = SETREC_FORMAT;
-    work[SETREC_OFF_ID] = store->id;
-    work[SETREC_OFF_FLAGS] = SETREC_FLAG_SEALED;
-    put(work + SETREC_OFF_SEQ, 4, was.seq + 1);
-    put(work + SETREC_OFF_LEN, 2, (uint32_t)stored);
-    put(work + SETREC_OFF_TIME, 4, how->time);
-    if (how->writer)
-        memcpy(work + SETREC_OFF_WRITER, how->writer, strnlen(how->writer, SETREC_WRITER_LEN));
-    if (!store->sealer->seal(store->sealer->ctx, work, SETREC_OFF_CRC, list, len,
-                             work + SETREC_HEADER))
-        return SETREC_NOT_SAVED;
+    header(work, store->id, SETREC_FLAG_SEALED, was.seq + 1, stored, how);
+    bool sealed = store->sealer->seal(store->sealer->ctx, work, SETREC_OFF_CRC, list, len,
+                                      work + SETREC_HEADER);
+    wipe(work + total, SETREC_SECTOR - total);      // the list before may have been longer
+    if (!sealed) {
+        wipe(work, total);
+        return SETREC_NOT_SEALED;
+    }
     put(work + SETREC_OFF_CRC, 4, copy_crc(work, stored));
 
     if (!write_copy(store, first, work, total)) {
@@ -236,6 +252,36 @@ setrec_saved_t setrec_save(const setrec_store_t *store, const uint8_t *list, siz
         return over_plain && whole(store->read(store->ctx, 1 - first)) ? SETREC_NOT_SAVED
                                                                        : SETREC_SAVED_ONE;
     return SETREC_SAVED;
+}
+
+size_t setrec_plain(uint8_t id, const uint8_t *list, size_t len, const setrec_save_t *how,
+                    uint8_t out[SETREC_SECTOR]) {
+    memset(out, 0, SETREC_SECTOR);
+    if (len > SETREC_MAX || !setrec_list_ok(list, len))
+        return 0;
+    header(out, id, 0, 1, len, how);
+    if (len)
+        memcpy(out + SETREC_HEADER, list, len);
+    put(out + SETREC_OFF_CRC, 4, copy_crc(out, len));
+    return SETREC_HEADER + len;
+}
+
+typedef struct { const uint8_t *list; size_t len; } given_t;
+
+static bool as_given(void *arg, uint8_t *list, size_t cap, size_t *len) {
+    const given_t *g = arg;
+    if (g->len > cap)
+        return false;
+    if (g->len)
+        memcpy(list, g->list, g->len);
+    *len = g->len;
+    return true;
+}
+
+setrec_saved_t setrec_save(const setrec_store_t *store, const uint8_t *list, size_t len,
+                           const setrec_save_t *how, uint8_t *work) {
+    given_t g = {list, len};
+    return setrec_save_made(store, as_given, &g, how, work);
 }
 
 bool setrec_repair(const setrec_store_t *store, uint8_t *work) {

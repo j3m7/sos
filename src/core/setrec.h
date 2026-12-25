@@ -2,8 +2,7 @@
 // Copyright (C) 2026 Julio Martinez
 //
 // A settings record in flash: a list of fields, stored as two identical copies of one sector each
-// (docs/design/settings-store.md §5). Nothing uses it yet: it will take the place of the
-// configuration's slots (config.c), the feature record (featrec.c) and the host key's sectors.
+// (docs/design/settings-store.md §5).
 //
 // A copy is a header, never encrypted, and the list, sealed (core/sealer.h) with the header as the
 // associated data; only provisioning writes an unsealed one. A CRC-32 over both finds damage, the
@@ -96,7 +95,8 @@ typedef struct {
 typedef enum {
     SETREC_SAVED,
     SETREC_SAVED_ONE,           // saved, but the other copy couldn't be written: it needs a repair
-    SETREC_NOT_SAVED,           // sealing or writing failed: what counted before still does
+    SETREC_NOT_SAVED,           // writing failed: what counted before still does
+    SETREC_NOT_SEALED,          // sealing failed: nothing was written
     SETREC_REFUSED,             // nothing tried: a malformed or too long list, a record from newer
                                 // firmware, one that couldn't be tried, or a damaged one without
                                 // `replace_damaged`
@@ -121,6 +121,19 @@ typedef struct {
 // afterwards. SETREC_NOT_SAVED also if an unsealed record can't be written over: it still counts.
 setrec_saved_t setrec_save(const setrec_store_t *store, const uint8_t *list, size_t len,
                            const setrec_save_t *how, uint8_t *work);
+
+// The list as an unsealed record, the way provisioning writes one: it goes into copy 0, with copy 1
+// erased (tools/host/mkconfig.c). The bytes used in out; 0, and out zeroed, if the list is malformed
+// or too long.
+size_t setrec_plain(uint8_t id, const uint8_t *list, size_t len, const setrec_save_t *how,
+                    uint8_t out[SETREC_SECTOR]);
+
+// The same without a buffer for the list: make() is called with the list that counts now in `list`,
+// *len long (0 if there is none), and puts the new one in its place. False: SETREC_REFUSED. It lies
+// in `work`, and is sealed where it is.
+typedef bool (*setrec_make_fn)(void *arg, uint8_t *list, size_t cap, size_t *len);
+setrec_saved_t setrec_save_made(const setrec_store_t *store, setrec_make_fn make, void *arg,
+                                const setrec_save_t *how, uint8_t *work);
 
 // Write a bad or older copy again from the one that counts, byte for byte. work: SETREC_SECTOR
 // bytes.

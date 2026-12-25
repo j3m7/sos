@@ -115,15 +115,15 @@ candidate is `vMAJOR.MINOR.PATCH-rc.N`. Bump against the previous release
 | Bump | When |
 |---|---|
 | PATCH | fixes only |
-| MINOR | features, and any config schema bump |
+| MINOR | features, and any change of the settings' format |
 | MAJOR | a card layout or sealed-format change: the card must be reformatted or the board provisioned again |
 
-A schema bump is a change to `CONFIG_SCHEMA` in `src/core/config.h` since the previous release,
+That format is `SETREC_FORMAT` in `src/core/setrec.h`; compare it with the previous release,
 not counting candidates: people upgrade from releases. Going back past it loses the saved
 configuration:
 
 ```sh
-git diff "$(git describe --tags --abbrev=0 --match 'v[0-9]*' --exclude '*-rc.*' "$C")" "$C" -- src/core/config.h | grep CONFIG_SCHEMA
+git diff "$(git describe --tags --abbrev=0 --match 'v[0-9]*' --exclude '*-rc.*' "$C")" "$C" -- src/core/setrec.h | grep SETREC_FORMAT
 ```
 
 The release notes' upgrade facts make the same comparison (and, for a candidate, one with the
@@ -241,14 +241,14 @@ contain them: after changing one, rebuild their archive as in step 0), and its m
 ### Then: the message
 
 The tag's message is the release notes' first section: the upgrade notes and known issues. CI
-adds the rest (the schema facts, how to build each target, the dependency table and the list
+adds the rest (what became of the settings' format, how to build each target, the dependency table and the list
 of pull requests). Write it to a file:
 
 ```text
 SOS v0.1.0
 
 Upgrade notes:
-- Config schema 12, as in v0.0.9: going back keeps the configuration.
+- The settings are stored as in v0.0.9: going back keeps them.
 - <anything a person upgrading must do or know>
 
 Known issues:
@@ -392,7 +392,7 @@ tell the user, and don't announce the release.
 Open the release on GitHub (`gh release view "$V" --web`). You should see:
 
 - your tag message at the top;
-- the upgrade facts, saying the same schema story as your message;
+- the upgrade facts, saying the same story about the settings as your message;
 - what the release holds (no image), how to build each target with the Pico SDK's commit, and
   the dependency table;
 - the generated list of pull requests since the previous release.

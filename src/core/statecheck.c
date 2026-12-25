@@ -25,85 +25,95 @@ static void result(health_result_t *out, health_status_t s, const char *fmt, ...
 
 // --- config ----------------------------------------------------------------------------------
 
-static bool damaged(config_slot_kind_t k) {
-    return k == CONFIG_SLOT_JUNK || k == CONFIG_SLOT_BAD_HEADER || k == CONFIG_SLOT_BAD_CRC ||
-           k == CONFIG_SLOT_INVALID;
+static bool saved(const statecheck_record_t *r) {       // anything there, usable or not
+    return r->info.copy[0] != SETREC_COPY_EMPTY || r->info.copy[1] != SETREC_COPY_EMPTY;
 }
 
-static char slot_name(unsigned slot) {
-    return slot ? 'B' : 'A';
+static const char *copy_state(setrec_copy_t k) {
+    switch (k) {
+    case SETREC_COPY_EMPTY:    return "empty";
+    case SETREC_COPY_DAMAGED:  return "damaged";
+    case SETREC_COPY_UNOPENED: return "doesn't open";
+    default:                   return "older";
+    }
+}
+
+// A record that isn't fine. `without`: what the board does then.
+static bool judge_record(const statecheck_record_t *r, const char *name, const char *without,
+                         health_result_t *out) {
+    switch (r->status) {
+    case SETREC_NEWER:
+        result(out, HEALTH_FAIL, "%s: newer firmware's, kept; %s", name, without);
+        return true;
+    case SETREC_DAMAGED:
+        result(out, HEALTH_FAIL, "%s: no good copy; %s", name, without);
+        return true;
+    case SETREC_UNTRIED:
+        result(out, HEALTH_FAIL, "%s: couldn't be opened now (see dmesg)", name);
+        return true;
+    default:
+        return false;
+    }
+}
+
+// A record in use whose other copy isn't the same; stuck: only if it can't be made so. Or a first
+// save that couldn't be written.
+static bool judge_copies(const statecheck_record_t *r, const char *name, bool stuck,
+                         health_result_t *out) {
+    if (stuck && r->stuck && r->status == SETREC_NEVER) {
+        result(out, HEALTH_FAIL, "%s: can't be written; nothing is saved", name);
+        return true;
+    }
+    if (r->status != SETREC_OK || (stuck ? !r->stuck : !r->info.unequal))
+        return false;
+    unsigned bad = r->info.use == 0 ? 1 : 0;
+    if (stuck)
+        result(out, HEALTH_FAIL, "%s: copy %u can't be written; saves fail", name, bad + 1);
+    else
+        result(out, HEALTH_WARN, "%s: copy %u %s; a restart repairs it", name, bad + 1,
+               copy_state(r->info.copy[bad]));
+    return true;
 }
 
 void statecheck_judge_config(const statecheck_config_t *c, health_result_t *out) {
+    const statecheck_record_t *id = &c->identity, *sys = &c->system, *net = &c->network;
     if (!c->persistent) {
-        result(out, HEALTH_FAIL, "firmware overlaps the config slots; settings aren't saved");
+        result(out, HEALTH_FAIL, "firmware overlaps the settings; none are saved");
         return;
     }
-    const config_slot_info_t *s = c->slot;
-    int use = config_in_use(s);
-    if (use < 0) {
-        for (unsigned i = 0; i < 2; i++)
-            if (s[i].kind == CONFIG_SLOT_NEWER) {
-                result(out, HEALTH_FAIL, "%c: newer firmware's (schema %u), kept; unconfigured",
-                       slot_name(i), (unsigned)s[i].schema);
-                return;
-            }
-        for (unsigned i = 0; i < 2; i++)
-            if (s[i].kind == CONFIG_SLOT_UNOPENED) {
-                result(out, HEALTH_FAIL, "sealed record in %c doesn't open; running unconfigured",
-                       slot_name(i));
-                return;
-            }
-        for (unsigned i = 0; i < 2; i++)
-            if (damaged(s[i].kind)) {
-                result(out, HEALTH_FAIL, "slot %c %s, no usable record; running on defaults",
-                       slot_name(i), config_slot_kind_name(s[i].kind));
-                return;
-            }
-        for (unsigned i = 0; i < 2; i++)
-            if (s[i].kind == CONFIG_SLOT_REFUSED) {
-                result(out, HEALTH_WARN, "plain record refused (console-only); running unconfigured");
-                return;
-            }
-        result(out, HEALTH_SKIP, "nothing saved yet (run setup)");
-        return;
-    }
-    unsigned u = (unsigned)use, o = 1 - u;
-    unsigned seq = (unsigned)s[u].seq;
-    config_slot_kind_t other = s[o].kind;
-    if (s[u].kind == CONFIG_SLOT_PLAIN) {
-        // scan() takes a plain record before a sealed one whatever the numbers: one beside a
-        // sealed record was written after it (older firmware after a downgrade, provisioning, or
-        // a seal cut short before the plain copy was erased). Otherwise settings_init() should
-        // have sealed it at boot.
-        if (other == CONFIG_SLOT_SEALED)
-            result(out, HEALTH_WARN, "plain rev %u (%c) in use, written after sealing "
-                   "(downgrade?)", seq, slot_name(u));
+    // Provisioning's, until the first boot has sealed it. The identity comes with the seal.
+    if (sys->status == SETREC_OK && sys->info.copy[sys->info.use] == SETREC_COPY_PLAIN) {
+        if (id->stuck || sys->stuck)
+            result(out, HEALTH_FAIL, "system: provisioned, but sealing can't be written (see dmesg)");
         else
-            result(out, HEALTH_WARN, "plain rev %u (%c) in use: not sealed yet (see dmesg)", seq,
-                   slot_name(u));
+            result(out, HEALTH_WARN, "system: provisioned, not sealed yet (see dmesg)");
         return;
     }
-    // In use: sealed.
-    if (other == CONFIG_SLOT_NEWER) {
-        result(out, HEALTH_WARN, "rev %u sealed (%c); %c newer firmware's (schema %u), kept",
-               seq, slot_name(u), slot_name(o), (unsigned)s[o].schema);
-    } else if (damaged(other)) {
-        result(out, HEALTH_WARN, "rev %u sealed, in use (%c); %c %s: no fallback", seq,
-               slot_name(u), slot_name(o), config_slot_kind_name(other));
-    } else if (other == CONFIG_SLOT_UNOPENED) {
-        result(out, HEALTH_WARN, "rev %u sealed (%c); %c doesn't open (old root secret?)", seq,
-               slot_name(u), slot_name(o));
-    } else if (other == CONFIG_SLOT_REFUSED) {
-        result(out, HEALTH_WARN, "rev %u sealed (%c); %c: refused plain left (console-only)", seq,
-               slot_name(u), slot_name(o));
-    } else if (other == CONFIG_SLOT_SEALED) {
-        result(out, HEALTH_PASS, "rev %u sealed, in use (%c); %c rev %u sealed", seq,
-               slot_name(u), slot_name(o), (unsigned)s[o].seq);
-    } else {
-        result(out, HEALTH_PASS, "rev %u sealed, in use (%c); %c empty", seq, slot_name(u),
-               slot_name(o));
+    if (id->status == SETREC_NEVER) {
+        if (judge_copies(id, "identity", true, out))
+            return;
+        if (saved(sys) || saved(net))
+            result(out, HEALTH_FAIL, "identity: missing, so nothing else opens; not set up");
+        else
+            result(out, HEALTH_SKIP, "nothing saved yet (run setup)");
+        return;
     }
+    if (judge_record(id, "identity", "not set up", out) ||
+        judge_record(sys, "system", "not set up", out) ||
+        judge_record(net, "network", "no tunnel until 'fw reset'", out) ||
+        judge_copies(id, "identity", true, out) || judge_copies(sys, "system", true, out) ||
+        judge_copies(net, "network", true, out) || judge_copies(id, "identity", false, out) ||
+        judge_copies(sys, "system", false, out) || judge_copies(net, "network", false, out))
+        return;
+    if (sys->status == SETREC_NEVER) {
+        result(out, HEALTH_WARN, "system: never saved; run setup again");
+        return;
+    }
+    char rev[12] = "-";                                 // never saved
+    if (net->status == SETREC_OK)
+        snprintf(rev, sizeof(rev), "%u", (unsigned)net->info.seq);
+    result(out, HEALTH_PASS, "revs: identity %u, system %u, network %s; 2 copies",
+           (unsigned)id->info.seq, (unsigned)sys->info.seq, rev);
 }
 
 // --- rootsecret ------------------------------------------------------------------------------
@@ -375,15 +385,7 @@ void statecheck_judge_hostkey(const statecheck_hostkey_t *h, health_result_t *ou
             result(out, HEALTH_SKIP, "no host key asked for yet");
         return;
     }
-    const char *fp = h->fingerprint ? h->fingerprint : "sshd not started";
-    // The FAIL is for a page that changed without hostkey.c writing it.
-    if (!h->page_matches)
-        result(out, HEALTH_FAIL, "stored record changed since loaded; sshd serves the key in RAM");
-    else if (h->unsealed)
-        // No root secret, or sealing a plain key failed (#524): the log says which.
-        result(out, HEALTH_WARN, "stored unsealed; %s", fp);
-    else
-        result(out, HEALTH_PASS, "sealed, as loaded; %s", fp);
+    result(out, HEALTH_PASS, "%s", h->fingerprint ? h->fingerprint : "sshd not started");
 }
 
 // --- card ------------------------------------------------------------------------------------

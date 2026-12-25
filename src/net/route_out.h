@@ -1,0 +1,44 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Julio Martinez
+//
+// The routes (net/route.h) around lwIP: which interface each packet leaves through, and by which
+// gateway (docs/design/routing.md §4). lwIP asks through two hooks (config/lwipopts.h), and its own
+// choice, the default interface among them, is never used.
+//
+// The interfaces' state is read from lwIP's list at every lookup, so there is no copy to go stale.
+// lwIP's lock is held in all of these; its hooks run in its interrupt.
+
+#ifndef SOS_ROUTE_OUT_H
+#define SOS_ROUTE_OUT_H
+
+#include <stdbool.h>
+#include <stdint.h>
+
+#include "lwip/ip_addr.h"
+#include "net/route.h"
+
+struct netif;
+
+// The static routes from now on: `fixed`, `routes` and `unread` are copied. Until the first call
+// there are none.
+void route_out_use(const route_table_t *t);
+
+// The way to an address, as something without an address of its own would go (route_find()).
+route_found_t route_out_find(uint32_t to);
+// Is there one? Asked before a connection is opened: with no route tcp_connect() may still say
+// ERR_OK, and it would wait for a timeout.
+bool route_out_reaches(const ip_addr_t *to);
+
+// May a packet from this address come in here (route_source_ok())? An interface without a link
+// counts as long as it has an address.
+bool route_out_source_ok(unsigned interface, uint32_t from);
+
+// The filter's and the table's number for an interface of lwIP's; FW_INTERFACES: neither knows it.
+unsigned route_out_number(const struct netif *n);
+
+// lwIP's hooks, declared where it is given them (config/lwipopts.h): sos_ip4_route()
+// (LWIP_HOOK_IP4_ROUTE_SRC) never answers NULL, as lwIP would then choose itself. For what is to be
+// lost it names a sink, an interface that isn't in lwIP's list and answers ERR_RTE to every packet.
+// sos_ip4_gateway() (LWIP_HOOK_ETHARP_GET_GW) answers NULL if there is no gateway.
+
+#endif

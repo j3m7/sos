@@ -28,7 +28,7 @@ static uint8_t list[SETREC_MAX], again[SETREC_MAX];
 static size_t len;
 
 static bool encode(const settab_t *t, bool sealed) {
-    return settab_encode(t, &a, sealed, NULL, 0, list, sizeof(list), &len);
+    return settab_encode(t, &a, sealed, list, sizeof(list), &len);
 }
 
 // The value in `a` is stored and comes back the same.
@@ -227,7 +227,7 @@ TEST(everything_at_its_longest) {
     CHECK(encode(&settings_system_table, true));    // sealed, it isn't written
     CHECK_EQ(len, SYSTEM_LONGEST - 1);
     size_t cap = len - 1;
-    CHECK(!settab_encode(&settings_system_table, &a, true, NULL, 0, list, cap, &len) && !len);
+    CHECK(!settab_encode(&settings_system_table, &a, true, list, cap, &len) && !len);
     for (size_t i = 0; i < cap; i++)
         CHECK(list[i] == 0);
 
@@ -465,11 +465,34 @@ TEST(optional_fields_are_kept) {
     CHECK_EQ(settab_decode(net, list, len, true, &a, NULL), SETTAB_OK);
     a.network.wg_port = 7;
     size_t n;
-    CHECK(settab_encode(net, &a, true, list, len, again, sizeof(again), &n));
+    memcpy(again, list, sizeof(list));
+    n = len;
+    CHECK(settab_replace(net, &a, again, sizeof(again), &n));
     static const uint8_t want[] = {9, 0, 2, 0, 7, 0, 100, 0x80, 4, 0, 'k', 'e', 'p', 't',
                                    101, 0x80, 0, 0};
     CHECK(n == sizeof(want) && !memcmp(again, want, n));
-    CHECK(!settab_encode(net, &a, true, list, len, again, sizeof(want) - 1, &n));
+    a.network.wg_on = 1;                            // one field more than there is room for
+    memset(again, 0xee, sizeof(again));
+    memcpy(again, list, len);
+    n = len;
+    CHECK(!settab_replace(net, &a, again, sizeof(want), &n) && n == 0);
+    for (size_t i = 0; i < sizeof(again); i++)
+        CHECK(again[i] == (i < sizeof(want) ? 0 : 0xee));
+}
+
+// One that this firmware knows is written from the struct, not kept beside it.
+TEST(a_known_optional_field) {
+    static const settab_field_t field = {.tag = 1 | SETREC_TAG_OPTIONAL, .kind = SETTAB_U8, .size = 1,
+                                         .max = 9};
+    static const settab_t t = {9, "small", &field, 1, 1, NULL, false};
+    uint8_t rec = 3;
+    uint16_t tag;
+    len = 0;
+    setrec_add(list, &len, sizeof(list), 1 | SETREC_TAG_OPTIONAL, "\2", 1);
+    CHECK(settab_replace(&t, &rec, list, sizeof(list), &len) && len == 5);
+    rec = 0;
+    CHECK_EQ(settab_decode(&t, list, len, true, &rec, &tag), SETTAB_OK);
+    CHECK_EQ(rec, 3);
 }
 
 // The bytes are the format: a change of a number or a length here breaks every board.
@@ -492,4 +515,4 @@ TEST_MAIN(RUN(the_tables_are_well_formed); RUN(defaults_are_an_empty_list);
           RUN(what_is_newer_and_what_is_damage); RUN(one_too_many);
           RUN(secrets_are_sealed); RUN(the_password_verifier); RUN(a_word_reserved_later);
           RUN(lists_of_fields);
-          RUN(optional_fields_are_kept); RUN(the_format_is_fixed);)
+          RUN(optional_fields_are_kept); RUN(a_known_optional_field); RUN(the_format_is_fixed);)

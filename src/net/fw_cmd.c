@@ -11,6 +11,7 @@
 
 #include "core/log.h"
 #include "core/loopwake.h"
+#include "core/settings.h"
 #include "net/fw_in.h"
 #include "net/fw_live.h"
 #include "ssh/sshd.h"
@@ -279,6 +280,28 @@ static void keep(shell_t *sh) {
     shell_eprintf(sh, "fw: kept (" NOT_SAVED ")\n");
 }
 
+static const char *nothing(settings_network_t *net, void *arg) {
+    (void)net;
+    (void)arg;
+    return NULL;
+}
+
+// Also the way out of a damaged record: the network's settings start anew, the tunnel's too.
+static void reset(shell_t *sh) {
+    if (settings_record(SETREC_NETWORK, NULL) == SETREC_DAMAGED) {
+        const char *err = settings_network_replace(nothing, NULL);
+        if (err) {
+            failed(sh, err);
+            return;
+        }
+        shell_log_change(sh, "fw: damaged network settings replaced");
+        shell_eprintf(sh, "fw: the saved network settings were damaged and start anew, the tunnel's "
+                          "too ('wg setup')\n");
+    }
+    fw_set_t s = fw_live_defaults();
+    change(sh, &s, "back to the defaults: no rules, all open");
+}
+
 // End what the rules in use wouldn't let in any more.
 static void close_refused(shell_t *sh) {
     fw_who_t w;
@@ -330,8 +353,7 @@ static void fw_command(shell_t *sh, int argc, char **argv) {
     } else if (argc == 2 && !strcmp(sub, "close")) {
         close_refused(sh);
     } else if (argc == 2 && !strcmp(sub, "reset")) {
-        fw_set_t s = fw_live_defaults();
-        change(sh, &s, "back to the defaults: no rules, all open");
+        reset(sh);
     } else {
         failed(sh, "usage: fw del <n> | policy wifi|wg open|closed | keep | close | reset  (man fw)");
     }

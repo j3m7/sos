@@ -205,13 +205,11 @@ without `temp cal` still reads the configuration (and ignores it).
 |---|---|
 | Main RAM (512 KB) | data and heap, to its end |
 | SCRATCH_X + SCRATCH_Y (2 x 4 KB) | the core 0 stack (8 KB, `SOS_CORE0_STACK_SIZE`), since #787; nothing else may be placed there (the linker script asserts it). Core 1 has no stack of its own: while Lua runs it uses a 32 KB stack from the heap |
-| Flash, last 4 KB sector | keys: SSH host key, first copy (page 0); page 1 held the SD cards' device key of older firmware, wiped at boot since #409 |
-| Flash, 2 sectors below it | configuration (A/B records) |
-| Flash, the sector below those | the board's root secret (open boards; the configuration, host key, console password verifier and SD card keys are sealed under keys derived from it), see [`src/core/README.md`](../src/core/README.md) |
+| Flash, last 3 sectors (4 KB each) | the settings, first copies, from the end: network, system, identity (`settings.c`, [settings-store.md](design/settings-store.md) §4), sealed under keys derived from the root secret |
+| Flash, the sector below those | the board's root secret (open boards; the settings, the console password verifier and the SD card keys depend on it), see [`src/core/README.md`](../src/core/README.md) |
 | Flash, the sector below that | wrong console passwords (`failflash.c`) |
 | Flash, the sector below that | reset history and the RTC drift baseline (`history_board.c`, `uptime history`) |
-| Flash, the sector below that | the SSH host key's second copy (#410): written before the first, so a power cut while either is rewritten leaves the other; the copy that opens under the current owner is used and the other repaired to match |
-| Flash, 2 sectors below it | settings of single features (A/B records, `featstore.c`), sealed like the configuration: WireGuard's keys and addresses, and the web server's start at boot |
+| Flash, 3 sectors below it | the settings, second copies, in the same order |
 
 The offsets are in `src/core/flashlayout.h`, which checks at build time that each store is
 below the one before it. Every store checks at boot that the image ends below its sector, and

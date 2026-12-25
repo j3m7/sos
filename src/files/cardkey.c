@@ -38,7 +38,7 @@ cardkey_result_t cardkey_load(uint8_t out[CARDKEY_LEN]) {
     memset(out, 0, CARDKEY_LEN);
     if (!have_base || !settings_has_owner_secret())
         return CARDKEY_NONE;
-    int r = sdcrypt_wrap_key(out, base, settings()->owner_secret);
+    int r = sdcrypt_wrap_key(out, base, settings_owner_secret());
     return r == SDCRYPT_OK ? CARDKEY_OK : r == SDCRYPT_NO_MEMORY ? CARDKEY_NO_MEMORY : CARDKEY_NONE;
 }
 
@@ -56,7 +56,7 @@ _Static_assert(CARDKEY_OWNERS_ID_LEN == SDCRYPT_OWNERS_ID_LEN, "the id's size");
 bool cardkey_owners_id(uint8_t out[CARDKEY_OWNERS_ID_LEN]) {
     memset(out, 0, CARDKEY_OWNERS_ID_LEN);
     return settings_has_owner_secret() &&
-           sdcrypt_owners_id(out, settings()->owner_secret) == SDCRYPT_OK;
+           sdcrypt_owners_id(out, settings_owner_secret()) == SDCRYPT_OK;
 }
 
 bool cardkey_owner_ready(void) {
