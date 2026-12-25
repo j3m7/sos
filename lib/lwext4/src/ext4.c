@@ -2414,6 +2414,23 @@ int ext4_fread(ext4_file *file, void *buf, size_t size, size_t *rcnt)
 
 		/* Do we get an unwritten range? */
 		if (fblock != 0) {
+			/* Added by SOS (lib/lwext4/SOS-CHANGES.md): the blocks
+			 * that follow this one on the device are read with
+			 * it, the request's last, partial one too. */
+			uint32_t more = 0;
+			while (len < size) {
+				ext4_fsblk_t next;
+				r = ext4_fs_get_inode_dblk_idx(
+				    &ref, iblock_idx + more + 1, &next, true);
+				if (r != EOK)
+					goto Finish;
+				if (next != fblock + more + 1)
+					break;
+				more++;
+				len += size - len > block_size ? block_size
+							       : size - len;
+			}
+
 			uint64_t off = fblock * block_size + unalg;
 			r = ext4_block_readbytes(file->mp->fs.bdev, off, u8_buf, len);
 			if (r != EOK)
@@ -2431,7 +2448,7 @@ int ext4_fread(ext4_file *file, void *buf, size_t size, size_t *rcnt)
 		if (rcnt)
 			*rcnt += len;
 
-		iblock_idx++;
+		iblock_idx = (uint32_t)(file->fpos / block_size);
 	}
 
 	while (size >= block_size) {
@@ -2457,7 +2474,27 @@ int ext4_fread(ext4_file *file, void *buf, size_t size, size_t *rcnt)
 			fblock_count++;
 		}
 
-		if (fblock_start) {
+		/* Added by SOS (lib/lwext4/SOS-CHANGES.md): the request's
+		 * last, partial block is read with the run it follows on the
+		 * device. */
+		size_t tail = 0;
+		if (fblock_start && iblock_idx + fblock_count == iblock_last &&
+		    size > (size_t)block_size * fblock_count) {
+			r = ext4_fs_get_inode_dblk_idx(&ref, iblock_last,
+						       &fblock, true);
+			if (r != EOK)
+				goto Finish;
+			if (fblock == fblock_start + fblock_count)
+				tail = size - (size_t)block_size * fblock_count;
+		}
+
+		if (tail) {
+			r = ext4_block_readbytes(
+			    file->mp->fs.bdev, fblock_start * block_size,
+			    u8_buf, block_size * fblock_count + (uint32_t)tail);
+			if (r != EOK)
+				goto Finish;
+		} else if (fblock_start) {
 			r = ext4_blocks_get_direct(file->mp->fs.bdev, u8_buf,
 						   fblock_start, fblock_count);
 			if (r != EOK)
@@ -2467,13 +2504,13 @@ int ext4_fread(ext4_file *file, void *buf, size_t size, size_t *rcnt)
 			memset(u8_buf, 0, block_size * fblock_count);
 		}
 
-		size -= block_size * fblock_count;
-		u8_buf += block_size * fblock_count;
-		file->fpos += block_size * fblock_count;
+		size -= block_size * fblock_count + tail;
+		u8_buf += block_size * fblock_count + tail;
+		file->fpos += block_size * fblock_count + tail;
 		iblock_idx += fblock_count;
 
 		if (rcnt)
-			*rcnt += block_size * fblock_count;
+			*rcnt += block_size * fblock_count + tail;
 	}
 
 	if (size) {
