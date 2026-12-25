@@ -325,9 +325,9 @@ added for the signature, the shape and the trial flag joins it.
 ## 9. Building and flashing over USB
 
 - **`tools/flash.sh`** writes `sos.bin` at the start of flash, over the partition table. For the
-  Plus it writes the table, the image to slot A, and then blanks slot B's first sector, so that the
-  image just flashed is the one that starts. `picotool` must keep reaching a running board
-  (`-f`).
+  Plus it writes the table, the image to slot A, and then blanks slot B's first sector and the
+  copy of a first sector at `0x810000`, so that the image just flashed is the one that starts, and
+  `update back` has nothing older to go to. `picotool` must keep reaching a running board (`-f`).
 - **Moving a board over** is that one USB flash. Settings, host key and root secret stay.
 - **Going back** to firmware from before this: load its `.bin` at the start of flash. That
   overwrites the table, and the stores are still in place.
