@@ -1803,6 +1803,22 @@ TEST(install_keeps_the_part_while_the_old_file_is_open) {
         CHECK(!strcmp(card_data(dest), "newer") && !card_has(part));
         CHECK_EQ(fs_read(&f, got, 3, &n), FS_REVOKED);
         fs_close(&f);
+
+        // So does the file's owner reading it. A writer gives way to nobody: kept again.
+        card_add(part, false, "newest");
+        CHECK_EQ(fs_set_owner(&FS_ROOT, dest, FS_USER.uid, FS_USER.gid), FS_OK);
+        CHECK_EQ(fs_open(&f, &FS_USER, dest, FS_O_READ), FS_OK);
+        CHECK_EQ(install_at(dest, true, &why), FILES_INSTALLED);
+        CHECK(!strcmp(card_data(dest), "newest") && !card_has(part));
+        CHECK_EQ(stat_at(dest).uid, FS_USER.uid);
+        CHECK_EQ(fs_read(&f, got, 3, &n), FS_REVOKED);
+        fs_close(&f);
+        card_add(part, false, "last");
+        CHECK_EQ(fs_open(&f, &FS_ROOT, dest, FS_O_WRITE), FS_OK);
+        CHECK_EQ(install_at(dest, true, &why), FILES_KEPT);
+        CHECK_OUT(said[i]);
+        CHECK(!strcmp(card_data(dest), "newest") && !strcmp(card_data(part), "last"));
+        CHECK_EQ(fs_close(&f), FS_OK);
     }
 }
 
