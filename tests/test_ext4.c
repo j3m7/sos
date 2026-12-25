@@ -1027,6 +1027,98 @@ TEST(a_block_the_cache_gives_back_counts_as_held)
     ext4_mem_reserve_used = false;
 }
 
+// The records' block (ext4_mem_records()): its slots go to requests of the records' size only, one
+// past the last comes from the heap, and each counts as one from the heap would. The block is one
+// allocation, given back once no slot is in use.
+TEST(the_records_come_from_one_block)
+{
+    enum { SIZE = 88, COUNT = 40 };                         // more than one word of the map
+    void *p[COUNT + 1];
+    ext4_mem_stats_t st, st0;
+    size_t heap0 = ramdisk_heap_used;
+    ext4_mem_reset_peak();
+    ext4_mem_stats(&st0);
+    CHECK_EQ(st0.records, 0);
+    ext4_mem_records(SIZE, COUNT);
+    size_t block = ramdisk_heap_used - heap0;
+    CHECK(block >= SIZE * COUNT && block <= SIZE * COUNT + 8);
+    ext4_mem_stats(&st);
+    CHECK_EQ(st.now, st0.now);                              // free slots aren't counted
+
+    uint64_t allocs = ramdisk_allocs;
+    for (int i = 0; i < COUNT; i++) {
+        p[i] = ext4_user_calloc(1, SIZE);
+        CHECK(p[i] != NULL && (uintptr_t)p[i] % 8 == 0);
+        for (int b = 0; b < SIZE; b++)
+            CHECK_EQ(((unsigned char *)p[i])[b], 0);
+        memset(p[i], 0xA0 + i, SIZE);
+    }
+    CHECK_EQ(ramdisk_allocs, allocs);                       // none from the heap
+    ext4_mem_stats(&st);
+    CHECK_EQ(st.now - st0.now, COUNT * (SIZE + EXT4_MEM_HEADER));
+    CHECK_EQ(st.blocks - st0.blocks, COUNT);
+    CHECK_EQ(st.records, COUNT);
+    CHECK_EQ(st.records_over, 0);
+    void *other = ext4_user_malloc(SIZE - 8);               // another size: the heap
+    CHECK(other != NULL);
+    CHECK_EQ(ramdisk_allocs, allocs + 1);
+    ext4_user_free(other);
+    p[COUNT] = ext4_user_malloc(SIZE);                      // no slot left: the heap
+    CHECK(p[COUNT] != NULL);
+    CHECK_EQ(ramdisk_allocs, allocs + 2);
+    ext4_mem_stats(&st);
+    CHECK_EQ(st.records, COUNT);
+    CHECK_EQ(st.records_over, 1);
+    ramdisk_alloc_fail_at = ramdisk_allocs + 1;             // nor room there: refused
+    CHECK(ext4_user_malloc(SIZE) == NULL);
+    ramdisk_alloc_fail_at = 0;
+    ramdisk_heap = ramdisk_heap_used + 1;                   // no room for good, but the cache gives
+    clean_block = p[7];                                     // one back: its slot serves
+    ext4_mem_reclaim = give_clean_block;
+    void *slot = p[7];
+    p[7] = ext4_user_malloc(SIZE);
+    CHECK(p[7] == slot);
+    memset(p[7], 0xA0 + 7, SIZE);
+    ext4_mem_reclaim = NULL;
+    ramdisk_heap = 0;
+    ext4_mem_stats(&st);
+    CHECK_EQ(st.records, COUNT);
+    CHECK_EQ(st.records_over, 1);
+    for (int i = 0; i < COUNT; i++)
+        for (int b = 0; b < SIZE; b++)
+            CHECK_EQ(((unsigned char *)p[i])[b], 0xA0 + i); // no two share a byte
+
+    ext4_user_free(p[35]);                                  // one given back is the next one out
+    void *again = ext4_user_malloc(SIZE);
+    CHECK(again == p[35]);
+    memset(again, 0x5A, SIZE);
+    p[35] = ext4_user_realloc(again, 2 * SIZE);             // out of the block, its bytes kept
+    CHECK(p[35] != NULL && ((unsigned char *)p[35])[SIZE - 1] == 0x5A);
+    ext4_mem_stats(&st);
+    CHECK_EQ(st.records, COUNT - 1);
+
+    ext4_mem_records_end();                                 // in use: it stays,
+    ext4_mem_records(SIZE, COUNT);                          // and serves the next mount
+    CHECK_EQ(ramdisk_heap_used - heap0, block + (SIZE + 8) + (2 * SIZE + 8));
+    for (int i = 0; i <= COUNT; i++)
+        ext4_user_free(p[i]);
+    ext4_mem_stats(&st);
+    CHECK_EQ(st.now, st0.now);
+    CHECK_EQ(st.blocks, st0.blocks);
+    CHECK_EQ(st.records, 0);
+    ext4_mem_records_end();
+    CHECK_EQ(ramdisk_heap_used, heap0);
+
+    ramdisk_alloc_fail_at = ramdisk_allocs + 1;             // no room for the block: none, and
+    ext4_mem_records(SIZE, COUNT);                          // every record is the heap's
+    ramdisk_alloc_fail_at = 0;
+    CHECK_EQ(ramdisk_heap_used, heap0);
+    p[0] = ext4_user_malloc(SIZE);
+    CHECK(p[0] != NULL);
+    ext4_user_free(p[0]);
+    CHECK_EQ(ramdisk_heap_used, heap0);
+}
+
 // The board's per-block count against the PSRAM pool (#1372 review), in figures: whole blocks of
 // ext4_mem_big plus the header, after the caller's share and the slack, only if a free run holds
 // one block and the slack.
@@ -1074,5 +1166,6 @@ TEST_MAIN(
     RUN(the_growth_is_the_budgets_room_split_by_kind);
     RUN(a_block_the_cache_gives_back_serves_the_request);
     RUN(a_block_the_cache_gives_back_counts_as_held);
+    RUN(the_records_come_from_one_block);
     RUN(the_pool_takes_whole_blocks);
 )

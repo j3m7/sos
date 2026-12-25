@@ -258,7 +258,8 @@ An image with a card gives `fs_init()` the ext4 backend; one with no carrier has
   - A buffer in PSRAM goes through SRAM in the layer (`files/bounce.h`).
 - **`ext4_mem_board.c`:** lwext4's allocator on the SOS heap under its own tag, `ext4` in `mem`
   (`HEAP_EXT4`; block-sized blocks `HEAP_BULK`, from the heap's reserve only when nothing else is
-  left), and its asserts on SOS's fatal path.
+  left), and its asserts on SOS's fatal path. The records of the cache's blocks share one block
+  from the mount on (`ext4_mem_records()` in `ext4_mem.c`; ext4.md §5.4).
 
 ## `fs_mem.c`: the backend in memory (host tests only)
 

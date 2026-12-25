@@ -617,6 +617,8 @@ static fs_err_t op_replace(void) {
     return fs_rename(&FS_USER, "/f", "/long", FS_RENAME_REPLACE);
 }
 
+#define RECORDS_BLOCK (8 + 8 * sizeof(struct ext4_buf))   // 8 slots and their map
+
 static const op_t ops[] = {
     { "create and write 64 KB", prep_files, op_create },
     { "mkdir", prep_files, op_mkdir },
@@ -636,8 +638,12 @@ static const op_t ops[] = {
 // Every allocation of each call above failed in turn (decision 32's sweep, through the layer).
 // None leaves the card read-only (#1662): the call says FS_NOMEM, or got by, and the card is
 // writable and clean.
+// Without the block for the cache's records (ext4_mem_records()), so that each record's
+// allocation is one of those failed.
 TEST(allocation_failures) {
     unsigned cases = 0, read_only = 0;
+    setup();
+    ramdisk_refuse = RECORDS_BLOCK;
     for (size_t i = 0; i < sizeof ops / sizeof ops[0]; i++) {
         setup();
         ops[i].prep();
@@ -646,6 +652,9 @@ TEST(allocation_failures) {
         uint64_t allocs = ramdisk_allocs - before;
         for (uint64_t k = 1; k <= allocs; k++) {
             setup();
+            ext4_mem_stats_t m;
+            ext4_mem_stats(&m);
+            CHECK_EQ(m.record_slots, 0);
             ops[i].prep();
             ramdisk_alloc_fail_at = ramdisk_allocs + k;
             fs_err_t err = ops[i].run();
@@ -661,6 +670,7 @@ TEST(allocation_failures) {
             CHECK_EQ(fsck(), 0);
         }
     }
+    ramdisk_refuse = 0;
     printf("  allocation failures: %u cases\n", cases);
     CHECK_EQ(read_only, 0u);            // what a call may take is held from its start (#1662)
 }
@@ -1759,6 +1769,37 @@ TEST(each_kind_of_call_fits_its_reserve) {
 }
 
 // --- the volume -----------------------------------------------------------------------------
+
+// The mount takes the block for the cache's records, the unmount gives it back; so does a mount
+// that fails after it was taken.
+TEST(the_records_block_lives_with_the_mount) {
+    setup();
+    ext4_mem_stats_t m;
+    ext4_mem_stats(&m);
+    CHECK_EQ(m.record_slots, 8);
+    CHECK(m.records > 0);
+    fs_unmount();
+    ext4_mem_stats(&m);
+    CHECK_EQ(m.record_slots, 0);
+    CHECK_EQ(m.records, 0);
+    // A budget with room for fewer blocks than the threshold: no more slots than that.
+    ext4_mem_set_budget(6 * 4096);
+    fs_why_t why = { 0 };
+    const char *kind = "", *refusal = "";
+    CHECK_EQ(fs_mount(&why, &kind, &refusal), FS_MOUNTED);
+    ext4_mem_stats(&m);
+    CHECK_EQ(m.record_slots, 6);
+    fs_unmount();
+    ext4_mem_set_budget(0);
+    ramdisk_alloc_fail_at = ramdisk_allocs + 2;     // the first after the records' block
+    CHECK_EQ(fs_mount(&why, &kind, &refusal), FS_MOUNT_FAILED);
+    CHECK_EQ(why.code, ENOMEM);
+    ramdisk_alloc_fail_at = 0;
+    ext4_mem_stats(&m);
+    CHECK_EQ(m.record_slots, 0);
+    CHECK_EQ(m.now, 0);
+    ext4_mem_set_budget(0);
+}
 
 TEST(volume_calls) {
     setup();
@@ -6283,6 +6324,7 @@ TEST_MAIN(
     RUN(reserve_covers_a_transaction);
     RUN(each_kind_of_call_fits_its_reserve);
     RUN(volume_calls);
+    RUN(the_records_block_lives_with_the_mount);
     RUN(volume_refusals);
     RUN(mount_info_says_what_the_mount_found);
     RUN(a_new_format_forgets_the_old_journal);

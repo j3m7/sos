@@ -35,6 +35,10 @@ typedef struct {
     size_t budget;          // 0: none
     size_t small_high;      // the most small blocks (`now` less `big_now`) held at once since
                             //   boot: not reset by ext4_mem_reset_peak() (ext4_mem_growth())
+    uint32_t record_slots;  // slots in the records' block (ext4_mem_records()); 0: no block
+    uint32_t records;       // of those, in use
+    uint32_t records_peak;  // the most since ext4_mem_reset_peak()
+    uint32_t records_over;  // records that went to the backend since then: every slot was in use
 } ext4_mem_stats_t;
 
 // The size from which a block counts as big, and from which the board puts it in HEAP_BULK:
@@ -65,6 +69,18 @@ extern bool ext4_mem_admitted;
 // ext4_mem_stats() until lwext4 has it.
 bool ext4_mem_hold(size_t need);
 void ext4_mem_hold_end(void);
+
+// One block for `count` of the records lwext4 keeps for each block in its cache (struct ext4_buf,
+// `size` bytes), taken from the backend at mount. A record is made anew whenever a block comes into
+// the cache; one at a time they ended up all over SRAM under load and split its free space
+// (docs/design/ext4.md §5.4). With every slot in use, or no room for the block, a record is
+// allocated as anything else is. A record in a slot counts as one from the backend does, its header
+// included, so the budget means the same; the block's free slots are in no count of
+// ext4_mem_stats_t, and ext4_mem_growth() counts them as memory still to be taken, which errs on
+// the safe side. ext4_mem_records_end() gives the block back, at unmount; while a slot is
+// still in use it stays, and the next mount goes on with it.
+void ext4_mem_records(size_t size, unsigned count);
+void ext4_mem_records_end(void);
 
 void ext4_mem_set_budget(size_t bytes);     // 0: no budget
 void ext4_mem_reset_peak(void);             // peaks to what is held now, counters to 0
