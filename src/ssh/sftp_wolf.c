@@ -310,6 +310,22 @@ static int SFTP_GetAttributes_Handle(WOLFSSH *ssh, WFD fd, char *name, WS_SFTP_F
     ((t) == DYNTYPE_BUFFER ? WOLFSSH_SFTP_BUFFER_MALLOC((s), (h)) : XMALLOC((s), (h), (t)))
 #endif
 
+// A request's path: up to 511 bytes (#1427), the longest the file layer takes. wolfSSH's limit
+// (WOLFSSH_MAX_FILENAME, 256 in wolfssh/ssh.h) sizes two things: the path arrays of wolfsftp.c's
+// request handlers, on the stack while a request is served, and in wolfssh/internal.h the two
+// names of an SFTP_OFST, three of which are in every session's WOLFSSH (its client's resumed
+// transfers; SOS's server never uses them). Raised in config/user_settings.h it would grow both,
+// and every SSH session, shells too, by 1,536 bytes. Raised here, after wolfSSH's headers and
+// before wolfsftp.c, it grows the handlers' arrays alone and a session keeps its size. The one
+// place in wolfsftp.c that fills an SFTP_OFST checks against the field's own size
+// (src/ssh/patches/wolfsftp-long-paths.patch).
+_Static_assert(sizeof(((SFTP_OFST *)0)->from) == 256 && sizeof(((SFTP_OFST *)0)->to) == 256,
+               "SFTP_OFST's names are wolfSSH's size: a session doesn't grow");
+_Static_assert(WOLFSSH_MAX_FILENAME == 256,
+               "wolfSSH's own limit, not one from config/user_settings.h: see the comment above");
+#undef WOLFSSH_MAX_FILENAME
+#define WOLFSSH_MAX_FILENAME 512
+
 // wolfSSH's src/wolfsftp.c with SOS's patches, made in the build directory (SOS_WOLFSFTP_C, set
 // by cmake/wolfssh_patch.cmake).
 #include SOS_WOLFSFTP_C

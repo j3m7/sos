@@ -540,9 +540,15 @@ int ext4_block_readbytes(struct ext4_blockdev *bdev, uint64_t off, void *buf,
 				    ? len
 				    : (bdev->bdif->ph_bsize - unalg);
 
-		r = ext4_bdif_bread(bdev, bdev->bdif->ph_bbuf, block_idx, 1);
-		if (r != EOK)
-			return r;
+		/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): not read again
+		 * if ph_bbuf holds it, as it does where a file read piece by
+		 * piece goes on. */
+		if (!ext4_bdif_held(bdev, block_idx)) {
+			r = ext4_bdif_bread(bdev, bdev->bdif->ph_bbuf,
+					    block_idx, 1);
+			if (r != EOK)
+				return r;
+		}
 
 		memcpy(p, bdev->bdif->ph_bbuf + unalg, rlen);
 
@@ -567,9 +573,12 @@ int ext4_block_readbytes(struct ext4_blockdev *bdev, uint64_t off, void *buf,
 
 	/*Rest of the data*/
 	if (len) {
-		r = ext4_bdif_bread(bdev, bdev->bdif->ph_bbuf, block_idx, 1);
-		if (r != EOK)
-			return r;
+		if (!ext4_bdif_held(bdev, block_idx)) {
+			r = ext4_bdif_bread(bdev, bdev->bdif->ph_bbuf,
+					    block_idx, 1);
+			if (r != EOK)
+				return r;
+		}
 
 		memcpy(p, bdev->bdif->ph_bbuf, len);
 	}

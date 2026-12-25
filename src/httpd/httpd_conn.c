@@ -15,6 +15,7 @@ enum {
     S_FIND,                             // looking for the file
     S_ANSWER,                           // the response's head to send, a refusal's body with it
     S_BODY,                             // the file's bytes
+    S_LIST,                             // or the page that lists a directory
     S_FINISH,                           // all written: end our side
     S_LINGER,                           // the client's turn to close
 };
@@ -53,6 +54,7 @@ void httpd_conn_start(httpd_conn_t *c, const httpd_io_t *io, void *arg, http_req
         http_req_init(req);
     if (file) {
         file->open = false;
+        file->list = NULL;
         file->step = 0;
     }
 }
@@ -79,7 +81,7 @@ static void answer(httpd_conn_t *c, httpd_env_t *env, int status, uint64_t now) 
     c->since = now;                     // the stall's clock from here on
     c->acked = c->io->acked(c->arg);
     c->total_at = now + HTTPD_TOTAL_US;
-    if (status == 200)
+    if (status == 200 && !c->file->list)
         c->total_at += c->file->size / HTTPD_RATE * 1000000u;
     env->stats->requests++;
     if (status < 300)
@@ -165,6 +167,7 @@ static __attribute__((noinline)) bool find(httpd_conn_t *c, httpd_env_t *env, ui
             env->again = true;
             return false;
         case HTTPD_FILE_OK:
+        case HTTPD_FILE_LIST:
             status = 200;
             break;
         case HTTPD_FILE_DIR:
@@ -203,17 +206,21 @@ static __attribute__((noinline)) size_t build(const httpd_conn_t *c, httpd_env_t
                  env->hostname);
     else if (c->status != 200)
         snprintf(body, sizeof(body), "%u %s\n", c->status, reason(c->status));
-    const bool file = c->status == 200;
+    const bool list = c->status == 200 && c->file->list, file = c->status == 200 && !list;
     const size_t plain = file ? httpd_file_plain(c->file) : 0;
     const char *type = file ? httpd_file_type(env->conf, c->file->path, plain)
-                            : "text/plain; charset=utf-8";
-    unsigned long long length = c->status == 200 ? (unsigned long long)c->file->size : strlen(body);
+                       : list ? "text/html; charset=utf-8" : "text/plain; charset=utf-8";
+    // A list's length isn't known yet: it ends with the connection.
+    char length[48] = "";
+    if (!list)
+        snprintf(length, sizeof(length), "Content-Length: %llu\r\n",
+                 file ? (unsigned long long)c->file->size : (unsigned long long)strlen(body));
     int w = snprintf(out, cap,
-                     "HTTP/1.1 %u %s\r\nContent-Type: %s\r\nContent-Length: %llu\r\n"
+                     "HTTP/1.1 %u %s\r\nContent-Type: %s\r\n%s"
                      "Connection: close\r\nX-Content-Type-Options: nosniff\r\n%s%s%s%s%s",
                      c->status, reason(c->status), type, length,
-                     file && httpd_file_is_json(c->file->path, plain) &&
-                             !httpd_conf_has_header(env->conf, c->file->path, plain, "cache-control")
+                     list || (file && httpd_file_is_json(c->file->path, plain) &&
+                              !httpd_conf_has_header(env->conf, c->file->path, plain, "cache-control"))
                          ? "Cache-Control: no-cache\r\n" : "",
                      file && env->conf->gzip ? "Vary: Accept-Encoding\r\n" : "",
                      file && c->file->gz ? "Content-Encoding: gzip\r\n" : "",
@@ -246,9 +253,9 @@ static __attribute__((noinline)) size_t build(const httpd_conn_t *c, httpd_env_t
     return n + 2 + b;
 }
 
-// Write n bytes from the chunk, once room() has said it can be.
-static bool put(httpd_conn_t *c, httpd_env_t *env, size_t n, uint64_t now) {
-    c->failing = !c->io->write(c->arg, env->chunk, n);
+// Write n bytes, once room() has said it can be.
+static bool put(httpd_conn_t *c, httpd_env_t *env, const void *from, size_t n, uint64_t now) {
+    c->failing = !c->io->write(c->arg, from, n);
     if (c->failing)
         due(env, now + HTTPD_AGAIN_US);
     return !c->failing;
@@ -265,9 +272,14 @@ static bool send_head(httpd_conn_t *c, httpd_env_t *env, uint64_t now) {
         due(env, now + HTTPD_AGAIN_US);
         return false;
     }
-    if (!put(c, env, n, now))
+    if (!put(c, env, env->chunk, n, now))
         return false;
-    c->state = c->status == 200 && !c->head && c->file->size ? S_BODY : S_FINISH;
+    if (c->status != 200 || c->head)
+        c->state = S_FINISH;
+    else
+        c->state = c->file->list ? S_LIST : c->file->size ? S_BODY : S_FINISH;
+    if (c->state == S_FINISH && c->file)
+        httpd_file_close(c->file);      // a list was opened for a HEAD too
     return true;
 }
 
@@ -294,7 +306,7 @@ static bool send_body(httpd_conn_t *c, httpd_env_t *env, uint64_t now, bool *gon
         return false;
     }
     c->trying = false;
-    if (!put(c, env, got, now))
+    if (!put(c, env, env->chunk, got, now))
         return false;
     c->at += got;
     env->stats->bytes += got;
@@ -303,6 +315,35 @@ static bool send_body(httpd_conn_t *c, httpd_env_t *env, uint64_t now, bool *gon
     else
         env->again = true;              // the next chunk is another pass's
     return c->state == S_FINISH;
+}
+
+// The next piece of a directory's page: sent once it fills a segment or is the last, or made. False as
+// for send_body().
+static bool send_list(httpd_conn_t *c, httpd_env_t *env, uint64_t now, bool *gone) {
+    httpd_list_t *l = c->file->list;
+    if (l->len < HTTPD_LIST_SEND && !l->ended) {
+        if (!take_card(env))
+            return false;
+        *gone = httpd_list_read(l, env->clock) != FS_OK;    // a reset, so that the browser sees it is cut
+        env->again = true;
+        return !*gone;
+    }
+    size_t n = c->io->room(c->arg, l->len);
+    if (!n) {
+        c->failing = false;
+        due(env, now + HTTPD_AGAIN_US);
+        return false;
+    }
+    if (!put(c, env, l->buf, n, now))
+        return false;
+    httpd_list_sent(l, n);
+    env->stats->bytes += n;
+    c->total_at += (uint64_t)n * 1000000u / HTTPD_RATE;
+    if (l->ended && !l->len) {
+        httpd_file_close(c->file);
+        c->state = S_FINISH;
+    }
+    return true;
 }
 
 // The limits on sending: false once one has run out. The stall's clock runs while the client owes
@@ -353,6 +394,9 @@ bool httpd_conn_step(httpd_conn_t *c, httpd_env_t *env, uint64_t now) {
             break;
         case S_BODY:
             more = send_body(c, env, now, &gone);
+            break;
+        case S_LIST:
+            more = send_list(c, env, now, &gone);
             break;
         case S_FINISH:
             more = c->io->finish(c->arg);

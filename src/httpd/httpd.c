@@ -238,6 +238,7 @@ void httpd_poll(void) {
         .chunk = chunk,
         .chunk_size = CHUNK_SIZE,
         .stats = &stats,
+        .clock = time_us_64,
         .card = true,                   // one use of the card in a pass: SSH and the console wait
         .due = UINT64_MAX,
     };

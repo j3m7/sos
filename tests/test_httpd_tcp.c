@@ -715,6 +715,40 @@ TEST(the_rules_file) {
 
 // Two at once: the third waits for a place. With more again, or fewer while more are open, nobody
 // is cut off.
+// A list over the real lwIP: whole, ended by our side's FIN, and its memory back; also when the
+// server is stopped in the middle.
+TEST(a_listing) {
+    begin();
+    rules_file("listings on\n");
+    CHECK(httpd_reload() == NULL);
+    char path[80];
+    for (int i = 0; i < 60; i++) {
+        snprintf(path, sizeof(path), "/home/alice/public_html/plots/file-%02d.txt", i);
+        card_file(path, "x", ALICE_UID, 0644);
+    }
+    client_t *c = dial(0, 1460, 65535);
+    say(c, "GET /~alice/plots/ HTTP/1.1\r\nHost: sos\r\n\r\n");
+    passes(200);
+    int n = 0;
+    for (const char *s = c->data; (s = strstr(s, "<tr>")) != NULL; s++)
+        n++;
+    CHECK_EQ(n, 61);
+    CHECK(strstr(c->data, "</html>\n") && c->fin && !c->rst);
+    hang_up(c);
+    passes(3);
+    CHECK_EQ(blocks, 1);                                // the rules
+    CHECK(mem_most - mem_base <= SEND_MEM);
+    c = dial(1, 1460, 65535);
+    say(c, "GET /~alice/plots/ HTTP/1.1\r\nHost: sos\r\n\r\n");
+    for (int i = 0; i < 50 && !c->len; i++)
+        passes(1);
+    CHECK(c->len > 0 && !c->fin && blocks > 3);
+    httpd_stop();
+    CHECK(c->rst && !c->fin);                           // so the browser sees that it is cut
+    CHECK_EQ(blocks, 0);
+    end();
+}
+
 TEST(fewer_connections) {
     begin();
     rules_file("connections 2\n");
@@ -810,6 +844,7 @@ TEST_MAIN(
     RUN(stopping);
     RUN(at_boot);
     RUN(the_rules_file);
+    RUN(a_listing);
     RUN(fewer_connections);
     RUN(the_card_comes_later);
 )

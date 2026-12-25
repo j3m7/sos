@@ -25,8 +25,11 @@ function(sos_patch_copy in out sha sha_file out_var)
     set(step 0)
     foreach(p IN LISTS patches)
         math(EXPR step "${step} + 1")
+        # -F0: a hunk applies only where every line of its context is as the patch has it (it
+        # may sit at other line numbers). patch's default lets two context lines differ, and
+        # with --quiet says nothing of it.
         execute_process(
-            COMMAND ${SOS_PATCH_PROGRAM} --quiet --batch --no-backup-if-mismatch
+            COMMAND ${SOS_PATCH_PROGRAM} --quiet --batch --no-backup-if-mismatch -F0
                     -o ${out}.${step} ${from} ${p}
             RESULT_VARIABLE rc)
         if (NOT rc EQUAL 0)

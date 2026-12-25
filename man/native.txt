@@ -1,5 +1,5 @@
 NAME
-    native - run compiled C programs on the second core (test builds)
+    native - run compiled C programs on the second core (Pico Plus 2 W)
 
 SYNOPSIS
     native [-m <size>] <file> [<arg>...]
@@ -7,8 +7,8 @@ SYNOPSIS
     <command> | native <file> [<arg>...]
 
 DESCRIPTION
-    Only in a Pico Plus 2 W image built with SOS_FEATURE_NATIVE; other
-    images say that 'native' is an unknown command.
+    Only on a Pico Plus 2 W with a card, unless its image was built without
+    (SOS_FEATURE_NATIVE); others say that 'native' is an unknown command.
 
     Runs a program compiled for the board on core 1, in a memory of its own.
     The processor keeps it there: a program that reads or writes outside it,

@@ -585,7 +585,7 @@ static void show(void) {
     case LR_HTTP_READ: say("HTTP_READ"); break;
     case LR_HTTP_CLOSE: say("HTTP_CLOSE"); break;
     case LR_STDIN: say("STDIN %" PRIu32, script_req.offset); break;
-    case LR_INPUT: say("INPUT "); bytes(text, strlen(text)); break;
+    case LR_INPUT: say("INPUT%s ", script_req.arg ? " here" : ""); bytes(text, strlen(text)); break;
     case LR_SCREEN:
         say("SCREEN %" PRIu32, script_req.offset);
         if (script_req.offset == SCRIPT_SCREEN_KEY)
