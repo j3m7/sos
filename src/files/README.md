@@ -499,8 +499,9 @@ includes, no SOS warnings).
   dated a directory again afterwards, ext4.md decision 21). The directories to date at the end
   are in a pool in the job (`EXTRACT_DATES_POOL`, 4,352 bytes: 12 bytes and the path below the
   target for each; one that doesn't fit is dated as it is made). A stop finishes the first
-  `EXTRACT_STOP_DIRS` (16) of them in its one pass and leaves the others private
-  (`stop_dirs()`, #1748). An entry whose date the parser
+  `EXTRACT_STOP_DIRS` (16) of them in its one pass and leaves the others as they were made,
+  or with the entry's mode where that allows less (`stop_dirs()`, #1748; a record's `DIR_OPEN`
+  marks a directory made on the way to an entry, 0755). An entry whose date the parser
   can't read keeps the extraction's, said once an archive (#1330). `tests/test_tar.c` tests it
   through `tar x`.
 - **`tar t`/`tar x` from a pipe** ([binary-pipes.md](../../docs/design/binary-pipes.md) phase 3;

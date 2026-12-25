@@ -538,21 +538,34 @@ continues.
   with about 25 directories waiting, 11 deep). The pass therefore does for the waiting
   directories what it could do when the list held 16: the first `EXTRACT_STOP_DIRS` (16) of
   them, in the archive's order, get their date and mode, two calls each
-  (`stop_dirs()`). The others stay as they were made: private (0700), with the time of
-  extraction. That gives group and others nothing the archive's mode wouldn't. Only a mode that
-  takes a right from the owner (not `rwx`: 0500, 0000) is still set, in one call and without the
-  date, as private the directory would be more open than the archive has it. The order is the
-  pool's, parents before what is in them, as the old list had them: an archive with up to 16
-  directories waiting ends as it always did, and what is left is never more open than asked,
+  (`stop_dirs()`). The others keep the time of extraction, and the mode they were made with
+  wherever that has no bit the entry's mode lacks. One its own entry made is private (0700):
+  it stays so unless the entry's mode lacks one of the owner's three (0500, 0000). One made on
+  the way to an entry in it (`make_parents()`), whose own entry came later, is made as any
+  directory, 0755 (`FS_MODE_DIR`); its record says so (`DIR_OPEN`), and it stays 0755 only when
+  the entry's mode has all of that. Where the entry's mode lacks a bit, the directory gets the
+  entry's mode, in one call and without the date. So no directory is left with a bit that its
+  entry's mode doesn't have. The order is the pool's, which is the
+  archive's, as the old list had it: an archive with up to 16
+  directories waiting ends as it always did, and the rule above holds
   whichever sixteen are finished. The log has one line when any were left (`<cmd>: stopped: <n>
-  directories keep the time of extraction; they stay private, or have the archive's mode where
-  it is narrower`); the terminal has the summary and `stopped: <why>`. That is so too for a
+  directories keep the time of extraction; they stay as they were made, or have the archive's
+  mode where it is narrower`); the terminal has the summary and `stopped: <why>`. That is so too for a
   stop while the directories are being dated after the last entry, when more than 16 still
   wait; with 16 or fewer the stop finishes them and the run ends as a clean one. The entry
   under way costs that pass a fixed few calls more: its temporary deleted, or its directory
   finished. A later run doesn't repair such a directory (one that is there is only narrowed):
-  `chmod`, or remove it and extract again. An archive of many directories with owner-narrowed
-  modes is the one case that still makes a call for each.
+  `chmod`, or remove it and extract again. The cost that remains: one call for each directory
+  past the 16 whose mode is set, so an archive of many directories with owner-narrowed modes,
+  or of many made on the way whose entries allow less than 0755, still makes a call for each.
+- *A directory made on the way and its entry's mode (#1748).* The mark in the record also
+  decides at a clean end: `dir_finish()` leaves out a mode the directory was made with, which
+  is 0755 for one made on the way and 0700 for the others, so an entry of 0700 for one made
+  on the way is set (it stayed 0755). With no room in the pool, a directory that was there
+  when its entry came (made on the way, or by an earlier entry of its own that found no room
+  either) gets the entry's bits with the owner's three at once, always: 0700 for an entry of
+  0500 or 0700 (it stayed 0755), since entries may still come into it. One its entry makes
+  then stays private, as before.
 
 ### 6.6 Listing (`tf`)
 
