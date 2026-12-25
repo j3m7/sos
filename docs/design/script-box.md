@@ -11,15 +11,16 @@ programs), and replaces lua-arena.md §5.5's write guard.
 Each has a recommendation; none is taken.
 
 1. **Is it the only way a script runs on the Plus 2 W?** Recommended: yes, for Lua and Python,
-   in every build, once step 4 of §10 has run quiet; release builds get no switch back to the
-   privileged way, since a switch is a way out. Test builds keep one, to time both ways.
+   in every build, once step 5 of §10 is in and the test builds have run quiet. Release builds
+   get no switch back to the privileged way, since a switch is a way out. Test builds keep
+   one, to time both ways.
 2. **The start costs 0.1 s for each MB of arena**, because the memory is cleared before the
    script gets it (§6): 0.19 s more at the default of 2 MB, 1 ms with `-s`. Recommended: accept
    it for the first build. A script that wants a quick start asks for a small arena. Clearing
    memory only as it is first used would make the cost follow use; it is not designed here (§6).
 3. **The stack.** Core 1's 32 KB must also hold the privileged side now. Recommended: the script
    keeps its 32 KB and the block grows by the privileged part, 2 to 4 KB of heap while a script
-   runs (the size is measured in step 2). The other way, 28 KB for the script, is what the
+   runs (the size is measured in step 3). The other way, 28 KB for the script, is what the
    prototype ran, and it would need Lua's nesting limit of 20 checked again.
 4. **The double coprocessor stays open to scripts.** Recommended: yes (§5). It is 2 to 7 times
    faster than doubles in software, and the rule it needs is small.
@@ -87,24 +88,69 @@ The regions are a list of what is allowed. An address in none of them faults.
 
 Six of the eight regions, five for an SRAM script. Nothing is both writable and executable.
 
-**What the runner does for a script** is three supervisor calls: end, the clock, sleep until a
-time. They are a table of the script kinds' own, beside native programs' table: the same entry,
-the same checks of the frame, and the runner picks the table by the kind. Their numbers need not
-be permanent, since the interpreter and the firmware are one image. The clock and the sleep get
-one wrapper for both interpreters (`script_now_us()` and the wait in `script_core1.h`); nothing
-else on a script's path reads a peripheral. Requests to core 0 stay as they are, a mailbox in
-region 2 that core 0 reads (§8): they are not calls.
-
-**The tick must reach the interpreter unprivileged.** Today the tick's handler calls
-`lua_sethook()` on the running state. That function follows pointers kept in the script's
-memory and writes where they point, so it can't run in a handler once the script is not
-trusted. The handler instead makes the script run a function of its own next: it puts a frame
-on the script's stack, checked as every frame is, and a fourth call returns to where the script
-was. Python needs nothing: its interpreter polls a flag.
+**What the runner does for a script** is four supervisor calls: end, the clock, sleep until a
+time, and the return from the tick's function (§3.1). They are a table of the script kinds'
+own, beside native programs' table: the same entry, the same checks of the frame, and the
+runner picks the table by the kind. Their numbers need not be permanent, since the interpreter
+and the firmware are one image. The clock and the sleep get one wrapper for both interpreters
+(`script_now_us()` and the wait in `script_core1.h`); nothing else on a script's path reads a
+peripheral. Requests to core 0 stay as they are, a mailbox in region 2 that core 0 reads (§8):
+they are not calls.
 
 **What privileged code on core 1 trusts** is out of the script's reach: the switch's own
 variables and the saved registers go into a linker section that is in no region
-(`.core1_priv`), which privileged code writes through the default map.
+(`.core1_priv`), which privileged code writes through the default map. Regions 0 and 1 are
+read-only for the runner too, as a native program's code is: only core 0 writes what lies in
+region 1.
+
+**Region 2 has a part of the runner's**, which a native program can't reach and a script can.
+Each item either moves or stops being believed:
+
+| The runner's static | What happens to it |
+|---|---|
+| the tick's record (`core1_tick.c`), from which the handler sets the alarm | moves to `.core1_priv`; the sleep is a call |
+| the heartbeat and what the task waits for (`core1_pulse`) | stays writable, since the interpreter writes it. Core 0 believes "waiting for a line" only while it has a line open for that script itself, and nothing a script writes holds back the limit of 60 s for a stop |
+| the record a panic leaves before it traps (`fault.c`) | stays writable. Core 0 prints one of its words as a number and follows the other only if it points into the image, as today |
+| the wake bits (`loopwake.c`) | stay writable: a false wake costs one pass of the main loop |
+| the error number for Python's maths (`lua_fp.c`) | stays writable: the script's own |
+
+**Where the code being the image makes a difference** to native.md §4:
+
+- A script can jump to any instruction of the image, the switch's own `svc` and its write of
+  the privilege bit included. The first counts as a call of the script's, because the handler
+  decides by the exception's return value alone, never by a number or an address; the second
+  does nothing without privilege. That rule of the handler's is why this is safe, and it stays.
+- Nothing left over means region 2 as well, the runner's part included, and the registers:
+  all of them start at zero, the floating point unit's too.
+- The check of the security attribution on core 1 moves to `src/core` with the chip check.
+
+### 3.1 The tick
+
+Today the tick's handler calls `lua_sethook()` on the running state. That function follows
+pointers kept in the script's memory and writes where they point, so it can't run in a handler
+once the script is not trusted. The handler instead makes the script run that function itself,
+next, and a call returns to where the script was. Python needs none of it: its interpreter
+polls a flag.
+
+1. **Only when the tick interrupted the script itself**: the handler's own return value says
+   thread mode on the process stack. A tick that hits the runner while it serves a call, or
+   the switch between the two stacks, only leaves a note, and the runner acts on it before it
+   enters the script again. The handler needs that return value, so the script kinds get a
+   small entry in assembly.
+2. **The new frame goes on the script's stack part and nowhere else.** The stack pointer is
+   the script's to set, and it may point at the arena or at region 2. The frame check is
+   against the stack part alone, and for room above the stack's limit; if either fails, this
+   tick is skipped. A fault of the handler there would be the firmware's and reset the chip.
+3. **What was interrupted is kept by the privileged side**: the old stack pointer and return
+   value in `.core1_priv`, never on the script's stack. The interrupted frame may hold
+   floating point registers and the new one doesn't, so the handler returns with a return
+   value of its own.
+4. **The interrupted frame is in memory the script can write while its function runs.** It is
+   checked again before the return to it, as native's runner checks after each call, so that
+   a changed status word can't fault inside the return.
+5. **One at a time.** A second tick meanwhile only leaves the note. The return call with
+   nothing to return to ends the script.
+6. **The new frame's status word** has the Thumb bit and nothing else.
 
 ## 4. Reads of the firmware's memory
 
@@ -125,8 +171,8 @@ variables and the saved registers go into a linker section that is in no region
   outside it, and the stores are read through the flash's untranslated address, which is in no
   region either. The boot ROM is closed.
 - **Peripherals, the processor's own registers, the other core's registers:** no region.
-- **The script's own memory** holds nothing left over: the runner clears the arena, the block
-  and the stack part before the start (§6).
+- **The script's own memory** holds nothing left over: the arena, the block, the stack part and
+  all of region 2 are cleared before the start (§6), and the registers start at zero.
 
 A script may run any code of the image, with its own rights: firmware code called that way
 faults at its first touch of anything outside the regions.
@@ -166,7 +212,7 @@ for them later.
   so the pool would have to be given in pieces; Python's heap is not looked at. A later step if
   wanted.
 - **Core 1 is reset after every script**, not 30 s after the last. The start after it costs
-  nothing that could be measured (`-s` above). Its stack is freed at once.
+  nothing that could be measured; that was measured for `-s` only. Its stack is freed at once.
 - **The stack:** decision 3.
 - **Speed:** a clock read costs 1.8 µs more. Nothing else moved.
 - **Nothing else** is meant to change: the same `sos` functions, the same limits on memory,
@@ -180,8 +226,10 @@ for them later.
 - **`box_switch_init()` gets a parameter**, whether the double coprocessor is open to what
   runs; closed for native programs.
 - **Every kind with a box has a plan** (`core1_kind_t.plan`), and a script kind's plan is §3's
-  table. A kind with a plan has core 1 reset after every task, as today.
-- **What goes from the write guard** (lua-arena.md §5.5), once step 4 is in: the read-only
+  table. A kind with a plan has core 1 reset after every task, as today. The reset is what
+  makes floating point registers saved late harmless, so it is not there to be dropped later
+  for a quicker start.
+- **What goes from the write guard** (lua-arena.md §5.5), with step 5: the read-only
   regions around the stack, the block and the arena; the form of the region table that says
   "everything read-only but these"; the cover of PSRAM's uncached address; and `.boxed`, whose
   readers (the fault and cut-off rules) ask for the plan instead.
@@ -250,17 +298,20 @@ Each is a PR of its own. No step needs a soak; the board runs are short.
 
 | Step | What | Cost | Tests |
 |---|---|---|---|
-| 0 | The switch moves to `src/core` (§7); no change in behaviour | none | native's host tests and its escape programs on a board |
+| 0 | The switch, its frame check and its chip checks move to `src/core` (§7); no change in behaviour | none | native's host tests; its escape programs on a board, with the user's yes as for any board run |
 | 1 | The linker sections of §4 and `.core1_priv`; core 0 copies the command line into the block. Scripts still run privileged | about 100 bytes of RAM for alignment | a build check that the script side's objects name nothing in RAM outside its sections; the Lua and Python tests; one board run |
-| 2 | Lua unprivileged in test builds, behind a switch: the plan, the three calls, the tick, the coprocessor and its build check, the privileged part of the stack | about 1 KB of flash | host tests of the plan and the frame checks; on a board: the Lua tests, the apps, §2's attempts and native's adapted, both ways timed |
-| 3 | Python the same | small | Python's tests and the same board list |
-| 4 | Every Plus 2 W build; the write guard goes (§7); the documents | flash goes down | the full check before a PR, one board run of the apps on a normal image |
-| 5 | Core 0's side read again with a hostile script in mind, `fuzz_lua_bridge` widened for what steps 1 to 4 added | none | the fuzzer's own run |
+| 2 | The runner's part of region 2 (§3): the tick's record moves, core 0 stops believing the heartbeat's "waiting for a line" and lets nothing put off the 60 s. Scripts still run privileged | none | host tests of the stop rule with a hostile heartbeat; `fuzz_lua_bridge` |
+| 3 | Python unprivileged in test builds, behind a switch: the plan, the calls for the end, the clock and the sleep, the coprocessor and its build check, the privileged part of the stack. Python first, since it needs no tick | about 1 KB of flash | host tests of the plan and the frame checks; on a board: Python's tests, §2's attempts and native's adapted, both ways timed |
+| 4 | The tick's delivery (§3.1), and with it Lua unprivileged in test builds | a few hundred bytes of flash | host tests of rules 1, 2 and 5; on a board: hostile cases for rules 2 and 4 (a stack pointer in the arena, a frame changed under the function), the Lua tests, the apps, both ways timed |
+| 5 | Every Plus 2 W build; the write guard goes (§7); the documents | flash goes down | the full check before a PR, one board run of the apps on a normal image |
+| 6 | Core 0's side read again with a hostile script in mind, `fuzz_lua_bridge` widened for what the steps added | none | the fuzzer's own run |
 
 ## 11. Names agreed with the other sessions
 
-- With the native box's owner: `core/core1_box.[ch]`, `.core1_priv`, `.plan` for every kind, a
-  table of calls per kind, `svc #0` with the number in `r12` as native programs have it.
+- With the native box's owner, who read this note against native.md: `core/core1_box.[ch]`,
+  `.core1_priv`, `.plan` for every kind, a table of calls per kind, `svc #0` with the number in
+  `r12` as native programs have it. §3's table of the runner's statics and §3.1's rules are
+  that reading's.
 - With the session that makes Lua's `io` and `os` standard: no request is added or renamed by
   that work; files kept open go through the calls of `files/openfiles_abi.h`, which core 0
   checks one by one; `script_now_us()` is free.
@@ -268,9 +319,9 @@ Each is a PR of its own. No step needs a soak; the board runs are short.
 ## 12. Not verified
 
 - **The prototype is not the design.** It left the static variables readable, fetched the
-  command line through a call made for the test, and let the tick's handler call into Lua
-  after a check of one pointer. §3 and §4 replace all three; none of the three replacements
-  has run.
+  command line through a call made for the test, let the tick's handler call into Lua
+  after a check of one pointer, and left the runner's statics as they are. §3, §3.1 and §4
+  replace all four; none of the replacements has run, and §3.1 is from reading only.
 - Whether the linker can put region 1's two halves (initialized and zero-filled) side by
   side. If not, it is two regions, seven of eight.
 - The size of the privileged part of the stack with a fault inside a tick.
