@@ -3305,6 +3305,7 @@ if (TARGET wolfssh_host)
     add_test(NAME sshd_poll COMMAND test_sshd_poll)
     # pico-sshd's auth log lines from its two wolfSSH callbacks (#522): server.c included.
     add_executable(test_sshd_authlog test_sshd_authlog.c ${SOS_ROOT}/src/ssh/pico-sshd/ringbuffer.c
+        ${SOS_ROOT}/src/ssh/ssh_login.c ${SOS_ROOT}/src/core/config.c
         ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/fake_lwip.c ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/memcard.c
         ${WOLFSSH_HOST_SFTP_SRC})
     target_include_directories(test_sshd_authlog BEFORE PRIVATE ${SSHD_HARNESS_INCLUDE}
