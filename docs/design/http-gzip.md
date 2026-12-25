@@ -3,8 +3,8 @@
 Status (2026-12-25): **both steps built and merged** (`http_opts_t.gzip`, `take_decoder()` and
 `read_decoded()` in `src/net/http.c`, the `gzip` option and `decoded` in `sos.http`,
 `tests/test_http_gzip.c`; the browser of sos-apps asks for it). Run on a Pico Plus 2 W: it
-works, and the answer is the same byte for byte, but **a page is not fetched faster**, because
-writing the download to the card is what takes the time (§7). The user gave the go for the
+works, and the answer is the same byte for byte, but **a download to the card is not faster**
+with it: most of its time seems to be the writing of the card (§7). The user gave the go for the
 work ("lets start with compression"); the decisions in §2 are recommendations until the user
 has read them.
 
@@ -23,8 +23,8 @@ compresses well, and on the board the download looked like most of what a person
 
 (`gzip -6` of the pages as saved on 2026-12-24.) The text browser of sos-apps showed the first
 screen of the first of these 8 s after Enter on a Pico Plus 2 W, nearly all of it the download.
-Some servers also compress whatever the request says, and such an answer can't be read at all
-today.
+Some servers also compress whatever the request says, and such an answer could not be read
+at all (it still can't by a caller that doesn't set the option).
 
 The decoder is there: `files/gz.c` (zlib's inflate, used by `gunzip`, `tar z` and `unzip`,
 fuzzed), streaming, with its memory taken at the start.
@@ -33,7 +33,7 @@ fuzzed), streaming, with its memory taken at the start.
 
 | | Decision | Why |
 |---|---|---|
-| G1 | **Asked for per request**: `http_opts_t.gzip`. Off for every caller there is today. | `fetch` saves what the server sent and prints its hash; `man install`, the time zones and `tls roots add` have their own formats. Nothing changes for them. |
+| G1 | **Asked for per request**: `http_opts_t.gzip`. Off for every caller the firmware has today. | `fetch` saves what the server sent and prints its hash; `man install`, the time zones and `tls roots add` have their own formats. Nothing changes for them. |
 | G2 | **Scripts ask with an option**: `sos.http.get(url, {gzip = true})`, the same in `request`, `post` and `download`. Not the default. | A server that marks a `.tar.gz` as "gzip-encoded" would have it unpacked under a script that wanted the archive. A script that fetches pages asks. |
 | G3 | **gzip only** (`gzip`, and `x-gzip` in an answer). No `deflate`, no `br`, no `zstd`. | Every server that compresses does gzip. `deflate` is sent in two incompatible forms; the others need decoders SOS doesn't have. |
 | G4 | **The decoder's memory is taken before the request is sent**, and the request asks for gzip only if it got it. Otherwise the request goes as today and the answer comes plain. | Nothing can fail for memory halfway: an answer that is already compressed can't be un-asked. |
@@ -103,7 +103,9 @@ comes plain. One decoder a request, two user requests at most (`TLS_MAX_USER_CON
 - `tests/test_http_msg.c`: what the parser notes of the Content-Encoding lines.
 - `tests/test_script_http_ask.c`: the option crosses to core 0.
 - One board run on a Pico Plus 2 W: the browser's Wikipedia page with and without the option,
-  the same text out, the two times, the heap before and after.
+  the same text out, the two times, the heap before and after. (What was run instead is in
+  §7: the download alone, by a script. The browser's own time to a first screen with and
+  without the option was not compared.)
 
 ## 6. Steps
 
@@ -124,16 +126,21 @@ the card with and without `gzip = true` (the script is `gz2.lua`, outside the re
 
 - The two files are the same (SHA-256), and `decoded` is true with the option.
 - The decoder's peak was 39,900 bytes under `zlib`, its window in PSRAM; free heap before each
-  request was 244 KB either way. The handshake took 294 to 449 ms, the headers came after
+  request was 244 KB either way, and `zlib` was back at 0 afterwards. The handshake took 294 to 449 ms, the headers came after
   about 540 ms.
-- **Why it is no faster.** The same 1.4 MB file copied on the card from Lua, 4 KB at a time,
-  takes 5.7 s; reading it alone takes 1.9 s. A download hands the card pieces of at most
-  4 KB (`SCRIPT_REQ_DATA`), and each piece is a request of its own that opens the file,
-  appends and closes it (`script_http_to_file()` in `src/script/script_core1.c`). So about
-  4 s of the 6.5 s is writing the card, and the network is not the limit: fewer bytes on the
-  air change little.
+- **Why it is no faster, as far as measured.** The same 1.4 MB file copied on the card from
+  Lua, 4 KB at a time (`sos.read` and `sos.append`), takes 5.7 s; reading it alone takes
+  1.9 s. A download hands the card pieces of at most 4 KB (`SCRIPT_REQ_DATA`), and each piece
+  is a request of its own that opens the file, writes and closes it (`script_http_to_file()`
+  in `src/script/script_core1.c`, `serve_write()` on core 0), as `sos.append` does. That
+  puts the writing at roughly 4 s of a download that takes 6.5 s at best: an estimate from the
+  copy (5.7 s less 1.9 s), not a measurement of the download itself.
+- **Not measured:** the decoder's own time on the board, which may eat what the network
+  gains; a request that keeps the answer in memory (`sos.http.get`), where nothing is written;
+  more than one run of the smaller page.
 - What compression does give today: about 80% fewer bytes over Wi-Fi, and answers from
-  servers that compress whatever the request says can be read.
+  servers that compress whatever the request says can be read by a caller that asks.
 
-The next step for the time a page takes is therefore the download's write path (the file kept
-open across pieces, larger writes), not this decoder. It is not started; the user decides.
+The next step for the time a page takes is therefore most likely the download's write path
+(the file kept open across pieces, larger writes), not this decoder. It is not started; the
+user decides.
