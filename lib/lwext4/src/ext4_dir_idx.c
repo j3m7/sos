@@ -198,8 +198,11 @@ ext4_dir_dx_entry_set_block(struct ext4_dir_idx_entry *entry, uint32_t block)
 struct ext4_dx_sort_entry {
 	uint32_t hash;
 	uint32_t rec_len;
-	void *dentry;
+	uint32_t off;	/* in the copy of the block's entries */
 };
+_Static_assert(sizeof(struct ext4_dx_sort_entry) <=
+	       sizeof(struct ext4_dir_idx_dot_en),
+	       "a block of them holds the most entries a block can have");
 
 static int ext4_dir_dx_hash_string(struct ext4_hash_info *hinfo, int len,
 				   const char *name)
@@ -1007,13 +1010,11 @@ static int ext4_dir_dx_split_data(struct ext4_inode_ref *inode_ref,
 	if (entry_buffer == NULL)
 		return ENOMEM;
 
-	/* dot entry has the smallest size available */
-	uint32_t max_ecnt = block_size / sizeof(struct ext4_dir_idx_dot_en);
-
-	/* Allocate sort entry */
+	/* Allocate sort entry: no directory entry is smaller than a dot entry,
+	 * nor than a sort entry, so one block has room for all of them */
 	struct ext4_dx_sort_entry *sort;
 
-	sort = ext4_malloc(max_ecnt * sizeof(struct ext4_dx_sort_entry));
+	sort = ext4_malloc(block_size);
 	if (sort == NULL) {
 		ext4_free(entry_buffer);
 		return ENOMEM;
@@ -1047,7 +1048,7 @@ static int ext4_dir_dx_split_data(struct ext4_inode_ref *inode_ref,
 
 			memcpy(entry_buffer_ptr, de, rec_len);
 
-			sort[idx].dentry = entry_buffer_ptr;
+			sort[idx].off = (uint32_t)(entry_buffer_ptr - entry_buffer);
 			sort[idx].rec_len = rec_len;
 			sort[idx].hash = hinfo_tmp.hash;
 
@@ -1106,7 +1107,7 @@ static int ext4_dir_dx_split_data(struct ext4_inode_ref *inode_ref,
 	/* First part - to the old block */
 	for (i = 0; i < mid; ++i) {
 		ptr = old_data_block->data + off;
-		memcpy(ptr, sort[i].dentry, sort[i].rec_len);
+		memcpy(ptr, entry_buffer + sort[i].off, sort[i].rec_len);
 
 		struct ext4_dir_en *t = ptr;
 		if (i < (mid - 1))
@@ -1121,7 +1122,7 @@ static int ext4_dir_dx_split_data(struct ext4_inode_ref *inode_ref,
 	off = 0;
 	for (i = mid; i < idx; ++i) {
 		ptr = new_data_block_tmp.data + off;
-		memcpy(ptr, sort[i].dentry, sort[i].rec_len);
+		memcpy(ptr, entry_buffer + sort[i].off, sort[i].rec_len);
 
 		struct ext4_dir_en *t = ptr;
 		if (i < (idx - 1))
@@ -1316,6 +1317,44 @@ ext4_dir_dx_split_index(struct ext4_inode_ref *ino_ref,
 	}
 
 	return EOK;
+}
+
+bool ext4_dir_dx_name_fits(struct ext4_inode_ref *parent, const char *name,
+			   uint32_t name_len, bool *index_full)
+{
+	struct ext4_fs *fs = parent->fs;
+	struct ext4_block root, leaf;
+	struct ext4_hash_info hinfo;
+	struct ext4_dir_idx_block dx_blks[2], *dx_blk, *it;
+	ext4_fsblk_t addr;
+	bool fits = false;
+
+	*index_full = true;
+	if (ext4_fs_get_inode_dblk_idx(parent, 0, &addr, false) != EOK ||
+	    ext4_trans_block_get(fs->bdev, &root, addr) != EOK)
+		return false;
+	if (ext4_dir_hinfo_init(&hinfo, &root, &fs->sb, name_len, name) != EOK ||
+	    ext4_dir_dx_get_leaf(&hinfo, parent, &root, &dx_blk, dx_blks) != EOK) {
+		ext4_block_set(fs->bdev, &root);
+		return false;
+	}
+
+	/* A full index node is split before the leaf is looked at. */
+	struct ext4_dir_idx_climit *climit = (void *)dx_blk->entries;
+	uint32_t idx = ext4_dir_dx_entry_get_block(dx_blk->position);
+	*index_full = ext4_dir_dx_climit_get_count(climit) >=
+		      ext4_dir_dx_climit_get_limit(climit);
+	if (!*index_full &&
+	    ext4_fs_get_inode_dblk_idx(parent, idx, &addr, false) == EOK &&
+	    ext4_trans_block_get(fs->bdev, &leaf, addr) == EOK) {
+		fits = ext4_dir_block_has_room(&fs->sb, &leaf, name_len);
+		if (ext4_block_set(fs->bdev, &leaf) != EOK)
+			fits = false;
+	}
+	for (it = dx_blks; it <= dx_blk; it++)
+		if (ext4_block_set(fs->bdev, &it->b) != EOK)
+			fits = false;
+	return fits;
 }
 
 int ext4_dir_dx_add_entry(struct ext4_inode_ref *parent,

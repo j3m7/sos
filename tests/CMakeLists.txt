@@ -3337,9 +3337,7 @@ add_executable(test_fs_ext4 test_fs_ext4.c ${FS_EXT4_TEST_SOURCES})
 target_link_libraries(test_fs_ext4 PRIVATE sos_ext4_host)
 # Its scattered files: the test picks the block group of each block (scatter).
 target_link_options(test_fs_ext4 PRIVATE -Wl,--wrap=ext4_balloc_alloc_block -Wl,--wrap=ext2_htree_hash)
-# The two-failure sweep (about 160 s) in three parts, beside the rest (about 70 s).
-sos_split_test(fs_ext4 test_fs_ext4 two_failures_0=two_allocation_failures_0
-    two_failures_1=two_allocation_failures_1 two_failures_2=two_allocation_failures_2)
+add_test(NAME fs_ext4 COMMAND test_fs_ext4)
 # Cuts through the layer with calls grouped (#1324, docs/design/ext4.md §16): staged files
 # with deletes among them, appends, and files rewritten in place, cut after every
 # block-device write (test_fs_ext4_cuts.c). The staged workload in each mode and at the
@@ -3720,6 +3718,6 @@ endif()
 
 # fs_ext4_cuts_staged stays unlabelled: one power-cut sweep runs on every change. The last three
 # are the longest suites over ext4 without their sweeps.
-sos_sweep("^ext4_cuts_4k_" "^ext4_journal_nomem$" "^fs_ext4_two_failures_" "^fs_ext4_cuts_staged_"
+sos_sweep("^ext4_cuts_4k_" "^ext4_journal_nomem$" "^fs_ext4_cuts_staged_"
     "^fs_ext4_cuts_(appends|rewrites|soak)" "^mail_sync_ext4_cuts_" "^stage_ext4_replace_cuts$"
     "^fs_ext4$" "^mail_sync_ext4$" "^stage_ext4$")

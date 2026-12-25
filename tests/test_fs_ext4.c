@@ -25,6 +25,7 @@
 #include <ext4_bcache.h>
 #include <ext4_blockdev.h>
 #include <ext4_dir.h>
+#include <ext4_block_group.h>
 #include <ext4_dir_idx.h>
 #include <ext4_extent.h>
 #include <ext4_fs.h>
@@ -497,9 +498,7 @@ static void prep_files(void) {
     CHECK_EQ(write_file("/r", big + 1, 64u << 10), FS_OK);
 }
 
-// Reads of blocks not cached, straight through lwext4's cache, one at a time until one needs
-// room: the first read that does, whatever the calls before it touched. Ordinary eviction
-// would drop stale blocks too if pressed further, so it stops there.
+// Reads until one needs room in the cache.
 static void press_cache(void) {
     for (uint64_t lba = 200; lba < 200 + 2 * rd.bd.bc->cnt; lba++) {
         uint32_t held = rd.bd.bc->ref_blocks;
@@ -635,11 +634,10 @@ static const op_t ops[] = {
 };
 
 // Every allocation of each call above failed in turn (decision 32's sweep, through the layer).
-// A call that left the device refusing writes failed (never FS_OK), the card is read-only, its
-// unmount writes nothing, and the next mount's recovery leaves a clean volume. One that didn't
-// says FS_NOMEM, or got by, and the card is writable and clean.
+// None leaves the card read-only (#1662): the call says FS_NOMEM, or got by, and the card is
+// writable and clean.
 TEST(allocation_failures) {
-    unsigned cases = 0, read_only = 0, drained = 0;
+    unsigned cases = 0, read_only = 0;
     for (size_t i = 0; i < sizeof ops / sizeof ops[0]; i++) {
         setup();
         ops[i].prep();
@@ -653,124 +651,18 @@ TEST(allocation_failures) {
             fs_err_t err = ops[i].run();
             ramdisk_alloc_fail_at = 0;
             cases++;
-            if (fs_ext4_read_only() != FS_EXT4_WRITABLE) {
+            if (fs_ext4_read_only() != FS_EXT4_WRITABLE || (err != FS_OK && err != FS_NOMEM)) {
+                fprintf(stderr, "%s, allocation %llu: %s, read-only %d\n", ops[i].name,
+                        (unsigned long long)k, fs_strerror(err), (int)fs_ext4_read_only());
                 read_only++;
-                CHECK_EQ(fs_ext4_read_only(), FS_EXT4_RO_REFUSED_PARTWAY);
-                if (err == FS_OK)
-                    fprintf(stderr, "%s, allocation %llu: FS_OK while read-only\n", ops[i].name,
-                            (unsigned long long)k);
-                CHECK(err != FS_OK);
-                writes_refused();
-                reads_go_on();
-                if (fs_ext4_drained()) {
-                    drained++;
-                    CHECK_EQ(cache_differs(), 0);
-                }
-                uint64_t writes = rd.writes;
-                fs_unmount();
-                CHECK_EQ(rd.writes, writes);
-                recover_and_check();
-            } else {
-                if (err != FS_OK && err != FS_NOMEM)
-                    fprintf(stderr, "%s, allocation %llu: %s\n", ops[i].name,
-                            (unsigned long long)k, fs_strerror(err));
-                CHECK(err == FS_OK || err == FS_NOMEM);
-                CHECK_EQ(fs_mkdir(&FS_USER, "/after"), FS_OK);
-                fs_unmount();
-                CHECK_EQ(fsck(), 0);
             }
+            CHECK_EQ(fs_mkdir(&FS_USER, "/after"), FS_OK);
+            fs_unmount();
+            CHECK_EQ(fsck(), 0);
         }
     }
-    printf("  allocation failures: %u cases, %u left the card read-only, %u of them emptied the"
-           " cache to read\n", cases, read_only, drained);
-    CHECK(drained > 0);
-}
-
-// A second allocation failure later in a call that emptied the cache partway (a read inside it
-// needed room after the first failure): the call can go on changing blocks it leaves clean, so
-// the next read that needs room empties the cache again, and from then on it matches the card.
-//
-// The sweep is the slowest in the suite (about 160 s of one core), so it is three tests, each
-// with some of the calls, that ctest runs side by side (tests/CMakeLists.txt). The part of each
-// call in ops[], picked by measured time (seconds of one core, 2026-12-17) so the parts come out
-// about even: 49 s, 51 s and 58 s.
-static const unsigned char two_failures_part[] = {
-    1,      // create and write 64 KB                  9.0
-    2,      // mkdir                                  27.1
-    1,      // rename a file                           2.9
-    1,      // rename a directory                      4.7
-    1,      // remove 200 KB                           5.9
-    0,      // remove a directory                     12.2
-    0,      // truncate                                0.2
-    0,      // extend by a seek                        1.6
-    0,      // set a time                              0.1
-    2,      // remove 1.5 MB to the background        28.1
-    2,      // a background step                       2.3
-    1,      // replace 1.5 MB                         28.5
-    0,      // empty 1.5 MB by a swap                 34.8
-};
-_Static_assert(sizeof two_failures_part == sizeof ops / sizeof ops[0],
-               "two_failures_part[]: one part for each call in ops[]");
-
-static void two_allocation_failures(unsigned part) {
-    unsigned cases = 0, again = 0;
-    for (size_t i = 0; i < sizeof ops / sizeof ops[0]; i++) {
-        if (two_failures_part[i] != part)
-            continue;
-        setup();
-        ops[i].prep();
-        uint64_t before = ramdisk_allocs;
-        CHECK_EQ(ops[i].run(), FS_OK);
-        uint64_t allocs = ramdisk_allocs - before;
-        for (uint64_t k = 1; k <= allocs; k++) {
-            setup();
-            ops[i].prep();
-            uint64_t base = ramdisk_allocs;
-            ramdisk_alloc_fail_at = base + k;
-            ops[i].run();
-            ramdisk_alloc_fail_at = 0;
-            if (!fs_ext4_drained())
-                continue;                       // no drain inside the call
-            uint64_t span = ramdisk_allocs - base;
-            for (uint64_t j = k + 1; j <= span + 2; j++) {
-                setup();
-                ops[i].prep();
-                base = ramdisk_allocs;
-                ramdisk_alloc_fail_at = base + k;
-                ramdisk_alloc_fail_also = base + j;
-                fs_err_t err = ops[i].run();
-                ramdisk_alloc_fail_at = ramdisk_alloc_fail_also = 0;
-                cases++;
-                CHECK(err != FS_OK);
-                CHECK_EQ(fs_ext4_read_only(), FS_EXT4_RO_REFUSED_PARTWAY);
-                press_cache();
-                CHECK(rd.bd.drained);           // emptied again after the call
-                CHECK_EQ(cache_differs(), 0);
-                reads_go_on();
-                CHECK(exists("/r"));
-                again++;
-                uint64_t writes = rd.writes;
-                fs_unmount();
-                CHECK_EQ(rd.writes, writes);
-                recover_and_check();
-            }
-        }
-    }
-    printf("  two allocation failures, part %u: %u cases, %u emptied the cache again\n", part,
-           cases, again);
-    CHECK(cases > 0);
-}
-
-TEST(two_allocation_failures_0) {
-    two_allocation_failures(0);
-}
-
-TEST(two_allocation_failures_1) {
-    two_allocation_failures(1);
-}
-
-TEST(two_allocation_failures_2) {
-    two_allocation_failures(2);
+    printf("  allocation failures: %u cases\n", cases);
+    CHECK_EQ(read_only, 0u);            // what a call may take is held from its start (#1662)
 }
 
 // --- the budget (decision 33) ---------------------------------------------------------------
@@ -1782,16 +1674,23 @@ static fs_err_t kind_overwrite(int i) {
     return err != FS_OK ? err : fs_write(&kind_other, big, 6000, &n);
 }
 
-// The heap left with the least that ext4_mem_heap_room(need) says yes to, in bytes and in runs of
+// Whether the heap could give `need`, as a call asks for it.
+static bool heap_gives(size_t need) {
+    bool ok = ext4_mem_hold(need);
+    ext4_mem_hold_end();
+    return ok;
+}
+
+// The heap left with the least that heap_gives(need) says yes to, in bytes and in runs of
 // a block's length: found by asking it, a block and then a KB at a time.
 static void heap_just_has(size_t need) {
     ext4_cache_trim("/", true);
     size_t left = 0;
     unsigned runs = 1;
     ramdisk_heap = 0;
-    while (ramdisk_heap_runs = ramdisk_heap_bigs + runs, !ext4_mem_heap_room(need))
+    while (ramdisk_heap_runs = ramdisk_heap_bigs + runs, !heap_gives(need))
         runs++;
-    while (ramdisk_heap = ramdisk_heap_used + left + 1, !ext4_mem_heap_room(need))
+    while (ramdisk_heap = ramdisk_heap_used + left + 1, !heap_gives(need))
         left += 1024;
 }
 
@@ -4611,9 +4510,10 @@ TEST(long_writes_fill_a_scattered_card) {
 }
 
 // decision 32's sweep again with calls that join: every allocation of each call and of the
-// sync after it failed in turn, with the preparation's own changes still in the open group.
+// sync after it failed in turn, with the preparation's own changes still in the open group. None
+// leaves the card read-only: the commit's memory is held before it begins (#1662).
 TEST(grouped_allocation_failures) {
-    unsigned cases = 0, read_only = 0, lost = 0;
+    unsigned cases = 0, read_only = 0;
     for (size_t i = 0; i < sizeof ops / sizeof ops[0]; i++) {
         setup_default();
         ops[i].prep();
@@ -4630,36 +4530,18 @@ TEST(grouped_allocation_failures) {
                 err = fs_sync_all();
             ramdisk_alloc_fail_at = 0;
             cases++;
-            if (fs_ext4_read_only() != FS_EXT4_WRITABLE) {
+            if (fs_ext4_read_only() != FS_EXT4_WRITABLE || (err != FS_OK && err != FS_NOMEM)) {
+                fprintf(stderr, "%s, allocation %llu: %s, read-only %d\n", ops[i].name,
+                        (unsigned long long)k, fs_strerror(err), (int)fs_ext4_read_only());
                 read_only++;
-                CHECK_EQ(fs_ext4_read_only(), FS_EXT4_RO_REFUSED_PARTWAY);
-                if (err == FS_OK)
-                    fprintf(stderr, "%s, allocation %llu: FS_OK while read-only\n", ops[i].name,
-                            (unsigned long long)k);
-                CHECK(err != FS_OK);
-                fs_ext4_group_stats_t st = fs_ext4_group_stats();
-                if (st.lost_bytes || st.lost_changes)
-                    lost++;
-                writes_refused();
-                uint64_t writes = rd.writes;
-                fs_unmount();
-                CHECK_EQ(rd.writes, writes);
-                recover_and_check();
-            } else {
-                if (err != FS_OK && err != FS_NOMEM)
-                    fprintf(stderr, "%s, allocation %llu: %s\n", ops[i].name,
-                            (unsigned long long)k, fs_strerror(err));
-                CHECK(err == FS_OK || err == FS_NOMEM);
-                CHECK_EQ(fs_mkdir(&FS_USER, "/after"), FS_OK);
-                fs_unmount();
-                CHECK_EQ(fsck(), 0);
             }
+            CHECK_EQ(fs_mkdir(&FS_USER, "/after"), FS_OK);
+            fs_unmount();
+            CHECK_EQ(fsck(), 0);
         }
     }
-    printf("  grouped allocation failures: %u cases, %u left the card read-only, %u of them lost"
-           " earlier calls' changes\n", cases, read_only, lost);
-    CHECK(read_only > 0);
-    CHECK(lost > 0);
+    printf("  grouped allocation failures: %u cases\n", cases);
+    CHECK_EQ(read_only, 0u);
 }
 
 // --- a soak's mix under the board's budget --------------------------------------------------
@@ -5217,7 +5099,7 @@ TEST(a_short_heap_refuses_a_call_at_its_start) {
 // for memory (#1580).
 TEST(a_failed_write_is_not_said_to_be_memory) {
     fill_big();
-    unsigned failed = 0;
+    unsigned failed = 0, again = 0;
     for (size_t op = 0; op < sizeof short_ops / sizeof short_ops[0]; op++) {
         for (size_t kb = 1; kb <= 81; kb += 8) {
             setup_grouped(FS_EXT4_GROUP_SYNC, 256, 8);
@@ -5225,6 +5107,7 @@ TEST(a_failed_write_is_not_said_to_be_memory) {
             CHECK_EQ(fs_mkdir(&FS_USER, "/d"), FS_OK);
             CHECK_EQ(write_file("/d/log", big, 5000), FS_OK);
             CHECK_EQ(write_file("/d/state", "before", 6), FS_OK);
+            CHECK_EQ(write_file("/r", big + 1, 64u << 10), FS_OK);
             ext4_cache_write_back("/", true);
             CHECK_EQ(fs_sync_all(), FS_OK);
             CHECK_EQ(write_file("/g", big, 3000), FS_OK);
@@ -5239,11 +5122,22 @@ TEST(a_failed_write_is_not_said_to_be_memory) {
             card_works();
             heap_has_all();
             ext4_mem_set_budget(0);
+            if (ro) {
+                // A call that emptied the cache partway has it emptied again, by the next read that
+                // needs room: what it left there may not be on the card (decision 32).
+                again += fs_ext4_drained() && !rd.bd.drained;
+                press_cache();
+                CHECK(rd.bd.drained);
+                CHECK_EQ(cache_differs(), 0);
+                writes_refused();
+                reads_go_on();
+            }
             ext4_cache_write_back("/", false);
             recover_and_check();
         }
     }
     CHECK(failed > 0);
+    CHECK(again > 0);
 }
 
 // A tree for the cases below, committed, and the heap at its reserve with the cache given back; what
@@ -5660,6 +5554,267 @@ TEST(random_calls_and_a_cut_on_a_changing_heap) {
     CHECK(mix_refused > 100);
 }
 
+// What is held for a call is enough for it (#1662): from its first change to its end another user
+// of the heap has all the rest, on a card over 16 GB with each new block in another block group.
+// The directories' blocks fill and split on the way (at 113, 225, 408 to 444 names of 27 bytes),
+// and lwext4 passes the budget of 64 KB. Without the hold the card was read-only at 113.
+TEST(a_call_needs_no_more_than_it_holds) {
+    ramdisk_t small = card_of(60ull << 30);
+    char a[64], b[64];
+    CHECK_EQ(fs_mkdir(&FS_USER, "/p"), FS_OK);
+    CHECK_EQ(fs_mkdir(&FS_USER, "/q"), FS_OK);
+    CHECK_EQ(fs_mkdir(&FS_USER, "/r"), FS_OK);
+    ext4_mem_set_budget(64u * 1024u);
+    scatter_rand = 78;
+    ext4_mem_reset_peak();
+    unsigned failed = 0;
+    for (unsigned i = 0; i < 460 && !failed; i++) {
+        CHECK_EQ(write_file("/s", "", 0), FS_OK);
+        scatter_apart = 1;
+        scatter = true;
+        ramdisk_heap_closes = true;
+        snprintf(a, sizeof a, "/p/dir-with-a-longer-name-%04u", i);
+        failed += fs_mkdir(&FS_USER, a) != FS_OK;
+        failed += held() > 64u * 1024u;         // back within the budget at its end
+        snprintf(a, sizeof a, "/q/fil-with-a-longer-name-%04u", i);
+        failed += write_file(a, "", 0) != FS_OK;
+        snprintf(b, sizeof b, "/r/ren-with-a-longer-name-%04u", i);
+        failed += fs_rename(&FS_USER, "/s", b, 0) != FS_OK;
+        failed += fs_sync_all() != FS_OK;
+        ramdisk_heap_closes = false;
+        ramdisk_heap = 0;
+        scatter = false;
+        scatter_apart = 0;
+        if (failed)
+            printf("  %u names in: read-only %d\n", i, (int)fs_ext4_read_only());
+    }
+    // With the heap open: what a call took past the budget goes back at its end.
+    // Also with an open group that may keep more blocks than the budget has.
+    CHECK_EQ(fs_mkdir(&FS_USER, "/o"), FS_OK);
+    fs_ext4_group_set(&(fs_ext4_group_t){FS_EXT4_GROUP_SYNC, 4096, FS_EXT4_GROUP_MS, 64});
+    scatter_apart = 1;
+    scatter = true;
+    for (unsigned i = 0; i < 460 && !failed; i++) {
+        snprintf(a, sizeof a, "/o/dir-with-a-longer-name-%04u", i);
+        failed += fs_mkdir(&FS_USER, a) != FS_OK || held() > 64u * 1024u;
+    }
+    scatter = false;
+    scatter_apart = 0;
+    ext4_mem_stats_t ms;
+    ext4_mem_stats(&ms);
+    printf("  at most %zu bytes at once\n", ms.peak);
+    CHECK_EQ(failed, 0u);
+    CHECK(ms.peak > 64u * 1024u);
+    CHECK_EQ(fs_ext4_read_only(), FS_EXT4_WRITABLE);
+    ext4_mem_set_budget(0);
+    fs_unmount();
+    CHECK_EQ(fsck(), 0);
+    large_card_done(small);
+}
+
+// And the calls that put a name into the removal directory: a file replaced, moved there or emptied
+// by a swap, while that directory's blocks of names fill and split.
+TEST(a_move_to_the_removal_directory_needs_no_more_than_is_held) {
+    ramdisk_t small = card_of(60ull << 30);
+    CHECK_EQ(fs_mkdir(&FS_USER, "/p"), FS_OK);
+    ext4_mem_set_budget(64u * 1024u);
+    scatter_rand = 78;
+    scatter_apart = 1;
+    scatter = true;
+    unsigned failed = 0, i = 0;
+    for (; i < 1300 && !failed; i++) {
+        // Its blocks lie in too many groups for one step: the background's, which isn't run, so
+        // that the names stay.
+        ramdisk_heap_closes = false;
+        ramdisk_heap = 0;
+        CHECK_EQ(write_file("/p/new", "x", 1), FS_OK);
+        CHECK_EQ(write_file("/p/old", big, 4 * 4096), FS_OK);
+        CHECK_EQ(fs_sync_all(), FS_OK);
+        ramdisk_heap_closes = true;
+        fs_err_t e;
+        fs_file_t f;
+        switch (i % 3) {
+        case 0:
+            e = fs_rename(&FS_USER, "/p/new", "/p/old", FS_RENAME_REPLACE);
+            break;
+        case 1:
+            e = fs_remove(&FS_USER, "/p/old");
+            break;
+        default:
+            e = fs_open(&f, &FS_USER, "/p/old", FS_O_WRITE | FS_O_CREATE | FS_O_TRUNC);
+            if (e == FS_OK)
+                e = fs_close(&f);
+        }
+        failed += e != FS_OK;
+        if (failed)
+            printf("  call %u: %s, read-only %d\n", i, fs_strerror(e), (int)fs_ext4_read_only());
+    }
+    ramdisk_heap_closes = scatter = false;
+    ramdisk_heap = 0;
+    scatter_apart = 0;
+    ext4_mem_set_budget(0);
+    CHECK_EQ(failed, 0u);
+    CHECK_EQ(fs_ext4_read_only(), FS_EXT4_WRITABLE);
+    fs_unmount();
+    CHECK_EQ(fsck(), 0);
+    large_card_done(small);
+}
+
+// A small directory without an index, as Linux makes them: a mkdir with room for its name
+// there asks for no more than in one with an index.
+TEST(a_directory_without_an_index_asks_for_no_more) {
+    for (int plain = 0; plain < 2; plain++) {
+        setup();
+        CHECK_EQ(fs_mkdir(&FS_USER, "/p"), FS_OK);
+        CHECK_EQ(fs_mkdir(&FS_USER, "/p/a"), FS_OK);
+        if (plain) {
+            struct ext4_inode_ref ref;
+            CHECK_EQ(ext4_fs_get_inode_ref(ext4_mount_fs("/"), inode_of("/p"), &ref), EOK);
+            ext4_inode_clear_flag(ref.inode, EXT4_INODE_FLAG_INDEX);
+            ref.dirty = true;
+            CHECK_EQ(ext4_fs_put_inode_ref(&ref), EOK);
+        }
+        ext4_mem_set_budget(64u * 1024u);
+        ext4_cache_trim("/", true);
+        heap_leaves(70u * 1024u);
+        CHECK_EQ(fs_mkdir(&FS_USER, "/p/b"), FS_OK);
+        heap_has_all();
+        ext4_mem_set_budget(0);
+        fs_unmount();
+        CHECK_EQ(fsck(), 0);
+    }
+}
+
+// Takes the free inodes out of every block group's count, and puts them back.
+static void inodes_gone(bool gone) {
+    static uint32_t taken[1024];
+    struct ext4_fs *fs = ext4_mount_fs("/");
+    uint32_t groups = ext4_block_group_cnt(&fs->sb);
+    CHECK(groups <= 1024);
+    for (uint32_t g = 0; g < groups && g < 1024; g++) {
+        struct ext4_block_group_ref bg;
+        CHECK_EQ(ext4_fs_get_block_group_ref(fs, g, &bg), EOK);
+        uint32_t n = ext4_bg_get_free_inodes_count(bg.block_group, &fs->sb);
+        if (gone)
+            taken[g] = n;
+        ext4_bg_set_free_inodes_count(bg.block_group, &fs->sb, gone ? 0 : n + taken[g]);
+        bg.dirty = true;
+        CHECK_EQ(ext4_fs_put_block_group_ref(&bg), EOK);
+    }
+}
+
+// The same file with no inode left for the removal directory: it is removed in the call.
+TEST(a_removal_in_the_call_needs_no_more_than_is_held) {
+    ramdisk_t small = card_of(60ull << 30);
+    scatter_rand = 78;
+    scatter_apart = 1;
+    write_scattered("/long", 1500);
+    inodes_gone(true);
+    CHECK_EQ(fs_mkdir(&FS_USER, "/none"), FS_NOSPC);
+    ext4_mem_set_budget(64u * 1024u);
+    ext4_cache_trim("/", true);
+    ramdisk_heap_closes = true;
+    CHECK_EQ(fs_remove(&FS_USER, "/long"), FS_OK);
+    ramdisk_heap_closes = false;
+    ramdisk_heap = 0;
+    CHECK_EQ(fs_ext4_read_only(), FS_EXT4_WRITABLE);
+    CHECK(!exists("/long"));
+    CHECK(!exists("/.removing"));
+    scatter_apart = 0;
+    ext4_mem_set_budget(0);
+    inodes_gone(false);
+    fs_unmount();
+    CHECK_EQ(fsck(), 0);
+    large_card_done(small);
+}
+
+// The background's steps of a long scattered file, and its last, which frees the extent tree.
+TEST(a_background_removal_needs_no_more_than_is_held) {
+    ramdisk_t small = card_of(60ull << 30);
+    scatter_rand = 78;
+    scatter_apart = 1;
+    write_scattered("/long", 1500);
+    ext4_mem_set_budget(64u * 1024u);
+    CHECK_EQ(fs_remove(&FS_USER, "/long"), FS_OK);
+    fs_err_t e = FS_OK;
+    unsigned steps = 0;
+    for (bool more = true; more && e == FS_OK; steps++) {
+        ext4_cache_trim("/", true);
+        ramdisk_heap_closes = true;
+        e = fs_background(&more);
+        ramdisk_heap_closes = false;
+        ramdisk_heap = 0;
+    }
+    printf("  %u steps: %s\n", steps, fs_strerror(e));
+    CHECK_EQ(e, FS_OK);
+    CHECK_EQ(fs_ext4_read_only(), FS_EXT4_WRITABLE);
+    scatter_apart = 0;
+    ext4_mem_set_budget(0);
+    fs_unmount();
+    CHECK_EQ(fsck(), 0);
+    large_card_done(small);
+}
+
+// The same in a directory so large that a split makes its index or its extent tree grow: with names
+// of 250 bytes at about 5,300, 7,200 and 10,800, and from 14,250 on every lookup reads a block
+// more. Each call has only what is held for it, some removals at the end too.
+enum { GROW_CREATE, GROW_RENAME, GROW_MKDIR };
+
+static void large_directory(int kind, unsigned names) {
+    ramdisk_t small = card_of(60ull << 30);
+    char path[300];
+    size_t peak = 0;
+    CHECK_EQ(fs_mkdir(&FS_USER, "/p"), FS_OK);
+    ext4_mem_set_budget(64u * 1024u);
+    scatter_rand = 78;
+    unsigned i = 0;
+    for (fs_err_t e = FS_OK; i < names && e == FS_OK; i++) {
+        snprintf(path, sizeof path, "/p/%0250u", i * 2654435761u);
+        if (kind == GROW_RENAME)                // of a directory: its ".." changes too
+            CHECK_EQ(fs_mkdir(&FS_USER, "/s"), FS_OK);
+        ext4_cache_trim("/", true);
+        ext4_mem_reset_peak();
+        scatter_apart = 1;
+        scatter = ramdisk_heap_closes = true;
+        e = kind == GROW_MKDIR    ? fs_mkdir(&FS_USER, path)
+            : kind == GROW_RENAME ? fs_rename(&FS_USER, "/s", path, 0)
+                                  : write_file(path, "", 0);
+        scatter = ramdisk_heap_closes = false;
+        ramdisk_heap = 0;
+        ext4_mem_stats_t ms;
+        ext4_mem_stats(&ms);
+        if (ms.peak > peak)
+            peak = ms.peak;
+        if (e != FS_OK || fs_ext4_read_only())
+            printf("  name %u: %s, read-only %d\n", i, fs_strerror(e), (int)fs_ext4_read_only());
+        CHECK_EQ(e, FS_OK);
+    }
+    printf("  %u names: at most %zu bytes at once\n", i, peak);
+    for (unsigned k = 0; k < 40 && i == names; k++) {
+        snprintf(path, sizeof path, "/p/%0250u", k * 2654435761u);
+        ramdisk_heap_closes = true;
+        CHECK_EQ(fs_remove(&FS_USER, path), FS_OK);
+        ramdisk_heap_closes = false;
+        ramdisk_heap = 0;
+    }
+    // A group that may keep more blocks than the budget has leaves room for the next lookup.
+    fs_ext4_group_set(&(fs_ext4_group_t){FS_EXT4_GROUP_SYNC, 4096, FS_EXT4_GROUP_MS, 64});
+    for (unsigned k = 0; k < 60 && i == names; k++) {
+        snprintf(path, sizeof path, "/p/%0250u", (100 + 37 * k) * 2654435761u);
+        CHECK_EQ(fs_set_times(&FS_USER, path, 1700000000 + k), FS_OK);
+    }
+    CHECK_EQ(fs_ext4_read_only(), FS_EXT4_WRITABLE);
+    scatter_apart = 0;
+    ext4_mem_set_budget(0);
+    fs_unmount();
+    CHECK_EQ(fsck(), 0);
+    large_card_done(small);
+}
+
+TEST(a_large_directory_grows_in_what_is_held_create) { large_directory(GROW_CREATE, 7300); }
+TEST(a_large_directory_grows_in_what_is_held_rename) { large_directory(GROW_RENAME, 7300); }
+TEST(a_large_directory_grows_in_what_is_held_mkdir)  { large_directory(GROW_MKDIR, 14300); }
+
 // A smaller card after a larger one, without a restart: lwext4 looks for a free inode from the
 // block group where it found the last. Past the smaller card's last group, every new file was "the
 // card is full". (The small one here has one group.)
@@ -5740,9 +5895,6 @@ TEST_MAIN(
     RUN(a_new_format_forgets_the_old_journal);
     RUN(partition_table);
     RUN(allocation_failures);
-    RUN(two_allocation_failures_0);
-    RUN(two_allocation_failures_1);
-    RUN(two_allocation_failures_2);
     RUN(group_settings_are_brought_into_range);
     RUN(grouped_appends_commit_at_the_size);
     RUN(grouped_small_files_commit_at_the_blocks);
@@ -5764,6 +5916,7 @@ TEST_MAIN(
     RUN(group_settings_from_the_configuration);
     RUN(a_group_short_of_the_reserve_is_committed);
     RUN(writes_share_commits_under_the_boards_budget);
+    RUN(a_call_needs_no_more_than_it_holds);
     RUN(writes_join_a_group_that_holds_blocks);
     RUN(small_writes_keep_to_the_groups_settings);
     RUN(no_joining_call_is_refused_under_the_boards_budget);
@@ -5772,6 +5925,13 @@ TEST_MAIN(
     RUN(a_large_scattered_directory_is_removed_under_the_boards_budget);
     RUN(a_directory_whose_flags_forbid_it_is_not_removed);
     RUN(sparse_files_are_removed_whole);
+    RUN(a_move_to_the_removal_directory_needs_no_more_than_is_held);
+    RUN(a_directory_without_an_index_asks_for_no_more);
+    RUN(a_removal_in_the_call_needs_no_more_than_is_held);
+    RUN(a_background_removal_needs_no_more_than_is_held);
+    RUN(a_large_directory_grows_in_what_is_held_create);
+    RUN(a_large_directory_grows_in_what_is_held_rename);
+    RUN(a_large_directory_grows_in_what_is_held_mkdir);
     RUN(a_smaller_card_after_a_larger_one_takes_files);
     RUN(a_write_into_a_hole);
     RUN(a_write_into_a_hole_whose_allocation_fails);

@@ -688,6 +688,18 @@ A call that is aborted counts no bytes and leaves the position where it was.
 after it fails, and returns that error. `ext4_ext_insert_extent()` no longer uses the path a failed
 lookup has freed.
 
+### `src/ext4_dir_idx.c`, `src/ext4_dir.c`: a split known beforehand (`ext4_dir_dx_name_fits()`)
+
+SOS's addition, #1662. `ext4_dir_dx_name_fits()` says whether a name goes into an indexed directory
+without a split of its leaf or of the index, and `ext4_dir_block_has_room()` the same of one block.
+`ext4_dir_plain_has_room()` asks it of a small directory without an index. None of
+them changes anything. `index_full` says whether a split would grow the index as well, and
+`ext4_extent_depth()` (`src/ext4_extent.c`) how many levels the extent tree has. The backend asks for
+more memory before a call that splits.
+The buffer in which a split sorts the names is one block, as the names' offsets take the place of
+pointers: it was a third larger on a 64-bit machine, more than any block the backend holds for a
+call.
+
 ### `src/ext4_fs.c`: the inode search starts anew at a mount (`ext4_fs_init()`)
 
 SOS's fix, a candidate for upstream.

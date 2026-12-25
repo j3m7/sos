@@ -84,7 +84,7 @@ uint32_t fs_ext4_removal_refused(void);
 
 // The reserve the budget keeps for one transaction (decision 33): a transaction starts only
 // while the bytes lwext4 holds plus this stay within the budget (ext4_mem.h), and the heap can
-// give as much (ext4_mem_heap_room()). Measured over
+// give as much (ext4_mem_hold()). Measured over
 // the host workload (tests/test_fs_ext4.c, `--reserve`), from a cold cache (lwext4's clean blocks
 // are given back first when the room is short); see the figure's comment there.
 #define FS_EXT4_RESERVE (48u * 1024u)
@@ -101,10 +101,30 @@ uint32_t fs_ext4_removal_refused(void);
 // Tests: each_kind_of_call_fits_its_reserve, a_spread_file_is_removed_under_the_boards_budget.
 #define FS_EXT4_RESERVE_JOIN  (58u * 1024u)
 #define FS_EXT4_RESERVE_WRITE (24u * 1024u)
+// What the heap holds for a call from its start to its end, where that is more than its reserve
+// (#1662): the most such a call was measured to take, with every new block in another block group
+// of a card over 16 GB. By what the name it adds does to the directory (name_hold()):
+//   NAME        a create or a rename that splits a block of names, or a mkdir that doesn't; it
+//               fits in the heap's reserve alone. Also the last step of a long file's removal.
+//   MKDIR_SPLIT a mkdir that does
+//   the others  the split makes the directory's index or its extent tree grow too: at some 5,000
+//               to 11,000 names of 250 bytes, or many more short ones. For both at once, and for
+//               each further block of the tree, FS_EXT4_RESERVE_TREE more.
+// Tests: a_call_needs_no_more_than_it_holds, a_large_directory_grows_in_what_is_held_*.
+#define FS_EXT4_HOLD_NAME        (62u * 1024u)  // 14 blocks and 6 KB
+#define FS_EXT4_HOLD_MKDIR_SPLIT (82u * 1024u)  // 19 blocks and 6 KB
+#define FS_EXT4_HOLD_GROW        (76u * 1024u)  // 18 blocks and 6 KB
+#define FS_EXT4_HOLD_MKDIR_GROW  (100u * 1024u) // 24 blocks and 6 KB
+// More for each level of the directory's extent tree past the first (1,360 scattered blocks).
+#define FS_EXT4_HOLD_LEVEL       (8u * 1024u)
 #define FS_EXT4_RESERVE_INODE (24u * 1024u)
 // What the commit of an open group takes by itself, asked of the heap alone (the budget's part is
 // in the reserve of each call that joined): three blocks of the journal at once and their records.
 #define FS_EXT4_RESERVE_COMMIT (12u * 1024u)
+// What an open group leaves of the budget: a lookup holds a directory's inode, the index's two
+// levels, a leaf and, in a very large directory, two blocks of its extent tree at once. On the Pico 2 W
+// a group is then committed at 9 blocks at the latest (8 by default).
+#define FS_EXT4_ROOM_LOOKUP (28u * 1024u)
 // A write asks for FS_EXT4_RESERVE_WRITE, and again before each block it allocates (#1537, #1544).
 // Its first block takes up to 30 KB with the commit, the inode's block and the first of the
 // descriptors among them: FS_EXT4_RESERVE_FIRST, also after a part written into a block the file
