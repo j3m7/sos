@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 
-#include "native/box_chip.h"
+#include "core/core1_box_chip.h"
 
 #include "hardware/structs/accessctrl.h"
 #include "hardware/structs/xip_ctrl.h"

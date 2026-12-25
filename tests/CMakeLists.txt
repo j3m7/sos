@@ -538,9 +538,10 @@ add_executable(test_core1_stoprule test_core1_stoprule.c ${SOS_ROOT}/src/core/co
 target_include_directories(test_core1_stoprule PRIVATE ${SOS_ROOT}/src)
 add_test(NAME core1_stoprule COMMAND test_core1_stoprule)
 
-# src/native/box_check.c: a native program's MPU table, addresses and frames (native.md §4, §5).
+# src/native/box_check.c and src/core/core1_box_frame.c: a native program's MPU table and addresses, and
+# the frame a call leaves (native.md §4, §5).
 add_executable(test_box_check test_box_check.c ${SOS_ROOT}/src/native/box_check.c
-    ${SOS_ROOT}/src/core/core1_regions.c)
+    ${SOS_ROOT}/src/core/core1_box_frame.c ${SOS_ROOT}/src/core/core1_regions.c)
 target_include_directories(test_box_check PRIVATE ${SOS_ROOT}/src)
 add_test(NAME box_check COMMAND test_box_check)
 
@@ -571,6 +572,7 @@ add_test(NAME native_run COMMAND test_native_run)
 # src/native/run_core1.c, core 1's side whole, with the code region read-only as the MPU has it (needs Linux's mmap).
 add_executable(test_native_core1 test_native_core1.c ${SOS_ROOT}/src/native/run_core1.c ${SOS_ROOT}/src/native/run_call.c
     ${SOS_ROOT}/src/native/load.c ${SOS_ROOT}/src/native/load_fix.c ${SOS_ROOT}/src/native/box_check.c
+    ${SOS_ROOT}/src/core/core1_box_frame.c ${SOS_ROOT}/src/core/core1_box_sau.c
     ${SOS_ROOT}/src/core/core1_regions.c ${SOS_ROOT}/src/core/core1_wait.c)
 target_include_directories(test_native_core1 PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/native_core1/include ${SOS_ROOT}/src)
 target_compile_definitions(test_native_core1 PRIVATE NATIVE_DATA="${CMAKE_CURRENT_SOURCE_DIR}/data/native")
@@ -2371,10 +2373,13 @@ add_test(NAME lua_dir COMMAND test_lua_dir)
 # src/lua/lua_file.c: io.open with a real Lua state in 128 KB, over script_files.c and the calls it serves
 # (src/files/openfiles.c) on the layer's card in memory: every mode, reads and writes mixed, files never closed,
 # a full or failing card, a stop at each call, memory running out, and chance work as Lua's own io does it.
-add_executable(test_lua_file test_lua_file.c ${SOS_ROOT}/src/lua/lua_file.c ${SOS_ROOT}/src/script/script_files.c
+# And src/lua/lua_os.c, Lua's os, over the same.
+add_executable(test_lua_file test_lua_file.c ${SOS_ROOT}/src/lua/lua_file.c ${SOS_ROOT}/src/lua/lua_os.c
+    ${SOS_ROOT}/src/lua/lua_date.c ${SOS_ROOT}/src/time/timeconv.c ${SOS_ROOT}/src/time/tzrule.c ${SOS_ROOT}/src/script/script_files.c
     ${SOS_ROOT}/src/files/openfiles.c ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/core/heaptag.c ${FS_MEM_SRC}
     ${LUA_ROOT}/liolib.c)                       # Lua's own, to compare with
 set_source_files_properties(${LUA_ROOT}/liolib.c PROPERTIES COMPILE_OPTIONS -w)
+target_compile_definitions(test_lua_file PRIVATE SOS_HAVE_FILES=1)
 target_include_directories(test_lua_file PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/lua_core1/include ${SOS_ROOT}/src)
 target_link_libraries(test_lua_file PRIVATE lua_host)
 add_test(NAME lua_file COMMAND test_lua_file)
@@ -3454,6 +3459,15 @@ target_link_options(test_fs_ext4 PRIVATE -Wl,--wrap=ext4_balloc_alloc_block -Wl,
 # The two sweeps of every failed allocation (about 35 s each) beside the rest (about 180 s).
 sos_split_test(fs_ext4 test_fs_ext4 failures=allocation_failures
     grouped_failures=grouped_allocation_failures)
+# Writes that don't begin or end at a sector's edge: what they cost the card, and that the files
+# read back (test_fs_ext4_ragged.c); and the block device's memory of the sector its buffer
+# holds, against a device that fails reads and writes (test_ext4_held.c).
+add_executable(test_fs_ext4_ragged test_fs_ext4_ragged.c ${FS_EXT4_TEST_SOURCES})
+target_link_libraries(test_fs_ext4_ragged PRIVATE sos_ext4_host)
+add_test(NAME fs_ext4_ragged COMMAND test_fs_ext4_ragged)
+add_executable(test_ext4_held test_ext4_held.c)
+target_link_libraries(test_ext4_held PRIVATE lwext4_host)
+add_test(NAME ext4_held COMMAND test_ext4_held)
 # Cuts through the layer with calls grouped (#1324, docs/design/ext4.md §16): staged files
 # with deletes among them, appends, and files rewritten in place, cut after every
 # block-device write (test_fs_ext4_cuts.c). The staged workload in each mode and at the

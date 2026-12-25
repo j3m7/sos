@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// The switch between the runner and a program: see box_switch.h.
+// The switch between the runner and a program: see core1_box.h.
 
-#include "native/box_switch.h"
+#include "core/core1_box.h"
 
 #include <stddef.h>
 

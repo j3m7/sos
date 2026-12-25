@@ -71,8 +71,21 @@ static int ext4_bdif_bread(struct ext4_blockdev *bdev, void *buf,
 	ext4_bdif_lock(bdev);
 	int r = bdev->bdif->bread(bdev, buf, blk_id, blk_cnt);
 	bdev->bdif->bread_ctr++;
+	/* Added by SOS (lib/lwext4/SOS-CHANGES.md): a block read into ph_bbuf
+	 * is the one it holds. */
+	if (buf == bdev->bdif->ph_bbuf) {
+		bdev->bdif->ph_bbuf_blk = blk_id;
+		bdev->bdif->ph_bbuf_held = r == EOK && blk_cnt == 1;
+	}
 	ext4_bdif_unlock(bdev);
 	return r;
+}
+
+/* Added by SOS (lib/lwext4/SOS-CHANGES.md): does ph_bbuf hold physical block
+ * blk_id as the device has it? */
+static bool ext4_bdif_held(const struct ext4_blockdev *bdev, uint64_t blk_id)
+{
+	return bdev->bdif->ph_bbuf_held && bdev->bdif->ph_bbuf_blk == blk_id;
 }
 
 static int ext4_bdif_bwrite(struct ext4_blockdev *bdev, const void *buf,
@@ -80,11 +93,26 @@ static int ext4_bdif_bwrite(struct ext4_blockdev *bdev, const void *buf,
 {
 	/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): nothing reaches the card
 	 * after an error inside a transaction or in the journal. */
-	if (bdev->write_error)
+	/* Added by SOS: ph_bbuf holds the block written from it, when the
+	 * write succeeded; a write of anything else over the block it holds,
+	 * and any write that failed, end that. */
+	const bool own = buf == (const void *)bdev->bdif->ph_bbuf;
+	if (bdev->write_error) {
+		if (own)
+			bdev->bdif->ph_bbuf_held = false;
 		return EROFS;
+	}
 	ext4_bdif_lock(bdev);
 	int r = bdev->bdif->bwrite(bdev, buf, blk_id, blk_cnt);
 	bdev->bdif->bwrite_ctr++;
+	if (own) {
+		bdev->bdif->ph_bbuf_blk = blk_id;
+		bdev->bdif->ph_bbuf_held = r == EOK && blk_cnt == 1;
+	} else if (r != EOK ||
+		   (bdev->bdif->ph_bbuf_blk >= blk_id &&
+		    bdev->bdif->ph_bbuf_blk - blk_id < blk_cnt)) {
+		bdev->bdif->ph_bbuf_held = false;
+	}
 	ext4_bdif_unlock(bdev);
 	return r;
 }
@@ -100,6 +128,7 @@ int ext4_block_init(struct ext4_blockdev *bdev)
 		   bdev->bdif->bwrite);
 
 	bdev->write_error = 0;	/* Changed by SOS: a new mount writes */
+	bdev->bdif->ph_bbuf_held = false;	/* Added by SOS */
 	bdev->dropped_dirty = 0;
 	bdev->drained = false;
 	if (bdev->bdif->ph_refctr) {
@@ -392,6 +421,16 @@ int ext4_blocks_set_direct(struct ext4_blockdev *bdev, const void *buf,
 int ext4_block_writebytes(struct ext4_blockdev *bdev, uint64_t off,
 			  const void *buf, uint32_t len)
 {
+	return ext4_block_writebytes_last(bdev, off, buf, len, false);
+}
+
+/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): a physical block written in part
+ * is read first only if ph_bbuf doesn't hold it (it holds the last one written
+ * or read in part: where a file written piece by piece goes on), and not at
+ * all for the last bytes of a file, behind which nothing needs keeping. */
+int ext4_block_writebytes_last(struct ext4_blockdev *bdev, uint64_t off,
+			       const void *buf, uint32_t len, bool last)
+{
 	uint64_t block_idx;
 	uint32_t blen;
 	uint32_t unalg;
@@ -417,10 +456,15 @@ int ext4_block_writebytes(struct ext4_blockdev *bdev, uint64_t off,
 				    ? len
 				    : (bdev->bdif->ph_bsize - unalg);
 
-		r = ext4_bdif_bread(bdev, bdev->bdif->ph_bbuf, block_idx, 1);
-		if (r != EOK)
-			return r;
+		if (!ext4_bdif_held(bdev, block_idx)) {
+			r = ext4_bdif_bread(bdev, bdev->bdif->ph_bbuf,
+					    block_idx, 1);
+			if (r != EOK)
+				return r;
+		}
 
+		/* Until the write returns, ph_bbuf is not what the device has. */
+		bdev->bdif->ph_bbuf_held = false;
 		memcpy(bdev->bdif->ph_bbuf + unalg, p, wlen);
 		r = ext4_bdif_bwrite(bdev, bdev->bdif->ph_bbuf, block_idx, 1);
 		if (r != EOK)
@@ -446,10 +490,19 @@ int ext4_block_writebytes(struct ext4_blockdev *bdev, uint64_t off,
 
 	/*Rest of the data*/
 	if (len) {
-		r = ext4_bdif_bread(bdev, bdev->bdif->ph_bbuf, block_idx, 1);
-		if (r != EOK)
-			return r;
+		if (ext4_bdif_held(bdev, block_idx)) {
+			/* as the device has it */
+		} else if (last) {
+			memset(bdev->bdif->ph_bbuf + len, 0,
+			       bdev->bdif->ph_bsize - len);
+		} else {
+			r = ext4_bdif_bread(bdev, bdev->bdif->ph_bbuf,
+					    block_idx, 1);
+			if (r != EOK)
+				return r;
+		}
 
+		bdev->bdif->ph_bbuf_held = false;
 		memcpy(bdev->bdif->ph_bbuf, p, len);
 		r = ext4_bdif_bwrite(bdev, bdev->bdif->ph_bbuf, block_idx, 1);
 		if (r != EOK)

@@ -9,8 +9,8 @@ programs), and replaces lua-arena.md §5.5's write guard.
 
 ## 1. Decisions (the user, 2026-12-25)
 
-All six are answered; nothing is open. None of them is a yes to building: that is asked
-separately.
+All six are answered; nothing is open. Building: steps 0 to 4 of §10 were approved by the user
+on 2026-12-25; step 5 needs a new yes.
 
 1. **It is the only way a script runs on the Plus 2 W**, for Lua and Python, with a switch
    back to the privileged way in test builds only, to time both ways. A switch in a release
@@ -122,7 +122,7 @@ Each item either moves or stops being believed:
   does nothing without privilege. That rule of the handler's is why this is safe, and it stays.
 - Nothing left over means region 2 as well, the runner's part included, and the registers:
   all of them start at zero, the floating point unit's too.
-- The check of the security attribution on core 1 moves to `src/core` with the chip check.
+- The check of the security attribution on core 1 is in `src/core` with the chip check.
 
 ### 3.1 The tick
 
@@ -220,9 +220,10 @@ for them later.
 
 ## 7. How it joins the native box, and what goes
 
-- **The switch moves to `src/core`** as `core1_box.[ch]`, with its names (`box_go`,
-  `box_switch_init`, `box_regs_t`), the frame check and the chip check. The loader, the calls
-  and native's runner stay in `src/native`. A PR of its own, with no change in behaviour.
+- **The switch is in `src/core`** as `core1_box.[ch]` (step 0, done), with its names (`box_go`,
+  `box_switch_init`, `box_regs_t`), the frame check (`core1_box_frame.c`), the chip check
+  (`core1_box_chip.[ch]`) and core 1's attribution check (`core1_box_sau.c`). The loader, the
+  calls and native's runner stay in `src/native`.
 - **`box_switch_init()` gets a parameter**, whether the double coprocessor is open to what
   runs; closed for native programs.
 - **Every kind with a box has a plan** (`core1_kind_t.plan`), and a script kind's plan is §3's

@@ -2524,9 +2524,11 @@ static int ext4_write_zeros(struct ext4_blockdev *bdev, uint64_t off,
 
 /* Changed by SOS (lib/lwext4/SOS-CHANGES.md): `len` bytes at `at` in the
  * file's block iblock, which lies below the file's end. A block allocated for
- * them (there was a hole) gets zeros in the rest. */
+ * them (there was a hole) gets zeros in the rest. `last`: the file ends with
+ * these bytes or before them (ext4_block_writebytes_last()). */
 static int ext4_write_part(struct ext4_inode_ref *ref, ext4_lblk_t iblock,
-			   uint32_t at, const uint8_t *buf, size_t len)
+			   uint32_t at, const uint8_t *buf, size_t len,
+			   bool last)
 {
 	struct ext4_blockdev *bdev = ref->fs->bdev;
 	uint32_t block_size = ext4_sb_get_block_size(&ref->fs->sb);
@@ -2549,7 +2551,7 @@ static int ext4_write_part(struct ext4_inode_ref *ref, ext4_lblk_t iblock,
 		if (r != EOK)
 			return r;
 	}
-	return ext4_block_writebytes(bdev, off + at, buf, len);
+	return ext4_block_writebytes_last(bdev, off + at, buf, len, last);
 }
 
 int ext4_fwrite(ext4_file *file, const void *buf, size_t size, size_t *wcnt)
@@ -2623,6 +2625,10 @@ int ext4_fwrite(ext4_file *file, const void *buf, size_t size, size_t *wcnt)
 		return EINVAL;
 	}
 
+	/* Added by SOS (lib/lwext4/SOS-CHANGES.md): the file ends where this
+	 * write ends, or before: behind its last bytes nothing needs keeping. */
+	const bool to_end = file->fpos + size >= file->fsize;
+
 	iblock_last = (uint32_t)((file->fpos + size) / block_size);
 	iblk_idx = (uint32_t)(file->fpos / block_size);
 	ifile_blocks = (uint32_t)((file->fsize + block_size - 1) / block_size);
@@ -2641,7 +2647,8 @@ int ext4_fwrite(ext4_file *file, const void *buf, size_t size, size_t *wcnt)
 		if (r != EOK)
 			goto Finish;
 		first = false;
-		r = ext4_write_part(&ref, iblk_idx, unalg, u8_buf, len);
+		r = ext4_write_part(&ref, iblk_idx, unalg, u8_buf, len,
+				    to_end && len == size);
 		if (r == ENOSPC && !tree)
 			goto out_fsize;
 		if (r != EOK)
@@ -2767,7 +2774,8 @@ int ext4_fwrite(ext4_file *file, const void *buf, size_t size, size_t *wcnt)
 
 	if (size) {
 		if (iblk_idx < ifile_blocks) {
-			r = ext4_write_part(&ref, iblk_idx, 0, u8_buf, size);
+			r = ext4_write_part(&ref, iblk_idx, 0, u8_buf, size,
+					    to_end);
 			if (r == ENOSPC && !tree)
 				goto out_fsize;
 		} else {
@@ -2775,9 +2783,9 @@ int ext4_fwrite(ext4_file *file, const void *buf, size_t size, size_t *wcnt)
 			if (r != EOK)
 				/*Node size sholud be updated.*/
 				goto out_fsize;
-			r = ext4_block_writebytes(file->mp->fs.bdev,
-						  fblk * block_size, u8_buf,
-						  size);
+			r = ext4_block_writebytes_last(file->mp->fs.bdev,
+						       fblk * block_size,
+						       u8_buf, size, true);
 		}
 		if (r != EOK)
 			goto Finish;

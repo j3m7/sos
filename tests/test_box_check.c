@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// src/native/box_check.c: a native program's MPU table and the checks of its addresses.
+// src/native/box_check.c: a native program's MPU table and the checks of its addresses; and
+// src/core/core1_box_frame.c: the frame a call leaves.
 
+#include "core/core1_box.h"
 #include "native/box_check.h"
 #include "test.h"
 
@@ -57,19 +59,19 @@ TEST(lengths_that_wrap) {
 }
 
 TEST(only_a_program_s_own_frame) {
-    CHECK_EQ(box_frame(&mem, mem.data.end - 32, 0xfffffffd), 32);
-    CHECK_EQ(box_frame(&mem, mem.data.end - 104, 0xffffffed), 104);
-    CHECK_EQ(box_frame(&mem, mem.data.end - 96, 0xffffffed), 0);    // the end of it is outside
-    CHECK_EQ(box_frame(&mem, mem.data.end - 28, 0xfffffffd), 0);
-    CHECK_EQ(box_frame(&mem, mem.data.start + 4, 0xfffffffd), 0);   // not on 8 bytes
-    CHECK_EQ(box_frame(&mem, mem.code.start, 0xfffffffd), 0);
-    CHECK_EQ(box_frame(&mem, 0x20070000, 0xfffffffd), 0);
-    CHECK_EQ(box_frame(&mem, mem.data.start, 0xfffffff9), 0);       // the main stack
-    CHECK_EQ(box_frame(&mem, mem.data.start, 0xfffffff1), 0);       // from a handler
-    CHECK_EQ(box_frame(&mem, mem.data.start, 0xffffffbd), 0);       // Non-secure
+    CHECK_EQ(box_frame(mem.data, mem.data.end - 32, 0xfffffffd), 32);
+    CHECK_EQ(box_frame(mem.data, mem.data.end - 104, 0xffffffed), 104);
+    CHECK_EQ(box_frame(mem.data, mem.data.end - 96, 0xffffffed), 0);    // the end of it is outside
+    CHECK_EQ(box_frame(mem.data, mem.data.end - 28, 0xfffffffd), 0);
+    CHECK_EQ(box_frame(mem.data, mem.data.start + 4, 0xfffffffd), 0);   // not on 8 bytes
+    CHECK_EQ(box_frame(mem.data, mem.code.start, 0xfffffffd), 0);
+    CHECK_EQ(box_frame(mem.data, 0x20070000, 0xfffffffd), 0);
+    CHECK_EQ(box_frame(mem.data, mem.data.start, 0xfffffff9), 0);       // the main stack
+    CHECK_EQ(box_frame(mem.data, mem.data.start, 0xfffffff1), 0);       // from a handler
+    CHECK_EQ(box_frame(mem.data, mem.data.start, 0xffffffbd), 0);       // Non-secure
     // Only the two values the hardware gives here: any other bit changed is refused.
     for (unsigned bit = 0; bit < 32; bit++)
-        CHECK_EQ(box_frame(&mem, mem.data.start, 0xfffffffdu ^ 1u << bit), bit == 4 ? 104 : 0);
+        CHECK_EQ(box_frame(mem.data, mem.data.start, 0xfffffffdu ^ 1u << bit), bit == 4 ? 104 : 0);
 }
 
 TEST_MAIN(
