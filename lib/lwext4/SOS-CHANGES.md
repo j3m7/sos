@@ -713,3 +713,12 @@ smaller card mounted after it, the search there ended at once, and every new fil
 
 SOS's addition, #1331. The backend has walked the path itself, with the rights of who asks, when it
 opens a file that is there. `ext4_fopen2()` would walk it a second time.
+
+### `src/ext4.c`, `include/ext4.h`: a walk that begins at a known directory (`struct ext4_walk_from`)
+
+SOS's addition, #1695. `ext4_fopen_from()`, `ext4_fremove_from()` and `ext4_frename_from()` are the
+calls without `_from`, which now call them, with a start for the walk: the inode of the directory the
+last name is in, and that name's place in the path. The backend has just found both. A start that
+isn't a directory in use, or that leaves more than one name, is `EIO` before anything changes. A
+directory's rename walks to the new name from the root all the same, since that walk refuses to move
+it into itself. `ext4_mode_set_inode()` and `ext4_owner_set_inode()` take the inode the path names.
