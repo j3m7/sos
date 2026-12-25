@@ -9,6 +9,8 @@
 #define LWIP_SOCKET                 0
 #define LWIP_NETCONN                0
 
+#include "../src/ssh/ssh_limits.h"      // SOS_SSH_MAX_SESSIONS, by board
+
 // MEM_LIBC_MALLOC is incompatible with the threadsafe_background arch.
 #define MEM_LIBC_MALLOC             0
 #define MEM_ALIGNMENT               4
@@ -16,26 +18,30 @@
 // (fetch, mail, http) beside the SSH sessions, each held to PICO_SSHD_TCP_SND_BUF (below).
 // The web server's connections may have 4 segments queued, all together (httpd/httpd_tcp.c):
 // 4 x (1460 + 80) = 6,160 more when it is built.
+// 32,000 with 3 sessions, and each one more its 3 segments (PICO_SSHD_TCP_SND_BUF, below).
+#define SOS_MEM_SSH                 ((SOS_SSH_MAX_SESSIONS - 3) * 3 * (1460 + 80))
 #if SOS_HAVE_HTTPD
-#define MEM_SIZE                    (32000 + 6160)
+#define MEM_SIZE                    (32000 + SOS_MEM_SSH + 6160)
 #else
-#define MEM_SIZE                    32000
+#define MEM_SIZE                    (32000 + SOS_MEM_SSH)
 #endif
 
 #define MEMP_NUM_TCP_SEG            48
 // Active TCP connections, one pool for all (about 200 bytes each): SSH sessions (3) and the
-// ones still being refused (2), connections being opened to port 22 (at most 3, below), the
+// ones still being refused (2), connections being opened to port 22 (at most 3, below; with more
+// sessions, one more of each for each), the
 // board's own (fetch/http, mail, NTS-KE, tls roots add: up to 3), and recently closed ones in
 // TIME_WAIT, which lwIP reuses when the pool runs out. It must not shrink without revisiting
 // #486: with 8, a SYN every 2.5 s to port 22 filled it with half-open connections (each lives
 // 20 s in SYN_RCVD), and nothing else could connect.
 // The web server adds its own: 4 served and 2 waiting or half-open (httpd/httpd_tcp.h).
+#define SOS_PCB_SSH                 (2 * (SOS_SSH_MAX_SESSIONS - 3))
 #if SOS_HAVE_HTTPD
-#define MEMP_NUM_TCP_PCB            18
+#define MEMP_NUM_TCP_PCB            (18 + SOS_PCB_SSH)
 #else
-#define MEMP_NUM_TCP_PCB            12
+#define MEMP_NUM_TCP_PCB            (12 + SOS_PCB_SSH)
 #endif
-// Half-open connections per listener capped at its backlog (the SSH server's: its 3 sessions):
+// Half-open connections per listener capped at its backlog (the SSH server's: its sessions):
 // without this lwIP ignores the backlog, and every SYN takes a pcb from the pool above (#486).
 #define TCP_LISTEN_BACKLOG          1
 #define MEMP_NUM_ARP_QUEUE          10
@@ -204,7 +210,7 @@ void sos_sntp_get_time(unsigned int *sec, unsigned int *us);
 #define MIB2_STATS                  1
 
 // Raw PCBs: one per ping run (src/net/ping.c: a shell each and a Lua script).
-#define MEMP_NUM_RAW_PCB            5
+#define MEMP_NUM_RAW_PCB            (2 + SOS_SSH_MAX_SHELLS)
 // lwIP's 4 (DHCP, DNS, SNTP, NTS), and the WireGuard tunnel's.
 #if SOS_HAVE_WIREGUARD
 #define MEMP_NUM_UDP_PCB            5

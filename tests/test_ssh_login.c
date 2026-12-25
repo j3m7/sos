@@ -361,6 +361,26 @@ TEST(a_refusal_says_why_in_the_log_and_to_the_user) {
     CHECK(strstr(ssh_admit_tell(SSH_ADMIT_NO_CRED), "needs a restart"));
 }
 
+// Where either kind takes any place (the Pico 2 W's 3), the kinds' rule refuses nothing the login's
+// let through: every filling of the other two slots, shells and SFTP, root's and users'.
+TEST(with_shared_places_the_kind_refuses_nobody_who_was_admitted) {
+    static const ssh_limits_t lim = { SLOTS, SLOTS, SLOTS };
+    unsigned admitted = 0;
+    for (unsigned c = 0; c < 36; c++) {         // each other slot: free/shell/SFTP, user's/root's
+        ssh_slot_kind_t kind[SLOTS] = { (ssh_slot_kind_t)(c % 3), (ssh_slot_kind_t)(c / 3 % 3),
+                                        SSH_SLOT_OTHER };
+        bool ord[SLOTS] = { kind[0] && c / 9 % 2, kind[1] && c / 18 % 2, false };
+        for (int root = 0; root < 2; root++) {
+            if (ssh_login_admit_slots(ord, SLOTS, 2, root, true) != SSH_ADMIT_OK)
+                continue;
+            admitted++;
+            CHECK_EQ(ssh_login_admit_kind(kind, ord, &lim, 2, root, false), SSH_ADMIT_OK);
+            CHECK_EQ(ssh_login_admit_kind(kind, ord, &lim, 2, root, true), SSH_ADMIT_OK);
+        }
+    }
+    CHECK(admitted > 36);
+}
+
 TEST_MAIN(
     RUN(a_listed_key_logs_in_as_each_of_its_users);
     RUN(a_key_listed_for_another_user_only_is_refused);
@@ -384,4 +404,5 @@ TEST_MAIN(
     RUN(roots_sessions_do_not_lower_the_users_limit_beyond_the_rule);
     RUN(a_user_with_no_credential_record_is_refused_and_root_never_is);
     RUN(a_refusal_says_why_in_the_log_and_to_the_user);
+    RUN(with_shared_places_the_kind_refuses_nobody_who_was_admitted);
 )

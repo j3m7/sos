@@ -38,6 +38,7 @@
 #include "ssh/sftp_fs.h"
 #endif
 #include "ssh/detach.h"
+#include "ssh/ssh_limits.h"
 #include "ssh/ssh_login.h"
 #include "native/native.h"
 #if SOS_HAVE_LUA
@@ -49,18 +50,14 @@
 
 #define SSH_KEY_TYPE        "ssh-ed25519"     // the host key's type
 
-#ifndef SOS_SSH_MAX_SESSIONS
-#define SOS_SSH_MAX_SESSIONS 3
-#endif
-
-_Static_assert(SOS_SSH_MAX_SESSIONS + 1 <= CHAT_MAX_PEERS, "chat: a peer for every shell");
+_Static_assert(SOS_SSH_MAX_SHELLS + 1 <= CHAT_MAX_PEERS, "chat: a peer for every shell");
 // One size for a login's key wherever it is kept, and room for every key the configuration can
 // list: a longer one would be refused at login as too long to record (ssh_login_check()).
 _Static_assert(SSH_LOGIN_KEY_MAX == SSH_AUTH_KEY_MAX, "the login check knows a session's record");
 _Static_assert(SSH_KEY_BLOB_MAX == SSH_AUTH_KEY_MAX, "a shell keeps the whole of its login's key");
 _Static_assert(CONFIG_KEY_BLOB_MAX <= SSH_AUTH_KEY_MAX, "every key that can be listed can log in");
 _Static_assert(SHELL_USER_MAX == CONFIG_USER_NAME_MAX, "a shell holds the whole of a user's name");
-_Static_assert(3 + SOS_SSH_MAX_SESSIONS + SOS_SSH_MAX_DETACHED <= SHELL_MAX_SHELLS,
+_Static_assert(3 + SOS_SSH_MAX_SHELLS + SOS_SSH_MAX_DETACHED <= SHELL_MAX_SHELLS,
                "shell_nth(): the console (and its password shell while a command is held, "
                "shell/console_hold.h), cron's runner (cron/cron.c) and every SSH shell, live or "
                "detached");
@@ -229,6 +226,25 @@ static ssh_admit_t admit(uint16_t uid, unsigned self) {
     return ssh_login_admit_slots(ordinary, SOS_SSH_MAX_SESSIONS, self, root, has_cred);
 }
 
+// May slot `self`'s session be what it now says it is, a shell or SFTP? A shell counts once
+// session_login_ok() has let it start, SFTP from its request on (sftp_admit_cb()): each is asked
+// for after the ones before it are counted, so two that start in one pass can't refuse each other.
+static ssh_admit_t admit_kind(uint16_t uid, unsigned self, bool sftp) {
+    static const ssh_limits_t limits = { SOS_SSH_MAX_SESSIONS, SOS_SSH_MAX_SHELLS, SOS_SSH_MAX_SFTP };
+    ssh_slot_kind_t kind[SOS_SSH_MAX_SESSIONS];
+    bool ordinary[SOS_SSH_MAX_SESSIONS];
+    for (unsigned k = 0; k < SOS_SSH_MAX_SESSIONS; k++) {
+        const ssh_session_t *o = ssh_server_session(server, k);
+        bool has_cred, live = o->cstate == CS_ACCEPT || o->cstate == CS_CONNECT;
+        ordinary[k] = !user_cred(o->auth_user, &has_cred);
+        kind[k] = !live ? SSH_SLOT_OTHER : o->sftp ? SSH_SLOT_SFTP
+                : slot_admitted[k] && slot_admitted[k] == o->session_id ? SSH_SLOT_SHELL
+                                                                      : SSH_SLOT_OTHER;
+    }
+    bool has_cred;
+    return ssh_login_admit_kind(kind, ordinary, &limits, self, user_cred(uid, &has_cred), sftp);
+}
+
 // The decision, made again where the signature has been verified (pico-sshd's
 // user_auth_result_cb()): the same check on the verified request's name and key, and the user it
 // finds is recorded beside the key. Refusing here stops a login the offer let through.
@@ -261,6 +277,20 @@ static bool verified_cb(void *ctx, const byte *login, word32 login_len, const by
     // logs the refusal with the name and the key; this says which reason it was.
     if (no_login_line())
         log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE, "sshd: a verified login refused: %s", ssh_login_why(r));
+    return false;
+}
+
+// A logged-in client asks for SFTP (pico-sshd's sftp_admit_cb). Refused here, its request fails and
+// the client says so ("subsystem request failed").
+static bool sftp_admit_cb(void *ctx, ssh_session_t *ss) {
+    (void)ctx;
+    ssh_admit_t r = admit_kind(ss->auth_user, ss->index, true);
+    if (r == SSH_ADMIT_OK)
+        return true;
+    const char *user = config_user_name(settings(), ss->auth_user);
+    if (no_login_line())
+        log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE, "sshd: SFTP for %s refused: %s (session %u)",
+                user ? user : "?", ssh_admit_why(r), ss->index + 1);
     return false;
 }
 
@@ -353,6 +383,7 @@ bool sshd_start(const uint8_t *hostkey, uint32_t hostkey_len) {
     server->auth_cb = auth_cb;
     server->auth_verified_cb = verified_cb;
     server->auth_cb_ctx = NULL;
+    server->sftp_admit_cb = sftp_admit_cb;
 #if SOS_HAVE_FILES
     server->sftp_step_cb = sftp_step_cb;
 #endif
@@ -698,6 +729,8 @@ static bool session_login_ok(unsigned i, ssh_session_t *ss) {
         return false;
     }
     ssh_admit_t r = admit(ss->auth_user, i);
+    if (r == SSH_ADMIT_OK && !ss->sftp)     // SFTP's kind was asked at its request
+        r = admit_kind(ss->auth_user, i, false);
     if (r == SSH_ADMIT_OK) {
         slot_admitted[i] = ss->session_id;
         return true;

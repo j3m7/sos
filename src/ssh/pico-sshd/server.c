@@ -1555,6 +1555,8 @@ static int channel_req_subsys_cb(WOLFSSH_CHANNEL *channel, void *ctx)
 	   already runs a shell can't turn into an SFTP one. */
 	if (ss && cmd && wolfSSH_ChannelGetSessionCommandSz(channel) == 4 && !strcmp(cmd, "sftp") &&
 	    channel == wolfSSH_ChannelNext(ss->ssh, NULL) && ss->cstate == CS_ACCEPT) {
+		if (st->sftp_admit_cb && !st->sftp_admit_cb(st->auth_cb_ctx, ss))
+			return WS_ERROR;
 		ss->sftp = true;
 		return WS_SUCCESS;
 	}
