@@ -1340,9 +1340,8 @@ add_test(NAME http_msg COMMAND test_http_msg)
 # http_read()'s progress floor, over a fake connection.
 add_executable(test_http_floor test_http_floor.c ${SOS_ROOT}/src/net/http.c
     ${SOS_ROOT}/src/net/http_msg.c ${SOS_ROOT}/src/shell/termtext.c
-    ${SOS_ROOT}/src/core/loopwake.c ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/src/files/gz.c)
+    ${SOS_ROOT}/src/core/loopwake.c ${SOS_ROOT}/src/core/heaptag.c)
 target_include_directories(test_http_floor PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs/nts ${SOS_ROOT}/src)
-target_link_libraries(test_http_floor PRIVATE zlib_host)    # http.c's decoder (defined below)
 add_test(NAME http_floor COMMAND test_http_floor)
 # A gzip answer through http_read() (docs/design/http-gzip.md), over a fake connection.
 add_executable(test_http_gzip test_http_gzip.c ${SOS_ROOT}/src/net/http.c
@@ -1350,6 +1349,7 @@ add_executable(test_http_gzip test_http_gzip.c ${SOS_ROOT}/src/net/http.c
     ${SOS_ROOT}/src/core/loopwake.c ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/src/files/gz.c
     ${SOS_ROOT}/src/files/gzw.c)
 target_include_directories(test_http_gzip PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs/nts ${SOS_ROOT}/src)
+target_compile_definitions(test_http_gzip PRIVATE SOS_HAVE_FILES=1)    # the decoder is zlib's
 target_compile_options(test_http_gzip PRIVATE -O2)  # a hundred answers a byte at a time, the sanitizers on
 target_link_libraries(test_http_gzip PRIVATE zlib_host)
 add_test(NAME http_gzip COMMAND test_http_gzip)

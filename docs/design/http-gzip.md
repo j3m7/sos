@@ -77,6 +77,9 @@ compressed request bodies, and `Accept-Encoding` for `fetch`.
 - **Time.** Inflate runs on core 0 inside `http_read()`, for at most the caller's buffer a call
   (4 KB for a script): the same work per step as `gunzip`'s.
 
+- **Builds without the card.** zlib is built with the card's commands (`SOS_HAVE_FILES`). A
+  build without them has no decoder: `take_decoder()` says no, and every request goes plain.
+
 ## 4. Memory
 
 A decoder is 40 KB (`GZ_HEAP`): 7 KB of state and the 32 KB window. On a Pico Plus 2 W the

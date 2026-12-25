@@ -14,7 +14,30 @@
 #include "core/heaptag.h"
 #include "core/log.h"
 #include "core/loopwake.h"
+#if SOS_HAVE_FILES
 #include "files/gz.h"
+#define HTTP_CAN_GZIP 1
+#else
+#define HTTP_CAN_GZIP 0
+// zlib comes with the card's commands (CMakeLists.txt): a build without them has no decoder,
+// so a request never asks for gzip there (take_decoder()). These keep the rest as it is.
+typedef struct {
+    const char *error;
+    uint64_t in_total, out_total;
+} gz_t;
+static inline bool gz_init(gz_t *g) { (void)g; return false; }
+static inline bool gz_reset(gz_t *g) { (void)g; return false; }
+static inline void gz_end(gz_t *g) { (void)g; }
+static inline bool gz_pending(const gz_t *g) { (void)g; return false; }
+static inline bool gz_finish(gz_t *g) { (void)g; return false; }
+static inline size_t gz_heap_sram(void) { return 0; }
+static inline bool gz_feed(gz_t *g, const uint8_t **in, size_t *in_len, uint8_t *out, size_t cap,
+                           size_t *made) {
+    (void)g; (void)in; (void)in_len; (void)out; (void)cap;
+    *made = 0;
+    return false;
+}
+#endif
 #include "shell/termtext.h"
 #include "time/tzshow.h"
 
@@ -113,6 +136,8 @@ static void drop_decoder(http_req_t *r) {
 static bool take_decoder(http_req_t *r) {
     r->decoding = r->raw_done = false;
     r->gz_in_len = 0;
+    if (!HTTP_CAN_GZIP)
+        return false;
     if (!r->gz) {
         if (!heap_admits(gz_heap_sram() + heap_reserve() + TLS_HEAP_NEEDED))
             return false;
