@@ -30,8 +30,9 @@ enum {
     // The memory that is free for the program, above its data and below its stack.
     SOS_CALL_HEAP = 36,                 // to (uint32_t[2]): its first byte, the byte after its last
     // 37 to 40: the full screen (edit/taskscreen_abi.h). -SOS_ENOTTY: it has no terminal of its own (a pipe, a
-    // file, a shell script, the background); `ssh -T` has one here, though SOS_CALL_ISATTY says no. -SOS_EBUSY: one is open. -SOS_EINVAL: none is, or a draw that is too
-    // long, cut short or has unknown flags, or no room for the answer. -SOS_ENOMEM: none for it, or for a row.
+    // file, a shell script, the background); `ssh -T` has one here, though SOS_CALL_ISATTY says no.
+    // -SOS_EBUSY: one is open. -SOS_EINVAL: none is, or a draw that is too long, cut short or has unknown
+    // flags, or no room for the answer. -SOS_ENOMEM: none for it, or for a row.
     // After the last two of a draw the rows before the bad one are in, but not shown.
     // While it is open, what the program prints isn't shown, and a read of file 0 gives -SOS_EBUSY.
 };
