@@ -143,8 +143,9 @@ unsigned log_quota_dropped(log_quota_t *q);
 
 // A limit over days, for lines of the auth log that somebody else can cause without end (its files
 // keep 2 MB): LOG_SPARE of them at once, then one each LOG_SPARE_US, with a line where leaving out
-// begins and one with the number. At 150 bytes a line one source comes to 160 KB a day, so logins
-// and root's changes stay for days. Zero-initialize; one per source.
+// begins and one with the number. At 150 bytes a line that is 160 KB a day for the connections, and
+// up to 320 KB for a user, whose changes can take two lines each. So one source alone needs days to
+// push the logins and root's changes out. Zero-initialize; one per source.
 #define LOG_SPARE    100u
 #define LOG_SPARE_US 240000000u
 typedef struct {
