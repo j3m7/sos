@@ -149,7 +149,8 @@ void fault_contain(const void *stack, size_t len, bool program) {
     task_lo = (uintptr_t)stack;
     task_hi = task_lo + len;
     task_program = program;
-    trap.kind = FAULT_TRAP_NONE;
+    trap.kind = FAULT_TRAP_NONE;        // and nothing of an earlier task's for this one to read
+    trap.at = trap.arg = 0;
 }
 
 bool fault_contained(fault_info_t *f) {

@@ -36,7 +36,9 @@ typedef struct {
 
 CORE1_STATIC_LUA static lua_fp_t *volatile fp;  // the running script's; NULL while none runs
 CORE1_STATIC_LUA static size_t last_peak;
-CORE1_STATIC static int core1_errno;            // for a boxed task without such a state: Python's maths
+// For a boxed task without such a state: Python's maths. Among the scripts' statics, which are cleared
+// before each script: the last one's error number is not the next one's to read.
+CORE1_STATIC_SCRIPT static int core1_errno;
 
 size_t lua_fp_size(void) {
     return sizeof(lua_fp_t);

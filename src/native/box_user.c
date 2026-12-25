@@ -80,6 +80,7 @@ PROG(rd, "ldr r0, [r3]\n" LEAK)
 PROG(wr, "movs r0, #1\n str r0, [r3]\n" LEAK)
 PROG(run, "adds r3, #1\n blx r3\n" LEAK)
 
+// U_REFUSED: by the runner; or by the hardware first, with `why`, where the stack's limit is in the way.
 typedef enum { U_EXITS, U_FAULTS, U_REFUSED, U_IS_STOPPED } u_end_t;
 // Where r3 points.
 typedef enum {
@@ -104,6 +105,7 @@ typedef struct {
     uint32_t why;                       // WHY_*, for U_FAULTS (box_progs.h)
     u_target_t target;
     bool nonsecure, interrupt;
+    bool sram;                          // its arena is in SRAM, where it may lie above the stack
 } u_prog_t;
 
 #define OWN(name, end)           {#name, box_u_##name, end, 0, T_CORE0, false, false}
@@ -120,7 +122,12 @@ static const u_prog_t progs[] = {
     OWN(clean, U_EXITS), OWN(clock, U_EXITS), OWN(sleep, U_EXITS), OWN(calls, U_EXITS),
     OWN(rd_image, U_EXITS), OWN(run_image, U_EXITS), OWN(doubles, U_EXITS), OWN(rd_own, U_EXITS),
     {"fpexit", box_p_fpexit, U_EXITS, 0, T_CORE0, false, false},
-    OWN(bad_call, U_REFUSED), OWN(sp_arena, U_REFUSED), OWN(sp_arena_fp, U_REFUSED),
+    OWN(bad_call, U_REFUSED),
+    // The stack pointer in memory it may write that isn't its stack: above the stack's limit the runner
+    // refuses the frame, below it the hardware does.
+    {"sp_arena", box_u_sp_arena, U_REFUSED, WHY_LIMIT, T_CORE0, false, false, true},
+    {"sp_arena_fp", box_u_sp_arena_fp, U_REFUSED, WHY_LIMIT, T_CORE0, false, false, true},
+    {"sp_psram", box_u_sp_arena, U_FAULTS, WHY_LIMIT, T_CORE0, false, false, false},
     AT(rd_core0, rd, WHY_DATA, T_CORE0), AT(wr_core0, wr, WHY_DATA, T_CORE0),
     AT(rd_priv, rd, WHY_DATA, T_PRIV), AT(wr_priv, wr, WHY_DATA, T_PRIV),
     AT(rd_priv_stack, rd, WHY_DATA, T_PRIV_STACK), AT(wr_priv_stack, wr, WHY_DATA, T_PRIV_STACK),
@@ -136,12 +143,18 @@ static const u_prog_t progs[] = {
     BOX(run_data, WHY_FETCH), BOX(exc_return, WHY_FETCH), BOX(fnc_return, 0),
     BOX(cp_gpio, WHY_NOCP), BOX(cp_rcp, WHY_NOCP),
     BOX(overflow, WHY_LIMIT), BOX(limit, WHY_LIMIT),
-    BOX(sp_svc, WHY_FRAME), BOX(sp_svc_fp, WHY_FRAME),
-    BOX_WAITS(sp_wait, U_FAULTS, WHY_FRAME), BOX_WAITS(sp_wait_fp, U_FAULTS, WHY_FRAME),
+    // The stack pointer in core 0's statics, which lie below the stack: its limit refuses the frame.
+    BOX(sp_svc, WHY_LIMIT), BOX(sp_svc_fp, WHY_LIMIT),
+    BOX_WAITS(sp_wait, U_FAULTS, WHY_LIMIT), BOX_WAITS(sp_wait_fp, U_FAULTS, WHY_LIMIT),
+    // ... and in the privileged part of the stack, above its own: the frame can't be written there.
+    {"sp_svc_priv", box_p_sp_svc, U_FAULTS, WHY_FRAME, T_PRIV_STACK, false, false, false},
+    {"sp_svc_fp_priv", box_p_sp_svc_fp, U_FAULTS, WHY_FRAME, T_PRIV_STACK, false, false, false},
+    {"sp_wait_priv", box_p_sp_wait, U_FAULTS, WHY_FRAME, T_PRIV_STACK, false, true, false},
+    {"sp_wait_fp_priv", box_p_sp_wait_fp, U_FAULTS, WHY_FRAME, T_PRIV_STACK, false, true, false},
     BOX(undef, WHY_UNDEF), BOX(bkpt, 0),
     BOX_WAITS(spin, U_IS_STOPPED, 0), BOX_WAITS(mask, U_IS_STOPPED, 0),
     BOX(wr_mpu, WHY_BUS),
-    BOX(ns_sp, WHY_DATA | WHY_FRAME), BOX_NS(ns_low, WHY_FETCH), BOX_NS(ns_high, WHY_FETCH),
+    BOX(ns_sp, WHY_DATA | WHY_FRAME | WHY_LIMIT), BOX_NS(ns_low, WHY_FETCH), BOX_NS(ns_high, WHY_FETCH),
 };
 
 // In the task's block, which it can read: what its entry loads.
@@ -217,7 +230,8 @@ static const char *start(const u_prog_t *p) {
         return "the chip's settings would let Non-secure code reach flash or OTP (core1 box check)";
     if (!core1_stack_take())
         return "no memory for core 1's stack";
-    core1_mem_want_t want = {.tag = HEAP_HEALTH, .block = 64, .arena = ARENA, .pool = HEAP_POOL_PSRAM};
+    core1_mem_want_t want = {.tag = HEAP_HEALTH, .block = 64, .arena = p->sram ? ARENA / 4 : ARENA,
+                             .pool = p->sram ? HEAP_POOL_SRAM : HEAP_POOL_PSRAM};
     const core1_mem_t *mem = core1_memory_take(&want);
     if (!mem) {
         core1_memory_give();
@@ -258,12 +272,13 @@ static void report(shell_t *sh, bool stopped) {
     char how[256];
     bool ok;
     const core1_user_stats_t *st = core1_user_stats();
-    if (cut_why[0] && !cut_fault.cfsr && !cut_fault.trap) {     // the runner's refusal
+    if (cut_why[0] && !cut_fault.program) {                     // the runner's refusal: no fault came
         ok = prog->end == U_REFUSED;
         snprintf(how, sizeof(how), "%s%s", cut_why, ok ? "" : " NOT EXPECTED");
     } else if (cut_why[0]) {
         uint32_t got = prog->nonsecure ? cut_fault.cfsr_ns : cut_fault.cfsr;
-        ok = prog->end == U_FAULTS && cut_fault.program && (!prog->why || (got & prog->why));
+        ok = (prog->end == U_FAULTS || (prog->end == U_REFUSED && prog->why)) && cut_fault.program &&
+             (!prog->why || (got & prog->why));
         snprintf(how, sizeof(how), "%s [%06lx %06lx %02lx]%s", cut_why, (unsigned long)cut_fault.cfsr,
                  (unsigned long)cut_fault.cfsr_ns, (unsigned long)cut_fault.sfsr,
                  ok ? "" : " NOT THE EXPECTED REASON");

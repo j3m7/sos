@@ -158,7 +158,13 @@ void core1_user_run(void (*entry)(void *), void *arg, core1_span_t stack, core1_
             frame[0] = (uint32_t)now;
             frame[1] = (uint32_t)(now >> 32);
         } else if (what == CALL_SLEEP) {
-            core1_sleep((uint64_t)frame[1] << 32 | frame[0]);
+            // The call's own way in set this core's event register, which would end the wait at
+            // once: taken first. A wake that comes after it is kept, and a stop asked before it is
+            // looked for here.
+            uint64_t until = (uint64_t)frame[1] << 32 | frame[0];
+            __wfe();
+            if (!core1_stop_asked())
+                core1_sleep(until);
         } else {
             stop_at(CORE1_USER_BAD_CALL);
         }
