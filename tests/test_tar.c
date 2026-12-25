@@ -1408,6 +1408,76 @@ TEST(czf_round_trip) {
     check_released();
 }
 
+// Writes that begin where the file's size isn't whole 4 KB pieces: none, if every write but a
+// file's last is a whole piece.
+static unsigned ragged_writes;
+static void whole_pieces(fs_mem_op_t op, fs_id_t id, uint64_t size) {
+    (void)id;
+    if (op == FS_MEM_WRITE && size % 4096)
+        ragged_writes++;
+}
+
+// Gzipped, an archive is written in whole 4 KB pieces and what is left at its end, and so is
+// each file taken out of one, from a file and from a pipe: as many writes as the sizes need,
+// each beginning at a multiple of 4 KB.
+TEST(gzipped_archives_and_their_files_are_written_in_whole_pieces) {
+    static const struct {
+        const char *name;
+        size_t size;
+    } files[] = {
+        {"/w/a.bin", 40000}, {"/w/b4096", 4096}, {"/w/c.txt", 4}, {"/w/d5000", 5000},
+        {"/w/e8192", 8192}, {"/w/empty", 0}, {"/w/f.bin", 30001}, {"/w/g100", 100},
+        {"/w/h4097", 4097}, {"/w/i600", 600},
+    };
+    static uint8_t data[40000];
+    setup();
+    card_mk("/w", true, "", 0);
+    unsigned pieces = 0;
+    for (size_t k = 0; k < sizeof(files) / sizeof(files[0]); k++) {
+        for (size_t i = 0; i < files[k].size; i++)  // compresses a little, and not evenly
+            data[i] = (uint8_t)(i % 97 < 40 ? 'a' + k : i * 7 + i / 251 + (i >> 11) * (i % 13) + k);
+        CHECK(card_mk(files[k].name, false, data, files[k].size));
+        pieces += (unsigned)((files[k].size + 4095) / 4096);
+    }
+    ragged_writes = 0;
+    fs_mem_watch(whole_pieces);
+    unsigned before = fs_mem_calls(FS_MEM_WRITE);
+    run("tar czf /a.tgz w");
+    CHECK_HAS("a.tgz: 10 files, 1 directories, ");
+    size_t len;
+    const uint8_t *a = card_data("/a.tgz", &len);
+    CHECK(a && len > 3 * 4096 && len % 4096);
+    CHECK_EQ(fs_mem_calls(FS_MEM_WRITE) - before, (len + 4095) / 4096);
+    CHECK_EQ(ragged_writes, 0);
+
+    card_mk("/out", true, "", 0);
+    before = fs_mem_calls(FS_MEM_WRITE);
+    run("tar xf a.tgz -C /out");
+    CHECK_HAS("10 files, 1 directories, 0 skipped: ");
+    CHECK_EQ(fs_mem_calls(FS_MEM_WRITE) - before, pieces);
+    CHECK_EQ(ragged_writes, 0);
+    CHECK(same_tree("/w", "/out/w"));
+    check_released();
+
+    // From a pipe, 700 bytes a read with nothing between them.
+    a = card_data("/a.tgz", &len);
+    memcpy(in_data, a, len);
+    in_len = len;
+    in_pos = 0;
+    in_piped = true;
+    in_fails = in_gap = false;
+    card_mk("/out2", true, "", 0);
+    before = fs_mem_calls(FS_MEM_WRITE);
+    run("tar x -C /out2");
+    in_piped = false;
+    fs_mem_watch(NULL);
+    CHECK_HAS("10 files, 1 directories, 0 skipped: ");
+    CHECK_EQ(fs_mem_calls(FS_MEM_WRITE) - before, pieces);
+    CHECK_EQ(ragged_writes, 0);
+    CHECK(same_tree("/w", "/out2/w"));
+    check_released();
+}
+
 TEST(cf_names_as_given) {
     setup();
     static tt_entry_t e[32];
@@ -4265,6 +4335,7 @@ TEST_MAIN(
     RUN(cf_round_trip);
     RUN(cf_stops_when_the_card_changes_and_deletes_nothing);
     RUN(czf_round_trip);
+    RUN(gzipped_archives_and_their_files_are_written_in_whole_pieces);
     RUN(cf_names_as_given);
     RUN(cf_skips);
     RUN(cf_depth_and_name_limits);
