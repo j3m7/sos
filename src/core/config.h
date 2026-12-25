@@ -95,6 +95,10 @@
 #define CONFIG_WIFI_RETRIES_MAX     32
 #define CONFIG_WIFI_RETRIES_DEFAULT 15
 #define CONFIG_WIFI_EXTRA 4
+// A WPA2 network's key as worked out from its name and passphrase, and the check value saved
+// with it (net/wifi_psk.h).
+#define CONFIG_WIFI_PSK_LEN       32
+#define CONFIG_WIFI_PSK_CHECK_LEN 8
 #define CONFIG_WIFI_NETS  (1 + CONFIG_WIFI_EXTRA)
 
 // A trusted key: it may log in as the users it is listed for, at least one (docs/design/
@@ -122,10 +126,15 @@ typedef struct {
     uint16_t members[CONFIG_GROUP_MEMBERS_MAX]; // in the order they joined
 } config_group_t;
 
-// A Wi-Fi network: SSID (empty = unused entry) and passphrase (empty = open network).
+// A Wi-Fi network: SSID (empty = unused entry) and passphrase (empty = open network). psk: the
+// key worked out from the two, all zero = none, and psk_check, which says whose it is (net/
+// wifi_psk.h). The key is as secret as the passphrase. It goes whenever the name or the passphrase
+// is set, and moves with the network.
 typedef struct {
     char ssid[CONFIG_SSID_MAX + 1];
     char password[CONFIG_PASSWORD_MAX + 1];
+    uint8_t psk[CONFIG_WIFI_PSK_LEN];
+    uint8_t psk_check[CONFIG_WIFI_PSK_CHECK_LEN];
 } config_wifi_net_t;
 
 // The configuration as the firmware uses it. Nothing stores this struct as it is, so fields may be
@@ -290,6 +299,18 @@ bool config_wifi_remove(sos_config_t *cfg, unsigned index);
 
 // Move network `index` to the front; the others keep their order. False if out of range.
 bool config_wifi_prefer(sos_config_t *cfg, unsigned index);
+
+// Has the network a key (net/wifi_psk.h)? Whether it is this passphrase's, its check value says.
+bool config_wifi_has_psk(const config_wifi_net_t *net);
+
+// Give the network named ssid its key and check value, if it still has this passphrase. False,
+// with nothing changed, if there's no such network, it is open, or the key is all zero.
+bool config_wifi_set_psk(sos_config_t *cfg, const char *ssid, const char *password,
+                         const uint8_t psk[CONFIG_WIFI_PSK_LEN],
+                         const uint8_t check[CONFIG_WIFI_PSK_CHECK_LEN]);
+
+// Take the key of the network named ssid away. False if there's no such network.
+bool config_wifi_clear_psk(sos_config_t *cfg, const char *ssid);
 
 // --- users --------------------------------------------------------------------------------------
 // docs/design/users.md §4.1. Root is always there with uid 0 and is not in the table.

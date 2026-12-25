@@ -30,7 +30,7 @@ print(arg[0], #arg)                      -- /scripts/report.lua  2
 ```
 
 A quoted word arrives whole (`lua report.lua 'my file.csv'` gives one argument), and a pattern
-arrives as typed, not as the names it matches (`lua count.lua *.csv` gives `*.csv`; `sos.dir`
+arrives as typed, not as the names it matches (`lua count.lua *.csv` gives `*.csv`; `lfs.dir`
 lists a directory). `lua -b <file>` takes arguments too, and `core1` shows them, up to 60
 characters. A script started without any has an `arg` with only `arg[0]`: so do
 `/var/lua/autorun.lua` and cron's scripts, which can't be given any. `lua -e` and the prompt
@@ -150,14 +150,14 @@ apps, `sd format` makes `/var/apps` (root's, 0755); a user's own go in `~/apps`,
 
 #!/sys/bin/lua
 package.path = "/var/apps/plot/?.lua;" .. package.path
-local main = assert(load(assert(sos.read("/var/apps/plot/main.lua")), "@/var/apps/plot/main.lua", "t"))
+local main = assert(load(io.lines("/var/apps/plot/main.lua", 4096), "@/var/apps/plot/main.lua", "t"))
 return main(...)
 ```
 
 - The launcher puts the app's directory on `package.path`, so `require "axis"` in `main.lua`
-  finds `axis.lua` beside it. `dofile` and `loadfile` don't exist in SOS: `load(sos.read(path))` is
-  how a file is run. `load` keeps `...` as the launcher's arguments, and `sos.read` gives the whole
-  file, or `nil` and a reason, which the inner `assert` shows. `main.lua` needs to be readable, not
+  finds `axis.lua` beside it. `dofile` and `loadfile` don't exist in SOS: `load` with
+  `io.lines(path, 4096)` is how a file is run. `load` keeps `...` as the launcher's arguments, and `io.lines` gives
+  it the whole file in pieces, or raises why it can't be opened. `main.lua` needs to be readable, not
   executable.
 - **Root's apps run as "nobody"** (a script root starts does), so everything a root-installed app reads
   must be readable by others: the launcher 0755, `/var/apps/<name>` 0755, its files 0644. The
@@ -215,9 +215,10 @@ autorun off. Timers (`sos.every`, `sos.after`) are how a background script does 
 
 ```lua
 -- /var/lua/autorun.lua: log how many entries the card's top directory has, every 10 minutes
+local lfs = require "lfs"
 sos.every(600, function()
-  local n = 0
-  for e in sos.dir("/") do n = n + 1 end
+  local n = -2                              -- "." and ".." come too
+  for name in lfs.dir("/") do n = n + 1 end
   sos.log("autorun: " .. n .. " entries in /")
 end)
 ```
@@ -276,15 +277,7 @@ stopped. What a script writes is its user's (`ls -l`).
 
 | Function | |
 |---|---|
-| `sos.read(path [, offset [, n]])` | the file's contents as a string; with `offset` (from 0; below 4 GiB), up to `n` bytes from there (0 to 32768, 32768 by default: a range takes twice `n` of the script's memory at most while it's read): `""` at or past the end, and all from one version of the file (#698) |
-| `sos.lines(path)` | an iterator over a file's lines, by `sos.stdin.lines()`'s rules, read 4 KB at a time, so a file of any size goes through in constant memory. It raises an error for a missing file, a line over 16384 bytes, and a file replaced, cut or rewritten in place at the same or a smaller size while the loop runs; a file appended to meanwhile is read on (so one rewritten in place to a longer size goes unnoticed: see "Reading files" below) |
-| `sos.write(path, s)`, `sos.append(path, s)` | write / append, as the script's user (not under `/sys` or `/var/conf`) |
-| `sos.list([path])` | every entry in one table: `{ {name=, size=, dir=}, ... }`, or `nil` and why. The whole table must fit in the script's memory: in 128 KB, about 500 entries with 30-character names, fewer with longer ones (it then fails with "not enough memory"). Use `sos.dir` for a directory that may be larger |
-| `sos.dir([path])` | an iterator over a directory's entries, each `{name=, size=, dir=}`: `for e in sos.dir("/var/mail/inbox/cur") do ... end`. It holds one 4 KB page of entries at a time, so a directory of any size goes through in the memory of a small one (#990). The loop may remove the entries it is given, or any others: every remaining entry still comes once, none skipped or repeated. An entry made meanwhile may or may not come (one another session makes during the loop, from the shell or over SFTP, may well not), and one removed after its page was read still comes. It raises an error for a missing directory, a card change, and a directory replaced while the loop runs. A `break` or an error ends the loop and lets core 0 close the directory at once (the iterator is the `for`'s to-be-closed value); an iterator called by hand, outside a `for`, leaves it closed after about two seconds instead |
-| `sos.remove(path)`, `sos.mkdir(path)` | delete a file or empty directory, create a directory |
-| `sos.rename(from, to [, replace])` | rename or move a file or directory. `to` mustn't exist, unless `replace` is true and both are files: then it is replaced in one step (`os.rename` always does). The same file or directory (the same path, or one file under two names) is refused, and so is moving a directory into itself |
 | `sos.copy(from, to)` | copy a file (4 KB per request each way); `to` is created or replaced; returns the size. Copying a file onto itself (however it's spelled) is refused. A failure after part of it was written removes the copy |
-| `sos.stat(path)`, `sos.exists(path)` | `{size=, dir=, time=}` (`time` in seconds since 1970, from the card's timestamp) or `nil` and `"no such file"`; `true` or `false` |
 | `sos.sd.info()` | what `sd info` shows: `{mounted=, card=, card_bytes=, encrypted=, fs=, total=, free=, cluster=}` (bytes; `mounted` false and nothing else without a card). Once a card has started since boot, also `errors = {failed_reads=, failed_writes=, crc=, cmd=, write=, timeouts=}` since its last start (what the `sd-bus` health check judges) and `spi_khz`. |
 | `sos.time()`, `sos.uptime()` | seconds since 1970 (UTC), seconds since boot |
 | `sos.date([format [, t]])`, `sos.time(table)` | dates, as Lua's `os.date` and `os.time` but in UTC (see [Dates and the clock](#dates-and-the-clock)) |
@@ -327,7 +320,8 @@ Failures return `nil` and a message. There's no `debug`, `os` is [below](#os), a
 metamethods aren't supported (`setmetatable` refuses them; use a `<close>` variable). Code loads as Lua source only, never as precompiled bytecode (Lua doesn't
 check bytecode, so a crafted chunk could reach memory outside the script): `load` takes text
 only (a mode other than `"t"` gets `nil` and a message, and so does a binary chunk), and
-`string.dump` isn't there. `dofile` and `loadfile` aren't either: use `load(sos.read(path))`.
+`string.dump` isn't there. `dofile` and `loadfile` aren't either: use `load(io.lines(path, 4096), "@" .. path)` (with the name: `io.lines` gives
+more than one value, and `load` alone would take the others for its own).
 
 ## Open files
 
@@ -349,20 +343,17 @@ for i = 1, 1000 do f:write(sos.date(), " ", i, "\n") end
 | `f:flush()` | what is in the buffer goes to the file |
 | `f:close()` | the same, and closes it; `nil` and why if that fails |
 
-- **Which to use.** `sos.read` and `sos.write` for a whole file or a line now and then: nothing stays open.
-  `io.open` for going through a file line by line (10,000 short lines take 0.65 s on a Pico 2 W, and 0.8 s with
-  `sos.lines`, which needs more of the script's memory), for many small writes, and to change part of a file.
-  500 short lines appended take 0.2 s with one open file and 2.5 to 2.8 s with `sos.append`;
-  100 small files read whole take 0.4 s with `sos.read` and 0.6 s with `io.open`.
+- **Small writes belong in one open file:** 500 short lines appended take 0.2 s that way, and far
+  longer with the file opened for each. 10,000 short lines are read in 0.65 s on a Pico 2 W.
 - **A file is somebody's while it is open.** Others may read what you read, but nobody else can open a file you
-  are writing, not even your own script a second time, and `sos.read` or `sos.remove` on it says it is in use.
+  are writing, not even your own script a second time, and `os.remove` on it says it is in use.
   Six can be open at once.
 - **Close it, or use `<close>`.** A file whose variable is gone stays open until the collector finds it and the
   script calls `io.open()` again, or until the script ends. What it held is written then; if that fails, the script
   fails. An `io.open()` refused as in use or for too many files makes the collector look first.
 - **Each open file takes 1 KB of the script's memory** for its buffer, and 4 KB more once the script goes on
   through it, if there is room. Small writes gather there: after Ctrl-C,
-  what wasn't flushed is lost. `f:flush()` gives it to the file, as `sos.append` does; neither waits until it is on
+  what wasn't flushed is lost. `f:flush()` gives it to the file; it doesn't wait until it is on
   the card, which takes about a second more, so a power cut may lose the last of it.
 - `"w"` empties the file at once. To replace a file others read, write a new one and `os.rename()` it over.
 
@@ -445,6 +436,39 @@ walk(lfs.currentdir())
 - `..` is taken off a path as text, as everywhere in SOS: `none/..` is there even where `none` isn't.
 - There is no `chdir`, `touch`, `link`, `lock`, `unlock`, `lock_dir` or `setmode`.
 
+## Scripts written for the old file functions
+
+`sos` had file functions of its own before `io`, `os` and `lfs` did all of it. They are gone, and a script that calls
+one stops with `attempt to call a nil value (field 'read')`. What to write instead, with
+`local lfs = require "lfs"` where it is used:
+
+| Was | Is now |
+|---|---|
+| `sos.read(path)` | `local f = assert(io.open(path))`, `local s = f:read("a")`, `f:close()` |
+| `sos.read(path, offset, n)` | the same with `f:seek("set", offset)` and `f:read(n)` (`f:read(32768)` where there was no `n`), which at the end is `nil` where the old one gave `""` |
+| `sos.lines(path)` | `io.lines(path)` |
+| `sos.write(path, s)` | `local f = assert(io.open(path, "w"))`, `f:write(s)`, `assert(f:close())` |
+| `sos.append(path, s)` | the same with `"a"` |
+| `sos.exists(path)` | `lfs.attributes(path, "mode") ~= nil` |
+| `sos.stat(path)` | `lfs.attributes(path)`: `mode == "directory"` for `dir`, `modification` for `time` |
+| `sos.dir(path)`, `sos.list(path)` | `for name in lfs.dir(path) do`, skipping `.` and `..`; `lfs.attributes(path .. "/" .. name)` for the size and the kind |
+| `sos.mkdir(path)` | `lfs.mkdir(path)` |
+| `sos.remove(path)` | `os.remove(path)` |
+| `sos.rename(from, to, true)` | `os.rename(from, to)` |
+| `sos.rename(from, to)` | look first: `assert(not lfs.attributes(to, "mode"), "already there")`, then `os.rename` |
+
+- **A write is only sure once `f:close()` said so.** What is written waits in a buffer, so a full card may show only
+  there. The old functions gave one answer for all of it.
+- **`os.rename` replaces what is at `to`.** Nothing renames only if the name is free any more. Looking first is not
+  the same: a file that someone else puts there in between is replaced.
+- **Close a file after reading it.** The old functions left nothing open. Six files can be open at once, and nobody
+  can write to one, or remove it, while a script has it open. To follow a file that grows, close it after each look:
+  what adds to it in that moment is still told it is in use, and has to try again.
+- **A listing with sizes takes longer,** since each `lfs.attributes` asks the card again: 400 files take 3.7 s on a
+  Pico 2 W, where `sos.dir` took 0.9 s, and about 1.1 s on a Pico Plus 2 W, where it took 0.08 s. Ask only for the
+  names that matter. The names alone are as quick as before.
+- **Many small files take longer:** 100 of them read whole take 0.6 s, where `sos.read` took 0.4 s.
+
 ## Asking a question
 
 `sos.input([prompt])` shows `prompt` and waits for a line typed in the shell that started the
@@ -456,7 +480,7 @@ its newline, and is always a string:
 local name = sos.input("which log? ")
 if not name then return end                  -- Ctrl-D: nothing to do
 local answer = sos.input("remove " .. name .. "? (y/n) ")
-if answer == "y" then print(sos.remove("/var/log/" .. name)) end
+if answer == "y" then print(os.remove("/var/log/" .. name)) end
 ```
 
 - **Ctrl-D** on an empty line returns `nil`, so `while true do local l = sos.input("> ") if not
@@ -607,8 +631,8 @@ option, a body over `max_body`). Options, all optional except `url` for `request
 | `redirects` | follow up to this many redirects (0 to 5; default 0, none): a 301, 302, 303, 307 or 308 with a `Location`, each hop a new connection with its own certificate check and `timeout`. Only for `GET` and `HEAD` without `body`, `content_type` or `headers` (a header such as `Authorization` mustn't go to whatever host a server names): otherwise the call returns `nil` and `redirects are followed only for GET and HEAD without extra headers`. Every hop stays https: a redirect to `http://` fails the request, as does one past the limit (`too many redirects (more than <n>)`). The response is the last hop's, and its `url` says where that was |
 | `gzip` | `true`: the answer may come gzip-compressed, which makes a page some five times smaller on the way (default `false`). The body, `size`, `max_body` and what `download` writes are the data either way, and `decoded` is `true` in the response when it came compressed. The headers stay as the server sent them, so `content-length` then counts the compressed bytes. The client asks for gzip only when it has the memory to decode it (7 KB of heap on a Pico Plus 2 W, 40 KB on a Pico 2 W, beside the usual reserve and with 80 KB still free in one piece for the connection), and the answer comes plain otherwise: on a Pico 2 W that is often so, and always in a build without the card's commands, which has no decoder. A compressed answer that turns out damaged fails the request (`the compressed answer is damaged: ...`). Not for fetching a file that is itself compressed: a server may then unpack it on the way |
 
-`sos.http.download(url, path [, opts])` writes the body to the file at `path` (as `sos.write`
-does, so not under `/sys` or `/var/conf`), 4 KB at a time, so it can be far larger than a script's memory. Only a
+`sos.http.download(url, path [, opts])` writes the body to the file at `path` (as the
+script's user, so not under `/sys` or `/var/conf`), 4 KB at a time, so it can be far larger than a script's memory. Only a
 200 or 203 response (the whole file) is written: the response then has `size` (the bytes written) instead of `body`. Any
 other status leaves the file alone and comes back with its `body` as `get` would (an error page,
 say). With no `max_body`, a download has no size limit (the error page still stops at 32 KB). If
@@ -684,7 +708,9 @@ mail as its user (from their shell, or their `cron`). Nothing here uses the netw
 ```lua
 local uids, uv = {}, nil
 for m in sos.mail.messages("work") do             -- the INBOX; or ("work", "Lists/sos")
-  local head = sos.read(m.path, 0, 4096)
+  local f = assert(io.open(m.path))
+  local head = f:read(4096)
+  f:close()
   if head:find("\nList%-Id:[^\n]*sos%-dev") then
     uids[#uids + 1], uv = m.uid, m.uidvalidity
   end
@@ -698,7 +724,7 @@ end
 
 - **`sos.mail.messages(account [, folder])`** is an iterator over the folder's messages, oldest UID
   first: `{uid=, uidvalidity=, path=, size=, seen=, flagged=, answered=, header_only=}`. `path` is the
-  message's file, for `sos.read` and `sos.lines`; with `header_only` it has the header alone.
+  message's file, for `io.open` and `io.lines`; with `header_only` it has the header alone.
   After a power cut in the middle of a flag change or a sync, a message's file can be under
   its earlier flags until the next complete `mail sync`: `path` then names a file that isn't
   there, and reading it fails.
@@ -927,7 +953,7 @@ code TLS uses: about 8 ms for each 4 KB of data (40 KB in 81 ms with SHA-256, 95
 SHA-512, measured on the board), which a long hash spends without stopping anything else. Failures (not enough memory) return `nil` and a message.
 
 `sos.hashfile(path [, alg [, raw]])` returns the digest of the file at `path` (relative to the
-script's working directory, as for `sos.read`), with the same `alg` (default `"sha256"`) and `raw`.
+script's working directory, as for `io.open`), with the same `alg` (default `"sha256"`) and `raw`.
 Core 0 opens the file and reads and hashes it for up to 20 ms per request, so the bytes never
 reach core 1: a file of any size takes none of the script's memory, and it's the same digest
 `sha256sum` prints. The file stays open (and the card can't be formatted or unmounted) until
@@ -936,7 +962,9 @@ read error) return `nil` and a message.
 
 ```lua
 -- check a download against the hash published with it ("<hex>  update.bin")
-local want = sos.read("/fw/update.bin.sha256"):match("^%x+")
+local f = assert(io.open("/fw/update.bin.sha256"))
+local want = f:read():match("^%x+")
+f:close()
 local got, err = sos.hashfile("/fw/update.bin")
 print(got == want and "OK" or ("FAILED: " .. (got or err)))
 ```
@@ -949,7 +977,10 @@ anything that isn't base64 it returns `nil` and a message.
 ```lua
 -- a webhook signed like GitHub's: X-Hub-Signature-256: sha256=<hex HMAC of the body>
 local body = '{"text": "disk almost full"}'
-local sig = "sha256=" .. sos.hmac("sha256", sos.read("/secret.txt"), body)
+local f = assert(io.open("/secret.txt"))
+local key = f:read("a")
+f:close()
+local sig = "sha256=" .. sos.hmac("sha256", key, body)
 sos.http.post("https://hooks.example/sos", body,
               {content_type = "application/json", headers = {["X-Hub-Signature-256"] = sig}})
 
@@ -1152,32 +1183,18 @@ that fails is logged as a `daemon` warning, which the next run sends: at most on
   bad memory access at 0x...`: while a script runs, core 1 can't write to core 0's
   memory. `dmesg` has the details, and `health` warns until the next boot.
 
-- **Reading files:** `sos.read`, `sos.lines`, `sos.copy`, `require`, `sos.list` and `sos.dir` read a file or directory in
+- **Reading files:** `sos.copy`, `require` and `lfs.dir` read a file or directory in
   4 KB pieces, one request each. Core 0 keeps it open from one piece to the next, so a big file
   is opened once and read in order, a listing visits each entry once, and what the script gets
   is one version of the file. While a file is open so, removing or renaming it (another shell's
   `rm`, an SFTP upload over it, a download's replace) is refused (`locked`): while the script is
-  reading it, and for about two seconds after the last piece. A script that then reads on gets
-  the file opened again at its place, or an error if it's gone. A card changed mid-read fails the read with "the card changed".
-  `sos.lines` and `sos.read` with an offset also check, each time the file is opened again, that
-  it's the same file (its inode and generation), not
-  smaller than when it was last opened nor than the place reached, and not saved again at
-  the same size (#1270): otherwise "the file was replaced or cut while being read". That
-  catches a replacement (a `.part` renamed over it, as SOS's commands replace files), a cut,
-  and a rewrite in place (`>` on the same name) to the same or a smaller size. A file that grew
-  is read on, as an append. So:
-  - **unnoticed:** a rewrite in place to a longer size, and one at the same size within the
-    same second;
-  - **refused as a rewrite:** a file re-dated without a change of size: an SFTP setstat, `tar`
-    setting times;
-  - **refused past 4 GiB:** the size is counted only up to 4 GiB, so an append to a file
-    already over 4 GiB looks like a re-date and is refused.
+  reading it, and for about two seconds after the last piece. A card changed mid-read fails the read with
+  "the card changed".
 
   A listing goes on from where its last entry sits in the directory, not from a count, so
   removing entries between pages (the loop's own, or another shell's) skips none, whether core 0
-  kept the directory open or opened it again (#990). Removing an entry of the directory being
-  listed keeps it open; any other request (reading one of its files, another loop) closes it, and
-  the next page opens it again and goes back to its place (the last entry's hash). A directory
+  kept the directory open or opened it again (#990). Any other request (removing
+  one of its files or reading it, another loop) closes the directory, and the next page opens it again and goes back to its place (the last entry's hash). A directory
   replaced meanwhile (another inode, or the same one with a new generation) fails the loop with
   "the directory was replaced while being read".
 - **How it works:** core 1 never touches the card, network or shells. Each `sos` call is a

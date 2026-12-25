@@ -71,8 +71,6 @@ bool script_path_fits(const char *p);
 // --- files ----------------------------------------------------------------------------------------------
 
 // The piece of a file at `offset`; *len 0: the end. A whole read compares nothing between its pieces.
-// To start at an offset, use script_read_marked() with SCRIPT_MARK_FRESH: this may answer with an end from
-// before something was added.
 script_result_t script_read(const char *path, uint32_t offset, const uint8_t **data, uint32_t *len);
 // The next piece of a script's own file, opened to run: core 0 tests its starter's rights at every open,
 // and each piece carries the mark of the one before (*mark: kept by the caller between them), so a file
@@ -80,21 +78,15 @@ script_result_t script_read(const char *path, uint32_t offset, const uint8_t **d
 script_result_t script_read_to_run(const char *path, uint32_t offset, script_file_mark_t *mark,
                                    const uint8_t **data, uint32_t *len);
 // A piece compared with *mark (script_held_read_id()), which then is this piece's. Nothing is compared if
-// it is all 0, or SCRIPT_MARK_FRESH: a new reading, for its first piece (script_bridge.h).
+// it is all 0, for the first piece.
 script_result_t script_read_marked(const char *path, uint32_t offset, script_file_mark_t *mark,
                                    const uint8_t **data, uint32_t *len);
 
-// The whole of `data` written, in pieces (nothing at all still creates or truncates the file).
-script_result_t script_write(const char *path, bool append, const void *data, size_t len);
 // *size bytes copied, both paths in buffers. SCRIPT_STOPPED: what was copied stays. A failure after part
 // was written removes it.
 script_result_t script_copy(const char *from, const char *to, uint64_t *size, script_fail_t *why);
-// Both paths in buffers.
-script_result_t script_rename(const char *from, const char *to, bool replace);
-script_result_t script_remove(const char *path);
-script_result_t script_mkdir(const char *path);
 script_result_t script_stat(const char *path, script_stat_t *st);
-// A directory's entries after *place (0: from its start) in the directory *id (0: any), a page of them
+// The names in a directory after *place (0: from its start) in the directory *id (0: any), a page of them
 // (script_bridge.h has their form); both then say where the next page starts. *count 0: the end.
 script_result_t script_list(const char *path, uint64_t *place, uint32_t *id, const uint8_t **data,
                             uint32_t *len, int64_t *count);

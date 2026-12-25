@@ -57,7 +57,7 @@
 //
 // The temporary: beside the file, "<name>.part", wherever partname.h's rule lets it be (its whole
 // path within 253 bytes, so that a leftover can be removed with one typed `rm` line; a path that
-// needs quotes may take sos.remove() instead, as docs/files.md says of every `.part`). A file with
+// needs quotes may take os.remove() instead, as docs/files.md says of every `.part`). A file with
 // no such temporary (part_name() says so: its directory's path leaves no room for one character
 // of its name before ".part", which is at about 247 bytes) is written in the target directory
 // instead, as "<target>/<cmd>-<8 hex digits>.part", the digits drawn for each file, and renamed

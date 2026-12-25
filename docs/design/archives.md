@@ -454,7 +454,7 @@ continues.
   is skipped and extraction goes on. Messages name this temporary by its whole path. No run
   looks for leftovers: one from a power cut stays until removed (`rm
   <target>/tar-<digits>.part`; with a target that needs quotes the line can be two bytes too
-  long to type, and Lua's `sos.remove()` takes it), and is in no later file's way, which draws
+  long to type, and Lua's `os.remove()` takes it), and is in no later file's way, which draws
   other digits; the same digits would be `exists (move or remove it)`, as for any `.part`.
 - **No overwrite by default** (differs from Unix tar, which overwrites): an existing file is
   skipped (`<name>: exists`) unless `-f`. An existing directory is fine (merged). A file where a

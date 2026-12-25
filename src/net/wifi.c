@@ -24,6 +24,7 @@
 #include "net/wifi_addrask.h"
 #include "net/wifi_keywait.h"
 #include "net/wifi_pick.h"
+#include "net/wifi_psk.h"
 
 #define CONNECT_TIMEOUT_MS  30000   // one attempt
 #define REJOIN_INTERVAL_MS  3000    // re-issue the join while the network isn't found
@@ -38,6 +39,11 @@
 // when the retry succeeds ~10 ms later; some access points do this on every join. Giving up on
 // the first sighting made joins fail at random, depending on whether a poll landed in that window.
 #define BADAUTH_GRACE_MS    3000
+// The stored key (net/wifi_psk.h; README.md, "The stored key"). Working one out starts this long
+// after the connection, when what waited for the network has had its turn, and does this many
+// HMACs a pass of the main loop (about 1 ms on a Pico 2 W).
+#define PSK_DELAY_MS        3000
+#define PSK_SLICE           32
 // Announce our address this often while connected (see wifi.h). A device that sends nothing
 // stopped receiving broadcasts within a couple of minutes (with power saving on or off), and
 // ~20 minutes later the router's ARP entry expired and nobody could reach it. Sending once a
@@ -106,6 +112,11 @@ static absolute_time_t next_rejoin;
 static absolute_time_t badauth_until;   // W_CONNECTING: BADAUTH still showing then = wrong password
 static bool badauth_seen;
 static unsigned attempt;                // failed attempts since the last connection, + this one
+static bool join_with_key;              // the join asked for hands the chip the network's stored key
+static wifi_psk_job_t *psk_job;         // W_UP: working the network's key out (heap), or NULL
+static bool psk_due;                    // W_UP: to be worked out from psk_at on
+static absolute_time_t psk_at;
+static uint32_t psk_began_ms, psk_passes;
 
 // The saved networks: a copy of the configuration taken when an attempt begins. The scan
 // callback runs in the driver's context (a low-priority interrupt with the threadsafe_background
@@ -384,19 +395,34 @@ static void poll_address_ask(void) {
     cyw43_arch_lwip_end();
 }
 
+// The board's owner secret, which the keys' check values are made with; NULL if it has none.
+static const uint8_t *owner_secret(void) {
+    return settings_has_owner_secret() ? settings_owner_secret() : NULL;
+}
+
 // Ask the chip to join: the access point chosen by the scan, or any with the network's name.
 static int join(void) {
     const config_wifi_net_t *n = &nets[cur];
     cyw43_arch_lwip_begin();
     apply_addressing();
     cyw43_arch_lwip_end();
+    // The stored key goes to the chip as 64 hex digits where the passphrase would: one digit more
+    // than a passphrase may have, which is how the chip tells them apart. It then has nothing to
+    // work out.
+    char hex[WIFI_PSK_HEX_LEN + 1];
+    const char *secret = n->password;
+    if (join_with_key) {
+        wifi_psk_hex(n->psk, hex);
+        secret = hex;
+    }
     // No channel is passed: with the scan's channel (cyw43_wifi_join's last argument) the join
     // never completed on this chip firmware.
     int err = join_bssid_set
-        ? cyw43_arch_wifi_connect_bssid_async(n->ssid, join_bssid, n->password, auth_mode())
-        : cyw43_arch_wifi_connect_async(n->ssid, n->password, auth_mode());
+        ? cyw43_arch_wifi_connect_bssid_async(n->ssid, join_bssid, secret, auth_mode())
+        : cyw43_arch_wifi_connect_async(n->ssid, secret, auth_mode());
+    wifi_psk_wipe(hex, sizeof(hex));
     // The driver set the chip's wait for the first key message to its 5 s with the request; the
-    // first round gets the short one (net/wifi_keywait.h). The association is seconds away.
+    // first round gets the short one (net/wifi_keywait.h). The association is 0.7 s away at least.
     if (!err)
         set_key_wait(wifi_keywait_join(&keywait));
     addrask = (wifi_addrask_t){0};      // the link is down: no wait for an address is running
@@ -435,6 +461,8 @@ static void forget_address_unless_same_network(void) {
     addr_ssid[0] = '\0';
 }
 
+static void request_join(void);
+
 static void start_join(void) {
     join_bssid_set = prefer_bssid;      // move_to_strongest() chose join_bssid, in nets[cur]
     if (!prefer_bssid) {
@@ -456,6 +484,35 @@ static void start_join(void) {
                     "wifi: '%s' not seen in the scan", nets[cur].ssid);
         forget_address_unless_same_network();
     }
+    // With the key saved for this name and passphrase on this board, if there is one.
+    join_with_key = wifi_psk_usable(owner_secret(), &nets[cur]);
+    request_join();
+}
+
+// The stored key was refused where the passphrase would have been "wrong password". Nothing
+// says which of the two is wrong, so the key goes, here and in the settings, and the passphrase
+// gets its one try, which ends as it always did. After a connection with it the key is worked
+// out again.
+static const char *drop_key_change(sos_config_t *cfg, void *arg) {
+    return config_wifi_clear_psk(cfg, arg) ? NULL : "no such network";
+}
+
+static void key_refused(void) {
+    bool held;
+    log_msg(SOS_LOG_DAEMON | SOS_LOG_NOTICE,
+            "wifi: the stored key of '%s' was refused; trying the password", nets[cur].ssid);
+    cyw43_arch_lwip_begin();            // as every change of nets (scan_result() reads it)
+    wifi_psk_wipe(nets[cur].psk, sizeof(nets[cur].psk));
+    wifi_psk_wipe(nets[cur].psk_check, sizeof(nets[cur].psk_check));
+    cyw43_arch_lwip_end();
+    // If it can't be saved it is gone until the restart all the same (settings_take_away()).
+    settings_take_away(drop_key_change, nets[cur].ssid, &held);
+    cyw43_wifi_leave(&cyw43_state, CYW43_ITF_STA);
+    join_with_key = false;
+    request_join();
+}
+
+static void request_join(void) {
     int err = join();
     if (err) {
         log_msg(SOS_LOG_DAEMON | SOS_LOG_WARNING, "wifi: connect request failed (%d)", err);
@@ -478,10 +535,109 @@ static void reset_failures(void) {
 }
 
 
+// --- working a network's key out (net/wifi_psk.h) -------------------------------------------------
+// While connected only, and from the passphrase that has just been accepted: a key is never
+// saved for a passphrase the access point hasn't taken. The job reads nets[cur] when it begins
+// and when it ends, so it is dropped before nets changes (begin_attempt()).
+
+static void psk_drop(void) {
+    if (psk_job) {
+        wifi_psk_abort(psk_job);
+        heap_release(HEAP_WIFI, psk_job);
+        psk_job = NULL;
+    }
+    psk_due = false;
+}
+
+typedef struct {
+    const config_wifi_net_t *net;
+    uint8_t psk[WIFI_PSK_LEN], check[WIFI_PSK_CHECK_LEN];
+} psk_save_t;
+
+static const char *save_key_change(sos_config_t *cfg, void *arg) {
+    const psk_save_t *s = arg;
+    return config_wifi_set_psk(cfg, s->net->ssid, s->net->password, s->psk, s->check)
+               ? NULL : "the network has changed";
+}
+
+// One pass of the main loop while connected.
+static void psk_advance(void) {
+    if (psk_due && !psk_job && time_reached(psk_at)) {
+        psk_due = false;
+        // Not for a key that couldn't be saved or checked: on trial, without an owner secret.
+        if (!wifi_psk_wanted(owner_secret(), settings_may_save() == NULL, &nets[cur]))
+            return;
+        psk_job = heap_alloc_in(HEAP_WIFI, HEAP_INTERNAL, sizeof(*psk_job));   // it holds secrets
+        if (!psk_job) {                 // the connection is none the worse; joins stay slow
+            log_msg(SOS_LOG_DAEMON | SOS_LOG_INFO, "wifi: no memory to work out the key of '%s' "
+                    "now; after the next connection it is tried again", nets[cur].ssid);
+            return;
+        }
+        if (!wifi_psk_start(psk_job, nets[cur].password, nets[cur].ssid))
+            psk_drop();
+        psk_began_ms = to_ms_since_boot(get_absolute_time());
+        psk_passes = 0;
+    }
+    if (!psk_job)
+        return;
+    psk_passes++;
+    if (!wifi_psk_step(psk_job, PSK_SLICE))
+        return;
+    psk_save_t s = {.net = &nets[cur]};
+    const char *err = "it failed";
+    if (wifi_psk_finish(psk_job, s.psk) && settings_has_owner_secret() &&
+        wifi_psk_check(settings_owner_secret(), nets[cur].ssid, nets[cur].password, s.psk, s.check))
+        err = settings_change(save_key_change, &s);
+    psk_drop();
+    if (!err) {
+        // The join after a lost link takes it from here; the next attempt from the settings.
+        cyw43_arch_lwip_begin();
+        memcpy(nets[cur].psk, s.psk, sizeof(s.psk));
+        memcpy(nets[cur].psk_check, s.check, sizeof(s.check));
+        cyw43_arch_lwip_end();
+        log_msg(SOS_LOG_DAEMON | SOS_LOG_INFO, "wifi: the key of '%s' is stored (worked out in "
+                "%u ms, %u passes)", nets[cur].ssid,
+                (unsigned)(to_ms_since_boot(get_absolute_time()) - psk_began_ms),
+                (unsigned)psk_passes);
+    } else {
+        log_msg(SOS_LOG_DAEMON | SOS_LOG_INFO, "wifi: no key stored for '%s': %s",
+                nets[cur].ssid, err);
+    }
+    wifi_psk_wipe(&s, sizeof(s));
+}
+
+// Take the saved networks into nets[], which the scan's callback reads: under the driver's
+// lock (a scan past its deadline may still be running). True if any of them, or their number,
+// isn't what it was. One record at a time, so that passphrases and keys have no third place in
+// RAM; in a function of its own, so that the record is off the stack before the join.
+static __attribute__((noinline)) bool take_networks(const sos_config_t *c, unsigned count) {
+    config_wifi_net_t one;
+    cyw43_arch_lwip_begin();
+    bool changed = count != net_count;
+    for (unsigned i = 0; i < CONFIG_WIFI_NETS; i++) {
+        memset(&one, 0, sizeof(one));   // past the count: empty, as nets[] is there
+        if (i < count)
+            config_wifi_get(c, i, &one);
+        if (memcmp(&one, &nets[i], sizeof(one))) {
+            changed = true;
+            memcpy(&nets[i], &one, sizeof(one));
+        }
+    }
+    net_count = count;
+    cyw43_arch_lwip_end();
+    wifi_psk_wipe(&one, sizeof(one));
+    return changed;
+}
+
 static void begin_attempt(void) {
     const sos_config_t *c = settings();
     unsigned count = config_wifi_count(c);
-    if (!count) {
+    psk_drop();                         // it reads nets, which changes below
+    if (!count) {                       // none left: their passphrases and keys go from here too
+        cyw43_arch_lwip_begin();
+        wifi_psk_wipe(nets, sizeof(nets));
+        net_count = 0;
+        cyw43_arch_lwip_end();
         state = W_OFF;
         return;
     }
@@ -499,18 +655,7 @@ static void begin_attempt(void) {
         }
         wifi_apply_power();             // enabling sets the SDK's default power mode again
     }
-    static config_wifi_net_t now[CONFIG_WIFI_NETS];     // 485 bytes: not on the stack
-    memset(now, 0, sizeof(now));
-    for (unsigned i = 0; i < count; i++)
-        config_wifi_get(c, i, &now[i]);
-    // A scan past its deadline may still be running, so under the driver's lock.
-    cyw43_arch_lwip_begin();
-    bool changed = count != net_count || memcmp(now, nets, sizeof(nets));
-    memcpy(nets, now, sizeof(nets));
-    net_count = count;
-    cyw43_arch_lwip_end();
-    memset(now, 0, sizeof(now));
-    if (changed) {                      // the failures counted were for other networks
+    if (take_networks(c, count)) {      // the failures counted were for other networks
         reset_failures();
         prefer_bssid = false;
     }
@@ -597,6 +742,9 @@ static void connected(void) {
     reset_failures();
     strcpy(addr_ssid, nets[cur].ssid);
     next_keepalive = make_timeout_time_ms(KEEPALIVE_MS);
+    // Joined with the passphrase: its key is worked out and stored, for the joins to come.
+    psk_due = nets[cur].password[0] && !join_with_key;
+    psk_at = make_timeout_time_ms(PSK_DELAY_MS);
 }
 
 // The attempt failed. wrong_password: the access point said so (not a timeout).
@@ -911,6 +1059,10 @@ static void poll_due(void) {
             loop_due(to_us_since_boot(next_dns_check));
         if (keepalive)
             loop_due(to_us_since_boot(next_keepalive));
+        if (psk_job)
+            loop_due_now();             // the next slice, after everything else has had its pass
+        else if (psk_due)
+            loop_due(to_us_since_boot(psk_at));
         break;
     default: {                          // scanning, joining, verifying: the deadlines are later
         loop_due(now + JOIN_POLL_US);
@@ -964,7 +1116,10 @@ void wifi_poll(void) {
                 connected();
             }
         } else if (link == CYW43_LINK_BADAUTH && time_reached(badauth_until)) {
-            retry_later("wrong password", true);
+            if (join_with_key)
+                key_refused();
+            else
+                retry_later("wrong password", true);
         } else if (link == CYW43_LINK_FAIL) {
             retry_later("connection failed", false);
         } else if (time_reached(deadline)) {
@@ -986,6 +1141,8 @@ void wifi_poll(void) {
         break;
     case W_UP:
         link = cyw43_tcpip_link_status(&cyw43_state, CYW43_ITF_STA);
+        if (link == CYW43_LINK_UP)
+            psk_advance();
         if (link == CYW43_LINK_UP && (wifi_static_dns() || static_active) &&
             time_reached(next_dns_check)) {
             cyw43_arch_lwip_begin();
@@ -1020,6 +1177,10 @@ void wifi_poll(void) {
         break;
     }
     poll_due();
+}
+
+bool wifi_key_stored(const config_wifi_net_t *net) {
+    return wifi_psk_usable(owner_secret(), net);
 }
 
 void wifi_set_keepalive(bool on) {

@@ -168,7 +168,7 @@ LONG PATHS
       <target>/tar-<digits>.part'. It is in no later run's way. When
       the target's path has a space, the quotes it needs can make that
       line two bytes too long to type: remove it from Lua then, with
-      sos.remove("<path>")
+      os.remove("<path>")
     Files with shorter paths are written beside their name, as above.
 
     Other commands still refuse a path over 255 bytes, so you can't 'cat'

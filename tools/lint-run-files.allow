@@ -17,5 +17,4 @@ site src/lua/lua_core1.c:load_script | the script is read by script_held_read_id
 site src/lua/lua_core1.c:searcher_sd | a module `require`d is read, not run as a file: it needs read only (§4), through script_held_read_id() without `run`
 site src/lua/lua_script.c:lua_script_load | load_script()'s text (a script read with `run`, above), loaded as it is, or with a first line `#!` made a comment: no file of its own
 site src/lua/lua_repl.c:l_line | the prompt's own line: typed text, no file
-site src/lua/lua_stdin.c:lua_lines_push | the firmware's own Lua source (sos.lines): no file
 site src/lua/lua_stdin.c:lua_stdin_push | the firmware's own Lua source (sos.stdin): no file
