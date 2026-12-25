@@ -2427,7 +2427,14 @@ static void run_bootkey(shell_t *sh, char *args) { (void)args; cmd_bootkey(sh); 
 static void run_rootsecret(shell_t *sh, char *args) { cmd_rootsecret(sh, args); }
 static void run_passwd(shell_t *sh, char *args) { (void)args; cmd_passwd(sh); }
 static void run_setup(shell_t *sh, char *args) { (void)args; cmd_setup(sh); }
-static void run_logout(shell_t *sh, char *args) { (void)args; shell_logout(sh); }
+static void run_exit(shell_t *sh, char *args) { (void)args; shell_logout(sh); }
+// logout: this session; logout <n>: another one, root's to end.
+static void run_logout(shell_t *sh, char *args) {
+    if (args && *args)
+        sshd_logout(sh, args);
+    else
+        shell_logout(sh);
+}
 
 // echo <text>: prints it. `echo <text> > file` is the shell's redirect (shell/pipe.h).
 static void cmd_echo(shell_t *sh, char *args) {
@@ -3257,7 +3264,7 @@ static const shell_cmd_t commands[] = {
     {"setup", run_setup, NULL, NULL, SHELL_CONSOLE},
     {"logout", run_logout, NULL, NULL, SHELL_SCREEN},     // ends the session: the foreground's
     {"clear", clear_command, NULL, NULL, 0},
-    {"exit", run_logout, NULL, NULL, SHELL_SCREEN},
+    {"exit", run_exit, NULL, NULL, SHELL_SCREEN},
     {"crash", run_crash, NULL, crash_words, SHELL_ROOT | SHELL_HIDDEN},
     {"grep", NULL, run_grep, NULL, SHELL_PATH | SHELL_GLOB},       // also stages: Tab offers them after "| "
     {"head", NULL, run_head, NULL, SHELL_PATH | SHELL_GLOB},

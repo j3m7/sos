@@ -256,6 +256,12 @@ void shell_eprintf(shell_t *sh, const char *fmt, ...) {     // attach's messages
     snprintf(stub_eprinted + used, sizeof(stub_eprinted) - used, "%s", line);
 }
 void shell_job_failed(shell_t *sh) { (void)sh; }
+bool shell_require_root(shell_t *sh) {
+    if (!shell_is_root(sh))
+        shell_eprintf(sh, "root only\n");
+    return shell_is_root(sh);
+}
+void shell_by(const shell_t *sh, char *out, size_t len) { snprintf(out, len, "%s", sh->user); }
 bool sdcard_mount(shell_t *sh) { (void)sh; return true; }
 // SFTP's file functions (ssh/sftp_fs.h): what the last SFTP step named, for test_sshd_keydel.c,
 // which includes this file and reads them. The fuzz program itself only sets them.

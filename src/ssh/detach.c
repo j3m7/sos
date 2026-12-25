@@ -270,6 +270,10 @@ void detach_poll(uint64_t now, bool (*listed)(uint16_t uid, const uint8_t *key, 
             release(i, "its key is no longer listed for its user");
             continue;
         }
+        if (s->ended) {                 // `logout d<n>`: nothing more of it runs either
+            release(i, "root ended it");
+            continue;
+        }
         s->pass_output = 0;
         if (!s->logged_out)
             shell_poll(&s->sh);
