@@ -74,10 +74,28 @@ TEST(only_a_program_s_own_frame) {
         CHECK_EQ(box_frame(mem.data, mem.data.start, 0xfffffffdu ^ 1u << bit), bit == 4 ? 104 : 0);
 }
 
+// A task whose frames may lie in a part of what it can write only (a script's stack part, not its
+// block or its arena): memory it can write outside that part holds no frame.
+TEST(a_frame_only_within_the_span_given) {
+    core1_span_t stack = {mem.data.start + 0x1000, mem.data.start + 0x2000};
+    CHECK_EQ(box_frame(stack, stack.start, 0xfffffffd), 32);
+    CHECK_EQ(box_frame(stack, stack.end - 32, 0xfffffffd), 32);
+    CHECK_EQ(box_frame(stack, stack.end - 104, 0xffffffed), 104);
+    CHECK_EQ(box_frame(stack, stack.start - 8, 0xfffffffd), 0);         // starts below it
+    CHECK_EQ(box_frame(stack, stack.end - 24, 0xfffffffd), 0);          // ends above it
+    CHECK_EQ(box_frame(stack, stack.end - 96, 0xffffffed), 0);
+    CHECK_EQ(box_frame(stack, stack.end, 0xfffffffd), 0);               // writable memory, but
+    CHECK_EQ(box_frame(stack, mem.data.start, 0xfffffffd), 0);          // not the span
+    CHECK_EQ(box_frame(stack, mem.data.end - 32, 0xfffffffd), 0);
+    CHECK_EQ(box_frame((core1_span_t){stack.start, stack.start}, stack.start, 0xfffffffd), 0);
+    CHECK_EQ(box_frame((core1_span_t){0xffffffe0, 0xfffffff8}, 0xfffffff0, 0xfffffffd), 0);  // no wrap
+}
+
 TEST_MAIN(
     RUN(the_table_has_two_regions_and_none_both_writable_and_runnable);
     RUN(memory_that_can_not_be_protected_is_refused);
     RUN(addresses_at_the_edges);
     RUN(lengths_that_wrap);
     RUN(only_a_program_s_own_frame);
+    RUN(a_frame_only_within_the_span_given);
 )

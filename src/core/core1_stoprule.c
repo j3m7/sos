@@ -7,10 +7,12 @@
 
 #include "core/core1.h"
 
-core1_stop_verdict_t core1_stop_judge(core1_stop_t *s, const core1_stop_look_t *look,
+core1_stop_verdict_t core1_stop_judge(core1_stop_t *s, const core1_stop_look_t *seen,
                                       unsigned patience_s) {
-    core1_stop_look_t was = s->last;
-    s->last = *look;
+    core1_stop_look_t was = s->last, now = *seen;
+    now.waiting = core1_wait_seen(now.waiting, now.prompt);
+    const core1_stop_look_t *look = &now;
+    s->last = now;
     if (!look->asked || !was.asked || look->waiting == CORE1_WAIT_LINE) {
         s->still_us = s->total_us = 0;
         return CORE1_STOP_GOES_ON;

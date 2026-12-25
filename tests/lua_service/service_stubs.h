@@ -30,6 +30,7 @@ void stub_reset(void);
 void stub_pass_us(uint64_t us);
 
 // The shell's job, or its full screen, one step on. False when there is none.
+bool stub_shell_job(void);              // the shell has a job
 bool stub_shell_step(void);
 // Ctrl-C at the job or the screen.
 void stub_shell_cancel(void);

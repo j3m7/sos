@@ -1792,6 +1792,18 @@ static void repl_ask(shell_t *sh) {
     shell_ask_history(sh, repl_hist, repl_hist ? SHELL_HISTORY_BYTES : 0);
 }
 
+// Core 0's own knowledge that the script is where a line is waited for: the question repl_ask()
+// put to the owner's shell is still there, or its answer is a line core 0 hasn't handed over yet
+// (repl_step() waits for the line before to end). Not once the prompt is to be left (a stop from
+// elsewhere, Ctrl-D): then the script is one that should end. While a line runs, a Tab is
+// answered or the prompt is being left it isn't, whatever core 1 says of itself.
+bool script_host_at_prompt(void) {
+    if (!repl || !owner || script_job.repl_quit)
+        return false;
+    return shell_question_pending(owner, repl_answer) ||
+           (!repl_sent && shell_job_is(owner, repl_step, JOB_ARG));
+}
+
 // Core 1 has ended the session (it couldn't start, or after exit): report and finish.
 static bool repl_ended(shell_t *sh) {
     drain(sh);
@@ -1809,6 +1821,10 @@ static bool repl_ended(shell_t *sh) {
 static bool repl_step(shell_t *sh, void *arg, bool cancel) {
     if (job_gone(arg))
         return job_gone_say(sh, "prompt", cancel);
+    // The prompt is to be left (`core1 stop`, its user's removal): no further line, and the stop
+    // that was asked stays asked.
+    if (script_job.repl_quit)
+        return repl_quit_step(sh, arg, cancel);
     if (cancel) {           // Ctrl-C (or the session ended: then script_host_poll() closes the prompt)
         job_stop();
         repl_reset_next = true;
@@ -1875,7 +1891,9 @@ static void repl_answer(shell_t *sh, char *answer, void *arg) {
     (void)arg;
     if (owner != sh || !repl || job_state() == CORE1_IDLE)
         return;                         // (the prompt has gone: a guard)
-    if (answer == SHELL_EOF || (answer && !repl_more && is_exit(answer))) {
+    // Leaving: asked here, or already from elsewhere (`core1 stop`, its user's removal). Then whatever
+    // is typed runs nothing and takes no stop back.
+    if (script_job.repl_quit || answer == SHELL_EOF || (answer && !repl_more && is_exit(answer))) {
         script_job.repl_quit = true;
         job_stop();                     // in case a line is still stopping
         __sev();

@@ -87,7 +87,10 @@ MEMORY
 
     On a terminal one line shows the progress. Ctrl-C, a read error or a
     full card stops it with the counts so far, then 'stopped: <why>': the
-    current .part is removed and what was extracted stays.
+    current .part is removed and what was extracted stays. Of the
+    directories that still wait for their date and mode, the first 16 get
+    them and the others stay as they were made, or get a mode that allows
+    less, as 'man tar' says (WRITING).
 
 SEE ALSO
     tar, gunzip, fetch, sha256sum, ls, timectl
