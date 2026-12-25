@@ -93,6 +93,10 @@ int ext4_extent_at_or_before(struct ext4_inode_ref *inode_ref,
 int ext4_extent_new_blocks(struct ext4_inode_ref *inode_ref, ext4_lblk_t iblock,
 			   uint32_t *n);
 
+/**@brief The levels of an inode's extent tree under the inode, 0 when it holds
+ *        the extents itself. Only for an inode with extents. (SOS) */
+uint32_t ext4_extent_depth(struct ext4_inode *inode);
+
 #ifdef __cplusplus
 }
 #endif

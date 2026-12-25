@@ -51,10 +51,9 @@ extern bool ramdisk_check_light;
 int ramdisk_check(const ramdisk_t *rd, bool force, char *out, size_t out_len);
 
 // The allocator's backend (src/fs/ext4_mem.h) in the tests: every allocation counted in
-// ramdisk_allocs, and the ones that make it ramdisk_alloc_fail_at or ramdisk_alloc_fail_also
-// (0: none) fail.
+// ramdisk_allocs, and the one that makes it ramdisk_alloc_fail_at (0: none) fails.
 extern uint64_t ramdisk_allocs;
-extern uint64_t ramdisk_alloc_fail_at, ramdisk_alloc_fail_also;
+extern uint64_t ramdisk_alloc_fail_at;
 // ext4_mem_raw_sram() here: the PSRAM pool's free bytes, 0 (the default) as a board without one,
 // where every big block lands in SRAM.
 extern size_t ramdisk_pool_free;
@@ -63,6 +62,9 @@ extern size_t ramdisk_pool_free;
 // blocks can be held at once whatever the bytes, as on a heap in pieces (0: no limit).
 extern size_t ramdisk_heap, ramdisk_heap_used, ramdisk_heap_reserve;
 extern unsigned ramdisk_heap_runs, ramdisk_heap_bigs;
+// Another user of the heap takes all that is left as soon as a call may have changed something
+// (ext4_mem_admitted), until its end: it has only what was held for it.
+extern bool ramdisk_heap_closes;
 
 // The shape check's reader over the image (ext4_shape_read_fn).
 bool ramdisk_shape_read(void *ctx, uint64_t off, void *buf, size_t len);

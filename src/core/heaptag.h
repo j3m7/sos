@@ -123,12 +123,6 @@ void *heap_alloc_from(heap_tag_t tag, heap_pool_t pool, size_t n);
 // From PSRAM only, from the end of the free block found (psheap_alloc_top()): a script's arena.
 void *heap_alloc_psram_top(heap_tag_t tag, size_t n);
 
-// For a question, whether so many blocks of a size could be had: taken as heap_alloc_in() would,
-// but from all of SRAM, its reserve included, and freed again at once. Counted nowhere: not under
-// a tag, whose peak is what a feature really held, and not as a fallback.
-void *heap_try(heap_class_t cls, size_t n);
-void heap_try_done(void *p);
-
 // The pool a block is in, by the PSRAM pool's bounds as set up at boot (§4.2): heap_release(),
 // heap_realloc() and the counters use it, so those take no class. A block stays in its pool: a
 // PSRAM block that can't grow fails (NULL, kept) rather than moving to SRAM. Its _reserved and

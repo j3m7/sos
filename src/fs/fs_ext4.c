@@ -23,8 +23,8 @@
 //     removed and renamed as names.
 //   - Read-only after an error (decisions 32 to 34): after every lwext4 call the device's
 //     write_error is read, since lwext4 can return EOK after its writes were refused. Once it is
-//     set (a transaction that failed partway, a failed commit, a journal error), or the budget
-//     refused a later transaction of a call, or a call that writes found damage, the card is
+//     set (a transaction that failed partway, a failed commit, a journal error), or a call that
+//     writes found damage, the card is
 //     read-only until the next mount: every call that would write is FS_ROFS before lwext4 sees
 //     it, reads go on while the cache can drop a clean block, a written handle closes with
 //     FS_ROFS and stamps nothing, and the unmount writes nothing (ext4_umount_drop()), so the
@@ -32,9 +32,9 @@
 //   - The budget (decision 33): ext4_trans_start_hook refuses a transaction unless the bytes
 //     held plus the call's reserve (fs_ext4.h, FS_EXT4_RESERVE and those after it) fit the
 //     allocator's budget (ext4_mem.h), after the clean blocks
-//     of lwext4's cache are given back (room_for()). The first transaction of
-//     a call refused so is FS_NOMEM with the card still writable; a later one leaves the call's
-//     work part done, and the card read-only.
+//     of lwext4's cache are given back (room_for()), and the heap gives what the call may take,
+//     held for it until its end (ext4_mem_hold()). A call refused so is FS_NOMEM with the card
+//     still writable. Once a call has changed something, neither refuses it any more.
 //   - Errors (§4.2): lwext4's errno values mapped (map()); EIO is FS_IO when the card failed a
 //     read or write during the call (the device's calls are wrapped and counted), FS_CORRUPT
 //     otherwise: damage lwext4 or SOS's checks found.
@@ -84,6 +84,8 @@
 #include <ext4.h>
 #include <ext4_blockdev.h>
 #include <ext4_dir.h>
+#include <ext4_dir_idx.h>
+#include <ext4_extent.h>
 #include <ext4_errno.h>
 #include <ext4_fs.h>
 #include <ext4_inode.h>
@@ -164,8 +166,8 @@ static uint32_t call_failures;          // dev_failures at its start
 static uint32_t call_shortages;         // mem_shortages() at its start
 static unsigned call_trans;             // transactions started in it
 static bool call_changed;               // one of them, ended, changed a block
-static bool call_refused_late;          // the budget refused one after a change
 static size_t call_reserve;             // what its transactions may take (group_join())
+static size_t call_hold;                // what the heap holds for it, if that is more
 static bool call_refusing;              // the device refused writes already at its start
 static bool call_joined;                // it joined a group (group_join())
 
@@ -309,20 +311,28 @@ static bool room_for(size_t need) {
     return s.now <= s.budget && s.budget - s.now >= need;
 }
 
-// The same of the heap (decision 33), its reserve included, as it is now: nothing else on core 0
-// runs until the call's end, but core 1 may allocate.
-static bool heap_room(size_t need) {
-    if (ext4_mem_heap_room(need))
+// The same of the heap (decision 33), its reserve included, and kept for the call until its end
+// (call_end()): core 1 may allocate meanwhile.
+static bool heap_hold(size_t need) {
+    if (ext4_mem_hold(need))
         return true;
     if (mounted)
         ext4_cache_trim(MP, true);
-    return ext4_mem_heap_room(need);
+    return ext4_mem_hold(need);
+}
+
+static size_t call_needs(void) {
+    return call_hold > call_reserve ? call_hold : call_reserve;
 }
 
 // lwext4's question before a call that doesn't join commits the open group
 // (ext4_trans_group_hook): short of heap for it, the call is refused and the group stays open.
+// From here the budget refuses nothing, as in group_commit(); the call's end takes that back.
 static int group_hook(void) {
-    return heap_room(FS_EXT4_RESERVE_COMMIT) ? EOK : ENOMEM;
+    if (!heap_hold(FS_EXT4_RESERVE_COMMIT))
+        return ENOMEM;
+    ext4_mem_admitted = true;
+    return EOK;
 }
 
 // The open group committed now (lwext4's error number; EOK when none is open). A commit that
@@ -331,7 +341,13 @@ static int group_commit(void) {
     ext4_trans_hold(MP, false);
     if (!group_is_open())
         return EOK;
+    // Nothing of the group can be undone: the budget doesn't refuse its commit, and what that takes
+    // is held, if the heap has it. The callers that can wait have asked before.
+    heap_hold(FS_EXT4_RESERVE_COMMIT);
+    bool admitted = ext4_mem_admitted;
+    ext4_mem_admitted = true;
     int r = ext4_trans_group_commit(MP);
+    ext4_mem_admitted = admitted;
     group_held = false;
     if (r == EOK && !dev.bd->write_error) {
         group_stats.commits++;
@@ -381,11 +397,11 @@ static void group_join(group_use_t use, size_t reserve) {
     if (group.mode == FS_EXT4_GROUP_OFF)
         return;
     if (group_is_open()) {
-        bool short_of = !room_for(reserve) || !heap_room(reserve);
+        bool short_of = !room_for(reserve) || !heap_hold(call_needs());
         // Its failure sets write_error: the device refuses the call's writes from then on, and
         // the call's end turns the result into FS_ROFS (call_end()).
         if ((group_freed && use == GROUP_ALLOCS) || short_of) {
-            if (!heap_room(FS_EXT4_RESERVE_COMMIT))
+            if (!heap_hold(FS_EXT4_RESERVE_COMMIT))
                 return;
             group_commit();
         }
@@ -402,11 +418,23 @@ static void group_join(group_use_t use, size_t reserve) {
     if (use == GROUP_FREES)
         group_freed = true;
     call_joined = true;
+    if (group_is_open())
+        ext4_mem_admitted = true;       // it starts no transaction: trans_hook() isn't asked
     ext4_trans_hold(MP, true);
 }
 
+// Whether the open group leaves the budget too little for the next call to look its path up
+// (FS_EXT4_ROOM_LOOKUP): its blocks can't be given back, so every later call would be refused.
+static bool group_fills_budget(void) {
+    ext4_mem_stats_t s;
+    ext4_mem_stats(&s);
+    size_t kept = (size_t)ext4_trans_group_blocks(MP) * (ext4_mem_big + EXT4_MEM_HEADER) +
+                  (s.now - s.big_now);
+    return s.budget && kept + FS_EXT4_ROOM_LOOKUP > s.budget;
+}
+
 // After the call: `r` is its result, `n` the bytes of file data it wrote. Commits at the size
-// and block limits (the age is fs_background()'s), and when a block came from the heap's reserve,
+// and block limits (the age is fs_background()'s), when the group fills the budget, and when a block came from the heap's reserve,
 // which is not kept past the call. The result to give call_end().
 static int group_joined(int r, size_t n) {
     if (!call_joined)
@@ -419,7 +447,7 @@ static int group_joined(int r, size_t n) {
     if (r == EOK && !n)
         group_changes++;
     if (ext4_mem_reserve_used || group_bytes >= (uint64_t)group.kb * 1024 ||
-        ext4_trans_group_blocks(MP) >= (int)group.blocks) {
+        ext4_trans_group_blocks(MP) >= (int)group.blocks || group_fills_budget()) {
         int c = group_commit();
         if (r == EOK)
             r = c;
@@ -437,25 +465,27 @@ static uint32_t time_hook(void) {
     return t < 0 ? 0 : t > TIME_MAX ? TIME_MAX : (uint32_t)t;
 }
 
-// lwext4's transaction start (ext4_trans_start_hook): the budget's reserve (decision 33). A
-// refusal leaves the call's work part done only if an earlier transaction of the call changed
-// something: lwext4 starts some that change nothing (a removal's outer one, ext4_dir_rm()'s
-// walk). The mount's trans_changed is the last transaction's until this one starts.
-// A call's later transactions ask for no more than FS_EXT4_RESERVE: the call holds blocks of its
-// own by then, and a refusal there would leave the card read-only. The heap is asked until the
-// call has changed something, and not after.
+// lwext4's transaction start (ext4_trans_start_hook), the only place that refuses a call for
+// memory (decision 33): before it has changed anything. The budget must leave the call's reserve,
+// and the heap gives what the call may take, held until its end. From the first change on nothing
+// is refused, since nothing can be undone: lwext4 may then pass the budget, and a later
+// transaction of the call only holds again what the heap can give. (lwext4 starts some that change
+// nothing: a removal's outer one, ext4_dir_rm()'s walk. The mount's trans_changed is the last
+// transaction's until this one starts.)
 static int trans_hook(void) {
     if (call_trans && ext4_mount_fs(MP)->trans_changed)
         call_changed = true;
-    size_t reserve = call_reserve;
-    if (call_trans && reserve > FS_EXT4_RESERVE)
-        reserve = FS_EXT4_RESERVE;
-    if (!room_for(reserve) || (!call_changed && !heap_room(reserve))) {
-        if (call_changed)
-            call_refused_late = true;
-        return ENOMEM;
+    if (call_changed) {
+        heap_hold(call_needs());
+    } else {
+        size_t reserve = call_reserve;
+        if (call_trans && reserve > FS_EXT4_RESERVE)
+            reserve = FS_EXT4_RESERVE;
+        if (!room_for(reserve) || !heap_hold(call_needs()))
+            return ENOMEM;
     }
     call_trans++;
+    ext4_mem_admitted = true;
     return EOK;
 }
 
@@ -477,7 +507,7 @@ static bool write_room_hook(bool first, uint32_t tree) {
         ext4_mem_stats_t s;
         ext4_mem_stats(&s);
         if ((!s.budget || (s.now <= s.budget && s.budget - s.now >= need)) &&
-            ext4_mem_heap_room(need)) {
+            ext4_mem_hold(need)) {
             write_allowed = true;
             return true;
         }
@@ -517,13 +547,16 @@ static uint32_t mem_shortages(void) {
 }
 
 // The end of the layer's call, whatever it returned (fs_leave()): blocks that came from the heap's
-// reserve go back, the cache's clean ones and those that wait for their checkpoint, written first.
+// reserve, or passed the budget, go back, the cache's clean ones and those that wait for their
+// checkpoint, written first.
 // A group in the reserve was committed (group_joined()). Once the card is read-only the cache
 // goes unwritten, as the first read that needs room would have it (decision 32). A write that
 // fails here is of a block the journal has: the call's result stands, and the next mount puts it
 // home.
 static void e_call_done(void) {
-    if (!ext4_mem_reserve_used)
+    ext4_mem_stats_t s;
+    ext4_mem_stats(&s);
+    if (!ext4_mem_reserve_used && (!s.budget || s.now <= s.budget))
         return;
     ext4_mem_reserve_used = false;
     if (!mounted)
@@ -541,8 +574,8 @@ static void call_start(void) {
     call_shortages = mem_shortages();
     call_trans = 0;
     call_changed = false;
-    call_refused_late = false;
     call_reserve = FS_EXT4_RESERVE;
+    call_hold = 0;
     call_refusing = dev.bd && dev.bd->write_error;
 }
 
@@ -573,11 +606,12 @@ static fs_err_t map(int r) {
 
 // The end of every lwext4 call: its result mapped, and the card read-only if the call left the
 // device refusing writes (whatever lwext4 returned: an EOK is FS_ROFS, since its writes were
-// refused), if the budget refused a later transaction of it, or if a call that writes found
-// damage. A call made while read-only already keeps its own result: a read that needed no write
-// (call_refusing, from the call_start() just before it).
+// refused), or if a call that writes found damage. A call made while read-only already keeps its own
+// result: a read that needed no write (call_refusing, from the call_start() just before it).
 static fs_err_t call_end(int r, bool writes) {
     group_settle();
+    ext4_mem_admitted = false;
+    ext4_mem_hold_end();
     fs_err_t err = map(r);
     if (dev.bd && dev.bd->write_error) {
         if (!call_refusing && err == FS_OK)
@@ -596,8 +630,6 @@ static fs_err_t call_end(int r, bool writes) {
         }
         bool memory = dev_failures == call_failures && mem_shortages() != call_shortages;
         go_read_only(memory ? FS_EXT4_RO_REFUSED_PARTWAY : FS_EXT4_RO_WRITE_ERROR);
-    } else if (call_refused_late) {
-        go_read_only(FS_EXT4_RO_REFUSED_PARTWAY);
     } else if (writes && err == FS_CORRUPT) {
         go_read_only(FS_EXT4_RO_DAMAGE);
     }
@@ -904,7 +936,7 @@ static fs_err_t commit_now(bool reset) {
     if (!group_is_open())
         return FS_OK;
     call_start();
-    if (!reset && !heap_room(FS_EXT4_RESERVE_COMMIT)) {
+    if (!reset && !heap_hold(FS_EXT4_RESERVE_COMMIT)) {
         if (fs_ext4_group_wait_ms() == 0) {
             group_late = true;
             group_since = dev.ticks_ms ? dev.ticks_ms() : 0;
@@ -936,6 +968,7 @@ static int inode_reach(uint32_t ino, uint64_t to, uint64_t *mapped, uint64_t *si
                        uint32_t *links, bool *fixed, uint64_t *step);
 static int long_removal(uint32_t ino, bool *is_long);
 static fs_err_t swap_empty(uint32_t old);
+static size_t name_hold(uint32_t dir, const char *name, bool is_mkdir);
 static fs_err_t cut_step(uint32_t ino);
 static fs_err_t cut_steps(ext4_file *f, uint64_t to);
 static fs_err_t cut_path_steps(void);
@@ -1013,8 +1046,10 @@ static fs_err_t e_open(fs_file_store_t *s, const fs_cred_t *who, const char *pat
     if (in_place)
         of |= O_TRUNC;                          // its own transactions, after the group's commit
     call_start();
-    if (!at.ino)
+    if (!at.ino) {
+        call_hold = name_hold(at.parent, path_a + at.name, false);
         group_join(GROUP_ALLOCS, FS_EXT4_RESERVE_JOIN);  // a create joins; an emptying open doesn't
+    }
     struct ext4_inode_owner owner = made_by(who, false, flags);
     int r = ext4_fopen_owned(&h->f, path_a, of, &owner);
     if (!at.ino)
@@ -1388,6 +1423,43 @@ static fs_err_t e_closedir(fs_dir_store_t *s) {
     return FS_OK;
 }
 
+// What a call that puts `name` into directory `dir` may take of the heap (fs_ext4.h): a mkdir, or
+// a create or a rename. What can't be told counts as the most.
+static size_t name_hold(uint32_t dir, const char *name, bool is_mkdir) {
+    const size_t grow = is_mkdir ? FS_EXT4_HOLD_MKDIR_GROW : FS_EXT4_HOLD_GROW;
+    struct ext4_fs *fs = ext4_mount_fs(MP);
+    struct ext4_inode_ref ref;
+    if (!fs || ext4_fs_get_inode_ref(fs, dir, &ref) != EOK)
+        return grow;
+    bool index_full = false;
+    bool fits = ext4_inode_has_flag(ref.inode, EXT4_INODE_FLAG_INDEX)
+                    ? ext4_dir_dx_name_fits(&ref, name, (uint32_t)strlen(name), &index_full)
+                    : ext4_dir_plain_has_room(&ref, (uint32_t)strlen(name));
+    // A split adds a block at the directory's end: the blocks its extent tree may take for that.
+    uint32_t tree = 0;
+    uint64_t end = ext4_inode_get_size(&fs->sb, ref.inode) / block_size;
+    int r = fits ? EOK : ext4_extent_new_blocks(&ref, (ext4_lblk_t)end, &tree);
+    // Each lookup in a tree of more than one level under the inode reads that many blocks more.
+    size_t deep = 0;
+    if (ext4_inode_has_flag(ref.inode, EXT4_INODE_FLAG_EXTENTS)) {
+        uint32_t depth = ext4_extent_depth(ref.inode);
+        if (depth > EXT4_EXTENT_TREE_MAX)
+            r = EIO;                            // damage
+        else if (depth > 1)
+            deep = (depth - 1) * FS_EXT4_HOLD_LEVEL;
+    } else if (!fits) {
+        r = ENOTSUP;                            // another system's: not measured
+    }
+    if (ext4_fs_put_inode_ref(&ref) != EOK || r != EOK)
+        return grow;
+    uint32_t more = tree + index_full;
+    if (more)
+        return grow + deep + (more - 1) * FS_EXT4_RESERVE_TREE;
+    if (is_mkdir)
+        return deep + (fits ? FS_EXT4_HOLD_NAME : FS_EXT4_HOLD_MKDIR_SPLIT);
+    return fits && !deep ? 0 : deep + FS_EXT4_HOLD_NAME;    // 0: its reserve is enough (call_needs())
+}
+
 static fs_err_t e_mkdir(const fs_cred_t *who, const char *path, unsigned flags) {
     at_t at;
     fs_err_t err = walk(who, path, path_a, &at, true);
@@ -1404,6 +1476,7 @@ static fs_err_t e_mkdir(const fs_cred_t *who, const char *path, unsigned flags) 
     if (ro)
         return FS_ROFS;
     call_start();
+    call_hold = name_hold(at.parent, path_a + at.name, true);
     group_join(GROUP_ALLOCS, FS_EXT4_RESERVE_JOIN);
     struct ext4_inode_owner owner = made_by(who, true, flags);
     return call_end(group_joined(ext4_dir_mk_owned(path_a, &owner), 0), true);
@@ -1469,6 +1542,7 @@ static fs_err_t rm_dir(uint32_t *dir) {
     call_start();
     int r = lookup(NULL, ROOT_INO, RM_NAME, sizeof RM_NAME - 1, dir, &type);
     if (r == ENOENT) {
+        call_hold = name_hold(ROOT_INO, RM_NAME, true);
         fs_err_t err = call_end(ext4_dir_mk(RM_DIR), true);
         if (err != FS_OK)
             return err;
@@ -1515,6 +1589,7 @@ static fs_err_t to_background(void) {
     if (err != FS_OK)
         return err;
     call_start();
+    call_hold = name_hold(dir, to + sizeof RM_DIR, false);
     err = call_end(ext4_frename(path_a, to), true);
     if (err == FS_OK)
         rm_pending = true;
@@ -1540,10 +1615,12 @@ static __attribute__((noinline)) int inode_attrs(uint32_t ino, uint32_t *mode, u
 
 // An empty file at `path` with `owner`'s owner and mode, its inode into *ino. Apart, so that its
 // ext4_file (about 100 bytes) isn't on the stack beside the replace.
-static __attribute__((noinline)) fs_err_t make_empty(const char *path, uint32_t *ino,
+// In the removal directory `dir`.
+static __attribute__((noinline)) fs_err_t make_empty(uint32_t dir, const char *path, uint32_t *ino,
                                                      const struct ext4_inode_owner *owner) {
     ext4_file f;
     call_start();
+    call_hold = name_hold(dir, path + sizeof RM_DIR, false);
     int r = ext4_fopen_owned(&f, path, O_WRONLY | O_CREAT, owner);
     if (r == EOK) {
         *ino = f.inode;
@@ -1576,7 +1653,7 @@ static fs_err_t swap_empty(uint32_t old) {
         return err;
     uint32_t ino = 0;
     struct ext4_inode_owner owner = { .uid = uid, .gid = gid, .mode = mode & 01777 };
-    err = make_empty(made, &ino, &owner);         // made with old's owner and mode
+    err = make_empty(dir, made, &ino, &owner);         // made with old's owner and mode
     if (err != FS_OK)
         return err;
     rm_pending = true;
@@ -1589,6 +1666,7 @@ static fs_err_t swap_empty(uint32_t old) {
     if (err != FS_OK)
         return err;
     call_start();
+    call_hold = name_hold(dir, to + sizeof RM_DIR, false);
     return call_end(ext4_frename_replace(made, path_a, to), true);
 }
 
@@ -1652,6 +1730,7 @@ static fs_err_t e_remove(const fs_cred_t *who, const char *path) {
             return err;
     }
     call_start();
+    call_hold = is_long ? FS_EXT4_HOLD_NAME : 0;    // its extent tree goes too
     group_join(GROUP_FREES, FS_EXT4_RESERVE_JOIN);
     return call_end(group_joined(ext4_fremove(path_a), 0), true);
 }
@@ -1671,6 +1750,7 @@ static fs_err_t replace_file(uint32_t displaced) {
     if (err != FS_OK)
         return err;
     call_start();
+    call_hold = name_hold(dir, to + sizeof RM_DIR, false);
     err = call_end(ext4_frename_replace(path_a, path_b, to), true);
     if (err != FS_OK)
         return err;
@@ -1743,6 +1823,7 @@ static fs_err_t rename_(const fs_cred_t *who, const char *from, const char *to, 
         return FS_ROFS;
     // A plain rename joins: the file it names and the name commit together (decision 41).
     call_start();
+    call_hold = name_hold(b.parent, path_b + b.name, false);
     group_join(GROUP_ALLOCS, FS_EXT4_RESERVE_JOIN);
     return call_end(group_joined(ext4_frename(path_a, path_b), 0), true);
 }
@@ -1902,6 +1983,7 @@ static fs_err_t rm_step(uint32_t ino, bool is_dir) {
         call_start();
         if (size <= 2 * (uint64_t)block_size) { // what ext4_dir_cut() leaves
             rm_empty = 0;
+            call_hold = FS_EXT4_HOLD_NAME;      // its extent tree goes too
             return call_end(ext4_dir_rm(path_a), true);
         }
         call_reserve = FS_EXT4_RESERVE_JOIN;
@@ -1912,6 +1994,7 @@ static fs_err_t rm_step(uint32_t ino, bool is_dir) {
     if (err != FS_OK || !last)
         return err;
     call_start();
+    call_hold = FS_EXT4_HOLD_NAME;
     return call_end(ext4_fremove(path_a), true);
 }
 

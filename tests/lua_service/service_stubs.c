@@ -84,7 +84,8 @@ bool shell_job_is(const shell_t *sh, shell_job_fn fn, const void *arg) {
     (void)sh;
     return job.fn == fn && job.arg == arg;
 }
-void shell_job_failed(shell_t *sh) { (void)sh; }
+bool stub_failed;
+void shell_job_failed(shell_t *sh) { (void)sh; stub_failed = true; }
 bool shell_input_piped(const shell_t *sh) { (void)sh; return stub_piped_in; }
 bool shell_output_piped(const shell_t *sh) { (void)sh; return stub_piped_out; }
 void shell_hide_input(shell_t *sh) { (void)sh; }
