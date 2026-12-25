@@ -176,8 +176,17 @@ change how often, and the count is chance). The second round worked both times. 
 good start was connected at 12.8 s through a slow second scan, which this doesn't touch. Read
 back from the chip, the wait was 1000 ms 1.5 s after each `wifi connect` and 5000 ms once
 connected. Not seen in the run: a second round given up (that it has the 5 s rests on the value
-set and read back, not on a round timed), and a wrong password, where the first round may now be
-given up before the access point refuses, one round later than before.
+set and read back, not on a round timed).
+
+A wrong password is still reported, about one round later. Tried once each way on the same
+board, with a wrong passphrase: "wrong password" came 12.2 s after the join was asked for with
+1 s in the first round, and 9.9 s after with the driver's 5 s there. With 5 s the access point
+refused the first round, 3.1 s after the association. With 1 s the first round was given up
+after its 1 s, still waiting for the first message, and the access point refused the second
+round 3.1 s after that one's association. (A first round that ends so is what the fault above
+looks like, so this one may have been the fault by chance. A first round that gets the first
+message and then runs out of its 1 s before the access point refuses wasn't seen; it should
+cost the same one round.)
 
 - A join request is each `cyw43_arch_wifi_connect_*()` call: every attempt, `wifi connect`, the
   join after a dropped link, the move to a stronger access point, and the request repeated while
