@@ -11,7 +11,7 @@
 //   - Files in and out (hook_put(), hook_get()) through lwext4 itself, beside the layer.
 //   - A card change: unmounted and mounted again, the same image or a fresh one.
 //   - The clock: what the backend reads (fs_ext4_device_t.now).
-//   - Failures and counts: the six backend calls the tests name are wrapped.
+//   - Failures and counts: the seven backend calls the tests name are wrapped.
 //   - HOOK_BYTE_SPACE 0 and HOOK_VOLUME 0: space in blocks, and the volume calls are
 //     test_fs_ext4.c's.
 
@@ -47,6 +47,7 @@ typedef enum {
     HOOK_KEY_OF,
     HOOK_MKDIR,
     HOOK_CLOSE,
+    HOOK_FSTAT,
     HOOK_OPS,
 } hook_op_t;
 
@@ -90,11 +91,17 @@ static fs_err_t hooked_mkdir(const fs_cred_t *who, const char *path, unsigned fl
     return hook_hit(HOOK_MKDIR, &err) ? err : fs_ext4_backend.mkdir(who, path, flags);
 }
 
-static fs_err_t hooked_close(fs_file_store_t *f, const int64_t *mtime) {
+static fs_err_t hooked_close(fs_file_store_t *f, const int64_t *mtime, unsigned mode) {
     fs_err_t err;
     bool fail = hook_hit(HOOK_CLOSE, &err);
-    fs_err_t closed = fs_ext4_backend.close(f, mtime);
+    // A close that fails gives the file no mode, as the memory backend's.
+    fs_err_t closed = fs_ext4_backend.close(f, mtime, fail ? FS_CLOSE_KEEPS_MODE : mode);
     return fail ? err : closed;
+}
+
+static fs_err_t hooked_fstat(const fs_file_store_t *f, fs_stat_t *st) {
+    fs_err_t err;
+    return hook_hit(HOOK_FSTAT, &err) ? err : fs_ext4_backend.fstat(f, st);
 }
 
 static fs_backend_t hooked;
@@ -171,6 +178,7 @@ static void setup(void) {
     hooked.key_of = hooked_key_of;
     hooked.mkdir = hooked_mkdir;
     hooked.close = hooked_close;
+    hooked.fstat = hooked_fstat;
     fs_init(&hooked);
 }
 

@@ -288,11 +288,12 @@ static fs_err_t w_sync_all(bool reset) {
     return fs_ext4_backend.sync_all(reset);
 }
 
-static fs_err_t w_close(fs_file_store_t *f, const int64_t *mtime) {
+static fs_err_t w_close(fs_file_store_t *f, const int64_t *mtime, unsigned mode) {
     fs_err_t err;
     watched(FS_MEM_CLOSE, f);
     bool fail = hit(FS_MEM_CLOSE, &err);
-    fs_err_t closed = fs_ext4_backend.close(f, mtime);   // the file let go either way
+    // The file let go either way; a close that fails gives it no mode, as fs_mem.c's.
+    fs_err_t closed = fs_ext4_backend.close(f, mtime, fail ? FS_CLOSE_KEEPS_MODE : mode);
     set_writer(f, false);
     if (files_now)
         files_now--;

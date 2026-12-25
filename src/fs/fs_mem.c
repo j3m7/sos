@@ -710,8 +710,8 @@ static fs_err_t m_sync(fs_file_store_t *s) {
     return FS_OK;
 }
 
-// A close set to fail fails after it has let go of the file.
-static fs_err_t m_close(fs_file_store_t *s, const int64_t *mtime) {
+// A close set to fail fails after it has let go of the file, and gives it no mode.
+static fs_err_t m_close(fs_file_store_t *s, const int64_t *mtime, unsigned mode) {
     fs_err_t result = FS_OK;
     watch(FS_MEM_CLOSE, s);
     hit(FS_MEM_CLOSE, &result);
@@ -726,6 +726,8 @@ static fs_err_t m_close(fs_file_store_t *s, const int64_t *mtime) {
         nodes[i].mtime = *mtime;
     else
         stamp(f, i);                    // a date the card can't hold: a plain close
+    if (mode != FS_CLOSE_KEEPS_MODE && result == FS_OK)
+        nodes[i].mode = (uint16_t)(mode & 07777);
     f->node = NONE;
     return result;
 }

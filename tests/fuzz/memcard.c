@@ -60,12 +60,12 @@ static fs_err_t g_open(fs_file_store_t *f, const fs_cred_t *who, const char *pat
 // card, must not happen under the lwIP lock, which stops all networking meanwhile (#525).
 bool fake_lwip_locked(void) __attribute__((weak));
 
-static fs_err_t g_close(fs_file_store_t *f, const int64_t *mtime) {
+static fs_err_t g_close(fs_file_store_t *f, const int64_t *mtime, unsigned mode) {
     if (fake_lwip_locked && fake_lwip_locked()) {
         fprintf(stderr, "memcard: a file closed under the lwIP lock\n");
         abort();
     }
-    return mem->close(f, mtime);
+    return mem->close(f, mtime, mode);
 }
 
 static fs_err_t g_readdir(fs_dir_store_t *d, fs_stat_t *st, bool names) {

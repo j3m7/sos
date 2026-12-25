@@ -216,6 +216,7 @@ Unix's, cut down to what the board has.
 | `fs_remove()` | write and execute on the directory; in a sticky directory, the rule of §3 |
 | `fs_rename()` | the same on both directories; in a sticky one the rule of §3, for the entry moved and for one it replaces; write on a directory that moves to another parent |
 | `fs_set_mode()`, `fs_set_times()` | the owner, or root |
+| `fs_close_as()` (a mode as an open file closes) | a handle opened to write, and the owner, or root; on a card that isn't adopted (§6), root |
 | `fs_set_owner()` | root |
 
 - **Where the test runs.** The ext4 backend has its own path walk (`walk()`,
@@ -354,7 +355,19 @@ Unix's, cut down to what the board has.
     `tar c`, `scp` and `sftp` say where it is; the editor says `only saved as`), or is
     removed (a staged file, a script's download);
   - `cp` to a new name gives the copy the source's bits under the mask of §3; the copy's
-    owner is who copied.
+    owner is who copied;
+  - a file that `tar x` or `unzip` writes is made private and gets the archive's mode as its
+    `.part` closes, before the rename: `fs_close_as()` closes a file with a date and a mode.
+    The mode goes to the file the handle has open, so no name is looked up for it, and it is
+    given as `fs_set_mode()` gives one: to a handle opened to write, by the file's owner or
+    root (read from the open file; on a card that isn't adopted, §6, by root alone), at most
+    07777, without set-uid, set-gid or the sticky bit. Over ext4 the date and the mode go into
+    the close's one write of the inode, which is never on the card before the file's create
+    and its data (ext4.md §4.4, §16): after a power cut the file is not
+    there, or is private as it was made, or has both. A mode that is refused, and a close that
+    fails, leave the file closed with the mode it had, and the entry is skipped and said, its
+    `.part` removed. (The temporary made in the target directory for a deep file stays
+    private there and takes its mode after the rename: archives.md §6.4.)
 
 ## 6. A card from another configuration
 
@@ -902,7 +915,8 @@ Then:
    SETSTAT through `fs_set_mode()` and `fs_set_owner()`, an upload's mode under the mask
    (`src/ssh/sftp_fs.c`); `tar` records modes and owners and extracts the bits under the
    mask; every `.part` and staged `.new` is made private and takes its mode before the
-   rename (`fs_take_mode()`; the temporary `tar x` and `unzip` make in the target directory for
+   rename (`fs_take_mode()`; an extracted file's `.part` as it closes, `fs_close_as()`, §5; the
+   temporary `tar x` and `unzip` make in the target directory for
    a deep file stays private there, and the file takes its mode after the rename: archives.md
    §6.4); root's `chown` and `chmod` of another's file are recorded. Part C,
    and with it step 3 is built: the layout's modes at `sd format` (`stage_make_layout()` over
