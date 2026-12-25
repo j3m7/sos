@@ -605,9 +605,6 @@ TEST(weak_keys_refused) {
     wolfSSL_CTX_free(ctx);
 }
 
-// #1145: a root with serial number 0 (Go Daddy's and Starfield's G2 roots, among Mozilla's) is
-// a root like any other: described, self-signed, loaded, and what it issued verifies. A
-// serial of 0 below a root is taken too (WOLFSSL_ASN_ALLOW_0_SERIAL, config/user_settings.h).
 // Since wolfSSL 5.9.6 parsing a self-issued certificate verifies its signature, NO_VERIFY or not.
 // SOS reads and loads roots without that (certread.h, WOLFSSL_CA_NO_SELF_SIG_VERIFY): each
 // connection loads every root, in one pass of the main loop. The linker wraps the two verifies.
@@ -664,6 +661,9 @@ TEST(info_name_with_a_slash) {
     CHECK(!strcmp(ci.issuer_cn, "SOS A/B+C\\D"));
 }
 
+// #1145: a root with serial number 0 (Go Daddy's and Starfield's G2 roots, among Mozilla's) is
+// a root like any other: described, self-signed, loaded, and what it issued verifies. A
+// serial of 0 below a root is taken too (WOLFSSL_ASN_ALLOW_0_SERIAL, config/user_settings.h).
 TEST(serial_zero) {
     cert_t root_z = load("root_z"), leaf_z = load("leaf_z"), zero_z = load("zero_z");
     certcheck_info_t ci;

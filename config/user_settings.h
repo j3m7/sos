@@ -755,7 +755,8 @@ int sos_rng_seed(unsigned char *output, unsigned int sz);
 // trusting GTS Root R4 alone is enough, as in OpenSSL and browsers. tls.c's note_untrusted()
 // names the root from the highest certificate sent, since the failure now comes at the leaf.
 #define WOLFSSL_ALT_CERT_CHAINS
-// A root loaded as trusted isn't asked to verify its own signature: it is trusted because it is in
+// A root loaded as trusted isn't asked to verify its own signature (unless it names another key as
+// its issuer's): it is trusted because it is in
 // the image or the approved file, and every connection loads them all, before the handshake and
 // with no yield (5.9.6 began to check: 16 ms for an RSA-4096 root, 1.4 s for a P-521 one).
 #define WOLFSSL_CA_NO_SELF_SIG_VERIFY

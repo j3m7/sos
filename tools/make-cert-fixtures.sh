@@ -192,6 +192,6 @@ done
 
 # With -subj a '\' takes the next character as it is.
 ec root_s
-openssl req -new -x509 -key "$tmp/root_s.key" -subj '/O=SOS\/CN=Test/CN=SOS A\/B\+C\\D' \
+openssl req -new -x509 -key "$tmp/root_s.key" -subj '/CN=SOS A\/B\+C\\D/O=SOS\/CN=Test' \
     -days 36500 -sha256 -extensions root -config <(cat /etc/ssl/openssl.cnf "$tmp/ext.cnf") \
     -out "$out/root_s.pem"

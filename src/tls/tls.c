@@ -37,8 +37,8 @@
 #include "time/timeconv.h"
 #include "time/timesync.h"
 #include "time/timetrust.h"
-#if SOS_HAVE_FILES
 #include "tls/certread.h"
+#if SOS_HAVE_FILES
 #include "tls/certstore.h"
 #endif
 #include "tls/tls_errtext.h"

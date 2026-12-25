@@ -13,8 +13,8 @@
 #include "core/heaptag.h"
 #include "core/log.h"
 #include "time/timesync.h"
-#if SOS_HAVE_FILES
 #include "tls/certread.h"
+#if SOS_HAVE_FILES
 #include "tls/certstore.h"
 #endif
 #include "tls/tls_roots.h"
