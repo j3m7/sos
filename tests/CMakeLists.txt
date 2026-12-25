@@ -2883,13 +2883,13 @@ add_executable(test_tar_write test_tar_write.c ${SOS_ROOT}/src/files/tar_write.c
 target_include_directories(test_tar_write PRIVATE ${SOS_ROOT}/src)
 add_test(NAME tar_write COMMAND test_tar_write)
 
-# src/files/tar.c: tar tf, xf, cf and czf as commands, over the file layer's backend in memory
+# src/files/tar.c and tarread.c: tar tf, xf, cf and czf as commands, over the file layer's backend in memory
 # (FS_MEM_SRC, with room for 4200 entries; names compared ignoring case), with the real
 # tar_parse.c, tar_write.c, gz.c, gzw.c, files.c and bigjob.c; archives it makes are also listed
 # and extracted by GNU tar and bsdtar. The real rm.c and walk.c remove what it unpacked: the
 # deepest tree, and a temporary left with the longest path.
 add_executable(test_tar ${SOS_ROOT}/src/core/loopwake.c test_tar.c ${SOS_ROOT}/src/files/extract.c ${SOS_ROOT}/src/files/tar.c ${SOS_ROOT}/src/files/tar_create.c
-    ${SOS_ROOT}/src/files/tar_parse.c
+    ${SOS_ROOT}/src/files/tarread.c ${SOS_ROOT}/src/files/tar_parse.c
     ${SOS_ROOT}/src/files/tar_write.c ${SOS_ROOT}/src/files/gzw.c
     ${SOS_ROOT}/src/files/gz.c ${SOS_ROOT}/src/files/bigjob.c ${SOS_ROOT}/src/files/files.c ${SOS_ROOT}/src/shell/record.c ${SOS_ROOT}/src/files/rm_cwd.c ${SOS_ROOT}/src/files/samepath.c
     ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/time/timeconv.c ${SOS_ROOT}/src/shell/cmdcheck.c
@@ -2903,7 +2903,7 @@ target_link_libraries(test_tar PRIVATE zlib_host)
 add_test(NAME tar COMMAND test_tar)
 # tar x at other `mem limit tar` counts (test builds only, #1111 phase 1c).
 add_executable(test_tar_limits ${SOS_ROOT}/src/core/loopwake.c test_tar.c ${SOS_ROOT}/src/files/extract.c ${SOS_ROOT}/src/files/tar.c ${SOS_ROOT}/src/files/tar_create.c
-    ${SOS_ROOT}/src/files/tar_parse.c
+    ${SOS_ROOT}/src/files/tarread.c ${SOS_ROOT}/src/files/tar_parse.c
     ${SOS_ROOT}/src/files/tar_write.c ${SOS_ROOT}/src/files/gzw.c
     ${SOS_ROOT}/src/files/gz.c ${SOS_ROOT}/src/files/bigjob.c ${SOS_ROOT}/src/files/files.c ${SOS_ROOT}/src/shell/record.c ${SOS_ROOT}/src/files/rm_cwd.c ${SOS_ROOT}/src/files/samepath.c
     ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/time/timeconv.c ${SOS_ROOT}/src/shell/cmdcheck.c
@@ -2920,7 +2920,7 @@ add_test(NAME tar_limits COMMAND test_tar_limits xf_remembers_what_mem_limit_tar
 # file handles (FS_HEAP_FILES) and go to the pool; the start's check counts SRAM's part only. A
 # Plus 2 W build: tar remembers 16,384 paths (#1171), so its card holds 16,500 entries.
 add_executable(test_tar_psram ${SOS_ROOT}/src/core/loopwake.c test_tar.c ${SOS_ROOT}/src/files/extract.c ${SOS_ROOT}/src/files/tar.c ${SOS_ROOT}/src/files/tar_create.c
-    ${SOS_ROOT}/src/files/tar_parse.c
+    ${SOS_ROOT}/src/files/tarread.c ${SOS_ROOT}/src/files/tar_parse.c
     ${SOS_ROOT}/src/files/tar_write.c ${SOS_ROOT}/src/files/gzw.c
     ${SOS_ROOT}/src/files/gz.c ${SOS_ROOT}/src/files/bigjob.c ${SOS_ROOT}/src/files/files.c ${SOS_ROOT}/src/shell/record.c ${SOS_ROOT}/src/files/rm_cwd.c ${SOS_ROOT}/src/files/samepath.c
     ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/time/timeconv.c ${SOS_ROOT}/src/shell/cmdcheck.c

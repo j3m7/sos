@@ -17,11 +17,11 @@
 // Memory: the job (two file handles, the parser with its name and pax buffers, two 4 KB buffers,
 // paths, files/extract.h's directories to date: ~24 KB; in the PSRAM pool on a board with
 // one, FS_HEAP_FILES in fs/fs.h) and, for a gzipped archive, zlib's ~40 KB, refused at the start
-// when what lands in SRAM would leave less than HEAP_KEEP free; one at a time
+// when what lands in SRAM would leave less than TARREAD_KEEP free; one at a time
 // across the shells (files/bigjob.h). Then the hashes of the paths created: 8 bytes each, in
 // 4 KB blocks as needed, up to the board's default (memlimit.h: 4096, 32 KB, on the Pico 2 W;
 // 16,384, 128 KB, on the Plus 2 W; a test build's `mem limit tar` sets another count), in the
-// PSRAM pool on a board with one. A block that would leave less than HEAP_KEEP free in SRAM isn't
+// PSRAM pool on a board with one. A block that would leave less than TARREAD_KEEP free in SRAM isn't
 // taken, and the run says it can't remember more paths: on a busy heap that can come before the
 // default (#687).
 
@@ -44,48 +44,23 @@
 #include "files/path.h"
 #include "files/sdcard.h"
 #include "files/tar_parse.h"
+#include "files/tarread.h"
 #include "fs/fs.h"
 #include "shell/progline.h"
 #include "time/tzshow.h"
 
 #define STEP_US     20000           // work per job step before letting the main loop run
-#define BUF         4096            // the read buffer, and gzip's output buffer
-// Heap left free while a job runs: heap_reserve(), 64 KB and 64 KB more for each TLS connection
-// still opening, whose handshake tls_admit() promised that room (#914, the user's decision D5).
-#define HEAP_KEEP   ((unsigned)heap_reserve())
+
 typedef struct {
     extract_t x;                    // xf: what the entries become (files/extract.h); tf: its counts
                                     // and its line
     bool list;
-    bool from_pipe;                 // the archive is what is piped in (shell_read_in())
-    bool sniffed;                   // from a pipe: whether it is gzipped is known (first bytes)
     bool waiting;                   // from a pipe: nothing came this time, end the step
-    bool gz;                        // the archive is gzipped
-    bool eof;                       // the archive has been read to its end
-    bool draining;                  // gzipped: past the tar end marker, decoding to the gzip
-                                    // trailer, whose CRC and size must check (#557)
-    fs_file_t in;                   // the archive (not from a pipe)
-    uint64_t arc_read, arc_size;    // archive bytes read, and its size (0 from a pipe)
-    const uint8_t *cur;             // tar bytes not yet given to the parser
-    size_t cur_len;
-    // So that a file's data is written in whole 4 KB pieces from its start (a write that
-    // doesn't begin at a block's edge costs the card more): the parser's bytes are in a
-    // window (gz_buf gzipped, else in_buf); while a file is open the window is filled before
-    // the parser gets it (`gather`), and what it holds of a file when its data begins is
-    // moved to its start first (`align`). With no file open the parser gets the bytes as
-    // they come (a listing, a slow pipe).
-    bool gather;                    // cur is the window's start and more goes behind cur_len
-    bool align;                     // an entry was just given to extract.h
-    size_t in_pos, in_len;          // gzipped: in_buf[in_pos..in_len) read, not yet decoded
     size_t line_len;                // tf: a line in x.line waiting for room
-    gz_t gzs;
-    tar_t tar;
-    uint8_t in_buf[BUF];
-    uint8_t gz_buf[BUF];
+    tarread_t r;                    // the archive (files/tarread.h)
     const void *big;                // its bigjob owner (shell_job_owner() at its start)
     bool ending;                    // finish() was called: the directories' dates, the summary
     const char *why;                // and what stopped it, or NULL
-    char bad[64];                   // bad_header()'s
 } tarjob_t;
 
 // --- listing -----------------------------------------------------------------------------------
@@ -93,7 +68,7 @@ typedef struct {
 // tf: the entry's line into j->x.line: type, size, date (in the saved zone), name, a
 // link's target, and why `xf` would skip it.
 static void list_entry(tarjob_t *j) {
-    const tar_entry_t *e = &j->tar.entry;
+    const tar_entry_t *e = &j->r.tar.entry;
     static const char kinds[] = {'-', 'd', 'h', 'l', 'c', 'b', 'p', '?'};
     char date[TZSHOW_LEN];
     if (e->dated)
@@ -148,7 +123,7 @@ static bool flush_line(shell_t *sh, tarjob_t *j) {
 
 // The archive told of an entry: a file or directory goes to files/extract.h, the rest is skipped.
 static void start_entry(shell_t *sh, tarjob_t *j) {
-    const tar_entry_t *e = &j->tar.entry;
+    const tar_entry_t *e = &j->r.tar.entry;
     char kind_buf[24];
     const char *why = e->refused;
     if (!why)
@@ -165,10 +140,7 @@ static void start_entry(shell_t *sh, tarjob_t *j) {
 // --- the job -----------------------------------------------------------------------------------
 
 static bool job_end(shell_t *sh, tarjob_t *j) {
-    if (j->gz)
-        gz_end(&j->gzs);
-    if (!j->from_pipe)
-        fs_close(&j->in);
+    tarread_close(&j->r);
     bigjob_end(j->big);             // the owner from its start, not now's
     (void)sh;
     files_release(j->x.hold);
@@ -185,7 +157,7 @@ static void list_summary(shell_t *sh, tarjob_t *j) {
     progline_size(size, j->x.bytes);
     progline_time(took, us);
     shell_eprintf(sh, "%u files, %u directories: %s%s in %s (%u KB/s)\n", j->x.files, j->x.dirs,
-                  size, extract_from(from, sizeof(from), j->gz ? j->arc_read : 0), took,
+                  size, extract_from(from, sizeof(from), j->r.gz ? j->r.arc_read : 0), took,
                   progline_rate_kbs(j->x.bytes, us));
 }
 
@@ -209,7 +181,7 @@ static bool end_step(shell_t *sh, tarjob_t *j, const char *why, bool now) {
     } else {
         if (!extract_end(sh, &j->x, now))
             return true;
-        extract_summary(sh, &j->x, j->gz ? j->arc_read : 0, why);
+        extract_summary(sh, &j->x, j->r.gz ? j->r.arc_read : 0, why);
     }
     if (why)
         shell_eprintf(sh, "stopped: %s\n", why);
@@ -222,121 +194,6 @@ static bool finish(shell_t *sh, tarjob_t *j, const char *why) {
     return end_step(sh, j, why, false);
 }
 
-static bool bad_header(shell_t *sh, tarjob_t *j) {
-    if (!strcmp(j->tar.error, "bad header") || !strcmp(j->tar.error, "bad pax header"))
-        snprintf(j->bad, sizeof(j->bad), "%s at %llu", j->tar.error,
-                 (unsigned long long)j->tar.error_at);
-    else
-        snprintf(j->bad, sizeof(j->bad), "%s", j->tar.error);
-    return finish(sh, j, j->bad);
-}
-
-// From a pipe: read until the first two bytes are in (or the input ends) to know whether the
-// archive is gzipped, which a file's start tells before the job (run_tar()). The heap for the
-// decoder was checked at the start against the worst case, but not kept: if it has gone since,
-// that is a failure here, before anything was created (binary-pipes.md §2).
-static bool sniff(shell_t *sh, tarjob_t *j) {
-    while (j->in_len < 2) {
-        int n = shell_read_in(sh, j->in_buf + j->in_len, sizeof(j->in_buf) - j->in_len);
-        if (n == 0) {
-            j->waiting = true;
-            return true;
-        }
-        if (n == SHELL_IN_END)
-            break;
-        if (n < 0)
-            return finish(sh, j, "input failed");
-        j->in_len += (size_t)n;
-        j->arc_read += (size_t)n;
-    }
-    j->sniffed = true;
-    j->gz = j->in_len >= 2 && j->in_buf[0] == 0x1f && j->in_buf[1] == 0x8b;
-    j->eof = j->in_len < 2;                 // a 0- or 1-byte input: the parser says what's wrong
-    if (j->gz) {
-        if (!heap_admits(gz_heap_sram() + HEAP_KEEP) || !gz_init(&j->gzs)) {
-            j->gz = false;
-            gz_end(&j->gzs);
-            return finish(sh, j, "not enough memory for gzip");
-        }
-        j->in_pos = 0;                      // in_len stays: the bytes read wait for the decoder
-    } else {
-        j->cur = j->in_buf;
-        j->cur_len = j->in_len;
-        j->in_len = 0;
-    }
-    return true;
-}
-
-// The window: where the parser's bytes are.
-static uint8_t *window(tarjob_t *j) {
-    return j->gz ? j->gz_buf : j->in_buf;
-}
-
-// More tar bytes into the window, behind what it holds: a read, or (gzipped) a decode. Returns
-// false when the job is over (and ended), else true.
-static bool refill(shell_t *sh, tarjob_t *j) {
-    if (!j->cur_len)
-        j->cur = window(j);                 // (with bytes in it, it is there: `gather`)
-    if (j->gz && (j->in_pos < j->in_len || gz_pending(&j->gzs))) {
-        const uint8_t *in = j->in_buf + j->in_pos;
-        size_t left = j->in_len - j->in_pos, made;
-        bool ok = gz_feed(&j->gzs, &in, &left, j->gz_buf + j->cur_len,
-                          sizeof(j->gz_buf) - j->cur_len, &made);
-        j->in_pos = j->in_len - left;
-        j->cur_len += made;
-        // (Not past the file's last bytes: they are written when they are here.)
-        j->gather = ok && j->x.out_open && j->cur_len < sizeof(j->gz_buf) &&
-                    j->cur_len < j->tar.left;
-        if (!ok && !j->cur_len)
-            return finish(sh, j, j->gzs.error);
-        return true;
-    }
-    if (j->gather && j->eof) {              // the archive's last bytes: no more will come
-        j->gather = false;
-        if (j->cur_len)
-            return true;
-    }
-    if (j->eof) {
-        if (j->gz && !gz_finish(&j->gzs))
-            return finish(sh, j, j->gzs.error);
-        if (!j->draining && !tar_finish(&j->tar))
-            return bad_header(sh, j);
-        return finish(sh, j, NULL);         // one zero block and the end (GNU accepts it)
-    }
-    // Gzipped: into in_buf, for the decoder. Plain: into the window, behind what it holds.
-    uint8_t *to = j->gz ? j->in_buf : j->in_buf + j->cur_len;
-    size_t room = j->gz ? sizeof(j->in_buf) : sizeof(j->in_buf) - j->cur_len;
-    size_t br;
-    if (j->from_pipe) {
-        if (!j->sniffed)
-            return sniff(sh, j);
-        int n = shell_read_in(sh, to, room);
-        if (n == 0) {
-            j->waiting = true;              // nothing piped in yet: come back next pass
-            return true;
-        }
-        if (n < 0 && n != SHELL_IN_END)     // SHELL_IN_FAILED
-            return finish(sh, j, "input failed");
-        br = n > 0 ? (size_t)n : 0;
-        j->arc_read += br;
-    } else {
-        fs_err_t err = fs_read(&j->in, to, room, &br);
-        if (err != FS_OK)
-            return finish(sh, j, fs_strerror(err));
-        j->arc_read += br;
-    }
-    j->eof = br == 0;
-    if (j->gz) {
-        j->in_pos = 0;
-        j->in_len = br;
-    } else {                                // a file gives all that was asked for, a pipe may not
-        j->cur_len += br;
-        j->gather = j->x.out_open && j->cur_len < sizeof(j->in_buf) &&
-                    j->cur_len < j->tar.left;
-    }
-    return true;
-}
-
 // One piece of work. Returns false when the job is over (and ended).
 static bool advance(shell_t *sh, tarjob_t *j) {
     if (j->ending)
@@ -345,58 +202,36 @@ static bool advance(shell_t *sh, tarjob_t *j) {
         extract_entry_more(sh, &j->x);
         return true;
     }
-    if (j->x.out_open && tar_entry_done(&j->tar)) {     // all its data is written, or it has none
+    if (j->x.out_open && tar_entry_done(&j->r.tar)) {     // all its data is written, or it has none
         extract_file_end(sh, &j->x);
         return true;
     }
-    if (j->draining)
-        j->cur_len = 0;                     // what follows the end marker isn't read as tar
-    if (j->align) {
-        j->align = false;
-        // A file's data begins, and not all of it is here: to the window's start, and more
-        // behind. (Not after a decode error: what is here goes to the parser, then the error
-        // is said.)
-        if (j->x.out_open && j->cur_len < j->tar.entry.size && j->cur != window(j) &&
-            !(j->gz && j->gzs.state == GZ_FAILED)) {
-            memmove(window(j), j->cur, j->cur_len);
-            j->cur = window(j);
-            j->gather = true;
-        }
-    }
-    if (!j->cur_len || j->gather) {
-        if (j->gz && j->gzs.state == GZ_FAILED && !j->cur_len)
-            return finish(sh, j, j->gzs.error);
-        return refill(sh, j);
-    }
-    switch (tar_feed(&j->tar, &j->cur, &j->cur_len)) {
-    case TAR_MORE:
+    j->r.writing = j->x.out_open;
+    switch (tarread_step(sh, &j->r)) {
+    case TARREAD_MORE:
         return true;
-    case TAR_HEADER:
+    case TARREAD_WAIT:
+        j->waiting = true;
+        return true;
+    case TARREAD_ENTRY:
         if (j->list)
             list_entry(j);
         else
             start_entry(sh, j);
-        j->align = !j->list;
         return true;
-    case TAR_DATA:
+    case TARREAD_DATA:
         if (j->x.out_open) {
-            const char *why = extract_write(&j->x, j->tar.data, j->tar.data_len);
+            const char *why = extract_write(&j->x, j->r.tar.data, j->r.tar.data_len);
             if (why)
                 return finish(sh, j, why);
         }
         return true;
-    case TAR_END:
-        // What follows the end is ignored, but a gzipped archive is decoded to its trailer
-        // first: corruption inflate can't see shows only in the CRC (#557, F061).
-        if (!j->gz)
-            return finish(sh, j, NULL);
-        j->draining = true;
-        j->cur_len = 0;
-        return true;
-    case TAR_ERROR:
+    case TARREAD_END:
+        return finish(sh, j, NULL);
+    case TARREAD_FAILED:
         break;
     }
-    return bad_header(sh, j);
+    return finish(sh, j, j->r.error);
 }
 
 static bool tar_step(shell_t *sh, void *arg, bool cancel) {
@@ -405,7 +240,7 @@ static bool tar_step(shell_t *sh, void *arg, bool cancel) {
         return end_step(sh, j, shell_stop_reason(sh), true);
     // A card pulled and put back since the start: its paths are another card's (#446). A listing
     // of a pipe never touches the card.
-    if (!(j->list && j->from_pipe) && files_card_changed(j->x.hold))
+    if (!(j->list && j->r.from_pipe) && files_card_changed(j->x.hold))
         return end_step(sh, j, FILES_CARD_CHANGED, true);
     uint64_t t0 = time_us_64();
     do {                                    // at least one piece of work a step
@@ -415,11 +250,11 @@ static bool tar_step(shell_t *sh, void *arg, bool cancel) {
             return false;
         if (j->waiting) {                   // a pipe with nothing in it yet
             j->waiting = false;
-            extract_draw(sh, &j->x, j->arc_read, j->arc_size);
+            extract_draw(sh, &j->x, j->r.arc_read, j->r.arc_size);
             return true;
         }
     } while (loop_step_more(t0, time_us_64(), STEP_US, 1));
-    extract_draw(sh, &j->x, j->arc_read, j->arc_size);
+    extract_draw(sh, &j->x, j->r.arc_read, j->r.arc_size);
     shell_job_ready(sh);                    // the step's time is up, work isn't: no sleep (#1079)
     return true;
 }
@@ -531,11 +366,11 @@ static void run_tar(shell_t *sh, int argc, char **argv) {
     // The job's SRAM part only: none of it when the pool will hold it (FS_HEAP_FILES, as zlib's
     // window: heap_bulk_sram()).
     size_t need = heap_bulk_sram(sizeof(tarjob_t)) + (from_pipe ? gz_heap_sram() : 0);
-    bool room = heap_admits(need + HEAP_KEEP);
+    bool room = heap_admits(need + TARREAD_KEEP);
     size_t free_now = heap_free();
     if (!room) {
         shell_eprintf(sh, "tar: not enough memory: needs %u KB and keeps %u KB free; %u KB free\n",
-                     (unsigned)(need / 1024), HEAP_KEEP / 1024, (unsigned)(free_now / 1024));
+                     (unsigned)(need / 1024), TARREAD_KEEP / 1024, (unsigned)(free_now / 1024));
         shell_job_failed(sh);
         return;
     }
@@ -555,58 +390,19 @@ static void run_tar(shell_t *sh, int argc, char **argv) {
     }
     j->big = shell_job_owner(sh);
     extract_init(&j->x, "tar", "-f");
-    if (from_pipe) {
-        j->from_pipe = true;
-        j->list = list;
-        j->x.force = force;
-        j->x.verbose = verbose;
-        strcpy(j->x.target, target);
-        tar_init(&j->tar);
-        j->x.hold = files_hold();
-        start(sh, j);
-        return;
-    }
-    fs_err_t err = fs_open(&j->in, who, arc, FS_O_READ);
-    size_t br = 0;
-    if (err == FS_OK && (err = fs_read(&j->in, j->in_buf, sizeof(j->in_buf), &br)) != FS_OK)
-        fs_close(&j->in);
-    if (err != FS_OK) {
-        shell_eprintf(sh, "tar: %s: %s\n", argv[2], fs_strerror(err));
-        shell_job_failed(sh);
-        heap_release(HEAP_FILES, j);
-        bigjob_end(shell_job_owner(sh));
-        return;
-    }
-    j->gz = br >= 2 && j->in_buf[0] == 0x1f && j->in_buf[1] == 0x8b;
-    size_t gz_need = gz_heap_sram();
-    room = !j->gz || heap_admits(gz_need + HEAP_KEEP);
-    free_now = heap_free();
-    if (j->gz && (!room || !gz_init(&j->gzs))) {
-        shell_eprintf(sh, "tar: not enough memory: gzip needs %u KB more and keeps %u KB free; "
-                         "%u KB free\n", (unsigned)(gz_need / 1024), HEAP_KEEP / 1024,
-                     (unsigned)(free_now / 1024));
-        shell_job_failed(sh);
-        gz_end(&j->gzs);
-        fs_close(&j->in);
-        heap_release(HEAP_FILES, j);
-        bigjob_end(shell_job_owner(sh));
-        return;
-    }
-    if (j->gz) {
-        j->in_len = br;
-    } else {
-        j->cur = j->in_buf;
-        j->cur_len = br;
-    }
-    j->eof = br == 0;
     j->list = list;
     j->x.force = force;
     j->x.verbose = verbose;
-    j->arc_read = br;
-    j->arc_size = fs_size(&j->in);
     strcpy(j->x.arc, arc);
     strcpy(j->x.target, target);
-    tar_init(&j->tar);
+    if (from_pipe) {
+        tarread_pipe(&j->r);
+    } else if (!tarread_open(sh, &j->r, "tar", who, arc, argv[2])) {
+        shell_job_failed(sh);
+        heap_release(HEAP_FILES, j);
+        bigjob_end(shell_job_owner(sh));
+        return;
+    }
     j->x.hold = files_hold();
     start(sh, j);
 }

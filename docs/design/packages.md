@@ -170,11 +170,12 @@ directory. What it needed stays.
 
 | Package | Needs |
 |---|---|
-| `tui`, `airfoils`, `mailfilter` | nothing |
-| `foil` | `airfoils` |
-| `geom` | `tui`, `airfoils`, `foil` |
-| `vlm` | `geom`, `airfoils`, `foil` |
-| `web` | `tui` |
+| `files`, `tui`, `tetris`, `cc` | nothing |
+| `airfoils`, `mailfilter` | `files` |
+| `foil` | `airfoils`, `files` |
+| `geom` | `tui`, `airfoils`, `foil`, `files` |
+| `vlm` | `geom`, `airfoils`, `foil`, `files` |
+| `web` | `tui`, `files` |
 
 - Their launchers find the app from their own path (`.../bin/foil` to `.../apps/foil`), so they work
   in both areas unchanged.
@@ -198,9 +199,9 @@ outside §3, and a cut after each write of step 3 for one small package.
 ## 12. Build plan
 
 1. **`PKG`, versions, the order, signatures and keys:** pure C, no card (`src/pkg/`). **Written.**
-2. **`tar`'s reading loop shared:** today it is inside `tar.c`'s job. After the changes to
-   `files/extract.c` now in work.
+2. **`tar`'s reading loop shared:** `files/tarread.h`, which `tar.c` uses too. **Written.**
 3. **`pkg` for archives on the card,** with `pkg key` and `man pkg`.
 4. **Downloads:** the index, `install <name>`, `update`, `available`.
-5. **In `apps/`:** a `PKG` for each app (a directory there, its launchers in its `bin/`, is one package), the script that packs and signs, the `packages` branch;
-   `install.sh` goes. `cc` can be a package too, with its source offered as `sdk/LICENCES.md` says.
+5. **In `apps/`:** a `PKG` for each app (a directory there, its launchers in its `bin/`, is one
+   package), the script that packs and signs, the `packages` branch; `install.sh` goes. `cc` can be a
+   package too, with its source offered as `sdk/LICENCES.md` says.

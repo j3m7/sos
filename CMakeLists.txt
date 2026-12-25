@@ -561,6 +561,7 @@ set(SOS_SOURCES_FILES
     src/files/gzw.c
     src/files/extract.c
     src/files/tar.c
+    src/files/tarread.c
     src/files/tar_create.c
     src/files/tar_parse.c
     src/files/unzip.c
