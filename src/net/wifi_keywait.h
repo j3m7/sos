@@ -11,8 +11,8 @@
 // comes within some tens of milliseconds. So the first round of a join request waits
 // WIFI_KEYWAIT_FIRST_MS only, and every later round the driver's 5 s again: an access point
 // that is honestly slow with the message gets through in the second round, as before. (The
-// chip's value is its wait for any message of the exchange, so the first round's later messages
-// have the short wait too. And "every later round" needs the main loop to look in time: see
+// chip is taken to use the value for every message of the exchange, so the first round's later
+// messages have the short wait too. And "every later round" needs the main loop to look in time: see
 // WIFI_KEYWAIT_FRESH_MS.)
 //
 // The wait is only ever set while the chip isn't waiting: right after a join request (the

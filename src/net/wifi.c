@@ -920,8 +920,9 @@ void wifi_poll(void) {
         break;
     case W_CONNECTING:
         link = cyw43_tcpip_link_status(&cyw43_state, CYW43_ITF_STA);
-        // After the status: a link that `link` has seen up is up for this look as well, so no
-        // path leaves this state for W_VERIFY or W_UP with the short wait still in the chip.
+        // After the status: a link that `link` has seen up is up for this look as well, so this
+        // state isn't left for W_VERIFY or W_UP with the short wait still in the chip. (A link
+        // that drops between the two reads is found lost in W_UP, and the new join sets it.)
         poll_key_wait();
         if (link != CYW43_LINK_BADAUTH)
             badauth_seen = false;

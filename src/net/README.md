@@ -159,8 +159,25 @@ Nothing on the board removes it, so the board waits less.
 the driver's 5 s back for every round after it (`wifi_keywait.c` decides, `wifi_keywait.h` has
 the rules). An access point that is honestly slow with its first message gets through in the
 second round, as before; with 1 s in every round two access points never got through, which is
-where the driver's 5 s come from (its pull request 38, 2022). The value is the chip's wait for
-any message of the exchange, so the first round's later messages have 1 s as well.
+where the driver's 5 s come from (its pull request 38, 2022). The chip is taken to use the
+value for every message of the exchange, so the first round's later messages have 1 s as well.
+
+The same board and access point with it, 20 traced starts by `reboot` and three `wifi connect`:
+
+| | with the driver's 5 s | with 1 s in the first round |
+|---|---|---|
+| a round given up: from the association to giving up | 5.0 s | 1.0 s (1004 and 1005 ms) |
+| from that association to the next round's | 6.5 s | 2.5 s (2490 and 2491 ms) |
+| connected after the start, with one such round | 15.3 s | 11.3 s (both) |
+| connected after the start, without | 8.8 s | 8.75 to 8.90 s in 17 of 18 |
+
+Two of the 20 starts had such a round (6 of 20 and 6 of 18 in the runs before: the wait doesn't
+change how often, and the count is chance). The second round worked both times. The eighteenth
+good start was connected at 12.8 s through a slow second scan, which this doesn't touch. Read
+back from the chip, the wait was 1000 ms 1.5 s after each `wifi connect` and 5000 ms once
+connected. Not seen in the run: a second round given up (that it has the 5 s rests on the value
+set and read back, not on a round timed), and a wrong password, where the first round may now be
+given up before the access point refuses, one round later than before.
 
 - A join request is each `cyw43_arch_wifi_connect_*()` call: every attempt, `wifi connect`, the
   join after a dropped link, the move to a stronger access point, and the request repeated while
