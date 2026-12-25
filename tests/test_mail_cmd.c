@@ -1160,6 +1160,35 @@ TEST(send_lets_the_card_go_before_the_answer) {
     stub_done();
 }
 
+// A draft that may have been sent says so before the question of its next send, on the error
+// output; the send itself goes as any other. A draft with no such mark says nothing.
+TEST(sending_again_says_the_draft_may_have_been_sent) {
+    static const char said[] = "mail send: this draft may have been sent already: check Sent first\n";
+    world(false);
+    write_file(DRAFTS "/hello", draft);
+    W.smtp.close_after_dot = true;
+    const char *yes[] = {"yes"};
+    stub_answers(1, yes);
+    CHECK(MAIL("mail", "send", ACCOUNT, "hello"));
+    CHECK(!strstr(W.err, said) && exists_file(DRAFTS "/hello.maybe"));
+    CHECK_EQ(W.failed, 1u);
+
+    W.smtp.close_after_dot = false;
+    stub_answers(1, yes);
+    CHECK(MAIL("mail", "send", ACCOUNT, "hello"));
+    CHECK(strstr(W.err, said) != NULL);
+    const char *line = strstr(W.out, said);
+    CHECK(line && strstr(line, "Send? Type yes: "));    // before the question
+    CHECK(W.smtp_opens == 2 && W.smtp.messages == 1);   // counted by connection: it went
+    CHECK_EQ(W.failed, 1u);                 // the first send's: a line, not a failure
+    CHECK(!exists_file(DRAFTS "/hello") && !exists_file(DRAFTS "/hello.maybe"));
+
+    write_file(DRAFTS "/hello.maybe", "");  // left by a draft that was removed: not a new one's
+    CHECK(MAIL("mail", "compose", ACCOUNT, "hello"));
+    CHECK(exists_file(DRAFTS "/hello") && !exists_file(DRAFTS "/hello.maybe"));
+    stub_done();
+}
+
 // sent=append: the copy goes to Sent whole (the fake takes APPEND's literal).
 TEST(send_copy_goes_to_sent) {
     world(true);
@@ -1297,7 +1326,9 @@ TEST(reply_reuses_an_empty_placeholder) {
     CHECK(stub_said("draft-1           0  (empty: the next mail reply reuses it)"));
     W.out_len = 0;
     W.out[0] = '\0';
+    write_file(DRAFTS "/draft-1.maybe", "");    // a removed draft's
     CHECK(MAIL("mail", "reply", ACCOUNT, "1"));
+    CHECK(!exists_file(DRAFTS "/draft-1.maybe"));
     CHECK(stub_said("draft draft-1"));
     CHECK(!exists_on_card(DRAFTS "/draft-2"));
     fs_stat_t fi;
@@ -4757,6 +4788,7 @@ TEST_MAIN(
     FREED(RUN(sync_stops_at_its_time_limit));
     FREED(RUN(send_stops_at_its_time_limit));
     FREED(RUN(send_lets_the_card_go_before_the_answer));
+    FREED(RUN(sending_again_says_the_draft_may_have_been_sent));
     FREED(RUN(send_copy_goes_to_sent));
     FREED(RUN(send_copy_stops_at_its_time_limit));
     FREED(RUN(mail_and_mail_open_start_the_reader));

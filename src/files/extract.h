@@ -30,6 +30,8 @@
 
 #define EXTRACT_PATH_LEN  256       // a path of up to 255 bytes, and its NUL
 #define EXTRACT_LINE_MAX  (2 * TAR_NAME_MAX + 96)
+// The most directories a path may have, from the card's root on, the target's own included.
+#define EXTRACT_DEPTH_MAX 64
 // Directories dated after the last entry: 16 paths and dates, 264 bytes each (4.2 KB of the job).
 // Past them, a directory is dated as it is made.
 #define EXTRACT_DIR_DATES 16
@@ -82,6 +84,7 @@ typedef struct {
     bool out_open;                  // the current entry's .part is open
     bool replace;                   // and it may replace an existing file at its end
     bool said_strip, said_seen;     // "removing leading /" and the hashes' limit said once
+    bool too_deep;                  // an entry was, and is skipped: at its end the command fails
     bool said_dates;                // EXTRACT_DIR_DATES passed, logged once
     bool said_undated;              // an entry with no readable date extracted, said once
     fs_file_t out;                  // the current .part
@@ -119,6 +122,10 @@ void extract_file_end(shell_t *sh, extract_t *x);
 
 // The open file's data is bad: closed and deleted, and the entry skipped, saying why.
 void extract_file_drop(shell_t *sh, extract_t *x, const char *why);
+
+// Why the entry at `path` (no '/' at its start) isn't extracted, or NULL: it has more directories
+// than EXTRACT_DEPTH_MAX, its own counted if it is one.
+const char *extract_too_deep(const char *path, bool dir);
 
 // "<cmd>: <name>: <why>", and the entry counted as skipped.
 void extract_skip(shell_t *sh, extract_t *x, const char *name, const char *why);
