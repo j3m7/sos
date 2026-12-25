@@ -991,9 +991,9 @@ static void http_stats(void) {
 static int read_body(void *from, void *buf, size_t len) { return http_read(from, buf, len); }
 
 // Answer LR_HTTP_READ with the body's next piece: a full answer, what is left at its end, or more
-// than the script still takes (its offset; script_http_piece()). One that is partly filled stays in the payload, which is this request's
-// until its answer, and is filled further each pass: the timeouts are http_read()'s as before,
-// and a stop is seen first in every pass (serve_http()).
+// than the script still takes (its offset; script_http_piece()). One that is partly filled stays
+// in the payload, which is this request's until its answer, and is filled further each pass: the
+// timeouts are http_read()'s as before, and a stop is seen first in every pass (serve_http()).
 static bool serve_http_read(void) {
     if (!http)
         return !req_error("no request");
