@@ -720,18 +720,18 @@ IMAP from the host if they're missing, then APPENDs three messages carrying a ra
 the board it flags one, moves one, deletes one, and then deletes that one permanently in Trash;
 before each change it checks the run id is on that message, and it checks the server after each
 sync. At the end the host removes exactly the run's messages (to Trash, then expunged from Trash
-by UID). No other folder's mail is touched.
-
-`--script --user <name>` tests `sos.mail` ([lua.md](lua.md#mail)): the console gives the account to that
-ordinary user (`mail owner`), whose Lua script lists three such messages in `sos-test` and moves two of
-them to `sos-test/moved`; the host checks the server after the sync. The account is then given back
-to root and removed as in any run. The user must be allowed to run `lua`:
+by UID). No other folder's mail is touched:
 
 ```sh
 tools/board/lock.sh take --who NAME --expect 20m --pr N --note "mail"
 SOS_CONSOLE_PASSWORD=... tools/board/mail-test.py --who NAME --folders --sync
 tools/board/lock.sh release --who NAME
 ```
+
+`--script --user <name>` tests `sos.mail` ([lua.md](lua.md#mail)): the console gives the account to that
+ordinary user (`mail owner`), whose Lua script lists three such messages in `sos-test` and moves two of
+them to `sos-test/moved`; the host checks the server after the sync. The account is then given back
+to root and removed as in any run. The user must be allowed to run `lua`.
 
 The account comes from `~/.config/sos/mail-test.env` (or `$MAIL_TEST_ENV`): three lines,
 `MAIL_TEST_HOST=`, `MAIL_TEST_USER=` and `MAIL_TEST_APP_PASSWORD=`, mode 600, outside any
