@@ -72,7 +72,8 @@ static int dir_next(lua_State *L) {
     dir_t *d = luaL_checkudata(L, 1, DIRECTORY);
     luaL_argcheck(L, !d->closed, 1, "closed directory");
     if (d->dots < 2) {
-        lua_pushlstring(L, dots, ++d->dots);
+        lua_pushlstring(L, dots, d->dots + 1u);
+        d->dots++;
         return 1;
     }
     if (d->at == d->len && d->len) {

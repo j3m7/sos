@@ -658,6 +658,8 @@ TEST(lfs_here) {
                 "keep[#keep] = nil end end end print(n, sum, failed > 0)")) {
             CHECK(!strncmp(out, "400 79800 ", 10));
             ran_out += strstr(out, "true") != NULL;
+        } else if (!strstr(err, "not enough memory")) {
+            CHECK(limit < 28 * 1024 && strstr(err, "assertion failed"));       // too little for any page
         }
     }
     CHECK(ran_out > 20);
