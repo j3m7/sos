@@ -1528,8 +1528,8 @@ TEST(last_words) {
     for (int i = 0; i < 1000; i++)
         strcat(all, i % 7 ? "\u00e9." : "abc");
     for (int at = 0; at < 3000; at += 600) {
-        char part[601];
-        snprintf(part, sizeof part, "%s", all + at);
+        char part[601] = "";
+        memcpy(part, all + at, 600);
         core1_prints(part);
         CHECK(view());
     }
