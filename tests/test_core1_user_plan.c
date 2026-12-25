@@ -39,7 +39,8 @@ static unsigned may(const core1_regions_t *t, uint32_t a) {
 static core1_user_mem_t mem(void) {
     return (core1_user_mem_t){
         .image = {0x10000000, 0x1025c0e0},
-        .reads = {0x20000120, 0x20002780},
+        .code = {0x20000120, 0x20002000},
+        .reads = {0x20002000, 0x20002780},
         .statics = {0x2002a620, 0x2002b2a0},
         .stack = {0x20040000, 0x20048000},
         .block = {0x20050000, 0x20052400},
@@ -57,12 +58,13 @@ TEST(a_task_reaches_what_is_listed_and_nothing_else) {
     core1_user_mem_t m = mem();
     core1_regions_t t;
     CHECK(core1_user_plan(&t, &m));
-    CHECK_EQ(t.n, 6);
+    CHECK_EQ(t.n, 7);
     const core1_span_t walk[] = {{0x0fff0000, 0x10010000}, {0x10250000, 0x10270000}, {0x115f0000, 0x11610000},
                                  {0x117f0000, 0x11810000}, {0x1ffff000, 0x20060000}};
     for (size_t w = 0; w < sizeof walk / sizeof *walk; w++)
         for (uint32_t a = walk[w].start; a < walk[w].end; a += 4) {
-            unsigned want = in(m.image, a) || in(m.reads, a) ? READ | RUN
+            unsigned want = in(m.image, a) || in(m.code, a) ? READ | RUN
+                          : in(m.reads, a) ? READ
                           : in(m.statics, a) || in(m.stack, a) || in(m.block, a) || in(m.arena, a) ? READ | WRITE
                           : NOTHING;
             if (may(&t, a) != want)
@@ -85,6 +87,12 @@ TEST(nothing_is_both_written_and_run) {
     CHECK(core1_user_plan(&t, &m));
     for (unsigned i = 0; i < t.n; i++)
         CHECK((t.may[i] & (CORE1_MAY_WRITE | CORE1_MAY_RUN)) != (CORE1_MAY_WRITE | CORE1_MAY_RUN));
+    // Nor what core 0 writes for the task: a path it chose, a line typed to it.
+    CHECK_EQ(may(&t, m.reads.start), READ);
+    CHECK_EQ(may(&t, m.reads.end - 4), READ);
+    m.code = (core1_span_t){0, 0};              // an image with no code in RAM
+    CHECK(core1_user_plan(&t, &m));
+    CHECK_EQ(may(&t, m.reads.start), READ);
 }
 
 // A script with -s has its arena in SRAM, beside its block.
@@ -93,12 +101,12 @@ TEST(an_arena_in_sram_or_none) {
     m.arena = (core1_span_t){0x20052400, 0x20062400};
     core1_regions_t t;
     CHECK(core1_user_plan(&t, &m));
-    CHECK_EQ(t.n, 6);
+    CHECK_EQ(t.n, 7);
     CHECK_EQ(may(&t, 0x20052400), READ | WRITE);
     CHECK_EQ(may(&t, 0x20062400), NOTHING);
     m.arena = (core1_span_t){0, 0};
     CHECK(core1_user_plan(&t, &m));
-    CHECK_EQ(t.n, 5);
+    CHECK_EQ(t.n, 6);
 }
 
 // The statics a task writes start where privileged code's own end: a table whose statics begin at
@@ -130,6 +138,9 @@ TEST(a_table_that_can_not_be_exact_is_refused) {
     CHECK(!core1_user_plan(&t, &m));
     m = mem();
     m.reads.start += 4;
+    CHECK(!core1_user_plan(&t, &m));
+    m = mem();
+    m.code.end -= 4;
     CHECK(!core1_user_plan(&t, &m));
     m = mem();
     m.block = (core1_span_t){m.stack.start + 64, m.stack.start + 128};  // one inside another

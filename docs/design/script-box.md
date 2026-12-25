@@ -88,6 +88,10 @@ The regions are a list of what is allowed. An address in none of them faults.
 | 5 | the arena in PSRAM; none with `-s` | read, write |
 
 Six of the eight regions, five for an SRAM script. Nothing is both writable and executable.
+As built, region 1 is two regions, seven in all: the code placed in RAM (read, execute), then
+the statics a script reads (read only, with a 32-byte edge between, `__core1_reads_data`).
+Core 0 writes bytes of the script's own choosing into those statics, a path or a line typed
+to it, and they must not be something it can run.
 
 **What the runner does for a script** is four supervisor calls: end, the clock, sleep until a
 time, and the return from the tick's function (§3.1). They are a table of the script kinds'
@@ -151,9 +155,14 @@ part, or one the runner doesn't know, ends the task with a message, as a fault d
 call first takes the event its own way in has set, or the wait would end at once and a
 sleeping script would spin.
 
+Before a start core 0 reads the chip's settings that keep Non-secure code from the flash and
+OTP, as before a native program (`box_chip_ok()`): code without privilege can go Non-secure,
+whatever its kind.
+
 What is cleared before the entry: the block when core 0 takes it, before it is laid out; the
-arena by the runner on core 1, 0.19 s for 2 MB; the stack part by the runner's paint; each
-kind's statics by its client; the panic's record and Python's error number with them. The
+arena by the runner on core 1, 0.19 s for 2 MB; the stack part by the runner's paint; every
+script's statics and each language's, whichever language starts (the last script may have been
+in the other one); the panic's record and Python's error number with them. The
 heartbeat's counters and the wake bits are not: they count what the firmware did, and hold
 nothing of a user's.
 
@@ -164,7 +173,8 @@ fault of the firmware's C code in the `core1` health check, which a native progr
 Measured on a Pico Plus 2 W with a test image (2026-12-25, one run, three rounds each way with
 the switch): a Python benchmark's computing cases (integers, calls, floats, `math`, strings,
 lists, a sort, allocation) are within 1.5 % of each other with and without privilege, with the
-same results; so are files, a request to core 0, a hash, sleeping and printing, within 2 %. A
+same results; so are files, a request to core 0, a hash, sleeping and printing, within 2 %
+(the sleeps compared are as long as Python's are today, §12). A
 read of the clock is the one thing that costs: 7 µs more each (20,000 reads took 296 ms, 148 ms
 with privilege), the price of the call. A start takes 0.19 s longer with the default arena of
 2 MB (0.24 s against 0.045 s for `python -e pass`), 0.39 s longer with 4 MB, and nothing
@@ -420,6 +430,10 @@ Each is a PR of its own. No step needs a soak; the board runs are short.
   kind, which every `errno` of Python's reads, was one more and is marked now.
 - The size of the privileged part of the stack with a fault inside a tick. Without a tick
   (step 3) it is 448 of 4096 bytes.
+- How long a Python sleep is. Its task has no tick, so no alarm of its own ends a sleep: it
+  ends at the next event on the board, which is soon while a login is busy and may be up to
+  0.1 s later when the board is idle. That is so on main too, with and without privilege, and
+  is left for the step that brings the tick; the sleep call is where it would be mended.
 - Step 3 ran Python's cases once, on one board, with short scripts: no long run, no script in
   the background, no two logins running scripts in turn, no Python app. Nothing of Lua runs
   without privilege yet.

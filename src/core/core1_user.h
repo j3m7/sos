@@ -33,7 +33,8 @@
 
 typedef struct {
     core1_span_t image;                 // the firmware in flash: read, execute
-    core1_span_t reads;                 // what a task reads in RAM, the code there included: read, execute
+    core1_span_t code;                  // the code that runs from RAM: read, execute. May be empty
+    core1_span_t reads;                 // the statics a task reads, which core 0 writes: read only
     core1_span_t statics;               // the statics core 1 writes: read, write
     core1_span_t stack;                 // the task's part of core 1's stack: read, write
     core1_span_t block;                 // its SRAM block: read, write

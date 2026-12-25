@@ -22,6 +22,7 @@
 #include "core/core1_statics.h"
 #include "core/core1_stoprule.h"
 #include "core/core1_tick.h"
+#include "core/core1_box_chip.h"
 #include "core/core1_user.h"
 #include "core/fault.h"
 #include "core/heap.h"
@@ -51,7 +52,9 @@ CORE1_READS static core1_mem_t memory;  // the task's, from core1_memory_take() 
 
 #define STACK_PATTERN 0x5a5aa5a5u
 // With the part above the task's that stays privileged when a task runs without privilege
-// (core/core1_user.h); a task with privilege has all of it.
+// (core/core1_user.h); a task with privilege has all of it: in a build with CORE1_USER 4 KB more than
+// in any other, so a Lua script that only just fits there can overflow in a normal image (until Lua
+// runs without privilege too).
 #define STACK_ALL (CORE1_STACK + CORE1_STACK_PRIV)
 
 static uint32_t *stack;                 // STACK_ALL bytes from the heap; grows down to here,
@@ -207,8 +210,8 @@ bool core1_owns(const void *ptr, size_t len) {
     if (within(p, len, (uintptr_t)stack, stack ? task_stack() : 0) ||
         within(p, len, (uintptr_t)memory.block, memory.block ? memory.block_len : 0))
         return true;
-    if (memory.arena)
-        return within(p, len, (uintptr_t)memory.arena, memory.arena_len);
+    if (memory.arena || task_user)      // without privilege: never "the heap" (no arena: nothing more)
+        return within(p, len, (uintptr_t)memory.arena, memory.arena ? memory.arena_len : 0);
     return within(p, len, (uintptr_t)&__end__, (uintptr_t)&__HeapLimit - (uintptr_t)&__end__);
 }
 
@@ -256,15 +259,16 @@ const char *core1_ready(const core1_kind_t *k) {
 }
 
 #ifdef CORE1_USER
-// The table of a task without privilege (docs/design/script-box.md §3): the image, what a task reads
-// in RAM, the statics core 1 writes, and its own stack part, block and arena.
+// The table of a task without privilege (docs/design/script-box.md §3): the image, the code in RAM,
+// the statics a task reads, the statics core 1 writes, and its own stack part, block and arena.
 static bool user_plan(void) {
     extern char __flash_binary_end;
     uint32_t low = (uint32_t)(uintptr_t)stack;
     core1_user_mem_t m = {
         .image = {XIP_BASE, ((uint32_t)(uintptr_t)&__flash_binary_end + CORE1_REGION_STEP - 1) &
                             ~(CORE1_REGION_STEP - 1)},
-        .reads = {(uint32_t)(uintptr_t)__core1_reads_start, (uint32_t)(uintptr_t)__core1_reads_end},
+        .code = {(uint32_t)(uintptr_t)__core1_reads_start, (uint32_t)(uintptr_t)__core1_reads_data},
+        .reads = {(uint32_t)(uintptr_t)__core1_reads_data, (uint32_t)(uintptr_t)__core1_reads_end},
         .statics = {(uint32_t)(uintptr_t)__core1_statics_start, (uint32_t)(uintptr_t)__core1_statics_end},
         .stack = {low, low + CORE1_STACK},
         .block = {(uint32_t)(uintptr_t)memory.block, (uint32_t)(uintptr_t)memory.block + (uint32_t)memory.block_len},
@@ -290,6 +294,12 @@ const char *core1_start(const core1_kind_t *k, void *arg) {
         return no;
 #ifdef CORE1_USER
     task_user = k->boxed && k->user && !k->plan && core1_user_on();
+    // Code without privilege can go Non-secure, as a native program can: what keeps that from the
+    // flash and OTP is read before each start, for every kind.
+    if (task_user && !box_chip_ok(NULL)) {
+        task_user = false;
+        return "the chip's settings would let Non-secure code reach flash or OTP";
+    }
     core1_user_forget();
 #endif
 #ifdef CORE1_MPU

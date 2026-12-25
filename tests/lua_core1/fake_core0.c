@@ -742,8 +742,7 @@ void fake_core0_waited_for(void) {
 // --- a run ------------------------------------------------------------------------------------------
 
 unsigned fake_core0_run(const fake_job_t *job, wrong_t w, unsigned at) {
-    core1_statics_clear(__core1_script_start, __core1_script_end);   // as script_host.c's start_job()
-    core1_statics_clear(__core1_lua_start, __core1_lua_end);
+    core1_statics_clear_scripts();              // as script_host.c's start_job()
     memset(&script_job, 0, sizeof(script_job));
     memset(&script_ans, 0, sizeof(script_ans));
     memset(&core1_pulse, 0, sizeof(core1_pulse));

@@ -1138,6 +1138,7 @@ if (SOS_TEST_COMMANDS)
                 src/core/core1_box_frame.c src/core/core1_box_sau.c src/native/box_check.c)
         endif()
         target_sources(sos PRIVATE ${BOX_SOURCES})
+        set(sos_core1_doubles_also core1_user.c.o core1_box.c.o)    # for cmake/core1-doubles.cmake
         set_source_files_properties(${BOX_SOURCES} PROPERTIES COMPILE_OPTIONS
             "${SOS_FIRMWARE_WARNINGS}")
         target_compile_definitions(sos PRIVATE SOS_BOX_TEST=1)
@@ -1441,9 +1442,13 @@ if (SOS_BOARD_FAMILY STREQUAL "plus2")
         COMMENT "Checking what a script's task reaches in RAM"
         VERBATIM)
     # ... and that it has the double coprocessor to itself (script-box.md §5).
+    if (SOS_FEATURE_NATIVE)
+        list(APPEND sos_core1_doubles_also core1_box.c.o)
+    endif()
     add_custom_command(TARGET sos POST_BUILD
         COMMAND ${CMAKE_COMMAND} -DNM=${CMAKE_NM} -DOBJECTS=${CMAKE_CURRENT_BINARY_DIR}/sos-objects.txt
-                "-DREMOVE=${sos_outputs}" -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/core1-doubles.cmake
+                "-DREMOVE=${sos_outputs}" "-DALSO=${sos_core1_doubles_also}"
+                -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/core1-doubles.cmake
         COMMENT "Checking that privileged code on core 1 uses no doubles"
         VERBATIM)
 endif()

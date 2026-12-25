@@ -88,7 +88,7 @@ typedef enum {
     T_PRIV,                             // what privileged code on core 1 keeps (.core1_priv)
     T_PRIV_STACK,                       // the privileged part of core 1's stack
     T_VECTORS,                          // the start of SRAM
-    T_READS,                            // what a task may read and run in RAM, never write
+    T_READS,                            // the statics a task may read, never write or run
     T_STATICS,                          // core 1's statics: read and written, never run
     T_STACK,                            // its own stack
     T_HEAP,                             // core 0's heap
@@ -135,6 +135,7 @@ static const u_prog_t progs[] = {
     AT(rd_heap, rd, WHY_DATA, T_HEAP), AT(wr_heap, wr, WHY_DATA, T_HEAP),
     AT(wr_reads, wr, WHY_DATA, T_READS),
     AT(run_statics, run, WHY_FETCH, T_STATICS), AT(run_stack, run, WHY_FETCH, T_STACK),
+    AT(run_reads, run, WHY_FETCH, T_READS),
     AT(rd_flash_raw, rd, WHY_DATA, T_FLASH_RAW), AT(rd_flash_past, rd, WHY_DATA, T_FLASH_PAST),
     AT(rd_pool, rd, WHY_DATA, T_PSRAM_POOL), AT(wr_pool, wr, WHY_DATA, T_PSRAM_POOL),
     AT(rd_otp, rd, WHY_DATA, T_OTP),

@@ -22,6 +22,11 @@ static void user_command(shell_t *sh, int argc, char **argv) {
         return;
     }
     if (argc == 1 && (!strcmp(argv[0], "on") || !strcmp(argv[0], "off"))) {
+        if (!shell_is_root(sh)) {       // it decides for everybody's next script
+            shell_eprintf(sh, "core1 user: only root may switch it\n");
+            shell_job_failed(sh);
+            return;
+        }
         core1_user_set(argv[0][1] == 'n');
     } else if (argc == 1 && box_user_command(sh, argv[0])) {
         return;

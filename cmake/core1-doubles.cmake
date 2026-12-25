@@ -4,6 +4,7 @@
 # for a flash write must then compute no doubles. Run after every link of sos for the Plus 2 W.
 #
 #   cmake -DNM=<nm> -DOBJECTS=<file: the objects, one a line> [-DREMOVE=<files to delete on failure>]
+#         [-DALSO=<objects that must be among them, besides the ones every image has>]
 #         -P core1-doubles.cmake
 #
 # What is read is each object's undefined names: the compiler makes every double operation a call
@@ -28,7 +29,7 @@ endfunction()
 # SOS's own, then the SDK's: the launch and the pause of core 1, and the flash write that asks for it.
 set(held "/src/core/(core1|core1_user|core1_tick|core1_box|core1_box_frame|core1_box_sau|core1_mpu|fault|loopwake)\\.c\\.o$")
 set(held "${held}|/pico_multicore/multicore\\.c\\.o$|/pico_flash/flash\\.c\\.o$")
-set(needed core1.c.o core1_tick.c.o fault.c.o multicore.c.o)
+set(needed core1.c.o core1_tick.c.o core1_mpu.c.o fault.c.o loopwake.c.o multicore.c.o flash.c.o ${ALSO})
 
 file(STRINGS "${OBJECTS}" objects)
 set(seen "")
