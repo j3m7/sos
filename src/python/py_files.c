@@ -39,6 +39,7 @@ typedef struct _py_open_t {
     bool appends;                       // every write goes to the end
     bool ended;                         // what is in buf is all there is: the next read needn't ask
     bool on;                            // it filled buf once and goes on from there
+    bool tight;                         // no memory for ROOM: not tried again, since a try may collect
     bool placed;                        // `place` is known
     uint16_t at, len, room;             // read ahead: buf[at..len); to write: buf[0..len)
     uint32_t place;                     // core 0's place in the file, its low bits: pieces end on multiples of
@@ -219,8 +220,9 @@ static void settle(py_open_t *f) {
 
 // The buffer is empty. A larger one for a script that goes on, if there is memory.
 static void grow(py_open_t *f) {
-    if (f->on && f->room < ROOM) {
+    if (f->on && f->room < ROOM && !f->tight) {
         byte *b = m_new_maybe(byte, ROOM);
+        f->tight = !b;
         if (b) {
             f->buf = b;
             f->room = ROOM;
@@ -238,7 +240,7 @@ static void to_write(py_open_t *f, size_t len) {
 }
 
 // `len` bytes more to write. What goes to core 0 ends where a piece of the file does, so that none is read
-// back to be completed; the rest stays in the buffer. A failure raises, and nothing is kept.
+// back to be completed; the rest stays in the buffer. A failure raises, and the piece being written is dropped.
 static void add(py_open_t *f, const byte *s, size_t len) {
     while (len || f->len >= f->room - f->place % f->room) {
         if (!f->len) {
@@ -467,7 +469,7 @@ static mp_obj_t py_open(size_t n, const mp_obj_t *args, mp_map_t *kw) {
     f->writable = (flags & 3) != SOS_O_RDONLY;
     f->appends = flags & SOS_O_APPEND;
     f->placed = !f->appends;
-    f->dirty = f->ended = f->on = false;
+    f->dirty = f->ended = f->on = f->tight = false;
     f->at = f->len = 0;
     f->place = 0;
     f->room = BUFFER;
