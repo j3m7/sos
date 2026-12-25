@@ -1,0 +1,59 @@
+# Bodies in the ways the other files leave out: tests/avl/README.md.
+Wing, fuselage and two pods
+0.4
+0 0 0
+6.4 0.8 8.0
+0.3 0 0.05
+0.01
+BODY
+Pod
+7 2.0
+YDUPLICATE
+0.0
+SCALE
+0.02 0.03 0.03
+TRANSLATE
+-0.4 1.6 -0.15
+BFIL
+fuseBD.dat
+SURFACE
+Wing
+4 1.0 8 1.0
+YDUPLICATE
+0.0
+SECTION
+0 0 0 1.0 1.0 0 0
+NACA
+2412
+CONTROL
+flap 1.0 0.75 0 0 0 1.0
+SECTION
+0.2 4.0 0.2 0.6 0.0 0 0
+NACA
+2412
+CONTROL
+flap 1.0 0.75 0 0 0 1.0
+BODY
+Fuselage
+14 1.0
+SCALE
+4.5 5.0 4.6
+TRANSLATE
+-1.5 0.0 -0.1
+BFIL
+sub.dat
+SURFACE
+Tail
+3 1.0 4 1.0
+YDUPLICATE
+0.0
+TRANSLATE
+2.6 0 0.1
+SECTION
+0 0 0 0.5 0 0 0
+CONTROL
+elevator 1.0 0.6 0 1 0 1.0
+SECTION
+0.1 1.0 0 0.35 0 0 0
+CONTROL
+elevator 1.0 0.6 0 1 0 1.0

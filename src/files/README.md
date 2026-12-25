@@ -493,12 +493,21 @@ includes, no SOS warnings).
   `path_resolve()`, every create is tested by the layer, and the archive itself
   is never a target. The paths this run created are kept as sorted 64-bit hashes, so a file it
   made is replaced without `-f` (a name is its bytes: one differing only in case is another
-  file). The card through the file layer (`src/fs`, #1196), as the shell (`files_cred(sh)`),
-  failures worded as before. Dates: a file's as its `.part` closes (`fs_close_at()`, no second
-  lookup of the name, #681), a directory's as it is made (`fs_set_times()`; over FatFs nothing
+  file). A directory made with no record in the pool below (on the way to a file, or by its
+  entry with no room there) has a second hash, of its path with its identity (`seen_made()`):
+  an entry that comes for it later is that directory's only if what the name leads to then
+  has that identity (`dir_made()`), else it takes what is there as a directory from before
+  the run. The card through the file layer (`src/fs`, #1196), as the shell (`files_cred(sh)`),
+  failures worded as before. Dates: a file's as its `.part` closes, with its mode
+  (`fs_close_as()`, no second lookup of the name, #681; a `.part` in the target directory
+  closes with the date alone, `fs_close_at()`), a directory's as it is made
+  (`fs_set_times()`; over FatFs nothing
   dated a directory again afterwards, ext4.md decision 21). The directories to date at the end
-  are in a pool in the job (`EXTRACT_DATES_POOL`, 4,352 bytes: 12 bytes and the path below the
-  target for each; one that doesn't fit is dated as it is made). A stop finishes the first
+  are in a pool in the job (`EXTRACT_DATES_POOL`, 4,352 bytes: 20 bytes and the path below the
+  target for each; one that doesn't fit is dated as it is made). The 20 bytes hold the
+  directory's identity (`fs_id_t`), taken in the pass that made it: the end looks at what the
+  name leads to and sets the date and mode in the same pass, only on that directory
+  (`dir_still()`), and the log says once when one was left as it is. A stop finishes the first
   `EXTRACT_STOP_DIRS` (16) of them in its one pass and leaves the others as they were made,
   or with the entry's mode where that allows less (`stop_dirs()`, #1748; a record's `DIR_OPEN`
   marks a directory made on the way to an entry, 0755). An entry whose date the parser

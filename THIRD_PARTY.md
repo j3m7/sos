@@ -24,6 +24,24 @@ firmware, with its origin and license.
 | `cmake/wolfssh_pico.cmake` | `cmake/wolfssh_pico.cmake` | `src/wolfsftp.c` left out of the glob (SOS compiles it, patched, through `src/ssh/sftp_wolf.c`) |
 | `config/user_settings.h` | `wolfssl/user_settings.h` (a wolfSSL example, Copyright wolfSSL Inc., GPL-2.0-or-later) | See the header comment in the file |
 
+### yasos_libc and musl, for programs in C
+
+Not in the firmware: `sdk/libc/yasos` (<https://github.com/matgla/yasos_libc>; MIT, ISC and GPL-3.0-or-later by
+file) and `sdk/libc/musl` (<https://musl.libc.org> 1.2.5, `src/math`; MIT and licenses like it). The commit,
+the license of each file and the changes are in [`sdk/LICENCES.md`](sdk/LICENCES.md).
+
+### XFOIL and AVL, for the apps
+
+Not in the firmware: `apps/foil` is ported from XFOIL 6.99 and `apps/vlm` from AVL 3.52, both GPL-2.0-or-later:
+
+- XFOIL: Copyright (C) 2000 Mark Drela; the program's own notice is Copyright (C) 2000 Mark Drela, Harold Youngren.
+- AVL: Copyright (C) 2002 Mark Drela, Harold Youngren; `cdcl.f` (in `apps/vlm/aero.lua`) Copyright (C) 2020 Mark
+  Drela, Harold Youngren; `userio.f` (in `apps/vlm/avlfile.lua`) Copyright (C) 2000 Mark Drela.
+
+`apps/vlm/eispack.lua` is ported from EISPACK as AVL carries it (Argonne National Laboratory; public domain).
+`apps/foil/tests/xfoil` and `apps/vlm/tests/avl` hold input files of XFOIL's and AVL's and results they gave
+([xfoil](apps/foil/tests/xfoil/README.md), [avl](apps/vlm/tests/avl/README.md)).
+
 ### Raspberry Pi Pico SDK / pico-examples
 
 - License: BSD-3-Clause, Copyright (c) 2020 Raspberry Pi (Trading) Ltd.

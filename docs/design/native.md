@@ -603,7 +603,7 @@ way to a DMA channel, so what was checked stays as it was.
 ### 12.5 The other repository
 
 The C library, the startup code, example programs and the build script for the PC, later the compiler
-and its patch. It is `sos-native`, private (question 4), made with the first code for it. Our own code
+and its patch. It was `sos-native`, private (question 4), made with the first code for it; since 2026-12-25 it is `sdk/` here, with Tetris and `cc` in `apps/`. Our own code
 there has SOS's licence. `LICENCES.md` there lists each file taken over: where from, which commit, its
 licence. A file whose licence isn't clear or doesn't fit stays out. The list of calls is SOS's: one
 header, copied there with its version.
@@ -650,7 +650,7 @@ Nothing was reset.
 Status (2026-12-25): steps 1 to 3 of §13.6 are written and were tried on a board (§13.6). Without these calls a program reads whole
 lines and prints text, so an editor, a pager or a game can't be written for it. Scripts have what those need:
 `sos.screen` ([lua.md](../lua.md), "A full screen"). Programs get the same, over the same code on core 0.
-The first program to use it is Tetris, whose rules are written and tested in `sos-native`.
+The first program to use it is Tetris, whose rules are written and tested in `apps/tetris`.
 
 ### 13.1 What is shared
 
@@ -664,7 +664,7 @@ knows no mailbox, no core 1 and no shell of its own.
 | The rows, their attributes, the queue of keys | `script_screen_view.c`, already without a script in it | shared where it is |
 | The view: the terminal's size, waiting for a key, a new size, Ctrl-C, Ctrl-L, closing | `script_host.c`, tied to its mailbox and job | shared, `edit/taskscreen.c`: takes a request, gives an answer or "not yet" |
 | The mailbox, whose job it is, what runs once the screen has closed | `script_host.c` | stays with each: `script_host.c`, `run_host.c` |
-| What the programmer sees | `lua_screen.c`: rows, attributes and keys by name | stays Lua's. C has `screen.h` in `sos-native` |
+| What the programmer sees | `lua_screen.c`: rows, attributes and keys by name | stays Lua's. C has `screen.h` in `sdk/libc` |
 
 What the shared view asks of its kind is a small table: is the task still there, serve its other requests,
 take its printed text (dropped and counted while the screen is open), the request that waits, its
@@ -789,10 +789,10 @@ stop has overtaken. Core 0 keeps the time limit, as for scripts.
 
 | | What | Tested |
 |---|---|---|
-| Before | Tetris's rules in `sos-native`, no firmware (done): the same games from the PC's compiler and from ours | on the PC, in the emulator |
+| Before | Tetris's rules in `apps/tetris`, no firmware (done): the same games from the PC's compiler and from ours | on the PC, in the emulator |
 | 1 | The view leaves `script_host.c`, no change in behaviour. Two commits: the table put in where the code is, then the move alone. Between steps 2 and 3 of the scripts' own box (script-box.md §10) | the host tests of the screen; a short board run with an app that has one |
 | 2 | The header, the key table, the four calls; `man native`, §5's table | host tests: every refusal of §13.2, each end of §13.4; the script bridge's fuzzer drives the shared view, no new target |
-| 3 | `screen.h` and Tetris in `sos-native`; the emulator gets the four calls | the emulator with keys from a file; hostile programs: spans outside its memory, broken draws, escapes in the text, no pause, no calls with the screen open |
+| 3 | `screen.h` in `sdk/libc`, Tetris in `apps/tetris`; the emulator gets the four calls | the emulator with keys from a file; hostile programs: spans outside its memory, broken draws, escapes in the text, no pause, no calls with the screen open |
 | | **A board run**, with the user's yes as for any with hostile programs: those, then Tetris from the PC's compiler and from `cc` on the board | dev-3 |
 
 What Tetris is to show, since that is what it is for: how long a frame takes from draw to answer, how late

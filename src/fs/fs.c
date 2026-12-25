@@ -69,6 +69,9 @@ static uint32_t cookies;                // the last cookie given
 // while only core 0 calls the layer; once core 1 calls it too, they take and give back the
 // layer's recursive mutex, which covers everything below, the open-file table and the backend
 // included. The way out is also where the backend gives back what it took for the call alone.
+// That mutex is per call: a caller that looks at a name and changes it in the next call of the
+// same pass (files/extract.c: dir_still(), far_still(), narrow_existing()) counts on nothing
+// else calling the layer between the two, which holds while only core 0's loop calls it.
 static inline void fs_enter(void) {
 }
 
@@ -348,9 +351,15 @@ static bool not_found(fs_err_t err) {
 // (permissions.md §4); a static, as every call here runs whole on core 0, and 288 bytes there are
 // better not on the stack.
 static fs_stat_t owned_st;
+
+// Whether `who` is root or the owner of what owned_st was read from.
+static bool owner_is(const fs_cred_t *who) {
+    return fs_cred_is_root(who) || (owned_st.uid == who->uid && who->uid != 0);
+}
+
 static fs_err_t owner_test(const fs_cred_t *who, const char *path) {
     fs_err_t err = backend->stat(who, path, &owned_st);
-    if (err == FS_OK && !fs_cred_is_root(who) && (owned_st.uid != who->uid || who->uid == 0))
+    if (err == FS_OK && !owner_is(who))
         err = FS_ACCES;
     return err;
 }
@@ -482,8 +491,8 @@ static bool flags_valid(unsigned flags) {
 
 // --- files ----------------------------------------------------------------------------------
 
-static fs_err_t file_close(fs_file_t *f, const int64_t *mtime) {
-    fs_err_t err = backend->close(&f->store, mtime);
+static fs_err_t file_close(fs_file_t *f, const int64_t *mtime, unsigned mode) {
+    fs_err_t err = backend->close(&f->store, mtime, mode);
     fs_table_close(&f->ticket);
     part_drop(&f->part);
     return err;
@@ -572,7 +581,7 @@ static fs_err_t file_open(fs_file_t *f, const fs_cred_t *who, const char *path, 
         fs_table_close(&ticket);
         err = table_open(opened, flags, write, &ticket, within);
         if (err != FS_OK) {
-            backend->close(&f->store, NULL);
+            backend->close(&f->store, NULL, FS_CLOSE_KEEPS_MODE);
             return err;
         }
     }
@@ -596,7 +605,7 @@ fs_err_t fs_open(fs_file_t *f, const fs_cred_t *who, const char *path, unsigned 
     // card changes.
     int old = record_at(f);
     if (old >= 0 && part_open(&f->part, f))
-        file_close(f, NULL);
+        file_close(f, NULL, FS_CLOSE_KEEPS_MODE);
     else if (old >= 0)
         records[old] = (record_t){ 0 };
     f->part = (fs_part_t){ 0 };
@@ -740,7 +749,7 @@ fs_err_t fs_close(fs_file_t *f) {
     fs_enter();
     fs_err_t err = file_ready(f);
     if (err == FS_OK)
-        err = file_close(f, NULL);
+        err = file_close(f, NULL, FS_CLOSE_KEEPS_MODE);
     else
         f->part.cookie = 0;
     fs_leave();
@@ -752,11 +761,44 @@ fs_err_t fs_close_at(fs_file_t *f, int64_t mtime) {
     fs_enter();
     fs_err_t err = file_ready(f);
     if (err == FS_OK)
-        err = file_close(f, (f->flags & FS_O_WRITE) ? &mtime : NULL);
+        err = file_close(f, (f->flags & FS_O_WRITE) ? &mtime : NULL, FS_CLOSE_KEEPS_MODE);
     else
         f->part.cookie = 0;
     fs_leave();
     return err;
+}
+
+// Why fs_close_as() gives the open file no mode, or FS_OK: fs_set_mode()'s rules (permissions.md
+// §3, and §6's for a card that isn't adopted), with the owner read from the open file, so no
+// name is looked up. In a frame of its own: what it needs is not held across the close.
+static __attribute__((noinline)) fs_err_t mode_refused(const fs_file_t *f, const fs_cred_t *who,
+                                                       unsigned mode) {
+    if (!(f->flags & FS_O_WRITE) || card_refuses(who))
+        return FS_ACCES;
+    if (mode > 07777)
+        return FS_INVAL;
+    memset(&owned_st, 0, sizeof owned_st);
+    fs_err_t err = backend->fstat(&f->store, &owned_st);
+    return err != FS_OK ? err : owner_is(who) ? FS_OK : FS_ACCES;
+}
+
+// Everything that refuses the mode is asked before the close; then the close is fs_close_at()'s
+// and the refusal is what the call returns. The mode goes with the time in the backend's one
+// change to the file.
+fs_err_t fs_close_as(fs_file_t *f, const fs_cred_t *who, const int64_t *mtime, unsigned mode) {
+    assert(who);
+    fs_enter();
+    fs_err_t err = file_ready(f);
+    if (err != FS_OK) {
+        f->part.cookie = 0;
+        fs_leave();
+        return err;
+    }
+    fs_err_t refused = mode_refused(f, who, mode);
+    mode = refused == FS_OK ? mode & ~(FS_MODE_SETID | FS_MODE_STICKY) : FS_CLOSE_KEEPS_MODE;
+    err = file_close(f, (f->flags & FS_O_WRITE) ? mtime : NULL, mode);
+    fs_leave();
+    return refused != FS_OK ? refused : err;
 }
 
 // --- names and directories ------------------------------------------------------------------
@@ -1209,7 +1251,7 @@ void fs_close_owner(uint8_t owner) {
         } else {
             fs_file_t *f = r->handle;
             if (part_open(&f->part, f))
-                file_close(f, NULL);
+                file_close(f, NULL, FS_CLOSE_KEEPS_MODE);
         }
         *r = (record_t){ 0 };
     }

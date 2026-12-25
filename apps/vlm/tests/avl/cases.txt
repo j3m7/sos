@@ -1,0 +1,32 @@
+# name     input            also  settings (variable:constraint=value, as in AVL's OPER: "a c 0.6" is a:c=0.6)
+plane      plane            hm    a:a=3
+sample     sample           -     a:a=3
+hershey    hershey          hm    a:a=3
+square     square           -     a:a=3
+gap        gap              -     a:a=3
+longwing   longwing         hm    a:a=3
+asondnaca  asondnaca        fs,hm a:a=3
+ow         ow               -     a:a=3
+d81        d81              hm    a:a=3
+plane_trim plane            hm    a:c=0.6 d2:pm=0
+plane_lat  plane            fs,hm a:a=4 b:b=5 r:r=0.05 p:p=0.01 y:y=0.02 d1:d1=5 d2:d2=-2 d3:d3=-3
+plane_rm   plane            hm    a:c=0.5 b:b=4 d1:rm=0 d2:pm=0 d3:ym=0
+cdcl_sec   testcdcl-section -     a:c=0.8
+cdcl_surf  testcdcl_surface fs    a:c=-0.2 b:b=3 r:r=0.1
+zsym       hers-zsym05      fs,hm a:a=5 b:b=3 r:r=0.04 y:y=0.03
+ysym       square           fs    a:c=0.4 p:p=0.05
+vanilla    vanilla          fs,hm a:c=0.9 d3:pm=0 d1:d1=3
+ow_trim    ow               fs    a:c=0.3
+d81_trim   d81              hm    a:c=0.7 d1:pm=0
+supergee   supergee         fs,hm a:c=0.7 b:b=2 d2:rm=0 d3:pm=0 d4:ym=0
+fw_a4      flywing          hm    a:a=4
+fw_trim    flywing          fs,hm a:c=0.4 d1:pm=0
+fw_lat     flywing          hm    a:c=0.3 b:b=5 d1:pm=0 d2:rm=0 r:r=0.02
+geomfw1    geomfw1          fs,hm a:a=4
+geomfw1_tr geomfw1          hm    a:c=0.4 d1:pm=0
+geomfw2    geomfw2          fs,hm a:c=0.4 d1:pm=0 b:b=3 d2:rm=0
+sub        sub              fs,fb a:a=3 b:b=4 r:r=0.05 p:p=0.02
+bd         bd               hm,fb a:c=0.7 d1:pm=0 b:rm=0 y:y=0.0778743 p:p=0.00117765 d2:ym=0
+pods       pods             fs,hm,fb a:a=4 b:b=3 r:r=0.02 y:y=0.03 p:p=0.01 d1:d1=5
+pods_trim  pods             hm,fb a:c=0.5 d2:pm=0
+podsym     podsym           fs,hm,fb a:a=3 p:p=0.01 d1:d1=4

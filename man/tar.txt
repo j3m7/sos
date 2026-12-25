@@ -74,15 +74,19 @@ WRITING
     any set-uid or set-gid bit; the owner is whoever extracts, whatever
     the archive says; only a directory keeps a sticky bit. A file is
     private until whole. A directory tar makes is private until the last
-    entry, then gets its date and mode, as Unix tar does. tar keeps those
-    for about 100 directories whose paths below the target have 30 bytes,
-    and for fewer with longer paths (16 at 260 bytes); the ones there is
-    no room for get them as they are made, and may keep the time they
-    were extracted (the log says so once); of these, one whose mode
-    leaves you, the owner, without a right ends with all three of
-    yours (0500 as 0700). A directory made on the way to a file in it,
-    before its own entry, is made as any directory (0755) and gets its
-    entry's date and mode like the others.
+    entry, then gets its date and mode, as Unix tar does, if its name
+    still leads to the directory tar made: anything else found under
+    the name by then is left as it is (the log says so once). tar keeps
+    date and mode for 87 directories whose paths below the target have
+    30 bytes, and for fewer with longer paths (15 at 260 bytes); the
+    ones there is no room for get them as they are made, and may keep
+    the time they were extracted (the log says so once); of these, one
+    whose mode leaves you, the owner, without a right ends with all
+    three of yours (0500 as 0700). A directory made on the way to a
+    file in it, before its own entry, is made as any directory (0755)
+    and gets its entry's date and mode like the others, if its name
+    still leads to it when the entry comes; anything else found under
+    the name then is taken as a directory that was there already.
     When tar is stopped, the first 16 directories that still wait get
     their date and mode. The others keep the time they were extracted
     and stay as they were made, private or 0755 (the log says how
@@ -110,11 +114,16 @@ WRITING
     To tell its own files from ones already there (for the same-name rule
     above), tar remembers each path it creates: up to 4096 on the
     Pico 2 W and 16384 on the Pico Plus 2 W, fewer when memory is short,
-    512 at a time. When it can't remember more
-    it says so once ('too many names to remember (<n>)'). From then on a
-    file it made earlier looks like any existing file: a name repeated
-    later in the archive keeps its first copy, unless -f, which replaces
-    it. Nothing is written over without -f either way.
+    512 at a time. A directory made on the way to a file, with no
+    entry of its own before it, counts twice, so an archive that lists
+    files without their directories gets there sooner. When it can't
+    remember more it says so once ('too many names to remember (<n>)').
+    From then on a file it made earlier looks like any existing file: a
+    name repeated later in the archive keeps its first copy, unless -f,
+    which replaces it. Nothing is written over without -f either way.
+    And a directory made on the way to a file from then on looks like
+    one that was there already: its own entry, later in the archive,
+    only narrows its mode, and it keeps the time it was extracted.
 
     At the end, the counts, the size written, the time and the rate:
       28258 files, 0 directories, 0 skipped: 305 MB from 49.5 MB in 41:12
@@ -206,7 +215,9 @@ PIPES
 MEMORY
     Reading: about 24 KB of heap while it runs, and 40 KB more for a
     gzipped archive (zlib, shown as 'zlib' in 'mem'); 8 bytes more per file
-    written, to know the files it made, taken 4 KB at a time while 64 KB stays
+    or directory made (16 for a directory made on the way to a file, and
+    for one whose date and mode tar had no room to keep), to
+    know what it made, taken 4 KB at a time while 64 KB stays
     free. Making: about 15 KB, and 56 KB more with z. On a Pico Plus 2 W
     its own memory, zlib's 32 KB window (reading) and the remembered names
     go to PSRAM while it has room. It is refused when

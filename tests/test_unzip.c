@@ -465,6 +465,32 @@ TEST(modes) {
     CHECK_HAS("3 files, 2 directories, 0 skipped");
 }
 
+// A file has its mode from the close of its temporary on: no mode is set by a name, and the
+// close reads the open file's owner, once for each file whose mode isn't the private one it was
+// made with.
+TEST(a_files_mode_comes_with_its_close) {
+    zspec_t s[] = {
+        {.name = "x", .data = "x", .host = 3, .mode = 0100755},
+        {.name = "ro", .data = "x", .host = 3, .mode = 0100400},
+        {.name = "own", .data = "x", .host = 3, .mode = 0100600},
+        {.name = "plain", .data = "x"},
+    };
+    setup();
+    make(s, 4);
+    store();
+    unsigned modes = fs_mem_calls(FS_MEM_SET_MODE), owners = fs_mem_calls(FS_MEM_FSTAT);
+    run("unzip /a.zip -d /out");
+    CHECK(released());
+    CHECK_HAS("4 files, 0 directories, 0 skipped");
+    CHECK_EQ(fs_mem_calls(FS_MEM_SET_MODE) - modes, 0);
+    CHECK_EQ(fs_mem_calls(FS_MEM_FSTAT) - owners, 3);
+    fs_stat_t st;
+    CHECK(stat_of("/out/x", &st) && (st.mode & 07777) == 0755);
+    CHECK(stat_of("/out/ro", &st) && (st.mode & 07777) == 0400);
+    CHECK(stat_of("/out/own", &st) && (st.mode & 07777) == 0600);
+    CHECK(stat_of("/out/plain", &st) && (st.mode & 07777) == 0644);
+}
+
 static const char *zone(void) {
     return "PST8PDT,M3.2.0,M11.1.0";
 }
@@ -889,12 +915,13 @@ TEST(deep_names_a_directory_at_a_time) {
     CHECK(text("/out/after", "after"));
 }
 
-// Over a file that is there, with -o: a stop between any two pieces of work, and each change to the
-// card failing, leave the old file or the new one, and no .part.
+// Over a file that is there, with -o: a stop between any two pieces of work leaves the old file
+// or the new one, and no .part; the close failing, the open file's owner not read for its mode,
+// or the rename failing leave the old one, and no .part.
 TEST(a_stop_or_a_failure_while_replacing) {
     zspec_t s[] = {{.name = "f", .data = "new"}};
     make(s, 1);
-    static const fs_mem_op_t ops[] = {FS_MEM_CLOSE, FS_MEM_SET_MODE, FS_MEM_RENAME};
+    static const fs_mem_op_t ops[] = {FS_MEM_CLOSE, FS_MEM_FSTAT, FS_MEM_RENAME};
     unsigned was_old = 0, was_new = 0;
     for (int k = 1, last = 0; k < 40 && !last; k++) {
         setup();
@@ -920,7 +947,7 @@ TEST(a_stop_or_a_failure_while_replacing) {
         run("unzip -o /a.zip -d /out");
         fs_mem_fail(ops[o], 0, FS_OK);
         CHECK(released());
-        CHECK(text("/out/f", ops[o] == FS_MEM_SET_MODE ? "new" : "older"));
+        CHECK(text("/out/f", "older"));
         CHECK(!has("/out/f.part"));
     }
 }
@@ -1124,7 +1151,7 @@ TEST(stopped_dates_sixteen_directories_and_leaves_the_rest_as_made) {
             setup();
             store();
             tick = 20000;
-            cancel_after = left ? all - 2 * left : 0;   // two passes for each
+            cancel_after = left ? all - left : 0;       // a pass for each
             if (kind == CARD_CHANGED)
                 swap_after = cancel_after;
             if (kind == FAILED_FIRST)
@@ -1153,17 +1180,160 @@ TEST(stopped_dates_sixteen_directories_and_leaves_the_rest_as_made) {
             snprintf(path, sizeof(path), "/out/d%02d", k);
             CHECK(stat_of(path, &st));
             dated += st.mtime == T_DOS;
-            if (done)
-                CHECK_EQ(st.mode & 07777, st.mtime == T_DOS ? 0750 : k == 18 ? 0500 : 0700);
-            else if (k >= 2)                        // the second had its date, not yet its mode
-                CHECK_EQ(st.mode & 07777, 0700);
+            unsigned narrow = k == 18 && done ? 0500 : 0700;
+            CHECK_EQ(st.mode & 07777, st.mtime == T_DOS ? 0750 : narrow);
         }
-        CHECK_EQ(dated, done ? 16 : 2);             // one before the stop, 15 and w's in it
+        CHECK_EQ(dated, done ? 16 : 1);             // one before the stop, 15 and w's in it
         CHECK(stat_of("/out/w", &st));
         CHECK_EQ(st.mtime, done ? T_DOS : T_NOW);
         CHECK_EQ(st.mode & 07777, done ? 0750 : 0755);
         CHECK(released());
     }
+}
+
+// A directory's name is given to something else during a run (before_step): once `other_when`
+// is on the card, the directory `other_at` is moved away to "/away" and another directory, or
+// a file, is under its name, with the owner 1002, the mode 0711 and the date T_OTHER.
+#define T_OTHER 1600000000
+static const char *other_when, *other_at;
+static bool other_file;
+
+static void put_other(void) {
+    if (!other_when || !has(other_when))
+        return;
+    CHECK_EQ(fs_rename(&FS_SYSTEM, other_at, "/away", 0), FS_OK);
+    fs_mem_set_time(T_OTHER);
+    CHECK_EQ(other_file ? fs_mem_put(other_at, "other", 5) : fs_mkdir(&FS_SYSTEM, other_at), FS_OK);
+    fs_mem_set_time(T_NOW);
+    CHECK_EQ(fs_set_owner(&FS_ROOT, other_at, 1002, 1002), FS_OK);
+    CHECK_EQ(fs_set_mode(&FS_ROOT, other_at, 0711), FS_OK);
+    other_when = NULL;
+}
+
+// What is under the name is as put_other() left it, and the directory the run made, where it
+// was moved to, as it was made: with the mode `made`.
+static void check_other_made(const char *path, unsigned made) {
+    fs_stat_t st;
+    CHECK(stat_of(path, &st));
+    CHECK_EQ(st.kind, other_file ? FS_KIND_FILE : FS_KIND_DIR);
+    CHECK_EQ(st.mode & 07777, 0711);
+    CHECK_EQ(st.uid, 1002);
+    CHECK_EQ(st.mtime, T_OTHER);
+    CHECK(stat_of("/away", &st));
+    CHECK_EQ(st.mode & 07777, made);
+    CHECK_EQ(st.mtime, T_NOW);
+}
+
+static void check_other(const char *path) {
+    check_other_made(path, 0700);
+}
+
+// The end gives a directory its date and mode only if the name still leads to the directory
+// the run made: what is under the name by then, another directory or a file, keeps its own, the
+// log says it once, and the other directories are finished as always. At a stop too, for one
+// of the first 16 that wait and for one past them whose mode the stop would set (tests/test_tar.c
+// has the other cases and the counts).
+TEST(finishes_only_the_directory_it_made) {
+    static const char line[] = "unzip: a directory is no longer the one this run made: its date "
+                               "and mode are left as they are";
+    static const zspec_t few[] = {
+        {.name = "a/", .host = 3, .mode = 0040750}, {.name = "b/", .host = 3, .mode = 0040750},
+        {.name = "c/", .host = 3, .mode = 0040750}, {.name = "then/", .host = 3, .mode = 0040700},
+        {.name = "f", .data = "x"},
+    };
+    fs_stat_t st;
+    for (int file = 0; file < 2; file++) {
+        make(few, sizeof(few) / sizeof(few[0]));
+        setup();
+        store();
+        other_when = "/out/then";
+        other_at = "/out/b";
+        other_file = file;
+        before_step = put_other;
+        tick = 20000;                               // a piece of work a step
+        failed_calls = 0;
+        run("unzip /a.zip -d /out");
+        CHECK_HAS("1 files, 4 directories, 0 skipped");
+        CHECK_EQ(failed_calls, 0);
+        check_other("/out/b");
+        CHECK(stat_of("/out/a", &st) && st.mtime == T_DOS && (st.mode & 07777) == 0750);
+        CHECK(stat_of("/out/c", &st) && st.mtime == T_DOS && (st.mode & 07777) == 0750);
+        CHECK_EQ(log_lines, 2);                     // once, and the summary
+        CHECK(!strcmp(log_first, line));
+        CHECK(released());
+    }
+    enum { N = 20 };
+    static char names[N][8];
+    zspec_t s[N + 3];
+    memset(s, 0, sizeof(s));
+    for (int k = 0; k < N; k++) {
+        snprintf(names[k], sizeof(names[k]), "d%02d/", k);
+        s[k] = (zspec_t){.name = names[k], .host = 3, .mode = k == 18 ? 0040500 : 0040750};
+    }
+    s[N] = (zspec_t){.name = "then/", .host = 3, .mode = 0040700};
+    s[N + 1] = (zspec_t){.name = "last/", .host = 3, .mode = 0040700};
+    s[N + 2] = (zspec_t){.name = "f", .data = "x"};
+    for (int which = 3; which <= 18; which += 15) {
+        make(s, N + 3);
+        setup();
+        store();
+        other_when = "/out/then";
+        other_at = which == 3 ? "/out/d03" : "/out/d18";
+        other_file = false;
+        before_step = put_other;
+        cancel_at = "/out/last";
+        tick = 20000;
+        unsigned times = fs_mem_calls(FS_MEM_SET_TIMES), modes = fs_mem_calls(FS_MEM_SET_MODE);
+        run("unzip /a.zip -d /out");
+        CHECK_HAS("stopped: Ctrl-C\n");
+        CHECK_EQ(fs_mem_calls(FS_MEM_SET_TIMES) - times, which == 3 ? 15 : 16);
+        // put_other()'s own is one; d18's mode is set only while it is the directory made.
+        CHECK_EQ(fs_mem_calls(FS_MEM_SET_MODE) - modes - 1, which == 3 ? 15 + 1 : 16);
+        check_other(other_at);
+        for (int k = 0; k < N; k++) {
+            char path[16];
+            snprintf(path, sizeof(path), "/out/d%02d", k);
+            if (k == which)
+                continue;
+            CHECK(stat_of(path, &st));
+            CHECK_EQ(st.mtime, k < 16 ? T_DOS : T_NOW);
+            CHECK_EQ(st.mode & 07777, k < 16 ? 0750 : k == 18 ? 0500 : 0700);
+        }
+        CHECK_EQ(log_lines, 3);                     // that line, what the stop left, the summary
+        CHECK(!strcmp(log_first, line));
+        CHECK(released());
+    }
+}
+
+// An archive often has no entries for its directories, or has them after the files: those
+// directories are made on the way, and the run remembers each by its path with its identity.
+// An entry that comes for one later is that directory's only while the name still leads to it:
+// it gets the entry's date and mode at the end. With another directory under the name by then,
+// that one keeps its date and mode and nothing is logged (tests/test_tar.c has the other cases).
+TEST(takes_an_entry_for_a_directory_made_on_the_way_only_with_its_identity) {
+    static const zspec_t z[] = {
+        {.name = "w/f", .data = "x"}, {.name = "v/f", .data = "x"},
+        {.name = "then/", .host = 3, .mode = 0040700},
+        {.name = "w/", .host = 3, .mode = 0040750}, {.name = "v/", .host = 3, .mode = 0040750},
+    };
+    fs_stat_t st;
+    make(z, sizeof(z) / sizeof(z[0]));
+    setup();
+    store();
+    other_when = "/out/then";
+    other_at = "/out/w";
+    other_file = false;
+    before_step = put_other;
+    tick = 20000;                                   // a piece of work a step
+    failed_calls = 0;
+    run("unzip /a.zip -d /out");
+    CHECK_HAS("2 files, 3 directories, 0 skipped");
+    CHECK_EQ(failed_calls, 0);
+    CHECK(!other_when);
+    check_other_made("/out/w", 0755);
+    CHECK(stat_of("/out/v", &st) && st.mtime == T_DOS && (st.mode & 07777) == 0750);
+    CHECK_EQ(log_lines, 1);                         // the summary
+    CHECK(released());
 }
 
 // The rule of 'tar x' for a path too deep: 32 directories in all, the target's among them. The
@@ -1249,6 +1419,7 @@ TEST_MAIN(
     RUN(unsafe_names);
     RUN(what_is_skipped);
     RUN(modes);
+    RUN(a_files_mode_comes_with_its_close);
     RUN(dates);
     RUN(bad_data_is_deleted_and_the_rest_extracted);
     RUN(a_damaged_archive_is_refused_before_anything_is_made);
@@ -1268,6 +1439,8 @@ TEST_MAIN(
     RUN(deep_names_a_directory_at_a_time);
     RUN(a_stop_or_a_failure_while_replacing);
     RUN(stopped_dates_sixteen_directories_and_leaves_the_rest_as_made);
+    RUN(finishes_only_the_directory_it_made);
+    RUN(takes_an_entry_for_a_directory_made_on_the_way_only_with_its_identity);
     RUN(too_deep_is_skipped);
     RUN(an_entry_at_511_bytes_is_extracted_and_one_at_512_refused);
     RUN(a_deep_files_temporary_is_in_the_target_directory);

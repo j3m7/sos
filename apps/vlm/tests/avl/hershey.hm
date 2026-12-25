@@ -1,0 +1,6 @@
+HINGE
+VERSION 1.0
+Standard axis orientation,  X fwd, Z down         
+  3.000000000000000E-01  1.500000000000000E-01      | Sref, Cref
+   1  | # controls
+  4.308933567935678E-03  LEflap            | Control Hinge Moments (referred to Sref, Cref) : Chinge, Control

@@ -422,9 +422,17 @@ continues.
 ### 6.4 Writing files
 
 - Each file is written to `<name>.part` and renamed at its end, so an interrupted extraction
-  leaves no half file under a real name. The end of a file is one change to the card a pass
-  (`extract_stage_t`): its mode, its name. A stop or a failure in between deletes the `.part`,
+  leaves no half file under a real name. The `.part` is made private, and its close gives it
+  the archive's date and mode together (`fs_close_as()`, permissions.md §5): both go to the
+  open file, in the close's one write of it, so neither asks the card for a name. The end of a
+  file is then one change to the card a pass (`extract_stage_t`): the close, its name. A close
+  that fails, or a mode the file layer refuses, skips the entry and says why, as a rename that
+  fails does. A stop or a failure in between deletes the `.part`,
   unless the card was changed (the name is another card's then) or the delete fails, which is said.
+  The rename goes by the `.part`'s name with no look at it first: while the `.part` is open to
+  write, the file layer refuses to remove it, rename it, replace onto it or open it to empty
+  or write it, for every credential (`FS_BUSY`), and when it is closed it has its mode. The
+  mode is given to the file this run wrote; from its close on that file has its mode.
 - **With `-f`** the new file replaces the old one by one rename (`FS_RENAME_REPLACE`), so the name
   has one or the other whenever the power goes, as for the other commands (`files_install_part()`,
   which keeps the `.part` when the old file can't be replaced; `tar x` deletes it and skips the
@@ -438,7 +446,7 @@ continues.
   `get_rand_64()`, drawn for each file) and renamed from there to its place: the same card, so
   the same rename with the same replace rule, the same date set at the close, and the same
   delete after a stop or a failure. Two things differ. It stays private (0600) for as long as
-  it is in the target directory: there is no `EXTRACT_MODE` pass for it, and the file gets the
+  it is in the target directory: its close gives it no mode, and the file gets the
   archive's mode under its own name in the pass of the rename, so a stop, a failure or a power
   cut between the two leaves a private file in place. And its identity (`fs_id_t`) is taken at
   the create; the rename, and any delete, is made only while the file under the name still has
@@ -539,8 +547,9 @@ continues.
 - Modes, owners and groups are ignored. The FAT read-only attribute isn't set from the mode.
 - *Since #1427:* the directories to date after the last entry are kept in a pool of 4,352 bytes
   in the job (`EXTRACT_DATES_POOL`, the size sixteen records with a whole path had): for each
-  its date, mode and length (12 bytes) and its path below the target, one after the other. That
-  is 103 directories with paths of 30 bytes, 16 with 260, 8 with the longest. A directory that
+  its date, mode, length and identity (20 bytes) and its path below the target, one after the
+  other. That is 87 directories with paths of 30 bytes, 16 with 252, 15 with 260, 8 with the
+  longest. A directory that
   doesn't fit in what is left is dated as it is made, and the log says so once (`<cmd>: more
   directories than it keeps dates for: the rest may not keep the archive's dates or modes`); a
   shorter one after it may still fit.
@@ -549,14 +558,17 @@ continues.
   the main loop, and every call to the card in it makes that pass longer (4.0 s were measured
   with about 25 directories waiting, 11 deep). The pass therefore does for the waiting
   directories what it could do when the list held 16: the first `EXTRACT_STOP_DIRS` (16) of
-  them, in the archive's order, get their date and mode, two calls each
+  them, in the archive's order, get their date and mode, three calls each (a look at the
+  directory, its date, its mode: "The same directory" below; 48 calls where the list's sixteen
+  took 32)
   (`stop_dirs()`). The others keep the time of extraction, and the mode they were made with
   wherever that has no bit the entry's mode lacks. One its own entry made is private (0700):
   it stays so unless the entry's mode lacks one of the owner's three (0500, 0000). One made on
   the way to an entry in it (`make_parents()`), whose own entry came later, is made as any
   directory, 0755 (`FS_MODE_DIR`); its record says so (`DIR_OPEN`), and it stays 0755 only when
   the entry's mode has all of that. Where the entry's mode lacks a bit, the directory gets the
-  entry's mode, in one call and without the date. So no directory in the pool is left with a
+  entry's mode, in two calls (the look, the mode) and without the date. So no directory in the
+  pool is left with a
   bit that its entry's mode doesn't have, where the call succeeds (one there was no room for
   keeps the owner's three, below). The order is the pool's, which is the
   archive's, as the old list had it: an archive with up to 16
@@ -568,9 +580,9 @@ continues.
   wait; with 16 or fewer the stop finishes them and the run ends as a clean one. The entry
   under way costs that pass a fixed few calls more: its temporary deleted, or its directory
   finished. A later run doesn't repair such a directory (one that is there is only narrowed):
-  `chmod`, or remove it and extract again. The cost that remains: one call for each directory
+  `chmod`, or remove it and extract again. The cost that remains: two calls for each directory
   past the 16 whose mode is set, so an archive of many directories with owner-narrowed modes,
-  or of many made on the way whose entries allow less than 0755, still makes a call for each.
+  or of many made on the way whose entries allow less than 0755, still makes two for each.
 - *A directory made on the way and its entry's mode (#1748).* The mark in the record also
   decides at a clean end: a mode the directory was made with is not set again (`kept_load()`),
   and that is 0755 for one made on the way and 0700 for the others, so an entry of 0700 for
@@ -579,6 +591,57 @@ continues.
   either) gets the entry's bits with the owner's three at once, always: 0700 for an entry of
   0500 or 0700, since entries may still come into it. One its entry makes
   then stays private.
+- *The same directory.* A directory gets its date and mode by its path, some time after it was
+  made, so the run keeps which directory it made: the record has the directory's identity
+  (`fs_id_t`, the inode's number and generation, 8 of the 20 bytes). For a directory its own
+  entry makes, the identity is asked for in the pass that makes it, right after the `fs_mkdir`
+  (one `fs_stat()` more for each such directory; a directory whose identity the card doesn't
+  give is skipped, saying why, and stays as it was made). A later entry for a directory
+  leaves the record's identity as it is, unless that entry has just made the directory again.
+  A directory the run made that has no record is remembered by its path together with its
+  identity (next item), so a record made for it later has the identity of the directory made.
+  Before the date and the mode are set, the directory is looked at (`dir_still()`, one
+  `fs_stat()`): it must be a directory and have that identity. The look and the two sets are
+  in one pass of the main loop, and nothing else calls the file layer between two calls of one
+  pass (`fs.c`: core 0 alone calls it, a job step at a time), so what was looked at is what is
+  changed. Anything else under the name by then, another directory, a file, or nothing, is
+  left as it is; the log says so once a run (`<cmd>: a directory is no longer the one this run
+  made: its date and mode are left as they are`), the run goes on and is not a failed one, and
+  the counts are unchanged (the entry was extracted). The line is written when the look found
+  another directory, something that is no directory, or nothing (the name gone, or a
+  directory on the way to it gone or no directory). It is not written when the look itself is
+  refused or the card fails it: the directory is left as it is then too, quietly, as its date
+  and mode were refused or failed before. That is the case of a user's archive whose entries
+  close a directory to its owner (0000, 0600) for the directories in it: the outer one has
+  its mode by the time the inner one's turn comes. So at a clean end a directory costs three
+  calls in one step (the look, the date, the mode) where it cost two in two steps; two when
+  only one of the two is to be set, and none when neither is. The same look is made in the
+  pass of a stop, for each of the sixteen and for each one past them whose mode is set, and
+  for a directory the pool has no room for, in the step after its entry (`EXTRACT_DIR`).
+  A directory that was there before the run is looked at and narrowed in one pass too
+  (`narrow_existing()`).
+- *A made directory without a record.* Two kinds of directory the run made have no record in
+  the pool when an entry comes for them: one made on the way to an entry in it
+  (`make_parents()`), until its own entry comes, and one its own entry made when the pool had
+  no room. Each is remembered by a second 64-bit hash beside its path's, in the same set (§6.3,
+  8 bytes): the hash of its path together with its identity (`made_hash()`, under the run's
+  key, of a NUL byte, the path's hash and the identity, so it is no path's hash). The
+  identity is asked for in the pass that made the directory, right after the `fs_mkdir()`: one
+  `fs_stat()` more for each directory made on the way; none for the other kind, whose identity
+  is at hand. When an entry finds a directory under a path the run made, the question it asks
+  anyway gives the identity of what is there now, and the directory is the run's (its date and
+  mode kept for the end, or set in the next step with no room) only if it has a record, or
+  the set has the hash of the path with that identity (`dir_made()`). Otherwise the entry takes
+  it as a directory that was there before the run: merged into, narrowed to the bits the entry
+  allows if it is the extractor's, never widened, its date left, and not kept in the pool.
+  That is also what happens to the run's own directory when the second hash was not stored:
+  the card didn't give the identity as it was made (the run goes on into it and says nothing),
+  or the set had no room for it. So a directory made on the way takes two of the hashes the
+  run may keep (4096, or 16,384 on the Plus 2 W) where a file or a directory from an entry
+  takes one, and an archive of files with no entries for their directories reaches `too many
+  names to remember` sooner: one of 2,000 directories with 2,000 files in all uses 6,000.
+  An archive whose directories all come as entries before their files uses what it did, and
+  makes no call more than the one at the making (above).
 
 ### 6.6 Listing (`tf`)
 

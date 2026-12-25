@@ -1,0 +1,9 @@
+#!/sys/bin/lua -p
+-- adds to the airfoil database: airfoil-import [--replace] [--as <name>] <file> ...
+-- Launcher, installed by install.sh as ~/bin/airfoil-import; the program is in ~/apps.
+arg[0] = arg[0]:match("^(.*)/bin/[^/]*$") .. "/apps/airfoils/import.lua"
+if not pcall(require, "lfs") then error("airfoil-import needs a newer SOS (one with lfs): update the image", 0) end
+local f = assert(io.open(arg[0]))
+local text = assert(f:read("a"))
+f:close()
+return assert(load(text, "@" .. arg[0], "t"))(...)
