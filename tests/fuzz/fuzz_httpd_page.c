@@ -29,7 +29,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
     if (!name[0] || strchr(name, '/'))
         return 0;                       // no name on a card
     size_t n = httpd_page_row(name, dir, 12, "now", out, sizeof(out));
-    check(n && n == strlen(out));
+    check(n && n == strlen(out) && !strstr(out, "<script"));
 
     // The link: only what a URL has, and the name again when it is decoded.
     const char *s = past(out, "<tr><td><a href=\"./");

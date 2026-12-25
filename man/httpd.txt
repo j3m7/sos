@@ -118,7 +118,7 @@ LISTINGS
 
     An index.html that is there and isn't served, after a 'chmod 600' say,
     is still a 404, not a list. The first 1000 names are read, hidden ones
-    and all. Your browser sorts them.
+    and all. They come in the order the card has them, which isn't sorted.
 
 LIMITS
     GET and HEAD only. 4 connections at once, unless the rules say fewer,

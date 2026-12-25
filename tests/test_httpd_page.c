@@ -58,7 +58,7 @@ TEST(start_and_end) {
     CHECK_EQ(httpd_path_parse("/~alice/a%3Cb/", &p), 0);
     CHECK(httpd_page_start(&p, out, sizeof(out)) == strlen(out));
     CHECK(strstr(out, "<title>/~alice/a&lt;b/</title>") && strstr(out, "<h1>/~alice/a&lt;b/</h1>"));
-    CHECK(strstr(out, "<a href=\"../\">") != NULL);
+    CHECK(strstr(out, "<a href=\"../\">") && !strstr(out, "<script"));
     static const char *const tops[] = {"/", "/~alice/"};
     for (int i = 0; i < 2; i++) {                       // nothing above it is served
         CHECK_EQ(httpd_path_parse(tops[i], &p), 0);
@@ -66,9 +66,9 @@ TEST(start_and_end) {
         CHECK(!strstr(out, "../"));
     }
     CHECK(httpd_page_end(2, 0, out, sizeof(out)) == strlen(out));
-    CHECK(strstr(out, "<script>") && !strstr(out, "There is more"));
+    CHECK(!strstr(out, "<script") && !strstr(out, "There is more"));
     CHECK(httpd_page_end(0, 0, out, sizeof(out)) > 0);
-    CHECK(strstr(out, "Nothing is published here.") && !strstr(out, "<script>"));
+    CHECK(strstr(out, "Nothing is published here.") && !strstr(out, "<script"));
     CHECK(httpd_page_end(9, 1000, out, sizeof(out)) > 0);
     CHECK(strstr(out, "only the first 1000 names") != NULL);
 }
