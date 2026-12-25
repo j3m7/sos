@@ -18,6 +18,12 @@ typedef struct {
 
 heap_info_t heap_info(void);
 
+// Has free() give the top of the arena back once two pages (8 KB) are free there, for newlib's
+// 128 KB. malloc never joins a free top with the room above the arena: a request gets one or the
+// other (core/heapwalk.h), so what stays in the top splits the largest free piece. Giving it back
+// moves sbrk's end, a fixed few steps under the lock free() holds. Once, at boot.
+void heap_init(void);
+
 // Bytes not allocated (total - used), inside malloc's arena or beyond it. Fragmentation can
 // make the largest single block smaller: heap_largest_free().
 size_t heap_free(void);

@@ -19,6 +19,7 @@
 #include "core/fault.h"
 #include "core/clocks.h"
 #include "core/glitchdet.h"
+#include "core/heap.h"
 #include "core/ledpat.h"
 #include "core/history.h"
 #include "core/resetwhy.h"
@@ -348,6 +349,7 @@ int main(void) {
     timesync_boot();
     history_boot();                     // this boot's record, with the time if the RTC had it
 
+    heap_init();                        // free() gives the top back from 8 KB
     cryptoheap_init();                  // wolfSSL heap accounting, before any allocation
 #if SOS_BOARD_PLUS2
     if (psheap_board_init())            // the PSRAM pool, before anything asks for it
