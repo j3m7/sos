@@ -491,6 +491,7 @@ option, a body over `max_body`). Options, all optional except `url` for `request
 | `timeout` | milliseconds until the headers arrive, then between pieces of the body (default 30000). Whatever it is, a body that brings under 4 KB in a minute ends the request (`the server is too slow: under 4 KB in 60 s`), so a live feed that sends a line now and then can't be followed |
 | `max_body` | the most response body to accept, in bytes (default 32 KB; the script's memory limit covers it) |
 | `redirects` | follow up to this many redirects (0 to 5; default 0, none): a 301, 302, 303, 307 or 308 with a `Location`, each hop a new connection with its own certificate check and `timeout`. Only for `GET` and `HEAD` without `body`, `content_type` or `headers` (a header such as `Authorization` mustn't go to whatever host a server names): otherwise the call returns `nil` and `redirects are followed only for GET and HEAD without extra headers`. Every hop stays https: a redirect to `http://` fails the request, as does one past the limit (`too many redirects (more than <n>)`). The response is the last hop's, and its `url` says where that was |
+| `gzip` | `true`: the answer may come gzip-compressed, which makes a page some five times smaller on the way (default `false`). The body, `size`, `max_body` and what `download` writes are the data either way, and `decoded` is `true` in the response when it came compressed. The headers stay as the server sent them, so `content-length` then counts the compressed bytes. The client asks for gzip only when it has the memory to decode it (7 KB of heap on a Pico Plus 2 W, 40 KB on a Pico 2 W, beside the usual reserve and with 80 KB still free in one piece for the connection), and the answer comes plain otherwise: on a Pico 2 W that is often so, and always in a build without the card's commands, which has no decoder. A compressed answer that turns out damaged fails the request (`the compressed answer is damaged: ...`). Not for fetching a file that is itself compressed: a server may then unpack it on the way |
 
 `sos.http.download(url, path [, opts])` writes the body to the file at `path` (as `sos.write`
 does, so not under `/sys` or `/var/conf`), 4 KB at a time, so it can be far larger than a script's memory. Only a
@@ -527,6 +528,7 @@ The response also says how long the request took, for scripts that check a serve
 |---|---|
 | `url` | the URL of the response: the one asked for, or where its redirects led (as the client writes it: no default port) |
 | `redirects` | how many redirects were followed (0 without the `redirects` option) |
+| `decoded` | `true` when the body came gzip-compressed and was decoded (only with the `gzip` option); absent otherwise |
 | `headers_ms` | from the start of the request (DNS, TCP and TLS included, and every hop of a redirect) until the status line and headers were in |
 | `elapsed_ms` | from the start until the end of the body, as the script received it: the body comes to core 1 4 KB per main-loop pass, so a large one adds a few milliseconds per 4 KB |
 | `tls.version` | `"1.3"`, or `"1.2"` when the server has no TLS 1.3 |

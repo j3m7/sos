@@ -289,6 +289,7 @@ typedef struct {
     uint32_t redirects;             // redirects followed
     uint32_t headers_ms;            // request started -> headers in
     uint32_t elapsed_ms;            // request started -> end of the body
+    bool decoded;                   // the body came as gzip and was decoded (http_decoded())
     bool tls;                       // the rest is there (a TLS connection was made)
     bool dates_unchecked;           // certificate dates skipped: the clock wasn't set
     bool tls12;                     // TLS 1.2: the server has no TLS 1.3 (tls_stats_t)

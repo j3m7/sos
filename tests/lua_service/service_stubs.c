@@ -351,6 +351,7 @@ const tls_stats_t *http_tls_stats(const http_req_t *r) {
 uint32_t http_headers_ms(const http_req_t *r) { (void)r; return 1; }
 uint32_t http_elapsed_ms(const http_req_t *r) { (void)r; return 2; }
 unsigned http_redirects(const http_req_t *r) { (void)r; return 0; }
+bool http_decoded(const http_req_t *r) { (void)r; return false; }
 const char *http_url(const http_req_t *r) { (void)r; return "https://example.org/"; }
 
 static bool net_busy;

@@ -14,6 +14,30 @@
 #include "core/heaptag.h"
 #include "core/log.h"
 #include "core/loopwake.h"
+#if SOS_HAVE_FILES
+#include "files/gz.h"
+#define HTTP_CAN_GZIP 1
+#else
+#define HTTP_CAN_GZIP 0
+// zlib comes with the card's commands (CMakeLists.txt): a build without them has no decoder,
+// so a request never asks for gzip there (take_decoder()). These keep the rest as it is.
+typedef struct {
+    const char *error;
+    uint64_t in_total, out_total;
+} gz_t;
+static inline bool gz_init(gz_t *g) { (void)g; return false; }
+static inline bool gz_reset(gz_t *g) { (void)g; return false; }
+static inline void gz_end(gz_t *g) { (void)g; }
+static inline bool gz_pending(const gz_t *g) { (void)g; return false; }
+static inline bool gz_finish(gz_t *g) { (void)g; return false; }
+static inline size_t gz_heap_sram(void) { return 0; }
+static inline bool gz_feed(gz_t *g, const uint8_t **in, size_t *in_len, uint8_t *out, size_t cap,
+                           size_t *made) {
+    (void)g; (void)in; (void)in_len; (void)out; (void)cap;
+    *made = 0;
+    return false;
+}
+#endif
 #include "shell/termtext.h"
 #include "time/tzshow.h"
 
@@ -36,6 +60,14 @@ struct http_req {
     http_resp_t resp;
     uint8_t rx[RX_SIZE];
     size_t rx_pos, rx_len;
+
+    // A compressed answer (http_opts_t.gzip, docs/design/http-gzip.md).
+    bool want_gzip;
+    gz_t *gz;                           // a decoder in hand: the request asked for gzip
+    bool decoding;                      // the answer is gzip: http_read() gives what gz makes
+    bool raw_done;                      // decoding: the body off the connection has ended
+    const uint8_t *gz_in;               // body bytes, in rx, that gz hasn't taken yet
+    size_t gz_in_len;
 
     uint64_t start_us, deadline_us, headers_us, end_us;
     progress_t body_progress;           // the body's floor (#532): idle alone lets a drip go on
@@ -61,9 +93,63 @@ static void fail(http_req_t *r, const char *fmt, ...) {
 static void finish(http_req_t *r) {
     r->state = HTTP_DONE;
     r->end_us = time_us_64();
-    log_msg(SOS_LOG_DAEMON | SOS_LOG_INFO,
-            "http: %s %s: %d, %llu bytes, %u ms", r->method, r->url.host,
-            r->resp.status, (unsigned long long)r->resp.body_received, (unsigned)http_elapsed_ms(r));
+    if (r->decoding)
+        log_msg(SOS_LOG_DAEMON | SOS_LOG_INFO,
+                "http: %s %s: %d, %llu bytes (%llu as gzip), %u ms", r->method, r->url.host,
+                r->resp.status, (unsigned long long)r->gz->out_total,
+                (unsigned long long)r->resp.body_received, (unsigned)http_elapsed_ms(r));
+    else
+        log_msg(SOS_LOG_DAEMON | SOS_LOG_INFO,
+                "http: %s %s: %d, %llu bytes, %u ms", r->method, r->url.host, r->resp.status,
+                (unsigned long long)r->resp.body_received, (unsigned)http_elapsed_ms(r));
+}
+
+// The body off the connection is complete. A compressed one isn't done until the decoder has
+// given all it holds (read_decoded()).
+static void body_ended(http_req_t *r) {
+    if (r->decoding)
+        r->raw_done = true;
+    else
+        finish(r);
+}
+
+static void drop_decoder(http_req_t *r) {
+    if (r->gz) {
+        gz_end(r->gz);
+        heap_release(HEAP_HTTP, r->gz);
+        r->gz = NULL;
+    }
+    r->decoding = r->raw_done = false;
+    r->gz_in_len = 0;
+}
+
+// The most a connection about to open asks of one free block (tls_admit.h): its receive window
+// with wolfSSL's largest block (under 42 KB), or the card's approved roots file (64 KB at most)
+// with its margin.
+#define GZIP_BLOCK_LEFT (TLS_HEAP_NEEDED + TLS_SETUP_MARGIN)
+
+// A decoder for this request's answer, taken now or kept from the hop before: true if there is
+// one. Only if the heap then still has its reserve and a handshake's room (the connection isn't
+// open yet), and the largest free block is still one a connection can ask for: the decoder
+// mustn't be why a connection is refused. Otherwise the request doesn't ask for gzip, and
+// nothing can fail for memory once a compressed answer is on its way.
+static bool take_decoder(http_req_t *r) {
+    r->decoding = r->raw_done = false;
+    r->gz_in_len = 0;
+    if (!HTTP_CAN_GZIP)
+        return false;
+    if (!r->gz) {
+        if (!heap_admits(gz_heap_sram() + heap_reserve() + TLS_HEAP_NEEDED))
+            return false;
+        r->gz = heap_zalloc(HEAP_HTTP, sizeof(*r->gz));
+        if (r->gz && !gz_init(r->gz))
+            drop_decoder(r);
+    } else if (!heap_admits(heap_reserve() + TLS_HEAP_NEEDED) || !gz_reset(r->gz)) {
+        drop_decoder(r);                        // a redirect's next hop: the same question again
+    }
+    if (r->gz && heap_pool_largest_free(HEAP_POOL_SRAM) < GZIP_BLOCK_LEFT)
+        drop_decoder(r);
+    return r->gz != NULL;
 }
 
 static void refresh_deadline(http_req_t *r) {
@@ -75,7 +161,8 @@ static void refresh_deadline(http_req_t *r) {
 static const char *begin(http_req_t *r, const char *content_type, const char *const *headers,
                          const void *body, size_t body_len) {
     const char *err;
-    http_request_t req = {r->method, &r->url, content_type, headers, body_len};
+    bool gzip = r->want_gzip && take_decoder(r);
+    http_request_t req = {r->method, &r->url, content_type, headers, body_len, gzip};
     // Built straight into the heap buffer, not on the caller's stack, then trimmed to size.
     // the caller's headers: secret (psram.md §3.3)
     r->out = heap_alloc_in(HEAP_HTTP, HEAP_INTERNAL, HTTP_HEAD_MAX + body_len);
@@ -128,6 +215,7 @@ http_req_t *http_start(const http_opts_t *o, const char **err) {
         return NULL;
     }
     r->allow_plain = o->allow_plain;
+    r->want_gzip = o->gzip;
     *err = http_url_parse_any(o->url, &r->url, r->allow_plain);
     if (*err) {
         heap_release(HEAP_HTTP, r);
@@ -151,6 +239,7 @@ http_req_t *http_start(const http_opts_t *o, const char **err) {
     r->start_us = time_us_64();
     *err = begin(r, o->content_type, o->headers, o->body, o->body_len);
     if (*err) {
+        drop_decoder(r);
         heap_release(HEAP_HTTP, r);
         return NULL;
     }
@@ -180,7 +269,7 @@ static int fill(http_req_t *r) {
     bool to_close = r->resp.state == HTTP_P_BODY_TO_CLOSE;
     const char *why = http_resp_end(&r->resp, plain, how);
     if (!why)
-        finish(r);
+        body_ended(r);
     else if (closed || (to_close && !plain))
         fail(r, "%s", why);
     else
@@ -254,6 +343,13 @@ static void read_headers(http_req_t *r) {
             r->headers_us = r->last_read_us = time_us_64();
             progress_restart(&r->body_progress, (uint32_t)(r->headers_us / 1000));
             refresh_deadline(r);
+            // A decoder in hand is for a gzip body. Any other answer (no encoding, or one that
+            // wasn't asked for) is read as it comes, and so is one with no body. The parser
+            // says which: the Content-Encoding line may not be among the headers kept.
+            if (r->gz && r->resp.encoding == HTTP_ENC_GZIP && r->resp.state != HTTP_P_DONE)
+                r->decoding = true;
+            else
+                drop_decoder(r);
             if (r->resp.state == HTTP_P_DONE)
                 finish(r);
             else
@@ -263,6 +359,10 @@ static void read_headers(http_req_t *r) {
 }
 
 static void check_timeout(http_req_t *r) {
+    // A gzip body with data in hand for the caller (in the decoder, in rx, or the body all
+    // read) waits for the caller, not for the server.
+    if (r->decoding && (r->raw_done || r->gz_in_len || gz_pending(r->gz)))
+        return;
     if (r->state < HTTP_DONE && time_us_64() > r->deadline_us) {
         static const char *const what[] = {"connecting", "sending the request",
                                            "waiting for the response", "reading the body"};
@@ -302,6 +402,60 @@ http_state_t http_poll(http_req_t *r) {
     return r->state;
 }
 
+// http_read() for a gzip body: the pieces of the body go to the decoder, whose output is the
+// caller's buffer. A piece it hasn't taken whole stays in rx (gz_in) and is given again before
+// anything more is read, so the body is still read only as fast as the caller takes the data.
+static int read_decoded(http_req_t *r, void *buf, size_t len) {
+    for (int i = 0; i < 16; i++) {
+        if (r->gz_in_len || gz_pending(r->gz)) {
+            size_t made = 0;
+            bool ok = gz_feed(r->gz, &r->gz_in, &r->gz_in_len, buf, len, &made);
+            if (made) {
+                // The floor counts the data the caller gets: compressed bytes that make none
+                // (padding without end, say) are no progress.
+                progress_add(&r->body_progress, made);
+                refresh_deadline(r);            // as a piece of a plain body does
+                return (int)made;               // an error found after it is said by the next call
+            }
+            if (!ok || r->gz_in_len) {
+                fail(r, "the compressed answer is damaged: %s",
+                     r->gz->error ? r->gz->error : "data after its end");
+                return -1;
+            }
+        }
+        if (r->raw_done) {
+            // An empty body is no gzip data at all, and none is owed.
+            if (r->gz->in_total == 0 || gz_finish(r->gz))
+                finish(r);
+            else
+                fail(r, "the compressed answer is damaged: %s", r->gz->error);
+            return -1;
+        }
+        int f = fill(r);
+        if (f < 0) {
+            if (r->state == HTTP_FAILED)
+                return -1;
+            continue;                           // ended whole: raw_done
+        }
+        if (f == 0)
+            break;
+        r->rx_pos += http_resp_feed(&r->resp, r->rx + r->rx_pos, r->rx_len - r->rx_pos,
+                                    sizeof(r->rx), &r->gz_in, &r->gz_in_len);
+        if (r->resp.state == HTTP_P_ERROR) {
+            r->gz_in_len = 0;
+            fail(r, "bad response: %s", r->resp.error);
+            return -1;
+        }
+        if (r->resp.state == HTTP_P_DONE)
+            r->raw_done = true;
+        if (r->gz_in_len)
+            refresh_deadline(r);
+    }
+    r->starved = true;
+    check_timeout(r);
+    return r->state == HTTP_FAILED ? -1 : 0;
+}
+
 int http_read(http_req_t *r, void *buf, size_t len) {
     if (r->state == HTTP_DONE || r->state == HTTP_FAILED)
         return -1;
@@ -326,6 +480,8 @@ int http_read(http_req_t *r, void *buf, size_t len) {
              HTTP_FLOOR_WINDOW_MS / 1000);
         return -1;
     }
+    if (r->decoding)
+        return read_decoded(r, buf, len);
     for (int i = 0; i < 16; i++) {
         int f = fill(r);
         if (f < 0)
@@ -354,6 +510,10 @@ int http_read(http_req_t *r, void *buf, size_t len) {
     r->starved = true;
     check_timeout(r);
     return r->state == HTTP_FAILED ? -1 : 0;
+}
+
+bool http_decoded(const http_req_t *r) {
+    return r->decoding;
 }
 
 const http_resp_t *http_response(const http_req_t *r) {
@@ -393,6 +553,7 @@ void http_close(http_req_t *r) {
     if (!r)
         return;
     tls_close(r->tls);
+    drop_decoder(r);
     heap_release(HEAP_HTTP, r->out);
     heap_release(HEAP_HTTP, r);
 }
