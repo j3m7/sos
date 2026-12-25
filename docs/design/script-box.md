@@ -264,6 +264,16 @@ script, which may be half way through a double operation; §5). Lua's only sets 
 Python's kind has the alarm for its sleeps and nothing to run (`core1_tick_nothing`), which is
 never entered.
 
+Run on a Plus 2 W in a test build, 2026-12-25 (`core1 user <program>`, programs in
+`native/box_user.c`): a tick function that spoils every register a function may, with the
+task in integer code and in floating point code; one that rewrites the interrupted frame's
+program counter and status word (rule 4: the task went on where it was, three ticks each);
+the task's stack pointer moved into the arena and to 56 bytes above its stack's start (rule 2:
+three of four ticks skipped, nothing written there); moved into PSRAM below the stack (the
+stack limit's fault, before any tick); a tick's return and a line wait asked for out of turn
+(rule 5: the task ended). With a tick the privileged part of the stack went 528 bytes deep, of
+4096; without one 456. Lua's benchmark got its tick every 50 ms, none skipped.
+
 ## 4. Reads of the firmware's memory
 
 - **Static variables.** Today region 0 covers everything from the start of SRAM to core 1's
@@ -355,6 +365,24 @@ objects, so it also holds core 0's code in those files to the rule.
 - **Speed:** a clock read costs 1.8 µs more. Nothing else moved.
 - **Nothing else** is meant to change: the same `sos` functions, the same limits on memory,
   the same messages for a fault. What was not run under it is in §12.
+
+As measured with steps 3 and 4 (a Plus 2 W test build, the same image with the switch off and
+on, 2026-12-25):
+
+| | Lua, privileged | Lua, without | Python, privileged | Python, without |
+|---|---|---|---|---|
+| start, `-s` | 0.018 s | 0.018 s | 0.006 s | 0.006 s |
+| start, 2 MB | 0.028 s | 0.224 s | 0.045 s | 0.242 s |
+| start, 4 MB | 0.028 s | 0.420 s | 0.085 s | 0.478 s |
+| 20,000 clock reads | 95 ms | 135 ms | 120 ms | 161 to 215 ms |
+| 50 sleeps of 10 ms | 503 ms | 504 ms | 505 ms | 506 ms |
+
+Computing, files, requests to core 0, hashes and printing took the same time both ways: Python's
+cases within 1.4 %, three rounds each. Lua's can't be put in one figure: on this board a Lua
+run is at one of two speeds for its whole length (integer loop 2.8 s or 5.0 s, allocation 5.8 s
+or 7.1 s), with privilege as often as without (three slow runs of five, each way), and within
+each speed the two ways are 2 % apart at most. That spread is the flash cache's
+(code-placement.md), not this design's; it is why one round each way says nothing.
 
 ## 7. How it joins the native box, and what goes
 
@@ -469,16 +497,17 @@ Each is a PR of its own. No step needs a soak; the board runs are short.
   opened), the record of the program in `fault.c` (from a failed stack guard: a second fault
   would hide the first one's message), the tick's alarm number (from the sleep, which
   becomes a call), and the allocator's own statics behind the wrapped `malloc`. The task's
-  kind, which every `errno` of Python's reads, was one more and is marked now.
-- The size of the privileged part of the stack with a fault inside a tick. Without a tick
-  (step 3) it is 448 of 4096 bytes.
-- How long a Python sleep is. Its task has no tick, so no alarm of its own ends a sleep: it
-  ends at the next event on the board, which is soon while a login is busy (50 sleeps of 10 ms
-  took 0.56 s both ways) and may be up to 0.1 s later when the board is idle. That is so on main too, with and without privilege, and
-  is left for the step that brings the tick; the sleep call is where it would be mended.
-- Step 3 ran Python's cases once, on one board, with short scripts: no long run, no script in
-  the background, no two logins running scripts in turn, no Python app. Nothing of Lua runs
-  without privilege yet.
+  kind, which every `errno` of Python's reads, was one more and is marked now. Step 4's runs
+  found the first two: Lua read the locale and asked for the environment at every start. The
+  locale's record is among what a script may read now (nothing writes it), and Lua's sources
+  no longer ask for an environment (`lua_port.h`). The other three did not come up in the
+  cases that ran.
+- Python's sleep had no alarm of its own until step 4 and ended at the board's next event. Its
+  kind has the tick's alarm now, with nothing to run in it: 50 sleeps of 10 ms take 0.505 s
+  with privilege and without.
+- Steps 3 and 4 ran their cases on one board, with short scripts: no long run, no script in
+  the background, no two logins running scripts in turn, no timers, `sos.http`, `sos.mail` or
+  the screen, and no app. The apps are step 5's board run.
 - Of the prototype, only a benchmark and the fault tests ran: not the prompt (`lua` with no file), a script in
   the background, timers, `sos.http`, `sos.mail`, the screen, or any app.
 - Python's file case failed for a reason of the test's own, so its file speed is not measured.
