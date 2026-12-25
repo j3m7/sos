@@ -389,8 +389,9 @@ static bool from_line(void) {
     return true;
 }
 
-// A call for its full screen. The view answers it while it is open, and job_step() opens it, since only that may
-// give the shell's job away; what neither would answer is answered here. Looked at in every pass until then.
+// A call for its full screen. The view answers it while it is open, and job_step() opens it or refuses to: only that
+// may give the shell's job away, and only in its step does the shell say whether the job is in the background or in
+// a pipe. What neither would answer is answered here. Looked at in every pass until then.
 static bool asks_screen(void) {
     return serving && req.number >= SOS_CALL_SCREEN_OPEN && req.number <= SOS_CALL_SCREEN_CLOSE;
 }
@@ -402,7 +403,7 @@ static void serve_screen(void) {
         answered(0, 0);
     else if (req.number != SOS_CALL_SCREEN_OPEN || req.arg[0] < 2 * sizeof(uint16_t))
         answered(-SOS_EINVAL, 0);
-    else if (!owner || piped || shell_output_piped(owner) || shell_in_background(owner))
+    else if (!owner)
         answered(-SOS_ENOTTY, 0);
 }
 
@@ -631,6 +632,8 @@ static bool job_step(shell_t *sh, void *arg, bool cancel);
 
 // --- its full screen (edit/taskscreen.h, native.md §13) -------------------------------------------------
 
+static bool words_due;                  // its last words are to be shown: settled when the view stops
+
 static bool screen_there(const void *job) {
     return task && (uint32_t)(uintptr_t)job == gen;
 }
@@ -671,12 +674,15 @@ static bool screen_request(taskscreen_req_t *r) {
 
 // It ended with its screen open, and not well: what it printed last says why.
 static bool screen_failed(void) {
-    return task && !core1_running() && last_len &&
+    words_due = task && !core1_running() && last_len &&
            (cut_why[0] || (task->end == NATIVE_EXITED ? task->status != 0 : task->end != NATIVE_STOPPED));
+    return words_due;
 }
 
 static void show_last(shell_t *sh) {
     uint32_t from = 0;
+    if (tail_len || !tail_ok)
+        shell_write(sh, "\n", 1);        // after a line it began before the screen
     while (last_cut && from < last_len && ((unsigned char)task->last[from] & 0xc0) == 0x80)
         from++;                         // the rest of a character whose start is gone
     shell_write(sh, task->last + from, last_len - from);
@@ -685,16 +691,17 @@ static void show_last(shell_t *sh) {
 }
 
 static bool screen_then(shell_t *sh, void *arg, bool cancel) {
-    bool interrupted = taskscreen_interrupted();
     if (!screen_there(arg))
-        return job_step(sh, arg, cancel);       // says so
+        return job_step(sh, arg, cancel);       // says so. A Ctrl-C may be the next program's
+    bool interrupted = taskscreen_interrupted();
     if (cancel || interrupted) {
         if (interrupted)
             shell_printf(sh, "^C\n");
         return job_step(sh, arg, true);
     }
-    if (screen_failed())
+    if (words_due && last_len)
         show_last(sh);
+    words_due = false;
     last_len = 0;
     last_cut = false;
     shell_run_job(sh, job_step, arg);
@@ -712,13 +719,20 @@ static const taskscreen_ops_t screen_ops = {
     .then = screen_then,
 };
 
-// Its request to open one, once all it printed before is out. True: the job is the screen's now.
+// Its request to open one: refused without a terminal of its own, or done once all it printed before is out. True:
+// the job is the screen's now.
 static bool screen_step(shell_t *sh) {
     if (!asks_screen() || req.number != SOS_CALL_SCREEN_OPEN || taskscreen_is_open() || !core1_running() ||
-        core1_stop_asked() || out_waiting())
+        core1_stop_asked())
+        return false;
+    if (piped || shell_output_piped(sh) || shell_in_background(sh)) {
+        answered(-SOS_ENOTTY, 0);
+        return false;
+    }
+    if (out_waiting())
         return false;
     last_len = 0;
-    last_cut = false;
+    last_cut = words_due = false;
     if (taskscreen_start(sh, &screen_ops, (void *)(uintptr_t)gen, "native"))
         return true;
     answered(-SOS_ENOMEM, 0);

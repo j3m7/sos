@@ -1439,11 +1439,14 @@ TEST(screen_refusals) {
     CHECK_EQ(answer(), 0);
     screen_asks(SOS_CALL_SCREEN_OPEN, 3, 0, NULL, 0);
     CHECK_EQ(answer(), -SOS_EINVAL);
+    // In the background: the shell says so only in the job's own step.
     static shell_bg_t entry;
-    sh.jobs.cur = &entry;
     screen_asks(SOS_CALL_SCREEN_OPEN, 4, 0, NULL, 0);
-    CHECK_EQ(answer(), -SOS_ENOTTY);
+    CHECK(waits());
+    sh.jobs.cur = &entry;
+    CHECK(step(false) && job && !fs.ops);
     sh.jobs.cur = NULL;
+    CHECK_EQ(answer(), -SOS_ENOTTY);
     no_host = true;
     screen_asks(SOS_CALL_SCREEN_OPEN, 4, 0, NULL, 0);
     CHECK(step(false) && job && !fs.ops);
@@ -1489,7 +1492,11 @@ TEST(screen_refusals) {
         *(i ? &in_pipe : &out_pipe) = true;
         native("native /prog");
         loaded();
+        *(i ? &in_pipe : &out_pipe) = i;        // outside its step the shell speaks of another job's output
         screen_asks(SOS_CALL_SCREEN_OPEN, 4, 0, NULL, 0);
+        CHECK(waits());
+        *(i ? &in_pipe : &out_pipe) = true;
+        CHECK(step(false) && !fs.ops);
         CHECK_EQ(answer(), -SOS_ENOTTY);
         core1_ends(NATIVE_EXITED, 0);
         step(false);
@@ -1549,6 +1556,71 @@ TEST(last_words) {
     core1_ends(NATIVE_EXITED, 1);
     step(false);
     CHECK(!strcmp(out, "late\n"));
+    nothing_held();
+}
+
+TEST(last_words_and_the_line_before) {
+    // They don't go behind a line begun before the screen.
+    fresh();
+    native("native /prog");
+    loaded();
+    core1_prints("Loading");
+    step(false);
+    screen_asks(SOS_CALL_SCREEN_OPEN, 4, 0, NULL, 0);
+    CHECK(step(false) && fs.ops);
+    fs.ops->resize(fs.self, 24, 80);
+    CHECK(view());
+    CHECK_EQ(answer(), 0);
+    core1_prints("broken\n");
+    core1_ends(NATIVE_EXITED, 1);
+    CHECK(!view() && !strcmp(out, "Loading\nbroken\n"));
+    step(false);
+    nothing_held();
+    // It closed the screen, and failed before the view was gone: only the number of bytes is said.
+    fresh();
+    screen_open();
+    core1_prints("early");
+    CHECK(view());
+    screen_asks(SOS_CALL_SCREEN_CLOSE, 0, 0, NULL, 0);
+    fs.ops->step(fs.h, fs.self);
+    CHECK_EQ(answer(), 0);
+    const fsview_ops_t *ops = fs.ops;
+    fshost_then_fn then = fs.then;
+    void *arg = fs.then_arg;
+    ops->stop(fs.h, fs.self, false);
+    core1_ends(NATIVE_EXITED, 1);
+    ops->free(fs.self);
+    free(fs.h);
+    memset(&fs, 0, sizeof fs);
+    then(&sh, arg, false);
+    CHECK(!out[0] && strstr(said, "5 bytes printed"));
+    step(false);
+    nothing_held();
+}
+
+// The first shell's forgotten view closes between a Ctrl-C on the next program's screen and that one's close.
+TEST(a_forgotten_screen_and_the_next) {
+    fresh();
+    screen_open();
+    kind->stop(&sh);
+    core1_ends(NATIVE_STOPPED, 0);
+    native_poll();
+    now += 1000000;
+    native_poll();
+    CHECK(!taskscreen_is_open());
+    typeof(fs) first = fs;
+    memset(&fs, 0, sizeof fs);
+    job = NULL;
+    screen_open();
+    key(0x03);
+    typeof(fs) second = fs;
+    fs = first;
+    screen_ends(false);                 // says that it was stopped, and leaves the Ctrl-C alone
+    CHECK(!core1_task.stop);
+    fs = second;
+    CHECK(!view() && core1_task.stop && strstr(said, "^C"));
+    core1_ends(NATIVE_STOPPED, 0);
+    polls(3);
     nothing_held();
 }
 
@@ -1627,5 +1699,7 @@ TEST_MAIN(
     RUN(a_screen);
     RUN(screen_refusals);
     RUN(last_words);
+    RUN(last_words_and_the_line_before);
+    RUN(a_forgotten_screen_and_the_next);
     RUN(screen_stops);
 )

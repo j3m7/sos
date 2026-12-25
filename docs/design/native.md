@@ -764,9 +764,9 @@ The terminal's state is core 0's, in the shell's full-screen host. The program i
 **Its last words.** What is printed while the screen is open can't be shown there. A script's error comes another way,
 but a C program's are such prints: `perror()` and `exit(1)`, a failed `assert`. So core 0 keeps the last 256 bytes of
 what it drops, and shows them once the screen is gone, if the program ended with a failure while it was open: a
-status other than 0, a fault, a bad call or a cut-off, not the person's Ctrl-C. They start at a whole character
-and go out as its normal output does, through the same filter. That needs no help from the program and covers `abort()` and libraries. Otherwise the number of
-bytes dropped is said, as for scripts. Dropped text never goes into the note of what stands in front of a
+status other than 0, a fault, a bad call or a cut-off, not the person's Ctrl-C. They start on a line of
+their own and at a whole character, and go out as its normal output does, through the same filter. That needs no help
+from the program and covers `abort()` and libraries. Otherwise the number of bytes dropped is said, as for scripts. Dropped text never goes into the note of what stands in front of a
 question (`note_tail()`), so that stays true after a close.
 
 **The stop rule** (§12.4) needs nothing new. A key wait is the runner's wait for core 0's answer: it looks
