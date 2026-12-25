@@ -145,6 +145,7 @@ static int fake_whole(lua_State *L) {
 // An allocator that keeps the peak: mem_mark() starts a measurement, mem_peak() is how far
 // above the mark the heap went since.
 static size_t heap_now, heap_peak;
+static size_t heap_taken;                       // all that was ever allocated: what is copied shows
 
 static void *count_alloc(void *ud, void *p, size_t osize, size_t nsize) {
     (void)ud;
@@ -155,9 +156,10 @@ static void *count_alloc(void *ud, void *p, size_t osize, size_t nsize) {
         return NULL;
     }
     void *q = realloc(p, nsize);
-    if (q)
+    if (q) {
         heap_now += nsize;
-    else if (p)
+        heap_taken += nsize;
+    } else if (p)
         heap_now += osize;
     if (heap_now > heap_peak)
         heap_peak = heap_now;
@@ -184,7 +186,7 @@ static const char *run(const char *code, const char *const *in, bool fails, bool
     chunks = in;
     next_chunk = 0;
     fail_at_end = fails;
-    heap_now = heap_peak = 0;
+    heap_now = heap_peak = heap_taken = 0;
     lua_State *L = lua_newstate(count_alloc, NULL, 0);
     lua_register(L, "mem_mark", mem_mark);
     lua_register(L, "mem_peak", mem_peak);
@@ -369,6 +371,64 @@ TEST(file_lines_read_a_big_file_in_constant_memory) {
     CHECK_EQ(chunk_calls, (1 << 20) / 4096 + 1);
 }
 
+// Lines of 0 to 300 bytes over 20 chunks, the last without its "\n". Each comes back whole, from a
+// file, and from stdin in pieces of other sizes.
+TEST(lines_of_every_length_come_back_whole) {
+    static char text[20 * 4096 + 1];
+    size_t at = 0;
+    for (unsigned n = 0; at < sizeof(text) - 1; n++) {
+        for (unsigned k = 0; k < n * 37 % 301 && at < sizeof(text) - 1; k++)
+            text[at++] = (char)('a' + (n + k) % 26);
+        if (at < sizeof(text) - 1)
+            text[at++] = '\n';
+    }
+    text[at - 1] = 'z';
+    static char piece[256][1024];
+    static const char *in[257];
+    size_t off = 0;
+    int pieces = 0;
+    for (; off < at; pieces++) {
+        CHECK(pieces < 256);
+        size_t n = (size_t)(pieces * 211 % 1000 + 1);
+        if (n > at - off)
+            n = at - off;
+        memcpy(piece[pieces], text + off, n);
+        piece[pieces][n] = '\0';
+        in[pieces] = piece[pieces];
+        off += n;
+    }
+    in[pieces] = NULL;
+    file = text;
+    file_id = 7;
+    gen_size = 0;
+    chunk_calls = replace_after = 0;
+    missing = false;
+    bool raised;
+    const char *r = run("local a, b = {}, {} for l in sos.lines('/f.txt') do a[#a + 1] = l end "
+                        "for l in sos.stdin.lines() do b[#b + 1] = l end "
+                        "local whole = {} for i = 0, 19 do "
+                        "  whole[#whole + 1] = sos.read('/f.txt', i * 4096, 4096) end "
+                        "whole = table.concat(whole) "
+                        "out = tostring(table.concat(a, '\\n') == whole) .. "
+                        "  tostring(table.concat(b, '\\n') == whole)", in, false, &raised);
+    CHECK(!raised);
+    CHECK(!strcmp(r, "truetrue"));
+}
+
+// Going through a file copies each byte a few times, not the rest of its chunk at every line.
+TEST(file_lines_copy_no_more_than_they_give) {
+    bool raised;
+    run_file("", "", &raised);
+    gen_size = 1 << 20;
+    file_id = 7;
+    static const char *const none[] = {NULL};
+    const char *r = run("local n = 0 for l in sos.lines('/f.txt') do n = n + 1 end out = n", none,
+                        false, &raised);
+    CHECK(!raised);
+    CHECK(!strcmp(r, "16384"));
+    CHECK(heap_taken < 8u << 20);               // 2.6 MB; 35 with a copy at every line
+}
+
 // sos.read(path, offset [, n]) (#698), over a generated 10000-byte file.
 static const char *run_gen(const char *code, size_t size, int replace, bool *raised) {
     run_file("", "", raised);
@@ -463,6 +523,8 @@ TEST_MAIN(
     RUN(file_lines_refuse_a_file_replaced_midway);
     RUN(file_lines_carry_the_whole_mark);
     RUN(an_append_between_chunks_is_read_on);
+    RUN(lines_of_every_length_come_back_whole);
+    RUN(file_lines_copy_no_more_than_they_give);
     RUN(file_lines_read_a_big_file_in_constant_memory);
     RUN(lines_join_chunks_and_keep_the_last_line);
     RUN(read_passes_through_and_ends_with_nil);
