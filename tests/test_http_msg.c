@@ -362,7 +362,7 @@ TEST(url_plain) {
     char buf[256];
     const char *err;
     CHECK(http_url_parse_any("http://h/x", &u, true) == NULL);
-    http_request_t req = {"GET", &u, NULL, NULL, 0};
+    http_request_t req = {"GET", &u, NULL, NULL, 0, false};
     CHECK(http_request_build(&req, buf, sizeof(buf), &err) > 0);
     CHECK(strstr(buf, "\r\nHost: h\r\n") != NULL);
     CHECK(http_url_parse_any("http://h:8080/x", &u, true) == NULL);
@@ -425,7 +425,7 @@ static size_t build(const char *method, const char *url, const char *ctype,
         *err = "url";
         return 0;
     }
-    http_request_t r = {method, &u, ctype, headers, body_len};
+    http_request_t r = {method, &u, ctype, headers, body_len, false};
     return http_request_build(&r, req_buf, sizeof(req_buf), err);
 }
 
@@ -498,7 +498,7 @@ TEST(request_refused) {
     // Too long for the buffer.
     http_url_t u;
     http_url_parse("https://h/", &u);
-    http_request_t r = {"GET", &u, NULL, NULL, 0};
+    http_request_t r = {"GET", &u, NULL, NULL, 0, false};
     char small[40];
     CHECK(http_request_build(&r, small, sizeof(small), &err) == 0 && err);
 }

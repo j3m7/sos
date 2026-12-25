@@ -425,7 +425,8 @@ size_t http_request_build(const http_request_t *req, char *buf, size_t size, con
     puts_(&o, "\r\n");
     if (!own_agent)
         puts_(&o, "User-Agent: sos\r\n");
-    puts_(&o, "Accept-Encoding: identity\r\nConnection: close\r\n");
+    puts_(&o, req->gzip ? "Accept-Encoding: gzip\r\n" : "Accept-Encoding: identity\r\n");
+    puts_(&o, "Connection: close\r\n");
     if (req->content_type) {
         puts_(&o, "Content-Type: ");
         puts_(&o, req->content_type);

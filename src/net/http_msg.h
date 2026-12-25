@@ -105,10 +105,12 @@ typedef struct {
     const char *content_type;       // NULL: no Content-Type header
     const char *const *headers;     // extra "Name: value" lines, NULL-terminated; may be NULL
     size_t body_len;                // sent as Content-Length when non-zero, or for POST/PUT/PATCH
+    bool gzip;                      // Accept-Encoding: gzip, not identity (the caller can decode it)
 } http_request_t;
 
 // Write the request line and headers (ending with the blank line) into buf. The client always
-// sends Host, User-Agent, Accept-Encoding: identity (no compression) and Connection: close.
+// sends Host, User-Agent, Accept-Encoding (identity: no compression, or gzip with
+// http_request_t.gzip) and Connection: close.
 // Extra headers can't set those, Content-Length or Transfer-Encoding, and can't contain CR, LF
 // or other control characters (no header injection). Returns the length, or 0 with *err set.
 size_t http_request_build(const http_request_t *req, char *buf, size_t size, const char **err);

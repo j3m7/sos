@@ -892,6 +892,7 @@ static void http_stats(void) {
         .redirects = http_redirects(http),
         .headers_ms = http_headers_ms(http),
         .elapsed_ms = http_elapsed_ms(http),
+        .decoded = http_decoded(http),
     };
     const tls_stats_t *ts = http_tls_stats(http);
     if (ts) {                                   // always, for https:// (the only scheme)
