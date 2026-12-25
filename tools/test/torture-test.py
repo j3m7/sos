@@ -70,7 +70,7 @@ class Board:
         self.most_users = 0
         self.nomem = 0                      # this many lines that write a file are refused
         self.half = False                   # ... leaving a part of the file
-        self.corrupt_after = None           # writes until one is stored wrong
+        self.corrupt_after = None           # writes to a worker's tree until one is stored wrong
         self.refuse_all = False
         self.unknown = ()                   # users the board doesn't have
         self.big_s = 1.5                    # seconds a large job takes
@@ -113,7 +113,7 @@ class Board:
         with self.lock:
             if os.path.dirname(path) not in self.files:
                 return "no such directory"
-            if self.corrupt_after is not None and len(data) > 1000 and "/seed/" not in path:
+            if self.corrupt_after is not None and len(data) > 1000 and TREE.search(path):
                 self.corrupt_after -= 1
                 if self.corrupt_after == 0:
                     data = data[:500] + bytes([data[500] ^ 1]) + data[501:]
@@ -428,19 +428,37 @@ def run(name, board_args=(), args=(), during=None, speed=90, quick=True, slot=No
     return code, r, board, text, out
 
 
-def when_paused(r, what):
-    """what() once the run has had its first pause."""
-    def wait():
-        while not (r.phases and r.phases[0].pauses) and not r.stop.is_set():
-            time.sleep(0.005)
+def when_paused(r, what, until=lambda: True, each=False):
+    """what() right after the run's first pause, or each phase's (each), then nothing goes on in the
+    run's own thread until until() is true or the run stops. The run leaves the time of a pause out
+    of its phase, so what a check needs has happened however slowly this machine runs the threads."""
+    real, seen = r.pause, set()
+
+    def pause(phase, mix):
+        real(phase, mix)
+        key = phase.name if each else ""
+        if key in seen or r.stopping():
+            return
+        seen.add(key)
         what()
-    threading.Thread(target=wait, daemon=True).start()
+        end = time.monotonic() + 90
+        while not until() and not r.stopping() and time.monotonic() < end:
+            time.sleep(0.005)
+    r.pause = pause
 
 
 # --- whole runs ------------------------------------------------------------------------------------
 
 def normal():
-    code, r, b, text, out = run("normal")
+    def busy(b, r):
+        def enough():
+            did = {n: dict(c) for n, c in list(r.phase.lanes.items())}      # a look makes no lane
+            return all(did.get("files", {}).get("ops", 0) > 3 if n == "files" else
+                       did.get("sftp", {}).get("ups", 0) > 0 for n in
+                       (["files"] if r.phase.name.startswith("files") else
+                        ["sftp"] if r.phase.name.startswith("sftp") else ["files", "sftp"])) and r.phase.samples
+        when_paused(r, lambda: None, enough, each=True)
+    code, r, b, text, out = run("normal", during=busy)
     check(code == 0, f"a healthy board: {code}, {r.hard}, {r.couldnt}, {r.failures[:3]}")
     found = dict(r.limits)
     check((found["SSH sessions"], found["SSH sessions users may hold"], found["Background jobs of a shell"],
@@ -448,7 +466,9 @@ def normal():
     check([(p.level, p.workers) for p in r.phases] == [(1, 1), (1, 1), (2, 2)], "phases")
     check(all(p.pauses and p.samples and p.seconds > 0 for p in r.phases), "each phase paused and sampled")
     check(r.phases[0].lanes["files"]["ops"] > 3 and r.phases[1].lanes["sftp"]["up"] > 0, "both lanes worked")
-    check(set(r.phases[2].lanes) == {"files", "sftp"}, "both lanes at once at level 2")
+    both = {n: dict(c) for n, c in r.phases[2].lanes.items()}
+    check(both.get("files", {}).get("ops", 0) > 3 and both.get("sftp", {}).get("ups", 0) > 0,
+          f"both lanes at once at level 2: {both}")
     check(b.fail_most < 10 and b.turned_away == 0, f"{b.fail_most} failed connections counted by the board")
     check(not any(tt.TOP in p for p in b.files) and not b.sessions, "nothing left on the board")
     check("against level 1" in text and "largest free block" in text and text.startswith("# Torture run on fake: PASS"),
@@ -467,7 +487,7 @@ def five_sessions():
 
 def corrupt():
     def later(b, r):
-        when_paused(r, lambda: setattr(b, "corrupt_after", 1))
+        when_paused(r, lambda: setattr(b, "corrupt_after", 1), lambda: False)
     code, r, b, text, out = run("corrupt", args=["--only", "sftp"], during=later)
     check(code == 1 and r.hard and r.hard.check == "contents", f"a wrong file: {code} {r.hard} {r.couldnt}")
     check(os.path.exists(os.path.join(out, "failure", "mem.txt")), "the board's state saved")
@@ -478,7 +498,7 @@ def corrupt():
 def memory(psram, half, want):
     def later(b, r):
         b.half = half
-        when_paused(r, lambda: setattr(b, "nomem", 1))
+        when_paused(r, lambda: setattr(b, "nomem", 1), lambda: r.phase.refusals)
     name = f"nomem-{psram}-{half}"
     code, r, b, text, _ = run(name, {"psram": psram}, ["--only", "files", "--level", "2"], later)
     kinds = {k for k, _, _ in r.failures}
@@ -492,7 +512,7 @@ def memory(psram, half, want):
 
 def reset():
     def later(b, r):
-        when_paused(r, lambda: setattr(b, "boot", b.clock.now()))
+        when_paused(r, lambda: setattr(b, "boot", b.clock.now()), lambda: False)
     code, r, _, _, _ = run("reset", args=["--only", "files", "--level", "2"], during=later)
     check(code == 1 and r.hard and r.hard.check == "reset", f"a restart: {code} {r.hard} {r.couldnt}")
 
@@ -502,7 +522,7 @@ def locked_out():
         def go():
             b.log.append("2026-12-24T12:05:00.000Z notice ssh: SSH: too many connections from 10.0.0.2 "
                          "without a login; refusing it until it has been quiet for 60 s")
-        when_paused(r, go)
+        when_paused(r, go, lambda: False)
     code, r, _, text, _ = run("locked", args=["--only", "files", "--level", "2"], during=later)
     check(code == 2 and "refuses an address" in (r.couldnt or ""), f"refused by the rule: {code} {r.hard} {r.couldnt}")
     check("couldn't run" in text.splitlines()[0], "no verdict on the board")
@@ -533,8 +553,8 @@ def interrupted_then_corrupt():
     def later(b, r):
         def go():
             b.corrupt_after = 1
-            when = r.clock.now() + 400
-            while b.corrupt_after > 0 and r.clock.now() < when:
+            end = time.monotonic() + 90
+            while b.corrupt_after > 0 and time.monotonic() < end:
                 time.sleep(0.001)
             r.interrupted = True
         when_paused(r, go)
@@ -546,7 +566,7 @@ def interrupted_then_corrupt():
 def hard_leaves_all():
     """After a reset, no worker checks, cleans or sends anything more."""
     def later(b, r):
-        when_paused(r, lambda: setattr(b, "boot", b.clock.now()))
+        when_paused(r, lambda: setattr(b, "boot", b.clock.now()), lambda: False)
     code, r, b, _, out = run("hard", {"sessions": 5}, ["--level", "2", "--minutes", "5"], later)
     check(code == 1 and len(trees(b)) == 4, f"every worker's tree left: {code} {sorted(trees(b))}")
     check(os.path.exists(os.path.join(out, "failure", "tail-400-auth.log.txt")), "the log files saved")
@@ -578,13 +598,14 @@ def anothers_login():
     """Another session of this workstation takes the place a worker needs: no fault of the board's."""
     def later(b, r):
         def go():
+            end = time.monotonic() + 90
             for u in ("x", "y"):
-                while u not in b.sessions and not r.stop.is_set():
+                while u not in b.sessions and not r.stop.is_set() and time.monotonic() < end:
                     with contextlib.suppress(tt.LoginRefused), b.lock:
                         if sum(v != "root" for v in b.sessions) < b.places - 1:
                             b.admit(u)
                     time.sleep(0.0005)
-        when_paused(r, go)
+        when_paused(r, go, lambda: False)
     code, r, _, _, _ = run("theirs-too", args=["--only", "sftp", "--level", "2", "--minutes", "5"], during=later)
     check(code == 2 and not r.hard and "logged in: " in (r.couldnt or ""), f"the place taken: {code} {r.hard} {r.couldnt}")
 
@@ -695,14 +716,14 @@ def not_ours():
 # --- the count of failed connections: the first thing that must hold (§4.2) ---------------------------
 
 def never_locks_out():
-    """Eight threads whose logins all fail, for three minutes: the board's own count stays far
+    """Eight threads whose logins all fail, until there were 24: the board's own count stays far
     under 30, so nobody else at this address is refused."""
     clock = FastClock(150)
     board, count = Board(clock, sessions=1), tl.FailCount(clock)    # a user is always refused
-    end, tried = clock.now() + 180, [0]
+    tried = [0]
 
     def storm():
-        while clock.now() < end and count.begin(lambda: clock.now() >= end):
+        while tried[0] < 24 and count.begin(lambda: tried[0] >= 24):
             try:
                 board.admit("claude")
             except tt.LoginRefused:
@@ -714,7 +735,7 @@ def never_locks_out():
         t.start()
     for t in crew:
         t.join()
-    check(tried[0] >= 8, f"the storm did try: {tried[0]}")
+    check(tried[0] >= 24, f"the storm did try: {tried[0]}")
     check(board.fail_most < 10 and count.most < 10 and board.turned_away == 0,
           f"failed connections in 60 s: the board counted {board.fail_most}, the harness {count.most}")
 

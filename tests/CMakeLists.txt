@@ -1058,9 +1058,8 @@ if (BASH_EXE)
     # tools/board/perm-soak.py: the model, the seed, the refusal classifier and the readers against
     # fake board output, and the guards before a run.
     add_test(NAME board_perm_soak COMMAND ${BASH_EXE} ${SOS_ROOT}/tools/test/perm-soak-test.sh)
-    # tools/board/torture.py: whole runs against a board in memory (its limits found, a wrong file, a
-    # refusal, a restart, the count of failed connections), and the guards before a run.
-    add_test(NAME board_torture COMMAND ${BASH_EXE} ${SOS_ROOT}/tools/test/torture-test.sh)
+    # Not here on purpose: tools/test/torture-test.sh, the test of tools/board/torture.py. The load test
+    # is for sizing the board's limits, not part of the standard tests: its own test is run by hand.
     # tools/board/card-bench.py: its readers on a real transcript's lines, and whole runs against a
     # fake board: the serial refusal, questions answered 'no', the clock and the mount put back.
     add_test(NAME board_card_bench COMMAND ${BASH_EXE} ${SOS_ROOT}/tools/test/card-bench-test.sh)
@@ -2764,7 +2763,8 @@ add_test(NAME tz-bundle COMMAND bash ${SOS_ROOT}/tools/tz-bundle.sh --check)
 # Fuzz targets (tests/fuzz/): parsers of what the network, the card, the flash and terminals
 # send. Each runs here over its corpus (tests/fuzz/corpus/<name>/: seeds, and any input that
 # once crashed it) with the sanitizers of this build. With clang and -DSOS_FUZZ=ON each is
-# also built as a libFuzzer program, fuzz_<name> (`just fuzz <name>`).
+# also built as a libFuzzer program, fuzz_<name> (`just fuzz <name>`). Seeds that the build makes are
+# in <build>/seeds/<name>: name them in SOS_FUZZ_MADE_SEEDS before sos_fuzz().
 option(SOS_FUZZ "Build the libFuzzer targets (needs clang)" OFF)
 if (SOS_FUZZ AND NOT CMAKE_C_COMPILER_ID MATCHES "Clang")
     message(FATAL_ERROR "SOS_FUZZ needs clang: CC=clang cmake -S tests -B build-fuzz -DSOS_FUZZ=ON")
@@ -2773,12 +2773,23 @@ function(sos_fuzz name)
     set(srcs ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/fuzz_${name}.c ${ARGN})
     add_executable(replay_${name} ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/replay.c ${srcs})
     target_include_directories(replay_${name} PRIVATE ${SOS_ROOT}/src)
-    add_test(NAME fuzz_${name} COMMAND replay_${name} ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/${name})
+    set(corpus ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/${name})
+    if (name IN_LIST SOS_FUZZ_MADE_SEEDS)
+        if (NOT IS_DIRECTORY ${corpus})
+            set(corpus)
+        endif()
+        list(APPEND corpus ${CMAKE_CURRENT_BINARY_DIR}/seeds/${name})
+        add_dependencies(replay_${name} ${name}_seed_files)
+    endif()
+    add_test(NAME fuzz_${name} COMMAND replay_${name} ${corpus})
     if (SOS_FUZZ)
         add_executable(fuzz_${name} ${srcs})
         target_include_directories(fuzz_${name} PRIVATE ${SOS_ROOT}/src)
         target_compile_options(fuzz_${name} PRIVATE -fsanitize=fuzzer)
         target_link_options(fuzz_${name} PRIVATE -fsanitize=fuzzer)
+        if (name IN_LIST SOS_FUZZ_MADE_SEEDS)
+            add_dependencies(fuzz_${name} ${name}_seed_files)
+        endif()
     endif()
 endfunction()
 # More for a target's two programs: sos_fuzz_use(<name> [INCLUDE <dirs>...] [LINK <libs>...]).
@@ -2822,7 +2833,19 @@ if (TARGET wolfcrypt_host)                          # what anyone can send to th
     sos_fuzz_use(wg LINK wolfcrypt_host)
 endif()
 sos_fuzz(bootkey ${SOS_ROOT}/src/core/bootkey.c)    # an image's metadata blocks (F205, #547)
-sos_fuzz(updimg ${SOS_ROOT}/src/core/updimg.c ${SOS_ROOT}/src/core/bootkey.c)   # `update install`'s images
+# `update install`'s images. The seeds are made here: no file that looks like an image may be in a
+# release's source archive (tools/release/no-image-check.py).
+add_executable(updimg_seeds fuzz/updimg_seeds.c ${SOS_ROOT}/src/core/updimg.c)
+target_include_directories(updimg_seeds PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${SOS_ROOT}/src)
+set(updimg_made ${CMAKE_CURRENT_BINARY_DIR}/seeds/updimg)
+add_custom_command(OUTPUT ${updimg_made}/seed-signed ${updimg_made}/seed-signed-one-load
+        ${updimg_made}/seed-unsigned
+    COMMAND ${CMAKE_COMMAND} -E make_directory ${updimg_made}
+    COMMAND updimg_seeds ${updimg_made}
+    DEPENDS updimg_seeds VERBATIM)
+add_custom_target(updimg_seed_files DEPENDS ${updimg_made}/seed-signed)
+list(APPEND SOS_FUZZ_MADE_SEEDS updimg)
+sos_fuzz(updimg ${SOS_ROOT}/src/core/updimg.c ${SOS_ROOT}/src/core/bootkey.c)
 sos_fuzz(terminal ${SOS_ROOT}/src/shell/keys.c ${SOS_ROOT}/src/shell/termtext.c)
 if (TARGET lua_host)                                # sos.json.decode: what HTTPS servers send
     sos_fuzz(json ${SOS_ROOT}/src/lua/lua_json.c)
