@@ -55,6 +55,14 @@ bool core1_user_plan(core1_regions_t *t, const core1_user_mem_t *m);
 // skipped. Pure, as the table.
 uint32_t core1_user_tick_at(core1_span_t stack, uint32_t psp, uint32_t exc_return);
 
+// What the alarm's handler does with a tick that is due (§3.1, rules 1 and 5), from its own
+// EXC_RETURN, which the hardware made. ENTER: it interrupted the task itself, thread mode on the
+// process stack, so the task runs the function next. NOTE: it interrupted the runner or the switch;
+// the runner enters it before the task goes on. DROP: the kind has nothing to run in a tick, or the
+// last tick's function still runs (one at a time).
+typedef enum { CORE1_USER_TICK_DROP, CORE1_USER_TICK_NOTE, CORE1_USER_TICK_ENTER } core1_user_tick_way_t;
+core1_user_tick_way_t core1_user_tick_way(bool has_fn, bool busy, uint32_t exc_return);
+
 #ifdef CORE1_USER
 
 #define CORE1_STACK_PRIV 4096u

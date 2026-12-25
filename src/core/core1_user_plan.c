@@ -37,3 +37,10 @@ uint32_t core1_user_tick_at(core1_span_t stack, uint32_t psp, uint32_t exc_retur
         return 0;
     return psp - stack.start >= BOX_FRAME_BASIC ? psp - BOX_FRAME_BASIC : 0;
 }
+
+core1_user_tick_way_t core1_user_tick_way(bool has_fn, bool busy, uint32_t exc_return) {
+    if (!has_fn || busy)
+        return CORE1_USER_TICK_DROP;
+    // Bit 3: thread mode. Bit 2: the process stack, which only the task uses.
+    return (exc_return & 0xcu) == 0xcu ? CORE1_USER_TICK_ENTER : CORE1_USER_TICK_NOTE;
+}

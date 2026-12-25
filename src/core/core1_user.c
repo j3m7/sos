@@ -181,12 +181,11 @@ bool core1_user_ticks(void) {
 // delivered from here (rule 1): thread mode on the process stack, by the handler's own return value,
 // which the hardware made. Anything else is the runner serving a call, or the switch between the two.
 uint32_t core1_user_tick(uint32_t exc_return) {
-    if (!tk.fn || tk.busy)              // one at a time (rule 5): this one is dropped
-        return exc_return;
-    if ((exc_return & 0xcu) != 0xcu) {
+    core1_user_tick_way_t way = core1_user_tick_way(tk.fn != NULL, tk.busy, exc_return);
+    if (way == CORE1_USER_TICK_NOTE)
         tk.noted = true;
+    if (way != CORE1_USER_TICK_ENTER)
         return exc_return;
-    }
     uint32_t psp;
     __asm volatile("mrs %0, psp" : "=r"(psp));
     uint32_t to = tick_enter(psp, exc_return);

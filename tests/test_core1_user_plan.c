@@ -156,6 +156,23 @@ TEST(a_ticks_frame_goes_on_the_stack_part_or_nowhere) {
         CHECK_EQ(core1_user_tick_at(stack, stack.end - 256, other[i]), 0);
 }
 
+// §3.1, rules 1 and 5: from the handler only when the tick interrupted the task itself, and one at a time.
+TEST(a_tick_enters_only_the_task_and_one_at_a_time) {
+    const uint32_t task = 0xfffffffdu, task_fp = 0xffffffedu;
+    CHECK_EQ(core1_user_tick_way(true, false, task), CORE1_USER_TICK_ENTER);
+    CHECK_EQ(core1_user_tick_way(true, false, task_fp), CORE1_USER_TICK_ENTER);
+    // The runner (thread mode on the main stack), a handler, the switch: noted for the runner.
+    const uint32_t runner[] = {0xfffffff9u, 0xffffffe9u, 0xfffffff1u, 0xffffffe1u, 0xfffffff5u};
+    for (size_t i = 0; i < sizeof runner / sizeof *runner; i++)
+        CHECK_EQ(core1_user_tick_way(true, false, runner[i]), CORE1_USER_TICK_NOTE);
+    // While the last tick's function runs, wherever this one comes: dropped, not kept for later.
+    CHECK_EQ(core1_user_tick_way(true, true, task), CORE1_USER_TICK_DROP);
+    CHECK_EQ(core1_user_tick_way(true, true, runner[0]), CORE1_USER_TICK_DROP);
+    // A kind with nothing to run in a tick (Python's: the alarm is for its sleeps).
+    CHECK_EQ(core1_user_tick_way(false, false, task), CORE1_USER_TICK_DROP);
+    CHECK_EQ(core1_user_tick_way(false, false, runner[0]), CORE1_USER_TICK_DROP);
+}
+
 TEST(a_table_that_can_not_be_exact_is_refused) {
     core1_regions_t t;
     core1_user_mem_t m = mem();
@@ -189,4 +206,5 @@ TEST_MAIN(
     RUN(a_table_that_reaches_what_privileged_code_keeps_is_refused);
     RUN(a_table_that_can_not_be_exact_is_refused);
     RUN(a_ticks_frame_goes_on_the_stack_part_or_nowhere);
+    RUN(a_tick_enters_only_the_task_and_one_at_a_time);
 )
