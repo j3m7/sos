@@ -181,8 +181,10 @@ lanes, and holds each under 10 in any 60 s.
 Raising a limit is firmware work, and outside this note. But a limit is rarely one number, and
 the run is what shows whether the others followed. For the sessions, from the session code:
 
-- **Memory.** Each session holds heap in SRAM, not PSRAM: about 27 KB for an idle shell, 35 KB
-  for an idle SFTP session and 73 KB while it transfers ([system.md](../system.md)). The heap is
+- **Memory.** Each session holds heap in SRAM: about 27 KB for an idle shell, 35 KB for an idle
+  SFTP session and 73 KB while it transfers, 23 KB on a Plus 2 W, whose PSRAM holds the large
+  buffers ([system.md](../system.md)). With its four shells open and two transfers running, a
+  Plus 2 W had 160 KB of SRAM free, 135 KB of it in one piece (dev-3, 2026-12-24). The heap is
   about 370 KB on both boards. What the Plus 2 W gains is what its PSRAM took out of the heap:
   Lua's state, `tar`'s buffers, most of ext4's cache.
 - **The tables follow** `src/ssh/ssh_limits.h` (since the Plus 2 W has six sessions): `sshd.c`
@@ -319,9 +321,9 @@ Fragmentation comes from blocks of different sizes and lifetimes being taken and
 changing order. So at level 3 the lanes come and go, each on its own period, with the seed
 deciding who leaves and who arrives next:
 
-- **large blocks that come and go:** a shell (about 27 KB), an SFTP session (35 KB, 73 KB while
-  it transfers), a TLS connection (it starts only with 64 KB free, and wants 29 to 41 KB of it
-  in one block for its two buffers), core 1's stack (32 KB, kept for 30 s after a script ends),
+- **large blocks that come and go:** a shell (about 27 KB), an SFTP session (35 KB; while it
+  transfers 73 KB, on a Plus 2 W 23 KB), a TLS connection (it starts only with 64 KB free, and
+  wants 29 to 41 KB of it in one block for its two buffers), core 1's stack (32 KB, kept for 30 s after a script ends),
   `tar`'s and gzip's buffers;
 - **small blocks that stay between them:** `cron` entries added and removed, a detached shell
   with its 4 KB of kept output, an unanswered `mail send` question (8 KB), chat's messages,
