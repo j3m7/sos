@@ -12,9 +12,9 @@ them there. Changes (delete, move, flags) come with 2d. What exists now:
 
 `mail_folder_map()` turns a server's folder name (modified UTF-7, with its hierarchy delimiter)
 into a Maildir++ directory name: `INBOX` is the Maildir itself (""), other folders `.` + levels
-joined with `.`, with `%`, `.`, the bytes Windows and FAT names refuse (`\/:*?"<>|`), controls and
-a space at either end of a level written as `%XX`, then `path_name_check()`. It knows nothing of
-where the Maildir is.
+joined with `.`, with `%`, `.`, `/` and controls written as `%XX` (what Maildir++ and a path
+need; the bytes FAT refused are a name's own since #1230), then `path_remote_name_check()`. It
+knows nothing of where the Maildir is.
 INBOX's children keep INBOX as their first level (`.INBOX.Sub`), apart from a top-level `Sub`;
 Dovecot's default puts them at `.Sub`, so a Maildir reader set up like it shows them under
 `INBOX`.
@@ -131,27 +131,42 @@ index files, a new UIDVALIDITY, a dropped link, and a Ctrl-C at every step.
 Prune only removes records, and the state without them is saved before any download; the files
 go at the end, in a reconcile pass over `cur/` that deletes every file whose name is ours but
 no record's (pruned, an old UIDVALIDITY's, or a second copy of a message downloaded again after
-a lost state). A file renamed to other flags while its record's own file is missing (a Maildir
-client's flag change, 2d's, an SFTP rename) is the only copy: it is adopted, its flags taken
-into the record. So a cut anywhere leaves at most a file too many, which the next complete sync
-deletes, never a record without its file. Names that aren't ours are left alone. A listing
+a lost state). A file under other flags than its record's (a flag change cut before its rename,
+a rename the card refused, a Maildir client's or SFTP's) is renamed to the record's name: the
+record is the truth, never changed to match a name. If the record's own file is there too, the
+other is a copy and is deleted. So a cut anywhere leaves at most a file too many or a name behind
+its record, which the next complete sync puts right, never a record without its file. Names that aren't ours are left alone. A listing
 during which the server expunged messages or shrank EXISTS deletes nothing that time
 (`stats.unreliable`). Found by `fuzz_mail_sync` (#430).
 
 `state.c` is the per-folder state file (src/mail/state.h has the layout), parsed strictly since
 `/var/mail` is writable from any shell (`fuzz_mail_state`: what parses writes back the same).
-`maildir.c` names message files `<uid>.<uidvalidity>.sos;2,<flags>` (';' for ':', which FAT
-refused, and the layer refuses too); the flags are those at download and the name never changes
-(P2), so the record keeps them (`name_flags`) to find the file.
+`maildir.c` names message files `<uid>.<uidvalidity>.sos:2,<flags>`, Maildir's own form (#1230;
+before it ';' stood for ':', which FAT refused). The flags are the message's current ones: the
+server's as last seen with the change not yet sent applied (`mail_rec_name_flags()`), so the name
+follows from the record and the file is found without a scan. A flag change renames the file:
+`change.c` for one made here, the sync's listing for one made on the server, one rename a step
+(`stats.renamed`).
+
+Mail stored before #1230 (`;2,` names, a state that begins `SOSMST1`) isn't converted.
+`mail_old_store()` (`mail_cmd.c`) reads the first eight bytes of the INBOX's state (one open and
+one read, no memory taken; without an INBOX state, of the first state file in the account's state
+directory); `mail_ref_resolve()` asks it, so every command that names the account is refused
+before anything is read, changed or sent, with the two directories to remove, and `sos.mail`'s
+lookup asks it too. A state the card won't give refuses the command as well. A folder's state in the old form met later fails that folder
+(`MAIL_OLD_STATE`): the sync never starts it again as it does a broken state, and `change.c`
+changes nothing. Nothing in the firmware removes the old mail; that is done by hand (`man mail`,
+"Updating").
 
 ## `change.c` and the push: changes made here (2d)
 
 `mail flag|delete|move` and `mail read`'s `\\Seen` go through `change.c` (host-buildable; a
 step hook lets `test_mail_change` and `fuzz_mail_push` cut before every card step): a flag is
-saved as a change in `pending` first, then the file renamed, then its name saved; a delete or
+saved as a change in `pending` first, then the file renamed to its flags; a delete or
 move saves the record as DELETE or MOVE (no longer STORED), then deletes the file. So a cut never
-loses a change or leaves a STORED record without its file; the reconcile pass adopts a renamed
-file and deletes one whose record is DELETE or MOVE. `sync.c` pushes before the listing (SELECT
+loses a change or leaves a STORED record without its file; a file left under its old flags is
+still found (`mail_rec_file()`), and the reconcile pass renames it and deletes one whose record
+is DELETE or MOVE. `sync.c` pushes before the listing (SELECT
 when anything is pending): `UID STORE ±FLAGS`, deletes with `UID MOVE` to Trash (or `UID COPY` +
 `\\Deleted` + `UID EXPUNGE` with UIDPLUS, or only flagged without; in Trash itself, permanent,
 D-2d-1), moves to targets the caller found in this sync's LIST (names through
@@ -264,10 +279,10 @@ list since.
 `t` and `T` tag messages: the mailbox keeps the UIDs (`mailbox_tag()`), over a reload, until the
 folder is reset or another is opened. `;` and `d`, `u`, `N`, `F` or `s` is `mail_many_*()` (`change.c`):
 the state read once, every record marked and saved once, then a file renamed or removed a pass of
-the list, then for flags the names saved. The reader holds the mail lock and the card for its length,
+the list. The reader holds the mail lock and the card for its length,
 and `many_end()` gives both back however it ends; with the card out or another one in, nothing more
 is written. The one-message changes are the same code with one UID. `mail_rec_file()` finds a file
-whose change was cut before its record had the new name.
+whose change was cut before its rename.
 
 `l` limits the list to the messages that match (`limit.c` has the words, pure). The mailbox keeps the
 UIDs that did and makes rows of those only (`mailbox_limit_*()`), so a row stays whatever becomes of

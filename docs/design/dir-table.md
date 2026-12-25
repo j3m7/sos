@@ -122,7 +122,7 @@ chunk and a ~300 B header:
 | 20,000 | 100,000 | 197 | 25 | **113 KB** (over budget: no table) |
 
 That is about 5.7 B per file, so the 32 KB budget (§3.3) holds a table for at most ~5,700 files.
-Mail names (`<uid>.<uidvalidity>.sos;2,<flags>`, `src/mail/maildir.c`, about 25 characters)
+Mail names (`<uid>.<uidvalidity>.sos:2,<flags>`, `src/mail/maildir.c`, about 25 characters)
 take 4 entries: the records are the same, the bitmap a fifth smaller.
 
 ### 3.3 Which directories, how many, and the budget

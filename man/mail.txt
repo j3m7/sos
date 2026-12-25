@@ -90,8 +90,8 @@ DESCRIPTION
 
     It also says which folders sync won't be able to keep on the card, and
     why. On the card a folder is a directory, with '.' between levels and
-    '%', '.', the characters Windows and FAT file names refuse
-    (\ / : * ? " < > |) and control characters written as %XX. A folder
+    '%', '.', '/' and control characters written as %XX; every other
+    character is itself ('x:y' is the directory '.x:y'). A folder
     whose name is too long for the card isn't kept. Names that differ only
     in upper and lower case ('Work', 'work') are two folders on the card,
     as on the server.
@@ -178,6 +178,14 @@ DESCRIPTION
     a new folder is refused. The sync's line says how many changes it
     sent; a change the server refuses waits for the next sync, and one
     for a message gone from the server is dropped (the server wins).
+
+    A message's file is <uid>.<uidvalidity>.sos:2,<flags> in its folder's
+    cur/, as Maildir names it: the flags are D (draft), F (flagged),
+    R (replied), S (seen), T (deleted), those 'mail list' shows. A flag
+    change renames the file, one made here at once and one made on the
+    server at the next sync. What sync knows is in the state, not in the
+    name: a file renamed by hand is renamed back by the next sync, and
+    changes nothing on the server.
 
     'mail remove <name>' asks, then deletes the account. Mail the account
     downloaded stays on the card.
@@ -425,6 +433,36 @@ WHERE ACCOUNTS ARE KEPT
     /var/mail/_state) is refused by every mail command, saying so: root
     removes /var/conf/mail/* and /var/mail/_state (and the old Maildirs in
     /var/mail), then adds the accounts again. Nothing is moved.
+
+UPDATING
+    Mail stored by an SOS from before message files were named ':2,'
+    (they were '<uid>.<uidvalidity>.sos;2,<flags>') isn't read by this
+    one, and isn't converted. Every mail command that names such an
+    account is refused and says
+
+        its mail was stored by an older SOS and is not read: rm -r
+        /var/mail/<uid>/<name> /var/mail/<uid>/_state/<name>, then mail
+        sync
+
+    The same goes for 'sos.mail' in a Lua program and for a scheduled
+    sync. Nothing of the old mail is changed or deleted by that, and
+    nothing is sent to the server. Remove the two directories it names
+    (the account's owner can, and root), then run 'mail sync <name>': the
+    mail is fetched again, as the server has it. The account itself, its
+    password, the drafts (_drafts/<name>), saved parts (_saved/<name>)
+    and messages built for sending (_out/<name>) are kept.
+
+    What is lost with the state directory is what the board had not yet
+    sent: flags changed, messages deleted or moved here since the last
+    sync, and the 'answered' mark of a reply sent since. So before
+    updating a board, run 'mail sync' for each account while the old
+    SOS still runs, and see that no folder's line says '(N change(s)
+    not sent this time)'. Then update, remove the two directories and
+    sync again.
+    An older SOS doesn't read mail this one stored either, and doesn't
+    say so: its sync starts every folder again and leaves this one's
+    files beside its own. Before going back to one, run 'mail sync' and
+    remove the two directories.
 
     The password in the file is sealed (AES-256-GCM) with a key that comes
     from this board's root secret and its configuration's owner secret, and
