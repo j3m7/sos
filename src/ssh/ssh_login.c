@@ -68,12 +68,35 @@ ssh_admit_t ssh_login_admit_slots(const bool *ordinary, unsigned n, unsigned sel
     return ssh_login_admit(root, has_cred, held, n);
 }
 
+ssh_admit_t ssh_login_admit_kind(const ssh_slot_kind_t *kind, const bool *ordinary,
+                                 const ssh_limits_t *lim, unsigned self, bool root, bool sftp) {
+    unsigned shells = 0, users_shells = 0, sftps = 0;
+    for (unsigned k = 0; k < lim->sessions; k++) {
+        if (k == self)
+            continue;
+        sftps += kind[k] == SSH_SLOT_SFTP;
+        shells += kind[k] == SSH_SLOT_SHELL;
+        users_shells += kind[k] == SSH_SLOT_SHELL && ordinary[k];
+    }
+    if (sftp)
+        return sftps < lim->sftp ? SSH_ADMIT_OK : SSH_ADMIT_SFTP_FULL;
+    if (shells >= lim->shells)
+        return SSH_ADMIT_SHELLS_FULL;
+    return root || users_shells + 1 < lim->shells ? SSH_ADMIT_OK : SSH_ADMIT_SHELL_FOR_ROOT;
+}
+
 const char *ssh_admit_why(ssh_admit_t r) {
     switch (r) {
     case SSH_ADMIT_OK:
         return "allowed";
     case SSH_ADMIT_LAST_FOR_ROOT:
         return "the last session is kept for root";
+    case SSH_ADMIT_SHELL_FOR_ROOT:
+        return "the last shell session is kept for root";
+    case SSH_ADMIT_SHELLS_FULL:
+        return "all shell sessions are in use";
+    case SSH_ADMIT_SFTP_FULL:
+        return "all SFTP sessions are in use";
     case SSH_ADMIT_NO_CRED:
         return "no credential record for the user (the table is full)";
     }
@@ -84,6 +107,12 @@ const char *ssh_admit_tell(ssh_admit_t r) {
     switch (r) {
     case SSH_ADMIT_LAST_FOR_ROOT:
         return "no session for you now: the last session is kept for root";
+    case SSH_ADMIT_SHELL_FOR_ROOT:
+        return "no session for you now: the last shell session is kept for root";
+    case SSH_ADMIT_SHELLS_FULL:
+        return "no session for you now: all shell sessions are in use";
+    case SSH_ADMIT_SFTP_FULL:
+        return "no session for you now: all SFTP sessions are in use";
     case SSH_ADMIT_NO_CRED:
         return "cannot log you in: the board needs a restart (it has no room for another user's record)";
     default:
