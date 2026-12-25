@@ -241,6 +241,23 @@ static bool lets_in(const route_table_t *next, const net_who_t *w) {
     return true;
 }
 
+// Do both send the rest of the internet (the default, or two of /1 in its place) the same way?
+static bool same_default(const route_table_t *a, const route_table_t *b) {
+    for (int turn = 0; turn < 2; turn++) {
+        const route_table_t *x = turn ? b : a, *y = turn ? a : b;
+        for (unsigned i = 0; i < x->routes; i++) {
+            const route_t *r = &x->fixed[i];
+            bool there = r->prefix > 1;
+            for (unsigned k = 0; k < y->routes && !there; k++)
+                there = y->fixed[k].to == r->to && y->fixed[k].prefix == r->prefix &&
+                        y->fixed[k].target == r->target && y->fixed[k].gateway == r->gateway;
+            if (!there)
+                return false;
+        }
+    }
+    return true;
+}
+
 // False: it isn't in use, and why has been said.
 static bool change(shell_t *sh, route_table_t *next, const char *what) {
     net_who_t w;
@@ -253,6 +270,13 @@ static bool change(shell_t *sh, route_table_t *next, const char *what) {
     }
     if (net_trial()) {
         net_change_busy(sh, "route");
+        return false;
+    }
+    // Before a restarted board can make a tunnel it asks the time servers, by the default route as a
+    // rule. A trial wouldn't show that it no longer can.
+    if (!w.console && w.interface == FW_WG && !same_default(&live, next)) {
+        failed(sh, "not from a session through the tunnel, which might not start again after a restart: "
+                   "change\nthe default route from the Wi-Fi network or on the console");
         return false;
     }
     bool stays = lets_in(next, &w);

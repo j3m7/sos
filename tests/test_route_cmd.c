@@ -288,7 +288,6 @@ TEST(cut_off) {
         {&tunnel, "route add 10.99.0.0/25 unreachable", true},
         {&tunnel, "route add 5.6.7.8 unreachable", true},           // the tunnel's peer
         {&tunnel, "route add 5.0.0.0/8 10.0.0.2", true},
-        {&tunnel, "route add default 10.0.0.2", true},
         {&tunnel, "route add 6.0.0.0/8 10.0.0.2", false},
         {&console, "route add 10.0.0.9 unreachable", false},
         {&console, "route add default 10.0.0.2", false},
@@ -316,6 +315,23 @@ TEST(cut_off) {
     now += 60 * S;
     route_poll();
     CHECK_EQ(used.routes, 1);
+}
+
+// Without the time servers a restarted board makes no tunnel, and no trial would show it.
+TEST(default_from_the_tunnel) {
+    static const char *const lines[] = {"route add default unreachable", "route add default 10.0.0.2",
+                                        "route add 128.0.0.0/1 unreachable", "route add default wifi"};
+    reset();
+    tunnel_on();
+    for (unsigned i = 0; i < 4; i++)
+        FAILS(&tunnel, lines[i], "not from a session through the tunnel");
+    SAYS(&root, "route add default 10.0.0.254", "added");
+    FAILS(&tunnel, "route del default", "not from a session through the tunnel");
+    FAILS(&tunnel, "route reset", "not from a session through the tunnel");
+    FAILS(&tunnel, "route add default unreachable", "not from a session through the tunnel");
+    SAYS(&tunnel, "route add default 10.0.0.254", "replaced");          // no change
+    SAYS(&tunnel, "route add 6.0.0.0/8 unreachable", "added");
+    SAYS(&tunnel, "route del 6.0.0.0/8", "deleted");
 }
 
 TEST(on_trial) {
@@ -370,8 +386,12 @@ TEST(restarts) {
     FAILS(&far, "route add 9.0.0.0/8 10.0.0.2", "new firmware is on trial");    // no trial either
     FAILS(&console, "route reset", "new firmware is on trial");
     save_err = NULL;
-    route_forget();                                         // `config reset`
-    CHECK(!used.routes && !used.unread);
+    SAYS(&far, "route add 9.0.0.0/8 10.0.0.2", "In use for 60 s");
+    route_forget();                                         // `config reset`, the trial or not
+    CHECK(!used.routes && !used.unread && net_trial() == NET_TRIAL_NONE);
+    now += 60 * S;
+    route_poll();
+    CHECK(!used.routes);
 }
 
 // Not read, or not understood: no default route.
@@ -418,5 +438,5 @@ TEST(public_wifi) {
     SAYS(&alice, "route", "not a private subnet: static routes come first");
 }
 
-TEST_MAIN(restart(); RUN(status); RUN(which_way); RUN(typed); RUN(rights); RUN(cut_off); RUN(on_trial);
+TEST_MAIN(restart(); RUN(status); RUN(which_way); RUN(typed); RUN(rights); RUN(cut_off); RUN(default_from_the_tunnel); RUN(on_trial);
           RUN(restarts); RUN(unread); RUN(public_wifi);)

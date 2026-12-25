@@ -158,6 +158,9 @@ tunnel needs in order to start can't depend on lwIP's servers, which may be in t
   either. A change cuts off if a packet from the session's address would be dropped on its interface
   (below), or if the answers would take another gateway than now, as nobody knows whether that one
   works. For a session through the tunnel the same is asked of the way to its peer.
+- From a session through the tunnel the default route can't be changed. After a restart the tunnel
+  waits for the time servers, which until phase 4 are reached by the table: a trial wouldn't show
+  that they no longer are. A route to those servers alone isn't noticed.
 - Until phase 5 `route add` refuses `wg`. A saved route to it, as later firmware may leave, counts.
 - **Loaded before Wi-Fi starts**, from the network record. Until then nothing has a route.
 - **If the saved settings can't be read**, for whatever reason, there is no default route: traffic

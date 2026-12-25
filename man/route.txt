@@ -35,14 +35,15 @@ ROUTES
 
     <gateway>       the address of a router on the Wi-Fi network
     wifi            the network's own router
-    unreachable     whatever wants to go there fails at once
+    unreachable     a new connection to there fails at once
 
     The longest prefix wins: a route to 10.1.0.0/16 comes before one to
     10.0.0.0/8. A static route comes before others of the same length. A second
     one to the same place replaces the first.
 
-    What a static route covers never goes another way. On a Wi-Fi network that
-    doesn't have its gateway, or without Wi-Fi, it is lost, and 'route' says so.
+    A new connection to what a static route covers never goes another way. On
+    a Wi-Fi network that doesn't have the route's gateway, or without Wi-Fi, it
+    fails, and 'route' says so.
 
     A Wi-Fi network can claim any addresses as its own. One that claims others
     than private ones doesn't get those that a static route sends elsewhere.
@@ -60,9 +61,14 @@ NOT LOCKING YOURSELF OUT
     A change on trial isn't saved until it is kept: a restart ends it too. On
     the USB console a change is never on trial.
 
+    From a session through the tunnel the default route can't be changed: after
+    a restart the board needs the time servers before it can make a tunnel.
+    A route that cuts off the time or name servers does the same harm.
+
 NOTES
-    Connections there are keep their address and interface, but a new gateway
-    counts for them too.
+    Connections there are keep their address and interface. A new gateway counts
+    for them too. One to a place that is now unreachable hears nothing more and
+    ends when it gives up.
 
     If the saved network settings can't be read there is no default route, and
     'route' says why. 'fw' then keeps everybody out as well: see its page for
