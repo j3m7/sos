@@ -84,6 +84,9 @@ function(sos_split_test name exe)
         list(APPEND all ${tests})
     endforeach()
     add_test(NAME ${name} COMMAND ${exe} --except ${all})
+    # A program that doesn't read its arguments would run every test in each part, and pass.
+    add_test(NAME ${name}_takes_names COMMAND ${exe} no_such_test)
+    set_tests_properties(${name}_takes_names PROPERTIES PASS_REGULAR_EXPRESSION "no test named no_such_test")
 endfunction()
 
 # The slow tests over the ext4 RAM disk: the sweeps (a workload cut after every write, or with

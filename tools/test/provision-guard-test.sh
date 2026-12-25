@@ -20,7 +20,8 @@ failed=0
 # Each run of provision.sh builds the tool that makes the settings: the first run's is kept and
 # given to the later ones, which ask for it with the same command (cc-once.sh).
 mkdir "$tmp/cc"
-export SOS_TEST_CC=${HOSTCC:-cc} SOS_TEST_CC_KEPT=$tmp/cc HOSTCC=$root/tools/test/cc-once.sh
+ln -s "$root/tools/test/cc-once.sh" "$tmp/cc-once"     # HOSTCC is words: no space in its path
+export SOS_TEST_CC=${HOSTCC:-cc} SOS_TEST_CC_KEPT=$tmp/cc HOSTCC=$tmp/cc-once
 bench=CCCCCCCCCCCCCCCC         # the shared board, "bench"
 other=AAAAAAAAAAAAAAAA
 
@@ -208,6 +209,12 @@ real 0 "load load reboot" "loading once more" "status 0 without a load" FAKE_LAT
 real 1 "load" "Nothing was written" "status 0 without a load, and never there" FAKE_LATE=1 FAKE_STATUS=0 \
     SOS_FLASH_BOOTSEL_WAIT=1
 real 7 "load" "Loading into" "a load that failed half way" FAKE_LOAD_STATUS=7 FAKE_SHOWS=1
+
+# cc-once.sh at work: the runs above asked for one tool, with one command.
+if [[ $(wc -l < "$tmp/cc/built") -ne 1 ]]; then
+    echo "FAIL: the tool was compiled $(wc -l < "$tmp/cc/built") times, not once"
+    failed=$((failed + 1))
+fi
 
 if [[ $failed -eq 0 ]]; then
     echo "provision guard: all checks passed"
