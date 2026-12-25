@@ -6,10 +6,11 @@
 
 #include "lua/lua_seed.h"
 
-#include "pico/time.h"
+#include "core/core1_wait.h"
 
+// (Through the runner's call when the script runs without privilege: the timer is not its to read.)
 time_t sos_lua_time(time_t *t) {
-    time_t now = (time_t)time_us_64();
+    time_t now = (time_t)core1_now_us();
     if (t)
         *t = now;
     return now;
