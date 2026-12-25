@@ -3036,3 +3036,36 @@ Plus 2 W, 208 on the Pico 2 W; no SRAM.
   `tar`, `unzip`) don't yet.
 - **Small writes.** A write of less than a sector rewrites that sector each time. Only a
   buffer in the writer changes that.
+
+### 19.6 Reads that don't fit the blocks
+
+The same on the way in. `ext4_fread()` read a request in three parts, each a read of the card
+of its own: up to the first block's end, the whole blocks, the rest in the last block. A 4 KB
+read that begins 512 bytes into a block was two reads, though its blocks lie one after the
+other on the card, and one that begins inside a sector three. And `ext4_block_readbytes()`
+read the sector a piece begins in, which the piece before it had ended in.
+
+The change (`lib/lwext4/SOS-CHANGES.md`, "a read across blocks"):
+
+- The first part takes the blocks that follow its block on the card with it, the request's
+  last, partial one too; the whole blocks take a last, partial block that follows them. Blocks
+  that don't follow each other are read apart, as before.
+- A sector the block device's buffer holds (§19.2) isn't read again.
+
+Counted by the same test, card reads for a file of 1.38 MB read to its end:
+
+| Read | Before | With the change |
+|---|---|---|
+| 4096-byte pieces from byte 0 | 338 | 338 |
+| 4096-byte pieces from byte 512 | 675 | 338 |
+| 4096-byte pieces from byte 100 | 1013 | 676 |
+| 1000-byte pieces | 4067 | 2704 |
+| 1024-byte pieces | 1352 | 1352 |
+| 16 KB pieces from byte 512 | 254 | 85 |
+| 64 KB pieces from byte 52 | 87 | 44 |
+
+A piece that begins inside a sector still ends inside one, and that sector is a read of its
+own: two reads a piece, where a piece at a block's edge is one. The test holds the counts,
+reads files whose blocks lie in turn on the card in pieces of several sizes, and reads a
+sector again after it was written over. `tests/test_ext4_held.c` holds the remembered sector
+to the device for reads as for writes.
