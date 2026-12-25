@@ -9,6 +9,7 @@
 
 const char *updtrial_waits_for(const updtrial_state_t *s) {
     return !s->config_ok ? "the configuration"
+         : !s->network_ok ? "the network settings"
          : !s->health_ok ? "the health checks"
          : s->wifi_wanted && !s->wifi_joined ? "Wi-Fi"
          : s->wifi_wanted && s->ssh_wanted && !s->ssh_listening ? "the SSH server" : NULL;

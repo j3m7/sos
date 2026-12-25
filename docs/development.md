@@ -337,6 +337,21 @@ board's OTP holds; the file holds no private key. Raise a shared board's `min-im
 the people who share it, when a change makes older firmware unsafe on it.
 `tools/board/boards.sh list` prints what the file says.
 
+**A new settings format.** Firmware since the change to three settings records
+([settings-store.md](design/settings-store.md) §7) can't read what older firmware saved, nor the
+other way round. For a board with a `min-image`, `flash.sh` and `provision.sh` refuse either mix-up:
+an image that is too old, as always, and a new one as long as `min-image` is a commit from before the
+change. To change a board over, in one go:
+
+1. Look at what it will lose: `config`, `wg`, `mail`, `tls roots`, and `sd info` (an encrypted card
+   can't be opened afterwards).
+2. Raise its `min-image` to the commit you are about to flash.
+3. `tools/flash.sh` with the new image, then `just provision-all`.
+
+You should see the settings of the provisioning file in `config`. If you flashed the new image by
+mistake with `picotool`, change no setting and don't run `setup`: the old settings are still there, so flash the older image
+again.
+
 **The board's type.** `board` names the board as `PICO_BOARD` does (`cmake/board.cmake`):
 `pico2_w` when absent, or `pimoroni_pico_plus2_w_rp2350` for the Pimoroni Pico Plus 2 W.
 `flash.sh` reads the board an image was built for from its binary info (`picotool info -l`,
@@ -927,9 +942,8 @@ core 1 didn't start) `<m>: ABORT: <why>`; either ends the run, failing the comma
 be parked (30 s after the last Lua script); a test keeps it for the whole run, and meanwhile `lua`
 refuses to start a script.
 
-M3 runs once per boot (reboot to run it again). Each run erases the history sector about 60
-times and each configuration slot about 30 (60 saves of the same values; all 60 on one slot if
-the other holds a newer firmware's record), against the flash's 100,000 cycles per sector. It also:
+M3 runs once per boot (reboot to run it again). Each run erases the history sector and both copies
+of the system record about 60 times (60 saves of the same values), against the flash's 100,000 cycles per sector. It also:
 
 - leaves test records in `uptime history`'s sector, and drops the boot records past the newest
   16 when the sector is compacted;
@@ -1600,7 +1614,7 @@ docs/releasing.md has the whole process). It runs in five jobs:
    accounted for, other compressed formats refused; but
    for an exact list of test files in the source, each up to a size), the Wi-Fi blob,
    `local.cmake`, or a file whose name isn't one package.sh makes. `tools/release/notes.sh` writes the curated notes: the tag's message, the
-   config schema against the previous release's, how to build each target (with the Pico SDK's
+   settings format against the previous release's, how to build each target (with the Pico SDK's
    commit), and the dependency table. Every job runs `no-image-check.py` on what it uploads as
    an artifact, before uploading.
 5. **publish:** runs `tools/release/no-image-check.py --release` again on exactly the files it
@@ -1680,8 +1694,7 @@ The target's paths are as wolfSSH
 passes them on, with `.` and `..` already removed (`wolfSSH_RealPath()`). `path`: a typed path
 as the shell's file commands take it (`path_resolve()` against the working directory, then
 `path_is_protected()`), checked against the same model, and the argument as typed, unresolved,
-which `path_is_protected()` must also keep out (#299). `hostrec`: the host key's record in
-flash, with a stand-in sealer.
+which `path_is_protected()` must also keep out (#299).
 
 Two more run wolfSSH itself. The host tests build wolfSSL and wolfSSH with the firmware's own
 settings: `tests/wolfssh_host/user_settings.h` includes `config/user_settings.h` and changes only

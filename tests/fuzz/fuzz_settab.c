@@ -55,14 +55,23 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
     }
     must(settab_check(t, &a, &tag) == SETTAB_OK, "taken, and out of bounds");
     size_t len, len2, bare;
-    must(settab_encode(t, &a, sealed, NULL, 0, more, sizeof(more), &bare), "too long");
+    must(settab_encode(t, &a, sealed, more, sizeof(more), &bare), "too long");
     must(bare <= longest[which] + (sealed ? 0 : 4 + CONFIG_CONSOLE_PW_MAX),
          "longer than the longest");
-    if (settab_encode(t, &a, sealed, in, size, list, sizeof(list), &len)) {
-        must(settab_decode(t, list, len, sealed, &b, &tag) == SETTAB_OK, "saved, and not taken");
-        must(!memcmp(&a, &b, t->size), "saved, and not the same");
-        must(settab_encode(t, &b, sealed, list, len, more, sizeof(more), &len2) && len2 == len &&
-             !memcmp(list, more, len), "a second save differs");
+    if (sealed) {
+        memcpy(list, in, size);
+        len = size;
+        if (settab_replace(t, &a, list, sizeof(list), &len)) {
+            must(settab_decode(t, list, len, true, &b, &tag) == SETTAB_OK, "saved, and not taken");
+            must(!memcmp(&a, &b, t->size), "saved, and not the same");
+            memcpy(more, list, sizeof(list));
+            len2 = len;
+            must(settab_replace(t, &b, more, sizeof(more), &len2) && len2 == len &&
+                 !memcmp(list, more, sizeof(list)), "a second save differs");
+        } else {
+            for (size_t i = 0; i < sizeof(list); i++)
+                must(list[i] == 0, "something left of a list that doesn't fit");
+        }
     }
     free(in);
     return 0;

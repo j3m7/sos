@@ -319,11 +319,9 @@ the console noticeably, and step 2 measures that.
 
 ## 8. Settings
 
-**In the feature record, one byte: start at boot** (`core/featrec.h`, tag 10). That record holds
-settings of single features, because the configuration's is nearly full: the user chose it for this
-one on 2026-12-23. It is sealed under the owner secret, so a board that isn't set up can't save the
-setting, and `httpd on` says so. When the record can't be read at boot, the server stays off and
-the log says why; `httpd` then says it doesn't know. Another feature's fields stay as they are (`featstore_change()`). `config reset` erases it. #1441 also wanted the system directory and the rules file's path
+**One byte: start at boot** (`httpd_on`), with the system's settings
+([settings-store.md](settings-store.md) §4). When they can't be read, the server stays off and
+the log says why; `httpd` then says it doesn't know. `config reset` erases it. #1441 also wanted the system directory and the rules file's path
 in flash.
 
 They are constants in `core/cardpaths.h` instead:

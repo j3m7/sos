@@ -19,6 +19,7 @@ typedef struct {
     uint64_t up_ms;                     // since the main loop started
     bool health_ok;                     // the boot's checks are done, and passed
     bool config_ok;                     // the configuration loaded
+    bool network_ok;                    // so did the network record, if there was one
     bool wifi_wanted, wifi_joined;      // a network is set up; joined
     bool ssh_wanted, ssh_listening;     // someone could log in over SSH; sshd listens
 } updtrial_state_t;
@@ -43,6 +44,7 @@ typedef enum {
 #define UPDTRIAL_HAD_CONFIG 1u          // a configuration, stored
 #define UPDTRIAL_HAD_WIFI   2u          // a network in it
 #define UPDTRIAL_HAD_SSH    4u          // someone who could log in
+#define UPDTRIAL_HAD_NETWORK 8u         // a network record that could be used: filter, tunnel
 
 typedef struct {
     updtrial_outcome_t outcome;

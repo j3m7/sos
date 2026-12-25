@@ -126,9 +126,9 @@ Who writes, and when:
 | Store | Written when | How often |
 |---|---|---|
 | History sector (`core/history_board.c`) | each boot; each time sync that sets the clock (an RTC record and its confirmation); the NTS time floor | a page or two per sync (about 1 ms); a sector erase every 240 records (up to about 400 ms); the floor at most once a day |
-| Configuration, A/B slots (`core/settings.c`) | `setup`, `wifi`, `key`, `hostname`, `timectl`, `temp cal`, `passwd`, `config reset`; trusted certificates added or removed; cron on/off; an encrypted card's first use | when someone changes something: an erase and the record |
+| Settings, two copies of three records (`core/settings.c`) | `setup`, `wifi`, `key`, `hostname`, `timectl`, `temp cal`, `passwd`, `config reset`; trusted certificates added or removed; cron on/off; an encrypted card's first use | when someone changes something: two erases and the record twice |
 | Wrong console passwords (`core/failflash.c`) | each wrong password at the console, and the clear after a right one | a page each; an erase when the sector fills |
-| SSH host key (`core/keysector.c`) | made at setup; a copy repaired at boot | rare |
+| SSH host key (`ssh/hostkey.c`, in the identity record) | made at setup | rare |
 | Root secret (`core/rootflash.c`) | first boot; `rootsecret forget` (`shell.c:1247`) | once each |
 | History sector, by hand (`history_rtc_by_hand()`) | setting the RTC by hand (`timesync.c:680`, `:692`) | when someone does it |
 | JEDEC read (`core/health_board.c:179`) | the `flash` health check | not a write. It calls `flash_safe_execute()` directly, not through `flashop_run()`, so its time isn't in `uptime`'s figures (M3 times it itself) |

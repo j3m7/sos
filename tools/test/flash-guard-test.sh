@@ -114,6 +114,11 @@ old_c=$(commit old) floor_c=$(commit floor) new_c=$(commit new)
 [[ -n $old_c && -n $floor_c && -n $new_c ]] || { echo "FAIL: the test repository" >&2; exit 1; }
 git -C "$repo" checkout -q -b side "$old_c"
 side_c=$(commit side)
+# From new, with the settings' new format, as its file says.
+git -C "$repo" checkout -q -b records "$new_c"
+mkdir -p "$repo/src/core" && echo x > "$repo/src/core/setstore.c" && git -C "$repo" add src
+records_c=$(commit records)
+git -C "$repo" checkout -q side
 git -C "$repo" -c tag.gpgsign=false tag floor-tag "$floor_c"
 export SOS_FLASH_GIT=$repo SOS_BOARD_SLOTS=$tmp/slots
 export SOS_BOARD_WHO=tester
@@ -340,6 +345,15 @@ legacy "${new_c:0:12}" >> "$tmp/legacy.bin"
 run 0 "image built from ${new_c:0:12}" "an older image naming its commit twice" "${b1[@]}" \
     -- "$tmp/legacy.bin"
 run 0 "would flash" "a board without min-image: no floor" "$C" -- "$tmp/old.bin"
+# The settings' new format: a board whose floor is from before it takes no image with it, until the
+# floor is raised to one that has it. And then none from before.
+conf "[$bench]" "name = bench" "min-image = ${floor_c:0:7}" "key = $devhash1"
+devimg "$devkey1" "${records_c:0:12}" "$tmp/records.bin"
+run 3 "can't read the settings bench has" "new settings on a board with the old" "${b1[@]}" \
+    SOS_BOARD_WHO= -- "$tmp/records.bin"
+conf "[$bench]" "name = bench" "min-image = ${records_c:0:7}" "key = $devhash1"
+run 0 "would flash" "new settings, the floor raised" "${b1[@]}" SOS_BOARD_WHO= -- "$tmp/records.bin"
+run 3 "which doesn't contain" "old settings on a board changed over" "${b1[@]}" -- "$tmp/dev1.bin"
 # The floor may be a tag; one this checkout doesn't have can't be checked.
 conf "[$bench]" "name = bench" "min-image = floor-tag" "key = $devhash1"
 run 0 "contains ${floor_c:0:12}" "min-image as a tag" "${b1[@]}" SOS_BOARD_WHO= -- "$tmp/dev1.bin"

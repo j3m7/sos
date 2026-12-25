@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// Rewriting one flash sector that holds a record (core/settings.c, core/featstore.c).
+// Rewriting one flash sector that holds a record (core/settings.c).
 
 #ifndef SOS_FLASHSLOT_H
 #define SOS_FLASHSLOT_H

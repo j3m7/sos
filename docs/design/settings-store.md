@@ -1,6 +1,7 @@
 # Settings storage: design note
 
-Status: decided by the user on 2026-12-24 (§8), nothing built yet. The steps are in §7.
+Status: decided by the user on 2026-12-24 (§8). Steps 1 to 4 of §7 are written; the boards are
+provisioned again when the user says so.
 
 The user allows a break of the stored format and prefers a clean store to compatibility while only
 development boards exist. This note replaces the storage part of
@@ -95,6 +96,19 @@ few that change rarely, and nothing planned needs more than 4 KB.
 The build fails if less than 512 bytes would be left in a record at its longest, for what newer
 firmware adds.
 
+**Where they are:** in the six sectors that hold today's settings and host key, counted from the end
+of flash (`SETREC_SECTOR_FROM_END` in `src/core/setrecords.h`). Final, as the format is.
+
+| Sector from the end | Holds |
+|---|---|
+| 1, 2, 3 | copy 1 of network, system, identity |
+| 4, 5, 6 | the root secret, the count of wrong passwords, the reset history: as today |
+| 7, 8, 9 | copy 2 of network, system, identity |
+
+- The two copies of a record are far apart, so no erase that goes a sector too far takes both.
+- An RP2350 A2 that is flashed with a `.uf2` erases the last sector of a 16 MB flash (RP2350-E10):
+  that is one copy of the network record, and the boot writes it again from the other.
+
 **Changes that touch two records.** Each is made so that a power cut in between does no harm:
 
 | Change | Order | After a cut in between |
@@ -108,10 +122,10 @@ All else is one save: a user goes together with their keys and group memberships
 and routes change together.
 
 **Provisioning over USB:** the tool erases all six sectors and writes one unsealed system record, as
-copy 1. At boot an open board that finds one makes a new identity, seals the settings into the
-*other* copy first, and only then writes over the unsealed one. Until that is done the unsealed
-record counts before all others, and is never copied. A console-only board ignores it, as today, but
-its settings are gone by then: provisioning wipes one.
+copy 1, in one load (`tools/host/mkconfig.c`). At boot an open board that finds one makes a new
+identity, seals the settings into the *other* copy first, and only then writes over the unsealed
+one. Until that is done the unsealed record counts before all others, and is never copied. A
+console-only board ignores it, as today, but its settings are gone by then: provisioning wipes one.
 
 ## 5. How a record is stored
 
@@ -170,7 +184,7 @@ The boot then writes the bad or older copy again from the good one. So:
 |---|---|---|---|
 | **identity** | a new board | no settings, and no sealed data opens. Like a new board it has no password: whoever is at the console can set it up as a new owner | the same, but `setup` refuses: only newer firmware or `config reset` ends it |
 | **system** | not set up | not set up; `setup` replaces it, cards still open | not set up |
-| **network** | the defaults | **closed**: no filter opening, no routes, no tunnel, until `fw reset` or `route reset` at the console | **closed**, until newer firmware or `config reset` |
+| **network** | the defaults | **closed**: no filter opening, no routes, no tunnel, until root's `fw reset` or `route reset`. (Until the filter's rules are saved, in step 5, that is: no tunnel) | **closed**, until newer firmware or `config reset` |
 
 - **Newer** is a higher format number in the header, whether the record opens or not, and whatever
   opens but which this firmware can't take exactly: an unknown field, a longer list, a value out of
@@ -184,7 +198,7 @@ The boot then writes the bad or older copy again from the good one. So:
   in every build, bounds only ever widen, and retired field numbers stay in the table. What depends
   on the board, such as a pin that is taken, is checked where it is used.
 - **A whole record that doesn't open** is damaged. If it **couldn't be tried** (no memory, a failed
-  health check), the network stays closed, the console stays locked and the board tries again:
+  health check), the network stays closed, the console stays locked and the next start tries again:
   nothing is erased, repaired or offered for reset.
 - **A boot erases nothing just because it can't use it.** What an earlier owner left is erased only
   right before a new identity is made, whatever makes it, and never the unsealed record.
@@ -245,7 +259,7 @@ converter would keep all the old readers and their tests, for three boards.
 | scheduled tasks | switched off by `sd adopt`: switch them on again |
 | SSH host key | new: each computer refuses to connect until its old line is removed (`ssh-keygen -R`) |
 | WireGuard (dev-1, dev-3) | set up again, and the peer needs the new public key |
-| mail accounts | add them again, their passwords no longer open. The mail stays |
+| mail accounts, `irc setup` | type their passwords again: `mail add`, `irc setup`. The mail stays |
 | **an encrypted card** | the board can't open it any more. A PC still can, with the key shown when it was formatted. **Without that key, copy off what is wanted first.** Formatting it is the user's to do. `sd info` tells: on 2026-12-24 dev-3's was encrypted, dev-1's plain, dev-2 had none. A plain card's files stay readable |
 
 - **Not by an update over the network:** the new firmware would find no settings, count as not well,
