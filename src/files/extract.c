@@ -111,6 +111,16 @@ void extract_skip(shell_t *sh, extract_t *x, const char *name, const char *why) 
     x->skipped++;
 }
 
+#define STR_(n) #n
+#define STR(n) STR_(n)
+
+const char *extract_too_deep(const char *path, bool dir) {
+    unsigned n = dir && *path;
+    for (; *path; path++)
+        n += *path == '/';
+    return n > EXTRACT_DEPTH_MAX ? "more than " STR(EXTRACT_DEPTH_MAX) " directories deep" : NULL;
+}
+
 // --- paths created in this run ---------------------------------------------------------------
 // 64-bit hashes, keyed with a key drawn for each run (core/siphash.h): the paths come from the
 // archive. Two different paths with the same hash would make an existing file look like one this
@@ -310,9 +320,21 @@ typedef enum {
     PARENTS_SKIPPED,                // said why
 } parents_t;
 
+// Whether the directory that `path` is in was made by this run. `path` is as it was afterwards.
+static bool parent_made(const extract_t *x, char *path) {
+    char *slash = strrchr(path, '/');
+    if (!slash || slash == path)
+        return false;
+    *slash = '\0';
+    bool made = seen_has(x, path);
+    *slash = '/';
+    return made;
+}
+
 // The directories above x->dest, created where missing: at most one of them asked of the card a
-// call, from x->parent_at on. A name may have about 120, and each question walks its path from the
-// root, so all of them in one piece of work would hold the main loop for many seconds.
+// call, from x->parent_at on. A name may have EXTRACT_DEPTH_MAX, and each question walks its path
+// from the root, so all of them in one piece of work would hold the main loop for seconds. In a
+// directory this run made nothing is expected, so there the next is made without asking first.
 static parents_t make_parents(shell_t *sh, extract_t *x, const char *name) {
     const fs_cred_t *who = files_cred(sh);
     char dir[EXTRACT_PATH_LEN];
@@ -334,21 +356,26 @@ static parents_t make_parents(shell_t *sh, extract_t *x, const char *name) {
             *p = save;
             continue;
         }
-        uint8_t kind;
-        fs_err_t err = extract_kind_at(who, dir, &kind);
-        if (err == FS_OK && kind != FS_KIND_DIR) {
-            extract_skip(sh, x, name, "a file is in the way of its directory");
-            return PARENTS_SKIPPED;
-        }
+        uint8_t kind = FS_KIND_OTHER;
+        bool made = parent_made(x, dir);
+        fs_err_t err = made ? FS_NOENT : extract_kind_at(who, dir, &kind);
         if (err != FS_OK) {
             files_note_change(sh, dir);
             err = fs_mkdir(who, dir);
-            if (err != FS_OK) {
+            if (err == FS_OK) {
+                seen_add(sh, x, dir);
+                x->dirs++;
+                return PARENTS_MORE;
+            }
+            // Someone else's since, or this run's from when it could remember no more names.
+            if (!made || err != FS_EXIST || extract_kind_at(who, dir, &kind) != FS_OK) {
                 extract_skip(sh, x, name, fs_strerror(err));
                 return PARENTS_SKIPPED;
             }
-            seen_add(sh, x, dir);
-            x->dirs++;
+        }
+        if (kind != FS_KIND_DIR) {
+            extract_skip(sh, x, name, "a file is in the way of its directory");
+            return PARENTS_SKIPPED;
         }
         return PARENTS_MORE;
     }
@@ -398,17 +425,6 @@ static way_t in_the_way(shell_t *sh, extract_t *x) {
     return WAY_REPLACE;
 }
 
-// Whether x->dest's directory was made by this run.
-static bool parent_made(extract_t *x) {
-    char *slash = strrchr(x->dest, '/');
-    if (!slash || slash == x->dest)
-        return false;
-    *slash = '\0';
-    bool made = seen_has(x, x->dest);
-    *slash = '/';
-    return made;
-}
-
 void extract_entry(shell_t *sh, extract_t *x) {
     const extract_entry_t *e = &x->entry;
     const char *name = e->name;
@@ -442,6 +458,12 @@ void extract_entry(shell_t *sh, extract_t *x) {
     if (!path_resolve("/", x->dest, norm, sizeof(x->work)) || strcmp(norm, x->dest) ||
         (tlen > 1 && (strncmp(norm, x->target, tlen) || norm[tlen] != '/'))) {
         extract_skip(sh, x, name, "unsafe path");
+        return;
+    }
+    why = extract_too_deep(x->dest + 1, dir);
+    if (why) {
+        extract_skip(sh, x, name, why);
+        x->too_deep = true;
         return;
     }
     if (!strcmp(x->dest, x->arc) || !strcmp(x->part, x->arc)) {
@@ -492,7 +514,7 @@ void extract_entry_more(shell_t *sh, extract_t *x) {
             say(sh, x, x->rel, "directory");
         return;
     }
-    if ((seen_has(x, x->dest) || !parent_made(x)) && in_the_way(sh, x) == WAY_SKIP)
+    if ((seen_has(x, x->dest) || !parent_made(x, x->dest)) && in_the_way(sh, x) == WAY_SKIP)
         return;
     // FS_O_EXCL: never someone's .part (#556). Private until its mode is set, at its end.
     fs_err_t err = fs_open(&x->out, who, x->part,

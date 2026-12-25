@@ -132,6 +132,7 @@ A rule can cut off the very session that set it. So, as on routers:
 - Every change that would refuse the session's own address and interface is on trial and isn't
   saved. `fw keep` is only taken from a session that began after the change, or from the console.
 - While a change is on trial, other changes to the rules are refused: saving one would save them all.
+  So are changes to the routes, and the other way round (routing.md §7): there is one trial.
 - When the time is up, or at a reboot, the last saved rules apply.
 - The USB console is never filtered.
 

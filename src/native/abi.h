@@ -35,6 +35,8 @@ enum {
     SOS_CALL_OPENDIR = 20,              // path: the directory's number
     SOS_CALL_READDIR = 21,              // directory, to, bytes: how many, 0 at the end
     SOS_CALL_CLOSEDIR = 22,             // directory
+    // The program itself.
+    SOS_CALL_EXIT = 30,                 // status: its low 8 bits. Doesn't return
 };
 
 #define SOS_FD_FIRST 3

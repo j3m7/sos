@@ -1,9 +1,9 @@
 # Routing: design note
 
 Status (2026-12-24): the design is agreed with the user (§8) and was reviewed against the code. The
-table (`src/net/route.c`) and lwIP's hooks around it (`src/net/route_out.c`) are built, phases 1 and 2
-of §9. There is no way to set a route yet, so the board sends as before. It is a general part of the
-network code, not one of the WireGuard tunnel's ([wireguard.md](wireguard.md)). Its companion is the
+table (`src/net/route.c`), lwIP's hooks around it (`src/net/route_out.c`) and the `route` command with
+saved routes (`src/net/route_cmd.c`) are built, phases 1 to 3 of §9. Routes into the tunnel can't be
+made yet, and §5 and §6 are still to come. It is a general part of the network code, not one of the WireGuard tunnel's ([wireguard.md](wireguard.md)). Its companion is the
 filter for incoming traffic, [firewall.md](firewall.md).
 
 ## 1. What it is for
@@ -154,11 +154,20 @@ tunnel needs in order to start can't depend on lwIP's servers, which may be in t
 
 - **A change that would cut off the session that made it is on trial**, as for the filter's rules
   (firewall.md §5): 60 s, then back, unless `route keep` comes from a new session or the console.
+  It is one trial for both (`src/net/net_trial.c`): while a route is on trial, `fw` takes no change
+  either. A change cuts off if a packet from the session's address would be dropped on its interface
+  (below), or if the answers would take another gateway than now, as nobody knows whether that one
+  works. For a session through the tunnel the same is asked of the way to its peer.
+- From a session through the tunnel the default route can't be changed. After a restart the tunnel
+  waits for the time servers, which until phase 4 are reached by the table: a trial wouldn't show
+  that they no longer are. A route to those servers alone isn't noticed.
+- Until phase 5 `route add` refuses `wg`. A saved route to it, as later firmware may leave, counts.
 - **Loaded before Wi-Fi starts**, from the network record. Until then nothing has a route.
 - **If the saved settings can't be read**, for whatever reason, there is no default route: traffic
   meant for a tunnel must not go over Wi-Fi. SSH from the LAN isn't affected by that, but the filter
   is closed then too (firewall.md §4, which also says how it ends).
-- `config reset` erases them, and the ones in use.
+- `config reset` erases them, and the ones in use. After damage `fw reset` replaces the whole record,
+  the routes too, and the default route is back without a restart.
 
 **WireGuard** gets a list of the addresses its peer may send from, like `AllowedIPs`: up to 4
 prefixes besides the tunnel's subnet. Packets from others are dropped, and a route to `wg` outside

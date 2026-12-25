@@ -1,8 +1,8 @@
 # Native programs on core 1, up to a C compiler that compiles itself: design note
 
 Status (2026-12-24): phases 0 to 2 of §9 are done: the compiler was measured on a PC, and the box (§4)
-held in its test on a board, in test builds only. **Phase 3 is designed in §12 and not built.** The
-note covers the work between the firmware and the user's goal: compiled programs as a kind of core 1
+held in its test on a board, in test builds only. **Phase 3 (§12) is under way:** programs load,
+run, print and exit (§12.7), in builds with `NATIVE` on; files and standard input come next. The note covers the work between the firmware and the user's goal: compiled programs as a kind of core 1
 task, and in the end a C compiler on the board that compiles itself. It builds on
 [lua-arena.md](lua-arena.md) (its §13 lists what the two share) and takes the place
 [groups.md](groups.md) §5 kept for a `native` runtime. §10 has the
@@ -412,9 +412,10 @@ the architecture section, the tables, then code, PLT, constants, data and the ta
 GOT). `.bss` lies between data and GOT and isn't in the file. Code finds its data through r9, which holds
 **the GOT's address**.
 
-**The runner reads the header and the first 12 bytes of the architecture section, nothing else.** From
-them, the file's size and the arena's it works out the layout, in one pure function. That is where a
-hostile file meets privileged code, so it is small and has a fuzzer from its first PR.
+**Core 0 reads the header and the first 12 bytes of the architecture section** when the program is
+started, and from them, the file's size and the arena's it works out the layout, in one pure function: the
+program's MPU table follows from it. That is where a hostile file meets privileged code, so it is small and
+has a fuzzer from its first PR.
 
 | Region | Contents |
 |---|---|
@@ -470,8 +471,12 @@ would. It checks its bounds all the same, to say "damaged" and not "fault".
   can't be reached from the box. The build checks that its object refers to nothing else.
 - **Nothing needs §6's "seal"**: the code is read-only and executable from the program's first instruction.
 
-**Reading goes through core 0** in pieces of 4 KB from one open file, opened with the starter's credential
-and `FS_O_READ | FS_O_EXEC` (permissions.md §4). The whole arena is cleared before the first piece.
+**Core 0 loads the file** from one handle, opened at the start as the user the program runs as, with
+`FS_O_READ | FS_O_EXEC` (permissions.md §4). Core 1 clears the data region first and waits; core 0 then
+clears the code region, which core 1 can't write any more, not even privileged, puts the rest of the file
+straight where it goes, 4 KB per pass of its loop, with the routine and the arguments, and tells core 1 to
+go on. Core 1 is the task's from the start, so nothing else can take it or its memory
+meanwhile, and a stop works as at any other time.
 
 **Checked with real files** (2026-12-24): four programs of the repository `sos-native`, at `-O0` and
 `-O2`. Each fix-up gives the address the linker had written, moved with its section. The compiler has to
@@ -562,7 +567,9 @@ way to a DMA channel, so what was checked stays as it was.
   unbroken wait up to 60 s, and an idle prompt any time. Before it goes back into the program, the
   runner says it waits no more. One that makes no call is cut off after 1 s. The kind is boxed with a
   patience of 1 s and never says it made progress, so the runner's one way of cutting a task off does
-  it, with its check that no lock is held; `core1 box`'s direct reset isn't used.
+  it, with its check that no lock is held; `core1 box`'s direct reset isn't used. The prompt is
+  back at once, so for that second another start is refused as "still stopping".
+- **A dropped connection** leaves the program running with its shell, as any job (ssh-detach.md).
 - **Who may stop and see it:** its starter and root, as for scripts. `user del` stops the user's program,
   as it stops their script. A program started with `&` is a job of its session and ends with it.
 - **Without a stop** a program may run for as long as it likes, and the `core1` health check doesn't warn.
@@ -593,11 +600,21 @@ Each PR has a review of its own, PRs 1 to 4 with an eye on security. Phase 3 is 
 reads and writes files runs from the shell, every hostile one ends only itself, and the measurements are
 in this note.
 
-### 12.7 Not verified
+### 12.7 The first run
 
-- That a file laid out and fixed up by §12.1 runs: seen on the host only as addresses.
+2026-12-24, on a Pico Plus 2 W at 218 MHz, with the programs of `sos-native`. The four that behave (output,
+arguments, tables of addresses, doubles) gave what they should; `time` showed 0.22 s for the smallest, 0.19 s
+of it on core 1 (clearing 2 MB takes about that long by phase 2's figure). None of the hostile ones did more than end itself: reads and
+writes outside its memory, a write to its code, code in its data and an endless recursion were stopped by the
+processor; `write` from memory it doesn't own was refused; it found nothing of the program before it; Ctrl-C
+ended an endless loop and endless output. The `core1` check passed beside a program that computed for 36 s.
+Nothing was reset.
+
+### 12.8 Not verified
+
 - What the compiler gets wrong before the loader sees it: constants aligned to more than 8 bytes may not
   be, and a pointer to before the first object of the data becomes one into the code. An alignment over
-  4096 and a pointer to the linker's `_end` are refused as damage.
+  4096 and a pointer to the linker's `_end` are refused as damage. A global variable of the program's own
+  that is called `end` gets the linker's address too, and is refused: to be fixed in the compiler.
 - That 10 open files are enough for the compiler was counted on the PC (§5).
 - Whether the library copes with files that are locked while open (§12.3): PR 4 shows it.

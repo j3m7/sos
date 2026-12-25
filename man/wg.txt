@@ -91,4 +91,4 @@ NOTES
     peer the new public key.
 
 SEE ALSO
-    net, wifi, timectl, ssh, key
+    net, wifi, timectl, ssh, key, route

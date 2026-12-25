@@ -421,7 +421,47 @@ TEST(as_saved) {
     CHECK(!route_load(&u, b, sizeof(b)));
 }
 
-TEST_MAIN(RUN(as_today); RUN(special_addresses); RUN(the_longest_wins); RUN(lost_not_leaked);
+// What `route` asks before a change: does somebody who came in by this way still get in, and is the
+// answer sent as before?
+TEST(keeps_the_way) {
+    route_table_t now = {.net = {[FW_WIFI] = {.up = true, .address = 0x0a000001, .prefix = 24,
+                                              .gateway = 0x0a0000fe}}}, then = now;
+    route_t r;
+    CHECK(route_keeps(&now, &then, FW_WIFI, 0x09090909) && route_keeps(&now, &then, FW_WIFI, 0x0a000009));
+    CHECK(!route_parse(&r, "9.0.0.0/8 10.0.0.2") && route_put(&then, &r));
+    CHECK(!route_keeps(&now, &then, FW_WIFI, 0x09090909) && route_keeps(&now, &then, FW_WIFI, 0x08080808));
+    CHECK(!route_keeps(&then, &now, FW_WIFI, 0x09090909));
+    then = now;
+    CHECK(!route_parse(&r, "10.0.0.9 unreachable") && route_put(&then, &r));
+    CHECK(!route_keeps(&now, &then, FW_WIFI, 0x0a000009) && route_keeps(&now, &then, FW_WIFI, 0x0a000008));
+}
+
+TEST(state_of_a_static_one) {
+    static const struct {
+        const char *route;
+        route_state_t state, no_gateway;
+    } t[] = {{"172.16.0.0/12 10.0.0.2", ROUTE_OK, ROUTE_OK},
+             {"172.16.0.0/12 10.0.0.1", ROUTE_NO_GATEWAY, ROUTE_NO_GATEWAY},        // our own address
+             {"172.16.0.0/12 192.168.1.2", ROUTE_NO_GATEWAY, ROUTE_NO_GATEWAY},
+             {"default wifi", ROUTE_OK, ROUTE_NO_GATEWAY},
+             {"10.0.0.0/8 wifi", ROUTE_OK, ROUTE_NO_GATEWAY},
+             {"10.0.0.128/25 wifi", ROUTE_OK, ROUTE_OK},
+             {"10.0.0.0/8 unreachable", ROUTE_REFUSED, ROUTE_REFUSED},
+             {"10.0.0.0/8 wg", ROUTE_DOWN, ROUTE_DOWN}};
+    for (unsigned i = 0; i < sizeof(t) / sizeof(t[0]); i++) {
+        route_table_t x = {.net = {[FW_WIFI] = {.up = true, .address = 0x0a000001, .prefix = 24,
+                                                .gateway = 0x0a0000fe}}};
+        route_t r;
+        CHECK(!route_parse(&r, t[i].route) && route_put(&x, &r));
+        CHECK_EQ(route_fixed_state(&x, 0), t[i].state);
+        x.net[FW_WIFI].gateway = 0;
+        CHECK_EQ(route_fixed_state(&x, 0), t[i].no_gateway);
+        x.net[FW_WIFI].up = false;
+        CHECK_EQ(route_fixed_state(&x, 0), t[i].state == ROUTE_REFUSED ? ROUTE_REFUSED : ROUTE_DOWN);
+    }
+}
+
+TEST_MAIN(RUN(keeps_the_way); RUN(state_of_a_static_one); RUN(as_today); RUN(special_addresses); RUN(the_longest_wins); RUN(lost_not_leaked);
           RUN(by_the_interfaces_own_gateway); RUN(a_subnet_cant_take_the_internet);
           RUN(unread_has_no_default); RUN(gateway_of_an_interface); RUN(where_a_packet_may_come_in);
           RUN(our_addresses); RUN(put_and_take); RUN(as_text); RUN(as_saved);)

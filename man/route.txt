@@ -1,0 +1,88 @@
+NAME
+    route - which way packets leave the board
+
+SYNOPSIS
+    route
+    route get <address>
+    route add <where> <gateway>|wifi|unreachable  (root)
+    route del <where>                           (root)
+    route keep | reset                          (root)
+
+DESCRIPTION
+    Decides where the board sends what is for another address: straight to it
+    on the Wi-Fi network, or to a router. As delivered there is nothing to
+    set: the network's DHCP server names the router for everything else.
+
+    'route' alone shows the routes, and which of them can't be used now:
+        connected   an interface's own network
+        dhcp        the network's router, or the one 'net ip' was given
+        static      root's own, made with 'route add'
+
+    'route get' says which way an address goes, and for which route:
+
+        route get 1.1.1.1
+
+    Every change is saved at once and holds after a restart, but for one that is
+    on trial (see below). There is room for 8 static routes.
+
+ROUTES
+    A route says where to, and which way. Where to is a network, one address,
+    or 'default', which is everything no other route has:
+
+        route add 172.16.0.0/12 192.168.1.2     through another router
+        route add 203.0.113.7 unreachable       nothing goes there
+        route add default 192.168.1.2           another way to the internet
+
+    <gateway>       the address of a router on the Wi-Fi network
+    wifi            the network's own router
+    unreachable     a new connection to there fails at once
+
+    The longest prefix wins: a route to 10.1.0.0/16 comes before one to
+    10.0.0.0/8. A static route comes before others of the same length. A second
+    one to the same place replaces the first.
+
+    A new connection to what a static route covers never goes another way. On
+    a Wi-Fi network that doesn't have the route's gateway, or without Wi-Fi, it
+    fails, and 'route' says so.
+
+    A Wi-Fi network can claim any addresses as its own. One that claims others
+    than private ones doesn't get those that a static route sends elsewhere.
+
+    Packets that come in from where a static route leads another way are
+    dropped, so 'unreachable' also keeps those addresses out. The default route
+    and those of /1 don't do that.
+
+NOT LOCKING YOURSELF OUT
+    A change that would keep out a session like your own, or send its answers
+    another way, is on trial for 60 seconds. Log in again, in another window,
+    and type 'route keep' there. If you can't get in, wait: the change goes back
+    by itself. Until then no other change is taken, by 'fw' neither.
+
+    A change on trial isn't saved until it is kept: a restart ends it too. On
+    the USB console a change is never on trial.
+
+    From a session through the tunnel the default route can't be changed or
+    kept, nor can a route of /1: after a restart the board needs the time
+    servers before it can make a tunnel.
+    A route that cuts off the time or name servers does the same harm.
+
+NOTES
+    Connections there are keep their address and interface. A new gateway counts
+    for them too. One to a place that is now unreachable hears nothing more and
+    ends when it gives up, unless the route is the default or one of /1.
+
+    If the saved network settings can't be read there is no default route, and
+    'route' says why. 'fw' then keeps everybody out as well: see its page for
+    the way back.
+
+    Changes are typed at the prompt. In a script, a pipe, 'watch' or 'cron'
+    they are refused; 'route' and 'route get' work there.
+
+    Routes into the WireGuard tunnel can't be made yet: only its own network
+    goes there.
+
+    While new firmware is on trial ('update') no change is taken, as nothing can
+    be saved then.
+
+SEE ALSO
+    net, wifi, wg, fw, ping

@@ -16,6 +16,9 @@
 
 #define HTTPD_PATH_MAX 255              // the decoded path, below the directory it starts from
 
+// The most directories a path may have below that one (httpd_file_find() looks at each on its own).
+#define HTTPD_DEPTH_MAX 32
+
 typedef struct {
     // "/~<user>/...": the name as given, which may be no user's. Empty: the system directory.
     char user[CONFIG_USER_NAME_MAX + 1];

@@ -11,6 +11,7 @@ opens src/script/script_held.c:script_held_read_id | FS_O_EXEC | the Lua script'
 opens src/script/script_host.c:may_run | FS_O_EXEC | `lua <file>` refused before the job starts, in the starter's words (the reads that follow test again)
 opens src/cron/cron_file.c:cron_port_may_run | FS_O_EXEC | `cron add` refuses a script that couldn't run, as the runner (nobody until the runner is per user, §8.1); the run's own open is the test that counts
 opens src/files/byname_fs.c:may_exec | FS_O_EXEC | `which`, Tab and `help` ask only whether the caller may run a file found by name, as `lua` and `sh` will at the real start: nothing runs from this open
+opens src/native/run_host.c:start | FS_O_EXEC | `native <file>`: the one open of the program's file, as the user it runs as; every piece of it is read from this handle
 site src/files/script_fs.c:run_sh | the `sh` command: the script's text is read by script_read_at() (an "opens" entry above), at each line
 site src/lua/lua_core1.c:load_script | the script is read by script_held_read_id() with `run` (an "opens" entry above), or is the command line's -e text: no file
 site src/lua/lua_core1.c:searcher_sd | a module `require`d is read, not run as a file: it needs read only (§4), through script_held_read_id() without `run`

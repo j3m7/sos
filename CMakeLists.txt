@@ -417,7 +417,10 @@ set(SOS_SOURCES
     src/net/fw_in.c
     src/net/fw_live.c
     src/net/prefix.c
+    src/net/net_change.c
+    src/net/net_trial.c
     src/net/route.c
+    src/net/route_cmd.c
     src/net/route_out.c
     src/net/rxpool.c
     src/net/net_check.c
@@ -575,6 +578,7 @@ set(SOS_SOURCES_LUA
     src/script/script_health.c
     src/script/script_health_table.c
     src/script/script_info.c
+    src/script/script_core1.c
     src/lua/lua_info.c
     src/lua/lua_input.c
     src/lua/lua_screen.c
@@ -671,6 +675,20 @@ set(SOS_SOURCES_IRC
     src/irc/irc_session.c
     src/irc/irc_view.c
 )
+# NATIVE: programs compiled from C (docs/design/native.md §12).
+set(SOS_SOURCES_NATIVE
+    src/native/box_check.c
+    src/native/box_chip.c
+    src/native/box_switch.c
+    src/native/load.c
+    src/native/load_fix.c
+    src/native/run_call.c
+    src/native/run_core1.c
+    src/native/run_host.c
+)
+if (NOT SOS_FEATURE_LUA)
+    list(APPEND SOS_SOURCES_NATIVE src/script/script_rights.c)
+endif()
 if (SOS_HAVE_FILES)                             # its settings are a file
     list(APPEND SOS_SOURCES_IRC src/irc/irc_secret.c src/irc/irc_setup.c src/irc/irc_store.c)
 endif()
@@ -1072,8 +1090,11 @@ if (SOS_TEST_COMMANDS)
     # `core1 box`: small unprivileged programs on core 1, and ways out of the box (docs/design/native.md
     # §9, phase 2). Only the Plus 2 W has the memory protection it needs.
     if (PICO_BOARD STREQUAL "pimoroni_pico_plus2_w_rp2350")
-        set(BOX_SOURCES src/native/box.c src/native/box_check.c src/native/box_progs.c
-            src/native/box_switch.c)
+        set(BOX_SOURCES src/native/box.c src/native/box_progs.c)
+        if (NOT SOS_FEATURE_NATIVE)
+            list(APPEND BOX_SOURCES src/native/box_check.c src/native/box_chip.c
+                src/native/box_switch.c)
+        endif()
         target_sources(sos PRIVATE ${BOX_SOURCES})
         set_source_files_properties(${BOX_SOURCES} PROPERTIES COMPILE_OPTIONS
             "${SOS_FIRMWARE_WARNINGS}")

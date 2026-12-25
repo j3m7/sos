@@ -59,7 +59,8 @@ Releases are listed on the [releases page](https://github.com/j3m7/sos/releases)
   - a WireGuard tunnel to your server or router (`wg`), to reach the board from elsewhere without
     opening a port;
   - a filter for incoming traffic (`fw`), by service, port, sender and interface. As delivered it
-    lets everything in.
+    lets everything in;
+  - routes of its own (`route`): through another router, or nowhere.
 - **Web server:** `httpd` serves pages from users' `~/public_html` and root's `/var/www`, over
   plain HTTP and to anyone on the network. It is off until root turns it on.
 - **E-mail:** IMAP and SMTP accounts over TLS, each owned by one user. You can:

@@ -385,7 +385,8 @@ SENDING
                        it, and the draft is kept;
       may have been sent  the message went out but the server's answer
                        didn't come: look in Sent before sending again (the
-                       draft is kept, and 'mail drafts' marks it).
+                       draft is kept, 'mail drafts' marks it, and the
+                       next 'mail send' of it says so before it asks).
     Ctrl-C stops a send up to its last line: then it isn't sent. A send
     stops the same way (not sent) when the server takes more than 10
     minutes to read the message, and so does the copy to Sent below. Gmail
