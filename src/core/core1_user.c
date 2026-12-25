@@ -76,8 +76,7 @@ void core1_user_sleep(uint64_t until_us) {
 
 // Where the entry returns to.
 static void __attribute__((naked, noreturn, no_instrument_function)) leave(void) {
-    __asm volatile("movs r0, #%c[end]\n"
-                   "mov r12, r0\n"
+    __asm volatile("mov r12, #%c[end]\n"
                    "svc #0\n"
                    "b .\n"
                    : : [end] "i"(CALL_END));
