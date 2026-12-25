@@ -672,6 +672,8 @@ set(SOS_SOURCES_HTTPD
     src/httpd/httpd_conn.c
     src/httpd/httpd_file.c
     src/httpd/httpd_host.c
+    src/httpd/httpd_list.c
+    src/httpd/httpd_page.c
     src/httpd/httpd_path.c
     src/httpd/httpd_rules.c
     src/httpd/httpd_tcp.c

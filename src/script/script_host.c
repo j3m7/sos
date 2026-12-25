@@ -1562,7 +1562,12 @@ static bool serve_input(shell_t *sh) {
     }
     snprintf(input_prompt, sizeof(input_prompt), "%.*s", SCRIPT_INPUT_PROMPT_MAX, req_text());
     input_asked = true;
+    bool here = script_ans.arg == 1, person = shell_has_terminal(sh) || shell_in_background(sh);
+    if (here && !person)
+        input_prompt[0] = '\0';
     shell_ask_eof(sh, input_prompt, input_answer, NULL);
+    if (here && (input_prompt[0] || !person))
+        shell_ask_here(sh);             // io.read(): its text is on the screen
     return true;
 }
 

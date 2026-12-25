@@ -24,6 +24,7 @@
 typedef struct {
     uint8_t connections;                // served at once
     bool gzip;                          // <file>.gz for clients that take it
+    bool listings;                      // a directory without an index.html shows what is in it
     uint8_t types, headers, hosts;      // how many of each
     char userdir[HTTPD_USERDIR_MAX + 1];
     // Where their text is in text[], each ended by a NUL.

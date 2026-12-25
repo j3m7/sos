@@ -174,6 +174,8 @@ script_result_t script_mail_move_to(const char *path, uint32_t uidvalidity, uint
 script_result_t script_stdin(uint32_t most, const uint8_t **data, uint32_t *len);     // *len 0: the end
 // *line NULL: the end of input. The prompt is shorter than SCRIPT_REQ_DATA.
 script_result_t script_ask(const char *prompt, const char **line, size_t *len);
+// The same, the prompt being what the script printed last, if that has not ended its line.
+script_result_t script_ask_here(const char **line, size_t *len);
 script_result_t script_screen_open(int *rows, int *cols);
 script_result_t script_screen_draw(const void *data, size_t len);      // at most SCRIPT_SCREEN_DATA
 script_result_t script_screen_key(uint32_t ms, uint32_t *keys, int *n, int *rows, int *cols);

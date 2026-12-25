@@ -45,11 +45,12 @@ static void status(shell_t *sh) {
         [HTTPD_FROM_NOTHING_YET] = "the defaults, until the card can be read",
     };
     shell_printf(sh, "rules: %s\n", from[s.rules]);
+    shell_printf(sh, "directory listings: %s\n", httpd_rules()->listings ? "on" : "off");
     shell_printf(sh, "requests: %lu (%lu sent, %lu redirected, %lu refused, %lu unavailable)\n",
                  (unsigned long)s.since.requests, (unsigned long)s.since.ok,
                  (unsigned long)s.since.redirected, (unsigned long)s.since.refused,
                  (unsigned long)s.since.unavailable);
-    shell_printf(sh, "sent: %llu bytes of files\n", (unsigned long long)s.since.bytes);
+    shell_printf(sh, "sent: %llu bytes of files and listings\n", (unsigned long long)s.since.bytes);
     shell_printf(sh, "connections cut short: %lu, turned away: %lu\n",
                  (unsigned long)s.since.cut, (unsigned long)s.turned_away);
 }
@@ -76,6 +77,7 @@ static bool check_step(shell_t *sh, void *arg, bool cancel) {
         shell_job_ready(sh);
         return true;
     }
+    httpd_file_close(&c->f);            // the list, if it is one
     if (cancel) {
         check_end(c);
         return false;
@@ -94,6 +96,9 @@ static bool check_step(shell_t *sh, void *arg, bool cancel) {
         shell_printf(sh, "redirected: %s is a directory, the browser asks again with a '/'\n",
                      f->path);
         break;
+    case HTTPD_FILE_LIST:
+        shell_printf(sh, "listed: %s has no " HTTPD_INDEX "\n", f->path);
+        break;
     case HTTPD_FILE_BUSY:
         shell_printf(sh, "not now: %s: %s\n", f->path, f->why);
         shell_job_failed(sh);
@@ -101,6 +106,8 @@ static bool check_step(shell_t *sh, void *arg, bool cancel) {
     default:
         shell_printf(sh, "not served: %s%s%s\n", f->path, f->path[0] ? ": " : "",
                      f->why ? f->why : "no");
+        if (f->absent && !conf->listings)
+            shell_printf(sh, "(directory listings are off: man httpd)\n");
         shell_job_failed(sh);
         break;
     }
@@ -116,6 +123,8 @@ static void check(shell_t *sh, const char *target) {
         return;
     }
     c->f.step = 0;
+    c->f.open = false;
+    c->f.list = NULL;
     c->conf = NULL;
     int st = httpd_path_parse(target, &c->p);
     // Why something isn't served tells what is there, so a user asks about their own only.

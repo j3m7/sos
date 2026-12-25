@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// io.open: files a Lua script keeps open, on core 1. There is no more of Lua's `io` than that. The calls are
+// Lua's `io`, on core 1, without popen and tmpfile: files a script keeps open, and its input and output. The
+// input is what is piped into it, or else lines the person at its shell types. io.stderr goes where io.stdout
+// does. The calls for files are
 // script_call()'s (script/script_core1.h): core 0 checks the rights at each and closes what is left.
 //
 // A handle has a buffer in the script's memory. One the script lost hold of is only marked by its finaliser,

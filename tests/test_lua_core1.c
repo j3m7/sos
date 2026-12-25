@@ -167,6 +167,14 @@ static const struct {
                                     "print(sos.exists('small'))"}},
     {"stdin", {.code = TRY "try(1, sos.stdin.read) try(2, sos.stdin.read, 5) try(3, sos.stdin.read, 0) "
                            "try(4, function() local n = 0 for l in sos.stdin.lines() do n = n + #l end return n end)"}},
+    {"io-streams", {.code = TRY "io.write('name', '? ') try(1, io.read) io.write('again? ') try(2, io.read, 'L', 'n') try(3, io.read, 3) "
+                                "io.stderr:write('a', 1, '\\n') try(4, function() local n = 0 for l in io.lines() do n = n + #l end return n end) "
+                                "try(5, io.read, 'a') try(6, io.read)"}},
+    // What stands in front of the question: the last line only, and none that couldn't be drawn again.
+    {"io-prompts", {.code = "for _, p in ipairs{'one\\ntwo? ', 'tab\\t? ', ('p'):rep(80), ('p'):rep(81), '\\n', "
+                            "('w'):rep(5000) .. '\\nwrapped? '} do io.write(p) io.read() sos.input() end"}},
+    {"io-lines", {.code = TRY "try(1, function() for l in io.lines('small') do print(l) end end) try(2, function() io.lines('none') end) "
+                              "io.output('new') io.write('x') print(io.type(io.output())) io.close() try(3, io.write, 'y')"}},
     {"input", {.code = TRY "try(1, sos.input, 'name? ') try(2, sos.input) try(3, sos.input, ('q'):rep(200))"}},
     {"screen", {.code = TRY "local s, why = sos.screen.open() print(s and s:size(), why) if s then "
                             "s:row(1, 'top') s:row(2, {'a', {'b', 'bold red'}}) s:cursor(1, 2) try(1, s.flush, s) "
