@@ -146,9 +146,9 @@ static bool run(const char *src) {
     if (!ok)
         snprintf(err, sizeof(err), "%s", lua_tostring(L, -1));
     char end[160];
-    if (!lua_file_end(end, sizeof(end)) && ok) {
+    if (!lua_file_end(L, end, sizeof(end)) && ok) {
         ok = false;
-        snprintf(err, sizeof(err), "left open: %s", end);
+        snprintf(err, sizeof(err), "%s", end);
     }
     lua_close(L);
     CHECK_EQ(used, 0);
@@ -358,7 +358,7 @@ static lua_Integer by_chance(lua_CFunction open_io, const char *name, int seed) 
     CHECK_EQ(r, LUA_OK);
     lua_Integer sum = lua_tointeger(L, -1);
     char end[160];
-    CHECK(lua_file_end(end, sizeof(end)));
+    CHECK(lua_file_end(L, end, sizeof(end)));
     lua_close(L);
     const char *bad;
     while (script_files_close_one(&bad)) {}
@@ -479,6 +479,8 @@ TEST(card_troubles) {
            "3\nfile (closed)\n");
     FAILS("local f <close> = io.open('a', 'w') f:write(('x'):rep(900))", "a: ");
     FAILS("local f <close> = io.open('a', 'w') f:write(('x'):rep(900)) error('mine')", "mine");
+    // One that an error hid is said at the end, whatever became of the error.
+    FAILS("pcall(function() local f <close> = io.open('a', 'w') f:write(('x'):rep(900)) error('mine') end)", "a: ");
     FAILS("io.open('a', 'w'):write(('x'):rep(900)) collectgarbage() io.open('a')", "a: ");
     setup();
     give("/home/a", "abc\n");

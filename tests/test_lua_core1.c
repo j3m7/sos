@@ -43,7 +43,7 @@ static const char *const prompt_lines[] = {
     "if x then", "\x03" "print('after a reset')", "sos.sleep(120)", "sos.every(1, print)", "sos.input('?')",
     "#sos.http.get('https://a.example/200/big', {max_body = 10})", "sos.read('small')", NULL,
 };
-static const char *const prompt_exit[] = {"print(1)", "os.exit()", "print('went on')", NULL};
+static const char *const prompt_exit[] = {"print(1)", "pcall(os.exit)", "print('went on')", NULL};
 static const char *const prompt_at_home[] = {"sos.read('small')", "require('mine')", NULL};
 
 static const struct {
@@ -71,6 +71,10 @@ static const struct {
     {"os-exit-failed", {.code = "local f = io.open('small', 'r') xpcall(function() os.exit(3) end, print) print('went on')"}},
     {"os-exit-in-a-coroutine", {.code = "coroutine.wrap(function() coroutine.wrap(os.exit)(false) end)() print('went on')"}},
     {"os-exit-in-a-timer", {.code = "sos.every(0.02, function() print('t') os.exit(true) end)"}},
+    {"os-exit-past-a-timer", {.code = "sos.after(3600, print) return pcall(os.exit, 3)"}},
+    {"os-exit-past-a-coroutine", {.code = "coroutine.wrap(function() local c = coroutine.create(os.exit) coroutine.resume(c, 1) "
+                                          "sos.remove('small') sos.sleep(3600) end)() print('went on')"}},
+    {"os-exit-and-a-file", {.code = "local f <close> = io.open('small', 'a') f:write('abc') os.exit()"}},
     {"os-exit-at-the-prompt", {.lines = prompt_exit}},
     {"sleep", {.code = TRY "try(1, sos.sleep, 120) try(2, sos.sleep, 0) try(3, sos.sleep, -5) try(4, sos.sleep, 50) "
                            "print(sos.uptime())"}},

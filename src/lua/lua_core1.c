@@ -118,6 +118,15 @@ static void lua_tick(void) {
         lua_sethook(L, hook, LUA_MASKCOUNT, 1);
 }
 
+// os.exit(): the script ends as if stopped, but with its own status.
+CORE1_STATIC_LUA static bool leaving;
+
+// A coroutine that called os.exit(), or resumed one that did, is over: so is the thread it goes back to.
+static void leave_too(lua_State *from) {
+    if (leaving && from)
+        lua_sethook(from, hook, LUA_MASKCOUNT, 1);
+}
+
 // coroutine.resume and coroutine.wrap's lua_resume (lua_port.h, lcorolib.c only): the coroutine
 // is the running thread until it yields, returns or fails, and then the one that resumed it is
 // again. lua_resume() sets it (sos_lua_resuming()) only once its own checks are past: one that
@@ -128,6 +137,7 @@ int sos_lua_resume(lua_State *co, lua_State *from, int nargs, int *nresults) {
     lua_State *was = running_L;
     int r = lua_resume(co, from, nargs, nresults);
     running_L = was;
+    leave_too(from);
     return r;
 }
 
@@ -145,6 +155,7 @@ int sos_lua_closethread(lua_State *co, lua_State *from) {
     lua_sandbox_hooks_on(co);               // the stop check, for the code that closing runs
     int r = lua_closethread(co, from);
     running_L = was;
+    leave_too(from);
     return r;
 }
 
@@ -155,8 +166,7 @@ void sos_lua_closing(lua_State *L) {
     running_L = NULL;
 }
 
-// os.exit(): the script ends as if stopped, but with its own status.
-CORE1_STATIC_LUA static bool leaving;
+// os.exit()'s, once `leaving`.
 CORE1_STATIC_LUA static int leave_status;
 CORE1_STATIC_LUA static uint64_t started_us;
 
@@ -1026,7 +1036,7 @@ static int run_timers(lua_State *L) {
             return LUA_OK;                              // none left: the script ends normally
         }
         // Not as sos.sleep: a stop counts in the moment the time has come too.
-        if (core1_stop_asked() || script_wait_until((uint64_t)due) == SCRIPT_STOPPED || core1_stop_asked()) {
+        if (ending() || script_wait_until((uint64_t)due) == SCRIPT_STOPPED || ending()) {
             lua_pop(L, 1);
             lua_pushliteral(L, "interrupted");
             return LUA_ERRRUN;
@@ -1981,9 +1991,9 @@ static void run_job(void) {
         }
 #if SOS_HAVE_FILES
         char why[160];
-        if (!lua_file_end(why, sizeof(why)) && ok) {    // what files the script didn't close still hold
+        if (!lua_file_end(L, why, sizeof(why)) && ok) {     // what files the script didn't close still hold
             ok = false;
-            snprintf(error, cap, "a file it left open: %s", why);
+            snprintf(error, cap, "%s", why);
         }
 #endif
         running_L = L;          // lua_close() runs code on the main thread (and frees coroutines)

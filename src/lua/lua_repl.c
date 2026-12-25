@@ -96,7 +96,7 @@ run:
         int base = lua_gettop(L) - 1;
         if (lua_pcall(L, 0, LUA_MULTRET, 1) != LUA_OK)
             repl_error(L, r);
-        else
+        else if (!r->stopping())                    // `pcall(os.exit)`
             repl_print(L, base, r->print);
         lua_settop(L, 2);
     }

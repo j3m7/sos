@@ -3,7 +3,8 @@
 //
 // Lua's `os` for scripts, on core 1, as the Lua manual has it. What differs: os.date and os.time read the
 // board's time zone and raise while the clock isn't set; os.getenv knows HOME and USER; os.setlocale has only
-// "C"; os.execute runs nothing. os.rename replaces a file in one step.
+// "C"; os.execute runs nothing. os.rename replaces a file in one step. A file the
+// script has open can't be renamed or removed (SOS_EBUSY).
 
 #ifndef SOS_LUA_OS_H
 #define SOS_LUA_OS_H
