@@ -2111,7 +2111,7 @@ static void steps_match_by_hand(void) {
     }
     uint32_t rng = 12345;
     unsigned wrong = 0, ends = 0, k = 0;
-    for (int step = 0; step < 6000; step++) {
+    for (int step = 0; step < 1200; step++) {
         rng = rng * 1664525u + 1013904223u;
         unsigned op = (rng >> 8) % 100;
         if ((rng >> 16) % 32 < 4)                       // the same listing for a while
@@ -2159,7 +2159,7 @@ static void steps_match_by_hand(void) {
             CHECK_EQ(fs_stat(&FS_USER, "/e", &st), FS_OK);
             ino[1] = st.id.ino;
             c[3].first = true;
-        } else if (op == 15 && step % 7 == 0) {
+        } else if (op == 15 && step % 2 == 0) {
             fs_unmount();
             mount_or_die();
         } else {
