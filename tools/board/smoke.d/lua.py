@@ -165,9 +165,10 @@ def background():
             return False, f"core1 doesn't list it: {ps[:200]!r}"
         time.sleep(5)
         # The log is root's (dmesg); an ordinary login sees the tick in the script's own file.
-        log = ssh.run("dmesg -f user | tail 5") if is_root(ssh) else ssh.run("cat /smoke-lua/tick.txt")
+        # Read once the script has stopped: while it writes, its file is in use.
         ssh.run("core1 stop")
         after = ssh.run("core1")
+        log = ssh.run("dmesg -f user | tail 5") if is_root(ssh) else ssh.run("cat /smoke-lua/tick.txt")
         if "smoke tick" not in log:
             return False, f"no tick in the log: {log[-200:]!r}"
         if "/smoke-lua/tick.lua" in after:
