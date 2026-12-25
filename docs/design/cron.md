@@ -211,9 +211,8 @@ an entry off it; `cron stop` ends the running task and the next in the list star
 While a task runs, a deleted entry's number isn't given to a new one: the end's log line and the
 crash marker (§8) name the task's entry.
 
-The runner (`runner_t`, 5056 B on the board: its `shell_t`, 3992 B as an SSH session's shell
-after #652, the inner line's state, the line, the output line) is on `HEAP_SHELL`, allocated
-when the task starts and freed when it ends (`HEAP_BULK`, #1164: in PSRAM on a Pico Plus 2 W
+The runner (`runner_t`, 4648 B on the board: its `shell_t`, 3336 B, the inner line's state, the
+line, the output line) is on `HEAP_SHELL`, allocated when the task starts and freed when it ends (`HEAP_BULK`, #1164: in PSRAM on a Pico Plus 2 W
 while the pool has room, else in SRAM only while 64 KB stays free; psram.md §5), bound to a
 channel of cron's own:
 
@@ -348,7 +347,7 @@ and on a board without a checked clock it already runs by the RTC.
 From the costing on #673:
 
 - Idle: 0.6 KB static for 16 entries, plus the lines on the heap (typically under 1 KB).
-- While a shell task runs: the runner, about 5 KB (its shell, the line and the output line),
+- While a shell task runs: the runner, about 4.5 KB (its shell, the line and the output line),
   plus what the command itself takes, as if typed. A `sh` task adds #685's 1 KB per nesting level.
 - While a Lua task runs: what any `lua -b` script takes (63.5 KB for a small one with core 1
   parked, measured on dev-1).

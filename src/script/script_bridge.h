@@ -263,6 +263,9 @@ extern script_ans_t script_ans;
 // Neither is at `to` now: a download keeps its .part (#519).
 #define SCRIPT_REQ_RENAME_REMOVED (-3)
 
+// LR_STAT result when the script's user may not look there.
+#define SCRIPT_REQ_REFUSED (-4)
+
 // LR_STAT's answer. time: seconds since 1970 (the card's timestamps are UTC), 0 included;
 // dated: there is a time (every file and directory has one; the root, given no stat, none).
 typedef struct {

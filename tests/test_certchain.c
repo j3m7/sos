@@ -605,6 +605,62 @@ TEST(weak_keys_refused) {
     wolfSSL_CTX_free(ctx);
 }
 
+// Since wolfSSL 5.9.6 parsing a self-issued certificate verifies its signature, NO_VERIFY or not.
+// SOS reads and loads roots without that (certread.h, WOLFSSL_CA_NO_SELF_SIG_VERIFY): each
+// connection loads every root, in one pass of the main loop. The linker wraps the two verifies.
+static unsigned verifies;
+int __real_wc_ecc_verify_hash(const byte *sig, word32 siglen, const byte *hash, word32 hashlen,
+                              int *res, ecc_key *key);
+int __wrap_wc_ecc_verify_hash(const byte *sig, word32 siglen, const byte *hash, word32 hashlen,
+                              int *res, ecc_key *key);
+int __wrap_wc_ecc_verify_hash(const byte *sig, word32 siglen, const byte *hash, word32 hashlen,
+                              int *res, ecc_key *key) {
+    verifies++;
+    return __real_wc_ecc_verify_hash(sig, siglen, hash, hashlen, res, key);
+}
+int __real_wc_RsaSSL_VerifyInline(byte *in, word32 inLen, byte **out, RsaKey *key);
+int __wrap_wc_RsaSSL_VerifyInline(byte *in, word32 inLen, byte **out, RsaKey *key);
+int __wrap_wc_RsaSSL_VerifyInline(byte *in, word32 inLen, byte **out, RsaKey *key) {
+    verifies++;
+    return __real_wc_RsaSSL_VerifyInline(in, inLen, out, key);
+}
+
+TEST(roots_load_without_a_signature_check) {
+    const cert_t *roots[] = {&root_a, &root_b};     // ECC and RSA, neither with an authority key id
+    for (unsigned i = 0; i < 2; i++) {
+        WOLFSSL_CTX *ctx = wolfSSL_CTX_new(wolfTLSv1_3_client_method());
+        CHECK(ctx != NULL);
+        verifies = 0;
+        CHECK(tls_root_is_ca(roots[i]->der, roots[i]->len));
+        CHECK_EQ(tls_load_root(ctx, roots[i]->der, roots[i]->len), WOLFSSL_SUCCESS);
+        CHECK_EQ(verifies, 0);
+        wolfSSL_CTX_free(ctx);
+    }
+    WOLFSSL_CTX *ctx = new_ctx(NULL);               // the built-in ones
+    CHECK(ctx != NULL);
+    CHECK_EQ(verifies, 0);
+    wolfSSL_CTX_free(ctx);
+    // The wraps do count: a leaf is verified, and `tls roots add` still asks a root to verify itself.
+    const char *why = NULL;
+    CHECK(link(&inter_a, &leaf_a, &why));
+    CHECK(verifies > 0);
+    verifies = 0;
+    certcheck_info_t ci;
+    CHECK(certcheck_info(root_b.der, root_b.len, &ci, &why) && ci.self_signed);
+    CHECK(verifies > 0);
+}
+
+// wolfSSL writes a backslash before a slash, plus or backslash in a name: the CN is shown without it, and a
+// "/CN=" inside another component isn't one.
+TEST(info_name_with_a_slash) {
+    cert_t root_s = load("root_s");
+    certcheck_info_t ci;
+    const char *why = NULL;
+    CHECK(certcheck_info(root_s.der, root_s.len, &ci, &why));
+    CHECK(!strcmp(ci.subject_cn, "SOS A/B+C\\D"));
+    CHECK(!strcmp(ci.issuer_cn, "SOS A/B+C\\D"));
+}
+
 // #1145: a root with serial number 0 (Go Daddy's and Starfield's G2 roots, among Mozilla's) is
 // a root like any other: described, self-signed, loaded, and what it issued verifies. A
 // serial of 0 below a root is taken too (WOLFSSL_ASN_ALLOW_0_SERIAL, config/user_settings.h).
@@ -785,6 +841,8 @@ int main(void) {
     RUN(builtin_roots_expired_load_relaxed);
     RUN(root_error_text);
     RUN(weak_keys_refused);
+    RUN(roots_load_without_a_signature_check);
+    RUN(info_name_with_a_slash);
     RUN(serial_zero);
     RUN(append_to_der_with_the_computed_cap);
     RUN(cert_dates);

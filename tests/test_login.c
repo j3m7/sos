@@ -15,6 +15,7 @@
 #include <stdlib.h>
 
 #include "core/heaptag.h"
+#include "bg_entry.h"
 #include "test.h"
 #include "script_fake_fs.h"
 
@@ -1328,20 +1329,20 @@ TEST(background_jobs_go_on_behind_the_lock) {
     run_ms(LOGIN_DISCONNECT_MS + 10);
     CHECK(login_locked());
     CHECK_EQ(job_cancels, 0);
-    CHECK_EQ(sh.jobs.tab[0].state, SHELL_BG_RUNNING);
+    CHECK_EQ(bg_at(&sh, 0)->state, SHELL_BG_RUNNING);
     connected = true;
     type("open sesame\r");
     run_ms(300);
     CHECK(!login_locked());
     type("short &\rlogout\r");                 // ends after 400 ms; logout locks at once
     run_ms(20);
-    CHECK_EQ(sh.jobs.tab[1].state, SHELL_BG_RUNNING);
+    CHECK_EQ(bg_at(&sh, 1)->state, SHELL_BG_RUNNING);
     CHECK(shell_locked(&sh));
     clear_out();
     run_ms(600);
     CHECK_EQ(job_cancels, 0);
-    CHECK_EQ(sh.jobs.tab[0].state, SHELL_BG_RUNNING);
-    CHECK_EQ(sh.jobs.tab[1].state, SHELL_BG_DONE);
+    CHECK_EQ(bg_at(&sh, 0)->state, SHELL_BG_RUNNING);
+    CHECK_EQ(bg_at(&sh, 1)->state, SHELL_BG_DONE);
     CHECK(!shown("[2]"));                       // nothing shown behind the lock
     connected = true;
     type("open sesame\r");
@@ -1759,7 +1760,7 @@ TEST(logout_in_a_pipeline_is_refused) {
 static int bg_count_of(const shell_t *s) {
     int n = 0;
     for (int i = 0; i < SHELL_BG_MAX; i++)
-        n += s->jobs.tab[i].state != SHELL_BG_FREE;
+        n += s->jobs.tab[i] != NULL;
     return n;
 }
 
@@ -2035,7 +2036,7 @@ TEST(a_background_script_chain_behind_logout_runs) {
     type("sh x.sh &\rlogout\r");
     run_ms(1500);
     CHECK(login_locked());
-    CHECK_EQ(sh.jobs.tab[0].state, SHELL_BG_RUNNING);  // line 2's endless sink was started
+    CHECK_EQ(bg_at(&sh, 0)->state, SHELL_BG_RUNNING);  // line 2's endless sink was started
     CHECK(n_executed == 2 && !strcmp(executed[0], "logout") && !strcmp(executed[1], "say x"));
     clear_out();
     type("open sesame\r");
@@ -2055,7 +2056,7 @@ TEST(a_background_chain_checks_its_own_question) {
     n_executed = 0;
     type("sh x.sh &\rask\r");
     run_ms(1500);                               // short ends; line 2 starts behind the question
-    CHECK_EQ(sh.jobs.tab[0].state, SHELL_BG_RUNNING);
+    CHECK_EQ(bg_at(&sh, 0)->state, SHELL_BG_RUNNING);
     CHECK(sh.ask.fn == on_ask);
     CHECK_EQ(ask_answers, 0);
     CHECK(!shown("not in a pipeline"));

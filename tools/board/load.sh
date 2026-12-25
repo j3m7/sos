@@ -48,7 +48,8 @@ load_once() {
 }
 
 # load <options...>: load_once, and once more if the board came up too late.
-# SOS_FLASH_BOOTSEL_WAIT: how long to wait for it, in seconds (the tests').
+# The tests' settings, in seconds: SOS_FLASH_BOOTSEL_WAIT, how long to wait for it, and
+# SOS_FLASH_BOOTSEL_SETTLE, the pause before the second load (their board is a file: no udev).
 load() {
     local end
     load_once "$@" && return
@@ -67,7 +68,7 @@ load() {
         fi
         sleep 0.5
     done
-    sleep 1                             # udev: until this user may open it
+    sleep "${SOS_FLASH_BOOTSEL_SETTLE:-1}"      # udev: until this user may open it
     echo "load: it is there now; loading once more"
     load_once "$@" && return
     echo "load: picotool didn't find it again. Nothing was written." >&2

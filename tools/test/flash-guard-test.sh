@@ -22,6 +22,11 @@ lock=$root/tools/board/lock.sh
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 failed=0
+# Each run of flash.sh builds the tool that reads an image's key: the first run's is kept and
+# given to the later ones, which ask for it with the same command (cc-once.sh).
+mkdir "$tmp/cc"
+ln -s "$root/tools/test/cc-once.sh" "$tmp/cc-once"     # HOSTCC is words: no space in its path
+export SOS_TEST_CC=${HOSTCC:-cc} SOS_TEST_CC_KEPT=$tmp/cc HOSTCC=$tmp/cc-once
 
 # bytes <hex digits...> : write those bytes to standard output.
 bytes() {
@@ -71,12 +76,13 @@ if [[ \$1 == load ]]; then
     [[ \${FAKE_LOAD_FAIL:-} ]] && { echo "ERROR: fake load failure" >&2; exit 1; }
     # FAKE_LATE=<n>: the first n loads give up looking for the board, as picotool 2.3.1 says it;
     # with FAKE_QUIET it saw the board's firmware to the end, says nothing and reports success.
-    # FAKE_SHOWS=<serial>: that one shows up in BOOTSEL a second later.
+    # FAKE_SHOWS=<serial>: that one shows up in BOOTSEL 0.2 s later. This load ends only then:
+    # the list in the background holds picotool's output open, which load.sh reads to its end.
     if [[ \$(grep -c '^load' "$tmp/slot-calls") -le \${FAKE_LATE:-0} ]]; then
         [[ \${FAKE_QUIET:-} ]] && FAKE_LATE_STATUS=0
         [[ \${FAKE_QUIET:-} ]] || printf '%s\n' "" "Despite the reboot attempt, no accessible RP-series devices in BOOTSEL mode" \\
             "were found with serial number X. It is possible the device is not responding."
-        [[ \${FAKE_SHOWS:-} ]] && (sleep 1; echo "\$FAKE_SHOWS" > "$tmp/usb-late/1-4/serial"
+        [[ \${FAKE_SHOWS:-} ]] && (sleep 0.2; echo "\$FAKE_SHOWS" > "$tmp/usb-late/1-4/serial"
             echo 000f > "$tmp/usb-late/1-4/idProduct") > /dev/null 2>&1 &
         exit "\${FAKE_LATE_STATUS:-249}"
     fi
@@ -712,16 +718,26 @@ late() {        # late <image> [VAR=...]: the board still runs its firmware when
     echo 2e8a > "$tmp/usb-late/1-4/idVendor"
     echo 0009 > "$tmp/usb-late/1-4/idProduct"
     echo "$plus" > "$tmp/usb-late/1-4/serial"
-    slotrun "$1" SOS_USB_DEVICES="$tmp/usb-late" SOS_FLASH_BOOTSEL_WAIT=3 FAKE_LATE=1 "${@:2}"
+    slotrun "$1" SOS_USB_DEVICES="$tmp/usb-late" SOS_FLASH_BOOTSEL_WAIT=3 \
+        SOS_FLASH_BOOTSEL_SETTLE=0 FAKE_LATE=1 "${@:2}"
 }
+never=SOS_FLASH_BOOTSEL_WAIT=1          # a wait that runs out: as short as it can be set
+# The pauses load.sh makes, one a line in $tmp/sleeps: a stand-in sleep ahead of the real one.
+mkdir "$tmp/sleep"
+printf '#!/usr/bin/env bash\necho "$*" >> "%s"\nexec "%s" "$@"\n' "$tmp/sleeps" "$(type -P sleep)" \
+    > "$tmp/sleep/sleep"
+chmod +x "$tmp/sleep/sleep"
 steps() {       # steps <description> <picotool's commands, in order>
     local got
     got=$(cut -d' ' -f1 "$tmp/slot-calls" | xargs)
     [[ $got == "$2" ]] || { echo "FAIL: $1: picotool was run as: $got (wanted $2)"; failed=$((failed + 1)); }
 }
-out=$(late "$tmp/key1.bin" FAKE_SHOWS=$plus)
+# The first with the pause before the second load as load.sh has it for a real board: 1 s.
+out=$(late "$tmp/key1.bin" FAKE_SHOWS=$plus SOS_FLASH_BOOTSEL_SETTLE= PATH="$tmp/sleep:$tmp/bin:$PATH")
 check 0 "it is there now; loading once more" "a late board" "$out" "$?"
 steps "a late board" "load load"
+grep -qx 1 "$tmp/sleeps" ||
+    { echo "FAIL: no pause of 1 s before the second load: $(xargs < "$tmp/sleeps")"; failed=$((failed + 1)); }
 [[ $(sort -u "$tmp/slot-calls" | wc -l) -eq 1 ]] ||
     { echo "FAIL: the second load differs: $(cat "$tmp/slot-calls")"; failed=$((failed + 1)); }
 out=$(late "$tmp/slot.bin" FAKE_SHOWS=$plus)
@@ -730,17 +746,17 @@ steps "a late board, a slot image" "load load erase erase reboot"
 out=$(late "$tmp/slot.bin" FAKE_SHOWS=$plus FAKE_LATE=2)
 check 1 "didn't find it again" "late twice: no third load" "$out" "$?"
 steps "late twice" "load load"
-out=$(late "$tmp/key1.bin")
+out=$(late "$tmp/key1.bin" "$never")
 check 1 "Nothing was written" "a board that never shows up" "$out" "$?"
 steps "a board that never shows up" "load"
-out=$(late "$tmp/key1.bin" FAKE_SHOWS=$other)
+out=$(late "$tmp/key1.bin" FAKE_SHOWS=$other "$never")
 check 1 "Nothing was written" "another board shows up" "$out" "$?"
 steps "another board shows up" "load"
 # picotool says it succeeded, but never loaded: the same, and slot B isn't touched without a load.
 out=$(late "$tmp/slot.bin" FAKE_QUIET=1 FAKE_SHOWS=$plus)
 check 0 "it is there now; loading once more" "status 0 without a load" "$out" "$?"
 steps "status 0 without a load" "load load erase erase reboot"
-out=$(late "$tmp/slot.bin" FAKE_QUIET=1)
+out=$(late "$tmp/slot.bin" FAKE_QUIET=1 "$never")
 check 1 "Nothing was written" "status 0 without a load, and never there" "$out" "$?"
 steps "status 0 without a load, and never there" "load"
 # No serial to wait for (no boards.conf, none named): said, and no second load.
@@ -773,6 +789,12 @@ conf "[$board]" "key = $hash1"
 run 3 "is an ELF file; this loads a .bin" "an ELF file" "$C" -- "$tmp/image.elf"
 run 3 "is a UF2 file" "a UF2 file" "$C" -- "$tmp/image.uf2"
 run 3 "is an ELF file" "an ELF file, no boards.conf" "$N" -- "$tmp/image.elf"
+
+# cc-once.sh at work: the runs above asked for one tool, with one command.
+if [[ $(wc -l < "$tmp/cc/built") -ne 1 ]]; then
+    echo "FAIL: the tool was compiled $(wc -l < "$tmp/cc/built") times, not once"
+    failed=$((failed + 1))
+fi
 
 if [[ $failed -eq 0 ]]; then
     echo "flash guard: all checks passed"

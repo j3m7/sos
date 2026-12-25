@@ -2726,7 +2726,7 @@ other sources: the noise the `trng` check tests was not what the keys rested on.
 - **A master wolfCrypt gives up.** A reseed that fails (the backstop inside a draw, or one of
   ours) can leave the master's status off `DRBG_OK` (`DRBG_FAILED`, `DRBG_CONT_FAILED`). wolfCrypt
   then refuses every later reseed and draw of it until it is freed and made again
-  (`wc_RNG_DRBG_Reseed_Nonce()`'s "designed exit is wc_FreeRng()/wc_InitRng()", wolfSSL 5.9.4).
+  (`wc_RNG_DRBG_Reseed_AddIn()`'s "designed exit is wc_FreeRng()/wc_InitRng()", wolfSSL 5.9.6).
   Without more, every DRBG made afterwards (TLS, SSH, NTS, mail) would fail until a reboot. So
   the master is freed and made again: from the TRNG (on the fallback while `trng` is FAIL), else
   from pico_rand (on the TRNG even while the record says FAIL when this happens inside a `trng`

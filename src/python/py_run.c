@@ -7,9 +7,12 @@
 
 #include <string.h>
 
+#include "py/builtin.h"
 #include "py/compile.h"
 #include "py/gc.h"
 #include "py/mphal.h"
+#include "py/objlist.h"
+#include "py/reader.h"
 #include "py/runtime.h"
 #include "py/stackctrl.h"
 #include "shared/runtime/gchelper.h"
@@ -24,7 +27,7 @@
     !defined(MICROPY_PERSISTENT_CODE_SAVE) || !defined(MICROPY_MODULE_FROZEN_MPY) || \
     !defined(MICROPY_PY_MARSHAL) || !defined(MICROPY_PY_FUNCTION_ATTRS_CODE) || \
     !defined(MICROPY_PY_BUILTINS_CODE) || !defined(MICROPY_PY_BUILTINS_COMPILE) || \
-    !defined(MICROPY_ENABLE_EXTERNAL_IMPORT) || !defined(MICROPY_VFS) || \
+    !defined(MICROPY_VFS) || \
     !defined(MICROPY_READER_VFS) || !defined(MICROPY_PY_BUILTINS_EXECFILE) || \
     !defined(MICROPY_ENABLE_SCHEDULER) || !defined(MICROPY_PY_THREAD) || \
     !defined(MICROPY_PY_SYS_SETTRACE)
@@ -40,17 +43,16 @@
     MICROPY_PY_BUILTINS_COMPILE
 #error "a MicroPython feature that runs code SOS didn't compile is on (micropython.md §6)"
 #endif
-#if MICROPY_ENABLE_EXTERNAL_IMPORT || MICROPY_VFS || MICROPY_READER_VFS || \
-    MICROPY_PY_BUILTINS_EXECFILE
+#if MICROPY_VFS || MICROPY_READER_VFS || MICROPY_PY_BUILTINS_EXECFILE
 #error "a MicroPython feature that opens files past SOS's own checks is on (micropython.md §7)"
 #endif
 #if MICROPY_ENABLE_SCHEDULER || MICROPY_PY_THREAD || MICROPY_PY_SYS_SETTRACE
 #error "the scheduler, threads or tracing is on (micropython.md §5, §6)"
 #endif
 
-static const py_ops_t *run_ops;         // the running script's; NULL while none runs
-static bool run_interrupted;            // KeyboardInterrupt has been raised
-static bool run_reporting;              // printing an error nothing caught
+MICROPY_PORT_STATIC static const py_ops_t *run_ops;     // the running script's; NULL while none runs
+MICROPY_PORT_STATIC static bool run_interrupted;        // KeyboardInterrupt has been raised
+MICROPY_PORT_STATIC static bool run_reporting;              // printing an error nothing caught
 
 void py_hook(void) {
     if (!run_ops) {
@@ -86,6 +88,10 @@ void mp_hal_stdout_tx_strn_cooked(const char *s, size_t len) {
     mp_hal_stdout_tx_strn(s, len);      // the shell makes its own line ends
 }
 
+unsigned long py_seed(void) {
+    return run_ops ? run_ops->seed(run_ops->ctx) : 0;
+}
+
 // open() and io.open(): MicroPython's own tables name it. No files yet (micropython.md §7).
 static mp_obj_t py_open(size_t n, const mp_obj_t *args, mp_map_t *kw) {
     (void)n;
@@ -112,14 +118,15 @@ static py_result_t uncaught(mp_obj_t exc) {
     const mp_obj_type_t *type = mp_obj_get_type(exc);
     if (mp_obj_is_subclass_fast(type, &mp_type_SystemExit)) {
         mp_obj_t code = mp_obj_exception_get_value(exc);
-        if (code == mp_const_none || code == MP_OBJ_NEW_SMALL_INT(0)) {
+        if (code == mp_const_none || code == mp_const_false || (mp_obj_is_int(code) && !mp_obj_is_true(code))) {
             return PY_DONE;
         }
-        if (!mp_obj_is_small_int(code)) {           // sys.exit("why"), as Python has it
-            run_reporting = true;
-            mp_obj_print(code, PRINT_STR);
-            mp_print_str(&mp_plat_print, "\n");
+        run_reporting = true;                       // sys.exit("why"), as Python has it; a number is said too
+        if (mp_obj_is_int(code)) {
+            mp_print_str(&mp_plat_print, "exit status ");
         }
+        mp_obj_print(code, PRINT_STR);
+        mp_print_str(&mp_plat_print, "\n");
         return PY_FAILED;
     }
     bool stopped = mp_obj_is_subclass_fast(type, &mp_type_KeyboardInterrupt);
@@ -144,15 +151,115 @@ static MP_NOINLINE py_result_t report(mp_obj_t exc) {
                                                    &mp_type_KeyboardInterrupt) ? PY_STOPPED : PY_FAILED;
 }
 
+// The script's file or a module's, a piece at a time: the compiler never holds the whole text. A file is
+// read to its end before anything else is opened: the parser needs all of it before the first statement runs.
+typedef struct {
+    const char *path;                           // NULL: the script's own
+    uint32_t offset;
+    const unsigned char *at, *end;
+    bool over;
+} py_file_t;
+
+static MP_NORETURN void os_error(const char *path, const char *why) {
+    if (path) {
+        mp_raise_msg_varg(&mp_type_OSError, MP_ERROR_TEXT("%s: %s"), path, why);
+    }
+    mp_raise_msg_varg(&mp_type_OSError, MP_ERROR_TEXT("%s"), why);
+}
+
+static mp_uint_t file_byte(void *data) {
+    py_file_t *f = data;
+    if (f->over) {
+        return MP_READER_EOF;
+    }
+    if (f->at == f->end) {
+        py_enter_hook();                // a long file: a stop gets through
+        size_t len;
+        const char *why = run_ops->read(run_ops->ctx, f->path, f->offset, &f->at, &len);
+        if (why) {
+            os_error(f->path, why);
+        }
+        f->end = f->at + len;
+        f->offset += (uint32_t)len;
+        if (!len) {
+            f->over = true;
+            return MP_READER_EOF;
+        }
+    }
+    return *f->at++;
+}
+
+static void file_close(void *data) {
+    (void)data;
+}
+
+static mp_lexer_t *file_lexer(qstr name, const char *path) {
+    py_file_t *f = m_new_obj(py_file_t);
+    *f = (py_file_t){.path = path};
+    return mp_lexer_new(name, (mp_reader_t){f, file_byte, file_close});
+}
+
+// What `import` asks of its port. A name stays in memory as long as the interpreter does.
+mp_lexer_t *mp_lexer_new_from_file(qstr filename) {
+    return file_lexer(filename, qstr_str(filename));
+}
+
+mp_import_stat_t mp_import_stat(const char *path) {
+    py_enter_hook();                    // a long sys.path: a stop gets through
+    py_kind_t kind;
+    const char *why = run_ops->stat(run_ops->ctx, path, &kind);
+    if (why) {
+        os_error(path, why);
+    }
+    return kind == PY_IS_FILE ? MP_IMPORT_STAT_FILE : kind == PY_IS_DIR ? MP_IMPORT_STAT_DIR
+                                                                        : MP_IMPORT_STAT_NO_EXIST;
+}
+
+static mp_lexer_t *lexer(const py_script_t *s) {
+    qstr name = qstr_from_str(s->name);
+    if (s->code) {
+        return mp_lexer_new_from_str_len(name, s->code, s->code_len, 0);
+    }
+    return file_lexer(name, NULL);
+}
+
+// Where `import` looks, in this order: the script's directory, the user's lib, everybody's. For code the
+// working directory, and last, as Lua has it: others may write there, and must not shadow a library's module.
+static void set_path(const py_script_t *s) {
+    mp_sys_path = mp_obj_new_list(0, NULL);
+    const char *slash = s->code ? NULL : strrchr(s->name, '/');
+    if (!s->code) {
+        size_t n = !slash ? 0 : slash == s->name ? 1 : (size_t)(slash - s->name);
+        mp_obj_list_append(mp_sys_path, mp_obj_new_str(s->name, n));
+    }
+    for (size_t i = 0; i < sizeof(s->lib) / sizeof(s->lib[0]); i++) {
+        if (s->lib[i]) {
+            mp_obj_list_append(mp_sys_path, mp_obj_new_str_from_cstr(s->lib[i]));
+        }
+    }
+    if (s->code) {
+        mp_obj_list_append(mp_sys_path, MP_OBJ_NEW_QSTR(MP_QSTR_));
+    }
+}
+
+static void set_argv(const py_script_t *s) {
+    mp_obj_list_append(mp_sys_argv, mp_obj_new_str_from_cstr(s->name));
+    for (size_t at = 0; at < s->args_len; at += strlen(s->args + at) + 1) {
+        mp_obj_list_append(mp_sys_argv, mp_obj_new_str_from_cstr(s->args + at));
+    }
+}
+
 //
 // Neither may be inlined into py_run(): the collector looks at the stack from py_run()'s frame
 // address down, and on ARM that is below py_run()'s own locals. Here it would miss the parse tree
 // and free it under the compiler.
-static MP_NOINLINE py_result_t run(const char *src, size_t len, const char *name) {
+static MP_NOINLINE py_result_t run(const py_script_t *script) {
     nlr_buf_t nlr;
     if (nlr_push(&nlr) == 0) {
         nlr_set_abort(&nlr);
-        mp_lexer_t *lex = mp_lexer_new_from_str_len(qstr_from_str(name), src, len, 0);
+        set_argv(script);
+        set_path(script);
+        mp_lexer_t *lex = lexer(script);
         qstr source = lex->source_name;
         mp_parse_tree_t tree = mp_parse(lex, MP_PARSE_FILE_INPUT);
         mp_call_function_0(mp_compile(&tree, source, false));
@@ -164,8 +271,11 @@ static MP_NOINLINE py_result_t run(const char *src, size_t len, const char *name
     return nlr.ret_val ? report(MP_OBJ_FROM_PTR(nlr.ret_val)) : PY_STOPPED;
 }
 
-py_result_t py_run(const char *src, size_t len, const char *name, void *heap, size_t heap_len,
-                   size_t stack_limit, const py_ops_t *ops) {
+py_result_t py_run(const py_script_t *script, void *heap, size_t heap_len, size_t stack_limit,
+                   const py_ops_t *ops, size_t *used) {
+    if (used) {
+        *used = 0;
+    }
     if (heap_len < PY_HEAP_MIN) {
         return PY_NO_HEAP;
     }
@@ -177,8 +287,13 @@ py_result_t py_run(const char *src, size_t len, const char *name, void *heap, si
     gc_init(heap, (char *)heap + heap_len);
     mp_init();
     run_ops = ops;
-    py_result_t r = run(src, len, name);
+    py_result_t r = run(script);
     run_ops = NULL;
+    if (used) {
+        gc_info_t info;
+        gc_info(&info);
+        *used = info.used;
+    }
     mp_deinit();
     return r;
 }

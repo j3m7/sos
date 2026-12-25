@@ -60,8 +60,17 @@ CONNECTING TO ANOTHER MACHINE
     The board makes one such connection at a time, and needs about 100 KB of
     free memory for it. If it is busy, the message names who has it. They end
     it with Ctrl-C, or '~.' in a session; if their own connection to the
-    board dropped, after 'attach'. A command on the other machine has no time
-    limit. A server that is gone is noticed within a few minutes.
+    board dropped, after 'attach'. A server that is gone is noticed within a
+    few minutes.
+
+    A connection nobody uses ends after 30 minutes, with a note and a line in
+    the log: at a question or sftp's prompt when nothing is typed, and a
+    session whose shell on the board is detached (see 'attach') when nothing
+    comes from the other machine. A command there that prints nothing for 30
+    minutes looks the same as a prompt, so in a detached session it is cut
+    off too: start a long one with nohup, or in tmux or screen. Once logged
+    in, 'ssh <host> <command>', a copy, and a session that isn't detached
+    have no such limit, also while the console is locked.
 
     Each login to another machine is in the log, with 'unattended' where
     nobody could be asked, and so is each one refused.

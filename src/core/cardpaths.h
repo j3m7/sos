@@ -28,6 +28,7 @@
 #define CARD_SD_TEST_FILE   CARD_SYS_TMP "/sd-test" // `sd test`'s file (files/sdcard.c)
 #define CARD_SYS_BIN        CARD_SYS "/bin"         // the runtimes' gates, one file each (files/stage.h)
 #define CARD_GATE_NATIVE    CARD_SYS_BIN "/native"  // ... programs compiled from C: root only, until root opens it
+#define CARD_GATE_PYTHON    CARD_SYS_BIN "/python"  // ... Python: the same (micropython.md §6)
 #define CARD_GATE_LUA       CARD_SYS_BIN "/lua"     // who may start Lua: by its mode (groups.md §5)
 
 // --- the top ----------------------------------------------------------------------------------
@@ -56,6 +57,8 @@
 #define CARD_WWW            CARD_VAR "/www"         // the web server's own pages, root's (docs/design/httpd.md)
 #define CARD_LUA            CARD_VAR "/lua"
 #define CARD_LUA_LIB        CARD_LUA "/lib"         // modules (lua/lua_port.h)
+#define CARD_PYTHON         CARD_VAR "/python"
+#define CARD_PYTHON_LIB     CARD_PYTHON "/lib"      // Python's modules (python/py_core1.c)
 #define CARD_AUTORUN        CARD_LUA "/autorun.lua" // run after boot (script/script_host.c)
 #define CARD_INBOX          CARD_VAR "/inbox"       // uploads: every user may write here
 #define CARD_USER_MAN       CARD_VAR "/man"         // the user's own pages (man/man.c, #979)

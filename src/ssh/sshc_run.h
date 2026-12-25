@@ -14,6 +14,11 @@
 #include "shell/shell.h"
 #include "ssh/sshc.h"
 
+// A connection nobody uses ends after this, so that it doesn't keep the board's only one: at a prompt
+// or a question (sshc_run_poll()), and an interactive session in a detached shell (sshc_shell.c).
+#define SSHC_IDLE_MIN 30
+#define SSHC_IDLE_US  (SSHC_IDLE_MIN * 60000000ull)
+
 // The command's step, once logged in, each pass: true to be called again. It says itself what
 // ended it, shell_job_failed() included; the connection's own end is its to see too (sshc_poll()
 // has been called in this pass, its answer is `state`: READY, CLOSED or FAILED).
@@ -51,5 +56,11 @@ size_t sshc_run_room(shell_t *sh, bool err);
 
 // Wait for the network, and for the connection's own deadline: for a work step about to return true.
 void sshc_run_wait(shell_t *sh, const sshc_t *c);
+
+// Once a pass: ends the connection whose prompt or question nobody has answered or typed at for
+// SSHC_IDLE_US.
+void sshc_run_poll(void);
+// From work(): says, and logs, that it ends for having been idle; the command has failed.
+void sshc_run_idle(shell_t *sh);
 
 #endif

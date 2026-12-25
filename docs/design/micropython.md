@@ -201,14 +201,13 @@ memory it wants. Which parts are common is seen when Python's allocator is there
 - **Heap:** its garbage-collected heap takes the arena directly: 2 MB in PSRAM by default, `-s` and
   `-m` as for Lua. No TLSF. What isn't in that heap: 624 bytes of state (`mp_state_ctx`)
   and a few words of modules; with the collector's stack of 1,024 entries that §10.1 was measured
-  with, 4.4 KB. How small it can be is measured in step 2.
-- **Its statics** go in lua-arena.md §5.4's section. They are in upstream's files, where SOS's macro
-  can't mark them, so the linker script names them, between two symbols of their own. The kind's
-  entry clears that range at each start, so nothing carries over from one script to the next; the
-  rest of the section isn't its to clear, since the runner's own state is there too. The section has
-  no initial values: the 16 bytes MicroPython has in `.data` are set at the start or made read-only.
-  `random`'s state isn't zero at first either; with `MICROPY_PY_RANDOM_SEED_INIT_FUNC` set, importing
-  it after a clear seeds it.
+  with, 4.4 KB. SOS has 256 (1.4 KB in all); when they don't do, the collector walks the heap again.
+- **Its statics** go in lua-arena.md §5.4's section, in a part of their own (`CORE1_STATIC_PYTHON`). There
+  are few, so SOS's copy marks them in place (`MICROPY_PORT_STATIC`, SOS-CHANGES.md). Core 0 clears the part
+  before each start, so nothing carries over from one script to the next. The section has no initial values:
+  `random` is seeded when it is imported (`MICROPY_PY_RANDOM_SEED_INIT_FUNC`), from core 0's random numbers.
+- **C's maths library** goes to RAM in an SDK build. `erf()`, `gamma()`, `lgamma()` and what they call, which
+  nothing else uses, would take 9 KB there: `config/ld/plus2w/default_text_excludes.incl` keeps them in flash.
 - **No shared allocator, no lock:** none of the compiled files calls `malloc`, and `printf` only in
   the example port's output function, which SOS replaces. The hooks SOS writes (time, the seed for
   `random`) must not take an SDK lock either: the hard stop rests on it (lua-arena.md §5.7).
@@ -341,8 +340,12 @@ the last row it is SOS's code to write, over the shared services:
 - **`import`** looks in the script's directory, then `~/lib`, then `/var/python/lib`; `~/lib` only for a
   user's own script, not for root's or "nobody"'s, as run-by-name.md §7 has it for Lua. MicroPython
   lets a file named `json.py` or `re.py` there replace its own module; SOS turns the order round, so
-  the built-in ones win, as Lua's do. No option does it; the port's own `mp_import_stat()` can, by not
-  finding a file whose name a built-in has (from reading, not tried).
+  the built-in ones win, as Lua's do (a change in `py/builtinimport.c`, SOS-CHANGES.md): importing one
+  asks nothing of the card.
+  *Built 2026-12-24*, packages included. Each place costs the card up to two looks per module (a directory
+  of the name, then the file). A module is read as the script is, a piece at a time, and one that changes
+  meanwhile is an error. A place the user may not look in is passed over. For `-e`
+  the working directory comes last, as in Lua: others may write there.
 
 **`import sos`** is for what Python has no usual way for, with Lua's names and results, so
 docs/lua.md's descriptions hold for both:
@@ -407,6 +410,9 @@ Each step waits for the user's go. Each is a PR or a few.
    pass times beside each; the stack's peak.
    *Stop if* SSH is unusable beside a script that collects often, or if a plain loop is several
    times slower than Lua's.
+   *Built 2026-12-24*, measured in §10.2: `python <file>`, `import`, `-e` and `-b` with `-p`, `-s` and
+   `-m`, `print`, `sys.argv`, both stages of a stop, the gate. In no preset. It adds 137 KB of flash and 1.4 KB of
+   SRAM to the Plus 2 W release image.
 3. **Files and the first part of `sos`** (§7), and Python in release builds.
 4. **The prompt, the screen, timers, cron, by name, `man python`.**
 
@@ -464,6 +470,30 @@ What core 0 kept of its own speed beside a script, reading 8 KB of flash over an
 
 **Its limits:** one run of each. No SSH, Wi-Fi or card was active, so what core 0 kept is a stand-in for
 SOS's own work. Lua ran without its stop hook, and neither ran under the MPU.
+
+### 10.2 The `python` command on dev-3
+
+Measured 2026-12-24 in SOS itself, 218 MHz, under the MPU, compiled with `-Os`: `time`, the best of three, in
+seconds.
+
+| Script | Python, PSRAM | Lua, PSRAM | Python, SRAM | Lua, SRAM |
+|---|---|---|---|---|
+| 300,000 integer steps | 1.11 | 0.35 | 1.05 | 0.30 |
+| `fib(22)` | 0.36 | 0.17 | 0.31 | 0.12 |
+| 100,000 float steps | 2.34 | 0.24 | 1.50 | 0.21 |
+| 20,000 strings | 3.73 | 2.89 | 3.09 | 1.18 |
+| 60,000 small lists | 0.85 | 3.50 | 0.53 | 1.78 |
+| an empty script | 0.05 | 0.04 | 0.01 | 0.03 |
+
+- **Python is for convenience, not for calculation.** Floats take 10 times as long as Lua's in PSRAM and 7 times in
+  SRAM. Each result is a new object in the heap (a double doesn't fit MicroPython's word), where Lua's is a
+  value in place; that PSRAM costs so much more than SRAM fits it. Single precision, or a representation that
+  holds a float in the word, would avoid the object; neither was tried.
+- **Core 1's stack** reached 25 of 32 KB, in the test of deep nesting.
+- **A file with very many long constants compiles slowly.** For each string of more than 10 characters (and
+  each float) the compiler compares all those before it in the file. 1,500 functions with one each, 84 KB, took
+  15.8 s to import. The time goes with the square of their number: on a PC, the same file with one repeated
+  string took a sixth of the time or less.
 
 ## 11. Not verified
 

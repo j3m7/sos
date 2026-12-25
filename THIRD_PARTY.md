@@ -227,21 +227,12 @@ reach it. Not reported upstream unless an item says so.
       (docs/design/ssh-client.md): the password callback may say that it has none yet
       (`WS_AUTH_PENDING`, and the request is made at a later call), and a client refuses a packet
       larger than `WOLFSSH_CLIENT_MAX_PACKET_SZ` (`tests/test_sshc.c`).
-12. Two wolfSSL upstream commits made after v5.9.4-stable, carried as patches until a wolfSSL
-    release has them, and one change of SOS's own (`cmake/wolfssl_patch.cmake`, checked against each file's SHA-256; the
-    patched copies take the place of upstream's files in the firmware and the host tests; each
-    patch's header names its commit and what it leaves out):
-    - `src/tls/patches/wolfssl-tls13-keyupdate.patch` and `wolfssl-internal-keyupdate.patch`,
-      commit ee392600, backported: while earlier output is still waiting to
-      be sent, a TLS 1.3 KeyUpdate asking for one in return leaves a single response owed, which
-      the next write sends ahead of its data (RFC 8446 Section 4.6.3), instead of queueing one
-      response per request (`tests/test_tls_keyupdate.c`, against OpenSSL);
-    - `src/tls/patches/wolfssl-internal-tls12-curve.patch`, SOS's own and not an upstream
-      commit, applied to `internal.c` after the one above: a TLS 1.2 client refuses a
-      ServerKeyExchange on an ECDHE curve it didn't offer (`tests/test_tls_yield.c`);
-    - `src/tls/patches/wolfssl-sp-sqr-carry.patch`, commit eee215bc: the
-      Thumb-2 `sp_384_sqr_12()` and `sp_3072_sqr_12()` keep the carry of each doubled product
-      column (8 instructions removed from each, as upstream).
+12. One change of SOS's own to wolfSSL (`cmake/wolfssl_patch.cmake`, checked against the file's
+    SHA-256; the patched copy takes the place of upstream's file in the firmware and the host
+    tests): `src/tls/patches/wolfssl-internal-tls12-curve.patch`, applied to `internal.c`: a TLS
+    1.2 client refuses a ServerKeyExchange on an ECDHE curve it didn't offer
+    (`tests/test_tls_yield.c`). The two upstream commits SOS carried on 5.9.4 (ee392600, one
+    response to several KeyUpdates; eee215bc, a carry in the Thumb-2 squaring) are in 5.9.6.
 
 ### SD card library (no-OS-FatFS-SD-SDIO-SPI-RPi-Pico)
 
@@ -313,8 +304,8 @@ when to drop each, are in `lib/lwext4/SOS-CHANGES.md`:
 - Some of SOS's changes use the code of pull requests open upstream, offered there under the same
   MIT license: Adam Hassan's #20141 to #20143, #20145, #20146, #20148, #20151, #20153, #20157 and #20158, and Angus Gratton's #20179.
 
-`lib/micropython` holds what SOS builds of it, at upstream's paths. **No image links it yet:** the
-host tests do (docs/design/micropython.md §10). SOS's changes, with why and when to drop each, are
+`lib/micropython` holds what SOS builds of it, at upstream's paths. Only an image
+built with `SOS_FEATURE_PYTHON` links it, which no preset sets (docs/design/micropython.md §10). SOS's changes, with why and when to drop each, are
 in `lib/micropython/SOS-CHANGES.md`:
 
 | SOS path | Upstream path | SOS changes |
@@ -331,7 +322,7 @@ in `lib/micropython/SOS-CHANGES.md`:
 
 | Component | Source | License |
 |---|---|---|
-| wolfSSL / wolfCrypt 5.9.4 | `lib/wolfssl` (submodule) | GPL-3.0 (commercial license also available) |
+| wolfSSL / wolfCrypt 5.9.6 | `lib/wolfssl` (submodule) | GPL-3.0 (commercial license also available) |
 | wolfSSH 1.6.0 (`src/ssh/pico-sshd/server.c` and `src/ssh/sftp_wolf.c` use `<wolfssh/internal.h>`: check them on an update) | `lib/wolfssh` (submodule) | GPL-3.0 (commercial license also available) |
 | Lua 5.5.1 (core and base/string/table/math/utf8/coroutine libraries) | `lib/lua` (submodule) | MIT |
 | zlib 1.4 (inflate, deflate, crc32, adler32; no gz* file functions; `Z_SOLO`) | `lib/zlib` (submodule) | zlib |

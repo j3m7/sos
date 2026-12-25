@@ -37,6 +37,7 @@
 #include "time/timeconv.h"
 #include "time/timesync.h"
 #include "time/timetrust.h"
+#include "tls/certread.h"
 #if SOS_HAVE_FILES
 #include "tls/certstore.h"
 #endif
@@ -340,7 +341,7 @@ static void note_chain_dates(tls_stats_t *s, const WOLFSSL_X509_STORE_CTX *store
     int64_t from = s->cert_not_before, until = s->cert_not_after;
     for (int i = 1; i < store->totalCerts && !s->dates_unchecked; i++) {
         wc_InitDecodedCert(dc, store->certs[i].buffer, store->certs[i].length, NULL);
-        int err = wc_ParseCert(dc, CERT_TYPE, NO_VERIFY, NULL);
+        int err = certread(dc);
         if (err == 0)
             timetrust_narrow(&from, &until, cert_date(dc->beforeDate, dc->beforeDateLen),
                              cert_date(dc->afterDate, dc->afterDateLen), time(NULL));
@@ -357,11 +358,11 @@ static void note_chain_dates(tls_stats_t *s, const WOLFSSL_X509_STORE_CTX *store
 static void note_leaf(tls_conn_t *c, const WOLFSSL_X509_STORE_CTX *store) {
     if (!store->certs || store->totalCerts < 1)
         return;
-    DecodedCert *dc = heap_alloc(HEAP_NET, sizeof(*dc));     // 1004 bytes in this build, briefly
+    DecodedCert *dc = heap_alloc(HEAP_NET, sizeof(*dc));     // about 1 KB, briefly
     if (!dc)
         return;
     wc_InitDecodedCert(dc, store->certs[0].buffer, store->certs[0].length, NULL);
-    if (wc_ParseCert(dc, CERT_TYPE, NO_VERIFY, NULL) == 0) {
+    if (certread(dc) == 0) {
         tls_stats_t *s = &c->stats;
         s->cert_known = true;
         s->cert_not_before = cert_date(dc->beforeDate, dc->beforeDateLen);
@@ -397,7 +398,7 @@ static void note_untrusted(tls_conn_t *c, const WOLFSSL_X509_STORE_CTX *store) {
     if (!dc)
         return;
     wc_InitDecodedCert(dc, store->certs[depth].buffer, store->certs[depth].length, NULL);
-    if (wc_ParseCert(dc, CERT_TYPE, NO_VERIFY, NULL) == 0) {
+    if (certread(dc) == 0) {
         tls_name_text(s->untrusted_issuer, sizeof(s->untrusted_issuer), dc->issuer,
                        sizeof(dc->issuer));
     }
@@ -466,7 +467,7 @@ static void prof_chain(tls_conn_t *c, const WOLFSSL_X509_STORE_CTX *store) {
     for (int i = 0; i < store->totalCerts && len + 1 < sizeof(c->prof.chain); i++) {
         char one[32] = "?";
         wc_InitDecodedCert(dc, store->certs[i].buffer, store->certs[i].length, NULL);
-        if (wc_ParseCert(dc, CERT_TYPE, NO_VERIFY, NULL) == 0)
+        if (certread(dc) == 0)
             prof_cert(one, sizeof(one), dc);
         wc_FreeDecodedCert(dc);
         int w = snprintf(c->prof.chain + len, sizeof(c->prof.chain) - len, "%s%s",
