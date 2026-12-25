@@ -238,6 +238,8 @@ static unsigned idx_hash(int dir, const char *name) {
 }
 
 static void idx_add(int i) {
+    if (i < 0 || i >= FS_MEM_ENTRIES)
+        return;
     unsigned b = idx_hash(nodes[i].parent, nodes[i].name);
     idx_next[i] = idx_head[b];
     idx_head[b] = i + 1;
@@ -253,6 +255,8 @@ static void idx_step(int *steps) {
 
 static void idx_del(int i) {
     int steps = 0;
+    if (i < 0 || i >= FS_MEM_ENTRIES)
+        return;
     for (int *at = &idx_head[idx_hash(nodes[i].parent, nodes[i].name)]; *at; at = &idx_next[*at - 1]) {
         idx_step(&steps);
         if (*at == i + 1) {
@@ -1313,7 +1317,8 @@ fs_err_t fs_mem_force_name(const char *path, const char *name) {
     fs_err_t err = walk(NULL, path, &w);
     if (err != FS_OK)
         return err;
-    if (w.node == NONE || w.node == ROOT || strlen(name) >= sizeof(nodes[0].name))
+    // No entry (NONE) or the root (ROOT): both below 0.
+    if (w.node < 0 || w.node >= FS_MEM_ENTRIES || strlen(name) >= sizeof(nodes[0].name))
         return FS_NOENT;
     idx_del(w.node);
     strcpy(nodes[w.node].name, name);
