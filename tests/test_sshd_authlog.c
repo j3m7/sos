@@ -30,10 +30,10 @@ size_t stackmon_room(void) {           // core/stackmon.h: room enough for every
 }
 
 static char logged[2048];
-static unsigned lines;
+static unsigned lines, no_login_lines;      // and those that carry LOG_NOLOGIN
 
 static void log_cb(int priority, const char *fmt, ...) {
-    (void)priority;
+    no_login_lines += (priority & LOG_NOLOGIN) != 0;
     size_t n = strlen(logged);
     va_list ap;
     va_start(ap, fmt);
@@ -102,7 +102,7 @@ static void setup(const byte *key, word32 len) {
     req.sf.publicKey.publicKeySz = len;
     req.sf.publicKey.hasSignature = 1;
     logged[0] = '\0';
-    lines = 0;
+    lines = no_login_lines = 0;
 }
 
 TEST(bad_signature_logs_failure_only) {
@@ -115,6 +115,8 @@ TEST(bad_signature_logs_failure_only) {
     CHECK(strstr(logged, "SSH publickey signature failed for alice (SHA256:") != NULL);
     CHECK(strstr(logged, "from 192.168.1.95 (session 1)") != NULL);
     CHECK_EQ(lines, 1);
+    CHECK_EQ(no_login_lines, 1);
+    CHECK_EQ(no_login(&sess), LOG_NOLOGIN);
     CHECK_EQ(sess.auth_key_len, 0);
 }
 
@@ -125,7 +127,10 @@ TEST(good_signature_logs_one_accepted) {
     CHECK(strstr(logged, "SSH accepted publickey for alice (SHA256:") != NULL);
     CHECK(strstr(logged, "SHA256:?") == NULL);  // the fingerprint, not the placeholder
     CHECK_EQ(lines, 1);
+    CHECK_EQ(no_login_lines, 0);
     CHECK_EQ(sess.auth_key_len, sizeof(trusted_key));
+    sess.cstate = CS_CLOSING;                   // logged out, the client's side still open
+    CHECK_EQ(no_login(&sess), 0);
     CHECK_EQ(sess.auth_user, 1000);             // the user is recorded beside the key
 }
 

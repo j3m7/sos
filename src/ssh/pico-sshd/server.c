@@ -264,10 +264,11 @@ static const char* connected_text = "Connected.\r\n";
 
 
 
-/* For a message about a session, logged in or not yet. */
+/* For a message about a session: logged in, from the verified key to the slot's close (that is
+   not CS_CONNECT, which a logout leaves before the client closes its side). */
 static int no_login(const ssh_session_t *ss)
 {
-	return ss->cstate == CS_CONNECT ? 0 : LOG_NOLOGIN;
+	return ss->auth_key_len ? 0 : LOG_NOLOGIN;
 }
 
 static void ssh_server_log_msg(int priority, const char *format, ...)
@@ -2152,7 +2153,7 @@ static void ssh_session_service(ssh_session_t *ss)
 			ip_addr_t ip;
 			uint16_t port;
 			if (ssh_session_get_client_ip(ss, &ip, &port) == ERR_OK)
-				LOG_MSG(LOG_AUTH | LOG_NOLOGIN | LOG_NOTICE, "SSH login timed out for %s:%u (session %u)",
+				LOG_MSG(LOG_AUTH | no_login(ss) | LOG_NOTICE, "SSH login timed out for %s:%u (session %u)",
 					IP_STR(&ip), port, ss->index + 1);
 			ssh_close_session(ss);
 			return;

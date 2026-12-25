@@ -447,7 +447,8 @@ TEST(quota_limits_each_second) {
     CHECK_EQ(log_quota_dropped(&q), 1);
 }
 
-// A burst, then one in two minutes, and the number left out with the next that goes in.
+// A burst, then one each LOG_SPARE_US: told once that some are left out, and with the next that goes
+// in how many they were.
 TEST(spare_lines_come_back_slowly) {
     reset();
     log_spare_t q = {0};
@@ -455,22 +456,20 @@ TEST(spare_lines_come_back_slowly) {
     for (unsigned i = 0; i < LOG_SPARE; i++)
         CHECK(log_spare_take(&q, now, &left) && left == 0);
     for (int i = 0; i < 5; i++)
-        CHECK(!log_spare_take(&q, now, &left) && left == 0);
+        CHECK(!log_spare_take(&q, now, &left) && left == (i == 0));
     now += LOG_SPARE_US - 1;
-    CHECK(!log_spare_take(&q, now, &left));
+    CHECK(!log_spare_take(&q, now, &left) && left == 0);
     now += 1;
     CHECK(log_spare_take(&q, now, &left));
     CHECK_EQ(left, 6);
-    CHECK(!log_spare_take(&q, now, &left));
-    // A day of a flood: 720 more.
-    unsigned in = 0;
+    CHECK(!log_spare_take(&q, now, &left) && left == 1);
+    unsigned in = 0;                            // a day of a flood
     for (int s = 0; s < 86400; s++) {
         now += 1000000;
         in += log_spare_take(&q, now, &left);
     }
-    CHECK_EQ(in, 720);
-    // Quiet for long: a whole burst again, and no more.
-    now += 1000ull * LOG_SPARE_US;
+    CHECK_EQ(in, 86400000000ull / LOG_SPARE_US);
+    now += 1000ull * LOG_SPARE_US;              // quiet for long: a whole burst again, and no more
     in = 0;
     for (unsigned i = 0; i < 2 * LOG_SPARE; i++)
         in += log_spare_take(&q, now, &left);

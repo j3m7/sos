@@ -69,7 +69,8 @@ TEST(a_users_changes_have_a_limit) {
     forget();
     for (unsigned i = 0; i < LOG_SPARE + 7; i++)
         shell_log_change(&alice, "one");
-    CHECK_EQ(n_lines, LOG_SPARE);
+    CHECK_EQ(n_lines, LOG_SPARE + 1);
+    CHECK(!strcmp(logged, "many changes: most are left out here from now on, by alice"));
     forget();
     shell_log_change(&bob, "two");
     CHECK_EQ(n_lines, 1);
@@ -86,13 +87,18 @@ TEST(a_users_changes_have_a_limit) {
     CHECK_EQ(n_lines, 2);
     CHECK(!strcmp(lines[0], "8 changes were left out before this, by alice"));
     CHECK(!strcmp(lines[1], "six, by alice"));
-    // More users than there are places: each still gets its lines.
+    // More users than there are places: each still gets its lines, and the one that used most keeps
+    // its place, so nothing starts afresh for it.
     forget();
     for (uint16_t u = 0; u < 20; u++) {
         shell_t sh = make(&bare_io, (uint16_t)(1100 + u), "x");
         shell_log_change(&sh, "seven");
     }
     CHECK_EQ(n_lines, 20);
+    forget();
+    shell_log_change(&alice, "eight");
+    CHECK_EQ(n_lines, 1);
+    CHECK(!strstr(logged, "eight"));
 }
 
 TEST(root_over_ssh_is_named_by_user_key_and_address) {

@@ -139,14 +139,19 @@ static void compute_host_fingerprint(const uint8_t *der, uint32_t der_len) {
 // Whether one more line may go to the auth log about a connection that isn't logged in, or a login
 // refused. They have a limit (log_spare_t), so that they don't take the place of the logins and
 // changes in the log's files; "accepted publickey" has none.
+static log_spare_t no_login_spare;
+
 static bool no_login_line(void) {
-    static log_spare_t spare;
     unsigned left_out;
     uint32_t irq = save_and_disable_interrupts();   // log_cb() runs in interrupts too
-    bool ok = log_spare_take(&spare, time_us_64(), &left_out);
+    bool ok = log_spare_take(&no_login_spare, time_us_64(), &left_out);
     restore_interrupts(irq);
-    if (!ok)
+    if (!ok) {
+        if (left_out)
+            log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE, "sshd: many connections without a login: most "
+                    "messages about them are left out from here");
         return false;
+    }
     if (left_out)
         log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE, "sshd: %u messages about connections without a login "
                 "were left out before this", left_out);
@@ -237,8 +242,15 @@ static bool verified_cb(void *ctx, const byte *login, word32 login_len, const by
         // can't keep reconnecting to hold the last slot against root. `ordinary` excludes this
         // session: its key is recorded only when this returns true.
         ssh_admit_t a = admit(*user, SOS_SSH_MAX_SESSIONS);
-        if (a == SSH_ADMIT_OK)
+        if (a == SSH_ADMIT_OK) {
+            // "accepted connection" counted this one before anybody knew: a login gives it back, so
+            // frequent logins leave the others' messages their room.
+            uint32_t irq = save_and_disable_interrupts();
+            if (no_login_spare.used)
+                no_login_spare.used--;
+            restore_interrupts(irq);
             return true;
+        }
         const char *name = config_user_name(settings(), *user);
         if (no_login_line())
             log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE, "sshd: a login as %s refused: %s",

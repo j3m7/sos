@@ -142,11 +142,11 @@ bool log_quota_take(log_quota_t *q, unsigned per_sec);
 unsigned log_quota_dropped(log_quota_t *q);
 
 // A limit over days, for lines of the auth log that somebody else can cause without end (its files
-// keep 2 MB): LOG_SPARE of them at once, then one each LOG_SPARE_US, with a line that says how many
-// were left out. At 150 bytes a line that comes to about 200 KB a day, so logins and root's changes
-// stay for days. Zero-initialize; one per source.
+// keep 2 MB): LOG_SPARE of them at once, then one each LOG_SPARE_US, with a line where leaving out
+// begins and one with the number. At 150 bytes a line one source comes to 160 KB a day, so logins
+// and root's changes stay for days. Zero-initialize; one per source.
 #define LOG_SPARE    100u
-#define LOG_SPARE_US 120000000u
+#define LOG_SPARE_US 240000000u
 typedef struct {
     uint64_t since_us;          // what was used is given back from here on
     unsigned used;
@@ -154,7 +154,8 @@ typedef struct {
 } log_spare_t;
 
 // True if one more line may go in, with *left_out the number refused since the last one that did, to
-// be said before it when not 0. False, and counted, if not.
+// be said before it when not 0. False, and counted, if not: *left_out is 1 for the first of them, to
+// be said once, else 0.
 // `now_us`: the time since boot. No lock: a source in interrupt context brings its own.
 static inline bool log_spare_take(log_spare_t *q, uint64_t now_us, unsigned *left_out) {
     uint64_t back = (now_us - q->since_us) / LOG_SPARE_US;
@@ -167,7 +168,7 @@ static inline bool log_spare_take(log_spare_t *q, uint64_t now_us, unsigned *lef
     }
     *left_out = 0;
     if (q->used >= LOG_SPARE) {
-        q->left_out++;
+        *left_out = ++q->left_out == 1;
         return false;
     }
     q->used++;

@@ -50,8 +50,11 @@ static bool users_line(const shell_t *sh, const char *by) {
         memset(&users[at].spare, 0, sizeof(users[at].spare));
     }
     unsigned left_out;
-    if (!log_spare_take(&users[at].spare, shell_now_us(), &left_out))
+    if (!log_spare_take(&users[at].spare, shell_now_us(), &left_out)) {
+        if (left_out)
+            record_change(by, "many changes: most are left out here from now on");
         return false;
+    }
     if (left_out)
         record_change(by, "%u changes were left out before this", left_out);
     return true;
