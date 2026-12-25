@@ -373,6 +373,10 @@ uint32_t core1_task_seconds(void) {
     return core1_task.state == CORE1_IDLE ? 0 : (uint32_t)((time_us_64() - started_us) / 1000000);
 }
 
+bool core1_user_busy(void) {
+    return task_user && core1_running() && !core1_user_in_line();
+}
+
 void core1_stop(void) {
     if (core1_task.state == CORE1_IDLE)
         return;

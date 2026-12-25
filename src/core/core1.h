@@ -151,6 +151,10 @@ void core1_end(void);
 const core1_kind_t *core1_kind(void);
 // A task has started and not yet ended (CORE1_START or CORE1_RUNNING).
 bool core1_running(void);
+// A task without privilege runs and is not inside its runner's wait for a line: its own code has the
+// core, whatever it says of itself (docs/design/script-box.md §3). Always false for a task with
+// privilege, whose word is all there is.
+bool core1_user_busy(void);
 // The task's name for messages (its kind's), or NULL.
 const char *core1_task_name(void);
 // Seconds since the task started; 0 with none.

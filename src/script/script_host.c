@@ -1884,6 +1884,11 @@ static void repl_answer(shell_t *sh, char *answer, void *arg) {
         return;
     }
     if (!answer) {                              // Ctrl-C at the prompt
+        // A script without privilege that isn't in its wait for a line still runs the line before,
+        // whatever it said of it: the Ctrl-C is for that line. (An honest one is a few instructions
+        // from its wait, where a stop does nothing and the next line takes it back.)
+        if (core1_user_busy())
+            job_stop();
         repl_reset_next = true;
         repl_more = false;
         repl_ask(sh);
