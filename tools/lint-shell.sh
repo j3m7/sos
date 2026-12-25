@@ -14,9 +14,10 @@
 #                                            are scripts (the pre-commit hook: the files a commit
 #                                            adds or changes, in a copy of the staged tree)
 #
-# A script that reads another (`.`, `source`) by a fixed path is checked with it, from the
-# repository's top, whether or not the other is being checked itself (.shellcheckrc,
-# external-sources): so one script alone gets the findings it gets among them all.
+# A file that a script takes in (`.`, `source`) by a fixed path, from the repository's top, is
+# read by shellcheck whether or not that file is being checked itself (.shellcheckrc,
+# external-sources): so one script alone gets the findings it gets among them all. The file's own
+# findings are reported only when it is checked itself.
 #
 # Exits 0 when clean or when there is no script to check, 1 with shellcheck's findings (or
 # called wrongly), 2 when there are scripts and no shellcheck installed to check them.

@@ -113,6 +113,16 @@ check "a commit with tmp, tzc and sc set by the caller" 0 \
     env tmp="$tmp/keep" tzc="$tmp/keep" sc="$tmp/keep" git -C "$r" commit -m env
 check "the caller's directory is still there" 0 test -d "$tmp/keep"
 
+# The user's own grep settings don't hide a script from the hook.
+q git -C "$r" config grep.patternType fixed
+bad tools/fixed.sh
+q git -C "$r" add -A
+check "grep.patternType=fixed: a faulty script is still refused" 1 git -C "$r" commit -m fixed-strings
+says "the hook" "tools/fixed.sh"
+q git -C "$r" config --unset grep.patternType
+q git -C "$r" rm -f --cached tools/fixed.sh
+rm "$r/tools/fixed.sh"
+
 # What is staged is what is checked, not the working tree.
 bad tools/staged.sh
 q git -C "$r" add -A

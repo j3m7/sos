@@ -73,10 +73,11 @@ if grep -qE '^(\.shellcheckrc|tools/lint-shell\.sh)$' <<<"$staged"; then
 fi
 # Whether a changed file may be a script: one with a "#!" line, a quick question for git. Which
 # of them are scripts is for tools/lint-shell.sh to say. Only "none" (status 1) skips the check.
+# -G: a basic regular expression whatever grep.patternType says (as a fixed string, nothing matches).
 maybe=1
 if ! $every && ((${#changed[@]})); then
     maybe=0
-    git --literal-pathspecs grep --cached -q -e '^#!' -- "${changed[@]}" || maybe=$?
+    git --literal-pathspecs grep -G --cached -q -e '^#!' -- "${changed[@]}" || maybe=$?
 fi
 if $every || ((maybe != 1)); then
     # The whole staged tree: a script may read (`.`, `source`) one the commit doesn't change.
