@@ -78,7 +78,20 @@ WRITING
     for about 100 directories whose paths below the target have 30 bytes,
     and for fewer with longer paths (16 at 260 bytes); the ones there is
     no room for get them as they are made, and may keep the time they
-    were extracted (the log says so once). A directory that was there
+    were extracted (the log says so once); of these, one whose mode
+    leaves you, the owner, without a right ends with all three of
+    yours (0500 as 0700). A directory made on the way to a file in it,
+    before its own entry, is made as any directory (0755) and gets its
+    entry's date and mode like the others.
+    When tar is stopped, the first 16 directories that still wait get
+    their date and mode. The others keep the time they were extracted
+    and stay as they were made, private or 0755 (the log says how
+    many); a mode is still set where the entry allows less than that:
+    one that takes a right from you, the owner, and for a directory
+    made on the way any mode short of 0755. Extracting again doesn't
+    open a private one, as a directory that is there is only narrowed:
+    use 'chmod', or remove them first.
+    A directory that was there
     already, and is yours, is narrowed to the bits its entry allows; never
     widened, and another's is left as it is.
     An entry whose date can't be read gets the time of extraction, and tar
@@ -109,7 +122,8 @@ WRITING
     ('from' gives a gzipped archive's own size; 'tar t' ends the same way,
     with the sizes listed). Ctrl-C, a read error, a full card or a damaged
     archive stops it with the counts so far, then 'stopped: <why>': the
-    current .part is removed and what was extracted stays.
+    current .part is removed and what was extracted stays (directories
+    still waiting for their date and mode: as said above).
     An archive that ends without its two end blocks stops with 'archive
     ends early'.
 

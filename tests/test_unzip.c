@@ -1068,6 +1068,104 @@ TEST(a_deep_files_temporary_is_in_the_target_directory) {
     }
 }
 
+static unsigned reads_clean;    // the reads of a whole run of the next test's archive
+
+// A stopped run gives the first 16 directories that wait their date and mode in its last pass
+// and leaves the others as they were made, with the time of extraction: private, or 0755 for
+// one made on the way to a file in it ("w"). One whose entry's mode lacks a bit of that gets
+// the entry's mode: 0500, and 0750 for "w" (#1748; tests/test_tar.c has the counts).
+TEST(stopped_dates_sixteen_directories_and_leaves_the_rest_as_made) {
+    enum { N = 20, W = 16 };                        // "w" comes after sixteen of them
+    static char names[N][8];
+    zspec_t s[N + 3];
+    memset(s, 0, sizeof(s));
+    for (int k = 0, at = 0; k < N; k++, at++) {
+        if (k == W) {
+            s[at++] = (zspec_t){.name = "w/f", .data = "x", .host = 3, .mode = 0100600};
+            s[at++] = (zspec_t){.name = "w/", .host = 3, .mode = 0040750};
+        }
+        snprintf(names[k], sizeof(names[k]), "d%02d/", k);
+        s[at] = (zspec_t){.name = names[k], .host = 3, .mode = k == 18 ? 0040500 : 0040750};
+    }
+    s[N + 2] = (zspec_t){.name = "f", .data = "x"};
+    make(s, N + 3);
+    setup();
+    store();
+    cancel_at = "/out/d19";
+    tick = 20000;                                   // a piece of work a step
+    unsigned times = fs_mem_calls(FS_MEM_SET_TIMES), modes = fs_mem_calls(FS_MEM_SET_MODE);
+    failed_calls = 0;
+    run("unzip /a.zip -d /out");
+    CHECK_HAS("1 files, 21 directories, 0 skipped");
+    CHECK_HAS("stopped: Ctrl-C\n");
+    CHECK_EQ(failed_calls, 1);
+    CHECK_EQ(fs_mem_calls(FS_MEM_SET_TIMES) - times, 16);
+    CHECK_EQ(fs_mem_calls(FS_MEM_SET_MODE) - modes, 16 + 2);    // and d18's, w's
+    fs_stat_t st;
+    for (int k = 0; k < N; k++) {
+        char path[16];
+        snprintf(path, sizeof(path), "/out/d%02d", k);
+        CHECK(stat_of(path, &st));
+        CHECK_EQ(st.mtime, k < 16 ? T_DOS : T_NOW);
+        CHECK_EQ(st.mode & 07777, k < 16 ? 0750 : k == 18 ? 0500 : 0700);
+    }
+    CHECK(stat_of("/out/w", &st) && st.mtime == T_NOW && (st.mode & 07777) == 0750);
+    CHECK(!has("/out/f"));
+    CHECK(released());
+    // Stopped while it dates them after the last entry, when one is done: 16 more get theirs,
+    // and it is a stop, said and failed. When a failed read ended the run before, that stays
+    // the reason; and when the card changed just before the stop, the reason is the card's
+    // change, and no directory is touched.
+    enum { STOPPED, FAILED_FIRST, CARD_CHANGED, KINDS };
+    for (int kind = 0; kind < KINDS; kind++) {
+        int all = 0;
+        unsigned reads = 0;
+        for (int left = 0; left <= 19; left += 19) {    // 0: not stopped
+            setup();
+            store();
+            tick = 20000;
+            cancel_after = left ? all - 2 * left : 0;   // two passes for each
+            if (kind == CARD_CHANGED)
+                swap_after = cancel_after;
+            if (kind == FAILED_FIRST)
+                fs_mem_fail_from(FS_MEM_READ, reads_clean, FS_IO);  // the last file's data
+            failed_calls = 0;
+            run("unzip /a.zip -d /out");
+            fs_mem_fail(FS_MEM_READ, 0, FS_OK);
+            if (!left)
+                all = steps;
+            reads = fs_mem_calls(FS_MEM_READ);
+        }
+        if (kind == STOPPED)
+            reads_clean = reads;
+        CHECK_HAS(kind == FAILED_FIRST ? "1 files, 21 directories, 0 skipped" :
+                                         "2 files, 21 directories, 0 skipped");
+        CHECK_EQ(failed_calls, 1);
+        if (kind != STOPPED)
+            CHECK_NOT("Ctrl-C");
+        CHECK_HAS(kind == STOPPED ? "stopped: Ctrl-C\n" :
+                  kind == FAILED_FIRST ? "stopped: the card failed a read or write" :
+                                         "stopped: " FILES_CARD_CHANGED "\n");
+        bool done = kind != CARD_CHANGED;           // the stop's sixteen
+        int dated = 0;
+        for (int k = 0; k < N; k++) {
+            char path[16];
+            snprintf(path, sizeof(path), "/out/d%02d", k);
+            CHECK(stat_of(path, &st));
+            dated += st.mtime == T_DOS;
+            if (done)
+                CHECK_EQ(st.mode & 07777, st.mtime == T_DOS ? 0750 : k == 18 ? 0500 : 0700);
+            else if (k >= 2)                        // the second had its date, not yet its mode
+                CHECK_EQ(st.mode & 07777, 0700);
+        }
+        CHECK_EQ(dated, done ? 16 : 2);             // one before the stop, 15 and w's in it
+        CHECK(stat_of("/out/w", &st));
+        CHECK_EQ(st.mtime, done ? T_DOS : T_NOW);
+        CHECK_EQ(st.mode & 07777, done ? 0750 : 0755);
+        CHECK(released());
+    }
+}
+
 // The rule of 'tar x' for a path too deep: 32 directories in all, the target's among them. The
 // deepest entry allowed is extracted, one a level deeper is skipped by name, the rest of the
 // archive is extracted, and the line fails. The listing says so of a name too deep for any
@@ -1169,6 +1267,7 @@ TEST_MAIN(
     RUN(the_archive_itself_is_never_written);
     RUN(deep_names_a_directory_at_a_time);
     RUN(a_stop_or_a_failure_while_replacing);
+    RUN(stopped_dates_sixteen_directories_and_leaves_the_rest_as_made);
     RUN(too_deep_is_skipped);
     RUN(an_entry_at_511_bytes_is_extracted_and_one_at_512_refused);
     RUN(a_deep_files_temporary_is_in_the_target_directory);

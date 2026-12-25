@@ -46,6 +46,11 @@
 // (510). One that doesn't fit in what is left is dated as it is made.
 #define EXTRACT_DATES_POOL 4352
 #define EXTRACT_DATE_HEAD  12
+// A stopped run is not stepped again, so what its end does it does in one pass of the main loop.
+// It gives their date and mode to this many of the waiting directories, no more: the 16 the
+// list held before the pool (#1427), so the pass asks the card no more than it could then
+// (#1748). The others stay as they were made (extract.c, stop_dirs()).
+#define EXTRACT_STOP_DIRS  16
 // Hashes of created paths per block (4 KB), each block taken when needed and never moved (#687).
 #define EXTRACT_SEEN_BLOCK  MEMLIMIT_TAR_PATHS_STEP
 // The most blocks: the board's default (memlimit.h; on the Pico 2 W 8 blocks, 4096 hashes, 32 KB,
@@ -166,8 +171,13 @@ const char *extract_too_deep(const char *path, bool dir);
 void extract_skip(shell_t *sh, extract_t *x, const char *name, const char *why);
 
 // The end, clean or not: an open .part deleted, the directories given their dates and modes, one a
-// call; true once all are done. `now` (the job is being stopped): all of them in this call.
+// call; true once all are done. `now` (the job is being stopped): this call is the last, and it
+// gives them to EXTRACT_STOP_DIRS directories at most; the others stay as they were made.
 bool extract_end(shell_t *sh, extract_t *x, bool now);
+
+// Whether an extract_end() with `now` would leave directories as they were made: more wait than
+// EXTRACT_STOP_DIRS. Then a stop is one for the user too, also during the end.
+bool extract_stop_leaves(const extract_t *x);
 
 // Whether directories that extract_end() still had to date are out of reach: the card was changed.
 bool extract_dates_lost(const extract_t *x);

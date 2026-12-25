@@ -103,7 +103,8 @@ static bool job_end(zipjob_t *j) {
 }
 
 // The end, cleanly or not (`why`): the .part deleted, the directories dated, the summary. True
-// while directories are left, one a call (`now`: all of them at once).
+// while directories are left, one a call (`now`: this call is the last, and finishes
+// EXTRACT_STOP_DIRS of them at most).
 static bool end_step(shell_t *sh, zipjob_t *j, const char *why, bool now) {
     if (j->state == Z_FIND || j->state == Z_CHECK) {    // nothing listed or created yet
         if (why)
@@ -116,10 +117,15 @@ static bool end_step(shell_t *sh, zipjob_t *j, const char *why, bool now) {
         if (why)
             shell_eprintf(sh, "stopped: %s\n", why);
     } else {
-        if (j->state != Z_END)              // what ended it first stays the reason
+        // What ended it first stays the reason. With none, directories out of reach are the
+        // card's change; and a stop while the directories are being dated is one when it
+        // leaves some as they were made.
+        if (j->state != Z_END)
             j->why = why;
         if (!j->why && extract_dates_lost(&j->x))
             j->why = FILES_CARD_CHANGED;
+        if (now && !j->why && extract_stop_leaves(&j->x))
+            j->why = why;
         j->state = Z_END;
         why = j->why;
         if (!extract_end(sh, &j->x, now))
