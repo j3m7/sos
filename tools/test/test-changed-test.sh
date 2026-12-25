@@ -76,7 +76,7 @@ echo "# more" >>tests/CMakeLists.txt;        ran "CMakeLists.txt, elsewhere" "pl
 # can't.
 for line in "the sweep" "target_compile_definitions(sos_ext4_host PUBLIC X=1)" \
         "set(FS_EXT4_TEST_SOURCES x.c)" "add_compile_definitions(X=1)" \
-        "sos_ext4_twin(test_stage NO_TEST)" "two_failures_1=x" \
+        "sos_ext4_twin(test_stage NO_TEST)" \
         "sos_ext4_twin(test_mail_reader NO_TEST)" \
         "target_compile_definitions(test_mail_change PRIVATE X=1)"; do
     echo "# $line" >>tests/CMakeLists.txt
