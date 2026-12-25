@@ -965,6 +965,14 @@ chip's settings that keep Non-secure code from the flash and OTP; no program sta
 right. Put a normal image back afterwards. The build of any other image fails if one of these programs
 is in it (cmake/no-box.cmake).
 
+The same image has `core1 user`: whether a script's interpreter runs without privilege
+(docs/design/script-box.md §3; Python's does, on at boot), and what the last such task cost. `core1
+user off` and `on` switch it for the next task, to time a script both ways; only root may. `core1 user <program>`
+runs one small program in that box and prints `OK` when it ended as it must, `core1 user list` names
+them: the box's own checks, and the ways out of it, `core1 box`'s where the two boxes agree. They
+provoke faults on core 1 on purpose too, each of which the `core1` health check counts until the next
+boot.
+
 An image configured with `-DSOS_TEST_COMMANDS=ON` has `listdemo [<rows>]`: the list view
 (`src/edit/fslist.h`) on made-up items, 2000 without a number, up to 20,000. It runs on the
 console and over SSH and touches nothing on the board: no card, no settings. Use it to see a

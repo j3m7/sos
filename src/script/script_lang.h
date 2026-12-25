@@ -26,7 +26,6 @@ typedef struct {
     const char *title;                  // in a sentence: "Lua"
     const char *code_opt;               // the option in front of code on the command line: "-e"
     const core1_kind_t *kind;           // its task on core 1
-    char *statics, *statics_end;        // its part of core 1's statics, cleared before a start
     // The most a script may allocate without `-m`: in SRAM, and in PSRAM.
     memlimit_t limit, limit_psram;
     // The memory a script with this limit needs of the runner; whether there is room for it now

@@ -26,4 +26,9 @@ static inline void core1_statics_clear(char *start, char *end) {
     memset(start, 0, (uintptr_t)end - (uintptr_t)start);
 }
 
+static inline void core1_statics_clear_scripts(void) {     // every script's part and each language's
+    core1_statics_clear(__core1_script_start, __core1_script_end);
+    core1_statics_clear(__core1_lua_start, __core1_lua_end);
+}
+
 #endif

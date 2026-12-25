@@ -35,8 +35,10 @@ typedef struct {
 
 // Core 1, once per task, before the first box_go(): the vector, the coprocessors closed to the
 // program but for the floating point unit, its registers saved at once and not late, and the
-// Non-secure state closed.
-void box_switch_init(void);
+// Non-secure state closed. `doubles`: the double coprocessor (4) is open to it too, with nothing in it
+// of whoever used it before (docs/design/script-box.md §5); no privileged code on core 1 may then use
+// doubles until the task is over.
+void box_switch_init(bool doubles);
 void box_go(box_regs_t *regs);
 
 #define BOX_FRAME_BASIC 32u             // r0-r3, r12, lr, pc, xpsr

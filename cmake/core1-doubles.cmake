@@ -1,0 +1,57 @@
+# Does privileged code on core 1 keep off the double coprocessor (docs/design/script-box.md §5)? A
+# script's task without privilege has it to itself, with an operation perhaps half done when an
+# interrupt or one of its calls comes: the runner, the switch, the tick, the fault handler and the pause
+# for a flash write must then compute no doubles. Run after every link of sos for the Plus 2 W.
+#
+#   cmake -DNM=<nm> -DOBJECTS=<file: the objects, one a line> [-DREMOVE=<files to delete on failure>]
+#         [-DALSO=<objects that must be among them, besides the ones every image has>]
+#         -P core1-doubles.cmake
+#
+# What is read is each object's undefined names: the compiler makes every double operation a call
+# (the floating point unit has single precision only), and the SDK answers those calls with the
+# coprocessor. A whole object is held to the rule, also where only part of it runs on core 1.
+
+foreach(v NM OBJECTS)
+    if (NOT DEFINED ${v})
+        message(FATAL_ERROR "core1-doubles.cmake: ${v} is not set")
+    endif()
+endforeach()
+
+function(fail why)
+    foreach(f IN LISTS REMOVE)
+        file(REMOVE "${f}")
+    endforeach()
+    message(FATAL_ERROR "Privileged code on core 1 would use doubles: ${why}\nA script's task has the "
+            "double coprocessor to itself (docs/design/script-box.md §5): compute it another way, or on "
+            "core 0. The outputs were deleted, so the next build links again.")
+endfunction()
+
+# SOS's own, then the SDK's: the launch and the pause of core 1, and the flash write that asks for it.
+set(held "/src/core/(core1|core1_user|core1_tick|core1_box|core1_box_frame|core1_box_sau|core1_mpu|fault|loopwake)\\.c\\.o$")
+set(held "${held}|/pico_multicore/multicore\\.c\\.o$|/pico_flash/flash\\.c\\.o$")
+set(needed core1.c.o core1_tick.c.o core1_mpu.c.o fault.c.o loopwake.c.o multicore.c.o flash.c.o ${ALSO})
+
+file(STRINGS "${OBJECTS}" objects)
+set(seen "")
+foreach(o IN LISTS objects)
+    if (NOT o MATCHES "${held}")
+        continue()
+    endif()
+    get_filename_component(name "${o}" NAME)
+    list(APPEND seen "${name}")
+    execute_process(COMMAND "${NM}" -u "${o}" OUTPUT_VARIABLE names ERROR_VARIABLE error
+                    RESULT_VARIABLE status)
+    if (NOT status EQUAL 0)
+        fail("${o} can't be read (${NM}: ${status} ${error})")
+    endif()
+    # __aeabi_dadd and its kind, the conversions to and from a double, and the comparisons.
+    string(REGEX MATCH " U ((__wrap_)?__aeabi_(d[a-z0-9]+|[a-z0-9]+2d|cd[a-z]+))\n" found "${names}")
+    if (found)
+        fail("${name} calls ${CMAKE_MATCH_1}")
+    endif()
+endforeach()
+foreach(n IN LISTS needed)
+    if (NOT n IN_LIST seen)
+        fail("${n} isn't among the objects, so nothing says what it does (was it renamed?)")
+    endif()
+endforeach()
