@@ -3,10 +3,11 @@
 # (docs/design/micropython.md §4).
 #
 #   sos_add_micropython(<target>)      a static library: the interpreter and src/python/py_run.c
-#   sos_add_python_sos(<user> <target> [<file>])
-#                                      src/python/py_sos.c, `import sos`, in what links the library: it needs
-#                                      SOS's headers, which the library is built without. Or another file
-#                                      that defines mp_module_sos (tests/py_no_sos.c); every user needs one.
+#   sos_add_python_sos(<user> <target> [<file>...])
+#                                      `import sos` (src/python/py_sos.c), open() and `os` (py_files.c), input
+#                                      and `time` (py_io.c), in what links the library: they need SOS's
+#                                      headers, which the library is built without. Or other files that define
+#                                      the same (tests/py_no_*.c); every user needs them all.
 #
 # Upstream generates headers from its sources and the configuration (py/mkrules.cmake) into
 # ${CMAKE_BINARY_DIR}/genhdr, so one build directory holds one such library.
@@ -21,7 +22,8 @@ function(sos_add_micropython target)
         list(APPEND modules ${MICROPY_DIR}/extmod/${m}.c)
     endforeach()
     set(port ${root}/src/python/py_run.c)
-    set(MICROPY_SOURCE_QSTR ${MICROPY_SOURCE_PY} ${modules} ${port} ${root}/src/python/py_sos.c)
+    set(MICROPY_SOURCE_QSTR ${MICROPY_SOURCE_PY} ${modules} ${port} ${root}/src/python/py_sos.c
+        ${root}/src/python/py_files.c ${root}/src/python/py_io.c)
     set(MICROPY_QSTRDEFS_PORT)
 
     set(upstream ${MICROPY_SOURCE_PY} ${modules} ${MICROPY_DIR}/shared/runtime/gchelper_generic.c)
@@ -54,9 +56,9 @@ endfunction()
 
 function(sos_add_python_sos user library)
     get_filename_component(root ${CMAKE_CURRENT_FUNCTION_LIST_DIR}/.. ABSOLUTE)
-    set(file ${root}/src/python/py_sos.c)
+    set(file ${root}/src/python/py_sos.c ${root}/src/python/py_files.c ${root}/src/python/py_io.c)
     if (ARGC GREATER 2)
-        set(file ${ARGV2})
+        set(file ${ARGN})
     endif()
     target_sources(${user} PRIVATE ${file})
     # The two warnings are about what upstream's macros for tables and functions expand to.

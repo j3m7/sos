@@ -178,7 +178,17 @@ typedef enum {
     LR_MAIL_MOVE,                   // offset: messages, data/len: their UIDs and the target
                                     // (script_mail_ask.h) -> once moved, data/len: records {moved,
                                     // gone, passed}. Ctrl-C before that answers it with an error
+    // A call on the files the script keeps open (files/openfiles.h; script_files.h), its paths absolute.
+    LR_FILES,                       // call: number and arguments, data/len: the path or the bytes
+                                    // -> result: the call's value, data/len; result -1: error, and
+                                    // arg: which (SOS_E*)
 } script_req_type_t;
+
+// LR_FILES's numbers, which need nothing of openfiles.h here.
+typedef struct {
+    uint32_t number;                // SOS_CALL_*
+    uint32_t arg[4];
+} script_call_t;
 
 // LR_WRITE's offset: one write is a first chunk, then continuations, all on core 1 in a row. The
 // host takes the card a first chunk lands on, and refuses a continuation once it changed: after a
@@ -228,7 +238,10 @@ typedef struct {
     uint64_t place;                 // LR_LIST: the place to go on from (64 bits: fs_dir_tell(),
                                     // over ext4 a hash key)
     uint32_t arg;                   // LR_INFO: the table's argument
-    script_file_mark_t mark;           // LR_READ: the mark an earlier chunk gave (none: all 0 or FRESH)
+    union {
+        script_file_mark_t mark;       // LR_READ: the mark an earlier chunk gave (none: all 0 or FRESH)
+        script_call_t call;            // LR_FILES
+    };
     uint8_t run;                    // LR_READ: the read is the script's own, opened to run (the
                                     // starter's read and execute, permissions.md §4)
     uint32_t len;
@@ -246,7 +259,10 @@ typedef struct {
     uint32_t offset;
     uint64_t place;                 // LR_LIST: the next place
     uint32_t arg;
-    script_file_mark_t mark;           // LR_READ: this chunk's mark (script_held_read_id(), #698)
+    union {
+        script_file_mark_t mark;       // LR_READ: this chunk's mark (script_held_read_id(), #698)
+        script_call_t call;            // LR_FILES
+    };
     bool run;
     uint32_t len;
     int64_t result;                 // < 0: failed (error has why); SCRIPT_REQ_NOT_FOUND: no such file
