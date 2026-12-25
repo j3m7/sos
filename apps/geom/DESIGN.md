@@ -9,7 +9,7 @@ It replaces the model of the old `geom` editor, which placed every section by it
 
 The code: `config.lua` (a configuration and every change to it), `shape.lua` (stations, checks,
 figures, reference values, vlm's totals), `store.lua` (the file), `editor.lua` and `geom.lua`
-(the editor, on `tui/`); `tests/geom.lua` checks §11's examples, the operations and the editor.
+(the editor, on `tui/`); `geom/tests/geom.lua` checks §11's examples, the operations and the editor.
 
 Part A, the geometry, and Part B's rules and its vlm scope are settled (2026-12-19), except the
 open items in §16; Part E (run cases, results, polars) settled the same day.
@@ -344,8 +344,8 @@ name line such as `E387`, letters and digits it can read as a number, for coordi
 uses no camber. A NACA 4-digit section is AVL's `NACA`, `flat` writes nothing, and a blend (an
 interpolated or inserted station), an inverted surface or a NACA 5-digit section is written as the
 blended camber line with the blended thickness about it (airfoils/DESIGN.md §7). The writer is
-`vlm/fromgeom.lua`; `tests/fromgeom.lua` checks it against §11, and AVL 3.52 ran its files
-(`tests/avl/geomfw1.avl`, `geomfw2.avl`).
+`vlm/fromgeom.lua`; `vlm/tests/fromgeom.lua` checks it against §11, and AVL 3.52 ran its files
+(`vlm/tests/avl/geomfw1.avl`, `geomfw2.avl`).
 
 ## 9. Controls
 
@@ -561,9 +561,9 @@ decodes keys. A Lua script has only `sos.input`, a whole line at a time. So:
    Ctrl-C stops the script; what it prints while the screen is open is dropped; one screen at a
    time, and only for a script in a shell's foreground.
 2. **In Lua: the widgets** (forms, lists, menus, a one-field line editor), where requirements
-   change most and iteration is cheap. It starts in sos-apps (its own directory, `tui/`), and
+   change most and iteration is cheap. It starts in `apps/` (its own directory, `tui/`), and
    moves into SOS when an SOS tool needs it; until then it uses only `sos.screen` and plain Lua,
-   nothing else from sos-apps, so the move is a copy (settled 2026-12-19). Written: a canvas, a
+   nothing else from `apps/`, so the move is a copy (settled 2026-12-19). Written: a canvas, a
    line editor, a list, a grid of fields edited in place, and an app loop with panes, `ask` and
    `confirm` ([tui/README.md](../tui/README.md)).
 3. **On a workstation**, the same calls written in Lua over ANSI sequences and a raw terminal, so
@@ -612,7 +612,7 @@ Implemented 2026-12-19: the cases in `config.lua` (`case_add`, `case_set`, `case
 `case_hold`, `case_sweep`, read and checked on loading) and their screen in the editor (`k`); the
 air and the speed in `shape.lua`; the solving, the results and the polars in vlm
 (`vlm/cases.lua`, `vlm/polars.lua`, the commands `cases`, `case <name>`, `run`, `polars`,
-vlm/DESIGN.md); the job runner in foil (`foil/polars.lua`). `tests/cases.lua` checks them with
+vlm/DESIGN.md); the job runner in foil (`foil/polars.lua`). `vlm/tests/cases.lua` checks them with
 made-up polars of known numbers, and one short real polar.
 
 ## 13. Run cases

@@ -603,7 +603,7 @@ way to a DMA channel, so what was checked stays as it was.
 ### 12.5 The other repository
 
 The C library, the startup code, example programs and the build script for the PC, later the compiler
-and its patch. It is `sos-native`, private (question 4), made with the first code for it. Our own code
+and its patch. It was `sos-native`, private (question 4), made with the first code for it; since 2026-12-25 it is `sdk/` here, with Tetris and `cc` in `apps/`. Our own code
 there has SOS's licence. `LICENCES.md` there lists each file taken over: where from, which commit, its
 licence. A file whose licence isn't clear or doesn't fit stays out. The list of calls is SOS's: one
 header, copied there with its version.

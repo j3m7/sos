@@ -208,6 +208,8 @@ the shortcuts for building, flashing, provisioning and testing. Plain CMake work
 
 | Topic | |
 |---|---|
+| [Apps](apps/README.md) | a directory each: a text browser, aircraft geometry and analysis, mail rules, Tetris, the C compiler's command; installing them on a board |
+| [Programs in C](sdk/README.md) | the C library, building the compiler that runs on a Pico Plus 2 W, example programs |
 | [Building, flashing and testing](docs/building.md) | software stack, setup, build presets, flashing, unit and hardware tests |
 | [Console and configuration](docs/configuration.md) | the serial console, `setup`, Wi-Fi and keys, the console password, provisioning a board from a file |
 | [Command reference](docs/commands.md) | every shell command (mail, users, `cron` and jobs included), and which need root or work only on the serial console |

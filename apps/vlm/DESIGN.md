@@ -26,15 +26,15 @@ bit on a workstation. Each file names the Fortran routines it comes from.
 
 "Matches AVL" means every number of AVL's machine-readable output (total forces, stability
 derivatives, strip forces, hinge moments, body forces, at 16 digits) the same to the last bit, over
-27 cases built from AVL's own examples and models made for the tests (`tests/vlm.lua`, against
-`tests/avl/`; its README lists what they cover). In four more, a few numbers differ in their last
+27 cases built from AVL's own examples and models made for the tests (`vlm/tests/vlm.lua`, against
+`vlm/tests/avl/`; its README lists what they cover). In four more, a few numbers differ in their last
 one or two bits, by one arctangent in some 400: Lua's `math.atan` is C's `atan2(x, 1)`, which
 rounds differently from the `atan` AVL uses, and turns a vortex's normal by the last bit. (Checked:
 an AVL built with `ATAN2(x,1.0)` there gives vlm's bits in all four.) Two more examples of about 1,500 vortices (`b737`, `d81t`) match too but are
 too slow for the tests.
 
-The eigenmodes are compared at 17 digits with an AVL that writes them so (`tests/modes.lua`,
-`tests/avl/modes.patch`): in 10 of 12 run cases, over six cases on five configurations, the system
+The eigenmodes are compared at 17 digits with an AVL that writes them so (`vlm/tests/modes.lua`,
+`vlm/tests/avl/modes.patch`): in 10 of 12 run cases, over six cases on five configurations, the system
 matrix, the eigenvalues and the eigenvectors are the same to the last bit. The other two are `bd`'s,
 by the arctangent above: eigenvalues to 7.4e-15 of their size, eigenvectors to 3.7e-15 once turned
 and scaled alike (an eigenvector's phase and length are free, and there rounding sets them, so that
@@ -175,12 +175,12 @@ sos.la.mv), `solve.lua` keeps the normalwash matrix and the three bound-vortex v
 
 So the matrices take 12 n² bytes after setup (16 n² during it), against 36 n² in doubles. On a
 workstation, without `sos.la`, nothing changes: doubles, AVL's order, AVL's bits. The tests run the
-board's path too, with a Lua stand-in for `sos.la` (`tests/fakela.lua`): in doubles it agrees with
+board's path too, with a Lua stand-in for `sos.la` (`vlm/tests/fakela.lua`): in doubles it agrees with
 AVL to 1e-10, in single precision to 1e-4 on the small cases; on the board the firmware's results
 and the stand-in's agree to about 1e-12.
 
 **Measured on a Pico Plus 2 W** (dev-3, SOS with sos.la.mv, release build, `-p -m 8M`). Every case
-of `tests/avl/cases.txt` up to 660 vortices (20 of 23; `gap`, `d81` and `d81_trim`, over 1,000,
+of `vlm/tests/avl/cases.txt` up to 660 vortices (20 of 23; `gap`, `d81` and `d81_trim`, over 1,000,
 don't fit) agrees with AVL to 1e-4 relative, with a floor of 0.1% of the file's largest number,
 except:
 
@@ -231,7 +231,7 @@ memory loading the modules.
 `bd` comes close to the launcher's 6 MB. Its 7 run cases (`n 0`) took 104 s, and each left about
 4 KB more in use.
 
-**The launcher asks for 6 MB** (`bin/vlm`). SOS sets a script's whole `-m` aside when it starts (since
+**The launcher asks for 6 MB** (`vlm/bin/vlm`). SOS sets a script's whole `-m` aside when it starts (since
 2026-12-23), in one piece, so 8 MB, the size above, can't be had any more: just after a boot the
 largest piece is 7.7 MB. The largest models (`supergee`, `longwing`, `ow_trim`: 630 vortices and
 up) need more than 6 MB. Run them by hand, with nothing else in PSRAM:

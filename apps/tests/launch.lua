@@ -1,4 +1,4 @@
--- The board's launchers (bin/) under plain Lua 5.5, from the repository's top directory:
+-- The board's launchers (<app>/bin) under plain Lua 5.5, from apps/:
 --   lua tests/launch.lua
 -- A stand-in for SOS: `sos` (without its own file calls), `io`, `os` and `lfs` over a temporary card, and a user's package.path.
 local io, os = io, os
@@ -10,8 +10,8 @@ end
 local card = os.tmpname()
 os.remove(card)
 local HOME = "/home/alice"
-assert(os.execute(("mkdir -p '%s%s/apps' && cp -r bin '%s%s/' && cp -r files geom tui foil vlm airfoils mailfilter web '%s%s/apps/'")
-  :format(card, HOME, card, HOME, card, HOME)))
+assert(os.execute(("mkdir -p '%s%s/apps' && mkdir '%s%s/bin' && cp */bin/* '%s%s/bin/' && cp -r files geom tui foil vlm airfoils mailfilter web '%s%s/apps/'")
+  :format(card, HOME, card, HOME, card, HOME, card, HOME)))
 
 local function map(path)                         -- SOS's path_resolve, onto the temporary card
   if path:sub(1, 1) ~= "/" then path = HOME .. "/" .. path end
@@ -169,7 +169,7 @@ end
 -- What an update finds on a board: these modules of an earlier install, which knew less.
 for _, d in ipairs({ "foil", "vlm", "web" }) do put("wb")("apps/" .. d .. "/files.lua", "return {}") end
 
-local e387 = assert(io.open("tests/xfoil/e387.dat")):read("a")
+local e387 = assert(io.open("foil/tests/xfoil/e387.dat")):read("a")
 put("wb")("e387.dat", e387)
 local o, g = run("airfoil-import", { "e387.dat" })
 has("airfoil-import", o, g, "1 imported.*into /home/alice/airfoils")
@@ -180,7 +180,7 @@ o, g = run("airfoil-import", { "bad.dat" })
 has("a file refused", o, g, "refused  bad.dat.*1 refused")
 ok(status == 1, "is a failed command")
 ok(read("bin/airfoil-seed"):find("\n-airfoil-import", 1, true), "which airfoil-seed goes on after")
-os.execute(("mkdir '%s/up' && cp tests/xfoil/n0012_pane.dat tests/xfoil/e387.dat '%s/up/'"):format(card .. HOME, card .. HOME))
+os.execute(("mkdir '%s/up' && cp foil/tests/xfoil/n0012_pane.dat foil/tests/xfoil/e387.dat '%s/up/'"):format(card .. HOME, card .. HOME))
 o, g = run("airfoil-import", { "--quick", "up" })
 has("airfoil-import of a directory", o, g, "1 imported, 1 unchanged")
 o, g = run("airfoil-list", { "^n0012" })
@@ -201,7 +201,7 @@ end
 old_image = false
 o, g = run("foil-polars", {})
 has("foil-polars without a job", o, g, "job file")
-local avl = assert(io.open("tests/avl/supergee.avl")):read("a")
+local avl = assert(io.open("vlm/tests/avl/supergee.avl")):read("a")
 put("wb")("s.avl", avl)
 o, g = run("vlm", { "s.avl" }, { "x", "quit" })
 has("vlm", o, g, "CL")

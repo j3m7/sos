@@ -3,11 +3,11 @@
 Forms, lists and prompts for full-screen programs (geom's editor first), over SOS's
 `sos.screen` on the board and over ANSI sequences and a raw terminal on a workstation
 (`tui_ansi.lua`, the same calls). It uses only `sos.screen` and plain Lua, nothing else from
-sos-apps, so it moves into SOS as a copy when an SOS tool needs it (geom/DESIGN.md §12a).
+`apps/`, so it moves into SOS as a copy when an SOS tool needs it (geom/DESIGN.md §12a).
 
 ```
 lua tui/demo.lua                 # the demo, a small wing editor, on a workstation
-lua tests/tui.lua                # the tests (a fake screen; no terminal needed)
+lua tui/tests/tui.lua                # the tests (a fake screen; no terminal needed)
 lua apps/tui/demo.lua            # on the board: copy demo.lua to ~/apps/tui first
 ```
 

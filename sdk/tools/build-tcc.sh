@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Julio Martinez
+#
+# build-tcc.sh <new directory>: downloads the pinned TinyCC fork there and builds it for this PC, set up
+# for the program format SOS loads, with the changes in patches/. It comes from our copy of
+# https://github.com/matgla/tinycc, which has the same commits. Nothing is installed. About 75 MB.
+set -euo pipefail
+commit=c79fd485c2daab3c70707d5b20f49447d809d3e0
+dir=${1:?usage: build-tcc.sh <new directory>}
+patches=$(cd "$(dirname "${BASH_SOURCE[0]}")/../patches" && pwd)
+[[ ! -e $dir ]] || { echo "build-tcc.sh: $dir is there already" >&2; exit 1; }
+git init -q "$dir"
+cd "$dir"
+git fetch -q --depth 1 https://github.com/j3m7/tinycc "$commit"
+git checkout -q --detach FETCH_HEAD
+[[ $(git rev-parse HEAD) == "$commit" ]]
+for p in "$patches"/*.patch; do
+    git apply "$p"
+done
+# YasOS is the fork's own system: its defaults are the ones the format needs.
+./configure --enable-cross --extra-cflags="-Wall -O2 -DTARGETOS_YasOS=1" > configure.log
+make -j"$(nproc)" cross-armv8m > make.log 2>&1 || { tail -20 make.log >&2; exit 1; }
+make -j"$(nproc)" fp-libs > fp-libs.log 2>&1 || { tail -20 fp-libs.log >&2; exit 1; }
+./armv8m-tcc -v

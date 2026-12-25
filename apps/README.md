@@ -1,8 +1,19 @@
-# sos-apps
+# apps: applications for SOS
 
-Applications for SOS, written in Lua, under GPL-3.0-or-later ([LICENSE](LICENSE)). They run on
-the board, and their logic also runs under plain Lua 5.5 on a workstation, so it can be tested
-without a board.
+A directory for each, whatever it is written in, under GPL-3.0-or-later ([LICENSE](../LICENSE)). An app's directory
+has all that is its own: the program, `bin/` with the launchers that start it by name, `tests/` with their data,
+`examples/`. `tests/` here has only what tests all of them.
+
+| App | |
+|---|---|
+| [`web/`](web/README.md) | a text browser |
+| [`geom/`](geom/DESIGN.md), [`foil/`](foil/DESIGN.md), [`vlm/`](vlm/DESIGN.md), [`airfoils/`](airfoils/DESIGN.md) | an aircraft's geometry, 2D airfoil analysis, vortex-lattice analysis, the airfoils they share |
+| [`mailfilter/`](mailfilter/README.md) | mail into folders, by rules |
+| `tetris/`, `cc/` | Tetris; the C compiler's command. In C, built with [`sdk/`](../sdk/README.md), for a Pico Plus 2 W |
+| [`tui/`](tui/README.md), `files/` | modules the others use: full-screen widgets, files |
+
+The apps in Lua run on the board, and their logic also under plain Lua 5.5 on a workstation, so it can be tested
+without a board: `just test-apps`. Commands below are typed in this directory. `just test-sdk` tests those in C.
 
 ## Installing on a board
 
@@ -10,7 +21,7 @@ without a board.
 ./install.sh [<user>@]<host>         # over SFTP, as an ordinary user; again to update
 ```
 
-puts the programs in that user's `~/apps` and a launcher for each in `~/bin`, so its name starts it
+puts the programs in Lua in that user's `~/apps` and a launcher for each in `~/bin`, so its name starts it
 (SOS's docs/lua.md, "Running by name"): `geom`, `foil`, `foil-polars`, `vlm`, `airfoil-list`,
 `airfoil-import`, `airfoil-seed`, `mailfilter`, `web`. The airfoil database is the user's `~/airfoils`. Nothing of root's
 is needed.
@@ -38,7 +49,7 @@ cases (speed or mass, air, CG, what is trimmed, sweeps), which vlm solves.
 
 ```
 lua geom/geom.lua [<file.json>]      # on a workstation
-lua tests/geom.lua                   # its tests
+lua geom/tests/geom.lua                   # its tests
 geom [<file>]                        # on the board
 ```
 
@@ -55,7 +66,7 @@ What the apps share for reading, writing and replacing files and for directories
 fit on the card is always an error.
 
 ```
-lua tests/fileio.lua                  # its tests
+lua files/tests/fileio.lua                  # its tests
 ```
 
 ## tui: full-screen widgets
@@ -65,7 +76,7 @@ ANSI sequences on a workstation. [tui/README.md](tui/README.md) has the calls.
 
 ```
 lua tui/demo.lua                     # a small wing editor, on a workstation
-lua tests/tui.lua                    # its tests
+lua tui/tests/tui.lua                    # its tests
 ```
 
 ## foil: 2D airfoil analysis
@@ -79,7 +90,7 @@ and the install steps.
 
 ```
 lua foil/foil.lua [<airfoil file>]   # on a workstation
-lua tests/foil.lua                   # its tests, against XFOIL's results in tests/xfoil
+lua foil/tests/foil.lua                   # its tests, against XFOIL's results in foil/tests/xfoil
 foil [<airfoil>]                     # on the board
 ```
 
@@ -94,10 +105,10 @@ commands, the files, the status and the install steps.
 
 ```
 lua vlm/vlm.lua [<file.avl>]         # on a workstation
-lua tests/vlm.lua                    # its tests, against AVL's results in tests/avl (2 minutes)
-lua tests/modes.lua                  # mass and run case files, eigenmodes, against AVL's
-lua tests/fromgeom.lua               # geom configurations as AVL input
-lua tests/cases.lua                  # run cases, results, polars
+lua vlm/tests/vlm.lua                    # its tests, against AVL's results in vlm/tests/avl (2 minutes)
+lua vlm/tests/modes.lua                  # mass and run case files, eigenmodes, against AVL's
+lua vlm/tests/fromgeom.lua               # geom configurations as AVL input
+lua vlm/tests/cases.lua                  # run cases, results, polars
 vlm [<file>]                         # on the board
 ```
 
@@ -108,7 +119,7 @@ Moves the messages of an account's INBOX into folders by the rules in `~/mailrul
 [mailfilter/DESIGN.md](mailfilter/DESIGN.md) how it works with SOS.
 
 ```
-lua tests/mailfilter.lua             # its tests
+lua mailfilter/tests/mailfilter.lua             # its tests
 mailfilter <account>                 # on the board
 ```
 
@@ -120,7 +131,7 @@ expect of it and how it works.
 
 ```
 lua web/web.lua [<address or file>]  # on a workstation (curl makes the requests)
-lua tests/web.lua                    # its tests
+lua web/tests/web.lua                    # its tests
 web [<address or file>]              # on the board; web -d <address> prints the page as text
 ```
 
@@ -130,11 +141,22 @@ Three scripts that run as they are on a workstation and on SOS, to size a 2D air
 
 | Script | Measures |
 |---|---|
-| `bench/lu.lua [<n>...]` | dense LU factorization and solve; estimates for XFOIL-sized problems |
-| `bench/fp.lua [<iterations>]` | exp, log, sqrt, x^y, atan2 and the rest: speed, and results against the workstation's |
-| `bench/gc.lua [<live MB> [<calls>]]` | what allocating in an inner loop costs with large matrices alive |
+| `foil/bench/lu.lua [<n>...]` | dense LU factorization and solve; estimates for XFOIL-sized problems |
+| `foil/bench/fp.lua [<iterations>]` | exp, log, sqrt, x^y, atan2 and the rest: speed, and results against the workstation's |
+| `foil/bench/gc.lua [<live MB> [<calls>]]` | what allocating in an inner loop costs with large matrices alive |
 
-On the board, with the state in PSRAM: `lua -p -m 4M /apps/bench/lu.lua 100 160 200`.
+On the board, with the state in PSRAM: `lua -p -m 4M /apps/foil/bench/lu.lua 100 160 200`.
 
 `lua tests/launch.lua` tests the launchers against a stand-in for SOS, `lua tests/install.lua`
 `install.sh`.
+
+## tetris and cc: in C
+
+Built in `../sdk`, whose [README](../sdk/README.md) says how to get the compiler for this PC:
+
+```
+tools/cc.sh ~/sos-tcc --libc -O2 ../apps/tetris/rules.c ../apps/tetris/tetris.c -o out/tetris
+tools/build-self.sh ~/sos-tcc        # out/cc, the compiler; tools/card.sh then makes what its card needs
+```
+
+`install.sh` doesn't install them. Tetris uses the full screen (`screen.h`), so it needs firmware with the screen calls.

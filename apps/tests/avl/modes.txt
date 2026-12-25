@@ -1,8 +1,0 @@
-# The eigenmode cases: tests/modes.lua, and make.sh with a patched AVL (README.md).
-# name     input    mass file     run cases   settings (as cases.txt; m: the parameter menu's, c1: and c2: the trim setups')
-plane_m    plane    plane.mass    plane.run
-bd_m       bd       bd.mass       bd.run
-fw_m       flywing  flywing.mass  -           d1:pm=0 a:c=0.4 c1:b=20 b:rm=0 d2:ym=0
-fw_loop    flywing  flywing.mass  -           d1:pm=0 a:c=0.3 c2:l=1.5 m:e=5 m:la=0.1 m:lu=0.02 m:ma=-0.05 m:mu=0.03
-pods_m     pods     pods.mass     -           a:a=3 b:b=2 r:r=0.01 m:v=40 m:b=-10 m:x=0.35 m:izx=-3.5
-vanilla_m  vanilla  -             -           a:a=2 m:v=30 m:d=1.2 m:g=9.8 m:m=20 m:ixx=30 m:iyy=10 m:izz=35

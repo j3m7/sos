@@ -8,7 +8,7 @@ sheets, no cookies.
 web [<address or file>]              # on the board: the browser, full screen
 web -d <address or file>             # the page as text, printed (all of it, its menus laid out): web -d example.org | more
 lua web/web.lua [...]                # the same on a workstation (curl makes the requests)
-lua tests/web.lua                    # its tests
+lua web/tests/web.lua                    # its tests
 ```
 
 Without an address it opens its own page of keys (`?` shows it again). What is typed at `g` is an
@@ -150,7 +150,7 @@ is held whole:
 `html.lua`, `render.lua`, `text.lua` and `url.lua` are plain Lua; the others use `../files/fs.lua`
 for files, and `sos.http.download`, `sos.http.post`, `sos.mem` and `sos.screen`.
 
-**Hostile pages.** A page is somebody else's data. `tests/web.lua` has a case for each of these,
+**Hostile pages.** A page is somebody else's data. `web/tests/web.lua` has a case for each of these,
 and `tests/launch.lua` runs the whole browser against such pages:
 
 - Nothing in it is run.

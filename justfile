@@ -46,6 +46,19 @@ features-fast:
 test *ctest_args: test-build
     ctest --test-dir build-tests --output-on-failure -j"$(nproc)" {{ ctest_args }}
 
+# The tests of the apps in Lua (apps/), side by side; needs Lua 5.5
+test-apps:
+    apps/tests/all.sh
+
+# The tests of sdk/ and the apps in C, with the PC's build of the compiler (sdk/README.md), made in <tcc> if it isn't there;
+# needs Python's unicorn package ($PYTHON: a Python that has it)
+test-sdk tcc="build-tcc":
+    [[ -e "{{ tcc }}/armv8m-tcc" ]] || sdk/tools/build-tcc.sh {{ quote(tcc) }}
+    sdk/tests/programs.sh {{ quote(tcc) }}
+    sdk/tests/libc.sh {{ quote(tcc) }}
+    sdk/tests/screen.sh {{ quote(tcc) }}
+    apps/tetris/tests/test.sh {{ quote(tcc) }}
+
 # Configure and build the host tests in build-tests/ without running them
 test-build:
     #!/usr/bin/env bash

@@ -1,4 +1,4 @@
--- install.sh with stand-ins for sftp and ssh, from the repository's top directory: lua tests/install.lua
+-- install.sh with stand-ins for sftp and ssh, from apps/: lua tests/install.lua
 local passed, failed = 0, 0
 local function ok(cond, what)
   if cond then passed = passed + 1 else failed = failed + 1 print("FAIL  " .. what) end

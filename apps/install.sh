@@ -3,8 +3,8 @@
 #
 #   ./install.sh [<user>@]<host>
 #
-# Over SFTP, as that user: the programs go to ~/apps (this repository's layout) and a launcher for
-# each to ~/bin, marked to run, so its name starts it (SOS docs/lua.md, "Running by name"). Run it
+# Over SFTP, as that user: the programs go to ~/apps, a directory each as here, and their launchers (<app>/bin)
+# to ~/bin, marked to run, so its name starts it (SOS docs/lua.md, "Running by name"). Run it
 # again to update. It touches only its own files; ~/airfoils, the airfoil database, is left alone.
 # The programs need an SOS with lfs: a board that says it has none is left as it is. $SFTP and $SSH are
 # the sftp and ssh commands (tests).
@@ -22,7 +22,7 @@ trap 'rm -rf "$work"' EXIT
 # "nobody", who can't write a home: refused.
 {
   echo pwd
-  for f in bin/*; do echo "-get $f $work/$(basename "$f")"; done
+  for f in */bin/*; do echo "-get bin/${f##*/} $work/${f##*/}"; done
 } > "$work/look"
 $sftp -q -b "$work/look" "$target" > "$work/out" 2> "$work/err" ||
   { cat "$work/err" >&2; exit 1; }
@@ -32,10 +32,10 @@ case $home in
   *) echo "install.sh: $target starts at '$home', not in a home: log in as an ordinary user" >&2
      exit 1 ;;
 esac
-for f in bin/*; do
-  old=$work/$(basename "$f")
+for f in */bin/*; do
+  old=$work/${f##*/}
   if [ -e "$old" ] && ! grep -q 'installed by install.sh' "$old"; then
-    echo "install.sh: $home/$f is another program; nothing installed" >&2
+    echo "install.sh: $home/bin/${f##*/} is another program; nothing installed" >&2
     exit 1
   fi
 done
@@ -65,11 +65,11 @@ fi
   echo "-rm apps/foil/files.lua"
   echo "-rm apps/vlm/files.lua"
   # The launchers last: a name works only once its program is all there.
-  for f in bin/*; do
-    echo "put $f $f"
-    echo "chmod 755 $f"
+  for f in */bin/*; do
+    echo "put $f bin/${f##*/}"
+    echo "chmod 755 bin/${f##*/}"
   done
 } > "$work/batch"
 $sftp -q -b "$work/batch" "$target" > "$work/out" 2> "$work/err" ||
   { cat "$work/err" >&2; echo "install.sh: stopped; run it again to finish" >&2; exit 1; }
-echo "installed in $home: $(cd bin && echo *)"
+echo "installed in $home:$(for f in */bin/*; do printf ' %s' "${f##*/}"; done)"

@@ -1,6 +1,6 @@
 # airfoils: a shared airfoil database (draft for review; the database itself is implemented)
 
-One store of airfoil coordinates for every program in sos-apps: `foil` analyses them, `vlm` takes
+One store of airfoil coordinates for every program in `apps/`: `foil` analyses them, `vlm` takes
 camber lines from them, the parametric geometry ([geom/DESIGN.md](../geom/DESIGN.md)) names
 them at its stations. A configuration holds an airfoil's **name**, never its coordinates, so every
 program sees the same airfoil and a correction reaches all of them.
@@ -143,7 +143,7 @@ paneling) makes it worse, 64 over 40 at 160 nodes, so it is not done automatical
 | `import.lua` | `lua airfoils/import.lua [--replace] [--quick] [--as <name>] <file or directory>...`; a directory stands for its `.dat` files, `-` reads the paths from standard input; measures each new entry unless `--quick` |
 | `list.lua` | `lua airfoils/list.lua [--poor] [<pattern>]`: names, points, corner angles |
 | `seed-uiuc.sh` | fetches UIUC's Selig-format archive (`coord_seligFmt.zip`) and imports every file; run again, it adds what UIUC added and measures what has no record |
-| `airfoil-seed` (`bin/`) | the same on the board: an SOS shell script that fetches the archive, unpacks it and imports it with `--quick` |
+| `airfoil-seed` (`airfoils/bin/`) | the same on the board: an SOS shell script that fetches the archive, unpacks it and imports it with `--quick` |
 
 Import checks that a file is one airfoil in Selig order: at least 5 points, the leading edge not
 at an end, both ends at the trailing edge, counterclockwise. It stores Selig files byte for byte
@@ -160,4 +160,4 @@ directory. Polars (§6) are written by foil's `polars.lua` and read by vlm's `po
 `polar_path` and `checksum` here; `import --replace` deletes an airfoil's polars (`forget`). Not
 yet: installing the database on the board.
 
-Tests: `lua tests/airfoils.lua`; foil's loading and `cadd` in `lua tests/foil.lua`.
+Tests: `lua airfoils/tests/airfoils.lua`; foil's loading and `cadd` in `lua foil/tests/foil.lua`.

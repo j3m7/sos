@@ -1524,6 +1524,11 @@ fails here fails locally too. Its jobs, side by side:
   check, and a matrix job skipped by `if:` reports under its unexpanded name
   (`features ${{ matrix.shard }}/6`), so the required `features 1/6` would never report.
 
+- **apps** and **C programs:** `just test-apps` (the apps in Lua) and `just test-sdk` (`sdk/` and the apps in
+  C), for a pull request that touches `apps/` or `sdk/` (and the headers of `src/` that C programs share). Files there start no
+  other job's work but lint. The compiler compiling itself (`sdk/tests/self.sh`, half an hour of processor
+  time) is run by hand.
+
 - **host tests and lint:** `just test` and `just lint`. On a pull request the slow ext4 sweeps
   run only when it touches what they are built from (`tools/test-changed.py`,
   [testing.md](testing.md#the-slow-ext4-sweeps)), here and in the Fortify job; every other event

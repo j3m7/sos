@@ -21,7 +21,7 @@ comes from.
 
 "Matches XFOIL" means to the last digit XFOIL writes: panel nodes to 7 significant digits, CL
 and CM to 4 decimals, CD, CDp and Cp to 5, transition points and boundary layer dumps to
-theirs (`tests/foil.lua`, against `tests/xfoil/`). A viscous sequence is matched point by
+theirs (`foil/tests/foil.lua`, against `foil/tests/xfoil/`). A viscous sequence is matched point by
 point, including which points fail to converge (the NACA 4412 at 2 degrees, the E387 at Re
 200,000 at -1 and 10): each point starts from the last one's boundary layers, so a sequence
 is only reproducible whole.
@@ -93,11 +93,11 @@ larger part on the board, the reverse of the workstation.
 | `../files/fs.lua` | file reading and writing, the clock, for all the apps | | `sos.uptime` |
 | `polars.lua` | a job file of polars (vlm's `polars` writes it) run into the airfoil database: 0° up, then down, in 0.5° steps, each polar with its airfoil's checksum | | none |
 
-Tests: `lua tests/foil.lua` from the top directory; `polars.lua` in `lua tests/cases.lua`.
+Tests: `lua foil/tests/foil.lua` from the top directory; `polars.lua` in `lua vlm/tests/cases.lua`.
 
 ## Rules for the board
 
-Measured on the board (`bench/`), and what they mean for this code:
+Measured on the board (`foil/bench/`), and what they mean for this code:
 
 - **No allocation in loops that run per node or per iteration.** A small table costs about 130
   µs, as much as 200 multiplies, and the garbage it makes pushes a large script to its memory
