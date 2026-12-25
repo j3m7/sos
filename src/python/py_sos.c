@@ -380,7 +380,10 @@ static void header_lines(mp_obj_t headers, const char **lines, const char **type
         }
         mp_obj_t value = map->table[i].value;
         const char *k = cstr(map->table[i].key, "headers");
-        const char *v = cstr(mp_obj_is_int(value) ? mp_obj_str_make_new(&mp_type_str, 1, 0, &value) : value, k);
+        if (mp_obj_is_int(value) || mp_obj_is_float(value)) {
+            value = mp_obj_str_make_new(&mp_type_str, 1, 0, &value);
+        }
+        const char *v = cstr(value, k);
         if (!strcasecmp(k, "content-type")) {
             *type = v;
             continue;
@@ -499,7 +502,7 @@ static void body_to_file(mp_obj_t response, const char *part, mp_int_t limit) {
 }
 
 // However a request ends (an error, no memory for the body, Ctrl-C), one left unfinished is dropped: it holds
-// a TLS connection. (After an abort core 0 does it, at the script's end.)
+// a TLS connection.
 static void closer(void *node) {
     (void)node;
     script_http_close();
@@ -522,7 +525,10 @@ static mp_obj_t request(const char *method, mp_obj_t url, mp_obj_t body, mp_map_
     }
     mp_buffer_info_t b = {0};
     if (body != mp_const_none) {
+        // A copy: core 0 reads it where it lies, but only in the script's own memory, and a word the
+        // interpreter knows ("get") lies in flash.
         mp_get_buffer_raise(body, &b, MP_BUFFER_READ);
+        b.buf = memcpy(m_new(byte, b.len + 1), b.buf, b.len);
     }
     const char *lines[SCRIPT_HTTP_HEADERS_MAX + 1] = {NULL}, *type = NULL;
     if (a[OPT_HEADERS].u_obj != mp_const_none) {
@@ -537,7 +543,7 @@ static mp_obj_t request(const char *method, mp_obj_t url, mp_obj_t body, mp_map_
         .url = cstr(url, "url"),
         .content_type = type,
         .headers = lines,
-        .body = body != mp_const_none ? (b.buf ? b.buf : "") : NULL,
+        .body = b.buf,
         .body_len = b.len,
         .timeout_ms = (uint32_t)integer(a[OPT_TIMEOUT].u_obj, "timeout", 0, 1, 600000),
         .max_redirects = (uint8_t)integer(a[OPT_REDIRECTS].u_obj, "redirects", 0, 0, HTTP_REDIRECTS_MAX),

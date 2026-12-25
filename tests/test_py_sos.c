@@ -21,6 +21,8 @@ static size_t out_len, err_len, notes_len;
 static bool stop;                               // Ctrl-C: seen at the next check
 static const char *refused;                     // every request fails with this
 static uint8_t data_buf[SCRIPT_REQ_DATA];
+static char *heap;
+static size_t heap_size;
 
 static void note(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 static void note(const char *fmt, ...) {
@@ -178,6 +180,8 @@ script_result_t script_http_start(const http_opts_t *o, script_http_answer_t *a)
         note("[%s]", o->headers[i]);
     if (refused)
         return SCRIPT_FAILED;
+    // As core 0's core1_owns(): a body anywhere else is refused.
+    CHECK(!o->body || ((const char *)o->body >= heap && (const char *)o->body + o->body_len <= heap + heap_size));
     if (strlen(o->url) > 200)
         return SCRIPT_TOO_LONG;
     web.open = true;
@@ -291,7 +295,8 @@ typedef struct {
 static void *job(void *arg) {
     job_t *j = arg;
     static const py_ops_t ops = {write_text, poll, NULL, stat_file, seed, NULL};
-    char *heap = malloc(j->heap_len);
+    heap = malloc(j->heap_len);
+    heap_size = j->heap_len;
     j->result = py_run(&(py_script_t){.name = "t.py", .code = j->src, .code_len = strlen(j->src)}, heap,
                        j->heap_len, STACK, &ops, NULL);
     free(heap);
@@ -412,6 +417,10 @@ TEST(web_requests) {
            "sos.http.request('https://c/', method='PUT', body=bytearray(b'q'), content_type='t')", "");
     CHECK_STR(notes, "HEAD https://a/ type=- body=(-1) t=0 r=5;POST https://b/ type=- body=(0) t=0 r=0;"
                      "PUT https://c/ type=t body=q(1) t=0 r=0;");
+    PRINTS("import sys\nfor b in 'get', 'na' + 'me', b'value', '', sys.version:\n"
+           " sos.http.post('https://a/', b)\n"
+           "sos.http.get('https://a/', headers={'a': 1.5})", "");
+    CHECK(strstr(notes, "body=get(3)") && strstr(notes, "body=name(4)") && strstr(notes, "[a: 1.5]"));
     FAILS("sos.http.get('https://' + 'a' * 300)", "OSError: the URL and the headers are too long");
     refused = "DNS: no such host";
     FAILS("sos.http.get('https://a/')", "OSError: DNS: no such host\n");
@@ -493,10 +502,10 @@ TEST(memory_runs_out) {
     web.cert = true;
     health_pages = 3;
     unsigned done = 0, failed = 0;
-    for (size_t heap = 4 * 1024; heap < 24 * 1024; heap += 64) {
+    for (size_t size = 4 * 1024; size < 24 * 1024; size += 64) {
         py_result_t r = run_in("import sos\nr = sos.http.get('a', headers={'x': 1, 'y': 'z'})\n"
                                "h = sos.health()\n"
-                               "s = sos.sensors()\nd = sos.dmesg()\nx = sos.hash('sha1', 'a')", heap);
+                               "s = sos.sensors()\nd = sos.dmesg()\nx = sos.hash('sha1', 'a')", size);
         done += r == PY_DONE;
         failed += r != PY_DONE;
         CHECK(!web.open);

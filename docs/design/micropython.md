@@ -366,6 +366,8 @@ docs/lua.md describes them; in Python:
 - `sos.http`'s options are keyword arguments: `sos.http.post(url, body, content_type="application/json")`;
   `request(url, method="PUT", body=...)` has the URL as its argument, too. The response's `body` is bytes:
   `json.loads()` takes it as it is, `.decode()` makes a str of it.
+- After Ctrl-C, a `finally` can still log, hash and read the tables; a web request there raises `OSError:
+  interrupted`.
 - `dmesg()` returns the tuple `(entries, cursor, lost)`.
 - `mem()["script"]` has `used` and `limit`, without Lua's `peak`, which MicroPython doesn't keep. `used`
   counts what the collector hasn't freed yet.
