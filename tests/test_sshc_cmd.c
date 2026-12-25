@@ -104,6 +104,19 @@ void shell_ask(shell_t *sh, const char *prompt, bool secret, shell_answer_fn ans
     sh->ask.fn = answer;
     sh->ask.arg = arg;
     sh->ask.secret = secret;
+    sh->ask.started_us = shell_now_us();
+}
+uint64_t shell_now_us(void) { return time_us_64(); }
+uint64_t shell_question_started_us(const shell_t *sh, shell_answer_fn fn) {
+    return sh->ask.fn == fn ? sh->ask.started_us : shell_now_us();
+}
+bool shell_question_cancel(shell_t *sh, shell_answer_fn fn, const char *note) {
+    if (sh->ask.fn != fn)
+        return false;
+    shell_eprintf(sh, "%s\n", note);
+    sh->ask.fn = NULL;
+    fn(sh, NULL, sh->ask.arg);
+    return true;
 }
 bool shell_question_taken(shell_t *sh, const char *cmd, const shell_answer_fn *fns, unsigned n) {
     (void)fns;
@@ -654,6 +667,53 @@ TEST(one_connection_at_a_time) {
     CHECK_EQ(rig_open, 0);
 }
 
+// Asleep for so many minutes, with the main loop's look at the connection after it.
+static void minutes(unsigned n) {
+    rig_skip_us += n * 60000000ull;
+    sshc_run_poll();
+}
+
+TEST(a_question_nobody_answers_ends_it) {
+    start();
+    sshc_run_poll();                        // none is open
+    SERVER();
+    type(&alice, "ssh nas.example.org true");
+    CHECK(asked(&alice));
+    minutes(SSHC_IDLE_MIN - 1);
+    CHECK(asked(&alice));
+    alice.last_input_us = time_us_64();     // someone types at it
+    minutes(SSHC_IDLE_MIN - 1);
+    CHECK(asked(&alice) && rig_open == 1);
+    minutes(2);
+    CHECK(!asked(&alice) && failed);
+    CHECK_EQ(rig_open, 0);
+    SAYS("ssh: closed: nothing typed here for 30 minutes");
+    LOGGED("closed: its question was idle for 30 minutes");
+    alice.last_input_us = 0;
+    // `attach` gives it the time anew.
+    static const shell_io_t detached_io = {.name = "ssh (detached)", .detached = true};
+    SERVER();
+    type(&alice, "ssh nas.example.org true");
+    alice.io = &detached_io;
+    minutes(SSHC_IDLE_MIN - 1);
+    alice.io = &ssh_io;
+    minutes(0);
+    minutes(SSHC_IDLE_MIN - 1);
+    CHECK(asked(&alice));
+    minutes(2);
+    CHECK(!asked(&alice));
+    // The connection is free again. While it works, no question is open: it has all the time.
+    SERVER();
+    char line[] = "nas.example.org", cmd[] = "true", name[] = "ssh";
+    char *argv[] = {name, line, cmd, NULL};
+    sshc_commands[0].runv(&bob, 3, argv);
+    CHECK(job != NULL);
+    minutes(3 * SSHC_IDLE_MIN);
+    CHECK(job && rig_open == 1);
+    CHECK(!job(&bob, job_arg, true));
+    job = NULL;
+}
+
 TEST(what_is_typed_wrong_is_said) {
     start();
     static const char *const bad[] = {
@@ -1059,6 +1119,16 @@ TEST(sftp_has_a_prompt) {
     type(&alice, line);
     answer(&alice, NULL);
     CHECK_EQ(rig_open, 0);
+    // Nobody types at the prompt.
+    type(&alice, line);
+    minutes(SSHC_IDLE_MIN - 1);
+    answer(&alice, "pwd");                      // the next prompt has its own time
+    minutes(SSHC_IDLE_MIN - 1);
+    CHECK(asked(&alice));
+    minutes(2);
+    CHECK(!asked(&alice) && failed);
+    SAYS("sftp: closed: nothing typed here for 30 minutes");
+    CHECK_EQ(rig_open, 0);
     rig_sshd_stop();
 }
 
@@ -1153,6 +1223,25 @@ TEST(a_session_has_a_terminal) {
     CHECK(failed);
     CHECK_EQ(rig_open, 0);
 
+    // In a shell that is detached.
+    static const shell_io_t detached_io = {.name = "ssh (detached)", .detached = true};
+    session(&alice);
+    until(&alice, "$ ");
+    alice.io = &detached_io;
+    space = 0;
+    record[0] = '\0';
+    for (int i = 0; i < 5; i++)
+        CHECK(job(&alice, job_arg, false));
+    rig_skip_us += SSHC_IDLE_US;
+    CHECK(!job(&alice, job_arg, false));
+    job = NULL;
+    alice.io = &ssh_io;
+    space = 4096;
+    CHECK(failed);
+    SAYS("ssh: closed: this shell was detached, and nothing came or went for 30 minutes");
+    CHECK(strstr(record, "@[127.0.0.1]:") && strstr(record, ": closed: detached, and idle for 30 minutes\n"));
+    CHECK_EQ(rig_open, 0);
+
     // The console: its terminal is asked for the size, and is put back when it is stopped.
     snprintf(root.user, sizeof(root.user), "%s", rig_user());
     type(&root, "ssh-keygen");
@@ -1207,6 +1296,7 @@ TEST_MAIN(
     RUN(nobody_to_ask_is_a_refusal);
     RUN(without_a_card_only_root_on_the_console_goes_on);
     RUN(one_connection_at_a_time);
+    RUN(a_question_nobody_answers_ends_it);
     RUN(what_is_typed_wrong_is_said);
     RUN(a_key_is_made_once_and_only_shown_in_public);
     RUN(a_key_logs_in_and_one_that_doesnt_open_is_said);

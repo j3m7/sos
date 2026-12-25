@@ -545,6 +545,30 @@ TEST(without_a_reader_the_end_is_still_seen) {
     sshc_t *c = session(SSHC_SHELL);
     static uint8_t much[40000];
     size_t sent = 0;
+    uint64_t quiet = sshc_quiet_us(c);
+    CHECK(quiet && quiet <= time_us_64());
+    rig_skip_us += 120000000;                           // what keeps it alive, both ways, isn't data
+    CHECK_EQ(wolfSSH_SendIgnore(rig_server(), much, 10), WS_SUCCESS);
+    for (int i = 0; i < 20; i++) {
+        sshc_poll(c);
+        sshc_pump(c);
+        rig_server_step();
+    }
+    CHECK_EQ(sshc_quiet_us(c), quiet);
+    CHECK(wolfSSH_stream_send(rig_server(), much, 10) == 10);
+    for (int i = 0; i < 20; i++) {
+        sshc_poll(c);
+        sshc_pump(c);
+    }
+    CHECK(sshc_quiet_us(c) >= quiet + 120000000);
+    bool err;
+    uint8_t got[16];
+    rig_skip_us += 1000000;
+    uint64_t now = time_us_64();
+    CHECK(sshc_read(c, got, sizeof(got), &err) == 10 && sshc_quiet_us(c) >= now);
+    rig_skip_us += 1000000;
+    now = time_us_64();
+    CHECK(sshc_write(c, "x", 1) == 1 && sshc_quiet_us(c) >= now);
     for (int i = 0; i < 400; i++) {
         int n = wolfSSH_stream_send(rig_server(), much, sizeof(much));
         sent += n > 0 ? (size_t)n : 0;
@@ -552,6 +576,7 @@ TEST(without_a_reader_the_end_is_still_seen) {
         sshc_pump(c);
     }
     CHECK(sent > 0 && sent <= 17 * 1024);               // the window bounds what is kept
+    CHECK_EQ(sshc_quiet_us(c), 0);                      // full: the server has more
     CHECK_EQ(sshc_poll(c), SSHC_READY);
     rig_server_stop();
     for (int i = 0; i < 10; i++) {

@@ -70,6 +70,7 @@ struct sshc {
     size_t sent_len;
     unsigned cols, rows, sizes, redraws;
     int pumps;
+    uint64_t data_us;                   // when data last came or went
 };
 #define WINDOW 1000
 
@@ -78,8 +79,10 @@ static bool open_now;
 static sshc_start_t start;
 
 static void arrive(sshc_t *c) {
-    size_t n = c->output ? strlen(c->output) : 0;
+    size_t n = c->output ? strlen(c->output) : 0, had = c->taken;
     c->taken = n < WINDOW ? n : WINDOW;
+    if (c->taken > had)
+        c->data_us = now_us;
     if (c->gone)
         c->state = SSHC_FAILED;
 }
@@ -97,6 +100,7 @@ size_t sshc_read(sshc_t *c, void *buf, size_t len, bool *err) {
     c->taken -= n;
     return n;
 }
+uint64_t sshc_quiet_us(const sshc_t *c) { return c->taken < WINDOW ? c->data_us : 0; }
 void sshc_pump(sshc_t *c) {
     c->pumps++;
     if (c->state == SSHC_READY)
@@ -129,6 +133,11 @@ bool sshc_run_size(shell_t *sh, unsigned *cols, unsigned *rows) {
 void sshc_run_wait(shell_t *sh, const sshc_t *c) {
     (void)c;
     shell_job_wait_event(sh, WAKE_NET, now_us + 500000);
+}
+static int idle_ends;
+void sshc_run_idle(shell_t *sh) {
+    idle_ends++;
+    shell_eprintf(sh, "ssh: closed: idle\n");
 }
 static bool closed(void) {
     open_now = false;
@@ -206,8 +215,8 @@ static void clear(fake_t *f) {
 static void setup(void) {
     a = (fake_t){.space = 4096, .cols = 100, .rows = 30};
     b = (fake_t){.space = 4096, .cols = 70, .rows = 20};
-    conn = (sshc_t){.state = SSHC_READY};
-    commands = 0;
+    conn = (sshc_t){.state = SSHC_READY, .data_us = now_us};
+    commands = idle_ends = 0;
 }
 
 static bool ssh_ended;
@@ -266,6 +275,57 @@ TEST(a_detached_session_whose_server_is_gone_ends) {
     CHECK(strstr(b.out, "ssh: the connection was lost") != NULL);
     CHECK(!strstr(b.out, "\x1b[?"));                // this terminal was never the session's
     free_shell(s, "");
+}
+
+#define MINUTE 60000000ull
+
+static void detached_for(uint64_t us) {
+    for (uint64_t end = now_us + us; now_us < end;) {
+        now_us += 500000;
+        detach_poll(now_us, any);
+    }
+}
+
+TEST(a_detached_session_ends_once_it_is_idle) {
+    ssh_shell_t *s = over_ssh();
+    for (int i = 0; i < 100; i++) {                 // with someone there it never does
+        now_us += MINUTE;
+        shell_poll(&s->sh);
+    }
+    CHECK(open_now);
+    const char *why;
+    CHECK(detach_shell(s, now_us, &why));
+    detached_for((SSHC_IDLE_MIN - 1) * MINUTE);     // from here on, not from the last data
+    CHECK(open_now);
+    conn.output = "a line of a build";              // and from this on again
+    detached_for(1 * MINUTE);
+    conn.output = "a line of a build, and another";
+    detached_for((SSHC_IDLE_MIN - 1) * MINUTE);
+    CHECK(open_now && !idle_ends);
+    detach_attach(s, &ssh_io, &b, 0, now_us);       // someone looks: it starts anew
+    shell_poll(&s->sh);
+    CHECK(detach_shell(s, now_us, &why));
+    detached_for((SSHC_IDLE_MIN - 1) * MINUTE);
+    CHECK(open_now);
+    detached_for(2 * MINUTE);
+    CHECK(!open_now && idle_ends == 1);
+    clear(&b);
+    detach_attach(s, &ssh_io, &b, 0, now_us);
+    CHECK(strstr(b.out, "ssh: closed: idle") != NULL);
+    free_shell(s, "");
+}
+
+TEST(a_detached_session_that_has_more_to_say_goes_on) {
+    static char flood[5000];
+    memset(flood, 'x', sizeof(flood) - 1);
+    ssh_shell_t *s = over_ssh();
+    const char *why;
+    CHECK(detach_shell(s, now_us, &why));
+    conn.output = flood;                            // more than the window
+    detached_for(3 * SSHC_IDLE_MIN * MINUTE);
+    CHECK(open_now && !idle_ends);
+    detach_free_all("");
+    CHECK(!open_now && ssh_ended);
 }
 
 TEST(a_terminal_that_stands_still_holds_it_for_a_minute) {
@@ -421,6 +481,20 @@ TEST(the_consoles_lock_puts_the_terminal_back_and_the_session_goes_on) {
     console_resume(&console);
     CHECK(strstr(a.out, "ssh: the connection was lost") != NULL);
     CHECK(!strstr(a.out, "\x1b[?1049l"));               // put back already
+    console_hold_poll();
+    shell_end(&console);
+    shell_forget(&console);
+}
+
+TEST(a_locked_consoles_session_isnt_idle) {
+    at_console();
+    CHECK(console_hold(&console) != NULL);
+    for (unsigned i = 0; i < 3 * SSHC_IDLE_MIN; i++) {
+        now_us += MINUTE;
+        shell_poll(&console);
+    }
+    CHECK(open_now && !idle_ends);
+    console_resume(&console);
     console_hold_poll();
     shell_end(&console);
     shell_forget(&console);
@@ -736,11 +810,14 @@ TEST(at_the_console_the_terminals_answer_is_told) {
 
 TEST_MAIN(
     RUN(a_detached_session_whose_server_is_gone_ends);
+    RUN(a_detached_session_ends_once_it_is_idle);
+    RUN(a_detached_session_that_has_more_to_say_goes_on);
     RUN(a_terminal_that_stands_still_holds_it_for_a_minute);
     RUN(another_terminal_is_made_as_the_first_was);
     RUN(a_server_that_takes_nothing_can_be_left);
     RUN(what_was_typed_there_isnt_run_here);
     RUN(the_consoles_lock_puts_the_terminal_back_and_the_session_goes_on);
+    RUN(a_locked_consoles_session_isnt_idle);
     RUN(locked_before_it_has_begun);
     RUN(a_paste_that_was_cut_is_never_joined);
     RUN(enter_after_the_line_was_cleared_goes);
