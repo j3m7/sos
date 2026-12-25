@@ -1,11 +1,18 @@
 # A torture test: every feature at once, for hours: design note
 
-Status (2026-12-24): **step 1 of §14 is built** (`tools/board/torture.py`, with `torturelib.py` and,
-shared with the permissions soak, `soaklib.py`); the rest is a design. Its first `--quick` run, on
-the Pico Plus 2 W with fa8f7aad, passed: 22 minutes, two workers at level 2, no lane's
-command refused and no wrong file. That is a short run at a normal load, not yet the torture. Not in
-step 1, though described below: going on from a stopped run's directory (§11), and §9.2's check
-that memory is given back after a refusal, which only the pauses show.
+Status (2026-12-24): **step 1 of §14 is built, and step 2 without its HTTPS lane**
+(`tools/board/torture.py`, with `torturelib.py`, the scripts in `torture.d/` and, shared with the
+permissions soak, `soaklib.py`); the rest is a design. Step 1's `--quick` run, on the Pico Plus 2 W
+with fa8f7aad, passed: 22 minutes, two workers at level 2, no lane's command refused and no wrong
+file. That is a short run at a normal load, not yet the torture. Not built, though described below:
+lane 5 and `setup`/`teardown` (§11.2), going on from a stopped run's directory (§11), and §9.2's
+check that memory is given back after a refusal, which only the pauses show. Detached shells and
+the tries past a limit are written for level 3, which can't be chosen yet.
+
+**It is for sizing the limits, not part of the standard tests** (the user, 2026-12-24). Nothing of it
+is in the host tests, CI or `pr-ready`, its own test included: that is run by hand after a change to
+the harness, with `tools/test/torture-test.sh`. **A long run needs the user's explicit yes each
+time**; the 12 and 72 hours below are what the tool is to be able to do, not a plan to do it.
 
 The note came out of a conversation with
 the user about how little the boards are stressed today. §2 has what the user decided there:
@@ -53,6 +60,8 @@ breaks into pieces over a night, whether typing still echoes, whether anything s
   - `sd format` and `sd probe`, which destroy the card's contents;
   - anything that changes OTP, secure boot, the board's keys or its users: the run uses the
     users a board has (§11.2);
+  - writing outside `/home/<user>/torture`. Only `cron` itself does: a refused run of an entry adds a
+    line to that user's `cron.log`, as a Lua entry does while core 1 has a script;
   - load on public servers: the HTTPS server is the harness's own, and only time sync and the
     mail test account reach the internet, at a low rate.
 
@@ -140,7 +149,8 @@ Some limits are only found from the right state:
 - **the board's background jobs,** from shells that each have a job already, since a shell's
   first always goes through; the same for the try past it (§9.2);
 - **the detached shells,** while the kept ones each have a job running, since an idle one gives
-  its place up;
+  its place up. Only in a run with level 3: the search takes every place other people's dropped
+  connections have, for a moment;
 - **the sessions.** With root's held and a worker in every other, one more connection is
   refused before any login, as "all N SSH sessions are in use", which isn't counted below. With
   a session free, a user past the users' share is refused as a failed login (the client's
@@ -414,7 +424,10 @@ the others.
 ### 9.1 Hard failures: the run stops
 
 Every lane stops at once, the harness saves `mem`, `health`, `uptime`, the log and the console's
-capture, and the board is left as it is. `uptime` prints a crash's report in any shell; the
+capture, and leaves its files on the board for a look. Nothing of it goes on running there: its `cron`
+entries, its script on core 1, its detached `tail -f` shells and open programs are ended, since the next person's
+work would be measured beside them. A shell whose connection broke by itself looks like a person's, so the
+report only names it. `uptime` prints a crash's report in any shell; the
 detailed record is cleared at the boot after, so it is saved before anything restarts the board.
 
 - a reset nobody asked for, a watchdog reset, a crash report;
@@ -501,8 +514,12 @@ holds seven users and eight keys in all, and a removed user's number isn't given
 - **A WireGuard peer for the board,** on the workstation or beside it, and `wg setup` done
   with it. A kernel interface on the workstation needs root there. Without a tunnel that is
   up, lane 7 is left out.
-- **A name for the workstation that the board resolves.** The board refuses TLS to a bare
-  address, so the harness's HTTPS server needs a name and a certificate for it.
+- **A place for the harness's HTTPS server that the board can reach, and a name for it that the
+  board resolves:** the board refuses TLS to a bare address. The workstation itself may not do. One
+  that is a virtual machine behind NAT, as today's is, reaches the boards, but they can't open a
+  connection to it: that needs a port forwarded on its host, or a server elsewhere.
+- **Your yes to a test root in the board's trusted roots,** for lane 5: while it is there, whoever
+  holds its key can pass for any HTTPS site to that board.
 
 **What `torture.py setup` does,** and can do again:
 
@@ -521,9 +538,9 @@ no such file, removes it and gives `tls roots forget`; and sets `httpd` back to 
 ### 11.3 The run
 
 ```
-tools/board/torture.py run --who NAME --board dev-3              # levels 1 to 3, about 12 hours
-tools/board/torture.py run --who NAME --board dev-3 --quick      # about 20 minutes
-tools/board/torture.py run --who NAME --board dev-3 --level 3 --hours 72
+tools/board/torture.py run --who NAME --board dev-3              # levels 1 to 3, about 12 hours: ask first
+tools/board/torture.py run --who NAME --board dev-3 --quick      # about 25 minutes
+tools/board/torture.py run --who NAME --board dev-3 --level 3 --hours 72    # ask first
 tools/board/torture.py run --who NAME --board dev-3 --level 4    # a test image
 tools/board/torture.py run --who NAME --board dev-3 --only sftp,core1
 tools/board/torture.py compare OLD-RUN NEW-RUN                   # no board
@@ -533,8 +550,8 @@ The board's profile comes from its type in `boards.conf`.
 
 | Mode | Length | What it is for |
 |---|---|---|
-| `--quick` | about 20 minutes | a few minutes at each level the image can run: the harness and the setup work, before a night is spent on them |
-| the default | about 12 hours | level 1 for 30 minutes, level 2 for an hour, level 3 for the rest, then a last check of every lane's files |
+| `--quick` | about 25 minutes | a few minutes at each level the image can run: the harness and the setup work, before a night is spent on them |
+| the default | about 12 hours | level 1 for 30 minutes, level 2 for an hour, level 3 for the rest, then a last check of every lane's files. Until level 3 is built: levels 1 and 2, about 2 hours |
 | `--level 3 --hours N` | as asked | the long hold, for drift over days |
 | `--level 4` | about 2 hours | the steps of held memory, on a test image |
 | `--only` | as asked | one or two lanes: a lane's own faults, or a finding again |
@@ -662,7 +679,7 @@ refuses a level the image can't do.
 | Step | What | Shows |
 |---|---|---|
 | 1 | the harness's frame: workers as threads, the pools sized from the limits found at the start, within the count of failed connections (§4.2, §5.1), the tokens and each line's expected outcomes (§5.2), the monitor on root's session, the pauses, the timeline, the report with §8.4's figures; lanes 1, 2 and 10; levels 1 and 2. Its own test with a fake board, `tools/test/torture-test.sh`, run by hand: not in the host tests, CI or `pr-ready` | **two lanes at once on dev-3, with memory compared at the pauses** |
-| 2 | lanes 3, 4, 5 and 8, detached shells with background jobs, `setup` and `teardown`, the HTTPS server | most of the heap's users running together |
+| 2 | lanes 3, 4 and 8, and detached shells with background jobs (built); lane 5 with `setup` and `teardown` and the HTTPS server (waits for the user, §11.2) | most of the heap's users running together |
 | 3 | lanes 6, 7 and 9, the tries past each limit, the churn, level 3 | **the first night at level 3: how much room today's limits leave on the Plus 2 W** |
 | 4 | level 4 on a test image; `--limit` | the room measured, not estimated |
 | 5 | `compare` | **a limit raised and judged** (§11.6); a regression found |

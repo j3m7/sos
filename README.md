@@ -6,6 +6,8 @@ headless computer you use over Wi-Fi. You log in with SSH, and from the shell yo
 - download over HTTPS;
 - read and send e-mail;
 - talk to the other people logged in;
+- log in to other machines and copy files to and from them;
+- publish web pages from the card;
 - run Lua scripts, and schedule commands and scripts.
 
 A board has a root user and up to 7 others, each with their own SSH keys, home directory and
@@ -26,14 +28,19 @@ Releases are listed on the [releases page](https://github.com/j3m7/sos/releases)
   - pipes and `>` redirection, and a pager (`more`), an editor (`edit`) and `watch` that work
     over SSH and on the console;
   - background jobs (`&`, `jobs`, `fg`, `bg`, `kill`), and shell scripts (`sh`);
+  - scripts, shell or Lua, run by their name from your `~/bin` or, for everyone, `/var/bin`;
   - `cron`, which runs command lines and scripts at set times.
 
   A shell whose connection drops is kept with its command still running, and `attach` picks it
   up again. `who`, `wall` and `chat` let the people logged in talk to each other, and `irc` is a
   client for IRC servers.
+- **SSH client:** `ssh` opens a shell or runs a command on another machine, and `scp` and `sftp`
+  copy files to and from it. `ssh-keygen` makes your key, which stays sealed on the board, and
+  hosts are checked against your own list of known hosts.
 - **Users:** root and up to 7 other users (`user add`), each with their own SSH keys
   (`key add <user>`), a home directory and their own mail accounts. Files have owners and modes
   (`chmod`, `chown`, `ls -l`) that every file call honours, from the shell, SFTP or a script.
+  Groups (`group`) share files between users, and can limit who may run Lua.
 - **Files on the SD card:**
   - `ls`, `cp`, `mv`, `rm -r`, `mkdir` and `du`;
   - `cat`, `grep`, `head`, `tail`, `tee` and `wc`;
@@ -48,10 +55,17 @@ Releases are listed on the [releases page](https://github.com/j3m7/sos/releases)
   against a small list of trusted roots, to which you can add your own. `fetch` downloads to
   the card or into a pipe, and `http` makes single requests.
 - **Network:** Wi-Fi with several saved networks (`wifi add`, `wifi prefer`), DHCP or a fixed
-  address (`net ip`, `net dns`), and `ping`.
+  address (`net ip`, `net dns`), and `ping`. Root can also set up:
+  - a WireGuard tunnel to your server or router (`wg`), to reach the board from elsewhere without
+    opening a port;
+  - a filter for incoming traffic (`fw`), by service, port, sender and interface. As delivered it
+    lets everything in.
+- **Web server:** `httpd` serves pages from users' `~/public_html` and root's `/var/www`, over
+  plain HTTP and to anyone on the network. It is off until root turns it on.
 - **E-mail:** IMAP and SMTP accounts over TLS, each owned by one user. You can:
   - copy mail to the card, then read, flag, move and delete it, in a full-screen reader
-    (`mail`) or with one command at a time;
+    (`mail`) or with one command at a time. The reader also browses folders, tags messages to
+    change them together, and limits the list to those that match;
   - write, reply to and send plain-text mail.
 
   Account passwords are stored sealed under the board's key.
@@ -64,17 +78,23 @@ Releases are listed on the [releases page](https://github.com/j3m7/sos/releases)
   script:
   - read, write and list files, and read what is piped into it;
   - make HTTPS requests, resolve and ping hosts, and scan for Wi-Fi networks;
+  - list the mail on the card and move messages between folders;
   - ask questions and draw a full screen with keys;
   - compute hashes, convert to and from base64 and JSON, and do dense linear algebra in C;
   - set timers, log, and read the clock and the board's health.
 
   A script works on files as the user who started it ("nobody" when root, `cron` or the boot
   started it), never with root's rights, and can't run shell commands.
+- **Updates over the network (Pico Plus 2 W):** `update install` writes a new image from the card
+  (copied there with `scp`, say) into the other of two firmware slots and starts it on trial. If
+  it doesn't come up healthy, the board goes back to the firmware from before. A Pico 2 W is
+  updated over USB.
 - **Looking after itself:**
   - a system log, kept in memory and rotated to files on the card;
   - a watchdog and crash reports;
   - health checks at boot and in the background;
-  - `load` and `mem` for CPU and heap use;
+  - `load` and `mem` for CPU and heap use, and `time` for what one command line used;
+  - `clocks` to show the clocks and set some of them, such as the SD card's;
   - a voltage-glitch detector;
   - chip temperature and supply voltage readings;
   - LED blink patterns that show a missing card, no Wi-Fi or an unchecked clock without
@@ -85,8 +105,9 @@ Releases are listed on the [releases page](https://github.com/j3m7/sos/releases)
 
 ## How it's built
 
-- **Secure by default:** every network protocol is encrypted and authenticated, with no plain
-  logins.
+- **Secure by default:** logins, file transfers, mail and time sync are encrypted and
+  authenticated. What isn't encrypted is your choice: the web server, `irc -p`, `fetch` from
+  an `http://` address and `timectl sync sntp`. DNS lookups are plain too.
   - The board's root secret can be burned into OTP memory, and with secure boot on, only
     firmware signed with your key starts.
   - Secrets leave the board only to a root shell: the USB serial console, or an SSH login as
@@ -97,14 +118,14 @@ Releases are listed on the [releases page](https://github.com/j3m7/sos/releases)
   - Users are kept apart: each user's files, mail and scripts are their own, and a Lua script
     never runs with root's rights.
 - **Small:**
-  - The firmware image takes about 2.1 MB of the Pico 2 W's 4 MB flash.
+  - The firmware image takes 2.2 to 2.3 MB of the Pico 2 W's 4 MB flash.
   - The shared heap is about 370 KB. Each subsystem's share is shown by `mem` and documented in
     [system.md](docs/system.md). On a Pico Plus 2 W, Lua scripts, mail sync, archives
     and scheduled tasks put large buffers in PSRAM.
   - Large data lives on the card.
-  - A build names a board and a carrier (the Adalogger, or none: no card or RTC). Lua and mail
-    are build options; everything else is always built
-    ([build presets](docs/building.md)).
+  - A build names a board and a carrier (the Adalogger, or none: no card or RTC). Lua, mail,
+    the web server, WireGuard and IRC can be left out; everything else is always built
+    ([build features](docs/building.md#build-features)).
 - **Headless:** set up and recovered from the USB serial console. Everything else happens over
   the network.
 - **Tested:**
@@ -118,11 +139,14 @@ Releases are listed on the [releases page](https://github.com/j3m7/sos/releases)
 - **Speed:** downloads and SFTP run at a few hundred KB/s, and small files are slow to store
   (each file is several encrypted card writes). [docs/benchmarks](docs/benchmarks/README.md)
   has the measured figures for each release and board.
-- **Power:** Wi-Fi power saving is off by default (`wifi power on` turns it on), and the chip doesn't sleep between tasks yet.
+- **Power:** Wi-Fi power saving is off by default (`wifi power on` turns it on), and the
+  chip has no low-power sleep yet: between tasks the processor only waits.
 - **Not offered:**
-  - running programs over SSH (`ssh host cmd`): pipe commands into `ssh -T` instead;
+  - running a command on the board from outside with `ssh <board> <command>`: pipe commands into
+    `ssh -T` instead;
   - IMAP with STARTTLS (port 143): mail is read over TLS from the start (993). Sending has both (465 and 587);
-  - plain HTTP, except for `fetch` and for the certificate downloads of `tls roots add`
+  - HTTPS from the web server: it serves plain HTTP only;
+  - plain HTTP requests, except for `fetch` and for the certificate downloads of `tls roots add`
     (certificate URLs are often plain HTTP);
   - a graphical interface;
   - running Linux or POSIX software;
@@ -140,8 +164,8 @@ slot:
 | Pimoroni Pico Plus 2 W | RP2350B | 16 MB | 8 MB | `plus2w`, `plus2w-release` |
 
 Without an Adalogger (the `pico2w-none` and `plus2w-none` presets and their `-release` twins), a
-board has no card and no RTC: no files or mail, and the time comes from NTS at each boot
-([docs/design/board-plus2w.md](docs/design/board-plus2w.md),
+board has no card and no RTC: no files, mail or web server, and the time comes from NTS at each
+boot ([docs/design/board-plus2w.md](docs/design/board-plus2w.md),
 [docs/design/build-targets.md](docs/design/build-targets.md)).
 
 ## Quick start
@@ -184,15 +208,15 @@ the shortcuts for building, flashing, provisioning and testing. Plain CMake work
 | [Building, flashing and testing](docs/building.md) | software stack, setup, build presets, flashing, unit and hardware tests |
 | [Console and configuration](docs/configuration.md) | the serial console, `setup`, Wi-Fi and keys, the console password, provisioning a board from a file |
 | [Command reference](docs/commands.md) | every shell command (mail, users, `cron` and jobs included), and which need root or work only on the serial console |
-| [Remote access](docs/remote-access.md) | the SSH server, detached shells, messages and chat between sessions |
-| [Files (SD card)](docs/files.md) | file commands, checksums, gzip and tar, pipes of bytes, checking the card, encrypted cards, SFTP and scp |
+| [Remote access](docs/remote-access.md) | the SSH server, a message at login, detached shells, messages and chat between sessions |
+| [Files (SD card)](docs/files.md) | file commands, checksums, gzip, tar and zip, pipes of bytes, checking the card, encrypted cards, SFTP and scp |
 | [Timekeeping](docs/time.md) | the RTC, authenticated network time (NTS), time zones, RTC calibration |
 | [TLS and HTTPS](docs/tls.md) | trusted root certificates and adding one (`tls roots add`), the HTTPS client, downloading files (`fetch`) |
 | [Editor, pager and manual pages](docs/editor.md) | `edit`, `more` and `\| more`, `man` and installing the pages |
-| [Lua scripts](docs/lua.md) | running scripts, autorun, the `sos` library, modules, HTTPS from Lua |
+| [Lua scripts](docs/lua.md) | running scripts, also by name, autorun, the `sos` library, modules, HTTPS and mail from Lua |
 | [Logging, watchdog, temperature and memory](docs/system.md) | the system log and log files, the watchdog and crash reports, health checks, chip temperature, memory layout and what runs together in the heap |
 | [Benchmarks](docs/benchmarks/README.md) | how fast each release is at logins, transfers, downloads, mail sync, file commands and Lua, per board |
-| [Design notes](docs/design/) | how each subsystem was designed and why: users and permissions, ext4, PSRAM, mail, jobs, cron and more |
+| [Design notes](docs/design/) | how each subsystem was designed and why: users and permissions, ext4, PSRAM, mail, the SSH client, the web server, WireGuard, the firewall, updates and more |
 | [Feature review runbook](docs/feature-review.md) | a hands-on walk through every feature on a board, for a human review |
 | [Releasing](docs/releasing.md) | the release runbook: candidate, review, signed tag, CI's source archive and notes (no images); building and sealing a release for your board |
 | [Securing a board](docs/security/README.md) | the root secret in OTP and secure boot: design, decisions, runbooks |

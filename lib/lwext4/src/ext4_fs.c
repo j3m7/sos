@@ -74,6 +74,10 @@ int ext4_fs_init(struct ext4_fs *fs, struct ext4_blockdev *bdev,
 
 	fs->read_only = read_only;
 
+	/* Added by SOS (lib/lwext4/SOS-CHANGES.md): the last mount's, whose
+	 * card may have had more block groups. */
+	fs->last_inode_bg_id = 0;
+
 	r = ext4_sb_read(fs->bdev, &fs->sb);
 	if (r != EOK)
 		return r;
