@@ -256,6 +256,8 @@ def main():
                    "uploads: one who may write in / (root). Default: ssh's own choice")
     p.add_argument("--no-traffic", action="store_true",
                    help="no uploads and no pings beside the scenarios: a run for the floors")
+    p.add_argument("--trace-dir", help="on a -DSOS_STACK_TRACE=ON image: save `mem stack trace` "
+                   "after each scenario as <dir>/<scenario>-<run>.txt, for tools/stack-attrib.py")
     p.add_argument("--mail")
     p.add_argument("--cert-host")
     p.add_argument("--only", help="comma-separated scenario numbers (from --list)")
@@ -342,6 +344,12 @@ def main():
                     else:
                         out += ch.run(line, timeout=s.timeout, keys=keys)
                 got, size = peak(con)
+                if a.trace_dir:             # a SOS_STACK_TRACE image: the chains at that peak
+                    n = 1
+                    while os.path.exists(os.path.join(a.trace_dir, f"{i}-{n}.txt")):
+                        n += 1
+                    with open(os.path.join(a.trace_dir, f"{i}-{n}.txt"), "w") as f:
+                        f.write(boardio.clean(con.run("mem stack trace", timeout=30)))
             except boardio.Error as e:
                 print(f"{i:2} {s.name}: FAILED to run: {e}")
                 failed += 1
