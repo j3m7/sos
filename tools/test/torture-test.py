@@ -56,12 +56,14 @@ class FastClock:
 class Board:
     """The board: what every session shares."""
 
-    def __init__(self, clock, sessions=3, psram=True, jobs_board=6, jobs_shell=3, filters=4):
+    def __init__(self, clock, sessions=3, psram=True, jobs_board=6, jobs_shell=3, filters=4, sftp=0):
         self.clock, self.places, self.psram = clock, sessions, psram
         self.jobs_board, self.jobs_shell, self.filters = jobs_board, jobs_shell, filters
         self.lock = threading.RLock()
         self.files = {}                     # path -> bytes, or None for a directory
         self.sessions = []                  # the users logged in
+        self.sftp, self.transfers = sftp, []    # places of SFTP's own among them (0: none), and who has one
+        self.most_sftp = 0
         self.shells = []
         self.fail_times, self.fail_most, self.turned_away = [], 0, 0
         self.log = ["2026-12-24T12:00:00.000Z notice boot: up"]
@@ -98,7 +100,7 @@ class Board:
         self.fail_times += [now] * (2 if all_used else 1)
         self.fail_most = max(self.fail_most, len(self.fail_times))
 
-    def admit(self, user):
+    def admit(self, user, sftp=False):
         with self.lock:
             if user in self.unknown:
                 self.failure(False)
@@ -115,13 +117,30 @@ class Board:
                 self.log.append(f"2026-12-24T12:00:01.000Z notice ssh: {user} refused: {tl.KEPT_FOR_ROOT}")
                 raise tt.LoginRefused.read(f"ssh login to board refused for the name {user!r}: the board has "
                                            "no such user, or this machine's key is not listed for it")
+            if self.sftp:                   # logged in: is there a place of this kind (ssh_login_admit_kind())
+                shells = list(self.sessions)
+                for u in self.transfers:
+                    shells.remove(u)
+                most = self.places - self.sftp
+                if sftp and len(self.transfers) >= self.sftp:
+                    raise tt.LoginRefused.read("subsystem request failed on channel 0\nConnection closed")
+                if not sftp and (len(shells) >= most or
+                                 user != "root" and sum(u != "root" for u in shells) >= most - 1):
+                    why = tl.SHELL_KEPT_FOR_ROOT if len(shells) < most else "all shell sessions are in use"
+                    self.log.append(f"2026-12-24T12:00:01.000Z notice auth: a login as {user} refused: {why}")
+                    raise tt.LoginRefused.read(f"no session for you now: {why}\r\n")
+                if sftp:
+                    self.transfers.append(user)
+                    self.most_sftp = max(self.most_sftp, len(self.transfers))
             self.sessions.append(user)
             self.most_users = max(self.most_users, sum(u != "root" for u in self.sessions))
 
-    def drop(self, user):
+    def drop(self, user, sftp=False):
         with self.lock:
             if user in self.sessions:
                 self.sessions.remove(user)
+                if sftp and self.sftp:
+                    self.transfers.remove(user)
 
     # what goes on by itself: cron's minute (src/cron/cron.c), a script's end (src/script/)
     def tick(self):
@@ -551,7 +570,7 @@ class Shell:
 class Sftp:
     def __init__(self, board, user):
         self.b, self.user, self.open, self.half = board, user, True, None
-        board.admit(user)
+        board.admit(user, sftp=True)
 
     def run(self, commands, timeout=600.0):
         lines, errors = [], []
@@ -597,7 +616,7 @@ class Sftp:
     def close(self):
         if self.open:
             self.open = False
-            self.b.drop(self.user)
+            self.b.drop(self.user, sftp=True)
 
 
 class Tty:
@@ -985,6 +1004,20 @@ def five_sessions():
     check(code == 0 and r.phases[0].workers == 4 and b.most_users == 4, f"five sessions, four workers: {code} {r.failures[:2]} {r.hard}")
     check((found["Background jobs of a shell"], found["Background jobs on the board"], found["Filters in a line"])
           == (4, 9, 6), f"raised limits: {found}")
+
+
+def places_of_their_own():
+    """Shells and SFTP each with places of their own (a Pico Plus 2 W's 4 and 2): both are found, and
+    level 2 fills both."""
+    code, r, b, _, _ = run("places", {"sessions": 6, "sftp": 2, "jobs_board": 12}, ["--level", "2"])
+    found = dict(r.limits)
+    check(code == 0 and r.phases[0].workers == 5 and b.most_users == 5 and b.most_sftp == 2,
+          f"six places, five workers: {code} {b.most_users} {b.most_sftp} {r.failures[:2]} {r.hard} {r.couldnt}")
+    check((found["SSH sessions"], found["SSH sessions users may hold"], found["... of them shells"],
+           found["... of them SFTP"]) == (6, 5, 3, 2), f"limits: {found}")
+    check(b.fail_most <= 1, f"no refusal counted as a failed login (the look after the reboot is one): {b.fail_most}")
+    casts = [r.cast(["files", "sftp", "typing", "core1", "cron"], 5, i) for i in range(4)]
+    check(all(c.count("sftp") == 2 and len(set(c)) == 4 for c in casts), f"casts: {casts}")
 
 
 def corrupt():
@@ -1423,7 +1456,7 @@ with tempfile.TemporaryDirectory() as TMP, contextlib.redirect_stdout(io.StringI
              lambda: one_limit("unstopped", "core1", lambda b: setattr(b, "nostop", True),
                                {"`core1 stop` didn't end a script in 30 s"}),
              interrupted_then_corrupt, hard_leaves_all, quiet_after_failure, slot_lost, no_such_user, most_failed,
-             anothers_login, login_during_the_search, normal, five_sessions, corrupt, reset, locked_out, leak, interrupted, not_ours, never_locks_out, parts,
+             anothers_login, login_during_the_search, normal, five_sessions, places_of_their_own, corrupt, reset, locked_out, leak, interrupted, not_ours, never_locks_out, parts,
              lambda: memory(True, False, {"refused: memory"}),
              lambda: memory(True, True, {"refused: memory", "a refusal left something half done"}),
              lambda: memory(False, False, set())]

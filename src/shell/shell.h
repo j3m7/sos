@@ -16,6 +16,7 @@
 #include "shell/lineedit.h"
 #include "shell/pipe.h"
 #include "shell/termtext.h"
+#include "ssh/ssh_limits.h"
 
 // Minimal line-oriented shell. Each instance has its own line buffer and talks to one channel
 // (the USB/UART console, an SSH session, ...) through a shell_io_t, so sessions don't share
@@ -1118,7 +1119,7 @@ uint64_t shell_now_us(void);
 // shell_forget(). i from 0; NULL past the last. For commands that must not pull a directory from
 // under another session (`rm -r`, #675). Main loop only. SHELL_MAX_SHELLS holds the console and
 // every SSH shell, live or detached (sshd.c checks it at compile time).
-#define SHELL_MAX_SHELLS 8
+#define SHELL_MAX_SHELLS (5 + SOS_SSH_MAX_SHELLS)
 shell_t *shell_nth(unsigned i);
 
 // The shell's memory is about to be freed (after shell_end()): it leaves shell_nth()'s list.

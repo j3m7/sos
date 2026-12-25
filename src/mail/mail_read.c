@@ -795,7 +795,7 @@ void mail_flag_cmd(shell_t *sh, const char *account, const char *number, const c
 // the folder's UIDVALIDITY, not its number (another shell or a sync may renumber the list before
 // the answer). One slot per shell: a question replaces only that shell's last one, and a
 // question dropped without an answer leaves nothing held.
-#define ASK_SLOTS 6
+#define ASK_SLOTS (3 + SOS_SSH_MAX_SHELLS)      // the console, the SSH shells, 2 detached ones
 static struct {
     const shell_t *sh;
     char account[MAIL_SPEC_MAX], folder[IMAP_TOKEN_MAX + 1];
