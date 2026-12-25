@@ -882,13 +882,14 @@ static char cut_path[400];
 static bool cut_seen;
 static const char *cut_part = "/home/alice/new.part";
 static void cut_it(void) {
-    if (!cut_seen)
-        rig_skip_us += 20000;                   // the progress line is due
-    if (strstr(text, "of 293 KB"))
-        cut_seen = true;
     size_t n = 0;
     uint8_t some[1];
-    if (cut_path[0] && cut_seen && fs_mem_get(cut_part, some, 1, &n) == FS_OK && n) {
+    bool begun = fs_mem_get(cut_part, some, 1, &n) == FS_OK;
+    if (begun && !cut_seen)
+        rig_skip_us += 600000;                  // the progress line is due at once
+    if (strstr(text, "of 293 KB"))
+        cut_seen = true;
+    if (cut_path[0] && cut_seen && begun && n) {
         CHECK_EQ(truncate(cut_path, 100000), 0);
         cut_path[0] = '\0';
     }
@@ -1127,7 +1128,7 @@ TEST(a_session_has_a_terminal) {
     }
     CHECK(strstr(screen, "3000\r\nall\r\n") != NULL);
     t = time_us_64();
-    while (time_us_64() - t < 2500000 && job) {         // the server asks if it is still there
+    while (time_us_64() - t < 1300000 && job) {         // the server asks if it is still there
         CHECK(job(&alice, job_arg, false));
         usleep(1000);
     }
