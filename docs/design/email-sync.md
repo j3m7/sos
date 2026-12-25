@@ -447,8 +447,9 @@ and a stored message whose name no longer says them is renamed there and then, o
 step (ext4.md §4.6 rule 5: no step holds the card for long), before the state is saved. A
 stop (Ctrl-C) and the sync's time limit are honoured before each rename, as before each
 download. The renames count towards the periodic save like downloads do, and a sync that
-stops or fails with renames not yet saved saves the state first (while the card is the one it
-started on), so only a power cut leaves a record that names another file than the card has.
+stops or fails with renames not yet saved saves the state as it ends (while the card is the one
+it started on; after a failure from `mail_sync_step()`'s own frame, not from under the step
+that failed), so only a power cut leaves a record that names another file than the card has.
 The two can't be made one write, and don't need to be: a cut after some renames leaves files
 that a state from before doesn't name, the next sync's listing gives the same flags again, and
 its reconcile pass renames whatever is still under other flags. A file that is there twice (a copy

@@ -64,8 +64,8 @@ struct mail_sync {
                                         // the stack
     unsigned since_save;
     unsigned names_unsaved;             // files renamed for the listing's flags since the last
-                                        // save: a sync that fails saves their records (fail())
-    bool failing;                       // that save: what it can't do isn't the failure's news
+                                        // save: a sync that fails saves their records (fail(),
+                                        // mail_sync_step())
     phase_t after_save;                 // where PH_SAVE goes next
     bool card_changed;                  // opts.card_gen moved: the card is never touched again
     // The download under way (§5a): a batch of messages of one kind in one UID FETCH. Each
@@ -171,30 +171,18 @@ size_t mail_sync_size(unsigned cap) {
            MAIL_STATE_HEADER + (size_t)MAIL_STATE_RECORD * cap;
 }
 
-static bool save_state(mail_sync_t *y);
 static bool card_same(mail_sync_t *y);
-static fs_err_t file_shut(mail_sync_t *y);
-static void dir_shut(mail_sync_t *y);
 
 static void fail(mail_sync_t *y, const char *what, const char *detail) {
-    if (y->phase == PH_FAILED || y->failing)
+    if (y->phase == PH_FAILED)
         return;
     // Files were renamed for the listing's flags and their records not saved yet (they count
-    // towards the periodic save): saved now, as a Ctrl-C saves (mail_sync_save_now()), so that
-    // a sync that fails leaves every record naming its file. Only a power cut parts them, and
-    // the next sync's reconcile pass puts that right. Not on another card.
-    if (y->names_unsaved && y->phase >= PH_PRUNE && y->phase <= PH_RECONCILE && card_same(y)) {
-        y->failing = true;
-        y->wlen = 0;
-        if (y->f_open) {
-            file_shut(y);
-            (void)fs_remove(y->o.who, y->dl_tmp);
-        }
-        dir_shut(y);
-        (void)save_state(y);
-        y->failing = false;
-    }
-    y->names_unsaved = 0;
+    // towards the periodic save): kept counted, and mail_sync_step() saves the state as the
+    // failed step returns, so that a sync that fails leaves every record naming its file. Only
+    // a power cut parts them, and the next sync's reconcile pass puts that right. Not on
+    // another card.
+    if (!(y->phase >= PH_PRUNE && y->phase <= PH_RECONCILE && card_same(y)))
+        y->names_unsaved = 0;
     if (detail && detail[0])
         snprintf(y->error, sizeof(y->error), "%s: %s", what, detail);
     else
@@ -268,7 +256,7 @@ static unsigned named_by(mail_sync_t *y, uint32_t uid, unsigned flags) {
 // A stored record's file, from the name its flags gave before (`was`) to the one they give now:
 // one card call. The record is the truth and is saved with the sync's next save: the renames
 // count towards the periodic one, and a sync that stops or fails before it saves then (stop_now(),
-// fail()). So only a power cut leaves a record and its file apart, and then, as after a rename
+// mail_sync_step()). So only a power cut leaves a record and its file apart, and then, as after a rename
 // that fails or for a file that isn't under `was` (an earlier cut, a Maildir client's rename),
 // the reconcile pass puts the name right. The paths are in the sync's block, not on the stack
 // (no download is open and the push is over: dl_tmp and set are free).
@@ -748,6 +736,7 @@ static bool load_state(mail_sync_t *y, bool *none) {
 // /var/mail), then moved into place in one rename, so a power cut leaves the old state or the new
 // one; the sweep at mount removes what a cut left in staging.
 static bool save_state(mail_sync_t *y) {
+    y->names_unsaved = 0;                   // saved by this, or not to be tried again
     // The index's waiting records first: the state is written over them. (Not while a download's
     // file is open: none is when the state is saved.)
     if (y->ix_pend && !y->f_open) {
@@ -785,7 +774,6 @@ static bool save_state(mail_sync_t *y) {
         return false;
     }
     y->since_save = 0;
-    y->names_unsaved = 0;
     if (y->o.clock_us) {
         y->stats.save_us += y->o.clock_us() - t0;
         y->stats.saves++;
@@ -2327,6 +2315,11 @@ mail_sync_result_t mail_sync_step(mail_sync_t *y, uint32_t now_ms) {
         y->sync_held = true;
     }
     mail_sync_result_t r = sync_step(y, now_ms);
+    // A step that failed with files renamed and their records unsaved (fail()): the state is
+    // saved here, from this frame and not from under the step's. Its files are closed and the
+    // error is said; a save that fails changes neither.
+    if (r == MAIL_SYNC_FAILED && y->names_unsaved)
+        (void)save_state(y);
     if (y->phase >= PH_IX_IDX)
         hold_drop(y);
     return r;

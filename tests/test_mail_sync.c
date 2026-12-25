@@ -1767,32 +1767,41 @@ static bool records_name_their_files(void) {
 // link gone between two of them, or during the downloads after them, leaves every record
 // naming its file. Only a power cut can part them (the sweeps). The next sync finishes.
 TEST(a_sync_cut_at_the_listings_renames_leaves_every_record_naming_its_file) {
-    for (int how = 0; how < 4; how++) {
+    for (int how = 0; how < 5; how++) {
+        // All but one of the folder's messages are read elsewhere. In the last case that is
+        // enough renames for the periodic save, which then comes before the link goes: the
+        // failure has nothing left to save, and doesn't save again.
+        const unsigned old = how == 4 ? MAIL_SYNC_SAVE_EVERY + 1 : 5, read = old - 1;
+        const bool in_download = how >= 3;
         fresh_card();
-        for (uint32_t u = 1; u <= 5; u++)
+        for (uint32_t u = 1; u <= old; u++)
             add(u, 0, "m");
         CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);
-        for (unsigned i = 0; i < 4; i++)                // 4 of 5 read elsewhere
+        for (unsigned i = 0; i < read; i++)
             srv.msgs[i].flags = IMAP_FLAG_SEEN;
-        add(6, 0, "new");
+        add(old + 1, 0, "new");
         unsigned drop_it = FAKE_DROP;
         time_limit_ms = how == 2 ? 600000 : 0;
         switch (how) {
         case 0: stop_at_renamed = 2; break;             // Ctrl-C after the second rename
         case 1: close_at_renamed = 2; break;            // the link gone there
         case 2: late_at_renamed = 2; break;             // the time limit there
-        case 3:                                         // the link gone during the download
+        default:                                        // the link gone during the download
             srv.choose = only_uid_cmds;
             srv.choose_arg = &drop_it;
             break;
         }
+        unsigned renames = fs_mem_calls(FS_MEM_RENAME);
         mail_sync_result_t r = sync_once(false);
         srv.choose = NULL;
         stop_at_renamed = close_at_renamed = late_at_renamed = 0;
         time_limit_ms = 0;
+        const unsigned renamed = in_download ? read : 2;
+        // The files renamed, and the state's save: once.
+        CHECK_EQ(fs_mem_calls(FS_MEM_RENAME) - renames, renamed + 1u);
         const mail_sync_stats_t *st = mail_sync_stats(y);
-        CHECK_EQ(r, how == 1 || how == 3 ? MAIL_SYNC_FAILED : MAIL_SYNC_DONE);
-        CHECK_EQ(st->renamed, how == 3 ? 4 : 2);
+        CHECK_EQ(r, how == 1 || in_download ? MAIL_SYNC_FAILED : MAIL_SYNC_DONE);
+        CHECK_EQ(st->renamed, renamed);
         if (how == 0 || how == 2) {
             CHECK(st->stopped);
             CHECK(!strcmp(st->stop_why, how == 0 ? "stopped" : MAIL_SYNC_DEADLINE_WHY));
@@ -1801,11 +1810,11 @@ TEST(a_sync_cut_at_the_listings_renames_leaves_every_record_naming_its_file) {
         unsigned seen = 0;
         for (uint32_t i = 0; i < loaded.n; i++)
             seen += (loaded.r[i].flags & IMAP_FLAG_SEEN) != 0;
-        CHECK_EQ(seen, how == 3 ? 4 : 2);
+        CHECK_EQ(seen, renamed);
         CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);     // and the next one finishes
-        CHECK_EQ(mail_sync_stats(y)->renamed, how == 3 ? 0 : 2);
-        CHECK(records_name_their_files() && loaded.n == 6);
-        for (uint32_t u = 1; u <= 4; u++)
+        CHECK_EQ(mail_sync_stats(y)->renamed, read - renamed);
+        CHECK(records_name_their_files() && loaded.n == old + 1);
+        for (uint32_t u = 1; u <= read; u++)
             CHECK(on_card(u, IMAP_FLAG_SEEN));
     }
 }
