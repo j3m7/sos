@@ -175,8 +175,6 @@ int ext4_block_fini(struct ext4_blockdev *bdev)
 	if (bdev->bdif->ph_refctr)
 		return EOK;
 
-	bdev->bdif->ph_bbuf_held = false;	/* Added by SOS */
-
 	/*Low level block fini*/
 	return bdev->bdif->close(bdev);
 }

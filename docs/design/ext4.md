@@ -2961,11 +2961,14 @@ from `ph_bbuf`. And behind a file's last bytes there is nothing to keep.
 
 - The block device knows which sector `ph_bbuf` holds as the card has it: the one last read
   into it or written from it. It is set in the two functions through which every read and
-  write of the card passes, and ended by any other write over that sector, any failed
-  write, a mount and an unmount. No new buffer: a sector number and a flag.
+  write of lwext4's passes, and ended by any other write over that sector, any failed
+  read into the buffer or write, and a mount. No new buffer: a sector number and a flag.
 - A write that covers a sector in part reads it only if the buffer doesn't hold it.
-- The last bytes of a file are followed by zeros up to their sector's end, with no read
-  (before: by whatever the card held there).
+- A file's last bytes that begin at a sector's edge, or run over one, end in a sector that
+  isn't read: zeros follow them up to its end (before: whatever the card held there). When
+  they begin inside their last sector it is read, or the buffer holds it, and what was behind
+  them stays. So the bytes behind a file's end are zeros or old bytes, as before; nothing
+  reads them.
 
 Nothing is held back. The same sectors are written in the same order as before, so what a
 power cut leaves is what it left before, but for the bytes behind a file's end. One
@@ -2974,9 +2977,13 @@ they go on in (their ends' reads are gone).
 
 What it must not get wrong is a buffer that no longer matches the card. Everything lwext4
 writes passes `ext4_bdif_bwrite()`, the file data, the cache's blocks and the journal alike.
-`sd format`, `sd trim` and `sd bench` write the card past lwext4, on an unmounted volume. The
-shape check at a mount fills the buffer itself and says so (`ext4_block_forget()`). The file
-layer allows one writer of a file.
+`sd format`, `sd trim` and `sd bench` write the card past lwext4, on an unmounted volume, and
+every mount begins with nothing remembered. The code in `src/fs/ext4_card.c` that fills the
+buffer itself (the partition table's read at an attach, the shape check at a mount, a
+format's first writes) says so (`ext4_block_forget()`). The file layer allows one writer of
+a file. `tests/test_ext4_held.c` holds the memory to a device that fails reads and writes:
+another write over the sector, a failed write of it or of anything else, a failed read, a
+new start.
 
 ### 19.3 Counted
 

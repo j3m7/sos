@@ -2,9 +2,8 @@
 // Copyright (C) 2026 Julio Martinez
 //
 // Writes that don't begin or end at a sector's edge, through the file layer over lwext4 on an
-// ext4 RAM disk: what they cost the card (reads, writes, write commands by the SD driver's rule
-// and by the rule that lets a write of one sector go on in a command: ext4_ramdisk.h), and that
-// every file reads back as written. A table on stdout. Checked: a file appended to alone takes
+// ext4 RAM disk: what they cost the card (reads, writes, write commands by the SD driver's
+// rule: ext4_ramdisk.h), and that every file reads back as written. A table on stdout. Checked: a file appended to alone takes
 // no read of the sector it goes on in (lib/lwext4/SOS-CHANGES.md: a sector written in part).
 //
 //   test_fs_ext4_ragged
@@ -64,7 +63,7 @@ static void holds(const char *path, const uint8_t *content, size_t size) {
 }
 
 typedef struct {
-    uint64_t reads, writes, commands, joined;
+    uint64_t reads, writes, commands;
     uint32_t commits;
 } count_t;
 
@@ -72,8 +71,7 @@ static count_t at;
 
 static void count_from(void) {
     MUST(fs_sync_all() == FS_OK);
-    at = (count_t){ rd.reads, rd.writes, rd.commands, rd.commands_joined,
-                    fs_ext4_group_stats().commits };
+    at = (count_t){ rd.reads, rd.writes, rd.commands, fs_ext4_group_stats().commits };
 }
 
 // `most`: the card reads it may take at most (NO_LIMIT: any number).
@@ -85,11 +83,10 @@ static void count_to(const char *what, size_t bytes, uint64_t most) {
                (unsigned long long)(rd.reads - at.reads), (unsigned long long)most);
         bad++;
     }
-    printf("%-44s %8zu B  reads %5llu  writes %5llu  commands %5llu  joined %5llu  commits %3u\n",
+    printf("%-44s %8zu B  reads %5llu  writes %5llu  commands %5llu  commits %3u\n",
            what, bytes, (unsigned long long)(rd.reads - at.reads),
            (unsigned long long)(rd.writes - at.writes),
            (unsigned long long)(rd.commands - at.commands),
-           (unsigned long long)(rd.commands_joined - at.joined),
            (unsigned)(fs_ext4_group_stats().commits - at.commits));
 }
 

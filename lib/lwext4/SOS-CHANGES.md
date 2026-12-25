@@ -752,10 +752,11 @@ nothing to keep. On a card each read also ends the driver's open multi-block wri
 changes:
 - `ph_bbuf` is known to hold a block as the device has it (`ph_bbuf_blk`, `ph_bbuf_held` in the
   interface): the one last read into it or written from it, set in `ext4_bdif_bread()` and
-  `ext4_bdif_bwrite()`, the only two calls that reach the device. Any other write that covers
-  that block, any write that fails, `ext4_block_init()` and the last `ext4_block_fini()` end it.
-  Code outside lwext4 that fills `ph_bbuf` itself, or writes the device past lwext4 while it is
-  mounted, calls `ext4_block_forget()`.
+  `ext4_bdif_bwrite()`, the only two calls of lwext4's that reach the device. Any other write
+  that covers that block, any write that fails, a read into `ph_bbuf` that fails,
+  and `ext4_block_init()` end it. Code outside lwext4 that fills
+  `ph_bbuf` itself, or writes the device past lwext4 while it is mounted, calls
+  `ext4_block_forget()` (`src/fs/ext4_card.c` does). Tested by `tests/test_ext4_held.c`.
 - `ext4_block_writebytes()` reads a block it covers in part only if `ph_bbuf` doesn't hold it.
   Nothing is held back: the same sectors are written in the same order as before.
 - `ext4_block_writebytes_last()` takes `last`: nothing behind these bytes needs keeping up to the

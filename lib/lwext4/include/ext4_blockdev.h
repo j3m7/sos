@@ -265,10 +265,14 @@ int ext4_blocks_set_direct(struct ext4_blockdev *bdev, const void *buf,
  * @param   buf input buffer
  * @param   len length of the write buffer
  * @return  standard error code*/
+int ext4_block_writebytes(struct ext4_blockdev *bdev, uint64_t off,
+			  const void *buf, uint32_t len);
+
 /* Added by SOS (lib/lwext4/SOS-CHANGES.md): as ext4_block_writebytes(), for
  * bytes after which nothing on the device needs keeping up to the end of
- * their physical block (a file's last bytes) when `last`: the rest of that
- * block is written as zeros, or as it was if ph_bbuf holds it, and not read. */
+ * their physical block (a file's last bytes) when `last`. Then a last
+ * physical block that the write begins at the start of isn't read: the rest
+ * of it is written as ph_bbuf holds it, or as zeros. */
 int ext4_block_writebytes_last(struct ext4_blockdev *bdev, uint64_t off,
 			       const void *buf, uint32_t len, bool last);
 
@@ -277,9 +281,6 @@ static inline void ext4_block_forget(struct ext4_blockdev *bdev)
 {
 	bdev->bdif->ph_bbuf_held = false;
 }
-
-int ext4_block_writebytes(struct ext4_blockdev *bdev, uint64_t off,
-			  const void *buf, uint32_t len);
 
 /**@brief   Read freom block device (by direct address).
  * @param   bdev block device descriptor

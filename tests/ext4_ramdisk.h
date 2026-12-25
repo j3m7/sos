@@ -23,11 +23,10 @@ typedef struct {
     uint64_t reads, writes;     // calls to bread and bwrite since ramdisk_open()
     // Write commands as the card would see them, by the SD driver's rule (lib/sdcard: a write of
     // several sectors that begins where the last one ended goes on in the open command; a
-    // write of one sector is always a command of its own; a read ends the open command), and
-    // by the rule `commands_joined` tries: a write of one sector goes on in, and opens, a
-    // command as any other does.
-    uint64_t commands, commands_joined;
-    uint64_t open_at, open_at_joined;   // where the open command goes on, 0: none open
+    // write of one sector is always a command of its own; a read ends the open command). A
+    // sync ends it too, which a RAM disk doesn't see: the card gets this many or more.
+    uint64_t commands;
+    uint64_t open_at;           // where the open command goes on, 0: none open
     // Called for each write before it lands, with its first sector, count and data.
     void (*on_write)(void *ctx, uint64_t sector, uint32_t count, const void *buf);
     void *on_write_ctx;
