@@ -2154,6 +2154,12 @@ int ext4_extent_at_or_before(struct ext4_inode_ref *inode_ref,
 	return EOK;
 }
 
+/* Added by SOS (lib/lwext4/SOS-CHANGES.md): see ext4_extent.h. */
+uint32_t ext4_extent_depth(struct ext4_inode *inode)
+{
+	return ext_depth(inode);
+}
+
 /* Changed by SOS (lib/lwext4/SOS-CHANGES.md): see ext4_extent.h. */
 int ext4_extent_new_blocks(struct ext4_inode_ref *inode_ref, ext4_lblk_t iblock,
 			   uint32_t *n)

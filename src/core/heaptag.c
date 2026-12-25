@@ -330,18 +330,6 @@ void *heap_alloc_or_reclaim_in(heap_tag_t tag, heap_class_t cls, size_t n) {
     return heap_alloc_reserved_in(tag, cls, n);
 }
 
-void *heap_try(heap_class_t cls, size_t n) {
-    void *p = cls == HEAP_BULK && ps_ready() ? psheap_alloc(n) : NULL;
-    return p ? p : malloc(n);
-}
-
-void heap_try_done(void *p) {
-    if (in_ps(p))
-        psheap_free(p);
-    else
-        free(p);
-}
-
 void *heap_alloc_from(heap_tag_t tag, heap_pool_t pool, size_t n) {
     if (pool == HEAP_POOL_SRAM)
         return heap_alloc(tag, n);

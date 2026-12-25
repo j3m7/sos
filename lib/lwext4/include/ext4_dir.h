@@ -248,6 +248,17 @@ int ext4_dir_find_entry(struct ext4_dir_search_result *result,
 int ext4_dir_remove_entry(struct ext4_inode_ref *parent, const char *name,
 			  uint32_t name_len);
 
+/**@brief Whether a directory block has room for one more name, as
+ *        ext4_dir_try_insert_entry() finds it. Nothing is changed. (SOS)
+ */
+bool ext4_dir_block_has_room(struct ext4_sblock *sb, struct ext4_block *blk,
+			     uint32_t name_len);
+
+/**@brief The same of the first four blocks of a directory without an index;
+ *        false also when one can't be read. (SOS)
+ */
+bool ext4_dir_plain_has_room(struct ext4_inode_ref *dir, uint32_t name_len);
+
 /**@brief Try to insert entry to concrete data block.
  * @param sb           Superblock
  * @param inode_ref    Directory i-node

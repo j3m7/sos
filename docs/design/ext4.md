@@ -1946,14 +1946,50 @@ On phase 3's plan (2026-12-14), each on the recommendation put to the user:
         between calls. The cost is a commit a call, and a cold cache at each, while the heap is
         that short.
       - A call starts only if the heap can give its reserve now, the heap's own included, in
-        runs of a block's length (`ext4_mem_heap_room()`; the blocks tried are in no figure of
-        `mem`): `FS_NOMEM` otherwise, nothing changed.
+        runs of a block's length: `FS_NOMEM` otherwise, nothing changed.
       - The commit of an open group asks for 12 KB first, since others may have used the heap
         since its last call. Refused, the group stays open and is tried again: a sync says
         `FS_NOMEM`, `fs_background()` waits another age (one log line when that begins), a call
         that doesn't join is refused (`ext4_trans_group_hook`). An unmount, and a sync before a
         reset (`fs_sync_for_reset()`), try it whatever the heap has.
       - A call's later transactions are not asked about the heap once one has changed something.
+      *Changed 2026-12-24 (#1662, the user's decision): one rule for every call. Memory is refused
+      only before a call has changed anything.* The reserves above were each a guess at the most a
+      call takes, and a call past its guess left the card read-only: on the Pico 2 W a `mkdir`
+      whose parent's block of names was full took more than the 64 KB there are.
+      - What a call may take is taken from the heap at its start and held until its end
+        (`ext4_mem_hold()`), so that nothing else, core 1 for one, can have it meanwhile. lwext4's
+        requests are met from it, and a block it frees is held again. If the heap can't give it,
+        the call is `FS_NOMEM`, nothing changed.
+      - From the first change on the budget refuses nothing, the commit included. A call may then
+        pass the 64 KB; at its end the cache's blocks are given back.
+      - What the commit of an open group takes (12 KB) is held in the same way before it begins.
+        A sync before a reset and an unmount go on without it.
+      - An open group is also committed when it leaves less than 28 KB of the budget, what the
+        next call needs to look its path up, in a very large directory too. On the Pico 2 W that
+        is at 9 blocks at the latest; the default limit is 8.
+      - The figures, for a call that puts a name into a directory (`name_hold()` looks first):
+
+        | The name | create, rename | mkdir |
+        |---|---|---|
+        | fits in its block of names | the reserves above | 62 KB |
+        | splits that block | 62 KB | 82 KB |
+        | and the index or the extent tree grows | 76 KB | 100 KB |
+
+        Both growing at once, or a further block of the tree: 12 KB more. Each level of the
+        extent tree past the first: 8 KB more. The other calls hold their reserves, and the last step
+        of a long file's removal 62 KB. While the heap has less, a removal in the background waits.
+      - Measured on the host on a 60 GB card with every new block in another block group, with
+        the 4 KB held before: 61,500 bytes, 88,100, 78,200 and 97,000, up to 24,000 names of 250
+        bytes in one directory. **lwext4's new peak is 97 KB**, 33 over the budget, within a
+        `mkdir` in a directory of thousands of long names; in smaller ones it is 88 KB.
+      - The price: a `mkdir` that splits needs 82 KB of free heap, more than the heap's reserve
+        alone (64 KB), and is refused with less. So is what makes a very large directory grow. The
+        others still fit in the reserve. A `mkdir` that splits nothing asks for 62 KB, 4 more than
+        before; so does a create in a directory without an index, which another system can make, when
+        its first four blocks are full.
+      - The sort of a split asked for 5.5 KB in one piece on the host, which no held block could
+        meet; it asks for one block now.
 34. **A transaction abandoned partway makes the card read-only, whatever the cause**
     (2026-12-14, the user, one question at a time). Two more causes join decision 32's:
     - **Damage found inside a call that writes** (§7), as Linux does with errors=remount-ro.

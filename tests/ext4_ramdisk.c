@@ -22,7 +22,7 @@
 
 // The tests' backend for src/fs/ext4_mem.c: the C library's heap, with a failure on request.
 uint64_t ramdisk_allocs;
-uint64_t ramdisk_alloc_fail_at, ramdisk_alloc_fail_also;
+uint64_t ramdisk_alloc_fail_at;
 
 size_t ramdisk_heap, ramdisk_heap_used, ramdisk_heap_reserve = 64 * 1024;
 unsigned ramdisk_heap_runs, ramdisk_heap_bigs;
@@ -32,16 +32,22 @@ static size_t heap_left(void)
     return ramdisk_heap > ramdisk_heap_used ? ramdisk_heap - ramdisk_heap_used : 0;
 }
 
+bool ramdisk_heap_closes;
+static bool ramdisk_heap_closed;
+
 void *ext4_mem_raw_alloc(size_t n, bool big, bool reserve)
 {
     // A failure on request lasts through the allocator's own tries, the last from the reserve.
     static bool failing;
     if (!failing)
-        failing = ++ramdisk_allocs == ramdisk_alloc_fail_at ||
-                  ramdisk_allocs == ramdisk_alloc_fail_also;
+        failing = ++ramdisk_allocs == ramdisk_alloc_fail_at;
     if (failing) {
         failing = !reserve;
         return NULL;
+    }
+    if (ramdisk_heap_closes && ext4_mem_admitted != ramdisk_heap_closed) {
+        ramdisk_heap_closed = ext4_mem_admitted;
+        ramdisk_heap = ramdisk_heap_closed ? ramdisk_heap_used + 1 : 0;
     }
     if (ramdisk_heap && heap_left() < n + (big && !reserve ? ramdisk_heap_reserve : 0))
         return NULL;
@@ -57,16 +63,6 @@ void *ext4_mem_raw_alloc(size_t n, bool big, bool reserve)
     return p + 2;
 }
 
-void *ext4_mem_raw_try(size_t n, bool big)
-{
-    return ext4_mem_raw_alloc(n, big, true);
-}
-
-void ext4_mem_raw_try_done(void *p)
-{
-    ext4_mem_raw_free(p);
-}
-
 void ext4_mem_raw_free(void *q)
 {
     if (!q)
@@ -75,11 +71,6 @@ void ext4_mem_raw_free(void *q)
     ramdisk_heap_used -= p[0];
     ramdisk_heap_bigs -= (unsigned)p[1];
     free(p);
-}
-
-bool ext4_mem_raw_room(size_t big, size_t small)
-{
-    return (!ramdisk_heap || heap_left() >= big + small) && !ramdisk_heap_runs;
 }
 
 // As a board without PSRAM (0, the default): every big block would land in SRAM, unless a test
