@@ -161,119 +161,55 @@ connection's peak with it.
 
 Two layers:
 
-- **`config.c`, the record format (pure C, host tested).** `sos_config_t` holds the
-  settings: up to 5 Wi-Fi networks (`wifi[0]` first), hostname, the users (root, uid 0, is
+- **`config.c`, what the settings are (pure C, host tested).** `sos_config_t` holds the
+  system's settings: up to 5 Wi-Fi networks (`wifi[0]` first), hostname, the users (root, uid 0, is
   implicit; up to 7 others with uids from 1000 that are never reused, `next_uid`), up to 8
   groups (names, gids from the same counter, up to 7 members: `config_group_add()` and the
-  others), up to 8 trusted keys each listed for one or more users, the NTS settings, the approved root-certificate hash, the console password's verifier, the time zone,
-  the calibrations, and so on. It also has the checks and parsers for each field, such as
-  `config_key_parse()` for an `authorized_keys` line, `config_user_add()`/`config_user_remove()`
-  and `config_key_add()`/`config_key_remove_user()` for the users and the keys' lists of them,
-  and `config_key_listed()` for "is this key listed for this user". A stored user or key that
-  breaks a rule is dropped by itself (`config_load_dropped()` counts them for the boot log).
-  - **A/B slots:** a record goes into one of two flash slots, with a sequence number and a CRC.
-    Each save goes to the slot that doesn't hold the current record, so a power cut mid-save
-    leaves the previous version.
-  - **Format 3** (`config.c`; design in [docs/design/config-format.md](../../docs/design/config-format.md),
-    #351): a 36-byte header (`record_header_t`: magic `SOSC`, format 3, flags (`FLAG_SEALED`),
-    sequence number, `schema`, `min_schema`, payload length, `writer` (8 characters of the
-    saving firmware's commit), `saved_at` (UTC seconds, 0 without a clock), CRC), then the
-    payload. The header up to the CRC is the associated data of a sealed payload, so a payload
-    can't be moved under another sequence number or schema. Every format keeps its number at
-    offset 4 (`CONFIG_FORMAT_OFFSET`), which is how a reader tells format 3 from the legacy
-    formats 1 (plain) and 2 (sealed). `_Static_assert`s pin the header's layout.
-  - **Schemas:** `schema` says what the fields mean, `min_schema` the oldest schema a reader
-    must understand to use the record. This firmware writes `CONFIG_SCHEMA` (12) with
-    `CONFIG_SCHEMA_MIN_WRITE` (11). Schema 11 on, the payload is a list of
-    `tag | length | value` fields (`config_tlv.c`, table `config_tlv_fields[]`; the tag numbers
-    are part of the format and written down in the design note's §4.1). A tag's top bits say where it may be stored: `CONFIG_TAG_SECRET`
-    only sealed, `CONFIG_TAG_PROVISION` only plain; a field of the wrong kind is dropped on
-    load and never written. In a field record a value out of bounds loads as its default
-    (`CONFIG_REPAIRED_FIELDS`) and the rest as stored.
-  - **Older schemas** load through `migrate()`, one `case N:` per step from schema N to N + 1,
-    and `settings.c` saves the record again at boot when `config_needs_upgrade()` says so,
-    leaving the old record in the other slot (a plain one is erased once the configuration is
-    stored sealed). The first schema read is 11: since stage 5 of #351 the raw records
-    (format 3 schema 10, the struct's bytes, and the legacy formats 1 and 2) are bad headers,
-    never loaded; the slot info still reports a legacy header's format, length and sequence
-    number.
-  - **Newer schemas, and the downgrade guard:** a record whose `schema` is above
-    `CONFIG_SCHEMA` loads if its `min_schema` is at most `CONFIG_SCHEMA`; the fields this
-    firmware has no entry for are kept in `sos_config_t.carry` and written back with every
-    save. Otherwise (a higher `min_schema`, an unknown flag, a value this firmware would
-    have to repair, a field list it can't hold, such as more keys or networks than it has room
-    for, or unknown fields that don't fit in `carry[]`, 1 KB) the slot is `CONFIG_SLOT_NEWER`: not loaded, and never written over except
-    by `config_erase()` (`config reset`). A save goes to the other slot, even over the record in
-    use there, and with both slots newer it is refused (`config_newer_present()` says why).
-    The upgrade save at boot is skipped when the other slot is newer, since it would replace
-    the only copy older images can read. Test builds with `-DSOS_TEST_CONFIG_SCHEMA_BUMP=ON`
-    write schema 14 (min 14), to put a board in this state without an older image (#372).
-  - **Sealed or plain:** the header's `FLAG_SEALED`. A sealed payload is a nonce, the
-    ciphertext and a tag. `config.c` seals through `sealer_t` (`sealer.h`) and has no
-    cryptography in it: the device plugs in AES-256-GCM (`seal.c`), the tests a fake, the
-    provisioning tool nothing (it writes plain records).
-  - **`config_priv.h`** is what `config.c` and `config_tlv.c` share (magic, format numbers,
-    the field table's types); other code uses `config.h`.
-  - **A plain record on a board that seals** loads, and the next save (which `settings.c` does
-    at once) stores it sealed and erases the slot that held it, checking that it reads blank.
-    If power is lost in between, the next boot does it again.
-  - **Plain before sealed:** a plain record comes before a sealed one whatever their sequence
-    numbers. A plain record next to a sealed one was written after the sealing, by older
-    firmware after a downgrade (which numbers from 1 again) or by provisioning, so it's the
-    configuration the user set last. The sealed save that follows is numbered above both.
-    `config_scrub_plain()` erases only what has a plain record's header and doesn't load
-    (damaged), next to the sealed configuration; a plain record from newer firmware
-    (`CONFIG_SLOT_NEWER`) is left alone, by it and by the erase after sealing. It recognises an
-    old format 1 plain header too, which may hold a password, though such a record is never
-    loaded.
-  - **What each slot holds** (`config_slot_info()`, for the `config` health check and
-    `health state-dump`): its kind (empty, junk, bad header, bad CRC, refused plain, doesn't
-    open, out of bounds, plain, sealed, newer firmware), and from the header the format,
-    sealed, length, schema and min_schema, writer, saved_at and sequence number, never its
-    contents. Loading and slot info both go through `slot_inspect()`; `stored_kind()` maps a
-    kind to `CONFIG_STORED_*`, and `config_in_use()` picks the slot loading takes by the same
-    rule.
-  - **A console-only board** (`refuse_plain`, set by `settings_init()` from `consoleonly.c`)
-    doesn't see plain records at all: they take no part in choosing the newest record, so a planted one can't hide the sealed
-    configuration.
-  - **The owner secret** (`owner_secret`) ties the board's encrypted SD cards to this
-    configuration (`files/cardkey.h`). It exists only in sealed records: its tag is
-    `CONFIG_TAG_SECRET`, so decoding drops it from a plain record and the encoder never writes
-    it in one, so a configuration that
-    arrives plain (provisioning, older firmware) can't carry or plant one. `settings.c` saves
-    through `config_save_new_owner()`, which makes one when the configuration has none and keeps
-    it only once the record holding it is stored (#394): `cfg` never holds an owner secret that
-    isn't saved. `config reset` destroys it.
-  - **The console password** is stored as a verifier (`console_iterations`, `console_salt`,
-    `console_verifier`; `pwverify.c`, pure C over wolfCrypt, host tested): PBKDF2-HMAC-SHA256
-    of the password, then HMAC-SHA256 under `KEYPROV_CONSOLE_PASSWORD`. Like the owner secret
-    it exists only in sealed records. The other way round, `console_password` exists only in a
-    plain record: the provisioning tool puts the password to set there, `settings.c` turns it
-    into the verifier before sealing, and it's never written sealed (its tag is
-    `CONFIG_TAG_PROVISION`). In a field record the three verifier fields go together: if they
-    don't match, the record is refused.
-  - **A sealed record that doesn't open** (another root secret, or changed) counts as no
-    record. It isn't erased automatically; the log says it's there
-    (`config_sealed_unopened()`). Later saves take its slot in their turn.
-  - **Storage interface:** flash is reached through `config_store_t`, which the tests replace
-    with a fake flash that can fail or lose power mid-write.
-- **`settings.c`, the live configuration on the device.** `settings()` returns it, to
-  read. `settings_change()` is the one way to change it: a function edits a copy, which is checked
-  and written to flash, and only then in use. If anything fails, nothing has changed.
-  `settings_set(field, value)` is the short form for one field. `settings_take_away()` is for
-  turning off and removing, which hold until the restart even if they can't be saved.
-  - **Where it lives:** the two slots are the flash sectors just below the SSH host key:
-    `… firmware … | root secret | slot A | slot B | key sector |` (end of flash).
-  - **Nothing saved** (a new board, after `config reset`, records this firmware can't read,
-    or a record from newer firmware, which logs its own error): the configuration is `config_defaults()`, with no network and no trusted keys. The
-    firmware carries no configuration of its own.
-  - **Provisioning:** `tools/provision.sh` (`ninja provision`) builds a record on the host
-    with `config.c` itself (`tools/host/mkconfig.c`) and loads it into slot A with `picotool`,
-    erasing slot B. The device validates it like any saved record when it boots, and seals it.
-  - **The seal key** (`KEYPROV_CONFIG_SEAL`) is derived in `settings_init()`, before the key
-    provider locks, and kept in RAM by `settings.c` while the board runs: every save needs it.
-    Without a usable root secret a sealed configuration can't be read and nothing can be
-    saved; the log says so.
+  others), up to 8 trusted keys each listed for one or more users, the NTS settings, the approved
+  root-certificate hash, the time zone, the calibrations, and so on. It also has the checks and
+  parsers for each field, such as `config_key_parse()` for an `authorized_keys` line,
+  `config_user_add()`/`config_user_remove()` and `config_key_add()`/`config_key_remove_user()` for
+  the users and the keys' lists of them, and `config_key_listed()` for "is this key listed for this
+  user". `config_lists_valid()` is the check across lists: names and numbers used once, a key's
+  users that exist. A record that breaks it isn't used.
+- **`settings.c`, the settings in use on the device,** and the only code that saves them. They are
+  three records ([settings-store.md](../../docs/design/settings-store.md) §4), so that damage to one
+  leaves the others:
+
+  | Record | Holds | Sealed under |
+  |---|---|---|
+  | identity (`settings_identity()`) | the owner secret, the console password's verifier, the SSH host key, the board's WireGuard key | the root secret's key (`KEYPROV_CONFIG_SEAL`) |
+  | system (`settings()`) | `sos_config_t` | a key from the root secret and the owner secret |
+  | network (`settings_network()`) | the WireGuard tunnel; later the filter's rules and the routes | another such key |
+
+  - **One way to change:** `settings_change()`, `settings_identity_change()` and
+    `settings_network_change()`: a function edits a copy, which is checked and written to flash, and
+    only then in use. If anything fails, nothing has changed. `settings_set(field, value)` is the
+    short form for one field. `settings_take_away()` is for turning off and removing, which hold
+    until the restart even if they can't be saved.
+  - **Refusals** are asked first, and the reason is ready to print: new firmware on trial, a failed
+    health check, a damaged record, one from newer firmware. `setup` may replace a damaged system
+    record or identity (`settings_setup_begin()`), `fw reset` a damaged network record
+    (`settings_network_replace()`), and only `config reset` one from newer firmware.
+  - **Where they live:** two copies of each, in the first three and the seventh to ninth sectors
+    from the end of flash (`SETREC_SECTOR_FROM_END()`, `setrecords.h`).
+  - **Nothing saved** (a new board, or after `config reset`): `config_defaults()`, with no network
+    and no trusted keys. The firmware carries no configuration of its own.
+  - **The owner secret** ties encrypted cards (`files/cardkey.h`), saved mail passwords and the two
+    other records to this identity. It is made with the identity: at the first save, or when a
+    provisioned record is taken over. What an earlier owner left is erased just before that. `config
+    reset` destroys it.
+  - **The console password** is kept as a verifier (`pwverify.c`, pure C over wolfCrypt, host
+    tested): PBKDF2-HMAC-SHA256 of the password, then HMAC-SHA256 under `KEYPROV_CONSOLE_PASSWORD`.
+  - **Provisioning:** `tools/provision.sh` (`ninja provision`) builds a system record on the host
+    with the device's own code (`tools/host/mkconfig.c`), unsealed. `picotool` loads it as the first
+    copy and erases the five other sectors. At boot an open board makes a new identity, seals the
+    settings into the second copy, and then writes over the unsealed one; a power cut in between
+    only means that the next boot does it again. The console password travels in the unsealed record
+    and is turned into the verifier. A console-only board (`consoleonly.c`) refuses such a record.
+  - **The seal keys** are derived in `settings_init()`, before the key provider locks, and kept in
+    RAM by `settings.c` while the board runs: every save needs them. Without a usable root secret
+    nothing sealed can be read and nothing can be saved; the log says so.
   - **Flash writes** go through `flashop_run()` (see "Flash writes" below), which pauses
     core 1 (Lua) and holds interrupts off while flash is busy.
 
@@ -281,50 +217,35 @@ Only root may change the configuration (the console, or `ssh root@<host>`); see
 `shell_require_root()` in `shell/rights.c`. What stays on the serial console whoever the user is:
 `shell_require_console()`, `shell_refuse_console()`.
 
-## Feature settings (`featrec.c`, `featstore.c`)
+## A settings record (`setrec.c`, `settab.c`, `setstore.c`)
 
-Settings of single features (WireGuard first), in a record of their own because the
-configuration's is full ([wireguard.md](../../docs/design/wireguard.md) §5.5).
-
-- **`featrec.c`, the format (pure C, host tested):** a list of `tag | length | value` fields,
-  always sealed, in two slots, the eighth and ninth sectors from the end. A save goes to the slot
-  not in use. A list with no field left is saved as one field without a value
-  (`FEATREC_NOTHING`), which a load takes out. Every feature's tags are in `featrec.h`.
-- **`featstore.c`, this board's side:** the key, made from the root secret and the owner secret, so
-  `config reset` or a new owner ends it. A feature reads its fields with `featstore_read()` and
-  changes them with `featstore_change()`, which keeps everyone else's and never saves over a
-  record it couldn't read for want of memory. Both are in every build, so a build without a
-  feature keeps its fields.
-- **`flashslot.c`** rewrites one record's sector, for these and the configuration.
-
-## The next settings record (`setrec.c`)
-
-Not in use yet. How a settings record will be stored ([settings-store.md](../../docs/design/settings-store.md)
-§5): a list of fields in two identical copies of a sector, sealed, with a CRC. A save checks each
+A list of fields in two identical copies of a sector, sealed, with a CRC
+([settings-store.md](../../docs/design/settings-store.md) §5). A save checks each
 copy after writing it, and writes the bad or older one first. `setrec_load()` tells "never saved",
 "damaged", "from newer firmware" and "couldn't be tried now" apart; `setrec_repair()` brings the
 copies together again. Pure C, host tested (`tests/test_setrec.c`, `tests/fuzz/fuzz_setrec.c`).
+`flashslot.c` erases and programs a sector.
 
 What a record holds is a table (`settab.c`): a row for each setting says where it is in memory, how
 it is stored, its bounds, and whether it is secret. `setrecords.c` has the tables of the identity and
 the system record, `src/net/net_settings.c` that of the network. A record that can't be taken exactly
-is "newer" or "damaged"; nothing in it is left out or put right silently. To add a setting: a field
+is "newer" or "damaged"; nothing in it is left out or put right silently. `setstore.c` puts the
+record and its table together, with one answer for both, and saves through one 4 KB buffer without
+the heap. To add a setting: a field
 in the struct, a row with the next free tag, the new longest form, and the seeds.
 
 ## Root secret and key provider (`rootsecret.c`, `rootflash.c`, `keyprov.c`)
 
-The base for protecting what the board stores (issue #64). The saved configuration and the SSH
-host key are sealed under keys from it (`seal.c`: AES-256-GCM, a random nonce per seal, the
+The base for protecting what the board stores (issue #64). The settings are sealed under keys from it (`seal.c`: AES-256-GCM, a random nonce per seal, the
 record's header as associated data). The key for encrypted SD cards comes from it too, together
-with the configuration's owner secret (`files/cardkey.c`).
+with the identity's owner secret (`files/cardkey.c`).
 
 - **Root secret:** 32 random bytes, made from the TRNG at the first boot. Every other key is
   derived from it. On an open board (no secure boot) it's kept in flash, which protects nothing
   from someone who has the board; it's there so the same code and formats run as on a secured
   board, where it will be in OTP memory.
-  - **Its own sector,** the fourth from the end of flash, below configuration slot A
-    (`rootflash.c`). Not a page of the key sector: firmware from before the root secret rewrites
-    that sector with only the pages it knows whenever it makes a host key, which would erase it.
+  - **Its own sector,** the fourth from the end of flash (`rootflash.c`), between the two copies of
+    the settings.
     Flashing, provisioning and `config reset` don't touch the sector.
   - **The record** (`rootsecret.c`, pure C, host tested): magic `SOSR`, version 1, the secret,
     an FNV-1a check. The sector holds it twice, in its first two flash pages, so one damaged
@@ -433,21 +354,11 @@ count behind that delay is kept in flash so that a reboot doesn't reset it.
 - **Limit:** someone with a cable and the USB bootloader can erase the sector. `failcount.c`
   has no hardware in it and is unit tested on the host.
 
-## Key sector (`keysector.c`)
-
-The last 4 KB flash sector holds keys, one 256-byte flash page each: page 0 the SSH host key
-(`ssh/hostkey.c`). Page 1 held the SD cards' device key of firmware from before the owner
-secret; nothing reads or writes it now, and it's left as it is. The sector is above the
-configuration sectors, so `picotool load`, `config reset` and provisioning don't touch it.
-`keysector_write()` replaces one page and keeps the others; it erases and rewrites the whole
-sector, so a power cut during a write can lose what's in it. Writes happen only when the host
-key is made or sealed.
-
 ## Flash writes (`flashop.c`)
 
 Every erase or program of the flash the firmware runs from goes through `flashop_run()`: the
-configuration (`settings.c`), the wrong-password count (`failflash.c`), the root secret record
-(`rootflash.c`) and the key sector (`keysector.c`). It wraps the SDK's `flash_safe_execute()`,
+settings (`settings.c`), the wrong-password count (`failflash.c`) and the root secret record
+(`rootflash.c`). It wraps the SDK's `flash_safe_execute()`,
 which stops core 1 and turns interrupts off for as long as the write takes. For that long
 nothing else is served: not the Wi-Fi driver, not USB. It is the longest time this firmware
 spends with interrupts off, so `flashop_run()` times it, and `uptime` shows how many writes
@@ -457,8 +368,10 @@ Measured on dev-1 (Pico 2 W, RP2350 A2), 2026-11-26, issue #109:
 
 | Write | Interrupts off |
 |---|---|
-| Saving the configuration: one 4 KB sector erased, then nine pages programmed | 39 to 43 ms (three saves) |
+| Saving the configuration, as it was then: one 4 KB sector erased, then nine pages programmed | 39 to 43 ms (three saves) |
 | One page programmed, no erase (the wrong-password count at a console login) | 0.5 ms |
+
+A save now writes two copies, a sector each, one after the other.
 
 An SSH session open across three configuration saves kept working: 40 ms is far below TCP's
 retransmission time. The erase is nearly all of it, and the flash part's worst-case erase time
@@ -751,13 +664,12 @@ host's wolfCrypt by `tests/test_selftest.c`).
   in `statecheck.c` (`tests/test_statecheck.c`); `statecheck_board.c` gathers what each reads
   (the `hostkey` and `card` reads are their subsystems': `ssh/hostkey_check.c`,
   `files/card_check.c`, docs/design/build-features.md §4.3):
-  each config slot through `settings_config_slot()` (`config_slot_info()`: kind and sequence
-  number, never contents, with the seal key `settings.c` already holds), what
+  the three settings records through `settings_record_check()` (each copy's state and the revision,
+  never contents, with the seal keys `settings.c` already holds), what
   `rootsource_init()` recorded and the OTP page's soft-lock register, the named OTP rows only
   (CRIT1 0x040-0x047, BOOT_FLAGS1 0x04b-0x04d, the boot key slots 0x080-0x0bf; never the root
   secret's pages) with each boot key row's ECC recomputed from its raw bits and compared with the
-  corrected alias, the failcount sector (`failcount_inspect()`), `hostkey.c`'s digest of the
-  stored page against the page now (the record is never opened), and on the card `/sys/log`,
+  corrected alias, the failcount sector (`failcount_inspect()`), whether there is a host key (`hostkey_health()`), and on the card `/sys/log`,
   `/var/conf/tls` and `/var/conf/tls/roots.pem` (2 KB per step, under `files_hold()`), yielding
   to a card job, a format, a card unmounted by hand and open files (`sdcard_health_state()`,
   `files_busy()`).

@@ -1,5 +1,8 @@
 # Users and root: design note
 
+> **Storage:** what this note says about schemas, tags and slots describes the record of its time.
+> The settings are stored as [settings-store.md](settings-store.md) says now.
+
 Status (2026-12-17): **all five steps of §13 are built** (the record and the commands, §4 and
 §9; login by user, the shell's identity, and the names shown, §5, §6 and part of §9; the file
 credential, §7; the rules that narrow, §8.1 and §8.3; and the gates, §8.1, §8.4 and the prompt).

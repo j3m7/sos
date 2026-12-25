@@ -58,12 +58,15 @@ static uint32_t fz_tag(const uint8_t *aad, size_t aad_len, const uint8_t *p, siz
 static bool fz_seal(void *ctx, const uint8_t *aad, size_t aad_len, const uint8_t *plain, size_t len,
                     uint8_t *out) {
     (void)ctx;
-    memset(out, 0, len + SEALER_OVERHEAD);
-    if (!can_try || !len)
+    if (!can_try || !len) {
+        memset(out, 0, len + SEALER_OVERHEAD);
         return false;
-    for (size_t i = 0; i < len; i++)
-        out[SEALER_NONCE_LEN + i] = plain[i] ^ 0x5a;
+    }
     uint32_t tag = fz_tag(aad, aad_len, plain, len);
+    for (size_t i = 0; i < len; i++)                // plain may be where this goes (sealer.h)
+        out[SEALER_NONCE_LEN + i] = plain[i] ^ 0x5a;
+    memset(out, 0, SEALER_NONCE_LEN);
+    memset(out + SEALER_NONCE_LEN + len, 0, SEALER_TAG_LEN);
     memcpy(out + SEALER_NONCE_LEN + len, &tag, 4);
     return true;
 }

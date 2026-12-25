@@ -14,24 +14,18 @@ DESCRIPTION
     immediately, survive reflashing, and only root can make them ('setup',
     'passwd' and 'config reset' only on the serial console).
 
-    The record is stored sealed under a key derived from the board's root
-    secret, in two alternating flash sectors with a sequence number and CRC, so
-    a power cut while saving keeps the previous version. Each record says which
-    schema it follows, which firmware saved it and when ('health state-dump'
-    on test builds shows it). A record from older firmware loads and is saved
-    again in the current format at boot. A record from newer firmware loads
-    if it says this firmware may use it; the settings this firmware doesn't
-    know are then kept and written back with every save. Otherwise it is kept
-    as it is and not loaded: the board starts unconfigured, a save goes to the
-    other slot (or is refused if both hold one), and only 'config reset'
-    erases it. A stored setting that is out of range loads as its default and
-    the rest as stored (the boot log says so). Records from firmware older
-    than the current field format aren't read: the board starts unconfigured.
-    Firmware from before this scheme can't read the new records. A record
-    saved before users existed (schema 12) loads with everything but its
-    trusted keys: a key then had no user, so they are dropped, the boot log
-    says how many, and SSH is off until 'key add root <line>' (or
-    provisioning) trusts one.
+    The settings are stored sealed under keys derived from the board's root
+    secret, as three records: the board's identity (console password, SSH
+    host key), its settings, and its network rules. Each has two identical
+    copies, so a power cut while saving leaves the state before or the new
+    one, and a bad sector loses nothing: the next start repairs it.
+
+    A record that is damaged isn't used, and nothing is erased because of it:
+    'setup' replaces the settings, 'fw reset' the network rules. One that
+    newer firmware saved isn't used either, if this firmware can't take it
+    exactly; nothing writes over it, and only 'config reset' erases it.
+    Firmware up to v0.2.0 stored its settings another way: neither reads
+    the other's.
 
     'config reset' erases everything, after you type 'yes': no Wi-Fi network,
     no users but root, no trusted keys (so no SSH), no console password,

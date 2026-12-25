@@ -93,10 +93,13 @@ settab_result_t settab_decode(const settab_t *t, const uint8_t *list, size_t len
 // Are all values within their bounds, as a save needs? SETTAB_OK, or as settab_decode().
 settab_result_t settab_check(const settab_t *t, const void *rec, uint16_t *tag);
 
-// The struct as a list. was: the list stored before (NULL: none): what it has that may be ignored
-// and isn't known here is kept. False if it doesn't fit in cap: *len is then 0, and list zeroed.
-bool settab_encode(const settab_t *t, const void *rec, bool sealed, const uint8_t *was,
-                   size_t was_len, uint8_t *list, size_t cap, size_t *len);
+// The struct as a list. False if it doesn't fit in cap: *len is then 0, and list zeroed.
+bool settab_encode(const settab_t *t, const void *rec, bool sealed, uint8_t *list, size_t cap,
+                   size_t *len);
+
+// The same for a sealed record, in the place of the list stored before (*len long, 0: none): what
+// that has that may be ignored and isn't known here is kept, behind the rest.
+bool settab_replace(const settab_t *t, const void *rec, uint8_t *list, size_t cap, size_t *len);
 
 // The longest list settab_encode() makes, without what it kept.
 size_t settab_longest(const settab_t *t, bool sealed);

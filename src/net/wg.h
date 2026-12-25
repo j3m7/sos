@@ -17,15 +17,17 @@
 #include "net/wg_conf.h"
 #include "net/wg_if.h"
 
-// At boot, after featstore_init() and the network's start: turn it on if it was.
+// At boot, after settings_init() and the network's start: turn it on if it was.
 void wg_boot(void);
 void wg_poll(void);
 
 // The saved settings, keys included: the caller wipes them (wg_forget()). NULL, or why they
 // can't be read; nothing saved is no error, and an empty configuration.
 const char *wg_load(wg_conf_t *c);
-// Save them; other features' stay. NULL, or why not.
+// Save them, but for the board's own private key; the filter's and the routes stay. NULL, or why not.
 const char *wg_save(const wg_conf_t *c);
+// Save the key this board made for itself. NULL, or why not.
+const char *wg_save_private(const uint8_t priv[WG_CONF_KEY]);
 void wg_forget(wg_conf_t *c);
 
 // Run the tunnel with the saved settings (again, if it was on). NULL, or why it can't. It may
