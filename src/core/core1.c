@@ -38,7 +38,8 @@ _Static_assert((int)BGCHECK_WAIT_CORE0 == (int)CORE1_WAIT_CORE0 &&
 CORE1_READS core1_task_t core1_task;
 CORE1_STATIC core1_pulse_t core1_pulse;
 
-static const core1_kind_t *kind;        // the task's (core 0's view: START until core1_end())
+// The task's (core 0's view: START until core1_end()). Core 1 reads it too, in core1_kind().
+CORE1_READS static const core1_kind_t *kind;
 static void *task_arg;
 static uint64_t started_us;             // when the task started
 static uint64_t idle_since_us;          // when the last task ended, or core 1 was launched

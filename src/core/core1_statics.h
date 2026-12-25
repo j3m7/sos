@@ -27,10 +27,10 @@
 //
 // CORE1_READS puts a static into the span a task may read and never write, .core1_reads, beside
 // the code that runs from RAM (config/ld/plus2w/section_default_data.incl). It is part of .data, so
-// an initial value is kept. Only the Plus 2 W has that span. CORE1_PRIV is a name in .bss and
-// nothing more: .bss is in no region, so out of a task's reach, and the name says that this static
-// must stay so. cmake/core1-reads.cmake checks after every link that the script side keeps to the
-// two places.
+// an initial value is kept. CORE1_PRIV puts one into .core1_priv, which lies just before the
+// statics core 1 writes and is in no region of such a task's: zero at boot like them, and never
+// cleared between tasks. Only the Plus 2 W has the two; elsewhere the marks do nothing.
+// cmake/core1-reads.cmake checks after every link that the script side keeps to its two places.
 
 #ifndef SOS_CORE1_STATICS_H
 #define SOS_CORE1_STATICS_H
@@ -43,12 +43,14 @@
 #define CORE1_STATIC_SCRIPT __attribute__((section(".core1_statics.script")))
 #define CORE1_STATIC_LUA __attribute__((section(".core1_statics.lua")))
 #define CORE1_STATIC_PYTHON __attribute__((section(".core1_statics.python")))
-#define CORE1_PRIV __attribute__((section(".bss.core1_priv")))
 #if defined(SOS_BOARD_PLUS2) && SOS_BOARD_PLUS2
 #define CORE1_READS __attribute__((section(".core1_reads")))
+#define CORE1_PRIV __attribute__((section(".core1_priv")))
 extern char __core1_reads_start[], __core1_reads_end[];             // 32-byte aligned, RAM code first
+extern char __core1_priv_start[];                                   // 32-byte aligned; ends where the statics start
 #else
 #define CORE1_READS
+#define CORE1_PRIV
 #endif
 
 extern char __core1_statics_start[], __core1_statics_end[];         // the whole, 32-byte aligned

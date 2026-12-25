@@ -10,7 +10,9 @@
 #   - a section of its own that the linker put in RAM elsewhere (the map says where each went): a
 #     static without one of the marks of src/core/core1_statics.h;
 #   - a name it uses that is elsewhere in RAM: a static of core 0's that isn't CORE1_READS.
-# What the C library reads on its own is not seen here: only a run finds that.
+# Only what the script side's own objects name is seen. What a function they call reads is not:
+# the C library's statics (its locale, its allocator's), nor a static of SOS's behind a function of
+# core 0's files (core1_kind() and its `kind` were one). Only a run without privilege finds those.
 
 foreach(v NM ELF MAP OBJECTS)
     if (NOT DEFINED ${v})
@@ -101,6 +103,10 @@ endforeach()
 if (NOT objects)
     return()                            # an image without scripts
 endif()
+# Lua's library is found by its folder's name: if that changes, say so instead of checking less.
+if ("${objects}" MATCHES "/src/lua/" AND NOT "${objects}" MATCHES "/lua/lvm\\.c\\.o")
+    fail("Lua's own objects (lvm.c.o) aren't among the script side's: has its folder's name changed?")
+endif()
 if (seen EQUAL 0)
     fail("the map ${MAP} names nothing of the script side's in RAM: has its form changed?")
 endif()
@@ -117,9 +123,11 @@ foreach(row IN LISTS rows)
     # The linker's --wrap: the name means __wrap_<name> where there is one. (Two tests: an `if`
     # evaluates both sides of an OR, and the second would wipe the first's match.)
     set(hex "")
-    if (symbols MATCHES "\n([0-9a-f]+) [A-Za-z] __wrap_${quoted}\n")
+    # An undefined name can only mean a global one: a local twin of the name in another file (small
+    # letter) must not answer for it.
+    if (symbols MATCHES "\n([0-9a-f]+) [A-Z] __wrap_${quoted}\n")
         set(hex "${CMAKE_MATCH_1}")
-    elseif (symbols MATCHES "\n([0-9a-f]+) [A-Za-z] ${quoted}\n")
+    elseif (symbols MATCHES "\n([0-9a-f]+) [A-Z] ${quoted}\n")
         set(hex "${CMAKE_MATCH_1}")
     endif()
     if (NOT hex STREQUAL "")
