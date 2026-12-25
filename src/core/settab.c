@@ -7,6 +7,12 @@
 
 #include <string.h>
 
+static void wipe(void *at, size_t len) {
+    volatile uint8_t *p = at;
+    while (len--)
+        *p++ = 0;
+}
+
 static uint32_t get_le(const uint8_t *p, size_t n) {
     uint32_t v = 0;
     for (size_t i = n; i-- > 0;)
@@ -183,11 +189,8 @@ settab_result_t settab_decode(const settab_t *t, const uint8_t *list, size_t len
     }
     if (worst == SETTAB_OK)
         worst = settab_check(t, rec, &which);
-    if (worst != SETTAB_OK) {
-        volatile uint8_t *p = rec;
-        for (size_t i = 0; i < t->size; i++)
-            p[i] = 0;
-    }
+    if (worst != SETTAB_OK)
+        wipe(rec, t->size);
     if (tag)
         *tag = which;
     return worst;
@@ -218,9 +221,8 @@ static bool put_field(const settab_field_t *f, const uint8_t *rec, uint8_t *list
                 break;
             ok = setrec_add(list, len, cap, f->tag, v, n);
         }
-        volatile uint8_t *p = v;
-        for (size_t i = 0; (f->flags & SETTAB_KEY) && i < sizeof(v); i++)
-            p[i] = 0;
+        if (f->flags & SETTAB_KEY)
+            wipe(v, sizeof(v));
         return ok;
     }
     default: {
@@ -231,25 +233,41 @@ static bool put_field(const settab_field_t *f, const uint8_t *rec, uint8_t *list
     }
 }
 
-bool settab_encode(const settab_t *t, const void *rec, bool sealed, const uint8_t *was,
-                   size_t was_len, uint8_t *list, size_t cap, size_t *len) {
+bool settab_encode(const settab_t *t, const void *rec, bool sealed, uint8_t *list, size_t cap,
+                   size_t *len) {
     *len = 0;
     bool ok = sealed || t->unsealed;
     for (size_t i = 0; ok && i < t->count; i++)
         if (allowed(&t->fields[i], sealed))
             ok = put_field(&t->fields[i], rec, list, cap, len);
-    size_t pos = 0;
-    setrec_field_t f;
-    while (ok && was && setrec_next(was, was_len, &pos, &f))
-        if ((f.tag & SETREC_TAG_OPTIONAL) && !find(t, f.tag))
-            ok = setrec_add(list, len, cap, f.tag, f.value, f.len);
-    if (!ok) {                                      // it may hold a key
-        volatile uint8_t *p = list;
-        for (size_t i = 0; i < cap; i++)
-            p[i] = 0;
+    if (!ok) {
+        wipe(list, cap);                            // it may hold a key
         *len = 0;
     }
     return ok;
+}
+
+bool settab_replace(const settab_t *t, const void *rec, uint8_t *list, size_t cap, size_t *len) {
+    size_t was = *len, pos = 0, at = 0, kept = 0;
+    setrec_field_t f;
+    while (setrec_next(list, was, &pos, &f)) {
+        if ((f.tag & SETREC_TAG_OPTIONAL) && !find(t, f.tag)) {
+            memmove(list + kept, list + at, pos - at);
+            kept += pos - at;
+        }
+        at = pos;
+    }
+    // Out of the way of the new fields, then up to them.
+    uint8_t *end = list + cap - kept;
+    memmove(end, list, kept);
+    if (!settab_encode(t, rec, true, list, cap - kept, len)) {
+        wipe(list, cap);
+        return false;
+    }
+    memmove(list + *len, end, kept);
+    *len += kept;
+    wipe(list + *len, cap - *len);
+    return true;
 }
 
 size_t settab_longest(const settab_t *t, bool sealed) {

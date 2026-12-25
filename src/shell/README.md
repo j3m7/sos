@@ -300,7 +300,7 @@ The console asks for the console password before it takes any command (issue #64
   mustn't read it before the password. One packet (64 bytes) already with the USB block stays.
   With the UART off, there is no room for two seconds after the terminal goes (closed, unplugged,
   the host asleep), so a job waits for the lock to hold it.
-- **UART0** runs only with `console uart on`, saved in the feature record. It has no buffer, so it
+- **UART0** runs only with `console uart on`, a saved setting. It has no buffer, so it
   holds the main loop for every byte, and paces the output for USB too. Nothing may touch its
   registers once `console uart off` has put it in reset.
 
@@ -335,7 +335,9 @@ know.
 characters (CJK, Hangul, most emoji), 0 for combining marks, ZWNJ/ZWJ and Hangul medial and
 final jamo, 1 otherwise. The editor lays out its lines with it. The range tables in
 `charwidth_table.h` are generated from the Unicode database by `tools/gen_charwidth.py`
-(Unicode 16.0 now); rerun it with a newer Python to update them.
+(Unicode 16.0 now); rerun it with a newer Python to update them. The host test
+`charwidth_table` (`tools/gen_charwidth.py --check`) fails when the committed tables aren't what
+the script gives, under a Python with the same Unicode version; under another it compares nothing.
 
 ## `termtext.c`: outside text on the terminal (pure C, host tested)
 

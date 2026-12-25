@@ -337,6 +337,21 @@ board's OTP holds; the file holds no private key. Raise a shared board's `min-im
 the people who share it, when a change makes older firmware unsafe on it.
 `tools/board/boards.sh list` prints what the file says.
 
+**A new settings format.** Firmware since the change to three settings records
+([settings-store.md](design/settings-store.md) §7) can't read what older firmware saved, nor the
+other way round. For a board with a `min-image`, `flash.sh` and `provision.sh` refuse either mix-up:
+an image that is too old, as always, and a new one as long as `min-image` is a commit from before the
+change. To change a board over, in one go:
+
+1. Look at what it will lose: `config`, `wg`, `mail`, `tls roots`, and `sd info` (an encrypted card
+   can't be opened afterwards).
+2. Raise its `min-image` to the commit you are about to flash.
+3. `tools/flash.sh` with the new image, then `just provision-all`.
+
+You should see the settings of the provisioning file in `config`. If you flashed the new image by
+mistake with `picotool`, change no setting and don't run `setup`: the old settings are still there, so flash the older image
+again.
+
 **The board's type.** `board` names the board as `PICO_BOARD` does (`cmake/board.cmake`):
 `pico2_w` when absent, or `pimoroni_pico_plus2_w_rp2350` for the Pimoroni Pico Plus 2 W.
 `flash.sh` reads the board an image was built for from its binary info (`picotool info -l`,
@@ -720,18 +735,18 @@ IMAP from the host if they're missing, then APPENDs three messages carrying a ra
 the board it flags one, moves one, deletes one, and then deletes that one permanently in Trash;
 before each change it checks the run id is on that message, and it checks the server after each
 sync. At the end the host removes exactly the run's messages (to Trash, then expunged from Trash
-by UID). No other folder's mail is touched.
-
-`--script --user <name>` tests `sos.mail` ([lua.md](lua.md#mail)): the console gives the account to that
-ordinary user (`mail owner`), whose Lua script lists three such messages in `sos-test` and moves two of
-them to `sos-test/moved`; the host checks the server after the sync. The account is then given back
-to root and removed as in any run. The user must be allowed to run `lua`:
+by UID). No other folder's mail is touched:
 
 ```sh
 tools/board/lock.sh take --who NAME --expect 20m --pr N --note "mail"
 SOS_CONSOLE_PASSWORD=... tools/board/mail-test.py --who NAME --folders --sync
 tools/board/lock.sh release --who NAME
 ```
+
+`--script --user <name>` tests `sos.mail` ([lua.md](lua.md#mail)): the console gives the account to that
+ordinary user (`mail owner`), whose Lua script lists three such messages in `sos-test` and moves two of
+them to `sos-test/moved`; the host checks the server after the sync. The account is then given back
+to root and removed as in any run. The user must be allowed to run `lua`.
 
 The account comes from `~/.config/sos/mail-test.env` (or `$MAIL_TEST_ENV`): three lines,
 `MAIL_TEST_HOST=`, `MAIL_TEST_USER=` and `MAIL_TEST_APP_PASSWORD=`, mode 600, outside any
@@ -932,9 +947,8 @@ core 1 didn't start) `<m>: ABORT: <why>`; either ends the run, failing the comma
 be parked (30 s after the last Lua script); a test keeps it for the whole run, and meanwhile `lua`
 refuses to start a script.
 
-M3 runs once per boot (reboot to run it again). Each run erases the history sector about 60
-times and each configuration slot about 30 (60 saves of the same values; all 60 on one slot if
-the other holds a newer firmware's record), against the flash's 100,000 cycles per sector. It also:
+M3 runs once per boot (reboot to run it again). Each run erases the history sector and both copies
+of the system record about 60 times (60 saves of the same values), against the flash's 100,000 cycles per sector. It also:
 
 - leaves test records in `uptime history`'s sector, and drops the boot records past the newest
   16 when the sector is compacted;
@@ -1303,9 +1317,11 @@ compile database exists.
 
 ## Git hooks
 
-`.githooks/pre-commit` refuses a commit whose generated files are stale: `docs/commands.md`
-(built from `man/*.txt` by `tools/man-bundle.sh`) and the time zone bundle (see "Time zone
-bundle" below). Turn it on once per clone (every worktree of the clone shares the setting):
+`.githooks/pre-commit` refuses a commit that stages a private key, whose generated files are
+stale, or that adds or changes a shell script shellcheck faults. The generated files are
+`docs/commands.md` (built from `man/*.txt` by `tools/man-bundle.sh`) and the time zone bundle
+(see "Time zone bundle" below). Turn it on once per clone (every worktree of the clone shares the
+setting):
 
 ```sh
 git config core.hooksPath .githooks
@@ -1314,8 +1330,11 @@ git config core.hooksPath .githooks
 It runs `tools/man-bundle.sh --check` on the staged files, not the working tree, and only when
 the commit touches `man/`, `docs/commands.md` or the two scripts. If it refuses, run
 `tools/man-bundle.sh` and stage `docs/commands.md`. If merging a branch that also changed the
-pages conflicts there, regenerate it instead of resolving the conflict by hand. `git commit --no-verify` skips the hook. Nothing checks this on GitHub; the host test
-`man-bundle` (`ctest`) runs the same check.
+pages conflicts there, regenerate it instead of resolving the conflict by hand.
+
+`git commit --no-verify` skips the hook, and a clone may not have it turned on, so the hook is
+only the early warning: CI runs every one of its checks on each pull request, the host tests
+`man-bundle` and `tz-bundle` (`ctest`) and `just lint` for the scripts and the keys.
 
 **`man/pages.tar.gz`**, the archive `man install` downloads, is not rebuilt with the pages: it is
 binary, so any two branches that rebuilt it would conflict. Leave it out of a pull request that
@@ -1324,12 +1343,18 @@ stale one. Until then `man install` on an image of `main` gives the pages as las
 board with this checkout's pages, run `tools/man-install.sh root@<host>`. A branch that already
 rebuilt it and conflicts takes main's: `git checkout origin/main -- man/pages.tar.gz`.
 
-The hook also runs [shellcheck](https://www.shellcheck.net/) on the staged shell scripts when
-the commit touches one (or `.shellcheckrc`), and refuses the commit if it reports anything. Fix
-the script, or, for a finding that is wrong in that place, add a
-`# shellcheck disable=SCnnnn` line above it saying why. Without shellcheck installed the hook
-skips this with a note. `just lint` (or `tools/lint-shell.sh`) checks every script in the working
-tree; `.shellcheckrc` holds the settings.
+The hook also runs [shellcheck](https://www.shellcheck.net/) on the shell scripts the commit
+adds or changes, as staged, and refuses the commit if it reports anything. A script is a file
+whose first line is a `sh` or `bash` shebang, whatever its name. Fix the script, or, for a
+finding that is wrong in that place, add a `# shellcheck disable=SCnnnn` line above it saying
+why. A script the commit doesn't touch isn't checked, so another script's finding (a newer
+shellcheck's, say) doesn't hold the commit up; a commit that changes `.shellcheckrc` or
+`tools/lint-shell.sh` checks them all. When a script takes in another by a fixed path (`.`,
+`source`), shellcheck reads that one too, changed or not (`external-sources` in
+`.shellcheckrc`), so the script gets the same findings here as in `just lint`. Without
+shellcheck installed the hook skips this with a note. `just lint` (or `tools/lint-shell.sh`)
+checks every script in the working tree; `.shellcheckrc` holds the settings. The host test
+`lint_shell` tries the hook and the script in a scratch repository.
 
 **Private keys.** The repository is public, so a key committed once is published for good. The
 hook refuses, on every commit, a staged file holding a private key and any file under `keys/`
@@ -1605,7 +1630,7 @@ docs/releasing.md has the whole process). It runs in five jobs:
    accounted for, other compressed formats refused; but
    for an exact list of test files in the source, each up to a size), the Wi-Fi blob,
    `local.cmake`, or a file whose name isn't one package.sh makes. `tools/release/notes.sh` writes the curated notes: the tag's message, the
-   config schema against the previous release's, how to build each target (with the Pico SDK's
+   settings format against the previous release's, how to build each target (with the Pico SDK's
    commit), and the dependency table. Every job runs `no-image-check.py` on what it uploads as
    an artifact, before uploading.
 5. **publish:** runs `tools/release/no-image-check.py --release` again on exactly the files it
@@ -1685,8 +1710,7 @@ The target's paths are as wolfSSH
 passes them on, with `.` and `..` already removed (`wolfSSH_RealPath()`). `path`: a typed path
 as the shell's file commands take it (`path_resolve()` against the working directory, then
 `path_is_protected()`), checked against the same model, and the argument as typed, unresolved,
-which `path_is_protected()` must also keep out (#299). `hostrec`: the host key's record in
-flash, with a stand-in sealer.
+which `path_is_protected()` must also keep out (#299).
 
 Two more run wolfSSH itself. The host tests build wolfSSL and wolfSSH with the firmware's own
 settings: `tests/wolfssh_host/user_settings.h` includes `config/user_settings.h` and changes only
@@ -1847,7 +1871,10 @@ New interesting inputs collect in `build-fuzz/corpus/<target>/`; a crash is writ
 the input to `tests/fuzz/corpus/<target>/` as `crash-<what>`: every target runs over its corpus
 in the ordinary host tests (`fuzz_<target>` in `ctest`, through `tests/fuzz/replay.c`), with that
 build's sanitizers. The `seed-*` files there come from `python3 -B tests/fuzz/seeds.py`, which
-writes a few valid inputs per target; run it again after changing a format. Only those
+writes a few valid inputs per target; run it again after changing a format. `updimg`'s are made by
+the build instead (`tests/fuzz/updimg_seeds.c`), as a release's source archive may hold nothing that
+looks like a firmware image (`tools/release/no-image-check.py`). An input that once crashed `updimg`
+is added there too, in code, not as a file. Only those
 seeds and `crash-*` or `case-*` regression inputs go in the repo: a grown or minimized corpus
 stays in `build-fuzz/corpus/` (the nightly job caches its own).
 

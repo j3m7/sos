@@ -7,15 +7,17 @@
 #   tools/provision.sh [-n] [-s serial] [-f flash-bytes] [-w workdir] [provision.conf]
 #
 # The firmware image holds no configuration: a board is set up on its console (`setup`) or with
-# this. It builds the saved-configuration record on this machine (tools/host/mkconfig.c, with the
-# device's own src/core/config.c) and loads it into the two configuration sectors, replacing
-# whatever was saved there. The firmware and the SSH host key are not touched. Like flashing, it
-# needs the board on USB; it reboots it into BOOTSEL and back.
+# this. It builds the system settings record on this machine (tools/host/mkconfig.c, with the
+# device's own src/core/setrecords.c) and loads it, erasing the five other sectors of settings:
+# whatever the board had saved is gone, and so are its SSH host key, its WireGuard key and what it
+# opened its encrypted cards with (docs/design/settings-store.md §4). The firmware isn't touched.
+# Like flashing, it needs the board on USB; it reboots it into BOOTSEL and back. If it is
+# interrupted, run it again.
 #
 # The record is written unsealed: this machine doesn't have the board's key. An open board
-# loads it, stores it sealed at its first boot and erases the unsealed copy. A console-only
+# loads it, stores it sealed at its first boot and writes over the unsealed copy. A console-only
 # board (src/core/consoleonly.h) refuses an unsealed record: don't provision one. This would
-# replace its sealed configuration with a record it won't load, leaving it with none.
+# replace its settings with a record it won't load, leaving it with none.
 #
 # Use the source tree the board's firmware was built from: firmware older than the record's
 # format ignores it and starts empty.
@@ -29,7 +31,7 @@
 # tools/board/lock.sh), or, for a person at a terminal with SOS_BOARD_WHO unset, is taken for the
 # run and given back. SOS_FLASH_NO_LOCK=1 skips the slot check, for emergencies.
 #
-#   -n  build the image and say where it would go, but don't write it
+#   -n  build the file and say where it would go, but don't write it
 #   -s  the board's serial (16 hex digits, as `version` and `picotool info` show it); default
 #       $SOS_FLASH_SERIAL, the variable `ninja flash` uses. Without one: the one board
 #       boards.conf lists that is attached; with a boards.conf and none of its boards attached,
@@ -59,7 +61,7 @@ while getopts "ns:f:w:" opt; do
     esac
 done
 shift $((OPTIND - 1))
-# The flash size decides where the record goes (the three sectors below the end): a whole
+# The flash size decides where the record goes (sectors counted from the end): a whole
 # number of 4 KB sectors, 4 KB to 16 MB, as the RP2350's flash can be (#565).
 # Decimal digits only (no 0x), read as base 10 (a leading 0 isn't octal), and compared as numbers.
 if [[ ! $flash =~ ^[0-9]{1,9}$ ]] || ((10#$flash < 4096 || 10#$flash > 16 * 1024 * 1024 ||
@@ -131,34 +133,37 @@ fi
 mkdir -p "$work"
 
 # SOS_BOARD_PLUS2=0: mkconfig checks only the card-detect pin, on GPIO0-29, where the board
-# families' pin tables agree (core/pins.h). The Adalogger's defines: the same config image
+# families' pin tables agree (core/pins.h). The Adalogger's defines: the same record
 # serves every carrier, and the card-detect check is moot with none. Lua and mail only label heap
 # use in core/heaptag.c, which the roots file's parser is built with.
 ${HOSTCC:-cc} -std=c11 -D_POSIX_C_SOURCE=200809L -DSOS_BOARD_PLUS2=0 \
     -DSOS_CARRIER_ADALOGGER=1 -DSOS_HAVE_FILES=1 -DSOS_HAVE_LUA=0 -DSOS_HAVE_MAIL=0 -DSOS_HAVE_IRC=0 -O1 -Wall -Wextra -I"$root/src" \
     -I"$root/tools/host" \
     -o "$work/sos-mkconfig" "$root/tools/host/mkconfig.c" "$root/src/core/config.c" \
-    "$root/src/core/config_tlv.c" "$root/src/core/pins.c" \
+    "$root/src/core/setrec.c" "$root/src/core/settab.c" \
+    "$root/src/core/setrecords.c" "$root/src/core/pins.c" \
     "$root/src/time/timeconv.c" "$root/src/core/sensors.c" "$root/src/time/tzbundle.c" \
     "$root/src/time/tzrule.c" "$root/tools/host/hostsha256.c" "$root/src/tls/certbundle.c" \
     "$root/src/core/heaptag.c"
-"$work/sos-mkconfig" "$conf" "$work/config.bin" "$root/tz/zones.bundle"
+"$work/sos-mkconfig" "$conf" "$work/settings.uf2" "$flash" "$root/tz/zones.bundle"
 
-# The configuration slots are the two 4 KB sectors below the last one (the key sector: the SSH
-# host key); see src/core/settings.c. The sector below them holds the board's root secret
-# (src/core/rootflash.h) and is not written here. Flash is mapped at 0x10000000.
-addr=$(printf '0x%08x' $((0x10000000 + flash - 3 * 4096)))
+# The settings are in two groups of three 4 KB sectors, 7 to 9 and 1 to 3 from the end of flash
+# (SETREC_SECTOR_FROM_END in src/core/setrecords.h). The three between them hold the board's root
+# secret, the count of wrong passwords and the reset history: they aren't in the file. Flash is
+# mapped at 0x10000000.
+low=$(printf '0x%08x' $((0x10000000 + flash - 9 * 4096)))
+high=$(printf '0x%08x' $((0x10000000 + flash - 3 * 4096)))
 if [[ -n $dry ]]; then
-    echo "would load $(stat -c %s "$work/config.bin") bytes at $addr on $board"
+    echo "would load the settings, 12288 bytes each at $low and at $high, on $board"
     exit 0
 fi
 command -v picotool >/dev/null || { echo "picotool not found" >&2; exit 1; }
 # -f: reboot a running board into BOOTSEL for the load, and back afterwards. load.sh names the board (--ser).
-# picotool wants the file, type and offset first, then the options that pick and reboot it.
+# picotool wants the file and type first, then the options that pick and reboot it.
 # load(): a board that is slow to reboot is waited for, and "provisioned" is said only of a real load.
 # shellcheck source=/dev/null
 . "$root/tools/board/load.sh"
-load -v --ignore-partitions "$work/config.bin" -t bin -o "$addr" -f
+load -v --ignore-partitions "$work/settings.uf2" -t uf2 -f
 # picotool restarts the board only if it was the one that put it in BOOTSEL, in the same run: not
 # after a second load, nor a board that was in BOOTSEL already.
 [[ $load_said == *"asked to reboot back into application mode"* ]] || picotool reboot "${ser[@]}" || {
@@ -171,3 +176,4 @@ echo "note: roots approved before are not any more, unless the file's roots_file
 echo "note: this made the board a new owner: SD cards it encrypted before are now locked"
 echo "      (readable only with the key shown when each was formatted)"
 echo "      and a WireGuard tunnel must be set up again ('wg setup'), with a new key"
+echo "note: its SSH host key is new too: ssh refuses it until the old one is removed (ssh-keygen -R)"

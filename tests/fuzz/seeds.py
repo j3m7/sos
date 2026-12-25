@@ -116,7 +116,7 @@ def certbundle():
     write("certbundle", "two-crlf", (pems[0] + b"\n# a comment\n" + pems[1]).replace(b"\n", b"\r\n"))
 
 
-# --- config: per slot [selector][seq 4] then the payload (see fuzz_config.c) --------------------
+# --- the settings records (fuzz_setrec.c, fuzz_settab.c) ----------------------------------------
 
 def setrec():
     def copy(kind, length, contents, *more):
@@ -165,49 +165,6 @@ def settab():
           f(11, b"\x18") + f(12, b"\x19\0") + f(13, b"\x0a\0\0\0\x08") + f(14, b"\1\1\1\1") +
           f(0x8064, b"optional"))
     write("settab", "newer", bytes([1]) + f(9, b"board") + f(200, b"?"))
-
-
-def config():
-    full = 8                                       # record_lengths index: the current length
-    payload = bytearray(4096)                       # all fields empty: a valid record
-    write("config", "empty", bytes([full]) + struct.pack(">I", 1) + bytes(payload))
-    p = bytearray(payload)
-    p[0:4] = b"wifi"                                # the first field: the SSID
-    write("config", "two-slots", bytes([full]) + struct.pack(">I", 2) + bytes(p[:3000]) +
-          bytes([0]) + struct.pack(">I", 1) + bytes(payload[:1200]))
-    # A schema 13 plain record (format 3) with users and keys listed for them
-    # (docs/design/users.md §4.3): two users, one key for root and alice, one for bob only, one
-    # entry no user has (dropped by itself).
-    def field(tag, value):
-        return struct.pack("<HH", tag, len(value)) + value
-
-    def user(uid, name):
-        return field(34, struct.pack("<H", uid) + name)
-
-    def key(blob, comment, uids):
-        return field(36, bytes([len(blob)]) + blob + bytes([len(comment)]) + comment +
-                     b"".join(struct.pack("<H", u) for u in uids))
-
-    ed = b"\0\0\0\x0bssh-ed25519\0\0\0\x20" + bytes(range(1, 33))
-    rec = (field(3, b"fixture") + user(1000, b"alice") + user(1001, b"bob") +
-           field(35, struct.pack("<H", 1002)) + key(ed, b"laptop", [0, 1000]) +
-           key(ed[:-1] + b"\x7f", b"desk", [1001]) + key(ed[:-1] + b"\x7e", b"ghost", [4242]))
-    # Groups (docs/design/groups.md §4): tag 37, gid, name length, name, members' uids. One with
-    # two members, one with no members and one a user's name (dropped by itself), then a gid above
-    # the next uid (which is raised) and a member that is no user (dropped from the group).
-    def group(gid, name, members):
-        return field(37, struct.pack("<H", gid) + bytes([len(name)]) + name +
-                     b"".join(struct.pack("<H", m) for m in members))
-    grp = (field(3, b"fixture") + user(1000, b"alice") + user(1001, b"bob") +
-           field(35, struct.pack("<H", 1002)) + group(1002, b"dev", [1001, 1000]) +
-           group(1003, b"web", []) + group(1004, b"alice", [1000]) +
-           group(1500, b"ops", [1000, 4242]))
-    # sel 0x20 (format 3, plain), shape 0x24 (schema 13, payload length from the input), then
-    # the length, seq, the 8 writer bytes and the time saved, and the payload.
-    write("config", "users-and-keys", bytes([0x20, 0x24]) + struct.pack(">I", len(rec)) +
-          struct.pack(">I", 3) + b"seed".ljust(8, b"\0") + bytes(4) + rec)
-    write("config", "groups", bytes([0x20, 0x24]) + struct.pack(">I", len(grp)) +
-          struct.pack(">I", 4) + b"seed".ljust(8, b"\0") + bytes(4) + grp)
 
 
 # --- ping: [id 2] then the IPv4 packet ----------------------------------------------------------
@@ -365,37 +322,6 @@ def tar():
     # Names for tar_write.c's round trip: split into ustar's prefix, and only a pax record holds.
     write("tar", "name-prefix", bytes([0]) + b"p" * 150 + b"/" + b"q" * 90)
     write("tar", "name-pax", bytes([0]) + "caf\u00e9/".encode() * 20 + "\u00e9".encode() * 60)
-
-
-# --- hostrec: [selector] then the host key's flash page (fuzz_hostrec.c: selector bits) -------
-
-def hostrec_page(version, key, check=None, sealed=False):
-    head = struct.pack("<III", 0x4b534f53, version, len(key))
-    if sealed:
-        body = bytes([0x5a]) * 12 + key + bytes([0xa5]) * 16
-    else:
-        h = 2166136261
-        for b in key:
-            h = ((h ^ b) * 16777619) & 0xffffffff
-        body = struct.pack("<I", h if check is None else check) + key
-    page = head + body
-    return page + b"\xff" * (256 - len(page))
-
-
-def hostrec():
-    der = bytes(range(0x30, 0x30 + 83))         # the length of an Ed25519 private key's DER
-    write("hostrec", "plain", bytes([0]) + hostrec_page(1, der))
-    write("hostrec", "plain-refused", bytes([0x40]) + hostrec_page(1, der))
-    write("hostrec", "plain-longest", bytes([0]) + hostrec_page(1, bytes(240)))
-    write("hostrec", "plain-bad-check", bytes([0]) + hostrec_page(1, der, check=1))
-    write("hostrec", "sealed", bytes([0x20]) + hostrec_page(3, der, sealed=True))
-    write("hostrec", "sealed-wrong-key", bytes([0]) + hostrec_page(3, der, sealed=True))
-    write("hostrec", "sealed-old", bytes([0x20]) + hostrec_page(2, der, sealed=True))
-    write("hostrec", "sealed-no-sealer", bytes([0xa0]) + hostrec_page(3, der, sealed=True))
-    write("hostrec", "sealed-longest", bytes([0x20]) + hostrec_page(3, bytes(216), sealed=True))
-    write("hostrec", "too-long", bytes([0x20]) + struct.pack("<III", 0x4b534f53, 3, 217) +
-          b"\0" * 244)
-    write("hostrec", "erased", bytes([0]) + b"\xff" * 256)
 
 
 # --- sftp_fs: operations (fuzz_sftp_fs.c LLVMFuzzerTestOneInput) ------------------------------
@@ -1252,7 +1178,7 @@ sys.exit(3)
         write("python", "program-%d" % n, bytes([35, 0]) + bytes(r.randrange(256) for _ in range(160)))
 
 
-for f in (http, nts_ke, nts_ntp, certbundle, config, setrec, settab, ping, terminal, words, tzrule,
-          sums, gz, tar, unzip, hostrec, sftp_fs, sshd_auth, sftp, certchain, path, sshd_tcp,
+for f in (http, nts_ke, nts_ntp, certbundle, setrec, settab, ping, terminal, words, tzrule,
+          sums, gz, tar, unzip, sftp_fs, sshd_auth, sftp, certchain, path, sshd_tcp,
           mail_sync, mail_push, mail_pick, mime_message, mime_roundtrip, lua_la, lua_bridge, python):
     f()

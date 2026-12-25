@@ -273,7 +273,12 @@ static int write_record(void) {
             fprintf(f, "%s\n", now);
         }
     }
-    return fclose(f) != 0 || rename(RECORD_FILE ".new", RECORD_FILE) != 0;
+    bool failed = ferror(f);
+    if (fclose(f) != 0 || failed) {
+        remove(RECORD_FILE ".new");
+        return 1;
+    }
+    return rename(RECORD_FILE ".new", RECORD_FILE) != 0;
 }
 
 // The records of the scripts called `name` ("all": every one), of one way and event or all of them.

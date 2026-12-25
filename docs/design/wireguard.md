@@ -243,6 +243,10 @@ read only by the feature that needs it, so the keys aren't in `settings()` for e
 reset` has to erase it too. It would also hold several peers later. Settings that belong together
 must stay in one record, as the two aren't written at once. C stays available as a stopgap.
 
+**Replaced:** since step 4 of [settings-store.md](settings-store.md) the board's own key is in the
+identity record and the rest of the tunnel in the network record. The rest of this section is how it
+was until then.
+
 Built: `src/core/featrec.c`, the slots and the field list, and `src/core/featstore.c`, this
 board's side: the two sectors below the lowest store, and the key, made from the root secret and
 the owner secret. `config reset` erases the record, and without the old owner secret one that

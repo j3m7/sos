@@ -16,7 +16,21 @@ this one, this one holds.
 | Using a board | hold it [for that test only](#holding-a-board) | keeping it while you code or wait |
 | An issue was fixed | a targeted board run that shows it is gone | the whole board run again |
 | `main` moved under the PR | [nothing, if unrelated](#merging) | a new CI round for every commit |
-| Long-term stability is at risk | a [soak](#soaks) | a soak for any other change |
+| Long-term stability is at risk | ask the user for a [soak](#soaks) | a soak without their yes |
+| A new test would be long | ask the user [first](#ask-first) | adding it to the host tests, CI or `just pr-ready` |
+
+## Ask first
+
+Claude tends to test too much. Two things need the user's explicit yes, each time:
+
+- **A soak,** or any board run of hours: before it is scheduled or started.
+- **An excessively long test** in the development cycle, that is the host tests, CI or `just pr-ready`:
+  before it is added, or an existing one is made that long. Over about 20 s counts as long. Say what it
+  shows, how long it takes and when it runs.
+
+A design note, a plan or another session's word isn't that yes. Without it, leave the test out, or keep it
+as a tool that is run by hand. Tests of optional tools (benchmarks, load tests, soaks) aren't host tests
+unless the user asked for that. When in doubt, take the shortest test that shows the change works.
 
 ## The order
 
@@ -50,7 +64,8 @@ every allocation in it, and the three longest ext4 suites (`fs_ext4`, `mail_sync
 - The ext4 tests without the label run on every change: one sweep, `fs_ext4_cuts_staged`, and
   each command's own tests over ext4 among them.
 - `just test` runs everything; `just test -LE sweep` leaves these 40 out.
-- A new test that takes over about 20 s of a core by sweeping gets the label (`sos_sweep()`).
+- A new test that takes over about 20 s of a core needs the user's yes ([Ask first](#ask-first)); one that
+  takes it by sweeping then gets the label (`sos_sweep()`).
 
 ## Board runs
 
@@ -79,12 +94,13 @@ note (`lock.sh take` needs one; [Boards and board slots](development.md#boards-a
 - Release it before you edit code, wait for a review or CI, or stop for the user. Take it again
   for the retest.
 - If you run over, extend once, with the reason in the note, or release.
-- Soaks and long measurements are fine when the note says so.
+- Soaks and long measurements: with the user's yes ([Ask first](#ask-first)), and named in the note.
 
 ## Soaks
 
 A soak is for a change that might risk long-term stability: large file system changes, the
-scheduler, clocks and the like. Other changes don't get one.
+scheduler, clocks and the like. Other changes don't get one, and this kind only with the user's explicit
+yes ([Ask first](#ask-first)).
 
 ## Merging
 

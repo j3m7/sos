@@ -386,7 +386,16 @@ WRITE GROUPING
     file, a truncation, a change of mode or owner), and at 'sd unmount',
     'poweroff' and 'reboot'. After a power cut or a reset the card is as
     its last commit left it: consistent, and missing at most what the
-    limits allow.
+    limits allow: with the defaults the last second of writes, or the
+    last 256 KB if that comes first. This goes for writes of any size on
+    both boards. (On the Pico 2 W, up to v0.2.0, small writes were often
+    committed one by one, so less was missing and they were up to ten
+    times slower.)
+
+    To be sure of what was written, type 'sync': when it returns without
+    a message, everything written before it is on the card. For a card
+    where each closed file must be safe at once, use 'sd group mode
+    close'; to have every call safe when it returns, 'sd group mode off'.
 
     'sd group' shows the four settings and the commits since the mount.
     They are saved in the board's configuration, changed by root,

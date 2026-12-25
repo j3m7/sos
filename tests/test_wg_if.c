@@ -6,6 +6,7 @@
 // (wg_peer.h) behind it. (tools/test/wg-interop.py runs it against Linux.)
 
 #include "test.h"
+#include "fw_open.h"
 #include "net/wg_if.c"         // NOLINT(bugprone-suspicious-include): to see that keys are gone
 #include "wg_lwip_port.h"
 #include "wg_peer.h"
@@ -99,6 +100,7 @@ static void setup(void) {
     if (!started) {
         ip4_addr_t none = {0};
         lwip_init();
+        fw_open();
         netif_add(&wifi, &none, &none, &none, NULL, wifi_init, ip4_input);
         netif_set_default(&wifi);
         started = true;

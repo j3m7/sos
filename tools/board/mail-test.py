@@ -28,7 +28,8 @@
 # The slot must be yours (tools/board/lock.sh take --who NAME --expect T --note TEST), and the board on an
 # image with `mail`. It changes the card (the account file while it runs; with --sync, the
 # account's mail in /var/mail/0/<account>, which `rm` can't remove and is left for the next run)
-# and nothing else: no settings, no flashing. Exits 0 when every step passes (or skipped), 1 when
+# and nothing else: no settings, no flashing. (--script leaves empty directories in /var/mail/<uid>
+# of the user it gave the account to.) Exits 0 when every step passes (or skipped), 1 when
 # one fails, 2 when it couldn't run, 3 when none failed but the board refused a step up front for
 # want of memory ("not enough free memory ..."): a clean refusal under load, reported as
 # "REFUSED  <step>: <reason>", with the steps that needed it skipped and the rest run (#712).
@@ -1463,6 +1464,12 @@ say("move", move("t1", box, uv, uids, to))
 print(("in %.2f s"):format(sos.uptime() - t))
 say("again", move("t1", box, uv, uids, to))
 mine()
+print("looping")                        -- each round takes the mail lock, until Ctrl-C
+t = sos.uptime()
+while true do
+  move("t1", box, uv, uids, to)
+  if sos.uptime() - t >= 1 then print("still looping") t = sos.uptime() end
+end
 """
 
 
@@ -1476,28 +1483,34 @@ def script_checks(ssh, run, a, host, runid):
         run.check("script: uploaded", upload(a, local, f"/home/{a.user}", name))
     try:
         cmd(ssh, run, f"chmod +x /home/{a.user}/{name}")      # lua runs only a file marked to run
-        out = cmd(ssh, run, f"lua /home/{a.user}/{name} {runid} {TEST_BOX} {MOVED_BOX}", timeout=120)
+        out = cmd(ssh, run, f"lua /home/{a.user}/{name} {runid} {TEST_BOX} {MOVED_BOX}", timeout=120,
+                  until=r"\nlooping\r?\n|" + PROMPT)
+        looping = "\nlooping" in out
         run.check("script: lists the run's messages", "listed: 3 of the run, 3 there" in out)
-        run.check("script: a folder the server hasn't is refused", "no such folder: no: " in out)
+        run.check("script: a folder the server hasn't is refused", "no such folder: no: no such folder to move to" in out)
         run.check("script: another uidvalidity is refused", re.search(r"^reset: no: .*reset", out, re.M)
                   is not None)
         run.check("script: moves two", "move: moved 2 gone 0 passed 0" in out)
         run.check("script: moving them again does nothing", "again: moved 0 gone 0 passed 2" in out)
         run.check("script: the third is still listed", "listed: 1 of the run, 3 there" in out)
-        # Ctrl-C while a script is at it, and nothing is left locked: the sync needs the mail lock.
-        ssh.drain(quiet=0.3, limit=2.0)
-        ssh.write(f"lua -e \"while true do for m in sos.mail.messages('{ACCOUNT}', '{TEST_BOX}') do end end\"\r")
-        time.sleep(2)
-        t0 = time.monotonic()
-        ssh.write("\x03")
-        run.show(ssh.wait_for(PROMPT, 30))
-        run.check("script: Ctrl-C stops it", True, f"{time.monotonic() - t0:.2f} s")
+        # Ctrl-C while it asks for one move after another, and nothing is left locked: the sync
+        # needs the mail lock that each of them takes.
+        if looping:                             # its word a second later, or the prompt if it died
+            looping = "still looping" in ssh.wait_for(r"still looping\r?\n|" + PROMPT, 15)
+        if looping:
+            t0 = time.monotonic()
+            ssh.write("\x03")
+            run.show(ssh.wait_for(PROMPT, 30))
+            run.check("script: Ctrl-C stops it", True, f"{time.monotonic() - t0:.2f} s")
+        else:
+            run.check("script: Ctrl-C stops it", False, "it had ended by itself")
         out = cmd(ssh, run, f"mail sync {ACCOUNT} {TEST_BOX}", timeout=300)
         run.check("the sync sends the script's moves", re.search(r"\b2 moved", out) is not None)
         run.check("host: both are in sos-test/moved, the third isn't",
                   all(len(host.uids(MOVED_BOX, runid, k)) == 1 and not host.uids(TEST_BOX, runid, k)
                       for k in (1, 2)) and len(host.uids(TEST_BOX, runid, 3)) == 1)
     finally:
+        ssh.write("\x03")                       # a script that still runs would take the rm as input
         cmd(ssh, run, f"rm /home/{a.user}/{name}")
 
 
@@ -1506,7 +1519,10 @@ def script_steps(ch, run, a, cfg):
     out = cmd(ch, run, f"lua -e \"print(pcall(sos.mail.messages, '{ACCOUNT}'))\"")
     run.check("root's script has no mail", re.search(r"^false\b.*nobody", out, re.M) is not None)
     theirs = f"{a.user}/{ACCOUNT}"
-    ADDED.append(theirs)                        # should it stay with them: cleanup() removes it
+    if theirs in test_accounts(cmd(ch, run, "mail accounts")):
+        run.check(f"{a.user} has no account {ACCOUNT} of their own", False, "left alone; steps skipped")
+        return
+    ADDED.append(theirs)                        # the run's from here on: cleanup() removes it
     out = cmd(ch, run, f"mail owner root/{ACCOUNT} {a.user}", timeout=300)
     run.check(f"the account is {a.user}'s", f"is now '{theirs}'" in out)
     if f"is now '{theirs}'" not in out:
@@ -1525,14 +1541,20 @@ def script_steps(ch, run, a, cfg):
     finally:
         if ssh is not None:
             ssh.close()
-        out = cmd(ch, run, f"mail owner {theirs} root", timeout=300)
-        run.check("the account is root's again", f"is now 'root/{ACCOUNT}'" in out)
-        if host is not None:
-            host.cleanup(runid)
-            left = sum(len(host.uids(b, runid)) for b in (TEST_BOX, MOVED_BOX) + ((host.trash,)
-                                                                            if host.trash else ()))
-            run.check("host: none of the run's messages left", left == 0)
-            host.close()
+        try:                                    # the server first: a dead console mustn't stop it
+            if host is not None:
+                host.cleanup(runid)
+                left = sum(len(host.uids(b, runid)) for b in (TEST_BOX, MOVED_BOX) + ((host.trash,)
+                                                                                if host.trash else ()))
+                run.check("host: none of the run's messages left", left == 0)
+                host.close()
+        finally:
+            out = cmd(ch, run, f"mail owner {theirs} root", timeout=300)
+            back = f"is now 'root/{ACCOUNT}'" in out
+            run.check("the account is root's again", back)
+            if not back:
+                run.note(f"cleanup removes {theirs}, but its mail stays in {a.user}'s /var/mail directory "
+                         "and has to be removed by root before the next --script run")
 
 
 def cleanup(ch, run, port, console_pw):

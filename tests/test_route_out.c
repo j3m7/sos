@@ -19,6 +19,7 @@
 #include "lwip/tcp.h"
 #include "lwip/udp.h"
 #include "net/route_out.h"
+#include "fw_open.h"
 #include "test.h"
 
 static u32_t now_ms = 5000;
@@ -507,6 +508,7 @@ int main(int argc, char **argv) {
     if (test_args(argc, argv))
         return 2;
     lwip_init();
+    fw_open();
     ip4_addr_t none = {0};
     netif_add(&wifi, &none, &none, &none, NULL, wifi_init, ip4_input);
     struct tcp_pcb *l = tcp_new();
