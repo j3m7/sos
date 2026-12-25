@@ -894,11 +894,13 @@ static void serve_info(void) {
 
 static http_req_t *http;                // the script's request, if any
 static bool http_started;               // the pending LR_HTTP_REQUEST has been started
+static uint32_t http_held;              // body bytes in the payload, of a piece not yet given
 
 static void http_drop(void) {
     http_close(http);
     http = NULL;
     http_started = false;
+    http_held = 0;
 }
 
 _Static_assert(HTTP_HEADERS_MAX <= SCRIPT_REQ_DATA, "the headers must fit in one answer");
@@ -987,17 +989,21 @@ static void http_stats(void) {
     snprintf((char *)script_job.data + sizeof(s), HTTP_URL_MAX + 1, "%s", http_url(http));
 }
 
-// Answer LR_HTTP_READ with as much of the body as there is now, up to a full answer.
+static int read_body(void *from, void *buf, size_t len) { return http_read(from, buf, len); }
+
+// Answer LR_HTTP_READ with the body's next piece: a full answer, what is left at its end, or more
+// than the script still takes (its offset; script_http_piece()). One that is partly filled stays
+// in the payload, which is this request's until its answer, and is filled further each pass: the
+// timeouts are http_read()'s as before, and a stop is seen first in every pass (serve_http()).
 static bool serve_http_read(void) {
     if (!http)
         return !req_error("no request");
-    uint32_t got = 0;
-    while (got < SCRIPT_REQ_DATA) {
-        int n = http_read(http, script_job.data + got, SCRIPT_REQ_DATA - got);
-        if (n <= 0)
-            break;
-        got += (uint32_t)n;
-    }
+    script_http_piece_t piece = script_http_piece(read_body, http, script_job.data, SCRIPT_REQ_DATA,
+                                                  script_ans.offset, &http_held);
+    if (piece == SCRIPT_HTTP_PIECE_WAIT && http_held)
+        return false;                           // held until it is whole, or the body ends
+    uint32_t got = http_held;
+    http_held = 0;
     if (!got) {
         http_state_t st = http_poll(http);
         if (st == HTTP_FAILED) {                // cut short, or timed out

@@ -154,7 +154,7 @@ typedef enum {
     LR_HTTP_REQUEST,                // data/len: the request (script_http_pack()) -> once the headers are in:
                                     // result: status, path: reason, data/len: headers,
                                     // arg: header lines left out (http_resp_t.left_out)
-    LR_HTTP_READ,                   // -> data/len: body bytes (len 0: the end)
+    LR_HTTP_READ,                   // offset: body bytes still taken -> data/len: body bytes (len 0: the end)
     LR_HTTP_CLOSE,                  // drop the request (the body isn't wanted)
     // What is piped into the script (`<command> | lua <file>`, #336): answered only from the
     // script's job step on core 0, where the shell knows it is the command reading the pipe, so

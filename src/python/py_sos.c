@@ -471,7 +471,7 @@ static void body_to_bytes(mp_obj_t response, mp_int_t limit) {
     const uint8_t *data;
     for (;;) {
         uint32_t got;
-        check(script_http_next(&data, &got));
+        check(script_http_next(&data, &got, (uint64_t)limit - body.len));
         if (!got) {
             break;
         }

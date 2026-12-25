@@ -62,6 +62,10 @@ bool heap_lock_held(void) {
 // The linker's: the heap's start and end, and where sbrk stops (the SDK's _sbrk: the stack).
 extern char __end__, __HeapLimit, __StackLimit;
 
+void heap_init(void) {
+    mallopt(M_TRIM_THRESHOLD, 2 * HEAP_SBRK_PAGE);
+}
+
 heap_info_t heap_info(void) {
     struct mallinfo mi = mallinfo();
     heap_info_t h = {
