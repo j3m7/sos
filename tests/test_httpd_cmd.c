@@ -8,8 +8,11 @@
 
 #include "test.h"
 
+#include "core/heaptag.h"
+
 #include "httpd/httpd.h"
 #include "httpd/httpd_cmd.h"
+#include "httpd/httpd_rules.h"
 #include "httpd_card.h"
 
 static char out[2048];
@@ -73,9 +76,19 @@ const char *httpd_start(void) {
         running = true;
     return start_why;
 }
-void httpd_stop(void) { running = false; }
 bool httpd_running(void) { return running; }
+static const char *why_not;
+const char *httpd_why_not(void) { return why_not; }
+void httpd_stop(void) { running = false; why_not = NULL; }
 void httpd_status(httpd_status_t *o) { *o = st; }
+static httpd_conf_t rules;
+static const char *reload_why;
+static int reloads;
+const httpd_conf_t *httpd_rules(void) { return &rules; }
+const char *httpd_reload(void) {
+    reloads++;
+    return reload_why;
+}
 
 static const shell_io_t io = {.name = "ssh0"};
 static shell_t root = {.io = &io, .uid = 0, .user = "root"};
@@ -97,6 +110,11 @@ static const char *type(shell_t *sh, const char *a, const char *b) {
 }
 
 TEST(start_and_stop) {
+    CHECK(!strcmp(type(&alice, NULL, NULL), "not running, doesn't start at boot\n"));
+    why_not = "/var/conf/httpd.conf line 2: no";
+    CHECK(!strcmp(type(&alice, NULL, NULL), "not running, doesn't start at boot\n"
+                                            "why: /var/conf/httpd.conf line 2: no\n"));
+    CHECK(!strcmp(type(&root, "stop", NULL), "httpd: not running\n"));
     CHECK(!strcmp(type(&alice, NULL, NULL), "not running, doesn't start at boot\n"));
     CHECK(strstr(type(&alice, "start", NULL), "needs root") != NULL);
     CHECK(failed && !running);
@@ -173,10 +191,68 @@ TEST(status) {
                                     .unavailable = 2, .cut = 5, .bytes = 5000000000u}};
     CHECK(!strcmp(type(&alice, NULL, NULL),
                   "running on port 80, 1 connection open, 2 waiting; doesn't start at boot\n"
+                  "rules: /var/conf/httpd.conf\n"
                   "requests: 10 (4 sent, 1 redirected, 3 refused, 2 unavailable)\n"
                   "sent: 5000000000 bytes of files\n"
                   "connections cut short: 5, turned away: 3\n"));
+    st.rules = HTTPD_FROM_DEFAULTS;
+    CHECK(strstr(type(&alice, NULL, NULL), "rules: the defaults (no /var/conf/httpd.conf)\n"));
+    st.rules = HTTPD_FROM_NOTHING_YET;
+    CHECK(strstr(type(&alice, NULL, NULL), "rules: the defaults, until the card can be read\n"));
     running = false;
+}
+
+TEST(reload) {
+    changes = 0;
+    CHECK(strstr(type(&alice, "reload", NULL), "needs root") != NULL);
+    CHECK(strstr(type(&root, "reload", NULL), "not running") != NULL);
+    CHECK(!reloads && !failed);
+    running = true;
+    st.rules = HTTPD_FROM_FILE;
+    CHECK(!strcmp(type(&root, "reload", NULL), "httpd: rules reloaded\n"));
+    CHECK(!failed && reloads == 1 && changes == 1);
+    st.rules = HTTPD_FROM_DEFAULTS;
+    CHECK(strstr(type(&root, "reload", NULL), "the defaults hold") != NULL);
+    reload_why = "line 3: no";
+    CHECK(!strcmp(type(&root, "reload", NULL),
+                  "httpd: not reloaded, the rules are as before: line 3: no\n"));
+    CHECK(failed && changes == 2);
+    reload_why = NULL;
+    CHECK(strstr(type(&root, "reload", "x"), "usage:") != NULL);
+    running = false;
+}
+
+// `check` goes by the rules in force, or by the file a start would read.
+TEST(check_with_rules) {
+    unsigned line;
+    card_new();
+    card_dir("/var/conf", 0, 0755);
+    card_file("/var/conf/httpd.conf", "gzip on\ntype .json a/b\n", 0, 0600);
+    card_file("/home/alice/public_html/vlm.json.gz", "gz", ALICE_UID, 0644);
+    CHECK(!strcmp(type(&alice, "check", "/~alice/vlm.json"),
+                  "served: /home/alice/public_html/vlm.json.gz (2 bytes, a/b)\n"
+                  "(to browsers that take gzip; to others the file without .gz)\n"));
+    card_own("/home/alice/public_html/vlm.json.gz", ALICE_UID, 0600);
+    CHECK(!strcmp(type(&alice, "check", "/~alice/vlm.json"),
+                  "served: /home/alice/public_html/vlm.json (7 bytes, a/b)\n"
+                  "(not its .gz copy: others can't read it, so it isn't published)\n"));
+    CHECK(!failed);
+    running = true;                                     // the server hasn't read that file
+    CHECK(!strcmp(type(&alice, "check", "/~alice/vlm.json"),
+                  "served: /home/alice/public_html/vlm.json (7 bytes, application/json)\n"));
+    CHECK(!httpd_conf_parse("userdir www", 11, &rules, &line));
+    CHECK(strstr(type(&alice, "check", "/~alice/vlm.json"), "not served: /home/alice/www: ") == out);
+    rules = httpd_conf_defaults;
+    running = false;
+    card_file("/var/conf/httpd.conf", "gzip on\nx\n", 0, 0600);
+    CHECK(strstr(type(&alice, "check", "/~alice/vlm.json"),
+                 "httpd: it won't start: /var/conf/httpd.conf line 2: ") == out);
+    CHECK(failed);
+    stop_at = 2;
+    card_file("/var/conf/httpd.conf", "gzip on\n", 0, 0600);
+    CHECK(!strcmp(type(&alice, "check", "/~alice/vlm.json"), ""));
+    stop_at = 0;
+    CHECK_EQ(heap_tag_used(HEAP_HTTP), 0);
 }
 
 TEST(check) {
@@ -212,8 +288,11 @@ TEST(check) {
 }
 
 TEST_MAIN(
+    rules = httpd_conf_defaults;
     RUN(start_and_stop);
     RUN(on_and_off);
     RUN(status);
+    RUN(reload);
     RUN(check);
+    RUN(check_with_rules);
 )

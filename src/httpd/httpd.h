@@ -13,11 +13,19 @@
 
 #include "httpd/httpd_conn.h"
 
-// NULL, or why it didn't start.
+// NULL, or why it didn't start. It reads the rules file (httpd_rules.h), and doesn't start with one
+// that is wrong. What it returns is good until the next call of httpd_start() or httpd_reload().
 const char *httpd_start(void);
 void httpd_stop(void);
 bool httpd_running(void);
+// Not running because the last start failed, or because of its rules file: why. Else NULL.
+const char *httpd_why_not(void);
 void httpd_poll(void);
+
+// Read the rules file again, while it runs. NULL, or why the rules are still those from before.
+const char *httpd_reload(void);
+// The rules in force; not running, the defaults. Good until the main loop's next pass.
+const httpd_conf_t *httpd_rules(void);
 
 // Whether it starts at boot (`httpd on`), kept with the settings (core/settings.h). Setting it
 // starts and stops nothing. NULL, or why it wasn't saved: it is then as it was.
@@ -29,6 +37,7 @@ void httpd_boot(void);
 
 typedef struct {
     unsigned open, waiting;             // connections now
+    enum { HTTPD_FROM_FILE, HTTPD_FROM_DEFAULTS, HTTPD_FROM_NOTHING_YET } rules; // while running
     uint32_t turned_away;               // connections that never got a place
     httpd_stats_t since;                // since it was started
 } httpd_status_t;

@@ -46,8 +46,10 @@ unsigned int sos_tcp_isn(unsigned int a, unsigned short b, unsigned int c, unsig
 }
 
 static char logged[128];
+static int log_lines;
 void log_msg(int pri, const char *fmt, ...) {
     (void)pri;
+    log_lines++;
     va_list ap;
     va_start(ap, fmt);
     vsnprintf(logged, sizeof(logged), fmt, ap);
@@ -661,6 +663,124 @@ TEST(at_boot) {
     CHECK_EQ(blocks, 0);
 }
 
+#define CONF "/var/conf/httpd.conf"
+static void rules_file(const char *text) {
+    if (fs_mkdir(&FS_SYSTEM, "/var/conf") == FS_OK)
+        card_own("/var/conf", 0, 0755);
+    card_file(CONF, text, 0, 0644);
+}
+
+// A file that is wrong: no start. Then `reload`: good rules count from then on, wrong ones not.
+TEST(the_rules_file) {
+    card_new();
+    rules_file("gzip on\nnonsense\n");
+    const char *why = httpd_start();
+    CHECK(why && strstr(why, CONF " line 2: ") == why && !httpd_running());
+    CHECK(httpd_why_not() == why);
+    httpd_stop();                                       // asked for: no reason left to give
+    CHECK(httpd_why_not() == NULL);
+    CHECK(httpd_start() != NULL);
+    CHECK_EQ(blocks, 0);
+    rules_file("connections 3\n");
+    fs_mem_fail(FS_MEM_READ, 1, FS_IO);
+    CHECK(httpd_start() != NULL && !httpd_running());   // from the shell: said, not tried again
+    fs_mem_fail(FS_MEM_READ, 0, FS_OK);
+    CHECK(httpd_start() == NULL);
+    CHECK(now_is().rules == HTTPD_FROM_FILE && httpd_rules()->connections == 3);
+    CHECK(httpd_why_not() == NULL);
+    end();
+    begin();                                            // a new card, without one
+    CHECK_EQ(now_is().rules, HTTPD_FROM_DEFAULTS);
+    CHECK_EQ(blocks, 0);
+    rules_file("host sos.lan\nconnections 2\n");
+    CHECK(httpd_reload() == NULL);
+    CHECK_EQ(now_is().rules, HTTPD_FROM_FILE);
+    CHECK_EQ(blocks, 1);
+    client_t *c = dial(0, 1460, 65535);
+    say(c, "GET /~alice/ HTTP/1.1\r\nHost: sos.lan\r\n\r\n");
+    passes(20);
+    CHECK(got(c, "HTTP/1.1 200 ", "alice's"));
+    hang_up(c);
+    passes(2);
+    rules_file("connections 9\n");
+    CHECK(httpd_reload() != NULL && httpd_rules()->connections == 2);
+    fail_at = 1;
+    CHECK(httpd_reload() != NULL && httpd_rules()->connections == 2);
+    fail_at = 0;
+    CHECK_EQ(blocks, 1);
+    CHECK_EQ(fs_remove(&FS_SYSTEM, CONF), FS_OK);
+    CHECK(httpd_reload() == NULL && httpd_rules()->connections == 4);
+    end();
+}
+
+// Two at once: the third waits for a place. With more again, or fewer while more are open, nobody
+// is cut off.
+TEST(fewer_connections) {
+    begin();
+    rules_file("connections 2\n");
+    CHECK(httpd_reload() == NULL);
+    for (int i = 0; i < 3; i++) {
+        dial(i, 1460, 65535);
+        say(&cl[i], i < 2 ? "GET /" : GET_PAGE);        // two that never finish asking
+        passes(1);
+    }
+    passes(20);
+    CHECK_EQ(now_is().open, 2);
+    CHECK_EQ(now_is().waiting, 1);
+    CHECK_EQ(cl[2].len, 0);
+    CHECK(dial(3, 1460, 65535)->open);                  // the second that waits; no more than two
+    CHECK(!dial(4, 1460, 65535)->open);
+    CHECK_EQ(fs_remove(&FS_SYSTEM, CONF), FS_OK);
+    CHECK(httpd_reload() == NULL);
+    passes(20);
+    CHECK(got(&cl[2], "HTTP/1.1 200 ", "alice's"));
+    CHECK_EQ(now_is().open, 4);
+    rules_file("connections 2\n");
+    CHECK(httpd_reload() == NULL);
+    passes(1);
+    CHECK_EQ(now_is().open, 4);
+    CHECK_EQ(now_is().since.cut, 0);
+    end();
+}
+
+// Started without a card: the rules are read when there is one.
+TEST(the_card_comes_later) {
+    for (int bad = 0; bad <= 1; bad++) {
+        card_new();
+        rules_file(bad ? "gzip on\nx\n" : "connections 3\n");
+        config.httpd_on = 1;
+        logged[0] = '\0';
+        fs_unmount();
+        httpd_boot();
+        CHECK(httpd_running() && now_is().rules == HTTPD_FROM_NOTHING_YET);
+        CHECK(httpd_reload() != NULL);
+        passes(3);
+        CHECK(httpd_running() && now_is().rules == HTTPD_FROM_NOTHING_YET);
+        fs_init(&fs_mem_backend);                       // it has an id, and can't be read yet
+        passes(1);
+        CHECK(httpd_running() && now_is().rules == HTTPD_FROM_NOTHING_YET);
+        CHECK_EQ(fs_mount(NULL, NULL, NULL), FS_MOUNTED);
+        log_lines = 0;
+        for (int k = 0; k < 3; k++) {                   // reads that fail: tried again, said once
+            fs_mem_fail(FS_MEM_READ, 1, FS_IO);
+            seconds(1);
+        }
+        CHECK_EQ(log_lines, 1);
+        CHECK(httpd_running() && now_is().rules == HTTPD_FROM_NOTHING_YET);
+        CHECK(strstr(logged, "httpd: the defaults for now: " CONF ": ") == logged);
+        fs_mem_fail(FS_MEM_READ, 0, FS_OK);
+        seconds(1);
+        CHECK_EQ(httpd_running(), !bad);
+        if (bad)
+            CHECK(strstr(logged, "httpd: stopped: " CONF " line 2: ") == logged &&
+                  strstr(httpd_why_not(), CONF " line 2: ") == httpd_why_not());
+        else
+            CHECK(now_is().rules == HTTPD_FROM_FILE && httpd_rules()->connections == 3);
+        config.httpd_on = 0;
+        end();
+    }
+}
+
 static void net_up(void) {
     lwip_init();
     fw_open();
@@ -689,4 +809,7 @@ TEST_MAIN(
     RUN(no_memory);
     RUN(stopping);
     RUN(at_boot);
+    RUN(the_rules_file);
+    RUN(fewer_connections);
+    RUN(the_card_comes_later);
 )
