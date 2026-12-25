@@ -404,8 +404,8 @@ TEST(large_buffers_are_in_the_pool_and_wiped) {
     size_t peak = heap_tag_peak(HEAP_FILES);
     size_t held = put_and_get(&got);
     CHECK(got >= DATA_LEN);
-    CHECK(held >= WINDOW && held < WINDOW + 1024);  // the grown window, and nothing else of its
-    CHECK(heap_tag_peak(HEAP_FILES) >= peak + WINDOW + 32768);  // and the READ's reply beside it
+    CHECK(held >= WINDOW && held < WINDOW + 1024);  // the grown window and nothing more
+    CHECK(heap_tag_peak(HEAP_FILES) >= peak + WINDOW + 32768);  // the READ's reply was there beside it
     CHECK_EQ(in_pool(), 0);                         // all given back at its end
     CHECK_EQ(cryptoheap_in_use(), net);
     CHECK(!mark_in_region());
