@@ -68,6 +68,13 @@ typedef struct {
     uint64_t arc_read, arc_size;    // archive bytes read, and its size (0 from a pipe)
     const uint8_t *cur;             // tar bytes not yet given to the parser
     size_t cur_len;
+    // Gzipped, so that a file's data is written in whole 4 KB pieces from its start (a write
+    // that doesn't begin at a block's edge costs the card more): while a file is open the
+    // decoder's output is gathered until gz_buf is full before the parser gets it (`gather`),
+    // and what gz_buf holds of a file when its data begins is moved to gz_buf's start first
+    // (`align`). With no file open the parser gets it as it comes (a listing, a slow pipe).
+    bool gather;                    // cur is gz_buf and more is decoded behind cur_len
+    bool align;                     // an entry was just given to extract.h
     size_t in_pos, in_len;          // gzipped: in_buf[in_pos..in_len) read, not yet decoded
     size_t line_len;                // tf: a line in x.line waiting for room
     gz_t gzs;
@@ -182,12 +189,18 @@ static void list_summary(shell_t *sh, tarjob_t *j) {
 }
 
 // The end, cleanly or not (`why`): the .part deleted, the directories dated, the summary. True
-// while directories are left, one a call (`now`: all of them at once).
+// while directories are left, one a call (`now`: this call is the last, and finishes
+// EXTRACT_STOP_DIRS of them at most).
 static bool end_step(shell_t *sh, tarjob_t *j, const char *why, bool now) {
-    if (!j->ending)                         // what ended it first stays the reason
+    // What ended it first stays the reason. With none, directories out of reach are the card's
+    // change; and a stop while the directories are being dated is one when it leaves some as
+    // they were made.
+    if (!j->ending)
         j->why = why;
     if (!j->why && !j->list && extract_dates_lost(&j->x))
         j->why = FILES_CARD_CHANGED;
+    if (now && !j->why && !j->list && extract_stop_leaves(&j->x))
+        j->why = why;
     j->ending = true;
     why = j->why;
     if (j->list) {
@@ -253,18 +266,29 @@ static bool sniff(shell_t *sh, tarjob_t *j) {
     return true;
 }
 
-// More tar bytes into j->cur: a read, or (gzipped) a decode. Returns false when the job is over
-// (and ended), else true.
+// More tar bytes into j->cur: a read, or (gzipped) a decode behind what gz_buf holds, until it
+// is full or nothing more comes. Returns false when the job is over (and ended), else true.
 static bool refill(shell_t *sh, tarjob_t *j) {
     if (j->gz && (j->in_pos < j->in_len || gz_pending(&j->gzs))) {
         const uint8_t *in = j->in_buf + j->in_pos;
-        size_t left = j->in_len - j->in_pos;
-        bool ok = gz_feed(&j->gzs, &in, &left, j->gz_buf, sizeof(j->gz_buf), &j->cur_len);
+        size_t left = j->in_len - j->in_pos, made;
+        if (!j->cur_len)
+            j->cur = j->gz_buf;             // (with bytes in it, it is there: `gather`)
+        bool ok = gz_feed(&j->gzs, &in, &left, j->gz_buf + j->cur_len,
+                          sizeof(j->gz_buf) - j->cur_len, &made);
         j->in_pos = j->in_len - left;
-        j->cur = j->gz_buf;
+        j->cur_len += made;
+        // (Not past the file's last bytes: they are written when they are here.)
+        j->gather = ok && j->x.out_open && j->cur_len < sizeof(j->gz_buf) &&
+                    j->cur_len < j->tar.left;
         if (!ok && !j->cur_len)
             return finish(sh, j, j->gzs.error);
         return true;
+    }
+    if (j->gather && j->eof) {              // the archive's last bytes: no more will come
+        j->gather = false;
+        if (j->cur_len)
+            return true;
     }
     if (j->eof) {
         if (j->gz && !gz_finish(&j->gzs))
@@ -317,8 +341,19 @@ static bool advance(shell_t *sh, tarjob_t *j) {
     }
     if (j->draining)
         j->cur_len = 0;                     // what follows the end marker isn't read as tar
-    if (!j->cur_len) {
-        if (j->gz && j->gzs.state == GZ_FAILED)
+    if (j->align) {
+        j->align = false;
+        // A file's data begins, and not all of it is here: to gz_buf's start, and more behind.
+        // (Not after a decode error: what is here goes to the parser, then the error is said.)
+        if (j->gz && j->x.out_open && j->cur_len < j->tar.entry.size && j->cur != j->gz_buf &&
+            j->gzs.state != GZ_FAILED) {
+            memmove(j->gz_buf, j->cur, j->cur_len);
+            j->cur = j->gz_buf;
+            j->gather = true;
+        }
+    }
+    if (!j->cur_len || j->gather) {
+        if (j->gz && j->gzs.state == GZ_FAILED && !j->cur_len)
             return finish(sh, j, j->gzs.error);
         return refill(sh, j);
     }
@@ -330,6 +365,7 @@ static bool advance(shell_t *sh, tarjob_t *j) {
             list_entry(j);
         else
             start_entry(sh, j);
+        j->align = !j->list;
         return true;
     case TAR_DATA:
         if (j->x.out_open) {

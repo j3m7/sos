@@ -250,10 +250,12 @@ gzip [-k] [-f] [-1..-9] <file>...
 - Output to `<name>.part`, renamed when the input ended cleanly. An existing `<name>` is not
   replaced without `-f`. The input is deleted after success unless `-k` (Unix behaviour).
 - The gzip header's file name and date are ignored: the output name comes from the input name.
-- Per step: inflate until 4 KB of output or the input buffer (4 KB) is used, write, repeat until
-  `STEP_US`. A small input can produce huge output (a "zip bomb"); a step's bounded output and
-  the card's free space are the only limits. A full card stops with `card full` and deletes the
-  `.part`.
+- Per step: inflate until 4 KB of output or the input buffer (4 KB) is used, repeat until
+  `STEP_US`. To a file the output is written when its 4 KB buffer is full, and what is left at the
+  input's end, so every write but the last is a whole 4 KB (a write that doesn't begin at a
+  block's edge costs the card more); `zcat`, `-c` and a pipe get it as it comes. A small input can
+  produce huge output (a "zip bomb"); a step's bounded output and the card's free space are the
+  only limits. A full card stops with `card full` and deletes the `.part`.
 - Heap: zlib's inflate state (~7 KB) + the 32 KB window + 2 × 4 KB buffers ≈ 47 KB. Refused when
   `heap_free()` minus that is below 64 KB, so time sync and an `http` request still fit.
 - **One at a time:** `gunzip`, `zcat`, `gzip`, `tar` and `fetch` count each other across all
@@ -466,7 +468,7 @@ continues.
   said, as when someone removed the directory meanwhile (which is how a host test gets
   there). Nothing is written elsewhere, and no temporary is left.
 - Ctrl-C, a read error or a bad header stops; the current `.part` is deleted, files already
-  extracted stay. The summary counts them, with the size written, the time and the rate (#679):
+  extracted stay (directories still to date: §6.5, "A stop and the pool"). The summary counts them, with the size written, the time and the rate (#679):
   `<n> files, <n> directories, <n> skipped: <size> [from <archive size>] in <time> (<n> KB/s,
   <n> files/s)`, then `stopped: <why>` when it stopped. On a terminal (not into a pipe, not
   with `v`, not while detached) a progress line is redrawn at most twice a second, with the
@@ -475,6 +477,13 @@ continues.
 - Holds files and syncs the open one once a second, like `cp`.
 - Heap: 512-byte block buffer, 4 KB write buffer, the name buffer; plus §5.2's ~40 KB when
   gzipped. Same heap rule.
+- Gzipped, a file's data is written in whole 4 KB pieces from its start (a write that doesn't
+  begin at a block's edge costs the card more): while a file is open the decoder's output is
+  gathered until its 4 KB buffer is full before the parser sees it, and what the buffer holds
+  of a file when its data begins is moved to the buffer's start first (not when all of the
+  file is there). From a pipe too: the buffer waits for more input, and the input's end gives
+  the parser what is left. With no file open (a listing, between files) the parser gets the
+  bytes as they come.
 
 ### 6.5 Dates and modes
 
@@ -533,6 +542,40 @@ continues.
   directories than it keeps dates for: the rest may not keep the archive's dates or modes`); a
   shorter one after it may still fit.
   At the end each path is put together again from the target and the pool.
+- *A stop and the pool (#1748).* A stopped job is not stepped again, so its end is one pass of
+  the main loop, and every call to the card in it makes that pass longer (4.0 s were measured
+  with about 25 directories waiting, 11 deep). The pass therefore does for the waiting
+  directories what it could do when the list held 16: the first `EXTRACT_STOP_DIRS` (16) of
+  them, in the archive's order, get their date and mode, two calls each
+  (`stop_dirs()`). The others keep the time of extraction, and the mode they were made with
+  wherever that has no bit the entry's mode lacks. One its own entry made is private (0700):
+  it stays so unless the entry's mode lacks one of the owner's three (0500, 0000). One made on
+  the way to an entry in it (`make_parents()`), whose own entry came later, is made as any
+  directory, 0755 (`FS_MODE_DIR`); its record says so (`DIR_OPEN`), and it stays 0755 only when
+  the entry's mode has all of that. Where the entry's mode lacks a bit, the directory gets the
+  entry's mode, in one call and without the date. So no directory in the pool is left with a
+  bit that its entry's mode doesn't have, where the call succeeds (one there was no room for
+  keeps the owner's three, below). The order is the pool's, which is the
+  archive's, as the old list had it: an archive with up to 16
+  directories waiting ends as it always did, and the rule above holds
+  whichever sixteen are finished. The log has one line when any were left (`<cmd>: stopped: <n>
+  directories keep the time of extraction; they stay as they were made, or have the archive's
+  mode where it is narrower`); the terminal has the summary and `stopped: <why>`. That is so too for a
+  stop while the directories are being dated after the last entry, when more than 16 still
+  wait; with 16 or fewer the stop finishes them and the run ends as a clean one. The entry
+  under way costs that pass a fixed few calls more: its temporary deleted, or its directory
+  finished. A later run doesn't repair such a directory (one that is there is only narrowed):
+  `chmod`, or remove it and extract again. The cost that remains: one call for each directory
+  past the 16 whose mode is set, so an archive of many directories with owner-narrowed modes,
+  or of many made on the way whose entries allow less than 0755, still makes a call for each.
+- *A directory made on the way and its entry's mode (#1748).* The mark in the record also
+  decides at a clean end: a mode the directory was made with is not set again (`kept_load()`),
+  and that is 0755 for one made on the way and 0700 for the others, so an entry of 0700 for
+  one made on the way is set. With no room in the pool, a directory that was there
+  when its entry came (made on the way, or by an earlier entry of its own that found no room
+  either) gets the entry's bits with the owner's three at once, always: 0700 for an entry of
+  0500 or 0700, since entries may still come into it. One its entry makes
+  then stays private.
 
 ### 6.6 Listing (`tf`)
 
@@ -596,7 +639,9 @@ continues.
   `<archive>: <n> files, <n> directories, <n> skipped: <size> read in <time> (<n> KB/s, <n>
   files/s), <bytes> bytes made`,
   the bytes the archive's on the card (#679; the progress line and log line as for `xf`).
-- `cz`: through `gzw.c` (§5.4 settings); heap: the job (~14 KB) + `GZW_HEAP` + 64 KB free.
+- `cz`: through `gzw.c` (§5.4 settings); heap: the job (~14 KB) + `GZW_HEAP` + 64 KB free. To a
+  file the encoder's output is written when its 4 KB buffer is full, and what is left at the
+  archive's end; to the output as it comes.
 - Host tests: archives made here are listed and extracted by GNU tar and bsdtar, and theirs by
   ours (§7); ours extract ours with the same contents and dates.
 
@@ -691,7 +736,9 @@ scope.
 - **Zip64** is refused only when a count, size or offset needs it.
 - **Data:** stored, or raw inflate (`gz_init_raw()`), never past the directory's size; its size and
   CRC-32 checked. Bad data costs that entry, not the run: the others don't depend on it (a gzipped
-  tar has to stop). The line then counts as failed.
+  tar has to stop). The line then counts as failed. Inflated data is written in whole 4 KB
+  pieces: gathered until its buffer is full, and what is left at the file's end written once
+  the size and CRC-32 are right.
 - **Entries** go through `files/extract.c`, as `tar x`'s (§6.3 to §6.5). Encrypted ones, other
   methods, links and devices are skipped. A name keeps its bytes, whatever its character set
   (#1426); `\` counts as `/` only in an entry made on DOS or Windows that has no `/`.

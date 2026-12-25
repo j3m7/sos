@@ -129,6 +129,9 @@ typedef struct {
     char line[LINE_MAX];
     uint8_t buf[BUF];
     uint8_t zbuf[BUF];
+    size_t zlen;                    // gzipped, to a file: zbuf[0..zlen) made, not yet written.
+                                    // It is gathered until zbuf is full, so that every write
+                                    // but the last is a whole 4 KB at a block's edge
     files_hold_t hold;              // the files hold (files.h), given back at the end
     const void *big;                // its bigjob owner (shell_job_owner() at its start)
 } tarc_t;
@@ -197,14 +200,21 @@ static bool emit(tarc_t *j, const uint8_t *p, size_t n, bool last) {
     if (!j->gz)
         return put(j, p, n);
     for (;;) {
-        size_t made;
-        if (!gzw_feed(&j->gzw, &p, &n, last, j->zbuf, sizeof(j->zbuf), &made)) {
+        size_t room = sizeof(j->zbuf) - j->zlen, made;
+        if (!gzw_feed(&j->gzw, &p, &n, last, j->zbuf + j->zlen, room, &made)) {
             j->stop = j->gzw.error;
             return false;
         }
-        if (made && !put(j, j->zbuf, made))
-            return false;
-        if (!n && made < sizeof(j->zbuf) && (!last || gzw_done(&j->gzw)))
+        j->zlen += made;
+        bool end = !n && made < room && (!last || gzw_done(&j->gzw));
+        // To the output as it comes; to a file when zbuf is full, and what is left at the end.
+        if (j->zlen && (j->to_out || j->zlen == sizeof(j->zbuf) || (end && last))) {
+            size_t all = j->zlen;
+            j->zlen = 0;
+            if (!put(j, j->zbuf, all))
+                return false;
+        }
+        if (end)
             return true;
     }
 }

@@ -2053,4 +2053,5 @@ const core1_kind_t lua_kind = {
     .cut = lua_cut,
     .show = script_host_show,
     .stop = script_host_stop,
+    .at_prompt = script_host_at_prompt,
 };

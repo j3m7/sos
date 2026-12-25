@@ -130,6 +130,8 @@ static void answer(uint8_t how) {
     stub_shell_answer(how % 4 == 0 ? NULL : how % 4 == 1 ? SHELL_EOF : line);
 }
 
+static bool left_at;                    // the prompt was to be left with the stop asked, and the script runs
+
 static void step(void) {
     uint8_t what = next();
     switch (what % 24) {
@@ -173,8 +175,14 @@ static void step(void) {
             stub_pass_us(b * 50000u);
         else if (b < 160)
             stub_card = b % 3;                      // 0: taken out
-        else if (b < 192)
-            command(b & 1 ? "lua ps" : "lua stop");
+        else if (b < 192 && script_host_running()) {    // `core1`, `core1 stop`, the user's removal
+            if (b & 1)
+                script_host_show(&stub_sh);
+            else if (b & 2)
+                script_host_stop(&stub_sh);
+            else
+                script_host_stop_user(stub_sh.uid);
+        }
         else if (b < 200)
             stub_shell_gone();
         else
@@ -183,6 +191,17 @@ static void step(void) {
     }
     default: break;
     }
+    // "At the prompt" is core 0's own: only with a script running and a question open in the shell,
+    // whatever core 1 has written (the stop rule, core/core1_stoprule.h, goes by it).
+    must(!script_host_at_prompt() ||
+         (script_host_running() && !script_job.repl_quit && (stub_shell_question() || stub_shell_job())),
+         "at the prompt with no prompt open, or with one that is to be left");
+    // A stop from elsewhere at the prompt (repl_quit) is never taken back, whatever is typed after it.
+    must(!left_at || !script_host_running() || core1_task.stop, "a stop from elsewhere was taken back");
+    if (!script_host_running())
+        left_at = false;
+    else if (script_job.repl_quit && core1_task.stop)
+        left_at = true;
 }
 
 // Core 1 is done with it, and the shell and the main loop go on as they do.
@@ -215,6 +234,46 @@ static void no_gate_no_start(void) {
                               &handle) != NULL && !script_host_running(), "a language with no gate started");
 }
 
+// At an open prompt somebody else's stop ends the script, whatever core 1 says and whatever its
+// owner types then: the prompt is no prompt any more for the stop rule, no line is handed over and
+// the stop stays asked (docs/design/script-box.md §3).
+static void a_stop_from_elsewhere_at_the_prompt(void) {
+    stub_sh.uid = 1000;
+    stub_mail_uid = 1000;
+    command("lua");
+    if (!script_host_running())
+        return;                         // (no room: the input's own start says more)
+    for (int i = 0; i < 4; i++) {
+        stub_shell_step();
+        script_host_poll(true);
+    }
+    must(stub_shell_question() && script_host_at_prompt(), "an open prompt isn't one");
+    uint32_t line = script_job.repl_seq;
+    stub_sh.uid = SHELL_UID_ROOT;
+    script_host_stop(&stub_sh);
+    stub_sh.uid = 1000;
+    must(script_job.repl_quit && core1_task.stop && !script_host_at_prompt(), "a prompt to be left is still one");
+    char typed[] = "print(1)";
+    for (int i = 0; i < 6; i++) {
+        if (i == 1 && stub_shell_question())
+            stub_shell_answer(typed);
+        fake_core1_line_done();         // core 1 says, each time, that no line is running
+        stub_shell_step();
+        script_host_poll(true);
+        must(!script_host_running() || (core1_task.stop && script_job.repl_seq == line && !script_host_at_prompt()),
+             "a line typed after a stop from elsewhere took the stop back");
+    }
+    fake_core1_end();
+    for (int i = 0; i < 200 && script_host_running(); i++) {
+        if (stub_shell_question())
+            stub_shell_answer(SHELL_EOF);
+        stub_shell_step();
+        script_host_poll(true);
+        stub_pass_us(50000);
+    }
+    must(!script_host_running(), "the stopped prompt isn't collected");
+}
+
 // One without a prompt: its command alone, a pipe before it or not, says so and starts nothing.
 static void no_prompt_no_start(void) {
     script_lang_t other = lua_lang;
@@ -232,6 +291,7 @@ static void no_prompt_no_start(void) {
 int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
     in = data;
     in_left = size;
+    left_at = false;
     stub_reset();
     card();
     fake_core1_reset(source);
@@ -242,6 +302,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
     } else {
         no_gate_no_start();
         no_prompt_no_start();
+        a_stop_from_elsewhere_at_the_prompt();
         start(next());
         for (int i = 0; i < 400 && in_left; i++)
             step();

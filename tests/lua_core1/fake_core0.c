@@ -60,6 +60,7 @@ void core1_stop(void) { core1_task.stop = true; }
 void script_host_cut(const char *why) { (void)why; }
 void script_host_show(struct shell *sh) { (void)sh; }
 void script_host_stop(struct shell *sh) { (void)sh; }
+bool script_host_at_prompt(void) { return false; }
 void fault_test(const char *how);
 void fault_test(const char *how) { (void)how; abort(); }
 void fault_test_canary(void);
