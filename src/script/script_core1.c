@@ -24,6 +24,7 @@
 CORE1_STATIC_SCRIPT script_left_t script_left;
 CORE1_STATIC_SCRIPT script_req_t script_req;
 CORE1_STATIC_SCRIPT volatile uint32_t script_out_head;
+CORE1_STATIC_SCRIPT static uint32_t out_from;       // where it was when this script started, or last asked
 CORE1_STATIC_SCRIPT static bool http_open;      // core 0 holds a request whose body isn't all read
 
 // --- the mailbox -----------------------------------------------------------------------------------------
@@ -533,12 +534,44 @@ script_result_t script_stdin(uint32_t most, const uint8_t **data, uint32_t *len)
     return with_payload(request(LR_STDIN), data, len);
 }
 
-script_result_t script_ask(const char *prompt, const char **line, size_t *len) {
-    memcpy(script_job.data, prompt, strlen(prompt) + 1);
+static script_result_t ask(uint32_t here, const char **line, size_t *len) {
+    script_req.arg = here;
     script_result_t r = request(LR_INPUT);
     *line = script_ans.result > 0 ? (const char *)script_job.data : NULL;
     *len = script_ans.len;
+    out_from = script_out_head;         // the person's Enter ended the line
     return r;
+}
+
+script_result_t script_ask(const char *prompt, const char **line, size_t *len) {
+    memcpy(script_job.data, prompt, strlen(prompt) + 1);
+    return ask(0, line, len);
+}
+
+// In script_job.data, NUL-terminated: what is on the line the script is printing. Nothing, if the shell
+// couldn't draw it again: it is too long, or not all text.
+static void prompt_from_output(void) {
+    char *to = (char *)script_job.data;
+    uint32_t head = script_out_head, all = head - out_from, n = 0;
+    all = all < SCRIPT_OUT_SIZE ? all : SCRIPT_OUT_SIZE;
+    while (n < all && n <= SCRIPT_INPUT_PROMPT_MAX) {
+        char c = script_job.out[(head - n - 1) % SCRIPT_OUT_SIZE];
+        if (c == '\n')
+            break;
+        if ((unsigned char)c < 0x20 || c == 0x7f)
+            n = SCRIPT_INPUT_PROMPT_MAX;
+        n++;
+    }
+    if (n > SCRIPT_INPUT_PROMPT_MAX)
+        n = 0;
+    for (uint32_t i = 0; i < n; i++)
+        to[i] = script_job.out[(head - n + i) % SCRIPT_OUT_SIZE];
+    to[n] = '\0';
+}
+
+script_result_t script_ask_here(const char **line, size_t *len) {
+    prompt_from_output();
+    return ask(1, line, len);
 }
 
 static unsigned get16(const uint8_t *p) {
@@ -589,6 +622,7 @@ void script_job_begin(void) {
     script_left.ok = false;
     script_left.error[0] = '\0';
     http_open = false;
+    out_from = script_out_head;
 }
 
 char *script_job_error(size_t *cap) {
