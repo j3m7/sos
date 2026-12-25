@@ -27,8 +27,8 @@ DESCRIPTION
 OPTIONS
     -l    list, extract nothing
     -o    replace existing files. Without it such an entry is skipped with
-          'exists (-o replaces it)'. The old file is moved aside to
-          '<name>.old' until the new one has its name.
+          'exists (-o replaces it)'. The new file takes the old one's
+          place in one step, once it is whole.
     -d    the directory to extract into
     -f means something else in other unzips, so it is refused: 'use -o to
     overwrite'.
@@ -44,10 +44,11 @@ SAFETY
     - 'Zip64 archives are not supported': a size of 4 GB or more, or more
       than 65534 entries
 
-    Then each entry follows the rules of 'tar x' (see 'man tar'): names
-    stay under the target directory ('unsafe path' for one with '..', a
-    leading / removed), links are skipped, and files are written to
-    '<name>.part' and renamed at their end. Encrypted entries and other
+    Then each entry follows the rules of 'tar x' (see 'man tar'): names stay
+    under the target directory ('unsafe path' for one with '..', a leading /
+    removed), an entry more than 32 directories deep, the target's included,
+    is skipped and the line fails, links are skipped, and files are written
+    to '<name>.part' and renamed at their end. Encrypted entries and other
     compression methods are skipped, saying so.
 
     Each file's size and CRC-32 are checked. One that doesn't match is

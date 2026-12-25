@@ -11,9 +11,12 @@
 #include <string.h>
 
 #define CORE1_STATIC __attribute__((section("core1_runner")))
+#define CORE1_STATIC_SCRIPT __attribute__((section("core1_script")))
 #define CORE1_STATIC_LUA __attribute__((section("core1_lua")))
 
 // The linker's names for a section's ends.
+extern char __core1_script_start[] __asm__("__start_core1_script");
+extern char __core1_script_end[] __asm__("__stop_core1_script");
 extern char __core1_lua_start[] __asm__("__start_core1_lua");
 extern char __core1_lua_end[] __asm__("__stop_core1_lua");
 

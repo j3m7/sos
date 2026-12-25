@@ -110,6 +110,8 @@ static void list_entry(tarjob_t *j) {
         why = tar_name_clean(e->name, j->x.rel, sizeof(j->x.rel), &stripped);
     if (!why && !j->x.rel[0] && e->kind != TAR_DIR)
         why = "empty name";
+    if (!why)                               // under any target
+        why = extract_too_deep(j->x.rel, e->kind == TAR_DIR);
     if (why) {
         extract_add(&j->x, &len, "  (", false);
         extract_add(&j->x, &len, why, false);
@@ -195,10 +197,10 @@ static bool end_step(shell_t *sh, tarjob_t *j, const char *why, bool now) {
             return true;
         extract_summary(sh, &j->x, j->gz ? j->arc_read : 0, why);
     }
-    if (why) {
+    if (why)
         shell_eprintf(sh, "stopped: %s\n", why);
-        shell_job_failed(sh);               // a listing or extraction cut short
-    }
+    if (why || j->x.too_deep)               // a listing or extraction cut short, or not all there
+        shell_job_failed(sh);
     return job_end(sh, j);
 }
 

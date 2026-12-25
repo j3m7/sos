@@ -11,7 +11,7 @@
 // twice: the later one wins, as Unix tar; a name differing only in case is another file (a name
 // is its bytes on the card). An existing file not made by this run is not replaced without the
 // command's force flag, `tar`'s -f
-// (files_install_part() moves the old one aside).
+// (FS_RENAME_REPLACE: in one step, so that the name always has the old file or the new one).
 //
 // Lookups (#681): each costs a read of the directory (under FatFs, which had no directory index,
 // from its start, so a large directory's extraction grew with the square of its size). A new file
@@ -109,6 +109,16 @@ void extract_skip(shell_t *sh, extract_t *x, const char *name, const char *why) 
     const char *none = strcmp(why, "name too long") ? "(no name)" : "(a name too long to show)";
     say(sh, x, name[0] ? name : none, why);
     x->skipped++;
+}
+
+#define STR_(n) #n
+#define STR(n) STR_(n)
+
+const char *extract_too_deep(const char *path, bool dir) {
+    unsigned n = dir && *path;
+    for (; *path; path++)
+        n += *path == '/';
+    return n > EXTRACT_DEPTH_MAX ? "more than " STR(EXTRACT_DEPTH_MAX) " directories deep" : NULL;
 }
 
 // --- paths created in this run ---------------------------------------------------------------
@@ -220,11 +230,18 @@ static uint16_t made_mode(const extract_entry_t *e) {
 // directory made private is the extractor's to fill until then, and an archive's 0500 or 0000
 // directory would otherwise shut its own entries out once modes are checked (permissions.md §15
 // step 7). A failure leaves it as it was: the result is not looked at.
-static void dir_finish(const fs_cred_t *who, const extract_dir_t *d) {
-    if (d->dated)
+// One of the two a call; true once both are done.
+static bool dir_finish(const fs_cred_t *who, extract_t *x, const extract_dir_t *d) {
+    bool mode = d->mode != FS_MODE_DIR_PRIVATE;
+    if (d->dated && !x->dir_mode) {
         fs_set_times(who, d->path, d->mtime);
-    if (d->mode != FS_MODE_DIR_PRIVATE)
+        x->dir_mode = mode;
+        return !mode;
+    }
+    if (mode)
         fs_set_mode(who, d->path, d->mode);
+    x->dir_mode = false;
+    return true;
 }
 
 // An entry that was undated: it has the time of extraction, as anything else written to the
@@ -242,10 +259,10 @@ static void say_undated(shell_t *sh, extract_t *x) {
 // directory, 0755: only an entry for it sets its mode), has the entry `e`: its date and mode kept
 // for the end (dir_finish()). One already kept takes the later entry's, as GNU tar gives it; with
 // no date in the entry the directory keeps the extraction's, the later entry deciding here too.
-// Past EXTRACT_DIR_DATES both are set now (the mode only if it keeps the owner's rwx; else the
-// directory stays private), and the log says so once. A date the card can't hold is refused
-// (FS_INVAL) and the directory keeps the extraction's.
-static void dir_from(shell_t *sh, extract_t *x, const fs_cred_t *who, const extract_entry_t *e) {
+// Past EXTRACT_DIR_DATES both are set next (EXTRACT_DIR; the mode only if it keeps the owner's rwx;
+// else the directory stays private), and the log says so once. A date the card can't hold is
+// refused (FS_INVAL) and the directory keeps the extraction's.
+static void dir_from(shell_t *sh, extract_t *x, const extract_entry_t *e) {
     extract_dir_t now = { .mtime = e->mtime, .dated = e->dated, .mode = made_mode(e) };
     if (!e->dated)
         say_undated(sh, x);
@@ -271,20 +288,22 @@ static void dir_from(shell_t *sh, extract_t *x, const fs_cred_t *who, const extr
     // own entries still to come. Otherwise it stays private (0700), and the log line says so.
     if ((now.mode & 0700u) != 0700u)
         now.mode = FS_MODE_DIR_PRIVATE;
-    dir_finish(who, &now);
+    x->late = now;
+    x->stage = EXTRACT_DIR;
+    x->placing = true;
 }
 
 bool extract_dates_lost(const extract_t *x) {
     return x->dates_done < x->dates_n && files_card_changed(x->hold);
 }
 
-// After the last entry, or a stop: the next of the kept directories dated and given its mode. False
-// when none is left. Not on another card.
+// After the last entry, or a stop: the next of the kept directories given its date or its mode.
+// False when none is left. Not on another card.
 static bool date_dir(shell_t *sh, extract_t *x) {
     if (files_card_changed(x->hold))
         x->dates_done = x->dates_n;
-    if (x->dates_done < x->dates_n)
-        dir_finish(files_cred(sh), &x->dates[x->dates_done++]);
+    if (x->dates_done < x->dates_n && dir_finish(files_cred(sh), x, &x->dates[x->dates_done]))
+        x->dates_done++;
     return x->dates_done < x->dates_n;
 }
 
@@ -310,9 +329,21 @@ typedef enum {
     PARENTS_SKIPPED,                // said why
 } parents_t;
 
+// Whether the directory that `path` is in was made by this run. `path` is as it was afterwards.
+static bool parent_made(const extract_t *x, char *path) {
+    char *slash = strrchr(path, '/');
+    if (!slash || slash == path)
+        return false;
+    *slash = '\0';
+    bool made = seen_has(x, path);
+    *slash = '/';
+    return made;
+}
+
 // The directories above x->dest, created where missing: at most one of them asked of the card a
-// call, from x->parent_at on. A name may have about 120, and each question walks its path from the
-// root, so all of them in one piece of work would hold the main loop for many seconds.
+// call, from x->parent_at on. A name may have EXTRACT_DEPTH_MAX, and each question walks its path
+// from the root, so all of them in one piece of work would hold the main loop for seconds. In a
+// directory this run made nothing is expected, so there the next is made without asking first.
 static parents_t make_parents(shell_t *sh, extract_t *x, const char *name) {
     const fs_cred_t *who = files_cred(sh);
     char dir[EXTRACT_PATH_LEN];
@@ -334,21 +365,26 @@ static parents_t make_parents(shell_t *sh, extract_t *x, const char *name) {
             *p = save;
             continue;
         }
-        uint8_t kind;
-        fs_err_t err = extract_kind_at(who, dir, &kind);
-        if (err == FS_OK && kind != FS_KIND_DIR) {
-            extract_skip(sh, x, name, "a file is in the way of its directory");
-            return PARENTS_SKIPPED;
-        }
+        uint8_t kind = FS_KIND_OTHER;
+        bool made = parent_made(x, dir);
+        fs_err_t err = made ? FS_NOENT : extract_kind_at(who, dir, &kind);
         if (err != FS_OK) {
             files_note_change(sh, dir);
             err = fs_mkdir(who, dir);
-            if (err != FS_OK) {
+            if (err == FS_OK) {
+                seen_add(sh, x, dir);
+                x->dirs++;
+                return PARENTS_MORE;
+            }
+            // Someone else's since, or this run's from when it could remember no more names.
+            if (!made || err != FS_EXIST || extract_kind_at(who, dir, &kind) != FS_OK) {
                 extract_skip(sh, x, name, fs_strerror(err));
                 return PARENTS_SKIPPED;
             }
-            seen_add(sh, x, dir);
-            x->dirs++;
+        }
+        if (kind != FS_KIND_DIR) {
+            extract_skip(sh, x, name, "a file is in the way of its directory");
+            return PARENTS_SKIPPED;
         }
         return PARENTS_MORE;
     }
@@ -398,17 +434,6 @@ static way_t in_the_way(shell_t *sh, extract_t *x) {
     return WAY_REPLACE;
 }
 
-// Whether x->dest's directory was made by this run.
-static bool parent_made(extract_t *x) {
-    char *slash = strrchr(x->dest, '/');
-    if (!slash || slash == x->dest)
-        return false;
-    *slash = '\0';
-    bool made = seen_has(x, x->dest);
-    *slash = '/';
-    return made;
-}
-
 void extract_entry(shell_t *sh, extract_t *x) {
     const extract_entry_t *e = &x->entry;
     const char *name = e->name;
@@ -444,6 +469,12 @@ void extract_entry(shell_t *sh, extract_t *x) {
         extract_skip(sh, x, name, "unsafe path");
         return;
     }
+    why = extract_too_deep(x->dest + 1, dir);
+    if (why) {
+        extract_skip(sh, x, name, why);
+        x->too_deep = true;
+        return;
+    }
     if (!strcmp(x->dest, x->arc) || !strcmp(x->part, x->arc)) {
         extract_skip(sh, x, name, "is the archive itself");
         return;
@@ -452,15 +483,18 @@ void extract_entry(shell_t *sh, extract_t *x) {
     if (!dir)
         files_note_change(sh, x->part);
     x->placing = true;
+    x->stage = EXTRACT_PLACE;
     x->parent_at = 0;
     extract_entry_more(sh, x);
 }
 
-void extract_entry_more(shell_t *sh, extract_t *x) {
+// EXTRACT_PLACE: the entry's directories, then its own, or its .part opened.
+static void place(shell_t *sh, extract_t *x) {
     const extract_entry_t *e = &x->entry;
     const char *name = e->name;
     parents_t parents = make_parents(sh, x, name);
-    x->placing = parents == PARENTS_MORE;
+    if (parents == PARENTS_MORE)
+        x->placing = true;
     if (parents != PARENTS_THERE)
         return;
 
@@ -468,17 +502,16 @@ void extract_entry_more(shell_t *sh, extract_t *x) {
     // then its name is among the paths created, and nothing needs looking up before writing.
     // Elsewhere the card is asked first, so that an existing file is skipped before its data is
     // written (#681). Either way the rename at the end refuses a name that exists (FS_EXIST)
-    // and the decision is made then (extract_file_end()).
+    // and the decision is made then (EXTRACT_LOOK).
     const fs_cred_t *who = files_cred(sh);
     x->replace = false;
     if (e->dir) {
         // Private, and the archive's bits at the end (dir_from()): never wider for a moment
         // (permissions.md §3), and open to the extractor until its entries are in.
         fs_err_t err = fs_mkdir_flags(who, x->dest, FS_O_PRIVATE);
-        wdog_feed();                        // the calls after it walk to a deep name up to five times
         way_t way = err == FS_EXIST ? in_the_way(sh, x) : WAY_CLEAR;
         if (way == WAY_OURS)                // made earlier in this run (make_parents(), or an
-            dir_from(sh, x, who, e);        // earlier entry): this entry's, as GNU tar
+            dir_from(sh, x, e);             // earlier entry): this entry's, as GNU tar
         if (way != WAY_CLEAR)
             return;                         // merged, or skipped
         if (err != FS_OK) {
@@ -486,13 +519,13 @@ void extract_entry_more(shell_t *sh, extract_t *x) {
             return;
         }
         seen_add(sh, x, x->dest);
-        dir_from(sh, x, who, e);            // the entry's date (UTC, as the card keeps it), mode
+        dir_from(sh, x, e);                 // the entry's date (UTC, as the card keeps it), mode
         x->dirs++;
         if (x->verbose)
             say(sh, x, x->rel, "directory");
         return;
     }
-    if ((seen_has(x, x->dest) || !parent_made(x)) && in_the_way(sh, x) == WAY_SKIP)
+    if ((seen_has(x, x->dest) || !parent_made(x, x->dest)) && in_the_way(sh, x) == WAY_SKIP)
         return;
     // FS_O_EXCL: never someone's .part (#556). Private until its mode is set, at its end.
     fs_err_t err = fs_open(&x->out, who, x->part,
@@ -515,50 +548,27 @@ void extract_entry_more(shell_t *sh, extract_t *x) {
     x->synced_at = time_us_64();
 }
 
-// The current file's data has all been written: close it, dated, and put it in place.
-void extract_file_end(shell_t *sh, extract_t *x) {
-    const char *entry = x->entry.name;
-    const fs_cred_t *who = files_cred(sh);
-    x->out_open = false;
-    // Closed with the entry's date, in the close's own write of the directory entry (#681): no
-    // lookup of the name afterwards. A date the card can't hold closes plainly, and the file keeps
-    // the extraction's; so does an entry with no date, closed plainly here.
-    fs_err_t err = x->dated ? fs_close_at(&x->out, x->mtime) : fs_close(&x->out);
-    if (err != FS_OK) {
-        fs_remove(who, x->part);
-        extract_skip(sh, x, entry, fs_strerror(err));
-        return;
-    }
-    const char *why = NULL;
-    files_install_t r = FILES_INSTALLED;
-    if (x->mode != FS_MODE_FILE_PRIVATE)    // the archive's bits, whatever was there before
-        fs_set_mode(who, x->part, x->mode);
-    if (!x->replace) {
-        // Nothing was in the way when the entry started (or it wasn't asked, see extract_entry()):
-        // the rename alone, which refuses a name that exists.
-        // The watchdog is fed around it: with the calls before and after, a deep name is walked to
-        // eight times in this one piece (see files_install_part()).
-        wdog_feed();
-        err = fs_rename(who, x->part, x->dest, 0);
-        wdog_feed();
-        way_t way = err == FS_EXIST ? in_the_way(sh, x) : WAY_CLEAR;
-        if (way == WAY_SKIP) {
-            fs_remove(who, x->part);
-            return;                         // skipped, and said why
-        }
-        if (err != FS_OK && way != WAY_REPLACE) {
-            r = FILES_NOT_INSTALLED;
-            why = fs_strerror(err);
-        }
-    }
-    if (x->replace)
-        r = files_install_part(sh, x->cmd, "file", x->part, x->dest, true, &why);
-    if (r != FILES_INSTALLED) {
-        if (r == FILES_NOT_INSTALLED)
-            fs_remove(who, x->part);
-        extract_skip(sh, x, entry, why);
-        return;
-    }
+// The current entry's .part, closed, is deleted. One that can't be is said: a later run would find
+// it in its way.
+static void drop_part(shell_t *sh, extract_t *x) {
+    fs_err_t err = fs_remove(files_cred(sh), x->part);
+    if (err != FS_OK && err != FS_NOENT)
+        say_with(sh, x, x->entry.name, path_basename(x->part), "is left (remove it)");
+}
+
+static void next(extract_t *x, extract_stage_t stage) {
+    x->stage = stage;
+    x->placing = true;
+}
+
+// The current file isn't put in place, for `why`: its .part goes next.
+static void not_placed(shell_t *sh, extract_t *x, const char *why) {
+    extract_skip(sh, x, x->entry.name, why);
+    next(x, EXTRACT_DROP);
+}
+
+// The current file has its name.
+static void file_placed(shell_t *sh, extract_t *x) {
     seen_add(sh, x, x->dest);
     x->files++;
     if (!x->dated)
@@ -568,6 +578,70 @@ void extract_file_end(shell_t *sh, extract_t *x) {
         extract_add(x, &len, x->rel, true);
         extract_add(x, &len, "\n", false);
         shell_write(sh, x->line, len);
+    }
+}
+
+// The current file's data has all been written: close it, dated. The rest is one stage a pass.
+void extract_file_end(shell_t *sh, extract_t *x) {
+    x->out_open = false;
+    // Closed with the entry's date, in the close's own write of the directory entry (#681): no
+    // lookup of the name afterwards. A date the card can't hold closes plainly, and the file keeps
+    // the extraction's; so does an entry with no date, closed plainly here.
+    fs_err_t err = x->dated ? fs_close_at(&x->out, x->mtime) : fs_close(&x->out);
+    if (err != FS_OK)
+        not_placed(sh, x, fs_strerror(err));
+    else if (x->mode != FS_MODE_FILE_PRIVATE)       // the archive's bits, whatever was there before
+        next(x, EXTRACT_MODE);
+    else
+        next(x, x->replace ? EXTRACT_REPLACE : EXTRACT_MOVE);
+}
+
+void extract_entry_more(shell_t *sh, extract_t *x) {
+    const fs_cred_t *who = files_cred(sh);
+    fs_err_t err;
+    way_t way;
+    x->placing = false;                     // unless there is more: next(), dir_from()
+    switch (x->stage) {
+    case EXTRACT_PLACE:
+        place(sh, x);
+        break;
+    case EXTRACT_MODE:
+        fs_set_mode(who, x->part, x->mode);
+        next(x, x->replace ? EXTRACT_REPLACE : EXTRACT_MOVE);
+        break;
+    case EXTRACT_MOVE:
+        // Nothing was in the way when the entry started (or it wasn't asked, see place()): the
+        // rename alone, which refuses a name that exists.
+        err = fs_rename(who, x->part, x->dest, 0);
+        if (err == FS_OK)
+            file_placed(sh, x);
+        else if (err == FS_EXIST)
+            next(x, EXTRACT_LOOK);
+        else
+            not_placed(sh, x, fs_strerror(err));
+        break;
+    case EXTRACT_LOOK:
+        way = in_the_way(sh, x);
+        if (way == WAY_REPLACE)
+            next(x, EXTRACT_REPLACE);
+        else if (way == WAY_SKIP)
+            next(x, EXTRACT_DROP);          // it said why
+        else                                // gone again: someone else is at work on the name
+            not_placed(sh, x, fs_strerror(FS_EXIST));
+        break;
+    case EXTRACT_REPLACE:
+        err = fs_rename(who, x->part, x->dest, FS_RENAME_REPLACE);
+        if (err == FS_OK)
+            file_placed(sh, x);
+        else
+            not_placed(sh, x, fs_strerror(err));
+        break;
+    case EXTRACT_DROP:
+        drop_part(sh, x);
+        break;
+    case EXTRACT_DIR:
+        x->placing = !dir_finish(who, x, &x->late);
+        break;
     }
 }
 
@@ -595,24 +669,29 @@ const char *extract_write(extract_t *x, const void *data, size_t n) {
 
 void extract_file_drop(shell_t *sh, extract_t *x, const char *why) {
     fs_close(&x->out);
-    fs_remove(files_cred(sh), x->part);
+    drop_part(sh, x);
     x->out_open = false;
     x->bytes -= x->wrote;
     extract_skip(sh, x, x->entry.name, why);
 }
 
 bool extract_end(shell_t *sh, extract_t *x, bool now) {
-    x->placing = false;
-    if (x->out_open) {
+    // Stopped with an entry under way: its .part goes, or its directory is finished. On another
+    // card the name is someone else's (#446).
+    bool part = x->out_open || (x->placing && x->stage >= EXTRACT_MODE && x->stage <= EXTRACT_DROP);
+    bool late = x->placing && x->stage == EXTRACT_DIR, same_card = !files_card_changed(x->hold);
+    if (x->out_open)
         fs_close(&x->out);
-        if (!files_card_changed(x->hold))   // else the name is on another card now (#446)
-            fs_remove(files_cred(sh), x->part);
-        x->out_open = false;
+    x->out_open = x->placing = false;
+    if (part && same_card)
+        drop_part(sh, x);
+    while (late && same_card && !dir_finish(files_cred(sh), x, &x->late))
         wdog_feed();
-    }
+    if (part || late)
+        wdog_feed();
     bool more = date_dir(sh, x);
     while (now && more) {
-        wdog_feed();                        // at most EXTRACT_DIR_DATES, each a few long walks
+        wdog_feed();                        // at most two for each of EXTRACT_DIR_DATES
         more = date_dir(sh, x);
     }
     return !more;

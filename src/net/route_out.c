@@ -53,6 +53,10 @@ static route_table_t table(bool any_link) {
     return t;
 }
 
+route_table_t route_out_table(void) {
+    return table(false);
+}
+
 route_found_t route_out_find(uint32_t to) {
     route_table_t t = table(false);
     return route_find(&t, to);

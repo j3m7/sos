@@ -53,6 +53,7 @@ typedef enum {
     Z_ENTRY,                        // the second: the next entry to list or extract
     Z_PLACE,                        // in its directories (extract.h's `placing`)
     Z_FILE,                         // in an entry's data
+    Z_FILE_END,                     // all written: the file put in place, or its .part deleted
     Z_END,                          // the directories' dates, then the summary
 } zstate_t;
 
@@ -124,7 +125,7 @@ static bool end_step(shell_t *sh, zipjob_t *j, const char *why, bool now) {
         if (why)
             shell_eprintf(sh, "stopped: %s\n", why);
     }
-    if (why || j->bad)
+    if (why || j->bad || j->x.too_deep)
         shell_job_failed(sh);
     return job_end(j);
 }
@@ -293,6 +294,8 @@ static void list_entry(zipjob_t *j) {
         why = tar_name_clean(e->name, j->x.rel, sizeof(j->x.rel), &stripped);
     if (!why && !j->x.rel[0] && e->kind != TAR_DIR)
         why = "empty name";
+    if (!why)                               // under any target
+        why = extract_too_deep(j->x.rel, e->kind == TAR_DIR);
     if (why) {
         extract_add(&j->x, &len, "  (", false);
         extract_add(&j->x, &len, why, false);
@@ -387,7 +390,7 @@ static void end_file(shell_t *sh, zipjob_t *j) {
         drop(sh, j, "CRC error: the data is corrupt");
     } else {
         extract_file_end(sh, &j->x);
-        j->state = Z_ENTRY;
+        j->state = Z_FILE_END;
     }
 }
 
@@ -466,6 +469,11 @@ static bool advance(shell_t *sh, zipjob_t *j) {
         break;
     case Z_FILE:
         why = file_data(sh, j);
+        break;
+    case Z_FILE_END:
+        extract_entry_more(sh, &j->x);
+        if (!j->x.placing)
+            j->state = Z_ENTRY;
         break;
     case Z_END:
         return finish(sh, j, NULL);

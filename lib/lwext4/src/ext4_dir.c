@@ -660,6 +660,51 @@ int ext4_dir_remove_entry(struct ext4_inode_ref *parent, const char *name,
 	return ext4_dir_destroy_result(parent, &result);
 }
 
+bool ext4_dir_block_has_room(struct ext4_sblock *sb, struct ext4_block *blk,
+			     uint32_t name_len)
+{
+	uint32_t block_size = ext4_sb_get_block_size(sb);
+	uint32_t head = sizeof(struct ext4_fake_dir_entry);
+	uint32_t need = (head + name_len + 3) & ~3u;
+
+	for (uint32_t off = 0; off < block_size;) {
+		struct ext4_dir_en *en = (void *)(blk->data + off);
+		if (!ext4_dir_en_is_valid(sb, block_size, off, en))
+			return false;
+		uint32_t len = ext4_dir_en_get_entry_len(en);
+		uint32_t used = 0;
+		if (ext4_dir_en_get_inode(en) != 0)
+			used = (head + ext4_dir_en_get_name_len(sb, en) + 3) & ~3u;
+		else if (ext4_dir_en_get_inode_type(sb, en) == EXT4_DIRENTRY_DIR_CSUM)
+			used = len;
+		if (len >= used + need)
+			return true;
+		off += len;
+	}
+	return false;
+}
+
+bool ext4_dir_plain_has_room(struct ext4_inode_ref *dir, uint32_t name_len)
+{
+	struct ext4_fs *fs = dir->fs;
+	uint64_t blocks = ext4_inode_get_size(&fs->sb, dir->inode) /
+			  ext4_sb_get_block_size(&fs->sb);
+
+	for (uint32_t i = 0; i < blocks && i < 4; i++) {
+		struct ext4_block b;
+		ext4_fsblk_t addr;
+		if (ext4_fs_get_inode_dblk_idx(dir, i, &addr, false) != EOK ||
+		    ext4_trans_block_get(fs->bdev, &b, addr) != EOK)
+			return false;
+		bool room = ext4_dir_block_has_room(&fs->sb, &b, name_len);
+		if (ext4_block_set(fs->bdev, &b) != EOK)
+			return false;
+		if (room)
+			return true;
+	}
+	return false;
+}
+
 int ext4_dir_try_insert_entry(struct ext4_sblock *sb,
 			      struct ext4_inode_ref *inode_ref,
 			      struct ext4_block *dst_blk,

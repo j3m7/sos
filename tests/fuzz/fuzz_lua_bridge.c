@@ -202,17 +202,33 @@ static void no_gate_no_start(void) {
                               &handle) != NULL && !script_host_running(), "a language with no gate started");
 }
 
+// One without a prompt: its command alone, a pipe before it or not, says so and starts nothing.
+static void no_prompt_no_start(void) {
+    script_lang_t other = lua_lang;
+    other.release = other.name_chars = NULL;
+    char name[] = "lua", opt[] = "-s", *argv[] = {name, opt};
+    for (int i = 0; i < 4; i++) {
+        stub_piped_in = i & 1;
+        stub_failed = false;
+        script_host_command(&stub_sh, 1 + i / 2, argv, &other);
+        must(stub_failed && !script_host_running() && !stub_shell_question(), "a prompt that isn't there started");
+    }
+    stub_piped_in = false;
+}
+
 int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
     in = data;
     in_left = size;
     stub_reset();
     card();
     fake_core1_reset(source);
+    fake_core1_leave_garbage();
     stub_reboot = reboot;
     if (setjmp(rebooted)) {
         fake_core1_forget_request();
     } else {
         no_gate_no_start();
+        no_prompt_no_start();
         start(next());
         for (int i = 0; i < 400 && in_left; i++)
             step();

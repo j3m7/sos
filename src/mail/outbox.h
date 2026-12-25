@@ -131,5 +131,7 @@ const char *outbox_settle(const fs_cred_t *who, const outbox_env_t *env, const c
 
 // Whether draft_path carries the "maybe sent" mark, looked at as `who`.
 bool outbox_maybe_sent(const fs_cred_t *who, const char *draft_path);
+// A new draft of this name is made: the mark of one no longer there isn't its own.
+void outbox_unmark(const fs_cred_t *who, const char *draft_path);
 
 #endif

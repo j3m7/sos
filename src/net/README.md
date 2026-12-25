@@ -26,9 +26,12 @@ its buffer for it.
 `route_out.c` answers for lwIP, through two more hooks: which interface a packet leaves through and by
 which gateway, from the table of `route.c`. A packet that has an address of the board's leaves by the
 interface with that address; the rest go by the longest prefix. What has no way is lost with "no
-route", never sent another way. There are no static routes yet, so it is the interfaces' own subnets,
-and Wi-Fi's gateway for everything else. lwIP has no default interface
-(`docs/design/routing.md`).
+route", never sent another way. Root's own routes (`route_cmd.c`, `man/route.txt`) are saved with the
+network's settings; without any it is the interfaces' own subnets, and Wi-Fi's gateway for everything
+else. lwIP has no default interface (`docs/design/routing.md`).
+
+A change to the routes or to the filter that could cut off the session that makes it is on trial for a
+minute. The two share that trial (`net_trial.c`), and the questions around it (`net_change.c`).
 
 ## Connection state machine
 

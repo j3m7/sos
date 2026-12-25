@@ -800,12 +800,14 @@ TEST(a_stop_or_a_read_error_anywhere) {
 // A name with many directories above it: one of them a piece of work, and a stop between any two.
 TEST(deep_names_a_directory_at_a_time) {
     char name[96] = "";
-    for (int i = 0; i < 40; i++)
+    for (int i = 0; i < 30; i++)
         strcat(name, "d/");
     strcat(name, "f");
     zspec_t s[] = {{.name = name, .data = "deep"}, {.name = "after", .data = "after"}};
     make(s, 2);
     unsigned stops = 0;
+    char part[128];
+    snprintf(part, sizeof(part), "/out/%s.part", name);
     for (int k = 1;; k++) {
         setup();
         store();
@@ -816,14 +818,73 @@ TEST(deep_names_a_directory_at_a_time) {
         if (!strstr(out, "Ctrl-C"))
             break;
         CHECK(!has("/out/after.part"));
+        CHECK(!has(part));
         stops++;
     }
-    CHECK(stops > 40);
-    CHECK_HAS("2 files, 40 directories, 0 skipped: ");
+    CHECK(stops > 30);
+    CHECK_HAS("2 files, 30 directories, 0 skipped: ");
     char path[128];
     snprintf(path, sizeof(path), "/out/%s", name);
     CHECK(text(path, "deep"));
     CHECK(text("/out/after", "after"));
+}
+
+// Over a file that is there, with -o: a stop between any two pieces of work, and each change to the
+// card failing, leave the old file or the new one, and no .part.
+TEST(a_stop_or_a_failure_while_replacing) {
+    zspec_t s[] = {{.name = "f", .data = "new"}};
+    make(s, 1);
+    static const fs_mem_op_t ops[] = {FS_MEM_CLOSE, FS_MEM_SET_MODE, FS_MEM_RENAME};
+    unsigned was_old = 0, was_new = 0;
+    for (int k = 1, last = 0; k < 40 && !last; k++) {
+        setup();
+        store();
+        CHECK_EQ(fs_mem_put("/out/f", "older", 5), FS_OK);
+        tick = 20000;
+        cancel_after = k;
+        run("unzip -o /a.zip -d /out");
+        cancel_after = 0;
+        last = !strstr(out, "Ctrl-C");
+        CHECK(released());
+        CHECK(text("/out/f", "older") || text("/out/f", "new"));
+        text("/out/f", "new") ? was_new++ : was_old++;
+        CHECK(!has("/out/f.part"));
+        CHECK(k < 39);
+    }
+    CHECK(was_old > 3 && was_new > 0);
+    for (size_t o = 0; o < sizeof(ops) / sizeof(ops[0]); o++) {
+        setup();
+        store();
+        CHECK_EQ(fs_mem_put("/out/f", "older", 5), FS_OK);
+        fs_mem_fail_from(ops[o], 1, FS_NOMEM);
+        run("unzip -o /a.zip -d /out");
+        fs_mem_fail(ops[o], 0, FS_OK);
+        CHECK(released());
+        CHECK(text("/out/f", ops[o] == FS_MEM_SET_MODE ? "new" : "older"));
+        CHECK(!has("/out/f.part"));
+    }
+}
+
+// The rule of 'tar x' for a path too deep, in the listing as well.
+TEST(too_deep_is_skipped) {
+    char name[140] = "";
+    for (int i = 0; i < 33; i++)
+        strcat(name, "d/");
+    strcat(name, "f");
+    zspec_t s[] = {{.name = name, .data = "deep"}, {.name = "after", .data = "after"}};
+    make(s, 2);
+    setup();
+    store();
+    failed_calls = 0;
+    run("unzip /a.zip -d /out");
+    CHECK_HAS("/f: more than 32 directories deep\n");
+    CHECK_EQ(failed_calls, 1);
+    CHECK_HAS("1 files, 0 directories, 1 skipped: ");
+    CHECK(text("/out/after", "after"));
+    CHECK(!has("/out/d"));
+    run("unzip -l /a.zip");
+    CHECK_HAS("/f  (more than 32 directories deep)\n");
+    CHECK(released());
 }
 
 TEST(the_archive_itself_is_never_written) {
@@ -890,5 +951,7 @@ TEST_MAIN(
     RUN(a_stop_or_a_read_error_anywhere);
     RUN(the_archive_itself_is_never_written);
     RUN(deep_names_a_directory_at_a_time);
+    RUN(a_stop_or_a_failure_while_replacing);
+    RUN(too_deep_is_skipped);
     fs_mem_reset();
 )

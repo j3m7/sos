@@ -40,6 +40,8 @@ SAFETY
     - a leading / is removed (said once): names stay under the target
     - a name with '..' in it: 'unsafe path'
     - a name over 255 bytes: 'name too long'
+    - more than 32 directories in the entry's whole path, the target's
+      included: 'more than 32 directories deep', and the command fails
     - a name is its bytes: one that differs only in case from another is
       another file. The same name twice: the later one wins, as on Unix
     - links (SOS makes none), devices and FIFOs are skipped, never written
@@ -56,7 +58,9 @@ WRITING
     ('<name>.part exists (move or remove it)') and the .part left as it was.
     A name too long to take '.part' is written to its name cut short +
     '.part', beside it, so that the .part's whole path stays within 253
-    bytes (a typed 'rm <path>' line can remove a left-over one).
+    bytes (a typed 'rm <path>' line can remove a left-over one). One that
+    can't be deleted after a failure is said: '<name>.part is left (remove
+    it)'.
     With no room for even one character of the name, the entry is skipped
     ('name too long').
     Directories are made as needed. Files and directories get the date
@@ -78,8 +82,9 @@ WRITING
     An existing file is not replaced: it is skipped with 'exists (-f
     replaces it)'. Note that -f here means overwrite, unlike Unix tar,
     where -f names the archive (here the archive is always the word after
-    the mode). With -f the old file is moved aside to '<name>.old' until
-    the new one has its name. An existing directory is merged into.
+    the mode). With -f the new file takes the old one's place in one step,
+    once it is whole; one 'in use by another command' is kept, and the
+    entry skipped. An existing directory is merged into.
 
     To tell its own files from ones already there (for the same-name rule
     above), tar remembers each path it creates: up to 4096 on the

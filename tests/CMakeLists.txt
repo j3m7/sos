@@ -240,11 +240,22 @@ if (DEFINED PICO_SDK_PATH AND EXISTS ${LWIP_HOST_ROOT}/src/core/tcp_in.c)
     add_test(NAME route_out COMMAND test_route_out)
     # The `fw` command over the real rules and trial.
     add_executable(test_fw_cmd test_fw_cmd.c ${SOS_ROOT}/src/net/fw_cmd.c ${SOS_ROOT}/src/net/fw_live.c
+        ${SOS_ROOT}/src/net/net_change.c ${SOS_ROOT}/src/net/net_trial.c
         ${SOS_ROOT}/src/net/fw.c ${SOS_ROOT}/src/net/prefix.c ${SOS_ROOT}/src/shell/rights.c)
     target_include_directories(test_fw_cmd BEFORE PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs/wg_board
         ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${CMAKE_CURRENT_SOURCE_DIR}/stubs/lwip_host
         ${SOS_ROOT}/src ${SOS_ROOT}/config ${LWIP_HOST_ROOT}/src/include)
     add_test(NAME fw_cmd COMMAND test_fw_cmd)
+    # The `route` command over the real table, and the trial it shares with `fw`.
+    add_executable(test_route_cmd test_route_cmd.c ${SOS_ROOT}/src/net/route_cmd.c
+        ${SOS_ROOT}/src/net/net_change.c ${SOS_ROOT}/src/net/net_trial.c ${SOS_ROOT}/src/net/route.c
+        ${SOS_ROOT}/src/net/fw.c ${SOS_ROOT}/src/net/prefix.c ${SOS_ROOT}/src/shell/rights.c
+        ${LWIP_HOST_ROOT}/src/core/def.c)
+    target_include_directories(test_route_cmd BEFORE PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs/wg_board
+        ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${CMAKE_CURRENT_SOURCE_DIR}/stubs/lwip_host
+        ${SOS_ROOT}/src ${SOS_ROOT}/config ${LWIP_HOST_ROOT}/src/include)
+    target_compile_definitions(test_route_cmd PRIVATE SOS_HAVE_WIREGUARD=1)
+    add_test(NAME route_cmd COMMAND test_route_cmd)
 else()
     message(WARNING "lwip_tcp_in test skipped: it needs the Pico SDK's lwIP (PICO_SDK_PATH)")
 endif()
@@ -2079,6 +2090,7 @@ if (EXISTS ${LUA_ROOT}/lua.h)
     list(FILTER LUA_CORE1_SRC EXCLUDE REGEX "/lua_(lang|fp|fp_pool)\\.c$")   # core 0's; newlib's
     add_executable(test_lua_core1 test_lua_core1.c lua_core1/fake_core0.c ${LUA_CORE1_SRC}
         $<TARGET_OBJECTS:lua_core1_vm> $<TARGET_OBJECTS:lua_core1_coro>
+        ${SOS_ROOT}/src/script/script_core1.c
         ${SOS_ROOT}/src/script/script_codec.c ${SOS_ROOT}/src/script/script_http_ask.c
         ${SOS_ROOT}/src/script/script_mail_ask.c
         ${SOS_ROOT}/src/script/script_info.c ${SOS_ROOT}/src/script/script_opts.c
@@ -3325,9 +3337,7 @@ add_executable(test_fs_ext4 test_fs_ext4.c ${FS_EXT4_TEST_SOURCES})
 target_link_libraries(test_fs_ext4 PRIVATE sos_ext4_host)
 # Its scattered files: the test picks the block group of each block (scatter).
 target_link_options(test_fs_ext4 PRIVATE -Wl,--wrap=ext4_balloc_alloc_block -Wl,--wrap=ext2_htree_hash)
-# The two-failure sweep (about 160 s) in three parts, beside the rest (about 70 s).
-sos_split_test(fs_ext4 test_fs_ext4 two_failures_0=two_allocation_failures_0
-    two_failures_1=two_allocation_failures_1 two_failures_2=two_allocation_failures_2)
+add_test(NAME fs_ext4 COMMAND test_fs_ext4)
 # Cuts through the layer with calls grouped (#1324, docs/design/ext4.md §16): staged files
 # with deletes among them, appends, and files rewritten in place, cut after every
 # block-device write (test_fs_ext4_cuts.c). The staged workload in each mode and at the
@@ -3543,7 +3553,7 @@ add_executable(test_route test_route.c ${SOS_ROOT}/src/net/route.c ${SOS_ROOT}/s
 target_include_directories(test_route PRIVATE ${SOS_ROOT}/src)
 add_test(NAME route COMMAND test_route)
 # src/net/fw_live.c: its rules in use, and changes on trial.
-add_executable(test_fw_live test_fw_live.c ${SOS_ROOT}/src/net/fw_live.c ${SOS_ROOT}/src/net/fw.c ${SOS_ROOT}/src/net/prefix.c)
+add_executable(test_fw_live test_fw_live.c ${SOS_ROOT}/src/net/fw_live.c ${SOS_ROOT}/src/net/net_trial.c ${SOS_ROOT}/src/net/fw.c ${SOS_ROOT}/src/net/prefix.c)
 target_include_directories(test_fw_live PRIVATE ${SOS_ROOT}/src)
 add_test(NAME fw_live COMMAND test_fw_live)
 
@@ -3708,6 +3718,6 @@ endif()
 
 # fs_ext4_cuts_staged stays unlabelled: one power-cut sweep runs on every change. The last three
 # are the longest suites over ext4 without their sweeps.
-sos_sweep("^ext4_cuts_4k_" "^ext4_journal_nomem$" "^fs_ext4_two_failures_" "^fs_ext4_cuts_staged_"
+sos_sweep("^ext4_cuts_4k_" "^ext4_journal_nomem$" "^fs_ext4_cuts_staged_"
     "^fs_ext4_cuts_(appends|rewrites|soak)" "^mail_sync_ext4_cuts_" "^stage_ext4_replace_cuts$"
     "^fs_ext4$" "^mail_sync_ext4$" "^stage_ext4$")

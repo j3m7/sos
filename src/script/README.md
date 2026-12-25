@@ -13,6 +13,7 @@ script runs, and every request are the same code for all.
 | `script_lang.h` | what core 0 has to know about a language |
 | `script_host.c` | core 0's side: the command, the start and its gate, every request, output, the prompt, the stop |
 | `script_bridge.h` | what the two cores share: the job, the request and its answer, the output ring |
+| `script_core1.c` | core 1's side: every request, output, waiting, web requests, a job's result, the prompt's hand-over |
 | `script_info.c` | the records a table crosses in (`sos.mem` and others): the writer |
 | `script_screen.h` | what crosses for a script's full screen |
 | `script_rights.c` | who may start, stop and see a script, and the uid it runs as |
@@ -27,6 +28,8 @@ script runs, and every request are the same code for all.
 | `script_health.c`, `script_health_table.c` | read-only tables about the board |
 | `script_screen_view.c` | the full screen of a script: its rows and waiting keys |
 
-Still Lua's here, until core 1's side moves too: the mailbox is in Lua's part of core 1's statics
-(`CORE1_STATIC_LUA`), what core 0 allocates for a script counts as Lua's (`HEAP_LUA`), and
-`script_host.c` starts `/var/lua/autorun.lua`. `src/lua/README.md` describes how the parts work together.
+Only `script_core1.c` writes core 1's half of the mailbox; a language calls it and names none of that
+(`tools/lint-script-core1.sh`). Its variables, and any other that a script of every language has on
+core 1, are marked `CORE1_STATIC_SCRIPT`: cleared before a start, as is the language's own part.
+
+Still Lua's here: what core 0 allocates for a script counts as Lua's (`HEAP_LUA`), and `script_host.c` starts `/var/lua/autorun.lua`. `src/lua/README.md` describes how the parts work together.

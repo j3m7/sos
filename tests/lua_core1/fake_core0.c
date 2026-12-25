@@ -35,9 +35,7 @@
 
 script_job_t script_job;
 script_ans_t script_ans;
-script_left_t script_left;
-script_req_t script_req;
-volatile uint32_t script_out_head, script_out_tail;
+volatile uint32_t script_out_tail;
 core1_task_t core1_task;
 core1_pulse_t core1_pulse;
 
@@ -693,14 +691,13 @@ void fake_core0_waited_for(void) {
 // --- a run ------------------------------------------------------------------------------------------
 
 unsigned fake_core0_run(const fake_job_t *job, wrong_t w, unsigned at) {
-    core1_statics_clear(__core1_lua_start, __core1_lua_end);     // as script_host.c's start_job()
+    core1_statics_clear(__core1_script_start, __core1_script_end);   // as script_host.c's start_job()
+    core1_statics_clear(__core1_lua_start, __core1_lua_end);
     memset(&script_job, 0, sizeof(script_job));
     memset(&script_ans, 0, sizeof(script_ans));
-    memset(&script_left, 0, sizeof(script_left));
-    memset(&script_req, 0, sizeof(script_req));
     memset(&core1_pulse, 0, sizeof(core1_pulse));
     memset(&core1_task, 0, sizeof(core1_task));
-    script_out_head = script_out_tail = 0;
+    script_out_tail = 0;
     clock_us = 10000000;
     tick_at = clock_us + CORE1_TICK_US;
     wrong = w;

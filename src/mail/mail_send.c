@@ -303,6 +303,7 @@ static const char *compose_draft(const fs_cred_t *who, const mail_ref_t *account
             log_msg(SOS_LOG_DAEMON | SOS_LOG_NOTICE,
                     "mail compose: %s: a reply mark left by a draft no longer there was removed "
                     "(its message isn't marked \\Answered)", name);
+        outbox_unmark(who, path);
         fs_err_t err = make_dirs(who, dir);
         if (err == FS_OK)
             err = stage_open(&w->st, who, path);
@@ -636,6 +637,8 @@ static void ask_ready(shell_t *sh, const mail_send_ready_t *r, void *arg) {
     if (e->preview_cut)
         shell_printf(sh, "... (more)\n");
     shell_printf(sh, "-----\n");
+    if (outbox_maybe_sent(pending->who, pending->draft_path))   // build_done() has just set it
+        shell_eprintf(sh, "mail send: this draft may have been sent already: check Sent first\n");
     // What was typed while the build ran must not answer: the envelope hasn't been read yet.
     if (!shell_in_background(sh))         // a background job's input is the foreground's (jobs.md)
         shell_ahead_drop(sh);
@@ -1563,6 +1566,7 @@ static void reply_rendered(shell_t *sh, mime_view_status_t status, const char *o
         return;
     }
     (void)fs_remove(j->who, j->markp);      // a removed draft's: not this one's
+    outbox_unmark(j->who, j->path);
     j->err = stage_open(&j->st, j->who, j->path);
     if (j->err != FS_OK) {
         fail(sh, "mail reply", j->name, fs_strerror(j->err));

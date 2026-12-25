@@ -5,6 +5,7 @@
 
 #include "fake_core1.h"
 
+#include <assert.h>
 #include <string.h>
 
 #include "core/core1.h"
@@ -20,6 +21,12 @@
 const core1_kind_t lua_kind = {.name = "lua", .boxed = true, .patience_s = 10, .cut = script_host_cut};
 core1_task_t core1_task;
 CORE1_STATIC core1_pulse_t core1_pulse;
+// Core 1's half of the mailbox (script_core1.c's on the board).
+CORE1_STATIC_SCRIPT script_left_t script_left;
+CORE1_STATIC_SCRIPT script_req_t script_req;
+CORE1_STATIC_SCRIPT volatile uint32_t script_out_head;
+// Lua's own part, which only Lua uses: here for the scribbles and the check at a start.
+CORE1_STATIC_LUA uint32_t fake_core1_lua_part[16];
 
 static core1_mem_t memory;
 static const core1_kind_t *kind;
@@ -41,6 +48,11 @@ const char *core1_start(const core1_kind_t *k, void *arg) {
     (void)arg;
     if (core1_task.state != CORE1_IDLE)
         return "core 1 is running lua";
+    // Whatever the last script wrote, a new one finds none of it (script_host.c's start_job()).
+    for (const char *p = __core1_script_start; p < __core1_script_end; p++)
+        assert(!*p);
+    for (const char *p = __core1_lua_start; p < __core1_lua_end; p++)
+        assert(!*p);
     kind = k;
     core1_task.stop = false;
     core1_task.state = CORE1_RUNNING;
@@ -195,14 +207,20 @@ void fake_core1_scribble(void) {
         return;
     uint8_t *at;
     size_t size;
-    switch (byte() % 4) {
+    switch (byte() % 5) {
     case 0:  at = (uint8_t *)&script_req, size = sizeof(script_req); break;
     case 1:  at = script_job.data, size = SCRIPT_REQ_DATA + SCRIPT_OUT_SIZE; break;
     case 2:  at = (uint8_t *)&script_left, size = sizeof(script_left); break;
+    case 3:  at = (uint8_t *)__core1_script_start; size = (size_t)(__core1_script_end - __core1_script_start); break;
     default: at = (uint8_t *)__core1_lua_start; size = (size_t)(__core1_lua_end - __core1_lua_start); break;
     }
     size_t from = word() % size, n = byte();
     source(at + from, n < size - from ? n : size - from);
+}
+
+void fake_core1_leave_garbage(void) {
+    memset(__core1_script_start, 0xa5, (size_t)(__core1_script_end - __core1_script_start));
+    memset(__core1_lua_start, 0xa5, (size_t)(__core1_lua_end - __core1_lua_start));
 }
 
 void fake_core1_scribble_at_barriers(unsigned n) {

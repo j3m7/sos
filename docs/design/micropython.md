@@ -82,6 +82,10 @@ no language, renamed; (2) core 0's side (`lua_host.c` and the shared part of `lu
 
 ### 3.1 Core 1's side: the interface (step 3)
 
+(Built, 2026-12-24, as described here. On dev-3, before and after: a short `print` 75 and 52 µs, `sos.time()`
+0.30 and 0.29 ms, reading 256 KB 328 and 332 ms. Small file requests came out 3 to 4 % slower, from the
+order of the code in flash and not from the move: code-placement.md §2.)
+
 Two new files, `src/script/script_core1.[ch]`, hold everything on core 1 that is a rule of SOS and not
 of a language. **The test of the split: no file of a language names `script_req`**, nor writes
 `script_left` or `script_out_head`; a check in `just lint` keeps it so. They read `script_job` (what was
@@ -95,9 +99,11 @@ started) and what the interface returns.
   next request; the language copies it.
 - **A finaliser makes no request.** It marks what is to be closed, and the next operation sends it, as
   `lua_screen.c` does. Else a collection, started by the copy of a payload, would overwrite the payload.
-- **A result that isn't success is a kind and a text,** in a `script_fail_t` of the caller's: failed, no
-  such file, the old file is gone (a rename), the same file (a copy), too long, too large, stopped. A
-  copy also says which side failed. The text is copied there before any clean-up makes a request. What a
+- **A result that isn't success is a kind and a text:** failed, no such file, the old file is gone (a
+  rename), the same file (a copy), too long, too large, stopped. The text is core 0's answer
+  (`script_error()`), good until the next request. What makes several requests (a copy, a download) puts
+  it in a `script_fail_t` of the caller's before any clean-up makes another, and a copy also says which
+  side failed. What a
   language does with each kind is its own: Lua returns nil and the text for most, and raises for a path,
   a host name or an HMAC key that is too long, and for "the same file".
 - **"Stopped"** has no text. Lua calls `interrupt()`, but for a timer's wait, which ends the run with

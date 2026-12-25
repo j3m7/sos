@@ -64,9 +64,6 @@
 script_job_t script_job;                      // core 0's (script_bridge.h)
 script_ans_t script_ans;
 volatile uint32_t script_out_tail;
-CORE1_STATIC_LUA script_left_t script_left;   // core 1's
-CORE1_STATIC_LUA script_req_t script_req;
-CORE1_STATIC_LUA volatile uint32_t script_out_head;
 
 // The language of the script that runs, or ran last; NULL before the first. Changed only in
 // start_job(), once no script runs.
@@ -195,10 +192,11 @@ static bool job_gone(const void *arg) {
     return (uint32_t)(uintptr_t)arg != job_gen || job_state() == CORE1_IDLE;
 }
 
-// Such a job's end: said to its shell, unless it is being cancelled.
+// Such a job's end: said to its shell, unless it is being cancelled. Without the language's name: `lang`
+// may be the next script's by now.
 static bool job_gone_say(shell_t *sh, const char *what, bool cancel) {
     if (!cancel) {
-        shell_eprintf(sh, "%s: the %s was stopped ('core1 stop')\n", lang->name, what);
+        shell_eprintf(sh, "the %s was stopped ('core1 stop')\n", what);
         shell_job_failed(sh);
     }
     return false;
@@ -1538,6 +1536,7 @@ typedef struct {
     screen_t scr;
     lsv_t v;
     void *job;                          // its script's JOB_ARG (job_gone())
+    const char *lang;                   // ... and language: `lang` may be the next script's by the end
     bool sized;                         // the terminal has said its size
     bool opened;                        // the open has been answered
     uint64_t open_by;                   // ... at the latest then
@@ -1723,7 +1722,7 @@ static void lscr_stop(fshost_t *h, void *self, bool cancel) {
     lscr_t *s = self;
     if (s->dropped && !cancel && !screen_interrupted)
         fshost_say(h, false, "%s: %lu bytes printed while the screen was open were dropped",
-                   lang->name, (unsigned long)s->dropped);
+                   s->lang, (unsigned long)s->dropped);
 }
 
 static void lscr_free(void *self) {
@@ -1786,6 +1785,7 @@ static bool serve_screen_open(shell_t *sh) {
     }
     screen_init(&s->scr, lscr_begin, lscr_render, lscr_cursor, s);
     s->job = JOB_ARG;
+    s->lang = lang->name;
     s->open_by = time_us_64() + SCREEN_SIZE_WAIT_US;
     lscr = s;
     screen_interrupted = false;
@@ -2107,7 +2107,8 @@ static const char *start_job(const script_lang_t *l, shell_t *sh, const char *co
 #endif
     lang = l;
     // Nothing of the last script's, on either side.
-    core1_statics_clear(__core1_lua_start, __core1_lua_end);
+    core1_statics_clear(__core1_script_start, __core1_script_end);
+    core1_statics_clear(l->statics, l->statics_end);
     memset(&script_job, 0, sizeof(script_job));
     script_ans.seq = taken = 0;
     script_out_tail = 0;
@@ -2410,6 +2411,19 @@ bool script_host_stop_user(uint16_t uid) {
     return true;
 }
 
+// The command's forms, and the command has failed. In brackets when it may also be typed alone (a prompt).
+static void host_usage(shell_t *sh, const script_lang_t *l) {
+    const char *open = l->release ? "[" : "", *close = l->release ? "]" : "";
+#if SOS_HAVE_FILES
+    shell_eprintf(sh, "usage: %s " SCRIPT_OPTS_USE " %s<file> [<arg>...] | -b <file> [<arg>...] | %s <code>%s\n",
+                  l->name, open, l->code_opt, close);
+#else
+    shell_eprintf(sh, "usage: %s " SCRIPT_OPTS_USE " %s%s <code>%s  (" SCRIPT_NO_CARD ": no script files)\n",
+                  l->name, open, l->code_opt, close);
+#endif
+    shell_job_failed(sh);
+}
+
 void script_host_command(shell_t *sh, int argc, char **argv, const script_lang_t *l) {
     // The options first, with any form that starts a script (script_opts.h): -p or -s, where its
     // state goes, and -m <size>, its limit for this run (#1137), which any user may pass: the
@@ -2427,6 +2441,10 @@ void script_host_command(shell_t *sh, int argc, char **argv, const script_lang_t
         argv += after - 1;
     }
     const char *opt = argc > 1 ? argv[1] : NULL;
+    if (!opt && !l->release) {                  // a language without a prompt
+        host_usage(sh, l);
+        return;
+    }
     // After a '|' only a script that runs here reads the pipe (sos.stdin): -b and the prompt
     // are refused before they do anything, so an aborted line leaves no side effect.
     if (shell_input_piped(sh) && (!opt || !strcmp(opt, "-b"))) {
@@ -2456,20 +2474,18 @@ void script_host_command(shell_t *sh, int argc, char **argv, const script_lang_t
         }
     } else if (opt) {
 #if !SOS_HAVE_FILES // no script file to run: -e and the prompt stay
-        shell_eprintf(sh, "usage: %s " SCRIPT_OPTS_USE " [%s <code>]  ("
-                          SCRIPT_NO_CARD ": no script files)\n", l->name, l->code_opt);
-        shell_job_failed(sh);
+        host_usage(sh, l);
         return;
 #else
         bg = !strcmp(opt, "-b");
         int at = bg ? 2 : 1;
         file = argc > at ? argv[at] : "";
         if (!*file || *file == '-') {               // (`lua ./-x` runs a file called -x)
-            if (bg)
-                shell_eprintf(sh, "usage: %s " SCRIPT_OPTS_USE " -b <file> [<arg>...]\n", l->name);
-            else
-                shell_eprintf(sh, "usage: %s " SCRIPT_OPTS_USE " [<file> [<arg>...] | -b <file> "
-                              "[<arg>...] | %s <code>]\n", l->name, l->code_opt);
+            if (!bg) {
+                host_usage(sh, l);
+                return;
+            }
+            shell_eprintf(sh, "usage: %s " SCRIPT_OPTS_USE " -b <file> [<arg>...]\n", l->name);
             shell_job_failed(sh);
             return;
         }

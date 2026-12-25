@@ -52,11 +52,19 @@ extern void (*ext4_mem_reclaim)(void);
 // heap's shortage no longer asks for the reclaim first, or each block read would drop the others.
 extern bool ext4_mem_reserve_used;
 
-// Whether the heap itself can give lwext4 `need` bytes more now, its reserve included, as blocks
-// of ext4_mem_big bytes and an eighth in small ones (the journal's records). The budget is not
-// asked. When no one free run holds it all (ext4_mem_raw_room()) the blocks are taken and freed
-// again, so that memory in pieces too small for a block doesn't count.
-bool ext4_mem_heap_room(size_t need);
+// Set while a call may have changed something (fs_ext4.c, decision 33): the budget then refuses
+// nothing, since nothing can be undone. What such calls were measured to take
+// is held before they begin (ext4_mem_hold()).
+extern bool ext4_mem_admitted;
+
+// Takes `need` bytes from the heap and keeps them for lwext4's requests until
+// ext4_mem_hold_end(), so that nothing else can have them meanwhile (core 1 allocates too): as
+// blocks of ext4_mem_big bytes and an eighth, at most 6 KB, in small pieces, from above the
+// heap's reserve first. What is held already counts. False, with what was held before
+// still held, when the heap can't give it. The budget is not asked, and held memory is not in
+// ext4_mem_stats() until lwext4 has it.
+bool ext4_mem_hold(size_t need);
+void ext4_mem_hold_end(void);
 
 void ext4_mem_set_budget(size_t bytes);     // 0: no budget
 void ext4_mem_reset_peak(void);             // peaks to what is held now, counters to 0
@@ -68,7 +76,8 @@ void ext4_mem_stats(ext4_mem_stats_t *out);
 // in SRAM. Small: what small blocks have held at most since boot (small_high), or
 // EXT4_MEM_SMALL_FLOOR if that is more (a fresh boot hasn't written much yet), less what they
 // hold now. Big: the rest of the budget's room. Both 0 without a budget: nothing bounds them.
-// Not a promise: lwext4 can't take more than the budget, but how it splits is history.
+// Not a promise: between the layer's calls lwext4 holds no more than the budget, but how it splits
+// is history. Within one call it may pass it (ext4_mem_admitted), when nothing else runs on core 0.
 // The floor: the Plus 2 W's small blocks peaked at 12 KB through a 600-file tar x and rm -r and a
 // 930-message mail sync (dev-3, 2026-12-17, #1372), with room above that; heavier work (E3 in
 // docs/design/ext4.md §9.2: 22 KB removing a 1 GB file in one call) raises small_high itself.
@@ -98,12 +107,6 @@ size_t ext4_mem_sram_growth(size_t pool_taken);
 // The backend. Without `reserve` a big block leaves the heap's reserve free (heaptag.h's
 // heap_reserve()), or is refused; with it, it may use the reserve.
 void *ext4_mem_raw_alloc(size_t n, bool big, bool reserve);
-// Quick, and only sure when it says yes: `big` bytes of big blocks and `small` bytes of small ones
-// fit in one free run of each pool they would come from.
-bool ext4_mem_raw_room(size_t big, size_t small);
-// ext4_mem_heap_room()'s blocks: as ext4_mem_raw_alloc() with `reserve`, in no figure of the heap's.
-void *ext4_mem_raw_try(size_t n, bool big);
-void ext4_mem_raw_try_done(void *p);
 void ext4_mem_raw_free(void *p);
 
 #endif

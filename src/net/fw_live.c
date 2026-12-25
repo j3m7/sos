@@ -7,8 +7,6 @@
 #include <string.h>
 
 static fw_set_t live, before;               // before: while a trial runs, what it goes back to
-static bool trial;
-static uint64_t trial_us;                   // when it began
 
 fw_set_t fw_live_defaults(void) {
     return (fw_set_t){.open = {[FW_WIFI] = true, [FW_WG] = true},
@@ -39,7 +37,7 @@ void fw_live_put(const fw_set_t *s, settings_network_t *net) {
 }
 
 bool fw_live_load(const settings_network_t *net) {
-    trial = false;
+    net_trial_end(NET_TRIAL_FW);
     live = fw_live_defaults();
     if (net && fw_rules_load(&live, net->rule[0], net->rules * (size_t)FW_RULE_LEN)) {
         bool known = true;
@@ -57,7 +55,7 @@ bool fw_live_load(const settings_network_t *net) {
     return false;
 }
 
-bool fw_live_lets_in(const fw_set_t *s, const fw_who_t *who) {
+bool fw_live_lets_in(const fw_set_t *s, const net_who_t *who) {
     if (who->console)
         return true;
     const fw_packet_t syn = {.interface = who->interface, .protocol = FW_TCP, .from = who->from,
@@ -66,9 +64,9 @@ bool fw_live_lets_in(const fw_set_t *s, const fw_who_t *who) {
     return fw_judge(s, &syn, &rule) == FW_ALLOW;
 }
 
-fw_live_result_t fw_live_change(const fw_set_t *s, const fw_who_t *who, uint64_t now_us,
+fw_live_result_t fw_live_change(const fw_set_t *s, const net_who_t *who, uint64_t now_us,
                                 fw_save_fn save, const char **why) {
-    if (trial)
+    if (net_trial())
         return FW_LIVE_BUSY;
     if (fw_live_lets_in(s, who)) {
         *why = save(s);
@@ -79,36 +77,31 @@ fw_live_result_t fw_live_change(const fw_set_t *s, const fw_who_t *who, uint64_t
     }
     before = live;
     live = *s;
-    trial = true;
-    trial_us = now_us;
+    net_trial_begin(NET_TRIAL_FW, now_us);
     return FW_LIVE_TRIAL;
 }
 
-const char *fw_live_keep(const fw_who_t *who, uint64_t now_us, fw_save_fn save) {
-    if (!fw_live_left(now_us))
-        return "no change is on trial";
-    if (!who->console && who->since_us <= trial_us)
-        return "this session was there before the change: log in again and type it there";
-    const char *why = save(&live);
+const char *fw_live_keep(const net_who_t *who, uint64_t now_us, fw_save_fn save) {
+    const char *why = net_trial_may_keep(NET_TRIAL_FW, who, now_us);
     if (!why)
-        trial = false;
+        why = save(&live);
+    if (!why)
+        net_trial_end(NET_TRIAL_FW);
     return why;
 }
 
 void fw_live_forget(void) {
     live = fw_live_defaults();
-    trial = false;
+    net_trial_end(NET_TRIAL_FW);
 }
 
 uint64_t fw_live_left(uint64_t now_us) {
-    uint64_t gone = now_us - trial_us;
-    return trial && gone < FW_TRIAL_US ? FW_TRIAL_US - gone : 0;
+    return net_trial_left(NET_TRIAL_FW, now_us);
 }
 
 bool fw_live_poll(uint64_t now_us) {
-    if (!trial || fw_live_left(now_us))
+    if (!net_trial_over(NET_TRIAL_FW, now_us))
         return false;
-    trial = false;
     live = before;
     return true;
 }

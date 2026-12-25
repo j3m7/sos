@@ -10,7 +10,8 @@
 // extract_init(). For each entry that is a file or a directory: `entry` filled in, then
 // extract_entry(), and extract_entry_more() for as long as `placing` is set, a piece of work each;
 // if out_open is then set the entry is a file to write: extract_write() for each
-// piece of its data, then extract_file_end(), or extract_file_drop() if the data was bad.
+// piece of its data, then extract_file_end() and again extract_entry_more() while `placing` is set,
+// or extract_file_drop() if the data was bad.
 // extract_skip() says and counts an entry the caller won't extract. At the end, or a stop:
 // extract_end(), extract_summary(), extract_free().
 
@@ -30,6 +31,8 @@
 
 #define EXTRACT_PATH_LEN  256       // a path of up to 255 bytes, and its NUL
 #define EXTRACT_LINE_MAX  (2 * TAR_NAME_MAX + 96)
+// The most directories a path may have, from the card's root on, the target's own included.
+#define EXTRACT_DEPTH_MAX 32
 // Directories dated after the last entry: 16 paths and dates, 264 bytes each (4.2 KB of the job).
 // Past them, a directory is dated as it is made.
 #define EXTRACT_DIR_DATES 16
@@ -45,6 +48,19 @@
 #else
 #define EXTRACT_SEEN_BLOCKS (MEMLIMIT_TAR_PATHS_DEFAULT / EXTRACT_SEEN_BLOCK)
 #endif
+
+// What the next extract_entry_more() does: one change to the card, or one question to it. Each
+// walks a deep path from the root several times, so two in a pass would hold the main loop.
+typedef enum {
+    EXTRACT_PLACE,                  // the directories above the entry, then the entry itself
+    // The file's data is written and its .part closed. Until it has its name, a stop deletes it.
+    EXTRACT_MODE,                   // the .part given its mode
+    EXTRACT_MOVE,                   // the .part to its name, if that is free
+    EXTRACT_LOOK,                   // it wasn't: may what is there be replaced?
+    EXTRACT_REPLACE,                // the .part in place of the file there, in one step
+    EXTRACT_DROP,                   // skipped, and said why: the .part deleted
+    EXTRACT_DIR,                    // a directory past EXTRACT_DIR_DATES: its date, then its mode
+} extract_stage_t;
 
 typedef struct {
     int64_t mtime;
@@ -77,11 +93,13 @@ typedef struct {
     unsigned files, dirs, skipped;
     uint64_t bytes;                 // file data written
     uint64_t wrote;                 // of it, the current file's
-    bool placing;                   // the current entry isn't decided yet: extract_entry_more()
+    bool placing;                   // more is to do for the current entry: extract_entry_more()
+    extract_stage_t stage;          // and what (while `placing`)
     size_t parent_at;               // and where in dest its directories are known to exist up to
     bool out_open;                  // the current entry's .part is open
     bool replace;                   // and it may replace an existing file at its end
     bool said_strip, said_seen;     // "removing leading /" and the hashes' limit said once
+    bool too_deep;                  // an entry was, and is skipped: at its end the command fails
     bool said_dates;                // EXTRACT_DIR_DATES passed, logged once
     bool said_undated;              // an entry with no readable date extracted, said once
     fs_file_t out;                  // the current .part
@@ -100,25 +118,32 @@ typedef struct {
     uint64_t synced_at;
     extract_dir_t dates[EXTRACT_DIR_DATES]; // directories made from an entry, dated at the end
     size_t dates_n, dates_done;     // and how many of them extract_end() has dated
+    extract_dir_t late;             // EXTRACT_DIR's
+    bool dir_mode;                  // the directory being finished has its date, not its mode yet
     char line[EXTRACT_LINE_MAX];    // a message, or the caller's listing line
 } extract_t;
 
 void extract_init(extract_t *x, const char *cmd, const char *force_flag);
 
 // The entry x->entry: decided, and for a file its .part opened (out_open). Anything refused is
-// said and counted. With a directory above it to look up or make it isn't done at once: `placing`
-// stays set, and each extract_entry_more() does one more of them.
+// said and counted. What takes more than one change to the card isn't done at once: `placing` stays
+// set, and each extract_entry_more() does one more (extract_stage_t).
 void extract_entry(shell_t *sh, extract_t *x);
 void extract_entry_more(shell_t *sh, extract_t *x);
 
 // A piece of the open file's data. NULL, or why the run must stop.
 const char *extract_write(extract_t *x, const void *data, size_t n);
 
-// The open file's data is all written: closed, dated and put in place, or skipped, saying why.
+// The open file's data is all written: closed and dated. With `placing` then set, as it is unless
+// the run is over, extract_entry_more() puts it in place, or skips it, saying why.
 void extract_file_end(shell_t *sh, extract_t *x);
 
 // The open file's data is bad: closed and deleted, and the entry skipped, saying why.
 void extract_file_drop(shell_t *sh, extract_t *x, const char *why);
+
+// Why the entry at `path` (no '/' at its start) isn't extracted, or NULL: it has more directories
+// than EXTRACT_DEPTH_MAX, its own counted if it is one.
+const char *extract_too_deep(const char *path, bool dir);
 
 // "<cmd>: <name>: <why>", and the entry counted as skipped.
 void extract_skip(shell_t *sh, extract_t *x, const char *name, const char *why);

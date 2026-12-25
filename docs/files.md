@@ -260,7 +260,7 @@ archives work, long names included. The listing goes through pipes (`tar tf x.tg
 Full rules in `man tar`; design: [docs/design/archives.md](design/archives.md) §6.
 
 - **Names are checked first.** A leading `/` is removed; names with `..`, names over 255
-  bytes, links, devices and FIFOs are skipped
+  bytes, paths over 32 directories deep, links, devices and FIFOs are skipped
   with the reason, and the rest is extracted. A path you may not write (by its owner and
   mode) is skipped with `permission denied`, as for `cp`.
 - **Nothing half-written, nothing replaced silently:** each file is written to `<name>.part`
