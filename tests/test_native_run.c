@@ -23,7 +23,7 @@ static bool answers(native_look_t l, int32_t value) {
 }
 
 TEST(numbers) {
-    static const uint32_t UNKNOWN[] = { 0, 14, 19, 23, 29, 37, 100, 0x7fffffff, 0xffffffff };
+    static const uint32_t UNKNOWN[] = { 0, 15, 19, 23, 29, 37, 100, 0x7fffffff, 0xffffffff };
     for (size_t i = 0; i < sizeof UNKNOWN / sizeof *UNKNOWN; i++)
         CHECK(answers(look(UNKNOWN[i], 1, 0x11202000, 4), -SOS_ENOSYS));
 }
@@ -38,6 +38,7 @@ TEST(asks) {
         { SOS_CALL_OPEN, { D, 0, 0, 0 }, { 0 }, { { D, 0 } }, { 0 } },
         { SOS_CALL_OPEN, { END - 255, 255, 0, 0 }, { 0 }, { { END - 255, 255 } }, { 0 } },
         { SOS_CALL_CLOSE, { 3, 7, 7, 7 }, { 3 }, { { 0 } }, { 0 } },
+        { SOS_CALL_FSYNC, { 3, 7, 7, 7 }, { 3 }, { { 0 } }, { 0 } },
         { SOS_CALL_READ, { 3, D, 100 }, { 3, 100 }, { { 0 } }, { D, 100 } },
         { SOS_CALL_READ, { 0, D, 0xe000 }, { 0, 4096 }, { { 0 } }, { D, 4096 } },
         { SOS_CALL_WRITE, { 3, C, 10 }, { 3 }, { { C, 10 } }, { 0 } },

@@ -27,6 +27,7 @@ enum {
     SOS_CALL_MKDIR = 11,                // path, mode
     SOS_CALL_RMDIR = 12,                // path of an empty directory
     SOS_CALL_CHMOD = 13,                // path, mode
+    SOS_CALL_FSYNC = 14,                // file: what was written to it is on the card at the answer
     // Directories: numbers of their own, from 0.
     SOS_CALL_OPENDIR = 20,              // path: the directory's number
     SOS_CALL_READDIR = 21,              // directory, to, bytes: how many, 0 at the end

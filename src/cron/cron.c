@@ -20,7 +20,9 @@
 #include "shell/words.h"
 
 #define CRON_TAB_MAX (CRON_MAX * (SHELL_LINE_MAX + 48))     // the file's longest
-#define CRON_RETRY_US 10000000u     // a table that couldn't be read is read again this often
+#define CRON_RETRY_US 10000000u     // a table that couldn't be read is read again after this,
+#define CRON_RETRY_TIMES 50u        // or this many times what the try took: a failing card may hold
+                                    // the main loop for some seconds at each
 #define CRON_LOG_PER_SEC 10         // output lines a second, as sos.log's (script_host.c)
 #define CRON_OUT_MAX 120            // a log line of output, after "cron 16: "
 #define MARKER_MAGIC 0xC7A50000u    // scratch 5 while a task runs: this | line hash << 8 | number
@@ -105,7 +107,8 @@ static runner_t *run;
 static struct {
     uint32_t card;                  // the card the table was read from; 0 none
     const char *unread;             // why the table on that card couldn't be read; NULL: read
-    uint64_t unread_us;             //   (retried every CRON_RETRY_US; nothing saved till then)
+    uint64_t unread_us;             //   (retried after retry_us; nothing saved till then)
+    uint64_t retry_us;              // CRON_RETRY_US or more (table_load())
     bool lines_said;                // a load short of memory logged its lines (not each retry)
     bool marker_checked;
     bool marker_latched;            // the register read (and cleared) at the boot's first poll
@@ -297,7 +300,7 @@ static unsigned kept_num(const char *line) {
 }
 
 // A table that can't be read (a card error, no memory) leaves no entries, and is read again
-// every CRON_RETRY_US: until then nothing is saved, or the next save would write the empty
+// after st.retry_us: until then nothing is saved, or the next save would write the empty
 // table over the file (#770). Said in the log once, and when a later read works.
 // `sd adopt` is reading the table to remove the users' entries (cron_switch_all_off()): their
 // lines load for that, where on a card that isn't adopted they are kept unread, so that a user
@@ -317,6 +320,8 @@ static void table_load(void) {
     char *buf = heap_alloc_in(HEAP_SHELL, HEAP_INTERNAL, CRON_TAB_MAX + 1);
     const char *why = "not enough memory";
     int len = buf ? tab_read(buf, CRON_TAB_MAX, &why) : -1;
+    uint64_t took = shell_now_us() - st.unread_us;
+    st.retry_us = took * CRON_RETRY_TIMES > CRON_RETRY_US ? took * CRON_RETRY_TIMES : CRON_RETRY_US;
     if (len < 0) {
         if (buf)
             heap_release(HEAP_SHELL, buf);
@@ -325,7 +330,7 @@ static void table_load(void) {
         if (!retry)
             log_msg(SOS_LOG_DAEMON | SOS_LOG_WARNING, "cron: /var/conf/cron.tab: %s; no entries "
                     "until it can be read (tried again every %u s; nothing is saved till then)",
-                    why, (unsigned)(CRON_RETRY_US / 1000000u));
+                    why, (unsigned)(st.retry_us / 1000000u));
         st.unread = why;
         return;
     }
@@ -387,7 +392,7 @@ static void table_load(void) {
     }
     // A good entry short of memory would not run till the next load, and the lines not loaded
     // that can't be kept would be dropped by the next save: either way the table counts as
-    // unread, read again every CRON_RETRY_US with nothing saved till then (#889). Its entries go
+    // unread, read again after st.retry_us with nothing saved till then (#889). Its entries go
     // too, as for a table not read at all, freeing memory for the next try. So the kept lines
     // are only ever lines that are bad in themselves.
     const char *partial = short_of_memory ? "not enough memory for its entries" : NULL;
@@ -402,7 +407,7 @@ static void table_load(void) {
         if (!retry)
             log_msg(SOS_LOG_DAEMON | SOS_LOG_WARNING, "cron: /var/conf/cron.tab: %s; no entries "
                     "until it can be read (tried again every %u s; nothing is saved till then)",
-                    partial, (unsigned)(CRON_RETRY_US / 1000000u));
+                    partial, (unsigned)(st.retry_us / 1000000u));
         return;
     }
     if (kept) {
@@ -1011,7 +1016,7 @@ static void check_marker(void) {
 // retry, the task's limit, a Lua task's stop grace. A Lua task's end wakes the loop (core 1).
 static void poll_due(void) {
     if (st.unread)
-        loop_due(st.unread_us + CRON_RETRY_US);
+        loop_due(st.unread_us + st.retry_us);
     if (!run)
         return;
     loop_due(run->start_us + (uint64_t)run->limit * 60u * 1000000u);
@@ -1023,7 +1028,7 @@ void cron_poll(void) {
     latch_marker();
     uint32_t card = cron_port_card();
     if (card && (card != st.card ||
-                 (st.unread && shell_now_us() - st.unread_us >= CRON_RETRY_US))) {
+                 (st.unread && shell_now_us() - st.unread_us >= st.retry_us))) {
         if (card != st.card)
             st.unread = NULL;       // another card: said again if it can't be read either
         st.card = card;
@@ -1261,7 +1266,7 @@ static void list(shell_t *sh) {
     if (st.unread)
         shell_eprintf(sh, "cron: /var/conf/cron.tab couldn't be read (%s): no entries until it "
                           "can be (tried again every %u s), and no changes\n",
-                      st.unread, (unsigned)(CRON_RETRY_US / 1000000u));
+                      st.unread, (unsigned)(st.retry_us / 1000000u));
     else if (!any)
         shell_eprintf(sh, "cron: no entries ('cron add' adds one; 'man cron')\n");
 }

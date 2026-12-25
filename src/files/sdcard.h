@@ -86,6 +86,14 @@ int sdcard_detect_gpio(void);
 // after `sd unmount`: a card put in is asked for). A pin read and a comparison when nothing changed.
 void sdcard_poll(void);
 
+// The top of a main-loop pass, after its wdog_feed(): from here the card's failed waits in this
+// pass, whoever makes them, end before the watchdog would (CARD_PASS_MS).
+void sdcard_pass_begin(void);
+// Has a failing card kept this pass waiting already? Then the work of SOS's own that can wait (the
+// log files, the file system's in the background) is for the next pass, with its whole time, and
+// the loop doesn't sleep before it.
+bool sdcard_put_off(void);
+
 
 // When the last mount attempt ended (time since boot, us; 0: none yet), whoever asked and
 // however it ended: the log writer's quiet retry waits a minute after it (core/logfile.h).
