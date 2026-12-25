@@ -587,6 +587,20 @@ TEST(damage_and_a_cut_fail_the_request) {
     answer(OK_GZIP, bad, gz.len, 100);
     expect_damaged("a wrong checksum", "the compressed answer is damaged: ");
 
+    script_reset();                             // the same: what came before the failure is the page,
+    answer(OK_GZIP, bad, gz.len, 100);          // all of it and unchanged (the checksum is the last word)
+    {
+        http_req_t *r = start(true, 0);
+        http_state_t end;
+        buf_t got = read_all(r, 65536, SIZE_MAX, &end);
+        CHECK(end == HTTP_FAILED && strstr(http_error(r), "the compressed answer is damaged: ") != NULL);
+        CHECK(same(got, page.p, page.len));
+        http_close(r);
+        free(got.p);
+        CHECK_EQ(heap_tag_used(HEAP_ZLIB), 0);
+        CHECK_EQ(heap_tag_used(HEAP_HTTP), 0);
+    }
+
     script_reset();                             // half of it, as a whole body
     answer(OK_GZIP, gz.p, gz.len / 2, 0);
     expect_damaged("half the data", "the compressed answer is damaged: ");
