@@ -583,6 +583,14 @@ encryption layer, the fault hook and the counters.
 - **Where:** an allocation of a block's size or more is `HEAP_BULK` (PSRAM on the Plus 2 W,
   SRAM on the Pico 2 W); smaller ones are `HEAP_FAST`. Block-sized allocations are the cache's
   data and the journal's and directory code's temporaries: none holds a key.
+- **The cache's records** (`struct ext4_buf`, 88 bytes for each block in the cache) have one block
+  in SRAM, taken at mount with a slot for each block of the threshold
+  (`ext4_mem_records()`): 5,640 bytes on the Plus 2 W, 712 on the Pico 2 W. One at a time they
+  ended up all over SRAM under load and stayed, and the largest free piece fell to 110,000 bytes
+  after a short load with six SSH sessions (2026-12-24). With every slot in use a record is an
+  allocation of its own, as before: a transaction on the Pico 2 W can hold more than 8 (21 at
+  most in `test_fs_ext4`). The budget counts a record the same wherever it is.
+  `sd info` shows the slots in use and how many records went elsewhere.
 - **Plaintext of an encrypted card in PSRAM** is already accepted (psram.md §10.1).
 - **Per board.** The cache threshold, the hook's budget and the removal step live in RAM
   only, so each board has its own defaults, as `core/memlimit.h` holds limits today. lwext4

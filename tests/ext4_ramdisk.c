@@ -32,11 +32,15 @@ static size_t heap_left(void)
     return ramdisk_heap > ramdisk_heap_used ? ramdisk_heap - ramdisk_heap_used : 0;
 }
 
+size_t ramdisk_refuse;
+
 bool ramdisk_heap_closes;
 static bool ramdisk_heap_closed;
 
 void *ext4_mem_raw_alloc(size_t n, bool big, bool reserve)
 {
+    if (ramdisk_refuse && n == ramdisk_refuse)
+        return NULL;
     // A failure on request lasts through the allocator's own tries, the last from the reserve.
     static bool failing;
     if (!failing)
