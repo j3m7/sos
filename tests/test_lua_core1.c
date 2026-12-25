@@ -77,6 +77,12 @@ static const struct {
     {"write", {.code = TRY "try(1, sos.write, 'a', 'text') try(2, sos.write, '/w/b', '') "
                            "try(3, sos.write, 'c', ('0123456789'):rep(900)) try(4, sos.append, 'a', 'more') "
                            "try(5, sos.append, 'a', ('ab'):rep(3000)) try(6, sos.write, 'a')"}},
+    {"open", {.code = TRY "try(1, io.open, 'none') try(2, function() local f <close> = io.open('small') "
+                          "for l in f:lines() do print(l) end print(f:seek('set', 4), f:read('a')) end) "
+                          "try(3, function() local f = io.open('/w/b', 'w') f:write('a', 5, ('xy'):rep(3000)) "
+                          "print(f:seek()) return f:close() end) "
+                          "try(4, function() local f = io.open('big', 'r+') print(#f:read(5000)) f:write('z') end) "
+                          "io.open('c', 'a'):write('left open')"}},
     {"rename", {.code = TRY "try(1, sos.rename, 'a', 'b') try(2, sos.rename, 'a', '/x/b', true) "
                             "try(3, sos.rename, 'a', ('p'):rep(260))"}},
     {"copy", {.code = TRY "try(1, sos.copy, 'small', 'b') try(2, sos.copy, 'empty', 'b') try(3, sos.copy, 'big', 'b') "

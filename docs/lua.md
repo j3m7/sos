@@ -322,14 +322,47 @@ stopped. What a script writes is its user's (`ls -l`).
 | `sos.la.lu`, `.solve`, `.sub`, `.comb`, `.gather`, `.gdot`, `.mv`, `.getcol`, `.setcol`, `.floats` | dense linear algebra on tables of numbers or single-precision vectors, in C (see [Linear algebra](#linear-algebra)) |
 | `sos.dmesg([cursor])` | the system log's entries, and a cursor to read only newer ones next time (see [The log](#the-log)); allowed only to a script started by root's schedule or the boot, as `sos.reboot` |
 
-Failures return `nil` and a message. There's no `io`, `os` or `debug`: scripts reach the system
-only through `sos`. For files that means `sos.read` with an offset and `sos.lines` instead of
-`io.open`: no handle stays open from one call to the next, and nothing is written in place
-([#698](https://github.com/j3m7/sos/issues/698) has the reasons). `__gc` metamethods aren't supported (`setmetatable` refuses them; use a
-`<close>` variable). Code loads as Lua source only, never as precompiled bytecode (Lua doesn't
+Failures return `nil` and a message. There's no `os` or `debug`, and `io` has only `io.open` (see
+[Open files](#open-files)): scripts reach the system only through `sos` and that. `__gc`
+metamethods aren't supported (`setmetatable` refuses them; use a `<close>` variable). Code loads as Lua source only, never as precompiled bytecode (Lua doesn't
 check bytecode, so a crafted chunk could reach memory outside the script): `load` takes text
 only (a mode other than `"t"` gets `nil` and a message, and so does a binary chunk), and
 `string.dump` isn't there. `dofile` and `loadfile` aren't either: use `load(sos.read(path))`.
+
+## Open files
+
+`io.open(path [, mode])` opens a file and keeps it open, as Lua's own does. The modes are `r`, `w`, `a`, `r+`,
+`w+` and `a+`, with or without a `b`. A failure returns `nil`, a message and an error number (2: no such file,
+13: no permission, 16: in use, 24: too many open files, 28: card full).
+
+```lua
+local f <close> = assert(io.open("/home/ann/log.txt", "a"))
+for i = 1, 1000 do f:write(sos.date(), " ", i, "\n") end
+```
+
+| Method | What it does |
+|---|---|
+| `f:read(...)` | `"l"` a line (the default), `"L"` with its newline, `"a"` the rest, or a number of bytes. There is no `"n"`: use `tonumber()` on a line |
+| `f:lines(...)` | an iterator with the same formats |
+| `f:write(...)` | strings and numbers; returns `f` |
+| `f:seek([whence [, offset]])` | `"set"`, `"cur"` or `"end"`; returns the place |
+| `f:flush()` | what is in the buffer goes to the file |
+| `f:close()` | the same, and closes it; `nil` and why if that fails |
+
+- **Which to use.** `sos.read` and `sos.write` for a whole file or a line now and then: nothing stays open.
+  `io.open` for many small writes and for going through a file line by line, and to change part of a file.
+  500 short lines appended take 0.2 s with one open file and 2.5 to 2.8 s with `sos.append`; 100 small files read
+  whole take 0.4 s with `sos.read` and 0.7 s with `io.open`.
+- **A file is somebody's while it is open.** Others may read what you read, but nobody else can open a file you
+  are writing, not even your own script a second time, and `sos.read` or `sos.remove` on it says it is in use.
+  Six can be open at once.
+- **Close it, or use `<close>`.** A file whose variable is gone stays open until the collector finds it and the
+  script calls `io.open()` again, or until the script ends. What it held is written then; if that fails, the script
+  fails. An `io.open()` refused as in use or for too many files makes the collector look first.
+- **Each open file takes 1 KB of the script's memory** for its buffer. Small writes gather there: after Ctrl-C,
+  what wasn't flushed is lost. `f:flush()` gives it to the file, as `sos.append` does; neither waits until it is on
+  the card, which takes about a second more, so a power cut may lose the last of it.
+- `"w"` empties the file at once. To replace a file others read, write a new one and `sos.rename()` it over.
 
 ## Asking a question
 

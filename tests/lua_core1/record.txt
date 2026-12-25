@@ -102,6 +102,14 @@ write empty 8 4f3c5ed3e3e45595
 write garbled 8 55f656a03dff1b91
 write stop 8 6c26e8a2b325164b
 write stop-fails 8 e46d411ad897c533
+open nothing 1 14a248cb1b1f3436
+open fails 22 e86814a22d097ae5
+open not-found 22 054639fda23824f5
+open removed 22 917d4af9465bbad2
+open empty 22 52300fee6565fc8c
+open garbled 22 88427fbc45bd9fc0
+open stop 22 4cbb8dd51c6dd749
+open stop-fails 22 a4368da83e7a48df
 rename nothing 1 eb1c3ff406764fca
 rename fails 2 da41e4ac3068298d
 rename not-found 2 50764aac954b5f57
