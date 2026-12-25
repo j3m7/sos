@@ -190,8 +190,9 @@ for Python's. What a script sees, and when:
 It takes 4 bytes of SRAM (the count held) on both boards. How the file is made and put in
 place, and what a failure removes, is as it was.
 
-**With it** (dev-3, d10902c9, the same page, three runs each, every file's SHA-256 the same,
-no card errors):
+**With it** (dev-3, d10902c9, the same page, three runs of each `sos.http.download` and one
+`fetch`, every file's SHA-256 the same, no card errors; "before" is the images with counters
+above):
 
 | | Before | With whole pieces |
 |---|---|---|
@@ -200,7 +201,8 @@ no card errors):
 | `fetch` to the card | 3.0 to 3.6 s | 3.1 s |
 
 A compressed download now takes about half of what it did, and about half of a plain one by
-a script. The plain download is where it was, as expected: its pieces were whole already.
+a script. The plain download is where it was, as expected: its pieces were nearly all whole
+already.
 
 Left as they are:
 
