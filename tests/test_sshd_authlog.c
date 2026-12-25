@@ -23,6 +23,9 @@
 
 #include <stdarg.h>
 
+#include "core/log.h"
+#include "ssh/ssh_login.h"
+
 #include "test.h"
 
 size_t stackmon_room(void) {           // core/stackmon.h: room enough for everything
@@ -151,7 +154,7 @@ TEST(the_application_can_refuse_a_verified_login) {
     verified_refuses = true;
     CHECK(user_auth_result_cb(WOLFSSH_USERAUTH_SUCCESS, &req, &sess) != WS_SUCCESS);
     CHECK_EQ(verified_calls, 1);
-    CHECK(strstr(logged, "SSH publickey refused for alice (SHA256:") != NULL);
+    CHECK(strstr(logged, "SSH publickey refused for alice from 192.168.1.95 (session 1): ") != NULL);
     CHECK(strstr(logged, "not listed for that user") != NULL);
     CHECK(strstr(logged, "accepted") == NULL);
     CHECK_EQ(lines, 1);
@@ -166,8 +169,8 @@ TEST(a_refusal_says_the_applications_reason) {
     verified_refuses = true;
     refused_why = "the last session is kept for root";
     int told = user_auth_result_cb(WOLFSSH_USERAUTH_SUCCESS, &req, &sess);
-    CHECK(strstr(logged, "SSH publickey refused for alice (SHA256:") != NULL);
-    CHECK(strstr(logged, "from 192.168.1.95 (session 1): the last session is kept for root") != NULL);
+    CHECK(strstr(logged, "SSH publickey refused for alice from 192.168.1.95 (session 1): ") != NULL);
+    CHECK(strstr(logged, "(session 1): the last session is kept for root (SHA256:") != NULL);
     CHECK(strstr(logged, "no such user") == NULL);
     CHECK(strstr(logged, "not listed") == NULL);
     CHECK_EQ(lines, 1);
@@ -178,6 +181,27 @@ TEST(a_refusal_says_the_applications_reason) {
     CHECK_EQ(user_auth_result_cb(WOLFSSH_USERAUTH_SUCCESS, &req, &sess), told);  // wolfSSH: the same
     CHECK(strstr(logged, "no such user, or the key is not listed for that user") != NULL);
     CHECK(strstr(logged, "kept for root") == NULL);
+}
+
+// The log cuts a line at LOG_LINE_MAX, the time and "sshd: " before it included: the reason is whole
+// with the longest user name, address and reason there are (ssh_login.c's), the key's hash or not.
+TEST(a_refusals_reason_is_not_cut_off) {
+    setup(trusted_key, sizeof(trusted_key));
+    verified_refuses = true;
+    refused_why = ssh_admit_why(SSH_ADMIT_NO_CRED);
+    for (int a = SSH_ADMIT_OK; a <= SSH_ADMIT_NO_CRED; a++)
+        CHECK(strlen(ssh_admit_why((ssh_admit_t)a)) <= strlen(refused_why));
+    char name[CONFIG_USER_NAME_MAX + 1];
+    memset(name, 'n', sizeof(name));
+    req.username = (const byte *)name;
+    req.usernameSz = CONFIG_USER_NAME_MAX;
+    sess.remote_ip.addr = 0xfefefefe;           // 254.254.254.254
+    CHECK(user_auth_result_cb(WOLFSSH_USERAUTH_SUCCESS, &req, &sess) != WS_SUCCESS);
+    const char *why = strstr(logged, refused_why);
+    CHECK(why != NULL);
+    if (why)
+        CHECK((size_t)(why - logged) + strlen(refused_why) + strlen("[1234567.890] sshd: ") <
+              LOG_LINE_MAX);
 }
 
 TEST(the_verified_check_is_made_on_the_verified_request) {
@@ -267,6 +291,7 @@ int main(void) {
     RUN(a_failed_signature_asks_nothing_and_records_nothing);
     RUN(the_application_can_refuse_a_verified_login);
     RUN(a_refusal_says_the_applications_reason);
+    RUN(a_refusals_reason_is_not_cut_off);
     RUN(the_verified_check_is_made_on_the_verified_request);
     RUN(no_verified_callback_fails_every_login);
     RUN(a_key_too_long_for_the_record_fails_the_login);

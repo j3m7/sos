@@ -1442,9 +1442,10 @@ static int user_auth_result_cb(byte result, WS_UserAuthData *auth_data, void *ct
 					"no such user, or the key is not listed for that user";
 		}
 		if (refused) {
+			/* The key last: the log cuts a long line, and the reason must be in it. */
 			LOG_MSG(LOG_AUTH | LOG_NOLOGIN | LOG_NOTICE, "SSH publickey refused for %s"
-				" (SHA256:%s) from %s (session %u): %s",
-				name, hash, ip, ss->index + 1, refused);
+				" from %s (session %u): %s (SHA256:%s)",
+				name, ip, ss->index + 1, refused, hash);
 			ret = WS_USER_AUTH_E;
 		} else if (result == WOLFSSH_USERAUTH_SUCCESS) {
 			LOG_MSG(LOG_AUTH | LOG_NOTICE, "SSH accepted publickey for %s"
