@@ -801,6 +801,18 @@ TEST(a_cut_input_writes_nothing_more) {
     CHECK(!card_has("/f") && !card_has("/f.part"));
     CHECK(card_has("/f.gz"));
     check_released();
+
+    // And after a good file in the same command: each file's end is judged for itself.
+    setup();
+    card_put("/a.gz", "text.txt.gz");
+    card_put("/f.gz", "truncated.gz");
+    run("gunzip a.gz f.gz");
+    CHECK(card_is("/a", "text.txt") && !card_has("/a.gz"));
+    CHECK_EQ(said("gunzip: "), 1);
+    CHECK_HAS("gunzip: f.gz: ");
+    CHECK(!card_has("/f") && !card_has("/f.part"));
+    CHECK(card_has("/f.gz"));
+    check_released();
 }
 
 TEST(gzip_levels_and_k) {
