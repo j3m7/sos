@@ -1,0 +1,344 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Julio Martinez
+"""run.py <SOS checkout> <directory> <program> [arguments]: a program for SOS on the PC, in an emulated
+Cortex-M33 (Python's `unicorn` package), loaded by the firmware's own loader. Its files are those of
+<directory>, which is its "/" and where it starts. For trying the C library, not the box: the emulator
+checks no memory protection, and calls the firmware refuses may work here. With MEM_SHOW set it says at the end
+how much memory was touched.
+With KEYS set there is a full screen of 24 x 80, and time passes only while the program waits. KEYS is what is typed, words with
+a space between: a character, `space`, `left` and the like, `.500` for 500 ms without a key, `left*3` for three. At its end
+Ctrl-C comes. NO_TIME: the calendar isn't set. The last frame is printed when the screen closes, with a letter for each colour."""
+import ctypes as C
+import os
+import struct
+import subprocess
+import sys
+import tempfile
+import time
+
+from unicorn import UC_ARCH_ARM, UC_HOOK_BLOCK, UC_HOOK_INTR, UC_MODE_MCLASS, UC_MODE_THUMB, Uc, UcError
+from unicorn import arm_const as A
+
+BASE, SIZE = 0x11000000, int(os.environ.get("MEM", 1 << 20))     # MEM: the arena in bytes, as native -m
+O_KNOWN = 0o3 | 0o100 | 0o200 | 0o1000 | 0o2000
+
+
+class Span(C.Structure):
+    _fields_ = [("base", C.c_uint32), ("end", C.c_uint32)]
+
+
+SHIM = r"""
+#include <stdio.h>
+#include <string.h>
+#include "native/load.h"
+// The arena's image, and what the start needs: entry, table, heap, stack_low, stack_top. NULL, or why not.
+const char *shim(const uint8_t *file, uint32_t len, uint8_t *arena, uint32_t at, uint32_t size, uint32_t args,
+                 uint32_t out[6]) {
+    const char *why = "short";
+    if (len < LOAD_HEAD) return why;
+    uint32_t arch = load_arch_at(file, len, &why);
+    if (!arch) return why;
+    load_t l;
+    why = load_layout(&l, file, file + arch, len, (core1_span_t){ at, at + size }, 512, args);
+    if (why) return why;
+    memset(arena, 0, size);
+    for (int i = 0; i < LOAD_PIECES; i++)
+        memcpy(arena + (l.piece[i].to - at), file + l.piece[i].from, l.piece[i].len);
+    load_fix_t f = load_fixes(&l, arena);
+    if (load_fix(&f)) return "damaged";
+    uint32_t v[6] = { l.entry, l.table_at, l.heap, l.stack_low, l.stack_top, l.mem.data.start };
+    memcpy(out, v, sizeof v);
+    return NULL;
+}
+"""
+
+
+def loader(sos):
+    d = tempfile.mkdtemp()
+    with open(f"{d}/shim.c", "w") as f:
+        f.write(SHIM)
+    src = [f"{sos}/src/{x}" for x in ("native/load.c", "native/load_fix.c", "native/box_check.c", "core/core1_regions.c")]
+    subprocess.run(["gcc", "-std=gnu11", "-w", "-shared", "-fPIC", f"-I{sos}/src", f"{d}/shim.c",
+                    *[s for s in src if os.path.exists(s)], "-o", f"{d}/shim.so"], check=True)
+    lib = C.CDLL(f"{d}/shim.so")
+    lib.shim.restype = C.c_char_p
+    return lib
+
+
+class Program:
+    def __init__(self, sos, root, argv):
+        self.root, self.files, self.dirs, self.status = os.path.realpath(root), {}, {}, None
+        self.calls = self.most = 0
+        with open(argv[0], "rb") as f:
+            image = f.read()
+        strings = [os.path.basename(argv[0])] + argv[1:]
+        env = ["USER=ann", "HOME=/"]
+        block = b"".join(s.encode() + b"\0" for s in strings + env)
+        words = len(strings) + len(env) + 2
+        args = (4 * words + len(block) + 7) & ~7
+        arena, out = (C.c_uint8 * SIZE)(), (C.c_uint32 * 6)()
+        why = loader(sos).shim(image, len(image), arena, C.c_uint32(BASE), SIZE, args, out)
+        if why:
+            sys.exit(f"refused: {why.decode()}")
+        entry, table, self.heap, self.low, self.top, self.data = out
+        top = self.top
+        uc = self.uc = Uc(UC_ARCH_ARM, UC_MODE_THUMB | UC_MODE_MCLASS)
+        uc.ctl_set_cpu_model(A.UC_CPU_ARM_CORTEX_M33)
+        uc.mem_map(BASE, SIZE)
+        uc.mem_write(BASE, bytes(arena))
+        at, table_words = top + 4 * words, []
+        for group in (strings, env):
+            for s in group:
+                table_words.append(at)
+                at += len(s.encode()) + 1
+            table_words.append(0)
+        uc.mem_write(top, struct.pack(f"<{words}I", *table_words) + block)
+        uc.reg_write(A.UC_ARM_REG_CPACR if hasattr(A, "UC_ARM_REG_CPACR") else A.UC_ARM_REG_FPEXC, 0xF << 20)
+        for reg, value in ((A.UC_ARM_REG_R0, len(strings)), (A.UC_ARM_REG_R1, top),
+                           (A.UC_ARM_REG_R2, top + 4 * (len(strings) + 1)), (A.UC_ARM_REG_R9, table),
+                           (A.UC_ARM_REG_SP, top), (A.UC_ARM_REG_LR, 0xFFFFFFFF)):
+            uc.reg_write(reg, value)
+        uc.hook_add(UC_HOOK_INTR, self.trap)
+        self.code = 0
+        if os.environ.get("COUNT"):         # bytes of code run: about 3 an instruction. Slow.
+            uc.hook_add(UC_HOOK_BLOCK, self.count)
+        self.entry = entry
+        keys = os.environ.get("KEYS")
+        self.keys = None if keys is None else [w for k in keys.split() for w in self.repeat(k)]
+        self.rows, self.clock, self.frames = None, 1_000_000_000_000_000, 0
+
+    NAMED = {"space": 32, "enter": 13, "up": 0x100, "down": 0x101, "right": 0x102, "left": 0x103}
+
+    @staticmethod
+    def repeat(word):
+        key, star, n = word.rpartition("*")
+        return [key] * int(n) if star and key else [word]
+
+    # Whether the program may hand over these bytes; for an answer, not in its code.
+    def inside(self, at, n, answer):
+        return (self.data if answer else BASE) <= at and at + n <= BASE + SIZE
+
+    def screen(self, n, a):
+        if n in (37, 38, 39) and not self.inside(a[0], min(a[1], 4) if n == 37 else a[1], n != 38):
+            return -14
+        if n == 37 and (a[1] < 4 or self.rows is not None):
+            return -22 if a[1] < 4 else -16
+        if n == 37:
+            self.rows = {}
+            return self.put(a[0], struct.pack("<HH", 24, 80)) * 0
+        if n == 40 and self.rows is None:
+            return 0
+        if self.rows is None:
+            return -22
+        if n == 40:
+            for r in range(max(self.rows, default=-1) + 1):
+                print(self.text(self.rows.get(r, b"")).rstrip())
+            print(f"({self.frames} frames)", flush=True)
+            self.rows = None
+            return 0
+        if n == 38:
+            d, at = bytes(self.uc.mem_read(a[0], a[1])), 5
+            if not 5 <= len(d) <= 4096 or d[0] & ~3:
+                return -22
+            while at < len(d):
+                r, size = struct.unpack_from("<HH", d, at)
+                if at + 4 + size > len(d):
+                    return -22
+                self.rows[r] = d[at + 4:at + 4 + size]
+                at += 4 + size
+            self.frames += d[0] & 1
+            return 0
+        if a[1] < 8:
+            return -22
+        ms, size = a[2], struct.pack("<HH", 24, 80)
+        if not self.keys:
+            print("^C")
+            self.status = 130
+            return self.uc.emu_stop() or 0
+        k = self.keys[0]
+        if len(k) > 1 and k[0] == ".":      # no key for so long
+            left = int(k[1:])
+            if left > ms:
+                self.keys[0] = f".{left - ms}"
+                self.clock += ms * 1000
+                return self.put(a[0], size) * 0
+            self.clock += left * 1000
+            self.keys.pop(0)
+            return self.screen(n, [a[0], a[1], 0xFFFFFFFF if ms == 0xFFFFFFFF else ms - left])
+        if ms == 0:
+            return self.put(a[0], size) * 0
+        self.keys.pop(0)
+        self.put(a[0], size + struct.pack("<I", self.NAMED.get(k) or ord(k)))
+        return 1
+
+    @staticmethod
+    def text(row):
+        out, at, back = "", 0, 0
+        while at < len(row):
+            if row[at] == 0:
+                back = row[at + 2] & 15
+                at += 3
+            else:
+                out += " krgybmcw"[back] if back and row[at] == 32 else chr(row[at])
+                at += 1
+        return out
+
+    def run(self):
+        try:
+            self.uc.emu_start(self.entry | 1, 0xFFFFFFFE)
+        except UcError as e:
+            sys.stdout.flush()
+            sys.exit(f"{e} at {self.uc.reg_read(A.UC_ARM_REG_PC) - BASE:#x} of the arena")
+        sys.stdout.flush()
+        if os.environ.get("MEM_SHOW"):
+            self.show()
+        return self.status
+
+    def count(self, uc, at, size, data):
+        self.code += size
+
+    # What isn't zero any more: the highest byte of the heap, the lowest of the stack.
+    def show(self):
+        room = bytes(self.uc.mem_read(self.heap, self.low - self.heap)).rstrip(b"\0")
+        stack = bytes(self.uc.mem_read(self.low, self.top - self.low)).lstrip(b"\0")
+        print(f"memory: program {self.heap - BASE}, heap {len(room)}, stack {len(stack)} of {self.top - self.low}, "
+              f"files open at once {self.most}, calls {self.calls}"
+              + (f", {self.code / 1e6:.1f} MB of code run" if self.code else ""), file=sys.stderr)
+
+    def trap(self, uc, number, _):
+        if number != 2:                 # not a call: a fault
+            print(f"exception {number} at {uc.reg_read(A.UC_ARM_REG_PC) - BASE:#x} of the arena", file=sys.stderr)
+            self.status = 139
+            return uc.emu_stop()
+        a = [uc.reg_read(r) for r in (A.UC_ARM_REG_R0, A.UC_ARM_REG_R1, A.UC_ARM_REG_R2, A.UC_ARM_REG_R3)]
+        self.calls += 1
+        try:
+            r = self.serve(uc.reg_read(A.UC_ARM_REG_R12), a)
+        except OSError as e:
+            r = -e.errno
+        uc.reg_write(A.UC_ARM_REG_R0, r & 0xFFFFFFFF)
+
+    def path(self, at, n):
+        p = os.path.normpath("/" + bytes(self.uc.mem_read(at, n)).decode())
+        return self.root + p
+
+    def put(self, at, data):
+        self.uc.mem_write(at, data)
+        return len(data)
+
+    def fd(self, n):
+        if n not in self.files:
+            raise OSError(9, "")
+        return self.files[n]
+
+    def stat(self, s, at):
+        self.put(at, struct.pack("<IIQqIIII", 40, s.st_mode, s.st_size, int(s.st_mtime), s.st_ino & 0xFFFFFFFF, 0,
+                                 s.st_uid, s.st_gid))
+        return 0
+
+    def serve(self, n, a):
+        put, path = self.put, self.path
+        signed = lambda v: v - (1 << 32) if v >> 31 else v
+        if n == 30 or n == self.EXIT:
+            self.status = a[0] & 255
+            self.uc.emu_stop()
+            return 0
+        if n == 1:
+            if a[2] & ~O_KNOWN:
+                return -22
+            fd = os.open(path(a[0], a[1]), a[2], a[3])
+            m = next((i for i in range(3, 9) if i not in self.files), None)      # 6 files, as the firmware
+            if m is None:
+                os.close(fd)
+                return -24
+            self.files[m] = fd
+            self.most = max(self.most, len(self.files))
+            return m
+        if n == 2:
+            os.close(self.fd(a[0]))
+            del self.files[a[0]]
+            return 0
+        if n == 3 and a[0] == 0 and self.rows is not None:
+            return -16
+        if n == 3:
+            sys.stdout.flush()
+            return put(a[1], os.read(0 if a[0] == 0 else self.fd(a[0]), min(a[2], 4096)))
+        if n == 4:
+            data = bytes(self.uc.mem_read(a[1], min(a[2], 4096)))
+            if a[0] in (1, 2):
+                (sys.stdout if a[0] == 1 else sys.stderr).buffer.write(data)
+                return len(data)
+            return os.write(self.fd(a[0]), data)
+        if n == 5:
+            at = struct.unpack("<q", self.uc.mem_read(a[1], 8))[0]
+            put(a[1], struct.pack("<q", os.lseek(self.fd(a[0]), at, a[2])))
+            return 0
+        if n == 7:
+            return self.stat(os.stat(path(a[0], a[1])), a[2])
+        if n == 6:
+            return self.stat(os.fstat(self.fd(a[0])), a[1])
+        if n == 14:
+            os.fsync(self.fd(a[0]))
+            return 0
+        if n == 8:
+            os.stat(path(a[0], a[1]))
+            return 0 if os.access(path(a[0], a[1]), a[2]) else -13
+        if n in (9, 11, 12, 13):
+            {9: os.unlink, 11: lambda p: os.mkdir(p, a[2]), 12: os.rmdir, 13: lambda p: os.chmod(p, a[2])}[n](path(a[0], a[1]))
+            return 0
+        if n == 10:
+            os.rename(path(a[0], a[1]), path(a[2], a[3]))
+            return 0
+        if n == 20:
+            m = next(i for i in range(2) if i not in self.dirs)
+            self.dirs[m] = sorted(os.scandir(path(a[0], a[1])), key=lambda e: e.name)
+            return m
+        if n == 21:
+            left, out = self.dirs[a[0]], b""
+            while left:
+                name = left[0].name.encode() + b"\0"
+                size = (4 + len(name) + 3) & ~3
+                if len(out) + size > a[2]:
+                    break
+                out += struct.pack("<HBB", size, 4, 4 if left[0].is_dir() else 8) + name.ljust(size - 4, b"\0")
+                left.pop(0)
+            return put(a[1], out)
+        if n == 22:
+            del self.dirs[a[0]]
+            return 0
+        if n == 31:
+            return int(a[0] < 3 and os.isatty(a[0]))
+        if n == 32:
+            return put(a[0], b"/\0") if a[1] >= 2 else -34
+        if self.keys is not None:
+            if 37 <= n <= 40:
+                return self.screen(n, a)
+            if n == 33 and os.environ.get("NO_TIME"):
+                return -11
+            if n in (33, 34):
+                return put(a[0], struct.pack("<q", self.clock)) * 0
+            if n == 35:
+                self.clock += a[1] << 32 | a[0]
+                return 0
+        if n == 33:
+            put(a[0], struct.pack("<q", time.time_ns() // 1000))
+            return 0
+        if n == 34:
+            put(a[0], struct.pack("<q", time.monotonic_ns() // 1000))
+            return 0
+        if n == 35:
+            time.sleep((a[1] << 32 | a[0]) / 1e6)
+            return 0
+        if n == 36:
+            put(a[0], struct.pack("<II", self.heap, self.low))
+            return 0
+        return -38
+
+    EXIT = 30
+
+
+if __name__ == "__main__":
+    if len(sys.argv) < 4:
+        sys.exit(__doc__)
+    sys.exit(Program(sys.argv[1], sys.argv[2], sys.argv[3:]).run())

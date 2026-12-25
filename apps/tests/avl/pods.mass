@@ -1,0 +1,9 @@
+# Another unit system than SI, and a pound force from it
+Lunit = 0.5 ft
+Munit = 1.0 slug
+Tunit = 1.0 s
+g = 32.17
+rho = 0.0023769
+ 3.0  0.4  0.0 -0.1   4.0 6.0 9.0  0.2 -0.3 0.1
+ 1.5  0.1  0.3  0.2   1.0 1.0 1.0
+ 0.5  2.7 -0.1  0.3

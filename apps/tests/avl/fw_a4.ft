@@ -1,0 +1,27 @@
+TOT
+VERSION 1.0
+Vortex Lattice Output -- Total Forces
+Simple flying wing: 25 deg sweep, 2 deg dihedral, 3 deg wash
+     2      | # surfaces
+    40      | # strips
+   320      | # vortices
+  2.700000000000000E-01  2.333000000000000E-01  1.200000000000000E+00      | Sref, Cref, Bref
+  1.650000000000000E-01  0.000000000000000E+00  0.000000000000000E+00      | Xref, Yref, Zref
+Standard axis orientation,  X fwd, Z down         
+ -unnamed-                              
+  4.000000000000000E+00 -0.000000000000000E+00 -0.000000000000000E+00      | Alpha, pb/2V, p'b/2V
+  0.000000000000000E+00  0.000000000000000E+00      | Beta, qc/2V
+  0.000000000000000E+00 -0.000000000000000E+00 -0.000000000000000E+00      | Mach, rb/2V, r'b/2V
+  2.733735647227095E-03 -0.000000000000000E+00 -7.563012037830870E-21      | CXtot, Cltot, Cl'tot
+  3.035766082959412E-18 -9.488315040913074E-03      | CYtot, Cmtot
+ -3.487839542786716E-01 -1.084202172485504E-19 -1.081561110485140E-19      | CZtot, Cntot, Cn'tot
+  3.481250298547683E-01      | CLtot
+  2.160286234442483E-02      | CDtot
+  1.439835011237844E-02  7.204512232046391E-03      | CDvis, CDind
+  3.483675641296093E-01  7.275356764225566E-03  8.004461351553138E-19  9.955716663604769E-01      | Trefftz Plane: CLff, CDff, CYff, e
+CONTROL
+     2
+  0.000000000000000E+00  elevon          
+  0.000000000000000E+00  aileron         
+DESIGN
+     0

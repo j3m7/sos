@@ -1,0 +1,8 @@
+HINGE
+VERSION 1.0
+Standard axis orientation,  X fwd, Z down         
+  1.200000000000000E+01  1.000000000000000E+00      | Sref, Cref
+   3  | # controls
+  4.235164736271502E-18  aileron           | Control Hinge Moments (referred to Sref, Cref) : Chinge, Control
+  4.420920657264419E-05  elevator          | Control Hinge Moments (referred to Sref, Cref) : Chinge, Control
+ -1.614059669369646E-20  rudder            | Control Hinge Moments (referred to Sref, Cref) : Chinge, Control

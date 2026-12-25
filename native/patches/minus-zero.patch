@@ -1,0 +1,29 @@
+Truth of a floating point value: compared with 0, not tested by its bits, which made -0.0 true
+in if, !, &&, ||, ?: and loops. For commit c79fd485 of the compiler (tools/build-tcc.sh).
+
+diff --git a/source/ir/codegen.c b/source/ir/codegen.c
+index cb226eb..d0d26a9 100644
+--- a/source/ir/codegen.c
++++ b/source/ir/codegen.c
+@@ -14,6 +14,8 @@
+ #include "opt/flat/if_convert.h"
+ #include "opt_utils.h"
+ 
++void gen_test_zero(int op);           /* frontend/gen/value/vstack.c */
++
+ /* Debug tracking variable (defined in arm-thumb-gen.c) */
+ extern int g_debug_current_op;
+ 
+@@ -1037,6 +1039,12 @@ int tcc_ir_codegen_test_gen(TCCIRState *ir, int invert, int test)
+       tcc_ir_backpatch_to_here(ir, vtop->c.i);
+     }
+   }
++  else if (is_float(vtop->type.t))
++  {
++    /* Compare, don't test the bits: -0.0 is false though its sign bit is set. */
++    gen_test_zero(TOK_NE);
++    return tcc_ir_codegen_test_gen(ir, invert, test);
++  }
+   else
+   {
+     if ((vtop->r & (VT_VALMASK | VT_LVAL | VT_SYM)) == VT_CONST)

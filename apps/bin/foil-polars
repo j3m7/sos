@@ -1,0 +1,9 @@
+#!/sys/bin/lua -p -m 4M
+-- computes the polars vlm asks for: foil-polars <job file>
+-- Launcher, installed by install.sh as ~/bin/foil-polars; the program is in ~/apps.
+arg[0] = arg[0]:match("^(.*)/bin/[^/]*$") .. "/apps/foil/polars.lua"
+if not pcall(require, "lfs") then error("foil-polars needs a newer SOS (one with lfs): update the image", 0) end
+local f = assert(io.open(arg[0]))
+local text = assert(f:read("a"))
+f:close()
+return assert(load(text, "@" .. arg[0], "t"))(...)

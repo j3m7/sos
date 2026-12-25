@@ -1,0 +1,7 @@
+HINGE
+VERSION 1.0
+Standard axis orientation,  X fwd, Z down         
+  2.713346100000000E-01  2.345856400000000E-01      | Sref, Cref
+   2  | # controls
+  4.979747442840874E-04  elevon            | Control Hinge Moments (referred to Sref, Cref) : Chinge, Control
+ -8.804060453761198E-18  aileron           | Control Hinge Moments (referred to Sref, Cref) : Chinge, Control

@@ -1,0 +1,42 @@
+--- src/amode.f
++++ src/amode.f
+@@ -221,10 +221,25 @@
+ cc          LU = 6
+ cc          CALL SYSSHO(LU,ASYS,BSYS,RSYS,NSYS)
+ C
++C---- vlm's tests: the system and its modes, all digits
++          OPEN(98,FILE='modes.out',POSITION='APPEND')
++          WRITE(98,'(A,I3,2I4)') 'MODES',IR,NSYS,NCONTROL
++          WRITE(98,'(ES25.16E3)') (PARVAL(IP,IR), IP=1, NPTOT)
++          DO IEQ = 1, NSYS
++            WRITE(98,'(40ES25.16E3)') (ASYS(IEQ,JE), JE=1, NSYS),
++     &                              (BSYS(IEQ,N), N=1, NCONTROL)
++          ENDDO
++C
+           INFO = 1
+           ETOL = 1.0E-5
+           CALL EIGSOL(INFO,IR,ETOL,ASYS,NSYS)
+ C
++          WRITE(98,'(I4)') NEIGEN(IR)
++          DO KEIG = 1, NEIGEN(IR)
++            WRITE(98,'(26ES25.16E3)') EVAL(KEIG,IR),
++     &        (EVEC(JE,KEIG,IR), JE=1, NSYS)
++          ENDDO
++          CLOSE(98)
+ C
+           DO KEIG = 1, NEIGEN(IR)
+             LPROOT(KEIG,IR) = .TRUE.
+@@ -237,12 +252,7 @@
+           TMAX = 0.
+           FMIN = 0.
+           FMAX = 0.
+-          CALL PLEMAP(XORG0,YORG0, 
+-     &                IRUN1,IR,
+-     &                KEVIEW,IRVIEW,
+-     &                LPROOT,LPRNUM,OVERLAY,
+-     &                TMIN,TMAX,TDEL,TFAC,
+-     &                FMIN,FMAX,FDEL,FFAC )
++C---- vlm's tests: no root plot, which needs an X display
+ C
+           WRITE(*,*)
+           CALL EIGLST(6,IR)
