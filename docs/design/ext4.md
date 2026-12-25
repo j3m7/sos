@@ -1386,6 +1386,35 @@ W within its 64 KB, and §9.2 had the cost in kind (a `stat` 6.3 ms with 8 block
 with 64); these are its size on whole commands. The choice stands; whether to revisit it is
 #1331.
 
+**The way to a file is remembered instead** (2026-12-24, #1331): the cache stays at 8 blocks, and the
+backend keeps the last 8 directories a path went through (320 bytes): the directory and name looked
+up, the inode found, and the owner and mode of the directory it was found in. A file that is there
+is opened by the inode the walk found, where lwext4 walked the path a second time. Card reads per
+file on the host, with 8 blocks and the 64 KB budget, 300 files in `/var/tmp/d` (100 for the copy):
+
+| | before | with it |
+|---|---|---|
+| `stat` | 9.0 | 0.1 |
+| open, read, close | 20.0 | 2.1 |
+| list, `stat` and read each, as `tar` does | 30.0 | 2.9 |
+| copy to another directory | 48.9 | 27.9 |
+| create | 29.4 | 23.4 |
+| remove | 31.4 | 24.4 |
+
+Writes are the same. 16 directories instead of 8 changed nothing here. A create and a removal still
+walk the path again inside lwext4.
+
+- *Rights are not remembered as an answer.* What is kept is the directory's owner and mode, and each
+  use asks them for the user who asks, in the order a walk does. That a name is missing isn't kept.
+- *Forgetting is the rule.* A call that starts a transaction or joins a group forgets them all before
+  it changes anything. Four kinds of call say that they don't, since they change no directory's name,
+  place, owner or mode: creating a file, writing one, stamping a time, and removing a file in one
+  step (a large one is moved to the removal directory first, which forgets).
+- *An unmount forgets,* and on a read-only card nothing remembered is used: a directory made in a
+  group that was lost is still in the cache then, until a read empties it.
+- In the host tests every remembered answer is compared with the card's, the owner and mode too
+  (`FS_EXT4_CHECK_NAMES`).
+
 **Read-ahead on under ext4** (decision §12, 49; #1333), measured the same day on dev-3's
 encrypted card, main at 1c6b6811 against the change, three runs of each command with the card
 unmounted and mounted before each. Only reads of one sector of a mounted card go through the

@@ -199,4 +199,10 @@ fs_ext4_group_stats_t fs_ext4_group_stats(void);
 // The longest path the backend takes, its terminator included: one longer is FS_NAMETOOLONG.
 #define FS_EXT4_PATH_MAX 512
 
+#ifdef FS_EXT4_CHECK_NAMES
+// The host tests': every directory the backend remembers is compared with the card's at each use.
+// Off while a test counts reads.
+extern bool fs_ext4_check_names;
+#endif
+
 #endif

@@ -2176,6 +2176,34 @@ int ext4_fopen_owned(ext4_file *file, const char *path, int flags,
 	return r;
 }
 
+/* Added by SOS (lib/lwext4/SOS-CHANGES.md): see ext4.h. */
+int ext4_fopen_inode(ext4_file *file, const char *mount_point, uint32_t ino,
+		     int flags)
+{
+	struct ext4_mountpoint *mp = ext4_get_mount(mount_point);
+	struct ext4_inode_ref ref;
+	int r;
+
+	file->mp = 0;
+	if (!mp)
+		return ENOENT;
+	if (flags & (O_CREAT | O_TRUNC | O_APPEND))
+		return EINVAL;
+
+	EXT4_MP_LOCK(mp);
+	r = ext4_fs_get_inode_ref(&mp->fs, ino, &ref);
+	if (r == EOK) {
+		file->mp = mp;
+		file->flags = flags;
+		file->inode = ino;
+		file->fsize = ext4_inode_get_size(&mp->fs.sb, ref.inode);
+		file->fpos = 0;
+		r = ext4_fs_put_inode_ref(&ref);
+	}
+	EXT4_MP_UNLOCK(mp);
+	return r;
+}
+
 int ext4_fclose(ext4_file *file)
 {
 	ext4_assert(file && file->mp);

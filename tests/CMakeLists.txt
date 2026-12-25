@@ -3300,6 +3300,8 @@ add_library(sos_ext4_host STATIC ${SOS_EXT4_SOURCES} ext4_ramdisk.c ext4_workloa
     ${SOS_ROOT}/src/files/fscheck.c)     # ramdisk_e2fsck() holds it to e2fsck's word
 target_include_directories(sos_ext4_host PUBLIC ${SOS_ROOT}/src ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(sos_ext4_host PUBLIC lwext4_host)
+# Every directory src/fs/fs_ext4.c remembers is compared with the card's at each use (#1331).
+target_compile_definitions(sos_ext4_host PUBLIC FS_EXT4_CHECK_NAMES)
 add_executable(test_ext4 test_ext4.c)
 target_link_libraries(test_ext4 PRIVATE sos_ext4_host)
 add_test(NAME ext4 COMMAND test_ext4)
