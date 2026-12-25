@@ -4083,6 +4083,10 @@ bool shell_has_terminal(shell_t *sh) {
     return !bg_holds(sh) && io_columns(sh) >= 0;   // a background job has none (jobs.md §3.3)
 }
 
+bool shell_session_terminal(shell_t *sh) {
+    return io_columns(sh) >= 0;
+}
+
 // Cursor editing: a terminal, and not a secret prompt (the user's D2: append and Backspace only
 // there, so nothing on screen shows the length or position).
 static bool editing(shell_t *sh) {

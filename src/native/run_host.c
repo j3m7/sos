@@ -273,7 +273,8 @@ static const char *start(shell_t *sh, const char *path, int argc, char *const *a
         bool person = shell_has_terminal(sh) && !shell_output_piped(sh);
         // In the background its output has no terminal, but `fg` lets the person answer (input_step()): a
         // program that asks first whether it may, shows its question.
-        task->tty[0] = !piped && (person || (shell_in_background(sh) && !shell_output_piped(sh)));
+        task->tty[0] = !piped && (person || (shell_in_background(sh) && !shell_output_piped(sh) &&
+                                             shell_session_terminal(sh)));
         task->tty[1] = task->tty[2] = person;
         starter_uid = sh->uid;
         snprintf(starter_name, sizeof starter_name, "%s", sh->user);

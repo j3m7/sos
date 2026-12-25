@@ -32,11 +32,12 @@ DESCRIPTION
 
     Ctrl-C stops it, as 'core1 stop' does from another shell ('man core1').
     Its output can go to a file or a pipe, and after a '|' it reads what the
-    command before writes. One whose output goes to a file or a pipe finds
-    the end of its input at once: nobody is there to ask. With '&' it runs
-    in the background; a question it asks there waits for 'fg'. One task
-    runs on core 1 at a time, so a program can't be piped into another, or
-    into a Lua script. An exit status other than 0 fails the command.
+    command before writes. With nothing piped into it, one whose output goes
+    to a file or a pipe finds the end of its input at once, and so does one
+    in an 'sh' script: nobody is there to ask. With '&' it runs in the
+    background; a question it asks there waits for 'fg'. One task runs on
+    core 1 at a time, so a program can't be piped into another, or into a
+    Lua script. An exit status other than 0 fails the command.
 
     -m <size> sets its memory: a number of bytes, or of KB or MB with K or M
     after it ('native -m 4M cc hello.c'), from 16K to 8M. Without it a

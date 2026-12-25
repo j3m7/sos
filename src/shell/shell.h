@@ -904,6 +904,8 @@ unsigned shell_width(shell_t *sh);
 // while the shell is detached (its io says -1). For output drawn in place (shell/progline.h) or
 // said only to a person watching; it says nothing about pipes (shell_output_piped()).
 bool shell_has_terminal(shell_t *sh);
+// The same of the session a background job belongs to: can `fg` bring the job before a person?
+bool shell_session_terminal(shell_t *sh);
 int shell_write_space(shell_t *sh);
 
 // For commands outside shell.c: true for a root shell (shell_require_root()) or on the serial
