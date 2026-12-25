@@ -63,6 +63,9 @@ struct mail_sync {
                                         // (rename_file()), and the reconcile pass's paths, off
                                         // the stack
     unsigned since_save;
+    unsigned names_unsaved;             // files renamed for the listing's flags since the last
+                                        // save: a sync that fails saves their records (fail())
+    bool failing;                       // that save: what it can't do isn't the failure's news
     phase_t after_save;                 // where PH_SAVE goes next
     bool card_changed;                  // opts.card_gen moved: the card is never touched again
     // The download under way (§5a): a batch of messages of one kind in one UID FETCH. Each
@@ -168,9 +171,30 @@ size_t mail_sync_size(unsigned cap) {
            MAIL_STATE_HEADER + (size_t)MAIL_STATE_RECORD * cap;
 }
 
+static bool save_state(mail_sync_t *y);
+static bool card_same(mail_sync_t *y);
+static fs_err_t file_shut(mail_sync_t *y);
+static void dir_shut(mail_sync_t *y);
+
 static void fail(mail_sync_t *y, const char *what, const char *detail) {
-    if (y->phase == PH_FAILED)
+    if (y->phase == PH_FAILED || y->failing)
         return;
+    // Files were renamed for the listing's flags and their records not saved yet (they count
+    // towards the periodic save): saved now, as a Ctrl-C saves (mail_sync_save_now()), so that
+    // a sync that fails leaves every record naming its file. Only a power cut parts them, and
+    // the next sync's reconcile pass puts that right. Not on another card.
+    if (y->names_unsaved && y->phase >= PH_PRUNE && y->phase <= PH_RECONCILE && card_same(y)) {
+        y->failing = true;
+        y->wlen = 0;
+        if (y->f_open) {
+            file_shut(y);
+            (void)fs_remove(y->o.who, y->dl_tmp);
+        }
+        dir_shut(y);
+        (void)save_state(y);
+        y->failing = false;
+    }
+    y->names_unsaved = 0;
     if (detail && detail[0])
         snprintf(y->error, sizeof(y->error), "%s: %s", what, detail);
     else
@@ -242,11 +266,14 @@ static unsigned named_by(mail_sync_t *y, uint32_t uid, unsigned flags) {
 }
 
 // A stored record's file, from the name its flags gave before (`was`) to the one they give now:
-// one card call. The record is the truth and is saved later: a cut between, a rename that fails,
-// or a file that isn't under `was` (an earlier cut, a Maildir client's rename) leaves a name
-// the reconcile pass puts right. The paths are in the sync's block, not on the stack (no
-// download is open and the push is over: dl_tmp and set are free).
+// one card call. The record is the truth and is saved with the sync's next save: the renames
+// count towards the periodic one, and a sync that stops or fails before it saves then (stop_now(),
+// fail()). So only a power cut leaves a record and its file apart, and then, as after a rename
+// that fails or for a file that isn't under `was` (an earlier cut, a Maildir client's rename),
+// the reconcile pass puts the name right. The paths are in the sync's block, not on the stack
+// (no download is open and the push is over: dl_tmp and set are free).
 static void rename_file(mail_sync_t *y, const mail_rec_t *r, unsigned was) {
+    y->names_unsaved++;                     // the record's flags, whatever the rename does
     if (msg_path(y, y->set, "/cur/", r->uid, was) &&
         msg_path(y, y->dl_tmp, "/cur/", r->uid, mail_rec_name_flags(r)) &&
         fs_rename(y->o.who, y->set, y->dl_tmp, 0) == FS_OK)
@@ -758,6 +785,7 @@ static bool save_state(mail_sync_t *y) {
         return false;
     }
     y->since_save = 0;
+    y->names_unsaved = 0;
     if (y->o.clock_us) {
         y->stats.save_us += y->o.clock_us() - t0;
         y->stats.saves++;
@@ -1346,20 +1374,31 @@ static listed_t *find_listed(mail_sync_t *y, uint32_t uid) {
 // reconcile pass, after the state without it has been saved: a cut anywhere leaves at most a
 // file no record names (the next complete sync deletes it), never a record without its file.
 // A kept record whose flags changed has its file renamed to them (maildir.h), one rename a step
-// (docs/design/ext4.md §4.6 rule 5): the step ends there and the next goes on.
-static void step_prune(mail_sync_t *y) {
+// (docs/design/ext4.md §4.6 rule 5): the step ends there and the next goes on. Ctrl-C and the
+// sync's time limit stop it before a rename, like the downloads: the records done so far are
+// saved, each naming its file, and the rest keep their flags and names for the next sync.
+static void step_prune(mail_sync_t *y, uint32_t now_ms) {
     while (y->i > 0) {
-        mail_rec_t *r = &y->st.r[--y->i];
+        mail_rec_t *r = &y->st.r[y->i - 1];
         listed_t *l = find_listed(y, r->uid);
         if (l) {
             unsigned was = mail_rec_name_flags(r);
+            uint16_t had = r->flags;
             r->flags = l->flags;
             if ((r->state & MAIL_REC_STORED) && mail_rec_name_flags(r) != was) {
+                if (y->stop || late(y, now_ms)) {
+                    r->flags = had;         // not renamed: its record stays as its file is
+                    stop_now(y, y->stop ? "stopped" : MAIL_SYNC_DEADLINE_WHY);
+                    return;
+                }
+                y->i--;
                 rename_file(y, r, was);
                 return;
             }
+            y->i--;
             continue;
         }
+        y->i--;
         if (y->stats.unreliable)
             continue;                       // this listing can't say what's gone
         if (mail_rec_pending(r))
@@ -1374,6 +1413,7 @@ static void step_prune(mail_sync_t *y) {
         y->after_save = PH_DOWNLOAD;
         return;
     }
+    y->since_save = y->names_unsaved;       // the renamed count towards the periodic save
     y->phase = PH_DOWNLOAD;
 }
 
@@ -2252,7 +2292,7 @@ static mail_sync_result_t sync_step(mail_sync_t *y, uint32_t now_ms) {
     case PH_PUSH_WAIT: pushed(y); break;
     case PH_LIST: step_list(y, now_ms); break;
     case PH_LIST_WAIT: listed(y); break;
-    case PH_PRUNE: step_prune(y); break;
+    case PH_PRUNE: step_prune(y, now_ms); break;
     case PH_DOWNLOAD: step_download(y, now_ms); break;
     case PH_DL_WAIT: downloaded(y); break;
     case PH_RECONCILE: step_reconcile(y); break;

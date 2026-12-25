@@ -44,6 +44,10 @@ static unsigned backfill;                               // opts.backfill (0: no 
 static uint32_t backfill_ms;                            // opts.backfill_ms (0: the default)
 static uint32_t step_ms;                                // sync_once: the clock moves this a step
 static int stop_at_step = -1;                           // mail_sync_stop() after that step
+// When the sync has renamed that many files (0: never): Ctrl-C, the link gone, or the clock
+// moved past the time limit `time_limit_ms` (0: no limit).
+static unsigned stop_at_renamed, close_at_renamed, late_at_renamed;
+static uint32_t time_limit_ms;
 static int last_steps;                                  // steps the last sync took
 static int save_now_at_step = -1;   // Ctrl-C as mail_cmd does it: mail_sync_save_now() then end
 static int gen_at_step = -1;        // the card's generation moves after that step
@@ -158,6 +162,7 @@ static void sync_begin(void) {
         .clock_us = with_clock ? tick_clock : NULL,
         .card_gen = with_gen ? fake_gen : NULL, .gen = gen_begun, .backfill = backfill,
         .backfill_ms = backfill_ms,
+        .deadline = time_limit_ms != 0, .deadline_ms = now + time_limit_ms,
     };
     CHECK(mail_sync_start(y, &sess, &o));
 }
@@ -183,6 +188,17 @@ static mail_sync_result_t sync_once(bool stop_after_first) {
             mail_sync_stop(y);
         if (i == stop_at_step)
             mail_sync_stop(y);
+        unsigned renamed = mail_sync_stats(y)->renamed;
+        if (renamed && renamed == stop_at_renamed)
+            mail_sync_stop(y);
+        if (renamed && renamed == close_at_renamed) {
+            srv.in_pos = srv.in_len;
+            srv.closed = true;
+        }
+        if (renamed && renamed == late_at_renamed) {
+            now += time_limit_ms;
+            late_at_renamed = 0;
+        }
         last_steps = i + 1;
         if (i == gen_at_step)
             gen_now++;
@@ -308,6 +324,8 @@ static void fresh_card(void) {
     backfill = 0;
     backfill_ms = step_ms = 0;
     stop_at_step = save_now_at_step = gen_at_step = -1;
+    stop_at_renamed = close_at_renamed = late_at_renamed = 0;
+    time_limit_ms = 0;
     who = &FS_USER;
     probe_unmount = false;
     unmount_refused = unmount_landed = unmount_unsaved = 0;
@@ -1347,7 +1365,8 @@ TEST(changed_flags_rename_the_files) {
     // A step each. Over ext4 the pass may meet the file it renamed again under its new name
     // (a listing in hash order): one more step, and nothing done in it.
     CHECK(last_steps >= steps + 5 && last_steps <= steps + 6);
-    // Five at the listing (one refused), that one again in the reconcile pass, and the state's.
+    // Five at the listing (one refused), that one again in the reconcile pass, and the state's:
+    // the renames ask for no save of their own.
     CHECK_EQ(fs_mem_calls(FS_MEM_RENAME) - renames, 5 + 1 + 1);
     for (uint32_t u = 1; u <= 4; u++)
         CHECK(on_card(u, IMAP_FLAG_SEEN) && !on_card(u, 0));
@@ -1726,6 +1745,69 @@ TEST(new_names_or_foreign_ones_without_a_state_are_synced) {
     CHECK_EQ(mail_sync_stats(y)->downloaded, 1);
     CHECK_EQ(files_in_sub("/cur"), 4u);                 // the three left alone, and the message
     CHECK(on_card(1, 0) && exists(p));
+}
+
+// Every STORED record's file is under exactly the name its record gives, and cur/ holds no
+// other file.
+static bool records_name_their_files(void) {
+    unsigned stored = 0;
+    if (!load())
+        return false;
+    for (uint32_t i = 0; i < loaded.n; i++) {
+        if (!(loaded.r[i].state & MAIL_REC_STORED))
+            continue;
+        stored++;
+        if (!on_card(loaded.r[i].uid, mail_rec_name_flags(&loaded.r[i])))
+            return false;
+    }
+    return files_in_sub("/cur") == stored;
+}
+
+// The listing's renames don't run ahead of the saved state: Ctrl-C, the time limit, or the
+// link gone between two of them, or during the downloads after them, leaves every record
+// naming its file. Only a power cut can part them (the sweeps). The next sync finishes.
+TEST(a_sync_cut_at_the_listings_renames_leaves_every_record_naming_its_file) {
+    for (int how = 0; how < 4; how++) {
+        fresh_card();
+        for (uint32_t u = 1; u <= 5; u++)
+            add(u, 0, "m");
+        CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);
+        for (unsigned i = 0; i < 4; i++)                // 4 of 5 read elsewhere
+            srv.msgs[i].flags = IMAP_FLAG_SEEN;
+        add(6, 0, "new");
+        unsigned drop_it = FAKE_DROP;
+        time_limit_ms = how == 2 ? 600000 : 0;
+        switch (how) {
+        case 0: stop_at_renamed = 2; break;             // Ctrl-C after the second rename
+        case 1: close_at_renamed = 2; break;            // the link gone there
+        case 2: late_at_renamed = 2; break;             // the time limit there
+        case 3:                                         // the link gone during the download
+            srv.choose = only_uid_cmds;
+            srv.choose_arg = &drop_it;
+            break;
+        }
+        mail_sync_result_t r = sync_once(false);
+        srv.choose = NULL;
+        stop_at_renamed = close_at_renamed = late_at_renamed = 0;
+        time_limit_ms = 0;
+        const mail_sync_stats_t *st = mail_sync_stats(y);
+        CHECK_EQ(r, how == 1 || how == 3 ? MAIL_SYNC_FAILED : MAIL_SYNC_DONE);
+        CHECK_EQ(st->renamed, how == 3 ? 4 : 2);
+        if (how == 0 || how == 2) {
+            CHECK(st->stopped);
+            CHECK(!strcmp(st->stop_why, how == 0 ? "stopped" : MAIL_SYNC_DEADLINE_WHY));
+        }
+        CHECK(records_name_their_files());
+        unsigned seen = 0;
+        for (uint32_t i = 0; i < loaded.n; i++)
+            seen += (loaded.r[i].flags & IMAP_FLAG_SEEN) != 0;
+        CHECK_EQ(seen, how == 3 ? 4 : 2);
+        CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);     // and the next one finishes
+        CHECK_EQ(mail_sync_stats(y)->renamed, how == 3 ? 0 : 2);
+        CHECK(records_name_their_files() && loaded.n == 6);
+        for (uint32_t u = 1; u <= 4; u++)
+            CHECK(on_card(u, IMAP_FLAG_SEEN));
+    }
 }
 
 // The sync's open download and the directory it walks hold the files layer (#849); a cancel
@@ -2662,6 +2744,7 @@ int main(int argc, char **argv) {
     RUN(an_older_state_fails_the_folder_and_is_left_alone);
     RUN(old_names_without_a_state_are_refused_and_left_alone);
     RUN(new_names_or_foreign_ones_without_a_state_are_synced);
+    RUN(a_sync_cut_at_the_listings_renames_leaves_every_record_naming_its_file);
     RUN(a_refused_write_says_the_cards_reason);
     RUN(batches_of_messages);
     RUN(a_batch_is_of_one_kind);
