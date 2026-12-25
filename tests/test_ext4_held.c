@@ -197,6 +197,14 @@ TEST(a_failed_read_ends_it) {
     // And the sector held before that read is not taken for held either.
     CHECK_EQ(put(8 * SECTOR + 30, 4, 10), EOK);
     CHECK(is(8 * SECTOR, 0, 10) && is(8 * SECTOR + 10, 1, 10) && is(8 * SECTOR + 30, 4, 10));
+    // Nor when it is the next one written, with the failed read's bytes still in the buffer.
+    fresh();
+    CHECK_EQ(put(8 * SECTOR + 10, 1, 10), EOK);
+    fail_read = true;
+    CHECK(put(9 * SECTOR + 10, 2, 10) != EOK);
+    CHECK_EQ(put(8 * SECTOR + 30, 4, 10), EOK);
+    CHECK(is(8 * SECTOR, 0, 10) && is(8 * SECTOR + 10, 1, 10) && is(8 * SECTOR + 20, 0, 10) &&
+          is(8 * SECTOR + 30, 4, 10) && is(8 * SECTOR + 40, 0, SECTOR - 40));
 }
 
 // The device let go and taken again (an unmount and a mount, a card change between them):

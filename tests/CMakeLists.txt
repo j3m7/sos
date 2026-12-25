@@ -3443,6 +3443,15 @@ target_link_options(test_fs_ext4 PRIVATE -Wl,--wrap=ext4_balloc_alloc_block -Wl,
 # The two sweeps of every failed allocation (about 35 s each) beside the rest (about 180 s).
 sos_split_test(fs_ext4 test_fs_ext4 failures=allocation_failures
     grouped_failures=grouped_allocation_failures)
+# Writes that don't begin or end at a sector's edge: what they cost the card, and that the files
+# read back (test_fs_ext4_ragged.c); and the block device's memory of the sector its buffer
+# holds, against a device that fails reads and writes (test_ext4_held.c).
+add_executable(test_fs_ext4_ragged test_fs_ext4_ragged.c ${FS_EXT4_TEST_SOURCES})
+target_link_libraries(test_fs_ext4_ragged PRIVATE sos_ext4_host)
+add_test(NAME fs_ext4_ragged COMMAND test_fs_ext4_ragged)
+add_executable(test_ext4_held test_ext4_held.c)
+target_link_libraries(test_ext4_held PRIVATE lwext4_host)
+add_test(NAME ext4_held COMMAND test_ext4_held)
 # Cuts through the layer with calls grouped (#1324, docs/design/ext4.md §16): staged files
 # with deletes among them, appends, and files rewritten in place, cut after every
 # block-device write (test_fs_ext4_cuts.c). The staged workload in each mode and at the
@@ -3464,15 +3473,6 @@ add_test(NAME fs_ext4_cuts_appends COMMAND test_fs_ext4_cuts --appends)
 add_test(NAME fs_ext4_cuts_appends_8_blocks COMMAND test_fs_ext4_cuts --appends --blocks 8)
 add_test(NAME fs_ext4_cuts_rewrites COMMAND test_fs_ext4_cuts --rewrites)
 add_test(NAME fs_ext4_cuts_rewrites_close COMMAND test_fs_ext4_cuts --rewrites --mode close)
-# Writes that don't begin or end at a sector's edge: what they cost the card, and that the files
-# read back (test_fs_ext4_ragged.c); and the block device's memory of the sector its buffer
-# holds, against a device that fails reads and writes (test_ext4_held.c).
-add_executable(test_fs_ext4_ragged test_fs_ext4_ragged.c ${FS_EXT4_TEST_SOURCES})
-target_link_libraries(test_fs_ext4_ragged PRIVATE sos_ext4_host)
-add_test(NAME fs_ext4_ragged COMMAND test_fs_ext4_ragged)
-add_executable(test_ext4_held test_ext4_held.c)
-target_link_libraries(test_ext4_held PRIVATE lwext4_host)
-add_test(NAME ext4_held COMMAND test_ext4_held)
 add_test(NAME fs_ext4_cuts_rewrites_smallest
     COMMAND test_fs_ext4_cuts --rewrites --kb 16 --blocks 4)
 # The mix of calls under the 64 KB budget of a board without PSRAM, with the cache's clean and

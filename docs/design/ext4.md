@@ -2965,10 +2965,10 @@ from `ph_bbuf`. And behind a file's last bytes there is nothing to keep.
   read into the buffer or write, and a mount. No new buffer: a sector number and a flag.
 - A write that covers a sector in part reads it only if the buffer doesn't hold it.
 - A file's last bytes that begin at a sector's edge, or run over one, end in a sector that
-  isn't read: zeros follow them up to its end (before: whatever the card held there). When
-  they begin inside their last sector it is read, or the buffer holds it, and what was behind
-  them stays. So the bytes behind a file's end are zeros or old bytes, as before; nothing
-  reads them.
+  isn't read: zeros follow them up to its end (before: whatever the card held there),
+  unless the buffer holds that sector. When it does, or when they begin inside their last
+  sector (it is read then), what was behind them stays. So the bytes behind a file's end are
+  zeros or old bytes, as before; nothing reads them.
 
 Nothing is held back. The same sectors are written in the same order as before, so what a
 power cut leaves is what it left before, but for the bytes behind a file's end. One
