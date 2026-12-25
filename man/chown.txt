@@ -28,6 +28,13 @@ DESCRIPTION
     can't be changed is reported and the rest still are; the command then
     fails. Links and special files met by -R are passed over.
 
+    A path you type has at most 255 bytes. Below it -R reaches every
+    entry whose whole path has up to 511 bytes, and goes 128 directories
+    deep, counting the one you name. A name past the 511 bytes ("path too
+    long") is reported and left as it was. So is a directory deeper than
+    that ("too many directories deep"), with everything in it: run the
+    command again on a directory further down.
+
     'config reset' leaves files with the owners and gids they had, and the
     ids start again at 1000 after a restart: root should 'chown' or remove
     the old files of users and groups after a reset.
