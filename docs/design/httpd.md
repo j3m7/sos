@@ -35,7 +35,7 @@ were too, until #1618 (§6.1). HTTPS isn't built, but the design keeps its place
 | 12 | Names starting with `.` | **Taken:** never served |
 | 13 | A home that group or others can write | **Taken:** its `public_html` isn't served. Otherwise a member of a group alice opens her home to could rename her `private` to `public_html`, and all of it, being hers, would pass §5 |
 | 14 | The `Host` header | **Taken:** a request is answered only when `Host` is an IPv4 address, the hostname, `<hostname>.local`, or a name the rules file adds (step 4); otherwise 421. Otherwise a website anywhere could point its own name at the board (DNS rebinding) and read what is published through a visitor's browser |
-| 15 | Directory listings (#1618) | **Taken (2026-12-25):** a directory without an `index.html` can show a page of what is in it. **Off by default:** only `listings on` in the rules file turns it on. Without that line, or without the file, the answer is the 404 there always was The page has no script and its names come in the card's order, unsorted |
+| 15 | Directory listings (#1618) | **Taken (2026-12-25):** a directory without an `index.html` can show a page of what is in it. **Off by default:** only `listings on` in the rules file turns it on. Without that line, or without the file, the answer is the 404 there always was. The page has no script and its names come in the card's order, unsorted |
 
 ## 3. Shape
 
