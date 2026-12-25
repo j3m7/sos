@@ -173,10 +173,21 @@ the write calls:
 piece until it is full or the body ends (`script_http_piece()` in
 `src/script/script_http_ask.c`, with its tests in `tests/test_script_http_ask.c`). Every
 piece but the last is then a whole 4 KB, for `sos.http.download` and `sos.http.get` alike and
-for Python's. Nothing is seen later than before: a script gets a body only when all of it has
-come, the timeouts are `http_read()`'s, which is still called in every pass, and a stop is
-looked for first in every pass. It takes 4 bytes of SRAM (the count held) on both boards, and
-how the file is made, replaced and cleaned up is as it was.
+for Python's. What a script sees, and when:
+
+- A body comes to a script only when all of it has come, as before. The timeouts are
+  `http_read()`'s, which is still called in every pass, and a stop is looked for first in
+  every pass.
+- A body over `max_body` is still refused as soon as it is over: each request for a piece
+  says how much more the script takes, and a held piece that is already more than that is
+  given at once. Without that, a server that sent too much and then nothing would have kept
+  the script waiting for its timeout.
+- A download that is stopped (Ctrl-C) leaves its `.part` as before, now without the last
+  bytes that had not made a whole piece: up to 4095 fewer, and no `.part` at all when less
+  than one piece had come.
+
+It takes 4 bytes of SRAM (the count held) on both boards. How the file is made and put in
+place, and what a failure removes, is as it was.
 
 Left as they are:
 

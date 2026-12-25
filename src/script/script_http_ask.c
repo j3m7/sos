@@ -81,8 +81,8 @@ bool script_http_unpack(script_http_ask_t *ask, size_t len, http_opts_t *o) {
 }
 
 script_http_piece_t script_http_piece(int (*read)(void *from, void *buf, size_t len), void *from,
-                                      uint8_t *buf, size_t cap, uint32_t *held) {
-    while (*held < cap) {
+                                      uint8_t *buf, size_t cap, uint32_t room, uint32_t *held) {
+    while (*held < cap && *held <= room) {
         int n = read(from, buf + *held, cap - *held);
         if (n == 0)
             return SCRIPT_HTTP_PIECE_WAIT;

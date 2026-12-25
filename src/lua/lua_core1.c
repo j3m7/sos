@@ -778,7 +778,7 @@ static int body_to_string(lua_State *L, lua_Integer limit) {
     const uint8_t *data;
     for (;;) {
         uint32_t got;
-        script_result_t r = script_http_next(&data, &got);
+        script_result_t r = script_http_next(&data, &got, (uint64_t)limit - total);
         if (r == SCRIPT_STOPPED)
             return interrupt(L);
         if (r != SCRIPT_OK) {

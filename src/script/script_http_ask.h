@@ -45,14 +45,16 @@ bool script_http_unpack(script_http_ask_t *ask, size_t len, http_opts_t *o);
 // any size, so a piece is held until it is full.
 typedef enum {
     SCRIPT_HTTP_PIECE_WAIT,             // not full, and more may come: again next pass
-    SCRIPT_HTTP_PIECE_READY,            // buf[0..*held) is the next piece: full, or the body's last
+    SCRIPT_HTTP_PIECE_READY,            // buf[0..*held) is the next piece: full, the body's last, or too much
     SCRIPT_HTTP_PIECE_END,              // nothing is held, and the body has ended or failed
 } script_http_piece_t;
 
 // `read` is http_read() on `from`: the bytes it put at `buf`, 0 for none now, under 0 once the
 // body has ended or failed. *held is the caller's, kept between passes: 0 before a body's first
-// pass and after each piece it gave.
+// pass and after each piece it gave. `room` is how much more of the body the script takes (its
+// `max_body`, less what it has): a piece that is already more than that is given as it is, since
+// the script refuses it whatever follows, and must not wait for a server that sends no more.
 script_http_piece_t script_http_piece(int (*read)(void *from, void *buf, size_t len), void *from,
-                                      uint8_t *buf, size_t cap, uint32_t *held);
+                                      uint8_t *buf, size_t cap, uint32_t room, uint32_t *held);
 
 #endif

@@ -216,7 +216,8 @@ static const uint8_t *end_payload(void) {
     return data_buf;
 }
 
-script_result_t script_http_next(const uint8_t **data, uint32_t *len) {
+script_result_t script_http_next(const uint8_t **data, uint32_t *len, uint64_t room) {
+    (void)room;
     CHECK(web.open);
     unsigned at = (unsigned)++web.sent;
     if (web.stop_at == at) {

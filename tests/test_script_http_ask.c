@@ -100,7 +100,8 @@ TEST(a_damaged_request_is_refused_or_stays_inside) {
 
 // A body as http_read() gives it: `steps` are what each call returns at most (0: nothing now; under
 // 0: the end, or the failure, from then on), cut to what the caller has room for; the bytes count
-// up from 0, so that one lost, repeated or out of place shows.
+// up from 0 (modulo 251, which no piece size divides), so that one lost, repeated or out of place
+// shows.
 typedef struct {
     const int *steps;
     size_t n, at;
@@ -125,7 +126,7 @@ static int body_read(void *from, void *buf, size_t len) {
         b->left = b->steps[b->at];
     int n = b->left < (int)len ? b->left : (int)len;
     for (int i = 0; i < n; i++)
-        ((uint8_t *)buf)[i] = (uint8_t)(b->next++ * 7u);
+        ((uint8_t *)buf)[i] = (uint8_t)(b->next++ % 251u);
     b->left -= n;
     if (!b->left)
         b->at++;
@@ -140,7 +141,7 @@ static size_t take_all(body_t *b, size_t cap, uint32_t *sizes, size_t max, unsig
     size_t pieces = 0;
     *waits = 0;
     for (unsigned pass = 0; pass < 1000000; pass++) {
-        script_http_piece_t p = script_http_piece(body_read, b, buf, cap, &held);
+        script_http_piece_t p = script_http_piece(body_read, b, buf, cap, UINT32_MAX, &held);
         if (p == SCRIPT_HTTP_PIECE_WAIT) {
             CHECK(held < cap);
             ++*waits;
@@ -152,7 +153,7 @@ static size_t take_all(body_t *b, size_t cap, uint32_t *sizes, size_t max, unsig
         }
         CHECK(held > 0 && held <= cap);
         for (uint32_t i = 0; i < held; i++)
-            if (buf[i] != (uint8_t)((seen + i) * 7u)) {
+            if (buf[i] != (uint8_t)((seen + i) % 251u)) {
                 CHECK(!"a byte of the body is not in its place");
                 break;
             }
@@ -195,11 +196,53 @@ TEST(the_last_piece_comes_at_the_end_whatever_its_size) {
     body_t c = { .steps = cut, .n = 2 };
     uint8_t buf[16];
     uint32_t held = 0;
-    CHECK_EQ(script_http_piece(body_read, &c, buf, sizeof(buf), &held), SCRIPT_HTTP_PIECE_READY);
+    CHECK_EQ(script_http_piece(body_read, &c, buf, sizeof(buf), UINT32_MAX, &held), SCRIPT_HTTP_PIECE_READY);
     CHECK_EQ(held, 1);
     held = 0;
-    CHECK_EQ(script_http_piece(body_read, &c, buf, sizeof(buf), &held), SCRIPT_HTTP_PIECE_END);
+    CHECK_EQ(script_http_piece(body_read, &c, buf, sizeof(buf), UINT32_MAX, &held), SCRIPT_HTTP_PIECE_END);
     CHECK_EQ(held, 0);
+}
+
+TEST(more_than_the_script_takes_is_given_at_once) {
+    // max_body 100: 60 came and were taken, so 40 more are taken. The server sends 30, then 30,
+    // and then nothing more with the connection open: the script hears of it now, not at a timeout.
+    static const int steps[] = {30, 0, 30, 0, 0, 0, 0};
+    body_t b = { .steps = steps, .n = sizeof(steps) / sizeof(steps[0]) };
+    uint8_t buf[4096];
+    uint32_t held = 0;
+    CHECK_EQ(script_http_piece(body_read, &b, buf, sizeof(buf), 40, &held), SCRIPT_HTTP_PIECE_WAIT);
+    CHECK_EQ(held, 30);                 // within what it takes: held
+    CHECK_EQ(script_http_piece(body_read, &b, buf, sizeof(buf), 40, &held), SCRIPT_HTTP_PIECE_READY);
+    CHECK_EQ(held, 60);
+    CHECK_EQ(b.calls, 3);               // and nothing more is read into a piece that is refused
+
+    // Exactly what it takes is not too much: it waits for the end like any other.
+    static const int fits[] = {40, 0, -1};
+    body_t f = { .steps = fits, .n = 3 };
+    held = 0;
+    CHECK_EQ(script_http_piece(body_read, &f, buf, sizeof(buf), 40, &held), SCRIPT_HTTP_PIECE_WAIT);
+    CHECK_EQ(script_http_piece(body_read, &f, buf, sizeof(buf), 40, &held), SCRIPT_HTTP_PIECE_READY);
+    CHECK_EQ(held, 40);
+
+    // Nothing more is taken (the limit is reached): the first byte is one too many, the end is the end.
+    static const int one[] = {0, 1, 0};
+    body_t o = { .steps = one, .n = 3 };
+    held = 0;
+    CHECK_EQ(script_http_piece(body_read, &o, buf, sizeof(buf), 0, &held), SCRIPT_HTTP_PIECE_WAIT);
+    CHECK_EQ(held, 0);
+    CHECK_EQ(script_http_piece(body_read, &o, buf, sizeof(buf), 0, &held), SCRIPT_HTTP_PIECE_READY);
+    CHECK_EQ(held, 1);
+    static const int ends[] = {-1};
+    body_t e = { .steps = ends, .n = 1 };
+    held = 0;
+    CHECK_EQ(script_http_piece(body_read, &e, buf, sizeof(buf), 0, &held), SCRIPT_HTTP_PIECE_END);
+
+    // A full piece is a piece, however little of it is taken.
+    static const int much[] = {9000, -1};
+    body_t m = { .steps = much, .n = 2 };
+    held = 0;
+    CHECK_EQ(script_http_piece(body_read, &m, buf, sizeof(buf), 5000, &held), SCRIPT_HTTP_PIECE_READY);
+    CHECK_EQ(held, 4096);
 }
 
 TEST(a_body_of_whole_pieces_and_an_empty_one) {
@@ -253,6 +296,7 @@ TEST_MAIN(
     RUN(a_damaged_request_is_refused_or_stays_inside);
     RUN(a_piece_is_held_until_it_is_whole);
     RUN(the_last_piece_comes_at_the_end_whatever_its_size);
+    RUN(more_than_the_script_takes_is_given_at_once);
     RUN(a_body_of_whole_pieces_and_an_empty_one);
     RUN(any_body_comes_whole_in_whole_pieces);
 )
