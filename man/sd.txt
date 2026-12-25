@@ -34,10 +34,10 @@ DESCRIPTION
     OWNERS below). On an ext4 card its 'memory:' line is the file system's own:
     what it holds of its budget, its small blocks now and at most since boot,
     and the SRAM it may still take, which mail counts before a sync or a send.
-    'clocks sd <MHz>' sets the SPI clock (see 'man clocks').
     Its 'cache:' line counts the small records of the blocks held in memory:
     those in the block set aside for them, and those made outside it because
     it was full.
+    'clocks sd <MHz>' sets the SPI clock (see 'man clocks').
 
     'sd unmount' unmounts the card before it is taken out; refused while a
     file is open. The card then stays unmounted until 'sd mount' (root
