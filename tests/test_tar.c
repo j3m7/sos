@@ -312,6 +312,9 @@ static int appears_at;          // someone else makes /out/d/f before this step 
 static const char *vanish_file, *vanish_dir;
 static int cancel_after;        // shell_run_job cancels the job after this many steps (0: never)
 static const char *cancel_at;   // or before the first step that finds this path on the card
+// Before the first step that finds `gone_when` on the card, the directory `gone_dir` is removed
+// from it, with the one file "f" it holds: someone else's doing, during the run.
+static const char *gone_when, *gone_dir;
 // What the pass that stopped the job asked of the card: dates set, modes set, names in all
 // (lookups_now()).
 static unsigned stop_times, stop_modes, stop_lookups;
@@ -535,6 +538,13 @@ void shell_run_job(shell_t *sh, shell_job_fn step, void *arg) {
             swapped = true;
             fs_mem_card_change(true);       // the mount forgets every directory open before
         }
+        if (gone_when && card_has(gone_when)) {
+            char f[64];
+            snprintf(f, sizeof(f), "%.60s/f", gone_dir);
+            card_remove(f);
+            card_remove(gone_dir);
+            gone_when = NULL;
+        }
         if ((cancel_after && steps == cancel_after) || (cancel_at && card_has(cancel_at))) {
             unsigned times = fs_mem_calls(FS_MEM_SET_TIMES), modes = fs_mem_calls(FS_MEM_SET_MODE);
             unsigned before = lookups_now();
@@ -665,6 +675,7 @@ static void setup(void) {
     paced = false;
     cancel_after = 0;
     cancel_at = NULL;
+    gone_when = gone_dir = NULL;
     stop_times = stop_modes = stop_lookups = 0;
     swap_after = 0;
     swapped = false;
@@ -3670,7 +3681,7 @@ static void stop_check(const char *prefix, unsigned n, const stop_dir_t *narrow)
     }
 }
 
-TEST(xf_stopped_dates_sixteen_directories_and_leaves_the_rest_private) {
+TEST(xf_stopped_dates_sixteen_directories_and_leaves_the_rest_as_made) {
     static const stop_dir_t narrow[] = {{3, 0500}, {20, 0500}, {21, 0000}, {22, 0700}, {23, 0755},
                                         {24, 0550}, {25, 01500}, {0, 010000}};
     stop_run("k", 40, narrow);
@@ -3816,6 +3827,31 @@ TEST(xf_stopped_with_the_pool_full_asks_the_card_no_more_than_for_sixteen) {
         CHECK_EQ(card_mtime(path), k < EXTRACT_STOP_DIRS ? T_ARC + 2 * k : T_NOW);
         CHECK_EQ(mode_of(path).mode, k < EXTRACT_STOP_DIRS ? 0755u : mode);
     }
+    check_released();
+}
+
+// A directory made on the way has its entry, then someone removes it, and a later entry for it
+// makes it again, private: at the end it has that entry's mode like any directory its entry
+// made, 0755 too (its record no longer says that it was made on the way).
+TEST(xf_gives_a_directory_made_again_by_its_entry_the_entrys_mode) {
+    static uint8_t a[16 << 10];
+    size_t len = 0;
+    put_file(a, &len, "w/f", "x", T_ARC, 0600);
+    put_dir(a, &len, "w", T_ARC + 100, 0755);
+    put_dir(a, &len, "then", T_ARC + 100, 0755);
+    put_dir(a, &len, "w", T_ARC + 102, 0755);
+    len = put_end(a, len);
+    setup();
+    card_add("/a.tar", false, a, len);
+    card_add("/out", true, "", 0);
+    gone_when = "/out/then";
+    gone_dir = "/out/w";
+    tick = 20000;                           // a piece of work a step
+    run("tar xf /a.tar -C /out");
+    CHECK_HAS("1 files, 3 directories, 0 skipped: ");
+    CHECK(!gone_when && !card_has("/out/w/f"));
+    CHECK_EQ(mode_of("/out/w").mode, 0755);
+    CHECK_EQ(card_mtime("/out/w"), T_ARC + 102);
     check_released();
 }
 
@@ -4551,10 +4587,11 @@ TEST(a_card_changed_while_directories_are_dated_is_a_stop) {
 }
 
 TEST_MAIN(
-    RUN(xf_stopped_dates_sixteen_directories_and_leaves_the_rest_private);
+    RUN(xf_stopped_dates_sixteen_directories_and_leaves_the_rest_as_made);
     RUN(xf_gives_a_directory_made_on_the_way_its_entrys_mode);
 #ifndef SOS_EXT4_TWIN_TEST
     RUN(xf_stopped_with_the_pool_full_asks_the_card_no_more_than_for_sixteen);
+    RUN(xf_gives_a_directory_made_again_by_its_entry_the_entrys_mode);
     RUN(xf_sets_the_mode_of_a_directory_made_before_when_the_pool_is_full);
     RUN(xf_stopped_after_an_error_keeps_the_errors_reason);
     RUN(a_card_changed_and_a_stop_while_directories_are_dated_is_the_cards_change);

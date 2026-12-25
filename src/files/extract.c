@@ -381,7 +381,9 @@ static void say_undated(shell_t *sh, extract_t *x) {
 // (make_parents(): as any new directory, FS_MODE_DIR, and only an entry for it sets its mode) or
 // by an earlier entry of its own; else this entry made it, private. One already kept takes the
 // later entry's, as GNU tar gives it; with no date in the entry the directory keeps the
-// extraction's, the later entry deciding here too. One made before that is not kept yet was made
+// extraction's, the later entry deciding here too. Its record goes on saying how it was made,
+// unless this entry has just made it (someone removed it meanwhile): then it is private, as the
+// record of any directory its entry made says. One made before that is not kept yet was made
 // on the way: its own entry would have kept it, or found no room, and then there is none now
 // either (the pool only fills); the record says so (DIR_OPEN).
 // With no room left in the pool for it both are set next (EXTRACT_DIR), and the log says so once.
@@ -394,7 +396,7 @@ static void dir_from(shell_t *sh, extract_t *x, const extract_entry_t *e, bool b
     uint8_t *rec = x->dates, *end = x->dates + x->dates_used;
     for (; rec < end; rec += EXTRACT_DATE_HEAD + kept_len(rec)) {
         if (kept_len(rec) == len && !memcmp(rec + EXTRACT_DATE_HEAD, rel, len)) {
-            kept_put(rec, e, mode | (kept_mode(rec) & DIR_OPEN), len);
+            kept_put(rec, e, mode | (before ? kept_mode(rec) & DIR_OPEN : 0), len);
             return;
         }
     }

@@ -544,8 +544,9 @@ continues.
   the way to an entry in it (`make_parents()`), whose own entry came later, is made as any
   directory, 0755 (`FS_MODE_DIR`); its record says so (`DIR_OPEN`), and it stays 0755 only when
   the entry's mode has all of that. Where the entry's mode lacks a bit, the directory gets the
-  entry's mode, in one call and without the date. So no directory is left with a bit that its
-  entry's mode doesn't have. The order is the pool's, which is the
+  entry's mode, in one call and without the date. So no directory in the pool is left with a
+  bit that its entry's mode doesn't have, where the call succeeds (one there was no room for
+  keeps the owner's three, below). The order is the pool's, which is the
   archive's, as the old list had it: an archive with up to 16
   directories waiting ends as it always did, and the rule above holds
   whichever sixteen are finished. The log has one line when any were left (`<cmd>: stopped: <n>
@@ -561,11 +562,11 @@ continues.
 - *A directory made on the way and its entry's mode (#1748).* The mark in the record also
   decides at a clean end: a mode the directory was made with is not set again (`kept_load()`),
   and that is 0755 for one made on the way and 0700 for the others, so an entry of 0700 for
-  one made on the way is set (it stayed 0755). With no room in the pool, a directory that was there
+  one made on the way is set. With no room in the pool, a directory that was there
   when its entry came (made on the way, or by an earlier entry of its own that found no room
   either) gets the entry's bits with the owner's three at once, always: 0700 for an entry of
-  0500 or 0700 (it stayed 0755), since entries may still come into it. One its entry makes
-  then stays private, as before.
+  0500 or 0700, since entries may still come into it. One its entry makes
+  then stays private.
 
 ### 6.6 Listing (`tf`)
 

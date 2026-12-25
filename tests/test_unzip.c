@@ -1014,7 +1014,7 @@ static unsigned reads_clean;    // the reads of a whole run of the next test's a
 // and leaves the others as they were made, with the time of extraction: private, or 0755 for
 // one made on the way to a file in it ("w"). One whose entry's mode lacks a bit of that gets
 // the entry's mode: 0500, and 0750 for "w" (#1748; tests/test_tar.c has the counts).
-TEST(stopped_dates_sixteen_directories_and_leaves_the_rest_private) {
+TEST(stopped_dates_sixteen_directories_and_leaves_the_rest_as_made) {
     enum { N = 20, W = 16 };                        // "w" comes after sixteen of them
     static char names[N][8];
     zspec_t s[N + 3];
@@ -1206,7 +1206,7 @@ TEST_MAIN(
     RUN(the_archive_itself_is_never_written);
     RUN(deep_names_a_directory_at_a_time);
     RUN(a_stop_or_a_failure_while_replacing);
-    RUN(stopped_dates_sixteen_directories_and_leaves_the_rest_private);
+    RUN(stopped_dates_sixteen_directories_and_leaves_the_rest_as_made);
     RUN(too_deep_is_skipped);
     RUN(an_entry_at_511_bytes_is_extracted_and_one_at_512_refused);
     RUN(a_deep_files_temporary_is_in_the_target_directory);

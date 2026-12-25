@@ -78,9 +78,11 @@ WRITING
     for about 100 directories whose paths below the target have 30 bytes,
     and for fewer with longer paths (16 at 260 bytes); the ones there is
     no room for get them as they are made, and may keep the time they
-    were extracted (the log says so once). A directory made on the way
-    to a file in it, before its own entry, is made as any directory
-    (0755) and gets its entry's date and mode like the others.
+    were extracted (the log says so once); of these, one whose mode
+    leaves you, the owner, without a right ends with all three of
+    yours (0500 as 0700). A directory made on the way to a file in it,
+    before its own entry, is made as any directory (0755) and gets its
+    entry's date and mode like the others.
     When tar is stopped, the first 16 directories that still wait get
     their date and mode. The others keep the time they were extracted
     and stay as they were made, private or 0755 (the log says how
