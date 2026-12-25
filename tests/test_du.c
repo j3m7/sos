@@ -3,8 +3,9 @@
 //
 // du (src/files/du.c, #680) over the tree walker, through the file layer over its card in memory
 // (src/fs/fs_mem.c), and over ext4 as test_du_ext4 (tests/fs_mem_ext4.c): per directory lines
-// and -s, -b, a file and several paths as arguments, a missing path, a name whose path is too
-// long, a directory bigger than one step, a slow client, Ctrl-C and a card change, and the
+// and -s, -b, a file and several paths as arguments, a missing path, a tree that reaches 511
+// bytes, a name whose path is too long and a directory too many levels down (tests/longtree.h),
+// a typed path too long, a directory bigger than one step, a slow client, Ctrl-C and a card change, and the
 // layer's refusal of a ':' or a control character. On the twin alone, the space-used figure is
 // checked against what the ext4 card itself lost (its free blocks before and after the tree was
 // made, tests/fs_mem_ext4.h): files rounded up to blocks, and directories' own blocks, a
@@ -31,6 +32,7 @@
 #endif
 #include "shell/charwidth.h"
 #include "shell/shell.h"
+#include "longtree.h"
 #include "test.h"
 
 // --- what du needs around it ----------------------------------------------------------------
@@ -385,31 +387,84 @@ TEST(du_lines_and_arguments) {
     lines();
 }
 
-// A name whose path doesn't fit: said, counted as unreadable, the rest summed, the command fails.
-static void too_long(void) {
+// A tree whose deepest entries are at 511 bytes, the longest path the card takes (#1427): all
+// of it is counted, and a directory's line is whole at that length.
+TEST(du_counts_a_tree_that_reaches_511_bytes) {
     card();
-    char p[400] = "/t";
-    dir(p);
-    put("/t/short", 10);
-    for (int i = 0; i < 2; i++) {
-        size_t len = strlen(p);
-        p[len] = '/';
-        memset(p + len + 1, 'a' + i, 100);
-        p[len + 101] = '\0';
-        dir(p);
-    }
-    size_t len = strlen(p);
-    snprintf(p + len, sizeof(p) - len, "/%s", "a file name that is long enough to go past the path limit 256");
-    put(p, 10);
+    longtree_t t;
+    longtree_long(&t, false);
+    run("du -b /t");
+    char want[LONGTREE_PATH + 32];
+    snprintf(want, sizeof(want), "  %s\n", t.empty);
+    CHECK_HAS(want);
+    snprintf(want, sizeof(want), "  %s\n", t.b);
+    CHECK_HAS(want);
+    CHECK_HAS("          20 ");             // both files' bytes, in /t's line
+    CHECK_HAS("  /t (2 files, 4 directories)\n");
+    CHECK_EQ(failed_calls, 0);
+    card_end();
+}
+
+// A name whose path would be 512 bytes: said whole, counted as unreadable, the rest summed, the
+// command fails.
+TEST(du_reports_what_it_cannot_read) {
+    card();
+    longtree_t t;
+    longtree_long(&t, true);
     run("du -s -b /t");
-    CHECK_HAS("a file name that is long enough to go past the path limit 256: path too long\n");
-    CHECK_HAS("  /t (1 file, 3 directories, 1 unreadable)\n");
+    char want[LONGTREE_PATH + 32];
+    snprintf(want, sizeof(want), "du: %s: path too long\n", t.over);
+    CHECK_HAS(want);
+    CHECK_HAS("          20 ");
+    CHECK_HAS("  /t (2 files, 4 directories, 1 unreadable)\n");
     CHECK_EQ(failed_calls, 1);
     card_end();
 }
 
-TEST(du_reports_what_it_cannot_read) {
-    too_long();
+// A tree deeper than the walk goes (WALK_LEVELS: /t and 127 directories below it): the directory
+// 128 below /t is said and counted as unreadable, nothing in it is counted, the rest is summed
+// and the command fails. Started further down, du counts it.
+TEST(du_reports_what_is_too_many_directories_deep) {
+    card();
+    longtree_deep(130, 0);
+    run("du -s -b /t");
+    char p[LONGTREE_PATH], line[LONGTREE_PATH + 96];
+    longtree_deep_path(p, 128);
+    snprintf(line, sizeof(line), "du: %s: too many directories deep\n", p);
+    CHECK_HAS(line);
+    CHECK_HAS("        1280 ");             // 128 files of 10 bytes
+    CHECK_HAS("  /t (128 files, 128 directories, 1 unreadable)\n");
+    CHECK_EQ(failed_calls, 1);
+    longtree_deep_path(p, 100);             // 202 bytes: a path that can be typed
+    snprintf(line, sizeof(line), "du -b %s", p);
+    run(line);
+    snprintf(line, sizeof(line), "  %s (31 files, 31 directories)\n", p);
+    CHECK_HAS(line);
+    longtree_deep_path(p, 130);             // each directory's line: the deepest, 262 bytes
+    snprintf(line, sizeof(line), "  %s\n", p);
+    CHECK_HAS(line);
+    CHECK_EQ(failed_calls, 0);
+    card_end();
+}
+
+// What is typed stays at 255 bytes: a path of 256 is refused before anything is read.
+TEST(du_refuses_a_typed_path_of_256_bytes) {
+    card();
+    char p[300] = "/", line[320], want[352];
+    memset(p + 1, 'n', 254);                // 255 bytes
+    dir(p);
+    snprintf(line, sizeof(line), "du -s %s", p);
+    run(line);
+    snprintf(want, sizeof(want), "  %s (0 files, 1 directory)\n", p);
+    CHECK_HAS(want);
+    CHECK_EQ(failed_calls, 0);
+    p[255] = 'n';                           // 256
+    dir(p);
+    snprintf(line, sizeof(line), "du -s %s", p);
+    run(line);
+    CHECK_OUT("du: path too long\n");
+    CHECK_EQ(failed_calls, 1);
+    card_end();
 }
 
 // More entries than a step, a slow client (nothing written without room: the stub checks),
@@ -470,7 +525,10 @@ TEST_MAIN(
     RUN(du_counts_the_blocks_an_emptied_directory_keeps);
 #endif
     RUN(du_lines_and_arguments);
+    RUN(du_counts_a_tree_that_reaches_511_bytes);
     RUN(du_reports_what_it_cannot_read);
+    RUN(du_reports_what_is_too_many_directories_deep);
+    RUN(du_refuses_a_typed_path_of_256_bytes);
     RUN(du_big_slow_and_stopped);
     RUN(du_a_colon_or_a_control_character_is_a_names_byte);
 )

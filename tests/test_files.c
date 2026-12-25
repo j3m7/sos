@@ -38,6 +38,7 @@
 #include "shell/script.h"
 #include "shell/shell.h"
 #include "shell/words.h"
+#include "longtree.h"
 #include "test.h"
 #include "time/tzshow.h"
 
@@ -1414,6 +1415,128 @@ TEST(chown_is_roots_and_refuses_an_open_file) {
     CHECK_EQ(stat_at("/d").uid, 1000);
 }
 
+// chmod -R and chown -R over the walk's limits (#1427; the trees are tests/longtree.h's): entries
+// at 511 bytes are changed; a name whose path would be 512 bytes is said whole and left as it
+// was, the rest is changed and the command fails; renamed within reach, it is changed too.
+TEST(chmod_and_chown_reach_511_bytes_and_say_what_is_past_it) {
+    setup();
+    longtree_t t;
+    longtree_long(&t, true);
+    char want[LONGTREE_PATH + 32];
+    failed_calls = 0;
+    run("chmod -R go-rx /t");
+    snprintf(want, sizeof(want), "chmod: %s: path too long\n", t.over);
+    CHECK_OUT(want);
+    CHECK_EQ(failed_calls, 1);
+    CHECK_EQ(stat_at("/t").mode, 0700);
+    CHECK_EQ(stat_at(t.file).mode, 0600);
+    CHECK_EQ(stat_at(t.empty).mode, 0700);
+    failed_calls = 0;
+    run("chown -R alice:dev /t");
+    snprintf(want, sizeof(want), "chown: %s: path too long\n", t.over);
+    CHECK_OUT(want);
+    CHECK_EQ(failed_calls, 1);
+    CHECK_EQ(stat_at(t.file).uid, 1000);
+    CHECK_EQ(stat_at(t.empty).gid, 1002);
+    longtree_shorten(&t);                   // the entry that was past reach: 511 bytes now
+    CHECK_EQ(strlen(t.over), 511);
+    CHECK_EQ(stat_at(t.over).mode, 0644);
+    CHECK_EQ(stat_at(t.over).uid, 0);
+    failed_calls = 0;
+    run("chmod -R go-rx /t");
+    CHECK_OUT("");
+    CHECK_EQ(stat_at(t.over).mode, 0600);
+    run("chown -R alice:dev /t");
+    CHECK_OUT("");
+    CHECK_EQ(stat_at(t.over).uid, 1000);
+    CHECK_EQ(stat_at(t.over).gid, 1002);
+    CHECK_EQ(failed_calls, 0);
+}
+
+// The directory `n` below /t in longtree_deep()'s tree, or the file in it.
+static fs_stat_t deep_stat(int n, bool file) {
+    char p[LONGTREE_PATH + 2];
+    longtree_deep_path(p, n);
+    if (file)
+        strcat(p, "/f");
+    return stat_at(p);
+}
+
+// A tree deeper than the walk goes (WALK_LEVELS: /t and 127 directories below it): the directory
+// 128 below /t is said, and it and everything in it are left as they were; the rest is changed
+// and the command fails. Started further down, -R reaches them.
+TEST(chmod_and_chown_say_what_is_too_many_directories_deep) {
+    setup();
+    longtree_deep(130, 126);            // files at the far end only: a quicker tree
+    char p[LONGTREE_PATH], line[LONGTREE_PATH + 96];
+    longtree_deep_path(p, 128);
+    failed_calls = 0;
+    run("chmod -R go-rx /t");
+    snprintf(line, sizeof(line), "chmod: %s: too many directories deep\n", p);
+    CHECK_OUT(line);
+    CHECK_EQ(failed_calls, 1);
+    CHECK_EQ(deep_stat(127, false).mode, 0700);
+    CHECK_EQ(deep_stat(127, true).mode, 0600);
+    CHECK_EQ(deep_stat(128, false).mode, 0755);
+    CHECK_EQ(deep_stat(128, true).mode, 0644);
+    CHECK_EQ(deep_stat(130, true).mode, 0644);
+    failed_calls = 0;
+    run("chown -R alice /t");
+    snprintf(line, sizeof(line), "chown: %s: too many directories deep\n", p);
+    CHECK_OUT(line);
+    CHECK_EQ(failed_calls, 1);
+    CHECK_EQ(deep_stat(127, true).uid, 1000);
+    CHECK_EQ(deep_stat(128, false).uid, 0);
+    CHECK_EQ(deep_stat(130, true).uid, 0);
+    longtree_deep_path(p, 100);             // 202 bytes: a path that can be typed
+    failed_calls = 0;
+    snprintf(line, sizeof(line), "chmod -R go-rx %s", p);
+    run(line);
+    CHECK_OUT("");
+    CHECK_EQ(deep_stat(128, false).mode, 0700);
+    CHECK_EQ(deep_stat(130, true).mode, 0600);
+    snprintf(line, sizeof(line), "chown -R alice %s", p);
+    run(line);
+    CHECK_OUT("");
+    CHECK_EQ(deep_stat(128, false).uid, 1000);
+    CHECK_EQ(deep_stat(130, true).uid, 1000);
+    CHECK_EQ(failed_calls, 0);
+}
+
+// What is typed stays at 255 bytes: a path that resolves to 256 is refused before anything is
+// changed, with -R too.
+TEST(chmod_and_chown_refuse_a_typed_path_of_256_bytes) {
+    setup();
+    char cwd[SHELL_PATH_MAX] = "/", p[300], line[SHELL_LINE_MAX + 1];
+    memset(cwd + 1, 'w', 99);               // a working directory of 100 bytes
+    longtree_dir(cwd);
+    strcpy(sh.cwd, cwd);
+    char name[160] = "";
+    memset(name, 'n', 154);                 // 100 + '/' + 154: 255 bytes
+    snprintf(p, sizeof(p), "%s/%s", cwd, name);
+    longtree_dir(p);
+    failed_calls = 0;
+    snprintf(line, sizeof(line), "chmod -R 700 %s", name);
+    run(line);
+    CHECK_OUT("");
+    CHECK_EQ(stat_at(p).mode, 0700);
+    CHECK_EQ(failed_calls, 0);
+    name[154] = 'n';                        // 256
+    snprintf(p, sizeof(p), "%s/%s", cwd, name);
+    longtree_dir(p);
+    CHECK_EQ(strlen(p), 256);
+    snprintf(line, sizeof(line), "chmod -R 700 %s", name);
+    run(line);
+    CHECK_OUT("chmod: path too long\n");
+    snprintf(line, sizeof(line), "chown -R alice %s", name);
+    run(line);
+    CHECK_OUT("chown: path too long\n");
+    CHECK_EQ(failed_calls, 2);
+    CHECK_EQ(stat_at(p).mode, 0755);
+    CHECK_EQ(stat_at(p).uid, 0);
+    strcpy(sh.cwd, "/");
+}
+
 TEST(redirect_syncs_the_file_once_a_second_and_not_before) {
     setup();
     tick = 0;                       // the test moves the clock
@@ -2371,6 +2494,9 @@ TEST_MAIN(
     RUN(chmod_changes_modes_for_the_owner_and_root);
     RUN(a_change_of_a_gate_is_recorded);
     RUN(chown_is_roots_and_refuses_an_open_file);
+    RUN(chmod_and_chown_reach_511_bytes_and_say_what_is_past_it);
+    RUN(chmod_and_chown_say_what_is_too_many_directories_deep);
+    RUN(chmod_and_chown_refuse_a_typed_path_of_256_bytes);
     RUN(cp_gives_a_new_copy_the_sources_mode_and_keeps_a_replaced_ones);
     RUN(ls_lists_several_paths);
     RUN(missing_names_take_a_step_each);

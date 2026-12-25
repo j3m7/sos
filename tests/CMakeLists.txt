@@ -283,7 +283,8 @@ set(FS_MEM_SRC ${FS_LAYER_SRC} ${SOS_ROOT}/src/fs/fs_mem.c)
 # src/files/files.c, ls.c and rm.c: the file commands' words (`cat 'my file'`), ls's listing, and the card side
 # of tee and `>` under the real src/shell/pipe.c (when a file being written is synced), over the
 # file layer's backend in memory (FS_MEM_SRC), the rest of the SD card stood in for (tests/stubs);
-# and src/shell/cmdcheck.c, the command tables' rule.
+# and src/shell/cmdcheck.c, the command tables' rule. And chmod and chown (src/files/modes.c),
+# with -R over a tree that reaches 511 bytes and one deeper than the walk goes (longtree.h, #1427).
 add_executable(test_files ${SOS_ROOT}/src/core/loopwake.c test_files.c ${SOS_ROOT}/src/files/files.c
     ${SOS_ROOT}/src/files/ls.c ${SOS_ROOT}/src/shell/glob.c ${SOS_ROOT}/src/shell/charwidth.c ${SOS_ROOT}/src/shell/record.c ${SOS_ROOT}/src/files/rm_cwd.c ${SOS_ROOT}/src/files/rm.c
     ${SOS_ROOT}/src/files/walk.c ${SOS_ROOT}/src/files/samepath.c ${SOS_ROOT}/src/files/path.c
@@ -291,6 +292,7 @@ add_executable(test_files ${SOS_ROOT}/src/core/loopwake.c test_files.c ${SOS_ROO
     ${SOS_ROOT}/src/shell/fileform.c ${SOS_ROOT}/src/files/modes.c
     ${FS_MEM_SRC})
 target_include_directories(test_files PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
+target_compile_definitions(test_files PRIVATE FS_MEM_ENTRIES=256)    # 138 with one deep tree
 add_test(NAME files COMMAND test_files)
 
 # src/ssh/sftp_fs.c: the SFTP server's file functions (when an upload's file is synced, #224),
@@ -2649,7 +2651,8 @@ endif()
 # over ext4 as test_rm_ext4 (sos_ext4_twin below): rm -r deletes a tree while reading it,
 # deeper than the walk keeps open and wider than a step; refusals delete nothing (a working
 # directory however spelled, another shell's, a script's, another rm -r's tree); what can't go
-# stays with its parents (an open file, a removal the card fails, a path too long); a card
+# stays with its parents (an open file, a removal the card fails, a path over 511 bytes, a
+# directory deeper than the walk goes: longtree.h, #1427); a card
 # change, a slow client, Ctrl-C and a session ending close everything; rm deletes as its shell,
 # and ':' and control characters are a name's bytes (#1426); mv and cp into a directory,
 # long names, the full card.
@@ -2664,7 +2667,8 @@ target_compile_definitions(test_rm PRIVATE FS_MEM_ENTRIES=1024)   # 672 in one t
 add_test(NAME rm COMMAND test_rm)
 # src/files/du.c on the walker (#680) through the file layer over its card in memory (FS_MEM_SRC),
 # and over ext4 as its twin: per directory and -s lines, -b, arguments, an unreadable name, a
-# directory bigger than a step, a slow client, Ctrl-C, a card change and the layer's refusals. On
+# directory bigger than a step, a slow client, Ctrl-C, a card change and the layer's refusals;
+# a tree that reaches 511 bytes, and one deeper than the walk goes (longtree.h, #1427). On
 # the twin alone, the space used is what the ext4 card lost making the tree (files rounded to
 # blocks, directories' own blocks, an emptied directory's kept ones), but for extent-tree blocks.
 add_executable(test_du ${SOS_ROOT}/src/core/loopwake.c test_du.c ${SOS_ROOT}/src/files/du.c

@@ -28,11 +28,13 @@
 #include "fs/fs.h"
 #include "shell/progline.h"
 
-#define PATH_LEN  WALK_PATH_LEN
+#define PATH_LEN  256           // a typed path, resolved: up to 255 bytes, and its NUL. The walk
+                                // below it reaches further (WALK_PATH_LEN, #1427).
 #define ARGS_MAX  8             // paths per command
 #define STEP_US   20000         // work per job step before letting the main loop run
 #define STEP_MAX  64            // and at most this many walk steps
-#define LINE_MAX  (PATH_LEN + 128)
+#define LINE_MAX  (WALK_PATH_LEN + 256 + 64)    // a line at most: the sizes and a walked path;
+                                                // or a walked directory, a name (255 bytes), why
 #define USAGE     "du [-s] [-b] [<path>...]"
 
 typedef struct {
@@ -76,7 +78,8 @@ static void size_text(const du_job_t *j, char *buf, uint64_t n) {
     progline_size(buf, n);
 }
 
-// "  305 MB   3.9 GB  <path><tail>": written in pieces, so a long path isn't cut at 256 bytes.
+// "  305 MB   3.9 GB  <path><tail>": written in pieces, so a long path (a walked one has up to
+// 511 bytes) isn't cut at shell_printf()'s 256.
 static void line(shell_t *sh, const du_job_t *j, uint64_t bytes, uint64_t used, const char *path,
                  const char *tail) {
     char b[PROGLINE_FMT], u[PROGLINE_FMT], head[2 * PROGLINE_FMT + 8];
@@ -234,9 +237,10 @@ static bool du_step(shell_t *sh, void *arg, bool cancel) {
                 j->failed = true;
                 break;
             }
+            // Too long: the name after its directory. Too deep: the directory not entered. Each
+            // counts as one unreadable entry, as a directory that can't be opened does.
             say_error(sh, walk_path(&j->walk), err == WALK_TOO_LONG ? st.name : NULL,
-                      err == WALK_TOO_LONG ? "path too long"
-                                           : fs_strerror((fs_err_t)err));
+                      walk_strerror(err));
             j->unread++;
             if (walk_depth(&j->walk) < before && walk_depth(&j->walk) > 0) {
                 // A directory that failed part way is off the walk without a WALK_LEAVE: what
