@@ -1401,8 +1401,30 @@ file on the host, with 8 blocks and the 64 KB budget, 300 files in `/var/tmp/d` 
 | create | 29.4 | 23.4 |
 | remove | 31.4 | 24.4 |
 
-Writes are the same. 16 directories instead of 8 changed nothing here. A create and a removal still
-walk the path again inside lwext4.
+Writes are the same. 16 directories instead of 8 changed nothing here.
+
+*The library's own walks* (#1695). The backend has walked a path when it calls lwext4, which walked
+it again from the root, for a rename twice. For a file, the create, the removal and the rename now
+begin at the directory the backend's walk found (`struct ext4_walk_from`), and a mode or an owner is
+set by the inode it found. Reads per file, the same way:
+
+| | before #1331 | with the directories remembered | and lwext4's walks shortened |
+|---|---|---|---|
+| unpack one (`tar xf`: look, create, write, close, mode, rename) | 112 | 77 | 23 |
+| create | 29 | 23 | 16 |
+| copy to another directory | 49 | 28 | 22 |
+| remove | 31 | 24 | 17 |
+
+- *The start comes from the same call's walk,* after which nothing moved or removed a directory on
+  the way. lwext4 takes only a directory in use, for the last name of the path alone, and otherwise
+  answers `EIO` with nothing changed. So on a damaged card, creating, removing or renaming a file in
+  a directory whose link count is 0 now makes the card read-only (decision 34), where it went through
+  before.
+- *A directory is renamed by the full walk,* which is what finds that it would go into itself.
+- The rights are asked by the backend's walk, as before: lwext4 asks none.
+- In the host tests every start is compared with a walk of the whole path (`FS_EXT4_CHECK_NAMES`).
+
+What is known about the remembered directories:
 
 - *Rights are not remembered as an answer.* What is kept is the directory's owner and mode, and each
   use asks them for the user who asks, in the order a walk does. That a name is missing isn't kept.

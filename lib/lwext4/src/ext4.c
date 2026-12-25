@@ -1294,17 +1294,48 @@ static int ext4_trunc_dir(struct ext4_mountpoint *mp,
 	return ext4_fs_truncate_inode(dir, 0);
 }
 
+/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): where a walk of `*path` begins:
+ * at the root, or with `from` at the directory the caller found, for the last
+ * name alone. `*path` and `*off` go to the first name to look up. A start that
+ * isn't a directory in use, or a rest of more than one name, is EIO: the
+ * caller and the volume disagree. */
+static int ext4_walk_begin(struct ext4_mountpoint *mp, const char **path,
+			   uint32_t *off, const struct ext4_walk_from *from,
+			   struct ext4_inode_ref *ref)
+{
+	bool is_goal = false;
+	int r;
+
+	*off = from ? from->name : strlen(mp->name);
+	*path += *off;
+	if (!from)
+		return ext4_fs_get_inode_ref(&mp->fs, EXT4_INODE_ROOT_INDEX, ref);
+
+	if (!ext4_path_check(*path, &is_goal) || !is_goal)
+		return EIO;
+	r = ext4_fs_get_inode_ref(&mp->fs, from->dir, ref);
+	if (r != EOK)
+		return r;
+	if (!ext4_inode_is_type(&mp->fs.sb, ref->inode, EXT4_INODE_MODE_DIRECTORY) ||
+	    !ext4_inode_get_links_cnt(ref->inode)) {
+		ext4_fs_put_inode_ref(ref);
+		return EIO;
+	}
+	return EOK;
+}
+
 /*
  * NOTICE: if filetype is equal to EXT4_DIRENTRY_UNKNOWN,
  * any filetype of the target dir entry will be accepted.
  */
 /* Changed by SOS (lib/lwext4/SOS-CHANGES.md): `owner` for what a create
- * makes (NULL: ext4_fs_alloc_inode()'s defaults); ext4_generic_open2() is
- * this with none. */
+ * makes (NULL: ext4_fs_alloc_inode()'s defaults), and `from`, where the walk
+ * begins (ext4_walk_begin()); ext4_generic_open2() is this with neither. */
 static int ext4_generic_open_owned(ext4_file *f, const char *path, int flags,
 				   int ftype, uint32_t *parent_inode,
 				   uint32_t *name_off,
-				   const struct ext4_inode_owner *owner)
+				   const struct ext4_inode_owner *owner,
+				   const struct ext4_walk_from *from)
 {
 	bool is_goal = false;
 	uint32_t imode = EXT4_INODE_MODE_DIRECTORY;
@@ -1329,16 +1360,14 @@ static int ext4_generic_open_owned(ext4_file *f, const char *path, int flags,
 
 	f->flags = flags;
 
-	/*Skip mount point*/
-	path += strlen(mp->name);
-
-	if (name_off)
-		*name_off = strlen(mp->name);
-
-	/*Load root*/
-	r = ext4_fs_get_inode_ref(fs, EXT4_INODE_ROOT_INDEX, &ref);
+	/*Skip mount point, load root*/
+	uint32_t off;
+	r = ext4_walk_begin(mp, &path, &off, from, &ref);
 	if (r != EOK)
 		return r;
+
+	if (name_off)
+		*name_off = off;
 
 	if (parent_inode)
 		*parent_inode = ref.index;
@@ -1507,7 +1536,7 @@ static int ext4_generic_open2(ext4_file *f, const char *path, int flags,
 			      uint32_t *name_off)
 {
 	return ext4_generic_open_owned(f, path, flags, ftype, parent_inode,
-				       name_off, NULL);
+				       name_off, NULL, NULL);
 }
 
 /* Changed by SOS (lib/lwext4/SOS-CHANGES.md): `owner`, as in
@@ -1539,7 +1568,7 @@ static int ext4_generic_open(ext4_file *f, const char *path, const char *flags,
 	}
 
 	r = ext4_generic_open_owned(f, path, iflags, filetype, parent_inode,
-				    name_off, owner);
+				    name_off, owner, NULL);
 
 	if (iflags & O_CREAT) {
 		if (r == EOK)
@@ -1552,9 +1581,12 @@ static int ext4_generic_open(ext4_file *f, const char *path, const char *flags,
 }
 
 /* Changed by SOS (lib/lwext4/SOS-CHANGES.md): room, whether to check for room
- * first (false: the caller checked, before its first change). */
+ * first (false: the caller checked, before its first change); from, where the
+ * walk begins (ext4_walk_begin()), never for a directory: the walk is what
+ * finds that it would go into itself. */
 static int ext4_create_hardlink(const char *path,
-		struct ext4_inode_ref *child_ref, bool rename, bool room)
+		struct ext4_inode_ref *child_ref, bool rename, bool room,
+		const struct ext4_walk_from *from)
 {
 	bool is_goal = false;
 	uint32_t inode_mode = EXT4_INODE_MODE_DIRECTORY;
@@ -1572,11 +1604,13 @@ static int ext4_create_hardlink(const char *path,
 	struct ext4_fs *const fs = &mp->fs;
 	struct ext4_sblock *const sb = &mp->fs.sb;
 
-	/*Skip mount point*/
-	path += strlen(mp->name);
+	if (from && ext4_inode_is_type(sb, child_ref->inode,
+				       EXT4_INODE_MODE_DIRECTORY))
+		from = NULL;
 
-	/*Load root*/
-	r = ext4_fs_get_inode_ref(fs, EXT4_INODE_ROOT_INDEX, &ref);
+	/*Skip mount point, load root*/
+	uint32_t off;
+	r = ext4_walk_begin(mp, &path, &off, from, &ref);
 	if (r != EOK)
 		return r;
 
@@ -1756,7 +1790,7 @@ int ext4_flink(const char *path, const char *hardlink_path)
 		goto Finish;
 	}
 
-	r = ext4_create_hardlink(hardlink_path, &child_ref, false, true);
+	r = ext4_create_hardlink(hardlink_path, &child_ref, false, true, NULL);
 
 Finish:
 	if (child_loaded)
@@ -1774,6 +1808,14 @@ Finish:
 
 int ext4_frename(const char *path, const char *new_path)
 {
+	return ext4_frename_from(path, new_path, NULL, NULL);
+}
+
+/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): see ext4.h. */
+int ext4_frename_from(const char *path, const char *new_path,
+		      const struct ext4_walk_from *from,
+		      const struct ext4_walk_from *new_from)
+{
 	int r;
 	ext4_file f;
 	uint32_t name_off;
@@ -1790,8 +1832,8 @@ int ext4_frename(const char *path, const char *new_path)
 
 	EXT4_MP_LOCK(mp);
 
-	r = ext4_generic_open2(&f, path, O_RDONLY, EXT4_DE_UNKNOWN,
-				&parent_inode, &name_off);
+	r = ext4_generic_open_owned(&f, path, O_RDONLY, EXT4_DE_UNKNOWN,
+				    &parent_inode, &name_off, NULL, from);
 	if (r != EOK) {
 		EXT4_MP_UNLOCK(mp);
 		return r;
@@ -1819,7 +1861,7 @@ int ext4_frename(const char *path, const char *new_path)
 
 	child_loaded = true;
 
-	r = ext4_create_hardlink(new_path, &child_ref, true, true);
+	r = ext4_create_hardlink(new_path, &child_ref, true, true, new_from);
 	if (r != EOK)
 		goto Finish;
 
@@ -1933,14 +1975,14 @@ int ext4_frename_replace(const char *path, const char *new_path,
 	r = ext4_room_to_add(&mp->fs, 0, 2);
 	if (r != EOK)
 		goto Finish;
-	r = ext4_create_hardlink(displaced, &dest_ref, true, false);
+	r = ext4_create_hardlink(displaced, &dest_ref, true, false, NULL);
 	if (r != EOK)
 		goto Finish;
 	r = ext4_remove_orig_reference(new_path, dname_off, &dparent_ref,
 				       &dest_ref);
 	if (r != EOK)
 		goto Finish;
-	r = ext4_create_hardlink(new_path, &child_ref, true, false);
+	r = ext4_create_hardlink(new_path, &child_ref, true, false, NULL);
 	if (r != EOK)
 		goto Finish;
 	r = ext4_remove_orig_reference(path, name_off, &parent_ref, &child_ref);
@@ -2007,6 +2049,12 @@ int ext4_cache_flush(const char *path)
 
 int ext4_fremove(const char *path)
 {
+	return ext4_fremove_from(path, NULL);
+}
+
+/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): see ext4.h. */
+int ext4_fremove_from(const char *path, const struct ext4_walk_from *from)
+{
 	ext4_file f;
 	uint32_t parent_inode;
 	uint32_t child_inode;
@@ -2025,8 +2073,8 @@ int ext4_fremove(const char *path)
 		return EROFS;
 
 	EXT4_MP_LOCK(mp);
-	r = ext4_generic_open2(&f, path, O_RDONLY, EXT4_DE_UNKNOWN,
-			       &parent_inode, &name_off);
+	r = ext4_generic_open_owned(&f, path, O_RDONLY, EXT4_DE_UNKNOWN,
+				    &parent_inode, &name_off, NULL, from);
 	if (r != EOK) {
 		EXT4_MP_UNLOCK(mp);
 		return r;
@@ -2141,6 +2189,14 @@ int ext4_fopen2(ext4_file *file, const char *path, int flags)
 int ext4_fopen_owned(ext4_file *file, const char *path, int flags,
 		     const struct ext4_inode_owner *owner)
 {
+	return ext4_fopen_from(file, path, flags, owner, NULL);
+}
+
+/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): see ext4.h. */
+int ext4_fopen_from(ext4_file *file, const char *path, int flags,
+		    const struct ext4_inode_owner *owner,
+		    const struct ext4_walk_from *from)
+{
 	struct ext4_mountpoint *mp = ext4_get_mount(path);
 	int r;
 	int filetype;
@@ -2161,7 +2217,7 @@ int ext4_fopen_owned(ext4_file *file, const char *path, int flags,
 
 	if (r == EOK)
 		r = ext4_generic_open_owned(file, path, flags, filetype, NULL,
-					    NULL, owner);
+					    NULL, owner, from);
 
 	if (flags & O_CREAT) {
 		if (r == EOK)
@@ -2806,16 +2862,22 @@ uint64_t ext4_fsize(ext4_file *file)
 }
 
 
-static int ext4_trans_get_inode_ref(const char *path,
+/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): `ino`, the inode the path names
+ * where the caller has just looked it up (0: walk the path). */
+static int ext4_trans_get_inode_ref(const char *path, uint32_t ino,
 				    struct ext4_mountpoint *mp,
 				    struct ext4_inode_ref *inode_ref)
 {
 	int r;
 	ext4_file f;
 
-	r = ext4_generic_open2(&f, path, O_RDONLY, EXT4_DE_UNKNOWN, NULL, NULL);
-	if (r != EOK)
-		return r;
+	if (!ino) {
+		r = ext4_generic_open2(&f, path, O_RDONLY, EXT4_DE_UNKNOWN, NULL,
+				       NULL);
+		if (r != EOK)
+			return r;
+		ino = f.inode;
+	}
 
 	/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): a transaction that
 	 * doesn't start ends the call before it changes anything. */
@@ -2823,7 +2885,7 @@ static int ext4_trans_get_inode_ref(const char *path,
 	if (r != EOK)
 		return r;
 
-	r = ext4_fs_get_inode_ref(&mp->fs, f.inode, inode_ref);
+	r = ext4_fs_get_inode_ref(&mp->fs, ino, inode_ref);
 	if (r != EOK) {
 		ext4_trans_abort(mp);
 		return r;
@@ -2901,6 +2963,12 @@ int ext4_inode_exist(const char *path, int type)
 
 int ext4_mode_set(const char *path, uint32_t mode)
 {
+	return ext4_mode_set_inode(path, 0, mode);
+}
+
+/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): see ext4.h. */
+int ext4_mode_set_inode(const char *path, uint32_t ino, uint32_t mode)
+{
 	int r;
 	uint32_t orig_mode;
 	struct ext4_inode_ref inode_ref;
@@ -2914,7 +2982,7 @@ int ext4_mode_set(const char *path, uint32_t mode)
 
 	EXT4_MP_LOCK(mp);
 
-	r = ext4_trans_get_inode_ref(path, mp, &inode_ref);
+	r = ext4_trans_get_inode_ref(path, ino, mp, &inode_ref);
 	if (r != EOK)
 		goto Finish;
 
@@ -2934,6 +3002,13 @@ int ext4_mode_set(const char *path, uint32_t mode)
 
 int ext4_owner_set(const char *path, uint32_t uid, uint32_t gid)
 {
+	return ext4_owner_set_inode(path, 0, uid, gid);
+}
+
+/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): see ext4.h. */
+int ext4_owner_set_inode(const char *path, uint32_t ino, uint32_t uid,
+			 uint32_t gid)
+{
 	int r;
 	struct ext4_inode_ref inode_ref;
 	struct ext4_mountpoint *mp = ext4_get_mount(path);
@@ -2946,7 +3021,7 @@ int ext4_owner_set(const char *path, uint32_t uid, uint32_t gid)
 
 	EXT4_MP_LOCK(mp);
 
-	r = ext4_trans_get_inode_ref(path, mp, &inode_ref);
+	r = ext4_trans_get_inode_ref(path, ino, mp, &inode_ref);
 	if (r != EOK)
 		goto Finish;
 
@@ -3035,7 +3110,7 @@ int ext4_atime_set(const char *path, uint32_t atime)
 
 	EXT4_MP_LOCK(mp);
 
-	r = ext4_trans_get_inode_ref(path, mp, &inode_ref);
+	r = ext4_trans_get_inode_ref(path, 0, mp, &inode_ref);
 	if (r != EOK)
 		goto Finish;
 
@@ -3063,7 +3138,7 @@ int ext4_mtime_set(const char *path, uint32_t mtime)
 
 	EXT4_MP_LOCK(mp);
 
-	r = ext4_trans_get_inode_ref(path, mp, &inode_ref);
+	r = ext4_trans_get_inode_ref(path, 0, mp, &inode_ref);
 	if (r != EOK)
 		goto Finish;
 
@@ -3091,7 +3166,7 @@ int ext4_ctime_set(const char *path, uint32_t ctime)
 
 	EXT4_MP_LOCK(mp);
 
-	r = ext4_trans_get_inode_ref(path, mp, &inode_ref);
+	r = ext4_trans_get_inode_ref(path, 0, mp, &inode_ref);
 	if (r != EOK)
 		goto Finish;
 
@@ -3214,7 +3289,7 @@ int ext4_crtime_set(const char *path, uint32_t crtime)
 
 	EXT4_MP_LOCK(mp);
 
-	r = ext4_trans_get_inode_ref(path, mp, &inode_ref);
+	r = ext4_trans_get_inode_ref(path, 0, mp, &inode_ref);
 	if (r != EOK)
 		goto Finish;
 

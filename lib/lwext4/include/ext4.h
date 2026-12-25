@@ -328,12 +328,25 @@ int ext4_cache_flush(const char *path);
 
 /********************************FILE OPERATIONS*****************************/
 
+/**@brief   Added by SOS (lib/lwext4/SOS-CHANGES.md): where a call may begin
+ *          to walk its path: at the directory the last name is in, which the
+ *          caller has just found itself, and still in that place. The
+ *          ..._from() calls take one (NULL: from the root, as the calls
+ *          without it); a start that isn't a directory in use is EIO. */
+struct ext4_walk_from {
+	uint32_t dir;	/**< The directory's inode */
+	uint32_t name;	/**< The last name's offset in the path */
+};
+
 /**@brief   Remove file by path.
  *
  * @param   path Path to file. Directories are removed with ext4_dir_rm.
  *
  * @return  Standard error code (EISDIR if @p path is a directory). */
 int ext4_fremove(const char *path);
+
+/**@brief   Added by SOS: ext4_fremove(), see struct ext4_walk_from. */
+int ext4_fremove_from(const char *path, const struct ext4_walk_from *from);
 
 /**@brief   Create a hardlink for a file.
  *
@@ -348,6 +361,13 @@ int ext4_flink(const char *path, const char *hardlink_path);
  * @param new_path Destination.
  * @return  Standard error code. */
 int ext4_frename(const char *path, const char *new_path);
+
+/**@brief   Added by SOS: ext4_frename(), see struct ext4_walk_from. For a
+ *          directory `new_from` isn't used: the walk to its new name is what
+ *          finds that it would go into itself. */
+int ext4_frename_from(const char *path, const char *new_path,
+		      const struct ext4_walk_from *from,
+		      const struct ext4_walk_from *new_from);
 
 /**@brief   Rename a file over another: in one transaction, the file at
  *          new_path (if any) moves to displaced, and path takes its
@@ -403,6 +423,11 @@ struct ext4_inode_owner;	/* Changed by SOS: ext4_fs.h */
  * @return  Standard error code.*/
 int ext4_fopen_owned(ext4_file *file, const char *path, int flags,
 		     const struct ext4_inode_owner *owner);
+
+/**@brief   Added by SOS: ext4_fopen_owned(), see struct ext4_walk_from. */
+int ext4_fopen_from(ext4_file *file, const char *path, int flags,
+		    const struct ext4_inode_owner *owner,
+		    const struct ext4_walk_from *from);
 
 /**@brief   Added by SOS (lib/lwext4/SOS-CHANGES.md): opens the file with
  *          inode `ino`, which the caller has just looked up, without walking
@@ -513,6 +538,10 @@ int ext4_inode_exist(const char *path, int type);
  * @return  Standard error code.*/
 int ext4_mode_set(const char *path, uint32_t mode);
 
+/**@brief   Added by SOS (lib/lwext4/SOS-CHANGES.md): the same, `ino` being
+ *          what the path names, which the caller has just looked up. */
+int ext4_mode_set_inode(const char *path, uint32_t ino, uint32_t mode);
+
 
 /**@brief Get file/directory/link mode bits.
  *
@@ -530,6 +559,10 @@ int ext4_mode_get(const char *path, uint32_t *mode);
  *
  * @return  Standard error code.*/
 int ext4_owner_set(const char *path, uint32_t uid, uint32_t gid);
+
+/**@brief   Added by SOS: the same, as ext4_mode_set_inode(). */
+int ext4_owner_set_inode(const char *path, uint32_t ino, uint32_t uid,
+			 uint32_t gid);
 
 /**@brief Get file/directory/link owner and group.
  *
