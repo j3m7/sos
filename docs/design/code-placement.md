@@ -56,6 +56,13 @@ So Lua's slow orders are gone. File work is 4 to 6 % faster on average. It varie
 these three orders; in the study before it, over four orders of an older main, `sha256sum` was 25 %
 apart without groups and 4 % with a first version of these. The float loop is 2 % slower.
 
+The groups narrow the spread but don't end it: in two later images with the same groups at the same
+addresses, `gmatch` took 0.21 and 0.24 s, the string script 1.00 and 0.92 s. Small file requests from
+a script (`sos.exists`) weren't measured for the list, and code they use lies outside the groups.
+
+After an `update install` the first start runs at 150 MHz, whatever `clocks sys` says: restart once
+before timing anything.
+
 SSH, SFTP and the network aren't covered: core 0's time per KB of an
 SFTP download was 1.60, 1.62 and 1.70 ms in three orders of one commit, one run each.
 
