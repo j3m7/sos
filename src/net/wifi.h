@@ -101,8 +101,8 @@ bool wifi_names_active(void);
 // `wifi scan`: every access point a scan hears, with its address and channel (wifi_names.h has
 // the list). One at a time, and a scan of its own: wifi_scan_start() returns NULL, or why not
 // (no radio, no memory, another one collecting); then wifi_scan_step() until it isn't
-// WIFI_SCAN_RUNNING. It first waits for a scan already running (a connection attempt's, Tab's)
-// to end, since that one is part heard. After WIFI_SCAN_DONE wifi_scan_results() gives the
+// WIFI_SCAN_RUNNING. It first waits, 5 s at most, for a scan already running (a connection
+// attempt's, Tab's) to end, since that one is part heard. After WIFI_SCAN_DONE wifi_scan_results() gives the
 // list, strongest first, which stays as it is until wifi_scan_stop() frees it. Stop always,
 // also to give up meanwhile: the chip then finishes its pass on its own (the driver can't end
 // one), and nothing keeps what it hears. The scan ends on its own also if nobody steps
