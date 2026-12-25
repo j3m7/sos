@@ -680,9 +680,11 @@ set(SOS_SOURCES_IRC
 )
 # NATIVE: programs compiled from C (docs/design/native.md §12).
 set(SOS_SOURCES_NATIVE
+    src/core/core1_box.c
+    src/core/core1_box_chip.c
+    src/core/core1_box_frame.c
+    src/core/core1_box_sau.c
     src/native/box_check.c
-    src/native/box_chip.c
-    src/native/box_switch.c
     src/native/load.c
     src/native/load_fix.c
     src/native/run_call.c
@@ -1112,8 +1114,8 @@ if (SOS_TEST_COMMANDS)
     if (PICO_BOARD STREQUAL "pimoroni_pico_plus2_w_rp2350")
         set(BOX_SOURCES src/native/box.c src/native/box_progs.c)
         if (NOT SOS_FEATURE_NATIVE)
-            list(APPEND BOX_SOURCES src/native/box_check.c src/native/box_chip.c
-                src/native/box_switch.c)
+            list(APPEND BOX_SOURCES src/core/core1_box.c src/core/core1_box_chip.c
+                src/core/core1_box_frame.c src/core/core1_box_sau.c src/native/box_check.c)
         endif()
         target_sources(sos PRIVATE ${BOX_SOURCES})
         set_source_files_properties(${BOX_SOURCES} PROPERTIES COMPILE_OPTIONS
