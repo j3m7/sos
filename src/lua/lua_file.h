@@ -18,8 +18,11 @@
 // `stopped` raises if the script is asked to stop.
 void lua_file_push(lua_State *L, void (*stopped)(lua_State *L));
 
+// Closes the files whose handles are gone, after a collection: whether there was one.
+bool lua_file_close_lost(lua_State *L);
+
 // The script is over, but its state still there: writes what the open files hold. False: the first failure
-// is in `why`.
-bool lua_file_end(char *why, size_t cap);
+// is in `why`, or one that a <close> variable had while another error was on its way (os.exit's too).
+bool lua_file_end(lua_State *L, char *why, size_t cap);
 
 #endif

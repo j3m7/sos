@@ -14,7 +14,7 @@
 // Run `line`. As in the standard `lua` program: a first line is tried as an expression
 // ("return <line>") so its values are printed (by `print`, print()'s rules); a statement that
 // isn't finished yet (a syntax error at "<eof>") waits for more lines; errors are printed and the
-// session goes on. `*stopping` (Ctrl-C) is read when an error is to be printed: a line being
+// session goes on. `stopping` (Ctrl-C, os.exit) is read when an error is to be printed: a line being
 // stopped isn't news, so its error isn't printed.
 //
 // Stack on entry and on return: 1 = the message handler, 2 = the unfinished statement so far
@@ -23,6 +23,6 @@
 // and the session goes on, with the unfinished statement dropped. Returns true if the statement
 // goes on in the next line.
 bool lua_repl_line(lua_State *L, const char *line, lua_CFunction print,
-                   const volatile bool *stopping);
+                   bool (*stopping)(void));
 
 #endif

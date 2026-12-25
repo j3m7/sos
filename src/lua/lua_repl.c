@@ -15,7 +15,7 @@ void sos_lua_write(const char *s, size_t len);
 typedef struct {
     const char *line;
     lua_CFunction print;
-    const volatile bool *stopping;
+    bool (*stopping)(void);
     bool more;                          // the statement goes on in the next line
 } repl_t;
 
@@ -39,7 +39,7 @@ static void repl_print(lua_State *L, int base, lua_CFunction print) {
 }
 
 static void repl_error(lua_State *L, const repl_t *r) {
-    if (!*r->stopping) {
+    if (!r->stopping()) {
         size_t len;
         const char *msg = lua_tolstring(L, -1, &len);
         if (!msg)
@@ -96,7 +96,7 @@ run:
         int base = lua_gettop(L) - 1;
         if (lua_pcall(L, 0, LUA_MULTRET, 1) != LUA_OK)
             repl_error(L, r);
-        else
+        else if (!r->stopping())                    // `pcall(os.exit)`
             repl_print(L, base, r->print);
         lua_settop(L, 2);
     }
@@ -104,7 +104,7 @@ run:
 }
 
 bool lua_repl_line(lua_State *L, const char *line, lua_CFunction print,
-                   const volatile bool *stopping) {
+                   bool (*stopping)(void)) {
     repl_t r = {.line = line, .print = print, .stopping = stopping};
     lua_settop(L, 2);
     lua_pushcfunction(L, l_line);                   // none of these four allocates
@@ -117,7 +117,7 @@ bool lua_repl_line(lua_State *L, const char *line, lua_CFunction print,
     }
     // The line's own code has its errors caught within, so this is an allocation that failed
     // around it (its text, say): Lua's own message for that is preallocated.
-    if (!*stopping)
+    if (!stopping())
         say(lua_type(L, -1) == LUA_TSTRING ? lua_tostring(L, -1) : "not enough memory");
     lua_settop(L, 1);
     lua_pushnil(L);
