@@ -62,6 +62,32 @@ static void holds(const char *path, const uint8_t *content, size_t size) {
     fs_close(&r);
 }
 
+// The file at `path` read from byte `from` on in pieces of `piece` bytes, held to `want`.
+static void read_from(const char *path, const uint8_t *want, size_t total, size_t from,
+                      size_t piece) {
+    static uint8_t buf[70000];
+    fs_file_t f;
+    size_t got, off = from;
+    MUST(piece <= sizeof buf);
+    MUST(fs_open(&f, &FS_SYSTEM, path, FS_O_READ) == FS_OK);
+    MUST(fs_seek(&f, from) == FS_OK);
+    for (;;) {
+        MUST(fs_read(&f, buf, piece, &got) == FS_OK);
+        if (!got) break;
+        if (off + got > total || memcmp(buf, want + off, got)) {
+            printf("%s from %zu in pieces of %zu: wrong bytes read near %zu\n", path, from, piece, off);
+            bad++;
+            break;
+        }
+        off += got;
+    }
+    MUST(fs_close(&f) == FS_OK);
+    if (off != total) {
+        printf("%s from %zu in pieces of %zu: read to %zu of %zu\n", path, from, piece, off, total);
+        bad++;
+    }
+}
+
 typedef struct {
     uint64_t reads, writes, commands;
     uint32_t commits;
@@ -138,6 +164,12 @@ static void in_turn(const char *what, size_t piece, unsigned n) {
     count_to(what, 2 * total, NO_LIMIT);
     holds("/turn0", two[0], total);
     holds("/turn1", two[1], total);
+    // Their blocks lie in turn on the card: reads across blocks that don't follow each other.
+    static const size_t from[] = {0, 100, 512, 4000}, by[] = {5000, 12288, 65536, 4097};
+    for (unsigned k = 0; k < 2; k++)
+        for (unsigned i = 0; i < 4; i++)
+            for (unsigned p = 0; p < 4; p++)
+                read_from(k ? "/turn1" : "/turn0", two[k], total, from[i], by[p]);
 }
 
 // A file of 200 KB, then `n` pieces of `piece` bytes written over it from byte `from` on.
@@ -159,6 +191,46 @@ static void rewrite(const char *what, size_t from, size_t piece, unsigned n) {
     MUST(fs_close(&f) == FS_OK);
     count_to(what, piece * n, NO_LIMIT);
     holds("/middle", content, total);
+}
+
+// A file of 1.38 MB read from byte `from` on in pieces of `piece` bytes, and what was read;
+// `most`: the card reads it may take.
+static void reads(const char *what, size_t from, size_t piece, uint64_t most) {
+    const size_t total = 338 * 4096;
+    static bool made;
+    for (size_t i = 0; i < total; i++) content[i] = pat(70, (uint32_t)i);
+    if (!made) {
+        fs_file_t f;
+        size_t put;
+        MUST(fs_open(&f, &FS_USER, "/read", FS_O_WRITE | FS_O_CREATE | FS_O_EXCL) == FS_OK);
+        MUST(fs_write(&f, content, total, &put) == FS_OK && put == total);
+        MUST(fs_close(&f) == FS_OK);
+        made = true;
+    }
+    count_from();
+    read_from("/read", content, total, from, piece);
+    count_to(what, total - from, most);
+}
+
+// 5000 bytes read in one piece from a block's edge, 50 times (as a small file read whole is):
+// two reads of the card each, the whole sectors and the sector it ends in (were three: the
+// block, the next block's whole sector, the sector it ends in).
+static void reads_at_edges(void) {
+    static uint8_t buf[5000];
+    fs_file_t f;
+    size_t got;
+    MUST(fs_open(&f, &FS_SYSTEM, "/read", FS_O_READ) == FS_OK);
+    count_from();
+    for (size_t i = 0; i < 50; i++) {
+        MUST(fs_seek(&f, i * 8192) == FS_OK);
+        MUST(fs_read(&f, buf, sizeof buf, &got) == FS_OK && got == sizeof buf);
+        if (memcmp(buf, content + i * 8192, sizeof buf)) {
+            printf("/read: wrong bytes read at %zu\n", i * 8192);
+            bad++;
+        }
+    }
+    MUST(fs_close(&f) == FS_OK);
+    count_to("read 5000 B at a block's edge, 50 times", 50 * sizeof buf, 100 + 4);
 }
 
 // What a remembered sector must not get wrong: a file cut shorter inside the sector that was
@@ -187,6 +259,35 @@ static void traps(void) {
     MUST(fs_close(&f) == FS_OK && fs_close(&g) == FS_OK);
     holds("/trap", content, 5030);
     holds("/trap2", content, 5333);
+    // Read in part, written over in whole blocks, read in part again: the sector that was read
+    // is the card's again. And read in part, written in part in the same sector, read again.
+    static uint8_t got_buf[600];
+    size_t got;
+    for (size_t i = 0; i < 9000; i++) content[i] = pat(62, (uint32_t)i);
+    MUST(fs_open(&f, &FS_USER, "/trap4", FS_O_WRITE | FS_O_CREATE | FS_O_EXCL) == FS_OK);
+    MUST(fs_write(&f, content, 9000, &put) == FS_OK);
+    MUST(fs_close(&f) == FS_OK);
+    MUST(fs_open(&g, &FS_SYSTEM, "/trap4", FS_O_READ) == FS_OK);
+    MUST(fs_read(&g, got_buf, 600, &got) == FS_OK && got == 600 && !memcmp(got_buf, content, 600));
+    MUST(fs_close(&g) == FS_OK);
+    for (size_t i = 0; i < 8192; i++) content[i] = pat(63, (uint32_t)i);
+    MUST(fs_open(&f, &FS_USER, "/trap4", FS_O_WRITE) == FS_OK);
+    MUST(fs_write(&f, content, 8192, &put) == FS_OK);
+    MUST(fs_close(&f) == FS_OK);
+    MUST(fs_open(&g, &FS_SYSTEM, "/trap4", FS_O_READ) == FS_OK);
+    MUST(fs_read(&g, got_buf, 600, &got) == FS_OK && got == 600);
+    MUST(fs_close(&g) == FS_OK);
+    if (memcmp(got_buf, content, 600)) {
+        printf("/trap4: old bytes read after its blocks were written over\n");
+        bad++;
+    }
+    for (size_t i = 100; i < 200; i++) content[i] = pat(64, (uint32_t)i);
+    MUST(fs_open(&f, &FS_USER, "/trap4", FS_O_WRITE) == FS_OK);
+    MUST(fs_seek(&f, 100) == FS_OK);
+    MUST(fs_write(&f, content + 100, 100, &put) == FS_OK);
+    MUST(fs_close(&f) == FS_OK);
+    read_from("/trap4", content, 9000, 0, 600);
+    read_from("/trap4", content, 9000, 50, 300);
     // Removed, and its blocks taken by a new file that is written from its start.
     MUST(fs_remove(&FS_USER, "/trap") == FS_OK);
     MUST(fs_sync_all() == FS_OK);
@@ -221,9 +322,24 @@ int main(void) {
     appends("96 B x 2000 (mail save, base64)", "/a7", 7, 0, 96, 2000, false);
     in_turn("two files in turn, 100 x 1000 B each", 1000, 100);
     in_turn("two files in turn, 25 x 4000 B each", 4000, 25);
+    in_turn("two files in turn, 12 x 12288 B each", 12288, 12);    // runs of three blocks
+    in_turn("two files in turn, 9 x 20000 B each", 20000, 9);
     rewrite("rewrite in the middle, 10 x 4096 B at 1000", 1000, 4096, 10);
     rewrite("rewrite in the middle, 100 x 100 B at 1000", 1000, 100, 100);
     traps();
+    // A piece that begins at a block's edge is one read; one that doesn't was two or three,
+    // and is one, or two when it begins or ends inside a sector (the sector it goes on in is
+    // remembered, the one it ends in is read). And up to four reads of the file's block map.
+    reads("read 4096 B pieces from 0", 0, 4096, 338 + 4);
+    reads("read 4096 B pieces from 512", 512, 4096, 338 + 4);
+    reads("read 4096 B pieces from 100", 100, 4096, 676 + 4);
+    reads("read 1000 B pieces from 0", 0, 1000, 2704 + 4);
+    reads("read 1024 B pieces from 0", 0, 1024, 1352 + 4);
+    reads("read 16384 B pieces from 512", 512, 16384, 85 + 4);
+    reads("read 65536 B pieces from 52 (a program's)", 52, 65536, 44 + 4);
+    reads("read 10000 B pieces from 0", 0, 10000, 273 + 4);
+    reads("read 5000 B pieces from 4096", 4096, 5000, 548 + 4);
+    reads_at_edges();
 
     fs_unmount();
     char out[2000];

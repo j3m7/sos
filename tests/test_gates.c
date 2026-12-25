@@ -188,7 +188,7 @@ static const count_t expected[] = {
     {"ssh/group_cmd.c", 2, 0, 0, 0, 0},            // group add and del, join and leave (groups.md §7)
     {"net/wifi_cmd.c", 13, 0, 0, 0, 0},
     {"shell/console_cmd.c", 1, 0, 1, 0, 0},        // `console uart on` and `off`; and help
-    {"httpd/httpd_cmd.c", 1, 0, 2, 0, 0},          // `httpd start`, `stop`, `on` and `off`; `check` of others' pages, and help
+    {"httpd/httpd_cmd.c", 1, 0, 2, 0, 0},          // `httpd start`, `stop`, `on`, `off` and `reload`; `check` of others' pages, and help
     {"net/fw_cmd.c", 1, 0, 1, 0, 0},               // every change to the filter; help
     {"net/route_cmd.c", 1, 0, 1, 0, 0},            // every change to the routes; help
     {"net/net_change.c", 0, 0, 0, 1, 1},           // both: the console can't be cut off; a change isn't piped
@@ -263,7 +263,7 @@ static const flags_t expected_flags[] = {
     {"shell/shell.c", 47, 6, 0},                   // SHELL_CONSOLE: the six of §8.2, named below
     {"net/wifi_cmd.c", 12, 0, 0},
     {"shell/console_cmd.c", 2, 0, 0},              // console uart on and off
-    {"httpd/httpd_cmd.c", 4, 0, 0},                // httpd start, stop, on and off
+    {"httpd/httpd_cmd.c", 5, 0, 0},                // httpd start, stop, on, off and reload
     {"net/fw_cmd.c", 8, 0, 0},                     // all but `fw` and `fw test`
     {"net/route_cmd.c", 4, 0, 0},                  // all but `route` and `route get`
     {"net/wg_cmd.c", 3, 0, 0},                     // wg setup, on and off
