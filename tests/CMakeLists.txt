@@ -422,6 +422,11 @@ add_executable(test_wifi_pick test_wifi_pick.c ${SOS_ROOT}/src/net/wifi_pick.c)
 target_include_directories(test_wifi_pick PRIVATE ${SOS_ROOT}/src)
 add_test(NAME wifi_pick COMMAND test_wifi_pick)
 
+# src/net/wifi_addrask.c: when the request for an address is sent again while joining.
+add_executable(test_wifi_addrask test_wifi_addrask.c ${SOS_ROOT}/src/net/wifi_addrask.c)
+target_include_directories(test_wifi_addrask PRIVATE ${SOS_ROOT}/src)
+add_test(NAME wifi_addrask COMMAND test_wifi_addrask)
+
 # src/net/wifi_keywait.c: the chip's wait for the first key message, by round of a join.
 add_executable(test_wifi_keywait test_wifi_keywait.c ${SOS_ROOT}/src/net/wifi_keywait.c)
 target_include_directories(test_wifi_keywait PRIVATE ${SOS_ROOT}/src)

@@ -20,6 +20,7 @@
 #include "core/loopwake.h"
 #include "core/settings.h"
 #include "net/wifi_names.h"
+#include "net/wifi_addrask.h"
 #include "net/wifi_keywait.h"
 #include "net/wifi_pick.h"
 
@@ -138,6 +139,7 @@ static unsigned switch_tries;
 static bool verified;                   // the second scan (W_VERIFY) has run this attempt
 static bool join_bssid_set;             // this attempt joins join_bssid, not just the name
 static wifi_keywait_t keywait;          // the chip's wait for the first key message, by round
+static wifi_addrask_t addrask;          // the request for an address, sent again while joining
 static uint8_t join_bssid[6];
 static bool keepalive = true;
 static absolute_time_t next_keepalive;
@@ -369,6 +371,40 @@ static void poll_key_wait(void) {
         set_key_wait(ms);
 }
 
+// While joining: with the link up and DHCP still asking for an address, its request is sent
+// again at the times net/wifi_addrask.h gives (the access point may not have answered the
+// first one, sent the instant the link was up). Not with a fixed address (DHCP is off), not
+// while DHCP asks to keep an address it has (the address stays on the interface meanwhile),
+// and not once connected: renewing a lease is lwIP's alone.
+//
+// The request is lwIP's own repeat, brought forward: its timer is set to run out and its tick
+// called, so a discover is sent again as lwIP would repeat it, and, with an offer already
+// taken, the request for that offer (the offer is kept). The repeat count and the timer are
+// then put back, so lwIP's repeats come when they would have, and its answers to either are
+// the same exchange. (The tick is for every interface with a DHCP client; this is the only
+// one: the tunnel's has none.)
+static void poll_address_ask(void) {
+    cyw43_arch_lwip_begin();
+    struct netif *n = sta();
+    struct dhcp *d = netif_dhcp_data(n);
+    bool waiting = d && netif_is_up(n) && netif_is_link_up(n) &&
+        ip4_addr_isany_val(*netif_ip4_addr(n)) &&
+        (d->state == DHCP_STATE_SELECTING || d->state == DHCP_STATE_REQUESTING);
+    if (wifi_addrask_poll(&addrask, to_ms_since_boot(get_absolute_time()), waiting) && d) {
+        u8_t was = d->state, sent = d->tries;
+        u16_t timeout = d->request_timeout;
+        d->request_timeout = 1;
+        dhcp_fine_tmr();
+        d = netif_dhcp_data(n);
+        // (Asking for an offer for the last time makes lwIP start over: that is left as it is.)
+        if (d && d->state == was) {
+            d->tries = sent;
+            d->request_timeout = timeout;
+        }
+    }
+    cyw43_arch_lwip_end();
+}
+
 // Ask the chip to join: the access point chosen by the scan, or any with the network's name.
 static int join(void) {
     const config_wifi_net_t *n = &nets[cur];
@@ -384,6 +420,7 @@ static int join(void) {
     // first round gets the short one (net/wifi_keywait.h). The association is seconds away.
     if (!err)
         set_key_wait(wifi_keywait_join(&keywait));
+    addrask = (wifi_addrask_t){0};      // the link is down: no wait for an address is running
     return err;
 }
 
@@ -896,9 +933,14 @@ static void poll_due(void) {
         if (keepalive)
             loop_due(to_us_since_boot(next_keepalive));
         break;
-    default:                            // scanning, joining, verifying: the deadlines are later
+    default: {                          // scanning, joining, verifying: the deadlines are later
         loop_due(now + JOIN_POLL_US);
+        uint32_t ask = state == W_CONNECTING
+            ? wifi_addrask_due(&addrask, to_ms_since_boot(get_absolute_time())) : UINT32_MAX;
+        if (ask < JOIN_POLL_US / 1000u)
+            loop_due(now + ask * 1000u);
         break;
+    }
     }
 }
 
@@ -924,6 +966,7 @@ void wifi_poll(void) {
         // state isn't left for W_VERIFY or W_UP with the short wait still in the chip. (A link
         // that drops between the two reads is found lost in W_UP, and the new join sets it.)
         poll_key_wait();
+        poll_address_ask();
         if (link != CYW43_LINK_BADAUTH)
             badauth_seen = false;
         else if (!badauth_seen) {
