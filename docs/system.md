@@ -66,8 +66,15 @@ Nothing blocks the loop for long: Wi-Fi connects in the background and console q
   above all. While it stays in, the log writer's retry holds the loop for up to 2 s once a
   minute, and for up to 7 s every 10 minutes: take the card out. A card that works again, or
   another one put in, is mounted at the next retry; an unusually slow one can take 10 minutes.
-  `sd mount` tries at once, with all 7 s. The log has a line for each read of a retry that
-  failed, not that the mount did.
+  `sd mount` tries at once, with all 7 s. The log has a line for a read that failed, not that the
+  retry did.
+- A sector that can't be read on a mounted card holds the loop for up to 6 s (three tries of 2 s),
+  or a fraction of a second when the card says so itself. All the waits of one pass that fail end
+  7 s after the watchdog was fed: whatever still wanted the card in that pass gets a read or write
+  error, and the next pass has its whole time again. A card that is only slow isn't given up. The
+  log names a place that can't be read once per mount, eight places at most (`sd: reading 8 sectors
+  at 8224 failed (32768): the card can't read them`); `sd info` counts every failure. Copy what
+  you need and replace the card.
 - A card can hang so that it answers nothing until its power is cut (seen once, in a test). A
   reset of the board, a flash or `sd mount` doesn't help, since the card keeps its power. The board
   runs on without it, over the console and SSH, and says `mount failed: card not ready (19)`.

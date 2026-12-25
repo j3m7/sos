@@ -404,6 +404,18 @@ struct ext4_inode_owner;	/* Changed by SOS: ext4_fs.h */
 int ext4_fopen_owned(ext4_file *file, const char *path, int flags,
 		     const struct ext4_inode_owner *owner);
 
+/**@brief   Added by SOS (lib/lwext4/SOS-CHANGES.md): opens the file with
+ *          inode `ino`, which the caller has just looked up, without walking
+ *          its path. The caller knows that it is a regular file in use.
+ *
+ * @param   mount_point The mount point it is under.
+ * @param   flags       As ext4_fopen2()'s; O_CREAT, O_TRUNC and O_APPEND are
+ *                      EINVAL.
+ *
+ * @return  Standard error code.*/
+int ext4_fopen_inode(ext4_file *file, const char *mount_point, uint32_t ino,
+		     int flags);
+
 /**@brief   File close function.
  *
  * @param   file File handle.

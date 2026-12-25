@@ -40,7 +40,9 @@ typedef enum {
     SD_BLOCK_DEVICE_ERROR_ERASE_BUSY = 1 << 12,     /*!< An erase never finished: send nothing */
     SD_BLOCK_DEVICE_ERROR_NOT_ON_SPI = 1 << 13,     /*!< Erase kind not available over SPI */
     // Changed by SOS (lib/sdcard/SOS-CHANGES.md): the vendor read.
-    SD_BLOCK_DEVICE_ERROR_REFUSED = 1 << 14         /*!< Refused before anything was sent */
+    SD_BLOCK_DEVICE_ERROR_REFUSED = 1 << 14,        /*!< Refused before anything was sent */
+    // Changed by SOS (lib/sdcard/SOS-CHANGES.md): a data error token.
+    SD_BLOCK_DEVICE_ERROR_READ = 1 << 15            /*!< The card said it can't read the data */
 } block_dev_err_t;
 
 // Changed by SOS (lib/sdcard/SOS-CHANGES.md): the vendor read's last resort, and what it did.

@@ -139,6 +139,7 @@ void sshc_run_idle(shell_t *sh) {
     idle_ends++;
     shell_eprintf(sh, "ssh: closed: idle\n");
 }
+static bool ended_by_root;
 static bool closed(void) {
     open_now = false;
     start.done(start.arg);
@@ -148,6 +149,12 @@ static bool step(shell_t *sh, void *arg, bool cancel) {
     (void)arg;
     if (cancel)
         return closed();
+    if (ended_by_root) {                // as sshc_run.c's step() does
+        start.ended(sh, start.arg);
+        closed();
+        shell_eprintf(sh, "ssh: closed: root ended this connection\n");
+        return false;
+    }
     return start.work(sh, &conn, sshc_poll(&conn), start.arg) || closed();
 }
 static void on_key(shell_t *sh, int key, void *arg) {
@@ -808,6 +815,37 @@ TEST(at_the_console_the_terminals_answer_is_told) {
     shell_forget(&console);
 }
 
+// With someone there: what was typed for the other machine is dropped. Detached: the note waits.
+TEST(ended_by_root_the_terminal_is_given_back) {
+    ssh_shell_t *s = over_ssh();
+    type(&a, "rm -r x\r");
+    ended_by_root = true;
+    shell_poll(&s->sh);
+    CHECK(!open_now && !shell_job_running(&s->sh));
+    CHECK(!strstr(a.out, "rm -r"));
+    CHECK(strstr(a.out, "\x1b[?25h") != NULL);
+    CHECK(strstr(a.out, "\r\nssh: closed: root ended this connection") != NULL);
+    ended_by_root = false;
+    shell_poll(&s->sh);
+    CHECK(!strstr(a.out, "rm"));                    // nor is it run here
+    free_shell(s, "");
+
+    s = over_ssh();
+    const char *why;
+    CHECK(detach_shell(s, now_us, &why));
+    detached_for(1 * MINUTE);
+    CHECK(open_now);
+    ended_by_root = true;
+    detached_for(1 * MINUTE);
+    CHECK(!open_now);
+    CHECK(!strstr(a.out, "root ended"));
+    ended_by_root = false;
+    detached_for(5 * MINUTE);
+    detach_attach(s, &ssh_io, &b, 0, now_us);
+    CHECK(strstr(b.out, "ssh: closed: root ended this connection") != NULL);
+    free_shell(s, "");
+}
+
 TEST_MAIN(
     RUN(a_detached_session_whose_server_is_gone_ends);
     RUN(a_detached_session_ends_once_it_is_idle);
@@ -828,5 +866,6 @@ TEST_MAIN(
     RUN(after_attach_the_new_terminals_size_is_told);
     RUN(the_size_is_told_between_keys_or_not_at_all);
     RUN(at_the_console_the_terminals_answer_is_told);
+    RUN(ended_by_root_the_terminal_is_given_back);
     CHECK_EQ(heap_tag_used(HEAP_NET), 0);
 )
