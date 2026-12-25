@@ -49,8 +49,8 @@ meant: `--show` prints the runs, `--write` makes the file again.
 ## `lua_core1.c`: the interpreter
 
 - **Each script gets a fresh Lua state** with the safe standard libraries (base, string, table,
-  math, utf8, coroutine, package) plus `sos` and `os` (`lua_os.c`). There's no `debug`, and `io` is only
-  `io.open` (`lua_file.c`).
+  math, utf8, coroutine, package) plus `sos` and `os` (`lua_os.c`). There's no `debug`, and `io` (`lua_file.c`)
+  has no `popen` or `tmpfile`.
 - **Text only:** every chunk loads as source, never bytecode, which Lua doesn't verify (a
   crafted chunk reads and writes outside the Lua stack, #476). SOS's loaders pass mode `"t"`,
   and `lua_sandbox.c` wraps the global `load` to do the same and removes `string.dump`.

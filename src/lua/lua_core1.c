@@ -1735,7 +1735,7 @@ static int open_os(lua_State *L) {
 
 #if SOS_HAVE_FILES
 
-// `io` has only `open` (lua_file.h).
+// `io`, but for popen and tmpfile (lua_file.h).
 static int open_io(lua_State *L) {
     lua_file_push(L, stop_check);
     return 1;

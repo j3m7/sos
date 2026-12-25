@@ -1370,6 +1370,10 @@ add_test(NAME http_req COMMAND test_http_req)
 add_executable(test_httpd_path test_httpd_path.c ${SOS_ROOT}/src/httpd/httpd_path.c)
 target_include_directories(test_httpd_path PRIVATE ${SOS_ROOT}/src)
 add_test(NAME httpd_path COMMAND test_httpd_path)
+add_executable(test_httpd_page test_httpd_page.c ${SOS_ROOT}/src/httpd/httpd_page.c
+    ${SOS_ROOT}/src/httpd/httpd_path.c)
+target_include_directories(test_httpd_page PRIVATE ${SOS_ROOT}/src)
+add_test(NAME httpd_page COMMAND test_httpd_page)
 add_executable(test_httpd_host test_httpd_host.c ${SOS_ROOT}/src/httpd/httpd_host.c
     ${SOS_ROOT}/src/httpd/httpd_conf.c)
 target_include_directories(test_httpd_host PRIVATE ${SOS_ROOT}/src)
@@ -1384,6 +1388,8 @@ add_test(NAME httpd_conf COMMAND test_httpd_conf)
 add_executable(test_httpd_cmd test_httpd_cmd.c ${SOS_ROOT}/src/httpd/httpd_cmd.c
     ${SOS_ROOT}/src/httpd/httpd_file.c ${SOS_ROOT}/src/httpd/httpd_path.c
     ${SOS_ROOT}/src/httpd/httpd_conf.c ${SOS_ROOT}/src/httpd/httpd_rules.c
+    ${SOS_ROOT}/src/httpd/httpd_list.c ${SOS_ROOT}/src/httpd/httpd_page.c
+    ${SOS_ROOT}/src/time/tzshow.c ${SOS_ROOT}/src/time/tzrule.c ${SOS_ROOT}/src/time/timeconv.c
     ${SOS_ROOT}/src/shell/rights.c ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/core/heaptag.c
     ${FS_MEM_SRC})
 target_include_directories(test_httpd_cmd PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
@@ -1395,9 +1401,12 @@ foreach(t httpd_file httpd_conn)
     add_executable(test_${t} test_${t}.c ${SOS_ROOT}/src/httpd/httpd_file.c
         ${SOS_ROOT}/src/httpd/httpd_conn.c ${SOS_ROOT}/src/httpd/httpd_path.c
         ${SOS_ROOT}/src/httpd/http_req.c ${SOS_ROOT}/src/httpd/httpd_host.c
-        ${SOS_ROOT}/src/httpd/httpd_conf.c ${SOS_ROOT}/src/files/path.c ${FS_MEM_SRC})
+        ${SOS_ROOT}/src/httpd/httpd_conf.c ${SOS_ROOT}/src/files/path.c
+        ${SOS_ROOT}/src/httpd/httpd_list.c ${SOS_ROOT}/src/httpd/httpd_page.c
+        ${SOS_ROOT}/src/time/tzshow.c ${SOS_ROOT}/src/time/tzrule.c ${SOS_ROOT}/src/time/timeconv.c ${FS_MEM_SRC})
     target_include_directories(test_${t} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
         ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
+    target_compile_definitions(test_${t} PRIVATE FS_MEM_ENTRIES=1100)   # a directory past the list's limit
     add_test(NAME ${t} COMMAND test_${t})
 endforeach()
 
@@ -2997,6 +3006,7 @@ function(sos_fuzz_by_hand)
     sos_fuzz(${ARGV})
 endfunction()
 sos_fuzz_by_hand(httpd_conf ${SOS_ROOT}/src/httpd/httpd_conf.c)   # root's own file, not a stranger's
+sos_fuzz_by_hand(httpd_page ${SOS_ROOT}/src/httpd/httpd_page.c ${SOS_ROOT}/src/httpd/httpd_path.c)
 sos_fuzz(nts_ke ${SOS_ROOT}/src/time/nts_ke.c)
 sos_fuzz(nts_ntp ${SOS_ROOT}/src/time/nts_ntp.c)
 sos_fuzz(certbundle ${SOS_ROOT}/src/tls/certbundle.c ${SOS_ROOT}/src/core/heaptag.c
@@ -3754,11 +3764,14 @@ if (TARGET lwip_host)
         ${SOS_ROOT}/src/httpd/httpd_file.c ${SOS_ROOT}/src/httpd/httpd_path.c
         ${SOS_ROOT}/src/httpd/http_req.c ${SOS_ROOT}/src/httpd/httpd_host.c
         ${SOS_ROOT}/src/httpd/httpd_conf.c ${SOS_ROOT}/src/httpd/httpd_rules.c
+        ${SOS_ROOT}/src/httpd/httpd_list.c ${SOS_ROOT}/src/httpd/httpd_page.c
+        ${SOS_ROOT}/src/time/tzshow.c ${SOS_ROOT}/src/time/tzrule.c ${SOS_ROOT}/src/time/timeconv.c
         ${SOS_ROOT}/src/core/loopwake.c ${SOS_ROOT}/src/files/path.c ${FS_MEM_SRC}
          ${SOS_ROOT}/src/core/config.c
     ${SOS_ROOT}/src/core/pins.c)
     target_include_directories(test_httpd_tcp BEFORE PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
         ${CMAKE_CURRENT_SOURCE_DIR}/stubs/httpd ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
+    target_compile_definitions(test_httpd_tcp PRIVATE FS_MEM_ENTRIES=256)
     target_link_libraries(test_httpd_tcp PRIVATE lwip_host)
     add_test(NAME httpd_tcp COMMAND test_httpd_tcp)
 endif()

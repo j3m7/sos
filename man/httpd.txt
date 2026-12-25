@@ -19,7 +19,8 @@ DESCRIPTION
 
     'sos' is the board's name (see 'hostname'), if your network knows it;
     its address always works. /var/www is root's. A directory shows its
-    index.html; there are no listings. To publish a page:
+    index.html; without one it is a 404, or a list of what is in it if root
+    has turned that on (LISTINGS). To publish a page:
 
         sos$ mkdir ~/public_html
         sos$ cp plot.html ~/public_html
@@ -75,6 +76,7 @@ RULES
         userdir     public_html
         connections 4
         gzip        on
+        listings    on
 
     host         another name the server answers to (at most 4 lines)
     type         the content type for an extension, in any case (16)
@@ -88,6 +90,9 @@ RULES
     gzip         'on': to a browser that takes gzip, <file>.gz is sent
                  when it is there and may be served too. Off by default.
 
+    listings     'on': a directory without an index.html shows what is in
+                 it (LISTINGS). Off by default.
+
     With gzip on, a big script loads faster from a compressed copy:
 
         sos$ gzip -kf plotly.min.js
@@ -99,6 +104,21 @@ RULES
     640 bytes together.
 
     What is served, and to whom, can't be changed here (WHAT IS SERVED).
+
+LISTINGS
+    With 'listings on' in the rules, a directory that has no index.html
+    shows a page with its files and directories, their sizes and dates. It
+    names only what the server would give to someone who asks for it, but
+    whoever looks no longer has to know the name.
+
+    To keep one directory from being listed and still serve its files, put
+    an index.html there, or
+
+        sos$ chmod 711 ~/public_html/drafts
+
+    An index.html that is there and isn't served, after a 'chmod 600' say,
+    is still a 404, not a list. The first 1000 names are read, hidden ones
+    and all. Your browser sorts them.
 
 LIMITS
     GET and HEAD only. 4 connections at once, unless the rules say fewer,
