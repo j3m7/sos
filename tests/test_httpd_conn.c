@@ -289,6 +289,7 @@ TEST(a_listing) {
     CHECK(strstr(body(), "<a href=\"./a.txt\">a.txt</a></td><td>6</td><td>2001-09-09 01:46 UTC</td>"));
     CHECK(strstr(body(), "<a href=\"./more/\">more/</a></td><td></td>") != NULL);
     CHECK(!strcmp(io.out + io.out_len - 8, "</html>\n"));
+    CHECK(!strstr(io.out, "<script"));
     CHECK_EQ(stats.ok, 1);
     CHECK_EQ(stats.bytes, strlen(body()));
     CHECK_EQ(heap_blocks, 0);                           // as soon as it is made

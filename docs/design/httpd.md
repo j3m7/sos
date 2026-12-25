@@ -35,7 +35,7 @@ were too, until #1618 (§6.1). HTTPS isn't built, but the design keeps its place
 | 12 | Names starting with `.` | **Taken:** never served |
 | 13 | A home that group or others can write | **Taken:** its `public_html` isn't served. Otherwise a member of a group alice opens her home to could rename her `private` to `public_html`, and all of it, being hers, would pass §5 |
 | 14 | The `Host` header | **Taken:** a request is answered only when `Host` is an IPv4 address, the hostname, `<hostname>.local`, or a name the rules file adds (step 4); otherwise 421. Otherwise a website anywhere could point its own name at the board (DNS rebinding) and read what is published through a visitor's browser |
-| 15 | Directory listings (#1618) | **Taken (2026-12-25):** a directory without an `index.html` can show a page of what is in it. **Off by default:** only `listings on` in the rules file turns it on. Without that line, or without the file, the answer is the 404 there always was |
+| 15 | Directory listings (#1618) | **Taken (2026-12-25):** a directory without an `index.html` can show a page of what is in it. **Off by default:** only `listings on` in the rules file turns it on. Without that line, or without the file, the answer is the 404 there always was The page has no script and its names come in the card's order, unsorted |
 
 ## 3. Shape
 
@@ -265,10 +265,10 @@ board's time zone. A `/` follows a directory's name.
   `Connection: close`, `nosniff`. The rules file's `header` lines go with files, so not with this page.
 - **`HEAD`** opens the directory, so that its status is `GET`'s, and sends the same head.
 
-**Order.** The card gives names in hash order (ext4.md §4), and sorting them on the board would take
-memory for a stranger's request that grows with the directory. So they are sent in the card's order,
-and a script in the page, the same few lines in every page and with no name in it, sorts the rows in
-the browser: directories first, then by name. Without scripts the list is complete and unsorted.
+**Order.** As the card gives them: ext4's hash order (ext4.md §4), which looks random. Sorting them on
+the board would take memory for a stranger's request that grows with the directory. The first version's
+page had a script that sorted the rows in the browser; the user had it taken out (2026-12-25), so there
+is no script in the page and nothing sorts it.
 
 **How it is made.** The directory is opened once and stays open. Each pass of the main loop reads at
 most 4 entries into a buffer, and none once 5 ms have gone by, and writes when the buffer has a full

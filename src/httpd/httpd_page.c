@@ -128,14 +128,6 @@ size_t httpd_page_row(const char *name, bool dir, uint64_t bytes, const char *wh
     return done(&o);
 }
 
-// The order is the card's, which looks like none, and sorting takes memory: the browser does it.
-// Directories first. The same text in every page.
-static const char SORT[] =
-    "<script>\n"
-    "const t=document.querySelector('tbody'),n=r=>r.cells[0].textContent,d=r=>n(r).endsWith('/');\n"
-    "[...t.rows].sort((a,b)=>d(b)-d(a)||n(a).localeCompare(n(b))).forEach(r=>t.append(r));\n"
-    "</script>\n";
-
 size_t httpd_page_end(unsigned rows, unsigned read, char *out, size_t size) {
     out_t o = {.buf = out, .size = size, .overflow = !size};
     text(&o, "</tbody></table>\n");
@@ -146,8 +138,6 @@ size_t httpd_page_end(unsigned rows, unsigned read, char *out, size_t size) {
     } else if (!rows) {
         text(&o, "<p>Nothing is published here.</p>\n");
     }
-    if (rows > 1)
-        text(&o, SORT);
     text(&o, "</body></html>\n");
     return done(&o);
 }
