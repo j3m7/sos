@@ -102,6 +102,7 @@ read fails here, with the file system's reason):
 | First line | Runs as |
 |---|---|
 | `#!/sys/bin/lua`, with `-p` and `-m <size>` or without | `lua [-p] [-m <size>] <file> <words...>` |
+| no line: the file starts with the bytes `YAFF` | `native <file> <words...>` (native.md §8), tested first, in every build. One without native programs says so and never takes the file for a shell script |
 | no `#!` | `sh <file>`; words after the name are refused: `backup: a shell script takes no words` (`sh` has no arguments, `man sh`) |
 | any other `#!` | refused: `plot: unknown interpreter '/usr/bin/env lua' (#!/sys/bin/lua [-p] [-m <size>] runs Lua)` |
 
@@ -261,8 +262,8 @@ return main(...)
   one is gone at once.
 - **No arguments for shell scripts** until `sh` has them.
 - **No set-uid or set-gid on scripts** (permissions.md §3).
-- **No compiled programs.** A WebAssembly or native program would be one more row in §4's table
-  (`#!/sys/bin/wasm`, or a binary's own header) when those runtimes exist.
+- **No WebAssembly.** It would be one more row in §4's table (`#!/sys/bin/wasm`, or a binary's own
+  header) when such a runtime exists. Native programs have theirs (native.md §8).
 
 ## 10. Cost
 

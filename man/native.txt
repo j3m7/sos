@@ -1,0 +1,57 @@
+NAME
+    native - run compiled C programs on the second core (test builds)
+
+SYNOPSIS
+    native [-m <size>] <file> [<arg>...]
+    <name> [<arg>...]
+    <command> | native <file> [<arg>...]
+
+DESCRIPTION
+    Only in a Pico Plus 2 W image built with SOS_FEATURE_NATIVE; other
+    images say that 'native' is an unknown command.
+
+    Runs a program compiled for the board on core 1, in a memory of its own.
+    The processor keeps it there: a program that reads or writes outside it,
+    or runs what isn't code, is stopped, and nothing else is harmed. It asks
+    SOS for all it needs: files, the terminal, the time.
+
+    <file> is a program in the format YAFF version 6, as the project's
+    compiler on a PC writes it. It must be readable and marked to run
+    ('chmod +x <file>') for the user it runs as. The words after it are the
+    program's arguments, 32 with its own name at most; options for 'native'
+    come before the file.
+
+    A program runs by its name too, as a script does ('man intro'): one in
+    /home/<you>/bin or /var/bin, or './hello' for a file in the working
+    directory. 'which <name>' says "native" for one.
+
+    It works on the card's files as the user who started it, and what it
+    writes is that user's. One that root starts works as "nobody" (uid
+    65534): it never has root's rights. It may have 6 files and 2 directories
+    open at once.
+
+    Ctrl-C stops it, as 'core1 stop' does from another shell ('man core1').
+    Its output can go to a file or a pipe, and after a '|' it reads what the
+    command before writes. With nothing piped into it, one whose output goes
+    to a file or a pipe finds the end of its input at once, and so does one
+    in an 'sh' script: nobody is there to ask. With '&' it runs in the
+    background; a question it asks there waits for 'fg'. One task runs on
+    core 1 at a time, so a program can't be piped into another, or into a
+    Lua script. An exit status other than 0 fails the command.
+
+    -m <size> sets its memory: a number of bytes, or of KB or MB with K or M
+    after it ('native -m 4M cc hello.c'), from 16K to 8M. Without it a
+    program gets 2 MB. The whole piece is taken from PSRAM and cleared at
+    the start, so a larger one takes longer to start. A program started by
+    its name gets 2 MB.
+
+    Not from a schedule ('cron') or the boot script.
+
+    WHO MAY START ONE. Starting a program needs the execute right on the
+    file /sys/bin/native. It is made root:root 0700, so only root may, until
+    root opens it: to everyone with 'chmod 755 /sys/bin/native', or to a
+    group with 'chown root:dev /sys/bin/native' and 'chmod 750
+    /sys/bin/native' ('man group'). 'man lua' tells more of such gates.
+
+SEE ALSO
+    intro, core1, lua, which, chmod, group

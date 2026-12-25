@@ -31,6 +31,7 @@ static size_t read_cap;             // the size of the last read asked
 static int stats, heads;            // calls: a name that isn't one never touches the card
 static char heads_of[8][BYNAME_PATH_MAX];
 static const char *gate_no;         // why Lua may not be started, or NULL
+static const char *native_no;       // why a native program may not be started, or NULL
 static bool lua_noexec;             // a Lua script may not run, though the caller's own could
 
 static void reset(void) {
@@ -38,7 +39,7 @@ static void reset(void) {
     cards = 0;
     stats = heads = 0;
     cwd = "/home/alice";
-    gate_no = NULL;
+    gate_no = native_no = NULL;
     lua_noexec = false;
 }
 
@@ -136,12 +137,15 @@ static bool may_exec(void *ctx, const char *path_, byname_kind_t kind) {
     return e && !e->noexec && !e->deny && !(kind == BYNAME_LUA && lua_noexec);
 }
 
-static const char *lua_gate(void *ctx) {
+static int gates;                           // times a gate was asked
+static const char *gate(void *ctx, byname_kind_t kind) {
     (void)ctx;
-    return gate_no;
+    gates++;
+    CHECK(byname_is_app(kind));             // a shell script has none
+    return kind == BYNAME_NATIVE ? native_no : gate_no;
 }
 
-static const byname_card_t fake = {is_file, head, resolve, list, may_exec, lua_gate};
+static const byname_card_t fake = {is_file, head, resolve, list, may_exec, gate};
 
 static char path[BYNAME_PATH_MAX], msg[BYNAME_MSG_MAX];
 static script_opts_t opts;                      // what the last lookup or first line gave
@@ -765,6 +769,60 @@ TEST(which_names_the_reason_a_run_gives_gate_first_then_the_mark_for_the_runs_cr
     CHECK_EQ(exec_asked, BYNAME_SH);
 }
 
+#define NATIVE_FILE "YAFF\x06"
+
+TEST(a_native_program_is_told_by_its_first_four_bytes) {
+    char shown[BYNAME_SHOW_MAX + 1];
+    CHECK_EQ(first("YAFF", 4, shown), BYNAME_NATIVE);
+    CHECK(!shown[0]);
+    CHECK_EQ(first("YAFF\x06\0\0#!/x\n", 12, shown), BYNAME_NATIVE);
+    CHECK_EQ(first("YAF", 3, shown), BYNAME_SH);        // cut short: not one
+    CHECK_EQ(first("yaff", 4, shown), BYNAME_SH);
+    CHECK_EQ(first(" YAFF", 5, shown), BYNAME_SH);
+    CHECK_EQ(first("#!YAFF\n", 7, shown), BYNAME_REFUSED);
+    CHECK(!strcmp(byname_runner(BYNAME_NATIVE), "native") && !strcmp(byname_runner(BYNAME_LUA), "lua") &&
+          !strcmp(byname_runner(BYNAME_SH), "sh"));
+    CHECK(byname_is_app(BYNAME_NATIVE) && byname_is_app(BYNAME_LUA) && !byname_is_app(BYNAME_SH) &&
+          !byname_is_app(BYNAME_NOT) && !byname_is_app(BYNAME_REFUSED));
+}
+
+TEST(a_native_program_is_found_as_a_script_is_and_takes_words) {
+    reset();
+    file("/var/bin/cc", NATIVE_FILE);
+    file("/home/alice/bin/hello", NATIVE_FILE);
+    opts.limit = 1;
+    CHECK_EQ(find("cc", "alice", 5), BYNAME_NATIVE);
+    CHECK(!strcmp(path, "/var/bin/cc") && !opts.limit && !opts.psram && !msg[0]);
+    CHECK_EQ(find("hello", "alice", 0), BYNAME_NATIVE);
+    CHECK_EQ(find("hello", NULL, 0), BYNAME_NOT);       // root looks in no home
+}
+
+TEST(each_kind_has_its_own_gate_asked_once) {
+    reset();
+    file("/var/bin/cc", NATIVE_FILE);
+    file("/var/bin/ld", NATIVE_FILE);
+    file("/var/bin/plot", LUA_FILE);
+    file("/var/bin/draw", LUA_FILE);
+    file("/var/bin/back", SH_FILE);
+    gates = 0;
+    CHECK_EQ(names("", NULL), 5);
+    CHECK_EQ(gates, 2);                                 // Lua's, native programs'
+    CHECK(!strcmp(got[1], "cc") && got_kind[1] == BYNAME_NATIVE);
+    CHECK(which("cc", NULL) && !strcmp(out, "/var/bin/cc (native)"));
+    CHECK_EQ(exec_asked, BYNAME_NATIVE);
+    native_no = "ls -l /sys/bin/native";
+    gates = 0;
+    CHECK_EQ(names("", NULL), 3);
+    CHECK_EQ(gates, 2);
+    CHECK(has("plot") && has("draw") && has("back"));
+    CHECK(which("cc", NULL) && !strcmp(out, "/var/bin/cc (native, not allowed: ls -l /sys/bin/native)"));
+    CHECK(which("plot", NULL) && !strcmp(out, "/var/bin/plot (lua)"));
+    native_no = NULL;
+    gate_no = "ls -l /sys/bin/lua";
+    CHECK_EQ(names("", NULL), 3);
+    CHECK(has("cc") && has("ld") && has("back"));
+}
+
 TEST(names_ask_the_execute_mark_for_the_kind_and_leave_out_a_lua_app_its_credential_may_not_run) {
     reset();
     file("/var/bin/plot", LUA_FILE);
@@ -869,6 +927,9 @@ TEST_MAIN(
     RUN(names_start_with_the_prefix_and_only_those_are_read);
     RUN(a_directory_of_many_names_gives_the_first_64_and_says_more);
     RUN(which_names_the_reason_a_run_gives_gate_first_then_the_mark_for_the_runs_credential);
+    RUN(a_native_program_is_told_by_its_first_four_bytes);
+    RUN(a_native_program_is_found_as_a_script_is_and_takes_words);
+    RUN(each_kind_has_its_own_gate_asked_once);
     RUN(names_ask_the_execute_mark_for_the_kind_and_leave_out_a_lua_app_its_credential_may_not_run);
     RUN(a_prefix_that_cannot_start_a_name_asks_nothing_of_the_card);
     RUN(a_limit_bounds_the_names_looked_at_in_all_both_directories);

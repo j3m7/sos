@@ -145,7 +145,7 @@ static const shell_cmd_t *const stage_tables[] = {pipe_stage_table, NULL};
 
 typedef struct {
     const complete_src_t *src;
-    bool lua_only;
+    bool piped;
     complete_fn fn;
     void *arg;
     size_t count;
@@ -162,14 +162,14 @@ static bool in_tables(const shell_cmd_t *const *tables, const char *name) {
 
 static void take_app(const char *name, byname_kind_t kind, void *arg) {
     apps_t *a = arg;
-    if ((a->lua_only && kind != BYNAME_LUA) || in_tables(a->src->tables, name) ||
-        (a->lua_only && in_tables(stage_tables, name)) || !text_ok(name, false))
+    if ((a->piped && !byname_is_app(kind)) || in_tables(a->src->tables, name) ||
+        (a->piped && in_tables(stage_tables, name)) || !text_ok(name, false))
         return;
     a->fn(name, ' ', NULL, a->arg);
     a->count++;
 }
 
-// The scripts the first word can name, that start with `prefix`: after a '|' only Lua apps (a
+// The scripts the first word can name, that start with `prefix`: after a '|' only apps (a
 // shell script doesn't read a pipe). Its own frame, so complete_words()'s doesn't carry it.
 static __attribute__((noinline)) size_t complete_apps(const complete_src_t *src, const char *prefix,
                                                       bool piped, complete_fn fn, void *arg,
@@ -237,8 +237,8 @@ size_t complete_words(const complete_src_t *src, const char *line, size_t len, c
                         found = c;
                         break;
                     }
-            if (!found && src->lua_app && src->lua_app(src->sh, word)) {
-                words = NULL;           // a Lua app by name: file names follow, as after `lua`
+            if (!found && src->is_app && src->is_app(src->sh, word)) {
+                words = NULL;           // an app by name: file names follow, as after `lua`
                 at_command = false;
                 paths = true;
                 dirs_only = false;

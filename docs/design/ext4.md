@@ -787,7 +787,8 @@ read-only: a light check on both boards, a full one on the Plus 2 W
 - **An encrypted card** is repaired the same way, opened with cryptsetup and its recovery key
   (`man sd`, REPAIRS AND RECOVERY). Without the key, if lwext4 refuses the card or meets damage
   the journal doesn't cover, the way out is `sd format`.
-- **Damage found while mounted** (a directory entry or extent that fails lwext4's checks):
+- **Damage found while mounted** (a directory entry or extent that fails lwext4's checks, or a
+  file's entry whose inode isn't a file's in use when it is opened):
   `FS_CORRUPT` to the caller and one log line naming the path. Found by a call that only
   reads, the mount stays as it was; found inside a call that writes, the transaction is
   abandoned partway and the card goes read-only until the next mount (decision §12, 34).

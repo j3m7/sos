@@ -2714,6 +2714,15 @@ target_include_directories(test_byname_fs PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
     ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
 target_compile_definitions(test_byname_fs PRIVATE FS_MEM_ENTRIES=1024)   # a directory of 300 names
 add_test(NAME byname_fs COMMAND test_byname_fs)
+# The same in a build without native programs (docs/design/native.md §8).
+add_executable(test_byname_fs_plain test_byname_fs.c ${SOS_ROOT}/src/files/byname_fs.c
+    ${SOS_ROOT}/src/shell/byname.c ${SOS_ROOT}/src/script/script_opts.c ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/core/heaptag.c
+    ${FS_MEM_SRC})
+target_include_directories(test_byname_fs_plain PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
+    ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
+target_compile_definitions(test_byname_fs_plain PRIVATE FS_MEM_ENTRIES=1024)
+target_compile_options(test_byname_fs_plain PRIVATE -USOS_HAVE_NATIVE -DSOS_HAVE_NATIVE=0)
+add_test(NAME byname_fs_plain COMMAND test_byname_fs_plain)
 # src/files/samepath.c: a directory moved into itself (#492), a file onto itself, refused by mv,
 # cp and SFTP rename, through the file layer over its card in memory (FS_MEM_SRC) and over ext4
 # as its twin.
@@ -3419,7 +3428,9 @@ add_executable(test_fs_ext4 test_fs_ext4.c ${FS_EXT4_TEST_SOURCES})
 target_link_libraries(test_fs_ext4 PRIVATE sos_ext4_host)
 # Its scattered files: the test picks the block group of each block (scatter).
 target_link_options(test_fs_ext4 PRIVATE -Wl,--wrap=ext4_balloc_alloc_block -Wl,--wrap=ext2_htree_hash)
-add_test(NAME fs_ext4 COMMAND test_fs_ext4)
+# The two sweeps of every failed allocation (about 35 s each) beside the rest (about 180 s).
+sos_split_test(fs_ext4 test_fs_ext4 failures=allocation_failures
+    grouped_failures=grouped_allocation_failures)
 # Cuts through the layer with calls grouped (#1324, docs/design/ext4.md §16): staged files
 # with deletes among them, appends, and files rewritten in place, cut after every
 # block-device write (test_fs_ext4_cuts.c). The staged workload in each mode and at the
@@ -3851,5 +3862,5 @@ endif()
 # are the longest suites over ext4 without their sweeps.
 sos_sweep("^ext4_cuts_4k_" "^ext4_journal_nomem$" "^fs_ext4_cuts_staged_"
     "^fs_ext4_cuts_(appends|rewrites|soak)" "^mail_sync_ext4_cuts_" "^stage_ext4_replace_cuts$"
-    "^fs_ext4$" "^mail_sync_ext4$" "^stage_ext4$"
+    "^fs_ext4$" "^fs_ext4_(grouped_)?failures$" "^mail_sync_ext4$" "^stage_ext4$"
     "^mail_change_ext4_every_stop$" "^mail_reader_ext4_every_pass$")
