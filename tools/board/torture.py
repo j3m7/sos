@@ -20,6 +20,8 @@
 # Needs the board's slot (lock.sh take --who NAME ...), root and the --users on the board, each
 # with a key here. It reboots the board first (--no-reboot: not), writes only below
 # /home/<user>/torture, and removes that at the end, with the cron entries it added (never another).
+# Only cron itself writes elsewhere: a run of an entry that is refused, as a Lua one is while core 1
+# has a script, adds a line to the user's own ~/cron.log.
 # After a hard failure the board is left as it is, and the report names the entries still on it.
 # Ctrl-C ends the run after each worker's step and cleans up; a second one ends it at once.
 #
@@ -56,8 +58,8 @@ from soaklib import (  # noqa: E402
     parse_sd_errors, parse_uptime, plan_one, random_text, sd_grew, sftp_line, shell_line)
 from torturelib import (  # noqa: E402
     ALL_IN_USE_RE, Clock, CouldntRun, Ear, FILTERS_RE, FailCount, JOBS_RE, KEPT_FOR_ROOT, LOG_PROBLEM_RE,
-    LogReader, MISSED_RE, PENALTY_RE, Phase, Pool, STACK_LIMIT, Screen, Timeline, Token, WALL_RE,
-    parse_mem, parse_pass, parse_polls, parse_pools, pause_row, refusal, report)
+    LogReader, MISSED_RE, PENALTY_RE, Phase, Pool, STACK_LIMIT, Screen, Timeline, Token,
+    parse_mem, parse_pass, parse_polls, parse_pools, pause_row, refusal, report, take_walls)
 
 TOP = "torture"                         # the run's directory in each user's home
 MARK = "made-by-torture"                # the file that says so
@@ -314,8 +316,21 @@ class Typist(Lines):
         self.write(key)
         self.expect(done, key, 30)
 
-    def close(self):
-        self.tty.close(at_prompt=not self.screen.alt)
+    def close(self, ours=True):
+        """ours: the board's slot is still the run's. A program left open is ended first: the board
+        would keep the shell for it, detached, for good."""
+        if ours and self.screen.alt:
+            try:
+                for keys in ("\x11", "\x11", "q"):   # edit: out, whatever was typed; more and watch: q
+                    self.write(keys)
+                    end = time.monotonic() + 2
+                    while self.screen.alt and time.monotonic() < end:
+                        self._read(0.2)
+                    if not self.screen.alt:
+                        break
+            except (boardio.Error, OSError):
+                pass
+        self.tty.close(at_prompt=ours and not self.screen.alt)
 
 
 class SftpSession:
@@ -1072,6 +1087,12 @@ class TypingLane(ShellLane):
         # No Ear: a full-screen program holds messages back, and keeps the last 16 (§9.3).
         self.session = Typist(self.r.connect(self.user, self.r.target.tty))
 
+    def hang_up(self):
+        if self.session:
+            self.session.close(ours=not self.r.slot_lost)
+            self.session = None
+        super().hang_up()
+
     def step(self):
         self.rng.choices((self.edit, self.more, self.watch), (2, 1, 1))[0]()
 
@@ -1263,7 +1284,7 @@ class Entry:
 
     def __init__(self, kind, what, path, adds, at):
         self.kind, self.what, self.path, self.adds, self.at = kind, what, path, adds, at
-        self.runs, self.told = 0, None
+        self.runs, self.told, self.turned_away = 0, None, 0
 
 
 class CronLane(ShellLane):
@@ -1273,10 +1294,15 @@ class CronLane(ShellLane):
     lane = "cron"
     VERIFY_EVERY = 6
     KINDS = ("line", "script", "lua")
+    LOG = "/home/{}/cron.log"
 
     def __init__(self, *args):
         super().__init__(*args)
         self.entries, self.n, self.places, self.told = {}, 0, 0, []
+
+    def cron(self, line="cron"):
+        """A `cron` line. Its listing may hold any refusal's words, as a note on an entry's last run."""
+        return self.line(line, allow=ANY_REFUSAL)
 
     def fresh(self):
         self.drop_entries()
@@ -1304,20 +1330,26 @@ class CronLane(ShellLane):
             what, path, adds = f"lua {script}", f"{script}.txt", "tick"
         self.made.add(os.path.basename(path))
         line = f"cron add every 1m limit=2 -- '{what}'"
+        self.r.cron_sent(self.user, what)
         out = self.line(line)
         m = re.search(r"^cron: entry (\d+) added: next run ", out, re.M)
         if not m:
+            self.r.cron_sent(self.user, what, answered=True)
+            if CRON_FULL_RE.search(out):            # others have added some since the start
+                self.phase.refused(self.lane, "cron", True)
+                self.r.note("cron's table filled up with entries that aren't the run's")
+                return
             raise Unexpected(line, out)
         self.entries[int(m.group(1))] = Entry(kind, what, path, adds, self.r.clock.now())
         self.r.cron_added(self.user, int(m.group(1)), what)
 
     def delete(self, numbers):
         """Entries of ours gone, and the task that runs with them, which may still write."""
-        self.r.cron_delete(self.user, numbers, self.line)
+        self.r.cron_delete(self.user, numbers, self.cron)
         for n in numbers:
             self.entries.pop(n, None)
         end = self.r.clock.now() + 150              # an entry's limit=2, and a little
-        while not re.search(r"^running: nothing$", self.line("cron status"), re.M):
+        while not re.search(r"^running: nothing$", self.cron("cron status"), re.M):
             if self.r.clock.now() > end:            # another's task, then
                 return
             self.r.clock.sleep(1)
@@ -1377,7 +1409,7 @@ class CronLane(ShellLane):
     def look(self):
         """`cron`'s own word on each entry's last run."""
         line = "cron"
-        out = self.line(line)
+        out = self.cron()
         for n, e in self.entries.items():
             m = re.search(rf"^{n} .* on {re.escape(e.what)}\n    (?:running now; )?next: [^;\n]*(?:; last: (.*), "
                           r"(ok|failed|stopped|refused) after .*)?$", out, re.M)
@@ -1386,10 +1418,18 @@ class CronLane(ShellLane):
             if m.group(1) == e.told or m.group(2) in (None, "ok"):
                 continue
             e.told = m.group(1)
-            if m.group(2) == "refused" and e.kind == "lua":     # core 1 was taken: the log says so
+            why = self.why_refused(n) if m.group(2) == "refused" else ""
+            if e.kind == "lua" and "a script is already running" in why:
+                e.turned_away += 1
                 self.phase.refused(self.lane, "core1", True)
             else:
-                self.r.limit(f"a cron entry's run {m.group(2)}", self.name, f"{e.what}: {m.group(0)[-120:]}")
+                self.r.limit(f"a cron entry's run {m.group(2)}", self.name,
+                             f"{e.what}: {m.group(0)[-120:]} {why}".rstrip())
+
+    def why_refused(self, n):
+        """What the user's cron.log says of the last run of entry n that was refused."""
+        said = self.line(f"tail 40 {self.LOG.format(self.user)}", allow=ANY_REFUSAL)
+        return (re.findall(rf"cron {n}: refused: (.*)$", said, re.M) or ["no reason in cron.log"])[-1]
 
     def verify(self):
         super().verify()
@@ -1400,20 +1440,29 @@ class CronLane(ShellLane):
         """Each entry's file has its line once for each run, whole, and no more runs than minutes."""
         for n, e in list(self.entries.items()):
             line = f"cat {e.path}"
-            for again in (True, False):
+            in_use = tries = 0
+            while True:
                 out = self.line(line)
-                lines = [] if re.search(r"no such|not found", out, re.I) else out.splitlines()
-                wrong = [x for x in lines if x != e.adds]
-                if not wrong:
-                    break
-                if again:
-                    self.r.clock.sleep(3)           # caught in the middle of a run
+                if IN_USE in out:                   # a run has it open: nothing to read yet
+                    in_use += 1
+                    if in_use == 20:
+                        break
+                else:
+                    lines = [] if re.search(r"no such|not found", out, re.I) else out.splitlines()
+                    wrong = [x for x in lines if x != e.adds]
+                    tries += 1
+                    if not wrong or tries == 2:
+                        break
+                self.r.clock.sleep(3)               # or caught in the middle of a run, once
+            if in_use == 20:
+                self.r.note(f"{e.path} was in use for a minute: not looked at then")
+                continue
             self.match([f"{e.path}: {x[:80]!r}" for x in wrong], "what cron's runs wrote")
             minutes = (self.r.clock.now() - e.at) / 60
             if len(lines) > minutes + 2:
                 self.r.limit("a cron entry ran more than once a minute", self.name, f"{e.what}: {len(lines)} in {minutes:.1f}")
-            if not lines and minutes > 4 and e.kind != "lua" and self.r.cron_on:
-                status = self.line("cron status")
+            if not lines and minutes > 4 and not e.turned_away and self.r.cron_on:
+                status = self.cron("cron status")
                 if "waiting for its turn" not in status:
                     self.r.limit("a cron entry never ran", self.name, f"{e.what}: {minutes:.0f} minutes; {status[:200]}")
             self.count(cron_runs=len(lines) - e.runs)
@@ -1516,6 +1565,8 @@ class DetachLane(ShellLane):
 LANES = {"files": FileLane, "sftp": SftpLane, "typing": TypingLane, "core1": Core1Lane, "cron": CronLane,
          "detached": DetachLane}
 LEVEL3 = ("detached",)                          # lanes of level 3 alone (§7)
+ANY_REFUSAL = ("busy", "core1", "memory", "full", "jobs")
+IN_USE = "in use by another command"            # src/fs/fs.c, FS_BUSY
 CRON_FULL_RE = re.compile(r"^cron: (?:you have (\d+) entries, the most a user has|the table is full)", re.M)
 
 
@@ -1740,6 +1791,7 @@ class Run:
         self.detached = Pool(0)
         self.cron = {u: Pool(0) for u in self.users}
         self.cron_ours, self.cron_on, self.cron_lua_at = {}, False, float("-inf")
+        self.cron_asked = set()
         self.spins = None                   # names a script that surely has core 1 now
         self.polls = False                  # a test image, with `load polls`
         self.ears, self.words = {}, 0
@@ -1824,10 +1876,10 @@ class Run:
             ear = self.ears.get(name)
         if ear:
             for text in (before, out):
-                ear.seen.update(m.group(1).strip() for m in WALL_RE.finditer(text))
+                ear.seen.update(take_walls(text)[1])
                 ear.missed += sum(int(m.group(1)) for m in MISSED_RE.finditer(text))
             ear.asked = began
-        return MISSED_RE.sub("", WALL_RE.sub("", out)).rstrip("\n")
+        return MISSED_RE.sub("", take_walls(out)[0]).rstrip("\n")
 
     def all_ears(self, but):
         with self.lock:
@@ -1839,9 +1891,15 @@ class Run:
             return f"torture-{kind}-{self.words}"
 
     # the cron entries of ours: only these are ever deleted
+    def cron_sent(self, user, what, answered=False):
+        """An entry that may be on the board: its line is sent, and its number not known yet."""
+        with self.lock:
+            (self.cron_asked.discard if answered else self.cron_asked.add)((user, what))
+
     def cron_added(self, user, n, what):
         with self.lock:
             self.cron_ours[(user, n)] = what
+            self.cron_asked.discard((user, what))
         self.log("run", f"cron entry {n} of {user}: {what}")
 
     def cron_lua(self):
@@ -2034,7 +2092,8 @@ class Run:
             self.find_filters(held[0])
             for i, u in enumerate(self.users[:len(held)]):
                 self.find_cron(u, held[i])
-            self.find_detached(held)
+            if max(self.a.level) >= 3:              # nothing below level 3 needs it, and it takes
+                self.find_detached(held)            # every place other users' dropped shells have
         finally:
             for s in held:
                 s.close()
@@ -2105,6 +2164,10 @@ class Run:
         if not re.search(r"^cron: no entries|^\d+ .*\n    ", there, re.M):
             self.limits.append((f"cron entries of {user}", f"not looked for: {there.strip()[:80]!r}"))
             return
+        old = re.findall(rf"^(\d+) .*{re.escape(home_path(user, '', TOP).rstrip('/'))}/", there, re.M)
+        if old:
+            raise CouldntRun(f"cron entries of an earlier run are still there: as {user}, look at `cron` and "
+                             f"delete {', '.join(old)}")
         others = len(re.findall(r"^\d+ ", there, re.M))
         added, what = [], f"echo torture >> {home_path(user, 'cron.txt', TOP)}"
         try:
@@ -2141,7 +2204,7 @@ class Run:
         if self.attached()[1]:
             self.limits.append(("Detached shells", "not looked for: the board has some already"))
             return
-        kept, full, said = 0, False, "sshd: session"
+        kept, full, dropped = 0, False, 0
         try:
             while not full and kept < MOST_DETACHED:
                 self.stopped()
@@ -2153,6 +2216,7 @@ class Run:
                     sh.close()
                     raise CouldntRun(f"looking for the detached shells' limit: {out.strip()[:200]!r}")
                 before = len(self.attached()[0])
+                dropped += 1
                 sh.drop()
                 end = self.clock.now() + 60
                 while True:
@@ -2171,7 +2235,7 @@ class Run:
             self.detached = Pool(kept)
             self.limits.append(("Detached shells", kept if full else f"at least {kept}"))
         finally:
-            if kept:
+            if dropped and not self.slot_lost and not self.frozen.is_set():
                 self.end_detached()
 
     def end_detached(self):
@@ -2402,6 +2466,8 @@ class Run:
             self.note("ended at once: nothing was cleaned up on the board")
         finally:
             self.close()
+        for u, what in sorted(self.cron_asked):
+            self.note(f"a cron entry of {u} may still be on the board, its answer never came: {what}")
         for (u, n), what in sorted(self.cron_ours.items()):
             self.note(f"cron entry {n} of {u} is still on the board: `cron del {n}` as {u} ends it, if `cron` "
                       f"shows it as: {what}")
@@ -2446,6 +2512,13 @@ class Run:
             self.note("root's session was never open: what was made on the board is still there")
             return
         try:
+            for u, what in list(self.cron_asked):   # the connection was lost before the answer
+                listing = self.monitor.ask("cron")
+                m = re.search(rf"^(\d+) .* user=\S+ .*{re.escape(what)}$", listing, re.M)
+                if m:
+                    self.cron_added(u, int(m.group(1)), what)
+                else:
+                    self.cron_sent(u, what, answered=True)
             for u, n in list(self.cron_ours):
                 self.cron_delete(u, [n], self.monitor.ask)
             for u in self.users:

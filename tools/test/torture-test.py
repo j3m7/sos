@@ -80,9 +80,12 @@ class Board:
         self.kept = [None, None]            # detached shells
         self.cron, self.cron_at, self.cron_most = {}, clock.now() // 60, 4
         self.lua_kb = 1 << 20               # a script gets no more than this
+        self.lua_why = None                 # why an entry's Lua script doesn't start
+        self.in_use = 0                     # this many looks at an entry's file find it open
         self.cron_wrong = None              # what one run of an entry writes instead of its line
         self.polls = None                   # a test image's `load polls`: us of the longest pass
         self.mute = False                   # messages between the sessions aren't shown
+        self.left_open = []                 # full-screen programs whose connection was dropped
         self.nodrop = False                 # detached shells aren't kept
         self.nostop = False                 # `core1 stop` does nothing
         self.edit_wrong = False             # `edit` saves something else
@@ -142,8 +145,11 @@ class Board:
     def scheduled(self, e):
         w, e["last"] = e["what"].split(), "ok"
         if w[0] == "lua":
-            if self.core1:
-                e["last"] = "refused"
+            why = self.lua_why or self.core1 and "a script is already running (one at a time; see 'core1')"
+            if why:
+                e["last"], log = "refused", f"/home/{e['user']}/cron.log"
+                n = next(n for n, x in self.cron.items() if x is e)
+                self.files[log] = self.files.get(log, b"") + f"2026-12-24 12:00:00 cron {n}: refused: {why}\n".encode()
             else:
                 self.put(w[1] + ".txt", self.files.get(w[1] + ".txt", b"") + b"tick\n")
         else:
@@ -317,6 +323,9 @@ class Shell:
             elif c == "cat":
                 if args[0] not in f:
                     return b"", f"cat: {args[0]}: no such file or directory"
+                if b.in_use and re.search(r"/(?:line|script)\d+\.txt$", args[0]):
+                    b.in_use -= 1
+                    return b"", f"cat: {args[0]}: in use by another command"
                 return b"".join(f[a] for a in args), ""
             elif c in ("cp", "mv"):
                 b.put(args[1], f[args[0]])
@@ -345,6 +354,8 @@ class Shell:
                 self.bg.pop(int(args[0][1:]), None)
             elif c == "tail":
                 name = os.path.basename(args[-1])
+                if name == "cron.log":
+                    return b"".join(f.get(args[-1], b"").splitlines(keepends=True)[-int(args[0]):]), ""
                 return ("\n".join(b.log[-40:]) if name == "auth.log" else f"tail: {name}: no such file").encode(), ""
             else:
                 return getattr(self, "do_" + c.replace("-", "_"), self.unknown)(args), ""
@@ -417,10 +428,13 @@ class Shell:
         b.core1 = None
         return out.encode()
 
+    others = ""                     # entries of the user's that aren't the run's
+
     def do_cron(self, args):
         b, line = self.b, ""
         mine = {n: e for n, e in sorted(b.cron.items()) if self.user in ("root", e["user"])}
         if not args:
+            line += self.others if self.user != "root" else ""
             for n, e in mine.items():
                 user = " user=1001" if self.user == "root" else ""
                 last = f"; last: {e['at']}, {e['last']} after 0 s" if e["last"] else ""
@@ -602,6 +616,8 @@ class Tty:
         return data
 
     def close(self, at_prompt=True):
+        if self.program:                    # the board keeps the shell, its program running
+            self.b.left_open.append(self.program)
         self.sh.close()
 
     def write(self, data):
@@ -625,7 +641,7 @@ class Tty:
                 self.out += b"edit: not enough memory\r\n" + self.last_prompt.encode()
                 return
             self.program, self.path, self.shown = w[0], w[-1], {}
-            self.lines, self.at, self.saved, self.tenths = [""], 0, "", 20
+            self.lines, self.at, self.saved, self.tenths, self.warned = [""], 0, "", 20, False
             self.out += b"\x1b[?1049h\x1b[?7l\x1b[999;999H\x1b[6n"
             return
         text = self.sh.run(line)
@@ -634,7 +650,11 @@ class Tty:
     def key(self, k):
         if self.program == "edit":
             if k == "\x11":
-                return self.leave()
+                if self.saved or self.warned:
+                    return self.leave()
+                self.warned = True          # not saved: once more
+            elif k == "q" and self.warned:
+                self.warned = False
             if k == "\x13":
                 data = "\n".join(self.lines).encode()
                 self.b.put(self.path, data[::-1] if self.b.edit_wrong else data)
@@ -646,9 +666,9 @@ class Tty:
         elif k == "q":
             return self.leave()
         elif self.program == "more":
-            self.at += {"j": 1, "k": -1, " ": 22, "b": -22}[k]
+            self.at += {"j": 1, "k": -1, " ": 22, "b": -22}.get(k, 0)
         else:
-            self.tenths += 5 if k == "+" else -5
+            self.tenths += {"+": 5, "-": -5}.get(k, 0)
         self.draw()
 
     def draw(self):
@@ -792,7 +812,7 @@ def all_lanes():
     check(len(set(mixes)) == 5 and len(mixes) > 5, f"five mixes, one of them twice: {mixes}")
     check(b.most_users == 2 and b.fail_most < 10, f"{b.most_users} users' sessions, {b.fail_most} failed")
     found = dict(r.limits)
-    check((found["Detached shells"], found["cron entries of claude"]) == (2, "4"), f"limits: {found}")
+    check(found["cron entries of claude"] == "4" and "Detached shells" not in found, f"limits: {found}")
     check(not b.cron and b.kept == [None, None] and not b.sessions and not any(tt.TOP in p for p in b.files),
           f"nothing left on the board: {b.cron} {b.kept}")
     check("| edit |" in text and "Lua scripts" in text and "scheduled runs" in text, "the report has the new lanes")
@@ -851,7 +871,7 @@ def edit_wrong():
 def level_three():
     """What waits for level 3: detached shells taken up again, and tries past a limit."""
     def later(b, r):
-        r.plan = lambda: [(3, "x", ["detached", "core1", "cron", "core1"], 4, 300)]
+        r.a.level, r.plan = [3], lambda: [(3, "x", ["detached", "core1", "cron", "core1"], 4, 300)]
 
         def enough():
             d = {n: dict(c) for n, c in list(r.phase.lanes.items())}
@@ -861,13 +881,89 @@ def level_three():
     code, r, b, _, _ = run("three", {"sessions": 5}, during=later)
     check(code == 0 and all(k[2] for k in r.phase.refusals), f"level 3's parts: {code} {r.hard} {r.couldnt} {r.failures[:3]} {r.phase.refusals}")
     check(r.phase.lanes["detached"]["detached"] > 1 and b.kept == [None, None] and not b.cron, "all taken up again")
+    check(dict(r.limits)["Detached shells"] == 2, f"the detached shells' limit: {r.limits}")
 
     def gone(b, r):
-        r.plan = lambda: [(3, "x", ["detached"], 1, 300)]
+        r.a.level, r.plan = [3], lambda: [(3, "x", ["detached"], 1, 300)]
         when_paused(r, lambda: setattr(b, "nodrop", True), lambda: r.failures)
     code, r, _, _, _ = run("three-gone", during=gone)
     check(code == 1 and {k for k, _, _ in r.failures} == {"a detached shell with jobs is gone"},
           f"a detached shell that is gone: {code} {r.failures[:2]} {r.hard} {r.couldnt}")
+
+
+def detached_search():
+    """What the search for the detached shells' limit leaves when it ends early."""
+    def lost(b, r):
+        r.a.level = [3]
+
+        def check_slot():
+            if b.kept[0]:
+                r.slot_lost = True
+                raise tt.CouldntRun("slot: held by 'Bob'")
+        r.check_slot = check_slot
+    code, r, b, _, _ = run("search-slot", during=lost)
+    check(code == 2 and b.kept[0] and any(tt.TOP in p for p in b.files), f"the slot lost: no line more: {code} {r.couldnt} {b.kept}")
+
+    def broken(b, r):
+        r.a.level = [3]
+        real = r.attached
+
+        def attached():
+            if b.kept[0] and not b.log[-1].endswith("asked"):
+                b.log.append("2026-12-24T12:00:09.000Z notice x: asked")
+                raise tt.CouldntRun("no answer")
+            return real()
+        r.attached = attached
+    code, r, b, _, _ = run("search-broken", during=broken)
+    check(code == 2 and b.kept == [None, None], f"the first dropped shell is ended all the same: {code} {r.couldnt} {b.kept}")
+
+
+def cron_cases():
+    def level2(name, fault, until):
+        def later(b, r):
+            when_paused(r, lambda: fault(b), lambda: until(b, r))
+        return run(name, args=["--level", "2", "--only", "cron", "--minutes", "5"], during=later)
+    code, r, b, _, _ = level2("cron-use", lambda b: setattr(b, "in_use", 6), lambda b, r: not b.in_use)
+    check(code == 0 and not b.in_use, f"an entry's file in use is no wrong file: {code} {r.hard} {r.failures[:2]}")
+
+    def full(b, r):
+        when_paused(r, lambda: setattr(b, "cron_most", 0), lambda: any(k[1] == "cron" for k in list(r.phase.refusals)))
+    code, r, b, _, _ = run("cron-full", args=["--level", "2", "--only", "cron", "--minutes", "5"], during=full)
+    check(code == 0 and not b.cron, f"a table others filled: {code} {r.hard} {r.failures[:2]}")
+
+    def theirs(text):
+        def before(b, r):
+            real = r.target.shell
+
+            def shell(user):
+                sh = real(user)
+                sh.others = text
+                return sh
+            r.target.shell = shell
+        return before
+    note = ("9 every 1h limit=2 on sh /home/jmartinez/mine.sh\n    next: 2026-12-24 13:00 UTC; last: 2026-12-24 12:00 UTC, "
+            "refused after 0 s\n    refused: not enough memory\n")
+    code, r, b, _, _ = run("cron-note", args=["--level", "2", "--only", "cron"], during=theirs(note))
+    check(code == 0 and not b.cron, f"the note on somebody's own entry: {code} {r.hard} {r.couldnt} {r.failures[:2]}")
+    old = "9 every 1m limit=2 on echo line1 >> /home/jmartinez/torture/s0/line1.txt\n    next: 2026-12-24 12:01 UTC\n"
+    code, r, b, _, _ = run("cron-old", args=["--level", "2", "--only", "cron"], during=theirs(old))
+    check(code == 2 and "earlier run" in (r.couldnt or ""), f"an earlier run's entry: {code} {r.couldnt}")
+
+
+def left_program():
+    """A run frozen with a full-screen program open: it is ended before the connection is."""
+    for keys, program in (("x", "edit"), ("", "more"), ("", "watch")):
+        b = Board(FastClock(90))
+        t = tt.Typist(Tty(b, "alice"))
+        t.start(f"{program} /home/alice/f", lambda: True)
+        if keys:
+            t.write(keys)
+        t.close()
+        check(not b.left_open, f"{program} ended")
+    t = tt.Typist(Tty(b, "alice"))
+    t.start("more /home/alice/f", lambda: True)
+    t.close(ours=False)
+    check(b.left_open == ["more"], "nothing typed on a board that isn't ours any more")
 
 
 def anothers_detached():
@@ -875,6 +971,7 @@ def anothers_detached():
         sh = Shell(b, "alice")
         sh.bg[1] = None
         sh.drop()
+        r.a.level.append(3)                 # only level 3 looks
     code, r, b, _, _ = run("their-shell", args=["--no-reboot", "--only", "files", "--level", "2"], during=before)
     check(code == 0 and "some already" in dict(r.limits)["Detached shells"] and b.kept[0].user == "alice",
           f"another's detached shell stays: {code} {r.couldnt} {dict(r.limits)}")
@@ -1183,6 +1280,9 @@ def lines():
         check(got == out and w.last_prompt == p, f"{what}: {got!r}")
         check(("torture-wall-7" in seen) == bool(heard), f"{what}: heard {seen}")
         r.close()
+    long = "[wall 12:00 UTC bob/2] " + "x" * 56 + "\n  " + "y" * 77 + "\n  zz\n"
+    check(tl.take_walls("a\n" + long + "  b 1\n") == ("a\n  b 1\n", ["x" * 56 + "y" * 77 + "zz"]), "a message of three rows")
+    check(tl.take_walls("[wall 12:00 UTC bob/2] hi\n  b 1\n") == ("  b 1\n", ["hi"]), "a short one before an indented line")
     w = Wire([], [p, "attach d1\r\n", p, gone + "attached to d1 (detached 0m ago)\r\n", gone + p, gone + "[1] running: x\r\n" + p])
     check(tt.Shell.attach(w, "d1").splitlines() == ["attached to d1 (detached 0m ago)", "[1] running: x"], "attach")
     w = Wire([], ["attach d1\r\nattach: it has gone in the meantime\r\n" + p])
@@ -1287,8 +1387,9 @@ def parts():
 
 
 with tempfile.TemporaryDirectory() as TMP, contextlib.redirect_stdout(io.StringIO()) as said:
-    tests = [all_lanes, lanes_alone, cron_writes_wrong, edit_wrong, level_three, anothers_detached, lines, dead_keys,
+    tests = [all_lanes, lanes_alone, cron_writes_wrong, edit_wrong, level_three, anothers_detached, detached_search, cron_cases, left_program, lines, dead_keys,
              lambda: one_limit("mute", "cron", lambda b: setattr(b, "mute", True), {"a wall message wasn't shown"}),
+             lambda: one_limit("lua-refused", "cron", lambda b: setattr(b, "lua_why", "not allowed"), {"a cron entry's run refused"}),
              lambda: one_limit("short", "core1", lambda b: setattr(b, "lua_kb", 64), {"refused: memory"}),
              lambda: one_limit("unstopped", "core1", lambda b: setattr(b, "nostop", True),
                                {"`core1 stop` didn't end a script in 30 s"}),

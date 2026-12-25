@@ -60,6 +60,8 @@ breaks into pieces over a night, whether typing still echoes, whether anything s
   - `sd format` and `sd probe`, which destroy the card's contents;
   - anything that changes OTP, secure boot, the board's keys or its users: the run uses the
     users a board has (§11.2);
+  - writing outside `/home/<user>/torture`. Only `cron` itself does: a refused run of an entry adds a
+    line to that user's `cron.log`, as a Lua entry does while core 1 has a script;
   - load on public servers: the HTTPS server is the harness's own, and only time sync and the
     mail test account reach the internet, at a low rate.
 
@@ -147,7 +149,8 @@ Some limits are only found from the right state:
 - **the board's background jobs,** from shells that each have a job already, since a shell's
   first always goes through; the same for the try past it (§9.2);
 - **the detached shells,** while the kept ones each have a job running, since an idle one gives
-  its place up;
+  its place up. Only in a run with level 3: the search takes every place other people's dropped
+  connections have, for a moment;
 - **the sessions.** With root's held and a worker in every other, one more connection is
   refused before any login, as "all N SSH sessions are in use", which isn't counted below. With
   a session free, a user past the users' share is refused as a failed login (the client's

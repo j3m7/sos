@@ -218,8 +218,27 @@ def parse_polls(out):
 # A message as another shell prints it, on one row when it is short, and what it says instead when
 # the shell came too late for some. One may come in the middle of a command's output, between two
 # lines of it: it is taken out before the output is read.
-WALL_RE = re.compile(r"\[wall [^\]\n]*\] ([^\n]*)(?:\n|\Z)")
+WALL_RE = re.compile(r"\[wall [^\]\n]*\] ")
 MISSED_RE = re.compile(r"^\((\d+) messages? missed\)(?:\n|\Z)", re.M)
+
+
+
+def take_walls(text):
+    """(text without the messages in it, the messages). A long one goes on in rows behind two spaces
+    once a row is full (chat.c wrap(): 79 columns, or one less than the terminal has); from 70
+    characters a row counts as full, since some characters are two columns wide."""
+    rest, said = "", []
+    while True:
+        m = WALL_RE.search(text)
+        if not m:
+            return rest + text, said
+        rest += text[:m.start()]
+        row, _, text = text[m.start():].partition("\n")
+        words = row[m.end() - m.start():]
+        while len(row) >= 70 and text.startswith("  "):
+            row, _, text = text.partition("\n")
+            words += row[2:]
+        said.append(words.strip())
 
 
 class Ear:
@@ -540,8 +559,8 @@ def report(run):
                     f"{x['held_more']} | {x['block_less']} |" for x in p.pauses]
             polls = [(x["label"], x["polls"]) for x in p.pauses if x.get("polls")]
             if polls:
-                out += ["", "The longest pass of the main loop before each pause, and the parts of the loop it "
-                        "went to in ms (`load polls`):", ""]
+                out += ["", "The longest pass of the main loop up to each pause's readings, those included, "
+                        "and the parts of the loop it went to in ms (`load polls`):", ""]
                 out += [f"- pause {n}, over {x['seconds']} s: {polls_words(x)}" for n, x in polls]
             out += ["", "The pauses have no limit yet (decision 10): read them, no verdict here.", ""]
         if p.refusals:
