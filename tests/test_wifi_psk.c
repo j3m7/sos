@@ -205,6 +205,37 @@ TEST(the_check_value) {
     CHECK(!wifi_psk_usable(secret, &other));
 }
 
+// A key that can't be checked isn't handed to the chip: the join gets the passphrase. And
+// after a connection made with the passphrase a key is worked out only if it could be checked
+// and saved, and there isn't a usable one already.
+TEST(a_key_that_cannot_be_checked_or_saved) {
+    for (unsigned i = 0; i < sizeof(secret); i++)
+        secret[i] = (uint8_t)(i + 1);
+    config_wifi_net_t net = net_with_key("home", "correct horse");
+    CHECK(wifi_psk_usable(secret, &net));
+    CHECK(!wifi_psk_usable(NULL, &net));                // a board without an owner secret
+    CHECK(!wifi_psk_wanted(secret, true, &net));        // it has its key
+
+    config_wifi_net_t fresh = net;                      // a network just added: no key yet
+    memset(fresh.psk, 0, sizeof(fresh.psk));
+    memset(fresh.psk_check, 0, sizeof(fresh.psk_check));
+    CHECK(!wifi_psk_usable(secret, &fresh));
+    CHECK(wifi_psk_wanted(secret, true, &fresh));
+    CHECK(!wifi_psk_wanted(NULL, true, &fresh));        // couldn't be checked afterwards
+    CHECK(!wifi_psk_wanted(secret, false, &fresh));     // couldn't be saved (firmware on trial)
+    CHECK(!wifi_psk_wanted(NULL, false, &fresh));
+
+    config_wifi_net_t stale = net;                      // the passphrase changed under the key
+    strcpy(stale.password, "another horse");
+    CHECK(!wifi_psk_usable(secret, &stale));
+    CHECK(wifi_psk_wanted(secret, true, &stale));       // so it is worked out again
+    CHECK(!wifi_psk_wanted(secret, false, &stale));
+
+    config_wifi_net_t open = fresh;                     // an open network has no key
+    open.password[0] = '\0';
+    CHECK(!wifi_psk_wanted(secret, true, &open));
+}
+
 // The value itself, so that a change of the label or the layout is seen: it would make every
 // board work its keys out again. Expected value from Python's hmac (RFC 5869 by hand).
 TEST(the_check_value_is_fixed) {
@@ -226,5 +257,6 @@ TEST_MAIN(
     RUN(finish_before_the_end_fails_and_wipes);
     RUN(a_finished_job_is_wiped);
     RUN(the_check_value);
+    RUN(a_key_that_cannot_be_checked_or_saved);
     RUN(the_check_value_is_fixed);
 )

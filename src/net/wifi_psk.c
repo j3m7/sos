@@ -151,7 +151,7 @@ bool wifi_psk_check(const uint8_t owner_secret[CONFIG_OWNER_SECRET_LEN], const c
 bool wifi_psk_usable(const uint8_t owner_secret[CONFIG_OWNER_SECRET_LEN],
                      const config_wifi_net_t *net) {
     uint8_t want[WIFI_PSK_CHECK_LEN];
-    if (!net->password[0] || !config_wifi_has_psk(net) ||
+    if (!owner_secret || !net->password[0] || !config_wifi_has_psk(net) ||
         !wifi_psk_check(owner_secret, net->ssid, net->password, net->psk, want))
         return false;
     uint8_t diff = 0;
@@ -159,6 +159,11 @@ bool wifi_psk_usable(const uint8_t owner_secret[CONFIG_OWNER_SECRET_LEN],
         diff |= (uint8_t)(want[i] ^ net->psk_check[i]);
     wifi_psk_wipe(want, sizeof(want));
     return diff == 0;
+}
+
+bool wifi_psk_wanted(const uint8_t owner_secret[CONFIG_OWNER_SECRET_LEN], bool can_save,
+                     const config_wifi_net_t *net) {
+    return owner_secret && can_save && net->password[0] && !wifi_psk_usable(owner_secret, net);
 }
 
 void wifi_psk_hex(const uint8_t psk[WIFI_PSK_LEN], char out[WIFI_PSK_HEX_LEN + 1]) {

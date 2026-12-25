@@ -216,7 +216,9 @@ and hands the chip the key in the passphrase's place, as 64 hex digits.
 - **When:** a few seconds after a connection made with the passphrase, in slices of the main
   loop. So a key is only ever saved for a passphrase the access point has taken, and the first
   join of a new network or a new passphrase is as slow as before. While the settings can't be
-  saved (new firmware on trial) none is worked out; the next connection after that does it.
+  saved (new firmware on trial) none is worked out, nor when there is no memory for the work
+  (about 400 bytes for half a second; the log says so): the connection is as it was, and the
+  next connection tries again.
 - **Where:** in the system settings record, sealed like the passphrase, in a field of its own
   that firmware from before it ignores and keeps (it joins with the passphrase). Never in the
   unsealed record that provisioning writes: a provisioned board works its keys out itself.
@@ -234,6 +236,22 @@ and hands the chip the key in the passphrase's place, as 64 hex digits.
 - **Which networks:** every join here asks for WPA2 (`auth_mode()`), also at an access point
   that offers WPA3 beside it, and the key doesn't change that. A join with WPA3 would need the
   passphrase itself; there is none in SOS.
+
+Measured in December 2026 on a Pico 2 W and the access point of the sections above, 40 starts
+by `reboot`, with the stored key and with the passphrase in turn (one image with a switch):
+
+| | passphrase | stored key |
+|---|---|---|
+| from the join request to the association | 2.91 to 2.93 s | 0.73 to 0.75 s |
+| connected after the start, middle value | 7.42 s | 5.25 s |
+| the address more than 2.5 s after the key exchange | none of 19 | none of 20 |
+
+19 of the 20 starts with the key were connected between 5.25 and 5.30 s, one at 6.72 s (five
+requests for the address unanswered). The key itself took 0.53 s to work out, in 256 passes of
+the main loop. A join asked for by `wifi connect` on a board that was up took 2.1 s with the
+key and 3.6 s without. (Before the address was asked for again, above, starts with the key
+had their address late more often than not: the request that the access point doesn't answer
+went out while more of its frames were being lost. That is why the two came in this order.)
 
 ## Asking for the address again
 
@@ -253,7 +271,7 @@ one evening, 2 of 41 on another afternoon), the next came 4 s later or more: add
 How soon the access point answers, 9 starts with requests sent again at chosen times: sent 57
 to 60 ms after the key exchange it was answered in 4 of 5 starts, and so at 104, 213 and 805
 ms; the address was there 30 to 41 ms after the request each time. Three such requests of
-eleven went unanswered (at 67, 118 and 412 ms). Why the very first is never answered isn't
+eleven went unanswered (at 67, 118 and 412 ms). Why the very first is hardly ever answered isn't
 known; an access point that doesn't pass a station's frames on for some milliseconds after the
 key exchange would look so.
 

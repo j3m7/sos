@@ -78,7 +78,15 @@ bool wifi_psk_check(const uint8_t owner_secret[CONFIG_OWNER_SECRET_LEN], const c
                     uint8_t out[WIFI_PSK_CHECK_LEN]);
 
 // Does the network hold a key that was made for its name and passphrase on this board?
+// owner_secret NULL: the board has none, so no key can be checked and none is usable. A join
+// hands the chip the key only when this says so, and the passphrase otherwise.
 bool wifi_psk_usable(const uint8_t owner_secret[CONFIG_OWNER_SECRET_LEN],
+                     const config_wifi_net_t *net);
+
+// After a connection made with the network's passphrase: is its key to be worked out now?
+// Not for a key that couldn't be checked later (owner_secret NULL) or saved (can_save false),
+// not for an open network, and not when the network holds a usable key already.
+bool wifi_psk_wanted(const uint8_t owner_secret[CONFIG_OWNER_SECRET_LEN], bool can_save,
                      const config_wifi_net_t *net);
 
 // The key as the chip takes it in place of a passphrase: 64 hex digits and a NUL.

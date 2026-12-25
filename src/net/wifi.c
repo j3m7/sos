@@ -395,6 +395,11 @@ static void poll_address_ask(void) {
     cyw43_arch_lwip_end();
 }
 
+// The board's owner secret, which the keys' check values are made with; NULL if it has none.
+static const uint8_t *owner_secret(void) {
+    return settings_has_owner_secret() ? settings_owner_secret() : NULL;
+}
+
 // Ask the chip to join: the access point chosen by the scan, or any with the network's name.
 static int join(void) {
     const config_wifi_net_t *n = &nets[cur];
@@ -480,8 +485,7 @@ static void start_join(void) {
         forget_address_unless_same_network();
     }
     // With the key saved for this name and passphrase on this board, if there is one.
-    join_with_key = settings_has_owner_secret() &&
-                    wifi_psk_usable(settings_owner_secret(), &nets[cur]);
+    join_with_key = wifi_psk_usable(owner_secret(), &nets[cur]);
     request_join();
 }
 
@@ -561,10 +565,15 @@ static void psk_advance(void) {
     if (psk_due && !psk_job && time_reached(psk_at)) {
         psk_due = false;
         // Not for a key that couldn't be saved or checked: on trial, without an owner secret.
-        if (settings_may_save() || !settings_has_owner_secret())
+        if (!wifi_psk_wanted(owner_secret(), settings_may_save() == NULL, &nets[cur]))
             return;
         psk_job = heap_alloc_in(HEAP_WIFI, HEAP_INTERNAL, sizeof(*psk_job));   // it holds secrets
-        if (psk_job && !wifi_psk_start(psk_job, nets[cur].password, nets[cur].ssid))
+        if (!psk_job) {                 // the connection is none the worse; joins stay slow
+            log_msg(SOS_LOG_DAEMON | SOS_LOG_INFO, "wifi: no memory to work out the key of '%s' "
+                    "now; after the next connection it is tried again", nets[cur].ssid);
+            return;
+        }
+        if (!wifi_psk_start(psk_job, nets[cur].password, nets[cur].ssid))
             psk_drop();
         psk_began_ms = to_ms_since_boot(get_absolute_time());
         psk_passes = 0;
@@ -597,6 +606,29 @@ static void psk_advance(void) {
     wifi_psk_wipe(&s, sizeof(s));
 }
 
+// Take the saved networks into nets[], which the scan's callback reads: under the driver's
+// lock (a scan past its deadline may still be running). True if any of them, or their number,
+// isn't what it was. One record at a time, so that passphrases and keys have no third place in
+// RAM; in a function of its own, so that the record is off the stack before the join.
+static __attribute__((noinline)) bool take_networks(const sos_config_t *c, unsigned count) {
+    config_wifi_net_t one;
+    cyw43_arch_lwip_begin();
+    bool changed = count != net_count;
+    for (unsigned i = 0; i < CONFIG_WIFI_NETS; i++) {
+        memset(&one, 0, sizeof(one));   // past the count: empty, as nets[] is there
+        if (i < count)
+            config_wifi_get(c, i, &one);
+        if (memcmp(&one, &nets[i], sizeof(one))) {
+            changed = true;
+            memcpy(&nets[i], &one, sizeof(one));
+        }
+    }
+    net_count = count;
+    cyw43_arch_lwip_end();
+    wifi_psk_wipe(&one, sizeof(one));
+    return changed;
+}
+
 static void begin_attempt(void) {
     const sos_config_t *c = settings();
     unsigned count = config_wifi_count(c);
@@ -623,18 +655,7 @@ static void begin_attempt(void) {
         }
         wifi_apply_power();             // enabling sets the SDK's default power mode again
     }
-    static config_wifi_net_t now[CONFIG_WIFI_NETS];     // 685 bytes: not on the stack
-    wifi_psk_wipe(now, sizeof(now));
-    for (unsigned i = 0; i < count; i++)
-        config_wifi_get(c, i, &now[i]);
-    // A scan past its deadline may still be running, so under the driver's lock.
-    cyw43_arch_lwip_begin();
-    bool changed = count != net_count || memcmp(now, nets, sizeof(nets));
-    memcpy(nets, now, sizeof(nets));
-    net_count = count;
-    cyw43_arch_lwip_end();
-    wifi_psk_wipe(now, sizeof(now));
-    if (changed) {                      // the failures counted were for other networks
+    if (take_networks(c, count)) {      // the failures counted were for other networks
         reset_failures();
         prefer_bssid = false;
     }
@@ -1159,7 +1180,7 @@ void wifi_poll(void) {
 }
 
 bool wifi_key_stored(const config_wifi_net_t *net) {
-    return settings_has_owner_secret() && wifi_psk_usable(settings_owner_secret(), net);
+    return wifi_psk_usable(owner_secret(), net);
 }
 
 void wifi_set_keepalive(bool on) {
