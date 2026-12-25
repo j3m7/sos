@@ -46,7 +46,7 @@ static bool same(const char *s, size_t n, const char *name, const char *suffix) 
     return true;
 }
 
-bool httpd_host_ok(const char *host, const char *hostname) {
+bool httpd_host_ok(const char *host, const char *hostname, const httpd_conf_t *conf) {
     if (!*host)
         return true;
     size_t n = strcspn(host, ":");
@@ -61,5 +61,8 @@ bool httpd_host_ok(const char *host, const char *hostname) {
         return true;
     if (n && host[n - 1] == '.')
         n--;
+    for (unsigned i = 0; i < conf->hosts; i++)
+        if (same(host, n, conf->text + conf->host[i], ""))
+            return true;
     return *hostname && (same(host, n, hostname, "") || same(host, n, hostname, ".local"));
 }

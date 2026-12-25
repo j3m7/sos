@@ -155,12 +155,12 @@ static bool busy_too_long(httpd_conn_t *c, httpd_env_t *env, uint64_t now) {
 // The httpd_path_t (about 290 bytes) is this frame's alone.
 static __attribute__((noinline)) bool find(httpd_conn_t *c, httpd_env_t *env, uint64_t now) {
     httpd_path_t p;
-    int status = httpd_host_ok(c->req->host, env->hostname) ? httpd_path_parse(c->req->target, &p)
-                                                           : 421;
+    int status = httpd_host_ok(c->req->host, env->hostname, env->conf)
+                     ? httpd_path_parse(c->req->target, &p) : 421;
     if (!status) {
         if (!take_card(env))
             return false;
-        switch (httpd_file_find(&p, c->file)) {
+        switch (httpd_file_find(&p, env->conf, env->conf->gzip && c->req->gzip, c->file)) {
         case HTTPD_FILE_MORE:           // the next name of the path in the next pass
             env->again = true;
             return false;
@@ -188,6 +188,10 @@ static __attribute__((noinline)) bool find(httpd_conn_t *c, httpd_env_t *env, ui
     return true;
 }
 
+// A file's head: the server's own lines, under 256 bytes with a built-in type, and the rules'. A
+// rule's type and headers share their text.
+_Static_assert(HTTPD_CHUNK_MIN >= 512 + HTTPD_CONF_HEAD_MAX, "a file's head fits in the chunk");
+
 // The response's head, and the body of one that isn't a file, in env->chunk: its length, or 0 if
 // it doesn't fit (a redirect to a very long URL).
 static __attribute__((noinline)) size_t build(const httpd_conn_t *c, httpd_env_t *env) {
@@ -199,20 +203,27 @@ static __attribute__((noinline)) size_t build(const httpd_conn_t *c, httpd_env_t
                  env->hostname);
     else if (c->status != 200)
         snprintf(body, sizeof(body), "%u %s\n", c->status, reason(c->status));
-    const char *type = c->status == 200 ? httpd_file_type(c->file->path)
-                                        : "text/plain; charset=utf-8";
+    const bool file = c->status == 200;
+    const size_t plain = file ? httpd_file_plain(c->file) : 0;
+    const char *type = file ? httpd_file_type(env->conf, c->file->path, plain)
+                            : "text/plain; charset=utf-8";
     unsigned long long length = c->status == 200 ? (unsigned long long)c->file->size : strlen(body);
     int w = snprintf(out, cap,
                      "HTTP/1.1 %u %s\r\nContent-Type: %s\r\nContent-Length: %llu\r\n"
-                     "Connection: close\r\nX-Content-Type-Options: nosniff\r\n%s%s%s",
+                     "Connection: close\r\nX-Content-Type-Options: nosniff\r\n%s%s%s%s%s",
                      c->status, reason(c->status), type, length,
-                     c->status == 200 && !strcmp(type, "application/json")
+                     file && httpd_file_is_json(c->file->path, plain) &&
+                             !httpd_conf_has_header(env->conf, c->file->path, plain, "cache-control")
                          ? "Cache-Control: no-cache\r\n" : "",
+                     file && env->conf->gzip ? "Vary: Accept-Encoding\r\n" : "",
+                     file && c->file->gz ? "Content-Encoding: gzip\r\n" : "",
                      c->status == 405 ? "Allow: GET, HEAD\r\n" : "",
                      c->status == 503 ? "Retry-After: 1\r\n" : "");
     if (w < 0 || (size_t)w >= cap)
         return 0;
     n = (size_t)w;
+    if (file)
+        n += httpd_conf_headers(env->conf, c->file->path, plain, out + n, cap - n);
     if (c->status == 301) {
         static const char name[] = "Location: ";
         httpd_path_t p;

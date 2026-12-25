@@ -13,6 +13,8 @@
 #endif
 
 static httpd_file_t f;
+static const httpd_conf_t *conf = &httpd_conf_defaults;
+static bool gzip;                       // the client takes it, and the rules say so
 static int calls;                       // of httpd_file_find(), for the last look-up
 
 // One look-up, to its end: at most one name of the path is asked about a call.
@@ -21,13 +23,17 @@ static httpd_file_result_t find_all(const httpd_path_t *p, httpd_file_t *file) {
     calls = 0;
     do {
         unsigned stats = fs_mem_calls(FS_MEM_STAT);
-        r = httpd_file_find(p, file);
+        r = httpd_file_find(p, conf, gzip, file);
         CHECK(fs_mem_calls(FS_MEM_STAT) - stats <= 1);
         CHECK(!file->open);
         CHECK(++calls < 200);
     } while (r == HTTPD_FILE_MORE && calls < 200);
     CHECK_EQ(file->step, 0);
     return r;
+}
+
+static const char *type_of(const char *path) {
+    return httpd_file_type(conf, path, strlen(path));
 }
 
 static httpd_file_result_t find(const char *target) {
@@ -177,9 +183,9 @@ TEST(deep_paths) {
     httpd_path_t p;
     CHECK_EQ(httpd_path_parse(target, &p), 0);
     for (int i = 0; i < 20; i++)
-        CHECK_EQ(httpd_file_find(&p, &f), HTTPD_FILE_MORE);
+        CHECK_EQ(httpd_file_find(&p, conf, gzip, &f), HTTPD_FILE_MORE);
     fs_mem_card_change(true);
-    CHECK_EQ(httpd_file_find(&p, &f), HTTPD_FILE_DOWN);
+    CHECK_EQ(httpd_file_find(&p, conf, gzip, &f), HTTPD_FILE_DOWN);
     CHECK_EQ(find(target), HTTPD_FILE_OK);              // from the start again
 }
 
@@ -317,13 +323,121 @@ TEST(long_paths) {
 }
 
 TEST(types) {
-    CHECK(!strcmp(httpd_file_type("/a/b.html"), "text/html; charset=utf-8"));
-    CHECK(!strcmp(httpd_file_type("/a/b.JSON"), "application/json"));
-    CHECK(!strcmp(httpd_file_type("/a/plotly.min.js"), "text/javascript; charset=utf-8"));
-    CHECK(!strcmp(httpd_file_type("/a.html/b"), "application/octet-stream"));
-    CHECK(!strcmp(httpd_file_type("/a/b.htmlx"), "application/octet-stream"));
-    CHECK(!strcmp(httpd_file_type("/a/b.ht"), "application/octet-stream"));
-    CHECK(!strcmp(httpd_file_type("/a/b."), "application/octet-stream"));
+    CHECK(!strcmp(type_of("/a/b.html"), "text/html; charset=utf-8"));
+    CHECK(!strcmp(type_of("/a/b.JSON"), "application/json"));
+    CHECK(!strcmp(type_of("/a/plotly.min.js"), "text/javascript; charset=utf-8"));
+    CHECK(!strcmp(type_of("/a.html/b"), "application/octet-stream"));
+    CHECK(!strcmp(type_of("/a/b.htmlx"), "application/octet-stream"));
+    CHECK(!strcmp(type_of("/a/b.ht"), "application/octet-stream"));
+    CHECK(!strcmp(type_of("/a/b."), "application/octet-stream"));
+}
+
+TEST(another_userdir) {
+    static httpd_conf_t c;
+    unsigned line;
+    card_new();
+    CHECK(!httpd_conf_parse("userdir www", 11, &c, &line));
+    conf = &c;
+    CHECK_EQ(find("/~alice/vlm.json"), HTTPD_FILE_NONE);
+    card_dir("/home/alice/www", ALICE_UID, 0755);
+    card_file("/home/alice/www/a.txt", "w", ALICE_UID, 0644);
+    CHECK_EQ(find("/~alice/a.txt"), HTTPD_FILE_OK);
+    CHECK(!strcmp(f.path, "/home/alice/www/a.txt"));
+    card_own("/home/alice/www", ALICE_UID, 0775);       // the same rules hold for it
+    CHECK_EQ(find("/~alice/a.txt"), HTTPD_FILE_NONE);
+    CHECK_EQ(find("/"), HTTPD_FILE_OK);                 // and /var/www is where it was
+    conf = &httpd_conf_defaults;
+}
+
+// The ".gz" copy, or the file itself when the copy may not be served.
+static bool plain_served(void) {
+    return find("/~alice/vlm.json") == HTTPD_FILE_OK && !f.gz && f.size == 7 &&
+           !strcmp(f.path, "/home/alice/public_html/vlm.json");
+}
+TEST(gz_copies) {
+#define GZ "/home/alice/public_html/vlm.json.gz"
+    card_new();
+    gzip = true;
+    CHECK(plain_served() && !f.why);
+    fs_mem_set_time(1000);                              // made later than the file
+    card_file(GZ, "packed", ALICE_UID, 0644);
+    CHECK_EQ(find("/~alice/vlm.json"), HTTPD_FILE_OK);
+    CHECK(f.gz && f.size == 6 && !strcmp(f.path, GZ) && !f.why);
+    CHECK_EQ(httpd_file_plain(&f), strlen(GZ) - 3);
+    char b[8];
+    size_t got;
+    CHECK_EQ(httpd_file_read(&f, 0, b, sizeof(b), &got), HTTPD_FILE_OK);
+    CHECK(got == 6 && !memcmp(b, "packed", 6));
+    httpd_file_close(&f);
+    gzip = false;
+    CHECK(plain_served());
+    gzip = true;
+    // Every rule holds for the copy, and refusing it doesn't take the file away.
+    card_own(GZ, ALICE_UID, 0664);
+    CHECK(plain_served() && f.why);
+    card_own(GZ, ALICE_UID, 0600);
+    CHECK(plain_served() && f.why);
+    card_own(GZ, BOB_UID, 0644);
+    CHECK(plain_served() && f.why);
+    // What is read after such a look is the file.
+    CHECK_EQ(httpd_file_read(&f, 0, b, sizeof(b), &got), HTTPD_FILE_OK);
+    CHECK(got == 7 && !memcmp(b, "{\"a\":1}", 7));
+    httpd_file_close(&f);
+    card_own(GZ, ALICE_UID, 0644);
+    fs_file_t w;                                        // someone writes it
+    CHECK_EQ(fs_open(&w, &FS_SYSTEM, GZ, FS_O_WRITE), FS_OK);
+    httpd_path_t p;
+    CHECK_EQ(httpd_path_parse("/~alice/vlm.json", &p), 0);
+    CHECK_EQ(find_all(&p, &f), HTTPD_FILE_OK);
+    CHECK(!f.gz && f.why);
+    CHECK_EQ(httpd_file_read(&f, 0, b, sizeof(b), &got), HTTPD_FILE_OK);
+    CHECK(got == 7 && !memcmp(b, "{\"a\":1}", 7));       // the file, by all that was kept of it
+    httpd_file_close(&f);
+    CHECK_EQ(fs_close(&w), FS_OK);
+    // No memory at the look at the copy: said as it is, not as a plain file.
+    CHECK_EQ(httpd_path_parse("/~alice/vlm.json", &p), 0);
+    for (int i = 0; i < 3; i++)
+        CHECK_EQ(httpd_file_find(&p, conf, gzip, &f), HTTPD_FILE_MORE);
+    CHECK(strstr(f.path, ".gz") != NULL);
+    fs_mem_fail(FS_MEM_STAT, 1, FS_NOMEM);
+    CHECK_EQ(httpd_file_find(&p, conf, gzip, &f), HTTPD_FILE_DOWN);
+    fs_mem_fail(FS_MEM_STAT, 0, FS_OK);
+    // Another copy put in its place while it is sent.
+    CHECK_EQ(find_all(&p, &f), HTTPD_FILE_OK);
+    CHECK_EQ(httpd_file_read(&f, 0, b, 3, &got), HTTPD_FILE_OK);
+    card_file("/home/alice/new", "PACKED", ALICE_UID, 0644);
+    CHECK_EQ(fs_rename(&FS_SYSTEM, "/home/alice/new", GZ, FS_RENAME_REPLACE), FS_OK);
+    CHECK_EQ(httpd_file_read(&f, 3, b, 3, &got), HTTPD_FILE_CHANGED);
+    CHECK(!f.open);
+    // The copy alone publishes nothing, and neither does it for a file that is taken off the web.
+    card_own("/home/alice/public_html/vlm.json", ALICE_UID, 0600);
+    CHECK_EQ(find("/~alice/vlm.json"), HTTPD_FILE_NONE);
+    CHECK_EQ(fs_remove(&FS_SYSTEM, "/home/alice/public_html/vlm.json"), FS_OK);
+    CHECK_EQ(find("/~alice/vlm.json"), HTTPD_FILE_NONE);
+    CHECK_EQ(find("/~alice/vlm.json.gz"), HTTPD_FILE_OK);       // asked for by its name
+    CHECK(!f.gz);
+    CHECK_EQ(fs_remove(&FS_SYSTEM, GZ), FS_OK);
+    card_file("/home/alice/public_html/vlm.json", "{\"a\":1}", ALICE_UID, 0644);
+    card_dir(GZ, ALICE_UID, 0755);
+    CHECK(plain_served() && f.why);
+    // A directory's page, and the system's.
+    card_file("/home/alice/public_html/index.html.gz", "ix", ALICE_UID, 0644);
+    card_file("/var/www/index.html.gz", "sys", 0, 0644);
+    CHECK_EQ(find("/~alice/"), HTTPD_FILE_OK);
+    CHECK(f.gz && f.size == 2);
+    CHECK_EQ(find("/"), HTTPD_FILE_OK);
+    CHECK(f.gz && f.size == 3);
+    card_own("/var/www/index.html.gz", ALICE_UID, 0644);
+    CHECK_EQ(find("/"), HTTPD_FILE_OK);
+    CHECK(!f.gz && f.size == 6);
+    // The card goes before the copy is looked at.
+    CHECK_EQ(httpd_path_parse("/", &p), 0);
+    for (int i = 0; i < 2; i++)
+        CHECK_EQ(httpd_file_find(&p, conf, gzip, &f), HTTPD_FILE_MORE);
+    CHECK(strstr(f.path, ".gz") != NULL);
+    fs_unmount();
+    CHECK_EQ(httpd_file_find(&p, conf, gzip, &f), HTTPD_FILE_DOWN);
+    gzip = false;
 }
 
 TEST_MAIN(
@@ -341,4 +455,6 @@ TEST_MAIN(
     RUN(reading);
     RUN(long_paths);
     RUN(types);
+    RUN(another_userdir);
+    RUN(gz_copies);
 )

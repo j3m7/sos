@@ -1,7 +1,7 @@
 # A web server for users' files: design note (#1441)
 
-Status (2026-12-23): **steps 1 to 3 of §13 are built**: the server, its command, and starting at
-boot. Step 4, the rules file, isn't. The decisions in §2 are the user's, from
+Status (2026-12-25): **all four steps of §13 are built**: the server, its command, starting at
+boot, and the rules file (#1548). The decisions in §2 are the user's, from
 #1441 and the discussion of 2026-12-22, 8 to 10 and 12 to 14 as recommended. Decision 11 is this note's
 own. One independent review of step 1 and of this text
 against the code is folded in. A figure marked *estimate* hasn't been measured. It builds on
@@ -49,7 +49,8 @@ New directory `src/httpd/`:
 | `httpd_conn.c` | one connection's states and time limits, over `httpd_io_t` | host tests with a fake transport and clock |
 | `httpd_tcp.c` | `httpd_io_t` over lwIP: the listener, accept, windows | the board |
 | `httpd.c` | the server: its connections, their memory, start and stop, `httpd_poll()` | the board |
-| `httpd_conf.c` | the rules file (step 4) | host tests, a fuzzer |
+| `httpd_conf.c` | the rules file's text, and what it says about a file. Pure C | host tests, a fuzzer |
+| `httpd_rules.c` | reading it from the card, and whose it must be | host tests |
 | `httpd_cmd.c` | the `httpd` command | host tests |
 
 `httpd_poll()` joins the main loop beside `sshd_poll()`. Everything runs on core 0; lwIP's
@@ -295,7 +296,7 @@ so whoever waits for room comes before the one that had it last.
 | Memory | Pico 2 W and Plus 2 W |
 |---|---|
 | Static, when built | 7.7 KB (measured, Debug): `MEM_SIZE` 6.2 KB, pcbs 1.2 KB, the slots. Flash: 12 KB |
-| Heap, started and idle | the rules (step 4), under 1 KB |
+| Heap, started and idle | the rules, 0.8 KB; none without a rules file |
 | Heap, per connection | 2.5 KB: the head's buffer, the path and the file's identity; and 2.9 KB more to receive with, until the head is in |
 | Heap, while any is open | the chunk buffer, 2.9 KB |
 | **Heap, 4 connections** | **13 KB sending, 24 KB at most** (all 4 heads still coming in) |
@@ -333,9 +334,13 @@ Nothing is lost in safety: only root can change either place, as only root can c
 settings. Builds without the server keep the field, so a board keeps its setting across
 images.
 
-**The rules file (step 4)** is read at start and by `httpd reload`. A file with an error is
+**The rules file** is read at start and by `httpd reload`. A file with an error is
 refused whole: the old rules stay, and the message names the line. A file that isn't root's, or that
 group or others can write, is refused too. Every setting has a default, so no file is needed.
+At a start there are no old rules, so with a file it refuses the server doesn't start. At boot the card
+may not be mounted yet: the server listens, and reads the file as soon as there is a card (one that
+is wrong stops it, with a line in the log; one that can't be read just then is tried again each second,
+with the defaults until then).
 
 ```
 # /var/conf/httpd.conf
@@ -347,13 +352,21 @@ gzip    on
 ```
 
 - `header` refuses a name or value with a control character, and the names the server sets
-  itself (`Content-Length`, `Connection`, `Transfer-Encoding`, `Location`).
-- `userdir` is one name: no `/`, not starting with `.`.
+  itself (`Content-Length`, `Connection`, `Transfer-Encoding`, `Location`, `Content-Type`,
+  `Content-Encoding`, `X-Content-Type-Options`). The pattern is for a file's last name, `*` standing
+  for any characters. The headers go with files, not with refusals or redirects. Of two rules that give a
+  file the same header, the later counts, and a `Cache-Control` takes the place of the built-in one.
+- `userdir` is one name: no `/`, not starting with `.`, at most 32 bytes.
 - `host sos.lan` (repeated) adds a name to those the server answers to.
-- `connections` is 2 to 4.
+- `connections` is 2 to 4. A reload cuts nobody off: with fewer, the next one waits longer.
 - `gzip on`: when the client accepts gzip and `<file>.gz` passes §5 as well, it is sent with
   `Content-Encoding: gzip` and the plain file's type. This is how `plotly.min.js` (3.5 MB, about
-  1 MB compressed) can live on the card.
+  1 MB compressed) can live on the card. A copy that is refused, or being written, gives the file
+  itself. The two aren't compared, so whoever changes the file makes the copy again, and whoever takes it off the
+  web does so to the copy, which is a file with a name of its own. With `gzip on`
+  every file carries `Vary: Accept-Encoding`.
+- **Limits:** 4 KB of file, 16 types, 8 headers, 4 hosts, and 640 bytes of text for them all, so that a
+  response's head always fits in the chunk buffer.
 
 **The rules of §4 and §5 can't be changed by the file.**
 
@@ -364,7 +377,7 @@ gzip    on
 | `httpd` | everyone | running or not, whether it starts at boot, the port, connections now, and counts since the start: requests, by status, bytes, refused |
 | `httpd start`, `httpd stop` | root | now, until the next boot |
 | `httpd on`, `httpd off` | root | at boot too: saves the setting, and starts or stops it now |
-| `httpd reload` | root | reads the rules file (step 4) |
+| `httpd reload` | root | reads the rules file again |
 | `httpd check <path>` | everyone, for their own files | why a URL's file would or wouldn't be served |
 
 `httpd check` is there because every refusal looks the same from outside: it names the first part
@@ -423,7 +436,7 @@ HTTPS. They would also need the users' pages kept apart from any page with right
   limit with a fake clock; no memory at each allocation; and the whole server over the SDK's own lwIP
   with a simulated client (`test_httpd_tcp`): waiting, closing, the send budget and the packet buffers.
 - **Fuzzers:** `fuzz_http_req`, `fuzz_httpd_path` (whatever comes out has no `..`, no empty
-  segment and no NUL) and, in step 4, `fuzz_httpd_conf`.
+  segment and no NUL) and `fuzz_httpd_conf`, by hand only: the file is root's own.
 - **Board (step 2),** since timing and the network are the risk: the solver's page in a real
   browser; the speed of an 88 KB and a 1 MB file; four slow clients, and clients
   that never close, while new SSH logins, `fetch` and `mail

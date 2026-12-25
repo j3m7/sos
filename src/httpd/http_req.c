@@ -83,7 +83,39 @@ static void request_line(http_req_t *r, char *s) {
     r->target = target;
 }
 
-// One header line of n bytes, NUL-terminated. Two matter: Host, kept (a second one is refused, RFC
+// Whether an Accept-Encoding value names gzip, and not with a weight of 0 ("gzip;q=0"). A weight
+// that can't be read counts as 0, and "*" isn't taken for gzip: the answer is then the plain file.
+static bool takes_gzip(const char *v) {
+    while (*v) {
+        v += strspn(v, " \t,");
+        size_t n = 0;
+        while (is_tchar(v[n]))
+            n++;
+        bool gzip = name_is(v, n, "gzip") || name_is(v, n, "x-gzip");
+        v += n;
+        v += strspn(v, " \t");
+        if (gzip && (!*v || *v == ','))
+            return true;
+        if (gzip && *v == ';') {
+            v++;
+            v += strspn(v, " \t");
+            if (lower(v[0]) == 'q' && v[1] == '=' && (v[2] == '0' || v[2] == '1')) {
+                const char *d = v + 3;
+                bool some = v[2] == '1';
+                if (*d == '.')
+                    for (d++; is_digit(*d); d++)
+                        some = some || *d != '0';
+                d += strspn(d, " \t");
+                if (some && (!*d || *d == ','))
+                    return true;
+            }
+        }
+        v += strcspn(v, ",");
+    }
+    return false;
+}
+
+// One header line of n bytes, NUL-terminated. Three matter: Accept-Encoding, for gzip; Host, kept (a second one is refused, RFC
 // 9112 §3.2), and what says that a body follows, refused, since its bytes would be left unread. A line that starts with a space (the old
 // folding) has no name and is refused with the rest.
 static void header_line(http_req_t *r, char *s, size_t n) {
@@ -112,6 +144,10 @@ static void header_line(http_req_t *r, char *s, size_t n) {
             refuse(r, 400);
         else
             r->host = h;
+        return;
+    }
+    if (name_is(s, name, "accept-encoding")) {
+        r->gzip = r->gzip || takes_gzip(s + name + 1);
         return;
     }
     if (name_is(s, name, "transfer-encoding")) {

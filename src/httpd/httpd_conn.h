@@ -56,6 +56,7 @@ typedef struct {
 // What a step needs from the server, and says back.
 typedef struct {
     const char *hostname;
+    const httpd_conf_t *conf;           // the rules: they may be others in the next step
     uint8_t *chunk;                     // the server's one buffer: nothing lives in it between steps
     size_t chunk_size;
     httpd_stats_t *stats;
