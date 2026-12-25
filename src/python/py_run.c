@@ -4,6 +4,8 @@
 // The runner's core: see py_run.h.
 
 #include "python/py_run.h"
+#include "python/py_files.h"
+#include "core/core1_statics.h"
 
 #include <string.h>
 
@@ -92,19 +94,11 @@ unsigned long py_seed(void) {
     return run_ops ? run_ops->seed(run_ops->ctx) : 0;
 }
 
-// open() and io.open(): MicroPython's own tables name it. No files yet (micropython.md §7).
-static mp_obj_t py_open(size_t n, const mp_obj_t *args, mp_map_t *kw) {
-    (void)n;
-    (void)args;
-    (void)kw;
-    mp_raise_msg(&mp_type_OSError, MP_ERROR_TEXT("open: no files in this build"));
-}
-MP_DEFINE_CONST_FUN_OBJ_KW(mp_builtin_open_obj, 1, py_open);
-
 void gc_collect(void) {
     gc_collect_start();
     gc_helper_collect_regs_and_stack();
     gc_collect_end();
+    py_files_collected();
 }
 
 // Only if an exception is raised outside py_run(), which would be a bug here: on core 1 a fault
@@ -271,6 +265,61 @@ static MP_NOINLINE py_result_t run(const py_script_t *script) {
     return nlr.ret_val ? report(MP_OBJ_FROM_PTR(nlr.ret_val)) : PY_STOPPED;
 }
 
+// However the script ended, what its files still hold is written.
+static MP_NOINLINE py_result_t end_files(py_result_t r) {
+    nlr_buf_t nlr;
+    if (nlr_push(&nlr) == 0) {
+        nlr_set_abort(&nlr);
+        py_files_end();
+        nlr_set_abort(NULL);
+        nlr_pop();
+        return r;
+    }
+    nlr_set_abort(NULL);
+    py_result_t e = nlr.ret_val ? report(MP_OBJ_FROM_PTR(nlr.ret_val)) : PY_STOPPED;
+    return r == PY_DONE ? e : r;
+}
+
+// The collector takes any word on the C stack for a use, also one that a call left in what is now a hole of a
+// later frame. So the stack that calls on files have used is cleared when they are back in the interpreter's
+// loop, and a file the script lost hold of is found (py_files.c). (ASan would keep the array somewhere else.)
+CORE1_STATIC_PYTHON uintptr_t py_stack_used;    // how far down; 0: no file was used yet
+
+MP_NOINLINE void py_stack_mark(void) {
+    uintptr_t here = (uintptr_t)__builtin_frame_address(0);
+    if (!py_stack_used || here < py_stack_used) {
+        py_stack_used = here;
+    }
+}
+
+static MP_NOINLINE __attribute__((no_sanitize_address)) void clean_to(uintptr_t low) {
+    volatile uint32_t old[32];
+    for (size_t i = 0; i < MP_ARRAY_SIZE(old); i++) {
+        old[i] = 0;
+    }
+    if ((uintptr_t)old > low) {
+        clean_to(low);
+        old[0] = 0;                         // no tail call: each has its own piece
+    }
+}
+
+MP_NOINLINE void py_stack_clean(void) {
+    uintptr_t here = (uintptr_t)__builtin_frame_address(0);
+    if (py_stack_used < here) {
+        clean_to(py_stack_used);
+        py_stack_used = here;               // the frames above are cleared by the loops further up
+    }
+}
+
+// The loops an exception passed cleared nothing: 2 KB here, of the 8 KB kept below a script's limit.
+MP_NOINLINE void py_stack_raised(void) {
+    uintptr_t low = (uintptr_t)__builtin_frame_address(0) - 2048;
+    if (low < py_stack_used) {
+        py_stack_used = low;
+    }
+    py_stack_clean();
+}
+
 py_result_t py_run(const py_script_t *script, void *heap, size_t heap_len, size_t stack_limit,
                    const py_ops_t *ops, size_t *used) {
     if (used) {
@@ -284,10 +333,12 @@ py_result_t py_run(const py_script_t *script, void *heap, size_t heap_len, size_
     run_reporting = false;
     mp_stack_set_top(__builtin_frame_address(0));
     mp_stack_set_limit(stack_limit);
+    py_stack_used = 0;
     gc_init(heap, (char *)heap + heap_len);
     mp_init();
     run_ops = ops;
-    py_result_t r = run(script);
+    py_files_begin();
+    py_result_t r = end_files(run(script));
     run_ops = NULL;
     if (used) {
         gc_info_t info;

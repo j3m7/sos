@@ -1966,15 +1966,20 @@ if (SOS_FUZZ)
     target_compile_options(micropython_host PRIVATE -fsanitize=fuzzer-no-link -O1)
     set_property(SOURCE ${SOS_ROOT}/lib/micropython/shared/runtime/gchelper_generic.c APPEND PROPERTY COMPILE_OPTIONS -O0)
 endif()
+# What stands in for src/python's files that need SOS, where a test isn't about them.
+set(PY_NO_SOS ${CMAKE_CURRENT_SOURCE_DIR}/py_no_sos.c)
+set(PY_NO_FILES ${CMAKE_CURRENT_SOURCE_DIR}/py_no_files.c)
+set(PY_NO_IO ${CMAKE_CURRENT_SOURCE_DIR}/py_no_io.c)
+set(PY_NONE ${PY_NO_SOS} ${PY_NO_FILES} ${PY_NO_IO})
 add_executable(test_py_run test_py_run.c)
-sos_add_python_sos(test_py_run micropython_host ${CMAKE_CURRENT_SOURCE_DIR}/py_no_sos.c)
+sos_add_python_sos(test_py_run micropython_host ${PY_NONE})
 target_include_directories(test_py_run PRIVATE ${SOS_ROOT}/src)
 find_package(Threads REQUIRED)
 target_link_libraries(test_py_run PRIVATE micropython_host m Threads::Threads)
 add_test(NAME py_run COMMAND test_py_run)
 # src/python/py_core1.c over it: a script as a task on core 1. (The sanitizers' frames are larger.)
 add_executable(test_py_core1 test_py_core1.c ${SOS_ROOT}/src/python/py_core1.c)
-sos_add_python_sos(test_py_core1 micropython_host ${CMAKE_CURRENT_SOURCE_DIR}/py_no_sos.c)
+sos_add_python_sos(test_py_core1 micropython_host ${PY_NONE})
 target_include_directories(test_py_core1 PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/lua_core1/include ${SOS_ROOT}/src)
 target_compile_definitions(test_py_core1 PRIVATE PY_STACK=524288)
 target_link_libraries(test_py_core1 PRIVATE micropython_host m Threads::Threads)
@@ -1983,9 +1988,23 @@ add_test(NAME py_core1 COMMAND test_py_core1)
 add_executable(test_py_sos test_py_sos.c ${SOS_ROOT}/src/script/script_info.c ${SOS_ROOT}/src/script/script_codec.c
     ${SOS_ROOT}/src/net/http_msg.c)
 target_include_directories(test_py_sos PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/lua_core1/include ${SOS_ROOT}/src)
-sos_add_python_sos(test_py_sos micropython_host)
+sos_add_python_sos(test_py_sos micropython_host ${SOS_ROOT}/src/python/py_sos.c
+    ${PY_NO_FILES} ${PY_NO_IO})
 target_link_libraries(test_py_sos PRIVATE micropython_host m Threads::Threads)
 add_test(NAME py_sos COMMAND test_py_sos)
+# src/python/py_files.c, open() and `os`, over the calls core 0 serves and a card in memory.
+add_executable(test_py_files test_py_files.c ${SOS_ROOT}/src/script/script_files.c ${SOS_ROOT}/src/files/openfiles.c
+    ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/core/heaptag.c ${FS_MEM_SRC})
+target_include_directories(test_py_files PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/lua_core1/include ${SOS_ROOT}/src)
+sos_add_python_sos(test_py_files micropython_host ${SOS_ROOT}/src/python/py_files.c ${PY_NO_SOS} ${PY_NO_IO})
+target_link_libraries(test_py_files PRIVATE micropython_host m Threads::Threads)
+add_test(NAME py_files COMMAND test_py_files)
+# src/python/py_io.c, input(), the standard streams and `time`, with stand-ins for core 0 and the clock.
+add_executable(test_py_io test_py_io.c ${SOS_ROOT}/src/time/tzrule.c ${SOS_ROOT}/src/time/timeconv.c)
+target_include_directories(test_py_io PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/lua_core1/include ${SOS_ROOT}/src)
+sos_add_python_sos(test_py_io micropython_host ${SOS_ROOT}/src/python/py_io.c ${PY_NO_SOS} ${PY_NO_FILES})
+target_link_libraries(test_py_io PRIVATE micropython_host m Threads::Threads)
+add_test(NAME py_io COMMAND test_py_io)
 endif()
 
 # src/lua/lua_complete.c: Tab at the Lua prompt, with a real Lua state. LUA_ROOT: as for the
@@ -2962,6 +2981,7 @@ if (TARGET lua_host)                                # sos.json.decode: what HTTP
     if (TARGET wolfcrypt_host)
         # Core 0's side of a script, against a core 1 that writes anything (tests/lua_service).
         set(LUA_SERVICE_SRC ${SOS_ROOT}/src/script/script_host.c ${SOS_ROOT}/src/script/script_held.c
+            ${SOS_ROOT}/src/script/script_files.c ${SOS_ROOT}/src/files/openfiles.c
             ${SOS_ROOT}/src/script/script_hash.c ${SOS_ROOT}/src/script/script_http_ask.c ${SOS_ROOT}/src/lua/lua_mem.c ${SOS_ROOT}/src/script/script_mem.c
             ${SOS_ROOT}/src/lua/lua_lang.c ${SOS_ROOT}/src/script/script_opts.c ${SOS_ROOT}/src/script/script_rights.c
             ${SOS_ROOT}/src/script/script_mail_ask.c
@@ -2988,7 +3008,7 @@ if (TARGET micropython_host)                        # any script: compiler, inte
     sos_fuzz_use(python LINK micropython_host m Threads::Threads)
     foreach(t replay_python fuzz_python)
         if (TARGET ${t})
-            sos_add_python_sos(${t} micropython_host ${CMAKE_CURRENT_SOURCE_DIR}/py_no_sos.c)
+            sos_add_python_sos(${t} micropython_host ${PY_NONE})
         endif()
     endforeach()
 endif()

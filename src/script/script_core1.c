@@ -331,6 +331,15 @@ void script_list_close(const char *path) {
     request(LR_DIR_CLOSE);
 }
 
+script_result_t script_call(const script_call_t *call, const void *data, size_t len, int32_t *value,
+                            const uint8_t **got, uint32_t *got_len) {
+    script_req.call = *call;
+    set_data(data, len);
+    script_result_t r = with_payload(request(LR_FILES), got, got_len);
+    *value = r == SCRIPT_OK ? (int32_t)script_ans.result : (int32_t)script_ans.arg;
+    return r;
+}
+
 // --- web requests ------------------------------------------------------------------------------------------
 
 script_result_t script_http_start(const http_opts_t *o, script_http_answer_t *a) {
