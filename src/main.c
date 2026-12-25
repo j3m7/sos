@@ -65,6 +65,7 @@
 #include "httpd/httpd.h"
 #endif
 #include "net/fw_cmd.h"
+#include "net/route_cmd.h"
 #if SOS_HAVE_WIREGUARD
 #include "net/wg.h"
 #endif
@@ -383,6 +384,7 @@ int main(void) {
     failflash_init();                   // wrong console passwords so far, before the console starts
     settings_init();
     fw_boot();                          // the filter's saved rules, before there is a network
+    route_boot();                       // and the saved routes
     clocks_boot();                      // the system clock it says, before anything else is started
     console_uart_boot();                // the console on the UART's pins too, if it was turned on
     core1_tick_init();                  // core 1's timer alarm, before anything starts a task on it
@@ -471,6 +473,7 @@ int main(void) {
         POLL_MARK("wifi");
         wifi_poll();
         fw_poll();                      // a change to the filter on trial: is its time up?
+        route_poll();                   // or to the routes
 #if SOS_HAVE_WIREGUARD
         POLL_MARK("wg");
         wg_poll();                      // packets through the tunnel, a handshake a step a pass

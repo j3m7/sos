@@ -14,7 +14,7 @@
 #include "core/settings.h"
 #include "net/fw_in.h"
 #include "net/fw_live.h"
-#include "ssh/sshd.h"
+#include "net/net_change.h"
 
 void fw_help(shell_t *sh) {
     shell_printf(sh, "fw                the filter for incoming traffic: its rules, and what it refused\n");
@@ -24,8 +24,7 @@ void fw_help(shell_t *sh) {
 }
 
 static void failed(shell_t *sh, const char *why) {
-    shell_eprintf(sh, "fw: %s\n", why);
-    shell_job_failed(sh);
+    net_change_failed(sh, "fw", why);
 }
 
 // Hand the rules in use to the filter.
@@ -72,13 +71,6 @@ void fw_forget(void) {
 
 // --- what it shows -------------------------------------------------------------------------------
 
-static void on_trial(shell_t *sh) {
-    uint64_t left = fw_live_left(time_us_64());
-    if (left)
-        shell_printf(sh, "On trial: the last change goes back in %u s, unless 'fw keep' is typed in a new "
-                         "session\nor on the console.\n", (unsigned)((left + 999999) / 1000000));
-}
-
 static void status(shell_t *sh) {
     const fw_set_t *s = fw_live();
     const char *why = unread ? settings_unread(SETREC_NETWORK) : NULL;
@@ -100,22 +92,10 @@ static void status(shell_t *sh) {
         fw_rule_text(&s->rule[i], text);
         shell_printf(sh, "%2u  %s\n", i + 1, text);
     }
-    on_trial(sh);
+    net_change_trial(sh);
 }
 
 // --- would it get in? ----------------------------------------------------------------------------
-
-// The words from argv[from] on, as one line. False: too long.
-static bool join(char *out, size_t cap, int argc, char **argv, int from) {
-    size_t n = 0;
-    for (int i = from; i < argc; i++) {
-        int k = snprintf(out + n, cap - n, "%s%s", i > from ? " " : "", argv[i]);
-        if (k < 0 || (size_t)k >= cap - n)
-            return false;
-        n += (size_t)k;
-    }
-    return n;
-}
 
 // One packet of what a rule is about. False: it is about many kinds.
 static bool packet_of(const fw_rule_t *r, const fw_set_t *s, fw_packet_t *p) {
@@ -152,7 +132,7 @@ static void test(shell_t *sh, int argc, char **argv) {
     char line[128] = "allow ";
     fw_rule_t r;
     fw_packet_t p;
-    const char *err = join(line + 6, sizeof(line) - 6, argc, argv, 2) ? fw_rule_parse(&r, line)
+    const char *err = net_change_words(line + 6, sizeof(line) - 6, argc, argv, 2) ? fw_rule_parse(&r, line)
                                                                        : "say what, as in a rule";
     if (!err && r.prefix != 32)
         err = "say from which address, like 'fw test ssh from 192.168.1.9 on wifi'";
@@ -175,26 +155,8 @@ static void test(shell_t *sh, int argc, char **argv) {
 
 // --- changes -------------------------------------------------------------------------------------
 
-// Who is asking. False after saying why not: a change needs somebody who can be locked out, or
-// can't be, and who is there: a script or `watch` would do it again each time it went back.
-static bool who(shell_t *sh, fw_who_t *w) {
-    *w = (fw_who_t){.console = shell_is_console(sh)};
-    if (shell_output_piped(sh)) {
-        failed(sh, "type a change at the prompt: not in a script, a pipe or 'watch'");
-        return false;
-    }
-    if (w->console)
-        return true;
-    uint32_t at;
-    if (sshd_client(sh, &w->from, &at, &w->since_us)) {
-        cyw43_arch_lwip_begin();
-        w->interface = (uint8_t)fw_in_interface(at);
-        cyw43_arch_lwip_end();
-        if (w->interface < FW_INTERFACES)
-            return true;
-    }
-    failed(sh, "only from an SSH session or on the console");
-    return false;
+static bool who(shell_t *sh, net_who_t *w) {
+    return net_change_who(sh, "fw", w);
 }
 
 static const char *put(settings_network_t *net, void *arg) {
@@ -213,7 +175,7 @@ static const char *replace(const fw_set_t *s) {
 
 // False: it isn't in use, and why has been said.
 static bool change(shell_t *sh, const fw_set_t *s, const char *what, fw_save_fn how) {
-    fw_who_t w;
+    net_who_t w;
     if (!who(sh, &w))
         return false;
     // What couldn't be kept isn't tried either.
@@ -224,8 +186,7 @@ static bool change(shell_t *sh, const fw_set_t *s, const char *what, fw_save_fn 
     }
     fw_live_result_t r = fw_live_change(s, &w, time_us_64(), how, &why);
     if (r == FW_LIVE_BUSY) {
-        failed(sh, "the last change is still on trial: 'fw keep' it first, or wait");
-        on_trial(sh);
+        net_change_busy(sh, "fw");
         return false;
     }
     if (r == FW_LIVE_NOT_SAVED) {
@@ -237,7 +198,7 @@ static bool change(shell_t *sh, const fw_set_t *s, const char *what, fw_save_fn 
     shell_log_change(sh, "fw: %s%s", what, r == FW_LIVE_TRIAL ? ", on trial" : "");
     if (r == FW_LIVE_TRIAL)
         shell_eprintf(sh, "This refuses new SSH sessions like yours. In use for %u s: log in again and type\n"
-                          "'fw keep' there, or it goes back.\n", (unsigned)(FW_TRIAL_US / 1000000));
+                          "'fw keep' there, or it goes back.\n", (unsigned)(NET_TRIAL_US / 1000000));
     else
         shell_eprintf(sh, "fw: %s\n", what);
     return true;
@@ -272,7 +233,7 @@ static void add(shell_t *sh, int argc, char **argv) {
     }
     char line[128], text[FW_RULE_TEXT], what[FW_RULE_TEXT + 32];
     fw_rule_t r;
-    const char *err = join(line, sizeof(line), argc, argv, 1) ? fw_rule_parse(&r, line)
+    const char *err = net_change_words(line, sizeof(line), argc, argv, 1) ? fw_rule_parse(&r, line)
                                                               : "too long for a rule";
     if (err) {
         failed(sh, err);
@@ -316,7 +277,7 @@ static void policy(shell_t *sh, const char *interface, const char *word) {
 }
 
 static void keep(shell_t *sh) {
-    fw_who_t w;
+    net_who_t w;
     if (!who(sh, &w))
         return;
     const char *err = fw_live_keep(&w, time_us_64(), save);
@@ -342,7 +303,7 @@ static void reset(shell_t *sh) {
 
 // End what the rules in use wouldn't let in any more.
 static void close_refused(shell_t *sh) {
-    fw_who_t w;
+    net_who_t w;
     if (!who(sh, &w))
         return;
     if (fw_live_left(time_us_64())) {

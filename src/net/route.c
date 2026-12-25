@@ -163,6 +163,11 @@ bool route_source_ok(const route_table_t *t, unsigned interface, uint32_t from) 
     return subnet < 0 || (unsigned)c == interface;
 }
 
+bool route_keeps(const route_table_t *now, const route_table_t *then, unsigned interface, uint32_t from) {
+    return route_source_ok(then, interface, from) &&
+           route_gateway(then, interface, from) == route_gateway(now, interface, from);
+}
+
 unsigned route_ours(const route_table_t *t, uint32_t address) {
     for (unsigned i = FW_INTERFACES; i-- > 0;)
         if (usable(&t->net[i]) && t->net[i].address == address)
@@ -199,6 +204,19 @@ bool route_take(route_table_t *t, uint32_t to, unsigned prefix) {
     return true;
 }
 
+route_state_t route_fixed_state(const route_table_t *t, unsigned k) {
+    const route_t *r = &t->fixed[k];
+    if (r->target == ROUTE_UNREACHABLE)
+        return ROUTE_REFUSED;
+    const route_net_t *n = &t->net[r->target];
+    if (!usable(n))
+        return ROUTE_DOWN;
+    bool inside = r->prefix >= n->prefix && in_subnet(n, r->to);    // no gateway is asked for
+    if (r->gateway ? !reaches(n, r->gateway) : !n->gateway && needs_gateway(r->target) && !inside)
+        return ROUTE_NO_GATEWAY;
+    return ROUTE_OK;
+}
+
 // --- as text ------------------------------------------------------------------------------------
 
 // Addresses a packet can be for, one by one: not this board's own 127.0.0.0/8, 0.0.0.0/8, nor
@@ -208,16 +226,21 @@ static bool unicast(uint32_t address) {
     return first && first != 127 && first < 224;
 }
 
+const char *route_parse_to(route_t *r, const char *word) {
+    memset(r, 0, sizeof(*r));
+    if (!strcmp(word, "default"))
+        return NULL;
+    if (!prefix_parse(word, &r->to, &r->prefix))
+        return "a route starts with where to, like 10.0.0.0/8, or default";
+    return wide(r->prefix) || unicast(r->to) ? NULL : "no packet to there leaves the board";
+}
+
 const char *route_parse(route_t *r, const char *text) {
     char w[PREFIX_WORD];
-    memset(r, 0, sizeof(*r));
     prefix_word(&text, w);
-    if (strcmp(w, "default")) {
-        if (!prefix_parse(w, &r->to, &r->prefix))
-            return "a route starts with where to, like 10.0.0.0/8, or default";
-        if (!wide(r->prefix) && !unicast(r->to))
-            return "no packet to there leaves the board";
-    }
+    const char *err = route_parse_to(r, w);
+    if (err)
+        return err;
     prefix_word(&text, w);
     int i = fw_interface_number(w);
     uint8_t whole;
