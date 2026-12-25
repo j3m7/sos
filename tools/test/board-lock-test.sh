@@ -34,9 +34,9 @@ expect() {
 ended() {
     local p _
     for p; do
-        for _ in $(seq 1 150); do
+        for _ in $(seq 1 600); do
             kill -0 "$p" 2>/dev/null || break
-            sleep 0.2
+            sleep 0.05
         done
         if kill -0 "$p" 2>/dev/null; then
             fail "process $p never ended: $(ps -o args= -p "$p" | cut -c1-120)"
@@ -145,6 +145,20 @@ status=$?
 expect 0 "dev-1: free" "a HUP before run's command releases the slot" -- status
 grep -qE '^H2 .* signal ' < <("$lock" history | tail -1) || fail "that release is logged as signal"
 "$lock" release --who H2 --force >/dev/null 2>&1         # for the tests below, had it failed
+# ... and one that comes after the command, before run's own release: the stand-in sends it at
+# the second taking of the file lock (the first is the script's start), once.
+mkdir "$tmp/hup2"
+# shellcheck disable=SC2016     # the stand-in's own $1, $PPID and $@
+printf '#!/usr/bin/env bash\nif [[ $1 != -u ]]; then\n    echo >> "%s"\n    [[ $(wc -l < "%s") -eq 2 ]] && kill -HUP "$PPID"\nfi\nexec "%s" "$@"\n' \
+    "$tmp/hup2/calls" "$tmp/hup2/calls" "$(type -P flock)" > "$tmp/hup2/flock"
+chmod +x "$tmp/hup2/flock"
+PATH="$tmp/hup2:$PATH" "$lock" run --who H3 --expect 5 --note t -- touch "$tmp/h3-ran" >/dev/null 2>&1
+status=$?
+[[ $status -eq 130 ]] || fail "run after a HUP after its command: status $status (want 130)"
+[[ -e $tmp/h3-ran ]] || fail "run after a HUP after its command: the command didn't run"
+expect 0 "dev-1: free" "a HUP after run's command releases the slot" -- status
+grep -qE '^H3 .* signal ' < <("$lock" history | tail -1) || fail "that release is logged as signal too"
+"$lock" release --who H3 --force >/dev/null 2>&1
 expect 0 "recent:" "status lists recent releases" -- status
 [[ $("$lock" history -n 2 | wc -l) -eq 3 ]] || fail "history -n 2: a header and two lines"
 
@@ -211,6 +225,7 @@ intw=$!
 until_queued 1
 t0=$(date +%s)
 kill -TERM "$intw"
+ended "$intw"
 wait "$intw" 2>/dev/null
 intrc=$?
 # Well under its 30 s poll, with room for a loaded machine.

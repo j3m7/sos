@@ -448,7 +448,7 @@ case $cmd in
         flock -u 9
         rc=0
         "${run_cmd[@]}" || rc=$?
-        trap - HUP INT TERM
+        # The trap stays to the end: a signal before the release below must still release.
         if ! $mine_before; then
             flock 9
             release
