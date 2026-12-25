@@ -108,7 +108,8 @@ static bool ask(native_task_t *t, native_look_t *w) {
 
 void native_tick(void) {}
 
-// The tick is on only for this: while the program itself runs, no interrupt comes to core 1.
+// The tick is on only for this: while the program itself runs, the only interrupt is
+// the pause a flash write asks for.
 static bool nap(uint64_t us) {
     uint64_t now = time_us_64(), until = us < UINT64_MAX - now ? now + us : UINT64_MAX;
     core1_tick_resume();
@@ -212,6 +213,9 @@ static native_end_t run(native_task_t *t) {
             memcpy((void *)(uintptr_t)w.at, &now, sizeof now);
             break;
         }
+        case NATIVE_HEAP:
+            memcpy((void *)(uintptr_t)w.at, (uint32_t[2]){ t->at.heap, t->at.stack_low }, 2 * sizeof(uint32_t));
+            break;
         case NATIVE_SLEEP:
             stopped = !nap(w.us);
             break;

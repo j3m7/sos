@@ -33,6 +33,7 @@ typedef enum {
     NATIVE_TTY,                         // whether file `value` is a terminal
     NATIVE_CLOCK,                       // the time since the start, to `at`, checked
     NATIVE_SLEEP,                       // `us`
+    NATIVE_HEAP,                        // where its free memory is, to `at`, checked
 } native_do_t;
 
 typedef struct {

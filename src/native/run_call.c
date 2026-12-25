@@ -56,6 +56,10 @@ native_look_t native_look(const box_mem_t *mem, uint32_t number, const uint32_t 
         if (!box_may(mem, a[0], sizeof(int64_t), true))
             return answer(-SOS_EFAULT);
         return (native_look_t){ .what = NATIVE_CLOCK, .at = a[0] };
+    case SOS_CALL_HEAP:
+        if (!box_may(mem, a[0], 2 * sizeof(uint32_t), true))
+            return answer(-SOS_EFAULT);
+        return (native_look_t){ .what = NATIVE_HEAP, .at = a[0] };
     case SOS_CALL_SLEEP:
         return (native_look_t){ .what = NATIVE_SLEEP, .us = (uint64_t)a[1] << 32 | a[0] };
     case SOS_CALL_WRITE:

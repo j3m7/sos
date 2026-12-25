@@ -62,7 +62,7 @@ static bool asking;                     // its shell waits for a line from the p
 static bool over_told;                  // it has had the end because the shell's input is over
 static uint32_t line_len, line_at;      // of task->line: typed, and read of it
 // What it has written of the terminal's current line: a question is put behind that.
-static char tail[80 + 2];               // from its second byte on; the first is for the '\r'
+static char tail[80 + 1];
 static uint32_t tail_len;
 static bool tail_ok;                    // it is all there, and nothing in it but text
 
@@ -501,10 +501,10 @@ static void note_tail(const char *s, uint32_t n) {
         if (c == '\n' || c == '\r') {
             tail_len = 0;
             tail_ok = true;
-        } else if (c < 0x20 || c == 0x7f || tail_len == sizeof tail - 2) {
+        } else if (c < 0x20 || c == 0x7f || tail_len == sizeof tail - 1) {
             tail_ok = false;
         } else {
-            tail[1 + tail_len++] = (char)c;
+            tail[tail_len++] = (char)c;
         }
     }
 }
@@ -576,12 +576,13 @@ static bool input_step(shell_t *sh) {
         return false;
     }
     // The shell draws the line again as it is edited, from its question on: that is what the program has
-    // put in front of it, written over itself.
-    tail[0] = '\r';
-    tail[1 + tail_len] = '\0';
+    // put in front of it, which is on the screen already.
+    tail[tail_len] = '\0';
     asking = true;
     bool shown = tail_ok && tail_len && shell_has_terminal(sh);
     shell_ask_eof(sh, shown ? tail : "", input_answer, (void *)(uintptr_t)gen);
+    if (shown || !shell_has_terminal(sh))   // (what may not be drawn again keeps a row of its own)
+        shell_ask_here(sh);
     return true;
 }
 

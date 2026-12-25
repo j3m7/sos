@@ -239,6 +239,7 @@ typedef struct {
     const char *prompt;
     bool secret;                // don't echo the answer (passwords)
     bool eof;                   // Ctrl-D on an empty line answers SHELL_EOF (shell_ask_eof)
+    bool here;                  // its text is on the cursor's row already (shell_ask_here); until posed
     shell_ask_complete_fn complete;     // Tab's answers to it (shell_ask_complete); NULL: none
     bool words;                 // ...for its last word only (shell_ask_complete_words)
     const char *chars;          // ...a word of these characters (shell_ask_complete_chars)
@@ -753,6 +754,13 @@ void shell_ask_history(shell_t *sh, char *buf, size_t size);
 // prompt: Ctrl-D on an empty line answers SHELL_EOF ("end of input") instead of logging out.
 // Compare the answer's pointer with SHELL_EOF; it reads as "".
 void shell_ask_eof(shell_t *sh, const char *prompt, shell_answer_fn answer, void *arg);
+
+// The question just asked is on the screen already: the command printed `prompt` itself, as the start of
+// the cursor's row, and the answer is typed right behind it. No new line is started for it, and the
+// shell prints `prompt` only when it has to draw the row again. With no terminal nothing is ever drawn:
+// there `prompt` may be "" whatever stands on the row. A background job's question is posed by `fg` as
+// any other.
+void shell_ask_here(shell_t *sh);
 extern char shell_eof[];
 #define SHELL_EOF shell_eof
 

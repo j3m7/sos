@@ -23,7 +23,7 @@ static bool answers(native_look_t l, int32_t value) {
 }
 
 TEST(numbers) {
-    static const uint32_t UNKNOWN[] = { 0, 14, 19, 23, 29, 36, 100, 0x7fffffff, 0xffffffff };
+    static const uint32_t UNKNOWN[] = { 0, 14, 19, 23, 29, 37, 100, 0x7fffffff, 0xffffffff };
     for (size_t i = 0; i < sizeof UNKNOWN / sizeof *UNKNOWN; i++)
         CHECK(answers(look(UNKNOWN[i], 1, 0x11202000, 4), -SOS_ENOSYS));
 }
@@ -85,7 +85,7 @@ TEST(asks_with_bad_spans) {
         { SOS_CALL_CHMOD, 0, 1, false }, { SOS_CALL_OPENDIR, 0, 1, false }, { SOS_CALL_READ, 1, 2, true },
         { SOS_CALL_FSTAT, 1, 2, true }, { SOS_CALL_READDIR, 1, 2, true }, { SOS_CALL_WRITE, 1, 2, false },
         { SOS_CALL_LSEEK, 1, -1, true }, { SOS_CALL_GETCWD, 0, 1, true }, { SOS_CALL_TIME, 0, -1, true },
-        { SOS_CALL_CLOCK, 0, -1, true },
+        { SOS_CALL_CLOCK, 0, -1, true }, { SOS_CALL_HEAP, 0, -1, true },
     };
     for (size_t i = 0; i < sizeof SPAN / sizeof *SPAN; i++) {
         for (size_t k = 0; k < sizeof BAD / sizeof *BAD; k++) {
@@ -121,6 +121,9 @@ TEST(its_own_calls) {
     l = look(SOS_CALL_CLOCK, 0x1120fff8, 0, 0);
     CHECK(l.what == NATIVE_CLOCK && l.at == 0x1120fff8);
     CHECK(answers(look(SOS_CALL_CLOCK, 0x1120fff9, 0, 0), -SOS_EFAULT));
+    l = look(SOS_CALL_HEAP, 0x1120fff8, 0, 0);
+    CHECK(l.what == NATIVE_HEAP && l.at == 0x1120fff8);
+    CHECK(answers(look(SOS_CALL_HEAP, 0x1120fffc, 0, 0), -SOS_EFAULT));
     l = look(SOS_CALL_SLEEP, 7, 2, 0);
     CHECK(l.what == NATIVE_SLEEP && l.us == (2ull << 32 | 7));
 }

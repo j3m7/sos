@@ -581,13 +581,16 @@ way to a DMA channel, so what was checked stays as it was.
 - **Its output** goes through a ring, as a script's does, and the program waits while it is full.
 - **Its input** is a pipe's bytes, or a line at a time from the person. For a line the shell asks its own
   question, once everything the program has printed is out, so the line is edited as any other; what the
-  program put in front of it on that row (at most 80 characters, no colours) is the question's text. A
+  program put in front of it on that row stays where it is (`shell_ask_here()`), and is drawn again with
+  the line; more than 80 characters or colours can't be, and such a question starts a row of its own. A
   program may take a line in parts. Ctrl-D is the end of the input, and one may read on after it. Ctrl-C
   there ends the program. In a line whose output goes into a pipe there is nobody to ask: that is the end
   at once. When the shell's own input is over (`ssh -T`), a program that reads on after it was told so is
   stopped.
+- **Its free memory** is what `SOS_CALL_HEAP` says, for the library's allocator.
 - **Sleeping** is the wait scripts have (`core1_wait_until()`), which needs core 1's tick. The tick is on
-  only while the program sleeps, so that no interrupt comes while its own code runs.
+  only while the program sleeps: while its own code runs, the pause a flash write asks for is the only
+  interrupt.
 
 ### 12.5 The other repository
 

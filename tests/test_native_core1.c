@@ -388,13 +388,14 @@ TEST(clock_and_terminal) {
     fresh();
     tty[1] = tty[2] = true;
     static const uint32_t FILES[] = { 0, 1, 2, 3, 0xffffffff };
-    call_t c[8];
+    call_t c[9];
     for (int i = 0; i < 5; i++)
         c[i] = (call_t){ .number = SOS_CALL_ISATTY, .a = { FILES[i] } };
     c[5] = (call_t){ .number = SOS_CALL_CLOCK, .a = { heap } };
     c[6] = (call_t){ .number = SOS_CALL_CLOCK, .a = { 0x20000000 } };
-    c[7] = (call_t)EXIT(0);
-    CHECK_EQ(go("hello-O2", c, 8), NATIVE_EXITED);
+    c[7] = (call_t){ .number = SOS_CALL_HEAP, .a = { heap + 8 } };
+    c[8] = (call_t)EXIT(0);
+    CHECK_EQ(go("hello-O2", c, 9), NATIVE_EXITED);
     for (int i = 0; i < 5; i++)
         CHECK_EQ(answers[i], i == 1 || i == 2);
     CHECK_EQ(answers[5], 0);
@@ -402,6 +403,9 @@ TEST(clock_and_terminal) {
     int64_t got;
     memcpy(&got, arena + heap - BASE, sizeof got);
     CHECK_EQ(got, 5000000);
+    uint32_t room[2];
+    memcpy(room, arena + heap + 8 - BASE, sizeof room);
+    CHECK(room[0] == heap && room[1] == t.at.stack_low && room[0] < room[1]);
     CHECK_EQ(n_mails, 0);               // core 0 has no part in it
 }
 

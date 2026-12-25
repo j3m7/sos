@@ -578,7 +578,10 @@ static void prompt(shell_t *sh) {
         sh->shown.prompt_cols = (unsigned)text_columns(sp, len);
         wipe(sp, sizeof(sp));   // the query is typed text
     } else {
-        shell_printf(sh, "%s", p);
+        if (sh->ask.fn && sh->ask.here)
+            sh->ask.here = false;           // the command printed it: from now on it is ours to draw
+        else
+            shell_printf(sh, "%s", p);
         sh->shown.prompt_cols = (unsigned)prompt_columns(p);
     }
     sh->hist.search.dirty = false;   // the prompt on screen is the current one
@@ -640,6 +643,11 @@ char shell_eof[] = "";
 void shell_ask_eof(shell_t *sh, const char *ask_prompt, shell_answer_fn answer, void *arg) {
     shell_ask(sh, ask_prompt, false, answer, arg);
     asked(sh)->eof = true;
+}
+
+void shell_ask_here(shell_t *sh) {
+    if (asked(sh) == &sh->ask && sh->ask.fn)
+        sh->ask.here = true;
 }
 
 static void wipe(void *p, size_t n) {
@@ -5042,7 +5050,7 @@ static void poll_job(shell_t *sh) {
                     return;
             }
         }
-        if (!sh->term.at_line_start)
+        if (!sh->term.at_line_start && !(sh->ask.fn && sh->ask.here))
             write_out(sh, "\n", 1);
         prompt(sh);
     }

@@ -176,6 +176,7 @@ void shell_run_job(shell_t *s, shell_job_fn step, void *arg) { (void)s; job = st
 static shell_answer_fn question;
 static void *question_arg;
 static char prompt[128];
+static bool prompt_here;                // shell_ask_here(): the program printed it
 static const char *piped_in;            // what a pipe gives, a byte string at a time; NULL: nothing yet
 static int pipe_over;                    // once that is taken: SHELL_IN_END, SHELL_IN_FAILED or 0
 static bool in_pipe, out_pipe, terminal, clock_set;
@@ -186,7 +187,9 @@ void shell_ask_eof(shell_t *s, const char *p, shell_answer_fn answer, void *arg)
     question = answer;
     question_arg = arg;
     snprintf(prompt, sizeof prompt, "%s", p);
+    prompt_here = false;
 }
+void shell_ask_here(shell_t *s) { (void)s; prompt_here = true; }
 bool shell_question_pending(const shell_t *s, shell_answer_fn fn) { (void)s; return question == fn; }
 void shell_question_drop(shell_t *s, shell_answer_fn fn) {
     (void)s;
@@ -817,7 +820,7 @@ TEST(lines_from_a_person) {
     CHECK(!question);                   // from the job's step alone, and after what was printed
     CHECK(!step(false));
     CHECK(!strcmp(out, "hello\nname? "));
-    CHECK(!strcmp(prompt, "\rname? "));
+    CHECK(!strcmp(prompt, "name? "));
     polls(5);
     CHECK_EQ(t->mail, NATIVE_ASKED);
     person("ann b");
@@ -895,7 +898,7 @@ TEST(a_question_waits_for_the_output) {
     CHECK(step(false) && !question);
     space = 4096;
     CHECK(!step(false));
-    CHECK(question && !strcmp(prompt, "\rname? ") && !strcmp(out, "name? "));
+    CHECK(question && !strcmp(prompt, "name? ") && !strcmp(out, "name? "));
     person("x");
     CHECK(got("x\n"));
     core1_ends(NATIVE_EXITED, 0);
@@ -905,11 +908,11 @@ TEST(a_question_waits_for_the_output) {
 
 TEST(what_is_in_front_of_the_line) {
     static const struct { const char *printed, *prompt; bool terminal; } S[] = {
-        { "a\nb: ", "\rb: ", true }, { "a\n", "", true }, { "", "", true }, { "50%\r100% ", "\r100% ", true },
+        { "a\nb: ", "b: ", true }, { "a\n", "", true }, { "", "", true }, { "50%\r100% ", "100% ", true },
         { "\033[1mb: ", "", true }, { "b: ", "", false },
         // 80 characters, and one more.
         { "\n01234567890123456789012345678901234567890123456789012345678901234567890123456789",
-          "\r01234567890123456789012345678901234567890123456789012345678901234567890123456789", true },
+          "01234567890123456789012345678901234567890123456789012345678901234567890123456789", true },
         { "\n012345678901234567890123456789012345678901234567890123456789012345678901234567890", "", true },
     };
     for (size_t i = 0; i < sizeof S / sizeof *S; i++) {
@@ -922,6 +925,7 @@ TEST(what_is_in_front_of_the_line) {
         reads(9);
         step(false);
         CHECK(!strcmp(prompt, S[i].prompt));
+        CHECK_EQ(prompt_here, S[i].prompt[0] || !terminal);
         person(NULL);
         core1_ends(NATIVE_STOPPED, 0);
         polls(2);
@@ -988,6 +992,20 @@ TEST(stops_at_a_question) {
     CHECK(step(false) && !question);
     core1_ends(NATIVE_STOPPED, 0);
     CHECK(!step(false));
+    nothing_held();
+    // Stopped while it asks, and answered before the main loop has seen that: nothing is handed over.
+    fresh();
+    native("native /prog");
+    loaded();
+    reads(9);
+    step(false);
+    core1_stop();
+    person("late");
+    CHECK_EQ(t->mail, NATIVE_ASKED);
+    core1_ends(NATIVE_STOPPED, 0);
+    step(false);
+    polls(2);
+    CHECK_EQ(ends, 1);
     nothing_held();
     // The shell's input is over: the end once, then a stop.
     fresh();

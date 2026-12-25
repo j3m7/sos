@@ -1830,6 +1830,54 @@ TEST(answer_goes_to_callback_not_command) {
     CHECK_EQ(n_executed, 1);                    // next line is a command again
 }
 
+// A job prints the question itself and asks it there (shell_ask_here()).
+static const char *here_prints, *here_prompt;
+static bool here_step(shell_t *s, void *arg, bool cancel) {
+    (void)arg;
+    if (cancel)
+        return false;
+    shell_write(s, here_prints, strlen(here_prints));
+    shell_ask_eof(s, here_prompt, on_answer, NULL);
+    shell_ask_here(s);
+    return false;
+}
+
+TEST(a_question_the_job_printed) {
+    here_prints = "hello\nname? ";
+    here_prompt = "name? ";
+    for (int crlf = 0; crlf < 2; crlf++) {
+        start_ask(crlf ? &io_crlf : &io_plain);
+        shell_run_job(&sh, here_step, NULL);
+        type("");
+        CHECK_OUT(crlf ? "hello\r\nname? " : "hello\nname? ");
+        type("bob\r");
+        CHECK(n_answers == 1 && !strcmp(answers[0], "bob"));
+        CHECK_OUT(crlf ? "hello\r\nname? bob\r\nsos> " : "hello\nname? bob\nsos> ");
+    }
+    // A message from outside: from then on the row is the shell's to draw, the question with it.
+    start_ask(&io_plain);
+    shell_run_job(&sh, here_step, NULL);
+    type("");
+    type("bo");
+    size_t at = fake.out_len;
+    shell_hide_input(&sh);
+    shell_printf(&sh, "note\n");
+    shell_show_input(&sh);
+    CHECK(strstr(fake.out + at, "note\nname? bo") != NULL);
+    type("b\r");
+    CHECK(!strcmp(answers[0], "bob"));
+    // The next question is one of the usual kind.
+    shell_write(&sh, "x", 1);
+    shell_ask(&sh, "Q: ", false, on_answer, NULL);
+    CHECK(!sh.ask.here);
+    // With no terminal: not a byte that the job didn't print.
+    here_prompt = "";
+    start_ask(&io_noterm);
+    shell_run_job(&sh, here_step, NULL);
+    type("");
+    CHECK_OUT("hello\r\nname? ");
+}
+
 TEST(secret_answer_is_not_echoed) {
     start_ask(&io_plain);
     shell_ask(&sh, "Password: ", true, on_answer, NULL);
@@ -11368,6 +11416,7 @@ TEST_MAIN(
     RUN(control_character_cancels_escape);
     RUN(state_is_reset_by_init);
     RUN(answer_goes_to_callback_not_command);
+    RUN(a_question_the_job_printed);
     RUN(secret_answer_is_not_echoed);
     RUN(empty_answer_is_passed);
     RUN(ctrl_c_cancels_question);

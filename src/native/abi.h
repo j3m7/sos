@@ -26,6 +26,8 @@ enum {
     SOS_CALL_TIME = 33,                 // to (int64_t): since 1970, UTC; -SOS_EAGAIN: the clock isn't set
     SOS_CALL_CLOCK = 34,                // to (int64_t): since the board's start; it never goes back
     SOS_CALL_SLEEP = 35,                // how long: its low word, its high word
+    // The memory that is free for the program, above its data and below its stack.
+    SOS_CALL_HEAP = 36,                 // to (uint32_t[2]): its first byte, the byte after its last
 };
 
 // Reading file 0: a pipe's bytes, or a line the person typed, its end included, which a program may take
