@@ -20,7 +20,11 @@ static struct {
 
 static meter_id_t active;               // the meter entered, and since when it is counted
 static uint64_t since_us;
+static uint32_t since_read, since_written;
+static bool since_card;                 // those two are known
 static volatile meter_id_t core1_id;    // the line that core 1's task belongs to
+
+#pragma weak meter_card_sectors
 
 static int place(meter_id_t id) {
     int k = id & (METERS - 1);
@@ -47,12 +51,21 @@ void meter_drop(meter_id_t *id) {
     *id = 0;
 }
 
-// The time since the last change goes to the meter entered then.
+// The time and the sectors since the last change go to the meter entered then.
 static void count(uint64_t now_us) {
     int k = place(active);
     if (k >= 0 && now_us > since_us)
         table[k].f.cpu_us += now_us - since_us;
     since_us = now_us;
+    uint32_t r = 0, w = 0;
+    bool card = meter_card_sectors && meter_card_sectors(&r, &w);
+    if (k >= 0 && card && since_card) {
+        table[k].f.card_read += r - since_read;         // the counts wrap; differences don't mind
+        table[k].f.card_written += w - since_written;
+    }
+    since_read = r;
+    since_written = w;
+    since_card = card;
 }
 
 meter_id_t meter_enter(meter_id_t id, uint64_t now_us) {
@@ -86,6 +99,18 @@ unsigned meter_in_use(void) {
     for (int k = 0; k < METERS; k++)
         n += table[k].used;
     return n;
+}
+
+void meter_net_in(uint32_t n) {
+    int k = place(active);
+    if (k >= 0)
+        table[k].f.net_in += n;
+}
+
+void meter_net_out(uint32_t n) {
+    int k = place(active);
+    if (k >= 0)
+        table[k].f.net_out += n;
 }
 
 void meter_core1_start(void) {

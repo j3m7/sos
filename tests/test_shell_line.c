@@ -136,6 +136,12 @@ static int n_executed;
 // job_partial), then finishes. Records cancels.
 static int job_steps, job_calls, job_cancels;
 static uint32_t job_step_us;            // each call of its step takes this long (#1014)
+static uint32_t job_sectors, job_bytes; // each call of its step moves these (#1015)
+static uint32_t card_sectors;
+bool meter_card_sectors(uint32_t *read, uint32_t *written) {
+    *read = *written = card_sectors;
+    return true;
+}
 static uint32_t job_core1_ms;           // its first step starts a task on core 1, busy this long
 static bool job_partial;
 static int job_drop_step;               // the step at which it drops what was typed ahead
@@ -169,6 +175,8 @@ static bool wait_step(shell_t *sh, void *arg, bool cancel) {
 
 static bool fake_job(shell_t *sh, void *arg, bool cancel) {
     fake_now_us += job_step_us;
+    card_sectors += job_sectors;
+    meter_net_in(job_bytes);
     if (job_core1_ms && !job_calls) {
         meter_core1_start();
         for (uint32_t ms = 10; ms <= job_core1_ms; ms += 10)
@@ -1407,7 +1415,7 @@ static void start(const shell_io_t *io) {
     fake_cols = 0;
     pass_us = 0;
     n_executed = 0;
-    job_step_us = job_core1_ms = 0;
+    job_step_us = job_core1_ms = job_sectors = job_bytes = 0;
     bn_reset();
     fake_now_us = 0;
     no_tables = false;
@@ -10075,6 +10083,32 @@ TEST(time_counts_the_lines_own_steps) {
     shell_end(&sh);
 }
 
+// The traffic lines (#1015) come after the processor time, in this order, only when there was any,
+// in KB rounded up.
+TEST(time_shows_the_lines_traffic) {
+    start(&io_plain);
+    job_steps = 3;
+    job_partial = false;
+    job_sectors = 1;
+    type("time job\r");
+    card_sectors += 1000;                       // somebody else's
+    idle(5);
+    CHECK_HAS("cpu:  0.000 s\ncard: 2 KB read, 2 KB written\nsos> ");
+    clear_out();
+    job_bytes = 1024;
+    type("time job\r");
+    idle(5);
+    CHECK_HAS("cpu:  0.000 s\ncard: 2 KB read, 2 KB written\nnet:  3 KB in, 0 KB out\nsos> ");
+    clear_out();
+    job_sectors = 0;
+    job_bytes = 1;
+    type("time job\r");
+    idle(5);
+    CHECK_LACKS("card: ");
+    CHECK_HAS("net:  1 KB in, 0 KB out\n");
+    shell_end(&sh);
+}
+
 // The meter goes with the line (Ctrl-Z, fg, a dropped connection) and back to the table however
 // the line ends: killed while it waits, its question taken, the notice never seen, the shell gone.
 TEST(time_gives_its_meter_back) {
@@ -11564,6 +11598,7 @@ TEST_MAIN(
     RUN(time_through_background_and_ctrl_z);
     RUN(time_goes_on_while_detached);
     RUN(time_counts_the_lines_own_steps);
+    RUN(time_shows_the_lines_traffic);
     RUN(time_gives_its_meter_back);
     RUN(time_without_a_meter);
     RUN(time_keeps_the_commands_wildcards);

@@ -1813,6 +1813,7 @@ if (EXISTS ${WOLFSSL_ROOT}/wolfcrypt/src/aes.c AND EXISTS ${WOLFSSH_ROOT}/src/in
         # src/tls/tls.c itself over a made-up TCP connection: the clear part before the handshake
         # (STARTTLS, docs/design/email.md §10.2), ordinary TLS and plain connections.
         add_executable(test_tls_conn test_tls_conn.c tls_yield_server.c ${SOS_ROOT}/src/tls/tls.c
+            ${SOS_ROOT}/src/core/meter.c
             ${SOS_ROOT}/src/tls/tls_errtext.c ${SOS_ROOT}/src/tls/tls_versions.c
             ${SOS_ROOT}/src/tls/tls_admit.c ${SOS_ROOT}/src/time/timeconv.c
             ${SOS_ROOT}/src/time/timetrust.c ${SOS_ROOT}/src/ssh/pico-sshd/ringbuffer.c

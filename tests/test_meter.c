@@ -110,7 +110,66 @@ TEST(core1_is_the_starters) {
     meter_drop(&b);
 }
 
+static uint32_t card_r, card_w;
+static bool card_known = true;
+bool meter_card_sectors(uint32_t *read, uint32_t *written) {
+    *read = card_r;
+    *written = card_w;
+    return card_known;
+}
+
+// The sectors moved inside the line's code, a count that wraps included; not those moved outside
+// it, nor any while a card job on core 1 moves its own.
+TEST(sectors) {
+    meter_id_t a = meter_take();
+    meter_figures_t f;
+    card_r = 0xFFFFFFF0u;
+    meter_id_t was = meter_enter(a, 0);
+    card_r += 32;
+    card_w += 3;
+    meter_leave(was, 1);
+    card_r += 1000;                             // the log's writer, another line
+    was = meter_enter(a, 2);
+    card_w += 2;
+    meter_leave(was, 3);
+    CHECK(meter_read(a, 3, &f));
+    CHECK_EQ(f.card_read, 32);
+    CHECK_EQ(f.card_written, 5);
+    was = meter_enter(a, 4);
+    card_known = false;                         // it starts a card job
+    card_r += 500;
+    meter_leave(was, 5);
+    was = meter_enter(a, 6);
+    card_known = true;                          // ...which ends during a step
+    card_r += 500;
+    meter_leave(was, 7);
+    was = meter_enter(a, 8);
+    card_r += 1;
+    meter_leave(was, 9);
+    CHECK(meter_read(a, 9, &f));
+    CHECK_EQ(f.card_read, 33);
+    meter_drop(&a);
+}
+
+TEST(connection_bytes) {
+    meter_id_t a = meter_take();
+    meter_figures_t f;
+    meter_net_in(100);                          // nobody's
+    meter_id_t was = meter_enter(a, 0);
+    meter_net_in(5);
+    meter_net_out(7);
+    meter_net_in(5);
+    meter_leave(was, 1);
+    meter_net_out(100);
+    CHECK(meter_read(a, 1, &f));
+    CHECK_EQ(f.net_in, 10);
+    CHECK_EQ(f.net_out, 7);
+    meter_drop(&a);
+}
+
 TEST_MAIN(
+    RUN(sectors);
+    RUN(connection_bytes);
     RUN(only_the_entered_time_counts);
     RUN(nesting);
     RUN(an_old_number_finds_nothing);

@@ -111,7 +111,8 @@ figures on core 0 can't race a Lua script allocating on core 1.
 
 `meter.c` (pure C, host tested) keeps what a `time <line>` used (#1014): core 0's time inside the
 line's own code, which the shell brackets with `meter_enter()` and `meter_leave()`, and core 1's for
-a task that code started (`core1_start()` notes the line; the 10 ms sampler in `main.c` counts). The
+a task that code started (`core1_start()` notes the line; the 10 ms sampler in `main.c` counts), the
+card's sectors across that code, and the bytes `tls.c` takes and queues in it (#1015). The
 meters are a table of four, known by numbers that go stale when a meter is dropped, so nothing
 points at one that is gone.
 
