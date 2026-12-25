@@ -29,13 +29,23 @@
 #include "shell/progline.h"
 #include "shell/shell.h"
 
-#define EXTRACT_PATH_LEN  256       // a path of up to 255 bytes, and its NUL
+// An entry's path on the card: up to 511 bytes, the file layer's longest (FS_EXT4_PATH_MAX), and
+// its NUL (#1427). The archive and the target directory are typed, so 255 bytes at most.
+#define EXTRACT_PATH_LEN  512
+#define EXTRACT_TYPED_LEN 256
 #define EXTRACT_LINE_MAX  (2 * TAR_NAME_MAX + 96)
 // The most directories a path may have, from the card's root on, the target's own included.
+// So what is extracted is within the reach of the tree walk (walk.h: `rm -r`, `du`), started at
+// `/` too: a walk enters its start and WALK_LEVELS - 1 (127) directories below it, and an entry
+// has at most these 32 below `/` (extract.c holds the two together).
 #define EXTRACT_DEPTH_MAX 32
-// Directories dated after the last entry: 16 paths and dates, 264 bytes each (4.2 KB of the job).
-// Past them, a directory is dated as it is made.
-#define EXTRACT_DIR_DATES 16
+// Directories dated after the last entry: a pool of 4,352 bytes (4.2 KB of the job: what sixteen
+// records with a whole path took until #1427), a directory after the other with no gap. Each takes
+// EXTRACT_DATE_HEAD bytes (its date, mode and length) and its path below the target, without a
+// NUL: 103 directories whose paths below the target are 30 bytes, 16 at 260, 8 at the longest
+// (510). One that doesn't fit in what is left is dated as it is made.
+#define EXTRACT_DATES_POOL 4352
+#define EXTRACT_DATE_HEAD  12
 // Hashes of created paths per block (4 KB), each block taken when needed and never moved (#687).
 #define EXTRACT_SEEN_BLOCK  MEMLIMIT_TAR_PATHS_STEP
 // The most blocks: the board's default (memlimit.h; on the Pico 2 W 8 blocks, 4096 hashes, 32 KB,
@@ -54,20 +64,15 @@
 typedef enum {
     EXTRACT_PLACE,                  // the directories above the entry, then the entry itself
     // The file's data is written and its .part closed. Until it has its name, a stop deletes it.
+    // A temporary in the target directory (`far`) has no EXTRACT_MODE: it stays private there,
+    // and the file gets its mode under its own name, in the pass that renames it.
     EXTRACT_MODE,                   // the .part given its mode
     EXTRACT_MOVE,                   // the .part to its name, if that is free
     EXTRACT_LOOK,                   // it wasn't: may what is there be replaced?
     EXTRACT_REPLACE,                // the .part in place of the file there, in one step
     EXTRACT_DROP,                   // skipped, and said why: the .part deleted
-    EXTRACT_DIR,                    // a directory past EXTRACT_DIR_DATES: its date, then its mode
+    EXTRACT_DIR,                    // a directory the pool has no room for: its date, then its mode
 } extract_stage_t;
-
-typedef struct {
-    int64_t mtime;
-    bool dated;                     // mtime is the entry's (else the extraction's stays)
-    uint16_t mode;                  // the entry's mode under the mask (made_mode()), set at the end
-    char path[EXTRACT_PATH_LEN];
-} extract_dir_t;
 
 // An entry, as its archive has it.
 typedef struct {
@@ -80,8 +85,8 @@ typedef struct {
 
 typedef struct {
     bool force, verbose;
-    char arc[EXTRACT_PATH_LEN];     // the archive, absolute; "" from a pipe
-    char target[EXTRACT_PATH_LEN];  // the directory to extract into: absolute, and it exists
+    char arc[EXTRACT_TYPED_LEN];    // the archive, absolute; "" from a pipe
+    char target[EXTRACT_TYPED_LEN]; // the directory to extract into: absolute, and it exists
     files_hold_t hold;              // the files hold (files.h) of the caller's job
     uint64_t start_us;              // when the job started, for the summary's time and rate
     progline_t prog;                // on a terminal, without `verbose` (#679)
@@ -100,25 +105,37 @@ typedef struct {
     bool replace;                   // and it may replace an existing file at its end
     bool said_strip, said_seen;     // "removing leading /" and the hashes' limit said once
     bool too_deep;                  // an entry was, and is skipped: at its end the command fails
-    bool said_dates;                // EXTRACT_DIR_DATES passed, logged once
+    bool said_dates;                // a directory didn't fit the pool, logged once
     bool said_undated;              // an entry with no readable date extracted, said once
+    bool far;                       // the current file's temporary is in the target directory
     fs_file_t out;                  // the current .part
     char dest[EXTRACT_PATH_LEN];    // the current entry's path
-    char part[EXTRACT_PATH_LEN + sizeof(".part")];
-    char known_dir[EXTRACT_PATH_LEN];   // a directory known to exist (a file's parent, last time)
+    // A directory known to exist (a file's parent, last time): its path's hash under seen_key,
+    // and (known_len) its length. 0: none yet.
+    uint64_t known_hash;
+    // A scratch path: extract_entry()'s dest resolved, the directory make_parents() is at, and
+    // at the end the directory being dated, put together from the target and the pool.
+    char work[EXTRACT_PATH_LEN];
     char rel[TAR_NAME_MAX];         // the current entry's name, cleaned (tar_name_clean())
-    char work[EXTRACT_PATH_LEN];    // extract_entry(): dest resolved
-    int64_t mtime;                  // the current file's date
-    bool dated;                     // and whether its entry gave one
-    uint16_t mode;                  // and its mode, under the mask (made_mode())
+    uint16_t known_len;
+    // The current file's date and mode, set as it is put in place; or those of the directory
+    // being given them (EXTRACT_DIR, and each of the pool's at the end).
+    int64_t mtime;
+    bool dated;                     // the entry gave the date (else the extraction's stays)
+    uint16_t mode;                  // under the mask (made_mode())
     uint64_t *seen[EXTRACT_SEEN_BLOCKS];    // hashes of the paths created: blocks, each one sorted
     size_t seen_blocks;             // the most this run takes (`mem limit tar`, at its start)
     uint64_t seen_key[2];           // the hash's key, drawn for the run
     size_t seen_n;                  // hashes kept, the last block's filling first
+    uint16_t dates_used, dates_at;  // the pool's bytes in use; where extract_end()'s next starts
     uint64_t synced_at;
-    extract_dir_t dates[EXTRACT_DIR_DATES]; // directories made from an entry, dated at the end
-    size_t dates_n, dates_done;     // and how many of them extract_end() has dated
-    extract_dir_t late;             // EXTRACT_DIR's
+    uint8_t dates[EXTRACT_DATES_POOL];  // directories made from an entry, dated at the end
+    // The identity of the temporary made in the target directory (`far`), from its open: only
+    // the file this run wrote is renamed into place from there, or deleted.
+    fs_id_t far_id;
+    // The current file's temporary. Its whole path is never over 253 bytes (partname.h's rule):
+    // beside the file when that fits, else in the target directory (`far`).
+    char part[EXTRACT_TYPED_LEN];
     bool dir_mode;                  // the directory being finished has its date, not its mode yet
     char line[EXTRACT_LINE_MAX];    // a message, or the caller's listing line
 } extract_t;

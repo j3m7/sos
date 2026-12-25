@@ -39,9 +39,14 @@ SAFETY
     counted, and extraction goes on:
     - a leading / is removed (said once): names stay under the target
     - a name with '..' in it: 'unsafe path'
-    - a name over 255 bytes: 'name too long'
+    - a path over 511 bytes, the target directory's and the name
+      together: 'name too long' (see LONG PATHS)
     - more than 32 directories in the entry's whole path, the target's
-      included: 'more than 32 directories deep', and the command fails
+      included: 'more than 32 directories deep'. Only that entry is
+      skipped, the rest of the archive is extracted, and the command
+      fails at its end (in a script or a pipeline, the line counts as
+      failed). So what tar unpacks, 'rm -r' can remove: it goes 128
+      directories deep
     - a name is its bytes: one that differs only in case from another is
       another file. The same name twice: the later one wins, as on Unix
     - links (SOS makes none), devices and FIFOs are skipped, never written
@@ -61,23 +66,26 @@ WRITING
     bytes (a typed 'rm <path>' line can remove a left-over one). One that
     can't be deleted after a failure is said: '<name>.part is left (remove
     it)'.
-    With no room for even one character of the name, the entry is skipped
-    ('name too long').
+    A file whose directory's path leaves no room for even one character
+    of its name before '.part' is written in the target directory
+    instead, and renamed from there into its place (see LONG PATHS).
     Directories are made as needed. Files and directories get the date
     and the mode stored in the archive, less group and others' write and
     any set-uid or set-gid bit; the owner is whoever extracts, whatever
     the archive says; only a directory keeps a sticky bit. A file is
     private until whole. A directory tar makes is private until the last
-    entry, then gets its date and mode, as Unix tar does; past 16
-    directories, the rest get them as they are made, and may keep the time
-    they were extracted (the log says so once). A directory that was there
+    entry, then gets its date and mode, as Unix tar does. tar keeps those
+    for about 100 directories whose paths below the target have 30 bytes,
+    and for fewer with longer paths (16 at 260 bytes); the ones there is
+    no room for get them as they are made, and may keep the time they
+    were extracted (the log says so once). A directory that was there
     already, and is yours, is narrowed to the bits its entry allows; never
     widened, and another's is left as it is.
     An entry whose date can't be read gets the time of extraction, and tar
     says so once: 'tar: an entry's date can't be read: such entries get
     the time of extraction'. 'tar tf' shows '(date unreadable)' for it.
-    (A directory past those 16 that the archive gives a second time with
-    such a date keeps the date its first entry gave.)
+    (A directory there was no room for, which the archive gives a second
+    time with such a date, keeps the date its first entry gave.)
 
     An existing file is not replaced: it is skipped with 'exists (-f
     replaces it)'. Note that -f here means overwrite, unlike Unix tar,
@@ -104,6 +112,47 @@ WRITING
     current .part is removed and what was extracted stays.
     An archive that ends without its two end blocks stops with 'archive
     ends early'.
+
+LONG PATHS
+    The archive and the -C directory are paths you type: 255 bytes at
+    most. An entry may be deeper: tar extracts it when its whole path, the
+    target directory's and its name together, has up to 511 bytes, which
+    is the longest the card's file layer takes. A longer one is skipped
+    ('name too long') and the rest is extracted.
+
+    A file in a directory whose path has about 247 bytes or more (a few
+    less when its name starts with a character of several bytes) has no
+    room for a '.part' beside it that you could still remove with a
+    typed line. It is written in the target directory as 'tar-<8 hex
+    digits>.part', the digits new for each file, and renamed into its
+    place when whole. What is there is replaced or kept by the same
+    rules as for any entry. So:
+    - you need to be allowed to write in the target directory itself,
+      else: 'can't make its temporary <path>: permission denied', and
+      the entry is skipped
+    - the target directory's own path must leave room for that name: with
+      more than 235 bytes the entry is skipped ('path too long: no room
+      for its temporary (extract into a directory with a shorter path)')
+    - the temporary is private (only you can read it) for as long as it
+      is in the target directory. The file gets the archive's mode once
+      it is in its place; if the power goes just then, it is in place
+      and still private
+    - only the file tar wrote is renamed into place. If that name has
+      another file by then, or none, the entry is skipped ('<path> is no
+      longer the file written for it: skipped') and what is there stays
+    - after a power cut, one such file may be left in the target
+      directory. 'ls' there shows it; remove it with 'rm
+      <target>/tar-<digits>.part'. It is in no later run's way. When
+      the target's path has a space, the quotes it needs can make that
+      line two bytes too long to type: remove it from Lua then, with
+      sos.remove("<path>")
+    Files with shorter paths are written beside their name, as above.
+
+    Other commands still refuse a path over 255 bytes, so you can't 'cat'
+    or 'cp' such a file by its whole path. 'rm -r' and 'du' on a directory
+    above it reach it, 'tar c' of a directory above it archives it, and
+    'mv' of a directory above it to a shorter place brings it within
+    reach of the rest.
 
 PIPES
     After a '|', 'tar t' and 'tar x' (without f, or with 'f -') read the
@@ -175,8 +224,12 @@ CREATING
 
     Skipped, said and counted, while the rest goes in: the archive itself
     and its .part, a file being written (open for writing in another shell
-    or over SFTP), a file that can't be read, a path that doesn't exist, a
-    name longer than 'tar xf' reads back.
+    or over SFTP), a file that can't be read, a path that doesn't exist,
+    and an entry whose whole path on the card is over 511 bytes ('name too
+    long, skipped'): a name is never cut. Each stored name has at most 510
+    bytes, so 'tar xf' here restores the archive into the same place.
+    The paths you give are typed, 255 bytes at most; what is below them
+    may be longer.
 
     The archive is written to '<archive>.part' and renamed at the end; an
     existing archive is replaced only with -f, in one step, and an
