@@ -34,7 +34,8 @@
    - CS_CLOSING state for graceful disconnect; timing statistics.
    - Refused connections get an SSH disconnect message ("too many connections").
    - A login is decided where the signature has been verified: auth_verified_cb can refuse it
-     and names the user, kept in ssh_session_t.auth_user beside auth_key.
+     and names the user, kept in ssh_session_t.auth_user beside auth_key. It can say why it
+     refused (auth_refused_why), for the log.
    - sftp_step_cb tells the application which session an SFTP step serves (wolfSSH's file calls
      carry none); sftp_admit_cb can refuse a session SFTP at its request.
    - Limits on connections that don't log in: a shorter grace time when every slot is in use,
@@ -268,6 +269,10 @@ struct ssh_server_t {
 	   login fails. */
 	bool (*auth_verified_cb)(void *ctx, const byte *login, word32 login_len,
 		const byte *key, word32 key_len, uint16_t *user);
+	/* Why auth_verified_cb refused, for the log line about it only (a string that stays): the
+	   callback may set it. NULL, as it is before each call: the name or the key. The client
+	   isn't told. */
+	const char *auth_refused_why;
 	/* Called around each SFTP step (one request, in ssh_server_service()): with the session
 	   before it, and with NULL after it. wolfSSH's file calls carry no session, so this is how
 	   the application knows whose they are. Optional. */
