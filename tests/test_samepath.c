@@ -271,6 +271,10 @@ static const char *one_more(const char *path, char c) {
     return p;
 }
 
+// The most of a tree path a respelling below takes: with its separators it fits LONGTREE_PATH,
+// which the compiler's format check wants to see.
+enum { LONGTREE_SPELL = LONGTREE_PATH - 8 };
+
 // A path of 511 bytes, the longest the file layer takes (#1427), is compared whole, however it
 // is spelled. One of 512 is too long, as stored: it is never taken for the entry its first 511
 // bytes name.
@@ -287,14 +291,14 @@ TEST(paths_at_the_limit) {
     CHECK_EQ(samepath_move(&FS_USER, t.file, "/d"), SAMEPATH_APART);
     // Spelled with more separators the path as sent is longer; as stored it is the same 511.
     char spelled[LONGTREE_PATH];
-    snprintf(spelled, sizeof(spelled), "//t//%s//", t.file + 3);
+    snprintf(spelled, sizeof(spelled), "//t//%.*s//", LONGTREE_SPELL, t.file + 3);
     CHECK_EQ(strlen(spelled), 515);
     CHECK_EQ(samepath_move(&FS_USER, spelled, t.file), SAMEPATH_SAME);
     CHECK_EQ(samepath_move(&FS_USER, t.file, spelled), SAMEPATH_SAME);
-    snprintf(spelled, sizeof(spelled), "/t//%s/", t.a + 3);
+    snprintf(spelled, sizeof(spelled), "/t//%.*s/", LONGTREE_SPELL, t.a + 3);
     CHECK_EQ(samepath_move(&FS_USER, spelled, t.empty), SAMEPATH_INSIDE);
     char st[LONGTREE_PATH];
-    snprintf(spelled, sizeof(spelled), "//t//%s//", t.file + 3);
+    snprintf(spelled, sizeof(spelled), "//t//%.*s//", LONGTREE_SPELL, t.file + 3);
     CHECK(samepath_stored(spelled, st, 512) && !strcmp(st, t.file));
     CHECK(!samepath_stored(spelled, st, 511));                             // no room for its end
     // 512 bytes: the file's path and one byte, and a name of its own beside it.
