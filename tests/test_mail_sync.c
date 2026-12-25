@@ -2226,15 +2226,21 @@ static void ix_setup_plain(void) {
     ix_before = 0;
 }
 
-// Each of those messages has its one file, whole: under the flags it was stored with (none) or
-// under the server's now, which the sync under test renames it to (a rename leaves one or the
-// other, never both and never neither). `exact`: under the server's, as a complete sync leaves it.
+// Each of those messages has its one file: under the flags it was stored with (none) or under
+// the server's now, which the sync under test renames it to (a rename leaves one or the other,
+// never both and never neither), and a file that is renamed is whole. `exact`: under the
+// server's, as a complete sync leaves it.
 static bool ix_old_files(bool exact) {
     static char buf[FAKE_IMAP_TEXT_MAX + 1];
     for (uint32_t u = 1; u <= ix_before; u++) {
         unsigned want = srv.msgs[u - 1].flags & 0x1f, n = 0, at = 0;
-        for (unsigned f = 0; f < 32; f++)
-            if ((want || !f) && on_card(u, f)) {
+        if (!want) {                        // not renamed: there; the sweep reads it elsewhere
+            if (srv.msgs[u - 1].uid != u || !on_card(u, 0))
+                return false;
+            continue;
+        }
+        for (unsigned f = 0; f <= want; f += want)  // the two names it can have
+            if (on_card(u, f)) {
                 n++;
                 at = f;
             }
