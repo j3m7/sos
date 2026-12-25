@@ -52,14 +52,18 @@ writes (`fetch <url> - | sha256sum`, `tar c dir | gzip > d.tgz`); see
   finished `.part` over the old file. The name always has the old file or the new one, whole,
   also when the power goes in between; no other name is used on the way. A reset can leave the
   `.part`.
-- **A file in use isn't replaced.** When a running command has the old file open, or it isn't
-  yours to replace (another user's, in a sticky directory), `cp`, `fetch`, `gunzip`, `gzip`,
-  `tar c`, `scp` and `sftp` leave it, keep the new file in its `.part` and say why and where
-  (`cp: the copy is in <to>.part`): a long download isn't thrown away. The `.part` stays until
-  you move or remove it (`mv <to>.part <name>`). This holds for a log file in `/sys/log` that
-  someone is reading too. As for `rm`, root and the file's owner go first when other users are
-  only reading it: their command stops (`the file was changed or removed meanwhile`). `tar x`
-  and `unzip` skip such an entry and delete its `.part`.
+- **A file that can't be replaced stays, and so does the new one.** When the old file can't be
+  replaced, `cp`, `fetch`, `gunzip`, `gzip`, `tar c`, `scp` and `sftp` leave it as it was, keep the
+  new file in its `.part` and say why and where (`cp: the copy is in <to>.part`): a long download
+  isn't thrown away. That is so when a running command has the old file open, when it is another
+  user's file in a sticky directory (in a directory that isn't sticky and that you may write, it is
+  replaced), and when the card is full or fails at that step. A replace needs 32 free blocks on the
+  card (128 KB with the 4 KB blocks of `sd format`), twice what a rename to a new name needs: with
+  less it says `the card is full`. The `.part` stays until you move or remove it (`mv <to>.part
+  <name>`). All of this holds for a log file in `/sys/log` that someone is reading too. As for `rm`,
+  root and the file's owner go first when other users are only reading it: their command stops (`the
+  file was changed or removed meanwhile`). `tar x` and `unzip` skip such an entry and delete its
+  `.part`.
 - **A `.part` already there is someone's file.** `cp`, `fetch`, `gunzip`, `gzip`, `tar` and
   Lua's `sos.http.download` never write over one: they refuse with `x.part: exists (move or
   remove it)` (`tar xf` skips that entry with the reason) and leave it as it was.

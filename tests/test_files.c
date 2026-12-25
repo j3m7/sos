@@ -1745,6 +1745,22 @@ TEST(install_refuses_without_replace_or_onto_a_directory) {
         CHECK(!strcmp(why, "is a directory"));
         CHECK(card_dir("/f") && !strcmp(card_data("/f.part"), "new"));
         CHECK_OUT("");
+
+        // Someone else's directory in a sticky directory: the rename says "permission denied"
+        // there, and it is a directory all the same.
+        setup();
+        card_add("/tmp", true, NULL);
+        card_add("/tmp/f", true, NULL);
+        card_add("/tmp/f.part", false, "new");
+        CHECK_EQ(fs_set_mode(&FS_ROOT, "/tmp", 01777), FS_OK);
+        CHECK_EQ(fs_set_owner(&FS_ROOT, "/tmp/f", 1001, 1001), FS_OK);
+        CHECK_EQ(fs_set_owner(&FS_ROOT, "/tmp/f.part", 1000, 1000), FS_OK);
+        sh.uid = 1000;
+        sh.io = &io_ssh_files;
+        CHECK_EQ(install_at("/tmp/f", replace, &why), FILES_NOT_INSTALLED);
+        CHECK(!strcmp(why, "is a directory"));
+        CHECK(card_dir("/tmp/f") && !strcmp(card_data("/tmp/f.part"), "new"));
+        CHECK_OUT("");
     }
 }
 
@@ -1809,38 +1825,62 @@ TEST(install_keeps_the_part_when_the_old_file_is_someone_elses) {
     CHECK_EQ(stat_at("/tmp/f").uid, 1001);
 }
 
-// The rename fails for any other reason: nothing changed, nothing printed, and the caller
-// deletes the .part.
+// The rename fails for any other reason. With an old file there, which is as it was, the new
+// one is kept in its .part and both are said: a full card, no memory, a failed card, a card that
+// can't be written. With nothing there, nothing is printed and the caller deletes the .part.
 TEST(install_fails_and_leaves_the_old_file) {
-#ifdef SOS_EXT4_TWIN_TEST                   // each run formats a card: one error is enough where
-    static const fs_err_t errs[] = {FS_IO};         // the helper decides
+#ifdef SOS_EXT4_TWIN_TEST                   // each run formats a card: two errors are enough where
+    static const fs_err_t errs[] = {FS_NOSPC, FS_NOMEM};    // the helper decides
 #else
-    static const fs_err_t errs[] = {FS_IO, FS_NOSPC, FS_NOMEM, FS_ROFS};
+    static const fs_err_t errs[] = {FS_NOSPC, FS_NOMEM, FS_IO, FS_ROFS};
 #endif
     for (size_t e = 0; e < sizeof(errs) / sizeof(errs[0]); e++) {
         for (int old = 0; old < 2; old++) {
             const char *why = NULL;
+            char said[160];
             setup();
             if (old)
                 card_add("/f", false, "old");
             card_add("/f.part", false, "new");
             fs_mem_fail(FS_MEM_RENAME, 1, errs[e]);
-            CHECK_EQ(install(true, &why), FILES_NOT_INSTALLED);
-            CHECK(why && !strcmp(why, fs_strerror(errs[e])));
+            CHECK_EQ(install(true, &why), old ? FILES_KEPT : FILES_NOT_INSTALLED);
+            CHECK(why && !strcmp(why, old ? "not replaced" : fs_strerror(errs[e])));
             CHECK(old ? !strcmp(card_data("/f"), "old") : !card_has("/f"));
             CHECK(!strcmp(card_data("/f.part"), "new"));
             CHECK_EQ(fs_mem_calls(FS_MEM_RENAME), 1);
-            CHECK_OUT("");
+            snprintf(said, sizeof(said), "cmd: /f: %s\ncmd: the output is in /f.part\n",
+                     fs_strerror(errs[e]));
+            CHECK_OUT(old ? said : "");
         }
     }
-    // Without -f a refusal of the rename is never "kept": there is no old file it protects.
+    // The look after the failure fails too: taken as a file there, and the new one is kept.
     const char *why = NULL;
     setup();
+    card_add("/f", false, "old");
     card_add("/f.part", false, "new");
-    fs_mem_fail(FS_MEM_RENAME, 1, FS_BUSY);
-    CHECK_EQ(install(false, &why), FILES_NOT_INSTALLED);
-    CHECK(why && !strcmp(why, fs_strerror(FS_BUSY)));
+    fs_mem_fail(FS_MEM_RENAME, 1, FS_NOSPC);
+    fs_mem_fail(FS_MEM_STAT, 1, FS_IO);
+    CHECK_EQ(install(true, &why), FILES_KEPT);
+    CHECK_OUT("cmd: /f: the card is full\ncmd: the output is in /f.part\n");
+    CHECK(!strcmp(card_data("/f"), "old") && !strcmp(card_data("/f.part"), "new"));
+    // The .part itself isn't there: nothing to keep, and nothing said to be anywhere.
+    setup();
+    card_add("/f", false, "old");
+    CHECK_EQ(install(true, &why), FILES_NOT_INSTALLED);
+    CHECK(why && !strcmp(why, fs_strerror(FS_NOENT)));
+    CHECK(!strcmp(card_data("/f"), "old"));
     CHECK_OUT("");
+    // Without -f a refusal of the rename is never "kept": there is no old file it protects.
+    for (int old = 0; old < 2; old++) {
+        setup();
+        if (old)
+            card_add("/f", false, "old");
+        card_add("/f.part", false, "new");
+        fs_mem_fail(FS_MEM_RENAME, 1, FS_BUSY);
+        CHECK_EQ(install(false, &why), FILES_NOT_INSTALLED);
+        CHECK(why && !strcmp(why, fs_strerror(FS_BUSY)));
+        CHECK_OUT("");
+    }
 }
 
 // --- cp over a file that is there: wherever it ends, the name has the old file or the new one,
@@ -1908,7 +1948,8 @@ TEST(cp_over_a_file_stopped_at_any_step_leaves_it_whole) {
 }
 
 // Each call to the card failing once, and failing from then on. A .part is left only where cp
-// said so, or where its removal is what failed.
+// said so, or where its removal is what failed; a copy that is kept fails the command and says
+// that the old file wasn't replaced.
 TEST(cp_over_a_file_with_any_call_failing_leaves_it_whole) {
     static const fs_mem_op_t ops[] = {FS_MEM_OPEN, FS_MEM_READ, FS_MEM_WRITE, FS_MEM_SYNC,
                                       FS_MEM_CLOSE, FS_MEM_STAT, FS_MEM_KEY_OF, FS_MEM_SET_MODE,
@@ -1923,6 +1964,7 @@ TEST(cp_over_a_file_with_any_call_failing_leaves_it_whole) {
                 over_setup(true);
                 unsigned before = fs_mem_calls(ops[o]);
                 (from ? fs_mem_fail_from : fs_mem_fail)(ops[o], nth, errs[e / 2]);
+                failed_calls = 0;
                 run("cp new copy");
                 failed = fs_mem_calls(ops[o]) - before >= nth;
                 fs_mem_fail(ops[o], 0, FS_OK);
@@ -1935,17 +1977,22 @@ TEST(cp_over_a_file_with_any_call_failing_leaves_it_whole) {
                       (got == 2 && (ops[o] == FS_MEM_STAT ||
                                     ((ops[o] == FS_MEM_SET_OWNER || ops[o] == FS_MEM_SET_MODE) &&
                                      stat_at("/copy").mode == 0600))));
+                bool said = strstr(out, "cp: the copy is in /copy.part\n") != NULL;
+                CHECK(card_has("/copy.part") || !said);
                 if (card_has("/copy.part")) {
-                    bool said = strstr(out, "cp: the copy is in /copy.part\n") != NULL;
                     CHECK(said || ops[o] == FS_MEM_REMOVE);
                     CHECK(!said || !strcmp(card_data("/copy.part"), over_new));
+                    CHECK(!said || (got == 1 && failed_calls == 1 &&
+                                    strstr(out, "cp: /copy: not replaced\n") != NULL));
                     kept += said;
                 }
+                // The rename is the last step: whatever it fails with, the copy is kept.
+                CHECK(ops[o] != FS_MEM_RENAME || !failed || said);
             }
             CHECK(nth < 60);
         }
     }
-    CHECK(kept > 0);                        // the rename refused as busy, and as not permitted
+    CHECK(kept >= 10);                      // the rename, with each error, once and from then on
 }
 #else
 // The power going after any write of a copy over a file: a .part may be left then, but the name

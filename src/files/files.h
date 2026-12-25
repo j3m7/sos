@@ -121,10 +121,11 @@ fs_err_t files_sync_if_due(fs_file_t *f, uint64_t *synced_at);
 // the old file or the new one whenever the power goes (FS_RENAME_REPLACE, fs.h).
 // Returns FILES_INSTALLED when `part` is `dest` now. On a failure *why says why (static text),
 // and the result says what becomes of `part`:
-// - FILES_NOT_INSTALLED: the caller deletes `part`; an old `dest` is still there. Refusals:
-//   `dest` is a directory, or exists and `replace` is false.
-// - FILES_KEPT: the old `dest` can't be replaced (it is open, or isn't the caller's to replace)
-//   and is still there. `part` must not be deleted; why and where it is have been printed.
+// - FILES_NOT_INSTALLED: the caller deletes `part`; what was at `dest` is still there. `dest` is
+//   a directory, or exists and `replace` is false, or nothing is there and the rename failed.
+// - FILES_KEPT: with `replace`, the old file at `dest` couldn't be replaced, whatever the reason
+//   (it is open, it isn't the caller's to replace, the card is full or failed), and is still
+//   there. `part` must not be deleted; why and where it is have been printed.
 // Before this call the caller gives `part` what it keeps of the old file: fs_take_mode(), which
 // asks the file at `dest`, so it comes first. A reset between the two leaves the old file under
 // its name, and the whole `part` with that mode (and owner) beside it.

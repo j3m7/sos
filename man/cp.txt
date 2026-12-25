@@ -20,30 +20,32 @@ DESCRIPTION
     pattern that matches one source gives the two-path form: 'cp *.cfg new'
     with one match copies it to the name new, and with several needs new to
     be a directory. The copy goes to <to>.part and takes the name <to> only
-    when it is whole. An existing <to> is replaced in one step: the name
-    has the old file or the new one, also if the power goes in between. A
-    <to> that a running command has open isn't replaced, nor one that isn't
-    yours to replace: cp says why ('in use by another command',
-    'permission denied') and where the copy is ('the copy is in
-    <to>.part'), and leaves both. That holds for a log file in /sys/log
-    that someone is reading too. As for rm, root and the file's owner go
-    first when other users are only reading it. A job: Ctrl-C stops it and
-    removes the .part, as
-    does the console locking itself; an existing <to> stays as it was. A
-    <to>.part already there is someone's file: cp refuses ('exists (move or
-    remove it)') and leaves it. A <to> whose name is too long to take
-    '.part' is copied to its name cut short + '.part', beside it, so that
-    the .part's whole path stays within 253 bytes (a typed 'rm <path>' line
-    can remove a left-over one); with no room for even one character, cp
-    says 'path too long'. About 580 KB/s on an unencrypted card, roughly
-    half on an encrypted one. Files a running command has open can't be
-    deleted or renamed meanwhile (see 'man mv' for the exception), and the
-    card can't be unmounted or formatted. A long copy is synced to the card
-    about once a second, so 'ls -l' shows how far it has got. If the card
-    fills, cp says 'the card is full' and removes the .part. A new <to>
-    takes the source's mode less group and others' write, and is owned by
-    whoever copies; a <to> that was there keeps its mode (a script stays
-    one to run). The .part is private until it takes that mode.
+    when it is whole. An existing <to> is replaced in one step: the name has
+    the old file or the new one, also if the power goes in between. When the
+    old <to> can't be replaced, it stays as it was, the copy stays in
+    <to>.part and cp says why and where ('the copy is in <to>.part'). That
+    is so when a running command has <to> open ('in use by another command';
+    a log file in /sys/log that someone is reading too), when <to> is
+    another user's file in a sticky directory ('permission denied'; in a
+    directory that isn't sticky and that you may write, it is replaced), and
+    when the card is full or fails at that step. As for rm, root and the
+    file's owner go first when other users are only reading it. A job:
+    Ctrl-C stops it and removes the .part, as does the console locking
+    itself; an existing <to> stays as it was. A <to>.part already there is
+    someone's file: cp refuses ('exists (move or remove it)') and leaves it.
+    A <to> whose name is too long to take '.part' is copied to its name cut
+    short + '.part', beside it, so that the .part's whole path stays within
+    253 bytes (a typed 'rm <path>' line can remove a left-over one); with no
+    room for even one character, cp says 'path too long'. About 580 KB/s on
+    an unencrypted card, roughly half on an encrypted one. Files a running
+    command has open can't be deleted or renamed meanwhile (see 'man mv' for
+    the exception), and the card can't be unmounted or formatted. A long
+    copy is synced to the card about once a second, so 'ls -l' shows how far
+    it has got. If the card fills during the copy, cp says 'the card is
+    full' and removes the .part. A new <to> takes the source's mode less
+    group and others' write, and is owned by whoever copies; a <to> that was
+    there keeps its mode (a script stays one to run). The .part is private
+    until it takes that mode.
 
 SEE ALSO
     mv, rm, ls

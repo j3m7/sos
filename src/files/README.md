@@ -319,9 +319,10 @@ its own working directory (`shell_t.cwd`).
   `FS_ROOT` (root's flagged credential).
 - **`files_install_part()`** puts a finished `.part` in place by one rename through the layer,
   as the shell (`files_cred(sh)`): with `FS_RENAME_REPLACE` when the caller replaces (`cp`, `-f`),
-  so the name has the old file or the new one whenever the power goes. An old file that is open
-  or isn't the caller's to replace stays, and so does the `.part`, which is said
-  (`FILES_KEPT`). Its callers: `cp`, `gzip`/`gunzip`, `tar c`, `fetch`, `scp`/`sftp` downloads.
+  so the name has the old file or the new one whenever the power goes. After a failure one look
+  at the target decides: an old file that couldn't be replaced, whatever the reason (open, not
+  the caller's to replace, a full or failed card), stays, and so does the `.part`, which is said
+  (`FILES_KEPT`); a directory there, or nothing, and the caller deletes the `.part`. Its callers: `cp`, `gzip`/`gunzip`, `tar c`, `fetch`, `scp`/`sftp` downloads.
 - **`samepath`** looks names up through the layer; `samepath_stat_t` holds an `fs_stat_t`.
 
 ## `ls.c`: ls

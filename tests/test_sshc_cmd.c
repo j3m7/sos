@@ -259,12 +259,19 @@ fs_err_t files_sync_if_due(fs_file_t *f, uint64_t *synced_at) {
     (void)synced_at;
     return FS_OK;
 }
+// The rename, and the real one's words. `install_keeps`: an old file that can't be replaced, as
+// the real one answers it (the two lines, "not replaced", the .part to stay).
+static bool install_keeps;
 files_install_t files_install_part(shell_t *sh, const char *cmd, const char *what, const char *part,
                                    const char *dest, bool replace, const char **why) {
-    (void)cmd;
-    (void)what;
+    if (install_keeps && replace) {
+        files_say(sh, true, cmd, ": ", dest, ": ", fs_strerror(FS_BUSY), NULL);
+        files_say(sh, true, cmd, ": the ", what, " is in ", part, NULL);
+        *why = "not replaced";
+        return FILES_KEPT;
+    }
     fs_err_t err = fs_rename(files_cred(sh), part, dest, replace ? FS_RENAME_REPLACE : 0);
-    *why = fs_strerror(err);
+    *why = err == FS_EXIST && !replace ? "exists (-f replaces it)" : fs_strerror(err);
     return err == FS_OK ? FILES_INSTALLED : FILES_NOT_INSTALLED;
 }
 static int holds;
@@ -1053,6 +1060,15 @@ TEST(files_are_copied_both_ways) {
     SAYS("exists (-f replaces it)");
     scp("-f @:%/other copy");
     CHECK(!failed && same_here("/home/alice/copy", "hello", 5));
+    install_keeps = true;                       // an old file that can't be replaced stays, and
+    scp("-f @:%/big copy");                     // the download stays in its .part: said, and failed
+    install_keeps = false;
+    CHECK(failed && same_here("/home/alice/copy", "hello", 5));
+    CHECK(same_here("/home/alice/copy.part", big, sizeof(big)));
+    SAYS("scp: the download is in /home/alice/copy.part\n");
+    SAYS("copy: not replaced\n");
+    CHECK(!strstr(text, "saved"));
+    CHECK_EQ(fs_remove(&FS_ROOT, "/home/alice/copy.part"), FS_OK);
     scp("@:%/none @:%/other /home/alice");      // the first fails, the second is copied
     CHECK(failed && same_here("/home/alice/other", "hello", 5));
     SAYS("no such file");

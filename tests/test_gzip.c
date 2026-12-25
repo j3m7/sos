@@ -442,9 +442,11 @@ TEST(gunzip_does_not_replace_without_f) {
     card_add("/e", false, "old", 3);        // said, in its .part, and the input stays too
     fs_file_t reader;
     CHECK_EQ(fs_open(&reader, &FS_ROOT, "/e", FS_O_READ), FS_OK);
+    failed_calls = 0;
     run("gunzip -f e.gz");
     CHECK_HAS("gunzip: /e: in use by another command\n"
               "gunzip: the output is in /e.part\ngunzip: /e: not replaced\n");
+    CHECK_EQ(failed_calls, 1);
     CHECK(card_is("/e.part", "text.txt"));
     CHECK_EQ(card_len("/e"), 3);
     CHECK(card_has("/e.gz"));
@@ -794,6 +796,19 @@ TEST(gzip_does_not_replace_without_f) {
     run("gzip -f b");
     CHECK_HAS("gzip: b.gz: is a directory\n");
     CHECK(card_is("/b", "text.txt"));
+    card_put("/e", "text.txt");             // an old e.gz in use stays: the output is kept, and
+    card_add("/e.gz", false, "old", 3);     // said, in its .part; the input stays, gzip fails
+    fs_file_t reader;
+    CHECK_EQ(fs_open(&reader, &FS_ROOT, "/e.gz", FS_O_READ), FS_OK);
+    failed_calls = 0;
+    run("gzip -f e");
+    CHECK_HAS("gzip: /e.gz: in use by another command\n"
+              "gzip: the output is in /e.gz.part\ngzip: /e.gz: not replaced\n");
+    CHECK_EQ(failed_calls, 1);
+    CHECK(card_len("/e.gz.part") > 3);
+    CHECK_EQ(card_len("/e.gz"), 3);
+    CHECK(card_is("/e", "text.txt"));
+    CHECK_EQ(fs_close(&reader), FS_OK);
     check_released();
 }
 

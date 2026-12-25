@@ -417,9 +417,9 @@ continues.
   (`extract_stage_t`): its mode, its name. A stop or a failure in between deletes the `.part`,
   unless the card was changed (the name is another card's then) or the delete fails, which is said.
 - **With `-f`** the new file replaces the old one by one rename (`FS_RENAME_REPLACE`), so the name
-  has one or the other whenever the power goes, as for the other commands
-  (`files_install_part()`, which keeps the `.part` when the old file is in use; `tar x` deletes
-  it and skips the entry).
+  has one or the other whenever the power goes, as for the other commands (`files_install_part()`,
+  which keeps the `.part` when the old file can't be replaced; `tar x` deletes it and skips the
+  entry).
 - **No overwrite by default** (differs from Unix tar, which overwrites): an existing file is
   skipped (`<name>: exists`) unless `-f`. An existing directory is fine (merged). A file where a
   directory is needed, or the other way round: refused for that entry.

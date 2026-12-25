@@ -391,15 +391,36 @@ static void call_ahead(void) {
         wdog_feed();
 }
 
+// "No such name" from the layer: the name, or a directory on the way to it.
+static bool no_name(fs_err_t err) {
+    return err == FS_NOENT || err == FS_NOPATH || err == FS_NOTDIR;
+}
+
+// What is at `dest` after a failed install: its kind (fs_kind_t), DEST_NONE when the layer says
+// there is no such name, DEST_UNKNOWN when the look failed. A frame of its own for the fs_stat_t,
+// as kind_at().
+enum { DEST_NONE = -1, DEST_UNKNOWN = -2 };
+static __attribute__((noinline)) int dest_at(const fs_cred_t *who, const char *dest) {
+    fs_stat_t st;
+    fs_err_t err = fs_stat(who, dest, &st);
+    return err == FS_OK ? (int)st.kind : no_name(err) ? DEST_NONE : DEST_UNKNOWN;
+}
+
 // One rename puts the .part in place. With `replace` it is a replacing one (FS_RENAME_REPLACE): a
 // file at `dest` gives way in the same change to the card, so the name has the old file or the
 // new one whenever the power goes, and no other name is used on the way. Without it the rename
 // refuses a name that is there.
-// An old file that can't be replaced, because someone has it open (FS_BUSY) or it isn't the
-// caller's to replace (FS_ACCES: another user's, in a sticky directory), stays as it is, and so
-// does the .part: a long download isn't thrown away. Why, and where the new file is, are printed
-// (FILES_KEPT). After any other failure the caller deletes the .part (FILES_NOT_INSTALLED). The
-// words are fs_strerror()'s.
+// After a failure, one look at `dest` decides what becomes of the .part:
+// - a directory is there: "is a directory", and the caller deletes the .part, with or without
+//   `replace` (in a sticky directory the rename says "permission denied" for someone's
+//   directory before it says what it is);
+// - without `replace`: the caller deletes it;
+// - with `replace` and an old file there, which is as it was: the .part stays, whatever the
+//   failure (the file is open, isn't the caller's to replace in a sticky directory, the card is
+//   full or failed): a long download isn't thrown away. Why, and where the new file is, are
+//   printed (FILES_KEPT). A look that fails counts as a file there;
+// - with `replace` and nothing there: the caller deletes it.
+// The words are fs_strerror()'s.
 // The rename walks to both names, a second or two on a slow card a hundred directories down, so
 // the watchdog is fed before it, and after it for what the caller does next.
 files_install_t files_install_part(shell_t *sh, const char *cmd, const char *what,
@@ -413,20 +434,17 @@ files_install_t files_install_part(shell_t *sh, const char *cmd, const char *wha
         *why = NULL;
         return FILES_INSTALLED;
     }
-    if (replace && (err == FS_BUSY || err == FS_ACCES)) {
-        files_say(sh, true, cmd, ": ", dest, ": ", fs_strerror(err), NULL);
-        files_say(sh, true, cmd, ": the ", what, " is in ", part, NULL);
-        *why = "not replaced";
-        return FILES_KEPT;
-    }
-    // A name that is there and wasn't to be replaced: a directory never is.
-    fs_stat_t st;
-    if (err == FS_EXIST && !replace)
-        *why = fs_stat(who, dest, &st) == FS_OK && st.kind == FS_KIND_DIR
-                   ? fs_strerror(FS_ISDIR) : "exists (-f replaces it)";
-    else
-        *why = fs_strerror(err);
-    return FILES_NOT_INSTALLED;
+    int at = dest_at(who, dest);
+    *why = at == FS_KIND_DIR             ? fs_strerror(FS_ISDIR)
+           : err == FS_EXIST && !replace ? "exists (-f replaces it)"
+                                         : fs_strerror(err);
+    // The .part itself gone (no such name, with one at `dest`): there is nothing to keep.
+    if (!replace || at == FS_KIND_DIR || at == DEST_NONE || no_name(err))
+        return FILES_NOT_INSTALLED;
+    files_say(sh, true, cmd, ": ", dest, ": ", *why, NULL);
+    files_say(sh, true, cmd, ": the ", what, " is in ", part, NULL);
+    *why = "not replaced";
+    return FILES_KEPT;
 }
 
 // --- users and groups by name (without modes.c) ---------------------------------------------------
