@@ -125,6 +125,9 @@ static int rd_bwrite(struct ext4_blockdev *bd, const void *buf, uint64_t blk, ui
         return EIO;
     if (rd->on_write)
         rd->on_write(rd->on_write_ctx, blk, cnt, buf);
+    if (rd->written)
+        for (uint64_t piece = blk / 8; piece <= (blk + cnt - 1) / 8; piece++)
+            rd->written[piece / 8] |= (uint8_t)(1u << (piece % 8));
     memcpy(rd->image + blk * 512, buf, (size_t)cnt * 512);
     return EOK;
 }
@@ -171,6 +174,15 @@ bool ramdisk_open(ramdisk_t *rd, uint64_t bytes)
 
 void ramdisk_close(ramdisk_t *rd)
 {
+    if (rd->kept) {
+        free(rd->kept);
+        free(rd->written);
+        free(rd->mark);
+        free(rd->marked);
+        free(rd->mark_whole);
+        close(rd->kept_fd);
+        rd->kept = rd->written = rd->mark = rd->marked = rd->mark_whole = NULL;
+    }
     if (rd->image && rd->bytes > SPARSE)
         munmap(rd->image, (size_t)rd->bytes);
     else
@@ -199,16 +211,191 @@ static bool save(const ramdisk_t *rd, int fd)
     return true;
 }
 
-static int run_e2fsck(const ramdisk_t *rd, char *out, size_t out_len)
+// A new file for an image, in $TMPDIR or /tmp: its descriptor, or -1.
+static int image_file(char *path, size_t len)
 {
     const char *dir = getenv("TMPDIR");
+    snprintf(path, len, "%s/sos-ext4-XXXXXX", dir && *dir ? dir : "/tmp");
+    return mkstemp(path);
+}
+
+#define PIECE 4096u
+
+static bool is_written(const ramdisk_t *rd, uint64_t piece)
+{
+    return rd->written[piece / 8] >> (piece % 8) & 1;
+}
+
+static void verify_failed(const char *what, uint64_t piece)
+{
+    fprintf(stderr, "ramdisk: SOS_RAMDISK_VERIFY: %s at byte %llu\n", what,
+            (unsigned long long)(piece * PIECE));
+    abort();
+}
+
+// Is SOS_RAMDISK_VERIFY set?
+static bool verifying(void)
+{
+    static int on = -1;
+    if (on < 0)
+        on = getenv("SOS_RAMDISK_VERIFY") != NULL;
+    return on;
+}
+
+// SOS_RAMDISK_VERIFY: no piece differs from the kept image unless it is noted as written and,
+// with `file`, e2fsck's file is the image.
+static void verify(const ramdisk_t *rd, bool file)
+{
+    if (!verifying())
+        return;
+    uint8_t got[PIECE];
+    for (uint64_t piece = 0; piece < rd->bytes / PIECE; piece++) {
+        const uint8_t *now = rd->image + piece * PIECE;
+        if (!is_written(rd, piece) && memcmp(now, rd->kept + piece * PIECE, PIECE))
+            verify_failed("a piece changed that no write was noted for", piece);
+        if (file && (pread(rd->kept_fd, got, PIECE, (off_t)(piece * PIECE)) != (ssize_t)PIECE ||
+                     memcmp(got, now, PIECE)))
+            verify_failed("e2fsck's file isn't the image", piece);
+    }
+}
+
+// The noted pieces to e2fsck's file, from the image or (`back`) from the kept one.
+static bool pieces_to_file(const ramdisk_t *rd, bool back)
+{
+    const uint8_t *from = back ? rd->kept : rd->image;
+    for (uint64_t piece = 0; piece < rd->bytes / PIECE; piece++) {
+        if (!rd->written[piece / 8]) {
+            piece |= 7;                         // none of these eight
+            continue;
+        }
+        if (is_written(rd, piece) && pwrite(rd->kept_fd, from + piece * PIECE, PIECE,
+                                            (off_t)(piece * PIECE)) != (ssize_t)PIECE)
+            return false;
+    }
+    return true;
+}
+
+bool ramdisk_keep(ramdisk_t *rd)
+{
     char path[256];
-    snprintf(path, sizeof path, "%s/sos-ext4-XXXXXX", dir && *dir ? dir : "/tmp");
-    int fd = mkstemp(path);
-    if (fd < 0)
-        return -1;
-    bool saved = save(rd, fd);
-    close(fd);
+    if (rd->kept || rd->bytes % (8 * PIECE) || rd->bytes > SPARSE)
+        return false;
+    rd->kept = malloc((size_t)rd->bytes);
+    rd->written = calloc(1, (size_t)(rd->bytes / PIECE / 8));
+    // The file has no name from here on: nothing is left behind however the test ends. e2fsck
+    // is given it as /proc/self/fd/<n>, the descriptor it inherits.
+    rd->kept_fd = rd->kept && rd->written ? image_file(path, sizeof path) : -1;
+    if (rd->kept_fd >= 0)
+        unlink(path);
+    if (rd->kept_fd < 0 || !save(rd, rd->kept_fd)) {
+        if (rd->kept_fd >= 0)
+            close(rd->kept_fd);
+        free(rd->kept);
+        free(rd->written);
+        rd->kept = rd->written = NULL;
+        return false;
+    }
+    memcpy(rd->kept, rd->image, (size_t)rd->bytes);
+    return true;
+}
+
+void ramdisk_put_back(ramdisk_t *rd)
+{
+    verify(rd, false);
+    if (!pieces_to_file(rd, true)) {
+        fprintf(stderr, "ramdisk: e2fsck's file can't be written\n");
+        abort();
+    }
+    for (uint64_t piece = 0; piece < rd->bytes / PIECE; piece++) {
+        if (!rd->written[piece / 8]) {
+            piece |= 7;
+            continue;
+        }
+        if (is_written(rd, piece))
+            memcpy(rd->image + piece * PIECE, rd->kept + piece * PIECE, PIECE);
+    }
+    memset(rd->written, 0, (size_t)(rd->bytes / PIECE / 8));
+    rd->mark_good = false;
+}
+
+bool ramdisk_mark(ramdisk_t *rd)
+{
+    size_t bits = (size_t)(rd->bytes / PIECE / 8);
+    if (!rd->kept)
+        return false;
+    if (!rd->mark) {
+        rd->mark = malloc((size_t)rd->bytes);
+        rd->marked = calloc(1, bits);
+        if (!rd->mark || !rd->marked) {
+            free(rd->mark);
+            free(rd->marked);
+            rd->mark = rd->marked = NULL;
+            return false;
+        }
+        memcpy(rd->mark, rd->kept, (size_t)rd->bytes);
+    }
+    verify(rd, false);
+    // The mark is the kept image but in its `marked` pieces: those of the last mark go back to
+    // the kept image unless written now, and the written ones are taken from the image.
+    for (uint64_t piece = 0; piece < rd->bytes / PIECE; piece++) {
+        if (!rd->written[piece / 8] && !rd->marked[piece / 8]) {
+            piece |= 7;
+            continue;
+        }
+        if (is_written(rd, piece))
+            memcpy(rd->mark + piece * PIECE, rd->image + piece * PIECE, PIECE);
+        else if (rd->marked[piece / 8] >> (piece % 8) & 1)
+            memcpy(rd->mark + piece * PIECE, rd->kept + piece * PIECE, PIECE);
+    }
+    memcpy(rd->marked, rd->written, bits);
+    if (verifying()) {
+        if (!rd->mark_whole && !(rd->mark_whole = malloc((size_t)rd->bytes)))
+            return false;
+        memcpy(rd->mark_whole, rd->image, (size_t)rd->bytes);
+    }
+    rd->mark_good = true;
+    return true;
+}
+
+void ramdisk_to_mark(ramdisk_t *rd)
+{
+    if (!rd->mark_good) {
+        fprintf(stderr, "ramdisk: no mark to go back to\n");
+        abort();
+    }
+    verify(rd, false);
+    // Where nothing was written since ramdisk_keep(), the image and the mark are the kept one.
+    for (uint64_t piece = 0; piece < rd->bytes / PIECE; piece++) {
+        if (!rd->written[piece / 8]) {
+            piece |= 7;
+            continue;
+        }
+        if (is_written(rd, piece))
+            memcpy(rd->image + piece * PIECE, rd->mark + piece * PIECE, PIECE);
+    }
+    if (verifying() && memcmp(rd->image, rd->mark_whole, (size_t)rd->bytes)) {
+        fprintf(stderr, "ramdisk: SOS_RAMDISK_VERIFY: the image isn't the one at the mark\n");
+        abort();
+    }
+}
+
+static int run_e2fsck(const ramdisk_t *rd, char *out, size_t out_len)
+{
+    char path[256];
+    int fd = -1;
+    bool saved;
+    if (rd->kept) {
+        verify(rd, false);
+        saved = pieces_to_file(rd, false);
+        verify(rd, saved);
+        snprintf(path, sizeof path, "/proc/self/fd/%d", rd->kept_fd);
+    } else {
+        fd = image_file(path, sizeof path);
+        if (fd < 0)
+            return -1;
+        saved = save(rd, fd);
+        close(fd);
+    }
     int status = -1;
     if (saved) {
         char cmd[320];
@@ -230,7 +417,8 @@ static int run_e2fsck(const ramdisk_t *rd, char *out, size_t out_len)
             status = WIFEXITED(w) ? WEXITSTATUS(w) : -1;
         }
     }
-    unlink(path);
+    if (fd >= 0)
+        unlink(path);
     return status;
 }
 
