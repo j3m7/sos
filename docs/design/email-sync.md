@@ -178,12 +178,31 @@ it and PC Maildir readers don't list it as a folder. `_state` can't be an accoun
 - **Mail stored before #1230** isn't converted. Its state files begin `SOSMST1`, where today's
   begin `SOSMST2` (src/mail/state.h). Every command that names an account whose INBOX state
   (or, without one, whose first state file) is such a file is refused before anything is read,
-  changed or sent, with the two directories to remove (`mail_old_store()`, asked by
-  `mail_ref_resolve()` and by `sos.mail`'s lookup: one open and one read a command); a folder's
-  state met in the old form later fails that folder the same way and is never started again as
-  a broken state is. After the two directories are removed, a sync
-  fetches the mail again. Local changes not yet sent are in the state, so they go with it:
-  `mail sync` before the update sends them.
+  changed or sent and before any connection, with the two directories to remove
+  (`mail_old_store()`, asked by `mail_ref_resolve()` and by `sos.mail`'s lookup: one open and
+  one read a command). With no state file at all, the first entries of the INBOX's `cur/` say it
+  (32 at most, up to the first name of SOS's): `;2,` files whose state directory was removed are
+  still an older SOS's mail, and a sync would fetch every message again beside files nothing
+  removes. An account never synced pays one stat for that. After the two directories are
+  removed, a sync fetches the mail again. Local changes not yet sent are in the state, so they
+  go with it: `mail sync` before the update sends them.
+- **A single folder** in the old form, in a store that is otherwise today's (put together by
+  hand), fails alone. The sync loads the state first; with none (or a broken one) it reads
+  `cur/` up to the first name of SOS's, an entry a step. An old state or an old name fails the
+  folder before its directories are made, `tmp/` is emptied or the server is asked to open it;
+  it is never started again as a broken state is. A `:2,` name there is a first sync cut before
+  its first save, and goes on. `mail list`, the reader, `change.c` and `sos.mail` refuse such a
+  folder with the same words (`MAIL_OLD_STATE`), not with "sync it again".
+- **A state of any other form** (a file that begins `SOSMST` and is neither `SOSMST2` nor
+  `SOSMST1`: a later SOS's, most likely) is refused the same way, at the account and at the
+  folder, with words that name nothing to remove (`MAIL_OTHER_STATE`): starting such a folder
+  again would write this form over it and drop the changes it holds. A file that begins no
+  `SOSMST`, or is shorter than the eight bytes of the magic, is a broken state as before: the
+  sync starts the folder again and says so, keeping the files it finds.
+- **Names of SOS's form in a store are SOS's.** A standard Maildir file from a host called
+  `sos` (`1700000000.4242.sos:2,S`) has the same form: copied into `cur/`, it is taken for a
+  message of ours with no record, and a complete sync removes it. Other files belong elsewhere;
+  names of any other form in `cur/` are left alone.
 - **Size:** a message over the per-message cap (P5) is stored as its header only, marked in the
   state. `mail read` says so and shows its decoded header (phase 3, email-mime.md D4); fetching
   its parts from the server comes later, with the session code.
@@ -318,8 +337,10 @@ Status: implemented (#439). After #438 a first sync spends ~90 ms of card time p
 - **Ctrl-C, a cut, a dropped connection:** only `tmp/batch.part` is in progress, and it's
   deleted or left in `tmp/`, which step 0 empties at the next sync. Messages finished earlier in the batch are in `cur/` with
   their records. If a cut comes before the next state save, their files are adopted by name at
-  the next sync (#438, under whatever flags; the reconcile pass then names them by the record's):
-  they're never fetched twice, and no record ever lacks its file.
+  the next sync (#438): a file under exactly the name the listing's flags give is taken as it
+  is and not fetched again. One whose flags changed on the server meanwhile isn't found under
+  that name: it is fetched again, and the reconcile pass removes the old copy. No record ever
+  lacks its file.
 - **Reconcile and prune** don't change: they run on records and `cur/`, not on how the files
   came.
 - **Timing stats:** `dl_us` becomes per batch, summed. `downloaded` stays per message.
@@ -423,10 +444,14 @@ change is what the owner asked for. The file is named by the server's flags as l
 
 **Server flags and the file's name.** The listing updates a record's `flags` to the server's,
 and a stored message whose name no longer says them is renamed there and then, one rename a
-step (ext4.md §4.6 rule 5: no step holds the card for long), before the state is saved. The
-two can't be made one write, and don't need to be: a cut after some renames leaves files that
-a state from before doesn't name, the next sync's listing gives the same flags again, and its
-reconcile pass renames whatever is still under other flags. A file that is there twice (a copy
+step (ext4.md §4.6 rule 5: no step holds the card for long), before the state is saved. A
+stop (Ctrl-C) and the sync's time limit are honoured before each rename, as before each
+download. The renames count towards the periodic save like downloads do, and a sync that
+stops or fails with renames not yet saved saves the state first (while the card is the one it
+started on), so only a power cut leaves a record that names another file than the card has.
+The two can't be made one write, and don't need to be: a cut after some renames leaves files
+that a state from before doesn't name, the next sync's listing gives the same flags again, and
+its reconcile pass renames whatever is still under other flags. A file that is there twice (a copy
 made by hand) keeps the one under its record's name, as before. So a name is right after
 every complete sync, and between a cut and the next one it is the old name or the new, never
 neither. The cost is one rename (50 to 90 ms on ext4) for each stored message whose flags

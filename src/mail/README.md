@@ -153,10 +153,25 @@ Mail stored before #1230 (`;2,` names, a state that begins `SOSMST1`) isn't conv
 one read, no memory taken; without an INBOX state, of the first state file in the account's state
 directory); `mail_ref_resolve()` asks it, so every command that names the account is refused
 before anything is read, changed or sent, with the two directories to remove, and `sos.mail`'s
-lookup asks it too. A state the card won't give refuses the command as well. A folder's state in the old form met later fails that folder
-(`MAIL_OLD_STATE`): the sync never starts it again as it does a broken state, and `change.c`
-changes nothing. Nothing in the firmware removes the old mail; that is done by hand (`man mail`,
-"Updating").
+lookup asks it too. With no state file at all it looks at the first entries of the INBOX's
+`cur/` (32 at most): `;2,` names (`mail_maildir_old()`) whose state directory was removed are
+refused the same way. A state the card won't give refuses the command as well. A single folder
+in the old form fails alone (`MAIL_OLD_STATE`): the sync loads the state before it makes or
+removes anything, and with none reads `cur/` up to the first name of SOS's (`step_look()`); it
+never starts such a folder again as it does a broken state, and `change.c`, `mail list`, the
+reader and `sos.mail` refuse it in the same words. Any other state that begins `SOSMST` is
+another version's (`mail_fstate_refused()`, `MAIL_OTHER_STATE`) and is refused like it, with
+nothing named to remove. Nothing in the firmware removes such mail; that is done by hand (`man
+mail`, "Updating").
+
+The state directory's `owner` stamp (whose mailbox the states are, `claim_state()`) is written
+by `mail add`. A sync that finds none writes it (`sync_stamp()`): the directory was made anew
+after its removal by hand, and the states that sync makes are this mailbox's.
+
+Names of the form above in a store are SOS's: a file with such a name and no record is a
+leftover, and a complete sync removes it. That includes a standard Maildir file from a host
+called `sos` (`1700000000.4242.sos:2,S`) that someone copies into `cur/`. Other files belong
+elsewhere; names of any other form are left alone.
 
 ## `change.c` and the push: changes made here (2d)
 
