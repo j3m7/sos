@@ -377,6 +377,8 @@ continues.
   as a header name is. They are the longest names, and the likeliest place for a trick.
 - **`..` anywhere** in the name: refused (`<name>: unsafe path`). Also `.` components are
   dropped and empty components (`a//b`) joined.
+- **At most 64 directories** in the whole path, the target's included: a deeper entry is refused
+  (`<name>: more than 64 directories deep`), and the command fails at its end.
 - **Never outside the target:** after joining, the path must stay under the target directory.
   With no links on FAT and `..` refused, that holds by construction; the check is still made
   (`path_resolve()` and a prefix compare).

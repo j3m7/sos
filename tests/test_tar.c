@@ -2316,7 +2316,10 @@ TEST(xf_takes_deep_names_a_directory_at_a_time) {
     tick = 20000;                           // each step is one piece of work
     char out_path[128];
     snprintf(out_path, sizeof(out_path), "/out/%s", path);
+    unsigned mkdirs = fs_mem_calls(FS_MEM_MKDIR), stats = fs_mem_calls(FS_MEM_STAT);
     run("tar xf /a.tar -C /out");
+    CHECK_EQ(fs_mem_calls(FS_MEM_MKDIR) - mkdirs, 44);
+    CHECK_EQ(fs_mem_calls(FS_MEM_STAT) - stats, 3);     // the archive and /out, and the first
     CHECK_HAS("1 files, 44 directories, 0 skipped: ");
     CHECK(card_text(out_path, "deep\n"));
     CHECK(steps > 44);
@@ -2362,6 +2365,58 @@ TEST(xf_takes_deep_names_a_directory_at_a_time) {
     CHECK(feeds > 0);
     CHECK_EQ(card_mtime("/two/d"), T_ARC);
     CHECK_EQ(card_mtime("/two/d/d/d"), T_ARC + 4);
+    check_released();
+}
+
+// 64 directories in all, the target's among them, and no more: past them an entry is skipped, and
+// nothing of it is made. A listing says so of a name too deep for any target.
+TEST(xf_at_most_64_directories_deep) {
+    static char at_most[128], dir_at_most[128], file_past[131], dir_past[131];
+    static uint8_t a[64 << 10];
+    for (unsigned k = 0; k < 62; k++)
+        memcpy(at_most + 2 * k, "d/", 3);
+    strcpy(dir_at_most, at_most);
+    strcat(at_most, "d/f");                 // 63 below /out
+    strcat(dir_at_most, "e");
+    snprintf(file_past, sizeof(file_past), "d/%s", at_most);
+    snprintf(dir_past, sizeof(dir_past), "d/%s", dir_at_most);
+    entry_t e[] = {{file_past, "f\n", T_ARC}, {dir_past, NULL, T_ARC}, {at_most, "deep\n", T_ARC},
+                   {dir_at_most, NULL, T_ARC}, {"after", "after\n", T_ARC}};
+    setup();
+    card_add("/a.tar", false, a, archive_of(a, sizeof(a), e, 2));
+    card_add("/out", true, "", 0);
+    failed_calls = 0;
+    run("tar xf /a.tar -C /out");
+    CHECK_EQ(failed_calls, 1);
+    CHECK_HAS("/f: more than 64 directories deep\n");
+    CHECK_HAS("/e/: more than 64 directories deep\n");
+    CHECK_HAS("0 files, 0 directories, 2 skipped: ");
+    CHECK(!card_dir("/out/d"));
+    check_released();
+
+    setup();
+    card_add("/a.tar", false, a, archive_of(a, sizeof(a), e, 5));
+    card_add("/out", true, "", 0);
+    run("tar xf /a.tar -C /out");
+    CHECK_HAS("2 files, 64 directories, 2 skipped: ");
+    char path[140];
+    snprintf(path, sizeof(path), "/out/%s", at_most);
+    CHECK(card_text(path, "deep\n"));
+    CHECK(card_text("/out/after", "after\n"));
+    run("tar tf /a.tar");                   // in the root file_past has 64, dir_past too
+    CHECK_NOT("directories deep");
+    run("tar xf /a.tar -C /");
+    CHECK_NOT("directories deep");
+    CHECK_HAS(", 0 skipped: ");
+    check_released();
+
+    static char any[134];
+    snprintf(any, sizeof(any), "d/%s", file_past);
+    entry_t one = {any, "f\n", T_ARC};
+    setup();
+    card_add("/a.tar", false, a, archive_of(a, sizeof(a), &one, 1));
+    run("tar tf /a.tar");
+    CHECK_HAS("/f  (more than 64 directories deep)\n");
     check_released();
 }
 
@@ -2610,6 +2665,37 @@ TEST(xf_remembers_at_most_the_boards_default) {
     // what is left of the chunk it reuses is too small to split (hash_block()).
     size_t expected = files_most - hash_block() + CAP_BLOCKS * hash_block();
     CHECK(most + 512 >= expected && most <= expected + 512);
+    check_released();
+}
+
+// A directory this run made and can't remember is found again when its parent is one it does
+// remember; a file there is still in the way.
+TEST(xf_finds_a_directory_it_no_longer_remembers) {
+    setup();                                    // the job's own size, with one block of hashes
+    static uint8_t a[600 * 1024];
+    size_t n = many_files(a, sizeof(a), 1, NULL, 0);
+    card_add("/one.tar", false, a, n);
+    card_mk("/o1", true, "", 0);
+    tick = 20000;                               // a piece of work a step: the job is seen whole
+    run("tar xf /one.tar -C /o1");
+    tick = 1000;
+    size_t job = files_most - hash_block();
+    check_released();
+
+    setup();                                    // room for the job and one block, not two
+    heap_counts = true;
+    heap_free_now = job + 64 * 1024 + 4096 + 2048;
+    // d and f0000 ... f0510 are remembered, the rest not.
+    static const char *const more[] = {"d/x/a.txt", "d/y.txt", "d/x/b.txt", "d/y.txt/z"};
+    n = many_files(a, sizeof(a), 511, more, 4);
+    card_add("/m.tar", false, a, n);
+    card_mk("/out", true, "", 0);
+    run("tar xf /m.tar -C /out");
+    CHECK_HAS("too many names to remember (512)");
+    CHECK_HAS("tar: d/y.txt/z: a file is in the way of its directory\n");
+    CHECK_HAS("514 files, 2 directories, 1 skipped: ");
+    CHECK(card_text("/out/d/x/a.txt", "x"));
+    CHECK(card_text("/out/d/x/b.txt", "x"));
     check_released();
 }
 
@@ -2972,6 +3058,7 @@ TEST_MAIN(
     RUN(tf_is_paced_by_the_terminal);
     RUN(xf_safety_rules);
     RUN(xf_takes_deep_names_a_directory_at_a_time);
+    RUN(xf_at_most_64_directories_deep);
     RUN(xf_pax_and_long_names);
     RUN(existing_files_need_f);
     RUN(stops_leave_no_part);
@@ -3007,6 +3094,7 @@ TEST_MAIN(
     RUN(xf_tells_a_made_path_from_another);
     RUN(xf_remembers_paths_across_blocks);
     RUN(xf_remembers_at_most_the_boards_default);
+    RUN(xf_finds_a_directory_it_no_longer_remembers);
     RUN(xf_remembers_what_the_heap_allows);
     fs_mem_reset();
     free(out);
