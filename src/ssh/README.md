@@ -6,6 +6,14 @@ lwIP (interrupt context)        main loop (thread context)
                                        sshd_poll(): one shell_t per session, or SFTP
 ```
 
+The other way, from the board to another machine, is the SSH client: `sshc.c` (a connection,
+wolfSSH's client over `tls/tls.h`'s plain TCP, no shell in it), `sshc_run.c` (host key, login and
+their questions, for every command), `sshc_cmd.c` (`ssh <host>`, `ssh-keygen`), `sshc_known.c`
+(known hosts), `sshc_key.c` and `sshc_keybase.c` (a user's sealed key), `sshc_files.c` (where both
+are on the card), `sftpc.c` (SFTP's protocol, plain C) and `sftpc_cmd.c` (`scp`, `sftp`),
+`sshc_shell.c` (a shell there) and `sshc_term.c` (what it may send to the terminal, plain C).
+Design: [ssh-client.md](../../docs/design/ssh-client.md).
+
 ## `pico-sshd/`: the SSH server
 
 This is adapted from [pico-sshd](https://github.com/tjko/pico-sshd). [`THIRD_PARTY.md`](../../THIRD_PARTY.md)

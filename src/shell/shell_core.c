@@ -2294,6 +2294,27 @@ void shell_run_raw(shell_t *sh, shell_job_fn step, shell_key_fn key, void *arg) 
         sh->job.key = key;
 }
 
+void shell_run_bytes(shell_t *sh, shell_job_fn step, shell_key_fn key, void *arg) {
+    shell_run_raw(sh, step, key, arg);
+    sh->job.bytes = sh->job.key;
+}
+
+int shell_read_bytes(shell_t *sh, void *buf, size_t len) {
+    if (sh->ahead.len) {
+        size_t n = sh->ahead.len < len ? sh->ahead.len : len;
+        memcpy(buf, sh->ahead.buf, n);
+        sh->ahead.len -= n;
+        memmove(sh->ahead.buf, sh->ahead.buf + n, sh->ahead.len);
+        wipe(sh->ahead.buf + sh->ahead.len, n);
+        sh->ahead.lost = false;
+        return (int)n;
+    }
+    int n = sh->io->read(sh->ctx, buf, (int)len);
+    if (n > 0)
+        sh->last_input_us = shell_now_us();
+    return n;
+}
+
 // Asked from outside a job (the log's hold, chat, the login): about the foreground, also while
 // a background job is stepped and its context is shell_t's (jobs.md §3.1).
 bool shell_job_running(const shell_t *sh) {
@@ -4857,8 +4878,9 @@ static void raw_keys(shell_t *sh, const char *buf, size_t n) {
 #define RAW_PASS_MAX 256
 
 static void poll_raw(shell_t *sh) {
+    bool bytes = sh->job.bytes == sh->job.key;     // it reads for itself
     bool keyed = sh->ahead.len > 0;
-    if (sh->ahead.len) {        // typed after the command that started the job, in the same read
+    if (sh->ahead.len && !bytes) {      // typed after the command that started the job, in the same read
         size_t len = sh->ahead.len;
         sh->ahead.len = 0;
         sh->ahead.lost = false;
@@ -4868,7 +4890,7 @@ static void poll_raw(shell_t *sh) {
     char buf[32];
     int n;
     size_t total = 0;
-    while (total < RAW_PASS_MAX && (n = sh->io->read(sh->ctx, buf, sizeof(buf))) > 0) {
+    while (!bytes && total < RAW_PASS_MAX && (n = sh->io->read(sh->ctx, buf, sizeof(buf))) > 0) {
         sh->last_input_us = shell_now_us();
         raw_keys(sh, buf, (size_t)n);
         total += (size_t)n;
@@ -4878,7 +4900,7 @@ static void poll_raw(shell_t *sh) {
         loop_due_now();         // more may wait in the channel: the next pass reads it
     if (!sh->job.fn)               // key() must not end the job, but don't call NULL if it did
         return;
-    if (!keyed && !total && job_held(&sh->job)) {
+    if (!bytes && !keyed && !total && job_held(&sh->job)) {
         job_due(&sh->job);
         return;                 // every key ends a raw job's wait
     }

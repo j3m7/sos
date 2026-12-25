@@ -22,13 +22,13 @@ void mailkey_init(void) {
     have_base = keyprov_derive(KEYPROV_MAIL_SEAL_BASE, base);
     if (!have_base)
         log_msg(SOS_LOG_DAEMON | SOS_LOG_ERR,
-                "mail: no key for account passwords (see `rootsecret`): accounts can't be added "
-                "or used");
+                "mail, irc, ssh: no key to seal passwords and keys with (see `rootsecret`): they "
+                "can't be added or used");
 }
 
 const char *mailkey_unavailable(void) {
     if (!have_base)
-        return "this board has no root secret to seal passwords with (see `rootsecret`)";
+        return "this board has no root secret to seal secrets with (see `rootsecret`)";
     if (!settings_has_owner_secret())
         return "the board has no owner secret yet: set it up and save the configuration first";
     return NULL;
@@ -42,6 +42,7 @@ static bool account_key(uint8_t out[MAIL_KEY_LEN]) {
 // Each use's own name in the derivation. Mail's is in mailseal.c, "SOS v1 mail account key".
 static const char *const use_info[MAILKEY_USES] = {
     [MAILKEY_IRC] = "SOS v1 irc account key",
+    [MAILKEY_SSH_USER] = "SOS v1 ssh user key",
 };
 
 bool mailkey_derive(mailkey_use_t use, uint8_t out[MAIL_KEY_LEN]) {

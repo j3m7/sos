@@ -34,6 +34,7 @@ const char *mailkey_open(const mail_account_t *a, char *out, size_t cap);
 // under it would not open.
 typedef enum {
     MAILKEY_IRC,                        // the IRC account's password (irc/irc_store.c)
+    MAILKEY_SSH_USER,                   // the users' own SSH keys (ssh/sshc_keybase.c)
     MAILKEY_USES
 } mailkey_use_t;
 

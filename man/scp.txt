@@ -1,0 +1,36 @@
+NAME
+    scp - copy files to and from another machine over SSH
+
+SYNOPSIS
+    scp [-f] [-P <port>] <file>... [<user>@]<host>:[<path>]
+    scp [-f] [-P <port>] [<user>@]<host>:<file>... <path>
+
+DESCRIPTION
+    Copies files from the card to another machine, or from there to the card.
+    The side with a ':' is the other machine. Its paths start at the login's
+    own directory unless they begin with '/'. If the target is a directory,
+    each file keeps its name in it; more than one file needs a directory.
+
+        scp notes.txt photo.jpg julia@nas.example.org:backup
+        scp julia@nas.example.org:/etc/motd .
+
+    Logging in, and the first connection to a host, are as for 'ssh'.
+
+    A download is written to <file>.part and gets its name when it is
+    complete, so a cut one never looks finished. A file already on the card
+    is only replaced with -f, and never by a download that is shorter than
+    the server said. An upload replaces a file already there, and
+    one that is cut leaves what had arrived.
+
+    If a file fails, that is said and the next one is tried; the command has
+    then failed. Ctrl-C stops it all. A server silent for 60 s is given up.
+
+    It copies files, not directories: pack those with 'tar' first. It uses
+    SFTP, which the other machine must have; OpenSSH and SOS do. The other
+    machine's names are taken as they are: '*' has no meaning there.
+
+    -f          replace files on the card
+    -P <port>   the port, if it isn't 22
+
+SEE ALSO
+    ssh, sftp, ssh-keygen, tar, fetch

@@ -165,7 +165,8 @@ pasted are left out.
 | `health`<br>`health run [<name>]` *(root)*<br>`health full` *(root)* | any (marked forms: root) | self-checks of the board: the latest result of each ([page](../man/health.txt)) |
 | `man led` | — | what the board's LED patterns mean ([page](../man/led.txt)) |
 | `net`<br>`net dns [<address> [<address>] \| auto]` *(root to change)*<br>`net ip [<address>/<prefix> <gateway> \| auto]` *(root to change)* | any (marked forms: root) | Wi-Fi link state, address, DNS and ARP counters ([page](../man/net.txt)) |
-| `ssh` | any | the SSH server: host key, sessions and refused connections ([page](../man/ssh.txt)) |
+| `ssh`<br>`ssh [-p <port>] [-l <user>] [<user>@]<host> [<command>...]` | any | a shell or a command on another machine; the SSH server's status ([page](../man/ssh.txt)) |
+| `ssh-keygen [-f]`<br>`ssh-keygen -y \| -l`<br>`ssh-keygen -F <host>[:<port>]`<br>`ssh-keygen -R <host>[:<port>]` | any | your key for logging in to other machines, and known hosts ([page](../man/ssh-keygen.txt)) |
 | `attach`<br>`attach d<n>`<br>`attach <n>` | any | get back a shell that an SSH connection left running ([page](../man/attach.txt)) |
 | `dmesg [-f <facility>]` *(root)*<br>`dmesg -w [-f <facility>]` *(root)* | root | the system log kept in memory ([page](../man/dmesg.txt)) |
 | `logger [-p <level>] <message>` | any | add a line to the system log ([page](../man/logger.txt)) |
@@ -227,6 +228,13 @@ pasted are left out.
 | `http get <url>`<br>`http head <url>`<br>`http post <url> <text>` | any | HTTPS requests, for testing the client ([page](../man/http.txt)) |
 | `fetch [-f] [-k] <url> [<file>]`<br>`fetch [-k] <url> - \| <command>` | any | download a file over HTTPS or HTTP ([page](../man/fetch.txt)) |
 | `httpd`<br>`httpd check <url path>`<br>`httpd start \| stop` *(root)*<br>`httpd on \| off` *(root)* | any (marked forms: root) | the web server: files from the card, for browsers ([page](../man/httpd.txt)) |
+
+## Copying over SSH
+
+| Command | Where | What it does |
+|---|---|---|
+| `scp [-f] [-P <port>] <file>... [<user>@]<host>:[<path>]`<br>`scp [-f] [-P <port>] [<user>@]<host>:<file>... <path>` | any | copy files to and from another machine over SSH ([page](../man/scp.txt)) |
+| `sftp [-P <port>] [<user>@]<host>[:<dir>]` | any | look around on another machine and copy files, from a prompt ([page](../man/sftp.txt)) |
 
 ## Mail
 

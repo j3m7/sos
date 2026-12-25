@@ -229,6 +229,10 @@ slot is the limit. The three sectors above them, from `0x810000`, are `update`'s
 reaches the stores fails the build and its outputs are deleted, so nothing too large is left to
 flash. `-DSOS_IMAGE_LIMIT=<bytes>` sets a smaller limit, to try the check.
 
+On the Pico Plus 2 W the hot code of Lua and of reading files comes first in flash, in two groups in a
+fixed order, so that its speed changes less from build to build: `config/ld/plus2w/`, checked after
+every link ([design/code-placement.md](design/code-placement.md)).
+
 The core 0 stack is placed in the two scratch banks by the linker script overrides in
 `config/ld/` (#787), so the heap runs to the end of main RAM, straight under the stack. MSPLIM
 (`PICO_USE_STACK_GUARDS`) faults an overflow before it reaches the heap. The SDK's own core 1
@@ -251,8 +255,11 @@ top of any of these (lwIP/CYW43 processing, a driver's log line, a nested timer 
 interrupt). A write that finds the SSH output buffer full waits for room, handling the client's
 messages meanwhile, only when the stack left under it holds that work and the interrupts' share
 (`SSH_STACK_*` in `src/ssh/pico-sshd/server.c`). Otherwise its output is dropped, as for a
-client that isn't reading. The `mem` command also shows how deep the last Lua script went into
-core 1's stack.
+client that isn't reading. An `ssh` to another machine goes about 4.2 KB deep, from the summed frames
+of a release build (2026-12-24, not measured on a board): in the exchange of keys, where the ML-KEM
+answer is opened. wolfSSH's largest client frames are on the heap for that
+(`src/ssh/patches/wolfssh-client.patch`). The `mem` command also shows how deep the last Lua script
+went into core 1's stack.
 
 ## What runs together in the heap
 
@@ -265,6 +272,7 @@ data), shared by everything on both cores. These are the figures measured on dev
 |---|---|
 | A fresh boot | 28 KB in use with no SSH session (20 KB of it the ext4 cache, with a card in), about 58 KB with one shell |
 | Each SSH session | a shell about 31 KB idle (92 KB for three); an SFTP session about 35 KB idle, 73 KB while it transfers (dev-2 and dev-3, 2026-12-19). A shell keeps small receive windows (2 TCP segments, a 4 KB SSH window); an SFTP session grows them to 8 segments and 16 KB for its transfers |
+| An `ssh` to another machine | admitted only if 100 KB is free above the 64 KB reserve and 18 KB in one block; one at a time on the board ([ssh-client.md](design/ssh-client.md) §6) |
 | A big `tar x` of a gzipped archive | its job 24 KB, zlib 40 KB, and up to 32 KB of remembered paths (4,096 at 8 bytes, taken only while 64 KB stays free); on a Pico Plus 2 W the job, zlib's 32 KB window and the paths, up to 16,384 in 128 KB, are in PSRAM while it has room (#1171); see [`man tar`](../man/tar.txt), MEMORY |
 | A TLS connection (`http`, `fetch`, Lua `sos.http`, mail, time sync) | admitted only if 64 KB is free (plus 64 KB for each handshake still under way; 32 KB for plain http), and if its receive buffer and wolfSSL's 18 KB record buffer fit together in the largest free block: 29.4 KB for most connections, 40.8 KB for an https `fetch` ([tls.md](tls.md)) |
 | `mail sync` | its own check: the sync's work state (13 KB), the larger of the folder list and the folders' block, which follow one another (#1374), 64 KB for its TLS connection and 32 KB kept free. That is 142 KB for an account that keeps up to about 600 messages per folder (the default is 500) and 203 KB for one that keeps 2,000, and on a Pico 2 W up to about 30 KB more for what the file system may still take while the sync writes (#1372), so about 170 and 230 KB there. The largest of its blocks must also fit in one free piece (#1369): 30 KB, 94 KB at a cap of 2,000. On a Pico Plus 2 W its blocks go to PSRAM while it has room, and the check asks SRAM for the connection and the 32 KB, 96 KB at any cap, and the file system's small blocks ([psram.md](design/psram.md) §5, #1161, #1166) |
