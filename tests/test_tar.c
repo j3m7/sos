@@ -2940,7 +2940,9 @@ TEST(xf_remembers_what_mem_limit_tar_sets) {
     CHECK_NOT("tar: d/f4098.txt");                                          // remembered: replaced
     CHECK_HAS("4103 files, 1 directories, 0 skipped: ");
     CHECK(card_text("/out/d/F4000.TXT", "x"));
-    CHECK(files_most >= job + 9 * hash_block());                             // a ninth block
+    // A ninth block. At least its 4096 bytes each: what hash_block() finds is a little more, and
+    // not the same each time under glibc's malloc (it may get a freed chunk not worth splitting).
+    CHECK(files_most >= job + 9 * 4096);
     CHECK(files_most <= job + 9 * hash_block() + 512);
     check_released();
 
