@@ -3072,3 +3072,18 @@ to the device for reads as for writes. SOS writes no holes, but a card written e
 them: `tests/test_ext4_checks.c` reads files that e2fsprogs laid out with holes, blocks out
 of the file's order and a range never written, from every block's start and from inside it,
 against what debugfs dumps.
+
+On a board the gain is smaller than the counts, since most of a read's time is the bytes
+coming over the bus and not the command. A Lua script reading the same 1.38 MB file through
+`io.open` on a Pico Plus 2 W (36 MHz SPI, one board and card, two rounds each, images built
+the same way), in seconds:
+
+| Read | Before | With the change |
+|---|---|---|
+| 4096-byte pieces from byte 0 | 2.03, 1.94 | 2.00, 2.01 |
+| 4096-byte pieces from byte 512 | 2.24, 2.21 | 1.98, 1.98 |
+| 4096-byte pieces from byte 100 | 2.51, 2.55 | 2.20, 2.17 |
+| 16 KB pieces from byte 512 | 2.09, 2.10 | 1.88, 1.91 |
+| 64 KB pieces from byte 52 | 2.37, 2.29 | 1.94, 1.94 |
+
+So a tenth to a sixth less for reads off the blocks' edges, and nothing for those on them.
