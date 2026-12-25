@@ -59,8 +59,8 @@ apart without groups and 4 % with a first version of these. The float loop is 2 
 The groups narrow the spread but don't end it: in two later images with the same groups at the same
 addresses, `gmatch` took 0.21 and 0.24 s, the string script 1.00 and 0.92 s. Small file requests from
 a script (`sos.exists`) weren't measured for the list, and code they use lies outside the groups.
-So they still depend on the order of the rest: a change that moved ext4 outside the groups by 1,952
-bytes made them 3 to 4 % slower, and with ext4 put back in its old places in the cache, by padding,
+So they still depend on the order of the rest: moving core 1's shared code to `script_core1.c`
+(micropython.md §3.1) moved ext4 outside the groups by 1,952 bytes and made them 3 to 4 % slower, and with ext4 put back in its old places in the cache, by padding,
 the same change cost nothing. Medians on one file of one byte: `sos.exists` 1.66 ms before, 1.71 ms
 after, 1.64 ms with the padding; `sos.read` 4.54, 4.73 and 4.52 ms.
 

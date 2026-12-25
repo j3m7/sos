@@ -68,6 +68,8 @@ bool script_path_fits(const char *p);
 // --- files ----------------------------------------------------------------------------------------------
 
 // The piece of a file at `offset`; *len 0: the end. A whole read compares nothing between its pieces.
+// To start at an offset, use script_read_marked() with SCRIPT_MARK_FRESH: this may answer with an end from
+// before something was added.
 script_result_t script_read(const char *path, uint32_t offset, const uint8_t **data, uint32_t *len);
 // The next piece of a script's own file, opened to run: core 0 tests its starter's rights at every open,
 // and each piece carries the mark of the one before (*mark: kept by the caller between them), so a file

@@ -82,8 +82,9 @@ no language, renamed; (2) core 0's side (`lua_host.c` and the shared part of `lu
 
 ### 3.1 Core 1's side: the interface (step 3)
 
-(Built, 2026-12-24, as described here. Times on dev-3 before and after are in code-placement.md §2: small
-file requests changed by 3 to 4 % with the order of the code in flash, not with the move.)
+(Built, 2026-12-24, as described here. On dev-3, before and after: a short `print` 75 and 52 µs, `sos.time()`
+0.30 and 0.29 ms, reading 256 KB 328 and 332 ms. Small file requests came out 3 to 4 % slower, from the
+order of the code in flash and not from the move: code-placement.md §2.)
 
 Two new files, `src/script/script_core1.[ch]`, hold everything on core 1 that is a rule of SOS and not
 of a language. **The test of the split: no file of a language names `script_req`**, nor writes
