@@ -20,6 +20,9 @@ void wdog_rearm(void);
 // Reload the watchdog counter.
 void wdog_feed(void);
 
+// How long ago that was, in ms. For core 0.
+uint32_t wdog_unfed_ms(void);
+
 // True if the last reset was a watchdog timeout (not a `reboot` command or power-on).
 bool wdog_caused_reset(void);
 

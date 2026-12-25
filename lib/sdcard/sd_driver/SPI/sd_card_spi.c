@@ -412,20 +412,68 @@ void sd_wait_raise(uint32_t ms) {
 }
 void sd_wait_progress(void) { budget.since = millis(); }
 bool sd_wait_spent(void) { return budget.spent; }
-static void wait_done(uint32_t start, bool ok) {
-    if (ok || !budget.ms) return;
-    if (budget.cut) budget.spent = true;
-    const uint32_t waited = millis() - start;
-    budget.left -= waited < budget.left ? waited : budget.left;
+// The same for one turn of the caller's loop, when no budget is set: sd_wait_turn().
+static struct { uint32_t ms, failed, unfed; } turn;  // unfed: as last seen
+// What a card that works may take, by the SD specification (Physical Layer, "Read, Write and Erase
+// Timeout Conditions", the high capacity cards' fixed times): 100 ms to the first byte of a read,
+// 500 ms busy after a write (SDXC; 250 ms for SDHC). A wait after a failed one gets at least this.
+#define SD_WAIT_DATA_MS 100u
+#define SD_WAIT_BUSY_MS 500u
+// The last part of the turn's time is kept for waits of those lengths.
+#define SD_WAIT_KEPT_MS 1000u
+uint32_t sd_wait_unfed_hook(void) __attribute__((weak));
+
+void sd_wait_turn(uint32_t ms) {
+    turn.ms = ms;
+    turn.failed = turn.unfed = 0;
 }
-// `timeout`, or what is left of the write's allowance or of the budget.
-static uint32_t wait_limit(uint32_t timeout) {
+// A turn may be long and feed the watchdog itself: what failed before a feed no longer counts.
+static uint32_t turn_unfed(void) {
+    const uint32_t unfed = turn.ms && sd_wait_unfed_hook ? sd_wait_unfed_hook() : SD_WAIT_NO_LIMIT;
+    if (SD_WAIT_NO_LIMIT == unfed) return unfed;
+    if (unfed < turn.unfed) turn.failed = 0;
+    turn.unfed = unfed;
+    return unfed;
+}
+uint32_t sd_wait_turn_failed(void) {
+    return SD_WAIT_NO_LIMIT == turn_unfed() ? 0 : turn.failed;
+}
+static uint32_t turn_limit(uint32_t timeout, uint32_t least) {
+    const uint32_t unfed = turn_unfed();
+    if (SD_WAIT_NO_LIMIT == unfed) return timeout;
+    uint32_t most = unfed < turn.ms ? turn.ms - unfed : 0;
+    if (!turn.failed) {  // none has failed: a card that is only slow isn't given up
+        if (most < least) most = least;
+    } else if (most > SD_WAIT_KEPT_MS + least) {
+        most -= SD_WAIT_KEPT_MS;
+    } else if (most > least) {
+        most = least;
+    }
+    return timeout < most ? timeout : most;
+}
+
+// A wait that ended badly, begun at `start`.
+static void wait_failed(uint32_t start) {
+    const uint32_t waited = millis() - start;
+    if (budget.ms) budget.left -= waited < budget.left ? waited : budget.left;
+    if (SD_WAIT_NO_LIMIT != turn_unfed()) turn.failed += waited;
+}
+static void wait_done(uint32_t start, bool ok) {
+    if (ok) return;
+    if (budget.ms && budget.cut) budget.spent = true;
+    wait_failed(start);
+}
+// `timeout`, or what is left of the write's allowance, of the budget or of the turn. `least`: what
+// a card that works may need for this wait.
+static uint32_t wait_limit(uint32_t timeout, uint32_t least) {
     if (budget.ms) {
         const uint32_t gone = millis() - budget.since;
         const uint32_t still = gone < budget.ms ? budget.ms - gone : 0;
         const uint32_t most = still < budget.left ? still : budget.left;
         budget.cut = timeout > most;
         if (budget.cut) timeout = most;
+    } else {
+        timeout = turn_limit(timeout, least);
     }
     if (!write_time.failing) return timeout;
     const uint32_t left = write_left();
@@ -444,7 +492,7 @@ static uint32_t wait_limit(uint32_t timeout) {
  */
 static bool sd_wait_ready(sd_card_t *sd_card_p, uint32_t timeout) {
     char resp;
-    timeout = wait_limit(timeout);  // Changed by SOS
+    timeout = wait_limit(timeout, SD_WAIT_BUSY_MS);  // Changed by SOS
 
     // Keep sending dummy clocks with DI held high until the card releases the
     // DO line
@@ -822,27 +870,33 @@ uint32_t sd_spi_sectors(sd_card_t *sd_card_p) {
  * @param sd_card_p A pointer to the sd_card_t structure for the card.
  * @param token The token to be sent once the card is ready.
  *
- * @return True if the card became ready and the token was sent, false otherwise.
+ * @return SD_BLOCK_DEVICE_ERROR_NONE when the token came; _READ when the card sent a data error
+ *         token in its place; _NO_RESPONSE when neither came in time. (Changed by SOS)
  *
  * @details The function waits until the card is ready and then sends the given
  *          token. If the card doesn't become ready within the timeout period,
  *          the function returns false.
  */
-static bool sd_wait_token(sd_card_t *sd_card_p, uint8_t token) {
+static block_dev_err_t sd_wait_token(sd_card_t *sd_card_p, uint8_t token) {
     //TRACE_PRINTF("%s(0x%02x)\n", __FUNCTION__, token);
 
     uint32_t start = millis();
-    const uint32_t timeout = wait_limit(sd_timeouts.sd_command);  // Changed by SOS
+    // Changed by SOS (lib/sdcard/SOS-CHANGES.md): the limit, and the data error token (0000xxxx,
+    // one of the bits set), after which no data comes. (0x00 is a card that holds DO low.)
+    const uint32_t timeout = wait_limit(sd_timeouts.sd_command, SD_WAIT_DATA_MS);
+    block_dev_err_t status = SD_BLOCK_DEVICE_ERROR_NO_RESPONSE;
     do {
-        if (token == sd_spi_read(sd_card_p)) {
-            wait_done(start, true);  // Changed by SOS
-            return true;
-        }
-    } while (millis() - start < timeout);
-    wait_done(start, false);  // Changed by SOS
+        const uint8_t got = sd_spi_read(sd_card_p);
+        if (token == got) return SD_BLOCK_DEVICE_ERROR_NONE;
+        if (got && !(got & 0xF0)) status = SD_BLOCK_DEVICE_ERROR_READ;
+    } while (SD_BLOCK_DEVICE_ERROR_NO_RESPONSE == status && millis() - start < timeout);
+    if (SD_BLOCK_DEVICE_ERROR_READ == status)
+        wait_failed(start);  // the card's own answer: no budget cut it short
+    else
+        wait_done(start, false);
 
-    DBG_PRINTF("sd_wait_token: timeout\n");
-    return false;
+    DBG_PRINTF("sd_wait_token: no data\n");
+    return status;
 }
 
 static bool chk_crc16(uint8_t *buffer, size_t length, uint16_t crc) {
@@ -888,9 +942,10 @@ static block_dev_err_t read_bytes(sd_card_t *sd_card_p, uint8_t *buffer, uint32_
     uint16_t crc;
 
     // read until start byte (0xFE)
-    if (false == sd_wait_token(sd_card_p, SPI_START_BLOCK)) {
+    const block_dev_err_t got = sd_wait_token(sd_card_p, SPI_START_BLOCK);  // Changed by SOS
+    if (SD_BLOCK_DEVICE_ERROR_NONE != got) {
         DBG_PRINTF("%s:%d Read timeout\n", __func__, __LINE__);
-        return SD_BLOCK_DEVICE_ERROR_NO_RESPONSE;
+        return got;
     }
     bool ok = sd_spi_transfer(sd_card_p, NULL, buffer, length);
     if (!ok) return SD_BLOCK_DEVICE_ERROR_NO_RESPONSE;
@@ -960,9 +1015,10 @@ static block_dev_err_t in_sd_read_blocks(sd_card_t *sd_card_p, uint8_t *buffer,
     // receive the data : one block at a time
     while (blk_cnt) {
         // read until start byte (0xFE)
-        if (!sd_wait_token(sd_card_p, SPI_START_BLOCK)) {
+        status = sd_wait_token(sd_card_p, SPI_START_BLOCK);  // Changed by SOS
+        if (SD_BLOCK_DEVICE_ERROR_NONE != status) {
             DBG_PRINTF("%s:%d Read timeout\n", __func__, __LINE__);
-            return SD_BLOCK_DEVICE_ERROR_NO_RESPONSE;
+            return status;
         }
         // read data
         sd_spi_transfer_start(sd_card_p, NULL, buffer, sd_block_size);
@@ -2008,7 +2064,7 @@ static block_dev_err_t sd_init_medium(sd_card_t *sd_card_p) {
      * The host repeatedly issues ACMD41 until this bit is set to "0".
      */
     uint32_t start = millis();
-    const uint32_t timeout = wait_limit(sd_timeouts.sd_command);  // Changed by SOS
+    const uint32_t timeout = wait_limit(sd_timeouts.sd_command, 1000);  // Changed by SOS
     do {
         status = sd_cmd(sd_card_p, ACMD41_SD_SEND_OP_COND, arg, true, &response);
     } while (response & R1_IDLE_STATE && millis() - start < timeout);

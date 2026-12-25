@@ -3737,8 +3737,36 @@ if (TARGET wolfcrypt_host)
         a_short_wait_does_not_cut_an_open_write
         a_short_wait_after_a_write_that_never_ends
         a_short_wait_on_a_card_that_sends_no_data
-        a_short_wait_on_a_card_busy_for_good)
+        a_short_wait_on_a_card_busy_for_good
+        a_pass_of_reads_without_data
+        a_pass_of_reads_without_data_late_in_the_pass
+        a_pass_on_a_card_busy_for_good
+        the_first_bad_read_of_a_pass_has_all_its_tries
+        a_long_command_keeps_its_time
+        core_1_has_no_limit
+        a_long_command_on_a_card_that_stalls
+        a_card_that_says_so_is_not_waited_for
+        a_card_slow_to_say_so
+        a_slow_card_is_not_cut
+        a_bad_place_is_logged_once)
         add_test(NAME sd_mount_${case} COMMAND test_sd_mount ${case})
+    endforeach()
+
+    # A mounted card with one bad block: the log writer over the file layer, lwext4 and the driver
+    # (tests/sd_mount/test_sd_badblock.c).
+    add_executable(test_sd_badblock sd_mount/test_sd_badblock.c ${SOS_ROOT}/src/core/logfile.c
+        ${SOS_ROOT}/src/core/logfile_fat.c ${SOS_ROOT}/src/core/log.c ${SOS_ROOT}/src/core/loopwake.c
+        ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/fs/fs.c ${SOS_ROOT}/src/fs/fs_table.c
+        ${SOS_ROOT}/src/fs/fs_ext4.c ${SD_MOUNT_DRIVER})
+    target_include_directories(test_sd_badblock PRIVATE sd_mount/stubs ${CMAKE_CURRENT_SOURCE_DIR}
+        ${SOS_ROOT}/src)
+    target_include_directories(test_sd_badblock SYSTEM PRIVATE ${SDCARD_DIR}/include
+        ${SDCARD_DIR}/sd_driver ${SDCARD_DIR}/sd_driver/SPI)
+    target_link_libraries(test_sd_badblock PRIVATE sos_ext4_host)
+    target_compile_definitions(test_sd_badblock PRIVATE NDEBUG SOS_WATCHDOG_MS=8000)
+    target_compile_options(test_sd_badblock PRIVATE -funsigned-char -fno-sanitize=shift)
+    foreach(case no_data an_error_at_once busy_for_good)
+        add_test(NAME sd_badblock_${case} COMMAND test_sd_badblock ${case})
     endforeach()
 endif()
 

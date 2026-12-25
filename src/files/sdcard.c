@@ -366,6 +366,33 @@ static bool card_wait_end(shell_t *sh, bool log) {
 // sdcard_short_wait_begin(): over what the SD specification gives a card for a read (100 ms).
 #define CARD_SHORT_WAIT_MS 1000
 
+// Outside a mount: what the waits that fail may take of one main-loop pass, whichever calls they are
+// in, by the watchdog's clock. A sector that can't be read takes 6 s (three tries of 2 s) unless the
+// card says so itself, and one pass may read several. A card that works is never cut: only waits
+// that fail count, and after one the others still get what the SD specification gives a card.
+#define CARD_PASS_MS 7000
+#if defined(SOS_WATCHDOG_MS) && SOS_WATCHDOG_MS
+_Static_assert(CARD_PASS_MS + 1000 <= SOS_WATCHDOG_MS, "a card given up before the watchdog");
+#endif
+// So much of it gone: the pass has met a failing card (sdcard_put_off()).
+#define CARD_PUT_OFF_MS 1000
+
+// The driver's question: core 1, with a card job, isn't under the watchdog.
+uint32_t sd_wait_unfed_hook(void) {
+    return get_core_num() == 0 ? wdog_unfed_ms() : SD_WAIT_NO_LIMIT;
+}
+
+void sdcard_pass_begin(void) {
+    sd_wait_turn(CARD_PASS_MS);
+}
+
+bool sdcard_put_off(void) {
+    if (sd_wait_turn_failed() < CARD_PUT_OFF_MS)
+        return false;
+    loop_wake(WAKE_LOOP);
+    return true;
+}
+
 void sdcard_short_wait_begin(void) {
     // First, with the driver's usual time: a write it left open. The read would stop it, and a stop
     // cut short counts as a write that failed, for a card that was only slow.
@@ -445,6 +472,34 @@ static void note_failure(block_dev_err_t r) {
         card_lost = true;
 }
 
+// A read that failed goes into the log once: the same sectors read again and again (a scheduled
+// task's file, a page asked for each minute) would fill it. Each is counted all the same (`sd info`,
+// failed_reads). Kept for the first READS_SAID places since the last mount that worked; the ones
+// after those are only counted, and one line says so.
+#define READS_SAID 8
+static struct {
+    uint32_t at[READS_SAID];
+    unsigned n;
+    bool more;
+    bool kept;                              // settle_lost()'s line
+} reads_said;
+
+static void say_failed_read(uint32_t sector, uint32_t count, block_dev_err_t r) {
+    for (unsigned i = 0; i < reads_said.n; i++)
+        if (reads_said.at[i] == sector)
+            return;
+    if (reads_said.n < READS_SAID) {
+        reads_said.at[reads_said.n++] = sector;
+        sd_log(SOS_LOG_DAEMON | SOS_LOG_ERR, "sd: reading %lu sectors at %lu failed (%d)%s",
+               (unsigned long)count, (unsigned long)sector, (int)r,
+               r == SD_BLOCK_DEVICE_ERROR_READ ? ": the card can't read them" : "");
+    } else if (!reads_said.more) {
+        reads_said.more = true;
+        sd_log(SOS_LOG_DAEMON | SOS_LOG_ERR, "sd: more reads fail elsewhere on the card: from "
+               "here they are only counted ('sd info')");
+    }
+}
+
 static block_dev_err_t read_blocks_logged(sd_card_t *c, uint8_t *buf, uint32_t sector,
                                           uint32_t count) {
     uint64_t t0 = time_us_64();
@@ -459,9 +514,7 @@ static block_dev_err_t read_blocks_logged(sd_card_t *c, uint8_t *buf, uint32_t s
     } else {
         SDSTAT_COUNT(failed_reads, 1);
         sdstat.last_error = (int)r;
-        sd_log(SOS_LOG_DAEMON | SOS_LOG_ERR,
-               "sd: reading %lu sectors at %lu failed (%d)", (unsigned long)count,
-               (unsigned long)sector, (int)r);
+        say_failed_read(sector, count, r);
         note_failure(r);
     }
     return r;
@@ -1163,7 +1216,13 @@ static void ext4_background(void) {
             // second.
             uint32_t refused = fs_ext4_removal_refused();
             uint64_t wait = (uint64_t)EXT4_STEP_US << (refused < 9 ? refused : 9);
-            next_us = now + (wait < 5000000u ? wait : 5000000u);
+            if (wait > 5000000u)
+                wait = 5000000u;
+            // One that held the loop for long (a card that gives no answer) waits ten times that.
+            uint64_t end = time_us_64();
+            if (refused && end - now >= 1000000u)
+                wait = 10 * (end - now);
+            next_us = end + wait;
             loop_due(next_us);
         }
     }
@@ -1227,6 +1286,8 @@ static bool mount_in_time(shell_t *sh) {
     bool there = erase_stuck || (sdcard_detect_gpio() >= 0 && !detect_says_empty());
     last_mount_no_card = (open == CARD_NONE && !there) ||
                          (m == FS_MOUNT_FAILED && detect_says_empty());
+    if (last_mount_no_card)
+        memset(&reads_said, 0, sizeof(reads_said));     // the next one is told of from the start
     uint32_t ms = (uint32_t)((last_mount_us - t0) / 1000);
     if (m == FS_MOUNT_FAILED && detect_says_empty()) {
         // The switch already said so: no init was tried, so nothing failed (#451).
@@ -1699,8 +1760,10 @@ static void settle_lost(void) {
         return;
     card_sync(&card);
     if (card.sd_test_com(&card)) {
-        sd_log(SOS_LOG_DAEMON | SOS_LOG_NOTICE, "sd: a read or write failed but the card "
-               "answers: kept mounted");
+        if (!reads_said.kept)
+            sd_log(SOS_LOG_DAEMON | SOS_LOG_NOTICE, "sd: a read or write failed but the card "
+                   "answers: kept mounted");
+        reads_said.kept = true;
         return;
     }
     drop_card("the card stopped answering (taken out?)");
@@ -1759,7 +1822,8 @@ void sdcard_poll(void) {
     fs_card_event(FS_CARD_POLL);        // between the card's calls
     ext4_logs();
     settle_lost();
-    ext4_background();
+    if (!sdcard_put_off())
+        ext4_background();
     if (detect_gpio < 0 || checking)
         return;
     uint64_t now = time_us_64();
@@ -1845,6 +1909,7 @@ uint32_t sdcard_generation(void) {
 
 void sdcard_count_mount(void) {
     mount_generation++;
+    memset(&reads_said, 0, sizeof(reads_said));     // it may be another card
 }
 
 // The messages are a stderr's (shell_eprintf()), and a refusal fails the command
