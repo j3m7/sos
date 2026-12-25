@@ -19,6 +19,7 @@
 
 #include "core/core1.h"
 #include "core/core1_statics.h"
+#include "core/core1_user.h"
 #include "lua/lua_fp_pool.h"
 
 // What the library holds at once is bounded: it keeps each size of block it has used for the next
@@ -96,10 +97,15 @@ void *__wrap__realloc_r(struct _reent *r, void *p, size_t n);
 void __wrap__free_r(struct _reent *r, void *p);
 int *__wrap___errno(void);
 
+// A task without privilege can't read the core's number, and only core 1 has such a task.
+static inline bool on_core1(void) {
+    return core1_is_user() || get_core_num() == 1;
+}
+
 // The script's pool when `r` is its state. Core 0's calls carry the global one; they don't look at
 // `fp` at all, which core 1 writes.
 static lua_fp_pool_t *pool_of(const struct _reent *r) {
-    if (get_core_num() != 1)
+    if (!on_core1())
         return NULL;
     lua_fp_t *f = fp;
     return f && r == &f->reent ? &f->pool : NULL;
@@ -146,7 +152,7 @@ void __wrap__free_r(struct _reent *r, void *b) {
 }
 
 int *__wrap___errno(void) {
-    if (get_core_num() != 1)
+    if (!on_core1())
         return __real___errno();
     lua_fp_t *f = fp;
     if (f)

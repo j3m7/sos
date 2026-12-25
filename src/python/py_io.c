@@ -279,7 +279,7 @@ static mp_obj_t time_mktime(mp_obj_t tuple) {
 static MP_DEFINE_CONST_FUN_OBJ_1(time_mktime_obj, time_mktime);
 
 static mp_obj_t wait(uint64_t us) {
-    script_wait_until(time_us_64() + us);
+    script_wait_until(script_now_us() + us);
     py_enter_hook();
     return mp_const_none;
 }
@@ -307,9 +307,9 @@ static mp_obj_t time_sleep_us(mp_obj_t o) { return wait(whole(o, 1)); }
 static MP_DEFINE_CONST_FUN_OBJ_1(time_sleep_us_obj, time_sleep_us);
 
 static mp_obj_t ticks(uint64_t t) { return mp_obj_new_int_from_uint((mp_uint_t)(t % TICKS_PERIOD)); }
-static mp_obj_t time_ticks_ms(void) { return ticks(time_us_64() / 1000); }
+static mp_obj_t time_ticks_ms(void) { return ticks(script_now_us() / 1000); }
 static MP_DEFINE_CONST_FUN_OBJ_0(time_ticks_ms_obj, time_ticks_ms);
-static mp_obj_t time_ticks_us(void) { return ticks(time_us_64()); }
+static mp_obj_t time_ticks_us(void) { return ticks(script_now_us()); }
 static MP_DEFINE_CONST_FUN_OBJ_0(time_ticks_us_obj, time_ticks_us);
 
 static mp_obj_t time_ticks_diff(mp_obj_t end, mp_obj_t start) {

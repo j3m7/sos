@@ -89,7 +89,7 @@ static void box_entry(void *arg) {
     frame[7] = 1u << 24;                // Thumb
     b->regs = (box_regs_t){.psp = (uint32_t)(uintptr_t)frame, .exc_return = BOX_EXC_BASIC,
                            .psplim = b->mem.data.end - STACK};
-    box_switch_init();
+    box_switch_init(false);
     __dsb();
     __isb();                            // the code was written as data
     t = time_us_64();

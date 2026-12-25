@@ -123,6 +123,10 @@ script_result_t script_wait_until(uint64_t until) {
     return core1_wait_until(until) ? SCRIPT_OK : SCRIPT_STOPPED;
 }
 
+uint64_t script_now_us(void) {
+    return core1_now_us();
+}
+
 // --- paths -------------------------------------------------------------------------------------------------
 
 // What goes before `p`: nothing for an absolute path, else the working directory and a separator ("/"

@@ -37,7 +37,7 @@ static py_stop_t poll(void *ctx) {
     core1_pulse.beats++;
     if (!core1_stop_asked())
         return PY_GO;
-    uint64_t now = time_us_64();
+    uint64_t now = script_now_us();
     if (!stop_seen_us)
         stop_seen_us = now;
     return now - stop_seen_us >= PY_ABORT_US ? PY_ABORT : PY_INTERRUPT;
@@ -108,14 +108,14 @@ static uint32_t seed(void *ctx) {
     (void)ctx;
     uint32_t n = 0;
     if (script_random(&n, sizeof(n)) != SCRIPT_OK)
-        n = (uint32_t)time_us_64();
+        n = (uint32_t)script_now_us();
     return n;
 }
 
 static void py_entry(void *arg) {
     (void)arg;
     static const py_ops_t ops = {write_text, poll, read_file, stat_file, seed, NULL};
-    uint64_t t0 = time_us_64();
+    uint64_t t0 = script_now_us();
     script_job_begin();
     if (script_job.home[0])
         snprintf(home_lib, sizeof(home_lib), "%s/lib", script_job.home);
@@ -139,7 +139,7 @@ static void py_entry(void *arg) {
         if (text[report_len - 1] == '\n')
             text[report_len - 1] = '\0';
     }
-    script_job_end(r == PY_DONE, (uint32_t)used, (uint32_t)((time_us_64() - t0) / 1000));
+    script_job_end(r == PY_DONE, (uint32_t)used, (uint32_t)((script_now_us() - t0) / 1000));
 }
 
 // What the `core1` health check calls the task: `python -e`, or the script's file.

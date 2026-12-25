@@ -15,6 +15,7 @@
 #include "pico/platform.h"
 
 #include "core/core1_statics.h"
+#include "core/core1_user.h"
 #include "core/stackguard.h"
 
 // The record: watchdog scratch registers 0-3 (the SDK uses 4-7 for reboots).
@@ -187,10 +188,14 @@ const char *fault_panic_text(const fault_info_t *f) {
 static void __attribute__((noinline, no_stack_protector)) trap_if_contained(uint32_t kind,
                                                                              uint32_t at,
                                                                              uint32_t arg) {
-    uint32_t ipsr;
-    __asm volatile("mrs %0, ipsr" : "=r"(ipsr));
-    if (get_core_num() != 1 || !mpu_on() || task_program || ipsr)
-        return;
+    // A task's own code without privilege (core/core1_user.h) is contained, and can ask for none of
+    // the rest: the core's number, the MPU and this file's statics are closed to it.
+    if (!core1_is_user()) {
+        uint32_t ipsr;
+        __asm volatile("mrs %0, ipsr" : "=r"(ipsr));
+        if (get_core_num() != 1 || !mpu_on() || task_program || ipsr)
+            return;
+    }
     trap.at = at;
     trap.arg = arg;
     trap.kind = kind;

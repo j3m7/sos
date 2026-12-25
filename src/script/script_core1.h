@@ -55,6 +55,9 @@ void script_print(const char *s, size_t len);
 // Sleep until the clock says `until`: SCRIPT_STOPPED once a stop is asked before that. (Not looked at when
 // the time has come: a caller that cares asks again.)
 script_result_t script_wait_until(uint64_t until);
+// The clock, in microseconds since the start: what a script's code reads in place of time_us_64(),
+// which needs the timer and so privilege (core/core1_wait.h).
+uint64_t script_now_us(void);
 
 // --- paths ----------------------------------------------------------------------------------------------
 

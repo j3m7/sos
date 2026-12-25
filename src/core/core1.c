@@ -10,6 +10,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "hardware/regs/addressmap.h"
 #include "hardware/sync.h"
 #include "pico/flash.h"
 #include "pico/multicore.h"
@@ -21,6 +22,7 @@
 #include "core/core1_statics.h"
 #include "core/core1_stoprule.h"
 #include "core/core1_tick.h"
+#include "core/core1_user.h"
 #include "core/fault.h"
 #include "core/heap.h"
 #include "core/heaptag.h"
@@ -48,14 +50,27 @@ CORE1_READS static core1_mem_t memory;  // the task's, from core1_memory_take() 
 // --- core 1's stack ---------------------------------------------------------------------------
 
 #define STACK_PATTERN 0x5a5aa5a5u
+// With the part above the task's that stays privileged when a task runs without privilege
+// (core/core1_user.h); a task with privilege has all of it.
+#define STACK_ALL (CORE1_STACK + CORE1_STACK_PRIV)
 
-static uint32_t *stack;                 // CORE1_STACK bytes from the heap; grows down to here,
+static uint32_t *stack;                 // STACK_ALL bytes from the heap; grows down to here,
                                         // a boundary an MPU region can have
 static void *stack_raw;                 // as the heap gave it
 static size_t last_peak;                // the last task's, kept while the stack is given back
 static const char *peak_kind;           // whose it is
 static bool launched;                   // core 1 runs on it (not when only taken)
 static bool painted;                    // a task was handed to core 1 on this stack (painted)
+#ifdef CORE1_USER
+static bool task_user;                  // the task's entry runs without privilege; core 0's, set at its start
+#else
+#define task_user false
+#endif
+
+// What the task's own code has of the stack, from `stack` up.
+static size_t task_stack(void) {
+    return task_user ? CORE1_STACK : STACK_ALL;
+}
 
 // Fill the unused part of the stack with a pattern, so core1_stack_peak() can see how deep the
 // task goes. Leaves a margin below the current frame for this function and interrupts.
@@ -69,7 +84,7 @@ static void __attribute__((noinline)) stack_paint(void) {
 size_t core1_stack_peak(void) {
     if (!stack || !painted)
         return last_peak;
-    const uint32_t *p = stack, *top = stack + CORE1_STACK / 4;
+    const uint32_t *p = stack, *top = stack + task_stack() / 4;
     while (p < top && *p == STACK_PATTERN)
         p++;
     size_t used = (size_t)((uintptr_t)top - (uintptr_t)p);
@@ -101,6 +116,13 @@ static void core1_main(void) {
 #ifdef CORE1_MPU
         if (kind->boxed)
             core1_mpu_on(&regions);
+#endif
+#ifdef CORE1_USER
+        if (task_user) {
+            uint32_t low = (uint32_t)(uintptr_t)stack;
+            core1_user_run(kind->entry, task_arg, (core1_span_t){low, low + CORE1_STACK},
+                           (core1_span_t){low + CORE1_STACK, low + STACK_ALL}, &memory);
+        } else
 #endif
         kind->entry(task_arg);
 #ifdef CORE1_MPU
@@ -144,7 +166,7 @@ static void park(void) {
 bool core1_stack_take(void) {
     if (!stack) {
         // Leaves HEAP_RESERVE (#710).
-        stack_raw = heap_alloc_reserved(HEAP_CORE1, core1_mem_piece(CORE1_STACK));
+        stack_raw = heap_alloc_reserved(HEAP_CORE1, core1_mem_piece(STACK_ALL));
         stack = (uint32_t *)(((uintptr_t)stack_raw + CORE1_MEM_ALIGN - 1) &
                              ~(uintptr_t)(CORE1_MEM_ALIGN - 1));
     }
@@ -154,7 +176,15 @@ bool core1_stack_take(void) {
 const core1_mem_t *core1_memory_take(const core1_mem_want_t *want) {
     if (core1_task.state != CORE1_IDLE || memory.block)
         return NULL;
-    return core1_mem_take(want, &memory) ? &memory : NULL;
+    if (!core1_mem_take(want, &memory))
+        return NULL;
+#ifdef CORE1_USER
+    // What the heap's last user left there: a task without privilege could read it. Before the client
+    // lays the block out. (The arena is core 1's to clear: core1_user_run().)
+    if (core1_user_on())
+        memset(memory.block, 0, memory.block_len);
+#endif
+    return &memory;
 }
 
 void core1_memory_give(void) {
@@ -174,7 +204,7 @@ bool core1_owns(const void *ptr, size_t len) {
     uintptr_t p = (uintptr_t)ptr;
     if (!len)
         return true;
-    if (within(p, len, (uintptr_t)stack, stack ? CORE1_STACK : 0) ||
+    if (within(p, len, (uintptr_t)stack, stack ? task_stack() : 0) ||
         within(p, len, (uintptr_t)memory.block, memory.block ? memory.block_len : 0))
         return true;
     if (memory.arena)
@@ -210,7 +240,7 @@ const char *core1_ready(const core1_kind_t *k) {
         return "no memory for core 1's stack";
     if (!launched) {
         launched = true;
-        multicore_launch_core1_with_stack(core1_main, stack, CORE1_STACK);
+        multicore_launch_core1_with_stack(core1_main, stack, STACK_ALL);
         // A flash op before core 1 has run flash_safe_execute_core_init() is refused
         // (PICO_ERROR_NOT_PERMITTED): wait for it.
         uint64_t until = time_us_64() + LAUNCH_WAIT_US;
@@ -225,18 +255,49 @@ const char *core1_ready(const core1_kind_t *k) {
     return NULL;
 }
 
+#ifdef CORE1_USER
+// The table of a task without privilege (docs/design/script-box.md §3): the image, what a task reads
+// in RAM, the statics core 1 writes, and its own stack part, block and arena.
+static bool user_plan(void) {
+    extern char __flash_binary_end;
+    uint32_t low = (uint32_t)(uintptr_t)stack;
+    core1_user_mem_t m = {
+        .image = {XIP_BASE, ((uint32_t)(uintptr_t)&__flash_binary_end + CORE1_REGION_STEP - 1) &
+                            ~(CORE1_REGION_STEP - 1)},
+        .reads = {(uint32_t)(uintptr_t)__core1_reads_start, (uint32_t)(uintptr_t)__core1_reads_end},
+        .statics = {(uint32_t)(uintptr_t)__core1_statics_start, (uint32_t)(uintptr_t)__core1_statics_end},
+        .stack = {low, low + CORE1_STACK},
+        .block = {(uint32_t)(uintptr_t)memory.block, (uint32_t)(uintptr_t)memory.block + (uint32_t)memory.block_len},
+        .priv = {(uint32_t)(uintptr_t)__core1_priv_start, (uint32_t)(uintptr_t)__core1_statics_start},
+        .stack_priv = {low + CORE1_STACK, low + STACK_ALL},
+    };
+    if (memory.arena)
+        m.arena = (core1_span_t){(uint32_t)(uintptr_t)memory.arena,
+                                 (uint32_t)(uintptr_t)memory.arena + (uint32_t)memory.arena_len};
+    return stack && core1_user_plan(&regions, &m);
+}
+#else
+#define user_plan() false
+#endif
+
 const char *core1_start(const core1_kind_t *k, void *arg) {
     const char *no = core1_ready(k);
     if (no)
         return no;
+#ifdef CORE1_USER
+    task_user = k->boxed && k->user && !k->plan && core1_user_on();
+    core1_user_forget();
+#endif
 #ifdef CORE1_MPU
-    if (k->boxed && !(k->plan ? k->plan(&regions, &memory)
-                              : core1_mpu_plan(&regions, stack, CORE1_STACK, &memory)))
+    if (k->boxed && !(task_user ? user_plan() : k->plan ? k->plan(&regions, &memory)
+                                              : core1_mpu_plan(&regions, stack, STACK_ALL, &memory)))
         return "its memory can't be protected (a bug)";
-    if (k->plan)                        // where its frames are: a program's stack is in its memory
+    if (task_user)                      // where its frames are: its part of the stack
+        fault_contain(stack, CORE1_STACK, true);
+    else if (k->plan)                   // a program's stack is in its memory
         fault_contain(memory.arena, memory.arena_len, true);
     else if (k->boxed)
-        fault_contain(stack, CORE1_STACK, false);
+        fault_contain(stack, STACK_ALL, false);
     stopping = (core1_stop_t){0};
 #endif
     kind = k;
@@ -257,7 +318,7 @@ void core1_end(void) {
     if (core1_task.state != CORE1_DONE)
         return;
 #ifdef CORE1_MPU
-    if (kind->plan && launched)
+    if ((kind->plan || task_user) && launched)
         hold();                         // nothing the program left pending outlives it
 #endif
     meter_core1_end();
@@ -367,17 +428,40 @@ bool core1_collect_fault(void) {
             "core 1: pc 0x%08lx lr 0x%08lx CFSR 0x%08lx address 0x%08lx; only the task was ended",
             (unsigned long)f.pc, (unsigned long)f.lr, (unsigned long)f.cfsr, (unsigned long)f.addr);
     unsigned long at = f.trap ? f.trap_at : f.pc;
-    if (f.program)
+    if (f.program && kind->plan)
         ;                               // its own mistake, not the firmware's: no warning
     else if (at)
         snprintf(last_fault, sizeof(last_fault), "%.18s faulted at 0x%08lx", name, at);
     else
         snprintf(last_fault, sizeof(last_fault), "%.18s: %.20s", name, fault_what(f.cfsr));
-    faults += !f.program;
+    faults += !(f.program && kind->plan);
     snprintf(why, sizeof(why), "%.32s stopped: %s", name, what);
     cut_off(why);
     return true;
 }
+
+#ifdef CORE1_USER
+// A task without privilege that asked the runner for what it may not: the runner waits for this.
+static bool collect_user(void) {
+    core1_user_end_t e = core1_user_ended();
+    if (!core1_running() || !task_user || e == CORE1_USER_FINE)
+        return false;
+    hold();
+    core1_user_forget();
+    char why[160];
+    log_msg(SOS_LOG_KERN | SOS_LOG_ERR, "core 1: %.32s: %s; only the task was ended", task_label(),
+            core1_user_end_text(e));
+    snprintf(last_fault, sizeof(last_fault), "%.18s: a bad call", task_label());
+    faults++;
+    snprintf(why, sizeof(why), "%.32s stopped: %s", task_label(), core1_user_end_text(e));
+    cut_off(why);
+    return true;
+}
+#else
+static bool collect_user(void) {
+    return false;
+}
+#endif
 
 // A stop the task doesn't act on (core/core1_stoprule.h).
 static void stop_poll(void) {
@@ -415,7 +499,7 @@ bool core1_collect_fault(void) {
 
 void core1_poll(void) {
 #ifdef CORE1_MPU
-    if (!core1_collect_fault())
+    if (!core1_collect_fault() && !collect_user())
         stop_poll();
 #endif
     if (core1_task.state != CORE1_IDLE || !stack)
