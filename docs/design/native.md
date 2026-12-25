@@ -646,7 +646,7 @@ Nothing was reset.
 
 ## 13. A full screen for programs
 
-Status (2026-12-25): a design; no code yet, and the code waits for the user's go. A program reads whole lines and
+Status (2026-12-25): step 1 of §13.6 is written, the calls are not. A program reads whole lines and
 prints text, so an editor, a pager or a game can't be written for it. Scripts have what those need:
 `sos.screen` ([lua.md](../lua.md), "A full screen"). Programs get the same, over the same code on core 0.
 The first program to use it is Tetris, whose rules are written and tested in `sos-native`.
