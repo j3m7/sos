@@ -2,7 +2,8 @@
 // Copyright (C) 2026 Julio Martinez
 //
 // Build a board's saved configuration on the host (see tools/provision.sh): the same record
-// src/core/config.c writes on the device, made with that code, from a provisioning file.
+// format as the device's (src/core/setrecords.c, setrec.c), made with that code, from a provisioning
+// file.
 
 #ifndef SOS_MKCONFIG_H
 #define SOS_MKCONFIG_H
@@ -11,8 +12,13 @@
 #include <stdint.h>
 
 #include "core/config.h"
+#include "core/setrecords.h"
 
-#define MKCONFIG_IMAGE_SIZE (2 * CONFIG_SLOT_SIZE)     // both config slots, as they sit in flash
+// The file for picotool: the six sectors of the settings records (core/setrecords.h), as UF2 blocks
+// of 256 bytes with their addresses, so that one load covers both groups of sectors and leaves what
+// is between them alone.
+#define MKCONFIG_SECTORS  6u
+#define MKCONFIG_UF2_SIZE (MKCONFIG_SECTORS * (SETREC_SECTOR / 256u) * 512u)
 
 #define MKCONFIG_ROOTS_MAX (64 * 1024)      // the largest roots_file: CERTSTORE_FILE_MAX
 
@@ -36,12 +42,17 @@ void mkconfig_set_bundle(const char *path);
 // one).
 void mkconfig_set_dir(const char *dir);
 
-// The flash image for the two config slots: cfg saved in the first, the second erased (0xff), so
-// whatever the board had saved before is gone. False if the record doesn't read back.
-bool mkconfig_image(const sos_config_t *cfg, uint8_t image[MKCONFIG_IMAGE_SIZE]);
+// cfg as an unsealed system record: copy 0's sector. An open board seals it at its first boot. False
+// if it doesn't read back the same.
+bool mkconfig_record(const sos_config_t *cfg, uint8_t sector[SETREC_SECTOR]);
 
-// Writes the image to path, created or replaced with mode 0600 whatever the umask: it holds the
+// The file: that sector where the system record's copy 0 goes in a flash of flash_size bytes, and
+// the five others erased (0xff), so whatever the board had saved is gone, its identity too.
+void mkconfig_uf2(const uint8_t sector[SETREC_SECTOR], uint32_t flash_size,
+                  uint8_t uf2[MKCONFIG_UF2_SIZE]);
+
+// Writes the file to path, created or replaced with mode 0600 whatever the umask: it holds the
 // Wi-Fi and console passwords in the clear. False (errno set) if it can't.
-bool mkconfig_write(const char *path, const uint8_t image[MKCONFIG_IMAGE_SIZE]);
+bool mkconfig_write(const char *path, const uint8_t uf2[MKCONFIG_UF2_SIZE]);
 
 #endif

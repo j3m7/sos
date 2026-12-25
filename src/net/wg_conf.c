@@ -5,24 +5,22 @@
 
 #include <string.h>
 
-#include "core/featrec.h"
 #include "core/keyprov.h"
 
-static bool get_key(const uint8_t *list, size_t len, uint16_t tag, uint8_t out[WG_CONF_KEY]) {
-    size_t n;
-    const uint8_t *v = featrec_get(list, len, tag, &n);
-    if (!v || n != WG_CONF_KEY)
-        return false;
-    memcpy(out, v, WG_CONF_KEY);
-    return true;
+_Static_assert(IDENTITY_WG_KEY == WG_CONF_KEY, "one kind of key");
+
+static bool get_key(const uint8_t from[WG_CONF_KEY], uint8_t out[WG_CONF_KEY]) {
+    uint8_t any = 0;
+    for (unsigned i = 0; i < WG_CONF_KEY; i++)
+        any |= out[i] = from[i];
+    return any != 0;
 }
 
-static unsigned get_number(const uint8_t *list, size_t len, uint16_t tag, size_t size) {
-    size_t n;
-    const uint8_t *v = featrec_get(list, len, tag, &n);
-    if (!v || n != size)
-        return 0;
-    return size == 1 ? v[0] : v[0] | (unsigned)v[1] << 8;
+static void put_key(bool have, const uint8_t from[WG_CONF_KEY], uint8_t out[WG_CONF_KEY]) {
+    if (have)
+        memcpy(out, from, WG_CONF_KEY);
+    else
+        memset(out, 0, WG_CONF_KEY);
 }
 
 static bool address_ok(const uint8_t a[4], unsigned prefix) {
@@ -33,42 +31,34 @@ static bool address_ok(const uint8_t a[4], unsigned prefix) {
     return (ip & hosts) != 0 && (ip & hosts) != hosts;
 }
 
-void wg_conf_get(const uint8_t *list, size_t len, wg_conf_t *c) {
-    size_t n;
+void wg_conf_get(const settings_identity_t *id, const settings_network_t *net, wg_conf_t *c) {
     memset(c, 0, sizeof(*c));
-    c->have_priv = get_key(list, len, FEATREC_WG_PRIVATE, c->priv);
-    c->have_peer = get_key(list, len, FEATREC_WG_PEER, c->peer_pub);
-    c->have_psk = get_key(list, len, FEATREC_WG_PSK, c->psk);
-    const uint8_t *v = featrec_get(list, len, FEATREC_WG_HOST, &n);
-    if (v && n <= WG_CONF_HOST_MAX) {
-        memcpy(c->host, v, n);
-        if (config_check_ntp_server(c->host))
-            c->host[0] = '\0';
+    c->imported = get_key(net->wg_imported, c->priv);
+    c->have_priv = c->imported || get_key(id->wg_private, c->priv);
+    c->have_peer = get_key(net->wg_peer, c->peer_pub);
+    c->have_psk = get_key(net->wg_psk, c->psk);
+    if (!config_check_ntp_server(net->wg_host))
+        memcpy(c->host, net->wg_host, sizeof(c->host));
+    c->port = net->wg_port;
+    if (address_ok(net->wg_addr, net->wg_prefix)) {
+        memcpy(c->addr, net->wg_addr, 4);
+        c->prefix = net->wg_prefix;
     }
-    c->port = (uint16_t)get_number(list, len, FEATREC_WG_PORT, 2);
-    v = featrec_get(list, len, FEATREC_WG_ADDRESS, &n);
-    unsigned prefix = get_number(list, len, FEATREC_WG_PREFIX, 1);
-    if (v && n == 4 && address_ok(v, prefix)) {
-        memcpy(c->addr, v, 4);
-        c->prefix = (uint8_t)prefix;
-    }
-    c->keepalive_s = (uint16_t)get_number(list, len, FEATREC_WG_KEEPALIVE, 2);
-    c->on = get_number(list, len, FEATREC_WG_FLAGS, 1) & 1;
+    c->keepalive_s = net->wg_keepalive_s;
+    c->on = net->wg_on;
 }
 
-bool wg_conf_put(uint8_t *list, size_t *len, size_t cap, const wg_conf_t *c) {
-    const uint8_t port[2] = {(uint8_t)c->port, (uint8_t)(c->port >> 8)};
-    const uint8_t keepalive[2] = {(uint8_t)c->keepalive_s, (uint8_t)(c->keepalive_s >> 8)};
-    const uint8_t flags = (uint8_t)((get_number(list, *len, FEATREC_WG_FLAGS, 1) & ~1u) | c->on);
-    return featrec_put(list, len, cap, FEATREC_WG_PRIVATE, c->priv, c->have_priv ? WG_CONF_KEY : 0) &&
-           featrec_put(list, len, cap, FEATREC_WG_PEER, c->peer_pub, c->have_peer ? WG_CONF_KEY : 0) &&
-           featrec_put(list, len, cap, FEATREC_WG_PSK, c->psk, c->have_psk ? WG_CONF_KEY : 0) &&
-           featrec_put(list, len, cap, FEATREC_WG_HOST, c->host, strlen(c->host)) &&
-           featrec_put(list, len, cap, FEATREC_WG_PORT, port, sizeof(port)) &&
-           featrec_put(list, len, cap, FEATREC_WG_ADDRESS, c->addr, c->prefix ? 4 : 0) &&
-           featrec_put(list, len, cap, FEATREC_WG_PREFIX, &c->prefix, c->prefix ? 1 : 0) &&
-           featrec_put(list, len, cap, FEATREC_WG_KEEPALIVE, keepalive, sizeof(keepalive)) &&
-           featrec_put(list, len, cap, FEATREC_WG_FLAGS, &flags, 1);
+void wg_conf_put(const wg_conf_t *c, settings_network_t *net) {
+    put_key(c->imported, c->priv, net->wg_imported);
+    put_key(c->have_peer, c->peer_pub, net->wg_peer);
+    put_key(c->have_psk, c->psk, net->wg_psk);
+    memset(net->wg_host, 0, sizeof(net->wg_host));
+    memcpy(net->wg_host, c->host, strlen(c->host));
+    net->wg_port = c->port;
+    memcpy(net->wg_addr, c->addr, 4);
+    net->wg_prefix = c->prefix;
+    net->wg_keepalive_s = c->keepalive_s;
+    net->wg_on = c->on;
 }
 
 bool wg_conf_complete(const wg_conf_t *c) {

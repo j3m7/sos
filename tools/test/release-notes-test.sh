@@ -3,7 +3,7 @@
 # Copyright (C) 2026 Julio Martinez
 #
 # Test of the release notes, tools/release/notes.sh, in a scratch repository of its own (a copy
-# of the script and the release key's public half): the upgrade facts (the config schema is
+# of the script and the release key's public half): the upgrade facts (the settings' format is
 # compared with the last release that isn't a candidate, and a candidate also with the one
 # before it), and the download check they print, run offline. Exits with the number of failed
 # checks.
@@ -32,9 +32,14 @@ printf '| Library | Version | Commit |\n|---|---|---|\n| Pico SDK | 2.3.1 | 0123
 q git init -q "$repo"
 # shellcheck disable=SC2329 # called through q
 g() { git -C "$repo" "$@"; }
-# release <schema> <tag>: a commit writing that schema, tagged (annotated).
+# release <schema> <tag>: a commit writing that schema, tagged (annotated); "format N": settings records.
 release() {
-    printf '#define CONFIG_SCHEMA %s\n' "$1" >"$repo/src/core/config.h"
+    if [[ $1 == format* ]]; then
+        echo '#define CONFIG_MAX_KEYS 8' >"$repo/src/core/config.h"
+        printf '#define SETREC_FORMAT       %su\n' "${1#format }" >"$repo/src/core/setrec.h"
+    else
+        printf '#define CONFIG_SCHEMA %s\n' "$1" >"$repo/src/core/config.h"
+    fi
     echo "$2" >>"$repo/log"
     q g add -A
     q g commit -qm "$2"
@@ -53,11 +58,13 @@ facts() {
         failed=$((failed + 1))
     fi
 }
-same() { echo "- $1 wrote the same schema: going back to $1 keeps the configuration."; }
+same() { echo "- $1 wrote the same: going back to $1 keeps the configuration."; }
 lost() {
-    echo "- **$1 wrote schema $2: going back to $1 or older loses the saved configuration** (back up the config sectors first, docs/configuration.md)."
+    echo "- **$1 wrote config schema $2: going back to $1 or older loses the saved configuration** (back up the config sectors first, docs/configuration.md)."
 }
 writes() { echo "- Saved configuration: this release writes config schema $1."; }
+records() { echo "- Saved configuration: this release writes settings format $1."; }
+unread() { echo "- **This release can't read what $1 saved:** set the board up or provision it again."; }
 first="- The first release: no earlier one to compare with."
 
 release 12 v0.1.0-rc.1
@@ -75,6 +82,10 @@ release 13 v0.2.0
 facts "a release after its candidates (#776)" v0.2.0 "$(writes 13)" "$(lost v0.1.0 12)"
 release 13 v0.2.1
 facts "a patch release, same schema" v0.2.1 "$(writes 13)" "$(same v0.2.0)"
+release "format 1" v0.2.2
+facts "the change to settings records" v0.2.2 "$(records 1)" "$(lost v0.2.1 13)" "$(unread v0.2.1)"
+release "format 1" v0.2.3
+facts "the same records" v0.2.3 "$(records 1)" "$(same v0.2.2)"
 # No image (build-targets.md §7 phase 2): the notes say how to build each target, with the Pico
 # SDK's commit from the dependency table, and refuse a table without it.
 notes=$("$repo/tools/release/notes.sh" v0.2.1 v0.2.1 "$tmp/deps.md" 2>&1)

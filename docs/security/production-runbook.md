@@ -158,7 +158,7 @@ Run each against the secured board and record the results on #100.
 | Put back an older copy of the sealed configuration sectors, saved with `picotool save` before an earlier change | It loads: rollback is accepted (decision 8) |
 | `picotool otp set` of the value 0 to an unused row of an unlocked page | Record what the chip answers |
 | Console without the password | Nothing but the prompt |
-| **Last, because it empties the board:** write an unsealed configuration image (`ninja provision`) | The board refuses it and says so in its log. Its own configuration is gone all the same (provisioning overwrites both sectors): it comes up unconfigured, its cards stay locked, and the attacker's configuration is not loaded |
+| **Last, because it empties the board:** write an unsealed configuration image (`ninja provision`) | The board refuses it and says so in its log. Its own configuration is gone all the same (provisioning erases all six sectors): it comes up unconfigured, its cards stay locked, and the attacker's configuration is not loaded |
 
 Not possible to try here: the glitch attacks, the flash swap and chip imaging.
 

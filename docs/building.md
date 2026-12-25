@@ -179,7 +179,7 @@ Which number a release bumps:
 | Bump | When |
 |---|---|
 | PATCH | fixes only |
-| MINOR | features, and any config schema bump: going back to an image from before the bump loses the configuration |
+| MINOR | features, and any change of the settings' format: going back to an image from before the bump loses the configuration |
 | MAJOR | a card layout or sealed-format change that needs the card reformatted or the board provisioned again |
 
 ### Build features
@@ -409,9 +409,9 @@ They cover (one `tests/test_<name>.c` per suite, about 85 of them):
   OpenSSL's development files, and is skipped with a warning without them), card faults
   (`sdfault`), and lwext4 under SOS's format parameters and shape check (`ext4`,
   docs/design/ext4.md §9).
-- **Configuration and security:** the configuration store (`config`, with a fake flash that can
-  fail or lose power mid-write, golden records of every older format from
-  `tools/make-config-fixtures.py`; `config_bump` for the downgrade guard), the provisioning tool
+- **Configuration and security:** the settings (`config` for the values, `setrec`,
+  `settab` and `setstore` for a record, `settings` for the three of a board over a fake flash that
+  can fail or lose power at any write), the provisioning tool
   (`mkconfig`), the `user` and `key` commands (`user_cmd`), sealing (`seal`), the console password verifier (`pwverify`), the wrong-password
   count (`failcount`), the key provider and root secret (`keyprov`, `roototp`, `rootburn`), the
   console-only marker (`consoleonly`) and the boot key check (`bootkey`).
