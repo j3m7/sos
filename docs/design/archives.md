@@ -380,7 +380,9 @@ continues.
 - **`..` anywhere** in the name: refused (`<name>: unsafe path`). Also `.` components are
   dropped and empty components (`a//b`) joined.
 - **At most 32 directories** in the whole path, the target's included: a deeper entry is refused
-  (`<name>: more than 32 directories deep`), and the command fails at its end.
+  (`<name>: more than 32 directories deep`), and the command fails at its end. So a tree walk
+  (`rm -r`, `du`) started at the first directory of an entry's path reaches all of it: the walk
+  enters its start and 127 directories below (`WALK_LEVELS`; extract.c holds the two together).
 - **Never outside the target:** after joining, the path must stay under the target directory.
   With no links on FAT and `..` refused, that holds by construction; the check is still made
   (`path_resolve()` and a prefix compare).
@@ -408,6 +410,11 @@ continues.
   up there, so FatFs's own case folding decides, non-ASCII letters included. Past the limit, or
   short of heap, it says so once and existing files are then only replaced with `-f`. Only the
   entry's own path is checked: `a/x` then `A/y` puts `y` in `a/`.)
+- *Since #1427:* the joined path, target directory included, is at most 511 bytes
+  (`EXTRACT_PATH_LEN`, the file layer's longest), not 255; a longer one is refused (`<name>:
+  name too long`). The archive and the target are typed paths and stay at 255
+  (`EXTRACT_TYPED_LEN`). The job holds the entry's path, a scratch path and the temporary's;
+  none is on the stack. `tar cf` stores up to 510 bytes (§6.7).
 - **Protected paths:** the file layer checks every create against the owners and modes, as whoever
   extracts ([permissions.md](permissions.md)), so `tar` can't do what `cp` couldn't.
 - **The archive itself** is never written over (same path as an entry: refused).
@@ -422,10 +429,44 @@ continues.
   has one or the other whenever the power goes, as for the other commands (`files_install_part()`,
   which keeps the `.part` when the old file can't be replaced; `tar x` deletes it and skips the
   entry).
+- **A deep file's temporary is in the target directory (#1427).** `partname.h` gives a
+  temporary only where its whole path fits 253 bytes, so that a typed `rm` removes a leftover.
+  A file for which `part_name()` has none (its directory's path leaves no room for one character
+  of its name before `.part`: at about 247 bytes, a few less for a name that starts with a
+  character of several bytes, and a name like `x.part` whose cut form would be itself) is
+  written to `<target>/<cmd>-<8 hex digits>.part` (`far_open()`; the digits from
+  `get_rand_64()`, drawn for each file) and renamed from there to its place: the same card, so
+  the same rename with the same replace rule, the same date set at the close, and the same
+  delete after a stop or a failure. Two things differ. It stays private (0600) for as long as
+  it is in the target directory: there is no `EXTRACT_MODE` pass for it, and the file gets the
+  archive's mode under its own name in the pass of the rename, so a stop, a failure or a power
+  cut between the two leaves a private file in place. And its identity (`fs_id_t`) is taken at
+  the create; the rename, and any delete, is made only while the file under the name still has
+  it, asked in the same pass (nothing else calls the layer between two calls of one pass: core 0
+  alone calls it, a job step at a time). A name that has another file by then, or none, is left
+  as it is and the entry skipped (`<name>: <path> is no longer the file written for it:
+  skipped`). That pass asks the card seven names where the others ask four at most, three of
+  them the temporary's own. One at a time, as there is one open file. The checks are
+  made before anything is created: the target's path must leave room for that name (at most 235
+  bytes for `tar`, 233 for `unzip`; else `<name>: path too long: no room for its temporary
+  (extract into a directory with a shorter path)`), and the create is the layer's test of the
+  target directory (`<name>: can't make its temporary <path>: permission denied`). The entry
+  is skipped and extraction goes on. Messages name this temporary by its whole path. No run
+  looks for leftovers: one from a power cut stays until removed (`rm
+  <target>/tar-<digits>.part`; with a target that needs quotes the line can be two bytes too
+  long to type, and Lua's `sos.remove()` takes it), and is in no later file's way, which draws
+  other digits; the same digits would be `exists (move or remove it)`, as for any `.part`.
 - **No overwrite by default** (differs from Unix tar, which overwrites): an existing file is
   skipped (`<name>: exists`) unless `-f`. An existing directory is fine (merged). A file where a
   directory is needed, or the other way round: refused for that entry.
-- Directories are created as needed, also those implied by a file's path.
+- Directories are created as needed, also those implied by a file's path. The last parent
+  found whole is remembered so that the next file in it asks nothing: since #1427 by its
+  path's length and its 64-bit hash under the run's key (`siphash24`, the key of the hashes of
+  created paths), not its text. Two different directories of one length with one hash (2^-64
+  for a pair) would make the second be taken as there: nothing is made for it, the file's
+  temporary or rename fails with `no such directory`, and the entry is skipped and
+  said, as when someone removed the directory meanwhile (which is how a host test gets
+  there). Nothing is written elsewhere, and no temporary is left.
 - Ctrl-C, a read error or a bad header stops; the current `.part` is deleted, files already
   extracted stay. The summary counts them, with the size written, the time and the rate (#679):
   `<n> files, <n> directories, <n> skipped: <size> [from <archive size>] in <time> (<n> KB/s,
@@ -482,10 +523,18 @@ continues.
   `tar: an entry's date can't be read: such entries get the time of extraction`, and `tf` shows
   `(date unreadable)` in the date's place (#1330). A directory given twice, dated and then
   not, keeps the extraction time too (the later entry decides, as with dates), unless it is
-  past the 16 dated at the end: that one was dated as it was made and keeps that date. Before,
+  one the pool below had no room for: that one was dated as it was made and keeps that date. Before,
   the parser's 0 was used, which FAT can't hold but ext4 shows as 1970. A field that reads as 0
   is the date 0, as an archive made with `tar --mtime=@0` has: kept where the card holds it.
 - Modes, owners and groups are ignored. The FAT read-only attribute isn't set from the mode.
+- *Since #1427:* the directories to date after the last entry are kept in a pool of 4,352 bytes
+  in the job (`EXTRACT_DATES_POOL`, the size sixteen records with a whole path had): for each
+  its date, mode and length (12 bytes) and its path below the target, one after the other. That
+  is 103 directories with paths of 30 bytes, 16 with 260, 8 with the longest. A directory that
+  doesn't fit in what is left is dated as it is made, and the log says so once (`<cmd>: more
+  directories than it keeps dates for: the rest may not keep the archive's dates or modes`); a
+  shorter one after it may still fit.
+  At the end each path is put together again from the target and the pool.
 
 ### 6.6 Listing (`tf`)
 
@@ -527,6 +576,12 @@ continues.
   skipped`): `PATH_LEN` - 2, 254 bytes, so `/` and the name fit extracting into the root (§6.3;
   #557, was `TAR_NAME_MAX` - 2, what the parser reads, so an archive made on the board might
   not restore on it). Extracting with a deeper `-C` leaves less room.
+  *Since #1427* the limit is the entry's whole path on the card, 511 bytes (`ABS_LEN`, equal
+  to `EXTRACT_PATH_LEN`), which holds a stored name to 510; the paths given on the line stay
+  typed ones (255), and the walk keeps its 16 levels. The buffer for the entry's path is 512
+  bytes, where it was 1,022. A name over 100 bytes with no ustar split is a pax `path` record,
+  as before; a host test has GNU tar and bsdtar read a tree with a path of 511 bytes, and
+  `tar xf` restore it.
   The pax header itself is named `PaxHeaders/<last component>`.)
 - The end: two zero blocks, then zeros up to GNU tar's 10240-byte record, so a plain archive is
   a whole number of records as GNU writes them (at most 10 KB more; gzip shrinks it to a few

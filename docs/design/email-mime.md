@@ -207,6 +207,9 @@ The render gives it up before the pager opens: the pager reads the view file, no
   save overwrite anything.
 - **A job:** a few KB per step, holding the mail lock; Ctrl-C stops it (the stage is aborted,
   nothing left).
+- **Card writes:** the decoded bytes are gathered and written in whole 4 KB pieces, the rest at
+  the end. They are gathered in the walker's memory, which the copy no longer needs; the job's
+  block is about 10 KB.
 - **Says** where it wrote and the size.
 
 ## 8. Interfaces with the mail code (agreed with Email Support)

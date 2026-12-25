@@ -482,15 +482,23 @@ includes, no SOS warnings).
   over ext4.
 - **`extract.c`:** what an archive's entry becomes on the card, apart from the archive's format, for
   `tar x` and `unzip`. A file's data goes
-  to its `<name>.part`. Each file is renamed into place, over an
-  old one with `FS_RENAME_REPLACE` (`-f`). The joined path is checked again with
+  to its `<name>.part`; with no room for one beside the file within `partname.h`'s 253 bytes
+  (`part_name()` says so: a directory path of about 247 bytes or more), to
+  `<target>/<cmd>-<8 hex digits>.part` (#1427; archives.md §6.4), which stays private there
+  and is renamed only while it is the file the run made (its `fs_id_t`). Each file is renamed into place, over an
+  old one with `FS_RENAME_REPLACE` (`-f`). An entry's path may have 511 bytes
+  (`EXTRACT_PATH_LEN`); the archive's and the target's are typed, 255. The job holds the
+  paths (`dest`, `part`, `work`): none is on the stack, and the last parent found whole is
+  kept as a length and a keyed hash. The joined path is checked again with
   `path_resolve()`, every create is tested by the layer, and the archive itself
   is never a target. The paths this run created are kept as sorted 64-bit hashes, so a file it
   made is replaced without `-f` (a name is its bytes: one differing only in case is another
   file). The card through the file layer (`src/fs`, #1196), as the shell (`files_cred(sh)`),
   failures worded as before. Dates: a file's as its `.part` closes (`fs_close_at()`, no second
   lookup of the name, #681), a directory's as it is made (`fs_set_times()`; over FatFs nothing
-  dated a directory again afterwards, ext4.md decision 21). An entry whose date the parser
+  dated a directory again afterwards, ext4.md decision 21). The directories to date at the end
+  are in a pool in the job (`EXTRACT_DATES_POOL`, 4,352 bytes: 12 bytes and the path below the
+  target for each; one that doesn't fit is dated as it is made). An entry whose date the parser
   can't read keeps the extraction's, said once an archive (#1330). `tests/test_tar.c` tests it
   through `tar x`.
 - **`tar t`/`tar x` from a pipe** ([binary-pipes.md](../../docs/design/binary-pipes.md) phase 3;
@@ -516,7 +524,8 @@ includes, no SOS warnings).
   directories are open at a time, so a deep walk leaves room in the layer's `FS_HANDLES` (32,
   shared with SFTP and the other jobs): a level closed to make room is opened again on the way
   back and read past what it gave. Skips the archive and its `.part`, files being written (`FS_BUSY` at
-  the open), unreadable files. The card through the file layer, as the shell
+  the open), unreadable files, and an entry whose whole path is over 511 bytes (`ABS_LEN`; the
+  paths typed on the line are 255 at most). The card through the file layer, as the shell
   (`files_cred(sh)`). Output to `<archive>.part`, put in place by `files_install_part()`. The
   card's dates are UTC, so they go into the headers unconverted. `tests/test_tar.c`
   makes archives on the card in memory, has GNU tar and bsdtar list and extract them, and extracts

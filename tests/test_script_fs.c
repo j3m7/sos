@@ -438,6 +438,44 @@ TEST(root_is_warned_about_a_file_that_is_not_roots_alone) {
     card_end();
 }
 
+// The directory a file is in, when its path is over 255 bytes, isn't looked at: the file is then
+// not vouched for (#1427; it used to pass). No command names a file there yet; `tar x`, `unzip`
+// and SFTP make such places. At 255 bytes the directory is looked at as any other.
+TEST(a_file_in_a_directory_past_255_bytes_is_not_vouched_for) {
+    static char dir[300], path[320];
+    card();
+    CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/", 0755), FS_OK);
+    strcpy(dir, "/");
+    memset(dir + 1, 'a', 200);
+    dir[201] = '\0';
+    CHECK_EQ(fs_mkdir(&FS_SYSTEM, dir), FS_OK);
+    strcat(dir, "/");
+    memset(dir + 202, 'b', 53);                          // 255 bytes: the longest looked at
+    dir[255] = '\0';
+    CHECK_EQ(fs_mkdir(&FS_SYSTEM, dir), FS_OK);
+    snprintf(path, sizeof(path), "%s/s.sh", dir);
+    put_as(0, 0644, path, "echo\n");
+    CHECK(files_untrusted_why(&FS_ROOT, 0, path) == NULL);
+    CHECK_EQ(fs_set_owner(&FS_SYSTEM, dir, 1000, 1000), FS_OK);
+    const char *said_why = files_untrusted_why(&FS_ROOT, 0, path);
+    CHECK(said_why && !strcmp(said_why, "is in a directory that isn't root's alone"));
+    card_end();
+
+    card();
+    CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/", 0755), FS_OK);
+    dir[201] = '\0';
+    CHECK_EQ(fs_mkdir(&FS_SYSTEM, dir), FS_OK);
+    strcat(dir, "/");
+    memset(dir + 202, 'b', 54);                          // 256 bytes: root's alone, all the same
+    dir[256] = '\0';
+    CHECK_EQ(fs_mkdir(&FS_SYSTEM, dir), FS_OK);
+    snprintf(path, sizeof(path), "%s/s.sh", dir);
+    put_as(0, 0644, path, "echo\n");
+    said_why = files_untrusted_why(&FS_ROOT, 0, path);
+    CHECK(said_why && !strcmp(said_why, "is in a directory whose path is too long to check"));
+    card_end();
+}
+
 TEST(a_script_is_read_to_run_by_owner_and_mode) {
     card();
     for (size_t i = 0; i < sizeof(run_rows) / sizeof(run_rows[0]); i++) {
@@ -516,6 +554,7 @@ TEST(a_script_unmarked_given_away_or_swapped_between_two_reads) {
 TEST_MAIN(
     RUN(any_path_resolves_for_every_shell);
     RUN(root_is_warned_about_a_file_that_is_not_roots_alone);
+    RUN(a_file_in_a_directory_past_255_bytes_is_not_vouched_for);
     RUN(a_script_is_read_to_run_by_owner_and_mode);
     RUN(the_way_to_a_script_needs_search_on_each_directory);
     RUN(a_script_unmarked_given_away_or_swapped_between_two_reads);
