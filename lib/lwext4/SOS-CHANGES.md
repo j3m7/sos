@@ -779,4 +779,6 @@ begins inside a sector three. With the changes:
   file read piece by piece goes on in the sector its last read ended in.
 
 Tested by `tests/test_fs_ext4_ragged.c` (the reads counted and held to limits, files whose blocks
-lie in turn on the device read in pieces of several sizes) and `tests/test_ext4_held.c`.
+lie in turn on the device read in pieces of several sizes), `tests/test_ext4_held.c`, and
+`tests/test_ext4_checks.c` (files with holes, blocks out of order and an unwritten range, made
+by e2fsprogs).

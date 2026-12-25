@@ -3056,7 +3056,7 @@ Counted by the same test, card reads for a file of 1.38 MB read to its end:
 
 | Read | Before | With the change |
 |---|---|---|
-| 4096-byte pieces from byte 0 | 338 | 338 |
+| 4096-byte pieces from byte 0 | 340 | 340 |
 | 4096-byte pieces from byte 512 | 675 | 338 |
 | 4096-byte pieces from byte 100 | 1013 | 676 |
 | 1000-byte pieces | 4067 | 2704 |
@@ -3068,4 +3068,7 @@ A piece that begins inside a sector still ends inside one, and that sector is a 
 own: two reads a piece, where a piece at a block's edge is one. The test holds the counts,
 reads files whose blocks lie in turn on the card in pieces of several sizes, and reads a
 sector again after it was written over. `tests/test_ext4_held.c` holds the remembered sector
-to the device for reads as for writes.
+to the device for reads as for writes. SOS writes no holes, but a card written elsewhere has
+them: `tests/test_ext4_checks.c` reads files that e2fsprogs laid out with holes, blocks out
+of the file's order and a range never written, from every block's start and from inside it,
+against what debugfs dumps.
