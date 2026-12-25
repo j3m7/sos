@@ -6,6 +6,8 @@
 // src/files/samepath.c compares the source and the destination by what the card says they name; mv
 // (src/files/files.c) and SFTP rename (src/ssh/sftp_fs.c), run here for real, refuse a directory
 // moved into itself, a file onto itself and a path past the buffers before the card sees them.
+// The buffers hold the file layer's longest path, 511 bytes (#1427, tests/longtree.h): SFTP
+// renames such paths.
 // sos.rename (src/script/script_host.c, core 0) asks the same samepath_move(); it has no host build.
 // Every lookup is the caller's credential's (permissions.md §8).
 //
@@ -29,6 +31,7 @@
 #include "shell/shell.h"
 #include "ssh/sftp_fs.h"
 #include "fs_own.h"
+#include "longtree.h"
 #include "test.h"
 #ifdef SOS_EXT4_TWIN_TEST
 #include <ext4.h>
@@ -110,6 +113,13 @@ static bool exists(const char *path) {
     return fs_stat(&FS_SYSTEM, path, &st) == FS_OK;
 }
 
+// A file's size, or -1 with none there.
+static long long card_size(const char *path) {
+    fs_stat_t st;
+    return fs_stat(&FS_SYSTEM, path, &st) == FS_OK && st.kind == FS_KIND_FILE ? (long long)st.size
+                                                                              : -1;
+}
+
 // `mv`/`cp` with two words, as the shell runs it (cwd as given); returns its output.
 static const char *run(const char *cmd, const char *cwd, const char *a, const char *b) {
     out_len = 0;
@@ -184,7 +194,7 @@ TEST(paths_compared_as_stored) {
     CHECK_EQ(samepath_move(&FS_USER, "/a", "/a./b"), SAMEPATH_APART);
     CHECK_EQ(samepath_move(&FS_USER, "/a", "/A"), SAMEPATH_APART);
     CHECK_EQ(samepath_move(&FS_USER, "/docs/n.txt", "/docs/N.TXT"), SAMEPATH_APART);
-    char longp[300] = "/a/";
+    char longp[600] = "/a/";                 // past the 511 bytes: paths_at_the_limit has the edge
     memset(longp + 3, 'z', sizeof(longp) - 4);
     longp[sizeof(longp) - 1] = '\0';
     CHECK_EQ(samepath_move(&FS_USER, "/a", longp), SAMEPATH_TOO_LONG);
@@ -242,6 +252,109 @@ TEST(sftp_rename_refuses_into_itself) {
     CHECK(exists("/other/a/x/f"));
 }
 
+// The tree of tests/longtree.h below the card's own, its entries the session's ("nobody"), as
+// card()'s are. Each directory by its own path: own_under() takes paths of up to 255 bytes.
+static void long_card(longtree_t *t) {
+    card();
+    longtree_long(t, false);
+    own_paths(FS_UID_NOBODY, "/t", "/t/short", t->a, t->b, t->file, t->empty, NULL);
+}
+
+// `path` with one more byte, `c`, at its end.
+static const char *one_more(const char *path, char c) {
+    static char p[LONGTREE_PATH];
+    size_t n = strlen(path);
+    CHECK(n + 2 <= sizeof(p));
+    memcpy(p, path, n);
+    p[n] = c;
+    p[n + 1] = '\0';
+    return p;
+}
+
+// A path of 511 bytes, the longest the file layer takes (#1427), is compared whole, however it
+// is spelled. One of 512 is too long, as stored: it is never taken for the entry its first 511
+// bytes name.
+TEST(paths_at_the_limit) {
+    longtree_t t;
+    long_card(&t);
+    CHECK_EQ(samepath_move(&FS_USER, t.file, t.file), SAMEPATH_SAME);
+    CHECK_EQ(samepath_move(&FS_USER, t.empty, t.empty), SAMEPATH_SAME);
+    CHECK_EQ(samepath_move(&FS_USER, t.file, t.empty), SAMEPATH_APART);    // the last name differs
+    CHECK_EQ(samepath_move(&FS_USER, t.a, t.file), SAMEPATH_INSIDE);
+    CHECK_EQ(samepath_move(&FS_USER, t.b, t.empty), SAMEPATH_INSIDE);
+    CHECK_EQ(samepath_move(&FS_USER, "/t", t.empty), SAMEPATH_INSIDE);
+    CHECK_EQ(samepath_move(&FS_USER, t.empty, t.b), SAMEPATH_APART);       // above, not below
+    CHECK_EQ(samepath_move(&FS_USER, t.file, "/d"), SAMEPATH_APART);
+    // Spelled with more separators the path as sent is longer; as stored it is the same 511.
+    char spelled[LONGTREE_PATH];
+    snprintf(spelled, sizeof(spelled), "//t//%s//", t.file + 3);
+    CHECK_EQ(strlen(spelled), 515);
+    CHECK_EQ(samepath_move(&FS_USER, spelled, t.file), SAMEPATH_SAME);
+    CHECK_EQ(samepath_move(&FS_USER, t.file, spelled), SAMEPATH_SAME);
+    snprintf(spelled, sizeof(spelled), "/t//%s/", t.a + 3);
+    CHECK_EQ(samepath_move(&FS_USER, spelled, t.empty), SAMEPATH_INSIDE);
+    char st[LONGTREE_PATH];
+    snprintf(spelled, sizeof(spelled), "//t//%s//", t.file + 3);
+    CHECK(samepath_stored(spelled, st, 512) && !strcmp(st, t.file));
+    CHECK(!samepath_stored(spelled, st, 511));                             // no room for its end
+    // 512 bytes: the file's path and one byte, and a name of its own beside it.
+    const char *over = one_more(t.file, 'f');
+    CHECK_EQ(strlen(over), 512);
+    CHECK_EQ(samepath_move(&FS_USER, t.file, over), SAMEPATH_TOO_LONG);    // not "the same"
+    CHECK_EQ(samepath_move(&FS_USER, over, t.file), SAMEPATH_TOO_LONG);
+    CHECK_EQ(samepath_move(&FS_USER, t.a, over), SAMEPATH_TOO_LONG);       // nor "inside"
+    CHECK_EQ(samepath_move(&FS_USER, "/d", over), SAMEPATH_TOO_LONG);
+    samepath_stat_t ss, ds;
+    CHECK_EQ(samepath_move_stat(&FS_USER, t.file, over, &ss, &ds), SAMEPATH_TOO_LONG);
+    CHECK(!ss.found && !ds.found);
+    CHECK(!samepath_stored(over, st, 512));
+    CHECK(samepath_stored(over, st, 513) && !strcmp(st, over));            // the caller's own room
+    CHECK(tree_intact() && exists(t.file) && exists(t.empty));
+}
+
+// SFTP's rename (src/ssh/sftp_fs.c) with one name or both at 511 bytes, and what it refuses.
+TEST(sftp_rename_at_the_limit) {
+    longtree_t t;
+    long_card(&t);
+    char moved[LONGTREE_PATH], back[LONGTREE_PATH];
+    strcpy(moved, t.b);
+    longtree_name(moved, 'm', 106);                                 // 511 bytes, beside the file
+    CHECK_EQ(strlen(moved), 511);
+    CHECK_EQ(sftp_fs_rename(t.file, t.file), 0);                    // onto itself: nothing
+    CHECK(exists(t.file));
+    CHECK_EQ(sftp_fs_rename(t.file, moved), 0);                     // both long
+    CHECK(exists(moved) && !exists(t.file));
+    CHECK_EQ(sftp_fs_rename(moved, "/d/f"), 0);                     // the source long
+    CHECK(exists("/d/f") && !exists(moved));
+    CHECK_EQ(sftp_fs_rename("/d/f", t.file), 0);                    // the destination long
+    CHECK(exists(t.file) && !exists("/d/f"));
+    CHECK_EQ(card_size(t.file), LONGTREE_FILE);
+    // Onto a file that is there: refused, both as they were (SFTP's rename replaces nothing).
+    CHECK_EQ(sftp_fs_rename("/docs/n.txt", t.file), -1);
+    CHECK_EQ(sftp_fs_rename(t.file, "/docs/n.txt"), -1);
+    CHECK_EQ(card_size(t.file), LONGTREE_FILE);
+    CHECK_EQ(card_size("/docs/n.txt"), 50);
+    // A directory into itself, the destination at 511 bytes: refused, the tree kept.
+    strcpy(back, t.empty);
+    CHECK_EQ(sftp_fs_rename(t.a, t.empty), -1);
+    CHECK_EQ(sftp_fs_rename(t.b, moved), -1);
+    CHECK_EQ(sftp_fs_rename("/t", moved), -1);
+    CHECK(exists(t.file) && exists(back) && !exists(moved));
+    // 512 bytes, either name: refused, and no entry of the first 511 bytes' name is made, moved
+    // or replaced.
+    const char *over = one_more(moved, 'm');
+    CHECK_EQ(strlen(over), 512);
+    CHECK_EQ(sftp_fs_rename(t.file, over), -1);
+    CHECK(exists(t.file) && !exists(moved));
+    CHECK_EQ(sftp_fs_rename("/docs/n.txt", over), -1);
+    CHECK(exists("/docs/n.txt") && !exists(moved));
+    over = one_more(t.file, 'f');
+    CHECK_EQ(sftp_fs_rename(over, "/d/g"), -1);
+    CHECK(exists(t.file) && !exists("/d/g"));
+    CHECK_EQ(card_size(t.file), LONGTREE_FILE);
+    CHECK(tree_intact());
+}
+
 // samepath_move_stat() answers as samepath_move() does, and what it hands back is what fs_stat()
 // says (#1011): the caller may use it instead of looking the path up again.
 static void stat_as_lookup(const char *path, const samepath_stat_t *st) {
@@ -277,7 +390,7 @@ TEST(stat_is_what_lookup_says) {
             CHECK_EQ(samepath_move_stat(&FS_USER, paths[i], paths[j], NULL, &ds), r);
             CHECK_EQ(samepath_move_stat(&FS_USER, paths[i], paths[j], &ss, NULL), r);
         }
-    char longp[300] = "/a/";
+    char longp[600] = "/a/";
     memset(longp + 3, 'z', sizeof(longp) - 4);
     longp[sizeof(longp) - 1] = '\0';
     samepath_stat_t ss, ds;
@@ -353,6 +466,8 @@ TEST_MAIN(
     RUN(paths_compared_as_stored);
     RUN(mv_and_cp);
     RUN(sftp_rename_refuses_into_itself);
+    RUN(paths_at_the_limit);
+    RUN(sftp_rename_at_the_limit);
     RUN(stat_is_what_lookup_says);
     RUN(each_path_is_looked_up_once);
     RUN(looked_up_as_the_caller);
