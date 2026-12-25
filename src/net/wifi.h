@@ -38,6 +38,15 @@ void wifi_reconnect(void);
 // its pin.
 void wifi_stop(void);
 
+// Before a restart that was asked for (wdog.c): tell the access point that the board leaves, if
+// it is on a network or joining one. An access point that isn't told keeps the connection for
+// some seconds after the restart, and one was seen to leave the new start's first join
+// unanswered for that long (src/net/README.md, "Leaving before a restart"). True when the chip
+// took the request: the caller then gives the frame a moment to go out. Milliseconds as a rule;
+// about 2 s at most, with a chip that doesn't answer. Never called from a crash or a watchdog
+// reset.
+bool wifi_leave_for_restart(void);
+
 // Apply the power-saving setting (settings()->wifi_powersave) to the radio: takes effect at once.
 void wifi_apply_power(void);
 

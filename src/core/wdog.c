@@ -10,6 +10,7 @@
 
 #include "core/clocks.h"
 #include "core/board.h"
+#include "net/wifi.h"
 #if SOS_HAVE_FILES
 #include "core/logfile.h"
 #include "fs/fs.h"
@@ -51,6 +52,8 @@ bool wdog_caused_reset(void) {
     return timed_out;
 }
 
+#define LEAVE_MS 100                    // for the frame that tells the access point to go out
+
 static void before_reset(void) {
     clocks_reboot();                    // asked for: no sign against the clock it runs at
 #if SOS_HAVE_FILES
@@ -61,6 +64,14 @@ static void before_reset(void) {
     (void)fs_sync_for_reset();
 #endif
     sleep_ms(100);
+    // Last, after the card and after the console's lines had their time: once the board has
+    // left, nothing more goes over the network. Fed first: the card's work above may have used
+    // most of the watchdog's time, and a chip that doesn't answer takes up to 2 s more. Where the
+    // restart then doesn't happen (the boot ROM refusing an update's), Wi-Fi finds the link
+    // lost, or the join it was in failed, and joins again.
+    wdog_feed();
+    if (wifi_leave_for_restart())
+        sleep_ms(LEAVE_MS);
 }
 
 #if SOS_BOARD_PLUS2
