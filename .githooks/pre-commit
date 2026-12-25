@@ -13,7 +13,14 @@
 
 set -euo pipefail
 
-staged=$(git diff --cached --name-only --diff-filter=ACMRD)
+# The copies of staged files each check makes, removed at the end. Set here, so that a variable
+# of the same name in the caller's environment is never what gets removed.
+tmp='' tzc='' sc=''
+trap 'rm -rf "$tmp" "$tzc" "$sc"' EXIT
+
+# --no-renames: a moved file is its old name too, so moving one out of man/, or .shellcheckrc
+# away, counts as touching it.
+staged=$(git diff --cached --no-renames --name-only --diff-filter=ACMDT)
 
 # Private keys (#502): nothing staged may hold one, except the published test keys that
 # tools/lint-keys.sh lists, and keys/ holds only those. Every commit, whatever it touches.
@@ -27,7 +34,6 @@ fi
 # from man/*.txt. (man/pages.tar.gz is rebuilt for a release only.)
 if grep -qE '^(man/|docs/commands\.md$|tools/man-bundle\.sh$|tools/man-docs\.py$)' <<<"$staged"; then
     tmp=$(mktemp -d)
-    trap 'rm -rf "$tmp"' EXIT
     git ls-files -z -- man docs/commands.md tools/man-bundle.sh tools/man-docs.py |
         git checkout-index -z --stdin --prefix="$tmp/"
     if ! out=$(bash "$tmp/tools/man-bundle.sh" --check 2>&1); then
@@ -44,7 +50,6 @@ fi
 # release and every line must be well formed and fit the board's config fields.
 if grep -qE '^(tz/|tools/tz-bundle\.sh$)' <<<"$staged"; then
     tzc=$(mktemp -d)
-    trap 'rm -rf "${tmp:-}" "$tzc"' EXIT
     git ls-files -z -- tz tools/tz-bundle.sh | git checkout-index -z --stdin --prefix="$tzc/"
     if ! out=$(bash "$tzc/tools/tz-bundle.sh" --check 2>&1); then
         echo "$out" >&2
@@ -61,23 +66,28 @@ fi
 # check them all, so a finding there doesn't hold up a commit that didn't make it. All of them
 # are checked when the commit touches .shellcheckrc or tools/lint-shell.sh, which say what is
 # checked and how. Skipped, with a note, where shellcheck isn't installed.
-mapfile -d '' -t changed < <(git diff --cached --name-only -z --diff-filter=ACMRT)
+mapfile -d '' -t changed < <(git diff --cached --no-renames --name-only -z --diff-filter=ACMT)
 every=false
 if grep -qE '^(\.shellcheckrc|tools/lint-shell\.sh)$' <<<"$staged"; then
     every=true
 fi
-if $every || ((${#changed[@]})); then
+# Whether a changed file may be a script: one with a "#!" line, a quick question for git. Which
+# of them are scripts is for tools/lint-shell.sh to say. Only "none" (status 1) skips the check.
+maybe=1
+if ! $every && ((${#changed[@]})); then
+    maybe=0
+    git --literal-pathspecs grep --cached -q -e '^#!' -- "${changed[@]}" || maybe=$?
+fi
+if $every || ((maybe != 1)); then
+    # The whole staged tree: a script may read (`.`, `source`) one the commit doesn't change.
     sc=$(mktemp -d)
-    trap 'rm -rf "${tmp:-}" "${tzc:-}" "$sc"' EXIT
-    if $every; then
-        git checkout-index -a --prefix="$sc/"
-        only=()
-    else
-        # The changed files, and what the check itself needs.
-        { printf '%s\0' "${changed[@]}"; git ls-files -z -- .shellcheckrc tools/lint-shell.sh; } |
-            git checkout-index -z --stdin --prefix="$sc/"
-        only=(--only "${changed[@]}")
+    git checkout-index -a --prefix="$sc/"
+    if [[ ! -f $sc/tools/lint-shell.sh ]]; then
+        echo "pre-commit: tools/lint-shell.sh isn't among the staged files: the shell scripts can't be checked." >&2
+        exit 1
     fi
+    only=()
+    $every || only=(--only "${changed[@]}")
     rc=0
     out=$(bash "$sc/tools/lint-shell.sh" "$sc" "${only[@]}" 2>&1) || rc=$?
     if ((rc == 2)) && ! command -v shellcheck >/dev/null; then

@@ -16,11 +16,14 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 failed=0
 
-# A git of its own: no global settings (no signing), an author.
+# A git of its own: no global settings (no signing), an author. And no repository handed down:
+# under `git rebase -x` or a hook, GIT_DIR would point every git here at the real one.
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
 export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
 export GIT_CONFIG_COUNT=2 GIT_CONFIG_KEY_0=init.defaultBranch GIT_CONFIG_VALUE_0=main
 export GIT_CONFIG_KEY_1=commit.gpgsign GIT_CONFIG_VALUE_1=false
+unset SHELLCHECK_OPTS                    # the caller's own options would change the findings
 q() { "$@" >/dev/null 2>&1; }
 
 check() {                               # check <what> <expected status> <command...>
@@ -91,6 +94,25 @@ says "the hook" "two words.sh"
 q git -C "$r" rm -f --cached "tools/two words.sh"
 rm "$r/tools/two words.sh"
 
+# A script that reads another by a fixed path, one the commit doesn't change: checked with it,
+# as the tree check does, so its variables are known.
+printf '#!/usr/bin/env bash\nexport greeting=hello\n' > "$r/tools/lib.sh"
+q git -C "$r" add -A
+check "a script others read commits" 0 git -C "$r" commit -m lib
+# shellcheck disable=SC2016  # the script's own variable
+printf '#!/usr/bin/env bash\n. tools/lib.sh\necho "$greeting"\n' > "$r/tools/use.sh"
+q git -C "$r" add -A
+check "a script that reads an unchanged one commits" 0 git -C "$r" commit -m use
+check "and the tree check agrees" 0 bash "$r/tools/lint-shell.sh"
+
+# A variable of the caller's named as the hook's own: its directory is left alone.
+mkdir "$tmp/keep"
+echo '# a comment' >> "$r/tools/ok.sh"
+q git -C "$r" add -A
+check "a commit with tmp, tzc and sc set by the caller" 0 \
+    env tmp="$tmp/keep" tzc="$tmp/keep" sc="$tmp/keep" git -C "$r" commit -m env
+check "the caller's directory is still there" 0 test -d "$tmp/keep"
+
 # What is staged is what is checked, not the working tree.
 bad tools/staged.sh
 q git -C "$r" add -A
@@ -121,6 +143,10 @@ check "both were committed" 0 bash -c "[[ \$(git -C '$r' rev-list --count HEAD) 
 echo '# a comment' >> "$r/.shellcheckrc"
 q git -C "$r" add -A
 check "a change to .shellcheckrc checks every script" 1 git -C "$r" commit -m rc
+says "the hook" "tools/old.sh"
+q git -C "$r" reset --hard
+q git -C "$r" mv .shellcheckrc rc.old
+check "moving .shellcheckrc away checks every script too" 1 git -C "$r" commit -m moved
 says "the hook" "tools/old.sh"
 q git -C "$r" reset --hard
 echo '# a comment' >> "$r/tools/lint-shell.sh"

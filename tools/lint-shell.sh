@@ -11,8 +11,12 @@
 #                                            repository
 #   tools/lint-shell.sh <dir> --only [<file>...]
 #                                            of the files named, paths in <dir>, check those that
-#                                            are scripts (the pre-commit hook: a copy of the
-#                                            staged files a commit adds or changes)
+#                                            are scripts (the pre-commit hook: the files a commit
+#                                            adds or changes, in a copy of the staged tree)
+#
+# A script that reads another (`.`, `source`) by a fixed path is checked with it, from the
+# repository's top, whether or not the other is being checked itself (.shellcheckrc,
+# external-sources): so one script alone gets the findings it gets among them all.
 #
 # Exits 0 when clean or when there is no script to check, 1 with shellcheck's findings (or
 # called wrongly), 2 when there are scripts and no shellcheck installed to check them.
@@ -51,4 +55,4 @@ if ! command -v shellcheck >/dev/null; then
     echo "lint-shell: shellcheck isn't installed (https://www.shellcheck.net/)" >&2
     exit 2
 fi
-shellcheck "${scripts[@]}"
+shellcheck -- "${scripts[@]}"

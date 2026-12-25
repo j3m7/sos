@@ -5,3 +5,8 @@
 # "See if you can use ${variable//search/replace}": a style suggestion; sed 's/^/    /' to indent
 # a block of output reads better than the expansion that replaces it.
 disable=SC2001
+
+# A file read with `.` or `source` by a fixed path is followed even when it isn't among the files
+# being checked: the pre-commit hook checks only the scripts a commit changes, and must find in
+# one what `just lint` finds in it among them all.
+external-sources=true

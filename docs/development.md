@@ -1330,8 +1330,9 @@ whose first line is a `sh` or `bash` shebang, whatever its name. Fix the script,
 finding that is wrong in that place, add a `# shellcheck disable=SCnnnn` line above it saying
 why. A script the commit doesn't touch isn't checked, so another script's finding (a newer
 shellcheck's, say) doesn't hold the commit up; a commit that changes `.shellcheckrc` or
-`tools/lint-shell.sh` checks them all. Without shellcheck installed the hook skips this with a
-note. `just lint` (or `tools/lint-shell.sh`) checks every script in the working tree;
+`tools/lint-shell.sh` checks them all. A script that reads another by a fixed path (`.`,
+`source`) is checked with it, changed or not (`external-sources` in `.shellcheckrc`). Without
+shellcheck installed the hook skips this with a note. `just lint` (or `tools/lint-shell.sh`) checks every script in the working tree;
 `.shellcheckrc` holds the settings. The host test `lint_shell` tries the hook and the script in
 a scratch repository.
 
