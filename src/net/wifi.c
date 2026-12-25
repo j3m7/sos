@@ -919,8 +919,10 @@ void wifi_poll(void) {
         }
         break;
     case W_CONNECTING:
-        poll_key_wait();
         link = cyw43_tcpip_link_status(&cyw43_state, CYW43_ITF_STA);
+        // After the status: a link that `link` has seen up is up for this look as well, so no
+        // path leaves this state for W_VERIFY or W_UP with the short wait still in the chip.
+        poll_key_wait();
         if (link != CYW43_LINK_BADAUTH)
             badauth_seen = false;
         else if (!badauth_seen) {

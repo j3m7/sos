@@ -292,6 +292,8 @@ endforeach()
 # src/net/wifi.c reads two flags of the driver's join state, which the driver keeps to itself
 # (KEY_WAIT_LINK and KEY_WAIT_KEYED there): a driver that changes them stops here.
 file(READ ${PICO_CYW43_DRIVER_PATH}/src/cyw43_ctrl.c sos_cyw43_ctrl)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+    ${PICO_CYW43_DRIVER_PATH}/src/cyw43_ctrl.c)
 foreach(flag "WIFI_JOIN_STATE_LINK +\\(0x0400\\)" "WIFI_JOIN_STATE_KEYED +\\(0x0800\\)")
     if (NOT sos_cyw43_ctrl MATCHES "#define ${flag}")
         message(FATAL_ERROR "the CYW43 driver's join state flags changed (cyw43_ctrl.c, "

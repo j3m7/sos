@@ -158,8 +158,9 @@ Nothing on the board removes it, so the board waits less.
 `wifi.c` sets the wait to 1 s after each join request, for that request's first round, and puts
 the driver's 5 s back for every round after it (`wifi_keywait.c` decides, `wifi_keywait.h` has
 the rules). An access point that is honestly slow with its first message gets through in the
-second round, as before; with 1 s in every round the driver's authors saw two that never got
-through, which is where its 5 s come from.
+second round, as before; with 1 s in every round two access points never got through, which is
+where the driver's 5 s come from (its pull request 38, 2022). The value is the chip's wait for
+any message of the exchange, so the first round's later messages have 1 s as well.
 
 - A join request is each `cyw43_arch_wifi_connect_*()` call: every attempt, `wifi connect`, the
   join after a dropped link, the move to a stronger access point, and the request repeated while
@@ -172,7 +173,8 @@ through, which is where its 5 s come from.
   seconds away), when a round has just been given up (the next begins about 1.5 s later), and
   once the link is up, so that a join the chip makes by itself later has the 5 s too. Whether
   the chip keeps a running wait when the value changes under it isn't known, and isn't tried: a
-  main loop that looks more than 0.8 s late leaves the wait alone and watches the next round.
+  main loop that looks more than 0.8 s late leaves the wait alone and watches the next round,
+  which is then short as well.
 
 Also measured there: of the 2.9 s between a join request and the authentication, 2.2 s are the
 chip working the key out of the passphrase, at every request (0.73 s when it is handed the

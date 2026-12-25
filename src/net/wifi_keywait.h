@@ -10,7 +10,10 @@
 // "The wait for the key exchange") costs the 5 s each time, though the message, when it comes,
 // comes within some tens of milliseconds. So the first round of a join request waits
 // WIFI_KEYWAIT_FIRST_MS only, and every later round the driver's 5 s again: an access point
-// that is honestly slow with the message gets through in the second round, as before.
+// that is honestly slow with the message gets through in the second round, as before. (The
+// chip's value is its wait for any message of the exchange, so the first round's later messages
+// have the short wait too. And "every later round" needs the main loop to look in time: see
+// WIFI_KEYWAIT_FRESH_MS.)
 //
 // The wait is only ever set while the chip isn't waiting: right after a join request (the
 // association is seconds away), when a round has just been given up (the next one begins
@@ -29,7 +32,8 @@
 #define WIFI_KEYWAIT_LATER_MS 5000      // the driver's CYW_EAPOL_KEY_TIMEOUT
 // A round given up is acted on only if the chip was still seen waiting this short a time ago:
 // the next round begins about 1.5 s after one is given up (measured), and a main loop that
-// stood still longer than this may be looking at it already.
+// stood still longer than this may be looking at it already. Then nothing is set and the next
+// round is short as well; the round after it is watched in the same way.
 #define WIFI_KEYWAIT_FRESH_MS 800
 
 typedef struct {

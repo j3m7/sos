@@ -113,6 +113,18 @@ TEST(each_join_request_starts_over) {
     CHECK_EQ(sets, 0);
 }
 
+// A join request while the chip waits (the attempt's deadline, `wifi connect`): it starts over,
+// and the old round's end isn't taken for a round given up.
+TEST(join_request_while_waiting) {
+    wifi_keywait_t k = {0};
+    wifi_keywait_join(&k);
+    CHECK_EQ(wifi_keywait_poll(&k, 1000, true, false), 0);
+    CHECK_EQ(wifi_keywait_join(&k), WIFI_KEYWAIT_FIRST_MS);
+    CHECK_EQ(wifi_keywait_poll(&k, 1100, false, false), 0);
+    CHECK_EQ(wifi_keywait_poll(&k, 4000, true, false), 0);
+    CHECK_EQ(wifi_keywait_poll(&k, 4100, false, true), WIFI_KEYWAIT_LATER_MS);
+}
+
 // The main loop stood still across the end of a round: the next round's wait may be running, so
 // nothing is set. The round after that, seen in time, gets the driver's wait.
 TEST(late_look_sets_nothing) {
@@ -154,6 +166,10 @@ TEST(clock_wrap) {
     wifi_keywait_join(&k);
     CHECK_EQ(wifi_keywait_poll(&k, 0xffffffc0u, true, false), 0);
     CHECK_EQ(wifi_keywait_poll(&k, 0x00000024u, false, false), WIFI_KEYWAIT_LATER_MS);
+    // and a late look across the wrap is still late
+    wifi_keywait_join(&k);
+    CHECK_EQ(wifi_keywait_poll(&k, 0xfffff000u, true, false), 0);
+    CHECK_EQ(wifi_keywait_poll(&k, 0x00000100u, false, false), 0);
 }
 
 TEST_MAIN(
@@ -162,6 +178,7 @@ TEST_MAIN(
     RUN(good_join_never_seen_waiting);
     RUN(round_given_up);
     RUN(each_join_request_starts_over);
+    RUN(join_request_while_waiting);
     RUN(late_look_sets_nothing);
     RUN(fresh_limit);
     RUN(stall_then_up);
