@@ -30,3 +30,10 @@ bool core1_user_plan(core1_regions_t *t, const core1_user_mem_t *m) {
             t->failed = true;
     return !t->failed;
 }
+
+uint32_t core1_user_tick_at(core1_span_t stack, uint32_t psp, uint32_t exc_return) {
+    // The interrupted frame is read and put back by privileged code: only in the task's stack part.
+    if (!box_frame(stack, psp, exc_return))
+        return 0;
+    return psp - stack.start >= BOX_FRAME_BASIC ? psp - BOX_FRAME_BASIC : 0;
+}

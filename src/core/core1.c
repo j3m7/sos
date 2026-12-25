@@ -114,7 +114,7 @@ static void core1_main(void) {
         __dmb();
         stack_paint();
         core1_task.state = CORE1_RUNNING;
-        if (kind->tick)
+        if (kind->tick && !task_user)   // (a task without privilege: its runner starts it)
             core1_tick_start(kind->tick);
 #ifdef CORE1_MPU
         if (kind->boxed)
@@ -123,7 +123,7 @@ static void core1_main(void) {
 #ifdef CORE1_USER
         if (task_user) {
             uint32_t low = (uint32_t)(uintptr_t)stack;
-            core1_user_run(kind->entry, task_arg, (core1_span_t){low, low + CORE1_STACK},
+            core1_user_run(kind, task_arg, (core1_span_t){low, low + CORE1_STACK},
                            (core1_span_t){low + CORE1_STACK, low + STACK_ALL}, &memory);
         } else
 #endif
@@ -131,7 +131,7 @@ static void core1_main(void) {
 #ifdef CORE1_MPU
         core1_mpu_off();
 #endif
-        if (kind->tick)
+        if (kind->tick && !task_user)
             core1_tick_stop();
         core1_pulse.waiting = CORE1_WAIT_NONE;
         __dmb();
@@ -221,7 +221,12 @@ static bool at_prompt(void) {
 }
 
 static uint8_t waiting_seen(void) {
-    return core1_wait_seen(core1_pulse.waiting, at_prompt());
+    uint8_t waiting = core1_pulse.waiting;
+    // Without privilege the wait for a line is the runner's word, never the task's.
+    if (task_user)
+        waiting = core1_user_in_line() ? CORE1_WAIT_LINE
+                  : waiting == CORE1_WAIT_LINE ? CORE1_WAIT_NONE : waiting;
+    return core1_wait_seen(waiting, at_prompt());
 }
 
 const char *core1_ready(const core1_kind_t *k) {

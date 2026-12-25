@@ -61,6 +61,10 @@ typedef struct {
     // (core/core1_statics.h). Where a build has that, the runner runs it so: the entry sees only
     // its own memory, and core 1 is reset after each of its tasks, as for a kind with a plan.
     bool user;
+    // For such a task at a prompt, the runner's own look (privileged, on core 1) at whether core 0
+    // has a new line for it: the number of the last line sent, and *leave when the prompt is to be
+    // left. It may read only what the task can't write (CORE1_READS). NULL: the kind has no prompt.
+    uint32_t (*line)(bool *leave);
     // Core 0's own answer to "is this task at a prompt of mine, waiting for a line?", for the
     // heartbeat's CORE1_WAIT_LINE, which the task writes and core 0 doesn't believe by itself
     // (core/core1_stoprule.h). NULL: it never is.

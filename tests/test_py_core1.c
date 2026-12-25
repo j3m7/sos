@@ -33,6 +33,7 @@ static unsigned prints;
 
 uint64_t time_us_64(void) { return now += 10; }                     // each look takes 10 us
 uint64_t script_now_us(void) { return time_us_64(); }
+void core1_tick_nothing(void) {}
 void script_host_cut(const char *why) { (void)why; }
 void script_host_show(shell_t *sh) { (void)sh; }
 void script_host_stop(shell_t *sh) { (void)sh; }
