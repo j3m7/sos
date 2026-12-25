@@ -6,9 +6,10 @@
 // lwIP sends its first request for an address (the DHCP discover) the instant the link is up,
 // and repeats it 2, then 4, 8 and 16 s later while no answer comes. An access point may not pass
 // a station's frames on yet in the first milliseconds after the key exchange: the one measured
-// (src/net/README.md, "Asking for the address again") never answered that first request and
-// answered one sent 60 ms or more later within 40 ms. Then every join waits for lwIP's first
-// repeat, and a join whose repeat is lost in the air for the next one, seconds later.
+// (src/net/README.md, "Asking for the address again") answered that first request in 3 starts
+// of 59 and one sent 60 ms or more later within 40 ms. Then nearly every join waits for
+// lwIP's first repeat, and a join whose repeat is lost in the air for the next one, seconds
+// later.
 //
 // So while the link is up, DHCP is asking and there is no address, the request is sent again
 // WIFI_ADDRASK_FIRST_MS after that was first seen, and then after twice the time each: 50,

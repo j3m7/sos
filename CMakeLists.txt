@@ -440,6 +440,7 @@ set(SOS_SOURCES
     src/net/dhcp_again.c
     src/net/wifi_addrask.c
     src/net/wifi_keywait.c
+    src/net/wifi_psk.c
     src/net/wifi_names.c
     src/net/ping.c
     src/net/resolve.c
@@ -605,7 +606,6 @@ set(SOS_SOURCES_LUA
     src/lua/lua_libtick.c
     src/lua/lua_script.c
     src/lua/lua_stdin.c
-    src/lua/lua_dir.c
     src/lua/lua_headers.c
     src/lua/lua_mem.c
     src/lua/lua_inttext.c

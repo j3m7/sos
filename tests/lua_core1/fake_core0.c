@@ -264,15 +264,8 @@ static void serve_read(void) {
 static void serve_list(void) {
     uint64_t page = script_req.place;
     size_t n = 0;
-    if (page < 3) {
-        for (unsigned i = 0; i < 2; i++) {
-            uint32_t size = (uint32_t)page * 100 + i;
-            memcpy(script_job.data + n, &size, 4);
-            script_job.data[n + 4] = (uint8_t)(i == 1);
-            n += 5;
-            n += (size_t)sprintf((char *)script_job.data + n, "e%u-%u", (unsigned)page, i) + 1;
-        }
-    }
+    for (unsigned i = 0; page < 3 && i < 2; i++)
+        n += (size_t)sprintf((char *)script_job.data + n, "e%u-%u", (unsigned)page, i) + 1;
     script_ans.place = page + 1;
     script_ans.arg = 77;
     gives(n, page < 3 ? 2 : 0);
@@ -574,9 +567,8 @@ static void show(void) {
         say("LIST %.256s place %" PRIu64 " id %" PRIu32, p, script_req.place, script_req.arg);
         break;
     case LR_DIR_CLOSE: say("DIR_CLOSE %.256s", p); break;
-    case LR_REMOVE: say("REMOVE %.256s how %" PRIu32, p, script_req.offset); break;
-    case LR_MKDIR: say("MKDIR %.256s", p); break;
-    case LR_RENAME: say("RENAME %.256s to %.256s how %" PRIu32, p, text, script_req.offset); break;
+    case LR_REMOVE: say("REMOVE %.256s", p); break;
+    case LR_RENAME: say("RENAME %.256s to %.256s", p, text); break;
     case LR_STAT: say("STAT %.256s", p); break;
     case LR_SAME: say("SAME %.256s and %.256s", p, text); break;
     case LR_HASH:

@@ -467,7 +467,7 @@ it, in the channel `#review`.
    file, never written over (`fetch` and `gzip` say the same; `tar xf` skips the entry with
    `c.part exists (move or remove it)`). `rm c.part`.
 9. A file with escape sequences: `cd /review`, then
-   `lua -e "sos.write('/review/esc.txt', '\27]0;pwned\7 \27[31mred\27[0m \226\128\174 x\n')"`,
+   `lua -e "io.open('/review/esc.txt', 'w'):write('\27]0;pwned\7 \27[31mred\27[0m \226\128\174 x\n')"`,
    then `cat esc.txt`.
    You should see: `.]0;pwned. .[31mred.[0m . x`. The terminal's title and colours stay as they
    were.

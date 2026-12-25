@@ -8,13 +8,31 @@
 local path, out, last = arg[1], arg[2], arg[3] .. "\n"
 local at, got, till = 0, {}, sos.uptime() + 150
 local why = "no last line"
+
+local function write(s)
+  local f = assert(io.open(out, "w"))
+  f:write(s)
+  assert(f:close())
+end
+
+-- Closed again after each piece: nobody can append to a file that is open here.
+local function read_on()
+  local f, err = io.open(path)
+  if not f then return nil, err end
+  f:seek("set", at)
+  local s
+  s, err = f:read(4096)
+  f:close()
+  return s, err
+end
+
 while sos.uptime() < till do
-  local s, err = sos.read(path, at, 4096)
-  if s and #s > 0 then
+  local s, err = read_on()
+  if s then
     at = at + #s
     got = { table.concat(got) .. s }
     if got[1]:sub(-#last) == last then
-      sos.write(out, sos.hash("sha256", got[1]) .. " " .. at .. "\n")
+      write(sos.hash("sha256", got[1]) .. " " .. at .. "\n")
       return
     end
   else
@@ -22,4 +40,4 @@ while sos.uptime() < till do
     sos.sleep(100)
   end
 end
-sos.write(out, "gave up after " .. at .. " bytes: " .. why .. "\n")
+write("gave up after " .. at .. " bytes: " .. why .. "\n")

@@ -17,6 +17,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#include "core/config.h"
 #include "net/wifi_names.h"
 
 // The saved country as the driver's code, for cyw43_arch_init_with_country().
@@ -126,6 +127,8 @@ void wifi_scan_stop(void);
 
 // The SSID of the network connected to, or NULL while not connected.
 const char *wifi_ssid(void);
+// Has this saved network a stored key that a join would use (net/wifi_psk.h)? Never the key.
+bool wifi_key_stored(const config_wifi_net_t *net);
 
 // Short description of the state, e.g. "connected", "connecting", "not configured".
 const char *wifi_state(void);

@@ -326,7 +326,7 @@ static bool req_error(const char *msg) {
 }
 
 #if SOS_HAVE_FILES
-// --- the card's files: sos.read and the rest, sos.hashfile, sos.http.download's file ----------
+// --- the card's files: what a script reads and lists, sos.copy, sos.hashfile, a download's file --
 
 // Normalize the request's path and make sure the card is there.
 static bool req_path(char *out) {
@@ -351,7 +351,7 @@ static bool req_may_write(const char *path) {
 // (script_held.h, #517); let go by any other request and by finish().
 static script_held_t held;
 
-// A read or stat failure that means nothing is there: sos.read and sos.stat give
+// A read or stat failure that means nothing is there: LR_READ and LR_STAT give
 // SCRIPT_REQ_NOT_FOUND for it (a missing entry, a missing or file directory on the way, a name no
 // card can hold).
 static bool not_found(fs_err_t err) {
@@ -467,22 +467,8 @@ static void serve_list(void) {
     script_ans.result = count;
 }
 
-// The pending LR_REMOVE names an entry of the directory held (script_held_is_child()).
-static bool removes_held_child(void) {
-    char path[SCRIPT_REQ_PATH_MAX];
-    return path_resolve("/", script_ans.path, path, sizeof(path)) && script_held_is_child(&held, path);
-}
-
-// An entry of the held directory was removed: the entry read for its next page may be it.
-static void removed_held_child(void) {
-    char path[SCRIPT_REQ_PATH_MAX];
-    if (path_resolve("/", script_ans.path, path, sizeof(path)))
-        script_held_removed(&held, path);
-}
-
-// sos.dir's loop ended (a break, an error, Ctrl-C): let go of its directory now, not after
-// SCRIPT_HELD_IDLE_US, so the script can remove or rename it. Anything else held stays (a file an
-// outer sos.lines loop reads).
+// An lfs.dir loop ended (a break, an error, Ctrl-C): let go of its directory now, not after
+// SCRIPT_HELD_IDLE_US, so the script can remove or rename it. Anything else held stays.
 static void serve_dir_close(void) {
     char path[SCRIPT_REQ_PATH_MAX];
     if (held.kind == SCRIPT_HELD_DIR && path_resolve("/", script_ans.path, path, sizeof(path)) &&
@@ -490,12 +476,16 @@ static void serve_dir_close(void) {
         script_held_release(&held);
 }
 
-// sos.remove and sos.mkdir: fs_remove() or fs_mkdir(), as the script.
-static void serve_change(fs_err_t (*op)(const fs_cred_t *, const char *)) {
+// What a copy or a download wrote before it failed.
+static void serve_remove(void) {
     char path[SCRIPT_REQ_PATH_MAX];
     if (!req_path(path) || !req_may_write(path))
         return;
-    fs_err_t err = op(script_cred, path);
+    if (files_card_changed(write_card)) {       // the name is another card's now (#446)
+        req_error(FILES_CARD_CHANGED);
+        return;
+    }
+    fs_err_t err = fs_remove(script_cred, path);
     if (err != FS_OK)
         req_error(fs_strerror(err));
 }
@@ -513,8 +503,7 @@ static __attribute__((noinline)) fs_err_t stat_at(const fs_cred_t *who, const ch
     return err;
 }
 
-// sos.rename: both paths must be ones a script may change. With offset 1, a file at `to` is
-// removed first (not a directory), so the rename replaces it; there's a moment with only `from`.
+// A download's .part put in place. A file at `to` is replaced, a directory not.
 static void serve_rename(void) {
     char from[SCRIPT_REQ_PATH_MAX], to[SCRIPT_REQ_PATH_MAX];
     if (!req_path(from) || !req_may_write(from))
@@ -525,16 +514,15 @@ static void serve_rename(void) {
     }
     if (!req_may_write(to))
         return;
-    // One entry (the same path, or one inode under two names): with replace, the unlink would
-    // delete it. A directory into itself (#492).
+    // One entry (the same path, or one inode under two names): the replacement would delete it (#492).
     samepath_t same = samepath_move(script_cred, from, to);
     const char *refused = samepath_refusal(same);
     if (refused) {
         req_error(refused);
         return;
     }
-    // A download's .part put in place: only on the card its pieces went to (#446).
-    if ((script_ans.offset & LR_RENAME_FINISH) && files_card_changed(write_card)) {
+    // Only on the card its pieces went to (#446).
+    if (files_card_changed(write_card)) {
         req_error(FILES_CARD_CHANGED);
         return;
     }
@@ -543,21 +531,18 @@ static void serve_rename(void) {
     // The finished .part takes the mode of the file it replaces, or a new file's, before that file
     // goes (fs_take_mode()). Failing, the file at `to` stays and nothing is renamed: the script
     // gets the error. As the script, as every call here.
-    if (script_ans.offset & LR_RENAME_FINISH) {
-        fs_err_t err = fs_take_mode(script_cred, from, to, FS_MODE_FILE);
-        if (err != FS_OK) {
-            req_error(fs_strerror(err));
-            return;
-        }
+    fs_err_t err = fs_take_mode(script_cred, from, to, FS_MODE_FILE);
+    if (err != FS_OK) {
+        req_error(fs_strerror(err));
+        return;
     }
     script_stat_t ts;
-    bool replace = script_ans.offset & LR_RENAME_REPLACE;
-    if (replace && strcmp(to, "/") && stat_at(script_cred, to, &ts) == FS_OK && ts.dir) {
+    if (strcmp(to, "/") && stat_at(script_cred, to, &ts) == FS_OK && ts.dir) {
         req_error("a directory is in the way");
         return;
     }
     // In one step: whatever fails, the file at `to` stays.
-    fs_err_t err = fs_rename(script_cred, from, to, replace ? FS_RENAME_REPLACE : 0);
+    err = fs_rename(script_cred, from, to, FS_RENAME_REPLACE);
     if (err != FS_OK)
         req_error(fs_strerror(err));
 }
@@ -580,7 +565,7 @@ static void serve_same(void) {
     script_ans.result = same == SAMEPATH_SAME;
 }
 
-// sos.stat: size, kind and time; SCRIPT_REQ_NOT_FOUND if there's nothing at the path.
+// Python's import: size, kind and time; SCRIPT_REQ_NOT_FOUND if there's nothing at the path.
 static void serve_stat(void) {
     char path[SCRIPT_REQ_PATH_MAX];
     if (!req_path(path))
@@ -628,19 +613,15 @@ static void serve_hash_file(void) {
 // - LR_WRITE: sos.copy writes each chunk it reads, and the file it reads stays held across
 //   them; a write to that file, or one that makes an entry in the held directory, lets go
 //   first, in serve_write();
-// - LR_REMOVE of an entry of the held directory: a sos.dir loop that deletes what it is given
-//   keeps its directory open (#990); removing never grows a directory;
 // - LR_DIR_CLOSE, which lets go only of its own directory.
 // Everything else lets go, so nothing that can make or grow an entry in a held directory
-// runs while it is open (LR_MKDIR, LR_RENAME either side, and the rest), as an open exFAT DIR
-// didn't see entries past the size it opened with (#990). Kept over ext4, whose listing in hash
-// order may or may not show an entry made during it. True if an LR_REMOVE keeps it.
-static bool held_before(void) {
-    bool kept_for_remove = script_ans.type == LR_REMOVE && removes_held_child();
+// runs while it is open (LR_RENAME either side, a script's own calls, and the rest), as an open
+// exFAT DIR didn't see entries past the size it opened with (#990). Kept over ext4, whose listing in hash
+// order may or may not show an entry made during it.
+static void held_before(void) {
     if (script_ans.type != LR_READ && script_ans.type != LR_LIST && script_ans.type != LR_WRITE &&
-        script_ans.type != LR_DIR_CLOSE && !kept_for_remove)
+        script_ans.type != LR_DIR_CLOSE)
         script_held_release(&held);
-    return kept_for_remove;
 }
 
 static void held_drop(void) { script_held_release(&held); }
@@ -703,21 +684,13 @@ static void files_end(void) {}
 #endif
 
 // A request about the card's files: answered, and true; false if it isn't one.
-static bool serve_file(bool kept_for_remove) {
+static bool serve_file(void) {
     switch (script_ans.type) {
     case LR_READ:   serve_read(); break;
     case LR_WRITE:  serve_write(); break;
     case LR_LIST:   serve_list(); break;
     case LR_DIR_CLOSE: serve_dir_close(); break;
-    case LR_REMOVE:
-        if (script_ans.offset == LR_REMOVE_CLEANUP && files_card_changed(write_card))
-            req_error(FILES_CARD_CHANGED);  // the name is another card's now (#446)
-        else
-            serve_change(fs_remove);
-        if (kept_for_remove && !script_ans.error[0])
-            removed_held_child();
-        break;
-    case LR_MKDIR:  serve_change(fs_mkdir); break;
+    case LR_REMOVE: serve_remove(); break;
     case LR_RENAME: serve_rename(); break;
     case LR_STAT:   serve_stat(); break;
     case LR_SAME:   serve_same(); break;
@@ -734,7 +707,7 @@ static void serve_hash_file(void) {
     req_error(SCRIPT_NO_CARD);
 }
 
-static bool held_before(void) { return false; }
+static void held_before(void) {}
 static void held_drop(void) {}
 static void cred_drop(void) {}
 static void held_idle(void) {}
@@ -744,11 +717,10 @@ static bool serve_call(void) {
     return true;
 }
 
-static bool serve_file(bool kept_for_remove) {
-    (void)kept_for_remove;
+static bool serve_file(void) {
     switch (script_ans.type) {
     case LR_READ: case LR_WRITE: case LR_LIST: case LR_DIR_CLOSE: case LR_REMOVE:
-    case LR_MKDIR: case LR_RENAME: case LR_STAT: case LR_SAME:
+    case LR_RENAME: case LR_STAT: case LR_SAME:
         req_error(SCRIPT_NO_CARD);
         return true;
     default:
@@ -1078,7 +1050,7 @@ static void mail_drop(void) {}
 
 // Answer the pending request, if it can be answered here and now.
 static void serve(bool main_loop) {
-    bool kept_for_remove = held_before();       // what the script read is let go of, mostly
+    held_before();                              // what the script read is let go of, mostly
     if (script_ans.type == LR_STDIN) {
         // Answered from job_step(), the script's own step, which can read the pipe; here only
         // when there is nothing to wait for: no pipe (the end), or the script is stopping.
@@ -1188,7 +1160,7 @@ static void serve(bool main_loop) {
         case LR_REBOOT: serve_reboot(); break;
         case LR_HASH:   serve_hash(); break;
         default:
-            if (!serve_file(kept_for_remove))   // the card's files
+            if (!serve_file())                  // the card's files
                 req_error("unknown request");
             break;
         }

@@ -54,7 +54,7 @@ static void change(const char *path, bool append, uint64_t at, const char *data,
     CHECK_EQ(fs_close_at(&f, mtime), FS_OK);
 }
 
-// sos.read's loop (lua_core1.c read_file): chunks from 0 until one comes back empty.
+// A whole file's read (lua_core1.c read_file): chunks from 0 until one comes back empty.
 static size_t read_all(const char *path, uint32_t card, uint8_t *out, size_t cap, int *fr) {
     size_t total = 0;
     uint8_t buf[CHUNK];
@@ -136,7 +136,7 @@ TEST(a_held_file_cant_be_replaced_and_a_card_change_refuses) {
     card_end();
 }
 
-// sos.list's loop (lua_core1.c l_list): pages from the running count until one is empty.
+// lfs.dir's loop (lua_lfs.c next_page()): pages from the running count until one is empty.
 TEST(a_directory_is_opened_once_and_each_entry_comes_once) {
     card_new();
     CHECK_EQ(fs_mkdir(&FS_SYSTEM, "/d"), FS_OK);
@@ -165,10 +165,10 @@ TEST(a_directory_is_opened_once_and_each_entry_comes_once) {
         const uint8_t *p = buf;
         for (int64_t i = 0; i < count; i++) {
             int k = -1;
-            CHECK_EQ(sscanf((const char *)p + 5, "a-rather-long-file-name-%d.txt", &k), 1);
+            CHECK_EQ(sscanf((const char *)p, "a-rather-long-file-name-%d.txt", &k), 1);
             CHECK(k >= 0 && k < N && !seen[k]);
             seen[k] = true;
-            p += 5 + strlen((const char *)p + 5) + 1;
+            p += strlen((const char *)p) + 1;
         }
         n += (uint32_t)count;
     }
@@ -244,10 +244,10 @@ TEST(an_idle_handle_is_closed_and_reopened_at_its_place) {
         const uint8_t *p = buf;
         for (int64_t i = 0; i < count; i++) {
             int k = -1;
-            CHECK_EQ(sscanf((const char *)p + 5, "another-long-entry-name-%d.dat", &k), 1);
+            CHECK_EQ(sscanf((const char *)p, "another-long-entry-name-%d.dat", &k), 1);
             CHECK(k >= 0 && k < N && !seen[k]);
             seen[k] = true;
-            p += 5 + strlen((const char *)p + 5) + 1;
+            p += strlen((const char *)p) + 1;
         }
         n += (uint32_t)count;
     }
@@ -256,7 +256,7 @@ TEST(an_idle_handle_is_closed_and_reopened_at_its_place) {
     card_end();
 }
 
-// sos.lines (#698): chunks with script code between them, the file closed (idle) and opened
+// Python's import (#698): chunks with script code between them, the file closed (idle) and opened
 // again by name each time. The previous chunk's mark refuses a replaced file and a cut one (no
 // splice); an appended one is read on.
 TEST(identity_refuses_a_replaced_or_cut_file) {
@@ -306,7 +306,7 @@ TEST(identity_refuses_a_replaced_or_cut_file) {
              SCRIPT_HELD_FILE_CHANGED);
     CHECK_EQ(script_held_read_id(&h, "/l.txt", CHUNK, 1, t, &id, buf, CHUNK, &got, &id2),
              SCRIPT_HELD_FILE_CHANGED);
-    // Without a mark to check (sos.read, require), as before: no refusal.
+    // Without a mark to check (sos.copy, require), as before: no refusal.
     CHECK_EQ(script_held_read_id(&h, "/l.txt", 0, 1, t, NULL, buf, CHUNK, &got, &id2), FS_OK);
     CHECK_EQ(id2.ino, id.ino);
     script_held_release(&h);
@@ -391,50 +391,7 @@ TEST(the_end_reached_compares_the_mark) {
     card_end();
 }
 
-// #1674: a new reading that begins where the last one reached the end (sos.read(path, offset)) looks
-// at the file again: appended to, cut, replaced or deleted since.
-TEST(a_new_reading_at_the_end_sees_the_file_as_it_is) {
-    static const script_file_mark_t fresh = {.mode = SCRIPT_MARK_FRESH};
-    enum { SAME, APPENDED, CUT, REPLACED, DELETED, CASES };
-    for (int now = 0; now < CASES; now++) {
-        card_new();
-        CHECK(layer_put_file("/f.txt", 100, 3, 0));
-        CHECK(layer_put_file("/other", 300, 4, 0));
-        memset(&h, 0, sizeof(h));
-        size_t got;
-        script_file_mark_t id;
-        uint8_t buf[CHUNK];
-        CHECK_EQ(script_held_read_id(&h, "/f.txt", 0, 1, 0, &fresh, buf, CHUNK, &got, &id), FS_OK);
-        CHECK_EQ(got, 100u);
-        if (now == APPENDED) {
-            change("/f.txt", true, 0, "tail", 4, false, DAY_LATER);
-        } else if (now == CUT) {
-            change("/f.txt", false, 50, NULL, 0, true, DAY_LATER);
-        } else if (now == REPLACED || now == DELETED) {
-            CHECK_EQ(fs_remove(&FS_SYSTEM, "/f.txt"), FS_OK);
-            if (now == REPLACED)
-                CHECK_EQ(fs_rename(&FS_SYSTEM, "/other", "/f.txt", 0), FS_OK);
-        }
-        // A loop's last read, which begins nothing: the end it reached, without another open.
-        uint32_t opens = h.opens;
-        CHECK_EQ(script_held_read_id(&h, "/f.txt", 100, 1, 0, &id, buf, CHUNK, &got, &id), FS_OK);
-        CHECK_EQ(got, 0u);
-        CHECK_EQ(h.opens, opens);
-        got = 99;
-        int r = script_held_read_id(&h, "/f.txt", 100, 1, 0, &fresh, buf, CHUNK, &got, &id);
-        CHECK_EQ(r, now == DELETED ? FS_NOENT : FS_OK);
-        CHECK_EQ(got, now == APPENDED ? 4u : now == REPLACED ? 200u : 0u);
-        CHECK_EQ(h.opens, opens + 1);
-        if (now == APPENDED)
-            CHECK(!memcmp(buf, "tail", 4));
-        if (now == REPLACED)
-            CHECK_EQ(buf[0], layer_pattern("/other", 4, 100));
-        script_held_release(&h);
-        card_end();
-    }
-}
-
-// The same at offset 0, for a whole read (no mark): an empty file filled, or deleted, since.
+// A new reading, at offset 0, sees an empty file filled, or deleted, since the last one.
 TEST(an_empty_file_read_again_is_looked_at) {
     card_new();
     CHECK(layer_put_file("/q.txt", 0, 3, 0));
@@ -513,8 +470,8 @@ TEST(an_open_handle_holds_the_files) {
 
 // --- deleting while listing (#990) ---------------------------------------------------------
 
-// What happens between two pages of a listing, as core 0 sees it: the directory stays open (a
-// sos.dir loop that only removes its own entries: script_held_is_child()), is closed after
+// What happens between two pages of a listing, as core 0 sees it: the directory stays open
+// (someone else removes its entries), is closed after
 // SCRIPT_HELD_IDLE_US (the script waited), or is let go by another request (a read, a nested loop).
 typedef enum { KEEP, IDLE, RELEASE } between_t;
 
@@ -539,8 +496,8 @@ static int page_names(const char *dir, uint64_t *resume, uint32_t *id, char (*na
     int n = 0;
     for (int64_t i = 0; *fr == FS_OK && i < count; i++) {
         if (n < max)
-            snprintf(names[n++], 80, "%s", (const char *)p + 5);
-        p += 5 + strlen((const char *)p + 5) + 1;
+            snprintf(names[n++], 80, "%.79s", (const char *)p);
+        p += strlen((const char *)p) + 1;
     }
     return *fr == FS_OK ? (int)count : -1;
 }
@@ -812,143 +769,6 @@ TEST(a_place_that_is_no_place_ends_the_listing) {
     card_end();
 }
 
-// The entry read for the next page (the carry) removed before that page: it doesn't come, and
-// is dropped from the open directory; removing another entry (one of the first page) keeps the
-// carry.
-TEST(a_removed_carry_doesnt_come) {
-    for (int other = 0; other < 2; other++) {
-        card_new();
-        CHECK_EQ(fs_mkdir(&FS_SYSTEM, "/d"), FS_OK);
-        for (int i = 0; i < 40; i++) {
-            char p[96];
-            snprintf(p, sizeof(p), "/d/entry-%04d", i);
-            CHECK(layer_put_file(p, 1, (uint32_t)i, 0));
-        }
-        memset(&h, 0, sizeof(h));
-        static uint8_t small[256];
-        uint64_t resume = 0;
-        uint32_t id = 0, used;
-        int64_t count;
-        CHECK_EQ(script_held_list(&h, "/d", &resume, &id, 1, now_t, small, sizeof(small), &used,
-                               &count), FS_OK);
-        CHECK(h.has_carry);
-        char gone[300], p[320];
-        snprintf(gone, sizeof(gone), "%s", other ? (const char *)small + 5 : h.carry.name);
-        snprintf(p, sizeof(p), "/d/%s", gone);
-        CHECK_EQ(fs_remove(&FS_SYSTEM, p), FS_OK);
-        script_held_removed(&h, p);
-        CHECK(h.open);
-        CHECK_EQ(h.has_carry, other == 1);
-        static char names[300][80];
-        int got = (int)count, n;
-        bool came = false;
-        int fr;
-        while ((n = page_names("/d", &resume, &id, names, 300, &fr)) > 0) {
-            for (int i = 0; i < n; i++)
-                came |= !strcmp(names[i], gone);
-            got += n;
-        }
-        CHECK_EQ(fr, FS_OK);
-        CHECK_EQ(got, other ? 40 : 39);                 // every other entry, once
-        CHECK(!came);
-        script_held_release(&h);
-        card_end();
-    }
-}
-
-// A name is its bytes (#1380): removing a look-alike of the carry between pages (another case,
-// a trailing dot, a non-ASCII letter for an ASCII one) keeps the carry, and every entry comes
-// once. Each base name has its three look-alikes on the card; the listing goes a small page at a
-// time until the carry is a base name, then the script removes the carry's look-alikes.
-#define LOOKS 4
-static void look_alike(char *out, size_t cap, int i, int form) {
-    switch (form) {
-    case 0: snprintf(out, cap, "entry-%04d", i); break;
-    case 1: snprintf(out, cap, "ENTRY-%04d", i); break;
-    case 2: snprintf(out, cap, "entry-%04d.", i); break;
-    default: snprintf(out, cap, "\xd0\xb5ntry-%04d", i); break;  // Cyrillic ie (U+0435) for e
-    }
-}
-
-TEST(removing_a_look_alike_of_the_carry_keeps_it) {
-    enum { BASES = 40, ALL = BASES * LOOKS };
-    card_new();
-    CHECK_EQ(fs_mkdir(&FS_SYSTEM, "/d"), FS_OK);
-    static char all[ALL][32];
-    for (int i = 0; i < BASES; i++)
-        for (int f = 0; f < LOOKS; f++) {
-            char p[64];
-            look_alike(all[i * LOOKS + f], sizeof(all[0]), i, f);
-            snprintf(p, sizeof(p), "/d/%.31s", all[i * LOOKS + f]);
-            CHECK(layer_put_file(p, 1, (uint32_t)(i * LOOKS + f), 0));
-        }
-    memset(&h, 0, sizeof(h));
-    now_t = 1000000;
-    static int came[ALL];
-    static bool removed[ALL];
-    memset(came, 0, sizeof(came));
-    memset(removed, 0, sizeof(removed));
-    uint64_t resume = 0;
-    uint32_t id = 0, used;
-    int64_t count;
-    static uint8_t small[256];
-    int base = -1;
-    // Small pages until the carry is a base name ("entry-NNNN").
-    while (base < 0) {
-        CHECK_EQ(script_held_list(&h, "/d", &resume, &id, 1, now_t, small, sizeof(small), &used,
-                               &count), FS_OK);
-        if (count == 0)
-            break;
-        const uint8_t *q = small;
-        for (int64_t k = 0; k < count; k++) {
-            const char *name = (const char *)q + 5;
-            for (int j = 0; j < ALL; j++)
-                came[j] += !strcmp(all[j], name);
-            q += 5 + strlen(name) + 1;
-        }
-        int i;
-        char tail;
-        if (h.has_carry && strlen(h.carry.name) == 10 &&
-            sscanf(h.carry.name, "entry-%4d%c", &i, &tail) == 1)
-            base = i;
-    }
-    CHECK(base >= 0);
-    if (base < 0) {
-        script_held_release(&h);
-        return;
-    }
-    char carry[sizeof(h.carry.name)];
-    memcpy(carry, h.carry.name, sizeof(carry));
-    for (int f = 1; f < LOOKS; f++) {                   // ENTRY-NNNN, entry-NNNN., еntry-NNNN
-        char p[64];
-        snprintf(p, sizeof(p), "/d/%.31s", all[base * LOOKS + f]);
-        CHECK_EQ(fs_remove(&FS_SYSTEM, p), FS_OK);
-        script_held_removed(&h, p);
-        removed[base * LOOKS + f] = true;
-        CHECK(h.open);
-        CHECK(h.has_carry && !strcmp(h.carry.name, carry));     // kept
-    }
-    static char names[300][80];
-    int n, fr;
-    while ((n = page_names("/d", &resume, &id, names, 300, &fr)) > 0)
-        for (int k = 0; k < n; k++) {
-            int j = 0;
-            while (j < ALL && strcmp(all[j], names[k]))
-                j++;
-            CHECK(j < ALL);
-            if (j < ALL) {
-                CHECK(!removed[j] || came[j] == 0);     // a removed name: not after its removal
-                came[j]++;
-            }
-        }
-    CHECK_EQ(fr, FS_OK);
-    CHECK_EQ(came[base * LOOKS], 1);                    // the carry came
-    for (int j = 0; j < ALL; j++)
-        CHECK(came[j] == 1 || (removed[j] && came[j] == 0));   // every entry, once
-    script_held_release(&h);
-    card_end();
-}
-
 // A directory removed and made again between pages (another inode) isn't read on:
 // SCRIPT_HELD_FILE_CHANGED, nothing held.
 TEST(a_replaced_directory_is_refused) {
@@ -1101,7 +921,6 @@ TEST_MAIN(
     RUN(identity_refuses_a_replaced_or_cut_file);
     RUN(a_file_rewritten_in_place_is_refused);
     RUN(the_end_reached_compares_the_mark);
-    RUN(a_new_reading_at_the_end_sees_the_file_as_it_is);
     RUN(an_empty_file_read_again_is_looked_at);
     RUN(a_file_is_opened_once_and_read_whole);
     RUN(root_takes_a_held_file);
@@ -1110,8 +929,6 @@ TEST_MAIN(
     RUN(an_idle_handle_is_closed_and_reopened_at_its_place);
     RUN(deleting_each_entry_given_skips_none);
     RUN(deleting_entries_not_given_yet_skips_no_other);
-    RUN(a_removed_carry_doesnt_come);
-    RUN(removing_a_look_alike_of_the_carry_keeps_it);
     RUN(a_replaced_directory_is_refused);
     RUN(two_listings_in_turn_keep_their_places);
     RUN(a_child_of_the_held_directory);

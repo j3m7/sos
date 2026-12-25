@@ -183,6 +183,8 @@ static void fill_system(sos_config_t *c) {
     for (unsigned i = 0; i < CONFIG_WIFI_NETS; i++) {
         memset(c->wifi[i].ssid, 'A' + (int)i, CONFIG_SSID_MAX);
         memset(c->wifi[i].password, 'p', CONFIG_PASSWORD_MAX);
+        memset(c->wifi[i].psk, 0x50 + (int)i, sizeof(c->wifi[i].psk));
+        memset(c->wifi[i].psk_check, 0x60 + (int)i, sizeof(c->wifi[i].psk_check));
     }
     memcpy(c->wifi_country, "US", 2);
     c->wifi_powersave = 1;
@@ -223,9 +225,18 @@ TEST(everything_at_its_longest) {
     CHECK(comes_back(&settings_system_table, true));
     CHECK_EQ(len, SYSTEM_LONGEST - 1);              // a country has two letters of the three
     memset(a.system.console_password, 'q', CONFIG_CONSOLE_PW_MAX);
-    CHECK(comes_back(&settings_system_table, false));
+    CHECK(encode(&settings_system_table, false));   // unsealed, the networks' keys aren't written
     CHECK_EQ(len, SYSTEM_LONGEST_UNSEALED - 1);
-    CHECK(encode(&settings_system_table, true));    // sealed, it isn't written
+    uint16_t tag;
+    CHECK_EQ(settab_decode(&settings_system_table, list, len, false, &b, &tag), SETTAB_OK);
+    CHECK(memcmp(&a, &b, sizeof(a.system)) != 0);
+    for (unsigned i = 0; i < CONFIG_WIFI_NETS; i++) {
+        memcpy(b.system.wifi[i].psk, a.system.wifi[i].psk, sizeof(b.system.wifi[i].psk));
+        memcpy(b.system.wifi[i].psk_check, a.system.wifi[i].psk_check,
+               sizeof(b.system.wifi[i].psk_check));
+    }
+    CHECK(!memcmp(&a, &b, sizeof(a.system)));       // and nothing else is missing
+    CHECK(encode(&settings_system_table, true));    // sealed, the password isn't written
     CHECK_EQ(len, SYSTEM_LONGEST - 1);
     size_t cap = len - 1;
     CHECK(!settab_encode(&settings_system_table, &a, true, list, cap, &len) && !len);
@@ -497,15 +508,22 @@ TEST(a_known_optional_field) {
 }
 
 // The Wi-Fi chip's tries of a frame came after the format was fixed, marked as one older firmware
-// may ignore. Older firmware is this table without that row, its last: the field added after
-// this one moves the test's `older` on, and until then it fails here.
+// may ignore. Older firmware is this table without that row and the one after it (the networks'
+// keys, which have their own test below).
+static void no_keys(sos_config_t *c) {
+    for (unsigned i = 0; i < CONFIG_WIFI_NETS; i++) {
+        memset(c->wifi[i].psk, 0, sizeof(c->wifi[i].psk));
+        memset(c->wifi[i].psk_check, 0, sizeof(c->wifi[i].psk_check));
+    }
+}
+
 TEST(the_wifi_retries_and_older_firmware) {
     const settab_t *sys = &settings_system_table;
-    const settab_field_t *last = &sys->fields[sys->count - 1];
+    const settab_field_t *last = &sys->fields[35];
     CHECK_EQ(last->tag, 36 | SETREC_TAG_OPTIONAL);
     CHECK_EQ(last->offset, offsetof(sos_config_t, wifi_retries));
     settab_t older = *sys;
-    older.count--;
+    older.count = 35;
     uint16_t tag;
 
     // Its bytes.
@@ -518,6 +536,7 @@ TEST(the_wifi_retries_and_older_firmware) {
     // A record with every setting and the tries: older firmware loads all but the tries,
     memset(&a, 0, sizeof(a));
     fill_system(&a.system);
+    no_keys(&a.system);
     CHECK(encode(sys, true));
     CHECK_EQ(settab_decode(&older, list, len, true, &b, &tag), SETTAB_OK);
     CHECK_EQ(b.system.wifi_retries, 0);
@@ -550,6 +569,145 @@ TEST(the_wifi_retries_and_older_firmware) {
     CHECK_EQ(one(sys, 36 | SETREC_TAG_OPTIONAL, "\x20", 1, true), SETTAB_OK);
 }
 
+static void net(sos_config_t *c, unsigned i, const char *ssid, const char *password, uint8_t key) {
+    memset(&c->wifi[i], 0, sizeof(c->wifi[i]));
+    strcpy(c->wifi[i].ssid, ssid);
+    strcpy(c->wifi[i].password, password);
+    if (key) {
+        memset(c->wifi[i].psk, key, sizeof(c->wifi[i].psk));
+        memset(c->wifi[i].psk_check, key + 1, sizeof(c->wifi[i].psk_check));
+    }
+}
+
+static bool has_key(const sos_config_t *c, unsigned i, uint8_t key) {
+    config_wifi_net_t want;
+    memset(&want, 0, sizeof(want));
+    if (key) {
+        memset(want.psk, key, sizeof(want.psk));
+        memset(want.psk_check, key + 1, sizeof(want.psk_check));
+    }
+    return !memcmp(c->wifi[i].psk, want.psk, sizeof(want.psk)) &&
+           !memcmp(c->wifi[i].psk_check, want.psk_check, sizeof(want.psk_check));
+}
+
+// A key entry by hand: the name's length, the name, 32 bytes of key, 8 of check value.
+static size_t key_entry(uint8_t *v, const char *ssid, uint8_t key) {
+    size_t name = strlen(ssid);
+    v[0] = (uint8_t)name;
+    memcpy(v + 1, ssid, name);
+    memset(v + 1 + name, key, CONFIG_WIFI_PSK_LEN);
+    memset(v + 1 + name + CONFIG_WIFI_PSK_LEN, key + 1, CONFIG_WIFI_PSK_CHECK_LEN);
+    return 1 + name + CONFIG_WIFI_PSK_LEN + CONFIG_WIFI_PSK_CHECK_LEN;
+}
+
+// The networks' keys came after the format was fixed too: a list of its own that older firmware
+// may ignore, each entry under its network's name. Older firmware is this table without that
+// row, its last: the field added after this one moves the test's `older` on, and until then it
+// fails here.
+TEST(the_wifi_keys_and_older_firmware) {
+    const settab_t *sys = &settings_system_table;
+    const settab_field_t *last = &sys->fields[sys->count - 1];
+    CHECK_EQ(last->tag, 37 | SETREC_TAG_OPTIONAL);
+    CHECK_EQ(last->flags, SETTAB_SECRET | SETTAB_KEY);
+    settab_t older = *sys;
+    older.count--;
+    uint16_t tag;
+    uint8_t v[SETTAB_ENTRY_MAX];
+
+    // Its bytes, behind the network's.
+    memset(&a, 0, sizeof(a));
+    net(&a.system, 0, "net", "12345678", 0x11);
+    CHECK(encode(sys, true));
+    uint8_t want[4 + 12 + 4 + 44] = {6, 0, 12, 0, 3, 'n', 'e', 't', '1', '2', '3', '4', '5', '6',
+                                     '7', '8', 37, 0x80, 44, 0, 3, 'n', 'e', 't'};
+    memset(want + 24, 0x11, 32);
+    memset(want + 56, 0x12, 8);
+    CHECK(len == sizeof(want) && !memcmp(list, want, len));
+    CHECK_EQ(settab_decode(sys, list, len, true, &b, &tag), SETTAB_OK);
+    CHECK(!memcmp(&a, &b, sys->size));
+    // Never in what provisioning writes or reads.
+    CHECK(encode(sys, false));
+    CHECK_EQ(len, 4 + 12);
+    CHECK_EQ(one(sys, 37 | SETREC_TAG_OPTIONAL, v, key_entry(v, "net", 0x11), false),
+             SETTAB_DAMAGED);
+
+    // Three networks, two with a key, one open: older firmware loads them without the keys,
+    memset(&a, 0, sizeof(a));
+    net(&a.system, 0, "one", "passphrase 1", 0x21);
+    net(&a.system, 1, "open", "", 0);
+    net(&a.system, 2, "three", "passphrase 3", 0x23);
+    CHECK(encode(sys, true));
+    CHECK_EQ(settab_decode(&older, list, len, true, &b, &tag), SETTAB_OK);
+    CHECK(has_key(&b.system, 0, 0) && has_key(&b.system, 2, 0));
+    CHECK(!strcmp(b.system.wifi[2].password, "passphrase 3"));
+    // and keeps them while it prefers the third and removes the first, by which the list it
+    // saves has the keys in another order than the networks, and one key too many.
+    CHECK(config_wifi_prefer(&b.system, 2) && config_wifi_remove(&b.system, 1));
+    memcpy(again, list, len);
+    size_t n = len;
+    CHECK(settab_replace(&older, &b, again, sizeof(again), &n));
+    CHECK_EQ(n, len - 4 - (1 + 3 + 12));
+    // This firmware gives each network that is still there its key, and leaves the other out,
+    CHECK_EQ(settab_decode(sys, again, n, true, &b, &tag), SETTAB_OK);
+    CHECK_EQ(config_wifi_count(&b.system), 2);
+    CHECK(!strcmp(b.system.wifi[0].ssid, "three") && has_key(&b.system, 0, 0x23));
+    CHECK(!strcmp(b.system.wifi[1].ssid, "open") && has_key(&b.system, 1, 0));
+    // for good with its own next save.
+    CHECK(settab_replace(sys, &b, again, sizeof(again), &n));
+    CHECK_EQ(n, 4 + (1 + 5 + 12) + 4 + (1 + 4) + 4 + (1 + 5 + 40));
+
+    // A passphrase changed by older firmware: the key stays with the name. That it is no longer
+    // the passphrase's is for its check value to say (tests/test_wifi_psk.c).
+    memset(&a, 0, sizeof(a));
+    net(&a.system, 0, "one", "passphrase 1", 0x21);
+    CHECK(encode(sys, true));
+    CHECK_EQ(settab_decode(&older, list, len, true, &b, &tag), SETTAB_OK);
+    CHECK(!config_wifi_set_first(&b.system, "one", "another one"));
+    n = len;
+    CHECK(settab_replace(&older, &b, list, sizeof(list), &n));
+    CHECK_EQ(settab_decode(sys, list, n, true, &b, &tag), SETTAB_OK);
+    CHECK(!strcmp(b.system.wifi[0].password, "another one") && has_key(&b.system, 0, 0x21));
+
+    // Entries no firmware writes. For an open network, a second one for a network, a key of
+    // zeros: left out. Before its network: left out as well, a key's place is behind.
+    memset(&a, 0, sizeof(a));
+    net(&a.system, 0, "one", "passphrase 1", 0);
+    net(&a.system, 1, "open", "", 0);
+    CHECK(encode(sys, true));
+    n = len;
+    CHECK(setrec_add(list, &n, sizeof(list), 37 | SETREC_TAG_OPTIONAL, v, key_entry(v, "open", 0x31)));
+    CHECK(setrec_add(list, &n, sizeof(list), 37 | SETREC_TAG_OPTIONAL, v, key_entry(v, "one", 0x32)));
+    CHECK(setrec_add(list, &n, sizeof(list), 37 | SETREC_TAG_OPTIONAL, v, key_entry(v, "one", 0x33)));
+    CHECK_EQ(settab_decode(sys, list, n, true, &b, &tag), SETTAB_OK);
+    CHECK(has_key(&b.system, 0, 0x32) && has_key(&b.system, 1, 0));
+    n = len;
+    size_t zeros = key_entry(v, "one", 0x34);
+    memset(v + 4, 0, CONFIG_WIFI_PSK_LEN);
+    CHECK(setrec_add(list, &n, sizeof(list), 37 | SETREC_TAG_OPTIONAL, v, zeros));
+    CHECK_EQ(settab_decode(sys, list, n, true, &b, &tag), SETTAB_OK);
+    CHECK(has_key(&b.system, 0, 0));
+    n = 0;
+    CHECK(setrec_add(again, &n, sizeof(again), 37 | SETREC_TAG_OPTIONAL, v, key_entry(v, "one", 0x35)));
+    memcpy(again + n, list, len);
+    CHECK_EQ(settab_decode(sys, again, n + len, true, &b, &tag), SETTAB_OK);
+    CHECK(has_key(&b.system, 0, 0));
+    // Malformed is damage: no name, a NUL in it, a name too long, a length that isn't the
+    // name's and 40 more.
+    n = key_entry(v, "one", 0x36);
+    CHECK_EQ(one(sys, 37 | SETREC_TAG_OPTIONAL, v, n, true), SETTAB_OK);
+    CHECK_EQ(one(sys, 37 | SETREC_TAG_OPTIONAL, v, n - 1, true), SETTAB_DAMAGED);
+    CHECK_EQ(one(sys, 37 | SETREC_TAG_OPTIONAL, v, n + 1, true), SETTAB_DAMAGED);
+    v[2] = 0;
+    CHECK_EQ(one(sys, 37 | SETREC_TAG_OPTIONAL, v, n, true), SETTAB_DAMAGED);
+    v[0] = 0;
+    CHECK_EQ(one(sys, 37 | SETREC_TAG_OPTIONAL, v, 41, true), SETTAB_DAMAGED);
+    memset(v, 'n', sizeof(v));
+    v[0] = CONFIG_SSID_MAX + 1;
+    CHECK_EQ(one(sys, 37 | SETREC_TAG_OPTIONAL, v, 1 + CONFIG_SSID_MAX + 40, true), SETTAB_DAMAGED);
+    v[0] = CONFIG_SSID_MAX;
+    CHECK_EQ(one(sys, 37 | SETREC_TAG_OPTIONAL, v, 1 + CONFIG_SSID_MAX + 40, true), SETTAB_OK);
+}
+
 // The bytes are the format: a change of a number or a length here breaks every board.
 TEST(the_format_is_fixed) {
     memset(&a, 0, sizeof(a));
@@ -571,4 +729,5 @@ TEST_MAIN(RUN(the_tables_are_well_formed); RUN(defaults_are_an_empty_list);
           RUN(secrets_are_sealed); RUN(the_password_verifier); RUN(a_word_reserved_later);
           RUN(lists_of_fields);
           RUN(optional_fields_are_kept); RUN(a_known_optional_field);
-          RUN(the_wifi_retries_and_older_firmware); RUN(the_format_is_fixed);)
+          RUN(the_wifi_retries_and_older_firmware); RUN(the_wifi_keys_and_older_firmware);
+          RUN(the_format_is_fixed);)

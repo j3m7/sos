@@ -1246,6 +1246,15 @@ class Core1Lane(ShellLane):
         if not held or held[-1] < limit // 2:
             raise Refused("memory", line, f"with {held[-1] if held else 0} of its {limit} KB: {out[-100:]}")
 
+    def append(self, text, path):
+        """Adds a line to a file a script may be looking at just then, which refuses the write."""
+        line = f'echo "{text}" >> {path}'
+        for _ in range(10):
+            if "in use by another command" not in self.line(line, lambda out: "in use" in out or self.clean(out)):
+                return
+            self.r.clock.sleep(0.2)
+        raise Unexpected(line, "in use ten times")
+
     def follow(self):
         """A file read by a script in the background while this shell appends to it."""
         source, result, last = f"{self.scratch}/in.txt", f"{self.scratch}/out.txt", f"end-{self.rng.randrange(10 ** 6)}"
@@ -1255,7 +1264,7 @@ class Core1Lane(ShellLane):
         self.lua(f"lua -b {self.seeds}/follow.lua {source} {result} {last}",
                  lambda out: "runs in the background" in out)
         for x in lines[1:]:
-            self.line(f'echo "{x}" >> {source}', self.clean)
+            self.append(x, source)
         if not self.ended("follow.lua", 170):
             self.r.limit("a script didn't end in time", self.name, "follow.lua")
             self.stop("follow.lua")
@@ -1264,7 +1273,7 @@ class Core1Lane(ShellLane):
         if not re.match(r"[0-9a-f]{64} \d+\s*$", out):
             raise Unexpected(line, out)
         self.match([] if out.split() == [hashlib.sha256(data).hexdigest(), str(len(data))] else
-                   [f"a script read other than the {len(data)} bytes appended: {out.strip()}"], "sos.read")
+                   [f"a script read other than the {len(data)} bytes appended: {out.strip()}"], "io.open")
 
     def timers(self):
         n = self.rng.randrange(10, 40)

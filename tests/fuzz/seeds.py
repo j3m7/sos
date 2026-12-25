@@ -1066,8 +1066,8 @@ def lua_bridge():
         "files": code + b"".join(r + both for r in (
             req("READ", size=6, run=1), req("READ", off=6, size=6), req("WRITE", "/new", 0, 4, data=word),
             req("WRITE", "/new", 1, 4, data=word), req("STAT", "/new"), req("LIST", "/d"),
-            req("DIR_CLOSE", "/d"), req("RENAME", "/new", 1, data=b"\2"), req("SAME", "/d/a", data=b"\2"),
-            req("REMOVE", "/d/a"), req("MKDIR", "/new"), req("REMOVE", "/new"))) + end + both,
+            req("DIR_CLOSE", "/d"), req("RENAME", "/new", data=b"\2"), req("SAME", "/d/a", data=b"\2"),
+            req("REMOVE", "/d/a"), req("REMOVE", "/new"))) + end + both,
         "open-files": code + b"".join(r + both for r in (
             call(1, 0o102, 0o644, data=b"/new"), call(4, 3, data=b"abc"), call(5, 3, 0), call(3, 3, 9),
             call(1, 0, data=b"/f.lua"), call(5, 3, 2, 4000), call(4, 3, data=b"z"), req("REMOVE", "/new"),

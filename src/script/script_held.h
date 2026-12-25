@@ -2,7 +2,7 @@
 // Copyright (C) 2026 Julio Martinez
 //
 // The file or directory a script is reading, held open on core 0 between its requests (#517).
-// sos.read, sos.copy and require read a file in SCRIPT_REQ_DATA chunks, sos.list a directory in
+// sos.copy, require and Python's import read a file in SCRIPT_REQ_DATA chunks, lfs.dir a directory in
 // pages, one request each. Opening the file (a directory lookup, O(entries) in FatFs then) and
 // seeking to the offset for every chunk, or reading a directory past every entry already sent for
 // every page, made big files slow and listings quadratic. And between two chunks another shell
@@ -81,15 +81,8 @@ typedef struct {
 // Close whatever is held (no-op if nothing).
 void script_held_release(script_held_t *h);
 
-// Is `path` (resolved) an entry of the directory held? Removing it then leaves the open
-// directory valid (the others' hash keys stay, as walk.h relies on), so a loop that
-// deletes what it is given needn't open the directory again for every page (#990). Never true
-// for the held directory itself.
+// Is `path` (resolved) an entry of the directory held? Never true for the held directory itself.
 bool script_held_is_child(const script_held_t *h, const char *path);
-
-// `path`, an entry of the held directory, was removed. The entry read for the next page (the
-// carry) is dropped if it was that one: the same bytes, as names compare on the card (ext4).
-void script_held_removed(script_held_t *h, const char *path);
 
 // Close an open handle now, keeping the place: the next request opens it again there.
 void script_held_suspend(script_held_t *h);
@@ -103,7 +96,7 @@ void script_held_idle(script_held_t *h, uint64_t now_us);
 int script_held_read(script_held_t *h, const char *path, uint64_t offset, uint32_t card,
                   uint64_t now_us, void *buf, size_t cap, size_t *got);
 
-// The same, for a read in several requests with script code between them (sos.lines, #698),
+// The same, for a read in several requests with script code between them (Python's import, #698),
 // where the file may be closed (idle, or another request) and opened again by name: *mark is the
 // file as the open this chunk came from found it (script_file_mark_t), set only on FS_OK, so
 // `expect` may be `mark`. With `expect` not NULL nor all 0 (the *mark the previous chunk gave),
@@ -122,16 +115,15 @@ int script_held_read(script_held_t *h, const char *path, uint64_t offset, uint32
 //   - refused past 4 GiB: the size is capped there (UINT32_MAX), so an append to a file
 //     already over 4 GiB keeps the size and moves the time.
 // Once a read has reached the end, the next one there is answered from the place kept, without
-// opening the file: the last, empty read of a loop. Not a new reading, which sees what was
-// appended, cut, replaced or deleted since (#1674): one with SCRIPT_MARK_FRESH in `expect`
-// (script_bridge.h), or at offset 0, where only an empty file ends.
+// opening the file: the last, empty read of a loop. Not a new
+// reading, which sees what was appended, cut, replaced or deleted since: one at offset 0, where only an
+// empty file ends.
 int script_held_read_id(script_held_t *h, const char *path, uint64_t offset, uint32_t card,
                      uint64_t now_us, const script_file_mark_t *expect, void *buf, size_t cap,
                      size_t *got, script_file_mark_t *mark);
 
-// One page of `path`'s entries, packed as sos.list's answer (script_bridge.h: for each, its size
-// (4 bytes, capped), 1 if a directory, the name and a NUL) into buf: *used bytes, *count
-// entries; *count 0 at the end. Not FS_OK: nothing is held afterwards.
+// One page of the names in `path`, each with its NUL, into buf: *used bytes, *count
+// names; *count 0 at the end. Not FS_OK: nothing is held afterwards.
 //
 // The page starts after the place *resume (0: the start; else what the last page set it to),
 // and *resume is set to the place after this page's last entry (fs_dir_tell() after it). A place
@@ -144,7 +136,7 @@ int script_held_read_id(script_held_t *h, const char *path, uint64_t offset, uin
 // made again, renamed over) gives SCRIPT_HELD_FILE_CHANGED and nothing; *id is set to this one's.
 //
 // A place is fs_dir_tell()'s 64 bits (script_req.place): a hash key (listings in hash order). It is
-// kept in the iterator's C state on core 1 (lua_dir.c), never handed to the script.
+// kept in the iterator's C state on core 1 (lua_lfs.c), never handed to the script.
 int script_held_list(script_held_t *h, const char *path, uint64_t *resume, uint32_t *id,
                   uint32_t card, uint64_t now_us, uint8_t *buf, uint32_t cap,
                   uint32_t *used, int64_t *count);

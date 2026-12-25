@@ -61,14 +61,6 @@ void script_held_idle(script_held_t *h, uint64_t now_us) {
         script_held_suspend(h);
 }
 
-void script_held_removed(script_held_t *h, const char *path) {
-    // A name is its bytes (ext4): only the carry's own name removes it, and the open directory
-    // is then already past it. Any other name leaves the carry to start the next page.
-    if (h->has_carry && script_held_is_child(h, path) &&
-        !strcmp(strrchr(path, '/') + 1, h->carry.name))
-        h->has_carry = false;
-}
-
 // Is `path` held as `kind`, on `card`? A held path on another card is let go: SCRIPT_HELD_CARD_CHANGED.
 static int same(script_held_t *h, script_held_kind_t kind, const char *path, uint32_t card,
                 bool *held) {
@@ -121,7 +113,7 @@ static bool file_changed(const script_file_mark_t *was, const script_file_mark_t
                          uint64_t offset, uint64_t size) {
     static const script_file_mark_t none;
     if (!was || !memcmp(was, &none, sizeof(none)))
-        return false;                           // nothing to compare (sos.read, require)
+        return false;                           // nothing to compare (sos.copy, require)
     return was->ino != now->ino || was->gen != now->gen     // replaced
            || offset > size                                  // cut below the place
            || now->size < was->size                          // cut: no append shrinks it
@@ -135,16 +127,13 @@ int script_held_read_id(script_held_t *h, const char *path, uint64_t offset, uin
                      size_t *got, script_file_mark_t *mark) {
     *got = 0;
     bool held;
-    bool fresh = expect && expect->mode == SCRIPT_MARK_FRESH;
-    if (fresh)
-        expect = NULL;                          // nothing to compare
     int r = same(h, SCRIPT_HELD_FILE, path, card, &held);
     if (r != FS_OK)
         return r;
     h->used_us = now_us;
     // The end as it was then: the file may have changed. Offset 0 is an empty file's end, and always
     // a new reading: no loop asks for it twice.
-    if (held && h->ended && (fresh || offset == 0)) {
+    if (held && h->ended && offset == 0) {
         script_held_release(h);
         held = false;
     }
@@ -212,15 +201,12 @@ int script_held_read_id(script_held_t *h, const char *path, uint64_t offset, uin
     return FS_OK;
 }
 
-// Pack one entry; false if it doesn't fit.
+// Pack one name; false if it doesn't fit.
 static bool pack(const fs_stat_t *st, uint8_t *buf, uint32_t cap, uint32_t *used) {
-    size_t need = 5 + strlen(st->name) + 1;
+    size_t need = strlen(st->name) + 1;
     if (*used + need > cap)
         return false;
-    uint32_t size = st->size > 0xffffffffu ? 0xffffffffu : (uint32_t)st->size;
-    memcpy(buf + *used, &size, 4);
-    buf[*used + 4] = st->kind == FS_KIND_DIR ? 1 : 0;
-    memcpy(buf + *used + 5, st->name, need - 5);
+    memcpy(buf + *used, st->name, need);
     *used += (uint32_t)need;
     return true;
 }

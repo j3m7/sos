@@ -407,7 +407,7 @@ Anything larger than a stand-in belongs inside the feature. Two specific inversi
 card and chat peers. The tables for features move to their own files (`lua_bind_http.c`...),
 compiled only when both parents exist (decision 3), and the registration lists them with `#if`,
 as §4.1 does for commands; `script_health.c` leaves out the fields of features that are off. The
-file functions (`sos.read`, `sos.write`, `sos.list`...) are entries in `sos_lib` itself, so
+file functions (`sos.copy`, `sos.hashfile`) are entries in `sos_lib` itself, so
 they move to a second array added to the `sos` table. A script that calls a missing table gets
 Lua's usual "attempt to index a nil value"; `sos.features()` (a table of the `SOS_HAVE_` values)
 lets a script check first.
