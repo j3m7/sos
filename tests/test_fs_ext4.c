@@ -5660,6 +5660,27 @@ TEST(random_calls_and_a_cut_on_a_changing_heap) {
     CHECK(mix_refused > 100);
 }
 
+// A smaller card after a larger one, without a restart: lwext4 looks for a free inode from the
+// block group where it found the last. Past the smaller card's last group, every new file was "the
+// card is full". (The small one here has one group.)
+TEST(a_smaller_card_after_a_larger_one_takes_files) {
+    ramdisk_t small = card_of(4ull << 30);
+    char path[32];
+    unsigned files = 0;                         // until two groups' inodes are used up
+    for (; ext4_mount_fs("/")->last_inode_bg_id < 2 && files < 20000; files++) {
+        snprintf(path, sizeof path, "/f%u", files);
+        CHECK_EQ(write_file(path, "", 0), FS_OK);
+    }
+    printf("  %u files in the first two groups\n", files);
+    CHECK(files < 20000);
+    fs_unmount();
+    large_card_done(small);
+    CHECK_EQ(write_file("/new", "x", 1), FS_OK);
+    CHECK_EQ(fs_mkdir(&FS_USER, "/newdir"), FS_OK);
+    fs_unmount();
+    CHECK_EQ(fsck(), 0);
+}
+
 TEST_MAIN(
     if (argc > 1 && !strcmp(argv[1], "--reserve")) {
         printf("%zu\n", measure_reserve());
@@ -5751,6 +5772,7 @@ TEST_MAIN(
     RUN(a_large_scattered_directory_is_removed_under_the_boards_budget);
     RUN(a_directory_whose_flags_forbid_it_is_not_removed);
     RUN(sparse_files_are_removed_whole);
+    RUN(a_smaller_card_after_a_larger_one_takes_files);
     RUN(a_write_into_a_hole);
     RUN(a_write_into_a_hole_whose_allocation_fails);
     RUN(a_hole_without_extents_is_refused);

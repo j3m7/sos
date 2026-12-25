@@ -687,3 +687,12 @@ A call that is aborted counts no bytes and leaves the position where it was.
 `ext4_ext_split_extent_at()` puts an extent back as it was, its unwritten mark too, when the insert
 after it fails, and returns that error. `ext4_ext_insert_extent()` no longer uses the path a failed
 lookup has freed.
+
+### `src/ext4_fs.c`: the inode search starts anew at a mount (`ext4_fs_init()`)
+
+SOS's fix, a candidate for upstream.
+
+`last_inode_bg_id`, the block group where the search for a free inode begins, was kept from one
+mount to the next. When a larger card had got so many files that it was past the last group of a
+smaller card mounted after it, the search there ended at once, and every new file or directory was
+`ENOSPC` until a restart. It is 0 at each mount.
