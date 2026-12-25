@@ -1536,6 +1536,7 @@ typedef struct {
     screen_t scr;
     lsv_t v;
     void *job;                          // its script's JOB_ARG (job_gone())
+    const char *lang;                   // ... and language: `lang` may be the next script's by the end
     bool sized;                         // the terminal has said its size
     bool opened;                        // the open has been answered
     uint64_t open_by;                   // ... at the latest then
@@ -1721,7 +1722,7 @@ static void lscr_stop(fshost_t *h, void *self, bool cancel) {
     lscr_t *s = self;
     if (s->dropped && !cancel && !screen_interrupted)
         fshost_say(h, false, "%s: %lu bytes printed while the screen was open were dropped",
-                   lang->name, (unsigned long)s->dropped);
+                   s->lang, (unsigned long)s->dropped);
 }
 
 static void lscr_free(void *self) {
@@ -1784,6 +1785,7 @@ static bool serve_screen_open(shell_t *sh) {
     }
     screen_init(&s->scr, lscr_begin, lscr_render, lscr_cursor, s);
     s->job = JOB_ARG;
+    s->lang = lang->name;
     s->open_by = time_us_64() + SCREEN_SIZE_WAIT_US;
     lscr = s;
     screen_interrupted = false;
