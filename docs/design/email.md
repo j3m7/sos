@@ -41,7 +41,7 @@ iCloud's SMTP is on STARTTLS only as well, which wasn't seen at first (§10).
 | Base64, SHA-256, random | wolfCrypt (`NO_CODING` is off), `core/random.c` | AUTH PLAIN, MIME base64, Message-ID |
 | Local time for `Date:` | `time/`: RTC, NTS, time zones (#240) | `Date:` header with the right offset |
 | Secrets | sealed config, console-only changes (#64) | Account password, like the Wi-Fi password |
-| Lua | `sos.http` over a core-0 mailbox | `sos.mail` later, same pattern |
+| Lua | `sos.http` over a core-0 mailbox | `sos.mail`: list a folder, move messages ([lua.md](../lua.md#mail)) |
 
 ## 2. Provider probe (host, 2026-11-29)
 
@@ -260,7 +260,7 @@ redirect through a browser on another machine.
 3. **MIME decoding:** QP, base64, charsets, RFC 2047, HTML stripping, `mail save <n> <part>`.
 4. **SMTP + compose:** `mail compose` / `mail reply <n>` (editor on a draft with headers at
    the top), `mail send <draft>` with confirmation, `APPEND` to Sent.
-5. **Later:** a periodic check (D5), `sos.mail` for Lua, outgoing attachments.
+5. **Later:** a periodic check (D5), outgoing attachments.
 
 Each phase is a PR with Reviewer's review and a dev-1 board run, as usual. Phase 0 answers
 the remaining unknowns before anything is designed in detail.

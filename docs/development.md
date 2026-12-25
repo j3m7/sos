@@ -743,6 +743,11 @@ SOS_CONSOLE_PASSWORD=... tools/board/mail-test.py --who NAME --folders --sync
 tools/board/lock.sh release --who NAME
 ```
 
+`--script --user <name>` tests `sos.mail` ([lua.md](lua.md#mail)): the console gives the account to that
+ordinary user (`mail owner`), whose Lua script lists three such messages in `sos-test` and moves two of
+them to `sos-test/moved`; the host checks the server after the sync. The account is then given back
+to root and removed as in any run. The user must be allowed to run `lua`.
+
 The account comes from `~/.config/sos/mail-test.env` (or `$MAIL_TEST_ENV`): three lines,
 `MAIL_TEST_HOST=`, `MAIL_TEST_USER=` and `MAIL_TEST_APP_PASSWORD=`, mode 600, outside any
 repository. Without the file the run is skipped. Only this script reads it. The password goes to
