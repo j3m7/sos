@@ -199,8 +199,9 @@ FILES
     <n>' removes those numbered n too. A new
     card's table is read when it is mounted. A table that can't be read
     then (a card error, no memory) leaves no entries and is read again
-    every 10 s; until it is, 'cron' says so and changes are refused, so
-    nothing is written over the file.
+    every 10 s (after some minutes, if the card took seconds to fail);
+    until it is, 'cron' says so and changes are refused, so nothing is
+    written over the file.
 
 SEE ALSO
     sh, jobs, log, timectl

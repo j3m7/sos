@@ -50,7 +50,8 @@ reads `cron.tab.old` and logs it (`cron: /var/conf/cron.tab is missing (a save w
 cron.tab.old read`); the next save puts things right. The host tests cut the power after each
 step. A table that can't be read at all (a card error, a file over the limit, no memory for the
 buffer, an entry or the lines that didn't load, #889) leaves no entries, is logged once and is
-read again every 10 s; until a read works, saves are refused (`cron` and every change say so),
+read again every 10 s, or after 50 times what the failed read took if that is longer (a card that
+gives no answer can hold the main loop for 6 s at each); until a read works, saves are refused (`cron` and every change say so),
 since a save would write the entries in RAM, none, over the file (#770). `at boot` entries and
 the crash marker (§8) wait for that read. One line per entry:
 

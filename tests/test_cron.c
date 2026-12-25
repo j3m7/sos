@@ -242,10 +242,12 @@ const char *cron_port_may_run(const fs_cred_t *who, const char *path) {
     return run_refused_why;
 }
 static const char *read_fails;      // cron_port_read() fails with this (a card error)
+static uint64_t read_takes_us;      // after this long
 static int reads;
 int cron_port_read(const char *path, char *buf, size_t size, const char **why) {
     reads++;
     if (read_fails) {
+        now_us += read_takes_us;
         *why = read_fails;
         return -1;
     }
@@ -1486,6 +1488,22 @@ TEST(a_table_that_cant_be_read) {
     CHECK(strstr(tab_file, "1 every 15m off say one\n2 at boot on say two\n"));
     CHECK(says(&con, &con_chan, "cron add every 1h -- say new", "entry 3 added"));
     crash = NULL;
+
+    // One that takes long to fail is tried less often: 50 times as long.
+    read_fails = "can't be read";
+    read_takes_us = 6000000;
+    card = 3;
+    log_clear();
+    cron_poll();
+    CHECK(in_log("(tried again every 300 s; nothing is saved till then)"));
+    reads = 0;
+    pass(290);
+    CHECK_EQ(reads, 0);
+    read_fails = NULL;
+    read_takes_us = 0;
+    pass(20);
+    CHECK(reads > 0);
+    CHECK(in_log("cron: /var/conf/cron.tab read on a later try"));
 
     // Another card that can't be read is said again; no memory for the buffer counts too.
     read_fails = "can't be read";

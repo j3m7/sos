@@ -31,6 +31,17 @@ void sd_wait_budget(uint32_t ms);
 void sd_wait_raise(uint32_t ms);
 void sd_wait_progress(void);
 bool sd_wait_spent(void);
+// And a limit for each turn of the caller's loop, for the calls made with no budget set. `ms`: the
+// time since the watchdog was last fed, which sd_wait_unfed_hook() says, by which waits that fail
+// are over, and the most they may add up to from one sd_wait_turn() to the next. While none has
+// failed, each has its usual time; after one, those left get less, never under what a card that
+// works may take (SD_WAIT_*_MS in sd_card_spi.c). sd_wait_turn_failed(): how long they took so far.
+void sd_wait_turn(uint32_t ms);
+uint32_t sd_wait_turn_failed(void);
+// SD_WAIT_NO_LIMIT: the caller isn't under that watchdog (another core). The driver declares it
+// weak: where nothing defines it, sd_wait_turn() limits nothing.
+#define SD_WAIT_NO_LIMIT UINT32_MAX
+uint32_t sd_wait_unfed_hook(void);
 uint32_t sd_go_idle_state(sd_card_t *sd_card_p);
 
 #ifdef __cplusplus

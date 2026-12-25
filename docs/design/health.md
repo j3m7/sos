@@ -2289,7 +2289,7 @@ keep to that.
   | Function | Counted as | What its lines say |
   |---|---|---|
   | `chk_crc16` | `crc` | a data block's CRC16 doesn't match (a read, or a register read at initialisation) |
-  | `sd_wait_token` | `timeout` | no data token within `sd_command` (2 s) |
+  | `sd_wait_token` | `timeout` | no data token within `sd_command` (2 s), or the card's error token in its place |
   | `sd_wait_ready` | `timeout` | the card still busy after `sd_command` (2 s) |
   | `in_sd_spi_sectors` | `cmd` | the card's CSD register unreadable |
   | `sd_cmd`, outside an initialisation | `cmd` | a command unanswered (retried), refused for its CRC, or illegal |
