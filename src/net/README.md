@@ -112,22 +112,30 @@ Why. An access point that isn't told keeps the board's connection after the rest
 December 2026 on a Pico 2 W and one access point (a home mesh model): for some seconds after
 the restart it went on sending to the board, which the chip answered with deauthentication
 frames (reason 7), and it left the new start's first authentication unanswered. The chip gave up
-3.2 s after the join was asked for, and the second attempt, about 5 s later, worked. Of 30 such
-starts the first attempt failed in 27.
+3.2 s after the join was asked for, and the second attempt, about 5 s later, worked.
 
-| before the restart | first attempt | connected, after the start |
-|---|---|---|
-| nothing (as before this) | failed 3 of 3 | 12.4 to 16.4 s |
-| the board left the network | worked 3 of 3 | 7.4 to 8.8 s |
-| nothing, and the first attempt 10 s later | worked 3 of 3 | 19.3 s |
-| nothing, the chip's transmit power at 4 dBm | failed 3 of 3 | 14.4 s |
+| before the restart | starts | first attempt | connected, after the start |
+|---|---:|---|---|
+| nothing (as before this) | 34 | failed in 30 | 12.4 to 16.4 s as a rule, 21 s at times |
+| the board left the network | 18 | worked in 18 | 7.3 to 8.9 s in 12, later in 6 (below) |
 
-Three starts a row show only large differences; this one is large, and the steps agree: after a
-leave the authentication was answered every time, and no deauthentication frame was seen. Not
-covered: a restart nobody asked for (a crash, the watchdog, a power cut shorter than the access
-point's memory) and a flash over USB; after those the first attempt may fail as before, and the
-second works. Tried with one access point model only; with one that drops the old connection by
-itself the leave changes nothing but the 100 ms.
+After a leave the authentication was answered every time, 2.9 s after the join was asked for, and
+no deauthentication frame was seen where the chip's events were traced. Waiting 10 s before the
+first attempt also worked (3 of 3) and costs more than it saves; a lower transmit power changed
+nothing (3 of 3 failed).
+
+The leave doesn't mend a second fault, which the same starts showed: after the authentication
+and the association the key exchange doesn't complete, the chip gives it up after 5 s and joins
+again by itself, 6.5 s a round. That is what made 6 of the 18 starts later: five were connected
+at 12.8 to 15.3 s and one, after three rounds, at 28.9 s (three of the six were traced; the others
+fit by their time). It comes without a leave as well, where it makes the 21 s, and its cause is
+not known. A longer wait after the leave doesn't remove it: with 0.6 s in place of 0.1 s, in turn,
+three of five starts had it against none of five.
+
+Not covered: a restart nobody asked for (a crash, the watchdog, a power cut shorter than the
+access point's memory) and a flash over USB; after those the first attempt may fail as before,
+and the second works. Tried with one access point model only; with one that drops the old
+connection by itself the leave changes nothing but the 100 ms.
 
 ## Country
 
