@@ -39,14 +39,14 @@
 #include <stdint.h>
 
 #include "lua.h"
-#include "script/script_screen.h"
+#include "edit/taskscreen_abi.h"
 
 // Core 0, as core 1 asks it (lua_core1.c; a fake in the tests). Each returns 0 or more, or -1
 // with *why set.
 typedef struct {
     int (*open)(int *rows, int *cols, const char **why);
     int (*draw)(const uint8_t *data, size_t len, const char **why);
-    // Up to SCRIPT_SCREEN_KEYS_MAX keys into keys, waiting up to ms for the first; the size now.
+    // Up to SOS_SCREEN_KEYS_MAX keys into keys, waiting up to ms for the first; the size now.
     int (*key)(uint32_t ms, uint32_t *keys, int *rows, int *cols, const char **why);
     void (*close)(void);
 } lua_screen_ops_t;
