@@ -1699,7 +1699,8 @@ tokenizer: a typed line split into words, quotes removed in place), `sums` (a ch
 each input is decoded in one piece and in pieces, which must agree), `unzip` (the whole command,
 listing and extracting, on any archive) and `tar` (what `tar tf` and
 `tar xf` read, the same way; every name the extraction rules accept must stay under the target
-directory).
+directory). `httpd_conf` (the web server's rules file, `/var/conf/httpd.conf`) is for running by hand:
+its `sos_fuzz_by_hand()` line in `tests/CMakeLists.txt` keeps it out of the nightly run.
 
 Six targets cover what an SSH client sends (issue #296). `sshd_auth`: the login name and the
 keys a client offers, through the authentication callback `src/ssh/sshd.c` gives the server,

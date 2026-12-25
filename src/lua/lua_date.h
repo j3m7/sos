@@ -25,7 +25,7 @@
 #define LUA_DATE_OUT_MAX 256
 
 // Format t (seconds since 1970, UTC) as strftime() does in the C locale, into out. The
-// conversions are those of C99's strftime but %E, %O, %g, %G, %U, %V, %W, plus %s (the seconds).
+// conversions are those of C99's strftime, plus %s (the seconds).
 // Returns the length, or -1 with *bad pointing at the conversion that isn't known (or at the end,
 // for a text that doesn't fit in cap - 1 bytes).
 int lua_date_format(char *out, size_t cap, const char *fmt, int64_t t, const char **bad);

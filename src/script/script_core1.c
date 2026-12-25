@@ -45,8 +45,7 @@ static script_result_t request(script_req_type_t type) {
     if (script_ans.result >= 0)
         return SCRIPT_OK;
     return script_ans.result == SCRIPT_REQ_NOT_FOUND ? SCRIPT_NOT_FOUND
-           : script_ans.result == SCRIPT_REQ_REFUSED ? SCRIPT_REFUSED
-           : script_ans.result == SCRIPT_REQ_RENAME_REMOVED ? SCRIPT_REMOVED : SCRIPT_FAILED;
+           : script_ans.result == SCRIPT_REQ_REFUSED ? SCRIPT_REFUSED : SCRIPT_FAILED;
 }
 
 const char *script_error(void) { return script_ans.error; }
@@ -409,7 +408,7 @@ script_result_t script_http_put_in_place(const char *part, const char *file, scr
     script_result_t r = rename_to(part, file, LR_RENAME_REPLACE | LR_RENAME_FINISH);
     if (r != SCRIPT_OK)
         keep_error(why);
-    if (r != SCRIPT_OK && r != SCRIPT_REMOVED)
+    if (r != SCRIPT_OK)
         clean_up(part);
     return r;
 }

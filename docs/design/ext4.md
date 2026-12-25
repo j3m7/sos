@@ -2937,3 +2937,102 @@ between its files' blocks needs a block of extents past its inode's four, which 
 count. `test_du`'s twin holds it exactly, against ext4's free blocks and each entry's
 `i_blocks` (`fs_mem_ext4_blocks()`). `tail /` over ext4 says "invalid name", as over FatFs:
 `tail.c` gives that answer itself for a directory named by itself, the root, so it stays.)
+
+## 19. Writes that don't fit the card's sectors (2026-12-25)
+
+Asked by the user after the script's download (`http-gzip.md` §7) showed what ragged pieces
+cost: can the file layer deal with them, so that the layers above needn't?
+
+### 19.1 Where the time went
+
+A write that begins or ends inside a 512-byte sector must send that sector whole.
+`ext4_block_writebytes()` read it from the card, changed its bytes in the block device's
+buffer (`ph_bbuf`) and wrote it back: one read at each ragged end of every write. A 4 KB piece
+that begins 100 bytes into a sector was two reads and three writes: the sector it begins in,
+the whole sectors (one call up to the file system block's end and one after it, which the
+card driver sends as one command), the sector it ends in. Each read also ended the driver's
+open multi-block write.
+
+Most of those reads fetched what the buffer had just held. A file written piece by piece
+goes on in the sector its last piece ended in, and that sector was the last thing written
+from `ph_bbuf`. And behind a file's last bytes there is nothing to keep.
+
+### 19.2 The change (lib/lwext4/SOS-CHANGES.md, "a sector written in part")
+
+- The block device knows which sector `ph_bbuf` holds as the card has it: the one last read
+  into it or written from it. It is set in the two functions through which every read and
+  write of lwext4's passes, and ended by any other write over that sector, any failed
+  read into the buffer or write, and a mount. No new buffer: a sector number and a flag.
+- A write that covers a sector in part reads it only if the buffer doesn't hold it.
+- A file's last bytes that begin at a sector's edge, or run over one, end in a sector that
+  isn't read: zeros follow them up to its end (before: whatever the card held there),
+  unless the buffer holds that sector. When it does, or when they begin inside their last
+  sector (it is read then), what was behind them stays. So the bytes behind a file's end are
+  zeros or old bytes, as before; nothing reads them.
+
+Nothing is held back. The same sectors are written in the same order as before, so what a
+power cut leaves is what it left before, but for the bytes behind a file's end. One
+sector is remembered, not one per file: two files written in turn each still read the sector
+they go on in (their ends' reads are gone).
+
+What it must not get wrong is a buffer that no longer matches the card. Everything lwext4
+writes passes `ext4_bdif_bwrite()`, the file data, the cache's blocks and the journal alike.
+`sd format`, `sd trim` and `sd bench` write the card past lwext4, on an unmounted volume, and
+every mount begins with nothing remembered. The code in `src/fs/ext4_card.c` that fills the
+buffer itself (the partition table's read at an attach, the shape check at a mount, a
+format's first writes) says so (`ext4_block_forget()`). The file layer allows one writer of
+a file. `tests/test_ext4_held.c` holds the memory to a device that fails reads and writes:
+another write over the sector, a failed write of it or of anything else, a failed read, a
+new start.
+
+### 19.3 Counted
+
+`tests/test_fs_ext4_ragged.c`, through the file layer on the RAM disk; card reads / write
+calls, with the commit's writes:
+
+| Written | Before | With the change |
+|---|---|---|
+| 338 × 4096 bytes, whole | 2 / 392 | 2 / 392 |
+| 100 bytes, then 338 × 4096 (as a decoder gives them) | 678 / 1069 | 1 / 1069 |
+| 25 × 4000 bytes | 48 / 100 | 1 / 100 |
+| 100 × 1000 bytes | 198 / 303 | 1 / 303 |
+| 1000 × 100 bytes, one open file | 1189 / 1197 | 1 / 1197 |
+| 1000 × 100 bytes, an open for each | 1190 / 1197 | 2 / 1197 |
+| 2000 × 96 bytes | 2252 / 2259 | 2 / 2259 |
+| two files in turn, 100 × 1000 bytes each | 395 / 601 | 197 / 601 |
+| rewritten in the middle, 10 × 4096 bytes | 20 / 45 | 11 / 45 |
+
+The test holds the reads of a file appended to alone to 4, and reads every file back; among
+them a file cut shorter inside the remembered sector and appended to, another file's ragged
+end between two appends, and a removed file's blocks taken by a new one.
+
+### 19.4 On a board
+
+dev-3 (Pico Plus 2 W, encrypted card, 36 MHz), a measuring image with a switch for the change,
+one run of each, every file's SHA-256 right, no card errors, the full check of the unmounted
+card clean afterwards:
+
+| | Before | With the change |
+|---|---|---|
+| 1.38 MB in 4 KB pieces that begin 100 bytes into a sector | 6.2 s | 5.2 s |
+| `gunzip` to 1.38 MB | 6.1 s | 5.7 s |
+| 1 MB through `io.open` in 1000-byte pieces (before #1738) | 14.6 s | 12.6 s |
+| 1000 appends of 100 bytes, an open for each | 6.8 s | 6.8 s |
+| `cp` of 1.38 MB (whole pieces) | 4.1 s | 4.0 s |
+
+The same 1.38 MB in whole 4 KB pieces takes about 2 s. Flash: 336 bytes more on the Pico
+Plus 2 W, 208 on the Pico 2 W; no SRAM.
+
+### 19.5 What it leaves
+
+- **The write commands.** The card driver sends a write of one sector as a command of its
+  own and ends the open multi-block write for it, so a ragged piece stays three commands.
+  With a changed rule in the driver (one sector goes on in, and opens, a multi-block write)
+  the first row above was 3.7 s and `gunzip` 3.5 s in the same run. That is a change in
+  `lib/sdcard` with its own risk; it is being tried on more cards and is not on `main`.
+- **Whole pieces are still twice as fast.** The sector two ragged pieces share is written
+  twice whatever the rule. A writer of much data that can fill its buffer before writing
+  should: `fetch`, `sos.http` and `io.open` do; the codec writers (`gunzip`, `gzip`,
+  `tar`, `unzip`) don't yet.
+- **Small writes.** A write of less than a sector rewrites that sector each time. Only a
+  buffer in the writer changes that.

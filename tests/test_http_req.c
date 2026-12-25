@@ -161,6 +161,36 @@ TEST(what_follows_is_left) {
     CHECK_EQ(status("GET / HTTP/1.1\r\nA: b\r\n"), 0);  // not complete
 }
 
+TEST(accept_encoding) {
+    static const char *const yes[] = {
+        "gzip", "GZIP", "x-gzip", "deflate, gzip;q=1.0, *;q=0.5", "br,gzip", "gzip ; q=0.001",
+        "gzip;Q=1", "gzip\t", "identity;q=0, gzip;q=0.5 , br", ", ,gzip",
+    };
+    static const char *const no[] = {
+        "", "*", "br", "gzipx", "xgzip", "gzip;q=0", "gzip;q=0.000", "gzip; q=0.0, br", "gzip;q=",
+        "gzip;q=x", "gzip;q=1x", "gzip;v=1", "gzip br", "gzip/1", "br;gzip", "\"gzip\"",
+    };
+    char h[120];
+    for (size_t i = 0; i < sizeof(yes) / sizeof(*yes); i++) {
+        snprintf(h, sizeof(h), "Accept-Encoding: %s\r\n", yes[i]);
+        CHECK_EQ(with_host("GET /", h), 200);
+        if (!r.gzip)
+            fprintf(stderr, "not taken: %s\n", yes[i]);
+        CHECK(r.gzip);
+    }
+    for (size_t i = 0; i < sizeof(no) / sizeof(*no); i++) {
+        snprintf(h, sizeof(h), "Accept-Encoding: %s\r\n", no[i]);
+        CHECK_EQ(with_host("GET /", h), 200);
+        if (r.gzip)
+            fprintf(stderr, "taken: %s\n", no[i]);
+        CHECK(!r.gzip);
+    }
+    CHECK_EQ(with_host("GET /", "Accept-Encoding: br\r\naccept-encoding: gzip\r\n"), 200);
+    CHECK(r.gzip);                                      // two of them are one list
+    CHECK_EQ(with_host("GET /", "X-Accept-Encoding: gzip\r\n"), 200);
+    CHECK(!r.gzip);
+}
+
 TEST(limits) {
     static char s[HTTP_REQ_HEAD_MAX + 64];
     // A head of exactly the limit is taken; one byte more isn't.
@@ -194,4 +224,5 @@ TEST_MAIN(
     RUN(the_host);
     RUN(what_follows_is_left);
     RUN(limits);
+    RUN(accept_encoding);
 )
