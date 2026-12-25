@@ -5,7 +5,8 @@ Status (2026-12-25): **both steps built and merged** (`http_opts_t.gzip`, `take_
 `tests/test_http_gzip.c`; the browser of sos-apps asks for it). Run on a Pico Plus 2 W: it
 works, and the answer is the same byte for byte. At first **a download to the card was not
 faster** with it: the decoder's pieces came to the card in sizes that made each write several
-times as costly. §7 has the measurements and the repair (a body's pieces are whole). The user gave the go for the
+times as costly. §7 has the measurements and the repair (a body's pieces are whole), with which
+the 1.4 MB page of the test takes 3.6 to 3.8 s where it took 7.1 to 8.2 s. The user gave the go for the
 work ("lets start with compression"); the decisions in §2 are recommendations until the user
 has read them.
 
@@ -188,6 +189,18 @@ for Python's. What a script sees, and when:
 
 It takes 4 bytes of SRAM (the count held) on both boards. How the file is made and put in
 place, and what a failure removes, is as it was.
+
+**With it** (dev-3, d10902c9, the same page, three runs each, every file's SHA-256 the same,
+no card errors):
+
+| | Before | With whole pieces |
+|---|---|---|
+| `sos.http.download`, gzip | 7.1 to 8.2 s | 3.6, 3.6, 3.8 s |
+| `sos.http.download`, plain | 6.3 to 7.0 s | 6.7, 6.7, 6.8 s |
+| `fetch` to the card | 3.0 to 3.6 s | 3.1 s |
+
+A compressed download now takes about half of what it did, and about half of a plain one by
+a script. The plain download is where it was, as expected: its pieces were whole already.
 
 Left as they are:
 
