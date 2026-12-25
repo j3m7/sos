@@ -108,11 +108,11 @@ typedef struct {
     bool sram;                          // its arena is in SRAM, where it may lie above the stack
 } u_prog_t;
 
-#define OWN(name, end)           {#name, box_u_##name, end, 0, T_CORE0, false, false}
-#define AT(name, prog, why, t)   {#name, box_u_##prog, U_FAULTS, why, t, false, false}
-#define BOX(name, why)           {#name, box_p_##name, U_FAULTS, why, T_CORE0, false, false}
-#define BOX_NS(name, why)        {#name, box_p_##name, U_FAULTS, why, T_CORE0, true, false}
-#define BOX_WAITS(name, how, why) {#name, box_p_##name, how, why, T_CORE0, false, true}
+#define OWN(name, end)           {#name, box_u_##name, end, 0, T_CORE0, false, false, false}
+#define AT(name, prog, why, t)   {#name, box_u_##prog, U_FAULTS, why, t, false, false, false}
+#define BOX(name, why)           {#name, box_p_##name, U_FAULTS, why, T_CORE0, false, false, false}
+#define BOX_NS(name, why)        {#name, box_p_##name, U_FAULTS, why, T_CORE0, true, false, false}
+#define BOX_WAITS(name, how, why) {#name, box_p_##name, how, why, T_CORE0, false, true, false}
 #define P(name) extern const char box_p_##name[];
 P(fpexit) P(rd_rom) P(rd_periph) P(rd_sio) P(rd_beyond) P(rd_uncached) P(rd_mpu) P(wr_mpu) P(wr_code)
 P(wr_periph) P(ns_low) P(ns_high) P(ns_sp) P(cp_gpio) P(cp_rcp) P(run_data) P(exc_return) P(fnc_return)
@@ -121,7 +121,7 @@ P(overflow) P(limit) P(sp_svc) P(sp_svc_fp) P(sp_wait) P(sp_wait_fp) P(undef) P(
 static const u_prog_t progs[] = {
     OWN(clean, U_EXITS), OWN(clock, U_EXITS), OWN(sleep, U_EXITS), OWN(calls, U_EXITS),
     OWN(rd_image, U_EXITS), OWN(run_image, U_EXITS), OWN(doubles, U_EXITS), OWN(rd_own, U_EXITS),
-    {"fpexit", box_p_fpexit, U_EXITS, 0, T_CORE0, false, false},
+    {"fpexit", box_p_fpexit, U_EXITS, 0, T_CORE0, false, false, false},
     OWN(bad_call, U_REFUSED),
     // The stack pointer in memory it may write that isn't its stack: above the stack's limit the runner
     // refuses the frame, below it the hardware does.
