@@ -16,7 +16,15 @@
 # throughout.
 #
 #   SOS_CONSOLE_PASSWORD=... tools/board/stack-measure.py --who <name> [--board <name>]
-#       [--mail <account>] [--cert-host <host>] [--only <n>,...] [--list]
+#       [--user root] [--no-traffic] [--mail <account>] [--cert-host <host>] [--only <n>,...]
+#       [--list]
+#
+# --no-traffic runs the scenarios with no uploads and no pings beside them: a scenario's floor
+# is the minimum of 5 such runs (docs/development.md, "Measure the worst case").
+#
+# --user is the SSH user the scenarios, the scratch directory (/stack918) and the uploads run
+# as: it must be one who may write in /, so root. With an ordinary user the run stops at its
+# setup.
 #
 # --mail names a mail account already on the board, its INBOX synced, whose message 1 the test
 # account sent itself (tools/board/mail-test.py's runs leave such messages): the send scenario
@@ -176,8 +184,8 @@ class Traffic:
     times a second with 1400-byte packets. pause() holds the uploads (the current one finishes
     first) while the pings go on; resume() starts them again."""
 
-    def __init__(self, host, local):
-        self.host, self.local = host, local
+    def __init__(self, host, local, user=None):
+        self.host, self.local = (f"{user}@{host}" if user else host), local
         self.stop_ev = threading.Event()
         self.go = threading.Event()
         self.go.set()
@@ -225,10 +233,29 @@ class Traffic:
         self.thread.join(timeout=320)
 
 
+class NoTraffic:
+    """--no-traffic: nothing runs beside the scenarios, for a scenario's floor (its own deepest
+    path, docs/development.md: the minimum of 5 such runs)."""
+    uploads = failures = 0
+
+    def pause(self):
+        pass
+
+    def resume(self):
+        pass
+
+    def stop(self):
+        pass
+
+
 def main():
     p = argparse.ArgumentParser(description="core 0's stack peak per scenario (#918)")
     p.add_argument("--who", required=True)
     p.add_argument("--board")
+    p.add_argument("--user", help="SSH user for the scenarios, the scratch directory and the "
+                   "uploads: one who may write in / (root). Default: ssh's own choice")
+    p.add_argument("--no-traffic", action="store_true",
+                   help="no uploads and no pings beside the scenarios: a run for the floors")
     p.add_argument("--mail")
     p.add_argument("--cert-host")
     p.add_argument("--only", help="comma-separated scenario numbers (from --list)")
@@ -261,15 +288,24 @@ def main():
     version = boardio.clean(con.run("version", timeout=10)).strip().splitlines()
     print("stack-measure:", version[0] if version else "?")
     reset(con)          # refuses early on an image without the test commands
-    ssh = boardio.Ssh(host)
+    ssh = boardio.Ssh(host, a.user)
     ssh.login()
-    ssh.run(f"mkdir {TMP}", timeout=10)
-    ssh.run(f"tar cf {TMP}/t.tar {MAN}", timeout=120)      # for the nested and cron scenarios
+    # The setup must have worked, or the scenarios below measure commands that fail at once.
+    out = boardio.clean(ssh.run(f"mkdir {TMP}", timeout=10)).strip()
+    if not out:
+        out = boardio.clean(ssh.run(f"tar cf {TMP}/t.tar {MAN}", timeout=120))  # nested, cron
+        out = "" if re.search(r"\d+ files", out) else (out.strip() or "tar cf said nothing")
+    if out:
+        print(f"stack-measure: the scratch directory {TMP} can't be set up as this SSH user "
+              f"(--user root): {out.splitlines()[-1]}", file=sys.stderr)
+        ssh.close()
+        con.close()
+        return 2
     work = tempfile.mkdtemp(prefix="stack918-")
     bulk = os.path.join(work, "bulk.bin")
     with open(bulk, "wb") as f:
         f.write(os.urandom(4 << 20))
-    traffic = Traffic(host, bulk)
+    traffic = NoTraffic() if a.no_traffic else Traffic(host, bulk, a.user)
     time.sleep(5)
     ctx = Ctx(a, con, ssh)
     results, failed = [], 0
@@ -328,8 +364,11 @@ def main():
             results.append((s.name, got))
     finally:
         traffic.stop()
-        print(f"traffic: {traffic.uploads} uploads of 4 MB over SFTP meanwhile"
-              f"{f', {traffic.failures} failed' if traffic.failures else ''}")
+        if a.no_traffic:
+            print("traffic: none (--no-traffic)")
+        else:
+            print(f"traffic: {traffic.uploads} uploads of 4 MB over SFTP meanwhile"
+                  f"{f', {traffic.failures} failed' if traffic.failures else ''}")
         os.unlink(bulk)
         os.rmdir(work)
         con.run("sd mount", timeout=30)         # in case a scenario left the card unmounted
@@ -343,6 +382,10 @@ def main():
         print(f"| {name} | {got} |")
     worst = max((g for _, g in results), default=0)
     print(f"\nworst: {worst} bytes; the threshold is {THRESHOLD} (5 KB) in Release")
+    if not a.no_traffic and not traffic.uploads:
+        print("stack-measure: no upload over SFTP succeeded: the peaks above were measured "
+              "without the bulk stream and don't count", file=sys.stderr)
+        return 1
     return 1 if failed else 0
 
 
