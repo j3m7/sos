@@ -2037,9 +2037,9 @@ static const char *start_job(const script_lang_t *l, shell_t *sh, const char *co
     }
 #endif
     lang = l;
-    // Nothing of the last script's, on either side.
-    core1_statics_clear(__core1_script_start, __core1_script_end);
-    core1_statics_clear(l->statics, l->statics_end);
+    // Nothing of the last script's, on either side: every script's statics and each language's, the
+    // other one's too (its last script's state is not this one's to read).
+    core1_statics_clear_scripts();
     memset(&script_job, 0, sizeof(script_job));
     memset(&script_ans, 0, sizeof(script_ans));     // the last script's answer: a path, a message, an error
     taken = 0;

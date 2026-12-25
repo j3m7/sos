@@ -47,6 +47,7 @@
 #define CORE1_READS __attribute__((section(".core1_reads")))
 #define CORE1_PRIV __attribute__((section(".core1_priv")))
 extern char __core1_reads_start[], __core1_reads_end[];             // 32-byte aligned, RAM code first
+extern char __core1_reads_data[];       // Plus 2 W: where the code ends and the statics begin, 32-byte aligned
 extern char __core1_priv_start[];                                   // 32-byte aligned; ends where the statics start
 #else
 #define CORE1_READS
@@ -61,6 +62,12 @@ extern char __core1_python_start[], __core1_python_end[];           // Python's
 // Core 0, with no task: one kind's part back to zero.
 static inline void core1_statics_clear(char *start, char *end) {
     memset(start, 0, (uintptr_t)end - (uintptr_t)start);
+}
+
+// Core 0, before a script starts: every script's part and each language's, whichever starts. The last
+// script may have been in the other language, and what it left is not this one's to read.
+static inline void core1_statics_clear_scripts(void) {
+    core1_statics_clear(__core1_script_start, __core1_statics_end);
 }
 #else                                   // the host's tests: ordinary statics
 #define CORE1_STATIC

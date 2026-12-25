@@ -74,6 +74,7 @@ script_result_t script_time(int64_t *t) {
 }
 
 uint64_t time_us_64(void) { return us; }
+uint64_t script_now_us(void) { return us; }
 
 script_result_t script_wait_until(uint64_t until) {
     if (stop_in_wait) {

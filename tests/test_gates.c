@@ -188,6 +188,7 @@ static const count_t expected[] = {
     {"ssh/group_cmd.c", 2, 0, 0, 0, 0},            // group add and del, join and leave (groups.md §7)
     {"net/wifi_cmd.c", 13, 0, 0, 0, 0},
     {"shell/console_cmd.c", 1, 0, 1, 0, 0},        // `console uart on` and `off`; and help
+    {"shell/core1_cmd.c", 1, 0, 0, 0, 0},          // test builds: `core1 user on` and `off`
     {"httpd/httpd_cmd.c", 1, 0, 2, 0, 0},          // `httpd start`, `stop`, `on`, `off` and `reload`; `check` of others' pages, and help
     {"net/fw_cmd.c", 1, 0, 1, 0, 0},               // every change to the filter; help
     {"net/route_cmd.c", 1, 0, 1, 0, 0},            // every change to the routes; help

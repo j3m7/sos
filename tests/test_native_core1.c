@@ -109,7 +109,7 @@ void core0_turn(void) {
     t.stage = NATIVE_LOADED;
 }
 
-void box_switch_init(void) {}
+void box_switch_init(bool doubles) { (void)doubles; }
 
 // The clock, which goes on only in a sleep, and the tick, which must be off while the program runs.
 static uint64_t now;

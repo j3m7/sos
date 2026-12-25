@@ -56,6 +56,11 @@ typedef struct {
     // task is over (CORE1_DONE) without its entry having returned.
     bool boxed;
     uint8_t patience_s;
+    // A boxed kind whose entry can run without privilege (core/core1_user.h): it reads the clock and
+    // sleeps only through core/core1_wait.h, and reads nothing in RAM but what a task may
+    // (core/core1_statics.h). Where a build has that, the runner runs it so: the entry sees only
+    // its own memory, and core 1 is reset after each of its tasks, as for a kind with a plan.
+    bool user;
     // Core 0's own answer to "is this task at a prompt of mine, waiting for a line?", for the
     // heartbeat's CORE1_WAIT_LINE, which the task writes and core 0 doesn't believe by itself
     // (core/core1_stoprule.h). NULL: it never is.

@@ -4,7 +4,8 @@
  * What a task on core 1 may read and run in RAM when it runs without privilege
  * (docs/design/script-box.md §3, region 1): the code that runs from RAM, then the statics marked
  * CORE1_READS (src/core/core1_statics.h), which core 0 writes and a task only reads. One piece,
- * aligned to 32 bytes at both ends, the MPU's step. Everything after it in RAM, up to the statics
+ * aligned to 32 bytes at both ends and where the code ends (__core1_reads_data), the MPU's step: the
+ * statics are a region of their own, so that what core 0 writes there for a task can't be run. Everything after it in RAM, up to the statics
  * core 1 writes (section_extra_post_data.incl), is in no region of such a task's.
  *
  * The statics are zero at the start like any other, but lie in .data: their zeros are in the image.
@@ -26,7 +27,8 @@ SECTIONS
 
         /* remaining .text and .rodata; i.e. stuff we exclude in ..._excludes files because we want it in RAM */
         *(.text*)
-        . = ALIGN(4);
+        . = ALIGN(32);
+        __core1_reads_data = .;                 /* SOS: code before it, statics after: a region each */
         *(.core1_reads*)
         *ldump.c.o(.bss.paddingContent*)        /* Lua's string.dump reads it, and nothing writes it */
         . = ALIGN(32);
@@ -102,6 +104,6 @@ SECTIONS
         __bss_end__ = .;
     } > RAM
 
-    ASSERT((__core1_reads_start & 31) == 0 && (__core1_reads_end & 31) == 0,
+    ASSERT((__core1_reads_start & 31) == 0 && (__core1_reads_data & 31) == 0 && (__core1_reads_end & 31) == 0,
            "what a core 1 task reads in RAM must start and end on a 32-byte boundary (the MPU's step)")
 }
