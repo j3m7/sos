@@ -28,7 +28,7 @@
 #include "lua.h"
 
 // One page of `path` after the place *resume (0: the start), checked against the identity *id
-// (0: none), as LR_LIST answers it (script_bridge.h): *count entries packed in *data (*len bytes;
+// (0: none), as script_list() gives it (script_bridge.h has the form): *count entries packed in *data (*len bytes;
 // they stay there until the next request), and *resume, *id updated. NULL, or why it failed.
 // It may raise (Ctrl-C).
 typedef const char *(*lua_dir_page_fn)(lua_State *L, const char *path, uint64_t *resume,

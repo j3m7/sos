@@ -59,7 +59,8 @@ static int messages_next(lua_State *L) {
     lua_settop(L, 0);
     for (;;) {
         lua_pushvalue(L, lua_upvalueindex(UP_PAGE));                // 1: the page
-        lua_getfield(L, 1, "messages");                             // 2: its messages
+        if (lua_getfield(L, 1, "messages") != LUA_TTABLE)           // 2: its messages
+            return luaL_error(L, "malformed answer from core 0");
         lua_Integer at = lua_tointeger(L, lua_upvalueindex(UP_AT)) + 1;
         if (lua_rawgeti(L, 2, at) == LUA_TTABLE) {                  // 3: this one
             lua_pushinteger(L, at);

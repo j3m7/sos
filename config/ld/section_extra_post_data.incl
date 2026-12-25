@@ -12,6 +12,10 @@ SECTIONS
         __core1_statics_start = .;
         *(.core1_statics.runner*)
         . = ALIGN(8);
+        __core1_script_start = .;
+        *(.core1_statics.script*)
+        . = ALIGN(8);
+        __core1_script_end = .;
         __core1_lua_start = .;
         *(.core1_statics.lua*)
         . = ALIGN(8);
