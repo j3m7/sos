@@ -185,6 +185,14 @@ script_result_t script_random(void *to, size_t len) { memcpy(to, &chance, len); 
 static int leave(lua_State *L, int status) { left_with = status; return luaL_error(L, "left"); }
 static uint64_t ran_us(void) { return 1500000; }
 
+static const char *late;                        // a file somebody else makes meanwhile
+
+static int l_late(lua_State *L) {
+    (void)L;
+    CHECK_EQ(fs_mem_put(late, "", 0), FS_OK);
+    return 0;
+}
+
 static int libraries(lua_State *L) {
     static const lua_os_ops_t os = {stopped_check, leave, ran_us};
     lua_os_push(L, &os);
@@ -197,6 +205,7 @@ static int libraries(lua_State *L) {
     lua_setglobal(L, "io");
     luaL_requiref(L, "lfs", lua_lfs_open, 1);
     lua_register(L, "print", l_print);
+    lua_register(L, "late", l_late);
     return 0;
 }
 
@@ -629,10 +638,29 @@ TEST(lfs_here) {
     CHECK(strstr(out, "13\nfalse") != NULL);
     leave_at = 0;
     ANN.uid = ANN.gid = 1000;
-    // Memory that runs out at any place leaves nothing behind.
-    for (limit = 30 * 1024; limit < 60 * 1024; limit += 512)
-        run("for f in lfs.dir('.') do lfs.attributes(f) end");
-    CHECK_STR(err, "");
+    // An empty directory is looked at again by the next listing.
+    PRINTS("lfs.mkdir('q') for f in lfs.dir('q') do end", "");
+    late = "/home/q/new";
+    PRINTS("for f in lfs.dir('q') do end late() for f in lfs.dir('q') do print(f) end", ".\n..\nnew\n");
+    // Memory that runs out at any place, and the loop gone on with after it: each name once, all of them.
+    setup();
+    for (int i = 0; i < 400; i++) {
+        char path[80];
+        snprintf(path, sizeof(path), "/home/%0*d", i % 7 == 0 || i > 200 ? 40 : 4, i);
+        give(path, "");
+    }
+    unsigned ran_out = 0;
+    for (limit = 24 * 1024; limit < 60 * 1024; limit += 128) {
+        if (run("local it, d = lfs.dir('.') local n, sum, failed = 0, 0, 0 while true do "
+                "local ok, f = pcall(it, d) if not ok then assert(f == 'not enough memory') failed = failed + 1 keep = nil assert(failed < 9) "
+                "elseif not f then break elseif f ~= '.' and f ~= '..' then n = n + 1 sum = sum + tonumber(f) "
+                "if n == 1 then keep = {} pcall(function() while true do keep[#keep + 1] = ('k'):rep(500) .. #keep end end) "
+                "keep[#keep] = nil end end end print(n, sum, failed > 0)")) {
+            CHECK(!strncmp(out, "400 79800 ", 10));
+            ran_out += strstr(out, "true") != NULL;
+        }
+    }
+    CHECK(ran_out > 20);
     limit = 128 * 1024;
 }
 

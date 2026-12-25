@@ -30,14 +30,16 @@ typedef struct {
 // The next page of the directory at `arg` into NAMES; NULL, or why not. No names: the end.
 static const char *next_page(lua_State *L, int arg, dir_t *d) {
     const uint8_t *data;
-    uint32_t len;
+    uint64_t place = d->place;
+    uint32_t id = d->id, len;
     int64_t count;
     lua_file_stopped(L);
     lua_getiuservalue(L, arg, PATH);
-    script_result_t r = script_list(lua_tostring(L, -1), &d->place, &d->id, &data, &len, &count);
+    script_result_t r = script_list(lua_tostring(L, -1), &place, &id, &data, &len, &count);
     lua_pop(L, 1);
     if (r != SCRIPT_OK)
         return script_error();
+    len = len < SCRIPT_REQ_DATA ? len : SCRIPT_REQ_DATA;
     // Each entry is its size (4 bytes), whether it is a directory, and the name: the names alone, in place.
     char *names = (char *)script_job.data;
     uint32_t from = 0, to = 0;
@@ -50,10 +52,12 @@ static const char *next_page(lua_State *L, int arg, dir_t *d) {
         if (from >= len)
             break;
     }
+    lua_pushlstring(L, names, to);          // may raise: the object is as it was, and the page asked for again
+    lua_setiuservalue(L, arg, NAMES);
+    d->place = place;
+    d->id = id;
     d->at = 0;
     d->len = to;
-    lua_pushlstring(L, names, to);
-    lua_setiuservalue(L, arg, NAMES);
     return NULL;
 }
 
