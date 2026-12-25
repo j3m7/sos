@@ -569,7 +569,9 @@ If a pass takes longer than `SOS_WATCHDOG_MS` (default 8000; `0` disables it), t
 resets. After such a reset, `uptime` and the boot log say so.
 
 `wdog_reboot()` (`reboot`, Lua's `sos.reboot()`) flushes the log files, commits what the card's
-file system holds back (`fs_sync_for_reset()`: over ext4, the open group of writes) and resets.
+file system holds back (`fs_sync_for_reset()`: over ext4, the open group of writes), leaves the
+Wi-Fi network if the board is on one (`wifi_leave_for_restart()`: `src/net/README.md`, "Leaving
+before a restart") and resets. A fault's or the watchdog's reset does none of this.
 `wdog_halt()` is `poweroff --halt`'s end: core 0 stays in it, feeding the watchdog and blinking
 the LED five times a second, until a reset or a power cycle.
 

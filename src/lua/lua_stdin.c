@@ -12,14 +12,17 @@
 
 #include "core/core1_statics.h"
 
+// `at` is where the next line starts in buf: what is before it is cut off once for each piece read,
+// not at every line, which would copy the rest of the piece each time.
 static const char lines_src[] =
     "local read = ...\n"
     "return function()\n"
-    "  local buf, done = '', false\n"
+    "  local buf, at, done = '', 1, false\n"
     "  return function()\n"
     "    while true do\n"
-    "      local i = buf:find('\\n', 1, true)\n"
-    "      if i then local line = buf:sub(1, i - 1); buf = buf:sub(i + 1); return line end\n"
+    "      local i = buf:find('\\n', at, true)\n"
+    "      if i then local line = buf:sub(at, i - 1); at = i + 1; return line end\n"
+    "      if at > 1 then buf, at = buf:sub(at), 1 end\n"
     "      if done then\n"
     "        if buf ~= '' then local line = buf; buf = ''; return line end\n"
     "        return nil\n"
@@ -39,11 +42,12 @@ static const char file_lines_src[] =
     "  if type(path) ~= 'string' then\n"
     "    error(\"bad argument #1 to 'lines' (string expected, got \" .. type(path) .. ')', 2)\n"
     "  end\n"
-    "  local buf, off, id, stamp, done = '', 0, 0, 0, false\n"
+    "  local buf, at, off, id, stamp, done = '', 1, 0, 0, 0, false\n"
     "  return function()\n"
     "    while true do\n"
-    "      local i = buf:find('\\n', 1, true)\n"
-    "      if i then local line = buf:sub(1, i - 1); buf = buf:sub(i + 1); return line end\n"
+    "      local i = buf:find('\\n', at, true)\n"
+    "      if i then local line = buf:sub(at, i - 1); at = i + 1; return line end\n"
+    "      if at > 1 then buf, at = buf:sub(at), 1 end\n"
     "      if done then\n"
     "        if buf ~= '' then local line = buf; buf = ''; return line end\n"
     "        return nil\n"
