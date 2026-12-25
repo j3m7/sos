@@ -1302,23 +1302,25 @@ editor's status line): a file of 3/4 of each limit, in the pool; 3 rounds, media
 
 **SFTP's large buffers (2026-12-24).** dev-3, Release images, main `7279891c` and the branch
 `2ce58475`, flashed in turn twice; its encrypted ext4 card. A file of 1 MB and 333 bytes, put and
-got back by an ordinary user, each compared; `mem` read over a second session while it ran, and
-"ssh work" from `ssh`. Medians of 6:
+got back by an ordinary user, each compared. Speeds and "ssh work" (from `ssh`) are medians of 6
+transfers with nothing else going on; the memory is from 4 more, with `mem` read over a second
+session while they ran (KB = 1024 bytes):
 
 | | main | in PSRAM |
 |---|---|---|
-| SRAM a session holds while it transfers | 72.6 KB | 23.4 KB |
-| PSRAM it holds | 0 | 49.2 KB |
+| SRAM a session holds while it transfers | 70.9 KB | 22.8 KB |
+| PSRAM it holds | 0 | 48.0 KB |
 | ssh work, put | 1,975 ms | 2,487 ms (+26 %) |
-| ssh work, get | 1,773 ms | 2,141 ms (+21 %) |
+| ssh work, get | 1,773 ms | 2,145 ms (+21 %) |
 | Put | 359 KB/s | 318 KB/s |
 | Get | 297 KB/s | 279 KB/s (within the spread between runs) |
 
 - Beside a Lua script that keeps allocating in its PSRAM arena, one run each: put 134 and 126 KB/s,
   get 142 and 124 KB/s; ssh work 6.3 and 7.2 s, 5.5 and 6.2 s. A script slows both images far more
   than the move does. Beside five card copies: put 168 and 178 KB/s, get 84 and 79 KB/s.
-- Three transfers cut off in the middle (the client killed): SRAM and PSRAM back to where they began.
-- No bulk request went to SRAM, and `sd info`'s error counters stayed at zero throughout.
+- Clients killed 2.5 s into a put and 3.2 s into a get: SRAM and PSRAM back to where they were before.
+- `mem` counted no bulk request that went to SRAM since the start, read once at the end of the
+  branch's second round; `sd info`'s error counters stayed at zero throughout.
 
 ## 9. Testing
 
