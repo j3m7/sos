@@ -331,7 +331,8 @@ static bool refill(shell_t *sh, tarjob_t *j) {
         j->in_len = br;
     } else {                                // a file gives all that was asked for, a pipe may not
         j->cur_len += br;
-        j->gather = j->x.out_open && j->cur_len < sizeof(j->in_buf);
+        j->gather = j->x.out_open && j->cur_len < sizeof(j->in_buf) &&
+                    j->cur_len < j->tar.left;
     }
     return true;
 }
