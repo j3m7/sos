@@ -109,6 +109,9 @@ CORE1_STATIC_LUA static volatile bool fault_in_tick;        // sos.fault("irq")
 #endif
 
 // The runner's tick (lua_kind.tick), from an interrupt on core 1.
+// Where the script has no privilege it runs as the script's own code, on a frame the handler put on
+// the script's stack (docs/design/script-box.md §3.1). It computes no doubles and no floats: the
+// double coprocessor's state is the interrupted code's, and nothing saves it for a tick.
 static void lua_tick(void) {
 #ifdef SOS_TEST_COMMANDS
     if (fault_in_tick)
