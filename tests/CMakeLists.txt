@@ -1980,7 +1980,8 @@ target_compile_definitions(test_py_core1 PRIVATE PY_STACK=524288)
 target_link_libraries(test_py_core1 PRIVATE micropython_host m Threads::Threads)
 add_test(NAME py_core1 COMMAND test_py_core1)
 # src/python/py_sos.c, `import sos`, with stand-ins for script/script_core1.h's functions.
-add_executable(test_py_sos test_py_sos.c ${SOS_ROOT}/src/script/script_info.c ${SOS_ROOT}/src/script/script_codec.c)
+add_executable(test_py_sos test_py_sos.c ${SOS_ROOT}/src/script/script_info.c ${SOS_ROOT}/src/script/script_codec.c
+    ${SOS_ROOT}/src/net/http_msg.c)
 target_include_directories(test_py_sos PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/lua_core1/include ${SOS_ROOT}/src)
 sos_add_python_sos(test_py_sos micropython_host)
 target_link_libraries(test_py_sos PRIVATE micropython_host m Threads::Threads)

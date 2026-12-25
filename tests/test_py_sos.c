@@ -8,6 +8,7 @@
 #include <stdarg.h>
 #include <stdlib.h>
 
+#include "net/http_msg.h"
 #include "python/py_run.h"
 #include "script/script_core1.h"
 #include "script/script_hash.h"
@@ -32,7 +33,8 @@ static void note(const char *fmt, ...) {
     va_end(ap);
 }
 
-const char *script_error(void) { return refused ? refused : "gone wrong"; }
+static const char *http_bad;                    // what core 0's check said of a web request
+const char *script_error(void) { return refused ? refused : http_bad ? http_bad : "gone wrong"; }
 
 // --- requests ------------------------------------------------------------------------------------
 
@@ -181,7 +183,19 @@ script_result_t script_http_start(const http_opts_t *o, script_http_answer_t *a)
     if (refused)
         return SCRIPT_FAILED;
     // As core 0's core1_owns(): a body anywhere else is refused.
-    CHECK(!o->body || ((const char *)o->body >= heap && (const char *)o->body + o->body_len <= heap + heap_size));
+    CHECK(!o->body || ((const char *)o->body >= heap &&
+          (const char *)o->body + o->body_len <= heap + heap_size));
+    // Core 0's own check of the method, the type and the headers (net/http.c).
+    http_url_t url;
+    char request[4096];
+    const char *bad = NULL;
+    CHECK(!http_url_parse("https://a/", &url));
+    http_request_build(&(http_request_t){.method = o->method, .url = &url, .headers = o->headers,
+                                         .content_type = o->content_type}, request, sizeof(request), &bad);
+    if (bad) {
+        http_bad = bad;
+        return SCRIPT_FAILED;
+    }
     if (strlen(o->url) > 200)
         return SCRIPT_TOO_LONG;
     web.open = true;
@@ -305,6 +319,7 @@ static void *job(void *arg) {
 
 static py_result_t run_in(const char *src, size_t heap_len) {
     out_len = err_len = notes_len = 0;
+    http_bad = NULL;
     out[0] = err[0] = notes[0] = '\0';
     stop = false;
     job_t j = {src, heap_len, PY_FAILED};
@@ -445,6 +460,26 @@ TEST(web_options) {
     CHECK(strstr(notes, "[31: x]"));
 }
 
+// Nothing a script gives adds a line of its own to the request.
+TEST(web_line_breaks) {
+    web_is(200, 0, 0);
+    static const char value[] = "OSError: control character in an extra header\n";
+    FAILS("sos.http.get('a', headers={'X': 'b\\r\\nHost: c'})", value);
+    FAILS("sos.http.get('a', headers={'X': 'b\\n'})", value);
+    FAILS("sos.http.get('a', headers={'X': 'b\\rc'})", value);
+    static const char name[] = "OSError: bad character in an extra header's name\n";
+    FAILS("sos.http.get('a', headers={'X\\r\\nY': 'b'})", name);
+    FAILS("sos.http.get('a', headers={'X\\n': 'b'})", name);
+    // A line break after a colon in the name is in the value for core 0.
+    FAILS("sos.http.get('a', headers={'X: b\\r\\nY': 'c'})", value);
+    static const char type[] = "OSError: control character in the content type\n";
+    FAILS("sos.http.post('a', 'b', content_type='t\\r\\nY: c')", type);
+    FAILS("sos.http.post('a', 'b', headers={'Content-Type': 't\\nY: c'})", type);
+    FAILS("sos.http.request('a', method='GET / HTTP/1.1\\r\\nX: b')", "OSError: bad method\n");
+    FAILS("sos.http.get('a', headers={'Host': 'c'})", "OSError: that header is set by the client\n");
+    CHECK(!web.open);
+}
+
 // However it ends, no request stays open.
 TEST(web_requests_end) {
     web_is(200, 9, 4096);
@@ -514,4 +549,5 @@ TEST(memory_runs_out) {
 }
 
 TEST_MAIN(RUN(tables); RUN(pages); RUN(log_and_hashes); RUN(web_requests); RUN(web_options);
+          RUN(web_line_breaks);
           RUN(web_requests_end); RUN(downloads); RUN(memory_runs_out);)
