@@ -25,9 +25,17 @@ DESCRIPTION
     du only reads, and runs a step at a time: the console, SSH sessions
     and the watchdog keep going while a big tree is added up, and Ctrl-C
     stops it with the total so far ("so far; stopped: Ctrl-C"), as does a
-    card change. An entry it can't read (a path longer than 255
-    characters, a directory that fails) is reported and skipped; the line
-    says how many ("1 unreadable") and the command fails.
+    card change. An entry it can't read is reported and skipped; the line
+    says how many ("1 unreadable") and the command fails: a name whose
+    path would be longer than 511 bytes ("path too long"), a directory
+    that fails, a directory too far down ("too many directories deep").
+    du goes 128 directories deep, counting the path you give, and counts
+    nothing in a deeper one: run du on a directory further down for it. A
+    path you type has at most 255 bytes. Where no path you can type
+    reaches far enough down, or for a path too long, move a directory
+    from down there to a shorter place with 'mv', and run du on it there.
+    A line with a long path can pass 512 bytes, which matters to grep
+    (man grep).
 
 SEE ALSO
     sd, ls, rm

@@ -257,8 +257,8 @@ For either:
 - **If the fix-up touches code** (YAFF's doesn't), that code is writable and not executable until
   it is done, and a system call ("seal") then makes it read-only and executable, once. The code
   doing the fix-up is in a region of its own, read-only and executable from the start.
-- **Sizes:** the arena is 2 MB by default, as for a script, and an option on the command line gives
-  another.
+- **Sizes:** the arena is 2 MB by default, as for a script, or larger if the file asks for more (§12.1); an
+  option on the command line gives another.
 - **Checked by the runner:** the machine, the entry inside the code, sizes without overflow,
   nothing asking to be both writable and executable, and a mark with the version of §5's calls.
 
@@ -452,8 +452,9 @@ ends, from that of the first datum: apart from each other, such a loop would run
 The constants, the data, `.bss` and the GOT keep the distances they were linked with, so the
 GOT's image from the file is copied to after `.bss`, and r9 follows from that.
 
-`stack_size` is honoured (its "default" value means 32 KB, and 4 KB is the least). `heap_size` isn't: the
-heap is what is left, and the arena's size comes from the command line (§6). The hot-text hint is ignored.
+`stack_size` is honoured (its "default" value means 32 KB, and 4 KB is the least). `heap_size` is
+what the heap is to be at least: the arena is made large enough for it, unless the command line says how large
+it is (§6). The heap is what is left. The hot-text hint is ignored.
 
 **The addresses are fixed up inside the box**, by a small routine of the firmware's. It is the first
 thing that runs, unprivileged, under the program's own MPU table. In the format's order:
@@ -476,8 +477,8 @@ would. It checks its bounds all the same, to say "damaged" and not "fault".
 **Core 0 loads the file** from one handle, opened at the start as the user the program runs as, with
 `FS_O_READ | FS_O_EXEC` (permissions.md §4). Core 1 clears the data region first and waits; core 0 then
 clears the code region, which core 1 can't write any more, not even privileged, puts the rest of the file
-straight where it goes, 4 KB per pass of its loop, with the routine and the arguments, and tells core 1 to
-go on. Core 1 is the task's from the start, so nothing else can take it or its memory
+straight where it goes, for up to 20 ms per pass of its loop, as the file commands work, with the routine
+and the arguments, and tells core 1 to go on. Core 1 is the task's from the start, so nothing else can take it or its memory
 meanwhile, and a stop works as at any other time.
 
 **Checked with real files** (2026-12-24): four programs of the repository `sos-native`, at `-O0` and
@@ -561,8 +562,9 @@ way to a DMA channel, so what was checked stays as it was.
   Starting by name tests the same gate.
 - **Not from cron or the boot script:** `native` refuses on their runner (`cron_is_runner()`), since a
   schedule can hold any command line.
-- **Memory:** 2 MB of PSRAM, or what `-m` gives, 16 KB to 8 MB, as for a script and with the same
-  reserve for the rest of the system. A program can't take more while it runs.
+- **Memory:** 2 MB of PSRAM, more if the file's header asks for a larger heap (`-heap-size=<bytes>` of the
+  compiler; its code, data and stack are added), or what `-m` gives, 16 KB to 8 MB, as for a script and with
+  the same reserve for the rest of the system. A program can't take more while it runs.
 - **On a Pico 2 W**, and in any image without the option, there is no such command: the shell says
   "unknown command", and the help has no line for it.
 - **Arguments** are put on the program's stack: at most 32 words and 4 KB. Its environment is `USER` (the

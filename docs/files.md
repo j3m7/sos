@@ -75,6 +75,19 @@ writes (`fetch <url> - | sha256sum`, `tar c dir | gzip > d.tgz`); see
   path of 248 bytes or more), the write is refused up front: `path too long`. A path that needs
   quotes (a space in it) takes 2 bytes more than the line may have left; remove such a
   left-over from Lua instead: `sos.remove("<path>")` takes up to 255 bytes.
+- **How long a path can be.** A path you type has at most 255 bytes, in every command. A tree
+  can hold longer ones, for example after a directory in it was renamed to a longer name.
+  `rm -r`, `du`, `chmod -R` and `chown -R` reach every entry whose whole path has up to 511
+  bytes, which is the longest the card's file layer takes, and go 128 directories deep, counting
+  the one you name (#1427). Past either limit they report the entry (`path too long`, `too many
+  directories deep`), leave it as it was, go on with the rest and fail. A directory that is too
+  deep is not entered: run the command on a directory further down. For a path that is too
+  long, give a directory above it a shorter name with `mv`. Starting further down isn't always
+  enough: under many short names (255 directories of one byte each) no path you can type
+  reaches the last ones. Then move a directory from down there to a shorter place with `mv`,
+  and run the command on it there. The other commands refuse a path over 255 bytes. A line
+  that carries such a path can be longer than 512 bytes, which `grep` matches in pieces
+  (`man grep`).
 - **A slow SSH client** slows `cat` down instead of losing output. Printing a file over SSH runs
   at about 130 KB/s (encryption-bound); copying on an unencrypted card at about 580 KB/s.
 - **What reaches the terminal is text.** `cat`, and every other command, shows controls,

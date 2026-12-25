@@ -6,7 +6,8 @@
 // (tests/fs_mem_ext4.c): deleting entries of a directory while it is being read, trees deeper
 // than the walk keeps open, a directory bigger than one step, the refusals that delete nothing
 // (a working directory, another shell's, a script's, another rm -r's tree, the protected
-// paths), entries that can't go (open, one the card fails to remove, a path too long) keeping
+// paths), entries that can't go (open, one the card fails to remove, a path over 511 bytes, a
+// directory too many levels down: tests/longtree.h) keeping
 // their parents, a card change, a slow client, Ctrl-C and a session that ends; and `mv` and `cp`
 // into a directory, long names, the full card. Output is cut at 256 bytes per printf and log
 // lines at LOG_LINE_MAX, as on the board. Each case ends with no file and no directory left
@@ -35,6 +36,7 @@
 #include "shell/pipe.h"
 #include "shell/script.h"
 #include "shell/shell.h"
+#include "longtree.h"
 #include "test.h"
 
 // An ext4 root has lost+found, where the in-memory card starts empty.
@@ -60,9 +62,12 @@ static bool blocked;            // shell_write_space() said 0 and wasn't asked s
 static char out[1 << 16];
 static size_t out_len;
 
+static longtree_room_t room;    // a slow client's room, when a test sets room.tight (longtree.h)
+
 void shell_write(shell_t *s, const char *buf, size_t len) {
     (void)s;
     CHECK(!blocked);                        // written with no room said
+    longtree_room_wrote(&room, len);
     if (len > sizeof(out) - 1 - out_len)
         len = sizeof(out) - 1 - out_len;
     memcpy(out + out_len, buf, len);
@@ -128,6 +133,12 @@ int shell_write_space(shell_t *sh) {
     // no_room_now ends the step but isn't a full terminal: the next step's stop message is
     // written without asking, as at any stop.
     return blocked || no_room_now ? 0 : 4096;
+}
+
+// rm asks for its room here (stub_shell_waits.c's is weak): by the rule above, and by the slow
+// client's.
+bool shell_job_room(shell_t *s, int need) {
+    return longtree_room_ask(&room, need, shell_write_space(s));
 }
 
 static char logged[LOG_LINE_MAX];   // cut there, as log.c does
@@ -271,6 +282,14 @@ static void run_from(shell_t *other, const char *path) {
             fprintf(stderr, "  output: \"%s\"\n  lacks: \"%s\"\n", out, (text));            \
     } while (0)
 
+// The lines of the output.
+static int out_lines(void) {
+    int n = 0;
+    for (const char *o = out; (o = strchr(o, '\n')); o++)
+        n++;
+    return n;
+}
+
 // --- the card -------------------------------------------------------------------------------
 
 // Paths whose removal the card fails (FS_IO), however many times it is asked: an entry that
@@ -312,6 +331,7 @@ static void card(void) {
     cancel_open = 0;
     hook = NULL;
     no_room_every = 0;
+    room = (longtree_room_t){0};
     others[0] = others[1] = NULL;
     script_cwd = NULL;
     lua_cwd = NULL;
@@ -629,29 +649,147 @@ TEST(rm_r_keeps_what_cannot_go_and_its_parents) {
     card_end();
 }
 
-// A name whose path doesn't fit PATH_LEN: reported, kept with its parents.
+// A tree whose deepest entries are at 511 bytes, the longest path the card takes (#1427): rm -r
+// deletes all of it, from a short typed path, and -v's lines are whole.
+TEST(rm_r_deletes_a_tree_that_reaches_511_bytes) {
+    card();
+    longtree_t t;
+    longtree_long(&t, false);
+    run("rm -rv /t");
+    char want[LONGTREE_PATH + 32];
+    snprintf(want, sizeof(want), "deleted %s\n", t.file);
+    CHECK_HAS(want);
+    snprintf(want, sizeof(want), "deleted %s/\n", t.empty);
+    CHECK_HAS(want);
+    CHECK_HAS("rm: /t: 4 directories, 2 files deleted\n");
+    CHECK_EQ(out_lines(), 7);               // a line for each entry and the summary: no other
+    CHECK_EQ(failed_calls, 0);
+    CHECK(!exists("/t"));
+    card_end();
+}
+
+// A name whose path would be 512 bytes: reported whole, kept with its parents, the rest goes.
+// With a directory above it renamed shorter (`mv`), it goes too.
 TEST(rm_r_a_path_too_long_is_kept) {
     card();
-    char p[400] = "/t";
-    dir(p);
-    put("/t/short");
-    for (int i = 0; i < 2; i++) {           // "/t" + 2 × 101 characters
-        size_t len = strlen(p);
-        p[len] = '/';
-        memset(p + len + 1, 'a' + i, 100);
-        p[len + 101] = '\0';
-        dir(p);
-    }
-    size_t len = strlen(p);
-    snprintf(p + len, sizeof(p) - len, "/%s", "a file name that is long enough to go past the path limit 256");
-    CHECK(strlen(p) >= WALK_PATH_LEN);
-    put(p);
+    longtree_t t;
+    longtree_long(&t, true);
     run("rm -r /t");
-    CHECK_HAS(": path too long\n");
-    CHECK_HAS("a file name that is long enough to go past the path limit 256: path too long\n");
-    CHECK_HAS("rm: /t: 0 directories, 1 file deleted, 4 left\n");
+    char want[LONGTREE_PATH + 96];          // the two lines, and no other: its parents aren't tried
+    snprintf(want, sizeof(want), "rm: %s: path too long\n"
+             "rm: /t: 1 directory, 2 files deleted, 4 left\n", t.over);
+    CHECK_OUT(want);
     CHECK_EQ(failed_calls, 1);
-    CHECK(exists(p) && !exists("/t/short"));
+    CHECK(!exists("/t/short") && !exists(t.file) && !exists(t.empty) && exists(t.b));
+    longtree_t s;                           // the way out: a directory above it, renamed shorter
+    longtree_paths(&s, 199, true);
+    char line[2 * LONGTREE_PATH + 8];
+    snprintf(line, sizeof(line), "mv %s %s", t.a, s.a);
+    run(line);
+    CHECK_OUT("");
+    CHECK_EQ(strlen(s.over), 511);
+    CHECK(exists(s.over));                  // as it was
+    run("rm -r /t");
+    CHECK_OUT("rm: /t: 3 directories, 1 file deleted\n");
+    CHECK(!exists("/t"));
+    card_end();
+}
+
+// A tree deeper than the walk goes (WALK_LEVELS: /t and 127 directories below it): the directory
+// 128 below /t is not entered, and it and everything in it stay, with the directories above;
+// the rest goes. A directory from down there moved to a shorter place (`mv`), or rm -r started
+// further down, reaches them.
+TEST(rm_r_leaves_what_is_too_many_directories_deep) {
+    card();
+    longtree_deep(130, 0);
+    run("rm -r /t");
+    char p[LONGTREE_PATH], line[LONGTREE_PATH + 96];
+    longtree_deep_path(p, 128);
+    // The two lines, and no other: the 128 directories above it are kept without being tried
+    // (a removal tried would say "directory not empty" for each).
+    snprintf(line, sizeof(line), "rm: %s: too many directories deep\n"
+             "rm: /t: 0 directories, 128 files deleted, 129 left\n", p);
+    CHECK_OUT(line);
+    CHECK_EQ(failed_calls, 1);
+    CHECK(!longtree_deep_has(0) && !longtree_deep_has(127));
+    CHECK(longtree_deep_has(128) && longtree_deep_has(129) && longtree_deep_has(130));
+    longtree_deep_path(p, 120);             // one way out: a directory from down there, moved
+    snprintf(line, sizeof(line), "mv %s /m", p);        // to a shorter place
+    run(line);
+    CHECK_OUT("");
+    run("rm -r /m");
+    CHECK_OUT("rm: /m: 11 directories, 3 files deleted\n");
+    CHECK_EQ(failed_calls, 0);
+    longtree_deep_path(p, 100);             // the other: started further down, at a path that
+    snprintf(line, sizeof(line), "rm -r %s", p);        // can be typed (202 bytes)
+    run(line);
+    snprintf(line, sizeof(line), "rm: %s: 20 directories, 0 files deleted\n", p);
+    CHECK_OUT(line);
+    CHECK_EQ(failed_calls, 0);
+    run("rm -r /t");
+    CHECK_OUT("rm: /t: 100 directories, 0 files deleted\n");
+    CHECK(!exists("/t"));
+    card_end();
+}
+
+// The longest line rm -r writes, to a slow client: a name of 255 bytes in a directory at 511
+// (longtree_worst()). The client offers one byte less than the line: rm waits, then writes the
+// line whole, once. A step that asked for less room than its line needs would write past what it
+// was given (longtree.h's room).
+TEST(rm_r_waits_for_room_for_its_longest_line) {
+    card();
+    longtree_t t;
+    longtree_worst(&t);
+    char worst[LONGTREE_PATH + 32], gone[LONGTREE_PATH + 32];
+    snprintf(worst, sizeof(worst), "rm: %s: path too long\n", t.over);
+    CHECK_EQ(strlen(worst), 787);
+    snprintf(gone, sizeof(gone), "deleted %s\n", t.file);
+    static const char sum[] = "rm: /t: 0 directories, 1 file deleted, 5 left\n";
+    room.tight = (int)strlen(worst) - 1;
+    run("rm -rv /t");
+    CHECK(room.refused > 0);
+    room.tight = 0;
+    CHECK_HAS(worst);
+    CHECK_HAS(gone);
+    CHECK_EQ(out_len, strlen(worst) + strlen(gone) + strlen(sum));  // each once, and no other
+    CHECK(out_len >= strlen(sum) && !strcmp(out + out_len - strlen(sum), sum));
+    CHECK_EQ(failed_calls, 1);
+    card_end();
+}
+
+// What is typed stays at 255 bytes: a path of 256 is refused by name, with -r too, and nothing
+// of it is deleted.
+TEST(rm_refuses_a_typed_path_of_256_bytes) {
+    card();
+    char p[300] = "/", f[304], line[320], want[352];
+    memset(p + 1, 'n', 254);                // 255 bytes
+    dir(p);
+    snprintf(f, sizeof(f), "%s/f", p);
+    put(f);
+    snprintf(line, sizeof(line), "rm -r %s", p);
+    run(line);
+    snprintf(want, sizeof(want), "rm: %s: 1 directory, 1 file deleted\n", p);
+    CHECK_OUT(want);
+    p[255] = 'n';                           // 256
+    dir(p);
+    snprintf(f, sizeof(f), "%s/f", p);
+    put(f);
+    snprintf(want, sizeof(want), "rm: %s: path too long\n", p);
+    snprintf(line, sizeof(line), "rm -r %s", p);
+    run(line);
+    CHECK_OUT(want);
+    CHECK_EQ(failed_calls, 1);
+    snprintf(line, sizeof(line), "rm %s", f);
+    run(line);
+    snprintf(want, sizeof(want), "rm: %s: path too long\n", f);
+    CHECK_OUT(want);
+    CHECK_EQ(failed_calls, 1);
+    CHECK(exists(f));
+    snprintf(line, sizeof(line), "rm -r %s", p + 1);    // by its name alone, from "/": 255
+    run(line);
+    snprintf(want, sizeof(want), "rm: %s: path too long\n", p + 1);
+    CHECK_OUT(want);
+    CHECK(exists(f));
     card_end();
 }
 
@@ -1428,7 +1566,11 @@ TEST_MAIN(
     RUN(rm_looks_a_path_up_once);
     RUN(plain_rm_says_why);
     RUN(rm_r_keeps_what_cannot_go_and_its_parents);
+    RUN(rm_r_deletes_a_tree_that_reaches_511_bytes);
     RUN(rm_r_a_path_too_long_is_kept);
+    RUN(rm_r_leaves_what_is_too_many_directories_deep);
+    RUN(rm_r_waits_for_room_for_its_longest_line);
+    RUN(rm_refuses_a_typed_path_of_256_bytes);
     RUN(rm_r_stops_on_ctrl_c);
     RUN(rm_r_stops_when_the_card_changes);
     RUN(rm_r_waits_for_a_slow_client);

@@ -28,6 +28,14 @@ int walk_depth(const walk_t *w) {
     return w->depth;
 }
 
+const char *walk_strerror(int err) {
+    if (err == WALK_TOO_LONG)
+        return "path too long";
+    if (err == WALK_TOO_DEEP)
+        return "too many directories deep";
+    return fs_strerror((fs_err_t)err);
+}
+
 static void close_level(walk_t *w, walk_level_t *l) {
     if (l->slot < 0)
         return;
@@ -65,10 +73,10 @@ static fs_err_t open_level(walk_t *w, walk_level_t *l, const walk_level_t *keep)
     return FS_OK;
 }
 
-// The directory w->path as a new level. FS_OK: entered; else an fs_err_t or WALK_TOO_LONG.
+// The directory w->path as a new level. FS_OK: entered; else an fs_err_t or WALK_TOO_DEEP.
 static int push(walk_t *w) {
     if (w->depth == WALK_LEVELS)
-        return WALK_TOO_LONG;               // can't happen: the path is full first
+        return WALK_TOO_DEEP;               // met by short names: a 511-byte path has up to 255
     walk_level_t *l = &w->level[w->depth];
     memset(l, 0, sizeof(*l));
     l->slot = -1;
