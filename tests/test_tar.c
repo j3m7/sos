@@ -530,6 +530,11 @@ void shell_run_job(shell_t *sh, shell_job_fn step, void *arg) {
     files_sram_most = 0;
     said_at = 0;
     while (true) {
+        if (swap_after && steps == swap_after) {    // before a stop at the same step
+            removes_at_swap = fs_mem_calls(FS_MEM_REMOVE);
+            swapped = true;
+            fs_mem_card_change(true);       // the mount forgets every directory open before
+        }
         if ((cancel_after && steps == cancel_after) || (cancel_at && card_has(cancel_at))) {
             unsigned times = fs_mem_calls(FS_MEM_SET_TIMES), modes = fs_mem_calls(FS_MEM_SET_MODE);
             unsigned before = lookups_now();
@@ -538,11 +543,6 @@ void shell_run_job(shell_t *sh, shell_job_fn step, void *arg) {
             stop_modes = fs_mem_calls(FS_MEM_SET_MODE) - modes;
             stop_lookups = lookups_now() - before;
             return;
-        }
-        if (swap_after && steps == swap_after) {
-            removes_at_swap = fs_mem_calls(FS_MEM_REMOVE);
-            swapped = true;
-            fs_mem_card_change(true);       // the mount forgets every directory open before
         }
         steps++;
         if (steps == appears_at)
@@ -3613,8 +3613,9 @@ static size_t put_end(uint8_t *a, size_t n) {
 // A stopped run is not stepped again: its last pass gives the first 16 directories that wait
 // (EXTRACT_STOP_DIRS, in the archive's order) their date and mode, two calls to the card each,
 // the watchdog fed between them. The others stay as they were made, private and with the time
-// of extraction; one whose mode takes a right from the owner (0500, 0000) gets that mode, in
-// one call, and no date. The log says how many were left, once (#1748).
+// of extraction; one whose mode takes a right from the owner (0500, 0000; 0550 and 01500 with
+// their other bits) gets that mode, in one call, and no date. The log says how many were left,
+// once (#1748).
 //
 // `n` directories "<prefix>NNN" with dates T_ARC + 2k and mode 0750, then a file; `narrow` lists
 // the ones with another mode (index, mode; ended by a mode over 07777). The run is stopped once
@@ -3671,16 +3672,92 @@ static void stop_check(const char *prefix, unsigned n, const stop_dir_t *narrow)
 
 TEST(xf_stopped_dates_sixteen_directories_and_leaves_the_rest_private) {
     static const stop_dir_t narrow[] = {{3, 0500}, {20, 0500}, {21, 0000}, {22, 0700}, {23, 0755},
-                                        {0, 010000}};
+                                        {24, 0550}, {25, 01500}, {0, 010000}};
     stop_run("k", 40, narrow);
     CHECK_HAS("0 files, 40 directories, 0 skipped: ");
     stop_check("k", 40, narrow);
     CHECK_EQ(stop_times, EXTRACT_STOP_DIRS);
-    CHECK_EQ(stop_modes, EXTRACT_STOP_DIRS + 2);    // and the two past them that are narrower
-    CHECK(feeds >= 2 * EXTRACT_STOP_DIRS + 2);
+    CHECK_EQ(stop_modes, EXTRACT_STOP_DIRS + 4);    // and the four past them that are narrower
+    CHECK(feeds >= 2 * EXTRACT_STOP_DIRS + 4);
     CHECK_EQ(log_lines, 2);                 // what was left, and the summary
     CHECK(!strcmp(log_first, "tar: stopped: 24 directories keep the time of extraction; they stay "
-                             "private, or have the archive's mode where it is narrower"));
+                             "as they were made, or have the archive's mode where it is narrower"));
+    check_released();
+}
+
+// A directory made on the way to a file in it is made as any directory, 0755, and gets its date
+// and mode from its own entry when that comes later. At a clean end it has the entry's mode,
+// whichever: 0700 too. At a stop, past the first 16 that wait, it stays 0755 only where the
+// entry's mode has all of that; with a mode that lacks a bit of it (0750, 0711, 0700, 0500) it
+// gets the entry's, in one call. A later entry for a directory doesn't change how it was made:
+// "w5" (on the way, then 0755, then 0750) is set, "p0" (by its entry, then 0711) stays private.
+static const struct {
+    const char *name;
+    unsigned mode, stopped;         // the entry's; what a stop past the 16 leaves
+} way_dirs[] = {
+    {"w0", 0750, 0750}, {"w1", 0711, 0711}, {"w2", 0700, 0700}, {"w3", 0755, 0755},
+    {"w4", 0500, 0500}, {"w5", 0755, 0755}, {"w5", 0750, 0750}, {"p0", 0750, 0700},
+    {"p0", 0711, 0700}, {"p1", 0755, 0700}, {"z", 0750, 0700},
+};
+#define WAY_DIRS (sizeof(way_dirs) / sizeof(way_dirs[0]))
+#define WAY_MADE 6                  // w0 to w5: made on the way
+
+static void way_setup(bool sixteen_first) {
+    static uint8_t a[64 << 10];
+    char name[16];
+    size_t len = 0;
+    for (unsigned k = 0; sixteen_first && k < EXTRACT_STOP_DIRS; k++)
+        put_dir(a, &len, stop_name("k", k), T_ARC + 2 * k, 0750);
+    for (unsigned k = 0; k < WAY_MADE; k++) {
+        snprintf(name, sizeof(name), "w%u/f", k);
+        put_file(a, &len, name, "x", T_ARC, 0600);      // a private file: no mode to set
+    }
+    for (unsigned k = 0; k < WAY_DIRS; k++)
+        put_dir(a, &len, way_dirs[k].name, T_ARC + 100, way_dirs[k].mode);
+    put_file(a, &len, "f", "x", T_ARC, 0600);
+    len = put_end(a, len);
+    setup();
+    card_add("/a.tar", false, a, len);
+    card_add("/out", true, "", 0);
+    tick = 20000;                           // a piece of work a step
+}
+
+TEST(xf_gives_a_directory_made_on_the_way_its_entrys_mode) {
+    char path[16];
+    way_setup(false);
+    unsigned modes = fs_mem_calls(FS_MEM_SET_MODE);
+    run("tar xf /a.tar -C /out");
+    CHECK_HAS("7 files, 9 directories, 0 skipped: ");
+    for (unsigned k = 0; k < WAY_DIRS; k++) {
+        bool last = k + 1 == WAY_DIRS || strcmp(way_dirs[k].name, way_dirs[k + 1].name);
+        snprintf(path, sizeof(path), "/out/%s", way_dirs[k].name);
+        if (last) {
+            CHECK_EQ(mode_of(path).mode, way_dirs[k].mode);
+            CHECK_EQ(card_mtime(path), T_ARC + 100);
+        }
+    }
+    // A mode it was made with is not set again: w3's 0755; all the others are.
+    CHECK_EQ(fs_mem_calls(FS_MEM_SET_MODE) - modes, 8);
+    check_released();
+
+    way_setup(true);
+    cancel_at = "/out/z";
+    run("tar xf /a.tar -C /out");
+    CHECK_HAS("6 files, 25 directories, 0 skipped: ");
+    CHECK_HAS("stopped: Ctrl-C\n");
+    for (unsigned k = 0; k < WAY_DIRS; k++) {
+        bool last = k + 1 == WAY_DIRS || strcmp(way_dirs[k].name, way_dirs[k + 1].name);
+        snprintf(path, sizeof(path), "/out/%s", way_dirs[k].name);
+        if (last) {
+            CHECK_EQ(mode_of(path).mode, way_dirs[k].stopped);
+            CHECK_EQ(card_mtime(path), T_NOW);
+        }
+    }
+    CHECK_EQ(mode_of("/out/k015").mode, 0750);
+    CHECK_EQ(card_mtime("/out/k015"), T_ARC + 30);
+    CHECK_EQ(stop_times, EXTRACT_STOP_DIRS);
+    CHECK_EQ(stop_modes, EXTRACT_STOP_DIRS + 5);    // w0, w1, w2, w4, w5
+    CHECK(strstr(log_first, "tar: stopped: 9 directories keep the time of extraction; ") != NULL);
     check_released();
 }
 
@@ -3740,6 +3817,110 @@ TEST(xf_stopped_with_the_pool_full_asks_the_card_no_more_than_for_sixteen) {
         CHECK_EQ(mode_of(path).mode, k < EXTRACT_STOP_DIRS ? 0755u : mode);
     }
     check_released();
+}
+
+// With no room in the pool a directory's date and mode are set as its entry comes, and entries
+// may still come into it: the owner's rwx stays. One made on the way to a file (0755) gets the
+// entry's bits with those three: 0700 for 0500 and for 0700. So does one that an earlier entry
+// of its own made ("q", 0750 then 0500). One its entry makes then stays private.
+TEST(xf_sets_the_mode_of_a_directory_made_before_when_the_pool_is_full) {
+    static uint8_t a[128 << 10];
+    static const struct {
+        const char *name;
+        unsigned mode, has;
+    } d[] = {{"w0", 0500, 0700}, {"w1", 0700, 0700}, {"w2", 0750, 0750}, {"w3", 0755, 0755},
+             {"w4", 0540, 0740}, {"q", 0750, 0750}, {"q", 0500, 0700}, {"n", 0500, 0700}};
+    char name[16];
+    size_t len = 0;
+    for (unsigned k = 0; k < POOL_FILL; k++)
+        put_dir(a, &len, pool_name(k), T_ARC, 0755);
+    for (unsigned k = 0; k < 5; k++) {
+        snprintf(name, sizeof(name), "w%u/f", k);
+        put_file(a, &len, name, "x", T_ARC, 0600);
+    }
+    for (unsigned k = 0; k < sizeof(d) / sizeof(d[0]); k++)
+        put_dir(a, &len, d[k].name, T_ARC + 100, d[k].mode);
+    for (unsigned k = 0; k < 5; k++) {      // and more comes into each
+        snprintf(name, sizeof(name), "w%u/g", k);
+        put_file(a, &len, name, "y", T_ARC, 0600);
+    }
+    put_file(a, &len, "q/g", "y", T_ARC, 0600);
+    put_file(a, &len, "n/g", "y", T_ARC, 0600);
+    len = put_end(a, len);
+    setup();
+    card_add("/a.tar", false, a, len);
+    card_add("/out", true, "", 0);
+    run("tar xf /a.tar -C /out");
+    CHECK_HAS("12 files, 39 directories, 0 skipped: ");
+    for (unsigned k = 0; k < sizeof(d) / sizeof(d[0]); k++) {
+        if (k == 5)
+            continue;                       // q's first entry
+        snprintf(name, sizeof(name), "/out/%s", d[k].name);
+        CHECK_EQ(mode_of(name).mode, d[k].has);
+        snprintf(name, sizeof(name), "/out/%s/g", d[k].name);
+        CHECK(card_text(name, "y"));
+    }
+    check_released();
+}
+
+// A run that an error ended keeps the error as its reason when it is stopped while it dates
+// its directories, also with more than 16 of them waiting.
+TEST(xf_stopped_after_an_error_keeps_the_errors_reason) {
+    enum { N = 40 };
+    static uint8_t a[64 << 10];
+    size_t len = 0;
+    for (unsigned k = 0; k < N; k++)
+        put_dir(a, &len, stop_name("k", k), T_ARC + 2 * k, 0750);
+    memset(a + len, 'x', 512);              // no header
+    len = put_end(a, len + 512);
+    int all = 0;
+    for (int stopped = 0; stopped < 2; stopped++) {
+        setup();
+        card_add("/a.tar", false, a, len);
+        card_add("/out", true, "", 0);
+        tick = 20000;
+        cancel_after = stopped ? all - 2 * 20 : 0;
+        run("tar xf /a.tar -C /out");
+        all = steps;
+        CHECK_HAS("0 files, 40 directories, 0 skipped: ");
+        CHECK_HAS("stopped: bad header at 20480\n");
+        CHECK_NOT("Ctrl-C");
+    }
+    CHECK_EQ(stop_times, EXTRACT_STOP_DIRS);
+    CHECK_EQ(mode_of("/out/k039").mode, 0700);
+    CHECK_EQ(log_lines, 2);
+    check_released();
+}
+
+// The card changed while the directories are dated, and the run stopped before its next step:
+// the reason is the card's change, with more than 16 waiting as with fewer.
+TEST(a_card_changed_and_a_stop_while_directories_are_dated_is_the_cards_change) {
+    enum { N = 40 };
+    static uint8_t a[64 << 10];
+    size_t len = 0;
+    for (unsigned k = 0; k < N; k++)
+        put_dir(a, &len, stop_name("k", k), T_ARC + 2 * k, 0750);
+    len = put_end(a, len);
+    int all = 0;
+    for (int left = 0; left <= 20; left += 10) {    // 0: neither
+        setup();
+        card_add("/a.tar", false, a, len);
+        card_add("/out", true, "", 0);
+        tick = 20000;
+        swap_after = cancel_after = left ? all - 2 * left : 0;
+        failed_calls = 0;
+        run("tar xf /a.tar -C /out");
+        if (!left) {
+            all = steps;
+            continue;
+        }
+        CHECK(swapped);
+        CHECK_HAS("stopped: " FILES_CARD_CHANGED "\n");
+        CHECK_NOT("Ctrl-C");
+        CHECK_EQ(failed_calls, 1);
+        CHECK_EQ(stop_times + stop_modes, 0);       // its paths are another card's
+        CHECK_EQ(log_lines, 1);
+    }
 }
 
 // The log's line is about directories left as they were made. With 16 waiting, or fewer, the
@@ -4363,8 +4544,12 @@ TEST(a_card_changed_while_directories_are_dated_is_a_stop) {
 
 TEST_MAIN(
     RUN(xf_stopped_dates_sixteen_directories_and_leaves_the_rest_private);
+    RUN(xf_gives_a_directory_made_on_the_way_its_entrys_mode);
 #ifndef SOS_EXT4_TWIN_TEST
     RUN(xf_stopped_with_the_pool_full_asks_the_card_no_more_than_for_sixteen);
+    RUN(xf_sets_the_mode_of_a_directory_made_before_when_the_pool_is_full);
+    RUN(xf_stopped_after_an_error_keeps_the_errors_reason);
+    RUN(a_card_changed_and_a_stop_while_directories_are_dated_is_the_cards_change);
     RUN(xf_stopped_says_in_the_log_only_what_it_left);
 #endif
     RUN(xf_extracts_an_entry_at_511_bytes_and_refuses_one_at_512);
