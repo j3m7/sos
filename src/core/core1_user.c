@@ -279,12 +279,13 @@ void core1_user_run(const core1_kind_t *k, void *arg, core1_span_t stack, core1_
             // The wait for a line is this code's, so core 0 can believe it (§3): the task runs
             // nothing while `in_line` is set. The call's own event is taken first, as for a sleep;
             // core 0 writes its word and then wakes this core, so the look after a wake sees it.
+            // A stop doesn't end it: at a prompt core 0 answers a stop with "leave", as it always did.
             tk.in_line = true;
             __wfe();
             for (;;) {
                 bool leave = false;
                 uint32_t line = k->line(&leave);
-                if (line != tk.line || leave || core1_stop_asked()) {
+                if (line != tk.line || leave) {
                     tk.line = line;
                     break;
                 }
