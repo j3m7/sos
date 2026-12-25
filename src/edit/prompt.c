@@ -5,6 +5,7 @@
 
 #include "edit/prompt.h"
 
+#include <stdint.h>
 #include <string.h>
 
 #include "core/utf8cut.h"
@@ -122,31 +123,84 @@ bool prompt_shown(const prompt_t *p) {
     return p->mode != PROMPT_IDLE || p->msg[0] != '\0';
 }
 
-// The columns a text prompt's label takes, and those left for the text.
-static size_t label_cols(const prompt_t *p, size_t cols, size_t *left) {
+// The columns a text gets at least, once it doesn't fit beside its label (half the screen on one
+// narrower than twice that): the label gives them up.
+#define TEXT_COLS_MIN 8
+
+static size_t width(const char *s) {
     size_t used;
-    screen_put_text(NULL, 0, p->label, cols, &used);
-    *left = cols - used;
+    screen_put_text(NULL, 0, s, SIZE_MAX, &used);
     return used;
+}
+
+// The end of `s` that takes at most `cols` columns, from the start of a character.
+static const char *tail(const char *s, size_t cols) {
+    size_t len = strlen(s);
+    for (size_t w = width(s); w > cols;) {
+        unit_t u = screen_unit((const unsigned char *)s, len, 0);
+        w -= u.tab ? 1 : u.width;           // as screen_put_text() lays it out
+        s += u.len;
+        len -= u.len;
+    }
+    return s;
+}
+
+// What is shown of a text prompt over `cols` columns: all of it if it fits, else the end of the
+// text, with the last column left for the cursor, and of the label what then has room, its end
+// too (": " stays beside the text). Returns the columns both take.
+static size_t text_parts(const prompt_t *p, size_t cols, const char **label, const char **text) {
+    *label = p->label;
+    *text = p->text;
+    size_t lw = width(p->label), all = lw + width(p->text);
+    if (all <= cols)
+        return all;
+    size_t least = cols / 2 < TEXT_COLS_MIN ? cols / 2 : TEXT_COLS_MIN;
+    if (lw + least > cols) {
+        *label = tail(p->label, cols - least);
+        lw = width(*label);
+    }
+    *text = tail(p->text, cols > lw ? cols - lw - 1 : 0);
+    return lw + width(*text);
+}
+
+// A choice's question. One that doesn't fit is shown up to its question mark, cut if need be, with
+// its keys after it, since they are what the user must see: "replace? (y/n/a)".
+static size_t choice_row(const prompt_t *p, char *out, size_t n, size_t cols) {
+    if (width(p->question) <= cols)
+        return screen_put_text(out, n, p->question, cols, NULL);
+    char q[PROMPT_MSG_MAX];
+    memcpy(q, p->question, sizeof(q));
+    char *mark = strrchr(q, '?');
+    if (mark)
+        mark[1] = '\0';
+    size_t keys = 2 * strlen(p->keys) + 2;  // " (y/n/a)" without the last '/', and its ')'
+    n = screen_put_text(out, n, q, cols > keys ? cols - keys : 0, NULL);
+    if (keys > cols)
+        return screen_put_text(out, n, p->keys, cols, NULL);
+    for (size_t i = 0; p->keys[i]; i++) {
+        n = screen_put(out, n, i ? "/" : " (", i ? 1 : 2);
+        out[n++] = p->keys[i];
+    }
+    out[n++] = ')';
+    return n;
 }
 
 size_t prompt_row(const prompt_t *p, char *out, size_t n, size_t cols) {
     if (p->mode == PROMPT_CHOICE)
-        return screen_put_text(out, n, p->question, cols, NULL);
+        return choice_row(p, out, n, cols);
     if (p->mode != PROMPT_TEXT)
         return screen_put_text(out, n, p->msg, cols, NULL);
-    size_t left;
-    label_cols(p, cols, &left);
-    n = screen_put_text(out, n, p->label, cols, NULL);
-    return screen_put_text(out, n, p->text, left, NULL);
+    const char *label, *text;
+    text_parts(p, cols, &label, &text);
+    n = screen_put_text(out, n, label, cols, NULL);
+    return screen_put_text(out, n, text, cols, NULL);
 }
 
 bool prompt_cursor(const prompt_t *p, size_t cols, int *col) {
     if (p->mode != PROMPT_TEXT)
         return false;
-    size_t left, used, ln = label_cols(p, cols, &left);
-    screen_put_text(NULL, 0, p->text, left, &used);
-    size_t c = ln + 1 + used;
+    const char *label, *text;
+    size_t c = text_parts(p, cols, &label, &text) + 1;
     *col = (int)(c > cols ? cols : c);
     return true;
 }

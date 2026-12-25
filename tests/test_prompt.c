@@ -292,26 +292,134 @@ TEST(wide_characters_count_their_columns) {
     CHECK_EQ(col, 8 + 6 + 1);
 }
 
-TEST(a_narrow_screen_cuts_the_text_and_keeps_the_cursor_on_it) {
+// Past the width the end of the text is shown, and the cursor behind it in the last column (#1343).
+TEST(a_narrow_screen_shows_the_end_of_the_text) {
     int col = 0;
     prompt_init(&p);
     prompt_ask(&p, "Search: ", NULL, PROMPT_TEXT_MAX, 0);
-    type("abcdefghijklmnopqrstuvwxyz");
-    CHECK(!strcmp(row(20), "Search: abcdefghijkl"));    // 20 columns in all
+    type("abcdefghijkl");
+    CHECK(!strcmp(row(20), "Search: abcdefghijkl"));    // 20 columns in all: it fits
     CHECK(prompt_cursor(&p, 20, &col));
     CHECK_EQ(col, 20);
-    // A wide character that would cross the edge isn't drawn in part.
+    type("m");
+    CHECK(!strcmp(row(20), "Search: cdefghijklm"));
+    CHECK(prompt_cursor(&p, 20, &col));
+    CHECK_EQ(col, 20);
+    prompt_key(&p, 0x7f);                               // and back
+    CHECK(!strcmp(row(20), "Search: abcdefghijkl"));
+    // The issue's case: 44 letters at 36 columns.
+    prompt_ask(&p, "Search: ", "abcdefghijklmnopqrstuvwxyz0123456789ABCDEFGH", PROMPT_TEXT_MAX, 0);
+    CHECK(!strcmp(row(36), "Search: rstuvwxyz0123456789ABCDEFGH"));
+    CHECK(prompt_cursor(&p, 36, &col));
+    CHECK_EQ(col, 36);
+}
+
+// The cut is between characters, a mark stays with its letter, and a wide one that would be cut in
+// two isn't drawn: the text is then a column shorter, and the cursor behind it all the same.
+TEST(the_end_of_the_text_starts_at_a_character) {
+    int col = 0;
+    prompt_init(&p);
     prompt_ask(&p, "Search: ", NULL, PROMPT_TEXT_MAX, 0);
-    type("abc" HAN);
-    const char *r = row(12);                            // 4 columns for the text: "abc" + 1
-    CHECK(!strncmp(r, "Search: abc", 11));
-    CHECK(strstr(r, HAN) == NULL);
-    // A label wider than the screen: cut, nothing past the edge, the cursor on the last column.
-    prompt_ask(&p, "A very long label: ", NULL, PROMPT_TEXT_MAX, 0);
-    type("xyz");
-    CHECK(!strcmp(row(6), "A very"));
+    type(HAN HAN HAN HAN HAN HAN "a");                  // 13 columns
+    CHECK(!strcmp(row(20), "Search: " HAN HAN HAN HAN HAN "a"));    // 11 of the 12
+    CHECK(prompt_cursor(&p, 20, &col));
+    CHECK_EQ(col, 20);
+    type("b");
+    CHECK(!strcmp(row(20), "Search: " HAN HAN HAN HAN "ab"));       // 10: a fifth would need 12
+    CHECK(prompt_cursor(&p, 20, &col));
+    CHECK_EQ(col, 19);
+    prompt_ask(&p, "Search: ", "xxe\xcc\x81" "123456789012", PROMPT_TEXT_MAX, 0);  // e and its accent
+    CHECK(!strcmp(row(20), "Search: 23456789012"));
+    CHECK(!strcmp(row(22), "Search: e\xcc\x81" "123456789012"));
+    prompt_ask(&p, "Search: ", E_ACUTE E_ACUTE E_ACUTE "1234567890", PROMPT_TEXT_MAX, 0);
+    CHECK(!strcmp(row(20), "Search: " E_ACUTE "1234567890"));
+}
+
+// Hardly wider than the label, or not even: the label gives way, its end staying by the text.
+TEST(a_label_gives_way_to_the_text) {
+    int col = 0;
+    prompt_init(&p);
+    prompt_ask(&p, "Move to folder: ", NULL, PROMPT_TEXT_MAX, 0);
+    CHECK(!strcmp(row(20), "Move to folder: "));
+    type("abcd");
+    CHECK(!strcmp(row(20), "Move to folder: abcd"));    // whole while both fit
+    type("efghij");
+    CHECK(!strcmp(row(20), " to folder: defghij"));     // 12 and 7, then the cursor
+    CHECK(prompt_cursor(&p, 20, &col));
+    CHECK_EQ(col, 20);
+    CHECK(!strcmp(row(16), "folder: defghij"));
+    CHECK(!strcmp(row(6), "r: ij"));                    // half each
     CHECK(prompt_cursor(&p, 6, &col));
     CHECK_EQ(col, 6);
+    prompt_ask(&p, "A very long label: ", NULL, PROMPT_TEXT_MAX, 0);
+    CHECK(!strcmp(row(12), "abel: "));                   // nothing typed yet
+    CHECK(prompt_cursor(&p, 12, &col));
+    CHECK_EQ(col, 7);
+}
+
+// Every width with every length: never past the edge, the row ends in the last character typed, and
+// the cursor is right behind it, but for the row that is exactly full.
+TEST(every_width_shows_what_is_being_typed) {
+    static const char *const labels[] = {"Search: ", "With: ", "Move to folder: "};
+    static const char digits[] = "0123456789";
+    for (size_t l = 0; l < sizeof(labels) / sizeof(labels[0]); l++) {
+        prompt_init(&p);
+        prompt_ask(&p, labels[l], NULL, PROMPT_TEXT_MAX, 0);
+        for (size_t len = 1; len <= PROMPT_TEXT_MAX; len++) {
+            char c[2] = {digits[len % 10], '\0'};
+            type(c);
+            for (size_t cols = 4; cols <= 90; cols++) {
+                const char *r = row(cols);
+                size_t n = strlen(r);
+                int col = 0;
+                CHECK(n <= cols && n > 0 && r[n - 1] == c[0]);
+                CHECK(prompt_cursor(&p, cols, &col));
+                CHECK_EQ((size_t)col, n < cols ? n + 1 : cols);
+            }
+        }
+    }
+}
+
+// Where the line fits nothing has changed: the label and the text as they are. At 80 columns that
+// is every prompt there is; the longest, "Move to folder: " with 64 letters, fills it.
+TEST(at_80_columns_every_prompt_is_whole) {
+    static const char *const labels[] = {"Search: ", "Replace: ", "With: ", "Row: ", "Note: ",
+                                         "Limit: ", "Move to folder: "};
+    for (size_t l = 0; l < sizeof(labels) / sizeof(labels[0]); l++) {
+        prompt_init(&p);
+        prompt_ask(&p, labels[l], NULL, PROMPT_TEXT_MAX, 0);
+        for (size_t len = 0; len <= PROMPT_TEXT_MAX; len++) {
+            char want[128];
+            int n = snprintf(want, sizeof(want), "%s%s", labels[l], prompt_text(&p)), col = 0;
+            CHECK(!strcmp(row(80), want));
+            CHECK(prompt_cursor(&p, 80, &col));
+            CHECK_EQ(col, n < 80 ? n + 1 : 80);
+            if (len < PROMPT_TEXT_MAX)
+                type("x");
+        }
+    }
+}
+
+// A question too long for the width: up to its question mark, then its keys, which are always there.
+TEST(a_narrow_screen_shows_a_choices_keys) {
+    prompt_init(&p);
+    prompt_choose(&p, "replace? Y yes, N no, A all, Ctrl-C stop", "yna");
+    CHECK(!strcmp(row(40), "replace? Y yes, N no, A all, Ctrl-C stop"));
+    CHECK(!strcmp(row(39), "replace? (y/n/a)"));
+    CHECK(!strcmp(row(20), "replace? (y/n/a)"));
+    CHECK(!strcmp(row(12), "repl (y/n/a)"));
+    CHECK(!strcmp(row(8), " (y/n/a)"));
+    CHECK(!strcmp(row(3), "yna"));
+    CHECK_EQ(prompt_key(&p, 'a'), PROMPT_CHOSE);        // as before
+    prompt_choose(&p, "replace all 12? It can't be undone. Y/N", "yn");
+    CHECK(!strcmp(row(30), "replace all 12? (y/n)"));
+    prompt_choose(&p, "delete permanently? (y/N)", "yn");
+    CHECK(!strcmp(row(25), "delete permanently? (y/N)"));
+    CHECK(!strcmp(row(24), "delete permanently (y/n)"));
+    CHECK(!strcmp(row(20), "delete permane (y/n)"));
+    prompt_choose(&p, HAN HAN HAN HAN HAN HAN HAN " no mark", "yn");
+    CHECK(!strcmp(row(20), HAN HAN HAN HAN HAN HAN HAN " (y/n)"));
+    CHECK(!strcmp(row(19), HAN HAN HAN HAN HAN HAN " (y/n)"));      // not half of one
 }
 
 // A message while a choice is open waits under it (a sync's words don't hide the question),
@@ -403,7 +511,12 @@ TEST_MAIN(
     RUN(close_leaves_the_question_without_an_answer);
     RUN(a_text_prompt_draws_its_label_and_text);
     RUN(wide_characters_count_their_columns);
-    RUN(a_narrow_screen_cuts_the_text_and_keeps_the_cursor_on_it);
+    RUN(a_narrow_screen_shows_the_end_of_the_text);
+    RUN(the_end_of_the_text_starts_at_a_character);
+    RUN(a_label_gives_way_to_the_text);
+    RUN(every_width_shows_what_is_being_typed);
+    RUN(at_80_columns_every_prompt_is_whole);
+    RUN(a_narrow_screen_shows_a_choices_keys);
     RUN(a_message_waits_under_a_choice);
     RUN(a_message_or_a_choice_has_no_cursor);
 )

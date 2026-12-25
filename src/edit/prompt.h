@@ -91,8 +91,10 @@ static inline int prompt_choice(const prompt_t *p) {
 // also its status row (the pager) draws the status when this is false.
 bool prompt_shown(const prompt_t *p);
 // The line's contents over `cols` columns, appended to out at n (after screen_row_start());
-// returns the new n. A text prompt: its label, then as much of the text as fits. A choice: its
-// question. Otherwise the message.
+// returns the new n. A text prompt: its label and the text; when they don't fit, the end of the
+// text, with a column left for the cursor, and a long label cut from its start. A choice: its
+// question; when it doesn't fit, up to its last '?', then its keys, "replace? (y/n/a)".
+// Otherwise the message, cut at the width.
 size_t prompt_row(const prompt_t *p, char *out, size_t n, size_t cols);
 // With a text prompt open: the column (1-based) the cursor goes to, after the text, at most
 // `cols`. False otherwise: the cursor is the view's.
