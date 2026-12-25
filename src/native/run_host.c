@@ -581,9 +581,10 @@ static bool input_step(shell_t *sh) {
     // put in front of it, which is on the screen already.
     tail[tail_len] = '\0';
     asking = true;
-    bool shown = tail_ok && tail_len && shell_has_terminal(sh);
+    bool person = shell_has_terminal(sh) || shell_in_background(sh);    // (then for `fg` to ask)
+    bool shown = tail_ok && tail_len && person;
     shell_ask_eof(sh, shown ? tail : "", input_answer, (void *)(uintptr_t)gen);
-    if (shown || !shell_has_terminal(sh))   // (what may not be drawn again keeps a row of its own)
+    if (shown || !person)   // (what may not be drawn again keeps a row of its own)
         shell_ask_here(sh);
     return true;
 }

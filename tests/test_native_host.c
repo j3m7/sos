@@ -933,6 +933,25 @@ TEST(what_is_in_front_of_the_line) {
     }
 }
 
+TEST(asks_in_the_background) {
+    static shell_bg_t entry;
+    fresh();
+    terminal = false;                   // what the shell says of a background job
+    native("native /prog");
+    loaded();
+    core1_prints("name? ");
+    reads(9);
+    sh.jobs.cur = &entry;
+    step(false);
+    sh.jobs.cur = NULL;
+    CHECK(!strcmp(prompt, "name? ") && prompt_here);
+    person("x");
+    CHECK(got("x\n"));
+    core1_ends(NATIVE_EXITED, 0);
+    step(false);
+    nothing_held();
+}
+
 TEST(stops_at_a_question) {
     // Ctrl-C there.
     fresh();
@@ -1115,6 +1134,7 @@ TEST_MAIN(
     RUN(lines_from_a_person);
     RUN(a_question_waits_for_the_output);
     RUN(what_is_in_front_of_the_line);
+    RUN(asks_in_the_background);
     RUN(stops_at_a_question);
     RUN(from_a_pipe);
     RUN(time_and_directory);
