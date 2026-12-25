@@ -249,7 +249,12 @@ by `reboot`, with the stored key and with the passphrase in turn (one image with
 19 of the 20 starts with the key were connected between 5.25 and 5.30 s, one at 6.72 s (five
 requests for the address unanswered). The key itself took 0.53 s to work out, in 256 passes of
 the main loop. A join asked for by `wifi connect` on a board that was up took 2.1 s with the
-key and 3.6 s without. (Before the address was asked for again, below, starts with the key
+key and 3.6 s without. Tried once each on the same board, in memory only: with the passphrase
+changed, the key wasn't used and "wrong password" came as it does without a key; with the key
+changed, the access point's refusal was acted on 10.1 s after the join request and the board
+was connected with the passphrase 13.9 s after it; with no memory for the work then, the log
+said so 3 s later, the board stayed connected without a key, and the next connection stored
+one. (Before the address was asked for again, below, starts with the key
 had their address late more often than not: the request that the access point doesn't answer
 went out while more of its frames were being lost. That is why the two came in this order.)
 
