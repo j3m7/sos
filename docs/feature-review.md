@@ -1275,8 +1275,8 @@ export SOS_FLASH_SERIAL=F94525FD61D9A1CC
    file commands, the pager, `sd check` and the network are in every image.
 7. **[host]** Put main back: `cmake --preset debug && cmake --build --preset debug`, then
    `just flash debug $SOS_FLASH_SERIAL`, and `rm -rf build-reduced`.
-   You should see: after login, `version` shows a `features:` line with everything on and no
-   `(off: ...)`; `ssh $B` logs in.
+   You should see: after login, `version` shows
+   `features: LUA MAIL HTTPD WIREGUARD IRC (off: NATIVE PYTHON)` (a Pico 2 W has neither of the two); `ssh $B` logs in.
 
 ## 21. Disruptive steps (optional)
 

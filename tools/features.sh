@@ -56,8 +56,9 @@ combos=(
     # Release image its board passes run.
     "plus2w:--features-of plus2w"
     "plus2w-release:--preset release --features-of plus2w"
-    # Native programs are on there by default: off with the test commands (whose `core1 box` then brings
-    # the box's files itself), off with Python on, and on without Lua.
+    # Native programs are on there by default: off as Release, off with the test commands (whose
+    # `core1 box` then brings the box's files itself), off with Python on, and on without Lua.
+    "plus2w-no-native-release:--preset release --features-of plus2w -DSOS_FEATURE_NATIVE=OFF"
     "plus2w-no-native-test:--features-of plus2w -DSOS_FEATURE_NATIVE=OFF -DSOS_TEST_COMMANDS=ON"
     "plus2w-no-lua-test:--features-of plus2w -DSOS_FEATURE_LUA=OFF -DSOS_TEST_COMMANDS=ON"
     "plus2w-python-no-native:--features-of plus2w -DSOS_FEATURE_PYTHON=ON -DSOS_FEATURE_NATIVE=OFF"

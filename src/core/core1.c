@@ -383,10 +383,10 @@ static void stop_poll(void) {
         return;
     hold();
     if (v == CORE1_STOP_IGNORED && kind->stops_by_cut) {
-        char why[48];
+        char why[128];
         log_msg(SOS_LOG_KERN | SOS_LOG_INFO, "core 1: %.32s stopped: it made no call, so core 1 was reset",
                 task_label());
-        snprintf(why, sizeof(why), "%.32s: stopped", task_label());
+        snprintf(why, sizeof(why), "%s: stopped", task_label());
         cut_off(why);
         return;
     }

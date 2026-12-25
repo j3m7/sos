@@ -3,7 +3,8 @@
 Status (2026-12-25): phases 0 to 2 of §9 are done: the compiler was measured on a PC, and the box (§4)
 held in its test on a board, in test builds only. **Phase 3 (§12) is under way:** programs load,
 run, print, use files, read their input, know the time, start by their name and exit, and a C compiler
-runs as one. It is in every Plus 2 W image with a card (§12). The compiler has not built itself on a board yet.
+runs as one. The command `native` is in every Plus 2 W image with a card (§12); the compiler
+is a program on the card, in no image, and has not built itself on a board yet.
 The note covers the work between the firmware and the user's goal: compiled programs as a kind of core 1
 task, and in the end a C compiler on the board that compiles itself. It builds on
 [lua-arena.md](lua-arena.md) (its §13 lists what the two share) and takes the place
