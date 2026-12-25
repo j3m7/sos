@@ -250,10 +250,12 @@ gzip [-k] [-f] [-1..-9] <file>...
 - Output to `<name>.part`, renamed when the input ended cleanly. An existing `<name>` is not
   replaced without `-f`. The input is deleted after success unless `-k` (Unix behaviour).
 - The gzip header's file name and date are ignored: the output name comes from the input name.
-- Per step: inflate until 4 KB of output or the input buffer (4 KB) is used, write, repeat until
-  `STEP_US`. A small input can produce huge output (a "zip bomb"); a step's bounded output and
-  the card's free space are the only limits. A full card stops with `card full` and deletes the
-  `.part`.
+- Per step: inflate until 4 KB of output or the input buffer (4 KB) is used, repeat until
+  `STEP_US`. To a file the output is written when its 4 KB buffer is full, and what is left at the
+  input's end, so every write but the last is a whole 4 KB (a write that doesn't begin at a
+  block's edge costs the card more); `zcat`, `-c` and a pipe get it as it comes. A small input can
+  produce huge output (a "zip bomb"); a step's bounded output and the card's free space are the
+  only limits. A full card stops with `card full` and deletes the `.part`.
 - Heap: zlib's inflate state (~7 KB) + the 32 KB window + 2 × 4 KB buffers ≈ 47 KB. Refused when
   `heap_free()` minus that is below 64 KB, so time sync and an `http` request still fit.
 - **One at a time:** `gunzip`, `zcat`, `gzip`, `tar` and `fetch` count each other across all
@@ -475,6 +477,13 @@ continues.
 - Holds files and syncs the open one once a second, like `cp`.
 - Heap: 512-byte block buffer, 4 KB write buffer, the name buffer; plus §5.2's ~40 KB when
   gzipped. Same heap rule.
+- Gzipped, a file's data is written in whole 4 KB pieces from its start (a write that doesn't
+  begin at a block's edge costs the card more): while a file is open the decoder's output is
+  gathered until its 4 KB buffer is full before the parser sees it, and what the buffer holds
+  of a file when its data begins is moved to the buffer's start first (not when all of the
+  file is there). From a pipe too: the buffer waits for more input, and the input's end gives
+  the parser what is left. With no file open (a listing, between files) the parser gets the
+  bytes as they come.
 
 ### 6.5 Dates and modes
 
@@ -630,7 +639,9 @@ continues.
   `<archive>: <n> files, <n> directories, <n> skipped: <size> read in <time> (<n> KB/s, <n>
   files/s), <bytes> bytes made`,
   the bytes the archive's on the card (#679; the progress line and log line as for `xf`).
-- `cz`: through `gzw.c` (§5.4 settings); heap: the job (~14 KB) + `GZW_HEAP` + 64 KB free.
+- `cz`: through `gzw.c` (§5.4 settings); heap: the job (~14 KB) + `GZW_HEAP` + 64 KB free. To a
+  file the encoder's output is written when its 4 KB buffer is full, and what is left at the
+  archive's end; to the output as it comes.
 - Host tests: archives made here are listed and extracted by GNU tar and bsdtar, and theirs by
   ours (§7); ours extract ours with the same contents and dates.
 
@@ -725,7 +736,9 @@ scope.
 - **Zip64** is refused only when a count, size or offset needs it.
 - **Data:** stored, or raw inflate (`gz_init_raw()`), never past the directory's size; its size and
   CRC-32 checked. Bad data costs that entry, not the run: the others don't depend on it (a gzipped
-  tar has to stop). The line then counts as failed.
+  tar has to stop). The line then counts as failed. Inflated data is written in whole 4 KB
+  pieces: gathered until its buffer is full, and what is left at the file's end written once
+  the size and CRC-32 are right.
 - **Entries** go through `files/extract.c`, as `tar x`'s (§6.3 to §6.5). Encrypted ones, other
   methods, links and devices are skipped. A name keeps its bytes, whatever its character set
   (#1426); `\` counts as `/` only in an entry made on DOS or Windows that has no `/`.
