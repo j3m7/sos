@@ -372,6 +372,11 @@ docs/lua.md describes them; in Python:
 - `mem()["script"]` has `used` and `limit`, without Lua's `peak`, which MicroPython doesn't keep. `used`
   counts what the collector hasn't freed yet.
 
+Measured on dev-3 on 2026-12-24 (218 MHz, PSRAM): an HTTPS page takes core 1 0.07 to 0.09 s, 0.05 s from Lua;
+`sensors()` and `health()` 0.06 s, 0.04 s from Lua. Both of these include the interpreter's start. The board's log
+reaches "wifi: connecting" 2.83 s after a restart with Python in the image and 2.87 s without it (two restarts
+each): Python doesn't slow the start.
+
 ## 8. Later: existing Pico scripts
 
 The user's words: "Lets start with sos.* now and work on compatibility later." What this note does
