@@ -27,6 +27,15 @@ typedef struct {
     // Write faults: the writes numbered fail_write_from to fail_write_from + fail_write_count - 1
     // (counted as `writes`, from 1) fail with EIO and change nothing. 0: none.
     uint64_t fail_write_from, fail_write_count;
+    // After ramdisk_keep(): the image as it was then, the 4 KB pieces written since (a bit each),
+    // and the file e2fsck reads (the kept image, with the written pieces as of its last run).
+    uint8_t *kept, *written;
+    int kept_fd;
+    // After ramdisk_mark(): the image as it was then, the pieces in which it differs from the
+    // kept one, and whether it is still good (a put-back ends it).
+    uint8_t *mark, *marked;
+    bool mark_good;
+    uint8_t *mark_whole;        // SOS_RAMDISK_VERIFY: a whole copy of the image at the mark
 } ramdisk_t;
 
 // A zeroed image of `bytes` (a multiple of 512). The test registers rd->bd with lwext4.
@@ -34,6 +43,25 @@ bool ramdisk_open(ramdisk_t *rd, uint64_t bytes);
 // The same over an image the caller owns (not freed by ramdisk_close()).
 void ramdisk_wrap(ramdisk_t *rd, uint8_t *image, uint64_t bytes);
 void ramdisk_close(ramdisk_t *rd);
+// For a test that puts the same image back many times (fs_mem_ext4.c's reset). ramdisk_keep()
+// takes the image as it is now; ramdisk_put_back() makes the image that one again. Between the
+// two, every write through the device is noted by its 4 KB pieces, so that putting back, and
+// saving the image for e2fsck, cost what was written and not the image's size. The image changes
+// only through the device, or to bytes it held since ramdisk_keep() in a piece the device wrote
+// since (a recorded write played again): anything else needs a ramdisk_put_back() first.
+// With SOS_RAMDISK_VERIFY set in the environment, the short cuts are held to whole copies, and a
+// difference stops the run: before each put-back, mark, return to the mark and e2fsck run, no
+// piece differs from the kept image unless a write was noted for it; at each e2fsck run, its
+// file is the whole image; after each return to the mark, the image is a whole copy taken at
+// the mark. false: no memory or no file (the image must be whole 32 KB).
+bool ramdisk_keep(ramdisk_t *rd);
+void ramdisk_put_back(ramdisk_t *rd);
+// A second point to go back to, after ramdisk_keep() (the start of a record of writes, for the
+// power cuts): ramdisk_mark() takes the image as it is now, ramdisk_to_mark() makes the image
+// that one again, any number of times until the next put-back, which ends the mark. Both cost
+// what was written since ramdisk_keep(). false: no memory.
+bool ramdisk_mark(ramdisk_t *rd);
+void ramdisk_to_mark(ramdisk_t *rd);
 
 // `e2fsck -fn` over a copy of the image: its exit status (0 clean, 4 errors left uncorrected,
 // 8 operational error), or -1 when it couldn't be run. With `out` set, its output goes there.

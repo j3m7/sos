@@ -47,8 +47,7 @@
 
 #define IMAGE_BYTES (96u << 20)
 
-static ramdisk_t rd;
-static uint8_t *formatted;
+static ramdisk_t rd;                   // after start(): the formatted image is the one kept
 static uint64_t used_bytes;            // the files' bytes, as fs_mem counts them
 static int64_t clock_now;
 static bool started;
@@ -563,10 +562,10 @@ static void start(void) {
                 why.words ? why.words : "", why.code);
         exit(1);
     }
-    formatted = malloc(IMAGE_BYTES);
-    if (!formatted)
+    if (!ramdisk_keep(&rd)) {
+        fprintf(stderr, "fs_mem_ext4: the formatted image can't be kept\n");
         exit(1);
-    memcpy(formatted, rd.image, IMAGE_BYTES);
+    }
     started = true;
     atexit(at_exit);
 }
@@ -582,8 +581,7 @@ typedef struct {
 static cut_write_t *record;
 static size_t record_n, record_cap;
 static bool recording;
-static uint8_t *record_start;                   // the image when the record began
-static bool record_held;                        // record_start is this record's (not dropped)
+static bool record_held;                        // the RAM disk's mark is this record's start
 
 static void on_write(void *ctx, uint64_t sector, uint32_t count, const void *buf) {
     (void)ctx;
@@ -620,9 +618,8 @@ void fs_mem_ext4_record(void) {
         fprintf(stderr, "fs_mem_ext4: the sync before the record failed\n");
         exit(1);
     }
-    if (!record_start && !(record_start = malloc(IMAGE_BYTES)))
+    if (!ramdisk_mark(&rd))
         exit(1);
-    memcpy(record_start, rd.image, IMAGE_BYTES);
     rd.on_write = on_write;
     recording = true;
     record_held = true;
@@ -676,7 +673,9 @@ void fs_mem_ext4_cut(unsigned k) {
     recording = false;
     // What the unmount writes lands on an image about to be replaced: nothing of it is kept.
     fs_ext4_backend.unmount();
-    memcpy(rd.image, record_start, IMAGE_BYTES);
+    // The image as the record began, then the first k writes again: each lands in a piece the
+    // device wrote since the reset, with bytes it held since, as ramdisk_keep() allows.
+    ramdisk_to_mark(&rd);
     for (unsigned i = 0; i < k; i++)
         memcpy(rd.image + record[i].sector * 512, record[i].data, record[i].count * 512u);
     mount_or_die();
@@ -744,7 +743,7 @@ void fs_mem_reset(void) {
         start();
     else if (check_image() != 0)
         damaged();
-    memcpy(rd.image, formatted, IMAGE_BYTES);
+    ramdisk_put_back(&rd);
     clock_now = 0;
     mount_or_die();
     used_bytes = 0;
@@ -865,7 +864,7 @@ void fs_mem_card_change(bool keep_files) {
     bool was = mounted_now;
     fs_ext4_backend.unmount();
     if (!keep_files) {
-        memcpy(rd.image, formatted, IMAGE_BYTES);
+        ramdisk_put_back(&rd);
         used_bytes = 0;
         faked_n = 0;
     }
