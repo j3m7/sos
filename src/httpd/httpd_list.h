@@ -15,7 +15,8 @@
 #include "httpd/httpd_page.h"
 #include "httpd/httpd_path.h"
 
-#define HTTPD_LIST_STEP 4               // names read a call: each may be a read of the card
+#define HTTPD_LIST_STEP 4               // names read a call, but none once this has gone by:
+#define HTTPD_LIST_US 5000u             //   each may be a read of the card, or several
 #define HTTPD_LIST_MAX 1000             // and in all, those that aren't shown among them
 #define HTTPD_LIST_SEND 1460            // bytes worth sending: a segment
 
@@ -36,8 +37,9 @@ typedef struct httpd_list {
 fs_err_t httpd_list_open(httpd_list_t **l, const httpd_path_t *p, const fs_cred_t *who,
                          uint16_t owner, const char *path);
 
-// The next names, while less than HTTPD_LIST_SEND bytes wait. A failure ends the listing for good.
-fs_err_t httpd_list_read(httpd_list_t *l);
+// The next names, while less than HTTPD_LIST_SEND bytes wait; at least one. `clock` says the time in
+// microseconds. A failure ends the listing for good.
+fs_err_t httpd_list_read(httpd_list_t *l, uint64_t (*clock)(void));
 
 // The first n bytes of buf were sent.
 void httpd_list_sent(httpd_list_t *l, size_t n);

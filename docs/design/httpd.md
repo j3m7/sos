@@ -271,10 +271,8 @@ and a script in the page, the same few lines in every page and with no name in i
 the browser: directories first, then by name. Without scripts the list is complete and unsorted.
 
 **How it is made.** The directory is opened once and stays open; each pass of the main loop reads at
-most 4 entries into a buffer, and writes when the buffer has a full segment or the list is at its end.
-At 1.1 to 1.6 ms an entry with the cache warm that is about 6 ms a pass on the Plus 2 W, and up to
-about 22 ms on the Pico 2 W, whose entries took up to 5.6 ms (#1335; *estimate*). The board run
-measures a pass; the 4 is what to change.
+most 4 entries into a buffer, and none once 5 ms have gone by, and writes when the buffer has a full
+segment or the list is at its end.
 
 **Memory.** The buffer is a segment and the longest line (a 255-byte name, 3 bytes for each in the link
 and up to 6 shown): 4.2 KB, with the directory's handle and the entry last read (288 bytes) about

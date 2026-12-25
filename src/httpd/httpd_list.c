@@ -56,8 +56,11 @@ static bool published(const httpd_list_t *l) {
     return st->kind == FS_KIND_FILE && (st->mode & 04u) && (!l->owner || (st->mode & 0400u));
 }
 
-fs_err_t httpd_list_read(httpd_list_t *l) {
+fs_err_t httpd_list_read(httpd_list_t *l, uint64_t (*clock)(void)) {
+    const uint64_t from = clock();
     for (unsigned i = 0; i < HTTPD_LIST_STEP && l->len < HTTPD_LIST_SEND && !l->ended; i++) {
+        if (i && clock() - from >= HTTPD_LIST_US)
+            break;
         fs_err_t err = fs_readdir(&l->dir, &l->st);
         if (err != FS_OK)
             return err;

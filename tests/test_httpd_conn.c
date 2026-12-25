@@ -82,6 +82,12 @@ static httpd_env_t env;
 static uint64_t now;
 static httpd_conf_t rules;
 
+// The clock within a pass: it stands still, but for what the card is said to take for a name.
+static uint64_t name_us;
+static uint64_t test_clock(void) {
+    return now + fs_mem_calls(FS_MEM_READDIR) * name_us;
+}
+
 static void start(const char *in) {
     card_new();
     memset(&io, 0, sizeof(io));
@@ -93,7 +99,7 @@ static void start(const char *in) {
     io.ack_all = true;
     now = 5 * SEC;
     env = (httpd_env_t){.hostname = "sos", .conf = &rules, .chunk = chunk, .chunk_size = sizeof(chunk),
-                        .stats = &stats};
+                        .stats = &stats, .clock = test_clock};
     httpd_conn_start(&c, &IO, NULL, &req, &file, now);
 }
 
@@ -556,6 +562,33 @@ TEST(a_long_listing) {
     CHECK(env.again && fs_mem_calls(FS_MEM_READDIR) == was);
     run_long();
     CHECK_EQ(rows(), 21);
+    rules = httpd_conf_defaults;
+}
+
+// Names that each take a read of the card or more: the pass ends once 5 ms have gone by.
+TEST(a_slow_card) {
+    static const struct {
+        uint64_t us;
+        unsigned most;
+    } t[] = {{1000, 4}, {HTTPD_LIST_US / 2, 2}, {3000, 2}, {HTTPD_LIST_US, 1}, {20000, 1}};
+    with_rules("listings on\n");
+    for (size_t i = 0; i < sizeof(t) / sizeof(*t); i++) {
+        listing_get("GET", "/~alice/plots/");
+        many(40);
+        name_us = t[i].us;
+        unsigned most = 0;
+        for (int k = 0; k < 300 && !io.finished; k++) {
+            unsigned was = fs_mem_calls(FS_MEM_READDIR);
+            CHECK(pass(MS));
+            unsigned n = fs_mem_calls(FS_MEM_READDIR) - was;
+            most = n > most ? n : most;
+        }
+        CHECK_EQ(most, t[i].most);
+        io.out[io.out_len] = '\0';
+        CHECK_EQ(rows(), 21);
+        ends_well();
+    }
+    name_us = 0;
     rules = httpd_conf_defaults;
 }
 
@@ -1076,6 +1109,7 @@ TEST_MAIN(
     RUN(where_no_list_goes);
     RUN(another_directory_meanwhile);
     RUN(a_long_listing);
+    RUN(a_slow_card);
     RUN(changed_while_listed);
     RUN(listing_without_means);
     RUN(slow_readers_of_a_list);

@@ -324,7 +324,7 @@ static bool send_list(httpd_conn_t *c, httpd_env_t *env, uint64_t now, bool *gon
     if (l->len < HTTPD_LIST_SEND && !l->ended) {
         if (!take_card(env))
             return false;
-        *gone = httpd_list_read(l) != FS_OK;    // a reset, so that the browser sees it is cut
+        *gone = httpd_list_read(l, env->clock) != FS_OK;    // a reset, so that the browser sees it is cut
         env->again = true;
         return !*gone;
     }

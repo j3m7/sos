@@ -60,6 +60,7 @@ typedef struct {
     uint8_t *chunk;                     // the server's one buffer: nothing lives in it between steps
     size_t chunk_size;
     httpd_stats_t *stats;
+    uint64_t (*clock)(void);            // the time now, in microseconds
     bool crowded;                       // other connections wait for a place
     bool card;                          // the card may be used: taken by the first step that does
     bool again;                         // set: more could be done at once
