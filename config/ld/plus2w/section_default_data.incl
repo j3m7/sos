@@ -1,0 +1,107 @@
+/* SOS override, for the Plus 2 W, of pico_standard_link/script_include/section_default_data.incl
+ * (pico-sdk 2.3.1): the SDK's text, with one span marked at the start of .data.
+ *
+ * What a task on core 1 may read and run in RAM when it runs without privilege
+ * (docs/design/script-box.md §3, region 1): the code that runs from RAM, then the statics marked
+ * CORE1_READS (src/core/core1_statics.h), which core 0 writes and a task only reads. One piece,
+ * aligned to 32 bytes at both ends, the MPU's step. Everything after it in RAM, up to the statics
+ * core 1 writes (section_extra_post_data.incl), is in no region of such a task's.
+ *
+ * The statics are zero at the start like any other, but lie in .data: their zeros are in the image.
+ * A static of a library's that a task's code reads is named here by its object, before .bss can
+ * take it. When the SDK changes its file, this one follows: the lines between the two marks, the
+ * first comment and the ASSERT are ours.
+ */
+
+SECTIONS
+{
+    .data : {
+        __data_start__ = .;
+        *(vtable)
+
+        /* SOS: the span begins */
+        . = ALIGN(32);
+        __core1_reads_start = .;
+        *(.time_critical*)
+
+        /* remaining .text and .rodata; i.e. stuff we exclude in ..._excludes files because we want it in RAM */
+        *(.text*)
+        . = ALIGN(4);
+        *(.core1_reads*)
+        *ldump.c.o(.bss.paddingContent*)        /* Lua's string.dump reads it, and nothing writes it */
+        . = ALIGN(32);
+        __core1_reads_end = .;
+        /* SOS: the span ends */
+        *(.rodata*)
+        . = ALIGN(4);
+
+        PROVIDE_HIDDEN (__emutls_array_start = .);
+        *(.*.__emutls_v.*)
+        PROVIDE_HIDDEN (__emutls_array_end = .);
+        . = ALIGN(4);
+
+        *(.data*)
+        *(.sdata*)
+
+	    /* Linking against non PIC archives, or using TLS without -ftls-model=local-exec (which we shouldn't),
+	       generate dynamic data relocations via got sections, so include them explicitly to avoid surprises.
+	       Ideally these are always 0 sized */
+        *(.got)
+        *(.got.*)
+
+        . = ALIGN(4);
+        *(.after_data.*)
+        . = ALIGN(4);
+        /* preinit data */
+        PROVIDE_HIDDEN (__mutex_array_start = .);
+        KEEP(*(SORT(.mutex_array.*)))
+        KEEP(*(.mutex_array))
+        PROVIDE_HIDDEN (__mutex_array_end = .);
+
+        *(.jcr)
+        . = ALIGN(4);
+    } > RAM AT> RAM_STORE
+
+    .tdata : {
+        . = ALIGN(4);
+		*(.tdata .tdata.* .gnu.linkonce.td.*)
+        /* All data end */
+        __tdata_end = .;
+    } > RAM AT> RAM_STORE
+    PROVIDE(__data_end__ = .);
+
+    /* __etext is (for backwards compatibility) the name of the .data init source pointer (...) */
+    __etext = LOADADDR(.data);
+
+    . = ALIGN(4);
+    /* note that .tbss is expected to directly follow .tdata */
+    .tbss (NOLOAD) : {
+        __bss_start__ = .;
+        __tls_base = .;
+        *(.tbss .tbss.* .gnu.linkonce.tb.*)
+        *(.tcommon)
+
+        . = ALIGN(4);
+        __tls_end = .;
+    } > RAM
+
+    /* workaround RISC-V GNU linker bug with spacer section (otherwise it places .bss over .tbss) */
+    .tbss_space (NOLOAD) : {
+        . = __bss_start__ + SIZEOF(.tbss);
+    } > RAM
+
+    .bss (NOLOAD) : {
+        . = ALIGN(4);
+        __tbss_end = .;
+
+        *(SORT_BY_ALIGNMENT(SORT_BY_NAME(.bss*)))
+        *(COMMON)
+        PROVIDE(__global_pointer$ = . + 2K);
+        *(.sbss*)
+        . = ALIGN(4);
+        __bss_end__ = .;
+    } > RAM
+
+    ASSERT((__core1_reads_start & 31) == 0 && (__core1_reads_end & 31) == 0,
+           "what a core 1 task reads in RAM must start and end on a 32-byte boundary (the MPU's step)")
+}
