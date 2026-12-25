@@ -610,6 +610,10 @@ static void draw(xfer_t *x) {
     progline_draw(&x->line, x->sh, text, NULL);
 }
 
+static void xfer_ended(shell_t *sh, void *arg) {
+    progline_clear(&((xfer_t *)arg)->line, sh);
+}
+
 static bool over(xfer_t *x, const char *why) {
     progline_clear(&x->line, x->sh);
     if (why)
@@ -722,7 +726,7 @@ static xfer_t *make(shell_t *sh, const char *cmd, size_t words) {
 
 static void run(shell_t *sh, xfer_t *x, const sshc_target_t *to, uint16_t port) {
     sshc_start_t s = {.cmd = x->cmd, .to = *to, .what = SSHC_SFTP, .work = xfer_work,
-                      .done = xfer_done, .arg = x};
+                      .ended = xfer_ended, .done = xfer_done, .arg = x};
     s.to.port = port;
     sshc_run(sh, &s);
 }

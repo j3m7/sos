@@ -708,3 +708,8 @@ SOS's fix, a candidate for upstream.
 mount to the next. When a larger card had got so many files that it was past the last group of a
 smaller card mounted after it, the search there ended at once, and every new file or directory was
 `ENOSPC` until a restart. It is 0 at each mount.
+
+### `src/ext4.c`, `include/ext4.h`: a file opened by its inode (`ext4_fopen_inode()`)
+
+SOS's addition, #1331. The backend has walked the path itself, with the rights of who asks, when it
+opens a file that is there. `ext4_fopen2()` would walk it a second time.

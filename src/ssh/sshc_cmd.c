@@ -95,6 +95,7 @@ static void ssh_usage(shell_t *sh, const char *why) {
     if (why)
         shell_eprintf(sh, "ssh: %s\n", why);
     shell_eprintf(sh, "usage: ssh [-p <port>] [-l <user>] [<user>@]<host> [<command>...]  (man ssh)\n"
+                      "       ssh -O exit    end the board's outgoing connection\n"
                       "       ssh    the SSH server's status\n");
     shell_job_failed(sh);
 }
@@ -102,6 +103,14 @@ static void ssh_usage(shell_t *sh, const char *why) {
 static void ssh_run(shell_t *sh, int argc, char **argv) {
     if (argc < 2) {
         ssh_command(sh, NULL);
+        sshc_run_show(sh);
+        return;
+    }
+    if (!strncmp(argv[1], "-O", 2)) {   // OpenSSH's, for a connection that is open already
+        if (argc == 3 && !strcmp(argv[1], "-O") && !strcmp(argv[2], "exit"))
+            sshc_run_end(sh);
+        else
+            ssh_usage(sh, "-O takes the word 'exit', and nothing after it");
         return;
     }
     static const char *const no_value = "that option needs a value";

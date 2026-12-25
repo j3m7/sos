@@ -4,6 +4,7 @@ NAME
 SYNOPSIS
     ssh
     ssh [-p <port>] [-l <user>] [<user>@]<host> [<command>...]
+    ssh -O exit    (whoever made the connection, root)
 
 CONNECTING TO ANOTHER MACHINE
     With only a host, ssh logs in there and gives you its shell in this
@@ -59,9 +60,20 @@ CONNECTING TO ANOTHER MACHINE
 
     The board makes one such connection at a time, and needs about 100 KB of
     free memory for it. If it is busy, the message names who has it. They end
-    it with Ctrl-C, or '~.' in a session; if their own connection to the
-    board dropped, after 'attach'. A server that is gone is noticed within a
-    few minutes.
+    it with Ctrl-C, or '~.' in a session. A server that is gone is noticed
+    within a few minutes.
+
+    'ssh -O exit' ends the board's connection from any shell, whether it is
+    an ssh, a scp or an sftp. Only the user who made it and root may. Its
+    user is told who ended it: in a detached shell after 'attach', in a job
+    stopped with Ctrl-Z once it goes on. If its output is in a pager that is
+    quit first, only the log tells. The log always names both. A copy that is
+    cut off ends as if the connection had been lost. 'ssh' alone shows the
+    connection, if there is one:
+
+        outgoing:  scp by alice, on session 2, for 12m05s, to bob@nas
+
+    Where it goes to is shown to its user and to root only.
 
     A connection nobody uses ends after 30 minutes, with a note and a line in
     the log: at a question or sftp's prompt when nothing is typed, and a

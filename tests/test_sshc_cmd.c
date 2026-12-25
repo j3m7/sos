@@ -110,7 +110,15 @@ uint64_t shell_now_us(void) { return time_us_64(); }
 uint64_t shell_question_started_us(const shell_t *sh, shell_answer_fn fn) {
     return sh->ask.fn == fn ? sh->ask.started_us : shell_now_us();
 }
+static shell_question_t aside;               // alice's, in a job stopped by Ctrl-Z
 bool shell_question_cancel(shell_t *sh, shell_answer_fn fn, const char *note) {
+    if (aside.fn == fn) {
+        shell_question_t q = aside;
+        aside.fn = NULL;
+        shell_eprintf(sh, "%s\n", note);
+        fn(sh, NULL, q.arg);
+        return true;
+    }
     if (sh->ask.fn != fn)
         return false;
     shell_eprintf(sh, "%s\n", note);
@@ -667,6 +675,141 @@ TEST(one_connection_at_a_time) {
     CHECK_EQ(rig_open, 0);
 }
 
+// The command line of one shell while another's connection is open: nothing is stepped.
+static void other(shell_t *sh, const char *a, const char *b) {
+    char name[] = "ssh", x[16] = "", y[16] = "";
+    char *argv[] = {name, x, y, NULL};
+    if (a)
+        snprintf(x, sizeof(x), "%s", a);
+    else
+        argv[1] = NULL;
+    if (b)
+        snprintf(y, sizeof(y), "%s", b);
+    else
+        argv[2] = NULL;
+    text_len = out_len = 0;
+    text[0] = out[0] = record[0] = '\0';
+    failed = false;
+    sshc_commands[0].runv(sh, a ? b ? 3 : 2 : 1, argv);
+}
+
+static void start_only(shell_t *sh) {           // `ssh nas.example.org true`, its first step to come
+    char name[] = "ssh", host[] = "nas.example.org", cmd[] = "true";
+    char *argv[] = {name, host, cmd, NULL};
+    sshc_commands[0].runv(sh, 3, argv);
+    CHECK(job && rig_open == 1);
+}
+
+TEST(its_user_and_root_can_end_it) {
+    start();
+    other(&root, "-O", "exit");
+    CHECK(failed);
+    SAYS("ssh: no outgoing connection\n");
+    other(&root, NULL, NULL);
+    CHECK(!strstr(text, "outgoing"));
+
+    // At a question. Others see that there is one, not where to, and can't end it.
+    SERVER();
+    alice.slot = 2;
+    type(&alice, "ssh nas.example.org true");
+    CHECK(asked(&alice));
+    other(&bob, NULL, NULL);
+    SAYS("outgoing:  ssh by alice, on session 2, for 0m0");
+    CHECK(!strstr(text, "nas") && !strstr(text, "-O"));
+    other(&bob, "-O", "exit");
+    CHECK(failed && !strstr(text, "nas"));
+    SAYS("ssh: only alice or root can end this connection\n");
+    sshc_run_poll();
+    CHECK(asked(&alice) && rig_open == 1);
+    other(&bob, "x.example.org", "true");
+    CHECK(failed && !strstr(text, "-O"));
+    SAYS("alice/1 has it ('ssh')\n");
+    other(&root, "x.example.org", "true");
+    SAYS("alice/1 has it ('ssh'); 'ssh -O exit' ends it\n");
+    other(&root, NULL, NULL);
+    SAYS(", to alice@nas.example.org\n");
+    SAYS("'ssh -O exit' ends it");
+    other(&root, "-O", "exit");
+    CHECK(!failed);
+    SAYS("ssh: ended alice's ssh (session 2)\n");
+    sshc_run_poll();
+    CHECK(!asked(&alice) && failed);
+    CHECK_EQ(rig_open, 0);
+    SAYS("ssh: closed: root ended this connection\n");
+    LOGGED("closed: ended by root (console)\n");
+    other(&root, "-O", "exit");
+    SAYS("no outgoing connection");
+
+    // Its question waits in a stopped job: what its shell runs meanwhile hasn't failed.
+    SERVER();
+    type(&alice, "ssh nas.example.org true");
+    CHECK(asked(&alice));
+    aside = alice.ask;
+    alice.ask.fn = NULL;
+    other(&root, "-O", "exit");
+    sshc_run_poll();
+    CHECK(!failed && !aside.fn);
+    CHECK_EQ(rig_open, 0);
+    SAYS("ssh: closed: root ended this connection\n");
+
+    // While its job runs, before the login. By its user, from another shell.
+    shell_t alice2 = alice;
+    alice2.slot = 1;
+    alice.term.at_line_start = true;
+    SERVER();
+    start_only(&alice);
+    other(&alice2, "-O", "exit");
+    SAYS("ssh: ended your ssh (session 2)\n");
+    sshc_run_poll();
+    CHECK_EQ(rig_open, 0);                  // at once, not with its job's next step
+    LOGGED("closed: ended by alice (session 1)\n");
+    CHECK(!strstr(text, "closed"));
+    CHECK(!job(&alice, job_arg, false));
+    job = NULL;
+    CHECK(failed);
+    SAYS("ssh: closed: you ended this connection from another shell\n");
+
+    // Its job takes no step (Ctrl-Z, a pager that waits for a key, a client that doesn't read): the
+    // connection goes all the same, and bob has the next while alice's job still stands there. The
+    // first who ended it counts.
+    SERVER();
+    start_only(&alice);
+    other(&root, "-O", "exit");
+    other(&alice2, "-O", "exit");
+    CHECK(!failed);
+    sshc_run_poll();
+    sshc_run_poll();
+    CHECK_EQ(rig_open, 0);
+    LOGGED("closed: ended by root (console)\n");
+    other(&root, NULL, NULL);
+    CHECK(!strstr(text, "outgoing"));
+    shell_job_fn dead = job;
+    void *dead_arg = job_arg;
+    job = NULL;
+    SERVER();
+    start_only(&bob);
+    alice.term.at_line_start = false;
+    CHECK(!dead(&alice, dead_arg, true));   // killed at last: it says who it was, and touches nobody's
+    SAYS("\nssh: closed: root ended this connection\n");
+    CHECK_EQ(rig_open, 1);
+    CHECK(!job(&bob, job_arg, true));
+    job = NULL;
+    CHECK_EQ(rig_open, 0);
+    alice.slot = 0;
+
+    // Root's own is named as root's alone; a shell without a user ends nobody's.
+    shell_t nobody = {.io = &cron_io, .uid = SHELL_UID_NOBODY};
+    SERVER();
+    start_only(&root);
+    other(&nobody, "-O", "exit");
+    CHECK(failed);
+    SAYS("ssh: only root can end this connection\n");
+    CHECK(!job(&root, job_arg, true));
+    job = NULL;
+    SAYS("ssh: stopped: ");
+    CHECK_EQ(rig_open, 0);
+}
+
 // Asleep for so many minutes, with the main loop's look at the connection after it.
 static void minutes(unsigned n) {
     rig_skip_us += n * 60000000ull;
@@ -717,7 +860,8 @@ TEST(a_question_nobody_answers_ends_it) {
 TEST(what_is_typed_wrong_is_said) {
     start();
     static const char *const bad[] = {
-        "ssh -p 0 nas true", "ssh -p", "ssh -x nas true", "ssh -l a\x01 nas true",
+        "ssh -p 0 nas true", "ssh -p", "ssh -x nas true", "ssh -O", "ssh -O stop", "ssh -Oexit",
+        "ssh -O exit nas", "ssh -l a\x01 nas true",
         "ssh a@b@/c true", "ssh -p 70000 nas true", "ssh-keygen -x", "ssh-keygen -F",
         "ssh-keygen -F nas:0", "ssh-keygen -F me@nas", "ssh-keygen -y", "ssh-keygen -l",
     };
@@ -729,8 +873,9 @@ TEST(what_is_typed_wrong_is_said) {
             answer(&alice, NULL);
         }
     }
+    int before = statuses;
     type(&alice, "ssh");
-    CHECK_EQ(statuses, 1);
+    CHECK_EQ(statuses, before + 1);
     CHECK(!failed);
 }
 
@@ -953,6 +1098,38 @@ static void cut_it(void) {
         CHECK_EQ(truncate(cut_path, 100000), 0);
         cut_path[0] = '\0';
     }
+}
+
+static bool ended_it;
+static void end_it(void) {                      // root, in the middle of the download
+    size_t n = 0;
+    uint8_t some[1];
+    if (ended_it || fs_mem_get("/home/alice/new.part", some, 1, &n) != FS_OK || !n)
+        return;
+    other(&root, "-O", "exit");
+    CHECK(!failed && rig_open == 1);
+    SAYS("ssh: ended alice's scp\n");
+    sshc_run_poll();
+    CHECK_EQ(rig_open, 0);
+    ended_it = true;
+}
+
+TEST(a_download_ended_by_root_leaves_nothing) {
+    if (!with_sshd())
+        return;
+    put_here("/home/alice/big", big, sizeof(big));
+    scp("big @:%");
+    ended_it = false;
+    each_step = end_it;
+    scp("@:%/big new");
+    each_step = NULL;
+    CHECK(ended_it && failed && !job);
+    SAYS("scp: closed: root ended this connection\n");
+    CHECK(strstr(record, ": closed: ended by root (console)\n") != NULL);
+    CHECK(!file("/home/alice/new")[0] && !file("/home/alice/new.part")[0]);
+    CHECK_EQ(holds, 0);
+    scp("@:%/big new");                         // and the next one works
+    CHECK(!failed && same_here("/home/alice/new", big, sizeof(big)));
 }
 
 TEST(a_download_cut_short_is_said) {
@@ -1242,6 +1419,21 @@ TEST(a_session_has_a_terminal) {
     CHECK(strstr(record, "@[127.0.0.1]:") && strstr(record, ": closed: detached, and idle for 30 minutes\n"));
     CHECK_EQ(rig_open, 0);
 
+    // Ended by root: the terminal is put back, and what was typed for the other machine is dropped.
+    session(&alice);
+    until(&alice, "$ ");
+    other(&root, "-O", "exit");
+    sshc_run_poll();
+    CHECK_EQ(rig_open, 0);
+    clear_screen();
+    typing = "rm -r x\r";
+    CHECK(!job(&alice, job_arg, false));
+    job = NULL;
+    CHECK(failed && (!typing || !*typing));
+    CHECK(strstr(screen, "\x1b[?25h") != NULL);
+    SAYS("ssh: closed: root ended this connection\n");
+    CHECK_EQ(rig_open, 0);
+
     // The console: its terminal is asked for the size, and is put back when it is stopped.
     snprintf(root.user, sizeof(root.user), "%s", rig_user());
     type(&root, "ssh-keygen");
@@ -1296,6 +1488,7 @@ TEST_MAIN(
     RUN(nobody_to_ask_is_a_refusal);
     RUN(without_a_card_only_root_on_the_console_goes_on);
     RUN(one_connection_at_a_time);
+    RUN(its_user_and_root_can_end_it);
     RUN(a_question_nobody_answers_ends_it);
     RUN(what_is_typed_wrong_is_said);
     RUN(a_key_is_made_once_and_only_shown_in_public);
@@ -1304,6 +1497,7 @@ TEST_MAIN(
     RUN(a_command_runs_on_a_real_server);
     RUN(files_are_copied_both_ways);
     RUN(a_download_that_fails_leaves_nothing);
+    RUN(a_download_ended_by_root_leaves_nothing);
     RUN(a_download_cut_short_is_said);
     RUN(a_servers_complaints_wait_for_nothing);
     RUN(sftp_has_a_prompt);
