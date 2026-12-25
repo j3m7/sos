@@ -231,9 +231,9 @@ void bgcheck_judge_heap(const bgcheck_heap_t *h, health_result_t *out) {
     } else if (a->used + a->free != a->arena) {
         set(out, HEALTH_WARN, "mallinfo: in use + free %u KB, arena %u KB", kb(a->used + a->free),
             kb(a->arena));
-    } else if (h->end < h->start + a->arena) {
+    } else if (h->end < h->start + b->arena) {      // b: the reading `end` is from
         set(out, HEALTH_WARN, "heap ends %u KB in, arena %u KB", kb(h->end - h->start),
-            kb(a->arena));
+            kb(b->arena));
     } else {
         set(out, HEALTH_PASS, "in use %u KB (tags %u KB), arena %u KB of %u KB", kb(a->used),
             kb(a->tags), kb(a->arena), kb(h->limit - h->start));
