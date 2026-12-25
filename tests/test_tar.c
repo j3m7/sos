@@ -3722,7 +3722,7 @@ TEST(xf_stopped_with_the_pool_full_asks_the_card_no_more_than_for_sixteen) {
     setup();
     card_add("/a.tar", false, a, len);
     card_add("/out", true, "", 0);
-    snprintf(path, sizeof(path), "/out/%s", names[N - 1]);
+    snprintf(path, sizeof(path), "/out/%.3s", names[N - 1]);
     cancel_at = path;
     tick = 20000;
     run("tar xf /a.tar -C /out");
@@ -3735,7 +3735,7 @@ TEST(xf_stopped_with_the_pool_full_asks_the_card_no_more_than_for_sixteen) {
     CHECK(stop_lookups <= 2 * (2 * EXTRACT_STOP_DIRS + 3) + 4);
     for (unsigned k = 0; k < N; k++) {
         unsigned mode = k == 100 ? 0500 : k == 200 ? 0000 : k == N - 2 ? 0300 : 0700;
-        snprintf(path, sizeof(path), "/out/%s", names[k]);
+        snprintf(path, sizeof(path), "/out/%.3s", names[k]);
         CHECK_EQ(card_mtime(path), k < EXTRACT_STOP_DIRS ? T_ARC + 2 * k : T_NOW);
         CHECK_EQ(mode_of(path).mode, k < EXTRACT_STOP_DIRS ? 0755u : mode);
     }
@@ -3778,7 +3778,7 @@ TEST(xf_stopped_says_in_the_log_only_what_it_left) {
         unsigned dated = 0;
         for (unsigned k = 0; k < N; k++) {
             char path[16];
-            snprintf(path, sizeof(path), "/out/%s", stop_name("k", k));
+            snprintf(path, sizeof(path), "/out/%.8s", stop_name("k", k));
             bool whole = card_mtime(path) == T_ARC + 2 * k;
             CHECK(whole ? dated == k : card_mtime(path) == T_NOW);  // the first ones
             CHECK_EQ(mode_of(path).mode, whole ? 0750 : 0700);
