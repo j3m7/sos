@@ -807,6 +807,23 @@ static void psram_goes_through_sram(void) {
 }
 TEST(psram_goes_through_sram_on_a_plain_card) { plain_card(); psram_goes_through_sram(); }
 TEST(psram_goes_through_sram_on_an_encrypted_card) { encrypted_card(); psram_goes_through_sram(); }
+
+// Constants, in flash on the board: a block of zeros at the end of an archive, or in a hole.
+TEST(a_constant_goes_through_sram_on_a_plain_card) {
+    static const uint8_t zeros[1024], text[512] = "not all zeros";
+    static uint8_t in[1536];
+    plain_card();
+    run(BY_BOOT);
+    CHECK(result.mounted);
+    memset(in, 0xa5, sizeof(in));
+    CHECK(sdcard_volume_write(SB_SECTOR + 1000, 3, in));
+    CHECK(sdcard_volume_write(SB_SECTOR + 1000, 2, zeros));
+    CHECK(sdcard_volume_write(SB_SECTOR + 1002, 1, text));
+    CHECK(sdcard_volume_sync());
+    CHECK(sdcard_volume_read(SB_SECTOR + 1000, 3, in));
+    CHECK(!memcmp(in, zeros, 1024));
+    CHECK(!memcmp(in + 1024, text, 512));
+}
 TEST(a_short_wait_on_a_card_that_sends_no_data) { short_wait_on(READ_NO_TOKEN); }
 TEST(a_short_wait_on_a_card_busy_for_good) { short_wait_on(READ_BUSY); }
 
@@ -1034,6 +1051,7 @@ int main(int argc, char **argv) {
     RUN(a_bad_place_is_logged_once);
     RUN(psram_goes_through_sram_on_a_plain_card);
     RUN(psram_goes_through_sram_on_an_encrypted_card);
+    RUN(a_constant_goes_through_sram_on_a_plain_card);
     if (test_unknown_names())
         return 2;
     CHECK_EQ(slow_transfers, 0);                // in every case: DMA from and to SRAM only

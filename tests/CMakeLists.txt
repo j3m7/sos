@@ -3756,7 +3756,8 @@ if (TARGET wolfcrypt_host)
         a_slow_card_is_not_cut
         a_bad_place_is_logged_once
         psram_goes_through_sram_on_a_plain_card
-        psram_goes_through_sram_on_an_encrypted_card)
+        psram_goes_through_sram_on_an_encrypted_card
+        a_constant_goes_through_sram_on_a_plain_card)
         add_test(NAME sd_mount_${case} COMMAND test_sd_mount ${case})
     endforeach()
 
