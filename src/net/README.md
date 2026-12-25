@@ -217,7 +217,7 @@ and hands the chip the key in the passphrase's place, as 64 hex digits.
   loop. So a key is only ever saved for a passphrase the access point has taken, and the first
   join of a new network or a new passphrase is as slow as before. While the settings can't be
   saved (new firmware on trial) none is worked out, nor when there is no memory for the work
-  (about 400 bytes for half a second; the log says so): the connection is as it was, and the
+  (560 bytes for half a second; the log says so): the connection is as it was, and the
   next connection tries again.
 - **Where:** in the system settings record, sealed like the passphrase, in a field of its own
   that firmware from before it ignores and keeps (it joins with the passphrase). Never in the
@@ -249,7 +249,7 @@ by `reboot`, with the stored key and with the passphrase in turn (one image with
 19 of the 20 starts with the key were connected between 5.25 and 5.30 s, one at 6.72 s (five
 requests for the address unanswered). The key itself took 0.53 s to work out, in 256 passes of
 the main loop. A join asked for by `wifi connect` on a board that was up took 2.1 s with the
-key and 3.6 s without. (Before the address was asked for again, above, starts with the key
+key and 3.6 s without. (Before the address was asked for again, below, starts with the key
 had their address late more often than not: the request that the access point doesn't answer
 went out while more of its frames were being lost. That is why the two came in this order.)
 

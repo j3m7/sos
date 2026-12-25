@@ -600,7 +600,7 @@ static void psk_advance(void) {
                 (unsigned)(to_ms_since_boot(get_absolute_time()) - psk_began_ms),
                 (unsigned)psk_passes);
     } else {
-        log_msg(SOS_LOG_DAEMON | SOS_LOG_DEBUG, "wifi: no key stored for '%s': %s",
+        log_msg(SOS_LOG_DAEMON | SOS_LOG_INFO, "wifi: no key stored for '%s': %s",
                 nets[cur].ssid, err);
     }
     wifi_psk_wipe(&s, sizeof(s));
