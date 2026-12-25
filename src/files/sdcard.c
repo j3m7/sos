@@ -1596,6 +1596,9 @@ static void cmd_info(shell_t *sh) {
                  (unsigned)(((m.now > m.big_now ? m.now - m.big_now : 0) + 1023) >> 10),
                  (unsigned)((m.small_high + 1023) >> 10),
                  (unsigned)((fs_heap_growth(0) + 1023) >> 10));
+    shell_printf(sh, "cache:  %lu of %lu records in use in their block; %lu made outside it since "
+                     "boot\n", (unsigned long)m.records, (unsigned long)m.record_slots,
+                 (unsigned long)m.records_over);
 }
 
 // Write then read back a test file, timing both. Feeds the watchdog between blocks.
