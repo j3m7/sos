@@ -998,6 +998,35 @@ TEST(a_block_the_cache_gives_back_serves_the_request)
     }
 }
 
+// The same when a call asks for more to be held: what the cache gave back counts, and the heap isn't
+// asked for it again.
+TEST(a_block_the_cache_gives_back_counts_as_held)
+{
+    size_t big = ext4_mem_big;
+    ext4_mem_reserve_used = false;
+    CHECK(ext4_mem_hold(2 * big));
+    void *p[4];
+    int n = 0;
+    ramdisk_heap = ramdisk_heap_used + 1;
+    while (n < 4 && (p[n] = ext4_user_malloc(big)) != NULL)
+        n++;
+    CHECK(n >= 1 && n < 4);
+    ext4_mem_reserve_used = false;
+    clean_block = p[--n];
+    ext4_mem_reclaim = give_clean_block;
+    CHECK(ext4_mem_hold(1));                                // one block, no more than that
+    CHECK(clean_block == NULL);
+    ext4_mem_reclaim = NULL;
+    void *q = ext4_user_malloc(big);
+    CHECK(q != NULL);
+    ramdisk_heap = 0;
+    ext4_user_free(q);
+    while (n)
+        ext4_user_free(p[--n]);
+    ext4_mem_hold_end();
+    ext4_mem_reserve_used = false;
+}
+
 // The board's per-block count against the PSRAM pool (#1372 review), in figures: whole blocks of
 // ext4_mem_big plus the header, after the caller's share and the slack, only if a free run holds
 // one block and the slack.
@@ -1044,5 +1073,6 @@ TEST_MAIN(
     RUN(the_budget_refuses);
     RUN(the_growth_is_the_budgets_room_split_by_kind);
     RUN(a_block_the_cache_gives_back_serves_the_request);
+    RUN(a_block_the_cache_gives_back_counts_as_held);
     RUN(the_pool_takes_whole_blocks);
 )

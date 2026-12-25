@@ -135,7 +135,7 @@ bool ext4_mem_hold(size_t need)
         if (!p && !ext4_mem_reserve_used && !reclaimed) {
             reclaimed = true;           // before the reserve, as raw_alloc()
             if (reclaim())
-                p = ext4_mem_raw_alloc(block, true, false);
+                continue;               // what it gave back may be held already
         }
         int list = p ? HELD_BIG : HELD_BIG_RESERVE;
         if (!p)
