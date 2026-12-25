@@ -178,14 +178,14 @@ static int swap_after;          // the card is changed after this many (0: never
 void shell_run_job(shell_t *sh, shell_job_fn step, void *arg) {
     for (steps = 0;; steps++) {
         fs_stat_t at;
+        if (swap_after && steps == swap_after)      // before a stop at the same step
+            fs_mem_card_change(true);
         if ((cancel_after && steps == cancel_after) ||
             (cancel_at && fs_stat(&FS_SYSTEM, cancel_at, &at) == FS_OK)) {
             if (step(sh, arg, true))
                 abort();
             return;
         }
-        if (swap_after && steps == swap_after)
-            fs_mem_card_change(true);
         if (!step(sh, arg, false))
             return;
         if (steps > STEPS_MOST)

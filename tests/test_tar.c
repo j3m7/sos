@@ -3822,14 +3822,16 @@ TEST(xf_stopped_with_the_pool_full_asks_the_card_no_more_than_for_sixteen) {
 // With no room in the pool a directory's date and mode are set as its entry comes, and entries
 // may still come into it: the owner's rwx stays. One made on the way to a file (0755) gets the
 // entry's bits with those three: 0700 for 0500 and for 0700. So does one that an earlier entry
-// of its own made ("q", 0750 then 0500). One its entry makes then stays private.
+// of its own made ("q", 0750 then 0500; "r", 0500 then 0755). One its entry makes then stays
+// private ("n"; "m", whose 0700 it has already: no call).
 TEST(xf_sets_the_mode_of_a_directory_made_before_when_the_pool_is_full) {
     static uint8_t a[128 << 10];
     static const struct {
         const char *name;
         unsigned mode, has;
     } d[] = {{"w0", 0500, 0700}, {"w1", 0700, 0700}, {"w2", 0750, 0750}, {"w3", 0755, 0755},
-             {"w4", 0540, 0740}, {"q", 0750, 0750}, {"q", 0500, 0700}, {"n", 0500, 0700}};
+             {"w4", 0540, 0740}, {"q", 0750, 0750}, {"q", 0500, 0700}, {"r", 0500, 0700},
+             {"r", 0755, 0755}, {"n", 0500, 0700}, {"m", 0700, 0700}};
     char name[16];
     size_t len = 0;
     for (unsigned k = 0; k < POOL_FILL; k++)
@@ -3845,16 +3847,22 @@ TEST(xf_sets_the_mode_of_a_directory_made_before_when_the_pool_is_full) {
         put_file(a, &len, name, "y", T_ARC, 0600);
     }
     put_file(a, &len, "q/g", "y", T_ARC, 0600);
+    put_file(a, &len, "r/g", "y", T_ARC, 0600);
     put_file(a, &len, "n/g", "y", T_ARC, 0600);
+    put_file(a, &len, "m/g", "y", T_ARC, 0600);
     len = put_end(a, len);
     setup();
     card_add("/a.tar", false, a, len);
     card_add("/out", true, "", 0);
+    unsigned modes = fs_mem_calls(FS_MEM_SET_MODE);
     run("tar xf /a.tar -C /out");
-    CHECK_HAS("12 files, 39 directories, 0 skipped: ");
+    CHECK_HAS("14 files, 41 directories, 0 skipped: ");
+    // One call for each entry of "w0" to "r" but r's first (0500: it stays private), none for
+    // "n" and "m"; and one for each of the pool's own at the end (made private, 0755 asked).
+    CHECK_EQ(fs_mem_calls(FS_MEM_SET_MODE) - modes, 8 + POOL_FILL);
     for (unsigned k = 0; k < sizeof(d) / sizeof(d[0]); k++) {
-        if (k == 5)
-            continue;                       // q's first entry
+        if (k + 1 < sizeof(d) / sizeof(d[0]) && !strcmp(d[k].name, d[k + 1].name))
+            continue;                       // the later entry decides
         snprintf(name, sizeof(name), "/out/%s", d[k].name);
         CHECK_EQ(mode_of(name).mode, d[k].has);
         snprintf(name, sizeof(name), "/out/%s/g", d[k].name);

@@ -559,9 +559,9 @@ continues.
   past the 16 whose mode is set, so an archive of many directories with owner-narrowed modes,
   or of many made on the way whose entries allow less than 0755, still makes a call for each.
 - *A directory made on the way and its entry's mode (#1748).* The mark in the record also
-  decides at a clean end: `dir_finish()` leaves out a mode the directory was made with, which
-  is 0755 for one made on the way and 0700 for the others, so an entry of 0700 for one made
-  on the way is set (it stayed 0755). With no room in the pool, a directory that was there
+  decides at a clean end: a mode the directory was made with is not set again (`kept_load()`),
+  and that is 0755 for one made on the way and 0700 for the others, so an entry of 0700 for
+  one made on the way is set (it stayed 0755). With no room in the pool, a directory that was there
   when its entry came (made on the way, or by an earlier entry of its own that found no room
   either) gets the entry's bits with the owner's three at once, always: 0700 for an entry of
   0500 or 0700 (it stayed 0755), since entries may still come into it. One its entry makes

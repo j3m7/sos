@@ -1054,8 +1054,10 @@ TEST(stopped_dates_sixteen_directories_and_leaves_the_rest_private) {
     CHECK(released());
     // Stopped while it dates them after the last entry, when one is done: 16 more get theirs,
     // and it is a stop, said and failed. When a failed read ended the run before, that stays
-    // the reason.
-    for (int failing = 0; failing < 2; failing++) {
+    // the reason; and when the card changed just before the stop, the reason is the card's
+    // change, and no directory is touched.
+    enum { STOPPED, FAILED_FIRST, CARD_CHANGED, KINDS };
+    for (int kind = 0; kind < KINDS; kind++) {
         int all = 0;
         unsigned reads = 0;
         for (int left = 0; left <= 19; left += 19) {    // 0: not stopped
@@ -1063,7 +1065,9 @@ TEST(stopped_dates_sixteen_directories_and_leaves_the_rest_private) {
             store();
             tick = 20000;
             cancel_after = left ? all - 2 * left : 0;   // two passes for each
-            if (failing)
+            if (kind == CARD_CHANGED)
+                swap_after = cancel_after;
+            if (kind == FAILED_FIRST)
                 fs_mem_fail_from(FS_MEM_READ, reads_clean, FS_IO);  // the last file's data
             failed_calls = 0;
             run("unzip /a.zip -d /out");
@@ -1072,27 +1076,32 @@ TEST(stopped_dates_sixteen_directories_and_leaves_the_rest_private) {
                 all = steps;
             reads = fs_mem_calls(FS_MEM_READ);
         }
-        if (!failing)
+        if (kind == STOPPED)
             reads_clean = reads;
-        CHECK_HAS(failing ? "1 files, 21 directories, 0 skipped" :
-                            "2 files, 21 directories, 0 skipped");
+        CHECK_HAS(kind == FAILED_FIRST ? "1 files, 21 directories, 0 skipped" :
+                                         "2 files, 21 directories, 0 skipped");
         CHECK_EQ(failed_calls, 1);
-        if (failing) {
+        if (kind != STOPPED)
             CHECK_NOT("Ctrl-C");
-            CHECK_HAS("stopped: the card failed a read or write");
-        } else {
-            CHECK_HAS("stopped: Ctrl-C\n");
-        }
+        CHECK_HAS(kind == STOPPED ? "stopped: Ctrl-C\n" :
+                  kind == FAILED_FIRST ? "stopped: the card failed a read or write" :
+                                         "stopped: " FILES_CARD_CHANGED "\n");
+        bool done = kind != CARD_CHANGED;           // the stop's sixteen
         int dated = 0;
         for (int k = 0; k < N; k++) {
             char path[16];
             snprintf(path, sizeof(path), "/out/d%02d", k);
             CHECK(stat_of(path, &st));
             dated += st.mtime == T_DOS;
-            CHECK_EQ(st.mode & 07777, st.mtime == T_DOS ? 0750 : k == 18 ? 0500 : 0700);
+            if (done)
+                CHECK_EQ(st.mode & 07777, st.mtime == T_DOS ? 0750 : k == 18 ? 0500 : 0700);
+            else if (k >= 2)                        // the second had its date, not yet its mode
+                CHECK_EQ(st.mode & 07777, 0700);
         }
-        CHECK_EQ(dated, 16);                        // one before the stop, 15 and w's in it
-        CHECK(stat_of("/out/w", &st) && st.mtime == T_DOS && (st.mode & 07777) == 0750);
+        CHECK_EQ(dated, done ? 16 : 2);             // one before the stop, 15 and w's in it
+        CHECK(stat_of("/out/w", &st));
+        CHECK_EQ(st.mtime, done ? T_DOS : T_NOW);
+        CHECK_EQ(st.mode & 07777, done ? 0750 : 0755);
         CHECK(released());
     }
 }

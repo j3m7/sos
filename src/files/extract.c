@@ -280,14 +280,21 @@ static uint16_t made_mode(const extract_entry_t *e) {
 // copied in and out.
 
 #define DIR_DATED 0x8000u           // in a record's mode: the date is the entry's
-// In a record's mode, and in x->mode of a directory to finish: the directory was made on the way
-// to an entry in it (make_parents()), as any directory is, FS_MODE_DIR; without it, by its own
-// entry, private. It says what the card has, so a later entry for the directory leaves it as it
-// is. dir_finish() and stop_dirs() compare the entry's mode with the one it was made with.
+// In a record's mode: the directory was made on the way to an entry in it (make_parents()), as
+// any directory is, FS_MODE_DIR; without it, by its own entry, private. It says what the card
+// has, so a later entry for the directory leaves it as it is. A mode the directory was made
+// with is not set again (kept_load()), and a stop compares with it (stop_dirs()).
 #define DIR_OPEN  0x4000u
+// In x->mode of a directory to finish (dir_finish()): its mode is to be set.
+#define DIR_SET   0x2000u
 #define DIR_BITS  07777u            // the mode's own bits
 
-_Static_assert(!((DIR_DATED | DIR_OPEN) & DIR_BITS), "the two marks are not bits of a mode");
+_Static_assert(!((DIR_DATED | DIR_OPEN | DIR_SET) & DIR_BITS), "the marks are not bits of a mode");
+
+// The mode a directory has on the card as this run made it, from its record's mode.
+static unsigned made_with(unsigned kept) {
+    return kept & DIR_OPEN ? FS_MODE_DIR : FS_MODE_DIR_PRIVATE;
+}
 
 _Static_assert(EXTRACT_DATE_HEAD == sizeof(int64_t) + 2 * sizeof(uint16_t), "a record's head");
 
@@ -321,8 +328,8 @@ static size_t below(const extract_t *x) {
 }
 
 // The record at `rec` made the directory to finish: its date and mode into x->mtime, x->dated
-// and x->mode (with DIR_OPEN), its whole path into x->work (it fits: what was kept was x->dest
-// less the target).
+// and x->mode (with DIR_SET, unless it was made with that mode), its whole path into x->work (it
+// fits: what was kept was x->dest less the target).
 // In a frame of its own: not under dir_finish()'s calls to the card.
 static __attribute__((noinline)) void kept_load(extract_t *x, const uint8_t *rec) {
     size_t at = below(x), len = kept_len(rec);
@@ -330,7 +337,9 @@ static __attribute__((noinline)) void kept_load(extract_t *x, const uint8_t *rec
     memcpy(&x->mtime, rec, sizeof(x->mtime));
     memcpy(&mode, rec + 8, sizeof(mode));
     x->dated = (mode & DIR_DATED) != 0;
-    x->mode = mode & (uint16_t)~DIR_DATED;
+    x->mode = mode & DIR_BITS;
+    if (x->mode != made_with(mode))
+        x->mode |= DIR_SET;
     memcpy(x->work, x->target, at - 1);
     x->work[at - 1] = '/';
     memcpy(x->work + at, rec + EXTRACT_DATE_HEAD, len);
@@ -340,19 +349,18 @@ static __attribute__((noinline)) void kept_load(extract_t *x, const uint8_t *rec
 // The directory `path`'s date and mode (x->mtime, x->dated, x->mode), now: no room in the pool,
 // or at the end. Its mode last: a directory made private is the extractor's to fill until then,
 // and an archive's 0500 or 0000 directory would otherwise shut its own entries out once modes are
-// checked (permissions.md §15 step 7). A mode the directory was made with is not set again:
-// private, or FS_MODE_DIR for one made on the way to an entry (DIR_OPEN). A failure leaves it
-// as it was: the result is not looked at. One of the two a call; true once both are done.
+// checked (permissions.md §15 step 7). The mode only when it is to be set (DIR_SET): not one the
+// directory was made with. A failure leaves it as it was: the result is not looked at. One of
+// the two a call; true once both are done.
 static bool dir_finish(const fs_cred_t *who, extract_t *x, const char *path) {
-    unsigned bits = x->mode & DIR_BITS;
-    bool mode = bits != (x->mode & DIR_OPEN ? FS_MODE_DIR : FS_MODE_DIR_PRIVATE);
+    bool mode = (x->mode & DIR_SET) != 0;
     if (x->dated && !x->dir_mode) {
         fs_set_times(who, path, x->mtime);
         x->dir_mode = mode;
         return !mode;
     }
     if (mode)
-        fs_set_mode(who, path, bits);
+        fs_set_mode(who, path, x->mode & DIR_BITS);
     x->dir_mode = false;
     return true;
 }
@@ -403,14 +411,13 @@ static void dir_from(shell_t *sh, extract_t *x, const extract_entry_t *e, bool b
     // shut them out. One this entry made is private and stays so unless the mode keeps the three
     // (the log line says so). One made before has FS_MODE_DIR, or what an earlier entry of its
     // own left: it gets the entry's bits with the owner's three, always (never more than the
-    // entry's and the owner's; DIR_OPEN goes with every mode but the one dir_finish() would then
-    // take as set already). Kept where a file's are: of x->dest, until the entry's end.
+    // entry's and the owner's). Kept where a file's are: of x->dest, until the entry's end.
     x->mtime = e->mtime;
     x->dated = e->dated;
     if (before)
-        x->mode = (mode | 0700u) == FS_MODE_DIR ? FS_MODE_DIR : mode | 0700u | DIR_OPEN;
+        x->mode = mode | 0700u | DIR_SET;
     else
-        x->mode = (mode & 0700u) != 0700u ? FS_MODE_DIR_PRIVATE : mode;
+        x->mode = (mode & 0700u) != 0700u || mode == FS_MODE_DIR_PRIVATE ? 0 : mode | DIR_SET;
     x->stage = EXTRACT_DIR;
     x->placing = true;
 }
@@ -460,12 +467,11 @@ static __attribute__((noinline)) void stop_dirs(shell_t *sh, extract_t *x) {
     unsigned left = 0;
     for (; x->dates_at < x->dates_used; left++) {
         const uint8_t *rec = x->dates + x->dates_at;
-        unsigned mode = kept_mode(rec) & DIR_BITS;
-        unsigned made = kept_mode(rec) & DIR_OPEN ? FS_MODE_DIR : FS_MODE_DIR_PRIVATE;
+        unsigned mode = kept_mode(rec) & DIR_BITS, made = made_with(kept_mode(rec));
         bool narrower = (mode & made) != made;
         if (narrower) {
             kept_load(x, rec);
-            fs_set_mode(files_cred(sh), x->work, mode);
+            fs_set_mode(files_cred(sh), x->work, x->mode & DIR_BITS);
             wdog_feed();
         }
         x->dates_at = (uint16_t)(x->dates_at + EXTRACT_DATE_HEAD + kept_len(rec));
