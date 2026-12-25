@@ -278,6 +278,7 @@ static void loaded(void) {
     for (; t->stage != NATIVE_LOADED && n < 1000; n++)
         native_poll();
     CHECK(t->stage == NATIVE_LOADED);
+    CHECK_EQ(t->mail, NATIVE_NO_MAIL);  // nothing is answered that this one didn't ask
 }
 
 // --- tests -------------------------------------------------------------------------------------------
