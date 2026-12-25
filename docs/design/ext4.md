@@ -133,7 +133,8 @@ What it lacks or does differently, and who supplies it:
   - `ext4_dir_rm()` on a tree: refused (§5.2); SOS walks trees itself (`walk.c`).
 - **DMA and PSRAM** (psram.md §3.2). A write's DMA must never read PSRAM. Reads into PSRAM
   passed on a plain card and are not decided. Decision §12, 4: lwext4's buffers in PSRAM go
-  through SRAM in both directions.
+  through SRAM in both directions. A write's constant in flash (a block of zeros) is copied to SRAM
+  a sector at a time, whichever way it comes (`write_blocks_fed()`).
 - **One core today, two later.** Every file call is made by the main loop on core 0; Lua's on
   core 1 are passed to it, one request per pass (`src/lua/README.md`). The user plans more
   runtimes on core 1 as flash and RAM allow (a WebAssembly module, other languages such as

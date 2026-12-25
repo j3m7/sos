@@ -272,7 +272,7 @@ its own working directory (`shell_t.cwd`).
   (see `shell/`). Ctrl-C stops them, and a stopped `cp` removes its partial copy.
 - **Open files:** `files_hold()`/`files_release()` (`holds.h`) count the holders of open files:
   running jobs, SFTP transfers, a staged write while its `.new` is open (`stage.c`), Lua's
-  held file (`script/script_held.c`) and mail's open messages, drafts and downloads (`mail/`) (#849). `files_holders()` is the count the refusals show. While a file is held it can't be removed or renamed, and the card
+  held file (`script/script_held.c`), a program's open files (`openfiles.c`) and mail's open messages, drafts and downloads (`mail/`) (#849). `files_holders()` is the count the refusals show. While a file is held it can't be removed or renamed, and the card
   can't be formatted or unmounted. A hold is the card it was taken on (`files_card()`, i.e.
   `fs_card_id()`, 0 while none is mounted): one from a card since pulled and mounted again no longer counts, so a
   forgotten holder (an idle SFTP handle, the pager) doesn't keep `sd format` or
@@ -628,6 +628,15 @@ Step 6 will add the per-user mail directories to it (a TODO marks the place). Ea
 the shell and the log (`sd: adopt: ...`).
 `files_home_dir()` (files.c) is where a user's shell, SFTP session and `cd` alone start: the home
 when it is a directory of theirs, else `/`. `tests/test_owners.c`, and its ext4 twin.
+
+## `openfiles.c`: open files for core 1 (pure C but for the layer, host tested)
+
+The files and directories that a program on core 1 has open, by number, and the calls on them: open, read,
+write, seek, stat, rename and so on, in C's terms. It knows no mailbox, core or shell: the owner passes a
+request, 4 KB for its data and the credential, calls it again on the next pass while it isn't finished, and
+closes what is left open at the end. Native programs use it (docs/design/native.md §12). The calls' numbers,
+flags, errors and structures are in `openfiles_abi.h`, a promise to programs on the card. Built with `NATIVE`
+or `PYTHON`. `tests/test_openfiles.c`, its ext4 twin, and `fuzz_openfiles`.
 
 ## `path.c`: paths (pure C, host tested)
 

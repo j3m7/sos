@@ -18,6 +18,7 @@
 #include <string.h>
 
 #include "hardware/clocks.h"
+#include "hardware/regs/addressmap.h"
 #include "hardware/spi.h"
 #include "hardware/sync.h"
 #include "pico/stdlib.h"
@@ -533,6 +534,19 @@ static block_dev_err_t write_blocks_fed(sd_card_t *c, const uint8_t *buf, uint32
     // read-ahead can't tell which volume sectors it changed, so it forgets them all.
     if (!layer_writing)
         readahead_drop(&ra);
+    // The card's DMA is given SRAM only: what lies below it in the address map, a constant in flash
+    // (a block of zeros), is copied first, a sector at a time. PSRAM is below too, but has its own
+    // buffer (sdcard_volume_write()).
+    if ((uintptr_t)buf < SRAM_BASE) {
+        static uint8_t sector_buf[SDCRYPT_SECTOR];
+        for (uint32_t i = 0; i < count; i++) {
+            memcpy(sector_buf, buf + i * SDCRYPT_SECTOR, sizeof(sector_buf));
+            block_dev_err_t r = write_blocks_fed(c, sector_buf, sector + i, 1);
+            if (r != SD_BLOCK_DEVICE_ERROR_NONE)
+                return r;
+        }
+        return SD_BLOCK_DEVICE_ERROR_NONE;
+    }
 #ifdef SOS_TEST_COMMANDS
     sdfault_action_t fault = sdfault_write();      // `sd fault`: test builds only
     if (fault != SDFAULT_PASS) {
@@ -1707,8 +1721,8 @@ static bool files_in_use(shell_t *sh) {
     if (!files_busy())
         return false;
     // The count shows a hold that is never given back (#849): it would stay above 0.
-    shell_eprintf(sh, "files are open (%d holder%s: a file command, an SFTP transfer, a script's "
-                      "read, mail or a write being saved); wait for it to end\n", files_holders(),
+    shell_eprintf(sh, "files are open (%d holder%s: a file command, an SFTP transfer, a script "
+                      "or program (core1 stop), mail or a write being saved); wait for it to end\n", files_holders(),
                   files_holders() == 1 ? "" : "s");
     shell_job_failed(sh);
     return true;

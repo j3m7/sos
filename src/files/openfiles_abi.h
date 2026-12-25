@@ -1,0 +1,108 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Julio Martinez
+//
+// The calls on files (openfiles.h): their numbers, flags, errors and structures. They are a promise to
+// native programs (native/abi.h), which outlive a firmware update: a number is never used again for
+// something else, and a structure only grows at its end. No SOS header is needed, since the programs' own
+// library has a copy of this file. Flags and errors have the values Linux gives them.
+
+#ifndef SOS_FILES_OPENFILES_ABI_H
+#define SOS_FILES_OPENFILES_ABI_H
+
+#include <stdint.h>
+
+enum {
+    SOS_CALL_NONE = 0,                  // never a call
+    // Files: a file's number is from SOS_FD_FIRST; 0, 1 and 2 are the terminal's.
+    SOS_CALL_OPEN = 1,                  // path, flags, mode: the file's number
+    SOS_CALL_CLOSE = 2,                 // file
+    SOS_CALL_READ = 3,                  // file, to, bytes: how many, 0 at the end
+    SOS_CALL_WRITE = 4,                 // file, from, bytes: how many
+    SOS_CALL_LSEEK = 5,                 // file, address of the offset (int64_t, in and out), whence
+    SOS_CALL_FSTAT = 6,                 // file, to, bytes (sos_stat_t): how many
+    SOS_CALL_STAT = 7,                  // path, to; bytes in r3
+    SOS_CALL_ACCESS = 8,                // path, SOS_R_OK...
+    SOS_CALL_UNLINK = 9,                // path of a file
+    SOS_CALL_RENAME = 10,               // path, path: a file there is replaced
+    SOS_CALL_MKDIR = 11,                // path, mode
+    SOS_CALL_RMDIR = 12,                // path of an empty directory
+    SOS_CALL_CHMOD = 13,                // path, mode
+    // Directories: numbers of their own, from 0.
+    SOS_CALL_OPENDIR = 20,              // path: the directory's number
+    SOS_CALL_READDIR = 21,              // directory, to, bytes: how many, 0 at the end
+    SOS_CALL_CLOSEDIR = 22,             // directory
+    // From 30 on: native/abi.h.
+};
+
+#define SOS_FD_FIRST 3
+#define SOS_IO_MAX   4096u              // the most one read, write or readdir moves: more is cut to it
+#define SOS_PATH_MAX 255u               // a path's bytes
+
+// open(). Any other bit is refused: a library drops those it adds itself (O_LARGEFILE, O_CLOEXEC).
+#define SOS_O_RDONLY 00000u
+#define SOS_O_WRONLY 00001u
+#define SOS_O_RDWR   00002u
+#define SOS_O_CREAT  00100u
+#define SOS_O_EXCL   00200u
+#define SOS_O_TRUNC  01000u
+#define SOS_O_APPEND 02000u             // every write goes to the end
+
+enum { SOS_SEEK_SET, SOS_SEEK_CUR, SOS_SEEK_END };
+
+#define SOS_F_OK 0u
+#define SOS_X_OK 1u
+#define SOS_W_OK 2u
+#define SOS_R_OK 4u
+
+#define SOS_S_IFDIR 0040000u            // in sos_stat_t.mode, over the permission bits
+#define SOS_S_IFREG 0100000u
+#define SOS_S_IFLNK 0120000u
+
+typedef struct {
+    uint32_t bytes;                     // of this structure that the firmware filled
+    uint32_t mode;
+    uint64_t size;
+    int64_t mtime;                      // seconds, UTC
+    uint32_t ino, gen;
+    uint32_t uid, gid;
+} sos_stat_t;
+
+#define SOS_STAT_V1 40u                 // its first form: less room than this is refused
+_Static_assert(sizeof(sos_stat_t) == SOS_STAT_V1, "a promise to programs");
+
+// What a readdir gives: entries one after another, each `bytes` long (a multiple of 4), its name
+// with a zero byte `name_at` bytes from its start (new fields come before the name). There is no
+// inode number: stat has it. A buffer under SOS_DIRENT_MAX is refused.
+typedef struct {
+    uint16_t bytes;
+    uint8_t name_at;
+    uint8_t kind;                       // SOS_DT_*
+} sos_dirent_t;
+
+#define SOS_DIRENT_MAX 320u             // room for the longest name, and for fields to come
+enum { SOS_DT_OTHER = 0, SOS_DT_DIR = 4, SOS_DT_REG = 8, SOS_DT_LNK = 10 };
+
+enum {
+    SOS_ENOENT = 2,
+    SOS_EIO = 5,                        // the card's error too, and a card taken out
+    SOS_EBADF = 9,
+    SOS_ENOMEM = 12,
+    SOS_EACCES = 13,
+    SOS_EFAULT = 14,                    // an address that isn't the program's
+    SOS_EBUSY = 16,                     // the file is open elsewhere
+    SOS_EEXIST = 17,
+    SOS_ENOTDIR = 20,
+    SOS_EISDIR = 21,
+    SOS_EINVAL = 22,
+    SOS_ENFILE = 23,                    // too many files open in the system
+    SOS_EMFILE = 24,                    // or in this program
+    SOS_EFBIG = 27,                     // a write too far past the end
+    SOS_ENOSPC = 28,
+    SOS_EROFS = 30,
+    SOS_ENAMETOOLONG = 36,
+    SOS_ENOSYS = 38,                    // no such call
+    SOS_ENOTEMPTY = 39,
+    SOS_ESTALE = 116,                   // another program was given the file
+};
+
+#endif
