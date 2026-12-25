@@ -57,7 +57,7 @@ So that Python can use the same requests; names may still change with the second
 
 One pull request in sos: the request in src/lua, a small `src/mail` part shared with the reader,
 host tests, the mailbox fuzzer extended, docs/lua.md and man/lua.txt; then one board run with the
-test account. The merge sequencer wants it after the split of src/lua.
+test account; after the split of src/lua.
 
 ## The program
 

@@ -93,7 +93,7 @@ larger part on the board, the reverse of the workstation.
 | `../files/fs.lua` | file reading and writing, the clock, for all the apps | | `sos.uptime` |
 | `polars.lua` | a job file of polars (vlm's `polars` writes it) run into the airfoil database: 0° up, then down, in 0.5° steps, each polar with its airfoil's checksum | | none |
 
-Tests: `lua foil/tests/foil.lua` from the top directory; `polars.lua` in `lua vlm/tests/cases.lua`.
+Tests: `lua foil/tests/foil.lua` from `apps/`; `polars.lua` in `lua vlm/tests/cases.lua`.
 
 ## Rules for the board
 

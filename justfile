@@ -53,7 +53,7 @@ test-apps:
 # The tests of sdk/ and the apps in C, with the PC's build of the compiler (sdk/README.md), made in <tcc> if it isn't there;
 # needs Python's unicorn package ($PYTHON: a Python that has it)
 test-sdk tcc="build-tcc":
-    [[ -e "{{ tcc }}/armv8m-tcc" ]] || sdk/tools/build-tcc.sh {{ quote(tcc) }}
+    sdk/tools/build-tcc.sh {{ quote(tcc) }}
     sdk/tests/programs.sh {{ quote(tcc) }}
     sdk/tests/libc.sh {{ quote(tcc) }}
     sdk/tests/screen.sh {{ quote(tcc) }}

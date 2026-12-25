@@ -44,7 +44,8 @@ jobs:
   # (`firmware`): not documents, the manual's pages, tests/, the justfile or scripts, but
   # man/pages.tar.gz (the image holds its hash) and the scripts the build runs.
   # apps/ and sdk/ start only lint and their own jobs: `apps` for the apps in Lua, `sdk` for sdk/ and the
-  # apps in C (the headers programs share with the firmware start it too).
+  # apps in C (the headers programs share with the firmware, and what
+  # the emulator takes from it, start it too). The justfile has both recipes: it starts both.
   changes:
     name: what the PR changes
     runs-on: ubuntu-latest
@@ -73,11 +74,12 @@ jobs:
             ((${#files[@]})) || code=true c=true tidy=true firmware=true apps=true sdk=true
             for f in "${files[@]}"; do
               case $f in
-                .github/workflows/ci.yml) apps=true sdk=true ;;
+                .github/workflows/ci.yml | justfile) apps=true sdk=true ;;
                 apps/*.[ch] | apps/tetris/* | apps/cc/*) sdk=true; continue ;;      # in nothing but
                 apps/*) apps=true; continue ;;                                      # their own jobs
                 sdk/*) sdk=true; continue ;;
-                src/native/* | src/edit/taskscreen_abi.h | src/files/openfiles_abi.h) sdk=true ;;
+                src/native/* | src/core/core1_regions.* | src/edit/taskscreen_abi.h | \
+                src/files/openfiles_abi.h) sdk=true ;;
               esac
               if [[ $f != docs/* || $f == docs/commands.md ]]; then
                 echo "not documentation: $f"

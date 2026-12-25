@@ -32,8 +32,9 @@ firmware's own, in `../src`. A firmware built with `SOS_FEATURE_NATIVE` runs the
 ## The compiler as a program
 
 `tests/self.sh ~/sos-tcc` lets the compiler, running in the emulator, compile and link its own
-sources, and compares all of it with what the PC's compiler makes. It is the same, byte for byte. So far it has only
-run in the emulator, never on a board. The program is 2.5 MB. The memory it needs with all of its own:
+sources, and compares all of it with what the PC's compiler makes. It is the same, byte for byte. That was in
+the emulator; on a board (Pico Plus 2 W) it has compiled programs, not yet itself. The program is 2.5 MB. The memory it
+needs with all of its own:
 
 | | |
 |---|---|

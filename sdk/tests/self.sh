@@ -26,7 +26,7 @@ tools/root.sh "$tcc"
 mkdir out/root/self
 (cd out/self/src && tar cf - --exclude=lib --exclude=win32 --exclude=docs .) | tar xf - -C out/root/self
 failed=0
-xargs -d '\n' -P "${JOBS:-4}" -I{} env ONE={} nice "$0" "$tcc" < out/self/jobs > out/self/result || failed=1
+xargs -d '\n' -P "${JOBS:-4}" -I{} env ONE={} nice tests/self.sh "$tcc" < out/self/jobs > out/self/result || failed=1
 grep -v '^same' out/self/result || true
 echo "$(grep -c '^same' out/self/result) of $(wc -l < out/self/jobs) files are the same"
 [ $failed = 0 ] || exit 1

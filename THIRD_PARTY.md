@@ -32,9 +32,15 @@ the license of each file and the changes are in [`sdk/LICENCES.md`](sdk/LICENCES
 
 ### XFOIL and AVL, for the apps
 
-Not in the firmware: `apps/foil` and `apps/vlm` are ported from XFOIL 6.99 and AVL 3.52 (Mark Drela, Harold
-Youngren; GPL-2.0-or-later), and `apps/foil/tests/xfoil` and `apps/vlm/tests/avl` hold input files of theirs and results they
-gave ([xfoil](apps/foil/tests/xfoil/README.md), [avl](apps/vlm/tests/avl/README.md)).
+Not in the firmware: `apps/foil` is ported from XFOIL 6.99 and `apps/vlm` from AVL 3.52, both GPL-2.0-or-later:
+
+- XFOIL: Copyright (C) 2000 Mark Drela; the program's own notice is Copyright (C) 2000 Mark Drela, Harold Youngren.
+- AVL: Copyright (C) 2002 Mark Drela, Harold Youngren; `cdcl.f` (in `apps/vlm/aero.lua`) Copyright (C) 2020 Mark
+  Drela, Harold Youngren; `userio.f` (in `apps/vlm/avlfile.lua`) Copyright (C) 2000 Mark Drela.
+
+`apps/vlm/eispack.lua` is ported from EISPACK as AVL carries it (Argonne National Laboratory; public domain).
+`apps/foil/tests/xfoil` and `apps/vlm/tests/avl` hold input files of XFOIL's and AVL's and results they gave
+([xfoil](apps/foil/tests/xfoil/README.md), [avl](apps/vlm/tests/avl/README.md)).
 
 ### Raspberry Pi Pico SDK / pico-examples
 

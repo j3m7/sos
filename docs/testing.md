@@ -49,8 +49,8 @@ unless the user asked for that. When in doubt, take the shortest test that shows
 ## Apps and C programs
 
 A change that is all in `apps/` or `sdk/` needs only its own tests, and `just lint`: `just test-apps` for the apps in
-Lua, `just test-sdk` for `sdk/` and the apps in C. A change to `src/native/` or to the headers C programs share
-needs `just test-sdk` too.
+Lua, `just test-sdk` for `sdk/` and the apps in C. A change to `src/native/`, to
+`src/core/core1_regions.*` (the emulator builds it) or to the headers C programs share needs `just test-sdk` too.
 
 ## The slow ext4 sweeps
 
