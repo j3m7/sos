@@ -202,5 +202,5 @@ outside §3, and a cut after each write of step 3 for one small package.
    `files/extract.c` now in work.
 3. **`pkg` for archives on the card,** with `pkg key` and `man pkg`.
 4. **Downloads:** the index, `install <name>`, `update`, `available`.
-5. **In `apps/`:** a `PKG` for each app, the script that packs and signs, the `packages` branch;
-   `install.sh` goes. `cc` can be a package too, with its source offered as `native/LICENCES.md` says.
+5. **In `apps/`:** a `PKG` for each app (a directory there, its launchers in its `bin/`, is one package), the script that packs and signs, the `packages` branch;
+   `install.sh` goes. `cc` can be a package too, with its source offered as `sdk/LICENCES.md` says.
