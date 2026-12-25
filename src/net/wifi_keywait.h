@@ -16,7 +16,7 @@
 // WIFI_KEYWAIT_FRESH_MS.)
 //
 // The wait is only ever set while the chip isn't waiting: right after a join request (the
-// association is seconds away), when a round has just been given up (the next one begins
+// association is 0.7 s away or more), when a round has just been given up (the next one begins
 // over a second later), and when the link is up. Whether the chip keeps a running wait when
 // the value changes under it isn't known, so that is never tried.
 //

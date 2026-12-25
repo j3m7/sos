@@ -440,6 +440,7 @@ set(SOS_SOURCES
     src/net/dhcp_again.c
     src/net/wifi_addrask.c
     src/net/wifi_keywait.c
+    src/net/wifi_psk.c
     src/net/wifi_names.c
     src/net/ping.c
     src/net/resolve.c

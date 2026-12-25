@@ -1603,6 +1603,14 @@ if (EXISTS ${WOLFSSL_ROOT}/wolfcrypt/src/aes.c)
     target_link_libraries(test_pwverify PRIVATE wolfcrypt_host)
     add_test(NAME pwverify COMMAND test_pwverify)
 
+    # src/net/wifi_psk.c: a WPA2 network's key from its passphrase (PBKDF2-HMAC-SHA1) against the
+    # published vectors, and the check value saved with it.
+    add_executable(test_wifi_psk test_wifi_psk.c ${SOS_ROOT}/src/net/wifi_psk.c
+        ${SOS_ROOT}/src/core/keyprov.c ${SOS_ROOT}/src/core/config.c)
+    target_include_directories(test_wifi_psk PRIVATE ${SOS_ROOT}/src)
+    target_link_libraries(test_wifi_psk PRIVATE wolfcrypt_host)
+    add_test(NAME wifi_psk COMMAND test_wifi_psk)
+
     # src/script/script_hash.c: sos.hash, sos.hmac and sos.hashfile's core 0 side, against published
     # test vectors; sos.hashfile's file through the file layer over its card in memory
     # (src/fs/fs_mem.c, FS_MEM_SRC).
