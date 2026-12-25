@@ -91,10 +91,22 @@ enum {
     AT_INDEX,                           // the directory's index.html
 };
 
+#define STR_(n) #n
+#define STR(n) STR_(n)
+
+static bool too_deep(const httpd_path_t *p) {
+    unsigned n = p->dir && p->path[0];
+    for (const char *s = p->path; *s; s++)
+        n += *s == '/';
+    return n > HTTPD_DEPTH_MAX;
+}
+
 // The first question of a look-up: whose files, and where they start.
 static httpd_file_result_t begin(const httpd_path_t *p, httpd_file_t *f) {
     memset(f, 0, sizeof(*f));
     f->card = fs_card_id();
+    if (too_deep(p))
+        return refuse(f, "more than " STR(HTTPD_DEPTH_MAX) " directories deep");
     if (!p->user[0]) {
         f->who = &FS_USER;
         strcpy(f->path, CARD_WWW);

@@ -41,7 +41,8 @@ WHAT IS SERVED
     off the web and leaves it where it is.
 
     Names that start with '.' are never served, and neither are files
-    outside those two directories.
+    outside those two directories, nor more than 32 directories below
+    them.
 
     A page's scripts can read the other files the server sends:
     fetch('data.json') works. Scripts of all users' pages count as one site
