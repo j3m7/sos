@@ -396,6 +396,10 @@ heap_pool_info_t heap_pool_info(heap_pool_t pool) {
     return i;
 }
 
+void heap_bulk_fell_back(void) {
+    atomic_fetch_add(&bulk_fallbacks, 1);
+}
+
 size_t heap_bulk_fallbacks(void) {
     return atomic_load(&bulk_fallbacks);
 }

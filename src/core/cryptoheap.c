@@ -76,8 +76,13 @@ static void *count_realloc(void *p, size_t n) {
 }
 
 void *cryptoheap_alloc_bulk(size_t n) {
-    void *p = n >= CRYPTOHEAP_BULK_MIN ? heap_alloc_from(HEAP_FILES, HEAP_POOL_PSRAM, n) : NULL;
-    return p ? p : count_malloc(n);
+    if (n >= CRYPTOHEAP_BULK_MIN && heap_pool_ready(HEAP_POOL_PSRAM)) {
+        void *p = heap_alloc_from(HEAP_FILES, HEAP_POOL_PSRAM, n);
+        if (p)
+            return p;
+        heap_bulk_fell_back();
+    }
+    return count_malloc(n);
 }
 
 void cryptoheap_init(void) {

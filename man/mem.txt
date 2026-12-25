@@ -15,7 +15,8 @@ DESCRIPTION
     ping, wifi, health, zlib, shell, mail, chat, certs, and
     'other' for the rest), lwIP's own pool, and core 0's peak stack use.
     'certs' is the extra TLS roots' file and 'tls roots add'; the rest of
-    TLS and SSH is 'ssh/tls'.
+    TLS and SSH is 'ssh/tls', but for the large buffers of SFTP sessions on
+    a Pico Plus 2 W: those are in PSRAM, under 'files'.
 
     On a Pico Plus 2 W, a 'psram:' line follows the heap's: the PSRAM pool's
     bytes in use, its total, the largest request it surely meets (the pool

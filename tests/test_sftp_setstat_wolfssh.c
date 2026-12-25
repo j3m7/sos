@@ -404,7 +404,7 @@ TEST(large_buffers_are_in_the_pool_and_wiped) {
     size_t peak = heap_tag_peak(HEAP_FILES);
     size_t held = put_and_get(&got);
     CHECK(got >= DATA_LEN);
-    CHECK(held >= WINDOW);                          // the grown window, for the session's life
+    CHECK(held >= WINDOW && held < WINDOW + 1024);  // the grown window, and nothing else of its
     CHECK(heap_tag_peak(HEAP_FILES) >= peak + WINDOW + 32768);  // and the READ's reply beside it
     CHECK_EQ(in_pool(), 0);                         // all given back at its end
     CHECK_EQ(cryptoheap_in_use(), net);
@@ -418,7 +418,9 @@ TEST(a_full_pool_falls_back) {
     CHECK(fill != NULL);
     uint32_t got;
     int64_t net = cryptoheap_in_use();
+    size_t counted = heap_bulk_fallbacks();
     CHECK(put_and_get(&got) < CRYPTOHEAP_BULK_MIN);
+    CHECK(heap_bulk_fallbacks() > counted);         // `mem` says so
     CHECK(got >= DATA_LEN);                         // the transfer goes on in SRAM
     CHECK_EQ(cryptoheap_in_use(), net);
     psheap_free(fill);
@@ -430,6 +432,9 @@ TEST(the_libraries_free_and_resize_pool_blocks) {
     uint8_t *small = cryptoheap_alloc_bulk(CRYPTOHEAP_BULK_MIN - 1);
     CHECK(small && !psheap_owns(small));            // small ones stay where they were
     XFREE(small, NULL, DYNAMIC_TYPE_TMP_BUFFER);
+    uint8_t *keys = XMALLOC(2000, NULL, DYNAMIC_TYPE_TMP_BUFFER);
+    CHECK(keys && !psheap_owns(keys));              // what they ask for themselves: never the pool
+    XFREE(keys, NULL, DYNAMIC_TYPE_TMP_BUFFER);
     uint8_t *p = cryptoheap_alloc_bulk(2000);
     CHECK(p && psheap_owns(p));
     CHECK_EQ(cryptoheap_in_use(), net);             // not the libraries' SRAM
