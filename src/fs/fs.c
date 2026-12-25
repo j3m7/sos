@@ -69,6 +69,9 @@ static uint32_t cookies;                // the last cookie given
 // while only core 0 calls the layer; once core 1 calls it too, they take and give back the
 // layer's recursive mutex, which covers everything below, the open-file table and the backend
 // included. The way out is also where the backend gives back what it took for the call alone.
+// That mutex is per call: a caller that looks at a name and changes it in the next call of the
+// same pass (files/extract.c: dir_still(), far_still(), narrow_existing()) counts on nothing
+// else calling the layer between the two, which holds while only core 0's loop calls it.
 static inline void fs_enter(void) {
 }
 

@@ -40,6 +40,17 @@
 // the others as they were made, with the extraction's (stop_dirs(), #1748); none when the card
 // changed (its paths are another card's).
 //
+// The same directory: the run keeps the identity (fs_id_t) of each directory it is to finish,
+// taken in the pass that made it, and a directory gets its date and mode only while the name
+// still leads to that one (dir_still()): the look and the two sets are in one pass, and nothing
+// else calls the layer between two calls of one pass (fs.c: core 0 alone calls it, a job step at
+// a time). Anything else under the name by then, a directory or not, is left as it is, and the
+// log says so once. A directory the run made that has no record in the pool (one made on the
+// way to an entry, or by its own entry with no room left) is remembered by its path together
+// with its identity, taken in the pass that made it too (seen_made()): an entry that comes for
+// it later is this directory's only if what the name leads to then has that identity
+// (dir_made()); otherwise the entry takes what is there as a directory from before the run.
+//
 // Paths (#1427): an entry's path on the card may be 511 bytes, the layer's longest; the archive
 // and the target directory are typed, 255 at most. No path is on the stack: the job has the
 // entry's (dest), its temporary's (part) and a scratch one (work).
@@ -92,6 +103,9 @@
 #include "files/tar_parse.h"
 #include "files/walk.h"
 
+// Logged once when a name no longer leads to the directory this run made (dir_still()).
+#define DIR_OTHER "%s: a directory is no longer the one this run made: its date and mode are " \
+                  "left as they are"
 // Logged once when a stop leaves directories as they were made (stop_dirs()).
 #define DIR_STOP_PAST "%s: stopped: %u directories keep the time of extraction; they stay as " \
                       "they were made, or have the archive's mode where it is narrower"
@@ -176,8 +190,25 @@ const char *extract_too_deep(const char *path, bool dir) {
 // 2^-41 (5e-13), accepted (with the Plus 2 W's 16,384 about 2^-37, with a test build's 65,536 about
 // 2^-33).
 
+// The hash of `n` bytes under the run's key. The one place the hash is compiled into: for a
+// length known as it is compiled a second copy of it would be made (0.7 KB).
+static __attribute__((noinline)) uint64_t key_hash(const extract_t *x, const void *p, size_t n) {
+    return siphash24(x->seen_key, p, n);
+}
+
 static uint64_t path_hash(const extract_t *x, const char *s) {
-    return siphash24(x->seen_key, s, strlen(s));
+    return key_hash(x, s, strlen(s));
+}
+
+// A directory this run made, by its path together with its identity: kept beside the path's own
+// hash for a directory that has no record in the pool (seen_made()). The hash of a NUL, the
+// path's hash and the identity: a path has no NUL, so this is the hash of no path.
+static uint64_t made_hash(const extract_t *x, const char *path, const fs_id_t *id) {
+    uint8_t m[1 + sizeof(uint64_t) + sizeof(*id)] = {0};
+    uint64_t h = path_hash(x, path);
+    memcpy(m + 1, &h, sizeof(h));
+    memcpy(m + 1 + sizeof(h), id, sizeof(*id));
+    return key_hash(x, m, sizeof(m));
 }
 
 // The hashes are kept in 4 KB blocks of EXTRACT_SEEN_BLOCK, allocated as the run creates paths. A
@@ -222,14 +253,14 @@ static bool seen_has(const extract_t *x, const char *path) {
     return seen_hash(x, path_hash(x, path));
 }
 
-static void seen_add(shell_t *sh, extract_t *x, const char *path) {
-    uint64_t h = path_hash(x, path);
+// The hash `h` kept. False: no room for it (said once a run).
+static bool seen_put(shell_t *sh, extract_t *x, uint64_t h) {
     if (seen_hash(x, h))
-        return;
+        return true;
     size_t b = x->seen_n / EXTRACT_SEEN_BLOCK;
     if (x->seen_n % EXTRACT_SEEN_BLOCK == 0) {      // the last block is full: a new one
         if (x->said_seen)                   // once said, not again: "from here" stays true
-            return;
+            return false;
         uint64_t *p = NULL;
         if (b < x->seen_blocks)             // in SRAM only if it leaves heap_reserve()
             p = heap_alloc_in(HEAP_FILES, HEAP_BULK, EXTRACT_SEEN_BLOCK * sizeof(*p));
@@ -241,7 +272,7 @@ static void seen_add(shell_t *sh, extract_t *x, const char *path) {
                               x->cmd, (unsigned)x->seen_n, x->force_flag);
             }
             x->said_seen = true;
-            return;
+            return false;
         }
         x->seen[b] = p;
     }
@@ -250,6 +281,11 @@ static void seen_add(shell_t *sh, extract_t *x, const char *path) {
     memmove(p + i + 1, p + i, (n - i) * sizeof(*p));
     p[i] = h;
     x->seen_n++;
+    return true;
+}
+
+static bool seen_add(shell_t *sh, extract_t *x, const char *path) {
+    return seen_put(sh, x, path_hash(x, path));
 }
 
 // --- lookups -----------------------------------------------------------------------------------
@@ -265,6 +301,33 @@ __attribute__((noinline)) fs_err_t extract_kind_at(const fs_cred_t *who, const c
     return err;
 }
 
+// What is at `path`, asked as `who`: FS_OK, its kind (in *kind if given) and, in *id if given,
+// its identity; or why not.
+static __attribute__((noinline)) fs_err_t id_at(const fs_cred_t *who, const char *path,
+                                                uint8_t *kind, fs_id_t *id) {
+    fs_stat_t st;
+    fs_err_t err = fs_stat(who, path, &st);
+    if (kind)
+        *kind = err == FS_OK ? st.kind : FS_KIND_OTHER;
+    if (err == FS_OK && id)
+        *id = st.id;
+    return err;
+}
+
+// The directory at `path`, which this run made in this pass and which has no record in the
+// pool, kept by its path together with its identity (made_hash()): one more hash, 8 bytes. The
+// identity is `id`, or with none given asked for here, in the pass that made the directory, so
+// it is that directory's. Not kept when the card doesn't give the identity, or with no room
+// left for the hash: an entry that comes for the directory later then takes it as one that was
+// there before the run (in_the_way()).
+static __attribute__((noinline)) void seen_made(shell_t *sh, extract_t *x, const char *path,
+                                                const fs_id_t *id) {
+    fs_id_t asked;
+    if (!id && id_at(files_cred(sh), path, NULL, &asked) != FS_OK)
+        return;
+    seen_put(sh, x, made_hash(x, path, id ? id : &asked));
+}
+
 // --- directories' dates ------------------------------------------------------------------------
 
 // What an entry is made with (permissions.md §3, §10): the archive's bits under the mask, never
@@ -275,9 +338,9 @@ static uint16_t made_mode(const extract_entry_t *e) {
 }
 
 // --- the pool of directories to date (extract.h) -------------------------------------------------
-// A record: the date (8 bytes), the mode with DIR_DATED (2), the path's length (2), in the
-// machine's byte order, then the path below the target. Records start at any byte, so they are
-// copied in and out.
+// A record: the date (8 bytes), the mode with DIR_DATED (2), the path's length (2), the
+// directory's identity (8), in the machine's byte order, then the path below the target. Records
+// start at any byte, so they are copied in and out.
 
 #define DIR_DATED 0x8000u           // in a record's mode: the date is the entry's
 // In a record's mode: the directory was made on the way to an entry in it (make_parents()), as
@@ -296,7 +359,8 @@ static unsigned made_with(unsigned kept) {
     return kept & DIR_OPEN ? FS_MODE_DIR : FS_MODE_DIR_PRIVATE;
 }
 
-_Static_assert(EXTRACT_DATE_HEAD == sizeof(int64_t) + 2 * sizeof(uint16_t), "a record's head");
+_Static_assert(EXTRACT_DATE_HEAD == sizeof(int64_t) + 2 * sizeof(uint16_t) + sizeof(fs_id_t),
+               "a record's head");
 
 static uint16_t kept_len(const uint8_t *rec) {
     uint16_t len;
@@ -312,13 +376,16 @@ static uint16_t kept_mode(const uint8_t *rec) {
 }
 
 // The entry `e`'s date and mode (with DIR_OPEN, if so) into the record at `rec`, of a path of
-// `len` bytes.
-static void kept_put(uint8_t *rec, const extract_entry_t *e, uint16_t mode, uint16_t len) {
+// `len` bytes; and the directory's identity, if given (else the record keeps the one it has).
+static void kept_put(uint8_t *rec, const extract_entry_t *e, uint16_t mode, uint16_t len,
+                     const fs_id_t *id) {
     if (e->dated)
         mode |= DIR_DATED;
     memcpy(rec, &e->mtime, sizeof(e->mtime));
     memcpy(rec + 8, &mode, sizeof(mode));
     memcpy(rec + 10, &len, sizeof(len));
+    if (id)
+        memcpy(rec + 12, id, sizeof(*id));
 }
 
 // Where x->dest's path below the target starts.
@@ -328,8 +395,8 @@ static size_t below(const extract_t *x) {
 }
 
 // The record at `rec` made the directory to finish: its date and mode into x->mtime, x->dated
-// and x->mode (with DIR_SET, unless it was made with that mode), its whole path into x->work (it
-// fits: what was kept was x->dest less the target).
+// and x->mode (with DIR_SET, unless it was made with that mode), its identity into x->id, its
+// whole path into x->work (it fits: what was kept was x->dest less the target).
 // In a frame of its own: not under dir_finish()'s calls to the card.
 static __attribute__((noinline)) void kept_load(extract_t *x, const uint8_t *rec) {
     size_t at = below(x), len = kept_len(rec);
@@ -340,29 +407,79 @@ static __attribute__((noinline)) void kept_load(extract_t *x, const uint8_t *rec
     x->mode = mode & DIR_BITS;
     if (x->mode != made_with(mode))
         x->mode |= DIR_SET;
+    memcpy(&x->id, rec + 12, sizeof(x->id));
     memcpy(x->work, x->target, at - 1);
     x->work[at - 1] = '/';
     memcpy(x->work + at, rec + EXTRACT_DATE_HEAD, len);
     x->work[at + len] = '\0';
 }
 
-// The directory `path`'s date and mode (x->mtime, x->dated, x->mode), now: no room in the pool,
-// or at the end. Its mode last: a directory made private is the extractor's to fill until then,
-// and an archive's 0500 or 0000 directory would otherwise shut its own entries out once modes are
-// checked (permissions.md §15 step 7). The mode only when it is to be set (DIR_SET): not one the
-// directory was made with. A failure leaves it as it was: the result is not looked at. One of
-// the two a call; true once both are done.
-static bool dir_finish(const fs_cred_t *who, extract_t *x, const char *path) {
-    bool mode = (x->mode & DIR_SET) != 0;
-    if (x->dated && !x->dir_mode) {
-        fs_set_times(who, path, x->mtime);
-        x->dir_mode = mode;
-        return !mode;
+// The record of the directory whose path below the target is `rel`, of `len` bytes; NULL: none.
+static __attribute__((noinline)) uint8_t *kept_find(extract_t *x, const char *rel,
+                                                    uint16_t len) {
+    uint8_t *rec = x->dates, *end = x->dates + x->dates_used;
+    for (; rec < end; rec += EXTRACT_DATE_HEAD + kept_len(rec)) {
+        if (kept_len(rec) == len && !memcmp(rec + EXTRACT_DATE_HEAD, rel, len))
+            return rec;
     }
-    if (mode)
+    return NULL;
+}
+
+// Whether the directory at x->dest, whose identity is x->id as the card has just given it, is
+// one this run made, for an entry that finds it there. One with a record in the pool is: the
+// record has the identity of the directory made, and the end looks again (dir_still()). One
+// without is only if the run kept its path together with this identity (seen_made()).
+static __attribute__((noinline)) bool dir_made(extract_t *x) {
+    const char *rel = x->dest + below(x);
+    return kept_find(x, rel, (uint16_t)strlen(rel)) ||
+           seen_hash(x, made_hash(x, x->dest, &x->id));
+}
+
+// Whether `path` still leads to the directory this run made, whose identity is x->id: a
+// directory, and that one. The caller changes it in the same pass, where nothing else calls the
+// layer (the head comment). Anything else there, or nothing (the name is gone, or a directory
+// on the way to it is, or is none): false, and the log says once a run that a directory was
+// left as it is. A look the layer refuses (a directory above it that its own mode has closed to
+// the extractor by now), or one the card fails: false too, with no line, as the sets themselves
+// would have been refused or failed.
+// In a frame of its own: the fs_stat_t (288 bytes) is on the stack only while the layer is
+// asked, not under the sets that follow.
+static __attribute__((noinline)) bool dir_still(const fs_cred_t *who, extract_t *x,
+                                                const char *path) {
+    fs_stat_t st;
+    switch (fs_stat(who, path, &st)) {
+    case FS_OK:
+        if (st.kind == FS_KIND_DIR && st.id.ino == x->id.ino && st.id.gen == x->id.gen)
+            return true;
+        break;
+    case FS_NOENT:
+    case FS_NOPATH:
+    case FS_NOTDIR:
+        break;
+    default:
+        return false;
+    }
+    if (!x->said_other)
+        log_msg(SOS_LOG_USER | SOS_LOG_INFO, DIR_OTHER, x->cmd);
+    x->said_other = true;
+    return false;
+}
+
+// The directory `path`'s date and mode (x->mtime, x->dated, x->mode), now: no room in the pool,
+// or at the end. All in this pass: a look at what the name leads to (dir_still()), then the
+// two, so three calls at most, and none when there is nothing to set. Its mode last: a
+// directory made private is the extractor's to fill until then, and an archive's 0500 or 0000
+// directory would otherwise shut its own entries out once modes are checked (permissions.md §15
+// step 7). The mode only when it is to be set (DIR_SET): not one the directory was made with.
+// A failure leaves it as it was: the results of the two are not looked at.
+static void dir_finish(shell_t *sh, extract_t *x, const char *path) {
+    const fs_cred_t *who = files_cred(sh);
+    if (!(x->dated || (x->mode & DIR_SET)) || !dir_still(who, x, path))
+        return;
+    if (x->dated)
+        fs_set_times(who, path, x->mtime);
+    if (x->mode & DIR_SET)
         fs_set_mode(who, path, x->mode & DIR_BITS);
-    x->dir_mode = false;
-    return true;
 }
 
 // An entry that was undated: it has the time of extraction, as anything else written to the
@@ -386,22 +503,27 @@ static void say_undated(shell_t *sh, extract_t *x) {
 // record of any directory its entry made says. One made before that is not kept yet was made
 // on the way: its own entry would have kept it, or found no room, and then there is none now
 // either (the pool only fills); the record says so (DIR_OPEN).
-// With no room left in the pool for it both are set next (EXTRACT_DIR), and the log says so once.
+// The directory's identity is x->id: taken in the pass that made it when this entry did, else
+// asked as this entry came and found to be that of the directory this run made (dir_made()).
+// A new record keeps it; one already kept goes on with the identity it has, unless this entry
+// has just made the directory.
+// With no room left in the pool for it both are set next (EXTRACT_DIR), and the log says so
+// once; one this entry made is then kept by its path with its identity (seen_made()), for an
+// entry that comes for it again.
 // A date the card can't hold is refused (FS_INVAL) and the directory keeps the extraction's.
 static void dir_from(shell_t *sh, extract_t *x, const extract_entry_t *e, bool before) {
     const char *rel = x->dest + below(x);
     uint16_t mode = made_mode(e), len = (uint16_t)strlen(rel);
     if (!e->dated)
         say_undated(sh, x);
-    uint8_t *rec = x->dates, *end = x->dates + x->dates_used;
-    for (; rec < end; rec += EXTRACT_DATE_HEAD + kept_len(rec)) {
-        if (kept_len(rec) == len && !memcmp(rec + EXTRACT_DATE_HEAD, rel, len)) {
-            kept_put(rec, e, mode | (before ? kept_mode(rec) & DIR_OPEN : 0), len);
-            return;
-        }
+    uint8_t *rec = kept_find(x, rel, len), *end = x->dates + x->dates_used;
+    if (rec) {
+        kept_put(rec, e, mode | (before ? kept_mode(rec) & DIR_OPEN : 0), len,
+                 before ? NULL : &x->id);
+        return;
     }
     if (EXTRACT_DATE_HEAD + (size_t)len <= sizeof(x->dates) - x->dates_used) {
-        kept_put(end, e, before ? mode | DIR_OPEN : mode, len);
+        kept_put(end, e, before ? mode | DIR_OPEN : mode, len, &x->id);
         memcpy(end + EXTRACT_DATE_HEAD, rel, len);
         x->dates_used = (uint16_t)(x->dates_used + EXTRACT_DATE_HEAD + len);
         return;
@@ -409,6 +531,8 @@ static void dir_from(shell_t *sh, extract_t *x, const extract_entry_t *e, bool b
     if (!x->said_dates)
         log_msg(SOS_LOG_USER | SOS_LOG_INFO, DIR_DATES_PAST, x->cmd);
     x->said_dates = true;
+    if (!before)
+        seen_made(sh, x, x->dest, &x->id);
     // Entries may still come into it, so the owner's rwx stays: a 0500 or 0000 directory would
     // shut them out. One this entry made is private and stays so unless the mode keeps the three
     // (the log line says so). One made before has FS_MODE_DIR, or what an earlier entry of its
@@ -435,36 +559,36 @@ bool extract_dates_lost(const extract_t *x) {
     return x->dates_at < x->dates_used && files_card_changed(x->hold);
 }
 
-// After the last entry, or a stop: the next of the kept directories given its date or its mode.
-// False when none is left. Not on another card.
+// After the last entry, or a stop: the next of the kept directories given its date and its
+// mode, if it is still the directory this run made. False when none is left. Not on another card.
 static bool date_dir(shell_t *sh, extract_t *x) {
     if (files_card_changed(x->hold))
         x->dates_at = x->dates_used;
     if (x->dates_at < x->dates_used) {
         const uint8_t *rec = x->dates + x->dates_at;
         kept_load(x, rec);
-        if (dir_finish(files_cred(sh), x, x->work))
-            x->dates_at = (uint16_t)(x->dates_at + EXTRACT_DATE_HEAD + kept_len(rec));
+        dir_finish(sh, x, x->work);
+        x->dates_at = (uint16_t)(x->dates_at + EXTRACT_DATE_HEAD + kept_len(rec));
     }
     return x->dates_at < x->dates_used;
 }
 
 // The kept directories at a stop, all in this one pass (a stopped job is not stepped again), the
-// watchdog fed after each call to the card. The pass asks the card no more for them than it could
-// when the list held 16 (#1748): the first EXTRACT_STOP_DIRS still waiting, in the archive's
-// order (as the old list had them), get their date and mode, two calls each at most. Every one
+// watchdog fed after each directory. The pass asks the card for no more of them than the list
+// held, 16 (#1748): the first EXTRACT_STOP_DIRS still waiting, in the archive's order (as the old
+// list had them), get their date and mode, three calls each at most (the look, the date, the
+// mode: dir_finish()). Every one
 // past those keeps the time of extraction, and the mode it was made with wherever that has no
 // bit the entry's mode lacks: private (0700) for one its entry made, FS_MODE_DIR for one made on
 // the way to an entry (DIR_OPEN). Where the entry's mode lacks one (not the owner's rwx: 0500,
-// 0000; for one made on the way also 0750, 0711, 0700), it gets the entry's mode, in one call:
+// 0000; for one made on the way also 0750, 0711, 0700), it gets the entry's mode, in two calls
+// (the look, the mode), if it is still the directory this run made:
 // nothing more comes into it now (dir_from() holds a mode back while entries may come).
 // The log says once how many were past the first ones. Not on another card (date_dir()).
 static __attribute__((noinline)) void stop_dirs(shell_t *sh, extract_t *x) {
-    for (unsigned whole = 0; whole < EXTRACT_STOP_DIRS && x->dates_at < x->dates_used;) {
-        uint16_t at = x->dates_at;
+    for (unsigned n = 0; n < EXTRACT_STOP_DIRS && x->dates_at < x->dates_used; n++) {
         date_dir(sh, x);
         wdog_feed();
-        whole += x->dates_at != at;
     }
     unsigned left = 0;
     for (; x->dates_at < x->dates_used; left++) {
@@ -473,7 +597,8 @@ static __attribute__((noinline)) void stop_dirs(shell_t *sh, extract_t *x) {
         bool narrower = (mode & made) != made;
         if (narrower) {
             kept_load(x, rec);
-            fs_set_mode(files_cred(sh), x->work, x->mode & DIR_BITS);
+            if (dir_still(files_cred(sh), x, x->work))
+                fs_set_mode(files_cred(sh), x->work, x->mode & DIR_BITS);
             wdog_feed();
         }
         x->dates_at = (uint16_t)(x->dates_at + EXTRACT_DATE_HEAD + kept_len(rec));
@@ -484,6 +609,7 @@ static __attribute__((noinline)) void stop_dirs(shell_t *sh, extract_t *x) {
 
 // A directory that was there before the run, which an entry names: narrowed to the entry's mode
 // under the mask (only bits both have), if it is the extractor's. Never widened, never another's.
+// The look and the change are in this one pass, with nothing between them.
 // Not inlined: the fs_stat_t (288 bytes) is on the stack only while it runs (as kind_at()).
 static __attribute__((noinline)) void narrow_existing(extract_t *x, const fs_cred_t *who,
                                                       const extract_entry_t *e) {
@@ -556,7 +682,8 @@ static __attribute__((noinline)) parents_t make_parents(shell_t *sh, extract_t *
             files_note_change(sh, dir);
             err = fs_mkdir(who, dir);
             if (err == FS_OK) {
-                seen_add(sh, x, dir);
+                if (seen_add(sh, x, dir))   // and, in this same pass, with its identity
+                    seen_made(sh, x, dir, NULL);
                 x->dirs++;
                 return PARENTS_MORE;
             }
@@ -584,12 +711,15 @@ typedef enum {
     WAY_REPLACE,                    // a file this run made, or -f: replace it (x->replace set)
 } way_t;
 
-// What is at x->dest, and what to do about it.
+// What is at x->dest, and what to do about it. For a directory entry its identity goes into
+// x->id (a file entry's x->id is its temporary's), and a directory there is this run's only if
+// it is the one the run made (dir_made()): a path the run made that leads to another directory
+// by now is taken as any directory that was there.
 static way_t in_the_way(shell_t *sh, extract_t *x) {
     const char *name = x->entry.name;
     bool dir = x->entry.dir;
     uint8_t kind;
-    fs_err_t err = extract_kind_at(files_cred(sh), x->dest, &kind);
+    fs_err_t err = id_at(files_cred(sh), x->dest, &kind, dir ? &x->id : NULL);
     if (err == FS_NOENT)
         return WAY_CLEAR;
     if (err != FS_OK) {
@@ -599,11 +729,12 @@ static way_t in_the_way(shell_t *sh, extract_t *x) {
     bool ours = seen_has(x, x->dest);       // made by this run (a name is its bytes)
     bool is_dir = kind == FS_KIND_DIR;
     if (dir) {
+        ours = ours && is_dir && dir_made(x);
         if (!is_dir)
             extract_skip(sh, x, name, "a file is in the way");
-        else if (!ours)                     // there before the run: merged, narrowed
+        else if (!ours)                     // not one this run made: merged, narrowed
             narrow_existing(x, files_cred(sh), &x->entry);
-        return is_dir && ours ? WAY_OURS : WAY_SKIP;   // an existing directory: merged
+        return ours ? WAY_OURS : WAY_SKIP;  // an existing directory: merged
     }
     if (is_dir) {
         extract_skip(sh, x, name, "is a directory");
@@ -669,7 +800,7 @@ static __attribute__((noinline)) fs_err_t far_open(shell_t *sh, extract_t *x) {
                            FS_O_WRITE | FS_O_CREATE | FS_O_EXCL | FS_O_PRIVATE);
     if (err != FS_OK)
         return err;
-    err = fs_file_id(&x->out, &x->far_id);
+    err = fs_file_id(&x->out, &x->id);
     if (err != FS_OK) {                 // the handle went stale: the card is another by now
         fs_close(&x->out);
         fs_remove(files_cred(sh), x->part);
@@ -685,7 +816,7 @@ static __attribute__((noinline)) fs_err_t far_ours(const fs_cred_t *who, const e
     fs_err_t err = fs_stat(who, x->part, &st);
     if (err != FS_OK)
         return err;
-    bool same = st.kind == FS_KIND_FILE && st.id.ino == x->far_id.ino && st.id.gen == x->far_id.gen;
+    bool same = st.kind == FS_KIND_FILE && st.id.ino == x->id.ino && st.id.gen == x->id.gen;
     return same ? FS_OK : FS_NOENT;
 }
 
@@ -789,6 +920,11 @@ static void place(shell_t *sh, extract_t *x) {
             dir_from(sh, x, e, true);       // earlier entry): this entry's, as GNU tar
         if (way != WAY_CLEAR)
             return;                         // merged, or skipped
+        // Made: its identity, asked in this same pass, so of the directory just made. Without
+        // one the entry is skipped: the directory stays as it is, private, and is not this
+        // run's to finish.
+        if (err == FS_OK)
+            err = id_at(who, x->dest, NULL, &x->id);
         if (err != FS_OK) {
             extract_skip(sh, x, name, fs_strerror(err));
             return;
@@ -950,7 +1086,7 @@ void extract_entry_more(shell_t *sh, extract_t *x) {
         drop_part(sh, x);
         break;
     case EXTRACT_DIR:
-        x->placing = !dir_finish(who, x, x->dest);
+        dir_finish(sh, x, x->dest);
         break;
     }
 }
@@ -988,7 +1124,8 @@ void extract_file_drop(shell_t *sh, extract_t *x, const char *why) {
 bool extract_end(shell_t *sh, extract_t *x, bool now) {
     // Stopped with an entry under way: its .part goes, or its directory is finished. On another
     // card the name is someone else's (#446). Both are bounded: one temporary (a look at it when
-    // it is in the target directory, and its delete), one directory (its date and its mode).
+    // it is in the target directory, and its delete), one directory (a look at it, its date and
+    // its mode).
     bool part = x->out_open || (x->placing && x->stage >= EXTRACT_MODE && x->stage <= EXTRACT_DROP);
     bool late = x->placing && x->stage == EXTRACT_DIR, same_card = !files_card_changed(x->hold);
     if (x->out_open)
@@ -996,12 +1133,12 @@ bool extract_end(shell_t *sh, extract_t *x, bool now) {
     x->out_open = x->placing = false;
     if (part && same_card)
         drop_part(sh, x);
-    while (late && same_card && !dir_finish(files_cred(sh), x, x->dest))
-        wdog_feed();
+    if (late && same_card)
+        dir_finish(sh, x, x->dest);
     if (part || late)
         wdog_feed();
     if (!now)
-        return !date_dir(sh, x);            // one call to the card; the step has its time
+        return !date_dir(sh, x);            // one directory; the step has its time
     stop_dirs(sh, x);                       // the one pass there is: bounded there
     return true;
 }

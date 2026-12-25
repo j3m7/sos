@@ -706,7 +706,9 @@ cron add -u <user> ...        (root) an entry for that user
 - **`tar`**: an archive records each file's mode and owner. Extracting gives every file to
   whoever extracts, with the archive's bits under the mask of §3. A date
   it can't set on a directory that was there and isn't the extractor's is passed over
-  quietly.
+  quietly. A directory the run made gets its date and mode after the last entry, by its path:
+  only while the name still leads to that directory (its identity is kept and looked at in
+  the pass that sets them, [archives.md](archives.md) §6.5).
 
 Gates that move (decisions 4 to 7):
 

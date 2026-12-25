@@ -78,11 +78,15 @@ NAMES AND DATES
 
     Files get the archive's Unix permissions, less group and others' write
     and any set-uid or set-gid bit; without any, 0644, and directories
-    0755. The owner is whoever extracts.
+    0755. The owner is whoever extracts. A directory gets its date and
+    mode after the last entry, only if its name still leads to the
+    directory unzip made, as 'man tar' says (WRITING).
 
 MEMORY
     About 62 KB of heap while it extracts, and 8 bytes for each path it
-    makes. It is refused when that would leave less than 64 KB free. One
+    makes (16 for a directory made on the way to a file: see 'man tar',
+    WRITING, for what it remembers and up to how many).
+    It is refused when that would leave less than 64 KB free. One
     archive command runs at a time across all shells.
 
     On a terminal one line shows the progress. Ctrl-C, a read error or a

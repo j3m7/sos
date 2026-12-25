@@ -51,9 +51,16 @@ size_t heap_free(void) {
     return heap_free_now;
 }
 
+static unsigned log_lines;      // lines logged since host_setup(), and the first of them
+static char log_first[160];
+
 void log_msg(int priority, const char *fmt, ...) {
     (void)priority;
-    (void)fmt;
+    va_list ap;
+    va_start(ap, fmt);
+    if (!log_lines++)
+        vsnprintf(log_first, sizeof(log_first), fmt, ap);
+    va_end(ap);
 }
 
 static char out[1 << 18];       // what the command printed, cut at the end
@@ -174,10 +181,13 @@ static int steps;
 static int cancel_after;        // the job is cancelled after this many steps (0: never)
 static const char *cancel_at;   // or before the first step that finds this path on the card
 static int swap_after;          // the card is changed after this many (0: never)
+static void (*before_step)(void);   // called before each step, if set (a test's own hook)
 
 void shell_run_job(shell_t *sh, shell_job_fn step, void *arg) {
     for (steps = 0;; steps++) {
         fs_stat_t at;
+        if (before_step)
+            before_step();
         if (swap_after && steps == swap_after)      // before a stop at the same step
             fs_mem_card_change(true);
         if ((cancel_after && steps == cancel_after) ||
@@ -205,6 +215,9 @@ static void host_setup(void) {
     write_space = 4096;
     cancel_after = swap_after = 0;
     cancel_at = NULL;
+    before_step = NULL;
+    log_lines = 0;
+    log_first[0] = '\0';
     tick = 1000;
     memset(&sh, 0, sizeof(sh));
     sh.io = &io_console;
