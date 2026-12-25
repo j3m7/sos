@@ -340,9 +340,13 @@ Unix's, cut down to what the board has.
   used only by root (§6). The old sweep of `/var/tmp`'s top never runs on such a card.
 - **Files that must stay private while they are written.** Two patterns make a new file and
   would drop a mode on the way; each is fixed where modes start being stored (§15, step 3):
-  - a file saved through a `.part` and a rename (the editor, `cp` over a file, an install)
+  - a file saved through a `.part` and a rename (the editor, `cp` over a file)
     is made private and takes the mode of the file it replaces before it moves into place:
-    `cp` onto a script that is there keeps that script's mode, as Unix's does;
+    `cp` onto a script that is there keeps that script's mode, as Unix's does. When root
+    replaces it, the file keeps its owner and group too, so what root corrects for a user (a
+    mail draft, a page in `public_html`) is still the user's. Anybody else's save of a file
+    that isn't theirs, which the group's or others' bits allowed, makes it theirs: only root
+    gives a file away;
   - `cp` to a new name gives the copy the source's bits under the mask of §3; the copy's
     owner is who copied.
 

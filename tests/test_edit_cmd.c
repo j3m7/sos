@@ -239,6 +239,31 @@ TEST(a_save_keeps_the_files_mode) {
     quit();
 }
 
+// Root's save of a user's file leaves it that user's, private or not.
+TEST(roots_save_keeps_the_files_owner) {
+    reset();
+    cred = &FS_ROOT;
+    put("/x", "old\n", DAY + 2 * HOUR);
+    CHECK_EQ(fs_set_mode(&FS_ROOT, "/x", 0600), FS_OK);
+    CHECK_EQ(fs_set_owner(&FS_ROOT, "/x", 1000, 1001), FS_OK);
+    CHECK(edit("/x"));
+    key('N');
+    key(CTRL_S);
+    CHECK(strstr(message(), "saved") != NULL);
+    fs_stat_t st;
+    CHECK_EQ(fs_stat(&FS_ROOT, "/x", &st), FS_OK);
+    CHECK_EQ(st.uid, 1000);
+    CHECK_EQ(st.gid, 1001);
+    CHECK_EQ(st.mode, 0600);
+    CHECK(!strcmp(text_of("/x"), "Nold\n"));
+    key('M');                                   // and the next save finds it as it was left
+    key(CTRL_S);
+    CHECK(strstr(message(), "saved") != NULL);
+    CHECK_EQ(fs_stat(&FS_ROOT, "/x", &st), FS_OK);
+    CHECK_EQ(st.uid, 1000);
+    quit();
+}
+
 // A newer x.~edit beside x is a finished save cut before its rename: it is what opens, and
 // Ctrl-S installs it (F183).
 TEST(a_newer_tilde_edit_is_a_finished_save) {
@@ -602,6 +627,7 @@ TEST_MAIN(
     RUN(someone_elses_tilde_edit_survives_a_save);
     RUN(a_newer_tilde_edit_is_a_finished_save);
     RUN(a_save_keeps_the_files_mode);
+    RUN(roots_save_keeps_the_files_owner);
     RUN(only_a_tilde_edit_is_recovered);
     RUN(a_file_changed_since_open_is_not_overwritten_unasked);
     RUN(our_own_leftover_is_replaced);
