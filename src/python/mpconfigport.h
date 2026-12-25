@@ -48,6 +48,11 @@ void py_hook(void);                     // py_run.c
 void py_enter_hook(void);
 #define MICROPY_VM_HOOK_LOOP            py_hook();
 #define MICROPY_CSTACK_CHECK_HOOK       py_enter_hook();        // SOS's: in every call, recursion and iterator
+extern uintptr_t py_stack_used;
+void py_stack_clean(void);
+void py_stack_raised(void);
+#define MICROPY_PORT_AFTER_CALL         if (py_stack_used) { py_stack_clean(); }    // SOS's: vm.c, CLEAR_POPPED
+#define MICROPY_PORT_AFTER_RAISE        if (py_stack_used) { py_stack_raised(); }
 
 // What a script must not reach (§6): raw memory, and code SOS didn't compile. py_run.c refuses to
 // compile with one of these on, whatever a later version's defaults are.
@@ -71,12 +76,14 @@ void py_enter_hook(void);
 
 #define MICROPY_ENABLE_EXTERNAL_IMPORT  (1)     // py_run.c's mp_import_stat() and mp_lexer_new_from_file()
 
-// Needs SOS's services, which aren't there yet: files, input, the clock.
+// Files, input and time are SOS's own (py_files.c, py_io.c), not upstream's.
 #define MICROPY_VFS                     (0)
 #define MICROPY_READER_VFS              (0)
 #define MICROPY_PY_BUILTINS_EXECFILE    (0)
-#define MICROPY_PY_SYS_STDFILES         (0)
+#define MICROPY_PY_SYS_STDFILES         (1)
 #define MICROPY_PY_BUILTINS_INPUT       (0)
+#define MICROPY_PORT_BUILTINS           {MP_ROM_QSTR(MP_QSTR_input), MP_ROM_PTR(&py_input_obj)},
+extern const struct _mp_obj_fun_builtin_var_t py_input_obj;     // py_io.c
 #define MICROPY_PY_TIME                 (0)
 #define MICROPY_PY_OS                   (0)
 #define MICROPY_PY_PLATFORM             (0)

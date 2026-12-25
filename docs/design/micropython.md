@@ -322,21 +322,33 @@ the last row it is SOS's code to write, over the shared services:
 | Python | Served by |
 |---|---|
 | `print`, `input`, `sys.stdin`, `sys.stdout`, `sys.stderr`, `sys.argv`, `sys.exit` | the ring, the input requests |
-| `open()` for reading, writing and appending, text or binary; `with` | the file requests, and one change below |
+| `open()`, text or binary; `with` | the open-file request |
 | `import` of `.py` files | the file requests |
-| `os.listdir`, `stat` (size, time, whether a directory), `remove`, `rename`, `mkdir` | the file requests |
-| `time.time`, `sleep`, `ticks_ms` | the clock, core 1's alarm |
+| `os`: `listdir`, `stat`, `remove`, `rename`, `mkdir`, `rmdir`, `getcwd`, `fsync` | the open-file request |
+| `time` | the clock, core 1's alarm |
 | `json`, `re`, `binascii`, `random`, `math`, `struct`, `heapq` | MicroPython's own |
 
-- **`open()` for writing needs a change in the requests.** Lua's calls write a file in one go; a
-  Python file stays open. Today each further piece opens the path again and makes the file if it is
-  gone, so a file renamed or removed meanwhile would come back as a second one, and only one card is
-  remembered for all writes. A continued write has to carry the file's identity, as
-  a chunked read does (`lua_file_mark_t`), and its card, and fail if either isn't the same any more.
-- **Reading** two files in turn opens each again for every piece, since core 0 holds one file at a
-  time. It works, slowly; whether it needs more is measured.
-- **Not offered:** reading and writing at once (`r+`), or changing the middle of a file. It raises an
-  error rather than doing something else.
+- **Files, built 2026-12-24** (`src/python/py_files.c`): `open()` with every mode Python has (`r`, `w`, `a`, `x`,
+  `+`, `b`), `with`, `for line in f`, `read`, `readinto`, `readline`, `readlines`, `write`, `seek`, `tell`, `flush`,
+  `close`. A file really stays open: one request, `LR_FILES`, carries the calls of `src/files/openfiles.h`, the
+  code native programs use too. The request is no language's own, so Lua's `io.open` can use it as it is.
+  - Six files and two directories at once. While a script writes a file, nobody else can open it, and the
+    script itself can't open it a second time (`OSError` 16).
+  - Each file has a buffer of 1 KB, so many small writes are few requests. What is in it reaches the card with
+    `flush()`, `close()`, a `seek()`, or the script's end, even one that fails or is stopped.
+  - A file the script never closed: `open(p, "w").write(s)` works as in Python. The file is closed when
+    another one can't be opened for its sake, and at the end at the latest.
+  - A `close` that fails at the script's end, after the interpreter's, makes the script fail and is said.
+- **`os`:** `listdir`, `stat` (Python's ten numbers), `remove` or `unlink`, `rename` (replaces a file
+  there), `mkdir`, `rmdir`, `getcwd`, and `fsync(f)`, after which what was written is on the card even if
+  the power fails. No `chdir`: a script's directory is where it was started. A name on the card that isn't
+  UTF-8 comes from `listdir` as bytes, and every call takes it so. Errors are `OSError` with `errno`.
+- **`input()`** asks the person at the shell; with a pipe before the script it reads a line of that, and the
+  prompt's last line isn't printed, unless it is over 80 characters. `sys.stdin` is what is piped in, and is
+  empty without a pipe. `sys.stderr` is the same output as `sys.stdout`.
+- **`time`** (`src/python/py_io.c`): `time` (whole seconds, `OSError` while the clock isn't set), `gmtime`,
+  `localtime` and `mktime` (the board's zone; MicroPython's tuple of eight, Monday is 0), `sleep`, `sleep_ms`,
+  `sleep_us`, `ticks_ms`, `ticks_us`, `ticks_diff`, `ticks_add`.
 - **`import`** looks in the script's directory, then `~/lib`, then `/var/python/lib`; `~/lib` only for a
   user's own script, not for root's or "nobody"'s, as run-by-name.md §7 has it for Lua. MicroPython
   lets a file named `json.py` or `re.py` there replace its own module; SOS turns the order round, so

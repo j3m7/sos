@@ -3241,7 +3241,7 @@ static const shell_cmd_t commands[] = {
     {"native", NULL, native_command, NULL, SHELL_PATH | SHELL_STDIN},
 #endif
 #if SOS_HAVE_PYTHON
-    {"python", NULL, python_command, NULL, SHELL_PATH},
+    {"python", NULL, python_command, NULL, SHELL_PATH | SHELL_STDIN},
 #endif
 #if SOS_HAVE_FILES
     {"edit", NULL, edit_command, NULL, SHELL_PATH | SHELL_GLOB | SHELL_SCREEN},
