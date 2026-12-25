@@ -3034,8 +3034,8 @@ Plus 2 W, 208 on the Pico 2 W; no SRAM.
   was dropped.
 - **Whole pieces are still twice as fast.** The sector two ragged pieces share is written
   twice whatever the rule. A writer of much data that can fill its buffer before writing
-  should: `fetch`, `sos.http`, `io.open`, `gunzip`, `gzip`, `unzip` and `tar` with a
-  gzipped archive do (`docs/design/archives.md`); `tar` with a plain archive doesn't yet.
+  should: `fetch`, `sos.http`, `io.open`, `gunzip`, `gzip`, `unzip` and `tar` do
+  (`docs/design/archives.md`).
 - **Small writes.** A write of less than a sector rewrites that sector each time. Only a
   buffer in the writer changes that.
 
