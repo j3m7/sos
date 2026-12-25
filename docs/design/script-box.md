@@ -116,16 +116,25 @@ Each item either moves or stops being believed:
 | the wake bits (`loopwake.c`) | stay writable: a false wake costs one pass of the main loop |
 | the error number for Python's maths (`lua_fp.c`) | stays writable: the script's own |
 
-As built (step 2): a kind says through `at_prompt` whether core 0 has its prompt open, which
-for scripts is the question the shell holds for the prompt's next line: core 0's own state.
-`core1_wait_seen()` is what core 0 takes the heartbeat's wait for: a line only with that, and
-nothing for a value that is no wait. The stop rule, the `core1` health check and the "still
-stopping" message go by it. Beats and waits still restart the patience of 10 s, never the 60 s.
+As built (step 2): a kind says through `at_prompt` whether core 0 has its prompt open. For
+scripts that is core 0's own state: the question the shell holds for the prompt's next line,
+or a line typed that core 0 hasn't handed over yet, and never once the prompt is to be left
+(Ctrl-D, `core1 stop`, the user's removal). `core1_wait_seen()` is what core 0 takes the
+heartbeat's wait for: a line only with that, and nothing for a value that is no wait. The
+stop rule, the `core1` health check and the "still stopping" message go by it. Beats and
+waits still restart the patience of 10 s, never the 60 s. A stop from elsewhere at the
+prompt can't be taken back from the prompt: whatever is typed after it runs nothing, and
+the stop stays asked. (`load` and `time` still count a core 1 that says it waits or sleeps
+as idle: those figures are the task's word.)
 
 What is left: at an open prompt a script that says it waits for a line and runs instead is
-not cut off, since core 0 can't tell whether the line before has ended: the word for that is
-the script's too. It holds core 1 and its own memory for as long as its user stays at the
-prompt. Leaving the prompt, or the session ending, closes the question, and the limits run.
+not cut off by its owner's Ctrl-C, since core 0 can't tell whether the line before has
+ended: the word for that is the script's too. It holds core 1 and its own memory for as
+long as its user stays at the prompt, as an honest prompt left open does. Leaving the
+prompt, the session ending, or anybody's `core1 stop` closes that, and the limits run. The
+way to close it, in step 3 or 4: the wait for a line becomes a call like the sleep. The
+privileged side marks "in the line wait" in `.core1_priv`, waits for core 0's words itself,
+and takes the mark away before it returns; core 0 then goes by that mark, not the heartbeat.
 
 **Where the code being the image makes a difference** to native.md §4:
 

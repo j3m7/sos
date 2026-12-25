@@ -248,6 +248,7 @@ void stub_screen_size(int rows, int cols) {
         fs.ops->resize(fs.self, rows, cols);
 }
 
+bool stub_shell_job(void) { return job.fn; }
 bool stub_shell_step(void) {
     if (fs.ops)
         return screen_step();
