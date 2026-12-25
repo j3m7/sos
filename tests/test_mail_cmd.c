@@ -2433,6 +2433,230 @@ TEST(a_store_in_the_old_shape_is_refused_in_both_forms) {
     stub_done();
 }
 
+// --- the mail of an SOS from before #1230 ------------------------------------------------------
+
+// Everything under `dir`, by name and by byte: how many entries, and a sum over each one's path,
+// kind, owner, mode, time and bytes that doesn't depend on the order they are listed in.
+typedef struct {
+    unsigned n;
+    uint64_t sum;
+} tree_t;
+
+static uint64_t fnv(uint64_t h, const void *data, size_t n) {
+    for (size_t i = 0; i < n; i++)
+        h = (h ^ ((const uint8_t *)data)[i]) * 1099511628211ull;
+    return h;
+}
+
+static void tree_of(const char *dir, tree_t *t) {
+    static uint8_t body[65536];
+    fs_dir_t d;
+    fs_stat_t fi;
+    if (fs_opendir(&d, &FS_SYSTEM, dir) != FS_OK)
+        return;
+    while (fs_readdir(&d, &fi) == FS_OK && fi.name[0]) {
+        char p[512];
+        snprintf(p, sizeof(p), "%s/%s", dir, fi.name);
+        uint64_t h = fnv(1469598103934665603ull, p, strlen(p));
+        h = fnv(h, &fi.kind, sizeof(fi.kind));
+        h = fnv(h, &fi.uid, sizeof(fi.uid));
+        h = fnv(h, &fi.mode, sizeof(fi.mode));
+        if (fi.kind == FS_KIND_DIR) {
+            tree_of(p, t);
+        } else {
+            size_t n = 0;
+            CHECK_EQ(fs_mem_get(p, body, sizeof(body), &n), FS_OK);
+            h = fnv(h, &fi.mtime, sizeof(fi.mtime));
+            h = fnv(h, body, n);
+        }
+        t->n++;
+        t->sum += h;
+    }
+    fs_closedir(&d);
+}
+
+// What `rm -r` does, as the firmware.
+static void remove_tree(const char *path) {
+    fs_dir_t d;
+    fs_stat_t fi;
+    char p[512];
+    for (;;) {                                      // the first entry until none is left
+        if (fs_opendir(&d, &FS_SYSTEM, path) != FS_OK)
+            break;
+        fs_err_t err = fs_readdir(&d, &fi);
+        fs_closedir(&d);
+        if (err != FS_OK || !fi.name[0])
+            break;
+        snprintf(p, sizeof(p), "%s/%s", path, fi.name);
+        if (fi.kind == FS_KIND_DIR)
+            remove_tree(p);
+        else
+            CHECK_EQ(fs_remove(&FS_SYSTEM, p), FS_OK);
+    }
+    CHECK_EQ(fs_remove(&FS_SYSTEM, path), FS_OK);
+}
+
+// The message files of `dir` named as before #1230 (";2," for ":2,"). How many.
+static unsigned name_as_before(const char *dir) {
+    fs_dir_t d;
+    fs_stat_t fi;
+    char names[8][MAIL_FILE_NAME_MAX + 1];
+    unsigned n = 0;
+    if (fs_opendir(&d, &FS_SYSTEM, dir) != FS_OK)
+        return 0;
+    while (n < 8 && fs_readdir(&d, &fi) == FS_OK && fi.name[0])
+        if (strstr(fi.name, ":2,") && strlen(fi.name) < sizeof(names[0]))
+            strcpy(names[n++], fi.name);
+    fs_closedir(&d);
+    for (unsigned i = 0; i < n; i++) {
+        char from[256], to[256];
+        snprintf(from, sizeof(from), "%s/%s", dir, names[i]);
+        snprintf(to, sizeof(to), "%s/%s", dir, names[i]);
+        *strstr(to + strlen(dir), ":2,") = ';';
+        CHECK_EQ(fs_rename(&FS_SYSTEM, from, to, 0), FS_OK);
+    }
+    return n;
+}
+
+// The state file at `path` in the form before #1230: the old magic, and in each record the byte
+// that held the flags of the file's name.
+static void state_as_before(const char *path) {
+    static uint8_t raw[MAIL_STATE_FILE_MAX];
+    size_t got = 0;
+    CHECK_EQ(fs_mem_get(path, raw, sizeof(raw), &got), FS_OK);
+    CHECK(got >= MAIL_STATE_HEADER && raw[6] == '2');
+    raw[6] = '1';
+    for (size_t at = MAIL_STATE_HEADER; at + MAIL_STATE_RECORD <= got; at += MAIL_STATE_RECORD)
+        raw[at + 14] = raw[at + 8] & 0x1f;
+    CHECK_EQ(fs_mem_put(path, raw, got), FS_OK);
+    own_mine(path);
+}
+
+// Whether the last command was refused as an older SOS's mail, with the words that say what to
+// remove, and reached no server.
+static bool refused_as_old(const char *what) {
+    bool ok = stub_said("its mail was stored by an older SOS and is not read") &&
+              stub_said("rm -r " MAILDIR " " STATEDIR ", then mail sync") &&
+              W.imap_opens == 0 && W.smtp_opens == 0 && W.asked == 0 && W.failed >= 1;
+    if (!ok) {
+        printf("  %s: failed %u, imap %u, smtp %u, asked %u\n", what, W.failed, W.imap_opens,
+               W.smtp_opens, W.asked);
+        show_output();
+    }
+    W.out_len = W.err_len = 0;
+    W.out[0] = W.err[0] = '\0';
+    W.failed = 0;
+    return ok;
+}
+
+// An account whose mail an SOS from before #1230 stored (message files named ";2,", the state in
+// its old form), with a flag change and a delete waiting to be sent. Nothing converts it: every
+// command that names the account is refused with the words that say what to remove, whoever types
+// it and cron's runner too. Afterwards every file of the user's mail is what it was, by name and
+// by byte, and neither server was connected to: so no STORE, EXPUNGE, APPEND, MOVE or COPY. Once
+// the two directories are removed by hand, a sync fetches the mail again.
+TEST(the_mail_of_an_older_sos_is_refused_and_left_alone) {
+    world(true);                                    // a sent message's copy would be APPENDed
+    three_messages();
+    CHECK(MAIL("mail", "sync", ACCOUNT));
+    CHECK(MAIL("mail", "flag", ACCOUNT, "1", "flagged"));
+    CHECK(MAIL("mail", "delete", ACCOUNT, "3"));
+    CHECK_EQ(W.failed, 0u);
+    write_file(DRAFTS "/d1", draft);
+    CHECK_EQ(name_as_before(MAILDIR "/cur"), 2u);   // the deleted one's file is gone
+    CHECK_EQ(name_as_before(MAILDIR "/.Sent/cur"), 3u);
+    state_as_before(STATEDIR "/INBOX.state");
+    state_as_before(STATEDIR "/.Sent.state");
+    tree_t before = {0}, after = {0};
+    tree_of(MAIL_TOP, &before);
+    CHECK(before.n > 10);
+    W.imap.log_len = 0;
+    W.imap.log[0] = '\0';
+    W.imap_opens = W.smtp_opens = 0;
+    W.asked = 0;
+    W.out_len = W.err_len = 0;
+    W.out[0] = W.err[0] = '\0';
+    W.failed = 0;
+
+    static const char *const typed[][6] = {
+        {"mail", "sync", ACCOUNT},
+        {"mail", "sync", ACCOUNT, "Sent"},
+        {"mail", "sync", ACCOUNT, "Fresh"},         // a folder with no state of its own
+        {"mail", "list", ACCOUNT},
+        {"mail", "list", ACCOUNT, "Sent"},
+        {"mail", "read", ACCOUNT, "1"},
+        {"mail", "read", "-r", ACCOUNT, "1"},
+        {"mail", "save", ACCOUNT, "1", "1"},
+        {"mail", "flag", ACCOUNT, "1", "seen"},
+        {"mail", "delete", ACCOUNT, "1"},
+        {"mail", "move", ACCOUNT, "1", "Sent"},
+        {"mail", "reply", ACCOUNT, "1"},
+        {"mail", "reply", "-a", ACCOUNT, "1"},
+        {"mail", "compose", ACCOUNT},
+        {"mail", "drafts", ACCOUNT},
+        {"mail", "send", ACCOUNT, "d1"},
+        {"mail", "check", ACCOUNT},
+        {"mail", "folders", ACCOUNT},
+        {"mail", "sent", ACCOUNT, "server"},
+        {"mail", "remove", ACCOUNT},
+        {"mail", "add", ACCOUNT},
+    };
+    for (size_t i = 0; i < sizeof(typed) / sizeof(typed[0]); i++) {
+        int argc = 0;
+        while (argc < 6 && typed[i][argc])
+            argc++;
+        CHECK(stub_mail(100000, argc, typed[i]));
+        CHECK(refused_as_old(typed[i][1]));
+    }
+    W.cron_runner = true;                           // her scheduled sync
+    CHECK(MAIL("mail", "sync", ACCOUNT));
+    CHECK(refused_as_old("cron's sync"));
+    W.cron_runner = false;
+    W.ssh_root = true;                              // root's, for her
+    CHECK(MAIL("mail", "sync", ALICES));
+    CHECK(refused_as_old("root's sync"));
+    CHECK(MAIL("mail", "owner", ALICES, "bob"));
+    CHECK(refused_as_old("owner"));
+    W.ssh_root = false;
+    CHECK(MAIL("mail", "accounts"));                // names no account: lists them as ever
+    CHECK(stub_said(ACCOUNT) && !stub_said("older SOS"));
+    CHECK_EQ(W.failed, 0u);
+
+    tree_of(MAIL_TOP, &after);
+    CHECK_EQ(after.n, before.n);
+    CHECK(after.sum == before.sum);
+    CHECK_EQ(staged_files(), 0u);
+    CHECK(has(OWNER_UID, ACCOUNT) && !has(1001, ACCOUNT));
+    CHECK_EQ(W.imap_opens, 0u);
+    CHECK_EQ(W.smtp_opens, 0u);
+    CHECK_EQ(W.imap.log_len, 0u);                   // not one command, so none that changes
+    CHECK_EQ(W.imap.appends, 0u);
+    CHECK_EQ(W.smtp.messages, 0u);
+
+    // An account whose INBOX has no state (never synced, or its state lost): another folder's
+    // state says it.
+    CHECK_EQ(fs_remove(&FS_SYSTEM, STATEDIR "/INBOX.state"), FS_OK);
+    W.out_len = W.err_len = 0;
+    W.out[0] = W.err[0] = '\0';
+    W.failed = 0;
+    CHECK(MAIL("mail", "sync", ACCOUNT));
+    CHECK(refused_as_old("sync, by Sent's state"));
+    CHECK(MAIL("mail", "send", ACCOUNT, "d1"));
+    CHECK(refused_as_old("send, by Sent's state"));
+    CHECK_EQ(files_in(MAILDIR "/cur"), 2u);
+
+    // What the words say to do, done by hand: the two directories go, and a sync fetches the
+    // mail again. The draft, in its own directory, is still there.
+    remove_tree(MAILDIR);
+    remove_tree(STATEDIR);
+    CHECK(MAIL("mail", "sync", ACCOUNT));
+    CHECK(stub_said("INBOX: 3 new") && stub_said("Sent: 3 new"));
+    CHECK_EQ(W.failed, 0u);
+    CHECK_EQ(name_as_before(MAILDIR "/cur"), 3u);   // three files named ":2,"
+    CHECK_EQ(files_in(DRAFTS), 1u);
+    stub_done();
+}
+
 // --- mail owner --------------------------------------------------------------------------------
 
 static void synced_for_alice(void) {
@@ -3404,15 +3628,26 @@ TEST(a_change_holds_one_copy_of_the_state) {
 // call the state invalid.
 TEST(a_state_that_cannot_be_read_says_the_cards_reason) {
     synced();
-    fs_mem_fail(FS_MEM_READ, 1, FS_NOMEM);
+    fs_mem_fail(FS_MEM_READ, 2, FS_NOMEM);      // the first read is the look for an older SOS's mail
     CHECK(MAIL("mail", "list", ACCOUNT));
     CHECK(stub_said("mail list: the folder's state can't be read: "
                     "not enough memory for the file system\n"));
-    fs_mem_fail(FS_MEM_OPEN, 1, FS_NOMEM);
+    fs_mem_fail(FS_MEM_OPEN, 2, FS_NOMEM);
     CHECK(MAIL("mail", "flag", ACCOUNT, "3", "seen"));
     CHECK(stub_said("mail flag: the folder's state can't be read: "
                     "not enough memory for the file system\n"));
     CHECK_EQ(W.failed, 2u);
+    // That look, refused by the card, refuses the command: a state that can't be read is not
+    // taken for one that isn't an older SOS's.
+    fs_mem_fail(FS_MEM_READ, 1, FS_NOMEM);
+    CHECK(MAIL("mail", "list", ACCOUNT));
+    CHECK(stub_said("mail list: " ACCOUNT ": its mail on the card can't be looked at: "
+                    "not enough memory for the file system\n"));
+    fs_mem_fail(FS_MEM_OPEN, 1, FS_BUSY);
+    CHECK(MAIL("mail", "sync", ACCOUNT));
+    CHECK(stub_said("mail sync: " ACCOUNT ": its mail on the card can't be looked at: "));
+    CHECK_EQ(W.failed, 4u);
+    CHECK_EQ(W.imap_opens, 1u);                 // synced()'s alone
     stub_done();
 }
 
@@ -4846,6 +5081,7 @@ TEST_MAIN(
     RUN(a_user_has_only_their_own_accounts));
     FREED(RUN(root_names_any_account_and_sees_them_all));
     FREED(RUN(a_scheduled_mail_command_is_its_users));
+    FREED(RUN(the_mail_of_an_older_sos_is_refused_and_left_alone));
     FREED(RUN(a_store_in_the_old_shape_is_refused_in_both_forms));
     FREED(RUN(mail_owner_gives_an_account_and_its_mail_to_another_user));
     FREED(RUN(mail_owner_is_roots_and_refuses_what_it_cannot_do));

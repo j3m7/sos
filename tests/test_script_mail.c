@@ -342,6 +342,30 @@ TEST(moves_that_are_refused) {
     done();
 }
 
+// The mail of an SOS from before #1230 (the state's form of then): sos.mail lists nothing of the
+// account and moves nothing, with the words that say what to remove. The state and the files
+// stay as they are, and no server is reached.
+TEST(the_mail_of_an_older_sos_is_refused) {
+    world(2);
+    static uint8_t was[MAIL_STATE_FILE_MAX], is[MAIL_STATE_FILE_MAX];
+    size_t n_was = 0, n_is = 0;
+    CHECK_EQ(fs_mem_get(STATE "/INBOX.state", was, sizeof(was), &n_was), FS_OK);
+    was[6] = '1';                                           // "SOSMST1\n"
+    CHECK_EQ(fs_mem_put(STATE "/INBOX.state", was, n_was), FS_OK);
+    own_paths(ALICE, STATE "/INBOX.state", NULL);
+    unsigned opens = W.imap_opens;
+    CHECK(refused(ALICE, "t1", 0, "stored by an older SOS"));
+    CHECK(refused(ALICE, "t1", uv, "rm -r " MAILDIR " " STATE ", then mail sync"));
+    CHECK(refused(ALICE, "t1/Lists/sos", 0, "stored by an older SOS"));
+    CHECK(move_refused("t1", "Lists/sos", "stored by an older SOS"));
+    CHECK_EQ(W.imap_opens, opens);
+    CHECK_EQ(files(), 2u);
+    CHECK(!targets_file());
+    CHECK_EQ(fs_mem_get(STATE "/INBOX.state", is, sizeof(is), &n_is), FS_OK);
+    CHECK(n_is == n_was && !memcmp(is, was, n_was));
+    done();
+}
+
 // No sync could send a move out of a folder the server hasn't, and it may be the only copy.
 TEST(a_folder_the_server_lost) {
     world(1);
@@ -605,6 +629,7 @@ TEST_MAIN(
     RUN(messages_are_moved);
     RUN(a_folder_named_as_shown);
     RUN(moves_that_are_refused);
+    RUN(the_mail_of_an_older_sos_is_refused);
     RUN(a_folder_the_server_lost);
     RUN(a_move_with_a_failing_card);
     RUN(a_script_stopped_anywhere);

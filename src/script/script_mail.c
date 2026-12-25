@@ -80,6 +80,8 @@ static const char *find(const script_mail_req_t *q, place_t *p) {
         return "no credential record for this user: the board needs a restart";
     if (!mail_store_exists(&p->ref))
         return "no such account";
+    if ((err = mail_old_store(&p->ref)) != NULL)
+        return err;                         // an older SOS's mail: not read, not changed
     switch (mail_folder_resolve(p->ref.who, &p->ref, folder, p->mapped, sizeof(p->mapped), p->state,
                                 sizeof(p->state))) {
     case MAIL_FIND_OK:          break;

@@ -2703,7 +2703,10 @@ void mail_reader_run(shell_t *sh, const char *account, const char *folder) {
     }
     if (account) {
         mail_ref_t ref;
-        if (mail_ref_resolve(sh, account, &ref) || !mail_store_exists(&ref))
+        const char *bad = mail_ref_resolve(sh, account, &ref);
+        if (bad && mail_store_exists(&ref))
+            failed_with(sh, account, bad);              // an older SOS's mail (mail_old_store())
+        else if (bad || !mail_store_exists(&ref))
             failed_with(sh, account, "no such account (mail accounts lists them)");
         else
             run_folder(sh, account, folder);

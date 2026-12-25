@@ -69,6 +69,89 @@ uint16_t mail_caller_uid(const shell_t *sh) {
     return sh->uid;
 }
 
+// The first bytes of the state file at `path`, read as `who`: whether they are the old form's.
+static fs_err_t state_is_old(const fs_cred_t *who, const char *path, bool *old) {
+    fs_file_t f;
+    uint8_t head[8];
+    size_t got = 0;
+    fs_err_t err = fs_open(&f, who, path, FS_O_READ);
+    if (err != FS_OK)
+        return err;
+    err = fs_read(&f, head, sizeof(head), &got);
+    fs_close(&f);
+    *old = err == FS_OK && mail_fstate_old(head, got);
+    return err;
+}
+
+const char *mail_old_store(const mail_ref_t *ref) {
+    // The words, and before them the path looked at: short enough for the reader's line of 160
+    // with the account's name before it, and nothing of it on the stack.
+    static char words[176];
+    // No card: nothing to look at, and the command's own mount says so. Without the owner's
+    // credential nothing of the account is opened either (mail_ref_resolve()).
+    if (!ref->who || !sdcard_mount(NULL))
+        return NULL;
+    // The INBOX's state says it for nearly every account: one open and one read, no memory taken.
+    bool old = false;
+    fs_err_t err = mail_path(MAIL_P_STATE, ref, "INBOX.state", words, sizeof(words))
+                       ? state_is_old(ref->who, words, &old)
+                       : FS_NAMETOOLONG;
+    if (err == FS_NOENT) {
+        // A state directory without it (the INBOX never synced): the first state file there is.
+        struct {
+            fs_dir_t d;
+            fs_stat_t ent;
+            // "/var/mail/65535/_state/" and a name of MAIL_NAME_MAX fit in 40.
+            char dir[48], path[48 + 1 + sizeof(((fs_stat_t *)0)->name)];
+        } *w = heap_alloc_or_reclaim_in(HEAP_MAIL, FS_HEAP_FILES, sizeof(*w));
+        if (!w)                             // closed: not taken for an account with no old mail
+            return "not enough free memory to look at the account's mail";
+        err = mail_path(MAIL_P_STATE, ref, NULL, w->dir, sizeof(w->dir))
+                  ? fs_opendir(&w->d, ref->who, w->dir)
+                  : FS_NAMETOOLONG;
+        bool open = err == FS_OK;
+        while (err == FS_OK) {
+            if ((err = fs_readdir_name(&w->d, &w->ent)) != FS_OK || !w->ent.name[0])
+                break;
+            size_t n = strlen(w->ent.name);
+            if (w->ent.kind != FS_KIND_FILE || n < 6 || strcmp(w->ent.name + n - 6, ".state") != 0)
+                continue;
+            snprintf(w->path, sizeof(w->path), "%s/%s", w->dir, w->ent.name);
+            err = state_is_old(ref->who, w->path, &old);
+            break;                          // one says it: an account's are one firmware's
+        }
+        if (open)
+            fs_closedir(&w->d);
+        heap_release(HEAP_MAIL, w);
+    }
+    if (old) {
+        // The two directories, each written where the words have got to.
+        static const char first[] = "its mail was stored by an older SOS and is not read: rm -r ";
+        static const char last[] = ", then mail sync";
+        size_t n = sizeof(first) - 1;
+        memcpy(words, first, n + 1);
+        if (mail_path(MAIL_P_MAILDIR, ref, NULL, words + n, sizeof(words) - n)) {
+            n += strlen(words + n);
+            if (n + 1 < sizeof(words))
+                words[n++] = ' ';
+            if (mail_path(MAIL_P_STATE, ref, NULL, words + n, sizeof(words) - n)) {
+                n += strlen(words + n);
+                snprintf(words + n, sizeof(words) - n, "%s", last);
+                return words;
+            }
+        }
+        err = FS_NAMETOOLONG;
+    }
+    // No state directory is no mail yet. Anything else the card says is closed: a state that
+    // can't be read is not taken for one that isn't old.
+    if (err != FS_OK && err != FS_NOENT && err != FS_NOPATH && err != FS_NOTDIR) {
+        snprintf(words, sizeof(words), "its mail on the card can't be looked at: %s",
+                 fs_strerror(err));
+        return words;
+    }
+    return NULL;
+}
+
 const char *mail_ref_resolve(const shell_t *sh, const char *spec, mail_ref_t *ref) {
     uint16_t caller = mail_caller_uid(sh);
     const char *err = mail_ref_parse(caller, spec, ref);
@@ -80,7 +163,7 @@ const char *mail_ref_resolve(const shell_t *sh, const char *spec, mail_ref_t *re
             return "no credential record for this user: the board needs a restart";
         ref->who = &FS_ROOT;
     }
-    return err;
+    return err ? err : mail_old_store(ref);
 }
 
 bool mail_ref_for(shell_t *sh, const char *cmd, const char *spec, mail_ref_t *ref) {

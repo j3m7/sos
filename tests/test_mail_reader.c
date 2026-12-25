@@ -1215,6 +1215,33 @@ TEST(mail_open_names_the_account_and_the_folder_and_refuses_what_it_cannot_open)
     nothing_left();
 }
 
+// The mail of an SOS from before #1230 (the state's form of then): the reader opens nothing of
+// it, named or as the only account, and says what to remove, whole. The state stays as it is.
+TEST(the_mail_of_an_older_sos_is_not_opened) {
+    fresh();
+    folder(2);
+    static uint8_t was[MAIL_STATE_FILE_MAX], is[MAIL_STATE_FILE_MAX];
+    size_t n_was = 0, n_is = 0;
+    CHECK_EQ(fs_mem_get(STATE, was, sizeof(was), &n_was), FS_OK);
+    was[6] = '1';                                       // "SOSMST1\n"
+    CHECK_EQ(put_mine(STATE, was, n_was), FS_OK);
+    static const char *const typed[] = {"mail open work", "mail", "mail open work INBOX"};
+    for (size_t i = 0; i < sizeof(typed) / sizeof(typed[0]); i++) {
+        fake.out_len = 0;
+        fake.out[0] = '\0';
+        run_mail(typed[i]);
+        CHECK(!shell_raw_mode(&sh));
+        CHECK(strstr(shell_error(), "work: its mail was stored by an older SOS and is not read: "
+                                    "rm -r /var/mail/1000/work /var/mail/1000/_state/work, then "
+                                    "mail sync"));
+        nothing_left();
+    }
+    CHECK_EQ(fs_mem_get(STATE, is, sizeof(is), &n_is), FS_OK);
+    CHECK(n_is == n_was && !memcmp(is, was, n_was));
+    char path[160];
+    CHECK(exists(msg_path(1, 0, path, sizeof(path))) && exists(msg_path(2, 0, path, sizeof(path))));
+}
+
 TEST(mail_with_no_account_or_a_broken_one_says_so) {
     fresh();
     n_accounts = 0;
@@ -4987,6 +5014,7 @@ TEST_MAIN(
     RUN(tab_goes_to_the_next_unread_message_and_says_when_there_is_none);
     RUN(a_folder_without_messages_says_why_and_still_opens);
     RUN(mail_open_names_the_account_and_the_folder_and_refuses_what_it_cannot_open);
+    RUN(the_mail_of_an_older_sos_is_not_opened);
     RUN(mail_with_no_account_or_a_broken_one_says_so);
     RUN(mail_refuses_without_a_card_and_when_the_memory_is_short);
     RUN(several_accounts_show_their_list_first_and_enter_opens_one);

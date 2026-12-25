@@ -114,6 +114,23 @@ TEST(find_add_remove) {
 }
 
 // The flags a message's file is named by: the server's, with the change not yet sent applied.
+// The form before #1230 is told apart from a broken file: it is an older SOS's mail, refused and
+// never started again (state.h).
+TEST(the_form_before_is_known) {
+    static uint8_t buf[MAIL_STATE_FILE_MAX];
+    mail_rec_t two[2];
+    mail_fstate_t s = {.cap = 2, .r = two, .uidvalidity = 7};
+    size_t n = mail_fstate_write(&s, buf, sizeof(buf));
+    CHECK_EQ(n, MAIL_STATE_HEADER);
+    CHECK(!mail_fstate_old(buf, n));
+    CHECK(mail_fstate_parse(buf, n, &s) == NULL);
+    buf[6] = '1';
+    CHECK(mail_fstate_old(buf, n) && mail_fstate_old(buf, 8));
+    CHECK(mail_fstate_parse(buf, n, &s) != NULL);           // and never read as this form
+    CHECK(!mail_fstate_old(buf, 7) && !mail_fstate_old(buf, 0));
+    CHECK(!mail_fstate_old((const uint8_t *)"not a state", 11));
+}
+
 TEST(name_flags) {
     mail_rec_t r = rec(1);
     r.flags = IMAP_FLAG_SEEN | IMAP_FLAG_ANSWERED | IMAP_FLAG_RECENT;
@@ -211,6 +228,7 @@ TEST(move_targets) {
 int main(void) {
     RUN(round_trip);
     RUN(find_add_remove);
+    RUN(the_form_before_is_known);
     RUN(name_flags);
     RUN(what_doesnt_parse);
     RUN(keep_from);

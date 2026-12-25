@@ -10,7 +10,10 @@
 // The file, little-endian:
 //
 //   header (32 bytes)
-//     magic        8   "SOSMST1\n"
+//     magic        8   "SOSMST2\n" ("SOSMST1\n" was the form before #1230: its records had the
+//                      flags of the file's name in a byte, its message files ";2," for ":2," and
+//                      other folder escapes. Such a state is an older SOS's mail: refused,
+//                      mail_fstate_old(), never read, changed or taken for no state)
 //     uidvalidity  4   the server's UIDVALIDITY when these records were made (never 0)
 //     uidnext      4   the highest UID seen + 1 (0: unknown)
 //     modseq       8   HIGHESTMODSEQ with CONDSTORE, else 0
@@ -83,6 +86,14 @@ const char *mail_fstate_parse(const uint8_t *buf, size_t len, mail_fstate_t *st)
 const char *mail_fstate_header(const uint8_t *buf, mail_fstate_t *st, uint32_t *count);
 const char *mail_fstate_record(const uint8_t *p, const mail_fstate_t *st, uint32_t last,
                                mail_rec_t *r);
+
+// Whether the file's first `len` bytes begin a state of the form before this one (above). Every
+// reader of a state file refuses it with MAIL_OLD_STATE, or with mail_old_store()'s words, which
+// name the directories (mail_cmd.h); none takes it for a broken state, which a sync starts again.
+bool mail_fstate_old(const uint8_t *buf, size_t len);
+#define MAIL_OLD_STATE                                                                             \
+    "the folder was stored by an older SOS and is not read: remove the account's mail and state "  \
+    "directories (man mail), then mail sync"
 
 // A record with a local change not yet sent: a flag change, a delete or a move.
 bool mail_rec_pending(const mail_rec_t *r);

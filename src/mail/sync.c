@@ -614,6 +614,10 @@ static bool load_trimmed(mail_sync_t *y, fs_file_t *f) {
     if (err == FS_OK && got != MAIL_STATE_HEADER)
         err = FS_CORRUPT;
     const char *bad = err == FS_OK ? mail_fstate_header(rec, &y->st, &count) : NULL;
+    if (bad && mail_fstate_old(rec, MAIL_STATE_HEADER)) {
+        fail(y, MAIL_OLD_STATE, NULL);
+        return false;
+    }
     if (!bad && err == FS_OK &&
         fs_size(f) != MAIL_STATE_HEADER + (uint64_t)count * MAIL_STATE_RECORD)
         bad = "the size doesn't match the record count";
@@ -665,7 +669,8 @@ static bool load_trimmed(mail_sync_t *y, fs_file_t *f) {
 
 // The folder's state, or none when it has no state file yet (or a broken one: it starts again,
 // keeping the files it finds, see step_download). Any other error fails the folder: starting
-// again then would save an empty state over one that may hold local changes not yet pushed.
+// again then would save an empty state over one that may hold local changes not yet pushed. So
+// does a state in the form before this one (mail_fstate_old()).
 static bool load_state(mail_sync_t *y) {
     fs_file_t f;                            // where the FIL was
     y->st.n = 0;
@@ -690,6 +695,12 @@ static bool load_state(mail_sync_t *y) {
         return false;
     }
     if (mail_fstate_parse(y->file, got, &y->st) != NULL) {
+        // An older SOS's state is not a broken one: starting again would write over it, with the
+        // changes it holds, and leave its files beside the new ones. Nothing here is touched.
+        if (mail_fstate_old(y->file, got)) {
+            fail(y, MAIL_OLD_STATE, NULL);
+            return false;
+        }
         y->st.n = 0;                        // no usable state: the folder starts again
         y->stats.state_broken = got > 0;    // ...and the report says so (#527)
     }

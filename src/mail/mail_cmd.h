@@ -34,7 +34,21 @@ void mail_help(shell_t *sh);
 // step 8): its entries are root's, as only the console writes the table.
 bool mail_ref_for(shell_t *sh, const char *cmd, const char *spec, mail_ref_t *ref);
 // The same without a word: NULL, or why not (for the jobs the reader runs, which keep what is said).
+// An account whose mail on the card is an older SOS's is refused here (mail_old_store()), so every
+// command that names an account is.
 const char *mail_ref_resolve(const shell_t *sh, const char *spec, mail_ref_t *ref);
+
+// Whether the account's mail on the card was stored by an SOS from before #1230 (message files
+// named ";2,", the state's form before this one, mail/state.h): NULL if not, else the words, which
+// name the two directories to remove; then a sync fetches the mail again. Nothing is converted, and
+// nothing of such a store is read, changed or deleted, nor anything on the server touched for it:
+// every entry point asks first (mail_ref_resolve(), and sos.mail's lookup, script/script_mail.c).
+// It reads the first bytes of the INBOX's state, one open and one read with no memory taken, or
+// without one those of the first state file in the account's state directory: one firmware wrote
+// them all. A state the card won't give is refused too, in the card's words; no state directory
+// is no mail yet. A folder's state met later in the old form (a store put together by hand) is
+// refused where it is read, with MAIL_OLD_STATE.
+const char *mail_old_store(const mail_ref_t *ref);
 
 // The uid mail takes the shell's accounts to be: its user's (cron's runner is nobody's: none).
 uint16_t mail_caller_uid(const shell_t *sh);

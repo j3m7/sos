@@ -7,7 +7,12 @@
 
 #include <string.h>
 
-static const char magic[8] = {'S', 'O', 'S', 'M', 'S', 'T', '1', '\n'};
+static const char magic[8] = {'S', 'O', 'S', 'M', 'S', 'T', '2', '\n'};
+static const char magic_old[8] = {'S', 'O', 'S', 'M', 'S', 'T', '1', '\n'};
+
+bool mail_fstate_old(const uint8_t *buf, size_t len) {
+    return len >= sizeof(magic_old) && !memcmp(buf, magic_old, sizeof(magic_old));
+}
 
 static uint16_t get16(const uint8_t *p) {
     return (uint16_t)(p[0] | p[1] << 8);

@@ -1540,6 +1540,43 @@ TEST(an_unreadable_state_fails_the_folder) {
     CHECK_EQ(loaded.n, 3);
 }
 
+// A state in the form before #1230 is an older SOS's mail, not a broken state: the folder fails
+// and is not started again. The state's bytes and the files stay as they are, and the server gets
+// no command that changes anything, whatever the state had waiting and whatever the server has
+// dropped since. The same when the state is larger than the account keeps (the trimmed load).
+TEST(an_older_state_fails_the_folder_and_is_left_alone) {
+    fresh_card();
+    for (uint32_t u = 1; u <= 6; u++)
+        add(u, 0, "m");
+    cap = 8;
+    CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);
+    CHECK(load() && loaded.n == 6);
+    loaded.r[0].pending = IMAP_FLAG_SEEN | IMAP_FLAG_SEEN << 8;     // a flag change waiting
+    loaded.r[1].state = MAIL_REC_DELETE;                            // and a delete
+    save_loaded();
+    static uint8_t was[MAIL_STATE_FILE_MAX], is[MAIL_STATE_FILE_MAX];
+    size_t n_was = 0, n_is = 0;
+    CHECK(card_read(STATE, was, sizeof(was), &n_was));
+    was[6] = '1';                                                   // "SOSMST1\n"
+    CHECK(card_write(STATE, was, n_was, false));
+    drop(3);                                // gone on the server: its file would be removed
+    add(7, 0, "new");
+    for (int pass = 0; pass < 2; pass++) {
+        cap = pass ? 4 : 8;                 // 4: fewer than the state holds
+        srv.log_len = 0;
+        srv.log[0] = '\0';
+        CHECK_EQ(sync_once(false), MAIL_SYNC_FAILED);
+        CHECK(strstr(mail_sync_error(y), "stored by an older SOS") != NULL);
+        CHECK(card_read(STATE, is, sizeof(is), &n_is));
+        CHECK(n_is == n_was && !memcmp(is, was, n_was));
+        CHECK_EQ(files_in_sub("/cur"), 6u);
+        CHECK(on_card(3, 0) && !on_card(7, 0));
+        CHECK(!strstr(srv.log, "STORE") && !strstr(srv.log, "EXPUNGE") &&
+              !strstr(srv.log, "APPEND") && !strstr(srv.log, "MOVE") && !strstr(srv.log, "COPY"));
+    }
+    cap = 8;
+}
+
 // The sync's open download and the directory it walks hold the files layer (#849); a cancel
 // mid-download (the job's end: mail_sync_save_now(), then mail_sync_end()) gives them back.
 TEST(the_open_files_hold_the_files_layer) {
@@ -2465,6 +2502,7 @@ int main(int argc, char **argv) {
     RUN(a_sync_goes_as_its_cred);
     RUN(a_changed_card_is_never_written);
     RUN(an_unreadable_state_fails_the_folder);
+    RUN(an_older_state_fails_the_folder_and_is_left_alone);
     RUN(a_refused_write_says_the_cards_reason);
     RUN(batches_of_messages);
     RUN(a_batch_is_of_one_kind);
