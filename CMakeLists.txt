@@ -696,7 +696,7 @@ set(SOS_SOURCES_PYTHON
 if (NOT SOS_FEATURE_LUA)
     list(APPEND SOS_SOURCES_NATIVE src/script/script_rights.c)
 endif()
-if (SOS_FEATURE_NATIVE OR SOS_FEATURE_PYTHON)
+if (SOS_FEATURE_NATIVE OR SOS_FEATURE_PYTHON OR (SOS_HAVE_FILES AND SOS_FEATURE_LUA))
     list(APPEND SOS_SOURCES src/files/openfiles.c)       # a program's or a script's open files
 endif()
 if (SOS_HAVE_FILES)                             # its settings are a file
@@ -705,9 +705,10 @@ endif()
 if (SOS_HAVE_FILES)
     list(APPEND SOS_SOURCES ${SOS_SOURCES_FILES})
     if (SOS_FEATURE_LUA)
-        list(APPEND SOS_SOURCES src/script/script_held.c)    # a script's open file or directory
+        list(APPEND SOS_SOURCES src/script/script_held.c     # a script's open file or directory
+            src/lua/lua_file.c)
     endif()
-    if (SOS_FEATURE_PYTHON)
+    if (SOS_FEATURE_LUA OR SOS_FEATURE_PYTHON)
         list(APPEND SOS_SOURCES src/script/script_files.c)   # the files a script keeps open
     endif()
     if (SOS_FEATURE_LUA AND SOS_FEATURE_MAIL)

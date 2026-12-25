@@ -3,6 +3,7 @@
 //
 // See fake_core0.h.
 
+#include "files/openfiles_abi.h"
 #include "fake_core0.h"
 
 #include <inttypes.h>
@@ -428,6 +429,45 @@ static void serve_screen(void) {
     gives(0, n);
 }
 
+// A file the script keeps open: one at a time, and what is written goes nowhere.
+static void serve_files(void) {
+    static int f;
+    static uint32_t at;
+    uint8_t *d = script_job.data;
+    const uint32_t *arg = script_req.call.arg;
+    switch (script_req.call.number) {
+    case SOS_CALL_OPEN:
+        d[script_req.len < SCRIPT_REQ_DATA ? script_req.len : 0] = '\0';
+        f = file((const char *)d);
+        at = 0;
+        if (f < 0 && !(arg[0] & SOS_O_CREAT)) {
+            fails("no such file");
+            script_ans.arg = SOS_ENOENT;
+        } else {
+            gives(0, SOS_FD_FIRST);
+        }
+        break;
+    case SOS_CALL_READ: {
+        uint32_t size = f < 0 ? 0 : size_of(f), n = at < size ? size - at : 0;
+        n = n < arg[1] ? n : arg[1];
+        for (uint32_t i = 0; i < n; i++)
+            d[i] = card[f].text ? (uint8_t)card[f].text[at + i] : made(at + i);
+        at += n;
+        gives(n, n);
+        break;
+    }
+    case SOS_CALL_WRITE: gives(0, script_req.len); break;
+    case SOS_CALL_LSEEK: {
+        int64_t to = (int64_t)(arg[2] | (uint64_t)arg[3] << 32) + (arg[1] == SOS_SEEK_CUR ? at : 0);
+        at = (uint32_t)to;
+        memcpy(d, &to, sizeof(to));
+        gives(sizeof(to), 0);
+        break;
+    }
+    default: break;
+    }
+}
+
 static void serve(void) {
     uint8_t *d = script_job.data;
     gives(0, 0);
@@ -479,6 +519,7 @@ static void serve(void) {
         break;
     case LR_SCREEN: serve_screen(); break;
     case LR_MAIL_LIST: case LR_MAIL_MOVE: serve_mail(false); break;
+    case LR_FILES: serve_files(); break;
     default: break;                         // done, with nothing to say
     }
 }
@@ -560,6 +601,16 @@ static void show(void) {
         say("MAIL_MOVE %.256s uidvalidity %" PRIu32 " messages %" PRIu32 " ", p, script_req.arg, script_req.offset);
         if (script_req.len > SCRIPT_REQ_DATA)
             broke("a move larger than the payload");
+        else
+            bytes(text, script_req.len);
+        break;
+    case LR_FILES:
+        say("FILES %" PRIu32, script_req.call.number);
+        for (unsigned i = 0; i < 4; i++)
+            say(" %" PRId32, (int32_t)script_req.call.arg[i]);
+        say(" ");
+        if (script_req.len > SCRIPT_REQ_DATA)
+            broke("a call larger than the payload");
         else
             bytes(text, script_req.len);
         break;

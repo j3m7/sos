@@ -41,7 +41,7 @@
 #include "fs/fs.h"
 #include "script/script_held.h"
 #endif
-#if SOS_HAVE_FILES && SOS_HAVE_PYTHON
+#if SOS_HAVE_FILES && (SOS_HAVE_LUA || SOS_HAVE_PYTHON)
 #include "script/script_files.h"
 #define SCRIPT_FILES 1                  // files a script keeps open
 #else

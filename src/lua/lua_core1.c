@@ -58,6 +58,9 @@
 #include "lua/lua_mail.h"
 #endif
 #include "lua/lua_mem.h"
+#if SOS_HAVE_FILES
+#include "lua/lua_file.h"
+#endif
 #include "lua/lua_sleep.h"
 #include "net/http.h"
 
@@ -1700,6 +1703,19 @@ static int screen_key(uint32_t ms, uint32_t *keys, int *rows, int *cols, const c
 
 static const lua_screen_ops_t screen_ops = {screen_open, screen_draw, screen_key, script_screen_close};
 
+#if SOS_HAVE_FILES
+static void stop_check(lua_State *L) {
+    if (core1_stop_asked())
+        interrupt(L);                           // raises
+}
+
+// `io` has only `open` (lua_file.h).
+static int open_io(lua_State *L) {
+    lua_file_push(L, stop_check);
+    return 1;
+}
+#endif
+
 static int open_sos(lua_State *L) {
     lua_dir_init(L, list_page, list_close);
     luaL_newlib(L, sos_lib);
@@ -1752,6 +1768,9 @@ static void open_libs(lua_State *L) {
         {LUA_TABLIBNAME, luaopen_table},    {LUA_STRLIBNAME, luaopen_string},
         {LUA_MATHLIBNAME, luaopen_math},    {LUA_UTF8LIBNAME, luaopen_utf8},
         {LUA_LOADLIBNAME, luaopen_package}, {"sos", open_sos},
+#if SOS_HAVE_FILES
+        {LUA_IOLIBNAME, open_io},
+#endif
         {NULL, NULL},
     };
     for (const luaL_Reg *lib = libs; lib->func; lib++) {
@@ -1936,6 +1955,13 @@ static void run_job(void) {
             snprintf(error, cap, "%s",
                      msg ? msg : "error (not a string)");
         }
+#if SOS_HAVE_FILES
+        char why[160];
+        if (!lua_file_end(why, sizeof(why)) && ok) {    // what files the script didn't close still hold
+            ok = false;
+            snprintf(error, cap, "a file it left open: %s", why);
+        }
+#endif
         running_L = L;          // lua_close() runs code on the main thread (and frees coroutines)
         lua_close(L);
         running_L = NULL;
