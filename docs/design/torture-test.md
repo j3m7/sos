@@ -661,7 +661,7 @@ refuses a level the image can't do.
 
 | Step | What | Shows |
 |---|---|---|
-| 1 | the harness's frame: workers as threads, the pools sized from the limits found at the start, within the count of failed connections (§4.2, §5.1), the tokens and each line's expected outcomes (§5.2), the monitor on root's session, the pauses, the timeline, the report with §8.4's figures; lanes 1, 2 and 10; levels 1 and 2. A host test with a fake board, as `perm-soak-test.sh` | **two lanes at once on dev-3, with memory compared at the pauses** |
+| 1 | the harness's frame: workers as threads, the pools sized from the limits found at the start, within the count of failed connections (§4.2, §5.1), the tokens and each line's expected outcomes (§5.2), the monitor on root's session, the pauses, the timeline, the report with §8.4's figures; lanes 1, 2 and 10; levels 1 and 2. Its own test with a fake board, `tools/test/torture-test.sh`, run by hand: not in the host tests, CI or `pr-ready` | **two lanes at once on dev-3, with memory compared at the pauses** |
 | 2 | lanes 3, 4, 5 and 8, detached shells with background jobs, `setup` and `teardown`, the HTTPS server | most of the heap's users running together |
 | 3 | lanes 6, 7 and 9, the tries past each limit, the churn, level 3 | **the first night at level 3: how much room today's limits leave on the Plus 2 W** |
 | 4 | level 4 on a test image; `--limit` | the room measured, not estimated |
