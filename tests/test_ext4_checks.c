@@ -688,6 +688,109 @@ TEST(volumes_and_logs_of_e2fsprogs_are_taken) {
     CHECK_EQ(system(cmd), 0);
 }
 
+// Files laid out as SOS never writes them, by e2fsprogs: holes in the middle and at the end,
+// blocks that don't lie in the file's order (one right behind a run it doesn't follow), a
+// range allocated and never written. Read through the layer at random places in pieces of
+// many sizes, each read held to what debugfs dumps: a read that takes blocks together
+// (lib/lwext4/SOS-CHANGES.md: a read across blocks) must take only those that follow each other.
+TEST(files_of_other_layouts_are_read_right) {
+    static const struct { const char *name; size_t size; } files[] = {
+        {"sparse", 165074}, {"perm", 49852}, {"unw", 12288}, {"hend", 28677},
+    };
+    static const char script[] =
+        "punch sparse 2 4\npunch sparse 9 9\npunch sparse 20 31\npunch hend 5 6\n"
+        "setb 9000\nbmap perm 0 9000\nsetb 9001\nbmap perm 1 9001\nsetb 9005\nbmap perm 2 9005\n"
+        "setb 9003\nbmap perm 3 9003\nsetb 9004\nbmap perm 4 9004\nsetb 9002\nbmap perm 5 9002\n"
+        "setb 9006\nbmap perm 6 9006\nsetb 9007\nbmap perm 7 9007\nsetb 9008\nbmap perm 8 9008\n"
+        "setb 9020\nbmap perm 9 9020\nsetb 9010\nbmap perm 10 9010\nsetb 9011\nbmap perm 11 9011\n"
+        "setb 9012\nbmap perm 12 9012\n"
+        "fallocate unw 3 9\nset_inode_field unw size 41059\n"
+        "dump sparse ref_sparse\ndump perm ref_perm\ndump unw ref_unw\ndump hend ref_hend\n";
+    const char *tmp = getenv("TMPDIR");
+    char dir[200], cmd[1024], path[256];
+    snprintf(dir, sizeof dir, "%s/sos-ext4-XXXXXX", tmp && *tmp ? tmp : "/tmp");
+    CHECK(mkdtemp(dir) != NULL);
+    snprintf(cmd, sizeof cmd, "mkdir '%s/root'", dir);
+    CHECK_EQ(system(cmd), 0);
+    static uint8_t want[1 << 18], got[1 << 17];
+    for (size_t i = 0; i < sizeof files / sizeof files[0]; i++) {
+        for (size_t k = 0; k < files[i].size; k++)
+            want[k] = (uint8_t)(k * 7 + (k >> 8) * 13 + i + 1);
+        snprintf(path, sizeof path, "%s/root/%s", dir, files[i].name);
+        FILE *f = fopen(path, "wb");
+        CHECK(f && fwrite(want, 1, files[i].size, f) == files[i].size && fclose(f) == 0);
+    }
+    snprintf(path, sizeof path, "%s/script", dir);
+    FILE *f = fopen(path, "w");
+    CHECK(f && fputs(script, f) >= 0 && fclose(f) == 0);
+    // What the blocks that perm is given hold: each its own bytes.
+    for (size_t k = 0; k < 21 * 4096; k++)
+        want[k] = (uint8_t)(k * 11 + (k >> 12) * 29 + 3);
+    snprintf(path, sizeof path, "%s/fill", dir);
+    f = fopen(path, "wb");
+    CHECK(f && fwrite(want, 1, 21 * 4096, f) == 21 * 4096 && fclose(f) == 0);
+    snprintf(cmd, sizeof cmd,
+             "cd '%s' && truncate -s %u image && " MKFS "-i 262144 -d root image >out 2>&1 && "
+             "dd if=fill of=image bs=4096 seek=9000 conv=notrunc 2>>out && "
+             "debugfs -w -f script image >>out 2>&1", dir, (unsigned)(64u << 20));
+    CHECK_EQ(system(cmd), 0);
+    CHECK(card_from(dir, "image", 64u << 20));
+    check_mounts();
+    unsigned zeros = 0;
+    for (size_t i = 0; i < sizeof files / sizeof files[0]; i++) {
+        snprintf(path, sizeof path, "%s/ref_%s", dir, files[i].name);
+        f = fopen(path, "rb");
+        size_t size = f ? fread(want, 1, sizeof want, f) : 0;
+        if (f)
+            fclose(f);
+        CHECK_EQ(size, i == 2 ? 41059 : files[i].size);
+        if (i == 1) {                       // perm's third block is the one put at 9005
+            bool moved = size >= 3 * 4096;
+            for (size_t k = 0; moved && k < 4096; k++) {
+                size_t at = 5 * 4096 + k;
+                moved = want[2 * 4096 + k] == (uint8_t)(at * 11 + (at >> 12) * 29 + 3);
+            }
+            CHECK(moved);
+        }
+        for (size_t k = 0; k + 4096 <= size; k += 4096) {   // a block of zeros: a hole, or unwritten
+            size_t z = 0;
+            while (z < 4096 && !want[k + z])
+                z++;
+            zeros += z == 4096;
+        }
+        fs_file_t r;
+        snprintf(path, sizeof path, "/%s", files[i].name);
+        CHECK_EQ(fs_open(&r, &FS_SYSTEM, path, FS_O_READ), FS_OK);
+        // From each block's start, and 100 and 512 bytes into it, to a block's end and 1, 100
+        // and 512 bytes past it, up to 16 blocks on.
+        static const size_t in[] = {0, 100, 512}, past[] = {0, 1, 100, 512};
+        unsigned wrong = 0;
+        for (size_t b = 0; b * 4096 < size && !wrong; b++)
+            for (size_t a = 0; a < 3 && !wrong; a++)
+                for (size_t e = b + 1; e <= b + 16 && !wrong; e++)
+                    for (size_t q = 0; q < 4 && !wrong; q++) {
+                        size_t off = b * 4096 + in[a], len = e * 4096 + past[q] - off;
+                        if (off > size)
+                            continue;
+                        size_t n = 0, exp = len < size - off ? len : size - off;
+                        memset(got, 0xAA, len + 1);
+                        if (fs_seek(&r, off) != FS_OK || fs_read(&r, got, len, &n) != FS_OK ||
+                            n != exp || memcmp(got, want + off, exp) || got[exp] != 0xAA) {
+                            fprintf(stderr, "%s: %zu bytes at %zu read wrong (%zu came)\n",
+                                    files[i].name, len, off, n);
+                            wrong++;
+                        }
+                    }
+        CHECK_EQ(wrong, 0);
+        fs_close(&r);
+
+    }
+    CHECK_EQ(zeros, 3 + 1 + 12 + 2 + 7);    // the script did what it says: holes and the range
+    done();
+    snprintf(cmd, sizeof cmd, "rm -rf '%s'", dir);
+    CHECK_EQ(system(cmd), 0);
+}
+
 // --- a directory's index --------------------------------------------------------------------------
 
 #define NAMES 1500
@@ -857,6 +960,7 @@ TEST_MAIN(
     RUN(a_log_is_walked_round_once);
     RUN(a_volume_grown_with_its_superblock_in_the_log);
     RUN(volumes_and_logs_of_e2fsprogs_are_taken);
+    RUN(files_of_other_layouts_are_read_right);
     RUN(an_index_node_has_its_blocks_limit);
     RUN(empty_leaves_are_passed_over);
 )
