@@ -107,7 +107,7 @@ endif()
 if ("${objects}" MATCHES "/src/lua/" AND NOT "${objects}" MATCHES "/lua/lvm\\.c\\.o")
     fail("Lua's own objects (lvm.c.o) aren't among the script side's: has its folder's name changed?")
 endif()
-if (seen EQUAL 0)
+if (seen EQUAL 0 AND "${objects}" MATCHES "/lua/lvm\\.c\\.o")   # (an image without Lua may have none)
     fail("the map ${MAP} names nothing of the script side's in RAM: has its form changed?")
 endif()
 
@@ -120,6 +120,9 @@ list(REMOVE_DUPLICATES rows)
 foreach(row IN LISTS rows)
     string(REGEX REPLACE "^\n +[Uw] " "" name "${row}")
     string(REGEX REPLACE "([.+*?^$()|\\[\\]])" "\\\\\\1" quoted "${name}")
+    if (name MATCHES "^__core1_")       # the linker's own marks of the spans' edges: no objects,
+        continue()                      # and an end can lie one past its span
+    endif()
     # The linker's --wrap: the name means __wrap_<name> where there is one. (Two tests: an `if`
     # evaluates both sides of an OR, and the second would wipe the first's match.)
     set(hex "")
