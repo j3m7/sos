@@ -118,7 +118,7 @@ static py_result_t uncaught(mp_obj_t exc) {
     const mp_obj_type_t *type = mp_obj_get_type(exc);
     if (mp_obj_is_subclass_fast(type, &mp_type_SystemExit)) {
         mp_obj_t code = mp_obj_exception_get_value(exc);
-        if (code == mp_const_none || code == mp_const_false || code == MP_OBJ_NEW_SMALL_INT(0)) {
+        if (code == mp_const_none || code == mp_const_false || (mp_obj_is_int(code) && !mp_obj_is_true(code))) {
             return PY_DONE;
         }
         run_reporting = true;                       // sys.exit("why"), as Python has it; a number is said too

@@ -184,6 +184,13 @@ TEST(argv_and_the_heap_used) {
     CHECK(heap_used >= 1000000 && heap_used < 1100000);
 }
 
+TEST(more_objects_than_the_collector_has_room_for) {
+    // Its stack has 256 entries: wide, and deep.
+    PRINTS("import gc\nx = [[i, [i]] for i in range(3000)]\ny = []\nfor i in range(3000): y = [y, i]\n"
+           "for i in range(3): gc.collect(); z = [bytearray(50) for i in range(500)]\n"
+           "print(sum(a[0] + a[1][0] for a in x) == 2999 * 3000)\nn = 0\nwhile y: y = y[0]; n += 1\nprint(n)", "True\n3000\n");
+}
+
 TEST(random_is_seeded_on_import) {
     // (Its state outlives a run here; on the board it is cleared with core 1's statics.)
     PRINTS("import random\nrandom.seed(5)\na = random.random()\nrandom.seed(5)\nprint(a == random.random())", "True\n");
@@ -198,6 +205,7 @@ TEST(endings) {
     PRINTS("import sys\nprint('a')\nsys.exit()\nprint('b')", "a\n");
     PRINTS("raise SystemExit(0)", "");
     PRINTS("raise SystemExit(False)", "");
+    PRINTS("raise SystemExit((1 << 100) - (1 << 100))", "");
     CHECK_EQ(run("raise SystemExit(3)"), PY_FAILED);
     CHECK_STR(err, "exit status 3\n");
     CHECK_EQ(run("raise SystemExit('no such host')"), PY_FAILED);
@@ -447,7 +455,7 @@ TEST(raw_memory_is_out_of_reach) {
 }
 
 TEST_MAIN(RUN(scripts_run); RUN(a_file_comes_in_pieces); RUN(argv_and_the_heap_used);
-          RUN(random_is_seeded_on_import); RUN(endings); RUN(a_stop_gets_through); RUN(nothing_carries_over);
+          RUN(random_is_seeded_on_import); RUN(more_objects_than_the_collector_has_room_for); RUN(endings); RUN(a_stop_gets_through); RUN(nothing_carries_over);
           RUN(memory_runs_out); RUN(the_stack_runs_out); RUN(the_parse_tree_is_kept);
           RUN(nesting_is_an_error); RUN(sizes_that_do_not_fit); RUN(lengths_are_only_hints);
           RUN(containers_change_in_use); RUN(no_code_inside_a_conversion); RUN(classes_of_builtin_types);
