@@ -1,21 +1,22 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// A native program's requests to core 0 (src/native/calls.c), any number, words and bytes, one after
+// A native program's requests to core 0 (src/files/openfiles.c), any number, words and bytes, one after
 // another over one program's open files, on a card in memory. Aborts if a request changes what only
 // root may, answers with more than was asked for or outside the calls' promise, never ends, writes
-// past the data, or leaves something open after the closes.
+// past the data, or leaves something open, or the card held, after the closes.
 
 #include <stdlib.h>
 #include <string.h>
 
+#include "files/openfiles.h"
 #include "fs/fs_backend.h"
 #include "fs/fs_mem.h"
 #include "fs/fs_table.h"
-#include "native/calls.h"
 
 #include "ext4_model.h"
 #include "fuzz.h"
+#include "holds_count.h"
 
 #define CAPACITY (64u * 1024)
 #define GUARD 64u
@@ -94,10 +95,10 @@ static uint32_t word(const uint8_t **data, size_t *size) {
 }
 
 int LLVMFuzzerTestOneInput(const uint8_t *in, size_t size) {
-    static native_calls_t c;
+    static openfiles_t c;
     static uint8_t room[SOS_IO_MAX + GUARD];
     start();
-    if (!native_calls_begin(&c, &USER, "/pub"))
+    if (!openfiles_begin(&c, &USER, "/pub"))
         abort();
     while (size) {
         uint8_t op = fuzz_byte(&in, &size);
@@ -114,7 +115,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *in, size_t size) {
                 card();
             continue;
         }
-        native_req_t req = { .number = op < 0xF0 ? op % 24 : word(&in, &size) };
+        openfiles_req_t req = { .number = op < 0xF0 ? op % 24 : word(&in, &size) };
         for (int i = 0; i < 4; i++)
             req.arg[i] = word(&in, &size);
         // Flags worth having, more often than chance gives them.
@@ -134,16 +135,23 @@ int LLVMFuzzerTestOneInput(const uint8_t *in, size_t size) {
         in += give;
         size -= give;
 
-        native_ans_t ans;
+        openfiles_ans_t ans;
         unsigned passes = 0;
-        while (!native_calls_serve(&c, &req, room, &ans))
-            if (++passes > NATIVE_GAP_MAX / SOS_IO_MAX + 1 || req.number != SOS_CALL_WRITE)
+        while (!openfiles_serve(&c, &req, room, &ans))
+            if (++passes > OPENFILES_GAP_MAX / SOS_IO_MAX + 1 || req.number != SOS_CALL_WRITE)
                 abort();
         uint32_t asked = req.number == SOS_CALL_READ || req.number == SOS_CALL_READDIR ||
                          req.number == SOS_CALL_FSTAT ? req.arg[1]
                        : req.number == SOS_CALL_STAT  ? req.arg[0]
                        : req.number == SOS_CALL_LSEEK ? 8 : 0;
         if (ans.len > asked || ans.len > SOS_IO_MAX || (ans.value < 0 && ans.len))
+            abort();
+        // Every number but those of refusals made before the layer is asked has the layer's error with it.
+        bool own = ans.value >= 0 || ans.value == -SOS_EBADF || ans.value == -SOS_EINVAL ||
+                   ans.value == -SOS_EMFILE || ans.value == -SOS_EFBIG || ans.value == -SOS_ENOSYS ||
+                   ans.value == -SOS_ENAMETOOLONG || ans.value == -SOS_ENOENT || ans.value == -SOS_EISDIR ||
+                   ans.value == -SOS_EEXIST;
+        if (ans.err == FS_OK ? !own : ans.value >= 0 || -openfiles_errno(ans.err) != ans.value)
             abort();
         if (ans.value < -SOS_ESTALE || (ans.value > 0 && req.number == SOS_CALL_WRITE &&
                                         (uint32_t)ans.value > req.len))
@@ -154,10 +162,10 @@ int LLVMFuzzerTestOneInput(const uint8_t *in, size_t size) {
     }
     fs_err_t err;
     int closes = 0;
-    while (native_calls_close_one(&c, &err))
-        if (++closes > NATIVE_FILES + NATIVE_DIRS)
+    while (openfiles_close_one(&c, &err))
+        if (++closes > OPENFILES_FILES + OPENFILES_DIRS)
             abort();
-    if (fs_table_in_use())
+    if (fs_table_in_use() || holds_out)
         abort();
     return 0;
 }

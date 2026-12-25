@@ -25,6 +25,7 @@
 #include "pico/time.h"
 #include "script/script_rights.h"
 
+#include "holds_count.h"
 #include "test.h"
 
 #define BASE 0x11200000u
@@ -115,9 +116,9 @@ uint32_t native_fix_size(void) { return 40000; }
 void native_fix_copy(uint8_t *to) { memset(to, 0x77, FIX); }
 
 // A call of the program's: its answer once core 0 has it, within `passes`.
-static native_ans_t call_in(unsigned passes, uint32_t number, uint32_t a0, uint32_t a1, const char *data,
+static openfiles_ans_t call_in(unsigned passes, uint32_t number, uint32_t a0, uint32_t a1, const char *data,
                             uint32_t len) {
-    t->req = (native_req_t){ .number = number, .arg = { a0, a1 }, .len = len };
+    t->req = (openfiles_req_t){ .number = number, .arg = { a0, a1 }, .len = len };
     if (data)
         memcpy(t->data, data, len);
     t->mail = NATIVE_ASKED;
@@ -127,7 +128,7 @@ static native_ans_t call_in(unsigned passes, uint32_t number, uint32_t a0, uint3
     t->mail = NATIVE_NO_MAIL;
     return t->ans;
 }
-static native_ans_t call(uint32_t number, uint32_t a0, uint32_t a1, const char *data) {
+static openfiles_ans_t call(uint32_t number, uint32_t a0, uint32_t a1, const char *data) {
     return call_in(1, number, a0, a1, data, data ? (uint32_t)strlen(data) : 0);
 }
 
@@ -258,6 +259,7 @@ static void fresh(void) {
 static void nothing_held(void) {
     CHECK(!kind && !memory.block && !stack_taken);
     CHECK_EQ(fs_mem_open_files(), 0);
+    CHECK_EQ(holds_out, 0);
     CHECK_EQ(heap_tag_used_in(HEAP_NATIVE, HEAP_POOL_SRAM), 0);
     CHECK(!native_stop_user(1000));
 }
@@ -589,7 +591,7 @@ TEST(files) {
     CHECK_EQ(call(SOS_CALL_OPEN, SOS_O_RDWR | SOS_O_CREAT, 0640, "new").value, 3);
     CHECK_EQ(call(SOS_CALL_WRITE, 3, 0, "hello").value, 5);
     CHECK_EQ(call(SOS_CALL_LSEEK, 3, SOS_SEEK_SET, NULL).value, 0);
-    native_ans_t r = call(SOS_CALL_READ, 3, 100, NULL);
+    openfiles_ans_t r = call(SOS_CALL_READ, 3, 100, NULL);
     CHECK(r.value == 5 && r.len == 5 && !memcmp(t->data, "hello", 5));
     CHECK_EQ(call(SOS_CALL_OPEN, 0, 0, "none").value, -SOS_ENOENT);
     CHECK_EQ(call(SOS_CALL_OPENDIR, 0, 0, "/").value, 0);
@@ -599,11 +601,11 @@ TEST(files) {
     CHECK_EQ(fs_stat(&FS_SYSTEM, "/new", &st), FS_OK);
     CHECK(st.uid == 1000 && (st.mode & 07777) == 0640);
     // A write behind a gap takes several passes, and the words of a request are read once.
-    t->req = (native_req_t){ .number = SOS_CALL_LSEEK, .arg = { 3, SOS_SEEK_SET, 20000, 0 } };
+    t->req = (openfiles_req_t){ .number = SOS_CALL_LSEEK, .arg = { 3, SOS_SEEK_SET, 20000, 0 } };
     t->mail = NATIVE_ASKED;
     polls(1);
     CHECK_EQ(t->mail, NATIVE_ANSWERED);
-    t->req = (native_req_t){ .number = SOS_CALL_WRITE, .arg = { 3 }, .len = 1 };
+    t->req = (openfiles_req_t){ .number = SOS_CALL_WRITE, .arg = { 3 }, .len = 1 };
     t->data[0] = 'x';
     t->mail = NATIVE_ASKED;
     polls(1);
@@ -639,10 +641,10 @@ TEST(files_of_a_stopped_one) {
     native("native /prog");
     loaded();
     CHECK_EQ(call(SOS_CALL_OPEN, SOS_O_RDWR | SOS_O_CREAT, 0644, "gap").value, 3);
-    t->req = (native_req_t){ .number = SOS_CALL_LSEEK, .arg = { 3, SOS_SEEK_SET, 40000, 0 } };
+    t->req = (openfiles_req_t){ .number = SOS_CALL_LSEEK, .arg = { 3, SOS_SEEK_SET, 40000, 0 } };
     t->mail = NATIVE_ASKED;
     polls(1);
-    t->req = (native_req_t){ .number = SOS_CALL_WRITE, .arg = { 3 }, .len = 1 };
+    t->req = (openfiles_req_t){ .number = SOS_CALL_WRITE, .arg = { 3 }, .len = 1 };
     t->mail = NATIVE_ASKED;
     polls(2);
     CHECK_EQ(t->mail, NATIVE_ASKED);
