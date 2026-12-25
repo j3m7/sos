@@ -1077,14 +1077,20 @@ The scenarios are `tools/board/stack-measure.py`'s and the mail step
 
 1. Build Release with `-DSOS_TEST_COMMANDS=ON` and flash it.
 2. Take each scenario's floor: run it 5 times over SSH with no other traffic, with `mem stack
-   reset` before each run and `mem` after it, and keep the minimum. The mail step has no
+   reset` before each run and `mem` after it, and keep the minimum
+   (`stack-measure.py --user root --no-traffic`, five times). The mail step has no
    form without traffic (its TLS sessions are the traffic): take the minimum of its normal
-   runs.
+   runs, each between a `mem stack reset` and a `mem` on the console.
 3. Flash the [stack-trace build](#test-build-who-reached-the-stack-peak) and run the scenarios
    10 times with full traffic (SFTP uploads and pings over SSH, as `stack-measure.py` runs
-   them). Add the deepest interrupt chain to the floor: the `any` chain less its `thread`
-   part, in Release frames.
+   them; `--trace-dir <dir>` keeps `mem stack trace` after each scenario). Add the deepest
+   interrupt chain to the floor: the `any` chain less its `thread` part, in Release frames
+   (in `tools/stack-attrib.py`'s output, the frames from the first `interrupt entry` line on).
 4. Report the floor, the sum and the number of runs.
+
+`stack-measure.py` needs `--user root`: its scratch directory is `/stack918`, which an ordinary
+user can't make. It stops at its setup when that fails, and it fails a run with traffic in
+which no upload succeeded, since such a run measures commands that fail at once.
 
 Pull requests aren't measured on the board unless one puts a large buffer on core 0's stack or
 adds a deep path. For those, alternate main's image and the PR's on one board, 5 runs each, and
