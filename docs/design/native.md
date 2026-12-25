@@ -477,9 +477,10 @@ would. It checks its bounds all the same, to say "damaged" and not "fault".
 **Core 0 loads the file** from one handle, opened at the start as the user the program runs as, with
 `FS_O_READ | FS_O_EXEC` (permissions.md §4). Core 1 clears the data region first and waits; core 0 then
 clears the code region, which core 1 can't write any more, not even privileged, puts the rest of the file
-straight where it goes, for up to 20 ms per pass of its loop, as the file commands work, with the routine
-and the arguments, and tells core 1 to go on. Core 1 is the task's from the start, so nothing else can take it or its memory
-meanwhile, and a stop works as at any other time.
+straight where it goes, for up to 20 ms per pass of its loop, as the file commands work, a block of the file
+at a time (a read across two blocks takes three card commands instead of one), with the routine and the
+arguments, and tells core 1 to go on. Core 1 is the task's from the start, so nothing else can take it or
+its memory meanwhile, and a stop works as at any other time.
 
 **Checked with real files** (2026-12-24): four programs of the repository `sos-native`, at `-O0` and
 `-O2`. Each fix-up gives the address the linker had written, moved with its section. The compiler has to
