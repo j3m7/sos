@@ -42,6 +42,10 @@ Boot, Wi-Fi, configuration and SSH server messages go to the system log:
   `notice` unless `-p` says otherwise), tagged with the shell it came from. At most 10 a second
   from all shells together, so sessions flooding it can't push a login out of the history
   before it's written.
+- In `auth.log`, lines about connections that aren't logged in, and each ordinary user's own changes
+  (`cron`, `mail`), have a limit too: 100 at once, then one every two minutes. The next one written
+  is preceded by how many were left out (`sshd: 212 messages about connections without a login were
+  left out before this`). Logins that succeed and root's changes are always written.
 - `log console <level>` sets what the console prints (default `notice`); `log history <level>`
   what's kept for `dmesg` (default `info`). Levels: err, warning, notice, info, debug. Console
   only to change; `log` shows the levels in any shell.

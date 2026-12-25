@@ -447,6 +447,36 @@ TEST(quota_limits_each_second) {
     CHECK_EQ(log_quota_dropped(&q), 1);
 }
 
+// A burst, then one in two minutes, and the number left out with the next that goes in.
+TEST(spare_lines_come_back_slowly) {
+    reset();
+    log_spare_t q = {0};
+    unsigned left;
+    for (unsigned i = 0; i < LOG_SPARE; i++)
+        CHECK(log_spare_take(&q, now, &left) && left == 0);
+    for (int i = 0; i < 5; i++)
+        CHECK(!log_spare_take(&q, now, &left) && left == 0);
+    now += LOG_SPARE_US - 1;
+    CHECK(!log_spare_take(&q, now, &left));
+    now += 1;
+    CHECK(log_spare_take(&q, now, &left));
+    CHECK_EQ(left, 6);
+    CHECK(!log_spare_take(&q, now, &left));
+    // A day of a flood: 720 more.
+    unsigned in = 0;
+    for (int s = 0; s < 86400; s++) {
+        now += 1000000;
+        in += log_spare_take(&q, now, &left);
+    }
+    CHECK_EQ(in, 720);
+    // Quiet for long: a whole burst again, and no more.
+    now += 1000ull * LOG_SPARE_US;
+    in = 0;
+    for (unsigned i = 0; i < 2 * LOG_SPARE; i++)
+        in += log_spare_take(&q, now, &left);
+    CHECK_EQ(in, LOG_SPARE);
+}
+
 static void vlog_prefixed(int level, const char *prefix, const char *fmt, ...)
     __attribute__((format(printf, 3, 4)));
 static void vlog_prefixed(int level, const char *prefix, const char *fmt, ...) {
@@ -560,5 +590,6 @@ TEST_MAIN(
     RUN(facility_survives_wrap_around);
     RUN(facility_names);
     RUN(quota_limits_each_second);
+    RUN(spare_lines_come_back_slowly);
     RUN(nothing_before_init);
 )

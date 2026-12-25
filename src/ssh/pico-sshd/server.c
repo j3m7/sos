@@ -264,6 +264,12 @@ static const char* connected_text = "Connected.\r\n";
 
 
 
+/* For a message about a session, logged in or not yet. */
+static int no_login(const ssh_session_t *ss)
+{
+	return ss->cstate == CS_CONNECT ? 0 : LOG_NOLOGIN;
+}
+
 static void ssh_server_log_msg(int priority, const char *format, ...)
 {
 	va_list ap;
@@ -475,7 +481,7 @@ static err_t ssh_server_recv(void *arg, struct tcp_pcb *pcb, struct pbuf *p, err
 
 	if (!p) {
 		/* Connection closed by client: tear down in ssh_server_service(). */
-		LOG_MSG(LOG_AUTH | LOG_NOTICE, "SSH client closed connection from %s:%u",
+		LOG_MSG(LOG_AUTH | no_login(ss) | LOG_NOTICE, "SSH client closed connection from %s:%u",
 			IP_STR(&pcb->remote_ip), pcb->remote_port);
 		ss->peer_closed = true;
 		session_wake(ss);
@@ -737,7 +743,7 @@ static err_t ssh_close_session(ssh_session_t *ss)
 	if (penalized) {
 		char ip[IPADDR_STRLEN_MAX];
 		ipaddr_ntoa_r(&ss->remote_ip, ip, sizeof(ip));
-		LOG_MSG(LOG_AUTH | LOG_NOTICE, "SSH: too many connections from %s without a login; refusing it"
+		LOG_MSG(LOG_AUTH | LOG_NOLOGIN | LOG_NOTICE, "SSH: too many connections from %s without a login; refusing it"
 			" until it has been quiet for %u s", ip,
 			(unsigned)(SSH_PENALTY_WINDOW_US / 1000000));
 	}
@@ -1045,7 +1051,7 @@ static void session_take(ssh_session_t *ss, struct tcp_pcb *pcb)
 {
 	ssh_server_t *st = ss->server;
 
-	LOG_MSG(LOG_AUTH | LOG_NOTICE, "SSH accepted connection from %s:%u (session %u)",
+	LOG_MSG(LOG_AUTH | LOG_NOLOGIN | LOG_NOTICE, "SSH accepted connection from %s:%u (session %u)",
 		IP_STR(&pcb->remote_ip), pcb->remote_port, ss->index + 1);
 
 	/* The wolfSSH session is created by ssh_session_setup() in thread context: wolfSSH_new()
@@ -1150,7 +1156,7 @@ static void ssh_wait_service(ssh_server_t *st)
 	}
 	ssh_session_t *ss = find_free_session(st);
 	if (!ss && (ss = swap_victim(st))) {
-		LOG_MSG(LOG_AUTH | LOG_NOTICE, "SSH connection from %s (session %u) dropped: not logged"
+		LOG_MSG(LOG_AUTH | LOG_NOLOGIN | LOG_NOTICE, "SSH connection from %s (session %u) dropped: not logged"
 			" in, and another is waiting", IP_STR(&ss->remote_ip), ss->index + 1);
 		st->dropped_stale++;
 		/* Reset, not closed: a client that never closes its side would leave lwIP's pcb in
@@ -1200,7 +1206,7 @@ static err_t ssh_server_accept(void *arg, struct tcp_pcb *pcb, err_t err)
 
 	if (st->allow_connect_cb) {
 		if (st->allow_connect_cb(&pcb->remote_ip) <= 0) {
-			LOG_MSG(LOG_AUTH | LOG_ERR, "SSH connection rejected from %s",
+			LOG_MSG(LOG_AUTH | LOG_NOLOGIN | LOG_ERR, "SSH connection rejected from %s",
 				IP_STR(&pcb->remote_ip));
 			return ERR_MEM;
 		}
@@ -1331,7 +1337,7 @@ static int send_cb(WOLFSSH* ssh, void* buf, word32 buf_len, void *ctx)
 		ss->peer_closed = true;
 		cyw43_arch_lwip_end();
 		session_wake(ss);
-		LOG_MSG(LOG_AUTH | LOG_NOTICE, "SSH session %u reset: segments under %u bytes",
+		LOG_MSG(LOG_AUTH | no_login(ss) | LOG_NOTICE, "SSH session %u reset: segments under %u bytes",
 			ss->index + 1, (unsigned)SSH_SEG_MIN);
 		return WS_CBIO_ERR_CONN_CLOSE;
 	}
@@ -1430,7 +1436,7 @@ static int user_auth_result_cb(byte result, WS_UserAuthData *auth_data, void *ct
 				refused = "no such user, or the key is not listed for that user";
 		}
 		if (refused) {
-			LOG_MSG(LOG_AUTH | LOG_NOTICE, "SSH publickey refused for %s"
+			LOG_MSG(LOG_AUTH | LOG_NOLOGIN | LOG_NOTICE, "SSH publickey refused for %s"
 				" (SHA256:%s) from %s (session %u): %s",
 				name, hash, ip, ss->index + 1, refused);
 			ret = WS_USER_AUTH_E;
@@ -1442,7 +1448,7 @@ static int user_auth_result_cb(byte result, WS_UserAuthData *auth_data, void *ct
 			ss->auth_key_len = (uint16_t)klen;
 			ss->auth_user = user;
 		} else {
-			LOG_MSG(LOG_AUTH | LOG_NOTICE, "SSH publickey signature failed for %s"
+			LOG_MSG(LOG_AUTH | LOG_NOLOGIN | LOG_NOTICE, "SSH publickey signature failed for %s"
 				" (SHA256:%s) from %s (session %u)",
 				name, hash, ip, ss->index + 1);
 		}
@@ -1485,13 +1491,13 @@ static int user_auth_cb(byte auth_type, WS_UserAuthData* auth_data, void *ctx)
 		auth_name(name, sizeof(name), auth_data->username, auth_data->usernameSz);
 		/* Which it was goes to the log only: the client gets the same answer for both. */
 		if (ret == WOLFSSH_USERAUTH_INVALID_USER) {
-			LOG_MSG(LOG_AUTH | LOG_INFO, "SSH failed publickey authentication for invalid user"
+			LOG_MSG(LOG_AUTH | LOG_NOLOGIN | LOG_INFO, "SSH failed publickey authentication for invalid user"
 				" %s (SHA256:%s) from %s", name, hash, ip);
 		} else if (ret == WOLFSSH_USERAUTH_INVALID_PUBLICKEY) {
-			LOG_MSG(LOG_AUTH | LOG_INFO, "SSH failed publickey authentication for user"
+			LOG_MSG(LOG_AUTH | LOG_NOLOGIN | LOG_INFO, "SSH failed publickey authentication for user"
 				" %s, key not listed for that user (SHA256:%s) from %s", name, hash, ip);
 		} else if (ret != WOLFSSH_USERAUTH_SUCCESS) {
-			LOG_MSG(LOG_AUTH | LOG_INFO, "SSH failed publickey authentication for user"
+			LOG_MSG(LOG_AUTH | LOG_NOLOGIN | LOG_INFO, "SSH failed publickey authentication for user"
 				" %s (SHA256:%s) from %s", name, hash, ip);
 		}
 	}
@@ -1513,7 +1519,7 @@ static int user_auth_cb(byte auth_type, WS_UserAuthData* auth_data, void *ctx)
 		if (st->max_auth_tries > 0 && ss->auth_tries >= st->max_auth_tries) {
 			char name[AUTH_NAME_MAX];
 			auth_name(name, sizeof(name), auth_data->username, auth_data->usernameSz);
-			LOG_MSG(LOG_AUTH | LOG_NOTICE, "SSH too many failed authentication attempts for %s",
+			LOG_MSG(LOG_AUTH | LOG_NOLOGIN | LOG_NOTICE, "SSH too many failed authentication attempts for %s",
 				name);
 			ret = WOLFSSH_USERAUTH_REJECTED;
 		}
@@ -2146,7 +2152,7 @@ static void ssh_session_service(ssh_session_t *ss)
 			ip_addr_t ip;
 			uint16_t port;
 			if (ssh_session_get_client_ip(ss, &ip, &port) == ERR_OK)
-				LOG_MSG(LOG_AUTH | LOG_NOTICE, "SSH login timed out for %s:%u (session %u)",
+				LOG_MSG(LOG_AUTH | LOG_NOLOGIN | LOG_NOTICE, "SSH login timed out for %s:%u (session %u)",
 					IP_STR(&ip), port, ss->index + 1);
 			ssh_close_session(ss);
 			return;
@@ -2220,7 +2226,7 @@ static void ssh_session_service(ssh_session_t *ss)
 				ip_addr_t ip;
 				uint16_t port;
 				if (ssh_session_get_client_ip(ss, &ip, &port) == ERR_OK)
-					LOG_MSG(LOG_AUTH | LOG_NOTICE, "SSH connection rejected from %s:%u",
+					LOG_MSG(LOG_AUTH | LOG_NOLOGIN | LOG_NOTICE, "SSH connection rejected from %s:%u",
 						IP_STR(&ip), port);
 			} else {
 				LOG_MSG(LOG_INFO, "wolfSSH_accept(): failed: %d (%d)", err, res);
@@ -2295,10 +2301,10 @@ static void ssh_busy_log_service(ssh_server_t *st)
 		return;
 	st->busy_log_next_us = now + SSH_BUSY_LOG_INTERVAL_US;
 	if (count == 1) {
-		LOG_MSG(LOG_AUTH | LOG_ERR, "SSH connection from %s:%u rejected: all %u sessions in use",
+		LOG_MSG(LOG_AUTH | LOG_NOLOGIN | LOG_ERR, "SSH connection from %s:%u rejected: all %u sessions in use",
 			ip, port, st->max_sessions);
 	} else {
-		LOG_MSG(LOG_AUTH | LOG_ERR, "%lu SSH connections rejected, the last from %s:%u: all %u"
+		LOG_MSG(LOG_AUTH | LOG_NOLOGIN | LOG_ERR, "%lu SSH connections rejected, the last from %s:%u: all %u"
 			" sessions in use", (unsigned long)count, ip, port, st->max_sessions);
 	}
 }
@@ -2758,7 +2764,7 @@ err_t ssh_session_disconnect(ssh_session_t *ss)
 		return ERR_OK;
 
 	if (ssh_session_get_client_ip(ss, &ip, &port) == ERR_OK)
-		LOG_MSG(LOG_AUTH | LOG_NOTICE, "SSH user (%s) disconnected from %s:%u (session %u)",
+		LOG_MSG(LOG_AUTH | no_login(ss) | LOG_NOTICE, "SSH user (%s) disconnected from %s:%u (session %u)",
 			ss->login[0] ? ss->login : "<unknown>", IP_STR(&ip), port,
 			ss->index + 1);
 
