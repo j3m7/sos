@@ -29,6 +29,10 @@ static bool stop;
 script_job_t script_job = {.data = payload, .cwd = "/home"};
 static const char *why;
 
+static bool at_end;
+static uint32_t wrote, uneven;                 // bytes written since the start, and pieces that ended off a sector
+
+bool script_call_at_end(void) { return at_end; }
 const char *script_error(void) { return why; }
 
 bool script_path_to(char to[SCRIPT_REQ_PATH_MAX], const char *p) {
@@ -53,6 +57,11 @@ script_result_t script_call(const script_call_t *c, const void *data, size_t len
     CHECK(a.value >= 0 || why);
     *got = payload;
     *got_len = a.len;
+    at_end = a.end;
+    if (c->number == SOS_CALL_WRITE && a.value > 0) {
+        wrote += (uint32_t)a.value;
+        uneven += wrote % 512 != 0;
+    }
     *value = a.value < 0 ? -a.value : a.value;
     return a.value < 0 ? SCRIPT_FAILED : SCRIPT_OK;
 }
@@ -234,7 +243,7 @@ TEST(buffer) {
     setup();
     PRINTS("f = open('a', 'w')\nfor i in range(1000): f.write('0123456789')\nf.close()\n"
            "n = 0\nfor l in open('a', 'rb'): n += len(l)\nprint(n)", "10000\n");
-    CHECK(calls[SOS_CALL_WRITE] == 10 && calls[SOS_CALL_READ] <= 12);
+    CHECK(calls[SOS_CALL_WRITE] <= 5 && calls[SOS_CALL_READ] <= 5);
     // One the script still writes to is nobody else's; one it lost hold of is closed for the next.
     PRINTS("f = open('b', 'w')\nf.write('x')\ntry: open('b')\nexcept OSError as e: print(e.errno)\n"
            "f = None\nprint(open('b').read())", "16\nx\n");
@@ -247,6 +256,36 @@ TEST(buffer) {
     CHECK_STR(b, "012AB56");
     PRINTS("f = open('c', 'wb'); f.write(b'a'); f.write(bytes(9000)); f.write(b'z'); f.close()\n"
            "d = open('c', 'rb').read(); print(len(d), d[0], d[-1], sum(d))", "9002 97 122 219\n");
+}
+
+// Every piece ends where a sector does, but the last; and no request only to learn that there is no more.
+TEST(pieces) {
+    static const unsigned lengths[] = {1, 100, 128, 1000, 1023, 1025, 3000, 4096, 5000};
+    char src[200], size[16];
+    for (unsigned i = 0; i < sizeof(lengths) / sizeof(lengths[0]); i++) {
+        unsigned n = lengths[i], times = 30000 / n + 1;
+        setup();
+        wrote = uneven = 0;
+        snprintf(src, sizeof(src), "b = b'x' * %u\nwith open('a', 'wb') as f:\n for i in range(%u): f.write(b)\n"
+                 "print(open('a').seek(0, 2))", n, times);
+        snprintf(size, sizeof(size), "%u\n", n * times);
+        PRINTS(src, size);
+        CHECK(uneven <= 1);
+        CHECK(calls[SOS_CALL_WRITE] <= 30000 / 4096 + 6);
+    }
+    setup();
+    CHECK_EQ(fs_mem_put("/home/a", "0123456789", 10), FS_OK);
+    CHECK_EQ(fs_set_owner(&FS_SYSTEM, "/home/a", 1000, 1000), FS_OK);
+    PRINTS("with open('a', 'a') as f: f.write('ab')", "");
+    CHECK_EQ(calls[SOS_CALL_LSEEK], 0);
+    PRINTS("with open('a', 'ab') as f:\n for i in range(200): f.write(b'y' * 100)\nprint(open('a').seek(0, 2))", "20012\n");
+    CHECK_EQ(calls[SOS_CALL_LSEEK], 2);
+    PRINTS("f = open('a', 'a+b')\nf.seek(0)\nprint(len(f.read()), f.read())\nf.write(b'end')\nf.seek(-4, 2)\n"
+           "print(f.read(), f.read())", "20012 b''\nb'yend' b''\n");
+    setup();
+    CHECK_EQ(fs_mem_put("/home/a", "one\ntwo\n", 8), FS_OK);
+    PRINTS("print(len([l for l in open('a')]))", "2\n");
+    CHECK_EQ(calls[SOS_CALL_READ], 1);
 }
 
 // Written right after all that was read ahead has been used.
@@ -403,6 +442,6 @@ TEST(memory_runs_out) {
     CHECK(done > 20 && failed > 20);
 }
 
-TEST_MAIN(RUN(write_and_read); RUN(modes); RUN(refusals); RUN(buffer); RUN(write_after_reading); RUN(forgotten);
+TEST_MAIN(RUN(write_and_read); RUN(modes); RUN(refusals); RUN(buffer); RUN(pieces); RUN(write_after_reading); RUN(forgotten);
           RUN(forgotten_deep); RUN(card_troubles); RUN(fsync); RUN(rights_change); RUN(all_written_at_the_end);
           RUN(os_module); RUN(stopped); RUN(memory_runs_out);)

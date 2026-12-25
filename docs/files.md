@@ -72,9 +72,23 @@ writes (`fetch <url> - | sha256sum`, `tar c dir | gzip > d.tgz`); see
   left-over one: the temporary's name stays within the 255 bytes a name may have on the card,
   and its whole path within 253 bytes, so that `rm <path>` fits in a typed line (256 bytes). The
   cut never splits a character. With no room for even one character of the name (a directory
-  path of 248 bytes or more), the write is refused up front: `path too long`. A path that needs
+  path of about 247 bytes or more; a few less when the name starts with a character of several
+  bytes), the write is refused up front: `path too long`. A path that needs
   quotes (a space in it) takes 2 bytes more than the line may have left; remove such a
   left-over from Lua instead: `sos.remove("<path>")` takes up to 255 bytes.
+- **`tar x` and `unzip` write a deep file through the target directory.** They extract entries
+  into directories with longer paths than you can type (next item). A file with no room for a
+  `.part` beside it is written in the directory you extract into, as `tar-<8 hex
+  digits>.part` or `unzip-<8 hex digits>.part`, and renamed into its place when it is whole.
+  That path is within the same 253 bytes. You must be allowed to write in the target
+  directory, and its own path may have at most 235 bytes for `tar` and 233 for `unzip`;
+  otherwise the entry is skipped with the reason and the rest is extracted. The temporary is
+  private (0600) while it is in the target directory: the file gets the archive's mode once
+  it is in its place. Only the file the command wrote is renamed from there: if the name has
+  another file by then, or none, the entry is skipped and says so. A power cut can
+  leave one such file there: remove it with `rm <target>/tar-<digits>.part`, or, when the
+  target's path needs quotes, with `sos.remove()` as above. A later run
+  draws new digits, so it is not in its way.
 - **How long a path can be.** A path you type has at most 255 bytes, in every command. A tree
   can hold longer ones, for example after a directory in it was renamed to a longer name.
   `rm -r`, `du`, `chmod -R` and `chown -R` reach every entry whose whole path has up to 511
@@ -85,11 +99,14 @@ writes (`fetch <url> - | sha256sum`, `tar c dir | gzip > d.tgz`); see
   long, give a directory above it a shorter name with `mv`. Starting further down isn't always
   enough: under many short names (255 directories of one byte each) no path you can type
   reaches the last ones. Then move a directory from down there to a shorter place with `mv`,
-  and run the command on it there. The other commands refuse a path over 255 bytes. SFTP
-  takes paths of up to 511 bytes in every request (see
-  [File transfer](#file-transfer-sftp)): from a computer it reads, renames and removes a
-  file whose path is too long to type. A line that carries such a path can be longer than
-  512 bytes, which `grep` matches in pieces (`man grep`).
+  and run the command on it there. `tar x` and `unzip` extract an entry whose whole path, the
+  target directory's and its name together, has up to 511 bytes, and `tar c` archives entries
+  with paths up to 511 bytes below the paths you give it, 16 directories deep. The other
+  commands refuse a path over 255 bytes: to read or copy a file down there, move a directory
+  above it to a shorter place with `mv` first, or use SFTP from a computer, which takes paths
+  of up to 511 bytes in every request (see [File transfer](#file-transfer-sftp)). A line
+  that carries such a path can be longer than 512 bytes, which `grep` matches in pieces
+  (`man grep`).
 - **A slow SSH client** slows `cat` down instead of losing output. Printing a file over SSH runs
   at about 130 KB/s (encryption-bound); copying on an unencrypted card at about 580 KB/s.
 - **What reaches the terminal is text.** `cat`, and every other command, shows controls,
@@ -289,17 +306,23 @@ gzip is recognised by its first bytes and decompressed in the same pass. GNU tar
 archives work, long names included. The listing goes through pipes (`tar tf x.tgz | grep src/`).
 Full rules in `man tar`; design: [docs/design/archives.md](design/archives.md) ยง6.
 
-- **Names are checked first.** A leading `/` is removed; names with `..`, names over 255
-  bytes, paths over 32 directories deep, links, devices and FIFOs are skipped
-  with the reason, and the rest is extracted. A path you may not write (by its owner and
+- **Names are checked first.** A leading `/` is removed; names with `..`, entries whose whole
+  path would be over 511 bytes, paths over 32 directories deep (the target's counted, so
+  `rm -r` reaches everything a run unpacked; the command fails at its end), links, devices and
+  FIFOs are skipped with the reason, and the rest is extracted. A path you may not write (by its owner and
   mode) is skipped with `permission denied`, as for `cp`.
 - **Nothing half-written, nothing replaced silently:** each file is written to `<name>.part`
   and renamed at its end; Ctrl-C, a damaged archive or a full card stops with `stopped: <why>`,
   removing only the current `.part`. An existing file is skipped unless `-f` (which here means
-  overwrite, not "archive file" as on Unix).
+  overwrite, not "archive file" as on Unix). A file in a directory whose path is too long for a
+  `.part` beside it is written through the target directory (see "`tar x` and `unzip` write a
+  deep file through the target directory" above).
 - **Dates are kept:** files and directories get the archive's dates (UTC, like every file
   date on the card). Files and directories get the archive's modes, less group and others'
-  write and set-uid or set-gid; the owner is whoever extracts.
+  write and set-uid or set-gid; the owner is whoever extracts. A directory gets its date and
+  mode after the last entry. `tar` keeps them for about 100 directories with paths of 30
+  bytes below the target, fewer with longer paths (16 at 260 bytes). One there is no room for
+  gets them as it is made, and may keep the time of extraction; the log says so once.
 - **Progress and summary:** on a terminal (the console, SSH with a pty) `tar x` and `tar c`
   keep a progress line up to date: files, size, rate, how much of the archive is read and the
   directory being written. It ends with the counts, size, time and rate (`28258 files, 0
@@ -315,7 +338,9 @@ Full rules in `man tar`; design: [docs/design/archives.md](design/archives.md) ย
 `tar czf` makes it gzipped. Paths are relative to `-C` (or the working directory), stored as
 given without a leading `/`; directories are taken whole, up to 16 levels deep. The archive is
 ustar with pax records for long names (each entry's mode, its owner's and group's uid, the
-card's UTC dates), so `tar xf` on a computer reads it after an SFTP download.
+card's UTC dates), so `tar xf` on a computer reads it after an SFTP download. An entry goes in
+when its whole path on the card has up to 511 bytes; a longer one is skipped and said (`name
+too long, skipped`), never cut. GNU tar, bsdtar and `tar xf` here read names of that length.
 
 - **Skipped and said:** the archive itself, files being written (open for writing elsewhere,
   e.g. an SFTP upload or `tee`), unreadable files, paths that don't exist. A path with `..` is
@@ -332,7 +357,8 @@ card's UTC dates), so `tar xf` on a computer reads it after an SFTP download.
 pipe: its directory is at its end. That directory is checked before anything is written, so a
 download cut short or an archive whose entries overlap is refused whole; then each file's size and
 CRC-32 are checked, and one that is wrong is deleted while the rest are extracted. Names, links,
-dates and modes follow `tar x`'s rules. Encrypted entries, compression other than deflate, Zip64 and
+dates and modes follow `tar x`'s rules, paths up to 511 bytes and the temporary of a deep file
+included. Encrypted entries, compression other than deflate, Zip64 and
 archives in several files aren't supported (`man unzip`;
 [design](design/archives.md#11-unzip)).
 

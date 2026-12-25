@@ -462,7 +462,7 @@ static void run_tar(shell_t *sh, int argc, char **argv) {
             tar_create(sh, dash ? NULL : argv[2], dir, gz, force, verbose, n, argv + first);
         return;
     }
-    char arc[EXTRACT_PATH_LEN] = "", target[EXTRACT_PATH_LEN];
+    char arc[EXTRACT_TYPED_LEN] = "", target[EXTRACT_TYPED_LEN];
     if ((!from_pipe && !path_resolve(sh->cwd, argv[2], arc, sizeof(arc))) ||
         !path_resolve(sh->cwd, dir ? dir : ".", target, sizeof(target))) {
         shell_eprintf(sh, "tar: path too long\n");

@@ -301,6 +301,15 @@ def unzip():
             z.writestr(zipfile.ZipInfo(name, (2026, 3, 4, 5, 6, 6)), data)
         z.comment = b"a comment"
     write("unzip", "names", b.getvalue())
+    # Paths past 255 bytes (#1427), into the target /out: a file at the card's 511 bytes and one
+    # a byte longer, in a directory too deep for a temporary beside them, and another such file.
+    b = io.BytesIO()
+    with zipfile.ZipFile(b, "w", zipfile.ZIP_STORED) as z:
+        deep = "a" * 200 + "/" + "b" * 200 + "/"
+        for name, data in ((deep + "f" * 104, b"deep"), (deep + "x" * 105, b"over"),
+                           ("d" * 250 + "/f", b"far")):
+            z.writestr(zipfile.ZipInfo(name, (2026, 3, 4, 5, 6, 6)), data)
+    write("unzip", "deep", b.getvalue())
 
 
 # --- tar: [piece / 3] then an archive (tests/data/archives/tar, tools/make-archive-fixtures.sh),

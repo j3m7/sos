@@ -267,10 +267,8 @@ static bool verified_cb(void *ctx, const byte *login, word32 login_len, const by
             restore_interrupts(irq);
             return true;
         }
-        const char *name = config_user_name(settings(), *user);
-        if (no_login_line())
-            log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE, "sshd: a login as %s refused: %s",
-                    name ? name : "?", ssh_admit_why(a));
+        // pico-sshd's line about the refusal says it, with the name, the key and the address.
+        server->auth_refused_why = ssh_admit_why(a);
         return false;
     }
     // The offer let it through and this did not: the users or keys changed in between. pico-sshd

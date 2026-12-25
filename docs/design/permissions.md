@@ -899,7 +899,9 @@ Then:
    SETSTAT through `fs_set_mode()` and `fs_set_owner()`, an upload's mode under the mask
    (`src/ssh/sftp_fs.c`); `tar` records modes and owners and extracts the bits under the
    mask; every `.part` and staged `.new` is made private and takes its mode before the
-   rename (`fs_take_mode()`); root's `chown` and `chmod` of another's file are recorded. Part C,
+   rename (`fs_take_mode()`; the temporary `tar x` and `unzip` make in the target directory for
+   a deep file stays private there, and the file takes its mode after the rename: archives.md
+   §6.4); root's `chown` and `chmod` of another's file are recorded. Part C,
    and with it step 3 is built: the layout's modes at `sd format` (`stage_make_layout()` over
    `stage_layout()`, `src/files/stage.c`) and `/sys/owners` with the configuration's id
    (`cardkey_owners_id()`, `src/files/cardkey.c`: HMAC-SHA256 keyed by the owner secret over

@@ -7,6 +7,7 @@
 
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 #include "lauxlib.h"
 #include "lua.h"
@@ -32,6 +33,9 @@ static bool stop;
 script_job_t script_job = {.data = payload, .cwd = "/home"};
 static const char *why;
 
+static bool at_end;
+static uint32_t wrote, uneven;                 // bytes written since the start, and pieces that ended off a sector
+bool script_call_at_end(void) { return at_end; }
 const char *script_error(void) { return why; }
 
 bool script_path_to(char to[SCRIPT_REQ_PATH_MAX], const char *p) {
@@ -56,6 +60,11 @@ script_result_t script_call(const script_call_t *c, const void *data, size_t len
     CHECK(a.value >= 0 || why);
     *got = payload;
     *got_len = a.len;
+    at_end = a.end;
+    if (c->number == SOS_CALL_WRITE && a.value > 0) {
+        wrote += (uint32_t)a.value;
+        uneven += wrote % 512 != 0;
+    }
     *value = a.value < 0 ? -a.value : a.value;
     return a.value < 0 ? SCRIPT_FAILED : SCRIPT_OK;
 }
@@ -112,7 +121,7 @@ static unsigned left_open;                      // files core 0 closed after the
 static bool run(const char *src) {
     out_len = 0;
     out[0] = err[0] = '\0';
-    used = most = left_open = asked = 0;
+    used = most = left_open = asked = wrote = uneven = 0;
     stop = false;
     memset(calls, 0, sizeof(calls));
     lua_State *L = lua_newstate(take, NULL, 1);
@@ -234,7 +243,7 @@ TEST(mixed) {
 TEST(buffer) {
     setup();
     PRINTS("local f = io.open('a', 'w') for i = 1, 5000 do f:write('0123456789') end f:close()", "");
-    CHECK(calls[SOS_CALL_WRITE] == 50);       // 1020 bytes each
+    CHECK(calls[SOS_CALL_WRITE] <= 15);
     PRINTS("local n = 0 for l in io.open('a'):lines(10) do n = n + 1 end print(n)", "5000\n");
     CHECK(calls[SOS_CALL_READ] <= 50);
     PRINTS("print(#io.open('a'):read('a'))", "50000\n");
@@ -243,6 +252,121 @@ TEST(buffer) {
     PRINTS("local f = io.open('l', 'w') for i = 1, 30000 do f:write('line ', i, '\\n') end f:close() "
            "local n = 0 for l in io.open('l'):lines() do n = n + #l end print(n)", "288894\n");
     CHECK(most < 60 * 1024);
+}
+
+// Every piece ends where a sector does, but the last, whatever the script's lengths: the card's layer would
+// read a shared sector back.
+TEST(pieces) {
+    static const unsigned lengths[] = {1, 7, 100, 125, 128, 512, 1000, 1023, 1024, 1025, 3000, 4000, 4096, 5000, 9999};
+    char src[256];
+    for (unsigned i = 0; i < sizeof(lengths) / sizeof(lengths[0]); i++) {
+        unsigned n = lengths[i], times = 60000 / n + 1;
+        setup();
+        snprintf(src, sizeof(src), "local s, f = ('x'):rep(%u), io.open('a', 'w') for i = 1, %u do f:write(s) end "
+                 "f:close() print(io.open('a'):seek('end'))", n, times);
+        char size[16];
+        snprintf(size, sizeof(size), "%u\n", n * times);
+        PRINTS(src, size);
+        CHECK(uneven <= 1);
+        CHECK(calls[SOS_CALL_WRITE] <= 60000 / 4096 + 6);
+    }
+    // Appended to: the end is asked for once, and only when there is much to write.
+    setup();
+    give("/home/a", "0123456789");
+    PRINTS("local f = io.open('a', 'a') f:write('ab') f:close()", "");
+    CHECK_EQ(calls[SOS_CALL_LSEEK], 0);
+    PRINTS("local f = io.open('a', 'a') for i = 1, 500 do f:write(('y'):rep(100)) end f:close() "
+           "print(io.open('a'):seek('end'))", "50012\n");
+    CHECK_EQ(calls[SOS_CALL_LSEEK], 2);
+    CHECK(calls[SOS_CALL_WRITE] <= 16);
+}
+
+// No request only to learn that there is no more; but a file that grew is read on.
+TEST(ends) {
+    setup();
+    give("/home/a", "one\ntwo\n");
+    PRINTS("print(io.open('a'):read('a'))", "one\ntwo\n\n");
+    CHECK_EQ(calls[SOS_CALL_READ], 1);
+    PRINTS("local n = 0 for l in io.open('a'):lines() do n = n + 1 end print(n)", "2\n");
+    CHECK_EQ(calls[SOS_CALL_READ], 1);
+    PRINTS("local f = io.open('a', 'a+') print(f:read('a', 'l')) f:write('three') f:seek('cur', -5) print(f:read('a', 'a'))"
+           " print(f:read(1), f:read(0), f:read('a'))", "one\ntwo\n nil\nthree \nnil nil \n");
+    // A failure after part was read is said, never taken for the end.
+    char big[9000];
+    memset(big, 'z', sizeof(big) - 1);
+    big[sizeof(big) - 1] = '\0';
+    unsigned said = 0;
+    for (unsigned nth = 1; nth < 12; nth++) {
+        setup();
+        give("/home/a", big);
+        fs_mem_fail_from(FS_MEM_READ, nth, FS_IO);
+        CHECK(run("local s, why = io.open('a'):read('a') print(s and #s or 'failed')"));
+        CHECK(!strcmp(out, "failed\n") || !strcmp(out, "8999\n"));
+        said += out[0] == 'f';
+        fs_mem_fail(FS_MEM_READ, 0, FS_OK);
+    }
+    CHECK(said >= 2);
+}
+
+// The same reads, writes and moves by chance as with Lua's own io on this computer: the same answers.
+#define CHANCE "local io, name, seed = ... math.randomseed(seed) local R = math.random local sum = 0 " \
+    "local function note(...) local t = table.pack(...) for i = 1, t.n do local s = tostring(t[i]) " \
+    "  for k = 1, #s, 37 do sum = (sum * 31 + s:byte(k)) % 1000003 end sum = (sum * 31 + #s) % 1000003 end end " \
+    "local sizes = {1, 5, 60, 300, 1023, 1024, 1025, 2500, 4095, 4096, 4097, 9000} " \
+    "local function text() local s = string.char(R(97, 122)):rep(sizes[R(#sizes)]) return R(3) == 1 and s or s .. '\\n' end " \
+    "for _, mode in ipairs{'w', 'r+', 'a+', 'w+', 'r', 'a', 'r+'} do local f = assert(io.open(name, mode)) " \
+    "  local r, w = mode:find('[r+]'), mode ~= 'r' local last " \
+    "  for i = 1, 60 do local k = R(8) " \
+    "    if k == 1 then note(f:seek('set', R(0, 20000))) last = nil " \
+    "    elseif k == 2 then local at, _, e = f:seek('end', -R(0, 500)) note(at, e) last = nil " \
+    "    elseif k == 3 then if last == 'r' or not w then note(f:seek('cur')) end " \
+    "    elseif k <= 5 and w then if last == 'r' then f:seek('cur', 0) end last = 'w' for j = 1, R(4) do f:write(text()) end " \
+    "    elseif r then if last == 'w' then f:seek('cur', 0) end last = 'r' " \
+    "      for j = 1, R(4) do note(f:read(({'l', 'L', 0, 1, 700, 1024, 5000})[R(7)])) end if R(20) == 1 then note(f:read('a')) end end " \
+    "    if R(12) == 1 and last ~= 'r' then f:flush() end end f:close() end " \
+    "local f = io.open(name) note(f:read('a')) f:close() return sum"
+
+static lua_Integer by_chance(lua_CFunction open_io, const char *name, int seed) {
+    lua_State *L = lua_newstate(take, NULL, 1);
+    lua_pushcfunction(L, libraries);
+    CHECK_EQ(lua_pcall(L, 0, 0, 0), LUA_OK);
+    if (luaL_loadstring(L, CHANCE) != LUA_OK)
+        printf("%s\n", lua_tostring(L, -1));
+    if (open_io)
+        luaL_requiref(L, "own", open_io, 0);
+    else
+        lua_getglobal(L, "io");
+    lua_pushstring(L, name);
+    lua_pushinteger(L, seed);
+    int r = lua_pcall(L, 3, 1, 0);
+    if (r != LUA_OK)
+        printf("seed %d: %s\n", seed, lua_tostring(L, -1));
+    CHECK_EQ(r, LUA_OK);
+    lua_Integer sum = lua_tointeger(L, -1);
+    char end[160];
+    CHECK(lua_file_end(end, sizeof(end)));
+    lua_close(L);
+    const char *bad;
+    while (script_files_close_one(&bad)) {}
+    return sum;
+}
+
+TEST(as_luas_own) {
+    char name[] = "/tmp/sos-lua-file-XXXXXX";
+    int fd = mkstemp(name);
+    CHECK(fd >= 0);
+    close(fd);
+    limit = 4096 * 1024;
+    for (int seed = 1; seed <= 25; seed++) {
+        setup();
+        limit = 4096 * 1024;
+        lua_Integer own = by_chance(luaopen_io, name, seed), ours = by_chance(NULL, "/home/a", seed);
+        if (own != ours)
+            printf("seed %d\n", seed);
+        CHECK_EQ(ours, own);
+    }
+    unlink(name);
+    limit = 128 * 1024;
 }
 
 // Never closed by the script.
@@ -327,5 +451,6 @@ TEST(memory_runs_out) {
     limit = 128 * 1024;
 }
 
-TEST_MAIN(RUN(write_and_read); RUN(refusals); RUN(mixed); RUN(buffer); RUN(forgotten); RUN(card_troubles);
+TEST_MAIN(RUN(write_and_read); RUN(refusals); RUN(mixed); RUN(buffer); RUN(pieces); RUN(ends); RUN(as_luas_own);
+          RUN(forgotten); RUN(card_troubles);
           RUN(rights_change); RUN(stopped); RUN(memory_runs_out);)

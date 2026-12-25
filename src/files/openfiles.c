@@ -179,7 +179,7 @@ static fs_err_t size_of(const openfile_t *n, int64_t *size) {
     return err;
 }
 
-static int32_t do_read(openfiles_t *c, openfile_t *n, uint32_t want, uint8_t *data, uint32_t *len) {
+static int32_t do_read(openfiles_t *c, openfile_t *n, uint32_t want, uint8_t *data, openfiles_ans_t *ans) {
     int64_t size;
     fs_err_t err = size_of(n, &size);
     if (err == FS_OK && n->pos < size)
@@ -189,7 +189,8 @@ static int32_t do_read(openfiles_t *c, openfile_t *n, uint32_t want, uint8_t *da
     if (err == FS_OK)
         err = fs_read(&n->f, data, n->pos < size ? want : 0, &got);
     n->pos += (int64_t)got;
-    *len = (uint32_t)got;
+    ans->len = (uint32_t)got;
+    ans->end = err == FS_OK && n->pos >= size;
     return got || err == FS_OK ? (int32_t)got : answer(c, err);
 }
 
@@ -402,7 +403,7 @@ static int32_t by_path(openfiles_t *c, const openfiles_req_t *req, uint8_t *data
 }
 
 // The calls on a file's number, but write.
-static int32_t by_file(openfiles_t *c, const openfiles_req_t *req, uint8_t *data, uint32_t *len) {
+static int32_t by_file(openfiles_t *c, const openfiles_req_t *req, uint8_t *data, openfiles_ans_t *ans) {
     const uint32_t *arg = req->arg;
     openfile_t *n = file_of(c, arg[0]);
     if (!n)
@@ -414,13 +415,13 @@ static int32_t by_file(openfiles_t *c, const openfiles_req_t *req, uint8_t *data
         return answer(c, fs_sync(&n->f));
     case SOS_CALL_READ:
         return !(n->f.flags & FS_O_READ) ? -SOS_EBADF
-             : do_read(c, n, arg[1] < SOS_IO_MAX ? arg[1] : SOS_IO_MAX, data, len);
+             : do_read(c, n, arg[1] < SOS_IO_MAX ? arg[1] : SOS_IO_MAX, data, ans);
     case SOS_CALL_LSEEK:
-        return do_lseek(c, n, arg, data, len);
+        return do_lseek(c, n, arg, data, &ans->len);
     default: {                          // SOS_CALL_FSTAT
         fs_stat_t st;
         fs_err_t err = fs_fstat(&n->f, &st);
-        return give_stat(c, err, &st, arg[1], data, len);
+        return give_stat(c, err, &st, arg[1], data, &ans->len);
     }
     }
 }
@@ -463,7 +464,7 @@ static bool serve(openfiles_t *c, const openfiles_req_t *req, uint8_t *data, ope
     case SOS_CALL_READ:
     case SOS_CALL_LSEEK:
     case SOS_CALL_FSTAT:
-        ans->value = by_file(c, req, data, &ans->len);
+        ans->value = by_file(c, req, data, ans);
         return true;
     case SOS_CALL_READDIR:
     case SOS_CALL_CLOSEDIR:

@@ -329,6 +329,8 @@ script_result_t script_call(const script_call_t *call, const void *data, size_t 
     return r;
 }
 
+bool script_call_at_end(void) { return script_ans.arg == 1; }
+
 // --- web requests ------------------------------------------------------------------------------------------
 
 script_result_t script_http_start(const http_opts_t *o, script_http_answer_t *a) {
