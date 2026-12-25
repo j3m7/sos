@@ -843,7 +843,7 @@ TEST(the_forms_of_the_design_lists_carry_the_marks_they_should) {
         // §8.1: the Wi-Fi and network settings
         {"wifi", "wifi set", "root"}, {"wifi", "wifi country", "root"},
         {"wifi", "wifi power", "change"}, {"wifi", "wifi keepalive", "root"},
-        {"wifi", "wifi retries", "change"},
+        {"wifi", "wifi retries", "change"}, {"wifi", "wifi scan", "any"},
         {"net", "net dns", "change"}, {"net", "net ip", "change"},
         // the trusted roots
         {"tls", "tls roots add", "root"}, {"tls", "tls roots approve", "root"},

@@ -1624,6 +1624,11 @@ TEST(cp_gives_a_new_copy_the_sources_mode_and_keeps_a_replaced_ones) {
     CHECK_EQ(stat_at("/run.lua").uid, 1000);
     sh.uid = SHELL_UID_ROOT;
     sh.io = &io_console;
+    run("cp /wide /run.lua");                   // root's over a user's: still the user's
+    CHECK(!strcmp(card_data("/run.lua"), "w"));
+    CHECK_EQ(stat_at("/run.lua").mode, 0755);
+    CHECK_EQ(stat_at("/run.lua").uid, 1000);
+    CHECK_EQ(stat_at("/run.lua").gid, 1000);
     run("cp /text /home/t");                    // a private source makes a private copy
     CHECK_EQ(stat_at("/home/t").mode, 0600);
     CHECK_EQ(stat_at("/home/t").uid, 0);

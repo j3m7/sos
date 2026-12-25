@@ -209,7 +209,7 @@ pasted are left out.
 
 | Command | Where | What it does |
 |---|---|---|
-| `wifi`<br>`wifi set \| add \| remove <n> \| prefer <n> \| connect` *(root)*<br>`wifi country <XX> \| worldwide` *(root)*<br>`wifi power [on \| off]` *(root to change)*<br>`wifi retries [<n> \| default]` *(root to change)*<br>`wifi stats [chip]`<br>`wifi iovar <name> [<value>]` *(root)*<br>`wifi keepalive on \| off` *(root)* | any (marked forms: root) | Wi-Fi networks, state and radio settings ([page](../man/wifi.txt)) |
+| `wifi`<br>`wifi set \| add \| remove <n> \| prefer <n> \| connect` *(root)*<br>`wifi country <XX> \| worldwide` *(root)*<br>`wifi power [on \| off]` *(root to change)*<br>`wifi retries [<n> \| default]` *(root to change)*<br>`wifi scan`<br>`wifi stats [chip]`<br>`wifi iovar <name> [<value>]` *(root)*<br>`wifi keepalive on \| off` *(root)* | any (marked forms: root) | Wi-Fi networks, state and radio settings ([page](../man/wifi.txt)) |
 | `ping <host> [<count>]` | any | is a host reachable? ([page](../man/ping.txt)) |
 | `route`<br>`route get <address>`<br>`route add <where> <gateway>\|wifi\|unreachable` *(root)*<br>`route del <where>` *(root)*<br>`route keep \| reset` *(root)* | any (marked forms: root) | which way packets leave the board ([page](../man/route.txt)) |
 | `fw`<br>`fw test <what> from <address> [on wifi\|wg]`<br>`fw allow\|drop\|reject <what> [from <address>] [on wifi\|wg] [at <n>]` *(root)*<br>`fw del <n>` *(root)*<br>`fw policy wifi\|wg open\|closed` *(root)*<br>`fw keep \| close \| reset` *(root)* | any (marked forms: root) | the filter for incoming traffic ([page](../man/fw.txt)) |

@@ -483,9 +483,83 @@ static const char *prefer_change(sos_config_t *cfg, void *number) {
     return NULL;
 }
 
+#define SCAN_POLL_US 50000              // how often `wifi scan` asks whether the chip is done
+
+// `wifi scan`: the access points around, one a line, strongest first. Any user: the names are
+// what every device near hears, `wifi` shows the one connected to, and a script may scan too
+// (sos.wifi.scan()).
+static bool scan_step(shell_t *sh, void *arg, bool cancel) {
+    (void)arg;
+    if (cancel) {                       // Ctrl-C, or the session ended
+        wifi_scan_stop();
+        return false;
+    }
+    switch (wifi_scan_step()) {
+    case WIFI_SCAN_RUNNING:
+        shell_job_wait_until(sh, time_us_64() + SCAN_POLL_US);
+        return true;
+    case WIFI_SCAN_FAILED:
+        shell_eprintf(sh, "wifi scan: the scan didn't start or didn't end\n");
+        shell_job_failed(sh);
+        wifi_scan_stop();
+        return false;
+    case WIFI_SCAN_DONE:
+        break;
+    }
+    unsigned count;
+    bool full;
+    const wifi_station_t *s = wifi_scan_results(&count, &full);
+    wifi_radio_t r;
+    bool up = wifi_radio(&r);
+    unsigned on_channel[15] = {0};      // 2.4 GHz: channels 1 to 14
+    if (count)
+        shell_printf(sh, "  channel  signal    access point       network\n");
+    for (unsigned i = 0; i < count; i++) {
+        char name[WIFI_NAME_LEN_MAX + 1];
+        wifi_station_name(&s[i], name);
+        bool hidden = wifi_station_hidden(&s[i]);
+        char channel[12];               // "13+9": 40 MHz wide, on 13 and using 9 too
+        if (s[i].second)
+            snprintf(channel, sizeof(channel), "%u+%u", (unsigned)s[i].channel,
+                     (unsigned)s[i].second);
+        else
+            snprintf(channel, sizeof(channel), "%u", (unsigned)s[i].channel);
+        shell_printf(sh, "%c %7s  %4d dBm  %02x:%02x:%02x:%02x:%02x:%02x  %s\n",
+                     up && !memcmp(r.bssid, s[i].bssid, 6) ? '*' : ' ', channel,
+                     (int)s[i].rssi, s[i].bssid[0], s[i].bssid[1], s[i].bssid[2], s[i].bssid[3],
+                     s[i].bssid[4], s[i].bssid[5], hidden ? "(hidden)" : name);
+        if (s[i].channel < 15)
+            on_channel[s[i].channel]++;
+    }
+    if (!count) {
+        shell_printf(sh, "no access point heard\n");
+    } else {
+        char line[160];                 // 14 channels of "nn: nn, " at most
+        int n = 0;
+        for (unsigned c = 1; c < 15 && (size_t)n < sizeof(line); c++)
+            if (on_channel[c])
+                n += snprintf(line + n, sizeof(line) - (size_t)n, "%s%u: %u", n ? ", " : "", c,
+                              on_channel[c]);
+        shell_printf(sh, "%u access point%s%s; by channel %s\n", count, count == 1 ? "" : "s",
+                     full ? ", the strongest (more were heard)" : "", line);
+        if (up)
+            shell_printf(sh, "* the one connected to\n");
+    }
+    wifi_scan_stop();
+    return false;
+}
+
 void wifi_command(shell_t *sh, char *args) {
     if (!args || !*args) {
         wifi_show(sh);
+    } else if (!strcmp(args, "scan")) {
+        const char *why = wifi_scan_start();
+        if (why) {
+            shell_eprintf(sh, "wifi scan: %s\n", why);
+            shell_job_failed(sh);
+            return;
+        }
+        shell_run_job(sh, scan_step, NULL);
     } else if (!strcmp(args, "set")) {
         if (shell_require_root(sh) && !ssid_question_taken(sh, "wifi set"))
             wifi_ask_ssid(sh, "SSID: ", on_wifi_ssid, NULL);
@@ -610,7 +684,7 @@ void wifi_command(shell_t *sh, char *args) {
             shell_job_failed(sh);
         }
     } else {
-        shell_eprintf(sh, "usage: wifi [set|add|remove <n>|prefer <n>|connect|stats [chip]|power [on|off]|\n            retries [<n>|default]|country <XX>|worldwide|keepalive on|off|\n            iovar <name> [<value>]]\n");
+        shell_eprintf(sh, "usage: wifi [set|add|remove <n>|prefer <n>|connect|scan|stats [chip]|power [on|off]|\n            retries [<n>|default]|country <XX>|worldwide|keepalive on|off|\n            iovar <name> [<value>]]\n");
         shell_job_failed(sh);
     }
 }
@@ -635,6 +709,7 @@ static const shell_word_t on_off[] = {W("on"), W("off"), END};
 static const shell_word_t on_off_admin[] = {
     {"on", NULL, SHELL_ROOT}, {"off", NULL, SHELL_ROOT}, END};
 const shell_word_t wifi_words[] = {
+    W("scan"),
     {"stats", (const shell_word_t[]){W("chip"), END}, 0},
     {"set", NULL, SHELL_ROOT | SHELL_SAVES},
     {"add", NULL, SHELL_ROOT | SHELL_SAVES},
