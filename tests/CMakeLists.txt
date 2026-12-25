@@ -422,6 +422,11 @@ add_executable(test_wifi_pick test_wifi_pick.c ${SOS_ROOT}/src/net/wifi_pick.c)
 target_include_directories(test_wifi_pick PRIVATE ${SOS_ROOT}/src)
 add_test(NAME wifi_pick COMMAND test_wifi_pick)
 
+# src/net/wifi_keywait.c: the chip's wait for the first key message, by round of a join.
+add_executable(test_wifi_keywait test_wifi_keywait.c ${SOS_ROOT}/src/net/wifi_keywait.c)
+target_include_directories(test_wifi_keywait PRIVATE ${SOS_ROOT}/src)
+add_test(NAME wifi_keywait COMMAND test_wifi_keywait)
+
 # src/net/wifi_names.c: the network names a scan saw, for Tab at an SSID question.
 add_executable(test_wifi_names test_wifi_names.c ${SOS_ROOT}/src/net/wifi_names.c)
 target_include_directories(test_wifi_names PRIVATE ${SOS_ROOT}/src)

@@ -289,6 +289,17 @@ foreach(hook CYW43_FAIL_FAST_CHECK CYW43_WARN CYW43_PRINTF)
             "(cyw43_config.h): config/cyw43_sos.h's hook wouldn't be used")
     endif()
 endforeach()
+# src/net/wifi.c reads two flags of the driver's join state, which the driver keeps to itself
+# (KEY_WAIT_LINK and KEY_WAIT_KEYED there): a driver that changes them stops here.
+file(READ ${PICO_CYW43_DRIVER_PATH}/src/cyw43_ctrl.c sos_cyw43_ctrl)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+    ${PICO_CYW43_DRIVER_PATH}/src/cyw43_ctrl.c)
+foreach(flag "WIFI_JOIN_STATE_LINK +\\(0x0400\\)" "WIFI_JOIN_STATE_KEYED +\\(0x0800\\)")
+    if (NOT sos_cyw43_ctrl MATCHES "#define ${flag}")
+        message(FATAL_ERROR "the CYW43 driver's join state flags changed (cyw43_ctrl.c, "
+            "${flag}): review KEY_WAIT_LINK and KEY_WAIT_KEYED in src/net/wifi.c")
+    endif()
+endforeach()
 
 # --- SOS firmware ------------------------------------------------------------
 # One directory per subsystem; see src/README.md.
@@ -426,6 +437,7 @@ set(SOS_SOURCES
     src/net/rxpool.c
     src/net/net_check.c
     src/net/wifi_pick.c
+    src/net/wifi_keywait.c
     src/net/wifi_names.c
     src/net/ping.c
     src/net/resolve.c
