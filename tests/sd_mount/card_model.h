@@ -392,8 +392,22 @@ bool gpio_get(uint gpio) {
 
 // lib/sdcard/sd_driver/SPI/my_spi.c drives the SPI block's DMA. Here the bytes go to the card one
 // at a time, at once; the timeout arithmetic is that file's (calculate_transfer_time_ms()).
+static uint8_t *psram;                  // a test's stand-in for the PSRAM pool, or NULL
+static size_t psram_len;
+static bool in_test_psram(const void *p, size_t n) {
+    return psram && p && (uintptr_t)p < (uintptr_t)psram + psram_len &&
+           (uintptr_t)p + n > (uintptr_t)psram;
+}
+// The program's code and constants, by the linker's symbols: in flash on the board.
+extern const char __executable_start[], __data_start[];
+static bool in_test_flash(const void *p) {
+    return (uintptr_t)p >= (uintptr_t)__executable_start && (uintptr_t)p < (uintptr_t)__data_start;
+}
+static unsigned slow_transfers;         // DMA given an address outside SRAM: none is right (psram.md §3.2)
 void spi_transfer_start(spi_t *spi_p, const uint8_t *tx, uint8_t *rx, size_t length) {
     (void)spi_p;
+    slow_transfers += in_test_psram(tx, length) || in_test_psram(rx, length) || in_test_flash(tx) ||
+                      in_test_flash(rx);
     for (size_t i = 0; i < length; i++) {
         uint8_t b = exchange(tx ? tx[i] : SPI_FILL_CHAR);
         if (rx)
