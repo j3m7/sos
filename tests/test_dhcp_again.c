@@ -256,6 +256,7 @@ TEST(lwips_start_over_is_left_alone) {
     answer(DHCP_OFFER, out.xid);
     CHECK_EQ(client()->state, DHCP_STATE_REQUESTING);
     netif_dhcp_data(&wifi)->tries = 6;
+    netif_dhcp_data(&wifi)->request_timeout = 100;
     dhcp_again(&wifi);
     CHECK_EQ(client()->state, DHCP_STATE_SELECTING);
     CHECK_EQ(out.type, DHCP_DISCOVER);
@@ -293,6 +294,26 @@ TEST(nothing_when_not_waiting) {
     dhcp_again(&wifi);
     CHECK_EQ(out.n, n);
     CHECK_EQ(client()->request_timeout, timeout);
+    // The server never says yes to keeping it: lwIP asks anew (a discover), the old address
+    // still on the interface. Connections on it may live, and nothing is hurried.
+    ticks(4 * 2 + 8 * 2 + 1);
+    CHECK_EQ(client()->state, DHCP_STATE_SELECTING);
+    CHECK_EQ(lwip_ntohl(ip4_addr_get_u32(netif_ip4_addr(&wifi))), OFFERED);
+    n = out.n;
+    CHECK(!dhcp_again_wanted(&wifi));
+    dhcp_again(&wifi);
+    CHECK_EQ(out.n, n);
+    ip4_addr_t unset = {0};
+    netif_set_addr(&wifi, &unset, &unset, &unset);  // without the address it would be
+    CHECK(dhcp_again_wanted(&wifi));
+
+    joined();                                       // the interface taken down
+    netif_set_down(&wifi);
+    CHECK(!dhcp_again_wanted(&wifi));
+    dhcp_again(&wifi);
+    CHECK_EQ(out.n, 1);
+    netif_set_up(&wifi);
+    CHECK(dhcp_again_wanted(&wifi));
 
     joined();                                       // a lease being renewed
     answer(DHCP_OFFER, out.xid);
