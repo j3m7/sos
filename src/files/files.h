@@ -126,9 +126,11 @@ fs_err_t files_sync_if_due(fs_file_t *f, uint64_t *synced_at);
 // - FILES_KEPT: with `replace`, the old file at `dest` couldn't be replaced, whatever the reason
 //   (it is open, it isn't the caller's to replace, the card is full or failed), and is still
 //   there. `part` must not be deleted; why and where it is have been printed.
-// Before this call the caller gives `part` what it keeps of the old file: fs_take_mode(), which
-// asks the file at `dest`, so it comes first. A reset between the two leaves the old file under
-// its name, and the whole `part` with that mode (and owner) beside it.
+// Before the rename `part` takes what it keeps of the old file (fs_take_mode(), which asks the
+// file at `dest`): its mode, and for root its owner and group; a new name gets `fresh` under the
+// mask (FS_MODE_FILE, or a copy's source's). The rename is made only when that was read and
+// given; a failure there is answered as the rename's. A reset between the two leaves the old
+// file under its name, and the whole `part` with that mode (and owner) beside it.
 // Messages start with `cmd`; `what` names the new file in them ("download", "output"). The name
 // changes through the file layer as `sh` (files_cred()); the layer's test of owner and
 // mode applies to both names.
@@ -139,7 +141,7 @@ typedef enum {
 } files_install_t;
 files_install_t files_install_part(shell_t *sh, const char *cmd, const char *what,
                                    const char *part, const char *dest, bool replace,
-                                   const char **why);
+                                   unsigned fresh, const char **why);
 
 // Make every directory above `path` (absolute; "/sys/man/ls.txt" makes /sys and /sys/man), and
 // with `self` true, `path` itself too, through the file layer as `who`. A directory that exists

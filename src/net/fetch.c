@@ -235,9 +235,8 @@ static fs_err_t flush(fetch_job_t *j) {
 // has said where the download is.
 static const char *install(shell_t *sh, fetch_job_t *j) {
     const char *why;
-    fs_take_mode(j->who, j->part, j->path, FS_MODE_FILE);     // permissions.md §5
     files_install_t r = files_install_part(sh, "fetch", "download", j->part, j->path, j->force,
-                                           &why);
+                                           FS_MODE_FILE, &why);   // permissions.md §5
     if (r == FILES_KEPT) {
         j->created = false;
         j->kept = true;

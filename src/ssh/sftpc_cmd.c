@@ -261,9 +261,8 @@ static void got_file(xfer_t *x) {
         why = said;
     }
     if (!why) {
-        fs_take_mode(x->who, x->part, x->local, FS_MODE_FILE);
         files_install_t r = files_install_part(x->sh, x->cmd, "download", x->part, x->local,
-                                               x->force && !cut, &why);
+                                               x->force && !cut, FS_MODE_FILE, &why);
         if (r == FILES_INSTALLED)
             why = NULL;
         if (r != FILES_NOT_INSTALLED)

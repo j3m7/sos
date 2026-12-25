@@ -127,9 +127,8 @@ static void file_done(shell_t *sh, gzjob_t *j) {
         return;
     }
     const char *why;
-    fs_take_mode(files_cred(sh), j->part_path, j->out_path, FS_MODE_FILE);
     files_install_t r = files_install_part(sh, j->cmd, "output", j->part_path, j->out_path,
-                                           j->force, &why);
+                                           j->force, FS_MODE_FILE, &why);
     if (r != FILES_INSTALLED) {
         if (r == FILES_NOT_INSTALLED)
             fs_remove(files_cred(sh), j->part_path);

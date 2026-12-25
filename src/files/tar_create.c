@@ -550,8 +550,8 @@ static bool finish(shell_t *sh, tarc_t *j) {
         return job_end(sh, j);
     }
     const char *why;
-    fs_take_mode(files_cred(sh), j->part, j->arc, FS_MODE_FILE);
-    files_install_t r = files_install_part(sh, "tar", "archive", j->part, j->arc, j->force, &why);
+    files_install_t r = files_install_part(sh, "tar", "archive", j->part, j->arc, j->force,
+                                           FS_MODE_FILE, &why);
     if (r != FILES_INSTALLED) {
         if (r == FILES_NOT_INSTALLED)
             fs_remove(files_cred(sh), j->part);

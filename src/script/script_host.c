@@ -540,9 +540,15 @@ static void serve_rename(void) {
     // The root is never in the way: f_stat() refused it, where fs_stat() gives a directory, and
     // the rename then says why it can't be done, as before.
     // The finished .part takes the mode of the file it replaces, or a new file's, before that file
-    // goes (fs_take_mode()); failing, it stays private. As the script, as every call here.
-    if (script_ans.offset & LR_RENAME_FINISH)
-        fs_take_mode(script_cred, from, to, FS_MODE_FILE);
+    // goes (fs_take_mode()). Failing, the file at `to` stays and nothing is renamed: the script
+    // gets the error. As the script, as every call here.
+    if (script_ans.offset & LR_RENAME_FINISH) {
+        fs_err_t err = fs_take_mode(script_cred, from, to, FS_MODE_FILE);
+        if (err != FS_OK) {
+            req_error(fs_strerror(err));
+            return;
+        }
+    }
     script_stat_t ts;
     bool removed = false;
     if ((script_ans.offset & LR_RENAME_REPLACE) && strcmp(to, "/") && stat_at(script_cred, to, &ts) == FS_OK) {

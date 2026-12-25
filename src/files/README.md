@@ -322,7 +322,10 @@ its own working directory (`shell_t.cwd`).
   so the name has the old file or the new one whenever the power goes. After a failure one look
   at the target decides: an old file that couldn't be replaced, whatever the reason (open, not
   the caller's to replace, a full or failed card), stays, and so does the `.part`, which is said
-  (`FILES_KEPT`); a directory there, or nothing, and the caller deletes the `.part`. Its callers: `cp`, `gzip`/`gunzip`, `tar c`, `fetch`, `scp`/`sftp` downloads.
+  (`FILES_KEPT`); a directory there, or nothing, and the caller deletes the `.part`. Before the
+  rename the `.part` takes the old file's mode, and for root its owner (`fs_take_mode()`, with
+  the caller's mode for a new name); the rename is made only when that was read and given, and
+  a failure there is answered as the rename's. Its callers: `cp`, `gzip`/`gunzip`, `tar c`, `fetch`, `scp`/`sftp` downloads.
 - **`samepath`** looks names up through the layer; `samepath_stat_t` holds an `fs_stat_t`.
 
 ## `ls.c`: ls

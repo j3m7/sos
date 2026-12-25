@@ -410,6 +410,9 @@ static __attribute__((noinline)) int dest_at(const fs_cred_t *who, const char *d
 // file at `dest` gives way in the same change to the card, so the name has the old file or the
 // new one whenever the power goes, and no other name is used on the way. Without it the rename
 // refuses a name that is there.
+// First the .part takes what it keeps of the file at `dest` (fs_take_mode(): its mode, and for
+// root its owner and group; `fresh` for a new name). The rename is made only when that was read
+// and given: a failure there is a failure of the install, handled as the rename's.
 // After a failure, one look at `dest` decides what becomes of the .part:
 // - a directory is there: "is a directory", and the caller deletes the .part, with or without
 //   `replace` (in a sticky directory the rename says "permission denied" for someone's
@@ -418,17 +421,20 @@ static __attribute__((noinline)) int dest_at(const fs_cred_t *who, const char *d
 // - with `replace` and an old file there, which is as it was: the .part stays, whatever the
 //   failure (the file is open, isn't the caller's to replace in a sticky directory, the card is
 //   full or failed): a long download isn't thrown away. Why, and where the new file is, are
-//   printed (FILES_KEPT). A look that fails counts as a file there;
+//   printed (FILES_KEPT). A look that fails counts as a file there. The .part is private
+//   still, or has the old file's mode and owner already;
 // - with `replace` and nothing there: the caller deletes it.
 // The words are fs_strerror()'s.
 // The rename walks to both names, a second or two on a slow card a hundred directories down, so
 // the watchdog is fed before it, and after it for what the caller does next.
 files_install_t files_install_part(shell_t *sh, const char *cmd, const char *what,
                                    const char *part, const char *dest, bool replace,
-                                   const char **why) {
+                                   unsigned fresh, const char **why) {
     const fs_cred_t *who = files_cred(sh);
     call_ahead();
-    fs_err_t err = fs_rename(who, part, dest, replace ? FS_RENAME_REPLACE : 0);
+    fs_err_t err = fs_take_mode(who, part, dest, fresh);
+    if (err == FS_OK)
+        err = fs_rename(who, part, dest, replace ? FS_RENAME_REPLACE : 0);
     call_ahead();
     if (err == FS_OK) {
         *why = NULL;
@@ -1083,9 +1089,8 @@ static void cp_close(shell_t *sh, cp_job_t *j, fs_err_t err, bool cancel, bool g
         const char *why;
         // A new <to> gets the source's bits under the mask; a <to> that is there keeps its own
         // (cp onto a script leaves it marked to run).
-        fs_take_mode(files_cred(sh), j->part_path, j->dst_path, j->src_mode);
         files_install_t r = files_install_part(sh, "cp", "copy", j->part_path, j->dst_path,
-                                               true, &why);
+                                               true, j->src_mode, &why);
         if (r != FILES_INSTALLED) {
             if (r == FILES_NOT_INSTALLED)
                 fs_remove(files_cred(sh), j->part_path);

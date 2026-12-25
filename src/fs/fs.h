@@ -314,7 +314,9 @@ fs_err_t fs_set_owner(const fs_cred_t *who, const char *path, uint16_t uid, uint
 // is given the mode of the file at `dest`, or, when there is none, `fresh` under the mask
 // (FS_MODE_FILE, or a copy's source's). Only the bits of 0777. When root replaces a file (not
 // FS_SYSTEM), it takes that file's owner and group too: they are root's to give, and anybody
-// else's save stays whoever saved it. A failure leaves it private.
+// else's save stays whoever saved it. There is no file at `dest` only when the look says so
+// (FS_NOENT, FS_NOPATH, FS_NOTDIR). Any other failure of the look, of the owner or of the mode
+// is returned, and the file is private still: the caller doesn't rename it then.
 fs_err_t fs_take_mode(const fs_cred_t *who, const char *path, const char *dest, unsigned fresh);
 // Whether `who` passes as root (FS_CRED_ROOT or FS_CRED_SYSTEM): never by its uid.
 bool fs_cred_is_root(const fs_cred_t *who);

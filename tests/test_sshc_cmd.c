@@ -259,18 +259,21 @@ fs_err_t files_sync_if_due(fs_file_t *f, uint64_t *synced_at) {
     (void)synced_at;
     return FS_OK;
 }
-// The rename, and the real one's words. `install_keeps`: an old file that can't be replaced, as
+// The mode and the rename, and the real one's words. `install_keeps`: an old file that can't be replaced, as
 // the real one answers it (the two lines, "not replaced", the .part to stay).
 static bool install_keeps;
 files_install_t files_install_part(shell_t *sh, const char *cmd, const char *what, const char *part,
-                                   const char *dest, bool replace, const char **why) {
+                                   const char *dest, bool replace, unsigned fresh,
+                                   const char **why) {
     if (install_keeps && replace) {
         files_say(sh, true, cmd, ": ", dest, ": ", fs_strerror(FS_BUSY), NULL);
         files_say(sh, true, cmd, ": the ", what, " is in ", part, NULL);
         *why = "not replaced";
         return FILES_KEPT;
     }
-    fs_err_t err = fs_rename(files_cred(sh), part, dest, replace ? FS_RENAME_REPLACE : 0);
+    fs_err_t err = fs_take_mode(files_cred(sh), part, dest, fresh);
+    if (err == FS_OK)
+        err = fs_rename(files_cred(sh), part, dest, replace ? FS_RENAME_REPLACE : 0);
     *why = err == FS_EXIST && !replace ? "exists (-f replaces it)" : fs_strerror(err);
     return err == FS_OK ? FILES_INSTALLED : FILES_NOT_INSTALLED;
 }

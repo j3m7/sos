@@ -1056,6 +1056,27 @@ TEST(take_mode_and_roots_owner) {
     CHECK_EQ(fs_take_mode(&BOB, "/b", "/old", FS_MODE_FILE), FS_OK);
     CHECK_EQ(stat_of("/b").uid, 1002);
     CHECK_EQ(stat_of("/b").mode, 0666);
+    // No file at the target only when the look says so. A directory missing on the way to it
+    // is a new name too.
+    CHECK_EQ(make_file(&FS_ROOT, "/m", FS_O_PRIVATE), FS_OK);
+    CHECK_EQ(fs_take_mode(&FS_ROOT, "/m", "/nodir/none", FS_MODE_FILE), FS_OK);
+    CHECK_EQ(stat_of("/m").mode, 0644);
+    // A look that fails is returned, with nothing changed: the file is root's and private.
+    CHECK_EQ(make_file(&FS_ROOT, "/k", FS_O_PRIVATE), FS_OK);
+    hook_fail(HOOK_STAT, 1, FS_IO);
+    CHECK_EQ(fs_take_mode(&FS_ROOT, "/k", "/old", FS_MODE_FILE), FS_IO);
+    CHECK_EQ(stat_of("/k").uid, 0);
+    CHECK_EQ(stat_of("/k").mode, 0600);
+    // An owner that can't be given (the file is open) is returned, and the mode isn't given.
+    fs_file_t w;
+    CHECK_EQ(fs_open(&w, &FS_ROOT, "/k", FS_O_WRITE), FS_OK);
+    CHECK_EQ(fs_take_mode(&FS_ROOT, "/k", "/old", FS_MODE_FILE), FS_BUSY);
+    CHECK_EQ(fs_close(&w), FS_OK);
+    CHECK_EQ(stat_of("/k").uid, 0);
+    CHECK_EQ(stat_of("/k").mode, 0600);
+    CHECK_EQ(fs_take_mode(&FS_ROOT, "/k", "/old", FS_MODE_FILE), FS_OK);
+    CHECK_EQ(stat_of("/k").uid, ROOT_1000.uid);
+    CHECK_EQ(stat_of("/k").mode, 0666);
 }
 
 // --- the access test (docs/design/permissions.md §3, §4) ---------------------------------------
