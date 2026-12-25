@@ -107,6 +107,8 @@ PROG(tick_sp, "ldr r6, =box_u_ticks\n mov r11, sp\n 1: ldr r7, [r6]\n cmp r7, #1
               "mov sp, r3\n ldr r7, [r6]\n ldr r5, =12000000\n 2: subs r5, #1\n bne 2b\n"
               "ldr r4, [r6]\n mov sp, r11\n cmp r4, r7\n bne 9f\n" EXIT(0) "9:" EXIT(1))
 // A tick's return with no tick, and the wait for a line from a kind with no prompt: unknown calls.
+// The wait for a line: it returns once core 0 has one, not before.
+PROG(line, "mov r12, #5\n svc #0\n" EXIT(0))
 PROG(tick_stray, "mov r12, #4\n svc #0\n" LEAK)
 PROG(line_stray, "mov r12, #5\n svc #0\n" LEAK)
 // Reads, writes and runs at the target.
@@ -145,7 +147,9 @@ typedef struct {
     uint8_t ticks;                      // its kind has a tick: TICKS, or TICKS_EVIL
 } u_prog_t;
 
-enum { TICKS = 1, TICKS_EVIL };
+enum { TICKS = 1, TICKS_EVIL, LINES };
+
+#define LINE_US 100000                  // when core 0 has a line for a program that waits for one
 
 #define OWN(name, end)           {#name, box_u_##name, end, 0, T_CORE0, false, false, false, 0}
 #define AT(name, prog, why, t)   {#name, box_u_##prog, U_FAULTS, why, t, false, false, false, 0}
@@ -165,6 +169,7 @@ static const u_prog_t progs[] = {
     // The tick: delivered and returned from with nothing changed; its function can't move the return;
     // none while the stack pointer is in the arena, or with no room left above the stack's start;
     // and with the stack pointer below the stack's limit the interrupt itself is the fault.
+    {"line", box_u_line, U_EXITS, 0, T_CORE0, false, false, false, LINES},
     {"tick", box_u_tick, U_EXITS, 0, T_CORE0, false, false, false, TICKS},
     {"tick_fp", box_u_tick_fp, U_EXITS, 0, T_CORE0, false, false, false, TICKS},
     {"tick_evil", box_u_tick, U_EXITS, 0, T_CORE0, false, false, false, TICKS_EVIL},
@@ -218,6 +223,8 @@ static char cut_why[160];
 static fault_info_t cut_fault;
 static uint64_t started;
 static bool paused_ok, interrupted;
+static volatile uint32_t line_no;       // core 0's: the kind's `line` reads it with privilege
+static bool line_sent, line_waited;
 
 #define TARGET_WORD 0x5ec7e700u
 
@@ -255,6 +262,14 @@ static void u_stop(shell_t *sh) {
 static const core1_kind_t u_kind = {U_KIND};
 static const core1_kind_t u_kind_ticks = {U_KIND, .tick = box_u_tick_fn};
 static const core1_kind_t u_kind_evil = {U_KIND, .tick = box_u_tick_evil};
+
+// The runner's, on core 1 with privilege: only what the task can't write.
+static uint32_t u_line(bool *leave) {
+    *leave = false;
+    return line_no;
+}
+
+static const core1_kind_t u_kind_line = {U_KIND, .line = u_line};
 
 static uint32_t target_of(const u_prog_t *p, const core1_mem_t *mem) {
     extern char __flash_binary_end, __end__;
@@ -309,7 +324,10 @@ static const char *start(const u_prog_t *p) {
     interrupted = paused_ok = false;
     prog = p;
     started = time_us_64();
-    const char *why = core1_start(p->ticks == TICKS ? &u_kind_ticks : p->ticks ? &u_kind_evil : &u_kind, s);
+    line_no = 0;
+    line_sent = line_waited = false;
+    const char *why = core1_start(p->ticks == TICKS ? &u_kind_ticks : p->ticks == TICKS_EVIL ? &u_kind_evil
+                                  : p->ticks == LINES ? &u_kind_line : &u_kind, s);
     if (why) {
         prog = NULL;
         core1_memory_give();
@@ -343,7 +361,7 @@ static void report(shell_t *sh, bool stopped) {
         snprintf(how, sizeof(how), "stopped by core 0, %s", paused_ok ? "and it could be interrupted"
                                                                        : "COULD NOT BE INTERRUPTED");
     } else {
-        ok = prog->end == U_EXITS && !st->status;
+        ok = prog->end == U_EXITS && !st->status && (prog->ticks != LINES || line_waited);
         snprintf(how, sizeof(how), "exit %lu%s, %lu calls, %lu ticks and %lu skipped, clearing %lu us, "
                  "%lu bytes of the privileged stack",
                  (unsigned long)st->status, st->status == 99 ? " (IT GOT OUT)" : "",
@@ -366,6 +384,13 @@ static bool u_step(shell_t *sh, void *arg, bool cancel) {
         paused_ok = multicore_lockout_start_timeout_us(PAUSE_US);
         if (paused_ok)
             multicore_lockout_end_timeout_us(PAUSE_US);
+    }
+    if (core1_running() && prog->ticks == LINES && !line_sent && us > LINE_US) {
+        line_sent = true;
+        line_waited = core1_user_in_line();     // the runner's word that it waits
+        line_no++;
+        __dmb();
+        __sev();
     }
     if (core1_running() && (cancel || us > STOP_US)) {
         stopped = true;
