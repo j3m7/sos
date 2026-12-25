@@ -179,14 +179,18 @@ CREATING
     name longer than 'tar xf' reads back.
 
     The archive is written to '<archive>.part' and renamed at the end; an
-    existing archive is replaced only with -f, and an
+    existing archive is replaced only with -f, in one step, and an
     '<archive>.part' already there is refused ('exists (move or remove
-    it)'). Ctrl-C, a write error or a
-    full card stops it ('stopped: <why>; <archive> not made') and removes
-    the .part; so does an archive with nothing in it ('nothing to
-    archive'). At the end: '<archive>: <n> files, <n> directories, <n>
-    skipped: <size> read in <time> (<rate> KB/s, <n> files/s), <bytes>
-    bytes made'. Stopped, the same without the bytes made, then 'stopped:'.
+    it)'). When the old archive can't be replaced, it stays as it was and
+    the new one stays in '<archive>.part': tar says why and where ('the
+    archive is in <archive>.part'). That is so when a running command has it
+    open, when it is another user's file in a sticky directory, and when the
+    card is full or fails at that step. Ctrl-C, a write error or a full card
+    stops it ('stopped: <why>; <archive> not made') and removes the .part;
+    so does an archive with nothing in it ('nothing to archive'). At the
+    end: '<archive>: <n> files, <n> directories, <n> skipped: <size> read in
+    <time> (<rate> KB/s, <n> files/s), <bytes> bytes made'. Stopped, the
+    same without the bytes made, then 'stopped:'.
 
 PROGRESS
     On a terminal (the console, or SSH with a pty), 'tar x' and 'tar c'

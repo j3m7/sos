@@ -431,16 +431,26 @@ TEST(gunzip_does_not_replace_without_f) {
     run("gunzip -f a.gz");
     CHECK(card_is("/a", "text.txt"));
     CHECK(!card_has("/a.gz"));
-    card_put("/c.gz", "text.txt.gz");       // -f never overwrites a .old: both kept
+    card_put("/c.gz", "text.txt.gz");       // someone's c.old isn't in the way, nor touched
     card_add("/c", false, "old", 3);
     card_add("/c.old", false, "older", 5);
     run("gunzip -f c.gz");
-    CHECK_HAS("gunzip: /c: can't move it aside to /c.old: already exists\n"
-              "gunzip: the output is in /c.part\ngunzip: /c: not replaced\n");
-    CHECK(card_is("/c.part", "text.txt"));
-    CHECK_EQ(card_len("/c"), 3);
+    CHECK(card_is("/c", "text.txt"));
     CHECK_EQ(card_len("/c.old"), 5);
-    CHECK(card_has("/c.gz"));
+    CHECK(!card_has("/c.part") && !card_has("/c.gz"));
+    card_put("/e.gz", "text.txt.gz");       // an old file in use stays: the output is kept, and
+    card_add("/e", false, "old", 3);        // said, in its .part, and the input stays too
+    fs_file_t reader;
+    CHECK_EQ(fs_open(&reader, &FS_ROOT, "/e", FS_O_READ), FS_OK);
+    failed_calls = 0;
+    run("gunzip -f e.gz");
+    CHECK_HAS("gunzip: /e: in use by another command\n"
+              "gunzip: the output is in /e.part\ngunzip: /e: not replaced\n");
+    CHECK_EQ(failed_calls, 1);
+    CHECK(card_is("/e.part", "text.txt"));
+    CHECK_EQ(card_len("/e"), 3);
+    CHECK(card_has("/e.gz"));
+    CHECK_EQ(fs_close(&reader), FS_OK);
     card_put("/b.gz", "text.txt.gz");
     card_add("/b", true, "", 0);
     run("gunzip -kf b.gz");
@@ -786,6 +796,19 @@ TEST(gzip_does_not_replace_without_f) {
     run("gzip -f b");
     CHECK_HAS("gzip: b.gz: is a directory\n");
     CHECK(card_is("/b", "text.txt"));
+    card_put("/e", "text.txt");             // an old e.gz in use stays: the output is kept, and
+    card_add("/e.gz", false, "old", 3);     // said, in its .part; the input stays, gzip fails
+    fs_file_t reader;
+    CHECK_EQ(fs_open(&reader, &FS_ROOT, "/e.gz", FS_O_READ), FS_OK);
+    failed_calls = 0;
+    run("gzip -f e");
+    CHECK_HAS("gzip: /e.gz: in use by another command\n"
+              "gzip: the output is in /e.gz.part\ngzip: /e.gz: not replaced\n");
+    CHECK_EQ(failed_calls, 1);
+    CHECK(card_len("/e.gz.part") > 3);
+    CHECK_EQ(card_len("/e.gz"), 3);
+    CHECK(card_is("/e", "text.txt"));
+    CHECK_EQ(fs_close(&reader), FS_OK);
     check_released();
 }
 

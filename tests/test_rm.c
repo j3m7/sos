@@ -1345,12 +1345,11 @@ TEST(a_full_card_says_so) {
 // ".part" (files/partname.h, #882) and is put in place; one already there is someone's: refused,
 // named, and `rm` can remove it (#882: the 256-byte temporary was "path too long" to rm; typed,
 // test_shell_line's rm_of_the_longest_temporary_can_be_typed). Copied again over the name that
-// now exists, the old file goes aside to the name cut to 248 + ".old" while
-// the new one takes its place (#883: "<name>.old" was refused as too long, after the whole copy).
+// now exists, the new file takes the old one's place and leaves no other name behind.
 TEST(cp_to_a_254_character_name) {
     card();
     put("/small");
-    char to[300] = "/", line[600], temp[300] = "/", old[300] = "/";
+    char to[300] = "/", line[600], temp[300] = "/";
     memset(to + 1, 'c', 254);
     to[255] = '\0';
     snprintf(line, sizeof(line), "cp /small %s", to);
@@ -1366,9 +1365,7 @@ TEST(cp_to_a_254_character_name) {
     CHECK_HAS("copied 300 bytes");
     fs_stat_t st;
     CHECK(fs_stat(&FS_SYSTEM, to, &st) == FS_OK && st.size == 300);
-    memset(old + 1, 'c', 248);
-    strcpy(old + 249, ".old");
-    CHECK(!exists(old) && !exists(temp));
+    CHECK(!exists(temp));
     snprintf(line, sizeof(line), "cp /small %s", to);
     CHECK_EQ(fs_remove(&FS_SYSTEM, to), FS_OK);
     put(temp);                              // someone's

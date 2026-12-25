@@ -346,7 +346,12 @@ Unix's, cut down to what the board has.
     replaces it, the file keeps its owner and group too, so what root corrects for a user (a
     mail draft, a page in `public_html`) is still the user's. Anybody else's save of a file
     that isn't theirs, which the group's or others' bits allowed, makes it theirs: only root
-    gives a file away;
+    gives a file away. A replace goes ahead only when the old file's owner and mode were read
+    and given to the new one (`fs_take_mode()`, which takes a name as new only when the look
+    says there is none): failing that, nothing is renamed, the old file stays as it was, and
+    the new one stays under its temporary name, with mode 0600 (`cp`, `fetch`, `gunzip`, `gzip`,
+    `tar c`, `scp` and `sftp` say where it is; the editor says `only saved as`), or is
+    removed (a staged file, a script's download);
   - `cp` to a new name gives the copy the source's bits under the mask of §3; the copy's
     owner is who copied.
 

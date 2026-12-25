@@ -442,6 +442,15 @@ TEST(a_commit_is_one_rename) {
     CHECK_EQ(stage_commit(&st), FS_IO);
     CHECK_EQ(which(TARGET), 1);
     CHECK_EQ(entries("/sys/tmp"), 0);
+    fresh_card(true);                       // the old file's mode not given: no rename, it stays
+    unsigned renames = fs_mem_calls(FS_MEM_RENAME);
+    CHECK(stage_open(&st, &FS_SYSTEM, TARGET) == FS_OK);
+    write_new(&st);
+    fs_mem_fail(FS_MEM_SET_MODE, 1, FS_IO);
+    CHECK_EQ(stage_commit(&st), FS_IO);
+    CHECK_EQ(fs_mem_calls(FS_MEM_RENAME), renames);
+    CHECK_EQ(which(TARGET), 1);
+    CHECK_EQ(entries("/sys/tmp"), 0);
     CHECK_EQ(fs_mkdir(&FS_SYSTEM, "/sys/man/dir"), FS_OK);    // a directory in the way
     CHECK(stage_open(&st, &FS_SYSTEM, "/sys/man/dir") == FS_OK);
     write_new(&st);

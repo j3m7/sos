@@ -54,10 +54,14 @@ OPTIONS
     -c    write to the output, not a file; the input is kept
     -k    keep the input file
     -f    replace an existing output file (without it, gunzip refuses:
-          'already exists'). The old file is moved aside to '<name>.old'
-          until the output has taken its name, so a failed rename loses
-          neither; if a '<name>.old' is already there, nothing is replaced
-          and the output stays in the .part, as gunzip then says.
+          'already exists'). The output takes the old file's place in one
+          step, so the name has the old file or the new one, also if the
+          power goes in between. When the old file can't be replaced, gunzip
+          says why and where the output is ('the output is in <name>.part'),
+          and keeps the old file, the .part and the input. That is so when a
+          running command has the old file open (a log file in /sys/log that
+          someone is reading too), when it is another user's file in a
+          sticky directory, and when the card is full or fails at that step.
     Options come before the files, alone or together (-kf); '--' ends
     them, for a file whose name starts with '-'.
 

@@ -45,9 +45,25 @@ writes (`fetch <url> - | sha256sum`, `tar c dir | gzip > d.tgz`); see
 - **Long commands run in steps.** `ls`, `cat`, `cp`, `gunzip`, `zcat`, `gzip`, `tar` and `unzip` do a
   little work per pass of the main loop, so SSH sessions, the console and the watchdog keep
   going; Ctrl-C stops them. Commands typed meanwhile run afterwards.
-- **`cp` copies into `<to>.part`** and puts it in place only when the copy is whole (an
-  existing `<to>` is moved aside to `<to>.old` for the swap and removed after it), so Ctrl-C, an
+- **`cp` copies into `<to>.part`** and puts it in place only when the copy is whole, so Ctrl-C, an
   error or a full card removes the `.part` and leaves an existing `<to>` as it was.
+- **A file is replaced in one step.** `cp`, `fetch -f`, `gunzip -f`, `gzip -f`, `tar` (`x` and
+  `c` with `-f`), `unzip -o` and a download with `scp -f` or `sftp`'s `get -f` rename the
+  finished `.part` over the old file. The name always has the old file or the new one, whole,
+  also when the power goes in between; no other name is used on the way. A reset can leave the
+  `.part`.
+- **A file that can't be replaced stays, and so does the new one.** When the old file can't be
+  replaced, `cp`, `fetch`, `gunzip`, `gzip`, `tar c`, `scp` and `sftp` leave it as it was, keep the
+  new file in its `.part` and say why and where (`cp: the copy is in <to>.part`): a long download
+  isn't thrown away. That is so when a running command has the old file open, when it is another
+  user's file in a sticky directory (in a directory that isn't sticky and that you may write, it is
+  replaced), and when the card is full or fails at that step. A replace needs 32 free blocks on the
+  card (128 KB with the 4 KB blocks of `sd format`), twice what a rename to a new name needs: with
+  less it says `the card is full`. The `.part` stays until you move or remove it (`mv <to>.part
+  <name>`). All of this holds for a log file in `/sys/log` that someone is reading too. As for `rm`,
+  root and the file's owner go first when other users are only reading it: their command stops (`the
+  file was changed or removed meanwhile`). `tar x` and `unzip` skip such an entry and delete its
+  `.part`.
 - **A `.part` already there is someone's file.** `cp`, `fetch`, `gunzip`, `gzip`, `tar` and
   Lua's `sos.http.download` never write over one: they refuse with `x.part: exists (move or
   remove it)` (`tar xf` skips that entry with the reason) and leave it as it was.
@@ -56,11 +72,9 @@ writes (`fetch <url> - | sha256sum`, `tar c dir | gzip > d.tgz`); see
   left-over one: the temporary's name stays within the 255 bytes a name may have on the card,
   and its whole path within 253 bytes, so that `rm <path>` fits in a typed line (256 bytes). The
   cut never splits a character. With no room for even one character of the name (a directory
-  path of 248 bytes or more), the write is refused up front: `path too long`. Replacing an
-  existing file whose name is too long to take `.old` moves it aside to its name cut the same
-  way + `.old`. A path that needs quotes (a space in it) takes 2 bytes more than the line may
-  have left; remove such a left-over from Lua instead: `sos.remove("<path>")` takes up to 255
-  bytes.
+  path of 248 bytes or more), the write is refused up front: `path too long`. A path that needs
+  quotes (a space in it) takes 2 bytes more than the line may have left; remove such a
+  left-over from Lua instead: `sos.remove("<path>")` takes up to 255 bytes.
 - **A slow SSH client** slows `cat` down instead of losing output. Printing a file over SSH runs
   at about 130 KB/s (encryption-bound); copying on an unencrypted card at about 580 KB/s.
 - **What reaches the terminal is text.** `cat`, and every other command, shows controls,
