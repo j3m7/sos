@@ -1065,7 +1065,7 @@ static __attribute__((noinline)) byname_kind_t byname_look(shell_t *sh, int argc
 // shell_execute() found no command named argv[0]: run it as a script found by that name, if there
 // is one. False when there is none (the caller says "unknown command"); true when it ran, or when
 // it was refused after saying why. The line becomes `lua <options> <path> <words>`, with
-// the options of the script's first line (-p or -s, -m <size>), or `sh <path>`, and goes
+// the options of the script's first line (-p or -s, -m <size>), `native <path> <words>` or `sh <path>`, and goes
 // through shell_execute() again, so every rule of those commands holds. Its own frame, entered
 // only for a word no table knows: the rewritten words are not on the stack of every command's
 // start (#918). Room for a full line of SHELL_WORDS_MAX words, the words the long form
@@ -1080,8 +1080,8 @@ static __attribute__((noinline)) bool byname_run(shell_t *sh, int argc, char **a
         return false;
     if (kind == BYNAME_REFUSED)
         return true;
-    char runner[4];
-    snprintf(runner, sizeof(runner), "%s", kind == BYNAME_LUA ? "lua" : "sh");
+    char runner[8];
+    snprintf(runner, sizeof(runner), "%s", byname_runner(kind));
     char dash_pool[] = "-p", dash_m[] = "-m", limit[12];
     char *v[SHELL_WORDS_MAX + 5];
     int n = 0;
@@ -1096,7 +1096,7 @@ static __attribute__((noinline)) bool byname_run(shell_t *sh, int argc, char **a
         v[n++] = limit;
     }
     v[n++] = path;
-    if (kind == BYNAME_LUA) {                   // a shell script has been told it takes no words
+    if (byname_is_app(kind)) {                  // a shell script has been told it takes no words
         if (argc > SHELL_WORDS_MAX) {           // expanded past what a line holds
             shell_eprintf(sh, "%.32s: too many words\n", argv[0]);
             shell_job_failed(sh);
@@ -1106,7 +1106,7 @@ static __attribute__((noinline)) bool byname_run(shell_t *sh, int argc, char **a
             v[n++] = argv[i];
     }
     v[n] = NULL;
-    if (!shell_execute(sh, n, v)) {             // a build without Lua has no `lua`
+    if (!shell_execute(sh, n, v)) {             // a build without Lua or native programs
         shell_eprintf(sh, "%.32s: %s isn't a command in this build\n", argv[0], runner);
         shell_job_failed(sh);
     }
@@ -1127,7 +1127,7 @@ __attribute__((weak)) bool shell_byname_which(shell_t *sh, const char *word, cha
     return false;
 }
 
-__attribute__((weak)) bool shell_byname_lua_app(shell_t *sh, const char *word) {
+__attribute__((weak)) bool shell_byname_app(shell_t *sh, const char *word) {
     (void)sh, (void)word;
     return false;
 }
@@ -3623,7 +3623,7 @@ static const shell_cmd_t *cmd_find(const char *name) {
 }
 
 // The word at w->v[i] is in no table. As the shell `sh` runs the script, it may name a script (§5
-// of run-by-name.md): a Lua app passes, with words and after a `|`; a shell script passes as a
+// of run-by-name.md): an app (Lua's, a native program) passes, with words and after a `|`; a shell script passes as a
 // line's first word and takes no words (the lookup says so), and may not follow a `|`. `sh` NULL
 // is cron's check, which looks at nothing: the word is unknown, as it was. The path and the
 // refusal's words are this frame's alone: the check runs under the script's step.
@@ -3643,6 +3643,7 @@ static __attribute__((noinline)) const char *sub_check_name(shell_t *sh, const w
         char path[BYNAME_PATH_MAX], msg[BYNAME_MSG_MAX];
         switch (shell_byname(sh, name, nwords, path, sizeof(path), NULL, msg, sizeof(msg))) {
         case BYNAME_LUA:
+        case BYNAME_NATIVE:
             return NULL;
         case BYNAME_SH:
             if (first)
@@ -4415,7 +4416,7 @@ static bool tab_source(shell_t *sh, complete_at_t *at, size_t *n, complete_fn fn
         return false;
 #if SOS_HAVE_FILES
     complete_src_t src = {tables, shell_rights(sh), shell_list_dir, sh, shell_byname_names,
-                          shell_byname_lua_app};
+                          shell_byname_app};
 #else
     complete_src_t src = {tables, shell_rights(sh), NULL, sh, NULL, NULL};     // no card: no paths to offer
 #endif

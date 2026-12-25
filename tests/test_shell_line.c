@@ -832,6 +832,7 @@ static const bn_file_t bn_files[] = {
     {"/home/alice/bn-here", "#!/sys/bin/lua\n", false},
     {"/home/alice/bn-cwd", "#!/sys/bin/lua\n", false},
     {"/home/alice/tools/bn-x", "#!/sys/bin/lua\n", false},
+    {"/var/bin/pn-prog", "YAFF\x06", false},
     {"/var/bin/bn-flat", "#!/sys/bin/lua\n", false},       // not marked to run (bn_may_exec())
     {NULL, NULL, false},
 };
@@ -907,13 +908,13 @@ static bool bn_may_exec(void *ctx, const char *path, byname_kind_t kind) {
     return bn_at(path) && !strstr(path, "-flat");
 }
 
-static const char *bn_lua_gate(void *ctx) {
+static const char *bn_gate(void *ctx, byname_kind_t kind) {
     (void)ctx;
-    return bn_no_lua ? "ls -l /sys/bin/lua" : NULL;
+    return kind == BYNAME_LUA && bn_no_lua ? "ls -l /sys/bin/lua" : NULL;
 }
 
 static const byname_card_t bn_card_ops = {bn_is_file, bn_head, bn_resolve, bn_list, bn_may_exec,
-                                          bn_lua_gate};
+                                          bn_gate};
 
 static const char *bn_user(const shell_t *s) {
     return !shell_user_is_root(s->uid) && s->uid != SHELL_UID_NOBODY && s->user[0] ? s->user : NULL;
@@ -940,12 +941,12 @@ size_t shell_byname_names(shell_t *s, const char *prefix, size_t limit, byname_n
     return byname_names(prefix, limit, bn_user(s), &bn_card_ops, s, &scratch, fn, arg, more);
 }
 
-bool shell_byname_lua_app(shell_t *s, const char *word) {
+bool shell_byname_app(shell_t *s, const char *word) {
     char path[BYNAME_PATH_MAX], msg[BYNAME_MSG_MAX];
     if (!bn_tab || !bn_card || (!strchr(word, '/') && !byname_name_ok(word)))
         return false;
-    return byname_find(word, bn_user(s), 1, &bn_card_ops, s, path, sizeof(path), NULL, msg,
-                       sizeof(msg)) == BYNAME_LUA;
+    return byname_is_app(byname_find(word, bn_user(s), 1, &bn_card_ops, s, path, sizeof(path), NULL, msg,
+                                     sizeof(msg)));
 }
 
 static void bn_reset(void) {
@@ -961,20 +962,21 @@ static int fake_held = -1;             // heldq: shell_output_held() when it ran
 static int fake_attaches;              // attach went on (shell_jobs_warn() let it)
 bool shell_execute(shell_t *sh, int argc, char **argv) {
     char cmd[SHELL_LINE_MAX + 2];
-    if (!strncmp(argv[0], "bn-", 3) || strchr(argv[0], '/') || strchr(argv[0], ':') ||
+    if (!strncmp(argv[0], "bn-", 3) || !strncmp(argv[0], "pn-", 3) || strchr(argv[0], '/') || strchr(argv[0], ':') ||
         argv[0][0] == '-' || argv[0][0] == '.')
         return false;                       // a script by its name: no table knows it
     int file = 1;                           // past `lua`'s options, as lua_command() goes
     script_opts_t lo;
     if (!strcmp(argv[0], "lua"))
         CHECK(!script_opts_take(argc, argv, &file, &lo));
-    if ((!strcmp(argv[0], "lua") || !strcmp(argv[0], "sh")) && argc > file && bn_at(argv[file])) {
+    bool app = !strcmp(argv[0], "lua") || !strcmp(argv[0], "native");
+    if ((app || !strcmp(argv[0], "sh")) && argc > file && bn_at(argv[file])) {
         char *to = bn_ran[bn_ran_n < 8 ? bn_ran_n : 7];
         to[0] = '\0';
         for (int i = 0; i < argc; i++)       // each word as it reached the command
             snprintf(to + strlen(to), 512 - strlen(to), i ? "|%s" : "%s", argv[i]);
         bn_ran_n++;
-        if (!strcmp(argv[0], "lua") && shell_input_piped(sh)) {     // after a `|`: reads it, as lua does
+        if (app && shell_input_piped(sh)) {     // after a `|`: reads it, as lua does
             rd_reads = 4;
             rd_quick = rd_room = false;
             rd_echo = true;
@@ -10839,6 +10841,39 @@ TEST(a_lua_script_runs_by_its_name_as_lua_with_the_words) {
     CHECK_EQ(n_executed, 0);
 }
 
+TEST(a_native_program_runs_by_its_name_as_native_with_the_words) {
+    bn_as("alice", 1000, "/home/alice");
+    type("pn-prog -c \"b c\" '' x.c\r");               // its options are its own: after the path
+    CHECK_HAS("native-out\n");
+    CHECK_LACKS("unknown command");
+    CHECK_EQ(bn_ran_n, 1);
+    CHECK(!strcmp(bn_ran[0], "native|/var/bin/pn-prog|-c|b c||x.c"));
+    clear_out();
+    type("say hi | pn-prog | grep rd\r");               // reads a pipe, with a filter after it
+    idle(8);
+    CHECK_EQ(bn_ran_n, 2);
+    CHECK_HAS("rd: 9 bytes\n");
+    CHECK(!piped_now());
+    clear_out();
+    type("pn-prog q > /out\r");
+    CHECK(!strcmp(tee_card, "native-out\n"));
+    type("pn-prog z &\r");
+    idle(3);
+    CHECK(!strcmp(bn_ran[3], "native|/var/bin/pn-prog|z"));
+    clear_out();
+    type("time pn-prog\r");
+    CHECK_HAS("native-out\n");
+    CHECK_HAS("time: ");
+    CHECK_LACKS("(failed)");
+    CHECK_EQ(bn_ran_n, 5);
+    bn_tab = true;                                      // Tab: its name, then file names, after a `|` too
+    clear_out();
+    type("pn-p\t");
+    CHECK(line_is("pn-prog "));
+    type("\x15" "say hi | pn-p\t");
+    CHECK(line_is("say hi | pn-prog "));
+}
+
 TEST(a_shell_script_runs_by_its_name_as_sh_and_takes_no_words) {
     bn_as("alice", 1000, "/home/alice");
     type("bn-sh\r");
@@ -11080,12 +11115,15 @@ static void bn_script(const char *user, uint16_t uid, const char *text) {
 // §5: a line of an sh script is looked up as the shell running the script, in its check and when it
 // runs; a Lua app takes words and may follow a `|`, a shell script neither.
 TEST(a_script_line_may_name_a_script) {
-    bn_script("alice", 1000, "say a\nbn-lua x \"y z\"\nbn-sh\n/home/alice/bn-here 1\nsay b | bn-lua\nsay c\n");
+    bn_script("alice", 1000, "say a\nbn-lua x \"y z\"\nbn-sh\n/home/alice/bn-here 1\nsay b | bn-lua\nsay c\n"
+              "pn-prog -o x\nsay b | pn-prog\n");
     CHECK_LACKS("unknown command");
     CHECK_LACKS("nothing ran");
     CHECK_HAS("<say a>\n");
     CHECK_HAS("<say c>\n");
-    CHECK_EQ(bn_ran_n, 4);
+    CHECK_EQ(bn_ran_n, 6);
+    CHECK(!strcmp(bn_ran[4], "native|/var/bin/pn-prog|-o|x"));      // a native program as a Lua app
+    CHECK(!strcmp(bn_ran[5], "native|/var/bin/pn-prog"));
     CHECK(!strcmp(bn_ran[0], "lua|/var/bin/bn-lua|x|y z"));
     CHECK(!strcmp(bn_ran[1], "sh|/var/bin/bn-sh"));
     CHECK(!strcmp(bn_ran[2], "lua|/home/alice/bn-here|1"));  // a word with a '/' names the file
@@ -11537,6 +11575,7 @@ TEST_MAIN(
     RUN(redirect_writes_the_output_to_a_file_and_nothing_to_the_terminal);
     RUN(unknown_command_is_said_on_the_terminal_and_runs_no_stage);
     RUN(a_lua_script_runs_by_its_name_as_lua_with_the_words);
+    RUN(a_native_program_runs_by_its_name_as_native_with_the_words);
     RUN(a_shell_script_runs_by_its_name_as_sh_and_takes_no_words);
     RUN(a_lua_scripts_first_line_gives_luas_options);
     RUN(another_interpreter_is_refused_with_its_line);

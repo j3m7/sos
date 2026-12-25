@@ -534,7 +534,7 @@ bool shell_execute(shell_t *sh, int argc, char **argv);
 bool shell_dispatch(shell_t *sh, const shell_cmd_t *const *tables, int argc, char **argv);
 
 // Running a script by its name (shell/byname.h, docs/design/run-by-name.md): what `word`, a first
-// word no command table knows, names for this shell: a Lua or shell script found in its user's
+// word no command table knows, names for this shell: a script or a native program found in its user's
 // `bin` and /var/bin (or the file a word with '/' names), its absolute path in `path` (`psize`
 // bytes, BYNAME_PATH_MAX is enough), or BYNAME_REFUSED with `msg` (`msize` bytes) saying why.
 // *opts (NULL: not wanted) gets the options a Lua script's first line gives `lua`.
@@ -550,9 +550,9 @@ byname_kind_t shell_byname(shell_t *sh, const char *word, int nwords, char *path
 // files/byname_fs.c; shell_core.c has a weak default, always "not found".
 bool shell_byname_which(shell_t *sh, const char *word, char *out, size_t size);
 
-// Is `word` (a name, or a path) a Lua app that this shell would start by that name: Tab completes
+// Is `word` (a name, or a path) an app (Lua's or a native program) that this shell would start by that name: Tab completes
 // file names after it, as after `lua`. Same implementation and default.
-bool shell_byname_lua_app(shell_t *sh, const char *word);
+bool shell_byname_app(shell_t *sh, const char *word);
 
 // The names this shell's user may run, from its `bin` and /var/bin, that start with `prefix`
 // (byname_names(): Tab and `help`); `fn` gets each; `limit` the most names looked at in all (0: the

@@ -880,7 +880,7 @@ bool pipe_is_stage(const char *name) {
 }
 
 // The stage at w->v[at] is no filter and no built-in: is it a script by that name (byname.h)? 1 for
-// a Lua app, which reads the pipe as `lua` does; 0 when there is none (check_stages() says it
+// an app (Lua's, a native program), which reads the pipe as `lua` and `native` do; 0 when there is none (check_stages() says it
 // isn't a filter); -1, after saying why, for a shell script, which doesn't read one (as `sh`
 // doesn't), and for any other refusal of the lookup. Its own frame, for the path and the refusal's
 // words: pipe_find_commands() is on the stack of every line with a `|`.
@@ -892,6 +892,7 @@ static __attribute__((noinline)) int stage_script(shell_t *sh, const words_t *w,
     char path[BYNAME_PATH_MAX], msg[BYNAME_MSG_MAX];
     switch (shell_byname(sh, name, nwords, path, sizeof(path), NULL, msg, sizeof(msg))) {
     case BYNAME_LUA:
+    case BYNAME_NATIVE:
         return 1;
     case BYNAME_SH:
         shell_printf(sh, "%s: doesn't read a pipe\n", name);

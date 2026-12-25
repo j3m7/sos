@@ -286,6 +286,7 @@ settled with the layout (fs-layout.md).
   same places and needing the same `x` bit. That is tested before run-by-name.md's rule that a
   file without `#!` is a shell script, at each place that asks (the pipe, a script's check, `which`).
   The working directory is never searched, so what `cc` just made in it runs as `native hello`.
+  (As built, a file in the working directory also runs as `./hello`, like any word with a `/`.)
 - **Like a script otherwise:** Ctrl-C, `&`, pipes, `>` and `time`; `core1` shows it and `core1 stop`
   stops it, as whatever core 1 runs (question 5). A program's exit status other than 0 fails the
   command. A pipe joins a program and a built-in command, not two programs or a program and a
@@ -612,7 +613,7 @@ header, copied there with its version.
 | | **First run on a board:** hostile files and calls, then the three programs. Asked for before, as phase 2's was | dev-3 |
 | PR 4 | The file calls, arguments, standard input, time; the library cut to the calls | host tests; hostile programs, one per call |
 | | **Second run:** a program that reads and writes files; what §9 asks to measure | dev-3 |
-| PR 5 | Starting by name, `which`, pipes, `&`; the man page | host tests, a short board run |
+| PR 5 (written) | Starting by name, `which`, pipes, `&`; the man page | host tests, a short board run |
 
 Each PR has a review of its own, PRs 1 to 4 with an eye on security. Phase 3 is over when a program that
 reads and writes files runs from the shell, every hostile one ends only itself, and the measurements are

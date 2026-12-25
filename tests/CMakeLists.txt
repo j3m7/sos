@@ -2685,6 +2685,15 @@ target_include_directories(test_byname_fs PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
     ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
 target_compile_definitions(test_byname_fs PRIVATE FS_MEM_ENTRIES=1024)   # a directory of 300 names
 add_test(NAME byname_fs COMMAND test_byname_fs)
+# The same in a build without native programs (docs/design/native.md §8).
+add_executable(test_byname_fs_plain test_byname_fs.c ${SOS_ROOT}/src/files/byname_fs.c
+    ${SOS_ROOT}/src/shell/byname.c ${SOS_ROOT}/src/script/script_opts.c ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/core/heaptag.c
+    ${FS_MEM_SRC})
+target_include_directories(test_byname_fs_plain PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
+    ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
+target_compile_definitions(test_byname_fs_plain PRIVATE FS_MEM_ENTRIES=1024)
+target_compile_options(test_byname_fs_plain PRIVATE -USOS_HAVE_NATIVE -DSOS_HAVE_NATIVE=0)
+add_test(NAME byname_fs_plain COMMAND test_byname_fs_plain)
 # src/files/samepath.c: a directory moved into itself (#492), a file onto itself, refused by mv,
 # cp and SFTP rename, through the file layer over its card in memory (FS_MEM_SRC) and over ext4
 # as its twin.
