@@ -715,6 +715,31 @@ TEST(gzip_replaces_x_with_x_gz) {
     check_released();
 }
 
+// A file's output goes to the card in whole 4 KB pieces and, at the end, what is left: as many
+// writes as its size needs, and no empty one after a size that is whole pieces
+// (docs/design/ext4.md §19.5).
+TEST(a_files_output_is_written_in_whole_pieces) {
+    setup();
+    card_put("/text.txt.gz", "text.txt.gz");
+    unsigned before = fs_mem_calls(FS_MEM_WRITE);
+    run("gunzip text.txt.gz");
+    CHECK(card_is("/text.txt", "text.txt"));
+    CHECK_EQ(fs_mem_calls(FS_MEM_WRITE) - before, (28893 + 4095) / 4096);
+    card_put("/big.gz", "zeros1m.gz");
+    before = fs_mem_calls(FS_MEM_WRITE);
+    run("gunzip big.gz");
+    CHECK_EQ(card_len("/big"), 1u << 20);
+    CHECK_EQ(fs_mem_calls(FS_MEM_WRITE) - before, (1u << 20) / 4096);
+    before = fs_mem_calls(FS_MEM_WRITE);
+    run("gzip -1 text.txt");
+    CHECK(!card_has("/text.txt"));
+    size_t z = card_len("/text.txt.gz");
+    CHECK(z > 4096);
+    CHECK_EQ(fs_mem_calls(FS_MEM_WRITE) - before, (z + 4095) / 4096);
+    CHECK(gunzips_to("/text.txt.gz", "text.txt"));
+    check_released();
+}
+
 TEST(gzip_levels_and_k) {
     size_t size[10] = {0};
     static const char *const lines[] = {"gzip -k1 /t", "gzip -k -6 /t", "gzip -9 -k /t",
@@ -1191,6 +1216,7 @@ TEST_MAIN(
     RUN(connections_opening_raise_the_keep);
     RUN(protected_paths_and_usage);
     RUN(gzip_replaces_x_with_x_gz);
+    RUN(a_files_output_is_written_in_whole_pieces);
     RUN(gzip_levels_and_k);
     RUN(gzip_empty_and_many_files);
     RUN(gunzip_many_files_keep_the_starting_directory);
