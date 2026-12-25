@@ -68,7 +68,10 @@ static uint32_t out_put(box_t *b, const char *s, uint32_t n) {
 
 static void box_entry(void *arg) {
     box_t *b = arg;
-    if (!box_sau_ok(&b->sau)) {
+    uint32_t sau;
+    bool sau_ok = box_sau_ok(&sau);
+    b->sau = sau;
+    if (!sau_ok) {
         b->bad = "core 1's SAU lets Non-secure code out of the boot ROM: not started";
         return;
     }

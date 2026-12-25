@@ -46,8 +46,8 @@ void box_go(box_regs_t *regs);
 // can have left in `within`, the memory its stack may be in. Checked before the frame is read. Pure.
 uint32_t box_frame(core1_span_t within, uint32_t psp, uint32_t exc_return);
 
-// Core 1's own attribution unit as the ROM leaves it: on, everything Secure but the boot ROM, so that
-// Non-secure code reaches neither SRAM nor flash nor PSRAM. On core 1, before a program starts. *seen,
+// Core 1's own attribution unit as the ROM leaves it, everything Secure but the boot ROM, or off with
+// everything Secure: either way Non-secure code reaches neither SRAM nor flash nor PSRAM. On core 1, before a program starts. *seen,
 // unless NULL: its control word, and above bit 8 the regions that are on.
 bool box_sau_ok(uint32_t *seen);
 
