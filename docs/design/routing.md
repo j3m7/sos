@@ -1,9 +1,10 @@
 # Routing: design note
 
-Status (2026-12-24): the design is agreed with the user (§8) and was reviewed against the code.
-The table is built (`src/net/route.c`, phase 1 of §9), and nothing uses it yet. It is a general part of the network code, not one of the WireGuard tunnel's
-([wireguard.md](wireguard.md)). Its companion is the filter for incoming traffic,
-[firewall.md](firewall.md).
+Status (2026-12-24): the design is agreed with the user (§8) and was reviewed against the code. The
+table (`src/net/route.c`) and lwIP's hooks around it (`src/net/route_out.c`) are built, phases 1 and 2
+of §9. There is no way to set a route yet, so the board sends as before. It is a general part of the
+network code, not one of the WireGuard tunnel's ([wireguard.md](wireguard.md)). Its companion is the
+filter for incoming traffic, [firewall.md](firewall.md).
 
 ## 1. What it is for
 
@@ -55,6 +56,8 @@ Not wanted: forwarding between interfaces. The board stays an end point (`IP_FOR
   Private addresses that a network claims do go to it: a provider's servers with such addresses
   need a route of their own.
 - An interface without an address counts as down.
+- `127.0.0.0/8` has no route. Link-local addresses (RFC 3927) that no other route has are reached on
+  Wi-Fi directly.
 - A tunnel's own address is the tunnel's whatever the routes, also if Wi-Fi is given the same one.
   Wi-Fi's own is looked up like any other, as the network picks it. Broadcast (255.255.255.255) and multicast go over Wi-Fi, as today.
 
@@ -74,11 +77,11 @@ most a dozen entries in RAM.
 address no interface has, it answers with a sink: a `netif` of our own that is never in lwIP's list,
 has no address, and whose output returns `ERR_RTE`. lwIP would otherwise fall back to its own
 choice (§2). So that nothing passes the hook, `netif_default` is unset too, right after the driver
-sets it (`CYW43_CB_TCPIP_INIT_EXTRA`). `ping`'s Tab completion reads it for the gateway, and will ask
-the table.
+sets it (`CYW43_CB_TCPIP_INIT_EXTRA`). `ping`'s Tab completion offers Wi-Fi's own gateway.
 
-`tcp_connect()` to the sink may still return `ERR_OK`, so what opens connections (`src/tls/tls.c`,
-`ping`, Lua's functions over them) asks the table first and reports rule 4.
+`tcp_connect()` to the sink may still return `ERR_OK`, so what opens connections (`src/tls/tls.c`, and
+with it `fetch`, mail and Lua) asks the table first and reports rule 4. `ping` and UDP get the sink's
+`ERR_RTE` at once.
 
 The gateway hook takes the best route among those of the interface the packet is leaving by, else that
 interface's own gateway. So an answer sent over Wi-Fi by rule 2 uses Wi-Fi's gateway while the
@@ -88,6 +91,20 @@ The answer to a ping is prepared before lwIP sees it (`sos_ip4_input()`, `src/ne
 asks for the gateway's hardware address: it has to take the same gateway as the hook.
 
 ICMP redirects don't change the table: lwIP ignores them, and that stays so (firewall.md §3.2).
+
+**What it costs:** less than this test can see. SFTP downloads from a Pico Plus 2 W, 2026-12-24, a 3 MB
+file again and again for about 66 s an image, each image linked in one of several layouts of its code
+in flash:
+
+| Image | Core 0, ms a KB | Median KB/s |
+|---|---|---|
+| without the hooks, three layouts | 1.60, 1.62, 1.70 | 203, 183, 147 |
+| with them, two layouts | 1.70, 1.57 | 169, 187 |
+| before the packet filter ([firewall.md](firewall.md)) | 1.67 | 198 |
+
+The averages agree, 1.64 and 1.64 ms, but images that should cost the same differ by up to 8 %, so a
+cost smaller than that could hide. The speed says little: it follows the air, and single downloads
+that day gave from 76 to 330 KB/s.
 
 ## 5. What must not follow the table
 

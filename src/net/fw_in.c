@@ -17,6 +17,7 @@
 #include "lwip/stats.h"
 #include "lwip/sys.h"
 #include "lwip/udp.h"
+#include "net/route_out.h"
 
 #define IP_LEN              20u
 #define QUOTE               (IP_LEN + 8u)   // what an ICMP error quotes
@@ -39,13 +40,6 @@ fw_in_stats_t fw_in_stats(unsigned interface) {
     return interface < FW_INTERFACES ? stats[interface] : (fw_in_stats_t){0};
 }
 
-// FW_INTERFACES: none the filter knows.
-static unsigned number_of(const struct netif *n) {
-    if (n->flags & NETIF_FLAG_ETHARP)
-        return FW_WIFI;
-    return n->name[0] == 'w' && n->name[1] == 'g' ? FW_WG : FW_INTERFACES;
-}
-
 // --- the addresses ------------------------------------------------------------------------------
 
 // May a packet on inp come from there?
@@ -53,14 +47,8 @@ static bool source_ok(const ip4_addr_t *from, const struct netif *inp) {
     if (ip4_addr_isbroadcast(from, inp) || ip4_addr_ismulticast(from) ||    // 0.0.0.0 too
         ip4_addr_isloopback(from) || ip4_addr_eq(from, netif_ip4_addr(inp)))
         return false;
-    // Nor from another interface's network: the answer would go there.
-    const struct netif *n;
-    NETIF_FOREACH(n) {
-        if (n != inp && !ip4_addr_isany(netif_ip4_addr(n)) &&
-            ip4_addr_net_eq(from, netif_ip4_addr(n), netif_ip4_netmask(n)))
-            return false;
-    }
-    return true;
+    // Nor from another interface's network, or one a route sends elsewhere: the answer would go there.
+    return route_out_source_ok(route_out_number(inp), lwip_ntohl(from->addr));
 }
 
 // Has it a DHCP client that is running? One that was stopped for a fixed address stays there.
@@ -176,7 +164,7 @@ unsigned fw_in_interface(uint32_t address) {
     const struct netif *n;
     NETIF_FOREACH(n) {
         if (address && netif_ip4_addr(n)->addr == lwip_htonl(address))
-            return number_of(n);
+            return route_out_number(n);
     }
     return FW_INTERFACES;
 }
@@ -216,7 +204,7 @@ static bool drop(struct pbuf *p) {
 }
 
 bool fw_in(struct pbuf *p, struct netif *inp) {
-    unsigned i = number_of(inp);
+    unsigned i = route_out_number(inp);
     if (i >= FW_INTERFACES)
         return drop(p);
     uint8_t head[FW_HEAD];

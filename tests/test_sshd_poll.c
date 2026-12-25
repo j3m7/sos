@@ -17,6 +17,8 @@
 // is held (server.c's SSH_OUTPUT_HELD_MAX), a shell's and SFTP's alike. Held, it costs no work;
 // the client's ACKs let it go on; the client's close, a disconnect and the server's end still end
 // it. Less than that held (ordinary output) stops neither typing nor a new exchange of keys.
+//
+// And output the shell writes while a reply waits for room in TCP: it is kept and follows the reply.
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -631,6 +633,143 @@ TEST(the_server_stops_with_a_session_held) {
     fake_lwip_reset(false);                         // aborts if a pcb or pbuf is left
 }
 
+// --- output written while a reply waits for room in TCP ---------------------------------------------
+
+// The CHANNEL_DATA the server has sent since `from`, the start of a packet, in `out`: its length.
+static size_t shell_output(size_t from, uint8_t *out, size_t cap) {
+    size_t len, n = 0;
+    const uint8_t *o = fake_conn_output(sh_conn(0), &len);
+    CHECK(len < FAKE_OUT_MAX);
+    while (from + 5 <= len) {
+        const uint8_t *q = o + from;
+        size_t packet = (size_t)q[0] << 24 | (size_t)q[1] << 16 | (size_t)q[2] << 8 | q[3];
+        if (from + 4 + packet > len)
+            break;
+        if (q[5] == 94) {
+            size_t data = (size_t)q[10] << 24 | (size_t)q[11] << 16 | (size_t)q[12] << 8 | q[13];
+            CHECK(data <= packet && n + data <= cap);
+            if (data > packet || n + data > cap)
+                return 0;
+            memcpy(out + n, q + 14, data);
+            n += data;
+        }
+        from += 4 + packet;
+    }
+    return n;
+}
+
+// A shell whose TCP connection is full, with replies waiting behind it and no output; `*from` is
+// where what it sends from here on starts.
+static ssh_session_t *reply_stuck(void (*what)(void), size_t *from) {
+    ssh_session_t *ss = logged_in();
+    char buf[64];
+    while (ssh_session_read(ss, buf, sizeof(buf)) > 0)
+        ;
+    *from = sent();
+    for (int i = 0; i < 200 && !held(ss); i++)
+        ask(what, 1, 1);
+    CHECK(held(ss) > 0 && held(ss) <= REPLY_MAX);
+    CHECK_EQ(ssh_ringbuffer_used(&ss->rb_out), 0u);
+    return ss;
+}
+
+static void app_says(ssh_session_t *ss, const char *text) {
+    CHECK_EQ(ssh_session_write(ss, text, (int)strlen(text)), (int)strlen(text));
+    ssh_session_send_output(ss);
+}
+
+static void check_output(size_t from, const char *want) {
+    uint8_t got[256];
+    size_t n = shell_output(from, got, sizeof(got));
+    CHECK_EQ(n, strlen(want));
+    CHECK(n == strlen(want) && !memcmp(got, want, n));
+}
+
+TEST(output_behind_a_reply_is_kept) {
+    void (*const whats[])(void) = {ask_global, ask_channel};
+    for (int k = 0; k < 2; k++) {
+        size_t from;
+        ssh_session_t *ss = reply_stuck(whats[k], &from);
+        app_says(ss, "one\r\n");
+        app_says(ss, "two\r\n");
+        CHECK_EQ(ssh_ringbuffer_used(&ss->rb_out), 10u);
+        uint32_t calls = sh_server()->work_calls;
+        for (int i = 0; i < 20; i++) {              // waiting costs no work, the poll's included
+            fake_time(500 * 1000);
+            passes(5);
+        }
+        CHECK_EQ(sh_server()->work_calls, calls);
+        fake_all_ack();                             // the ACK alone sets it going
+        passes(2);
+        CHECK_EQ(ssh_ringbuffer_used(&ss->rb_out), 0u);
+        check_output(from, "one\r\ntwo\r\n");
+        drain(ss);
+        end();
+    }
+}
+
+// Nothing in flight, so no ACK to come: the poll sets it going.
+TEST(output_behind_a_reply_short_of_heap_is_kept) {
+    ssh_session_t *ss = logged_in();
+    size_t from = sent();
+    fake_fail(sh_conn(0), FAKE_FAIL_WRITE, 1000);
+    ask(ask_global, 1, 1);
+    CHECK(held(ss) > 0 && ss->send_blocked);
+    app_says(ss, "one\r\n");
+    CHECK_EQ(ssh_ringbuffer_used(&ss->rb_out), 5u);
+    passes(5);
+    CHECK_EQ(sent(), from);
+    CHECK_EQ(ssh_ringbuffer_used(&ss->rb_out), 5u);
+    fake_fail(sh_conn(0), FAKE_FAIL_WRITE, 0);
+    ssh_server_service(sh_server());
+    CHECK_EQ(sent(), from);                         // no event, no work
+    fake_time(500 * 1000);
+    fake_irq();
+    ssh_server_service(sh_server());
+    check_output(from, "one\r\n");
+    drain(ss);
+    end();
+}
+
+// What ssh_session_write() says it took arrives, and what it had no room for isn't said to be.
+TEST(a_long_output_behind_a_reply_is_kept_or_refused) {
+    static uint8_t text[20000], got[sizeof(text)];
+    for (size_t i = 0; i < sizeof(text); i++)
+        text[i] = (uint8_t)(i % 251);
+    size_t from;
+    ssh_session_t *ss = reply_stuck(ask_global, &from);
+    int took = ssh_session_write(ss, (const char *)text, (int)sizeof(text));
+    CHECK(took > 0 && took < (int)sizeof(text));    // no ACK came while it waited
+    CHECK(ss->output_stalled);
+    for (int i = 0; i < 50; i++) {
+        fake_all_ack();
+        passes(1);
+    }
+    CHECK(!ss->output_stalled);                     // the client reads after all
+    size_t n = shell_output(from, got, sizeof(got));
+    CHECK_EQ(n, (size_t)took);
+    CHECK(!memcmp(got, text, n));
+    drain(ss);
+    end();
+}
+
+// The last words of a session, behind a reply: they go out before its end.
+TEST(output_behind_a_reply_goes_out_before_the_end) {
+    size_t from;
+    ssh_session_t *ss = reply_stuck(ask_global, &from);
+    app_says(ss, "bye\r\n");
+    ssh_session_disconnect(ss);
+    passes(5);
+    CHECK(!ss->exit_sent);
+    for (int i = 0; i < 20 && !ss->exit_sent; i++) {
+        fake_all_ack();
+        passes(1);
+    }
+    CHECK(ss->exit_sent);
+    check_output(from, "bye\r\n");
+    end();
+}
+
 TEST_MAIN(
     RUN(an_idle_session_gets_no_work_from_the_poll);
     RUN(a_send_short_of_heap_with_nothing_in_flight_is_retried_by_the_poll);
@@ -649,4 +788,8 @@ TEST_MAIN(
     RUN(a_held_session_ends_when_the_client_closes);
     RUN(a_held_session_ends_when_disconnected);
     RUN(the_server_stops_with_a_session_held);
+    RUN(output_behind_a_reply_is_kept);
+    RUN(output_behind_a_reply_short_of_heap_is_kept);
+    RUN(a_long_output_behind_a_reply_is_kept_or_refused);
+    RUN(output_behind_a_reply_goes_out_before_the_end);
 )
