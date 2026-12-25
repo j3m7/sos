@@ -206,6 +206,65 @@ Also measured there: of the 2.9 s between a join request and the authentication,
 chip working the key out of the passphrase, at every request (0.73 s when it is handed the
 key).
 
+## Asking for the address again
+
+With the link up, lwIP asks for an address at once (the DHCP discover) and repeats the request
+2 s later, then 4, 8 and 16 s after that, while no answer comes. Its repeats go out on a 500 ms
+tick, so the first is 1.5 to 2 s after the request.
+
+Measured in December 2026 on a Pico 2 W and the access point of the section above: in 40 of 40
+starts that first request, sent within a few milliseconds of the key exchange's end, was never
+answered. The chip counted it sent and acknowledged on the air. The address came with lwIP's
+first repeat, 1.5 to 2.0 s after the key exchange, in every start that had it early; so each
+start waited that long for nothing. And when the repeat, or the request that follows the
+offer, was lost (the chip then counts a frame given up after 6 or 7 tries; 9 of 30 starts on
+one evening, 2 of 41 on another afternoon), the next came 4 s later or more: addresses 3.6 to
+13.9 s after the key exchange.
+
+How soon the access point answers, 9 starts with requests sent again at chosen times: sent 57
+to 60 ms after the key exchange it was answered in 4 of 5 starts, and so at 104, 213 and 805
+ms; the address was there 30 to 41 ms after the request each time. Three such requests of
+eleven went unanswered (at 67, 118 and 412 ms). Why the very first is never answered isn't
+known; an access point that doesn't pass a station's frames on for some milliseconds after the
+key exchange would look so.
+
+So `wifi.c` sends the request again while it is joining, the link is up, DHCP is asking and
+there is no address: 50 ms after it first sees that, and then after twice the time each, at
+50, 150, 350, 750, 1550 and 3150 ms (`wifi_addrask.c` decides, `wifi_addrask.h` has the rules).
+After these six nothing more is sent here.
+
+The same board and access point, 40 starts by `reboot`, without and with it in turn (one
+image with a switch; the wait is from the key exchange's end to the address, seen by a look
+that comes every 100 ms):
+
+| | without | with |
+|---|---|---|
+| the wait for the address, middle value | 1.63 s | 0.20 s |
+| at most 0.5 s | 3 of 19 | 19 of 20 |
+| more than 2.5 s (lwIP's first repeat didn't bring it) | 4 of 19: 3.6, 4.0, 5.6, 7.6 s | none; the longest 0.86 s |
+| connected after the start, middle value | 8.90 s | 7.41 s |
+
+Of the 20 starts with it, 17 had the address after the first request sent again, two after the
+third and one after the fourth. The twentieth start without it isn't in the table: its first
+two attempts ended before the association ("connection failed"), which the address has no part
+in. Three starts without it had the address within 0.1 s, so the access point does answer the
+first request now and then (two of the three followed a round of the key exchange given up).
+The connected times are of the starts without such a round.
+
+- The request is lwIP's own repeat, brought forward (`dhcp_again.c`): under lwIP's lock its
+  DHCP timer is set to run out and its tick is called, then the timer and the repeat count are
+  put back. So a discover is repeated as lwIP would repeat it, an answer to any of them counts,
+  and lwIP's own repeats come at the times they have without this. No lwIP source is changed.
+- With an offer taken and the request for it unanswered, it is that request which is sent
+  again, while any of the six are left: the offer is kept. The six aren't counted anew for it.
+- Nothing is sent once there is an address or the link is gone, with a fixed address (DHCP is
+  off), while DHCP asks to keep the address it had on this network (the address stays on the
+  interface then), or once connected: renewing a lease is lwIP's alone.
+- `wifi_poll()` looks every 100 ms while joining, so the first of them goes out 50 to 150 ms
+  after the link is up; the main loop is told when the next is due.
+- A join request starts the six over, and so does a link that a look saw down and up again;
+  lwIP's own request starts over then as well. A lease refused by the server doesn't.
+
 ## Country
 
 `wifi_country_code()` gives the saved country (`wifi_country`, two letters) to
