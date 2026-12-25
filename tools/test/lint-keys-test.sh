@@ -15,7 +15,9 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 failed=0
 
-# A git of its own: no global settings (no signing), an author.
+# A git of its own: no global settings (no signing), an author. And no repository handed down:
+# under `git rebase -x` or a hook, GIT_DIR would point every git here at the real one.
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
 export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
 export GIT_CONFIG_COUNT=2 GIT_CONFIG_KEY_0=init.defaultBranch GIT_CONFIG_VALUE_0=main
@@ -44,7 +46,7 @@ says() {                                # says <what> <text>: the last check's o
 r=$tmp/repo
 q git init "$r"
 mkdir -p "$r/tools" "$r/.githooks" "$r/keys" "$r/tests/fuzz/keys" "$r/src"
-cp "$root/tools/lint-keys.sh" "$r/tools/"
+cp "$root/tools/lint-keys.sh" "$root/tools/lint-shell.sh" "$r/tools/"   # what the hook runs
 cp "$root/.githooks/pre-commit" "$r/.githooks/"
 cp "$root/.gitignore" "$r/"
 cp "$root/keys/dev-INSECURE-1.pem" "$root/keys/README.md" "$r/keys/"
@@ -55,7 +57,7 @@ check "a clean tree passes" 0 bash -c "cd '$r' && tools/lint-keys.sh"
 check "run from elsewhere, it checks its own repository" 0 bash "$r/tools/lint-keys.sh"
 check "a clean index passes" 0 bash -c "cd '$r' && tools/lint-keys.sh --cached"
 
-# The hook from here on; commits touch only non-script files, so shellcheck stays out of it.
+# The hook from here on; no commit adds or changes a script, so shellcheck stays out of it.
 q git -C "$r" config core.hooksPath .githooks
 
 # A fresh key, untracked: `just lint` fails, naming it.

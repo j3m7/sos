@@ -68,8 +68,9 @@ struct cyw43_stub cyw43_state;
 int lwip_locked;
 static fw_set_t used;                       // what the filter was given
 static int given, closing;
+static bool booting;
 void fw_in_use(const fw_set_t *s) {
-    CHECK_EQ(lwip_locked, 1);
+    CHECK_EQ(lwip_locked, booting ? 0 : 1);
     used = *s;
     given++;
 }
@@ -88,18 +89,36 @@ unsigned fw_in_close(void) {
 }
 
 static setrec_status_t net_record = SETREC_NEVER;
-static const char *replace_err;
+static const char *replace_err, *save_err, *unread_why;
 static int replaced;
+static settings_network_t flash;
+const settings_network_t *settings_network(void) {
+    CHECK(!unread_why);
+    return &flash;
+}
+const char *settings_unread(unsigned id) {
+    CHECK_EQ(id, SETREC_NETWORK);
+    return unread_why;
+}
+const char *settings_network_may_save(void) {
+    return unread_why ? unread_why : save_err;
+}
+const char *settings_network_change(settings_network_fn fn, void *arg) {
+    if (unread_why || save_err)
+        return unread_why ? unread_why : save_err;
+    return fn(&flash, arg);
+}
 setrec_status_t settings_record(unsigned id, setrec_info_t *info) {
     CHECK(id == SETREC_NETWORK && !info);
     return net_record;
 }
 const char *settings_network_replace(settings_network_fn fn, void *arg) {
-    settings_network_t net = {0};
     if (replace_err)
         return replace_err;
-    CHECK(!fn(&net, arg));
+    memset(&flash, 0, sizeof(flash));
+    CHECK(!fn(&flash, arg));
     net_record = SETREC_OK;
+    unread_why = NULL;
     replaced++;
     return NULL;
 }
@@ -169,7 +188,7 @@ TEST(status) {
     SAYS(&alice, "fw", "no rules");
     CHECK(strstr(out, "wifi       open        100      200             300"));
     CHECK(strstr(out, "wg         open        101      200             300"));
-    SAYS(&root, "fw drop http", "rule 1 added: drop http from any on any (until the next restart");
+    SAYS(&root, "fw drop http", "rule 1 added: drop http from any on any\n");
     SAYS(&root, "fw policy wg closed", "wg is closed");
     SAYS(&alice, "fw", " 1  drop http from any on any\n");
     CHECK(strstr(out, "wg         closed"));
@@ -340,5 +359,86 @@ TEST(reset_replaces_a_damaged_record) {
     CHECK_EQ(replaced, 1);
 }
 
-TEST_MAIN(RUN(status); RUN(rights); RUN(not_from_a_script); RUN(deleting_can_lock_out); RUN(rules_and_places); RUN(would_it_get_in); RUN(on_trial);
-          RUN(reset_replaces_a_damaged_record);)
+static void restart(void) {
+    booting = true;
+    fw_boot();
+    booting = false;
+}
+
+TEST(restarts) {
+    reset();
+    memcpy(flash.wg_host, "peer", 5);                   // the tunnel's settings are in the same record
+    flash.wg_on = 1;
+    SAYS(&root, "fw drop http", "rule 1 added");
+    SAYS(&root, "fw policy wg closed", "wg is closed");
+    SAYS(&root, "fw drop ssh", "In use for 60 s");
+    restart();
+    CHECK(used.rules == 1 && !used.open[FW_WG] && used.open[FW_WIFI]);
+    SAYS(&root, "fw drop ssh", "In use for 60 s");
+    SAYS(&console, "fw keep", "kept");
+    restart();
+    CHECK_EQ(used.rules, 2);
+    save_err = "new firmware is on trial";
+    FAILS(&root, "fw allow ping", "new firmware is on trial");
+    FAILS(&root, "fw drop ssh on wifi", "new firmware is on trial");    // no trial that can't be kept
+    FAILS(&root, "fw del 1", "new firmware is on trial");
+    FAILS(&console, "fw reset", "new firmware is on trial");
+    save_err = NULL;
+    reset();
+    SAYS(&root, "fw drop ssh", "In use for 60 s");
+    save_err = "writing them to flash failed";
+    FAILS(&console, "fw keep", "writing them to flash failed");
+    save_err = NULL;
+    SAYS(&alice, "fw", "goes back in 60 s");
+    reset();
+    restart();
+    CHECK(!used.rules && used.open[FW_WIFI] && used.open[FW_WG]);
+    CHECK(flash.wg_on == 1 && !strcmp(flash.wg_host, "peer"));
+}
+
+// Settings that can't be read close the network; the console gets it back.
+TEST(unread) {
+    reset();
+    SAYS(&root, "fw allow any", "rule 1");
+    unread_why = "the saved network settings are damaged";
+    net_record = SETREC_DAMAGED;
+    went_back = 0;
+    restart();
+    CHECK_EQ(went_back, 1);                                             // logged
+    CHECK(!used.rules && !used.open[FW_WIFI] && !used.open[FW_WG]);
+    SAYS(&console, "fw", "Every interface is closed: the saved network settings are damaged\n");
+    CHECK(strstr(out, "wifi       closed"));
+    FAILS(&console, "fw policy wifi open", "are damaged");
+    int n = given;
+    fw_poll();
+    CHECK(given == n && went_back == 1);
+    piped = true;
+    int had = replaced;
+    FAILS(&console, "fw reset", "type a change at the prompt");
+    CHECK_EQ(replaced, had);
+    piped = false;
+    SAYS(&console, "fw reset", "start anew");
+    CHECK(used.open[FW_WIFI] && used.open[FW_WG] && !used.rules);
+    CHECK(!strstr(type(&console, "fw"), "Every interface"));
+    // `setup` replaced them: what is saved now counts, without a restart.
+    unread_why = "the saved settings are damaged";
+    restart();
+    CHECK(!used.open[FW_WIFI]);
+    unread_why = NULL;
+    fw_poll();
+    CHECK(used.open[FW_WIFI] && used.open[FW_WG]);
+    n = given;
+    fw_poll();
+    CHECK_EQ(given, n);
+    unread_why = "the saved settings are damaged";
+    restart();
+    fw_forget();                                                        // `config reset`
+    CHECK(used.open[FW_WIFI]);
+    unread_why = NULL;
+    n = given;
+    fw_poll();
+    CHECK_EQ(given, n);
+}
+
+TEST_MAIN(restart(); RUN(status); RUN(rights); RUN(not_from_a_script); RUN(deleting_can_lock_out); RUN(rules_and_places); RUN(would_it_get_in); RUN(on_trial);
+          RUN(reset_replaces_a_damaged_record); RUN(restarts); RUN(unread);)

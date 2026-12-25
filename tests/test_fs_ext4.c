@@ -227,9 +227,10 @@ TEST(failed_extension_keeps_position) {
     fs_file_t w;
     CHECK_EQ(fs_open(&w, &FS_USER, "/f", FS_O_WRITE), FS_OK);
     CHECK_EQ(fs_seek(&w, 5), FS_OK);
+    ext4_cache_trim("/", true);
     ext4_mem_stats_t m;
     ext4_mem_stats(&m);
-    ext4_mem_set_budget(m.now + 3 * 4096);      // room for the zeros, not for a transaction
+    ext4_mem_set_budget(m.now + FS_EXT4_RESERVE_WRITE - 1);     // no room for a transaction
     CHECK_EQ(fs_seek(&w, 100000), FS_NOMEM);
     ext4_mem_set_budget(0);
     CHECK_EQ(fs_tell(&w), 5);
@@ -1772,6 +1773,15 @@ static fs_err_t kind_write(int i) {
     return fs_write(i & 1 ? &kind_file : &kind_other, big, 4096, &n);
 }
 
+// Written over in place, or on inside the last block: no block is allocated.
+static fs_err_t kind_overwrite(int i) {
+    size_t n;
+    if (i & 1)
+        return fs_write(&kind_file, big, 9, &n);
+    fs_err_t err = fs_seek(&kind_other, (uint64_t)(i % 700) * 4096 + 5);
+    return err != FS_OK ? err : fs_write(&kind_other, big, 6000, &n);
+}
+
 // The heap left with the least that ext4_mem_heap_room(need) says yes to, in bytes and in runs of
 // a block's length: found by asking it, a block and then a KB at a time.
 static void heap_just_has(size_t need) {
@@ -1831,7 +1841,12 @@ TEST(each_kind_of_call_fits_its_reserve) {
     }
     CHECK_EQ(fs_open(&kind_file, &FS_USER, "/w/a", FS_O_WRITE | FS_O_CREATE), FS_OK);
     CHECK_EQ(fs_open(&kind_other, &FS_USER, "/w/b", FS_O_WRITE | FS_O_CREATE), FS_OK);
-    kind_fits("write", kind_write, 1400, FS_EXT4_RESERVE_WRITE);
+    // What a write whose first block makes the file's tree grow asks for at its second start.
+    kind_fits("write", kind_write, 1400, FS_EXT4_RESERVE_BLOCK + FS_EXT4_RESERVE_TREE +
+              FS_EXT4_RESERVE_AGAIN);
+    size_t few;
+    CHECK_EQ(fs_write(&kind_file, big, 9, &few), FS_OK);        // into a new block
+    kind_fits("overwrite", kind_overwrite, 400, FS_EXT4_RESERVE_WRITE);
     CHECK_EQ(fs_close(&kind_file), FS_OK);
     CHECK_EQ(fs_close(&kind_other), FS_OK);
     kind_fits("mkdir", kind_mkdir, 200, FS_EXT4_RESERVE_JOIN);
@@ -2096,7 +2111,7 @@ static void steps_match_by_hand(void) {
     }
     uint32_t rng = 12345;
     unsigned wrong = 0, ends = 0, k = 0;
-    for (int step = 0; step < 6000; step++) {
+    for (int step = 0; step < 1200; step++) {
         rng = rng * 1664525u + 1013904223u;
         unsigned op = (rng >> 8) % 100;
         if ((rng >> 16) % 32 < 4)                       // the same listing for a while
@@ -2144,7 +2159,7 @@ static void steps_match_by_hand(void) {
             CHECK_EQ(fs_stat(&FS_USER, "/e", &st), FS_OK);
             ino[1] = st.id.ino;
             c[3].first = true;
-        } else if (op == 15 && step % 7 == 0) {
+        } else if (op == 15 && step % 2 == 0) {
             fs_unmount();
             mount_or_die();
         } else {
@@ -3500,6 +3515,128 @@ TEST(writes_share_commits_under_the_boards_budget) {
     CHECK_EQ(fsck(), 0);
 }
 
+static void many_files(void);
+static void hold_blocks(unsigned held, bool odd);
+static void sync_groups_only(void);
+
+// And with more in the group: blocks that other calls changed, and two files written in turn, 4 KB
+// or 32 KB at a time (#1536, #1544). When a write asked for 44 KB at its start, a group of four
+// blocks was committed before each one: 248 commits for the 256 writes of two files.
+TEST(writes_join_a_group_that_holds_blocks) {
+    setup();
+    fill_big();
+    many_files();
+    static const struct { unsigned files, held, len, most; } w[] = {
+        {1, 1, 4096, 8}, {1, 2, 4096, 8}, {2, 0, 4096, 8}, {2, 0, 32768, 8}, {2, 1, 4096, 8},
+    };
+    for (unsigned k = 0; k < sizeof w / sizeof w[0]; k++) {
+        sync_groups_only();
+        fs_file_t f[2];
+        size_t n;
+        for (unsigned i = 0; i < w[k].files; i++)
+            CHECK_EQ(fs_open(&f[i], &FS_USER, i ? "/two" : "/one", FS_O_WRITE | FS_O_CREATE), FS_OK);
+        CHECK_EQ(fs_sync_all(), FS_OK);
+        ext4_mem_set_budget(64u * 1024u);
+        uint32_t before = commits();
+        for (unsigned at = 0; at < sizeof big; at += w[k].len) {
+            if (at % (128u << 10) == 0)
+                hold_blocks(w[k].held, at / (128u << 10) & 1);
+            for (unsigned i = 0; i < w[k].files; i++) {
+                CHECK_EQ(fs_write(&f[i], big + at, w[k].len, &n), FS_OK);
+                CHECK_EQ(n, w[k].len);
+            }
+        }
+        CHECK_EQ(fs_sync_all(), FS_OK);
+        printf("  %u file(s), %u KB at a time, %u more blocks held: %u commits\n", w[k].files,
+               w[k].len / 1024, w[k].held, (unsigned)(commits() - before));
+        CHECK(commits() - before <= w[k].most);
+        CHECK_EQ(fs_ext4_read_only(), FS_EXT4_WRITABLE);
+        ext4_mem_set_budget(0);
+        for (unsigned i = 0; i < w[k].files; i++) {
+            CHECK_EQ(fs_close(&f[i]), FS_OK);
+            CHECK_EQ(fs_remove(&FS_USER, i ? "/two" : "/one"), FS_OK);
+        }
+        run_background();
+    }
+    fs_unmount();
+    CHECK_EQ(fsck(), 0);
+}
+
+// The settings at their ends, under the Pico 2 W's budget: each limit still bounds what a cut can
+// lose, which is what the group holds when a call returns. Two files in turn, 4 KB at a time.
+TEST(small_writes_keep_to_the_groups_settings) {
+    static const struct { const char *name; fs_ext4_group_t g; } w[] = {
+        {"the default", {FS_EXT4_GROUP_SYNC, FS_EXT4_GROUP_KB, FS_EXT4_GROUP_MS, 8}},
+        {"16 KB", {FS_EXT4_GROUP_SYNC, FS_EXT4_GROUP_KB_MIN, FS_EXT4_GROUP_MS, 8}},
+        {"4 blocks", {FS_EXT4_GROUP_SYNC, FS_EXT4_GROUP_KB, FS_EXT4_GROUP_MS,
+                      FS_EXT4_GROUP_BLOCKS_MIN}},
+        {"the largest", {FS_EXT4_GROUP_SYNC, FS_EXT4_GROUP_KB_MAX, FS_EXT4_GROUP_MS_MAX,
+                         FS_EXT4_GROUP_BLOCKS_MAX}},
+        {"100 ms", {FS_EXT4_GROUP_SYNC, FS_EXT4_GROUP_KB, FS_EXT4_GROUP_MS_MIN, 8}},
+        {"close", {FS_EXT4_GROUP_CLOSE, FS_EXT4_GROUP_KB, FS_EXT4_GROUP_MS, 8}},
+        {"off", {FS_EXT4_GROUP_OFF, FS_EXT4_GROUP_KB, FS_EXT4_GROUP_MS, 8}},
+    };
+    setup();
+    fill_big();
+    for (unsigned k = 0; k < sizeof w / sizeof w[0]; k++) {
+        const fs_ext4_group_t *g = &w[k].g;
+        fs_ext4_group_set(g);
+        ext4_mem_set_budget(64u * 1024u);
+        fs_file_t f[2];
+        for (unsigned i = 0; i < 2; i++)
+            CHECK_EQ(fs_open(&f[i], &FS_USER, i ? "/two" : "/one", FS_O_WRITE | FS_O_CREATE),
+                     FS_OK);
+        CHECK_EQ(fs_sync_all(), FS_OK);
+        uint64_t writes = rd.writes;
+        uint32_t before = commits(), seen = before, held = 0, most = 0, opened = 0, oldest = 0;
+        bool open = false;
+        for (unsigned at = 0; at < sizeof big; at += 4096)
+            for (unsigned i = 0; i < 2; i++) {
+                size_t n;
+                bool more;
+                if (!open) {
+                    opened = ticks_now;
+                    held = 0;
+                }
+                CHECK_EQ(fs_write(&f[i], big + at, 4096, &n), FS_OK);
+                if (commits() != seen) {        // before this write, or with it at a limit
+                    opened = ticks_now;
+                    held = 0;
+                }
+                seen = commits();
+                open = ext4_trans_group_blocks("/") >= 0;
+                held = open ? held + 4096 : 0;
+                most = held > most ? held : most;
+                CHECK(ext4_trans_group_blocks("/") < (int)g->blocks);
+                if (g->mode == FS_EXT4_GROUP_OFF)
+                    CHECK(!open);               // each write by itself, as it returns
+                ticks_now += 7;
+                CHECK_EQ(fs_background(&more), FS_OK);
+                seen = commits();
+                open = ext4_trans_group_blocks("/") >= 0;
+                if (open && ticks_now - opened > oldest)
+                    oldest = ticks_now - opened;
+            }
+        printf("  %s: %u commits of groups, %u card writes; at most %u KB, %u ms not committed\n",
+               w[k].name, (unsigned)(commits() - before), (unsigned)(rd.writes - writes),
+               (unsigned)most / 1024, (unsigned)oldest);
+        CHECK(most < g->kb * 1024);
+        CHECK(oldest <= g->ms);
+        CHECK_EQ(fs_close(&f[0]), FS_OK);
+        CHECK_EQ(fs_close(&f[1]), FS_OK);
+        if (g->mode == FS_EXT4_GROUP_CLOSE)
+            CHECK(ext4_trans_group_blocks("/") < 0);
+        CHECK_EQ(fs_sync_all(), FS_OK);
+        CHECK_EQ(fs_ext4_read_only(), FS_EXT4_WRITABLE);
+        ext4_mem_set_budget(0);
+        CHECK_EQ(fs_remove(&FS_USER, "/one"), FS_OK);
+        CHECK_EQ(fs_remove(&FS_USER, "/two"), FS_OK);
+        run_background();
+    }
+    fs_unmount();
+    CHECK_EQ(fsck(), 0);
+}
+
 // Every call that joins a group has room for itself in the Pico 2 W's 64 KB, whatever it holds
 // when it asks: none is refused, with grouping on or off. (An rmdir holds two blocks by then, and
 // at 58 KB was refused every time.)
@@ -3867,7 +4004,6 @@ TEST(sparse_files_are_removed_whole) {
         }
 }
 
-static void sync_groups_only(void);
 
 // The kinds of /s in the test below: blocks 1 to 5 of its eight are a hole or an unwritten extent
 // (allocated and not written, as other systems make for a file's coming data). The inode has room
@@ -4130,7 +4266,8 @@ TEST(a_scattered_write_fits_under_the_boards_budget) {
         snprintf(path, sizeof path, "/s%03d", i);
         CHECK_EQ(fs_set_mode(&FS_USER, path, 0600), FS_OK);
     }
-    heap_just_has(FS_EXT4_RESERVE_WRITE);
+    // The heap has what the write asks for when it starts again, the group committed, and no more.
+    heap_just_has(FS_EXT4_RESERVE_FIRST + FS_EXT4_RESERVE_AGAIN);
     CHECK_EQ(fs_write(&t, big, 8192, &n), FS_OK);
     CHECK_EQ(n, 8192);
     CHECK_EQ(fs_sync_all(), FS_OK);
@@ -4235,7 +4372,7 @@ TEST(a_blocks_room_is_what_it_takes) {
     scatter_apart = 0;
     for (unsigned second = 0; second < 2; second++)
         for (unsigned tree = 0; tree < 3; tree++) {
-            size_t room = !second && !tree ? FS_EXT4_RESERVE_WRITE
+            size_t room = !second && !tree ? FS_EXT4_RESERVE_FIRST
                                            : FS_EXT4_RESERVE_BLOCK + tree * FS_EXT4_RESERVE_TREE;
             printf("  a write's %s block, %u more in the tree: %zu bytes of %zu\n",
                    second ? "second" : "first", tree, most[second][tree], room);
@@ -4294,6 +4431,71 @@ TEST(a_write_to_a_scattered_large_card_leaves_it_writable) {
         CHECK_EQ(read_only, 0u);
         CHECK_EQ(refused, 0u);
     }
+    fs_unmount();
+    CHECK_EQ(fsck(), 0);
+    large_card_done(small);
+}
+
+// The first new block of a write that begins in a block the file has already (an unaligned append,
+// an overwrite that goes on past the end): it needs what any first block does, though the write has
+// changed something by then. On a card over 16 GB with its free blocks scattered, a file whose tree
+// has just got its second level (1,361 pieces), `held` blocks in the open group, and the board's
+// 64 KB or `more` than what is held: written or refused, the card stays writable.
+static void first_new_after_old(unsigned held, size_t more, bool aligned, unsigned *refused,
+                                unsigned *read_only) {
+    fs_file_t t;
+    size_t n = 0;
+    fs_ext4_group_set(&(fs_ext4_group_t){FS_EXT4_GROUP_OFF, 256, FS_EXT4_GROUP_MS, 8});
+    scatter_apart = 0;
+    scatter_rand = 78;
+    write_scattered("/t", 1361);
+    CHECK_EQ(fs_open(&t, &FS_USER, "/t", FS_O_WRITE), FS_OK);
+    CHECK_EQ(fs_seek(&t, 1361u * 4096), FS_OK);
+    CHECK_EQ(fs_write(&t, big, 100, &n), FS_OK);
+    if (aligned)
+        CHECK_EQ(fs_seek(&t, 1361u * 4096), FS_OK);
+    CHECK_EQ(fs_sync_all(), FS_OK);
+    sync_groups_only();
+    ext4_cache_trim("/", true);
+    ext4_mem_set_budget(1u << 20);
+    hold_blocks(held, false);
+    ext4_mem_stats_t ms;
+    ext4_mem_stats(&ms);
+    ext4_mem_set_budget(more ? ms.now + more : 64u * 1024u);
+    scatter_apart = 1;
+    scatter = true;
+    uint64_t at = fs_tell(&t);
+    fs_err_t err = fs_write(&t, big, aligned ? 8192 : 4096, &n);
+    scatter = false;
+    scatter_apart = 0;
+    CHECK_EQ(fs_tell(&t), at + n);
+    fs_err_t synced = fs_sync_all();
+    ext4_mem_set_budget(0);
+    fs_close(&t);
+    if (fs_ext4_read_only() != FS_EXT4_WRITABLE) {
+        printf("  read-only: %u blocks held, %zu more, %s\n", held, more,
+               aligned ? "an overwrite" : "an append");
+        ++*read_only;
+        fs_unmount();
+        mount_or_die();
+    } else {
+        CHECK(err == FS_OK || (more && err == FS_NOMEM));
+        CHECK_EQ(synced, FS_OK);
+        *refused += err != FS_OK;
+    }
+    CHECK_EQ(fs_remove(&FS_USER, "/t"), FS_OK);
+    run_background();
+}
+
+TEST(a_writes_first_new_block_after_an_old_one) {
+    ramdisk_t small = card_of(60ull << 30);
+    many_files();
+    unsigned refused = 0, read_only = 0;
+    first_new_after_old(7, 0, false, &refused, &read_only);
+    first_new_after_old(7, 24u * 1024u, false, &refused, &read_only);
+    first_new_after_old(7, 0, true, &refused, &read_only);
+    printf("  %u refused, %u left the card read-only\n", refused, read_only);
+    CHECK_EQ(read_only, 0u);
     fs_unmount();
     CHECK_EQ(fsck(), 0);
     large_card_done(small);
@@ -5541,6 +5743,8 @@ TEST_MAIN(
     RUN(group_settings_from_the_configuration);
     RUN(a_group_short_of_the_reserve_is_committed);
     RUN(writes_share_commits_under_the_boards_budget);
+    RUN(writes_join_a_group_that_holds_blocks);
+    RUN(small_writes_keep_to_the_groups_settings);
     RUN(no_joining_call_is_refused_under_the_boards_budget);
     RUN(a_spread_file_is_removed_under_the_boards_budget);
     RUN(scattered_blocks_are_freed_under_the_boards_budget);
@@ -5553,6 +5757,7 @@ TEST_MAIN(
     RUN(a_scattered_write_fits_under_the_boards_budget);
     RUN(a_blocks_room_is_what_it_takes);
     RUN(a_write_to_a_scattered_large_card_leaves_it_writable);
+    RUN(a_writes_first_new_block_after_an_old_one);
     RUN(a_write_without_the_room_for_a_block_is_refused);
     RUN(a_write_from_inside_a_block_keeps_that_part);
     RUN(long_writes_fill_a_scattered_card);

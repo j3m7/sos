@@ -25,6 +25,7 @@
 #include "netif/ethernet.h"
 #include "net/rxpool.h"
 #include "test.h"
+#include "fw_open.h"
 
 // What lwIP needs from the port and from SOS (NO_SYS: no threads, so no locking).
 static u32_t now_ms;
@@ -355,6 +356,7 @@ TEST(ping_from_a_link_local_host_is_not_kept) {
 
 int main(void) {
     lwip_init();
+    fw_open();
     IP4_ADDR(&me, 10, 0, 0, 1);
     IP4_ADDR(&peer, 10, 0, 0, 2);
     IP4_ADDR(&mask, 255, 255, 255, 0);

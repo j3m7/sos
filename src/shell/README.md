@@ -311,7 +311,9 @@ When the console locks itself while a command runs or asks, `login.c` calls the 
 4 KB buffer, rebinds the console's shell to a holding channel (no input; output into the buffer,
 `holdbuf.c`; write space = the room left less 256 B, 0 for a full-screen program; no terminal,
 so no progress line), and binds the password shell to the real channel. A full-screen program's
-alternate screen is left first, so its page doesn't stay on the locked screen. `console_shell`
+alternate screen is left first, so its page doesn't stay on the locked screen; a job that takes
+bytes (`shell_run_bytes()`: an SSH session to another machine) gets KEY_LOCKED just before and puts
+back what it set itself. `console_shell`
 keeps the job, its cwd and every pointer to it (chat, Lua, rm). After the right password and the
 greeting, `console_resume()` replays the buffer (with `[... <n> bytes not shown ...]` and from a
 whole line if output that doesn't wait overflowed it), wipes it, rebinds the console's shell and
@@ -335,7 +337,9 @@ know.
 characters (CJK, Hangul, most emoji), 0 for combining marks, ZWNJ/ZWJ and Hangul medial and
 final jamo, 1 otherwise. The editor lays out its lines with it. The range tables in
 `charwidth_table.h` are generated from the Unicode database by `tools/gen_charwidth.py`
-(Unicode 16.0 now); rerun it with a newer Python to update them.
+(Unicode 16.0 now); rerun it with a newer Python to update them. The host test
+`charwidth_table` (`tools/gen_charwidth.py --check`) fails when the committed tables aren't what
+the script gives, under a Python with the same Unicode version; under another it compares nothing.
 
 ## `termtext.c`: outside text on the terminal (pure C, host tested)
 

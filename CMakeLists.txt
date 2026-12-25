@@ -317,6 +317,7 @@ set(SOS_SOURCES
     src/core/wdog.c
     src/core/load.c
     src/core/loopwake.c
+    src/core/meter.c
     src/core/fault.c
     src/core/stackmon.c
     src/core/stackguard.c
@@ -447,6 +448,14 @@ set(SOS_SOURCES
     src/ssh/group_cmd.c
     src/ssh/hostkey.c
     src/ssh/hostkey_check.c
+    src/ssh/sshc.c
+    src/ssh/sshc_cmd.c
+    src/ssh/sshc_key.c
+    src/ssh/sshc_known.c
+    src/ssh/sshc_run.c
+    src/ssh/sshc_shell.c
+    src/ssh/sshc_target.c
+    src/ssh/sshc_term.c
     src/chat/chat.c
     src/edit/fshost.c
     src/edit/fslist.c
@@ -517,7 +526,13 @@ set(SOS_SOURCES_FILES
     src/files/cardid.c
     src/tls/certstore.c
     src/tls/certadd.c
+    src/mail/mailkey.c                          # what seals users' SSH keys too
+    src/mail/mailseal.c
     src/ssh/sftp_fs.c
+    src/ssh/sftpc.c
+    src/ssh/sftpc_cmd.c
+    src/ssh/sshc_files.c
+    src/ssh/sshc_keybase.c
     src/edit/edit.c
     src/edit/fsedit.c
     src/man/man.c
@@ -603,9 +618,7 @@ set(SOS_SOURCES_MAIL
     src/mail/message.c
     src/mail/limit.c
     src/mail/mailbox.c
-    src/mail/mailkey.c
     src/mail/mailpath.c
-    src/mail/mailseal.c
     src/mail/mutf7.c
     src/mail/outbox.c
     src/mail/reader.c
@@ -665,6 +678,10 @@ if (SOS_HAVE_FILES)
     list(APPEND SOS_SOURCES ${SOS_SOURCES_FILES})
     if (SOS_FEATURE_LUA)
         list(APPEND SOS_SOURCES src/script/script_held.c)    # a script's open file or directory
+    endif()
+    if (SOS_FEATURE_LUA AND SOS_FEATURE_MAIL)
+        list(APPEND SOS_SOURCES src/script/script_mail.c src/script/script_mail_ask.c  # sos.mail
+            src/lua/lua_mail.c)
     endif()
 else()
     list(APPEND SOS_SOURCES src/ssh/sftp_none.c)   # the SFTP entry points pico-sshd calls
@@ -874,6 +891,11 @@ endif()
 target_link_options(sos PRIVATE -Wl,--wrap=flash_range_program)
 pico_add_linker_script_override_path(sos ${CMAKE_CURRENT_SOURCE_DIR}/config/ld
     FILES memory_ram.incl sections_stack.incl section_end.incl section_extra_post_data.incl)
+# The Plus 2 W's hot code in fixed places (docs/design/code-placement.md); checked after every link.
+if (SOS_BOARD_FAMILY STREQUAL "plus2")
+    pico_add_linker_script_override_path(sos ${CMAKE_CURRENT_SOURCE_DIR}/config/ld/plus2w
+        FILES default_text_excludes.incl)
+endif()
 
 target_link_libraries(sos
     pico_stdlib
@@ -1336,6 +1358,14 @@ add_custom_command(TARGET sos POST_BUILD
             -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/no-scanf.cmake
     COMMENT "Checking that scanf isn't in the image (#123)"
     VERBATIM)
+if (SOS_BOARD_FAMILY STREQUAL "plus2")
+    add_custom_command(TARGET sos POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -DNM=${CMAKE_NM} -DELF=$<TARGET_FILE:sos> "-DREMOVE=${sos_outputs}"
+                -DLIST=${CMAKE_CURRENT_SOURCE_DIR}/config/ld/plus2w/default_text_excludes.incl
+                -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/hot-code.cmake
+        COMMENT "Checking that the hot code is in its groups"
+        VERBATIM)
+endif()
 if (NOT SOS_TEST_COMMANDS)
     add_custom_command(TARGET sos POST_BUILD
         COMMAND ${CMAKE_COMMAND} -DNM=${CMAKE_NM} -DELF=$<TARGET_FILE:sos> "-DREMOVE=${sos_outputs}"
