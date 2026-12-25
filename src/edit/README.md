@@ -226,6 +226,13 @@ the mail reader (#967) will be the first command to stack them.
   is often made wider again), so the scratch only grows while the job runs, to exactly the
   widest size seen.
 
+## `taskscreen.c`: the screen of what runs on core 1
+
+A view of the host for a script's `sos.screen`, and for native programs later (docs/design/native.md §13): rows
+the task sends, keys that wait until it asks. The kind of task gives a table (`taskscreen_ops_t`): is it still
+there, its other requests, its output (dropped meanwhile), its request for the screen and the answer, and the job
+to go on with. `serve` only answers: it must not end or free the task, since the view looks at it after.
+
 ## `fsterm.c`: the terminal side of a full-screen job
 
 Held by the host, one per job: the alternate screen with autowrap off (so a wide character
