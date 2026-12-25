@@ -170,7 +170,7 @@ static const struct {
     {"io-streams", {.code = TRY "io.write('name', '? ') try(1, io.read) io.write('again? ') try(2, io.read, 'L', 'n') try(3, io.read, 3) "
                                 "io.stderr:write('a', 1, '\\n') try(4, function() local n = 0 for l in io.lines() do n = n + #l end return n end) "
                                 "try(5, io.read, 'a') try(6, io.read)"}},
-    {"io-lines", {.code = TRY "try(1, function() for l in io.lines('small') do print(l) end end) try(2, io.lines, 'none') "
+    {"io-lines", {.code = TRY "try(1, function() for l in io.lines('small') do print(l) end end) try(2, function() io.lines('none') end) "
                               "io.output('new') io.write('x') print(io.type(io.output())) io.close() try(3, io.write, 'y')"}},
     {"input", {.code = TRY "try(1, sos.input, 'name? ') try(2, sos.input) try(3, sos.input, ('q'):rep(200))"}},
     {"screen", {.code = TRY "local s, why = sos.screen.open() print(s and s:size(), why) if s then "

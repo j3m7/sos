@@ -309,8 +309,8 @@ io-streams stop-fails 4 1219949a02bbda65
 io-lines nothing 1 33c4d0e539e40601
 io-lines fails 8 e3492da954ca78b3
 io-lines not-found 8 d4881183fb5f316b
-io-lines empty 8 390848e76f661fc2
-io-lines garbled 8 491c4a5b7277a431
+io-lines empty 8 5ab7aad946541591
+io-lines garbled 8 207325989d1095b5
 io-lines stop 8 5a31c8666c252f3e
 io-lines stop-fails 8 3e4ad44d655c8941
 input nothing 1 8b62c0251e9dd90b
