@@ -357,24 +357,6 @@ TEST(alloc_from_one_pool) {
     CHECK_EQ(heap_tag_used(HEAP_HEALTH), 0);
 }
 
-// Blocks taken only to see whether they could be had: the pool, then SRAM, in no figure.
-TEST(tried_blocks_are_not_counted) {
-    fresh();
-    size_t fb = heap_bulk_fallbacks(), used = psheap_used_bytes();
-    void *p = heap_try(HEAP_BULK, 1000), *s = heap_try(HEAP_FAST, 1000);
-    CHECK(p != NULL && psheap_owns(p));
-    CHECK(s != NULL && !psheap_owns(s));
-    heap_try_done(p);
-    heap_try_done(s);
-    CHECK_EQ(psheap_used_bytes(), used);
-    fill_pool();
-    p = heap_try(HEAP_BULK, 1000);
-    CHECK(p != NULL && !psheap_owns(p));
-    heap_try_done(p);
-    CHECK_EQ(heap_bulk_fallbacks(), fb);
-    drain();
-}
-
 TEST(pool_info) {
     fresh();
     heap_pool_info_t i = heap_pool_info(HEAP_POOL_PSRAM);
@@ -432,7 +414,6 @@ TEST_MAIN(
     RUN(a_fallen_back_block_grows_keeping_the_reserve);
     RUN(beyond_sram_is_refused);
     RUN(alloc_from_one_pool);
-    RUN(tried_blocks_are_not_counted);
     RUN(pool_info);
     RUN(pool_figures);
     RUN(unreserved_bulk_uses_the_pool_then_sram);

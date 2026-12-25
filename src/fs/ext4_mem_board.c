@@ -31,20 +31,6 @@ void *ext4_mem_raw_alloc(size_t n, bool big, bool reserve) {
     return heap_alloc_in(HEAP_EXT4, big ? HEAP_BULK : HEAP_FAST, n);
 }
 
-bool ext4_mem_raw_room(size_t big, size_t small) {
-    // The slack is for the blocks' headers.
-    return heap_pool_largest_free(HEAP_POOL_SRAM) >=
-           small + ext4_mem_raw_sram(big, 0) + EXT4_MEM_POOL_SLACK;
-}
-
-void *ext4_mem_raw_try(size_t n, bool big) {
-    return heap_try(big ? HEAP_BULK : HEAP_FAST, n);
-}
-
-void ext4_mem_raw_try_done(void *p) {
-    heap_try_done(p);
-}
-
 void ext4_mem_raw_free(void *p) {
     heap_release(HEAP_EXT4, p);
 }

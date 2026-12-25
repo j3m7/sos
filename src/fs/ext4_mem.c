@@ -10,6 +10,7 @@
 size_t ext4_mem_big = 4096;
 void (*ext4_mem_reclaim)(void);
 bool ext4_mem_reserve_used;
+bool ext4_mem_admitted;
 
 static ext4_mem_stats_t st;
 
@@ -69,30 +70,39 @@ size_t ext4_mem_sram_growth(size_t pool_taken)
     return small + ext4_mem_raw_sram(big, pool_taken);
 }
 
-bool ext4_mem_heap_room(size_t need)
+// The memory held for a call (ext4_mem_hold()): lists linked through each block's first word.
+// Blocks from the heap's reserve apart: one of those handed out counts as taken from it.
+enum { HELD_BIG, HELD_BIG_RESERVE, HELD_SMALL, HELD_LISTS, HELD_PIECE = 1024 };
+#define HELD_SMALL_MOST (6u * 1024u)    // no call was seen to hold more in small ones
+static void *held[HELD_LISTS];
+static size_t held_n[HELD_LISTS];
+static size_t held_block;               // the size of the big ones
+static size_t held_want;                // how many of those the call asked for: a block lwext4
+                                        // frees meanwhile is held again, up to that many
+
+static void held_put(int list, void *p)
 {
-    enum { PIECE = 1024 };
-    size_t block = ext4_mem_big + EXT4_MEM_HEADER, small = need / 8;
-    size_t blocks = (need - small + block - 1) / block, pieces = (small + PIECE - 1) / PIECE;
-    if (ext4_mem_raw_room(blocks * block, small))
-        return true;
-    void *taken = NULL;                 // each block's first word is the next one's address
-    bool ok = true;
-    for (size_t i = 0; ok && i < blocks + pieces; i++) {
-        bool big = i < blocks;
-        void **p = (void **)ext4_mem_raw_try(big ? block : PIECE, big);
-        ok = p != NULL;
-        if (ok) {
-            *p = taken;
-            taken = (void *)p;
-        }
+    *(void **)p = held[list];
+    held[list] = p;
+    held_n[list]++;
+}
+
+static void *held_get(int list)
+{
+    void *p = held[list];
+    if (p) {
+        held[list] = *(void **)p;
+        held_n[list]--;
     }
-    while (taken) {
-        void *next = *(void **)taken;
-        ext4_mem_raw_try_done(taken);
-        taken = next;
-    }
-    return ok;
+    return p;
+}
+
+void ext4_mem_hold_end(void)
+{
+    held_want = 0;
+    for (int i = 0; i < HELD_LISTS; i++)
+        while (held[i])
+            ext4_mem_raw_free(held_get(i));
 }
 
 // Memory that only saves a read given back, once per request; false inside another's.
@@ -107,11 +117,61 @@ static bool reclaim(void)
     return true;
 }
 
-// The heap above its reserve, then the clean cache given back, then the reserve, as far as the
-// budget goes (ext4.md §12, 33). In a call that took from the reserve already the cache comes
-// last.
+bool ext4_mem_hold(size_t need)
+{
+    size_t block = ext4_mem_big + EXT4_MEM_HEADER, small = need / 8;
+    if (small > HELD_SMALL_MOST)
+        small = HELD_SMALL_MOST;
+    size_t blocks = (need - small + block - 1) / block;
+    size_t pieces = (small + HELD_PIECE - 1) / HELD_PIECE;
+    size_t before[HELD_LISTS];
+    if (block != held_block)
+        ext4_mem_hold_end();
+    held_block = block;
+    memcpy(before, held_n, sizeof before);
+    bool ok = true, reclaimed = false;
+    while (ok && held_n[HELD_BIG] + held_n[HELD_BIG_RESERVE] < blocks) {
+        void *p = ext4_mem_raw_alloc(block, true, false);
+        if (!p && !ext4_mem_reserve_used && !reclaimed) {
+            reclaimed = true;           // before the reserve, as raw_alloc()
+            if (reclaim())
+                p = ext4_mem_raw_alloc(block, true, false);
+        }
+        int list = p ? HELD_BIG : HELD_BIG_RESERVE;
+        if (!p)
+            p = ext4_mem_raw_alloc(block, true, true);
+        ok = p != NULL;
+        if (ok)
+            held_put(list, p);
+    }
+    while (ok && held_n[HELD_SMALL] < pieces) {
+        void *p = ext4_mem_raw_alloc(HELD_PIECE, false, true);
+        ok = p != NULL;
+        if (ok)
+            held_put(HELD_SMALL, p);
+    }
+    if (ok && blocks > held_want)
+        held_want = blocks;
+    if (!ok)
+        for (int i = 0; i < HELD_LISTS; i++)
+            while (held_n[i] > before[i])
+                ext4_mem_raw_free(held_get(i));
+    return ok;
+}
+
+// What is held for the call, then the heap above its reserve, then the clean cache given back, then
+// the reserve (ext4.md §12, 33). In a call that took from the reserve already the cache comes last.
 static void *raw_alloc(size_t n, bool big)
 {
+    if (big && n <= held_block) {
+        void *h = held_get(HELD_BIG);
+        if (!h) {
+            h = held_get(HELD_BIG_RESERVE);
+            ext4_mem_reserve_used |= h != NULL;
+        }
+        if (h)
+            return h;
+    }
     bool used = ext4_mem_reserve_used;
     void *p = ext4_mem_raw_alloc(n, big, false);
     if (!p && !used && reclaim())
@@ -121,6 +181,16 @@ static void *raw_alloc(size_t n, bool big)
     p = ext4_mem_raw_alloc(n, big, true);
     if (!p && used && reclaim())
         p = ext4_mem_raw_alloc(n, big, true);
+    // A small one from the held pieces' room.
+    while (!p && !big && held[HELD_SMALL]) {
+        ext4_mem_raw_free(held_get(HELD_SMALL));
+        p = ext4_mem_raw_alloc(n, big, true);
+    }
+    // Or from a held block's, when the small ones were more than those.
+    while (!p && !big && (held[HELD_BIG] || held[HELD_BIG_RESERVE])) {
+        ext4_mem_raw_free(held_get(held[HELD_BIG] ? HELD_BIG : HELD_BIG_RESERVE));
+        p = ext4_mem_raw_alloc(n, big, true);
+    }
     if (p)
         ext4_mem_reserve_used = true;
     return p;
@@ -137,7 +207,8 @@ void *ext4_user_malloc(size_t n)
     st.allocs++;
     if (st.budget && whole > st.budget - (st.now < st.budget ? st.now : st.budget)) {
         // Memory that only saves a read is given back, once, before a request is refused.
-        if (!reclaim() || whole > st.budget - (st.now < st.budget ? st.now : st.budget)) {
+        bool room = reclaim() && whole <= st.budget - (st.now < st.budget ? st.now : st.budget);
+        if (!room && !ext4_mem_admitted) {
             st.refused++;
             return NULL;
         }
@@ -185,7 +256,10 @@ void ext4_user_free(void *p)
     st.blocks--;
     if (h->big)
         st.big_now -= whole;
-    ext4_mem_raw_free(h);
+    if (h->big && whole == held_block && held_n[HELD_BIG] + held_n[HELD_BIG_RESERVE] < held_want)
+        held_put(ext4_mem_reserve_used ? HELD_BIG_RESERVE : HELD_BIG, h);
+    else
+        ext4_mem_raw_free(h);
 }
 
 // Unused by lwext4 today; a new block and a copy, so the counting stays in one place.

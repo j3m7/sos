@@ -156,10 +156,11 @@ parameters and the shape check's reader (`fs_ext4_attach()`) before `fs_mount()`
   the most one transaction takes over a workload through the layer, from a cold cache: what
   only saves a read is given back (`ext4_cache_trim()`): the cache's clean blocks before any
   request the budget would refuse, and those and the blocks waiting for their checkpoint (written
-  to their places first) at the start of a call, before the reserve. The heap must be able to give
-  the same reserve (`ext4_mem_heap_room()`): blocks may use what `heap_reserve()` keeps for
+  to their places first) at the start of a call, before the reserve. The heap must give the
+  same reserve, or what fs_ext4.h's `FS_EXT4_HOLD_*` say, and it is held until the call's end
+  (`ext4_mem_hold()`): blocks may use what `heap_reserve()` keeps for
   others, and what they took of it goes back at the end of the layer's call (`fs_leave()`, the
-  backend's `call_done`). The commit of an open group asks the heap for
+  backend's `call_done`). The commit of an open group holds
   `FS_EXT4_RESERVE_COMMIT`; refused, the group stays open (`fs_ext4_group_late()` once past its
   age). `fs_sync_for_reset()` and an unmount don't ask.
 - **Write grouping** (§16, decisions 35 to 46; #1324): calls that write share one journal

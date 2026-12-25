@@ -112,6 +112,15 @@ void ext4_dir_idx_block_changed(struct ext4_blockdev *bdev, uint64_t lba);
 /**@brief The same for whatever a listing remembers (a mount). */
 void ext4_dir_idx_forget(void);
 
+/**@brief Whether ext4_dir_dx_add_entry() of `name` would neither split the
+ *        leaf nor grow the index. false also when that can't be told, or on an
+ *        error. Nothing is changed. (SOS)
+ * @param index_full Whether the index would grow by a block or a level if the
+ *                   leaf is split; true also when that can't be told
+ */
+bool ext4_dir_dx_name_fits(struct ext4_inode_ref *parent, const char *name,
+			   uint32_t name_len, bool *index_full);
+
 /**@brief Add new entry to indexed directory
  * @param parent Directory i-node
  * @param child  I-node to be referenced from directory entry
