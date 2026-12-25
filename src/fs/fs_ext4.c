@@ -1061,6 +1061,17 @@ static fs_err_t file_access(const fs_cred_t *who, const at_t *at, unsigned flags
                ? FS_NOEXEC : FS_ACCES;
 }
 
+// The inode behind a file's entry is a file's, and in use. On a damaged card it can be
+// another: FS_CORRUPT, and the card read-only when the open is one that writes (decision 34).
+static fs_err_t is_a_file(uint32_t ino, bool writes) {
+    uint32_t links = 0, mode = 0;
+    call_start();
+    int r = inode_info(ino, NULL, &links, &mode);
+    if (r == EOK && (!links || kind_of_mode(mode) != FS_KIND_FILE))
+        r = EIO;
+    return call_end(r, writes);
+}
+
 // The test of key_of(): what the call that is about to be made would need of what `at` names.
 static fs_err_t want_access(const fs_cred_t *who, const at_t *at, unsigned want) {
     if (!who || !at->ino || at->origin)
@@ -1157,6 +1168,8 @@ static fs_err_t e_open(fs_file_store_t *s, const fs_cred_t *who, const char *pat
         // The test comes before anything is changed: a truncating open empties nothing it is
         // refused (permissions.md §4).
         err = file_access(who, &at, flags);
+        if (err == FS_OK)
+            err = is_a_file(at.ino, flags & (FS_O_WRITE | FS_O_TRUNC));
         if (err != FS_OK)
             return err;
     } else if (!(flags & FS_O_CREATE)) {

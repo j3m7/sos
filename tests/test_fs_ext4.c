@@ -5926,6 +5926,48 @@ TEST(a_remembered_directory_under_a_files_name) {
     remembered_done();
 }
 
+// An entry typed as a file whose inode is a directory's or a removed file's, as on a damaged card:
+// no open takes it, and the directory keeps its names. One that would write makes the card
+// read-only (decision 34); one that reads, or that the user has no right to, doesn't.
+TEST(a_files_name_with_another_inode_is_refused) {
+    static const struct { const fs_cred_t *who; unsigned flags; fs_err_t err; fs_ext4_ro_t ro; } w[] = {
+        { &FS_USER, FS_O_READ, FS_CORRUPT, FS_EXT4_WRITABLE },
+        { &OTHER_USER, FS_O_WRITE, FS_ACCES, FS_EXT4_WRITABLE },
+        { &FS_USER, FS_O_WRITE, FS_CORRUPT, FS_EXT4_RO_DAMAGE },
+        { &FS_USER, FS_O_READ | FS_O_WRITE | FS_O_CREATE | FS_O_APPEND, FS_CORRUPT, FS_EXT4_RO_DAMAGE },
+        { &FS_USER, FS_O_WRITE | FS_O_CREATE | FS_O_TRUNC, FS_CORRUPT, FS_EXT4_RO_DAMAGE },
+        { &FS_SYSTEM, FS_O_WRITE, FS_CORRUPT, FS_EXT4_RO_DAMAGE },
+    };
+    for (unsigned k = 0; k < 2 * sizeof w / sizeof w[0]; k++) {
+        const bool removed = k & 1;
+        remembered_dirs(FS_EXT4_GROUP_OFF);
+        CHECK_EQ(write_file("/p/file", "", 0), FS_OK);
+        CHECK_EQ(write_file("/p/gone", "", 0), FS_OK);
+        fs_stat_t st;
+        CHECK_EQ(fs_stat(&FS_USER, removed ? "/p/gone" : "/p/d", &st), FS_OK);
+        const uint32_t other = st.id.ino;
+        CHECK_EQ(fs_remove(&FS_USER, "/p/gone"), FS_OK);
+        struct ext4_fs *fs = ext4_mount_fs("/");
+        struct ext4_inode_ref p;
+        struct ext4_dir_search_result res;
+        CHECK_EQ(ext4_fs_get_inode_ref(fs, inode_of("/p"), &p), EOK);
+        CHECK_EQ(ext4_dir_find_entry(&res, &p, "file", 4), EOK);
+        const uint32_t was = ext4_dir_en_get_inode(res.dentry);
+        ext4_dir_en_set_inode(res.dentry, other);   // in the cache: enough for the open below
+        fs_file_t f;
+        CHECK_EQ(fs_open(&f, w[k / 2].who, "/p/file", w[k / 2].flags), w[k / 2].err);
+        CHECK_EQ(fs_ext4_read_only(), w[k / 2].ro);
+        CHECK_EQ(stat_as(&FS_USER, "/p/d/f"), FS_OK);
+        ext4_dir_en_set_inode(res.dentry, was);
+        CHECK_EQ(ext4_dir_destroy_result(&p, &res), EOK);
+        CHECK_EQ(ext4_fs_put_inode_ref(&p), EOK);
+        fs_ext4_check_names = true;
+        fs_unmount();
+        CHECK_EQ(fsck(), 0);
+    }
+    setup();
+}
+
 // Renamed, a directory is found by its new name alone; one that takes the old name is another.
 TEST(a_remembered_directory_is_renamed) {
     for (int m = 0; m < 2; m++) {
@@ -6286,6 +6328,7 @@ TEST_MAIN(
     RUN(a_smaller_card_after_a_larger_one_takes_files);
     RUN(a_remembered_directory_asks_each_user);
     RUN(a_remembered_directory_under_a_files_name);
+    RUN(a_files_name_with_another_inode_is_refused);
     RUN(a_remembered_directory_is_renamed);
     RUN(a_remembered_directorys_inode_is_used_again);
     RUN(a_remembered_directory_is_of_its_card);
