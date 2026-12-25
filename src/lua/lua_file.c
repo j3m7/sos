@@ -16,7 +16,8 @@
 #include "script/script_core1.h"
 
 #define HANDLE "io.file"                    // registry: the handles' metatable
-#define BUFFER 1024u
+#define BUFFER 1024u                        // a file's to begin with
+#define ROOM   SOS_IO_MAX                   // once a script goes on through it
 #define WHY sizeof(((script_ans_t *)0)->error)
 #define FORMATS 16                          // f:lines()'s most
 
@@ -24,10 +25,18 @@ typedef struct file {
     struct file *next;                      // in `files`, while it is open
     int32_t fd;
     bool reads, writes;
+    bool appends;                           // every write goes to the end
     bool dirty;                             // buf[0..len) is to be written; else buf[at..len) was read ahead
     bool lost;                              // its handle is gone
-    uint32_t at, len;
-    uint8_t buf[BUFFER];
+    bool ended;                             // what is in buf is all there is: the next fill() needn't ask
+    bool on;                                // it filled buf once and goes on from there: ROOM is worth it
+    bool tight;                             // no memory for ROOM
+    bool placed;                            // `place` is known
+    uint32_t place;                         // core 0's place in the file, its low bits: pieces end on multiples
+                                            // of `room`, since the card layer reads what a piece shares
+    uint32_t at, len, room;
+    uint8_t *buf;                           // `first`, or ROOM bytes that are the registry's at `first`
+    uint8_t first[BUFFER];
     char name[];
 } file_t;
 
@@ -63,6 +72,7 @@ static const char *put(lua_State *L, file_t *f, const uint8_t *data, size_t len,
             *e = SOS_ENOSPC;
             return "card full";
         }
+        f->place += (uint32_t)*e;
         data += *e;
         len -= (size_t)*e;
         if (L && len)
@@ -79,6 +89,8 @@ static bool seek(file_t *f, int64_t offset, uint32_t whence, int64_t *at, int32_
     if (script_call(&c, script_job.data, 0, e, &g, &n) != SCRIPT_OK)
         return false;
     memcpy(at, g, sizeof(*at));
+    f->place = (uint32_t)*at;
+    f->placed = !f->appends || whence == SOS_SEEK_END;
     return true;
 }
 
@@ -88,7 +100,7 @@ static const char *settle(lua_State *L, file_t *f, int32_t *e) {
     uint32_t len = f->len, ahead = f->len - f->at;
     bool dirty = f->dirty;
     f->at = f->len = 0;
-    f->dirty = false;
+    f->dirty = f->ended = f->on = false;
     if (dirty)
         return put(L, f, f->buf, len, e);
     int64_t at;
@@ -120,6 +132,10 @@ static bool shut(lua_State *L, file_t *f, int32_t *e, char *why, size_t cap) {
     }
     lua_pushnil(L);                         // the slot is there: nothing is allocated
     lua_rawsetp(L, LUA_REGISTRYINDEX, f);
+    if (f->buf != f->first) {
+        lua_pushnil(L);
+        lua_rawsetp(L, LUA_REGISTRYINDEX, f->first);
+    }
     return !w;
 }
 
@@ -205,18 +221,59 @@ static int f_tostring(lua_State *L) {
 
 // --- reading ------------------------------------------------------------------------------------------------
 
-// More read ahead, none being left; false: a failure. *end: there is no more.
+static int take_room(lua_State *L) {
+    lua_newuserdatauv(L, ROOM, 0);
+    lua_rawsetp(L, LUA_REGISTRYINDEX, lua_touserdata(L, 1));
+    return 0;
+}
+
+// The buffer is empty. A larger one for a script that goes on, if there is memory.
+static void grow(lua_State *L, file_t *f) {
+    if (!f->on || f->room == ROOM || f->tight)
+        return;
+    lua_pushcfunction(L, take_room);
+    lua_pushlightuserdata(L, f->first);
+    f->tight = lua_pcall(L, 1, 0, 0) != LUA_OK;
+    if (!f->tight) {
+        lua_rawgetp(L, LUA_REGISTRYINDEX, f->first);
+        f->buf = lua_touserdata(L, -1);
+        f->room = ROOM;
+    }
+    lua_pop(L, 1);
+}
+
+// Up to `want` bytes of the file, good until the next request; false: a failure.
+static bool get(file_t *f, uint32_t want, const uint8_t **got, uint32_t *n, int32_t *e) {
+    if (!call(SOS_CALL_READ, (uint32_t)f->fd, want, NULL, 0, e, got, n))
+        return false;
+    *n = *n < want ? *n : want;
+    f->ended = script_call_at_end();
+    f->place += *n;
+    return true;
+}
+
+// More read ahead, none being left; false: a failure. *end: there is no more. That is said once without
+// asking: a file that grew meanwhile is read on by the next call.
 static bool fill(lua_State *L, file_t *f, bool *end, int32_t *e) {
     const uint8_t *got;
     uint32_t n;
     stopped(L);
     f->at = f->len = 0;
-    if (!call(SOS_CALL_READ, (uint32_t)f->fd, BUFFER, NULL, 0, e, &got, &n))
+    if (f->ended) {
+        f->ended = false;
+        *end = true;
+        return true;
+    }
+    grow(L, f);
+    // Someone who seeks between reads gets the small piece again, whatever the buffer's size.
+    if (!get(f, f->on ? f->room : BUFFER, &got, &n, e))
         return false;
-    n = n < BUFFER ? n : BUFFER;
+    f->on = true;
     memcpy(f->buf, got, n);
     f->len = n;
     *end = !n;
+    if (*end)
+        f->ended = false;
     return true;
 }
 
@@ -266,14 +323,16 @@ static int read_bytes(lua_State *L, file_t *f, size_t want, int32_t *e) {
                 return -1;
         } else {                            // a large piece needs no buffer
             const uint8_t *got;
-            uint32_t len;
+            uint32_t len = 0;
             stopped(L);
-            if (!call(SOS_CALL_READ, (uint32_t)f->fd, want < SOS_IO_MAX ? (uint32_t)want : SOS_IO_MAX, NULL, 0,
-                      e, &got, &len))
+            if (!f->ended && !get(f, want < SOS_IO_MAX ? (uint32_t)want : SOS_IO_MAX, &got, &len, e))
                 return -1;
-            n = len < want ? len : want;
-            luaL_addlstring(&b, (const char *)got, n);
+            n = len;
+            if (n)
+                luaL_addlstring(&b, (const char *)got, n);
             end = !n;
+            if (end)
+                f->ended = false;
         }
         if (end)
             break;
@@ -376,6 +435,50 @@ static int f_lines(lua_State *L) {
 
 // --- writing, moving ----------------------------------------------------------------------------------------
 
+// `len` bytes more to write. What goes to core 0 ends where a piece of the file does, so that none is read
+// back to be completed; the rest stays in the buffer. NULL, or why not: then nothing is kept.
+static const char *add(lua_State *L, file_t *f, const uint8_t *s, size_t len, int32_t *e) {
+    const char *why = NULL;
+    while (!why) {
+        if (!f->len && len)
+            grow(L, f);
+        uint32_t whole = f->room - f->place % f->room;     // from `place` to the piece's end
+        bool full = f->len >= whole, long_one = !f->len && len >= whole;
+        if ((full || long_one) && !f->placed) {
+            int64_t at;                     // appended to: only the end says where
+            why = seek(f, 0, SOS_SEEK_END, &at, e) ? NULL : script_error();
+        } else if (full) {
+            stopped(L);
+            why = put(NULL, f, f->buf, whole, e);
+            f->len -= whole;
+            memmove(f->buf, f->buf + whole, f->len);
+            f->on = true;
+        } else if (long_one) {
+            size_t n = SOS_IO_MAX - f->place % SOS_IO_MAX;
+            if (n > len)
+                n = len - (f->place + (uint32_t)len) % f->room;
+            stopped(L);
+            why = put(NULL, f, s, n, e);
+            f->on = true;
+            s += n;
+            len -= n;
+        } else {
+            uint32_t n = len < whole - f->len ? (uint32_t)len : whole - f->len;
+            if (!n)
+                break;
+            memcpy(f->buf + f->len, s, n);
+            f->len += n;
+            f->dirty = true;                // now: a stop may be raised before the rest is in
+            s += n;
+            len -= n;
+        }
+    }
+    if (why)
+        f->len = 0;
+    f->dirty = f->len;
+    return why;
+}
+
 static int f_write(lua_State *L) {
     file_t *f = file_at(L, 1);
     int32_t e = 0;
@@ -387,16 +490,12 @@ static int f_write(lua_State *L) {
         const char *s = luaL_checklstring(L, i, &len), *why = NULL;
         if (!len)
             continue;
-        if (!f->dirty || len > BUFFER - f->len)
-            why = settle(L, f, &e);
-        if (!why && len >= BUFFER) {
-            stopped(L);
-            why = put(L, f, (const uint8_t *)s, len, &e);
-        } else if (!why) {
-            memcpy(f->buf + f->len, s, len);
-            f->len += (uint32_t)len;
-            f->dirty = true;
+        if (!f->dirty && (f->len || f->ended)) {
+            why = settle(L, f, &e);         // it was read from
+            f->placed = f->placed && !f->appends;
         }
+        if (!why)
+            why = add(L, f, (const uint8_t *)s, len, &e);
         if (why)
             return failed(L, f->name, why, e);
     }
@@ -466,7 +565,9 @@ static int io_open(lua_State *L) {
     h->f = NULL;
     luaL_setmetatable(L, HANDLE);
     file_t *f = lua_newuserdatauv(L, sizeof(*f) + name_len + 1, 0);
-    memset(f, 0, offsetof(file_t, buf));
+    memset(f, 0, offsetof(file_t, first));
+    f->buf = f->first;
+    f->room = BUFFER;
     memcpy(f->name, name, name_len + 1);
     lua_rawsetp(L, LUA_REGISTRYINDEX, f);   // before the call: this may run out of memory
     bool ok = call(SOS_CALL_OPEN, flags, 0666, path, strlen(path), &fd, NULL, NULL);
@@ -483,6 +584,8 @@ static int io_open(lua_State *L) {
     f->fd = fd;
     f->reads = (flags & (SOS_O_WRONLY | SOS_O_RDWR)) != SOS_O_WRONLY;
     f->writes = (flags & (SOS_O_WRONLY | SOS_O_RDWR)) != SOS_O_RDONLY;
+    f->appends = flags & SOS_O_APPEND;
+    f->placed = !f->appends;
     f->next = files;
     files = f;
     h->f = f;

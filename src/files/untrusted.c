@@ -14,6 +14,7 @@
 
 #define WHY_FILE "isn't root's, or group or others can write it"
 #define WHY_DIR "is in a directory that isn't root's alone"
+#define WHY_DEEP "is in a directory whose path is too long to check"
 
 // The fs_stat_t (288 bytes) and the directory's path (256) are this frame's alone.
 __attribute__((noinline)) const char *files_untrusted_why(const fs_cred_t *who, uint16_t owner,
@@ -30,8 +31,8 @@ __attribute__((noinline)) const char *files_untrusted_why(const fs_cred_t *who, 
         return NULL;
     char dir[256];                      // the file commands' paths (a name: 255 bytes)
     size_t n = slash == path ? 1 : (size_t)(slash - path);
-    if (n >= sizeof(dir))
-        return NULL;
+    if (n >= sizeof(dir))               // not looked at, so not vouched for (#1427): an archive
+        return WHY_DEEP;                // or SFTP makes such places, no command names a file there
     memcpy(dir, path, n);
     dir[n] = '\0';
     if (fs_stat(who, dir, &st) != FS_OK)

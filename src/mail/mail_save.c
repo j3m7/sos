@@ -4,7 +4,9 @@
 // `mail save` (mail_save.h). Two passes over the stored message, a few KB a step:
 //   1. FIND: the walker over the file until part <part> has been reported (its record kept).
 //   2. COPY: that part's byte range again, through its transfer decoding, into a staged file;
-//      then the stage committed over the chosen name.
+//      then the stage committed over the chosen name. The decoders give it in pieces of any
+//      size (base64: up to 96 bytes); it is gathered and written in whole pieces of GATHER,
+//      each at a multiple of GATHER in the file, and the rest at the end.
 //
 // Through the file layer (src/fs) as the account's owner (mail_ref_t), for the message read, the
 // directories made and the stage alike: all mail data in the owner's /var/mail/<uid>.
@@ -29,6 +31,8 @@
 #define PATH_MAX_ 320
 #define NUMBERED_MAX 99                 // report-2.pdf ... report-99.pdf
 
+#define GATHER 4096                     // the part is written in pieces this big: a card block
+
 enum { S_FIND, S_COPY };
 
 typedef struct {
@@ -47,13 +51,21 @@ typedef struct {
     uint8_t phase;
     mime_part_t part;
     uint64_t pos, end, written;
+    size_t gathered;                    // COPY: bytes in block[] not yet written
     mime_qp_t qp;
     mime_b64_t b64;
     stage_t st;
     fs_err_t werr;                      // the first write failure (FS_OK: none)
     uint8_t buf[MAIL_SAVE_STEP_BYTES];
-    alignas(8) unsigned char walker[];  // mime_parse_size() bytes
+    // FIND: the walker (mime_parse_size() bytes). COPY: the bytes gathered (GATHER). The walker
+    // is done with when COPY starts, so one block serves both: block_size().
+    alignas(8) unsigned char block[];
 } save_t;
+
+static size_t block_size(void) {
+    size_t walker = mime_parse_size();
+    return walker > GATHER ? walker : GATHER;
+}
 
 void mail_save_numbered(const char *name, unsigned k, char *out, size_t cap) {
     char suffix[12];
@@ -85,15 +97,43 @@ static void on_part(void *arg, const mime_part_t *p) {
     }
 }
 
-static void to_stage(void *arg, const uint8_t *b, size_t n) {
-    save_t *s = arg;
+static void write_piece(save_t *s, const uint8_t *b, size_t n) {
     size_t w = 0;
-    if (s->werr != FS_OK)
-        return;
     s->werr = fs_write(&s->st.f, b, n, &w);
     if (s->werr == FS_OK && w != n)
         s->werr = FS_NOSPC;                 // short: full
     s->written += w;
+}
+
+// The decoders' sink. After a failed write the rest is dropped: the step sees werr.
+static void to_stage(void *arg, const uint8_t *b, size_t n) {
+    save_t *s = arg;
+    while (n && s->werr == FS_OK) {
+        if (!s->gathered && n >= GATHER) {  // a whole piece as it came, not copied
+            write_piece(s, b, GATHER);
+            b += GATHER;
+            n -= GATHER;
+            continue;
+        }
+        size_t k = GATHER - s->gathered;
+        if (k > n)
+            k = n;
+        memcpy(s->block + s->gathered, b, k);
+        s->gathered += k;
+        b += k;
+        n -= k;
+        if (s->gathered == GATHER) {
+            write_piece(s, s->block, GATHER);
+            s->gathered = 0;
+        }
+    }
+}
+
+// The part's end: what is gathered and less than a piece.
+static void write_rest(save_t *s) {
+    if (s->gathered && s->werr == FS_OK)
+        write_piece(s, s->block, s->gathered);
+    s->gathered = 0;
 }
 
 static void end_job(save_t *s, bool ok) {
@@ -160,7 +200,7 @@ static bool choose_target(save_t *s) {
 
 // The part found: check it can be saved, choose the name, open the stage.
 static bool start_copy(save_t *s) {
-    mime_parse_end((mime_parse_t *)s->walker);
+    mime_parse_end((mime_parse_t *)s->block);
     if (files_card_changed(s->card))    // paths opened from here on: the card must be the same
         return fail(s, FILES_CARD_CHANGED);
     if (!s->found) {
@@ -211,7 +251,7 @@ static bool save_step(shell_t *sh, void *arg, bool cancel) {
         if (fs_read(&s->in, s->buf, sizeof(s->buf), &got) != FS_OK)
             return fail(s, "the message can't be read");
         if (got) {
-            mime_parse_feed((mime_parse_t *)s->walker, s->buf, got);
+            mime_parse_feed((mime_parse_t *)s->block, s->buf, got);
             shell_job_ready(sh);            // the next piece: card work
             return true;
         }
@@ -241,6 +281,7 @@ static bool save_step(shell_t *sh, void *arg, bool cancel) {
         mime_qp_end(&s->qp, to_stage, s);
     else if (s->part.cte == MIME_CTE_BASE64)
         mime_b64_end(&s->b64, to_stage, s);
+    write_rest(s);
     if (s->werr != FS_OK)
         return fail_fs(s, "can't write on the card", s->werr);
     if (files_card_changed(s->card))    // (stage_commit checks too; this says why)
@@ -267,7 +308,7 @@ static bool save_step(shell_t *sh, void *arg, bool cancel) {
 bool mail_save_start(shell_t *sh, const fs_cred_t *who, const char *msg_path, const char *part,
                      bool force, const char *dir) {
     // Embeds file handles and their buffers: FS_HEAP_FILES (#1166)
-    save_t *s = heap_zalloc_in(HEAP_MAIL, FS_HEAP_FILES, sizeof(save_t) + mime_parse_size());
+    save_t *s = heap_zalloc_in(HEAP_MAIL, FS_HEAP_FILES, sizeof(save_t) + block_size());
     if (!s) {
         mail_lock_release();
         shell_eprintf(sh, "mail save: out of memory\n");
@@ -285,7 +326,7 @@ bool mail_save_start(shell_t *sh, const fs_cred_t *who, const char *msg_path, co
     s->in_open = true;
     s->in_hold = files_hold();
     s->card = files_card();
-    mime_parse_init((mime_parse_t *)s->walker, on_part, s);
+    mime_parse_init((mime_parse_t *)s->block, on_part, s);
     shell_run_job(sh, save_step, s);
     return true;
 }
