@@ -414,7 +414,8 @@ continues.
 
 - Each file is written to `<name>.part` and renamed at its end, so an interrupted extraction
   leaves no half file under a real name. The end of a file is one change to the card a pass
-  (`extract_stage_t`): its mode, its name. A stop or a failure in between deletes the `.part`.
+  (`extract_stage_t`): its mode, its name. A stop or a failure in between deletes the `.part`,
+  unless the card was changed (the name is another card's then) or the delete fails, which is said.
 - **With `-f`** the new file replaces the old one by one rename (`FS_RENAME_REPLACE`), so the name
   has one or the other whenever the power goes. (Until 2026-12 the old one went aside to
   `<name>.old` first, as `files_install_part()` does for the other commands.)

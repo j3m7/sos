@@ -502,7 +502,7 @@ static void place(shell_t *sh, extract_t *x) {
     // then its name is among the paths created, and nothing needs looking up before writing.
     // Elsewhere the card is asked first, so that an existing file is skipped before its data is
     // written (#681). Either way the rename at the end refuses a name that exists (FS_EXIST)
-    // and the decision is made then (extract_file_end()).
+    // and the decision is made then (EXTRACT_LOOK).
     const fs_cred_t *who = files_cred(sh);
     x->replace = false;
     if (e->dir) {

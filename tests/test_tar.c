@@ -303,6 +303,7 @@ size_t heap_free(void) {
 static char *out;
 static size_t out_len, out_cap;
 static int write_space;         // what shell_write_space() says
+static int appears_at;          // someone else makes /out/d/f before this step (0: never)
 static int cancel_after;        // shell_run_job cancels the job after this many steps (0: never)
 static bool paced;              // shell_write must fit write_space (tf's lines)
 
@@ -512,6 +513,8 @@ void shell_run_job(shell_t *sh, shell_job_fn step, void *arg) {
             fs_mem_card_change(true);       // the mount forgets every directory open before
         }
         steps++;
+        if (steps == appears_at)
+            CHECK_EQ(fs_mem_put("/out/d/f", "theirs\n", 7), FS_OK);
         if (heap_more_at && steps == heap_more_at)
             heap_free_now = heap_more;
         if (!said_at && out && strstr(out, "too many names"))
@@ -2416,6 +2419,11 @@ TEST(xf_at_most_32_directories_deep) {
 enum { OVER_OLD, TWICE, NEW, END_CASES };
 static const char end_old[] = "the old one, longer\n", end_new[] = "new\n";
 static const char end_last[] = "last one\n";
+#ifdef SOS_EXT4_TWIN_TEST                   // each run formats a card: the first case is enough where
+#define END_MOST 1                          // the layer above decides
+#else
+#define END_MOST END_CASES
+#endif
 
 static void end_setup(int which) {
     static uint8_t a[32 << 10];
@@ -2464,19 +2472,61 @@ TEST(xf_stopped_at_any_piece_leaves_a_whole_file) {
     }
 }
 
+// The card pulled and put back between any two pieces: the run stops, the file is whole. A .part may
+// stay then, since the name may be another card's.
+TEST(xf_a_card_change_at_any_piece_leaves_a_whole_file) {
+    for (int which = 0; which < END_MOST; which++) {
+        unsigned seen = 0;
+        int k = 1;
+        do {
+            end_setup(which);
+            swap_after = k;
+            end_run(which);
+            swap_after = 0;
+            CHECK(end_whole(which, &seen));
+            CHECK(!swapped || strstr(out, "stopped: "));
+            check_released();
+        } while (swapped && ++k < 100);
+        CHECK(k > 6 && k < 100);
+    }
+}
+
+// Someone else makes the file while the run writes its own, in a directory the run made, so that
+// nothing was asked before: theirs stays without -f, and is replaced with it.
+TEST(xf_a_file_that_appears_meanwhile) {
+    for (int force = 0; force < 2; force++) {
+        unsigned kept = 0, replaced = 0;
+        for (int k = 3; k < 12; k++) {
+            end_setup(NEW);
+            appears_at = k;
+            run(force ? "tar xf /a.tar -C /out -f" : "tar xf /a.tar -C /out");
+            appears_at = 0;
+            bool theirs = card_text("/out/d/f", "theirs\n");
+            CHECK(theirs || card_text("/out/d/f", end_new));
+            if (strstr(out, "exists (-f replaces it)")) {
+                CHECK(!force && theirs);
+                kept++;
+            } else if (!theirs) {
+                replaced++;
+            }
+            CHECK(!card_has_part());
+            check_released();
+        }
+        CHECK(force ? replaced > 0 : kept > 0);
+    }
+}
+
 // Each call to the card failing once, and failing from then on.
 TEST(xf_a_failure_at_any_piece_leaves_a_whole_file) {
     static const fs_mem_op_t ops[] = {FS_MEM_OPEN, FS_MEM_WRITE, FS_MEM_CLOSE, FS_MEM_STAT,
                                       FS_MEM_MKDIR, FS_MEM_KEY_OF, FS_MEM_SET_MODE, FS_MEM_RENAME,
                                       FS_MEM_REMOVE};
-#ifdef SOS_EXT4_TWIN_TEST                   // each run formats a card: one case is enough here
+#ifdef SOS_EXT4_TWIN_TEST
     static const fs_err_t errs[] = {FS_NOMEM};
-    const int cases = OVER_OLD + 1;
 #else
     static const fs_err_t errs[] = {FS_NOMEM, FS_IO, FS_NOSPC, FS_BUSY};
-    const int cases = END_CASES;
 #endif
-    for (int which = 0; which < cases; which++) {
+    for (int which = 0; which < END_MOST; which++) {
         for (size_t o = 0; o < sizeof(ops) / sizeof(ops[0]); o++) {
             for (size_t e = 0; e < 2 * sizeof(errs) / sizeof(errs[0]); e++) {
                 bool from = e % 2;
@@ -3172,6 +3222,8 @@ TEST_MAIN(
     RUN(xf_takes_deep_names_a_directory_at_a_time);
     RUN(xf_at_most_32_directories_deep);
     RUN(xf_stopped_at_any_piece_leaves_a_whole_file);
+    RUN(xf_a_card_change_at_any_piece_leaves_a_whole_file);
+    RUN(xf_a_file_that_appears_meanwhile);
     RUN(xf_a_failure_at_any_piece_leaves_a_whole_file);
 #ifdef SOS_EXT4_TWIN_TEST
     RUN(xf_a_power_cut_at_any_write_leaves_a_whole_file);

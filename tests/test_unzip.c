@@ -829,6 +829,42 @@ TEST(deep_names_a_directory_at_a_time) {
     CHECK(text("/out/after", "after"));
 }
 
+// Over a file that is there, with -o: a stop between any two pieces of work, and each change to the
+// card failing, leave the old file or the new one, and no .part.
+TEST(a_stop_or_a_failure_while_replacing) {
+    zspec_t s[] = {{.name = "f", .data = "new"}};
+    make(s, 1);
+    static const fs_mem_op_t ops[] = {FS_MEM_CLOSE, FS_MEM_SET_MODE, FS_MEM_RENAME};
+    unsigned was_old = 0, was_new = 0;
+    for (int k = 1, last = 0; k < 40 && !last; k++) {
+        setup();
+        store();
+        CHECK_EQ(fs_mem_put("/out/f", "older", 5), FS_OK);
+        tick = 20000;
+        cancel_after = k;
+        run("unzip -o /a.zip -d /out");
+        cancel_after = 0;
+        last = !strstr(out, "Ctrl-C");
+        CHECK(released());
+        CHECK(text("/out/f", "older") || text("/out/f", "new"));
+        text("/out/f", "new") ? was_new++ : was_old++;
+        CHECK(!has("/out/f.part"));
+        CHECK(k < 39);
+    }
+    CHECK(was_old > 3 && was_new > 0);
+    for (size_t o = 0; o < sizeof(ops) / sizeof(ops[0]); o++) {
+        setup();
+        store();
+        CHECK_EQ(fs_mem_put("/out/f", "older", 5), FS_OK);
+        fs_mem_fail_from(ops[o], 1, FS_NOMEM);
+        run("unzip -o /a.zip -d /out");
+        fs_mem_fail(ops[o], 0, FS_OK);
+        CHECK(released());
+        CHECK(text("/out/f", ops[o] == FS_MEM_SET_MODE ? "new" : "older"));
+        CHECK(!has("/out/f.part"));
+    }
+}
+
 // The rule of 'tar x' for a path too deep, in the listing as well.
 TEST(too_deep_is_skipped) {
     char name[140] = "";
@@ -915,6 +951,7 @@ TEST_MAIN(
     RUN(a_stop_or_a_read_error_anywhere);
     RUN(the_archive_itself_is_never_written);
     RUN(deep_names_a_directory_at_a_time);
+    RUN(a_stop_or_a_failure_while_replacing);
     RUN(too_deep_is_skipped);
     fs_mem_reset();
 )
