@@ -191,8 +191,16 @@ it and PC Maildir readers don't list it as a folder. `_state` can't be an accoun
   `cur/` up to the first name of SOS's, an entry a step. An old state or an old name fails the
   folder before its directories are made, `tmp/` is emptied or the server is asked to open it;
   it is never started again as a broken state is. A `:2,` name there is a first sync cut before
-  its first save, and goes on. `mail list`, the reader, `change.c` and `sos.mail` refuse such a
-  folder with the same words (`MAIL_OLD_STATE`), not with "sync it again".
+  its first save, and goes on. For a folder whose state is old, `mail list`, `change.c` and
+  `sos.mail` refuse with the same words (`MAIL_OLD_STATE`), not with "sync it again", and the
+  reader with a shorter line of its own. A folder with old files and no state is, to them, a
+  folder that hasn't been synced, and they say so: they look at no directory, and the `mail
+  sync` they name is what refuses it. A folder the sync refuses ends that `mail sync`, as any
+  failed folder does: the folders after it aren't tried.
+- **The look at `cur/` has no limit of its own.** It reads an entry a step until the first name
+  of SOS's, and looks at neither the sync's time limit nor its stop flag: with very many files
+  of other programs in a `cur/` that has no state, a scheduled sync runs past its limit by that
+  walk. A Ctrl-C ends it at once all the same (the job's end shuts the directory).
 - **A state of any other form** (a file that begins `SOSMST` and is neither `SOSMST2` nor
   `SOSMST1`: a later SOS's, most likely) is refused the same way, at the account and at the
   folder, with words that name nothing to remove (`MAIL_OTHER_STATE`): starting such a folder
