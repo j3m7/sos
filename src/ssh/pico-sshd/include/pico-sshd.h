@@ -36,7 +36,7 @@
    - A login is decided where the signature has been verified: auth_verified_cb can refuse it
      and names the user, kept in ssh_session_t.auth_user beside auth_key.
    - sftp_step_cb tells the application which session an SFTP step serves (wolfSSH's file calls
-     carry none).
+     carry none); sftp_admit_cb can refuse a session SFTP at its request.
    - Limits on connections that don't log in: a shorter grace time when every slot is in use,
      and a per-address penalty. */
 
@@ -175,6 +175,7 @@ typedef struct ssh_session_t {
 	bool output_stalled;               /* client stopped reading: writes drop until rb_out drains */
 	volatile bool output_taken;        /* (irq) the client acknowledged output since the last look
 	                                      (the sent callback; CS_CLOSING's drain limit, #902) */
+	bool sftp_refused;                 /* logged in, and sftp_admit_cb refused it SFTP */
 	volatile bool exit_sent;           /* CS_CLOSING: exit status and channel close sent (the
 	                                      slot may then be reclaimed by a new connection) */
 	ip_addr_t remote_ip;               /* client address (kept: `client` may be gone at close) */
@@ -271,6 +272,9 @@ struct ssh_server_t {
 	   before it, and with NULL after it. wolfSSH's file calls carry no session, so this is how
 	   the application knows whose they are. Optional. */
 	void (*sftp_step_cb)(void *ctx, ssh_session_t *ss);
+	/* May this logged-in session be an SFTP one? Asked at its request for the subsystem,
+	   which fails if not. NULL: yes. */
+	bool (*sftp_admit_cb)(void *ctx, ssh_session_t *ss);
 	void (*log_cb)(int priority, const char *format, ...)
 		__attribute__((format(printf, 2, 3)));
 	/* Call back to determine if incoming connection should be allowed */

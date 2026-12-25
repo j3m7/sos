@@ -139,6 +139,11 @@ void fake_core1_request(uint8_t type) {
     script_req.place = byte() < 128 ? 0 : (uint64_t)word() << 32 | word();
     script_req.run = byte() & 1;
     text((char *)script_job.data, SCRIPT_REQ_DATA);
+    if (type == LR_FILES) {
+        script_req.call.number = byte() % 24;
+        for (int i = 0; i < 4; i++)
+            script_req.call.arg[i] = length();
+    }
     script_req.seq++;
 }
 

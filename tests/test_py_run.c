@@ -512,7 +512,7 @@ TEST(known_upstream) {
 // §6's list, from inside a script.
 TEST(raw_memory_is_out_of_reach) {
     static const char *const absent[] = {"uctypes", "machine", "marshal", "_thread", "asyncio",
-                                         "os", "select"};
+                                         "select"};
     for (size_t i = 0; i < sizeof(absent) / sizeof(absent[0]); i++) {
         char src[64];
         snprintf(src, sizeof(src), "import %s", absent[i]);

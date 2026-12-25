@@ -1340,9 +1340,19 @@ add_test(NAME http_msg COMMAND test_http_msg)
 # http_read()'s progress floor, over a fake connection.
 add_executable(test_http_floor test_http_floor.c ${SOS_ROOT}/src/net/http.c
     ${SOS_ROOT}/src/net/http_msg.c ${SOS_ROOT}/src/shell/termtext.c
-    ${SOS_ROOT}/src/core/loopwake.c ${SOS_ROOT}/src/core/heaptag.c)
+    ${SOS_ROOT}/src/core/loopwake.c ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/src/files/gz.c)
 target_include_directories(test_http_floor PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs/nts ${SOS_ROOT}/src)
+target_link_libraries(test_http_floor PRIVATE zlib_host)    # http.c's decoder (defined below)
 add_test(NAME http_floor COMMAND test_http_floor)
+# A gzip answer through http_read() (docs/design/http-gzip.md), over a fake connection.
+add_executable(test_http_gzip test_http_gzip.c ${SOS_ROOT}/src/net/http.c
+    ${SOS_ROOT}/src/net/http_msg.c ${SOS_ROOT}/src/shell/termtext.c
+    ${SOS_ROOT}/src/core/loopwake.c ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/src/files/gz.c
+    ${SOS_ROOT}/src/files/gzw.c)
+target_include_directories(test_http_gzip PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs/nts ${SOS_ROOT}/src)
+target_compile_options(test_http_gzip PRIVATE -O2)  # a hundred answers a byte at a time, the sanitizers on
+target_link_libraries(test_http_gzip PRIVATE zlib_host)
+add_test(NAME http_gzip COMMAND test_http_gzip)
 
 # src/httpd: the web server's request head and the path it names (docs/design/httpd.md §4).
 add_executable(test_http_req test_http_req.c ${SOS_ROOT}/src/httpd/http_req.c)
@@ -1966,15 +1976,20 @@ if (SOS_FUZZ)
     target_compile_options(micropython_host PRIVATE -fsanitize=fuzzer-no-link -O1)
     set_property(SOURCE ${SOS_ROOT}/lib/micropython/shared/runtime/gchelper_generic.c APPEND PROPERTY COMPILE_OPTIONS -O0)
 endif()
+# What stands in for src/python's files that need SOS, where a test isn't about them.
+set(PY_NO_SOS ${CMAKE_CURRENT_SOURCE_DIR}/py_no_sos.c)
+set(PY_NO_FILES ${CMAKE_CURRENT_SOURCE_DIR}/py_no_files.c)
+set(PY_NO_IO ${CMAKE_CURRENT_SOURCE_DIR}/py_no_io.c)
+set(PY_NONE ${PY_NO_SOS} ${PY_NO_FILES} ${PY_NO_IO})
 add_executable(test_py_run test_py_run.c)
-sos_add_python_sos(test_py_run micropython_host ${CMAKE_CURRENT_SOURCE_DIR}/py_no_sos.c)
+sos_add_python_sos(test_py_run micropython_host ${PY_NONE})
 target_include_directories(test_py_run PRIVATE ${SOS_ROOT}/src)
 find_package(Threads REQUIRED)
 target_link_libraries(test_py_run PRIVATE micropython_host m Threads::Threads)
 add_test(NAME py_run COMMAND test_py_run)
 # src/python/py_core1.c over it: a script as a task on core 1. (The sanitizers' frames are larger.)
 add_executable(test_py_core1 test_py_core1.c ${SOS_ROOT}/src/python/py_core1.c)
-sos_add_python_sos(test_py_core1 micropython_host ${CMAKE_CURRENT_SOURCE_DIR}/py_no_sos.c)
+sos_add_python_sos(test_py_core1 micropython_host ${PY_NONE})
 target_include_directories(test_py_core1 PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/lua_core1/include ${SOS_ROOT}/src)
 target_compile_definitions(test_py_core1 PRIVATE PY_STACK=524288)
 target_link_libraries(test_py_core1 PRIVATE micropython_host m Threads::Threads)
@@ -1983,9 +1998,23 @@ add_test(NAME py_core1 COMMAND test_py_core1)
 add_executable(test_py_sos test_py_sos.c ${SOS_ROOT}/src/script/script_info.c ${SOS_ROOT}/src/script/script_codec.c
     ${SOS_ROOT}/src/net/http_msg.c)
 target_include_directories(test_py_sos PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/lua_core1/include ${SOS_ROOT}/src)
-sos_add_python_sos(test_py_sos micropython_host)
+sos_add_python_sos(test_py_sos micropython_host ${SOS_ROOT}/src/python/py_sos.c
+    ${PY_NO_FILES} ${PY_NO_IO})
 target_link_libraries(test_py_sos PRIVATE micropython_host m Threads::Threads)
 add_test(NAME py_sos COMMAND test_py_sos)
+# src/python/py_files.c, open() and `os`, over the calls core 0 serves and a card in memory.
+add_executable(test_py_files test_py_files.c ${SOS_ROOT}/src/script/script_files.c ${SOS_ROOT}/src/files/openfiles.c
+    ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/core/heaptag.c ${FS_MEM_SRC})
+target_include_directories(test_py_files PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/lua_core1/include ${SOS_ROOT}/src)
+sos_add_python_sos(test_py_files micropython_host ${SOS_ROOT}/src/python/py_files.c ${PY_NO_SOS} ${PY_NO_IO})
+target_link_libraries(test_py_files PRIVATE micropython_host m Threads::Threads)
+add_test(NAME py_files COMMAND test_py_files)
+# src/python/py_io.c, input(), the standard streams and `time`, with stand-ins for core 0 and the clock.
+add_executable(test_py_io test_py_io.c ${SOS_ROOT}/src/time/tzrule.c ${SOS_ROOT}/src/time/timeconv.c)
+target_include_directories(test_py_io PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/lua_core1/include ${SOS_ROOT}/src)
+sos_add_python_sos(test_py_io micropython_host ${SOS_ROOT}/src/python/py_io.c ${PY_NO_SOS} ${PY_NO_FILES})
+target_link_libraries(test_py_io PRIVATE micropython_host m Threads::Threads)
+add_test(NAME py_io COMMAND test_py_io)
 endif()
 
 # src/lua/lua_complete.c: Tab at the Lua prompt, with a real Lua state. LUA_ROOT: as for the
@@ -2962,6 +2991,7 @@ if (TARGET lua_host)                                # sos.json.decode: what HTTP
     if (TARGET wolfcrypt_host)
         # Core 0's side of a script, against a core 1 that writes anything (tests/lua_service).
         set(LUA_SERVICE_SRC ${SOS_ROOT}/src/script/script_host.c ${SOS_ROOT}/src/script/script_held.c
+            ${SOS_ROOT}/src/script/script_files.c ${SOS_ROOT}/src/files/openfiles.c
             ${SOS_ROOT}/src/script/script_hash.c ${SOS_ROOT}/src/script/script_http_ask.c ${SOS_ROOT}/src/lua/lua_mem.c ${SOS_ROOT}/src/script/script_mem.c
             ${SOS_ROOT}/src/lua/lua_lang.c ${SOS_ROOT}/src/script/script_opts.c ${SOS_ROOT}/src/script/script_rights.c
             ${SOS_ROOT}/src/script/script_mail_ask.c
@@ -2988,7 +3018,7 @@ if (TARGET micropython_host)                        # any script: compiler, inte
     sos_fuzz_use(python LINK micropython_host m Threads::Threads)
     foreach(t replay_python fuzz_python)
         if (TARGET ${t})
-            sos_add_python_sos(${t} micropython_host ${CMAKE_CURRENT_SOURCE_DIR}/py_no_sos.c)
+            sos_add_python_sos(${t} micropython_host ${PY_NONE})
         endif()
     endforeach()
 endif()
@@ -3115,6 +3145,16 @@ if (TARGET wolfcrypt_host)
         ${CMAKE_CURRENT_SOURCE_DIR} ${SOS_ROOT}/src)
     target_link_libraries(test_sshd_keydel PRIVATE wolfcrypt_host)
     add_test(NAME sshd_keydel COMMAND test_sshd_keydel)
+    # The Plus 2 W's six sessions: places for shells and for SFTP (ssh/ssh_limits.h).
+    add_executable(test_sshd_places test_sshd_places.c ${SOS_ROOT}/src/core/config.c
+        ${SOS_ROOT}/src/core/pins.c ${SOS_ROOT}/src/ssh/detach.c ${SOS_ROOT}/src/ssh/ssh_login.c
+        ${SOS_ROOT}/src/core/loopwake.c ${SOS_ROOT}/src/ssh/pico-sshd/ringbuffer.c)
+    target_include_directories(test_sshd_places BEFORE PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs/sshd
+        ${SOS_ROOT}/src/ssh/pico-sshd/include ${CMAKE_CURRENT_SOURCE_DIR}/fuzz
+        ${CMAKE_CURRENT_SOURCE_DIR} ${SOS_ROOT}/src)
+    target_link_libraries(test_sshd_places PRIVATE wolfcrypt_host)
+    set_target_properties(test_sshd_places PROPERTIES SOS_BOARD_PLUS2 ON)
+    add_test(NAME sshd_places COMMAND test_sshd_places)
     # Who may attach to, list and see the command of a detached shell or another session: the
     # same user with the same key (docs/design/users.md §5.4), over the same stand-ins.
     add_executable(test_sshd_attach test_sshd_attach.c ${SOS_ROOT}/src/core/config.c

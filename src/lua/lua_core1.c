@@ -703,6 +703,10 @@ static void push_stats(lua_State *L, const script_http_stats_t *s) {
     set_int(L, "redirects", s->redirects);
     set_int(L, "headers_ms", s->headers_ms);
     set_int(L, "elapsed_ms", s->elapsed_ms);
+    if (s->decoded) {
+        lua_pushboolean(L, 1);
+        lua_setfield(L, -2, "decoded");
+    }
     if (!s->tls)
         return;
     lua_createtable(L, 0, 6);
@@ -828,6 +832,11 @@ static int http_request(lua_State *L, int t, const char *file) {
     lua_Integer max_body = opt_integer(L, t, "max_body", -1, 0, 0x7fffffff);
     // Off unless asked: GET and HEAD only, without a body or headers (http_start() refuses).
     lua_Integer redirects = opt_integer(L, t, "redirects", 0, 0, HTTP_REDIRECTS_MAX);
+    // The answer may come compressed (http_opts_t.gzip): the body is the data either way.
+    if (opt_get(L, t, "gzip") != LUA_TNIL && !lua_isboolean(L, -1))
+        return luaL_error(L, "'gzip' must be true or false");
+    bool gzip = lua_toboolean(L, -1);
+    lua_pop(L, 1);
 
     http_opts_t o = {
         .method = method,
@@ -838,6 +847,7 @@ static int http_request(lua_State *L, int t, const char *file) {
         .body_len = body_len,
         .timeout_ms = (uint32_t)timeout,
         .max_redirects = (uint8_t)redirects,
+        .gzip = gzip,
     };
     script_http_answer_t a;
     switch (script_http_start(&o, &a)) {

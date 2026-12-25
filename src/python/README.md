@@ -8,9 +8,11 @@ image built with `SOS_FEATURE_PYTHON` has it, for the Plus 2 W; no preset sets t
 |---|---|
 | `py_run.c`, `.h` | One script from text to result: the heap, the stack's limit, both stages of a stop, the report of an error. It knows nothing of core 1 or the shell; what serves a script comes in as functions |
 | `py_core1.c` | The task on core 1: `py_run()` over `script/script_core1.h`'s services, the script's file and its modules', the error text it leaves |
+| `py_files.c`, `.h` | `open()` and `os`, over the calls of `files/openfiles.h`: buffers, and the files a script never closed |
+| `py_io.c` | `input()`, `sys.stdin`, `sys.stdout`, `sys.stderr`, and `time` |
 | `py_sos.c` | `import sos`: what Lua has under `sos`, over the same services (design §7 says which part) |
 | `py_lang.c`, `.h` | Python as core 0 sees it (`script/script_lang.h`), and the `python` command |
 | `mpconfigport.h` | MicroPython's configuration, with what a script must not reach switched off (design §6) |
 | `mphalport.h` | What MicroPython asks of its port |
 
-`cmake/micropython.cmake` builds it; `tests/test_py_run.c`, `tests/test_py_core1.c` and `tests/test_py_sos.c` test it.
+`cmake/micropython.cmake` builds it; `tests/test_py_*.c` test it, each file with stand-ins (`tests/py_no_*.c`) for the others.

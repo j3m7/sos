@@ -22,7 +22,7 @@ Releases are listed on the [releases page](https://github.com/j3m7/sos/releases)
 
 ## What it does
 
-- **SSH shell:** up to 3 sessions at once, public-key login (Ed25519 or ECDSA P-256 keys), and
+- **SSH shell:** up to 3 sessions at once (on a Pico Plus 2 W 4, and 2 for SFTP), public-key login (Ed25519 or ECDSA P-256 keys), and
   SFTP and `scp` on the same port. The shell has:
   - line editing, history and Ctrl-R search, and tab completion;
   - pipes and `>` redirection, and a pager (`more`), an editor (`edit`) and `watch` that work
@@ -151,7 +151,7 @@ Releases are listed on the [releases page](https://github.com/j3m7/sos/releases)
     (certificate URLs are often plain HTTP);
   - a graphical interface;
   - running Linux or POSIX software;
-  - serving more than a few users: 3 SSH sessions at once, and 8 users in all.
+  - serving more than a few users: 3 SSH sessions at once (6 on a Pico Plus 2 W), and 8 users in all.
 
 ## Hardware
 

@@ -99,6 +99,13 @@ script_result_t script_list(const char *path, uint64_t *place, uint32_t *id, con
 // A list left before its end: core 0 lets go of its directory.
 void script_list_close(const char *path);
 
+// A call on the files the script keeps open (files/openfiles_abi.h: SOS_CALL_*): `data` is its path, made
+// absolute by script_path_to(), or its bytes, SCRIPT_REQ_DATA at most. *value: its answer, with any data at
+// *got; SCRIPT_FAILED: which error (SOS_E*). A write or a read that was cut gives what was moved. What is
+// open at the script's end is closed by core 0, a failure of which is the script's.
+script_result_t script_call(const script_call_t *call, const void *data, size_t len, int32_t *value,
+                            const uint8_t **got, uint32_t *got_len);
+
 // --- web requests ---------------------------------------------------------------------------------------
 //
 // One at a time: start, take the answer, then its body in pieces or into a file, up to its end. A request

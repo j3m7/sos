@@ -21,7 +21,7 @@ static script_http_ask_t *copy(const uint8_t *data, size_t len) {
 static const char *const two[] = {"A: 1", "B: 2", NULL};
 static const http_opts_t full = {
     .method = "PUT", .url = "https://example.com/x", .content_type = "text/plain", .headers = two,
-    .body = "hello", .body_len = 5, .timeout_ms = 1234, .max_redirects = 3,
+    .body = "hello", .body_len = 5, .timeout_ms = 1234, .max_redirects = 3, .gzip = true,
 };
 
 TEST(a_request_comes_out_as_it_went_in) {
@@ -41,6 +41,7 @@ TEST(a_request_comes_out_as_it_went_in) {
     CHECK_EQ(o.body_len, 5);
     CHECK_EQ(o.timeout_ms, 1234);
     CHECK_EQ(o.max_redirects, 3);
+    CHECK(o.gzip);
     CHECK(!o.allow_plain && !o.allow_downgrade);
     free(a);
 }

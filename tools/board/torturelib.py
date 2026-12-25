@@ -133,6 +133,9 @@ JOBS_RE = re.compile(r"this shell has (\d+) background jobs already|"
 FILTERS_RE = re.compile(r": (\d+) filters in a line at most")
 ALL_IN_USE_RE = re.compile(r"all (\d+) SSH sessions are in use")
 KEPT_FOR_ROOT = "the last session is kept for root"
+# A login that went through and found no place for a shell, or for SFTP, where each has its own.
+NO_PLACE_RE = re.compile(r"no session for you now: [^\r\n]*|subsystem request failed[^\r\n]*")
+SHELL_KEPT_FOR_ROOT = "the last shell session is kept for root"
 PENALTY_RE = re.compile(r"too many connections from \S+ without a login", re.I)
 
 

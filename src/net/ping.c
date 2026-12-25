@@ -28,11 +28,12 @@
 #include "net/fw_in.h"
 #include "net/ping_msg.h"
 #include "net/wifi.h"
+#include "ssh/ssh_limits.h"
 #include "time/time_cmd.h"
 
-#define PING_MAX_RUNS   5           // a shell each (the console and 3 SSH sessions) and a Lua
-                                    // script. lwipopts.h has MEMP_NUM_RAW_PCB 5 raw PCBs for
-                                    // them, and nothing else uses raw PCBs
+// A shell each (the console and the SSH shells) and a Lua script. lwipopts.h has as many raw PCBs
+// (MEMP_NUM_RAW_PCB) for them, and nothing else uses raw PCBs.
+#define PING_MAX_RUNS   (2 + SOS_SSH_MAX_SHELLS)
 #define INTERVAL_US     1000000     // between requests, and so how long a reply is waited for
 #define DNS_TIMEOUT_US  20000000    // lwIP's own retries give up sooner; this is a backstop
 

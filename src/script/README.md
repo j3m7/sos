@@ -17,6 +17,7 @@ script runs, and every request are the same code for all.
 | `script_info.c` | the records a table crosses in (`sos.mem` and others): the writer |
 | `script_screen.h` | what crosses for a script's full screen |
 | `script_rights.c` | who may start, stop and see a script, and the uid it runs as |
+| `script_files.c` | the files a script opens itself and keeps open (`LR_FILES`), over `files/openfiles.c`; closed one a pass after its end |
 | `script_held.c` | the file or directory core 0 keeps open between a script's requests |
 | `script_opts.c` | the options before a script (`-p`, `-s`, `-m <size>`; cron's too), and its arguments packed |
 | `script_hash.c` | hashes and HMAC on core 0, in steps |
