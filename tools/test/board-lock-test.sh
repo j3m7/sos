@@ -28,6 +28,23 @@ expect() {
     fi
 }
 
+# ended <pid>...: waits up to 30 s for each process to end, so that the `wait` after it can't
+# hang on one that never will (a waiter for a slot that an earlier failure left held). One still
+# there is a failure, and is stopped.
+ended() {
+    local p _
+    for p; do
+        for _ in $(seq 1 600); do
+            kill -0 "$p" 2>/dev/null || break
+            sleep 0.05
+        done
+        if kill -0 "$p" 2>/dev/null; then
+            fail "process $p never ended: $(ps -o args= -p "$p" | cut -c1-120)"
+            kill -9 "$p" 2>/dev/null
+        fi
+    done
+}
+
 # until_holder <name>: waits up to 30 s for <name> to hold the slot (generous: ctest -j loads
 # the machine).
 until_holder() {
@@ -108,11 +125,40 @@ grep -qE '^B .* released ' < <("$lock" history | tail -1) || fail "run's release
 pid=$!
 until_holder H
 kill -HUP "$pid"
+ended "$pid"
 wait "$pid"
 status=$?
 [[ $status -eq 130 ]] || fail "run after HUP: status $status (want 130)"
 expect 0 "dev-1: free" "HUP during run releases the slot" -- status
 grep -qE '^H .* signal ' < <("$lock" history | tail -1) || fail "a signal's release is logged as signal"
+# ... and so does one that comes between the slot's writing and the command's start. lock.sh
+# lets go of its file lock there (flock -u): this stand-in flock sends the HUP then.
+mkdir "$tmp/hup"
+# shellcheck disable=SC2016     # the stand-in's own $1, $PPID and $@
+printf '#!/usr/bin/env bash\n[[ $1 == -u ]] && kill -HUP "$PPID"\nexec "%s" "$@"\n' "$(type -P flock)" \
+    > "$tmp/hup/flock"
+chmod +x "$tmp/hup/flock"
+PATH="$tmp/hup:$PATH" "$lock" run --who H2 --expect 5 --note t -- touch "$tmp/h2-ran" >/dev/null 2>&1
+status=$?
+[[ $status -eq 130 ]] || fail "run after a HUP before its command: status $status (want 130)"
+[[ ! -e $tmp/h2-ran ]] || fail "run after a HUP before its command: the command ran"
+expect 0 "dev-1: free" "a HUP before run's command releases the slot" -- status
+grep -qE '^H2 .* signal ' < <("$lock" history | tail -1) || fail "that release is logged as signal"
+"$lock" release --who H2 --force >/dev/null 2>&1         # for the tests below, had it failed
+# ... and one that comes after the command, before run's own release: the stand-in sends it at
+# the second taking of the file lock (the first is the script's start), once.
+mkdir "$tmp/hup2"
+# shellcheck disable=SC2016     # the stand-in's own $1, $PPID and $@
+printf '#!/usr/bin/env bash\nif [[ $1 != -u ]]; then\n    echo >> "%s"\n    [[ $(wc -l < "%s") -eq 2 ]] && kill -HUP "$PPID"\nfi\nexec "%s" "$@"\n' \
+    "$tmp/hup2/calls" "$tmp/hup2/calls" "$(type -P flock)" > "$tmp/hup2/flock"
+chmod +x "$tmp/hup2/flock"
+PATH="$tmp/hup2:$PATH" "$lock" run --who H3 --expect 5 --note t -- touch "$tmp/h3-ran" >/dev/null 2>&1
+status=$?
+[[ $status -eq 130 ]] || fail "run after a HUP after its command: status $status (want 130)"
+[[ -e $tmp/h3-ran ]] || fail "run after a HUP after its command: the command didn't run"
+expect 0 "dev-1: free" "a HUP after run's command releases the slot" -- status
+grep -qE '^H3 .* signal ' < <("$lock" history | tail -1) || fail "that release is logged as signal too"
+"$lock" release --who H3 --force >/dev/null 2>&1
 expect 0 "recent:" "status lists recent releases" -- status
 [[ $("$lock" history -n 2 | wc -l) -eq 3 ]] || fail "history -n 2: a header and two lines"
 
@@ -144,6 +190,7 @@ until_holder W1
 expect 3 "1. W2" "W2 is still waiting" -- status
 "$lock" release --who W1 >/dev/null
 until_holder W2
+ended "$w1" "$w2"
 wait "$w1" "$w2"
 "$lock" release --who W2 >/dev/null
 
@@ -159,6 +206,7 @@ expect 3 "held by A" "--force doesn't take a held slot" -- take --who C --expect
 expect 0 "held by C" "--force takes a free slot ahead of the queue" -- take --who C --expect 5 --note t --force
 "$lock" release --who C >/dev/null
 until_holder W3
+ended "$w3"
 wait "$w3"
 "$lock" release --who W3 >/dev/null
 
@@ -177,6 +225,7 @@ intw=$!
 until_queued 1
 t0=$(date +%s)
 kill -TERM "$intw"
+ended "$intw"
 wait "$intw" 2>/dev/null
 intrc=$?
 # Well under its 30 s poll, with room for a loaded machine.
@@ -193,6 +242,7 @@ qpid=$!
 until_queued 1
 "$lock" release --who B >/dev/null
 "$lock" take --who Q --expect 10 --note t --force >/dev/null || fail "Q --force on the free slot"
+ended "$qpid"
 wait "$qpid"
 qstatus=$?
 [[ $qstatus -eq 5 ]] || fail "the queued Q: status $qstatus (want 5)"
@@ -230,6 +280,8 @@ expect 3 "free: take it" "extend on a free slot" -- extend --who E --expect 5
 for who in X Y Z; do
     ( "$lock" take --who "$who" --expect 5 --note t >/dev/null 2>&1; echo $? >"$tmp/$who" ) &
 done
+# shellcheck disable=SC2046     # the takers' process ids, one word each
+ended $(jobs -p)
 wait
 won=$(grep -lx 0 "$tmp"/X "$tmp"/Y "$tmp"/Z | wc -l)
 [[ $won -eq 1 ]] || fail "$won of 3 simultaneous takers got the slot"
