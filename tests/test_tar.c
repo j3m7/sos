@@ -1836,6 +1836,58 @@ TEST(xf_stops_at_a_decode_error_inside_a_file) {
     check_released();
 }
 
+// A file whose last bytes have come is written and put in place without waiting for what
+// follows it: here the pipe fails right behind its data (a gzip of stored blocks, so the cut
+// is at a known place).
+TEST(x_from_a_pipe_does_not_wait_past_a_files_end) {
+    static uint8_t data[5000], gz[32 << 10];
+    setup();
+    card_mk("/w", true, "", 0);
+    for (size_t i = 0; i < sizeof(data); i++)
+        data[i] = (uint8_t)(i * 7 + i / 251);
+    CHECK(card_mk("/w/a.bin", false, data, sizeof(data)));
+    run("tar cf /p.tar w");
+    size_t n;
+    const uint8_t *tar = card_data("/p.tar", &n);
+    size_t gn = tar ? gzip_stored(tar, n, gz, sizeof(gz)) : 0;
+    CHECK(gn > n);
+    // The gzip header, the stored block's five bytes, w/'s header, a.bin's header, its data.
+    in_len = 10 + 5 + 512 + 512 + sizeof(data);
+    memcpy(in_data, gz, in_len);
+    in_pos = 0;
+    in_piped = true;
+    in_fails = true;
+    in_gap = false;
+    card_mk("/out", true, "", 0);
+    run("tar x -C /out");
+    in_piped = in_fails = false;
+    CHECK_HAS("input failed");
+    CHECK(card_holds("/out/w/a.bin", data, sizeof(data)));
+    CHECK(!card_has_part());
+    check_released();
+}
+
+// The last write of a gzipped archive, what was left of the encoder's output, fails: no
+// archive, no .part.
+TEST(czf_whose_last_write_fails_makes_no_archive) {
+    static uint8_t data[30000];
+    setup();
+    card_mk("/w", true, "", 0);
+    for (size_t i = 0; i < sizeof(data); i++)
+        data[i] = (uint8_t)(i % 97 < 40 ? 'a' : i * 7 + i / 251 + (i >> 11) * (i % 13));
+    CHECK(card_mk("/w/a.bin", false, data, sizeof(data)));
+    run("tar czf /a.tgz w");
+    size_t len;
+    CHECK(card_data("/a.tgz", &len) && len > 4096 && len % 4096);
+    fs_mem_fail(FS_MEM_WRITE, (unsigned)((len + 4095) / 4096), FS_IO);
+    run("tar czf /b.tgz w");
+    fs_mem_fail(FS_MEM_WRITE, 0, FS_OK);
+    CHECK_HAS("b.tgz not made");
+    CHECK(!card_has("/b.tgz"));
+    CHECK(!card_has_part());
+    check_released();
+}
+
 TEST(xf_checks_the_gzip_trailer_after_the_end_marker) {
     setup();
     card_mk("/d", true, "", 0);
@@ -4376,6 +4428,8 @@ TEST_MAIN(
     RUN(cf_refuses_an_archive_with_no_room_for_its_temporary);
     RUN(xf_dates_a_file_synced_just_before_its_close);
     RUN(xf_stops_at_a_decode_error_inside_a_file);
+    RUN(x_from_a_pipe_does_not_wait_past_a_files_end);
+    RUN(czf_whose_last_write_fails_makes_no_archive);
     RUN(xf_checks_the_gzip_trailer_after_the_end_marker);
     RUN(xf_looks_names_up_few_times);
     RUN(tar_keeps_modes_and_gives_files_to_the_extractor);

@@ -272,7 +272,9 @@ static bool refill(shell_t *sh, tarjob_t *j) {
                           sizeof(j->gz_buf) - j->cur_len, &made);
         j->in_pos = j->in_len - left;
         j->cur_len += made;
-        j->gather = ok && j->x.out_open && j->cur_len < sizeof(j->gz_buf);
+        // (Not past the file's last bytes: they are written when they are here.)
+        j->gather = ok && j->x.out_open && j->cur_len < sizeof(j->gz_buf) &&
+                    j->cur_len < j->tar.left;
         if (!ok && !j->cur_len)
             return finish(sh, j, j->gzs.error);
         return true;
