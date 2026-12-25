@@ -198,7 +198,7 @@ package and under its glitch detector and debug lock (docs/security/). So:
 
 - **Never in PSRAM:**
   - wolfSSL, wolfCrypt and wolfSSH state (keys, session keys, handshake secrets: everything
-    `cryptoheap.c` allocates), and keys made or loaded by SOS;
+    `cryptoheap.c` allocates, but for SFTP's file data, below), and keys made or loaded by SOS;
   - the encrypted-card layer's state (`crypt_state_t cs`, `sdcard.c:287-310`, `HEAP_FILES`), which
     holds the card's key;
   - shells: the console's and the SSH sessions' (`ssh_shell_t` embeds a `shell_t`, whose line
@@ -233,6 +233,14 @@ package and under its glitch detector and debug lock (docs/security/). So:
   contents. A secret kept outside those directories goes to the pool when edited, as it does for
   `cat`, `tar` and mail (the next point). The clipboard stays internal: it is wiped, and holds no
   more than the editor's limit lets a cut take.
+- **SFTP's file data is accepted in PSRAM, whatever the file** (user, 2026-12-24). An SFTP session's
+  requests and replies, up to 33 KB each, and its channel's 16 KB receive window come from the pool
+  (`cryptoheap_alloc_bulk()`). They hold what a client sends to or gets from the card, names
+  included, never keys or the session's state. That takes in files in `/sys` and `/var/conf`, which
+  the editor and the pager keep in SRAM: only root can copy those over SFTP, and a request's buffer
+  is taken before its file is known. So while root copies such a file, its words pass through a chip
+  that can be probed on an open board. Every such block is wiped when it is freed, whatever wolfSSH
+  wiped itself (`cryptoheap.c`). With no room in the pool they are in SRAM, as on a Pico 2 W.
 - **Plaintext from encrypted cards is accepted in PSRAM** (user, 2026-12-06, §10.1): files read
   from an encrypted card are plaintext once read, and file, editor, mail and tar buffers in PSRAM
   put it on an external chip. The RP2350 can't encrypt PSRAM: its only encryption is encrypted
@@ -355,7 +363,8 @@ Tags keep naming what memory is for. `HEAP_NET` splits, because its memory is of
 
 - **`HEAP_NET` → `HEAP_NET` and `HEAP_CERTS`.** Certificate bundles, stored DER certificates
   and the `cert add` job (30 KB) hold public data and can be bulk; the rest of `HEAP_NET` is
-  wolfSSL's and stays internal.
+  wolfSSL's and stays internal. SFTP's large buffers are counted under `HEAP_FILES` while they are
+  in the pool (§3.3), so `HEAP_NET` still never has PSRAM.
 - **`HEAP_SHELL` stays one tag** (#1164): each call site chooses its class. The shells (the
   console's and the SSH sessions') are `HEAP_INTERNAL` (#1160: their line editors hold typed
   passwords, §3.3); the detached shells' output rings and cron's task runner are `HEAP_BULK`
@@ -437,7 +446,8 @@ the source constants):
 | Certificates | `tls roots add`'s stage (its file handle) and the new file (`fs_write()`'s buffer) | the file's size | bulk (the handle holds no buffer; the card layer sends a PSRAM buffer through SRAM), with no reserve kept on a fallback, unlike `FS_HEAP_FILES`'s blocks (3d) |
 | Misc | the chat ring 6 KB (`chat.c`), a detached SSH shell's output ring 4 KB each (`detach.c`), cron's task runner 4.5 KB (`cron.c`'s `runner_t`: a shell never typed into, its line from the card's table, no file buffer) | | bulk (phase 3, #1164); each used on core 0's main loop only, never by an interrupt handler or core 1 |
 | http | the request's output buffer (`http.c:78`, 1.5 KB plus the body): the caller's headers | | internal (§3.3) |
-| Stays internal | everything `cryptoheap.c` allocates; keys (`ecc_key` 4 KB, `RsaKey` 2 KB); `selftest_t`; TLS connections; SSH server, sessions and their rings; mail accounts and login; NTS key exchange | | internal |
+| SFTP | a session's requests and replies (up to 33 KB), its channel's receive window (16 KB) | | the pool, else SRAM as before (`cryptoheap_alloc_bulk()`, under `HEAP_FILES`): file data, wiped when freed (§3.3); used by wolfSSH on the main loop only. The TCP input ring (12 KB) stays internal: lwIP's callbacks write it |
+| Stays internal | everything else `cryptoheap.c` allocates; keys (`ecc_key` 4 KB, `RsaKey` 2 KB); `selftest_t`; TLS connections; SSH server, sessions and their rings; mail accounts and login; NTS key exchange | | internal |
 | Stays fast | the RAM test (`health full`) | | it tests SRAM; a PSRAM test is separate (§9) |
 | Not worth moving | about 80 small job and control structures (100 B to 2 KB) | | fast |
 
@@ -1289,6 +1299,28 @@ editor's status line): a file of 3/4 of each limit, in the pool; 3 rounds, media
   the longest pass is the save's (1.7 s, 3.1 s): SSH, the console and everything else wait that
   long. At 384 KB the longest pass stayed at the run's 662 ms.
 - *The user's pick* (2026-12-19): **128 KB** stays; a larger cap needs the save done in steps.
+
+**SFTP's large buffers (2026-12-24).** dev-3, Release images, main `7279891c` and the branch
+`2ce58475`, flashed in turn twice; its encrypted ext4 card. A file of 1 MB and 333 bytes, put and
+got back by an ordinary user, each compared. Speeds and "ssh work" (from `ssh`) are medians of 6
+transfers with nothing else going on; the memory is from 4 more, with `mem` read over a second
+session while they ran (KB = 1024 bytes):
+
+| | main | in PSRAM |
+|---|---|---|
+| SRAM a session holds while it transfers | 70.9 KB | 22.8 KB |
+| PSRAM it holds | 0 | 48.0 KB |
+| ssh work, put | 1,975 ms | 2,487 ms (+26 %) |
+| ssh work, get | 1,773 ms | 2,145 ms (+21 %) |
+| Put | 359 KB/s | 318 KB/s |
+| Get | 297 KB/s | 279 KB/s (within the spread between runs) |
+
+- Beside a Lua script that keeps allocating in its PSRAM arena, one run each: put 134 and 126 KB/s,
+  get 142 and 124 KB/s; ssh work 6.3 and 7.2 s, 5.5 and 6.2 s. A script slows both images far more
+  than the move does. Beside five card copies: put 168 and 178 KB/s, get 84 and 79 KB/s.
+- Clients killed 2.5 s into a put and 3.2 s into a get: SRAM and PSRAM back to where they were before.
+- `mem` counted no bulk request that went to SRAM since the start, read once at the end of the
+  branch's second round; `sd info`'s error counters stayed at zero throughout.
 
 ## 9. Testing
 

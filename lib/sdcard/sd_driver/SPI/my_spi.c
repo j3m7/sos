@@ -201,6 +201,7 @@ bool __not_in_flash_func(spi_transfer_wait_complete)(spi_t *spi_p, uint32_t time
 
     // Check if the DMA channels are still busy
     timed_out = dma_channel_is_busy(spi_p->rx_dma) || dma_channel_is_busy(spi_p->tx_dma);
+    const bool dma_late = timed_out;  // Changed by SOS (lib/sdcard/SOS-CHANGES.md)
 
     // Print debug information if the DMA channels are still busy
     if (timed_out) {
@@ -224,6 +225,17 @@ bool __not_in_flash_func(spi_transfer_wait_complete)(spi_t *spi_p, uint32_t time
     bool spi_ok = chk_spi(spi_p);
 
     if (timed_out || !spi_ok) {
+        // Changed by SOS (lib/sdcard/SOS-CHANGES.md): what the error line says of it, before any of
+        // it is cleared.
+        const uint32_t count = DMA_CH0_TRANS_COUNT_COUNT_BITS;
+        spi_p->failed.dma_late = dma_late;
+        spi_p->failed.tx_at = dma_hw->ch[spi_p->tx_dma].read_addr;
+        spi_p->failed.tx_left = dma_hw->ch[spi_p->tx_dma].transfer_count & count;
+        spi_p->failed.rx_left = dma_hw->ch[spi_p->rx_dma].transfer_count & count;
+        spi_p->failed.tx_ctrl = dma_hw->ch[spi_p->tx_dma].ctrl_trig;
+        spi_p->failed.rx_ctrl = dma_hw->ch[spi_p->rx_dma].ctrl_trig;
+        spi_p->failed.sr = spi_get_const_hw(spi_p->hw_inst)->sr;
+        spi_p->failed.ris = spi_get_const_hw(spi_p->hw_inst)->ris;
         chk_dmas(spi_p);
         DBG_PRINTF("DMA_INTR: 0b%s\n", uint_binary_str(dma_hw->intr));
         DBG_PRINTF("TX DMA CTRL_TRIG: 0b%s\n",

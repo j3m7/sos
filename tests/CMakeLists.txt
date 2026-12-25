@@ -542,12 +542,12 @@ add_executable(test_box_check test_box_check.c ${SOS_ROOT}/src/native/box_check.
 target_include_directories(test_box_check PRIVATE ${SOS_ROOT}/src)
 add_test(NAME box_check COMMAND test_box_check)
 
-# src/native/calls.c: core 0's side of a native program's file calls (native.md §12), over the file layer's
-# backend in memory.
-add_executable(test_native_calls test_native_calls.c ${SOS_ROOT}/src/native/calls.c
+# src/files/openfiles.c: the open files of a native program or a script, and its calls on them (native.md
+# §12), over the file layer's backend in memory.
+add_executable(test_openfiles test_openfiles.c ${SOS_ROOT}/src/files/openfiles.c
     ${SOS_ROOT}/src/files/path.c ${FS_MEM_SRC})
-target_include_directories(test_native_calls PRIVATE ${SOS_ROOT}/src)
-add_test(NAME native_calls COMMAND test_native_calls)
+target_include_directories(test_openfiles PRIVATE ${SOS_ROOT}/src)
+add_test(NAME openfiles COMMAND test_openfiles)
 
 # src/native/load.c and load_fix.c: a native program's file laid out and its addresses put in (native.md
 # §12.1); and that load_fix() needs nothing outside itself, asked of the firmware's compiler.
@@ -575,7 +575,7 @@ target_compile_definitions(test_native_core1 PRIVATE NATIVE_DATA="${CMAKE_CURREN
 add_test(NAME native_core1 COMMAND test_native_core1)
 # src/native/run_host.c, core 0's side whole.
 add_executable(test_native_host test_native_host.c ${SOS_ROOT}/src/native/run_host.c ${SOS_ROOT}/src/native/run_call.c
-    ${SOS_ROOT}/src/native/calls.c ${SOS_ROOT}/src/native/load.c ${SOS_ROOT}/src/native/box_check.c ${SOS_ROOT}/src/core/core1_regions.c
+    ${SOS_ROOT}/src/files/openfiles.c ${SOS_ROOT}/src/native/load.c ${SOS_ROOT}/src/native/box_check.c ${SOS_ROOT}/src/core/core1_regions.c
     ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/script/script_opts.c ${SOS_ROOT}/src/core/heaptag.c ${FS_MEM_SRC})
 target_include_directories(test_native_host PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/native_core1/include ${SOS_ROOT}/src)
 target_compile_definitions(test_native_host PRIVATE NATIVE_DATA="${CMAKE_CURRENT_SOURCE_DIR}/data/native")
@@ -1967,16 +1967,25 @@ if (SOS_FUZZ)
     set_property(SOURCE ${SOS_ROOT}/lib/micropython/shared/runtime/gchelper_generic.c APPEND PROPERTY COMPILE_OPTIONS -O0)
 endif()
 add_executable(test_py_run test_py_run.c)
+sos_add_python_sos(test_py_run micropython_host ${CMAKE_CURRENT_SOURCE_DIR}/py_no_sos.c)
 target_include_directories(test_py_run PRIVATE ${SOS_ROOT}/src)
 find_package(Threads REQUIRED)
 target_link_libraries(test_py_run PRIVATE micropython_host m Threads::Threads)
 add_test(NAME py_run COMMAND test_py_run)
 # src/python/py_core1.c over it: a script as a task on core 1. (The sanitizers' frames are larger.)
 add_executable(test_py_core1 test_py_core1.c ${SOS_ROOT}/src/python/py_core1.c)
+sos_add_python_sos(test_py_core1 micropython_host ${CMAKE_CURRENT_SOURCE_DIR}/py_no_sos.c)
 target_include_directories(test_py_core1 PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/lua_core1/include ${SOS_ROOT}/src)
 target_compile_definitions(test_py_core1 PRIVATE PY_STACK=524288)
 target_link_libraries(test_py_core1 PRIVATE micropython_host m Threads::Threads)
 add_test(NAME py_core1 COMMAND test_py_core1)
+# src/python/py_sos.c, `import sos`, with stand-ins for script/script_core1.h's functions.
+add_executable(test_py_sos test_py_sos.c ${SOS_ROOT}/src/script/script_info.c ${SOS_ROOT}/src/script/script_codec.c
+    ${SOS_ROOT}/src/net/http_msg.c)
+target_include_directories(test_py_sos PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/lua_core1/include ${SOS_ROOT}/src)
+sos_add_python_sos(test_py_sos micropython_host)
+target_link_libraries(test_py_sos PRIVATE micropython_host m Threads::Threads)
+add_test(NAME py_sos COMMAND test_py_sos)
 endif()
 
 # src/lua/lua_complete.c: Tab at the Lua prompt, with a real Lua state. LUA_ROOT: as for the
@@ -2977,6 +2986,11 @@ endif()
 if (TARGET micropython_host)                        # any script: compiler, interpreter, modules
     sos_fuzz(python)
     sos_fuzz_use(python LINK micropython_host m Threads::Threads)
+    foreach(t replay_python fuzz_python)
+        if (TARGET ${t})
+            sos_add_python_sos(${t} micropython_host ${CMAKE_CURRENT_SOURCE_DIR}/py_no_sos.c)
+        endif()
+    endforeach()
 endif()
 sos_fuzz(irc_msg ${SOS_ROOT}/src/irc/irc_msg.c ${SOS_ROOT}/src/shell/termtext.c)
 sos_fuzz(irc_session ${SOS_ROOT}/src/irc/irc_session.c ${SOS_ROOT}/src/irc/irc_msg.c ${SOS_ROOT}/src/shell/termtext.c)
@@ -3068,8 +3082,9 @@ sos_fuzz(sftp_fs ${CMAKE_CURRENT_SOURCE_DIR}/record_stub.c ${SOS_ROOT}/src/core/
     ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/shell/words.c ${SOS_ROOT}/src/core/heaptag.c
     ${FS_MEM_SRC})
 sos_fuzz_use(sftp_fs INCLUDE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${CMAKE_CURRENT_SOURCE_DIR}/stubs/sftp)
-# A native program's requests as a hostile program would make them (src/native/calls.c).
-sos_fuzz(native_calls ${SOS_ROOT}/src/native/calls.c ${SOS_ROOT}/src/files/path.c ${FS_MEM_SRC})
+# A native program's requests as a hostile program would make them (src/files/openfiles.c).
+sos_fuzz(openfiles ${SOS_ROOT}/src/files/openfiles.c ${SOS_ROOT}/src/files/path.c ${FS_MEM_SRC})
+sos_fuzz_use(openfiles INCLUDE ${CMAKE_CURRENT_SOURCE_DIR})
 
 # A native program's file, and its tables alone.
 sos_fuzz(native_load ${SOS_ROOT}/src/native/load.c ${SOS_ROOT}/src/native/load_fix.c)
@@ -3186,6 +3201,16 @@ if (TARGET wolfssh_host)
     add_executable(test_sftp_setstat_wolfssh test_sftp_setstat_wolfssh.c ${SSHD_HARNESS_SRC})
     target_include_directories(test_sftp_setstat_wolfssh PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
     add_test(NAME sftp_setstat_wolfssh COMMAND test_sftp_setstat_wolfssh)
+    # And as the Plus 2 W has it (psram.md §3.3): an SFTP session's large buffers in a PSRAM pool.
+    # internal.c is built again here, for its part of them (the grown channel window).
+    add_executable(test_sftp_wolfssh_psram test_sftp_setstat_wolfssh.c ${SSHD_HARNESS_SRC}
+        ${SOS_WOLFSSH_INTERNAL_C} ${SOS_ROOT}/src/core/cryptoheap.c ${SOS_PSHEAP_SRC})
+    target_include_directories(test_sftp_wolfssh_psram PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
+        ${SOS_ROOT}/lib/tlsf)
+    target_compile_definitions(test_sftp_wolfssh_psram PRIVATE SOS_PSHEAP_RESET=1 SOS_SFTP_PSRAM=1)
+    set_target_properties(test_sftp_wolfssh_psram PROPERTIES SOS_BOARD_PLUS2 ON)
+    set_source_files_properties(${SOS_WOLFSSH_INTERNAL_C} PROPERTIES COMPILE_OPTIONS -w)
+    add_test(NAME sftp_wolfssh_psram COMMAND test_sftp_wolfssh_psram)
     # READDIR's bound per reply, set small so the card in memory can hold a larger directory
     # (the firmware's is 32, config/user_settings.h), and a failed allocation in it
     # (tests/test_sftp_readdir_wolfssh.c).
@@ -3221,6 +3246,7 @@ if (TARGET wolfssh_host)
     target_link_libraries(test_sshd_authlog PRIVATE wolfssh_host)
     add_test(NAME sshd_authlog COMMAND test_sshd_authlog)
     foreach (t ssh_replay_check sshd_tcp_record test_sshd_lifecycle test_sftp_setstat_wolfssh
+             test_sftp_wolfssh_psram
              test_sftp_readdir_wolfssh
              test_sshd_rings test_sshd_drain test_sshd_write_wait test_sshd_poll)
         target_include_directories(${t} BEFORE PRIVATE ${SSHD_HARNESS_INCLUDE} ${SOS_ROOT}/src)
@@ -3458,7 +3484,7 @@ foreach(t test_cred test_du test_gzip test_gzip_psram test_logreaders_cmds test_
           test_wolfssh_host replay_sftp_fs
           fuzz_sftp_fs replay_sshd_tcp fuzz_sshd_tcp ssh_replay_check replay_sftp fuzz_sftp
           replay_ssh fuzz_ssh
-          sshd_tcp_record test_sftp_readdir_wolfssh test_sftp_setstat_wolfssh test_sshd_drain
+          sshd_tcp_record test_sftp_readdir_wolfssh test_sftp_setstat_wolfssh test_sftp_wolfssh_psram test_sshd_drain
           test_sshd_lifecycle test_sshd_rings test_sshd_poll)
     if (TARGET ${t})
         target_sources(${t} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stub_rm_cwd.c)
@@ -3543,6 +3569,10 @@ sos_ext4_twin(test_tar)
 sos_ext4_twin(test_unzip)
 sos_ext4_twin(test_tar_limits xf_remembers_what_mem_limit_tar_sets)
 sos_ext4_twin(test_files)
+# These two run with the RAM disk's check of itself (SOS_RAMDISK_VERIFY, ext4_ramdisk.h): what
+# it puts back at a reset, goes back to at a power cut and gives e2fsck to read is held to whole
+# copies. test_files changes cards, test_mail_outbox cuts the power.
+set_tests_properties(files_ext4 PROPERTIES ENVIRONMENT SOS_RAMDISK_VERIFY=1)
 sos_ext4_twin(test_rm)
 sos_ext4_twin(test_sftp_fs)
 sos_ext4_twin(test_cred)
@@ -3638,6 +3668,7 @@ sos_ext4_twin(test_mime_view)
 sos_ext4_twin(test_mail_save)
 if (TARGET test_mail_outbox)
     sos_ext4_twin(test_mail_outbox)
+    set_tests_properties(mail_outbox_ext4 PROPERTIES ENVIRONMENT SOS_RAMDISK_VERIFY=1)
 endif()
 # The case that cuts every change at every step and stops the sync after it at every point
 # (425 rounds, about 33 s) is a sweep beside the rest (about 12 s).
@@ -3680,7 +3711,7 @@ sos_split_test(mail_sync_ext4 test_mail_sync_ext4
 # The replace sweep (about 50 s) beside the rest (about 45 s).
 sos_ext4_twin(test_stage NO_TEST)
 sos_ext4_twin(test_owners)
-sos_ext4_twin(test_native_calls)
+sos_ext4_twin(test_openfiles)
 sos_split_test(stage_ext4 test_stage_ext4 replace_cuts=replace_survives_a_cut_anywhere)
 
 # A mount whole, from src/files/sdcard.c to the bytes on the SPI, by the time it takes with a card
@@ -3694,6 +3725,7 @@ if (TARGET wolfcrypt_host)
     set_source_files_properties(${SDCARD_DIR}/sd_driver/sd_card.c PROPERTIES COMPILE_OPTIONS
         "-w;-funsigned-char")
     add_executable(test_sd_mount sd_mount/test_sd_mount.c sd_mount/stubs_generic.c
+        ${SOS_ROOT}/src/files/bounce.c
         ${SOS_ROOT}/src/files/sdcard.c ${SOS_ROOT}/src/files/card_job.c ${SOS_ROOT}/src/core/core1.c
         ${SOS_ROOT}/src/core/meter.c ${SOS_ROOT}/src/files/sdcrypt.c ${SOS_ROOT}/src/files/cardid.c
         ${SOS_ROOT}/src/files/readahead.c ${SOS_ROOT}/src/files/sdstat.c
@@ -3748,7 +3780,10 @@ if (TARGET wolfcrypt_host)
         a_card_that_says_so_is_not_waited_for
         a_card_slow_to_say_so
         a_slow_card_is_not_cut
-        a_bad_place_is_logged_once)
+        a_bad_place_is_logged_once
+        psram_goes_through_sram_on_a_plain_card
+        psram_goes_through_sram_on_an_encrypted_card
+        a_constant_goes_through_sram_on_a_plain_card)
         add_test(NAME sd_mount_${case} COMMAND test_sd_mount ${case})
     endforeach()
 

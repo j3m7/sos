@@ -122,7 +122,10 @@ board reset was no better off, since the card keeps its power. Now:
   0xFF one at a time, without the DMA. The CRC the card then has is wrong, so it refuses the block.
   The error line is counted with the refused blocks (`src/core/countcheck_names.h`), so `sd` and
   the `sd-bus` check show it. `my_spi.c` first empties what the stopped DMA left in the SPI
-  (its FIFOs and the overrun flag).
+  (its FIFOs and the overrun flag), and keeps what it found in `spi_t.failed`, which the error line
+  shows: the DMA still running or not, the address it read, the bytes left to send and to receive,
+  both channels' CTRL registers, the SPI's status and raw interrupts. Nothing to send, some to
+  receive and bit 0 of the last (overrun) is a receive FIFO that wasn't emptied in time.
 - **The write is stopped so that the card answers.** `stop_failed_wr_tran()`, after any failed
   block of a CMD25: the Stop Tran token as before and, if CMD13 then gets no answer, CMD12, which
   the specification asks for after an error. A card that stays busy, or answers neither, ends the
