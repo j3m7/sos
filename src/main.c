@@ -381,6 +381,7 @@ int main(void) {
     rootsource_init();                  // OTP, the flash record, or nothing: starts the key provider
     failflash_init();                   // wrong console passwords so far, before the console starts
     settings_init();
+    fw_boot();                          // the filter's saved rules, before there is a network
     clocks_boot();                      // the system clock it says, before anything else is started
     console_uart_boot();                // the console on the UART's pins too, if it was turned on
     core1_tick_init();                  // core 1's timer alarm, before anything starts a task on it

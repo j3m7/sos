@@ -337,7 +337,9 @@ know.
 characters (CJK, Hangul, most emoji), 0 for combining marks, ZWNJ/ZWJ and Hangul medial and
 final jamo, 1 otherwise. The editor lays out its lines with it. The range tables in
 `charwidth_table.h` are generated from the Unicode database by `tools/gen_charwidth.py`
-(Unicode 16.0 now); rerun it with a newer Python to update them.
+(Unicode 16.0 now); rerun it with a newer Python to update them. The host test
+`charwidth_table` (`tools/gen_charwidth.py --check`) fails when the committed tables aren't what
+the script gives, under a Python with the same Unicode version; under another it compares nothing.
 
 ## `termtext.c`: outside text on the terminal (pure C, host tested)
 

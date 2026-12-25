@@ -137,9 +137,12 @@ if (PYTHON3_EXE)
     # (permissions.md §8, §14).
     add_test(NAME lint_fixed_creds COMMAND ${PYTHON3_EXE} ${SOS_ROOT}/tools/lint-fixed-creds.py ${SOS_ROOT})
     add_test(NAME lint_fixed_creds_check COMMAND ${SOS_ROOT}/tools/test/lint-fixed-creds-test.sh)
+    # tools/gen_charwidth.py: src/shell/charwidth_table.h is what it generates, compared when this
+    # python3 has the Unicode version the table was made from.
+    add_test(NAME charwidth_table COMMAND ${PYTHON3_EXE} ${SOS_ROOT}/tools/gen_charwidth.py --check)
 else()
     # Said, so a missing interpreter isn't a quietly shorter suite (CI fails on the warning, #551).
-    message(WARNING "python3 not found: the lint_messages, lint_console_only, lint_fs_headers, lint_sd_log and lint_fixed_creds tests are skipped")
+    message(WARNING "python3 not found: the lint_messages, lint_console_only, lint_fs_headers, lint_sd_log, lint_fixed_creds and charwidth_table tests are skipped")
 endif()
 
 # src/ssh/pico-sshd/ringbuffer.c: buffers for all SSH session I/O.
@@ -214,6 +217,7 @@ if (DEFINED PICO_SDK_PATH AND EXISTS ${LWIP_HOST_ROOT}/src/core/tcp_in.c)
     add_test(NAME lwip_tcp_in COMMAND test_lwip_tcp_in)
     # SOF_REUSEADDR on the SSH server's listener (#903): a restart binds through TIME_WAIT.
     add_executable(test_lwip_reuse test_lwip_reuse.c)
+    target_include_directories(test_lwip_reuse PRIVATE ${SOS_ROOT}/src)
     target_link_libraries(test_lwip_reuse PRIVATE lwip_host)
     add_test(NAME lwip_reuse COMMAND test_lwip_reuse)
     # src/net/rxpool.c, lwIP's hooks for what stays in the receive pool.
@@ -995,6 +999,14 @@ if (BASH_EXE)
     add_test(NAME lint_printf COMMAND ${BASH_EXE} ${SOS_ROOT}/tools/test/lint-printf-test.sh)
     # tools/lint-keys.sh and the pre-commit hook: no private key committed (#502).
     add_test(NAME lint_keys COMMAND ${BASH_EXE} ${SOS_ROOT}/tools/test/lint-keys-test.sh)
+    # tools/lint-shell.sh and the pre-commit hook: shellcheck on the scripts a commit adds or
+    # changes, whatever their names, and on all of them when its settings change.
+    find_program(SHELLCHECK_EXE shellcheck)
+    if (SHELLCHECK_EXE)
+        add_test(NAME lint_shell COMMAND ${BASH_EXE} ${SOS_ROOT}/tools/test/lint-shell-test.sh)
+    else()
+        message(WARNING "shellcheck not found: the lint_shell test is skipped")
+    endif()
     # cmake/version.cmake against a scratch repository with release tags (issue #658).
     add_test(NAME version_cmake COMMAND ${BASH_EXE} ${SOS_ROOT}/tools/test/version-cmake-test.sh)
     # tools/release/gate.sh: a release is a tag on main whose CI passed (#658).
