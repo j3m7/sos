@@ -350,7 +350,9 @@ void update_back(shell_t *sh) {
         refused(sh, "there is no older firmware to go back to");
         return;
     }
-    shell_printf(sh, "the older firmware may not read settings saved since the update\n");
+    shell_printf(sh, "the older firmware may not read settings saved since the update: if it can't, "
+                     "the board is back here after %u minutes\n",
+                 (unsigned)(UPDTRIAL_DEADLINE_MS / 60000u));
     run(sh, j);
 }
 

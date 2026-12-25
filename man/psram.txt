@@ -40,8 +40,8 @@ DESCRIPTION
     core 1 for its whole run, and a load until 'psram load off'; meanwhile
     'lua' refuses to start a script ("core 1 is running psram test").
 
-    'm3' runs once per boot. It erases the history sector about 60 times
-    and each configuration slot about 30 times. It leaves test records in
+    'm3' runs once per boot. It erases the history sector and both copies
+    of the saved settings about 60 times. It leaves test records in
     the history ('uptime history') and drops the boot records past the
     newest 16, logs about 60 "config: saved" lines, and adds to 'uptime's
     flash figures until the next boot.

@@ -297,15 +297,12 @@ set(SOS_SOURCES
     src/core/log.c
     src/core/config.c
     src/core/decimal.c
-    src/core/config_tlv.c
     src/core/settings.c
-    src/core/featrec.c
     src/core/setrec.c
     src/core/setrecords.c
     src/core/settab.c
-    src/core/featstore.c
+    src/core/setstore.c
     src/core/flashslot.c
-    src/core/keysector.c
     src/core/rootsecret.c
     src/core/rootflash.c
     src/core/roototp.c
@@ -409,6 +406,7 @@ set(SOS_SOURCES
     src/time/tzrule.c
     src/time/tzshow.c
     src/time/tzzone.c
+    src/net/net_settings.c
     src/net/wifi.c
     src/net/wifi_cmd.c
     src/net/wifistat.c
@@ -449,7 +447,6 @@ set(SOS_SOURCES
     src/ssh/group_cmd.c
     src/ssh/hostkey.c
     src/ssh/hostkey_check.c
-    src/ssh/hostkey_record.c
     src/chat/chat.c
     src/edit/fshost.c
     src/edit/fslist.c
@@ -1036,23 +1033,6 @@ if (SOS_TEST_WIFI_STA_FAIL)
     endif()
     target_compile_definitions(sos PRIVATE SOS_TEST_WIFI_STA_FAIL=1)
     message(WARNING "SOS: TEST BUILD: the first Wi-Fi bring-up is skipped (SOS_TEST_WIFI_STA_FAIL)")
-endif()
-# Test builds only (#372): -DSOS_TEST_CONFIG_SCHEMA_BUMP=ON makes the image read and write
-# configuration schema 14 / min_schema 14 (core/config.h), so that every normal image keeps its
-# records as a newer firmware's: the downgrade-guard state, for board runs, without flashing an
-# image below the board floor. Refused without SOS_TEST_COMMANDS and in release builds; the
-# image says so at boot and in `version`. Back up the config sectors before flashing it.
-option(SOS_TEST_CONFIG_SCHEMA_BUMP "TEST ONLY: write config schema 14 (guard-state board runs)" OFF)
-if (SOS_TEST_CONFIG_SCHEMA_BUMP)
-    if (NOT SOS_TEST_COMMANDS)
-        message(FATAL_ERROR "SOS_TEST_CONFIG_SCHEMA_BUMP needs SOS_TEST_COMMANDS=ON (test builds only)")
-    endif()
-    if (CMAKE_BUILD_TYPE MATCHES "^(Release|MinSizeRel)$")
-        message(FATAL_ERROR "SOS_TEST_CONFIG_SCHEMA_BUMP is refused in ${CMAKE_BUILD_TYPE} builds")
-    endif()
-    target_compile_definitions(sos PRIVATE SOS_TEST_CONFIG_SCHEMA_BUMP=1)
-    message(WARNING "SOS: TEST BUILD: this image writes config schema 14 (SOS_TEST_CONFIG_SCHEMA_BUMP); "
-                    "normal images will keep its records and not load them")
 endif()
 
 # Test commands (issue #188): -DSOS_TEST_COMMANDS=ON adds `mem hold` and `mem release` on the

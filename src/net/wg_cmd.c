@@ -6,10 +6,10 @@
 #include <stdio.h>
 #include <string.h>
 
-#include "core/featstore.h"
 #include "core/health.h"
 #include "core/keyprov.h"
 #include "core/random.h"
+#include "core/settings.h"
 #include "net/wg.h"
 #include "net/wg_proto.h"
 
@@ -285,7 +285,8 @@ static void got_keepalive(shell_t *sh, char *answer, void *arg) {
         ask_keepalive(sh);
 }
 
-// This board's private key, made once.
+// This board's private key, made once, and saved before the peer: a cut in between leaves a key
+// without one.
 static const char *make_private(wg_conf_t *c) {
     if (c->have_priv)
         return NULL;
@@ -294,14 +295,15 @@ static const char *make_private(wg_conf_t *c) {
     uint8_t pub[WG_KEY_LEN];
     if (!wg_make_key(random_bytes, NULL, c->priv, pub))
         return "making the key failed (random numbers)";
-    c->have_priv = true;
-    return NULL;
+    const char *err = wg_save_private(c->priv);
+    c->have_priv = !err;
+    return err;
 }
 
 // The form and the preshared key, over what is saved.
 static const char *save_form(wg_conf_t *c, char *psk) {
     const char *err = wg_load(c);
-    if (err && !c->lost)                    // or a new private key would replace the saved one
+    if (err)
         return err;
     if (!strcmp(psk, "-"))
         c->have_psk = false;
@@ -359,18 +361,16 @@ static void got_psk(shell_t *sh, char *answer, void *arg) {
 static void setup(shell_t *sh) {
     if (shell_question_taken(sh, "wg setup", SHELL_QUESTIONS(questions)))
         return;
-    const char *err = featstore_unavailable();
+    const char *err = settings_network_may_save();
     if (err) {
         failed(sh, err);
         return;
     }
     err = wg_load(&form);
-    if (err && !form.lost) {
+    if (err) {
         failed(sh, err);
         return;
     }
-    if (err)
-        shell_eprintf(sh, "wg: %s\n", err);
     if (!form.port)
         form.keepalive_s = WG_CONF_KEEPALIVE;       // never set up
     keyprov_wipe(form.priv, sizeof(form.priv));

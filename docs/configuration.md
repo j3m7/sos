@@ -193,41 +193,26 @@ typed the console shows nothing: no greeting, no log lines, no messages from oth
   gateway is asked for names. The router's DNS doesn't learn a static address, so the
   board's name may stop resolving on the LAN. A wrong address leaves SSH unreachable: the
   console still works, and `net ip auto` or `config reset` recovers.
-- Storage: one record in two alternating flash sectors below the key sector, with a sequence
-  number and CRC, so a power cut while saving keeps the previous version. It survives
-  reflashing.
-- It's stored sealed (AES-256-GCM under a key derived from the board's root secret): the flash
+- Storage: three records near the end of flash: the board's identity (owner secret, console
+  password, SSH host key, WireGuard key), its settings, and its network rules. Each is kept as two
+  identical copies, a sector each, with a checksum. A power cut while saving leaves the state before
+  or the new one, and one bad sector loses nothing: the next start writes the bad copy again.
+  `health` checks both copies. They survive reflashing.
+- They're stored sealed (AES-256-GCM under keys derived from the board's root secret): the flash
   contents don't show the Wi-Fi password, and a record someone else wrote doesn't load. On an
   open board (no secure boot) the root secret is itself in flash, so this protects nothing yet
-  from someone who has the board; it's the format a secured board uses (issue #64). A record
-  that isn't sealed (saved by older firmware, or written by provisioning) is loaded by an open
-  board, stored sealed at once, and its unsealed copy erased.
-- Format and versions: each record (format 3) has a header that says which schema its
-  settings follow, the oldest schema a reader must understand to use it, which firmware saved
-  it and when (`health state-dump` on test builds shows it; `health` checks both slots).
-  - A record from older firmware loads, with newer settings at their defaults, and is saved
-    again in the current format at boot. The old record stays in the other slot, except a plain
-    one, which is erased once the configuration is stored sealed (it may hold the Wi-Fi
-    password); and when the other slot holds a newer firmware's record, the save at boot is
-    skipped, since it would replace the only old copy.
-  - Records from before users (schema 12 and older) load with every setting but their trusted
-    keys: a key then had no user, so the keys are dropped (the boot log says how many) and the
-    board has no SSH until `key add root <line>` on the console, or provisioning, trusts one (the key
-    is then root's login: `ssh root@<host>`).
-    The record with users is schema 13, and firmware from before it doesn't use it.
-  - A record from newer firmware loads if it says this firmware may use it, and the settings
-    this firmware doesn't know are kept and written back with every save. Otherwise (or if it
-    holds a value this firmware would have to repair) it is kept as it is and not loaded: the
-    board starts unconfigured, a save goes to the other slot (or is refused if both slots hold
-    such a record), and only `config reset` erases it.
-  - In a record of the current field format (schema 11 on), a stored setting that is out of
-    range loads as its default and the rest as stored (the boot log says so). The console
-    password's stored fields go together: if they don't match, the record is refused.
-  - Records from firmware before the current field format (formats 1 and 2, and format 3
-    schema 10) are no longer read (stage 5 of [#351](https://github.com/j3m7/sos/issues/351)):
-    such a record is not loaded and the board starts unconfigured. A leftover plain one beside
-    the sealed configuration is still erased, since it may hold the Wi-Fi password. Firmware
-    from before format 3 can't read format 3 records and starts unconfigured.
+  from someone who has the board; it's the format a secured board uses (issue #64). Provisioning
+  writes the settings unsealed: an open board takes them at its next start, stores them sealed and
+  writes over the unsealed copy. It becomes a new owner's board then, with a new SSH host key.
+- **Damaged settings** aren't used, and nothing is erased because of it. If the identity is damaged,
+  nothing else opens. If the settings are, the board is as not set up, but its password still
+  counts. `setup` on the console replaces both. If the network rules are, the tunnel stays off until
+  `fw reset`.
+- **Settings from newer firmware** that this firmware can't take exactly aren't used and never
+  written over: flash the newer firmware again, or `config reset`. Settings this firmware doesn't
+  know but may ignore are kept, and written back with every save.
+- **Firmware from before these records** (v0.2.0 and older) can't read them, and this firmware can't
+  read what it saved: going from one to the other means `setup` or provisioning again.
 - The firmware has no configuration of its own. With nothing saved (a new board, or after
   `config reset`) there is no network and no trusted key, so no SSH, until `setup` on the
   console or provisioning.
@@ -239,28 +224,33 @@ The copy brings back the settings, trusted keys and console password as they wer
 it. It doesn't hold what is on the card.
 
 You need the board on USB and `picotool`. Name the board by its serial (`version` on its
-console). The addresses are the two sectors the configuration is in, and depend on the board:
+console). The configuration is in two places, and the addresses depend on the board:
 
-| Board | From | To |
+| Board | First part | Second part |
 |---|---|---|
-| Pico 2 W (4 MB of flash) | `103fd000` | `103ff000` |
-| Pico Plus 2 W (16 MB) | `10ffd000` | `10fff000` |
+| Pico 2 W (4 MB of flash) | `103f7000` to `103fa000` | `103fd000` to `10400000` |
+| Pico Plus 2 W (16 MB) | `10ff7000` to `10ffa000` | `10ffd000` to `11000000` |
 
-**Save it,** here on a Pico 2 W. The board restarts into its bootloader and back:
+**Save it,** here on a Pico 2 W. The board restarts into its bootloader and, after the second
+command, back:
 
 ```sh
-picotool save -r 103fd000 103ff000 sos-config.bin -f --ser <serial>
+picotool save -r 103f7000 103fa000 sos-config-1.bin -F --ser <serial>
+picotool save -r 103fd000 10400000 sos-config-2.bin -f --ser <serial>
 ```
 
-You should see `Wrote 8192 bytes`. Keep the file private: it holds the Wi-Fi password and the
-keys, sealed with a secret that stays on the board.
+You should see `Wrote 12288 bytes` twice. Keep the files private: they hold the Wi-Fi password and
+the keys, sealed with a secret that stays on the board. **Don't save both parts in one go:** on a
+board whose root secret isn't in OTP, that secret is between them, and whoever has it and the rest
+can open everything.
 
 **Put it back when you go back to the older firmware.** Load the copy first, then flash the older
 firmware. `-F` keeps the board in its bootloader in between, so the newer firmware doesn't start
 and save the configuration again in its own format:
 
 ```sh
-picotool load -v --ignore-partitions sos-config.bin -t bin -o 103fd000 -F --ser <serial>
+picotool load -v --ignore-partitions sos-config-1.bin -t bin -o 103f7000 -F --ser <serial>
+picotool load -v --ignore-partitions sos-config-2.bin -t bin -o 103fd000 -F --ser <serial>
 SOS_FLASH_SERIAL=<serial> tools/flash.sh <the older firmware's sos.bin>
 ```
 
@@ -312,13 +302,12 @@ with the users it is for, separated by commas: `ssh_key = root,alice ssh-ed25519
 Each name other than `root` makes that user, in the file's order; the same key on two lines is
 one key for both lines' users; a line with no users is refused, with a message saying how to write
 it. The script builds the saved record on this
-machine, with the same code the device uses, and loads it into the two configuration sectors
-over USB with `picotool`, like flashing: the board reboots into BOOTSEL and back. It replaces
+machine, with the same code the device uses, and loads it over USB with `picotool`, like flashing: the board reboots into BOOTSEL and back. It replaces
 everything saved on the board, and with it the board's owner: it gets a new SSH host key
 (clients will warn) and its encrypted cards are locked. The firmware stays as it is. The record it
 writes is not sealed (this machine doesn't have the board's key): the board seals it at its
-first boot and erases the unsealed copy. A `console_password` line sets the console password
-(it travels in the image in the clear until that first boot); without one, the board asks for a
+first boot and writes over the unsealed copy. A `console_password` line sets the console password
+(it is in flash in the clear until that first boot); without one, the board asks for a
 new password the first time its console is used. **Provisioning makes the board a new owner:** like
 `config reset`, it locks the SD cards the board encrypted before (see
 [Encrypted cards](files.md#encrypted-cards)); `provision.sh` says so when it finishes.
@@ -335,8 +324,8 @@ See [Trusted root certificates](tls.md#trusted-root-certificates).
   again after `config reset`, a full flash erase, or to put a board into a known state for a
   test.
 - Provision from the source tree the board's firmware was built from: firmware too old for the
-  record's schema keeps it but doesn't load it (see above), and firmware from before format 3
-  can't read it; either way the board starts unconfigured. A board that refuses plain records
+  record keeps it but doesn't load it, or can't read it; either way the board starts unconfigured.
+  A board that refuses plain records
   (a board with the console-only marker in OTP: `version` says `console-only setup: yes`)
   refuses a provisioned record too, and this machine can't tell such a board apart: the marker is
   in the board's OTP, and reading it (`picotool otp get`) would reboot a running board. Know
