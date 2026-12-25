@@ -80,6 +80,10 @@
 #include "fs/fs_ext4.h"
 
 #include <string.h>
+#ifdef FS_EXT4_CHECK_NAMES
+#include <stdio.h>
+#include <stdlib.h>
+#endif
 
 #include <ext4.h>
 #include <ext4_blockdev.h>
@@ -170,6 +174,7 @@ static size_t call_reserve;             // what its transactions may take (group
 static size_t call_hold;                // what the heap holds for it, if that is more
 static bool call_refusing;              // the device refused writes already at its start
 static bool call_joined;                // it joined a group (group_join())
+static bool call_keeps_names;           // it changes no directory's name, place or rights
 
 static char path_a[FS_EXT4_PATH_MAX], path_b[FS_EXT4_PATH_MAX];
 
@@ -325,6 +330,52 @@ static size_t call_needs(void) {
     return call_hold > call_reserve ? call_hold : call_reserve;
 }
 
+// --- remembered directories (design note §9.5, #1331) -----------------------------------------
+//
+// The last directories lookup() found, so that work on many files in one directory doesn't read
+// the path's blocks again for each: the small cache doesn't keep them from one call to the next.
+// Only what is there is remembered, never that a name is missing.
+//
+// A call that starts a transaction or joins a group forgets them all, before it changes anything
+// (trans_hook(), group_join()). The exceptions set call_keeps_names after their call_start(): they
+// change no directory's name, place, owner or mode. An unmount forgets as well, and nothing
+// remembered is used while the card is read-only: what a lost group had made is still in the
+// cache then, and gone once a read empties it.
+#define DIRS_KEPT     8
+#define DIR_NAME_MAX  25                // a longer name is looked up each time
+
+typedef struct {
+    uint32_t dir;                       // the directory the name is in; 0: a free entry
+    uint32_t ino;                       // what it names, a directory
+    uint16_t uid, gid, mode;            // `dir`'s, for the test of who may pass through it
+    uint8_t len;
+    char name[DIR_NAME_MAX];
+} dir_kept_t;
+
+static dir_kept_t dirs[DIRS_KEPT];      // the last used first
+
+static void dirs_forget(void) {
+    memset(dirs, 0, sizeof dirs);
+}
+
+// `d` first in the list; what was in place `i` goes.
+static void dirs_first(unsigned i, dir_kept_t d) {
+    memmove(&dirs[1], &dirs[0], i * sizeof dirs[0]);
+    dirs[0] = d;
+}
+
+static const dir_kept_t *dirs_find(uint32_t dir, const char *name, size_t len) {
+    if (ro)
+        return NULL;
+    for (unsigned i = 0; i < DIRS_KEPT && dirs[i].dir; i++) {
+        if (dirs[i].dir == dir && dirs[i].len == len && !memcmp(dirs[i].name, name, len)) {
+            dirs_first(i, dirs[i]);
+            return &dirs[0];
+        }
+    }
+    return NULL;
+}
+
 // lwext4's question before a call that doesn't join commits the open group
 // (ext4_trans_group_hook): short of heap for it, the call is refused and the group stays open.
 // From here the budget refuses nothing, as in group_commit(); the call's end takes that back.
@@ -394,6 +445,8 @@ typedef enum {
 static void group_join(group_use_t use, size_t reserve) {
     call_reserve = reserve;
     call_joined = false;
+    if (!call_keeps_names)
+        dirs_forget();                  // here too: a call that joins may start no transaction
     if (group.mode == FS_EXT4_GROUP_OFF)
         return;
     if (group_is_open()) {
@@ -473,6 +526,8 @@ static uint32_t time_hook(void) {
 // nothing: a removal's outer one, ext4_dir_rm()'s walk. The mount's trans_changed is the last
 // transaction's until this one starts.)
 static int trans_hook(void) {
+    if (!call_keeps_names)
+        dirs_forget();
     if (call_trans && ext4_mount_fs(MP)->trans_changed)
         call_changed = true;
     if (call_changed) {
@@ -576,6 +631,7 @@ static void call_start(void) {
     call_changed = false;
     call_reserve = FS_EXT4_RESERVE;
     call_hold = 0;
+    call_keeps_names = false;
     call_refusing = dev.bd && dev.bd->write_error;
 }
 
@@ -653,9 +709,9 @@ static bool is_sep(char c) {
 
 // The entry `name` (`len` bytes) in directory `dir`. With `who`, the directory must be one `who` may
 // pass through (execute, permissions.md §4): the test of every directory on a path, made where
-// its inode is already in hand. NULL tests nothing.
-static int lookup(const fs_cred_t *who, uint32_t dir, const char *name, size_t len, uint32_t *ino,
-                  uint8_t *type) {
+// its inode is already in hand. NULL tests nothing. A directory found is remembered.
+static int lookup_on_card(const fs_cred_t *who, uint32_t dir, const char *name, size_t len,
+                          uint32_t *ino, uint8_t *type) {
     struct ext4_fs *fs = ext4_mount_fs(MP);
     if (!fs)
         return ENODEV;
@@ -667,9 +723,11 @@ static int lookup(const fs_cred_t *who, uint32_t dir, const char *name, size_t l
         ext4_fs_put_inode_ref(&ref);
         return ENOTDIR;
     }
-    if (who && !fs_access_ok(who, (uint16_t)ext4_inode_get_uid(ref.inode),
-                             (uint16_t)ext4_inode_get_gid(ref.inode),
-                             ext4_inode_get_mode(&fs->sb, ref.inode) & 07777, true, FS_ACC_X)) {
+    dir_kept_t d = { .dir = dir, .len = (uint8_t)len,
+                     .uid = (uint16_t)ext4_inode_get_uid(ref.inode),
+                     .gid = (uint16_t)ext4_inode_get_gid(ref.inode),
+                     .mode = (uint16_t)(ext4_inode_get_mode(&fs->sb, ref.inode) & 07777) };
+    if (who && !fs_access_ok(who, d.uid, d.gid, d.mode, true, FS_ACC_X)) {
         ext4_fs_put_inode_ref(&ref);
         return EACCES;
     }
@@ -681,7 +739,50 @@ static int lookup(const fs_cred_t *who, uint32_t dir, const char *name, size_t l
     }
     ext4_dir_destroy_result(&ref, &res);
     int put = ext4_fs_put_inode_ref(&ref);
-    return r != EOK ? r : put;
+    if (r == EOK)
+        r = put;
+    if (r == EOK && *type == EXT4_DE_DIR && len <= DIR_NAME_MAX) {
+        d.ino = *ino;
+        memcpy(d.name, name, len);
+        dirs_first(DIRS_KEPT - 1, d);
+    }
+    return r;
+}
+
+#ifdef FS_EXT4_CHECK_NAMES
+// The host tests' check of every remembered answer against the card's. A failed read says nothing.
+bool fs_ext4_check_names = true;
+static void check_kept(const fs_cred_t *who, uint32_t dir, const char *name, size_t len, int r,
+                       uint32_t ino) {
+    uint32_t real = 0;
+    uint8_t type = 0;
+    dir_kept_t was[DIRS_KEPT];
+    memcpy(was, dirs, sizeof was);
+    int c = lookup_on_card(who, dir, name, len, &real, &type);
+    memcpy(dirs, was, sizeof dirs);
+    if (c == EIO || c == ENOMEM || (c == r && (c != EOK || (real == ino && type == EXT4_DE_DIR))))
+        return;
+    fprintf(stderr, "remembered: %.*s in %u: %d, inode %u; on the card: %d, inode %u\n", (int)len,
+            name, (unsigned)dir, r, (unsigned)ino, c, (unsigned)real);
+    abort();
+}
+#endif
+
+static int lookup(const fs_cred_t *who, uint32_t dir, const char *name, size_t len, uint32_t *ino,
+                  uint8_t *type) {
+    const dir_kept_t *d = dirs_find(dir, name, len);
+    if (!d)
+        return lookup_on_card(who, dir, name, len, ino, type);
+    int r = who && !fs_access_ok(who, d->uid, d->gid, d->mode, true, FS_ACC_X) ? EACCES : EOK;
+    if (r == EOK) {
+        *ino = d->ino;
+        *type = EXT4_DE_DIR;
+    }
+#ifdef FS_EXT4_CHECK_NAMES
+    if (fs_ext4_check_names)
+        check_kept(who, dir, name, len, r, d->ino);
+#endif
+    return r;
 }
 
 // Reads `path` (absolute: the layer checked it) into `buf` as lwext4 is to see it, and says
@@ -924,6 +1025,7 @@ static bool time_ok(int64_t t) {
 // Joins the group; the caller commits it or not (e_sync(), e_close()).
 static fs_err_t stamp(uint32_t ino, int64_t t) {
     call_start();
+    call_keeps_names = true;            // a directory's time isn't remembered
     group_join(GROUP_PLAIN, FS_EXT4_RESERVE_INODE);
     int r = ext4_inode_mtime_set(MP, ino, (uint32_t)t);
     return call_end(group_joined(r, 0), true);
@@ -1047,11 +1149,14 @@ static fs_err_t e_open(fs_file_store_t *s, const fs_cred_t *who, const char *pat
         of |= O_TRUNC;                          // its own transactions, after the group's commit
     call_start();
     if (!at.ino) {
+        call_keeps_names = true;
         call_hold = name_hold(at.parent, path_a + at.name, false);
         group_join(GROUP_ALLOCS, FS_EXT4_RESERVE_JOIN);  // a create joins; an emptying open doesn't
     }
     struct ext4_inode_owner owner = made_by(who, false, flags);
-    int r = ext4_fopen_owned(&h->f, path_a, of, &owner);
+    // A file that is there and stays as it is: by the inode walk() found, not by a second walk.
+    int r = at.ino && !truncates ? ext4_fopen_inode(&h->f, MP, at.ino, of)
+                                 : ext4_fopen_owned(&h->f, path_a, of, &owner);
     if (!at.ino)
         r = group_joined(r, 0);
     err = call_end(r, !at.ino || truncates);
@@ -1092,6 +1197,7 @@ static fs_err_t write_steps(e4_file_t *h, const char *buf, size_t n, size_t *put
     *put = 0;
     do {
         call_start();
+        call_keeps_names = true;
         group_join(GROUP_ALLOCS, reserve);
         wc = write_needs = 0;
         write_allowed = false;
@@ -1730,6 +1836,7 @@ static fs_err_t e_remove(const fs_cred_t *who, const char *path) {
             return err;
     }
     call_start();
+    call_keeps_names = true;                        // a file's name goes, no directory's
     call_hold = is_long ? FS_EXT4_HOLD_NAME : 0;    // its extent tree goes too
     group_join(GROUP_FREES, FS_EXT4_RESERVE_JOIN);
     return call_end(group_joined(ext4_fremove(path_a), 0), true);
@@ -2176,6 +2283,7 @@ static void why_set(fs_why_t *why, const char *words, int code) {
 // Lets the mount go. Writing nothing when read-only, or when the journal's stop fails (#1266:
 // ext4_umount() drops by itself when the device refuses writes).
 static void let_go(void) {
+    dirs_forget();
     if (mounted) {
         bool drop = ro || dev.bd->write_error;
         if (!drop && group_is_open()) {         // an unmount commits the group

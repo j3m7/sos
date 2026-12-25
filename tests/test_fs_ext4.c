@@ -5836,6 +5836,237 @@ TEST(a_smaller_card_after_a_larger_one_takes_files) {
     CHECK_EQ(fsck(), 0);
 }
 
+// --- remembered directories (#1331) ----------------------------------------------------------
+//
+// These say what must come out, with the comparison of every remembered answer off
+// (fs_ext4_check_names), so that they hold by themselves. In the other tests it is on.
+
+static fs_err_t stat_as(const fs_cred_t *who, const char *path) {
+    fs_stat_t st;
+    return fs_stat(who, path, &st);
+}
+
+static const fs_cred_t DIR_OWNER = {.uid = 1001, .gid = 1001};
+static const fs_cred_t OTHER_USER = {.uid = 1002, .gid = 1002};
+
+// `/p`, open to everybody, with `/p/d` and the file `/p/d/f` in it, looked up a moment ago.
+static void remembered_dirs(fs_ext4_group_mode_t mode) {
+    setup_grouped(mode, FS_EXT4_GROUP_KB, FS_EXT4_GROUP_BLOCKS);
+    fs_ext4_check_names = false;
+    CHECK_EQ(fs_mkdir(&FS_USER, "/p"), FS_OK);
+    CHECK_EQ(fs_mkdir(&FS_USER, "/p/d"), FS_OK);
+    CHECK_EQ(write_file("/p/d/f", "old", 3), FS_OK);
+    CHECK_EQ(stat_as(&FS_USER, "/p/d/f"), FS_OK);
+    CHECK_EQ(stat_as(&FS_USER, "/p/d/f"), FS_OK);
+}
+
+static void remembered_done(void) {
+    fs_ext4_check_names = true;
+    CHECK_EQ(fs_ext4_read_only(), FS_EXT4_WRITABLE);
+    fs_unmount();
+    CHECK_EQ(fsck(), 0);
+}
+
+static const fs_ext4_group_mode_t two_modes[] = { FS_EXT4_GROUP_SYNC, FS_EXT4_GROUP_OFF };
+
+// Who may pass is asked at each use, of the user who asks now, by the rights the directory has now.
+TEST(a_remembered_directory_asks_each_user) {
+    for (int m = 0; m < 2; m++) {
+        remembered_dirs(two_modes[m]);
+        CHECK_EQ(fs_set_owner(&FS_SYSTEM, "/p/d", 1001, 1001), FS_OK);
+        CHECK_EQ(stat_as(&OTHER_USER, "/p/d/f"), FS_OK);
+        CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/p/d", 0700), FS_OK);
+        CHECK_EQ(stat_as(&OTHER_USER, "/p/d/f"), FS_ACCES);
+        CHECK_EQ(stat_as(&DIR_OWNER, "/p/d/f"), FS_OK);
+        CHECK_EQ(stat_as(&OTHER_USER, "/p/d/f"), FS_ACCES);
+        // The right is `/p/d`'s, also for what isn't there and on the way to a directory in it.
+        CHECK_EQ(fs_mkdir(&FS_SYSTEM, "/p/d/sub"), FS_OK);
+        CHECK_EQ(stat_as(&FS_SYSTEM, "/p/d/sub/x"), FS_NOENT);
+        CHECK_EQ(stat_as(&OTHER_USER, "/p/d/sub/x"), FS_ACCES);
+        CHECK_EQ(stat_as(&OTHER_USER, "/p/d/none"), FS_ACCES);
+        CHECK_EQ(stat_as(&OTHER_USER, "/p/d/sub/.."), FS_ACCES);
+        CHECK_EQ(fs_set_owner(&FS_SYSTEM, "/p/d", 1002, 1002), FS_OK);
+        CHECK_EQ(stat_as(&OTHER_USER, "/p/d/f"), FS_OK);
+        CHECK_EQ(stat_as(&DIR_OWNER, "/p/d/f"), FS_ACCES);
+        remembered_done();
+    }
+}
+
+// Renamed, a directory is found by its new name alone; one that takes the old name is another.
+TEST(a_remembered_directory_is_renamed) {
+    for (int m = 0; m < 2; m++) {
+        remembered_dirs(two_modes[m]);
+        CHECK_EQ(fs_rename(&FS_USER, "/p/d", "/p/e", 0), FS_OK);
+        CHECK_EQ(stat_as(&FS_USER, "/p/d/f"), FS_NOPATH);
+        CHECK_EQ(stat_as(&FS_USER, "/p/e/f"), FS_OK);
+        CHECK_EQ(fs_mkdir(&FS_USER, "/p/d"), FS_OK);
+        CHECK_EQ(stat_as(&FS_USER, "/p/d/f"), FS_NOENT);
+        CHECK_EQ(stat_as(&FS_USER, "/p/e/../d/f"), FS_NOENT);
+        // The directory above it: what is under it goes along.
+        CHECK_EQ(stat_as(&FS_USER, "/p/e/f"), FS_OK);
+        CHECK_EQ(fs_rename(&FS_USER, "/p", "/q", 0), FS_OK);
+        CHECK_EQ(stat_as(&FS_USER, "/p/e/f"), FS_NOPATH);
+        CHECK_EQ(stat_as(&FS_USER, "/q/e/f"), FS_OK);
+        remembered_done();
+    }
+}
+
+// Removed, its inode goes to whatever is made next: a file, or a directory by another name.
+TEST(a_remembered_directorys_inode_is_used_again) {
+    for (int m = 0; m < 2; m++) {
+        for (int as_dir = 0; as_dir < 2; as_dir++) {
+            remembered_dirs(two_modes[m]);
+            uint32_t ino = inode_of("/p/d");
+            CHECK_EQ(fs_remove(&FS_USER, "/p/d/f"), FS_OK);
+            CHECK_EQ(stat_as(&FS_USER, "/p/d/f"), FS_NOENT);
+            CHECK_EQ(fs_remove(&FS_USER, "/p/d"), FS_OK);
+            uint32_t got = 0;
+            char path[32];
+            for (int i = 0; i < 8 && got != ino; i++) {
+                snprintf(path, sizeof path, "/n%d", i);
+                CHECK_EQ(as_dir ? fs_mkdir(&FS_USER, path) : write_file(path, "", 0), FS_OK);
+                fs_stat_t st;
+                CHECK_EQ(fs_stat(&FS_USER, path, &st), FS_OK);
+                got = st.id.ino;
+            }
+            CHECK_EQ(got, ino);                 // else the case tests nothing
+            if (as_dir) {
+                snprintf(path + strlen(path), 4, "/f");
+                CHECK_EQ(write_file(path, "other", 5), FS_OK);
+            }
+            CHECK_EQ(stat_as(&FS_USER, "/p/d/f"), FS_NOPATH);
+            CHECK_EQ(stat_as(&FS_USER, "/p/d"), FS_NOENT);
+            CHECK_EQ(write_file("/p/d", "a file", 6), FS_OK);
+            CHECK_EQ(stat_as(&FS_USER, "/p/d/f"), FS_NOTDIR);
+            remembered_done();
+        }
+    }
+}
+
+// Another card with the same inode numbers under other names, and the first one again.
+TEST(a_remembered_directory_is_of_its_card) {
+    remembered_dirs(FS_EXT4_GROUP_SYNC);
+    uint32_t p = inode_of("/p"), d = inode_of("/p/d");
+    fs_unmount();
+    uint8_t *first = malloc(IMAGE_BYTES);
+    if (!first)
+        exit(1);
+    memcpy(first, rd.image, IMAGE_BYTES);
+    memcpy(rd.image, formatted, IMAGE_BYTES);
+    mount_or_die();
+    CHECK_EQ(stat_as(&FS_USER, "/p/d/f"), FS_NOPATH);
+    CHECK_EQ(fs_mkdir(&FS_USER, "/x"), FS_OK);
+    CHECK_EQ(fs_mkdir(&FS_USER, "/x/d"), FS_OK);
+    CHECK_EQ(inode_of("/x"), p);
+    CHECK_EQ(inode_of("/x/d"), d);
+    CHECK_EQ(stat_as(&FS_USER, "/x/d/f"), FS_NOENT);
+    fs_unmount();
+    memcpy(rd.image, first, IMAGE_BYTES);
+    free(first);
+    mount_or_die();
+    CHECK_EQ(stat_as(&FS_USER, "/x/d/f"), FS_NOPATH);
+    CHECK_EQ(stat_as(&FS_USER, "/p/d/f"), FS_OK);
+    remembered_done();
+}
+
+// A directory made in a group that is lost: the read-only card doesn't have it once a read has
+// emptied the cache, and nothing says that it does.
+TEST(a_remembered_directory_of_a_lost_group_is_gone) {
+    setup_default();
+    fs_ext4_check_names = false;
+    CHECK_EQ(fs_mkdir(&FS_USER, "/p"), FS_OK);
+    CHECK_EQ(fs_sync_all(), FS_OK);
+    CHECK_EQ(fs_mkdir(&FS_USER, "/p/d"), FS_OK);
+    CHECK_EQ(stat_as(&FS_USER, "/p/d/f"), FS_NOENT);
+    card_fails_writes();
+    CHECK(fs_sync_all() != FS_OK);
+    card_works();
+    CHECK_EQ(fs_ext4_read_only(), FS_EXT4_RO_WRITE_ERROR);
+    stat_as(&FS_USER, "/p/d/f");                // from the cache still, or from the card
+    ext4_cache_drain("/");
+    CHECK_EQ(stat_as(&FS_USER, "/p/d/f"), FS_NOPATH);
+    fs_ext4_check_names = true;
+    recover_and_check();
+}
+
+// What it is for: work on files in one directory doesn't read the way there for each. Without the
+// memory a create took 29 reads, a stat 9, a read 20, a copy 49 and a removal 31; the limits lie
+// between that and what it takes now (23, 0.1, 2, 28, 24), so that no exception to the forgetting
+// goes unnoticed.
+static double reads_each(uint64_t from, unsigned n) {
+    return (double)(rd.reads - from) / n;
+}
+
+TEST(files_in_one_directory_cost_few_reads) {
+    enum { N = 100 };
+    setup();
+    fill_big();
+    sync_groups_only();
+    fs_ext4_check_names = false;
+    CHECK_EQ(fs_mkdir(&FS_USER, "/var"), FS_OK);
+    CHECK_EQ(fs_mkdir(&FS_USER, "/var/tmp"), FS_OK);
+    CHECK_EQ(fs_mkdir(&FS_USER, "/var/tmp/d"), FS_OK);
+    CHECK_EQ(fs_mkdir(&FS_USER, "/var/tmp/e"), FS_OK);
+    uint32_t blocks = rd.bd.bc->cnt;
+    rd.bd.bc->cnt = 8;                          // the Pico 2 W's cache and budget
+    ext4_mem_set_budget(64u * 1024u);
+    static uint8_t buf[4096];
+    char path[40];
+    fs_file_t f;
+    size_t got;
+    double each[5];
+    uint64_t from = rd.reads;
+    for (int i = 0; i < N; i++) {
+        snprintf(path, sizeof path, "/var/tmp/d/file%03d.txt", i);
+        CHECK_EQ(write_file(path, big, 3000), FS_OK);
+    }
+    each[0] = reads_each(from, N);
+    CHECK_EQ(fs_sync_all(), FS_OK);
+    ext4_cache_trim("/", true);
+    from = rd.reads;
+    for (int i = 0; i < N; i++) {
+        snprintf(path, sizeof path, "/var/tmp/d/file%03d.txt", i);
+        CHECK_EQ(stat_as(&FS_USER, path), FS_OK);
+    }
+    each[1] = reads_each(from, N);
+    from = rd.reads;
+    for (int i = 0; i < N; i++) {
+        snprintf(path, sizeof path, "/var/tmp/d/file%03d.txt", i);
+        CHECK_EQ(fs_open(&f, &FS_USER, path, FS_O_READ), FS_OK);
+        CHECK_EQ(fs_read(&f, buf, sizeof buf, &got), FS_OK);
+        CHECK_EQ(got, 3000);
+        CHECK(!memcmp(buf, big, 3000));
+        CHECK_EQ(fs_close(&f), FS_OK);
+    }
+    each[2] = reads_each(from, N);
+    from = rd.reads;
+    for (int i = 0; i < N; i++) {
+        snprintf(path, sizeof path, "/var/tmp/d/file%03d.txt", i);
+        CHECK_EQ(fs_open(&f, &FS_USER, path, FS_O_READ), FS_OK);
+        CHECK_EQ(fs_read(&f, buf, sizeof buf, &got), FS_OK);
+        CHECK_EQ(fs_close(&f), FS_OK);
+        snprintf(path, sizeof path, "/var/tmp/e/file%03d.txt", i);
+        CHECK_EQ(write_file(path, buf, got), FS_OK);
+    }
+    each[3] = reads_each(from, N);
+    from = rd.reads;
+    for (int i = 0; i < N; i++) {
+        snprintf(path, sizeof path, "/var/tmp/d/file%03d.txt", i);
+        CHECK_EQ(fs_remove(&FS_USER, path), FS_OK);
+    }
+    each[4] = reads_each(from, N);
+    printf("  reads a file: create %.1f, stat %.1f, read %.1f, copy %.1f, remove %.1f\n", each[0],
+           each[1], each[2], each[3], each[4]);
+    CHECK(each[0] < 26);
+    CHECK(each[1] < 1);
+    CHECK(each[2] < 4);
+    CHECK(each[3] < 31);
+    CHECK(each[4] < 27);
+    ext4_mem_set_budget(0);
+    rd.bd.bc->cnt = blocks;
+    remembered_done();
+}
+
 TEST_MAIN(
     if (argc > 1 && !strcmp(argv[1], "--reserve")) {
         printf("%zu\n", measure_reserve());
@@ -5933,6 +6164,12 @@ TEST_MAIN(
     RUN(a_large_directory_grows_in_what_is_held_rename);
     RUN(a_large_directory_grows_in_what_is_held_mkdir);
     RUN(a_smaller_card_after_a_larger_one_takes_files);
+    RUN(a_remembered_directory_asks_each_user);
+    RUN(a_remembered_directory_is_renamed);
+    RUN(a_remembered_directorys_inode_is_used_again);
+    RUN(a_remembered_directory_is_of_its_card);
+    RUN(a_remembered_directory_of_a_lost_group_is_gone);
+    RUN(files_in_one_directory_cost_few_reads);
     RUN(a_write_into_a_hole);
     RUN(a_write_into_a_hole_whose_allocation_fails);
     RUN(a_hole_without_extents_is_refused);
