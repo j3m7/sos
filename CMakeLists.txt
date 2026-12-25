@@ -681,6 +681,7 @@ set(SOS_SOURCES_NATIVE
     src/native/box_check.c
     src/native/box_chip.c
     src/native/box_switch.c
+    src/native/calls.c
     src/native/load.c
     src/native/load_fix.c
     src/native/run_call.c

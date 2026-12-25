@@ -114,6 +114,23 @@ void native_entry(void *task) { (void)task; }     // never called: the test is c
 uint32_t native_fix_size(void) { return 40000; }
 void native_fix_copy(uint8_t *to) { memset(to, 0x77, FIX); }
 
+// A call of the program's: its answer once core 0 has it, within `passes`.
+static native_ans_t call_in(unsigned passes, uint32_t number, uint32_t a0, uint32_t a1, const char *data,
+                            uint32_t len) {
+    t->req = (native_req_t){ .number = number, .arg = { a0, a1 }, .len = len };
+    if (data)
+        memcpy(t->data, data, len);
+    t->mail = NATIVE_ASKED;
+    for (unsigned i = 0; i < passes && t->mail == NATIVE_ASKED; i++)
+        native_poll();
+    CHECK_EQ(t->mail, NATIVE_ANSWERED);
+    t->mail = NATIVE_NO_MAIL;
+    return t->ans;
+}
+static native_ans_t call(uint32_t number, uint32_t a0, uint32_t a1, const char *data) {
+    return call_in(1, number, a0, a1, data, data ? (uint32_t)strlen(data) : 0);
+}
+
 // --- the shell ---------------------------------------------------------------------------------------
 
 static char said[4096], out[8192];
@@ -170,6 +187,14 @@ void core0_turn(void) {}
 void loop_wake(uint32_t classes) { (void)classes; }
 void loop_due(uint64_t at) { (void)at; }
 void loop_due_now(void) {}
+static char logged[256];
+void log_msg(int pri, const char *fmt, ...) {
+    (void)pri;
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(logged, sizeof logged, fmt, ap);
+    va_end(ap);
+}
 bool cron_is_runner(const shell_t *s) { (void)s; return from_cron; }
 bool box_chip_ok(shell_t *s) { (void)s; return !chip_open; }
 bool script_may_control(const shell_t *s, uint16_t starter) { return !s->uid || s->uid == starter; }
@@ -260,6 +285,7 @@ static void loaded(void) {
     for (; t->stage != NATIVE_LOADED && n < 1000; n++)
         native_poll();
     CHECK(t->stage == NATIVE_LOADED);
+    CHECK_EQ(t->mail, NATIVE_NO_MAIL);  // nothing is answered that this one didn't ask
 }
 
 // --- tests -------------------------------------------------------------------------------------------
@@ -399,7 +425,7 @@ TEST(a_read_that_fails) {
     fresh();
     native("native /prog");
     core1_clears();
-    fs_mem_fail_from(FS_MEM_READ, fs_mem_calls(FS_MEM_READ) + 1, FS_IO);
+    fs_mem_fail_from(FS_MEM_READ, 1, FS_IO);
     polls(1000);
     CHECK(core1_stop_asked());
     CHECK_EQ(fs_mem_open_files(), 0);
@@ -550,6 +576,131 @@ TEST(user_del_and_a_second_start) {
     nothing_held();
 }
 
+TEST(files) {
+    fresh();
+    CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/", 0777), FS_OK);
+    native("native /prog");
+    t->mail = NATIVE_ASKED;             // before it is loaded nothing is served
+    core1_clears();
+    polls(2);
+    CHECK_EQ(t->mail, NATIVE_ASKED);
+    t->mail = NATIVE_NO_MAIL;
+    loaded();
+    CHECK_EQ(call(SOS_CALL_OPEN, SOS_O_RDWR | SOS_O_CREAT, 0640, "new").value, 3);
+    CHECK_EQ(call(SOS_CALL_WRITE, 3, 0, "hello").value, 5);
+    CHECK_EQ(call(SOS_CALL_LSEEK, 3, SOS_SEEK_SET, NULL).value, 0);
+    native_ans_t r = call(SOS_CALL_READ, 3, 100, NULL);
+    CHECK(r.value == 5 && r.len == 5 && !memcmp(t->data, "hello", 5));
+    CHECK_EQ(call(SOS_CALL_OPEN, 0, 0, "none").value, -SOS_ENOENT);
+    CHECK_EQ(call(SOS_CALL_OPENDIR, 0, 0, "/").value, 0);
+    CHECK_EQ(call(99, 0, 0, NULL).value, -SOS_ENOSYS);
+    // The file is the starter's, in the directory it was started in.
+    fs_stat_t st;
+    CHECK_EQ(fs_stat(&FS_SYSTEM, "/new", &st), FS_OK);
+    CHECK(st.uid == 1000 && (st.mode & 07777) == 0640);
+    // A write behind a gap takes several passes, and the words of a request are read once.
+    t->req = (native_req_t){ .number = SOS_CALL_LSEEK, .arg = { 3, SOS_SEEK_SET, 20000, 0 } };
+    t->mail = NATIVE_ASKED;
+    polls(1);
+    CHECK_EQ(t->mail, NATIVE_ANSWERED);
+    t->req = (native_req_t){ .number = SOS_CALL_WRITE, .arg = { 3 }, .len = 1 };
+    t->data[0] = 'x';
+    t->mail = NATIVE_ASKED;
+    polls(1);
+    CHECK_EQ(t->mail, NATIVE_ASKED);
+    t->req.arg[0] = 77;
+    polls(20);
+    CHECK_EQ(t->mail, NATIVE_ANSWERED);
+    CHECK_EQ(t->ans.value, 1);
+    CHECK_EQ(fs_stat(&FS_SYSTEM, "/new", &st), FS_OK);
+    CHECK_EQ(st.size, 20001);
+    // It ends with a file and a directory open: closed one per pass, then its job ends.
+    CHECK_EQ(fs_mem_open_files(), 1);
+    core1_ends(NATIVE_EXITED, 0);
+    unsigned steps = 1;
+    while (step(false))
+        steps++;
+    CHECK_EQ(steps, 3);
+    CHECK(!failed && !said[0] && ends == 1);
+    nothing_held();
+    // The next one has none of its files.
+    native("native /prog");
+    loaded();
+    CHECK_EQ(call(SOS_CALL_READ, 3, 10, NULL).value, -SOS_EBADF);
+    CHECK(!step(true));
+    core1_ends(NATIVE_STOPPED, 0);
+    polls(3);
+    nothing_held();
+}
+
+TEST(files_of_a_stopped_one) {
+    fresh();
+    CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/", 0777), FS_OK);
+    native("native /prog");
+    loaded();
+    CHECK_EQ(call(SOS_CALL_OPEN, SOS_O_RDWR | SOS_O_CREAT, 0644, "gap").value, 3);
+    t->req = (native_req_t){ .number = SOS_CALL_LSEEK, .arg = { 3, SOS_SEEK_SET, 40000, 0 } };
+    t->mail = NATIVE_ASKED;
+    polls(1);
+    t->req = (native_req_t){ .number = SOS_CALL_WRITE, .arg = { 3 }, .len = 1 };
+    t->mail = NATIVE_ASKED;
+    polls(2);
+    CHECK_EQ(t->mail, NATIVE_ASKED);
+    CHECK(!step(true));                 // Ctrl-C in the middle of that write
+    polls(30);
+    CHECK_EQ(t->mail, NATIVE_ASKED);    // not served any more
+    CHECK_EQ(fs_mem_open_files(), 1);   // nor closed while core 1 runs
+    CHECK_EQ(ends, 0);
+    core1_ends(NATIVE_STOPPED, 0);
+    polls(3);
+    CHECK_EQ(ends, 1);
+    nothing_held();
+    // The next one's first call isn't the last one's half a write.
+    native("native /prog");
+    loaded();
+    CHECK_EQ(call(SOS_CALL_OPENDIR, 0, 0, "/").value, 0);
+    core1_ends(NATIVE_EXITED, 0);
+    while (step(false)) {}
+    CHECK_EQ(ends, 2);
+    nothing_held();
+    // An error at the close of a file it left open is said, and the line has failed.
+    fresh();
+    CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/", 0777), FS_OK);
+    native("native /prog");
+    loaded();
+    CHECK_EQ(call(SOS_CALL_OPEN, SOS_O_RDWR | SOS_O_CREAT, 0644, "f").value, 3);
+    CHECK_EQ(call(SOS_CALL_WRITE, 3, 0, "hello").value, 5);
+    fs_mem_fail_from(FS_MEM_CLOSE, 1, FS_IO);
+    core1_ends(NATIVE_EXITED, 0);
+    while (step(false)) {}
+    CHECK(failed && strstr(said, "native: /prog: a file it left open: "));
+    CHECK_EQ(ends, 1);
+    // With no one to tell, or a shell that takes no output after a stop from elsewhere, it is logged.
+    for (int stuck = 0; stuck < 2; stuck++) {
+        fresh();
+        logged[0] = '\0';
+        CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/", 0777), FS_OK);
+        native("native /prog");
+        loaded();
+        CHECK_EQ(call(SOS_CALL_OPEN, SOS_O_RDWR | SOS_O_CREAT, 0644, "f").value, 3);
+        fs_mem_fail_from(FS_MEM_CLOSE, 1, FS_IO);
+        if (stuck) {
+            space = 0;
+            core1_prints("stuck");
+            kind->stop(&sh);
+        } else {
+            CHECK(!step(true));
+        }
+        core1_ends(NATIVE_STOPPED, 0);
+        polls(3);
+        now += 1000000;
+        polls(2);
+        CHECK_EQ(ends, 1);
+        CHECK(strstr(logged, "/prog: a file it left open: "));
+        job = NULL;
+    }
+}
+
 TEST(much_output) {
     fresh();
     native("native /prog");
@@ -590,5 +741,7 @@ TEST_MAIN(
     RUN(ctrl_c);
     RUN(stopped_from_elsewhere);
     RUN(user_del_and_a_second_start);
+    RUN(files);
+    RUN(files_of_a_stopped_one);
     RUN(much_output);
 )

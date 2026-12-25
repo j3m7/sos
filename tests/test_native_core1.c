@@ -38,11 +38,13 @@ static uint8_t file[16384];
 static size_t file_len;
 
 typedef struct {
-    uint32_t number, a[3];
+    uint32_t number, a[4];
     bool lost;                          // its frame isn't in its own memory
+    bool over_frame;                    // its answer is to go over its frame
 } call_t;
 static call_t calls[16];                // the program; answers[] is what each gave
 static uint32_t answers[16];
+static uint32_t returns[7];
 static unsigned n_calls, entries, stop_at_entry;
 static char printed[16384];
 static size_t n_printed;
@@ -60,6 +62,24 @@ static void drain(void) {
         printed[n_printed++] = t.out[t.tail++ % NATIVE_OUT];
 }
 
+// Core 0's file calls: what was asked, and answers that say how much of `data` they fill.
+static native_req_t mails[16];
+static uint8_t mail_data[SOS_IO_MAX];
+static unsigned n_mails;
+static native_ans_t mail_answer;
+static bool core0_answers;
+
+static void answer_mail(void) {
+    if (t.mail != NATIVE_ASKED || !core0_answers)
+        return;
+    CHECK_EQ(core1_pulse.waiting, CORE1_WAIT_CORE0);
+    mails[n_mails++ % 16] = t.req;
+    memcpy(mail_data, t.data, sizeof mail_data);
+    memset(t.data, 0x3c, sizeof t.data);
+    t.ans = mail_answer;
+    t.mail = NATIVE_ANSWERED;
+}
+
 void core0_turn(void) {
     static unsigned turns;
     if (++turns > 100000)
@@ -68,6 +88,7 @@ void core0_turn(void) {
         core1_task.stop = true;
     if (core0_drains)
         drain();
+    answer_mail();
     if (!core0_loads || t.stage != NATIVE_READY)
         return;
     // The data region is clear before anything of the file is in.
@@ -118,6 +139,7 @@ void box_go(box_regs_t *r) {
                 CHECK(!"the stack holds something");
     } else {
         answers[i - 1] = frame[0];
+        CHECK(!memcmp(returns, frame + 1, sizeof returns));     // r1 to xPSR as they were at the call
     }
     if (i >= n_calls) {
         CHECK(!"went on after its end");
@@ -127,6 +149,12 @@ void box_go(box_regs_t *r) {
         core1_task.stop = true;
     memcpy(frame, calls[i].a, sizeof calls[i].a);
     frame[4] = calls[i].number;
+    if (calls[i].over_frame) {
+        frame[0] = 3;
+        frame[1] = r->psp;
+        frame[2] = BOX_FRAME_BASIC;
+    }
+    memcpy(returns, frame + 1, sizeof returns);
     if (calls[i].lost)
         r->psp = BASE;                  // in the code
 }
@@ -170,7 +198,9 @@ static native_end_t go(const char *name, const call_t *c, unsigned n) {
 
 static void fresh(void) {
     fake_sau = (fake_sau_t){ .ctrl = 1, .type = 8 };
-    core0_loads = core0_drains = true;
+    core0_loads = core0_drains = core0_answers = true;
+    n_mails = 0;
+    mail_answer = (native_ans_t){ 0 };
     stop_when_waiting = spoil = false;
     stop_at_entry = 0;
 }
@@ -208,6 +238,69 @@ TEST(output) {
     CHECK_EQ(answers[3], SOS_IO_MAX);
     CHECK_EQ(n_printed, 6 + SOS_IO_MAX);
     CHECK(!memcmp(printed, "hello\n", 6));
+}
+
+TEST(file_calls) {
+    fresh();
+    go("hello-O2", (call_t[]){ EXIT(0) }, 1);                           // for the addresses
+    uint32_t hello = t.at.piece[LOAD_DATA].to, heap = t.at.heap;
+    fresh();
+    mail_answer = (native_ans_t){ 100, 100 };
+    call_t c[] = {
+        { .number = SOS_CALL_OPEN, .a = { hello, 5, SOS_O_WRONLY } },   // an answer longer than it has room for
+        { .number = SOS_CALL_READ, .a = { 3, heap, 100 } },
+        { .number = SOS_CALL_READ, .a = { 3, heap + 200, 99 } },
+        { .number = SOS_CALL_READ, .a = { 3, 0x20000000, 100 } },       // never asked
+        { .number = SOS_CALL_LSEEK, .a = { 4, heap, SOS_SEEK_END } },
+        { .number = SOS_CALL_RENAME, .a = { hello, 2, hello + 1, 4 } },
+        EXIT(0),
+    };
+    CHECK_EQ(go("hello-O2", c, 7), NATIVE_EXITED);
+    CHECK_EQ(n_mails, 5);
+    CHECK_EQ(answers[0], (uint32_t)-SOS_EIO);
+    CHECK_EQ(answers[1], 100);
+    CHECK_EQ(answers[2], (uint32_t)-SOS_EIO);
+    CHECK_EQ(answers[3], (uint32_t)-SOS_EFAULT);
+    CHECK_EQ(mails[0].number, SOS_CALL_OPEN);
+    CHECK_EQ(mails[0].arg[0], SOS_O_WRONLY);
+    CHECK_EQ(mails[0].len, 5);
+    CHECK_EQ(mails[3].arg[0], 4);
+    CHECK_EQ(mails[3].arg[1], SOS_SEEK_END);
+    CHECK(mails[3].arg[2] == 0x3c3c3c3c && mails[3].arg[3] == 0x3c3c3c3c);      // what the first read left
+    CHECK_EQ(mails[4].arg[0], 2);
+    CHECK_EQ(mails[4].len, 6);
+    CHECK(!memcmp(mail_data, "heello", 6));             // two parts, one after the other
+    for (uint32_t i = 0; i < 300; i++)                  // the answer went where it was wanted, and no further
+        CHECK_EQ(arena[heap - BASE + i], i < 100 ? 0x3c : 0);
+    CHECK_EQ(t.mail, NATIVE_NO_MAIL);
+    // Less than it has room for: the rest isn't touched.
+    fresh();
+    mail_answer = (native_ans_t){ 10, 10 };
+    CHECK_EQ(go("hello-O2", (call_t[]){ { .number = SOS_CALL_READ, .a = { 3, heap, 100 } }, EXIT(0) }, 2),
+             NATIVE_EXITED);
+    CHECK_EQ(answers[0], 10);
+    for (uint32_t i = 0; i < 100; i++)
+        CHECK_EQ(arena[heap - BASE + i], i < 10 ? 0x3c : 0);
+    // Over the registers it returns with: they are as they were, but for the answer in r0.
+    fresh();
+    mail_answer = (native_ans_t){ 32, 32 };
+    CHECK_EQ(go("hello-O2", (call_t[]){ { .number = SOS_CALL_READ, .over_frame = true }, EXIT(0) }, 2), NATIVE_EXITED);
+    CHECK_EQ(answers[0], 32);
+    CHECK_EQ(n_mails, 1);
+    // An error's answer brings nothing.
+    fresh();
+    mail_answer = (native_ans_t){ -SOS_ENOENT, 0 };
+    CHECK_EQ(go("hello-O2", (call_t[]){ { .number = SOS_CALL_READ, .a = { 3, heap, 100 } }, EXIT(0) }, 2),
+             NATIVE_EXITED);
+    CHECK_EQ(answers[0], (uint32_t)-SOS_ENOENT);
+    CHECK_EQ(arena[heap - BASE], 0);
+    // A stop while core 0 is at it.
+    fresh();
+    core0_answers = false;
+    stop_at_entry = 2;
+    CHECK_EQ(go("hello-O2", c, 1), NATIVE_STOPPED);
+    CHECK_EQ(t.mail, NATIVE_ASKED);
+    CHECK_EQ(entries, 2);
 }
 
 TEST(stops) {
@@ -265,6 +358,7 @@ TEST_MAIN(
     map_arena();
     RUN(a_run);
     RUN(output);
+    RUN(file_calls);
     RUN(stops);
     RUN(damage);
 )
