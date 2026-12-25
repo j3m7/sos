@@ -490,9 +490,15 @@ TEST(another_card) {
     CHECK_EQ(on_path(SOS_CALL_OPENDIR, "/", 0, 0), 0);
     fs_mem_reset();
     CHECK_EQ(c_read(fd, 5), -SOS_EIO);
+    CHECK_EQ(ans.err, FS_STALE);
     CHECK_EQ(c_write(fd, "x"), -SOS_EIO);
+    CHECK_EQ(ans.err, FS_STALE);
+    CHECK_EQ(c_write(fd, ""), -SOS_EIO);
+    CHECK_EQ(ans.err, FS_STALE);
     CHECK_EQ(c_lseek(fd, 0, SOS_SEEK_END), -SOS_EIO);
+    CHECK_EQ(ans.err, FS_STALE);
     CHECK_EQ(serve(SOS_CALL_FSTAT, (uint32_t)fd, SOS_IO_MAX, 0, 0, 0), -SOS_EIO);
+    CHECK_EQ(ans.err, FS_STALE);
     CHECK_EQ(serve(SOS_CALL_READDIR, 0, SOS_IO_MAX, 0, 0, 0), -SOS_EIO);
     CHECK_EQ(ans.err, FS_STALE);
     CHECK_EQ(c_close(fd), -SOS_EIO);
@@ -607,6 +613,16 @@ TEST(which_error_it_was) {
         CHECK_EQ(ans.err, LAYERS[i]);
     }
     CHECK_EQ(c_open("no", SOS_O_RDONLY, 0), -SOS_ENOENT);
+    CHECK_EQ(ans.err, FS_NOENT);
+    static const uint32_t BY_NAME[] = { SOS_CALL_STAT, SOS_CALL_ACCESS, SOS_CALL_UNLINK, SOS_CALL_RMDIR,
+                                        SOS_CALL_CHMOD, SOS_CALL_OPENDIR };
+    for (size_t i = 0; i < sizeof BY_NAME / sizeof *BY_NAME; i++) {
+        CHECK_EQ(on_path(BY_NAME[i], "no", BY_NAME[i] == SOS_CALL_STAT ? SOS_IO_MAX : 0, 0), -SOS_ENOENT);
+        CHECK_EQ(ans.err, BY_NAME[i] == SOS_CALL_OPENDIR ? FS_NOPATH : FS_NOENT);
+    }
+    CHECK_EQ(on_path(SOS_CALL_MKDIR, "a", 0755, 0), -SOS_EEXIST);
+    CHECK_EQ(ans.err, FS_EXIST);
+    CHECK_EQ(c_rename("no", "b"), -SOS_ENOENT);
     CHECK_EQ(ans.err, FS_NOENT);
     // The refusals that aren't the layer's.
     CHECK_EQ(c_read(9, 1), -SOS_EBADF);

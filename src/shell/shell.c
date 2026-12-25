@@ -2613,7 +2613,7 @@ static const char *poweroff_held(const poweroff_t *p, char *buf, size_t len) {
 #if SOS_HAVE_FILES
     if (sdcard_mounted() && files_busy()) {
         snprintf(buf, len, "%d holder%s of open files (a file command, an SFTP transfer, a "
-                 "script's read, mail or a write being saved)", files_holders(),
+                 "script or program (core1 stop), mail or a write being saved)", files_holders(),
                  files_holders() == 1 ? "" : "s");
         return buf;
     }

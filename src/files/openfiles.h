@@ -63,8 +63,9 @@ typedef struct {
 typedef struct {
     int32_t value;                      // the call's answer, or -SOS_E*
     uint32_t len;                       // bytes of data that go with it
-    fs_err_t err;                       // value < 0: the layer's error, which says more than the number (no
-                                        // card, a damaged one); FS_OK when the refusal isn't the layer's
+    fs_err_t err;                       // value < 0: the file layer's error for it, which says more than the
+                                        // number (no card, a damaged one); FS_OK when it has none (a
+                                        // number that isn't open, flags that aren't known)
 } openfiles_ans_t;
 
 // False when `cwd` is too long. `who` is copied.
