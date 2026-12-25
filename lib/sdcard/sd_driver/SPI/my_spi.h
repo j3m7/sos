@@ -77,6 +77,14 @@ typedef struct spi_t {
     dma_channel_config rx_dma_cfg;
     mutex_t mutex;    
     bool initialized;  
+
+    // Changed by SOS (lib/sdcard/SOS-CHANGES.md): the last transfer that failed, as it was found:
+    // whether its DMA was still running, where the sending channel was reading, the bytes each had
+    // left, and the DMA's and the SPI's registers.
+    struct {
+        bool dma_late;
+        uint32_t tx_at, tx_left, rx_left, tx_ctrl, rx_ctrl, sr, ris;
+    } failed;
 } spi_t;
 
 void spi_transfer_start(spi_t *spi_p, const uint8_t *tx, uint8_t *rx, size_t length);

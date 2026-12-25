@@ -1967,16 +1967,25 @@ if (SOS_FUZZ)
     set_property(SOURCE ${SOS_ROOT}/lib/micropython/shared/runtime/gchelper_generic.c APPEND PROPERTY COMPILE_OPTIONS -O0)
 endif()
 add_executable(test_py_run test_py_run.c)
+sos_add_python_sos(test_py_run micropython_host ${CMAKE_CURRENT_SOURCE_DIR}/py_no_sos.c)
 target_include_directories(test_py_run PRIVATE ${SOS_ROOT}/src)
 find_package(Threads REQUIRED)
 target_link_libraries(test_py_run PRIVATE micropython_host m Threads::Threads)
 add_test(NAME py_run COMMAND test_py_run)
 # src/python/py_core1.c over it: a script as a task on core 1. (The sanitizers' frames are larger.)
 add_executable(test_py_core1 test_py_core1.c ${SOS_ROOT}/src/python/py_core1.c)
+sos_add_python_sos(test_py_core1 micropython_host ${CMAKE_CURRENT_SOURCE_DIR}/py_no_sos.c)
 target_include_directories(test_py_core1 PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/lua_core1/include ${SOS_ROOT}/src)
 target_compile_definitions(test_py_core1 PRIVATE PY_STACK=524288)
 target_link_libraries(test_py_core1 PRIVATE micropython_host m Threads::Threads)
 add_test(NAME py_core1 COMMAND test_py_core1)
+# src/python/py_sos.c, `import sos`, with stand-ins for script/script_core1.h's functions.
+add_executable(test_py_sos test_py_sos.c ${SOS_ROOT}/src/script/script_info.c ${SOS_ROOT}/src/script/script_codec.c
+    ${SOS_ROOT}/src/net/http_msg.c)
+target_include_directories(test_py_sos PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/lua_core1/include ${SOS_ROOT}/src)
+sos_add_python_sos(test_py_sos micropython_host)
+target_link_libraries(test_py_sos PRIVATE micropython_host m Threads::Threads)
+add_test(NAME py_sos COMMAND test_py_sos)
 endif()
 
 # src/lua/lua_complete.c: Tab at the Lua prompt, with a real Lua state. LUA_ROOT: as for the
@@ -2977,6 +2986,11 @@ endif()
 if (TARGET micropython_host)                        # any script: compiler, interpreter, modules
     sos_fuzz(python)
     sos_fuzz_use(python LINK micropython_host m Threads::Threads)
+    foreach(t replay_python fuzz_python)
+        if (TARGET ${t})
+            sos_add_python_sos(${t} micropython_host ${CMAKE_CURRENT_SOURCE_DIR}/py_no_sos.c)
+        endif()
+    endforeach()
 endif()
 sos_fuzz(irc_msg ${SOS_ROOT}/src/irc/irc_msg.c ${SOS_ROOT}/src/shell/termtext.c)
 sos_fuzz(irc_session ${SOS_ROOT}/src/irc/irc_session.c ${SOS_ROOT}/src/irc/irc_msg.c ${SOS_ROOT}/src/shell/termtext.c)
@@ -3700,6 +3714,7 @@ if (TARGET wolfcrypt_host)
     set_source_files_properties(${SDCARD_DIR}/sd_driver/sd_card.c PROPERTIES COMPILE_OPTIONS
         "-w;-funsigned-char")
     add_executable(test_sd_mount sd_mount/test_sd_mount.c sd_mount/stubs_generic.c
+        ${SOS_ROOT}/src/files/bounce.c
         ${SOS_ROOT}/src/files/sdcard.c ${SOS_ROOT}/src/files/card_job.c ${SOS_ROOT}/src/core/core1.c
         ${SOS_ROOT}/src/core/meter.c ${SOS_ROOT}/src/files/sdcrypt.c ${SOS_ROOT}/src/files/cardid.c
         ${SOS_ROOT}/src/files/readahead.c ${SOS_ROOT}/src/files/sdstat.c
@@ -3754,7 +3769,10 @@ if (TARGET wolfcrypt_host)
         a_card_that_says_so_is_not_waited_for
         a_card_slow_to_say_so
         a_slow_card_is_not_cut
-        a_bad_place_is_logged_once)
+        a_bad_place_is_logged_once
+        psram_goes_through_sram_on_a_plain_card
+        psram_goes_through_sram_on_an_encrypted_card
+        a_constant_goes_through_sram_on_a_plain_card)
         add_test(NAME sd_mount_${case} COMMAND test_sd_mount ${case})
     endforeach()
 
