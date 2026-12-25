@@ -874,6 +874,73 @@ TEST(wifi_list_add_remove_prefer) {
     CHECK_EQ(c.wifi[0].password[0], 0);
 }
 
+// A network's key (net/wifi_psk.h) goes with its name and passphrase, and with nothing else.
+TEST(wifi_keys_follow_their_networks) {
+    sos_config_t c;
+    config_defaults(&c);
+    uint8_t psk[CONFIG_WIFI_PSK_LEN], check[CONFIG_WIFI_PSK_CHECK_LEN];
+    uint8_t none[CONFIG_WIFI_PSK_LEN] = {0};
+    memset(psk, 0x11, sizeof(psk));
+    memset(check, 0x22, sizeof(check));
+    CHECK(config_wifi_add(&c, "home", "correct horse") == NULL);
+    CHECK(config_wifi_add(&c, "phone", "") == NULL);
+    CHECK(config_wifi_add(&c, "work", "battery staple") == NULL);
+    CHECK(!config_wifi_has_psk(&c.wifi[0]));
+
+    // Only for the network of this name with this passphrase, never for an open one, never zeros.
+    CHECK(!config_wifi_set_psk(&c, "nope", "correct horse", psk, check));
+    CHECK(!config_wifi_set_psk(&c, "home", "another horse", psk, check));
+    CHECK(!config_wifi_set_psk(&c, "phone", "", psk, check));
+    CHECK(!config_wifi_set_psk(&c, "home", "correct horse", none, check));
+    for (unsigned i = 0; i < 3; i++)
+        CHECK(!config_wifi_has_psk(&c.wifi[i]) &&
+              !memcmp(c.wifi[i].psk_check, none, sizeof(c.wifi[i].psk_check)));
+    CHECK(config_wifi_set_psk(&c, "home", "correct horse", psk, check));
+    CHECK(config_wifi_has_psk(&c.wifi[0]) && !config_wifi_has_psk(&c.wifi[2]));
+    CHECK(!memcmp(c.wifi[0].psk, psk, sizeof(psk)) &&
+          !memcmp(c.wifi[0].psk_check, check, sizeof(check)));
+    CHECK(config_lists_valid(&c));
+    none[31] = 1;                                                   // one bit is a key
+    CHECK(config_wifi_set_psk(&c, "work", "battery staple", none, check));
+    CHECK(config_wifi_has_psk(&c.wifi[2]));
+
+    // It moves with its network, and is copied with it.
+    CHECK(config_wifi_prefer(&c, 2));                               // work, home, phone
+    CHECK(!memcmp(c.wifi[1].psk, psk, sizeof(psk)) && !memcmp(c.wifi[0].psk, none, sizeof(none)));
+    CHECK(config_wifi_remove(&c, 0));                               // home, phone
+    CHECK(!memcmp(c.wifi[0].psk, psk, sizeof(psk)) && !config_wifi_has_psk(&c.wifi[1]));
+    CHECK(!config_wifi_has_psk(&c.wifi[2]) && !config_wifi_has_psk(&c.wifi[CONFIG_WIFI_NETS - 1]));
+    config_wifi_net_t n;
+    CHECK(config_wifi_get(&c, 0, &n) && !memcmp(n.psk, psk, sizeof(psk)));
+
+    // Taken away by name; gone with the network, and with a new passphrase for the name.
+    CHECK(!config_wifi_clear_psk(&c, "nope"));
+    CHECK(config_wifi_clear_psk(&c, "home"));
+    none[31] = 0;
+    CHECK(!config_wifi_has_psk(&c.wifi[0]) && !memcmp(c.wifi[0].psk_check, none, sizeof(check)));
+    CHECK(config_wifi_set_psk(&c, "home", "correct horse", psk, check));
+    CHECK(config_wifi_set_first(&c, "home", "another horse") == NULL);
+    CHECK(!config_wifi_has_psk(&c.wifi[0]) && !memcmp(c.wifi[0].psk_check, none, sizeof(check)));
+    CHECK(config_wifi_set_psk(&c, "home", "another horse", psk, check));
+    CHECK(config_wifi_add(&c, "work", "battery staple") == NULL);   // home, phone, work
+    CHECK(config_wifi_set_first(&c, "work", "battery staple") == NULL);     // home is replaced
+    CHECK_EQ(config_wifi_count(&c), 2);
+    for (unsigned i = 0; i < CONFIG_WIFI_NETS; i++)
+        CHECK(!config_wifi_has_psk(&c.wifi[i]));
+    CHECK(config_wifi_set_psk(&c, "work", "battery staple", psk, check));
+    CHECK(config_wifi_remove(&c, 0));
+    for (unsigned i = 0; i < CONFIG_WIFI_NETS; i++)
+        CHECK(!config_wifi_has_psk(&c.wifi[i]));
+
+    // No key without a passphrase.
+    CHECK(config_lists_valid(&c));
+    memcpy(c.wifi[0].psk, psk, sizeof(psk));                        // phone, open
+    CHECK(!config_lists_valid(&c));
+    memset(c.wifi[0].psk, 0, sizeof(psk));
+    memcpy(c.wifi[3].psk, psk, sizeof(psk));                        // an entry not in use
+    CHECK(!config_lists_valid(&c));
+}
+
 TEST(wifi_list_capacity) {
     sos_config_t c;
     config_defaults(&c);
@@ -966,6 +1033,7 @@ TEST_MAIN(
     RUN(groups_as_stored);
     RUN(wifi_retries_parsed);
     RUN(wifi_list_add_remove_prefer);
+    RUN(wifi_keys_follow_their_networks);
     RUN(wifi_list_capacity);
     RUN(wifi_set_first_replaces_and_drops_a_duplicate);
     RUN(networks_as_stored);

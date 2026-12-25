@@ -207,7 +207,8 @@ typed the console shows nothing: no greeting, no log lines, no messages from oth
   or the new one, and one bad sector loses nothing: the next start writes the bad copy again.
   `health` checks both copies. They survive reflashing.
 - They're stored sealed (AES-256-GCM under keys derived from the board's root secret): the flash
-  contents don't show the Wi-Fi password, and a record someone else wrote doesn't load. On an
+  contents don't show the Wi-Fi password or the key the board works out from it (so that the
+  Wi-Fi chip needn't at every join), and a record someone else wrote doesn't load. On an
   open board (no secure boot) the root secret is itself in flash, so this protects nothing yet
   from someone who has the board; it's the format a secured board uses (issue #64). Provisioning
   writes the settings unsealed: an open board takes them at its next start, stores them sealed and

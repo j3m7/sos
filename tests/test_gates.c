@@ -530,6 +530,8 @@ static const saver_t savers[] = {
     {"net/route_cmd.c", "save", "its callers use the routes only if that went well; a trial isn't begun if it can't be saved"},
     {"net/wg.c", "wg_save_private", "wg setup is flagged"},
     {"net/wg.c", "wg_save", "wg setup is flagged; wg on saves first; wg off stops the tunnel either way"},
+    {"net/wifi.c", "key_refused", "no command: a key the access point refused is taken away; " TAKES_AWAY},
+    {"net/wifi.c", "psk_advance", "no command: a network's key, worked out after a connection and only if it can be saved; a refusal leaves all as it was"},
     {"net/wifi_cmd.c", "cmd_dns", ONLY_SAVES},
     {"net/wifi_cmd.c", "cmd_ip", ONLY_SAVES},
     {"net/wifi_cmd.c", "on_wifi_password", FLAGGED},
