@@ -318,6 +318,7 @@ static unsigned far_seen, far_open_to_others;
 // For the rule that only the file the run wrote is renamed: once that temporary is closed, its
 // name gets another file, with this text ("": no file). NULL: it stays the run's.
 static const char *far_swap;
+static const char *far_swap_from;   // not NULL: that file is this one, renamed over the name
 static bool far_swapped;        // done
 static bool far_stop;           // and the run is stopped before its next step
 static bool paced;              // shell_write must fit write_space (tf's lines)
@@ -547,9 +548,13 @@ void shell_run_job(shell_t *sh, shell_job_fn step, void *arg) {
             far_seen++;
             far_open_to_others += (far_st.mode & 07777) != 0600;
             // While the run writes it, it can't be taken away (FS_BUSY).
-            if (far_swap && fs_remove(&FS_SYSTEM, far_path) == FS_OK) {
+            fs_err_t gone = !far_swap ? FS_BUSY :
+                            far_swap_from ? fs_rename(&FS_SYSTEM, far_swap_from, far_path,
+                                                      FS_RENAME_REPLACE) :
+                            fs_remove(&FS_SYSTEM, far_path);
+            if (gone == FS_OK) {
                 far_swapped = true;
-                if (far_swap[0])
+                if (far_swap[0] && !far_swap_from)
                     CHECK_EQ(fs_mem_put(far_path, far_swap, strlen(far_swap)), FS_OK);
                 if (far_stop) {
                     CHECK(!step(sh, arg, true));
@@ -639,7 +644,7 @@ static const char *far_next(const char *cmd, const char *target) {
 static void setup(void) {
     far_path[0] = '\0';
     far_seen = far_open_to_others = 0;
-    far_swap = NULL;
+    far_swap = far_swap_from = NULL;
     far_swapped = far_stop = false;
     fs_mem_reset();
     fs_mem_set_capacity(CARD_ROOM);
@@ -3775,7 +3780,7 @@ TEST(xf_a_deep_file_through_the_target_directory_meets_what_is_in_its_way) {
 
 // The temporary in the target directory is private (0600) at every step of the run, whatever
 // mode the archive gives the file: the file has that mode once it is in its place, and nothing
-// is left in the target. So too when the run is stopped at any step.
+// is left in the target. So too when the run is stopped at any step (the first mode's runs).
 TEST(xf_a_deep_files_temporary_stays_private_until_it_is_in_place) {
     static uint8_t a[64 << 10];
     static char text[10001];
@@ -3787,7 +3792,7 @@ TEST(xf_a_deep_files_temporary_stays_private_until_it_is_in_place) {
         put_file(a, &n, name, text, T_ARC, modes[m]);
         n = put_end(a, n);
         int k = 0;
-        for (bool stopped = true; stopped && k < 100; k++) {
+        for (bool stopped = true; stopped && k < (m ? 1 : 100); k++) {
             setup();
             card_add("/a.tar", false, a, n);
             card_add("/out", true, "", 0);
@@ -3809,7 +3814,7 @@ TEST(xf_a_deep_files_temporary_stays_private_until_it_is_in_place) {
                 CHECK(far_seen >= 4);       // while it was written (three pieces), and closed
             check_released();
         }
-        CHECK(k > 6 && k < 100);
+        CHECK(m ? k == 1 : k > 6 && k < 100);
     }
     // The mode can't be set once the file is in its place: it is there, whole and private.
     size_t n = 0;
@@ -3847,7 +3852,8 @@ TEST(xf_a_deep_files_temporary_stays_private_until_it_is_in_place) {
 // Only the file the run wrote goes from the target directory into place. With another file
 // under the temporary's name by the time of the rename, or none, the entry is skipped and says
 // so, what is at the name stays as it is, the destination is as it was, and the rest of the
-// archive is extracted; a run stopped then leaves that file alone too.
+// archive is extracted; a run stopped then leaves that file alone too. The other file is a new
+// one under the name, or one that was on the card before, renamed to it.
 TEST(xf_puts_only_the_file_it_wrote_in_place_from_the_target_directory) {
     static uint8_t a[64 << 10];
     static char want[900], second[300];
@@ -3859,8 +3865,9 @@ TEST(xf_puts_only_the_file_it_wrote_in_place_from_the_target_directory) {
     put_file(a, &n, "after.txt", "after\n", T_ARC, 0644);
     n = put_end(a, n);
     // 0: another file, nothing at the destination; 1: the same with -f over an old file;
-    // 2: no file under the name any more; 3: another file, and the run stopped at once.
-    for (int which = 0; which < 4; which++) {
+    // 2: no file under the name any more; 3: another file, and the run stopped at once;
+    // 4: a file made before the run, renamed over the name.
+    for (int which = 0; which < 5; which++) {
         setup();
         card_add("/a.tar", false, a, n);
         end_setup_dirs();
@@ -3869,6 +3876,10 @@ TEST(xf_puts_only_the_file_it_wrote_in_place_from_the_target_directory) {
         snprintf(far_path, sizeof(far_path), "%s", far_next("tar", "/out"));
         far_swap = which == 2 ? "" : "theirs\n";
         far_stop = which == 3;
+        if (which == 4) {
+            far_swap_from = "/theirs";
+            card_mk(far_swap_from, false, far_swap, strlen(far_swap));
+        }
         tick = 20000;                       // a piece of work a step
         run(which == 1 ? "tar xf /a.tar -C /out -f" : "tar xf /a.tar -C /out");
         CHECK(far_swapped);
@@ -3882,6 +3893,7 @@ TEST(xf_puts_only_the_file_it_wrote_in_place_from_the_target_directory) {
             CHECK(!card_has(far_path));
         else
             CHECK(card_text(far_path, "theirs\n"));
+        CHECK(!card_has("/theirs"));
         if (which == 3) {
             CHECK_HAS("0 files, 0 directories, 0 skipped: ");
             CHECK_HAS("stopped: Ctrl-C\n");
@@ -3941,7 +3953,7 @@ TEST(xf_a_file_whose_cut_temporary_would_be_itself_comes_through_the_target) {
             card_mk(dir, true, "", 0);
             card_mk(dest, false, "old\n", 4);
             tick = 20000;
-            cancel_after = k;
+            cancel_after = force ? k : 0;   // without -f: the one run, not stopped
             run(force ? "tar xf /a.tar -C /out -f" : "tar xf /a.tar -C /out");
             CHECK(card_text(dest, "old\n") || (force && card_text(dest, "new\n")));
             CHECK_EQ(card_count("/out"), 1);
@@ -3950,7 +3962,7 @@ TEST(xf_a_file_whose_cut_temporary_would_be_itself_comes_through_the_target) {
             if (!strstr(out, "stopped"))
                 break;
         }
-        CHECK(k > 2 && k < 100);
+        CHECK(force ? k > 2 && k < 100 : k == 1);
         CHECK(card_text(dest, force ? "new\n" : "old\n"));
         if (!force)
             CHECK_HAS("x.part: exists (-f replaces it)\n");
