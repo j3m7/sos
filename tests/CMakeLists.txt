@@ -542,12 +542,12 @@ add_executable(test_box_check test_box_check.c ${SOS_ROOT}/src/native/box_check.
 target_include_directories(test_box_check PRIVATE ${SOS_ROOT}/src)
 add_test(NAME box_check COMMAND test_box_check)
 
-# src/native/calls.c: core 0's side of a native program's file calls (native.md §12), over the file layer's
-# backend in memory.
-add_executable(test_native_calls test_native_calls.c ${SOS_ROOT}/src/native/calls.c
+# src/files/openfiles.c: the open files of a native program or a script, and its calls on them (native.md
+# §12), over the file layer's backend in memory.
+add_executable(test_openfiles test_openfiles.c ${SOS_ROOT}/src/files/openfiles.c
     ${SOS_ROOT}/src/files/path.c ${FS_MEM_SRC})
-target_include_directories(test_native_calls PRIVATE ${SOS_ROOT}/src)
-add_test(NAME native_calls COMMAND test_native_calls)
+target_include_directories(test_openfiles PRIVATE ${SOS_ROOT}/src)
+add_test(NAME openfiles COMMAND test_openfiles)
 
 # src/native/load.c and load_fix.c: a native program's file laid out and its addresses put in (native.md
 # §12.1); and that load_fix() needs nothing outside itself, asked of the firmware's compiler.
@@ -575,7 +575,7 @@ target_compile_definitions(test_native_core1 PRIVATE NATIVE_DATA="${CMAKE_CURREN
 add_test(NAME native_core1 COMMAND test_native_core1)
 # src/native/run_host.c, core 0's side whole.
 add_executable(test_native_host test_native_host.c ${SOS_ROOT}/src/native/run_host.c ${SOS_ROOT}/src/native/run_call.c
-    ${SOS_ROOT}/src/native/calls.c ${SOS_ROOT}/src/native/load.c ${SOS_ROOT}/src/native/box_check.c ${SOS_ROOT}/src/core/core1_regions.c
+    ${SOS_ROOT}/src/files/openfiles.c ${SOS_ROOT}/src/native/load.c ${SOS_ROOT}/src/native/box_check.c ${SOS_ROOT}/src/core/core1_regions.c
     ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/script/script_opts.c ${SOS_ROOT}/src/core/heaptag.c ${FS_MEM_SRC})
 target_include_directories(test_native_host PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/native_core1/include ${SOS_ROOT}/src)
 target_compile_definitions(test_native_host PRIVATE NATIVE_DATA="${CMAKE_CURRENT_SOURCE_DIR}/data/native")
@@ -3082,8 +3082,9 @@ sos_fuzz(sftp_fs ${CMAKE_CURRENT_SOURCE_DIR}/record_stub.c ${SOS_ROOT}/src/core/
     ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/shell/words.c ${SOS_ROOT}/src/core/heaptag.c
     ${FS_MEM_SRC})
 sos_fuzz_use(sftp_fs INCLUDE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${CMAKE_CURRENT_SOURCE_DIR}/stubs/sftp)
-# A native program's requests as a hostile program would make them (src/native/calls.c).
-sos_fuzz(native_calls ${SOS_ROOT}/src/native/calls.c ${SOS_ROOT}/src/files/path.c ${FS_MEM_SRC})
+# A native program's requests as a hostile program would make them (src/files/openfiles.c).
+sos_fuzz(openfiles ${SOS_ROOT}/src/files/openfiles.c ${SOS_ROOT}/src/files/path.c ${FS_MEM_SRC})
+sos_fuzz_use(openfiles INCLUDE ${CMAKE_CURRENT_SOURCE_DIR})
 
 # A native program's file, and its tables alone.
 sos_fuzz(native_load ${SOS_ROOT}/src/native/load.c ${SOS_ROOT}/src/native/load_fix.c)
@@ -3314,6 +3315,8 @@ add_library(sos_ext4_host STATIC ${SOS_EXT4_SOURCES} ext4_ramdisk.c ext4_workloa
     ${SOS_ROOT}/src/files/fscheck.c)     # ramdisk_e2fsck() holds it to e2fsck's word
 target_include_directories(sos_ext4_host PUBLIC ${SOS_ROOT}/src ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(sos_ext4_host PUBLIC lwext4_host)
+# Every directory src/fs/fs_ext4.c remembers is compared with the card's at each use (#1331).
+target_compile_definitions(sos_ext4_host PUBLIC FS_EXT4_CHECK_NAMES)
 add_executable(test_ext4 test_ext4.c)
 target_link_libraries(test_ext4 PRIVATE sos_ext4_host)
 add_test(NAME ext4 COMMAND test_ext4)
@@ -3555,6 +3558,10 @@ sos_ext4_twin(test_tar)
 sos_ext4_twin(test_unzip)
 sos_ext4_twin(test_tar_limits xf_remembers_what_mem_limit_tar_sets)
 sos_ext4_twin(test_files)
+# These two run with the RAM disk's check of itself (SOS_RAMDISK_VERIFY, ext4_ramdisk.h): what
+# it puts back at a reset, goes back to at a power cut and gives e2fsck to read is held to whole
+# copies. test_files changes cards, test_mail_outbox cuts the power.
+set_tests_properties(files_ext4 PROPERTIES ENVIRONMENT SOS_RAMDISK_VERIFY=1)
 sos_ext4_twin(test_rm)
 sos_ext4_twin(test_sftp_fs)
 sos_ext4_twin(test_cred)
@@ -3650,6 +3657,7 @@ sos_ext4_twin(test_mime_view)
 sos_ext4_twin(test_mail_save)
 if (TARGET test_mail_outbox)
     sos_ext4_twin(test_mail_outbox)
+    set_tests_properties(mail_outbox_ext4 PROPERTIES ENVIRONMENT SOS_RAMDISK_VERIFY=1)
 endif()
 # The case that cuts every change at every step and stops the sync after it at every point
 # (425 rounds, about 33 s) is a sweep beside the rest (about 12 s).
@@ -3692,7 +3700,7 @@ sos_split_test(mail_sync_ext4 test_mail_sync_ext4
 # The replace sweep (about 50 s) beside the rest (about 45 s).
 sos_ext4_twin(test_stage NO_TEST)
 sos_ext4_twin(test_owners)
-sos_ext4_twin(test_native_calls)
+sos_ext4_twin(test_openfiles)
 sos_split_test(stage_ext4 test_stage_ext4 replace_cuts=replace_survives_a_cut_anywhere)
 
 # A mount whole, from src/files/sdcard.c to the bytes on the SPI, by the time it takes with a card
@@ -3749,8 +3757,36 @@ if (TARGET wolfcrypt_host)
         a_short_wait_does_not_cut_an_open_write
         a_short_wait_after_a_write_that_never_ends
         a_short_wait_on_a_card_that_sends_no_data
-        a_short_wait_on_a_card_busy_for_good)
+        a_short_wait_on_a_card_busy_for_good
+        a_pass_of_reads_without_data
+        a_pass_of_reads_without_data_late_in_the_pass
+        a_pass_on_a_card_busy_for_good
+        the_first_bad_read_of_a_pass_has_all_its_tries
+        a_long_command_keeps_its_time
+        core_1_has_no_limit
+        a_long_command_on_a_card_that_stalls
+        a_card_that_says_so_is_not_waited_for
+        a_card_slow_to_say_so
+        a_slow_card_is_not_cut
+        a_bad_place_is_logged_once)
         add_test(NAME sd_mount_${case} COMMAND test_sd_mount ${case})
+    endforeach()
+
+    # A mounted card with one bad block: the log writer over the file layer, lwext4 and the driver
+    # (tests/sd_mount/test_sd_badblock.c).
+    add_executable(test_sd_badblock sd_mount/test_sd_badblock.c ${SOS_ROOT}/src/core/logfile.c
+        ${SOS_ROOT}/src/core/logfile_fat.c ${SOS_ROOT}/src/core/log.c ${SOS_ROOT}/src/core/loopwake.c
+        ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/fs/fs.c ${SOS_ROOT}/src/fs/fs_table.c
+        ${SOS_ROOT}/src/fs/fs_ext4.c ${SD_MOUNT_DRIVER})
+    target_include_directories(test_sd_badblock PRIVATE sd_mount/stubs ${CMAKE_CURRENT_SOURCE_DIR}
+        ${SOS_ROOT}/src)
+    target_include_directories(test_sd_badblock SYSTEM PRIVATE ${SDCARD_DIR}/include
+        ${SDCARD_DIR}/sd_driver ${SDCARD_DIR}/sd_driver/SPI)
+    target_link_libraries(test_sd_badblock PRIVATE sos_ext4_host)
+    target_compile_definitions(test_sd_badblock PRIVATE NDEBUG SOS_WATCHDOG_MS=8000)
+    target_compile_options(test_sd_badblock PRIVATE -funsigned-char -fno-sanitize=shift)
+    foreach(case no_data an_error_at_once busy_for_good)
+        add_test(NAME sd_badblock_${case} COMMAND test_sd_badblock ${case})
     endforeach()
 endif()
 
