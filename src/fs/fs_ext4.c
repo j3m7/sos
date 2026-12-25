@@ -465,21 +465,27 @@ static int trans_hook(void) {
 // try (write_steps()): the block's need and the inode's block, read before this.
 static size_t write_needs;
 
+// A block was allowed in this ext4_fwrite(). lwext4's `first` says something else: whether nothing
+// is changed yet, which a write that began in a block the file had already isn't, though its first
+// new block takes as much as any.
+static bool write_allowed;
+
 static bool write_room_hook(bool first, uint32_t tree) {
-    if (first && !tree)
-        return true;                        // FS_EXT4_RESERVE_WRITE, asked for at the start
-    size_t need = FS_EXT4_RESERVE_BLOCK + tree * FS_EXT4_RESERVE_TREE;
+    size_t need = !write_allowed && !tree ? FS_EXT4_RESERVE_FIRST
+                                          : FS_EXT4_RESERVE_BLOCK + tree * FS_EXT4_RESERVE_TREE;
     for (int trimmed = 0; trimmed < 2; trimmed++) {
         ext4_mem_stats_t s;
         ext4_mem_stats(&s);
         if ((!s.budget || (s.now <= s.budget && s.budget - s.now >= need)) &&
-            ext4_mem_heap_room(need))
+            ext4_mem_heap_room(need)) {
+            write_allowed = true;
             return true;
+        }
         if (!trimmed)
             ext4_cache_trim(MP, false);
     }
     if (first)
-        write_needs = need + 5 * 1024;
+        write_needs = need + FS_EXT4_RESERVE_AGAIN;
     return false;
 }
 
@@ -1053,6 +1059,7 @@ static fs_err_t write_steps(e4_file_t *h, const char *buf, size_t n, size_t *put
         call_start();
         group_join(GROUP_ALLOCS, reserve);
         wc = write_needs = 0;
+        write_allowed = false;
         int r = ext4_fwrite(&h->f, buf + *put, n - *put, &wc);
         r = group_joined(r, wc);
         *put += wc;
