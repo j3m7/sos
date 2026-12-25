@@ -234,6 +234,11 @@ if (DEFINED PICO_SDK_PATH AND EXISTS ${LWIP_HOST_ROOT}/src/core/tcp_in.c)
     target_include_directories(test_rxpool PRIVATE ${SOS_ROOT}/src)
     target_link_libraries(test_rxpool PRIVATE lwip_host)
     add_test(NAME rxpool COMMAND test_rxpool)
+    # src/net/dhcp_again.c, the request for an address sent again, over the same lwIP's DHCP client.
+    add_executable(test_dhcp_again test_dhcp_again.c ${SOS_ROOT}/src/net/dhcp_again.c)
+    target_include_directories(test_dhcp_again PRIVATE ${SOS_ROOT}/src)
+    target_link_libraries(test_dhcp_again PRIVATE lwip_host)
+    add_test(NAME dhcp_again COMMAND test_dhcp_again)
     # src/net/fw_in.c, the filter for incoming traffic, in front of the same lwIP.
     add_executable(test_fw_in test_fw_in.c)
     target_include_directories(test_fw_in PRIVATE ${SOS_ROOT}/src)
@@ -422,6 +427,11 @@ add_executable(test_wifi_pick test_wifi_pick.c ${SOS_ROOT}/src/net/wifi_pick.c)
 target_include_directories(test_wifi_pick PRIVATE ${SOS_ROOT}/src)
 add_test(NAME wifi_pick COMMAND test_wifi_pick)
 
+# src/net/wifi_addrask.c: when the request for an address is sent again while joining.
+add_executable(test_wifi_addrask test_wifi_addrask.c ${SOS_ROOT}/src/net/wifi_addrask.c)
+target_include_directories(test_wifi_addrask PRIVATE ${SOS_ROOT}/src)
+add_test(NAME wifi_addrask COMMAND test_wifi_addrask)
+
 # src/net/wifi_keywait.c: the chip's wait for the first key message, by round of a join.
 add_executable(test_wifi_keywait test_wifi_keywait.c ${SOS_ROOT}/src/net/wifi_keywait.c)
 target_include_directories(test_wifi_keywait PRIVATE ${SOS_ROOT}/src)
@@ -591,7 +601,9 @@ add_test(NAME native_core1 COMMAND test_native_core1)
 # src/native/run_host.c, core 0's side whole.
 add_executable(test_native_host test_native_host.c ${SOS_ROOT}/src/native/run_host.c ${SOS_ROOT}/src/native/run_call.c
     ${SOS_ROOT}/src/files/openfiles.c ${SOS_ROOT}/src/native/load.c ${SOS_ROOT}/src/native/box_check.c ${SOS_ROOT}/src/core/core1_regions.c
-    ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/script/script_opts.c ${SOS_ROOT}/src/core/heaptag.c ${FS_MEM_SRC})
+    ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/script/script_opts.c ${SOS_ROOT}/src/core/heaptag.c
+    ${SOS_ROOT}/src/edit/taskscreen.c ${SOS_ROOT}/src/script/script_screen_view.c ${SOS_ROOT}/src/edit/screen.c
+    ${SOS_ROOT}/src/shell/termtext.c ${SOS_ROOT}/src/shell/charwidth.c ${FS_MEM_SRC})
 target_include_directories(test_native_host PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/native_core1/include ${SOS_ROOT}/src)
 target_compile_definitions(test_native_host PRIVATE NATIVE_DATA="${CMAKE_CURRENT_SOURCE_DIR}/data/native")
 add_test(NAME native_host COMMAND test_native_host)

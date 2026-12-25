@@ -79,6 +79,7 @@ enum {
     KEY_SHIFT_WORD_RIGHT,
     KEY_SHIFT_CTRL_HOME,
     KEY_SHIFT_CTRL_END,
+    KEYS_PAST_LAST,             // no key: one more than the last (tests/test_lua_screen.c goes through them)
 };
 
 // A KEY_SHIFT_* key as the key without Shift (KEY_SHIFT_UP -> KEY_UP); any other key as itself.

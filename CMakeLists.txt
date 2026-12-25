@@ -437,6 +437,8 @@ set(SOS_SOURCES
     src/net/rxpool.c
     src/net/net_check.c
     src/net/wifi_pick.c
+    src/net/dhcp_again.c
+    src/net/wifi_addrask.c
     src/net/wifi_keywait.c
     src/net/wifi_names.c
     src/net/ping.c
@@ -597,8 +599,6 @@ set(SOS_SOURCES_LUA
     src/lua/lua_info.c
     src/lua/lua_input.c
     src/lua/lua_screen.c
-    src/script/script_screen_view.c
-    src/edit/taskscreen.c
     src/lua/lua_json.c
     src/lua/lua_la.c            # sos.la
     src/lua/lua_sandbox.c
@@ -715,6 +715,9 @@ set(SOS_SOURCES_PYTHON
 )
 if (NOT SOS_FEATURE_LUA)
     list(APPEND SOS_SOURCES_NATIVE src/script/script_rights.c)
+endif()
+if (SOS_FEATURE_LUA OR SOS_FEATURE_NATIVE)       # the full screen of a script or a program
+    list(APPEND SOS_SOURCES src/edit/taskscreen.c src/script/script_screen_view.c)
 endif()
 if (SOS_FEATURE_NATIVE OR SOS_FEATURE_PYTHON OR (SOS_HAVE_FILES AND SOS_FEATURE_LUA))
     list(APPEND SOS_SOURCES src/files/openfiles.c)       # a program's or a script's open files

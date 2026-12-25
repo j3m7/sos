@@ -387,11 +387,25 @@ void ramdisk_to_mark(ramdisk_t *rd)
     }
 }
 
+// Why there is no word of e2fsck's, for the caller to print: a full or over-quota $TMPDIR is the
+// usual reason.
+static int not_run(char *out, size_t out_len, const char *what, int err)
+{
+    const char *dir = getenv("TMPDIR");
+    if (out)
+        snprintf(out, out_len, "e2fsck wasn't run: %s in %s: %s\n", what,
+                 dir && *dir ? dir : "/tmp", strerror(err));
+    return -1;
+}
+
 static int run_e2fsck(const ramdisk_t *rd, char *out, size_t out_len)
 {
     char path[256];
     int fd = -1;
     bool saved;
+    if (out && out_len)
+        out[0] = '\0';                          // never the last run's report
+    errno = 0;
     if (rd->kept) {
         verify(rd, false);
         saved = pieces_to_file(rd, false);
@@ -400,12 +414,16 @@ static int run_e2fsck(const ramdisk_t *rd, char *out, size_t out_len)
     } else {
         fd = image_file(path, sizeof path);
         if (fd < 0)
-            return -1;
+            return not_run(out, out_len, "no file for the image", errno);
         saved = save(rd, fd);
+        int err = errno;
         close(fd);
+        errno = err;
     }
     int status = -1;
-    if (saved) {
+    if (!saved) {
+        not_run(out, out_len, "the image can't be written", errno ? errno : ENOSPC);
+    } else {
         char cmd[320];
         snprintf(cmd, sizeof cmd, "e2fsck -fn '%s' 2>&1", path);
         FILE *p = popen(cmd, "r");
@@ -423,6 +441,11 @@ static int run_e2fsck(const ramdisk_t *rd, char *out, size_t out_len)
                 out[at < out_len ? at : out_len - 1] = '\0';
             int w = pclose(p);
             status = WIFEXITED(w) ? WEXITSTATUS(w) : -1;
+            if (status < 0 && out && at < out_len)
+                snprintf(out + at, out_len - at, "e2fsck didn't exit: wait status %#x\n",
+                         (unsigned)w);
+        } else {
+            not_run(out, out_len, "no process for it", errno);
         }
     }
     if (fd >= 0)

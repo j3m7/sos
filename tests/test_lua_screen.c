@@ -16,6 +16,7 @@
 #include "lualib.h"
 
 #include "edit/screen.h"
+#include "files/openfiles_abi.h"
 #include "lua/lua_screen.h"
 #include "script/script_screen_view.h"
 #include "shell/keys.h"
@@ -46,10 +47,12 @@ static int fake_open(int *r, int *c, const char **why) {
 static int fake_draw(const uint8_t *data, size_t len, const char **why) {
     draws++;
     last_draw_len = len;
-    CHECK(len <= SCRIPT_SCREEN_DATA);
+    CHECK(len <= SOS_SCREEN_DATA);
     bool end;
-    if (!lsv_draw(&view, data, len, rows, cols, &end, why))
+    if (lsv_draw(&view, data, len, rows, cols, &end)) {
+        *why = "refused";
         return -1;
+    }
     frames += end;
     return 0;
 }
@@ -63,7 +66,7 @@ static int fake_key(uint32_t ms, uint32_t *keys, int *r, int *c, const char **wh
         *why = key_why;
         return -1;
     }
-    return lsv_take(&view, keys, SCRIPT_SCREEN_KEYS_MAX);
+    return lsv_take(&view, keys, SOS_SCREEN_KEYS_MAX);
 }
 
 static void fake_close(void) {
@@ -310,7 +313,7 @@ TEST(a_row_longer_than_a_request_is_cut) {
     reset();
     run("local s = screen.open() s:row(1, string.rep('z', 10000)) s:flush()");
     CHECK_EQ(frames, 1);
-    CHECK(last_draw_len <= SCRIPT_SCREEN_DATA);
+    CHECK(last_draw_len <= SOS_SCREEN_DATA);
     CHECK_EQ(strlen(row(0, 400)), 400u);
 }
 
@@ -343,19 +346,19 @@ TEST(keys_have_names) {
     CHECK_EQ(key_asks, 1);              // one answer carried them all
 }
 
-// A key answer fills the object's keys[] to the brim: it has SCRIPT_SCREEN_KEYS_MAX slots, and kn is
+// A key answer fills the object's keys[] to the brim: it has SOS_SCREEN_KEYS_MAX slots, and kn is
 // capped at that, so the read loop (keys[ki++] while ki < kn) is driven right to the last slot.
 // Under the test binary's sanitiser a read one past the end would show here. l_key's clamp holds
 // kn and ki to the same range from the other side, should they ever arrive out of it (#1442).
 // The view's ring must reach the object's buffer for one answer to fill it; they are both 64.
-_Static_assert(LSV_KEYS >= SCRIPT_SCREEN_KEYS_MAX, "the ring must be able to fill a key answer");
+_Static_assert(LSV_KEYS >= SOS_SCREEN_KEYS_MAX, "the ring must be able to fill a key answer");
 TEST(a_full_key_buffer_stays_in_bounds) {
     reset();
-    for (int i = 0; i < SCRIPT_SCREEN_KEYS_MAX; i++)
+    for (int i = 0; i < SOS_SCREEN_KEYS_MAX; i++)
         lsv_key(&view, 'a');
     // Each s:key(0) returns one; count them until nil. One answer carries the whole buffer.
     char want[16];
-    snprintf(want, sizeof(want), "%d", SCRIPT_SCREEN_KEYS_MAX);
+    snprintf(want, sizeof(want), "%d", SOS_SCREEN_KEYS_MAX);
     CHECK(!strcmp(run("local s = screen.open() local n = 0 "
                       "while s:key(0) do n = n + 1 end out = tostring(n)"),
                   want));
@@ -367,7 +370,7 @@ TEST(a_key_waits_as_long_as_asked) {
     CHECK(!strcmp(run("local s = screen.open() out = tostring(s:key(0.25))"), "nil"));
     CHECK_EQ(last_ms, 250u);
     run("local s = screen.open() s:key()");
-    CHECK_EQ(last_ms, SCRIPT_SCREEN_FOREVER);
+    CHECK_EQ(last_ms, SOS_SCREEN_FOREVER);
     run("local s = screen.open() s:key(-1)");
     CHECK_EQ(last_ms, 0u);
     run("local s = screen.open() s:key(1e12)");
@@ -377,7 +380,7 @@ TEST(a_key_waits_as_long_as_asked) {
 // Keys without a name don't stretch a limited wait: the next ask doesn't wait again.
 TEST(unnamed_keys_do_not_stretch_a_timeout) {
     reset();
-    lsv_key(&view, 0x7fff);             // no name
+    lsv_key(&view, 0x1c);               // Ctrl and backslash: no name
     CHECK(!strcmp(run("local s = screen.open() out = tostring(s:key(5))"), "nil"));
     CHECK_EQ(key_asks, 2);
     CHECK_EQ(last_ms, 0u);
@@ -447,28 +450,50 @@ TEST(rows_keep_only_what_the_screen_shows) {
     CHECK_EQ((size_t)view.row[4].cap, LSV_ROW_MAX(20));
     CHECK_EQ(strlen(row(4, 20)), 20u);
     bool end;
-    const char *why = NULL;
-    const uint8_t past[] = {SCRIPT_SCREEN_DRAW_END, 0, 0, 0, 0, 9, 0, 1, 0, 'a'};
-    CHECK(lsv_draw(&view, past, sizeof(past), 5, 20, &end, &why));
+    const uint8_t past[] = {SOS_SCREEN_DRAW_END, 0, 0, 0, 0, 9, 0, 1, 0, 'a'};
+    CHECK_EQ(lsv_draw(&view, past, sizeof(past), 5, 20, &end), 0);
     CHECK(view.row[9].text == NULL);
 }
 
 TEST(a_malformed_draw_is_refused) {
     reset();
     bool end;
-    const char *why = NULL;
-    const uint8_t cut[] = {SCRIPT_SCREEN_DRAW_END, 0, 0, 0, 0, 0, 0, 10, 0, 'a'};
-    CHECK(!lsv_draw(&view, cut, sizeof(cut), 24, 80, &end, &why));
-    CHECK(!strcmp(why, "a draw cut short"));
+    const uint8_t cut[] = {SOS_SCREEN_DRAW_END, 0, 0, 0, 0, 0, 0, 10, 0, 'a'};
+    CHECK_EQ(lsv_draw(&view, cut, sizeof(cut), 24, 80, &end), SOS_EINVAL);
     CHECK(!end);
-    CHECK(!lsv_draw(&view, cut, 3, 24, 80, &end, &why));
+    CHECK_EQ(lsv_draw(&view, cut, 3, 24, 80, &end), SOS_EINVAL);
+    // A flag that isn't known, before any row.
+    const uint8_t flag[] = {SOS_SCREEN_DRAW_END | 0x80, 0, 0, 0, 0, 2, 0, 1, 0, 'a'};
+    CHECK_EQ(lsv_draw(&view, flag, sizeof(flag), 24, 80, &end), SOS_EINVAL);
+    CHECK(!end && !view.row[2].text);
     // A row past the most rows a screen has: ignored.
-    const uint8_t far[] = {SCRIPT_SCREEN_DRAW_END, 0, 0, 0, 0, 0xff, 0xff, 1, 0, 'a'};
-    CHECK(lsv_draw(&view, far, sizeof(far), 24, 80, &end, &why));
+    const uint8_t far[] = {SOS_SCREEN_DRAW_END, 0, 0, 0, 0, 0xff, 0xff, 1, 0, 'a'};
+    CHECK_EQ(lsv_draw(&view, far, sizeof(far), 24, 80, &end), 0);
     CHECK(end);
 }
 
+// Every key of keys.h has a number of its own that tasks get, and a name in Lua, or is the full-screen host's.
+TEST(no_key_is_lost) {
+    uint32_t seen[KEYS_PAST_LAST - KEY_UP];
+    int n = 0;
+    for (int key = KEY_UP; key < KEYS_PAST_LAST; key++) {
+        uint32_t code = lsv_key_code(key);
+        if (key == KEY_CURSOR_POS || key == KEY_ATTACHED || key == KEY_LOCKED || key == KEY_RESIZED) {
+            CHECK_EQ(code, 0);
+            continue;
+        }
+        char name[16] = "";
+        CHECK(code >= 0x100 && code < SOS_KEY_CHAR);
+        CHECK(lua_screen_key_name(code, name) && name[0]);
+        for (int i = 0; i < n; i++)
+            CHECK(seen[i] != code);
+        seen[n++] = code;
+    }
+    CHECK_EQ(n, 28);
+}
+
 TEST_MAIN(
+    RUN(no_key_is_lost);
     RUN(open_gives_the_size_and_close_gives_it_back);
     RUN(a_refused_open_is_nil_and_why);
     RUN(one_screen_at_a_time);

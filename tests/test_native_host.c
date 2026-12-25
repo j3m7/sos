@@ -16,6 +16,8 @@
 #include "core/heap.h"
 #include "core/loopwake.h"
 #include "cron/cron.h"
+#include "edit/fshost.h"
+#include "edit/taskscreen.h"
 #include "files/files.h"
 #include "files/stage.h"
 #include "fs/fs_mem.h"
@@ -24,6 +26,7 @@
 #include "native/run.h"
 #include "pico/time.h"
 #include "script/script_rights.h"
+#include "shell/keys.h"
 #include "time/timesync.h"
 
 #include "holds_count.h"
@@ -213,6 +216,70 @@ int shell_read_in(shell_t *s, void *buf, size_t len) {
     return (int)n;
 }
 bool timesync_clock_set(void) { return clock_set; }
+
+// The full screen: a host with one view, as edit/fshost.c steps it.
+static struct {
+    fshost_t *h;
+    const fsview_ops_t *ops;            // NULL: not running
+    void *self;
+    screen_t *scr;
+    bool closing;
+    fshost_then_fn then;
+    void *then_arg;
+} fs;
+static bool no_host;
+static unsigned sizes_asked;
+
+fshost_t *fshost_new(void) {
+    if (no_host)
+        return NULL;
+    memset(&fs, 0, sizeof fs);
+    return fs.h = calloc(1, sizeof(fshost_t));
+}
+void fshost_discard(fshost_t *h) { free(h); }
+void fshost_then(fshost_t *h, fshost_then_fn then, void *arg) { (void)h; fs.then = then; fs.then_arg = arg; }
+void fshost_run(fshost_t *h, shell_t *s, const fsview_ops_t *ops, void *self, screen_t *scr, prompt_t *line) {
+    (void)h, (void)s, (void)line;
+    fs.ops = ops;
+    fs.self = self;
+    fs.scr = scr;
+    job = NULL;
+}
+void fshost_close(fshost_t *h, int result) { (void)h, (void)result; fs.closing = true; }
+void fshost_ask_size(fshost_t *h) { (void)h; sizes_asked++; }
+void fshost_say(fshost_t *h, bool bad, const char *fmt, ...) {
+    (void)h, (void)bad;
+    size_t n = strlen(said);
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(said + n, sizeof said - n, fmt, ap);
+    va_end(ap);
+}
+
+static void screen_ends(bool cancel) {
+    const fsview_ops_t *ops = fs.ops;
+    fshost_then_fn then = fs.then;
+    void *arg = fs.then_arg;
+    ops->stop(fs.h, fs.self, cancel);
+    ops->free(fs.self);
+    free(fs.h);
+    memset(&fs, 0, sizeof fs);
+    then(&sh, arg, cancel);
+}
+// A pass of the view; false once it has closed.
+static bool view(void) {
+    if (!fs.closing)
+        fs.ops->step(fs.h, fs.self);
+    if (fs.closing)
+        screen_ends(false);
+    return fs.ops;
+}
+static void key(int k) { fs.ops->key(fs.h, fs.self, k); }
+static bool row_has(int r, const char *what) {
+    static char row[SCREEN_ROW_BYTES];
+    row[fs.scr->render(fs.scr->ctx, r, row)] = '\0';
+    return strstr(row, what);
+}
 
 static bool step(bool cancel) {
     if (!job)
@@ -1267,6 +1334,345 @@ TEST(time_and_directory) {
     nothing_held();
 }
 
+// --- its full screen (native.md §13) -----------------------------------------------------------------
+
+// A call for it, left with core 0 for a pass of the loop.
+static void screen_asks(uint32_t number, uint32_t a0, uint32_t a1, const void *data, uint32_t len) {
+    t->req = (openfiles_req_t){ .number = number, .arg = { a0, a1 }, .len = len };
+    if (data)
+        memcpy(t->data, data, len);
+    t->mail = NATIVE_ASKED;
+    native_poll();
+}
+static int32_t answer(void) {
+    CHECK_EQ(t->mail, NATIVE_ANSWERED);
+    t->mail = NATIVE_NO_MAIL;
+    return t->ans.value;
+}
+static bool waits(void) { return t->mail == NATIVE_ASKED; }
+
+static void screen_open(void) {
+    native("native /prog");
+    loaded();
+    screen_asks(SOS_CALL_SCREEN_OPEN, 4, 0, NULL, 0);
+    CHECK(waits());
+    CHECK(step(false) && fs.ops && !job);
+    fs.ops->resize(fs.self, 30, 100);
+    CHECK(view());
+    CHECK_EQ(answer(), 0);
+    CHECK(t->ans.len == 4 && !memcmp(t->data, "\x1e\0\x64\0", 4));
+}
+
+static const uint8_t A_ROW[] = { SOS_SCREEN_DRAW_END, 0, 0, 0, 0, 1, 0, 4, 0, 'a', 27, 'b', 'c' };
+
+TEST(a_screen) {
+    fresh();
+    screen_open();
+    screen_asks(SOS_CALL_SCREEN_DRAW, 0, 0, A_ROW, sizeof A_ROW);
+    CHECK(waits());
+    CHECK(view());
+    CHECK_EQ(answer(), 0);
+    CHECK(row_has(1, "a?bc"));
+    // Keys: none yet, then more than there is room for.
+    screen_asks(SOS_CALL_SCREEN_KEY, 12, 500, NULL, 0);
+    CHECK(view() && waits());
+    key(KEY_UP), key('x'), key(KEY_SHIFT_WORD_LEFT);
+    CHECK(view());
+    CHECK_EQ(answer(), 2);
+    uint32_t k[2];
+    memcpy(k, t->data + 4, 8);
+    CHECK(t->ans.len == 12 && k[0] == SOS_KEY_UP && k[1] == 'x');
+    screen_asks(SOS_CALL_SCREEN_KEY, 4096, 0, NULL, 0);
+    CHECK(view());
+    CHECK_EQ(answer(), 1);
+    memcpy(k, t->data + 4, 4);
+    CHECK_EQ(k[0], SOS_KEY_SHIFT_CTRL_LEFT);
+    // The time is over; no limit; a new size.
+    screen_asks(SOS_CALL_SCREEN_KEY, 8, 500, NULL, 0);
+    CHECK(view() && waits());
+    now += 499000;
+    CHECK(view() && waits());
+    now += 1000;
+    CHECK(view());
+    CHECK_EQ(answer(), 0);
+    screen_asks(SOS_CALL_SCREEN_KEY, 8, SOS_SCREEN_FOREVER, NULL, 0);
+    now += 3600ull * 1000000;
+    CHECK(view() && waits());
+    fs.ops->resize(fs.self, 24, 80);
+    CHECK(view());
+    CHECK_EQ(answer(), 1);
+    memcpy(k, t->data + 4, 4);
+    CHECK(k[0] == SOS_KEY_RESIZE && !memcmp(t->data, "\x18\0\x50\0", 4));
+    // Its other calls go on; what it prints is counted.
+    CHECK_EQ(call(SOS_CALL_GETCWD, 100, 0, NULL).value, 2);
+    core1_prints("under it");
+    CHECK(view());
+    screen_asks(SOS_CALL_SCREEN_CLOSE, 0, 0, NULL, 0);
+    CHECK(!view() && job);
+    CHECK_EQ(answer(), 0);
+    CHECK(strstr(said, "8 bytes printed") && !out[0]);
+    // A second one, and the end with it open.
+    screen_asks(SOS_CALL_SCREEN_OPEN, 4, 0, NULL, 0);
+    CHECK(step(false) && fs.ops);
+    now += 600000;                      // the terminal never says its size
+    CHECK(view());
+    CHECK_EQ(answer(), 0);
+    CHECK(!memcmp(t->data, "\x18\0\x50\0", 4));
+    core1_prints("fine\n");
+    core1_ends(NATIVE_EXITED, 0);
+    said[0] = '\0';
+    CHECK(!view() && job);
+    step(false);
+    CHECK(!failed && !out[0] && strstr(said, "5 bytes printed"));
+    nothing_held();
+}
+
+TEST(screen_refusals) {
+    fresh();
+    native("native /prog");
+    loaded();
+    screen_asks(SOS_CALL_SCREEN_DRAW, 0, 0, A_ROW, sizeof A_ROW);
+    CHECK_EQ(answer(), -SOS_EINVAL);
+    screen_asks(SOS_CALL_SCREEN_KEY, 100, SOS_SCREEN_FOREVER, NULL, 0);
+    CHECK_EQ(answer(), -SOS_EINVAL);
+    screen_asks(SOS_CALL_SCREEN_CLOSE, 0, 0, NULL, 0);
+    CHECK_EQ(answer(), 0);
+    screen_asks(SOS_CALL_SCREEN_OPEN, 3, 0, NULL, 0);
+    CHECK_EQ(answer(), -SOS_EINVAL);
+    // In the background: the shell says so only in the job's own step.
+    static shell_bg_t entry;
+    screen_asks(SOS_CALL_SCREEN_OPEN, 4, 0, NULL, 0);
+    CHECK(waits());
+    sh.jobs.cur = &entry;
+    CHECK(step(false) && job && !fs.ops);
+    sh.jobs.cur = NULL;
+    CHECK_EQ(answer(), -SOS_ENOTTY);
+    no_host = true;
+    screen_asks(SOS_CALL_SCREEN_OPEN, 4, 0, NULL, 0);
+    CHECK(step(false) && job && !fs.ops);
+    CHECK_EQ(answer(), -SOS_ENOMEM);
+    no_host = false;
+    // Only once what it printed is out.
+    core1_prints("first");
+    space = 0;
+    screen_asks(SOS_CALL_SCREEN_OPEN, 4, 0, NULL, 0);
+    CHECK(step(false) && job && !fs.ops && waits());
+    space = 4096;
+    CHECK(step(false) && fs.ops && !strcmp(out, "first"));
+    now += 600000;
+    CHECK(view());
+    CHECK_EQ(answer(), 0);
+    screen_asks(SOS_CALL_SCREEN_OPEN, 4, 0, NULL, 0);
+    CHECK(view());
+    CHECK_EQ(answer(), -SOS_EBUSY);
+    reads(9);
+    CHECK_EQ(answer(), -SOS_EBUSY);
+    screen_asks(SOS_CALL_SCREEN_KEY, 7, 0, NULL, 0);
+    CHECK(view());
+    CHECK_EQ(answer(), -SOS_EINVAL);
+    static const uint8_t BAD[][14] = {
+        { SOS_SCREEN_DRAW_END, 0, 0, 0 },                                           // no whole header
+        { 0x04 | SOS_SCREEN_DRAW_END, 0, 0, 0, 0, 3, 0, 1, 0, 'n' },                // an unknown flag
+        { SOS_SCREEN_DRAW_END, 0, 0, 0, 0, 4, 0, 1, 0, 'y', 5, 0, 9, 0 },           // its second row cut short
+    };
+    static const uint32_t LEN[] = { 4, 10, 14 };
+    for (int i = 0; i < 3; i++) {
+        screen_asks(SOS_CALL_SCREEN_DRAW, 0, 0, BAD[i], LEN[i]);
+        CHECK(view());
+        CHECK_EQ(answer(), -SOS_EINVAL);
+    }
+    CHECK(!row_has(3, "n") && row_has(4, "y"));
+    core1_ends(NATIVE_EXITED, 0);
+    CHECK(!view());
+    step(false);
+    nothing_held();
+    // Its input or output is a pipe.
+    for (int i = 0; i < 2; i++) {
+        fresh();
+        *(i ? &in_pipe : &out_pipe) = true;
+        native("native /prog");
+        loaded();
+        *(i ? &in_pipe : &out_pipe) = i;        // outside its step the shell speaks of another job's output
+        screen_asks(SOS_CALL_SCREEN_OPEN, 4, 0, NULL, 0);
+        CHECK(waits());
+        *(i ? &in_pipe : &out_pipe) = true;
+        CHECK(step(false) && !fs.ops);
+        CHECK_EQ(answer(), -SOS_ENOTTY);
+        core1_ends(NATIVE_EXITED, 0);
+        step(false);
+        nothing_held();
+    }
+}
+
+// What it printed last is shown if it failed with the screen open.
+TEST(last_words) {
+    static const struct { native_end_t end; int status; bool shown; } S[] = {
+        { NATIVE_EXITED, 1, true }, { NATIVE_EXITED, 0, false }, { NATIVE_BAD_STACK, 0, true },
+        { NATIVE_STOPPED, 0, false },
+    };
+    for (size_t i = 0; i < sizeof S / sizeof *S; i++) {
+        fresh();
+        screen_open();
+        core1_prints("prog: no memory");
+        core1_ends(S[i].end, S[i].status);
+        CHECK(!view() && job);
+        CHECK(!strcmp(out, S[i].shown ? "prog: no memory\n" : ""));
+        CHECK(!strstr(said, "bytes printed") == S[i].shown);
+        step(false);
+        nothing_held();
+    }
+    // The last 256 bytes, from a whole character on, over several passes and the ring's end.
+    fresh();
+    screen_open();
+    char all[3001] = "", want[NATIVE_LAST + 2];
+    for (int i = 0; i < 1000; i++)
+        strcat(all, i % 7 ? "\u00e9." : "abc");
+    for (int at = 0; at < 3000; at += 600) {
+        char part[601] = "";
+        memcpy(part, all + at, 600);
+        core1_prints(part);
+        CHECK(view());
+    }
+    const char *from = all + 3000 - NATIVE_LAST;
+    while ((*from & 0xc0) == 0x80)
+        from++;
+    snprintf(want, sizeof want, "%s\n", from);
+    kind->cut("core 1 was reset");
+    core1_ends(NATIVE_RUNS, 0);
+    CHECK(!view());
+    CHECK(!strcmp(out, want));
+    step(false);
+    nothing_held();
+    // Closed by the program first: said then, and not again.
+    fresh();
+    screen_open();
+    core1_prints("early");
+    CHECK(view());
+    screen_asks(SOS_CALL_SCREEN_CLOSE, 0, 0, NULL, 0);
+    CHECK(!view());
+    CHECK(strstr(said, "5 bytes printed"));
+    CHECK_EQ(answer(), 0);
+    core1_prints("late\n");
+    core1_ends(NATIVE_EXITED, 1);
+    step(false);
+    CHECK(!strcmp(out, "late\n"));
+    nothing_held();
+}
+
+TEST(last_words_and_the_line_before) {
+    // They don't go behind a line begun before the screen.
+    fresh();
+    native("native /prog");
+    loaded();
+    core1_prints("Loading");
+    step(false);
+    screen_asks(SOS_CALL_SCREEN_OPEN, 4, 0, NULL, 0);
+    CHECK(step(false) && fs.ops);
+    fs.ops->resize(fs.self, 24, 80);
+    CHECK(view());
+    CHECK_EQ(answer(), 0);
+    core1_prints("broken\n");
+    core1_ends(NATIVE_EXITED, 1);
+    CHECK(!view() && !strcmp(out, "Loading\nbroken\n"));
+    step(false);
+    nothing_held();
+    // It closed the screen, and failed before the view was gone: only the number of bytes is said.
+    fresh();
+    screen_open();
+    core1_prints("early");
+    CHECK(view());
+    screen_asks(SOS_CALL_SCREEN_CLOSE, 0, 0, NULL, 0);
+    fs.ops->step(fs.h, fs.self);
+    CHECK_EQ(answer(), 0);
+    const fsview_ops_t *ops = fs.ops;
+    fshost_then_fn then = fs.then;
+    void *arg = fs.then_arg;
+    ops->stop(fs.h, fs.self, false);
+    core1_ends(NATIVE_EXITED, 1);
+    ops->free(fs.self);
+    free(fs.h);
+    memset(&fs, 0, sizeof fs);
+    then(&sh, arg, false);
+    CHECK(!out[0] && strstr(said, "5 bytes printed"));
+    step(false);
+    nothing_held();
+}
+
+// The first shell's forgotten view closes between a Ctrl-C on the next program's screen and that one's close.
+TEST(a_forgotten_screen_and_the_next) {
+    fresh();
+    screen_open();
+    kind->stop(&sh);
+    core1_ends(NATIVE_STOPPED, 0);
+    native_poll();
+    now += 1000000;
+    native_poll();
+    CHECK(!taskscreen_is_open());
+    typeof(fs) first = fs;
+    memset(&fs, 0, sizeof fs);
+    job = NULL;
+    screen_open();
+    key(0x03);
+    typeof(fs) second = fs;
+    fs = first;
+    screen_ends(false);                 // says that it was stopped, and leaves the Ctrl-C alone
+    CHECK(!core1_task.stop);
+    fs = second;
+    CHECK(!view() && core1_task.stop && strstr(said, "^C"));
+    core1_ends(NATIVE_STOPPED, 0);
+    polls(3);
+    nothing_held();
+}
+
+// Every other way out gives the terminal back.
+TEST(screen_stops) {
+    // Ctrl-C, with a key asked for: nothing is answered any more.
+    fresh();
+    screen_open();
+    core1_prints("words");
+    screen_asks(SOS_CALL_SCREEN_KEY, 100, SOS_SCREEN_FOREVER, NULL, 0);
+    CHECK(view());
+    key(0x03);
+    native_poll();
+    CHECK(waits() && !view() && !job);
+    CHECK(core1_task.stop && waits() && strstr(said, "^C") && !strstr(out, "words"));
+    core1_ends(NATIVE_STOPPED, 0);
+    polls(3);
+    nothing_held();
+    // `core1 stop` while it waits for a key; its shell goes on.
+    fresh();
+    screen_open();
+    screen_asks(SOS_CALL_SCREEN_KEY, 100, SOS_SCREEN_FOREVER, NULL, 0);
+    CHECK(view());
+    kind->stop(&sh);
+    CHECK(view() && waits());
+    core1_ends(NATIVE_STOPPED, 0);
+    CHECK(!view() && job);
+    step(false);
+    CHECK(strstr(said, "stopped") && failed);
+    nothing_held();
+    // The same, but its shell doesn't go on: freed under the view, which then closes without touching it. Another
+    // program may have a screen by then.
+    fresh();
+    screen_open();
+    kind->stop(&sh);
+    core1_ends(NATIVE_STOPPED, 0);
+    native_poll();
+    now += 1000000;
+    native_poll();
+    CHECK(!taskscreen_is_open() && ends == 1);
+    CHECK(!view() && !job && strstr(said, "stopped"));
+    nothing_held();
+    // The session is gone.
+    fresh();
+    screen_open();
+    screen_ends(true);
+    CHECK(core1_task.stop && !job);
+    core1_ends(NATIVE_STOPPED, 0);
+    polls(3);
+    nothing_held();
+}
+
 TEST_MAIN(
     map_arena();
     RUN(a_run);
@@ -1290,4 +1696,10 @@ TEST_MAIN(
     RUN(stops_at_a_question);
     RUN(from_a_pipe);
     RUN(time_and_directory);
+    RUN(a_screen);
+    RUN(screen_refusals);
+    RUN(last_words);
+    RUN(last_words_and_the_line_before);
+    RUN(a_forgotten_screen_and_the_next);
+    RUN(screen_stops);
 )
