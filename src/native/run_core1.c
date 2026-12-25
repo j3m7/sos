@@ -174,9 +174,9 @@ static native_end_t run(native_task_t *t) {
         if (!box_frame(&l->mem, t->regs.psp, t->regs.exc_return))
             return NATIVE_BAD_STACK;
         uint32_t *frame = (uint32_t *)(uintptr_t)t->regs.psp;
-        uint32_t a[4];
-        memcpy(a, frame, sizeof a);
-        native_look_t w = native_look(&l->mem, frame[4], a);
+        uint32_t was[BOX_FRAME_BASIC / 4];      // r0 to r3, r12, lr, pc, xPSR
+        memcpy(was, frame, sizeof was);
+        native_look_t w = native_look(&l->mem, was[4], was);
         if (w.what == NATIVE_EXIT) {
             t->status = w.value;
             return NATIVE_EXITED;
@@ -188,7 +188,9 @@ static native_end_t run(native_task_t *t) {
         } else if (w.what == NATIVE_ASK && !ask(t, &w)) {
             return NATIVE_STOPPED;
         }
-        frame[0] = (uint32_t)w.value;
+        // All of it again: the program may have had the answer put over it, for a pc and xPSR of its choice.
+        was[0] = (uint32_t)w.value;
+        memcpy(frame, was, sizeof was);
     }
 }
 

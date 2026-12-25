@@ -40,9 +40,11 @@ static size_t file_len;
 typedef struct {
     uint32_t number, a[4];
     bool lost;                          // its frame isn't in its own memory
+    bool over_frame;                    // its answer is to go over its frame
 } call_t;
 static call_t calls[16];                // the program; answers[] is what each gave
 static uint32_t answers[16];
+static uint32_t returns[7];
 static unsigned n_calls, entries, stop_at_entry;
 static char printed[16384];
 static size_t n_printed;
@@ -137,6 +139,7 @@ void box_go(box_regs_t *r) {
                 CHECK(!"the stack holds something");
     } else {
         answers[i - 1] = frame[0];
+        CHECK(!memcmp(returns, frame + 1, sizeof returns));     // r1 to xPSR as they were at the call
     }
     if (i >= n_calls) {
         CHECK(!"went on after its end");
@@ -146,6 +149,12 @@ void box_go(box_regs_t *r) {
         core1_task.stop = true;
     memcpy(frame, calls[i].a, sizeof calls[i].a);
     frame[4] = calls[i].number;
+    if (calls[i].over_frame) {
+        frame[0] = 3;
+        frame[1] = r->psp;
+        frame[2] = BOX_FRAME_BASIC;
+    }
+    memcpy(returns, frame + 1, sizeof returns);
     if (calls[i].lost)
         r->psp = BASE;                  // in the code
 }
@@ -264,6 +273,20 @@ TEST(file_calls) {
     for (uint32_t i = 0; i < 300; i++)                  // the answer went where it was wanted, and no further
         CHECK_EQ(arena[heap - BASE + i], i < 100 ? 0x3c : 0);
     CHECK_EQ(t.mail, NATIVE_NO_MAIL);
+    // Less than it has room for: the rest isn't touched.
+    fresh();
+    mail_answer = (native_ans_t){ 10, 10 };
+    CHECK_EQ(go("hello-O2", (call_t[]){ { .number = SOS_CALL_READ, .a = { 3, heap, 100 } }, EXIT(0) }, 2),
+             NATIVE_EXITED);
+    CHECK_EQ(answers[0], 10);
+    for (uint32_t i = 0; i < 100; i++)
+        CHECK_EQ(arena[heap - BASE + i], i < 10 ? 0x3c : 0);
+    // Over the registers it returns with: they are as they were, but for the answer in r0.
+    fresh();
+    mail_answer = (native_ans_t){ 32, 32 };
+    CHECK_EQ(go("hello-O2", (call_t[]){ { .number = SOS_CALL_READ, .over_frame = true }, EXIT(0) }, 2), NATIVE_EXITED);
+    CHECK_EQ(answers[0], 32);
+    CHECK_EQ(n_mails, 1);
     // An error's answer brings nothing.
     fresh();
     mail_answer = (native_ans_t){ -SOS_ENOENT, 0 };

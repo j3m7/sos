@@ -500,6 +500,8 @@ way to a DMA channel, so what was checked stays as it was.
 - **A request is published by one word written last.** Core 0 serves none once the task is cut or done,
   and drops the answer to one it was working on. One that takes several passes (standard input, a pipe)
   is cancelled then.
+- **The registers a call returns with** are the runner's copy, put back after the answer: a program could
+  have an answer written over them on its stack.
 - **Nothing leaks in an answer.** The structures a program gets are types of their own with fixed layouts,
   zeroed before they are filled.
 - **Errors** are the usual C numbers, from one table that covers every `fs_err_t`. An unknown call number
@@ -544,7 +546,7 @@ way to a DMA channel, so what was checked stays as it was.
   memory. The main loop drives this, not the shell's job, which may be gone with its session. What was
   written stays, as after a killed program elsewhere: nothing is removed or rolled back. A write core 0
   had begun is finished or fails as a whole request of at most 4 KB, so no lock of the file system is
-  left; the program's files stay locked for others only until these closes. An error at a close is
+  left; only one behind a gap can end half way, with some of the gap's zeros and none of its bytes; the program's files stay locked for others only until these closes. An error at a close is
   printed. No other core 1 task starts before that is done.
 
 ### 12.4 Starting and stopping

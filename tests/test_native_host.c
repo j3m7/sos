@@ -187,7 +187,14 @@ void core0_turn(void) {}
 void loop_wake(uint32_t classes) { (void)classes; }
 void loop_due(uint64_t at) { (void)at; }
 void loop_due_now(void) {}
-void log_msg(int pri, const char *fmt, ...) { (void)pri, (void)fmt; }
+static char logged[256];
+void log_msg(int pri, const char *fmt, ...) {
+    (void)pri;
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(logged, sizeof logged, fmt, ap);
+    va_end(ap);
+}
 bool cron_is_runner(const shell_t *s) { (void)s; return from_cron; }
 bool box_chip_ok(shell_t *s) { (void)s; return !chip_open; }
 bool script_may_control(const shell_t *s, uint16_t starter) { return !s->uid || s->uid == starter; }
@@ -668,6 +675,30 @@ TEST(files_of_a_stopped_one) {
     while (step(false)) {}
     CHECK(failed && strstr(said, "native: /prog: a file it left open: "));
     CHECK_EQ(ends, 1);
+    // With no one to tell, or a shell that takes no output after a stop from elsewhere, it is logged.
+    for (int stuck = 0; stuck < 2; stuck++) {
+        fresh();
+        logged[0] = '\0';
+        CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/", 0777), FS_OK);
+        native("native /prog");
+        loaded();
+        CHECK_EQ(call(SOS_CALL_OPEN, SOS_O_RDWR | SOS_O_CREAT, 0644, "f").value, 3);
+        fs_mem_fail_from(FS_MEM_CLOSE, 1, FS_IO);
+        if (stuck) {
+            space = 0;
+            core1_prints("stuck");
+            kind->stop(&sh);
+        } else {
+            CHECK(!step(true));
+        }
+        core1_ends(NATIVE_STOPPED, 0);
+        polls(3);
+        now += 1000000;
+        polls(2);
+        CHECK_EQ(ends, 1);
+        CHECK(strstr(logged, "/prog: a file it left open: "));
+        job = NULL;
+    }
 }
 
 TEST(much_output) {

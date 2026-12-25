@@ -338,13 +338,17 @@ static bool files_closed(void) {
     fs_err_t err;
     if (!native_calls_close_one(calls, &err))
         return true;
-    if (err != FS_OK && !close_error[0]) {
+    if (err != FS_OK && !close_error[0])
         snprintf(close_error, sizeof close_error, "a file it left open: %s", fs_strerror(err));
-        if (!owner)
-            log_msg(SOS_LOG_USER | SOS_LOG_WARNING, "native: %s: %s", desc, close_error);
-    }
     loop_due_now();
     return false;
+}
+
+// The end without the shell's job: what report() would have said of its files goes to the log.
+static void finish_unseen(void) {
+    if (close_error[0])
+        log_msg(SOS_LOG_USER | SOS_LOG_WARNING, "native: %s: %s", desc, close_error);
+    finish();
 }
 
 void native_poll(void) {
@@ -369,13 +373,13 @@ void native_poll(void) {
     // Over. Its shell's job collects it; without one, or when that shell doesn't take its output after a
     // stop from elsewhere, this does.
     if (!owner) {
-        finish();
+        finish_unseen();
     } else if (stop_elsewhere) {
         uint64_t now = time_us_64();
         if (!stop_free_at)
             stop_free_at = now + STOP_OUTPUT_US;
         if (now >= stop_free_at)
-            finish();
+            finish_unseen();
         else
             loop_due(stop_free_at);
     }
