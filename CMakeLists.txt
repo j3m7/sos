@@ -598,6 +598,7 @@ set(SOS_SOURCES_LUA
     src/lua/lua_input.c
     src/lua/lua_screen.c
     src/script/script_screen_view.c
+    src/edit/taskscreen.c
     src/lua/lua_json.c
     src/lua/lua_la.c            # sos.la
     src/lua/lua_sandbox.c

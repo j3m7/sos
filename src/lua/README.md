@@ -310,7 +310,7 @@ way, with the mail lock. `tests/test_script_mail.c` runs both over the mail comm
   too. As a background job of the shell (`lua ask.lua &`) the question is the job's, kept for
   `fg` (docs/design/jobs.md §3.4).
 
-## A full screen: `sos.screen`, `lua_screen.c`, `script_screen_view.c`
+## A full screen: `sos.screen`, `lua_screen.c`, `edit/taskscreen.c`, `script_screen_view.c`
 
 `sos.screen.open()` gives the script the terminal, drawn by rows (docs/lua.md, "A full screen").
 
@@ -325,7 +325,8 @@ way, with the mail lock. `tests/test_script_mail.c` runs both over the mail comm
   request and the reading of its answer, so it must not make a request itself.
 - **Core 0:** `serve_screen_open()`, from the script's job step once the output ring is empty,
   as `serve_input()` does, turns the job into the one view of a full-screen host
-  (`edit/fshost.h`). The view's step answers the script's requests as `job_step()` does
+  (`edit/fshost.h`): `taskscreen_start()`. The view is `edit/taskscreen.c`'s, which knows no
+  mailbox: `screen_ops` in `script_host.c` gives it the script's requests. The view's step answers the script's requests as `job_step()` does
   (`script_host_poll(false)`) and the screen's own (`lscr_serve()`); the open is answered once the
   terminal has said its size, or after 600 ms with 24 x 80. A key request waits in the view until
   a key, its time or the script stopping. `script_screen_view.c` (pure, host tested with the Lua side
