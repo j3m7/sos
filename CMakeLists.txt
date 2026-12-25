@@ -574,6 +574,7 @@ set(SOS_SOURCES_LUA
     src/script/script_codec.c
     src/lua/lua_complete.c
     src/lua/lua_date.c
+    src/lua/lua_os.c
     src/lua/lua_guard.c
     src/script/script_hash.c
     src/script/script_health.c

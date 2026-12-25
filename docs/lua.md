@@ -282,7 +282,7 @@ stopped. What a script writes is its user's (`ls -l`).
 | `sos.list([path])` | every entry in one table: `{ {name=, size=, dir=}, ... }`, or `nil` and why. The whole table must fit in the script's memory: in 128 KB, about 500 entries with 30-character names, fewer with longer ones (it then fails with "not enough memory"). Use `sos.dir` for a directory that may be larger |
 | `sos.dir([path])` | an iterator over a directory's entries, each `{name=, size=, dir=}`: `for e in sos.dir("/var/mail/inbox/cur") do ... end`. It holds one 4 KB page of entries at a time, so a directory of any size goes through in the memory of a small one (#990). The loop may remove the entries it is given, or any others: every remaining entry still comes once, none skipped or repeated. An entry made meanwhile may or may not come (one another session makes during the loop, from the shell or over SFTP, may well not), and one removed after its page was read still comes. It raises an error for a missing directory, a card change, and a directory replaced while the loop runs. A `break` or an error ends the loop and lets core 0 close the directory at once (the iterator is the `for`'s to-be-closed value); an iterator called by hand, outside a `for`, leaves it closed after about two seconds instead |
 | `sos.remove(path)`, `sos.mkdir(path)` | delete a file or empty directory, create a directory |
-| `sos.rename(from, to [, replace])` | rename or move a file or directory. `to` mustn't exist, unless `replace` is true and it's a file, which is then replaced (there's a moment when only `from` exists). The same file or directory (the same path, or one file under two names) is refused, and so is moving a directory into itself |
+| `sos.rename(from, to [, replace])` | rename or move a file or directory. `to` mustn't exist, unless `replace` is true and it's a file, which is then replaced in one step (`os.rename` always does). The same file or directory (the same path, or one file under two names) is refused, and so is moving a directory into itself |
 | `sos.copy(from, to)` | copy a file (4 KB per request each way); `to` is created or replaced; returns the size. Copying a file onto itself (however it's spelled) is refused. A failure after part of it was written removes the copy |
 | `sos.stat(path)`, `sos.exists(path)` | `{size=, dir=, time=}` (`time` in seconds since 1970, from the card's timestamp) or `nil` and `"no such file"`; `true` or `false` |
 | `sos.sd.info()` | what `sd info` shows: `{mounted=, card=, card_bytes=, encrypted=, fs=, total=, free=, cluster=}` (bytes; `mounted` false and nothing else without a card). Once a card has started since boot, also `errors = {failed_reads=, failed_writes=, crc=, cmd=, write=, timeouts=}` since its last start (what the `sd-bus` health check judges) and `spi_khz`. |
@@ -322,8 +322,8 @@ stopped. What a script writes is its user's (`ls -l`).
 | `sos.la.lu`, `.solve`, `.sub`, `.comb`, `.gather`, `.gdot`, `.mv`, `.getcol`, `.setcol`, `.floats` | dense linear algebra on tables of numbers or single-precision vectors, in C (see [Linear algebra](#linear-algebra)) |
 | `sos.dmesg([cursor])` | the system log's entries, and a cursor to read only newer ones next time (see [The log](#the-log)); allowed only to a script started by root's schedule or the boot, as `sos.reboot` |
 
-Failures return `nil` and a message. There's no `os` or `debug`, and `io` has only `io.open` (see
-[Open files](#open-files)): scripts reach the system only through `sos` and that. `__gc`
+Failures return `nil` and a message. There's no `debug`, `os` is [below](#os), and `io` has only `io.open` (see
+[Open files](#open-files)): scripts reach the system only through `sos` and those. `__gc`
 metamethods aren't supported (`setmetatable` refuses them; use a `<close>` variable). Code loads as Lua source only, never as precompiled bytecode (Lua doesn't
 check bytecode, so a crafted chunk could reach memory outside the script): `load` takes text
 only (a mode other than `"t"` gets `nil` and a message, and so does a binary chunk), and
@@ -350,10 +350,10 @@ for i = 1, 1000 do f:write(sos.date(), " ", i, "\n") end
 | `f:close()` | the same, and closes it; `nil` and why if that fails |
 
 - **Which to use.** `sos.read` and `sos.write` for a whole file or a line now and then: nothing stays open.
-  `sos.lines` for going through a file line by line: 10,000 short lines take 0.9 s on a Pico 2 W, and 1.4 s with
-  `io.open`, which needs less of the script's memory (32 KB against 76). `io.open` for many small writes, and to
-  change part of a file. 500 short lines appended take 0.2 s with one open file and 2.5 to 2.8 s with `sos.append`;
-  100 small files read whole take 0.4 s with `sos.read` and 0.7 s with `io.open`.
+  `io.open` for going through a file line by line (10,000 short lines take 0.65 s on a Pico 2 W, and 0.8 s with
+  `sos.lines`, which needs more of the script's memory), for many small writes, and to change part of a file.
+  500 short lines appended take 0.2 s with one open file and 2.5 to 2.8 s with `sos.append`;
+  100 small files read whole take 0.4 s with `sos.read` and 0.6 s with `io.open`.
 - **A file is somebody's while it is open.** Others may read what you read, but nobody else can open a file you
   are writing, not even your own script a second time, and `sos.read` or `sos.remove` on it says it is in use.
   Six can be open at once.
@@ -364,7 +364,25 @@ for i = 1, 1000 do f:write(sos.date(), " ", i, "\n") end
   through it, if there is room. Small writes gather there: after Ctrl-C,
   what wasn't flushed is lost. `f:flush()` gives it to the file, as `sos.append` does; neither waits until it is on
   the card, which takes about a second more, so a power cut may lose the last of it.
-- `"w"` empties the file at once. To replace a file others read, write a new one and `sos.rename()` it over.
+- `"w"` empties the file at once. To replace a file others read, write a new one and `os.rename()` it over.
+
+## os
+
+`os` is Lua's own, so that scripts written for Lua elsewhere run here:
+
+| Function | What it does in SOS |
+|---|---|
+| `os.rename(from, to)` | renames or moves; a file at `to` is replaced in one step, so there is always the old one or the new one |
+| `os.remove(path)` | deletes a file or an empty directory |
+| `os.tmpname()` | the name of a new empty file in your home, or in the script's directory without one; remove it when done |
+| `os.time([table])`, `os.date([format [, t]])` | in the board's time zone; `"!"` before the format means UTC. Without a time they fail while the clock isn't set |
+| `os.difftime(b, a)`, `os.clock()` | seconds from `a` to `b`; seconds since the script started (waiting counts) |
+| `os.exit([code])` | ends the script, whatever `pcall` it is in: `true`, 0 or nothing is success, anything else a failed command. What open files hold is written. At the prompt it leaves `lua` |
+| `os.getenv(name)` | `HOME` and `USER` for a script with a home; anything else is `nil` |
+| `os.setlocale([name])` | `"C"`, the only one; `nil` for others |
+| `os.execute([command])` | no command can be run: `false` without one, else `nil, "exit", 127` |
+
+A failed `rename` or `remove` returns `nil`, why, and a number (2: no such file, 13: not allowed, 16: in use).
 
 ## Asking a question
 
@@ -538,10 +556,8 @@ the message. The body is written to `<path>.part` and renamed over `path` only o
 there, so a failed download never touches a file already at `path`: refreshing a file is safe.
 A failure removes the `.part` file once anything was written to it; Ctrl-C leaves it. A
 `<path>.part` already there is someone's file: the call returns `nil` and `exists (move or
-remove it)`, and leaves it as it was. The one
-exception is the replace itself: the old file is removed first, then the `.part` renamed.
-If the rename then fails (the card went, say), the `.part` is kept, and the message says so:
-`<why>: <path> was removed; the download is at <path>.part`.
+remove it)`, and leaves it as it was. The rename replaces the old file in one step: if it
+fails, that file stays and the `.part` goes.
 
 ```lua
 local r, err = sos.http.download("https://example.org/firmware-notes.txt", "/notes.txt")

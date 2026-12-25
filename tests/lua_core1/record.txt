@@ -1,7 +1,6 @@
 names nothing 1 6dd6af9cc1e7349f
 names fails 0 cbf29ce484222325
 names not-found 0 cbf29ce484222325
-names removed 0 cbf29ce484222325
 names empty 0 cbf29ce484222325
 names garbled 0 cbf29ce484222325
 names stop 0 cbf29ce484222325
@@ -9,7 +8,6 @@ names stop-fails 0 cbf29ce484222325
 print nothing 1 e148c8c92c5b6037
 print fails 0 cbf29ce484222325
 print not-found 0 cbf29ce484222325
-print removed 0 cbf29ce484222325
 print empty 0 cbf29ce484222325
 print garbled 0 cbf29ce484222325
 print stop 0 cbf29ce484222325
@@ -17,7 +15,6 @@ print stop-fails 0 cbf29ce484222325
 output-full nothing 1 4778a97793d1a769
 output-full fails 3 e7482fe9b671b751
 output-full not-found 3 e7482fe9b671b751
-output-full removed 3 e7482fe9b671b751
 output-full empty 3 e7482fe9b671b751
 output-full garbled 3 e7482fe9b671b751
 output-full stop 3 98dab4b8c48a2709
@@ -25,7 +22,6 @@ output-full stop-fails 3 98dab4b8c48a2709
 log nothing 1 8ca5bb20662e446d
 log fails 3 886864dfae9c1575
 log not-found 3 dbb4ad14382c50c4
-log removed 3 01aed0f73ea9c2d0
 log empty 3 36d36285c9f87b19
 log garbled 3 f25d8acdd3a005a5
 log stop 3 df69fb6340af5629
@@ -33,7 +29,6 @@ log stop-fails 3 f6a0a9e825f9e00e
 time nothing 1 4d8051345ed9d075
 time fails 3 3a5781dbb4516263
 time not-found 3 3f7db07299423f70
-time removed 3 de71d8e921b03219
 time empty 3 370cabd19ab0eccb
 time garbled 3 01a5728e53d7be27
 time stop 3 751a4491f65b23c7
@@ -41,7 +36,6 @@ time stop-fails 3 379322f89ce0b380
 time-in-a-zone nothing 1 09c84211c53cd0c3
 time-in-a-zone fails 1 38dcd703ec75e674
 time-in-a-zone not-found 1 f37e4ac7598ae08d
-time-in-a-zone removed 1 3c6117eee4152a9a
 time-in-a-zone empty 1 1a714450aeb23afe
 time-in-a-zone garbled 1 ba7b345ef7e29a9a
 time-in-a-zone stop 1 d92727783c669af7
@@ -49,15 +43,55 @@ time-in-a-zone stop-fails 1 59d0cd3f7d634393
 time-in-a-bad-zone nothing 1 133452f47309d39a
 time-in-a-bad-zone fails 0 cbf29ce484222325
 time-in-a-bad-zone not-found 0 cbf29ce484222325
-time-in-a-bad-zone removed 0 cbf29ce484222325
 time-in-a-bad-zone empty 0 cbf29ce484222325
 time-in-a-bad-zone garbled 0 cbf29ce484222325
 time-in-a-bad-zone stop 0 cbf29ce484222325
 time-in-a-bad-zone stop-fails 0 cbf29ce484222325
+os nothing 1 157e8aa899b368f6
+os fails 4 93c06b5c13efbb8b
+os not-found 4 9581b1d1b6779e93
+os empty 4 459283a14bff2289
+os garbled 4 7c8ff5860e554541
+os stop 4 a13283716d0b6606
+os stop-fails 4 cceea811c5f2a054
+os-exit nothing 1 9169cf1a9bb1768f
+os-exit fails 0 cbf29ce484222325
+os-exit not-found 0 cbf29ce484222325
+os-exit empty 0 cbf29ce484222325
+os-exit garbled 0 cbf29ce484222325
+os-exit stop 0 cbf29ce484222325
+os-exit stop-fails 0 cbf29ce484222325
+os-exit-failed nothing 1 f6c4eb449d70a0d2
+os-exit-failed fails 1 5216d5352214bbca
+os-exit-failed not-found 1 ea709ca00f7c5c5b
+os-exit-failed empty 1 4bc367c6479a7d76
+os-exit-failed garbled 1 987982d2c15b03e6
+os-exit-failed stop 1 b1a27bca4a7d3546
+os-exit-failed stop-fails 1 d14eb7e5d157aaaf
+os-exit-in-a-coroutine nothing 1 df3c3a7a5aed6f92
+os-exit-in-a-coroutine fails 0 cbf29ce484222325
+os-exit-in-a-coroutine not-found 0 cbf29ce484222325
+os-exit-in-a-coroutine empty 0 cbf29ce484222325
+os-exit-in-a-coroutine garbled 0 cbf29ce484222325
+os-exit-in-a-coroutine stop 0 cbf29ce484222325
+os-exit-in-a-coroutine stop-fails 0 cbf29ce484222325
+os-exit-in-a-timer nothing 1 5f52d3664fa65e0b
+os-exit-in-a-timer fails 1 5f52d3664fa65e0b
+os-exit-in-a-timer not-found 1 5f52d3664fa65e0b
+os-exit-in-a-timer empty 1 5f52d3664fa65e0b
+os-exit-in-a-timer garbled 1 5f52d3664fa65e0b
+os-exit-in-a-timer stop 1 9a169144cb846e16
+os-exit-in-a-timer stop-fails 1 9a169144cb846e16
+os-exit-at-the-prompt nothing 1 7335d7d0e1479b1a
+os-exit-at-the-prompt fails 0 cbf29ce484222325
+os-exit-at-the-prompt not-found 0 cbf29ce484222325
+os-exit-at-the-prompt empty 0 cbf29ce484222325
+os-exit-at-the-prompt garbled 0 cbf29ce484222325
+os-exit-at-the-prompt stop 0 cbf29ce484222325
+os-exit-at-the-prompt stop-fails 0 cbf29ce484222325
 sleep nothing 1 f2e9b5903f2e1fa7
 sleep fails 4 8520809e75a16fe5
 sleep not-found 4 8520809e75a16fe5
-sleep removed 4 8520809e75a16fe5
 sleep empty 4 8520809e75a16fe5
 sleep garbled 4 8520809e75a16fe5
 sleep stop 4 199a82f1dac94703
@@ -65,7 +99,6 @@ sleep stop-fails 4 199a82f1dac94703
 sleep-caught nothing 1 6dc470fe8975f3ec
 sleep-caught fails 6 07a0568775d9f45d
 sleep-caught not-found 6 07a0568775d9f45d
-sleep-caught removed 6 07a0568775d9f45d
 sleep-caught empty 6 07a0568775d9f45d
 sleep-caught garbled 6 07a0568775d9f45d
 sleep-caught stop 6 940f74369cc869e7
@@ -73,7 +106,6 @@ sleep-caught stop-fails 6 940f74369cc869e7
 read nothing 1 59f45d6d7c4543d1
 read fails 11 1c29194f85dfda73
 read not-found 11 dbe360e2bd4fc292
-read removed 11 76c88449d8e50906
 read empty 11 6a4b6feb1bb35fd5
 read garbled 11 85490cf6adafc2bd
 read stop 11 bd0af959c561af2f
@@ -81,7 +113,6 @@ read stop-fails 11 c017c80fc4f184fe
 read-a-range nothing 1 8bf96ae9eed019ab
 read-a-range fails 7 fd46a8eea4b2ddac
 read-a-range not-found 7 1466889accc0f7d3
-read-a-range removed 7 5850c0fb39d1de01
 read-a-range empty 7 97d91144a042fc88
 read-a-range garbled 7 8aaf6fc9ad0d6948
 read-a-range stop 7 e317c9a24a569ce4
@@ -89,7 +120,6 @@ read-a-range stop-fails 7 d7c044078d40b012
 lines nothing 1 263ccbbd703519d4
 lines fails 7 dd134c2b49fc785d
 lines not-found 7 833f6dd6461ab4e0
-lines removed 7 c57b08ab1792b691
 lines empty 7 c8a4f4e29d0334ef
 lines garbled 7 52fa2cc6e81221ff
 lines stop 7 7df0014fd43bcf7e
@@ -97,7 +127,6 @@ lines stop-fails 7 6b9303e95484ce96
 write nothing 1 dc19386218946346
 write fails 8 e44bf5165aa7276f
 write not-found 8 735d4b4cb225c6b7
-write removed 8 5a5f5d32a803a563
 write empty 8 4f3c5ed3e3e45595
 write garbled 8 55f656a03dff1b91
 write stop 8 6c26e8a2b325164b
@@ -105,7 +134,6 @@ write stop-fails 8 e46d411ad897c533
 open nothing 1 7ad7478c5c1bd3bd
 open fails 20 08c09a7d3c7445d3
 open not-found 20 5f7b5dce08ce69c7
-open removed 20 e2e7eddd6c0daf35
 open empty 20 0e2a2a539bed8540
 open garbled 20 03e523e245b5ab44
 open stop 20 4011d1919fb38650
@@ -113,7 +141,6 @@ open stop-fails 20 09f8e559665d698c
 rename nothing 1 eb1c3ff406764fca
 rename fails 2 da41e4ac3068298d
 rename not-found 2 50764aac954b5f57
-rename removed 2 ec3edd067be1cdd5
 rename empty 2 5f5ecbf53ff7b0dd
 rename garbled 2 f3e2d0c446c151d5
 rename stop 2 df9d43cff28d6bed
@@ -121,7 +148,6 @@ rename stop-fails 2 f929cd64e84a92d3
 copy nothing 1 dc760b5f43fea2d8
 copy fails 24 2b412b13decdc063
 copy not-found 24 c42b987d90ff3309
-copy removed 24 248e7dcd36f0b82b
 copy empty 24 c78a6bf3d52ee6da
 copy garbled 24 5117c15b99345d6e
 copy stop 24 8923fc8461c6836c
@@ -129,7 +155,6 @@ copy stop-fails 24 379bbb1567ebfddb
 stat nothing 1 8f89cf7d7568ee1b
 stat fails 7 231fa810bd29790c
 stat not-found 7 ed698d05e3c9a685
-stat removed 7 f4afbd5f4d4be982
 stat empty 7 043443a2e1116102
 stat garbled 7 8b517aee58bd3782
 stat stop 7 dae8d4c59e056875
@@ -137,7 +162,6 @@ stat stop-fails 7 39fec4eb65cf2eb5
 list nothing 1 3f2f33cb1c09421c
 list fails 14 b34c530f1903163b
 list not-found 14 ce33490f95853223
-list removed 14 ec2be6810ece0c12
 list empty 14 815bb6a8d0e100da
 list garbled 14 3d7163a8a7bbb382
 list stop 14 59fd5d65f78137b9
@@ -145,7 +169,6 @@ list stop-fails 14 db22747c9db8b4d2
 hash nothing 1 c48f1cbef0e4ec25
 hash fails 26 80189a389dd6e1a5
 hash not-found 26 b692f866713ce84d
-hash removed 26 96cf3f88908589ea
 hash empty 26 7f5edf1582d335a5
 hash garbled 26 e0e9661c4aa06199
 hash stop 26 35428ae8681e2a63
@@ -153,7 +176,6 @@ hash stop-fails 26 77d359ea91a8c780
 tables nothing 1 516c2e18b4fc11ea
 tables fails 11 da6381dcd5ea37c1
 tables not-found 11 d8edf1d9218132c6
-tables removed 11 1abaae381f3810a0
 tables empty 11 b71d1314aeffee35
 tables garbled 11 c99da7a323396565
 tables stop 11 b5e5c6958623b24b
@@ -161,7 +183,6 @@ tables stop-fails 11 c5b727ba9a4509aa
 log-pages nothing 1 e7183b09cb3c4c4a
 log-pages fails 4 a896076484f2dd2c
 log-pages not-found 4 809bfc1bb5187a5c
-log-pages removed 4 8de4f6655072066c
 log-pages empty 4 454523e83b658f3f
 log-pages garbled 4 f53b5b8ad67f8de0
 log-pages stop 4 6b72ef427a92d117
@@ -169,7 +190,6 @@ log-pages stop-fails 4 96d0acc1b7d41edf
 health-pages nothing 1 c8071e5b5d22cac4
 health-pages fails 3 b60fe09529f4ef51
 health-pages not-found 3 bc5c9f4cfe5cf08a
-health-pages removed 3 b110d7ee0f691a73
 health-pages empty 3 caef4b2413baf287
 health-pages garbled 3 2b74f3422bc57895
 health-pages stop 3 c7e10682663d8299
@@ -177,7 +197,6 @@ health-pages stop-fails 3 b31fbbc435542938
 net nothing 1 74684e7455b634be
 net fails 3 ada5a536ef2e89fc
 net not-found 3 53d1092f6edf890b
-net removed 3 62a1d8eba7349682
 net empty 3 6d5a3aaa70b884a4
 net garbled 3 299629c794cfd4dc
 net stop 3 def101ca08d16911
@@ -185,7 +204,6 @@ net stop-fails 3 354a301c15fc1ca4
 mail nothing 1 996912863229193b
 mail fails 5 df09428c5ee9c4b0
 mail not-found 5 9255a258a462a7f5
-mail removed 5 7360af8143c5db9c
 mail empty 5 a8ab8efa1cd0fbac
 mail garbled 5 cce270e0f09319f0
 mail stop 5 cf96efcdc660be96
@@ -193,7 +211,6 @@ mail stop-fails 5 5745bec188feb6bd
 board nothing 1 b62870b3f9cb6260
 board fails 6 4862c8d9dec95795
 board not-found 6 7e43619f2f430d69
-board removed 6 1482ca8492001c95
 board empty 6 6f12169f7426467f
 board garbled 6 ceaec80f2be2b017
 board stop 6 9052caf983d2ca81
@@ -201,7 +218,6 @@ board stop-fails 6 81fb332f8c5c4f7d
 random nothing 1 67e04c6867966105
 random fails 5 825e3e5a6f72336e
 random not-found 5 e0cbfe46fe43b909
-random removed 5 6b3cfe869900e75a
 random empty 5 66b1bbae6f68d469
 random garbled 5 c1134959c853d56d
 random stop 5 8ad18d307b404cc7
@@ -209,7 +225,6 @@ random stop-fails 5 6a9183f458b84ccf
 http-get nothing 1 8111c73dd37056cc
 http-get fails 7 c56022b729509be5
 http-get not-found 7 d41329f3f488983c
-http-get removed 7 483c833d92e84047
 http-get empty 7 f2fbb98d1eb88b36
 http-get garbled 7 fe376d31deec0ac6
 http-get stop 7 f1319ea65c0394ce
@@ -217,7 +232,6 @@ http-get stop-fails 7 59c177de15ec4630
 http-large nothing 1 296e1fe08de845a4
 http-large fails 9 5ca5333e73c26a6d
 http-large not-found 9 1872ca03b9eb26ca
-http-large removed 9 b7257d08f1615140
 http-large empty 9 a8375dcb84deaad4
 http-large garbled 9 beb3cf29d8985db0
 http-large stop 9 4bd31f64f7643505
@@ -225,7 +239,6 @@ http-large stop-fails 9 791c1b08d2721ab3
 http-options nothing 1 885c0b9b1528ee3d
 http-options fails 9 db97f889ec8f3bc5
 http-options not-found 9 9224376963b4a8a4
-http-options removed 9 d7d6a911f362f513
 http-options empty 9 ce2d127b7f692d29
 http-options garbled 9 1237a78a3665b89d
 http-options stop 9 085f956c12257ed0
@@ -233,7 +246,6 @@ http-options stop-fails 9 53d587d0a6bfef89
 http-download nothing 1 989312dd86ea3a70
 http-download fails 33 481586b2d93e6822
 http-download not-found 33 16073ffda252214f
-http-download removed 33 8a93089eb4d16232
 http-download empty 33 4e7e39dec8761ffd
 http-download garbled 33 89d5257a7ea19eb1
 http-download stop 33 11b8e405e2f8210f
@@ -241,7 +253,6 @@ http-download stop-fails 33 07cc79ab25644fd3
 http-refused nothing 1 e0893c0047bded7d
 http-refused fails 5 34796d7cfee867aa
 http-refused not-found 5 47703c5b6a7b37df
-http-refused removed 5 56268d9c9982c8b6
 http-refused empty 5 c428c2aed89736bc
 http-refused garbled 5 c4b989766041177c
 http-refused stop 5 3e528a9bf39daf6b
@@ -249,7 +260,6 @@ http-refused stop-fails 5 ea9979b924e50234
 http-in-a-coroutine nothing 1 b466388b4638f020
 http-in-a-coroutine fails 5 e13feead09a9b3ee
 http-in-a-coroutine not-found 5 dd1ddffdfd7c4ded
-http-in-a-coroutine removed 5 c5b519eabc625169
 http-in-a-coroutine empty 5 5e5fb5a7ad79aac4
 http-in-a-coroutine garbled 5 d33575232d0073c8
 http-in-a-coroutine stop 5 606492d2c2068c42
@@ -257,7 +267,6 @@ http-in-a-coroutine stop-fails 5 ab9dfb12998d34dc
 http-out-of-memory nothing 1 4d12edf6555d6509
 http-out-of-memory fails 5 439e0b3f673fd45f
 http-out-of-memory not-found 5 14a9325988fb7827
-http-out-of-memory removed 5 af3b55560577e79d
 http-out-of-memory empty 5 c25a348207f052aa
 http-out-of-memory garbled 5 ba56e51ce060022a
 http-out-of-memory stop 5 7b1c23f4b5a68403
@@ -265,7 +274,6 @@ http-out-of-memory stop-fails 5 2ea6d0a8c7f45bb9
 stdin nothing 1 9e347b7a2a1a9ecf
 stdin fails 4 ed3531259f8cfbce
 stdin not-found 4 f881181c5533a4fe
-stdin removed 4 ab8d7f8a0e29012e
 stdin empty 4 d52d3eab487a74c3
 stdin garbled 4 8a180e2e833405c3
 stdin stop 4 d4b3eee47da14005
@@ -273,7 +281,6 @@ stdin stop-fails 4 ddf9a7f6b7b4710f
 input nothing 1 8b62c0251e9dd90b
 input fails 2 98838e2c4abd981b
 input not-found 2 8a9ec744efe1c5e1
-input removed 2 5dd4fbdc113e51d7
 input empty 2 925ab27897fa6f99
 input garbled 2 7af7a3fe498fcca9
 input stop 2 3154df9cd8a49bb4
@@ -281,7 +288,6 @@ input stop-fails 2 3116d914e3904f14
 screen nothing 1 90bd84e3ea9c12d5
 screen fails 7 e7aa5507cf44ea0b
 screen not-found 7 9b0ef452e8522f18
-screen removed 7 1062319523da886e
 screen empty 7 457c048e814f950d
 screen garbled 7 8460071ab63eea79
 screen stop 7 b6d471f75da815b5
@@ -289,7 +295,6 @@ screen stop-fails 7 4db43927af94db8c
 screen-left-open nothing 1 e5333926920d4844
 screen-left-open fails 3 341aedce49398e5f
 screen-left-open not-found 3 873f4bd2b1716010
-screen-left-open removed 3 8e82bafab5e7296b
 screen-left-open empty 3 f1a5986b803d926e
 screen-left-open garbled 3 264bc44d67085cc6
 screen-left-open stop 3 e8744ad241941f7a
@@ -297,7 +302,6 @@ screen-left-open stop-fails 3 bbb9501e13f400e8
 timers nothing 1 b1e173988b9d96bf
 timers fails 7 769937d58682f653
 timers not-found 7 d3533c0db9e32422
-timers removed 7 36a480e26b1e7d2e
 timers empty 7 b75a8e77659a71c7
 timers garbled 7 ba76bd29bc849ea7
 timers stop 7 ff08beb6eb2d0e3b
@@ -305,7 +309,6 @@ timers stop-fails 7 4309da4936111ade
 timer-fails nothing 1 c95eae5984b3bb2a
 timer-fails fails 1 c95eae5984b3bb2a
 timer-fails not-found 1 c95eae5984b3bb2a
-timer-fails removed 1 c95eae5984b3bb2a
 timer-fails empty 1 c95eae5984b3bb2a
 timer-fails garbled 1 c95eae5984b3bb2a
 timer-fails stop 1 9a169144cb846e16
@@ -313,7 +316,6 @@ timer-fails stop-fails 1 9a169144cb846e16
 refused nothing 1 98b01a5660af3851
 refused fails 1 901e0ee2199b3216
 refused not-found 1 7c14c5f975cd6b32
-refused removed 1 33cb1617207856ba
 refused empty 1 063910745e7e4892
 refused garbled 1 51ed6659a1e866a2
 refused stop 1 aae762620f833cb9
@@ -321,7 +323,6 @@ refused stop-fails 1 1c278ce863790e71
 nested-too-deep nothing 1 fc4b7ed852866457
 nested-too-deep fails 0 cbf29ce484222325
 nested-too-deep not-found 0 cbf29ce484222325
-nested-too-deep removed 0 cbf29ce484222325
 nested-too-deep empty 0 cbf29ce484222325
 nested-too-deep garbled 0 cbf29ce484222325
 nested-too-deep stop 0 cbf29ce484222325
@@ -329,7 +330,6 @@ nested-too-deep stop-fails 0 cbf29ce484222325
 require nothing 1 eb50deed5df161d1
 require fails 24 b2f97ea4f3e68acd
 require not-found 24 1abb6e3799aa0dd2
-require removed 24 6ec5fd920cfdf0c3
 require empty 24 e3de9a80635f4ee0
 require garbled 24 2fa3ee44b8cc9740
 require stop 24 22140bfbf39be734
@@ -337,7 +337,6 @@ require stop-fails 24 aadc220cb402a941
 file-with-args nothing 1 c98aeefcaef0999c
 file-with-args fails 16 d13b2f5470beeddb
 file-with-args not-found 16 b17b278f2e5d0ae0
-file-with-args removed 16 de89b3dece32f58d
 file-with-args empty 16 2afe63f3c0acb9a5
 file-with-args garbled 16 4dca465649a6bb0d
 file-with-args stop 16 af022191c2f70127
@@ -345,7 +344,6 @@ file-with-args stop-fails 16 70baafed90286222
 file-by-name nothing 1 07df97d51f55f53f
 file-by-name fails 4 131169b624029e05
 file-by-name not-found 4 49118d9d07ea87ff
-file-by-name removed 4 47ffe3e65b5c151b
 file-by-name empty 4 991892c6c8053709
 file-by-name garbled 4 588a5dc9c735e729
 file-by-name stop 4 51ec75bdb967cd5d
@@ -353,7 +351,6 @@ file-by-name stop-fails 4 4abf7d425fb251b3
 file-bad nothing 1 ec0b3eb771af6e54
 file-bad fails 2 be5e204c84b130d1
 file-bad not-found 2 dc67fb0868b2a44f
-file-bad removed 2 2db04b39903c997f
 file-bad empty 2 de06fd266f2d7b09
 file-bad garbled 2 7282d3e7323fe661
 file-bad stop 2 5ee7756e41cdbf63
@@ -361,7 +358,6 @@ file-bad stop-fails 2 7d85d700f8d55add
 file-missing nothing 1 c08b289b9582e378
 file-missing fails 1 d38933b20b766e20
 file-missing not-found 1 937591a9be351661
-file-missing removed 1 fda6c88367b8b112
 file-missing empty 1 14b97071ce98498c
 file-missing garbled 1 2f315a9b448c30dc
 file-missing stop 1 aece3592cf95983c
@@ -369,7 +365,6 @@ file-missing stop-fails 1 96b2c691f2034907
 errors nothing 1 fe702401d1b35a3d
 errors fails 0 cbf29ce484222325
 errors not-found 0 cbf29ce484222325
-errors removed 0 cbf29ce484222325
 errors empty 0 cbf29ce484222325
 errors garbled 0 cbf29ce484222325
 errors stop 0 cbf29ce484222325
@@ -377,7 +372,6 @@ errors stop-fails 0 cbf29ce484222325
 error-not-text nothing 1 217ff80cb1e2d5a7
 error-not-text fails 0 cbf29ce484222325
 error-not-text not-found 0 cbf29ce484222325
-error-not-text removed 0 cbf29ce484222325
 error-not-text empty 0 cbf29ce484222325
 error-not-text garbled 0 cbf29ce484222325
 error-not-text stop 0 cbf29ce484222325
@@ -385,7 +379,6 @@ error-not-text stop-fails 0 cbf29ce484222325
 closed-on-a-stop nothing 1 50ab7e981b42018e
 closed-on-a-stop fails 10 bb850db3ba316951
 closed-on-a-stop not-found 10 be882c077b2aba4a
-closed-on-a-stop removed 10 a3230e95eccd2656
 closed-on-a-stop empty 10 7d40aa8a7396ef55
 closed-on-a-stop garbled 10 80ce8485d1350385
 closed-on-a-stop stop 10 409e24eea38992e9
@@ -393,7 +386,6 @@ closed-on-a-stop stop-fails 10 2c26d46cdb74fb5e
 stop-caught nothing 1 2c587d6d05628b54
 stop-caught fails 19 786f7a34b15916be
 stop-caught not-found 19 02fbd1e28c68cb04
-stop-caught removed 19 a9441808c4536b26
 stop-caught empty 19 6b032d28b71381aa
 stop-caught garbled 19 71929867bed5f206
 stop-caught stop 19 9cd7e759fec36c11
@@ -401,7 +393,6 @@ stop-caught stop-fails 19 855239bb4469d881
 no-room nothing 1 b1692354c786d274
 no-room fails 0 cbf29ce484222325
 no-room not-found 0 cbf29ce484222325
-no-room removed 0 cbf29ce484222325
 no-room empty 0 cbf29ce484222325
 no-room garbled 0 cbf29ce484222325
 no-room stop 0 cbf29ce484222325
@@ -409,7 +400,6 @@ no-room stop-fails 0 cbf29ce484222325
 no-room-to-start nothing 1 ecf60f105fc16f7f
 no-room-to-start fails 0 cbf29ce484222325
 no-room-to-start not-found 0 cbf29ce484222325
-no-room-to-start removed 0 cbf29ce484222325
 no-room-to-start empty 0 cbf29ce484222325
 no-room-to-start garbled 0 cbf29ce484222325
 no-room-to-start stop 0 cbf29ce484222325
@@ -417,7 +407,6 @@ no-room-to-start stop-fails 0 cbf29ce484222325
 prompt nothing 1 0a7488b11907c60a
 prompt fails 9 70717a7ba57adb0f
 prompt not-found 9 7450cc7e84504033
-prompt removed 9 a9bcb8fe0e009cb4
 prompt empty 9 1a7dc6b1530a8176
 prompt garbled 9 ee5e140c1eea6e86
 prompt stop 9 306109044ecdcc74
@@ -425,7 +414,6 @@ prompt stop-fails 9 be5538eddd08a7f0
 prompt-with-a-home nothing 1 5d5f5e869f1cfe3b
 prompt-with-a-home fails 4 7654e798692b4c67
 prompt-with-a-home not-found 4 b4cef706846deeb7
-prompt-with-a-home removed 4 6ede2d60e9192213
 prompt-with-a-home empty 4 6a3f4bc666d5e456
 prompt-with-a-home garbled 4 450ec5395b90eebe
 prompt-with-a-home stop 4 b9ae09aed16da905
@@ -433,7 +421,6 @@ prompt-with-a-home stop-fails 4 1247ede447e3a2a1
 codecs nothing 1 57dc18e3dd83cb6a
 codecs fails 0 cbf29ce484222325
 codecs not-found 0 cbf29ce484222325
-codecs removed 0 cbf29ce484222325
 codecs empty 0 cbf29ce484222325
 codecs garbled 0 cbf29ce484222325
 codecs stop 0 cbf29ce484222325

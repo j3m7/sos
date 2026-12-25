@@ -534,6 +534,11 @@ static int f_seek(lua_State *L) {
     return 1;
 }
 
+bool lua_file_close_lost(lua_State *L) {
+    lua_gc(L, LUA_GCCOLLECT);               // it makes no request
+    return close_lost(L);
+}
+
 // --- io.open -----------------------------------------------------------------------------------------------
 
 static bool flags_of(const char *mode, uint32_t *flags) {
@@ -572,8 +577,7 @@ static int io_open(lua_State *L) {
     lua_rawsetp(L, LUA_REGISTRYINDEX, f);   // before the call: this may run out of memory
     bool ok = call(SOS_CALL_OPEN, flags, 0666, path, strlen(path), &fd, NULL, NULL);
     if (!ok && (fd == SOS_EBUSY || fd == SOS_EMFILE || fd == SOS_ENFILE)) {
-        lua_gc(L, LUA_GCCOLLECT);           // a lost file may be in the way; this makes no request
-        if (close_lost(L))
+        if (lua_file_close_lost(L))         // one may be in the way
             ok = call(SOS_CALL_OPEN, flags, 0666, path, strlen(path), &fd, NULL, NULL);
     }
     if (!ok) {

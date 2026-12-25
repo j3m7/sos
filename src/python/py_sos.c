@@ -610,10 +610,6 @@ static mp_obj_t http_download(size_t n, const mp_obj_t *args, mp_map_t *kw) {
     }
     script_fail_t why;
     script_result_t r = script_http_put_in_place(part, file, &why);
-    if (r == SCRIPT_REMOVED) {          // the old file is gone, so the .part stays (#519)
-        mp_raise_msg_varg(&mp_type_OSError, MP_ERROR_TEXT("%s: %s was removed; the download is at %s"),
-                          why.text, file, part);
-    }
     if (r != SCRIPT_OK) {
         fail(why.text);
     }

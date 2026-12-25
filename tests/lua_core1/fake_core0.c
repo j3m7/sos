@@ -139,7 +139,7 @@ const char *fake_core0_record(size_t *len) {
 }
 
 const char *fake_core0_wrong_name(wrong_t w) {
-    static const char *const names[] = {"nothing", "fails", "not-found", "removed", "empty",
+    static const char *const names[] = {"nothing", "fails", "not-found", "empty",
                                         "garbled", "stop", "stop-fails"};
     return names[w];
 }
@@ -687,8 +687,6 @@ void loop_wake(uint32_t classes) {
             fails("the fake core 0 says no");
         else if (wrong == WRONG_NOT_FOUND)
             missing();
-        else if (wrong == WRONG_REMOVED)
-            fails("rename failed"), script_ans.result = SCRIPT_REQ_RENAME_REMOVED;
         else if (wrong == WRONG_STOP_FAILS)
             fails("interrupted");
         else if (wrong == WRONG_GARBLED && (script_req.type == LR_INFO || script_req.type == LR_SCAN ||

@@ -43,6 +43,7 @@ static const char *const prompt_lines[] = {
     "if x then", "\x03" "print('after a reset')", "sos.sleep(120)", "sos.every(1, print)", "sos.input('?')",
     "#sos.http.get('https://a.example/200/big', {max_body = 10})", "sos.read('small')", NULL,
 };
+static const char *const prompt_exit[] = {"print(1)", "os.exit()", "print('went on')", NULL};
 static const char *const prompt_at_home[] = {"sos.read('small')", "require('mine')", NULL};
 
 static const struct {
@@ -62,6 +63,15 @@ static const struct {
                         .code = TRY "try(1, sos.localdate) try(2, sos.zone) try(3, sos.localdate, '%H %Z', 0) "
                                     "try(4, sos.localtime, {year = 2026, month = 7, day = 2})"}},
     {"time-in-a-bad-zone", {.zone = "nonsense", .code = "print(sos.zone()) print(sos.localdate('%H', 0))"}},
+    {"os", {.zone = "PST8PDT,M3.2.0,M11.1.0", .home = "/home/ann",
+            .code = TRY "try(1, os.time) try(2, os.date) try(3, os.date, '!%H', 0) try(4, os.date, '%H %Z', 0) "
+                        "try(5, os.getenv, 'HOME') try(6, os.execute, 'ls') try(7, os.remove, 'none') "
+                        "try(8, os.rename, 'none', 'b') print(type(os.clock()))"}},
+    {"os-exit", {.code = "print(1) print(pcall(function() pcall(os.exit) print('caught') end)) print('went on')"}},
+    {"os-exit-failed", {.code = "local f = io.open('small', 'r') xpcall(function() os.exit(3) end, print) print('went on')"}},
+    {"os-exit-in-a-coroutine", {.code = "coroutine.wrap(function() coroutine.wrap(os.exit)(false) end)() print('went on')"}},
+    {"os-exit-in-a-timer", {.code = "sos.every(0.02, function() print('t') os.exit(true) end)"}},
+    {"os-exit-at-the-prompt", {.lines = prompt_exit}},
     {"sleep", {.code = TRY "try(1, sos.sleep, 120) try(2, sos.sleep, 0) try(3, sos.sleep, -5) try(4, sos.sleep, 50) "
                            "print(sos.uptime())"}},
     {"sleep-caught", {.code = "for i = 1, 3 do print(pcall(sos.sleep, 60)) end print('went on')"}},

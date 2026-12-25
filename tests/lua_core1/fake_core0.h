@@ -21,7 +21,6 @@ typedef enum {
     WRONG_NOTHING,
     WRONG_FAILS,            // the request fails, with a text
     WRONG_NOT_FOUND,        // ... with SCRIPT_REQ_NOT_FOUND
-    WRONG_REMOVED,          // ... with SCRIPT_REQ_RENAME_REMOVED
     WRONG_EMPTY,            // it is answered with nothing: result 0, len 0
     WRONG_GARBLED,          // a table comes with bytes that are no table; others as WRONG_EMPTY
     WRONG_STOP,             // the stop is asked, and the request answered as ever
