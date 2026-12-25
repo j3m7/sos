@@ -107,6 +107,7 @@ static void stopped_check(lua_State *L) {
 
 static const char *piped[4], *typed[4];         // what comes in, a piece at a time
 static unsigned piped_at, typed_at;
+static const char REFUSED[] = "";
 static bool input_fails;
 
 script_result_t script_stdin(uint32_t want, const uint8_t **data, uint32_t *len) {
@@ -129,6 +130,8 @@ script_result_t script_ask_here(const char **line, size_t *len) {
         return SCRIPT_FAILED;                   // nobody to ask
     CHECK(typed_at < 4);
     const char *s = typed[typed_at++];
+    if (s == REFUSED)
+        return SCRIPT_FAILED;
     if (s) {
         *len = strlen(s);
         memcpy(payload, s, *len);
@@ -271,7 +274,7 @@ TEST(refusals) {
     FAILS("local f = io.open('a') f:close() f:read()", "closed file");
     FAILS("local f = io.open('a') local n = f:lines() f:close() n()", "already closed");
     FAILS("io.open('a').read({})", "io.file expected");
-    PRINTS("local n = 0 for k in pairs(io) do n = n + 1 end print(n, io.popen, io.tmpfile)", "11 nil nil\n");
+    PRINTS("local n = 0 for k in pairs(io) do n = n + 1 end print(n, io.popen, io.tmpfile)", "12 nil nil\n");
     PRINTS("print(select(3, io.open(('p'):rep(300))))", "36\n");
 }
 
@@ -465,6 +468,13 @@ TEST(streams) {
     PRINTS("print(io.read()) print(#io.read()) print(io.read('n', 'l')) print(io.read(), io.stdin:read())",
            "ann\n0\n42  x\nnil nil\n");
     CHECK_EQ(typed_at, 4);                      // the end is not asked for twice
+    comes_in(NULL, L4(REFUSED, "later"));
+    PRINTS("print(io.read()) print(io.read())", "nil\nlater\n");     // a refusal is not the end
+    PRINTS("print(io.stdin, io.stdout, io.stderr) io.write('x') io.flush() io.output('fl') io.write('kept') io.flush() "
+           "print(io.close(), io.open('fl'):read('a')) print(io.input())",
+           "file (stdin) file (stdout) file (stdout)\nxtrue kept\nfile (stdin)\n");
+    FAILS("io.close(nil)", "bad argument #1");
+    FAILS("io.lines('none')", ":1: none: no such file");
     comes_in(NULL, NULL);
     PRINTS("print(io.read(), io.read('a'), io.read(5))", "nil  nil\n");
     comes_in(NULL, NULL);

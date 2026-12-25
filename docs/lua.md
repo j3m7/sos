@@ -377,6 +377,7 @@ The rest of Lua's `io`:
 | `io.lines([path, ...])` | an iterator over a file's lines, closed when the loop ends, or over the input |
 | `io.stdin`, `io.stdout`, `io.stderr` | the input and output as files. `io.stderr` goes where `io.stdout` does; none can be closed or moved in |
 | `io.input([file])`, `io.output([file])` | the file `io.read` and `io.write` use, or another one in its place (a file, or a path to open) |
+| `io.flush()` | the output's `f:flush()` |
 | `io.close([file])` | closes a file, without one the output's |
 | `io.type(x)` | `"file"`, `"closed file"`, or `nil` for anything else |
 
@@ -390,7 +391,7 @@ The rest of Lua's `io`:
 
   Ctrl-D ends the input, and it stays ended. [Asking a question](#asking-a-question) says how such a line is edited
   and stopped. Where there is nobody to ask (a background script, cron, a pipe on the output side, the `lua` prompt)
-  the input is simply at its end: `nil`.
+  the input is simply at its end: `nil`. The same goes for a script whose screen is open, until it closes it.
 - `io.read` and `sos.stdin` take from the same pipe: use one of them, since `io.read` reads ahead.
 
 ## os

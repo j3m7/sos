@@ -253,7 +253,7 @@ static int f_lost(lua_State *L) {
 static int f_tostring(lua_State *L) {
     handle_t *h = luaL_checkudata(L, 1, HANDLE);
     if (h->f || h->std)
-        lua_pushfstring(L, "file (%s)", h->f->name);
+        lua_pushfstring(L, "file (%s)", h->f ? h->f->name : h->std == STDIN ? "stdin" : "stdout");
     else
         lua_pushliteral(L, "file (closed)");
     return 1;
@@ -282,7 +282,6 @@ static void grow(lua_State *L, file_t *f) {
     lua_pop(L, 1);
 }
 
-// Up to `want` bytes of the file, good until the next request; false: a failure.
 // The script's input: what is piped into it, else lines the person at its shell types, until there is
 // nobody to ask. Its end is said again at every read.
 static bool get_input(lua_State *L, file_t *f, uint32_t most, const uint8_t **got, uint32_t *n) {
@@ -301,7 +300,9 @@ static bool get_input(lua_State *L, file_t *f, uint32_t most, const uint8_t **go
         size_t len;
         bool answered = script_ask_here(&line, &len) == SCRIPT_OK;
         stopped(L);
-        if (answered && line) {
+        if (!answered)
+            return true;                    // nobody to ask, or not now (a screen is open): asked again next time
+        if (line) {
             len = len < most ? len : most - 1;
             script_job.data[len] = '\n';
             *got = script_job.data;
@@ -312,6 +313,7 @@ static bool get_input(lua_State *L, file_t *f, uint32_t most, const uint8_t **go
     return true;
 }
 
+// Up to `want` bytes of the file, good until the next request; false: a failure.
 static bool get(lua_State *L, file_t *f, uint32_t want, const uint8_t **got, uint32_t *n, int32_t *e) {
     if (f->fd < 0) {
         *e = SOS_EIO;
@@ -557,8 +559,7 @@ static int next_line(lua_State *L) {
         lua_pushvalue(L, lua_upvalueindex(2 + i));
     int got = read_all(L, file_of(L, h), 1, n);
     if (lua_isnil(L, -got) && got == 3 && lua_type(L, -2) == LUA_TSTRING && lua_isinteger(L, -1)) {
-        lua_pop(L, 1);
-        return lua_error(L);                // a loop has nobody to look at a second value
+        return luaL_error(L, "%s", lua_tostring(L, -2));                // a loop has nobody to look at a second value
     }
     if (lua_isnil(L, -got) && lua_tointeger(L, lua_upvalueindex(2)) & CLOSES) {
         lua_settop(L, 0);
@@ -810,8 +811,7 @@ static int io_default(lua_State *L, int which, uint32_t flags) {
     if (!lua_isnoneornil(L, 1)) {
         if (lua_type(L, 1) == LUA_TSTRING || lua_type(L, 1) == LUA_TNUMBER) {
             if (open_file(L, name_at(L, 1), flags) != 1) {
-                lua_pop(L, 1);
-                return lua_error(L);
+                return luaL_error(L, "%s", lua_tostring(L, -2));
             }
         } else {
             handle_at(L, 1);
@@ -826,8 +826,14 @@ static int io_default(lua_State *L, int which, uint32_t flags) {
 static int io_input(lua_State *L) { return io_default(L, 0, SOS_O_RDONLY); }
 static int io_output(lua_State *L) { return io_default(L, 1, SOS_O_WRONLY | SOS_O_CREAT | SOS_O_TRUNC); }
 
+static int io_flush(lua_State *L) {
+    lua_settop(L, 0);
+    default_first(L, 1);
+    return f_flush(L);
+}
+
 static int io_close(lua_State *L) {
-    if (lua_isnoneornil(L, 1)) {
+    if (lua_isnone(L, 1)) {                 // nil is a mistake, not the default
         lua_settop(L, 0);
         default_first(L, 1);
     }
@@ -843,8 +849,7 @@ static int io_lines(lua_State *L) {
         return lines_of(L, 0);
     }
     if (open_file(L, name_at(L, 1), SOS_O_RDONLY) != 1) {
-        lua_pop(L, 1);
-        return lua_error(L);
+        return luaL_error(L, "%s", lua_tostring(L, -2));
     }
     lua_replace(L, 1);
     lines_of(L, CLOSES);
@@ -886,7 +891,7 @@ void lua_file_push(lua_State *L, void (*stop)(lua_State *L)) {
         {"__close", f_scope_end}, {"__gc", f_lost}, {"__tostring", f_tostring}, {NULL, NULL},
     };
     static const luaL_Reg io[] = {
-        {"close", io_close}, {"input", io_input}, {"lines", io_lines}, {"open", io_open},
+        {"close", io_close}, {"flush", io_flush}, {"input", io_input}, {"lines", io_lines}, {"open", io_open},
         {"output", io_output}, {"read", io_read}, {"type", io_type}, {"write", io_write}, {NULL, NULL},
     };
     stopped = stop;

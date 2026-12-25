@@ -591,8 +591,10 @@ static void screen_size(int *rows, int *cols) {
 
 script_result_t script_screen_open(int *rows, int *cols) {
     script_result_t r = screen_request(SCRIPT_SCREEN_OPEN, 0);
-    if (r == SCRIPT_OK)
+    if (r == SCRIPT_OK) {
+        out_from = script_out_head;     // what was printed before is under the screen
         screen_size(rows, cols);
+    }
     return r;
 }
 
@@ -614,7 +616,10 @@ script_result_t script_screen_key(uint32_t ms, uint32_t *keys, int *n, int *rows
 }
 _Static_assert(4 + SCRIPT_SCREEN_KEYS_MAX * 4 <= SCRIPT_REQ_DATA, "a key answer must fit in a request");
 
-void script_screen_close(void) { screen_request(SCRIPT_SCREEN_CLOSE, 0); }
+void script_screen_close(void) {
+    screen_request(SCRIPT_SCREEN_CLOSE, 0);
+    out_from = script_out_head;         // what was printed meanwhile was never shown
+}
 
 // --- the job ------------------------------------------------------------------------------------------------
 
