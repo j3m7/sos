@@ -259,8 +259,9 @@ static int list_page(script_held_t *h, const char *path, uint64_t *resume, uint3
     if (r != FS_OK)
         return r;
     h->used_us = now_us;
-    if (held && (*resume != h->pos || (expect && expect != h->id)))
-        script_held_release(h), held = false;      // another place: open it again and find it
+    // Another place: open it again and find it. An empty directory's end is its start too: a new listing.
+    if (held && (*resume != h->pos || (expect && expect != h->id) || (h->ended && !*resume)))
+        script_held_release(h), held = false;
     if (held && h->ended) {
         *id = h->id;
         return FS_OK;                           // the end, already reached

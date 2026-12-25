@@ -477,13 +477,16 @@ continues.
 - Holds files and syncs the open one once a second, like `cp`.
 - Heap: 512-byte block buffer, 4 KB write buffer, the name buffer; plus §5.2's ~40 KB when
   gzipped. Same heap rule.
-- Gzipped, a file's data is written in whole 4 KB pieces from its start (a write that doesn't
-  begin at a block's edge costs the card more): while a file is open the decoder's output is
-  gathered until its 4 KB buffer is full before the parser sees it, and what the buffer holds
-  of a file when its data begins is moved to the buffer's start first (not when all of the
-  file is there). From a pipe too: the buffer waits for more input, and the input's end gives
-  the parser what is left. With no file open (a listing, between files) the parser gets the
-  bytes as they come.
+- A file's data is written in whole 4 KB pieces from its start (a write that doesn't begin at
+  a block's edge costs the card more; a file's data begins 512 bytes behind its header, so
+  read as it lies in the archive it never did). The parser's bytes are in a 4 KB window: the
+  decoder's output buffer for a gzipped archive, else the read buffer. While a file is open
+  the window is filled before the parser sees it, and what it holds of a file when its data
+  begins is moved to its start first (not when all of the file is there). From a pipe too:
+  the window waits for more input, and the input's end gives the parser what is left. With no
+  file open (a listing, between files) the parser gets the bytes as they come. A plain
+  archive is then read in pieces that begin where a file's data does, not at the archive's
+  4 KB edges (one read of the card each all the same: ext4.md §19.6).
 
 ### 6.5 Dates and modes
 
@@ -639,9 +642,11 @@ continues.
   `<archive>: <n> files, <n> directories, <n> skipped: <size> read in <time> (<n> KB/s, <n>
   files/s), <bytes> bytes made`,
   the bytes the archive's on the card (#679; the progress line and log line as for `xf`).
-- `cz`: through `gzw.c` (§5.4 settings); heap: the job (~14 KB) + `GZW_HEAP` + 64 KB free. To a
-  file the encoder's output is written when its 4 KB buffer is full, and what is left at the
-  archive's end; to the output as it comes.
+- `cz`: through `gzw.c` (§5.4 settings); heap: the job (~14 KB) + `GZW_HEAP` + 64 KB free.
+- To a file the archive is written in whole 4 KB pieces, and what is left at its end: the
+  encoder's output buffer is written when it is full, and a plain archive's headers and data
+  pass through the same buffer (they would be 512 bytes off a block's edge otherwise). To the
+  output it goes as it comes.
 - Host tests: archives made here are listed and extracted by GNU tar and bsdtar, and theirs by
   ours (§7); ours extract ours with the same contents and dates.
 
