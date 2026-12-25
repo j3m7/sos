@@ -454,6 +454,7 @@ static void serve_files(void) {
             d[i] = card[f].text ? (uint8_t)card[f].text[at + i] : made(at + i);
         at += n;
         gives(n, n);
+        script_ans.arg = f < 0 || at >= size;
         break;
     }
     case SOS_CALL_WRITE: gives(0, script_req.len); break;
