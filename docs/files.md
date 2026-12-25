@@ -321,8 +321,10 @@ Full rules in `man tar`; design: [docs/design/archives.md](design/archives.md) Â
 - **Dates are kept:** files and directories get the archive's dates (UTC, like every file
   date on the card). Files and directories get the archive's modes, less group and others'
   write and set-uid or set-gid; the owner is whoever extracts. A directory gets its date and
-  mode after the last entry. `tar` keeps them for about 100 directories with paths of 30
-  bytes below the target, fewer with longer paths (16 at 260 bytes). One there is no room for
+  mode after the last entry, if its name still leads to the directory `tar` made (anything
+  else found there is left as it is, and the log says so once). `tar` keeps them for 87
+  directories with paths of 30
+  bytes below the target, fewer with longer paths (15 at 260 bytes). One there is no room for
   gets them as it is made, and may keep the time of extraction; the log says so once.
 - **Progress and summary:** on a terminal (the console, SSH with a pty) `tar x` and `tar c`
   keep a progress line up to date: files, size, rate, how much of the archive is read and the

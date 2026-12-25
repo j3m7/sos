@@ -41,15 +41,16 @@
 #define EXTRACT_DEPTH_MAX 32
 // Directories dated after the last entry: a pool of 4,352 bytes (4.2 KB of the job: what sixteen
 // records with a whole path took until #1427), a directory after the other with no gap. Each takes
-// EXTRACT_DATE_HEAD bytes (its date, mode and length) and its path below the target, without a
-// NUL: 103 directories whose paths below the target are 30 bytes, 16 at 260, 8 at the longest
-// (510). One that doesn't fit in what is left is dated as it is made.
+// EXTRACT_DATE_HEAD bytes (its date, mode, length and identity) and its path below the target,
+// without a NUL: 87 directories whose paths below the target are 30 bytes, 16 at 252, 15 at 260,
+// 8 at the longest (510). One that doesn't fit in what is left is dated as it is made.
 #define EXTRACT_DATES_POOL 4352
-#define EXTRACT_DATE_HEAD  12
+#define EXTRACT_DATE_HEAD  20
 // A stopped run is not stepped again, so what its end does it does in one pass of the main loop.
 // It gives their date and mode to this many of the waiting directories, no more: the 16 the
-// list held before the pool (#1427), so the pass asks the card no more than it could then
-// (#1748). The others stay as they were made (extract.c, stop_dirs()).
+// list held before the pool (#1427), three calls each at most (a look at the directory, its date,
+// its mode), and to each one past them that needs its mode two (the look, the mode) (#1748). The
+// others stay as they were made (extract.c, stop_dirs()).
 #define EXTRACT_STOP_DIRS  16
 // Hashes of created paths per block (4 KB), each block taken when needed and never moved (#687).
 #define EXTRACT_SEEN_BLOCK  MEMLIMIT_TAR_PATHS_STEP
@@ -76,7 +77,7 @@ typedef enum {
     EXTRACT_LOOK,                   // it wasn't: may what is there be replaced?
     EXTRACT_REPLACE,                // the .part in place of the file there, in one step
     EXTRACT_DROP,                   // skipped, and said why: the .part deleted
-    EXTRACT_DIR,                    // a directory the pool has no room for: its date, then its mode
+    EXTRACT_DIR,                    // a directory the pool has no room for: its date and mode
 } extract_stage_t;
 
 // An entry, as its archive has it.
@@ -128,7 +129,9 @@ typedef struct {
     int64_t mtime;
     bool dated;                     // the entry gave the date (else the extraction's stays)
     uint16_t mode;                  // under the mask (made_mode())
-    uint64_t *seen[EXTRACT_SEEN_BLOCKS];    // hashes of the paths created: blocks, each one sorted
+    // Hashes of the paths created, and for a directory made with no record in `dates` a second
+    // one, of its path with its identity (extract.c, seen_made()): blocks, each one sorted.
+    uint64_t *seen[EXTRACT_SEEN_BLOCKS];
     size_t seen_blocks;             // the most this run takes (`mem limit tar`, at its start)
     uint64_t seen_key[2];           // the hash's key, drawn for the run
     size_t seen_n;                  // hashes kept, the last block's filling first
@@ -136,12 +139,14 @@ typedef struct {
     uint64_t synced_at;
     uint8_t dates[EXTRACT_DATES_POOL];  // directories made from an entry, dated at the end
     // The identity of the temporary made in the target directory (`far`), from its open: only
-    // the file this run wrote is renamed into place from there, or deleted.
-    fs_id_t far_id;
+    // the file this run wrote is renamed into place from there, or deleted. For a directory
+    // entry, and at the end: the identity of the directory to finish, from its making or its
+    // record, and only that directory gets its date and mode (dir_still()).
+    fs_id_t id;
     // The current file's temporary. Its whole path is never over 253 bytes (partname.h's rule):
     // beside the file when that fits, else in the target directory (`far`).
     char part[EXTRACT_TYPED_LEN];
-    bool dir_mode;                  // the directory being finished has its date, not its mode yet
+    bool said_other;                // a directory was no longer the one made, logged once
     char line[EXTRACT_LINE_MAX];    // a message, or the caller's listing line
 } extract_t;
 

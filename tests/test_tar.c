@@ -308,16 +308,30 @@ static char *out;
 static size_t out_len, out_cap;
 static int write_space;         // what shell_write_space() says
 static int appears_at;          // someone else makes /out/d/f before this step (0: never)
+static const char *appears_path;    // or this file in its place
 // Someone else removes this file, once it is there, and the directory it is in (NULL: nobody).
 static const char *vanish_file, *vanish_dir;
 static int cancel_after;        // shell_run_job cancels the job after this many steps (0: never)
 static const char *cancel_at;   // or before the first step that finds this path on the card
-// Before the first step that finds `gone_when` on the card, the directory `gone_dir` is removed
-// from it, with the one file "f" it holds: someone else's doing, during the run.
-static const char *gone_when, *gone_dir;
+// A directory's name is given to something else during the run. Before the first step that
+// finds `gone_when` on the card (or, with `gone_mkdirs`, before the first step after that many
+// calls to make a directory), each directory of `gone_dir` is removed from it, with the one
+// "f" it holds if any (GONE); or moved away, to "/away0" and "/away1", and another directory
+// (OTHER_DIR) or a file (OTHER_FILE) put under its name, with the owner `gone_uid` (OTHER_UID
+// unless a test sets it), the mode OTHER_MODE and the date T_OTHER; or removed in that way, and
+// such a directory or file made under its name (REMADE_DIR, REMADE_FILE), which may get the
+// number the directory had.
+typedef enum { GONE, OTHER_DIR, OTHER_FILE, REMADE_DIR, REMADE_FILE } gone_as_t;
+static const char *gone_when, *gone_dir[2];
+static unsigned gone_mkdirs;
+static gone_as_t gone_as;
+static uint16_t gone_uid;
+#define OTHER_UID  1002
+#define OTHER_MODE 0711
+#define T_OTHER    1600000000   // 2020-09-13 12:26:40 UTC
 // What the pass that stopped the job asked of the card: dates set, modes set, names in all
 // (lookups_now()).
-static unsigned stop_times, stop_modes, stop_lookups;
+static unsigned stop_times, stop_modes, stop_looks, stop_lookups;
 // The temporary a run makes in its target directory for a deep file (far_next() names it), looked
 // at before each step: at how many steps it was there, and at how many of them not private.
 static char far_path[300];      // "": not looked at
@@ -538,25 +552,44 @@ void shell_run_job(shell_t *sh, shell_job_fn step, void *arg) {
             swapped = true;
             fs_mem_card_change(true);       // the mount forgets every directory open before
         }
-        if (gone_when && card_has(gone_when)) {
-            char f[64];
-            snprintf(f, sizeof(f), "%.60s/f", gone_dir);
-            card_remove(f);
-            card_remove(gone_dir);
+        if ((gone_when && card_has(gone_when)) ||
+            (gone_mkdirs && fs_mem_calls(FS_MEM_MKDIR) >= gone_mkdirs)) {
+            for (unsigned k = 0; k < 2 && gone_dir[k]; k++) {
+                char p[64];
+                const char *dir = gone_dir[k];
+                if (gone_as != OTHER_DIR && gone_as != OTHER_FILE) {
+                    snprintf(p, sizeof(p), "%.60s/f", dir);
+                    if (card_has(p))
+                        card_remove(p);
+                    card_remove(dir);
+                    if (gone_as == GONE)
+                        continue;
+                } else {
+                    snprintf(p, sizeof(p), "/away%u", k);
+                    CHECK_EQ(fs_rename(&FS_SYSTEM, dir, p, 0), FS_OK);
+                }
+                bool as_dir = gone_as == OTHER_DIR || gone_as == REMADE_DIR;
+                CHECK(card_put_at(dir, as_dir, "other", 5, T_OTHER));
+                CHECK_EQ(fs_set_owner(&FS_ROOT, dir, gone_uid, gone_uid), FS_OK);
+                CHECK_EQ(fs_set_mode(&FS_ROOT, dir, OTHER_MODE), FS_OK);
+            }
             gone_when = NULL;
+            gone_mkdirs = 0;
         }
         if ((cancel_after && steps == cancel_after) || (cancel_at && card_has(cancel_at))) {
             unsigned times = fs_mem_calls(FS_MEM_SET_TIMES), modes = fs_mem_calls(FS_MEM_SET_MODE);
-            unsigned before = lookups_now();
+            unsigned stats = fs_mem_calls(FS_MEM_STAT), before = lookups_now();
             CHECK(!step(sh, arg, true));
             stop_times = fs_mem_calls(FS_MEM_SET_TIMES) - times;
             stop_modes = fs_mem_calls(FS_MEM_SET_MODE) - modes;
+            // Each of the two sets asks for the owner first (a stat): the rest are looks.
+            stop_looks = fs_mem_calls(FS_MEM_STAT) - stats - stop_times - stop_modes;
             stop_lookups = lookups_now() - before;
             return;
         }
         steps++;
         if (steps == appears_at)
-            CHECK_EQ(fs_mem_put("/out/d/f", "theirs\n", 7), FS_OK);
+            CHECK_EQ(fs_mem_put(appears_path ? appears_path : "/out/d/f", "theirs\n", 7), FS_OK);
         if (vanish_file && card_has(vanish_file)) {
             card_remove(vanish_file);
             card_remove(vanish_dir);
@@ -675,8 +708,11 @@ static void setup(void) {
     paced = false;
     cancel_after = 0;
     cancel_at = NULL;
-    gone_when = gone_dir = NULL;
-    stop_times = stop_modes = stop_lookups = 0;
+    gone_when = gone_dir[0] = gone_dir[1] = NULL;
+    gone_mkdirs = 0;
+    gone_as = GONE;
+    gone_uid = OTHER_UID;
+    stop_times = stop_modes = stop_looks = stop_lookups = 0;
     swap_after = 0;
     swapped = false;
     tick = 1000;
@@ -2659,7 +2695,8 @@ TEST(xf_takes_deep_names_a_directory_at_a_time) {
     unsigned mkdirs = fs_mem_calls(FS_MEM_MKDIR), stats = fs_mem_calls(FS_MEM_STAT);
     run("tar xf /a.tar -C /out");
     CHECK_EQ(fs_mem_calls(FS_MEM_MKDIR) - mkdirs, 30);
-    CHECK_EQ(fs_mem_calls(FS_MEM_STAT) - stats, 3);     // the archive and /out, and the first
+    // The archive and /out, and the first; then the identity of each one made.
+    CHECK_EQ(fs_mem_calls(FS_MEM_STAT) - stats, 3 + 30);
     CHECK_HAS("1 files, 30 directories, 0 skipped: ");
     CHECK(card_text(out_path, "deep\n"));
     CHECK(steps > 30);
@@ -2691,7 +2728,9 @@ TEST(xf_takes_deep_names_a_directory_at_a_time) {
     tick = 20000;
     run("tar xf /a.tar -C /out");
     CHECK_HAS("0 files, 16 directories, 0 skipped: ");
-    CHECK(step_lookups <= 4);
+    // A directory's end is the step with the most: the look at it, then its date and its mode,
+    // each of which asks for the owner first.
+    CHECK(step_lookups <= 5);
     CHECK_EQ(card_mtime("/out/d"), T_ARC);
     CHECK_EQ(card_mtime("/out/d/d/d"), T_ARC + 4);
     int whole = steps;
@@ -3093,21 +3132,22 @@ TEST(xf_dates_twenty_directories_after_the_last_entry) {
     check_released();
 }
 
-// Sixteen directories whose paths below the target are 260 bytes, "w000/<255 w>" to
-// "w015/<255 w>": with the 12 bytes each takes besides (EXTRACT_DATE_HEAD) they fill the pool of
+// Sixteen directories whose paths below the target are 252 bytes, "w000/<247 w>" to
+// "w015/<247 w>": with the 20 bytes each takes besides (EXTRACT_DATE_HEAD) they fill the pool of
 // dates (EXTRACT_DATES_POOL, 4,352 bytes) to its last byte. The "w0xx" above them are made on the
 // way and have no entry, so they take none.
 #define POOL_FILL 16
+#define POOL_PATH 252
 static const char *pool_name(unsigned k) {
     static char names[POOL_FILL][264];
     if (!names[k][0]) {
         snprintf(names[k], sizeof(names[k]), "w%03u/", k);
-        memset(names[k] + 5, 'w', 255);
+        memset(names[k] + 5, 'w', POOL_PATH - 5);
     }
     return names[k];
 }
 
-_Static_assert(POOL_FILL * (EXTRACT_DATE_HEAD + 260) == EXTRACT_DATES_POOL, "they fill it");
+_Static_assert(POOL_FILL * (EXTRACT_DATE_HEAD + POOL_PATH) == EXTRACT_DATES_POOL, "they fill it");
 
 // A directory that the pool of dates has no room for is dated as it is made, and the log says so
 // once: the card stamps a directory as its entries change, so it keeps the time it was extracted.
@@ -3144,7 +3184,7 @@ TEST(xf_dates_a_directory_as_it_is_made_when_the_pool_is_full) {
 }
 
 // The pool's room is counted to the byte. After fifteen of those directories 272 bytes are left:
-// one whose path is a byte longer (261, so 273 with its 12) doesn't fit, is dated as it is made
+// one whose path is a byte longer (253, so 273 with its 20) doesn't fit, is dated as it is made
 // and logged, and has the time of the run once a file is made in it; the sixteenth of the others
 // after it still fits, and keeps the archive's date. Both files are in directories too deep for
 // a temporary beside them.
@@ -3153,8 +3193,8 @@ TEST(xf_fits_a_directory_into_the_pool_to_the_byte) {
     static uint8_t a[128 << 10];
     static char longer[264], in_longer[268], in_last[268], path[280];
     snprintf(longer, sizeof(longer), "y0000/");
-    memset(longer + 6, 'y', 255);
-    CHECK_EQ(strlen(longer), 261);
+    memset(longer + 6, 'y', POOL_PATH - 5);
+    CHECK_EQ(strlen(longer), POOL_PATH + 1);
     snprintf(in_longer, sizeof(in_longer), "%s/f", longer);
     snprintf(in_last, sizeof(in_last), "%s/f", pool_name(POOL_FILL - 1));
     for (unsigned k = 0; k < POOL_FILL - 1; k++)
@@ -3181,12 +3221,12 @@ TEST(xf_fits_a_directory_into_the_pool_to_the_byte) {
     check_released();
 }
 
-// How many the pool holds, as extract.h and `man tar` say: 103 directories whose paths below the
-// target are 30 bytes (4,352 / 42); the 104th is dated as it is made. Arithmetic of the job's own:
+// How many the pool holds, as extract.h and `man tar` say: 87 directories whose paths below the
+// target are 30 bytes (4,352 / 50); the 88th is dated as it is made. Arithmetic of the job's own:
 // the card in memory is enough.
 #ifndef SOS_EXT4_TWIN_TEST
-TEST(xf_dates_103_directories_with_paths_of_30_bytes) {
-    enum { N = 104 };
+TEST(xf_dates_87_directories_with_paths_of_30_bytes) {
+    enum { N = 88 };
     static entry_t e[N];
     static char names[N][32];
     static uint8_t a[128 << 10];
@@ -3200,7 +3240,7 @@ TEST(xf_dates_103_directories_with_paths_of_30_bytes) {
     card_add("/a.tar", false, a, n);
     card_add("/out", true, "", 0);
     run("tar xf /a.tar -C /out");
-    CHECK_HAS("0 files, 104 directories, 0 skipped: ");
+    CHECK_HAS("0 files, 88 directories, 0 skipped: ");
     for (unsigned k = 0; k < N; k++) {
         char path[40];
         snprintf(path, sizeof(path), "/out/%.31s", names[k]);
@@ -3215,7 +3255,7 @@ TEST(xf_dates_103_directories_with_paths_of_30_bytes) {
     card_add("/a.tar", false, a, n);
     card_add("/out", true, "", 0);
     run("tar xf /a.tar -C /out");
-    CHECK_HAS("0 files, 103 directories, 0 skipped: ");
+    CHECK_HAS("0 files, 87 directories, 0 skipped: ");
     CHECK_EQ(log_lines, 1);
     check_released();
 }
@@ -3895,7 +3935,8 @@ TEST(xf_stopped_dates_sixteen_directories_and_leaves_the_rest_as_made) {
     stop_check("k", 40, narrow);
     CHECK_EQ(stop_times, EXTRACT_STOP_DIRS);
     CHECK_EQ(stop_modes, EXTRACT_STOP_DIRS + 4);    // and the four past them that are narrower
-    CHECK(feeds >= 2 * EXTRACT_STOP_DIRS + 4);
+    CHECK_EQ(stop_looks, EXTRACT_STOP_DIRS + 4);    // one look for each of the twenty
+    CHECK(feeds >= EXTRACT_STOP_DIRS + 4);
     CHECK_EQ(log_lines, 2);                 // what was left, and the summary
     CHECK(!strcmp(log_first, "tar: stopped: 24 directories keep the time of extraction; they stay "
                              "as they were made, or have the archive's mode where it is narrower"));
@@ -3974,30 +4015,665 @@ TEST(xf_gives_a_directory_made_on_the_way_its_entrys_mode) {
     CHECK_EQ(card_mtime("/out/k015"), T_ARC + 30);
     CHECK_EQ(stop_times, EXTRACT_STOP_DIRS);
     CHECK_EQ(stop_modes, EXTRACT_STOP_DIRS + 5);    // w0, w1, w2, w4, w5
+    CHECK_EQ(stop_looks, EXTRACT_STOP_DIRS + 5);
     CHECK(strstr(log_first, "tar: stopped: 9 directories keep the time of extraction; ") != NULL);
     check_released();
 }
 
+// --- the same directory at the end ---------------------------------------------------------------
+
+// What the hook put under a directory's name is as the hook left it.
+static void check_other(const char *path, bool dir) {
+    fs_stat_t st = mode_of(path);
+    CHECK_EQ(st.kind, dir ? FS_KIND_DIR : FS_KIND_FILE);
+    CHECK_EQ(st.mode, OTHER_MODE);
+    CHECK_EQ(st.uid, OTHER_UID);
+    CHECK_EQ(st.mtime, T_OTHER);
+    if (!dir)
+        CHECK(card_text(path, "other"));
+}
+
+// The run as the user 1001, over SSH, into a target they own, from an archive they may read.
+static void as_user(void) {
+    CHECK_EQ(fs_set_mode(&FS_ROOT, "/a.tar", 0644), FS_OK);
+    CHECK_EQ(fs_set_owner(&FS_ROOT, "/out", 1001, 1001), FS_OK);
+    sh.io = &io_ssh;
+    sh.uid = 1001;
+}
+
+#define OTHER_LINE "tar: a directory is no longer the one this run made: its date and mode are " \
+                   "left as they are"
+
+// The end gives a directory its date and mode only if the name still leads to the directory the
+// run made. Two of four are moved away during the run, or removed, and something else is under
+// their names, another directory or a file: those keep their own mode, owner and date, the two
+// moved away stay as they were made, the other two are finished as always, and the log says it
+// once. The same for root and for a user.
+TEST(xf_finishes_only_the_directory_it_made) {
+    static uint8_t a[16 << 10];
+    size_t len = 0;
+    put_dir(a, &len, "a", T_ARC + 2, 0750);
+    put_dir(a, &len, "b", T_ARC + 4, 0750);
+    put_dir(a, &len, "c", T_ARC + 6, 0750);
+    put_dir(a, &len, "d", T_ARC + 8, 0750);
+    put_dir(a, &len, "then", T_ARC + 10, 0700);
+    put_file(a, &len, "f", "x", T_ARC, 0600);
+    len = put_end(a, len);
+    for (unsigned user = 0; user < 2; user++) {
+        for (gone_as_t as = OTHER_DIR; as <= REMADE_FILE; as++) {
+            bool dir = as == OTHER_DIR || as == REMADE_DIR, away = as <= OTHER_FILE;
+            setup();
+            card_add("/a.tar", false, a, len);
+            card_add("/out", true, "", 0);
+            if (user)
+                as_user();
+            gone_when = "/out/then";
+            gone_dir[0] = "/out/b";
+            gone_dir[1] = "/out/d";
+            gone_as = as;
+            tick = 20000;                   // a piece of work a step
+            failed_calls = 0;
+            run("tar xf /a.tar -C /out");
+            CHECK_HAS("1 files, 5 directories, 0 skipped: ");
+            CHECK_EQ(failed_calls, 0);      // the run is not a failed one
+            check_other("/out/b", dir);
+            check_other("/out/d", dir);
+            CHECK_EQ(mode_of("/out/a").mode, 0750);
+            CHECK_EQ(card_mtime("/out/a"), T_ARC + 2);
+            CHECK_EQ(mode_of("/out/c").mode, 0750);
+            CHECK_EQ(card_mtime("/out/c"), T_ARC + 6);
+            CHECK_EQ(away ? mode_of("/away0").mode : 0700, 0700);
+            CHECK_EQ(away ? card_mtime("/away0") : T_NOW, T_NOW);
+            CHECK_EQ(away ? mode_of("/away1").mode : 0700, 0700);
+            CHECK_EQ(log_lines, 2);         // once, and the summary
+            CHECK(!strcmp(log_first, OTHER_LINE));
+            check_released();
+        }
+    }
+}
+
+// A second entry for a directory leaves its record with the identity it has: the directory the
+// run made. Here another directory has the name when the second entry comes; it is left as it
+// is at the end.
+TEST(xf_keeps_the_identity_of_the_directory_it_made_when_its_entry_comes_again) {
+    static uint8_t a[16 << 10];
+    size_t len = 0;
+    put_dir(a, &len, "b", T_ARC + 4, 0750);
+    put_dir(a, &len, "then", T_ARC + 10, 0700);
+    put_dir(a, &len, "b", T_ARC + 6, 0755);
+    len = put_end(a, len);
+    setup();
+    card_add("/a.tar", false, a, len);
+    card_add("/out", true, "", 0);
+    gone_when = "/out/then";
+    gone_dir[0] = "/out/b";
+    gone_as = OTHER_DIR;
+    tick = 20000;
+    run("tar xf /a.tar -C /out");
+    CHECK_HAS("0 files, 2 directories, 0 skipped: ");
+    check_other("/out/b", true);
+    CHECK_EQ(mode_of("/away0").mode, 0700);
+    CHECK_EQ(log_lines, 2);
+    CHECK(!strcmp(log_first, OTHER_LINE));
+    check_released();
+}
+
+// At a stop too: one of the first 16 that wait and one past them whose mode the stop would set
+// (0500) are no longer the directories the run made. Both are left as they are, and the others
+// get what a stop gives them.
+TEST(xf_stopped_finishes_only_the_directories_it_made) {
+    static const stop_dir_t narrow[] = {{20, 0500}, {21, 0500}, {0, 010000}};
+    enum { N = 40 };
+    static uint8_t a[64 << 10];
+    size_t len = 0;
+    for (unsigned k = 0; k < N; k++)
+        put_dir(a, &len, stop_name("k", k), T_ARC + 2 * k, stop_mode(narrow, k));
+    put_dir(a, &len, "then", T_ARC, 0700);
+    put_dir(a, &len, "last", T_ARC, 0700);
+    put_file(a, &len, "f", "x", T_ARC, 0600);
+    len = put_end(a, len);
+    for (unsigned user = 0; user < 2; user++) {
+        setup();
+        card_add("/a.tar", false, a, len);
+        card_add("/out", true, "", 0);
+        if (user)
+            as_user();
+        gone_when = "/out/then";
+        gone_dir[0] = "/out/k003";
+        gone_dir[1] = "/out/k020";
+        gone_as = OTHER_DIR;
+        cancel_at = "/out/last";
+        tick = 20000;
+        run("tar xf /a.tar -C /out");
+        CHECK_HAS("stopped: Ctrl-C\n");
+        check_other("/out/k003", true);
+        check_other("/out/k020", true);
+        for (unsigned k = 0; k < N; k++) {
+            char path[16];
+            snprintf(path, sizeof(path), "/out/%.8s", stop_name("k", k));
+            if (k == 3 || k == 20)
+                continue;
+            CHECK_EQ(card_mtime(path), k < EXTRACT_STOP_DIRS ? T_ARC + 2 * k : T_NOW);
+            CHECK_EQ(mode_of(path).mode, k < EXTRACT_STOP_DIRS ? 0750 : k == 21 ? 0500 : 0700);
+        }
+        CHECK_EQ(mode_of("/away0").mode, 0700);
+        CHECK_EQ(mode_of("/away1").mode, 0700);
+        // Sixteen looks and the two past them; the date and the mode of fifteen, and one mode.
+        CHECK_EQ(stop_looks, EXTRACT_STOP_DIRS + 2);
+        CHECK_EQ(stop_times, EXTRACT_STOP_DIRS - 1);
+        CHECK_EQ(stop_modes, EXTRACT_STOP_DIRS - 1 + 1);
+        CHECK_EQ(log_lines, 3);             // that line once, what the stop left, the summary
+        CHECK(!strcmp(log_first, OTHER_LINE));
+        check_released();
+    }
+}
+
+// A directory made on the way to a file is remembered by its path with its identity, so its own
+// entry, when it comes, is that directory's only while the name still leads to it. Here the
+// name leads to another directory before the entry comes, moved in or made anew: the entry
+// takes that one as a directory that was there before the run. It keeps its date, and its mode
+// where its owner is another; one whose owner is the extractor is narrowed to the bits the entry
+// allows, as any directory that was there. The directory the run made, where it was moved to,
+// stays as it was made. Nothing is logged: no directory of the run's was to finish there.
+TEST(xf_takes_an_entry_for_a_directory_made_on_the_way_only_with_its_identity) {
+    static uint8_t a[16 << 10];
+    size_t len = 0;
+    put_file(a, &len, "w/f", "x", T_ARC, 0600);
+    put_dir(a, &len, "then", T_ARC, 0700);
+    put_dir(a, &len, "w", T_ARC + 100, 0750);
+    len = put_end(a, len);
+    for (unsigned which = 0; which < 8; which++) {
+        bool user = which & 1, own = which & 2, anew = which & 4;
+        setup();
+        card_add("/a.tar", false, a, len);
+        card_add("/out", true, "", 0);
+        if (user)
+            as_user();
+        gone_when = "/out/then";
+        gone_dir[0] = "/out/w";
+        gone_as = anew ? REMADE_DIR : OTHER_DIR;
+        if (own)
+            gone_uid = user ? 1001 : 0;
+        tick = 20000;
+        failed_calls = 0;
+        run("tar xf /a.tar -C /out");
+        sh.io = &io_console;
+        sh.uid = SHELL_UID_ROOT;
+        CHECK_HAS("1 files, 2 directories, 0 skipped: ");
+        CHECK(!gone_when);
+        CHECK_EQ(failed_calls, 0);
+        fs_stat_t st = mode_of("/out/w");
+        CHECK_EQ(st.kind, FS_KIND_DIR);
+        CHECK_EQ(st.uid, gone_uid);
+        CHECK_EQ(st.mode, own ? OTHER_MODE & 0750 : OTHER_MODE);
+        CHECK_EQ(st.mtime, T_OTHER);
+        if (!anew) {
+            CHECK_EQ(mode_of("/away0").mode, 0755);
+            CHECK_EQ(card_mtime("/away0"), T_NOW);
+        }
+        CHECK_EQ(mode_of("/out/then").mode, 0700);
+        CHECK_EQ(card_mtime("/out/then"), T_ARC);
+        CHECK_EQ(log_lines, 1);             // the summary
+        check_released();
+    }
+}
+
+// The run asks a made directory's identity as it makes it, in that same pass. So when the name
+// leads to another directory from the very next step on, the directory remembered is the one
+// made: the file goes where the name leads, and the entry that comes for the name takes what
+// is there as a directory from before the run. It keeps its owner and mode, and the directory
+// the run made, where it was moved to, stays as it was made.
+TEST(xf_asks_a_made_directorys_identity_as_it_makes_it) {
+    static uint8_t a[16 << 10];
+    size_t len = 0;
+    put_file(a, &len, "w/f", "x", T_ARC, 0600);
+    put_dir(a, &len, "w", T_ARC + 100, 0750);
+    len = put_end(a, len);
+    setup();
+    card_add("/a.tar", false, a, len);
+    card_add("/out", true, "", 0);
+    gone_when = "/out/w";                   // before the step after the one that made it
+    gone_dir[0] = "/out/w";
+    gone_as = OTHER_DIR;
+    tick = 20000;
+    run("tar xf /a.tar -C /out");
+    CHECK_HAS("1 files, 1 directories, 0 skipped: ");
+    CHECK(!gone_when);
+    fs_stat_t st = mode_of("/out/w");
+    CHECK_EQ(st.kind, FS_KIND_DIR);
+    CHECK_EQ(st.uid, OTHER_UID);
+    CHECK_EQ(st.mode, OTHER_MODE);
+    CHECK(st.mtime != T_ARC + 100);
+    CHECK(card_text("/out/w/f", "x"));
+    CHECK_EQ(mode_of("/away0").mode, 0755);
+    CHECK_EQ(log_lines, 1);                 // the summary
+    check_released();
+}
+
+// The line is also for a directory that is not there any more: its name gone, the directory
+// above it gone, or the name above it leading to a file by then. p is made on the way to p/f,
+// a directory with an entry; nothing of p/f is left to finish, the log says so once, and the
+// rest is finished as always.
+TEST(xf_says_once_that_a_directory_it_made_is_gone) {
+    static uint8_t a[16 << 10];
+    size_t len = 0;
+    put_dir(a, &len, "p/f", T_ARC + 2, 0750);
+    put_dir(a, &len, "then", T_ARC + 4, 0750);
+    len = put_end(a, len);
+    for (unsigned which = 0; which < 3; which++) {
+        setup();
+        card_add("/a.tar", false, a, len);
+        card_add("/out", true, "", 0);
+        gone_when = "/out/then";
+        gone_dir[0] = which ? "/out/p" : "/out/p/f";    // the name; the one above it; a file there
+        gone_as = which == 2 ? REMADE_FILE : GONE;
+        tick = 20000;
+        failed_calls = 0;
+        run("tar xf /a.tar -C /out");
+        CHECK_HAS("0 files, 3 directories, 0 skipped: ");
+        CHECK(!gone_when);
+        CHECK(!card_has("/out/p/f"));
+        CHECK_EQ(card_has("/out/p"), which != 1);
+        if (which == 2)
+            check_other("/out/p", false);
+        CHECK_EQ(mode_of("/out/then").mode, 0750);
+        CHECK_EQ(card_mtime("/out/then"), T_ARC + 4);
+        CHECK_EQ(log_lines, 2);             // once, and the summary
+        CHECK(!strcmp(log_first, OTHER_LINE));
+        check_released();
+    }
+}
+
+// The log's line is for a directory found to be another one, or gone. A look the file layer
+// refuses says nothing: a user's archive whose entries close a directory to its owner (0000,
+// 0600) leaves what is in it as it was made, at a clean end and at a stop, as its date and mode
+// were refused there before. As root nothing is refused, and all are finished.
+TEST(xf_says_nothing_of_a_directory_it_may_not_look_at) {
+    static uint8_t a[16 << 10];
+    size_t len = 0;
+    put_dir(a, &len, "par0", T_ARC + 50, 0000);
+    put_dir(a, &len, "par0/c", T_ARC + 60, 0750);
+    put_dir(a, &len, "par6", T_ARC + 52, 0600);
+    put_dir(a, &len, "par6/c", T_ARC + 62, 0750);
+    put_dir(a, &len, "ok", T_ARC + 54, 0500);
+    put_dir(a, &len, "ok/c", T_ARC + 64, 0750);
+    put_dir(a, &len, "zlast", T_ARC + 110, 0755);
+    put_file(a, &len, "zf", "x", T_ARC, 0600);
+    len = put_end(a, len);
+    for (unsigned which = 0; which < 4; which++) {
+        bool user = which & 1, stop = which & 2;
+        setup();
+        card_add("/a.tar", false, a, len);
+        card_add("/out", true, "", 0);
+        if (user)
+            as_user();
+        if (stop)
+            cancel_at = "/out/zlast";
+        tick = 20000;
+        run("tar xf /a.tar -C /out");
+        sh.io = &io_console;
+        sh.uid = SHELL_UID_ROOT;
+        CHECK_EQ(log_lines, 1);             // the summary
+        CHECK(!strstr(log_first, "no longer"));
+        CHECK_EQ(mode_of("/out/par0").mode, 0000);
+        CHECK_EQ(mode_of("/out/par6").mode, 0600);
+        CHECK_EQ(mode_of("/out/ok").mode, 0500);
+        CHECK_EQ(mode_of("/out/par0/c").mode, user ? 0700 : 0750);
+        CHECK_EQ(card_mtime("/out/par0/c"), user ? T_NOW : T_ARC + 60);
+        CHECK_EQ(mode_of("/out/par6/c").mode, user ? 0700 : 0750);
+        CHECK_EQ(card_mtime("/out/par6/c"), user ? T_NOW : T_ARC + 62);
+        CHECK_EQ(mode_of("/out/ok/c").mode, 0750);
+        CHECK_EQ(card_mtime("/out/ok/c"), T_ARC + 64);
+        check_released();
+    }
+}
+
 #ifndef SOS_EXT4_TWIN_TEST
-// With the pool full that pass asks the card what it asked when the list held 16: twice 16
-// calls, one for each narrower directory past them, and the few of the entry under way. With
-// 103 directories of 30 bytes, and with the most the names here allow: 313, of one and two
-// bytes (334 would fit with a name of one byte each).
+// The header at `h` with a date field that can't be read, its checksum redone.
+static void undate(uint8_t *h) {
+    memset(h + 136, 'z', 11);
+    memset(h + 148, ' ', 8);
+    unsigned sum = 0;
+    for (unsigned i = 0; i < 512; i++)
+        sum += h[i];
+    snprintf((char *)h + 148, 7, "%06o", sum);
+    h[155] = ' ';
+}
+
+// With no room in the pool a directory gets its date and mode in the pass after the one that
+// made it, or after the one its entry came in: also only if it is still the same directory.
+// "late" is made by its entry and is another directory by the next pass; "w" was made on the
+// way, and is another one in the pass after its entry.
+TEST(xf_finishes_only_the_directory_it_made_when_the_pool_is_full) {
+    static uint8_t a[128 << 10];
+    for (unsigned which = 0; which < 2; which++) {
+        size_t len = 0;
+        for (unsigned k = 0; k < POOL_FILL; k++)
+            put_dir(a, &len, pool_name(k), T_ARC, 0755);
+        put_file(a, &len, "w/f", "x", T_ARC, 0600);
+        put_dir(a, &len, which ? "w" : "late", T_ARC + 100, 0750);
+        put_file(a, &len, "g", "x", T_ARC, 0600);
+        len = put_end(a, len);
+        setup();
+        card_add("/a.tar", false, a, len);
+        card_add("/out", true, "", 0);
+        gone_as = OTHER_DIR;
+        gone_dir[0] = which ? "/out/w" : "/out/late";
+        if (which)                          // the pool's 32, w, and the call that finds w there
+            gone_mkdirs = fs_mem_calls(FS_MEM_MKDIR) + 2 * POOL_FILL + 2;
+        else
+            gone_when = "/out/late";
+        tick = 20000;
+        unsigned times = fs_mem_calls(FS_MEM_SET_TIMES);
+        run("tar xf /a.tar -C /out");
+        CHECK_HAS(which ? "2 files, 33 directories, 0 skipped: " :
+                          "2 files, 34 directories, 0 skipped: ");
+        CHECK(!gone_when && !gone_mkdirs);
+        check_other(gone_dir[0], true);
+        CHECK_EQ(mode_of("/away0").mode, which ? 0755 : 0700);
+        CHECK_EQ(card_mtime("/away0"), T_NOW);
+        CHECK_EQ(fs_mem_calls(FS_MEM_SET_TIMES) - times, POOL_FILL);    // the pool's own
+        CHECK_EQ(log_lines, 3);             // no room, that line, the summary
+        CHECK(strstr(log_first, "tar: more directories than it keeps dates for") != NULL);
+        check_released();
+    }
+}
+
+// A stop in the step between a directory's entry and its date and mode (no room in the pool)
+// finishes that directory in its one pass, and looks first there too: with another directory
+// under the name by then, that one is left as it is.
+TEST(xf_stopped_finishes_the_directory_under_way_only_if_it_is_the_one_it_made) {
+    static uint8_t a[128 << 10];
+    for (unsigned other = 0; other < 2; other++) {
+        size_t len = 0;
+        for (unsigned k = 0; k < POOL_FILL; k++)
+            put_dir(a, &len, pool_name(k), T_ARC, 0755);
+        put_dir(a, &len, "late", T_ARC + 100, 0750);
+        put_file(a, &len, "g", "x", T_ARC, 0600);
+        len = put_end(a, len);
+        setup();
+        card_add("/a.tar", false, a, len);
+        card_add("/out", true, "", 0);
+        if (other) {
+            gone_as = OTHER_DIR;
+            gone_dir[0] = "/out/late";
+            gone_when = "/out/late";
+        }
+        cancel_at = "/out/late";            // the stop is the step after the one that made it
+        tick = 20000;
+        run("tar xf /a.tar -C /out");
+        CHECK_HAS("stopped: Ctrl-C\n");
+        CHECK(!card_has("/out/g"));
+        if (other) {
+            check_other("/out/late", true);
+            CHECK_EQ(mode_of("/away0").mode, 0700);
+            CHECK_EQ(card_mtime("/away0"), T_NOW);
+        } else {
+            CHECK_EQ(mode_of("/out/late").mode, 0750);
+            CHECK_EQ(card_mtime("/out/late"), T_ARC + 100);
+        }
+        CHECK_EQ(stop_looks, 1 + POOL_FILL);    // the one under way, then the pool's
+        CHECK_EQ(log_lines, other ? 3 : 2);     // no room, that line, the summary
+        check_released();
+    }
+}
+
+// A directory its own entry made when the pool had no room has no record, so it is remembered
+// by its path with its identity, as one made on the way is: an entry that comes for it again
+// is its own only while the name still leads to it. Then it gets the later entry's date and
+// mode, as always. With another directory under the name by then, moved in or made anew, the
+// entry takes that one as a directory that was there: it keeps its date and mode, and the
+// directory the run made, where it was moved to, has what its first entry gave it.
+TEST(xf_takes_a_later_entry_for_a_directory_made_with_no_room_only_with_its_identity) {
+    static uint8_t a[128 << 10];
+    static const gone_as_t as[] = {GONE, OTHER_DIR, REMADE_DIR};    // GONE: nothing happens
+    for (unsigned which = 0; which < 3; which++) {
+        size_t len = 0;
+        for (unsigned k = 0; k < POOL_FILL; k++)
+            put_dir(a, &len, pool_name(k), T_ARC, 0755);
+        put_dir(a, &len, "late", T_ARC + 100, 0750);
+        put_file(a, &len, "g", "x", T_ARC, 0600);
+        put_dir(a, &len, "late", T_ARC + 200, 0755);
+        put_file(a, &len, "h", "x", T_ARC, 0600);
+        len = put_end(a, len);
+        setup();
+        card_add("/a.tar", false, a, len);
+        card_add("/out", true, "", 0);
+        if (which) {
+            gone_as = as[which];
+            gone_dir[0] = "/out/late";
+            gone_when = "/out/g";
+        }
+        tick = 20000;
+        run("tar xf /a.tar -C /out");
+        CHECK_HAS("2 files, 33 directories, 0 skipped: ");
+        CHECK(!gone_when);
+        if (which) {
+            check_other("/out/late", true);
+        } else {
+            CHECK_EQ(mode_of("/out/late").mode, 0755);
+            CHECK_EQ(card_mtime("/out/late"), T_ARC + 200);
+        }
+        if (as[which] == OTHER_DIR) {
+            CHECK_EQ(mode_of("/away0").mode, 0750);
+            CHECK_EQ(card_mtime("/away0"), T_ARC + 100);
+        }
+        CHECK_EQ(log_lines, 2);             // no room, the summary
+        check_released();
+    }
+}
+
+// A directory made on the way whose identity the card doesn't give is remembered by its path
+// alone: the run goes on into it and says nothing, and its own entry takes it as a directory
+// that was there: narrowed to the bits the entry allows, its date the extraction's.
+TEST(xf_takes_a_directory_made_on_the_way_without_its_identity_as_one_that_was_there) {
+    static uint8_t a[16 << 10];
+    size_t len = 0;
+    put_file(a, &len, "w/f", "x", T_ARC, 0600);
+    put_dir(a, &len, "w", T_ARC + 100, 0750);
+    len = put_end(a, len);
+    for (unsigned fails = 0; fails < 2; fails++) {
+        setup();
+        card_add("/a.tar", false, a, len);
+        card_add("/out", true, "", 0);
+        if (fails)                          // the target, whether w is there, w's identity
+            fs_mem_fail(FS_MEM_STAT, 3, FS_IO);
+        run("tar xf /a.tar -C /out");
+        CHECK_NOT("tar: w");
+        CHECK_HAS("1 files, 1 directories, 0 skipped: ");
+        CHECK(card_text("/out/w/f", "x"));
+        CHECK_EQ(mode_of("/out/w").mode, 0750);
+        CHECK_EQ(card_mtime("/out/w"), fails ? T_NOW : T_ARC + 100);
+        CHECK_EQ(log_lines, 1);
+        check_released();
+    }
+}
+
+// What the run remembers of a directory it made: one hash for one its own entry made with room
+// in the pool (its record has the identity), two for one made on the way to a file (its path,
+// and its path with its identity). So an archive of files with no entries for their directories
+// reaches the limit sooner. Here 50 of each, then files up to one short of the limit: the last
+// hash that fits is the path of z, made on the way to z/g. With no room for z's second, its own
+// entry takes it as a directory that was there (narrowed, its date the extraction's), and the
+// names from there on are not remembered.
+TEST(xf_remembers_a_directory_made_on_the_way_twice_and_one_from_an_entry_once) {
+    enum { E = 50, P = 50, K = CAP - (E + 2 * P + P) - 1 };
+    static uint8_t a[(CAP + 300) * 1024];
+    char name[48], last[32], said[128];
+    size_t len = 0;
+    for (unsigned k = 0; k < E; k++) {
+        snprintf(name, sizeof(name), "e%02u", k);
+        put_dir(a, &len, name, T_ARC, 0755);
+    }
+    for (unsigned k = 0; k < P; k++) {
+        snprintf(name, sizeof(name), "p%02u/f", k);
+        put_file(a, &len, name, "x", T_ARC, 0600);
+    }
+    for (unsigned k = 0; k < K; k++) {
+        snprintf(name, sizeof(name), "t%05u", k);
+        put_file(a, &len, name, "x", T_ARC, 0600);
+    }
+    snprintf(last, sizeof(last), "t%05u", (unsigned)K - 1);
+    put_file(a, &len, "z/g", "x", T_ARC, 0600);
+    put_dir(a, &len, "z", T_ARC + 100, 0750);
+    put_file(a, &len, last, "y", T_ARC, 0600);
+    put_file(a, &len, "z/g", "y", T_ARC, 0600);
+    len = put_end(a, len);
+    CHECK(len < sizeof(a));
+    setup();
+    card_add("/a.tar", false, a, len);
+    card_add("/out", true, "", 0);
+    run("tar xf /a.tar -C /out");
+    snprintf(said, sizeof(said), "tar: too many names to remember (%u): from here an existing "
+             "file is replaced only with -f\n", CAP);
+    CHECK_HAS(said);
+    snprintf(name, sizeof(name), "/out/%s", last);
+    CHECK(card_text(name, "y"));                            // the last one remembered: replaced
+    CHECK_HAS("tar: z/g: exists (-f replaces it)\n");       // past the limit
+    CHECK(card_text("/out/z/g", "x"));
+    snprintf(said, sizeof(said), "%u files, %u directories, 1 skipped: ", P + K + 2, E + P + 1);
+    CHECK_HAS(said);
+    CHECK_EQ(mode_of("/out/z").mode, 0750);
+    CHECK_EQ(card_mtime("/out/z"), T_NOW);
+    CHECK_EQ(mode_of("/out/p00").mode, 0755);
+    check_released();
+}
+
+// A deep file, written through the target directory, whose name gets a file while its data is
+// written: the rename finds it, and the look that follows decides as for any file. The
+// temporary is still the run's to move into place (with -f) or to remove: the look at the
+// file's name leaves the temporary's identity as it is.
+TEST(xf_a_deep_file_whose_name_is_taken_meanwhile_is_still_moved_or_removed) {
+    static deep_t d;
+    static uint8_t a[32 << 10];
+    static char path[600];
+    deep_names(&d);
+    size_t n = 0;
+    put_file(a, &n, d.file, "deep\n", T_ARC, 0640);
+    n = put_end(a, n);
+    snprintf(path, sizeof(path), "%s", in_out(d.file));
+    bool late[12] = {false};        // the name was taken after the temporary was made
+    unsigned lates = 0;
+    for (int force = 0; force < 2; force++) {
+        for (int k = 1; k < 12; k++) {
+            setup();
+            card_add("/a.tar", false, a, n);
+            card_mk("/out", true, "", 0);
+            card_mk(in_out(d.a), true, "", 0);
+            card_mk(in_out(d.b), true, "", 0);
+            appears_path = path;
+            appears_at = k;
+            tick = 20000;                   // a piece of work a step
+            unsigned opens = fs_mem_calls(FS_MEM_OPEN);
+            run(force ? "tar xf /a.tar -C /out -f" : "tar xf /a.tar -C /out");
+            appears_at = 0;
+            appears_path = NULL;
+            bool stays = card_text(path, "theirs\n");      // what the hook put there
+            CHECK(stays || card_text(path, "deep\n"));
+            if (!force && strstr(out, "exists (-f replaces it)")) {
+                CHECK(stays);
+                late[k] = fs_mem_calls(FS_MEM_OPEN) - opens == 2;   // the archive, the temporary
+                lates += late[k];
+            }
+            if (force && late[k])
+                CHECK(card_text(path, "deep\n"));
+            CHECK(!card_has_part());
+            CHECK_EQ(card_count("/out"), 1);        // the first directory: no temporary stays
+            check_released();
+        }
+    }
+    CHECK(lates > 0);
+}
+
+// A directory whose identity the card doesn't give as it is made is not the run's to finish:
+// its entry is skipped, saying why, and it stays as it was made.
+TEST(xf_skips_a_directory_whose_identity_it_cannot_read) {
+    static uint8_t a[16 << 10];
+    size_t len = 0;
+    put_dir(a, &len, "a", T_ARC + 2, 0750);
+    put_dir(a, &len, "b", T_ARC + 4, 0750);
+    len = put_end(a, len);
+    setup();
+    card_add("/a.tar", false, a, len);
+    card_add("/out", true, "", 0);
+    unsigned stats = fs_mem_calls(FS_MEM_STAT);
+    run("tar xf /a.tar -C /out");
+    stats = fs_mem_calls(FS_MEM_STAT) - stats;
+    CHECK_EQ(mode_of("/out/b").mode, 0750);
+    // The target; for each directory its identity, the look, the owner twice.
+    CHECK_EQ(stats, 1 + 2 * 4);
+    setup();
+    card_add("/a.tar", false, a, len);
+    card_add("/out", true, "", 0);
+    fs_mem_fail(FS_MEM_STAT, 3, FS_IO);     // b's identity
+    run("tar xf /a.tar -C /out");
+    CHECK_HAS("tar: b/: the card failed a read or write");
+    CHECK_HAS("1 directories, 1 skipped: ");
+    CHECK_EQ(mode_of("/out/a").mode, 0750);
+    CHECK_EQ(card_mtime("/out/a"), T_ARC + 2);
+    CHECK_EQ(mode_of("/out/b").mode, 0700);
+    CHECK_EQ(card_mtime("/out/b"), T_NOW);
+    check_released();
+}
+
+// What the end asks of the card for each directory on a clean run: one look, then its date and
+// its mode, in one step; only the look and the date when it was made with the entry's mode;
+// nothing at all when there is neither to set. And one question at its making, for its identity.
+TEST(xf_asks_the_card_three_times_for_a_directory_at_the_end) {
+    enum { N = 10 };
+    static uint8_t a[32 << 10];
+    for (unsigned which = 0; which < 3; which++) {
+        size_t len = 0;
+        for (unsigned k = 0; k < N; k++)
+            put_dir(a, &len, stop_name("k", k), T_ARC + 2 * k, which ? 0700 : 0750);
+        len = put_end(a, len);
+        if (which == 2)                     // no dates in the headers
+            for (unsigned k = 0; k < N; k++)
+                undate(a + 512 * k);
+        setup();
+        card_add("/a.tar", false, a, len);
+        card_add("/out", true, "", 0);
+        tick = 20000;
+        unsigned times = fs_mem_calls(FS_MEM_SET_TIMES), modes = fs_mem_calls(FS_MEM_SET_MODE);
+        unsigned stats = fs_mem_calls(FS_MEM_STAT);
+        run("tar xf /a.tar -C /out");
+        CHECK_HAS("0 files, 10 directories, 0 skipped: ");
+        times = fs_mem_calls(FS_MEM_SET_TIMES) - times;
+        modes = fs_mem_calls(FS_MEM_SET_MODE) - modes;
+        // Not the target's, nor the two sets' own, which ask for the owner.
+        unsigned asked = fs_mem_calls(FS_MEM_STAT) - stats - times - modes - 1;
+        CHECK_EQ(times, which == 2 ? 0 : N);
+        CHECK_EQ(modes, which ? 0 : N);
+        CHECK_EQ(asked, which == 2 ? N : 2 * N);    // the identity, and the look
+        CHECK(step_lookups <= 5);
+        check_released();
+    }
+}
+#endif
+
+
+#ifndef SOS_EXT4_TWIN_TEST
+// With the pool full that pass asks the card for sixteen directories: three calls each (a look,
+// the date, the mode), two for each narrower directory past them (a look, the mode), and the few
+// of the entry under way. In lookups: five for each of the sixteen (each set asks for the owner
+// first), three for each of the others. With 87 directories of 30 bytes, and with the most the
+// names here allow: 199, of one and two bytes (207 would fit with a name of one byte each).
 TEST(xf_stopped_with_the_pool_full_asks_the_card_no_more_than_for_sixteen) {
     static const stop_dir_t some[] = {{5, 0500}, {50, 0500}, {60, 0000}, {0, 010000}};
-    stop_run("pppppppppppppppppppppppppp-", 103, some);
-    CHECK_HAS("0 files, 103 directories, 0 skipped: ");
-    stop_check("pppppppppppppppppppppppppp-", 103, some);
+    stop_run("pppppppppppppppppppppppppp-", 87, some);
+    CHECK_HAS("0 files, 87 directories, 0 skipped: ");
+    stop_check("pppppppppppppppppppppppppp-", 87, some);
     CHECK_EQ(stop_times, EXTRACT_STOP_DIRS);
     CHECK_EQ(stop_modes, EXTRACT_STOP_DIRS + 2);
-    CHECK(stop_lookups <= 2 * (2 * EXTRACT_STOP_DIRS + 2) + 4);
+    CHECK_EQ(stop_looks, EXTRACT_STOP_DIRS + 2);
+    CHECK(stop_lookups <= 5 * EXTRACT_STOP_DIRS + 3 * 2 + 4);
     CHECK_EQ(log_lines, 2);
-    CHECK(strstr(log_first, "tar: stopped: 87 directories keep the time of extraction; ") != NULL);
+    CHECK(strstr(log_first, "tar: stopped: 71 directories keep the time of extraction; ") != NULL);
     check_released();
 
     enum { ONE = 36, N = ONE + (EXTRACT_DATES_POOL - ONE * (EXTRACT_DATE_HEAD + 1)) /
                              (EXTRACT_DATE_HEAD + 2) };
-    _Static_assert(N == 313, "the count the comment gives");
+    _Static_assert(N == 199, "the count the comment gives");
     static const char set[] = "abcdefghijklmnopqrstuvwxyz0123456789";
     static uint8_t a[256 << 10];
     static char names[N][4], path[16];
@@ -4008,7 +4684,7 @@ TEST(xf_stopped_with_the_pool_full_asks_the_card_no_more_than_for_sixteen) {
             snprintf(names[k], sizeof(names[k]), "%c", set[k]);
         else
             snprintf(names[k], sizeof(names[k]), "%c%c", set[two / ONE], set[two % ONE]);
-        unsigned mode = k == 100 ? 0500 : k == 200 ? 0000 : k == N - 2 ? 0300 : 0755;
+        unsigned mode = k == 100 ? 0500 : k == 150 ? 0000 : k == N - 2 ? 0300 : 0755;
         put_dir(a, &len, names[k], T_ARC + 2 * k, mode);
     }
     put_file(a, &len, "file", "x", T_ARC, 0644);
@@ -4020,15 +4696,16 @@ TEST(xf_stopped_with_the_pool_full_asks_the_card_no_more_than_for_sixteen) {
     cancel_at = path;
     tick = 20000;
     run("tar xf /a.tar -C /out");
-    CHECK_HAS("0 files, 313 directories, 0 skipped: ");
+    CHECK_HAS("0 files, 199 directories, 0 skipped: ");
     CHECK_HAS("stopped: Ctrl-C\n");
     CHECK_EQ(log_lines, 2);                 // all of them were in the pool: no line about room
-    CHECK(strstr(log_first, "tar: stopped: 297 directories keep the time of extraction; ") != NULL);
+    CHECK(strstr(log_first, "tar: stopped: 183 directories keep the time of extraction; ") != NULL);
     CHECK_EQ(stop_times, EXTRACT_STOP_DIRS);
     CHECK_EQ(stop_modes, EXTRACT_STOP_DIRS + 3);
-    CHECK(stop_lookups <= 2 * (2 * EXTRACT_STOP_DIRS + 3) + 4);
+    CHECK_EQ(stop_looks, EXTRACT_STOP_DIRS + 3);
+    CHECK(stop_lookups <= 5 * EXTRACT_STOP_DIRS + 3 * 3 + 4);
     for (unsigned k = 0; k < N; k++) {
-        unsigned mode = k == 100 ? 0500 : k == 200 ? 0000 : k == N - 2 ? 0300 : 0700;
+        unsigned mode = k == 100 ? 0500 : k == 150 ? 0000 : k == N - 2 ? 0300 : 0700;
         snprintf(path, sizeof(path), "/out/%.3s", names[k]);
         CHECK_EQ(card_mtime(path), k < EXTRACT_STOP_DIRS ? T_ARC + 2 * k : T_NOW);
         CHECK_EQ(mode_of(path).mode, k < EXTRACT_STOP_DIRS ? 0755u : mode);
@@ -4051,7 +4728,7 @@ TEST(xf_gives_a_directory_made_again_by_its_entry_the_entrys_mode) {
     card_add("/a.tar", false, a, len);
     card_add("/out", true, "", 0);
     gone_when = "/out/then";
-    gone_dir = "/out/w";
+    gone_dir[0] = "/out/w";
     tick = 20000;                           // a piece of work a step
     run("tar xf /a.tar -C /out");
     CHECK_HAS("1 files, 3 directories, 0 skipped: ");
@@ -4129,7 +4806,7 @@ TEST(xf_stopped_after_an_error_keeps_the_errors_reason) {
         card_add("/a.tar", false, a, len);
         card_add("/out", true, "", 0);
         tick = 20000;
-        cancel_after = stopped ? all - 2 * 20 : 0;
+        cancel_after = stopped ? all - 20 : 0;         // a directory a step at the end
         run("tar xf /a.tar -C /out");
         all = steps;
         CHECK_HAS("0 files, 40 directories, 0 skipped: ");
@@ -4157,7 +4834,7 @@ TEST(a_card_changed_and_a_stop_while_directories_are_dated_is_the_cards_change) 
         card_add("/a.tar", false, a, len);
         card_add("/out", true, "", 0);
         tick = 20000;
-        swap_after = cancel_after = left ? all - 2 * left : 0;
+        swap_after = cancel_after = left ? all - left : 0;
         failed_calls = 0;
         run("tar xf /a.tar -C /out");
         if (!left) {
@@ -4201,7 +4878,7 @@ TEST(xf_stopped_says_in_the_log_only_what_it_left) {
         card_add("/a.tar", false, a, len);
         card_add("/out", true, "", 0);
         tick = 20000;
-        cancel_after = left ? all - 2 * (int)left : 0;      // two passes for each
+        cancel_after = left ? all - (int)left : 0;          // a pass for each
         failed_calls = 0;
         run("tar xf /a.tar -C /out");
         if (!left)
@@ -4795,7 +5472,22 @@ TEST(a_card_changed_while_directories_are_dated_is_a_stop) {
 TEST_MAIN(
     RUN(xf_stopped_dates_sixteen_directories_and_leaves_the_rest_as_made);
     RUN(xf_gives_a_directory_made_on_the_way_its_entrys_mode);
+    RUN(xf_finishes_only_the_directory_it_made);
+    RUN(xf_keeps_the_identity_of_the_directory_it_made_when_its_entry_comes_again);
+    RUN(xf_stopped_finishes_only_the_directories_it_made);
+    RUN(xf_takes_an_entry_for_a_directory_made_on_the_way_only_with_its_identity);
+    RUN(xf_asks_a_made_directorys_identity_as_it_makes_it);
+    RUN(xf_says_once_that_a_directory_it_made_is_gone);
+    RUN(xf_says_nothing_of_a_directory_it_may_not_look_at);
 #ifndef SOS_EXT4_TWIN_TEST
+    RUN(xf_finishes_only_the_directory_it_made_when_the_pool_is_full);
+    RUN(xf_stopped_finishes_the_directory_under_way_only_if_it_is_the_one_it_made);
+    RUN(xf_takes_a_later_entry_for_a_directory_made_with_no_room_only_with_its_identity);
+    RUN(xf_takes_a_directory_made_on_the_way_without_its_identity_as_one_that_was_there);
+    RUN(xf_remembers_a_directory_made_on_the_way_twice_and_one_from_an_entry_once);
+    RUN(xf_a_deep_file_whose_name_is_taken_meanwhile_is_still_moved_or_removed);
+    RUN(xf_skips_a_directory_whose_identity_it_cannot_read);
+    RUN(xf_asks_the_card_three_times_for_a_directory_at_the_end);
     RUN(xf_stopped_with_the_pool_full_asks_the_card_no_more_than_for_sixteen);
     RUN(xf_gives_a_directory_made_again_by_its_entry_the_entrys_mode);
     RUN(xf_sets_the_mode_of_a_directory_made_before_when_the_pool_is_full);
@@ -4889,7 +5581,7 @@ TEST_MAIN(
     RUN(xf_dates_a_directory_as_it_is_made_when_the_pool_is_full);
     RUN(xf_fits_a_directory_into_the_pool_to_the_byte);
 #ifndef SOS_EXT4_TWIN_TEST
-    RUN(xf_dates_103_directories_with_paths_of_30_bytes);
+    RUN(xf_dates_87_directories_with_paths_of_30_bytes);
 #endif
     RUN(xf_dates_directories_when_stopped);
     RUN(xf_dates_a_directory_whose_entry_comes_after_its_files);
