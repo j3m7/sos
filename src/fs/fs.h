@@ -275,6 +275,18 @@ fs_err_t fs_close(fs_file_t *f);
 // Closed with this modification time (UTC seconds), for a handle opened to write, written or
 // not; a handle opened only to read closes as fs_close() does.
 fs_err_t fs_close_at(fs_file_t *f, int64_t mtime);
+// Closed with this modification time and this mode, both in the close's one change to the file:
+// what writes a file private and gives it its mode at the end (`tar x`, `unzip`). No name is
+// looked up: the mode goes to the file the handle has open. `mtime` NULL: the time as fs_close()
+// leaves it; else as fs_close_at()'s. The mode is given as fs_set_mode() gives one: the handle
+// was opened to write (else FS_ACCES), `who` is the file's owner or root (else FS_ACCES; on a
+// card that isn't adopted, root), `mode` is at most 07777 (else FS_INVAL), and set-uid, set-gid
+// and sticky are dropped. The handle is closed whatever the result. A mode that is refused is
+// refused before anything changes: the file is closed as fs_close_at() closes it, with the mode
+// it had. When the close itself fails the file has the mode it had, too. For a file that
+// existed before and is written in place, a power cut can leave new data under the old mode: a
+// file that must become narrower is narrowed before it is written.
+fs_err_t fs_close_as(fs_file_t *f, const fs_cred_t *who, const int64_t *mtime, unsigned mode);
 
 // Names and directories.
 fs_err_t fs_stat(const fs_cred_t *who, const char *path, fs_stat_t *st);

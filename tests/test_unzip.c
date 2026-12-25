@@ -465,6 +465,32 @@ TEST(modes) {
     CHECK_HAS("3 files, 2 directories, 0 skipped");
 }
 
+// A file has its mode from the close of its temporary on: no mode is set by a name, and the
+// close reads the open file's owner, once for each file whose mode isn't the private one it was
+// made with.
+TEST(a_files_mode_comes_with_its_close) {
+    zspec_t s[] = {
+        {.name = "x", .data = "x", .host = 3, .mode = 0100755},
+        {.name = "ro", .data = "x", .host = 3, .mode = 0100400},
+        {.name = "own", .data = "x", .host = 3, .mode = 0100600},
+        {.name = "plain", .data = "x"},
+    };
+    setup();
+    make(s, 4);
+    store();
+    unsigned modes = fs_mem_calls(FS_MEM_SET_MODE), owners = fs_mem_calls(FS_MEM_FSTAT);
+    run("unzip /a.zip -d /out");
+    CHECK(released());
+    CHECK_HAS("4 files, 0 directories, 0 skipped");
+    CHECK_EQ(fs_mem_calls(FS_MEM_SET_MODE) - modes, 0);
+    CHECK_EQ(fs_mem_calls(FS_MEM_FSTAT) - owners, 3);
+    fs_stat_t st;
+    CHECK(stat_of("/out/x", &st) && (st.mode & 07777) == 0755);
+    CHECK(stat_of("/out/ro", &st) && (st.mode & 07777) == 0400);
+    CHECK(stat_of("/out/own", &st) && (st.mode & 07777) == 0600);
+    CHECK(stat_of("/out/plain", &st) && (st.mode & 07777) == 0644);
+}
+
 static const char *zone(void) {
     return "PST8PDT,M3.2.0,M11.1.0";
 }
@@ -889,12 +915,13 @@ TEST(deep_names_a_directory_at_a_time) {
     CHECK(text("/out/after", "after"));
 }
 
-// Over a file that is there, with -o: a stop between any two pieces of work, and each change to the
-// card failing, leave the old file or the new one, and no .part.
+// Over a file that is there, with -o: a stop between any two pieces of work leaves the old file
+// or the new one, and no .part; the close failing, the open file's owner not read for its mode,
+// or the rename failing leave the old one, and no .part.
 TEST(a_stop_or_a_failure_while_replacing) {
     zspec_t s[] = {{.name = "f", .data = "new"}};
     make(s, 1);
-    static const fs_mem_op_t ops[] = {FS_MEM_CLOSE, FS_MEM_SET_MODE, FS_MEM_RENAME};
+    static const fs_mem_op_t ops[] = {FS_MEM_CLOSE, FS_MEM_FSTAT, FS_MEM_RENAME};
     unsigned was_old = 0, was_new = 0;
     for (int k = 1, last = 0; k < 40 && !last; k++) {
         setup();
@@ -920,7 +947,7 @@ TEST(a_stop_or_a_failure_while_replacing) {
         run("unzip -o /a.zip -d /out");
         fs_mem_fail(ops[o], 0, FS_OK);
         CHECK(released());
-        CHECK(text("/out/f", ops[o] == FS_MEM_SET_MODE ? "new" : "older"));
+        CHECK(text("/out/f", "older"));
         CHECK(!has("/out/f.part"));
     }
 }
@@ -1392,6 +1419,7 @@ TEST_MAIN(
     RUN(unsafe_names);
     RUN(what_is_skipped);
     RUN(modes);
+    RUN(a_files_mode_comes_with_its_close);
     RUN(dates);
     RUN(bad_data_is_deleted_and_the_rest_extracted);
     RUN(a_damaged_archive_is_refused_before_anything_is_made);

@@ -2992,6 +2992,145 @@ TEST(a_mode_or_owner_change_joins_the_group) {
     CHECK_EQ(fsck(), 0);
 }
 
+// A file made private, written, and closed by `how`: 0 with a date (fs_close_at()), 1 with a
+// date and a mode (fs_close_as()), 2 with a date and then its mode by its name. Then a sync. The
+// block-device writes of it all.
+#define AS_DATE 1500000000
+static uint64_t staged_writes(int how) {
+    uint64_t before = rd.writes;
+    fs_file_t f;
+    size_t put;
+    int64_t t = AS_DATE;
+    CHECK_EQ(fs_open(&f, &FS_USER, "/s.part", FS_O_WRITE | FS_O_CREATE | FS_O_EXCL | FS_O_PRIVATE),
+             FS_OK);
+    CHECK_EQ(fs_write(&f, big, 9000, &put), FS_OK);
+    if (how == 1)
+        CHECK_EQ(fs_close_as(&f, &FS_USER, &t, 0644), FS_OK);
+    else
+        CHECK_EQ(fs_close_at(&f, t), FS_OK);
+    if (how == 2)
+        CHECK_EQ(fs_set_mode(&FS_USER, "/s.part", 0644), FS_OK);
+    CHECK_EQ(fs_sync_all(), FS_OK);
+    fs_stat_t st;
+    CHECK_EQ(fs_stat(&FS_USER, "/s.part", &st), FS_OK);
+    CHECK_EQ(st.mode, how ? 0644 : 0600);
+    CHECK_EQ(st.mtime, AS_DATE);
+    return rd.writes - before;
+}
+
+// fs_close_as() costs the card what fs_close_at() costs it, in every grouping mode: the mode is
+// in the close's own write of the inode, and joins the group the file's other changes are in.
+// Where a close ends a transaction (grouping off, or closes that commit), a mode set by name
+// afterwards is one more.
+TEST(close_as_writes_the_card_as_close_at_does) {
+    static const fs_ext4_group_mode_t modes[] = { FS_EXT4_GROUP_OFF, FS_EXT4_GROUP_CLOSE,
+                                                  FS_EXT4_GROUP_SYNC };
+    fill_big();
+    for (unsigned m = 0; m < 3; m++) {
+        uint64_t w[3];
+        uint32_t groups[3];
+        for (int how = 0; how < 3; how++) {
+            setup_grouped(modes[m], FS_EXT4_GROUP_KB, FS_EXT4_GROUP_BLOCKS);
+            w[how] = staged_writes(how);
+            groups[how] = commits();
+            fs_unmount();
+            CHECK_EQ(fsck(), 0);
+        }
+        CHECK_EQ(w[1], w[0]);
+        CHECK_EQ(groups[1], groups[0]);
+        if (modes[m] != FS_EXT4_GROUP_SYNC)
+            CHECK(w[2] > w[0]);
+    }
+    // In the default mode the close commits nothing by itself: one group is open after it.
+    setup_default();
+    fs_file_t f;
+    int64_t t = AS_DATE;
+    CHECK_EQ(fs_open(&f, &FS_USER, "/g", FS_O_WRITE | FS_O_CREATE | FS_O_PRIVATE), FS_OK);
+    CHECK_EQ(fs_close_as(&f, &FS_USER, &t, 0644), FS_OK);
+    CHECK_EQ(commits(), 0);
+    CHECK(fs_ext4_group_wait_ms() != UINT32_MAX);
+}
+
+// Cut with its group, a file closed with a date and a mode is gone with both, as its create is;
+// once the group is on the card it has both.
+TEST(close_as_is_lost_or_kept_with_the_files_group) {
+    setup_default();
+    fill_big();
+    fs_file_t f;
+    size_t put;
+    int64_t t = AS_DATE;
+    for (int synced = 0; synced < 2; synced++) {
+        CHECK_EQ(fs_open(&f, &FS_USER, "/p", FS_O_WRITE | FS_O_CREATE | FS_O_EXCL | FS_O_PRIVATE),
+                 FS_OK);
+        CHECK_EQ(fs_write(&f, big, 5000, &put), FS_OK);
+        CHECK_EQ(fs_close_as(&f, &FS_USER, &t, 0640), FS_OK);
+        if (synced)
+            CHECK_EQ(fs_sync_all(), FS_OK);
+        power_cut();
+        CHECK_EQ(exists("/p"), synced);
+    }
+    fs_stat_t st;
+    CHECK_EQ(fs_stat(&FS_USER, "/p", &st), FS_OK);
+    CHECK_EQ(st.mode, 0640);
+    CHECK_EQ(st.mtime, AS_DATE);
+    CHECK(holds("/p", 5000));
+    // An older file, its create long on the card: the close's date and mode are lost together
+    // with the group, and the file is as it was.
+    CHECK_EQ(fs_open(&f, &FS_USER, "/p", FS_O_WRITE), FS_OK);
+    t = AS_DATE + 5;
+    CHECK_EQ(fs_close_as(&f, &FS_USER, &t, 0666), FS_OK);
+    power_cut();
+    CHECK_EQ(fs_stat(&FS_USER, "/p", &st), FS_OK);
+    CHECK_EQ(st.mode, 0640);
+    CHECK_EQ(st.mtime, AS_DATE);
+    fs_unmount();
+    CHECK_EQ(fsck(), 0);
+}
+
+// The card fails the close's write: the close says so (where the write waits in a group, the
+// sync that commits the group does), and the file has the mode it had, as the layer reads it
+// then and as the card has it after a new mount. On a card that is read-only by then the close
+// writes nothing and says FS_ROFS. In the three grouping modes.
+TEST(close_as_on_a_card_that_fails_leaves_the_mode) {
+    static const fs_ext4_group_mode_t modes[] = { FS_EXT4_GROUP_OFF, FS_EXT4_GROUP_CLOSE,
+                                                  FS_EXT4_GROUP_SYNC };
+    for (unsigned m = 0; m < 3; m++) {
+        bool waits = modes[m] == FS_EXT4_GROUP_SYNC;
+        for (int already = 0; already < 2; already++) {
+            setup_grouped(modes[m], FS_EXT4_GROUP_KB, FS_EXT4_GROUP_BLOCKS);
+            fs_file_t w;
+            size_t n;
+            int64_t t = AS_DATE;
+            CHECK_EQ(fs_open(&w, &FS_USER, "/w", FS_O_WRITE | FS_O_CREATE | FS_O_PRIVATE), FS_OK);
+            CHECK_EQ(fs_close(&w), FS_OK);
+            CHECK_EQ(fs_sync_all(), FS_OK);         // on the card, private
+            CHECK_EQ(fs_open(&w, &FS_USER, "/w", FS_O_WRITE), FS_OK);
+            CHECK_EQ(fs_write(&w, "abc", 3, &n), FS_OK);
+            card_fails_writes();
+            if (already) {
+                CHECK(fs_mkdir(&FS_USER, "/d") != FS_OK || fs_sync_all() != FS_OK);
+                CHECK_EQ(fs_ext4_read_only(), FS_EXT4_RO_WRITE_ERROR);
+                CHECK_EQ(fs_close_as(&w, &FS_USER, &t, 0666), FS_ROFS);
+            } else {
+                CHECK_EQ(fs_close_as(&w, &FS_USER, &t, 0666), waits ? FS_OK : FS_IO);
+                if (waits)
+                    CHECK(fs_sync_all() != FS_OK);  // the group is lost, the close's write in it
+                CHECK_EQ(fs_ext4_read_only(), FS_EXT4_RO_WRITE_ERROR);
+            }
+            card_works();
+            CHECK_EQ(fs_close(&w), FS_STALE);       // closed all the same
+            fs_stat_t st;
+            CHECK_EQ(fs_stat(&FS_USER, "/w", &st), FS_OK);
+            CHECK_EQ(st.mode, 0600);
+            recover_and_check();
+            mount_or_die();
+            CHECK_EQ(fs_stat(&FS_USER, "/w", &st), FS_OK);
+            CHECK_EQ(st.mode, 0600);
+            CHECK(st.mtime != AS_DATE);
+        }
+    }
+}
+
 // Deletes share a group; a group that holds what they freed is committed before a call that
 // may allocate, so that nothing is written into blocks the card still gives to the deleted.
 TEST(freed_blocks_wait_for_their_commit) {
@@ -6340,6 +6479,9 @@ TEST_MAIN(
     RUN(unmount_commits_the_group);
     RUN(a_call_that_does_not_join_commits_first);
     RUN(a_mode_or_owner_change_joins_the_group);
+    RUN(close_as_writes_the_card_as_close_at_does);
+    RUN(close_as_is_lost_or_kept_with_the_files_group);
+    RUN(close_as_on_a_card_that_fails_leaves_the_mode);
     RUN(freed_blocks_wait_for_their_commit);
     RUN(staged_file_is_whole_or_absent);
     RUN(a_lost_group_is_counted);

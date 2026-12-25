@@ -69,10 +69,10 @@
 // walks a deep path from the root several times, so two in a pass would hold the main loop.
 typedef enum {
     EXTRACT_PLACE,                  // the directories above the entry, then the entry itself
-    // The file's data is written and its .part closed. Until it has its name, a stop deletes it.
-    // A temporary in the target directory (`far`) has no EXTRACT_MODE: it stays private there,
-    // and the file gets its mode under its own name, in the pass that renames it.
-    EXTRACT_MODE,                   // the .part given its mode
+    // The file's data is written and its .part closed, with its mode (fs_close_as()). Until it
+    // has its name, a stop deletes it. A temporary in the target directory (`far`) is closed
+    // private and stays so there: the file gets its mode under its own name, in the pass that
+    // renames it.
     EXTRACT_MOVE,                   // the .part to its name, if that is free
     EXTRACT_LOOK,                   // it wasn't: may what is there be replaced?
     EXTRACT_REPLACE,                // the .part in place of the file there, in one step

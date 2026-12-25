@@ -24,7 +24,10 @@
 //   - what a sync covered is there (a renamed file, the directory) or gone (a deleted one);
 //   - a file or the directory there has its maker's owner and the mode its create gave
 //     (docs/design/permissions.md §3: written in the transaction that makes the inode), never
-//     root's or a wider one.
+//     root's or a wider one;
+//   - a file closed with a date and a mode (fs_close_as(): one in four, made private) has the
+//     mode and time of its create, or the mode and date of its close, never one of each; under
+//     its final name it has the close's.
 // With --appends: five files appended in turn in pieces of different sizes, one of them synced
 // now and then. Checked at each cut: every file holds a prefix of its content, no shorter than
 // it was at the last sync (or close, in the modes whose closes commit).
@@ -193,6 +196,14 @@ static unsigned staged_mode(int f) {
     return f % 2 ? 0600 : 0644;
 }
 
+// One in four, a private one, is closed with a date and a mode (fs_close_as()), as an
+// extraction closes a file: AS_DATE, which isn't the clock's, and AS_MODE.
+#define AS_DATE (STAMP - 86400)
+#define AS_MODE 0640
+static bool closed_as(int f) {
+    return f % 4 == 1;
+}
+
 static bool staged_workload(void) {
     static uint8_t buf[70000];
     for (int f = 0; f < NF; f++)
@@ -212,7 +223,10 @@ static bool staged_workload(void) {
             STEP(2, fs_write(&h, buf + o, n, &put) == FS_OK && put == n);
             o += n;
         }
-        STEP(3, fs_close_at(&h, STAMP) == FS_OK);
+        if (closed_as(f))
+            STEP(3, fs_close_as(&h, &MAKER, &(int64_t){ AS_DATE }, AS_MODE) == FS_OK);
+        else
+            STEP(3, fs_close_at(&h, STAMP) == FS_OK);
         rename_called[f] = writes;
         STEP(4, fs_rename(&MAKER, part, bin, 0) == FS_OK);
         if (f % 5 == 4) {                       // a sync now and then
@@ -257,7 +271,7 @@ static bool staged_workload(void) {
     return true;
 }
 
-static unsigned seen_bin, seen_part, seen_none;
+static unsigned seen_bin, seen_part, seen_none, seen_as;
 
 static void staged_check(size_t k) {
     for (int f = 0; f < NF; f++) {
@@ -286,10 +300,17 @@ static void staged_check(size_t k) {
         }
         if (!hp && !hb) seen_none++;
         const fs_stat_t *st = hb ? &sb : hp ? &sp : NULL;
-        if (st && (st->uid != MAKER.uid || st->gid != MAKER.gid || st->mode != staged_mode(f)))
+        // As it was closed (fs_close_as()): the close's mode and date, both.
+        bool as = st && closed_as(f) && st->mode == AS_MODE && st->mtime == AS_DATE;
+        seen_as += as;
+        if (st && (st->uid != MAKER.uid || st->gid != MAKER.gid ||
+                   (!as && st->mode != staged_mode(f))))
             damage(k, "%s is %u:%u %o, not its maker's %u:%u %o", hb ? bin : part,
                    (unsigned)st->uid, (unsigned)st->gid, (unsigned)st->mode,
                    (unsigned)MAKER.uid, (unsigned)MAKER.gid, staged_mode(f));
+        if (st && closed_as(f) && !as && (hb || st->mtime != STAMP))
+            damage(k, "%s has the mode %o and the time %lld: not its create's two, nor its "
+                      "close's", hb ? bin : part, (unsigned)st->mode, (long long)st->mtime);
     }
     fs_stat_t sd;
     bool hd = fs_stat(&FS_USER, "/dir", &sd) == FS_OK;
@@ -693,8 +714,12 @@ int main(int argc, char **argv) {
         printf("%u cuts, %u bad (file states seen: %u synced content, %u empty, %u newer "
                "content)\n", cuts, bad, seen_old, seen_empty, seen_new);
     else
-        printf("%u cuts, %u bad (file states seen: %u final name, %u .part, %u absent)\n", cuts,
-               bad, seen_bin, seen_part, seen_none);
+        printf("%u cuts, %u bad (file states seen: %u final name, %u .part, %u absent; %u closed "
+               "with a mode)\n", cuts, bad, seen_bin, seen_part, seen_none, seen_as);
+    if (!appends && !soak && !rewrites && !seen_as) {
+        printf("no file closed with a date and a mode was seen\n");
+        bad++;
+    }
     return bad != 0;
 
 usage:

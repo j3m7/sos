@@ -4383,6 +4383,12 @@ int ext4_inode_generation(const char *mount_point, uint32_t ino,
 int ext4_inode_mtime_set(const char *mount_point, uint32_t ino,
 			 uint32_t mtime)
 {
+	return ext4_inode_stamp(mount_point, ino, mtime, EXT4_STAMP_MTIME);
+}
+
+int ext4_inode_stamp(const char *mount_point, uint32_t ino, uint32_t mtime,
+		     uint32_t what)
+{
 	struct ext4_mountpoint *mp = ext4_get_mount(mount_point);
 	struct ext4_inode_ref ref;
 	int r;
@@ -4398,9 +4404,17 @@ int ext4_inode_mtime_set(const char *mount_point, uint32_t ino,
 		if (r != EOK) {
 			ext4_trans_abort(mp);
 		} else {
-			ext4_inode_set_modif_time(ref.inode, mtime);
-			ext4_inode_set_change_inode_time(ref.inode,
-				ext4_time_hook ? ext4_time_hook() : mtime);
+			if (what & EXT4_STAMP_MTIME) {
+				ext4_inode_set_modif_time(ref.inode, mtime);
+				ext4_inode_set_change_inode_time(ref.inode,
+					ext4_time_hook ? ext4_time_hook() : mtime);
+			}
+			if (what & EXT4_STAMP_MODE) {
+				uint32_t mode = ext4_inode_get_mode(&mp->fs.sb,
+								    ref.inode);
+				ext4_inode_set_mode(&mp->fs.sb, ref.inode,
+					(mode & ~0xFFFu) | (what & 0xFFFu));
+			}
 			ref.dirty = true;
 			r = ext4_trans_put_inode_ref(mp, &ref);
 		}

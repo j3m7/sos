@@ -176,6 +176,8 @@ fs_err_t fs_truncate(fs_file_t *f);               // at the position
 fs_err_t fs_sync(fs_file_t *f);
 fs_err_t fs_close(fs_file_t *f);
 fs_err_t fs_close_at(fs_file_t *f, int64_t mtime);  // closed with this modification time
+// Closed with this time (NULL: as fs_close()) and this mode, the mode as fs_set_mode() gives one.
+fs_err_t fs_close_as(fs_file_t *f, const fs_cred_t *who, const int64_t *mtime, unsigned mode);
 
 fs_err_t fs_stat(const fs_cred_t *who, const char *path, fs_stat_t *st);
 fs_err_t fs_opendir(fs_dir_t *d, const fs_cred_t *who, const char *path);
@@ -228,6 +230,14 @@ with `f_gets()`'s exact rules, serves `time/tzzone.c`; it is a helper, not a lay
   write or close says `FS_STALE`.
 - **`fs_close_at()`** gives a file the time it closes with: tar's dates without a second lookup
   of the name (#681), and the argument rule 3 asks for (§4.6) in place of `fattime_pin()`.
+- **`fs_close_as()`** gives it a mode as well, for a file that was written private and gets its
+  mode at the end (an extracted file's `.part`, permissions.md §5). The mode goes to the open
+  file, so no name is looked up; the rules are `fs_set_mode()`'s (a handle opened to write, the
+  file's owner or root, on a card that isn't adopted root alone, at most 07777, no set-uid,
+  set-gid or sticky), with the owner read from
+  the open file. A mode that is refused is refused before anything changes: the handle closes
+  as `fs_close_at()` closes it, the file keeps its mode, and the call returns the refusal. The
+  handle is closed whatever the result.
 - **`fs_dir_tell()` and `fs_dir_seek()`** let Lua's listing come back to its place in the next
   page (#1036) without reading the directory again from its start.
 - **`who` on every call that names a path**, a `const fs_cred_t *`; NULL is a programming
@@ -341,7 +351,12 @@ and SFTP (`fattime_pin()` and `f_utime` today). Access times are not kept: each 
 write. While the card is read-only after an error (decision §12, 32), closing a written handle
 stamps nothing: the close frees the handle and its slot and returns `FS_ROFS`.
 Over ext4 the stamp at a close joins the open group and is not a commit of its own unless the
-mode says closes commit (§16; decision §12, 36).
+mode says closes commit (§16; decision §12, 36). A close that gives the file a mode
+(`fs_close_as()`) writes it in that same stamp: one reference to the inode sets the time and
+the permission bits and is written once (`ext4_inode_stamp()`, lwext4's
+`ext4_inode_mtime_set()` with the mode), so the card gets no write more than for
+`fs_close_at()`, and a power cut leaves the inode with both or with neither. On a read-only
+card, and when the stamp fails, the mode stays as it was, as the time does.
 
 - **Directories over FatFs are not stamped** (decision §12, 21). exFAT keeps a directory's date
   from when it was made, and stamping would add a lookup and a write to every create, remove and
@@ -2364,12 +2379,13 @@ the call. What a group holds back is the bookkeeping the calls changed (bitmaps,
 descriptors, the inode table, directory and extent blocks), which stays in the cache until
 the commit.
 
-**What joins:** `fs_write()`; an open that makes a file; a time stamp (a close's, and
-`fs_set_times()`); `fs_remove()` of an empty directory, or of a file short enough to go in
+**What joins:** `fs_write()`; an open that makes a file; a time stamp (a close's, with the
+mode when the close gives one, `fs_close_as()`; and `fs_set_times()`); `fs_remove()` of an
+empty directory, or of a file short enough to go in
 the call (decision 29's long ones go to the background as before); `fs_mkdir()`; a plain
-`fs_rename()`. Every other writing call is a transaction of its own as before, and commits
-the open group first: a replace, a truncation, an emptying open, `fs_set_mode()` and
-`fs_set_owner()`, each step of the background removal.
+`fs_rename()`; `fs_set_mode()` and `fs_set_owner()` (#1457). Every other writing call is a
+transaction of its own as before, and commits the open group first: a replace, a truncation,
+an emptying open, each step of the background removal.
 
 **What commits a group:**
 

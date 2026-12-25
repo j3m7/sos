@@ -1429,16 +1429,31 @@ static fs_err_t e_sync_all(bool reset) {
     return commit_and_flush(reset);
 }
 
-// While read-only, a written handle stamps nothing: it closes, and says FS_ROFS (§4.4).
-static fs_err_t e_close(fs_file_store_t *s, const int64_t *mtime) {
+// A close's stamp(): `what` is lwext4's EXT4_STAMP_MTIME for the time `t`, and for a close
+// that gives the file a mode EXT4_STAMP_MODE with its bits. One write of the inode has both.
+static fs_err_t close_stamp(uint32_t ino, uint32_t what, int64_t t) {
+    call_start();
+    call_keeps_names = true;
+    group_join(GROUP_PLAIN, FS_EXT4_RESERVE_INODE);
+    int r = ext4_inode_stamp(MP, ino, (uint32_t)t, what);
+    return call_end(group_joined(r, 0), true);
+}
+
+// While read-only, a written handle stamps nothing: it closes, and says FS_ROFS (§4.4). So does
+// one that was to get a mode (fs_close_as()): the time and the mode are one write of the inode
+// (close_stamp()), in the group the file's other changes are in, or neither is made.
+static fs_err_t e_close(fs_file_store_t *s, const int64_t *mtime, unsigned mode) {
     e4_file_t *h = hfile(s);
     bool given = mtime && time_ok(*mtime);
+    uint32_t what = given || h->written ? EXT4_STAMP_MTIME : 0;
+    if (mode != FS_CLOSE_KEEPS_MODE)
+        what |= EXT4_STAMP_MODE | (mode & 07777);
     fs_err_t err = FS_OK;
-    if (given || h->written) {
+    if (what) {
         if (ro)
             err = FS_ROFS;
         else
-            err = stamp(h->f.inode, given ? *mtime : time_hook());
+            err = close_stamp(h->f.inode, what, given ? *mtime : time_hook());
     }
     // In the mode where closes commit, a closed file is on the card (decision 36).
     if (group.mode == FS_EXT4_GROUP_CLOSE && !ro && writes(h)) {

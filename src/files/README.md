@@ -498,8 +498,10 @@ includes, no SOS warnings).
   an entry that comes for it later is that directory's only if what the name leads to then
   has that identity (`dir_made()`), else it takes what is there as a directory from before
   the run. The card through the file layer (`src/fs`, #1196), as the shell (`files_cred(sh)`),
-  failures worded as before. Dates: a file's as its `.part` closes (`fs_close_at()`, no second
-  lookup of the name, #681), a directory's as it is made (`fs_set_times()`; over FatFs nothing
+  failures worded as before. Dates: a file's as its `.part` closes, with its mode
+  (`fs_close_as()`, no second lookup of the name, #681; a `.part` in the target directory
+  closes with the date alone, `fs_close_at()`), a directory's as it is made
+  (`fs_set_times()`; over FatFs nothing
   dated a directory again afterwards, ext4.md decision 21). The directories to date at the end
   are in a pool in the job (`EXTRACT_DATES_POOL`, 4,352 bytes: 20 bytes and the path below the
   target for each; one that doesn't fit is dated as it is made). The 20 bytes hold the

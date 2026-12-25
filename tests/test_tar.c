@@ -340,6 +340,7 @@ static unsigned far_seen, far_open_to_others;
 // name gets another file, with this text ("": no file). NULL: it stays the run's.
 static const char *far_swap;
 static const char *far_swap_from;   // not NULL: that file is this one, renamed over the name
+static const char *far_aside;       // not NULL: the run's file is kept, under this name
 static bool far_swapped;        // done
 static bool far_stop;           // and the run is stopped before its next step
 static bool paced;              // shell_write must fit write_space (tf's lines)
@@ -601,11 +602,14 @@ void shell_run_job(shell_t *sh, shell_job_fn step, void *arg) {
             far_open_to_others += (far_st.mode & 07777) != 0600;
             // While the run writes it, it can't be taken away (FS_BUSY).
             fs_err_t gone = !far_swap ? FS_BUSY :
+                            far_aside ? fs_rename(&FS_SYSTEM, far_path, far_aside, 0) :
                             far_swap_from ? fs_rename(&FS_SYSTEM, far_swap_from, far_path,
                                                       FS_RENAME_REPLACE) :
                             fs_remove(&FS_SYSTEM, far_path);
             if (gone == FS_OK) {
                 far_swapped = true;
+                if (far_aside && far_swap_from)
+                    CHECK_EQ(fs_rename(&FS_SYSTEM, far_swap_from, far_path, 0), FS_OK);
                 if (far_swap[0] && !far_swap_from)
                     CHECK_EQ(fs_mem_put(far_path, far_swap, strlen(far_swap)), FS_OK);
                 if (far_stop) {
@@ -696,7 +700,7 @@ static const char *far_next(const char *cmd, const char *target) {
 static void setup(void) {
     far_path[0] = '\0';
     far_seen = far_open_to_others = 0;
-    far_swap = far_swap_from = NULL;
+    far_swap = far_swap_from = far_aside = NULL;
     far_swapped = far_stop = false;
     fs_mem_reset();
     fs_mem_set_capacity(CARD_ROOM);
@@ -2034,7 +2038,8 @@ TEST(xf_checks_the_gzip_trailer_after_the_end_marker) {
 // tar xf looks each new file's name up as few times as the .part rules allow (#681): FatFs had
 // no directory index, so every lookup was a scan of the directory, and 6 or 7 of them per file
 // made a large directory's extraction quadratic. In a directory the run made: the .part's create
-// (1) and the rename (2: the .part, then the free name). Dated as the archive says, all the same.
+// (1) and the rename (2: the .part, then the free name). Dated as the archive says, and with the
+// archive's mode, all the same: both are the close's (fs_close_as()), which asks for no name.
 TEST(xf_looks_names_up_few_times) {
     setup();
     card_mk("/src", true, "", 0);
@@ -2054,9 +2059,9 @@ TEST(xf_looks_names_up_few_times) {
     // own opening and the target's checks are a handful more. The layer's table is the referee
     // (the card has no lock of its own), so it looks one name up per file besides: the rename's
     // source, which must not be open (none before the .part's create, FS_O_EXCL, and none of
-    // the free name, which a plain rename can't take). And the .part's mode, the archive's, set
-    // after its private create (fs_set_mode(): one look for the owner, one for the change).
-    const unsigned most = 40 * 6 + 12;
+    // the free name, which a plain rename can't take). The .part's mode, the archive's, is not
+    // among them: its close gives it, to the open file.
+    const unsigned most = 40 * 4 + 12;
     unsigned looked = lookups();
     CHECK(looked <= most);
     if (looked > most)
@@ -2695,8 +2700,8 @@ TEST(xf_takes_deep_names_a_directory_at_a_time) {
     unsigned mkdirs = fs_mem_calls(FS_MEM_MKDIR), stats = fs_mem_calls(FS_MEM_STAT);
     run("tar xf /a.tar -C /out");
     CHECK_EQ(fs_mem_calls(FS_MEM_MKDIR) - mkdirs, 30);
-    // The archive and /out, and the first; then the identity of each one made.
-    CHECK_EQ(fs_mem_calls(FS_MEM_STAT) - stats, 3 + 30);
+    // The archive and /out; then the identity of each one made.
+    CHECK_EQ(fs_mem_calls(FS_MEM_STAT) - stats, 2 + 30);
     CHECK_HAS("1 files, 30 directories, 0 skipped: ");
     CHECK(card_text(out_path, "deep\n"));
     CHECK(steps > 30);
@@ -2936,7 +2941,7 @@ TEST(xf_stopped_at_any_piece_leaves_a_whole_file) {
             if (!strstr(out, "stopped"))
                 break;
         }
-        CHECK(k > 6 && k < 100);
+        CHECK(k > 5 && k < 100);
         CHECK_EQ(seen, end_over(which) ? 1 | 2 : which == TWICE ? 2 | 4 | 8 : 2 | 8);
         // A file from the target directory gets its name and then its mode in one pass, after
         // a look at its temporary: three more (the look, and the mode's two). Of the seven, three
@@ -2960,7 +2965,7 @@ TEST(xf_a_card_change_at_any_piece_leaves_a_whole_file) {
             CHECK(!swapped || strstr(out, "stopped: "));
             check_released();
         } while (swapped && ++k < 100);
-        CHECK(k > 6 && k < 100);
+        CHECK(k > 5 && k < 100);
     }
 }
 
@@ -2993,7 +2998,7 @@ TEST(xf_a_file_that_appears_meanwhile) {
 TEST(xf_a_failure_at_any_piece_leaves_a_whole_file) {
     static const fs_mem_op_t ops[] = {FS_MEM_OPEN, FS_MEM_WRITE, FS_MEM_CLOSE, FS_MEM_STAT,
                                       FS_MEM_MKDIR, FS_MEM_KEY_OF, FS_MEM_SET_MODE, FS_MEM_RENAME,
-                                      FS_MEM_REMOVE};
+                                      FS_MEM_REMOVE, FS_MEM_FSTAT};
 #ifdef SOS_EXT4_TWIN_TEST
     static const fs_err_t errs[] = {FS_NOMEM};
 #else
@@ -5173,6 +5178,103 @@ TEST(xf_puts_only_the_file_it_wrote_in_place_from_the_target_directory) {
     }
 }
 
+// A file's mode is the archive's from the close of its temporary on, and it is given to the file
+// the run wrote: no mode is set by a name. The temporary is seen with its mode before the
+// rename. With the name given to another file after the close (the hook), the file the run wrote
+// has the archive's mode and date all the same. As root and as a user.
+TEST(xf_sets_a_files_mode_as_it_closes_it) {
+    static uint8_t a[16 << 10];
+    size_t n = 0;
+    put_file(a, &n, "d/f", "new\n", T_ARC, 0640);
+    n = put_end(a, n);
+    for (int user = 0; user < 2; user++) {
+        for (int other = 0; other < 2; other++) {
+            setup();
+            card_add("/a.tar", false, a, n);
+            card_mk("/out", true, "", 0);
+            CHECK(card_put_at("/theirs", false, "other", 5, T_OTHER));
+            CHECK_EQ(fs_set_owner(&FS_ROOT, "/theirs", OTHER_UID, OTHER_UID), FS_OK);
+            CHECK_EQ(fs_set_mode(&FS_ROOT, "/theirs", OTHER_MODE), FS_OK);
+            if (user)
+                as_user();
+            snprintf(far_path, sizeof(far_path), "/out/d/f.part");
+            if (other) {
+                far_swap = "other";
+                far_swap_from = "/theirs";
+                far_aside = "/aside";
+            }
+            tick = 20000;                   // a piece of work a step
+            unsigned modes = fs_mem_calls(FS_MEM_SET_MODE);
+            run("tar xf /a.tar -C /out");
+            CHECK_HAS("1 files, 1 directories, 0 skipped: ");
+            CHECK_EQ(fs_mem_calls(FS_MEM_SET_MODE) - modes, 0);
+            CHECK(far_seen >= 2);           // while it was written, and closed
+            CHECK_EQ(far_open_to_others, 1);    // closed, it had its mode
+            CHECK_EQ(far_swapped, other);
+            fs_stat_t st = mode_of(other ? "/aside" : "/out/d/f");
+            CHECK(card_text(other ? "/aside" : "/out/d/f", "new\n"));
+            CHECK_EQ(st.mode, 0640);
+            CHECK_EQ(st.mtime, T_ARC);
+            CHECK_EQ(st.uid, user ? 1001 : 0);
+            CHECK(!card_has_part());
+            sh.io = &io_console;
+            sh.uid = SHELL_UID_ROOT;
+            check_released();
+        }
+    }
+}
+
+// A file whose close fails, or whose close gives it no mode (the answer here is the one a mode
+// that is refused gets), is skipped and said, as any file that can't be put in place: its
+// temporary goes, what is at its name stays, and the rest of the archive is extracted. As root,
+// over an old file too, and as a user.
+TEST(xf_skips_a_file_whose_close_with_its_mode_fails) {
+    static const fs_mem_op_t ops[] = {FS_MEM_CLOSE, FS_MEM_FSTAT};
+    static const fs_err_t errs[] = {FS_IO, FS_ACCES};
+    static uint8_t a[16 << 10];
+    static char said[160];
+    size_t n = 0;
+    put_file(a, &n, "d/f", "new\n", T_ARC, 0640);
+    put_file(a, &n, "after.txt", "after\n", T_ARC, 0644);
+    n = put_end(a, n);
+    for (int how = 0; how < 3; how++) {     // root; root, over an old file with -f; a user
+        for (size_t o = 0; o < sizeof(ops) / sizeof(ops[0]); o++) {
+            unsigned hit = 0;
+            snprintf(said, sizeof(said), "tar: d/f: %s\n", fs_strerror(errs[o]));
+            for (unsigned nth = 1, reached = 1; reached && nth < 20; nth++) {
+                setup();
+                card_add("/a.tar", false, a, n);
+                card_mk("/out", true, "", 0);
+                if (how == 1) {
+                    card_mk("/out/d", true, "", 0);
+                    card_mk("/out/d/f", false, end_old, sizeof(end_old) - 1);
+                }
+                if (how == 2)
+                    as_user();
+                tick = 20000;
+                unsigned before = fs_mem_calls(ops[o]);
+                fs_mem_fail(ops[o], nth, errs[o]);
+                run(how == 1 ? "tar xf /a.tar -C /out -f" : "tar xf /a.tar -C /out");
+                reached = fs_mem_calls(ops[o]) - before >= nth;
+                fs_mem_fail(ops[o], 0, FS_OK);
+                sh.io = &io_console;
+                sh.uid = SHELL_UID_ROOT;
+                CHECK(!card_has_part());
+                check_released();
+                if (!strstr(out, said))
+                    continue;
+                hit++;
+                CHECK_HAS(how == 1 ? "1 files, 0 directories, 1 skipped: "
+                                   : "1 files, 1 directories, 1 skipped: ");
+                CHECK(how == 1 ? card_text("/out/d/f", end_old) : !card_has("/out/d/f"));
+                CHECK(card_text("/out/after.txt", "after\n"));
+                CHECK_EQ(mode_of("/out/after.txt").mode, 0644);
+            }
+            CHECK_EQ(hit, 1);
+        }
+    }
+}
+
 // A file named "x.part" in a directory whose path leaves room for one byte of a name before
 // ".part": the name cut to fit would be the file's own, so it has no temporary beside it and
 // comes through the target directory as any deep file. One that is there stays without -f, and
@@ -5499,6 +5601,8 @@ TEST_MAIN(
     RUN(xf_a_deep_file_through_the_target_directory_meets_what_is_in_its_way);
     RUN(xf_a_deep_files_temporary_stays_private_until_it_is_in_place);
     RUN(xf_puts_only_the_file_it_wrote_in_place_from_the_target_directory);
+    RUN(xf_sets_a_files_mode_as_it_closes_it);
+    RUN(xf_skips_a_file_whose_close_with_its_mode_fails);
     RUN(xf_a_file_whose_cut_temporary_would_be_itself_comes_through_the_target);
     RUN(xf_records_the_temporary_it_makes_in_a_protected_target);
     RUN(xf_asks_for_a_files_directory_once);

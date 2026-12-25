@@ -20,8 +20,8 @@
 // path, with the second they don't), and now and then ".", "..", the ext4 backend's own
 // ".removing", and names of 255 and 256 bytes; now and then a '\' where a '/' would be (a byte of a
 // name, not a separator), and a '/' ends a path. A close is now and then fs_close_at(), with a time
-// the card holds or one it doesn't, and a rename now and then a replace of one file by another in a
-// directory below the root.
+// the card holds or one it doesn't, or fs_close_as(), with such a time or none and a mode, and a
+// rename now and then a replace of one file by another in a directory below the root.
 //
 // What isn't compared, since the card in memory doesn't model it (fs_mem.c's list):
 //   - The value of an identity.
@@ -332,19 +332,6 @@ static void kinds(char *out, size_t cap, const char *from, const char *to) {
     snprintf(out, cap, "%c%c %c%c", kind_of(pf), kind_of(from), kind_of(pt), kind_of(to));
 }
 
-// One close in four gives the file a time: one the card holds, or one it doesn't (a plain close).
-static void close_slot(char *out, size_t cap, unsigned s) {
-    static const int64_t times[] = { 0, -1, T0 - 1000, 0x7FFFFFFF, 0x80000000ll };
-    unsigned pick = below(4 * sizeof times / sizeof *times);
-    slots[s].open = false;
-    if (pick < sizeof times / sizeof *times) {
-        fs_err_t err = fs_close_at(&slots[s].f, times[pick]);
-        snprintf(out, cap, "close %u at %lld: %s", s, (long long)times[pick], code(err));
-    } else {
-        snprintf(out, cap, "close %u: %s", s, code(fs_close(&slots[s].f)));
-    }
-}
-
 // What the root is, after a step: its time moves when an entry in it changes and at the first
 // replace, and a path that names it may change its mode, owner or time.
 static void root_words(char *line) {
@@ -368,6 +355,28 @@ static unsigned as_mode;
 
 static unsigned draw_cred(void) {
     return as_mode == 1 ? below(2) : as_mode == 2 ? 2 : below(3);
+}
+
+// One close in four gives the file a time: one the card holds, or one it doesn't (a plain close).
+// Another one in four is fs_close_as(): such a time or none, and a mode, as one of the three.
+static void close_slot(char *out, size_t cap, unsigned s) {
+    static const int64_t times[] = { 0, -1, T0 - 1000, 0x7FFFFFFF, 0x80000000ll };
+    static const unsigned modes[] = { 0600, 0644, 0755, 0400, 0666, 04755, 01777, 010000 };
+    const unsigned count = sizeof times / sizeof *times;
+    unsigned pick = below(4 * count);
+    slots[s].open = false;
+    if (pick < count) {
+        fs_err_t err = fs_close_at(&slots[s].f, times[pick]);
+        snprintf(out, cap, "close %u at %lld: %s", s, (long long)times[pick], code(err));
+    } else if (pick < 2 * count) {
+        unsigned c = draw_cred(), mode = modes[below(sizeof modes / sizeof *modes)];
+        const int64_t *t = below(4) ? &times[pick - count] : NULL;
+        fs_err_t err = fs_close_as(&slots[s].f, creds[c], t, mode);
+        snprintf(out, cap, "close %u as %s, mode %o, at %lld (%d): %s", s, cred_names[c], mode,
+                 t ? (long long)*t : 0, t != NULL, code(err));
+    } else {
+        snprintf(out, cap, "close %u: %s", s, code(fs_close(&slots[s].f)));
+    }
 }
 
 // One step: what it did and what came back, in words that must be the same on both sides.

@@ -38,7 +38,9 @@ typedef struct fs_backend {
     // Files. open() gives the file's key for the open-file table: the same key key_of() gives
     // for its path, and the same for every spelling of it. FS_O_APPEND is the backend's to
     // place. close() gives the file `*mtime` as its modification time when mtime is not NULL;
-    // else a file written through the handle gets the clock's time.
+    // else a file written through the handle gets the clock's time. With a `mode` that isn't
+    // FS_CLOSE_KEEPS_MODE the file's permission bits become `mode` (07777, as the layer checked
+    // it: fs_close_as()), in the same change as the time; a close that fails sets none.
     // A create gives the file fs_made_owner()'s owner and mode for `who` and the flags, in the
     // step that makes it, so that no file is ever another's or wider for a moment.
     fs_err_t (*open)(fs_file_store_t *f, const fs_cred_t *who, const char *path, unsigned flags,
@@ -56,7 +58,7 @@ typedef struct fs_backend {
     // backend that holds nothing back outside its handles (fs_mem): then FS_OK. `reset`: a reset
     // follows (fs_sync_for_reset()).
     fs_err_t (*sync_all)(bool reset);
-    fs_err_t (*close)(fs_file_store_t *f, const int64_t *mtime);
+    fs_err_t (*close)(fs_file_store_t *f, const int64_t *mtime, unsigned mode);
 
     // Names and directories.
     fs_err_t (*stat)(const fs_cred_t *who, const char *path, fs_stat_t *st);
@@ -119,6 +121,9 @@ typedef struct fs_backend {
     // NULL in a backend that takes none of its own.
     size_t (*heap_growth)(size_t pool_taken);
 } fs_backend_t;
+
+// close()'s `mode` for a close that leaves the file's mode as it is: no mode is this value.
+#define FS_CLOSE_KEEPS_MODE 0xFFFFFFFFu
 
 // What a call that isn't an open needs, for key_of()'s `want` (an open's is its FS_O_* flags,
 // which these never overlap): the test of permissions.md §4 for that call.

@@ -80,6 +80,7 @@ typedef fs_mem_op_t hook_op_t;
 #define HOOK_KEY_OF  FS_MEM_KEY_OF
 #define HOOK_MKDIR   FS_MEM_MKDIR
 #define HOOK_CLOSE   FS_MEM_CLOSE
+#define HOOK_FSTAT   FS_MEM_FSTAT
 static void hook_fail(hook_op_t op, unsigned nth, fs_err_t err) {
     fs_mem_fail(op, nth, err);
 }
@@ -991,6 +992,203 @@ TEST(set_mode_rights) {
     CHECK_EQ(fs_close(&f), FS_OK);
 }
 
+// fs_close_as(): a file closed with a date and a mode, the mode as fs_set_mode() gives one, both
+// to the file the handle has open. No name is asked of the card for it, and the backend is
+// called once more than for a plain close: for the open file's owner.
+static unsigned names_asked(void) {
+    return hook_calls(HOOK_OPEN) + hook_calls(HOOK_STAT) + hook_calls(HOOK_KEY_OF);
+}
+
+static fs_err_t open_to_write(fs_file_t *f, const fs_cred_t *who, const char *path, bool write) {
+    fs_err_t err = fs_open(f, who, path, FS_O_WRITE);
+    size_t n;
+    if (err == FS_OK && write)
+        err = fs_write(f, "y", 1, &n);
+    return err;
+}
+
+TEST(close_as_sets_a_files_date_and_mode_as_it_closes_it) {
+    setup();
+    hook_set_time(1700000000);
+    fs_file_t f;
+    size_t n;
+    int64_t t = 1500000000;
+    CHECK_EQ(fs_open(&f, &ALICE, "/a", FS_O_WRITE | FS_O_CREATE | FS_O_EXCL | FS_O_PRIVATE),
+             FS_OK);
+    CHECK_EQ(fs_write(&f, "abc", 3, &n), FS_OK);
+    CHECK_EQ(stat_of("/a").mode, 0600);
+    unsigned names = names_asked(), closes = hook_calls(HOOK_CLOSE);
+    unsigned owners = hook_calls(HOOK_FSTAT);
+    CHECK_EQ(fs_close_as(&f, &ALICE, &t, 0644), FS_OK);
+    CHECK_EQ(names_asked(), names);                     // no name was looked up
+    CHECK_EQ(hook_calls(HOOK_CLOSE) - closes, 1);       // the one close has both
+    CHECK_EQ(hook_calls(HOOK_FSTAT) - owners, 1);       // the open file's owner
+    fs_stat_t st = stat_of("/a");
+    CHECK_EQ(st.mode, 0644);
+    CHECK_EQ(st.mtime, 1500000000);
+    CHECK_EQ(st.uid, 1001);
+    CHECK_EQ(st.size, 3);
+    CHECK_EQ(fs_close_as(&f, &ALICE, &t, 0600), FS_STALE);      // closed already
+    CHECK_EQ(fs_close(&f), FS_STALE);
+    CHECK_EQ(stat_of("/a").mode, 0644);
+    // The date alone: the mode is the one the file has. Written or not.
+    t = 1400000000;
+    CHECK_EQ(open_to_write(&f, &ALICE, "/a", false), FS_OK);
+    CHECK_EQ(fs_close_as(&f, &ALICE, &t, 0644), FS_OK);
+    st = stat_of("/a");
+    CHECK_EQ(st.mode, 0644);
+    CHECK_EQ(st.mtime, 1400000000);
+    // The mode alone: a handle that wrote nothing leaves the time, one that wrote gives the
+    // clock's, as fs_close() does.
+    CHECK_EQ(open_to_write(&f, &ALICE, "/a", false), FS_OK);
+    CHECK_EQ(fs_close_as(&f, &ALICE, NULL, 0640), FS_OK);
+    st = stat_of("/a");
+    CHECK_EQ(st.mode, 0640);
+    CHECK_EQ(st.mtime, 1400000000);
+    CHECK_EQ(open_to_write(&f, &ALICE, "/a", true), FS_OK);
+    CHECK_EQ(fs_close_as(&f, &ALICE, NULL, 0600), FS_OK);
+    st = stat_of("/a");
+    CHECK_EQ(st.mode, 0600);
+    CHECK_EQ(st.mtime, 1700000000);
+    // A time the card can't hold: a plain close, as fs_close_at()'s, and the mode all the same.
+    hook_set_time(1700000100);
+    t = -1;
+    CHECK_EQ(open_to_write(&f, &ALICE, "/a", true), FS_OK);
+    CHECK_EQ(fs_close_as(&f, &ALICE, &t, 0444), FS_OK);
+    st = stat_of("/a");
+    CHECK_EQ(st.mode, 0444);
+    CHECK_EQ(st.mtime, 1700000100);
+    CHECK_EQ(fs_set_mode(&ALICE, "/a", 0600), FS_OK);
+    // Set-uid and set-gid never stay, nor the sticky bit on a file.
+    CHECK_EQ(open_to_write(&f, &ALICE, "/a", false), FS_OK);
+    CHECK_EQ(fs_close_as(&f, &ALICE, NULL, 07755), FS_OK);
+    CHECK_EQ(stat_of("/a").mode, 0755);
+    // Root and the system give a mode to anybody's file; the file stays its owner's.
+    const fs_cred_t *const roots[] = { &FS_ROOT, &ROOT_1000, &FS_SYSTEM };
+    for (unsigned i = 0; i < 3; i++) {
+        t = 1300000000 + i;
+        CHECK_EQ(open_to_write(&f, roots[i], "/a", false), FS_OK);
+        CHECK_EQ(fs_close_as(&f, roots[i], &t, 0640 + i), FS_OK);
+        st = stat_of("/a");
+        CHECK_EQ(st.mode, 0640 + i);
+        CHECK_EQ(st.mtime, 1300000000 + i);
+        CHECK_EQ(st.uid, 1001);
+    }
+    // Root's own file, as root.
+    CHECK_EQ(fs_open(&f, &FS_ROOT, "/r", FS_O_WRITE | FS_O_CREATE | FS_O_PRIVATE), FS_OK);
+    CHECK_EQ(fs_close_as(&f, &FS_ROOT, &t, 0644), FS_OK);
+    st = stat_of("/r");
+    CHECK_EQ(st.mode, 0644);
+    CHECK_EQ(st.uid, 0);
+    CHECK_EQ(fs_table_in_use(), 0);
+}
+
+// A mode that is refused is refused before anything changes: the file is closed as
+// fs_close_at() closes it, with the mode it had, and the call says why.
+TEST(close_as_refuses_a_mode_and_closes_the_file_as_it_was) {
+    setup();
+    hook_set_time(1700000000);
+    fs_file_t f;
+    int64_t t = 1500000000;
+    CHECK_EQ(make_file(&ALICE, "/a", 0), FS_OK);
+    CHECK_EQ(fs_set_mode(&ALICE, "/a", 0666), FS_OK);
+    CHECK_EQ(fs_set_times(&ALICE, "/a", 1200000000), FS_OK);
+    // Somebody who may write the file but doesn't own it; a uid of 0 without root's flag owns
+    // nothing, root's files neither.
+    put_as(0, "/r", "x");
+    CHECK_EQ(fs_set_mode(&FS_ROOT, "/r", 0666), FS_OK);
+    CHECK_EQ(fs_set_times(&FS_ROOT, "/r", 1200000000), FS_OK);
+    static const fs_cred_t ZERO = { .uid = 0, .gid = 0 };
+    const struct {
+        const fs_cred_t *who;
+        const char *path;
+    } others[] = { { &BOB, "/a" }, { &FS_USER, "/a" }, { &ALICE, "/r" }, { &ZERO, "/r" } };
+    for (size_t i = 0; i < sizeof others / sizeof others[0]; i++) {
+        t = 1500000000 + (int64_t)i;
+        CHECK_EQ(open_to_write(&f, others[i].who, others[i].path, false), FS_OK);
+        CHECK_EQ(fs_close_as(&f, others[i].who, &t, 0777), FS_ACCES);
+        CHECK_EQ(fs_close(&f), FS_STALE);                   // closed all the same
+        fs_stat_t st = stat_of(others[i].path);
+        CHECK_EQ(st.mode, 0666);
+        CHECK_EQ(st.mtime, t);                              // as fs_close_at() closes it
+    }
+    // Refused, and the close fails too: the refusal is what the call says.
+    CHECK_EQ(open_to_write(&f, &BOB, "/a", true), FS_OK);
+    hook_fail(HOOK_CLOSE, 1, FS_IO);
+    CHECK_EQ(fs_close_as(&f, &BOB, &t, 0777), FS_ACCES);
+    CHECK_EQ(fs_close(&f), FS_STALE);
+    CHECK_EQ(stat_of("/a").mode, 0666);
+    // A mode with a bit past 07777.
+    t = 1600000000;
+    CHECK_EQ(open_to_write(&f, &ALICE, "/a", false), FS_OK);
+    CHECK_EQ(fs_close_as(&f, &ALICE, &t, 010000), FS_INVAL);
+    CHECK_EQ(fs_close(&f), FS_STALE);
+    fs_stat_t st = stat_of("/a");
+    CHECK_EQ(st.mode, 0666);
+    CHECK_EQ(st.mtime, 1600000000);
+    CHECK_EQ(open_to_write(&f, &FS_ROOT, "/a", false), FS_OK);
+    CHECK_EQ(fs_close_as(&f, &FS_ROOT, NULL, 010644), FS_INVAL);
+    CHECK_EQ(stat_of("/a").mode, 0666);
+    // A handle opened only to read: no mode and no time, the owner's and root's too.
+    const fs_cred_t *const readers[] = { &ALICE, &FS_ROOT };
+    for (unsigned i = 0; i < 2; i++) {
+        t = 1650000000;
+        CHECK_EQ(fs_open(&f, readers[i], "/a", FS_O_READ), FS_OK);
+        CHECK_EQ(fs_close_as(&f, readers[i], &t, 0600), FS_ACCES);
+        CHECK_EQ(fs_close(&f), FS_STALE);
+        st = stat_of("/a");
+        CHECK_EQ(st.mode, 0666);
+        CHECK_EQ(st.mtime, 1600000000);
+    }
+    // On a card that isn't adopted (permissions.md §6) root alone gives a mode, as with
+    // fs_set_mode(): the owner's credential on a handle that root opened gets none there.
+    for (int adopted = 0; adopted < 2; adopted++) {
+        const fs_cred_t *const who[] = { &ALICE, &FS_ROOT };
+        fs_owners_t before = fs_card_owners();
+        for (unsigned i = 0; i < 2; i++) {
+            bool given = adopted || i;
+            CHECK_EQ(fs_set_mode(&FS_ROOT, "/a", 0666), FS_OK);
+            CHECK_EQ(open_to_write(&f, &FS_ROOT, "/a", false), FS_OK);
+            fs_set_card_owners(adopted ? FS_OWNERS_OURS : FS_OWNERS_OTHER);
+            CHECK_EQ(fs_close_as(&f, who[i], NULL, 0640), given ? FS_OK : FS_ACCES);
+            CHECK_EQ(fs_close(&f), FS_STALE);
+            fs_set_card_owners(before);
+            CHECK_EQ(stat_of("/a").mode, given ? 0640 : 0666);
+        }
+    }
+    CHECK_EQ(fs_set_mode(&FS_ROOT, "/a", 0666), FS_OK);
+    // The open file's owner can't be read: no mode, and that error.
+    t = 1700000000;
+    CHECK_EQ(fs_set_mode(&ALICE, "/a", 0600), FS_OK);
+    CHECK_EQ(open_to_write(&f, &ALICE, "/a", false), FS_OK);
+    hook_fail(HOOK_FSTAT, 1, FS_IO);
+    CHECK_EQ(fs_close_as(&f, &ALICE, &t, 0644), FS_IO);
+    CHECK_EQ(fs_close(&f), FS_STALE);
+    CHECK_EQ(stat_of("/a").mode, 0600);
+    // The close fails: its error, and the file is no wider than it was.
+    CHECK_EQ(open_to_write(&f, &ALICE, "/a", true), FS_OK);
+    hook_fail(HOOK_CLOSE, 1, FS_IO);
+    CHECK_EQ(fs_close_as(&f, &ALICE, &t, 0644), FS_IO);
+    CHECK_EQ(fs_close(&f), FS_STALE);
+    CHECK_EQ(stat_of("/a").mode, 0600);
+    // Nothing is held after any of them.
+    CHECK_EQ(fs_table_in_use(), 0);
+    CHECK_EQ(open_to_write(&f, &ALICE, "/a", false), FS_OK);
+    CHECK_EQ(fs_close_as(&f, &ALICE, NULL, 0644), FS_OK);
+    CHECK_EQ(stat_of("/a").mode, 0644);
+    // A handle from before a card change: closed, with what fs_close() says of it, and no call
+    // to the backend. The file on the card has the mode it had.
+    CHECK_EQ(open_to_write(&f, &ALICE, "/a", false), FS_OK);
+    unsigned closes = hook_calls(HOOK_CLOSE), owners = hook_calls(HOOK_FSTAT);
+    hook_card_change(true);
+    CHECK_EQ(fs_close_as(&f, &ALICE, &t, 0600), FS_STALE);
+    CHECK_EQ(hook_calls(HOOK_CLOSE), closes);
+    CHECK_EQ(hook_calls(HOOK_FSTAT), owners);
+    CHECK_EQ(fs_close(&f), FS_STALE);
+    CHECK_EQ(stat_of("/a").mode, 0644);
+    CHECK_EQ(fs_table_in_use(), 0);
+}
+
 // chown is root's, and refused as busy for a file that is open, but for other users' readers
 // (readers_give_way_to_root_and_the_owner).
 TEST(set_owner_rights) {
@@ -1850,7 +2048,7 @@ static fs_err_t failing_remove(const fs_cred_t *who, const char *path) {
         fs_key_t key;
         CHECK_EQ(BACKEND.open(&s, who, path, FS_O_WRITE | FS_O_CREATE | FS_O_TRUNC, &key),
                  FS_OK);
-        CHECK_EQ(BACKEND.close(&s, NULL), FS_OK);
+        CHECK_EQ(BACKEND.close(&s, NULL, FS_CLOSE_KEEPS_MODE), FS_OK);
     }
     return FS_NOSPC;
 }
@@ -2852,6 +3050,8 @@ TEST_MAIN(
     RUN(create_private);
     RUN(create_mask);
     RUN(set_mode_rights);
+    RUN(close_as_sets_a_files_date_and_mode_as_it_closes_it);
+    RUN(close_as_refuses_a_mode_and_closes_the_file_as_it_was);
     RUN(set_owner_rights);
     RUN(take_mode_and_roots_owner);
     RUN(root_owned_paths_change_only_for_root);
