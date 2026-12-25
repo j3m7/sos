@@ -15,8 +15,6 @@ static void unexpected(const char *name) {
 
 #define STUB(name) void name(void); void name(void) { unexpected(#name); }
 STUB(bgcheck_judge_core1)
-STUB(bounce_read)
-STUB(bounce_write)
 STUB(clocks_divided)
 STUB(clocks_spi_divider)
 STUB(cron_switch_all_off)

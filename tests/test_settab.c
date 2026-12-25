@@ -186,6 +186,7 @@ static void fill_system(sos_config_t *c) {
     }
     memcpy(c->wifi_country, "US", 2);
     c->wifi_powersave = 1;
+    c->wifi_retries = CONFIG_WIFI_RETRIES_MAX;
     memset(c->hostname, 'h', CONFIG_HOSTNAME_MAX);
     memset(c->tz_name, 'z', CONFIG_TZ_NAME_MAX);
     memset(c->tz_rule, 'r', CONFIG_TZ_RULE_MAX);
@@ -495,6 +496,60 @@ TEST(a_known_optional_field) {
     CHECK_EQ(rec, 3);
 }
 
+// The Wi-Fi chip's tries of a frame came after the format was fixed, marked as one older firmware
+// may ignore. Older firmware is this table without that row, its last: the field added after
+// this one moves the test's `older` on, and until then it fails here.
+TEST(the_wifi_retries_and_older_firmware) {
+    const settab_t *sys = &settings_system_table;
+    const settab_field_t *last = &sys->fields[sys->count - 1];
+    CHECK_EQ(last->tag, 36 | SETREC_TAG_OPTIONAL);
+    CHECK_EQ(last->offset, offsetof(sos_config_t, wifi_retries));
+    settab_t older = *sys;
+    older.count--;
+    uint16_t tag;
+
+    // Its bytes.
+    memset(&a, 0, sizeof(a));
+    a.system.wifi_retries = 15;
+    CHECK(encode(sys, true));
+    static const uint8_t want[] = {36, 0x80, 1, 0, 15};
+    CHECK(len == sizeof(want) && !memcmp(list, want, len));
+
+    // A record with every setting and the tries: older firmware loads all but the tries,
+    memset(&a, 0, sizeof(a));
+    fill_system(&a.system);
+    CHECK(encode(sys, true));
+    CHECK_EQ(settab_decode(&older, list, len, true, &b, &tag), SETTAB_OK);
+    CHECK_EQ(b.system.wifi_retries, 0);
+    b.system.wifi_retries = a.system.wifi_retries;
+    CHECK(!memcmp(&a, &b, sys->size));
+    // and keeps them when it saves a change of its own, which this firmware then loads with them.
+    b.system.wifi_retries = 0;
+    b.system.wifi_powersave = 0;
+    memcpy(again, list, len);
+    size_t n = len;
+    CHECK(settab_replace(&older, &b, again, sizeof(again), &n));
+    CHECK_EQ(n, len - 5);                           // the power saving it turned off: 5 bytes less
+    CHECK_EQ(settab_decode(sys, again, n, true, &b, &tag), SETTAB_OK);
+    a.system.wifi_powersave = 0;
+    CHECK(!memcmp(&a, &b, sys->size));
+    CHECK_EQ(b.system.wifi_retries, CONFIG_WIFI_RETRIES_MAX);
+
+    // A record older firmware wrote, without them: this firmware loads it, and uses the default.
+    a.system.wifi_retries = 0;
+    CHECK(settab_encode(&older, &a, true, list, sizeof(list), &len));
+    CHECK_EQ(settab_decode(sys, list, len, true, &b, &tag), SETTAB_OK);
+    CHECK(!memcmp(&a, &b, sys->size));
+    CHECK_EQ(config_wifi_retries(&b.system), CONFIG_WIFI_RETRIES_DEFAULT);
+
+    // Without the mark, older firmware would take the whole record for a newer one.
+    CHECK_EQ(one(&older, 36, "\x0f", 1, true), SETTAB_NEWER);
+    CHECK_EQ(one(&older, 36 | SETREC_TAG_OPTIONAL, "\x0f", 1, true), SETTAB_OK);
+    // More tries than the chip takes: this firmware doesn't guess.
+    CHECK_EQ(one(sys, 36 | SETREC_TAG_OPTIONAL, "\x21", 1, true), SETTAB_NEWER);
+    CHECK_EQ(one(sys, 36 | SETREC_TAG_OPTIONAL, "\x20", 1, true), SETTAB_OK);
+}
+
 // The bytes are the format: a change of a number or a length here breaks every board.
 TEST(the_format_is_fixed) {
     memset(&a, 0, sizeof(a));
@@ -515,4 +570,5 @@ TEST_MAIN(RUN(the_tables_are_well_formed); RUN(defaults_are_an_empty_list);
           RUN(what_is_newer_and_what_is_damage); RUN(one_too_many);
           RUN(secrets_are_sealed); RUN(the_password_verifier); RUN(a_word_reserved_later);
           RUN(lists_of_fields);
-          RUN(optional_fields_are_kept); RUN(a_known_optional_field); RUN(the_format_is_fixed);)
+          RUN(optional_fields_are_kept); RUN(a_known_optional_field);
+          RUN(the_wifi_retries_and_older_firmware); RUN(the_format_is_fixed);)

@@ -256,6 +256,8 @@ void wifi_show(shell_t *sh) {
     }
     shell_printf(sh, "wifi state:    %s\n", wifi_state());
     shell_printf(sh, "wifi power:    saving %s\n", c->wifi_powersave ? "on" : "off");
+    shell_printf(sh, "wifi retries:  %u%s\n", config_wifi_retries(c),
+                 c->wifi_retries ? "" : " (default)");
     shell_printf(sh, "wifi country:  %s\n", c->wifi_country[0] ? c->wifi_country : "worldwide");
 }
 
@@ -585,8 +587,30 @@ void wifi_command(shell_t *sh, char *args) {
         wifi_apply_power();
         shell_log_change(sh,
                          "config: wifi power saving %s", settings()->wifi_powersave ? "on" : "off");
+    } else if (!strcmp(args, "retries")) {
+        shell_printf(sh, "tries of a frame: %u%s\n", config_wifi_retries(settings()),
+                     settings()->wifi_retries ? "" : " (default)");
+    } else if (!strncmp(args, "retries ", 8)) {
+        if (!shell_require_root(sh))
+            return;
+        uint8_t tries;
+        if (!config_parse_wifi_retries(args + 8, &tries)) {
+            shell_eprintf(sh, "not changed: %u to %u tries, or 'default' (%u)\n",
+                          CONFIG_WIFI_RETRIES_MIN, CONFIG_WIFI_RETRIES_MAX,
+                          CONFIG_WIFI_RETRIES_DEFAULT);
+            shell_job_failed(sh);
+            return;
+        }
+        if (shell_change_failed(sh, settings_set(wifi_retries, tries)))
+            return;
+        shell_log_change(sh, "config: wifi retries %u%s", config_wifi_retries(settings()),
+                         tries ? "" : " (default)");
+        if (!wifi_apply_retries()) {
+            shell_eprintf(sh, "saved, but the Wi-Fi chip didn't take it (see dmesg)\n");
+            shell_job_failed(sh);
+        }
     } else {
-        shell_eprintf(sh, "usage: wifi [set|add|remove <n>|prefer <n>|connect|stats [chip]|power [on|off]|\n            country <XX>|worldwide|keepalive on|off|iovar <name> [<value>]]\n");
+        shell_eprintf(sh, "usage: wifi [set|add|remove <n>|prefer <n>|connect|stats [chip]|power [on|off]|\n            retries [<n>|default]|country <XX>|worldwide|keepalive on|off|\n            iovar <name> [<value>]]\n");
         shell_job_failed(sh);
     }
 }
@@ -618,6 +642,7 @@ const shell_word_t wifi_words[] = {
     {"prefer", SHELL_VALUES_OF(wifi_numbers), SHELL_ROOT},
     {"connect", NULL, SHELL_ROOT},
     {"power", on_off_admin, 0},             // shows the setting anywhere; on|off: console
+    {"retries", (const shell_word_t[]){{"default", NULL, SHELL_ROOT}, END}, 0},     // as power
     {"country", (const shell_word_t[]){W("worldwide"), END}, SHELL_ROOT},
     {"keepalive", on_off, SHELL_ROOT},
     {"iovar", NULL, SHELL_ROOT},
