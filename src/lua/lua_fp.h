@@ -10,7 +10,7 @@
 // The library's calls to its allocator, _malloc_r() and the rest, carry the state: the link sends
 // them here (--wrap, CMakeLists.txt) and one with the script's state is served from the reserve,
 // any other goes on to the library. So does __errno(), which carries nothing: on core 1 it answers with the
-// script's state's while one is set, else with one of core 1's own.
+// script's state's while one is set, and for another boxed task (core/core1.h) with one of core 1's own.
 
 #ifndef SOS_LUA_FP_H
 #define SOS_LUA_FP_H

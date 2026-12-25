@@ -428,6 +428,9 @@ static void cmd_help(shell_t *sh) {
 #if SOS_HAVE_LUA
     shell_printf(sh, "lua               interactive Lua prompt (Ctrl-D or exit leaves)\n");
 #endif
+#if SOS_HAVE_PYTHON
+    shell_printf(sh, "python <file> [<arg>...] | python -e <code>  run a Python script (on core 1)\n");
+#endif
 #if SOS_HAVE_LUA && SOS_HAVE_FILES
     shell_printf(sh, "lua -b <file> [<arg>...]  run a script in the background (output to the log)\n");
 #endif
@@ -1400,7 +1403,7 @@ static void on_reset_confirm(shell_t *sh, char *answer, void *arg) {
     // a uid that a new user will be given.
     unsigned scripts = user_reset_all();
     if (scripts)
-        shell_printf(sh, "stopping a user's Lua script\n");
+        shell_printf(sh, "stopping a user's script\n");
     bool erased = settings_reset();
     // The live configuration is gone either way, the owner secret with it: an encrypted card
     // doesn't stay open under it, and the SSH host key was that owner's (the hooks the files and
@@ -2465,7 +2468,7 @@ static void crash_brownout(shell_t *sh) {
                      : sd.busy ? sd.busy :
 #endif
 #if SOS_HAVE_LUA
-                       script_host_running() ? "a Lua script is running" :
+                       script_host_running() ? "a script is running" :
 #endif
                        NULL;
     if (busy) {

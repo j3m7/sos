@@ -137,6 +137,7 @@ TEST(scripts_run) {
            "print(json.loads('{\"a\": [1, null]}'), re.match('a(b+)', 'abbc').group(1),\n"
            "      binascii.hexlify(b'\\x01\\xff'), math.floor(2.5), struct.pack('<H', 258))",
            "{'a': [1, None]} bb b'01ff' 2 b'\\x02\\x01'\n");
+    PRINTS("import math\nprint(math.lgamma(1.0), round(math.lgamma(10.0), 6))", "0.0 12.801827\n");
     PRINTS("import sys\nprint(sys.platform, sys.implementation.name)", "sos micropython\n");
     // The version is the copy's, not SOS's repository's nor today's (py/makeversionhdr.py).
     PRINTS("import sys\nprint(sys.version.split('; ')[1])", "MicroPython v1.29.0 on 2026-08-24\n");
@@ -196,8 +197,9 @@ TEST(endings) {
     FAILS("def f(:\n", "SyntaxError: ");
     PRINTS("import sys\nprint('a')\nsys.exit()\nprint('b')", "a\n");
     PRINTS("raise SystemExit(0)", "");
+    PRINTS("raise SystemExit(False)", "");
     CHECK_EQ(run("raise SystemExit(3)"), PY_FAILED);
-    CHECK_STR(err, "");
+    CHECK_STR(err, "exit status 3\n");
     CHECK_EQ(run("raise SystemExit('no such host')"), PY_FAILED);
     CHECK_STR(err, "no such host\n");
     // An exception whose own text raises, and one whose text loops until the abort.

@@ -118,14 +118,15 @@ static py_result_t uncaught(mp_obj_t exc) {
     const mp_obj_type_t *type = mp_obj_get_type(exc);
     if (mp_obj_is_subclass_fast(type, &mp_type_SystemExit)) {
         mp_obj_t code = mp_obj_exception_get_value(exc);
-        if (code == mp_const_none || code == MP_OBJ_NEW_SMALL_INT(0)) {
+        if (code == mp_const_none || code == mp_const_false || code == MP_OBJ_NEW_SMALL_INT(0)) {
             return PY_DONE;
         }
-        if (!mp_obj_is_small_int(code)) {           // sys.exit("why"), as Python has it
-            run_reporting = true;
-            mp_obj_print(code, PRINT_STR);
-            mp_print_str(&mp_plat_print, "\n");
+        run_reporting = true;                       // sys.exit("why"), as Python has it; a number is said too
+        if (mp_obj_is_int(code)) {
+            mp_print_str(&mp_plat_print, "exit status ");
         }
+        mp_obj_print(code, PRINT_STR);
+        mp_print_str(&mp_plat_print, "\n");
         return PY_FAILED;
     }
     bool stopped = mp_obj_is_subclass_fast(type, &mp_type_KeyboardInterrupt);

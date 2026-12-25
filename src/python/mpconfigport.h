@@ -34,7 +34,7 @@ unsigned long py_seed(void);            // py_run.c
 #define MICROPY_STACK_CHECK             (1)
 #define MICROPY_FLOAT_IMPL              (MICROPY_FLOAT_IMPL_DOUBLE)
 #define MICROPY_LONGINT_IMPL            (MICROPY_LONGINT_IMPL_MPZ)
-#define MICROPY_ALLOC_GC_STACK_SIZE     (1024)
+#define MICROPY_ALLOC_GC_STACK_SIZE     (256)   // 1 KB of SRAM; past it the collector walks the heap again
 #define MICROPY_OPT_COMPUTED_GOTO       (1)     // a faster main loop, as §10.1 was measured
 #define MICROPY_GC_STACK_ENTRY_TYPE     uint32_t        // an arena may have over 65,535 blocks
 #define MICROPY_PY_SYS_PLATFORM         "sos"
