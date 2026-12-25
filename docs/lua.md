@@ -350,9 +350,10 @@ for i = 1, 1000 do f:write(sos.date(), " ", i, "\n") end
 | `f:close()` | the same, and closes it; `nil` and why if that fails |
 
 - **Which to use.** `sos.read` and `sos.write` for a whole file or a line now and then: nothing stays open.
-  `io.open` for many small writes and for going through a file line by line, and to change part of a file.
-  500 short lines appended take 0.2 s with one open file and 2.5 to 2.8 s with `sos.append`; 100 small files read
-  whole take 0.4 s with `sos.read` and 0.7 s with `io.open`.
+  `sos.lines` for going through a file line by line: 10,000 short lines take 0.9 s on a Pico 2 W, and 1.4 s with
+  `io.open`, which needs less of the script's memory (32 KB against 76). `io.open` for many small writes, and to
+  change part of a file. 500 short lines appended take 0.2 s with one open file and 2.5 to 2.8 s with `sos.append`;
+  100 small files read whole take 0.4 s with `sos.read` and 0.7 s with `io.open`.
 - **A file is somebody's while it is open.** Others may read what you read, but nobody else can open a file you
   are writing, not even your own script a second time, and `sos.read` or `sos.remove` on it says it is in use.
   Six can be open at once.
