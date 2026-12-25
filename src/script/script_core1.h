@@ -105,6 +105,9 @@ void script_list_close(const char *path);
 // open at the script's end is closed by core 0, a failure of which is the script's.
 script_result_t script_call(const script_call_t *call, const void *data, size_t len, int32_t *value,
                             const uint8_t **got, uint32_t *got_len);
+// After a read that went well, before the next request: it got all there is. (A short one alone may have
+// met an error, which the next says.)
+bool script_call_at_end(void);
 
 // --- web requests ---------------------------------------------------------------------------------------
 //

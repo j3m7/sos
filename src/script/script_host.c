@@ -684,6 +684,7 @@ static bool serve_call(void) {
         script_ans.arg = (uint32_t)-a.value;
     } else {
         script_ans.result = a.value;
+        script_ans.arg = a.end;
     }
     return true;
 }

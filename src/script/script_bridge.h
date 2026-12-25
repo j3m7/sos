@@ -180,8 +180,8 @@ typedef enum {
                                     // gone, passed}. Ctrl-C before that answers it with an error
     // A call on the files the script keeps open (files/openfiles.h; script_files.h), its paths absolute.
     LR_FILES,                       // call: number and arguments, data/len: the path or the bytes
-                                    // -> result: the call's value, data/len; result -1: error, and
-                                    // arg: which (SOS_E*)
+                                    // -> result: the call's value, data/len, arg: 1 for a read up to
+                                    // the end; result -1: error, and arg: which (SOS_E*)
 } script_req_type_t;
 
 // LR_FILES's numbers, which need nothing of openfiles.h here.
