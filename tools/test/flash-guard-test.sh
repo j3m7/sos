@@ -663,7 +663,8 @@ check 0 "image built for pimoroni_pico_plus2_w_rp2350" "for real: the right type
 rm -f "$tmp/load-args"
 
 # An image that can run from an update slot (it has a SOS-UPDATE record) goes in slot A, after the
-# partition table, and then slot B is blanked; one without goes at the start of flash.
+# partition table, and then slot B and what `update back` needs are blanked; one without goes at the
+# start of flash.
 { cat "$tmp/key1.bin"; printf 'SOS-UPDATE=pimoroni_pico_plus2_w_rp2350/adalogger/0\0'; } > "$tmp/slot.bin"
 { cat "$tmp/key1.bin"; printf 'SOS-UPDATE=\0'; } > "$tmp/mark.bin"      # the mark alone, as in code
 slotrun() {     # slotrun <image> [VAR=...]: for real, on the Plus
@@ -675,9 +676,10 @@ slotrun() {     # slotrun <image> [VAR=...]: for real, on the Plus
 }
 out=$(slotrun "$tmp/slot.bin"); check 0 "flash guard: signature verified" "a slot image loads" "$out" "$?"
 mapfile -t calls < <(cat "$tmp/slot-calls" 2>/dev/null)
-[[ ${#calls[@]} -eq 3 && ${calls[0]} == "load -v --ignore-partitions "*" -t bin -o 0x10000000 -F --ser $plus" &&
+[[ ${#calls[@]} -eq 4 && ${calls[0]} == "load -v --ignore-partitions "*" -t bin -o 0x10000000 -F --ser $plus" &&
    ${calls[1]} == "erase -r 0x10410000 0x10411000 -F --ser $plus" &&
-   ${calls[2]} == "reboot --ser $plus" ]] ||
+   ${calls[2]} == "erase -r 0x10810000 0x10811000 -F --ser $plus" &&
+   ${calls[3]} == "reboot --ser $plus" ]] ||
     { echo "FAIL: a slot image's steps:"; printf '  %s\n' "${calls[@]}"; failed=$((failed + 1)); }
 { printf TABLE; head -c 65531 /dev/zero | tr '\0' '\377'; cat "$tmp/slot.bin"; } > "$tmp/want.bin"
 cmp "$tmp/want.bin" "$tmp/loaded.bin" ||
@@ -693,7 +695,7 @@ for step in load erase reboot; do
     out=$(slotrun "$tmp/slot.bin" "${fail[@]}"); check 1 "fake $step failure" "a failed $step" "$out" "$?"
     [[ $(wc -l < "$tmp/slot-calls") -eq $n ]] ||
         { echo "FAIL: after a failed $step: $(cat "$tmp/slot-calls")"; failed=$((failed + 1)); }
-    n=$((n + 1))
+    n=$((n * 2))        # the load, then the first erase, then both and the reboot
 done
 for image in key1 mark; do
     out=$(slotrun "$tmp/$image.bin"); check 0 "flash guard" "no slot record ($image)" "$out" "$?"
@@ -724,7 +726,7 @@ steps "a late board" "load load"
     { echo "FAIL: the second load differs: $(cat "$tmp/slot-calls")"; failed=$((failed + 1)); }
 out=$(late "$tmp/slot.bin" FAKE_SHOWS=$plus)
 check 0 "it is there now; loading once more" "a late board, a slot image" "$out" "$?"
-steps "a late board, a slot image" "load load erase reboot"
+steps "a late board, a slot image" "load load erase erase reboot"
 out=$(late "$tmp/slot.bin" FAKE_SHOWS=$plus FAKE_LATE=2)
 check 1 "didn't find it again" "late twice: no third load" "$out" "$?"
 steps "late twice" "load load"
@@ -737,7 +739,7 @@ steps "another board shows up" "load"
 # picotool says it succeeded, but never loaded: the same, and slot B isn't touched without a load.
 out=$(late "$tmp/slot.bin" FAKE_QUIET=1 FAKE_SHOWS=$plus)
 check 0 "it is there now; loading once more" "status 0 without a load" "$out" "$?"
-steps "status 0 without a load" "load load erase reboot"
+steps "status 0 without a load" "load load erase erase reboot"
 out=$(late "$tmp/slot.bin" FAKE_QUIET=1)
 check 1 "Nothing was written" "status 0 without a load, and never there" "$out" "$?"
 steps "status 0 without a load, and never there" "load"
