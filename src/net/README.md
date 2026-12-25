@@ -233,18 +233,19 @@ there is no address: 50 ms after it first sees that, and then after twice the ti
 50, 150, 350, 750, 1550 and 3150 ms (`wifi_addrask.c` decides, `wifi_addrask.h` has the rules).
 After these six nothing more is sent here.
 
-- The request is lwIP's own repeat, brought forward: under lwIP's lock its DHCP timer is set
-  to run out and its tick is called, then the timer and the repeat count are put back. So a
-  discover is repeated as lwIP would repeat it, an answer to any of them counts, and lwIP's own
-  repeats come at the times they have without this. No lwIP source is changed.
+- The request is lwIP's own repeat, brought forward (`dhcp_again.c`): under lwIP's lock its
+  DHCP timer is set to run out and its tick is called, then the timer and the repeat count are
+  put back. So a discover is repeated as lwIP would repeat it, an answer to any of them counts,
+  and lwIP's own repeats come at the times they have without this. No lwIP source is changed.
 - With an offer taken and the request for it unanswered, it is that request which is sent
-  again: the offer is kept.
+  again, while any of the six are left: the offer is kept. The six aren't counted anew for it.
 - Nothing is sent once there is an address or the link is gone, with a fixed address (DHCP is
   off), while DHCP asks to keep the address it had on this network (the address stays on the
   interface then), or once connected: renewing a lease is lwIP's alone.
 - `wifi_poll()` looks every 100 ms while joining, so the first of them goes out 50 to 150 ms
   after the link is up; the main loop is told when the next is due.
-- Each time the link comes up anew the six start over, as lwIP's own request does.
+- A join request starts the six over, and so does a link that a look saw down and up again;
+  lwIP's own request starts over then as well. A lease refused by the server doesn't.
 
 ## Country
 

@@ -234,6 +234,11 @@ if (DEFINED PICO_SDK_PATH AND EXISTS ${LWIP_HOST_ROOT}/src/core/tcp_in.c)
     target_include_directories(test_rxpool PRIVATE ${SOS_ROOT}/src)
     target_link_libraries(test_rxpool PRIVATE lwip_host)
     add_test(NAME rxpool COMMAND test_rxpool)
+    # src/net/dhcp_again.c, the request for an address sent again, over the same lwIP's DHCP client.
+    add_executable(test_dhcp_again test_dhcp_again.c ${SOS_ROOT}/src/net/dhcp_again.c)
+    target_include_directories(test_dhcp_again PRIVATE ${SOS_ROOT}/src)
+    target_link_libraries(test_dhcp_again PRIVATE lwip_host)
+    add_test(NAME dhcp_again COMMAND test_dhcp_again)
     # src/net/fw_in.c, the filter for incoming traffic, in front of the same lwIP.
     add_executable(test_fw_in test_fw_in.c)
     target_include_directories(test_fw_in PRIVATE ${SOS_ROOT}/src)

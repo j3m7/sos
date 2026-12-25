@@ -108,8 +108,8 @@ TEST(nothing_once_the_wait_is_over) {
     CHECK_EQ(wifi_addrask_due(&a, t), UINT32_MAX);
 }
 
-// A wait that begins again (the link was lost and is back, a lease was refused) is asked for
-// like the first: lwIP starts anew then as well.
+// A wait that begins again (the link was seen lost and is back) is asked for like the first:
+// lwIP starts anew then as well.
 TEST(a_new_wait_starts_over) {
     wifi_addrask_t a = {0};
     uint32_t t = 0, at[MAX_ASKS];

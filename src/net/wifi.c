@@ -20,6 +20,7 @@
 #include "core/loopwake.h"
 #include "core/settings.h"
 #include "net/wifi_names.h"
+#include "net/dhcp_again.h"
 #include "net/wifi_addrask.h"
 #include "net/wifi_keywait.h"
 #include "net/wifi_pick.h"
@@ -373,35 +374,13 @@ static void poll_key_wait(void) {
 
 // While joining: with the link up and DHCP still asking for an address, its request is sent
 // again at the times net/wifi_addrask.h gives (the access point may not have answered the
-// first one, sent the instant the link was up). Not with a fixed address (DHCP is off), not
-// while DHCP asks to keep an address it has (the address stays on the interface meanwhile),
-// and not once connected: renewing a lease is lwIP's alone.
-//
-// The request is lwIP's own repeat, brought forward: its timer is set to run out and its tick
-// called, so a discover is sent again as lwIP would repeat it, and, with an offer already
-// taken, the request for that offer (the offer is kept). The repeat count and the timer are
-// then put back, so lwIP's repeats come when they would have, and its answers to either are
-// the same exchange. (The tick is for every interface with a DHCP client; this is the only
-// one: the tunnel's has none.)
+// first one, sent the instant the link was up). Not with a fixed address, not while DHCP asks
+// to keep an address it has, and not once connected: net/dhcp_again.h.
 static void poll_address_ask(void) {
     cyw43_arch_lwip_begin();
-    struct netif *n = sta();
-    struct dhcp *d = netif_dhcp_data(n);
-    bool waiting = d && netif_is_up(n) && netif_is_link_up(n) &&
-        ip4_addr_isany_val(*netif_ip4_addr(n)) &&
-        (d->state == DHCP_STATE_SELECTING || d->state == DHCP_STATE_REQUESTING);
-    if (wifi_addrask_poll(&addrask, to_ms_since_boot(get_absolute_time()), waiting) && d) {
-        u8_t was = d->state, sent = d->tries;
-        u16_t timeout = d->request_timeout;
-        d->request_timeout = 1;
-        dhcp_fine_tmr();
-        d = netif_dhcp_data(n);
-        // (Asking for an offer for the last time makes lwIP start over: that is left as it is.)
-        if (d && d->state == was) {
-            d->tries = sent;
-            d->request_timeout = timeout;
-        }
-    }
+    if (wifi_addrask_poll(&addrask, to_ms_since_boot(get_absolute_time()),
+                          dhcp_again_wanted(sta())))
+        dhcp_again(sta());
     cyw43_arch_lwip_end();
 }
 
