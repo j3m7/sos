@@ -161,15 +161,17 @@ static absolute_time_t names_until;
 // `wifi scan`'s access points (wifi_scan_start()): allocated while one runs. scan_result()
 // adds to them, in the driver's context, only while stations_collect is set, which the main
 // loop changes under the driver's lock; once it's clear the list is the main loop's alone.
-#define STATIONS_WAIT_MS (15 * 1000)    // for another scan to end, then for ours: each under 1 s
-#define SCAN_BSS_VERSION 109            // wl_bss_info's, in a scan result
+#define STATIONS_WAIT_MS 5000           // for another scan to end (one takes under 1 s); then
+                                        // SCAN_TIMEOUT_MS for ours
+#define SCAN_BSS_VERSION 109            // the record's (wl_bss_info) in this chip firmware
 #define SCAN_N_CAP_AT    93             // from the start of cyw43_ev_scan_result_t
 #define SCAN_CTL_CH_AT   100
 static wifi_station_t *stations;
 static unsigned stations_count;
 static bool stations_full;
 static bool stations_collect;
-static bool stations_done;
+static bool stations_done;              // ours ended: the list is whole
+static bool stations_failed;            // it didn't start, or didn't end in time
 static absolute_time_t stations_deadline;
 
 static struct netif *sta(void) {
@@ -279,7 +281,8 @@ static int scan_result(void *env, const cyw43_ev_scan_result_t *r) {
         // signal, which for an access point 40 MHz wide is not the channel it is on. The
         // chip's record goes on behind the driver's struct in the same event (cyw43_ll.c,
         // cyw43_scan_result_internal_t, 12 bytes into ours): n_cap and ctl_ch, the primary
-        // channel. Read only from a record of the version the driver knows, long enough.
+        // channel. Read only from a record of the version that struct describes, the one
+        // this chip firmware sends, and long enough; from another one the middle is shown.
         const uint8_t *raw = (const uint8_t *)r;
         bool known = r->_0[3] == SCAN_BSS_VERSION && r->_0[4] > SCAN_CTL_CH_AT - 12;
         uint8_t channel, second;
@@ -759,6 +762,7 @@ const char *wifi_scan_start(void) {
     stations_count = 0;
     stations_full = false;
     stations_done = false;
+    stations_failed = false;
     stations_deadline = make_timeout_time_ms(STATIONS_WAIT_MS);
     return NULL;
 }
@@ -769,35 +773,43 @@ static void stations_closed(void) {
     cyw43_arch_lwip_end();
 }
 
-wifi_scan_t wifi_scan_step(void) {
-    if (!stations)
-        return WIFI_SCAN_FAILED;
-    if (stations_done)
-        return WIFI_SCAN_DONE;
+// Move the list's scan on. wifi_poll() does it too, so that a job nobody steps (stopped with
+// Ctrl-Z) doesn't go on collecting from every later scan.
+static void stations_advance(void) {
+    if (!stations || stations_done || stations_failed)
+        return;
     bool active = cyw43_wifi_scan_active(&cyw43_state);
     if (stations_collect) {             // ours runs
-        if (!active) {
-            stations_closed();
+        if (!active)
             stations_done = true;
-            return WIFI_SCAN_DONE;
-        }
-    } else if (!active) {               // none runs (any more): start ours
-        cyw43_arch_lwip_begin();
-        stations_collect = true;
-        cyw43_arch_lwip_end();
-        cyw43_wifi_scan_options_t opts = {0};
-        if (cyw43_wifi_scan(&cyw43_state, &opts, NULL, scan_result) != 0) {
+        else if (time_reached(stations_deadline))
+            stations_failed = true;
+        if (stations_done || stations_failed)
             stations_closed();
-            return WIFI_SCAN_FAILED;
-        }
-        stations_deadline = make_timeout_time_ms(STATIONS_WAIT_MS);
-        return WIFI_SCAN_RUNNING;
+        return;
     }
-    if (time_reached(stations_deadline)) {
+    // Wait for a scan that runs to end, but not for ever: the driver takes a scan for running
+    // until the chip reports its end, also one the chip never took (cyw43_ll_wifi_scan()
+    // returns 0 whatever the chip said). Starting ours then asks the chip again.
+    if (active && !time_reached(stations_deadline))
+        return;
+    cyw43_arch_lwip_begin();
+    stations_collect = true;
+    cyw43_arch_lwip_end();
+    cyw43_wifi_scan_options_t opts = {0};
+    if (cyw43_wifi_scan(&cyw43_state, &opts, NULL, scan_result) != 0) {
         stations_closed();
-        return WIFI_SCAN_FAILED;
+        stations_failed = true;
+        return;
     }
-    return WIFI_SCAN_RUNNING;
+    stations_deadline = make_timeout_time_ms(SCAN_TIMEOUT_MS);
+}
+
+wifi_scan_t wifi_scan_step(void) {
+    stations_advance();
+    if (!stations || stations_failed)
+        return WIFI_SCAN_FAILED;
+    return stations_done ? WIFI_SCAN_DONE : WIFI_SCAN_RUNNING;
 }
 
 const wifi_station_t *wifi_scan_results(unsigned *count, bool *full) {
@@ -813,6 +825,7 @@ void wifi_scan_stop(void) {
     heap_release(HEAP_WIFI, stations);
     stations = NULL;
     stations_done = false;
+    stations_failed = false;
 }
 
 // The next pass by the time wifi_poll() has something to do (wake-on-event.md §2.1).
@@ -820,7 +833,7 @@ static void poll_due(void) {
     uint64_t now = time_us_64();
     if (names)
         loop_due(to_us_since_boot(names_until));
-    if (names_scanning)
+    if (names_scanning || (stations && !stations_done && !stations_failed))
         loop_due(now + JOIN_POLL_US);
     switch (state) {
     case W_OFF:
@@ -847,6 +860,7 @@ void wifi_poll(void) {
         names_scanning = false;
     if (names && time_reached(names_until))
         wifi_names_stop();
+    stations_advance();
     switch (state) {
     case W_OFF:
         break;

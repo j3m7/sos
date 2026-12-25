@@ -159,16 +159,27 @@ the saved networks and Tab's names one entry a name. `wifi_scan_start()` allocat
 command's job calls `wifi_scan_step()` every 50 ms, and `wifi_scan_stop()` frees it.
 
 - **A scan of its own.** It waits for a scan that already runs (a connection attempt's, Tab's)
-  to end and then starts one, since the list of a scan joined half way would miss channels. Only
-  one list at a time: a second `wifi scan` meanwhile is refused. The driver can't end a scan, so
-  after Ctrl-C the chip finishes its pass and nothing keeps what it hears.
+  to end and then starts one, since the list of a scan joined half way would miss channels. It
+  waits 5 s at most and then starts its own all the same: the driver takes a scan for running
+  until the chip reports its end, also one the chip never took. Its own may take 10 s
+  (`SCAN_TIMEOUT_MS`). Only one list at a time: a second `wifi scan` meanwhile is refused. The
+  driver can't end a scan, so after Ctrl-C the chip finishes its pass and nothing keeps what it
+  hears. `wifi_poll()` moves the scan on as well as the job, so a job stopped with Ctrl-Z stops
+  collecting when its scan ends; it keeps its list, and others are refused, until it is
+  continued or ended.
+- **Other scans meanwhile.** The callback and the chip's one scan are shared, as before this
+  command: Tab's names or `sos.wifi.scan()` asked for while a scan runs join it half way and get
+  the channels still to come, and a connection attempt that starts meanwhile works from what
+  the running scan still hears. `wifi scan` adds one more scan that this can happen beside.
 - **The channel.** The driver passes on the low byte of the chip's `chanspec`, which is where
   the signal is centred: for an access point 40 MHz wide the middle of its two channels (6 for
   one on 4 that also uses 8), a channel nobody is on and not the one `wifi stats` shows once
   connected. The chip's record goes on behind the driver's struct in the same event, and
   `scan_result()` reads the primary channel there (`ctl_ch`, with `n_cap`), only from a record
-  of the version the driver knows (109) and long enough. `wifi_station_channels()` believes it
-  only if it lies 2 from the middle, and the list shows `4+8`. Each new driver version needs a
+  of the version this chip firmware sends (109, which the driver's struct describes) and long
+  enough; a firmware with another version gets the middle shown until the places are checked.
+  `wifi_station_channels()` believes the primary channel only if it lies 2 from the middle, and
+  the list shows `4+8`. Each new driver version needs a
   look at `cyw43_scan_result_internal_t` (`cyw43_ll.c`): the two places are fixed numbers here.
 - **Names** are a stranger's 0 to 32 bytes. `wifi_station_name()` turns control characters and
   DEL into '.', so a name can't start a line of the list; what else a terminal could act on (the

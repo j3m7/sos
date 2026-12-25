@@ -105,7 +105,8 @@ bool wifi_names_active(void);
 // to end, since that one is part heard. After WIFI_SCAN_DONE wifi_scan_results() gives the
 // list, strongest first, which stays as it is until wifi_scan_stop() frees it. Stop always,
 // also to give up meanwhile: the chip then finishes its pass on its own (the driver can't end
-// one), and nothing keeps what it hears.
+// one), and nothing keeps what it hears. The scan ends on its own also if nobody steps
+// (wifi_poll() sees to it); the list is then kept, and other callers refused, until the stop.
 // While the chip scans it leaves the connection's channel for each other one in turn, so
 // traffic waits: src/net/README.md, "A scan", has the figures.
 typedef enum { WIFI_SCAN_RUNNING, WIFI_SCAN_DONE, WIFI_SCAN_FAILED } wifi_scan_t;
