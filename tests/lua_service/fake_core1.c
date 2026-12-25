@@ -69,7 +69,7 @@ void core1_end(void) {
 const core1_kind_t *core1_kind(void) { return core1_task.state == CORE1_IDLE ? NULL : kind; }
 void core1_stop(void) { core1_task.stop = core1_task.state != CORE1_IDLE; }
 void core1_stop_clear(void) { core1_task.stop = false; }
-bool core1_user_busy(void) { return false; }      // scripts run with privilege here
+bool core1_not_in_line_wait(void) { return false; }      // scripts run with privilege here
 
 static bool within(const void *p, size_t len, const uint8_t *start, size_t size) {
     uintptr_t a = (uintptr_t)p, s = (uintptr_t)start;
