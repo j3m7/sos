@@ -401,6 +401,35 @@ TEST(the_verified_login_is_decided_by_name_and_key) {
     CHECK_EQ(user, SHELL_UID_NOBODY);
 }
 
+// Lines about connections without a login have a limit, the others none, and a login gives back
+// what its connection took.
+TEST(lines_without_a_login_have_a_limit) {
+    reset();
+    memset(&no_login_spare, 0, sizeof(no_login_spare));
+    stub_server_lines = 0;
+    for (unsigned i = 0; i < 3 * LOG_SPARE; i++)
+        server->log_cb(LOG_AUTH | LOG_NOLOGIN | LOG_NOTICE, "x");
+    CHECK_EQ(stub_server_lines, LOG_SPARE);
+    CHECK(strstr(stub_log, "are left out from here") != NULL);
+    stub_server_lines = 0;
+    for (unsigned i = 0; i < 3 * LOG_SPARE; i++)
+        server->log_cb(LOG_AUTH | LOG_NOTICE, "x");
+    CHECK_EQ(stub_server_lines, 3 * LOG_SPARE);
+    now += LOG_SPARE_US;
+    server->log_cb(LOG_AUTH | LOG_NOLOGIN | LOG_NOTICE, "x");
+    CHECK(strstr(stub_log, "200 messages about connections without a login") != NULL);
+    // Logins one after the other, many more than the limit: none of their lines is left out.
+    memset(&no_login_spare, 0, sizeof(no_login_spare));
+    stub_server_lines = 0;
+    for (unsigned i = 0; i < 3 * LOG_SPARE; i++) {
+        uint16_t user = SHELL_UID_NOBODY;
+        server->log_cb(LOG_AUTH | LOG_NOLOGIN | LOG_NOTICE, "x");
+        CHECK(server->auth_verified_cb(server->auth_cb_ctx, (const byte *)"root", 4, key_a,
+                                       sizeof(key_a), &user));
+    }
+    CHECK_EQ(stub_server_lines, 3 * LOG_SPARE);
+}
+
 // One session of `uid` as pico-sshd makes it: the verified login (auth_verified_cb, the session
 // still in CS_ACCEPT, its own record empty), the key and user recorded, the handshake done
 // (CS_CONNECT). The step hook then runs in the same pass, before sshd_poll() (server.c), as it
@@ -501,6 +530,7 @@ TEST(the_first_pass_serves_nothing_past_the_limit) {
 }
 
 int main(void) {
+    RUN(lines_without_a_login_have_a_limit);
     RUN(the_first_pass_serves_nothing_past_the_limit);
     RUN(sequential_sftp_sessions_of_one_user_are_all_admitted_and_served);
     RUN(a_users_limit_and_roots_seat_stay);

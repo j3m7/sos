@@ -80,6 +80,9 @@ lists every change. It runs wolfSSH over lwIP's raw TCP API.
 - **Log facility:** messages about connections and logins (accepted, refused, timed out,
   disconnected, address penalized) carry syslog's `LOG_AUTH`; accepted and failed keys name the
   client's address. `sshd.c`'s `log_cb` puts those in the auth log and the rest in daemon.
+  Those about a connection with no verified key carry `LOG_NOLOGIN` too: `no_login_line()` lets 100
+  through at once, then one each four minutes, and says where it leaves some out and how many. A
+  login and its end are always logged.
 
 ## `sshd.c`: SOS's side
 

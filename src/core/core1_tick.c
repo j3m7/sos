@@ -48,6 +48,10 @@ void core1_tick_init(void) {
 
 void core1_tick_start(void (*fn)(void)) {
     tick_fn = fn;
+    core1_tick_resume();
+}
+
+void core1_tick_resume(void) {
     tick.sleeping = false;
     tick.tick_at = timer_hw->timerawl;                  // due now
     timer_hw->intr = 1u << alarm_no;

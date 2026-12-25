@@ -34,6 +34,9 @@ void log_msg(int priority, const char *fmt, ...) {
     n_lines++;
 }
 
+static uint64_t now_us = 1000;
+uint64_t shell_now_us(void) { return now_us; }
+
 static const char *who_comes_from = "(SHA256:abcdefghijklmnopqrstuvwxyz0123456789ABCDEFG laptop) from 192.168.1.79";
 static void identity(const shell_t *sh, char *out, size_t len) {
     (void)sh;
@@ -55,6 +58,47 @@ TEST(the_console_is_named_by_where_it_is) {
     shell_log_change(&sh, "config: wifi country %s", "DE");
     CHECK(!strcmp(logged, "config: wifi country DE, by root on the console"));
     CHECK_EQ(priority_seen, SOS_LOG_AUTH | SOS_LOG_NOTICE);
+}
+
+// An ordinary user's changes have a limit, one for each user; root's never, nor what root's
+// schedule and scripts do.
+TEST(a_users_changes_have_a_limit) {
+    shell_t root = make(&bare_io, SHELL_UID_ROOT, "root");
+    shell_t nobody = make(&bare_io, SHELL_UID_NOBODY, "");
+    shell_t alice = make(&bare_io, 1001, "alice"), bob = make(&bare_io, 1002, "bob");
+    forget();
+    for (unsigned i = 0; i < LOG_SPARE + 7; i++)
+        shell_log_change(&alice, "one");
+    CHECK_EQ(n_lines, LOG_SPARE + 1);
+    CHECK(!strcmp(logged, "many changes: most are left out here from now on, by alice"));
+    forget();
+    shell_log_change(&bob, "two");
+    CHECK_EQ(n_lines, 1);
+    for (unsigned i = 0; i < 2 * LOG_SPARE; i++) {
+        shell_log_change(&root, "three");
+        shell_log_change(&nobody, "four");
+    }
+    CHECK_EQ(n_lines, 1 + 4 * LOG_SPARE);
+    forget();
+    shell_log_change(&alice, "five");
+    CHECK_EQ(n_lines, 0);
+    now_us += LOG_SPARE_US;
+    shell_log_change(&alice, "six");
+    CHECK_EQ(n_lines, 2);
+    CHECK(!strcmp(lines[0], "8 changes were left out before this, by alice"));
+    CHECK(!strcmp(lines[1], "six, by alice"));
+    // More users than there are places: each still gets its lines, and the one that used most keeps
+    // its place, so nothing starts afresh for it.
+    forget();
+    for (uint16_t u = 0; u < 20; u++) {
+        shell_t sh = make(&bare_io, (uint16_t)(1100 + u), "x");
+        shell_log_change(&sh, "seven");
+    }
+    CHECK_EQ(n_lines, 20);
+    forget();
+    shell_log_change(&alice, "eight");
+    CHECK_EQ(n_lines, 1);
+    CHECK(!strstr(logged, "eight"));
 }
 
 TEST(root_over_ssh_is_named_by_user_key_and_address) {
@@ -120,6 +164,7 @@ TEST(a_long_message_gives_way_before_the_tail) {
 
 int main(void) {
     RUN(the_console_is_named_by_where_it_is);
+    RUN(a_users_changes_have_a_limit);
     RUN(root_over_ssh_is_named_by_user_key_and_address);
     RUN(a_channel_with_nothing_to_add_is_the_user_alone);
     RUN(a_long_message_gives_way_before_the_tail);
