@@ -270,6 +270,10 @@ static const settab_field_t system_fields[] = {
     {.tag = 34, .kind = SETTAB_U8, SYS(glitch_detector), .max = CONFIG_GLITCH_DETECTOR_MAX},
     {.tag = 35, .kind = SETTAB_I16, SYS(temp_offset), .min = -CONFIG_TEMP_OFFSET_MAX,
      .max = CONFIG_TEMP_OFFSET_MAX},
+    // The radio. Firmware from before this field may ignore it: it then leaves the chip at its own
+    // 5 tries, and keeps the value for the firmware that knows it.
+    {.tag = 36 | SETREC_TAG_OPTIONAL, .kind = SETTAB_U8, .flags = SETTAB_UNSET, SYS(wifi_retries),
+     .min = CONFIG_WIFI_RETRIES_MIN, .max = CONFIG_WIFI_RETRIES_MAX},
 };
 
 const settab_t settings_system_table = {
