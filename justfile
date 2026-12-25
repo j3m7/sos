@@ -99,9 +99,10 @@ fuzz target seconds="60":
     [[ -f build-fuzz/build.ninja ]] || CC=clang cmake -S tests -B build-fuzz -G Ninja -DSOS_FUZZ=ON
     cmake --build build-fuzz --target {{ quote("fuzz_" + target) }}
     mkdir -p {{ quote("build-fuzz/corpus/" + target) }} {{ quote("build-fuzz/crashes/" + target) }}
-    {{ quote("build-fuzz/fuzz_" + target) }} -max_total_time={{ quote(seconds) }} \
+    seeds=(); for d in {{ quote("tests/fuzz/corpus/" + target) }} {{ quote("build-fuzz/seeds/" + target) }}; do [[ ! -d $d ]] || seeds+=("$d"); done; \
+        {{ quote("build-fuzz/fuzz_" + target) }} -max_total_time={{ quote(seconds) }} \
         {{ quote("-artifact_prefix=build-fuzz/crashes/" + target + "/") }} \
-        {{ quote("build-fuzz/corpus/" + target) }} {{ quote("tests/fuzz/corpus/" + target) }}
+        {{ quote("build-fuzz/corpus/" + target) }} "${seeds[@]}"
 
 # A firmware signing key (secp256k1, outside the repository, mode 600), its hash for boards.conf, and the local.cmake line
 make-sign-key *file:

@@ -36,7 +36,7 @@ const char *mailkey_unavailable(void) {
 
 static bool account_key(uint8_t out[MAIL_KEY_LEN]) {
     return !mailkey_unavailable() &&
-           mailseal_account_key(base, settings()->owner_secret, CONFIG_OWNER_SECRET_LEN, out);
+           mailseal_account_key(base, settings_owner_secret(), CONFIG_OWNER_SECRET_LEN, out);
 }
 
 // Each use's own name in the derivation. Mail's is in mailseal.c, "SOS v1 mail account key".
@@ -47,7 +47,7 @@ static const char *const use_info[MAILKEY_USES] = {
 bool mailkey_derive(mailkey_use_t use, uint8_t out[MAIL_KEY_LEN]) {
     const char *info = (unsigned)use < MAILKEY_USES ? use_info[use] : NULL;
     if (info && !mailkey_unavailable() &&
-        keyprov_hkdf(base, sizeof(base), settings()->owner_secret, CONFIG_OWNER_SECRET_LEN,
+        keyprov_hkdf(base, sizeof(base), settings_owner_secret(), CONFIG_OWNER_SECRET_LEN,
                      (const uint8_t *)info, strlen(info), out, MAIL_KEY_LEN))
         return true;
     keyprov_wipe(out, MAIL_KEY_LEN);

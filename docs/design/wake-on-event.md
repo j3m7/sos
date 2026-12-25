@@ -864,8 +864,13 @@ Each phase is a PR, reviewed by a different agent, with a board pass on dev-1.
    cap waits for phase 3's audit.
 2. **What ends an event wait: a wake of one of the classes the job names** (§3.4), so the packets
    of a transfer don't end every waiting job's wait. Not any wake on the board.
-3. **The cap in phase 3: 100 ms first, then 1 s** after a week of board use. Either is far below
-   the watchdog's 8 s.
+3. **The cap in phase 3: 100 ms**, far below the watchdog's 8 s.
+
+   (Remark, 2026-12-24, the user's decision: 100 ms is final. The first decision was 100 ms, then
+   1 s after a week of board use; that step is dropped. Every idle pass measured ended at a due
+   time, none at the cap (§4), so a longer cap would save nothing there, and a lost wake costs at
+   most 100 ms this way.)
+
 4. **`shell_hurry()` is renamed at every caller** to `shell_job_ready()` in phase 2, and
    `shell_hurry()` and `shell_hurry_take()` are removed. Not kept as another name.
 

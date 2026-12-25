@@ -10,7 +10,6 @@
 #include "pico/time.h"
 
 #include "core/board.h"
-#include "core/featstore.h"
 #include "core/keyprov.h"
 #include "core/log.h"
 #include "core/loopwake.h"
@@ -81,27 +80,30 @@ static bool answer(ip4_addr_t *a) {
 
 // --- the settings --------------------------------------------------------------------------------
 
-static void take(const uint8_t *list, size_t len, void *arg) {
-    wg_conf_get(list, len, arg);
-}
-
-static bool change(uint8_t *list, size_t *len, size_t cap, void *arg) {
-    return wg_conf_put(list, len, cap, arg);
-}
-
 const char *wg_load(wg_conf_t *c) {
-    bool lost;
     memset(c, 0, sizeof(*c));
-    const char *err = featstore_read(take, c, &lost);
-    c->lost = lost;
+    const char *err = settings_unread(SETREC_NETWORK);
+    if (!err)
+        wg_conf_get(settings_identity(), settings_network(), c);
     return err;
+}
+
+static const char *put(settings_network_t *net, void *arg) {
+    wg_conf_put(arg, net);
+    return NULL;
 }
 
 const char *wg_save(const wg_conf_t *c) {
-    wg_conf_t copy = *c;
-    const char *err = featstore_change(change, &copy);
-    wg_forget(&copy);
-    return err;
+    return settings_network_change(put, (void *)(uintptr_t)c);
+}
+
+static const char *put_private(settings_identity_t *id, void *arg) {
+    memcpy(id->wg_private, arg, sizeof(id->wg_private));
+    return NULL;
+}
+
+const char *wg_save_private(const uint8_t priv[WG_CONF_KEY]) {
+    return settings_identity_change(put_private, (void *)(uintptr_t)priv);
 }
 
 void wg_forget(wg_conf_t *c) {

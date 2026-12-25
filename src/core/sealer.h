@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// The interface the record formats (core/config.c, ssh/hostkey_record.c) seal and open their
-// contents through. It has no cryptography in it, so those formats stay pure C: the device
+// The interface the settings records (core/setrec.c) are sealed and opened
+// through. It has no cryptography in it, so that format stays pure C: the device
 // plugs in AES-256-GCM (core/seal.h), the unit tests a fake, and the host provisioning tool
 // nothing at all.
 //
@@ -11,7 +11,9 @@
 // The associated data (a record's header) isn't stored in the blob, but opening fails unless
 // it's the same as when the blob was sealed.
 //
-// The buffers must not overlap: not the data and the blob, nor either with the associated data.
+// The buffers must not overlap: not the data and the blob, nor either with the associated data. One
+// exception, for sealing only: the data may lie exactly where its ciphertext goes, SEALER_NONCE_LEN
+// into the blob (core/setrec.c).
 //
 // What sealing does not give: freshness. An older blob sealed by the same board still opens, so
 // someone who can rewrite the flash can put back an earlier sealed record (an old password, a

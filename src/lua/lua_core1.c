@@ -504,7 +504,7 @@ static int l_fault(lua_State *L) {
 // Read the whole file at script_req.path: pushes its contents and returns 0, or pushes nothing and
 // returns the failed request's result (< 0; script_ans.error says why). With `run` the file is the
 // script's own, opened to run: core 0 tests read and execute for its starter at every open, and
-// each piece after the first carries the first's mark, so a file replaced, given away or unmarked
+// each piece after the first carries the mark of the one before, so a file replaced, given away or unmarked
 // between two pieces stops the load (permissions.md §4).
 static int read_file_as(lua_State *L, bool run) {
     luaL_Buffer b;

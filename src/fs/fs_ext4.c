@@ -1142,6 +1142,15 @@ static fs_err_t e_file_id(const fs_file_store_t *s, fs_id_t *id) {
     return FS_OK;
 }
 
+static fs_err_t e_fstat(const fs_file_store_t *s, fs_stat_t *st) {
+    const e4_file_t *h = chfile(s);
+    call_start();
+    fs_err_t err = call_end(fill_stat(h->f.inode, st), false);
+    if (err == FS_OK)
+        st->size = size_now(h);
+    return err;
+}
+
 // A cut that would free blocks more than one step (FS_EXT4_STEP) past the position is FS_INVAL
 // (#1297, decision 2 of 2026-12-14): lwext4 frees them in the call, about 40 ms a megabyte. An
 // emptying open swaps the inode instead (swap_empty()); a cut keeps the file's identity, so it
@@ -2271,6 +2280,7 @@ const fs_backend_t fs_ext4_backend = {
     .tell = e_tell,
     .size = e_size,
     .file_id = e_file_id,
+    .fstat = e_fstat,
     .truncate = e_truncate,
     .sync = e_sync,
     .sync_all = e_sync_all,

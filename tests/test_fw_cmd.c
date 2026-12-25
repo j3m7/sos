@@ -13,6 +13,7 @@
 
 #include "core/log.h"
 #include "core/loopwake.h"
+#include "core/settings.h"
 #include "net/fw_cmd.h"
 #include "net/fw_in.h"
 #include "net/fw_live.h"
@@ -84,6 +85,23 @@ unsigned fw_in_close(void) {
     CHECK_EQ(lwip_locked, 1);
     closing++;
     return 1;
+}
+
+static setrec_status_t net_record = SETREC_NEVER;
+static const char *replace_err;
+static int replaced;
+setrec_status_t settings_record(unsigned id, setrec_info_t *info) {
+    CHECK(id == SETREC_NETWORK && !info);
+    return net_record;
+}
+const char *settings_network_replace(settings_network_fn fn, void *arg) {
+    settings_network_t net = {0};
+    if (replace_err)
+        return replace_err;
+    CHECK(!fn(&net, arg));
+    net_record = SETREC_OK;
+    replaced++;
+    return NULL;
 }
 
 static const shell_io_t serial = {.name = "console", .console = true}, ssh_io = {.name = "ssh"};
@@ -308,4 +326,19 @@ TEST(on_trial) {
     SAYS(&console, "fw policy wifi closed", "wifi is closed");      // the console isn't filtered
 }
 
-TEST_MAIN(RUN(status); RUN(rights); RUN(not_from_a_script); RUN(deleting_can_lock_out); RUN(rules_and_places); RUN(would_it_get_in); RUN(on_trial);)
+// The way out of network settings that can't be read.
+TEST(reset_replaces_a_damaged_record) {
+    reset();
+    CHECK(!replaced);
+    net_record = SETREC_DAMAGED;
+    replace_err = "writing them to flash failed";
+    CHECK(strstr(type(&console, "fw reset"), "writing them to flash failed") && failed);
+    replace_err = NULL;
+    SAYS(&console, "fw reset", "start anew");
+    CHECK_EQ(replaced, 1);
+    reset();
+    CHECK_EQ(replaced, 1);
+}
+
+TEST_MAIN(RUN(status); RUN(rights); RUN(not_from_a_script); RUN(deleting_can_lock_out); RUN(rules_and_places); RUN(would_it_get_in); RUN(on_trial);
+          RUN(reset_replaces_a_damaged_record);)
