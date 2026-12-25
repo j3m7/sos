@@ -158,6 +158,17 @@ static unsigned names_count;
 static bool names_scanning;             // a scan that feeds names is running
 static absolute_time_t names_until;
 
+// `wifi scan`'s access points (wifi_scan_start()): allocated while one runs. scan_result()
+// adds to them, in the driver's context, only while stations_collect is set, which the main
+// loop changes under the driver's lock; once it's clear the list is the main loop's alone.
+#define STATIONS_WAIT_MS (15 * 1000)    // for another scan to end, then for ours: each takes 1-3 s
+static wifi_station_t *stations;
+static unsigned stations_count;
+static bool stations_full;
+static bool stations_collect;
+static bool stations_done;
+static absolute_time_t stations_deadline;
+
 static struct netif *sta(void) {
     return &cyw43_state.netif[CYW43_ITF_STA];
 }
@@ -260,6 +271,9 @@ static int scan_result(void *env, const cyw43_ev_scan_result_t *r) {
         return 0;
     if (names)                          // every network, for an SSID question's Tab
         wifi_names_add(names, &names_count, r->ssid, r->ssid_len, r->rssi);
+    if (stations_collect)               // every access point, for `wifi scan`
+        wifi_stations_add(stations, &stations_count, &stations_full, r->bssid, r->ssid,
+                          r->ssid_len, r->channel, r->rssi);
     unsigned net;
     for (net = 0; net < net_count; net++)
         if (r->ssid_len == strlen(nets[net].ssid) && !memcmp(r->ssid, nets[net].ssid, r->ssid_len))
@@ -718,6 +732,73 @@ void wifi_names_stop(void) {
     cyw43_arch_lwip_end();
     names_scanning = false;
     heap_release(HEAP_WIFI, n);
+}
+
+const char *wifi_scan_start(void) {
+    if (!board_radio_ok() || !started)  // the chip's driver didn't start (#546), or Wi-Fi is off
+        return "Wi-Fi isn't running";
+    if (stations)
+        return "another scan is running";
+    stations = heap_zalloc(HEAP_WIFI, WIFI_STATIONS_MAX * sizeof(*stations));
+    if (!stations)
+        return "out of memory";
+    stations_count = 0;
+    stations_full = false;
+    stations_done = false;
+    stations_deadline = make_timeout_time_ms(STATIONS_WAIT_MS);
+    return NULL;
+}
+
+static void stations_closed(void) {
+    cyw43_arch_lwip_begin();
+    stations_collect = false;
+    cyw43_arch_lwip_end();
+}
+
+wifi_scan_t wifi_scan_step(void) {
+    if (!stations)
+        return WIFI_SCAN_FAILED;
+    if (stations_done)
+        return WIFI_SCAN_DONE;
+    bool active = cyw43_wifi_scan_active(&cyw43_state);
+    if (stations_collect) {             // ours runs
+        if (!active) {
+            stations_closed();
+            stations_done = true;
+            return WIFI_SCAN_DONE;
+        }
+    } else if (!active) {               // none runs (any more): start ours
+        cyw43_arch_lwip_begin();
+        stations_collect = true;
+        cyw43_arch_lwip_end();
+        cyw43_wifi_scan_options_t opts = {0};
+        if (cyw43_wifi_scan(&cyw43_state, &opts, NULL, scan_result) != 0) {
+            stations_closed();
+            return WIFI_SCAN_FAILED;
+        }
+        stations_deadline = make_timeout_time_ms(STATIONS_WAIT_MS);
+        return WIFI_SCAN_RUNNING;
+    }
+    if (time_reached(stations_deadline)) {
+        stations_closed();
+        return WIFI_SCAN_FAILED;
+    }
+    return WIFI_SCAN_RUNNING;
+}
+
+const wifi_station_t *wifi_scan_results(unsigned *count, bool *full) {
+    *count = stations_done ? stations_count : 0;
+    *full = stations_done && stations_full;
+    return stations;
+}
+
+void wifi_scan_stop(void) {
+    if (!stations)
+        return;
+    stations_closed();
+    heap_release(HEAP_WIFI, stations);
+    stations = NULL;
+    stations_done = false;
 }
 
 // The next pass by the time wifi_poll() has something to do (wake-on-event.md §2.1).

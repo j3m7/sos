@@ -24,7 +24,7 @@ typedef enum {
     HEAP_HTTP,      // http requests
     HEAP_TIME,      // NTS time sync
     HEAP_PING,      // ping runs
-    HEAP_WIFI,      // network names a scan heard, while an SSID question wants them for Tab
+    HEAP_WIFI,      // what a scan heard: names while an SSID question's Tab wants them, `wifi scan`'s list
     HEAP_HEALTH,    // `health full`: the RAM test's blocks and the image hash's context
     HEAP_ZLIB,      // zlib's state and window: gunzip, zcat (files/gz.h), gzip (files/gzw.h)
     HEAP_SHELL,     // the SSH sessions' shells, allocated at login (docs/design/ssh-detach.md),

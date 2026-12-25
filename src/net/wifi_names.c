@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// The names of the Wi-Fi networks a scan saw (see wifi_names.h).
+// What a scan saw: the networks' names and the access points (see wifi_names.h).
 
 #include "net/wifi_names.h"
 
@@ -37,4 +37,71 @@ void wifi_names_add(wifi_name_t *list, unsigned *count, const uint8_t *ssid, siz
     }
     list[i] = e;
     *count = n;
+}
+
+static bool no_name(const uint8_t *ssid, size_t len) {
+    for (size_t i = 0; i < len; i++)
+        if (ssid[i])
+            return false;
+    return true;
+}
+
+bool wifi_station_hidden(const wifi_station_t *s) {
+    return no_name(s->ssid, s->ssid_len);
+}
+
+void wifi_stations_add(wifi_station_t *list, unsigned *count, bool *full, const uint8_t bssid[6],
+                       const uint8_t *ssid, size_t len, unsigned channel, int rssi) {
+    if (len > WIFI_NAME_LEN_MAX)
+        return;
+    unsigned n = *count;
+    unsigned i;
+    for (i = 0; i < n; i++)
+        if (!memcmp(list[i].bssid, bssid, 6))
+            break;
+    wifi_station_t e;
+    if (i < n) {                        // heard before
+        e = list[i];
+        bool named = wifi_station_hidden(&e) && !no_name(ssid, len);
+        if (rssi <= e.rssi && !named)
+            return;
+        if (named || !no_name(ssid, len)) {     // a reading without the name doesn't take it away
+            memset(e.ssid, 0, sizeof(e.ssid));
+            memcpy(e.ssid, ssid, len);
+            e.ssid_len = (uint8_t)len;
+        }
+        if (rssi <= e.rssi) {           // only the name is news: it stays where it is
+            list[i] = e;
+            return;
+        }
+    } else {
+        if (n < WIFI_STATIONS_MAX) {    // new, and there's room
+            i = n++;
+        } else {                        // new, list full: only if stronger than the weakest
+            *full = true;
+            if (rssi <= list[n - 1].rssi)
+                return;
+            i = n - 1;
+        }
+        memset(&e, 0, sizeof(e));
+        memcpy(e.bssid, bssid, 6);
+        memcpy(e.ssid, ssid, len);
+        e.ssid_len = (uint8_t)len;
+    }
+    e.channel = (uint8_t)channel;
+    e.rssi = (int16_t)rssi;
+    // Take the entry out, then put it back where its reading sorts it (strongest first).
+    while (i > 0 && list[i - 1].rssi < e.rssi) {
+        list[i] = list[i - 1];
+        i--;
+    }
+    list[i] = e;
+    *count = n;
+}
+
+void wifi_station_name(const wifi_station_t *s, char *out) {
+    size_t len = s->ssid_len <= WIFI_NAME_LEN_MAX ? s->ssid_len : WIFI_NAME_LEN_MAX;
+    for (size_t i = 0; i < len; i++)
+        out[i] = s->ssid[i] < 0x20 || s->ssid[i] == 0x7f ? '.' : (char)s->ssid[i];
+    out[len] = '\0';
 }

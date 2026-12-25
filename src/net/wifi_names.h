@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// The names of the Wi-Fi networks a scan saw, for Tab at an SSID question (net/wifi.c keeps them
-// only while one is pending). Pure C, host tested.
+// What a scan saw: the names of the Wi-Fi networks, for Tab at an SSID question, and the access
+// points one by one, for `wifi scan` (net/wifi.c keeps either only while it's wanted). Pure C,
+// host tested.
 
 #ifndef SOS_WIFI_NAMES_H
 #define SOS_WIFI_NAMES_H
 
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -24,5 +26,34 @@ typedef struct {
 // weakest. Hidden networks (an empty name) and names holding a NUL byte are left out.
 void wifi_names_add(wifi_name_t *list, unsigned *count, const uint8_t *ssid, size_t len,
                     int rssi);
+
+// `wifi scan`: the access points themselves, each with its address and channel.
+#define WIFI_STATIONS_MAX  48      // access points remembered: the strongest (42 bytes each)
+
+typedef struct {
+    uint8_t ssid[WIFI_NAME_LEN_MAX];    // as it was sent: any bytes, not terminated
+    uint8_t ssid_len;
+    uint8_t bssid[6];
+    uint8_t channel;
+    int16_t rssi;           // dBm, the strongest reading
+} wifi_station_t;
+
+// Add what a scan heard from the access point `bssid`. The list (`*count` entries of
+// WIFI_STATIONS_MAX) keeps one entry per address, strongest first, with the channel of its
+// strongest reading. A reading with a name gives it to an entry that had none (a hidden network
+// answers some scans with its name). When the list is full a weaker access point than all of it
+// is dropped and a stronger one pushes out the weakest: `*full` is set then, and never cleared.
+// A name longer than an SSID may be is a broken frame and is left out.
+void wifi_stations_add(wifi_station_t *list, unsigned *count, bool *full, const uint8_t bssid[6],
+                       const uint8_t *ssid, size_t len, unsigned channel, int rssi);
+
+// Has it no name to show (a hidden network: no bytes, or only NUL bytes)?
+bool wifi_station_hidden(const wifi_station_t *s);
+
+// Its name for one line of a list, into `out` (WIFI_NAME_LEN_MAX + 1 bytes), terminated. The
+// name is a stranger's text: every control character (a newline would start a line of the
+// list, ESC a terminal sequence) and DEL become '.'. Bytes above ASCII stay; the shell's own
+// filter (termtext.h) takes care of them on a terminal.
+void wifi_station_name(const wifi_station_t *s, char *out);
 
 #endif
