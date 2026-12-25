@@ -537,7 +537,7 @@ static void run_unzip(shell_t *sh, int argc, char **argv) {
         usage(sh);
         return;
     }
-    char arc[EXTRACT_PATH_LEN], target[EXTRACT_PATH_LEN];
+    char arc[EXTRACT_TYPED_LEN], target[EXTRACT_TYPED_LEN];
     if (!path_resolve(sh->cwd, name, arc, sizeof(arc)) ||
         !path_resolve(sh->cwd, dir ? dir : ".", target, sizeof(target))) {
         shell_eprintf(sh, "unzip: path too long\n");

@@ -67,6 +67,8 @@ typedef struct {
     fs_err_t err;                       // value < 0: the file layer's error for it, which says more than the
                                         // number (no card, a damaged one); FS_OK when it has none (a
                                         // number that isn't open, flags that aren't known)
+    bool end;                           // a read that got all there is, without an error: a short one alone
+                                        // may be a failure, which the next read says
 } openfiles_ans_t;
 
 // False when `cwd` is too long. `who` is kept, not copied: one of files.h's

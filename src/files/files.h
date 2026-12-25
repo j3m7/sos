@@ -50,8 +50,9 @@ void files_warn_untrusted(shell_t *sh, const char *cmd, const char *path);
 // The same test without a shell, for a scheduled entry (docs/design/permissions.md §8.1): NULL, or
 // why the file at `path` (resolved), or its directory, can be changed by someone who isn't `owner`
 // or root: a file that isn't theirs, or that group or others can write, or a directory that isn't
-// theirs and isn't sticky when others can write it. `who` is the credential that looks (a file it
-// can't see is nobody's business here: NULL). `owner` 0 is root's alone, as the warning above.
+// theirs and isn't sticky when others can write it, or a directory whose path is over 255 bytes,
+// which isn't looked at. `who` is the credential that looks (a file it can't see is nobody's
+// business here: NULL). `owner` 0 is root's alone, as the warning above.
 const char *files_untrusted_why(const fs_cred_t *who, uint16_t owner, const char *path);
 
 // Who a shell is to the file layer (src/fs/fs.h, docs/design/users.md §7): its user's credential,

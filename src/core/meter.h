@@ -54,7 +54,7 @@ void meter_net_out(uint32_t n);
 // core/heaptag.c, on either core: a block taken (n > 0) or freed. For the meter entered now, or on
 // core 1 for the line that started its task; an interrupt's are nobody's. Blocks don't know their
 // owner, so one the line frees counts as less though another took it, and one of the line's freed
-// outside its code stays counted.
+// outside its code stays counted. The file system's blocks (HEAP_EXT4) aren't told here at all.
 void meter_heap(bool psram, int32_t n);
 // Who runs here (main.c; always core 0 in a host build without one).
 typedef enum { METER_CORE0, METER_CORE1, METER_INTERRUPT } meter_where_t;

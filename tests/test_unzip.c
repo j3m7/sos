@@ -865,23 +865,179 @@ TEST(a_stop_or_a_failure_while_replacing) {
     }
 }
 
-// The rule of 'tar x' for a path too deep, in the listing as well.
-TEST(too_deep_is_skipped) {
-    char name[140] = "";
-    for (int i = 0; i < 33; i++)
-        strcat(name, "d/");
-    strcat(name, "f");
-    zspec_t s[] = {{.name = name, .data = "deep"}, {.name = "after", .data = "after"}};
+// Paths past 255 bytes (#1427), into /out:
+//   <200 a>/                   a directory
+//   <200 a>/<200 b>/           a directory, at 406 bytes
+//   <200 a>/<200 b>/<104 f>    a file at 511 bytes, the longest path the card takes
+//   <200 a>/<200 b>/<104 e>/   a directory at 511
+//   <200 a>/<200 b>/<105 x>    a file that would be at 512
+typedef struct {
+    char a[204], b[408], file[512], empty[512], over[512];
+} deep_t;
+
+static void deep_names(deep_t *d) {
+    memset(d, 0, sizeof(*d));
+    memset(d->a, 'a', 200);
+    d->a[200] = '/';
+    memcpy(d->b, d->a, 201);
+    memset(d->b + 201, 'b', 200);
+    d->b[401] = '/';
+    memcpy(d->file, d->b, 402);
+    memset(d->file + 402, 'f', 104);
+    memcpy(d->empty, d->b, 402);
+    memset(d->empty + 402, 'e', 104);
+    d->empty[506] = '/';
+    memcpy(d->over, d->b, 402);
+    memset(d->over + 402, 'x', 105);
+    CHECK_EQ(strlen("/out/") + strlen(d->file), 511);
+    CHECK_EQ(strlen("/out/") + strlen(d->over), 512);
+}
+
+// "/out/<name>", a directory's without its '/', until the next call.
+static const char *in_out(const char *name) {
+    static char path[600];
+    size_t len = (size_t)snprintf(path, sizeof(path), "/out/%s", name);
+    if (path[len - 1] == '/')
+        path[len - 1] = '\0';
+    return path;
+}
+
+// An archive whose deepest file lands at exactly 511 bytes under the target is extracted whole,
+// with its bytes, modes and dates; an entry that would land at 512 is refused by its name and the
+// rest goes on. The file at 511 is in a directory too deep for a temporary beside it: it comes
+// through the target directory, where nothing is left.
+TEST(an_entry_at_511_bytes_is_extracted_and_one_at_512_refused) {
+    static const uint8_t ut[] = {'U', 'T', 5, 0, 1, 0xbf, 0xbd, 0xa7, 0x69};    // T_FIXTURES
+    static deep_t d;
+    static char want[700];
+    deep_names(&d);
+    zspec_t s[] = {
+        {.name = d.a, .host = 3, .mode = 0040750, .extra = ut, .extra_len = sizeof(ut)},
+        {.name = d.b, .host = 3, .mode = 0040755, .extra = ut, .extra_len = sizeof(ut)},
+        {.name = d.file, .data = "deep deep deep deep", .method = 8, .host = 3, .mode = 0100640,
+         .extra = ut, .extra_len = sizeof(ut)},
+        {.name = d.over, .data = "over"},
+        {.name = d.empty, .host = 3, .mode = 0040700, .extra = ut, .extra_len = sizeof(ut)},
+        {.name = "after", .data = "after"},
+    };
+    extract(s, 6);
+    snprintf(want, sizeof(want), "unzip: %s: name too long\n", d.over);
+    CHECK_HAS(want);
+    CHECK_HAS("2 files, 3 directories, 1 skipped");
+    fs_stat_t st;
+    CHECK(text(in_out(d.file), "deep deep deep deep"));
+    CHECK(stat_of(in_out(d.file), &st) && (st.mode & 07777) == 0640);
+    CHECK_EQ(st.mtime, T_FIXTURES);
+    CHECK(stat_of(in_out(d.a), &st) && st.kind == FS_KIND_DIR && (st.mode & 07777) == 0750);
+    CHECK_EQ(st.mtime, T_FIXTURES);
+    CHECK(stat_of(in_out(d.b), &st) && st.kind == FS_KIND_DIR && (st.mode & 07777) == 0755);
+    CHECK_EQ(st.mtime, T_FIXTURES);
+    CHECK(stat_of(in_out(d.empty), &st) && st.kind == FS_KIND_DIR && (st.mode & 07777) == 0700);
+    CHECK_EQ(st.mtime, T_FIXTURES);
+    CHECK(text("/out/after", "after"));
+    CHECK(!has(in_out(d.over)));
+    CHECK_EQ(entries_in("/out"), 2);                // the first directory and "after"
+    CHECK_EQ(entries_in(in_out(d.b)), 2);           // the file and the directory at 511
+    run("unzip -l /a.zip");                         // the listing has every name in full
+    CHECK_HAS(d.file);
+    CHECK_HAS(d.over);
+}
+
+// Where a deep file's temporary is: "<target>/unzip-<8 hex digits>.part", which one typed `rm`
+// line takes (no quotes) when the target's path is up to 233 bytes. One byte more and the file is refused
+// before anything is made for it; a file with room for a temporary beside it is extracted. The
+// temporary is private while it is in the target directory, and the file has the archive's
+// mode in its place.
+TEST(a_deep_files_temporary_is_in_the_target_directory) {
+    static char target[260], line[320], want[900], left[600];
+    zspec_t s[] = {{.name = "dddddddddddddd/f", .data = "deep", .host = 3, .mode = 0100755},
+                   {.name = "near", .data = "near"}};
     make(s, 2);
+    for (size_t tlen = 233; tlen <= 234; tlen++) {
+        setup();
+        store();
+        strcpy(target, "/");
+        memset(target + 1, 't', tlen - 1);
+        target[tlen] = '\0';
+        CHECK_EQ(fs_mkdir(&FS_SYSTEM, target), FS_OK);
+        snprintf(line, sizeof(line), "unzip /a.zip -d %s", target);
+        // The first run's temporaries are left behind, to see where they were.
+        fs_mem_fail_from(FS_MEM_RENAME, 1, FS_NOMEM);
+        fs_mem_fail_from(FS_MEM_REMOVE, 1, FS_NOMEM);
+        run(line);
+        fs_mem_fail(FS_MEM_RENAME, 0, FS_OK);
+        fs_mem_fail(FS_MEM_REMOVE, 0, FS_OK);
+        CHECK(released());
+        snprintf(want, sizeof(want), "%s/dddddddddddddd", target);
+        if (tlen == 234) {
+            CHECK_HAS("unzip: dddddddddddddd/f: path too long: no room for its temporary "
+                      "(extract into a directory with a shorter path)\n");
+            CHECK(!has(want));                      // nothing made for a refused name
+            CHECK_EQ(entries_in(target), 1);        // near's temporary, left as asked
+            continue;
+        }
+        CHECK(has(want) && entries_in(want) == 0);
+        fs_dir_t dir;
+        fs_stat_t st;
+        left[0] = '\0';
+        CHECK_EQ(fs_opendir(&dir, &FS_SYSTEM, target), FS_OK);
+        while (fs_readdir(&dir, &st) == FS_OK && st.name[0]) {
+            if (strncmp(st.name, "unzip-", 6))
+                continue;
+            snprintf(left, sizeof(left), "%s/%s", target, st.name);
+            CHECK_EQ(st.mode & 07777, 0600);
+        }
+        fs_closedir(&dir);
+        CHECK_EQ(strlen(left), 253);                // "rm " and it: a typed line's 256 bytes
+        CHECK(strlen(left) > 19 && !strcmp(left + strlen(left) - 5, ".part"));
+        snprintf(want, sizeof(want), "unzip: dddddddddddddd/f: %s is left (remove it)\n", left);
+        CHECK_HAS(want);
+        CHECK(text(left, "deep"));
+        CHECK_EQ(fs_remove(&FS_SYSTEM, left), FS_OK);
+        // Again, with nothing failing: in place, and nothing in the target but what was there.
+        snprintf(want, sizeof(want), "%s/near.part", target);
+        CHECK_EQ(fs_remove(&FS_SYSTEM, want), FS_OK);
+        run(line);
+        CHECK(released());
+        CHECK_HAS("2 files, 0 directories, 0 skipped");
+        snprintf(want, sizeof(want), "%s/dddddddddddddd/f", target);
+        CHECK(text(want, "deep"));
+        CHECK(stat_of(want, &st));
+        CHECK_EQ(st.mode & 07777, 0755);
+        CHECK_EQ(entries_in(target), 2);
+    }
+}
+
+// The rule of 'tar x' for a path too deep: 32 directories in all, the target's among them. The
+// deepest entry allowed is extracted, one a level deeper is skipped by name, the rest of the
+// archive is extracted, and the line fails. The listing says so of a name too deep for any
+// target.
+TEST(too_deep_is_skipped) {
+    char at_most[100] = "", past[110], any[120], path[220];
+    for (int i = 0; i < 31; i++)
+        strcat(at_most, "d/");
+    snprintf(past, sizeof(past), "d/%.70sf", at_most);
+    snprintf(any, sizeof(any), "d/d/%.70sf", at_most);
+    strcat(at_most, "f");
+    zspec_t s[] = {{.name = past, .data = "deep"}, {.name = at_most, .data = "limit"},
+                   {.name = any, .data = "deeper"}, {.name = "after", .data = "after"}};
+    make(s, 4);
     setup();
     store();
     failed_calls = 0;
     run("unzip /a.zip -d /out");
-    CHECK_HAS("/f: more than 32 directories deep\n");
+    snprintf(path, sizeof(path), "unzip: %.110s: more than 32 directories deep\n", past);
+    CHECK_HAS(path);
+    snprintf(path, sizeof(path), "unzip: %.120s: more than 32 directories deep\n", any);
+    CHECK_HAS(path);
     CHECK_EQ(failed_calls, 1);
-    CHECK_HAS("1 files, 0 directories, 1 skipped: ");
+    CHECK_HAS("2 files, 31 directories, 2 skipped: ");
     CHECK(text("/out/after", "after"));
-    CHECK(!has("/out/d"));
+    snprintf(path, sizeof(path), "/out/%.100s", at_most);
+    CHECK(text(path, "limit"));
+    snprintf(path, sizeof(path), "/out/%.110s", past);
+    *strrchr(path, '/') = '\0';
+    CHECK(!has(path));                              // the 33rd directory was not made
     run("unzip -l /a.zip");
     CHECK_HAS("/f  (more than 32 directories deep)\n");
     CHECK(released());
@@ -953,5 +1109,7 @@ TEST_MAIN(
     RUN(deep_names_a_directory_at_a_time);
     RUN(a_stop_or_a_failure_while_replacing);
     RUN(too_deep_is_skipped);
+    RUN(an_entry_at_511_bytes_is_extracted_and_one_at_512_refused);
+    RUN(a_deep_files_temporary_is_in_the_target_directory);
     fs_mem_reset();
 )
