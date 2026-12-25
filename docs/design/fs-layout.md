@@ -81,6 +81,7 @@ puts it right (`owners_mount()`, `src/files/owners.c`).
 │   │   ├── tls/roots.pem    extra trusted roots (approval hash still in the config record)
 │   │   ├── mail/<name>      mail accounts (format and sealing as in #400) [0700]
 │   │   ├── cron.tab         the scheduled entries, private [0600]
+│   │   ├── httpd.conf       the web server's rules, if any (httpd.md §8)
 │   │   └── tmp/             staging for /var/conf [0700]
 │   ├── mail/
 │   │   ├── <account>/       Maildir++: cur/ new/ tmp/, .<folder>/{cur,new,tmp}/, .Drafts/

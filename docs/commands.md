@@ -229,7 +229,7 @@ pasted are left out.
 |---|---|---|
 | `http get <url>`<br>`http head <url>`<br>`http post <url> <text>` | any | HTTPS requests, for testing the client ([page](../man/http.txt)) |
 | `fetch [-f] [-k] <url> [<file>]`<br>`fetch [-k] <url> - \| <command>` | any | download a file over HTTPS or HTTP ([page](../man/fetch.txt)) |
-| `httpd`<br>`httpd check <url path>`<br>`httpd start \| stop` *(root)*<br>`httpd on \| off` *(root)* | any (marked forms: root) | the web server: files from the card, for browsers ([page](../man/httpd.txt)) |
+| `httpd`<br>`httpd check <url path>`<br>`httpd start \| stop` *(root)*<br>`httpd on \| off` *(root)*<br>`httpd reload` *(root)* | any (marked forms: root) | the web server: files from the card, for browsers ([page](../man/httpd.txt)) |
 
 ## Copying over SSH
 

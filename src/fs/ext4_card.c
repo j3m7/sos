@@ -87,6 +87,7 @@ static bool shape_read(void *ctx, uint64_t off, void *buf, size_t len) {
     while (len) {
         uint64_t lba = off / SECTOR;
         size_t at = (size_t)(off % SECTOR), n = SECTOR - at < len ? SECTOR - at : len;
+        ext4_block_forget(&bdev);               // ph_buf is filled past lwext4
         if (bd_bread(&bdev, ph_buf, part.start + lba, 1) != EOK)
             return false;
         memcpy(out, ph_buf + at, n);
@@ -136,6 +137,7 @@ bool ext4_card_attach(fs_why_t *why) {
         *why = (fs_why_t){ fs_ext4_backend.no_card.words, fs_ext4_backend.no_card.code };
         return false;
     }
+    ext4_block_forget(&bdev);               // ph_buf is filled past lwext4
     if (!sdcard_volume_read(0, 1, ph_buf)) {
         *why = (fs_why_t){ "the card's first sector can't be read", EIO };
         return false;
@@ -174,6 +176,7 @@ bool ext4_card_format_prepare(uint32_t inode_kb, fs_why_t *why) {
     }
     uint32_t disk_id;
     random_fill(&disk_id, sizeof disk_id);
+    ext4_block_forget(&bdev);               // ph_buf is filled, and the card written, past lwext4
     if (!ext4_part_table(ph_buf, volume, disk_id, &start, &count)) {
         // sd format refused a card too small before its question; the volume's size is 32 bits.
         *why = (fs_why_t){ "the card is too small", EINVAL };

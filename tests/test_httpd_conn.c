@@ -79,6 +79,7 @@ static httpd_stats_t stats;
 static uint8_t chunk[HTTPD_CHUNK_MIN];
 static httpd_env_t env;
 static uint64_t now;
+static httpd_conf_t rules;
 
 static void start(const char *in) {
     card_new();
@@ -90,7 +91,7 @@ static void start(const char *in) {
     io.room = sizeof(io.out);
     io.ack_all = true;
     now = 5 * SEC;
-    env = (httpd_env_t){.hostname = "sos", .chunk = chunk, .chunk_size = sizeof(chunk),
+    env = (httpd_env_t){.hostname = "sos", .conf = &rules, .chunk = chunk, .chunk_size = sizeof(chunk),
                         .stats = &stats};
     httpd_conn_start(&c, &IO, NULL, &req, &file, now);
 }
@@ -171,6 +172,69 @@ TEST(a_file) {
     CHECK(!strstr(io.out, "Cache-Control"));
     CHECK(!strcmp(body(), "alice's"));
     ends_well();
+}
+
+static void with_rules(const char *text) {
+    unsigned line;
+    CHECK(!httpd_conf_parse(text, strlen(text), &rules, &line));
+}
+
+TEST(rules_file) {
+    with_rules("type .json text/x-mine\nheader *.json X-A: 1\nheader index* Cache-Control: max-age=60\n"
+               "host sos.lan\n");
+    get("/~alice/vlm.json");
+    CHECK(!strcmp(io.out, "HTTP/1.1 200 OK\r\nContent-Type: text/x-mine\r\nContent-Length: 7\r\n"
+                          "Connection: close\r\nX-Content-Type-Options: nosniff\r\n"
+                          "Cache-Control: no-cache\r\nX-A: 1\r\n\r\n{\"a\":1}"));   // by its name
+    get("/~alice/");
+    CHECK(strstr(io.out, "Cache-Control: max-age=60\r\n") != NULL);
+    get("/~alice/no.json");                             // a file's headers, not a refusal's
+    CHECK(starts("HTTP/1.1 404 ") && !strstr(io.out, "X-A"));
+    start("GET /~alice/vlm.json HTTP/1.1\r\nHost: SOS.lan:80\r\n\r\n");
+    run();
+    CHECK(starts("HTTP/1.1 200 "));
+    // A rule's Cache-Control takes the built-in one's place.
+    with_rules("header *.json cache-control: max-age=5\n");
+    get("/~alice/vlm.json");
+    CHECK(strstr(io.out, "cache-control: max-age=5\r\n") && !strstr(io.out, "no-cache"));
+    // The longest rules there can be still make a head that fits.
+    char text[HTTPD_CONF_TEXT_MAX + 20];
+    memset(text, 'v', sizeof(text));
+    memcpy(text, "header * X: ", 12);
+    text[12 + HTTPD_CONF_TEXT_MAX - 5] = '\0';
+    with_rules(text);
+    get("/~alice/vlm.json");
+    CHECK(starts("HTTP/1.1 200 ") && !strcmp(body(), "{\"a\":1}"));
+    rules = httpd_conf_defaults;
+}
+
+static void ask(const char *method, const char *accept) {
+    static char s[300];
+    snprintf(s, sizeof(s), "%s /~alice/vlm.json HTTP/1.1\r\nHost: sos\r\n%s\r\n", method, accept);
+    start(s);
+    card_file("/home/alice/public_html/vlm.json.gz", "gz", ALICE_UID, 0644);
+    run();
+}
+
+TEST(gzip_copies) {
+    with_rules("gzip on\nheader *.json X-A: 1\nheader *.gz X-No: 1\n");
+    ask("GET", "Accept-Encoding: gzip, deflate\r\n");
+    CHECK(!strcmp(io.out, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 2\r\n"
+                          "Connection: close\r\nX-Content-Type-Options: nosniff\r\n"
+                          "Cache-Control: no-cache\r\nVary: Accept-Encoding\r\n"
+                          "Content-Encoding: gzip\r\nX-A: 1\r\n\r\ngz"));
+    ends_well();
+    ask("HEAD", "Accept-Encoding: gzip\r\n");
+    CHECK(strstr(io.out, "Content-Length: 2\r\n") && strstr(io.out, "Content-Encoding: gzip\r\n"));
+    CHECK(!strcmp(body(), ""));
+    ask("GET", "");
+    CHECK(strstr(io.out, "Vary: Accept-Encoding\r\n") && !strstr(io.out, "Content-Encoding"));
+    CHECK(!strcmp(body(), "{\"a\":1}"));
+    ask("GET", "Accept-Encoding: gzip;q=0\r\n");
+    CHECK(!strcmp(body(), "{\"a\":1}"));
+    rules = httpd_conf_defaults;                        // off, as it is without a file
+    ask("GET", "Accept-Encoding: gzip\r\n");
+    CHECK(!strcmp(body(), "{\"a\":1}") && !strstr(io.out, "Vary"));
 }
 
 TEST(head_requests) {
@@ -544,6 +608,7 @@ TEST(lost_and_opening) {
 }
 
 TEST_MAIN(
+    rules = httpd_conf_defaults;
     RUN(a_file);
     RUN(head_requests);
     RUN(redirects);
@@ -565,4 +630,6 @@ TEST_MAIN(
     RUN(busy_between_chunks);
     RUN(clients_that_never_close);
     RUN(lost_and_opening);
+    RUN(rules_file);
+    RUN(gzip_copies);
 )

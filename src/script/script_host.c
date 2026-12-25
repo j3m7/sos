@@ -552,25 +552,15 @@ static void serve_rename(void) {
         }
     }
     script_stat_t ts;
-    bool removed = false;
-    if ((script_ans.offset & LR_RENAME_REPLACE) && strcmp(to, "/") && stat_at(script_cred, to, &ts) == FS_OK) {
-        if (ts.dir) {
-            req_error("a directory is in the way");
-            return;
-        }
-        fs_err_t err = fs_remove(script_cred, to);
-        if (err != FS_OK) {
-            req_error(fs_strerror(err));
-            return;
-        }
-        removed = true;
+    bool replace = script_ans.offset & LR_RENAME_REPLACE;
+    if (replace && strcmp(to, "/") && stat_at(script_cred, to, &ts) == FS_OK && ts.dir) {
+        req_error("a directory is in the way");
+        return;
     }
-    fs_err_t err = fs_rename(script_cred, from, to, 0);
-    if (err != FS_OK) {
+    // In one step: whatever fails, the file at `to` stays.
+    fs_err_t err = fs_rename(script_cred, from, to, replace ? FS_RENAME_REPLACE : 0);
+    if (err != FS_OK)
         req_error(fs_strerror(err));
-        if (removed)
-            script_ans.result = SCRIPT_REQ_RENAME_REMOVED;
-    }
 }
 
 // sos.copy's first question: do `from` and `to` name one entry (samepath.h)?

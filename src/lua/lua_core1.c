@@ -58,6 +58,7 @@
 #include "lua/lua_mail.h"
 #endif
 #include "lua/lua_mem.h"
+#include "lua/lua_os.h"
 #if SOS_HAVE_FILES
 #include "lua/lua_file.h"
 #endif
@@ -117,6 +118,15 @@ static void lua_tick(void) {
         lua_sethook(L, hook, LUA_MASKCOUNT, 1);
 }
 
+// os.exit(): the script ends as if stopped, but with its own status.
+CORE1_STATIC_LUA static bool leaving;
+
+// A coroutine that called os.exit(), or resumed one that did, is over: so is the thread it goes back to.
+static void leave_too(lua_State *from) {
+    if (leaving && from)
+        lua_sethook(from, hook, LUA_MASKCOUNT, 1);
+}
+
 // coroutine.resume and coroutine.wrap's lua_resume (lua_port.h, lcorolib.c only): the coroutine
 // is the running thread until it yields, returns or fails, and then the one that resumed it is
 // again. lua_resume() sets it (sos_lua_resuming()) only once its own checks are past: one that
@@ -127,6 +137,7 @@ int sos_lua_resume(lua_State *co, lua_State *from, int nargs, int *nresults) {
     lua_State *was = running_L;
     int r = lua_resume(co, from, nargs, nresults);
     running_L = was;
+    leave_too(from);
     return r;
 }
 
@@ -144,6 +155,7 @@ int sos_lua_closethread(lua_State *co, lua_State *from) {
     lua_sandbox_hooks_on(co);               // the stop check, for the code that closing runs
     int r = lua_closethread(co, from);
     running_L = was;
+    leave_too(from);
     return r;
 }
 
@@ -153,6 +165,12 @@ void sos_lua_closing(lua_State *L) {
     (void)L;
     running_L = NULL;
 }
+
+// os.exit()'s, once `leaving`.
+CORE1_STATIC_LUA static int leave_status;
+CORE1_STATIC_LUA static uint64_t started_us;
+
+static bool ending(void) { return leaving || core1_stop_asked(); }
 
 // Stop the script: Ctrl-C, or its shell has gone (core1_stop_asked()). The error alone isn't
 // enough, since a script's pcall can catch it and carry on. So from now on the hook runs before
@@ -171,14 +189,14 @@ static int interrupt(lua_State *L) {
 // where the hook never fires; this lets Ctrl-C and `core1 stop` end it as they end a loop.
 void sos_lua_match_tick(lua_State *L) {
     core1_pulse.beats++;
-    if (core1_stop_asked())
+    if (ending())
         interrupt(L);
 }
 
 static void hook(lua_State *L, lua_Debug *ar) {
     (void)ar;
     core1_pulse.beats++;                       // the `core1` health check's heartbeat
-    if (core1_stop_asked())
+    if (ending())
         interrupt(L);
     else
         // Done until the next tick. This also ends the every-instruction hook interrupt() left
@@ -936,13 +954,6 @@ static int l_http_download(lua_State *L) {
     if (written) {
         script_fail_t why;
         script_result_t r = script_http_put_in_place(part, file, &why);
-        if (r == SCRIPT_REMOVED) {
-            // The old file is gone and the new one didn't take its place: the .part is all
-            // there is, so it stays (#519).
-            lua_pushnil(L);
-            lua_pushfstring(L, "%s: %s was removed; the download is at %s", why.text, file, part);
-            return 2;
-        }
         if (r != SCRIPT_OK)
             return fail_with(L, why.text);
     }
@@ -1025,7 +1036,7 @@ static int run_timers(lua_State *L) {
             return LUA_OK;                              // none left: the script ends normally
         }
         // Not as sos.sleep: a stop counts in the moment the time has come too.
-        if (core1_stop_asked() || script_wait_until((uint64_t)due) == SCRIPT_STOPPED || core1_stop_asked()) {
+        if (ending() || script_wait_until((uint64_t)due) == SCRIPT_STOPPED || ending()) {
             lua_pop(L, 1);
             lua_pushliteral(L, "interrupted");
             return LUA_ERRRUN;
@@ -1526,7 +1537,7 @@ static int l_setmetatable(lua_State *L) {
 // handler for an error raised by the hook with hooks still off, so a handler that looped
 // couldn't be stopped. The error object is returned unchanged instead.
 static int guarded_handler(lua_State *L) {
-    if (core1_stop_asked())
+    if (ending())
         return 1;
     lua_pushvalue(L, lua_upvalueindex(1));      // the script's handler
     lua_insert(L, 1);
@@ -1703,11 +1714,26 @@ static int screen_key(uint32_t ms, uint32_t *keys, int *rows, int *cols, const c
 
 static const lua_screen_ops_t screen_ops = {screen_open, screen_draw, screen_key, script_screen_close};
 
-#if SOS_HAVE_FILES
 static void stop_check(lua_State *L) {
-    if (core1_stop_asked())
+    if (ending())
         interrupt(L);                           // raises
 }
+
+static int leave(lua_State *L, int status) {
+    leaving = true;
+    leave_status = status;
+    return interrupt(L);
+}
+
+static uint64_t ran_us(void) { return time_us_64() - started_us; }
+
+static int open_os(lua_State *L) {
+    static const lua_os_ops_t os_ops = {stop_check, leave, ran_us};
+    lua_os_push(L, &os_ops);
+    return 1;
+}
+
+#if SOS_HAVE_FILES
 
 // `io` has only `open` (lua_file.h).
 static int open_io(lua_State *L) {
@@ -1768,6 +1794,7 @@ static void open_libs(lua_State *L) {
         {LUA_TABLIBNAME, luaopen_table},    {LUA_STRLIBNAME, luaopen_string},
         {LUA_MATHLIBNAME, luaopen_math},    {LUA_UTF8LIBNAME, luaopen_utf8},
         {LUA_LOADLIBNAME, luaopen_package}, {"sos", open_sos},
+        {LUA_OSLIBNAME, open_os},
 #if SOS_HAVE_FILES
         {LUA_IOLIBNAME, open_io},
 #endif
@@ -1874,8 +1901,10 @@ static void run_repl(lua_State *L) {
             lua_pushnil(L);
             lua_replace(L, 2);
         }
-        bool incomplete = lua_repl_line(L, script_job.repl_line, l_print, &core1_task.stop);
+        bool incomplete = lua_repl_line(L, script_job.repl_line, l_print, ending);
         lua_settop(L, 2);
+        if (leaving)
+            break;                                  // the session ends: core 0 sees core 1 done
         script_prompt_done(incomplete);
     }
 }
@@ -1914,7 +1943,8 @@ static void run_script(lua_State *L, void *status) {
 }
 
 static void run_job(void) {
-    uint64_t t0 = time_us_64();
+    uint64_t t0 = started_us = time_us_64();
+    leaving = false;
     lua_mem_begin(&mem, script_job.mem_limit, script_job.mem);
     script_job_begin();
     size_t cap;
@@ -1942,6 +1972,10 @@ static void run_job(void) {
         int r = LUA_OK;
         if (!lua_guard_run(L, run_script, &r, error, cap)) {
             // error has it
+        } else if (leaving) {
+            ok = !leave_status;
+            if (!ok)
+                snprintf(error, cap, "exit status %d", leave_status);
         } else if (r == LUA_OK) {               // the prompt's end too
             ok = true;
         } else if (r == LUA_ERRERR) {
@@ -1957,9 +1991,9 @@ static void run_job(void) {
         }
 #if SOS_HAVE_FILES
         char why[160];
-        if (!lua_file_end(why, sizeof(why)) && ok) {    // what files the script didn't close still hold
+        if (!lua_file_end(L, why, sizeof(why)) && ok) {     // what files the script didn't close still hold
             ok = false;
-            snprintf(error, cap, "a file it left open: %s", why);
+            snprintf(error, cap, "%s", why);
         }
 #endif
         running_L = L;          // lua_close() runs code on the main thread (and frees coroutines)
