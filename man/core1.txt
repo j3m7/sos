@@ -8,8 +8,8 @@ SYNOPSIS
 DESCRIPTION
     The board has two cores. The first runs SOS itself: the shells, the
     network, the files. The second, core 1, runs one long task at a time: a
-    Lua script ('man lua'), or a job on the SD card such as 'sd check'. While
-    one runs, no other can start.
+    Lua script ('man lua'), a compiled program ('man native'), or a job on
+    the SD card such as 'sd check'. While one runs, no other can start.
 
     'core1' shows what runs there, who started it and for how long:
 
@@ -36,4 +36,4 @@ DESCRIPTION
     The 'core1' line of 'health' says whether the task makes progress.
 
 SEE ALSO
-    lua, sd, jobs, kill, health
+    lua, native, sd, jobs, kill, health

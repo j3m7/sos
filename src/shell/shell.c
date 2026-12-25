@@ -429,6 +429,9 @@ static void cmd_help(shell_t *sh) {
 #if SOS_HAVE_LUA
     shell_printf(sh, "lua               interactive Lua prompt (Ctrl-D or exit leaves)\n");
 #endif
+#if SOS_HAVE_NATIVE
+    shell_printf(sh, "native [-m <size>] <file> [<arg>...]  run a compiled program (on core 1)\n");
+#endif
 #if SOS_HAVE_PYTHON
     shell_printf(sh, "python <file> [<arg>...] | python -e <code>  run a Python script (on core 1)\n");
 #endif

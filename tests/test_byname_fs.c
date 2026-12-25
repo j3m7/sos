@@ -59,15 +59,22 @@ uint16_t script_uid(const shell_t *s) {
 // credential asked about, as stage_gate_allows() gives it. Whose credential was asked, to see that
 // it is the caller's.
 static const stage_gate_t LUA_GATE = {"lua", CARD_GATE_LUA, 0755};
+static const stage_gate_t NATIVE_GATE = {"native", CARD_GATE_NATIVE, 0700};
+static bool native_open = true;
 static bool gate_open = true;
 static fs_err_t gate_why = FS_OK;
 static int gate_uid = -1;
 const stage_gate_t *stage_gate_find(const char *name) {
-    return name && !strcmp(name, "lua") ? &LUA_GATE : NULL;
+    return name && !strcmp(name, "lua") ? &LUA_GATE
+           : name && !strcmp(name, "native") ? &NATIVE_GATE : NULL;
 }
 bool stage_gate_allows(const fs_cred_t *starter, const stage_gate_t *g, fs_err_t *why) {
-    (void)g;
     gate_uid = starter->uid;
+    if (g == &NATIVE_GATE) {
+        if (why)
+            *why = FS_OK;
+        return native_open;
+    }
     if (why)
         *why = gate_open ? FS_OK : gate_why;
     return gate_open;
@@ -120,7 +127,7 @@ static void card(void) {
     fs_set_card_owners(FS_OWNERS_OURS);
     mounted = true;
     mount_asks = 0;
-    gate_open = true;
+    gate_open = native_open = true;
     gate_why = FS_OK;
     gate_uid = -1;
     said[0] = '\0';
@@ -547,14 +554,14 @@ TEST(a_lua_app_is_told_by_its_first_line_for_the_words_after_it) {
     put("/var/bin/plot", 0755, 0, LUA);
     put("/var/bin/back", 0755, 0, "echo\n");
     put("/home/alice/tool", 0755, 1000, LUA);
-    CHECK(shell_byname_lua_app(&sh, "plot"));
-    CHECK(!shell_byname_lua_app(&sh, "back"));          // a shell script takes no words
-    CHECK(!shell_byname_lua_app(&sh, "none"));
-    CHECK(shell_byname_lua_app(&sh, "./tool"));
-    CHECK(!shell_byname_lua_app(&sh, "-x"));
-    CHECK(!shell_byname_lua_app(NULL, "plot"));
+    CHECK(shell_byname_app(&sh, "plot"));
+    CHECK(!shell_byname_app(&sh, "back"));          // a shell script takes no words
+    CHECK(!shell_byname_app(&sh, "none"));
+    CHECK(shell_byname_app(&sh, "./tool"));
+    CHECK(!shell_byname_app(&sh, "-x"));
+    CHECK(!shell_byname_app(NULL, "plot"));
     mounted = false;
-    CHECK(!shell_byname_lua_app(&sh, "plot"));
+    CHECK(!shell_byname_app(&sh, "plot"));
     CHECK_EQ(mount_asks, 0);
 }
 
@@ -630,6 +637,40 @@ TEST(a_lua_app_runs_as_nobody_for_root_so_which_and_tab_ask_for_nobody) {
     CHECK(!strcmp(said, "apps:\n  open  shell\n"));
 }
 
+TEST(a_native_program_follows_the_rules_of_a_lua_app_with_its_own_gate) {
+    bins();
+    put("/var/bin/cc", 0755, 0, "YAFF\x06");
+    put("/var/bin/closed", 0750, 0, "YAFF\x06");
+    put("/var/bin/plot", 0755, 0, LUA);
+    CHECK_EQ(look("cc", 3), BYNAME_NATIVE);             // in every build: never a shell script
+    CHECK(!strcmp(path, "/var/bin/cc"));
+    CHECK(shell_byname_app(&sh, "cc"));
+#if SOS_HAVE_NATIVE
+    which_("cc", NULL);
+    CHECK(!strcmp(said, "cc: /var/bin/cc (native)\n"));
+    CHECK_EQ(names(""), 2);
+    CHECK(has("cc") && has("plot"));
+    as(SHELL_UID_ROOT, "root");                         // root's runs as "nobody", as root's Lua does
+    which_("closed", NULL);
+    CHECK(!strcmp(said, "closed: /var/bin/closed (not marked to run)\n"));
+    CHECK_EQ(names(""), 2);
+    as(1000, "alice");
+    native_open = false;
+    which_("cc", "plot");
+    CHECK(!strcmp(said, "cc: /var/bin/cc (native, not allowed: ls -l /sys/bin/native)\n"
+                        "plot: /var/bin/plot (lua)\n"));
+    CHECK_EQ(gate_uid, 1000);
+    CHECK_EQ(names(""), 1);
+    CHECK(has("plot"));
+#else
+    which_("cc", "plot");
+    CHECK(!strcmp(said, "cc: /var/bin/cc (native, not allowed: not in this firmware)\n"
+                        "plot: /var/bin/plot (lua)\n"));
+    CHECK_EQ(names(""), 1);                             // not offered: it can't run
+    CHECK(has("plot"));
+#endif
+}
+
 TEST(which_gives_the_gate_before_the_mark_as_a_run_does) {
     bins();
     put("/var/bin/nox", 0644, 0, LUA);
@@ -689,6 +730,7 @@ TEST_MAIN(
     RUN(a_big_directory_gives_64_names_and_says_more);
     RUN(only_the_entries_with_the_prefix_cost_a_read);
     RUN(a_lua_app_runs_as_nobody_for_root_so_which_and_tab_ask_for_nobody);
+    RUN(a_native_program_follows_the_rules_of_a_lua_app_with_its_own_gate);
     RUN(which_gives_the_gate_before_the_mark_as_a_run_does);
     RUN(which_shows_a_long_path_whole);
     RUN(tab_looks_at_16_names_and_a_prefix_that_is_no_name_costs_nothing);
