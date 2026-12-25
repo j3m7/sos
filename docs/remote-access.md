@@ -42,9 +42,13 @@ ssh <device-ip>
   unreadable, and the next setup makes a new one: SSH clients see a changed host key and warn.
   That is intended. Someone who wipes a board and sets it up as theirs is a new SSH identity,
   not the old board.
-- Up to 3 concurrent sessions (`SOS_SSH_MAX_SESSIONS`). While all are in use, further
+- Up to 3 concurrent sessions on a Pico 2 W, shells and SFTP together, and up to 6 on a Pico Plus
+  2 W: 4 shells and 2 SFTP sessions (`src/ssh/ssh_limits.h`). While all are in use, further
   connections are refused with an SSH disconnect message the client displays
-  ("Too many connections: all 3 SSH sessions are in use, try again later"). Each session gets
+  ("Too many connections: all 3 SSH sessions are in use, try again later"). The last place, on a
+  Plus 2 W the last shell's, is kept for root: ordinary users hold at most 2 sessions on a Pico 2 W,
+  and 3 shells and 2 SFTP sessions on a Plus 2 W. There, a shell too many is told so and closed, and
+  for a third SFTP session the client says "subsystem request failed". Each session gets
   its own shell, separate from the others and from the USB console.
 - Connections that don't log in can't hold the server. A connection has 30 s to log in, but
   only 5 s once another connection has been refused while it is still logging in (someone is

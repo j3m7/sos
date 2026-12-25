@@ -327,8 +327,8 @@ reply, and the statistics and their text (pure C, host tested).
   at all (lwIP drops the queued packet), so that stays a timeout too. "Time exceeded" needs the
   TTL to run out, and lwIP sends with 255.
 - **Several at once:** every run gets its own ICMP identifier (a counter, seeded at random once
-  per boot), so runs in different shells don't take each other's replies. lwIP has 4 raw PCBs,
-  one per shell (the console and 3 SSH sessions); a fifth run is refused.
+  per boot), so runs in different shells don't take each other's replies. lwIP has a raw PCB
+  per shell (the console and the SSH shells) and one for a Lua script; a run more is refused.
 - **Names:** `net_resolve()` (`resolve.c`, lwIP's resolver, counted for `net`: #616), as `tls/`
   does. The DNS callback gets the run's id, not a
   pointer, and looks the run up: a run can be cancelled and freed before DNS answers. The raw

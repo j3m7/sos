@@ -267,7 +267,9 @@ Write down any WARN or FAIL with its reason.
    newname, by root (SHA256:... <key comment>) from <ip>`; set it back.
 7. **[host]** With this session open, open three more in other terminals (`ssh $B` each).
    You should see: the first two log in (3 sessions in all); the third gets "Too many
-   connections: all 3 SSH sessions are in use, try again later". Close the extra ones.
+   connections: all 3 SSH sessions are in use, try again later". Close the extra ones. On a Pico
+   Plus 2 W open four more: as root the first three log in, as another user the first two, and the
+   next is told that no shell session is left and closed. `sftp $B` still connects, twice.
 8. **[ssh]** Ctrl-D.
    You should see: the session ends.
 

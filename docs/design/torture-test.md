@@ -110,7 +110,7 @@ them (decision 14, §4.2). The one it carries is the 30 minutes an idle detached
 
 | Resource | Limit today | Set by | Changed with |
 |---|---|---|---|
-| SSH sessions, shells and SFTP together | 3. Ordinary users may hold all but one: the last is kept for root (`ssh_login_admit()`). A user may hold several | `SOS_SSH_MAX_SESSIONS` | a build option, and the source (§4.3) |
+| SSH sessions, shells and SFTP together | 3 on a Pico 2 W. Ordinary users may hold all but one: the last is kept for root (`ssh_login_admit()`). A user may hold several. 6 on a Plus 2 W: 4 shells, the last of them root's, and 2 SFTP (`ssh_login_admit_kind()`) | `src/ssh/ssh_limits.h` | the source (§4.3) |
 | Detached shells | 2. A third shell that drops is ended, with no words, when both kept ones are busy; an idle one (its jobs ended, or only waiting) is freed at once to make room. An idle one is kept 30 minutes | `SOS_SSH_MAX_DETACHED`, `SSH_DETACH_KEEP_US` | a definition at build time; the source |
 | Background jobs | 3 a shell (4 with the foreground), 6 on the board; 4 KB of held output a job and 16 KB on the board, past which a job waits. Neither board figure binds a shell's first: every shell may run one job and hold 1 KB whatever the others have, so the board can be over by one a shell. A finished job counts until its notice is shown | `SHELL_JOBS_MAX`, `SOS_JOBS_BG_MAX`, `SHELL_HELD_MAX` | the source |
 | Handles open over SFTP, files and directories | 10 on the board and 6 directories, the last 2 of each root's; 2 directories a session | `sftp_fs.c` | the source |
@@ -157,6 +157,9 @@ Some limits are only found from the right state:
   "Permission denied"), with "the last session is kept for root" in the log. That one is
   counted below. It happens only while root holds no session, so this try is made at the
   start, before the monitor logs in, and the monitor reads the log's line once it has.
+  Where shells and SFTP have places of their own, the shell past the users' share logs in and is
+  told "the last shell session is kept for root"; SFTP's places are then found the same way, with
+  one shell closed, as the login itself is refused once users hold all their sessions.
 
 **Two figures the harness does carry,** because finding them by trying costs a lockout or half
 an hour: the rule about failed connections below, and the 30 minutes an idle detached shell is
@@ -247,8 +250,9 @@ drawn from the lanes by the seed. No figure of §4 is written into it but the tw
   part of the card fill are typed there too.
 - **Every session users may hold has a worker in it,** from lanes 1 to 5 and 8, changed every
   few minutes. With today's three sessions that is two workers at a time; an image with six
-  runs five, say two file churns, two SFTP transfers and an interactive one, with nothing
-  changed in the harness.
+  runs five, say two file churns, two SFTP transfers and an interactive one. Where SFTP has
+  places of its own (the Plus 2 W's 2), its lane fills those and the others take turns in the
+  shells'.
 - **Work goes on after its worker has left,** which is how more runs than there are sessions.
   A worker starts long work in the background, as many jobs as a shell and the board allow,
   with their output sent to files (a job waits once its 4 KB of held output is full), and drops
