@@ -54,6 +54,14 @@ static void write_text(void *ctx, const char *s, size_t len, bool err) {
     }
 }
 
+// `import` finds no file.
+static const char *no_file(void *ctx, const char *path, py_kind_t *kind) {
+    (void)ctx;
+    (void)path;
+    *kind = PY_IS_NOTHING;
+    return NULL;
+}
+
 static uint32_t seed(void *ctx) {
     (void)ctx;
     return 1;
@@ -71,8 +79,8 @@ static job_t *next;                     // the scripts' thread's: it lives on, s
 static sem_t go, done;                  // longer than a short script
 
 static void run(job_t *j) {
-    const py_ops_t ops = {write_text, poll, NULL, seed, j};
-    py_result_t r = py_run(&(py_script_t){"f.py", j->src, j->len, NULL, 0}, j->heap, j->heap_len, STACK, &ops, NULL);
+    const py_ops_t ops = {write_text, poll, NULL, no_file, seed, j};
+    py_result_t r = py_run(&(py_script_t){.name = "f.py", .code = j->src, .code_len = j->len}, j->heap, j->heap_len, STACK, &ops, NULL);
     if (j->debug) {
         printf("[result %d, %lu polls]\n", r, j->polls);
     }

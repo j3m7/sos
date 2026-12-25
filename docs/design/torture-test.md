@@ -178,7 +178,7 @@ lanes, and holds each under 10 in any 60 s.
 Raising a limit is firmware work, and outside this note. But a limit is rarely one number, and
 the run is what shows whether the others followed. For the sessions, from the session code:
 
-- **Memory.** Each session holds heap in SRAM, not PSRAM: about 31 KB for an idle shell, 35 KB
+- **Memory.** Each session holds heap in SRAM, not PSRAM: about 27 KB for an idle shell, 35 KB
   for an idle SFTP session and 73 KB while it transfers ([system.md](../system.md)). The heap is
   about 370 KB on both boards. What the Plus 2 W gains is what its PSRAM took out of the heap:
   Lua's state, `tar`'s buffers, most of ext4's cache.
@@ -314,7 +314,7 @@ Fragmentation comes from blocks of different sizes and lifetimes being taken and
 changing order. So at level 3 the lanes come and go, each on its own period, with the seed
 deciding who leaves and who arrives next:
 
-- **large blocks that come and go:** a shell (about 31 KB), an SFTP session (35 KB, 73 KB while
+- **large blocks that come and go:** a shell (about 27 KB), an SFTP session (35 KB, 73 KB while
   it transfers), a TLS connection (it starts only with 64 KB free, and wants 29 to 41 KB of it
   in one block for its two buffers), core 1's stack (32 KB, kept for 30 s after a script ends),
   `tar`'s and gzip's buffers;
@@ -391,7 +391,7 @@ What the tuning reads (decision 11). For each level, and worst over the level:
 
 The report turns the first into plain terms, such as (figures made up for the example): "at
 level 3 the heap never had less than 96 KB free, in a block of at least 61 KB: one more shell
-(31 KB) fits, one more SFTP transfer (73 KB) fits only in several pieces". The largest block
+(27 KB) fits, one more SFTP transfer (73 KB) fits only in several pieces". The largest block
 counts as well as the total: something that wants its memory in one piece, as a TLS connection
 does, is refused long before the total runs out. Level 4 measures the same from the other
 side: how much can be held before the first refusal.
@@ -670,7 +670,7 @@ refuses a level the image can't do.
 - A detached shell takes no session: it has no slot (`sshd.c`). It does count among the shells
   of §4.3, and `attach` replaces the caller's shell, so it takes no session either.
 - Root's `mem` over SSH needs a session, and root's is the one users can't have: it costs one
-  idle shell, about 31 KB, for the whole run. That is why the monitor holds it (§5.1).
+  idle shell, about 27 KB, for the whole run. That is why the monitor holds it (§5.1).
 - Card jobs are root's in any shell by the code (`sdcard.c`), though
   [card-jobs.md](card-jobs.md)'s decision 7 still says the console. §5.3 relies on the code.
 

@@ -20,14 +20,18 @@ typedef enum {
     PY_ABORT,                           // end the script now; it can't catch this
 } py_stop_t;
 
+typedef enum { PY_IS_NOTHING, PY_IS_FILE, PY_IS_DIR } py_kind_t;
+
 typedef struct {
     // Text from the script, or (err) the interpreter's report of an error nothing caught.
     void (*write)(void *ctx, const char *s, size_t len, bool err);
     // Asked at every branch the script takes, so it must be quick.
     py_stop_t (*poll)(void *ctx);
-    // The script file's next piece, good until the next call; *len 0: its end. NULL, or why it can't be
-    // read. Only called while a script without `code` is compiled.
-    const char *(*read)(void *ctx, const unsigned char **data, size_t *len);
+    // The piece at `offset` of a module's file, or of the script's own (path NULL): good until the next call;
+    // *len 0: the end. NULL, or why it can't be read. A file is read from 0 to its end in one go.
+    const char *(*read)(void *ctx, const char *path, uint32_t offset, const unsigned char **data, size_t *len);
+    // What is at `path`, for `import`. NULL, or why that can't be said.
+    const char *(*stat)(void *ctx, const char *path, py_kind_t *kind);
     uint32_t (*seed)(void *ctx);        // for `random`
     void *ctx;
 } py_ops_t;
@@ -45,6 +49,7 @@ typedef struct {
     size_t code_len;
     const char *args;                   // sys.argv[1..]: words ended by a 0 each, args_len bytes in all
     size_t args_len;
+    const char *lib[2];                 // where `import` looks after the script's directory; NULL: none
 } py_script_t;
 
 // Runs a script with the garbage-collected heap in heap[0..heap_len). stack_limit is what the script may

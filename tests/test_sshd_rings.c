@@ -17,6 +17,7 @@
 #include "fuzz/fake_lwip.h"
 #include "fuzz/sshd_harness.h"
 #include "pico-sshd.h"
+#include "ssh/sshd.h"
 #include "test.h"
 
 #include <wolfssh/internal.h>               // the channel's buffer, to check its size
@@ -146,8 +147,8 @@ TEST(a_shell_login_gets_the_shell_buffers) {
     CHECK_EQ(sh_reached(), SH_LOGIN);
     ssh_session_t *ss = session0();
     CHECK(!ss->sftp);
-    CHECK(ss->rb_in.buf != NULL && ss->rb_in.size == 4096);
-    CHECK(ss->rb_out.buf != NULL && ss->rb_out.size == 8192);
+    CHECK(ss->rb_in.buf != NULL && ss->rb_in.size == SSHD_SHELL_IN_BUF);
+    CHECK(ss->rb_out.buf != NULL && ss->rb_out.size == SSHD_SHELL_OUT_BUF);
     sh_end();
 }
 

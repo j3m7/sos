@@ -71,6 +71,32 @@ script_result_t script_read_to_run(const char *path, uint32_t offset, script_fil
     return SCRIPT_OK;
 }
 
+// The one module of the card, in the user's lib. Its text can change under the reader, as the script's can.
+static const char *module_text;
+
+const char *script_path(const char *p) { return strlen(p) < 200 ? p : NULL; }
+
+script_result_t script_stat(const char *path, script_stat_t *st) {
+    if (!strncmp(path, "/home/bob/", 10))
+        return SCRIPT_REFUSED;
+    if (!strncmp(path, "/broken/", 8)) {
+        file_error = "card error";
+        return SCRIPT_FAILED;
+    }
+    *st = (script_stat_t){.dir = !strcmp(path, "/home/ann/lib")};
+    return st->dir || (module_text && !strcmp(path, "/home/ann/lib/m.py")) ? SCRIPT_OK : SCRIPT_NOT_FOUND;
+}
+
+script_result_t script_read_marked(const char *path, uint32_t offset, script_file_mark_t *mark,
+                                   const uint8_t **data, uint32_t *len) {
+    CHECK(!strcmp(path, "/home/ann/lib/m.py"));
+    const char *whole = file;
+    file = module_text;
+    script_result_t r = script_read_to_run("/home/ann/f.py", offset, mark, data, len);
+    file = whole;
+    return r;
+}
+
 script_result_t script_random(void *p, size_t len) {
     memset(p, 3, len);
     return SCRIPT_OK;
@@ -153,6 +179,39 @@ static void a_file_that_changes(void) {
     CHECK_STR(error, "OSError: the file changed while it was read");
 }
 
+static void a_module_of_the_users(void) {
+    strcpy(script_job.home, "/home/ann");
+    module_text = "v = 'a module of two pieces'\n";
+    file = "import m, sys\nprint(m.v, sys.path)\n";
+    run(NULL, HEAP);
+    CHECK_STR(error, "");
+    CHECK(end_ok);
+    CHECK_STR(out, "a module of two pieces ['/home/ann', '/home/ann/lib', '/var/python/lib']\n");
+}
+
+// A script that isn't in its user's own home finds none of theirs.
+static void no_home_no_lib(void) {
+    module_text = "v = 1\n";
+    file = "import sys\nprint(sys.path)\nimport m\n";
+    run(NULL, HEAP);
+    CHECK(!end_ok && strstr(error, "no module named 'm'"));
+    CHECK_STR(out, "['/home/ann', '/var/python/lib']\n");
+}
+
+// A place that is somebody else's is passed over; a card error isn't.
+static void places_that_cant_be_looked_in(void) {
+    module_text = "v = 'mine'\n";
+    run("import sys\nsys.path = ['/home/bob/lib', '/home/ann/lib']\nimport m\nprint(m.v)\n"
+        "del sys.modules['m']\nsys.path[0] = '/broken'\nimport m", HEAP);
+    CHECK_STR(out, "mine\n");
+    CHECK(!end_ok && strstr(error, "OSError: /broken/m: card error"));
+}
+
+static void a_path_too_long(void) {
+    run("import sys\nsys.path = ['/' + 'x' * 210]\nimport m", HEAP);
+    CHECK(!end_ok && strstr(error, "no module named 'm'"));
+}
+
 static void an_error(void) {
     run("1/0", HEAP);
     CHECK(!end_ok);
@@ -204,6 +263,10 @@ static void a_stop_that_is_caught(void) {
 CHILD(a_good_script)
 CHILD(a_file_with_words)
 CHILD(a_file_that_changes)
+CHILD(a_module_of_the_users)
+CHILD(no_home_no_lib)
+CHILD(a_path_too_long)
+CHILD(places_that_cant_be_looked_in)
 CHILD(an_error)
 CHILD(a_long_traceback)
 CHILD(one_long_line)
@@ -213,4 +276,5 @@ CHILD(a_stop_that_is_caught)
 
 TEST_MAIN(RUN(a_good_script_); RUN(a_file_with_words_); RUN(a_file_that_changes_); RUN(an_error_);
           RUN(a_long_traceback_); RUN(one_long_line_); RUN(too_little_memory_); RUN(a_stop_runs_finally_);
-          RUN(a_stop_that_is_caught_);)
+          RUN(a_stop_that_is_caught_); RUN(a_module_of_the_users_); RUN(no_home_no_lib_);
+          RUN(a_path_too_long_); RUN(places_that_cant_be_looked_in_);)

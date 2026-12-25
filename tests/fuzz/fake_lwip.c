@@ -303,6 +303,8 @@ void tcp_setprio(struct tcp_pcb *pcb, u8_t prio) {
     pcb->prio = prio;
 }
 
+static size_t snd_buf = TCP_SND_BUF;       // fake_snd_buf()
+
 err_t tcp_write(struct tcp_pcb *pcb, const void *data, u16_t len, u8_t flags) {
     (void)flags;
     need_lock();
@@ -316,7 +318,7 @@ err_t tcp_write(struct tcp_pcb *pcb, const void *data, u16_t len, u8_t flags) {
     if (!len)
         return ERR_OK;
     unsigned need = segs_for(c, len);
-    if (len > TCP_SND_BUF - c->unacked || c->segs + need > TCP_SND_QUEUELEN)
+    if (len > snd_buf - c->unacked || c->segs + need > TCP_SND_QUEUELEN)
         return ERR_MEM;                 // lwIP tcp_write_checks()
     if (c->out_len < FAKE_OUT_MAX) {
         size_t n = len < FAKE_OUT_MAX - c->out_len ? len : FAKE_OUT_MAX - c->out_len;
@@ -356,7 +358,7 @@ void tcp_recved(struct tcp_pcb *pcb, u16_t len) {
 
 u16_t tcp_sndbuf(const struct tcp_pcb *pcb) {
     const struct fake_conn *c = conn_of(pcb);
-    return (u16_t)(TCP_SND_BUF - c->unacked);
+    return (u16_t)(snd_buf - c->unacked);
 }
 
 u16_t tcp_sndqueuelen(const struct tcp_pcb *pcb) {
@@ -733,6 +735,10 @@ void fake_all_hang_up(void) {
         fake_fin(c);
         fake_ack(c, c->unacked);
     }
+}
+
+void fake_snd_buf(size_t bytes) {
+    snd_buf = bytes;
 }
 
 void fake_all_ack(void) {

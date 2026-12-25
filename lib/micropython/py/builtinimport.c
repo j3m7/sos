@@ -126,6 +126,9 @@ static mp_import_stat_t stat_top_level(qstr mod_name, vstr_t *dest) {
         vstr_reset(dest);
         size_t p_len;
         const char *p = mp_obj_str_get_data(path_items[i], &p_len);
+        if (memchr(p, 0, p_len)) {      // changed by SOS: the port would read another file's name
+            continue;
+        }
         if (p_len > 0) {
             // Add the path separator (unless the entry is "", i.e. cwd).
             vstr_add_strn(dest, p, p_len);
@@ -401,20 +404,18 @@ static mp_obj_t process_import_at_level(qstr full_mod_name, qstr level_mod_name,
             return module_obj;
         }
 
+        // Changed by SOS (SOS-CHANGES.md): nor does the filesystem have a say about the others, or a
+        // file named json.py in a script's directory would take json's place.
+        #if MICROPY_HAVE_REGISTERED_EXTENSIBLE_MODULES
+        module_obj = mp_module_get_builtin(level_mod_name, true);
+        if (module_obj != MP_OBJ_NULL) {
+            return module_obj;
+        }
+        #endif
+
         // Next try the filesystem. Search for a directory or file relative to
         // all the locations in sys.path.
         stat = stat_top_level(level_mod_name, &path);
-
-        #if MICROPY_HAVE_REGISTERED_EXTENSIBLE_MODULES
-        // If filesystem failed, now try and see if it matches an extensible
-        // built-in module.
-        if (stat == MP_IMPORT_STAT_NO_EXIST) {
-            module_obj = mp_module_get_builtin(level_mod_name, true);
-            if (module_obj != MP_OBJ_NULL) {
-                return module_obj;
-            }
-        }
-        #endif
     } else {
         DEBUG_printf("Searching for sub-module\n");
 

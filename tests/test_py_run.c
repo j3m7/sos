@@ -49,12 +49,42 @@ static py_stop_t poll(void *ctx) {
 }
 
 // The script as a file: `file` in pieces of file_piece bytes, failing at file_fails_at if that isn't 0.
+// A module's comes from `modules`: no text is a directory, "!" one that can't be looked at.
+static const struct { const char *path, *text; } *modules;
+static const char *reading;                 // the module's text being read
+static unsigned looks;                      // calls of stat
 static const char *file;
 static size_t file_at, file_piece, file_fails_at;
 
-static const char *read_file(void *ctx, const unsigned char **data, size_t *len) {
+static const char *stat_file(void *ctx, const char *path, py_kind_t *kind) {
+    (void)ctx;
+    looks++;
+    *kind = PY_IS_NOTHING;
+    for (size_t i = 0; modules && modules[i].path; i++) {
+        if (!strcmp(modules[i].path, path)) {
+            reading = modules[i].text;
+            if (reading && !strcmp(reading, "!")) {
+                return "not permitted";
+            }
+            *kind = reading ? PY_IS_FILE : PY_IS_DIR;
+        }
+    }
+    return NULL;
+}
+
+static const char *read_file(void *ctx, const char *path, uint32_t offset, const unsigned char **data,
+                             size_t *len) {
     (void)ctx;
     static unsigned char piece[64];             // as the mailbox's payload: overwritten by the next one
+    memset(piece, '?', sizeof(piece));
+    if (path) {
+        CHECK(offset <= strlen(reading));
+        *len = strnlen(reading + offset, 7);
+        memcpy(piece, reading + offset, *len);
+        *data = piece;
+        return NULL;
+    }
+    CHECK_EQ(offset, file_at);
     if (file_fails_at && file_at >= file_fails_at) {
         return "card error";
     }
@@ -62,7 +92,6 @@ static const char *read_file(void *ctx, const unsigned char **data, size_t *len)
     if (*len > file_piece) {
         *len = file_piece;
     }
-    memset(piece, '?', sizeof(piece));
     memcpy(piece, file + file_at, *len);
     file_at += *len;
     *data = piece;
@@ -75,9 +104,10 @@ static uint32_t seed(void *ctx) {
     return seed_value;
 }
 
-static const py_ops_t ops = {write_text, poll, read_file, seed, NULL};
+static const py_ops_t ops = {write_text, poll, read_file, stat_file, seed, NULL};
 static const char *args;                        // sys.argv[1..]
 static size_t args_len, heap_used;
+static const char *script_name = "t.py";
 
 typedef struct {
     const char *src;
@@ -88,7 +118,8 @@ typedef struct {
 
 static void *job(void *arg) {
     job_t *j = arg;
-    j->result = py_run(&(py_script_t){"t.py", j->src, j->src ? strlen(j->src) : 0, args, args_len},
+    j->result = py_run(&(py_script_t){script_name, j->src, j->src ? strlen(j->src) : 0, args, args_len,
+                                      {"/home/ann/lib", "/var/python/lib"}},
                        j->heap, j->heap_len, STACK, &ops, &heap_used);
     return NULL;
 }
@@ -172,6 +203,58 @@ TEST(a_file_comes_in_pieces) {
     CHECK(file_at < 10);
 }
 
+TEST(modules_are_found) {
+    static const __typeof__(*modules) card[] = {
+        {"/a/one.py", "print('one', __name__, __file__)\nimport two\nx = two.y + 1\n"},
+        {"/home/ann/lib/two.py", "y = 41"},                     // no newline at its end
+        {"/var/python/lib/two.py", "y = 0"},                    // hidden by the user's
+        {"/var/python/lib/pack", NULL},
+        {"/var/python/lib/pack/__init__.py", "from . import sub\nfrom .sub import f\n"},
+        {"/var/python/lib/pack/sub.py", "def f(): return 'sub'\n"},
+        {"/a/bare", NULL}, {"/a/bare/m.py", "v = 5\n"},
+        {"/a/json.py", "print('not this one')\n"}, {"/a/math.py", "print('nor this')\n"},
+        {"/a/ring.py", "import ring2\nz = 1\n"}, {"/a/ring2.py", "import ring\nw = 2\n"},
+        {"/a/bad.py", "x = = 1\n"}, {"/a/fails.py", "n = 1\n1/0\n"}, {"/a/shut.py", "!"},
+        {"//here.py", "h = 1"}, {"wd.py", "h = 2"},
+        {NULL, NULL},
+    };
+    modules = card;
+    script_name = "/a/f.py";
+    const char *ok = "import one, one, pack, bare.m, json, math, ring, sys\n"
+                     "print(one.x, pack.f(), pack.sub.__name__, bare.m.v, json.dumps([1]), ring.ring2.w)\n"
+                     "print(sys.path)";
+    CHECK_EQ(run_file(ok, 9, 0), PY_DONE);
+    CHECK_STR(err, "");
+    CHECK_STR(out, "one one /a/one.py\n42 sub pack.sub 5 [1] 2\n['/a', '/home/ann/lib', '/var/python/lib']\n");
+    // A failure says where, and the module isn't left half made.
+    CHECK_EQ(run_file("try: import fails\nexcept ZeroDivisionError: pass\nimport sys\n"
+                      "print('fails' in sys.modules)\nimport bad", 9, 0), PY_FAILED);
+    CHECK_STR(out, "False\n");
+    CHECK(strstr(err, "File \"/a/bad.py\", line 1") && strstr(err, "SyntaxError"));
+    CHECK_EQ(run_file("import nothing", 9, 0), PY_FAILED);
+    CHECK(strstr(err, "ImportError: no module named 'nothing'"));
+    CHECK_EQ(run_file("import shut", 9, 0), PY_FAILED);
+    CHECK(strstr(err, "OSError: /a/shut.py: not permitted"));
+    // A built-in module doesn't ask the card.
+    looks = 0;
+    CHECK_EQ(run_file("import json, re, sys, gc", 9, 0), PY_DONE);
+    CHECK_EQ(looks, 0);
+    // The root's directory; and for code, the working directory.
+    script_name = "/f.py";
+    CHECK_EQ(run_file("import here", 9, 0), PY_DONE);
+    script_name = "-e";
+    PRINTS("import wd, sys\nprint(wd.h, sys.path[-1] == '')", "2 True\n");
+    FAILS("import sys\nsys.path = ['/a/one.py\\0']\nimport x", "ImportError: ");
+    // A stop gets through a long search.
+    interrupt_at = 50;
+    looks = 0;
+    CHECK_EQ(run_in("import sys\nsys.path = ['/x'] * 5000\nimport x", HEAP), PY_STOPPED);
+    CHECK(looks < 100);
+    interrupt_at = 0;
+    script_name = "t.py";
+    modules = NULL;
+}
+
 TEST(argv_and_the_heap_used) {
     static const char words[] = "one\0two words\0";
     args = words;
@@ -252,7 +335,7 @@ TEST(a_stop_gets_through) {
 TEST(nothing_carries_over) {
     PRINTS("import json\nx = 1", "");
     FAILS("print(x)", "NameError: ");
-    PRINTS("import sys\nprint(len(sys.modules), sys.argv, sys.path)", "0 ['t.py'] ['']\n");
+    PRINTS("import sys\nprint(len(sys.modules), sys.argv, sys.path)", "0 ['t.py'] ['/home/ann/lib', '/var/python/lib', '']\n");
 }
 
 TEST(memory_runs_out) {
@@ -428,11 +511,11 @@ TEST(known_upstream) {
 
 // §6's list, from inside a script.
 TEST(raw_memory_is_out_of_reach) {
-    static const char *const modules[] = {"uctypes", "machine", "marshal", "_thread", "asyncio",
-                                          "os", "select"};
-    for (size_t i = 0; i < sizeof(modules) / sizeof(modules[0]); i++) {
+    static const char *const absent[] = {"uctypes", "machine", "marshal", "_thread", "asyncio",
+                                         "os", "select"};
+    for (size_t i = 0; i < sizeof(absent) / sizeof(absent[0]); i++) {
         char src[64];
-        snprintf(src, sizeof(src), "import %s", modules[i]);
+        snprintf(src, sizeof(src), "import %s", absent[i]);
         FAILS(src, "ImportError: ");
     }
     static const char *const names[] = {"memoryview", "compile", "execfile"};
@@ -454,8 +537,10 @@ TEST(raw_memory_is_out_of_reach) {
     }
 }
 
-TEST_MAIN(RUN(scripts_run); RUN(a_file_comes_in_pieces); RUN(argv_and_the_heap_used);
-          RUN(random_is_seeded_on_import); RUN(more_objects_than_the_collector_has_room_for); RUN(endings); RUN(a_stop_gets_through); RUN(nothing_carries_over);
+TEST_MAIN(RUN(scripts_run); RUN(a_file_comes_in_pieces); RUN(modules_are_found);
+          RUN(argv_and_the_heap_used);
+          RUN(random_is_seeded_on_import); RUN(more_objects_than_the_collector_has_room_for);
+          RUN(endings); RUN(a_stop_gets_through); RUN(nothing_carries_over);
           RUN(memory_runs_out); RUN(the_stack_runs_out); RUN(the_parse_tree_is_kept);
           RUN(nesting_is_an_error); RUN(sizes_that_do_not_fit); RUN(lengths_are_only_hints);
           RUN(containers_change_in_use); RUN(no_code_inside_a_conversion); RUN(classes_of_builtin_types);

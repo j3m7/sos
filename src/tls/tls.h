@@ -62,8 +62,9 @@ typedef struct {
     int64_t chain_from, chain_until;
     // The names here are one line each: an ASCII control character in one is '?' (tls_name_text()).
     char cert_subject[64];      // its common name ("letsencrypt.org")
-    char cert_issuer[128];      // the issuer's name, as wolfSSL writes it ("/C=US/O=.../CN=R11"),
-                                // cut at 127 characters (a long name may end mid-component)
+    char cert_issuer[128];      // the issuer's name, as wolfSSL writes it ("/C=US/O=.../CN=R11",
+                                // a slash, plus or backslash in a name after a backslash), cut at 127
+                                // characters (a long name may end mid-component)
     // The handshake failed because a certificate in the server's chain isn't signed by any
     // trusted root (ASN_NO_SIGNER_E): untrusted is set, and untrusted_issuer names the issuer
     // of the highest certificate the server sent, as cert_issuer is written, or

@@ -109,7 +109,7 @@ not of TCP: there are no segments, no retransmission and no real windows on the 
 ## 3. The `sshd_tcp` target
 
 `tests/fuzz/fuzz_sshd_tcp.c`. Each input sets up a server like sshd.c's:
-`ssh_server_new(3, 4096, 8192)`, the fixed test host key and deterministic randomness from
+`ssh_server_new(3, SSHD_SHELL_IN_BUF, SSHD_SHELL_OUT_BUF)`, the fixed test host key and deterministic randomness from
 phase 3. Then the input is played as a script and the server is taken down.
 
 ### 3.1 The application

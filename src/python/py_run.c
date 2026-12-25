@@ -7,6 +7,7 @@
 
 #include <string.h>
 
+#include "py/builtin.h"
 #include "py/compile.h"
 #include "py/gc.h"
 #include "py/mphal.h"
@@ -26,7 +27,7 @@
     !defined(MICROPY_PERSISTENT_CODE_SAVE) || !defined(MICROPY_MODULE_FROZEN_MPY) || \
     !defined(MICROPY_PY_MARSHAL) || !defined(MICROPY_PY_FUNCTION_ATTRS_CODE) || \
     !defined(MICROPY_PY_BUILTINS_CODE) || !defined(MICROPY_PY_BUILTINS_COMPILE) || \
-    !defined(MICROPY_ENABLE_EXTERNAL_IMPORT) || !defined(MICROPY_VFS) || \
+    !defined(MICROPY_VFS) || \
     !defined(MICROPY_READER_VFS) || !defined(MICROPY_PY_BUILTINS_EXECFILE) || \
     !defined(MICROPY_ENABLE_SCHEDULER) || !defined(MICROPY_PY_THREAD) || \
     !defined(MICROPY_PY_SYS_SETTRACE)
@@ -42,8 +43,7 @@
     MICROPY_PY_BUILTINS_COMPILE
 #error "a MicroPython feature that runs code SOS didn't compile is on (micropython.md §6)"
 #endif
-#if MICROPY_ENABLE_EXTERNAL_IMPORT || MICROPY_VFS || MICROPY_READER_VFS || \
-    MICROPY_PY_BUILTINS_EXECFILE
+#if MICROPY_VFS || MICROPY_READER_VFS || MICROPY_PY_BUILTINS_EXECFILE
 #error "a MicroPython feature that opens files past SOS's own checks is on (micropython.md §7)"
 #endif
 #if MICROPY_ENABLE_SCHEDULER || MICROPY_PY_THREAD || MICROPY_PY_SYS_SETTRACE
@@ -151,11 +151,21 @@ static MP_NOINLINE py_result_t report(mp_obj_t exc) {
                                                    &mp_type_KeyboardInterrupt) ? PY_STOPPED : PY_FAILED;
 }
 
-// The script's file, a piece at a time: the compiler never holds the whole text.
+// The script's file or a module's, a piece at a time: the compiler never holds the whole text. A file is
+// read to its end before anything else is opened: the parser needs all of it before the first statement runs.
 typedef struct {
+    const char *path;                           // NULL: the script's own
+    uint32_t offset;
     const unsigned char *at, *end;
     bool over;
 } py_file_t;
+
+static MP_NORETURN void os_error(const char *path, const char *why) {
+    if (path) {
+        mp_raise_msg_varg(&mp_type_OSError, MP_ERROR_TEXT("%s: %s"), path, why);
+    }
+    mp_raise_msg_varg(&mp_type_OSError, MP_ERROR_TEXT("%s"), why);
+}
 
 static mp_uint_t file_byte(void *data) {
     py_file_t *f = data;
@@ -165,11 +175,12 @@ static mp_uint_t file_byte(void *data) {
     if (f->at == f->end) {
         py_enter_hook();                // a long file: a stop gets through
         size_t len;
-        const char *why = run_ops->read(run_ops->ctx, &f->at, &len);
+        const char *why = run_ops->read(run_ops->ctx, f->path, f->offset, &f->at, &len);
         if (why) {
-            mp_raise_msg_varg(&mp_type_OSError, MP_ERROR_TEXT("%s"), why);
+            os_error(f->path, why);
         }
         f->end = f->at + len;
+        f->offset += (uint32_t)len;
         if (!len) {
             f->over = true;
             return MP_READER_EOF;
@@ -182,14 +193,53 @@ static void file_close(void *data) {
     (void)data;
 }
 
+static mp_lexer_t *file_lexer(qstr name, const char *path) {
+    py_file_t *f = m_new_obj(py_file_t);
+    *f = (py_file_t){.path = path};
+    return mp_lexer_new(name, (mp_reader_t){f, file_byte, file_close});
+}
+
+// What `import` asks of its port. A name stays in memory as long as the interpreter does.
+mp_lexer_t *mp_lexer_new_from_file(qstr filename) {
+    return file_lexer(filename, qstr_str(filename));
+}
+
+mp_import_stat_t mp_import_stat(const char *path) {
+    py_enter_hook();                    // a long sys.path: a stop gets through
+    py_kind_t kind;
+    const char *why = run_ops->stat(run_ops->ctx, path, &kind);
+    if (why) {
+        os_error(path, why);
+    }
+    return kind == PY_IS_FILE ? MP_IMPORT_STAT_FILE : kind == PY_IS_DIR ? MP_IMPORT_STAT_DIR
+                                                                        : MP_IMPORT_STAT_NO_EXIST;
+}
+
 static mp_lexer_t *lexer(const py_script_t *s) {
     qstr name = qstr_from_str(s->name);
     if (s->code) {
         return mp_lexer_new_from_str_len(name, s->code, s->code_len, 0);
     }
-    py_file_t *f = m_new_obj(py_file_t);
-    *f = (py_file_t){NULL, NULL, false};
-    return mp_lexer_new(name, (mp_reader_t){f, file_byte, file_close});
+    return file_lexer(name, NULL);
+}
+
+// Where `import` looks, in this order: the script's directory, the user's lib, everybody's. For code the
+// working directory, and last, as Lua has it: others may write there, and must not shadow a library's module.
+static void set_path(const py_script_t *s) {
+    mp_sys_path = mp_obj_new_list(0, NULL);
+    const char *slash = s->code ? NULL : strrchr(s->name, '/');
+    if (!s->code) {
+        size_t n = !slash ? 0 : slash == s->name ? 1 : (size_t)(slash - s->name);
+        mp_obj_list_append(mp_sys_path, mp_obj_new_str(s->name, n));
+    }
+    for (size_t i = 0; i < sizeof(s->lib) / sizeof(s->lib[0]); i++) {
+        if (s->lib[i]) {
+            mp_obj_list_append(mp_sys_path, mp_obj_new_str_from_cstr(s->lib[i]));
+        }
+    }
+    if (s->code) {
+        mp_obj_list_append(mp_sys_path, MP_OBJ_NEW_QSTR(MP_QSTR_));
+    }
 }
 
 static void set_argv(const py_script_t *s) {
@@ -208,6 +258,7 @@ static MP_NOINLINE py_result_t run(const py_script_t *script) {
     if (nlr_push(&nlr) == 0) {
         nlr_set_abort(&nlr);
         set_argv(script);
+        set_path(script);
         mp_lexer_t *lex = lexer(script);
         qstr source = lex->source_name;
         mp_parse_tree_t tree = mp_parse(lex, MP_PARSE_FILE_INPUT);

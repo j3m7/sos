@@ -15,6 +15,7 @@
 
 #include "core/stackmon.h"
 #include "pico-sshd.h"
+#include "ssh/sshd.h"
 
 #include "fake_lwip.h"
 #include "fuzz.h"
@@ -247,7 +248,7 @@ static void server_up(void) {
     fake_lwip_reset(true);
     memcard_reset();
     wolfssh_host_seed_reset(CONN_SEED);
-    if (!(st = ssh_server_new(MAX_SESSIONS, 4096, 8192)))
+    if (!(st = ssh_server_new(MAX_SESSIONS, SSHD_SHELL_IN_BUF, SSHD_SHELL_OUT_BUF)))
         abort();
     st->auth_enabled = true;
     st->auth_cb = auth_cb;
