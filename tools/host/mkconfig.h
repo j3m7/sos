@@ -25,7 +25,7 @@
 // Parse a provisioning file (`text`, NUL-terminated; it is modified) into *cfg, starting from
 // the defaults. Lines are "name = value"; '#' starts a comment line. Names: wifi_ssid and
 // wifi_password (may repeat: up to 5 networks, in the order preferred; each wifi_ssid starts a
-// network and the wifi_password after it, if any, is its password), wifi_powersave (on|off),
+// network and the wifi_password after it, if any, is its password), wifi_powersave (on|off), wifi_retries (1 to 32, or default),
 // hostname, ssh_user (retired: accepted and ignored), ssh_key (the users, comma-separated, and
 // an authorized_keys line: `root,alice ssh-ed25519 AAAA... laptop`; may repeat. A name other
 // than root makes that user, in the order the file names them; the same key on two lines is one

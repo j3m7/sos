@@ -100,6 +100,25 @@ TEST(wifi_country_checked) {
     CHECK(config_check_country("USA") != NULL);
 }
 
+TEST(wifi_retries_parsed) {
+    sos_config_t c = {0};
+    CHECK_EQ(config_wifi_retries(&c), CONFIG_WIFI_RETRIES_DEFAULT);     // not set
+    uint8_t v = 99;
+    CHECK(config_parse_wifi_retries("1", &v) && v == 1);
+    CHECK(config_parse_wifi_retries("32", &v) && v == 32);
+    CHECK(config_parse_wifi_retries("015", &v) && v == 15);
+    c.wifi_retries = v;
+    CHECK_EQ(config_wifi_retries(&c), 15);          // set to what the default is: still set
+    CHECK(config_parse_wifi_retries("default", &v) && v == 0);
+    c.wifi_retries = v;
+    CHECK_EQ(config_wifi_retries(&c), CONFIG_WIFI_RETRIES_DEFAULT);
+    v = 7;
+    static const char *const bad[] = {"0", "33", "255", "256", "1000", "", " 5", "5 ", "+5", "-1",
+                                      "5x", "0x5", "Default", "default "};
+    for (unsigned i = 0; i < sizeof(bad) / sizeof(bad[0]); i++)
+        CHECK(!config_parse_wifi_retries(bad[i], &v) && v == 7);
+}
+
 TEST(ssid_rules) {
     CHECK(config_check_ssid("home") == NULL);
     CHECK(config_check_ssid("12345678901234567890123456789012") == NULL);    // 32
@@ -945,6 +964,7 @@ TEST_MAIN(
     RUN(groups_join_and_leave);
     RUN(users_as_stored);
     RUN(groups_as_stored);
+    RUN(wifi_retries_parsed);
     RUN(wifi_list_add_remove_prefer);
     RUN(wifi_list_capacity);
     RUN(wifi_set_first_replaces_and_drops_a_duplicate);

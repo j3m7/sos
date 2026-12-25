@@ -35,6 +35,7 @@ ssh_key = root,alice ssh-ed25519 AAAA... user@host
 # Optional:
 # wifi_country = US              (two letters: the radio rules to follow; default worldwide)
 # wifi_powersave = on            (default off)
+# wifi_retries = 15              (tries of a frame by the Wi-Fi chip, 1 to 32; default 15)
 # nts_server = time.example.org  (default: the firmware's SOS_NTS_SERVER)
 # dns_servers = 9.9.9.9 149.112.112.112   (resolvers instead of the DHCP lease's; default auto)
 # ip = 192.168.1.50/24 192.168.1.1        (a static address and gateway, no DHCP; default auto.
