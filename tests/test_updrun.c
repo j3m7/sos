@@ -129,9 +129,13 @@ const sos_config_t *settings(void) { return &cfg; }
 bool settings_readable(void) { return readable; }
 static bool owner;
 bool settings_has_owner_secret(void) { return owner; }
+static setrec_status_t network;
+setrec_status_t settings_record(unsigned id, setrec_info_t *info) {
+    CHECK(id == SETREC_NETWORK && !info);
+    return network;
+}
 void settings_after_trial(void) { CHECK(!holding); after++; }
 void hostkey_after_trial(void) { CHECK(!holding); after++; }
-bool keysector_scrub_retired(void) { CHECK(!holding); after++; return true; }
 bool wifi_up(void) { return joined; }
 bool sshd_running(void) { return listening; }
 unsigned health_count(void) { return 2; }
@@ -197,6 +201,7 @@ static void setup(slot_id_t from, uint32_t at) {
     strcpy(cfg.wifi[0].ssid, "net");
     cfg.key_count = 1;
     owner = true;
+    network = SETREC_OK;
     for (unsigned i = 0; i < 2; i++)
         entries[i] = (health_entry_t){.check = &checks[i], .result.status = HEALTH_PASS};
     boot(from);
@@ -236,7 +241,7 @@ TEST(kept_after_a_minute) {
         CHECK(on_trial && !buys && !after);
         CHECK(!loop_until(61));
         CHECK(!on_trial && !holding && buys == 1 && wdog_on);
-        CHECK_EQ(after, 3);
+        CHECK_EQ(after, 2);
         CHECK_EQ(rec().outcome, UPDTRIAL_KEPT);
         CHECK(whole(to));                                   // the flag clear, all else as it was
         CHECK_MEM(fake_flash + UPDRUN_FIRST_OFFSET, image[from == SLOT_B], 4096);
@@ -352,6 +357,66 @@ TEST(an_image_that_lost_the_settings) {
     CHECK(!on_trial);
 }
 
+// The filter and the tunnel, that the image before could read: whatever is wrong with them now.
+TEST(an_image_that_lost_the_network_record) {
+    static const setrec_status_t gone[] = {SETREC_NEVER, SETREC_DAMAGED, SETREC_NEWER, SETREC_UNTRIED};
+    for (unsigned i = 0; i < 4; i++) {
+        setup(SLOT_A, 12000);
+        boot(SLOT_A);
+        updrun_start(SLOT_B, "v9.9.9");
+        CHECK(rec().had & UPDTRIAL_HAD_NETWORK);
+        boot(SLOT_B);
+        network = gone[i];
+        CHECK(loop_until(301));
+        CHECK_EQ(buys, 0);
+        CHECK(strstr(rec().reason, "the network settings"));
+        // Without one before, or with one that was no use then either, nothing is missing.
+        setup(SLOT_A, 12000);
+        boot(SLOT_A);
+        network = gone[i];
+        updrun_start(SLOT_B, "v9.9.9");
+        CHECK(!(rec().had & UPDTRIAL_HAD_NETWORK));
+        boot(SLOT_B);
+        CHECK(!loop_until(61));
+        CHECK(!on_trial);
+    }
+}
+
+TEST(not_kept_by_hand_without_the_settings) {
+    for (int w = 0; w < 3; w++) {
+        setup(SLOT_A, 12000);
+        boot(SLOT_A);
+        updrun_start(SLOT_B, "v9.9.9");
+        boot(SLOT_B);
+        owner = w != 0;
+        readable = w != 1;
+        network = w == 2 ? SETREC_NEWER : SETREC_OK;
+        const char *why = updrun_keep("x");
+        CHECK(why && strstr(why, "can't read the settings"));
+        CHECK(on_trial && holding && !damaged);
+        CHECK_EQ(buys, 0);
+        owner = readable = true;                            // found after all
+        network = SETREC_OK;
+        CHECK(updrun_keep("x") == NULL);
+    }
+    // No Wi-Fi and no keys alone are for whoever is there to say.
+    setup(SLOT_A, 12000);
+    boot(SLOT_A);
+    updrun_start(SLOT_B, "v9.9.9");
+    boot(SLOT_B);
+    memset(&cfg, 0, sizeof(cfg));
+    joined = listening = false;
+    CHECK(updrun_keep("x") == NULL);
+    // Nothing that could be read before either: not refused.
+    setup(SLOT_A, 12000);
+    boot(SLOT_A);
+    owner = readable = false;
+    network = SETREC_DAMAGED;
+    updrun_start(SLOT_B, "v9.9.9");
+    boot(SLOT_B);
+    CHECK(updrun_keep("x") == NULL);
+}
+
 TEST(a_crash_goes_back) {
     EACH(i, from) {
         setup(from, defs[i]);
@@ -412,4 +477,6 @@ TEST(what_can_fail_before) {
 
 TEST_MAIN(RUN(kept_after_a_minute); RUN(right_whatever_the_rom_does); RUN(confirmed_twice);
           RUN(a_sector_that_takes_more_than_one_repair); RUN(given_up_when_something_is_missing);
-          RUN(an_image_that_lost_the_settings); RUN(a_crash_goes_back); RUN(by_hand); RUN(what_can_fail_before);)
+          RUN(an_image_that_lost_the_settings);
+          RUN(an_image_that_lost_the_network_record); RUN(not_kept_by_hand_without_the_settings);
+          RUN(a_crash_goes_back); RUN(by_hand); RUN(what_can_fail_before);)

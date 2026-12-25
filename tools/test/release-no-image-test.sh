@@ -55,10 +55,10 @@ source_tar() {
 
 # A release as package.sh makes it, with a source tree holding the test data it really has.
 rel=$tmp/rel src=$tmp/src/$S
-mkdir -p "$rel" "$src/src" "$src/tests/data/config" "$src/tests/fuzz/corpus/bootkey" \
+mkdir -p "$rel" "$src/src" "$src/tests/data/uf2" "$src/tests/fuzz/corpus/bootkey" \
          "$src/lib/wolfssl/certs/test" "$src/tests/data/archives/tar"
 echo "int main(void) { return 0; }  /* talks to the cyw43 chip */" > "$src/src/main.c"
-head -c 2000 /dev/urandom > "$src/tests/data/config/f3-s10-sealed.bin"
+head -c 2000 /dev/urandom > "$src/tests/data/uf2/f3-s10-sealed.bin"
 printf '\xd3\xde\xff\xff\x42\x01\x01\x10' > "$src/tests/fuzz/corpus/bootkey/seed-signed"
 echo "0A1B2C" > "$src/lib/wolfssl/certs/test/client-ecc-cert-ski.hex"
 printf 'junk' > "$src/tests/data/archives/junk.gz"
@@ -125,8 +125,8 @@ inside 1 "a UF2 named .txt in the source archive is refused" docs/x.txt "$tmp/im
 { printf '\x7fELF'; head -c 100 /dev/zero; } > "$tmp/elf"
 inside 1 "an ELF in the source archive is refused" tools/helper "$tmp/elf"
 { head -c 10 /dev/zero; printf '\xd3\xde\xff\xff'; } > "$tmp/raw"
-inside 1 "a raw image named .bin in the source archive is refused" tests/data/config/x.bin "$tmp/raw"
-inside 0 "a .bin test file without a marker passes" tests/data/config/y.bin "$tmp/plain"
+inside 1 "a raw image named .bin in the source archive is refused" tests/data/uf2/x.bin "$tmp/raw"
+inside 0 "a .bin test file without a marker passes" tests/data/uf2/y.bin "$tmp/plain"
 inside 0 "the bootkey seed passes at its exact path" tests/fuzz/corpus/bootkey/seed-sealed "$tmp/raw"
 inside 1 "the same seed elsewhere is refused" tests/fuzz/corpus/bootkey/seed-other "$tmp/raw"
 inside 1 "an allowed path with another reason is refused (ELF as a seed)" \

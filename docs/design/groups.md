@@ -1,5 +1,8 @@
 # Groups, and who may start a runtime: design note
 
+> **Storage:** what this note says about schemas, tags and slots describes the record of its time.
+> The settings are stored as [settings-store.md](settings-store.md) says now.
+
 Status (2026-12-22): **all three steps of §10 are built** (the record and the commands; the access
 test; the gates). Left for later: the WebAssembly and native runtimes, which test their own gates
 when they are built. The user took decisions 1 to 3 of §2 on 2026-12-21, and 4 to 7 as recommended. It follows

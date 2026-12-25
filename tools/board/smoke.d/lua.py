@@ -58,7 +58,10 @@ def copy_unmarked():
         ssh.run("echo 'print(\"copied\", sos.copy(\"/smoke-lua/copy.txt\", "
                 "\"/smoke-lua/copied.txt\"))' > /smoke-lua/copy.lua")
         mark(ssh, "copy.lua")
-        return run_expect("lua /smoke-lua/copy.lua", [r"^copied\t6$"])(ssh)
+        # Root's scripts run as "nobody" (docs/design/permissions.md §4), who may not write in the
+        # directory root made here: the copy is refused, but not for want of an execute flag.
+        want = r"^copied\tnil\t/smoke-lua/copied\.txt: permission denied$" if is_root(ssh) else r"^copied\t6$"
+        return run_expect("lua /smoke-lua/copy.lua", [want])(ssh)
     return check
 
 
