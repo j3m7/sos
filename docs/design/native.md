@@ -1,8 +1,8 @@
 # Native programs on core 1, up to a C compiler that compiles itself: design note
 
 Status (2026-12-24): phases 0 to 2 of §9 are done: the compiler was measured on a PC, and the box (§4)
-held in its test on a board, in test builds only. **Phase 3 is designed in §12 and not built.** The
-note covers the work between the firmware and the user's goal: compiled programs as a kind of core 1
+held in its test on a board, in test builds only. **Phase 3 (§12) is under way:** programs load,
+run, print and exit (§12.7), in builds with `NATIVE` on; files and standard input come next. The note covers the work between the firmware and the user's goal: compiled programs as a kind of core 1
 task, and in the end a C compiler on the board that compiles itself. It builds on
 [lua-arena.md](lua-arena.md) (its §13 lists what the two share) and takes the place
 [groups.md](groups.md) §5 kept for a `native` runtime. §10 has the
@@ -604,7 +604,7 @@ in this note.
 
 2026-12-24, on a Pico Plus 2 W at 218 MHz, with the programs of `sos-native`. The four that behave (output,
 arguments, tables of addresses, doubles) gave what they should; `time` showed 0.22 s for the smallest, 0.19 s
-of it on core 1, most of that to clear its 2 MB. None of the hostile ones did more than end itself: reads and
+of it on core 1 (clearing 2 MB takes about that long by phase 2's figure). None of the hostile ones did more than end itself: reads and
 writes outside its memory, a write to its code, code in its data and an endless recursion were stopped by the
 processor; `write` from memory it doesn't own was refused; it found nothing of the program before it; Ctrl-C
 ended an endless loop and endless output. The `core1` check passed beside a program that computed for 36 s.
