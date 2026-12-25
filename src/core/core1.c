@@ -393,6 +393,14 @@ static void stop_poll(void) {
     if (v == CORE1_STOP_GOES_ON)
         return;
     hold();
+    if (v == CORE1_STOP_IGNORED && kind->stops_by_cut) {
+        char why[128];
+        log_msg(SOS_LOG_KERN | SOS_LOG_INFO, "core 1: %.32s stopped: it made no call, so core 1 was reset",
+                task_label());
+        snprintf(why, sizeof(why), "%s: stopped", task_label());
+        cut_off(why);
+        return;
+    }
     log_msg(SOS_LOG_KERN | SOS_LOG_WARNING,
             v == CORE1_STOP_IGNORED ? "core 1: %.32s ignored a stop for %u s: core 1 was reset"
                                     : "core 1: %.32s hadn't ended %u s after a stop: core 1 was reset",

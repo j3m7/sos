@@ -74,6 +74,8 @@ Releases are listed on the [releases page](https://github.com/j3m7/sos/releases)
   (authenticated network time) checks it. Every stored time is UTC: file dates on the card,
   the logs, and what SFTP reports. Only what the shell prints is converted to your time zone,
   from a zone database you install on the card (`timectl zone install`).
+- **Compiled C programs** (Pico Plus 2 W): `native` runs a program from the card on the second core, in a
+  memory of its own that the processor keeps it to. Only root may start one until root allows others.
 - **Lua 5.5 on the second core:** scripts run on core 1 with their own memory limit, in the
   foreground, in the background (`lua -b`), from `cron` or at boot. The `sos` library lets a
   script:
@@ -125,7 +127,7 @@ Releases are listed on the [releases page](https://github.com/j3m7/sos/releases)
     and scheduled tasks put large buffers in PSRAM.
   - Large data lives on the card.
   - A build names a board and a carrier (the Adalogger, or none: no card or RTC). Lua, mail,
-    the web server, WireGuard and IRC can be left out; everything else is always built
+    the web server, WireGuard, IRC and native programs can be left out; everything else is always built
     ([build features](docs/building.md#build-features)).
 - **Headless:** set up and recovered from the USB serial console. Everything else happens over
   the network.

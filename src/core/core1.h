@@ -60,6 +60,9 @@ typedef struct {
     // heartbeat's CORE1_WAIT_LINE, which the task writes and core 0 doesn't believe by itself
     // (core/core1_stoprule.h). NULL: it never is.
     bool (*at_prompt)(void);
+    // The task may be a program that never asks SOS for anything and so can't see a stop: being cut off
+    // after its patience is then how it stops, nothing it did wrong.
+    bool stops_by_cut;
     // A boxed kind that runs an unprivileged program (docs/design/native.md §4): it makes the MPU table
     // itself, on core 0, of the task's memory; false when it can't. Core 1 is reset after each of its
     // tasks, however it ended, before the memory is freed. NULL: the runner makes the table.

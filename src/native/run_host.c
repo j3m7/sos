@@ -145,7 +145,7 @@ static void native_stop(shell_t *sh) {
 
 static const core1_kind_t native_kind = {
     .name = "native", .entry = native_entry, .stack = 2048, .detail = native_detail, .boxed = true,
-    .patience_s = 1, .tick = native_tick, .plan = native_plan, .cut = native_cut,
+    .patience_s = 1, .stops_by_cut = true, .tick = native_tick, .plan = native_plan, .cut = native_cut,
     .show = native_show, .stop = native_stop,
 };
 

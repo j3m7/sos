@@ -152,7 +152,8 @@ A part of SOS gets an option, `SOS_FEATURE_<NAME>`, only when **all four** hold:
 smaller than 100 KB. It is an option because it listens to strangers: a board that serves no pages
 shouldn't have to carry it. `WIREGUARD` (31 KB) is a second one, on by default
 ([wireguard.md](wireguard.md) §8), and `IRC`, the IRC client (24 KB, [irc.md](irc.md)), a third: a board that is
-no terminal for people has no use for it.
+no terminal for people has no use for it. `NATIVE`, programs compiled from C ([native.md](native.md) §12), is
+a fourth, on by default on the one board that can run them, the Plus 2 W with a card.
 
 Hardware never gets an option (§3). Measured on main 66ba32d2, Release, each option off against
 the full image (1,748 KB flash, 124 KB static RAM; the heap is 378 KB):
