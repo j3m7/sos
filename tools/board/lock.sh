@@ -67,6 +67,7 @@ cmd=$1
 shift
 board='' who='' pr='' note='' expect='' wait=false force=false count=10 note_given=false times=false
 refresh=false
+held_trap=''        # run's: what a HUP, INT or TERM does once the slot is taken
 run_cmd=()
 while [[ $# -gt 0 ]]; do
     case $1 in
@@ -366,6 +367,10 @@ take() {
         dequeue "$me"
         trap - HUP INT TERM
     fi
+    # Before the slot is written: a signal between its writing and a trap set after it would end
+    # the script with the slot held.
+    # shellcheck disable=SC2064     # the variable holds the trap's commands
+    [[ -z $held_trap ]] || trap "$held_trap" HUP INT TERM
     write_slot
     holder_line
 }
@@ -438,11 +443,9 @@ case $cmd in
         mine_before=false
         [[ -s $slot && $(holder) == "$who" ]] && mine_before=true
         $mine_before && refresh=true
+        $mine_before || held_trap='flock 9; release signal >&2; exit 130'
         take
         flock -u 9
-        if ! $mine_before; then
-            trap 'flock 9; release signal >&2; exit 130' HUP INT TERM
-        fi
         rc=0
         "${run_cmd[@]}" || rc=$?
         trap - HUP INT TERM
