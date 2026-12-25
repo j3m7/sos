@@ -1,0 +1,110 @@
+SOS's change to src/wolfsftp.c (wolfSSH 1.6.0), applied by cmake/wolfssh_patch.cmake after the
+others, for paths of up to 511 bytes in SFTP requests (#1427). src/ssh/sftp_wolf.c raises
+WOLFSSH_MAX_FILENAME to 512 for wolfsftp.c alone, after wolfSSH's headers: the request handlers'
+path arrays grow, and SFTP_OFST (wolfssh/internal.h, in every session's WOLFSSH) keeps 256.
+
+1. wolfSSH_SFTP_SaveOfst(), the client's (never called in SOS), is the one place in the file that
+   fills an SFTP_OFST: it checks its names against the fields' own size, not the macro.
+2. A path too long for the handlers' buffers (512 bytes or more as sent, or once a relative one
+   is joined to the start directory) is answered with a FAILURE status by every request.
+   Upstream RMDIR, RENAME, STAT, LSTAT and SETSTAT answer so already. REALPATH, MKDIR, OPEN and
+   OPENDIR returned an error without a reply, as REMOVE did for a name over the limit, and
+   pico-sshd closes a session whose request fails without one: a client lost its connection
+   over one long name. Each now sends its own error text ("Open File Error" and the like).
+
+--- src/wolfsftp.c
++++ src/wolfsftp.c
+@@ -1527,6 +1527,21 @@
+ }
+ 
+ 
++/* SOS: a path too long for a handler's buffers is refused with a status
++ * (FAILURE) in every request, and the session goes on. Upstream RMDIR,
++ * RENAME, STAT, LSTAT and SETSTAT answer so; REALPATH, MKDIR, OPEN and
++ * OPENDIR returned an error with no reply, as REMOVE did for a name over
++ * WOLFSSH_MAX_FILENAME, and a request without a reply ends the session. */
++static int SFTP_SendStatus(WOLFSSH* ssh, byte type, int reqId, const char* msg);
++
++static int SFTP_RefusePath(WOLFSSH* ssh, int reqId, const char* msg)
++{
++    int rc = SFTP_SendStatus(ssh, WOLFSSH_FTP_FAILURE, reqId, msg);
++
++    return (rc == WS_SUCCESS) ? WS_BAD_FILE_E : rc;
++}
++
++
+ /* returns WS_SUCCESS on success */
+ static int wolfSSH_SFTP_RecvRealPath(WOLFSSH* ssh, int reqId, byte* data,
+         int maxSz)
+@@ -1548,10 +1563,12 @@
+         return WS_BAD_ARGUMENT;
+     }
+ 
+-    if (GetStringRef(&rSz, &str, data, (word32)maxSz, &lidx) != WS_SUCCESS
+-            || rSz >= WOLFSSH_MAX_FILENAME) {
++    if (GetStringRef(&rSz, &str, data, (word32)maxSz, &lidx) != WS_SUCCESS) {
+         return WS_BUFFER_E;
+     }
++    if (rSz >= WOLFSSH_MAX_FILENAME) {
++        return SFTP_RefusePath(ssh, reqId, "Real Path Error");
++    }
+     WMEMCPY(r, str, rSz);
+     r[rSz] = '\0';
+     WLOG(WS_LOG_SFTP, "Real Path Request = %s", r);
+@@ -1610,7 +1627,7 @@
+ 
+     ret = wolfSSH_RealPath(ssh->sftpDefaultPath, r, s, sizeof s);
+     if (ret != WS_SUCCESS) {
+-        return ret;
++        return SFTP_RefusePath(ssh, reqId, "Real Path Error");
+     }
+     sSz = (word32)WSTRLEN(s);
+ 
+@@ -2223,7 +2240,7 @@
+ 
+     ret = GetAndCleanPath(ssh, str, strSz, dir, sizeof(dir));
+     if (ret != WS_SUCCESS && ret != WS_PERMISSIONS) {
+-        return ret;
++        return SFTP_RefusePath(ssh, reqId, err);    /* SOS */
+     }
+ 
+     if (ret == WS_SUCCESS) {
+@@ -2493,7 +2510,7 @@
+     }
+     else if (ret != WS_SUCCESS) {
+         WLOG(WS_LOG_SFTP, "Creating path for file to open failed");
+-        ret = WS_FATAL_ERROR;
++        ret = SFTP_RefusePath(ssh, reqId, oer);    /* SOS */
+         goto cleanup;
+     }
+ 
+@@ -2948,7 +2965,7 @@
+         return (rc == WS_SUCCESS) ? WS_BAD_FILE_E : rc;
+     }
+     else if (ret != WS_SUCCESS) {
+-        return WS_BUFFER_E;
++        return SFTP_RefusePath(ssh, reqId, "Unable To Open Directory");
+     }
+ 
+     /* check the cap before opening, so there is nothing to unwind */
+@@ -5016,8 +5033,8 @@
+     WLOG(WS_LOG_SFTP, "Receiving WOLFSSH_FTP_REMOVE");
+ 
+     /* get file name */
+-    if (GetStringRef(&strSz, &str, data, maxSz, &idx) != WS_SUCCESS
+-            || strSz > WOLFSSH_MAX_FILENAME) {
++    /* SOS: a name too long is GetAndCleanPath()'s to refuse, answered below */
++    if (GetStringRef(&strSz, &str, data, maxSz, &idx) != WS_SUCCESS) {
+         return WS_BUFFER_E;
+     }
+ 
+@@ -9908,7 +9925,8 @@
+ 
+     /* the stored names are NUL terminated, so they need to be at least one
+      * byte shorter than the field they are copied into */
+-    if (frmSz >= WOLFSSH_MAX_FILENAME || toSz >= WOLFSSH_MAX_FILENAME) {
++    if (frmSz >= (int)sizeof(ssh->sftpOfst[idx].from) ||
++            toSz >= (int)sizeof(ssh->sftpOfst[idx].to)) {
+         WLOG(WS_LOG_SFTP, "File name is too large");
+         return WS_BUFFER_E;
+     }
