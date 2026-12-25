@@ -17,6 +17,7 @@
 #include "net/fw_cmd.h"
 #include "net/fw_in.h"
 #include "net/fw_live.h"
+#include "net/net_trial.h"
 #include "ssh/sshd.h"
 
 #define S 1000000ull
@@ -328,6 +329,11 @@ TEST(on_trial) {
     SAYS(&console, "fw close", "1 connection closed");
     CHECK_EQ(closing, 1);
     reset();
+    CHECK(net_trial_begin(NET_TRIAL_ROUTE, now));               // a route's: there is one trial
+    FAILS(&root, "fw drop http", "still on trial: 'route keep' it first");
+    FAILS(&console, "fw keep", "'route keep'");
+    SAYS(&alice, "fw", "unless 'route keep'");
+    net_trial_end(NET_TRIAL_ROUTE);
     SAYS(&root, "fw drop ssh on wg", "rule 1 added");           // this session came over Wi-Fi
     reset();
     SAYS(&tunnel, "fw drop ssh on wg", "In use for 60 s");

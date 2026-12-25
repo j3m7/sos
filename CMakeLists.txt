@@ -417,7 +417,10 @@ set(SOS_SOURCES
     src/net/fw_in.c
     src/net/fw_live.c
     src/net/prefix.c
+    src/net/net_change.c
+    src/net/net_trial.c
     src/net/route.c
+    src/net/route_cmd.c
     src/net/route_out.c
     src/net/rxpool.c
     src/net/net_check.c

@@ -11,8 +11,8 @@
 
 #define S 1000000ull
 
-static const fw_who_t console = {.console = true};
-static const fw_who_t me = {.from = 0xc0a80109, .interface = FW_WIFI, .since_us = 5 * S};
+static const net_who_t console = {.console = true};
+static const net_who_t me = {.from = 0xc0a80109, .interface = FW_WIFI, .since_us = 5 * S};
 
 static settings_network_t flash;           // what is saved
 static int saves;
@@ -100,7 +100,7 @@ TEST(one_at_a_time) {
 }
 
 TEST(who_may_keep) {
-    fw_who_t later = me;
+    net_who_t later = me;
     back_to_defaults();
     fw_set_t s = with("drop ssh");
     CHECK_EQ(CHANGE(&s, &me, 100 * S), FW_LIVE_TRIAL);
