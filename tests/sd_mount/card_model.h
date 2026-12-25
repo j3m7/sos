@@ -127,6 +127,7 @@ static struct {
     uint64_t busy_until_ns;             // DO low until then, deselected meanwhile or not
     bool reading;                       // a CMD18 goes on, until a CMD12 or a bad sector
     uint32_t rd_next;                   // its next sector
+    unsigned bad_reads;                 // sectors asked for that can't be read
     unsigned cmds, reads, writes;       // commands taken; CMD17s and CMD18s; CMD24s
 } sd = { .baud = 100000 };
 
@@ -189,6 +190,7 @@ static void send_sector(unsigned cmd, uint32_t sector, uint64_t slow_ns) {
         return;
     }
     sd.reading = false;
+    sd.bad_reads++;
     if (as == READ_ERROR_TOKEN) {
         sd.out_from_ns = now_ns + (uint64_t)cfg.error_ms * 1000000ull;
         out_byte(0xFF);

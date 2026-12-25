@@ -3716,6 +3716,9 @@ if (TARGET wolfcrypt_host)
         a_pass_of_reads_without_data_late_in_the_pass
         a_pass_on_a_card_busy_for_good
         the_first_bad_read_of_a_pass_has_all_its_tries
+        a_long_command_keeps_its_time
+        core_1_has_no_limit
+        a_long_command_on_a_card_that_stalls
         a_card_that_says_so_is_not_waited_for
         a_card_slow_to_say_so
         a_slow_card_is_not_cut

@@ -828,6 +828,49 @@ TEST(the_first_bad_read_of_a_pass_has_all_its_tries) {
     CHECK(!expired);
 }
 
+// A command that holds one pass and feeds the watchdog itself: a bad place, however often it is met,
+// doesn't cost the good ones their time.
+TEST(a_long_command_keeps_its_time) {
+    mounted_card();
+    cfg.read_as = READ_NO_TOKEN;
+    cfg.bad[cfg.n_bad++] = SB_SECTOR + 800;
+    for (int i = 0; i < 8; i++) {
+        CHECK(!sdcard_volume_read(SB_SECTOR + 800, 8, io));
+        CHECK(sdcard_volume_read(SB_SECTOR + 900, 8, io));
+        cfg.stop_busy_ms = 400;
+        CHECK(sdcard_volume_write(SB_SECTOR + 1000, 2, io));
+        CHECK(sdcard_volume_sync());
+        wdog_feed();
+    }
+    CHECK(!expired);
+}
+// Core 1 isn't under the watchdog: a card job's reads have all their tries, however many fail.
+TEST(core_1_has_no_limit) {
+    mounted_card();
+    cfg.read_as = READ_NO_TOKEN;
+    cfg.bad[cfg.n_bad++] = SB_SECTOR + 800;
+    host_core = 1;
+    for (int i = 0; i < 3; i++) {
+        t0_ns = now_ns;
+        CHECK(!sdcard_volume_read(SB_SECTOR + 800, 8, io));
+        CHECK(t_ms() > 5900);
+    }
+    host_core = 0;
+    wdog_feed();
+    CHECK(!sdcard_put_off());
+}
+// Nor does a card that stalls now and then, and works at the next try, use up a long command's time.
+TEST(a_long_command_on_a_card_that_stalls) {
+    mounted_card();
+    cfg.stall_every = 6;
+    cfg.stall_ms = 2500;
+    for (uint32_t i = 0; i < 80; i++) {
+        CHECK(sdcard_volume_read(SB_SECTOR + 800 + 8 * i, 8, io));
+        wdog_feed();
+    }
+    CHECK(!expired);
+}
+
 // A card that says that it can't read a sector isn't waited for.
 TEST(a_card_that_says_so_is_not_waited_for) {
     mounted_card();
@@ -950,6 +993,9 @@ int main(int argc, char **argv) {
     RUN(a_pass_of_reads_without_data_late_in_the_pass);
     RUN(a_pass_on_a_card_busy_for_good);
     RUN(the_first_bad_read_of_a_pass_has_all_its_tries);
+    RUN(a_long_command_keeps_its_time);
+    RUN(core_1_has_no_limit);
+    RUN(a_long_command_on_a_card_that_stalls);
     RUN(a_card_that_says_so_is_not_waited_for);
     RUN(a_card_slow_to_say_so);
     RUN(a_slow_card_is_not_cut);

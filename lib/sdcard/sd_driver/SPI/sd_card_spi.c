@@ -413,7 +413,7 @@ void sd_wait_raise(uint32_t ms) {
 void sd_wait_progress(void) { budget.since = millis(); }
 bool sd_wait_spent(void) { return budget.spent; }
 // The same for one turn of the caller's loop, when no budget is set: sd_wait_turn().
-static struct { uint32_t ms, left; } turn;
+static struct { uint32_t ms, failed, unfed; } turn;  // unfed: as last seen
 // What a card that works may take, by the SD specification (Physical Layer, "Read, Write and Erase
 // Timeout Conditions", the high capacity cards' fixed times): 100 ms to the first byte of a read,
 // 500 ms busy after a write (SDXC; 250 ms for SDHC). A wait after a failed one gets at least this.
@@ -423,17 +423,26 @@ static struct { uint32_t ms, left; } turn;
 #define SD_WAIT_KEPT_MS 1000u
 uint32_t sd_wait_unfed_hook(void) __attribute__((weak));
 
-void sd_wait_turn(uint32_t ms) { turn.ms = turn.left = ms; }
-uint32_t sd_wait_turn_failed(void) { return turn.ms - turn.left; }
+void sd_wait_turn(uint32_t ms) {
+    turn.ms = ms;
+    turn.failed = turn.unfed = 0;
+}
+// A turn may be long and feed the watchdog itself: what failed before a feed no longer counts.
 static uint32_t turn_unfed(void) {
-    return turn.ms && sd_wait_unfed_hook ? sd_wait_unfed_hook() : SD_WAIT_NO_LIMIT;
+    const uint32_t unfed = turn.ms && sd_wait_unfed_hook ? sd_wait_unfed_hook() : SD_WAIT_NO_LIMIT;
+    if (SD_WAIT_NO_LIMIT == unfed) return unfed;
+    if (unfed < turn.unfed) turn.failed = 0;
+    turn.unfed = unfed;
+    return unfed;
+}
+uint32_t sd_wait_turn_failed(void) {
+    return SD_WAIT_NO_LIMIT == turn_unfed() ? 0 : turn.failed;
 }
 static uint32_t turn_limit(uint32_t timeout, uint32_t least) {
     const uint32_t unfed = turn_unfed();
     if (SD_WAIT_NO_LIMIT == unfed) return timeout;
     uint32_t most = unfed < turn.ms ? turn.ms - unfed : 0;
-    if (turn.left < most) most = turn.left;
-    if (turn.left == turn.ms) {  // none has failed: a card that is only slow isn't given up
+    if (!turn.failed) {  // none has failed: a card that is only slow isn't given up
         if (most < least) most = least;
     } else if (most > SD_WAIT_KEPT_MS + least) {
         most -= SD_WAIT_KEPT_MS;
@@ -447,7 +456,7 @@ static uint32_t turn_limit(uint32_t timeout, uint32_t least) {
 static void wait_failed(uint32_t start) {
     const uint32_t waited = millis() - start;
     if (budget.ms) budget.left -= waited < budget.left ? waited : budget.left;
-    if (SD_WAIT_NO_LIMIT != turn_unfed()) turn.left -= waited < turn.left ? waited : turn.left;
+    if (SD_WAIT_NO_LIMIT != turn_unfed()) turn.failed += waited;
 }
 static void wait_done(uint32_t start, bool ok) {
     if (ok) return;

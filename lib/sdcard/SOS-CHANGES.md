@@ -200,8 +200,8 @@ mount, and for the start of a card for a card job or `sd format`; and 1 s for th
 Without a budget, `sd_wait_turn(ms)` limits the waits that fail in one turn of the caller's loop
 (SOS: a pass of the main loop, `CARD_PASS_MS`, 7 s, `sdcard_pass_begin()`). They are over when the
 watchdog was last fed `ms` ago (`sd_wait_unfed_hook()`, a weak function: without it, or on core 1
-under a card job, nothing is limited), and add up to `ms` at most. While none has failed in the turn
-each wait has its usual 2 s, so the first read that fails keeps its three tries. After one, the last
+under a card job, nothing is limited). A command that feeds it itself has the whole time again after
+each feed. While none has failed since then each wait has its usual 2 s, so the first read that fails keeps its three tries. After one, the last
 second is kept for waits as long as the SD specification lets a card that works take: 100 ms for a
 read's data (`SD_WAIT_DATA_MS`), 500 ms of busy after a write (`SD_WAIT_BUSY_MS`; SDXC's, SDHC has
 250 ms). So the card still serves the rest of the turn if it can. A turn in which no wait failed cuts

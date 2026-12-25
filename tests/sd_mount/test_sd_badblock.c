@@ -5,7 +5,8 @@
 // logfile_fat.c) over the real file layer, lwext4 and the SD driver whole, on the card model
 // (card_model.h). Each block that the log's passes read after a start is made unreadable in turn, and
 // the board is started on it twice: no pass goes the watchdog's time without a feed, however the card
-// fails, and the log files stop, or go on, with one line for it.
+// fails, and the log says at most once that its files stopped. Writes to the card always work here;
+// what follows a failed read in the same pass, and the rest of the main loop, has test_sd_mount.c.
 //
 // As in src/main.c, a pass begins with the feed and sd_wait_turn(). Stand-ins: sdcard.c between the
 // driver and the file system (it has test_sd_mount.c), and the clock.
@@ -181,12 +182,12 @@ static void every_block(read_as_t as, uint32_t error_ms) {
             wdog_feed();
             expired = false;
             longest_unfed_ns = 0;
-            unsigned reads = sd.reads;
+            unsigned bad_reads = sd.bad_reads;
             passes(10);
             by_driver = false;
             CHECK(!expired);
             CHECK(count_stopped() <= 1);
-            hit += sd.reads != reads;
+            hit += sd.bad_reads != bad_reads;
             trace("block %u, start %d: the longest pass %.0f ms\n", b, start,
                   ms_of(longest_unfed_ns));
             cfg.n_bad = 0;

@@ -1216,7 +1216,13 @@ static void ext4_background(void) {
             // second.
             uint32_t refused = fs_ext4_removal_refused();
             uint64_t wait = (uint64_t)EXT4_STEP_US << (refused < 9 ? refused : 9);
-            next_us = now + (wait < 5000000u ? wait : 5000000u);
+            if (wait > 5000000u)
+                wait = 5000000u;
+            // One that held the loop for long (a card that gives no answer) waits ten times that.
+            uint64_t end = time_us_64();
+            if (refused && end - now >= 1000000u)
+                wait = 10 * (end - now);
+            next_us = end + wait;
             loop_due(next_us);
         }
     }
@@ -1280,6 +1286,8 @@ static bool mount_in_time(shell_t *sh) {
     bool there = erase_stuck || (sdcard_detect_gpio() >= 0 && !detect_says_empty());
     last_mount_no_card = (open == CARD_NONE && !there) ||
                          (m == FS_MOUNT_FAILED && detect_says_empty());
+    if (last_mount_no_card)
+        memset(&reads_said, 0, sizeof(reads_said));     // the next one is told of from the start
     uint32_t ms = (uint32_t)((last_mount_us - t0) / 1000);
     if (m == FS_MOUNT_FAILED && detect_says_empty()) {
         // The switch already said so: no init was tried, so nothing failed (#451).
