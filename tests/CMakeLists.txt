@@ -137,9 +137,12 @@ if (PYTHON3_EXE)
     # (permissions.md §8, §14).
     add_test(NAME lint_fixed_creds COMMAND ${PYTHON3_EXE} ${SOS_ROOT}/tools/lint-fixed-creds.py ${SOS_ROOT})
     add_test(NAME lint_fixed_creds_check COMMAND ${SOS_ROOT}/tools/test/lint-fixed-creds-test.sh)
+    # tools/gen_charwidth.py: src/shell/charwidth_table.h is what it generates, compared when this
+    # python3 has the Unicode version the table was made from.
+    add_test(NAME charwidth_table COMMAND ${PYTHON3_EXE} ${SOS_ROOT}/tools/gen_charwidth.py --check)
 else()
     # Said, so a missing interpreter isn't a quietly shorter suite (CI fails on the warning, #551).
-    message(WARNING "python3 not found: the lint_messages, lint_console_only, lint_fs_headers, lint_sd_log and lint_fixed_creds tests are skipped")
+    message(WARNING "python3 not found: the lint_messages, lint_console_only, lint_fs_headers, lint_sd_log, lint_fixed_creds and charwidth_table tests are skipped")
 endif()
 
 # src/ssh/pico-sshd/ringbuffer.c: buffers for all SSH session I/O.
