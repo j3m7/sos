@@ -474,8 +474,8 @@ includes, no SOS warnings).
   over ext4.
 - **`extract.c`:** what an archive's entry becomes on the card, apart from the archive's format, for
   `tar x` and `unzip`. A file's data goes
-  to its `<name>.part`. Each file is renamed into place by `files_install_part()`
-  (`-f`: the old one moved aside first). The joined path is checked again with
+  to its `<name>.part`. Each file is renamed into place, over an
+  old one with `FS_RENAME_REPLACE` (`-f`). The joined path is checked again with
   `path_resolve()`, every create is tested by the layer, and the archive itself
   is never a target. The paths this run created are kept as sorted 64-bit hashes, so a file it
   made is replaced without `-f` (a name is its bytes: one differing only in case is another

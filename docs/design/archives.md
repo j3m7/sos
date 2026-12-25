@@ -377,8 +377,8 @@ continues.
   as a header name is. They are the longest names, and the likeliest place for a trick.
 - **`..` anywhere** in the name: refused (`<name>: unsafe path`). Also `.` components are
   dropped and empty components (`a//b`) joined.
-- **At most 64 directories** in the whole path, the target's included: a deeper entry is refused
-  (`<name>: more than 64 directories deep`), and the command fails at its end.
+- **At most 32 directories** in the whole path, the target's included: a deeper entry is refused
+  (`<name>: more than 32 directories deep`), and the command fails at its end.
 - **Never outside the target:** after joining, the path must stay under the target directory.
   With no links on FAT and `..` refused, that holds by construction; the check is still made
   (`path_resolve()` and a prefix compare).
@@ -413,7 +413,11 @@ continues.
 ### 6.4 Writing files
 
 - Each file is written to `<name>.part` and renamed at its end, so an interrupted extraction
-  leaves no half file under a real name.
+  leaves no half file under a real name. The end of a file is one change to the card a pass
+  (`extract_stage_t`): its mode, its name. A stop or a failure in between deletes the `.part`.
+- **With `-f`** the new file replaces the old one by one rename (`FS_RENAME_REPLACE`), so the name
+  has one or the other whenever the power goes. (Until 2026-12 the old one went aside to
+  `<name>.old` first, as `files_install_part()` does for the other commands.)
 - **No overwrite by default** (differs from Unix tar, which overwrites): an existing file is
   skipped (`<name>: exists`) unless `-f`. An existing directory is fine (merged). A file where a
   directory is needed, or the other way round: refused for that entry.

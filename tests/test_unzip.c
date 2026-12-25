@@ -800,12 +800,14 @@ TEST(a_stop_or_a_read_error_anywhere) {
 // A name with many directories above it: one of them a piece of work, and a stop between any two.
 TEST(deep_names_a_directory_at_a_time) {
     char name[96] = "";
-    for (int i = 0; i < 40; i++)
+    for (int i = 0; i < 30; i++)
         strcat(name, "d/");
     strcat(name, "f");
     zspec_t s[] = {{.name = name, .data = "deep"}, {.name = "after", .data = "after"}};
     make(s, 2);
     unsigned stops = 0;
+    char part[128];
+    snprintf(part, sizeof(part), "/out/%s.part", name);
     for (int k = 1;; k++) {
         setup();
         store();
@@ -816,10 +818,11 @@ TEST(deep_names_a_directory_at_a_time) {
         if (!strstr(out, "Ctrl-C"))
             break;
         CHECK(!has("/out/after.part"));
+        CHECK(!has(part));
         stops++;
     }
-    CHECK(stops > 40);
-    CHECK_HAS("2 files, 40 directories, 0 skipped: ");
+    CHECK(stops > 30);
+    CHECK_HAS("2 files, 30 directories, 0 skipped: ");
     char path[128];
     snprintf(path, sizeof(path), "/out/%s", name);
     CHECK(text(path, "deep"));
@@ -829,7 +832,7 @@ TEST(deep_names_a_directory_at_a_time) {
 // The rule of 'tar x' for a path too deep, in the listing as well.
 TEST(too_deep_is_skipped) {
     char name[140] = "";
-    for (int i = 0; i < 65; i++)
+    for (int i = 0; i < 33; i++)
         strcat(name, "d/");
     strcat(name, "f");
     zspec_t s[] = {{.name = name, .data = "deep"}, {.name = "after", .data = "after"}};
@@ -838,13 +841,13 @@ TEST(too_deep_is_skipped) {
     store();
     failed_calls = 0;
     run("unzip /a.zip -d /out");
-    CHECK_HAS("/f: more than 64 directories deep\n");
+    CHECK_HAS("/f: more than 32 directories deep\n");
     CHECK_EQ(failed_calls, 1);
     CHECK_HAS("1 files, 0 directories, 1 skipped: ");
     CHECK(text("/out/after", "after"));
     CHECK(!has("/out/d"));
     run("unzip -l /a.zip");
-    CHECK_HAS("/f  (more than 64 directories deep)\n");
+    CHECK_HAS("/f  (more than 32 directories deep)\n");
     CHECK(released());
 }
 
