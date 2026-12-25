@@ -10,6 +10,8 @@
 #include "py/compile.h"
 #include "py/gc.h"
 #include "py/mphal.h"
+#include "py/objlist.h"
+#include "py/reader.h"
 #include "py/runtime.h"
 #include "py/stackctrl.h"
 #include "shared/runtime/gchelper.h"
@@ -48,9 +50,9 @@
 #error "the scheduler, threads or tracing is on (micropython.md §5, §6)"
 #endif
 
-static const py_ops_t *run_ops;         // the running script's; NULL while none runs
-static bool run_interrupted;            // KeyboardInterrupt has been raised
-static bool run_reporting;              // printing an error nothing caught
+MICROPY_PORT_STATIC static const py_ops_t *run_ops;     // the running script's; NULL while none runs
+MICROPY_PORT_STATIC static bool run_interrupted;        // KeyboardInterrupt has been raised
+MICROPY_PORT_STATIC static bool run_reporting;              // printing an error nothing caught
 
 void py_hook(void) {
     if (!run_ops) {
@@ -86,6 +88,10 @@ void mp_hal_stdout_tx_strn_cooked(const char *s, size_t len) {
     mp_hal_stdout_tx_strn(s, len);      // the shell makes its own line ends
 }
 
+unsigned long py_seed(void) {
+    return run_ops ? run_ops->seed(run_ops->ctx) : 0;
+}
+
 // open() and io.open(): MicroPython's own tables name it. No files yet (micropython.md §7).
 static mp_obj_t py_open(size_t n, const mp_obj_t *args, mp_map_t *kw) {
     (void)n;
@@ -112,14 +118,15 @@ static py_result_t uncaught(mp_obj_t exc) {
     const mp_obj_type_t *type = mp_obj_get_type(exc);
     if (mp_obj_is_subclass_fast(type, &mp_type_SystemExit)) {
         mp_obj_t code = mp_obj_exception_get_value(exc);
-        if (code == mp_const_none || code == MP_OBJ_NEW_SMALL_INT(0)) {
+        if (code == mp_const_none || code == mp_const_false || (mp_obj_is_int(code) && !mp_obj_is_true(code))) {
             return PY_DONE;
         }
-        if (!mp_obj_is_small_int(code)) {           // sys.exit("why"), as Python has it
-            run_reporting = true;
-            mp_obj_print(code, PRINT_STR);
-            mp_print_str(&mp_plat_print, "\n");
+        run_reporting = true;                       // sys.exit("why"), as Python has it; a number is said too
+        if (mp_obj_is_int(code)) {
+            mp_print_str(&mp_plat_print, "exit status ");
         }
+        mp_obj_print(code, PRINT_STR);
+        mp_print_str(&mp_plat_print, "\n");
         return PY_FAILED;
     }
     bool stopped = mp_obj_is_subclass_fast(type, &mp_type_KeyboardInterrupt);
@@ -144,15 +151,64 @@ static MP_NOINLINE py_result_t report(mp_obj_t exc) {
                                                    &mp_type_KeyboardInterrupt) ? PY_STOPPED : PY_FAILED;
 }
 
+// The script's file, a piece at a time: the compiler never holds the whole text.
+typedef struct {
+    const unsigned char *at, *end;
+    bool over;
+} py_file_t;
+
+static mp_uint_t file_byte(void *data) {
+    py_file_t *f = data;
+    if (f->over) {
+        return MP_READER_EOF;
+    }
+    if (f->at == f->end) {
+        py_enter_hook();                // a long file: a stop gets through
+        size_t len;
+        const char *why = run_ops->read(run_ops->ctx, &f->at, &len);
+        if (why) {
+            mp_raise_msg_varg(&mp_type_OSError, MP_ERROR_TEXT("%s"), why);
+        }
+        f->end = f->at + len;
+        if (!len) {
+            f->over = true;
+            return MP_READER_EOF;
+        }
+    }
+    return *f->at++;
+}
+
+static void file_close(void *data) {
+    (void)data;
+}
+
+static mp_lexer_t *lexer(const py_script_t *s) {
+    qstr name = qstr_from_str(s->name);
+    if (s->code) {
+        return mp_lexer_new_from_str_len(name, s->code, s->code_len, 0);
+    }
+    py_file_t *f = m_new_obj(py_file_t);
+    *f = (py_file_t){NULL, NULL, false};
+    return mp_lexer_new(name, (mp_reader_t){f, file_byte, file_close});
+}
+
+static void set_argv(const py_script_t *s) {
+    mp_obj_list_append(mp_sys_argv, mp_obj_new_str_from_cstr(s->name));
+    for (size_t at = 0; at < s->args_len; at += strlen(s->args + at) + 1) {
+        mp_obj_list_append(mp_sys_argv, mp_obj_new_str_from_cstr(s->args + at));
+    }
+}
+
 //
 // Neither may be inlined into py_run(): the collector looks at the stack from py_run()'s frame
 // address down, and on ARM that is below py_run()'s own locals. Here it would miss the parse tree
 // and free it under the compiler.
-static MP_NOINLINE py_result_t run(const char *src, size_t len, const char *name) {
+static MP_NOINLINE py_result_t run(const py_script_t *script) {
     nlr_buf_t nlr;
     if (nlr_push(&nlr) == 0) {
         nlr_set_abort(&nlr);
-        mp_lexer_t *lex = mp_lexer_new_from_str_len(qstr_from_str(name), src, len, 0);
+        set_argv(script);
+        mp_lexer_t *lex = lexer(script);
         qstr source = lex->source_name;
         mp_parse_tree_t tree = mp_parse(lex, MP_PARSE_FILE_INPUT);
         mp_call_function_0(mp_compile(&tree, source, false));
@@ -164,8 +220,11 @@ static MP_NOINLINE py_result_t run(const char *src, size_t len, const char *name
     return nlr.ret_val ? report(MP_OBJ_FROM_PTR(nlr.ret_val)) : PY_STOPPED;
 }
 
-py_result_t py_run(const char *src, size_t len, const char *name, void *heap, size_t heap_len,
-                   size_t stack_limit, const py_ops_t *ops) {
+py_result_t py_run(const py_script_t *script, void *heap, size_t heap_len, size_t stack_limit,
+                   const py_ops_t *ops, size_t *used) {
+    if (used) {
+        *used = 0;
+    }
     if (heap_len < PY_HEAP_MIN) {
         return PY_NO_HEAP;
     }
@@ -177,8 +236,13 @@ py_result_t py_run(const char *src, size_t len, const char *name, void *heap, si
     gc_init(heap, (char *)heap + heap_len);
     mp_init();
     run_ops = ops;
-    py_result_t r = run(src, len, name);
+    py_result_t r = run(script);
     run_ops = NULL;
+    if (used) {
+        gc_info_t info;
+        gc_info(&info);
+        *used = info.used;
+    }
     mp_deinit();
     return r;
 }

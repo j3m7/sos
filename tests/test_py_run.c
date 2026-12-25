@@ -48,7 +48,36 @@ static py_stop_t poll(void *ctx) {
     return interrupt_at && polls >= interrupt_at ? PY_INTERRUPT : PY_GO;
 }
 
-static const py_ops_t ops = {write_text, poll, NULL};
+// The script as a file: `file` in pieces of file_piece bytes, failing at file_fails_at if that isn't 0.
+static const char *file;
+static size_t file_at, file_piece, file_fails_at;
+
+static const char *read_file(void *ctx, const unsigned char **data, size_t *len) {
+    (void)ctx;
+    static unsigned char piece[64];             // as the mailbox's payload: overwritten by the next one
+    if (file_fails_at && file_at >= file_fails_at) {
+        return "card error";
+    }
+    *len = strlen(file + file_at);
+    if (*len > file_piece) {
+        *len = file_piece;
+    }
+    memset(piece, '?', sizeof(piece));
+    memcpy(piece, file + file_at, *len);
+    file_at += *len;
+    *data = piece;
+    return NULL;
+}
+
+static uint32_t seed_value = 1;
+static uint32_t seed(void *ctx) {
+    (void)ctx;
+    return seed_value;
+}
+
+static const py_ops_t ops = {write_text, poll, read_file, seed, NULL};
+static const char *args;                        // sys.argv[1..]
+static size_t args_len, heap_used;
 
 typedef struct {
     const char *src;
@@ -59,7 +88,8 @@ typedef struct {
 
 static void *job(void *arg) {
     job_t *j = arg;
-    j->result = py_run(j->src, strlen(j->src), "t.py", j->heap, j->heap_len, STACK, &ops);
+    j->result = py_run(&(py_script_t){"t.py", j->src, j->src ? strlen(j->src) : 0, args, args_len},
+                       j->heap, j->heap_len, STACK, &ops, &heap_used);
     return NULL;
 }
 
@@ -107,10 +137,64 @@ TEST(scripts_run) {
            "print(json.loads('{\"a\": [1, null]}'), re.match('a(b+)', 'abbc').group(1),\n"
            "      binascii.hexlify(b'\\x01\\xff'), math.floor(2.5), struct.pack('<H', 258))",
            "{'a': [1, None]} bb b'01ff' 2 b'\\x02\\x01'\n");
+    PRINTS("import math\nprint(math.lgamma(1.0), round(math.lgamma(10.0), 6))", "0.0 12.801827\n");
     PRINTS("import sys\nprint(sys.platform, sys.implementation.name)", "sos micropython\n");
     // The version is the copy's, not SOS's repository's nor today's (py/makeversionhdr.py).
     PRINTS("import sys\nprint(sys.version.split('; ')[1])", "MicroPython v1.29.0 on 2026-08-24\n");
     PRINTS("", "");
+}
+
+static py_result_t run_file(const char *text, size_t piece, size_t fails_at) {
+    file = text;
+    file_at = 0;
+    file_piece = piece;
+    file_fails_at = fails_at;
+    return run(NULL);
+}
+
+TEST(a_file_comes_in_pieces) {
+    const char *text = "#!/sys/bin/python\nx = 'pieces'\nfor i in range(2):\n    print(x, i)";
+    for (size_t piece = 1; piece <= 64; piece += 7) {
+        CHECK_EQ(run_file(text, piece, 0), PY_DONE);
+        CHECK_STR(out, "pieces 0\npieces 1\n");
+    }
+    CHECK_EQ(run_file("", 8, 0), PY_DONE);
+    // A file that can't be read to its end doesn't run, though what came is a whole program.
+    CHECK_EQ(run_file("print('no')\nprint('more')\n", 12, 12), PY_FAILED);
+    CHECK_STR(out, "");
+    CHECK(strstr(err, "OSError: card error"));
+    // A stop gets through between two pieces.
+    file = text;
+    file_at = file_fails_at = 0;
+    file_piece = 1;
+    interrupt_at = 5;
+    CHECK_EQ(run_in(NULL, HEAP), PY_STOPPED);
+    CHECK(file_at < 10);
+}
+
+TEST(argv_and_the_heap_used) {
+    static const char words[] = "one\0two words\0";
+    args = words;
+    args_len = sizeof(words);                   // the last, empty one too
+    PRINTS("import sys\nprint(sys.argv)", "['t.py', 'one', 'two words', '']\n");
+    args_len = 0;
+    PRINTS("import sys\nprint(sys.argv)", "['t.py']\n");
+    CHECK(heap_used > 0 && heap_used < 100000);
+    PRINTS("x = bytearray(1000000)", "");
+    CHECK(heap_used >= 1000000 && heap_used < 1100000);
+}
+
+TEST(more_objects_than_the_collector_has_room_for) {
+    // Its stack has 256 entries: wide, and deep.
+    PRINTS("import gc\nx = [[i, [i]] for i in range(3000)]\ny = []\nfor i in range(3000): y = [y, i]\n"
+           "for i in range(3): gc.collect(); z = [bytearray(50) for i in range(500)]\n"
+           "print(sum(a[0] + a[1][0] for a in x) == 2999 * 3000)\nn = 0\nwhile y: y = y[0]; n += 1\nprint(n)", "True\n3000\n");
+}
+
+TEST(random_is_seeded_on_import) {
+    // (Its state outlives a run here; on the board it is cleared with core 1's statics.)
+    PRINTS("import random\nrandom.seed(5)\na = random.random()\nrandom.seed(5)\nprint(a == random.random())", "True\n");
+    PRINTS("import random\nrandom.seed()\nprint(0 <= random.random() < 1)", "True\n");
 }
 
 TEST(endings) {
@@ -120,8 +204,10 @@ TEST(endings) {
     FAILS("def f(:\n", "SyntaxError: ");
     PRINTS("import sys\nprint('a')\nsys.exit()\nprint('b')", "a\n");
     PRINTS("raise SystemExit(0)", "");
+    PRINTS("raise SystemExit(False)", "");
+    PRINTS("raise SystemExit((1 << 100) - (1 << 100))", "");
     CHECK_EQ(run("raise SystemExit(3)"), PY_FAILED);
-    CHECK_STR(err, "");
+    CHECK_STR(err, "exit status 3\n");
     CHECK_EQ(run("raise SystemExit('no such host')"), PY_FAILED);
     CHECK_STR(err, "no such host\n");
     // An exception whose own text raises, and one whose text loops until the abort.
@@ -166,7 +252,7 @@ TEST(a_stop_gets_through) {
 TEST(nothing_carries_over) {
     PRINTS("import json\nx = 1", "");
     FAILS("print(x)", "NameError: ");
-    PRINTS("import sys\nprint(len(sys.modules), sys.argv, sys.path)", "0 [] ['']\n");
+    PRINTS("import sys\nprint(len(sys.modules), sys.argv, sys.path)", "0 ['t.py'] ['']\n");
 }
 
 TEST(memory_runs_out) {
@@ -368,7 +454,8 @@ TEST(raw_memory_is_out_of_reach) {
     }
 }
 
-TEST_MAIN(RUN(scripts_run); RUN(endings); RUN(a_stop_gets_through); RUN(nothing_carries_over);
+TEST_MAIN(RUN(scripts_run); RUN(a_file_comes_in_pieces); RUN(argv_and_the_heap_used);
+          RUN(random_is_seeded_on_import); RUN(more_objects_than_the_collector_has_room_for); RUN(endings); RUN(a_stop_gets_through); RUN(nothing_carries_over);
           RUN(memory_runs_out); RUN(the_stack_runs_out); RUN(the_parse_tree_is_kept);
           RUN(nesting_is_an_error); RUN(sizes_that_do_not_fit); RUN(lengths_are_only_hints);
           RUN(containers_change_in_use); RUN(no_code_inside_a_conversion); RUN(classes_of_builtin_types);

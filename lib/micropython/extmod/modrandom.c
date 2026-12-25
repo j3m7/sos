@@ -46,8 +46,9 @@
 #if !MICROPY_ENABLE_DYNRUNTIME
 #if SEED_ON_IMPORT
 // If the state is seeded on import then keep these variables in the BSS.
-static uint32_t yasmarang_pad, yasmarang_n, yasmarang_d;
-static uint8_t yasmarang_dat;
+// Changed by SOS (SOS-CHANGES.md): in core 1's statics.
+MICROPY_PORT_STATIC static uint32_t yasmarang_pad, yasmarang_n, yasmarang_d;
+MICROPY_PORT_STATIC static uint8_t yasmarang_dat;
 #else
 // Without seed-on-import these variables must be initialised via the data section.
 static uint32_t yasmarang_pad = 0xeda4baba, yasmarang_n = 69, yasmarang_d = 233;
@@ -219,7 +220,8 @@ static MP_DEFINE_CONST_FUN_OBJ_2(mod_random_uniform_obj, mod_random_uniform);
 static mp_obj_t mod_random___init__(void) {
     // This module may be imported by more than one name so need to ensure
     // that it's only ever seeded once.
-    static bool seeded = false;
+    // Changed by SOS (SOS-CHANGES.md): in core 1's statics.
+    MICROPY_PORT_STATIC static bool seeded;
     if (!seeded) {
         seeded = true;
         mod_random_seed(0, NULL);

@@ -56,6 +56,9 @@ foreach(line IN LISTS lines)
         if (NOT line MATCHES "\\.o\\(" AND NOT line MATCHES "\\(\\.text")
             continue()                      # a comment, an empty line, or the SDK's own last line
         endif()
+        if (group STREQUAL "" AND line MATCHES "^\\*libm\\.a:")
+            continue()                      # kept out of RAM, not hot: after the groups
+        endif()
         if (line MATCHES "\\(\\.text\\.([A-Za-z0-9_]+) \\.text\\.([A-Za-z0-9_]+)\\.\\*\\)"
                 AND CMAKE_MATCH_1 STREQUAL CMAKE_MATCH_2)
             set(name ${CMAKE_MATCH_1})

@@ -20,6 +20,10 @@ SECTIONS
         *(.core1_statics.lua*)
         . = ALIGN(8);
         __core1_lua_end = .;
+        __core1_python_start = .;
+        *(.core1_statics.python*)
+        . = ALIGN(8);
+        __core1_python_end = .;
         . = ALIGN(32);
         __core1_statics_end = .;
     } > RAM

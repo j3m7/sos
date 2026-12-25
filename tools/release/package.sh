@@ -72,7 +72,7 @@ for want in LICENSE THIRD_PARTY.md licenses/pico-sdk.txt licenses/lwip.txt licen
             licenses/cyw43-driver.txt licenses/cyw43-driver-raspberry-pi.txt \
             licenses/wolfssl-gpl-3.0.txt licenses/wolfssl.txt licenses/wolfssh.txt \
             licenses/sd-card-library.txt licenses/lwext4.txt \
-            licenses/lwext4-gpl-2.0.txt licenses/zlib.txt licenses/lua.txt \
+            licenses/lwext4-gpl-2.0.txt licenses/micropython-mit.txt licenses/micropython-re1.5-bsd-3-clause.txt licenses/zlib.txt licenses/lua.txt \
             licenses/pico-sdk-printf-mit.txt licenses/pico-sdk-usb-descriptors-mit.txt \
             licenses/cmsis-apache-2.0.txt licenses/newlib.txt licenses/unicode.txt; do
     grep -qx "sos-$tag-licenses/$want" <<<"$listing" ||

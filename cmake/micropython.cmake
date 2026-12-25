@@ -1,5 +1,5 @@
 # MicroPython (lib/micropython, a copy: SOS-CHANGES.md there) with SOS's configuration
-# (src/python/mpconfigport.h), for the host tests, and for the firmware once it runs Python
+# (src/python/mpconfigport.h), for the host tests and for a firmware with SOS_FEATURE_PYTHON
 # (docs/design/micropython.md §4).
 #
 #   sos_add_micropython(<target>)      a static library: the interpreter and src/python/py_run.c
@@ -27,6 +27,11 @@ function(sos_add_micropython target)
     target_include_directories(${target} SYSTEM PRIVATE ${inc})     # no warnings from its headers
     # Given here, since the target's own have generator expressions the rules can't take.
     set(MICROPY_CPP_FLAGS -I${root}/src)
+    if (PICO_ON_DEVICE)                     # its few variables go into core 1's section (mpconfigport.h)
+        target_compile_definitions(${target} PRIVATE PICO_ON_DEVICE=1)
+        target_compile_options(${target} PRIVATE -ffunction-sections -fdata-sections -Os)
+        list(APPEND MICROPY_CPP_FLAGS -DPICO_ON_DEVICE=1)
+    endif()
     foreach(i ${inc})
         list(APPEND MICROPY_CPP_FLAGS -I${i})
     endforeach()

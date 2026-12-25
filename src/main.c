@@ -82,6 +82,7 @@
 #include "shell/pin_cmd.h"
 #include "shell/shell.h"
 #include "ssh/hostkey.h"
+#include "ssh/sshc_run.h"
 #include "ssh/sshd.h"
 #include "time/nts.h"
 #include "time/timesync.h"
@@ -564,6 +565,7 @@ int main(void) {
         chat_poll();                    // the message ring back to the heap once it's unused
         POLL_MARK("sshd");
         sshd_poll();
+        sshc_run_poll();                // an outgoing connection whose question nobody answers
 #if SOS_HAVE_HTTPD
         POLL_MARK("httpd");
         httpd_poll();                   // the web server: a chunk of a file at most

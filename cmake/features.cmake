@@ -41,7 +41,16 @@ sos_feature(NATIVE   "Native programs on core 1: native (Plus 2 W only)" OFF)
 if (SOS_FEATURE_NATIVE AND NOT PICO_BOARD STREQUAL "pimoroni_pico_plus2_w_rp2350")
     message(FATAL_ERROR "SOS_FEATURE_NATIVE=ON is for the Pico Plus 2 W only (docs/design/native.md §12)")
 endif()
-foreach(f MAIL HTTPD NATIVE)
+# Python scripts (docs/design/micropython.md): in no preset yet, for the same board, and beside Lua, whose
+# files hold what every script needs.
+sos_feature(PYTHON   "Python scripts on core 1: python (Plus 2 W only)" OFF)
+if (SOS_FEATURE_PYTHON AND NOT PICO_BOARD STREQUAL "pimoroni_pico_plus2_w_rp2350")
+    message(FATAL_ERROR "SOS_FEATURE_PYTHON=ON is for the Pico Plus 2 W only (docs/design/micropython.md §4)")
+endif()
+if (SOS_FEATURE_PYTHON AND NOT SOS_FEATURE_LUA)
+    message(FATAL_ERROR "SOS_FEATURE_PYTHON=ON needs SOS_FEATURE_LUA=ON (docs/design/micropython.md §4)")
+endif()
+foreach(f MAIL HTTPD NATIVE PYTHON)
     if (SOS_FEATURE_${f} AND NOT SOS_HAVE_FILES)
         message(FATAL_ERROR "SOS_FEATURE_${f}=ON needs a card, and SOS_CARRIER=${SOS_CARRIER} has "
             "none: configure with -DSOS_FEATURE_${f}=OFF (docs/design/build-targets.md §4)")
