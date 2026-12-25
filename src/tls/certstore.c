@@ -27,6 +27,7 @@
 #include "tls/certadd.h"
 #include "tls/certbundle.h"
 #include "tls/certcheck.h"
+#include "tls/certread.h"
 #include "tls/tls.h"
 #include "tls/trust.h"
 #include "tls/tls_roots.h"
@@ -255,7 +256,7 @@ static bool describe(shell_t *sh, unsigned n, const uint8_t *der, size_t len) {
     if (!dc)
         return false;
     wc_InitDecodedCert(dc, der, (word32)len, NULL);
-    bool ok = wc_ParseCert(dc, CERT_TYPE, NO_VERIFY, NULL) == 0;
+    bool ok = certread(dc) == 0;
     shell_printf(sh, "%2u. ", n);
     if (!ok) {
         shell_printf(sh, "(wolfSSL can't parse this certificate)\n");

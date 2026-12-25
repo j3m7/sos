@@ -14,6 +14,7 @@
 
 #include "core/heaptag.h"
 #include "time/timeconv.h"
+#include "tls/certread.h"
 
 // Copy n bytes of someone else's text as printable ASCII ('?' for anything else), cut to fit.
 static void copy_printable(char *out, size_t cap, const char *s, size_t n) {
@@ -63,17 +64,24 @@ static int64_t cert_date(const uint8_t *d, int n) {
     return certcheck_date(d, n, &t) ? t : 0;
 }
 
-// The CN in a name as wolfSSL writes it ("/C=US/O=Org/CN=Name"): the last "/CN=" component.
+// The CN in a name as wolfSSL writes it ("/C=US/O=Org/CN=Name"): the last "/CN=" component. Inside
+// a component a slash, plus or backslash has a backslash before it, which is left out here.
 static void name_cn(const char *name, char *out, size_t cap) {
     const char *cn = NULL;
-    for (const char *p = strstr(name, "/CN="); p; p = strstr(p + 1, "/CN="))
-        cn = p + 4;
-    if (!cn) {
-        out[0] = '\0';
-        return;
+    for (const char *p = name; *p; p++) {
+        if (*p == '\\' && p[1])
+            p++;
+        else if (!strncmp(p, "/CN=", 4))
+            cn = p + 4;
     }
-    const char *end = strchr(cn, '/');
-    copy_printable(out, cap, cn, end ? (size_t)(end - cn) : strlen(cn));
+    size_t n = 0;
+    for (; cn && *cn && *cn != '/' && n < cap - 1; cn++) {
+        if (*cn == '\\' && cn[1])
+            cn++;
+        copy_printable(out + n, 2, cn, 1);
+        n++;
+    }
+    out[n] = '\0';
 }
 
 static bool is_web_url(const uint8_t *u, word32 n) {
@@ -174,7 +182,7 @@ bool certcheck_info(const uint8_t *der, size_t len, certcheck_info_t *out, const
         return false;
     }
     wc_InitDecodedCert(dc, der, (word32)len, NULL);
-    bool ok = wc_ParseCert(dc, CERT_TYPE, NO_VERIFY, NULL) == 0;
+    bool ok = certread(dc) == 0;
     if (!ok) {
         *why = "wolfSSL can't parse the certificate";
     } else {
@@ -228,7 +236,7 @@ bool certcheck_link(const uint8_t *issuer, size_t issuer_len, const uint8_t *cer
     uint8_t subject_hash[sizeof(dc->subjectHash)];
     bool ok = false, cert_is_ca = false;
     wc_InitDecodedCert(dc, issuer, (word32)issuer_len, NULL);
-    if (wc_ParseCert(dc, CERT_TYPE, NO_VERIFY, NULL) != 0)
+    if (certread(dc) != 0)
         *why = "the issuer's certificate can't be parsed";
     else if (!dc->isCA)
         *why = "the issuer's certificate isn't a CA";
@@ -239,7 +247,7 @@ bool certcheck_link(const uint8_t *issuer, size_t issuer_len, const uint8_t *cer
     wc_FreeDecodedCert(dc);
     if (ok) {
         wc_InitDecodedCert(dc, cert, (word32)cert_len, NULL);
-        if (wc_ParseCert(dc, CERT_TYPE, NO_VERIFY, NULL) != 0) {
+        if (certread(dc) != 0) {
             *why = "the certificate can't be parsed";
             ok = false;
         } else if (memcmp(dc->issuerHash, subject_hash, sizeof(subject_hash))) {

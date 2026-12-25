@@ -13,6 +13,7 @@
 #include "core/heaptag.h"
 #include "core/log.h"
 #include "time/timesync.h"
+#include "tls/certread.h"
 #if SOS_HAVE_FILES
 #include "tls/certstore.h"
 #endif
@@ -47,7 +48,7 @@ static int ca_check(const uint8_t *der, size_t len) {
     if (!dc)
         return MEMORY_E;
     wc_InitDecodedCert(dc, der, (word32)len, NULL);
-    int r = wc_ParseCert(dc, CERT_TYPE, NO_VERIFY, NULL);
+    int r = certread(dc);
     if (r == 0 && (!dc->isCA || (dc->extKeyUsageSet && !(dc->extKeyUsage & KEYUSE_KEY_CERT_SIGN))))
         r = NOT_CA_ERROR;
     // wolfSSL's own ECC minimum for CAs compares the key's SubjectPublicKeyInfo length (91

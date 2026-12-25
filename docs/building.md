@@ -5,7 +5,7 @@
 - [Raspberry Pi Pico SDK](https://github.com/raspberrypi/pico-sdk) 2.3.1
 - `arm-none-eabi-gcc` toolchain, CMake (3.13+), Ninja
 - `picotool` for flashing, `openocd` (Raspberry Pi fork) for SWD debugging
-- [wolfSSL](https://github.com/wolfSSL/wolfssl) 5.9.4 and [wolfSSH](https://github.com/wolfSSL/wolfssh) 1.6.0
+- [wolfSSL](https://github.com/wolfSSL/wolfssl) 5.9.6 and [wolfSSH](https://github.com/wolfSSL/wolfssh) 1.6.0
   for cryptography, TLS and the SSH protocol
 - [no-OS-FatFS-SD-SDIO-SPI-RPi-Pico](https://github.com/carlk3/no-OS-FatFS-SD-SDIO-SPI-RPi-Pico)
   for the SD card driver, copied into `lib/sdcard` with SOS's changes
