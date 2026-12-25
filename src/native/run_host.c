@@ -179,7 +179,7 @@ static const char *prepare(const shell_t *sh, const fs_cred_t *cred, const core1
         }
     }
     uint32_t len = native_args(NULL, 0, argc, argv, envc, env);
-    core1_span_t arena = { (uint32_t)(uintptr_t)mem->arena, (uint32_t)(uintptr_t)mem->arena + mem->arena_len };
+    core1_span_t arena = { (uint32_t)(uintptr_t)mem->arena, (uint32_t)((uintptr_t)mem->arena + mem->arena_len) };
     why = len ? load_layout(&task->at, head, arch, size, arena, native_fix_size(), len)
               : "too many arguments (32 words, 4 KB)";
     if (!why) {
