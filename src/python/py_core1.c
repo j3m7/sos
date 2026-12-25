@@ -94,12 +94,13 @@ static const char *read_file(void *ctx, const char *path, uint32_t offset, const
 
 static const char *stat_file(void *ctx, const char *path, py_kind_t *kind) {
     (void)ctx;
-    script_stat_t st;
+    script_stat_t st = {0};
     const char *whole = script_path(path);
     script_result_t r = whole ? script_stat(whole, &st) : SCRIPT_NOT_FOUND;
-    if (r != SCRIPT_OK && r != SCRIPT_NOT_FOUND)
+    // A place the user may not look in has nothing for them; the search goes on. A card error ends it.
+    if (r != SCRIPT_OK && r != SCRIPT_NOT_FOUND && r != SCRIPT_REFUSED)
         return script_error();
-    *kind = r == SCRIPT_NOT_FOUND ? PY_IS_NOTHING : st.dir ? PY_IS_DIR : PY_IS_FILE;
+    *kind = r != SCRIPT_OK ? PY_IS_NOTHING : st.dir ? PY_IS_DIR : PY_IS_FILE;
     return NULL;
 }
 

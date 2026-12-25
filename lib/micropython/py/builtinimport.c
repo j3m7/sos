@@ -126,6 +126,9 @@ static mp_import_stat_t stat_top_level(qstr mod_name, vstr_t *dest) {
         vstr_reset(dest);
         size_t p_len;
         const char *p = mp_obj_str_get_data(path_items[i], &p_len);
+        if (memchr(p, 0, p_len)) {      // changed by SOS: the port would read another file's name
+            continue;
+        }
         if (p_len > 0) {
             // Add the path separator (unless the entry is "", i.e. cwd).
             vstr_add_strn(dest, p, p_len);

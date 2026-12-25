@@ -243,7 +243,14 @@ TEST(modules_are_found) {
     script_name = "/f.py";
     CHECK_EQ(run_file("import here", 9, 0), PY_DONE);
     script_name = "-e";
-    PRINTS("import wd, sys\nprint(wd.h, sys.path[0] == '')", "2 True\n");
+    PRINTS("import wd, sys\nprint(wd.h, sys.path[-1] == '')", "2 True\n");
+    FAILS("import sys\nsys.path = ['/a/one.py\\0']\nimport x", "ImportError: ");
+    // A stop gets through a long search.
+    interrupt_at = 50;
+    looks = 0;
+    CHECK_EQ(run_in("import sys\nsys.path = ['/x'] * 5000\nimport x", HEAP), PY_STOPPED);
+    CHECK(looks < 100);
+    interrupt_at = 0;
     script_name = "t.py";
     modules = NULL;
 }
@@ -328,7 +335,7 @@ TEST(a_stop_gets_through) {
 TEST(nothing_carries_over) {
     PRINTS("import json\nx = 1", "");
     FAILS("print(x)", "NameError: ");
-    PRINTS("import sys\nprint(len(sys.modules), sys.argv, sys.path)", "0 ['t.py'] ['', '/home/ann/lib', '/var/python/lib']\n");
+    PRINTS("import sys\nprint(len(sys.modules), sys.argv, sys.path)", "0 ['t.py'] ['/home/ann/lib', '/var/python/lib', '']\n");
 }
 
 TEST(memory_runs_out) {

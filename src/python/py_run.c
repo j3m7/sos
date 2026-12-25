@@ -205,6 +205,7 @@ mp_lexer_t *mp_lexer_new_from_file(qstr filename) {
 }
 
 mp_import_stat_t mp_import_stat(const char *path) {
+    py_enter_hook();                    // a long sys.path: a stop gets through
     py_kind_t kind;
     const char *why = run_ops->stat(run_ops->ctx, path, &kind);
     if (why) {
@@ -222,19 +223,22 @@ static mp_lexer_t *lexer(const py_script_t *s) {
     return file_lexer(name, NULL);
 }
 
-// Where `import` looks, in this order: the script's directory (for code, the working directory), the
-// user's lib, everybody's.
+// Where `import` looks, in this order: the script's directory, the user's lib, everybody's. For code the
+// working directory, and last, as Lua has it: others may write there, and must not shadow a library's module.
 static void set_path(const py_script_t *s) {
     mp_sys_path = mp_obj_new_list(0, NULL);
     const char *slash = s->code ? NULL : strrchr(s->name, '/');
-    if (s->code || slash) {
-        size_t n = slash ? (size_t)(slash - s->name) : 0;
-        mp_obj_list_append(mp_sys_path, slash && !n ? mp_obj_new_str("/", 1) : mp_obj_new_str(s->name, n));
+    if (!s->code) {
+        size_t n = !slash ? 0 : slash == s->name ? 1 : (size_t)(slash - s->name);
+        mp_obj_list_append(mp_sys_path, mp_obj_new_str(s->name, n));
     }
     for (size_t i = 0; i < sizeof(s->lib) / sizeof(s->lib[0]); i++) {
         if (s->lib[i]) {
             mp_obj_list_append(mp_sys_path, mp_obj_new_str_from_cstr(s->lib[i]));
         }
+    }
+    if (s->code) {
+        mp_obj_list_append(mp_sys_path, MP_OBJ_NEW_QSTR(MP_QSTR_));
     }
 }
 

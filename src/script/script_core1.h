@@ -30,6 +30,7 @@ typedef enum {
     SCRIPT_OK,
     SCRIPT_FAILED,                  // script_error() says why
     SCRIPT_NOT_FOUND,               // ... no such file
+    SCRIPT_REFUSED,                 // script_stat(): ... the user may not look there
     SCRIPT_REMOVED,                 // a rename: ... and the file that was at the target is gone
     // Those below have no text of core 0's: the language has its own.
     SCRIPT_SAME,                    // a copy onto itself

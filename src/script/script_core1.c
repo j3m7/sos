@@ -45,6 +45,7 @@ static script_result_t request(script_req_type_t type) {
     if (script_ans.result >= 0)
         return SCRIPT_OK;
     return script_ans.result == SCRIPT_REQ_NOT_FOUND ? SCRIPT_NOT_FOUND
+           : script_ans.result == SCRIPT_REQ_REFUSED ? SCRIPT_REFUSED
            : script_ans.result == SCRIPT_REQ_RENAME_REMOVED ? SCRIPT_REMOVED : SCRIPT_FAILED;
 }
 

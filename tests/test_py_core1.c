@@ -77,6 +77,12 @@ static const char *module_text;
 const char *script_path(const char *p) { return strlen(p) < 200 ? p : NULL; }
 
 script_result_t script_stat(const char *path, script_stat_t *st) {
+    if (!strncmp(path, "/home/bob/", 10))
+        return SCRIPT_REFUSED;
+    if (!strncmp(path, "/broken/", 8)) {
+        file_error = "card error";
+        return SCRIPT_FAILED;
+    }
     *st = (script_stat_t){.dir = !strcmp(path, "/home/ann/lib")};
     return st->dir || (module_text && !strcmp(path, "/home/ann/lib/m.py")) ? SCRIPT_OK : SCRIPT_NOT_FOUND;
 }
@@ -192,6 +198,15 @@ static void no_home_no_lib(void) {
     CHECK_STR(out, "['/home/ann', '/var/python/lib']\n");
 }
 
+// A place that is somebody else's is passed over; a card error isn't.
+static void places_that_cant_be_looked_in(void) {
+    module_text = "v = 'mine'\n";
+    run("import sys\nsys.path = ['/home/bob/lib', '/home/ann/lib']\nimport m\nprint(m.v)\n"
+        "del sys.modules['m']\nsys.path[0] = '/broken'\nimport m", HEAP);
+    CHECK_STR(out, "mine\n");
+    CHECK(!end_ok && strstr(error, "OSError: /broken/m: card error"));
+}
+
 static void a_path_too_long(void) {
     run("import sys\nsys.path = ['/' + 'x' * 210]\nimport m", HEAP);
     CHECK(!end_ok && strstr(error, "no module named 'm'"));
@@ -251,6 +266,7 @@ CHILD(a_file_that_changes)
 CHILD(a_module_of_the_users)
 CHILD(no_home_no_lib)
 CHILD(a_path_too_long)
+CHILD(places_that_cant_be_looked_in)
 CHILD(an_error)
 CHILD(a_long_traceback)
 CHILD(one_long_line)
@@ -261,4 +277,4 @@ CHILD(a_stop_that_is_caught)
 TEST_MAIN(RUN(a_good_script_); RUN(a_file_with_words_); RUN(a_file_that_changes_); RUN(an_error_);
           RUN(a_long_traceback_); RUN(one_long_line_); RUN(too_little_memory_); RUN(a_stop_runs_finally_);
           RUN(a_stop_that_is_caught_); RUN(a_module_of_the_users_); RUN(no_home_no_lib_);
-          RUN(a_path_too_long_);)
+          RUN(a_path_too_long_); RUN(places_that_cant_be_looked_in_);)

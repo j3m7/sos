@@ -344,7 +344,8 @@ the last row it is SOS's code to write, over the shared services:
   asks nothing of the card.
   *Built 2026-12-24*, packages included. Each place costs the card up to two looks per module (a directory
   of the name, then the file). A module is read as the script is, a piece at a time, and one that changes
-  meanwhile is an error. For `-e` the first place is the working directory.
+  meanwhile is an error. A place the user may not look in is passed over. For `-e`
+  the working directory comes last, as in Lua: others may write there.
 
 **`import sos`** is for what Python has no usual way for, with Lua's names and results, so
 docs/lua.md's descriptions hold for both:

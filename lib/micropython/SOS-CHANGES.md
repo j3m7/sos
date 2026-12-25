@@ -141,6 +141,9 @@ uses. Keep it as long as a script runs under the MPU.
 extensible, so that a port's user can replace them. In SOS a file of that name in a script's directory or a
 library's isn't found, as Lua's `require` has it. Keep it.
 
+The same file passes over a `sys.path` entry with a NUL in it: a port gets the path as a C string, so what
+comes before the NUL would be run whatever its name.
+
 ### `math.lgamma()` calls `lgamma_r()`
 
 `py/modmath.c`. C's `lgamma()` also stores the sign in a variable of the library's (newlib's
