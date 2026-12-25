@@ -725,6 +725,7 @@ TEST(the_repair_makes_a_missing_gate_and_keeps_one_root_changed) {
     CHECK(strstr(said, "owners: /sys/bin/lua was missing: made, root's, 0755\n") != NULL);
     CHECK_EQ(fs_remove(&FS_SYSTEM, GATE), FS_OK);
     CHECK_EQ(fs_remove(&FS_SYSTEM, "/sys/bin/native"), FS_OK);
+    CHECK_EQ(fs_remove(&FS_SYSTEM, "/sys/bin/python"), FS_OK);
     CHECK_EQ(fs_remove(&FS_SYSTEM, "/sys/bin"), FS_OK);
     said[0] = '\0';
     CHECK_EQ(mount(), FS_OWNERS_OURS);
@@ -826,6 +827,7 @@ TEST(a_gate_that_is_missing_or_cant_be_read) {
     CHECK_EQ(why, FS_NOENT);
     CHECK(!may_start(&FS_USER) && may_start(&FS_ROOT));
     CHECK_EQ(fs_remove(&FS_SYSTEM, "/sys/bin/native"), FS_OK);
+    CHECK_EQ(fs_remove(&FS_SYSTEM, "/sys/bin/python"), FS_OK);
     CHECK_EQ(fs_remove(&FS_SYSTEM, "/sys/bin"), FS_OK);
     CHECK(!stage_gate_allows(&ALICE, g, &why));
     CHECK(why == FS_NOPATH || why == FS_NOENT);
@@ -919,6 +921,7 @@ TEST(adopt_resets_the_gates) {
     former_card();
     CHECK_EQ(fs_remove(&FS_SYSTEM, GATE), FS_OK);
     CHECK_EQ(fs_remove(&FS_SYSTEM, "/sys/bin/native"), FS_OK);
+    CHECK_EQ(fs_remove(&FS_SYSTEM, "/sys/bin/python"), FS_OK);
     CHECK_EQ(fs_remove(&FS_SYSTEM, "/sys/bin"), FS_OK);
     CHECK_EQ(mount(), FS_OWNERS_OTHER);
     CHECK_EQ(owners_adopt(&FS_ROOT, OURS, users, NUSERS, cron_off, say, NULL, &rep),
