@@ -24,6 +24,7 @@ size_t script_http_pack(uint8_t *out, size_t cap, const http_opts_t *o) {
         .timeout_ms = o->timeout_ms,
         .max_redirects = o->max_redirects,
         .has_type = o->content_type != NULL,
+        .gzip = o->gzip,
     };
     size_t at = sizeof(h);
     if (cap < at || o->body_len > UINT32_MAX)
@@ -74,6 +75,7 @@ bool script_http_unpack(script_http_ask_t *ask, size_t len, http_opts_t *o) {
         .body_len = h.body_len,
         .timeout_ms = h.timeout_ms,
         .max_redirects = h.max_redirects,
+        .gzip = h.gzip != 0,
     };
     return true;
 }

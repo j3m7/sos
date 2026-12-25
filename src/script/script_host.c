@@ -41,6 +41,12 @@
 #include "fs/fs.h"
 #include "script/script_held.h"
 #endif
+#if SOS_HAVE_FILES && SOS_HAVE_PYTHON
+#include "script/script_files.h"
+#define SCRIPT_FILES 1                  // files a script keeps open
+#else
+#define SCRIPT_FILES 0
+#endif
 #if SOS_HAVE_FILES && SOS_HAVE_MAIL
 #include "script/script_mail.h"
 #define SCRIPT_MAIL 1                   // sos.mail
@@ -178,9 +184,16 @@ static uint32_t done_gen;
 static script_bg_state_t done_state;
 
 // Where the script is: CORE1_IDLE while core 1 holds no script of ours; else the runner's state
-// (core/core1.h), from its start until finish() ends it.
+// (core/core1.h), from its start until finish() ends it. While files it left open are being closed it
+// still runs, as far as anybody else is concerned.
 static int job_state(void) {
-    return lang && core1_kind() == lang->kind ? core1_task.state : CORE1_IDLE;
+    if (!lang || core1_kind() != lang->kind)
+        return CORE1_IDLE;
+#if SCRIPT_FILES
+    if (core1_task.state == CORE1_DONE && script_files_left())
+        return CORE1_RUNNING;
+#endif
+    return core1_task.state;
 }
 
 // The script's shell jobs carry its number (job_gen) as their argument. `core1 stop` can free the
@@ -237,7 +250,7 @@ static void mail_drop(void);
 // Is a request waiting? Its fields are core 0's own from the first look on (script_bridge.h).
 static bool req_take(void) {
     uint32_t seq = script_req.seq;
-    if (seq == script_ans.seq || job_state() == CORE1_DONE)
+    if (seq == script_ans.seq || core1_task.state == CORE1_DONE)
         return false;                   // (a script that is over waits for no answer)
     if (seq == taken)
         return true;                    // taken up in an earlier pass
@@ -248,7 +261,7 @@ static bool req_take(void) {
     script_ans.offset = script_req.offset;
     script_ans.place = script_req.place;
     script_ans.arg = script_req.arg;
-    script_ans.mark = script_req.mark;
+    script_ans.mark = script_req.mark;     // or the call, which is smaller
     script_ans.run = script_req.run;
     script_ans.len = script_req.len;
     taken = seq;
@@ -641,6 +654,56 @@ static void cred_drop(void) {
 }
 static void held_idle(void) { script_held_idle(&held, time_us_64()); }
 
+#if SCRIPT_FILES
+_Static_assert(SCRIPT_REQ_DATA == SOS_IO_MAX && sizeof(script_call_t) <= sizeof(script_file_mark_t),
+               "a call's data is a request's, and req_take() copies all of it");
+
+// LR_FILES. What the script was reading has been let go of (held_before()), so a file of its own isn't
+// in the way. False: not finished.
+static bool serve_call(void) {
+    openfiles_req_t q = { .number = script_ans.call.number, .len = script_ans.len };
+    memcpy(q.arg, script_ans.call.arg, sizeof(q.arg));
+    // As req_may_write(): nothing is changed once nobody is there. The script is being stopped.
+    if (!script_alive()) {
+        req_error("interrupted");
+        return true;
+    }
+    openfiles_ans_t a;
+    const char *why;
+    if (!script_files_serve(script_cred, &q, script_job.data, &a, &why))
+        return false;
+    script_ans.len = a.len;
+    if (a.value < 0) {
+        req_error(why);
+        script_ans.arg = (uint32_t)-a.value;
+    } else {
+        script_ans.result = a.value;
+    }
+    return true;
+}
+
+// Core 1 is done: what the script left open is closed, one a pass, before anybody hears of the end. A
+// close that fails is the script's failure.
+static void files_end(void) {
+    if (!lang || core1_kind() != lang->kind || core1_task.state != CORE1_DONE || !script_files_left())
+        return;
+    const char *why;
+    if (script_files_close_one(&why))
+        loop_due_now();
+    if (why && script_left.ok) {
+        script_left.ok = false;
+        snprintf(script_left.error, sizeof(script_left.error), "a file it left open: %s", why);
+    }
+}
+#else
+static bool serve_call(void) {
+    req_error("unknown request");
+    return true;
+}
+
+static void files_end(void) {}
+#endif
+
 // A request about the card's files: answered, and true; false if it isn't one.
 static bool serve_file(bool kept_for_remove) {
     switch (script_ans.type) {
@@ -677,6 +740,11 @@ static bool held_before(void) { return false; }
 static void held_drop(void) {}
 static void cred_drop(void) {}
 static void held_idle(void) {}
+static void files_end(void) {}
+static bool serve_call(void) {
+    req_error(SCRIPT_NO_CARD);
+    return true;
+}
 
 static bool serve_file(bool kept_for_remove) {
     (void)kept_for_remove;
@@ -892,6 +960,7 @@ static void http_stats(void) {
         .redirects = http_redirects(http),
         .headers_ms = http_headers_ms(http),
         .elapsed_ms = http_elapsed_ms(http),
+        .decoded = http_decoded(http),
     };
     const tls_stats_t *ts = http_tls_stats(http);
     if (ts) {                                   // always, for https:// (the only scheme)
@@ -1081,6 +1150,13 @@ static void serve(bool main_loop) {
             return;
         }
 #endif
+    } else if (script_ans.type == LR_FILES) {
+        script_ans.result = 0;
+        script_ans.error[0] = '\0';
+        if (!serve_call()) {                    // a write behind a gap: some of it a pass
+            loop_due_now();
+            return;
+        }
     } else {
         script_ans.result = 0;
         script_ans.error[0] = '\0';
@@ -1341,6 +1417,7 @@ void script_host_poll(bool main_loop) {
     autorun_check();                            // the card's autorun.lua (Lua's)
     loop_due(autorun_due());
 #endif
+    files_end();
     held_idle();                                // not left locked while the script waits
 #if SOS_HAVE_FILES
     if (held.open)
