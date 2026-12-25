@@ -139,7 +139,9 @@ the card with and without `gzip = true` (the script is `gz2.lua`, outside the re
   gains; a request that keeps the answer in memory (`sos.http.get`), where nothing is written;
   more than one run of the smaller page.
 - What compression does give today: about 80% fewer bytes over Wi-Fi, and answers from
-  servers that compress whatever the request says can be read by a caller that asks.
+  servers that compress whatever the request says can be read by a caller that asks, when
+  the memory for a decoder is free (without it the request says `identity`, and such a
+  server's bytes come as they are).
 
 The next step for the time a page takes is therefore most likely the download's write path
 (the file kept open across pieces, larger writes), not this decoder. It is not started; the
