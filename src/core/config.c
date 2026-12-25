@@ -506,6 +506,24 @@ const char *config_check_country(const char *country) {
     return NULL;
 }
 
+unsigned config_wifi_retries(const sos_config_t *cfg) {
+    return cfg->wifi_retries ? cfg->wifi_retries : CONFIG_WIFI_RETRIES_DEFAULT;
+}
+
+bool config_parse_wifi_retries(const char *s, uint8_t *out) {
+    if (!strcmp(s, "default")) {
+        *out = 0;
+        return true;
+    }
+    unsigned n = 0, digits = 0;
+    for (; *s >= '0' && *s <= '9' && digits < 3; s++, digits++)
+        n = n * 10 + (unsigned)(*s - '0');
+    if (*s || !digits || n < CONFIG_WIFI_RETRIES_MIN || n > CONFIG_WIFI_RETRIES_MAX)
+        return false;
+    *out = (uint8_t)n;
+    return true;
+}
+
 bool config_parse_ipv4(const char *s, uint8_t out[4]) {
     for (int i = 0; i < 4; i++) {
         if (*s < '0' || *s > '9')
