@@ -2022,25 +2022,27 @@ TEST(other_files_are_left_alone) {
 #define IDX_NEW "/var/mail/_state/work/INBOX.idx.new"
 
 // The summary `mail list` makes of record r's file: its first 16 KB through the scan.
-// A record's file: under the name its flags give or, when a sync was cut between a rename and
-// the state's save, under other flags (as mail_rec_file() finds it). False if there is none.
-static bool rec_path(const mail_rec_t *r, char *p, size_t room) {
-    char name[MAIL_FILE_NAME_MAX + 1];
+// A record's file read: under the name its flags give or, when a sync was cut between a rename
+// and the state's save, under other flags (as mail_rec_file() finds it). The record's own name
+// is read at once; the others are looked for only when it isn't there. False if there is none.
+static bool rec_read(const mail_rec_t *r, char *buf, size_t room, size_t *got) {
+    char name[MAIL_FILE_NAME_MAX + 1], p[160];
     unsigned own = mail_rec_name_flags(r);
     for (unsigned k = 0; k <= 32; k++) {
+        if (k && k - 1 == own)
+            continue;
         mail_maildir_name(r->uid, loaded.uidvalidity, k ? k - 1 : own, name, sizeof(name));
-        snprintf(p, room, "%s/cur/%s", maildir, name);
-        if (exists(p))
+        snprintf(p, sizeof(p), "%s/cur/%s", maildir, name);
+        if ((k == 0 || exists(p)) && card_read(p, buf, room, got))
             return true;
     }
     return false;
 }
 
 static bool summary_of_file(const mail_rec_t *r, mail_summary_t *out) {
-    char p[160];
     static char buf[MAIL_HDR_WINDOW];
     size_t got = 0;
-    if (!rec_path(r, p, sizeof(p)) || !card_read(p, buf, sizeof(buf), &got))
+    if (!rec_read(r, buf, sizeof(buf), &got))
         return false;
     mail_hdr_scan_t s;
     mail_hdr_scan_init(&s);
@@ -2058,9 +2060,8 @@ static bool skip_damaged;
 
 static bool file_is_message(const mail_rec_t *m) {
     static char buf[FAKE_IMAP_TEXT_MAX + 1];
-    char p[160];
     size_t got = 0;
-    if (!rec_path(m, p, sizeof(p)) || !card_read(p, buf, sizeof(buf) - 1, &got))
+    if (!rec_read(m, buf, sizeof(buf) - 1, &got))
         return false;
     for (unsigned i = 0; i < srv.n; i++)
         if (srv.msgs[i].uid == m->uid)
@@ -2462,27 +2463,46 @@ static void ix_setup_plain(void) {
 // Each of those messages has its one file: under the flags it was stored with (none) or under
 // the server's now, which the sync under test renames it to (a rename leaves one or the other,
 // never both and never neither), and a file that is renamed is whole. `exact`: under the
-// server's, as a complete sync leaves it.
+// server's, as a complete sync leaves it. One walk of cur/ for the names (no look-up for each),
+// and the renamed files read back.
 static bool ix_old_files(bool exact) {
     static char buf[FAKE_IMAP_TEXT_MAX + 1];
-    for (uint32_t u = 1; u <= ix_before; u++) {
-        unsigned want = srv.msgs[u - 1].flags & 0x1f, n = 0, at = 0;
-        if (!want) {                        // not renamed: there; the sweep reads it elsewhere
-            if (srv.msgs[u - 1].uid != u || !on_card(u, 0))
-                return false;
+    static fs_stat_t st;
+    enum { MOST = 32 };
+    unsigned files[MOST + 1] = {0};
+    bool renamed[MOST + 1] = {false};
+    char name[MAIL_FILE_NAME_MAX + 1], p[160];
+    fs_dir_t d;
+    if (ix_before == 0)
+        return true;
+    if (ix_before > MOST)
+        return false;
+    snprintf(p, sizeof(p), "%s/cur", maildir);
+    if (fs_opendir(&d, &FS_SYSTEM, p) != FS_OK)
+        return false;
+    while (fs_readdir_name(&d, &st) == FS_OK && st.name[0]) {
+        uint32_t uid, uv;
+        if (!mail_maildir_parse(st.name, &uid, &uv) || uid > ix_before)
             continue;
-        }
-        for (unsigned f = 0; f <= want; f += want)  // the two names it can have
-            if (on_card(u, f)) {
-                n++;
-                at = f;
-            }
-        char name[MAIL_FILE_NAME_MAX + 1], p[160];
+        unsigned want = srv.msgs[uid - 1].flags & 0x1f;
+        files[uid]++;
+        mail_maildir_name(uid, uv, want, name, sizeof(name));
+        renamed[uid] = !strcmp(st.name, name);
+        mail_maildir_name(uid, uv, 0, name, sizeof(name));
+        if (uv != srv.uidvalidity || (!renamed[uid] && strcmp(st.name, name) != 0))
+            files[uid] = MOST;                          // under flags it never had
+    }
+    fs_closedir(&d);
+    for (uint32_t u = 1; u <= ix_before; u++) {
+        unsigned want = srv.msgs[u - 1].flags & 0x1f;
+        if (srv.msgs[u - 1].uid != u || files[u] != 1 || (exact && !renamed[u]))
+            return false;
+        if (!want)
+            continue;                                   // not renamed: the sweep reads it elsewhere
         size_t got = 0;
-        mail_maildir_name(u, srv.uidvalidity, at, name, sizeof(name));
+        mail_maildir_name(u, srv.uidvalidity, renamed[u] ? want : 0, name, sizeof(name));
         snprintf(p, sizeof(p), "%s/cur/%s", maildir, name);
-        if (srv.msgs[u - 1].uid != u || n != 1 || (at && at != want) || (exact && at != want) ||
-            !card_read(p, buf, sizeof(buf) - 1, &got) || got != strlen(srv.msgs[u - 1].text) ||
+        if (!card_read(p, buf, sizeof(buf) - 1, &got) || got != strlen(srv.msgs[u - 1].text) ||
             memcmp(buf, srv.msgs[u - 1].text, got) != 0)
             return false;
     }
