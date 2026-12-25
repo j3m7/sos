@@ -158,6 +158,7 @@ const core1_kind_t py_kind = {
     .detail = detail,
     .beat = "steps",
     .boxed = true,
+    .user = true,
     .patience_s = 10,                   // as Lua's
     .cut = script_host_cut,
     .show = script_host_show,

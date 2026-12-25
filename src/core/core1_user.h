@@ -50,6 +50,11 @@ bool core1_user_plan(core1_regions_t *t, const core1_user_mem_t *m);
 
 #define CORE1_STACK_PRIV 4096u
 
+// The task's calls: the number in r12, as a native program's (native/abi.h), then `svc #0`. The
+// interpreter and the runner are one image, so the numbers are nobody's to keep. END: the entry's
+// return. NOW: the clock, in r0 and r1. SLEEP: until the time in r0 and r1, or less (core1_sleep()).
+enum { CORE1_USER_CALL_END = 1, CORE1_USER_CALL_NOW, CORE1_USER_CALL_SLEEP };
+
 // How a task's run without privilege ended, when it wasn't by its entry's return or a fault.
 typedef enum {
     CORE1_USER_FINE,
@@ -62,6 +67,7 @@ typedef struct {
     uint32_t calls;                     // the task's supervisor calls
     uint32_t clear_us;                  // clearing its arena before the start
     uint32_t stack_priv;                // the deepest use of the privileged part of the stack
+    uint32_t status;                    // r0 at its end: a test program's (native/box_user.c)
 } core1_user_stats_t;
 
 // Core 0. The switch, on at boot; a task takes it as it is at its start.
@@ -69,6 +75,8 @@ void core1_user_set(bool on);
 bool core1_user_on(void);
 // The last task's that ran so.
 const core1_user_stats_t *core1_user_stats(void);
+// Where core 1's stack starts, for a test that aims at it (core/core1.c); 0: none is taken.
+uint32_t core1_user_stack_low(void);
 // The task has stopped at something it may not do and waits to be collected; which.
 core1_user_end_t core1_user_ended(void);
 const char *core1_user_end_text(core1_user_end_t e);

@@ -1,0 +1,155 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Julio Martinez
+//
+// src/core/core1_user_plan.c: the MPU table of a task that runs without privilege. Checked by asking,
+// address by address, what the table lets such a task do.
+
+#include "core/core1_user.h"
+#include "test.h"
+
+// The region an address is in, or -1: none, which faults for code without privilege.
+static int region_of(const core1_regions_t *t, uint32_t a) {
+    int in = -1;
+    for (unsigned i = 0; i < t->n; i++) {
+        uint32_t base = core1_region_rbar(t, i) & ~31u, last = core1_region_rlar(t, i) | 31u;
+        if (a >= base && a <= last) {
+            CHECK_EQ(in, -1);
+            in = (int)i;
+        }
+    }
+    return in;
+}
+
+enum { NOTHING, READ = 1, WRITE = 2, RUN = 4 };
+
+// What code without privilege may do at `a` (Armv8-M: RBAR bit 0 no execute, bit 1 unprivileged too,
+// bit 2 read-only).
+static unsigned may(const core1_regions_t *t, uint32_t a) {
+    int i = region_of(t, a);
+    if (i < 0)
+        return NOTHING;
+    uint32_t rbar = core1_region_rbar(t, (unsigned)i);
+    if (!(rbar & 2u))
+        return NOTHING;
+    return READ | (rbar & 4u ? 0 : WRITE) | (rbar & 1u ? 0 : RUN);
+}
+
+// As a Plus 2 W image has them: the image in flash, the reads at the start of .data, .core1_priv
+// just before the statics, the stack with its privileged part above, the block, the arena in PSRAM.
+static core1_user_mem_t mem(void) {
+    return (core1_user_mem_t){
+        .image = {0x10000000, 0x1025c0e0},
+        .reads = {0x20000120, 0x20002780},
+        .statics = {0x2002a620, 0x2002b2a0},
+        .stack = {0x20040000, 0x20048000},
+        .block = {0x20050000, 0x20052400},
+        .arena = {0x11600000, 0x11800000},
+        .priv = {0x2002a600, 0x2002a620},
+        .stack_priv = {0x20048000, 0x20049000},
+    };
+}
+
+static bool in(core1_span_t s, uint32_t a) {
+    return a >= s.start && a < s.end;
+}
+
+TEST(a_task_reaches_what_is_listed_and_nothing_else) {
+    core1_user_mem_t m = mem();
+    core1_regions_t t;
+    CHECK(core1_user_plan(&t, &m));
+    CHECK_EQ(t.n, 6);
+    const core1_span_t walk[] = {{0x0fff0000, 0x10010000}, {0x10250000, 0x10270000}, {0x115f0000, 0x11610000},
+                                 {0x117f0000, 0x11810000}, {0x1ffff000, 0x20060000}};
+    for (size_t w = 0; w < sizeof walk / sizeof *walk; w++)
+        for (uint32_t a = walk[w].start; a < walk[w].end; a += 4) {
+            unsigned want = in(m.image, a) || in(m.reads, a) ? READ | RUN
+                          : in(m.statics, a) || in(m.stack, a) || in(m.block, a) || in(m.arena, a) ? READ | WRITE
+                          : NOTHING;
+            if (may(&t, a) != want)
+                CHECK_EQ(a, 0);
+        }
+    // The places a task must not reach, by name: the boot ROM, the vectors, core 0's statics before
+    // and after the reads, the privileged statics and stack part, the heap, the peripherals.
+    const uint32_t closed[] = {0x00000000, 0x00007e00, 0x20000000, 0x2000011c, 0x20002780, 0x2002a5fc,
+                               0x2002a600, 0x2002a61c, 0x2002b2a0, 0x20048000, 0x20048ffc, 0x2003fffc,
+                               0x20052400, 0x20081ffc, 0x11000000, 0x115ffffc, 0x11800000, 0x15000000,
+                               0x40000000, 0x400b0000, 0xd0000000, 0xe000ed00, 0xe000ed94};
+    for (size_t i = 0; i < sizeof closed / sizeof *closed; i++)
+        if (may(&t, closed[i]) != NOTHING)
+            CHECK_EQ(closed[i], 0);
+}
+
+TEST(nothing_is_both_written_and_run) {
+    core1_user_mem_t m = mem();
+    core1_regions_t t;
+    CHECK(core1_user_plan(&t, &m));
+    for (unsigned i = 0; i < t.n; i++)
+        CHECK((t.may[i] & (CORE1_MAY_WRITE | CORE1_MAY_RUN)) != (CORE1_MAY_WRITE | CORE1_MAY_RUN));
+}
+
+// A script with -s has its arena in SRAM, beside its block.
+TEST(an_arena_in_sram_or_none) {
+    core1_user_mem_t m = mem();
+    m.arena = (core1_span_t){0x20052400, 0x20062400};
+    core1_regions_t t;
+    CHECK(core1_user_plan(&t, &m));
+    CHECK_EQ(t.n, 6);
+    CHECK_EQ(may(&t, 0x20052400), READ | WRITE);
+    CHECK_EQ(may(&t, 0x20062400), NOTHING);
+    m.arena = (core1_span_t){0, 0};
+    CHECK(core1_user_plan(&t, &m));
+    CHECK_EQ(t.n, 5);
+}
+
+// The statics a task writes start where privileged code's own end: a table whose statics begin at
+// the privileged ones (as the write guard's does, for a task with privilege) is refused.
+TEST(a_table_that_reaches_what_privileged_code_keeps_is_refused) {
+    core1_regions_t t;
+    core1_user_mem_t m = mem();
+    m.statics.start = m.priv.start;
+    CHECK(!core1_user_plan(&t, &m));
+    m = mem();
+    m.statics.start = m.priv.end - 32;          // one region step into it
+    m.priv.start = m.priv.end - 64;
+    CHECK(!core1_user_plan(&t, &m));
+    m = mem();
+    m.stack.end = m.stack_priv.end;             // all of core 1's stack
+    CHECK(!core1_user_plan(&t, &m));
+    m = mem();
+    m.stack.end += 32;
+    CHECK(!core1_user_plan(&t, &m));
+    m = mem();
+    m.reads.end = m.priv.end;                   // the reads grown over everything up to the statics
+    CHECK(!core1_user_plan(&t, &m));
+}
+
+TEST(a_table_that_can_not_be_exact_is_refused) {
+    core1_regions_t t;
+    core1_user_mem_t m = mem();
+    m.block.end += 16;                          // not on a region's boundary
+    CHECK(!core1_user_plan(&t, &m));
+    m = mem();
+    m.reads.start += 4;
+    CHECK(!core1_user_plan(&t, &m));
+    m = mem();
+    m.block = (core1_span_t){m.stack.start + 64, m.stack.start + 128};  // one inside another
+    CHECK(!core1_user_plan(&t, &m));
+    // Without one of the five a task always has, there is nothing to run.
+    core1_span_t *each[] = {&m.image, &m.reads, &m.statics, &m.stack, &m.block};
+    for (size_t i = 0; i < sizeof each / sizeof *each; i++) {
+        m = mem();
+        *each[i] = (core1_span_t){0, 0};
+        CHECK(!core1_user_plan(&t, &m));
+        m = mem();
+        each[i]->end = each[i]->start - 32;     // backwards
+        CHECK(!core1_user_plan(&t, &m));
+    }
+}
+
+TEST_MAIN(
+    RUN(a_task_reaches_what_is_listed_and_nothing_else);
+    RUN(nothing_is_both_written_and_run);
+    RUN(an_arena_in_sram_or_none);
+    RUN(a_table_that_reaches_what_privileged_code_keeps_is_refused);
+    RUN(a_table_that_can_not_be_exact_is_refused);
+)

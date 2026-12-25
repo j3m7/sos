@@ -1128,7 +1128,10 @@ if (SOS_TEST_COMMANDS)
     # `core1 box`: small unprivileged programs on core 1, and ways out of the box (docs/design/native.md
     # §9, phase 2). Only the Plus 2 W has the memory protection it needs.
     if (PICO_BOARD STREQUAL "pimoroni_pico_plus2_w_rp2350")
-        set(BOX_SOURCES src/native/box.c src/native/box_progs.c)
+        # And a script's interpreter without privilege (docs/design/script-box.md §10, step 3): in
+        # test builds only until the trial is over.
+        set(BOX_SOURCES src/native/box.c src/native/box_progs.c src/native/box_user.c
+            src/core/core1_user.c src/core/core1_user_plan.c)
         if (NOT SOS_FEATURE_NATIVE)
             list(APPEND BOX_SOURCES src/core/core1_box.c src/core/core1_box_chip.c
                 src/core/core1_box_frame.c src/core/core1_box_sau.c src/native/box_check.c)
@@ -1435,6 +1438,12 @@ if (SOS_BOARD_FAMILY STREQUAL "plus2")
                 -DOBJECTS=${CMAKE_CURRENT_BINARY_DIR}/sos-objects.txt "-DREMOVE=${sos_outputs}"
                 -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/core1-reads.cmake
         COMMENT "Checking what a script's task reaches in RAM"
+        VERBATIM)
+    # ... and that it has the double coprocessor to itself (script-box.md §5).
+    add_custom_command(TARGET sos POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -DNM=${CMAKE_NM} -DOBJECTS=${CMAKE_CURRENT_BINARY_DIR}/sos-objects.txt
+                "-DREMOVE=${sos_outputs}" -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/core1-doubles.cmake
+        COMMENT "Checking that privileged code on core 1 uses no doubles"
         VERBATIM)
 endif()
 if (NOT SOS_TEST_COMMANDS)

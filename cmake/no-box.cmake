@@ -15,7 +15,7 @@ execute_process(COMMAND "${NM}" "${ELF}" OUTPUT_VARIABLE symbols ERROR_VARIABLE 
 if (NOT status EQUAL 0 OR NOT symbols MATCHES " [Tt] main\n")
     set(why "its symbols can't be read (${NM}: ${status} ${error})")
 else()
-    string(REGEX MATCH " (box_p_[a-z_0-9]+|box_progs|box_command|__start_box_programs)\n" found
+    string(REGEX MATCH " (box_p_[a-z_0-9]+|box_progs|box_command|__start_box_programs|box_u_[a-z_0-9]+|box_user_[a-z_]+|core1_user_[a-z_]+)\n" found
            "${symbols}")
     if (NOT found)
         return()

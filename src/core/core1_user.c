@@ -20,9 +20,7 @@
 #define STACK_PATTERN 0x5a5aa5a5u       // core1.c's
 #define CLEAR_STEP (64 * 1024u)
 
-// The task's calls: the number in r12, as a native program's (native/abi.h). The interpreter and the
-// runner are one image, so the numbers are nobody's to keep.
-enum { CALL_END = 1, CALL_NOW, CALL_SLEEP };
+enum { CALL_END = CORE1_USER_CALL_END, CALL_NOW = CORE1_USER_CALL_NOW, CALL_SLEEP = CORE1_USER_CALL_SLEEP };
 
 static bool on = true;                  // core 0's
 // The runner's own, on core 1: in no region of the task's.
@@ -61,7 +59,7 @@ const char *core1_user_end_text(core1_user_end_t e) {
 // --- the task's side: code of the image, run without privilege -----------------------------------------
 
 // r0, r1: the arguments, and the answer.
-static uint64_t __attribute__((naked, noinline)) call(uint32_t a, uint32_t b, uint32_t what) {
+static uint64_t __attribute__((naked, noinline, no_instrument_function)) call(uint32_t a, uint32_t b, uint32_t what) {
     (void)a, (void)b, (void)what;
     __asm volatile("mov r12, r2\n"
                    "svc #0\n"
@@ -77,7 +75,7 @@ void core1_user_sleep(uint64_t until_us) {
 }
 
 // Where the entry returns to.
-static void __attribute__((naked, noreturn)) leave(void) {
+static void __attribute__((naked, noreturn, no_instrument_function)) leave(void) {
     __asm volatile("movs r0, #%c[end]\n"
                    "mov r12, r0\n"
                    "svc #0\n"
@@ -94,6 +92,16 @@ static void __attribute__((noreturn)) stop_at(core1_user_end_t why) {
     core1_wake();
     for (;;)
         __wfe();
+}
+
+// The runner painted the stack from further up, for a task that has all of it: again from here, so
+// that the figure is what the privileged part is used for from now on. An interrupt meanwhile only
+// writes below this frame, which is painted over once it is over.
+static void __attribute__((noinline)) paint_below(core1_span_t s) {
+    uint32_t here;
+    uint32_t *limit = (uint32_t *)(((uintptr_t)&here - 64) & ~3u);
+    for (uint32_t *p = (uint32_t *)(uintptr_t)s.start; p < limit; p++)
+        *p = STACK_PATTERN;
 }
 
 static uint32_t deepest(core1_span_t s) {
@@ -118,6 +126,7 @@ void core1_user_run(void (*entry)(void *), void *arg, core1_span_t stack, core1_
     }
     stats.clear_us = (uint32_t)(time_us_64() - t0);
 
+    paint_below(stack_priv);
     // This stack is the runner's and the handlers' from here on. Below its part is the task's, which
     // privileged code may write: a limit, so that going too deep is a fault and not a write there.
     __asm volatile("msr msplim, %0" : : "r"(stack_priv.start));
@@ -141,8 +150,10 @@ void core1_user_run(void (*entry)(void *), void *arg, core1_span_t stack, core1_
         frame = (uint32_t *)(uintptr_t)regs.psp;
         uint32_t what = frame[4];                       // r12
         stats.calls++;
-        if (what == CALL_END)
+        if (what == CALL_END) {
+            stats.status = frame[0];
             break;
+        }
         if (what == CALL_NOW) {
             uint64_t now = time_us_64();
             frame[0] = (uint32_t)now;

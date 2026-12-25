@@ -276,6 +276,10 @@ static bool user_plan(void) {
                                  (uint32_t)(uintptr_t)memory.arena + (uint32_t)memory.arena_len};
     return stack && core1_user_plan(&regions, &m);
 }
+
+uint32_t core1_user_stack_low(void) {
+    return (uint32_t)(uintptr_t)stack;
+}
 #else
 #define user_plan() false
 #endif
