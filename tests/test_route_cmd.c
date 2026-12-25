@@ -128,13 +128,13 @@ static shell_t far = {.io = &ssh_io, .uid = 0, .user = "root"};         // from 
 static shell_t tunnel = {.io = &ssh_io, .uid = 0, .user = "root"};
 static shell_t script = {.io = &ssh_io, .uid = 0, .user = "root"};
 static shell_t alice = {.io = &ssh_io, .uid = 1000, .user = "alice"};
-static uint64_t later_since;
+static uint64_t later_since, tunnel_since = 50 * S;
 bool sshd_client(const shell_t *sh, uint32_t *from, uint32_t *to, uint64_t *since_us) {
     if (sh == &script || sh == &console)
         return false;
     *from = sh == &far ? IP(9, 9, 9, 9) : sh == &tunnel ? IP(10, 99, 0, 7) : IP(10, 0, 0, 9);
     *to = sh == &tunnel ? IP(10, 99, 0, 1) : IP(10, 0, 0, 1);
-    *since_us = sh == &later ? later_since : 50 * S;
+    *since_us = sh == &later ? later_since : sh == &tunnel ? tunnel_since : 50 * S;
     return true;
 }
 static bool piped;
@@ -332,6 +332,18 @@ TEST(default_from_the_tunnel) {
     SAYS(&tunnel, "route add default 10.0.0.254", "replaced");          // no change
     SAYS(&tunnel, "route add 6.0.0.0/8 unreachable", "added");
     SAYS(&tunnel, "route del 6.0.0.0/8", "deleted");
+    // Nor kept, when somebody else has it on trial. Another route can be.
+    SAYS(&far, "route add default 10.0.0.2", "In use for 60 s");
+    tunnel_since = now + 1;
+    now += S;
+    FAILS(&tunnel, "route keep", "not from a session through the tunnel");
+    CHECK_EQ(net_trial(), NET_TRIAL_ROUTE);
+    now += 60 * S;
+    SAYS(&far, "route add 9.0.0.0/8 10.0.0.2", "In use for 60 s");
+    tunnel_since = now + 1;
+    now += S;
+    SAYS(&tunnel, "route keep", "kept");
+    tunnel_since = 50 * S;
 }
 
 TEST(on_trial) {

@@ -50,7 +50,7 @@ ROUTES
 
     Packets that come in from where a static route leads another way are
     dropped, so 'unreachable' also keeps those addresses out. The default route
-    doesn't do that.
+    and those of /1 don't do that.
 
 NOT LOCKING YOURSELF OUT
     A change that would keep out a session like your own, or send its answers
@@ -61,14 +61,15 @@ NOT LOCKING YOURSELF OUT
     A change on trial isn't saved until it is kept: a restart ends it too. On
     the USB console a change is never on trial.
 
-    From a session through the tunnel the default route can't be changed: after
-    a restart the board needs the time servers before it can make a tunnel.
+    From a session through the tunnel the default route can't be changed or
+    kept, nor can a route of /1: after a restart the board needs the time
+    servers before it can make a tunnel.
     A route that cuts off the time or name servers does the same harm.
 
 NOTES
     Connections there are keep their address and interface. A new gateway counts
     for them too. One to a place that is now unreachable hears nothing more and
-    ends when it gives up.
+    ends when it gives up, unless the route is the default or one of /1.
 
     If the saved network settings can't be read there is no default route, and
     'route' says why. 'fw' then keeps everybody out as well: see its page for

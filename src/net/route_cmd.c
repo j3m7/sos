@@ -258,6 +258,14 @@ static bool same_default(const route_table_t *a, const route_table_t *b) {
     return true;
 }
 
+// Before a restarted board can make a tunnel it asks the time servers, by the default route as a
+// rule. A trial wouldn't show that it no longer can. NULL, or why this session can't go from a to b.
+static const char *through_tunnel(const net_who_t *w, const route_table_t *a, const route_table_t *b) {
+    return w->console || w->interface != FW_WG || same_default(a, b) ? NULL
+           : "not from a session through the tunnel, which might not start again after a restart: "
+             "change\nthe default route from the Wi-Fi network or on the console";
+}
+
 // False: it isn't in use, and why has been said.
 static bool change(shell_t *sh, route_table_t *next, const char *what) {
     net_who_t w;
@@ -272,11 +280,9 @@ static bool change(shell_t *sh, route_table_t *next, const char *what) {
         net_change_busy(sh, "route");
         return false;
     }
-    // Before a restarted board can make a tunnel it asks the time servers, by the default route as a
-    // rule. A trial wouldn't show that it no longer can.
-    if (!w.console && w.interface == FW_WG && !same_default(&live, next)) {
-        failed(sh, "not from a session through the tunnel, which might not start again after a restart: "
-                   "change\nthe default route from the Wi-Fi network or on the console");
+    why = through_tunnel(&w, &live, next);
+    if (why) {
+        failed(sh, why);
         return false;
     }
     bool stays = lets_in(next, &w);
@@ -365,6 +371,8 @@ static void keep(shell_t *sh) {
     if (!net_change_who(sh, "route", &w))
         return;
     const char *err = net_trial_may_keep(NET_TRIAL_ROUTE, &w, time_us_64());
+    if (!err)
+        err = through_tunnel(&w, &before, &live);
     if (!err)
         err = save(&live);
     if (err) {
