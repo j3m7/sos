@@ -31,6 +31,7 @@
 #include "core/settings.h"
 #include "core/wdog.h"
 #include "edit/fshost.h"
+#include "edit/taskscreen.h"
 #include "files/path.h"
 #if SOS_HAVE_FILES                      // the card's files (serve_file()); autorun.lua
 #include "cron/cron_port.h"
@@ -112,7 +113,6 @@ static char input_prompt[SCRIPT_INPUT_PROMPT_MAX + 1];
 static void input_answer(shell_t *sh, char *answer, void *arg);
 static const char *input_nobody(void);
 static const char *at_prompt(const char *what);
-static bool screen_view_open(void);
 static char job_desc[48];               // what's running, for `core1` and its start and end
 // What the job's own log lines are tagged with: the script's path, or "lua -e" for code given
 // on the command line (its code would make a long, noisy prefix on every line).
@@ -1100,7 +1100,7 @@ static void serve(bool main_loop) {
             req_error("interrupted");
         else if (input_nobody())
             req_error(input_nobody());
-        else if (screen_view_open())    // its question would be under the screen
+        else if (taskscreen_is_open())    // its question would be under the screen
             req_error("the screen is open: read keys with s:key(), or close it first");
         else
             return;
@@ -1110,7 +1110,7 @@ static void serve(bool main_loop) {
         // Nothing of the request is touched until it is answered here: a draw's length is
         // the view's to read.
         bool stopping = core1_stop_asked() || !script_alive();
-        if (!stopping && (screen_view_open() ||
+        if (!stopping && (taskscreen_is_open() ||
                           (script_ans.offset == SCRIPT_SCREEN_OPEN && !input_nobody())))
             return;
         script_ans.result = 0;
@@ -1401,7 +1401,6 @@ static void autorun_check(void);
 static uint64_t autorun_due(void);
 #endif
 
-static void screen_forget(void);
 
 // A stopped script is freed by its shell's job once its output is out. A shell whose client has
 // stopped reading (or whose job is paused) doesn't get there, and would hold the one script slot
@@ -1418,7 +1417,7 @@ static void stop_release(void) {
         return;
     }
     out_drop();
-    screen_forget();
+    taskscreen_forget();
     finish();
 }
 
@@ -1608,14 +1607,7 @@ static void input_answer(shell_t *sh, char *answer, void *arg) {
     shell_run_job(sh, job_step, JOB_ARG);
 }
 
-// Shell job: show the script's output; when it's done, say how it ended.
-// --- sos.screen: the script's full screen (script_screen.h) -----------------------------------------
-//
-// sos.screen.open() turns the script's job into the one view of a full-screen host (fshost.h):
-// its step answers the script's requests as job_step() does, its screen draws the rows the
-// script sent (script_screen_view.h), and its keys wait for s:key(). The last close, the script's
-// or its end, gives the terminal back and job_step() goes on as the job (fshost_then()). What the
-// script prints meanwhile would land in the middle of the screen: it is dropped, and counted.
+// --- the full screen of a task on core 1 -------------------------------------------------------------
 
 // The first answer waits this long for the terminal's size, after which it is the screen's
 // default (24 x 80); fsterm.c draws its first frame by then too.
@@ -1624,28 +1616,33 @@ static void input_answer(shell_t *sh, char *answer, void *arg) {
 typedef struct {
     screen_t scr;
     lsv_t v;
-    void *job;                          // its script's JOB_ARG (job_gone())
-    const char *lang;                   // ... and language: `lang` may be the next script's by the end
+    const taskscreen_ops_t *ops;
+    void *job;                          // its task's (ops->there())
+    const char *name;                   // ... and its language, say: the next task's may be another by the end
     bool sized;                         // the terminal has said its size
     bool opened;                        // the open has been answered
     uint64_t open_by;                   // ... at the latest then
     bool key_asked;                     // a key request is waiting, until key_until (0: no limit)
     uint64_t key_until;
-    bool closing;                       // the script closed it, or it ended
+    bool closing;                       // the task closed it, or it ended
     uint32_t dropped;                   // bytes printed while it was open
 } lscr_t;
 
 static lscr_t *lscr;                    // the open screen's view; NULL when none
-static bool screen_interrupted;         // Ctrl-C on it: the script ends as a Ctrl-C ends one
+static bool screen_interrupted;         // Ctrl-C on it: the task ends as a Ctrl-C ends one
 
-static bool screen_view_open(void) {
+bool taskscreen_is_open(void) {
     return lscr != NULL;
 }
 
-// The script is freed under an open screen: the view belongs to its shell, which closes it when
-// it goes on (lscr_step()); the next script may open its own.
-static void screen_forget(void) {
+void taskscreen_forget(void) {
     lscr = NULL;
+}
+
+bool taskscreen_interrupted(void) {
+    bool was = screen_interrupted;
+    screen_interrupted = false;
+    return was;
 }
 
 static void put16(uint8_t *p, unsigned v) {
@@ -1653,16 +1650,10 @@ static void put16(uint8_t *p, unsigned v) {
     p[1] = (uint8_t)(v >> 8);
 }
 
-static void screen_answer(int64_t result) {
-    script_ans.result = result;
-    req_done();
-}
-
-// The size as the script gets it, at data[0..3].
-static void screen_size_out(const lscr_t *s) {
-    put16(script_job.data, (unsigned)s->scr.rows);
-    put16(script_job.data + 2, (unsigned)s->scr.cols);
-    script_ans.len = 4;
+// The size as the task gets it, at data[0..3].
+static void screen_size_out(const lscr_t *s, uint8_t *data) {
+    put16(data, (unsigned)s->scr.rows);
+    put16(data + 2, (unsigned)s->scr.cols);
 }
 
 static void lscr_begin(void *ctx) {
@@ -1685,8 +1676,8 @@ static void lscr_cursor(void *ctx, int *row, int *col, bool *shown) {
 
 static void lscr_key(fshost_t *h, void *self, int key) {
     lscr_t *s = self;
-    if (key == 0x03) {                  // Ctrl-C: the script stops, as anywhere else
-        if (!job_gone(s->job))
+    if (key == 0x03) {                  // Ctrl-C: the task stops, as anywhere else
+        if (s->ops->there(s->job))
             screen_interrupted = true;
         fshost_close(h, 0);
         return;
@@ -1703,67 +1694,59 @@ static void lscr_resize(void *self, int rows, int cols) {
     lscr_t *s = self;
     int was_rows = s->scr.rows, was_cols = s->scr.cols;
     screen_resize(&s->scr, rows, cols);
-    // Once the script has a size (the open's answer, perhaps the default before the terminal
+    // Once the task has a size (the open's answer, perhaps the default before the terminal
     // said its own), a different one is a key.
     if (s->opened && (s->scr.rows != was_rows || s->scr.cols != was_cols))
         lsv_resized(&s->v);
     s->sized = true;
 }
 
-// The script's request to the open screen, if one waits. Returns when the step is next due.
+// The task's request to the open screen, if one waits. Returns when the step is next due.
 static uint64_t lscr_serve(fshost_t *h, lscr_t *s, uint64_t now) {
-    if (!req_take())
+    taskscreen_req_t r;
+    if (!s->ops->request(&r))
         return FSHOST_NOW;
-    if (script_ans.type != LR_SCREEN)
-        return FSHOST_NOW;              // (served by script_host_poll(), or not yet)
-    uint32_t len = script_ans.len < SCRIPT_REQ_DATA ? script_ans.len : SCRIPT_REQ_DATA;
-    script_ans.error[0] = '\0';
-    script_ans.len = 0;
     const char *why;
     bool end;
-    switch (script_ans.offset) {
+    switch (r.op) {
     case SCRIPT_SCREEN_DRAW:
-        if (!lsv_draw(&s->v, script_job.data, len, s->scr.rows, s->scr.cols, &end, &why)) {
-            req_error(why);
-            screen_answer(-1);
+        if (!lsv_draw(&s->v, r.data, r.len < SCRIPT_SCREEN_DATA ? r.len : SCRIPT_SCREEN_DATA, s->scr.rows,
+                      s->scr.cols, &end, &why)) {
+            s->ops->answer(-1, 0, why);
             break;
         }
         if (end)
             screen_changed(&s->scr);
-        screen_answer(0);
+        s->ops->answer(0, 0, NULL);
         break;
     case SCRIPT_SCREEN_KEY: {
-        uint32_t ms = script_ans.arg;
         if (!s->key_asked) {
             s->key_asked = true;
-            s->key_until = ms == SCRIPT_SCREEN_FOREVER ? 0 : now + (uint64_t)ms * 1000u;
+            s->key_until = r.ms == SCRIPT_SCREEN_FOREVER ? 0 : now + (uint64_t)r.ms * 1000u;
         }
         bool due = s->key_until && now >= s->key_until;
-        if (!lsv_has_keys(&s->v) && !due && ms != 0)
+        if (!lsv_has_keys(&s->v) && !due && r.ms != 0)
             return s->key_until ? s->key_until : FSHOST_NONE;
         s->key_asked = false;
         uint32_t keys[SCRIPT_SCREEN_KEYS_MAX];
         int n = lsv_take(&s->v, keys, SCRIPT_SCREEN_KEYS_MAX);
-        screen_size_out(s);
-        memcpy(script_job.data + 4, keys, (size_t)n * sizeof(uint32_t));
-        script_ans.len = 4 + (uint32_t)n * 4;
-        screen_answer(n);
+        screen_size_out(s, r.data);
+        memcpy(r.data + 4, keys, (size_t)n * sizeof(uint32_t));
+        s->ops->answer(n, 4 + (uint32_t)n * 4, NULL);
         break;
     }
     case SCRIPT_SCREEN_CLOSE:
         s->closing = true;
         fshost_close(h, 0);
-        screen_answer(0);
+        s->ops->answer(0, 0, NULL);
         break;
     case SCRIPT_SCREEN_OPEN:
         if (s->closing)
-            return FSHOST_NOW;          // another, once this one has gone: job_step()'s
-        req_error("a screen is already open");
-        screen_answer(-1);
+            return FSHOST_NOW;          // another, once this one has gone: its job's
+        s->ops->answer(-1, 0, "a screen is already open");
         break;
     default:
-        req_error("unknown request");
-        screen_answer(-1);
+        s->ops->answer(-1, 0, "unknown request");
         break;
     }
     return FSHOST_NOW;
@@ -1771,21 +1754,15 @@ static uint64_t lscr_serve(fshost_t *h, lscr_t *s, uint64_t now) {
 
 static uint64_t lscr_step(fshost_t *h, void *self) {
     lscr_t *s = self;
-    if (job_gone(s->job)) {             // freed by `core1 stop`: screen_then() says so
+    if (!s->ops->there(s->job)) {       // freed by `core1 stop`: ops->then() says so
         s->closing = true;
         fshost_close(h, 0);
         return FSHOST_NOW;
     }
-    script_host_poll(false);               // the script's other requests (its files, the time)
-    __dmb();
-    uint32_t printed = out_waiting();
-    if (printed) {                      // while the screen is open: nowhere to go
-        s->dropped += printed;
-        script_out_tail += printed;
-        __sev();                        // core 1 may be waiting for room
-    }
-    if (!owner || job_state() == CORE1_DONE || job_state() == CORE1_IDLE) {
-        s->closing = true;              // the script ended (or was stopped): job_step() says how
+    s->ops->serve();
+    s->dropped += s->ops->drop_output();
+    if (s->ops->over()) {
+        s->closing = true;              // ... or was stopped: its job says how
         fshost_close(h, 0);
         return FSHOST_NOW;
     }
@@ -1796,11 +1773,10 @@ static uint64_t lscr_step(fshost_t *h, void *self) {
         if (!s->sized && now < s->open_by)
             return s->open_by;
         s->opened = true;
-        if (req_take() && script_ans.type == LR_SCREEN &&
-            script_ans.offset == SCRIPT_SCREEN_OPEN) {
-            script_ans.error[0] = '\0';
-            screen_size_out(s);
-            screen_answer(0);
+        taskscreen_req_t r;
+        if (s->ops->request(&r) && r.op == SCRIPT_SCREEN_OPEN) {
+            screen_size_out(s, r.data);
+            s->ops->answer(0, 4, NULL);
         }
         return FSHOST_NOW;
     }
@@ -1811,7 +1787,7 @@ static void lscr_stop(fshost_t *h, void *self, bool cancel) {
     lscr_t *s = self;
     if (s->dropped && !cancel && !screen_interrupted)
         fshost_say(h, false, "%s: %lu bytes printed while the screen was open were dropped",
-                   s->lang, (unsigned long)s->dropped);
+                   s->name, (unsigned long)s->dropped);
 }
 
 static void lscr_free(void *self) {
@@ -1830,12 +1806,71 @@ static const fsview_ops_t lscr_ops = {
     .free = lscr_free,
 };
 
+const char *taskscreen_start(shell_t *sh, const taskscreen_ops_t *ops, void *job, const char *name) {
+    fshost_t *h = fshost_new();
+    lscr_t *s = h ? heap_zalloc(HEAP_EDIT, sizeof(*s)) : NULL;
+    if (!s) {
+        fshost_discard(h);
+        return "not enough memory for the screen";
+    }
+    screen_init(&s->scr, lscr_begin, lscr_render, lscr_cursor, s);
+    s->ops = ops;
+    s->job = job;
+    s->name = name;
+    s->open_by = time_us_64() + SCREEN_SIZE_WAIT_US;
+    lscr = s;
+    screen_interrupted = false;
+    fshost_then(h, ops->then, job);
+    fshost_run(h, sh, &lscr_ops, s, &s->scr, NULL);
+    return NULL;
+}
+
+// --- sos.screen: the script's full screen (edit/taskscreen.h) -----------------------------------------
+
+static bool screen_there(const void *job) {
+    return !job_gone(job);
+}
+
+static void screen_serve(void) {
+    script_host_poll(false);            // the script's other requests (its files, the time)
+    __dmb();
+}
+
+static uint32_t screen_drop_output(void) {
+    uint32_t printed = out_waiting();
+    if (printed) {
+        script_out_tail += printed;
+        __sev();                        // core 1 may be waiting for room
+    }
+    return printed;
+}
+
+static bool screen_over(void) {
+    return !owner || job_state() == CORE1_DONE || job_state() == CORE1_IDLE;
+}
+
+static bool screen_request(taskscreen_req_t *r) {
+    if (!req_take() || script_ans.type != LR_SCREEN)
+        return false;                   // (served by script_host_poll(), or not yet)
+    *r = (taskscreen_req_t){ .op = script_ans.offset, .ms = script_ans.arg, .len = script_ans.len,
+                             .data = script_job.data };
+    return true;
+}
+
+static void screen_answer(int64_t result, uint32_t len, const char *why) {
+    script_ans.error[0] = '\0';
+    if (why)
+        req_error(why);
+    script_ans.result = result;
+    script_ans.len = len;
+    req_done();
+}
+
 // The screen has closed: the script's own job again; or the session ended, and it stops.
 static bool screen_then(shell_t *sh, void *arg, bool cancel) {
     if (job_gone(arg))
         return job_gone_say(sh, "script", cancel);
-    bool interrupted = screen_interrupted;
-    screen_interrupted = false;
+    bool interrupted = taskscreen_interrupted();
     if (cancel || interrupted) {
         if (interrupted)
             shell_printf(sh, "^C\n");
@@ -1846,43 +1881,36 @@ static bool screen_then(shell_t *sh, void *arg, bool cancel) {
     return true;
 }
 
+static const taskscreen_ops_t screen_ops = {
+    .there = screen_there,
+    .serve = screen_serve,
+    .drop_output = screen_drop_output,
+    .over = screen_over,
+    .request = screen_request,
+    .answer = screen_answer,
+    .then = screen_then,
+};
+
 // sos.screen.open()'s request, from the script's own step once everything it printed before is
 // out: the job becomes the screen's view (true). Refused for a script with no terminal of its
 // own (a pipe, a shell script's line, the background).
 static bool serve_screen_open(shell_t *sh) {
-    if (!req_take())
-        return false;
-    if (script_ans.type != LR_SCREEN || script_ans.offset != SCRIPT_SCREEN_OPEN || core1_stop_asked() ||
-        out_waiting() || lscr)
+    taskscreen_req_t r;
+    if (!screen_request(&r) || r.op != SCRIPT_SCREEN_OPEN || core1_stop_asked() || out_waiting() ||
+        taskscreen_is_open())
         return false;                   // (a stopping script's is answered by serve())
-    script_ans.error[0] = '\0';
-    script_ans.len = 0;
-    if (stdin_piped || shell_output_piped(sh) || shell_in_background(sh)) {
-        req_error(shell_in_background(sh) ? "no screen: the script runs in the background"
-                                          : "no screen: the script runs in a pipe or a shell "
-                                            "script");
-        screen_answer(-1);
-        return false;
-    }
-    fshost_t *h = fshost_new();
-    lscr_t *s = h ? heap_zalloc(HEAP_EDIT, sizeof(*s)) : NULL;
-    if (!s) {
-        fshost_discard(h);
-        req_error("not enough memory for the screen");
-        screen_answer(-1);
-        return false;
-    }
-    screen_init(&s->scr, lscr_begin, lscr_render, lscr_cursor, s);
-    s->job = JOB_ARG;
-    s->lang = lang->name;
-    s->open_by = time_us_64() + SCREEN_SIZE_WAIT_US;
-    lscr = s;
-    screen_interrupted = false;
-    fshost_then(h, screen_then, JOB_ARG);
-    fshost_run(h, sh, &lscr_ops, s, &s->scr, NULL);
-    return true;
+    const char *why;
+    if (stdin_piped || shell_output_piped(sh) || shell_in_background(sh))
+        why = shell_in_background(sh) ? "no screen: the script runs in the background"
+                                      : "no screen: the script runs in a pipe or a shell script";
+    else
+        why = taskscreen_start(sh, &screen_ops, JOB_ARG, lang->name);
+    if (why)
+        screen_answer(-1, 0, why);
+    return !why;
 }
 
+// Shell job: show the script's output; when it's done, say how it ended.
 static bool job_step(shell_t *sh, void *arg, bool cancel) {
     if (job_gone(arg))
         return job_gone_say(sh, "script", cancel);

@@ -1,0 +1,50 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Julio Martinez
+//
+// The full screen of what runs on core 1, on core 0 (docs/design/native.md §13): the task's job becomes the
+// one view of a full-screen host (fshost.h). Its step answers the task's requests, its screen draws the rows
+// the task sent (script/script_screen_view.h), and its keys wait for the task to ask. The last close, the
+// task's or its end, gives the terminal back and the task's own job goes on. What the task prints meanwhile
+// would land in the middle of the screen: it is dropped, and counted. No mailbox and no kind of task is
+// known here: those are the table's. Core 0 only.
+
+#ifndef SOS_TASKSCREEN_H
+#define SOS_TASKSCREEN_H
+
+#include <stdbool.h>
+#include <stdint.h>
+
+#include "edit/fshost.h"
+
+// A request for the screen. All but what `data` points at is core 0's own copy.
+typedef struct {
+    uint32_t op;                        // SCRIPT_SCREEN_* (script/script_screen.h)
+    uint32_t ms;                        // ... _KEY: how long at most
+    uint32_t len;                       // bytes at `data`
+    // SCRIPT_SCREEN_DATA bytes, also for the answer's. The task may change them at any moment: nothing in
+    // them is read twice.
+    uint8_t *data;
+} taskscreen_req_t;
+
+typedef struct {
+    bool (*there)(const void *job);     // the task the screen was opened for hasn't been freed
+    void (*serve)(void);                // answer its other requests; never end or free it
+    uint32_t (*drop_output)(void);      // what it printed is dropped: how many bytes
+    bool (*over)(void);                 // it ended or was stopped
+    bool (*request)(taskscreen_req_t *r);       // one for the screen waits; the same until it is answered
+    // -1 and why, or the result, with `len` bytes of its data.
+    void (*answer)(int64_t result, uint32_t len, const char *why);
+    fshost_then_fn then;                // the screen has closed (fshost_then()), with the job as its argument
+} taskscreen_ops_t;
+
+// From the task's own job, for a request to open that waits: the job is the screen's now, and answers it.
+// Or why not, and nothing has changed. `name` goes before what is said, and must stay.
+const char *taskscreen_start(shell_t *sh, const taskscreen_ops_t *ops, void *job, const char *name);
+bool taskscreen_is_open(void);
+// The task is freed under an open screen: the view belongs to its shell, which closes it when it goes on;
+// the next task may open its own.
+void taskscreen_forget(void);
+// Whether Ctrl-C closed the last screen, once: for `then`.
+bool taskscreen_interrupted(void);
+
+#endif
