@@ -38,7 +38,7 @@ typedef struct {
 
 // One program's. It must not move while anything is open (fs_file_t).
 typedef struct {
-    fs_cred_t who;
+    const fs_cred_t *who;
     char cwd[OPENFILES_PATH];
     openfile_t files[OPENFILES_FILES];
     opendir_t dirs[OPENFILES_DIRS];
@@ -54,6 +54,7 @@ typedef struct {
 //   lseek     number, whence, offset low, high; the new offset is the answer's data (int64_t)
 //   fstat, readdir   number, bytes                  stat      bytes            path
 //   access    SOS_R_OK...              path         unlink, rmdir, opendir     path
+//   fsync     number
 typedef struct {
     uint32_t number;                    // SOS_CALL_*
     uint32_t arg[4];
@@ -68,7 +69,8 @@ typedef struct {
                                         // number that isn't open, flags that aren't known)
 } openfiles_ans_t;
 
-// False when `cwd` is too long. `who` is copied.
+// False when `cwd` is too long. `who` is kept, not copied: one of files.h's
+// records, which change in place, so every call goes by the rights of that moment.
 bool openfiles_begin(openfiles_t *c, const fs_cred_t *who, const char *cwd);
 
 // Serve a request. `req` is a copy of core 0's own; `data` is SOS_IO_MAX bytes, the request's and
