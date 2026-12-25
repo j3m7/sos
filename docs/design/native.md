@@ -600,9 +600,18 @@ Each PR has a review of its own, PRs 1 to 4 with an eye on security. Phase 3 is 
 reads and writes files runs from the shell, every hostile one ends only itself, and the measurements are
 in this note.
 
-### 12.7 Not verified
+### 12.7 The first run
 
-- That a file laid out and fixed up by §12.1 runs: seen on the host only as addresses.
+2026-12-24, on a Pico Plus 2 W at 218 MHz, with the programs of `sos-native`. The four that behave (output,
+arguments, tables of addresses, doubles) gave what they should; `time` showed 0.22 s for the smallest, 0.19 s
+of it on core 1, most of that to clear its 2 MB. None of the hostile ones did more than end itself: reads and
+writes outside its memory, a write to its code, code in its data and an endless recursion were stopped by the
+processor; `write` from memory it doesn't own was refused; it found nothing of the program before it; Ctrl-C
+ended an endless loop and endless output. The `core1` check passed beside a program that computed for 36 s.
+Nothing was reset.
+
+### 12.8 Not verified
+
 - What the compiler gets wrong before the loader sees it: constants aligned to more than 8 bytes may not
   be, and a pointer to before the first object of the data becomes one into the code. An alignment over
   4096 and a pointer to the linker's `_end` are refused as damage. A global variable of the program's own
