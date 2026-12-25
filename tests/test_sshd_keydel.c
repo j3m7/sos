@@ -498,9 +498,13 @@ TEST(a_users_limit_and_roots_seat_stay) {
     CHECK(sftp_session_opens(0, alice, 200, &v));
     CHECK(sftp_session_opens(1, alice, 201, &v));
     uint16_t user = SHELL_UID_NOBODY;
+    stub_log[0] = '\0';
+    server->auth_refused_why = NULL;
     CHECK(!server->auth_verified_cb(server->auth_cb_ctx, (const byte *)"alice", 5, key_a,
                                     sizeof(key_a), &user));
-    CHECK(strstr(stub_log, "the last session is kept for root") != NULL);
+    CHECK(server->auth_refused_why != NULL &&
+          !strcmp(server->auth_refused_why, "the last session is kept for root"));
+    CHECK(strstr(stub_log, "refused") == NULL);         // pico-sshd's line says it, not a second one
     sftp_session_closes(1);
     CHECK(sftp_session_opens(1, alice, 202, &v));
     // root takes the third seat

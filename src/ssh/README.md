@@ -94,7 +94,8 @@ lists every change. It runs wolfSSH over lwIP's raw TCP API.
   (`config_key_listed()`). `ssh_login.c`'s `ssh_login_check()` decides (pure C, host tested): the
   name is compared by its length, since wolfSSH hands it over unterminated; an unknown name and an
   unlisted key are told apart only in the auth log, never to the client. pico-sshd asks again, once
-  the signature has been verified (`auth_verified_cb`, `verified_cb()` here) and can refuse; the
+  the signature has been verified (`auth_verified_cb`, `verified_cb()` here) and can refuse (when
+  it isn't for the name or the key, `auth_refused_why` gives the log line its reason); the
   user it names is recorded with the key (`ssh_session_t.auth_user`). A key too long for the
   session's record fails the login. `session_start()` and the SFTP start check the recorded
   login once more (`session_login_ok()`).

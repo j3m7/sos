@@ -64,13 +64,17 @@ static int app_auth(void *ctx, const byte *login, word32 login_len, const byte *
                : WOLFSSH_USERAUTH_INVALID_PUBLICKEY;
 }
 
+static ssh_server_t srv;
 static unsigned verified_calls;
 static bool verified_refuses;
+static const char *refused_why;         // what the application says about a refusal
 
 static bool app_verified(void *ctx, const byte *login, word32 login_len, const byte *key,
                          word32 key_len, uint16_t *user) {
     (void)ctx;
     verified_calls++;
+    CHECK(srv.auth_refused_why == NULL);        // never an earlier login's
+    srv.auth_refused_why = refused_why;
     if (verified_refuses || !is_alice(login, login_len) || key_len != sizeof(trusted_key) ||
         memcmp(key, trusted_key, key_len))
         return false;
@@ -78,7 +82,6 @@ static bool app_verified(void *ctx, const byte *login, word32 login_len, const b
     return true;
 }
 
-static ssh_server_t srv;
 static ssh_session_t sess;
 static WS_UserAuthData req;
 
@@ -91,6 +94,7 @@ static void setup(const byte *key, word32 len) {
     srv.auth_verified_cb = app_verified;
     verified_calls = 0;
     verified_refuses = false;
+    refused_why = NULL;
     srv.auth_enabled = true;
     sess.server = &srv;
     sess.index = 0;
@@ -153,6 +157,27 @@ TEST(the_application_can_refuse_a_verified_login) {
     CHECK_EQ(lines, 1);
     CHECK_EQ(sess.auth_key_len, 0);             // nothing recorded: no session can start from it
     CHECK_EQ(sess.auth_user, SSH_AUTH_USER_NONE);
+}
+
+// A login refused for another reason than its name or key: one line, with that reason and not the
+// usual one. The next refusal without a reason has the usual one again.
+TEST(a_refusal_says_the_applications_reason) {
+    setup(trusted_key, sizeof(trusted_key));
+    verified_refuses = true;
+    refused_why = "the last session is kept for root";
+    int told = user_auth_result_cb(WOLFSSH_USERAUTH_SUCCESS, &req, &sess);
+    CHECK(strstr(logged, "SSH publickey refused for alice (SHA256:") != NULL);
+    CHECK(strstr(logged, "from 192.168.1.95 (session 1): the last session is kept for root") != NULL);
+    CHECK(strstr(logged, "no such user") == NULL);
+    CHECK(strstr(logged, "not listed") == NULL);
+    CHECK_EQ(lines, 1);
+    CHECK_EQ(no_login_lines, 1);
+    CHECK_EQ(sess.auth_key_len, 0);
+    refused_why = NULL;
+    logged[0] = '\0';
+    CHECK_EQ(user_auth_result_cb(WOLFSSH_USERAUTH_SUCCESS, &req, &sess), told);  // wolfSSH: the same
+    CHECK(strstr(logged, "no such user, or the key is not listed for that user") != NULL);
+    CHECK(strstr(logged, "kept for root") == NULL);
 }
 
 TEST(the_verified_check_is_made_on_the_verified_request) {
@@ -241,6 +266,7 @@ int main(void) {
     RUN(good_signature_logs_one_accepted);
     RUN(a_failed_signature_asks_nothing_and_records_nothing);
     RUN(the_application_can_refuse_a_verified_login);
+    RUN(a_refusal_says_the_applications_reason);
     RUN(the_verified_check_is_made_on_the_verified_request);
     RUN(no_verified_callback_fails_every_login);
     RUN(a_key_too_long_for_the_record_fails_the_login);
