@@ -84,10 +84,14 @@ function(sos_split_test name exe)
         list(APPEND all ${tests})
     endforeach()
     add_test(NAME ${name} COMMAND ${exe} --except ${all})
+    # A program that doesn't read its arguments would run every test in each part, and pass.
+    add_test(NAME ${name}_takes_names COMMAND ${exe} no_such_test)
+    set_tests_properties(${name}_takes_names PROPERTIES PASS_REGULAR_EXPRESSION "no test named no_such_test")
 endfunction()
 
 # The slow tests over the ext4 RAM disk: the sweeps (a workload cut after every write, or with
-# every allocation failed) and the three longest suites, 20 s to 150 s of a core each and about 70% of the suite's CPU time. They get
+# every allocation failed, or a mail sync or listing stopped at every step) and the three longest
+# suites, 20 s to 150 s of a core each and about 70% of the suite's CPU time. They get
 # the ctest label "sweep": tools/test-changed.py (pr-ready, CI on a pull request) leaves them out
 # when a change touches nothing they are built from; `just test`, main and the nightly run them.
 #   sos_sweep(<ctest name regex>...)      at the end of this file: the tests must exist
@@ -3380,7 +3384,9 @@ endforeach()
 # seeds; --seeds, --from and --steps for longer runs by hand.
 add_executable(test_fs_diff test_fs_diff.c ${FS_EXT4_TEST_SOURCES} ${SOS_ROOT}/src/fs/fs_mem.c)
 target_include_directories(test_fs_diff PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${SOS_ROOT}/src)
-target_compile_definitions(test_fs_diff PRIVATE FS_MEM_ENTRIES=1024)
+# FS_MEM_CHECK_INDEX: fs_mem.c's index of names is held to a scan of every entry at each lookup,
+# over this test's random sequences of makes, removals and renames.
+target_compile_definitions(test_fs_diff PRIVATE FS_MEM_ENTRIES=1024 FS_MEM_CHECK_INDEX=1)
 target_link_libraries(test_fs_diff PRIVATE sos_ext4_host)
 add_test(NAME fs_diff COMMAND test_fs_diff)
 # The users alone: no root to pass every rights test (docs/design/permissions.md §3).
@@ -3627,9 +3633,17 @@ sos_ext4_twin(test_mail_save)
 if (TARGET test_mail_outbox)
     sos_ext4_twin(test_mail_outbox)
 endif()
-sos_ext4_twin(test_mail_change)
+# The case that cuts every change at every step and stops the sync after it at every point
+# (425 rounds, about 33 s) is a sweep beside the rest (about 12 s).
+sos_ext4_twin(test_mail_change NO_TEST)
+sos_split_test(mail_change_ext4 test_mail_change_ext4
+    every_stop=every_change_of_many_cut_then_a_stopped_sync_then_a_complete_one)
 sos_ext4_twin(test_mailbox)
-sos_ext4_twin(test_mail_reader)
+# The listing of a folder of 300 stopped at every pass, five ways (60 rounds, about 33 s): a sweep
+# beside the rest (about 40 s).
+sos_ext4_twin(test_mail_reader NO_TEST)
+sos_split_test(mail_reader_ext4 test_mail_reader_ext4
+    every_pass=a_limit_stopped_at_any_pass_shows_every_message)
 if (TARGET test_mail_cmd)
     sos_ext4_twin(test_mail_cmd)
 endif()
@@ -3726,4 +3740,5 @@ endif()
 # are the longest suites over ext4 without their sweeps.
 sos_sweep("^ext4_cuts_4k_" "^ext4_journal_nomem$" "^fs_ext4_cuts_staged_"
     "^fs_ext4_cuts_(appends|rewrites|soak)" "^mail_sync_ext4_cuts_" "^stage_ext4_replace_cuts$"
-    "^fs_ext4$" "^mail_sync_ext4$" "^stage_ext4$")
+    "^fs_ext4$" "^mail_sync_ext4$" "^stage_ext4$"
+    "^mail_change_ext4_every_stop$" "^mail_reader_ext4_every_pass$")

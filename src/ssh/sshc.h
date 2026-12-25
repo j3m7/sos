@@ -92,6 +92,9 @@ size_t sshc_read(sshc_t *c, void *buf, size_t len, bool *err_out);
 // Goes on without anyone to read: what comes is kept as far as the server may send, and
 // sshc_poll() finds out when the session ends (what wasn't read by then is lost).
 void sshc_pump(sshc_t *c);
+// Since when the session has been quiet: nothing of its data came or went. 0: the server has filled
+// the window and waits for sshc_read(), so something there still has output.
+uint64_t sshc_quiet_us(const sshc_t *c);
 size_t sshc_read_err(sshc_t *c, void *buf, size_t len);     // only the error output that is here
 // How many of them it took, 0 for none now.
 size_t sshc_write(sshc_t *c, const void *buf, size_t len);
