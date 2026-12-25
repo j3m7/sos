@@ -24,6 +24,7 @@
 #include "core/memlimit.h"
 #include "core/meter.h"
 #include "cron/cron.h"
+#include "edit/taskscreen.h"
 #include "files/files.h"
 #include "files/path.h"
 #include "files/stage.h"
@@ -69,6 +70,8 @@ static uint32_t line_len, line_at;      // of task->line: typed, and read of it
 static char tail[80 + 1];
 static uint32_t tail_len;
 static bool tail_ok;                    // it is all there, and nothing in it but text
+static uint32_t last_len;               // of task->last
+static bool last_cut;                   // more was printed before it
 
 static uint32_t out_waiting(void) {
     uint32_t n = task->head - task->tail;
@@ -279,7 +282,7 @@ static const char *start(shell_t *sh, const char *path, int argc, char *const *a
         piece = piece_done = cleared = 0;
         load_error[0] = cut_why[0] = close_error[0] = '\0';
         serving = asking = over_told = false;
-        line_len = line_at = tail_len = 0;
+        line_len = line_at = tail_len = last_len = 0;
         tail_ok = true;
         piped = shell_input_piped(sh);
         bool person = shell_has_terminal(sh) && !shell_output_piped(sh);
@@ -386,16 +389,44 @@ static bool from_line(void) {
     return true;
 }
 
+// A call for its full screen. The view answers it while it is open, and job_step() opens it or refuses to: only that
+// may give the shell's job away, and only in its step does the shell say whether the job is in the background or in
+// a pipe. What neither would answer is answered here. Looked at in every pass until then.
+static bool asks_screen(void) {
+    return serving && req.number >= SOS_CALL_SCREEN_OPEN && req.number <= SOS_CALL_SCREEN_CLOSE;
+}
+
+static void serve_screen(void) {
+    if (taskscreen_is_open())
+        return;
+    if (req.number == SOS_CALL_SCREEN_CLOSE)
+        answered(0, 0);
+    else if (req.number != SOS_CALL_SCREEN_OPEN || req.arg[0] < 2 * sizeof(uint16_t))
+        answered(-SOS_EINVAL, 0);
+    else if (!owner)
+        answered(-SOS_ENOTTY, 0);
+}
+
 // The calls that aren't about files. A read of the input that has to wait is left to job_step().
 static bool serve_own(void) {
     switch (req.number) {
     case SOS_CALL_READ:
         if (!reads_input())
             return false;
-        if (!req.arg[1])
+        if (taskscreen_is_open())
+            answered(-SOS_EBUSY, 0);    // its question would be under the screen
+        else if (!req.arg[1])
             answered(0, 0);
         else if (!from_line())
             loop_due_now();
+        return true;
+    case SOS_CALL_SCREEN_OPEN:
+    case SOS_CALL_SCREEN_DRAW:
+    case SOS_CALL_SCREEN_KEY:
+    case SOS_CALL_SCREEN_CLOSE:
+        serve_screen();
+        if (serving)
+            loop_due_now();             // for the view, or job_step()
         return true;
     case SOS_CALL_GETCWD: {
         uint32_t n = (uint32_t)strlen(calls->cwd) + 1;
@@ -437,6 +468,10 @@ static void serve(void) {
     }
     if (reads_input())
         return;
+    if (asks_screen()) {
+        serve_screen();
+        return;
+    }
     openfiles_ans_t ans;
     if (!openfiles_serve(calls, &req, task->data, &ans)) {
         loop_due_now();                 // a write behind a gap: some of it per pass
@@ -464,7 +499,13 @@ static bool files_closed(void) {
 static void finish_unseen(void) {
     if (close_error[0])
         log_msg(SOS_LOG_USER | SOS_LOG_WARNING, "native: %s: %s", desc, close_error);
+    taskscreen_forget();                // its shell closes it when it goes on
     finish();
+}
+
+static void serve_if_asked(void) {
+    if (core1_running() && task->stage == NATIVE_LOADED && !core1_stop_asked())
+        serve();
 }
 
 static void poll_task(void) {
@@ -480,8 +521,7 @@ static void poll_task(void) {
             if (task->stage == NATIVE_READY)
                 load_step();
         }
-        if (task->stage == NATIVE_LOADED && !core1_stop_asked())
-            serve();
+        serve_if_asked();
         if (!owner) {
             task->tail = task->head;    // nobody to show it to
             __sev();
@@ -590,6 +630,115 @@ static void report(shell_t *sh) {
 
 static bool job_step(shell_t *sh, void *arg, bool cancel);
 
+// --- its full screen (edit/taskscreen.h, native.md §13) -------------------------------------------------
+
+static bool words_due;                  // its last words are to be shown: settled when the view stops
+
+static bool screen_there(const void *job) {
+    return task && (uint32_t)(uintptr_t)job == gen;
+}
+
+// Not dropped without a trace: a C program's last words are plain output. Never in note_tail(), as the
+// terminal's own screen comes back as it was.
+static uint32_t screen_drop_output(void) {
+    uint32_t n = out_waiting();
+    __dmb();
+    uint32_t take = n < NATIVE_LAST ? n : NATIVE_LAST, keep = NATIVE_LAST - take;
+    if (last_len > keep || take < n)
+        last_cut = true;
+    if (last_len > keep) {
+        memmove(task->last, task->last + (last_len - keep), keep);
+        last_len = keep;
+    }
+    for (uint32_t i = 0; i < take; i++)
+        task->last[last_len++] = task->out[(task->tail + (n - take) + i) % NATIVE_OUT];
+    if (n) {
+        __dmb();
+        task->tail += n;
+        __sev();                        // core 1 may wait for room
+    }
+    return n;
+}
+
+static bool screen_over(void) {
+    return !owner || !core1_running();
+}
+
+static bool screen_request(taskscreen_req_t *r) {
+    if (!asks_screen())
+        return false;
+    *r = (taskscreen_req_t){ .op = req.number, .ms = req.arg[1], .room = req.arg[0], .len = req.len,
+                             .data = task->data };
+    return true;
+}
+
+// It ended with its screen open, and not well: what it printed last says why.
+static bool screen_failed(void) {
+    words_due = task && !core1_running() && last_len &&
+           (cut_why[0] || (task->end == NATIVE_EXITED ? task->status != 0 : task->end != NATIVE_STOPPED));
+    return words_due;
+}
+
+static void show_last(shell_t *sh) {
+    uint32_t from = 0;
+    if (tail_len || !tail_ok)
+        shell_write(sh, "\n", 1);        // after a line it began before the screen
+    while (last_cut && from < last_len && ((unsigned char)task->last[from] & 0xc0) == 0x80)
+        from++;                         // the rest of a character whose start is gone
+    shell_write(sh, task->last + from, last_len - from);
+    if (task->last[last_len - 1] != '\n')
+        shell_write(sh, "\n", 1);
+}
+
+static bool screen_then(shell_t *sh, void *arg, bool cancel) {
+    if (!screen_there(arg))
+        return job_step(sh, arg, cancel);       // says so. A Ctrl-C may be the next program's
+    bool interrupted = taskscreen_interrupted();
+    if (cancel || interrupted) {
+        if (interrupted)
+            shell_printf(sh, "^C\n");
+        return job_step(sh, arg, true);
+    }
+    if (words_due && last_len)
+        show_last(sh);
+    words_due = false;
+    last_len = 0;
+    last_cut = false;
+    shell_run_job(sh, job_step, arg);
+    return true;
+}
+
+static const taskscreen_ops_t screen_ops = {
+    .there = screen_there,
+    .serve = serve_if_asked,
+    .drop_output = screen_drop_output,
+    .over = screen_over,
+    .request = screen_request,
+    .answer = answered,
+    .shows_dropped = screen_failed,
+    .then = screen_then,
+};
+
+// Its request to open one: refused without a terminal of its own, or done once all it printed before is out. True:
+// the job is the screen's now.
+static bool screen_step(shell_t *sh) {
+    if (!asks_screen() || req.number != SOS_CALL_SCREEN_OPEN || taskscreen_is_open() || !core1_running() ||
+        core1_stop_asked())
+        return false;
+    if (piped || shell_output_piped(sh) || shell_in_background(sh)) {
+        answered(-SOS_ENOTTY, 0);
+        return false;
+    }
+    if (out_waiting())
+        return false;
+    last_len = 0;
+    last_cut = words_due = false;
+    if (taskscreen_start(sh, &screen_ops, (void *)(uintptr_t)gen, "native"))
+        return true;
+    answered(-SOS_ENOMEM, 0);
+    return false;
+}
+
 // The program reads its input, and all it printed before is out. True: the question is the shell's now,
 // and its answer starts the job again.
 static bool input_step(shell_t *sh) {
@@ -670,6 +819,8 @@ static bool job_step(shell_t *sh, void *arg, bool cancel) {
         return false;
     }
     drain(sh);
+    if (screen_step(sh))
+        return true;
     if (reads_input() && core1_running() && !core1_stop_asked() && !out_waiting() && input_step(sh))
         return false;
     if (core1_running() || out_waiting() || !files_closed())

@@ -23,7 +23,7 @@ static bool answers(native_look_t l, int32_t value) {
 }
 
 TEST(numbers) {
-    static const uint32_t UNKNOWN[] = { 0, 15, 19, 23, 29, 37, 100, 0x7fffffff, 0xffffffff };
+    static const uint32_t UNKNOWN[] = { 0, 15, 19, 23, 29, 41, 100, 0x7fffffff, 0xffffffff };
     for (size_t i = 0; i < sizeof UNKNOWN / sizeof *UNKNOWN; i++)
         CHECK(answers(look(UNKNOWN[i], 1, 0x11202000, 4), -SOS_ENOSYS));
 }
@@ -86,7 +86,8 @@ TEST(asks_with_bad_spans) {
         { SOS_CALL_CHMOD, 0, 1, false }, { SOS_CALL_OPENDIR, 0, 1, false }, { SOS_CALL_READ, 1, 2, true },
         { SOS_CALL_FSTAT, 1, 2, true }, { SOS_CALL_READDIR, 1, 2, true }, { SOS_CALL_WRITE, 1, 2, false },
         { SOS_CALL_LSEEK, 1, -1, true }, { SOS_CALL_GETCWD, 0, 1, true }, { SOS_CALL_TIME, 0, -1, true },
-        { SOS_CALL_CLOCK, 0, -1, true }, { SOS_CALL_HEAP, 0, -1, true },
+        { SOS_CALL_CLOCK, 0, -1, true }, { SOS_CALL_HEAP, 0, -1, true }, { SOS_CALL_SCREEN_OPEN, 0, 1, true },
+        { SOS_CALL_SCREEN_DRAW, 0, 1, false }, { SOS_CALL_SCREEN_KEY, 0, 1, true },
     };
     for (size_t i = 0; i < sizeof SPAN / sizeof *SPAN; i++) {
         for (size_t k = 0; k < sizeof BAD / sizeof *BAD; k++) {
@@ -125,6 +126,16 @@ TEST(its_own_calls) {
     l = look(SOS_CALL_HEAP, 0x1120fff8, 0, 0);
     CHECK(l.what == NATIVE_HEAP && l.at == 0x1120fff8);
     CHECK(answers(look(SOS_CALL_HEAP, 0x1120fffc, 0, 0), -SOS_EFAULT));
+    l = look(SOS_CALL_SCREEN_OPEN, 0x11202000, 4, 0);
+    CHECK(l.what == NATIVE_ASK && l.req.arg[0] == 4 && l.out.at == 0x11202000 && l.out.len == 4 && !l.req.len);
+    l = look(SOS_CALL_SCREEN_KEY, 0x11202000, 5000, 77);
+    CHECK(l.what == NATIVE_ASK && l.req.arg[0] == SOS_IO_MAX && l.req.arg[1] == 77 && l.out.len == SOS_IO_MAX);
+    l = look(SOS_CALL_SCREEN_DRAW, 0x11202000, SOS_SCREEN_DATA, 0);
+    CHECK(l.what == NATIVE_ASK && l.req.len == SOS_SCREEN_DATA && l.in[0].at == 0x11202000 &&
+          l.in[0].len == SOS_SCREEN_DATA && !l.out.len);
+    CHECK(answers(look(SOS_CALL_SCREEN_DRAW, 0x11202000, SOS_SCREEN_DATA + 1, 0), -SOS_EINVAL));
+    CHECK(answers(look(SOS_CALL_SCREEN_DRAW, 0x11202000, 0xffffffff, 0), -SOS_EFAULT));
+    CHECK_EQ(look(SOS_CALL_SCREEN_CLOSE, 0, 0, 0).what, NATIVE_ASK);
     l = look(SOS_CALL_SLEEP, 7, 2, 0);
     CHECK(l.what == NATIVE_SLEEP && l.us == (2ull << 32 | 7));
 }

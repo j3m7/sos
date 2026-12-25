@@ -18,10 +18,11 @@
 
 // A request for the screen. All but what `data` points at is core 0's own copy.
 typedef struct {
-    uint32_t op;                        // SCRIPT_SCREEN_* (script/script_screen.h)
+    uint32_t op;                        // SOS_CALL_SCREEN_* (edit/taskscreen_abi.h)
     uint32_t ms;                        // ... _KEY: how long at most
+    uint32_t room;                      // bytes the task has for the answer's data
     uint32_t len;                       // bytes at `data`
-    // SCRIPT_SCREEN_DATA bytes, also for the answer's. The task may change them at any moment: nothing in
+    // SOS_SCREEN_DATA bytes, also for the answer's. The task may change them at any moment: nothing in
     // them is read twice.
     uint8_t *data;
 } taskscreen_req_t;
@@ -32,14 +33,17 @@ typedef struct {
     uint32_t (*drop_output)(void);      // what it printed is dropped: how many bytes
     bool (*over)(void);                 // it ended or was stopped
     bool (*request)(taskscreen_req_t *r);       // one for the screen waits; the same until it is answered
-    // -1 and why, or the result, with `len` bytes of its data.
-    void (*answer)(int64_t result, uint32_t len, const char *why);
+    // The result, or below 0 an error's number negated, with `len` bytes of its data.
+    void (*answer)(int32_t value, uint32_t len);
+    // Whether the task's side shows the end of what was dropped itself (in `then`): its number of bytes isn't said.
+    // NULL: never.
+    bool (*shows_dropped)(void);
     fshost_then_fn then;                // the screen has closed (fshost_then()), with the job as its argument
 } taskscreen_ops_t;
 
 // From the task's own job, for a request to open that waits: the job is the screen's now, and answers it.
-// Or why not, and nothing has changed. `name` goes before what is said, and must stay.
-const char *taskscreen_start(shell_t *sh, const taskscreen_ops_t *ops, void *job, const char *name);
+// False: no memory for it, and nothing has changed. `name` goes before what is said, and must stay.
+bool taskscreen_start(shell_t *sh, const taskscreen_ops_t *ops, void *job, const char *name);
 bool taskscreen_is_open(void);
 // The task is freed under an open screen: the view belongs to its shell, which closes it when it goes on;
 // the next task may open its own.

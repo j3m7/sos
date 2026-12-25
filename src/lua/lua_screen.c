@@ -11,7 +11,6 @@
 
 #include "lauxlib.h"
 #include "core/core1_statics.h"
-#include "shell/keys.h"
 
 #define SCREEN_META "sos.screen"
 #define KEY_WAIT_MAX_MS (24u * 3600u * 1000u)  // the longest timeout s:key() takes as one
@@ -24,8 +23,8 @@ typedef struct {
     bool cshown;
     bool dirty;                         // rows or the cursor set since the last flush
     size_t len;                         // bytes in buf: the header's room, then rows
-    uint8_t buf[SCRIPT_SCREEN_DATA];
-    uint32_t keys[SCRIPT_SCREEN_KEYS_MAX]; // the last answer's keys not given out yet
+    uint8_t buf[SOS_SCREEN_DATA];
+    uint32_t keys[SOS_SCREEN_KEYS_MAX]; // the last answer's keys not given out yet
     int kn, ki;
 } scr_t;
 
@@ -50,11 +49,11 @@ static void put16(uint8_t *p, unsigned v) {
 
 // What is in buf goes to core 0; `end`: the frame is complete.
 static int send(scr_t *s, bool end, const char **why) {
-    s->buf[0] = (uint8_t)((end ? SCRIPT_SCREEN_DRAW_END : 0) | (s->cshown ? SCRIPT_SCREEN_DRAW_CURSOR : 0));
+    s->buf[0] = (uint8_t)((end ? SOS_SCREEN_DRAW_END : 0) | (s->cshown ? SOS_SCREEN_DRAW_CURSOR : 0));
     put16(s->buf + 1, (unsigned)s->crow);
     put16(s->buf + 3, (unsigned)s->ccol);
     int r = s->ops->draw(s->buf, s->len, why);
-    s->len = SCRIPT_SCREEN_HEAD;
+    s->len = SOS_SCREEN_HEAD;
     if (end)
         s->dirty = false;
     return r;
@@ -79,7 +78,7 @@ static int colour(const char *w, size_t n) {
     return 0;
 }
 
-// The words of an attribute string as SCRIPT_SCREEN_A_* bits; an unknown word raises an error.
+// The words of an attribute string as SOS_SCREEN_A_* bits; an unknown word raises an error.
 static unsigned parse_attrs(lua_State *L, const char *a) {
     unsigned v = 0;
     while (*a) {
@@ -93,17 +92,17 @@ static unsigned parse_attrs(lua_State *L, const char *a) {
             break;
         int c;
         if (n == 4 && !memcmp(w, "bold", 4))
-            v |= SCRIPT_SCREEN_A_BOLD;
+            v |= SOS_SCREEN_A_BOLD;
         else if (n == 3 && !memcmp(w, "dim", 3))
-            v |= SCRIPT_SCREEN_A_DIM;
+            v |= SOS_SCREEN_A_DIM;
         else if (n == 9 && !memcmp(w, "underline", 9))
-            v |= SCRIPT_SCREEN_A_UNDERLINE;
+            v |= SOS_SCREEN_A_UNDERLINE;
         else if (n == 7 && !memcmp(w, "reverse", 7))
-            v |= SCRIPT_SCREEN_A_REVERSE;
+            v |= SOS_SCREEN_A_REVERSE;
         else if ((c = colour(w, n)) != 0)
-            v = (v & ~(0xfu << SCRIPT_SCREEN_A_FG_SHIFT)) | ((unsigned)c << SCRIPT_SCREEN_A_FG_SHIFT);
+            v = (v & ~(0xfu << SOS_SCREEN_A_FG_SHIFT)) | ((unsigned)c << SOS_SCREEN_A_FG_SHIFT);
         else if (n > 3 && !memcmp(w, "on_", 3) && (c = colour(w + 3, n - 3)) != 0)
-            v = (v & ~(0xfu << SCRIPT_SCREEN_A_BG_SHIFT)) | ((unsigned)c << SCRIPT_SCREEN_A_BG_SHIFT);
+            v = (v & ~(0xfu << SOS_SCREEN_A_BG_SHIFT)) | ((unsigned)c << SOS_SCREEN_A_BG_SHIFT);
         else
             luaL_error(L, "unknown attribute '%s'", lua_pushlstring(L, w, n));
     }
@@ -121,7 +120,7 @@ static void add_text(rowbuf_t *rb, const char *t, size_t n, unsigned attr) {
     if (!n)
         return;
     if (attr != rb->attr) {
-        luaL_addchar(&rb->b, SCRIPT_SCREEN_ATTR);
+        luaL_addchar(&rb->b, SOS_SCREEN_ATTR);
         luaL_addchar(&rb->b, (char)(attr & 0xff));
         luaL_addchar(&rb->b, (char)(attr >> 8));
         rb->attr = attr;
@@ -178,18 +177,18 @@ static int l_row(lua_State *L) {
     }
     luaL_pushresult(&rb.b);
     const char *row = lua_tolstring(L, -1, &n);
-    size_t most = SCRIPT_SCREEN_DATA - SCRIPT_SCREEN_HEAD - SCRIPT_SCREEN_ROW_HEAD;
+    size_t most = SOS_SCREEN_DATA - SOS_SCREEN_HEAD - SOS_SCREEN_ROW_HEAD;
     if (n > most)
         n = most;                       // wider than any terminal: cut
-    if (s->len + SCRIPT_SCREEN_ROW_HEAD + n > SCRIPT_SCREEN_DATA) {
+    if (s->len + SOS_SCREEN_ROW_HEAD + n > SOS_SCREEN_DATA) {
         const char *why = NULL;
         if (send(s, false, &why) < 0)
             return luaL_error(L, "%s", why ? why : "the screen failed");
     }
     put16(s->buf + s->len, (unsigned)(r - 1));
     put16(s->buf + s->len + 2, (unsigned)n);
-    memcpy(s->buf + s->len + SCRIPT_SCREEN_ROW_HEAD, row, n);
-    s->len += SCRIPT_SCREEN_ROW_HEAD + n;
+    memcpy(s->buf + s->len + SOS_SCREEN_ROW_HEAD, row, n);
+    s->len += SOS_SCREEN_ROW_HEAD + n;
     s->dirty = true;
     return 0;
 }
@@ -253,51 +252,51 @@ static size_t utf8(uint32_t cp, char *out) {
 }
 
 static const struct {
-    int key;
+    uint32_t key;
     const char *name;
 } special[] = {
-    {KEY_UP, "up"},
-    {KEY_DOWN, "down"},
-    {KEY_RIGHT, "right"},
-    {KEY_LEFT, "left"},
-    {KEY_HOME, "home"},
-    {KEY_END, "end"},
-    {KEY_INSERT, "insert"},
-    {KEY_DELETE, "delete"},
-    {KEY_PGUP, "pgup"},
-    {KEY_PGDN, "pgdn"},
-    {KEY_WORD_LEFT, "C-left"},
-    {KEY_WORD_RIGHT, "C-right"},
-    {KEY_WORD_DELETE, "M-d"},
-    {KEY_WORD_BACKSPACE, "M-backspace"},
-    {KEY_CTRL_HOME, "C-home"},
-    {KEY_CTRL_END, "C-end"},
-    {KEY_SHIFT_UP, "S-up"},
-    {KEY_SHIFT_DOWN, "S-down"},
-    {KEY_SHIFT_RIGHT, "S-right"},
-    {KEY_SHIFT_LEFT, "S-left"},
-    {KEY_SHIFT_HOME, "S-home"},
-    {KEY_SHIFT_END, "S-end"},
-    {KEY_SHIFT_PGUP, "S-pgup"},
-    {KEY_SHIFT_PGDN, "S-pgdn"},
-    {KEY_SHIFT_WORD_LEFT, "S-C-left"},
-    {KEY_SHIFT_WORD_RIGHT, "S-C-right"},
-    {KEY_SHIFT_CTRL_HOME, "S-C-home"},
-    {KEY_SHIFT_CTRL_END, "S-C-end"},
+    {SOS_KEY_UP, "up"},
+    {SOS_KEY_DOWN, "down"},
+    {SOS_KEY_RIGHT, "right"},
+    {SOS_KEY_LEFT, "left"},
+    {SOS_KEY_HOME, "home"},
+    {SOS_KEY_END, "end"},
+    {SOS_KEY_INSERT, "insert"},
+    {SOS_KEY_DELETE, "delete"},
+    {SOS_KEY_PGUP, "pgup"},
+    {SOS_KEY_PGDN, "pgdn"},
+    {SOS_KEY_CTRL_LEFT, "C-left"},
+    {SOS_KEY_CTRL_RIGHT, "C-right"},
+    {SOS_KEY_ALT_D, "M-d"},
+    {SOS_KEY_ALT_BACKSPACE, "M-backspace"},
+    {SOS_KEY_CTRL_HOME, "C-home"},
+    {SOS_KEY_CTRL_END, "C-end"},
+    {SOS_KEY_SHIFT_UP, "S-up"},
+    {SOS_KEY_SHIFT_DOWN, "S-down"},
+    {SOS_KEY_SHIFT_RIGHT, "S-right"},
+    {SOS_KEY_SHIFT_LEFT, "S-left"},
+    {SOS_KEY_SHIFT_HOME, "S-home"},
+    {SOS_KEY_SHIFT_END, "S-end"},
+    {SOS_KEY_SHIFT_PGUP, "S-pgup"},
+    {SOS_KEY_SHIFT_PGDN, "S-pgdn"},
+    {SOS_KEY_SHIFT_CTRL_LEFT, "S-C-left"},
+    {SOS_KEY_SHIFT_CTRL_RIGHT, "S-C-right"},
+    {SOS_KEY_SHIFT_CTRL_HOME, "S-C-home"},
+    {SOS_KEY_SHIFT_CTRL_END, "S-C-end"},
 };
 
 bool lua_screen_key_name(uint32_t k, char *out) {
-    if (k == SCRIPT_SCREEN_RESIZE) {
+    if (k == SOS_KEY_RESIZE) {
         strcpy(out, "resize");
         return true;
     }
-    if (k >= SCRIPT_SCREEN_CHAR && k < SCRIPT_SCREEN_CHAR + 0x110000u) {
-        out[utf8(k - SCRIPT_SCREEN_CHAR, out)] = '\0';
+    if (k >= SOS_KEY_CHAR && k < SOS_KEY_CHAR + 0x110000u) {
+        out[utf8(k - SOS_KEY_CHAR, out)] = '\0';
         return true;
     }
     if (k >= 0x100) {
         for (size_t i = 0; i < sizeof(special) / sizeof(special[0]); i++)
-            if ((uint32_t)special[i].key == k) {
+            if (special[i].key == k) {
                 strcpy(out, special[i].name);
                 return true;
             }
@@ -336,7 +335,7 @@ bool lua_screen_key_name(uint32_t k, char *out) {
 // s:key([timeout]): the next key's name; nil when the time is up; nil and why if it can't.
 static int l_key(lua_State *L) {
     scr_t *s = check_open(L);
-    uint32_t ms = SCRIPT_SCREEN_FOREVER;
+    uint32_t ms = SOS_SCREEN_FOREVER;
     if (!lua_isnoneornil(L, 2)) {
         lua_Number t = luaL_checknumber(L, 2);
         if (!(t > 0))
@@ -349,7 +348,7 @@ static int l_key(lua_State *L) {
     // Belt and braces: whatever kn and ki hold, the loop below reads only keys[0 .. KEYS_MAX).
     // l_open zeroes them and the answer (below) caps kn, so this never fires now; it keeps a
     // future slip from reading a key outside the object, as #1442 did.
-    if (s->kn < 0 || s->kn > SCRIPT_SCREEN_KEYS_MAX)
+    if (s->kn < 0 || s->kn > SOS_SCREEN_KEYS_MAX)
         s->kn = 0;
     if (s->ki < 0 || s->ki > s->kn)
         s->ki = s->kn;
@@ -373,12 +372,12 @@ static int l_key(lua_State *L) {
             lua_pushnil(L);
             return 1;
         }
-        s->kn = n > SCRIPT_SCREEN_KEYS_MAX ? SCRIPT_SCREEN_KEYS_MAX : n;
+        s->kn = n > SOS_SCREEN_KEYS_MAX ? SOS_SCREEN_KEYS_MAX : n;
         s->ki = 0;
         // Should none of them have a name, the next ask doesn't wait the whole time again: a
         // limited wait ends with what is already typed (a nil a little early beats a wait that
         // keys without names could make endless).
-        if (ms != SCRIPT_SCREEN_FOREVER)
+        if (ms != SOS_SCREEN_FOREVER)
             ms = 0;
     }
 }
@@ -430,7 +429,7 @@ static int l_open(lua_State *L) {
     memset(s, 0, offsetof(scr_t, buf));  // (buf and keys need no clearing: len and kn say what is in them)
     s->kn = s->ki = 0;                  // after buf: not cleared above, and the memory may hold anything
     s->ops = ops;
-    s->len = SCRIPT_SCREEN_HEAD;
+    s->len = SOS_SCREEN_HEAD;
     luaL_setmetatable(L, SCREEN_META);
     const char *why = NULL;
     if (ops->open(&s->rows, &s->cols, &why) < 0)

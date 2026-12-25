@@ -4,12 +4,13 @@
 // The calls of a native program (docs/design/native.md §5, §12): their numbers, flags, errors and
 // structures. Programs on the card outlive a firmware update: a number is never used again for
 // something else, and a structure only grows at its end. The calls on files, which scripts can use too,
-// are in files/openfiles_abi.h. No other SOS header is needed, since the programs' own library has a copy
-// of the two.
+// are in files/openfiles_abi.h, those on the full screen in edit/taskscreen_abi.h. No other SOS header is needed,
+// since the programs' own library has a copy of the three.
 
 #ifndef SOS_ABI_H
 #define SOS_ABI_H
 
+#include "edit/taskscreen_abi.h"
 #include "files/openfiles_abi.h"
 
 #define SOS_ABI_VERSION 1
@@ -28,6 +29,12 @@ enum {
     SOS_CALL_SLEEP = 35,                // how long: its low word, its high word
     // The memory that is free for the program, above its data and below its stack.
     SOS_CALL_HEAP = 36,                 // to (uint32_t[2]): its first byte, the byte after its last
+    // 37 to 40: the full screen (edit/taskscreen_abi.h). -SOS_ENOTTY: it has no terminal of its own (a pipe, a
+    // file, a shell script, the background); `ssh -T` has one here, though SOS_CALL_ISATTY says no.
+    // -SOS_EBUSY: one is open. -SOS_EINVAL: none is, or a draw that is too long, cut short or has unknown
+    // flags, or no room for the answer. -SOS_ENOMEM: none for it, or for a row.
+    // After the last two of a draw the rows before the bad one are in, but not shown.
+    // While it is open, what the program prints isn't shown, and a read of file 0 gives -SOS_EBUSY.
 };
 
 // Reading file 0: a pipe's bytes, or a line the person typed, its end included, which a program may take
@@ -35,6 +42,7 @@ enum {
 
 enum {                                  // errors of these calls; the others are the files'
     SOS_EAGAIN = 11,
+    SOS_ENOTTY = 25,
     SOS_ERANGE = 34,
 };
 
