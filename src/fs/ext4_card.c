@@ -87,6 +87,7 @@ static bool shape_read(void *ctx, uint64_t off, void *buf, size_t len) {
     while (len) {
         uint64_t lba = off / SECTOR;
         size_t at = (size_t)(off % SECTOR), n = SECTOR - at < len ? SECTOR - at : len;
+        ext4_block_forget(&bdev);               // ph_buf is filled past lwext4
         if (bd_bread(&bdev, ph_buf, part.start + lba, 1) != EOK)
             return false;
         memcpy(out, ph_buf + at, n);

@@ -3451,6 +3451,11 @@ sos_split_test(fs_ext4 test_fs_ext4 failures=allocation_failures
 add_executable(test_fs_ext4_cuts test_fs_ext4_cuts.c ${FS_EXT4_TEST_SOURCES})
 target_link_libraries(test_fs_ext4_cuts PRIVATE sos_ext4_host)
 add_test(NAME fs_ext4_cuts_staged COMMAND test_fs_ext4_cuts)
+# Writes that don't begin or end at a sector's edge: what they cost the card, and that the files
+# read back (test_fs_ext4_ragged.c).
+add_executable(test_fs_ext4_ragged test_fs_ext4_ragged.c ${FS_EXT4_TEST_SOURCES})
+target_link_libraries(test_fs_ext4_ragged PRIVATE sos_ext4_host)
+add_test(NAME fs_ext4_ragged COMMAND test_fs_ext4_ragged)
 add_test(NAME fs_ext4_cuts_staged_8_blocks COMMAND test_fs_ext4_cuts --blocks 8)
 add_test(NAME fs_ext4_cuts_staged_close COMMAND test_fs_ext4_cuts --mode close)
 add_test(NAME fs_ext4_cuts_staged_largest COMMAND test_fs_ext4_cuts --kb 4096 --blocks 64)

@@ -89,6 +89,13 @@ struct ext4_blockdev_iface {
 	/**@brief   Block size buffer: physical*/
 	uint8_t *ph_bbuf;
 
+	/* Added by SOS (lib/lwext4/SOS-CHANGES.md): ph_bbuf holds physical
+	 * block ph_bbuf_blk as the device has it, when ph_bbuf_held. Kept by
+	 * the reads and writes in ext4_blockdev.c; whoever else fills ph_bbuf
+	 * or writes the device another way calls ext4_block_forget(). */
+	uint64_t ph_bbuf_blk;
+	bool ph_bbuf_held;
+
 	/**@brief   Reference counter to block device interface*/
 	uint32_t ph_refctr;
 
@@ -258,6 +265,19 @@ int ext4_blocks_set_direct(struct ext4_blockdev *bdev, const void *buf,
  * @param   buf input buffer
  * @param   len length of the write buffer
  * @return  standard error code*/
+/* Added by SOS (lib/lwext4/SOS-CHANGES.md): as ext4_block_writebytes(), for
+ * bytes after which nothing on the device needs keeping up to the end of
+ * their physical block (a file's last bytes) when `last`: the rest of that
+ * block is written as zeros, or as it was if ph_bbuf holds it, and not read. */
+int ext4_block_writebytes_last(struct ext4_blockdev *bdev, uint64_t off,
+			       const void *buf, uint32_t len, bool last);
+
+/* Added by SOS: ph_bbuf is no longer taken for a block of the device. */
+static inline void ext4_block_forget(struct ext4_blockdev *bdev)
+{
+	bdev->bdif->ph_bbuf_held = false;
+}
+
 int ext4_block_writebytes(struct ext4_blockdev *bdev, uint64_t off,
 			  const void *buf, uint32_t len);
 

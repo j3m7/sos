@@ -739,3 +739,26 @@ last name is in, and that name's place in the path. The backend has just found b
 isn't a directory in use, or that leaves more than one name, is `EIO` before anything changes. A
 directory's rename walks to the new name from the root all the same, since that walk refuses to move
 it into itself. `ext4_mode_set_inode()` and `ext4_owner_set_inode()` take the inode the path names.
+
+### `src/ext4_blockdev.c`, `src/ext4.c`, `include/ext4_blockdev.h`: a sector written in part is read only when it must be
+
+Not offered upstream yet.
+
+`ext4_block_writebytes()` read a physical block (a card's 512-byte sector) before each write that
+covered it in part, changed the bytes in `ph_bbuf` and wrote it back: one read at each ragged end
+of every write. A file written piece by piece goes on in the sector it last wrote, so nearly all
+of those reads fetched what `ph_bbuf` had just held; and behind a file's last bytes there is
+nothing to keep. On a card each read also ends the driver's open multi-block write. With the
+changes:
+- `ph_bbuf` is known to hold a block as the device has it (`ph_bbuf_blk`, `ph_bbuf_held` in the
+  interface): the one last read into it or written from it, set in `ext4_bdif_bread()` and
+  `ext4_bdif_bwrite()`, the only two calls that reach the device. Any other write that covers
+  that block, any write that fails, `ext4_block_init()` and the last `ext4_block_fini()` end it.
+  Code outside lwext4 that fills `ph_bbuf` itself, or writes the device past lwext4 while it is
+  mounted, calls `ext4_block_forget()`.
+- `ext4_block_writebytes()` reads a block it covers in part only if `ph_bbuf` doesn't hold it.
+  Nothing is held back: the same sectors are written in the same order as before.
+- `ext4_block_writebytes_last()` takes `last`: nothing behind these bytes needs keeping up to the
+  end of their physical block. Then the last block isn't read: the rest of it is written as it
+  is held, or as zeros (before, as whatever the card had there). `ext4_fwrite()` says so for the
+  bytes that end at or past the file's size, `ext4_write_part()` passes it on.
