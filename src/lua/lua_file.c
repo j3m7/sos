@@ -199,7 +199,7 @@ static int f_scope_end(lua_State *L) {
     lua_pop(L, 1);
     if (!error)
         return lua_error(L);
-    lua_rawsetp(L, LUA_REGISTRYINDEX, &files);      // for lua_file_end(): nobody has heard of it
+    lua_rawsetp(L, LUA_REGISTRYINDEX, (const void *)&files);      // for lua_file_end(): nobody has heard of it
     return 0;
 }
 
@@ -619,7 +619,7 @@ void lua_file_push(lua_State *L, void (*stop)(lua_State *L)) {
 }
 
 bool lua_file_end(lua_State *L, char *why, size_t cap) {
-    bool ok = lua_rawgetp(L, LUA_REGISTRYINDEX, &files) != LUA_TSTRING;    // allocates nothing
+    bool ok = lua_rawgetp(L, LUA_REGISTRYINDEX, (const void *)&files) != LUA_TSTRING;    // allocates nothing
     if (!ok)
         snprintf(why, cap, "%s", lua_tostring(L, -1));
     lua_pop(L, 1);
