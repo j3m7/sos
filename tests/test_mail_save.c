@@ -24,6 +24,9 @@
 #include "mail/mailpath.h"
 #include "mail/mime.h"
 #include "fs_own.h"
+#ifdef SOS_EXT4_TWIN_TEST
+#include "fs_mem_ext4.h"
+#endif
 #include "test.h"
 
 // --- what mail_save.c needs from the rest of SOS ----------------------------------------------------
@@ -165,6 +168,19 @@ static fs_card_t one_mount(void) {
 }
 static fs_backend_t layer_backend;
 
+// What is written through the layer: how many writes, and how many were neither a whole 4 KB
+// piece at a multiple of 4 KB nor the file's last.
+#define PIECE 4096u
+static unsigned writes, odd_writes;
+static bool last_was_odd;
+static fs_err_t seen_write(fs_file_store_t *f, const void *buf, size_t n, size_t *put) {
+    writes++;
+    odd_writes += last_was_odd;             // the one before wasn't the last after all
+    last_was_odd = n != PIECE;
+    CHECK_EQ(fs_mem_backend.tell(f) % PIECE, 0u);
+    return fs_mem_backend.write(f, buf, n, put);
+}
+
 static void card(void) {
     if (!card_made) {
         card_made = true;
@@ -172,6 +188,7 @@ static void card(void) {
         fs_mem_set_capacity(4u << 20);
         layer_backend = fs_mem_backend;
         layer_backend.card_id = one_mount;
+        layer_backend.write = seen_write;
         fs_init(&layer_backend);            // stage.c's calls go through the layer to this card
         CHECK(stage_make_layout(&FS_SYSTEM, NULL, 0) == FS_OK);
         CHECK_EQ(fs_mkdir(&FS_SYSTEM, "/var/mail/1000"), FS_OK);
@@ -486,6 +503,138 @@ TEST(a_refused_write_says_the_cards_reason) {
     free(m);
 }
 
+// --- the part reaches the card in whole pieces --------------------------------------------------
+
+typedef enum { AS_IS, QP, BASE64 } enc_t;
+
+// Message 1 with a part of `n` bytes (`data`), encoded as `enc`, named big.bin.
+static char *encoded_message(enc_t enc, const uint8_t *data, size_t n) {
+    static const char *const cte[] = {"8bit", "quoted-printable", "base64"};
+    static const char b64[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    char *m = malloc(4 * n + 1024);
+    size_t k = (size_t)sprintf(m, "Content-Type: multipart/mixed; boundary=b\r\n\r\n--b\r\n"
+                               "Content-Type: application/octet-stream\r\n"
+                               "Content-Transfer-Encoding: %s\r\n"
+                               "Content-Disposition: attachment; filename=big.bin\r\n\r\n",
+                               cte[enc]);
+    if (enc == AS_IS) {
+        memcpy(m + k, data, n);
+        k += n;
+    } else if (enc == QP) {
+        for (size_t i = 0; i < n; i++) {
+            if (data[i] > ' ' && data[i] < 127 && data[i] != '=')
+                m[k++] = (char)data[i];
+            else
+                k += (size_t)sprintf(m + k, "=%02X", data[i]);
+            if (i % 24 == 23)
+                k += (size_t)sprintf(m + k, "=\r\n");
+        }
+    } else {
+        for (size_t i = 0; i < n; i += 3) {
+            unsigned v = (unsigned)data[i] << 16 | (i + 1 < n ? (unsigned)data[i + 1] << 8 : 0) |
+                         (i + 2 < n ? data[i + 2] : 0u);
+            m[k++] = b64[v >> 18];
+            m[k++] = b64[v >> 12 & 63];
+            m[k++] = i + 1 < n ? b64[v >> 6 & 63] : '=';
+            m[k++] = i + 2 < n ? b64[v & 63] : '=';
+            if (i % 57 == 54)
+                k += (size_t)sprintf(m + k, "\r\n");
+        }
+    }
+    sprintf(m + k, "\r\n--b--\r\n");
+    return m;
+}
+
+// `n` bytes: any value for the encoded parts, no NUL, CR, LF or '-' for the one as it is.
+static uint8_t *some_bytes(enc_t enc, size_t n) {
+    uint8_t *d = malloc(n + 1);
+    uint32_t x = 12345;
+    for (size_t i = 0; i < n; i++) {
+        x = x * 1103515245u + 12345u;
+        d[i] = enc == AS_IS ? (uint8_t)('0' + (x >> 16) % 64) : (uint8_t)(x >> 16);
+    }
+    return d;
+}
+
+TEST(written_in_whole_pieces) {
+    static const size_t sizes[] = {0, 1, 95, PIECE - 1, PIECE, PIECE + 1, 3 * PIECE,
+                                   3 * PIECE + 97, 50000};
+    for (enc_t enc = AS_IS; enc <= BASE64; enc++) {
+        for (size_t i = 0; i < sizeof(sizes) / sizeof(sizes[0]); i++) {
+            size_t n = sizes[i], got = 0;
+            uint8_t *d = some_bytes(enc, n);
+            char *m = encoded_message(enc, d, n);
+            writes = odd_writes = 0;
+            last_was_odd = false;
+            CHECK(save(m, "1", true));
+            CHECK_EQ(writes, (n + PIECE - 1) / PIECE);
+            CHECK_EQ(odd_writes, 0u);
+            char *b = slurp(SAVED "big.bin", &got);
+            CHECK(b && got == n && !memcmp(b, d, n));
+            free(b);
+            free(m);
+            free(d);
+        }
+    }
+    clear_dir("/var/mail/1000/_saved/a");
+}
+
+// Each write of a base64 part refused in turn, the rest at the end too, and the save stopped at
+// each step: nothing left, and an old file with -f as it was.
+TEST(a_gathered_part_fails_whole) {
+    size_t n = 2 * PIECE + 100;
+    uint8_t *d = some_bytes(BASE64, n);
+    char *m = encoded_message(BASE64, d, n);
+    clear_dir("/var/mail/1000/_saved/a");
+    CHECK(save(m, "1", false));
+    int total = steps;
+    put_file(SAVED "big.bin", "old", 3);
+    for (int i = 1; i <= 3 + total; i++) {
+        if (i <= 3)
+            fs_mem_fail(FS_MEM_WRITE, (unsigned)i, FS_NOSPC);
+        else
+            cancel_at = i - 3;
+        CHECK(!save(m, "1", true));
+        fs_mem_fail(FS_MEM_WRITE, 0, FS_OK);
+        cancel_at = 0;
+        if (i <= 3)
+            CHECK(strstr(said, "can't write on the card: the card is full\n") != NULL);
+        char *b = slurp(SAVED "big.bin", NULL);
+        CHECK(b && !strcmp(b, "old"));
+        free(b);
+        CHECK_EQ(count_dir("/var/mail/1000/_saved/a"), 1u);
+    }
+    clear_dir("/var/mail/1000/_saved/a");
+    free(m);
+    free(d);
+}
+
+#ifdef SOS_EXT4_TWIN_TEST
+// What the card is asked to write for 192 KB of base64: far from one write per 96 bytes.
+TEST(card_writes) {
+    size_t n = 192 * 1024;
+    uint8_t *d = some_bytes(BASE64, n);
+    char *m = encoded_message(BASE64, d, n);
+    (void)save(m, "1", true);               // the directories made
+    put_file(msg_for_lookup, m, strlen(m));
+    fs_mem_ext4_record();
+    failed_calls = 0;
+    CHECK(mail_lock_take());
+    mail_save_start(&sh, files_cred(&sh), msg_for_lookup, "1", true, "/var/mail/1000/_saved/a");
+    fs_sync_all();
+    printf("192 KB of base64: %u card writes\n", fs_mem_ext4_recorded());
+    CHECK(fs_mem_ext4_recorded() < 150);
+    CHECK_EQ(failed_calls, 0);
+    size_t got = 0;
+    char *b = slurp(SAVED "big.bin", &got);
+    CHECK(b && got == n && !memcmp(b, d, n));
+    free(b);
+    clear_dir("/var/mail/1000/_saved/a");
+    free(m);
+    free(d);
+}
+#endif
+
 // Past the walker's limits: an opaque container is refused, not saved as a raw blob.
 TEST(opaque_and_unknown_encoding) {
     char m[2048];
@@ -561,6 +710,12 @@ TEST(card_changed) {
     free(m);
 }
 
+#ifdef SOS_EXT4_TWIN_TEST
+#define RUN_CARD_WRITES() RUN(card_writes)
+#else
+#define RUN_CARD_WRITES() (void)0
+#endif
+
 TEST_MAIN(
     RUN(numbered_names);
     RUN(base64_attachment);
@@ -576,4 +731,7 @@ TEST_MAIN(
     RUN(card_changed);
     RUN(opaque_and_unknown_encoding);
     RUN(a_save_goes_as_its_shell);
+    RUN(written_in_whole_pieces);
+    RUN(a_gathered_part_fails_whole);
+    RUN_CARD_WRITES();
 )
