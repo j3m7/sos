@@ -199,7 +199,8 @@ typedef enum {
 
 // A file as a chunked read's open found it (LR_READ, script_held_read_id(), #698, #1270): the
 // next chunk, which may open the file again by name, compares it with this to see a file
-// replaced, cut or rewritten in place between the two. 24 bytes; all 0: nothing to compare.
+// replaced, cut or rewritten in place between the two. 24 bytes; all 0, or SCRIPT_MARK_FRESH:
+// nothing to compare.
 typedef struct {
     uint32_t ino, gen;              // fs_file_id(): the inode and generation
     uint32_t size;                  // fs_size(), UINT32_MAX for 4 GiB or more (a chunked read
@@ -213,6 +214,10 @@ typedef struct {
 // read to run (a script's own, permissions.md §4): a file given away or unmarked between two
 // pieces is not the one that was allowed to run.
 #define SCRIPT_MARK_MODE 0x10000u
+// A request's `mode` alone, the rest 0: a new reading begins at this offset (sos.read(path, offset)),
+// with nothing to compare. If the last one reached the file's end there, the file is looked at again
+// (#1674).
+#define SCRIPT_MARK_FRESH 0x20000u
 
 // Core 1's: the request. The payload is in script_job.data.
 typedef struct {
@@ -223,7 +228,7 @@ typedef struct {
     uint64_t place;                 // LR_LIST: the place to go on from (64 bits: fs_dir_tell(),
                                     // over ext4 a hash key)
     uint32_t arg;                   // LR_INFO: the table's argument
-    script_file_mark_t mark;           // LR_READ: the mark an earlier chunk gave (all 0: none)
+    script_file_mark_t mark;           // LR_READ: the mark an earlier chunk gave (none: all 0 or FRESH)
     uint8_t run;                    // LR_READ: the read is the script's own, opened to run (the
                                     // starter's read and execute, permissions.md §4)
     uint32_t len;
