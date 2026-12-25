@@ -58,7 +58,8 @@ struct mail_sync {
     uint8_t steps[3];
     uint32_t pi, pe;
     char set[1040];                     // after the push: the name a file is renamed from
-                                        // (rename_file()), off the stack
+                                        // (rename_file()), and the reconcile pass's paths, off
+                                        // the stack
     unsigned since_save;
     phase_t after_save;                 // where PH_SAVE goes next
     bool card_changed;                  // opts.card_gen moved: the card is never touched again
@@ -1347,15 +1348,57 @@ static void seen_rec(mail_sync_t *y, const mail_rec_t *r) {
 //     left it behind: a flag change cut between its save and its rename, a rename that failed,
 //     a Maildir client or someone over SFTP (their rename is no flag change here).
 // Other names are left alone (someone's own files). Ctrl-C ends the pass at once.
+
+// What the pass does with the entry of cur/ it has just read.
+typedef enum {
+    RC_NONE,                                // nothing: not ours to judge, or its record's file
+    RC_RENAME,                              // to its record's name
+    RC_REMOVE,
+    RC_END,                                 // no more entries
+} reconcile_t;
+
+// One entry read and judged, on its own frame (noinline): the entry is large, and the rename or
+// removal it asks for is made by step_reconcile() from a small frame, no deeper than the
+// listing's rename. The paths are left in the sync's block: the file in `set`, its record's name
+// in `dl_tmp` (no download is open and the push is over, as in rename_file()). *rec is the
+// record of a file to rename.
+static __attribute__((noinline)) reconcile_t reconcile_entry(mail_sync_t *y, mail_rec_t **rec) {
+    fs_stat_t fi;                           // where the FILINFO was
+    if (fs_readdir(&y->d, &fi) != FS_OK || !fi.name[0])
+        return RC_END;
+    uint32_t uid, uv;
+    if (fi.kind == FS_KIND_DIR || !mail_maildir_parse(fi.name, &uid, &uv))
+        return RC_NONE;
+    mail_rec_t *r = mail_fstate_find(&y->st, uid);
+    char own[MAIL_FILE_NAME_MAX + 1];
+    // A record deleted or moved here (not STORED) has no file to keep (2d: its file goes
+    // after the state is saved; a cut between leaves this one).
+    bool ours = r && (r->state & MAIL_REC_STORED) && uv == y->st.uidvalidity &&
+                mail_maildir_name(uid, uv, mail_rec_name_flags(r), own, sizeof(own));
+    if (ours && !strcmp(own, fi.name)) {
+        seen_rec(y, r);
+        return RC_NONE;                     // its record's file
+    }
+    if (!path(y->set, y->o.maildir, "/cur/", fi.name))
+        return RC_NONE;
+    if (!ours)
+        return RC_REMOVE;
+    *rec = r;
+    if (path(y->dl_tmp, y->o.maildir, "/cur/", own))
+        return RC_RENAME;
+    seen_rec(y, r);                         // no room for its record's name: kept as it is
+    return RC_NONE;
+}
+
 static void step_reconcile(mail_sync_t *y) {
-    char p[MAIL_SYNC_PATH_MAX];
     if (y->stop) {
         dir_shut(y);
         stop_now(y, "stopped");
         return;
     }
     if (!y->d_open) {
-        if (!path(p, y->o.maildir, "/cur", NULL) || fs_opendir(&y->d, y->o.who, p) != FS_OK) {
+        if (!path(y->set, y->o.maildir, "/cur", NULL) ||
+            fs_opendir(&y->d, y->o.who, y->set) != FS_OK) {
             y->phase = PH_SAVE;             // nothing to reconcile with: done
             y->after_save = PH_DONE;
             return;
@@ -1364,40 +1407,24 @@ static void step_reconcile(mail_sync_t *y) {
         memset(y->rec_seen, 0, sizeof(y->rec_seen));
         return;
     }
-    fs_stat_t fi;                           // where the FILINFO was
-    if (fs_readdir(&y->d, &fi) == FS_OK && fi.name[0]) {
-        uint32_t uid, uv;
-        if (fi.kind == FS_KIND_DIR || !mail_maildir_parse(fi.name, &uid, &uv))
-            return;
-        mail_rec_t *r = mail_fstate_find(&y->st, uid);
-        char own[MAIL_FILE_NAME_MAX + 1];
-        // A record deleted or moved here (not STORED) has no file to keep (2d: its file goes
-        // after the state is saved; a cut between leaves this one).
-        bool ours = r && (r->state & MAIL_REC_STORED) && uv == y->st.uidvalidity &&
-                    mail_maildir_name(uid, uv, mail_rec_name_flags(r), own, sizeof(own));
-        if (ours && !strcmp(own, fi.name)) {
-            seen_rec(y, r);
-            return;                         // its record's file
+    mail_rec_t *named = NULL;
+    reconcile_t todo = reconcile_entry(y, &named);
+    if (todo == RC_RENAME) {
+        // One call: the rename itself says whether the record's own file is there (FS_EXIST).
+        // Any other failure leaves the file where it is, still its message's (the walk met it).
+        fs_err_t err = fs_rename(y->o.who, y->set, y->dl_tmp, 0);
+        if (err == FS_EXIST) {
+            todo = RC_REMOVE;
+        } else {
+            seen_rec(y, named);
+            if (err == FS_OK)
+                y->stats.renamed++;
         }
-        if (!path(p, y->o.maildir, "/cur/", fi.name))
-            return;
-        if (ours) {
-            // One call: the rename itself says whether the record's own file is there (FS_EXIST).
-            // Any other failure leaves the file where it is, still its message's (the walk met it).
-            fs_err_t err = path(y->dl_tmp, y->o.maildir, "/cur/", own)
-                               ? fs_rename(y->o.who, p, y->dl_tmp, 0)
-                               : FS_INVAL;
-            if (err != FS_EXIST) {
-                seen_rec(y, r);
-                if (err == FS_OK)
-                    y->stats.renamed++;
-                return;
-            }
-        }
-        if (fs_remove(y->o.who, p) == FS_OK)
-            y->stats.cleaned++;
-        return;
     }
+    if (todo == RC_REMOVE && fs_remove(y->o.who, y->set) == FS_OK)
+        y->stats.cleaned++;
+    if (todo != RC_END)
+        return;
     dir_shut(y);
     y->phase = PH_SAVE;
     y->after_save = PH_DONE;
