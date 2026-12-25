@@ -314,7 +314,8 @@ bool fault_last_stack_smash(void) {
 // --- testing -------------------------------------------------------------------------------------
 
 static int recurse(int n);
-static int (*volatile recurse_p)(int) = recurse;    // through a pointer: not optimized away
+// (Both of these among what a task without privilege may read: the tests run in one too.)
+CORE1_READS static int (*volatile recurse_p)(int) = recurse;    // through a pointer: not optimized away
 
 static int __attribute__((noinline)) recurse(int n) {
     volatile char pad[64];
@@ -329,7 +330,7 @@ static int __attribute__((noinline)) recurse(int n) {
 // sits above buf: the write reaches it on the way to the saved registers. The check at the end
 // calls __stack_chk_fail() instead of returning to the corrupted return address. In an image
 // built without canaries (SOS_STACK_PROTECTOR=OFF) it returns there instead: a hard fault.
-static volatile unsigned smash_len = 64;
+CORE1_READS static volatile unsigned smash_len = 64;
 
 static void __attribute__((noinline)) smash(void) {
     char buf[16];

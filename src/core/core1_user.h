@@ -151,6 +151,8 @@ static inline bool core1_user_in_line(void) {
     return false;
 }
 
+static inline void core1_user_line(void) {}
+
 #endif
 
 #endif
