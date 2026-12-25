@@ -725,9 +725,9 @@ own `jobs`, `kill`, `fg`, `bg`, `attach` (already per user: users.md §5.4).
 - **One SSH session.** Ordinary users hold at most 2 of the 3 sessions; the third is taken
   only by a login as root. On a Pico Plus 2 W, with 4 places for shells and 2 for SFTP (the user,
   2026-12-24), they hold at most 3 shells and 2 SFTP sessions, and the fourth shell is root's. With
-  both SFTP places taken root gets no SFTP session either, until one ends: no command ends another
-  session, but `key del` and `user del` end those of a key or a user. This is the open item of users.md §13: without it users can keep
-  root out from afar. The guarantee covers logged-in users: it is decided where the login is
+  both SFTP places taken root gets no SFTP session either, but has the shell to end one from
+  (`logout <n>`). This is the open item of users.md §13: without it users can keep root out from
+  afar. The guarantee covers logged-in users: it is decided where the login is
   verified, so a refused user has a failed login (penalized like one) and no session. A
   connection that has not logged in yet, from anyone, can't keep the slot: when all are in
   use, a new connection takes the place of one older than 2 s (5 s once it has offered a

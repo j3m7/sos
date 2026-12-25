@@ -64,7 +64,9 @@ ssh <device-ip>
   (docs/design/health.md §9.11). So do the other random values the board sends: NTS requests'
   fields, and lwIP's DNS and DHCP ids and its ports (a keystream keyed from a DRBG).
 - `help` lists commands; `ssh` shows the active sessions (yours marked `*`) and `who` who is
-  logged in; `logout` or Ctrl-D ends the session.
+  logged in; `logout` or Ctrl-D ends the session. Root ends another one with `logout <n>`, or
+  `logout d<n>` for a detached one, by the numbers `ssh` lists: shell or SFTP, with its jobs and
+  without keeping it for `attach`. The user can log in again.
 
 ### A message at login
 
