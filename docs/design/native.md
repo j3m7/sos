@@ -1,9 +1,10 @@
 # Native programs on core 1, up to a C compiler that compiles itself: design note
 
-Status (2026-12-24): phases 0 to 2 of §9 are done: the compiler was measured on a PC, and the box (§4)
+Status (2026-12-25): phases 0 to 2 of §9 are done: the compiler was measured on a PC, and the box (§4)
 held in its test on a board, in test builds only. **Phase 3 (§12) is under way:** programs load,
-run, print, use files, read their input, know the time and exit, in builds with `NATIVE` on (§12.7).
-Starting by name comes next. The note covers the work between the firmware and the user's goal: compiled programs as a kind of core 1
+run, print, use files, read their input, know the time, start by their name and exit, and a C compiler
+runs as one. It is in every Plus 2 W image with a card (§12). The compiler has not built itself on a board yet.
+The note covers the work between the firmware and the user's goal: compiled programs as a kind of core 1
 task, and in the end a C compiler on the board that compiles itself. It builds on
 [lua-arena.md](lua-arena.md) (its §13 lists what the two share) and takes the place
 [groups.md](groups.md) §5 kept for a `native` runtime. §10 has the
@@ -403,8 +404,8 @@ host like the rest of SOS.
 ## 12. Phase 3 in detail
 
 Programs written in C and built on the PC run from the card. All of it is behind a build option,
-`SOS_FEATURE_NATIVE`, off in every preset and refused for any board but the Plus 2 W, until the user
-wants it in normal images. An independent review against the code and the compiler's source is folded in.
+`SOS_FEATURE_NATIVE`: on by default for the Plus 2 W with a card (the user's decision, 2026-12-25; off in
+every preset until then), and refused for any other board. An independent review against the code and the compiler's source is folded in.
 
 ### 12.1 The loader
 
@@ -576,7 +577,7 @@ way to a DMA channel, so what was checked stays as it was.
   unbroken wait up to 60 s, and an idle prompt any time. Before it goes back into the program, the
   runner says it waits no more. One that makes no call is cut off after 1 s. The kind is boxed with a
   patience of 1 s and never says it made progress, so the runner's one way of cutting a task off does
-  it, with its check that no lock is held; `core1 box`'s direct reset isn't used. The prompt is
+  it, with its check that no lock is held (it is said and logged as any stop, not as a warning); `core1 box`'s direct reset isn't used. The prompt is
   back at once, so for that second another start is refused as "still stopping".
 - **A dropped connection** leaves the program running with its shell, as any job (ssh-detach.md).
 - **Who may stop and see it:** its starter and root, as for scripts. `user del` stops the user's program,
