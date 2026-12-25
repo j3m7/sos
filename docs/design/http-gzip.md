@@ -1,15 +1,18 @@
 # Compressed answers in the HTTPS client: design note
 
-Status (2026-12-24): **step 1 built** (`http_opts_t.gzip`, `take_decoder()` and
+Status (2026-12-25): **both steps built and merged** (`http_opts_t.gzip`, `take_decoder()` and
 `read_decoded()` in `src/net/http.c`, the `gzip` option and `decoded` in `sos.http`,
-`tests/test_http_gzip.c`); not yet run on a board. The user gave the go for the work ("lets
-start with compression"); the decisions in §2 are recommendations until the user has read them.
+`tests/test_http_gzip.c`; the browser of sos-apps asks for it). Run on a Pico Plus 2 W: it
+works, and the answer is the same byte for byte, but **a page is not fetched faster**, because
+writing the download to the card is what takes the time (§7). The user gave the go for the
+work ("lets start with compression"); the decisions in §2 are recommendations until the user
+has read them.
 
 ## 1. The problem
 
-`net/http.c` never asks for a compressed answer ("Compressed responses aren't requested",
-[http.h](../../src/net/http.h)), so a page comes at its full size. HTML compresses well, and
-on the board the download is most of what a person waits for:
+`net/http.c` never asked for a compressed answer, so a page came at its full size. HTML
+compresses well, and on the board the download looked like most of what a person waits for
+(§7 says what the download's time really is):
 
 | Page | Plain | gzip | |
 |---|---|---|---|
@@ -108,3 +111,29 @@ comes plain. One decoder a request, two user requests at most (`TLS_MAX_USER_CON
    `sos.http`, in test builds only, doesn't have the option yet.)
 2. sos-apps: `web` asks for gzip (and curl on a workstation, `--compressed`); its README's
    figures after the board run.
+
+## 7. Measured on a board
+
+dev-3 (Pico Plus 2 W), main e2349c92, 2026-12-25, as an ordinary user, `sos.http.download` to
+the card with and without `gzip = true` (the script is `gz2.lua`, outside the repository):
+
+| | Without | With |
+|---|---|---|
+| Wikipedia, "Raspberry Pi", 1,384,696 bytes | 6.5, 6.8, 9.2 s | 7.1, 7.3, 7.7, 8.4 s |
+| A Wikipedia page of 400,275 bytes | 2.8 s | 2.5 s |
+
+- The two files are the same (SHA-256), and `decoded` is true with the option.
+- The decoder's peak was 39,900 bytes under `zlib`, its window in PSRAM; free heap before each
+  request was 244 KB either way. The handshake took 294 to 449 ms, the headers came after
+  about 540 ms.
+- **Why it is no faster.** The same 1.4 MB file copied on the card from Lua, 4 KB at a time,
+  takes 5.7 s; reading it alone takes 1.9 s. A download hands the card pieces of at most
+  4 KB (`SCRIPT_REQ_DATA`), and each piece is a request of its own that opens the file,
+  appends and closes it (`script_http_to_file()` in `src/script/script_core1.c`). So about
+  4 s of the 6.5 s is writing the card, and the network is not the limit: fewer bytes on the
+  air change little.
+- What compression does give today: about 80% fewer bytes over Wi-Fi, and answers from
+  servers that compress whatever the request says can be read.
+
+The next step for the time a page takes is therefore the download's write path (the file kept
+open across pieces, larger writes), not this decoder. It is not started; the user decides.
