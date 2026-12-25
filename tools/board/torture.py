@@ -10,7 +10,7 @@
 # Detached shells and tries past a limit are written for level 3, which can't be chosen yet.
 #
 #   tools/board/torture.py run --who NAME --board dev-3 --quick     # about 25 minutes
-#   tools/board/torture.py run --who NAME --board dev-3             # levels 1 and 2, about 2 hours
+#   tools/board/torture.py run --who NAME --board dev-3             # about 2 hours: ask the user first
 #   tools/board/torture.py run --who NAME --board dev-3 --only sftp,core1
 #
 # It holds no figure of the board's limits: it finds them at the start, by trying until it is
@@ -20,7 +20,11 @@
 # Needs the board's slot (lock.sh take --who NAME ...), root and the --users on the board, each
 # with a key here. It reboots the board first (--no-reboot: not), writes only below
 # /home/<user>/torture, and removes that at the end, with the cron entries it added (never another).
-# After a hard failure the board is left as it is, and the report names the entries still on it. Ctrl-C ends the run after each worker's step and cleans up; a second one ends it at once.
+# After a hard failure the board is left as it is, and the report names the entries still on it.
+# Ctrl-C ends the run after each worker's step and cleans up; a second one ends it at once.
+#
+# For sizing a board's limits, not a standard test: nothing of it, its own test included, is in the
+# host tests, CI or pr-ready.
 #
 # Leaves a directory under ~/sos-soak/: report.md, timeline.log, samples.csv, pauses.csv,
 # console.log (board on USB), and failure/ after a hard failure. Standard library only.
