@@ -1465,7 +1465,11 @@ print(("in %.2f s"):format(sos.uptime() - t))
 say("again", move("t1", box, uv, uids, to))
 mine()
 print("looping")                        -- each round takes the mail lock, until Ctrl-C
-while true do move("t1", box, uv, uids, to) end
+t = sos.uptime()
+while true do
+  move("t1", box, uv, uids, to)
+  if sos.uptime() - t >= 1 then print("still looping") t = sos.uptime() end
+end
 """
 
 
@@ -1491,9 +1495,10 @@ def script_checks(ssh, run, a, host, runid):
         run.check("script: the third is still listed", "listed: 1 of the run, 3 there" in out)
         # Ctrl-C while it asks for one move after another, and nothing is left locked: the sync
         # needs the mail lock that each of them takes.
-        early = ssh.drain(quiet=2.0, limit=2.0)
-        t0 = time.monotonic()
-        if looping and not re.search(PROMPT, boardio.clean(early)):
+        if looping:                             # its word a second later, or the prompt if it died
+            looping = "still looping" in ssh.wait_for(r"still looping\r?\n|" + PROMPT, 15)
+        if looping:
+            t0 = time.monotonic()
             ssh.write("\x03")
             run.show(ssh.wait_for(PROMPT, 30))
             run.check("script: Ctrl-C stops it", True, f"{time.monotonic() - t0:.2f} s")
