@@ -59,7 +59,7 @@ NOT LOCKING YOURSELF OUT
     A change that would refuse a new SSH session like your own is on trial for
     60 seconds. Log in again, in another window, and type 'fw keep' there. If
     you can't get in, wait: the change goes back by itself. Until then no
-    other change is taken.
+    other change is taken, by 'route' neither.
 
     A change on trial isn't saved until it is kept: a restart ends it too.
 
@@ -102,4 +102,4 @@ NOTES
     be saved then.
 
 SEE ALSO
-    net, wifi, wg, httpd, ssh
+    net, wifi, route, wg, httpd, ssh

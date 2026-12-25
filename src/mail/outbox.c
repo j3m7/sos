@@ -485,6 +485,12 @@ bool outbox_maybe_sent(const fs_cred_t *who, const char *draft_path) {
     return mark_path(draft_path, mark, sizeof(mark)) && there(who, mark);
 }
 
+void outbox_unmark(const fs_cred_t *who, const char *draft_path) {
+    char mark[OUTBOX_PATH_MAX + 8];
+    if (mark_path(draft_path, mark, sizeof(mark)))
+        (void)fs_remove(who, mark);
+}
+
 // Remove the .eml: true if it's gone (FS_BUSY while a source still has it open).
 static bool gone(const fs_cred_t *who, const char *eml) {
     fs_err_t err = fs_remove(who, eml);

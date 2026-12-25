@@ -23,6 +23,9 @@ struct netif;
 // there are none.
 void route_out_use(const route_table_t *t);
 
+// The table as it is now, with the interfaces' state.
+route_table_t route_out_table(void);
+
 // The way to an address, as something without an address of its own would go (route_find()).
 route_found_t route_out_find(uint32_t to);
 // Is there one? Asked before a connection is opened: with no route tcp_connect() may still say

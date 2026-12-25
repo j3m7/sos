@@ -47,4 +47,4 @@ DESCRIPTION
     static from the next 'wifi connect')', or the reverse.
 
 SEE ALSO
-    wifi, wg, hostname, ssh
+    wifi, route, wg, hostname, ssh

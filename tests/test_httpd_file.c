@@ -163,7 +163,7 @@ TEST(the_systems_directory) {
 TEST(deep_paths) {
     card_new();
     char path[256] = "/home/alice/public_html", target[256] = "/~alice/";
-    for (int i = 0; i < 40; i++) {
+    for (int i = 0; i < HTTPD_DEPTH_MAX; i++) {
         strcat(path, "/d");
         card_dir(path, ALICE_UID, 0755);
         strcat(target, "d/");
@@ -172,7 +172,7 @@ TEST(deep_paths) {
     strcat(path, "/index.html");
     card_file(path, "deep", ALICE_UID, 0644);
     CHECK_EQ(find(target), HTTPD_FILE_OK);
-    CHECK_EQ(calls, 43);                                // home, public_html, 40, index.html
+    CHECK_EQ(calls, HTTPD_DEPTH_MAX + 3);               // home, public_html, and index.html
     CHECK(!strcmp(f.path, path));
     httpd_path_t p;
     CHECK_EQ(httpd_path_parse(target, &p), 0);
@@ -181,6 +181,38 @@ TEST(deep_paths) {
     fs_mem_card_change(true);
     CHECK_EQ(httpd_file_find(&p, &f), HTTPD_FILE_DOWN);
     CHECK_EQ(find(target), HTTPD_FILE_OK);              // from the start again
+}
+
+// Past the most directories nothing is looked at; the same depth without a user too.
+TEST(too_deep) {
+    card_new();
+    char target[256] = "/~alice/";
+    for (int i = 0; i < HTTPD_DEPTH_MAX; i++)
+        strcat(target, "d/");
+    strcat(target, "f");
+    find(target);
+    CHECK(strcmp(f.why, "more than 32 directories deep"));      // looked for, and isn't there
+    unsigned stats = fs_mem_calls(FS_MEM_STAT);
+    strcat(target, "/");
+    CHECK_EQ(find(target), HTTPD_FILE_NONE);
+    CHECK(!strcmp(f.why, "more than 32 directories deep"));
+    strcat(target, "f");
+    CHECK_EQ(find(target), HTTPD_FILE_NONE);
+    CHECK_EQ(find(target + 7), HTTPD_FILE_NONE);
+    CHECK(!strcmp(f.why, "more than 32 directories deep"));
+    CHECK_EQ(calls, 1);
+    CHECK_EQ(fs_mem_calls(FS_MEM_STAT), stats);
+
+    // A directory without its '/': the last one that is served is a redirect, the next is not.
+    char path[256] = "/home/alice/public_html";
+    strcpy(target, "/~alice");
+    for (int i = 0; i <= HTTPD_DEPTH_MAX; i++) {
+        strcat(path, "/d");
+        card_dir(path, ALICE_UID, 0755);
+        strcat(target, "/d");
+        CHECK_EQ(find(target), i < HTTPD_DEPTH_MAX ? HTTPD_FILE_DIR : HTTPD_FILE_NONE);
+    }
+    CHECK(!strcmp(f.why, "more than 32 directories deep"));
 }
 
 TEST(busy_and_down) {
@@ -304,6 +336,7 @@ TEST_MAIN(
 #endif
     RUN(the_systems_directory);
     RUN(deep_paths);
+    RUN(too_deep);
     RUN(busy_and_down);
     RUN(reading);
     RUN(long_paths);

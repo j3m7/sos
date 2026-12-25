@@ -207,8 +207,8 @@ typed the console shows nothing: no greeting, no log lines, no messages from oth
 - **Damaged settings** aren't used, and nothing is erased because of it. If the identity is damaged,
   nothing else opens. If the settings are, the board is as not set up, but its password still
   counts. `setup` on the console replaces both. If the network settings are, or the identity is, every
-  interface is closed and the tunnel stays off: nobody gets in over the network, SSH included. For
-  the network settings `fw reset` on the console ends it.
+  interface is closed, the tunnel stays off and there is no default route: nobody gets in over the
+  network, SSH included. For the network settings `fw reset` on the console ends it.
 - **Settings from newer firmware** that this firmware can't take exactly aren't used and never
   written over: flash the newer firmware again, or `config reset`. Settings this firmware doesn't
   know but may ignore are kept, and written back with every save.

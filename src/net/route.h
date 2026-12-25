@@ -83,6 +83,10 @@ uint32_t route_gateway(const route_table_t *t, unsigned interface, uint32_t to);
 // longest. The default route doesn't count, nor do prefixes of /1.
 bool route_source_ok(const route_table_t *t, unsigned interface, uint32_t from);
 
+// Would somebody at `from`, who came in on this interface, still get in and be answered by the same
+// way with the table `then` in place of `now`?
+bool route_keeps(const route_table_t *now, const route_table_t *then, unsigned interface, uint32_t from);
+
 // Which interface has this address of ours; FW_INTERFACES: none. If two have it, not Wi-Fi: its
 // address comes from the network, and a tunnel's packets must not go there.
 unsigned route_ours(const route_table_t *t, uint32_t address);
@@ -97,10 +101,14 @@ bool route_private(uint32_t net, unsigned prefix);
 bool route_put(route_table_t *t, const route_t *r);
 // Take out the one to this prefix. False: there is none.
 bool route_take(route_table_t *t, uint32_t to, unsigned prefix);
+// Can static route k be used now, for addresses outside its interface's own subnet?
+route_state_t route_fixed_state(const route_table_t *t, unsigned k);
 
 // "10.0.0.0/8 wg", "172.16.0.0/12 192.168.1.2" (a gateway on Wi-Fi), "default wifi",
 // "10.1.0.0/16 unreachable". NULL, or what is wrong.
 const char *route_parse(route_t *r, const char *text);
+// Only where to: "10.0.0.0/8", "default". NULL, or what is wrong.
+const char *route_parse_to(route_t *r, const char *word);
 void route_text(const route_t *r, char out[ROUTE_TEXT]);
 
 void route_save(const route_t *r, uint8_t out[ROUTE_LEN]);

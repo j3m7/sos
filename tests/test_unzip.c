@@ -826,6 +826,28 @@ TEST(deep_names_a_directory_at_a_time) {
     CHECK(text("/out/after", "after"));
 }
 
+// The rule of 'tar x' for a path too deep, in the listing as well.
+TEST(too_deep_is_skipped) {
+    char name[140] = "";
+    for (int i = 0; i < 65; i++)
+        strcat(name, "d/");
+    strcat(name, "f");
+    zspec_t s[] = {{.name = name, .data = "deep"}, {.name = "after", .data = "after"}};
+    make(s, 2);
+    setup();
+    store();
+    failed_calls = 0;
+    run("unzip /a.zip -d /out");
+    CHECK_HAS("/f: more than 64 directories deep\n");
+    CHECK_EQ(failed_calls, 1);
+    CHECK_HAS("1 files, 0 directories, 1 skipped: ");
+    CHECK(text("/out/after", "after"));
+    CHECK(!has("/out/d"));
+    run("unzip -l /a.zip");
+    CHECK_HAS("/f  (more than 64 directories deep)\n");
+    CHECK(released());
+}
+
 TEST(the_archive_itself_is_never_written) {
     zspec_t s[] = {{.name = "a.zip", .data = "x"}};
     setup();
@@ -890,5 +912,6 @@ TEST_MAIN(
     RUN(a_stop_or_a_read_error_anywhere);
     RUN(the_archive_itself_is_never_written);
     RUN(deep_names_a_directory_at_a_time);
+    RUN(too_deep_is_skipped);
     fs_mem_reset();
 )

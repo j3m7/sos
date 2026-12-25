@@ -92,8 +92,8 @@ interface ([src/tls/tls.h](../../src/tls/tls.h)).
 ## 4. Requests
 
 - **Limits:** the request line and headers together are at most 2 KB (else 431), and the decoded
-  path at most 255 bytes (else 414). Bytes past the head are read and dropped until the
-  connection ends (§7, closing).
+  path at most 255 bytes (else 414) and 32 directories (else 404, and `httpd check` says why).
+  Bytes past the head are read and dropped until the connection ends (§7, closing).
 - **Methods:** `GET` and `HEAD`; any other gets 405 with `Allow: GET, HEAD`. A request with a
   body (`Content-Length` above 0, or `Transfer-Encoding`) gets 400. So does a whole URL as the
   target (`GET http://sos/ ...`): RFC 9112 has servers take it, but only proxies are sent it.
