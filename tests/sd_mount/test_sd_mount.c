@@ -31,6 +31,7 @@
 
 #include "core/clocks.h"
 #include "core/core1.h"
+#include "core/core1_tick.h"
 #include "core/health.h"
 #include "core/heaptag.h"
 #include "core/log.h"
@@ -63,10 +64,16 @@ const char *pins_owner(unsigned pin) { (void)pin; return NULL; }
 
 bool flash_safe_execute_core_init(void) { return true; }
 void multicore_reset_core1(void) {}
+void core1_tick_off(void) {}
 void multicore_launch_core1_with_stack(void (*entry)(void), uint32_t *stack, size_t size) {
     (void)entry; (void)stack; (void)size;
 }
-bool multicore_lockout_ready(void) { return false; }
+static bool core1_answers;              // false: core 1 can't be had
+bool multicore_lockout_ready(void) {
+    if (!core1_answers)
+        host_sleep_us(1000);            // core1_ready() waits for it by the clock
+    return core1_answers;
+}
 uint64_t get_rand_64(void) { return 4; }
 uint32_t get_rand_32(void) { return 4; }
 
@@ -206,6 +213,7 @@ void shell_printf(shell_t *sh, const char *fmt, ...) {
     trace("    shell| %s", line);
     va_end(ap);
 }
+static char told[512];                  // the last error
 void shell_eprintf(shell_t *sh, const char *fmt, ...) {
     (void)sh;
     va_list ap;
@@ -214,10 +222,13 @@ void shell_eprintf(shell_t *sh, const char *fmt, ...) {
     vsnprintf(line, sizeof(line), fmt, ap);
     trace("    shell| %s", line);
     va_end(ap);
+    snprintf(told, sizeof(told), "%s", line);
 }
 void shell_write(shell_t *sh, const char *buf, size_t len) { (void)sh; (void)buf; (void)len; }
 void shell_ask(shell_t *sh, const char *prompt, bool secret, shell_answer_fn answer, void *arg) {
-    (void)sh; (void)prompt; (void)secret; (void)answer; (void)arg;
+    (void)prompt; (void)secret;
+    char yes[] = "yes";                 // the one question here is `sd format`'s
+    answer(sh, yes, arg);
 }
 void shell_job_failed(shell_t *sh) { (void)sh; }
 bool shell_question_taken(shell_t *sh, const char *cmd, const shell_answer_fn *fns, unsigned n) {
@@ -997,6 +1008,36 @@ TEST(a_bad_place_is_logged_once) {
     CHECK_EQ(read_lines, 9);
 }
 
+// --- sd format -----------------------------------------------------------------------------------
+
+// Refused at its last check, core 1 not to be had, the card is what it was: not a write.
+static void format_refused(bool encrypted) {
+    if (encrypted)
+        encrypted_card();
+    else
+        plain_card();
+    run(BY_BOOT);
+    CHECK(result.mounted);
+    uint8_t *before = malloc((size_t)CARD_SECTORS * 512);
+    memcpy(before, disk, (size_t)CARD_SECTORS * 512);
+    unsigned writes = sd.writes;
+    static const shell_io_t io_console = {.name = "console", .console = true};
+    static shell_t sh = {.io = &io_console};
+    char args[] = "format";
+    core1_answers = false;
+    loop_pass();
+    sdcard_command(&sh, args);
+    CHECK(strstr(told, "not formatted: core 1 didn't start") != NULL);
+    CHECK_EQ(sd.writes, writes);
+    CHECK(!memcmp(before, disk, (size_t)CARD_SECTORS * 512));
+    free(before);
+    CHECK(!expired);
+    run(BY_RETRY);                      // and the next retry mounts it again
+    CHECK(result.mounted);
+}
+TEST(a_refused_format_leaves_a_plain_card) { format_refused(false); }
+TEST(a_refused_format_leaves_an_encrypted_card) { format_refused(true); }
+
 int main(int argc, char **argv) {
     if (test_args(argc, argv))
         return 2;
@@ -1049,6 +1090,8 @@ int main(int argc, char **argv) {
     RUN(a_card_slow_to_say_so);
     RUN(a_slow_card_is_not_cut);
     RUN(a_bad_place_is_logged_once);
+    RUN(a_refused_format_leaves_a_plain_card);
+    RUN(a_refused_format_leaves_an_encrypted_card);
     RUN(psram_goes_through_sram_on_a_plain_card);
     RUN(psram_goes_through_sram_on_an_encrypted_card);
     RUN(a_constant_goes_through_sram_on_a_plain_card);

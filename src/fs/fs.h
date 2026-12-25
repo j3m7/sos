@@ -312,7 +312,9 @@ fs_err_t fs_set_owner(const fs_cred_t *who, const char *path, uint16_t uid, uint
 // The mode a file written under a temporary name (a `.part`, a staged `.new`) takes before it is
 // renamed over `dest` (permissions.md §5): made private (FS_O_PRIVATE) while it is written, it
 // is given the mode of the file at `dest`, or, when there is none, `fresh` under the mask
-// (FS_MODE_FILE, or a copy's source's). Only the bits of 0777. A failure leaves it private.
+// (FS_MODE_FILE, or a copy's source's). Only the bits of 0777. When root replaces a file (not
+// FS_SYSTEM), it takes that file's owner and group too: they are root's to give, and anybody
+// else's save stays whoever saved it. A failure leaves it private.
 fs_err_t fs_take_mode(const fs_cred_t *who, const char *path, const char *dest, unsigned fresh);
 // Whether `who` passes as root (FS_CRED_ROOT or FS_CRED_SYSTEM): never by its uid.
 bool fs_cred_is_root(const fs_cred_t *who);
