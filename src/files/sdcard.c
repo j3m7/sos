@@ -2293,6 +2293,14 @@ static void format_as_job(shell_t *sh) {
         shell_job_failed(sh);
         return;
     }
+    // The last refusals come before the first write: from start_*() on, the card isn't what it was.
+    const char *no = card_job_ready(job);
+    if (no) {
+        format_abandon(job, by_hand);
+        shell_eprintf(sh, "not formatted: %s\n", no);
+        shell_job_failed(sh);
+        return;
+    }
     if (!(format_plain ? start_plain(sh) : start_encrypted(sh))) {
         format_abandon(job, by_hand);
         shell_job_failed(sh);

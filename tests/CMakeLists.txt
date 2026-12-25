@@ -3748,7 +3748,9 @@ if (TARGET wolfcrypt_host)
         a_card_that_says_so_is_not_waited_for
         a_card_slow_to_say_so
         a_slow_card_is_not_cut
-        a_bad_place_is_logged_once)
+        a_bad_place_is_logged_once
+        a_refused_format_leaves_a_plain_card
+        a_refused_format_leaves_an_encrypted_card)
         add_test(NAME sd_mount_${case} COMMAND test_sd_mount ${case})
     endforeach()
 

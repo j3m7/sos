@@ -181,7 +181,7 @@ bool core1_owns(const void *ptr, size_t len) {
     return within(p, len, (uintptr_t)&__end__, (uintptr_t)&__HeapLimit - (uintptr_t)&__end__);
 }
 
-const char *core1_start(const core1_kind_t *k, void *arg) {
+const char *core1_ready(const core1_kind_t *k) {
     static char busy[80];
     if (core1_task.state != CORE1_IDLE) {
         // After Ctrl-C the prompt is back at once, and a task that never looks takes a second to end. A
@@ -212,6 +212,13 @@ const char *core1_start(const core1_kind_t *k, void *arg) {
         }
         idle_since_us = time_us_64();
     }
+    return NULL;
+}
+
+const char *core1_start(const core1_kind_t *k, void *arg) {
+    const char *no = core1_ready(k);
+    if (no)
+        return no;
 #ifdef CORE1_MPU
     if (k->boxed && !(k->plan ? k->plan(&regions, &memory)
                               : core1_mpu_plan(&regions, stack, CORE1_STACK, &memory)))
