@@ -337,6 +337,39 @@ TEST(edges) {
     }
 }
 
+// The arena for the heap a program asks for: it gets that much, or a little more, wherever its parts end.
+TEST(heap_wishes) {
+    static const char *const FILES[] = { "hello-O2", "tables-O2" };
+    static const uint32_t HEAPS[] = { 0, 1, 40, 5000, 4096, 65536, 100001 }, MB8 = 8u << 20;
+    for (int f = 0; f < 2; f++)
+        for (size_t i = 0; i < sizeof HEAPS / sizeof *HEAPS; i++)
+            for (int k = 0; k < 4; k++) {
+                read_file(FILES[f]);
+                CHECK_EQ(load_wish(file, ROUTINE, ARGS, MB8), 0);       // it asks for nothing
+                put32(HEAP, HEAPS[i]);
+                put32(STACK, k & 1 ? 10001 : 0xFFFFFFFF);
+                if (k & 2) {
+                    put32(DATA_ALIGN, 4096);
+                    put32(DATA_PHASE, 8);
+                }
+                uint32_t n = load_wish(file, ROUTINE, ARGS, MB8);
+                CHECK(n && n % 4096 == 0 && n <= sizeof arena);
+                CHECK(!lay_in(n));
+                CHECK(l.stack_low - l.heap >= HEAPS[i] && l.stack_low - l.heap < HEAPS[i] + 16384);
+            }
+    read_file("hello-O2");
+    put32(HEAP, 0xFFFFFFFE);
+    CHECK_EQ(load_wish(file, ROUTINE, ARGS, MB8), MB8);
+    put32(CODE, 0xFFFFFFFF);
+    put32(BSS, 0xFFFFFFFF);
+    put32(DATA_RELOCS, 0xFFFFFFFF);
+    CHECK_EQ(load_wish(file, ROUTINE, ARGS, MB8), MB8);
+    file[VERSION] = 5;
+    CHECK_EQ(load_wish(file, ROUTINE, ARGS, MB8), 0);
+    file[0] = 'Z';
+    CHECK_EQ(load_wish(file, ROUTINE, ARGS, MB8), 0);
+}
+
 // Constants followed by data that asks for an alignment: data gets it, and stays their neighbour.
 TEST(constants_and_data) {
     static const struct { uint32_t constants, align, phase; } S[] = {
@@ -364,5 +397,6 @@ TEST_MAIN(
     RUN(stack_wishes);
     RUN(relocations_spoiled);
     RUN(edges);
+    RUN(heap_wishes);
     RUN(constants_and_data);
 )

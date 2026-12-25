@@ -476,7 +476,7 @@ would. It checks its bounds all the same, to say "damaged" and not "fault".
 **Core 0 loads the file** from one handle, opened at the start as the user the program runs as, with
 `FS_O_READ | FS_O_EXEC` (permissions.md §4). Core 1 clears the data region first and waits; core 0 then
 clears the code region, which core 1 can't write any more, not even privileged, puts the rest of the file
-straight where it goes, 4 KB per pass of its loop, with the routine and the arguments, and tells core 1 to
+straight where it goes, for up to 20 ms per pass of its loop, as the file commands work, with the routine and the arguments, and tells core 1 to
 go on. Core 1 is the task's from the start, so nothing else can take it or its memory
 meanwhile, and a stop works as at any other time.
 
@@ -561,8 +561,9 @@ way to a DMA channel, so what was checked stays as it was.
   Starting by name tests the same gate.
 - **Not from cron or the boot script:** `native` refuses on their runner (`cron_is_runner()`), since a
   schedule can hold any command line.
-- **Memory:** 2 MB of PSRAM, or what `-m` gives, 16 KB to 8 MB, as for a script and with the same
-  reserve for the rest of the system. A program can't take more while it runs.
+- **Memory:** 2 MB of PSRAM, more if the file's header asks for a larger heap (`-heap-size=<bytes>` of the
+  compiler; its code, data and stack are added), or what `-m` gives, 16 KB to 8 MB, as for a script and with
+  the same reserve for the rest of the system. So `cc` runs by its name. A program can't take more while it runs.
 - **On a Pico 2 W**, and in any image without the option, there is no such command: the shell says
   "unknown command", and the help has no line for it.
 - **Arguments** are put on the program's stack: at most 32 words and 4 KB. Its environment is `USER` (the

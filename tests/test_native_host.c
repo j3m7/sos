@@ -226,8 +226,19 @@ static bool step(bool cancel) {
 // --- the rest ----------------------------------------------------------------------------------------
 
 static uint64_t now = 1000000;
+static meter_id_t metered;              // the meter entered now
+static unsigned entered;                // how often the line's was
+meter_id_t meter_enter(meter_id_t id, uint64_t at) {
+    (void)at;
+    meter_id_t was = metered;
+    metered = id;
+    entered += id == 7;
+    return was;
+}
+void meter_leave(meter_id_t was, uint64_t at) { (void)at; metered = was; }
 static bool from_cron, gate_shut, chip_open, no_cred;
-uint64_t time_us_64(void) { return now; }
+static uint32_t tick;                   // what each look at the clock takes
+uint64_t time_us_64(void) { return now += tick; }
 void core0_turn(void) {}
 void loop_wake(uint32_t classes) { (void)classes; }
 void loop_due(uint64_t at) { (void)at; }
@@ -330,6 +341,7 @@ static void fresh(void) {
     pipe_over = 0;
     in_pipe = out_pipe = false;
     terminal = clock_set = true;
+    tick = 20000;                       // a pass loads one part, so the tests see each
 }
 
 static void nothing_held(void) {
@@ -363,6 +375,7 @@ static void loaded(void) {
     unsigned n = 0;
     for (; t->stage != NATIVE_LOADED && n < 1000; n++)
         native_poll();
+    tick = 0;
     CHECK(t->stage == NATIVE_LOADED);
     CHECK_EQ(t->mail, NATIVE_NO_MAIL);  // nothing is answered that this one didn't ask
 }
@@ -415,6 +428,60 @@ static void one_run(void) {
 TEST(a_run) {
     one_run();
     one_run();                          // and again: as clean as the first
+}
+
+static void wish(uint32_t heap) {       // the header's field: `cc -heap-size=N`
+    memcpy(file + 116, &heap, 4);
+    CHECK_EQ(fs_mem_put("/prog", file, file_len), FS_OK);
+    CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/prog", 0755), FS_OK);
+}
+
+TEST(memory_a_program_asks_for) {
+    static const struct { uint32_t heap; const char *line; uint32_t from, to; } S[] = {
+        { 3u << 20, "native /prog", 3u << 20, (3u << 20) + 100000 }, { 1000, "native /prog", 2u << 20, 2u << 20 },
+        { 3u << 20, "native -m 256K /prog", 256 * 1024, 256 * 1024 },   // `-m` has the last word
+    };
+    for (size_t i = 0; i < sizeof S / sizeof *S; i++) {
+        fresh();
+        wish(S[i].heap);
+        native(S[i].line);
+        CHECK(t != NULL);
+        CHECK_EQ(asked < S[i].from ? asked : S[i].from, S[i].from);
+        CHECK_EQ(asked > S[i].to ? asked : S[i].to, S[i].to);
+        loaded();
+        core1_ends(NATIVE_EXITED, 0);
+        CHECK(!step(false) && !failed);
+        nothing_held();
+    }
+    fresh();                            // more than the board has
+    wish(0xFFFFFFFE);
+    native("native /prog");
+    CHECK_EQ(asked, 8 * 1024 * 1024);
+    CHECK(failed && strstr(said, "not enough memory"));
+    nothing_held();
+}
+
+// Loading takes a pass's share of time, no more, and all of it is `time`'s of the program's line.
+TEST(loads_in_shares) {
+    unsigned passes[2];
+    for (int slow = 0; slow < 2; slow++) {
+        fresh();
+        sh.job.meter = 7;
+        entered = 0;
+        native("native /prog");
+        core1_clears();
+        tick = slow ? 15000 : 0;
+        for (passes[slow] = 0; t->stage != NATIVE_LOADED && passes[slow] < 1000; passes[slow]++)
+            native_poll();
+        CHECK(t->stage == NATIVE_LOADED);
+        CHECK_EQ(entered, passes[slow]);
+        CHECK_EQ(metered, 0);
+        tick = 0;
+        core1_ends(NATIVE_EXITED, 0);
+        CHECK(!step(false));
+        nothing_held();
+    }
+    CHECK(passes[0] == 1 && passes[1] > 1);
 }
 
 TEST(how_it_ends) {
@@ -1144,6 +1211,8 @@ TEST(time_and_directory) {
 TEST_MAIN(
     map_arena();
     RUN(a_run);
+    RUN(memory_a_program_asks_for);
+    RUN(loads_in_shares);
     RUN(how_it_ends);
     RUN(refusals);
     RUN(a_read_that_fails);

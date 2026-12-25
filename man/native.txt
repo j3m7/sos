@@ -40,10 +40,11 @@ DESCRIPTION
     Lua script. An exit status other than 0 fails the command.
 
     -m <size> sets its memory: a number of bytes, or of KB or MB with K or M
-    after it ('native -m 4M cc hello.c'), from 16K to 8M. Without it a
-    program gets 2 MB. The whole piece is taken from PSRAM and cleared at
-    the start, so a larger one takes longer to start. A program started by
-    its name gets 2 MB.
+    after it ('native -m 4M ./sort big.txt'), from 16K to 8M. Without it a
+    program gets 2 MB, or more if its file asks for a larger heap (the
+    compiler's option -heap-size=<bytes>), 8 MB at most. The whole piece is
+    taken from PSRAM and cleared at the start, so a larger one takes longer
+    to start. A program started by its name gets what it has without -m.
 
     Not from a schedule ('cron') or the boot script.
 
