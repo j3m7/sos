@@ -31,7 +31,7 @@ bool fault_last_stack_smash(void);
 
 // --- a fault that ends only core 1's task (docs/design/lua-arena.md §5.6) ---------------------------
 //
-// While core 1's MPU is on (core/core1_mpu.h) a hard fault, a panic, a failed assertion or a failed
+// While core 1's MPU has a box's table (core1_mpu_boxed(), core/core1_mpu.h) a hard fault, a panic, a failed assertion or a failed
 // canary in the task's own code doesn't reset the chip: the task could only write its own memory.
 // Of a task that runs an unprivileged program (docs/design/native.md §4) only the program's faults are
 // contained: the runner beside it may write everything, and its own reset the chip.

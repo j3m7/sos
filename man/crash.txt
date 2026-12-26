@@ -5,8 +5,8 @@ SYNOPSIS
     crash fault | stack | panic | hang      (root)
     crash brownout | canary                 (root, test builds)
     crash [core1] run-heap | run-stack | run-static | run-psram
-          | write-vectors | write-code | write-image | unguard
-          | handlers
+          | write-vectors | write-code | write-image
+    crash unguard | handlers
                                             (root, test builds)
 
 DESCRIPTION
