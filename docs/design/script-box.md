@@ -1,7 +1,7 @@
 # Lua and Python without privilege on the Plus 2 W: design note
 
-Status (2026-12-25): steps 0 to 3 of §10 are built; Python runs so in test builds of the Plus 2 W,
-Lua not yet, and no normal build has any of it. The user's decisions are in §1. A throwaway
+Status (2026-12-25): steps 0 to 5 of §10 are built. Every Plus 2 W image runs Lua and Python
+without privilege and in no other way; the Pico 2 W is as it was. Step 6 is not started. The user's decisions are in §1. A throwaway
 prototype ran on a Pico Plus 2 W the same day, before any code for main; its figures are in §2
 and what it did not show is in §12. Input to
 #415 (the Lua security model). It builds on [lua-arena.md](lua-arena.md) (a script's own memory,
@@ -410,6 +410,17 @@ each speed the two ways are 2 % apart at most. That spread is the flash cache's
   contained fault, the hard stop, core 0's checks of what core 1 hands over.
 - **lua-arena.md §6's list gets shorter:** "not a security boundary", "reads" and
   "peripherals" go. A DMA transfer is still not checked by the MPU, and a script can start none.
+
+As built (step 5): `CORE1_USER` is every Plus 2 W build (`core/core1_user.h`), and the box's
+files and the runner are in every such image, with or without native programs. The switch of
+the trial is gone (`core1 user on|off`), so on that board a kind that says `.user` runs in no
+other way, and a kind with a box that has neither that nor a plan of its own is refused at its
+start. Gone with the write guard: `core1_mpu_plan()` and `core1_regions_except()`; `core1_mpu.c`
+keeps only loading a table and turning the unit off. `.boxed` stays for now, as the kind's word
+that it has a box: on the Pico 2 W Lua's kind has none, and the errno of the float conversions
+and the cut-off rule ask it there. One thing follows for a board whose chip settings fail the
+check that keeps Non-secure code from flash and OTP (`core1 box check`, native.md): no script
+starts there either, as no native program does.
 
 ## 8. What remains: the requests to core 0
 

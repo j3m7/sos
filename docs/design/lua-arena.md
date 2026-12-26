@@ -291,6 +291,12 @@ checks it like the rest.
 **Built with §5.6 and §5.7 (2026-12-24), first in test builds, then in every build** (`core/core1_mpu.c`, `core/fault.c`,
 `core1_kind_t.boxed`). What differs from the text below is listed at the end of §5.7.
 
+**Replaced on the Plus 2 W (2026-12-25, [script-box.md](script-box.md)):** a script's interpreter
+runs without privilege there, under a table that lists all it may touch, so the write guard of
+this section is gone: its read-only regions, `core1_mpu_plan()` and `core1_regions_except()`.
+The arena, §5.4's section, the contained fault (§5.6) and the hard stop (§5.7) stay. The text
+below is the write guard as it was.
+
 Write protection, with the default map on: core 1 may read everything and may write only its
 stack, the script's SRAM block, the arena and §5.4's section. Everything else in SRAM and PSRAM
 is covered by read-only regions.
@@ -436,20 +442,19 @@ script stuck in C ended 10 s after Ctrl-C.
 
 ## 6. What it doesn't cover
 
-- **Not a security boundary.** Lua's C code runs privileged and could turn the MPU off. This
-  catches bugs; it does not hold code that is trying to get out, and what such code did could
-  outlast the reset, as privileged code can write the flash. Running core 1 unprivileged or in the
-  non-secure state would hold it, and is a different size of project (§12).
-- **Reads.** A stray read of core 0's memory succeeds. #1442 would have run exactly as it did
-  until the bus fault; §5.6 is what would have kept the board up.
+- **The Pico 2 W.** It has no arena and no box: Lua's C code runs privileged there, and nothing
+  of §5.5 to §5.7 exists on it.
+- **What a script may ask of core 0.** On the Plus 2 W the interpreter runs without privilege
+  ([script-box.md](script-box.md)): it can't turn the MPU off, reach a peripheral or the flash,
+  or read core 0's memory outside the two spans it is given. Its requests to core 0 still carry
+  all of its user's rights, and core 0's side has not been read again with a hostile script in
+  mind (script-box.md §8, §10 step 6).
 - **Reads and writes inside the script's own memory.** An index that stays inside the arena
-  reads or damages the script's own data. The arena is not cleared at the start, so such a read
-  can return bytes an earlier user of the memory left there, as today. The host tests under ASan
+  reads or damages the script's own data. (The arena and the block are cleared at each start
+  now, so it no longer returns what an earlier user of the memory left.) The host tests under ASan
   and MSan are the tool for these.
-- **Peripherals and DMA.** A stray write to a peripheral register is not caught, and the MPU checks
-  only core 1's own accesses, not a DMA transfer's (a write to the pool through its uncached
-  address, 0x15000000, is caught: `core1_mpu.c` covers it). They are far from where a
-  script's pointers live.
+- **DMA.** The MPU checks only core 1's own accesses, not a DMA transfer's. A script can start
+  none: the peripherals are closed to it.
 - **§5.4's section and the script's SRAM block** are writable by design. What core 0 reads there is
   checked for safety, not for truth: a damaged heartbeat, for one, can put off the hard stop, up to
   the 60 s limit. Beyond it only while core 0 itself has the prompt open and the heartbeat says

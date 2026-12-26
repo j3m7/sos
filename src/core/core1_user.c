@@ -28,7 +28,6 @@ enum {
     CALL_LINE = CORE1_USER_CALL_LINE,
 };
 
-static bool on = true;                  // core 0's
 // The runner's own, on core 1: in no region of the task's.
 CORE1_PRIV static volatile uint32_t ended;
 CORE1_PRIV static core1_user_stats_t stats;
@@ -48,14 +47,6 @@ CORE1_PRIV static struct {
     uint32_t line;                      // the last line the task was told of (the kind's `line`)
     volatile bool in_line;
 } tk;
-
-void core1_user_set(bool to) {
-    on = to;
-}
-
-bool core1_user_on(void) {
-    return on;
-}
 
 const core1_user_stats_t *core1_user_stats(void) {
     return &stats;

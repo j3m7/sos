@@ -1,13 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// Core 1's memory protection (docs/design/lua-arena.md §5.5): while a boxed task's entry runs, core 1
-// can read all memory and write only its stack, the task's block and arena, and core 1's statics
-// (core/core1_statics.h). A write anywhere else in SRAM or the PSRAM pool is a hard fault, before
-// it changes anything. Core 1's MPU is its own: core 0 isn't affected. Interrupts on core 1 are
-// held to the same, and the hard fault handler isn't.
+// Core 1's memory protection unit (docs/design/script-box.md §3, docs/design/native.md): while a
+// task's entry runs without privilege, core 1's MPU holds the table its kind planned, and the entry
+// can touch only what that lists. Core 1's MPU is its own: core 0 isn't affected. Privileged code
+// on core 1, the runner and its interrupts, keeps the default map under it.
 //
-// Not covered: peripherals, and what they can be told to write (a DMA channel).
+// Not covered: what a peripheral can be told to write (a DMA channel), which no such task can reach.
 
 #ifndef SOS_CORE1_MPU_H
 #define SOS_CORE1_MPU_H
@@ -18,13 +17,10 @@
 #include "core/core1_mem.h"
 #include "core/core1_regions.h"
 
-#if defined(SOS_BOARD_PLUS2) && SOS_BOARD_PLUS2         // a script has an arena only there
+#if defined(SOS_BOARD_PLUS2) && SOS_BOARD_PLUS2         // a script has an arena, and a box, only there
 #define CORE1_MPU 1
 #endif
 
-// Core 0, before the start: the table for a task with this stack and memory. False when it can't
-// be made, which is a bug: the task must not start.
-bool core1_mpu_plan(core1_regions_t *t, const void *stack, size_t stack_len, const core1_mem_t *mem);
 // The runner, on core 1, around the entry.
 void core1_mpu_on(const core1_regions_t *t);
 void core1_mpu_off(void);

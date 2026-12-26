@@ -27,33 +27,28 @@ static bool writable(const core1_regions_t *t, uint32_t a) {
 
 #define SPACE ((core1_span_t){0x20025500, 0x20082000})
 
-TEST(only_the_windows_can_be_written) {
-    // Given out of order, as the heap may place them.
+TEST(only_what_is_listed_for_writing_can_be_written) {
+    // Given out of order, as the heap may place them; a read-only range between them.
     const core1_span_t w[] = {{0x20050000, 0x20052400}, {0x20030000, 0x20038000}};
     core1_regions_t t = {0};
-    core1_regions_except(&t, SPACE, 0, w, 2);
+    core1_regions_add(&t, w[0], CORE1_MAY_WRITE | CORE1_MAY_USER);
+    core1_regions_add(&t, (core1_span_t){0x20038000, 0x20050000}, CORE1_MAY_USER);
+    core1_regions_add(&t, w[1], CORE1_MAY_WRITE | CORE1_MAY_USER);
     CHECK(!t.failed);
     CHECK_EQ(t.n, 3);
-    for (uint32_t a = SPACE.start; a < SPACE.end; a += 4) {
+    for (uint32_t a = w[1].start; a < w[0].end; a += 4) {
         bool in = (a >= w[0].start && a < w[0].end) || (a >= w[1].start && a < w[1].end);
-        if (writable(&t, a) != in)
+        if (writable(&t, a) != in || region_of(&t, a) < 0)
             CHECK_EQ(a, 0);
     }
-    CHECK_EQ(region_of(&t, SPACE.start - 1), -1);
-    CHECK_EQ(region_of(&t, SPACE.end), -1);
+    CHECK_EQ(region_of(&t, w[1].start - 1), -1);
+    CHECK_EQ(region_of(&t, w[0].end), -1);
 }
 
-TEST(windows_at_the_edges_and_side_by_side_need_no_region_between) {
+TEST(an_empty_range_adds_no_region) {
     core1_regions_t t = {0};
-    core1_regions_except(&t, SPACE, 0, (core1_span_t[]){{SPACE.start, 0x20030000},
-                                                       {0x20030000, 0x20040000}}, 2);
-    CHECK(!t.failed && t.n == 1);
-    CHECK_EQ(t.at[0].start, 0x20040000);
-    t = (core1_regions_t){0};
-    core1_regions_except(&t, SPACE, 0, &SPACE, 1);          // all of it a window
+    core1_regions_add(&t, (core1_span_t){0x20030000, 0x20030000}, 0);
     CHECK(!t.failed && t.n == 0);
-    core1_regions_except(&t, SPACE, 0, NULL, 0);            // none
-    CHECK(!t.failed && t.n == 1);
 }
 
 TEST(a_table_that_would_protect_less_is_refused) {
@@ -63,17 +58,16 @@ TEST(a_table_that_would_protect_less_is_refused) {
         {{0x20030000, 0x20031000}, {0x20030fe0, 0x20041000}},   // one into the other
         {{0x20030000, 0x20031000}, {0x20030000, 0x20031000}},
         {{0x20031000, 0x20030000}, {0x20040000, 0x20041000}},   // backwards
-        {{0x20030000, 0x20030000}, {0x20040000, 0x20041000}},   // empty
-        {{0x20020000, 0x20031000}, {0x20040000, 0x20041000}},   // outside the space
-        {{0x20030000, 0x20031000}, {0x20040000, 0x20083000}},
     };
     for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
         core1_regions_t t = {0};
-        core1_regions_except(&t, SPACE, 0, bad[i], 2);
+        core1_regions_add(&t, bad[i][0], 0);
+        core1_regions_add(&t, bad[i][1], 0);
         CHECK(t.failed);
     }
     core1_regions_t t = {0};
     core1_regions_add(&t, SPACE, 0);
+    CHECK(!t.failed);
     core1_regions_add(&t, (core1_span_t){0x20081fe0, 0x20083000}, 0);     // two over one address
     CHECK(t.failed);
 }
@@ -103,8 +97,8 @@ TEST(the_registers_values) {
 }
 
 TEST_MAIN(
-    RUN(only_the_windows_can_be_written);
-    RUN(windows_at_the_edges_and_side_by_side_need_no_region_between);
+    RUN(only_what_is_listed_for_writing_can_be_written);
+    RUN(an_empty_range_adds_no_region);
     RUN(a_table_that_would_protect_less_is_refused);
     RUN(no_more_regions_than_there_are);
     RUN(the_registers_values);

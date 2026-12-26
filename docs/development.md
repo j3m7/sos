@@ -965,9 +965,9 @@ chip's settings that keep Non-secure code from the flash and OTP; no program sta
 right. Put a normal image back afterwards. The build of any other image fails if one of these programs
 is in it (cmake/no-box.cmake).
 
-The same image has `core1 user`: whether a script's interpreter runs without privilege
-(docs/design/script-box.md §3; Python's does, on at boot), and what the last such task cost. `core1
-user off` and `on` switch it for the next task, to time a script both ways; only root may. `core1 user <program>`
+The same image has `core1 user`: what the last script cost in its box (docs/design/script-box.md §3:
+on the Plus 2 W a script's interpreter runs without privilege in every image): its calls to the
+runner, its ticks, the time to clear its arena, the depth of the privileged part of the stack. `core1 user <program>`
 runs one small program in that box and prints `OK` when it ended as it must, `core1 user list` names
 them: the box's own checks, and the ways out of it, `core1 box`'s where the two boxes agree. They
 provoke faults on core 1 on purpose too, each of which the `core1` health check counts until the next
