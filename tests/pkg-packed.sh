@@ -51,9 +51,9 @@ mkdir -p "$top"/apps/{lib,game} "$top/sdk" "$top/made"
 cp "$pack" "$top/apps/pack.py"
 echo 'int lib;' > "$top/sdk/lib.c"
 echo 'int game;' > "$top/apps/game/game.c"
-echo '@SELF@' > "$top/apps/lib/BUILD"
-echo '@SELF@ goes with @WITH@' > "$top/apps/game/BUILD"
-printf '%s\n' 'name: lib' 'version: 1.2.0' 'bin: lib made/lib' 'source: apps/lib/BUILD=BUILD sdk made/tree/=sdk/tree' > "$top/apps/lib/PKG.in"
+echo 'lib' > "$top/apps/lib/README.md"
+echo 'game' > "$top/apps/game/README.md"
+printf '%s\n' 'name: lib' 'version: 1.2.0' 'bin: lib made/lib' 'source: apps/lib/README.md=README.md sdk made/tree/=sdk/tree' > "$top/apps/lib/PKG.in"
 printf '%s\n' 'name: game' 'version: 1.0.0' 'bin: game made/game' 'source: apps/game=.' 'source-with: lib' > "$top/apps/game/PKG.in"
 git -C "$top" init -q
 git -C "$top" add apps sdk
@@ -74,10 +74,11 @@ refused 'pack lib first' game
 [[ ! -e $d/small/game-1.0.0.tgz ]] || { echo "packed without the rest of its source"; exit 1; }
 small > /dev/null
 [[ $(tar tzf "$d/small/game-1.0.0-source.tgz" | LC_ALL=C sort | xargs) == \
-   'game-1.0.0-source/BUILD game-1.0.0-source/PKG.in game-1.0.0-source/game.c' ]]
+   'game-1.0.0-source/PKG.in game-1.0.0-source/README.md game-1.0.0-source/game.c' ]]
 [[ $(tar tzf "$d/small/lib-1.2.0-source.tgz" | LC_ALL=C sort | xargs) == \
-   'lib-1.2.0-source/BUILD lib-1.2.0-source/sdk/lib.c lib-1.2.0-source/sdk/tree/t.c' ]]
-[[ $(tar xzOf "$d/small/game-1.0.0-source.tgz" game-1.0.0-source/BUILD) == 'game-1.0.0-source goes with lib-1.2.0-source' ]]
+   'lib-1.2.0-source/README.md lib-1.2.0-source/sdk/lib.c lib-1.2.0-source/sdk/tree/t.c' ]]
+[[ $(tar xzOf "$d/small/game-1.0.0-source.tgz" game-1.0.0-source/README.md) == \
+   *'This is game-1.0.0-source.'*' in lib-1.2.0-source.tgz,'* ]]
 echo 'int lib = 1;' > "$top/sdk/lib.c"
 touch "$top/made/lib" "$top/made/game"
 small game > /dev/null                          # there already: its source is what it was built from

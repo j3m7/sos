@@ -6,7 +6,7 @@
 # for the program format SOS loads, with the changes in patches/. It comes from our copy of
 # https://github.com/matgla/tinycc, which has the same commits. Nothing is installed. About 75 MB. A directory
 # with the compiler this script and these patches make is left as it is; any other is refused.
-# In cc's source package (apps/cc/BUILD) the compiler's sources are in tinycc/, patched: then nothing is downloaded.
+# In cc's source package (apps/cc/README.md) the compiler's sources are in tinycc/, patched: then nothing is downloaded.
 set -euo pipefail
 commit=c79fd485c2daab3c70707d5b20f49447d809d3e0
 dir=${1:?usage: build-tcc.sh <new directory>}

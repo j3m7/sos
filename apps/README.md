@@ -196,23 +196,9 @@ On the board, with the state in PSRAM: `lua -p -m 4M /apps/foil/bench/lu.lua 100
 
 ## tetris and cc: in C
 
-`just packages` builds both. By hand, in `../sdk`, whose [README](../sdk/README.md) says how to get the compiler for
-this PC:
-
-```
-tools/libc.sh ~/sos-tcc              # the C library, for both
-tools/cc.sh ~/sos-tcc --libc -O2 ../apps/tetris/rules.c ../apps/tetris/tetris.c -o out/tetris
-tools/build-self.sh ~/sos-tcc        # out/cc, the compiler
-tools/card.sh ~/sos-tcc              # what its card needs, and the licences and sources the packages take
-```
-
-`pack.py` leaves both out until all of that is made. Tetris uses the full screen (`screen.h`), so it needs firmware with the screen calls.
+[tetris/README.md](tetris/README.md) and [cc/README.md](cc/README.md) have the keys, and how each is built, on the board and
+on a PC. `just packages` builds both; `pack.py` alone leaves them out until they are built.
 
 **Their source packages**, `<name>-<version>-source.tgz`, are made beside them, to be published with them: the licences ask
-for it. Each has a `BUILD` that says how to build it. `tetris`'s has Tetris alone; `cc`'s has the compiler, the C library and
-the scripts, and builds without a download. `pkg` doesn't install them. A change in `sdk/` needs a new version of `cc`
-before a new Tetris can be packed.
-
-**Tetris on the board itself**, where `cc` is installed: copy `tetris-<version>-source.tgz` there, unpack it (`tar xzf`), and in
-its directory run `make`, then `./tetris`. It takes about 20 seconds; after a change `make` compiles only
-what the change touches (`man make`).
+for it. `tetris`'s has Tetris alone; `cc`'s has the compiler, the C library and the scripts, and builds without a download.
+`pkg` doesn't install them. A change in `sdk/` needs a new version of `cc` before a new Tetris can be packed.

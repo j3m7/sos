@@ -14,7 +14,7 @@ Each app's PKG.in says what its package is. The first lines are PKG's own (name,
                               <path>=<place>: at another place there (. is its top); a path that ends in / is made
                               by the build, and all of it is taken
     source-with: <app>        the rest of its source is in that app's source package, which has to be there too
-In a source package's BUILD, @SELF@ and @WITH@ become the names of the two source packages.
+A source package has a README.md at its top; a line is added there with its name, and the other source package's.
 Of the rest only what git has is taken: a file of yours that lies there stays out.
 
 With no app named, all of them; one whose program isn't built is then left out, and said.
@@ -147,12 +147,13 @@ def source_entries(r):
             if to in entries:
                 raise Bad(f"{top}: two files for {to}")
             entries[to] = read(os.path.join(TOP, n))
-    build = f"{top}/BUILD"
-    if build not in entries:
-        raise Bad(f"{top}: no BUILD in it")
-    entries[build] = entries[build].replace(b"@SELF@", top.encode())
+    readme = f"{top}/README.md"
+    if readme not in entries:
+        raise Bad(f"{top}: no README.md at its top")
+    line = f"\nThis is {top}."
     if "source-with" in r:
-        entries[build] = entries[build].replace(b"@WITH@", source_name(recipe(r["source-with"])).encode())
+        line += f" The rest of its source is in {source_name(recipe(r['source-with']))}.tgz, published beside it."
+    entries[readme] += line.encode() + b"\n"
     tell_nothing(top, entries.items())
     return list(entries.items())
 
