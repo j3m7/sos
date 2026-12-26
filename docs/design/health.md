@@ -1168,7 +1168,7 @@ the RTC records marked. `man/uptime.txt` gets it.
 
 #### `rtc-drift`: the RTC's rate and the crystal's
 
-**Two clocks, two measurements.** Between syncs the system clock (`gettimeofday()`, the always-on
+**Two clocks, two measurements.** Between syncs the system clock (`gettimeofday()`, on the boot
 timer) counts the RP2350's 12 MHz crystal (XOSC); the RTC is read only at boot. So the step a
 sync makes (`timesync_info().step_ms`) measures the XOSC when the last sync was in this uptime,
 and a mix of the RTC (until the boot) and the XOSC (since) when the board restarted in between.

@@ -12,7 +12,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/time.h>
+#include <time.h>
 
 #include "hardware/sync.h"
 #include "pico/stdlib.h"
@@ -1145,12 +1145,10 @@ static void serve(bool main_loop) {
             break;
         }
         case LR_TIME: {
-            struct timeval tv;
-            gettimeofday(&tv, NULL);
-            if (tv.tv_sec < 1704067200)         // before 2024: not set
+            if (!timesync_clock_set())          // the clock may hold a time from before a restart
                 req_error("the clock isn't set");
             else
-                script_ans.result = tv.tv_sec;
+                script_ans.result = time(NULL);
             break;
         }
         case LR_INFO:   serve_info(); break;

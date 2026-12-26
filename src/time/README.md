@@ -32,14 +32,14 @@ versions: wolfSSH's SFTP server calls them, and the library's own pulled in its 
 ## `timesync.c`: the clock
 
 - **At boot,** `timesync_boot()` reads the RTC and, if its time is valid, sets the clock from
-  it. Otherwise the clock stays unset until a sync.
-- **One function sets the clock:** `set_clock_us()`. It sets `gettimeofday()` and the RP2350's
-  always-on (AON) timer together. In an image with a card, `timesync.c` also replaces the C
-  library's `time()` with one that reads the AON timer, as the SD card library's did until FatFs
-  went (docs/design/ext4.md §17, step 6): the AON timer keeps counting across a warm reset, so
-  after a reboot `time()` has the synced time before the next sync. wolfSSL checks certificate
-  dates with `time()` and the card's files are dated with it, so both clocks must agree. They
-  count the same crystal, so they stay together.
+  it. Otherwise the clock stays unset until a sync. After a warm restart it then still goes on from
+  the time before it, which the always-on (AON) timer kept: good enough to date a file, but nothing has
+  confirmed it, so `timesync_clock_set()` stays false. Ask that, never the clock's value.
+- **There is one clock,** `gettimeofday()`, in microseconds; `time()` is the C library's and gives
+  its seconds. wolfSSL checks certificate dates with it and the card's files are dated with it.
+- **One function sets it:** `set_clock_us()`. It also sets the RP2350's AON timer, which keeps
+  counting across a warm restart, when `gettimeofday()` starts again from 1970. Only
+  `timesync_boot()` reads that timer. (Until #1782 `time()` read it, so there were two clocks.)
 - **When it syncs:**
   - automatically while the RTC had no valid time, retrying after 30 s, then doubling up to
     30 minutes;
