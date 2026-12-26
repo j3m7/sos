@@ -29,3 +29,6 @@ Public License 2.1. A program that uses doubles, or divides 64-bit numbers, has 
 `tools/build-tcc.sh` puts in the changes in `patches/`, under the same licence. `tools/build-self.sh` changes a copy
 of the compiler's sources in two more places before it builds them (the script says which): whoever passes on
 `out/tcc` or `out/cc` has to pass on those sources and these changes as well.
+
+The packages `cc` and `tetris` (../apps/README.md) have theirs in the repository they come from, beside them: all of this
+in `cc-<version>-source.tgz`, Tetris in `tetris-<version>-source.tgz`, whose `README.md` says which of the former it goes with.

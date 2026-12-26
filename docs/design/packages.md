@@ -211,7 +211,8 @@ once in them. A power cut in the middle of a write is the file system's to survi
 3. **`pkg` for archives on the card,** with `pkg key` and `man pkg`. **Written.**
 4. **Downloads:** the index, `install <name>`, `update`, `available`. **Written.**
 5. **In `apps/`:** a `PKG.in` for each app, and `pack.py`, which makes, signs and lists the packages.
-   `install.sh` has gone. **Written.** `cc` and Tetris are packages too; `pack.py` puts the source of
-   what is in them beside them, as `sdk/LICENCES.md` says.
+   `install.sh` has gone. **Written.** `cc` and Tetris are packages too, each with a source
+   package beside it to build it from; the C library and the compiler are in `cc`'s, which Tetris's names
+   (`sdk/LICENCES.md`).
 6. **Left:** the `packages` branch, with packages signed by the owner's key; a real download; `cc` and Tetris on a
    Pico Plus 2 W.
