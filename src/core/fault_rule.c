@@ -14,6 +14,12 @@ const char *fault_what(uint32_t cfsr) {
          : cfsr & (CFSR_BUS | CFSR_MEM) ? "bad memory access" : "fault";
 }
 
+const char *fault_what_reset(uint32_t cfsr) {
+    return cfsr & CFSR_STKOF ? fault_what(cfsr)
+         : cfsr & CFSR_IACCVIOL ? "ran data as code"
+         : cfsr & CFSR_DACCVIOL ? "access to protected memory" : fault_what(cfsr);
+}
+
 void fault_describe(const fault_info_t *f, const char *panic, char *out, size_t cap) {
     if (!cap)
         return;

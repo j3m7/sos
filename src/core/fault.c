@@ -270,7 +270,7 @@ void fault_boot(void) {
     unsigned kind = (head >> 8) & 0xff, core = head & 0xff;
 
     if (kind == KIND_FAULT) {
-        const char *what = fault_what(c);
+        const char *what = fault_what_reset(c);
         if (a)
             snprintf(last, sizeof(last), "hard fault on core %u at 0x%08lx, called from 0x%08lx (%s, CFSR 0x%08lx)",
                      core, (unsigned long)a, (unsigned long)b, what, (unsigned long)c);

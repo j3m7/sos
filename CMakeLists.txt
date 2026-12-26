@@ -365,6 +365,9 @@ set(SOS_SOURCES
     src/core/core1_wait.c
     src/core/core1_regions.c
     src/core/core1_mpu.c
+    src/core/mpu.c
+    src/core/memguard.c
+    src/core/memguard_plan.c
     src/core/core1_stoprule.c
     src/core/fault_rule.c
     src/core/core1_mem.c
@@ -961,6 +964,12 @@ endif()
 # Every flash_range_program() goes through core/flashop.c, which refuses a source outside RAM
 # (a source in flash locks the chip up mid-write; #421).
 target_link_options(sos PRIVATE -Wl,--wrap=flash_range_program)
+# The SDK's functions that write the vector table or a shared handler's chain, read-only from boot on:
+# core/memguard.c opens them for the call (docs/design/core0-mpu.md §5).
+foreach(sym irq_set_exclusive_handler irq_add_shared_handler irq_remove_handler
+        exception_set_exclusive_handler)
+    target_link_options(sos PRIVATE -Wl,--wrap=${sym})
+endforeach()
 pico_add_linker_script_override_path(sos ${CMAKE_CURRENT_SOURCE_DIR}/config/ld
     FILES memory_ram.incl sections_stack.incl section_end.incl section_extra_post_data.incl
           section_ram_vector_table.incl section_default_data.incl)

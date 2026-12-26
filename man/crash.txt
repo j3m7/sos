@@ -4,6 +4,9 @@ NAME
 SYNOPSIS
     crash fault | stack | panic | hang      (root)
     crash brownout | canary                 (root, test builds)
+    crash run-heap | run-stack | run-static | run-psram
+          | write-vectors | write-code | write-image | unguard
+                                            (root, test builds)
 
 DESCRIPTION
     Testing only. Stops the firmware with a hard fault (a bad memory access),
@@ -25,6 +28,14 @@ DESCRIPTION
     of the check, in the function that overran. In Lua, sos.crash_canary() (also
     test builds only) does the same on core 1: lua -e 'sos.crash_canary()'. On a
     Pico Plus 2 W that ends the script, and the board goes on.
+
+    The words with 'run-' and 'write-', in test builds, do what the memory
+    protection forbids: run code from the heap, the stack, a variable or (Pico
+    Plus 2 W) the PSRAM; write to the interrupt table, to the code in RAM or to
+    the image's window. The board resets, and the next boot says "ran data as
+    code" or "access to protected memory". 'crash unguard' turns the protection
+    of core 0 off until the next boot, to compare: those words then come back
+    and say that nothing stopped them.
 
 SEE ALSO
     uptime, dmesg

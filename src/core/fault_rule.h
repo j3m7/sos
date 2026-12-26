@@ -14,6 +14,8 @@
 
 // CFSR, the Cortex-M33's fault status.
 #define CFSR_MEM         0xffu          // MemManage status
+#define CFSR_IACCVIOL    (1u << 0)      // the MPU refused to run what is there
+#define CFSR_DACCVIOL    (1u << 1)      // the MPU refused a read or a write
 #define CFSR_MSTKERR     (1u << 4)      // the MPU refused the frame
 #define CFSR_MMARVALID   (1u << 7)      // MMFAR holds the address
 #define CFSR_BUS         (0xffu << 8)   // BusFault status
@@ -76,6 +78,8 @@ static inline __attribute__((always_inline)) bool fault_frame_ok(uint32_t cfsr, 
 
 // "stack overflow", "bad memory access", ...
 const char *fault_what(uint32_t cfsr);
+// The same for a fault that reset the board, SOS's own mostly: what core/memguard.h refuses has its words.
+const char *fault_what_reset(uint32_t cfsr);
 
 // A contained fault in words: "bad memory access at 0x1006a3c4 (write to 0x2003f1a0)". `panic` is
 // the panic's message, NULL when it can't be read.

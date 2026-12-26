@@ -93,10 +93,20 @@ TEST(the_text) {
     CHECK_STR(small, "stack o");
 }
 
+// Of a fault that reset the board: what the memory protection refused, in its own words.
+TEST(the_words_for_a_reset) {
+    CHECK_STR(fault_what_reset(CFSR_IACCVIOL), "ran data as code");
+    CHECK_STR(fault_what_reset(CFSR_DACCVIOL | CFSR_MMARVALID), "access to protected memory");
+    CHECK_STR(fault_what_reset(CFSR_STKOF | CFSR_DACCVIOL), "stack overflow");
+    CHECK_STR(fault_what_reset(CFSR_BFARVALID | 1u << 9), "bad memory access");
+    CHECK_STR(fault_what_reset(CFSR_UNDEFINSTR), "undefined instruction");
+}
+
 TEST_MAIN(
     RUN(only_a_boxed_tasks_own_code_is_contained);
     RUN(beside_a_program_only_its_own_faults_are_contained);
     RUN(a_frame_is_read_only_where_it_was_pushed);
     RUN(whose_fault_it_is);
     RUN(the_text);
+    RUN(the_words_for_a_reset);
 )

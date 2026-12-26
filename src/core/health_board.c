@@ -43,6 +43,7 @@
 #include "core/hwtest.h"
 #include "core/load.h"
 #include "core/log.h"
+#include "core/memguard.h"
 #include "core/rngmaster.h"
 #include "core/selftest.h"
 #include "core/sensors.h"
@@ -68,6 +69,18 @@ static health_step_t check_glitch(void **state, bool cancel, health_result_t *ou
     (void)state;
     if (!cancel)
         health_judge_glitch(glitchdet_guard_tripped(), out);
+    return HEALTH_DONE;
+}
+
+// Core 0's memory protection (core/memguard.h): on since boot, with its own table.
+static health_step_t check_mpu(void **state, bool cancel, health_result_t *out) {
+    (void)state;
+    if (!cancel) {
+        bool holds = memguard_holds();
+        out->status = holds ? HEALTH_PASS : HEALTH_FAIL;
+        snprintf(out->text, sizeof(out->text), holds ? "core 0: data isn't run, code isn't written"
+                                                     : "core 0's memory protection is off or changed");
+    }
     return HEALTH_DONE;
 }
 
@@ -356,6 +369,7 @@ static const health_check_t checks[] = {
     {"crypto-ssh", HEALTH_BACKGROUND, CRYPTO_SSH_PERIOD_S, CRYPTO_SSH_FIRST_S,
      HEALTH_GATE_KEYS | HEALTH_GATE_CRYPTO, check_crypto_ssh},
     {"glitch", HEALTH_BACKGROUND, SEED_PERIOD_S, 0, 0, check_glitch},
+    {"mpu", HEALTH_BACKGROUND, SEED_PERIOD_S, 0, 0, check_mpu},
     {"stack", HEALTH_BACKGROUND, SEED_PERIOD_S, 0, 0, check_stack},
     {"heap", HEALTH_BACKGROUND, SEED_PERIOD_S, 0, 0, check_heap},
     {"chip-temp", HEALTH_BACKGROUND, SEED_PERIOD_S, 0, 0, check_temp},
@@ -389,7 +403,7 @@ static const health_check_t checks[] = {
 };
 
 // The registry holds HEALTH_MAX, with the two `health inject gate` adds in a test build. The
-// largest build (Plus 2 W, Lua, files, test commands) has 29 checks: 31 of 32 with the two.
+// largest build (Plus 2 W, Lua, files, test commands) has 30 checks: 32 of 32 with the two.
 #ifdef SOS_TEST_COMMANDS
 #define INJECTED_CHECKS 2
 #else
