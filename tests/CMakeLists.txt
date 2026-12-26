@@ -3736,7 +3736,7 @@ sos_ext4_twin(test_unzip)
 if (TARGET test_pkg_cmd)
     sos_ext4_twin(test_pkg_cmd NO_TEST)
     sos_split_test(pkg_cmd_ext4 test_pkg_cmd_ext4 stops=stopped_anywhere_it_is_finished_or_undone
-        more_stops=a_removal_stopped_anywhere,a_download_stopped)
+        more_stops=a_removal_stopped_anywhere,a_download_stopped,thrown_away_and_stopped)
 endif()
 sos_ext4_twin(test_tar_limits xf_remembers_what_mem_limit_tar_sets)
 sos_ext4_twin(test_files)

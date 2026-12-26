@@ -59,7 +59,7 @@ typedef enum { DO_INSTALL, DO_UPDATE, DO_REMOVE, DO_LIST, DO_INFO, DO_AVAILABLE 
 
 typedef enum {
     RECOVER, SCAN, CHOOSE, INDEX, CHECK, GET, READ_ARCHIVE, NEEDS, BESIDE, JUDGE, UNPACK, PLACE,
-    TAKE_OUT, OFFERS, CLEAN,
+    PROGRAMS, TAKE_OUT, OFFERS, CLEAN,
 } state_t;
 
 // A package installed in the area.
@@ -126,7 +126,10 @@ typedef struct {
     int64_t mtime;
     uint32_t seen[FILES_MAX / 32];
     unsigned seen_n;
-    // TAKE_OUT: the package being removed.
+    // JUDGE: the packages compared with (coming, then there), and seen[] for the files that are another's.
+    unsigned other;
+    bool judging;
+    // TAKE_OUT: the package being removed. JUDGE: the PKG compared with.
     char *out_text;
     size_t out_len, out_at;
     pkgput_t put;
@@ -953,64 +956,88 @@ static bool lists(const char *text, size_t len, const char *path) {
     return false;
 }
 
-// The other package to come that has the launcher or page `path`, or NULL.
-static const char *owner_to_come(const job_t *j, const char *name, const char *path) {
-    for (unsigned i = 0; i < j->coming_n; i++) {
-        const coming_t *c = j->coming[i];
-        if (strcmp(c->pkg.name, name) != 0 && lists(c->text, c->len, path))
-            return c->pkg.name;
-    }
-    return NULL;
+static bool outside(const job_t *j, const pkg_file_t *f) {
+    return pkg_path_outside(f->path) && pkgarea_takes(&j->area, f->path);
 }
 
-// The other package installed that has it. One that gives it up in this very run counts too: the two could be
-// put in place in either order.
-static const char *owner_there(const job_t *j, const char *name, const char *path) {
+static void drop_text(job_t *j) {
+    heap_release(HEAP_FILES, j->out_text);
+    j->out_text = NULL;
+    j->out_at = 0;
+    j->file_n = 0;
+}
+
+// The PKG of the package `name` here into out_text. False if it can't be read, said.
+static bool load_text(shell_t *sh, job_t *j, const char *name) {
     pkg_t *p = heap_alloc_in(HEAP_FILES, HEAP_BULK, sizeof(*p));
-    const char *found = NULL;
-    for (unsigned i = 0; p && !found && i < j->there_n; i++) {
-        const char *other = j->there[i]->pkg.name, *why;
-        size_t len;
-        if (!strcmp(other, name))
-            continue;
-        char *text = pkgarea_pkg(&j->area, other, &len, p, &why);
-        if (text && lists(text, len, path))
-            found = other;
-        heap_release(HEAP_FILES, text);
-    }
+    const char *why = "out of memory";
+    drop_text(j);
+    if (p)
+        j->out_text = pkgarea_pkg(&j->area, name, &j->out_len, p, &why);
     heap_release(HEAP_FILES, p);
-    return found;
+    if (!j->out_text)
+        FAULT(name, ": ", why ? why : "not installed any more");
+    return j->out_text != NULL;
 }
 
-// What stands in the way of a package's files.
-static void judge_files(shell_t *sh, job_t *j, const coming_t *c, const pkg_t *have) {
-    pkg_t *p = have ? heap_alloc_in(HEAP_FILES, HEAP_BULK, sizeof(*p)) : NULL;
-    const char *name = c->pkg.name, *why;
-    size_t old_len = 0;
-    char *old = p ? pkgarea_pkg(&j->area, name, &old_len, p, &why) : NULL;
-    pkg_file_t f;
-    for (size_t at = 0; pkg_next_file(c->text, c->len, &at, &f);) {
-        if (!pkg_path_outside(f.path) || !pkgarea_takes(&j->area, f.path))
-            continue;
-        if (!strncmp(f.path, "bin/", 4) && shell_is_builtin(f.path + 4)) {
-            FAULT(name, ": ", f.path + 4, " is a command of SOS");
-            continue;
-        }
-        const char *other = owner_to_come(j, name, f.path);
-        if (!other && ((old && lists(old, old_len, f.path)) ||
-                       is_there(j, pkgarea_path(&j->area, j->path, f.path, "")) != FS_OK))
-            continue;
-        if (!other)
-            other = owner_there(j, name, f.path);
-        if (other)
-            FAULT(name, ": ", f.path, " is ", other, "'s");
-        else if (!j->force)
-            FAULT(name, ": ", j->path, " is there and no package's (-f replaces it)");
+// The launchers and pages of `c` that another package has, whether they are there or not: the two would take them from
+// each other. One that gives a file up in this very run counts too, as the two could be put in place in either order.
+// A package compared, or a file found, a call.
+static void judge_others(shell_t *sh, job_t *j, const coming_t *c) {
+    bool comes = j->other < j->coming_n;
+    const pkg_t *other = comes ? &j->coming[j->other]->pkg : &j->there[j->other - j->coming_n]->pkg;
+    if (!strcmp(other->name, c->pkg.name) || (!comes && !j->out_text && !load_text(sh, j, other->name))) {
+        j->other++;
+        return;
     }
-    if (!have && !j->force && is_there(j, pkgarea_path(&j->area, j->path, "apps/", name)) == FS_OK)
+    const char *text = comes ? j->coming[j->other]->text : j->out_text;
+    size_t len = comes ? j->coming[j->other]->len : j->out_len;
+    pkg_file_t f;
+    while (pkg_next_file(c->text, c->len, &j->out_at, &f)) {
+        unsigned n = j->file_n++;
+        if (!outside(j, &f) || j->seen[n / 32] >> (n % 32) & 1 || !lists(text, len, f.path))
+            continue;
+        j->seen[n / 32] |= 1u << (n % 32);
+        FAULT(c->pkg.name, ": ", f.path, " is ", other->name, "'s");
+        return;
+    }
+    drop_text(j);
+    j->other++;
+}
+
+static __attribute__((noinline)) fs_err_t kind_of(const job_t *j, const char *path, uint8_t *kind) {
+    fs_stat_t st;
+    fs_err_t err = fs_stat(j->who, path, &st);
+    *kind = st.kind;
+    return err;
+}
+
+// What else is in the way, a launcher or page a call; out_text is the version there, if there is one.
+static bool judge_files(shell_t *sh, job_t *j, const coming_t *c) {
+    const char *name = c->pkg.name;
+    pkg_file_t f;
+    uint8_t kind;
+    do {
+        if (!pkg_next_file(c->text, c->len, &j->out_at, &f))
+            return false;
+        j->file_n++;
+    } while (!outside(j, &f));
+    unsigned n = j->file_n - 1;
+    if (!strncmp(f.path, "bin/", 4) && shell_is_builtin(f.path + 4)) {
+        FAULT(name, ": ", f.path + 4, " is a command of SOS");
+        return true;
+    }
+    fs_err_t err = kind_of(j, pkgarea_path(&j->area, j->path, f.path, ""), &kind);
+    if (err == FS_NOENT || err == FS_NOPATH)
+        return true;
+    if (err != FS_OK)
+        FAULT(name, ": ", j->path, ": ", fs_strerror(err));
+    else if (kind == FS_KIND_DIR)               // a rename couldn't replace it
+        FAULT(name, ": ", j->path, " is a directory");
+    else if (!j->force && !(j->seen[n / 32] >> (n % 32) & 1) &&
+             !(j->out_text && lists(j->out_text, j->out_len, f.path)))
         FAULT(name, ": ", j->path, " is there and no package's (-f replaces it)");
-    heap_release(HEAP_FILES, old);
-    heap_release(HEAP_FILES, p);
+    return true;
 }
 
 // Weak, for the host test of the packages as they are made, which has no PSRAM.
@@ -1019,8 +1046,26 @@ __attribute__((weak)) bool pkg_board_has_psram(void) {
     return heap_pool_ready(HEAP_POOL_PSRAM);
 }
 
-static void judge_one(shell_t *sh, job_t *j, const coming_t *c) {
+// What speaks against `c`, in pieces. False once all of it is said.
+static bool judge_one(shell_t *sh, job_t *j, const coming_t *c) {
     const pkg_t *have = installed(j, c->pkg.name);
+    if (j->judging) {
+        if (j->other < j->coming_n + j->there_n) {
+            judge_others(sh, j, c);
+            if (j->other == j->coming_n + j->there_n && have)
+                (void)load_text(sh, j, c->pkg.name);
+            return true;
+        }
+        if (judge_files(sh, j, c))
+            return true;
+        drop_text(j);
+        j->judging = false;
+        return false;
+    }
+    j->judging = true;
+    j->other = 0;
+    drop_text(j);
+    memset(j->seen, 0, sizeof(j->seen));
     int than = have ? pkg_version_cmp(&c->pkg.version, &have->version) : 1;
     if (than <= 0 && !j->force) {
         char v[PKG_VERSION_TEXT];
@@ -1030,7 +1075,9 @@ static void judge_one(shell_t *sh, job_t *j, const coming_t *c) {
     }
     if (c->pkg.psram && !pkg_board_has_psram())
         FAULT(c->pkg.name, ": only for a board with PSRAM");
-    judge_files(sh, j, c, have);
+    if (!have && !j->force && is_there(j, pkgarea_path(&j->area, j->path, "apps/", c->pkg.name)) == FS_OK)
+        FAULT(c->pkg.name, ": ", j->path, " is there and no package's (-f replaces it)");
+    return true;
 }
 
 // Whether every need is met afterwards, and the order.
@@ -1041,9 +1088,11 @@ static void plan(shell_t *sh, job_t *j) {
         items[n++] = (pkg_item_t){&j->coming[i]->pkg, PKG_COMING};
     for (unsigned i = 0; i < j->there_n; i++) {
         const pkg_t *p = &j->there[i]->pkg;
-        bool going = false;
+        bool going = false, replaced = to_come(j, p->name);
         for (unsigned a = 0; j->what == DO_REMOVE && a < j->args; a++)
             going |= !strcmp(j->arg[a], p->name);
+        if (replaced)
+            continue;
         if (n == PKG_PLAN_MAX) {
             FAULT("too many packages");
             return;
@@ -1059,7 +1108,8 @@ static bool judge(shell_t *sh, job_t *j) {
             if (!installed(j, j->arg[a]))
                 FAULT(j->arg[a], ": not installed");
     } else if (j->at < j->coming_n) {
-        judge_one(sh, j, j->coming[j->at++]);
+        if (!judge_one(sh, j, j->coming[j->at]))
+            j->at++;
         return true;
     }
     plan(sh, j);
@@ -1247,22 +1297,28 @@ static bool unpack(shell_t *sh, job_t *j) {
     return not_unpacked(sh, j, j->path, why);
 }
 
-// What was added that runs by name, and as what: a shell script root starts is root, a Lua app isn't.
-static __attribute__((noinline)) void show_programs(shell_t *sh, job_t *j, const coming_t *c) {
+// What was added that runs by name, and as what: a shell script root starts is root, a Lua app isn't. A program a call.
+static __attribute__((noinline)) bool show_programs(shell_t *sh, job_t *j) {
+    const coming_t *c = current(j);
     pkg_file_t f;
-    for (size_t at = 0; pkg_next_file(c->text, c->len, &at, &f);) {
-        if (strncmp(f.path, "bin/", 4) != 0)
-            continue;
-        char head[BYNAME_READ_MAX], shown[BYNAME_SHOW_MAX + 1];
-        size_t n = 0;
-        fs_err_t err = fs_open(&j->out, j->who, pkgarea_path(&j->area, j->path, f.path, ""), FS_O_READ);
-        if (err == FS_OK) {
-            err = fs_read(&j->out, head, sizeof(head), &n);
-            (void)fs_close(&j->out);
+    do {
+        if (!pkg_next_file(c->text, c->len, &j->out_at, &f)) {
+            if (++j->at == j->order_n)
+                return finish(j);
+            j->state = UNPACK;
+            return true;
         }
-        byname_kind_t kind = err == FS_OK ? byname_first_line(head, n, NULL, shown, sizeof(shown)) : BYNAME_REFUSED;
-        files_say(sh, 1, "  ", f.path + 4, " (", kind == BYNAME_REFUSED ? "can't run" : byname_runner(kind), ")", NULL);
+    } while (strncmp(f.path, "bin/", 4) != 0);
+    char head[BYNAME_READ_MAX], shown[BYNAME_SHOW_MAX + 1];
+    size_t n = 0;
+    fs_err_t err = fs_open(&j->out, j->who, pkgarea_path(&j->area, j->path, f.path, ""), FS_O_READ);
+    if (err == FS_OK) {
+        err = fs_read(&j->out, head, sizeof(head), &n);
+        (void)fs_close(&j->out);
     }
+    byname_kind_t kind = err == FS_OK ? byname_first_line(head, n, NULL, shown, sizeof(shown)) : BYNAME_REFUSED;
+    files_say(sh, 1, "  ", f.path + 4, " (", kind == BYNAME_REFUSED ? "can't run" : byname_runner(kind), ")", NULL);
+    return true;
 }
 
 static bool put_failed(shell_t *sh, job_t *j, const char *name) {
@@ -1288,14 +1344,12 @@ static bool place(shell_t *sh, job_t *j) {
     SAY("installed ", c->pkg.name, " ", version(&c->pkg), " in ", j->area.top, "/apps");
     if (!j->area.pages && strstr(c->text, " man/"))
         SAY("its manual pages are left out: only the system has pages");
-    show_programs(sh, j, c);
     if (j->area.pages)
         shell_log_change(sh, "pkg: installed %s %s (%s)", c->pkg.name, version(&c->pkg),
                          c->verdict.is == PKGSIG_GOOD ? c->verdict.by : "not signed by a trusted key");
     j->changed++;
-    if (++j->at == j->order_n)
-        return finish(j);
-    j->state = UNPACK;
+    j->out_at = 0;
+    j->state = PROGRAMS;
     return true;
 }
 
@@ -1353,13 +1407,18 @@ static bool recover(shell_t *sh, job_t *j) {
             return true;
         }
         SAY("finishing an earlier run: ", j->put.at, ": ", fs_strerror(j->put.err));
+        SAY("until that is moved or removed by hand, nothing can be installed or removed here");
         shell_job_failed(sh);
         return job_end(j);
     default:
         break;
     }
-    if (j->put.name[0] && !j->changed)
-        SAY("finished installing ", j->put.name, ", which was cut short");
+    if (j->put.found) {
+        const char *name = j->put.name[0] ? j->put.name : "a package";
+        SAY("finished installing ", name, ", which was cut short");
+        if (j->area.pages)
+            shell_log_change(sh, "pkg: finished installing %s, which was cut short", name);
+    }
     if (j->state == CLEAN)
         return job_end(j);
     if (j->changed) {                           // after a removal
@@ -1418,6 +1477,8 @@ static bool advance(shell_t *sh, job_t *j, bool *wait) {
         return unpack(sh, j);
     case PLACE:
         return place(sh, j);
+    case PROGRAMS:
+        return show_programs(sh, j);
     case TAKE_OUT:
         return take_out(sh, j);
     case OFFERS:
@@ -1479,6 +1540,10 @@ static bool own_area(shell_t *sh, job_t *j) {
     }
     files_home_dir(j->who->uid, sh->user, home, sizeof(home));
     if (!strcmp(home, "/") || !pkgarea_home(&j->area, j->who, home)) {
+        if (!changes(j)) {                      // there is the system's to look at
+            pkgarea_system(&j->area, j->who);
+            return true;
+        }
         fail(sh, "you have no home directory to install in; the system's packages are root's");
         return false;
     }

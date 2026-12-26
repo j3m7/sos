@@ -671,6 +671,20 @@ TEST(names_that_are_taken) {
     run("pkg install -f /p/foil-1.0.tgz");
     CHECK_EQ(failed_calls, 0);
     CHECK(holds("/var/bin/foil", foil1[2].data) && holds("/var/apps/foil/foil.lua", "return 1\n"));
+    // A directory in the way can't be replaced, and what can't be finished isn't begun.
+    fs_mem_put("/var/bin/tui/x", "mine", 4);
+    static const entry_t in_dir[] = {{"bin/tui", "echo\n"}, {0}};
+    pack_to("/p/tuix-1.tgz", "tuix", "1", "", in_dir, &key_mine);
+    run("pkg install -f /p/tuix-1.tgz");
+    HAS("tuix: /var/bin/tui is a directory");
+    CHECK(!there("/var/apps/.ready") && !there("/var/apps/tuix"));
+    // A file where the app's directory goes.
+    fs_mem_put("/var/apps/tuiy", "mine", 4);
+    static const entry_t plain[] = {{"bin/tuiy", "echo\n"}, {0}};
+    pack_to("/p/tuiy-1.tgz", "tuiy", "1", "", plain, &key_mine);
+    run("pkg install -f /p/tuiy-1.tgz");
+    CHECK_EQ(failed_calls, 0);
+    CHECK(there("/var/apps/tuiy/PKG") && !there("/var/apps/.old"));
     // Another package's never, not even when that package gives it up in the same run.
     pack_to("/p/thief-1.tgz", "thief", "1", "", thief, &key_mine);
     pack_to("/p/foil-2.0.tgz", "foil", "2.0", "", foil2, &key_mine);
@@ -679,6 +693,9 @@ TEST(names_that_are_taken) {
     run("pkg install -f /p/thief-1.tgz /p/foil-2.0.tgz");
     HAS("thief: bin/foilold is foil's");
     CHECK(holds("/var/bin/foilold", "echo old\n"));
+    CHECK_EQ(fs_remove(&FS_SYSTEM, "/var/bin/foilold"), FS_OK);     // nor when it isn't there just now
+    run("pkg install -f /p/thief-1.tgz");
+    HAS("thief: bin/foilold is foil's");
     // Two that come together.
     setup();
     pack_to("/p/foil-1.0.tgz", "foil", "1.0", "", foil1, &key_mine);
@@ -767,6 +784,36 @@ TEST(stopped_anywhere_it_is_finished_or_undone) {
     CHECK(as[AS_OLD] > 10 && as[AS_NEW] > 10 && stops > 30);
 }
 
+// The old version is in use, so the new one is thrown away, and that is stopped too.
+TEST(thrown_away_and_stopped) {
+    unsigned stops = 0, new_name = 0;
+    for (int n = 1;; n++) {
+        setup();
+        pack_to("/p/foil-1.0.tgz", "foil", "1.0", "", foil1, &key_mine);
+        run("pkg install /p/foil-1.0.tgz");
+        pack_to("/p/foil-2.0.tgz", "foil", "2.0", "", foil2, &key_mine);
+        pack_to("/p/tui-1.tgz", "tui", "1", "", tui, &key_mine);
+        tick = 30000;
+        fs_mem_fail(FS_MEM_RENAME, 2, FS_BUSY);
+        cancel_after = n;
+        run("pkg install /p/foil-2.0.tgz");
+        bool stopped = strstr(out, "stopped: ") != NULL;
+        new_name += stopped && there("/var/apps/.new/apps/foil/PKG") && strstr(out, "not finished");
+        cancel_after = 0;
+        fs_mem_fail(FS_MEM_RENAME, 0, FS_OK);
+        CHECK(released());
+        bool whole = there("/var/apps/.ready");         // stopped before it was refused: it is finished
+        run("pkg install /p/tui-1.tgz");
+        CHECK_EQ(failed_calls, 0);
+        CHECK_EQ(whole_foil(), whole ? AS_NEW : AS_OLD);
+        clean("/var");
+        if (!stopped)
+            break;
+        stops++;
+    }
+    CHECK(stops > 30 && new_name > 2);
+}
+
 TEST(a_removal_stopped_anywhere) {
     for (int n = 1;; n++) {
         setup();
@@ -810,6 +857,7 @@ TEST(what_is_in_use_stays) {
     pack_to("/p/tui-1.tgz", "tui", "1", "", tui, &key_mine);
     run("pkg install /p/tui-1.tgz");
     CHECK_EQ(whole_foil(), AS_NEW);
+    CHECK(strstr(logged, "finished installing foil") != NULL);
     clean("/var");
 }
 
@@ -1030,6 +1078,13 @@ TEST(keys) {
     CHECK_EQ(failed_calls, 0);
     snprintf(both, sizeof(both), "# mine\n\n%s# end", pub_mine);
     CHECK(holds(CARD_PKG_KEYS, both));
+    // One key under two names goes whole.
+    char twice[500];
+    snprintf(twice, sizeof(twice), "%s%s%.*s again\n", pub_mine, pub_other,
+             (int)(strlen(pub_other) - strlen(" someone\n")), pub_other);
+    fs_mem_put(CARD_PKG_KEYS, twice, strlen(twice));
+    run("pkg key remove again");
+    CHECK(holds(CARD_PKG_KEYS, pub_mine));
     run("pkg list");
     HAS("[signed by a key that isn't trusted]");
     // What can't be added.
@@ -1082,7 +1137,9 @@ TEST(the_apps_as_packed) {
     const char *dir = getenv("PKG_PACKED");
     if (!dir)
         return;
-    static char buf[1 << 20];
+    static char buf[4 << 20];
+    static char all[512];
+    all[0] = '\0';
     setup();
     psram = true;
     fs_mem_put(CARD_PKG_KEYS, buf, host_file(dir, "key.pub", buf, sizeof(buf)));
@@ -1092,7 +1149,9 @@ TEST(the_apps_as_packed) {
     char *names = strdup(buf);
     CHECK(names != NULL);
     for (char *line = strtok(names, "\n"); line; line = strtok(NULL, "\n"))
-        if (!strncmp(line, "archive: ", 9))
+        if (!strncmp(line, "name: ", 6))
+            snprintf(all + strlen(all), sizeof(all) - strlen(all), " %s", line + 6);
+        else if (!strncmp(line, "archive: ", 9))
             serve(line + 9, buf, host_file(dir, line + 9, buf, sizeof(buf)));
     free(names);
     run("pkg install vlm web mailfilter");
@@ -1108,7 +1167,12 @@ TEST(the_apps_as_packed) {
     CHECK(!strstr(out, "["));               // each signed by the key
     run("pkg update");
     HAS("nothing newer");
-    run("pkg remove foil airfoils geom vlm files tui web mailfilter");
+    char line[600];
+    snprintf(line, sizeof(line), "pkg install -f%s", all);  // the rest of them, if it has more, and all again
+    run(line);
+    CHECK_EQ(failed_calls, 0);
+    snprintf(line, sizeof(line), "pkg remove%s", all);
+    run(line);
     CHECK_EQ(failed_calls, 0);
     run("pkg list");
     HAS("no packages");
@@ -1119,7 +1183,7 @@ TEST(the_apps_as_packed) {
 TEST_MAIN(RUN(root_installs_for_everyone); RUN(a_user_installs_at_home); RUN(an_update_takes_the_old_files_away);
           RUN(needs_are_found_beside_it); RUN(signatures); RUN(an_archive_must_match_its_list); RUN(not_packages);
           RUN(names_that_are_taken); RUN(what_is_typed); RUN(stopped_anywhere_it_is_finished_or_undone);
-          RUN(a_removal_stopped_anywhere); RUN(what_is_in_use_stays); RUN(a_card_that_changes_or_is_full);
+          RUN(thrown_away_and_stopped); RUN(a_removal_stopped_anywhere); RUN(what_is_in_use_stays); RUN(a_card_that_changes_or_is_full);
           RUN(downloads); RUN(a_repository_that_lies); RUN(indexes_refused); RUN(another_repository);
           RUN(a_download_stopped); RUN(keys); RUN(the_apps_as_packed);
           serve_nothing();)

@@ -152,8 +152,7 @@ directory. What it needed stays.
   editor. Users' installs use the same keys. A line that can't be read is skipped and named by `pkg key`.
 - **No hash of that file is kept in the configuration,** unlike the TLS roots'. Whoever can change it
   behind SOS's back, with the card in a PC, can change `/var/apps` as easily.
-- **No key is built in.** A new card trusts nobody until `pkg key add`; `just provision-files` can
-  copy the file.
+- **No key is built in.** A new card trusts nobody until `pkg key add`.
 - **`--unsigned`** takes an archive on the card with no signature, or one by an unknown key, and says
   so. It is for one's own apps while writing them. It gives nothing `tar xf` doesn't. A signature
   that is there and wrong, or a file that doesn't match its hash, is refused even then.
@@ -204,6 +203,6 @@ outside §3, and a cut after each write of step 3 for one small package.
 3. **`pkg` for archives on the card,** with `pkg key` and `man pkg`. **Written.**
 4. **Downloads:** the index, `install <name>`, `update`, `available`. **Written.**
 5. **In `apps/`:** a `PKG.in` for each app, and `pack.py`, which makes, signs and lists the packages.
-   `install.sh` has gone. **Written.** `cc` is a package too, for the system's area only, as it finds its
-   libraries by a path compiled in; `pack.py` puts its source beside it, as `sdk/LICENCES.md` says.
+   `install.sh` has gone. **Written.** `cc` and Tetris are packages too; `pack.py` puts the source of
+   what is in them beside them, as `sdk/LICENCES.md` says.
 6. **Left:** the `packages` branch, with packages signed by the owner's key, and the board run.

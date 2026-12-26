@@ -48,6 +48,7 @@ git worktree add ../../sos-packages packages                 # the first time: -
 ./pack.py --key ~/.ssh/sos-packages --out ../../sos-packages # then commit and push there
 ```
 
+- **Only what is committed** goes in, and nothing with a path of your computer in it.
 - **Raise the version** in `PKG.in` for every change. A published archive is never changed: `pack.py` refuses.
 - **Boards trust the key** once root there has done `pkg key add sos-packages.pub`.
 - **Leave the old archives there:** a board that has just read the old index still finds them.
@@ -184,5 +185,5 @@ tools/cc.sh ~/sos-tcc --libc -O2 ../apps/tetris/rules.c ../apps/tetris/tetris.c 
 tools/build-self.sh ~/sos-tcc        # out/cc, the compiler; tools/card.sh then makes what its card needs
 ```
 
-`pack.py` leaves both out until they are built. The compiler's package is only for the system's area, and needs
-`SOS_CC=/var/apps/cc tools/build-self.sh ~/sos-tcc` (after `tools/libc.sh`), then `tools/card.sh`. Tetris uses the full screen (`screen.h`), so it needs firmware with the screen calls.
+`pack.py` leaves both out until they are built: in `sdk/`, `tools/libc.sh`, `tools/cc.sh` for Tetris (below) and
+`tools/build-self.sh`, then `tools/card.sh`. Tetris uses the full screen (`screen.h`), so it needs firmware with the screen calls.

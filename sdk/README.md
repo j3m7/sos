@@ -49,7 +49,7 @@ needs with all of its own:
 ### On a board
 
 `tools/card.sh ~/sos-tcc` makes `out/card/var`; its `cc` goes to `/var/cc` on the card and `bin/cc` to `/var/bin/cc`
-(`chmod +x`). Or install its package, which has all of that in `/var/apps/cc` (../apps/README.md). The firmware needs native programs, and root has to open `/sys/bin/native` for the user (`man native`).
+(`chmod +x`). Or install its package, which has all of that in `apps/cc` (../apps/README.md). The firmware needs native programs, and root has to open `/sys/bin/native` for the user (`man native`).
 
     cp /var/cc/examples/hello.c .
     cc hello.c -o hello

@@ -81,10 +81,10 @@ char *pkgarea_pkg(const pkgarea_t *a, const char *name, size_t *len, pkg_t *p, c
 
 // --- putting in place ----------------------------------------------------------------------------
 
-enum { LOOK, OLD_OUT, NEW_IN, READ, STALE, PAGES, PROGRAMS, WIPE, IDLE };
+enum { LOOK, OLD_OUT, NEW_IN, UNDO, READ, STALE, PAGES, PROGRAMS, WIPE, IDLE };
 
 static const char *const working[] = {".old", ".ready", ".new", ".get"};
-#define WIPE_UNDONE 1u              // .ready is thrown away first: nothing of it was put in place
+#define WIPE_NEW 2u
 
 static void free_texts(pkgput_t *p) {
     heap_release(HEAP_FILES, p->before);
@@ -104,7 +104,7 @@ void pkgput_start(pkgput_t *p, const pkgarea_t *a, bool all) {
     pkgput_stop(p);
     p->area = a;
     p->all = all;
-    p->undone = false;
+    p->undone = p->found = false;
     p->wipe = 0;
     p->name[0] = '\0';
     p->state = LOOK;
@@ -176,6 +176,7 @@ static pkgput_result_t look(pkgput_t *p) {
         p->state = WIPE;
         return PKGPUT_MORE;
     }
+    p->found = err == FS_OK;
     if (err == FS_OK)
         err = first_in(p, pkgarea_path(p->area, p->at, "apps/", ".ready/apps"), p->name, sizeof(p->name));
     if (err == FS_OK && p->name[0] && !pkg_name_ok(p->name))
@@ -205,12 +206,24 @@ static pkgput_result_t move(pkgput_t *p, bool out) {
         if (!out)
             return failed(p, err);
         p->err = err;               // it is in use, say: the old version stays, whole
-        p->undone = true;
-        p->wipe = WIPE_UNDONE;
-        p->state = WIPE;
+        p->state = UNDO;
         return PKGPUT_MORE;
     }
     p->state = out ? NEW_IN : READ;
+    return PKGPUT_MORE;
+}
+
+// Nothing of .ready was put in place. It takes the name of what was never whole before any of it is deleted:
+// a stop on the way would leave a part of it to be put in place.
+static pkgput_result_t undo(pkgput_t *p) {
+    char from[PKGAREA_PATH], to[PKGAREA_PATH];
+    fs_err_t err = fs_rename(p->area->who, pkgarea_path(p->area, from, "apps/", ".ready"),
+                             pkgarea_path(p->area, to, "apps/", ".new"), 0);
+    if (err != FS_OK)
+        return failed(p, p->err);   // still whole: the next run goes on with it
+    p->undone = true;
+    p->wipe = WIPE_NEW;
+    p->state = WIPE;
     return PKGPUT_MORE;
 }
 
@@ -228,6 +241,7 @@ static pkgput_result_t read_both(pkgput_t *p) {
     if (p->before && !pkg_read(p->before, p->before_len, pkg, &line)) {
         char name[PKG_NAME_MAX + 1];
         strcpy(name, pkg->name);
+        strcpy(p->name, name);
         p->after = pkgarea_pkg(p->area, name, &p->after_len, pkg, &why);
         if (p->after)
             p->state = STALE;
@@ -292,7 +306,10 @@ static pkgput_result_t wipe(pkgput_t *p) {
     }
     if (err == FS_OK)
         return PKGPUT_MORE;
-    p->undone = false;              // .ready is still there: the next run goes on with it
+    if (p->undone) {                // the next run throws the rest away
+        pkgarea_path(p->area, p->at, "apps/", p->name);
+        return failed(p, p->err);
+    }
     return failed(p, err);
 }
 
@@ -304,6 +321,8 @@ pkgput_result_t pkgput_step(pkgput_t *p) {
         return move(p, true);
     case NEW_IN:
         return move(p, false);
+    case UNDO:
+        return undo(p);
     case READ:
         return read_both(p);
     case STALE:

@@ -234,24 +234,31 @@ static void ask_add(shell_t *sh, const char *arg) {
     shell_ask(sh, "Trust it? Type 'yes': ", false, on_answer, a);
 }
 
+static void cut_line(pkgkeys_t *k, unsigned line) {
+    size_t at = 0, next = 0;
+    for (unsigned n = 0; n < line; n++) {
+        at = next;
+        const char *nl = memchr(k->text + at, '\n', k->len - at);
+        next = nl ? (size_t)(nl - k->text) + 1 : k->len;
+    }
+    memmove(k->text + at, k->text + next, k->len - next);
+    k->len -= next - at;
+}
+
 static void drop(shell_t *sh, const char *name) {
     pkgkeys_t k;
-    sshsig_key_t key;
+    sshsig_key_t key, each;
     if (!load(sh, &k))
         return;
     if (!by_name(&k, name, &key)) {
         refuse(sh, name, "no such key");
     } else {
-        size_t at = 0, next = 0;                    // its line, by number
-        for (unsigned n = 0; n < key.line; n++) {
-            at = next;
-            const char *nl = memchr(k.text + at, '\n', k.len - at);
-            next = nl ? (size_t)(nl - k.text) + 1 : k.len;
-        }
-        memmove(k.text + at, k.text + next, k.len - next);
+        // Every line that has it: under a second name it would still be trusted.
+        while (sshsig_trusted(k.text, k.len, key.key, &each))
+            cut_line(&k, each.line);
         char print[64];
         fingerprint(key.key, print, sizeof(print));
-        if (save(sh, k.text, k.len - (next - at))) {
+        if (save(sh, k.text, k.len)) {
             shell_log_change(sh, "pkg: key %s no longer trusted: %s", print, name);
             shell_eprintf(sh, "removed; what it signed stays installed ('pkg list' marks it)\n");
         }

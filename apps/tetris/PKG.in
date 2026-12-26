@@ -3,3 +3,5 @@ version: 1.0.0
 about: Tetris
 board: psram
 bin: tetris sdk/out/tetris
+tree: sdk/out/card/licences
+source: sdk apps/cc apps/tetris src/native/abi.h src/edit/taskscreen_abi.h src/files/openfiles_abi.h LICENSE sdk/out/card/tinycc/

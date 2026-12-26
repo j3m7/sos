@@ -33,9 +33,20 @@ static size_t will_be(const plan_t *p, const char *name) {
     return there;
 }
 
-static void check_needs(plan_t *p, const pkg_t *who) {
+// Whether this run removes the package `name` or puts another in its place.
+static bool touched(const plan_t *p, const char *name) {
+    for (size_t i = 0; i < p->n; i++)
+        if (p->items[i].state != PKG_THERE && !strcmp(p->items[i].pkg->name, name))
+            return true;
+    return false;
+}
+
+static void check_needs(plan_t *p, const pkg_item_t *item) {
+    const pkg_t *who = item->pkg;
     for (unsigned k = 0; k < who->needs_n; k++) {
         const pkg_need_t *need = &who->needs[k];
+        if (item->state == PKG_THERE && !touched(p, need->name))
+            continue;               // not met before either, say: no reason against this run
         size_t at = will_be(p, need->name);
         if (at == NONE)
             say(p, (pkg_fault_t){PKG_NEED_MISSING, who, need, NULL});
@@ -66,7 +77,7 @@ unsigned pkg_plan(const pkg_item_t *items, size_t n, size_t *order, size_t *orde
     size_t coming = 0;
     for (size_t i = 0; i < n; i++) {
         if (will_be(&p, items[i].pkg->name) == i) {     // not GOING, not replaced
-            check_needs(&p, items[i].pkg);
+            check_needs(&p, &items[i]);
             coming += items[i].state == PKG_COMING;
         } else if (items[i].state == PKG_COMING) {
             say(&p, (pkg_fault_t){PKG_TWICE, items[i].pkg, NULL, NULL});

@@ -1,8 +1,7 @@
 name: cc
 version: 1.0.0
-about: a C compiler; works from the system's area only, so root installs it
+about: a C compiler that runs on the board
 board: psram
 bin: cc sdk/out/cc
-needs-inside: /var/apps/cc/lib
 tree: sdk/out/card/var/cc
-source: sdk/out/self/src sdk/libc sdk/start sdk/tools sdk/patches sdk/README.md sdk/LICENCES.md apps/cc LICENSE
+source: sdk apps/cc apps/tetris src/native/abi.h src/edit/taskscreen_abi.h src/files/openfiles_abi.h LICENSE sdk/out/card/tinycc/

@@ -57,6 +57,7 @@ typedef struct {
     int state;
     bool all;                       // .new and .get are thrown away too
     bool undone;                    // PKGPUT_FAILED: what was installed is as it was
+    bool found;                     // there was a .ready to put in place
     bool walking;
     unsigned wipe;                  // which directory is being thrown away
     fs_err_t err;                   // PKGPUT_FAILED: why, and at what

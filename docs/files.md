@@ -369,7 +369,7 @@ archives in several files aren't supported (`man unzip`;
 ## Packages
 
 `pkg` installs apps made into packages: a `.tgz` with a list of its files and their hashes, signed. Its page
-(`man pkg`, [reference](commands.md#pkg)) has all of it.
+(`man pkg`, [reference](commands.md#packages)) has all of it.
 
 ```sh
 pkg available                    # what the repository has

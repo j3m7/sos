@@ -246,6 +246,15 @@ TEST(removals) {
     add(PKG_GOING, "web", "1", "tui");
     add(PKG_GOING, "tui", "1", "");
     PLAN("");
+    // What was broken before is in nobody's way.
+    add(PKG_THERE, "web", "1", "tui");
+    add(PKG_THERE, "vlm", "1", "geom");
+    add(PKG_GOING, "geom", "1", "");
+    add(PKG_COMING, "foil", "1", "");
+    PLAN("missing vlm geom;");
+    add(PKG_THERE, "web", "1", "tui");
+    add(PKG_COMING, "foil", "1", "");
+    PLAN("foil ");
 }
 
 TEST(circles_and_doubles) {

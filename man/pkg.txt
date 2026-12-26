@@ -87,10 +87,11 @@ REMOVING
     name both. What the package itself needed stays.
 
 STOPPED HALFWAY
-    Up to the last step, an error, Ctrl-C or a power cut leaves what was
-    installed as it was. In the last step, a few renames, the old version
-    may be out and the new one not all in: the next 'pkg install', 'update'
-    or 'remove' finishes that first, and says so.
+    Up to the last step, an error, Ctrl-C or a power cut leaves the version
+    before as it was; packages the same run had finished stay installed. In
+    the last step, a few renames, the old version may be out and the new one
+    not all in: the next 'pkg install', 'update' or 'remove' finishes that
+    first, and says so.
 
 ROOT ONLY
     pkg key add and pkg key remove; every change to the system's packages
