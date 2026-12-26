@@ -1111,6 +1111,8 @@ if (BASH_EXE)
     add_test(NAME release_licenses COMMAND ${BASH_EXE} ${SOS_ROOT}/tools/test/release-licenses-test.sh)
     # tools/man-bundle.sh: what each mode checks and rebuilds, and the archive's date.
     add_test(NAME man_bundle_date COMMAND ${BASH_EXE} ${SOS_ROOT}/tools/test/man-bundle-test.sh)
+    # cmake/deps.cmake and tools/deps.sh: each library's tree at the commit the checkout pins.
+    add_test(NAME deps COMMAND ${BASH_EXE} ${SOS_ROOT}/tools/test/deps-test.sh)
     # tools/worktree.sh drop: refuses a worktree with uncommitted work unless --force (#479).
     add_test(NAME worktree_drop COMMAND ${BASH_EXE} ${SOS_ROOT}/tools/test/worktree-drop-test.sh)
     # tools/features.sh's guards: an unknown name, a symlinked lock, the lock's directory (#549).
@@ -1529,13 +1531,13 @@ add_test(NAME ssh_detach_psram COMMAND test_ssh_detach_psram)
 
 # src/files/sdcrypt.c: SD card encryption (header, XTS-AES sectors), with wolfCrypt built for the
 # host (tests/wolfcrypt_host/user_settings.h), cross-checked against tools/host/sdcrypt.c, which
-# uses OpenSSL's libcrypto. WOLFSSL_ROOT: as for the firmware (lib/wolfssl, or local.cmake).
+# uses OpenSSL's libcrypto. WOLFSSL_ROOT, and WOLFSSH_ROOT, LUA_ROOT and ZLIB_ROOT below: as for
+# the firmware (cmake/deps.cmake: lib/wolfssl, a tree local.cmake names, or one under
+# SOS_DEPS_DIR at the commit this checkout pins).
 if (NOT DEFINED WOLFSSL_ROOT)
     include(${SOS_ROOT}/local.cmake OPTIONAL)
 endif()
-if (NOT DEFINED WOLFSSL_ROOT)
-    set(WOLFSSL_ROOT ${SOS_ROOT}/lib/wolfssl)
-endif()
+include(${SOS_ROOT}/cmake/deps.cmake)
 find_package(OpenSSL COMPONENTS Crypto)
 if (EXISTS ${WOLFSSL_ROOT}/wolfcrypt/src/aes.c)
     add_library(wolfcrypt_host STATIC
@@ -1780,9 +1782,6 @@ endif()
 # glob (cmake/wolfssl_pico.cmake), and wolfSSH's sources as cmake/wolfssh_pico.cmake takes them;
 # wolfsftp.c is compiled by its users through src/ssh/sftp_wolf.c, as in the firmware. Third-party
 # code: built with -w, but with this build's sanitizers. WOLFSSH_ROOT: as for the firmware.
-if (NOT DEFINED WOLFSSH_ROOT)
-    set(WOLFSSH_ROOT ${SOS_ROOT}/lib/wolfssh)
-endif()
 if (EXISTS ${WOLFSSL_ROOT}/wolfcrypt/src/aes.c AND EXISTS ${WOLFSSH_ROOT}/src/internal.c)
     file(GLOB WOLFSSL_HOST_SRC ${WOLFSSL_ROOT}/src/*.c ${WOLFSSL_ROOT}/wolfcrypt/src/*.c)
     foreach (f src/bio.c src/conf.c src/pk.c src/ssl_asn1.c src/ssl_bn.c src/ssl_misc.c src/x509.c
@@ -2093,13 +2092,7 @@ add_test(NAME py_io COMMAND test_py_io)
 endif()
 
 # src/lua/lua_complete.c: Tab at the Lua prompt, with a real Lua state. LUA_ROOT: as for the
-# firmware (lib/lua, or local.cmake).
-if (NOT DEFINED LUA_ROOT)
-    include(${SOS_ROOT}/local.cmake OPTIONAL)
-endif()
-if (NOT DEFINED LUA_ROOT)
-    set(LUA_ROOT ${SOS_ROOT}/lib/lua)
-endif()
+# firmware (cmake/deps.cmake, included above).
 if (EXISTS ${LUA_ROOT}/lua.h)
 # lstrlib.c is compiled from src/lua/lstrlib_sos.c: Lua's, with a stop check in the pattern
     # matcher (#483; the difference is src/lua/patches/lstrlib-tick.patch). The copy was made from
@@ -4021,3 +4014,14 @@ sos_sweep("^ext4_cuts_4k_" "^ext4_journal_nomem$" "^fs_ext4_cuts_staged_"
     "^fs_ext4_cuts_(appends|rewrites|soak)" "^mail_sync_ext4_cuts_" "^stage_ext4_replace_cuts$"
     "^fs_ext4$" "^fs_ext4_(grouped_)?failures$" "^mail_sync_ext4$" "^stage_ext4$"
     "^mail_change_ext4_every_stop$" "^mail_reader_ext4_every_pass$")
+
+# Nothing is compiled before the libraries' pins are checked against the ones CMake resolved
+# their trees from (cmake/deps.cmake).
+if (TARGET sos_deps_pins)
+    get_property(all_targets DIRECTORY PROPERTY BUILDSYSTEM_TARGETS)
+    foreach(t ${all_targets})
+        if (NOT t STREQUAL "sos_deps_pins")
+            add_dependencies(${t} sos_deps_pins)
+        endif()
+    endforeach()
+endif()

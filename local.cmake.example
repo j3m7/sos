@@ -7,8 +7,12 @@
 # environment variable.
 # set(PICO_SDK_PATH "/path/to/pico-sdk")
 
-# Optional: use existing wolfSSL / wolfSSH checkouts instead of the lib/ submodules
-# (they must be at the versions pinned by the submodules).
+# Optional: build wolfSSL, wolfSSH, Lua and zlib from trees outside the checkout instead of the
+# lib/ submodules (docs/development.md, "Dependencies outside the repository"). Either a
+# directory the build fills by itself, one tree per library and pinned commit, shared by every
+# checkout and worktree that names it:
+# set(SOS_DEPS_DIR "/path/to/sos-deps")
+# or a checkout of your own, which must be at the commit the submodule pins (CMake checks):
 # set(WOLFSSL_ROOT "/path/to/wolfssl")
 # set(WOLFSSH_ROOT "/path/to/wolfssh")
 

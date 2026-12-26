@@ -40,6 +40,12 @@ is described in [`src/README.md`](../src/README.md); datasheets and SDK manuals 
    git submodule update --init
    ```
 
+   A pull that updates a library moves its pin, not the submodule's files: run
+   `git submodule update` again (the build warns while a submodule isn't at its pin), or have
+   git do it at every pull and checkout with `git config submodule.recurse true`. To keep the
+   libraries outside the checkout, at the pinned commits without any of that, see
+   [Dependencies outside the repository](development.md#dependencies-outside-the-repository).
+
 3. **Pico SDK:** point `PICO_SDK_PATH` at a Pico SDK 2.3.1 checkout (with its submodules), or
    let the build download it by configuring with `-DPICO_SDK_FETCH_FROM_GIT=ON` (2.3.1 unless
    `PICO_SDK_FETCH_FROM_GIT_TAG` names another). Another version builds with a warning; older

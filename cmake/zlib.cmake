@@ -1,4 +1,4 @@
-# zlib (ZLIB_ROOT, lib/zlib by default): inflate for gunzip and zcat, deflate for gzip
+# zlib (ZLIB_ROOT, from cmake/deps.cmake): inflate for gunzip and zcat, deflate for gzip
 # (docs/design/archives.md §5.1). Included by the firmware's CMakeLists.txt and by the host
 # tests', so the code under test is the code on the board.
 #
@@ -11,12 +11,11 @@
 # Sets ZLIB_SOURCES and ZLIB_DEFINITIONS; the caller builds them as third-party code (SYSTEM
 # includes, no SOS warnings).
 
-if (NOT DEFINED ZLIB_ROOT)
-    set(ZLIB_ROOT "${CMAKE_CURRENT_LIST_DIR}/../lib/zlib" CACHE PATH "zlib source")
-endif()
+include(${CMAKE_CURRENT_LIST_DIR}/deps.cmake)      # ZLIB_ROOT
 if (NOT EXISTS "${ZLIB_ROOT}/zlib.h")
     message(FATAL_ERROR "ZLIB_ROOT (${ZLIB_ROOT}) is empty or missing. "
-        "Run 'git submodule update --init', or point ZLIB_ROOT at a checkout in local.cmake.")
+        "Run 'git submodule update --init', or set SOS_DEPS_DIR in local.cmake "
+        "(docs/development.md, \"Dependencies outside the repository\").")
 endif()
 set(ZLIB_SOURCES)
 foreach(f adler32 crc32 deflate inffast inflate inftrees trees zutil)

@@ -11,28 +11,60 @@ all at one file with `SOS_PROVISION_FILE` in the environment.
 
 ## Dependencies outside the repository
 
-wolfSSL and wolfSSH are about 220 MB checked out. To share one copy between projects, or keep
-large trees out of the source directory, clone them anywhere at the versions pinned by the
-submodules and point the build at them in `local.cmake`:
+wolfSSL and wolfSSH are about 250 MB checked out. Two ways keep them, Lua and zlib out of the
+source directory. Either way the build checks each tree against the commit this checkout pins
+(the submodule's entry in git's index; `cmake/deps.cmake`), so a pull that updates a library
+never builds the version of before without saying so.
 
-```sh
-cd <deps-dir>
-git clone --depth 1 -b 2.3.1 --recurse-submodules --shallow-submodules https://github.com/raspberrypi/pico-sdk.git
-git clone --depth 1 -b v5.9.6-stable https://github.com/wolfSSL/wolfssl.git
-git clone --depth 1 -b v1.6.0-stable https://github.com/wolfSSL/wolfssh.git
-git clone --depth 1 -b v5.5.1 https://github.com/lua/lua.git
-git clone https://github.com/madler/zlib.git      # then check out the commit the submodule pins
+**A directory of trees named by commit (`SOS_DEPS_DIR`).** Name a directory on this machine in
+`local.cmake`:
+
+```cmake
+# local.cmake
+set(SOS_DEPS_DIR "$ENV{HOME}/sos-deps")
 ```
+
+The build then takes each library from `<SOS_DEPS_DIR>/<name>-<commit>` (`wolfssl-e45c9bb894c6`:
+the first 12 digits of the pinned commit) and makes that tree the first time it is asked for
+(`tools/deps.sh`: a shallow checkout of the one commit, fetched from a submodule checkout on
+this machine that is at it, else from the submodule's URL). Nothing is brought up to date by
+hand: after a pull that moves a pin, the next build makes and uses the new tree. Checkouts and
+worktrees that name the same directory share the trees, and each builds what its own branch
+pins, so a branch from before an update and one from after build side by side. To update a
+library, stage the new commit (`git update-index --cacheinfo 160000,<commit>,lib/<name>`, or
+`git add lib/<name>` with the submodule checked out there) and build. Old trees are never
+deleted: remove a `<name>-<commit>` directory by hand when no branch pins it any more.
+
+**A checkout of your own (`WOLFSSL_ROOT`, `WOLFSSH_ROOT`, `LUA_ROOT`, `ZLIB_ROOT`).** To build
+from a clone you keep elsewhere (shared with other projects, or with changes to try), name it
+in `local.cmake` or with `-D`:
 
 ```cmake
 # local.cmake
 set(WOLFSSL_ROOT "<deps-dir>/wolfssl")
-set(WOLFSSH_ROOT "<deps-dir>/wolfssh")
-set(LUA_ROOT     "<deps-dir>/lua")
-set(ZLIB_ROOT    "<deps-dir>/zlib")
 ```
 
+It must be a git checkout at the pinned commit: CMake stops when it isn't, naming both commits.
+(Before this check a tree left at an older version built without a word whenever the files SOS
+patches were the same in both versions.) Moving it to each new pin is up to you.
+`-DSOS_DEPS_UNPINNED=ON`, or `set(SOS_DEPS_UNPINNED ON)` in `local.cmake`, builds with it as it
+is, to try another version. A tree that isn't a git checkout can't be checked: a warning.
+
+With neither, the submodules in `lib/` are built. A submodule left at another commit than the
+pin (a pull without `git submodule update`) is a warning at configure time;
+`git config submodule.recurse true` has git move the submodules at every pull and checkout.
+
+A commit can move a pin without changing any file CMake reads, and so can a checkout in a tree
+you named, so every build compares the pins, and the commit each tree is at, with what CMake
+last saw (the `sos_deps_pins` target). When they differ the build stops and says to build again;
+that build runs CMake first. `just build` and `just flash` do the comparison before they build,
+so they don't stop.
+
+The Pico SDK is not a submodule, and no commit of SOS pins it beyond the release the build
+checks for (2.3.1; another builds with a warning):
+
 ```sh
+git clone --depth 1 -b 2.3.1 --recurse-submodules --shallow-submodules https://github.com/raspberrypi/pico-sdk.git
 # shell profile (or set(PICO_SDK_PATH "<deps-dir>/pico-sdk") in local.cmake, which wins)
 export PICO_SDK_PATH="<deps-dir>/pico-sdk"
 ```
@@ -120,11 +152,11 @@ disk**. Build directories already go to local disk (`tools/build-dir.sh`); `tool
 puts the worktree's sources and the dependencies there too. The git metadata stays in the main
 checkout, which can stay on the share for editing from the host.
 
-Once per machine, say where in `~/.config/sos/worktrees.conf`, then copy the dependencies:
+Once per machine, say where in `~/.config/sos/worktrees.conf`, then copy the Pico SDK:
 
 ```sh
 printf 'worktrees=%s/sos-wt\ndeps=%s/sos-deps\n' "$HOME" "$HOME" > ~/.config/sos/worktrees.conf
-just sync-deps        # copies what the main checkout's local.cmake names, git state and all
+just sync-deps        # the SDK the main checkout's local.cmake or the environment names, git state and all
 ```
 
 Per branch:
@@ -136,19 +168,30 @@ cd ~/sos-wt/my-branch                # or use absolute paths in every command
 just drop-worktree my-branch         # after the merge: builds, worktree, local branch
 ```
 
-- `new-worktree` copies the main checkout's `local.cmake` and adds the local copies' paths at its
-  end (`PICO_SDK_PATH`, `WOLFSSL_ROOT`, `WOLFSSH_ROOT`, `LUA_ROOT`), so they win.
-  It also initializes `lib/zlib`. `local.cmake` is read before the SDK is imported, so
-  `PICO_SDK_PATH` there works without changing the shell profile.
+- `new-worktree` copies the main checkout's `local.cmake` and adds at its end `SOS_DEPS_DIR`
+  (the `deps=` directory), the SDK's local copy (`PICO_SDK_PATH`) and an `unset()` of each
+  library tree the main checkout's names, so they win. wolfSSL, wolfSSH, Lua and zlib then come
+  from `<deps>/<name>-<commit>`, at the commit the worktree's own branch pins
+  ([above](#dependencies-outside-the-repository)): no submodule is checked out in the worktree.
+  A branch from before `cmake/deps.cmake` doesn't read `SOS_DEPS_DIR`: for one, `new-worktree`
+  also names those trees one by one, which stops applying once a merge brings that file.
+  `local.cmake` is read before the SDK is imported, so `PICO_SDK_PATH` there works without
+  changing the shell profile.
 - `drop-worktree` refuses a branch that isn't merged into `origin/main`, and a worktree with
   modified or untracked files (`git status`; ignored files such as build directories and
-  `local.cmake` don't count, nor does `lib/zlib` as `new-worktree` set it up). Add `--force` to
-  drop it anyway, losing them.
-- `sync-deps` again after a dependency's pinned commit changes (update the original in the main
-  checkout's dependency directory first). The originals are never changed.
+  `local.cmake` don't count, nor does a submodule checked out in it and left as it was). Add
+  `--force` to drop it anyway, losing them.
+- `sync-deps` again after the SDK changes. It also makes the libraries' trees for the pins of
+  the checkout it is run in, which a build would otherwise make when it first needs them. The
+  originals are never changed.
+- A worktree made before the trees were named by commit has the paths of unversioned copies
+  (`<deps>/wolfssl`) in its `local.cmake`. Once its branch has `cmake/deps.cmake` and pins
+  another commit than the copy's, CMake stops and names both: replace those `set(..._ROOT ...)`
+  lines with `set(SOS_DEPS_DIR "<deps>")`.
 - ccache keys include the dependency paths, so the first builds after moving miss once (about
   30 s instead of 8 s for a debug image); a fully cached build takes the same time either way.
-- `tools/worktree.sh where` shows the settings and the dependency paths it would copy.
+- `tools/worktree.sh where` shows the settings, the SDK path it would copy and where the
+  libraries' trees for this checkout's pins are.
 
 ## Signed builds
 
