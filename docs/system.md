@@ -85,7 +85,9 @@ Nothing blocks the loop for long: Wi-Fi connects in the background and console q
   an SDK panic doesn't wait for the watchdog: it stores what happened and resets at once. The
   boot log and `uptime` then show it, e.g. `last reset: hard fault on core 0 at 0x1000a3c4,
   called from 0x10004211 (bad memory access, CFSR 0x00008200)`. Look the addresses up in
-  `build/sos.dis`. The root command `crash fault|stack|panic|hang` stops the firmware in
+  `build/sos.dis`. `ran data as code` and `access to protected memory` are core 0's memory protection
+  ([design/core0-mpu.md](design/core0-mpu.md)): the first address is then the data that was to run,
+  or the instruction that read or wrote. The root command `crash fault|stack|panic|hang` stops the firmware in
   each way, for testing this.
 - SOS and the third-party code that takes outside input are built with stack canaries (#295,
   `-fstack-protector-strong`; the SDK runtime is not). When a buffer on the stack is

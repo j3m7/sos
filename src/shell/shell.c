@@ -54,6 +54,7 @@
 #include "core/fullcheck_board.h"
 #include "core/log.h"
 #include "core/loopwake.h"
+#include "core/memguard.h"
 #ifdef SOS_TEST_COMMANDS
 #include "core/memhold.h"
 #include "core/memlimit.h"
@@ -2532,6 +2533,44 @@ static void crash_canary(shell_t *sh) {
 }
 #endif
 
+#ifdef SOS_TEST_COMMANDS
+// `crash run-...|write-...|unguard|handlers` (test builds only, docs/design/core0-mpu.md §9). False: not one of them.
+static bool crash_memguard(shell_t *sh, const char *what) {
+    if (!strcmp(what, "unguard")) {
+        shell_log_change(sh, "crash: core 0's memory protection off until the next boot (testing)");
+        memguard_test_off();
+        return true;
+    }
+    // What changes handlers after the boot: the SDK's calls, and the console's UART, without its setting.
+    if (!strcmp(what, "handlers")) {
+        bool ok = memguard_test_handlers();
+        if (!console_uart_running()) {
+            console_uart_start();
+            console_uart_stop();
+        }
+        shell_printf(sh, "crash handlers: %s\n", ok ? "changed, and ran as they should" : "wrong");
+        if (!ok)
+            shell_job_failed(sh);
+        return true;
+    }
+    unsigned i = 0;
+    while (memguard_tests[i] && strcmp(what, memguard_tests[i]))
+        i++;
+    if (!memguard_tests[i])
+        return false;
+    shell_log_change(sh, "crash: %s asked (testing)", what);
+#if SOS_HAVE_FILES
+    logfile_flush();
+    (void)fs_sync_for_reset();
+#endif
+    sleep_ms(100);
+    bool done = memguard_test(what);
+    shell_eprintf(sh, done ? "crash %s: nothing stopped it\n" : "crash %s: can't be tried here\n", what);
+    shell_job_failed(sh);
+    return true;
+}
+#endif
+
 static void run_crash(shell_t *sh, char *args) {
     // Testing the fault record (core/fault.h): stops the firmware on purpose.
     if (!shell_require_root(sh))
@@ -2545,6 +2584,8 @@ static void run_crash(shell_t *sh, char *args) {
         crash_canary(sh);
         return;
     }
+    if (args && crash_memguard(sh, args))
+        return;
 #endif
     if (args) {
         shell_log_change(sh, "crash: %s asked (testing)", args);
@@ -3174,7 +3215,10 @@ static const shell_word_t health_words[] = {
     END};
 static const shell_word_t crash_words[] = {W("fault"), W("stack"), W("panic"), W("hang"),
 #ifdef SOS_TEST_COMMANDS
-                                           W("brownout"), W("canary"),
+                                           W("brownout"), W("canary"), W("run-heap"), W("run-stack"),
+                                           W("run-static"), W("run-psram"), W("write-vectors"),
+                                           W("write-code"), W("write-image"), W("unguard"),
+                                           W("handlers"),
 #endif
                                            END};
 static const shell_word_t uptime_words[] = {W("history"), END};

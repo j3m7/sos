@@ -552,6 +552,12 @@ add_executable(test_core1_regions test_core1_regions.c ${SOS_ROOT}/src/core/core
 target_include_directories(test_core1_regions PRIVATE ${SOS_ROOT}/src)
 add_test(NAME core1_regions COMMAND test_core1_regions)
 
+# src/core/memguard_plan.c: the MPU table for SOS's own code (docs/design/core0-mpu.md §3).
+add_executable(test_memguard_plan test_memguard_plan.c ${SOS_ROOT}/src/core/memguard_plan.c
+    ${SOS_ROOT}/src/core/core1_regions.c)
+target_include_directories(test_memguard_plan PRIVATE ${SOS_ROOT}/src)
+add_test(NAME memguard_plan COMMAND test_memguard_plan)
+
 # src/core/core1_user_plan.c: the MPU table of a task without privilege (docs/design/script-box.md §3).
 add_executable(test_core1_user_plan test_core1_user_plan.c ${SOS_ROOT}/src/core/core1_user_plan.c
     ${SOS_ROOT}/src/core/core1_regions.c ${SOS_ROOT}/src/core/core1_box_frame.c)

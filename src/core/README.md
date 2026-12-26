@@ -603,6 +603,15 @@ survive a watchdog reset; the SDK uses 4-7) and resets the chip at once with
 - `crash fault|stack|panic|hang` (root) calls `fault_test()`; `crash canary` (test
   builds) calls `fault_test_canary()`.
 
+## Memory protection (`memguard.c`, `memguard_plan.c`, `mpu.c`)
+
+From `memguard_boot()` on, right after `fault_boot()`, core 0's MPU keeps SOS's own code from running
+data (heap, stack, statics, PSRAM) and from writing the image's window, the code in RAM and the vector
+table. A mistake is a hard fault: "ran data as code" or "access to protected memory" at the next boot.
+The four SDK functions that change a handler are wrapped at link time and open the MPU for the call.
+The `mpu` health check compares the registers with the table every minute. In test builds
+`crash run-...`, `write-...` and `unguard` try it. See docs/design/core0-mpu.md.
+
 ## Stack guard (`stackguard.c`)
 
 Defines `__stack_chk_guard` and seeds it from the TRNG in an SDK runtime initialiser (priority

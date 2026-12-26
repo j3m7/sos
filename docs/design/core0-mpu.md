@@ -1,7 +1,7 @@
 # Memory protection on core 0: design note
 
-Status (2026-12-26): the design's four questions are answered (§1). Nothing is built and nothing
-here has run on a board; §9 lists what has to be checked. It is about SOS's own privileged
+Status (2026-12-26): the design's four questions are answered (§1). Steps 1 and 2 of §10 are built
+and have run on both boards: the code in RAM in one piece, and the table on core 0. It is about SOS's own privileged
 code, on both cores. What a script or a native program may touch is settled elsewhere
 ([script-box.md](script-box.md), [native.md](native.md)) and doesn't change.
 
@@ -66,8 +66,8 @@ Two regions stay free.
 - **Cost:** none in time, since the checks are in hardware. An estimate for the rest: under 1 KB
   of flash, 256 bytes of it for §4's copy, and about 100 bytes of RAM for alignment.
 
-The table is made with `core1_regions.c`, which touches no register and has host tests. It loses
-the `core1_` in its name.
+The table is made with `core1_regions.c`, which touches no register and has host tests. (As built:
+`memguard_plan.c` lists the ranges, `mpu.c` has the registers, `memguard.c` the rest.)
 
 ## 4. Two pieces of code that lie among the data
 
@@ -185,7 +185,7 @@ A fault on core 0 is what it is today: the record, a reset, the line in the log 
 `fault_what()` calls all of these "bad memory access". Two bits of the status register tell more:
 
 - `IACCVIOL`: "ran data as code". The recorded address is the target, and "called from" the caller;
-- `DACCVIOL`: "refused write". The recorded address is the instruction's.
+- `DACCVIOL`: "access to protected memory". The recorded address is the instruction's.
 
 **Host tests:** the table's ranges and permissions for both boards, the texts, §6's rule.
 
