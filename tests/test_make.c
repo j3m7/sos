@@ -326,6 +326,11 @@ static void lay_text(void) {
     put_old("a.h", 80);
     sys("mkdir '%s/src'", sh.cwd);
     put_old("src/c.c", 70);
+    put("ok.d", "# made by cc\na.o: a.c \\\n  a.h\n");
+    put("bad1.d", "a.o: a.c\n\ttouch x\n");
+    put("bad2.d", "X = 1\n");
+    put("bad3.d", "-include ok.d\n");
+    put("bad4.d", "\na.o: \\");
 }
 
 #define DO "\techo $@: $^ : $< >> log\n\tcp a.c $@\n"
@@ -487,6 +492,121 @@ TEST(random_patterns) {
     CHECK(compared > n / 3 && made > n / 20);
 }
 
+// Random projects whose recipes write `.d` files, as `cc -MD` does, in whatever state the last run left them.
+static void lay_included(void) {
+    static const char *const OBJS[] = {"a", "b", "s/c"};
+    seed = project;
+    char mk[1024], path[600];
+    bool h0 = !rnd(3);                                  // the pattern names it: then it is there
+    sys("mkdir '%s/s'", sh.cwd);
+    put("dep", "#!/bin/sh\ncp \"${1%.o}.deps\" \"${1%.o}.d\"\n");
+    sys("chmod +x '%s/dep'", sh.cwd);
+    for (int i = 0; i < 5; i++) {
+        snprintf(path, sizeof(path), "%sh%d.h", i > 2 ? "s/" : "", i);
+        if (rnd(12) || (!i && h0))
+            put_old(path, 10 * (int)(1 + rnd(12)));
+    }
+    for (int o = 0; o < 3; o++) {
+        for (int now = 0; now < 2; now++) {             // what the last run found, and what this one will
+            char d[600];
+            size_t n = (size_t)snprintf(d, sizeof(d), "%s.o: \\\n  %s.c", OBJS[o], OBJS[o]);
+            unsigned which = rnd(32);
+            for (int i = 0; i < 5; i++)
+                if (which & 1u << i)
+                    n += (size_t)snprintf(d + n, sizeof(d) - n, " \\\n  %s%sh%d.h", rnd(4) ? "" : "./", i > 2 ? "s/" : "", i);
+            n += (size_t)snprintf(d + n, sizeof(d) - n, "\n");
+            for (int i = 0; i < 5 && project % 2; i++)  // -MP
+                if (which & 1u << i)
+                    n += (size_t)snprintf(d + n, sizeof(d) - n, "%sh%d.h:\n", i > 2 ? "s/" : "", i);
+            snprintf(path, sizeof(path), "%s.%s", OBJS[o], now ? "deps" : "d");
+            if (now || rnd(4))
+                put(path, d);
+        }
+        snprintf(path, sizeof(path), "%s.c", OBJS[o]);
+        put_old(path, 10 * (int)(1 + rnd(12)));
+        snprintf(path, sizeof(path), "%s.o", OBJS[o]);
+        if (rnd(5))
+            put_old(path, 5 + 10 * (int)rnd(12));
+    }
+    if (rnd(2))
+        put_old("prog", (int)rnd(60));
+    bool first = !rnd(4);                               // the first target is an included file's then
+    snprintf(mk, sizeof(mk), "OBJS = a.o b.o s/c.o\n%sprog: $(OBJS)\n\techo $@ from $^ >> log\n\ttouch $@\n"
+             "%%.o: %%.c%s\n\techo $@ of $< and $^ >> log\n\t./dep $@\n\ttouch $@\n%s",
+             first ? "-include $(OBJS:.o=.d)\n" : "", h0 ? " h0.h" : "",
+             first ? "" : rnd(2) ? "-include $(OBJS:.o=.d) none.d\n" : "-include a.d ./b.d\n-include s/c.d\n");
+    put("Makefile", mk);
+}
+
+TEST(random_included) {
+    unsigned made = 0, n = 0;
+    for (unsigned last = projects_to(80); project <= last; project++, n++) {
+        if (!same(lay_included, "")) {
+            sys("cd '%s' && head -50 Makefile *.d s/*.d >&2", sh.cwd);
+            fprintf(stderr, "random project %u\n", project);
+            CHECK(false);
+            break;
+        }
+        made += there("log");
+    }
+    printf("%u of %u made something\n", made, n);
+    CHECK(made > n / 2);
+}
+
+// A change to a header compiles what includes it, and only that.
+TEST(headers) {
+    fresh("ours");
+    put_old("a.c", 100), put_old("b.c", 100), put_old("a.h", 90), put_old("b.h", 90);
+    put("dep", "#!/bin/sh\necho \"$1.o: $1.c $1.h\" > $1.d\n");
+    sys("chmod +x '%s/dep'", sh.cwd);
+    put("Makefile", "prog: a.o b.o\n\tcat a.o b.o > prog\na.o: a.c\n\t./dep a\n\ttouch a.o\n"
+                    "b.o: b.c\n\t./dep b\n\ttouch b.o\n-include a.d b.d\n");
+    CHECK(make(""));
+    CHECK_EQ(lines, 5);
+    CHECK(make(""));
+    CHECK(has("prog is up to date"));
+    put_old("b.h", -1);
+    CHECK(make(""));
+    CHECK(!strstr(said, "touch a.o") && has("touch b.o") && has("cat a.o"));
+    // A name `-include` gives counts as named, there or not: the pattern applies, and fails, as GNU's does.
+    text = "-include gen.h\nall: a.o\n%.o: %.c gen.h\n\techo $^ >> log\n";
+    CHECK(same(lay_text, ""));
+    CHECK(has("no rule makes gen.h"));
+    fresh("ours");
+    put("Makefile", "all: a\n-include a.d\n");
+    put("a.d", "a: $(X)\n");
+    CHECK(!make(""));
+    CHECK(has("a.d:1: X isn't set\n"));
+    // Stopped while it reads an included file: nothing is left behind (the leak check says so).
+    put("Makefile", "prog:\n\ttrue\n-include a.d\n");
+    put("a.d", "prog:\n");
+    start("");
+    for (int i = 0; i < 2; i++)
+        CHECK(step(false));
+    step(true);
+    CHECK(!job && failed);
+    // As many as the C compiler's own: 77 files that name a hundred headers each, 370 KB.
+    fresh("ours");
+    static char big[16384];
+    size_t m = (size_t)snprintf(big, sizeof(big), "all:\n\ttrue\n-include");
+    for (int o = 0; o < 77; o++)
+        m += (size_t)snprintf(big + m, sizeof(big) - m, " o%d.d", o);
+    put("Makefile", big);
+    for (int o = 0; o < 77; o++) {
+        char name[16];
+        size_t n = (size_t)snprintf(big, sizeof(big), "o%d.o:", o);
+        for (int h = 0; h < 100; h++)
+            n += (size_t)snprintf(big + n, sizeof(big) - n, " \\\n  self/source/opt/include/header%d.h", (h + 7 * o) % 700);
+        n += (size_t)snprintf(big + n, sizeof(big) - n, "\n");
+        for (int h = 0; h < 100; h++)
+            n += (size_t)snprintf(big + n, sizeof(big) - n, "self/source/opt/include/header%d.h:\n", (h + 7 * o) % 700);
+        snprintf(name, sizeof(name), "o%d.d", o);
+        put(name, big);
+    }
+    CHECK(make(""));
+    CHECK(!strcmp(said, "true\n"));
+}
+
 // --- what is refused ------------------------------------------------------------------------------
 
 TEST(refused) {
@@ -495,7 +615,20 @@ TEST(refused) {
     } BAD[] = {
         {"a:\n\ttrue\nb: a\n\ttrue\na:\n\ttrue\n", "Makefile:5: a has a recipe already, at line 1"},
         {"X = 1\n\nifdef X\n", "Makefile:3: ifdef isn't known"},
-        {"-include x.d\n", "Makefile:1: -include isn't known"},
+        {"include a.d\n", "Makefile:1: include isn't known"},
+        {"-include a%.d\n", "Makefile:1: a%.d: a % in"},
+        {"-include *.d\n", "'*' can't be"},
+        {"-include src\nall:\n\ttrue\n", "make: src: not a file"},
+        {"-include bad1.d\nall:\n\ttouch x\n", "make: bad1.d:2: an included file may have only rules"},
+        {"-include bad2.d\nall:\n\ttouch x\n", "make: bad2.d:1: an included file may have only rules"},
+        {"-include none.d bad3.d\nall:\n\ttouch x\n", "make: bad3.d:1: -include isn't known"},
+        {"X = 1\n-include bad4.d\nall:\n\ttouch x\n", "make: bad4.d:2: a \\ at the end, and no line after it (if cc was stopped"},
+        {"-include gen.h\nall: a.o\n%.o: %.c gen.h\n\ttouch x\n", "no rule makes gen.h, which a.o needs"},
+        {"-include ok.d\nall: b.c\n\ttouch x\n%.d: %.c\n\ttrue\n", "make: ok.d: a rule that makes an included file"},
+        {"-include none.d\nall: b.c\n\ttouch x\nnone.d:\n\ttrue\n", "make: none.d: a rule that makes an included file"},
+        {"-include ok.d\nX += 1\n", "make: Makefile:2: += isn't known"},         // the Makefile's own lines again
+        {"-include ok.d\nall: a.o\n", "make: ok.d:2: a.o has no recipe"},
+        {"all: a.c\n-include ok.d\n\ttouch x\n", "Makefile:3: a recipe's line"},
         {"X ?= 1\n", "Makefile:1: ?= isn't known"},
         {"X += 1\n", "+= isn't known"},
         {"X != ls\n", "!= isn't known"},
@@ -626,7 +759,7 @@ TEST(limits) {
             most = ms > most ? ms : most;
             steps++;
         }
-        CHECK(kind == 3 ? failed && has("out of memory") : !failed);     // more than is kept of a Makefile
+        CHECK(!failed);
         CHECK(steps > 50);
         printf("kind %d: %d passes, the longest %.2f ms\n", kind, steps, most);
         CHECK(most < 50);                       // under ASan, on a PC that is busy
@@ -884,6 +1017,8 @@ int main(int argc, char **argv) {
     RUN(projects);
     RUN(random_projects);
     RUN(random_patterns);
+    RUN(random_included);
+    RUN(headers);
     RUN(refused);
     RUN(limits);
     RUN(words);

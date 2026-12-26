@@ -13,6 +13,8 @@
 //   the command line beats both. `CC` is cc until it is set; any other unset name is an error.
 // - `$(NAME)`, `${NAME}`, `$X`, `$(NAME:.c=.o)`, `$$`; in recipes `$@`, `$<`, `$^`.
 // - `#` comments and `\` at a line's end.
+// - `-include file...`: the files `cc -MD` writes, read where the line stands; one that isn't there is passed over.
+//   They may hold only rules without a recipe. A rule that makes one is refused: GNU make would run it and begin anew.
 //
 // Pure C over an arena of its own (HEAP_SHELL, bulk): host tested.
 
@@ -54,6 +56,7 @@ struct mk_file {
     mk_dep_t *deps_last;                // ... while the Makefile is read
     mk_line_t *recipe;
     unsigned line;                      // its recipe's rule, or its first rule
+    const char *from;                   // ... in this included file; NULL: in the Makefile
     bool target;                        // a rule makes it
     bool has_recipe;                    // ... with a recipe, which may be empty
     bool phony;
@@ -92,8 +95,14 @@ void mk_free(mk_t *mk);
 bool mk_set(mk_t *mk, const char *assignment);
 // The Makefile's text, with a byte of room after it: cut up in place, and needed until mk_read() is done.
 bool mk_text(mk_t *mk, char *text, size_t len);
-// Reads on for a few lines; *done when all of it is read.
+// Reads on for a few lines; *done when all of it is read. After each call the caller looks at mk_wants().
 bool mk_read(mk_t *mk, bool *done);
+// The file an `-include` wants next, or NULL. mk_include() gives its text, as mk_text() has it (NULL: it isn't there);
+// that is needed until mk_from() is NULL again.
+const char *mk_wants(const mk_t *mk);
+bool mk_include(mk_t *mk, char *text, size_t len);
+const char *mk_from(const mk_t *mk);    // the included file being read, or NULL
+const mk_name_t *mk_included(const mk_t *mk);   // all that were named, there or not
 // What expanding has cost so far, in variables looked up and pieces of 32 bytes: a caller's measure of how much
 // to do in one pass.
 unsigned mk_work(const mk_t *mk);

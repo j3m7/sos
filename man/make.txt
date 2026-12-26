@@ -48,15 +48,33 @@ THE MAKEFILE
     $@  $<  $^            in a recipe: the target, the first file it is made
                           from, all of them
     $$                    a $
+    -include file...      the rules in those files, read here ('HEADERS');
+                          one that isn't there is passed over
     # ...                 a comment
     \ at a line's end     the line goes on in the next
 
     A file made by one pattern rule from what another one makes (a.o from
     a.c from a.y) needs a rule of its own for the file between them. There
-    are no functions, conditions, 'include', '+=' or '?=', no rules built
-    in, no rule for the Makefile itself, and no '*' in a rule's names. A
-    header is a file like any other: a rule that doesn't name it doesn't see
-    it change.
+    are no functions, conditions, plain 'include', '+=' or '?=', no rules
+    built in, no rule for the Makefile itself or a file it includes, and no
+    '*' in a rule's names.
+
+HEADERS
+    A header is a file like any other: a rule that doesn't name it doesn't
+    see it change. 'cc -MD' writes that rule: beside main.o it makes main.d,
+    which names every header main.c read. So let the compiler keep the list:
+
+        %.o: %.c
+                cc -MD -MP -c $< -o $@
+
+        -include $(OBJS:.o=.d)
+
+    Put the last line at the end: the first target of all, an included one
+    too, is what make makes without a <target>. Included files may have only
+    rules without a recipe. -MP lets a header be deleted later: without it
+    make stops, as no rule makes it. Objects from before -MD have no .d file
+    yet: make -B once. When cc was stopped while it wrote one, make names the
+    .d file or half a header's name: remove the .d file.
 
 RECIPES
     Each line is a command line of SOS's shell, as in an 'sh' script, in the

@@ -44,6 +44,7 @@ typedef struct make {
     uint32_t card;                      // the card it began on
     mk_t *mk;
     char *text;                         // the Makefile while it is read
+    char *included;                     // ... and the file it includes
     mk_file_t *self;                    // ... and as a file
     clean_t *clean;
     at_t at;
@@ -157,13 +158,17 @@ static bool end(shell_t *sh, make_t *j, bool failed) {
         }
     mk_free(j->mk);
     heap_release(HEAP_SHELL, j->text);
+    heap_release(HEAP_SHELL, j->included);
     heap_release(HEAP_SHELL, j->clean);
     heap_release(HEAP_SHELL, j);
     return false;
 }
 
 static bool bad_makefile(shell_t *sh, make_t *j) {
-    if (mk_why_line(j->mk))
+    if (mk_from(j->mk))
+        shell_eprintf(sh, "make: %s:%u: %s\n", mk_from(j->mk),
+                      mk_why_line(j->mk), mk_why(j->mk));
+    else if (mk_why_line(j->mk))
         shell_eprintf(sh, "make: %s:%u: %s\n", j->file, mk_why_line(j->mk), mk_why(j->mk));
     else
         shell_eprintf(sh, "make: %s\n", mk_why(j->mk));
@@ -324,7 +329,7 @@ static bool search_end(shell_t *sh, make_t *j, mk_file_t *f) {
     }
     if (!p && f->target && wants_built_in(f)) {
         shell_eprintf(sh, "make: %s:%u: %s has no recipe, and this make has no rules of its own\n",
-                      j->file, f->line, f->name);
+                      f->from ? f->from : j->file, f->line, f->name);
         return end(sh, j, true);
     }
     f->state = ST_OPEN;
@@ -596,21 +601,53 @@ static bool add_goal(make_t *j, mk_file_t *f) {
     return true;
 }
 
+// The file `-include` wants next, handed to the reader.
+static bool include_step(shell_t *sh, make_t *j) {
+    const char *name = mk_wants(j->mk), *why;
+    make_stat_t st;
+    size_t len = 0;
+    if (look_at(j, name, &st, &why) && st.exists)
+        why = st.is_file ? j->fs->load(j->who, j->path, MK_TEXT_MAX, &j->included, &len) : "not a file";
+    if (why) {
+        shell_eprintf(sh, "make: %s: %s\n", name, why);
+        return end(sh, j, true);
+    }
+    return mk_include(j->mk, j->included, len) || bad_makefile(sh, j);
+}
+
+// Does a rule make the file `name`? GNU make would run it for a file it reads, and begin anew.
+static bool has_rule(const make_t *j, const char *name) {
+    const mk_file_t *f = mk_find(j->mk, name);
+    bool made = f && f->target;
+    for (const mk_pattern_t *p = mk_patterns(j->mk); p && !made; p = p->next)
+        made = mk_stem(p, name) != 0;
+    return made;
+}
+
 static bool read_step(shell_t *sh, make_t *j) {
     bool done;
+    if (mk_wants(j->mk)) {
+        shell_job_ready(sh);
+        return include_step(sh, j);
+    }
     if (!mk_read(j->mk, &done))
         return bad_makefile(sh, j);
     shell_job_ready(sh);
+    if (!mk_from(j->mk)) {
+        heap_release(HEAP_SHELL, j->included);
+        j->included = NULL;
+    }
     if (!done)
         return true;
     heap_release(HEAP_SHELL, j->text);
     j->text = NULL;
-    // GNU make would make it first, and start again.
-    bool made = j->self->target;
-    for (const mk_pattern_t *p = mk_patterns(j->mk); p && !made; p = p->next)
-        made = mk_stem(p, j->self->name) != 0;
-    if (made)
+    const mk_name_t *made = mk_included(j->mk);
+    while (made && !has_rule(j, made->text))
+        made = made->next;
+    if (has_rule(j, j->self->name))
         shell_eprintf(sh, "make: %s: a rule that makes the Makefile itself isn't known here\n", j->file);
+    else if (made)
+        shell_eprintf(sh, "make: %s: a rule that makes an included file isn't known here\n", made->text);
     else if (!j->ngoals && !add_goal(j, mk_first(j->mk)))
         shell_eprintf(sh, "make: %s: no target in it\n", j->file);
     else {
