@@ -54,6 +54,7 @@ the repository's top, up to date and with everything committed.
 ssh-keygen -t ed25519 -C '<name>' -f ~/.ssh/sos-packages     # once: a key for this alone, with a passphrase
 git worktree add --orphan -b packages ../sos-packages        # once; on another computer: git worktree add ../sos-packages packages
 
+ssh-add ~/.ssh/sos-packages                                  # or the passphrase is asked for each package
 just packages ~/.ssh/sos-packages ../sos-packages
 cd ../sos-packages
 git add . && git commit -m "Packages" && git push -u origin packages
