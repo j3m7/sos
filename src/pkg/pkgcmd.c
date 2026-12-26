@@ -1293,7 +1293,7 @@ static bool unpack(shell_t *sh, job_t *j) {
     }
     if (!why)
         return true;
-    snprintf(j->path, sizeof(j->path), "%s", name);     // it may be the archive's, about to be closed
+    snprintf(j->path, sizeof(j->path), "%.*s", (int)sizeof(j->path) - 1, name);  // may be the archive's, about to close
     return not_unpacked(sh, j, j->path, why);
 }
 

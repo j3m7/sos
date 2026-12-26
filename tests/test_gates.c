@@ -187,6 +187,8 @@ static const count_t expected[] = {
     {"ssh/ssh_cmd.c", 3, 0, 0, 0, 0},              // user and key add and del
     {"ssh/group_cmd.c", 2, 0, 0, 0, 0},            // group add and del, join and leave (groups.md §7)
     {"net/wifi_cmd.c", 13, 0, 0, 0, 0},
+    {"pkg/pkgcmd.c", 0, 0, 1, 0, 0},     // the system's area for root, else the user's own home
+    {"pkg/pkgkeys.c", 0, 0, 1, 0, 0},    // `pkg key add` and `remove`; anyone may list
     {"shell/console_cmd.c", 1, 0, 1, 0, 0},        // `console uart on` and `off`; and help
     {"shell/core1_cmd.c", 1, 0, 0, 0, 0},          // test builds: `core1 user on` and `off`
     {"httpd/httpd_cmd.c", 1, 0, 2, 0, 0},          // `httpd start`, `stop`, `on`, `off` and `reload`; `check` of others' pages, and help
@@ -263,6 +265,7 @@ static const flags_t expected_flags[] = {
     // The tables: the words of each command that only root, or only the console, gets.
     {"shell/shell.c", 47, 6, 0},                   // SHELL_CONSOLE: the six of §8.2, named below
     {"net/wifi_cmd.c", 12, 0, 0},
+    {"pkg/pkgcmd.c", 2, 0, 0},           // `pkg key add`, `remove`
     {"shell/console_cmd.c", 2, 0, 0},              // console uart on and off
     {"httpd/httpd_cmd.c", 5, 0, 0},                // httpd start, stop, on, off and reload
     {"net/fw_cmd.c", 8, 0, 0},                     // all but `fw` and `fw test`
