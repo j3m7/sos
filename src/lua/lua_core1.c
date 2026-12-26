@@ -296,43 +296,18 @@ static const tzrule_t *zone(tzrule_t *r) {
     return script_job.tz_name[0] && tzrule_parse(script_job.tz_rule, r, NULL) ? r : NULL;
 }
 
-// sos.time(): seconds since 1970 (UTC), or nil and why if the clock isn't set. sos.time(table):
-// that date and time (UTC) in seconds, as os.time() (lua_date.c; no clock needed).
-// sos.localtime(table): the same with the table read as local time in the board's zone.
-static int time_of(lua_State *L, bool local) {
-    tzrule_t r;
-    if (local || !lua_isnoneornil(L, 1)) {
-        lua_pushinteger(L, (lua_Integer)lua_date_from_table(L, 1, local ? zone(&r) : NULL));
-        return 1;
-    }
+// sos.time(): seconds since 1970 (UTC), or nil and why if the clock isn't set (os.time() raises).
+// sos.time(table): that date and time, in UTC, in seconds (lua_date.c; no clock needed). os.time()
+// and os.date() work in the board's zone (lua_os.c).
+static int l_time(lua_State *L) {
     int64_t t;
-    if (script_time(&t) != SCRIPT_OK)
+    if (!lua_isnoneornil(L, 1))
+        t = lua_date_from_table(L, 1, NULL);
+    else if (script_time(&t) != SCRIPT_OK)
         return fail(L);
     lua_pushinteger(L, (lua_Integer)t);
     return 1;
 }
-
-static int l_time(lua_State *L) { return time_of(L, false); }
-static int l_localtime(lua_State *L) { return time_of(L, true); }
-
-// sos.date([format [, t]]): like os.date, in UTC (lua_date.c). Without t, the time now: nil and
-// why if the clock isn't set. sos.localdate: the same in the board's zone ("!" still means UTC).
-static int date_of(lua_State *L, bool local) {
-    const char *fmt = luaL_optstring(L, 1, LUA_DATE_DEFAULT);
-    int64_t t;
-    if (lua_isnoneornil(L, 2)) {
-        if (script_time(&t) != SCRIPT_OK)
-            return fail(L);
-    } else {
-        t = (int64_t)luaL_checkinteger(L, 2);
-    }
-    tzrule_t r;
-    lua_date_push(L, fmt, t, local ? zone(&r) : NULL);
-    return 1;
-}
-
-static int l_date(lua_State *L) { return date_of(L, false); }
-static int l_localdate(lua_State *L) { return date_of(L, true); }
 
 // sos.zone(): the board's time zone as the script started with it: its name and POSIX rule, or
 // "UTC" and nil when none is set (or its saved rule isn't usable).
@@ -1406,8 +1381,7 @@ static const luaL_Reg sos_lib[] = {
     {"every", l_every},   {"after", l_after},   {"cancel", l_cancel}, {"sensors", l_sensors},
     {"mem", l_mem},       {"version", l_version},
     {"reset_reason", l_reset_reason},           {"glitch", l_glitch}, {"dmesg", l_dmesg},
-    {"reboot", l_reboot}, {"date", l_date},     {"clock", l_clock},   {"hash", l_hash},
-    {"localdate", l_localdate},                 {"localtime", l_localtime}, {"zone", l_zone},
+    {"reboot", l_reboot}, {"clock", l_clock},   {"zone", l_zone},     {"hash", l_hash},
     {"hmac", l_hmac},     {"health", l_health},
     {"who", l_who},       {"wall", l_wall},
     {"hashfile", l_hashfile},

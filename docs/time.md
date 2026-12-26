@@ -345,8 +345,8 @@ Still UTC, and saying so:
 - **`tz = <name>`** in the provisioning file sets it when provisioning: `tools/provision.sh`
   looks the name up in the repository's `tz/zones.bundle`, so a new board shows local time
   before any card is in.
-- **Lua scripts** get UTC from `sos.date` and `sos.time`, and local time only by asking:
-  `sos.localdate`, `sos.localtime` and `sos.zone()` (see [Local time](lua.md#local-time)).
+- **Lua scripts** get local time from `os.date` and `os.time`, and UTC with a `!` before the format and
+  from `sos.time`; `sos.zone()` is the zone (see [Dates and the clock](lua.md#dates-and-the-clock)).
 
 The bundle holds each zone's current rule, not its history: local time is right from the
 release's date onwards, which is what a clock needs. It is built from IANA's signed tzdata

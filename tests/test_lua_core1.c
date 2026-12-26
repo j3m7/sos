@@ -57,12 +57,13 @@ static const struct {
     {"output-full", {.code = "for i = 1, 3 do print(('line %d '):format(i):rep(300)) end print('end')"}},
     {"log", {.code = TRY "try(1, sos.log, 'hello') try(2, sos.log, 'bad', 'err') try(3, sos.log, 'x', 'loud') "
                          "try(4, sos.log, ('long'):rep(1500))"}},
-    {"time", {.code = TRY "try(1, sos.time) try(2, sos.date) try(3, sos.date, '%Y', 0) try(4, sos.localdate) "
+    {"time", {.code = TRY "try(1, sos.time) try(2, os.date, '!%F %T') try(3, os.date, '!%Y', 0) try(4, os.date, '%F %T') "
                           "try(5, sos.zone) try(6, sos.time, {year = 2026, month = 1, day = 2}) try(7, sos.uptime)"}},
     {"time-in-a-zone", {.zone = "PST8PDT,M3.2.0,M11.1.0",
-                        .code = TRY "try(1, sos.localdate) try(2, sos.zone) try(3, sos.localdate, '%H %Z', 0) "
-                                    "try(4, sos.localtime, {year = 2026, month = 7, day = 2})"}},
-    {"time-in-a-bad-zone", {.zone = "nonsense", .code = "print(sos.zone()) print(sos.localdate('%H', 0))"}},
+                        .code = TRY "try(1, os.date, '%F %T') try(2, sos.zone) try(3, os.date, '%H %Z', 0) "
+                                    "try(4, os.time, {year = 2026, month = 7, day = 2}) "
+                                    "try(5, sos.time, {year = 2026, month = 7, day = 2})"}},
+    {"time-in-a-bad-zone", {.zone = "nonsense", .code = "print(sos.zone()) print(os.date('%H', 0))"}},
     {"os", {.zone = "PST8PDT,M3.2.0,M11.1.0", .home = "/home/ann",
             .code = TRY "try(1, os.time) try(2, os.date) try(3, os.date, '!%H', 0) try(4, os.date, '%H %Z', 0) "
                         "try(5, os.getenv, 'HOME') try(6, os.execute, 'ls') try(7, os.remove, 'none') "

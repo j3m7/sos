@@ -377,7 +377,7 @@ or `lua prompt`.
 
 ## Dates: `lua_date.c`
 
-`sos.date` and `sos.time(table)` are computed on core 1 (`lua_date.c`, on `time/timeconv.c`);
+`os.date`, `os.time(table)` and `sos.time(table)` are computed on core 1 (`lua_date.c`, on `time/timeconv.c`);
 only the time now comes from core 0 (`LR_TIME`). The formatter is SOS's own, with the C locale's
 conversions, so core 1 needs neither newlib's `strftime` nor its time zone code. It's tested
 against the host's `strftime()` over years 1 to 9999 (`tests/test_lua_date.c`). `sos.clock` is a
