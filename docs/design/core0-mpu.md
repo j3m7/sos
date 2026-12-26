@@ -1,22 +1,22 @@
 # Memory protection on core 0: design note
 
-Status (2026-12-26): a proposal. Nothing is built and nothing here has run on a board; §9 lists
-what has to be checked. The questions for the user are in §1. It is about SOS's own privileged
+Status (2026-12-26): the design's four questions are answered (§1). Nothing is built and nothing
+here has run on a board; §9 lists what has to be checked. It is about SOS's own privileged
 code, on both cores. What a script or a native program may touch is settled elsewhere
 ([script-box.md](script-box.md), [native.md](native.md)) and doesn't change.
 
 Read for it: main at ed649867, pico-sdk 2.3.1, the RP2350 datasheet, and the symbols of a Plus 2 W
 image at 60e84b6c, from which the addresses below are.
 
-## 1. Questions for the user
+## 1. Decisions (the user, 2026-12-26)
 
-1. **Both boards?** Proposed: yes. The Pico 2 W needs the linker marks the Plus 2 W has (§4).
-2. **Core 1's privileged code too?** Proposed: yes, as a step of its own (§6). Without it, a stray
-   write from core 1 can still change the code in RAM and the vectors that core 0 uses.
-3. **The DMA as well?** Proposed: yes, last (§7). It is a few registers, but it touches the SD card
-   and the Wi-Fi chip.
-4. **No switch to turn it off in a release build.** Proposed: none. A test build gets one, to
-   compare.
+1. **Both boards** get it. The Pico 2 W needs the linker marks the Plus 2 W has (§4).
+2. **Core 1's privileged code too,** as a step of its own after core 0 (§6). Without it, a stray
+   write from core 1 could still change the code in RAM and the vectors that core 0 uses. On the
+   Pico 2 W that covers Lua, which runs with privilege there.
+3. **The DMA as well,** as the last step (§7): it touches the SD card and the Wi-Fi chip.
+4. **No switch to turn it off in a release build.** A test build has one, to run the same image both
+   ways.
 
 ## 2. What it is for
 
@@ -195,13 +195,16 @@ leave its own text. Then what must still work:
 
 - a flash write (a changed setting), and one while core 1 runs a script;
 - `update install`, the restart on trial, and its confirmation, which uses the boot ROM's functions;
+- an update on trial that faults as soon as the table is on: the board must go back to the image
+  before it. With no switch in a release build (§1) this is the way out, and it isn't confirmed
+  for a fault that early;
 - the console on the UART turned on and off;
 - a Wi-Fi reconnect, USB unplugged and plugged in;
 - a script, a native program and a card job one after the other, each also with a provoked fault;
 - a restart into BOOTSEL. Expected to be fine, as a reset clears the MPU and should clear
   `ACCESSCTRL`; the second is not confirmed.
 
-That is a run of minutes per board. No soak is asked for.
+That is a run of minutes on each of the two boards. No soak is asked for.
 
 **A health check** reads core 0's MPU registers back and compares them with the table, so that an
 MPU left open doesn't go unnoticed.
