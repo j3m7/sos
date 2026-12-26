@@ -106,7 +106,9 @@ CORE1_STATIC_LUA static lua_State *volatile running_L;
 
 #ifdef SOS_TEST_COMMANDS
 CORE1_STATIC_LUA static volatile bool fault_in_tick;        // sos.fault("irq")
+#if LUA_ARENA
 CORE1_STATIC_LUA static bool fault_at_prompt;               // sos.fault("line")
+#endif
 #endif
 
 // The runner's tick (lua_kind.tick), from an interrupt on core 1.
