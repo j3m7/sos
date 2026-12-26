@@ -707,6 +707,9 @@ set(SOS_SOURCES_NATIVE
     src/native/run_call.c
     src/native/run_core1.c
     src/native/run_host.c
+    src/make/makefile.c             # `make`, which starts the compiler
+    src/make/make.c
+    src/make/make_fs.c
 )
 # PYTHON: MicroPython (docs/design/micropython.md). The interpreter and py_run.c are a library, below.
 set(SOS_SOURCES_PYTHON

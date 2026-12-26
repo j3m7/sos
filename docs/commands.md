@@ -160,6 +160,7 @@ pasted are left out.
 | `console`<br>`console uart on \| off` *(root)* | any (marked forms: root) | the ports the serial console is on ([page](../man/console.txt)) |
 | `core1`<br>`core1 stop    (its starter, root)` | any | what the second core runs, and stopping it ([page](../man/core1.txt)) |
 | `native [-m <size>] <file> [<arg>...]`<br>`<name> [<arg>...]`<br>`<command> \| native <file> [<arg>...]` | any | run compiled C programs on the second core (Pico Plus 2 W) ([page](../man/native.txt)) |
+| `make [-n] [-B] [-f <file>] [NAME=value] [<target>...]` | any | run a Makefile's commands for what is out of date (Pico Plus 2 W) ([page](../man/make.txt)) |
 | `pin` *(root)*<br>`pin <n>` *(root)*<br>`pin <n> in [up \| down \| none]` *(root)*<br>`pin <n> out 0 \| 1` *(root)*<br>`pin <n> toggle` *(root)*<br>`pin <n> watch` *(root)* | root | read and set the board's GPIO pins ([page](../man/pin.txt)) |
 | `version` | any | firmware release, board serial, chip revision, how it is secured ([page](../man/version.txt)) |
 | `mem` | any | heap and stack use, by feature ([page](../man/mem.txt)) |

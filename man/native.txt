@@ -64,4 +64,4 @@ DESCRIPTION
     /sys/bin/native' ('man group'). 'man lua' tells more of such gates.
 
 SEE ALSO
-    intro, core1, lua, which, chmod, group
+    intro, core1, make, lua, which, chmod, group

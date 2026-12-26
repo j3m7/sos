@@ -13,6 +13,9 @@
 #if SOS_HAVE_LUA
 #include "script/script_host.h"
 #endif
+#if SOS_HAVE_NATIVE
+#include "make/make.h"
+#endif
 #include "shell/script.h"
 
 // Is `path` `top` itself or below it, as the card names them (samepath.h)? A path too long to
@@ -45,6 +48,18 @@ const char *rm_cwd_refusal(shell_t *sh, const char *path, const char **who) {
             return "a running script's working directory is in it";
         }
     }
+#if SOS_HAVE_NATIVE
+    for (unsigned i = 0;; i++) {            // a directory a make works in
+        const shell_t *owner;
+        const char *cwd = make_cwd_nth(i, &owner);
+        if (!cwd)
+            break;
+        if (rm_cwd_within(files_cred(sh), path, cwd)) {
+            *who = owner && owner->io ? owner->io->name : "?";
+            return "a running make's working directory is in it";
+        }
+    }
+#endif
 #if SOS_HAVE_LUA
     const shell_t *lua_owner;               // and a Lua script's, kept apart the same way (#881)
     const char *lua_cwd = script_host_cwd(&lua_owner);

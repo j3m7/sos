@@ -91,6 +91,9 @@
 #include "files/motd.h"
 #include "files/rm.h"
 #include "files/script_fs.h"
+#if SOS_HAVE_NATIVE
+#include "make/make_fs.h"
+#endif
 #include "files/sdcard.h"
 #include "fs/ext4_card.h"
 #include "fs/ext4_format.h"
@@ -431,6 +434,7 @@ static void cmd_help(shell_t *sh) {
 #endif
 #if SOS_HAVE_NATIVE
     shell_printf(sh, "native [-m <size>] <file> [<arg>...]  run a compiled program (on core 1)\n");
+    shell_printf(sh, "make [-n] [-B] [-f <file>] [<target>...]  run a Makefile's commands where files are out of date\n");
 #endif
 #if SOS_HAVE_PYTHON
     shell_printf(sh, "python <file> [<arg>...] | python -e <code>  run a Python script (on core 1)\n");
@@ -3305,6 +3309,9 @@ static const shell_cmd_t *const command_tables[] = {commands, console_commands, 
 #endif
 #if SOS_HAVE_WIREGUARD
                                                       wg_commands,
+#endif
+#if SOS_HAVE_NATIVE
+                                                      make_commands,
 #endif
 #if SOS_HAVE_IRC
                                                       irc_commands,

@@ -1,0 +1,86 @@
+NAME
+    make - run a Makefile's commands for what is out of date (Pico Plus 2 W)
+
+SYNOPSIS
+    make [-n] [-B] [-f <file>] [NAME=value] [<target>...]
+
+DESCRIPTION
+    Only on a Pico Plus 2 W with a card, where 'cc' and other native programs
+    run ('man native').
+
+    Reads the Makefile in the working directory (GNUmakefile, makefile or
+    Makefile, the first that is there) and makes each <target>, or the file's
+    first one. A target is made by running its recipe, and only when it isn't
+    there, or a file it is made from is newer or was itself made just now.
+
+        OBJS = main.o draw.o
+
+        game: $(OBJS)
+                cc $(OBJS) -o $@
+
+        %.o: %.c game.h
+                cc -c $< -o $@
+
+        .PHONY: clean
+        clean:
+                -rm $(OBJS) game
+
+    A recipe's lines start with a tab, not with spaces.
+
+    -n shows what would run and runs nothing. -B makes everything. -f reads
+    another file. NAME=value sets a variable, whatever the Makefile says.
+
+THE MAKEFILE
+    It is a part of GNU make's language, and what is accepted here does the
+    same there ('make -r'). Anything else is an error that names the line:
+
+        make: Makefile:3: ifdef isn't known here
+
+    target...: file...    a rule; the recipe follows
+    %.o: %.c              a rule for every such name; the % is the same
+                          text on both sides, and a directory stays before it
+    .PHONY: name...       names that are no files: always made
+    NAME = value          a variable, expanded where it is used
+    NAME := value         ... expanded at once
+    $(NAME)  ${NAME}      its value; a name that isn't set is an error, but
+                          CC is cc
+    $(NAME:.c=.o)         its words with another ending
+    $@  $<  $^            in a recipe: the target, the first file it is made
+                          from, all of them
+    $$                    a $
+    # ...                 a comment
+    \ at a line's end     the line goes on in the next
+
+    There are no functions, conditions, 'include', '+=' or '?=', no rules
+    built in, and no '*' in a rule's names. A header is a file like any
+    other: a rule that doesn't name it doesn't see it change.
+
+RECIPES
+    Each line is a command line of SOS's shell, as in an 'sh' script, in the
+    directory make was started in: a 'cd' holds for its own line. It is shown
+    before it runs, unless it starts with '@'. One that starts with '-' may
+    fail.
+
+    A line has 256 bytes and 32 words at most once its variables are in it.
+    Put a long list of options into a file, one a line, and give 'cc @file'.
+
+    What /bin/sh would take for something else is refused before the recipe's
+    first line runs: '&&', '||', ';', '&', '<', '$', backquotes, brackets.
+    Write one command a line: the recipe stops at the first that fails.
+
+    A recipe can't run 'make', ask a question or take the screen.
+
+WHEN IT STOPS
+    At the first line that fails, make stops, says which, and removes the
+    target if the recipe had written to it: half a file would look finished
+    the next time. A .PHONY name is left alone. Ctrl-C does the same. A
+    program may take a moment to end then; its file goes when it has, a 'make'
+    started meanwhile waits for that, and the log has a line on it.
+
+TIMES
+    make goes by the files' times, in whole seconds: a file saved in the very
+    second its target was made in isn't seen as newer (-B helps). While the
+    clock isn't set, make refuses to work without -B ('man timectl').
+
+SEE ALSO
+    native, sh, edit, timectl, core1
