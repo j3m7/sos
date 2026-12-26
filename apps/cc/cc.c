@@ -27,6 +27,8 @@ static char base[300] = SOS_CC;
 // By its name a program is given its whole path: "/home/alice/bin/cc" has "/home/alice/apps/cc".
 static void find_base(const char *self) {
     static const char bin[] = "/bin/cc", app[] = "/apps/cc", probe[] = "/lib/sos.o";
+    if (!strcmp(self, "bin/cc"))                // `native bin/cc`
+        self = "./bin/cc";
     size_t n = strlen(self), b = sizeof bin - 1;
     char path[sizeof base + sizeof probe];
     if (n < b || strcmp(self + n - b, bin) || n - b + sizeof app > sizeof base)

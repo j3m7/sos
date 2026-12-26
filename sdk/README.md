@@ -51,7 +51,7 @@ needs with all of its own:
 `tools/card.sh ~/sos-tcc` makes `out/card/var`; its `cc` goes to `/var/cc` on the card and `bin/cc` to `/var/bin/cc`
 (`chmod +x`). Or install its package, which has all of that in `apps/cc` (../apps/README.md). The firmware needs native programs, and root has to open `/sys/bin/native` for the user (`man native`).
 
-    cp /var/cc/examples/hello.c .
+    cp /var/cc/examples/hello.c .          # from its package: ~/apps/cc/examples, or /var/apps/cc/examples
     cc hello.c -o hello
     ./hello
 

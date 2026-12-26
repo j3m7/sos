@@ -49,6 +49,10 @@ class NotBuilt(Exception):
     pass
 
 
+def version_ok(text):
+    return re.fullmatch(r"(0|[1-9]\d*)(\.(0|[1-9]\d*)){0,2}", text, re.A) and all(int(n) < 65536 for n in text.split("."))
+
+
 def recipe(app):
     path = os.path.join(TOP, "apps", app, "PKG.in")
     try:
@@ -64,16 +68,15 @@ def recipe(app):
         if not colon or key not in ALL or key in r or not value.strip():
             raise Bad(f"{path}:{n}: bad line")
         r[key] = value
-    if r.get("name") != app or not re.fullmatch(r"(0|[1-9]\d*)(\.(0|[1-9]\d*)){0,2}", r.get("version", "")):
-        raise Bad(f"{path}: its name isn't the directory's, or it has no version")
-    if any(int(n) > 65535 for n in r["version"].split(".")):
-        raise Bad(f"{path}: a number of its version is over 65535")
+    if r.get("name") != app or not version_ok(r.get("version", "")):
+        raise Bad(f"{path}: its name isn't the directory's, or its version isn't one")
     # What src/pkg/pkgfile.c refuses: one such block in the index and boards refuse all of it.
     if len(r.get("about", "").encode()) > 80 or re.search(r"[\x00-\x1f\x7f]", "".join(r[k] for k in OWN if k in r)):
         raise Bad(f"{path}: about has over 80 bytes, or a line a control character")
     needs = r["needs"].split(", ") if "needs" in r else []
     if len(needs) > 8 or len({n.split(" ")[0] for n in needs}) < len(needs) or any(
-            not re.fullmatch(r"[a-z][a-z0-9-]{0,31}( >= \d+(\.\d+){0,2})?", n) or n.split(" ")[0] == app for n in needs):
+            not re.fullmatch(r"[a-z][a-z0-9-]{0,31}( >= .+)?", n) or n.split(" ")[0] == app
+            or " >= " in n and not version_ok(n.split(" >= ")[1]) for n in needs):
         raise Bad(f"{path}: bad needs")
     if r.get("board", "psram") != "psram":
         raise Bad(f"{path}: unknown board")
@@ -228,6 +231,7 @@ def pack(app, key, out, uncommitted):
         raise Bad(f"{app}: its PKG would be over 32 KB")
     name = f"{app}-{r['version']}"
     path = os.path.join(out, name + ".tgz")
+    signed = b""
     if os.path.exists(path):
         try:
             there, signed = first_entries(path)
@@ -244,8 +248,8 @@ def pack(app, key, out, uncommitted):
             return
     tell_nothing(name, files.items())
     entries = [(f"apps/{app}/PKG", text)]
-    if key:
-        entries.append((f"apps/{app}/PKG.sig", signature(text, key)))
+    if signed or key:                           # signed: only its source was missing
+        entries.append((f"apps/{app}/PKG.sig", signed or signature(text, key)))
     entries += [(p, files[p]) for p in sorted(files)]
     if "source" in r:
         source = []
@@ -260,7 +264,7 @@ def pack(app, key, out, uncommitted):
         tell_nothing(name + "-source", source)
         write(os.path.join(out, name + "-source.tgz"), tgz(source))
     write(path, tgz(entries))
-    print(f"{name}: {os.path.getsize(path)} bytes, {len(files)} files, {'signed' if key else 'not signed'}")
+    print(f"{name}: {os.path.getsize(path)} bytes, {len(files)} files, {'signed' if signed or key else 'not signed'}")
 
 
 def index(out):
