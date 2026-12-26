@@ -13,6 +13,7 @@
 #include "pico/platform.h"
 
 #define KEY 0xacce0000u                 // every write to ACCESSCTRL has it (datasheet 10.6)
+#define DMA_CLOSED (ACCESSCTRL_DMA_DMA_BITS | ACCESSCTRL_DMA_SU_BITS)
 #define LOCKED (ACCESSCTRL_LOCK_CORE0_BITS | ACCESSCTRL_LOCK_CORE1_BITS)
 
 // Each channel is Secure and unprivileged, which the SPI, PIO, SRAM and XIP accept from reset; the
@@ -48,9 +49,11 @@ void dmaguard_boot(void) {
     // controls, the watchdog, POWMAN.
     accessctrl_hw->otp = KEY | (accessctrl_hw->otp & ~(ACCESSCTRL_OTP_DMA_BITS | ACCESSCTRL_OTP_CORE1_BITS));
     accessctrl_hw->xip_aux = KEY | (accessctrl_hw->xip_aux & ~ACCESSCTRL_XIP_AUX_DMA_BITS);
-    accessctrl_hw->dma = KEY | (accessctrl_hw->dma & ~ACCESSCTRL_DMA_DMA_BITS);
+    // Nor do the DMA's registers take unprivileged code, which its channels' own level now would.
+    accessctrl_hw->dma = KEY | (accessctrl_hw->dma & ~DMA_CLOSED);
     // In one write: after it this core can't lock anything more. The debugger isn't locked out. A
-    // watchdog reset, which every restart of SOS is, clears it before the boot ROM runs.
+    // watchdog reset, which every restart of SOS is, clears it before the boot ROM runs. A debugger's
+    // reset of the core alone doesn't.
     accessctrl_hw->lock = KEY | LOCKED;
 }
 
@@ -64,7 +67,7 @@ bool dmaguard_holds(void) {
             return false;
     return !(accessctrl_hw->otp & (ACCESSCTRL_OTP_DMA_BITS | ACCESSCTRL_OTP_CORE1_BITS)) &&
            !(accessctrl_hw->xip_aux & ACCESSCTRL_XIP_AUX_DMA_BITS) &&
-           !(accessctrl_hw->dma & ACCESSCTRL_DMA_DMA_BITS) &&
+           !(accessctrl_hw->dma & DMA_CLOSED) &&
            (accessctrl_hw->lock & LOCKED) == LOCKED;
 }
 
@@ -97,6 +100,10 @@ const char *dmaguard_test(void) {
     word = *vectors;
     if (!(copy(ch, vectors, &word) & DMA_CH0_CTRL_TRIG_WRITE_ERROR_BITS))
         bad = "a write to the interrupt table";
+    if (!(copy(ch, &other, code) & DMA_CH0_CTRL_TRIG_READ_ERROR_BITS))
+        bad = "a read of the code in RAM";
+    if (!(copy(ch, &other, vectors) & DMA_CH0_CTRL_TRIG_READ_ERROR_BITS))
+        bad = "a read of the interrupt table";
     if (!(copy(ch, &other, (const void *)OTP_DATA_BASE) & DMA_CH0_CTRL_TRIG_READ_ERROR_BITS))
         bad = "a read of OTP";
     if (!(copy(ch, &other, &dma_hw->intr) & DMA_CH0_CTRL_TRIG_READ_ERROR_BITS))
