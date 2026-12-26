@@ -59,8 +59,9 @@ typedef struct make {
     const mk_pattern_t *pat, *best, *maybe;
     const mk_name_t *pat_dep;
     size_t best_stem, maybe_stem;
-    bool pat_misses;
-    const char *chain;                  // a file that would take a second pattern
+    bool pat_misses, pat_unnamed;       // a file of pat's isn't there; ... and the Makefile doesn't name it
+    const char *pat_chain;              // ... and another pattern would make it
+    const char *chain;                  // the same of a pattern that fits but for that
     const mk_line_t *next;              // its recipe's next line
     unsigned line;                      // the running one's
     mk_file_t *goals[SHELL_WORDS_MAX];
@@ -214,8 +215,15 @@ static void search_begin(make_t *j) {
     j->pat = mk_patterns(j->mk);
     j->pat_dep = j->pat ? j->pat->deps : NULL;
     j->best = j->maybe = NULL;
-    j->pat_misses = false;
-    j->chain = NULL;
+    j->pat_misses = j->pat_unnamed = false;
+    j->pat_chain = j->chain = NULL;
+}
+
+static bool needs(const mk_file_t *f, const mk_file_t *d) {
+    for (const mk_dep_t *x = f->deps; x; x = x->next)
+        if (x->file == d)
+            return true;
+    return false;
 }
 
 // Looks for the pattern rule that makes `f`, which has no recipe, one file on: the rule with the shortest
@@ -236,12 +244,16 @@ static bool search_step(shell_t *sh, make_t *j, mk_file_t *f, bool *done) {
                 return bad_makefile(sh, j);
             if (!d->target && !d->looked && !look(sh, j, d))
                 return end(sh, j, true);
-            if (!d->target && !d->exists) {
-                for (const mk_pattern_t *q = mk_patterns(j->mk); q && !j->chain; q = q->next)
-                    if (q != p && mk_stem(q, d->name))
-                        j->chain = d->name;
-                fits = d->mentioned;
+            // One that f's own rules name is made for f in any case.
+            if (!d->target && !d->exists && !needs(f, d)) {
+                bool made = false;
+                for (const mk_pattern_t *q = mk_patterns(j->mk); q && !made; q = q->next)
+                    made = q != p && mk_stem(q, d->name);
+                if (made)
+                    j->pat_chain = d->name;
+                fits = d->mentioned || made;
                 j->pat_misses = true;
+                j->pat_unnamed = j->pat_unnamed || !d->mentioned;
             }
             j->pat_dep = j->pat_dep->next;
             if (fits && j->pat_dep)
@@ -251,13 +263,17 @@ static bool search_step(shell_t *sh, make_t *j, mk_file_t *f, bool *done) {
     if (fits && !j->pat_misses && (!j->best || stem < j->best_stem)) {
         j->best = p;
         j->best_stem = stem;
-    } else if (fits && j->pat_misses && (!j->maybe || stem < j->maybe_stem)) {
+    }
+    if (fits && j->pat_chain)
+        j->chain = j->pat_chain;
+    if (fits && j->pat_misses && !j->pat_unnamed && (!j->maybe || stem < j->maybe_stem)) {
         j->maybe = p;
         j->maybe_stem = stem;
     }
     j->pat = p->next;
     j->pat_dep = j->pat ? j->pat->deps : NULL;
-    j->pat_misses = false;
+    j->pat_misses = j->pat_unnamed = false;
+    j->pat_chain = NULL;
     return true;
 }
 
@@ -369,7 +385,7 @@ static bool ready_line(shell_t *sh, make_t *j, const mk_line_t *l, const char **
     else if (!comment)
         why = mk_shell_line(s);
     else if (strstr(s, "\\\n"))        // /bin/sh runs the next line
-        why = "a comment doesn't go on in the next line: write # there too";
+        why = "a comment doesn't go on in the next line: take the \\ at its end away";
     size_t n = strlen(s);
     while (n && s[n - 1] == ' ' && (n < 2 || s[n - 2] != '\\'))
         s[--n] = '\0';

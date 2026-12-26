@@ -49,6 +49,7 @@ struct mk_file {
     mk_file_t *hash_next;
     const char *name;
     mk_dep_t *deps;                     // what it is made from, in $^'s order
+    mk_dep_t *deps_last;                // ... while the Makefile is read
     mk_line_t *recipe;
     unsigned line;                      // its recipe's rule, or its first rule
     bool target;                        // a rule makes it

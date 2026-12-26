@@ -548,21 +548,22 @@ static bool record_target(mk_t *mk, const char *name) {
         return false;
     if (mk->recipe_seen && f->has_recipe)
         return fail(mk, "%.40s has a recipe already, at line %u", f->name, f->line);
-    mk_dep_t *deps = NULL, **end = &deps;
+    mk_dep_t *deps = NULL, **end = &deps, *last = NULL;
     for (const mk_name_t *d = mk->deps; d; d = d->next) {
         mk_dep_t **at = end;
         if (!add_dep(mk, &end, d->text))
             return false;
-        (*at)->file->mentioned = true;
+        last = *at;
+        last->file->mentioned = true;
     }
     if (mk->recipe_seen || !f->deps) {          // the recipe's own rule comes first: $< is its first
         *end = f->deps;
         f->deps = deps;
-    } else {
-        mk_dep_t *last = f->deps;
-        while (last->next)
-            last = last->next;
-        last->next = deps;
+        if (!f->deps_last)
+            f->deps_last = last;
+    } else if (deps) {
+        f->deps_last->next = deps;
+        f->deps_last = last;
     }
     if (mk->recipe_seen) {
         f->recipe = mk->recipe;

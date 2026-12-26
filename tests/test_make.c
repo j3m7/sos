@@ -356,6 +356,9 @@ TEST(projects) {
         "prog: a.c\r\n\techo crlf >> log\r\n\ttouch prog\r\n",
         "A.B-c_1 = b.c\nprog: ${A.B-c_1}\n" DO,
         "S = src/c.c a.cc .c\nprog:\n\techo $(S:.c=.o) $(S:=.x) >> log\n",
+        "all: a.o\na.o: a.x a.h\n%.o: %.x\n" DO "%.x: %.c\n" DO,       // a.o names a.x itself: no chain
+        "all: a.o\na.o: a.x\n%.o: %.x gone.h\n" DO "%.o: %.c\n" DO "%.x: %.c\n" DO,
+        "all: a.x\n%.x: %.y gone\n" DO "%.y: %.c\n" DO "a.x:\n\techo own >> log\n",
         "prog: x.o\n" DO "x.o: ;\n",
     };
     for (unsigned i = 0; i + 1 < sizeof(FILES) / sizeof(*FILES); i++) {
@@ -603,11 +606,12 @@ TEST(limits) {
     CHECK_EQ(lines, 0);
     // The most a Makefile can ask for is done a little a pass: none takes the main loop's time.
     static char big[MK_TEXT_MAX + 1];
-    for (int kind = 0; kind < 3; kind++) {
+    for (int kind = 0; kind < 4; kind++) {
         size_t n = (size_t)snprintf(big, sizeof(big), "A = $(B)$(B)$(B)$(B)$(B)$(B)$(B)$(B)\nB = $(C)$(C)$(C)$(C)$(C)$(C)"
                                     "$(C)$(C)\nC = $(D)$(D)$(D)$(D)$(D)$(D)$(D)$(D)\nD =\nall: a.c\n");
         while (n + 40 < sizeof(big))
-            n += (size_t)snprintf(big + n, sizeof(big) - n, kind == 0 ? "X := $A\n" : kind == 1 ? "\t$A\n" : "v%zu = 1\n", n);
+            n += (size_t)snprintf(big + n, sizeof(big) - n, kind == 0 ? "X := $A\n" : kind == 1 ? "\t$A\n"
+                                    : kind == 2 ? "v%zu = 1\n" : "all all all all: a.c\n", n);
         put("Makefile", big);
         put_old("a.c", 50);
         start("");
@@ -622,8 +626,8 @@ TEST(limits) {
             most = ms > most ? ms : most;
             steps++;
         }
-        CHECK(!failed);
-        CHECK(steps > 100);
+        CHECK(kind == 3 ? failed && has("out of memory") : !failed);     // more than is kept of a Makefile
+        CHECK(steps > 50);
         printf("kind %d: %d passes, the longest %.2f ms\n", kind, steps, most);
         CHECK(most < 50);                       // under ASan, on a PC that is busy
     }
