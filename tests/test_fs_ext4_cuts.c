@@ -83,8 +83,8 @@ static unsigned bad;
 static fs_ext4_group_t group = { FS_EXT4_GROUP_SYNC, FS_EXT4_GROUP_KB, FS_EXT4_GROUP_MS,
                                  FS_EXT4_GROUP_BLOCKS };
 
-static int64_t now(void) {
-    return STAMP;
+static fs_time_t now(void) {
+    return fs_time_s(STAMP);
 }
 
 static void on_write(void *ctx, uint64_t sector, uint32_t count, const void *buf) {
@@ -224,9 +224,9 @@ static bool staged_workload(void) {
             o += n;
         }
         if (closed_as(f))
-            STEP(3, fs_close_as(&h, &MAKER, &(int64_t){ AS_DATE }, AS_MODE) == FS_OK);
+            STEP(3, fs_close_as(&h, &MAKER, &(fs_time_t){ .sec = AS_DATE }, AS_MODE) == FS_OK);
         else
-            STEP(3, fs_close_at(&h, STAMP) == FS_OK);
+            STEP(3, fs_close_at(&h, fs_time_s(STAMP)) == FS_OK);
         rename_called[f] = writes;
         STEP(4, fs_rename(&MAKER, part, bin, 0) == FS_OK);
         if (f % 5 == 4) {                       // a sync now and then
@@ -301,16 +301,16 @@ static void staged_check(size_t k) {
         if (!hp && !hb) seen_none++;
         const fs_stat_t *st = hb ? &sb : hp ? &sp : NULL;
         // As it was closed (fs_close_as()): the close's mode and date, both.
-        bool as = st && closed_as(f) && st->mode == AS_MODE && st->mtime == AS_DATE;
+        bool as = st && closed_as(f) && st->mode == AS_MODE && st->mtime.sec == AS_DATE;
         seen_as += as;
         if (st && (st->uid != MAKER.uid || st->gid != MAKER.gid ||
                    (!as && st->mode != staged_mode(f))))
             damage(k, "%s is %u:%u %o, not its maker's %u:%u %o", hb ? bin : part,
                    (unsigned)st->uid, (unsigned)st->gid, (unsigned)st->mode,
                    (unsigned)MAKER.uid, (unsigned)MAKER.gid, staged_mode(f));
-        if (st && closed_as(f) && !as && (hb || st->mtime != STAMP))
+        if (st && closed_as(f) && !as && (hb || st->mtime.sec != STAMP))
             damage(k, "%s has the mode %o and the time %lld: not its create's two, nor its "
-                      "close's", hb ? bin : part, (unsigned)st->mode, (long long)st->mtime);
+                      "close's", hb ? bin : part, (unsigned)st->mode, (long long)st->mtime.sec);
     }
     fs_stat_t sd;
     bool hd = fs_stat(&FS_USER, "/dir", &sd) == FS_OK;

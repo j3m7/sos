@@ -369,7 +369,7 @@ int sftp_fs_pwrite(int fd, const unsigned char *buf, int len, const unsigned int
 // What FatFs's f_stat() said of `path`: -1 for no entry, else whether it is a directory. f_stat()
 // couldn't stat a directory named by itself (the root, a path ending in "." or ".."): the layer
 // answers those, unnamed, and they count as no entry here, as they did. Not inlined: the
-// fs_stat_t (288 bytes) is on the stack only while it runs (as stage.c's kind_at()).
+// fs_stat_t (296 bytes) is on the stack only while it runs (as stage.c's kind_at()).
 static __attribute__((noinline)) int entry_kind(const char *path) {
     fs_stat_t st;
     const fs_cred_t *who = sftp_fs_cred();
@@ -531,7 +531,7 @@ int sftp_fs_fsetstat_check(int fd) {
 
 // A client's chmod: the owner's and root's (fs_set_mode() says FS_ACCES to anyone else).
 int sftp_fs_chmod(const char *path, unsigned mode) {
-    static fs_stat_t st;            // 288 bytes; SFTP runs on core 0, one request at a time
+    static fs_stat_t st;            // 296 bytes; SFTP runs on core 0, one request at a time
     const fs_cred_t *who = sftp_fs_cred();
     if (!changeable(path) || fs_stat(who, path, &st) != FS_OK)
         return -1;
@@ -606,7 +606,7 @@ int sftp_fs_settime(const char *path, uint32_t mtime) {
         return -1;
     if (!fs_time_ok(mtime))
         return 0;
-    return fs_set_times(sftp_fs_cred(), path, mtime) == FS_OK ? 0 : -1;
+    return fs_set_times(sftp_fs_cred(), path, fs_time_s(mtime)) == FS_OK ? 0 : -1;
 }
 
 // The handle stays open, so this isn't fs_close_at(): a later write stamps the file again, as on

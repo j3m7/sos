@@ -579,7 +579,7 @@ int ext4_owner_get(const char *path, uint32_t *uid, uint32_t *gid);
  * @param atime Access timestamp.
  *
  * @return  Standard error code.*/
-int ext4_atime_set(const char *path, uint32_t atime);
+int ext4_atime_set(const char *path, struct ext4_time atime);
 
 /**@brief Set file/directory/link modify time.
  *
@@ -587,7 +587,7 @@ int ext4_atime_set(const char *path, uint32_t atime);
  * @param mtime Modify timestamp.
  *
  * @return  Standard error code.*/
-int ext4_mtime_set(const char *path, uint32_t mtime);
+int ext4_mtime_set(const char *path, struct ext4_time mtime);
 
 /**@brief Set file/directory/link change time.
  *
@@ -595,7 +595,7 @@ int ext4_mtime_set(const char *path, uint32_t mtime);
  * @param ctime Change timestamp.
  *
  * @return  Standard error code.*/
-int ext4_ctime_set(const char *path, uint32_t ctime);
+int ext4_ctime_set(const char *path, struct ext4_time ctime);
 
 /**@brief Get file/directory/link access time.
  *
@@ -603,7 +603,7 @@ int ext4_ctime_set(const char *path, uint32_t ctime);
  * @param atime Access timestamp.
  *
  * @return  Standard error code.*/
-int ext4_atime_get(const char *path, uint32_t *atime);
+int ext4_atime_get(const char *path, struct ext4_time *atime);
 
 /**@brief Get file/directory/link modify time.
  *
@@ -611,7 +611,7 @@ int ext4_atime_get(const char *path, uint32_t *atime);
  * @param mtime Modify timestamp.
  *
  * @return  Standard error code.*/
-int ext4_mtime_get(const char *path, uint32_t *mtime);
+int ext4_mtime_get(const char *path, struct ext4_time *mtime);
 
 /**@brief Get file/directory/link change time.
  *
@@ -619,7 +619,7 @@ int ext4_mtime_get(const char *path, uint32_t *mtime);
  * @param ctime Change timestamp.
  *
  * @return  standard error code*/
-int ext4_ctime_get(const char *path, uint32_t *ctime);
+int ext4_ctime_get(const char *path, struct ext4_time *ctime);
 
 /**@brief Set file/directory/link creation time (crtime).
  *
@@ -627,7 +627,7 @@ int ext4_ctime_get(const char *path, uint32_t *ctime);
  * @param crtime Creation timestamp.
  *
  * @return  Standard error code.*/
-int ext4_crtime_set(const char *path, uint32_t crtime);
+int ext4_crtime_set(const char *path, struct ext4_time crtime);
 
 /**@brief Get file/directory/link creation time (crtime).
  *
@@ -635,7 +635,7 @@ int ext4_crtime_set(const char *path, uint32_t crtime);
  * @param crtime Creation timestamp.
  *
  * @return  Standard error code.*/
-int ext4_crtime_get(const char *path, uint32_t *crtime);
+int ext4_crtime_get(const char *path, struct ext4_time *crtime);
 
 /**@brief Create symbolic link.
  *
@@ -813,7 +813,7 @@ int ext4_inode_generation(const char *mount_point, uint32_t ino,
  *
  * @return  Standard error code.*/
 int ext4_inode_mtime_set(const char *mount_point, uint32_t ino,
-			 uint32_t mtime);
+			 struct ext4_time mtime);
 
 #define EXT4_STAMP_MTIME 0x10000u
 #define EXT4_STAMP_MODE  0x20000u
@@ -832,8 +832,8 @@ int ext4_inode_mtime_set(const char *mount_point, uint32_t ino,
  *          EXT4_STAMP_MODE the permission bits (07777) are its low 12 bits.
  *
  * @return  Standard error code.*/
-int ext4_inode_stamp(const char *mount_point, uint32_t ino, uint32_t mtime,
-		     uint32_t what);
+int ext4_inode_stamp(const char *mount_point, uint32_t ino,
+		     struct ext4_time mtime, uint32_t what);
 
 /**@brief   The first used entry at or after an offset in a directory.
  *

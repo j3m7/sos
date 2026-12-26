@@ -50,7 +50,7 @@ typedef struct {
     // and asks once if not (changed over SFTP, from Lua, in another shell).
     bool known;                     // there was a file then
     uint64_t known_size;
-    int64_t known_mtime;            // UTC seconds
+    fs_time_t known_mtime;
     bool overwrite_ok;              // asked: Ctrl-S again saves over the change
     // <file>.~edit is ours to replace: left by this editor's own save, or the leftover this
     // session was opened from. Otherwise a file of that name is someone's, and stays (#539).
@@ -85,9 +85,9 @@ static void edit_release(edit_t *e) {
 
 // What is at `path` as `who` sees it: whether it is a directory, its size and modification time,
 // or why not. The root is FS_INVAL, as FatFs's f_stat() answered it ("edit: /: invalid name").
-// Not inlined: the fs_stat_t (288 bytes) is in this frame only, not in edit_command()'s.
+// Not inlined: the fs_stat_t (296 bytes) is in this frame only, not in edit_command()'s.
 static __attribute__((noinline)) fs_err_t stat_at(const fs_cred_t *who, const char *path,
-                                                  bool *dir, uint64_t *size, int64_t *mtime) {
+                                                  bool *dir, uint64_t *size, fs_time_t *mtime) {
     if (!strcmp(path, "/"))
         return FS_INVAL;
     fs_stat_t st;
@@ -103,7 +103,7 @@ static __attribute__((noinline)) fs_err_t stat_at(const fs_cred_t *who, const ch
 // --- saving --------------------------------------------------------------------------------------
 
 // What the file is now, for edit_t.known: false if it isn't there.
-static bool file_now(const fs_cred_t *who, const char *path, uint64_t *size, int64_t *mtime) {
+static bool file_now(const fs_cred_t *who, const char *path, uint64_t *size, fs_time_t *mtime) {
     bool dir = false;
     return stat_at(who, path, &dir, size, mtime) == FS_OK && !dir;
 }
@@ -114,14 +114,15 @@ static void remember(shell_t *sh, edit_t *e) {
 }
 
 // Changed since it was opened or saved: another size or time, or there now and not then (a
-// file removed since doesn't count: saving puts it back). Times are kept to the second, so a
-// rewrite of the same size within the same second isn't seen.
+// file removed since doesn't count: saving puts it back). Times are the clock's, to
+// the microsecond; a file sent over SFTP with its date has whole seconds, so there a rewrite of
+// the same size and date isn't seen.
 static bool changed_since(shell_t *sh, const edit_t *e) {
     uint64_t size = 0;
-    int64_t mtime = 0;
+    fs_time_t mtime = { 0 };
     if (!file_now(files_cred(sh), e->path, &size, &mtime))
         return false;
-    return !e->known || size != e->known_size || mtime != e->known_mtime;
+    return !e->known || size != e->known_size || !fs_time_same(mtime, e->known_mtime);
 }
 
 // Ctrl-S (fsedit.h). `buf`: the host's terminal buffer, free while a key is handled (nothing is
@@ -236,7 +237,7 @@ static const fsedit_client_t edit_client = {
 static bool stat_file(const say_t *to, const char *path, bool quiet_missing, bool *exists, size_t *size) {
     bool dir = false;
     uint64_t fsize = 0;
-    int64_t mtime;
+    fs_time_t mtime;
     fs_err_t err = stat_at(files_cred(to->sh), path, &dir, &fsize, &mtime);
     *exists = err == FS_OK;
     *size = 0;
@@ -332,7 +333,7 @@ static bool open_file(const say_t *to, edit_t *e, fsedit_t *v, const char *file)
     snprintf(tmp, sizeof(tmp), "%s%s", e->path, TMP_SUFFIX);
     const fs_cred_t *who = files_cred(sh);
     uint64_t tsize;
-    int64_t tmtime;
+    fs_time_t tmtime;
     bool tmp_left = file_now(who, tmp, &tsize, &tmtime);
     bool recovered = tmp_left && !exists;
     // Both there, the .~edit newer: a finished save whose rename was cut short (the old file
@@ -340,8 +341,8 @@ static bool open_file(const say_t *to, edit_t *e, fsedit_t *v, const char *file)
     bool finished = false;
     if (tmp_left && exists) {
         uint64_t osize;
-        int64_t omtime;
-        if (file_now(who, e->path, &osize, &omtime) && tmtime > omtime)
+        fs_time_t omtime;
+        if (file_now(who, e->path, &osize, &omtime) && fs_time_after(tmtime, omtime))
             finished = recovered = true;
     }
     bool ok;

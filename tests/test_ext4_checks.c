@@ -54,7 +54,7 @@ static void be_put(uint8_t *p, uint32_t v) {
         p[i] = (uint8_t)(v >> 8 * (3 - i));
 }
 
-static int64_t now(void) { return 1700000000; }
+static fs_time_t now(void) { return fs_time_s(1700000000); }
 static uint32_t ticks(void) { return 0; }
 static bool flush(void) { return true; }
 

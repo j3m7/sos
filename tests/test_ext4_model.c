@@ -49,8 +49,8 @@ static ramdisk_t rd;
 void wdog_feed(void) {
 }
 
-static int64_t now(void) {
-    return T0;
+static fs_time_t now(void) {
+    return fs_time_s(T0);
 }
 
 // The tree: directories end in '/'. The protected entries come first (PROTECTED of them), and
@@ -293,8 +293,8 @@ TEST(the_model_names_what_the_card_finds) {
         // A changing call walks as the reading one: a time set through p is the time of the
         // entry the model names.
         int64_t t = T0 - 1000000 + (int64_t)seed;
-        fs_err_t set = fs_set_times(&FS_SYSTEM, p, t);
-        if (set != FS_OK || fs_stat(&FS_SYSTEM, c, &at) != FS_OK || at.mtime != t) {
+        fs_err_t set = fs_set_times(&FS_SYSTEM, p, fs_time_s(t));
+        if (set != FS_OK || fs_stat(&FS_SYSTEM, c, &at) != FS_OK || at.mtime.sec != t) {
             fprintf(stderr, "seed %u: a time set through \"%s\" (%s) isn't \"%s\"'s\n",
                     (unsigned)seed, p, fs_strerror(set), c);
             CHECK(!"the time landed on the model's entry");
@@ -383,9 +383,9 @@ TEST(a_directory_named_by_itself_is_changed) {
     CHECK_EQ(fs_stat(&FS_SYSTEM, "/var/conf", &st), FS_OK);
     CHECK_EQ(st.uid, 7);
     CHECK_EQ(st.gid, 8);
-    CHECK_EQ(fs_set_times(&FS_SYSTEM, "/sys/log/", T0 - 100), FS_OK);
+    CHECK_EQ(fs_set_times(&FS_SYSTEM, "/sys/log/", fs_time_s(T0 - 100)), FS_OK);
     CHECK_EQ(fs_stat(&FS_SYSTEM, "/sys/log", &st), FS_OK);
-    CHECK_EQ(st.mtime, T0 - 100);
+    CHECK_EQ(st.mtime.sec, T0 - 100);
     CHECK(ext4_model_path_protected("/var/mail/..") && ext4_model_path_protected("/var/conf/.") &&
           ext4_model_path_protected("/sys/log/"));
 }
@@ -409,7 +409,7 @@ TEST(a_directory_named_by_itself_isnt_opened_made_removed_or_moved) {
         CHECK(fs_rename(&FS_SYSTEM, "/x", itself[i], 0) != FS_OK);
         CHECK(fs_rename(&FS_SYSTEM, "/x", itself[i], FS_RENAME_REPLACE) != FS_OK);
         CHECK_EQ(fs_stat(&FS_SYSTEM, plain[i], &after), FS_OK);
-        CHECK(same_id(before.id, after.id) && before.mtime == after.mtime &&
+        CHECK(same_id(before.id, after.id) && fs_time_same(before.mtime, after.mtime) &&
               before.size == after.size);
         CHECK_EQ(fs_stat(&FS_SYSTEM, "/moved", &after), FS_NOENT);
         CHECK_EQ(fs_stat(&FS_SYSTEM, "/x", &after), FS_OK);

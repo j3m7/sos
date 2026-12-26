@@ -31,7 +31,7 @@ static bool script_resolve(shell_t *sh, const char *name, char *path, size_t siz
 }
 
 // What `path` is: FS_OK and whether it is a directory, its time, owner and mode, or why not. The
-// fs_stat_t (288 bytes) is this frame's alone, not under the open and the read that follow.
+// fs_stat_t (296 bytes) is this frame's alone, not under the open and the read that follow.
 static __attribute__((noinline)) fs_err_t stat_at(const fs_cred_t *who, const char *path,
                                                   bool *dir, script_id_t *id) {
     fs_stat_t st;
@@ -44,7 +44,8 @@ static __attribute__((noinline)) fs_err_t stat_at(const fs_cred_t *who, const ch
     if (st.kind == FS_KIND_DIR && !st.name[0])
         return FS_INVAL;
     *dir = st.kind == FS_KIND_DIR;
-    id->mtime = st.mtime;
+    id->mtime = st.mtime.sec;
+    id->mtime_nsec = st.mtime.nsec;
     id->owner = (uint32_t)st.uid | (uint32_t)st.gid << 16;
     id->mode = st.mode;
     return FS_OK;

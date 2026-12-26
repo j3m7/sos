@@ -293,7 +293,7 @@ static bool seen_add(shell_t *sh, extract_t *x, const char *path) {
 }
 
 // --- lookups -----------------------------------------------------------------------------------
-// Each in a frame of its own, so that the fs_stat_t (288 bytes) is on the stack only while the
+// Each in a frame of its own, so that the fs_stat_t (296 bytes) is on the stack only while the
 // layer is asked, not under the calls made after (ext4.md §10).
 
 // The kind of what is at `path`, asked as `who`: FS_OK and *kind, or why not.
@@ -446,7 +446,7 @@ static __attribute__((noinline)) bool dir_made(extract_t *x) {
 // left as it is. A look the layer refuses (a directory above it that its own mode has closed to
 // the extractor by now), or one the card fails: false too, with no line, as the sets themselves
 // would have been refused or failed.
-// In a frame of its own: the fs_stat_t (288 bytes) is on the stack only while the layer is
+// In a frame of its own: the fs_stat_t (296 bytes) is on the stack only while the layer is
 // asked, not under the sets that follow.
 static __attribute__((noinline)) bool dir_still(const fs_cred_t *who, extract_t *x,
                                                 const char *path) {
@@ -481,7 +481,7 @@ static void dir_finish(shell_t *sh, extract_t *x, const char *path) {
     if (!(x->dated || (x->mode & DIR_SET)) || !dir_still(who, x, path))
         return;
     if (x->dated)
-        fs_set_times(who, path, x->mtime);
+        fs_set_times(who, path, fs_time_s(x->mtime));
     if (x->mode & DIR_SET)
         fs_set_mode(who, path, x->mode & DIR_BITS);
 }
@@ -614,7 +614,7 @@ static __attribute__((noinline)) void stop_dirs(shell_t *sh, extract_t *x) {
 // A directory that was there before the run, which an entry names: narrowed to the entry's mode
 // under the mask (only bits both have), if it is the extractor's. Never widened, never another's.
 // The look and the change are in this one pass, with nothing between them.
-// Not inlined: the fs_stat_t (288 bytes) is on the stack only while it runs (as kind_at()).
+// Not inlined: the fs_stat_t (296 bytes) is on the stack only while it runs (as kind_at()).
 static __attribute__((noinline)) void narrow_existing(extract_t *x, const fs_cred_t *who,
                                                       const extract_entry_t *e) {
     fs_stat_t st;
@@ -1038,11 +1038,12 @@ void extract_file_end(shell_t *sh, extract_t *x) {
     // file this run wrote, with no lookup either. One in the target directory stays private
     // (file_placed() gives the mode), as does a file whose mode is the private one it was made
     // with. A close that fails, or a mode the layer refuses, skips the entry and says why.
+    const fs_time_t date = fs_time_s(x->mtime);     // an archive's: whole seconds
     fs_err_t err;
     if (!x->far && x->mode != FS_MODE_FILE_PRIVATE)
-        err = fs_close_as(&x->out, files_cred(sh), x->dated ? &x->mtime : NULL, x->mode);
+        err = fs_close_as(&x->out, files_cred(sh), x->dated ? &date : NULL, x->mode);
     else
-        err = x->dated ? fs_close_at(&x->out, x->mtime) : fs_close(&x->out);
+        err = x->dated ? fs_close_at(&x->out, date) : fs_close(&x->out);
     if (err != FS_OK)
         not_placed(sh, x, fs_strerror(err));
     else

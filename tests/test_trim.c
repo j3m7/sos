@@ -93,8 +93,8 @@ static void lay_out(uint32_t header) {
 
 static int64_t clock_now = 1700000000;
 
-static int64_t now(void) {
-    return clock_now;
+static fs_time_t now(void) {
+    return fs_time_s(clock_now);
 }
 
 static fs_ext4_device_t device(void) {

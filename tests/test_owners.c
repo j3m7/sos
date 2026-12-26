@@ -130,7 +130,7 @@ static void refused(const fs_cred_t *who, const char *words) {
     CHECK_EQ(fs_remove(who, "/var/inbox"), FS_ACCES);
     CHECK_EQ(fs_rename(who, "/var/inbox", "/x", 0), FS_ACCES);
     CHECK_EQ(fs_set_mode(who, "/var/inbox", 0777), FS_ACCES);
-    CHECK_EQ(fs_set_times(who, "/var/inbox", 0), FS_ACCES);
+    CHECK_EQ(fs_set_times(who, "/var/inbox", fs_time_s(0)), FS_ACCES);
     CHECK(!strcmp(fs_strerror(FS_ACCES), words));
     CHECK(!there("/mine"));
     CHECK_EQ(fs_stat(&FS_ROOT, "/var/inbox", &st), FS_OK);

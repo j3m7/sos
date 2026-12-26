@@ -46,6 +46,8 @@
 #include <ext4_debug.h>
 
 #include <ext4_inode.h>
+
+#include <string.h>
 #include <ext4_super.h>
 
 /**@brief  Compute number of bits for block count.
@@ -138,41 +140,102 @@ void ext4_inode_set_csum(struct ext4_sblock *sb, struct ext4_inode *inode,
 
 }
 
-uint32_t ext4_inode_get_access_time(struct ext4_inode *inode)
+/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): the seconds at `at` and, if the
+ * inode has the field, the nanoseconds at `extra`, whose low two bits are the
+ * epoch's: written as 0, not read. By offset: the inode is a packed structure.
+ */
+static bool ext4_inode_has_extra(struct ext4_sblock *sb,
+				 struct ext4_inode *inode, size_t extra)
 {
-	return to_le32(inode->access_time);
-}
-void ext4_inode_set_access_time(struct ext4_inode *inode, uint32_t time)
-{
-	inode->access_time = to_le32(time);
-}
-
-uint32_t ext4_inode_get_change_inode_time(struct ext4_inode *inode)
-{
-	return to_le32(inode->change_inode_time);
-}
-void ext4_inode_set_change_inode_time(struct ext4_inode *inode, uint32_t time)
-{
-	inode->change_inode_time = to_le32(time);
+	return ext4_inode_get_extra_isize(sb, inode) >=
+	       extra + sizeof(uint32_t) - EXT4_GOOD_OLD_INODE_SIZE;
 }
 
-uint32_t ext4_inode_get_modif_time(struct ext4_inode *inode)
+static struct ext4_time ext4_inode_time_get(struct ext4_sblock *sb,
+					    struct ext4_inode *inode, size_t at,
+					    size_t extra)
 {
-	return to_le32(inode->modification_time);
+	struct ext4_time t = {0, 0};
+	uint32_t v;
+
+	memcpy(&v, (uint8_t *)inode + at, sizeof(v));
+	t.sec = to_le32(v);
+	if (ext4_inode_has_extra(sb, inode, extra)) {
+		memcpy(&v, (uint8_t *)inode + extra, sizeof(v));
+		t.nsec = to_le32(v) >> 2;
+		if (t.nsec > 999999999) /* a damaged one */
+			t.nsec = 0;
+	}
+	return t;
 }
 
-void ext4_inode_set_modif_time(struct ext4_inode *inode, uint32_t time)
+static void ext4_inode_time_set(struct ext4_sblock *sb,
+				struct ext4_inode *inode, size_t at,
+				size_t extra, struct ext4_time t)
 {
-	inode->modification_time = to_le32(time);
+	uint32_t v = to_le32(t.sec);
+
+	memcpy((uint8_t *)inode + at, &v, sizeof(v));
+	if (ext4_inode_has_extra(sb, inode, extra)) {
+		v = to_le32(t.nsec << 2);
+		memcpy((uint8_t *)inode + extra, &v, sizeof(v));
+	}
 }
 
-uint32_t ext4_inode_get_crtime(struct ext4_inode *inode)
+struct ext4_time ext4_inode_get_access_time(struct ext4_sblock *sb,
+					struct ext4_inode *inode)
 {
-	return to_le32(inode->crtime);
+	return ext4_inode_time_get(sb, inode,
+				   offsetof(struct ext4_inode, access_time),
+				   offsetof(struct ext4_inode, atime_extra));
 }
-void ext4_inode_set_crtime(struct ext4_inode *inode, uint32_t time)
+void ext4_inode_set_access_time(struct ext4_sblock *sb,
+				struct ext4_inode *inode, struct ext4_time time)
 {
-	inode->crtime = to_le32(time);
+	ext4_inode_time_set(sb, inode, offsetof(struct ext4_inode, access_time),
+			    offsetof(struct ext4_inode, atime_extra), time);
+}
+
+struct ext4_time ext4_inode_get_change_inode_time(struct ext4_sblock *sb,
+					struct ext4_inode *inode)
+{
+	return ext4_inode_time_get(sb, inode,
+				   offsetof(struct ext4_inode, change_inode_time),
+				   offsetof(struct ext4_inode, ctime_extra));
+}
+void ext4_inode_set_change_inode_time(struct ext4_sblock *sb,
+				struct ext4_inode *inode, struct ext4_time time)
+{
+	ext4_inode_time_set(sb, inode, offsetof(struct ext4_inode, change_inode_time),
+			    offsetof(struct ext4_inode, ctime_extra), time);
+}
+
+struct ext4_time ext4_inode_get_modif_time(struct ext4_sblock *sb,
+					struct ext4_inode *inode)
+{
+	return ext4_inode_time_get(sb, inode,
+				   offsetof(struct ext4_inode, modification_time),
+				   offsetof(struct ext4_inode, mtime_extra));
+}
+void ext4_inode_set_modif_time(struct ext4_sblock *sb,
+				struct ext4_inode *inode, struct ext4_time time)
+{
+	ext4_inode_time_set(sb, inode, offsetof(struct ext4_inode, modification_time),
+			    offsetof(struct ext4_inode, mtime_extra), time);
+}
+
+struct ext4_time ext4_inode_get_crtime(struct ext4_sblock *sb,
+					struct ext4_inode *inode)
+{
+	return ext4_inode_time_get(sb, inode,
+				   offsetof(struct ext4_inode, crtime),
+				   offsetof(struct ext4_inode, crtime_extra));
+}
+void ext4_inode_set_crtime(struct ext4_sblock *sb,
+				struct ext4_inode *inode, struct ext4_time time)
+{
+	ext4_inode_time_set(sb, inode, offsetof(struct ext4_inode, crtime),
+			    offsetof(struct ext4_inode, crtime_extra), time);
 }
 
 uint32_t ext4_inode_get_del_time(struct ext4_inode *inode)

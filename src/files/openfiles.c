@@ -260,7 +260,8 @@ static int32_t give_stat(openfiles_t *c, fs_err_t err, const fs_stat_t *st, uint
     out.bytes = give;
     out.mode = kind | st->mode;
     out.size = st->size;
-    out.mtime = st->mtime;
+    out.mtime = st->mtime.sec;
+    out.mtime_nsec = st->mtime.nsec;
     out.ino = st->id.ino;
     out.gen = st->id.gen;
     out.uid = st->uid;

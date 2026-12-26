@@ -71,11 +71,12 @@ TEST(looks) {
     CHECK(who == &ALICE);
     make_stat_t st;
     put("/w/a.c", "hello", 0644);
-    CHECK_EQ(fs_set_times(&FS_SYSTEM, "/w/a.c", 1750000000), FS_OK);
+    CHECK_EQ(fs_set_times(&FS_SYSTEM, "/w/a.c", (fs_time_t){ .sec = 1750000000, .nsec = 1000 }), FS_OK);
     CHECK(card->look(who, "/w/a.c", &st) == NULL);
     CHECK(st.exists && st.is_file);
     CHECK_EQ(st.size, 5);
-    CHECK_EQ(st.mtime, 1750000000);
+    CHECK_EQ(st.mtime.sec, 1750000000);
+    CHECK_EQ(st.mtime.nsec, 1000);
     CHECK(card->look(who, "/w", &st) == NULL && st.exists && !st.is_file);
     CHECK(card->look(who, "/w/none", &st) == NULL && !st.exists);
     CHECK(card->look(who, "/none/none", &st) == NULL && !st.exists);
@@ -117,10 +118,10 @@ TEST(removes) {
 }
 
 TEST(clock) {
-    int64_t now = 0;
+    fs_time_t now = { 0 };
     CHECK(!card->now(&now));
     clock_set = true;
-    CHECK(card->now(&now) && now > 1700000000);
+    CHECK(card->now(&now) && now.sec > 1700000000);
 }
 
 int main(int argc, char **argv) {

@@ -22,7 +22,7 @@ static httpd_rules_t later(char *why, const char *what) {
     return HTTPD_RULES_LATER;
 }
 
-// Whether the file may be believed. The fs_stat_t (288 bytes) is this frame's alone.
+// Whether the file may be believed. The fs_stat_t (296 bytes) is this frame's alone.
 static __attribute__((noinline)) httpd_rules_t look(char *why) {
     fs_stat_t st;
     fs_err_t err = fs_stat(RULES_CRED, CARD_HTTPD_CONF, &st);

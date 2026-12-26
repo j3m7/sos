@@ -238,7 +238,7 @@ static __attribute__((noinline)) void keep(ls_job_t *j, const fs_stat_t *st, con
     ls_entry_t *e = (ls_entry_t *)(void *)(b->data + b->used);
     b->used += entry_size(len);
     e->size = st->size;
-    e->mtime = st->mtime;
+    e->mtime = st->mtime.sec;
     e->mode = st->mode;
     e->uid = st->uid;
     e->gid = st->gid;
@@ -286,7 +286,7 @@ static void failed(shell_t *sh, ls_job_t *j, const char *why) {
 }
 
 // names[next]: a file is kept, under the name typed; a directory stays in names[] for LS_DIRS; the
-// rest is reported. One path a call. Not inlined: the fs_stat_t (288 bytes) and the path are this
+// rest is reported. One path a call. Not inlined: the fs_stat_t (296 bytes) and the path are this
 // frame's alone.
 static __attribute__((noinline)) void ls_arg(shell_t *sh, ls_job_t *j) {
     if (j->next == j->n) {

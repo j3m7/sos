@@ -268,9 +268,10 @@ static void ext4_dir_stamp(struct ext4_inode_ref *dir)
 {
 	if (!ext4_time_hook)
 		return;
-	uint32_t now = ext4_time_hook();
-	ext4_inode_set_modif_time(dir->inode, now);
-	ext4_inode_set_change_inode_time(dir->inode, now);
+	struct ext4_time now = ext4_time_hook();
+	struct ext4_sblock *sb = &dir->fs->sb;
+	ext4_inode_set_modif_time(sb, dir->inode, now);
+	ext4_inode_set_change_inode_time(sb, dir->inode, now);
 	dir->dirty = true;
 }
 
@@ -3141,7 +3142,7 @@ int ext4_owner_get(const char *path, uint32_t *uid, uint32_t *gid)
 	return r;
 }
 
-int ext4_atime_set(const char *path, uint32_t atime)
+int ext4_atime_set(const char *path, struct ext4_time atime)
 {
 	struct ext4_inode_ref inode_ref;
 	struct ext4_mountpoint *mp = ext4_get_mount(path);
@@ -3159,7 +3160,7 @@ int ext4_atime_set(const char *path, uint32_t atime)
 	if (r != EOK)
 		goto Finish;
 
-	ext4_inode_set_access_time(inode_ref.inode, atime);
+	ext4_inode_set_access_time(&mp->fs.sb, inode_ref.inode, atime);
 	inode_ref.dirty = true;
 	r = ext4_trans_put_inode_ref(mp, &inode_ref);
 
@@ -3169,7 +3170,7 @@ int ext4_atime_set(const char *path, uint32_t atime)
 	return r;
 }
 
-int ext4_mtime_set(const char *path, uint32_t mtime)
+int ext4_mtime_set(const char *path, struct ext4_time mtime)
 {
 	struct ext4_inode_ref inode_ref;
 	struct ext4_mountpoint *mp = ext4_get_mount(path);
@@ -3187,7 +3188,7 @@ int ext4_mtime_set(const char *path, uint32_t mtime)
 	if (r != EOK)
 		goto Finish;
 
-	ext4_inode_set_modif_time(inode_ref.inode, mtime);
+	ext4_inode_set_modif_time(&mp->fs.sb, inode_ref.inode, mtime);
 	inode_ref.dirty = true;
 	r = ext4_trans_put_inode_ref(mp, &inode_ref);
 
@@ -3197,7 +3198,7 @@ int ext4_mtime_set(const char *path, uint32_t mtime)
 	return r;
 }
 
-int ext4_ctime_set(const char *path, uint32_t ctime)
+int ext4_ctime_set(const char *path, struct ext4_time ctime)
 {
 	struct ext4_inode_ref inode_ref;
 	struct ext4_mountpoint *mp = ext4_get_mount(path);
@@ -3215,7 +3216,7 @@ int ext4_ctime_set(const char *path, uint32_t ctime)
 	if (r != EOK)
 		goto Finish;
 
-	ext4_inode_set_change_inode_time(inode_ref.inode, ctime);
+	ext4_inode_set_change_inode_time(&mp->fs.sb, inode_ref.inode, ctime);
 	inode_ref.dirty = true;
 	r = ext4_trans_put_inode_ref(mp, &inode_ref);
 
@@ -3225,7 +3226,7 @@ int ext4_ctime_set(const char *path, uint32_t ctime)
 	return r;
 }
 
-int ext4_atime_get(const char *path, uint32_t *atime)
+int ext4_atime_get(const char *path, struct ext4_time *atime)
 {
 	struct ext4_inode_ref inode_ref;
 	struct ext4_mountpoint *mp = ext4_get_mount(path);
@@ -3245,7 +3246,7 @@ int ext4_atime_get(const char *path, uint32_t *atime)
 	if (r != EOK)
 		goto Finish;
 
-	*atime = ext4_inode_get_access_time(inode_ref.inode);
+	*atime = ext4_inode_get_access_time(&mp->fs.sb, inode_ref.inode);
 	r = ext4_fs_put_inode_ref(&inode_ref);
 
 	Finish:
@@ -3254,7 +3255,7 @@ int ext4_atime_get(const char *path, uint32_t *atime)
 	return r;
 }
 
-int ext4_mtime_get(const char *path, uint32_t *mtime)
+int ext4_mtime_get(const char *path, struct ext4_time *mtime)
 {
 	struct ext4_inode_ref inode_ref;
 	struct ext4_mountpoint *mp = ext4_get_mount(path);
@@ -3274,7 +3275,7 @@ int ext4_mtime_get(const char *path, uint32_t *mtime)
 	if (r != EOK)
 		goto Finish;
 
-	*mtime = ext4_inode_get_modif_time(inode_ref.inode);
+	*mtime = ext4_inode_get_modif_time(&mp->fs.sb, inode_ref.inode);
 	r = ext4_fs_put_inode_ref(&inode_ref);
 
 	Finish:
@@ -3283,7 +3284,7 @@ int ext4_mtime_get(const char *path, uint32_t *mtime)
 	return r;
 }
 
-int ext4_ctime_get(const char *path, uint32_t *ctime)
+int ext4_ctime_get(const char *path, struct ext4_time *ctime)
 {
 	struct ext4_inode_ref inode_ref;
 	struct ext4_mountpoint *mp = ext4_get_mount(path);
@@ -3303,7 +3304,7 @@ int ext4_ctime_get(const char *path, uint32_t *ctime)
 	if (r != EOK)
 		goto Finish;
 
-	*ctime = ext4_inode_get_change_inode_time(inode_ref.inode);
+	*ctime = ext4_inode_get_change_inode_time(&mp->fs.sb, inode_ref.inode);
 	r = ext4_fs_put_inode_ref(&inode_ref);
 
 	Finish:
@@ -3320,7 +3321,7 @@ static bool ext4_inode_has_crtime(struct ext4_sblock *sb,
 	       EXT4_GOOD_OLD_INODE_SIZE;
 }
 
-int ext4_crtime_set(const char *path, uint32_t crtime)
+int ext4_crtime_set(const char *path, struct ext4_time crtime)
 {
 	struct ext4_inode_ref inode_ref;
 	struct ext4_mountpoint *mp = ext4_get_mount(path);
@@ -3344,7 +3345,7 @@ int ext4_crtime_set(const char *path, uint32_t crtime)
 		goto Finish;
 	}
 
-	ext4_inode_set_crtime(inode_ref.inode, crtime);
+	ext4_inode_set_crtime(&mp->fs.sb, inode_ref.inode, crtime);
 	inode_ref.dirty = true;
 	r = ext4_trans_put_inode_ref(mp, &inode_ref);
 
@@ -3354,7 +3355,7 @@ int ext4_crtime_set(const char *path, uint32_t crtime)
 	return r;
 }
 
-int ext4_crtime_get(const char *path, uint32_t *crtime)
+int ext4_crtime_get(const char *path, struct ext4_time *crtime)
 {
 	struct ext4_inode_ref inode_ref;
 	struct ext4_mountpoint *mp = ext4_get_mount(path);
@@ -3375,7 +3376,7 @@ int ext4_crtime_get(const char *path, uint32_t *crtime)
 		goto Finish;
 
 	if (ext4_inode_has_crtime(&mp->fs.sb, inode_ref.inode)) {
-		*crtime = ext4_inode_get_crtime(inode_ref.inode);
+		*crtime = ext4_inode_get_crtime(&mp->fs.sb, inode_ref.inode);
 		r = ext4_fs_put_inode_ref(&inode_ref);
 	} else {
 		ext4_fs_put_inode_ref(&inode_ref);
@@ -4381,13 +4382,13 @@ int ext4_inode_generation(const char *mount_point, uint32_t ino,
 }
 
 int ext4_inode_mtime_set(const char *mount_point, uint32_t ino,
-			 uint32_t mtime)
+			 struct ext4_time mtime)
 {
 	return ext4_inode_stamp(mount_point, ino, mtime, EXT4_STAMP_MTIME);
 }
 
-int ext4_inode_stamp(const char *mount_point, uint32_t ino, uint32_t mtime,
-		     uint32_t what)
+int ext4_inode_stamp(const char *mount_point, uint32_t ino,
+		     struct ext4_time mtime, uint32_t what)
 {
 	struct ext4_mountpoint *mp = ext4_get_mount(mount_point);
 	struct ext4_inode_ref ref;
@@ -4405,8 +4406,10 @@ int ext4_inode_stamp(const char *mount_point, uint32_t ino, uint32_t mtime,
 			ext4_trans_abort(mp);
 		} else {
 			if (what & EXT4_STAMP_MTIME) {
-				ext4_inode_set_modif_time(ref.inode, mtime);
-				ext4_inode_set_change_inode_time(ref.inode,
+				ext4_inode_set_modif_time(&mp->fs.sb, ref.inode,
+							  mtime);
+				ext4_inode_set_change_inode_time(&mp->fs.sb,
+					ref.inode,
 					ext4_time_hook ? ext4_time_hook() : mtime);
 			}
 			if (what & EXT4_STAMP_MODE) {

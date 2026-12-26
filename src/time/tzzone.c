@@ -666,7 +666,7 @@ static bool from_step(shell_t *sh, void *arg, bool cancel) {
 // The file given (`--from`), as FatFs's f_stat() answered for it: FS_OK and its size; FS_NOENT
 // for a directory; and a directory named by itself (the root), which the layer answers unnamed,
 // FS_INVAL, as f_stat() said (it reads no entry for it), so the words stay. In a
-// frame of its own: the fs_stat_t is 288 bytes (stage.c's kind_at()).
+// frame of its own: the fs_stat_t is 296 bytes (stage.c's kind_at()).
 static __attribute__((noinline)) fs_err_t stat_given(const fs_cred_t *who, const char *path,
                                                     uint64_t *size) {
     fs_stat_t st;

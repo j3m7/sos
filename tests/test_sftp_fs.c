@@ -63,7 +63,7 @@ static bool card_has(const char *path) {
 // A file's modification time on the card (Unix seconds, 0 for none), or -1.
 static int64_t card_mtime(const char *path) {
     fs_stat_t st;
-    return fs_stat(&FS_SYSTEM, path, &st) == FS_OK ? st.mtime : -1;
+    return fs_stat(&FS_SYSTEM, path, &st) == FS_OK ? st.mtime.sec : -1;
 }
 
 // The calls that change the card, made since setup() (opens for writing among them).
@@ -634,10 +634,10 @@ static const char *root_text(void) {
     while (fs_readdir(&d, &st) == FS_OK && st.name[0] && len < sizeof(text[0]))
         len += (size_t)snprintf(out + len, sizeof(text[0]) - len, "%s %d %llu %lld %u.%u\n",
                                 st.name, (int)st.kind, (unsigned long long)st.size,
-                                (long long)st.mtime, (unsigned)st.id.ino, (unsigned)st.id.gen);
+                                (long long)st.mtime.sec, (unsigned)st.id.ino, (unsigned)st.id.gen);
     fs_closedir(&d);
     if (fs_stat(&FS_SYSTEM, "/", &st) == FS_OK && len < sizeof(text[0]))
-        snprintf(out + len, sizeof(text[0]) - len, "/ %lld\n", (long long)st.mtime);
+        snprintf(out + len, sizeof(text[0]) - len, "/ %lld\n", (long long)st.mtime.sec);
     return out;
 }
 

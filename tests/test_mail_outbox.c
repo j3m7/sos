@@ -457,6 +457,16 @@ TEST(the_mark_is_made_before_the_send) {
     CHECK(outbox_settle(&FS_USER, &env, DRAFT, SMTP_SENT, false) == NULL);
     CHECK(!outbox_maybe_sent(&FS_USER, DRAFT) && !exists(DRAFT));
 
+    fresh_card();                                       // edited since the build, within the same
+    write_file(DRAFT, draft, sizeof(draft) - 1);        // second and to the same size: it stays
+    CHECK_EQ(build(NULL), OUTBOX_DONE);
+    fs_stat_t st;
+    CHECK_EQ(fs_stat(&FS_USER, DRAFT, &st), FS_OK);
+    st.mtime.nsec += 1000;
+    CHECK_EQ(fs_set_times(&FS_SYSTEM, DRAFT, st.mtime), FS_OK);
+    outbox_settle(&FS_USER, &env, DRAFT, SMTP_SENT, false);
+    CHECK(exists(DRAFT));
+
     fresh_card();                                       // not sent: this attempt's mark goes
     write_file(DRAFT, draft, sizeof(draft) - 1);
     CHECK_EQ(build(NULL), OUTBOX_DONE);

@@ -376,7 +376,7 @@ static __attribute__((noinline)) fs_err_t stat_entry(const fs_cred_t *who, const
     fs_stat_t st;
     fs_err_t err = fs_stat(who, path, &st);
     if (err == FS_OK) {
-        e->mtime = st.mtime;
+        e->mtime = st.mtime.sec;
         e->dir = st.kind == FS_KIND_DIR;
         e->mode = st.mode;
         e->uid = st.uid;
@@ -430,7 +430,7 @@ static void pop(tarc_t *j) {
 // The next entry of level `l` (the innermost, open) into j->abs and j->rel, and into *e. False
 // when there is nothing to add this time: the directory's end or a read error (the level popped,
 // the error said, `name` the level's), an entry passed over again (opened again), a name too
-// long (said). In a frame of its own, so that the fs_stat_t (288 bytes) is not on the stack
+// long (said). In a frame of its own, so that the fs_stat_t (296 bytes) is not on the stack
 // under add_file()'s open and add_dir()'s.
 static __attribute__((noinline)) bool read_entry(shell_t *sh, tarc_t *j, level_t *l,
                                                  const char *name, entry_t *e) {
@@ -463,7 +463,7 @@ static __attribute__((noinline)) bool read_entry(shell_t *sh, tarc_t *j, level_t
     if (rel_sep)
         j->rel[l->rel_len] = '/';
     memcpy(j->rel + l->rel_len + rel_sep, st.name, name_len + 1);
-    e->mtime = st.mtime;
+    e->mtime = st.mtime.sec;
     e->dir = st.kind == FS_KIND_DIR;
     e->mode = st.mode;
     e->uid = st.uid;

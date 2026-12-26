@@ -16,6 +16,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include <string.h>
+#include <sys/time.h>
 
 #include "fs/fs.h"
 #include "fs/fs_backend.h"
@@ -62,6 +63,10 @@ static fs_err_t hook_get(const char *path, void *buf, size_t cap, size_t *n) {
 
 static void hook_card_change(bool keep_files) {
     fs_mem_card_change(keep_files);
+}
+
+static void hook_set_clock(fs_time_t t) {
+    fs_mem_set_clock(t);
 }
 
 static void hook_set_time(int64_t t) {
@@ -474,7 +479,7 @@ TEST(fstat_of_an_open_file) {
     CHECK_EQ(fs_stat(&FS_USER, "/a", &by_path), FS_OK);
     CHECK_EQ(st.id.ino, by_path.id.ino);
     CHECK_EQ(st.id.gen, by_path.id.gen);
-    CHECK_EQ(st.mtime, by_path.mtime);
+    CHECK(fs_time_same(st.mtime, by_path.mtime));
     CHECK_EQ(st.size, 5);
     CHECK_EQ(fs_close(&r), FS_OK);
 }
@@ -559,7 +564,7 @@ TEST(directories_named_by_themselves) {
         CHECK(st.id.ino == want->id.ino && st.id.gen == want->id.gen);
         CHECK_EQ(st.mode, want->mode);
         CHECK_EQ(st.size, want->size);
-        CHECK_EQ(st.mtime, want->mtime);
+        CHECK(fs_time_same(st.mtime, want->mtime));
     }
     CHECK_EQ(fs_stat(&FS_USER, "/d/../d", &st), FS_OK);         // up and down: named again
     CHECK(!strcmp(st.name, "d") && st.id.ino == d.id.ino);
@@ -593,7 +598,7 @@ TEST(append_without_create) {
     CHECK(!strcmp(got("/sys/log/x"), "abc"));
 }
 
-// A written file gets the clock's time, to the second: a new file dated as made, then at each
+// A written file gets the clock's time: a new file dated as made, then at each
 // sync or close that follows a write.
 TEST(times) {
     setup();
@@ -602,51 +607,100 @@ TEST(times) {
     hook_set_time(1700000001);
     CHECK_EQ(fs_open(&f, &FS_USER, "/f", FS_O_WRITE | FS_O_CREATE), FS_OK);
     CHECK_EQ(fs_stat(&FS_USER, "/f", &st), FS_OK);
-    CHECK_EQ(st.mtime, 1700000001);
+    CHECK_EQ(st.mtime.sec, 1700000001);
     hook_set_time(1700000003);
     size_t n;
     CHECK_EQ(fs_write(&f, "x", 1, &n), FS_OK);
     CHECK_EQ(fs_sync(&f), FS_OK);
     CHECK_EQ(fs_stat(&FS_USER, "/f", &st), FS_OK);
-    CHECK_EQ(st.mtime, 1700000003);
+    CHECK_EQ(st.mtime.sec, 1700000003);
     hook_set_time(1700000100);
     CHECK_EQ(fs_close(&f), FS_OK);              // nothing written since the sync
     CHECK_EQ(fs_stat(&FS_USER, "/f", &st), FS_OK);
-    CHECK_EQ(st.mtime, 1700000003);
+    CHECK_EQ(st.mtime.sec, 1700000003);
     CHECK_EQ(fs_open(&f, &FS_USER, "/f", FS_O_READ), FS_OK);       // read, it keeps its time
     CHECK_EQ(fs_close(&f), FS_OK);
     CHECK_EQ(fs_stat(&FS_USER, "/f", &st), FS_OK);
-    CHECK_EQ(st.mtime, 1700000003);
+    CHECK_EQ(st.mtime.sec, 1700000003);
     CHECK_EQ(fs_stat(&FS_USER, "/", &st), FS_OK);
-    CHECK_EQ(st.mtime, 1700000001);             // its directory, when the entry came
-    CHECK_EQ(fs_set_times(&FS_USER, "/f", 1600000001), FS_OK);
+    CHECK_EQ(st.mtime.sec, 1700000001);             // its directory, when the entry came
+    CHECK_EQ(fs_set_times(&FS_USER, "/f", fs_time_s(1600000001)), FS_OK);
     CHECK_EQ(fs_stat(&FS_USER, "/f", &st), FS_OK);
-    CHECK_EQ(st.mtime, 1600000001);
-    CHECK_EQ(fs_set_times(&FS_USER, "/f", 1000), FS_OK);
-    CHECK_EQ(fs_set_times(&FS_USER, "/f", -1), FS_INVAL);           // before 1970
-    CHECK_EQ(fs_set_times(&FS_USER, "/f", 0x80000000ll), FS_INVAL);  // after 2038
+    CHECK_EQ(st.mtime.sec, 1600000001);
+    CHECK_EQ(fs_set_times(&FS_USER, "/f", fs_time_s(1000)), FS_OK);
+    CHECK_EQ(fs_set_times(&FS_USER, "/f", fs_time_s(-1)), FS_INVAL);           // before 1970
+    CHECK_EQ(fs_set_times(&FS_USER, "/f", fs_time_s(0x80000000ll)), FS_INVAL);  // after 2038
     CHECK(fs_time_ok(0) && fs_time_ok(1000) && fs_time_ok(0x7FFFFFFFll));
     CHECK(!fs_time_ok(-1) && !fs_time_ok(0x80000000ll));
-    CHECK_EQ(fs_set_times(&FS_USER, "/missing", 1600000000), FS_NOENT);
+    CHECK_EQ(fs_set_times(&FS_USER, "/missing", fs_time_s(1600000000)), FS_NOENT);
     hook_set_time(1700000200);
     CHECK_EQ(fs_remove(&FS_USER, "/f"), FS_OK);
     CHECK_EQ(fs_stat(&FS_USER, "/", &st), FS_OK);
-    CHECK_EQ(st.mtime, 1700000200);
+    CHECK_EQ(st.mtime.sec, 1700000200);
     CHECK_EQ(fs_mkdir(&FS_USER, "/a"), FS_OK);  // a rename stamps both directories
     CHECK_EQ(fs_mkdir(&FS_USER, "/b"), FS_OK);
     put("/a/x", "x");
     hook_set_time(1700001000);
     CHECK_EQ(fs_rename(&FS_USER, "/a/x", "/b/x", 0), FS_OK);
     CHECK_EQ(fs_stat(&FS_USER, "/a", &st), FS_OK);
-    CHECK_EQ(st.mtime, 1700001000);
+    CHECK_EQ(st.mtime.sec, 1700001000);
     CHECK_EQ(fs_stat(&FS_USER, "/b", &st), FS_OK);
-    CHECK_EQ(st.mtime, 1700001000);
+    CHECK_EQ(st.mtime.sec, 1700001000);
     hook_set_time(-5);                          // a clock before 1970 stamps 0, unwrapped
     CHECK_EQ(fs_open(&f, &FS_USER, "/b/x", FS_O_WRITE), FS_OK);
     CHECK_EQ(fs_write(&f, "y", 1, &n), FS_OK);
     CHECK_EQ(fs_close(&f), FS_OK);
     CHECK_EQ(fs_stat(&FS_USER, "/b/x", &st), FS_OK);
-    CHECK_EQ(st.mtime, 0);
+    CHECK_EQ(st.mtime.sec, 0);
+}
+
+// The nanoseconds go with the seconds, whoever gives the time: the clock, a close, fs_set_times().
+TEST(times_have_nanoseconds) {
+    setup();
+    fs_file_t f;
+    fs_stat_t st;
+    size_t n;
+    const fs_time_t made = { .sec = 1700000001, .nsec = 5000 }, wrote = { .sec = 1700000001, .nsec = 999999000 },
+                    given = { .sec = 1600000000, .nsec = 123456789 };
+    hook_set_clock(made);
+    CHECK_EQ(fs_open(&f, &FS_USER, "/f", FS_O_WRITE | FS_O_CREATE), FS_OK);
+    CHECK_EQ(fs_stat(&FS_USER, "/f", &st), FS_OK);
+    CHECK(fs_time_same(st.mtime, made));
+    hook_set_clock(wrote);                      // the same second
+    CHECK_EQ(fs_write(&f, "x", 1, &n), FS_OK);
+    CHECK_EQ(fs_close(&f), FS_OK);
+    CHECK_EQ(fs_stat(&FS_USER, "/f", &st), FS_OK);
+    CHECK(fs_time_same(st.mtime, wrote));
+    CHECK_EQ(fs_stat(&FS_USER, "/", &st), FS_OK);
+    CHECK(fs_time_same(st.mtime, made));
+    CHECK_EQ(fs_open(&f, &FS_USER, "/f", FS_O_WRITE), FS_OK);
+    CHECK_EQ(fs_close_at(&f, given), FS_OK);
+    hook_card_change(true);                       // as the card holds it
+    CHECK_EQ(fs_stat(&FS_USER, "/f", &st), FS_OK);
+    CHECK(fs_time_same(st.mtime, given));
+    CHECK_EQ(fs_set_times(&FS_USER, "/f", fs_time_s(1600000000)), FS_OK);
+    CHECK_EQ(fs_stat(&FS_USER, "/f", &st), FS_OK);
+    CHECK_EQ(st.mtime.nsec, 0);                 // no old fraction left
+    CHECK_EQ(fs_set_times(&FS_USER, "/f", (fs_time_t){ .sec = 1, .nsec = 1000000000 }), FS_INVAL);
+    hook_set_time(1700000000);
+}
+
+// Two times differ by their nanoseconds too, and the seconds go first.
+TEST(times_compare) {
+    const fs_time_t a = { .sec = 5, .nsec = 1 }, b = { .sec = 5, .nsec = 2 }, c = { .sec = 6, .nsec = 0 };
+    CHECK(fs_time_same(a, a) && !fs_time_same(a, b) && !fs_time_same(b, c));
+    CHECK(fs_time_after(b, a) && !fs_time_after(a, b) && !fs_time_after(a, a));
+    CHECK(fs_time_after(c, b) && !fs_time_after(b, c));
+}
+
+// The clock files are stamped with: gettimeofday()'s, its fraction too.
+TEST(the_clock) {
+    struct timeval a, b;
+    gettimeofday(&a, NULL);
+    fs_time_t now = fs_now();
+    gettimeofday(&b, NULL);
+    int64_t us = now.sec * 1000000 + now.nsec / 1000;
+    CHECK(us >= (int64_t)a.tv_sec * 1000000 + a.tv_usec && us <= (int64_t)b.tv_sec * 1000000 + b.tv_usec);
 }
 
 TEST(close_at) {
@@ -656,28 +710,28 @@ TEST(close_at) {
     fs_stat_t st;
     // Written or not, a handle opened to write closes with the time given.
     CHECK_EQ(fs_open(&f, &FS_USER, "/f", FS_O_WRITE | FS_O_CREATE), FS_OK);
-    CHECK_EQ(fs_close_at(&f, 1500000000), FS_OK);
+    CHECK_EQ(fs_close_at(&f, fs_time_s(1500000000)), FS_OK);
     CHECK_EQ(fs_stat(&FS_USER, "/f", &st), FS_OK);
-    CHECK_EQ(st.mtime, 1500000000);
+    CHECK_EQ(st.mtime.sec, 1500000000);
     CHECK_EQ(fs_open(&f, &FS_USER, "/f", FS_O_WRITE), FS_OK);
     size_t n;
     CHECK_EQ(fs_write(&f, "x", 1, &n), FS_OK);
-    CHECK_EQ(fs_close_at(&f, 1400000000), FS_OK);
+    CHECK_EQ(fs_close_at(&f, fs_time_s(1400000000)), FS_OK);
     CHECK_EQ(fs_stat(&FS_USER, "/f", &st), FS_OK);
-    CHECK_EQ(st.mtime, 1400000000);
+    CHECK_EQ(st.mtime.sec, 1400000000);
     // Opened to read: the time is not given (it passed no write check).
     CHECK_EQ(fs_open(&f, &FS_USER, "/f", FS_O_READ), FS_OK);
-    CHECK_EQ(fs_close_at(&f, 1300000000), FS_OK);
+    CHECK_EQ(fs_close_at(&f, fs_time_s(1300000000)), FS_OK);
     CHECK_EQ(fs_stat(&FS_USER, "/f", &st), FS_OK);
-    CHECK_EQ(st.mtime, 1400000000);
-    CHECK_EQ(fs_close_at(&f, 1300000000), FS_STALE);                // closed already
+    CHECK_EQ(st.mtime.sec, 1400000000);
+    CHECK_EQ(fs_close_at(&f, fs_time_s(1300000000)), FS_STALE);                // closed already
     // A time the card can't hold (before 1970): a plain close, the written file dated by the
     // clock.
     CHECK_EQ(fs_open(&f, &FS_USER, "/f", FS_O_WRITE), FS_OK);
     CHECK_EQ(fs_write(&f, "y", 1, &n), FS_OK);
-    CHECK_EQ(fs_close_at(&f, -1), FS_OK);
+    CHECK_EQ(fs_close_at(&f, fs_time_s(-1)), FS_OK);
     CHECK_EQ(fs_stat(&FS_USER, "/f", &st), FS_OK);
-    CHECK_EQ(st.mtime, 1700000000);
+    CHECK_EQ(st.mtime.sec, 1700000000);
 }
 
 // --- names and directories ------------------------------------------------------------------
@@ -1012,7 +1066,7 @@ TEST(close_as_sets_a_files_date_and_mode_as_it_closes_it) {
     hook_set_time(1700000000);
     fs_file_t f;
     size_t n;
-    int64_t t = 1500000000;
+    fs_time_t t = fs_time_s(1500000000);
     CHECK_EQ(fs_open(&f, &ALICE, "/a", FS_O_WRITE | FS_O_CREATE | FS_O_EXCL | FS_O_PRIVATE),
              FS_OK);
     CHECK_EQ(fs_write(&f, "abc", 3, &n), FS_OK);
@@ -1025,39 +1079,39 @@ TEST(close_as_sets_a_files_date_and_mode_as_it_closes_it) {
     CHECK_EQ(hook_calls(HOOK_FSTAT) - owners, 1);       // the open file's owner
     fs_stat_t st = stat_of("/a");
     CHECK_EQ(st.mode, 0644);
-    CHECK_EQ(st.mtime, 1500000000);
+    CHECK_EQ(st.mtime.sec, 1500000000);
     CHECK_EQ(st.uid, 1001);
     CHECK_EQ(st.size, 3);
     CHECK_EQ(fs_close_as(&f, &ALICE, &t, 0600), FS_STALE);      // closed already
     CHECK_EQ(fs_close(&f), FS_STALE);
     CHECK_EQ(stat_of("/a").mode, 0644);
     // The date alone: the mode is the one the file has. Written or not.
-    t = 1400000000;
+    t = fs_time_s(1400000000);
     CHECK_EQ(open_to_write(&f, &ALICE, "/a", false), FS_OK);
     CHECK_EQ(fs_close_as(&f, &ALICE, &t, 0644), FS_OK);
     st = stat_of("/a");
     CHECK_EQ(st.mode, 0644);
-    CHECK_EQ(st.mtime, 1400000000);
+    CHECK_EQ(st.mtime.sec, 1400000000);
     // The mode alone: a handle that wrote nothing leaves the time, one that wrote gives the
     // clock's, as fs_close() does.
     CHECK_EQ(open_to_write(&f, &ALICE, "/a", false), FS_OK);
     CHECK_EQ(fs_close_as(&f, &ALICE, NULL, 0640), FS_OK);
     st = stat_of("/a");
     CHECK_EQ(st.mode, 0640);
-    CHECK_EQ(st.mtime, 1400000000);
+    CHECK_EQ(st.mtime.sec, 1400000000);
     CHECK_EQ(open_to_write(&f, &ALICE, "/a", true), FS_OK);
     CHECK_EQ(fs_close_as(&f, &ALICE, NULL, 0600), FS_OK);
     st = stat_of("/a");
     CHECK_EQ(st.mode, 0600);
-    CHECK_EQ(st.mtime, 1700000000);
+    CHECK_EQ(st.mtime.sec, 1700000000);
     // A time the card can't hold: a plain close, as fs_close_at()'s, and the mode all the same.
     hook_set_time(1700000100);
-    t = -1;
+    t = fs_time_s(-1);
     CHECK_EQ(open_to_write(&f, &ALICE, "/a", true), FS_OK);
     CHECK_EQ(fs_close_as(&f, &ALICE, &t, 0444), FS_OK);
     st = stat_of("/a");
     CHECK_EQ(st.mode, 0444);
-    CHECK_EQ(st.mtime, 1700000100);
+    CHECK_EQ(st.mtime.sec, 1700000100);
     CHECK_EQ(fs_set_mode(&ALICE, "/a", 0600), FS_OK);
     // Set-uid and set-gid never stay, nor the sticky bit on a file.
     CHECK_EQ(open_to_write(&f, &ALICE, "/a", false), FS_OK);
@@ -1066,12 +1120,12 @@ TEST(close_as_sets_a_files_date_and_mode_as_it_closes_it) {
     // Root and the system give a mode to anybody's file; the file stays its owner's.
     const fs_cred_t *const roots[] = { &FS_ROOT, &ROOT_1000, &FS_SYSTEM };
     for (unsigned i = 0; i < 3; i++) {
-        t = 1300000000 + i;
+        t = fs_time_s(1300000000 + i);
         CHECK_EQ(open_to_write(&f, roots[i], "/a", false), FS_OK);
         CHECK_EQ(fs_close_as(&f, roots[i], &t, 0640 + i), FS_OK);
         st = stat_of("/a");
         CHECK_EQ(st.mode, 0640 + i);
-        CHECK_EQ(st.mtime, 1300000000 + i);
+        CHECK_EQ(st.mtime.sec, 1300000000 + i);
         CHECK_EQ(st.uid, 1001);
     }
     // Root's own file, as root.
@@ -1089,28 +1143,28 @@ TEST(close_as_refuses_a_mode_and_closes_the_file_as_it_was) {
     setup();
     hook_set_time(1700000000);
     fs_file_t f;
-    int64_t t = 1500000000;
+    fs_time_t t = fs_time_s(1500000000);
     CHECK_EQ(make_file(&ALICE, "/a", 0), FS_OK);
     CHECK_EQ(fs_set_mode(&ALICE, "/a", 0666), FS_OK);
-    CHECK_EQ(fs_set_times(&ALICE, "/a", 1200000000), FS_OK);
+    CHECK_EQ(fs_set_times(&ALICE, "/a", fs_time_s(1200000000)), FS_OK);
     // Somebody who may write the file but doesn't own it; a uid of 0 without root's flag owns
     // nothing, root's files neither.
     put_as(0, "/r", "x");
     CHECK_EQ(fs_set_mode(&FS_ROOT, "/r", 0666), FS_OK);
-    CHECK_EQ(fs_set_times(&FS_ROOT, "/r", 1200000000), FS_OK);
+    CHECK_EQ(fs_set_times(&FS_ROOT, "/r", fs_time_s(1200000000)), FS_OK);
     static const fs_cred_t ZERO = { .uid = 0, .gid = 0 };
     const struct {
         const fs_cred_t *who;
         const char *path;
     } others[] = { { &BOB, "/a" }, { &FS_USER, "/a" }, { &ALICE, "/r" }, { &ZERO, "/r" } };
     for (size_t i = 0; i < sizeof others / sizeof others[0]; i++) {
-        t = 1500000000 + (int64_t)i;
+        t = fs_time_s(1500000000 + (int64_t)i);
         CHECK_EQ(open_to_write(&f, others[i].who, others[i].path, false), FS_OK);
         CHECK_EQ(fs_close_as(&f, others[i].who, &t, 0777), FS_ACCES);
         CHECK_EQ(fs_close(&f), FS_STALE);                   // closed all the same
         fs_stat_t st = stat_of(others[i].path);
         CHECK_EQ(st.mode, 0666);
-        CHECK_EQ(st.mtime, t);                              // as fs_close_at() closes it
+        CHECK_EQ(st.mtime.sec, t.sec);                              // as fs_close_at() closes it
     }
     // Refused, and the close fails too: the refusal is what the call says.
     CHECK_EQ(open_to_write(&f, &BOB, "/a", true), FS_OK);
@@ -1119,26 +1173,26 @@ TEST(close_as_refuses_a_mode_and_closes_the_file_as_it_was) {
     CHECK_EQ(fs_close(&f), FS_STALE);
     CHECK_EQ(stat_of("/a").mode, 0666);
     // A mode with a bit past 07777.
-    t = 1600000000;
+    t = fs_time_s(1600000000);
     CHECK_EQ(open_to_write(&f, &ALICE, "/a", false), FS_OK);
     CHECK_EQ(fs_close_as(&f, &ALICE, &t, 010000), FS_INVAL);
     CHECK_EQ(fs_close(&f), FS_STALE);
     fs_stat_t st = stat_of("/a");
     CHECK_EQ(st.mode, 0666);
-    CHECK_EQ(st.mtime, 1600000000);
+    CHECK_EQ(st.mtime.sec, 1600000000);
     CHECK_EQ(open_to_write(&f, &FS_ROOT, "/a", false), FS_OK);
     CHECK_EQ(fs_close_as(&f, &FS_ROOT, NULL, 010644), FS_INVAL);
     CHECK_EQ(stat_of("/a").mode, 0666);
     // A handle opened only to read: no mode and no time, the owner's and root's too.
     const fs_cred_t *const readers[] = { &ALICE, &FS_ROOT };
     for (unsigned i = 0; i < 2; i++) {
-        t = 1650000000;
+        t = fs_time_s(1650000000);
         CHECK_EQ(fs_open(&f, readers[i], "/a", FS_O_READ), FS_OK);
         CHECK_EQ(fs_close_as(&f, readers[i], &t, 0600), FS_ACCES);
         CHECK_EQ(fs_close(&f), FS_STALE);
         st = stat_of("/a");
         CHECK_EQ(st.mode, 0666);
-        CHECK_EQ(st.mtime, 1600000000);
+        CHECK_EQ(st.mtime.sec, 1600000000);
     }
     // On a card that isn't adopted (permissions.md §6) root alone gives a mode, as with
     // fs_set_mode(): the owner's credential on a handle that root opened gets none there.
@@ -1158,7 +1212,7 @@ TEST(close_as_refuses_a_mode_and_closes_the_file_as_it_was) {
     }
     CHECK_EQ(fs_set_mode(&FS_ROOT, "/a", 0666), FS_OK);
     // The open file's owner can't be read: no mode, and that error.
-    t = 1700000000;
+    t = fs_time_s(1700000000);
     CHECK_EQ(fs_set_mode(&ALICE, "/a", 0600), FS_OK);
     CHECK_EQ(open_to_write(&f, &ALICE, "/a", false), FS_OK);
     hook_fail(HOOK_FSTAT, 1, FS_IO);
@@ -1295,7 +1349,7 @@ static fs_err_t change(int call, const fs_cred_t *who, const char *path) {
     case 1: return fs_remove(who, path);
     case 2: return fs_rename(who, path, other, 0);
     case 3: return fs_mkdir(who, other);
-    case 4: return fs_set_times(who, path, 1600000000);
+    case 4: return fs_set_times(who, path, fs_time_s(1600000000));
     case 5: return fs_set_mode(who, path, 0600);
     default: return fs_set_owner(who, path, 1, 1);
     }
@@ -1702,13 +1756,13 @@ TEST(access_owner_calls) {
     put_as(1001, "/f", "x");
     CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/f", 0666), FS_OK);               // everyone may write it
     CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/", 0777), FS_OK);
-    CHECK_EQ(fs_set_times(&BOB, "/f", 1600000000), FS_ACCES);
+    CHECK_EQ(fs_set_times(&BOB, "/f", fs_time_s(1600000000)), FS_ACCES);
     CHECK_EQ(fs_set_mode(&BOB, "/f", 0600), FS_ACCES);
     CHECK_EQ(fs_set_owner(&BOB, "/f", 1002, 1002), FS_ACCES);
-    CHECK_EQ(fs_set_times(&ALICE, "/f", 1600000000), FS_OK);
-    CHECK_EQ(fs_set_times(&FS_ROOT, "/f", 1600000001), FS_OK);
-    CHECK_EQ(fs_set_times(&FS_SYSTEM, "/f", 1600000002), FS_OK);
-    CHECK_EQ(fs_set_times(&CAROL, "/f", 1600000003), FS_ACCES);         // the group isn't the owner
+    CHECK_EQ(fs_set_times(&ALICE, "/f", fs_time_s(1600000000)), FS_OK);
+    CHECK_EQ(fs_set_times(&FS_ROOT, "/f", fs_time_s(1600000001)), FS_OK);
+    CHECK_EQ(fs_set_times(&FS_SYSTEM, "/f", fs_time_s(1600000002)), FS_OK);
+    CHECK_EQ(fs_set_times(&CAROL, "/f", fs_time_s(1600000003)), FS_ACCES);         // the group isn't the owner
 }
 
 // --- the open-file table --------------------------------------------------------------------
@@ -3038,6 +3092,9 @@ TEST_MAIN(
     RUN(directories_named_by_themselves);
     RUN(append_without_create);
     RUN(times);
+    RUN(times_have_nanoseconds);
+    RUN(times_compare);
+    RUN(the_clock);
     RUN(close_at);
     RUN(stat_kinds);
     RUN(mkdir_and_list);

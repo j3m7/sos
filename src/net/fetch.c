@@ -494,7 +494,7 @@ static void usage(shell_t *sh) {
 
 #if SOS_HAVE_FILES
 // What is at `path`, as `who` sees it: FS_OK and its kind, or why not. Not inlined: the
-// fs_stat_t (288 bytes) is in this frame only, not in fetch_command()'s under the job's start.
+// fs_stat_t (296 bytes) is in this frame only, not in fetch_command()'s under the job's start.
 static __attribute__((noinline)) fs_err_t kind_at(const fs_cred_t *who, const char *path,
                                                   uint8_t *kind) {
     fs_stat_t st;

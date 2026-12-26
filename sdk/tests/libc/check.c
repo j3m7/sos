@@ -190,6 +190,7 @@ static void files(void) {
     fclose(f);
     struct stat st;
     printf("%d", stat("d/one", &st));
+    printf(" %d", st.st_mtim.tv_nsec > 0 && st.st_mtim.tv_nsec < 1000000000);   // its time has a fraction
     printf(" %ld %d\n", (long)st.st_size, !!S_ISREG(st.st_mode));
     static unsigned char big[10000], back[10000];
     for (int i = 0; i < 10000; i++)

@@ -27,7 +27,7 @@ typedef struct {
     char why[80];                   // the gate's reason when it isn't a fixed text
 } lookup_t;
 
-// The fs_stat_t (288 bytes) is this frame's alone.
+// The fs_stat_t (296 bytes) is this frame's alone.
 static __attribute__((noinline)) bool is_file(void *ctx, const char *path) {
     const lookup_t *l = ctx;
     fs_stat_t st;
@@ -72,7 +72,7 @@ static bool resolve(void *ctx, const char *word, char *path, size_t size) {
 // The regular files of `dir` that a name can be looked up by and that start with `prefix`
 // (byname_card_t.list). The directory is read to its end or BYNAME_SCAN_MAX entries, and closed
 // before anything else is asked of the card: the caller opens each name it keeps. The fs_stat_t
-// (288 bytes) and the directory handle are this frame's alone.
+// (296 bytes) and the directory handle are this frame's alone.
 static __attribute__((noinline)) size_t list(void *ctx, const char *dir, const char *prefix,
                                              size_t plen, char (*names)[BYNAME_NAME_MAX + 1],
                                              size_t max, bool *more) {
@@ -162,7 +162,7 @@ static const char *gate(void *ctx, byname_kind_t kind) {
 
 // Is /home/<name> a directory of the shell's user, as `cd` with no argument asks (files_home_dir())?
 // A home left to someone else (a user removed and added again has a new uid, permissions.md §5)
-// is root's to settle, and its `bin` is not searched. The fs_stat_t (288 bytes) is this frame's alone.
+// is root's to settle, and its `bin` is not searched. The fs_stat_t (296 bytes) is this frame's alone.
 static __attribute__((noinline)) bool home_is_theirs(const fs_cred_t *who, uint16_t uid,
                                                      const char *name) {
     char home[BYNAME_PATH_MAX];

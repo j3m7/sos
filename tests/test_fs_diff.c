@@ -71,19 +71,26 @@ typedef enum { MEM, EXT4 } side_t;
 
 static ramdisk_t ext4_rd;
 static uint8_t *ext4_formatted;
-static int64_t clock_now;
+static int64_t clock_now;               // its seconds; moment() has the rest
 static bool ext4_check = true;
 
 void wdog_feed(void) {
 }
 
-static int64_t ext4_now(void) {
-    return clock_now;
+// A time with a fraction that follows from its seconds, so that the steps drawn are the same with
+// it. 100's is none a card holds.
+static fs_time_t moment(int64_t t) {
+    return (fs_time_t){ .sec = t, .nsec = t == 100 ? 1000000000u
+                                                   : (uint32_t)((uint64_t)t * 387420489u % 1000000000u) };
+}
+
+static fs_time_t ext4_now(void) {
+    return moment(clock_now);
 }
 
 static void set_clock(int64_t t) {
     clock_now = t;
-    fs_mem_set_time(t);
+    fs_mem_set_clock(moment(t));
 }
 
 static void mount_ext4(void) {
@@ -104,7 +111,7 @@ static void start(side_t side) {
         set_clock(T0);
         fs_init(&fs_mem_backend);
         // The root's date is the format's on the ext4 side: T0, when the image was made.
-        if (fs_set_times(&FS_SYSTEM, "/", T0) != FS_OK)
+        if (fs_set_times(&FS_SYSTEM, "/", moment(T0)) != FS_OK)
             exit(1);
         return;
     }
@@ -263,10 +270,10 @@ static uint32_t hash(const uint8_t *p, size_t n) {
 
 // What fs_stat() and fs_readdir() say of an entry, but the identity's value (the header).
 static void stat_words(char *out, size_t cap, const fs_stat_t *st) {
-    snprintf(out, cap, "%s %llu t%lld m%o u%u g%u%s",
+    snprintf(out, cap, "%s %llu t%lld.%09u m%o u%u g%u%s",
              st->kind == FS_KIND_FILE ? "file" : st->kind == FS_KIND_DIR ? "dir" : "other",
              (unsigned long long)st->size,
-             (long long)st->mtime, (unsigned)st->mode, (unsigned)st->uid, (unsigned)st->gid,
+             (long long)st->mtime.sec, (unsigned)st->mtime.nsec, (unsigned)st->mode, (unsigned)st->uid, (unsigned)st->gid,
              st->id.ino ? "" : " no-id");
 }
 
@@ -366,14 +373,14 @@ static void close_slot(char *out, size_t cap, unsigned s) {
     unsigned pick = below(4 * count);
     slots[s].open = false;
     if (pick < count) {
-        fs_err_t err = fs_close_at(&slots[s].f, times[pick]);
+        fs_err_t err = fs_close_at(&slots[s].f, moment(times[pick]));
         snprintf(out, cap, "close %u at %lld: %s", s, (long long)times[pick], code(err));
     } else if (pick < 2 * count) {
         unsigned c = draw_cred(), mode = modes[below(sizeof modes / sizeof *modes)];
-        const int64_t *t = below(4) ? &times[pick - count] : NULL;
+        const fs_time_t at = moment(times[pick - count]), *t = below(4) ? &at : NULL;
         fs_err_t err = fs_close_as(&slots[s].f, creds[c], t, mode);
         snprintf(out, cap, "close %u as %s, mode %o, at %lld (%d): %s", s, cred_names[c], mode,
-                 t ? (long long)*t : 0, t != NULL, code(err));
+                 t ? (long long)t->sec : 0, t != NULL, code(err));
     } else {
         snprintf(out, cap, "close %u: %s", s, code(fs_close(&slots[s].f)));
     }
@@ -533,7 +540,7 @@ static void step(char *out, size_t cap, uint32_t seed, unsigned k) {
         int64_t t = pick < sizeof times / sizeof *times ? times[pick]
                                                         : clock_now - (int64_t)below(100000);
         snprintf(out, cap, "set_times %s %lld: %s, ok %d", shown(path), (long long)t,
-                 code(fs_set_times(who, path, t)), fs_time_ok(t));
+                 code(fs_set_times(who, path, moment(t))), fs_time_ok(t));
         return;
     }
     case 17: {

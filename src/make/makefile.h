@@ -23,6 +23,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "fs/fs_types.h"
+
 #define MK_TEXT_MAX (64u * 1024)        // bytes in a Makefile
 #define MK_EXPAND_MAX (32u * 1024)      // bytes a value or a line may expand to
 #define MK_ARENA_MAX (512u * 1024)      // all that is kept of it
@@ -62,7 +64,7 @@ struct mk_file {
     bool looked, exists, is_file, changed;
     uint32_t ino, gen;
     uint64_t size;
-    int64_t mtime;
+    fs_time_t mtime;
     mk_dep_t *at;                       // the next one of deps to look at
     mk_file_t *parent;                  // whose dependency led here
 };

@@ -49,7 +49,7 @@
 
 static ramdisk_t rd;                   // after start(): the formatted image is the one kept
 static uint64_t used_bytes;            // the files' bytes, as fs_mem counts them
-static int64_t clock_now;
+static fs_time_t clock_now;
 static bool started;
 
 static unsigned calls[FS_MEM_OPS];
@@ -75,7 +75,7 @@ static struct {
 } faked[FAKED];
 static unsigned faked_n;
 
-static int64_t now(void) {
+static fs_time_t now(void) {
     return clock_now;
 }
 
@@ -288,7 +288,7 @@ static fs_err_t w_sync_all(bool reset) {
     return fs_ext4_backend.sync_all(reset);
 }
 
-static fs_err_t w_close(fs_file_store_t *f, const int64_t *mtime, unsigned mode) {
+static fs_err_t w_close(fs_file_store_t *f, const fs_time_t *mtime, unsigned mode) {
     fs_err_t err;
     watched(FS_MEM_CLOSE, f);
     bool fail = hit(FS_MEM_CLOSE, &err);
@@ -383,7 +383,7 @@ static fs_err_t w_replace(const fs_cred_t *who, const char *from, const char *to
     return hit(FS_MEM_RENAME, &err) ? err : fs_ext4_backend.replace(who, from, to);
 }
 
-static fs_err_t w_set_times(const fs_cred_t *who, const char *path, int64_t mtime) {
+static fs_err_t w_set_times(const fs_cred_t *who, const char *path, fs_time_t mtime) {
     fs_err_t err;
     return hit(FS_MEM_SET_TIMES, &err) ? err : fs_ext4_backend.set_times(who, path, mtime);
 }
@@ -745,7 +745,7 @@ void fs_mem_reset(void) {
     else if (check_image() != 0)
         damaged();
     ramdisk_put_back(&rd);
-    clock_now = 0;
+    clock_now = (fs_time_t){ 0 };
     mount_or_die();
     used_bytes = 0;
     faked_n = 0;
@@ -810,8 +810,10 @@ static fs_err_t make_dirs(const char *path) {
     return FS_OK;
 }
 
-static uint32_t clamped(int64_t t) {
-    return t < 0 ? 0 : t > 0x7FFFFFFF ? 0x7FFFFFFF : (uint32_t)t;
+static struct ext4_time clamped(fs_time_t t) {
+    return t.sec < 0            ? (struct ext4_time){ 0 }
+           : t.sec > 0x7FFFFFFF ? (struct ext4_time){ .sec = 0x7FFFFFFF }
+                                : (struct ext4_time){ .sec = (uint32_t)t.sec, .nsec = t.nsec };
 }
 
 fs_err_t fs_mem_put(const char *path, const void *data, size_t n) {
@@ -877,8 +879,12 @@ void fs_mem_card_change(bool keep_files) {
     memset(writers, 0, sizeof writers);
 }
 
-void fs_mem_set_time(int64_t t) {
+void fs_mem_set_clock(fs_time_t t) {
     clock_now = t;
+}
+
+void fs_mem_set_time(int64_t t) {
+    clock_now = fs_time_s(t);
 }
 
 unsigned fs_mem_open_files(void) {

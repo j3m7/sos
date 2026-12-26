@@ -280,7 +280,7 @@ TEST(a_listing) {
     with_rules("listings on\nheader * X-A: 1\n");
     listing_get("GET", "/~alice/plots/?x");
     card_dir(PLOTS "/more", ALICE_UID, 0700);
-    CHECK_EQ(fs_set_times(&FS_SYSTEM, PLOTS "/a.txt", 1000000000), FS_OK);
+    CHECK_EQ(fs_set_times(&FS_SYSTEM, PLOTS "/a.txt", fs_time_s(1000000000)), FS_OK);
     run();
     CHECK(starts("HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\n"
                  "Connection: close\r\nX-Content-Type-Options: nosniff\r\n"

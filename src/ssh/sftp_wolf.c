@@ -192,7 +192,7 @@ static void sftp_attrs(const fs_stat_t *st, WS_SFTP_FILEATRB *atr) {
     atr->per = kind | (st->mode & 07777);
     atr->uid = st->uid;
     atr->gid = st->gid;
-    atr->mtime = (word32)st->mtime;
+    atr->mtime = (word32)st->mtime.sec;
     atr->atime = atr->mtime;
 }
 
@@ -256,7 +256,7 @@ static int SFTP_Name_readdir(void *fs, WDIR *dir, WS_SFTPNAME *out) {
     return WS_SUCCESS;
 }
 
-// fs_stat() for the attributes. Its fs_stat_t (288 bytes) is one static, not on the stack nor a
+// fs_stat() for the attributes. Its fs_stat_t (296 bytes) is one static, not on the stack nor a
 // heap block (which could fail where the FatFs port's stat couldn't): SFTP runs on core 0, one
 // request at a time, and nothing here is reentered.
 static int sftp_stat(const char *path, WS_SFTP_FILEATRB *atr) {

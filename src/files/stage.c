@@ -61,7 +61,7 @@ bool stage_dir_for(const fs_cred_t *who, const char *target, char *out, size_t c
     return true;
 }
 
-// What is at `path`: FS_OK and its kind, or why not. The fs_stat_t (288 bytes) is this frame's
+// What is at `path`: FS_OK and its kind, or why not. The fs_stat_t (296 bytes) is this frame's
 // alone, not its callers', which go on to deeper calls (a rename, an open) after it.
 static __attribute__((noinline)) fs_err_t kind_at(const fs_cred_t *who, const char *path,
                                                   uint8_t *kind, uint16_t *mode) {
@@ -73,7 +73,7 @@ static __attribute__((noinline)) fs_err_t kind_at(const fs_cred_t *who, const ch
     return err;
 }
 
-// The fs_stat_t (288 bytes) is this frame's alone, not its callers'.
+// The fs_stat_t (296 bytes) is this frame's alone, not its callers'.
 __attribute__((noinline)) fs_err_t stage_user_dir_check(const fs_cred_t *who, const char *dir) {
     fs_stat_t st;
     fs_err_t err = fs_stat(who, dir, &st);

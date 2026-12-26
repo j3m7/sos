@@ -24,7 +24,7 @@ extern const fs_backend_t fs_ext4_backend;
 // fs_format(): the block device over the card it opened, the parameters `sd format` makes a
 // volume with (and the shape check accepts), the volume's size, and the shape check's reader.
 // `random` fills a format's UUID and directory hash seed (NULL: fixed values, for tests); `now`
-// is the clock in UTC seconds (NULL: 0); `ticks_ms` counts milliseconds, wrapping, for a
+// is the clock (NULL: 0); `ticks_ms` counts milliseconds, wrapping, for a
 // group's age; `flush` finishes what the card's driver still holds of the writes it was given
 // (an SD card's multi-block write stays open after its last block), false when that failed
 // (NULL: the device holds nothing). The device's read and write calls are wrapped so the
@@ -36,7 +36,7 @@ typedef struct {
     ext4_shape_read_fn read;
     void *read_ctx;
     void (*random)(void *buf, size_t n);
-    int64_t (*now)(void);
+    fs_time_t (*now)(void);
     uint32_t (*ticks_ms)(void);         // a running clock for a group's age; NULL: none (below)
     bool (*flush)(void);                // a sync's last step; NULL: nothing to finish
 } fs_ext4_device_t;

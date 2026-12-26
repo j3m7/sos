@@ -35,8 +35,8 @@
 //     to read, it stops at the end.
 //   - A directory's size, from fs_dir_size(), fs_stat() and a listing: two 4096-byte blocks,
 //     the root's too, while its entries fit a block.
-//   - Times: whole seconds from 1970 to 2038 (0 to 0x7FFFFFFF). A file is stamped from the clock
-//     (fs_mem_set_time()) when it is made, and at fs_sync() and at its close if a handle open to
+//   - Times: from 1970 to 2038 (0 to 0x7FFFFFFF seconds), with nanoseconds. A file is stamped from the clock
+//     (fs_mem_set_clock()) when it is made, and at fs_sync() and at its close if a handle open to
 //     write made, emptied, wrote or cut it; a directory when it is made and whenever an entry is made in it,
 //     removed from it, or renamed into or out of it (§4.4). fs_set_times() outside the range is
 //     FS_INVAL; fs_close_at() with such a time closes as fs_close() does.
@@ -97,7 +97,7 @@ typedef struct {
     int parent;                         // ROOT or an index
     uint32_t serial;                    // this entry's life: its generation, and a handle's
                                         //   check that the entry is still its own
-    int64_t mtime;
+    fs_time_t mtime;
     uint16_t mode, uid, gid;
     uint8_t *data;
     size_t size;
@@ -132,7 +132,7 @@ static node_t no_node;                  // what node_at(NONE) gives: unused, all
 static bool rm_dir_made;                // the card has its removal directory (rename_())
 static unsigned root_opens;
 static uint64_t capacity = FS_MEM_CAPACITY, used_bytes;
-static int64_t clock_now;
+static fs_time_t clock_now;
 static uint32_t serials;
 static fs_card_t card = 1;              // never reset: a new card id at every reset too
 static bool mounted = true;
@@ -201,13 +201,15 @@ static void watch(fs_mem_op_t op, const fs_file_store_t *s) {
         watcher(op, id_of(i), nodes[i].size_said ? nodes[i].size_said : nodes[i].size);
 }
 
-// A time the card holds (fs_ext4.c's time_ok()), and the clock as it stamps (its time_hook()).
-static bool time_held(int64_t t) {
-    return t >= 0 && t <= TIME_MAX;
+// A time the card holds (fs_ext4.c's time_held()), and the clock as it stamps (its time_hook()).
+static bool time_held(fs_time_t t) {
+    return t.sec >= 0 && t.sec <= TIME_MAX && t.nsec <= 999999999;
 }
 
-static int64_t clock_stamp(void) {
-    return clock_now < 0 ? 0 : clock_now > TIME_MAX ? TIME_MAX : clock_now;
+static fs_time_t clock_stamp(void) {
+    return clock_now.sec < 0          ? (fs_time_t){ 0 }
+           : clock_now.sec > TIME_MAX ? (fs_time_t){ .sec = TIME_MAX }
+                                      : clock_now;
 }
 
 // --- names and paths ------------------------------------------------------------------------
@@ -711,7 +713,7 @@ static fs_err_t m_sync(fs_file_store_t *s) {
 }
 
 // A close set to fail fails after it has let go of the file, and gives it no mode.
-static fs_err_t m_close(fs_file_store_t *s, const int64_t *mtime, unsigned mode) {
+static fs_err_t m_close(fs_file_store_t *s, const fs_time_t *mtime, unsigned mode) {
     fs_err_t result = FS_OK;
     watch(FS_MEM_CLOSE, s);
     hit(FS_MEM_CLOSE, &result);
@@ -964,7 +966,7 @@ static fs_err_t m_replace(const fs_cred_t *who, const char *from, const char *to
 }
 
 // The attribute calls take a directory named by itself too, the root among them.
-static fs_err_t m_set_times(const fs_cred_t *who, const char *path, int64_t mtime) {
+static fs_err_t m_set_times(const fs_cred_t *who, const char *path, fs_time_t mtime) {
     CALL(FS_MEM_SET_TIMES);
     walk_t w;
     fs_err_t err = walk(who, path, &w);
@@ -979,7 +981,7 @@ static fs_err_t m_set_times(const fs_cred_t *who, const char *path, int64_t mtim
 }
 
 static bool m_time_ok(int64_t mtime) {
-    return time_held(mtime);
+    return time_held(fs_time_s(mtime));
 }
 
 static fs_err_t m_set_mode(const fs_cred_t *who, const char *path, unsigned mode) {
@@ -1161,7 +1163,7 @@ void fs_mem_reset(void) {
     root_opens = 0;
     open_files = write_opens = 0;
     capacity = FS_MEM_CAPACITY;
-    clock_now = 0;
+    clock_now = (fs_time_t){ 0 };
     memset(calls, 0, sizeof calls);
     memset(fail_at, 0, sizeof fail_at);
     memset(fail_on, 0, sizeof fail_on);
@@ -1287,11 +1289,15 @@ fs_err_t fs_mem_get(const char *path, void *buf, size_t cap, size_t *n) {
 void fs_mem_card_change(bool keep_files) {
     card_moves(keep_files);
     if (!keep_files)
-        root_node.mtime = 0;            // another card, formatted some other time: the twin's 0
+        root_node.mtime = (fs_time_t){ 0 };            // another card, formatted some other time: the twin's 0
+}
+
+void fs_mem_set_clock(fs_time_t t) {
+    clock_now = t;
 }
 
 void fs_mem_set_time(int64_t t) {
-    clock_now = t;
+    clock_now = fs_time_s(t);
 }
 
 unsigned fs_mem_open_files(void) {

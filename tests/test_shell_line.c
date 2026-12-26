@@ -978,7 +978,7 @@ static const char *mk_look(const void *who, const char *path, make_stat_t *st) {
     const ffile_t *f = ff_find(path);
     *st = (make_stat_t){0};
     if (f)
-        *st = (make_stat_t){.exists = true, .is_file = true, .ino = f->id.ino, .size = f->len, .mtime = f->id.mtime};
+        *st = (make_stat_t){.exists = true, .is_file = true, .ino = f->id.ino, .size = f->len, .mtime = {f->id.mtime, f->id.mtime_nsec}};
     return NULL;
 }
 static const char *mk_load(const void *who, const char *path, size_t max, char **text, size_t *len) {
@@ -996,8 +996,8 @@ static make_rm_t mk_remove(const void *who, const char *path, const char **why) 
     *why = "no";
     return MAKE_KEPT;
 }
-static bool mk_now(int64_t *s) {
-    *s = 1000000;
+static bool mk_now(fs_time_t *t) {
+    *t = fs_time_s(1000000);
     return true;
 }
 static bool mk_stopping(void) {
@@ -9856,6 +9856,37 @@ TEST(tab_follows_the_users_rights_and_the_channels) {
     }
 }
 
+// Each part of a file's identity stops a running script when it alone changes.
+TEST(any_part_of_a_scripts_identity_stops_it) {
+    for (int part = 0; part < 9; part++) {
+        start(&io_noterm);
+        ff_reset();
+        ff_put("/x.sh", "job\nsay b\n");
+        job_steps = 5;
+        type("sh x.sh\r");
+        idle(3);
+        script_id_t *id = &ff_find("/x.sh")->id;
+        switch (part) {
+        case 1: id->card++; break;
+        case 2: id->ino++; break;
+        case 3: id->gen++; break;
+        case 4: id->size++; break;
+        case 5: id->mtime++; break;
+        case 6: id->mtime_nsec++; break;
+        case 7: id->owner++; break;
+        case 8: id->mode++; break;
+        }
+        idle(10);
+        if (part) {
+            CHECK_HAS("the script changed while running");
+            CHECK_LACKS("<say");
+        } else {
+            CHECK_LACKS("the script changed while running");
+        }
+        shell_end(&sh);
+    }
+}
+
 // Reviewer's point 2: the file is read a line at a time (no file held between lines); a file
 // saved again while it runs stops it, and a line changed at the same size and date is checked
 // again before it runs: an unchecked line never runs.
@@ -11980,6 +12011,7 @@ TEST_MAIN(
     RUN(tab_follows_the_users_rights_and_the_channels);
     RUN(the_dispatch_refuses_a_word_the_shell_has_no_right_to);
     RUN(the_dispatch_refuses_what_could_not_be_saved);
+    RUN(any_part_of_a_scripts_identity_stops_it);
     RUN(a_script_changed_while_running_stops);
     RUN(scripts_nest_four_deep_at_most);
     RUN(ctrl_c_and_kill_stop_a_script_at_its_line);
