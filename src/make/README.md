@@ -12,6 +12,9 @@ build with native programs (`SOS_FEATURE_NATIVE`), which it exists for: compilin
 - **A part of GNU make, exactly.** What is accepted does what `make -r` does on a PC, and everything else is an error
   that names the line. `tests/test_make.c` holds it to that: it runs both over the same projects, some of them random
   (`MAKE_PROJECTS=1-1500 test_make random_patterns` for more). A feature that is added goes into that comparison.
+- **Headers come from the compiler.** `-include` reads the `.d` files of `cc -MD`, one a pass, where the line stands.
+  They may hold rules without a recipe and nothing else. GNU make also tries to remake every file it includes and then
+  starts again; a rule that would do that is refused.
 - **The shell runs the recipes.** Core 1 runs one thing at a time and can't start another, so `make` is a job on core
   0, and each line is an inner line of it (`shell_sub_start()`), as in `sh`.
 - **SOS's shell takes `&&`, `;` or `<` for ordinary words**: `rm a && rm b` would remove `&&`. `mk_shell_line()`

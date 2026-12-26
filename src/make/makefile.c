@@ -42,11 +42,19 @@ struct mk {
     unsigned mark;
     char *in, *stop;                    // the text still to be read
     unsigned next_line;
+    mk_name_t *included, *included_last;    // the files of all `-include`s
+    const mk_name_t *wanted;            // ... from here on not read yet
+    const char *from;                   // the one being read
+    struct {                            // where the Makefile goes on after it
+        char *in, *stop;
+        unsigned next_line;
+    } outer;
     const mk_file_t *of;                // `$@`'s file, or NULL outside a recipe
     unsigned line;                      // where we are
     char why[MK_WHY_MAX];
     // The rule being read: recorded at the next line that isn't its recipe's.
     mk_name_t *targets, *deps;
+    mk_name_t *spare;                   // of rules that are recorded
     mk_line_t *recipe, *recipe_last;
     unsigned rule_line;
     bool rule, recipe_seen;
@@ -480,6 +488,7 @@ bool mk_apply(mk_t *mk, const mk_pattern_t *p, mk_file_t *f) {
     f->recipe = p->recipe;
     f->has_recipe = true;
     f->line = p->line;
+    f->from = NULL;
     return true;
 }
 
@@ -507,13 +516,29 @@ static bool names(mk_t *mk, char *text, mk_name_t **list) {
         if (n > MK_NAME_MAX)
             return fail(mk, "a name over %d bytes", MK_NAME_MAX);
         const char *name = plain_name(p);
-        mk_name_t *w = keep(mk, sizeof(*w));
-        if (!w || !(w->text = keep_text(mk, name, strlen(name))))
+        mk_name_t *w = mk->spare;
+        if (w)
+            mk->spare = w->next;
+        else if (!(w = keep(mk, sizeof(*w))))
+            return false;
+        // `.d` files name the same headers again and again: one text for all.
+        const mk_file_t *f = mk_find(mk, name);
+        *w = (mk_name_t){.text = f ? f->name : keep_text(mk, name, strlen(name))};
+        if (!w->text)
             return false;
         *list = w;
         list = &w->next;
         p[n] = end;
         p += n;
+    }
+}
+
+static void names_done(mk_t *mk, mk_name_t *list) {
+    while (list) {
+        mk_name_t *w = list;
+        list = w->next;
+        w->next = mk->spare;
+        mk->spare = w;
     }
 }
 
@@ -569,8 +594,10 @@ static bool record_target(mk_t *mk, const char *name) {
         f->recipe = mk->recipe;
         f->has_recipe = true;
     }
-    if (mk->recipe_seen || !f->target)
+    if (mk->recipe_seen || !f->target) {
         f->line = mk->rule_line;
+        f->from = mk->from;
+    }
     f->target = f->mentioned = true;
     if (!mk->first)
         mk->first = f;
@@ -612,6 +639,11 @@ static bool record(mk_t *mk) {
                 return false;
         }
     }
+    if (!pattern) {                             // (a pattern keeps its names)
+        names_done(mk, mk->targets);
+        names_done(mk, mk->deps);
+    }
+    mk->targets = mk->deps = NULL;
     mk->line = at;
     return true;
 }
@@ -668,6 +700,27 @@ static bool read_rule(mk_t *mk, char *line, char *colon) {
     return true;
 }
 
+static bool read_include(mk_t *mk, char *text) {
+    char *s = expanded(mk, text, strlen(text));
+    mk_name_t *list;
+    if (!s || !names(mk, s, &list))
+        return false;
+    for (const mk_name_t *w = list; w; w = w->next)
+        if (strchr(w->text, '%'))
+            return fail(mk, "%.40s: a %% in a file's name", w->text);
+    if (!list)
+        return true;
+    if (mk->included_last)
+        mk->included_last->next = list;
+    else
+        mk->included = list;
+    mk->wanted = list;
+    while (list->next)
+        list = list->next;
+    mk->included_last = list;
+    return true;
+}
+
 // A line that isn't a recipe's, its continuations joined and its comment gone.
 static bool read_statement(mk_t *mk, char *line) {
     while (blank(*line))
@@ -677,6 +730,8 @@ static bool read_statement(mk_t *mk, char *line) {
     if (!record(mk))
         return false;
     size_t word = strcspn(line, " \t(");
+    if (word == 8 && !memcmp(line, "-include", 8) && !mk->from)
+        return read_include(mk, line + word);
     if (directive(line, word))
         return fail(mk, "%.*s isn't known here", (int)word, line);
     for (char *p = line; *p; p++) {
@@ -696,6 +751,8 @@ static bool read_statement(mk_t *mk, char *line) {
         if (*p != '=' && *p != ':')
             continue;
         bool now = *p == ':';
+        if (mk->from)
+            return fail(mk, "an included file may have only rules without a recipe");
         if (!now && p > line && strchr("?+!", p[-1]))
             return fail(mk, "%c= isn't known here, only = and :=", p[-1]);
         char *value = p + (now ? 2 : 1), *end = p;
@@ -728,6 +785,45 @@ static unsigned slashes(const char *start, const char *end) {
     while (end > start && end[-1] == '\\')
         end--, n++;
     return n;
+}
+
+const char *mk_wants(const mk_t *mk) {
+    return mk->wanted && !mk->from ? mk->wanted->text : NULL;
+}
+
+const char *mk_from(const mk_t *mk) {
+    return mk->from;
+}
+
+const mk_name_t *mk_included(const mk_t *mk) {
+    return mk->included;
+}
+
+bool mk_include(mk_t *mk, char *text, size_t len) {
+    if (!text) {
+        mk->wanted = mk->wanted->next;
+        return true;
+    }
+    mk->from = mk->wanted->text;
+    mk->outer.in = mk->in;
+    mk->outer.stop = mk->stop;
+    mk->outer.next_line = mk->next_line;
+    return mk_text(mk, text, len);
+}
+
+// The end of the text: false after an error, *done if it was the Makefile's.
+static bool text_ends(mk_t *mk, bool *done) {
+    if (!record(mk))
+        return false;
+    *done = !mk->from;
+    if (mk->from) {
+        mk->in = mk->outer.in;
+        mk->stop = mk->outer.stop;
+        mk->next_line = mk->outer.next_line;
+        mk->from = NULL;
+        mk->wanted = mk->wanted->next;
+    }
+    return true;
 }
 
 bool mk_text(mk_t *mk, char *text, size_t len) {
@@ -784,6 +880,8 @@ static bool read_line(mk_t *mk) {
     mk->in = in;
     mk->next_line = next;
     if (recipe && mk->rule) {
+        if (mk->from)
+            return fail(mk, "an included file may have only rules without a recipe");
         return read_recipe(mk, line + 1);
     }
     char *hash = strchr(line, '#');
@@ -800,12 +898,12 @@ bool mk_read(mk_t *mk, bool *done) {
     *done = false;
     unsigned from = mk->work;
     for (int i = 0; i < READ_LINES && mk->work - from < MK_WORK_STEP; i++) {
-        if (mk->in == mk->stop) {
-            *done = true;
-            return record(mk);
-        }
+        if (mk->in == mk->stop)
+            return text_ends(mk, done);
         if (!read_line(mk))
             return false;
+        if (mk_wants(mk))
+            break;
     }
     return true;
 }
