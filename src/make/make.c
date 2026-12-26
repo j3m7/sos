@@ -166,7 +166,7 @@ static bool end(shell_t *sh, make_t *j, bool failed) {
 
 static bool bad_makefile(shell_t *sh, make_t *j) {
     if (mk_from(j->mk))
-        shell_eprintf(sh, "make: %s:%u: %s (if cc was stopped while it wrote it, remove it)\n", mk_from(j->mk),
+        shell_eprintf(sh, "make: %s:%u: %s\n", mk_from(j->mk),
                       mk_why_line(j->mk), mk_why(j->mk));
     else if (mk_why_line(j->mk))
         shell_eprintf(sh, "make: %s:%u: %s\n", j->file, mk_why_line(j->mk), mk_why(j->mk));

@@ -700,14 +700,24 @@ static bool read_rule(mk_t *mk, char *line, char *colon) {
     return true;
 }
 
+// What to do about a line only half a file has.
+static const char *cut_short(const mk_t *mk) {
+    return mk->from ? " (if cc was stopped while it wrote this file, remove it)" : "";
+}
+
 static bool read_include(mk_t *mk, char *text) {
     char *s = expanded(mk, text, strlen(text));
     mk_name_t *list;
     if (!s || !names(mk, s, &list))
         return false;
-    for (const mk_name_t *w = list; w; w = w->next)
+    for (const mk_name_t *w = list; w; w = w->next) {
         if (strchr(w->text, '%'))
             return fail(mk, "%.40s: a %% in a file's name", w->text);
+        mk_file_t *f = mk_file(mk, w->text);
+        if (!f)
+            return false;
+        f->mentioned = true;                    // there or not
+    }
     if (!list)
         return true;
     if (mk->included_last)
@@ -762,7 +772,7 @@ static bool read_statement(mk_t *mk, char *line) {
             end--;
         return assign(mk, line, (size_t)(end - line), value, now, false);
     }
-    return fail(mk, "neither a rule (no :) nor a variable (no =)");
+    return fail(mk, "neither a rule (no :) nor a variable (no =)%s", cut_short(mk));
 }
 
 static bool read_recipe(mk_t *mk, const char *text) {
@@ -816,6 +826,7 @@ static bool text_ends(mk_t *mk, bool *done) {
     if (!record(mk))
         return false;
     *done = !mk->from;
+    mk->line = 0;
     if (mk->from) {
         mk->in = mk->outer.in;
         mk->stop = mk->outer.stop;
@@ -851,7 +862,7 @@ static bool read_line(mk_t *mk) {
         unsigned n = slashes(in, cut);
         more = n % 2 && nl && nl + 1 < stop;
         if (n % 2 && !more)
-            return fail(mk, "a \\ at the end, and no line after it");
+            return fail(mk, "a \\ at the end, and no line after it%s", cut_short(mk));
         if (n && !more && !recipe)
             return fail(mk, "two \\ at a line's end aren't known here");
         if (!recipe && more && n > 1)

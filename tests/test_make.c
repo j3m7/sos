@@ -497,12 +497,13 @@ static void lay_included(void) {
     static const char *const OBJS[] = {"a", "b", "s/c"};
     seed = project;
     char mk[1024], path[600];
+    bool h0 = !rnd(3);                                  // the pattern names it: then it is there
     sys("mkdir '%s/s'", sh.cwd);
     put("dep", "#!/bin/sh\ncp \"${1%.o}.deps\" \"${1%.o}.d\"\n");
     sys("chmod +x '%s/dep'", sh.cwd);
     for (int i = 0; i < 5; i++) {
         snprintf(path, sizeof(path), "%sh%d.h", i > 2 ? "s/" : "", i);
-        if (rnd(12))
+        if (rnd(12) || (!i && h0))
             put_old(path, 10 * (int)(1 + rnd(12)));
     }
     for (int o = 0; o < 3; o++) {
@@ -532,30 +533,24 @@ static void lay_included(void) {
     bool first = !rnd(4);                               // the first target is an included file's then
     snprintf(mk, sizeof(mk), "OBJS = a.o b.o s/c.o\n%sprog: $(OBJS)\n\techo $@ from $^ >> log\n\ttouch $@\n"
              "%%.o: %%.c%s\n\techo $@ of $< and $^ >> log\n\t./dep $@\n\ttouch $@\n%s",
-             first ? "-include $(OBJS:.o=.d)\n" : "", rnd(3) ? "" : " h0.h",
+             first ? "-include $(OBJS:.o=.d)\n" : "", h0 ? " h0.h" : "",
              first ? "" : rnd(2) ? "-include $(OBJS:.o=.d) none.d\n" : "-include a.d ./b.d\n-include s/c.d\n");
     put("Makefile", mk);
 }
 
 TEST(random_included) {
-    unsigned compared = 0, made = 0, n = 0;
+    unsigned made = 0, n = 0;
     for (unsigned last = projects_to(80); project <= last; project++, n++) {
-        fresh("ours");
-        lay_included();
-        bool ok = make("");
-        if (strstr(said, "no rules of its own"))        // h0.h isn't there, so the pattern makes nothing: refused
-            continue;
-        compared++;
-        made += ok && lines;
         if (!same(lay_included, "")) {
             sys("cd '%s' && head -50 Makefile *.d s/*.d >&2", sh.cwd);
             fprintf(stderr, "random project %u\n", project);
             CHECK(false);
             break;
         }
+        made += there("log");
     }
-    printf("%u of %u compared, %u made something and succeeded\n", compared, n, made);
-    CHECK(compared > n / 2 && made > n / 20);
+    printf("%u of %u made something\n", made, n);
+    CHECK(made > n / 2);
 }
 
 // A change to a header compiles what includes it, and only that.
@@ -573,7 +568,18 @@ TEST(headers) {
     put_old("b.h", -1);
     CHECK(make(""));
     CHECK(!strstr(said, "touch a.o") && has("touch b.o") && has("cat a.o"));
+    // A name `-include` gives counts as named, there or not: the pattern applies, and fails, as GNU's does.
+    text = "-include gen.h\nall: a.o\n%.o: %.c gen.h\n\techo $^ >> log\n";
+    CHECK(same(lay_text, ""));
+    CHECK(has("no rule makes gen.h"));
+    fresh("ours");
+    put("Makefile", "all: a\n-include a.d\n");
+    put("a.d", "a: $(X)\n");
+    CHECK(!make(""));
+    CHECK(has("a.d:1: X isn't set\n"));
     // Stopped while it reads an included file: nothing is left behind (the leak check says so).
+    put("Makefile", "prog:\n\ttrue\n-include a.d\n");
+    put("a.d", "prog:\n");
     start("");
     for (int i = 0; i < 2; i++)
         CHECK(step(false));
@@ -616,7 +622,8 @@ TEST(refused) {
         {"-include bad1.d\nall:\n\ttouch x\n", "make: bad1.d:2: an included file may have only rules"},
         {"-include bad2.d\nall:\n\ttouch x\n", "make: bad2.d:1: an included file may have only rules"},
         {"-include none.d bad3.d\nall:\n\ttouch x\n", "make: bad3.d:1: -include isn't known"},
-        {"X = 1\n-include bad4.d\nall:\n\ttouch x\n", "make: bad4.d:2: a \\ at the end, and no line after it"},
+        {"X = 1\n-include bad4.d\nall:\n\ttouch x\n", "make: bad4.d:2: a \\ at the end, and no line after it (if cc was stopped"},
+        {"-include gen.h\nall: a.o\n%.o: %.c gen.h\n\ttouch x\n", "no rule makes gen.h, which a.o needs"},
         {"-include ok.d\nall: b.c\n\ttouch x\n%.d: %.c\n\ttrue\n", "make: ok.d: a rule that makes an included file"},
         {"-include none.d\nall: b.c\n\ttouch x\nnone.d:\n\ttrue\n", "make: none.d: a rule that makes an included file"},
         {"-include ok.d\nX += 1\n", "make: Makefile:2: += isn't known"},         // the Makefile's own lines again
