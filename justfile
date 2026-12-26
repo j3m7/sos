@@ -59,6 +59,10 @@ test-sdk tcc="build-tcc":
     sdk/tests/screen.sh {{ quote(tcc) }}
     apps/tetris/tests/test.sh {{ quote(tcc) }}
 
+# Every app's package, Tetris and cc built first: in apps/out, not signed; or signed with <key> in <directory>, to publish
+packages key="" directory="":
+    apps/packages.sh {{ if key + directory == "" { "" } else { quote(key) + " " + quote(directory) } }}
+
 # Configure and build the host tests in build-tests/ without running them
 test-build:
     #!/usr/bin/env bash

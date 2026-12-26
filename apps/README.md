@@ -26,8 +26,8 @@ pkg install web vlm                  # as a user: for them alone; as root: for e
 From here, without it: make the packages, copy them, and install them from the card.
 
 ```
-./pack.py files tui web              # out/<name>-<version>.tgz
-scp out/*.tgz <user>@<host>:
+just packages                        # all of them, in out/; it says where. Or ./pack.py files tui web, without a build
+scp out/files-1.0.0.tgz out/tui-1.0.0.tgz out/web-1.0.0.tgz <user>@<host>:
 pkg install --unsigned files-1.0.0.tgz tui-1.0.0.tgz web-1.0.0.tgz     # on the board: each unsigned one named
 ```
 
@@ -40,17 +40,34 @@ in `~/apps` and `~/bin` are no package's: the first `pkg install` needs `-f` to 
 `PKG.in` in an app's directory says what its package is: name, version, what it needs, which files. `./pack.py` makes them
 (`./pack.py --help` has the format). Its tests are `tests/pkg-packed.sh`, with SOS's host tests.
 
-**To publish:** the repository is the branch `packages`, which has only the archives and their `index`.
+`just packages` builds Tetris and `cc` first, makes all the packages, and ends with the new ones and their directory:
+
+| | |
+|---|---|
+| `just packages` | not signed, in `apps/out`, in place of the ones there: to try |
+| `just packages <key> <directory>` | signed, beside the ones there: to publish |
+
+**To publish:** the repository is the branch `packages`, which has only the archives and their `index`. These start at
+the repository's top, up to date and with everything committed.
 
 ```
 ssh-keygen -t ed25519 -C '<name>' -f ~/.ssh/sos-packages     # once: a key for this alone, with a passphrase
-git worktree add ../../sos-packages packages                 # the first time: --orphan -b packages ../../sos-packages
-./pack.py --key ~/.ssh/sos-packages --out ../../sos-packages # then commit and push there
+git worktree add --orphan -b packages ../sos-packages        # once; on another computer: git worktree add ../sos-packages packages
+
+just packages ~/.ssh/sos-packages ../sos-packages
+cd ../sos-packages
+git add . && git commit -m "Packages" && git push -u origin packages
+```
+
+On each board, once, as root, with the `.pub` file copied there; then anyone installs by name:
+
+```
+pkg key add sos-packages.pub
+pkg install web
 ```
 
 - **Only what is committed** goes in, and nothing with a path of your computer in it.
 - **Raise the version** in `PKG.in` for every change. A published archive is never changed: `pack.py` refuses.
-- **Boards trust the key** once root there has done `pkg key add sos-packages.pub`.
 - **Leave the old archives there:** a board that has just read the old index still finds them.
 
 **Airfoils:** `airfoil-seed` fills the database with UIUC's 1,600 airfoils, on the board itself: it
@@ -178,12 +195,14 @@ On the board, with the state in PSRAM: `lua -p -m 4M /apps/foil/bench/lu.lua 100
 
 ## tetris and cc: in C
 
-Built in `../sdk`, whose [README](../sdk/README.md) says how to get the compiler for this PC:
+`just packages` builds both. By hand, in `../sdk`, whose [README](../sdk/README.md) says how to get the compiler for
+this PC:
 
 ```
+tools/libc.sh ~/sos-tcc              # the C library, for both
 tools/cc.sh ~/sos-tcc --libc -O2 ../apps/tetris/rules.c ../apps/tetris/tetris.c -o out/tetris
-tools/build-self.sh ~/sos-tcc        # out/cc, the compiler; tools/card.sh then makes what its card needs
+tools/build-self.sh ~/sos-tcc        # out/cc, the compiler
+tools/card.sh ~/sos-tcc              # what its card needs, and the licences and sources both packages take
 ```
 
-`pack.py` leaves both out until they are built: in `sdk/`, `tools/libc.sh`, `tools/cc.sh` for Tetris (below) and
-`tools/build-self.sh`, then `tools/card.sh`. Tetris uses the full screen (`screen.h`), so it needs firmware with the screen calls.
+`pack.py` leaves both out until all of that is made. Tetris uses the full screen (`screen.h`), so it needs firmware with the screen calls.
