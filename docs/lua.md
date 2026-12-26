@@ -1233,7 +1233,7 @@ that fails is logged as a `daemon` warning, which the next run sends: at most on
   block of about 18 KB (the allocator's state, the request and output buffers, and 8 KB for converting
   floats), above the reserve
   below. The arena is cleared before the script starts, so a start takes longer the larger the
-  limit: about 0.2 s with the default 2 MB, 0.4 s with 4 MB, 0.8 s with 8 MB, and nothing that
+  limit: about 0.1 s for each megabyte (0.2 s with the default 2 MB, 0.4 s with 4 MB, 0.7 s with 7 MB), and nothing that
   can be noticed with `-s`. PSRAM is slower, and a script chasing pointers there slows core 0 too: `-s` is for a small
   script that has to be fast. Where the PSRAM doesn't answer, scripts run in the heap as with `-s`
   and `-p` is refused. While the `psram-march` health check runs it leaves a free piece of the default

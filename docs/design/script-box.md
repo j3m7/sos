@@ -528,9 +528,12 @@ Each is a PR of its own. No step needs a soak; the board runs are short.
   with privilege and without.
 - Steps 3 and 4 ran their cases on one board, with short scripts: no long run, no script in
   the background, no two logins running scripts in turn, no timers, `sos.http`, `sos.mail` or
-  the screen, and no app. The apps are step 5's board run.
+  the screen, and no app. Step 5's board run had these on the normal image, all but a long run: the apps
+  (files, foil, vlm, geom, the toolkit's demo, web, and mailfilter, which is `sos.mail`), a
+  script in the background, two logins in turn, timers, `sos.http` and the screen.
 - Of the prototype, only a benchmark and the fault tests ran: not the prompt (`lua` with no file), a script in
   the background, timers, `sos.http`, `sos.mail`, the screen, or any app.
 - Python's file case failed for a reason of the test's own, so its file speed is not measured.
-- An arena of 1 MB or of 8 MB was not timed; the 1 MB figure is from the rate.
+- An arena of 1 MB was not timed; its figure is from the rate. Step 5's board run timed 6 MB
+  (0.61 s) and 7 MB (0.71 s); one of 8 MB can never be had (lua-arena.md).
 - No host test and no check before a PR ran on the prototype's code.
