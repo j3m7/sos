@@ -496,7 +496,7 @@ static bool index_step(shell_t *sh, job_t *j, bool *wait) {
         return true;
     }
     answered(j);
-    unsigned line;
+    unsigned line = 0;
     const char *why = check_index(j, &line);
     if (why) {
         char at[24];

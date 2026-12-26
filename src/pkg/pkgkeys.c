@@ -223,7 +223,7 @@ static void ask_add(shell_t *sh, const char *arg) {
     const char *why = !text ? fs_strerror(err) : !a ? fs_strerror(FS_NOMEM) : take(&k, text, len, a);
     heap_release(HEAP_FILES, text);
     pkgkeys_free(&k);
-    if (why) {
+    if (why || !a) {
         heap_release(HEAP_FILES, a);
         refuse(sh, arg, why);
         return;

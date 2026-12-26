@@ -330,7 +330,10 @@ bool pkg_next_offer(const char *text, size_t len, size_t *at, unsigned *line, pk
         ++*line;
         if (!l.n && number)
             break;
-        if (l.n && (*why = read_offer_line(o, l, ++number)))
+        if (!l.n)
+            continue;
+        *why = read_offer_line(o, l, ++number);
+        if (*why)
             return false;
     }
     if (number && (!o->archive[0] || !o->size))
