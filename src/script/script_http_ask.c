@@ -73,7 +73,7 @@ bool script_http_unpack(script_http_ask_t *ask, size_t len, http_opts_t *o) {
         .headers = ask->headers,
         .body = h.body,
         .body_len = h.body_len,
-        .timeout_ms = h.timeout_ms,
+        .timeout_ms = h.timeout_ms < SCRIPT_HTTP_TIMEOUT_MAX ? h.timeout_ms : SCRIPT_HTTP_TIMEOUT_MAX,
         .max_redirects = h.max_redirects,
         .gzip = h.gzip != 0,
     };

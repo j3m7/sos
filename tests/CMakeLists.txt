@@ -3129,7 +3129,13 @@ if (TARGET lua_host)                                # sos.json.decode: what HTTP
         sos_fuzz(lua_bridge ${LUA_SERVICE_SRC})
         sos_fuzz_use(lua_bridge INCLUDE ${CMAKE_CURRENT_SOURCE_DIR}/lua_service/include
             ${CMAKE_CURRENT_SOURCE_DIR} ${SOS_ROOT}/lib/tlsf LINK lua_host wolfcrypt_host)
-        foreach (t replay_lua_bridge fuzz_lua_bridge)
+        # When a request is let go of, over the same service.
+        add_executable(test_script_requests test_script_requests.c ${LUA_SERVICE_SRC})
+        target_include_directories(test_script_requests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/lua_service/include
+            ${CMAKE_CURRENT_SOURCE_DIR} ${SOS_ROOT}/lib/tlsf ${SOS_ROOT}/src)
+        target_link_libraries(test_script_requests PRIVATE lua_host wolfcrypt_host)
+        add_test(NAME script_requests COMMAND test_script_requests)
+        foreach (t replay_lua_bridge fuzz_lua_bridge test_script_requests)
             if (TARGET ${t})
                 target_compile_definitions(${t} PRIVATE LUA_ARENA=1 SOS_HAVE_LUA=1 SOS_HAVE_FILES=1
                     SOS_HAVE_MAIL=1)

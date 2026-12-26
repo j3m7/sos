@@ -24,6 +24,17 @@ bool fake_core1_alive(void);
 
 // Ask for something: the next request number, and a request of `type` with hostile fields.
 void fake_core1_request(uint8_t type);
+// A request with the fields a script gives it, its number one more than the last; then the last number
+// again, as if it hadn't been asked.
+void fake_core1_ask(uint8_t type, const char *path, uint32_t offset, uint32_t arg, const void *data, uint32_t len);
+void fake_core1_unask(void);
+// A call on the files a script keeps open, as io, os and lfs make them: mostly on files that are there and
+// numbers that are open.
+void fake_core1_files(void);
+// No request waits, and none is written by a scribble at a barrier.
+bool fake_core1_quiet(void);
+// The runner says that the script isn't in its wait for a line (core1_not_in_line_wait()).
+extern bool fake_core1_not_waiting;
 // The same with a number that repeats, jumps or goes back.
 void fake_core1_request_number(uint32_t seq);
 // An HTTP request as script_http_pack() makes it, some bytes of it changed.
