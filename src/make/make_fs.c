@@ -5,7 +5,7 @@
 
 #include "make/make_fs.h"
 
-#include <sys/time.h>
+#include <time.h>
 
 #include "core/heaptag.h"
 #include "core/log.h"
@@ -75,9 +75,7 @@ static make_rm_t card_remove(const void *who, const char *path, const char **why
 }
 
 static bool card_now(int64_t *unix_s) {
-    struct timeval tv;
-    gettimeofday(&tv, NULL);
-    *unix_s = tv.tv_sec;
+    *unix_s = time(NULL);               // the clock files are dated with, not gettimeofday()'s
     return timesync_clock_set();
 }
 
