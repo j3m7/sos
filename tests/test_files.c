@@ -35,6 +35,7 @@
 #include "script/script_host.h"
 #include "shell/complete.h"
 #include "shell/fileform.h"
+#include "make/make.h"
 #include "shell/script.h"
 #include "shell/shell.h"
 #include "shell/words.h"
@@ -332,6 +333,13 @@ shell_t *shell_nth(unsigned i) {
 
 // ... and of running scripts' (script.c): none here.
 const char *script_cwd_nth(unsigned i, const shell_t **s) {
+    (void)i;
+    (void)s;
+    return NULL;
+}
+
+// ... nor a make's (make/make.c).
+const char *make_cwd_nth(unsigned i, const shell_t **s) {
     (void)i;
     (void)s;
     return NULL;

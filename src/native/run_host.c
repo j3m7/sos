@@ -838,6 +838,10 @@ void native_forget(shell_t *sh) {
     core1_stop();
 }
 
+bool native_stopping(void) {
+    return task && !owner;
+}
+
 bool native_stop_user(uint16_t uid) {
     if (!task || starter_uid != uid || shell_user_is_root(uid) || uid == SHELL_UID_NOBODY)
         return false;

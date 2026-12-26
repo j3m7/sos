@@ -31,6 +31,7 @@
 #include "test.h"
 #include "core/loopwake.h"
 #include "vt_model.h"
+#include "make/make.h"
 #include "script_fake_fs.h"
 #include "stub_glob_fs.h"
 
@@ -958,6 +959,59 @@ static void bn_reset(void) {
     memset(bn_ran, 0, sizeof(bn_ran));
 }
 
+// ff_fs's files, as `make` asks for them.
+static bool mk_mount(shell_t *s) {
+    (void)s;
+    return true;
+}
+static const void *mk_who(const shell_t *s) {
+    return s;
+}
+static bool mk_resolve(const char *cwd, const char *name, char *path, size_t size) {
+    snprintf(path, size, "%s%s%s", *name == '/' ? "" : cwd, *name == '/' || cwd[1] == '\0' ? "" : "/", name);
+    if (*name != '/' && cwd[1] == '\0')
+        snprintf(path, size, "/%s", name);
+    return true;
+}
+static const char *mk_look(const void *who, const char *path, make_stat_t *st) {
+    (void)who;
+    const ffile_t *f = ff_find(path);
+    *st = (make_stat_t){0};
+    if (f)
+        *st = (make_stat_t){.exists = true, .is_file = true, .ino = f->id.ino, .size = f->len, .mtime = f->id.mtime};
+    return NULL;
+}
+static const char *mk_load(const void *who, const char *path, size_t max, char **text, size_t *len) {
+    (void)who, (void)max;
+    const ffile_t *f = ff_find(path);
+    if (!f)
+        return "no such file";
+    *text = heap_alloc(HEAP_SHELL, f->len + 1);
+    memcpy(*text, f->text, f->len);
+    *len = f->len;
+    return NULL;
+}
+static make_rm_t mk_remove(const void *who, const char *path, const char **why) {
+    (void)who, (void)path;
+    *why = "no";
+    return MAKE_KEPT;
+}
+static bool mk_now(int64_t *s) {
+    *s = 1000000;
+    return true;
+}
+static bool mk_stopping(void) {
+    return false;
+}
+static void mk_note(const char *path, const char *why) {
+    (void)path, (void)why;
+}
+static uint32_t mk_card(void) {
+    return 1;
+}
+static const make_fs_t mk_fs = {mk_card, mk_mount, mk_who, mk_resolve, mk_look, mk_load, mk_remove, mk_now, mk_stopping,
+                                shell_now_us, mk_note};
+
 static int fake_held = -1;             // heldq: shell_output_held() when it ran
 static int fake_attaches;              // attach went on (shell_jobs_warn() let it)
 bool shell_execute(shell_t *sh, int argc, char **argv) {
@@ -1015,6 +1069,10 @@ bool shell_execute(shell_t *sh, int argc, char **argv) {
     if (!strcmp(argv[0], "attach")) {       // as sshd_attach(): asks first with jobs
         if (!shell_jobs_warn(sh, "attach", ", or drop the connection"))
             fake_attaches++;
+        return true;
+    }
+    if (!strcmp(argv[0], "make")) {         // the real command (src/make/make.c), on ff_fs's files
+        make_command(sh, argc, argv, &mk_fs);
         return true;
     }
     if (!strcmp(argv[0], "sh")) {           // the real command (src/shell/script.c), on ff_fs
@@ -1340,7 +1398,7 @@ static const shell_cmd_t t_readers[] = {      // commands that read a pipe (SHEL
 // The fake commands scripts run (shell_sub_check() looks them up): hidden from Tab.
 #define H(name) {name, NULL, NULL, NULL, SHELL_HIDDEN}
 static const shell_cmd_t t_script[] = {
-    H("sh"), H("say"), H("fails"), H("ask"), H("askhere"), H("asksecret"), H("job"), H("jobnow"), H("raw"),
+    H("sh"), H("make"), H("say"), H("fails"), H("ask"), H("askhere"), H("asksecret"), H("job"), H("jobnow"), H("raw"),
     H("quiet"), H("chdir"), H("pwdx"), H("needadmin"), H("needconsole"), H("probe"), H("ctl"), H("src"),
     {"jobg", NULL, NULL, NULL, SHELL_HIDDEN | SHELL_GLOB},
     H("rejoin"), {"rejoing", NULL, NULL, NULL, SHELL_HIDDEN | SHELL_GLOB},
@@ -10019,6 +10077,64 @@ TEST(a_script_output_goes_where_sh_output_goes) {
     shell_end(&sh);
 }
 
+// `make` (src/make/make.c) in the real shell: its recipes' lines are the shell's.
+TEST(make_runs_its_recipes_lines) {
+    start(&io_plain);
+    ff_reset();
+    ff_put("/Makefile", "all: one two\n\tsay all\none:\n\t@job\ntwo:\n\tsay a b | grep a\n\tchdir /docs\n\tpwdx\n"
+                        ".PHONY: all one two bad slow in\nbad:\n\t-fails\n\tfails\n\tsay no\nslow:\n\tjob\n"
+                        "in:\n\tsh y.sh\n");
+    job_steps = 2;
+    type("make\r");
+    idle(40);
+    CHECK_HAS("make\nstep 1\nstep 2\nsay a b | grep a\n<say a b>\nchdir /docs\npwdx\ncwd /\nsay all\n<say all>\nsos> ");
+    CHECK(!strcmp(sh.cwd, "/"));
+    clear_out();
+    type("make bad\r");
+    idle(20);
+    CHECK_HAS("bad: failed, ignored\n");
+    CHECK_HAS("bad: failed; stopped\n");
+    CHECK_LACKS("<say no>");
+    // Its output, and its recipes', into a file; not what it has to say.
+    clear_out();
+    tee_card[0] = '\0';
+    type("make bad > out.txt\r");
+    idle(20);
+    CHECK(!strcmp(tee_card, "fails\nfails\n"));
+    CHECK_HAS("bad: failed; stopped\n");
+    // From a script; and a recipe's script that comes back to make.
+    clear_out();
+    ff_put("/x.sh", "make one\nmake in\nsay no\n");
+    ff_put("/y.sh", "make one\n");
+    type("sh x.sh\r");
+    idle(40);
+    CHECK_HAS("step 1\nstep 2\nsh y.sh\nmake: a recipe can't run make\n");
+    CHECK_HAS("sh: x.sh:2: make failed; stopped\n");
+    CHECK_LACKS("<say no>");
+    // Ctrl-C ends the line, then make.
+    clear_out();
+    job_steps = 1000;
+    type("make slow\r");
+    idle(10);
+    type("\x03");
+    idle(3);
+    CHECK_HAS("slow: stopped (Ctrl-C)\n");
+    const shell_t *owner;
+    CHECK(make_cwd_nth(0, &owner) == NULL);
+    CHECK(!shell_busy(&sh));
+    // In the background, while the prompt goes on.
+    clear_out();
+    job_steps = 4;
+    type("make one &\r");
+    idle(2);
+    CHECK(make_cwd_nth(0, &owner) && owner == &sh);
+    type("say here\r");
+    CHECK_HAS("<say here>");
+    idle(40);
+    CHECK(make_cwd_nth(0, &owner) == NULL);
+    shell_end(&sh);
+}
+
 // A script has its own working directory, the caller's to start with: its `cd` stays its own.
 TEST(a_script_has_its_own_working_directory) {
     start(&io_plain);
@@ -11901,6 +12017,7 @@ TEST_MAIN(
     RUN(ctrl_c_and_kill_stop_a_script_at_its_line);
     RUN(a_question_or_the_screen_stops_a_script);
     RUN(a_script_output_goes_where_sh_output_goes);
+    RUN(make_runs_its_recipes_lines);
     RUN(a_script_has_its_own_working_directory);
     RUN(a_message_during_a_script_line_is_the_terminal_s);
     RUN(a_failed_line_does_not_fail_the_next_job);
