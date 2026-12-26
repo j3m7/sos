@@ -64,7 +64,10 @@ sort -k2 ../self/want | join -1 2 -2 1 - ../self/names | awk '{print $2 "  " $3}
 nice make -r -s -j "${JOBS:-8}" CC="$tcc/armv8m-tcc" > ../self/make.log 2>&1 || { tail -5 ../self/make.log; exit 1; }
 sha256sum --quiet -c ../self/want.make
 [ "$(find self -name '*.o' | wc -l)" = "$(grep -c '\.o$' ../self/want.make)" ] || { echo "the Makefile's files aren't all"; exit 1; }
-make -r -s clean CC=
+find self -name '*.o' -delete
+rm new/tcc
+# A command SOS's shell wouldn't take: 256 bytes, 32 words.
+make -r -n | awk 'length > 255 || NF > 32 {print "too long for the board: " $0; bad = 1} END {exit bad}'
 printf '%s\n' Makefile compile.opts link.opts >> ../self/need
 echo "$(wc -l < ../self/want.make) files the same with the Makefile"
 echo "$(wc -l < ../self/want) files the same from the $(wc -l < ../self/need) files for the board"

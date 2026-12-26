@@ -7,8 +7,10 @@
 # PC's compiler get the same files from it: make -r CC=<compiler's directory>/armv8m-tcc
 #
 # `native -m 7600K`: the largest files need 7 MB, and 8 aren't free in one piece. The options are in files because a
-# line of SOS's shell has 256 bytes. Headers aren't named here: after a change to one, make -B.
+# line of SOS's shell has 256 bytes. Headers aren't named here, nor the
+# compiler: after a change to one of those, make -B.
 CC = native -m 7600K ./tcc
+FP = lib/tcc/fp/libtcc1-fp-vfpv4-sp-armv8m.a
 
 OBJS = \
   self/source/driver/tcc.o \
@@ -89,14 +91,9 @@ OBJS = \
   self/source/unity/arm_thumb_gen.o \
   self/source/unity/arm_thumb_s1.o
 
-new/tcc: $(OBJS) link.opts
+new/tcc: $(OBJS) link.opts lib/tcc/sos.o lib/tcc/libc.a lib/tcc/libtcc1.a $(FP)
 	$(CC) @link.opts -o $@
 
-# Without its library the compiler makes other code, and says nothing.
+# Without its own library the compiler makes other code, and says nothing.
 %.o: %.c compile.opts lib/tcc/libtcc1.a
 	$(CC) @compile.opts -c $< -o $@
-
-.PHONY: clean
-clean:
-	-rm $(OBJS)
-	-rm new/tcc
