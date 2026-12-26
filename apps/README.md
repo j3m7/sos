@@ -28,7 +28,7 @@ From here, without it: make the packages, copy them, and install them from the c
 ```
 ./pack.py files tui web              # out/<name>-<version>.tgz
 scp out/*.tgz <user>@<host>:
-pkg install --unsigned web-1.0.0.tgz        # on the board; what it needs is found beside it
+pkg install --unsigned files-1.0.0.tgz tui-1.0.0.tgz web-1.0.0.tgz     # on the board: each unsigned one named
 ```
 
 Their programs are `geom`, `foil`, `foil-polars`, `vlm`, `airfoil-list`, `airfoil-import`, `airfoil-seed`, `mailfilter`,

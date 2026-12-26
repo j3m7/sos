@@ -383,7 +383,7 @@ pkg remove web
 - **Root's packages are everybody's** (`/var/apps`, `/var/bin`, pages in `/var/man`); a user's are their own
   (`~/apps`, `~/bin`). Only root changes the system's.
 - **Nobody is trusted at first.** Root adds the public key of whoever signs, once: `pkg key add <file>`.
-  `--unsigned` takes an archive on the card without one, never a download.
+  `--unsigned` takes an archive named on the line without one, never what it needs or a download.
 - **Checked first, then installed.** Every reason against it is said, and nothing has changed. After a power
   cut in the last step, the next `pkg install`, `update` or `remove` finishes it.
 - Making a package: [apps/README.md](../apps/README.md#packages). Design: [packages.md](design/packages.md).
