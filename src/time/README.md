@@ -43,6 +43,8 @@ versions: wolfSSH's SFTP server calls them, and the library's own pulled in its 
 - **When it syncs:**
   - automatically while the RTC had no valid time, retrying after 30 s, then doubling up to
     30 minutes;
+  - once more right after a sync that set the clock with certificate dates unchecked (`WHY_DATES`,
+    not retried): only a strict sync moves the floor;
   - on `timectl sync`;
   - every N hours with `timectl auto` (off by default): N hours after the last accepted sync, or
     after boot if there was none. A boot with a valid RTC time doesn't sync, unless that time

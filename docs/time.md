@@ -17,11 +17,12 @@ console with `timectl server <name>`; the default is the build-time `SOS_NTS_SER
 Let's Encrypt, which most other NTS servers use) or approved from the SD card (see
 [Trusted root certificates](tls.md#trusted-root-certificates)).
 
-SOS syncs in four cases:
+SOS syncs in five cases:
 
 - **The RTC has no valid time:** no chip, a first power-up, or a coin cell that ran out while
   the board was unpowered. A failed sync is retried after 30 s, then with doubling delays up to
   30 minutes, until one works.
+- **Once more after that**, with certificate dates checked (below).
 - **The RTC's time disagrees with the floor at boot** (see [Trusting the clock](#trusting-the-clock)):
   retried the same way until one works.
 - **`timectl sync`**, typed in any shell, SSH included.
@@ -43,8 +44,9 @@ After a power cut there is none, and files are dated 1970.
 While the clock isn't set, certificate dates can't be checked, so that first key exchange
 accepts certificates whatever their dates (signatures and the host name are still checked) and
 logs `certificate dates not checked (clock not set)`. The keys from that exchange serve only the
-sync that sets the clock: they're then dropped, and the next sync makes a new exchange with dates
-checked. Once the clock is set, dates are checked as usual, but for one retry while it isn't
+sync that sets the clock: they're then dropped. A second sync follows at once, with a new exchange
+and dates checked, because only such a sync moves the *floor* (see
+[Trusting the clock](#trusting-the-clock)). It is tried once; if it fails the clock stays set. Once the clock is set, dates are checked as usual, but for one retry while it isn't
 verified (see [Trusting the clock](#trusting-the-clock)).
 
 That exception is NTS's alone. Everything else that uses TLS (`fetch`, `http`, Lua's

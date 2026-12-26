@@ -35,7 +35,8 @@ DESCRIPTION
 
     'timectl sync' syncs the clock and the RTC from NTS now. The board also
     syncs by itself when the RTC has no valid time or disagrees with the floor
-    at boot (see below; retrying with doubling delays), and periodically if
+    at boot (see below; retrying with doubling delays), once more after a sync
+    that set a clock with no time, and periodically if
     'timectl auto <hours>' (1 to 720; default off) is set: one interval after
     the last successful sync, or after boot if there has been none. A
     correction of more than 5 minutes is logged as a warning. 'timectl sync
