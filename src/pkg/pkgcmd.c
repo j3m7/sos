@@ -378,8 +378,12 @@ static bool scan(shell_t *sh, job_t *j) {
         return give_up(sh, j, "out of memory", NULL);
     size_t len;
     const char *why;
-    char *text = pkgarea_pkg(&j->area, name, &len, &t->pkg, &why);
-    bool done = false, keep = false;
+    bool done = false, keep = false, may_pass;
+    char *text = pkgarea_pkg(&j->area, name, &len, &t->pkg, &why, &may_pass);
+    if (may_pass && changes(j)) {               // what it needs isn't known: nothing is changed
+        heap_release(HEAP_FILES, t);
+        return give_up(sh, j, name, why);
+    }
     if (!text) {
         // An app put there by hand has no PKG, and is none of pkg's business; a damaged one is said.
         if (why)
@@ -689,7 +693,16 @@ static bool needs_it(const pkg_t *p, const char *name) {
     return false;
 }
 
-// Every PKG is read: what only the index said was needed is left out.
+// Whether `p` needs `name` and what is installed won't do.
+static bool wants(const job_t *j, const pkg_t *p, const char *name) {
+    const pkg_t *have = installed(j, name);
+    for (unsigned i = 0; i < p->needs_n; i++)
+        if (!strcmp(p->needs[i].name, name) && (!have || pkg_version_cmp(&have->version, &p->needs[i].least) < 0))
+            return true;
+    return false;
+}
+
+// Every PKG is read: what only the index said was needed, or needed newer, is left out.
 static void leave_out(shell_t *sh, job_t *j) {
     for (unsigned i = 0; i < j->coming_n; i++)
         j->coming[i]->needed = j->coming[i]->named;
@@ -697,7 +710,7 @@ static void leave_out(shell_t *sh, job_t *j) {
         more = false;
         for (unsigned i = 0; i < j->coming_n; i++)
             for (unsigned k = 0; j->coming[i]->needed && k < j->coming_n; k++)
-                if (!j->coming[k]->needed && needs_it(&j->coming[i]->pkg, j->coming[k]->pkg.name))
+                if (!j->coming[k]->needed && wants(j, &j->coming[i]->pkg, j->coming[k]->pkg.name))
                     j->coming[k]->needed = more = true;
     }
     unsigned n = 0;
@@ -1017,9 +1030,10 @@ static void drop_text(job_t *j) {
 static bool load_text(shell_t *sh, job_t *j, const char *name) {
     pkg_t *p = heap_alloc_in(HEAP_FILES, HEAP_BULK, sizeof(*p));
     const char *why = "out of memory";
+    bool may_pass;
     drop_text(j);
     if (p)
-        j->out_text = pkgarea_pkg(&j->area, name, &j->out_len, p, &why);
+        j->out_text = pkgarea_pkg(&j->area, name, &j->out_len, p, &why, &may_pass);
     heap_release(HEAP_FILES, p);
     if (!j->out_text)
         FAULT(name, ": ", why ? why : "not installed any more");

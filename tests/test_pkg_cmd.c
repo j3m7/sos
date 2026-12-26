@@ -1038,6 +1038,35 @@ TEST(what_is_in_use_is_not_removed) {
     fs_mem_fail(FS_MEM_RENAME, 0, FS_OK);
     CHECK(foil_is_there());
     clean("/var");
+    // A directory where its launcher was: somebody's own. It stays, and stops nothing.
+    CHECK_EQ(fs_remove(&FS_SYSTEM, "/var/bin/foilold"), FS_OK);
+    fs_mem_put("/var/bin/foilold/x", "mine", 4);
+    run("pkg remove foil");
+    CHECK_EQ(failed_calls, 0);
+    CHECK(!there("/var/apps/foil") && !there("/var/bin/foil") && !there("/var/man/foil.txt"));
+    CHECK(holds("/var/bin/foilold/x", "mine"));
+    clean("/var");
+}
+
+// What an installed package needs isn't forgotten because its PKG couldn't be read just now.
+TEST(a_need_that_cannot_be_read) {
+    unsigned refused = 0;
+    for (unsigned op = FS_MEM_OPEN; op <= FS_MEM_READ; op++)
+        for (unsigned nth = 1; nth < 12; nth++) {
+            setup();
+            pack_to("/p/tui-1.tgz", "tui", "1", "", tui, &key_mine);
+            pack_to("/p/geom-1.0.tgz", "geom", "1.0", "needs: tui\n", geom, &key_mine);
+            run("pkg install /p/geom-1.0.tgz");
+            CHECK_EQ(failed_calls, 0);
+            fs_mem_fail((fs_mem_op_t)op, nth, FS_IO);
+            run("pkg remove tui");
+            fs_mem_fail((fs_mem_op_t)op, 0, FS_OK);
+            CHECK(failed_calls > 0);
+            refused += strstr(out, "geom needs tui") == NULL;
+            CHECK(there("/var/apps/tui/tui.lua"));
+            clean("/var");
+        }
+    CHECK(refused > 1);
 }
 
 TEST(a_card_that_changes_or_is_full) {
@@ -1177,6 +1206,22 @@ TEST(an_index_that_adds_a_need) {
     CHECK_EQ(failed_calls, 0);
     HAS("extra: not needed after all, left out");
     CHECK(there("/var/apps/tui/tui.lua") && !there("/var/apps/extra") && !there("/var/bin/extra"));
+    clean("/var");
+    // Nor a newer one than the package needs.
+    serve_nothing();
+    index_text[0] = '\0';
+    pack("geom", "1.0", "needs: tui\n", geom, &key_mine);
+    serve("geom-1.0.tgz", tgz, tgz_len);
+    snprintf(index_text, sizeof(index_text),
+             "name: geom\nversion: 1.0\nneeds: tui >= 2\narchive: geom-1.0.tgz\nsize: %u\n", (unsigned)tgz_len);
+    offer("tui", "2.0", "", tui, &key_mine);
+    serve_index();
+    run("pkg install geom");
+    CHECK_EQ(failed_calls, 0);
+    HAS("tui: not needed after all, left out");
+    CHECK(there("/var/apps/geom/geom.lua"));
+    run("pkg info tui");
+    HAS("version:  1.0.0");
     clean("/var");
 }
 
@@ -1382,7 +1427,7 @@ TEST_MAIN(RUN(root_installs_for_everyone); RUN(a_user_installs_at_home); RUN(an_
           RUN(names_that_are_taken); RUN(what_is_typed); RUN(stopped_anywhere_it_is_finished_or_undone);
           RUN(thrown_away_and_stopped); RUN(thrown_away_by_the_next_run); RUN(a_removal_stopped_anywhere); RUN(a_removal_of_two_stopped);
           RUN(an_update_with_an_io_error); RUN(an_update_short_of_memory);
-          RUN(an_update_with_no_room); RUN(a_removal_with_an_error); RUN(what_is_in_use_is_not_removed); RUN(what_is_in_use_stays); RUN(a_card_that_changes_or_is_full);
+          RUN(an_update_with_no_room); RUN(a_removal_with_an_error); RUN(what_is_in_use_is_not_removed); RUN(a_need_that_cannot_be_read); RUN(what_is_in_use_stays); RUN(a_card_that_changes_or_is_full);
           RUN(downloads); RUN(a_repository_that_lies); RUN(an_index_that_adds_a_need); RUN(indexes_refused); RUN(another_repository);
           RUN(a_download_stopped); RUN(keys); RUN(the_apps_as_packed);
           serve_nothing();)

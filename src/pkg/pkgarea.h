@@ -47,9 +47,13 @@ static inline bool pkg_path_outside(const char *path) {     // a launcher or a p
 // FS_INVAL if it is longer than `most`.
 char *pkgarea_read(const fs_cred_t *who, const char *path, size_t most, size_t *len, fs_err_t *err);
 
+// Whether pkgarea_read()'s `err` says that there is no PKG to be had there, now or later. Any other may pass, and
+// what the PKG would have said must not be skipped for it.
+bool pkgarea_none(fs_err_t err);
+
 // The PKG of the package `name` installed here, read and checked. NULL with *why set, to NULL
-// if there is none.
-char *pkgarea_pkg(const pkgarea_t *a, const char *name, size_t *len, pkg_t *p, const char **why);
+// if there is none; *may_pass: it may be read another time.
+char *pkgarea_pkg(const pkgarea_t *a, const char *name, size_t *len, pkg_t *p, const char **why, bool *may_pass);
 
 typedef enum { PKGPUT_MORE, PKGPUT_DONE, PKGPUT_FAILED } pkgput_result_t;
 

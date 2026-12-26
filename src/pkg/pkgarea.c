@@ -59,12 +59,18 @@ char *pkgarea_read(const fs_cred_t *who, const char *path, size_t most, size_t *
     return text;
 }
 
-char *pkgarea_pkg(const pkgarea_t *a, const char *name, size_t *len, pkg_t *p, const char **why) {
+// Beside a missing one: too long, no file, or not to be read, as somebody put it there by hand.
+bool pkgarea_none(fs_err_t err) {
+    return missing(err) || err == FS_NOTDIR || err == FS_ISDIR || err == FS_INVAL || err == FS_ACCES;
+}
+
+char *pkgarea_pkg(const pkgarea_t *a, const char *name, size_t *len, pkg_t *p, const char **why, bool *may_pass) {
     char rest[PKG_NAME_MAX + 6], path[PKGAREA_PATH];
     fs_err_t err;
     unsigned line;
     snprintf(rest, sizeof(rest), "%s/PKG", name);
     char *text = pkgarea_read(a->who, pkgarea_path(a, path, "apps/", rest), PKG_TEXT_MAX, len, &err);
+    *may_pass = !text && !pkgarea_none(err);
     if (!text) {
         *why = missing(err) ? NULL : fs_strerror(err);
         return NULL;
@@ -232,8 +238,7 @@ static pkgput_result_t undo(pkgput_t *p) {
     return PKGPUT_MORE;
 }
 
-// The PKG at apps/<rest> into *text, if there is one that can be used. An error is one that may pass: what
-// the PKG would have said must not be skipped for it.
+// The PKG at apps/<rest> into *text, if there is one that can be used. An error is one that may pass.
 static fs_err_t read_pkg(pkgput_t *p, const char *rest, char **text, size_t *len, pkg_t *pkg) {
     fs_err_t err;
     unsigned line;
@@ -242,8 +247,7 @@ static fs_err_t read_pkg(pkgput_t *p, const char *rest, char **text, size_t *len
         heap_release(HEAP_FILES, *text);
         *text = NULL;
     }
-    // Too long, or no file at all: what somebody put there by hand and -f replaced.
-    return missing(err) || err == FS_NOTDIR || err == FS_ISDIR || err == FS_INVAL ? FS_OK : err;
+    return pkgarea_none(err) ? FS_OK : err;
 }
 
 // What was replaced or removed, and what is there now. With no old version there is nothing to take away.
@@ -286,7 +290,8 @@ static pkgput_result_t stale(pkgput_t *p) {
         (p->after && lists(p->after, p->after_len, f.path)))
         return PKGPUT_MORE;
     fs_err_t err = fs_remove(p->area->who, pkgarea_path(p->area, p->at, f.path, ""));
-    return err == FS_OK || missing(err) ? PKGPUT_MORE : failed(p, err);
+    // A directory somebody put in its place isn't the package's, and would stop every run after this one.
+    return err == FS_OK || missing(err) || err == FS_NOTEMPTY || err == FS_ISDIR ? PKGPUT_MORE : failed(p, err);
 }
 
 // The next file of .ready/man or .ready/bin over its namesake.
