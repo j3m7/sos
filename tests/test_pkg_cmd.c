@@ -1,0 +1,1125 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Julio Martinez
+//
+// The `pkg` command (src/pkg/pkgcmd.c, pkgarea.c, pkgkeys.c) over the file layer's backend in memory, and over ext4
+// as its twin, with a scripted HTTP client. The archives are made and signed here (tests/test_pkg.c holds the
+// signatures to OpenSSH's own). docs/design/packages.md §4 to §7.
+
+#include <zlib.h>
+
+#include <wolfssl/wolfcrypt/settings.h>
+#include <wolfssl/wolfcrypt/coding.h>
+#include <wolfssl/wolfcrypt/ed25519.h>
+#include <wolfssl/wolfcrypt/hash.h>
+#include <wolfssl/wolfcrypt/sha256.h>
+#include <wolfssl/wolfcrypt/sha512.h>
+
+#include "pkg/pkgcmd.h"
+#include "ssh/sshd.h"
+#define HOST_COMMANDS pkg_commands
+#include "core/cardpaths.h"
+#include "files/gz.h"
+#include "net/http.h"
+#include "test.h"
+#include "unzip_host.h"
+
+#define REPOSITORY "https://raw.githubusercontent.com/j3m7/sos/packages/"
+
+// --- the rest of the shell ------------------------------------------------------------------------
+
+bool shell_is_builtin(const char *name) {
+    return !strcmp(name, "ls");
+}
+
+void shell_refuse_root(shell_t *s, const char *what) {
+    shell_eprintf(s, "%s: needs root\n", what);
+    shell_job_failed(s);
+}
+
+static char logged[1024];
+void shell_log_change(const shell_t *s, const char *fmt, ...) {
+    (void)s;
+    size_t n = strlen(logged);
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(logged + n, sizeof(logged) - n, fmt, ap);
+    va_end(ap);
+}
+
+static unsigned net_waits;          // steps that ended to wait for the network
+void shell_job_wait_event(shell_t *s, uint32_t classes, uint64_t until_us) {
+    (void)s, (void)classes, (void)until_us;
+    net_waits++;
+}
+
+static shell_answer_fn ask_fn;
+static void *ask_arg;
+void shell_ask(shell_t *s, const char *prompt, bool secret, shell_answer_fn fn, void *arg) {
+    (void)s, (void)prompt, (void)secret;
+    ask_fn = fn;
+    ask_arg = arg;
+}
+
+static void answer(const char *text) {
+    char line[16];
+    snprintf(line, sizeof(line), "%s", text ? text : "");
+    shell_answer_fn fn = ask_fn;
+    ask_fn = NULL;
+    CHECK(fn != NULL);
+    if (fn)
+        fn(&sh, text ? line : NULL, ask_arg);
+}
+
+void sshd_fingerprint(const uint8_t *blob, uint32_t len, char *o, size_t cap) {
+    uint8_t digest[WC_SHA256_DIGEST_SIZE], b64[64];
+    word32 n = sizeof(b64);
+    CHECK_EQ(wc_Sha256Hash(blob, len, digest), 0);
+    CHECK_EQ(Base64_Encode_NoNl(digest, sizeof(digest), b64, &n), 0);
+    snprintf(o, cap, "SHA256:%.43s", (const char *)b64);
+}
+
+// --- a scripted HTTP client ------------------------------------------------------------------------
+
+typedef struct {
+    char name[80];                  // behind the repository's URL
+    uint8_t *data;
+    size_t len;
+} served_t;
+static served_t served[32];
+static unsigned served_n, requests;
+static const char *repository = REPOSITORY;
+
+struct http_req {
+    const served_t *what;
+    size_t pos;
+    bool waited;
+};
+static struct http_req request;
+static bool request_open;
+
+http_req_t *http_start(const http_opts_t *o, const char **err) {
+    (void)err;
+    CHECK(!request_open);
+    CHECK_EQ(o->max_redirects, 0);
+    CHECK(!o->allow_plain);
+    requests++;
+    request = (struct http_req){0};
+    request_open = true;
+    size_t n = strlen(repository);
+    CHECK(!strncmp(o->url, repository, n));
+    for (unsigned i = 0; i < served_n; i++)
+        if (!strcmp(served[i].name, o->url + n))
+            request.what = &served[i];
+    return &request;
+}
+
+http_state_t http_poll(http_req_t *r) {
+    if (!r->waited) {
+        r->waited = true;
+        return HTTP_CONNECTING;
+    }
+    return r->what && r->pos == r->what->len ? HTTP_DONE : HTTP_BODY;
+}
+
+int http_read(http_req_t *r, void *buf, size_t len) {
+    size_t n = r->what->len - r->pos < len ? r->what->len - r->pos : len;
+    if (!n)
+        return -1;
+    memcpy(buf, r->what->data + r->pos, n);
+    r->pos += n;
+    return (int)n;
+}
+
+const http_resp_t *http_response(const http_req_t *r) {
+    static http_resp_t resp;
+    resp.status = r->what ? 200 : 404;
+    return &resp;
+}
+
+const char *http_error(const http_req_t *r) {
+    (void)r;
+    return "failed";
+}
+
+void http_close(http_req_t *r) {
+    (void)r;
+    request_open = false;
+}
+
+static void serve(const char *name, const void *data, size_t len) {
+    served_t *s = &served[served_n++];
+    snprintf(s->name, sizeof(s->name), "%s", name);
+    s->data = malloc(len + 1);
+    memcpy(s->data, data, len);
+    s->len = len;
+}
+
+static void unserve_last(void) {
+    free(served[--served_n].data);
+}
+
+static void serve_nothing(void) {
+    while (served_n)
+        unserve_last();
+    requests = 0;
+}
+
+// --- keys and signatures ---------------------------------------------------------------------------
+
+static ed25519_key key_mine, key_other;
+static char pub_mine[128], pub_other[128];
+
+static size_t put_str(uint8_t *to, const void *data, size_t n) {
+    to[0] = to[1] = to[2] = 0;
+    to[3] = (uint8_t)n;
+    memcpy(to + 4, data, n);
+    return n + 4;
+}
+
+static size_t key_blob(ed25519_key *k, uint8_t *to) {
+    uint8_t pub[32];
+    word32 n = sizeof(pub);
+    CHECK_EQ(wc_ed25519_export_public(k, pub, &n), 0);
+    size_t at = put_str(to, "ssh-ed25519", 11);
+    return at + put_str(to + at, pub, 32);
+}
+
+static void make_key(ed25519_key *k, uint8_t seed, char *pub_line, const char *name) {
+    uint8_t secret[32], pub[32], blob[64], b64[96];
+    memset(secret, seed, sizeof(secret));
+    CHECK_EQ(wc_ed25519_init(k), 0);
+    CHECK_EQ(wc_ed25519_import_private_only(secret, 32, k), 0);
+    CHECK_EQ(wc_ed25519_make_public(k, pub, 32), 0);
+    CHECK_EQ(wc_ed25519_import_private_key(secret, 32, pub, 32, k), 0);
+    word32 n = sizeof(b64);
+    CHECK_EQ(Base64_Encode_NoNl(blob, (word32)key_blob(k, blob), b64, &n), 0);
+    snprintf(pub_line, 128, "ssh-ed25519 %.*s%s%s\n", (int)n, (const char *)b64, name[0] ? " " : "", name);
+}
+
+static void sign(ed25519_key *k, const char *text, char *sig, size_t cap) {
+    uint8_t digest[64], msg[160], raw[64], blob[256], inner[96], b64[400];
+    CHECK_EQ(wc_Sha512Hash((const byte *)text, (word32)strlen(text), digest), 0);
+    memcpy(msg, "SSHSIG", 6);
+    size_t n = 6;
+    n += put_str(msg + n, "sos-package", 11);
+    n += put_str(msg + n, "", 0);
+    n += put_str(msg + n, "sha512", 6);
+    n += put_str(msg + n, digest, sizeof(digest));
+    word32 raw_len = sizeof(raw);
+    CHECK_EQ(wc_ed25519_sign_msg(msg, (word32)n, raw, &raw_len, k), 0);
+    memcpy(blob, "SSHSIG\0\0\0\1", 10);
+    n = 10;
+    size_t kn = key_blob(k, inner);
+    n += put_str(blob + n, inner, kn);
+    n += put_str(blob + n, "sos-package", 11);
+    n += put_str(blob + n, "", 0);
+    n += put_str(blob + n, "sha512", 6);
+    size_t sn = put_str(inner, "ssh-ed25519", 11);
+    sn += put_str(inner + sn, raw, 64);
+    n += put_str(blob + n, inner, sn);
+    word32 len = sizeof(b64);
+    CHECK_EQ(Base64_Encode_NoNl(blob, (word32)n, b64, &len), 0);
+    snprintf(sig, cap, "-----BEGIN SSH SIGNATURE-----\n%.*s\n-----END SSH SIGNATURE-----\n", (int)len,
+             (const char *)b64);
+}
+
+// --- making packages -------------------------------------------------------------------------------
+
+typedef struct {
+    const char *path, *data;
+} entry_t;
+
+static uint8_t tar[1 << 17];
+static size_t tar_len;
+static uint8_t tgz[1 << 17];
+static size_t tgz_len;
+
+static void tar_add_kind(const char *path, const char *data, char type) {
+    size_t n = data ? strlen(data) : 0;
+    uint8_t *h = tar + tar_len;
+    memset(h, 0, 512);
+    snprintf((char *)h, 100, "%s", path);
+    snprintf((char *)h + 100, 8, "%07o", 0600);         // not the mode it gets
+    snprintf((char *)h + 124, 12, "%011o", (unsigned)n);
+    snprintf((char *)h + 136, 12, "%011o", 1700000000u);
+    h[156] = (uint8_t)type;
+    memcpy(h + 257, "ustar\00000", 8);
+    memset(h + 148, ' ', 8);
+    unsigned sum = 0;
+    for (unsigned i = 0; i < 512; i++)
+        sum += h[i];
+    snprintf((char *)h + 148, 8, "%06o", sum);
+    tar_len += 512;
+    memset(tar + tar_len, 0, (n + 511) / 512 * 512);
+    if (n)
+        memcpy(tar + tar_len, data, n);
+    tar_len += (n + 511) / 512 * 512;
+}
+
+static void tar_add(const char *path, const char *data) {
+    tar_add_kind(path, data, '0');
+}
+
+static void tar_end(void) {
+    memset(tar + tar_len, 0, 1024);
+    tar_len += 1024;
+    z_stream z = {.zalloc = gz_zalloc, .zfree = gz_zfree};
+    CHECK_EQ(deflateInit2(&z, 6, Z_DEFLATED, 15 + 16, 8, Z_DEFAULT_STRATEGY), Z_OK);
+    z.next_in = tar;
+    z.avail_in = (uInt)tar_len;
+    z.next_out = tgz;
+    z.avail_out = sizeof(tgz);
+    CHECK_EQ(deflate(&z, Z_FINISH), Z_STREAM_END);
+    tgz_len = sizeof(tgz) - z.avail_out;
+    deflateEnd(&z);
+}
+
+// PKG for `files` (sorted), with `more` between the version and them.
+static void pkg_text(char *out_text, size_t cap, const char *name, const char *v, const char *more,
+                     const entry_t *files) {
+    size_t n = (size_t)snprintf(out_text, cap, "name: %s\nversion: %s\n%s", name, v, more);
+    for (; files->path; files++) {
+        uint8_t d[32];
+        CHECK_EQ(wc_Sha256Hash((const byte *)files->data, (word32)strlen(files->data), d), 0);
+        n += (size_t)snprintf(out_text + n, cap - n, "file: ");
+        for (unsigned i = 0; i < 32; i++)
+            n += (size_t)snprintf(out_text + n, cap - n, "%02x", d[i]);
+        n += (size_t)snprintf(out_text + n, cap - n, " %s\n", files->path);
+    }
+}
+
+// The whole archive in `tgz`, signed by `k` (NULL: not).
+static void pack(const char *name, const char *v, const char *more, const entry_t *files, ed25519_key *k) {
+    static char text[8192], sig[600], path[64];
+    pkg_text(text, sizeof(text), name, v, more, files);
+    tar_len = 0;
+    snprintf(path, sizeof(path), "apps/%s/PKG", name);
+    tar_add(path, text);
+    if (k) {
+        sign(k, text, sig, sizeof(sig));
+        snprintf(path, sizeof(path), "apps/%s/PKG.sig", name);
+        tar_add(path, sig);
+    }
+    for (; files->path; files++)
+        tar_add(files->path, files->data);
+    tar_end();
+}
+
+static void pack_to(const char *card, const char *name, const char *v, const char *more, const entry_t *files,
+                    ed25519_key *k) {
+    pack(name, v, more, files, k);
+    CHECK_EQ(fs_mem_put(card, tgz, tgz_len), FS_OK);
+}
+
+// foil: an app with two launchers and a page at 1.0, one launcher and another page at 2.0.
+static const entry_t foil1[] = {{"apps/foil/foil.lua", "return 1\n"}, {"apps/foil/lib/old.lua", "old\n"},
+                                {"bin/foil", "#!/sys/bin/lua\nfoil 1\n"}, {"bin/foilold", "echo old\n"},
+                                {"man/foil.txt", "foil 1\n"}, {0}};
+static const entry_t foil2[] = {{"apps/foil/foil.lua", "return 2\n"}, {"bin/foil", "#!/sys/bin/lua\nfoil 2\n"},
+                                {"man/foil.txt", "foil 2\n"}, {"man/foilnew.txt", "new\n"}, {0}};
+static const entry_t geom[] = {{"apps/geom/geom.lua", "geom\n"}, {"bin/geom", "#!/sys/bin/lua\n"}, {0}};
+static const entry_t tui[] = {{"apps/tui/tui.lua", "tui\n"}, {0}};
+
+#define NEEDS_BOTH "needs: foil >= 1.0, tui\n"
+
+// --- the card --------------------------------------------------------------------------------------
+
+#define ALICE 1001
+
+static bool there(const char *path) {
+    fs_stat_t st;
+    return fs_stat(&FS_SYSTEM, path, &st) == FS_OK;
+}
+
+static bool holds(const char *path, const char *text) {
+    char got[512];
+    size_t n = 0;
+    return fs_mem_get(path, got, sizeof(got), &n) == FS_OK && n == strlen(text) && !memcmp(got, text, n);
+}
+
+static unsigned mode_of(const char *path, unsigned uid) {
+    fs_stat_t st;
+    CHECK_EQ(fs_stat(&FS_SYSTEM, path, &st), FS_OK);
+    CHECK_EQ(st.uid, uid);
+    return st.mode & 07777u;
+}
+
+#define HAS(text) do { if (!strstr(out, text)) printf("%s", out); CHECK(strstr(out, text) != NULL); } while (0)
+
+static void as_alice(void) {
+    sh.uid = ALICE;
+    strcpy(sh.user, "alice");
+    strcpy(sh.cwd, "/home/alice");
+}
+
+static void setup(void) {
+    static const char *const dirs[] = {"/home", "/home/alice", "/var", "/var/conf", "/var/apps", "/var/bin",
+                                       "/var/man", "/p"};
+    if (!pub_mine[0]) {
+        make_key(&key_mine, 1, pub_mine, "julio's");
+        make_key(&key_other, 2, pub_other, "someone");
+    }
+    host_setup();
+    serve_nothing();
+    repository = REPOSITORY;
+    logged[0] = '\0';
+    ask_fn = NULL;
+    for (unsigned i = 0; i < sizeof(dirs) / sizeof(dirs[0]); i++)
+        CHECK_EQ(fs_mkdir(&FS_SYSTEM, dirs[i]), FS_OK);
+    CHECK_EQ(fs_set_owner(&FS_SYSTEM, "/home/alice", ALICE, ALICE), FS_OK);
+    CHECK_EQ(fs_mem_put(CARD_PKG_KEYS, pub_mine, strlen(pub_mine)), FS_OK);
+    strcpy(sh.user, "root");
+}
+
+static void clean(const char *top) {
+    static const char *const names[] = {".new", ".ready", ".old", ".get"};
+    char path[80];
+    for (unsigned i = 0; i < 4; i++) {
+        snprintf(path, sizeof(path), "%s/apps/%s", top, names[i]);
+        CHECK(!there(path));
+    }
+    CHECK(released());
+    CHECK(!request_open);
+}
+
+// --- installing ------------------------------------------------------------------------------------
+
+TEST(root_installs_for_everyone) {
+    setup();
+    pack_to("/p/foil-1.0.tgz", "foil", "1.0", "about: aerofoils\n", foil1, &key_mine);
+    run("pkg install /p/foil-1.0.tgz");
+    CHECK_EQ(failed_calls, 0);
+    HAS("installed foil 1.0.0 in /var/apps");
+    HAS("  foil (lua)\n");
+    HAS("  foilold (sh)\n");
+    CHECK(holds("/var/apps/foil/foil.lua", "return 1\n") && holds("/var/apps/foil/lib/old.lua", "old\n"));
+    CHECK(holds("/var/bin/foil", foil1[2].data) && holds("/var/man/foil.txt", "foil 1\n"));
+    CHECK_EQ(mode_of("/var/apps/foil", 0), 0755);
+    CHECK_EQ(mode_of("/var/apps/foil/lib", 0), 0755);
+    CHECK_EQ(mode_of("/var/apps/foil/PKG", 0), 0644);
+    CHECK_EQ(mode_of("/var/apps/foil/PKG.sig", 0), 0644);
+    CHECK_EQ(mode_of("/var/apps/foil/foil.lua", 0), 0644);
+    CHECK_EQ(mode_of("/var/bin/foil", 0), 0755);
+    CHECK_EQ(mode_of("/var/man/foil.txt", 0), 0644);
+    CHECK(strstr(logged, "installed foil 1.0.0 (julio's)") != NULL);
+    clean("/var");
+    run("pkg list");
+    HAS("the system's:\nfoil             1.0.0    aerofoils\n");
+    run("pkg info foil");
+    HAS("in:       /var/apps/foil\nname:     foil\nversion:  1.0.0\nabout:    aerofoils\nfiles:    5\n"
+        "signed:   by julio's\n");
+    run("pkg info geom");
+    HAS("geom: not installed");
+    CHECK_EQ(failed_calls, 1);
+    CHECK(released());
+}
+
+TEST(a_user_installs_at_home) {
+    setup();
+    pack_to("/p/foil-1.0.tgz", "foil", "1.0", "", foil1, &key_mine);
+    as_alice();
+    run("pkg install /p/foil-1.0.tgz");
+    CHECK_EQ(failed_calls, 0);
+    HAS("installed foil 1.0.0 in /home/alice/apps");
+    HAS("its manual pages are left out");
+    CHECK(holds("/home/alice/apps/foil/foil.lua", "return 1\n") && there("/home/alice/bin/foil"));
+    CHECK(!there("/home/alice/man") && !there("/var/man/foil.txt") && !there("/var/apps/foil"));
+    CHECK_EQ(mode_of("/home/alice/bin/foil", ALICE), 0755);
+    clean("/home/alice");
+    // Hers and the system's are apart, and she can't touch the system's.
+    sh.uid = SHELL_UID_ROOT;
+    pack_to("/p/tui-1.0.tgz", "tui", "1.0", "", tui, &key_mine);
+    run("pkg install /p/tui-1.0.tgz");
+    as_alice();
+    run("pkg list");
+    HAS("yours:\nfoil             1.0.0    \nthe system's:\ntui              1.0.0    \n");
+    run("pkg remove tui");
+    HAS("tui: not installed");
+    CHECK(there("/var/apps/tui/tui.lua"));
+    run("pkg remove foil");
+    CHECK_EQ(failed_calls, 0);
+    CHECK(!there("/home/alice/apps/foil") && !there("/home/alice/bin/foil") && !there("/home/alice/bin/foilold"));
+    // No home, no area.
+    sh.uid = ALICE + 1;
+    strcpy(sh.user, "bob");
+    run("pkg install /p/foil-1.0.tgz");
+    HAS("you have no home directory");
+    CHECK(released());
+}
+
+TEST(an_update_takes_the_old_files_away) {
+    setup();
+    pack_to("/p/foil-1.0.tgz", "foil", "1.0", "", foil1, &key_mine);
+    pack_to("/p/foil-2.0.tgz", "foil", "2.0", "", foil2, &key_mine);
+    run("pkg install /p/foil-1.0.tgz");
+    run("pkg install /p/foil-1.0.tgz");
+    HAS("foil: 1.0.0 is installed (-f installs 1.0.0 again)\n");
+    CHECK_EQ(failed_calls, 1);
+    run("pkg install /p/foil-2.0.tgz");
+    CHECK_EQ(failed_calls, 0);
+    CHECK(holds("/var/apps/foil/foil.lua", "return 2\n") && !there("/var/apps/foil/lib"));
+    CHECK(holds("/var/bin/foil", foil2[1].data) && !there("/var/bin/foilold"));
+    CHECK(holds("/var/man/foil.txt", "foil 2\n") && there("/var/man/foilnew.txt"));
+    clean("/var");
+    run("pkg install /p/foil-1.0.tgz");
+    HAS("foil: 2.0.0 is installed, which is newer (-f installs 1.0.0)\n");
+    run("pkg install -f /p/foil-1.0.tgz");
+    CHECK_EQ(failed_calls, 0);
+    CHECK(holds("/var/bin/foil", foil1[2].data) && there("/var/bin/foilold") && !there("/var/man/foilnew.txt"));
+    clean("/var");
+}
+
+TEST(needs_are_found_beside_it) {
+    setup();
+    pack_to("/p/geom-1.0.tgz", "geom", "1.0", NEEDS_BOTH, geom, &key_mine);
+    run("pkg install /p/geom-1.0.tgz");
+    HAS("geom needs foil >= 1.0.0, which isn't installed\n");
+    HAS("geom needs tui, which isn't installed\n");
+    HAS("nothing installed");
+    CHECK(!there("/var/apps/geom"));
+    clean("/var");
+    pack_to("/p/foil-1.0.tgz", "foil", "1.0", "", foil1, &key_mine);
+    pack_to("/p/foil-2.0.tgz", "foil", "2.0", "", foil2, &key_mine);
+    pack_to("/p/foil-0.9.tgz", "foil", "0.9", "", foil1, &key_mine);
+    pack_to("/p/tui-1.tgz", "tui", "1", "", tui, &key_mine);
+    run("pkg info /p/geom-1.0.tgz");
+    HAS("needs:    foil >= 1.0.0\nneeds:    tui\n");
+    HAS("missing:  foil\nmissing:  tui\n");
+    strcpy(sh.cwd, "/p");
+    run("pkg install geom-1.0.tgz");
+    CHECK_EQ(failed_calls, 0);
+    HAS("needed: /p/foil-2.0.tgz\n");
+    CHECK(strstr(out, "installed foil 2.0.0") < strstr(out, "installed geom"));
+    CHECK(there("/var/apps/geom/geom.lua") && there("/var/apps/tui/tui.lua"));
+    clean("/var");
+    // What is needed stays; what needs it goes with it.
+    run("pkg remove tui");
+    HAS("geom needs tui\n");
+    HAS("nothing removed");
+    CHECK(there("/var/apps/tui"));
+    run("pkg install -f /p/foil-0.9.tgz");
+    HAS("geom needs foil >= 1.0.0, and it would be 0.9.0");
+    run("pkg remove tui geom");
+    CHECK_EQ(failed_calls, 0);
+    CHECK(!there("/var/apps/tui") && !there("/var/apps/geom") && !there("/var/bin/geom") && there("/var/apps/foil"));
+    CHECK(strstr(logged, "removed geom") != NULL);
+    clean("/var");
+    // A file whose name lies about what is in it.
+    pack_to("/p/tui-1.tgz", "tui", "0.5", "", tui, &key_mine);
+    run("pkg install geom-1.0.tgz");
+    HAS("/p/tui-1.tgz: not the package its name says");
+    CHECK(!there("/var/apps/geom"));
+    clean("/var");
+}
+
+// --- what is refused -------------------------------------------------------------------------------
+
+TEST(signatures) {
+    setup();
+    pack_to("/p/a.tgz", "foil", "1.0", "", foil1, NULL);
+    run("pkg install /p/a.tgz");
+    HAS("/p/a.tgz: not signed (--unsigned takes it)");
+    CHECK(!there("/var/apps/foil"));
+    run("pkg install --unsigned /p/a.tgz");
+    CHECK_EQ(failed_calls, 0);
+    HAS("foil 1.0.0: not signed\n");
+    run("pkg list");
+    HAS("[not signed]");
+    pack_to("/p/b.tgz", "foil", "2.0", "", foil2, &key_other);
+    run("pkg install /p/b.tgz");
+    HAS("signed by a key that isn't trusted, SHA256:");
+    run("pkg install --unsigned /p/b.tgz");
+    CHECK_EQ(failed_calls, 0);
+    run("pkg list");
+    HAS("[signed by a key that isn't trusted]");
+    // A signature that is wrong, over another PKG: never.
+    char text[4096], other[4096], sig[600];
+    pkg_text(text, sizeof(text), "tui", "1.0", "", tui);
+    pkg_text(other, sizeof(other), "tui", "1.1", "", tui);
+    sign(&key_mine, other, sig, sizeof(sig));
+    tar_len = 0;
+    tar_add("apps/tui/PKG", text);
+    tar_add("apps/tui/PKG.sig", sig);
+    tar_add("apps/tui/tui.lua", "tui\n");
+    tar_end();
+    fs_mem_put("/p/c.tgz", tgz, tgz_len);
+    run("pkg install --unsigned /p/c.tgz");
+    HAS("/p/c.tgz: the signature isn't this package's");
+    CHECK(!there("/var/apps/tui"));
+    run("pkg info /p/c.tgz");
+    HAS("signed:   wrongly: the signature isn't this package's");
+    // Nobody is trusted without the file.
+    CHECK_EQ(fs_remove(&FS_SYSTEM, CARD_PKG_KEYS), FS_OK);
+    pack_to("/p/d.tgz", "tui", "1.0", "", tui, &key_mine);
+    run("pkg install /p/d.tgz");
+    HAS("signed by a key that isn't trusted");
+    clean("/var");
+}
+
+// An archive with foil1's PKG, signed, whose other entries `add` makes.
+static void install_with(void (*add)(void), const char *says) {
+    char text[4096], sig[600];
+    setup();
+    pkg_text(text, sizeof(text), "foil", "1.0", "", foil1);
+    sign(&key_mine, text, sig, sizeof(sig));
+    tar_len = 0;
+    tar_add_kind("apps/", NULL, '5');
+    tar_add_kind("apps/foil/", NULL, '5');
+    tar_add("./apps/foil/PKG", text);
+    tar_add("apps/foil/PKG.sig", sig);
+    add();
+    tar_end();
+    fs_mem_put("/p/x.tgz", tgz, tgz_len);
+    run("pkg install /p/x.tgz");
+    HAS(says);
+    CHECK_EQ(failed_calls, 1);
+    CHECK(!there("/var/apps/foil") && !there("/var/bin/foil") && !there("/var/bin/evil"));
+    clean("/var");
+}
+
+static void add_all_but(const char *skip) {
+    for (const entry_t *f = foil1; f->path; f++)
+        if (!skip || strcmp(f->path, skip) != 0)
+            tar_add(f->path, f->data);
+}
+static void add_changed(void) {
+    tar_add("bin/foil", "#!/sys/bin/lua\nfoil X\n");
+}
+static void add_longer(void) {
+    tar_add("bin/foil", "#!/sys/bin/lua\nfoil 1\nmore\n");
+}
+static void add_missing(void) {
+    add_all_but("man/foil.txt");
+}
+static void add_unlisted(void) {
+    add_all_but(NULL);
+    tar_add("bin/evil", "echo evil\n");
+}
+static void add_outside(void) {
+    tar_add("../../var/bin/evil", "echo evil\n");
+}
+static void add_link(void) {
+    tar_add_kind("bin/foil", NULL, '2');
+}
+static void add_twice(void) {
+    tar_add("bin/foil", foil1[2].data);
+    tar_add("bin/foil", foil1[2].data);
+}
+
+TEST(an_archive_must_match_its_list) {
+    install_with(add_changed, "bin/foil: not the file PKG lists");
+    install_with(add_longer, "bin/foil: not the file PKG lists");
+    install_with(add_missing, "man/foil.txt: missing from the archive");
+    install_with(add_unlisted, "bin/evil: not in PKG's list");
+    install_with(add_outside, "unsafe path");
+    install_with(add_link, "bin/foil: not a file");
+    install_with(add_twice, "bin/foil: there twice");
+}
+
+TEST(not_packages) {
+    setup();
+    fs_mem_put("/p/x.tgz", "not a tar at all", 16);
+    run("pkg install /p/x.tgz /p/none.tgz");
+    CHECK(failed_calls > 0);
+    HAS("/p/x.tgz");
+    tar_len = 0;
+    tar_add("bin/foil", "x");
+    tar_end();
+    fs_mem_put("/p/x.tgz", tgz, tgz_len);
+    pack_to("/p/y.tgz", "foil", "1.0", "", foil1, NULL);
+    run("pkg install /p/x.tgz /p/y.tgz");
+    HAS("/p/x.tgz: not a package: its first file isn't apps/<name>/PKG");
+    HAS("/p/y.tgz: not signed");            // every reason at once
+    tar_len = 0;
+    tar_end();
+    fs_mem_put("/p/x.tgz", tgz, tgz_len);
+    run("pkg install /p/x.tgz");
+    HAS("not a package");
+    char text[4096];
+    pkg_text(text, sizeof(text), "foil", "1.0", "colour: red\n", foil1);
+    tar_len = 0;
+    tar_add("apps/foil/PKG", text);
+    tar_end();
+    fs_mem_put("/p/x.tgz", tgz, tgz_len);
+    run("pkg install --unsigned /p/x.tgz");
+    HAS("PKG line 3: unknown line");
+    pkg_text(text, sizeof(text), "foil", "1.0", "", foil1);
+    tar_len = 0;
+    tar_add("apps/geom/PKG", text);
+    tar_end();
+    fs_mem_put("/p/x.tgz", tgz, tgz_len);
+    run("pkg install --unsigned /p/x.tgz");
+    HAS("its PKG has another name than its directory");
+    clean("/var");
+}
+
+TEST(names_that_are_taken) {
+    static const entry_t ls[] = {{"bin/ls", "echo\n"}, {0}};
+    static const entry_t thief[] = {{"bin/foilold", "echo\n"}, {0}};
+    setup();
+    pack_to("/p/ls-1.tgz", "lsx", "1", "", ls, &key_mine);
+    run("pkg install -f /p/ls-1.tgz");
+    HAS("lsx: ls is a command of SOS");
+    // Files put there by hand are kept, unless told otherwise.
+    fs_mem_put("/var/bin/foil", "mine", 4);
+    fs_mem_put("/var/apps/foil/foil.lua", "mine", 4);
+    pack_to("/p/foil-1.0.tgz", "foil", "1.0", "", foil1, &key_mine);
+    run("pkg install /p/foil-1.0.tgz");
+    HAS("foil: /var/bin/foil is there and no package's (-f replaces it)");
+    HAS("foil: /var/apps/foil is there and no package's (-f replaces it)");
+    CHECK(holds("/var/bin/foil", "mine"));
+    run("pkg install -f /p/foil-1.0.tgz");
+    CHECK_EQ(failed_calls, 0);
+    CHECK(holds("/var/bin/foil", foil1[2].data) && holds("/var/apps/foil/foil.lua", "return 1\n"));
+    // Another package's never, not even when that package gives it up in the same run.
+    pack_to("/p/thief-1.tgz", "thief", "1", "", thief, &key_mine);
+    pack_to("/p/foil-2.0.tgz", "foil", "2.0", "", foil2, &key_mine);
+    run("pkg install -f /p/thief-1.tgz");
+    HAS("thief: bin/foilold is foil's");
+    run("pkg install -f /p/thief-1.tgz /p/foil-2.0.tgz");
+    HAS("thief: bin/foilold is foil's");
+    CHECK(holds("/var/bin/foilold", "echo old\n"));
+    // Two that come together.
+    setup();
+    pack_to("/p/foil-1.0.tgz", "foil", "1.0", "", foil1, &key_mine);
+    pack_to("/p/thief-1.tgz", "thief", "1", "", thief, &key_mine);
+    run("pkg install /p/thief-1.tgz /p/foil-1.0.tgz");
+    HAS("thief: bin/foilold is foil's");
+    CHECK(!there("/var/apps/foil"));
+    run("pkg install /p/foil-1.0.tgz /p/foil-1.0.tgz");
+    HAS("foil: given twice");
+    pack_to("/p/tui-1.tgz", "tui", "1", "board: psram\n", tui, &key_mine);
+    run("pkg install /p/tui-1.tgz");
+    HAS("tui: only for a board with PSRAM");
+    clean("/var");
+}
+
+TEST(what_is_typed) {
+    static const char *const bad[] = {"pkg", "pkg frob", "pkg install", "pkg install -x a", "pkg list a", "pkg remove",
+                                      "pkg info", "pkg info a b", "pkg key frob", "pkg remove -f a"};
+    setup();
+    for (unsigned i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
+        run(bad[i]);
+        HAS("usage: pkg install");
+        CHECK_EQ(failed_calls, 1);
+        CHECK(released());
+    }
+    run("pkg install Foil");
+    HAS("Foil: not a package's name");
+    run("pkg install --unsigned foil");
+    HAS("--unsigned is for archives on the card, never for downloads");
+    CHECK_EQ(requests, 0);
+    run("pkg list");
+    HAS("no packages");
+    CHECK_EQ(failed_calls, 0);
+    heap_free_now = 40 * 1024;
+    run("pkg list");
+    HAS("not enough memory");
+    CHECK(released());
+}
+
+// --- stopped at every step -------------------------------------------------------------------------
+
+typedef enum { AS_OLD, AS_NEW } whole_t;
+
+// Everything of foil 1.0 and nothing of 2.0, or the other way round. Anything between fails.
+static whole_t whole_foil(void) {
+    whole_t w = holds("/var/apps/foil/foil.lua", "return 2\n") ? AS_NEW : AS_OLD;
+    const entry_t *is = w == AS_NEW ? foil2 : foil1, *isnt = w == AS_NEW ? foil1 : foil2;
+    char path[80];
+    for (const entry_t *f = is; f->path; f++) {
+        snprintf(path, sizeof(path), "/var/%s", f->path);
+        CHECK(holds(path, f->data));
+    }
+    for (const entry_t *f = isnt; f->path; f++) {
+        bool both = false;
+        for (const entry_t *g = is; g->path; g++)
+            both |= !strcmp(f->path, g->path);
+        snprintf(path, sizeof(path), "/var/%s", f->path);
+        CHECK(both || !there(path));
+    }
+    return w;
+}
+
+TEST(stopped_anywhere_it_is_finished_or_undone) {
+    unsigned as[2] = {0}, stops = 0;
+    for (int n = 1;; n++) {
+        setup();
+        pack_to("/p/foil-1.0.tgz", "foil", "1.0", "", foil1, &key_mine);
+        run("pkg install /p/foil-1.0.tgz");
+        pack_to("/p/foil-2.0.tgz", "foil", "2.0", "", foil2, &key_mine);
+        pack_to("/p/tui-1.tgz", "tui", "1", "", tui, &key_mine);
+        tick = 30000;                           // one piece of work a step
+        cancel_after = n;
+        run("pkg install /p/foil-2.0.tgz");
+        bool stopped = strstr(out, "stopped: ") != NULL;
+        CHECK(released());
+        cancel_after = 0;
+        run("pkg install /p/tui-1.tgz");
+        CHECK_EQ(failed_calls, 0);
+        CHECK(there("/var/apps/tui/tui.lua"));
+        as[whole_foil()]++;
+        clean("/var");
+        if (!stopped)
+            break;
+        stops++;
+    }
+    CHECK(as[AS_OLD] > 10 && as[AS_NEW] > 10 && stops > 30);
+}
+
+TEST(a_removal_stopped_anywhere) {
+    for (int n = 1;; n++) {
+        setup();
+        pack_to("/p/foil-1.0.tgz", "foil", "1.0", "", foil1, &key_mine);
+        run("pkg install /p/foil-1.0.tgz");
+        tick = 30000;
+        cancel_after = n;
+        run("pkg remove foil");
+        bool stopped = strstr(out, "stopped: ") != NULL;
+        cancel_after = 0;
+        run("pkg remove foil");                 // goes on with it, or it has gone
+        CHECK(failed_calls == 0 || strstr(out, "foil: not installed"));
+        for (const entry_t *f = foil1; f->path; f++) {
+            char path[80];
+            snprintf(path, sizeof(path), "/var/%s", f->path);
+            CHECK(!there(path));
+        }
+        clean("/var");
+        if (!stopped)
+            break;
+    }
+}
+
+TEST(what_is_in_use_stays) {
+    setup();
+    pack_to("/p/foil-1.0.tgz", "foil", "1.0", "", foil1, &key_mine);
+    pack_to("/p/foil-2.0.tgz", "foil", "2.0", "", foil2, &key_mine);
+    run("pkg install /p/foil-1.0.tgz");
+    // The first rename of placing it (.new to .ready is the one before) fails.
+    fs_mem_fail(FS_MEM_RENAME, 2, FS_BUSY);
+    run("pkg install /p/foil-2.0.tgz");
+    HAS("foil: not installed; the version before is as it was");
+    CHECK_EQ(whole_foil(), AS_OLD);
+    clean("/var");
+    // A later one: what is begun is said, and finished by the next.
+    fs_mem_fail(FS_MEM_RENAME, 5, FS_BUSY);
+    run("pkg install /p/foil-2.0.tgz");
+    HAS("not finished");
+    fs_mem_fail(FS_MEM_RENAME, 0, FS_OK);
+    CHECK(there("/var/apps/.ready"));
+    pack_to("/p/tui-1.tgz", "tui", "1", "", tui, &key_mine);
+    run("pkg install /p/tui-1.tgz");
+    CHECK_EQ(whole_foil(), AS_NEW);
+    clean("/var");
+}
+
+TEST(a_card_that_changes_or_is_full) {
+    setup();
+    pack_to("/p/foil-1.0.tgz", "foil", "1.0", "", foil1, &key_mine);
+    for (int n = 1; n < 40; n += 3) {
+        tick = 30000;
+        swap_after = n;
+        run("pkg install /p/foil-1.0.tgz");
+        swap_after = 0;
+        CHECK(heap_tag_used(HEAP_FILES) == 0 && !bigjob_running());
+        if (failed_calls)
+            HAS("the card changed");
+        run("pkg remove foil");
+    }
+    setup();
+    pack_to("/p/foil-1.0.tgz", "foil", "1.0", "", foil1, &key_mine);
+    fs_mem_fail(FS_MEM_WRITE, 4, FS_NOSPC);
+    run("pkg install /p/foil-1.0.tgz");
+    CHECK(failed_calls > 0);
+    CHECK(!there("/var/apps/foil") && !there("/var/bin/foil"));
+    clean("/var");
+}
+
+// --- the repository --------------------------------------------------------------------------------
+
+static char index_text[4096];
+
+static void offer(const char *name, const char *v, const char *more, const entry_t *files, ed25519_key *k) {
+    char archive[80];
+    pack(name, v, more, files, k);
+    snprintf(archive, sizeof(archive), "%s-%s.tgz", name, v);
+    serve(archive, tgz, tgz_len);
+    size_t n = strlen(index_text);
+    snprintf(index_text + n, sizeof(index_text) - n, "%sname: %s\nversion: %s\n%sarchive: %s\nsize: %u\n",
+             n ? "\n" : "", name, v, more, archive, (unsigned)tgz_len);
+}
+
+static void setup_repository(void) {
+    setup();
+    index_text[0] = '\0';
+    offer("foil", "1.0", "about: aerofoils\n", foil1, &key_mine);
+    offer("geom", "1.0", NEEDS_BOTH, geom, &key_mine);
+    offer("tui", "1.0", "", tui, &key_mine);
+}
+
+static void serve_index(void) {
+    serve("index", index_text, strlen(index_text));
+}
+
+TEST(downloads) {
+    setup_repository();
+    serve_index();
+    run("pkg available");
+    CHECK_EQ(failed_calls, 0);
+    HAS("foil             1.0.0    aerofoils  [1 KB]\n");
+    run("pkg available aero");
+    CHECK(strstr(out, "foil") && !strstr(out, "geom"));
+    run("pkg available zzz");
+    HAS("the repository has none like that");
+    requests = 0;
+    run("pkg install geom");
+    CHECK_EQ(failed_calls, 0);
+    CHECK_EQ(requests, 4);
+    CHECK(net_waits >= 4);
+    HAS("to download: geom 1.0.0, 1 KB\n");
+    HAS("to download: tui 1.0.0");
+    CHECK(there("/var/apps/geom/geom.lua") && there("/var/apps/foil/foil.lua") && there("/var/apps/tui/tui.lua"));
+    clean("/var");
+    run("pkg update");
+    HAS("nothing newer");
+    CHECK_EQ(failed_calls, 0);
+    run("pkg install nosuch");
+    HAS("nosuch: the repository has no such package");
+    run("pkg update nosuch");
+    HAS("nosuch: not installed");
+    // A newer one, and `update` finds it.
+    serve_nothing();
+    offer("foil", "2.0", "", foil2, &key_mine);
+    serve_index();
+    run("pkg update");
+    CHECK_EQ(failed_calls, 0);
+    HAS("installed foil 2.0.0");
+    CHECK_EQ(whole_foil(), AS_NEW);
+    clean("/var");
+}
+
+TEST(a_repository_that_lies) {
+    // An older package behind a newer number; a size that isn't so; no such file; not signed.
+    setup_repository();
+    pack("foil", "1.0", "about: aerofoils\n", foil1, &key_mine);
+    serve("foil-9.tgz", tgz, tgz_len);
+    char *end = index_text + strlen(index_text);
+    snprintf(end, 200, "\nname: foil\nversion: 9\narchive: foil-9.tgz\nsize: %u\n", (unsigned)tgz_len);
+    serve_index();
+    run("pkg install foil");
+    HAS("not the package the index says");
+    CHECK(!there("/var/apps/foil"));
+    clean("/var");
+    snprintf(end, 200, "\nname: foil\nversion: 9\narchive: foil-9.tgz\nsize: %u\n", (unsigned)tgz_len - 1);
+    unserve_last();
+    serve_index();
+    run("pkg install foil");
+    HAS("foil-9.tgz: longer than the index says");
+    snprintf(end, 200, "\nname: foil\nversion: 9\narchive: foil-9.tgz\nsize: %u\n", (unsigned)tgz_len + 1);
+    unserve_last();
+    serve_index();
+    run("pkg install foil");
+    HAS("foil-9.tgz: shorter than the index says");
+    snprintf(end, 200, "\nname: foil\nversion: 9\narchive: foil-10.tgz\nsize: 5\n");
+    unserve_last();
+    serve_index();
+    run("pkg install foil");
+    HAS("foil-10.tgz: HTTP 404");
+    clean("/var");
+    setup_repository();
+    offer("foil", "2.0", "", foil2, NULL);
+    serve_index();
+    run("pkg install foil");
+    HAS(".get/foil-2.0.tgz: not signed\n");
+    CHECK(!there("/var/apps/foil"));
+    clean("/var");
+}
+
+TEST(indexes_refused) {
+    setup();
+    run("pkg available");
+    HAS("index: HTTP 404");
+    CHECK_EQ(failed_calls, 1);
+    serve("index", "name: foil\nversion: 1\narchive: ../foil.tgz\nsize: 3\n", 51);
+    run("pkg available");
+    HAS("index line 3: bad archive name");
+    serve_nothing();
+    char *big = calloc(1, 70000);
+    memset(big, '\n', 70000);
+    serve("index", big, 70000);
+    free(big);
+    run("pkg available");
+    HAS("too long for an index");
+    serve_nothing();
+    serve("index", "", 0);
+    run("pkg available");
+    HAS("the repository has none");
+    CHECK_EQ(failed_calls, 0);
+    CHECK(released() && !request_open);
+}
+
+TEST(another_repository) {
+    setup_repository();
+    serve_index();
+    fs_mem_put(CARD_PKG_SOURCE, "https://example.org/pkgs\n", 25);
+    repository = "https://example.org/pkgs/";
+    run("pkg install foil");
+    CHECK_EQ(failed_calls, 0);
+    CHECK(there("/var/apps/foil"));
+    requests = 0;
+    static const char *const bad[] = {"http://example.org/", "https://", "https://a b/", "https://x/?q", ""};
+    for (unsigned i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
+        fs_mem_put(CARD_PKG_SOURCE, bad[i], strlen(bad[i]));
+        run("pkg available");
+        HAS("source: not an https:// address");
+    }
+    CHECK_EQ(requests, 0);
+    CHECK(released());
+}
+
+TEST(a_download_stopped) {
+    for (int n = 1; n < 60; n++) {
+        setup_repository();
+        serve_index();
+        tick = 30000;
+        cancel_after = n;
+        run("pkg install geom");
+        CHECK(released() && !request_open);
+        cancel_after = 0;
+        run("pkg install -f geom");
+        CHECK_EQ(failed_calls, 0);
+        CHECK(there("/var/apps/geom/geom.lua"));
+        clean("/var");
+    }
+}
+
+// --- the keys --------------------------------------------------------------------------------------
+
+TEST(keys) {
+    setup();
+    run("pkg key");
+    HAS("  julio's\n");
+    CHECK(!strncmp(out, "SHA256:", 7));
+    fs_mem_put("/p/k.pub", pub_other, strlen(pub_other));
+    run("pkg key add /p/k.pub");
+    HAS("  someone\n");
+    answer("no");
+    HAS("nothing changed");
+    run("pkg key add /p/k.pub");
+    answer(NULL);
+    CHECK(holds(CARD_PKG_KEYS, pub_mine));
+    // A file whose last line has no end, as an editor may leave it.
+    fs_mem_put(CARD_PKG_KEYS, pub_mine, strlen(pub_mine) - 1);
+    run("pkg key add /p/k.pub");
+    answer("yes");
+    HAS("packages signed by someone can be installed");
+    CHECK(strstr(logged, "someone") != NULL);
+    char both[300];
+    snprintf(both, sizeof(both), "%s%s", pub_mine, pub_other);
+    CHECK(holds(CARD_PKG_KEYS, both));
+    pack_to("/p/b.tgz", "tui", "2.0", "", tui, &key_other);
+    run("pkg install /p/b.tgz");
+    CHECK_EQ(failed_calls, 0);
+    run("pkg key add /p/k.pub");
+    HAS("trusted already");
+    run("pkg key remove nobody");
+    HAS("no such key");
+    snprintf(both, sizeof(both), "# mine\n\n%s%s# end", pub_other, pub_mine);
+    fs_mem_put(CARD_PKG_KEYS, both, strlen(both));
+    run("pkg key remove someone");
+    CHECK_EQ(failed_calls, 0);
+    snprintf(both, sizeof(both), "# mine\n\n%s# end", pub_mine);
+    CHECK(holds(CARD_PKG_KEYS, both));
+    run("pkg list");
+    HAS("[signed by a key that isn't trusted]");
+    // What can't be added.
+    fs_mem_put("/p/k.pub", "ssh-rsa AAAA me\n", 16);
+    run("pkg key add /p/k.pub");
+    HAS("not an ssh-ed25519 public key");
+    snprintf(both, sizeof(both), "%s%s", pub_other, pub_other);
+    fs_mem_put("/p/k.pub", both, strlen(both));
+    run("pkg key add /p/k.pub");
+    HAS("more than one key");
+    fs_mem_put("/p/k.pub", pub_other, strlen(pub_other) - strlen(" someone\n"));
+    run("pkg key add /p/k.pub");
+    HAS("the key has no name");
+    snprintf(both, sizeof(both), "%.*s julio's\n", (int)(strlen(pub_other) - strlen(" someone\n")), pub_other);
+    fs_mem_put("/p/k.pub", both, strlen(both));
+    run("pkg key add /p/k.pub");
+    HAS("another key has this name");
+    CHECK(ask_fn == NULL);
+    // Only root changes them; everyone may look.
+    as_alice();
+    run("pkg key add /p/k.pub");
+    HAS("needs root");
+    run("pkg key remove julio's");
+    HAS("needs root");
+    run("pkg key");
+    HAS("julio's");
+    CHECK(released());
+}
+
+// The apps' own packages, made and signed by apps/pack.py with ssh-keygen (tests/pkg-packed.sh gives the directory).
+static bool psram;
+bool pkg_board_has_psram(void);
+bool pkg_board_has_psram(void) {
+    return psram;
+}
+
+static size_t host_file(const char *dir, const char *name, char *buf, size_t cap) {
+    char path[512];
+    snprintf(path, sizeof(path), "%s/%s", dir, name);
+    FILE *f = fopen(path, "rb");
+    CHECK(f != NULL);
+    size_t n = f ? fread(buf, 1, cap, f) : 0;
+    if (f)
+        fclose(f);
+    CHECK(n < cap);
+    return n;
+}
+
+TEST(the_apps_as_packed) {
+    const char *dir = getenv("PKG_PACKED");
+    if (!dir)
+        return;
+    static char buf[1 << 20];
+    setup();
+    psram = true;
+    fs_mem_put(CARD_PKG_KEYS, buf, host_file(dir, "key.pub", buf, sizeof(buf)));
+    size_t n = host_file(dir, "index", buf, sizeof(buf) - 1);
+    serve("index", buf, n);
+    buf[n] = '\0';
+    char *names = strdup(buf);
+    CHECK(names != NULL);
+    for (char *line = strtok(names, "\n"); line; line = strtok(NULL, "\n"))
+        if (!strncmp(line, "archive: ", 9))
+            serve(line + 9, buf, host_file(dir, line + 9, buf, sizeof(buf)));
+    free(names);
+    run("pkg install vlm web mailfilter");
+    if (failed_calls)
+        printf("%s", out);
+    CHECK_EQ(failed_calls, 0);
+    CHECK(there("/var/apps/geom/examples/fw1.json") && there("/var/bin/airfoil-seed") && there("/var/apps/tui/tui.lua"));
+    CHECK(there("/var/apps/files/fs.lua") && !there("/var/apps/files/hostlfs.lua"));
+    HAS("  foil-polars (lua)\n");
+    HAS("  airfoil-seed (sh)\n");
+    run("pkg list");
+    CHECK_EQ(failed_calls, 0);
+    CHECK(!strstr(out, "["));               // each signed by the key
+    run("pkg update");
+    HAS("nothing newer");
+    run("pkg remove foil airfoils geom vlm files tui web mailfilter");
+    CHECK_EQ(failed_calls, 0);
+    run("pkg list");
+    HAS("no packages");
+    clean("/var");
+    psram = false;
+}
+
+TEST_MAIN(RUN(root_installs_for_everyone); RUN(a_user_installs_at_home); RUN(an_update_takes_the_old_files_away);
+          RUN(needs_are_found_beside_it); RUN(signatures); RUN(an_archive_must_match_its_list); RUN(not_packages);
+          RUN(names_that_are_taken); RUN(what_is_typed); RUN(stopped_anywhere_it_is_finished_or_undone);
+          RUN(a_removal_stopped_anywhere); RUN(what_is_in_use_stays); RUN(a_card_that_changes_or_is_full);
+          RUN(downloads); RUN(a_repository_that_lies); RUN(indexes_refused); RUN(another_repository);
+          RUN(a_download_stopped); RUN(keys); RUN(the_apps_as_packed);
+          serve_nothing();)

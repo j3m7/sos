@@ -12,7 +12,8 @@ local rules = require("rules")
 local HEADER, PIECE = 16384, 4096       -- as much of a message as is read, and at a time
 local BATCH = 500                       -- messages to move before they are moved: what a move() takes
 local LIMIT = 240                       -- seconds of looking in a run with --apply: cron ends one at 10 minutes
-local home = here:match("^(/home/[^/]+)/")
+-- Where it is installed says whose it is, or, from the system's area, their modules' directory on package.path.
+local home = here:match("^(/home/[^/]+)/") or package.path:match("(/home/[^/;]+)/lib/%?%.lua")
 
 local account, apply, all
 for _, a in ipairs(arg) do
@@ -25,7 +26,7 @@ if not account or not account:find("^[a-z0-9-]+$") then
   print("usage: mailfilter <account> [--apply] [--all]")
   return
 end
-if not home then error("run it as a user: it is installed in a home (install.sh)", 0) end
+if not home then error("run it as a user: root's scripts have no home", 0) end
 if not sos.mail then error("this SOS has no sos.mail", 0) end
 
 local rules_file = home .. "/mailrules.lua"

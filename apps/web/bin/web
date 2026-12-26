@@ -1,6 +1,6 @@
 #!/sys/bin/lua -p
 -- a text browser: web [-d] [<address or file>]
--- Launcher, installed by install.sh as ~/bin/web; the program is in ~/apps.
+-- Launcher; the program is in apps/web beside the bin/ this is in.
 arg[0] = arg[0]:match("^(.*)/bin/[^/]*$") .. "/apps/web/web.lua"
 if not pcall(require, "lfs") then error("web needs a newer SOS (one with lfs): update the image", 0) end
 local f = assert(io.open(arg[0]))

@@ -1,5 +1,5 @@
 -- polars: runs a job file of airfoil polars, as vlm's `polars` writes it (geom/DESIGN.md §15).
---   foil-polars <job file>                                 on the board (install.sh)
+--   foil-polars <job file>                                 on the board
 --   lua foil/polars.lua <job file>                         on a workstation
 -- Each line is "name Re Ncrit Mach". Each polar is foil's viscous solution from 0° up in steps of
 -- 0.5° until 4 points in a row fail to converge or 20°, then, the boundary layers started afresh,

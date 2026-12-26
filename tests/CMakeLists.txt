@@ -3050,6 +3050,23 @@ if (TARGET wolfcrypt_host)
     target_link_libraries(test_pkg PRIVATE wolfcrypt_host)
     add_test(NAME pkg COMMAND test_pkg)
     sos_fuzz(pkg ${PKG_SRC})
+    # The command itself, over the file layer's backend in memory and over ext4 as its twin, with a scripted
+    # HTTP client: archives made and signed by the test.
+    add_executable(test_pkg_cmd test_pkg_cmd.c ${PKG_SRC} ${SOS_ROOT}/src/pkg/pkgcmd.c
+        ${SOS_ROOT}/src/pkg/pkgarea.c ${SOS_ROOT}/src/pkg/pkgkeys.c ${SOS_ROOT}/src/files/tarread.c
+        ${SOS_ROOT}/src/files/tar_parse.c ${SOS_ROOT}/src/files/gz.c ${SOS_ROOT}/src/files/bigjob.c
+        ${SOS_ROOT}/src/files/walk.c ${SOS_ROOT}/src/files/stage.c ${SOS_ROOT}/src/files/files.c
+        ${SOS_ROOT}/src/files/rm_cwd.c ${SOS_ROOT}/src/files/samepath.c ${SOS_ROOT}/src/files/path.c
+        ${SOS_ROOT}/src/shell/cmdcheck.c ${SOS_ROOT}/src/core/loopwake.c
+        ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/src/time/timeconv.c ${FS_MEM_SRC}
+        stub_shell_waits.c stub_rm_cwd.c)
+    target_include_directories(test_pkg_cmd PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
+    target_compile_definitions(test_pkg_cmd PRIVATE FS_MEM_ENTRIES=400)
+    target_link_libraries(test_pkg_cmd PRIVATE zlib_host wolfcrypt_host)
+    add_test(NAME pkg_cmd COMMAND test_pkg_cmd)
+    # The apps' own packages: made by apps/pack.py, signed by ssh-keygen, installed by the command.
+    add_test(NAME pkg_packed COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/pkg-packed.sh $<TARGET_FILE:test_pkg_cmd>)
+    set_tests_properties(pkg_packed PROPERTIES SKIP_RETURN_CODE 77)
     sos_fuzz_use(pkg LINK wolfcrypt_host)
 endif()
 if (TARGET wolfcrypt_host)                          # what anyone can send to the tunnel's port
@@ -3716,6 +3733,11 @@ sos_ext4_twin(test_edit_cmd)
 sos_ext4_twin(test_gzip)
 sos_ext4_twin(test_tar)
 sos_ext4_twin(test_unzip)
+if (TARGET test_pkg_cmd)
+    sos_ext4_twin(test_pkg_cmd NO_TEST)
+    sos_split_test(pkg_cmd_ext4 test_pkg_cmd_ext4 stops=stopped_anywhere_it_is_finished_or_undone
+        more_stops=a_removal_stopped_anywhere,a_download_stopped)
+endif()
 sos_ext4_twin(test_tar_limits xf_remembers_what_mem_limit_tar_sets)
 sos_ext4_twin(test_files)
 # These two run with the RAM disk's check of itself (SOS_RAMDISK_VERIFY, ext4_ramdisk.h): what

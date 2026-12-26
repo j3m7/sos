@@ -1,6 +1,6 @@
 #!/sys/bin/lua -p -m 4M
 -- 2D airfoil analysis: foil [<airfoil file or database name>]
--- Launcher, installed by install.sh as ~/bin/foil; the program is in ~/apps.
+-- Launcher; the program is in apps/foil beside the bin/ this is in.
 arg[0] = arg[0]:match("^(.*)/bin/[^/]*$") .. "/apps/foil/foil.lua"
 if not pcall(require, "lfs") then error("foil needs a newer SOS (one with lfs): update the image", 0) end
 local f = assert(io.open(arg[0]))

@@ -200,7 +200,10 @@ bool pkg_next_file(const char *text, size_t len, size_t *at, pkg_file_t *f) {
 
 // --- the whole ---------------------------------------------------------------------------------
 
-static const char *read_line(pkg_t *p, span_t line, unsigned number, char last[PKG_PATH_MAX + 1]) {
+static const char unknown[] = "unknown line";
+
+// The lines that PKG and a block of the index share. `unknown` for one that isn't of them.
+static const char *read_key(pkg_t *p, span_t line, unsigned number) {
     span_t v;
     for (size_t i = 0; i < line.n; i++)
         if ((unsigned char)line.s[i] < ' ' || line.s[i] == 0x7f)
@@ -217,19 +220,6 @@ static const char *read_line(pkg_t *p, span_t line, unsigned number, char last[P
         if (!keyed(line, "version", &v))
             return "the second line isn't the version";
         return pkg_version_read(v.s, v.n, &p->version) ? NULL : "bad version";
-    }
-    if (keyed(line, "file", &v)) {
-        pkg_file_t f;
-        const char *why = read_file(v, &f);
-        if (!why)
-            why = path_why(f.path, p->name);
-        if (!why && strcmp(last, f.path) >= 0)          // so none is there twice
-            why = "files not in order";
-        if (why)
-            return why;
-        strcpy(last, f.path);
-        p->files++;
-        return NULL;
     }
     if (keyed(line, "about", &v)) {
         if (p->about[0])
@@ -249,7 +239,25 @@ static const char *read_line(pkg_t *p, span_t line, unsigned number, char last[P
         p->psram = true;
         return NULL;
     }
-    return "unknown line";
+    return unknown;
+}
+
+static const char *read_line(pkg_t *p, span_t line, unsigned number, char last[PKG_PATH_MAX + 1]) {
+    span_t v;
+    const char *why = read_key(p, line, number);
+    if (why != unknown || !keyed(line, "file", &v))
+        return why;
+    pkg_file_t f;
+    why = read_file(v, &f);
+    if (!why)
+        why = path_why(f.path, p->name);
+    if (!why && strcmp(last, f.path) >= 0)              // so none is there twice
+        why = "files not in order";
+    if (why)
+        return why;
+    strcpy(last, f.path);
+    p->files++;
+    return NULL;
 }
 
 const char *pkg_read(const char *text, size_t len, pkg_t *p, unsigned *line) {
@@ -269,4 +277,63 @@ const char *pkg_read(const char *text, size_t len, pkg_t *p, unsigned *line) {
     if (*line < 2)
         return "PKG is cut short";
     return p->files ? NULL : "no files";
+}
+
+// --- the index ---------------------------------------------------------------------------------
+
+static bool archive_ok(span_t v) {
+    static const char end[] = ".tgz";
+    const size_t e = sizeof(end) - 1;
+    if (v.n <= e || v.n > PKG_ARCHIVE_MAX || v.s[0] == '.' || memcmp(v.s + v.n - e, end, e) != 0)
+        return false;
+    for (size_t i = 0; i < v.n; i++) {
+        char c = v.s[i];
+        if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '.' ||
+              c == '-' || c == '_'))
+            return false;
+    }
+    return true;
+}
+
+static const char *read_offer_line(pkg_offer_t *o, span_t line, unsigned number) {
+    span_t v;
+    const char *why = read_key(&o->pkg, line, number);
+    if (why != unknown)
+        return why;
+    if (keyed(line, "archive", &v)) {
+        if (o->archive[0])
+            return "a key given twice";
+        if (!archive_ok(v))
+            return "bad archive name";
+        copy(o->archive, v);
+        return NULL;
+    }
+    if (!keyed(line, "size", &v))
+        return why;
+    if (o->size)
+        return "a key given twice";
+    for (size_t i = 0; i < v.n; i++) {
+        if (v.s[i] < '0' || v.s[i] > '9' || o->size > (INT32_MAX - 9) / 10)
+            return "bad size";
+        o->size = o->size * 10 + (uint32_t)(v.s[i] - '0');
+    }
+    return o->size ? NULL : "bad size";
+}
+
+bool pkg_next_offer(const char *text, size_t len, size_t *at, unsigned *line, pkg_offer_t *o,
+                    const char **why) {
+    memset(o, 0, sizeof(*o));
+    *why = NULL;
+    unsigned number = 0;                                // in the block
+    span_t l;
+    while (next_line(text, len, at, &l)) {
+        ++*line;
+        if (!l.n && number)
+            break;
+        if (l.n && (*why = read_offer_line(o, l, ++number)))
+            return false;
+    }
+    if (number && (!o->archive[0] || !o->size))
+        *why = "no archive or no size";
+    return number && !*why;
 }

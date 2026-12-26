@@ -19,6 +19,7 @@
 #define NS_MAX   32
 
 #define ARMOR_BEGIN "-----BEGIN SSH SIGNATURE-----\n"
+#define B64_MAX 512                     // an Ed25519 signature's base64 is about 240 characters
 #define ARMOR_END   "-----END SSH SIGNATURE-----"
 
 // --- SSH's strings: a length of four bytes, then the bytes ----------------------------------------
@@ -63,7 +64,7 @@ static size_t put(uint8_t *to, const void *data, size_t n) {
 // --- a signature --------------------------------------------------------------------------------
 
 const char *sshsig_read(const char *text, size_t len, const char *ns, sshsig_t *s) {
-    static const char not_one[] = "not an SSH signature";
+    static const char not_one[] = "not an SSH signature", other_key[] = "not signed with an Ed25519 key";
     memset(s, 0, sizeof(*s));
     const size_t begin = sizeof(ARMOR_BEGIN) - 1, end = sizeof(ARMOR_END) - 1;
     if (len > SSHSIG_TEXT_MAX)
@@ -73,12 +74,15 @@ const char *sshsig_read(const char *text, size_t len, const char *ns, sshsig_t *
     if (len < begin + end || memcmp(text, ARMOR_BEGIN, begin) != 0 ||
         memcmp(text + len - end, ARMOR_END, end) != 0)
         return not_one;
-    char b64[SSHSIG_TEXT_MAX];
+    char b64[B64_MAX];
     size_t n = 0;
     for (size_t i = begin; i < len - end; i++)
-        if (text[i] != '\n')
+        if (text[i] != '\n') {
+            if (n == sizeof(b64))
+                return other_key;
             b64[n++] = text[i];
-    uint8_t blob[SSHSIG_TEXT_MAX * 3 / 4];
+        }
+    uint8_t blob[B64_MAX * 3 / 4];
     int got = config_base64_decode(b64, n, blob, sizeof(blob));
     if (got < MAGIC_LEN + 4 || memcmp(blob, MAGIC "\0\0\0\1", MAGIC_LEN + 4) != 0)
         return not_one;                                         // or of a later version
@@ -88,7 +92,7 @@ const char *sshsig_read(const char *text, size_t len, const char *ns, sshsig_t *
         !take(&in, &sig) || in.n)
         return not_one;
     if (!take_ed25519(key, s->key, sizeof(s->key)) || !take_ed25519(sig, s->sig, sizeof(s->sig)))
-        return "not signed with an Ed25519 key";
+        return other_key;
     if (!is(space, ns))
         return "signed for another use";
     if (!is(hash, HASH))

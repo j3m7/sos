@@ -1,6 +1,6 @@
 #!/sys/bin/lua
 -- the airfoil database: airfoil-list [--poor] [<pattern>]
--- Launcher, installed by install.sh as ~/bin/airfoil-list; the program is in ~/apps.
+-- Launcher; the program is in apps/airfoils beside the bin/ this is in.
 arg[0] = arg[0]:match("^(.*)/bin/[^/]*$") .. "/apps/airfoils/list.lua"
 if not pcall(require, "lfs") then error("airfoil-list needs a newer SOS (one with lfs): update the image", 0) end
 local f = assert(io.open(arg[0]))

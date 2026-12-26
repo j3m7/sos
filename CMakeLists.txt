@@ -556,6 +556,12 @@ set(SOS_SOURCES_FILES
     src/edit/fsedit.c
     src/man/man.c
     src/man/man_topic.c
+    src/pkg/pkgcmd.c
+    src/pkg/pkgarea.c
+    src/pkg/pkgfile.c
+    src/pkg/pkgkeys.c
+    src/pkg/pkgplan.c
+    src/pkg/sshsig.c
     src/files/gz.c
     src/files/gzip.c
     src/files/gzw.c

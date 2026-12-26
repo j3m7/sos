@@ -140,5 +140,5 @@ Measured on the board (`foil/bench/`), and what they mean for this code:
 
 ## Installing on a board
 
-`./install.sh [<user>@]<host>` (README.md) puts foil in the user's `~/apps/foil` with the launchers
+`pkg install foil` (README.md) puts foil in the user's `~/apps/foil` with the launchers
 `foil` and `foil-polars` in `~/bin`.

@@ -1,0 +1,5 @@
+name: tetris
+version: 1.0.0
+about: Tetris
+board: psram
+bin: tetris sdk/out/tetris

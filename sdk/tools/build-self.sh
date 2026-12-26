@@ -4,7 +4,8 @@
 #
 # build-self.sh <compiler's directory>: out/tcc, the compiler itself as a program for SOS, and out/cc, the one to use. It is compiled by the
 # PC's copy (<compiler's directory>, from build-tcc.sh), with our C library (libc.sh) and libc/tcc/ for what only
-# the compiler asks for. JOBS: how many files at once (6).
+# the compiler asks for. JOBS: how many files at once (6). SOS_CC: where out/cc finds its libraries and headers on
+# the board (/var/cc; its package has them in /var/apps/cc).
 set -euo pipefail
 tcc=$(cd "${1:?usage: build-self.sh <compiler\'s directory>}" && pwd)
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
@@ -44,7 +45,7 @@ nice xargs -P "${JOBS:-6}" -d '\n' -I{} bash -c 'one {}' < "$out/jobs" || true
 "$here/tools/cc.sh" "$tcc" --libc -o "$out/../tcc" "$out"/*.o
 # `cc`: the same with apps/cc/cc.c in front of its main(), without which it would need a dozen options in every command.
 mkdir -p "$out/cc"
-one "$out/cc/cc.o" -c "$here/../apps/cc/cc.c" "'-DSOS_CC=\"/var/cc\"'"
+one "$out/cc/cc.o" -c "$here/../apps/cc/cc.c" "'-DSOS_CC=\"${SOS_CC:-/var/cc}\"'"
 tccmain=$(grep -m1 ' [^ ]*driver/tcc\.c' "$out/jobs")
 one "$out/cc/tcc.o" "${tccmain#* }" -Dmain=compiler_main
 "$here/tools/cc.sh" "$tcc" --libc -Wl,--gc-sections -heap-size=2097152 -o "$out/../cc" "$out/cc/cc.o" "$out/cc/tcc.o" "$out"/00[2-9].o "$out"/0[1-9]?.o

@@ -103,15 +103,16 @@ pkg key remove <name>            root
    Put them in order, needs first.
    Refuse, with every reason at once: a need not met, a circle, an update that an installed package's
    `needs` doesn't allow, a `bin` name that is a built-in's, or that another package or file has.
-   An older version, or the same one, needs `-f`.
-2. **Unpack** into `apps/.new`, private to whoever installs, with `files/extract.h`,
-   checking each file against `PKG`.
+   An older version, or the same one, needs `-f`; so does replacing an app or program that no package has.
+2. **Unpack** into `apps/.new`, private to whoever installs, checking each file against `PKG`. `pkg` writes the
+   files itself, not `files/extract.h`: only names in the list are ever made. When it is whole and on the card,
+   `.new` is renamed `.ready`: from then on the install is finished, not undone.
 3. **Put in place** by renames: the old `apps/<name>` to `apps/.old`, the new one in, then the pages,
-   then the launchers. Delete `.old`.
+   then the launchers. What the old version had and the new one hasn't goes too. Delete `.old`.
 
 - An error or Ctrl-C before step 3 leaves what was installed as it was.
 - A power cut in step 3 can leave the app missing or the launchers old. The next `pkg` command that
-  changes the area sees `.old` or `.new` and finishes or undoes it before anything else.
+  changes the area sees `.ready` and finishes it, or `.new` and throws it away, before anything else.
 - With several packages each is put in place before the next is unpacked, so a stop leaves whole
   packages.
 - The last line names the programs added and their kind (`foil (lua)`). A shell script that root
@@ -133,7 +134,7 @@ directory. What it needed stays.
   the signed `PKG`, and a name or version that differs is refused. So it isn't signed. What a
   dishonest server could still do is hide an update or offer an older signed version; an older one
   doesn't replace a newer without `-f`.
-- **Downloads go to `apps/.new`** and are deleted after the install. No redirects.
+- **Downloads go to `apps/.get`** and are deleted after the install. No redirects.
 - An archive's name holds its version, and a published one is never changed. A fix is a new version.
 - **What would be downloaded** is listed with sizes before it starts.
 
@@ -187,7 +188,7 @@ directory. What it needed stays.
 
 - **Memory:** nothing while idle. A run holds what `tar x` holds, and takes the same one-at-a-time turn
   (`files/bigjob.h`). The parsed `PKG` files come on top, at most 32 packages a run.
-- **Flash:** to be measured. The unpacking is there already.
+- **Flash:** 29 KB. The unpacking, the signatures' arithmetic and HTTPS were there already.
 
 ## 11. Tests
 
@@ -200,8 +201,9 @@ outside §3, and a cut after each write of step 3 for one small package.
 
 1. **`PKG`, versions, the order, signatures and keys:** pure C, no card (`src/pkg/`). **Written.**
 2. **`tar`'s reading loop shared:** `files/tarread.h`, which `tar.c` uses too. **Written.**
-3. **`pkg` for archives on the card,** with `pkg key` and `man pkg`.
-4. **Downloads:** the index, `install <name>`, `update`, `available`.
-5. **In `apps/`:** a `PKG` for each app (a directory there, its launchers in its `bin/`, is one
-   package), the script that packs and signs, the `packages` branch; `install.sh` goes. `cc` can be a
-   package too, with its source offered as `sdk/LICENCES.md` says.
+3. **`pkg` for archives on the card,** with `pkg key` and `man pkg`. **Written.**
+4. **Downloads:** the index, `install <name>`, `update`, `available`. **Written.**
+5. **In `apps/`:** a `PKG.in` for each app, and `pack.py`, which makes, signs and lists the packages.
+   `install.sh` has gone. **Written.** `cc` is a package too, for the system's area only, as it finds its
+   libraries by a path compiled in; `pack.py` puts its source beside it, as `sdk/LICENCES.md` says.
+6. **Left:** the `packages` branch, with packages signed by the owner's key, and the board run.

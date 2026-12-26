@@ -1,0 +1,7 @@
+name: geom
+version: 1.0.0
+about: an editor for an aircraft's geometry
+needs: airfoils, files, foil, tui
+board: psram
+files: *.lua examples/*.json
+not: hostjson.lua

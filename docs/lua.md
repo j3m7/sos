@@ -164,6 +164,7 @@ return main(...)
   default mask of 022 gives that; a `chmod` that narrows them breaks the app for everyone.
 - **The launcher needs `chmod +x`**: a new file is 0644, and without it the first run says
   `lua: /var/bin/plot: not marked to run: chmod +x` (or `sh:`).
+- **[`pkg`](files.md#packages) does all this** for an app made into a package.
 - To install by hand: `tar xf` the archive into `/var/apps`, write the launcher, `chmod +x` it.
 
 ### A user's own modules

@@ -50,6 +50,19 @@ const char *pkg_read(const char *text, size_t len, pkg_t *p, unsigned *line);
 // pkg_read() took.
 bool pkg_next_file(const char *text, size_t len, size_t *at, pkg_file_t *f);
 
+// The repository's index (§6): a block for each archive, an empty line between two. A block has PKG's keys but
+// for `file`, and `archive` and `size`. It only says what to fetch; the archive's own PKG is what counts.
+#define PKG_ARCHIVE_MAX 64
+typedef struct {
+    pkg_t pkg;                      // files is 0
+    char archive[PKG_ARCHIVE_MAX + 1];  // a file name of letters, digits, '.', '-' and '_', ending in ".tgz"
+    uint32_t size;                  // bytes, at least 1
+} pkg_offer_t;
+// The next block: *at and *line are 0 at first. False when there are no more, or with *why set (static text)
+// when the one at *line can't be read; nothing after it is.
+bool pkg_next_offer(const char *text, size_t len, size_t *at, unsigned *line, pkg_offer_t *o,
+                    const char **why);
+
 bool pkg_name_ok(const char *name);
 bool pkg_version_read(const char *s, size_t n, pkg_version_t *v);
 int pkg_version_cmp(const pkg_version_t *a, const pkg_version_t *b);     // < 0, 0, > 0

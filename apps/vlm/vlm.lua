@@ -1,6 +1,6 @@
 -- vlm: vortex-lattice analysis of a whole aircraft, an AVL-like OPER in Lua.
 --   lua vlm.lua [<file.avl>]
--- On SOS install.sh puts it in ~/apps, started as `vlm`; it needs its state in PSRAM (`lua -p -m 6M`)
+-- On SOS its package puts it in apps/, started as `vlm`; it needs its state in PSRAM (`lua -p -m 6M`)
 -- for more than a few dozen vortices. This file's directory, then ../geom, ../airfoils and ../foil
 -- (for geom configurations, the airfoil database and NACA sections) are searched first.
 do

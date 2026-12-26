@@ -1,0 +1,5 @@
+name: mailfilter
+version: 1.0.0
+about: sorts mail into folders by rules
+needs: files
+files: *.lua

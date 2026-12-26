@@ -1,12 +1,26 @@
 # pkg: packages
 
-Apps as signed tar files ([design](../../docs/design/packages.md)). Only the parts with no card are here so far;
-nothing in the firmware uses them yet, and it doesn't build them.
+Apps as signed tar files, installed with what they need ([design](../../docs/design/packages.md); `man pkg`).
 
 | File | What it does |
 |---|---|
-| `pkgfile.c` | the `PKG` file: name, version, needs, every file with its SHA-256 |
+| `pkgcmd.c` | the `pkg` command, one shell job: finds, checks, downloads, unpacks; its states are at the top of the file |
+| `pkgarea.c` | an area (the system's, a user's home), and putting a package in place there by renames |
+| `pkgkeys.c` | the trusted keys: what a signature is worth, and `pkg key` |
+| `pkgfile.c` | the `PKG` file (name, version, needs, every file with its SHA-256) and the repository's index |
 | `pkgplan.c` | whether every need is met after an install or removal, and the order to install in |
 | `sshsig.c` | signatures made by `ssh-keygen -Y sign`, and the file of trusted keys |
 
-Pure C, host tested (`tests/test_pkg.c`) and fuzzed (`tests/fuzz/fuzz_pkg.c`).
+The last three are pure C.
+
+- **The archive is read by `files/tarread.h`,** as `tar x` reads one, but its files are written here and not by
+  `files/extract.h`: the only names that are ever made are those in the signed list.
+- **What was checked is what counts.** `PKG` stays in memory from the check on, and every file unpacked is held
+  to it. The archive is read a second time then, and it may be in a directory that others can write.
+- **After a stop,** the names in `apps/` say what to do: `.new` was never whole and is thrown away, `.ready` is
+  whole and is put in place, `.old` is on its way out (`pkgarea.h`). Each step makes one change, and doing
+  a step again does no harm.
+
+Tests: `tests/test_pkg.c` (the pure parts), `tests/test_pkg_cmd.c` (the command, in memory and over ext4, stopped
+at every step), `tests/pkg-packed.sh` (the apps' own packages, as `apps/pack.py` makes them),
+`tests/fuzz/fuzz_pkg.c`.

@@ -51,6 +51,8 @@ Releases are listed on the [releases page](https://github.com/j3m7/sos/releases)
   SOS uses ext4 cards, with a journal. The board formats the card itself (`sd format`,
   encrypted or plain), checks it (`sd check`) and takes over a card from another configuration
   (`sd adopt`); a damaged card is repaired with `e2fsck` on a computer.
+- **Packages:** `pkg` installs apps and what they need, from a repository or a file on the card, only if a key
+  you trust signed them; root's are everybody's, a user's are their own.
 - **HTTPS:** a TLS client (1.3, and 1.2 for servers without it) that checks certificates
   against a small list of trusted roots, to which you can add your own. `fetch` downloads to
   the card or into a pipe, and `http` makes single requests.

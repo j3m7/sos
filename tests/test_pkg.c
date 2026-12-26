@@ -116,6 +116,52 @@ TEST(files_refused) {
     CHECK(!strcmp(why(text), "path too long"));
 }
 
+static const char *offers_why(const char *text, unsigned *n, unsigned *line) {
+    static pkg_offer_t o;
+    const char *w;
+    *n = *line = 0;
+    for (size_t at = 0; pkg_next_offer(text, strlen(text), &at, line, &o, &w);)
+        ++*n;
+    return w ? w : "";
+}
+#define OFFERS(text, count, expected) \
+    CHECK(!strcmp(offers_why(text, &n, &line), expected)); CHECK_EQ(n, count)
+#define END "archive: foil-1.2.tgz\nsize: 1234\n"
+
+TEST(the_index) {
+    static const char text[] = "\n" HEAD "about: x\nneeds: tui\nboard: psram\n" END "\n\nname: tui\nversion: 3\n"
+        "size: 5\narchive: tui_3.tgz\n";
+    pkg_offer_t o;
+    unsigned n, line = 0;
+    size_t at = 0;
+    const char *w;
+    CHECK(pkg_next_offer(text, sizeof(text) - 1, &at, &line, &o, &w) && !w);
+    CHECK(!strcmp(o.pkg.name, "foil") && o.pkg.psram && o.pkg.needs_n == 1 && !strcmp(o.pkg.about, "x"));
+    CHECK(!strcmp(o.archive, "foil-1.2.tgz"));
+    CHECK_EQ(o.size, 1234);
+    CHECK(pkg_next_offer(text, sizeof(text) - 1, &at, &line, &o, &w) && !strcmp(o.pkg.name, "tui"));
+    CHECK(!o.pkg.psram && !o.pkg.needs_n && o.size == 5);
+    CHECK(!pkg_next_offer(text, sizeof(text) - 1, &at, &line, &o, &w) && !w);
+    OFFERS("", 0, "");
+    OFFERS("\n\n", 0, "");
+    OFFERS(HEAD END HEAD END, 0, "unknown line");       // no empty line between them
+    CHECK_EQ(line, 5);
+    OFFERS(HEAD END "\n" HEAD "size: 1\n", 1, "no archive or no size");
+    OFFERS(HEAD "archive: a.tgz\n", 0, "no archive or no size");
+    OFFERS(HEAD ONE END, 0, "unknown line");
+    OFFERS("version: 1\n", 0, "the first line isn't the name");
+    OFFERS(HEAD "archive: ../a.tgz\n", 0, "bad archive name");
+    OFFERS(HEAD "archive: .a.tgz\n", 0, "bad archive name");
+    OFFERS(HEAD "archive: a.tar\n", 0, "bad archive name");
+    OFFERS(HEAD "archive: a b.tgz\n", 0, "bad archive name");
+    OFFERS(HEAD "archive: .tgz\n", 0, "bad archive name");
+    OFFERS(HEAD END "archive: a.tgz\n", 0, "a key given twice");
+    OFFERS(HEAD END "size: 3\n", 0, "a key given twice");
+    OFFERS(HEAD "size: 0\n", 0, "bad size");
+    OFFERS(HEAD "size: -1\n", 0, "bad size");
+    OFFERS(HEAD "size: 4294967297\n", 0, "bad size");
+}
+
 TEST(versions) {
     pkg_version_t a, b;
     static const char *const bad[] = {"", "1.", ".1", "1..2", "1.2.3.4", "01", "1.02", "65536", "-1", "1a", " 1",
@@ -304,6 +350,6 @@ TEST(the_keys_file) {
     CHECK(!sshsig_next_key(keys, sizeof(keys) - 1, &at, &k));
 }
 
-TEST_MAIN(RUN(a_whole_file); RUN(lines_refused); RUN(needs_refused); RUN(files_refused); RUN(versions);
+TEST_MAIN(RUN(a_whole_file); RUN(lines_refused); RUN(needs_refused); RUN(files_refused); RUN(the_index); RUN(versions);
           RUN(what_is_needed_comes_first); RUN(needs_not_met); RUN(removals); RUN(circles_and_doubles);
           RUN(a_signature_of_openssh); RUN(signatures_refused); RUN(the_keys_file);)

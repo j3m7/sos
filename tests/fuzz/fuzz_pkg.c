@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// src/pkg's readers: a PKG file, a signature and the keys file, which come in an archive anyone can make.
+// src/pkg's readers: a PKG file and its signature, which come in an archive anyone can make, the keys file, and the
+// index a server sends.
 // The input is each of them in turn. A PKG that is taken lists as many files as it says, each inside the
 // package's places, in order.
 
@@ -35,6 +36,12 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
         }
         MUST(n == p.files);
     }
+    static pkg_offer_t o;
+    const char *why = NULL;
+    line = 0;
+    for (size_t at = 0; pkg_next_offer(text, size, &at, &line, &o, &why);)
+        MUST(!why && pkg_name_ok(o.pkg.name) && o.size && o.archive[0] != '.' && !strchr(o.archive, '/') &&
+             strlen(o.archive) <= PKG_ARCHIVE_MAX && !o.pkg.files);
     sshsig_t s;
     if (!sshsig_read(text, size, "sos-package", &s))
         (void)sshsig_good(&s, "sos-package", text, size);

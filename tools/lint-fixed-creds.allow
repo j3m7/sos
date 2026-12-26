@@ -95,3 +95,5 @@ src/mail/store.c:mail_store_remove | as mail_store_add: the account's owner's re
 src/files/stage.c:make_own_dir | a user's staging directory /var/tmp/<uid>: root's /var/tmp is not theirs to write, so the firmware makes the path it named from the uid, private, and gives it to the user
 src/httpd/httpd_rules.c:"#define RULES_CRED (&FS_ROOT)" | /var/conf/httpd.conf, a fixed path only root changes: the server's rules, whoever starts it or asks `httpd check`
 src/httpd/httpd_file.c:begin | /var/www, read as "nobody" (httpd.md decision 9): a file others can't read is never served; ~/public_html is read as its owner
+src/pkg/pkgkeys.c:pkgkeys_load | /var/conf/pkg/keys, a fixed path only root changes: the keys trusted to sign packages, whoever installs
+src/pkg/pkgcmd.c:repository | /var/conf/pkg/source, a fixed path only root changes: the repository's address, whoever installs
