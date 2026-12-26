@@ -39,6 +39,9 @@ extern const char *const memguard_tests[];      // what memguard_test() knows; e
 // Do what the table forbids. Returns only if nothing stopped it (true), or if it couldn't be tried,
 // or `what` isn't known (false).
 bool memguard_test(const char *what);
+// Two shared handlers for an interrupt nothing uses, added, run and removed again. True if each ran as
+// it should.
+bool memguard_test_handlers(void);
 void memguard_test_off(void);           // the calling core's MPU off until the next boot
 #endif
 

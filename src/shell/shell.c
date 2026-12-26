@@ -2551,12 +2551,24 @@ static bool memguard_test_on_core1(const char *what) {
     return core1_done;
 }
 
-// `crash [core1] run-...|write-...` and `crash unguard` (test builds only, docs/design/core0-mpu.md §9).
+// `crash [core1] run-...|write-...` and `crash unguard|handlers` (test builds only, docs/design/core0-mpu.md §9).
 // False: not one of them.
 static bool crash_memguard(shell_t *sh, const char *what) {
     if (!strcmp(what, "unguard")) {
         shell_log_change(sh, "crash: core 0's memory protection off until the next boot (testing)");
         memguard_test_off();
+        return true;
+    }
+    // What changes handlers after the boot: the SDK's calls, and the console's UART, without its setting.
+    if (!strcmp(what, "handlers")) {
+        bool ok = memguard_test_handlers();
+        if (!console_uart_running()) {
+            console_uart_start();
+            console_uart_stop();
+        }
+        shell_printf(sh, "crash handlers: %s\n", ok ? "changed, and ran as they should" : "wrong");
+        if (!ok)
+            shell_job_failed(sh);
         return true;
     }
     bool core1 = !strncmp(what, "core1 ", 6);
@@ -3227,6 +3239,7 @@ static const shell_word_t crash_words[] = {W("fault"), W("stack"), W("panic"), W
                                            W("brownout"), W("canary"), W("run-heap"), W("run-stack"),
                                            W("run-static"), W("run-psram"), W("write-vectors"),
                                            W("write-code"), W("write-image"), W("unguard"),
+                                           W("handlers"),
 #endif
                                            END};
 static const shell_word_t uptime_words[] = {W("history"), END};
