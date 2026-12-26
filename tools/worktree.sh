@@ -14,27 +14,35 @@
 #                                             has modified or untracked files (git status;
 #                                             ignored files such as builds don't count);
 #                                             --force drops it anyway, losing them
-#   tools/worktree.sh deps-sync               copy the dependencies to the local disk again
+#   tools/worktree.sh deps-sync               copy the Pico SDK to the local disk again, and
+#                                             make the libraries' trees for the pins of the
+#                                             checkout this is run in
 #   tools/worktree.sh where                   the settings in use
 #
 # The settings are the machine's, in ${XDG_CONFIG_HOME:-~/.config}/sos/worktrees.conf:
 #   worktrees=<directory for new worktrees>
 #   deps=<directory for the local copies of the dependencies>
 #
-# deps-sync reads where the dependencies are from the main checkout's local.cmake (WOLFSSL_ROOT,
-# WOLFSSH_ROOT, LUA_ROOT, PICO_SDK_PATH) and the environment's PICO_SDK_PATH, and
-# copies each with its git state to <deps>/<its directory name>. The originals stay as they are.
-# new copies the main checkout's local.cmake into the worktree and adds the local copies' paths
-# at its end, so they win over the originals; the git metadata stays in the main checkout.
+# The libraries SOS takes as submodules (wolfSSL, wolfSSH, Lua, zlib) are not copied by hand:
+# a worktree's local.cmake sets SOS_DEPS_DIR to <deps>, and its build takes each from
+# <deps>/<name>-<commit>, the commit its own branch pins, made the first time a build asks for it
+# (cmake/deps.cmake, tools/deps.sh). A branch from before a library's update and one from after
+# build side by side. deps-sync makes this checkout's ahead of time, and copies the Pico SDK,
+# which no commit of SOS pins: from PICO_SDK_PATH in the main checkout's local.cmake or the
+# environment, with its git state, to <deps>/<its directory name>. The original stays as it is.
+# new copies the main checkout's local.cmake into the worktree and adds, at its end,
+# SOS_DEPS_DIR, the SDK's local copy and an unset() of each library tree the main checkout's
+# names, so that the pin decides; the git metadata stays in the main checkout.
 
 set -euo pipefail
 
-usage() { sed -n '9,18p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+usage() { sed -n '9,20p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
 [[ $# -ge 1 ]] || usage
 cmd=$1
 shift
 
-common=$(git -C "$(dirname "$0")" rev-parse --path-format=absolute --git-common-dir)
+here=$(cd "$(dirname "$0")" && pwd)
+common=$(git -C "$here" rev-parse --path-format=absolute --git-common-dir)
 main=$(dirname "$common")                       # the main checkout, whose .git is shared
 conf=${SOS_WORKTREES_CONF:-${XDG_CONFIG_HOME:-$HOME/.config}/sos/worktrees.conf}
 
@@ -62,7 +70,7 @@ endif()
 if (NOT PICO_SDK_PATH AND DEFINED ENV{PICO_SDK_PATH})
     set(PICO_SDK_PATH "$ENV{PICO_SDK_PATH}")
 endif()
-foreach(v PICO_SDK_PATH WOLFSSL_ROOT WOLFSSH_ROOT LUA_ROOT)
+foreach(v PICO_SDK_PATH WOLFSSL_ROOT WOLFSSH_ROOT LUA_ROOT ZLIB_ROOT)
     if (${v})
         message("${v}=${${v}}")
     endif()
@@ -79,12 +87,20 @@ where)
     echo "worktrees:     ${wtdir:-(not set)}"
     echo "deps:          ${depsdir:-(not set)}"
     dep_paths | sed 's/^/  from local.cmake: /'
+    if [[ -n $depsdir ]]; then
+        "$here/deps.sh" pins | while read -r name commit; do
+            copy=$depsdir/$name-${commit:0:12}
+            [[ -d $copy ]] || copy="$copy (not made yet)"
+            echo "  lib/$name at this checkout's pin: $copy"
+        done
+    fi
     ;;
 
 deps-sync)
     need_conf
     mkdir -p "$depsdir"
     dep_paths | while IFS='=' read -r var src; do
+        [[ $var == PICO_SDK_PATH ]] || continue     # the libraries: by commit, below
         [[ -d $src ]] || { echo "  $var: $src isn't a directory; skipped" >&2; continue; }
         dst=$depsdir/$(basename "$src")
         if [[ $(realpath "$src") == "$(realpath -m "$dst")" ]]; then
@@ -94,6 +110,7 @@ deps-sync)
         echo "  $var: $src -> $dst"
         rsync -a --delete "$src/" "$dst/"
     done
+    "$here/deps.sh" copies "$depsdir" | sed 's/^/  lib: /'
     ;;
 
 new)
@@ -105,7 +122,7 @@ new)
     git -C "$main" fetch -q origin
     mkdir -p "$wtdir"
     git -C "$main" worktree add -q -b "$branch" "$dir" "$base"
-    # local.cmake: the main checkout's, then the local copies of what it names.
+    # local.cmake: the main checkout's, then the local disk's trees in place of what it names.
     if [[ -r $main/local.cmake ]]; then
         cp "$main/local.cmake" "$dir/local.cmake"
     else
@@ -113,8 +130,13 @@ new)
     fi
     {
         echo ""
-        echo "# Local-disk copies of the dependencies (tools/worktree.sh, $conf)."
+        echo "# On the local disk (tools/worktree.sh, $conf): the Pico SDK's copy, and each"
+        echo "# submodule library at the commit this branch pins (cmake/deps.cmake)."
         dep_paths | while IFS='=' read -r var src; do
+            if [[ $var != PICO_SDK_PATH ]]; then
+                echo "unset($var)"
+                continue
+            fi
             copy=$depsdir/$(basename "$src")
             if [[ -d $copy ]]; then
                 echo "set($var \"$copy\")"
@@ -122,8 +144,8 @@ new)
                 echo "# $var: no copy in $depsdir yet (tools/worktree.sh deps-sync); $src is used" >&2
             fi
         done
+        echo "set(SOS_DEPS_DIR \"$depsdir\")"
     } >>"$dir/local.cmake"
-    git -C "$dir" submodule update --init lib/zlib >/dev/null 2>&1
     echo "worktree: $dir (branch $branch from $base)"
     echo "  cd $dir"
     ;;
@@ -141,8 +163,8 @@ drop)
     [[ -n $dir ]] || { echo "worktree: no worktree has branch $branch" >&2; exit 1; }
     [[ $dir != "$main" ]] || { echo "worktree: $branch is the main checkout's branch" >&2; exit 1; }
     # Work that was never committed (a follow-up started after the merge, notes, a board log):
-    # the removal below is forced, for lib/zlib, so git's own refusal doesn't apply. Checked
-    # before clean-all, which deletes too.
+    # the removal below is forced, for a submodule checked out in it, so git's own refusal
+    # doesn't apply. Checked before clean-all, which deletes too.
     if [[ $force != --force && -d $dir ]]; then
         if ! dirty=$(git -C "$dir" status --porcelain --ignore-submodules=none); then
             echo "worktree: git status failed in $dir; drop $branch --force to remove it anyway" >&2
