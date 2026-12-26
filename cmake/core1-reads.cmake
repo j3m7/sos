@@ -32,7 +32,7 @@ endfunction()
 # The script side: a language's library, its folder here (whole: the few functions of core 0's in
 # it are held to the same rule), the allocator, and the mailbox's core 1 half with the packing code
 # both halves share.
-set(side "/lua/l[a-z]+\\.c\\.o$|/src/lua/|/src/python/|/micropython/|/tlsf|/src/core/core1_wait\\.c\\.o$")
+set(side "/lua(-[0-9a-f]+)?/l[a-z]+\\.c\\.o$|/src/lua/|/src/python/|/micropython/|/tlsf|/src/core/core1_wait\\.c\\.o$")
 set(side "${side}|/src/script/script_(core1|codec|http_ask|mail_ask)\\.c\\.o$")
 # Names the script side holds without reading what is there:
 #   __sf         the C library's three streams: lua_fp.c stores their addresses in its own state,
@@ -104,10 +104,10 @@ if (NOT objects)
     return()                            # an image without scripts
 endif()
 # Lua's library is found by its folder's name: if that changes, say so instead of checking less.
-if ("${objects}" MATCHES "/src/lua/" AND NOT "${objects}" MATCHES "/lua/lvm\\.c\\.o")
+if ("${objects}" MATCHES "/src/lua/" AND NOT "${objects}" MATCHES "/lua(-[0-9a-f]+)?/lvm\\.c\\.o")
     fail("Lua's own objects (lvm.c.o) aren't among the script side's: has its folder's name changed?")
 endif()
-if (seen EQUAL 0 AND "${objects}" MATCHES "/lua/lvm\\.c\\.o")   # (an image without Lua may have none)
+if (seen EQUAL 0 AND "${objects}" MATCHES "/lua(-[0-9a-f]+)?/lvm\\.c\\.o")   # (an image without Lua may have none)
     fail("the map ${MAP} names nothing of the script side's in RAM: has its form changed?")
 endif()
 
