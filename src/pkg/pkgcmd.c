@@ -1152,9 +1152,11 @@ static void plan(shell_t *sh, job_t *j) {
 
 // Whether one of the packages to remove from arg[from] on needs arg[k].
 static bool needed_still(const job_t *j, unsigned from, unsigned k) {
-    for (unsigned i = from; i < j->args; i++)
-        if (i != k && needs_it(installed(j, j->arg[i]), j->arg[k]))
+    for (unsigned i = from; i < j->args; i++) {
+        const pkg_t *p = installed(j, j->arg[i]);
+        if (i != k && p && needs_it(p, j->arg[k]))
             return true;
+    }
     return false;
 }
 
