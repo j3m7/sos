@@ -105,9 +105,9 @@ static int64_t now_us(void) {
     return (int64_t)tv.tv_sec * 1000000 + tv.tv_usec;
 }
 
-// time(), below, reads the always-on timer, not gettimeofday(): wolfSSL checks certificate dates
-// with it and the card's files are dated with it. So set both clocks together. Both count the
-// crystal, so they stay in step after this.
+// The one clock is gettimeofday()'s; the C library's time() gives its seconds. The always-on timer
+// is its copy that outlives a warm restart (clock_restore()): set with it, read only at boot. Both
+// count the crystal.
 static void set_clock_us(int64_t t_us) {
     struct timeval tv = {.tv_sec = (time_t)(t_us / 1000000), .tv_usec = (suseconds_t)(t_us % 1000000)};
     settimeofday(&tv, NULL);
@@ -118,27 +118,19 @@ static void set_clock_us(int64_t t_us) {
         aon_timer_start(&ts);
 }
 
-// Replaces the C library's time(), as the SD card library's did until FatFs went
-// (docs/design/ext4.md §17, step 6), with the same answer: the always-on timer's seconds while it
-// runs, else the last seconds read (0 before any). Unlike gettimeofday()'s clock, the always-on
-// timer keeps counting across a warm reset, so after a reboot time() has the synced time before
-// the next sync. Only in an image with a card, as before: one without linked no SD card library
-// and keeps the C library's.
-#if SOS_HAVE_FILES
-time_t time(time_t *t) {
-    static time_t last;
-    struct timespec ts;
-    if (aon_timer_is_running()) {
-        aon_timer_get_time(&ts);
-        last = ts.tv_sec;
-    }
-    if (t) *t = last;
-    return last;
-}
-#endif
-
 static bool plausible(int64_t t) {
     return timetrust_plausible(t, SOS_BUILD_EPOCH);         // up to 2099-12-31, the RTC's limit
+}
+
+// At boot: the time from before a warm restart, if the always-on timer still has it, so that files
+// get a sensible date before the first sync. Nothing has confirmed it in this boot, so the clock
+// still counts as not set (`source` stays SRC_NONE).
+static void clock_restore(void) {
+    struct timespec ts;
+    if (!aon_timer_is_running() || !aon_timer_get_time(&ts) || !plausible(ts.tv_sec))
+        return;
+    struct timeval tv = {.tv_sec = ts.tv_sec, .tv_usec = (suseconds_t)(ts.tv_nsec / 1000)};
+    settimeofday(&tv, NULL);
 }
 
 // The floor (§3.3), read from the history sector once.
@@ -469,6 +461,7 @@ static void log_load(void) {
 }
 
 void timesync_boot(void) {
+    clock_restore();
 #if !SOS_CARRIER_ADALOGGER
     // No carrier, no RTC: GP4/5 stay the user's (core/pins.c), and the time comes from NTS.
     rtc_boot_status = RTC_ABSENT;

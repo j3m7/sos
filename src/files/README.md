@@ -67,8 +67,8 @@ left out, and `sd_stubs.c` has the one name the rest still refers to (the crash 
 - **`sd` command:** card information, a benchmark, and, as root only, the SPI clock,
   formatting (encrypted unless `plain`; an encrypted format shows the card's key once, as it
   starts), unmounting, and a report of the file system's state (`sd check`).
-- **File dates:** the ext4 backend's clock is the C library's `time()`, which `time/timesync.c`
-  replaces with one that reads the RP2350's always-on timer, kept equal to the system clock.
+- **File dates:** the ext4 backend's clock is the C library's `time()`, the system clock's seconds
+  (`time/README.md`).
 
 ## `sdcrypt.c` and the encryption layer: encrypted cards (pure C, host tested)
 

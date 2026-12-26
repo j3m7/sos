@@ -36,6 +36,10 @@ A successful sync sets the system clock and the RTC. NTS time is authenticated, 
 move the clock any distance; a correction of more than 5 minutes is logged as a warning. Any
 time earlier than the firmware's configure time is rejected.
 
+Without the RTC's time, a warm restart (`reboot`, an update) goes on from the time before it. Nothing
+has confirmed that time, so the clock still counts as not set; it only dates files until the sync.
+After a power cut there is none, and files are dated 1970.
+
 While the clock isn't set, certificate dates can't be checked, so that first key exchange
 accepts certificates whatever their dates (signatures and the host name are still checked) and
 logs `certificate dates not checked (clock not set)`. The keys from that exchange serve only the

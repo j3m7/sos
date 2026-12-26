@@ -88,11 +88,23 @@ static int64_t board_clock_s(void) {
     return tv.tv_sec;
 }
 
+// The always-on timer: whole milliseconds, and a warm restart leaves it running.
 static bool aon_running;
+static int64_t aon_at_set_ms;
+static uint64_t aon_boot_at_set_us;
 bool aon_timer_is_running(void) { return aon_running; }
-bool aon_timer_set_time(const struct timespec *ts) { (void)ts; return true; }
-bool aon_timer_start(const struct timespec *ts) { (void)ts; aon_running = true; return true; }
-bool aon_timer_get_time(struct timespec *ts) { ts->tv_sec = board_clock_s(); ts->tv_nsec = 0; return true; }
+bool aon_timer_set_time(const struct timespec *ts) {
+    aon_at_set_ms = (int64_t)ts->tv_sec * 1000 + ts->tv_nsec / 1000000;
+    aon_boot_at_set_us = boot_us;
+    return true;
+}
+bool aon_timer_start(const struct timespec *ts) { aon_running = true; return aon_timer_set_time(ts); }
+bool aon_timer_get_time(struct timespec *ts) {
+    int64_t ms = aon_at_set_ms + (int64_t)(boot_us - aon_boot_at_set_us) / 1000;
+    ts->tv_sec = (time_t)(ms / 1000);
+    ts->tv_nsec = (long)(ms % 1000) * 1000000;
+    return true;
+}
 
 // --- the board: no RTC, default settings, a history sector ---------------------------------------
 
@@ -549,11 +561,48 @@ static bool clock_near(int64_t t) {
     return board_clock_s() >= t && board_clock_s() < t + 600;
 }
 
+// A boot with the always-on timer stopped (power was off), or running at `t` and 250 ms.
+static void boot_with_aon(bool running, int64_t t) {
+    wall_set = false;                       // gettimeofday() starts again from 1970
+    aon_running = running;
+    aon_timer_set_time(&(struct timespec){.tv_sec = (time_t)t, .tv_nsec = 250 * 1000000});
+    timesync_boot();
+}
+
+// Without an RTC a warm restart goes on from the time before it, to the millisecond, and the clock
+// counts as not set all the same. A stopped timer or an impossible time gives nothing.
+TEST(a_warm_restart_keeps_the_time_unconfirmed) {
+    struct timeval tv;
+    boot_with_aon(false, TRUE_NOW);
+    CHECK(!wall_set && !timesync_clock_set());
+    boot_with_aon(true, BUILD - 1);
+    CHECK(!wall_set && !timesync_clock_set());
+    boot_with_aon(true, TIMETRUST_LATEST + 1);
+    CHECK(!wall_set && !timesync_clock_set());
+    boot_with_aon(true, TRUE_NOW);
+    fake_gettimeofday(&tv, NULL);
+    CHECK_EQ(tv.tv_sec, TRUE_NOW);
+    CHECK_EQ(tv.tv_usec, 250000);
+    CHECK(!timesync_clock_set() && !timesync_clock_checked() && !timesync_clock_verified());
+    timesync_info_t info;
+    timesync_info(&info);
+    CHECK(!info.source);
+}
+
+// A clock that is set is kept in the always-on timer too, for the next restart.
+TEST(a_set_clock_outlives_a_warm_restart) {
+    int64_t before = board_clock_s();
+    wall_set = false;
+    boot_us += 3000000;
+    timesync_boot();
+    CHECK(board_clock_s() >= before + 2 && board_clock_s() <= before + 3);
+}
+
 // The clock isn't set, so dates aren't checked: the time is taken, and the floor stays.
 TEST(the_first_sync_sets_the_clock_only) {
     memset(sector, 0xff, sizeof(sector));
     history_nts_floor((uint32_t)FLOOR, false);
-    timesync_boot();
+    boot_with_aon(false, 0);                // after a power cut
     CHECK(!timesync_clock_set());
     CHECK_EQ(timesync_floor(), FLOOR);
     // Also when the server asks for new keys twice meanwhile.
@@ -635,6 +684,7 @@ TEST(a_reset_forgets_the_floor) {
 }
 
 TEST_MAIN(
+    RUN(a_warm_restart_keeps_the_time_unconfirmed);
     RUN(the_first_sync_sets_the_clock_only);
     RUN(a_time_outside_the_certificates_dates);
     RUN(new_keys_start_the_samples_again);
@@ -642,4 +692,5 @@ TEST_MAIN(
     RUN(a_good_sync_moves_the_floor);
     RUN(keys_end_with_their_certificate);
     RUN(a_reset_forgets_the_floor);
+    RUN(a_set_clock_outlives_a_warm_restart);
 )

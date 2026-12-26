@@ -269,7 +269,8 @@ say about C sources. Those that check code read only `src/`.
    took from `diskio.h` (`DSTATUS`, `STA_NOINIT`, `STA_NODISK`) are in a header of its own,
    `include/sd_status.h`, and its drive prefixes are numeric only, as FatFs's configuration had
    them (`lib/sdcard/SOS-CHANGES.md`). `my_rtc.c`'s `time()`, which read the always-on timer,
-   moved to `src/time/timesync.c` unchanged in what it returns.
+   moved to `src/time/timesync.c` unchanged in what it returns. (#1782 removed it: `time()` is the C
+   library's again.)
 
 ## 7. Risks
 

@@ -23,7 +23,8 @@
 #include "shell/shell.h"
 #include "time/timeconv.h"
 
-// Set up the RTC and set the system clock from it. Call early in main(), before the network.
+// Set up the RTC and set the system clock from it; without its time, the clock goes on from before a
+// warm restart, and counts as not set. Call early in main(), before the network.
 void timesync_boot(void);
 
 // The network is up: start an NTS sync if the clock isn't set or a periodic sync is due (and no
@@ -38,7 +39,8 @@ bool timesync_request_nts(void);
 bool timesync_request_sntp(void);
 
 // True once the system clock holds a real time (RTC, NTS, SNTP or `timectl set`), so dates can be
-// checked.
+// checked. Ask this, not the clock's value: after a warm restart gettimeofday() goes on from the time
+// before it, which nothing has confirmed yet.
 bool timesync_clock_set(void);
 
 // True once an NTS sync has been accepted in this boot (docs/design/time-trust.md §3.1). A clock
