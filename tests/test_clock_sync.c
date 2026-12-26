@@ -312,9 +312,8 @@ tls_conn_t *tls_open_ex(const char *host, uint16_t port, const tls_opts_t *o,
     int64_t clock = board_clock_s();
     bool date_error = clock < peer.not_before || clock > peer.not_after;
     bool waived = tls_dates_waived(use, timesync_clock_set(), o->relax_dates);    // the real one
-    if (date_error && waived) {
-        c->stats.dates_unchecked = true;
-    } else if (date_error) {
+    c->stats.dates_unchecked = waived;
+    if (date_error && !waived) {
         c->fails = true;
         c->stats.dates_refused = true;
     }
@@ -602,7 +601,7 @@ TEST(a_set_clock_outlives_a_warm_restart) {
 TEST(the_first_sync_sets_the_clock_only) {
     memset(sector, 0xff, sizeof(sector));
     history_nts_floor((uint32_t)FLOOR, false);
-    boot_with_aon(false, 0);                // after a power cut
+    boot_with_aon(true, FLOOR + DAY / 8);   // a warm restart: a time that fits, but not a set clock
     CHECK(!timesync_clock_set());
     CHECK_EQ(timesync_floor(), FLOOR);
     // Also when the server asks for new keys twice meanwhile.
