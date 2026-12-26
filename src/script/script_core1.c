@@ -13,6 +13,7 @@
 
 #include "core/core1.h"
 #include "core/core1_statics.h"
+#include "core/core1_user.h"
 #include "core/core1_wait.h"
 #include "script/script_hash.h"
 #include "script/script_http_ask.h"
@@ -609,10 +610,23 @@ void script_job_end(bool ok, uint32_t mem_peak, uint32_t run_ms) {
     script_left.run_ms = run_ms;
 }
 
+// The runner's look for a task without privilege (core1_kind_t.line), with privilege on core 1: only
+// script_job, which core 0 writes and a script can't.
+uint32_t script_line_sent(bool *leave) {
+    *leave = script_job.repl_quit;
+    return script_job.repl_seq;
+}
+
 script_prompt_t script_prompt_next(void) {
     core1_pulse.waiting = CORE1_WAIT_LINE;
-    while (!script_repl_busy() && !script_job.repl_quit)
-        __wfe();
+    // Without privilege the wait is the runner's, which core 0 believes; it returns for each new
+    // line and for the word to leave, and this side's own count of lines done decides as before.
+    while (!script_repl_busy() && !script_job.repl_quit) {
+        if (core1_is_user())
+            core1_user_line();
+        else
+            __wfe();
+    }
     __dmb();
     core1_pulse.waiting = CORE1_WAIT_NONE;
     return script_job.repl_quit ? SCRIPT_PROMPT_QUIT

@@ -230,11 +230,9 @@ memory it wants. Which parts are common is seen when Python's allocator is there
 - **The check** is at the interpreter's own hooks, run at each branch and on entering a function
   (`MICROPY_VM_HOOK_LOOP`, `MICROPY_CSTACK_CHECK_HOOK`; a script without a loop never branches): it
   adds to the heartbeat and looks at `core1_stop_asked()`. It needs no timer interrupt. `sleep`
-  has none either, which is a shortcoming: Python's task has no tick, so no alarm of core 1's
-  ends a sleep, and it ends at the board's next event after its time. Measured 2026-12-25 on a
-  Plus 2 W with a login waiting for the script: 50 sleeps of 10 ms took 0.56 s. With the board
-  idle (a script in the background) a sleep may end up to 0.1 s late, by reading only. To be
-  mended with the tick that script-box.md §10 step 4 builds.
+  does: Python's kind has core 1's tick for its alarm alone (`core1_tick_nothing`: nothing runs
+  in it), so a sleep ends at its time. Measured 2026-12-25 on a Plus 2 W: 50 sleeps of 10 ms
+  take 0.505 s (0.56 s before the kind had the alarm).
 - **Two stages.** A stop first raises `KeyboardInterrupt`, which Python programs expect and which
   lets `finally` and `with` run. If the script is still running 2 s later it is aborted
   (`mp_sched_vm_abort()`): that can't be caught, and nothing more of the script runs.

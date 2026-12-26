@@ -142,6 +142,22 @@ way to close it, in step 4 (Python has no prompt): the wait for a line becomes a
 privileged side marks "in the line wait" in `.core1_priv`, waits for core 0's words itself,
 and takes the mark away before it returns; core 0 then goes by that mark, not the heartbeat.
 
+As built (step 4): the call is `CORE1_USER_CALL_LINE`. The runner sets its mark, asks the kind's
+`line` whether core 0 has sent a new line or wants the prompt left (a function of the firmware,
+run with privilege, which may read only what the task can't write), waits for core 0's wake
+between two looks, and takes the mark away. For a task without privilege core 0 takes "waiting
+for a line" from that mark alone (`core1_user_in_line()`); the heartbeat's word for it counts
+for nothing there. The stop rule, the health check and the "still stopping" message all go by
+it. And a Ctrl-C at the open prompt of such a script asks for a stop when the script is not
+inside that wait: it still runs the line before, whatever it said of it. An honest prompt is
+then on its way to its wait (a few instructions, or at its start the clearing of its arena,
+in which no script code runs), where a stop does nothing and the next line takes it back. A
+line typed meanwhile is handed over only once the runner says the script is in its wait, so
+a line can't take back a stop from a script that isn't. Run on a Plus 2 W in a test build (`sos.fault("line")`: the prompt says its line is over
+and runs for 40 s, saying that it waits): its owner's Ctrl-C ended it after the patience, 10.1 s,
+with "ignored a stop for 10 s" in the log, and so did a line typed 4 s after that Ctrl-C,
+which ran nothing; with privilege the same prompt ran on, as it had since step 2.
+
 As built (step 3), in `core/core1_user.[ch]`: a kind says that its entry can run without
 privilege (`core1_kind_t.user`; Python's does, Lua's not until step 4), and core 0 decides at
 each start. In test builds of the Plus 2 W it does, with a switch back for timing (`core1 user
@@ -223,6 +239,46 @@ polls a flag.
 5. **One at a time.** A second tick meanwhile only leaves the note. The return call with
    nothing to return to ends the script.
 6. **The new frame's status word** has the Thumb bit and nothing else.
+
+As built (step 4), in `core/core1_tick.c` and `core/core1_user.c`: where a build can run tasks
+without privilege the alarm's handler has a few lines of assembly around it, which hand the C
+part the handler's own return value and leave with the one it gives back. For a task with
+privilege nothing changes: the kind's function is called from the handler. For one without, the
+decision is `core1_user_tick_way()` (rules 1 and 5) and the place of the new frame
+`core1_user_tick_at()` (rule 2), both pure and tested on the host. The new frame is 32 bytes
+just below the interrupted one: registers zero, the return address a stub that makes the
+runner's call "the tick's function is done", the program counter the kind's function. The
+handler moves the process stack pointer to it and leaves with the return value of a frame
+without floating point registers. The interrupted stack pointer, its return value and the eight
+words of its frame are in `.core1_priv`; the call puts those eight words back as the hardware
+wrote them before the task goes on there, so the function can change neither where the task
+continues nor its status word. The registers a function must keep (r4 to r11, s16 to s31) are
+the function's to keep, as in any call: one that doesn't spoils only its own script. A tick
+that meets the runner is noted, and the runner enters it before the task runs again, the first
+one before the entry itself. (One that lands between the runner's look and the switch, or on
+another handler above the task, stays noted until the task's next call or the end of the
+next tick's function: at worst one period late.) A tick during a tick's function is dropped. A tick is skipped
+while the task's stack pointer is not in its stack part or has less than 32 bytes above the
+part's start; the stop check it would have installed then doesn't come, and the stop rule's
+patience ends such a script.
+
+What follows for a kind's tick function: it is the task's code, on the task's stack, so it
+needs a little room there and must compute no doubles (it runs between two instructions of the
+script, which may be half way through a double operation; §5). Lua's only sets the hook.
+Python's kind has the alarm for its sleeps and nothing to run (`core1_tick_nothing`), which is
+never entered.
+
+Run on a Plus 2 W in a test build, 2026-12-25 (`core1 user <program>`, programs in
+`native/box_user.c`): a tick function that spoils every register a function may, with the
+task in integer code and in floating point code; one that rewrites the interrupted frame's
+program counter and status word (rule 4: the task went on where it was, three ticks each);
+the task's stack pointer moved into the arena and to 56 bytes above its stack's start (rule 2:
+three of four ticks skipped, nothing written there); moved into PSRAM below the stack (the
+stack limit's fault, before any tick); a tick's return and a line wait asked for out of turn
+(rule 5: the task ended). With a tick the privileged part of the stack went 528 bytes deep, of
+4096; without one 456, and 456 after each of Lua's thirteen deliberate faults (`sos.fault`),
+the one inside the tick's function among them. Lua's benchmark got its tick every 50 ms, none
+skipped.
 
 ## 4. Reads of the firmware's memory
 
@@ -315,6 +371,24 @@ objects, so it also holds core 0's code in those files to the rule.
 - **Speed:** a clock read costs 1.8 µs more. Nothing else moved.
 - **Nothing else** is meant to change: the same `sos` functions, the same limits on memory,
   the same messages for a fault. What was not run under it is in §12.
+
+As measured with steps 3 and 4 (a Plus 2 W test build, the same image with the switch off and
+on, 2026-12-25):
+
+| | Lua, privileged | Lua, without | Python, privileged | Python, without |
+|---|---|---|---|---|
+| start, `-s` | 0.018 s | 0.018 s | 0.006 s | 0.006 s |
+| start, 2 MB | 0.028 s | 0.224 s | 0.045 s | 0.242 s |
+| start, 4 MB | 0.028 s | 0.420 s | 0.085 s | 0.478 s |
+| 20,000 clock reads | 95 ms | 135 ms | 120 ms | 161 to 215 ms |
+| 50 sleeps of 10 ms | 503 ms | 504 ms | 505 ms | 506 ms |
+
+Computing, files, requests to core 0, hashes and printing took the same time both ways: Python's
+cases within 1.4 %, three rounds each. Lua's can't be put in one figure: on this board a Lua
+run is at one of two speeds for its whole length (integer loop 2.8 s or 5.0 s, allocation 5.8 s
+or 7.1 s), with privilege as often as without (three slow runs of five, each way), and within
+each speed the two ways are 2 % apart at most. That spread is the flash cache's
+(code-placement.md), not this design's; it is why one round each way says nothing.
 
 ## 7. How it joins the native box, and what goes
 
@@ -429,16 +503,17 @@ Each is a PR of its own. No step needs a soak; the board runs are short.
   opened), the record of the program in `fault.c` (from a failed stack guard: a second fault
   would hide the first one's message), the tick's alarm number (from the sleep, which
   becomes a call), and the allocator's own statics behind the wrapped `malloc`. The task's
-  kind, which every `errno` of Python's reads, was one more and is marked now.
-- The size of the privileged part of the stack with a fault inside a tick. Without a tick
-  (step 3) it is 448 of 4096 bytes.
-- How long a Python sleep is. Its task has no tick, so no alarm of its own ends a sleep: it
-  ends at the next event on the board, which is soon while a login is busy (50 sleeps of 10 ms
-  took 0.56 s both ways) and may be up to 0.1 s later when the board is idle. That is so on main too, with and without privilege, and
-  is left for the step that brings the tick; the sleep call is where it would be mended.
-- Step 3 ran Python's cases once, on one board, with short scripts: no long run, no script in
-  the background, no two logins running scripts in turn, no Python app. Nothing of Lua runs
-  without privilege yet.
+  kind, which every `errno` of Python's reads, was one more and is marked now. Step 4's runs
+  found the first two: Lua read the locale and asked for the environment at every start. The
+  locale's record is among what a script may read now (nothing writes it), and Lua's sources
+  no longer ask for an environment (`lua_port.h`). The other three did not come up in the
+  cases that ran.
+- Python's sleep had no alarm of its own until step 4 and ended at the board's next event. Its
+  kind has the tick's alarm now, with nothing to run in it: 50 sleeps of 10 ms take 0.505 s
+  with privilege and without.
+- Steps 3 and 4 ran their cases on one board, with short scripts: no long run, no script in
+  the background, no two logins running scripts in turn, no timers, `sos.http`, `sos.mail` or
+  the screen, and no app. The apps are step 5's board run.
 - Of the prototype, only a benchmark and the fault tests ran: not the prompt (`lua` with no file), a script in
   the background, timers, `sos.http`, `sos.mail`, the screen, or any app.
 - Python's file case failed for a reason of the test's own, so its file speed is not measured.

@@ -187,6 +187,9 @@ void script_job_end(bool ok, uint32_t mem_peak, uint32_t run_ms);
 // there, the names go to script_prompt_names().
 typedef enum { SCRIPT_PROMPT_LINE, SCRIPT_PROMPT_TAB, SCRIPT_PROMPT_QUIT } script_prompt_t;
 script_prompt_t script_prompt_next(void);
+// For a kind's `line` (core/core1.h): the number of the last line core 0 sent to the prompt, and
+// whether the prompt is to be left. Read with privilege by core 1's runner.
+uint32_t script_line_sent(bool *leave);
 char *script_prompt_names(size_t *cap);
 void script_prompt_done(bool incomplete);       // the statement goes on in the next line
 void script_prompt_tab_done(size_t names_len);

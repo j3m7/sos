@@ -20,12 +20,34 @@
 #define STACK_PATTERN 0x5a5aa5a5u       // core1.c's
 #define CLEAR_STEP (64 * 1024u)
 
-enum { CALL_END = CORE1_USER_CALL_END, CALL_NOW = CORE1_USER_CALL_NOW, CALL_SLEEP = CORE1_USER_CALL_SLEEP };
+enum {
+    CALL_END = CORE1_USER_CALL_END,
+    CALL_NOW = CORE1_USER_CALL_NOW,
+    CALL_SLEEP = CORE1_USER_CALL_SLEEP,
+    CALL_TICK_DONE = CORE1_USER_CALL_TICK_DONE,
+    CALL_LINE = CORE1_USER_CALL_LINE,
+};
 
 static bool on = true;                  // core 0's
 // The runner's own, on core 1: in no region of the task's.
 CORE1_PRIV static volatile uint32_t ended;
 CORE1_PRIV static core1_user_stats_t stats;
+CORE1_PRIV static core1_span_t priv_at;     // the privileged part of the stack while such a task has it
+
+// The tick of a task without privilege (docs/design/script-box.md §3.1), and its wait for a line.
+// The runner's and the alarm handler's, both on core 1; core 0 reads `in_line` and, with core 1
+// held, clears `on`.
+CORE1_PRIV static struct {
+    void (*fn)(void);                   // the kind's tick, which the task runs itself; NULL: it has none to run
+    core1_span_t stack;                 // the task's part of the stack
+    volatile bool on;                   // such a task runs: a tick that is due comes here
+    volatile bool busy;                 // its tick's function runs, or is about to: one at a time
+    volatile bool noted;                // a tick came while the runner had the core: before the task goes on
+    uint32_t psp, exc_return;           // what the tick interrupted: where, and the frame's kind
+    uint32_t was[BOX_FRAME_BASIC / 4];  // ... and that frame's own words, as the hardware wrote them
+    uint32_t line;                      // the last line the task was told of (the kind's `line`)
+    volatile bool in_line;
+} tk;
 
 void core1_user_set(bool to) {
     on = to;
@@ -45,6 +67,12 @@ core1_user_end_t core1_user_ended(void) {
 
 void core1_user_forget(void) {
     ended = CORE1_USER_FINE;
+    tk.on = tk.in_line = false;         // a task that was cut off left them as they were
+    priv_at = (core1_span_t){0};        // ... and one that core 0 reset without a cut, this
+}
+
+bool core1_user_in_line(void) {
+    return tk.in_line;
 }
 
 const char *core1_user_end_text(core1_user_end_t e) {
@@ -72,6 +100,18 @@ uint64_t core1_user_now(void) {
 
 void core1_user_sleep(uint64_t until_us) {
     call((uint32_t)until_us, (uint32_t)(until_us >> 32), CALL_SLEEP);
+}
+
+void core1_user_line(void) {
+    call(0, 0, CALL_LINE);
+}
+
+// Where a tick's function returns to.
+static void __attribute__((naked, noreturn, no_instrument_function)) tick_done(void) {
+    __asm volatile("mov r12, #%c[done]\n"
+                   "svc #0\n"
+                   "b .\n"
+                   : : [done] "i"(CALL_TICK_DONE));
 }
 
 // Where the entry returns to.
@@ -110,8 +150,64 @@ static uint32_t deepest(core1_span_t s) {
     return (uint32_t)((uintptr_t)top - (uintptr_t)p);
 }
 
-void core1_user_run(void (*entry)(void *), void *arg, core1_span_t stack, core1_span_t stack_priv,
+// Core 0, with core 1 held or reset: the task was cut off and its runner never got to the end. How
+// deep the privileged part went is still there to read: a fault's handler runs on it too.
+void core1_user_cut(void) {
+    if (priv_at.end)
+        stats.stack_priv = deepest(priv_at);
+    priv_at = (core1_span_t){0};
+}
+
+// --- the tick (§3.1) -----------------------------------------------------------------------------------
+
+// The task runs the kind's tick next, on a frame of its own below the one at `psp`, and comes back by
+// tick_done's call. The handler, or the runner for a tick it noted. 0: skipped (rule 2), nothing is
+// changed. What was interrupted is kept here, not on the task's stack (rule 3): its frame's words are
+// the task's to write while the function runs.
+static uint32_t tick_enter(uint32_t psp, uint32_t exc_return) {
+    uint32_t to = core1_user_tick_at(tk.stack, psp, exc_return);
+    if (!to) {
+        stats.ticks_skipped++;
+        return 0;
+    }
+    tk.busy = true;
+    tk.psp = psp;
+    tk.exc_return = exc_return;
+    memcpy(tk.was, (const void *)(uintptr_t)psp, sizeof tk.was);
+    uint32_t *frame = (uint32_t *)(uintptr_t)to;
+    memset(frame, 0, BOX_FRAME_BASIC);
+    frame[5] = (uint32_t)(uintptr_t)tick_done | 1u;     // lr
+    frame[6] = (uint32_t)(uintptr_t)tk.fn & ~1u;
+    frame[7] = 1u << 24;                                // Thumb, and nothing else (rule 6)
+    stats.ticks++;
+    return to;
+}
+
+bool core1_user_ticks(void) {
+    return tk.on;
+}
+
+// From the alarm's handler, for a tick that is due. Only a tick that interrupted the task itself is
+// delivered from here (rule 1): thread mode on the process stack, by the handler's own return value,
+// which the hardware made. Anything else is the runner serving a call, or the switch between the two.
+uint32_t core1_user_tick(uint32_t exc_return) {
+    core1_user_tick_way_t way = core1_user_tick_way(tk.fn != NULL, tk.busy, exc_return);
+    if (way == CORE1_USER_TICK_NOTE)
+        tk.noted = true;
+    if (way != CORE1_USER_TICK_ENTER)
+        return exc_return;
+    uint32_t psp;
+    __asm volatile("mrs %0, psp" : "=r"(psp));
+    uint32_t to = tick_enter(psp, exc_return);
+    if (!to)
+        return exc_return;
+    __asm volatile("msr psp, %0" : : "r"(to));
+    return BOX_EXC_BASIC;               // the new frame holds no floating point registers
+}
+
+void core1_user_run(const core1_kind_t *k, void *arg, core1_span_t stack, core1_span_t stack_priv,
                     const core1_mem_t *mem) {
+    void (*entry)(void *) = k->entry;
     stats = (core1_user_stats_t){0};
     if (!box_sau_ok(NULL))
         stop_at(CORE1_USER_BAD_CHIP);
@@ -126,6 +222,7 @@ void core1_user_run(void (*entry)(void *), void *arg, core1_span_t stack, core1_
     stats.clear_us = (uint32_t)(time_us_64() - t0);
 
     paint_below(stack_priv);
+    priv_at = stack_priv;
     // This stack is the runner's and the handlers' from here on. Below its part is the task's, which
     // privileged code may write: a limit, so that going too deep is a fault and not a write there.
     __asm volatile("msr msplim, %0" : : "r"(stack_priv.start));
@@ -140,7 +237,23 @@ void core1_user_run(void (*entry)(void *), void *arg, core1_span_t stack, core1_
     frame[6] = (uint32_t)(uintptr_t)entry & ~1u;
     frame[7] = 1u << 24;                                // Thumb
     regs = (box_regs_t){.psp = (uint32_t)(uintptr_t)frame, .exc_return = BOX_EXC_BASIC, .psplim = stack.start};
+    tk.fn = k->tick == core1_tick_nothing ? NULL : k->tick;
+    tk.stack = stack;
+    tk.busy = tk.noted = tk.in_line = false;
+    tk.line = 0;
+    tk.on = true;
+    if (k->tick)
+        core1_tick_start(k->tick);      // its first tick comes at once, and is noted
     for (;;) {
+        // A tick that came while this code had the core: the task runs its function first.
+        if (tk.noted && !tk.busy) {
+            tk.noted = false;
+            uint32_t to = tick_enter(regs.psp, regs.exc_return);
+            if (to) {
+                regs.psp = to;
+                regs.exc_return = BOX_EXC_BASIC;
+            }
+        }
         box_go(&regs);
         // Its stack pointer is its own to set: the frame is read only once it is known to lie in
         // the stack part.
@@ -165,12 +278,42 @@ void core1_user_run(void (*entry)(void *), void *arg, core1_span_t stack, core1_
             __wfe();
             if (!core1_stop_asked())
                 core1_sleep(until);
+        } else if (what == CALL_TICK_DONE && tk.busy) {
+            // Back to what the tick interrupted, with the frame's words as the hardware left them
+            // (rule 4): the task could write them meanwhile, the program counter and the status word
+            // too. The registers a function keeps are the ones the call's way in has just saved.
+            memcpy((void *)(uintptr_t)tk.psp, tk.was, sizeof tk.was);
+            regs.psp = tk.psp;
+            regs.exc_return = tk.exc_return;
+            tk.busy = false;
+        } else if (what == CALL_LINE && k->line) {
+            // The wait for a line is this code's, so core 0 can believe it (§3): the task runs
+            // nothing while `in_line` is set. The call's own event is taken first, as for a sleep;
+            // core 0 writes its word and then wakes this core, so the look after a wake sees it.
+            // A stop doesn't end it: at a prompt core 0 answers a stop with "leave", as it always did.
+            tk.in_line = true;
+            core1_wake();                       // core 0 may hold a line back until this is set
+            __wfe();
+            for (;;) {
+                bool leave = false;
+                uint32_t line = k->line(&leave);
+                if (line != tk.line || leave) {
+                    tk.line = line;
+                    break;
+                }
+                __wfe();
+            }
+            tk.in_line = false;
         } else {
-            stop_at(CORE1_USER_BAD_CALL);
+            stop_at(CORE1_USER_BAD_CALL);       // a tick's return with no tick among them (rule 5)
         }
     }
+    if (k->tick)
+        core1_tick_stop();
+    tk.on = false;
     __asm volatile("msr msplim, %0" : : "r"(0));
     stats.stack_priv = deepest(stack_priv);
+    priv_at = (core1_span_t){0};
 }
 
 #endif

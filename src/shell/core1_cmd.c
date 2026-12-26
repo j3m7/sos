@@ -34,10 +34,10 @@ static void user_command(shell_t *sh, int argc, char **argv) {
     }
     const core1_user_stats_t *s = core1_user_stats();
     shell_printf(sh, "without privilege: %s (for the next task)\n", core1_user_on() ? "on" : "off");
-    shell_printf(sh, "the last such task: %lu calls, its arena cleared in %lu us, %lu of %u bytes of the "
-                     "privileged stack\n",
-                 (unsigned long)s->calls, (unsigned long)s->clear_us, (unsigned long)s->stack_priv,
-                 (unsigned)CORE1_STACK_PRIV);
+    shell_printf(sh, "the last such task: %lu calls, %lu ticks and %lu skipped, its arena cleared in %lu us, "
+                     "%lu of %u bytes of the privileged stack\n",
+                 (unsigned long)s->calls, (unsigned long)s->ticks, (unsigned long)s->ticks_skipped,
+                 (unsigned long)s->clear_us, (unsigned long)s->stack_priv, (unsigned)CORE1_STACK_PRIV);
 }
 #endif
 

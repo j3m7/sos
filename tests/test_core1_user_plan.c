@@ -131,6 +131,48 @@ TEST(a_table_that_reaches_what_privileged_code_keeps_is_refused) {
     CHECK(!core1_user_plan(&t, &m));
 }
 
+// §3.1, rule 2: a tick's frame goes just below the interrupted one, and only in the stack part.
+TEST(a_ticks_frame_goes_on_the_stack_part_or_nowhere) {
+    core1_span_t stack = mem().stack;
+    const uint32_t basic = 0xfffffffdu, fp = 0xffffffedu;
+    CHECK_EQ(core1_user_tick_at(stack, stack.end - 32, basic), stack.end - 64);
+    CHECK_EQ(core1_user_tick_at(stack, stack.end - 104, fp), stack.end - 136);
+    CHECK_EQ(core1_user_tick_at(stack, stack.start + 32, basic), stack.start);   // the last room there is
+    CHECK_EQ(core1_user_tick_at(stack, stack.start + 24, basic), 0);            // none: below the limit
+    CHECK_EQ(core1_user_tick_at(stack, stack.start, basic), 0);
+    // The interrupted frame anywhere else, also where the task may write: the arena, the statics,
+    // the block; in the privileged part above; partly outside; not on 8 bytes.
+    core1_user_mem_t m = mem();
+    const uint32_t elsewhere[] = {m.arena.start + 256, m.statics.start + 64, m.block.start + 64,
+                                  m.stack_priv.start, m.stack_priv.start + 64, stack.end, stack.end - 24,
+                                  stack.start - 32, stack.start - 8, stack.end - 36, 0, 0xfffffff8u};
+    for (size_t i = 0; i < sizeof elsewhere / sizeof *elsewhere; i++)
+        if (core1_user_tick_at(stack, elsewhere[i], basic))
+            CHECK_EQ(elsewhere[i], 1);
+    CHECK_EQ(core1_user_tick_at(stack, stack.end - 96, fp), 0);                 // its frame would end above
+    // Only the task's own two kinds of frame: not the runner's, a handler's or a Non-secure one.
+    const uint32_t other[] = {0xfffffff9u, 0xfffffff1u, 0xffffffe9u, 0xffffffbcu, 0xfffffffcu, 0};
+    for (size_t i = 0; i < sizeof other / sizeof *other; i++)
+        CHECK_EQ(core1_user_tick_at(stack, stack.end - 256, other[i]), 0);
+}
+
+// §3.1, rules 1 and 5: from the handler only when the tick interrupted the task itself, and one at a time.
+TEST(a_tick_enters_only_the_task_and_one_at_a_time) {
+    const uint32_t task = 0xfffffffdu, task_fp = 0xffffffedu;
+    CHECK_EQ(core1_user_tick_way(true, false, task), CORE1_USER_TICK_ENTER);
+    CHECK_EQ(core1_user_tick_way(true, false, task_fp), CORE1_USER_TICK_ENTER);
+    // The runner (thread mode on the main stack), a handler, the switch: noted for the runner.
+    const uint32_t runner[] = {0xfffffff9u, 0xffffffe9u, 0xfffffff1u, 0xffffffe1u, 0xfffffff5u};
+    for (size_t i = 0; i < sizeof runner / sizeof *runner; i++)
+        CHECK_EQ(core1_user_tick_way(true, false, runner[i]), CORE1_USER_TICK_NOTE);
+    // While the last tick's function runs, wherever this one comes: dropped, not kept for later.
+    CHECK_EQ(core1_user_tick_way(true, true, task), CORE1_USER_TICK_DROP);
+    CHECK_EQ(core1_user_tick_way(true, true, runner[0]), CORE1_USER_TICK_DROP);
+    // A kind with nothing to run in a tick (Python's: the alarm is for its sleeps).
+    CHECK_EQ(core1_user_tick_way(false, false, task), CORE1_USER_TICK_DROP);
+    CHECK_EQ(core1_user_tick_way(false, false, runner[0]), CORE1_USER_TICK_DROP);
+}
+
 TEST(a_table_that_can_not_be_exact_is_refused) {
     core1_regions_t t;
     core1_user_mem_t m = mem();
@@ -163,4 +205,6 @@ TEST_MAIN(
     RUN(an_arena_in_sram_or_none);
     RUN(a_table_that_reaches_what_privileged_code_keeps_is_refused);
     RUN(a_table_that_can_not_be_exact_is_refused);
+    RUN(a_ticks_frame_goes_on_the_stack_part_or_nowhere);
+    RUN(a_tick_enters_only_the_task_and_one_at_a_time);
 )
