@@ -1,12 +1,19 @@
-/* SOS override, for the Plus 2 W, of pico_standard_link/script_include/section_default_data.incl
- * (pico-sdk 2.3.1): the SDK's text, with one span marked at the start of .data.
+/* SOS override of pico_standard_link/script_include/section_default_data.incl (pico-sdk 2.3.1): the
+ * SDK's text, with two spans marked at the start of .data.
  *
- * What a task on core 1 may read and run in RAM when it runs without privilege
- * (docs/design/script-box.md §3, region 1): the code that runs from RAM, then the statics marked
+ * The code that runs from RAM (docs/design/core0-mpu.md §4), __ram_code_start to __core1_reads_data:
+ * all of it in one piece on 32-byte edges, so that the rest of RAM never has to be run. First two
+ * pieces of the SDK's that it keeps among the data: the chains of shared interrupt handlers, whose
+ * instructions irq.c writes, and the 256 bytes in which flash.c keeps the boot ROM's code that
+ * turns XIP on. cmake/ram-code.cmake checks every link for code elsewhere in RAM.
+ *
+ * On the Plus 2 W, what a task on core 1 may read and run in RAM when it runs without privilege
+ * (docs/design/script-box.md §3, region 1): the rest of that code, then the statics marked
  * CORE1_READS (src/core/core1_statics.h), which core 0 writes and a task only reads. One piece,
  * aligned to 32 bytes at both ends and where the code ends (__core1_reads_data), the MPU's step: the
- * statics are a region of their own, so that what core 0 writes there for a task can't be run. Everything after it in RAM, up to the statics
- * core 1 writes (section_extra_post_data.incl), is in no region of such a task's.
+ * statics are a region of their own, so that what core 0 writes there for a task can't be run.
+ * Everything after it in RAM, up to the statics core 1 writes (section_extra_post_data.incl), is in
+ * no region of such a task's.
  *
  * The statics are zero at the start like any other, but lie in .data: their zeros are in the image.
  * A static of a library's that a task's code reads is named here by its object, before .bss can
@@ -20,7 +27,11 @@ SECTIONS
         __data_start__ = .;
         *(vtable)
 
-        /* SOS: the span begins */
+        /* SOS: the spans begin */
+        . = ALIGN(32);
+        __ram_code_start = .;
+        *irq_handler_chain.S.o(.data .data.*)
+        *hardware_flash/flash.c.o(.bss.boot2_copyout)
         . = ALIGN(32);
         __core1_reads_start = .;
         *(.time_critical*)
@@ -34,7 +45,7 @@ SECTIONS
         *libc_a-locale.o(.data.__global_locale) /* the C library's: text to a number and back reads it */
         . = ALIGN(32);
         __core1_reads_end = .;
-        /* SOS: the span ends */
+        /* SOS: the spans end */
         *(.rodata*)
         . = ALIGN(4);
 
@@ -105,6 +116,7 @@ SECTIONS
         __bss_end__ = .;
     } > RAM
 
+    ASSERT((__ram_code_start & 31) == 0, "the code in RAM must start on a 32-byte boundary (the MPU's step)")
     ASSERT((__core1_reads_start & 31) == 0 && (__core1_reads_data & 31) == 0 && (__core1_reads_end & 31) == 0,
            "what a core 1 task reads in RAM must start and end on a 32-byte boundary (the MPU's step)")
 }

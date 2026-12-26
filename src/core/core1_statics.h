@@ -26,7 +26,7 @@
 //     CORE1_PRIV static box_regs_t *volatile current;  // privileged code on core 1 believes it
 //
 // CORE1_READS puts a static into the span a task may read and never write, .core1_reads, beside
-// the code that runs from RAM (config/ld/plus2w/section_default_data.incl). It is part of .data, so
+// most of the code that runs from RAM (config/ld/section_default_data.incl). It is part of .data, so
 // an initial value is kept. CORE1_PRIV puts one into .core1_priv, which lies just before the
 // statics core 1 writes and is in no region of such a task's: zero at boot like them, and never
 // cleared between tasks. Only the Plus 2 W has the two; elsewhere the marks do nothing.

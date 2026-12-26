@@ -959,11 +959,12 @@ endif()
 # (a source in flash locks the chip up mid-write; #421).
 target_link_options(sos PRIVATE -Wl,--wrap=flash_range_program)
 pico_add_linker_script_override_path(sos ${CMAKE_CURRENT_SOURCE_DIR}/config/ld
-    FILES memory_ram.incl sections_stack.incl section_end.incl section_extra_post_data.incl)
+    FILES memory_ram.incl sections_stack.incl section_end.incl section_extra_post_data.incl
+          section_ram_vector_table.incl section_default_data.incl)
 # The Plus 2 W's hot code in fixed places (docs/design/code-placement.md); checked after every link.
 if (SOS_BOARD_FAMILY STREQUAL "plus2")
     pico_add_linker_script_override_path(sos ${CMAKE_CURRENT_SOURCE_DIR}/config/ld/plus2w
-        FILES default_text_excludes.incl section_default_data.incl)
+        FILES default_text_excludes.incl)
 endif()
 
 target_link_libraries(sos
@@ -1435,6 +1436,11 @@ add_custom_command(TARGET sos POST_BUILD
     COMMAND ${CMAKE_COMMAND} -DNM=${CMAKE_NM} -DELF=$<TARGET_FILE:sos> "-DREMOVE=${sos_outputs}"
             -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/no-scanf.cmake
     COMMENT "Checking that scanf isn't in the image (#123)"
+    VERBATIM)
+add_custom_command(TARGET sos POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -DNM=${CMAKE_NM} -DELF=$<TARGET_FILE:sos> "-DREMOVE=${sos_outputs}"
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/ram-code.cmake
+    COMMENT "Checking that the code in RAM is in one place"
     VERBATIM)
 if (SOS_BOARD_FAMILY STREQUAL "plus2")
     add_custom_command(TARGET sos POST_BUILD

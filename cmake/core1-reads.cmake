@@ -1,7 +1,7 @@
 # Does the code of a script's task on core 1 keep to the RAM it may have (docs/design/script-box.md
 # §4)? Such a task is to run without privilege, and then reaches only the statics core 1 writes
 # (.core1_statics) and the span it may read (.core1_reads with the code in RAM,
-# config/ld/plus2w/section_default_data.incl). Run after every link of sos for the Plus 2 W.
+# config/ld/section_default_data.incl). Run after every link of sos for the Plus 2 W.
 #
 #   cmake -DNM=<nm> -DELF=<sos.elf> -DMAP=<the linker's map> -DOBJECTS=<file: the objects, one a line>
 #         [-DREMOVE=<files to delete on failure>] -P core1-reads.cmake

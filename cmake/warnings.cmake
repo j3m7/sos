@@ -22,6 +22,8 @@
 #   -Wdouble-promotion              float arithmetic done in double; the Cortex-M33 FPU is
 #                                   single precision, so double is software emulation
 #   -Wcast-align=strict             casts to more aligned types, whatever the target allows
+#   -Wtrampolines                  code put on the stack for a nested function (GCC): the stack is
+#                                   never to be run (docs/design/core0-mpu.md)
 #   -Wnull-dereference -Wduplicated-cond -Wlogical-op -Wpointer-arith
 #
 # Left out: -Wformat-truncation=2 (assumes any caller-given size could be 1; level 1 is in
@@ -41,9 +43,10 @@ set(SOS_WARNINGS
     -Wnull-dereference -Wpointer-arith
 )
 # GCC's own (the firmware's compiler). The host tests also build with clang (CC=clang), which
-# has no -Wduplicated-cond or -Wlogical-op, and whose -Wcast-align is what =strict is in GCC.
+# has no -Wduplicated-cond, -Wlogical-op or -Wtrampolines, and whose -Wcast-align is what =strict is in GCC.
 if (CMAKE_C_COMPILER_ID STREQUAL "GNU")
-    list(APPEND SOS_WARNINGS -Wcast-align=strict -Wduplicated-cond -Wlogical-op)
+    list(APPEND SOS_WARNINGS -Wcast-align=strict -Wduplicated-cond -Wlogical-op
+         -Wtrampolines)
 else()
     list(APPEND SOS_WARNINGS -Wcast-align)
 endif()
