@@ -8,10 +8,11 @@
 // and left through the switch native programs use (core/core1_box.h). What needs privilege it asks of
 // the runner with a supervisor call: its end, the clock, a sleep.
 //
-// A kind says that its entry can run so (core1_kind_t.user). Test builds of the Plus 2 W run it so,
-// with a switch back (`core1 user`), to time both ways; no other build has any of this yet.
+// A kind says that its entry runs so (core1_kind_t.user): Lua's and Python's. Every build for the
+// Plus 2 W runs them so and in no other way. The Pico 2 W has no arena and no box: there a script's
+// interpreter runs with privilege, as it always did.
 //
-// The code a task runs is the same either way, so what differs asks core1_is_user() first:
+// The interpreters' code is the same on both boards, so what differs asks core1_is_user() first:
 // core1_now_us() and core1_wait_until() (core/core1_wait.h) are the two it needs.
 
 #ifndef SOS_CORE1_USER_H
@@ -27,7 +28,7 @@
 #include "core/core1_mpu.h"
 #include "core/core1_regions.h"
 
-#if defined(CORE1_MPU) && defined(SOS_BOX_TEST)
+#ifdef CORE1_MPU
 #define CORE1_USER 1
 #endif
 
@@ -97,9 +98,6 @@ typedef struct {
     uint32_t ticks_skipped;             // ... and those it wasn't: no frame of its in its stack part, or no room
 } core1_user_stats_t;
 
-// Core 0. The switch, on at boot; a task takes it as it is at its start.
-void core1_user_set(bool on);
-bool core1_user_on(void);
 // The last task's that ran so.
 const core1_user_stats_t *core1_user_stats(void);
 // Where core 1's stack starts, for a test that aims at it (core/core1.c); 0: none is taken.

@@ -2,13 +2,9 @@
 // Copyright (C) 2026 Julio Martinez
 //
 // Core 1's memory protection as a table (docs/design/lua-arena.md §5.5): ranges in, MPU regions out,
-// with no register touched, so it is tested on the host. Two ways to fill it:
-//
-// - core1_regions_except(): a space made read-only but for the windows in it. What Lua's kind uses:
-//   its code runs privileged, reads everything, and writes only its own memory, which stays under
-//   the default map.
-// - core1_regions_add(): one range with permissions of its own, for a kind whose code runs
-//   unprivileged and sees only what is listed (docs/design/native.md).
+// with no register touched, so it is tested on the host. core1_regions_add() lists one range with
+// permissions of its own: a task's code runs unprivileged and sees only what is listed
+// (docs/design/native.md, docs/design/script-box.md §3).
 //
 // The MPU (Armv8-M) wants ranges on 32-byte boundaries, and faults on an address in two regions:
 // a table that would need either is refused, never rounded.
@@ -40,9 +36,6 @@ typedef struct {
 
 // One more region. An empty span adds none.
 void core1_regions_add(core1_regions_t *t, core1_span_t span, unsigned may);
-// `space` with `may`, but for the `n` windows (at most 4, any order), which must lie in it.
-void core1_regions_except(core1_regions_t *t, core1_span_t space, unsigned may,
-                          const core1_span_t *windows, unsigned n);
 
 // Region i as the registers want it: MPU_RBAR, and MPU_RLAR with attribute 0 and the region on.
 uint32_t core1_region_rbar(const core1_regions_t *t, unsigned i);

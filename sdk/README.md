@@ -13,7 +13,7 @@ firmware's own, in `../src`. A firmware built with `SOS_FEATURE_NATIVE` runs the
 | `libc/` | the C library: files from yasos_libc in `yasos/`, the math functions from musl in `musl/`, the layer over SOS's calls in `sos.c` |
 | `patches/` | changes to the compiler, put in when it is built |
 | `examples/` | small programs, the firmware's test files among them; in `examples/libc/`, with the library |
-| `tests/` | `programs.sh` builds the examples and `hostile/`, programs that try to get out; `libc.sh` tests the library, `screen.sh` the screen calls, `self.sh` the compiler compiling itself |
+| `tests/` | `programs.sh` builds the examples and `hostile/`, programs that try to get out; `libc.sh` tests the library, `screen.sh` the screen calls, `self.sh` the compiler compiling itself; `self-ref.sh` and `self-board.py` the same on a board |
 | `tools/build-tcc.sh` | downloads the pinned compiler and builds it for this PC |
 | `tools/cc.sh` | compiles a program with the options SOS needs; with `--libc`, with the library `tools/libc.sh` built |
 | `tools/apart.py` | takes a program file apart and checks it by the rules of the loader |
@@ -32,8 +32,8 @@ firmware's own, in `../src`. A firmware built with `SOS_FEATURE_NATIVE` runs the
 ## The compiler as a program
 
 `tests/self.sh ~/sos-tcc` lets the compiler, running in the emulator, compile and link its own
-sources, and compares all of it with what the PC's compiler makes. It is the same, byte for byte. That was in
-the emulator; on a board (Pico Plus 2 W) it has compiled programs, not yet itself. The program is 2.5 MB. The memory it
+sources, and compares all of it with what the PC's compiler makes. It is the same, byte for byte. On a
+board it has done the same ("The compiler compiles itself on a board", below). The program is 2.5 MB. The memory it
 needs with all of its own:
 
 | | |
@@ -41,7 +41,7 @@ needs with all of its own:
 | a program of 100 lines, `-O0` / `-O2` | 2.7 / 2.8 MB |
 | a program of 1,000 lines, `-O0` / `-O2` | 2.8 / 3.4 MB |
 | linking those | 2.7 MB |
-| its own sources, the largest file | 6.7 MB |
+| its own sources, the largest file | 6.9 MB |
 | linking itself, with `-Wl,--gc-sections` | 5.4 MB |
 
 (MB: millions of bytes.) `native` gives a program 8 MB (2^23) at most. Linking itself without that option needs about all of it, and may fail.
@@ -60,6 +60,22 @@ is needed: `native -m 7M /var/bin/cc ...`. Firmware that doesn't know that wish 
 name 2 MB, too little for the compiler; there it is `native -m 4M /var/bin/cc hello.c -o hello`.
 
 The math functions work out doubles in software; those for floats (`sinf`, `sqrtf`) are faster.
+
+#### The compiler compiles itself on a board
+
+On a Pico Plus 2 W, 2026-12-25: all 77 of its files and the linked program were the same, byte for byte, as the PC's.
+The compiler made on the board then compiled two of those files and `hello.c` there, all of them right.
+
+| | |
+|---|---|
+| the 77 files | 101 minutes |
+| the slowest one, `source/unity/ir.c` | 10.5 minutes |
+| linking | 38 s |
+
+Everything ran with `native -m 7600K`: 8 MB aren't free in one piece. `tests/self-ref.sh ~/sos-tcc` makes the PC's
+files and what the board needs, `tests/self-board.py` runs the board (by hand only; its head has the steps). The
+compiler needs its library `libtcc1.a` (the PC's: `armv8m-libtcc1.a`) when it only compiles, too: without it the PC's
+compiler makes other code, and says nothing.
 
 ## What to watch out for
 
