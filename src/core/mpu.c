@@ -43,7 +43,9 @@ bool mpu_holds(const core1_regions_t *t) {
 }
 
 mpu_open_t mpu_open(void) {
-    mpu_open_t was = {.irqs = save_and_disable_interrupts(), .ctrl = mpu_hw->ctrl};
+    mpu_open_t was;
+    was.irqs = save_and_disable_interrupts();
+    was.ctrl = mpu_hw->ctrl;
     __dmb();
     mpu_hw->ctrl = 0;
     __dsb();
