@@ -1,7 +1,7 @@
 # Lua and Python without privilege on the Plus 2 W: design note
 
 Status (2026-12-25): steps 0 to 5 of §10 are built. Every Plus 2 W image runs Lua and Python
-without privilege and in no other way; the Pico 2 W is as it was. Step 6 is not started. The user's decisions are in §1. A throwaway
+without privilege and in no other way; the Pico 2 W is as it was. Step 6, core 0's side read again, was done on 2026-12-26 (§8). The user's decisions are in §1. A throwaway
 prototype ran on a Pico Plus 2 W the same day, before any code for main; its figures are in §2
 and what it did not show is in §12. Input to
 #415 (the Lua security model). It builds on [lua-arena.md](lua-arena.md) (a script's own memory,
@@ -12,7 +12,7 @@ programs), and replaces lua-arena.md §5.5's write guard.
 
 All six are answered; nothing is open. Building: steps 0 to 4 of §10 were approved by the user
 on 2026-12-25, and step 5 the same day but for its merge, which the user decides on the results
-of its board run. Step 6 has no yes.
+of its board run; the user approved that merge too, and step 6 on 2026-12-26.
 
 1. **It is the only way a script runs on the Plus 2 W**, for Lua and Python, with a switch
    back to the privileged way in test builds only, to time both ways. A switch in a release
@@ -436,15 +436,22 @@ that writes anything at any moment.
 
 | Requests (`script_bridge.h`) | Done as | What core 0 checks | Limits |
 |---|---|---|---|
-| Files: `LR_READ`, `LR_WRITE`, `LR_REMOVE`, `LR_RENAME`, `LR_STAT`, `LR_SAME`, `LR_MKDIR`, `LR_LIST`, `LR_DIR_CLOSE`, and the calls on open files (`LR_FILES`, `files/openfiles_abi.h`) | the starter's user; root's script as "nobody" | the file layer tests owner and mode at every call; a path is copied, terminated and resolved; lengths, offsets and file numbers are bounded | 4096 bytes a request; one file and one directory held, 6 files and 2 directories open; an ordinary user's writes stop at the card's reserve |
+| Files: `LR_READ`, `LR_WRITE`, `LR_REMOVE`, `LR_RENAME`, `LR_STAT`, `LR_SAME`, `LR_LIST`, `LR_DIR_CLOSE`, and the calls on open files (`LR_FILES`, `files/openfiles_abi.h`) | the starter's user; root's script as "nobody" | the file layer tests owner and mode at every call; a path is copied, terminated and resolved; lengths, offsets and file numbers are bounded | 4096 bytes a request; one file and one directory held, 6 files and 2 directories open; an ordinary user's writes stop at the card's reserve |
 | `LR_HASH` | a file: as above | length, algorithm, step | one at a time |
-| `LR_HTTP_REQUEST`, `_READ`, `_CLOSE` | nobody in particular: any script | HTTPS only; the request is copied, then unpacked; the body must lie in the script's own memory, and is copied; method and headers | one request a script; two such connections on the board; 4096 bytes a read |
+| `LR_HTTP_REQUEST`, `_READ`, `_CLOSE` | nobody in particular: any script | HTTPS only; the request is copied, then unpacked; the body must lie in the script's own memory, and is copied; method and headers | one request a script; two such connections on the board; 4096 bytes a read; a timeout of 600 s |
 | `LR_SCAN`, `LR_RESOLVE`, `LR_PING` | any script | the name's length, the count | 5 s; 20 s; one ping a second |
 | `LR_MAIL_LIST`, `LR_MAIL_MOVE` | the starter's user, and only that user's accounts; root's script has none | account and folder; the folder's validity number; the list is copied once | a page of 4096 bytes; 500 messages a move |
-| `LR_STDIN`, `LR_INPUT`, `LR_SCREEN` | the terminal of the shell that started it; refused in the background or in a pipe | lengths, every row, the operation | 4096 bytes; 200 rows; 64 keys waiting |
+| `LR_STDIN`, `LR_INPUT`, `LR_SCREEN` | the terminal of the shell that started it; refused in the background or in a pipe | lengths, every row, the operation; a question's prompt is one line | 4096 bytes; 200 rows; 64 keys waiting |
 | `LR_TIME`, `LR_TIMESYNC`, `LR_RANDOM`, `LR_INFO` | any script; the system log only for a script root's schedule started | the table's number, lengths | a page of 4096 bytes; a sync once in 300 s for all scripts |
 | `LR_LOG`, `LR_WALL` | any script | the level; the text is copied | 10 lines a second, shared |
 | `LR_REBOOT` | only a script root's schedule or the boot started | the reason is copied | not in the first 600 s after a start |
+
+**A request that takes several passes** (mail, HTTP, a scan, a lookup, a ping) belongs to the script
+that waits for it. Core 0 lets go of what it holds, the mail lock or the connection, as soon as
+nobody waits for the answer: the script took the request back, asked something else in its place, or
+is over. A response whose headers were given stays the script's until it is read, closed, the
+prompt's line is done or the script ends. After a network request let go of without an answer, that
+script's next one starts 5 s later (step 6; `tests/test_script_requests.c`).
 
 A script's output is not a request. On a terminal, escape sequences and control characters
 are shown as dots before they are sent; a pipe or a file gets the bytes as written; in the
@@ -492,7 +499,7 @@ Each is a PR of its own. No step needs a soak; the board runs are short.
 | 3 | Python unprivileged in test builds, behind a switch: the plan, the calls for the end, the clock and the sleep, the coprocessor and its build check, the privileged part of the stack. Python first, since it needs no tick | about 1 KB of flash | host tests of the plan and the frame checks; on a board: Python's tests, §2's attempts and native's adapted, both ways timed |
 | 4 | The tick's delivery (§3.1), and with it Lua unprivileged in test builds | a few hundred bytes of flash | host tests of rules 1, 2 and 5; on a board: hostile cases for rules 2 and 4 (a stack pointer in the arena, a frame changed under the function), the Lua tests, the apps, both ways timed |
 | 5 | Every Plus 2 W build; the write guard goes (§7); the documents | flash goes down | the full check before a PR, one board run of the apps on a normal image |
-| 6 | Core 0's side read again with a hostile script in mind, `fuzz_lua_bridge` widened for what the steps added | none | the fuzzer's own run |
+| 6 | Core 0's side read again with a hostile script in mind, `fuzz_lua_bridge` widened for what the steps added: a prompt without privilege, calls on open files, requests taken back (done) | none | `tests/test_script_requests.c`; the fuzzer's own run |
 
 ## 11. Names agreed with the other sessions
 

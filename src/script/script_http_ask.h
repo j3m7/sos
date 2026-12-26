@@ -16,6 +16,7 @@
 #include "net/http.h"
 
 #define SCRIPT_HTTP_HEADERS_MAX 32         // extra request headers
+#define SCRIPT_HTTP_TIMEOUT_MAX 600000     // ms: a request's `timeout` at most
 
 typedef struct {
     const void *body;
@@ -35,7 +36,7 @@ typedef struct {
 // *o into `out`: the bytes used, or 0 when it doesn't fit.
 size_t script_http_pack(uint8_t *out, size_t cap, const http_opts_t *o);
 // The `len` bytes of ask->packed as *o, which points into *ask. False unless they are a whole
-// request, whatever else they may be.
+// request, whatever else they may be. A timeout over SCRIPT_HTTP_TIMEOUT_MAX comes out as that.
 bool script_http_unpack(script_http_ask_t *ask, size_t len, http_opts_t *o);
 
 // A response's body for the script (LR_HTTP_READ), a piece at a time and a pass of core 0's loop at

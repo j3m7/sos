@@ -48,5 +48,15 @@ int stub_held(void);
 
 // The uid the running script may have the mail of: any other asked for aborts.
 extern uint16_t stub_mail_uid;
+// Time syncs started, and whether a mail move is under way.
+extern unsigned stub_syncs;
+bool stub_mail_moving(void);
+// The network: requests started, one under way, and with stub_net_waits one that isn't answered.
+extern bool stub_net_waits;
+extern unsigned stub_net_starts, stub_http_starts;
+bool stub_net_busy(void);
+int stub_http_open(void);
+bool stub_http_connecting(void);
+extern char stub_asked[SHELL_LINE_MAX + 1];     // the last question's prompt
 
 #endif

@@ -10,6 +10,7 @@
 
 #include "core/core1.h"
 #include "core/core1_statics.h"
+#include "files/openfiles_abi.h"
 #include "hardware/sync.h"
 #include "lua/lua_core1.h"
 #include "pico/stdlib.h"
@@ -69,7 +70,8 @@ void core1_end(void) {
 const core1_kind_t *core1_kind(void) { return core1_task.state == CORE1_IDLE ? NULL : kind; }
 void core1_stop(void) { core1_task.stop = core1_task.state != CORE1_IDLE; }
 void core1_stop_clear(void) { core1_task.stop = false; }
-bool core1_not_in_line_wait(void) { return false; }      // scripts run with privilege here
+bool fake_core1_not_waiting;                // the runner's word on a script without privilege
+bool core1_not_in_line_wait(void) { return fake_core1_not_waiting; }
 
 static bool within(const void *p, size_t len, const uint8_t *start, size_t size) {
     uintptr_t a = (uintptr_t)p, s = (uintptr_t)start;
@@ -86,6 +88,11 @@ bool core1_owns(const void *p, size_t len) {
 void fake_core1_reset(fake_core1_source_fn s) {
     source = s;
     every = barriers = 0;
+    fake_core1_not_waiting = false;
+}
+
+bool fake_core1_quiet(void) {
+    return !every && script_req.seq == script_ans.seq;
 }
 
 bool fake_core1_alive(void) {
@@ -147,6 +154,78 @@ void fake_core1_request(uint8_t type) {
             script_req.call.arg[i] = length();
     }
     script_req.seq++;
+}
+
+void fake_core1_ask(uint8_t type, const char *path, uint32_t offset, uint32_t arg, const void *data,
+                    uint32_t len) {
+    assert(fake_core1_alive() && strlen(path) < sizeof(script_req.path) && len <= SCRIPT_REQ_DATA);
+    script_req.type = (script_req_type_t)type;
+    strcpy(script_req.path, path);
+    script_req.offset = offset;
+    script_req.arg = arg;
+    if (len)
+        memcpy(script_job.data, data, len);
+    script_req.len = len;
+    script_req.seq++;
+}
+
+void fake_core1_files(void) {
+    if (!fake_core1_alive())
+        return;
+    static const uint8_t numbers[] = {
+        SOS_CALL_OPEN, SOS_CALL_OPEN, SOS_CALL_OPEN, SOS_CALL_CLOSE, SOS_CALL_READ, SOS_CALL_READ, SOS_CALL_WRITE,
+        SOS_CALL_WRITE, SOS_CALL_LSEEK, SOS_CALL_LSEEK, SOS_CALL_FSTAT, SOS_CALL_STAT, SOS_CALL_ACCESS,
+        SOS_CALL_UNLINK, SOS_CALL_RENAME, SOS_CALL_MKDIR, SOS_CALL_RMDIR, SOS_CALL_CHMOD, SOS_CALL_FSYNC,
+        SOS_CALL_OPENDIR, SOS_CALL_OPENDIR, SOS_CALL_READDIR, SOS_CALL_CLOSEDIR,
+    };
+    static const char *const names[] = {"/f.lua", "/d", "/d/a", "/new", "/d/new", "/d/", "/d/../new", "/none/x"};
+    static const uint32_t ways[] = {
+        SOS_O_RDONLY, SOS_O_RDWR, SOS_O_RDWR | SOS_O_CREAT, SOS_O_WRONLY | SOS_O_CREAT | SOS_O_TRUNC,
+        SOS_O_WRONLY | SOS_O_CREAT | SOS_O_APPEND, SOS_O_RDWR | SOS_O_CREAT | SOS_O_EXCL,
+    };
+    script_call_t c = {.number = numbers[byte() % sizeof(numbers)]};
+    uint8_t which = byte();
+    const char *name = names[which % 8];
+    uint32_t len = (uint32_t)strlen(name);
+    memcpy(script_job.data, name, len);
+    c.arg[0] = c.number == SOS_CALL_READDIR || c.number == SOS_CALL_CLOSEDIR ? which % 3u : SOS_FD_FIRST + which % 7u;
+    switch (c.number) {
+    case SOS_CALL_OPEN:
+        c.arg[0] = ways[byte() % (sizeof(ways) / sizeof(ways[0]))];
+        c.arg[1] = 0644;
+        break;
+    case SOS_CALL_READ: case SOS_CALL_FSTAT: case SOS_CALL_READDIR:
+        c.arg[1] = length();
+        break;
+    case SOS_CALL_WRITE:
+        len = length();
+        break;
+    case SOS_CALL_LSEEK:                        // often just past the end: the next write fills a gap
+        c.arg[1] = byte() % 4;
+        c.arg[2] = byte() & 1 ? word() : word() % 40000;
+        c.arg[3] = byte() & 1 ? 0 : word();
+        break;
+    case SOS_CALL_RENAME: {
+        const char *to = names[byte() % 8];
+        c.arg[0] = byte() % 8 ? len : length();
+        memcpy(script_job.data + len, to, strlen(to));
+        len += (uint32_t)strlen(to);
+        break;
+    }
+    case SOS_CALL_STAT: case SOS_CALL_ACCESS: case SOS_CALL_MKDIR: case SOS_CALL_CHMOD:
+        c.arg[0] = length();
+        break;
+    default: break;
+    }
+    script_req.type = LR_FILES;
+    script_req.call = c;
+    script_req.len = len;
+    script_req.seq++;
+}
+
+void fake_core1_unask(void) {
+    if (fake_core1_alive())
+        script_req.seq = script_ans.seq;
 }
 
 void fake_core1_http(void) {

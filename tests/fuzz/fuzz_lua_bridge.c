@@ -24,6 +24,7 @@
 #include "script/script_bridge.h"
 #include "script/script_host.h"
 
+#include "files/openfiles.h"
 #include "fuzz.h"
 #include "lua_service/fake_core1.h"
 #include "lua_service/service_stubs.h"
@@ -132,8 +133,22 @@ static void answer(uint8_t how) {
 
 static bool left_at;                    // the prompt was to be left with the stop asked, and the script runs
 
+// What came with protected mode, files kept open, and requests taken back.
+static void newer(void) {
+    uint8_t b = next();
+    switch (b % 8) {
+    case 0:  fake_core1_unask(); break;
+    case 1:  stub_net_waits = b & 8; break;
+    case 2:  fake_core1_not_waiting = b & 8; break;
+    case 3:  stub_pass_us(6000000); break;
+    default: fake_core1_files(); break;
+    }
+}
+
 static void step(void) {
     uint8_t what = next();
+    uint32_t line = script_job.repl_seq;
+    bool no_line = script_host_running() && fake_core1_not_waiting && what % 24 != 19;     // (19: Tab)
     switch (what % 24) {
     case 0: case 1: script_host_poll(true); break;
     case 2:  script_host_poll(false); break;
@@ -189,8 +204,14 @@ static void step(void) {
             start(next());                          // a second one, or the next
         break;
     }
-    default: break;
+    default: newer(); break;
     }
+    if (no_line && script_host_running() && fake_core1_not_waiting)
+        must(script_job.repl_seq == line, "a line for a script that isn't in its wait for one");
+    // With no request waiting nothing of one is still worked on.
+    if (what % 24 < 2 && fake_core1_quiet())
+        must(!stub_net_busy() && !stub_mail_moving() && !stub_http_connecting(), "a request nobody waits for goes on");
+    must(stub_holders <= OPENFILES_FILES + OPENFILES_DIRS + 2, "a script holds more files than it may");
     // "At the prompt" is core 0's own: only with a script running and a question open in the shell,
     // whatever core 1 has written (the stop rule, core/core1_stoprule.h, goes by it).
     must(!script_host_at_prompt() ||
@@ -208,6 +229,7 @@ static void step(void) {
 static void finish(void) {
     fake_core1_scribble_at_barriers(0);
     fake_core1_end();
+    fake_core1_not_waiting = stub_net_waits = false;
     stub_piped_in = false;
     stub_room = 512;
     stub_card = stub_card ? stub_card : 1;

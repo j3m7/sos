@@ -124,7 +124,9 @@ int shell_read_in(shell_t *sh, void *buf, size_t len) {
     }
 }
 
+char stub_asked[SHELL_LINE_MAX + 1];
 void shell_ask_eof(shell_t *sh, const char *prompt, shell_answer_fn answer, void *arg) {
+    snprintf(stub_asked, sizeof(stub_asked), "%s", prompt);
     shell_eprintf(sh, "%s", prompt);
     memset(&ask, 0, sizeof(ask));
     ask.fn = answer;
@@ -295,6 +297,8 @@ struct http_req {
 };
 uint8_t stub_http_step;
 static int http_open;
+static const http_req_t *http_now;
+bool stub_http_connecting(void) { return http_open && !http_now->in; }
 
 static void read_text(const char *s) {
     if (s)
@@ -320,6 +324,12 @@ http_req_t *http_start(const http_opts_t *o, const char **err) {
     memset(r->resp.hdr, 'h', sizeof(r->resp.hdr));
     r->resp.hdr_len = stub_http_step & 1 ? HTTP_HEADERS_MAX : 0;
     http_open++;
+    http_now = r;
+    stub_http_starts++;
+    if (http_open > 1) {
+        fprintf(stderr, "a script has two HTTP requests\n");
+        abort();
+    }
     return r;
 }
 http_state_t http_poll(http_req_t *r) {
@@ -358,13 +368,28 @@ bool http_decoded(const http_req_t *r) { (void)r; return false; }
 const char *http_url(const http_req_t *r) { (void)r; return "https://example.org/"; }
 
 static bool net_busy;
+static int net_type;
+bool stub_net_waits;
+unsigned stub_net_starts, stub_http_starts;
+bool stub_net_busy(void) { return net_busy; }
+int stub_http_open(void) { return http_open; }
 bool script_net_serve(int type, const char *host, uint32_t count, uint8_t *out, size_t cap,
                    size_t *len, const char **err) {
-    (void)type, (void)count;
+    (void)count;
     read_text(host);
-    net_busy = !net_busy;
-    if (net_busy)
+    if (net_busy && type != net_type) {
+        fprintf(stderr, "a network request goes on for another kind\n");
+        abort();
+    }
+    if (!net_busy) {
+        net_busy = true;
+        net_type = type;
+        stub_net_starts++;
         return false;
+    }
+    if (stub_net_waits)
+        return false;
+    net_busy = false;
     memset(out, 'n', cap);
     *len = cap;
     *err = stub_http_step & 1 ? "no such host" : NULL;
@@ -419,6 +444,7 @@ bool script_mail_move(const script_mail_req_t *q, uint8_t *out, size_t cap, size
     return true;
 }
 void script_mail_drop(void) { mail_passes = 0; }
+bool stub_mail_moving(void) { return mail_passes; }
 
 int stub_held(void) {
     return http_open + !!ask.fn + !!job.fn + !!fs.h + net_busy + !!mail_passes;
@@ -498,7 +524,8 @@ size_t script_health_fill(script_health_table_t which, uint32_t arg, uint8_t *bu
     memset(buf, (int)which, cap);
     return cap;
 }
-bool timesync_request_nts(void) { return true; }
+unsigned stub_syncs;
+bool timesync_request_nts(void) { stub_syncs++; return true; }
 static bool clock_set;
 bool timesync_clock_set(void) { return clock_set = !clock_set; }     // both answers, in turn
 const char *fault_last(void) { return NULL; }
@@ -513,6 +540,9 @@ const sos_config_t *settings(void) { return &cfg; }
 
 void stub_reset(void) {
     clock_set = false;
+    stub_syncs = stub_net_starts = stub_http_starts = 0;
+    stub_net_waits = false;
+    stub_asked[0] = '\0';
     memset(&stub_sh, 0, sizeof(stub_sh));
     stub_sh.io = &io;
     stub_sh.uid = 1000;

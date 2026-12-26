@@ -12,7 +12,8 @@
 #include "files/openfiles_abi.h"
 #include "shell/keys.h"
 
-static unsigned get16(const uint8_t *p) {
+// Reads each byte once.
+static unsigned get16(const volatile uint8_t *p) {
     return (unsigned)p[0] | (unsigned)p[1] << 8;
 }
 
@@ -36,7 +37,7 @@ int lsv_draw(lsv_t *v, const uint8_t *data, size_t len, int rows, int cols, bool
     *end = false;
     if (len < SOS_SCREEN_HEAD)
         return SOS_EINVAL;
-    unsigned flags = data[0];
+    unsigned flags = *(const volatile uint8_t *)data;
     if (flags & ~(unsigned)SOS_SCREEN_DRAW_KNOWN)
         return SOS_EINVAL;
     v->crow = (int)get16(data + 1);

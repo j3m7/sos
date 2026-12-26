@@ -246,13 +246,24 @@ static bool script_alive(void) {
 _Static_assert(sizeof(script_ans.error) >= HTTP_ERROR_MAX, "script_ans.error must hold any HTTP error");
 
 static uint32_t taken;                  // the request in script_ans: its number
+static bool unanswered;                 // ... and it has no answer yet
 static void mail_drop(void);
+
+// A request that isn't answered at once (mail, HTTP, the network) and that nobody waits for any more:
+// what it holds is let go of. `given_up`: by the script, which still runs. Nothing to let go of: nothing.
+static void req_let_go(bool given_up);
 
 // Is a request waiting? Its fields are core 0's own from the first look on (script_bridge.h).
 static bool req_take(void) {
     uint32_t seq = script_req.seq;
-    if (seq == script_ans.seq || core1_task.state == CORE1_DONE)
+    if (seq == script_ans.seq || core1_task.state == CORE1_DONE) {
+        if (unanswered) {               // one taken up, whose answer nobody waits for any more
+            taken = script_ans.seq;
+            unanswered = false;
+            req_let_go(core1_task.state != CORE1_DONE);
+        }
         return false;                   // (a script that is over waits for no answer)
+    }
     if (seq == taken)
         return true;                    // taken up in an earlier pass
     __dmb();                            // the fields after their number, as core 1 wrote them (#518)
@@ -265,8 +276,10 @@ static bool req_take(void) {
     script_ans.mark = script_req.mark;     // or the call, which is smaller
     script_ans.run = script_req.run;
     script_ans.len = script_req.len;
+    if (unanswered)                     // one before it wasn't answered: this one is in its place
+        req_let_go(true);
     taken = seq;
-    mail_drop();                        // a move whose request core 1 replaced before its answer
+    unanswered = true;
     return true;
 }
 
@@ -274,6 +287,7 @@ static bool req_take(void) {
 static void req_done(void) {
     __dmb();
     script_ans.seq = taken;
+    unanswered = false;
     __sev();
 }
 
@@ -304,7 +318,8 @@ static void out_drop(void) {
 // For the kind's `cut` (core/core1.h): core 1 was reset under the script. Its statics are core 0's now, and hold
 // whatever it had written: they get the answer a script that failed leaves.
 void script_host_cut(const char *why) {
-    script_ans.seq = taken = script_req.seq;          // no request of its is answered any more
+    script_ans.seq = taken = script_req.seq;          // no request of its is answered any more: one
+                                                      // taken up is let go of at the next look (req_take())
     script_left.ok = false;
     script_left.mem_peak = 0;
     script_left.repl_done = script_job.repl_seq;
@@ -806,6 +821,10 @@ static void serve_wall(void) {
 static void serve_timesync(void) {
     static uint64_t last_us;
     static bool started;
+    if (!script_alive()) {
+        req_error("the script's session has ended");
+        return;
+    }
     uint64_t now = time_us_64();
     if (started && now - last_us < (uint64_t)SCRIPT_TIMESYNC_MIN_S * 1000000) {
         char msg[sizeof(script_ans.error)];
@@ -869,6 +888,13 @@ static void http_drop(void) {
 _Static_assert(HTTP_HEADERS_MAX <= SCRIPT_REQ_DATA, "the headers must fit in one answer");
 _Static_assert(HTTP_REASON_MAX < SCRIPT_REQ_PATH_MAX, "the reason must fit in script_ans.path");
 
+// After a network request that was let go of without an answer, the script's next one starts this much later.
+#define NET_AGAIN_US 5000000u
+static uint64_t net_again_us;           // no network request starts before; 0: at once
+static bool net_started;                // script_net.c works on the request taken
+
+static bool net_too_soon(void) { return time_us_64() < net_again_us; }
+
 // The request the script packed (script_http_ask.h), unpacked from a copy; its body, which may be too
 // large for the payload, is only copied from where the script has it.
 static http_req_t *start_http(const char **err) {
@@ -894,6 +920,8 @@ static http_req_t *start_http(const char **err) {
 // Answer LR_HTTP_REQUEST once the headers are in.
 static bool serve_http_request(void) {
     if (!http_started) {
+        if (net_too_soon())
+            return false;
         const char *err;
         http_drop();                            // one left over from a request the script abandoned
         http = start_http(&err);
@@ -997,17 +1025,27 @@ static bool serve_http(void) {
     }
 }
 
+static void net_drop(void) {
+    script_net_drop();
+    net_started = false;
+}
+
 // sos.wifi.scan, sos.net.resolve, sos.ping (script_net.c): true once answered.
 static bool serve_net(void) {
     if (core1_stop_asked() || !script_alive()) {
-        script_net_drop();
+        net_drop();
         return !req_error("interrupted");
     }
+    if (!net_started && net_too_soon())
+        return false;
     size_t len;
     const char *err;
     if (!script_net_serve((int)script_ans.type, script_ans.path, script_ans.offset, script_job.data, SCRIPT_REQ_DATA,
-                       &len, &err))
+                       &len, &err)) {
+        net_started = true;
         return false;
+    }
+    net_started = false;
     if (err)
         req_error(err);
     else
@@ -1047,6 +1085,18 @@ static void mail_drop(void) { script_mail_drop(); }
 #else
 static void mail_drop(void) {}
 #endif
+
+static void req_let_go(bool given_up) {
+    bool net = http_started || net_started;
+    mail_drop();
+    if (http_started)                   // (one whose headers were given stays the script's)
+        http_drop();
+    http_held = 0;
+    if (net_started)
+        net_drop();
+    if (net && given_up)
+        net_again_us = time_us_64() + NET_AGAIN_US;
+}
 
 // Answer the pending request, if it can be answered here and now.
 static void serve(bool main_loop) {
@@ -1234,6 +1284,7 @@ static const core1_mem_t *take_memory(uint32_t limit, bool psram, size_t line, c
 static void drop_memory(void) {
     out_drop();
     script_ans.seq = taken = script_req.seq;      // and nothing left to answer
+    unanswered = false;
     script_job.data = NULL;
     script_job.out = NULL;
     script_job.mem = NULL;
@@ -1254,7 +1305,7 @@ static void finish(void) {
 #endif
     http_drop();
     http_started = false;
-    script_net_drop();                     // a scan, lookup or ping the script didn't wait out
+    net_drop();                            // a scan, lookup or ping the script didn't wait out
     mail_drop();                           // a move, with the mail lock
     script_hash_drop();                    // one the script didn't finish
     script_job.code = NULL;
@@ -1532,6 +1583,9 @@ static bool serve_input(shell_t *sh) {
         return false;
     }
     snprintf(input_prompt, sizeof(input_prompt), "%.*s", SCRIPT_INPUT_PROMPT_MAX, req_text());
+    for (char *p = input_prompt; *p; p++)       // one line: the shell draws it again in place
+        if (*p == '\n')
+            *p = '.';
     input_asked = true;
     bool here = script_ans.arg == 1, person = shell_has_terminal(sh) || shell_in_background(sh);
     if (here && !person)
@@ -2024,6 +2078,8 @@ static const char *start_job(const script_lang_t *l, shell_t *sh, const char *co
     memset(&script_job, 0, sizeof(script_job));
     memset(&script_ans, 0, sizeof(script_ans));     // the last script's answer: a path, a message, an error
     taken = 0;
+    unanswered = false;
+    net_again_us = 0;
     script_out_tail = 0;
     // Core 1's stack (if parked), then the script's memory, above the reserve (#710): in that order,
     // so that what is said to fit is what is left beside the stack.

@@ -736,7 +736,7 @@ static int http_request(lua_State *L, int t, const char *file) {
         return luaL_error(L, "'headers' must be a table");
     if (!content_type)
         content_type = header_ct;
-    lua_Integer timeout = opt_integer(L, t, "timeout", 0, 1, 600000);
+    lua_Integer timeout = opt_integer(L, t, "timeout", 0, 1, SCRIPT_HTTP_TIMEOUT_MAX);
     // -1: not given. Then a body in memory stops at HTTP_LUA_BODY_MAX, and a file has no limit.
     lua_Integer max_body = opt_integer(L, t, "max_body", -1, 0, 0x7fffffff);
     // Off unless asked: GET and HEAD only, without a body or headers (http_start() refuses).
