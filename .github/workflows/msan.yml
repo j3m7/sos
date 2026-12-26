@@ -2,10 +2,11 @@
 # ASan/UBSan build CI runs on every PR doesn't see. Clang, -fsanitize=memory with origins
 # (tests/CMakeLists.txt, SOS_TEST_MSAN). Not a required check. docs/development.md, "CI".
 #
-# Left out: the tests that link the system's OpenSSL (sdcrypt, seal, tls_yield, tls_keyupdate).
+# Left out: two tests that link the system's OpenSSL (sdcrypt, seal).
 # MSan needs every library instrumented, and Arch's libcrypto isn't: whatever it writes looks
-# uninitialized. k256 and tls_conn link it too and do run: they say where it runs and what it gave
-# (tests/msan_openssl.h). Everything else (wolfSSL, lwext4, Lua, zlib) is built from source, instrumented.
+# uninitialized. k256, tls_conn, tls_yield and tls_keyupdate link it too and do run: they say where
+# it runs and what it gave (tests/msan_openssl.h). Everything else (wolfSSL, lwext4, Lua, zlib) is
+# built from source, instrumented.
 # Known reports in third-party code are listed, each with its reason, in tests/msan.supp.
 name: MSan
 
@@ -53,5 +54,5 @@ jobs:
           clang --version | head -1
           CC=clang cmake -S tests -B build-msan -G Ninja -DSOS_TEST_SANITIZE=OFF -DSOS_TEST_MSAN=ON
           cmake --build build-msan
-      - name: ctest (without the OpenSSL-linked tests)
-        run: ctest --test-dir build-msan -j"$(nproc)" --output-on-failure -E '^(sdcrypt|seal|tls_yield|tls_keyupdate)$'
+      - name: ctest (without sdcrypt and seal)
+        run: ctest --test-dir build-msan -j"$(nproc)" --output-on-failure -E '^(sdcrypt|seal)$'
