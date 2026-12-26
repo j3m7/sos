@@ -168,6 +168,14 @@ def check_with(r, out):
                   f"apps/{other['name']}/PKG.in, or, if nobody has it yet, remove it")
 
 
+def leans(app):
+    """Whether its source is partly in another app's source package, which is then made before it."""
+    try:
+        return "source-with" in recipe(app)
+    except Bad:
+        return False                    # pack() says what is wrong with it
+
+
 def contents(app, r):
     """Every file of the package but PKG and PKG.sig: its path there, and its bytes."""
     here = [(os.path.relpath(n, f"apps/{app}"), os.path.join(TOP, n)) for n in tracked(f"apps/{app}")]
@@ -352,7 +360,7 @@ def main():
     failed = False
     try:
         os.makedirs(a.out, exist_ok=True)
-        for app in apps:
+        for app in sorted(apps, key=leans):
             try:
                 pack(app, a.key, a.out, a.uncommitted)
             except NotBuilt as e:

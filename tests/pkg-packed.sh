@@ -73,9 +73,9 @@ refused() {     # <what it says> <app>...
 refused 'pack lib first' game
 [[ ! -e $d/small/game-1.0.0.tgz ]] || { echo "packed without the rest of its source"; exit 1; }
 small > /dev/null
-[[ $(tar tzf "$d/small/game-1.0.0-source.tgz" | sort | xargs) == \
+[[ $(tar tzf "$d/small/game-1.0.0-source.tgz" | LC_ALL=C sort | xargs) == \
    'game-1.0.0-source/BUILD game-1.0.0-source/PKG.in game-1.0.0-source/game.c' ]]
-[[ $(tar tzf "$d/small/lib-1.2.0-source.tgz" | sort | xargs) == \
+[[ $(tar tzf "$d/small/lib-1.2.0-source.tgz" | LC_ALL=C sort | xargs) == \
    'lib-1.2.0-source/BUILD lib-1.2.0-source/sdk/lib.c lib-1.2.0-source/sdk/tree/t.c' ]]
 [[ $(tar xzOf "$d/small/game-1.0.0-source.tgz" game-1.0.0-source/BUILD) == 'game-1.0.0-source goes with lib-1.2.0-source' ]]
 echo 'int lib = 1;' > "$top/sdk/lib.c"
