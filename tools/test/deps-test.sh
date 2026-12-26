@@ -126,6 +126,37 @@ if "$repo/tools/deps.sh" copy "$deps" lua "${v2[lua]}" >"$tmp/err" 2>&1; then
 fi
 rmdir "$deps/lua-${v2[lua]:0:12}"
 
+# Another build makes each copy first (a stand-in mv that puts one there): nothing is left behind.
+mkdir "$tmp/bin"
+# shellcheck disable=SC2016     # the stand-in's arguments, not this script's
+printf '#!/bin/sh\n[ -e "$3" ] || cp -a "$2" "$3"\nexec %s "$@"\n' "$(command -v mv)" > "$tmp/bin/mv"
+chmod +x "$tmp/bin/mv"
+q env PATH="$tmp/bin:$PATH" "$repo/tools/deps.sh" copies "$tmp/raced" || fail "copies failed when another build was first"
+[[ $(find "$tmp/raced" -mindepth 1 -maxdepth 1 | wc -l) -eq 4 ]] ||
+    fail "copies left directories behind: $(ls -A "$tmp/raced")"
+
+# --- tools/worktree.sh new, on a branch without cmake/deps.cmake ---
+cp "$root/tools/worktree.sh" "$repo/tools/"
+printf 'worktrees=%s\ndeps=%s\n' "$tmp/wt" "$tmp/wtdeps" > "$tmp/wt.conf"
+q git init --bare "$tmp/origin.git"
+q git -C "$repo" remote add origin "$tmp/origin.git"
+q git -C "$repo" checkout -b old
+q git -C "$repo" rm -q --cached cmake/deps.cmake
+q git -C "$repo" commit -m "before deps.cmake"
+q git -C "$repo" checkout -f main
+SOS_WORKTREES_CONF=$tmp/wt.conf "$repo/tools/worktree.sh" new w-old old >"$tmp/err" 2>&1 ||
+    fail "worktree.sh new on an old branch: $(cat "$tmp/err")"
+cat >"$tmp/show.cmake" <<'EOF'
+include("${F}")
+message("LUA_ROOT=${LUA_ROOT};")
+EOF
+got=$(cmake -DF="$tmp/wt/w-old/local.cmake" -P "$tmp/show.cmake" 2>&1)
+[[ $got == "LUA_ROOT=$tmp/wtdeps/lua-${v1[lua]:0:12};" && -f ${got:9:-1}/README ]] ||
+    fail "an old branch's worktree doesn't name its trees: $got"
+cp "$root/cmake/deps.cmake" "$tmp/wt/w-old/cmake/"
+got=$(cmake -DF="$tmp/wt/w-old/local.cmake" -P "$tmp/show.cmake" 2>&1)
+[[ $got == "LUA_ROOT=;" ]] || fail "the trees are still named once deps.cmake is there: $got"
+
 # --- cmake/deps.cmake ---
 # Nothing set: the submodules.
 configure b-sub
@@ -154,7 +185,7 @@ q cmake --build "$tmp/b-deps" || fail "the build after configuring failed"
 pin wolfssl "${v2[wolfssl]}"
 if got=$(cmake --build "$tmp/b-deps" 2>&1); then
     fail "a build after the pin moved went on with the tree of the pin before"
-elif [[ $got != *"changed since CMake last ran"* ]]; then
+elif [[ $(tr -s ' \n' ' ' <<<"$got") != *"changed since CMake last ran"* ]]; then
     fail "the build after the pin moved failed otherwise: $got"
 fi
 got=$(cmake --build "$tmp/b-deps" 2>&1) || fail "the second build after the pin moved failed: $got"
@@ -184,6 +215,25 @@ expect 1 "is at ${v2[wolfssh]:0:12}, but this tree pins lib/wolfssh at ${v1[wolf
     "a named tree at another commit"
 configure b-own -DSOS_DEPS_UNPINNED=ON
 expect 0 "WOLFSSH_ROOT=$tmp/own" "a named tree at another commit, SOS_DEPS_UNPINNED"
+# The named tree moves after CMake ran and the pin doesn't: the build stops, and goes on refusing
+# until the tree is back at the pin.
+q git -C "$tmp/own" checkout "${v1[wolfssh]}"
+configure b-moved
+q cmake --build "$tmp/b-moved" || fail "the build with a named tree at the pin failed"
+q git -C "$tmp/own" checkout "${v2[wolfssh]}"
+if got=$(cmake --build "$tmp/b-moved" 2>&1); then
+    fail "a build after the named tree moved went on"
+elif [[ $(tr -s ' \n' ' ' <<<"$got") != *"changed since CMake last ran"* ]]; then
+    fail "the build after the named tree moved failed otherwise: $got"
+fi
+for i in 2 3; do
+    got=$(cmake --build "$tmp/b-moved" 2>&1) && fail "build $i after the named tree moved went on"
+    [[ $(tr -s ' \n' ' ' <<<"$got") == *"but this tree pins"* ]] || fail "build $i after the named tree moved: $got"
+done
+q git -C "$tmp/own" checkout "${v1[wolfssh]}"
+q cmake --build "$tmp/b-moved" || q cmake --build "$tmp/b-moved" ||
+    fail "the build with the named tree back at the pin failed"
+q cmake --build "$tmp/b-moved" || fail "the pin check didn't settle"
 # A named tree that is no git checkout can't be checked: a warning.
 mkdir "$tmp/plain"
 echo "set(WOLFSSH_ROOT \"$tmp/plain\")" >> "$repo/local.cmake"

@@ -54,9 +54,9 @@ With neither, the submodules in `lib/` are built. A submodule left at another co
 pin (a pull without `git submodule update`) is a warning at configure time;
 `git config submodule.recurse true` has git move the submodules at every pull and checkout.
 
-A commit can move a pin without changing any file CMake reads, so every build compares the pins
-with the ones CMake last resolved the trees from (the `sos_deps_pins` target). When they differ
-the build stops and says to build again; that build runs CMake first. `just build` and
+A commit can move a pin without changing any file CMake reads, and so can a checkout in a tree
+you named, so every build compares the pins, and the commit each tree is at, with what CMake last
+saw (the `sos_deps_pins` target). When they differ the build stops and says to build again; that build runs CMake first. `just build` and
 `just flash` do the comparison before they build, so they don't stop.
 
 The Pico SDK is not a submodule, and no commit of SOS pins it beyond the release the build
@@ -172,6 +172,8 @@ just drop-worktree my-branch         # after the merge: builds, worktree, local 
   library tree the main checkout's names, so they win. wolfSSL, wolfSSH, Lua and zlib then come
   from `<deps>/<name>-<commit>`, at the commit the worktree's own branch pins
   ([above](#dependencies-outside-the-repository)): no submodule is checked out in the worktree.
+  A branch from before `cmake/deps.cmake` doesn't read `SOS_DEPS_DIR`: for one, `new-worktree`
+  also names those trees one by one, which stops applying once a merge brings that file.
   `local.cmake` is read before the SDK is imported, so `PICO_SDK_PATH` there works without
   changing the shell profile.
 - `drop-worktree` refuses a branch that isn't merged into `origin/main`, and a worktree with

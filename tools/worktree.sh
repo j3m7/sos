@@ -32,7 +32,9 @@
 # environment, with its git state, to <deps>/<its directory name>. The original stays as it is.
 # new copies the main checkout's local.cmake into the worktree and adds, at its end,
 # SOS_DEPS_DIR, the SDK's local copy and an unset() of each library tree the main checkout's
-# names, so that the pin decides; the git metadata stays in the main checkout.
+# names, so that the pin decides; the git metadata stays in the main checkout. For a branch from
+# before cmake/deps.cmake, which doesn't read SOS_DEPS_DIR, it also names the trees of the
+# branch's pins one by one, for as long as the branch lacks that file.
 
 set -euo pipefail
 
@@ -145,6 +147,23 @@ new)
             fi
         done
         echo "set(SOS_DEPS_DIR \"$depsdir\")"
+        # A branch from before cmake/deps.cmake doesn't read SOS_DEPS_DIR: name its trees, until
+        # a merge brings that file.
+        if [[ ! -f $dir/cmake/deps.cmake ]]; then
+            # shellcheck disable=SC2016     # CMake's variable, not the shell's
+            echo 'if (NOT EXISTS "${CMAKE_CURRENT_LIST_DIR}/cmake/deps.cmake")'
+            git -C "$dir" ls-files --stage -- lib/wolfssl lib/wolfssh lib/lua lib/zlib |
+                while read -r mode commit _ path; do
+                    [[ $mode == 160000 ]] || continue
+                    name=${path#lib/}
+                    if copy=$("$here/deps.sh" copy "$depsdir" "$name" "$commit"); then
+                        echo "    set(${name^^}_ROOT \"$copy\")"
+                    else
+                        echo "# $name: no tree of ${commit:0:12}; run 'git submodule update --init lib/$name' in $dir" >&2
+                    fi
+                done
+            echo "endif()"
+        fi
     } >>"$dir/local.cmake"
     echo "worktree: $dir (branch $branch from $base)"
     echo "  cd $dir"

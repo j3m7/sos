@@ -93,6 +93,7 @@ copy() {
     if ! mv -T "$tmp" "$dst" 2>/dev/null; then
         [[ $(own_commit "$dst" || true) == "$commit" ]] ||
             { echo "deps: can't put the tree at $dst" >&2; return 1; }
+        rm -rf "$tmp"           # here: `copies` sets the trap again for its next library
     fi
     echo "$dst"
 }

@@ -6,13 +6,14 @@
 #
 #   cmake -DTOP=<checkout> -DRECORD=<build dir>/sos-deps.pins -P cmake/deps_pins.cmake
 #
-# compares the pins with the ones CMake resolved the libraries' trees from, in RECORD. CMake
-# only runs again by itself when one of its own files changes, and a commit can move a pin and
-# touch none: the build would go on compiling the tree of the pin before. When they differ the
-# script writes the new pins to RECORD, which CMake depends on, and fails: the next build runs
-# CMake first. With -DUPDATE=ON it writes them and doesn't fail: `just build` and `just flash`
-# run that before they build, so there the build that follows a moved pin is the one that runs
-# CMake.
+# compares the pins with the ones CMake resolved the libraries' trees from, and the commit each
+# of those trees is at with the one it was at then, in RECORD. CMake only runs again by itself
+# when one of its own files changes, and a commit can move a pin and touch none, as a checkout
+# in a tree named in local.cmake can: the build would go on compiling the tree of the pin
+# before, or a tree CMake would refuse. When they differ the script writes what is there now to
+# RECORD, which CMake depends on, and fails: the next build runs CMake first. With -DUPDATE=ON
+# it writes and doesn't fail: `just build` and `just flash` run that before they build, so there
+# the build that follows the move is the one that runs CMake.
 
 set(SOS_DEPS_NAMES wolfssl wolfssh lua zlib)
 
@@ -41,6 +42,28 @@ function(sos_deps_pins top out)
     set(${out} "${pins}" PARENT_SCOPE)
 endfunction()
 
+# ${out}: the commit the tree at ${dir} is checked out at; empty when ${dir} isn't a git
+# checkout of its own (a plain copy inside another repository would give that one's commit).
+function(sos_deps_commit dir out)
+    set(${out} "" PARENT_SCOPE)
+    if (NOT SOS_GIT_EXE OR NOT IS_DIRECTORY "${dir}")
+        return()
+    endif()
+    execute_process(COMMAND ${SOS_GIT_EXE} -C ${dir} rev-parse --show-toplevel HEAD
+        OUTPUT_VARIABLE got RESULT_VARIABLE rc ERROR_QUIET OUTPUT_STRIP_TRAILING_WHITESPACE)
+    if (NOT rc EQUAL 0)
+        return()
+    endif()
+    string(REPLACE "\n" ";" got "${got}")
+    list(GET got 0 top)
+    list(GET got 1 commit)
+    get_filename_component(top "${top}" REALPATH)
+    get_filename_component(real "${dir}" REALPATH)
+    if (top STREQUAL real)
+        set(${out} ${commit} PARENT_SCOPE)
+    endif()
+endfunction()
+
 if (CMAKE_SCRIPT_MODE_FILE AND DEFINED RECORD)
     cmake_minimum_required(VERSION 3.13)
     sos_deps_pins(${TOP} now)
@@ -48,13 +71,23 @@ if (CMAKE_SCRIPT_MODE_FILE AND DEFINED RECORD)
     if (EXISTS ${RECORD})
         file(READ ${RECORD} then)
     endif()
+    # The trees CMake took (tree:<name>@<commit>=<directory>), each with its commit of now.
+    foreach(entry ${then})
+        if (entry MATCHES "^tree:([a-z0-9]+)@[0-9a-f]*=(.+)$")
+            set(name ${CMAKE_MATCH_1})
+            set(dir "${CMAKE_MATCH_2}")
+            sos_deps_commit("${dir}" have)
+            list(APPEND now "tree:${name}@${have}=${dir}")
+        endif()
+    endforeach()
     if (NOT "${now}" STREQUAL "${then}")
         file(WRITE ${RECORD} "${now}")
         if (NOT UPDATE)
             message(FATAL_ERROR "The commits this checkout pins its libraries at (lib/wolfssl, "
-                "lib/wolfssh, lib/lua, lib/zlib) changed since CMake last ran here:\n"
+                "lib/wolfssh, lib/lua, lib/zlib), or the ones their trees are at, changed since "
+                "CMake last ran here:\n"
                 "  then: ${then}\n  now:  ${now}\n"
-                "Build again: CMake runs first and takes each library at its new pin.")
+                "Build again: CMake runs first and checks each library's tree against its pin.")
         endif()
     endif()
 endif()

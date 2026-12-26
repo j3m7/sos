@@ -224,7 +224,13 @@ setup-boards *board:
 # changed, so a build whose configuration no longer passes couldn't be cleaned.
 # Delete one build's outputs (ninja clean), keeping its configuration; preset as `just build`, or a build directory
 clean preset="debug":
-    ninja -C "$(tools/preset-dir.py --or-dir {{ quote(preset) }})" -t clean
+    #!/usr/bin/env bash
+    set -euo pipefail
+    dir=$(tools/preset-dir.py --or-dir {{ quote(preset) }})
+    # What targets name beside their outputs (ADDITIONAL_CLEAN_FILES), as CMake's `clean` does.
+    [[ ! -f $dir/CMakeFiles/clean_additional.cmake ]] ||
+        (cd "$dir" && cmake -P CMakeFiles/clean_additional.cmake)
+    ninja -C "$dir" -t clean
 
 # Delete build/ and every build-*/ (not local.cmake, provision.conf or other ignored files);
 # a build directory kept off a shared folder (tools/build-dir.sh) goes with its symlink
