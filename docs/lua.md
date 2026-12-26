@@ -3,7 +3,8 @@
 Lua 5.5 runs on the second core (core 1), so a script can compute flat out without slowing the
 console, SSH or the watchdog on core 0. Core 1 is launched for the first script on 32 KB of heap
 (its stack, shown by `mem` under `lua`) and parked again 30 s after the last script ends, so an
-idle board doesn't pay for it (#657). Scripts live on the SD card:
+idle board doesn't pay for it (#657); on a Pico Plus 2 W the stack is 36 KB and goes back to the
+heap as each script ends. Scripts live on the SD card:
 
 ```sh
 lua -e 'print(1 + 1)'            # a one-liner
@@ -164,6 +165,7 @@ return main(...)
   default mask of 022 gives that; a `chmod` that narrows them breaks the app for everyone.
 - **The launcher needs `chmod +x`**: a new file is 0644, and without it the first run says
   `lua: /var/bin/plot: not marked to run: chmod +x` (or `sh:`).
+- **[`pkg`](files.md#packages) does all this** for an app made into a package.
 - To install by hand: `tar xf` the archive into `/var/apps`, write the launcher, `chmod +x` it.
 
 ### A user's own modules
@@ -1202,7 +1204,9 @@ that fails is logged as a `daemon` warning, which the next run sends: at most on
   headers or the next piece of its body are in, with the main loop going on meanwhile); output goes through a buffer that the
   shell drains as its channel takes it. Each script has a memory limit
   ("not enough memory" beyond), below. Core 1 gets a 32 KB stack from
-  the heap when the first script runs, and pauses while core 0 writes flash.
+  the heap when the first script runs, and keeps it until 30 s after the last. On a Pico Plus 2 W
+  it is 36 KB (4 KB of it are not the script's), taken in one piece for each script and given
+  back when it ends. Core 1 pauses while core 0 writes flash.
 - **Where a script's memory is, and its limit** ([design/lua-arena.md](design/lua-arena.md) §5):
 
   | | Pico 2 W | Pico Plus 2 W |
@@ -1226,14 +1230,22 @@ that fails is logged as a `daemon` warning, which the next run sends: at most on
   tightly on a Pico 2 W needs a larger one here: a test script that ran in 128 KB of the shared heap, dropping 1 KB
   strings between ones it kept and then building a table of 1,000 names (24 KB in one piece), needs
   192 KB. It starts only if the piece is free, and otherwise says what would fit (`not enough free PSRAM
-  for a script of 4 MB (-m 2976K would fit)`). Beside it the heap holds core 1's stack (32 KB) and a
+  for a script of 4 MB (-m 2976K would fit)`). Beside it the heap holds core 1's stack (36 KB) and a
   block of about 18 KB (the allocator's state, the request and output buffers, and 8 KB for converting
   floats), above the reserve
-  below. PSRAM is slower, and a script chasing pointers there slows core 0 too: `-s` is for a small
+  below. The arena is cleared before the script starts, so a start takes longer the larger the
+  limit: about 0.1 s for each megabyte (0.2 s with the default 2 MB, 0.4 s with 4 MB, 0.7 s with 7 MB), and nothing that
+  can be noticed with `-s`. PSRAM is slower, and a script chasing pointers there slows core 0 too: `-s` is for a small
   script that has to be fast. Where the PSRAM doesn't answer, scripts run in the heap as with `-s`
   and `-p` is refused. While the `psram-march` health check runs it leaves a free piece of the default
   limit, so that a script can start; not if one was running in PSRAM already, or once one has started:
   the next may then be refused until the check is over.
+- **What a script can reach (Pico Plus 2 W)** ([design/script-box.md](design/script-box.md)): the
+  interpreter runs without the processor's privilege, with only its own memory writable and no
+  way to a peripheral or the rest of the system's memory; it can't write the flash, or read past the firmware in it. Everything else it does through `sos`, `io`,
+  `os` and `lfs`, which ask core 0 and have its user's rights. A fault in it ends the script and
+  nothing else (`lua: ... stopped: bad memory access at ...`). On a Pico 2 W the interpreter runs
+  with privilege, as the rest of SOS does.
 - **Memory left for the rest (#710):** a script never takes the heap's last 64 KB, the reserve
   SSH logins and TLS connections need. It starts only if what it takes of the heap fits above the
   reserve: core 1's stack (when core 1 is parked, as one free block), the request and output

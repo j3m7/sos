@@ -272,6 +272,12 @@ pasted are left out.
 | `unzip -l <archive>`<br>`unzip [-o] <archive> [-d <dir>]` | any | list and extract .zip archives on the card ([page](../man/unzip.txt)) |
 | `sd`<br>`sd info`<br>`sd unmount` *(root)*<br>`sd mount` *(root)*<br>`sd check [force]` *(root)*<br>`sd check fix` *(root)*<br>`sd scan [<from> [<count>]]` *(root)*<br>`sd probe [full]` *(root)*<br>`sd trim [dry]` *(root)*<br>`sd health [--unstick] [<hex argument>]` *(root)*<br>`sd bench [<MB>] [erase] [whole]` *(root)*<br>`sd test [<KB> [keep]]` *(root)*<br>`sd format [plain] [inodes <KB>]` *(root)*<br>`sd adopt` *(root)*<br>`sd detect [<gpio> \| off]` *(root to change)*<br>`sd group`<br>`sd group mode off \| close \| sync` *(root)*<br>`sd group size <KB> \| age <ms> \| blocks <n>` *(root)*<br>`sd group default` *(root)* | any (marked forms: root) | the SD card: info, unmounting, check, scan, probe, trim, health, ([page](../man/sd.txt)) |
 
+## Packages
+
+| Command | Where | What it does |
+|---|---|---|
+| `pkg install [-f] <name>...`<br>`pkg install [-f] [--unsigned] <archive>...`<br>`pkg update [<name>...]`<br>`pkg available [<text>]`<br>`pkg remove <name>...`<br>`pkg list`<br>`pkg info <name>\|<archive>`<br>`pkg key [add <file> \| remove <name>]` | any | install, update and remove packages: apps with what they need ([page](../man/pkg.txt)) |
+
 ## Editor
 
 | Command | Where | What it does |

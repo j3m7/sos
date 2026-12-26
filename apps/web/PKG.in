@@ -1,0 +1,7 @@
+name: web
+version: 1.0.0
+about: a text browser
+needs: files, tui
+board: psram
+files: *.lua
+not: host.lua

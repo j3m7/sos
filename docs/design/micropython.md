@@ -260,8 +260,10 @@ memory it wants. Which parts are common is seen when Python's allocator is there
 
 ## 6. What a script must not be able to do
 
-The user's decision (§9, answer 2): Python is trusted as Lua is. It runs privileged; the MPU catches
-bugs and is not a wall against code that means it. So **no feature may be there that hands a script raw
+The user's decision (§9, answer 2): Python is trusted as Lua is. When this was written it ran
+privileged, and the MPU caught bugs and was no wall against code that means it. (Since
+script-box.md's step 5 the interpreter runs without privilege on the Plus 2 W; the rule below
+stays, as core 0's side of the requests is not yet read for a hostile script.) So **no feature may be there that hands a script raw
 memory or runs code SOS didn't compile.** Lua's sandbox refuses bytecode for that reason. MicroPython
 is written for a script that owns the board, so this takes more, and several of these are **on by
 default** at the feature level proposed here:

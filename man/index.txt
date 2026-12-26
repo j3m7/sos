@@ -10,6 +10,7 @@ HTTPS: http fetch httpd
 Copying over SSH: scp sftp
 Mail: mail
 Files and SD card: ls cd pwd cat cp mv rm mkdir chmod chown du echo sh sha256sum sha1sum sha512sum gunzip zcat gzip tar unzip sd
+Packages: pkg
 Editor: edit
 Pager and pipes: more watch grep head tail tee wc
 Manual pages: man

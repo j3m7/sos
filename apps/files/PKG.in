@@ -1,0 +1,5 @@
+name: files
+version: 1.0.0
+about: modules for files and directories, used by the other apps
+files: *.lua
+not: hostlfs.lua

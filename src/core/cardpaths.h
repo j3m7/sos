@@ -42,6 +42,9 @@
 #define CARD_ROOTS_FILE     CARD_TLS_DIR "/roots.pem"   // extra trusted roots (tls/certstore.h)
 #define CARD_MAIL_ACCOUNTS  CARD_CONF "/mail"       // an account's file: <this>/<uid>/<name> (src/mail/)
 #define CARD_HTTPD_CONF     CARD_CONF "/httpd.conf"  // the web server's rules (httpd/httpd_rules.c)
+#define CARD_PKG_CONF       CARD_CONF "/pkg"        // packages (src/pkg/): root's
+#define CARD_PKG_KEYS       CARD_PKG_CONF "/keys"   // ... the keys trusted to sign them
+#define CARD_PKG_SOURCE     CARD_PKG_CONF "/source" // ... the repository's URL, if not the built-in one
 #define CARD_CONF_TMP       CARD_CONF "/tmp"        // staging for /var/conf
 #define CARD_MAIL           CARD_VAR "/mail"        // a user's mail: <this>/<uid>/ (src/mail/mailpath.h)
 // What is inside one user's /var/mail/<uid>, one level down from the account's name (the

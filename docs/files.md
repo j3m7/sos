@@ -28,6 +28,7 @@ shell, SSH included, and each shell has its own working directory:
 | `tar tf <archive>`, `tar xf <archive> [-C <dir>] [-f]` | list or extract a tar archive, plain or gzipped ([below](#tar-archives)) |
 | `tar cf <archive> [-C <dir>] [-f] <path>...`, `tar czf ...` | make a tar archive, plain or gzipped ([below](#making-an-archive)) |
 | `unzip -l <archive>`, `unzip [-o] <archive> [-d <dir>]` | list or extract a .zip archive ([below](#zip-archives)) |
+| `pkg install`, `update`, `remove`, `list`... | apps as signed packages, with what they need ([below](#packages)) |
 | `sd` | card and volume information, whether it's encrypted, SPI clock |
 | `sd format [plain] [inodes <KB>]` | root: erase the card and format it as ext4 (one partition), encrypted unless `plain`, with the `/sys` and `/var` directories made; an encrypted format shows the card's key once, for offline recovery. `inodes <KB>` sets one inode (one file or directory) per that much card, 4 to 16384, default 256 |
 | `sd test [KB [keep]]` | root: write/read benchmark (everything else waits meanwhile) |
@@ -364,6 +365,28 @@ dates and modes follow `tar x`'s rules, paths up to 511 bytes and the temporary 
 included. Encrypted entries, compression other than deflate, Zip64 and
 archives in several files aren't supported (`man unzip`;
 [design](design/archives.md#11-unzip)).
+
+## Packages
+
+`pkg` installs apps made into packages: a `.tgz` with a list of its files and their hashes, signed. Its page
+(`man pkg`, [reference](commands.md#packages)) has all of it.
+
+```sh
+pkg available                    # what the repository has
+pkg install web                  # downloads it, and what it needs
+pkg install /inbox/plot-1.0.tgz  # from the card; what it needs is looked for beside it
+pkg list                         # yours, then the system's
+pkg update
+pkg remove web
+```
+
+- **Root's packages are everybody's** (`/var/apps`, `/var/bin`, pages in `/var/man`); a user's are their own
+  (`~/apps`, `~/bin`). Only root changes the system's.
+- **Nobody is trusted at first.** Root adds the public key of whoever signs, once: `pkg key add <file>`.
+  `--unsigned` takes an archive named on the line without one, never what it needs or a download.
+- **Checked first, then installed.** Every reason against it is said, and nothing has changed. After a power
+  cut in the last step, the next `pkg install`, `update` or `remove` finishes it.
+- Making a package: [apps/README.md](../apps/README.md#packages). Design: [packages.md](design/packages.md).
 
 ## Checking the card
 

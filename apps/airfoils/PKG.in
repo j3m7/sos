@@ -1,0 +1,5 @@
+name: airfoils
+version: 1.0.0
+about: the airfoil database: list, import, and fill it from UIUC's
+needs: files
+files: *.lua

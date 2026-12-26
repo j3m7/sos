@@ -1,0 +1,5 @@
+name: tui
+version: 1.0.0
+about: modules for full-screen forms, lists and prompts
+files: *.lua
+not: demo.lua tui_ansi.lua

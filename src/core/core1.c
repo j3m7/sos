@@ -52,9 +52,8 @@ CORE1_READS static core1_mem_t memory;  // the task's, from core1_memory_take() 
 
 #define STACK_PATTERN 0x5a5aa5a5u
 // With the part above the task's that stays privileged when a task runs without privilege
-// (core/core1_user.h); a task with privilege has all of it: in a build with CORE1_USER 4 KB more than
-// in any other, so a script that only just fits there with the switch off (`core1 user off`) can
-// overflow in a normal image.
+// (core/core1_user.h): a script has CORE1_STACK of it on either board. A task whose entry is a
+// runner of its own (a native program's) has all of it.
 #define STACK_ALL (CORE1_STACK + CORE1_STACK_PRIV)
 
 static uint32_t *stack;                 // STACK_ALL bytes from the heap; grows down to here,
@@ -184,8 +183,7 @@ const core1_mem_t *core1_memory_take(const core1_mem_want_t *want) {
 #ifdef CORE1_USER
     // What the heap's last user left there: a task without privilege could read it. Before the client
     // lays the block out. (The arena is core 1's to clear: core1_user_run().)
-    if (core1_user_on())
-        memset(memory.block, 0, memory.block_len);
+    memset(memory.block, 0, memory.block_len);
 #endif
     return &memory;
 }
@@ -303,7 +301,7 @@ const char *core1_start(const core1_kind_t *k, void *arg) {
     if (no)
         return no;
 #ifdef CORE1_USER
-    task_user = k->boxed && k->user && !k->plan && core1_user_on();
+    task_user = k->boxed && k->user && !k->plan;
     // Code without privilege can go Non-secure, as a native program can: what keeps that from the
     // flash and OTP is read before each start, for every kind.
     if (task_user && !box_chip_ok(NULL)) {
@@ -313,15 +311,14 @@ const char *core1_start(const core1_kind_t *k, void *arg) {
     core1_user_forget();
 #endif
 #ifdef CORE1_MPU
-    if (k->boxed && !(task_user ? user_plan() : k->plan ? k->plan(&regions, &memory)
-                                              : core1_mpu_plan(&regions, stack, STACK_ALL, &memory)))
+    // Every kind with a box runs its entry without privilege under a table of its own: a script's is
+    // user_plan(), a program's its kind's.
+    if (k->boxed && !(task_user ? user_plan() : k->plan && k->plan(&regions, &memory)))
         return "its memory can't be protected (a bug)";
     if (task_user)                      // where its frames are: its part of the stack
         fault_contain(stack, CORE1_STACK, true);
     else if (k->plan)                   // a program's stack is in its memory
         fault_contain(memory.arena, memory.arena_len, true);
-    else if (k->boxed)
-        fault_contain(stack, STACK_ALL, false);
     stopping = (core1_stop_t){0};
 #endif
     kind = k;
@@ -479,6 +476,7 @@ static bool collect_user(void) {
     if (!core1_running() || !task_user || e == CORE1_USER_FINE)
         return false;
     hold();
+    core1_user_cut();                   // the depth, before its place is forgotten
     core1_user_forget();
     char why[160];
     log_msg(SOS_LOG_KERN | SOS_LOG_ERR, "core 1: %.32s: %s; only the task was ended", task_label(),

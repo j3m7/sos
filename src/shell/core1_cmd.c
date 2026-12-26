@@ -12,29 +12,23 @@
 #include "native/box_user.h"
 #endif
 
-#ifdef CORE1_USER
-// Test builds: `core1 user [on|off]`, whether a kind that can runs its entry without privilege, and
-// what the last such task cost; `core1 user <program>`, a test program in that box (native/box_user.h),
-// `core1 user list` their names.
+#if defined(CORE1_USER) && defined(SOS_BOX_TEST)
+// Test builds: `core1 user`, what the last task without privilege cost; `core1 user <program>`, a
+// test program in that box (native/box_user.h); `core1 user list`, their names.
 static void user_command(shell_t *sh, int argc, char **argv) {
     if (argc == 1 && !strcmp(argv[0], "list")) {
         box_user_list(sh);
         return;
     }
-    if (argc == 1 && (!strcmp(argv[0], "on") || !strcmp(argv[0], "off"))) {
-        if (!shell_require_root(sh))    // it decides for everybody's next script
-            return;
-        core1_user_set(argv[0][1] == 'n');
-    } else if (argc == 1 && box_user_command(sh, argv[0])) {
+    if (argc == 1 && box_user_command(sh, argv[0]))
         return;
-    } else if (argc) {
-        shell_eprintf(sh, "usage: core1 user [on|off|list|<program>]\n");
+    if (argc) {
+        shell_eprintf(sh, "usage: core1 user [list|<program>]\n");
         shell_job_failed(sh);
         return;
     }
     const core1_user_stats_t *s = core1_user_stats();
-    shell_printf(sh, "without privilege: %s (for the next task)\n", core1_user_on() ? "on" : "off");
-    shell_printf(sh, "the last such task: %lu calls, %lu ticks and %lu skipped, its arena cleared in %lu us, "
+    shell_printf(sh, "the last task without privilege: %lu calls, %lu ticks and %lu skipped, its arena cleared in %lu us, "
                      "%lu of %u bytes of the privileged stack\n",
                  (unsigned long)s->calls, (unsigned long)s->ticks, (unsigned long)s->ticks_skipped,
                  (unsigned long)s->clear_us, (unsigned long)s->stack_priv, (unsigned)CORE1_STACK_PRIV);
@@ -48,7 +42,7 @@ void core1_command(shell_t *sh, int argc, char **argv) {
         return;
     }
 #endif
-#ifdef CORE1_USER
+#if defined(CORE1_USER) && defined(SOS_BOX_TEST)
     if (argc > 1 && !strcmp(argv[1], "user")) {
         user_command(sh, argc - 2, argv + 2);
         return;

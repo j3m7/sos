@@ -253,6 +253,6 @@ between sections (`isec`, `fsec`), which the polars' blend needs.
 
 ## Installing on a board
 
-`./install.sh [<user>@]<host>` (README.md) puts vlm in the user's `~/apps/vlm` with the launcher
+`pkg install vlm` (README.md) puts vlm in the user's `~/apps/vlm` with the launcher
 `vlm` in `~/bin`, and the geom, foil and airfoils modules it loads beside it in `~/apps`; the `.avl`
 files and their airfoil files go anywhere in the home.

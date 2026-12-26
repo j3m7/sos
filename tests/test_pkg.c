@@ -1,0 +1,364 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Julio Martinez
+//
+// Unit tests for src/pkg: the PKG file (pkgfile.c), what an install or removal may do and in what order
+// (pkgplan.c), and OpenSSH's signatures and the trusted keys (sshsig.c), over signatures that `ssh-keygen -Y
+// sign` made with throwaway keys. docs/design/packages.md §3, §5, §7.
+
+#include <stdlib.h>
+#include <string.h>
+
+#include "pkg/pkgfile.h"
+#include "pkg/pkgplan.h"
+#include "pkg/sshsig.h"
+#include "test.h"
+
+#define H0 "0000000000000000000000000000000000000000000000000000000000000000"
+#define H1 "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+#define HEAD "name: foil\nversion: 1.2\n"
+#define ONE "file: " H0 " apps/foil/foil.lua\n"
+
+static const char *why(const char *text) {
+    static pkg_t p;
+    unsigned line;
+    const char *w = pkg_read(text, strlen(text), &p, &line);
+    return w ? w : "";
+}
+#define WHY(text, expected) CHECK(!strcmp(why(text), expected))
+
+TEST(a_whole_file) {
+    static const char text[] = HEAD "about: 2D airfoil analysis\nneeds: airfoils >= 1.0.3, tui\n"
+        "board: psram\nfile: " H1 " apps/foil/a b.lua\n" ONE "file: " H0 " bin/foil\nfile: " H0 " man/foil.txt\n";
+    pkg_t p;
+    pkg_file_t f;
+    unsigned line;
+    char v[PKG_VERSION_TEXT];
+    CHECK(!pkg_read(text, sizeof(text) - 1, &p, &line));
+    CHECK(!strcmp(p.name, "foil") && !strcmp(p.about, "2D airfoil analysis") && p.psram);
+    CHECK(!strcmp(pkg_version_text(&p.version, v), "1.2.0"));
+    CHECK_EQ(p.needs_n, 2);
+    CHECK(!strcmp(p.needs[0].name, "airfoils") && !strcmp(p.needs[1].name, "tui"));
+    CHECK(!strcmp(pkg_version_text(&p.needs[0].least, v), "1.0.3"));
+    CHECK(!strcmp(pkg_version_text(&p.needs[1].least, v), "0.0.0"));
+    CHECK_EQ(p.files, 4);
+    size_t at = 0;
+    CHECK(pkg_next_file(text, sizeof(text) - 1, &at, &f));
+    CHECK(!strcmp(f.path, "apps/foil/a b.lua"));
+    CHECK_MEM(f.sha256, "\x9f\x86\xd0\x81", 4);
+    CHECK(pkg_next_file(text, sizeof(text) - 1, &at, &f) && pkg_next_file(text, sizeof(text) - 1, &at, &f));
+    CHECK(pkg_next_file(text, sizeof(text) - 1, &at, &f) && !strcmp(f.path, "man/foil.txt"));
+    CHECK(!pkg_next_file(text, sizeof(text) - 1, &at, &f));
+}
+
+TEST(lines_refused) {
+    WHY("", "PKG is cut short");
+    WHY("name: foil\n", "PKG is cut short");
+    WHY(HEAD, "no files");
+    WHY("version: 1\nname: foil\n" ONE, "the first line isn't the name");
+    WHY("name: foil\n" ONE, "the second line isn't the version");
+    WHY("name: Foil\nversion: 1\n" ONE, "bad name");
+    WHY("name: ../x\nversion: 1\n" ONE, "bad name");
+    WHY("name: a23456789012345678901234567890123\nversion: 1\n", "bad name");
+    WHY(HEAD "run: rm\n" ONE, "unknown line");
+    WHY(HEAD "\n" ONE, "unknown line");
+    WHY(HEAD "about: a\nabout: b\n" ONE, "a key given twice");
+    WHY(HEAD "about: \x1b[2J\n" ONE, "control character");
+    WHY(HEAD "about: a\r\n" ONE, "control character");
+    WHY(HEAD "board: pico\n" ONE, "unknown board");
+    pkg_t p;
+    unsigned line;
+    CHECK(pkg_read(HEAD "x\n", strlen(HEAD "x\n"), &p, &line) != NULL);
+    CHECK_EQ(line, 3);
+    char *big = malloc(PKG_TEXT_MAX + 1);
+    memset(big, 'a', PKG_TEXT_MAX + 1);
+    CHECK(!strcmp(pkg_read(big, PKG_TEXT_MAX + 1, &p, &line), "PKG is too long"));
+    free(big);
+}
+
+TEST(needs_refused) {
+    WHY(HEAD "needs: foil\n" ONE, "needs itself");
+    WHY(HEAD "needs: tui, tui >= 1\n" ONE, "a need given twice");
+    WHY(HEAD "needs: tui,geom\n" ONE, "bad needs");
+    WHY(HEAD "needs: tui, \n" ONE, "bad needs");
+    WHY(HEAD "needs: tui > 1\n" ONE, "bad needs");
+    WHY(HEAD "needs: tui >= \n" ONE, "bad needs");
+    WHY(HEAD "needs: tui >= 1.x\n" ONE, "bad needs");
+    WHY(HEAD "needs: a, b, c, d, e, f, g, h\n" ONE, "");
+    WHY(HEAD "needs: a, b, c, d, e, f, g, h, i\n" ONE, "too many needs");
+}
+
+TEST(files_refused) {
+#define F(path) HEAD "file: " H0 " " path "\n"
+    WHY(F("apps/foil/x/y.lua"), "");
+    WHY(F("apps/foil/../geom/x"), "unsafe path");
+    WHY(F("apps/foil//x"), "unsafe path");
+    WHY(F("apps/foil/"), "unsafe path");
+    WHY(F("/apps/foil/x"), "unsafe path");
+    WHY(F("bin/.."), "unsafe path");
+    WHY(F("apps/foils/x"), "a file outside the package's places");
+    WHY(F("apps/foil"), "a file outside the package's places");
+    WHY(F("conf/pkg/keys"), "a file outside the package's places");
+    WHY(F("bin/a/b"), "not a name that can be typed");
+    WHY(F("bin/-x"), "not a name that can be typed");
+    WHY(F("man/foil"), "not a manual page's name");
+    WHY(F("man/Foil.txt"), "not a manual page's name");
+    WHY(F("man/a/b.txt"), "not a manual page's name");
+    WHY(F("apps/foil/PKG"), "PKG lists itself");
+    WHY(F("apps/foil/PKG.sig"), "PKG lists itself");
+    WHY(HEAD ONE ONE, "files not in order");
+    WHY(HEAD "file: " H0 " bin/foil\n" ONE, "files not in order");
+    WHY(HEAD "file: 00 apps/foil/x\n", "bad file line");
+    WHY(HEAD "file: G" H0 " apps/foil/x\n", "bad file line");
+    char text[600] = HEAD "file: " H0 " apps/foil/";
+    memset(text + strlen(text), 'x', PKG_PATH_MAX - 10);
+    CHECK(!strcmp(why(text), ""));
+    text[strlen(text)] = 'x';
+    CHECK(!strcmp(why(text), "path too long"));
+}
+
+static const char *offers_why(const char *text, unsigned *n, unsigned *line) {
+    static pkg_offer_t o;
+    const char *w;
+    *n = *line = 0;
+    for (size_t at = 0; pkg_next_offer(text, strlen(text), &at, line, &o, &w);)
+        ++*n;
+    return w ? w : "";
+}
+#define OFFERS(text, count, expected) \
+    CHECK(!strcmp(offers_why(text, &n, &line), expected)); CHECK_EQ(n, count)
+#define END "archive: foil-1.2.tgz\nsize: 1234\n"
+
+TEST(the_index) {
+    static const char text[] = "\n" HEAD "about: x\nneeds: tui\nboard: psram\n" END "\n\nname: tui\nversion: 3\n"
+        "size: 5\narchive: tui_3.tgz\n";
+    pkg_offer_t o;
+    unsigned n, line = 0;
+    size_t at = 0;
+    const char *w;
+    CHECK(pkg_next_offer(text, sizeof(text) - 1, &at, &line, &o, &w) && !w);
+    CHECK(!strcmp(o.pkg.name, "foil") && o.pkg.psram && o.pkg.needs_n == 1 && !strcmp(o.pkg.about, "x"));
+    CHECK(!strcmp(o.archive, "foil-1.2.tgz"));
+    CHECK_EQ(o.size, 1234);
+    CHECK(pkg_next_offer(text, sizeof(text) - 1, &at, &line, &o, &w) && !strcmp(o.pkg.name, "tui"));
+    CHECK(!o.pkg.psram && !o.pkg.needs_n && o.size == 5);
+    CHECK(!pkg_next_offer(text, sizeof(text) - 1, &at, &line, &o, &w) && !w);
+    OFFERS("", 0, "");
+    OFFERS("\n\n", 0, "");
+    OFFERS(HEAD END HEAD END, 0, "unknown line");       // no empty line between them
+    CHECK_EQ(line, 5);
+    OFFERS(HEAD END "\n" HEAD "size: 1\n", 1, "no archive or no size");
+    OFFERS(HEAD "archive: a.tgz\n", 0, "no archive or no size");
+    OFFERS(HEAD ONE END, 0, "unknown line");
+    OFFERS("version: 1\n", 0, "the first line isn't the name");
+    OFFERS(HEAD "archive: ../a.tgz\n", 0, "bad archive name");
+    OFFERS(HEAD "archive: .a.tgz\n", 0, "bad archive name");
+    OFFERS(HEAD "archive: a.tar\n", 0, "bad archive name");
+    OFFERS(HEAD "archive: a b.tgz\n", 0, "bad archive name");
+    OFFERS(HEAD "archive: .tgz\n", 0, "bad archive name");
+    OFFERS(HEAD END "archive: a.tgz\n", 0, "a key given twice");
+    OFFERS(HEAD END "size: 3\n", 0, "a key given twice");
+    OFFERS(HEAD "size: 0\n", 0, "bad size");
+    OFFERS(HEAD "size: -1\n", 0, "bad size");
+    OFFERS(HEAD "size: 4294967297\n", 0, "bad size");
+}
+
+TEST(versions) {
+    pkg_version_t a, b;
+    static const char *const bad[] = {"", "1.", ".1", "1..2", "1.2.3.4", "01", "1.02", "65536", "-1", "1a", " 1",
+                                      "99999999999999999999"};
+    for (unsigned i = 0; i < sizeof(bad) / sizeof(bad[0]); i++)
+        CHECK(!pkg_version_read(bad[i], strlen(bad[i]), &a));
+#define CMP(x, y) (pkg_version_read(x, strlen(x), &a) && pkg_version_read(y, strlen(y), &b) ? pkg_version_cmp(&a, &b) : 9)
+    CHECK_EQ(CMP("1.10", "1.9"), 1);
+    CHECK_EQ(CMP("1", "1.0.0"), 0);
+    CHECK_EQ(CMP("1.2.3", "1.2.4"), -1);
+    CHECK_EQ(CMP("2", "1.65535.65535"), 1);
+}
+
+// --- plans ---------------------------------------------------------------------------------------
+
+static pkg_t made[PKG_PLAN_MAX + 1];
+static pkg_item_t items[PKG_PLAN_MAX + 1];
+static size_t n_items;
+static char said[512];
+
+static void add(pkg_state_t state, const char *name, const char *version, const char *needs) {
+    char text[400];
+    unsigned line;
+    snprintf(text, sizeof(text), "name: %s\nversion: %s\n%s%s%sfile: " H0 " bin/x\n", name, version,
+             *needs ? "needs: " : "", needs, *needs ? "\n" : "");
+    CHECK(!pkg_read(text, strlen(text), &made[n_items], &line));
+    items[n_items] = (pkg_item_t){&made[n_items], state};
+    n_items++;
+}
+
+static void note(void *ctx, const pkg_fault_t *f) {
+    static const char *const kinds[] = {"missing", "old", "circle", "twice", "many"};
+    (void)ctx;
+    size_t at = strlen(said);
+    snprintf(said + at, sizeof(said) - at, "%s %s %s;", kinds[f->kind], f->who ? f->who->name : "-",
+             f->need ? f->need->name : "-");
+}
+
+// The names in order, or the faults; the items are forgotten.
+static const char *plan(void) {
+    size_t order[PKG_PLAN_MAX + 1], n;
+    said[0] = '\0';
+    unsigned faults = pkg_plan(items, n_items, order, &n, note, NULL);
+    if (!faults)
+        for (size_t i = 0; i < n; i++)
+            strcat(strcat(said, items[order[i]].pkg->name), " ");
+    else
+        CHECK_EQ(n, 0);
+    n_items = 0;
+    return said;
+}
+#define PLAN(expected) CHECK(!strcmp(plan(), expected))
+
+TEST(what_is_needed_comes_first) {
+    add(PKG_COMING, "geom", "1", "tui, foil");
+    add(PKG_COMING, "foil", "1", "airfoils >= 1.0");
+    add(PKG_COMING, "airfoils", "1", "");
+    add(PKG_THERE, "tui", "1", "");
+    PLAN("airfoils foil geom ");
+}
+
+TEST(needs_not_met) {
+    add(PKG_COMING, "geom", "1", "tui >= 2, foil");
+    add(PKG_THERE, "tui", "1.9", "");
+    PLAN("old geom tui;missing geom foil;");
+    // The one to come counts, not the one it replaces.
+    add(PKG_COMING, "geom", "1", "tui >= 2");
+    add(PKG_THERE, "tui", "1.9", "");
+    add(PKG_COMING, "tui", "2", "");
+    PLAN("tui geom ");
+    // Going back to an older one that an installed package can't use.
+    add(PKG_THERE, "geom", "1", "tui >= 2");
+    add(PKG_THERE, "tui", "2", "");
+    add(PKG_COMING, "tui", "1", "");
+    PLAN("old geom tui;");
+}
+
+TEST(removals) {
+    add(PKG_THERE, "web", "1", "tui");
+    add(PKG_GOING, "tui", "1", "");
+    PLAN("missing web tui;");
+    add(PKG_GOING, "web", "1", "tui");
+    add(PKG_GOING, "tui", "1", "");
+    PLAN("");
+    // What was broken before is in nobody's way.
+    add(PKG_THERE, "web", "1", "tui");
+    add(PKG_THERE, "vlm", "1", "geom");
+    add(PKG_GOING, "geom", "1", "");
+    add(PKG_COMING, "foil", "1", "");
+    PLAN("missing vlm geom;");
+    add(PKG_THERE, "web", "1", "tui");
+    add(PKG_COMING, "foil", "1", "");
+    PLAN("foil ");
+}
+
+TEST(circles_and_doubles) {
+    add(PKG_COMING, "a", "1", "b");
+    add(PKG_COMING, "b", "1", "a");
+    add(PKG_COMING, "c", "1", "");
+    PLAN("circle a -;circle b -;");
+    add(PKG_COMING, "a", "1", "");
+    add(PKG_COMING, "a", "2", "");
+    PLAN("twice a -;");
+    for (unsigned i = 0; i <= PKG_PLAN_MAX; i++)
+        add(PKG_COMING, "a", "1", "");
+    PLAN("many - -;");
+}
+
+// --- signatures ----------------------------------------------------------------------------------
+
+static const char signed_text[] = "name: tui\nversion: 1.0\nfile: " H0 " apps/tui/tui.lua\n";
+static const char sig_good[] =
+    "-----BEGIN SSH SIGNATURE-----\n"
+    "U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgoCMlbzpBu7T8T+M3QKKcOkjOEq\n"
+    "Z0rFIOQjFHZec0ydUAAAALc29zLXBhY2thZ2UAAAAAAAAABnNoYTUxMgAAAFMAAAALc3No\n"
+    "LWVkMjU1MTkAAABAuKX92P9j/NdFfSizra6Im+FFbwuD1ffOGJoS5sl33ysFQoi1tCf4In\n"
+    "HiI13jKCE4+iqY/tCh7uN6IMDrEyJ4Ag==\n"
+    "-----END SSH SIGNATURE-----\n";
+static const char sig_git[] =                   // made with -n git
+    "-----BEGIN SSH SIGNATURE-----\n"
+    "U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgoCMlbzpBu7T8T+M3QKKcOkjOEq\n"
+    "Z0rFIOQjFHZec0ydUAAAADZ2l0AAAAAAAAAAZzaGE1MTIAAABTAAAAC3NzaC1lZDI1NTE5\n"
+    "AAAAQPTFRtosm0lQRwvtHCydgEN2vhN8j8zo4ocGZOGDPAdhmMSO+GTE9eFP2ZMPs2zx/v\n"
+    "FGAzkKdXNnYbq+6Va8sgE=\n"
+    "-----END SSH SIGNATURE-----\n";
+static const char sig_ecdsa[] =
+    "-----BEGIN SSH SIGNATURE-----\n"
+    "U1NIU0lHAAAAAQAAAGgAAAATZWNkc2Etc2hhMi1uaXN0cDI1NgAAAAhuaXN0cDI1NgAAAE\n"
+    "EEOndilIGGxEeotlP1gLFqkbUfm/T1WO1UKMfI+hkN59TR+LB9te/MwBZXFkc5ARbOQBta\n"
+    "2rGbM2FuzQg/Rs1eugAAAAtzb3MtcGFja2FnZQAAAAAAAAAGc2hhNTEyAAAAYwAAABNlY2\n"
+    "RzYS1zaGEyLW5pc3RwMjU2AAAASAAAACA66L6f6ZC+e+fHwcgJc609oPBpQK6Kv0qCRnCt\n"
+    "Jbh4gAAAACB1tvKmiiPzX1neHBspw+9PsFXvoOyAPEzAGKaMoxlAww==\n"
+    "-----END SSH SIGNATURE-----\n";
+static const char sig_sha256[] =                // -O hashalg=sha256
+    "-----BEGIN SSH SIGNATURE-----\n"
+    "U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgoCMlbzpBu7T8T+M3QKKcOkjOEq\n"
+    "Z0rFIOQjFHZec0ydUAAAALc29zLXBhY2thZ2UAAAAAAAAABnNoYTI1NgAAAFMAAAALc3No\n"
+    "LWVkMjU1MTkAAABAMAzGFzg7XQfbHi5Is2TPqRp1sZlFMpy97kw8b9EZIEHHJK+sTRk/xU\n"
+    "0MZspXM7hU/+P2vpXO0xMQOU38w+mjBQ==\n"
+    "-----END SSH SIGNATURE-----\n";
+static const char keys[] =
+    "# who may sign\n\nssh-rsa AAAA x\n"
+    "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFsEhb0rG4W7CuSh4Q+kPvd9f8LUHWrMsshPSa0kOluF other\n"
+    "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIKAjJW86Qbu0/E/jN0CinDpIzhKmdKxSDkIxR2XnNMnV sos test key\n";
+
+static const char *read_sig(const char *text, sshsig_t *s) {
+    const char *w = sshsig_read(text, strlen(text), "sos-package", s);
+    return w ? w : "";
+}
+
+TEST(a_signature_of_openssh) {
+    sshsig_t s;
+    sshsig_key_t k;
+    CHECK(!strcmp(read_sig(sig_good, &s), ""));
+    CHECK(sshsig_good(&s, "sos-package", signed_text, sizeof(signed_text) - 1));
+    CHECK(!sshsig_good(&s, "git", signed_text, sizeof(signed_text) - 1));
+    CHECK(!sshsig_good(&s, "sos-package", signed_text, sizeof(signed_text) - 2));
+    CHECK(sshsig_trusted(keys, sizeof(keys) - 1, s.key, &k));
+    CHECK(!strcmp(k.name, "sos test key"));
+    CHECK_EQ(k.line, 5);
+    sshsig_t bad = s;
+    bad.sig[5] ^= 1;
+    CHECK(!sshsig_good(&bad, "sos-package", signed_text, sizeof(signed_text) - 1));
+    // Another key in its place: neither good nor, changed, trusted.
+    bad = s;
+    bad.key[0] ^= 1;
+    CHECK(!sshsig_good(&bad, "sos-package", signed_text, sizeof(signed_text) - 1));
+    CHECK(!sshsig_trusted(keys, sizeof(keys) - 1, bad.key, &k));
+    CHECK(!sshsig_trusted("", 0, s.key, &k));
+}
+
+TEST(signatures_refused) {
+    sshsig_t s;
+    CHECK(!strcmp(read_sig(sig_git, &s), "signed for another use"));
+    CHECK(!strcmp(read_sig(sig_ecdsa, &s), "not signed with an Ed25519 key"));
+    CHECK(!strcmp(read_sig(sig_sha256, &s), "not signed with SHA-512"));
+    CHECK(!strcmp(read_sig("", &s), "not an SSH signature"));
+    // Cut anywhere, it is refused, but for its last newline.
+    char *cut = malloc(sizeof(sig_good));
+    for (size_t n = 0; n < sizeof(sig_good) - 2; n++) {
+        memcpy(cut, sig_good, n);
+        CHECK(sshsig_read(cut, n, "sos-package", &s) != NULL);
+    }
+    free(cut);
+}
+
+TEST(the_keys_file) {
+    size_t at = 0;
+    sshsig_key_t k = {0};
+    CHECK(sshsig_next_key(keys, sizeof(keys) - 1, &at, &k));
+    CHECK(!k.ok);
+    CHECK_EQ(k.line, 3);
+    CHECK(sshsig_next_key(keys, sizeof(keys) - 1, &at, &k) && k.ok && !strcmp(k.name, "other"));
+    CHECK(sshsig_next_key(keys, sizeof(keys) - 1, &at, &k) && k.ok);
+    CHECK(!sshsig_next_key(keys, sizeof(keys) - 1, &at, &k));
+}
+
+TEST_MAIN(RUN(a_whole_file); RUN(lines_refused); RUN(needs_refused); RUN(files_refused); RUN(the_index); RUN(versions);
+          RUN(what_is_needed_comes_first); RUN(needs_not_met); RUN(removals); RUN(circles_and_doubles);
+          RUN(a_signature_of_openssh); RUN(signatures_refused); RUN(the_keys_file);)

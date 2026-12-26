@@ -17,6 +17,7 @@ subsystems is visible at the top of the file.
 | [`tls/`](tls/README.md) | TLS client (1.3, and 1.2 for servers without it), its trusted root certificates and adding one (`tls roots add`) |
 | [`lua/`](lua/README.md) | Lua scripts on core 1 |
 | [`make/`](make/README.md) | `make`: runs a Makefile's recipes for what is out of date (Plus 2 W) |
+| [`pkg/`](pkg/README.md) | Packages: the `pkg` command, signed archives, the repository's index |
 | [`python/`](python/README.md) | MicroPython; only in the host tests so far |
 | [`cron/`](cron/README.md) | Scheduled tasks: the `cron` table, its tick, the runner that runs one task at a time with its output in the log |
 | [`chat/`](chat/README.md) | Messages between the people logged in: `wall`, `chat`, `who` |

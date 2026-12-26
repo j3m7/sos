@@ -46,6 +46,13 @@ local function dat_files(path)
   end))
 end
 
+-- Without a home (root's scripts have none) there is no database to add to.
+if rawget(_G, "sos") and not airfoil.dir():match("^/home/") then
+  print("run it as a user: the airfoils are kept in a home")
+  return exit(1)
+end
+if arg[1] == "--check" then return end          -- airfoil-seed asks before its download
+
 local replace, quick, as, files = false, false, nil, {}
 local i = 1
 while arg[i] do

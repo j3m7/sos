@@ -1,0 +1,7 @@
+name: foil
+version: 1.0.0
+about: 2D airfoil analysis and polars
+needs: airfoils, files
+board: psram
+files: *.lua
+not: labench.lua boardprof.lua
