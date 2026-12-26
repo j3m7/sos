@@ -15,6 +15,9 @@ DESCRIPTION
     with 32 KB of heap for its stack ('mem' shows it under 'core1') and parked
     again, the memory given back, 30 s after the last script has ended; a
     script that starts while the heap is too short for the stack says so.
+    On a Pico Plus 2 W the stack is 36 KB, taken for each script and given
+    back as it ends: the interpreter runs without the processor's privilege
+    there, with only its own memory to write.
     'lua <file>' runs a script from the card (a relative path starts at the
     working directory; the file must be readable and marked to run for the
     one who runs it: 'chmod +x <file>', 'ls -l' shows it; so must a file

@@ -3,7 +3,8 @@
 Lua 5.5 runs on the second core (core 1), so a script can compute flat out without slowing the
 console, SSH or the watchdog on core 0. Core 1 is launched for the first script on 32 KB of heap
 (its stack, shown by `mem` under `lua`) and parked again 30 s after the last script ends, so an
-idle board doesn't pay for it (#657). Scripts live on the SD card:
+idle board doesn't pay for it (#657); on a Pico Plus 2 W the stack is 36 KB and goes back to the
+heap as each script ends. Scripts live on the SD card:
 
 ```sh
 lua -e 'print(1 + 1)'            # a one-liner
@@ -1202,8 +1203,9 @@ that fails is logged as a `daemon` warning, which the next run sends: at most on
   headers or the next piece of its body are in, with the main loop going on meanwhile); output goes through a buffer that the
   shell drains as its channel takes it. Each script has a memory limit
   ("not enough memory" beyond), below. Core 1 gets a 32 KB stack from
-  the heap when the first script runs (36 KB on a Pico Plus 2 W: 4 KB of it are not the script's),
-  and pauses while core 0 writes flash.
+  the heap when the first script runs, and keeps it until 30 s after the last. On a Pico Plus 2 W
+  it is 36 KB (4 KB of it are not the script's), taken in one piece for each script and given
+  back when it ends. Core 1 pauses while core 0 writes flash.
 - **Where a script's memory is, and its limit** ([design/lua-arena.md](design/lua-arena.md) §5):
 
   | | Pico 2 W | Pico Plus 2 W |
@@ -1239,7 +1241,7 @@ that fails is logged as a `daemon` warning, which the next run sends: at most on
   the next may then be refused until the check is over.
 - **What a script can reach (Pico Plus 2 W)** ([design/script-box.md](design/script-box.md)): the
   interpreter runs without the processor's privilege, with only its own memory writable and no
-  way to a peripheral, the flash or the rest of the system's memory. Everything else it does through `sos`, `io`,
+  way to a peripheral or the rest of the system's memory; it can't write the flash, or read past the firmware in it. Everything else it does through `sos`, `io`,
   `os` and `lfs`, which ask core 0 and have its user's rights. A fault in it ends the script and
   nothing else (`lua: ... stopped: bad memory access at ...`). On a Pico 2 W the interpreter runs
   with privilege, as the rest of SOS does.

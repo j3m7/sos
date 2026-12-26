@@ -445,8 +445,8 @@ script stuck in C ended 10 s after Ctrl-C.
 - **The Pico 2 W.** It has no arena and no box: Lua's C code runs privileged there, and nothing
   of §5.5 to §5.7 exists on it.
 - **What a script may ask of core 0.** On the Plus 2 W the interpreter runs without privilege
-  ([script-box.md](script-box.md)): it can't turn the MPU off, reach a peripheral or the flash,
-  or read core 0's memory outside the two spans it is given. Its requests to core 0 still carry
+  ([script-box.md](script-box.md)): it can't turn the MPU off, reach a peripheral, write the flash or read past the firmware
+  in it, or read core 0's memory outside the two spans it is given. Its requests to core 0 still carry
   all of its user's rights, and core 0's side has not been read again with a hostile script in
   mind (script-box.md §8, §10 step 6).
 - **Reads and writes inside the script's own memory.** An index that stays inside the arena

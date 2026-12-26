@@ -50,7 +50,8 @@ DESCRIPTION
             freeing an older one lowers the figure, and one freed after the
             line's last step stays in it. The file system's own memory isn't
             in it: its cache and journal are shared by all commands ('mem'
-            shows them as 'ext4'). Core 1's stack (32 KB) counts if the line
+            shows them as 'ext4'). Core 1's stack (32 KB; 36 KB for
+            a script on a Pico Plus 2 W) counts if the line
             was the one to start core 1. A script's memory in PSRAM counts
             whole.
 

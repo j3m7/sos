@@ -11,12 +11,15 @@ programs), and replaces lua-arena.md §5.5's write guard.
 ## 1. Decisions (the user, 2026-12-25)
 
 All six are answered; nothing is open. Building: steps 0 to 4 of §10 were approved by the user
-on 2026-12-25; step 5 needs a new yes.
+on 2026-12-25, and step 5 the same day but for its merge, which the user decides on the results
+of its board run. Step 6 has no yes.
 
 1. **It is the only way a script runs on the Plus 2 W**, for Lua and Python, with a switch
    back to the privileged way in test builds only, to time both ways. A switch in a release
    build would be a way out. The plan's timing, not part of the answer: it becomes so with
-   step 5 of §10, once the test builds have run quiet.
+   step 5 of §10, once the test builds have run quiet. (As built in step 5 the switch is gone
+   from test builds too: nothing uses the privileged way on the Plus 2 W any more, so there
+   is nothing left to switch back to. The two ways were timed in steps 3 and 4, §6.)
 2. **The slower start is accepted for the first version.** It costs 0.1 s for each MB of
    arena, because the memory is cleared before the script gets it (§6): 0.19 s more at the
    default of 2 MB, 1 ms with `-s`. A script that wants a quick start asks for a small arena.
@@ -161,7 +164,8 @@ which ran nothing; with privilege the same prompt ran on, as it had since step 2
 As built (step 3), in `core/core1_user.[ch]`: a kind says that its entry can run without
 privilege (`core1_kind_t.user`; Python's does, Lua's not until step 4), and core 0 decides at
 each start. In test builds of the Plus 2 W it does, with a switch back for timing (`core1 user
-on|off`, on at boot); no other build has the code. The runner then takes core 1's stack as 32 KB
+on|off`, on at boot); no other build has the code. (Until step 5: since then every Plus 2 W
+build has it, and no switch.) The runner then takes core 1's stack as 32 KB
 for the task and 4 KB above it for itself and the handlers, with the main stack's limit at the
 border, so that going too deep there is a fault and not a write into the task's part. Three of
 the four calls are in: the end (where the entry returns to), the clock and the sleep, by `svc
