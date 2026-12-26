@@ -115,7 +115,8 @@ void spi_transfer_start(spi_t *spi_p, const uint8_t *tx, uint8_t *rx, size_t len
     if (tx) {
         channel_config_set_read_increment(&spi_p->tx_dma_cfg, true);
     } else {
-        static const uint8_t dummy __attribute__((section(".time_critical."))) = SPI_FILL_CHAR;
+        // SOS: data, not among the code in RAM, which the DMA can't read (src/core/dmaguard.h); in RAM.
+        static uint8_t dummy __attribute__((section(".data.spi_fill"))) = SPI_FILL_CHAR;
         tx = &dummy;
         channel_config_set_read_increment(&spi_p->tx_dma_cfg, false);
     }

@@ -1,7 +1,7 @@
 # Memory protection on core 0: design note
 
-Status (2026-12-26): the design's four questions are answered (§1). Steps 1 and 2 of §10 are built
-and have run on both boards: the code in RAM in one piece, and the table on core 0. It is about SOS's own privileged
+Status (2026-12-26): the design's four questions are answered (§1). All four steps of §10 are built
+and have run on both boards. It is about SOS's own privileged
 code, on both cores. What a script or a native program may touch is settled elsewhere
 ([script-box.md](script-box.md), [native.md](native.md)) and doesn't change.
 
@@ -166,7 +166,11 @@ left to do:
 
 - close OTP, `XIP_AUX` and the DMA's own registers to the DMA. SOS has no transfer that uses them;
 - close OTP to core 1, if nothing there reads it (to check);
-- then set `LOCK` for both cores, so that the settings hold until a reset. The debugger keeps its access.
+- close the DMA's registers to unprivileged code, which the channels' own level (above) lets in;
+- then set `LOCK` for both cores, so that the settings hold until a reset. The debugger keeps its
+  access. Every restart of SOS is a watchdog reset, which clears the lock before the boot ROM runs. A
+  debugger's reset of a core alone doesn't: the boot ROM then starts with `ACCESSCTRL` as SOS left it,
+  so with a debugger, reset the whole chip.
 
 ## 8. What was left out
 

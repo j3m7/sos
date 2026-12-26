@@ -336,3 +336,11 @@ upstream brings the includes back.
   `src/my_rtc.c` and `include/my_rtc.h`: FatFs's `get_fattime()`, and a `time()` that replaced
   the C library's and read the always-on timer. SOS had its own such `time()` in
   `src/time/timesync.c` until #1782; now `time()` is the C library's.
+
+### The fill byte isn't among the code in RAM
+
+docs/design/core0-mpu.md §7: no DMA channel may read or write the code in RAM (`src/core/dmaguard.h`).
+Keep this for as long as that holds: with upstream's line every read from the card fails.
+
+- **`sd_driver/SPI/my_spi.c`**, `spi_transfer_start()`: `dummy`, what the DMA sends while it reads, goes
+  from `.time_critical.` to `.data.spi_fill`, so it is still in RAM, and is no longer `const`.

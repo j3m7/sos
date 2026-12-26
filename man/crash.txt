@@ -6,7 +6,7 @@ SYNOPSIS
     crash brownout | canary                 (root, test builds)
     crash [core1] run-heap | run-stack | run-static | run-psram
           | write-vectors | write-code | write-image
-    crash unguard | handlers
+    crash unguard | handlers | dma
                                             (root, test builds)
 
 DESCRIPTION
@@ -40,6 +40,7 @@ DESCRIPTION
     come back and say that nothing stopped them. 'crash handlers' stops nothing:
     it adds and removes interrupt handlers, and turns the console's UART on and
     off (if it was off) without saving that, and says if they ran.
+    'crash dma' tries DMA transfers that must be refused, and one that must not.
 
 SEE ALSO
     uptime, dmesg

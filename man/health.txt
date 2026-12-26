@@ -56,7 +56,7 @@ DESCRIPTION
                     left it off at this boot (see 'glitch')
         mpu         every minute: the memory protection is on, as set at
                     boot: data can't be run, and the code and the interrupt
-                    table can't be written. FAIL if not
+                    table can't be written, by the DMA either. FAIL if not
         stack       every minute: WARN when core 0's stack peak is over 75 %
                     of its size, or core 1's of its 32 KB; FAIL over 90 %
         heap        every minute: WARN under 64 KB free (back to PASS only

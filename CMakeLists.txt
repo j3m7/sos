@@ -360,6 +360,7 @@ set(SOS_SOURCES
     src/core/core1_regions.c
     src/core/core1_mpu.c
     src/core/mpu.c
+    src/core/dmaguard.c
     src/core/memguard.c
     src/core/memguard_plan.c
     src/core/core1_stoprule.c
