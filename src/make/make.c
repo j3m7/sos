@@ -586,6 +586,13 @@ static bool recipe_step(shell_t *sh, make_t *j) {
     return line_result(sh, j, r);
 }
 
+static bool add_goal(make_t *j, mk_file_t *f) {
+    if (!f || j->ngoals == SHELL_WORDS_MAX)
+        return false;
+    j->goals[j->ngoals++] = f;
+    return true;
+}
+
 static bool read_step(shell_t *sh, make_t *j) {
     bool done;
     if (!mk_read(j->mk, &done))
@@ -601,7 +608,7 @@ static bool read_step(shell_t *sh, make_t *j) {
         made = mk_stem(p, j->self->name) != 0;
     if (made)
         shell_eprintf(sh, "make: %s: a rule that makes the Makefile itself isn't known here\n", j->file);
-    else if (!j->ngoals && !(j->goals[j->ngoals++] = mk_first(j->mk)))
+    else if (!j->ngoals && !add_goal(j, mk_first(j->mk)))
         shell_eprintf(sh, "make: %s: no target in it\n", j->file);
     else {
         j->at = AT_WAIT;
@@ -754,8 +761,7 @@ void make_command(shell_t *sh, int argc, char **argv, const make_fs_t *fs) {
                 bad_makefile(sh, j);
                 return;
             }
-        } else if (strlen(a) > MK_NAME_MAX || j->ngoals == SHELL_WORDS_MAX ||
-                   !(j->goals[j->ngoals++] = mk_file(j->mk, a))) {
+        } else if (strlen(a) > MK_NAME_MAX || !add_goal(j, mk_file(j->mk, a))) {
             refuse(sh, j, NULL, "too many or too long names, or out of memory");
             return;
         }

@@ -579,7 +579,7 @@ static bool record_target(mk_t *mk, const char *name) {
 
 // The rule that has been read, into files and patterns.
 static bool record(mk_t *mk) {
-    if (!mk->rule)
+    if (!mk->rule || !mk->targets)              // (a rule has a target: read_rule())
         return true;
     mk->rule = false;
     unsigned at = mk->line;

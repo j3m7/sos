@@ -984,6 +984,8 @@ static const char *mk_look(const void *who, const char *path, make_stat_t *st) {
 static const char *mk_load(const void *who, const char *path, size_t max, char **text, size_t *len) {
     (void)who, (void)max;
     const ffile_t *f = ff_find(path);
+    if (!f)
+        return "no such file";
     *text = heap_alloc(HEAP_SHELL, f->len + 1);
     memcpy(*text, f->text, f->len);
     *len = f->len;
