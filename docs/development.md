@@ -1607,13 +1607,14 @@ It is not a required check. Locally:
 ```sh
 tools/build-dir.sh build-msan
 CC=clang cmake -S tests -B build-msan -G Ninja -DSOS_TEST_SANITIZE=OFF -DSOS_TEST_MSAN=ON
-cmake --build build-msan && ctest --test-dir build-msan -j8 -E '^(sdcrypt|seal|tls_yield|tls_keyupdate)$'
+cmake --build build-msan && ctest --test-dir build-msan -j8 -E '^(sdcrypt|seal)$'
 ```
 
-It leaves out `sdcrypt`, `seal`, `tls_yield` and `tls_keyupdate`, the tests that link the
-system's OpenSSL: MSan needs every library instrumented, and to it whatever an uninstrumented
-libcrypto writes looks uninitialized. `k256` and `tls_conn` link it too and do run: they say where it
-runs and what it gave (`tests/msan_openssl.h`), which a new test with OpenSSL should do as well. Everything else is built from source and instrumented.
+It leaves out `sdcrypt` and `seal`, which link the system's OpenSSL: MSan needs every library
+instrumented, and to it whatever an uninstrumented libcrypto writes looks uninitialized. `k256`,
+`tls_conn`, `tls_yield` and `tls_keyupdate` link it too and do run: they say where it runs and what
+it gave (`tests/msan_openssl.h`), which a new test with OpenSSL should do as well. Everything else
+is built from source and instrumented.
 Known reports in third-party code would go in `tests/msan.supp`, each with its reason (the two
 in FatFs went with its tests in ext4.md §17's step 5, and none is listed now); a new report is a
 bug to fix, not a line to add there.

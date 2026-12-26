@@ -23,8 +23,8 @@ endif()
 # MemorySanitizer: reads of uninitialized memory, which ASan and UBSan don't see (#553). Clang
 # only, and not with ASan. CI runs it nightly (.github/workflows/msan.yml), without the tests
 # that link the system's OpenSSL (not instrumented: every byte it writes would look
-# uninitialized) but don't say where it runs, as k256 and tls_conn do (msan_openssl.h):
-# sdcrypt, seal, tls_yield, tls_keyupdate. Known reports to leave alone: tests/msan.supp.
+# uninitialized) but don't say where it runs, as the others with it do (msan_openssl.h):
+# sdcrypt, seal. Known reports to leave alone: tests/msan.supp.
 option(SOS_TEST_MSAN "Build with MemorySanitizer (clang; SOS_TEST_SANITIZE=OFF)" OFF)
 if (SOS_TEST_MSAN)
     if (SOS_TEST_SANITIZE)
