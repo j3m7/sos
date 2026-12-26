@@ -15,7 +15,7 @@ firmware's own, in `../src`. A firmware built with `SOS_FEATURE_NATIVE` runs the
 | `patches/` | changes to the compiler, put in when it is built |
 | `examples/` | small programs, the firmware's test files among them; in `examples/libc/`, with the library |
 | `tests/` | `programs.sh` builds the examples and `hostile/`, programs that try to get out; `libc.sh` tests the library, `screen.sh` the screen calls, `self.sh` the compiler compiling itself; `self-ref.sh` and `self-board.py` the same on a board |
-| `tools/build-tcc.sh` | downloads the pinned compiler and builds it for this PC |
+| `tools/build-tcc.sh` | downloads the pinned compiler and builds it for this PC; in `cc`'s source package it takes the copy there |
 | `tools/cc.sh` | compiles a program with the options SOS needs; with `--libc`, with the library `tools/libc.sh` built |
 | `tools/apart.py` | takes a program file apart and checks it by the rules of the loader |
 | `tools/run.py` | runs a program on the PC, in an emulated processor |

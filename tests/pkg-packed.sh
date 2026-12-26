@@ -43,3 +43,43 @@ if pack files > /dev/null 2> "$d/err"; then
     exit 1
 fi
 grep -q 'raise the version' "$d/err"
+
+# Source packages (source, source-with), with two small apps in a repository of their own: what is in them, and that the
+# one that leans on the other's is refused without it, or with another one than it was built from.
+top=$d/top
+mkdir -p "$top"/apps/{lib,game} "$top/sdk" "$top/made"
+cp "$pack" "$top/apps/pack.py"
+echo 'int lib;' > "$top/sdk/lib.c"
+echo 'int game;' > "$top/apps/game/game.c"
+echo '@SELF@' > "$top/apps/lib/BUILD"
+echo '@SELF@ goes with @WITH@' > "$top/apps/game/BUILD"
+printf '%s\n' 'name: lib' 'version: 1.2.0' 'bin: lib made/lib' 'source: apps/lib/BUILD=BUILD sdk made/tree/=sdk/tree' > "$top/apps/lib/PKG.in"
+printf '%s\n' 'name: game' 'version: 1.0.0' 'bin: game made/game' 'source: apps/game=.' 'source-with: lib' > "$top/apps/game/PKG.in"
+git -C "$top" init -q
+git -C "$top" add apps sdk
+mkdir "$top/made/tree"
+echo 'made' > "$top/made/tree/t.c"
+echo 'a program' | tee "$top/made/lib" > "$top/made/game"
+small() { "$top/apps/pack.py" --out "$d/small" "$@"; }
+refused() {     # <what it says> <app>...
+    local says=$1
+    shift
+    if small "$@" > /dev/null 2> "$d/err" || ! grep -q "$says" "$d/err"; then
+        echo "pack.py $*: not refused with '$says'"
+        cat "$d/err"
+        exit 1
+    fi
+}
+refused 'pack lib first' game
+[[ ! -e $d/small/game-1.0.0.tgz ]] || { echo "packed without the rest of its source"; exit 1; }
+small > /dev/null
+[[ $(tar tzf "$d/small/game-1.0.0-source.tgz" | sort | xargs) == \
+   'game-1.0.0-source/BUILD game-1.0.0-source/PKG.in game-1.0.0-source/game.c' ]]
+[[ $(tar tzf "$d/small/lib-1.2.0-source.tgz" | sort | xargs) == \
+   'lib-1.2.0-source/BUILD lib-1.2.0-source/sdk/lib.c lib-1.2.0-source/sdk/tree/t.c' ]]
+[[ $(tar xzOf "$d/small/game-1.0.0-source.tgz" game-1.0.0-source/BUILD) == 'game-1.0.0-source goes with lib-1.2.0-source' ]]
+echo 'int lib = 1;' > "$top/sdk/lib.c"
+touch "$top/made/lib" "$top/made/game"
+small game > /dev/null                          # there already: its source is what it was built from
+rm "$d"/small/game-*
+refused 'raise the version' game

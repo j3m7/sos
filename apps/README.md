@@ -203,11 +203,16 @@ this PC:
 tools/libc.sh ~/sos-tcc              # the C library, for both
 tools/cc.sh ~/sos-tcc --libc -O2 ../apps/tetris/rules.c ../apps/tetris/tetris.c -o out/tetris
 tools/build-self.sh ~/sos-tcc        # out/cc, the compiler
-tools/card.sh ~/sos-tcc              # what its card needs, and the licences and sources both packages take
+tools/card.sh ~/sos-tcc              # what its card needs, and the licences and sources the packages take
 ```
 
 `pack.py` leaves both out until all of that is made. Tetris uses the full screen (`screen.h`), so it needs firmware with the screen calls.
 
-**Tetris on the board itself**, where `cc` is installed: copy `Makefile`, `rules.c`, `rules.h` and `tetris.c` from `tetris/`
-into a directory there, and in it run `make`, then `./tetris`. It takes about 20 seconds; after a change `make` compiles only
+**Their source packages**, `<name>-<version>-source.tgz`, are made beside them, to be published with them: the licences ask
+for it. Each has a `BUILD` that says how to build it. `tetris`'s has Tetris alone; `cc`'s has the compiler, the C library and
+the scripts, and builds without a download. `pkg` doesn't install them. A change in `sdk/` needs a new version of `cc`
+before a new Tetris can be packed.
+
+**Tetris on the board itself**, where `cc` is installed: copy `tetris-<version>-source.tgz` there, unpack it (`tar xzf`), and in
+its directory run `make`, then `./tetris`. It takes about 20 seconds; after a change `make` compiles only
 what the change touches (`man make`).

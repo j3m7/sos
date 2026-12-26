@@ -4,4 +4,4 @@ about: a C compiler that runs on the board
 board: psram
 bin: cc sdk/out/cc
 tree: sdk/out/card/var/cc
-source: sdk apps/cc apps/tetris src/native/abi.h src/edit/taskscreen_abi.h src/files/openfiles_abi.h LICENSE sdk/out/card/tinycc/
+source: apps/cc/BUILD=BUILD LICENSE sdk apps/cc/cc.c apps/cc/PKG.in apps/cc/examples src/native/abi.h src/edit/taskscreen_abi.h src/files/openfiles_abi.h sdk/out/card/tinycc/=sdk/tinycc

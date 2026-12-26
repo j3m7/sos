@@ -10,8 +10,11 @@ Each app's PKG.in says what its package is. The first lines are PKG's own (name,
     not: <pattern>...         left out: what is for a workstation only
     bin: <name> <file>        a program built before (sdk/README.md), from the repository's top
     tree: <directory>         all of it, built too, into apps/<name>/
-    source: <path>...         packed beside the package as <name>-<version>-source.tgz, for a licence that asks for it;
-                              one that ends in / is built, and all of it is taken
+    source: <path>...         packed beside the package as <name>-<version>-source.tgz, to build the program from;
+                              <path>=<place>: at another place there (. is its top); a path that ends in / is made
+                              by the build, and all of it is taken
+    source-with: <app>        the rest of its source is in that app's source package, which has to be there too
+In a source package's BUILD, @SELF@ and @WITH@ become the names of the two source packages.
 Of the rest only what git has is taken: a file of yours that lies there stays out.
 
 With no app named, all of them; one whose program isn't built is then left out, and said.
@@ -36,7 +39,7 @@ import tempfile
 
 TOP = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OWN = ("name", "version", "about", "needs", "board")
-ALL = OWN + ("files", "not", "bin", "tree", "source")
+ALL = OWN + ("files", "not", "bin", "tree", "source", "source-with")
 NAMESPACE = "sos-package"
 DATE = 1766620800           # every entry's: the same contents give the same archive
 
@@ -78,6 +81,8 @@ def recipe(app):
             not re.fullmatch(r"[a-z][a-z0-9-]{0,31}( >= .+)?", n) or n.split(" ")[0] == app
             or " >= " in n and not version_ok(n.split(" >= ")[1]) for n in needs):
         raise Bad(f"{path}: bad needs")
+    if "source-with" in r and ("source" not in r or r["source-with"] == app):
+        raise Bad(f"{path}: bad source-with")
     if r.get("board", "psram") != "psram":
         raise Bad(f"{path}: unknown board")
     return r
@@ -111,6 +116,58 @@ def tracked(path):
     return sorted(n for n in names if os.path.isfile(os.path.join(TOP, n)))
 
 
+def source_paths(r):
+    """Its source's paths, each with its place in the source package."""
+    for what in r.get("source", "").split():
+        path, _, place = what.partition("=")
+        yield path, place or path
+
+
+def committed_paths(r):
+    """What git has of its source, the part in another app's source package too."""
+    also = recipe(r["source-with"]) if "source-with" in r else {}
+    return [path for path, _ in [*source_paths(r), *source_paths(also)] if path[-1] != "/"]
+
+
+def source_name(r):
+    return f"{r['name']}-{r['version']}-source"
+
+
+def source_entries(r):
+    """Every file of its source package: its path there, and its bytes."""
+    top = source_name(r)
+    entries = {}
+    for path, place in source_paths(r):
+        names = [path + rel for rel, _ in under(os.path.join(TOP, path))] if path[-1] == "/" else tracked(path)
+        if not names:
+            raise NotBuilt(f"{path} isn't made")
+        for n in names:
+            rel = os.path.relpath(n, path)
+            to = os.path.normpath(os.path.join(top, place, "" if rel == "." else rel))
+            if to in entries:
+                raise Bad(f"{top}: two files for {to}")
+            entries[to] = read(os.path.join(TOP, n))
+    build = f"{top}/BUILD"
+    if build not in entries:
+        raise Bad(f"{top}: no BUILD in it")
+    entries[build] = entries[build].replace(b"@SELF@", top.encode())
+    if "source-with" in r:
+        entries[build] = entries[build].replace(b"@WITH@", source_name(recipe(r["source-with"])).encode())
+    tell_nothing(top, entries.items())
+    return list(entries.items())
+
+
+def check_with(r, out):
+    """The other app's source package, there and with what this program was built from."""
+    other = recipe(r["source-with"])
+    path = os.path.join(out, source_name(other) + ".tgz")
+    if not os.path.exists(path):
+        raise Bad(f"{r['name']}: {path} has the rest of its source and isn't there: pack {other['name']} first")
+    if gzip.decompress(read(path)) != gzip.decompress(tgz(source_entries(other))):
+        raise Bad(f"{r['name']}: {path} isn't the source it was built from: raise the version in "
+                  f"apps/{other['name']}/PKG.in, or, if nobody has it yet, remove it")
+
+
 def contents(app, r):
     """Every file of the package but PKG and PKG.sig: its path there, and its bytes."""
     here = [(os.path.relpath(n, f"apps/{app}"), os.path.join(TOP, n)) for n in tracked(f"apps/{app}")]
@@ -132,8 +189,8 @@ def contents(app, r):
         if not os.path.exists(os.path.join(TOP, path)):
             raise NotBuilt(f"{path} isn't built")
         built = os.path.getmtime(os.path.join(TOP, path))
-        for what in r.get("source", "").split():
-            for n in tracked(what) if what[-1] != "/" else []:
+        for what in committed_paths(r):
+            for n in tracked(what):
                 if n.endswith((".c", ".h", ".S", ".sh", ".patch")) and os.path.getmtime(os.path.join(TOP, n)) > built:
                     raise NotBuilt(f"{path} is older than {n}: build it again")
         got[f"bin/{name}"] = read(os.path.join(TOP, path))
@@ -221,7 +278,7 @@ def write(path, data):
 def pack(app, key, out, uncommitted):
     r = recipe(app)
     if key and not uncommitted:
-        taken = [f"apps/{app}"] + [s for s in r.get("source", "").split() if s[-1] != "/"]
+        taken = [f"apps/{app}", *committed_paths(r)]
         changed = git("status", "--porcelain", "-z", "--untracked-files=no", "--", *taken)
         if changed:
             raise Bad(f"{app}: not committed: {changed[0][3:]}")
@@ -242,7 +299,7 @@ def pack(app, key, out, uncommitted):
                       "has it yet, remove it")
         if signed and key and not signed_by(signed, key):
             raise Bad(f"{path} is there, signed with another key: if nobody has it yet, remove it")
-        beside = os.path.join(out, name + "-source.tgz")
+        beside = os.path.join(out, source_name(r) + ".tgz")
         if (signed or not key) and ("source" not in r or os.path.exists(beside)):
             print(f"{name}: there already")
             return
@@ -252,17 +309,10 @@ def pack(app, key, out, uncommitted):
         entries.append((f"apps/{app}/PKG.sig", signed or signature(text, key)))
     entries += [(p, files[p]) for p in sorted(files)]
     if "source" in r:
-        source = []
-        for what in r["source"].split():
-            if what[-1] != "/":
-                names = tracked(what)
-            else:
-                names = [what + rel for rel, _ in under(os.path.join(TOP, what))]
-                if not names:
-                    raise NotBuilt(f"{what} isn't made")
-            source += [(f"{name}-source/{n}", read(os.path.join(TOP, n))) for n in names]
-        tell_nothing(name + "-source", source)
-        write(os.path.join(out, name + "-source.tgz"), tgz(source))
+        source = source_entries(r)
+        if "source-with" in r:
+            check_with(r, out)
+        write(os.path.join(out, source_name(r) + ".tgz"), tgz(source))
     write(path, tgz(entries))
     print(f"{name}: {os.path.getsize(path)} bytes, {len(files)} files, {'signed' if signed or key else 'not signed'}")
 
