@@ -545,7 +545,7 @@ static mp_obj_t request(const char *method, mp_obj_t url, mp_obj_t body, mp_map_
         .headers = lines,
         .body = b.buf,
         .body_len = b.len,
-        .timeout_ms = (uint32_t)integer(a[OPT_TIMEOUT].u_obj, "timeout", 0, 1, 600000),
+        .timeout_ms = (uint32_t)integer(a[OPT_TIMEOUT].u_obj, "timeout", 0, 1, SCRIPT_HTTP_TIMEOUT_MAX),
         .max_redirects = (uint8_t)integer(a[OPT_REDIRECTS].u_obj, "redirects", 0, 0, HTTP_REDIRECTS_MAX),
     };
     nlr_jump_callback_node_t node;

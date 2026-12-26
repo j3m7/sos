@@ -46,6 +46,23 @@ TEST(a_request_comes_out_as_it_went_in) {
     free(a);
 }
 
+TEST(a_timeout_is_bounded) {
+    static const struct { uint32_t asked, given; } t[] = {
+        {0, 0}, {1, 1}, {SCRIPT_HTTP_TIMEOUT_MAX, SCRIPT_HTTP_TIMEOUT_MAX},
+        {SCRIPT_HTTP_TIMEOUT_MAX + 1, SCRIPT_HTTP_TIMEOUT_MAX}, {UINT32_MAX, SCRIPT_HTTP_TIMEOUT_MAX},
+    };
+    for (size_t i = 0; i < sizeof(t) / sizeof(t[0]); i++) {
+        uint8_t data[CAP];
+        http_opts_t in = full, o;
+        in.timeout_ms = t[i].asked;
+        size_t len = script_http_pack(data, sizeof(data), &in);
+        script_http_ask_t *a = copy(data, len);
+        CHECK(script_http_unpack(a, len, &o));
+        CHECK_EQ(o.timeout_ms, t[i].given);
+        free(a);
+    }
+}
+
 TEST(a_plain_get_has_no_type_and_no_headers) {
     uint8_t data[CAP];
     http_opts_t get = {.method = "GET", .url = "https://example.com/"};
@@ -291,7 +308,7 @@ TEST(any_body_comes_whole_in_whole_pieces) {
 
 TEST_MAIN(
     RUN(a_request_comes_out_as_it_went_in);
-    RUN(a_plain_get_has_no_type_and_no_headers);
+    RUN(a_timeout_is_bounded); RUN(a_plain_get_has_no_type_and_no_headers);
     RUN(one_that_does_not_fit_is_not_packed);
     RUN(a_damaged_request_is_refused_or_stays_inside);
     RUN(a_piece_is_held_until_it_is_whole);
