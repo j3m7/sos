@@ -155,8 +155,8 @@ in which no script code runs), where a stop does nothing and the next line takes
 line typed meanwhile is handed over only once the runner says the script is in its wait, so
 a line can't take back a stop from a script that isn't. Run on a Plus 2 W in a test build (`sos.fault("line")`: the prompt says its line is over
 and runs for 40 s, saying that it waits): its owner's Ctrl-C ended it after the patience, 10.1 s,
-with "ignored a stop for 10 s" in the log; with privilege the same prompt ran on, as it had
-since step 2.
+with "ignored a stop for 10 s" in the log, and so did a line typed 4 s after that Ctrl-C,
+which ran nothing; with privilege the same prompt ran on, as it had since step 2.
 
 As built (step 3), in `core/core1_user.[ch]`: a kind says that its entry can run without
 privilege (`core1_kind_t.user`; Python's does, Lua's not until step 4), and core 0 decides at
@@ -276,7 +276,9 @@ the task's stack pointer moved into the arena and to 56 bytes above its stack's 
 three of four ticks skipped, nothing written there); moved into PSRAM below the stack (the
 stack limit's fault, before any tick); a tick's return and a line wait asked for out of turn
 (rule 5: the task ended). With a tick the privileged part of the stack went 528 bytes deep, of
-4096; without one 456. Lua's benchmark got its tick every 50 ms, none skipped.
+4096; without one 456, and 456 after each of Lua's thirteen deliberate faults (`sos.fault`),
+the one inside the tick's function among them. Lua's benchmark got its tick every 50 ms, none
+skipped.
 
 ## 4. Reads of the firmware's memory
 
