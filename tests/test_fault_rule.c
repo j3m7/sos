@@ -20,7 +20,9 @@ TEST(only_a_boxed_tasks_own_code_is_contained) {
     CHECK(fault_containable(1, THREAD_MSP, WRITE_FAULT, true, false));
     CHECK(fault_containable(1, THREAD_PSP, CFSR_STKOF, true, false));
     CHECK(!fault_containable(0, THREAD_MSP, WRITE_FAULT, true, false));
+    // A card job's, say: core 1's MPU is on, but with the table for SOS's own code.
     CHECK(!fault_containable(1, THREAD_MSP, WRITE_FAULT, false, false));
+    CHECK(!fault_containable(1, THREAD_MSP, CFSR_IACCVIOL, false, false));
     CHECK(!fault_containable(1, HANDLER, WRITE_FAULT, true, false));
     CHECK(!fault_containable(1, THREAD_MSP, CFSR_IMPRECISERR, true, false));
     CHECK(!fault_containable(1, THREAD_MSP, CFSR_IMPRECISERR | WRITE_FAULT, true, false));
@@ -33,7 +35,7 @@ TEST(beside_a_program_only_its_own_faults_are_contained) {
     for (unsigned i = 0; i < 4; i++) {
         CHECK(fault_containable(1, own[i], WRITE_FAULT, true, true));
         CHECK(fault_containable(1, own[i], CFSR_IMPRECISERR, true, true));
-        CHECK(!fault_containable(1, own[i], WRITE_FAULT, false, true));     // its MPU is off
+        CHECK(!fault_containable(1, own[i], WRITE_FAULT, false, true));     // not its table
         CHECK(!fault_containable(0, own[i], WRITE_FAULT, true, true));
     }
     CHECK(!fault_containable(1, THREAD_MSP, WRITE_FAULT, true, true));      // the runner's

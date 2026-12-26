@@ -106,6 +106,7 @@ static core1_stop_t stopping;           // what a task asked to stop has shown s
 #endif
 
 static void core1_main(void) {
+    core1_mpu_own();                    // before anything else: each reset turns the MPU off
     flash_safe_execute_core_init();     // let core 0 pause this core while it writes flash
     for (;;) {
         while (core1_task.state != CORE1_START)
@@ -117,7 +118,7 @@ static void core1_main(void) {
             core1_tick_start(kind->tick);
 #ifdef CORE1_MPU
         if (kind->boxed)
-            core1_mpu_on(&regions);
+            core1_mpu_box(&regions);
 #endif
 #ifdef CORE1_USER
         if (task_user) {
@@ -128,7 +129,8 @@ static void core1_main(void) {
 #endif
         kind->entry(task_arg);
 #ifdef CORE1_MPU
-        core1_mpu_off();
+        if (kind->boxed)
+            core1_mpu_own();
 #endif
         if (kind->tick && !task_user)
             core1_tick_stop();

@@ -8,12 +8,12 @@
 #include <string.h>
 
 #include "hardware/structs/m33.h"
-#include "hardware/structs/mpu.h"
 #include "hardware/structs/watchdog.h"
 #include "hardware/watchdog.h"
 #include "hardware/sync.h"
 #include "pico/platform.h"
 
+#include "core/core1_mpu.h"
 #include "core/core1_statics.h"
 #include "core/core1_user.h"
 #include "core/stackguard.h"
@@ -59,7 +59,7 @@ static void __attribute__((noreturn)) __not_in_flash_func(record_and_reset)(uint
 #define FAULT_STACK_WORDS 128
 static uint32_t fault_stack[2][FAULT_STACK_WORDS] __attribute__((aligned(8)));
 
-// Core 1's contained fault (fault.h). The handler writes it: the MPU doesn't hold for it.
+// Core 1's contained fault (fault.h). The handler writes it: the MPU is off in it.
 static fault_info_t contained;
 static volatile bool contained_set;
 static uintptr_t task_lo, task_hi;      // where the frames of the task that may be contained are
@@ -70,10 +70,6 @@ static bool task_program;               // it runs an unprivileged program
 CORE1_STATIC static struct {
     uint32_t kind, at, arg;
 } trap;
-
-static bool mpu_on(void) {
-    return mpu_hw->ctrl & M33_MPU_CTRL_ENABLE_BITS;
-}
 
 static void __attribute__((noreturn)) __not_in_flash_func(contained_wait)(uint32_t cfsr,
                                                                           uint32_t exc_return,
@@ -107,7 +103,7 @@ static void __attribute__((noreturn)) __not_in_flash_func(contained_wait)(uint32
 static void __attribute__((noreturn, used)) __not_in_flash_func(hardfault_c)(const uint32_t *frame,
                                                                              uint32_t exc_return) {
     uint32_t cfsr = m33_hw->cfsr;
-    if (fault_containable(get_core_num(), exc_return, cfsr, mpu_on(), task_program))
+    if (fault_containable(get_core_num(), exc_return, cfsr, core1_mpu_boxed(), task_program))
         contained_wait(cfsr, exc_return, frame);
     uint32_t pc = 0, lr = 0;
     // The exception frame (r0-r3, r12, lr, pc, xpsr), if it's where a stack can be. After a
@@ -194,7 +190,7 @@ static void __attribute__((noinline, no_stack_protector)) trap_if_contained(uint
     if (!core1_is_user()) {
         uint32_t ipsr;
         __asm volatile("mrs %0, ipsr" : "=r"(ipsr));
-        if (get_core_num() != 1 || !mpu_on() || task_program || ipsr)
+        if (get_core_num() != 1 || !core1_mpu_boxed() || task_program || ipsr)
             return;
     }
     trap.at = at;

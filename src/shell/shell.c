@@ -2534,25 +2534,46 @@ static void crash_canary(shell_t *sh) {
 #endif
 
 #ifdef SOS_TEST_COMMANDS
-// `crash run-...|write-...|unguard` (test builds only, docs/design/core0-mpu.md §9). False: not one of them.
+// The same from core 1, as a task without a box: its fault resets the board, it isn't contained.
+static volatile bool core1_done;        // memguard_test()'s answer
+static void core1_memguard(void *what) { core1_done = memguard_test(what); }
+static const core1_kind_t core1_memguard_kind = {
+    .name = "memory test", .entry = core1_memguard, .stack = 1024,
+};
+
+static bool memguard_test_on_core1(const char *what) {
+    core1_done = false;
+    if (core1_start(&core1_memguard_kind, (void *)(uintptr_t)what))
+        return false;
+    while (core1_running())             // a fault ends this
+        tight_loop_contents();
+    core1_end();
+    return core1_done;
+}
+
+// `crash [core1] run-...|write-...` and `crash unguard` (test builds only, docs/design/core0-mpu.md §9).
+// False: not one of them.
 static bool crash_memguard(shell_t *sh, const char *what) {
     if (!strcmp(what, "unguard")) {
         shell_log_change(sh, "crash: core 0's memory protection off until the next boot (testing)");
         memguard_test_off();
         return true;
     }
+    bool core1 = !strncmp(what, "core1 ", 6);
+    if (core1)
+        what += 6;
     unsigned i = 0;
     while (memguard_tests[i] && strcmp(what, memguard_tests[i]))
         i++;
     if (!memguard_tests[i])
         return false;
-    shell_log_change(sh, "crash: %s asked (testing)", what);
+    shell_log_change(sh, "crash: %s asked on core %d (testing)", what, core1);
 #if SOS_HAVE_FILES
     logfile_flush();
     (void)fs_sync_for_reset();
 #endif
     sleep_ms(100);
-    bool done = memguard_test(what);
+    bool done = core1 ? memguard_test_on_core1(what) : memguard_test(what);
     shell_eprintf(sh, done ? "crash %s: nothing stopped it\n" : "crash %s: can't be tried here\n", what);
     shell_job_failed(sh);
     return true;

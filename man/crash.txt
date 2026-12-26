@@ -4,7 +4,7 @@ NAME
 SYNOPSIS
     crash fault | stack | panic | hang      (root)
     crash brownout | canary                 (root, test builds)
-    crash run-heap | run-stack | run-static | run-psram
+    crash [core1] run-heap | run-stack | run-static | run-psram
           | write-vectors | write-code | write-image | unguard
                                             (root, test builds)
 
@@ -33,9 +33,10 @@ DESCRIPTION
     protection forbids: run code from the heap, the stack, a variable or (Pico
     Plus 2 W) the PSRAM; write to the interrupt table, to the code in RAM or to
     the image's window. The board resets, and the next boot says "ran data as
-    code" or "access to protected memory". 'crash unguard' turns the protection
-    of core 0 off until the next boot, to compare: those words then come back
-    and say that nothing stopped them.
+    code" or "access to protected memory". After 'core1' it is done on core 1,
+    in a task of SOS's own code, with the same result. 'crash unguard' turns the
+    protection of core 0 off until the next boot, to compare: those words then
+    come back and say that nothing stopped them.
 
 SEE ALSO
     uptime, dmesg

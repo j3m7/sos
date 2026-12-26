@@ -65,6 +65,7 @@ const char *pins_owner(unsigned pin) { (void)pin; return NULL; }
 bool flash_safe_execute_core_init(void) { return true; }
 void multicore_reset_core1(void) {}
 void core1_tick_off(void) {}
+void core1_mpu_own(void) {}
 void multicore_launch_core1_with_stack(void (*entry)(void), uint32_t *stack, size_t size) {
     (void)entry; (void)stack; (void)size;
 }

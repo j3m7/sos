@@ -5,22 +5,33 @@
 
 #include "core/core1_mpu.h"
 
+#include "core/memguard.h"
+
 #ifdef CORE1_MPU
 
-#include "hardware/structs/mpu.h"
-#include "hardware/sync.h"
+#include "pico.h"
 
+#include "core/core1_statics.h"
 #include "core/mpu.h"
 
-void core1_mpu_on(const core1_regions_t *t) {
+// Written by core 1 alone, but for its place in memory; the fault handler reads it.
+CORE1_PRIV static volatile bool boxed;
+
+// The mark is up only while the box's table is: a fault between the two resets the board.
+void core1_mpu_box(const core1_regions_t *t) {
     mpu_load(t);
+    boxed = true;
 }
 
-void core1_mpu_off(void) {
-    __dmb();
-    mpu_hw->ctrl = 0;
-    __dsb();
-    __isb();
+bool __no_inline_not_in_flash_func(core1_mpu_boxed)(void) {
+    return boxed;
 }
 
 #endif
+
+void core1_mpu_own(void) {
+#ifdef CORE1_MPU
+    boxed = false;                      // after a reset of core 1 in the middle of a task it is still up
+#endif
+    memguard_load();
+}
