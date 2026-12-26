@@ -830,7 +830,6 @@ TEST(thrown_away_by_the_next_run) {
             run("pkg install /p/foil-2.0.tgz");
             cancel_after = 0;
             if (!there("/var/apps/.ready") || !holds("/var/apps/foil/foil.lua", "return 1\n")) {
-                clean("/var");
                 break;
             }
             found = true;
@@ -842,7 +841,7 @@ TEST(thrown_away_by_the_next_run) {
                 HAS("foil: an update that was cut short is thrown away");
             cancel_after = 0;
             fs_mem_fail(FS_MEM_RENAME, 0, FS_OK);
-            bool whole = there("/var/apps/.ready");
+            bool whole = there("/var/apps/.ready/apps/foil/PKG");      // foil's, not tui's
             run("pkg install -f /p/tui-1.tgz");
             CHECK_EQ(failed_calls, 0);
             CHECK_EQ(whole_foil(), whole ? AS_NEW : AS_OLD);
