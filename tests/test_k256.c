@@ -22,6 +22,7 @@
 #include <wolfssl/wolfcrypt/settings.h>
 #include <wolfssl/wolfcrypt/memory.h>
 
+#include "msan_openssl.h"
 #include "test.h"
 
 static EC_GROUP *group;
@@ -30,10 +31,12 @@ static BN_CTX *bn;
 
 static void random_bytes(uint8_t *b, size_t len) {
     CHECK(RAND_bytes(b, (int)len) == 1);
+    OPENSSL_GAVE(b, len);
 }
 
 static void put(const BIGNUM *a, uint8_t *to) {
     CHECK(BN_bn2binpad(a, to, 32) == 32);
+    OPENSSL_GAVE(to, 32);
 }
 
 static void point_bytes(const EC_POINT *q, uint8_t pub[64]) {
@@ -107,8 +110,16 @@ static BIGNUM *random_scalar(void) {
     return a;
 }
 
+// All else in this file is OpenSSL's work (open_curve()).
+static k256_result_t ours(const uint8_t pub[64], const uint8_t sig[64], const uint8_t hash[32]) {
+    OPENSSL_ENDS();
+    k256_result_t got = k256_verify(pub, sig, hash);
+    OPENSSL_BEGINS();
+    return got;
+}
+
 static void both(const uint8_t pub[64], const uint8_t sig[64], const uint8_t hash[32], bool want) {
-    CHECK_EQ(k256_verify(pub, sig, hash), want ? K256_GOOD : K256_BAD);
+    CHECK_EQ(ours(pub, sig, hash), want ? K256_GOOD : K256_BAD);
     CHECK_EQ(theirs(pub, sig, hash), want);
 }
 
@@ -204,7 +215,7 @@ TEST(numbers_out_of_range) {
     BN_one(t);
     CHECK(EC_POINT_set_compressed_coordinates(group, q, t, 0, bn) == 1);
     point_bytes(q, bad);
-    CHECK_EQ(k256_verify(bad, sig, hash), K256_BAD);
+    CHECK_EQ(ours(bad, sig, hash), K256_BAD);
     BN_add(t, t, p);
     put(t, bad);
     both(bad, sig, hash, false);
@@ -314,7 +325,7 @@ TEST(without_memory) {
     for (int bad = 0; bad < 2; bad++) {
         hash[0] ^= (uint8_t)bad;
         allocs = fail_at = 0;
-        CHECK_EQ(k256_verify(pub, sig, hash), bad ? K256_BAD : K256_GOOD);
+        CHECK_EQ(ours(pub, sig, hash), bad ? K256_BAD : K256_GOOD);
         long all = allocs;
         CHECK(all > 100);                       // as on the board, with WOLFSSL_SMALL_STACK
         for (long at = 1; at <= all; at++) {
@@ -322,7 +333,7 @@ TEST(without_memory) {
                 continue;                       // the first and last 60, and some between
             fail_at = at;
             allocs = 0;
-            CHECK_EQ(k256_verify(pub, sig, hash), K256_FAILED);
+            CHECK_EQ(ours(pub, sig, hash), K256_FAILED);
         }
     }
     CHECK_EQ(wolfSSL_SetAllocators(NULL, NULL, NULL), 0);
@@ -331,6 +342,7 @@ TEST(without_memory) {
 }
 
 static void open_curve(void) {
+    OPENSSL_BEGINS();
     group = EC_GROUP_new_by_curve_name(NID_secp256k1);
     n = BN_dup(EC_GROUP_get0_order(group));
     p = BN_dup(EC_GROUP_get0_field(group));
