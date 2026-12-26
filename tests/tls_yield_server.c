@@ -4,6 +4,7 @@
 // tests/test_tls_yield.c's and tests/test_tls_keyupdate.c's server side (tls_yield_server.h):
 // OpenSSL only.
 
+#include "msan_openssl.h"
 #include "tls_yield_server.h"
 
 #include <stdio.h>
@@ -69,6 +70,7 @@ static void make_cert(yield_cert_t which, const char *cn, yield_cert_t issuer, c
 }
 
 void yield_chain_make(void) {
+    OPENSSL_BLOCK();
     keys[Y_ROOT] = EVP_RSA_gen(2048);
     keys[Y_ROOT_OTHER] = EVP_RSA_gen(2048);
     keys[Y_INTER1] = EVP_EC_gen("P-384");
@@ -102,10 +104,15 @@ void yield_chain_make(void) {
 }
 
 int yield_cert_der(yield_cert_t which, unsigned char *out, int cap) {
+    OPENSSL_BLOCK();
     int len = i2d_X509(certs[which], NULL);
     if (len <= 0 || len > cap)
         return 0;
-    return i2d_X509(certs[which], &out);
+    unsigned char *at = out;                    // i2d_X509() moves it on
+    len = i2d_X509(certs[which], &at);
+    if (len > 0)
+        OPENSSL_GAVE(out, (size_t)len);
+    return len;
 }
 
 struct yield_server {
@@ -129,6 +136,7 @@ static yield_versions_t versions = Y_V13;
 static bool versions_no_ems;
 
 bool yield_server_versions(yield_versions_t v, bool no_ems) {
+    OPENSSL_BLOCK();
     versions = v;
     versions_no_ems = no_ems;
     if (v != Y_V11)
@@ -141,6 +149,7 @@ bool yield_server_versions(yield_versions_t v, bool no_ems) {
 }
 
 yield_server_t *yield_server_new(const yield_cert_t *chain, int n, bool tamper) {
+    OPENSSL_BLOCK();
     yield_server_t *s = calloc(1, sizeof(*s));
     s->ctx = SSL_CTX_new(TLS_server_method());
     static const int lowest[] = {[Y_V13] = TLS1_3_VERSION, [Y_V12] = TLS1_2_VERSION,
@@ -180,30 +189,41 @@ yield_server_t *yield_server_new(const yield_cert_t *chain, int n, bool tamper) 
 }
 
 void yield_server_step(yield_server_t *s) {
+    OPENSSL_BLOCK();
     if (!SSL_is_init_finished(s->ssl))
         SSL_do_handshake(s->ssl);
     ERR_clear_error();
 }
 
 int yield_server_take(yield_server_t *s, char *buf, int sz) {
-    return BIO_read(s->out, buf, sz);
+    OPENSSL_BLOCK();
+    int n = BIO_read(s->out, buf, sz);
+    if (n > 0)
+        OPENSSL_GAVE(buf, (size_t)n);
+    return n;
 }
 
 int yield_server_give(yield_server_t *s, const char *buf, int sz) {
+    OPENSSL_BLOCK();
     return BIO_write(s->in, buf, sz);
 }
 
 int yield_server_send(yield_server_t *s, const char *text) {
+    OPENSSL_BLOCK();
     return SSL_write(s->ssl, text, (int)strlen(text));
 }
 
 int yield_server_recv(yield_server_t *s, char *buf, int sz) {
+    OPENSSL_BLOCK();
     int n = SSL_read(s->ssl, buf, sz);
+    if (n > 0)
+        OPENSSL_GAVE(buf, (size_t)n);
     ERR_clear_error();
     return n;
 }
 
 int yield_server_key_update(yield_server_t *s) {
+    OPENSSL_BLOCK();
     if (SSL_key_update(s->ssl, SSL_KEY_UPDATE_REQUESTED) != 1)
         return 0;
     int ok = SSL_do_handshake(s->ssl) == 1;      // sends it
@@ -212,6 +232,7 @@ int yield_server_key_update(yield_server_t *s) {
 }
 
 void yield_server_free(yield_server_t *s) {
+    OPENSSL_BLOCK();
     SSL_free(s->ssl);
     SSL_CTX_free(s->ctx);
     free(s);

@@ -136,7 +136,7 @@ static void stopped_check(lua_State *L) {
 
 static const char *piped[4], *typed[4];         // what comes in, a piece at a time
 static unsigned piped_at, typed_at;
-static const char REFUSED[] = "";
+static const char REFUSED[] = "refused";         // known by its address: a compiler may give two equal texts one
 static bool input_fails;
 
 script_result_t script_stdin(uint32_t want, const uint8_t **data, uint32_t *len) {

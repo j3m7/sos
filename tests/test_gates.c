@@ -580,6 +580,7 @@ static void saver_found(const char *file, const char *function) {
 static int visit_savers(const char *path, const struct stat *st, int type, struct FTW *ftw) {
     (void)st;
     (void)ftw;
+    UNPOISON_PATH(path);
     size_t len = strlen(path);
     const char *rel = path + strlen(SRC_DIR) + 1;
     if (type != FTW_F || len < 2 || strcmp(path + len - 2, ".c") ||
@@ -660,6 +661,7 @@ static const char *const flash_writers[] = {
 static int visit_flash(const char *path, const struct stat *st, int type, struct FTW *ftw) {
     (void)st;
     (void)ftw;
+    UNPOISON_PATH(path);
     size_t len = strlen(path);
     const char *rel = path + strlen(SRC_DIR) + 1;
     if (type != FTW_F || len < 2 || strcmp(path + len - 2, ".c"))

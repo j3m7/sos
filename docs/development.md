@@ -1612,7 +1612,8 @@ cmake --build build-msan && ctest --test-dir build-msan -j8 -E '^(sdcrypt|seal|t
 
 It leaves out `sdcrypt`, `seal`, `tls_yield` and `tls_keyupdate`, the tests that link the
 system's OpenSSL: MSan needs every library instrumented, and to it whatever an uninstrumented
-libcrypto writes looks uninitialized. Everything else is built from source and instrumented.
+libcrypto writes looks uninitialized. `k256` and `tls_conn` link it too and do run: they say where it
+runs and what it gave (`tests/msan_openssl.h`), which a new test with OpenSSL should do as well. Everything else is built from source and instrumented.
 Known reports in third-party code would go in `tests/msan.supp`, each with its reason (the two
 in FatFs went with its tests in ext4.md §17's step 5, and none is listed now); a new report is a
 bug to fix, not a line to add there.
