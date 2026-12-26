@@ -91,7 +91,7 @@ STOPPED HALFWAY
     before as it was; packages the same run had finished stay installed. In
     the last step, a few renames, the old version may be out and the new one
     not all in: the next 'pkg install', 'update' or 'remove' finishes that
-    first, and says so.
+    first, or throws the new one away if the old one is in use, and says so.
 
 ROOT ONLY
     pkg key add and pkg key remove; every change to the system's packages

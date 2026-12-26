@@ -1403,11 +1403,12 @@ static bool recover(shell_t *sh, job_t *j) {
     case PKGPUT_FAILED:
         if (j->put.undone) {                    // thrown away: nothing is left begun
             SAY(j->put.at, ": ", fs_strerror(j->put.err));
+            SAY(j->put.name, ": an update that was cut short is thrown away; the version before is as it was");
             pkgput_start(&j->put, &j->area, true);
             return true;
         }
         SAY("finishing an earlier run: ", j->put.at, ": ", fs_strerror(j->put.err));
-        SAY("until that is moved or removed by hand, nothing can be installed or removed here");
+        SAY("try again; if that keeps failing, it has to be moved or removed by hand first");
         shell_job_failed(sh);
         return job_end(j);
     default:
@@ -1491,7 +1492,9 @@ static bool pkg_step(shell_t *sh, void *arg, bool cancel) {
     job_t *j = arg;
     if (cancel || files_card_changed(j->hold)) {
         SAY("stopped: ", cancel ? shell_stop_reason(sh) : FILES_CARD_CHANGED);
-        if (j->state == PLACE)
+        if (j->state == PLACE && j->put.undone)
+            SAY(j->put.name, ": not installed; the version before is as it was");
+        else if (j->state == PLACE)
             SAY("not finished: the next 'pkg install', 'update' or 'remove' goes on with it");
         shell_job_failed(sh);
         return job_end(j);

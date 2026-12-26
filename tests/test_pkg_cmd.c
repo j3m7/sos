@@ -798,7 +798,7 @@ TEST(thrown_away_and_stopped) {
         cancel_after = n;
         run("pkg install /p/foil-2.0.tgz");
         bool stopped = strstr(out, "stopped: ") != NULL;
-        new_name += stopped && there("/var/apps/.new/apps/foil/PKG") && strstr(out, "not finished");
+        new_name += stopped && there("/var/apps/.new/apps/foil/PKG") && strstr(out, "foil: not installed; the version");
         cancel_after = 0;
         fs_mem_fail(FS_MEM_RENAME, 0, FS_OK);
         CHECK(released());
@@ -812,6 +812,46 @@ TEST(thrown_away_and_stopped) {
         stops++;
     }
     CHECK(stops > 30 && new_name > 2);
+}
+
+// The same where an earlier run was cut short and the next one finds the old version in use.
+TEST(thrown_away_by_the_next_run) {
+    unsigned stops = 0;
+    bool found = false;
+    for (int cut = 2; cut < 60 && !found; cut++)
+        for (int n = 1;; n++) {
+            setup();
+            pack_to("/p/foil-1.0.tgz", "foil", "1.0", "", foil1, &key_mine);
+            run("pkg install /p/foil-1.0.tgz");
+            pack_to("/p/foil-2.0.tgz", "foil", "2.0", "", foil2, &key_mine);
+            pack_to("/p/tui-1.tgz", "tui", "1", "", tui, &key_mine);
+            tick = 30000;
+            cancel_after = cut;
+            run("pkg install /p/foil-2.0.tgz");
+            cancel_after = 0;
+            if (!there("/var/apps/.ready") || !holds("/var/apps/foil/foil.lua", "return 1\n")) {
+                clean("/var");
+                break;
+            }
+            found = true;
+            fs_mem_fail(FS_MEM_RENAME, 1, FS_BUSY);
+            cancel_after = n;
+            run("pkg install /p/tui-1.tgz");
+            bool stopped = strstr(out, "stopped: ") != NULL;
+            if (!stopped)
+                HAS("foil: an update that was cut short is thrown away");
+            cancel_after = 0;
+            fs_mem_fail(FS_MEM_RENAME, 0, FS_OK);
+            bool whole = there("/var/apps/.ready");
+            run("pkg install -f /p/tui-1.tgz");
+            CHECK_EQ(failed_calls, 0);
+            CHECK_EQ(whole_foil(), whole ? AS_NEW : AS_OLD);
+            clean("/var");
+            if (!stopped)
+                break;
+            stops++;
+        }
+    CHECK(found && stops > 10);
 }
 
 TEST(a_removal_stopped_anywhere) {
@@ -1183,7 +1223,7 @@ TEST(the_apps_as_packed) {
 TEST_MAIN(RUN(root_installs_for_everyone); RUN(a_user_installs_at_home); RUN(an_update_takes_the_old_files_away);
           RUN(needs_are_found_beside_it); RUN(signatures); RUN(an_archive_must_match_its_list); RUN(not_packages);
           RUN(names_that_are_taken); RUN(what_is_typed); RUN(stopped_anywhere_it_is_finished_or_undone);
-          RUN(thrown_away_and_stopped); RUN(a_removal_stopped_anywhere); RUN(what_is_in_use_stays); RUN(a_card_that_changes_or_is_full);
+          RUN(thrown_away_and_stopped); RUN(thrown_away_by_the_next_run); RUN(a_removal_stopped_anywhere); RUN(what_is_in_use_stays); RUN(a_card_that_changes_or_is_full);
           RUN(downloads); RUN(a_repository_that_lies); RUN(indexes_refused); RUN(another_repository);
           RUN(a_download_stopped); RUN(keys); RUN(the_apps_as_packed);
           serve_nothing();)
