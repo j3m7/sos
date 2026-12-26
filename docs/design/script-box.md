@@ -297,7 +297,7 @@ skipped.
 
   As built (step 1): the span is the start of `.data` on the Plus 2 W, from
   `__core1_reads_start` to `__core1_reads_end`, both on a 32-byte boundary
-  (`config/ld/plus2w/section_default_data.incl`; since step 3 with a third boundary where the
+  (`config/ld/section_default_data.incl`; since step 3 with a third boundary where the
   code ends, and a region for each part, §3). First all the code that runs from RAM, the
   SDK's and the hot code's alike, about 8.4 KB: it is code of the image like any in flash.
   Then the statics marked `CORE1_READS` (`core/core1_statics.h`), 1.4 KB: the job, the answer,

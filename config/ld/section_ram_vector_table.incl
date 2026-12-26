@@ -1,0 +1,14 @@
+/* SOS override of pico_standard_link/script_include/section_ram_vector_table.incl (pico-sdk 2.3.1):
+ * the vector table with 32-byte edges, the MPU's step, so that it can be a region of its own
+ * (docs/design/core0-mpu.md §3). What follows it, the SDK's .uninitialized_data, changes all the time.
+ */
+SECTIONS
+{
+    .ram_vector_table (NOLOAD): {
+        __ram_vectors_start = .;
+        *(.ram_vector_table)
+        . = ALIGN(32);
+        __ram_vectors_end = .;
+    } > RAM
+    ASSERT((__ram_vectors_start & 31) == 0, "the vector table must start on a 32-byte boundary (the MPU's step)")
+}
