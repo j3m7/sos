@@ -152,6 +152,31 @@ bool memguard_test(const char *what) {
     return true;
 }
 
+static volatile unsigned ran;
+static void first(void) { ran += 1; }
+static void second(void) { ran += 16; }
+
+static unsigned runs(void) {
+    ran = 0;
+    irq_set_pending(SPARE_IRQ_0);
+    __dsb();
+    __isb();
+    return ran;
+}
+
+bool memguard_test_handlers(void) {
+    irq_add_shared_handler(SPARE_IRQ_0, first, 1);
+    irq_set_enabled(SPARE_IRQ_0, true);
+    unsigned one = runs();
+    irq_add_shared_handler(SPARE_IRQ_0, second, 2);
+    unsigned both = runs();
+    irq_remove_handler(SPARE_IRQ_0, first);
+    unsigned other = runs();
+    irq_set_enabled(SPARE_IRQ_0, false);
+    irq_remove_handler(SPARE_IRQ_0, second);
+    return one == 1 && both == 17 && other == 16;
+}
+
 void memguard_test_off(void) {
     mpu_open_t was = mpu_open();
     was.ctrl = 0;
