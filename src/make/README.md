@@ -18,3 +18,5 @@ build with native programs (`SOS_FEATURE_NATIVE`), which it exists for: compilin
   refuses such a line, before the first line of its recipe runs.
 - **A half-written target is removed.** After Ctrl-C the program on core 1 still holds its file for a moment
   (`native_stopping()`), so `make_poll()` does it once the program has ended.
+- **Times are whole seconds**, because the file layer's are (#1782). When they get finer, change what is built on that:
+  `must_make()`, the `began` comparisons in `recipe_step()` and `clean_step()`, `FUTURE_S`, and TIMES in the man page.
