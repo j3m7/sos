@@ -54,6 +54,7 @@
 #include "core/fullcheck_board.h"
 #include "core/log.h"
 #include "core/loopwake.h"
+#include "core/dmaguard.h"
 #include "core/memguard.h"
 #ifdef SOS_TEST_COMMANDS
 #include "core/memhold.h"
@@ -2551,7 +2552,7 @@ static bool memguard_test_on_core1(const char *what) {
     return core1_done;
 }
 
-// `crash [core1] run-...|write-...` and `crash unguard|handlers` (test builds only, docs/design/core0-mpu.md §9).
+// `crash [core1] run-...|write-...` and `crash unguard|handlers|dma` (test builds only, docs/design/core0-mpu.md §9).
 // False: not one of them.
 static bool crash_memguard(shell_t *sh, const char *what) {
     if (!strcmp(what, "unguard")) {
@@ -2568,6 +2569,13 @@ static bool crash_memguard(shell_t *sh, const char *what) {
         }
         shell_printf(sh, "crash handlers: %s\n", ok ? "changed, and ran as they should" : "wrong");
         if (!ok)
+            shell_job_failed(sh);
+        return true;
+    }
+    if (!strcmp(what, "dma")) {
+        const char *bad = dmaguard_test();
+        shell_printf(sh, "crash dma: %s\n", bad ? bad : "stopped where it should be");
+        if (bad)
             shell_job_failed(sh);
         return true;
     }
@@ -3239,7 +3247,7 @@ static const shell_word_t crash_words[] = {W("fault"), W("stack"), W("panic"), W
                                            W("brownout"), W("canary"), W("run-heap"), W("run-stack"),
                                            W("run-static"), W("run-psram"), W("write-vectors"),
                                            W("write-code"), W("write-image"), W("unguard"),
-                                           W("handlers"),
+                                           W("handlers"), W("dma"),
 #endif
                                            END};
 static const shell_word_t uptime_words[] = {W("history"), END};

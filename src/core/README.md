@@ -603,7 +603,7 @@ survive a watchdog reset; the SDK uses 4-7) and resets the chip at once with
 - `crash fault|stack|panic|hang` (root) calls `fault_test()`; `crash canary` (test
   builds) calls `fault_test_canary()`.
 
-## Memory protection (`memguard.c`, `memguard_plan.c`, `mpu.c`)
+## Memory protection (`memguard.c`, `dmaguard.c`, `memguard_plan.c`, `mpu.c`)
 
 From `memguard_boot()` on, right after `fault_boot()`, core 0's MPU keeps SOS's own code from running
 data (heap, stack, statics, PSRAM) and from writing the image's window, the code in RAM and the vector
@@ -613,7 +613,9 @@ Core 1 has the same table (`core1_mpu_own()`), but for the time a boxed task run
 then is a fault there contained (`core1_mpu_boxed()`).
 The `mpu` health check compares core 0's registers with the table every minute; core 1 compares its own
 at each task's start (`core1_guarded()`). In test builds
-`crash run-...`, `write-...` and `unguard` try it. See docs/design/core0-mpu.md.
+`crash run-...`, `write-...`, `dma` and `unguard` try it. The MPU doesn't see the DMA: `dmaguard.c`
+keeps its channels from the interrupt table and the code in RAM, by the DMA's own MPU, and closes OTP to
+them and to core 1 in `ACCESSCTRL`, which is then locked until the chip resets. See docs/design/core0-mpu.md.
 
 ## Stack guard (`stackguard.c`)
 

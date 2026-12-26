@@ -43,6 +43,7 @@
 #include "core/hwtest.h"
 #include "core/load.h"
 #include "core/log.h"
+#include "core/dmaguard.h"
 #include "core/memguard.h"
 #include "core/rngmaster.h"
 #include "core/selftest.h"
@@ -76,10 +77,13 @@ static health_step_t check_glitch(void **state, bool cancel, health_result_t *ou
 static health_step_t check_mpu(void **state, bool cancel, health_result_t *out) {
     (void)state;
     if (!cancel) {
-        bool core0 = memguard_holds(), both = core0 && core1_guarded();
-        out->status = both ? HEALTH_PASS : HEALTH_FAIL;
-        snprintf(out->text, sizeof(out->text), both ? "data isn't run, code isn't written"
-                                                    : "core %d's memory protection is off or changed", core0);
+        bool core0 = memguard_holds(), both = core0 && core1_guarded(), dma = dmaguard_holds();
+        out->status = both && dma ? HEALTH_PASS : HEALTH_FAIL;
+        if (!both)
+            snprintf(out->text, sizeof(out->text), "core %d's memory protection is off or changed", core0);
+        else
+            snprintf(out->text, sizeof(out->text), dma ? "data isn't run, code isn't written"
+                                                       : "the DMA's memory protection is changed");
     }
     return HEALTH_DONE;
 }

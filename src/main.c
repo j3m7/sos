@@ -46,6 +46,7 @@
 #endif
 #include "core/wdog.h"
 #include "core/load.h"
+#include "core/dmaguard.h"
 #include "core/memguard.h"
 #include "core/loopwake.h"
 #include "core/meter.h"
@@ -338,6 +339,7 @@ int main(void) {
     // Covers the rest of boot too: a hang there resets and retries instead of sitting dead.
     fault_boot();
     memguard_boot();                    // from here on RAM isn't run, nor code written (needs fault_boot())
+    dmaguard_boot();                    // nor by the DMA: before the card and Wi-Fi take their channels
     wdog_start();
     resetwhy_boot();                    // why the chip reset: after the fault record and the watchdog
     log_last_reset();
