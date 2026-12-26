@@ -122,8 +122,8 @@ which saves about 20 KB of flash. A build with `SOS_WOLF_DEBUG` keeps it.
   isn't set, so certificates can't be checked; run 'timectl sync'"). The `TLS_SYSTEM` one, NTS-KE,
   which sets the clock, goes ahead: `verify_cb()` accepts a chain whose only fault is its dates
   (`tls_dates_waived()`), roots load without checking their own dates (`tls_load_root()`), and
-  `stats.dates_unchecked` is set; NTS logs `certificate dates not checked` and drops those keys
-  after the sync that sets the clock (#487).
+  `stats.dates_unchecked` is set, even if the dates fit the clock; NTS logs `certificate dates not
+  checked` and drops those keys after the sync that sets the clock (#487).
 - **Dates relaxed on request:** a `TLS_SYSTEM` connection opened with `tls_opts_t.relax_dates`
   gets the same waiver on a set clock (`tls_dates_waived(use, clock_set, relax)`; the roots load
   with `WOLFSSL_LOAD_FLAG_DATE_ERR_OKAY` through `tls_trust_load(..., dates_ok, ...)`). A
