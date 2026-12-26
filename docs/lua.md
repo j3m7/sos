@@ -281,9 +281,8 @@ stopped. What a script writes is its user's (`ls -l`).
 |---|---|
 | `sos.copy(from, to)` | copy a file (4 KB per request each way); `to` is created or replaced; returns the size. Copying a file onto itself (however it's spelled) is refused. A failure after part of it was written removes the copy |
 | `sos.sd.info()` | what `sd info` shows: `{mounted=, card=, card_bytes=, encrypted=, fs=, total=, free=, cluster=}` (bytes; `mounted` false and nothing else without a card). Once a card has started since boot, also `errors = {failed_reads=, failed_writes=, crc=, cmd=, write=, timeouts=}` since its last start (what the `sd-bus` health check judges) and `spi_khz`. |
-| `sos.time()`, `sos.uptime()` | seconds since 1970 (UTC), seconds since boot |
-| `sos.date([format [, t]])`, `sos.time(table)` | dates, as Lua's `os.date` and `os.time` but in UTC (see [Dates and the clock](#dates-and-the-clock)) |
-| `sos.localdate([format [, t]])`, `sos.localtime(table)`, `sos.zone()` | the same in the board's time zone (`timectl zone`), and that zone's name and rule (the same section) |
+| `sos.time()`, `sos.uptime()` | seconds since 1970 (UTC), or `nil` and why while the clock isn't set; seconds since boot |
+| `sos.time(table)`, `sos.zone()` | the time of a date in UTC, where `os.time` takes local time; the board's time zone (`timectl zone`), its name and rule (see [Dates and the clock](#dates-and-the-clock)) |
 | `sos.clock()` | the clock's state: set or not, the last sync, the RTC (the same section) |
 | `sos.clock_sync()` | start an NTS sync, as `timectl sync` does: `true`, or `nil` and why (one is already running, or a script started one less than 5 minutes ago). `sos.clock()` shows the result |
 | `sos.who()` | who is logged in, as `who` lists them: `{ {slot=, name=, from=, seconds=, chat=}, ... }`. Only in images built with CHAT |
@@ -333,7 +332,7 @@ more than one value, and `load` alone would take the others for its own).
 
 ```lua
 local f <close> = assert(io.open("/home/ann/log.txt", "a"))
-for i = 1, 1000 do f:write(sos.date(), " ", i, "\n") end
+for i = 1, 1000 do f:write(os.date("%F %T"), " ", i, "\n") end
 ```
 
 | Method | What it does |
@@ -396,7 +395,7 @@ The rest of Lua's `io`:
 | `os.rename(from, to)` | renames or moves; a file at `to` is replaced in one step, so there is always the old one or the new one |
 | `os.remove(path)` | deletes a file or an empty directory; not a file that is open |
 | `os.tmpname()` | the name of a new empty file in your home, or in the script's directory without one; remove it when done |
-| `os.time([table])`, `os.date([format [, t]])` | in the board's time zone; `"!"` before the format means UTC. Without a time they fail while the clock isn't set |
+| `os.time([table])`, `os.date([format [, t]])` | in the board's time zone; `"!"` before the format means UTC. Without a time they fail while the clock isn't set (see [Dates and the clock](#dates-and-the-clock)) |
 | `os.difftime(b, a)`, `os.clock()` | seconds from `a` to `b`; seconds since the script started (waiting counts) |
 | `os.exit([code])` | ends the script, whatever `pcall` it is in: `true`, 0 or nothing is success, anything else a failed command. What open files hold is written. At the prompt it leaves `lua` |
 | `os.getenv(name)` | `HOME` and `USER` for a script with a home; anything else is `nil` |
@@ -683,7 +682,7 @@ A request that fails returns `nil` and a message, without timings.
 local r = sos.http.head("https://example.org/")
 local cert = r and r.tls and r.tls.cert
 if cert and cert.not_after and cert.not_after - sos.time() < 14 * 86400 then
-  sos.log("certificate of example.org expires " .. sos.date("%F", cert.not_after), "warning")
+  sos.log("certificate of example.org expires " .. os.date("%F", cert.not_after), "warning")
 end
 ```
 
@@ -747,66 +746,75 @@ There is no call to delete, to send or to mark a message.
 
 ## Dates and the clock
 
-SOS keeps time in UTC, and `sos.date` and `sos.time` work in UTC whatever the board's time
-zone is: what a script writes into a file, a log or a request stays UTC. Local time is there
-only when a script asks for it, with `sos.localdate` and `sos.localtime` (below).
+SOS keeps time in UTC: a time is a number of seconds since 1970, the same in every zone. `os.date`
+and `os.time` turn it into a date and back in the board's time zone, the one `timectl zone` sets (see
+[Time zones](time.md#time-zones)), or in UTC without one.
 
-`sos.date([format [, t]])` is Lua's `os.date`: the time `t` (seconds since 1970; the time now
-if not given) as text, with strftime's conversions (`%Y-%m-%d %H:%M:%S` if no format is given),
-or as a table with `"*t"`: `{year, month, day, hour, min, sec, wday, yday, isdst}`, where `wday`
-1 is Sunday and `isdst` is always `false`. A `!` before the format, as in `"!*t"`, changes nothing.
+`os.date([format [, t]])` gives the time `t` (the time now if not given) as text, with strftime's
+conversions (`%c` if no format is given: `Sun Nov 29 15:03:05 2026`), or as a table with `"*t"`:
+`{year, month, day, hour, min, sec, wday, yday, isdst}`, where `wday` 1 is Sunday and `isdst` says
+whether daylight saving time is in force. A `!` before the format, as in `"!*t"`, means UTC: use it for
+what goes into a file or a request that is read elsewhere.
 The conversions are C99's in the C locale (`%a %A %b %B %c %C %d %D %e %F %h %H %I %j %m %M %n %p
-%r %R %S %t %T %u %w %x %X %y %Y %z %Z %%`), plus `%s` for the seconds; others are an error.
-Years 1 to 9999.
+%r %R %S %t %T %u %w %x %X %y %Y %z %Z %%`), plus `%s` for the seconds since 1970; others are an error.
+`%Z` is the zone's abbreviation (`CET`), `%z` its offset (`+0100`). Years 1 to 9999.
 
-`sos.time(table)` is `os.time`: the time of a date given as a table. `year`, `month` and `day`
+`os.time(table)` is the time of a date given as a table, in local time. `year`, `month` and `day`
 are needed; `hour` is 12 if not given, `min` and `sec` 0. A field out of its range carries over
 (`month = 13` is January of the next year, `day = 0` the last day of the month before), which
-makes date arithmetic easy.
-
-Without `t`, `sos.date` needs the clock: it returns `nil` and a message if the clock isn't set
-yet, like `sos.time()`.
+makes date arithmetic easy. `sos.time(table)` is the same for a date in UTC, which standard Lua has no call for.
 
 ```lua
-print(sos.date())                               -- 2026-11-29 14:03:05
-print(sos.date("%A %e %B", 0))                  -- Thursday  1 January
--- seconds until the next 03:00 UTC
-local now = sos.time()
-local d = sos.date("*t", now)
-local next3 = sos.time{year = d.year, month = d.month, day = d.day + (d.hour >= 3 and 1 or 0),
-                       hour = 3}
-print(next3 - now)
-```
-
-### Local time
-
-`sos.localdate([format [, t]])` and `sos.localtime(table)` are `sos.date` and `sos.time(table)`
-in the board's time zone, the one `timectl zone` sets (see
-[Time zones](time.md#time-zones)). Without a zone they are the same as the UTC ones.
-
-- `sos.localdate`'s fields are local time; `%Z` is the zone's abbreviation (`CET`), `%z` its
-  offset (`+0100`), and `"*t"`'s `isdst` says whether daylight saving time is in force. `%s` is
-  still seconds since 1970 UTC. A `!` before the format means UTC, as in `os.date`.
-- `sos.localtime(table)` reads the table as local time. On the night the clock goes back, an
-  hour comes twice: the earlier is taken, unless the table's `isdst` says which (`true` the
-  first, daylight saving one; `false` the second). On the night it goes forward, an hour never
-  comes: a time in it is read with the offset before the change, so `02:30` on a night that
-  skips from `02:00` to `03:00` is `03:30`.
-- `sos.zone()` returns the zone's name and POSIX rule (`"Europe/Madrid"`,
-  `"CET-1CEST,M3.5.0,M10.5.0/3"`), or `"UTC"` and `nil` when none is set.
-
-A script uses the zone the board had when it started: changing it with `timectl zone` while the
-script runs changes nothing for that script.
-
-```lua
-print(sos.localdate("%H:%M %Z"))                -- 15:03 CET
+print(os.date("%H:%M %Z"))                      -- 15:03 CET
+print(os.date("!%F %T"))                        -- 2026-11-29 14:03:05
 -- seconds until the next 07:00 local time
-local now = sos.time()
-local d = sos.localdate("*t", now)
-local t = sos.localtime{year = d.year, month = d.month, day = d.day, hour = 7}
-if t <= now then t = sos.localtime{year = d.year, month = d.month, day = d.day + 1, hour = 7} end
+local now = os.time()
+local d = os.date("*t", now)
+local t = os.time{year = d.year, month = d.month, day = d.day, hour = 7}
+if t <= now then t = os.time{year = d.year, month = d.month, day = d.day + 1, hour = 7} end
+print(t - now)
+-- the same for 03:00 UTC
+d = os.date("!*t", now)
+t = sos.time{year = d.year, month = d.month, day = d.day + (d.hour >= 3 and 1 or 0), hour = 3}
 print(t - now)
 ```
+
+On the night the clock goes back, an hour comes twice: `os.time` takes the earlier, unless the table's
+`isdst` says which (`true` the first, daylight saving one; `false` the second). On the night it goes
+forward, an hour never comes: a time in it is read with the offset before the change, so `02:30` on a
+night that skips from `02:00` to `03:00` is `03:30`.
+
+`sos.zone()` returns the zone's name and POSIX rule (`"Europe/Madrid"`, `"CET-1CEST,M3.5.0,M10.5.0/3"`),
+or `"UTC"` and `nil` when none is set. A script uses the zone the board had when it started: changing it
+with `timectl zone` while the script runs changes nothing for that script.
+
+### Before the clock is set
+
+After a start without a battery-backed clock, the board doesn't know the time until its first sync. Until
+then `os.time()` and `os.date()` without a time stop the script with `the clock isn't set`, while
+`sos.time()` returns `nil` and why. So a script that runs at boot, `/var/lua/autorun.lua` for one, asks
+`sos.time()` first:
+
+```lua
+while not sos.time() do sos.sleep(1000) end
+print("started at " .. os.date("%F %T"))
+```
+
+### Scripts written for the old time functions
+
+`sos.date`, `sos.localdate` and `sos.localtime` are gone, and a script that calls one stops with `attempt to
+call a nil value (field 'date')`. What to write instead:
+
+| Was | Is now |
+|---|---|
+| `sos.localdate(format, t)` | `os.date(format, t)` |
+| `sos.localtime(table)` | `os.time(table)`, which also puts the table's fields in order (no month 13) |
+| `sos.date(format, t)` | `os.date("!" .. format, t)` |
+| `sos.date()`, `sos.localdate()` | `os.date("!%F %T")`, `os.date("%F %T")`: without a format, `os.date` gives `%c` |
+
+The old ones returned `nil` and why while the clock wasn't set; `os.date` stops the script (above).
+
+### The clock
 
 `sos.clock()` returns what `timectl` shows:
 

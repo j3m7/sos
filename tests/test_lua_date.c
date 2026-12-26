@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// Unit tests for src/lua/lua_date.c: sos.date's formats checked against the C library's
-// strftime() in UTC, and the Lua side (sos.date's "*t" table, sos.time(table)) with a real Lua
+// Unit tests for src/lua/lua_date.c: os.date's formats checked against the C library's
+// strftime() in UTC, and the Lua side (os.date's "*t" table, os.time(table)) with a real Lua
 // state.
 
 #include <stdbool.h>
@@ -24,7 +24,7 @@ static lua_State *L;
 static const char *const formats[] = {
     "%a", "%A", "%b", "%B", "%c", "%C", "%d", "%D", "%e", "%F", "%h", "%H", "%I", "%j",
     "%m", "%M", "%n", "%p", "%r", "%R", "%S", "%t", "%T", "%u", "%w", "%x", "%X", "%y",
-    "%Y", "%z", "%%", "%g", "%G", "%U", "%V", "%W", "%Ec", "%EY", "%Od", "%OV", LUA_DATE_DEFAULT, "day %j of %Y, %A %e %B, %I:%M %p", "",
+    "%Y", "%z", "%%", "%g", "%G", "%U", "%V", "%W", "%Ec", "%EY", "%Od", "%OV", "%Y-%m-%d %H:%M:%S", "day %j of %Y, %A %e %B, %I:%M %p", "",
 };
 
 static unsigned compared, mismatches;
@@ -180,10 +180,12 @@ static void wall_times(void) {
 
 // --- the Lua side ---------------------------------------------------------------------------
 
+// date and time are lua_date.c in UTC, localdate and localtime in a zone, as os.date and os.time
+// are on a board.
 static tzrule_t zone;                           // the local functions' zone: Europe/Madrid
 
 static int l_date(lua_State *S) {
-    lua_date_push(S, luaL_optstring(S, 1, LUA_DATE_DEFAULT), luaL_checkinteger(S, 2), NULL);
+    lua_date_push(S, luaL_checkstring(S, 1), luaL_checkinteger(S, 2), NULL);
     return 1;
 }
 
@@ -193,7 +195,7 @@ static int l_time(lua_State *S) {
 }
 
 static int l_localdate(lua_State *S) {
-    lua_date_push(S, luaL_optstring(S, 1, LUA_DATE_DEFAULT), luaL_checkinteger(S, 2), &zone);
+    lua_date_push(S, luaL_checkstring(S, 1), luaL_checkinteger(S, 2), &zone);
     return 1;
 }
 
@@ -234,7 +236,7 @@ static void date_table(void) {
                 "d.isdst == false and math.type(d.year) == 'integer'"));
     CHECK(holds("local a, b = date('*t', 1795960985), date('!*t', 1795960985) "
                 "for k, v in pairs(a) do if b[k] ~= v then return false end end return true"));
-    CHECK(holds("return date('!%Y', 0) == '1970' and date(nil, 0) == '1970-01-01 00:00:00'"));
+    CHECK(holds("return date('!%Y', 0) == '1970' and date('%F %T', 0) == '1970-01-01 00:00:00'"));
     CHECK(holds("return date('*t', -1).year == 1969 and date('*t', -1).sec == 59"));
 }
 
@@ -255,7 +257,7 @@ static void time_from_table(void) {
 
 static void local_from_lua(void) {
     // 2026-11-29 14:03:05 UTC is 15:03:05 CET; 2026-07-01 12:00 UTC is 14:00 CEST.
-    CHECK(holds("return localdate(nil, 1795960985) == '2026-11-29 15:03:05' and "
+    CHECK(holds("return localdate('%F %T', 1795960985) == '2026-11-29 15:03:05' and "
                 "localdate('%z %Z', 1795960985) == '+0100 CET' and "
                 "localdate('%z %Z', 1782907200) == '+0200 CEST'"));
     CHECK(holds("return localdate('!%H', 1795960985) == '14' and "

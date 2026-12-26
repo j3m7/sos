@@ -1043,7 +1043,7 @@ if you want to review them, and `tls roots forget` afterwards if you don't want 
    (`sos.hashfile` always hashes in software, about 20 s for 10 MB; the SHA-256 hardware isn't
    given to Lua).
    `lua -e 'print(sos.hashfile("/review/r.bin", "sha512"))'` gives the file's SHA-512.
-11. `lua -e 'print(sos.date("%Y-%m-%d %H:%M:%S"), sos.localdate("%H:%M %Z"))'`
+11. `lua -e 'print(os.date("!%Y-%m-%d %H:%M:%S"), os.date("%H:%M %Z"))'`
    You should see: UTC now, and local time in the board's zone.
 12. `echo 'sos.every(2, function() sos.log("tick") end)' > /review/tick.lua`, then
    `lua -b /review/tick.lua`, then `core1`.
