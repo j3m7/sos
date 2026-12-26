@@ -207,3 +207,7 @@ tools/card.sh ~/sos-tcc              # what its card needs, and the licences and
 ```
 
 `pack.py` leaves both out until all of that is made. Tetris uses the full screen (`screen.h`), so it needs firmware with the screen calls.
+
+**Tetris on the board itself**, where `cc` is installed: copy `Makefile`, `rules.c`, `rules.h` and `tetris.c` from `tetris/`
+into a directory there, and in it run `make`, then `./tetris`. It takes about 20 seconds; after a change `make` compiles only
+what the change touches (`man make`).
