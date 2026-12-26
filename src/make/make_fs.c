@@ -5,8 +5,6 @@
 
 #include "make/make_fs.h"
 
-#include <time.h>
-
 #include "core/heaptag.h"
 #include "core/log.h"
 #include "files/files.h"
@@ -74,8 +72,8 @@ static make_rm_t card_remove(const void *who, const char *path, const char **why
     return err == FS_BUSY ? MAKE_BUSY : MAKE_KEPT;
 }
 
-static bool card_now(int64_t *unix_s) {
-    *unix_s = time(NULL);               // the clock files are dated with, not gettimeofday()'s
+static bool card_now(fs_time_t *t) {
+    *t = fs_now();
     return timesync_clock_set();
 }
 

@@ -18,6 +18,7 @@
 #define CLEAN_WAIT_US 30000000u         // how long a stopped program may keep its file
 #define CLEAN_AGAIN_US 50000u
 #define FUTURE_S 2
+#define NEVER fs_time_s(INT64_MAX)      // later than any file
 
 enum { ST_NEW, ST_SEARCH, ST_OPEN, ST_DONE };      // mk_file_t.state
 
@@ -51,8 +52,8 @@ typedef struct make {
     bool ran;                           // something was made for this goal
     bool warned;                        // a file from the future
     bool have_now;
-    int64_t now;                        // ... at the start, or when it was last asked
-    int64_t began;                      // the second the recipe began in; INT64_MAX: no clock
+    fs_time_t now;                      // ... at the start, or when it was last asked
+    fs_time_t began;                    // when the recipe began; NEVER: no clock
     mk_file_t *cur;                     // the file being walked, or made
     // The search for cur's pattern rule: the pattern and its file to look at next, and the best so far: of those
     // whose files are there or have rules, and of those that miss only files the Makefile names elsewhere.
@@ -112,7 +113,7 @@ static bool clean_step(clean_t *c, const char **said) {
         return true;
     // Untouched, however it is dated.
     if (c->was.exists && st.ino == c->was.ino && st.gen == c->was.gen && st.size == c->was.size &&
-        st.mtime == c->was.mtime)
+        fs_time_same(st.mtime, c->was.mtime))
         return true;
     switch (c->fs->remove(c->who, c->path, &why)) {
     case MAKE_GONE:
@@ -198,11 +199,11 @@ static bool look(shell_t *sh, make_t *j, mk_file_t *f) {
     f->gen = st.gen;
     f->size = st.size;
     f->mtime = st.mtime;
-    if (st.exists && j->have_now && st.mtime > j->now + FUTURE_S && !j->warned) {
-        int64_t now;                    // the run may have taken hours
+    if (st.exists && j->have_now && st.mtime.sec > j->now.sec + FUTURE_S && !j->warned) {
+        fs_time_t now;                  // the run may have taken hours
         if (j->fs->now(&now))
             j->now = now;
-        if (st.mtime > j->now + FUTURE_S) {
+        if (st.mtime.sec > j->now.sec + FUTURE_S) {
             j->warned = true;
             shell_eprintf(sh, "make: warning: %s is dated in the future: what is made may be incomplete\n",
                           f->name);
@@ -336,8 +337,8 @@ static bool must_make(const make_t *j, const mk_file_t *f) {
         return true;
     for (const mk_dep_t *d = f->deps; d; d = d->next) {
         const mk_file_t *x = d->file;
-        // Made in this run and of the same second as f: later than f all the same.
-        if (!x->exists || x->mtime > f->mtime || (x->changed && x->mtime == f->mtime))
+        // Made in this run and of the same moment as f: later than f all the same.
+        if (!x->exists || fs_time_after(x->mtime, f->mtime) || (x->changed && fs_time_same(x->mtime, f->mtime)))
             return true;
     }
     return false;
@@ -410,7 +411,7 @@ static bool recipe_begin(shell_t *sh, make_t *j) {
     j->line = f->recipe->line;
     j->at = AT_RECIPE;
     if (!j->fs->now(&j->began))
-        j->began = INT64_MAX;
+        j->began = NEVER;
     if (!j->dry && !f->phony) {
         *j->clean = (clean_t){.fs = j->fs, .who = j->who, .card = j->card,
                               .was = {f->exists, f->is_file, f->ino, f->gen, f->size, f->mtime}};
@@ -541,14 +542,16 @@ static bool recipe_step(shell_t *sh, make_t *j) {
         j->at = AT_WALK;
         if (j->dry) {                           // as if it were
             f->exists = !f->phony;
-            f->mtime = INT64_MAX;
+            f->mtime = NEVER;
             f->changed = true;
         } else {
             mk_file_t was = *f;
             if (!look(sh, j, f))
                 return end(sh, j, true);
-            f->changed = !was.exists || f->mtime != was.mtime || f->mtime >= j->began || f->ino != was.ino ||
-                         f->size != was.size;
+            // A card whose inodes are small keeps no fractions: the second the recipe began in is enough then.
+            fs_time_t began = f->mtime.nsec ? j->began : fs_time_s(j->began.sec);
+            f->changed = !was.exists || !fs_time_same(f->mtime, was.mtime) || !fs_time_after(began, f->mtime) ||
+                         f->ino != was.ino || f->size != was.size;
         }
         shell_job_ready(sh);
         return done_with(sh, j, f);

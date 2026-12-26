@@ -978,7 +978,7 @@ static const char *mk_look(const void *who, const char *path, make_stat_t *st) {
     const ffile_t *f = ff_find(path);
     *st = (make_stat_t){0};
     if (f)
-        *st = (make_stat_t){.exists = true, .is_file = true, .ino = f->id.ino, .size = f->len, .mtime = f->id.mtime};
+        *st = (make_stat_t){.exists = true, .is_file = true, .ino = f->id.ino, .size = f->len, .mtime = {f->id.mtime, f->id.mtime_nsec}};
     return NULL;
 }
 static const char *mk_load(const void *who, const char *path, size_t max, char **text, size_t *len) {
@@ -996,8 +996,8 @@ static make_rm_t mk_remove(const void *who, const char *path, const char **why) 
     *why = "no";
     return MAKE_KEPT;
 }
-static bool mk_now(int64_t *s) {
-    *s = 1000000;
+static bool mk_now(fs_time_t *t) {
+    *t = fs_time_s(1000000);
     return true;
 }
 static bool mk_stopping(void) {
