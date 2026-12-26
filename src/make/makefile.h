@@ -8,6 +8,7 @@
 // something passed over:
 // - `target...: file...` with recipe lines after it, each starting with a tab; one-`%` pattern
 //   rules (`%.o: %.c`); `.PHONY`.
+//   Two pattern rules in a row (a.o from a.c from a.y) are refused, and so is a rule for the Makefile itself.
 // - `NAME = value` (expanded where it is used) and `NAME := value` (at once); NAME=value given on
 //   the command line beats both. `CC` is cc until it is set; any other unset name is an error.
 // - `$(NAME)`, `${NAME}`, `$X`, `$(NAME:.c=.o)`, `$$`; in recipes `$@`, `$<`, `$^`.
@@ -53,6 +54,8 @@ struct mk_file {
     bool target;                        // a rule makes it
     bool has_recipe;                    // ... with a recipe, which may be empty
     bool phony;
+    bool mentioned;                     // the Makefile names it, as a target or as what one is made from
+    unsigned mark;                      // the last `$^` that had it
 
     uint8_t state;
     bool looked, exists, is_file, changed;
@@ -84,8 +87,14 @@ void mk_free(mk_t *mk);
 // All of these: false after an error, which mk_why() words and mk_why_line() places (0: nowhere).
 // `NAME=value` from the command line, before the Makefile is read.
 bool mk_set(mk_t *mk, const char *assignment);
-// `text` is cut up in place and not needed afterwards.
-bool mk_read(mk_t *mk, char *text, size_t len);
+// The Makefile's text, with a byte of room after it: cut up in place, and needed until mk_read() is done.
+bool mk_text(mk_t *mk, char *text, size_t len);
+// Reads on for a few lines; *done when all of it is read.
+bool mk_read(mk_t *mk, bool *done);
+// What expanding has cost so far, in variables looked up and pieces of 32 bytes: a caller's measure of how much
+// to do in one pass.
+unsigned mk_work(const mk_t *mk);
+#define MK_WORK_STEP 1000u              // ... a pass does about this much
 // `text`, a recipe's line at `line`, for `f`, with the variables as they are at the Makefile's end. The
 // result is the mk's, until the next call that expands.
 char *mk_expand_line(mk_t *mk, const mk_file_t *f, const mk_line_t *l);

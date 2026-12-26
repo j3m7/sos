@@ -179,7 +179,11 @@ static uint64_t t_us(void) {
 static void t_note(const char *path, const char *why) {
     snprintf(noted, sizeof(noted), "%s %s", strrchr(path, '/') + 1, why ? why : "removed");
 }
-static const make_fs_t fs = {t_mount, t_who, t_resolve, t_look, t_load, t_remove, t_now, t_stopping, t_us, t_note};
+static uint32_t the_card = 1;
+static uint32_t t_card(void) {
+    return the_card;
+}
+static const make_fs_t fs = {t_card, t_mount, t_who, t_resolve, t_look, t_load, t_remove, t_now, t_stopping, t_us, t_note};
 
 // --- helpers --------------------------------------------------------------------------------------
 
@@ -276,8 +280,13 @@ static bool has(const char *text) {
     return false;
 }
 
+static void one_time(void) {
+    sys("cd '%s' && find . -type f -newer Makefile -exec touch -d '3 seconds ago' {} +", sh.cwd);
+}
+
 // The project that `lay` puts down, made by both with `args`, twice: the same commands in the same order,
-// and the same success. The recipes write their names to `log`.
+// and the same success. The recipes write their names to `log`. GNU make sees parts of a second and ours doesn't,
+// so between the two runs what the first one made gets one time.
 static bool same(void (*lay)(void), const char *args) {
     char ours[2][4096], theirs[2][4096];
     bool ok[2], gnu_ok[2];
@@ -288,12 +297,14 @@ static bool same(void (*lay)(void), const char *args) {
         snprintf(cmd, sizeof(cmd), "cd '%s' && env -i PATH=\"$PATH\" '%s' -r %s >out 2>&1", sh.cwd, GNU_MAKE, args);
         gnu_ok[i] = system(cmd) == 0;
         slurp("log", theirs[i], sizeof(theirs[i]));
+        one_time();
     }
     fresh("ours");
     lay();
     for (int i = 0; i < 2; i++) {
         ok[i] = make(args);
         slurp("log", ours[i], sizeof(ours[i]));
+        one_time();
     }
     bool good = true;
     for (int i = 0; i < 2; i++)
@@ -372,6 +383,12 @@ static unsigned rnd(unsigned n) {
     return (seed >> 16) % n;
 }
 static unsigned project;
+// By hand, more of them: MAKE_PROJECTS=<first>-<last>.
+static unsigned projects_to(unsigned usual) {
+    const char *more = getenv("MAKE_PROJECTS"), *dash = more ? strchr(more, '-') : NULL;
+    project = dash ? (unsigned)strtoul(more, NULL, 10) : 1;
+    return dash ? (unsigned)strtoul(dash + 1, NULL, 10) : usual;
+}
 static void lay_random(void) {
     char mk[4096] = "all: f0 f1\n";
     seed = project;
@@ -401,9 +418,7 @@ static void lay_random(void) {
 }
 
 TEST(random_projects) {
-    const char *more = getenv("MAKE_PROJECTS");         // by hand: more of them
-    unsigned n = more ? (unsigned)strtoul(more, NULL, 10) : 80;
-    for (project = 1; project <= n; project++)
+    for (unsigned n = projects_to(80); project <= n; project++)
         if (!same(lay_random, project % 5 ? "" : "-B")) {
             char mk[4096];
             slurp("Makefile", mk, sizeof(mk));
@@ -411,6 +426,62 @@ TEST(random_projects) {
             CHECK(false);
             break;
         }
+}
+
+// Random projects of pattern rules, variables and a directory. What ours refuses isn't compared, but counted.
+static void lay_patterns(void) {
+    static const char *const ENDS[] = {".o", ".c", ".x", ".h"};
+    static const char *const RULES[] = {
+        "%.o: %.c", "%.o: %.x", "%.o: %.c a.h", "s/%.o: s/%.c", "%.x: %.h", "a%.o: a%.c", "%.o: %.h %.c", "%b.o: a.c",
+        "s/%.x: %.h", "%.x:",
+    };
+    char mk[4096] = "O = .o\n";
+    seed = project;
+    size_t n = strlen(mk);
+    unsigned used = 0;
+    sys("mkdir '%s/s'", sh.cwd);
+    for (unsigned i = 0; i < 24; i++) {
+        char name[16];
+        snprintf(name, sizeof(name), "%s%s%s", i & 1 ? "s/" : "", i & 2 ? "a" : i & 4 ? "b" : "ab", ENDS[i / 8 + (i & 4 ? 1 : 0)]);
+        if (rnd(3))
+            put_old(name, 10 * (int)(1 + rnd(12)));
+    }
+    n += (size_t)snprintf(mk + n, sizeof(mk) - n, "S = a.o %s\nall: $(S) %s ab$(O)\n", rnd(2) ? "s/a.o" : "b.c",
+                          rnd(2) ? "$(S:.o=.x)" : "s/b.x");
+    for (unsigned i = 2 + rnd(4); i; i--) {
+        unsigned k = rnd(10);
+        if (used & 1u << k)
+            continue;
+        used |= 1u << k;
+        n += (size_t)snprintf(mk + n, sizeof(mk) - n, "%s\n\techo rule %u $@ $< $^ >> log\n\ttouch $@\n", RULES[k], k);
+    }
+    if (rnd(2))
+        n += (size_t)snprintf(mk + n, sizeof(mk) - n, "a.o s/ab.o: %s a.h\n", rnd(2) ? "b.h" : "s/b.c");
+    if (!rnd(3))
+        n += (size_t)snprintf(mk + n, sizeof(mk) - n, "other: s/a.c a.x\n");
+    put("Makefile", mk);
+}
+
+TEST(random_patterns) {
+    unsigned compared = 0, made = 0, n = 0;
+    for (unsigned last = projects_to(100); project <= last; project++, n++) {
+        fresh("ours");
+        lay_patterns();
+        bool ok = make("");
+        made += ok && lines;
+        if (strstr(said, "two pattern rules") || strstr(said, "no rules of its own"))
+            continue;
+        compared++;
+        if (!same(lay_patterns, "")) {
+            char mk[4096];
+            slurp("Makefile", mk, sizeof(mk));
+            fprintf(stderr, "random project %u:\n%s", project, mk);
+            CHECK(false);
+            break;
+        }
+    }
+    printf("%u of %u compared, %u made something and succeeded\n", compared, n, made);
+    CHECK(compared > n / 3 && made > n / 20);
 }
 
 // --- what is refused ------------------------------------------------------------------------------
@@ -468,6 +539,13 @@ TEST(refused) {
         {"all:\n\t-ask\n", "Makefile:2: all: asks a question; stopped"},
         {"all:\n\tmake\n", "a recipe can't run make"},
         {"all:\n\ttrue\001\n", "a control character"},
+        {"all:\n\t# off \\\n\ttouch x\n", "Makefile:2: a comment doesn't go on"},
+        {"all:\n\techo a\\\tb\n", "a tab after"},
+        {"%.o: %.c\n\ttrue\n%.o: %.c\n\ttouch x\n", "Makefile:3: line 1 has a rule for the same pattern"},
+        {"%.o: %.c\n\ttouch x\n%.c: %.y\n\ttrue\nall: d.o\n", "d.o: two pattern rules in a row, through d.c"},
+        {"all: b.x\ndocs: b.none\n%.x: %.none\n\ttrue\n", "no rule makes b.none, which b.x needs"},
+        {"Makefile: a.c\n\ttouch x\nall:\n", "makes the Makefile itself"},
+        {"Make%: Mike%\n\ttouch x\nall:\n", "makes the Makefile itself"},
         {"# nothing\n", "no target in it"},
         // Never half a recipe: the whole of it is looked at first.
         {"all:\n\ttouch x\n\trm x && ls\n", "Makefile:3: & and &&"},
@@ -523,6 +601,32 @@ TEST(limits) {
     CHECK(!make(""));
     CHECK(has("the line has 257 bytes, the shell takes 256"));
     CHECK_EQ(lines, 0);
+    // The most a Makefile can ask for is done a little a pass: none takes the main loop's time.
+    static char big[MK_TEXT_MAX + 1];
+    for (int kind = 0; kind < 3; kind++) {
+        size_t n = (size_t)snprintf(big, sizeof(big), "A = $(B)$(B)$(B)$(B)$(B)$(B)$(B)$(B)\nB = $(C)$(C)$(C)$(C)$(C)$(C)"
+                                    "$(C)$(C)\nC = $(D)$(D)$(D)$(D)$(D)$(D)$(D)$(D)\nD =\nall: a.c\n");
+        while (n + 40 < sizeof(big))
+            n += (size_t)snprintf(big + n, sizeof(big) - n, kind == 0 ? "X := $A\n" : kind == 1 ? "\t$A\n" : "v%zu = 1\n", n);
+        put("Makefile", big);
+        put_old("a.c", 50);
+        start("");
+        double most = 0;
+        int steps = 0;
+        while (job) {
+            struct timespec a, b;
+            clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &a);
+            step(false);
+            clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &b);
+            double ms = (double)(b.tv_sec - a.tv_sec) * 1e3 + (double)(b.tv_nsec - a.tv_nsec) / 1e6;
+            most = ms > most ? ms : most;
+            steps++;
+        }
+        CHECK(!failed);
+        CHECK(steps > 100);
+        printf("kind %d: %d passes, the longest %.2f ms\n", kind, steps, most);
+        CHECK(most < 50);                       // under ASan, on a PC that is busy
+    }
 }
 
 // --- SOS's own ------------------------------------------------------------------------------------
@@ -542,10 +646,23 @@ TEST(words) {
     CHECK(make("-nB prog"));
     CHECK(!strcmp(said, "cp a.c prog\n"));
     CHECK_EQ(lines, 0);
+    CHECK(!make("-f Makefile -f Makefile"));
+    CHECK(has("usage: make"));
     CHECK(!make("-j 4"));
     CHECK(has("usage: make"));
     CHECK(!make("-f other"));
     CHECK(has("other: no such file"));
+    char *argv[] = {strdup("make"), strdup("V=  led"), strdup("-n"), NULL};
+    put("other", "all:\n\techo '$(V)'\n");
+    put("GNUmakefile", "all:\n\techo '$(V)'\n");
+    said[0] = '\0';
+    make_command(&sh, 3, argv, &fs);            // blanks before a value aren't its own
+    while (step(false))
+        ;
+    CHECK(has("echo 'led'\n"));
+    for (int i = 0; i < 3; i++)
+        free(argv[i]);
+    sys("rm '%s/GNUmakefile'", sh.cwd);
     CHECK(!make("SHELL=x"));
     CHECK(has("make: SHELL means"));
     // A name as `make` is given it, and a Makefile by its other name.
@@ -585,6 +702,17 @@ TEST(half_written) {
     CHECK(there("kept") && !strstr(said, "removed"));
     CHECK(!make("name"));                       // no file is meant
     CHECK(there("name"));
+    // Untouched, though dated in the future or in this very second.
+    put_old("kept", -5000);
+    CHECK(!make("-B kept"));
+    CHECK(there("kept") && !strstr(said, "removed"));
+    put("Makefile", "all: kept\nkept: other\n\tfalse\nother:\n\ttouch other\n\techo by the way > kept\n");
+    sys("rm '%s/kept'", sh.cwd);
+    CHECK(!make(""));
+    CHECK(there("kept") && !strstr(said, "removed"));   // the other recipe's
+    put("kept", "x");
+    CHECK(!make("-B kept"));
+    put("Makefile", "prog: a.c\n\techo half > prog\n\tfalse\n");
     busy = true;                                // somebody has it open, and keeps it
     CHECK(!make(""));
     CHECK(there("prog") && has("prog may be half-written and is still there: the file is open"));
@@ -646,6 +774,30 @@ TEST(ctrl_c) {
     CHECK(!noted[0]);
 }
 
+TEST(another_card) {
+    fresh("ours");
+    put_old("a.c", 50);
+    put("Makefile", "prog: a.c\n\twait 100 echo half > prog\n\ttouch no\n");
+    start("");
+    for (int i = 0; i < 20; i++)
+        step(false);
+    the_card = 2;                               // stopped, and then the card is changed: not our file
+    step(true);
+    the_card = 3;
+    noted[0] = '\0';
+    make_poll();
+    CHECK(there("prog"));
+    CHECK(!strcmp(noted, "prog the card was changed"));
+    start("-B");
+    for (int i = 0; i < 20; i++)
+        step(false);
+    the_card = 4;
+    while (step(false))
+        ;
+    CHECK(failed && has("the card was changed"));
+    CHECK(!there("no") && there("prog"));
+}
+
 TEST(directories) {
     fresh("ours");
     sys("mkdir '%s/sub'", sh.cwd);
@@ -680,12 +832,14 @@ int main(int argc, char **argv) {
         return 2;
     RUN(projects);
     RUN(random_projects);
+    RUN(random_patterns);
     RUN(refused);
     RUN(limits);
     RUN(words);
     RUN(clock_not_set);
     RUN(half_written);
     RUN(ctrl_c);
+    RUN(another_card);
     RUN(directories);
     RUN(waits_for_room);
     CHECK_EQ(heap_tag_used(HEAP_SHELL), 0);

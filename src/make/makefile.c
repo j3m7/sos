@@ -13,7 +13,8 @@
 
 #define CHUNK 4096u
 #define BUCKETS 128u
-#define WORK_MAX 20000u                 // variables looked up for one line: `A=$(B)$(B)`, `B=$(C)$(C)`...
+#define WORK_MAX 4000u                  // mk_work() for one line: `A=$(B)$(B)`, `B=$(C)$(C)`... grows without end
+#define READ_LINES 32                   // lines read in one pass
 
 typedef struct chunk {
     struct chunk *next;
@@ -31,13 +32,16 @@ typedef struct var {
 struct mk {
     chunk_t *chunks;
     size_t kept;
-    var_t *vars;
+    var_t *vars[BUCKETS];
     mk_file_t *hash[BUCKETS];
     mk_file_t *first;
     mk_pattern_t *patterns, *patterns_last;
     char *out;                          // what is being expanded
     size_t out_len, out_cap;
-    unsigned work;
+    unsigned work, line_work;           // mk_work(), and where this line's began
+    unsigned mark;
+    char *in, *stop;                    // the text still to be read
+    unsigned next_line;
     const mk_file_t *of;                // `$@`'s file, or NULL outside a recipe
     unsigned line;                      // where we are
     char why[MK_WHY_MAX];
@@ -63,6 +67,13 @@ const char *mk_why(const mk_t *mk) {
 
 unsigned mk_why_line(const mk_t *mk) {
     return mk->line;
+}
+
+static unsigned bucket(const char *s, size_t n) {
+    uint32_t h = 2166136261u;
+    for (; n; s++, n--)
+        h = (h ^ (unsigned char)*s) * 16777619u;
+    return h % BUCKETS;
 }
 
 // --- memory -------------------------------------------------------------------------------------
@@ -103,7 +114,7 @@ mk_t *mk_new(void) {
         return NULL;
     }
     *cc = (var_t){.name = "CC", .value = "cc", .now = true};
-    mk->vars = cc;
+    mk->vars[bucket("CC", 2)] = cc;
     return mk;
 }
 
@@ -130,6 +141,15 @@ static bool blank(char c) {
     return c == ' ' || c == '\t';
 }
 
+static bool work(mk_t *mk, size_t n) {
+    mk->work += (unsigned)n;
+    return mk->work - mk->line_work <= WORK_MAX || fail(mk, "too many variables in variables");
+}
+
+unsigned mk_work(const mk_t *mk) {
+    return mk->work;
+}
+
 static bool put(mk_t *mk, const char *s, size_t n) {
     if (mk->out_len + n > MK_EXPAND_MAX)
         return fail(mk, "expands to more than %u KB", MK_EXPAND_MAX / 1024);
@@ -150,11 +170,11 @@ static bool put(mk_t *mk, const char *s, size_t n) {
         memcpy(mk->out + mk->out_len, s, n);
     mk->out_len += n;
     mk->out[mk->out_len] = '\0';
-    return true;
+    return work(mk, n / 32);
 }
 
 static var_t *var_find(const mk_t *mk, const char *name, size_t n) {
-    for (var_t *v = mk->vars; v; v = v->next)
+    for (var_t *v = mk->vars[bucket(name, n)]; v; v = v->next)
         if (strlen(v->name) == n && !memcmp(v->name, name, n))
             return v;
     return NULL;
@@ -169,14 +189,15 @@ static bool automatic(mk_t *mk, char c) {
     if (c == '@')
         return put(mk, mk->of->name, strlen(mk->of->name));
     const mk_dep_t *first = mk->of->deps;
+    mk->mark++;
     for (const mk_dep_t *d = first; d; d = d->next) {
         if (c == '<')
             return put(mk, d->file->name, strlen(d->file->name));
-        bool before = false;
-        for (const mk_dep_t *e = first; e != d && !before; e = e->next)
-            before = e->file == d->file;
-        if (before)
+        if (d->file->mark == mk->mark)
             continue;
+        d->file->mark = mk->mark;
+        if (!work(mk, 1))
+            return false;
         if ((d != first && !put(mk, " ", 1)) || !put(mk, d->file->name, strlen(d->file->name)))
             return false;
     }
@@ -234,7 +255,9 @@ static bool reference(mk_t *mk, const char *s, size_t n, unsigned depth) {
         return fail(mk, "%.*s isn't set", name > 40 ? 40 : (int)name, s);
     if (v->busy)
         return fail(mk, "%.40s refers to itself", v->name);
-    if (depth >= MK_DEPTH_MAX || ++mk->work > WORK_MAX)
+    if (!work(mk, 1))
+        return false;
+    if (depth >= MK_DEPTH_MAX)
         return fail(mk, "%.40s: too many variables in variables", v->name);
     size_t start = mk->out_len;
     v->busy = true;
@@ -279,7 +302,7 @@ static bool expand(mk_t *mk, const char *s, size_t n, unsigned depth) {
 
 static char *expanded(mk_t *mk, const char *s, size_t n) {
     mk->out_len = 0;
-    mk->work = 0;
+    mk->line_work = mk->work;
     return put(mk, "", 0) && expand(mk, s, n, 0) ? mk->out : NULL;
 }
 
@@ -326,8 +349,9 @@ static bool assign(mk_t *mk, const char *name, size_t n, const char *value, bool
         v = keep(mk, sizeof(*v));
         if (!v || !(v->name = keep_text(mk, name, n)))
             return false;
-        v->next = mk->vars;
-        mk->vars = v;
+        unsigned b = bucket(name, n);
+        v->next = mk->vars[b];
+        mk->vars[b] = v;
     }
     v->value = kept;
     v->now = now;
@@ -341,9 +365,11 @@ bool mk_set(mk_t *mk, const char *assignment) {
     if (!eq)
         return fail(mk, "no =");
     size_t n = (size_t)(eq - assignment);
-    if (n && assignment[n - 1] == ':')
-        return assign(mk, assignment, n - 1, eq + 1, true, true);
-    return assign(mk, assignment, n, eq + 1, false, true);
+    bool now = n && assignment[n - 1] == ':';
+    const char *value = eq + 1;
+    while (blank(*value))
+        value++;
+    return assign(mk, assignment, n - (now ? 1 : 0), value, now, true);
 }
 
 // --- files -------------------------------------------------------------------------------------
@@ -360,16 +386,9 @@ static const char *plain_name(const char *name) {
     return name;
 }
 
-static unsigned bucket(const char *s) {
-    uint32_t h = 2166136261u;
-    for (; *s; s++)
-        h = (h ^ (unsigned char)*s) * 16777619u;
-    return h % BUCKETS;
-}
-
 mk_file_t *mk_find(const mk_t *mk, const char *name) {
     name = plain_name(name);
-    for (mk_file_t *f = mk->hash[bucket(name)]; f; f = f->hash_next)
+    for (mk_file_t *f = mk->hash[bucket(name, strlen(name))]; f; f = f->hash_next)
         if (!strcmp(f->name, name))
             return f;
     return NULL;
@@ -383,7 +402,7 @@ mk_file_t *mk_file(mk_t *mk, const char *name) {
     f = keep(mk, sizeof(*f));
     if (!f || !(f->name = keep_text(mk, name, strlen(name))))
         return NULL;
-    unsigned b = bucket(name);
+    unsigned b = bucket(name, strlen(name));
     f->hash_next = mk->hash[b];
     mk->hash[b] = f;
     return f;
@@ -403,18 +422,21 @@ static const char *matched_part(const mk_pattern_t *p, const char *name) {
     return slash ? slash + 1 : name;
 }
 
-static size_t stem_of(const mk_pattern_t *p, const char *part) {
+// What the % stands for in `part`, in *stem: false if `p` doesn't fit.
+static bool stem_of(const mk_pattern_t *p, const char *part, size_t *stem) {
     const char *pc = strchr(p->target, '%');
     size_t before = (size_t)(pc - p->target), after = strlen(pc + 1), n = strlen(part);
-    if (n <= before + after || memcmp(part, p->target, before) || memcmp(part + n - after, pc + 1, after))
-        return 0;
-    return n - before - after;
+    if (n < before + after || memcmp(part, p->target, before) || memcmp(part + n - after, pc + 1, after))
+        return false;
+    *stem = n - before - after;
+    return true;
 }
 
 size_t mk_stem(const mk_pattern_t *p, const char *name) {
     const char *part = matched_part(p, name);
-    size_t n = stem_of(p, part);
-    return n ? n + (size_t)(part - name) : 0;
+    size_t n;
+    // Nothing for the % is a fit only with a directory before it, as GNU make has it.
+    return stem_of(p, part, &n) ? n + (size_t)(part - name) : 0;
 }
 
 bool mk_dep_name(const mk_pattern_t *p, const mk_name_t *dep, const char *name, char *out, size_t size) {
@@ -425,8 +447,11 @@ bool mk_dep_name(const mk_pattern_t *p, const mk_name_t *dep, const char *name, 
     } else {
         const char *part = matched_part(p, name);
         const char *stem = part + (strchr(p->target, '%') - p->target);
+        size_t stem_n = 0;
+        if (!stem_of(p, part, &stem_n))
+            return false;
         n = snprintf(out, size, "%.*s%.*s%.*s%s", (int)(part - name), name, (int)(pc - dep->text), dep->text,
-                     (int)stem_of(p, part), stem, pc + 1);
+                     (int)stem_n, stem, pc + 1);
     }
     return n >= 0 && (size_t)n < size;
 }
@@ -497,6 +522,13 @@ static bool record_pattern(mk_t *mk) {
         return fail(mk, "a pattern rule has one target here");
     if (!mk->recipe_seen)
         return fail(mk, "a pattern rule without a recipe");
+    for (const mk_pattern_t *q = mk->patterns; q; q = q->next) {
+        const mk_name_t *a = q->deps, *b = mk->deps;
+        while (a && b && !strcmp(a->text, b->text))
+            a = a->next, b = b->next;
+        if (!a && !b && !strcmp(q->target, mk->targets->text))
+            return fail(mk, "line %u has a rule for the same pattern", q->line);
+    }
     mk_pattern_t *p = keep(mk, sizeof(*p));
     if (!p)
         return false;
@@ -517,9 +549,12 @@ static bool record_target(mk_t *mk, const char *name) {
     if (mk->recipe_seen && f->has_recipe)
         return fail(mk, "%.40s has a recipe already, at line %u", f->name, f->line);
     mk_dep_t *deps = NULL, **end = &deps;
-    for (const mk_name_t *d = mk->deps; d; d = d->next)
+    for (const mk_name_t *d = mk->deps; d; d = d->next) {
+        mk_dep_t **at = end;
         if (!add_dep(mk, &end, d->text))
             return false;
+        (*at)->file->mentioned = true;
+    }
     if (mk->recipe_seen || !f->deps) {          // the recipe's own rule comes first: $< is its first
         *end = f->deps;
         f->deps = deps;
@@ -535,7 +570,7 @@ static bool record_target(mk_t *mk, const char *name) {
     }
     if (mk->recipe_seen || !f->target)
         f->line = mk->rule_line;
-    f->target = true;
+    f->target = f->mentioned = true;
     if (!mk->first)
         mk->first = f;
     return true;
@@ -566,7 +601,7 @@ static bool record(mk_t *mk) {
             mk_file_t *f = mk_file(mk, d->text);
             if (!f)
                 return false;
-            f->phony = f->target = true;
+            f->phony = f->target = f->mentioned = true;
         }
     } else {
         for (const mk_name_t *t = mk->targets; t; t = t->next) {
@@ -694,70 +729,84 @@ static unsigned slashes(const char *start, const char *end) {
     return n;
 }
 
-bool mk_read(mk_t *mk, char *text, size_t len) {
-    unsigned next = 1;
-    mk->line = 1;
-    if (len > MK_TEXT_MAX)
-        return fail(mk, "over %u KB", MK_TEXT_MAX / 1024);
-    // One logical line at a time, moved together at `to`, which never passes what is still to be read.
-    char *in = text, *stop = text + len;
-    while (in < stop) {
-        mk->line = next;
-        char *line = in, *to = in;
-        bool recipe = *in == '\t', more = true;
-        while (more) {
-            char *nl = in < stop ? memchr(in, '\n', (size_t)(stop - in)) : NULL;
-            char *end = nl ? nl : stop;
-            next++;
-            char *cut = end > in && end[-1] == '\r' ? end - 1 : end;
-            for (const char *p = in; p < cut; p++)
-                if (((unsigned char)*p < 0x20 && *p != '\t') || *p == 0x7f)
-                    return fail(mk, "a control character in the line");
-            unsigned n = slashes(in, cut);
-            more = n % 2 && nl && nl + 1 < stop;
-            if (n % 2 && !more)
-                return fail(mk, "a \\ at the end, and no line after it");
-            if (n && !more && !recipe)
-                return fail(mk, "two \\ at a line's end aren't known here");
-            if (!recipe && more && n > 1)
-                return fail(mk, "two \\ at a line's end aren't known here");
-            size_t w = (size_t)(cut - in) - (more ? 1 : 0);
-            memmove(to, in, w);
-            to += w;
-            in = nl ? nl + 1 : stop;
-            if (!more)
-                break;
-            if (recipe) {                       // left for the shell's rules (mk_shell_line())
-                *to++ = '\\';
-                *to++ = '\n';
-                if (in < stop && *in == '\t')
-                    in++;
-            } else {                            // it and the blanks around it are one space
-                while (to > line && blank(to[-1]))
-                    to--;
-                *to++ = ' ';
-                while (in < stop && blank(*in))
-                    in++;
-            }
+bool mk_text(mk_t *mk, char *text, size_t len) {
+    mk->line = mk->next_line = 1;
+    mk->in = text;
+    mk->stop = text + len;
+    return len <= MK_TEXT_MAX || fail(mk, "over %u KB", MK_TEXT_MAX / 1024);
+}
+
+// One logical line, moved together at `to`, which never passes what is still to be read.
+static bool read_line(mk_t *mk) {
+    char *in = mk->in, *const stop = mk->stop;
+    unsigned next = mk->next_line;
+    mk->line = next;
+    char *line = in, *to = in;
+    bool recipe = *in == '\t', more = true;
+    while (more) {
+        char *nl = in < stop ? memchr(in, '\n', (size_t)(stop - in)) : NULL;
+        char *end = nl ? nl : stop;
+        next++;
+        char *cut = end > in && end[-1] == '\r' ? end - 1 : end;
+        for (const char *p = in; p < cut; p++)
+            if (((unsigned char)*p < 0x20 && *p != '\t') || *p == 0x7f)
+                return fail(mk, "a control character in the line");
+        unsigned n = slashes(in, cut);
+        more = n % 2 && nl && nl + 1 < stop;
+        if (n % 2 && !more)
+            return fail(mk, "a \\ at the end, and no line after it");
+        if (n && !more && !recipe)
+            return fail(mk, "two \\ at a line's end aren't known here");
+        if (!recipe && more && n > 1)
+            return fail(mk, "two \\ at a line's end aren't known here");
+        size_t w = (size_t)(cut - in) - (more ? 1 : 0);
+        memmove(to, in, w);
+        to += w;
+        in = nl ? nl + 1 : stop;
+        if (!more)
+            break;
+        if (recipe) {                       // left for the shell's rules (mk_shell_line())
+            *to++ = '\\';
+            *to++ = '\n';
+            if (in < stop && *in == '\t')
+                in++;
+        } else {                            // it and the blanks around it are one space
+            while (to > line && blank(to[-1]))
+                to--;
+            *to++ = ' ';
+            while (in < stop && blank(*in))
+                in++;
         }
-        // `to` is before `in`, or at the text's end, where the caller has a byte more.
-        *to = '\0';
-        if (recipe && mk->rule) {
-            if (!read_recipe(mk, line + 1))
-                return false;
-            continue;
+    }
+    // `to` is before `in`, or at the text's end, where the caller has a byte more.
+    *to = '\0';
+    mk->in = in;
+    mk->next_line = next;
+    if (recipe && mk->rule) {
+        return read_recipe(mk, line + 1);
+    }
+    char *hash = strchr(line, '#');
+    if (hash && hash > line && hash[-1] == '\\')
+        return fail(mk, "\\# isn't known here");
+    if (hash)
+        *hash = '\0';
+    if (recipe && line[strspn(line, " \t")])
+        return fail(mk, "a recipe's line (it starts with a tab) without a rule before it");
+    return read_statement(mk, line);
+}
+
+bool mk_read(mk_t *mk, bool *done) {
+    *done = false;
+    unsigned from = mk->work;
+    for (int i = 0; i < READ_LINES && mk->work - from < MK_WORK_STEP; i++) {
+        if (mk->in == mk->stop) {
+            *done = true;
+            return record(mk);
         }
-        char *hash = strchr(line, '#');
-        if (hash && hash > line && hash[-1] == '\\')
-            return fail(mk, "\\# isn't known here");
-        if (hash)
-            *hash = '\0';
-        if (recipe && line[strspn(line, " \t")])
-            return fail(mk, "a recipe's line (it starts with a tab) without a rule before it");
-        if (!read_statement(mk, line))
+        if (!read_line(mk))
             return false;
     }
-    return record(mk);
+    return true;
 }
 
 // --- the shell's line ----------------------------------------------------------------------------
@@ -819,6 +868,8 @@ const char *mk_shell_line(char *text) {
             if (c == '\\') {
                 if (!p[1])
                     return "a \\ at the end";
+                if (p[1] == '\t')
+                    return "a tab after a \\";
                 *to++ = *p++;
             }
         }

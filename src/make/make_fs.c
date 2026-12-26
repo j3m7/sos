@@ -88,8 +88,12 @@ static void card_note(const char *path, const char *why) {
         log_msg(SOS_LOG_USER | SOS_LOG_INFO, "make: removed %s: its recipe was stopped", path);
 }
 
+static uint32_t card_id(void) {
+    return files_card();
+}
+
 static const make_fs_t card = {
-    .mount = card_mount, .who = card_who, .resolve = path_resolve, .look = card_look, .load = card_load,
+    .card = card_id, .mount = card_mount, .who = card_who, .resolve = path_resolve, .look = card_look, .load = card_load,
     .remove = card_remove, .now = card_now, .stopping = native_stopping, .us = shell_now_us, .note = card_note,
 };
 

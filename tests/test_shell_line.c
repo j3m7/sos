@@ -1004,7 +1004,10 @@ static bool mk_stopping(void) {
 static void mk_note(const char *path, const char *why) {
     (void)path, (void)why;
 }
-static const make_fs_t mk_fs = {mk_mount, mk_who, mk_resolve, mk_look, mk_load, mk_remove, mk_now, mk_stopping,
+static uint32_t mk_card(void) {
+    return 1;
+}
+static const make_fs_t mk_fs = {mk_card, mk_mount, mk_who, mk_resolve, mk_look, mk_load, mk_remove, mk_now, mk_stopping,
                                 shell_now_us, mk_note};
 
 static int fake_held = -1;             // heldq: shell_output_held() when it ran

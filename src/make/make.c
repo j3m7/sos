@@ -19,7 +19,7 @@
 #define CLEAN_AGAIN_US 50000u
 #define FUTURE_S 2
 
-enum { ST_NEW, ST_OPEN, ST_DONE };      // mk_file_t.state
+enum { ST_NEW, ST_SEARCH, ST_OPEN, ST_DONE };      // mk_file_t.state
 
 // A target that may be half-written: what it was before its recipe.
 typedef struct clean {
@@ -27,12 +27,12 @@ typedef struct clean {
     const make_fs_t *fs;
     const void *who;
     make_stat_t was;
-    int64_t began;                      // the second its recipe began in
+    uint32_t card;
     uint64_t until_us, next_us;
     char path[SCRIPT_PATH_MAX];
 } clean_t;
 
-typedef enum { AT_WAIT, AT_WALK, AT_RECIPE, AT_CLEAN } at_t;
+typedef enum { AT_READ, AT_WAIT, AT_WALK, AT_CHECK, AT_RECIPE, AT_CLEAN } at_t;
 
 typedef struct make {
     struct make *live_next;
@@ -40,7 +40,10 @@ typedef struct make {
     shell_sub_t sub;
     const make_fs_t *fs;
     const void *who;
+    uint32_t card;                      // the card it began on
     mk_t *mk;
+    char *text;                         // the Makefile while it is read
+    mk_file_t *self;                    // ... and as a file
     clean_t *clean;
     at_t at;
     bool dry, all;                      // -n, -B
@@ -51,6 +54,13 @@ typedef struct make {
     int64_t now;                        // ... at the start, or when it was last asked
     int64_t began;                      // the second the recipe began in; INT64_MAX: no clock
     mk_file_t *cur;                     // the file being walked, or made
+    // The search for cur's pattern rule: the pattern and its file to look at next, and the best so far: of those
+    // whose files are there or have rules, and of those that miss only files the Makefile names elsewhere.
+    const mk_pattern_t *pat, *best, *maybe;
+    const mk_name_t *pat_dep;
+    size_t best_stem, maybe_stem;
+    bool pat_misses;
+    const char *chain;                  // a file that would take a second pattern
     const mk_line_t *next;              // its recipe's next line
     unsigned line;                      // the running one's
     mk_file_t *goals[SHELL_WORDS_MAX];
@@ -84,6 +94,10 @@ static bool clean_step(clean_t *c, const char **said) {
     if (now < c->next_us)
         return false;
     c->next_us = now + CLEAN_AGAIN_US;
+    if (c->fs->card() != c->card) {     // its path means another file now, or none
+        *said = "the card was changed";
+        return true;
+    }
     bool late = now >= c->until_us;
     if (c->fs->stopping() && !late)
         return false;
@@ -93,8 +107,11 @@ static bool clean_step(clean_t *c, const char **said) {
         *said = why;
         return true;
     }
-    if (!st.exists || !st.is_file || (c->was.exists && st.ino == c->was.ino && st.gen == c->was.gen &&
-                                      st.size == c->was.size && st.mtime == c->was.mtime && st.mtime < c->began))
+    if (!st.exists || !st.is_file)
+        return true;
+    // Untouched, however it is dated.
+    if (c->was.exists && st.ino == c->was.ino && st.gen == c->was.gen && st.size == c->was.size &&
+        st.mtime == c->was.mtime)
         return true;
     switch (c->fs->remove(c->who, c->path, &why)) {
     case MAKE_GONE:
@@ -137,6 +154,7 @@ static bool end(shell_t *sh, make_t *j, bool failed) {
             break;
         }
     mk_free(j->mk);
+    heap_release(HEAP_SHELL, j->text);
     heap_release(HEAP_SHELL, j->clean);
     heap_release(HEAP_SHELL, j);
     return false;
@@ -153,7 +171,9 @@ static bool bad_makefile(shell_t *sh, make_t *j) {
 // --- the walk ----------------------------------------------------------------------------------
 
 static bool look_at(make_t *j, const char *name, make_stat_t *st, const char **why) {
-    if (!j->fs->resolve(j->cwd, name, j->path, sizeof(j->path)))
+    if (j->fs->card() != j->card)
+        *why = "the card was changed";
+    else if (!j->fs->resolve(j->cwd, name, j->path, sizeof(j->path)))
         *why = "path too long";
     else
         *why = j->fs->look(j->who, j->path, st);
@@ -190,41 +210,54 @@ static bool look(shell_t *sh, make_t *j, mk_file_t *f) {
     return true;
 }
 
-// Finds the pattern rule for `f`, which has no recipe: the one with the shortest stem, of those the
-// first, whose files are all there or have rules. False after an error.
-static bool find_pattern(shell_t *sh, make_t *j, mk_file_t *f) {
-    const mk_pattern_t *best = NULL;
-    size_t best_stem = 0;
+static void search_begin(make_t *j) {
+    j->pat = mk_patterns(j->mk);
+    j->pat_dep = j->pat ? j->pat->deps : NULL;
+    j->best = j->maybe = NULL;
+    j->pat_misses = false;
+    j->chain = NULL;
+}
+
+// Looks for the pattern rule that makes `f`, which has no recipe, one file on: the rule with the shortest
+// stem, of those the first. *done at the end of the search. False after an error.
+static bool search_step(shell_t *sh, make_t *j, mk_file_t *f, bool *done) {
+    const mk_pattern_t *p = j->pat;
     char name[MK_NAME_MAX + 1];
-    for (const mk_pattern_t *p = mk_patterns(j->mk); p; p = p->next) {
-        size_t stem = mk_stem(p, f->name);
-        if (!stem || (best && stem >= best_stem))
-            continue;
-        bool all = true;
-        for (const mk_name_t *d = p->deps; d && all; d = d->next) {
-            all = mk_dep_name(p, d, f->name, name, sizeof(name));
-            if (!all)
-                break;
-            mk_file_t *known = mk_file(j->mk, name);
-            if (!known) {
-                bad_makefile(sh, j);
-                return false;
+    *done = !p;
+    if (!p)
+        return true;
+    size_t stem = mk_stem(p, f->name);
+    bool fits = stem != 0;
+    if (fits && j->pat_dep) {
+        fits = mk_dep_name(p, j->pat_dep, f->name, name, sizeof(name));
+        if (fits) {
+            mk_file_t *d = mk_file(j->mk, name);
+            if (!d)
+                return bad_makefile(sh, j);
+            if (!d->target && !d->looked && !look(sh, j, d))
+                return end(sh, j, true);
+            if (!d->target && !d->exists) {
+                for (const mk_pattern_t *q = mk_patterns(j->mk); q && !j->chain; q = q->next)
+                    if (q != p && mk_stem(q, d->name))
+                        j->chain = d->name;
+                fits = d->mentioned;
+                j->pat_misses = true;
             }
-            if (!known->target && !known->looked && !look(sh, j, known)) {
-                end(sh, j, true);
-                return false;
-            }
-            all = known->target || known->exists;
-        }
-        if (all) {
-            best = p;
-            best_stem = stem;
+            j->pat_dep = j->pat_dep->next;
+            if (fits && j->pat_dep)
+                return true;
         }
     }
-    if (best && !mk_apply(j->mk, best, f)) {
-        bad_makefile(sh, j);
-        return false;
+    if (fits && !j->pat_misses && (!j->best || stem < j->best_stem)) {
+        j->best = p;
+        j->best_stem = stem;
+    } else if (fits && j->pat_misses && (!j->maybe || stem < j->maybe_stem)) {
+        j->maybe = p;
+        j->maybe_stem = stem;
     }
+    j->pat = p->next;
+    j->pat_dep = j->pat ? j->pat->deps : NULL;
+    j->pat_misses = false;
     return true;
 }
 
@@ -244,25 +277,40 @@ static bool wants_built_in(const mk_file_t *f) {
 }
 
 static bool open_file(shell_t *sh, make_t *j, mk_file_t *f) {
-    f->state = ST_OPEN;
     if (!f->looked && !look(sh, j, f))
         return end(sh, j, true);
+    f->state = ST_OPEN;
+    f->at = f->deps;
     if (!f->has_recipe && !f->phony) {
-        if (!find_pattern(sh, j, f))
-            return false;
-        if (!f->has_recipe && !f->target && !f->exists) {
-            if (f->parent)
-                shell_eprintf(sh, "make: no rule makes %s, which %s needs\n", f->name, f->parent->name);
-            else
-                shell_eprintf(sh, "make: no rule makes %s\n", f->name);
-            return end(sh, j, true);
-        }
-        if (!f->has_recipe && f->target && wants_built_in(f)) {
-            shell_eprintf(sh, "make: %s:%u: %s has no recipe, and this make has no rules of its own\n",
-                          j->file, f->line, f->name);
-            return end(sh, j, true);
-        }
+        f->state = ST_SEARCH;
+        search_begin(j);
     }
+    return true;
+}
+
+// The search is over: `f` gets its rule, or does without.
+static bool search_end(shell_t *sh, make_t *j, mk_file_t *f) {
+    if (!j->best && j->chain) {
+        shell_eprintf(sh, "make: %s: two pattern rules in a row, through %s, aren't known here: write a rule "
+                      "for %s\n", f->name, j->chain, j->chain);
+        return end(sh, j, true);
+    }
+    const mk_pattern_t *p = j->best ? j->best : j->maybe;
+    if (p && !mk_apply(j->mk, p, f))
+        return bad_makefile(sh, j);
+    if (!p && !f->target && !f->exists) {
+        if (f->parent)
+            shell_eprintf(sh, "make: no rule makes %s, which %s needs\n", f->name, f->parent->name);
+        else
+            shell_eprintf(sh, "make: no rule makes %s\n", f->name);
+        return end(sh, j, true);
+    }
+    if (!p && f->target && wants_built_in(f)) {
+        shell_eprintf(sh, "make: %s:%u: %s has no recipe, and this make has no rules of its own\n",
+                      j->file, f->line, f->name);
+        return end(sh, j, true);
+    }
+    f->state = ST_OPEN;
     f->at = f->deps;
     return true;
 }
@@ -296,13 +344,14 @@ static bool done_with(shell_t *sh, make_t *j, mk_file_t *f) {
     return true;
 }
 
-// The recipe's line at `l`, ready for the shell in *cmd, or "" if there is nothing in it.
+// The recipe's line at `l`, ready for the shell in *cmd, or "" if there is nothing in it. False after saying
+// why not.
 static bool ready_line(shell_t *sh, make_t *j, const mk_line_t *l, const char **cmd, bool *hush,
                        bool *may_fail) {
     *hush = *may_fail = false;
     char *s = mk_expand_line(j->mk, j->cur, l);
     if (!s) {
-        bad_makefile(sh, j);
+        shell_eprintf(sh, "make: %s:%u: %s\n", j->file, l->line, mk_why(j->mk));
         return false;
     }
     for (;; s++) {
@@ -319,6 +368,8 @@ static bool ready_line(shell_t *sh, make_t *j, const mk_line_t *l, const char **
         why = "+ before a line isn't known here";
     else if (!comment)
         why = mk_shell_line(s);
+    else if (strstr(s, "\\\n"))        // /bin/sh runs the next line
+        why = "a comment doesn't go on in the next line: write # there too";
     size_t n = strlen(s);
     while (n && s[n - 1] == ' ' && (n < 2 || s[n - 2] != '\\'))
         s[--n] = '\0';
@@ -329,32 +380,46 @@ static bool ready_line(shell_t *sh, make_t *j, const mk_line_t *l, const char **
     }
     if (why) {
         shell_eprintf(sh, "make: %s:%u: %s\n", j->file, l->line, why);
-        end(sh, j, true);
         return false;
     }
     *cmd = comment ? "" : s;
     return true;
 }
 
-static bool start_recipe(shell_t *sh, make_t *j, mk_file_t *f) {
-    const char *cmd;
-    bool hush, may_fail;
-    for (const mk_line_t *l = f->recipe; l; l = l->next)
-        if (!ready_line(sh, j, l, &cmd, &hush, &may_fail))
-            return false;
+static bool recipe_begin(shell_t *sh, make_t *j) {
+    mk_file_t *f = j->cur;
+    if (!j->dry && !look(sh, j, f))     // another recipe may have written it since
+        return end(sh, j, true);
     j->next = f->recipe;
     j->line = f->recipe->line;
     j->at = AT_RECIPE;
     if (!j->fs->now(&j->began))
         j->began = INT64_MAX;
     if (!j->dry && !f->phony) {
-        *j->clean = (clean_t){.fs = j->fs, .who = j->who, .began = j->began,
+        *j->clean = (clean_t){.fs = j->fs, .who = j->who, .card = j->card,
                               .was = {f->exists, f->is_file, f->ino, f->gen, f->size, f->mtime}};
         if (!j->fs->resolve(j->cwd, f->name, j->clean->path, sizeof(j->clean->path))) {
             shell_eprintf(sh, "make: %s: path too long\n", f->name);
             return end(sh, j, true);
         }
     }
+    shell_job_ready(sh);
+    return true;
+}
+
+// The whole recipe is looked at before its first line runs, some lines a pass.
+static bool check_step(shell_t *sh, make_t *j) {
+    const char *cmd;
+    bool hush, may_fail;
+    unsigned from = mk_work(j->mk);
+    for (int i = 0; i < LOOKS && mk_work(j->mk) - from < MK_WORK_STEP; i++) {
+        if (!j->next)
+            return recipe_begin(sh, j);
+        if (!ready_line(sh, j, j->next, &cmd, &hush, &may_fail))
+            return end(sh, j, true);
+        j->next = j->next->next;
+    }
+    shell_job_ready(sh);
     return true;
 }
 
@@ -378,11 +443,17 @@ static bool walk(shell_t *sh, make_t *j) {
                 return false;
             continue;
         }
+        if (f->state == ST_SEARCH) {
+            bool done;
+            if (!search_step(sh, j, f, &done) || (done && !search_end(sh, j, f)))
+                return false;
+            continue;
+        }
         while (f->at && f->at->file->state == ST_DONE)
             f->at = f->at->next;
         if (f->at) {
             mk_file_t *d = f->at->file;
-            if (d->state == ST_OPEN) {
+            if (d->state != ST_NEW) {
                 shell_eprintf(sh, "make: %s needs %s, which needs it\n", f->name, d->name);
                 return end(sh, j, true);
             }
@@ -395,8 +466,8 @@ static bool walk(shell_t *sh, make_t *j) {
                 return false;
             continue;
         }
-        if (!start_recipe(sh, j, f))
-            return false;
+        j->next = f->recipe;
+        j->at = AT_CHECK;
         break;
     }
     shell_job_ready(sh);
@@ -414,7 +485,7 @@ static void cwd_swap(shell_t *sh, make_t *j) {
 
 static bool recipe_failed(shell_t *sh, make_t *j, const char *what) {
     shell_eprintf(sh, "make: %s:%u: %s: %s; stopped\n", j->file, j->line, j->cur->name, what);
-    if (j->cur->phony)
+    if (j->cur->phony || j->dry)
         return end(sh, j, true);
     j->clean->until_us = j->fs->us() + CLEAN_WAIT_US;
     j->at = AT_CLEAN;
@@ -460,7 +531,8 @@ static bool recipe_step(shell_t *sh, make_t *j) {
             mk_file_t was = *f;
             if (!look(sh, j, f))
                 return end(sh, j, true);
-            f->changed = !was.exists || f->mtime != was.mtime || f->mtime >= j->began || f->ino != was.ino || f->size != was.size;
+            f->changed = !was.exists || f->mtime != was.mtime || f->mtime >= j->began || f->ino != was.ino ||
+                         f->size != was.size;
         }
         shell_job_ready(sh);
         return done_with(sh, j, f);
@@ -470,10 +542,12 @@ static bool recipe_step(shell_t *sh, make_t *j) {
     const mk_line_t *l = j->next;
     const char *cmd;
     bool hush;
-    if (!ready_line(sh, j, l, &cmd, &hush, &j->may_fail))
-        return false;
-    j->next = l->next;
     j->line = l->line;
+    if (j->fs->card() != j->card)
+        return recipe_failed(sh, j, "the card was changed");
+    if (!ready_line(sh, j, l, &cmd, &hush, &j->may_fail))      // out of memory: it was looked at before
+        return recipe_failed(sh, j, "failed");
+    j->next = l->next;
     if (!*cmd) {
         shell_job_ready(sh);
         return true;
@@ -496,6 +570,30 @@ static bool recipe_step(shell_t *sh, make_t *j) {
     return line_result(sh, j, r);
 }
 
+static bool read_step(shell_t *sh, make_t *j) {
+    bool done;
+    if (!mk_read(j->mk, &done))
+        return bad_makefile(sh, j);
+    shell_job_ready(sh);
+    if (!done)
+        return true;
+    heap_release(HEAP_SHELL, j->text);
+    j->text = NULL;
+    // GNU make would make it first, and start again.
+    bool made = j->self->target;
+    for (const mk_pattern_t *p = mk_patterns(j->mk); p && !made; p = p->next)
+        made = mk_stem(p, j->self->name) != 0;
+    if (made)
+        shell_eprintf(sh, "make: %s: a rule that makes the Makefile itself isn't known here\n", j->file);
+    else if (!j->ngoals && !(j->goals[j->ngoals++] = mk_first(j->mk)))
+        shell_eprintf(sh, "make: %s: no target in it\n", j->file);
+    else {
+        j->at = AT_WAIT;
+        return true;
+    }
+    return end(sh, j, true);
+}
+
 static bool make_step(shell_t *sh, void *arg, bool cancel) {
     make_t *j = arg;
     if (cancel) {
@@ -504,7 +602,7 @@ static bool make_step(shell_t *sh, void *arg, bool cancel) {
             shell_sub_step(sh, &j->sub, true);
             cwd_swap(sh, j);
         }
-        if (j->at == AT_WAIT || j->at == AT_WALK)
+        if (j->at < AT_RECIPE)
             shell_eprintf(sh, "make: stopped (%s)\n", shell_stop_reason(sh));
         else
             shell_eprintf(sh, "make: %s:%u: %s: stopped (%s)\n", j->file, j->line, j->cur->name,
@@ -520,6 +618,10 @@ static bool make_step(shell_t *sh, void *arg, bool cancel) {
         return end(sh, j, true);
     }
     switch (j->at) {
+    case AT_READ:
+        return read_step(sh, j);
+    case AT_CHECK:
+        return check_step(sh, j);
     case AT_WAIT:                               // for what the last run left
         if (cleaning) {
             shell_job_wait_until(sh, j->fs->us() + CLEAN_AGAIN_US);
@@ -623,7 +725,7 @@ void make_command(shell_t *sh, int argc, char **argv, const make_fs_t *fs) {
     const char *file = NULL;
     for (int i = 1; i < argc; i++) {
         const char *a = argv[i];
-        if (!strcmp(a, "-f") && i + 1 < argc && argv[i + 1][0]) {
+        if (!strcmp(a, "-f") && !file && i + 1 < argc && argv[i + 1][0]) {
             file = argv[++i];
         } else if (a[0] == '-' && a[1] && !a[1 + strspn(a + 1, "nB")]) {
             j->dry = j->dry || strchr(a, 'n');
@@ -652,23 +754,19 @@ void make_command(shell_t *sh, int argc, char **argv, const make_fs_t *fs) {
         end(sh, j, true);
         return;
     }
+    j->card = fs->card();
     const char *why = find_makefile(j, file);
-    char *text = NULL;
     size_t len = 0;
     if (!why)
-        why = fs->load(j->who, j->path, MK_TEXT_MAX, &text, &len);
+        why = fs->load(j->who, j->path, MK_TEXT_MAX, &j->text, &len);
+    if (!why && !(j->self = mk_file(j->mk, file ? file : j->file)))
+        why = "out of memory";
     if (why) {
         refuse(sh, j, j->file, why);
         return;
     }
-    bool good = mk_read(j->mk, text, len);
-    heap_release(HEAP_SHELL, text);
-    if (!good) {
+    if (!mk_text(j->mk, j->text, len)) {
         bad_makefile(sh, j);
-        return;
-    }
-    if (!j->ngoals && !(j->goals[j->ngoals++] = mk_first(j->mk))) {
-        refuse(sh, j, j->file, "no target in it");
         return;
     }
     shell_run_job(sh, make_step, j);

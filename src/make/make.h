@@ -18,6 +18,7 @@
 //   half a file would look finished the next time. Ctrl-C does the same, but a program on core 1
 //   ends a moment after its shell is told so: make_poll() removes the file then, and a `make` that
 //   starts meanwhile waits for it.
+// - It stops when the card is changed under it.
 // - A recipe can't run `make`.
 //
 // Pure C over shell.h and make_fs_t: host tested. make_fs.c is the card's side and the command.
@@ -41,6 +42,8 @@ typedef struct {
 typedef enum { MAKE_GONE, MAKE_BUSY, MAKE_KEPT } make_rm_t;
 
 typedef struct {
+    // The card mounted now, another number for another one; 0: none.
+    uint32_t (*card)(void);
     // The card, mounted; false after saying why ("make: ...").
     bool (*mount)(shell_t *sh);
     const void *(*who)(const shell_t *sh);      // for the calls below; good after the shell is gone

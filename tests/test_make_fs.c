@@ -33,6 +33,9 @@ const fs_cred_t *files_cred(const shell_t *s) {
 bool native_stopping(void) {
     return false;
 }
+files_card_t files_card(void) {
+    return 7;
+}
 static bool clock_set;
 bool timesync_clock_set(void) {
     return clock_set;
