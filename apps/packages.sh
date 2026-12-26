@@ -1,0 +1,58 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Julio Martinez
+#
+# packages.sh [<key> <directory>]: builds the programs in C (Tetris, cc) and makes every app's package (pack.py), then
+# says where the new ones are. `just packages`.
+#   without arguments: not signed, in apps/out, in place of the ones there: to try on a board
+#   <key> <directory>: signed, beside the ones there: to publish, a checkout of the branch `packages` (README.md)
+# SOS_TCC: the compiler's directory (build-tcc at the repository's top), made if it isn't there.
+set -euo pipefail
+usage() { echo "usage: packages.sh [<key> <directory>]    (just packages)" >&2; exit 2; }
+(($# == 0 || $# == 2)) || usage
+top=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+key=${1-}
+out=${2-$top/apps/out}
+if (($#)); then                     # said now, not after the build
+    [[ -n $key && -n $out ]] || usage
+    [[ -f $key ]] || { echo "packages.sh: no key at $key" >&2; exit 1; }
+    [[ -f ${key%.pub}.pub ]] || { echo "packages.sh: ${key%.pub}.pub has to be there too" >&2; exit 1; }
+    [[ -d $out ]] || { echo "packages.sh: no directory $out (apps/README.md, \"Packages\")" >&2; exit 1; }
+    key=$(realpath -s "$key")
+fi
+mkdir -p "$out"
+out=$(cd "$out" && pwd)
+if (($# == 2)) && [[ $out == "$top/apps/out" ]]; then
+    echo "packages.sh: apps/out is for packages that aren't signed: they are thrown away there" >&2
+    exit 1
+fi
+tcc=${SOS_TCC-$top/build-tcc}
+
+cd "$top"
+echo "building Tetris and cc"
+sdk/tools/build-tcc.sh "$tcc"
+sdk/tools/libc.sh "$tcc"
+sdk/tools/cc.sh "$tcc" --libc -O2 apps/tetris/rules.c apps/tetris/tetris.c -o sdk/out/tetris
+sdk/tools/build-self.sh "$tcc"
+sdk/tools/card.sh "$tcc"
+
+if ((!$#)); then                    # an app that changed has the same version: pack.py would refuse it
+    for recipe in apps/*/PKG.in; do
+        app=$(basename "$(dirname "$recipe")")
+        rm -f "$out/$app"-[0-9]*.tgz
+    done
+fi
+start=$(mktemp)
+trap 'rm -f "$start"' EXIT
+status=0
+apps/pack.py ${key:+--key "$key"} --out "$out" || status=$?
+echo
+fresh=$(find "$out" -maxdepth 1 -name '*.tgz' -newer "$start" | sort)
+if [[ -n $fresh ]]; then
+    echo "new packages, in $out:"
+    sed 's|.*/|  |' <<< "$fresh"
+else
+    echo "no new packages; what there is, is in $out"
+fi
+((!status)) || echo "packages.sh: not all of them were made: see above" >&2
+exit "$status"

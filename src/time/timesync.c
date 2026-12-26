@@ -42,7 +42,8 @@
 // accepted in this boot.
 typedef enum { SRC_NONE, SRC_RTC, SRC_NTS, SRC_SNTP, SRC_CONSOLE } time_source_t;
 // WHY_RTC_CHECK: the RTC's time at boot disagreed with the floor (§3.4).
-typedef enum { WHY_UNSET, WHY_MANUAL, WHY_PERIODIC, WHY_RTC_CHECK } sync_reason_t;
+// WHY_DATES: the clock was set with certificate dates unchecked; once more with them checked (§3.3).
+typedef enum { WHY_UNSET, WHY_MANUAL, WHY_PERIODIC, WHY_RTC_CHECK, WHY_DATES } sync_reason_t;
 
 static time_source_t source;
 static rtc_status_t rtc_boot_status;
@@ -61,6 +62,7 @@ static bool by_hand;                    // `timectl set` since the last accepted
 static bool nts_running;
 static sync_reason_t nts_reason;
 static bool nts_cancelled;              // periodic sync turned off while running: ignore result
+static bool dates_owed;                 // a WHY_DATES sync is to follow, once
 static bool nts_relaxed;                // the running sync is the retry with dates unchecked
 static uint64_t nts_started_us;
 static char nts_server_used[CONFIG_NTP_SERVER_MAX + 1];
@@ -240,6 +242,7 @@ static void apply_time(int64_t t_us, time_source_t src) {
     uint64_t prev_sync_us = by_hand ? 0 : synced_us;
     bool prev_set = source != SRC_NONE;
     by_hand = false;
+    dates_owed = false;
     synced_src = src;
     step_was_unset = source == SRC_NONE;        // a step from 1970 means nothing
     step_ms = step_was_unset ? 0 : (t_us - now_us()) / 1000;
@@ -263,7 +266,11 @@ static void apply_time(int64_t t_us, time_source_t src) {
     if (rtc_boot_status != RTC_ABSENT)
         busy_wait_us((uint64_t)(next - t_us));
     uint32_t delay_ms = src == SRC_NTS ? (uint32_t)(synced_delay_us / 1000) : SNTP_DELAY_MS;
-    measure(next / 1000000, step_ms, prev_sync_us, prev_set, delay_ms);
+    // The sync that follows another at once (WHY_DATES) has seconds to go by: no drift shows in them.
+    if (src == SRC_NTS && nts_reason == WHY_DATES)
+        last_delay_ms = delay_ms;
+    else
+        measure(next / 1000000, step_ms, prev_sync_us, prev_set, delay_ms);
     bool rtc_ok = rtc_write(next / 1000000);
     // A flash write: usually one page (about 1 ms), but once every 240 records the history sector
     // is full and this erases it first, up to about 400 ms with XIP stalled on both cores. So a
@@ -297,7 +304,8 @@ static bool start_nts(sync_reason_t reason) {
     log_msg(SOS_LOG_DAEMON | (reason == WHY_PERIODIC ? SOS_LOG_INFO : SOS_LOG_NOTICE),
             "nts: getting the time from %s%s", nts_server_used,
             reason == WHY_PERIODIC ? " (periodic sync)"
-            : reason == WHY_RTC_CHECK ? " (checking the RTC)" : "");
+            : reason == WHY_RTC_CHECK ? " (checking the RTC)"
+            : reason == WHY_DATES ? " (again, with certificate dates checked)" : "");
     return true;
 }
 
@@ -335,6 +343,8 @@ static void nts_done(void) {
             apply_time(t_us, SRC_NTS);
             if (strict)                         // only a strict sync moves the floor
                 floor_advance(t_us / 1000000);
+            else                                // the clock is set now: dates can be checked
+                dates_owed = step_was_unset;
             return;
         }
     } else if (timetrust_retry_relaxed(flags & NTS_SYNC_DATES_REFUSED, source != SRC_NONE,
@@ -641,6 +651,13 @@ void timesync_network_up(void) {
         start_nts(WHY_RTC_CHECK);
         return;
     }
+    // Without this a board with no RTC and no periodic sync would never move its floor. Tried once:
+    // the clock is set already.
+    if (dates_owed) {
+        if (start_nts(WHY_DATES))
+            dates_owed = false;
+        return;
+    }
     // Periodic sync: one interval after the last accepted sync, or after boot if there was none
     // (the clock then came from the RTC). Not at boot: restarts would each ask the server for a
     // time the RTC already has.
@@ -655,9 +672,9 @@ bool timesync_request_nts(void) {
     if (sntp_running)
         return false;
     if (nts_running) {
-        if (nts_reason != WHY_PERIODIC)
+        if (nts_reason != WHY_PERIODIC && nts_reason != WHY_DATES)
             return false;
-        nts_reason = WHY_MANUAL;                // take over a periodic sync in progress
+        nts_reason = WHY_MANUAL;                // take over a sync in progress that nobody asked for
         nts_cancelled = false;
         return true;
     }
@@ -705,6 +722,7 @@ timesync_set_t timesync_set_by_hand(int64_t t) {
     set_clock_us(t * 1000000);
     source = SRC_CONSOLE;                       // unverified: the next NTS sync may correct it
     by_hand = true;
+    dates_owed = false;                         // not over the person's time at once
     // No drift measurement spans it: the record below, never confirmed, ends the RTC's baseline,
     // and the next sync starts a new one.
     drift_measured = false;

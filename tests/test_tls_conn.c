@@ -52,7 +52,8 @@ void cyw43_arch_lwip_end(void) { CHECK(lock > 0); lock--; }
 void loop_wake(uint32_t classes) { (void)classes; }
 void loop_due(uint64_t at_us) { (void)at_us; }
 bool board_radio_ok(void) { return true; }
-bool timesync_clock_set(void) { return true; }
+static bool clock_set = true;
+bool timesync_clock_set(void) { return clock_set; }
 size_t heap_free(void) { return 300000; }
 size_t heap_largest_free(void) { return 200000; }
 void heap_reserve_opening(unsigned n) { opening = n; }
@@ -281,6 +282,23 @@ TEST(tls_from_the_start) {
     close_whole(c);
 }
 
+// The time sync's own connection: its dates count as unchecked while the clock isn't set and when it
+// asked for that, though the certificate's fit the clock here; as checked otherwise.
+TEST(waived_dates_count_as_unchecked) {
+    for (int k = 0; k < 3; k++) {
+        clock_set = k != 1;
+        tls_opts_t o = {.relax_dates = k == 2};
+        srv = yield_server_new(chain, 3, false);
+        tls_conn_t *c = tls_open_ex(YIELD_HOST, 4460, &o, 20000, TLS_SYSTEM);
+        CHECK_EQ(tls_poll(c), TLS_CONNECTING);
+        tcp.connected(tcp.arg, &tcp.pcb, ERR_OK);
+        CHECK_EQ(handshake(c), TLS_READY);
+        CHECK_EQ(tls_stats(c)->dates_unchecked, k != 0);
+        close_whole(c);
+    }
+    clock_set = true;
+}
+
 TEST(a_plain_connection) {
     tls_opts_t o = {.clear_first = true};           // means nothing there
     tls_conn_t *c = tls_open_plain("127.0.0.1", 80, &o, 20000, TLS_USER);
@@ -451,6 +469,7 @@ TEST_MAIN(
     anchor = Y_ROOT;
     tls_init();
     RUN(tls_from_the_start);
+    RUN(waived_dates_count_as_unchecked);
     RUN(a_plain_connection);
     RUN(starttls_then_tls);
     RUN(starttls_checks_the_certificate);
