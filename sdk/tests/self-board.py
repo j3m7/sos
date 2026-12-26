@@ -99,6 +99,11 @@ def up():
     return ((d * 24 + h) * 60 + m) * 60 + x
 
 
+def reset():
+    """Has the board been reset since this began? Its uptime must have grown with the PC's clock."""
+    return up() < start_up + (time.monotonic() - began_up) - 60
+
+
 def refused():
     """Why no native program starts for USER, or None: SOS looks at that before the file, and there's no such file."""
     r = s.run('native /var/tmp/no-such-program')
@@ -155,11 +160,16 @@ def again():
 
 def attach():
     """After the connection dropped: back into the shell where make runs, True; or a new one, where it doesn't."""
-    for _ in range(10):
+    tries = 0
+    while tries < 10:
+        tries += 1
         time.sleep(30)                      # the board notices after about 2 minutes, and keeps the shell then
         again()
         try:
-            m = re.search(r'^(d\d)\s+time make\b', s.run('attach'), re.M)
+            r = s.run('attach')
+            if re.search(r'^\d+\s+time make\b', r, re.M) and time.monotonic() - began < MAKE_LIMIT:
+                tries = 0                   # the board still takes the old connection for a live one
+            m = re.search(r'^(d\d)\s+time make\b', r, re.M)
             if m:
                 s.write(f'attach {m.group(1)}\r')
                 end = time.monotonic() + 20     # not wait_for(): what comes with that line may be make's last
@@ -195,7 +205,8 @@ def make_():
             s._read(5)
         except (boardio.Error, OSError):
             if not attach():
-                if up() < start_up:
+                again()
+                if reset():
                     stop('the board was reset. Remove the newest .o there, it may be half a file, then `make` goes on')
                 log('no make runs on the board any more: once more')
                 s.write('time make\r')
@@ -227,6 +238,8 @@ def make_():
         stop(f'{len(bad)} of {len(want)} files differ; they are in out/self/board')
     log(f'same: all {len(want)} files')
     ask('cp new/tcc tmp/tcc')               # for `new` and `get`
+    if want[-1][0] not in ask('sha256sum tmp/tcc'):
+        stop('new/tcc not copied to tmp/tcc')
 
 
 def done():
@@ -239,7 +252,7 @@ s = login()
 others = [l for l in s.run('who').splitlines() if re.match(r'  +\S+ ', l) and not re.match(r'  0 +console', l)]
 if others:
     stop('someone else is logged in: ' + ' / '.join(others))
-start_up = up()
+start_up, began_up = up(), time.monotonic()
 log('sources: sos ' + subprocess.run(['git', 'rev-parse', 'HEAD'], capture_output=True, text=True).stdout.strip())
 for step in steps:
     if step == 'look':
@@ -307,8 +320,7 @@ for step in steps:
                 stop('hello')
         else:
             compile_(step, step + '.o')
-now = up()
-if now < start_up:
-    stop(f'the board was reset: up {start_up} s, then {now} s')
+if reset():
+    stop(f'the board was reset: up {up()} s now')
 log(f'steps {" ".join(steps)}: {time.monotonic() - began:.0f} s, no reset, no card error')
 s.close()
