@@ -548,7 +548,7 @@ static bool recipe_step(shell_t *sh, make_t *j) {
             mk_file_t was = *f;
             if (!look(sh, j, f))
                 return end(sh, j, true);
-            // A card whose inodes are small keeps no fractions: the second the recipe began in is enough then.
+            // A time without a fraction may have lost it (tar, unzip): the second the recipe began in is enough then.
             fs_time_t began = f->mtime.nsec ? j->began : fs_time_s(j->began.sec);
             f->changed = !was.exists || !fs_time_same(f->mtime, was.mtime) || !fs_time_after(began, f->mtime) ||
                          f->ino != was.ino || f->size != was.size;
