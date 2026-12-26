@@ -49,6 +49,8 @@ Not in the firmware: `apps/foil` is ported from XFOIL 6.99 and `apps/vlm` from A
 | SOS path | Upstream path | SOS changes |
 |---|---|---|
 | `config/ld/section_end.incl` | `pico-sdk` 2.3.1 `src/rp2_common/pico_standard_link/script_include/section_end.incl` | `__StackTop` points at the `STACK0` region (the scratch banks), and asserts keep the scratch banks to it (#787) |
+| `config/ld/section_default_data.incl` | `section_default_data.incl`, same folder | The code that runs from RAM in one piece at the start of `.data`, with marks at its edges |
+| `config/ld/section_ram_vector_table.incl` | `section_ram_vector_table.incl`, same folder | 32-byte edges and marks for the vector table |
 | `config/lwipopts.h` | `pico-examples` `pico_w/wifi/lwipopts_examples_common.h` | Trimmed and tuned for SOS |
 | lwIP's `src/core/init.c`, patched in the build directory | `pico-sdk/lib/lwip/src/core/init.c` (lwIP, BSD-3-Clause) | One compile-time sanity check removed, the one that wants `TCP_WND` to fit in the packet pool (#789); the change is `src/net/patches/lwip-init-pool-check.patch`, whose comment says why, and `cmake/lwip_patch.cmake` checks the upstream file it applies to is unchanged |
 | lwIP's `src/core/tcp_in.c`, patched in the build directory | `pico-sdk/lib/lwip/src/core/tcp_in.c` (lwIP, BSD-3-Clause) | Two receive-window fixes from lwIP's master branch (upstream commits 3b94c1ab and 777e6d40, after the 2.2.1 release the SDK pins), carried unchanged; the change is `src/net/patches/lwip-tcp-in-window.patch`, and `cmake/lwip_patch.cmake` checks the upstream file it applies to is unchanged |

@@ -8,11 +8,12 @@
  * turns XIP on. cmake/ram-code.cmake checks every link for code elsewhere in RAM.
  *
  * On the Plus 2 W, what a task on core 1 may read and run in RAM when it runs without privilege
- * (docs/design/script-box.md §3, region 1): the code that runs from RAM, then the statics marked
+ * (docs/design/script-box.md §3, region 1): the rest of that code, then the statics marked
  * CORE1_READS (src/core/core1_statics.h), which core 0 writes and a task only reads. One piece,
  * aligned to 32 bytes at both ends and where the code ends (__core1_reads_data), the MPU's step: the
- * statics are a region of their own, so that what core 0 writes there for a task can't be run. Everything after it in RAM, up to the statics
- * core 1 writes (section_extra_post_data.incl), is in no region of such a task's.
+ * statics are a region of their own, so that what core 0 writes there for a task can't be run.
+ * Everything after it in RAM, up to the statics core 1 writes (section_extra_post_data.incl), is in
+ * no region of such a task's.
  *
  * The statics are zero at the start like any other, but lie in .data: their zeros are in the image.
  * A static of a library's that a task's code reads is named here by its object, before .bss can
