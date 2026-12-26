@@ -91,8 +91,8 @@ int script_held_read(script_held_t *h, const char *path, uint64_t offset, uint32
     return script_held_read_id(h, path, offset, card, now_us, NULL, buf, cap, got, &mark);
 }
 
-// `path`'s modification time, its halves xored, and its owner and mode (script_file_mark_t), into
-// *mark. The fs_stat_t (288 bytes) is this frame's alone, not under the open file's reads.
+// `path`'s modification time, folded into 32 bits, and its owner and mode (script_file_mark_t), into
+// *mark. The fs_stat_t (296 bytes) is this frame's alone, not under the open file's reads.
 static __attribute__((noinline)) fs_err_t mark_stat(const script_held_t *h, const char *path,
                                                     script_file_mark_t *mark) {
     fs_stat_t st;
@@ -100,8 +100,8 @@ static __attribute__((noinline)) fs_err_t mark_stat(const script_held_t *h, cons
     fs_err_t err = fs_stat(held_who(h), path, &st);
     if (err != FS_OK)
         return err;
-    uint64_t t = (uint64_t)st.mtime;
-    mark->mtime = (uint32_t)(t ^ (t >> 32));
+    uint64_t t = (uint64_t)st.mtime.sec;
+    mark->mtime = (uint32_t)(t ^ (t >> 32)) ^ st.mtime.nsec;
     mark->owner = (uint32_t)st.uid | (uint32_t)st.gid << 16;
     mark->mode = SCRIPT_MARK_MODE | (st.mode & 07777u);
     return FS_OK;

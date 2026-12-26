@@ -113,13 +113,13 @@ static void sha256(const uint8_t *data, size_t len, uint8_t out[WC_SHA256_DIGEST
     wc_Sha256Hash(data, (word32)len, out);
 }
 
-// The file's size and modification time, or why not. The fs_stat_t (288 bytes) is this frame's
+// The file's size and modification time, or why not. The fs_stat_t (296 bytes) is this frame's
 // alone, not its callers' (certstore_info()'s frame is large already).
-static __attribute__((noinline)) fs_err_t stat_file(uint64_t *size, int64_t *mtime) {
+static __attribute__((noinline)) fs_err_t stat_file(uint64_t *size, fs_time_t *mtime) {
     fs_stat_t st;
     fs_err_t err = fs_stat(READER, CERTSTORE_FILE, &st);
     *size = err == FS_OK ? st.size : 0;
-    *mtime = err == FS_OK ? st.mtime : 0;
+    *mtime = err == FS_OK ? st.mtime : (fs_time_t){ 0 };
     return err;
 }
 
@@ -130,7 +130,7 @@ static bool present(const char **why) {
         return false;
     }
     uint64_t size;
-    int64_t mtime;
+    fs_time_t mtime;
     fs_err_t err = stat_file(&size, &mtime);
     if (err == FS_NOENT || err == FS_NOPATH || err == FS_NOTDIR) {
         *why = "no such file";
@@ -143,7 +143,7 @@ size_t certstore_setup_cost(void) {
     if (!pinned() || !sdcard_mount(NULL))
         return 0;
     uint64_t size;
-    int64_t mtime;
+    fs_time_t mtime;
     if (stat_file(&size, &mtime) != FS_OK || size > CERTSTORE_FILE_MAX)
         return 0;
     return heap_bulk_sram((size_t)size);        // 0 when the pool will hold it (read_file())
@@ -429,14 +429,14 @@ static void cmd_approve(shell_t *sh) {
 // size and modification time (one fs_stat()), the pinned hash, the card, and whether the clock was
 // set (the roots' dates count once it is). sos.tls.roots() in a loop would otherwise read, hash and
 // parse up to 64 KB on core 0 every main-loop pass (#520). TLS connections don't use it: they read
-// and check the file each time (certstore_load()). A same-size rewrite within the timestamp's
-// one-second grain can go unnoticed here: `tls roots` and sos.tls.roots() may then show a stale
+// and check the file each time (certstore_load()). A same-size rewrite that is given the
+// same date (SFTP) can go unnoticed here: `tls roots` and sos.tls.roots() may then show a stale
 // count until the next change, but what TLS trusts is never taken from this cache.
 typedef struct {
     bool valid;
     certstore_info_t info;
     uint64_t size;
-    int64_t mtime;                      // UTC seconds (fs_stat())
+    fs_time_t mtime;
     uint8_t hash[CONFIG_CERTS_HASH_LEN];
     uint32_t card;
     bool clock_set;
@@ -457,7 +457,7 @@ static bool info_key(info_cache_t *key) {
 }
 
 static bool same_key(const info_cache_t *a, const info_cache_t *b) {
-    return a->size == b->size && a->mtime == b->mtime &&
+    return a->size == b->size && fs_time_same(a->mtime, b->mtime) &&
            !memcmp(a->hash, b->hash, sizeof(a->hash)) && a->card == b->card &&
            a->clock_set == b->clock_set;
 }

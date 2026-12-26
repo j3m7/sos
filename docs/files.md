@@ -495,7 +495,8 @@ sftp> get notes.txt
   `put -p`), and a file's size (cut, or extended with zeros up to 1 MB). A client's `chmod` is
   carried out for the file's owner and root; a change of owner only for root (the owner and
   group a file has already pass for anyone). Access times are accepted and ignored. All pass the
-  same test as any change (below), and the card keeps times in UTC to the second (up to 2038).
+  same test as any change (below), and a time set this way has whole seconds (up to 2038); SFTP
+  carries no more. The board dates what it writes itself to the microsecond.
 - Listings show each file's real mode, owner and group (as uids). An upload takes the mode the
   client sends, less group and others' write, so a file private on the computer is private on
   the board.

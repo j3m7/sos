@@ -116,7 +116,7 @@ What the floor buys:
 | An attacker with a certificate that expired in 2023 | sets the clock to 2023. From then on it is "verified", and user TLS accepts other certificates that expired in 2023 | refused: 2023 < floor. The clock stays unverified, user TLS keeps failing on dates, and the log says why |
 | An attacker with a certificate that expired yesterday | sets the clock back a day | the same (within the slack): the exposure is bounded to time since the last verified sync |
 
-A board that has never had an NTS sync has the build date as its floor (`SOS_BUILD_EPOCH`,
+A board that has never had a strict NTS sync has the build date as its floor (`SOS_BUILD_EPOCH`,
 what `plausible()` already uses). That's the same exposure as a board with no time today.
 
 The floor holds for every NTS sync, strict or not. A time is also accepted only if the
@@ -128,7 +128,10 @@ reset` (root's, after a question, logged) puts it back to the build date.
 
 Only a strict sync moves the floor forward. A relaxed sync that passes the floor sets the clock and counts as verified
 for the rest of the boot, but doesn't move the floor: otherwise someone with an expired
-certificate could push the floor into the future and so refuse later relaxed syncs.
+certificate could push the floor into the future and so refuse later relaxed syncs. A sync that sets a
+clock with no time is not strict either (dates can't be checked), so one more follows it at once,
+strict (`WHY_DATES`); else a board with no RTC and no periodic sync would never move its floor. It
+checks dates against the clock the first one set, as any later sync would.
 
 ### 3.4 A sync at boot when the RTC disagrees with the floor
 

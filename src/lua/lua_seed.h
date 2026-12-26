@@ -5,8 +5,8 @@
 // every seed comes from luaL_makeseed() (lauxlib.c): the state's string hash seed, which
 // lua_core1.c passes to lua_newstate(), math.random's default seed (lmathlib.c) and table.sort's
 // pivot (ltablib.c). Those run on core 1, so they read the hardware timer, which both cores read
-// without shared state, and not the C library's time(), which the SD card library supplies and
-// which writes its own globals on every call.
+// without shared state, and not the C library's time(): that is core 0's clock, whose offset core 0
+// may be setting (time/timesync.c).
 
 #ifndef SOS_LUA_SEED_H
 #define SOS_LUA_SEED_H

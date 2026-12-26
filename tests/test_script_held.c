@@ -51,7 +51,7 @@ static void change(const char *path, bool append, uint64_t at, const char *data,
         CHECK_EQ(fs_write(&f, data, n, &put), FS_OK);
     if (cut)
         CHECK_EQ(fs_truncate(&f), FS_OK);
-    CHECK_EQ(fs_close_at(&f, mtime), FS_OK);
+    CHECK_EQ(fs_close_at(&f, fs_time_s(mtime)), FS_OK);
 }
 
 // A whole file's read (lua_core1.c read_file): chunks from 0 until one comes back empty.
@@ -350,6 +350,11 @@ TEST(a_file_rewritten_in_place_is_refused) {
     CHECK_EQ(id.ino, id2.ino);
     CHECK(id.mtime != id2.mtime);
     CHECK(!memcmp(buf, "new!", 4));
+    // Written over again within the same second: seen by the time's nanoseconds.
+    script_held_release(&h);
+    CHECK_EQ(fs_set_times(&FS_SYSTEM, "/r.txt", (fs_time_t){ .sec = DAY_LATER, .nsec = 1000 }), FS_OK);
+    CHECK_EQ(script_held_read_id(&h, "/r.txt", CHUNK, 1, t, &id, buf, CHUNK, &got, &id2),
+             SCRIPT_HELD_FILE_CHANGED);
     script_held_release(&h);
     // Rewritten in place shorter, to a size still past the place (20000 bytes, one chunk read,
     // then 10000): refused, not two versions spliced.

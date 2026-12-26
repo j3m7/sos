@@ -1845,14 +1845,14 @@ TEST(add_keeps_the_mailboxs_stamp_whole) {
     write_file(NEW1_STATE "/owner", "imap.example.com\nme@example.com\n");
     write_state(NEW1_STATE "/INBOX.state", 2);
     fs_stat_t st;                               // an old time: any write would change it
-    CHECK_EQ(fs_set_times(&FS_SYSTEM, NEW1_STATE "/owner", 1000000000), FS_OK);
+    CHECK_EQ(fs_set_times(&FS_SYSTEM, NEW1_STATE "/owner", fs_time_s(1000000000)), FS_OK);
     W.console = true;
     stub_answers(9, add_answers);
     CHECK(MAIL("mail", "add", "new1"));
     CHECK(!stub_said("was another mailbox"));
     CHECK(exists_file(NEW1_STATE "/INBOX.state"));
     CHECK_EQ(fs_stat(&FS_SYSTEM, NEW1_STATE "/owner", &st), FS_OK);
-    CHECK_EQ(st.mtime, 1000000000);
+    CHECK_EQ(st.mtime.sec, 1000000000);
     stub_done();
     // The new stamp can't be put in place: said, and the other mailbox's doesn't stay.
     stub_reset();
@@ -2466,7 +2466,7 @@ static void tree_of(const char *dir, tree_t *t) {
         } else {
             size_t n = 0;
             CHECK_EQ(fs_mem_get(p, body, sizeof(body), &n), FS_OK);
-            h = fnv(h, &fi.mtime, sizeof(fi.mtime));
+            h = fnv(h, &fi.mtime.sec, sizeof(fi.mtime.sec));
             h = fnv(h, body, n);
         }
         t->n++;
@@ -2781,11 +2781,11 @@ TEST(mail_of_this_form_without_its_state_is_synced_and_stamped) {
     fs_stat_t st;
     CHECK_EQ(fs_stat(&FS_SYSTEM, STATEDIR "/owner", &st), FS_OK);
     CHECK_EQ(st.uid, OWNER_UID);
-    int64_t stamped = st.mtime;
-    CHECK_EQ(fs_set_times(&FS_SYSTEM, STATEDIR "/owner", 1000000000), FS_OK);
+    int64_t stamped = st.mtime.sec;
+    CHECK_EQ(fs_set_times(&FS_SYSTEM, STATEDIR "/owner", fs_time_s(1000000000)), FS_OK);
     CHECK(MAIL("mail", "sync", ACCOUNT));           // there already: not written again
     CHECK_EQ(fs_stat(&FS_SYSTEM, STATEDIR "/owner", &st), FS_OK);
-    CHECK(st.mtime == 1000000000 && stamped != 1000000000);
+    CHECK(st.mtime.sec == 1000000000 && stamped != 1000000000);
     CHECK_EQ(W.failed, 0u);
     stub_done();
 }

@@ -42,18 +42,19 @@
 #define SCRIPT_CHECK_STEP 16            // lines checked in one pass
 
 // Which file was read: two reads that see the same identity read the same file (a file saved
-// again gets a new time, to the second, so the lines are checked again too), and a file given to
+// again gets a new time, so the lines are checked again too), and a file given to
 // another owner or marked differently is no longer the file that was allowed to run
-// (docs/design/permissions.md §4). Compared whole (memcmp): no padding.
+// (docs/design/permissions.md §4). script.c's same_file() compares it.
 typedef struct {
     uint32_t card;              // the card it was on (files_card())
     uint32_t ino, gen;          // fs_file_id(): the inode and generation
     uint32_t size;              // UINT32_MAX for any file of 4 GiB or more (#758)
-    int64_t mtime;              // fs_stat()'s, UTC seconds
+    int64_t mtime;              // fs_stat()'s: seconds, and the nanoseconds with them
+    uint32_t mtime_nsec;
     uint32_t owner;             // fs_stat()'s uid, and its gid << 16
     uint32_t mode;              // fs_stat()'s permission bits
 } script_id_t;
-_Static_assert(sizeof(script_id_t) == 32, "script_id_t has no padding: it is compared whole");
+_Static_assert(sizeof(script_id_t) == 40, "a new field? compare it in same_file(), script.c");
 
 typedef struct {
     // Resolve `name` (as typed) against the shell's working directory into `path` (`size`

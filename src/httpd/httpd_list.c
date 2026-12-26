@@ -77,7 +77,7 @@ fs_err_t httpd_list_read(httpd_list_t *l, uint64_t (*clock)(void)) {
         if (!published(l))
             continue;
         char when[TZSHOW_LEN];
-        tzshow(l->st.mtime, TZSHOW_DATE_TIME, when, sizeof(when));
+        tzshow(l->st.mtime.sec, TZSHOW_DATE_TIME, when, sizeof(when));
         l->rows++;
         l->len += httpd_page_row(l->st.name, l->st.kind == FS_KIND_DIR, l->st.size, when, out, left);
     }

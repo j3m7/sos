@@ -12,7 +12,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/time.h>
+#include <time.h>
 
 #include "hardware/sync.h"
 #include "pico/stdlib.h"
@@ -491,14 +491,14 @@ static void serve_remove(void) {
 }
 
 // What is at `path`, looked up as `who`: its size, time and kind in *st, or why not. Not inlined: the fs_stat_t
-// (288 bytes) is in this frame only, not in serve_rename()'s or serve_stat()'s under their own
+// (296 bytes) is in this frame only, not in serve_rename()'s or serve_stat()'s under their own
 // work, nor in autorun_check()'s under the job's start.
 static __attribute__((noinline)) fs_err_t stat_at(const fs_cred_t *who, const char *path,
                                                   script_stat_t *st) {
     fs_stat_t fst;
     fs_err_t err = fs_stat(who, path, &fst);
     if (err == FS_OK)
-        *st = (script_stat_t){ .size = fst.size, .time = fst.mtime, .dir = fst.kind == FS_KIND_DIR,
+        *st = (script_stat_t){ .size = fst.size, .time = fst.mtime.sec, .dir = fst.kind == FS_KIND_DIR,
                             .dated = true };
     return err;
 }
@@ -1145,12 +1145,10 @@ static void serve(bool main_loop) {
             break;
         }
         case LR_TIME: {
-            struct timeval tv;
-            gettimeofday(&tv, NULL);
-            if (tv.tv_sec < 1704067200)         // before 2024: not set
+            if (!timesync_clock_set())          // the clock may hold a time from before a restart
                 req_error("the clock isn't set");
             else
-                script_ans.result = tv.tv_sec;
+                script_ans.result = time(NULL);
             break;
         }
         case LR_INFO:   serve_info(); break;

@@ -211,7 +211,7 @@ typedef struct {
     uint32_t ino, gen;              // fs_file_id(): the inode and generation
     uint32_t size;                  // fs_size(), UINT32_MAX for 4 GiB or more (a chunked read
                                     // stops there)
-    uint32_t mtime;                 // fs_stat()'s, its two halves xored: compared for equality
+    uint32_t mtime;                 // fs_stat()'s, folded (mark_stat()): compared for equality
     uint32_t owner;                 // fs_stat()'s uid, and its gid << 16
     uint32_t mode;                  // SCRIPT_MARK_MODE | its permission bits
 } script_file_mark_t;

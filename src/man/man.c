@@ -111,7 +111,7 @@ static void page_path(char *out, size_t cap, const char *dir, const char *topic)
 // The next entry of `d`, one only (the jobs bound their steps by entries read): *end at the end;
 // else topic[0] and name[0] set when it is a page, a file named <topic>.txt (man_topic_of():
 // ".txt" in any case, as FAT matched it, and a topic's name), and both empty for anything else.
-// `topic` holds MAN_TOPIC_MAX + 1 bytes, `name` MAN_NAME_CAP. Not inlined: the fs_stat_t (288
+// `topic` holds MAN_TOPIC_MAX + 1 bytes, `name` MAN_NAME_CAP. Not inlined: the fs_stat_t (296
 // bytes) is on this frame only while the entry is read, not under the steps' other calls.
 static __attribute__((noinline)) fs_err_t next_entry(fs_dir_t *d, char *topic, char *name,
                                                      bool *end) {
@@ -1356,7 +1356,7 @@ static void list_pages(shell_t *sh) {
 // --- a page --------------------------------------------------------------------------------------
 
 // What is at `path`, as `sh` asks: FS_OK, and in *page whether it is a file with something in
-// it. Not inlined: the fs_stat_t (288 bytes) is on this frame only, not on show_page()'s under
+// it. Not inlined: the fs_stat_t (296 bytes) is on this frame only, not on show_page()'s under
 // have_pages() and the pager.
 static __attribute__((noinline)) fs_err_t page_at(shell_t *sh, const char *path, bool *page) {
     fs_stat_t st;

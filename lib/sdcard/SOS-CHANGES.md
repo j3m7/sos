@@ -334,5 +334,5 @@ upstream brings the includes back.
 - **Deleted:** `src/glue.c` (FatFs's `disk_*()` calls on the driver: `src/files/sdcard.c` calls
   the driver itself), `src/f_util.c` and `include/f_util.h` (FatFs helpers nothing called), and
   `src/my_rtc.c` and `include/my_rtc.h`: FatFs's `get_fattime()`, and a `time()` that replaced
-  the C library's and read the always-on timer. SOS's own `time()` in `src/time/timesync.c` does
-  that now, with the same answer, beside the code that sets the timer.
+  the C library's and read the always-on timer. SOS had its own such `time()` in
+  `src/time/timesync.c` until #1782; now `time()` is the C library's.

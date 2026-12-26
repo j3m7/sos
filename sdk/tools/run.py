@@ -232,9 +232,9 @@ class Program:
             raise OSError(9, "")
         return self.files[n]
 
-    def stat(self, s, at):
-        self.put(at, struct.pack("<IIQqIIII", 40, s.st_mode, s.st_size, int(s.st_mtime), s.st_ino & 0xFFFFFFFF, 0,
-                                 s.st_uid, s.st_gid))
+    def stat(self, s, at, room):
+        self.put(at, struct.pack("<IIQqIIIIII", min(room, 48), s.st_mode, s.st_size, s.st_mtime_ns // 10**9, s.st_ino & 0xFFFFFFFF, 0,
+                                 s.st_uid, s.st_gid, s.st_mtime_ns % 10**9, 0)[:room])
         return 0
 
     def serve(self, n, a):
@@ -275,9 +275,9 @@ class Program:
             put(a[1], struct.pack("<q", os.lseek(self.fd(a[0]), at, a[2])))
             return 0
         if n == 7:
-            return self.stat(os.stat(path(a[0], a[1])), a[2])
+            return self.stat(os.stat(path(a[0], a[1])), a[2], a[3])
         if n == 6:
-            return self.stat(os.fstat(self.fd(a[0])), a[1])
+            return self.stat(os.fstat(self.fd(a[0])), a[1], a[2])
         if n == 14:
             os.fsync(self.fd(a[0]))
             return 0

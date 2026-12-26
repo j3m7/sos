@@ -183,7 +183,9 @@ parameters and the shape check's reader (`fs_ext4_attach()`) before `fs_mount()`
   call that found no room because the card failed a write is `FS_IO` too, not `FS_NOMEM`. A mount
   tells the two kinds of `EIO` apart in its words; the code is `EIO` for both.
 - **Times:** new inodes and a directory whose entries change take the clock's time inside
-  lwext4; a written file is stamped at its sync or close. 1970 to 2038, to the second.
+  lwext4; a written file is stamped at its sync or close. 1970 to 2038, in
+  nanoseconds where the inode has room for them (every card SOS formats). The clock is `fs_now()`, good to
+  a microsecond: compare a file's time with that, not with `time()`, which is behind it by a fraction.
 - **Directories** are read by a cursor (inode, generation, the last entry's hash key) in the
   128-byte store, one entry at a time straight into the caller's `fs_stat_t`, in hash order: an
   entry that a creation moves to another block keeps its key, so a listing open across
@@ -268,8 +270,8 @@ An image with a card gives `fs_init()` the ext4 backend; one with no carrier has
 An ext4 card as SOS's ext4 backend shows it, so that a host test gives the same results in
 memory and on the card: names are their bytes (case counts, and a dot or a space at the end is
 part of the name), up to 255 bytes and a whole path under 512; `FS_NOPATH` for a missing
-directory on the way and `FS_NOTDIR` for a file on the way; `..` goes up; times in whole seconds
-from 1970 to 2038; a file stamped when it is made and when a handle that changed it syncs or
+directory on the way and `FS_NOTDIR` for a file on the way; `..` goes up; times
+from 1970 to 2038, with nanoseconds; a file stamped when it is made and when a handle that changed it syncs or
 closes, a directory whenever an entry in it changes; an identity (a number and a generation)
 from the moment an entry is made, the same from open, stat and a listing; modes and owners kept;
 replace on rename; `/.removing` refused. The file's head comment lists each rule.

@@ -499,6 +499,8 @@ size_t script_health_fill(script_health_table_t which, uint32_t arg, uint8_t *bu
     return cap;
 }
 bool timesync_request_nts(void) { return true; }
+static bool clock_set;
+bool timesync_clock_set(void) { return clock_set = !clock_set; }     // both answers, in turn
 const char *fault_last(void) { return NULL; }
 bool wdog_caused_reset(void) { return false; }
 void (*stub_reboot)(void);
@@ -510,6 +512,7 @@ static sos_config_t cfg;
 const sos_config_t *settings(void) { return &cfg; }
 
 void stub_reset(void) {
+    clock_set = false;
     memset(&stub_sh, 0, sizeof(stub_sh));
     stub_sh.io = &io;
     stub_sh.uid = 1000;

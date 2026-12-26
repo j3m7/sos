@@ -87,7 +87,7 @@ static fs_err_t c_replace(const fs_cred_t *who, const char *from, const char *to
     return check_unprotected(who, to, err);
 }
 
-static fs_err_t c_set_times(const fs_cred_t *who, const char *path, int64_t mtime) {
+static fs_err_t c_set_times(const fs_cred_t *who, const char *path, fs_time_t mtime) {
     return check_unprotected(who, path, mem->set_times(who, path, mtime));
 }
 

@@ -48,7 +48,8 @@ typedef struct {
     size_t heap_peak;           // most wolfSSL heap in use at once since tls_open()
     size_t largest_block;       // the largest single wolfSSL/wolfSSH block made meanwhile (#687)
     bool tls12;                 // the handshake ended in TLS 1.2: the server has no TLS 1.3
-    bool dates_unchecked;       // certificate dates skipped (clock not set, or relax_dates)
+    bool dates_unchecked;       // certificate dates waived (clock not set, or relax_dates), whether or not
+                                // they fit the clock
     // The handshake was refused on certificate dates alone (ASN_BEFORE_DATE_E or
     // ASN_AFTER_DATE_E, and no other certificate error): what NTS retries with dates relaxed.
     bool dates_refused;

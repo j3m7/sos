@@ -684,8 +684,10 @@ static bool setup_session(tls_conn_t *c) {
     // This connection's own context, so its CAs are its own: the built-in roots, the approved
     // card file, and the extra root if tls_open_ex() was given one (trust.h).
     const char *what = "loading root certificate";
-    int r = tls_trust_load(c->ctx, c->extra_root, c->extra_root_len,
-                           tls_dates_waived(c->use, timesync_clock_set(), c->relax_dates), &what);
+    // Waived dates count as unchecked even if they turn out to fit the clock: nothing vouches for it.
+    bool waived = tls_dates_waived(c->use, timesync_clock_set(), c->relax_dates);
+    c->stats.dates_unchecked = waived;
+    int r = tls_trust_load(c->ctx, c->extra_root, c->extra_root_len, waived, &what);
     if (r != WOLFSSL_SUCCESS) {
         wolf_error(c, what, r);
         return false;

@@ -146,7 +146,7 @@ static const char *t_look(const void *who, const char *path, make_stat_t *st) {
     if (stat(path, &s))
         return errno == ENOENT || errno == ENOTDIR ? NULL : "failed";
     *st = (make_stat_t){.exists = true, .is_file = S_ISREG(s.st_mode), .ino = (uint32_t)s.st_ino,
-                        .size = (uint64_t)s.st_size, .mtime = s.st_mtime};
+                        .size = (uint64_t)s.st_size, .mtime = {s.st_mtim.tv_sec, (uint32_t)s.st_mtim.tv_nsec}};
     return NULL;
 }
 static const char *t_load(const void *who, const char *path, size_t max, char **text, size_t *len) {
@@ -166,8 +166,15 @@ static make_rm_t t_remove(const void *who, const char *path, const char **why) {
         return MAKE_BUSY;
     return unlink(path) ? MAKE_KEPT : MAKE_GONE;
 }
-static bool t_now(int64_t *s) {
-    *s = time(NULL);
+static fs_time_t clock_at;              // the clock stands here; 0: the PC's
+static bool t_now(fs_time_t *t) {
+    if (clock_at.sec) {
+        *t = clock_at;
+        return clock_set;
+    }
+    struct timespec s;
+    clock_gettime(CLOCK_REALTIME_COARSE, &s);       // what the PC dates files with: a tick behind the other
+    *t = (fs_time_t){.sec = s.tv_sec, .nsec = (uint32_t)s.tv_nsec};
     return clock_set;
 }
 static bool t_stopping(void) {
@@ -280,13 +287,8 @@ static bool has(const char *text) {
     return false;
 }
 
-static void one_time(void) {
-    sys("cd '%s' && find . -type f -newer Makefile -exec touch -d '3 seconds ago' {} +", sh.cwd);
-}
-
 // The project that `lay` puts down, made by both with `args`, twice: the same commands in the same order,
-// and the same success. The recipes write their names to `log`. GNU make sees parts of a second and ours doesn't,
-// so between the two runs what the first one made gets one time.
+// and the same success. The recipes write their names to `log`.
 static bool same(void (*lay)(void), const char *args) {
     char ours[2][4096], theirs[2][4096];
     bool ok[2], gnu_ok[2];
@@ -297,14 +299,12 @@ static bool same(void (*lay)(void), const char *args) {
         snprintf(cmd, sizeof(cmd), "cd '%s' && env -i PATH=\"$PATH\" '%s' -r %s >out 2>&1", sh.cwd, GNU_MAKE, args);
         gnu_ok[i] = system(cmd) == 0;
         slurp("log", theirs[i], sizeof(theirs[i]));
-        one_time();
     }
     fresh("ours");
     lay();
     for (int i = 0; i < 2; i++) {
         ok[i] = make(args);
         slurp("log", ours[i], sizeof(ours[i]));
-        one_time();
     }
     bool good = true;
     for (int i = 0; i < 2; i++)
@@ -680,6 +680,53 @@ TEST(words) {
     CHECK(!strstr(strstr(said, "future") + 1, "future"));
 }
 
+static void dated(const char *name, long nsec) {
+    char path[512];
+    snprintf(path, sizeof(path), "%s/%s", sh.cwd, name);
+    struct timespec t[2] = {{1700000000, nsec}, {1700000000, nsec}};
+    CHECK_EQ(utimensat(AT_FDCWD, path, t, 0), 0);
+}
+
+// A file saved in the second its target was made in: newer, older, and of the same moment.
+TEST(within_a_second) {
+    fresh("ours");
+    put("a.c", "x\n");
+    put("Makefile", "prog: a.c\n\tcp a.c prog\n");
+    put("prog", "x\n");
+    dated("a.c", 2000);
+    dated("prog", 1000);
+    CHECK(make(""));
+    CHECK_EQ(lines, 1);
+    dated("prog", 3000);
+    CHECK(make(""));
+    CHECK_EQ(lines, 0);
+    dated("prog", 2000);
+    CHECK(make(""));
+    CHECK_EQ(lines, 0);
+}
+
+// A recipe leaves its file as it was, but for being dated again: made anew if that is since it began.
+// A time without a fraction may have lost it.
+TEST(dated_again) {
+    static const struct { const char *at; long nsec; int lines; } t[] = {
+        {"1700000000", 0, 2}, {"1700000000.000001", 1000, 1}, {"1700000000.5", 500000000, 2},
+    };
+    for (unsigned i = 0; i < sizeof(t) / sizeof(t[0]); i++) {
+        fresh("ours");
+        put("mid", "x\n");
+        put("prog", "x\n");
+        dated("mid", t[i].nsec);
+        dated("prog", t[i].nsec);
+        char rules[200];
+        snprintf(rules, sizeof(rules), "prog: mid\n\tcp mid prog\nmid: name\n\ttouch -d @%s mid\n.PHONY: name\n", t[i].at);
+        put("Makefile", rules);
+        clock_at = (fs_time_t){.sec = 1700000000, .nsec = 500000000};
+        CHECK(make("prog"));
+        CHECK_EQ(lines, t[i].lines);
+        clock_at = (fs_time_t){0};
+    }
+}
+
 TEST(clock_not_set) {
     fresh("ours");
     put_old("a.c", 50);
@@ -840,6 +887,8 @@ int main(int argc, char **argv) {
     RUN(refused);
     RUN(limits);
     RUN(words);
+    RUN(within_a_second);
+    RUN(dated_again);
     RUN(clock_not_set);
     RUN(half_written);
     RUN(ctrl_c);

@@ -12,6 +12,7 @@
 #include <unistd.h>
 
 #include <ext4.h>
+#include <ext4_inode.h>
 #include <ext4_fs.h>
 
 #include "ext4_ramdisk.h"
@@ -490,8 +491,8 @@ TEST(a_volume_from_linux_mkfs_with_sos_options_passes)
     ramdisk_close(&rd);
 }
 
-static uint32_t clock_now;
-static uint32_t the_clock(void)
+static struct ext4_time clock_now;
+static struct ext4_time the_clock(void)
 {
     return clock_now;
 }
@@ -503,37 +504,85 @@ TEST(new_inodes_take_the_hooks_time)
 {
     ramdisk_t rd;
     CHECK(ramdisk_open(&rd, 32 * MB));
-    clock_now = 1765000000;
+    clock_now = (struct ext4_time){1765000000, 123456789};
     ext4_time_hook = the_clock;
     CHECK_EQ(ext4_format(&rd.bd, &ext4_format_default, uuid, NULL), EOK);
     mount_rw(&rd);
     struct ext4_sblock *sb;
     CHECK_EQ(ext4_get_sblock(MP, &sb), EOK);
     CHECK_EQ(to_le32(sb->mkfs_time), 1765000000u);
-    uint32_t t = 0;
+    struct ext4_time t = {0, 0};
     CHECK_EQ(ext4_mtime_get(MP "lost+found", &t), EOK);
-    CHECK_EQ(t, 1765000000u);
-    clock_now = 1765000100;
+    CHECK_EQ(t.sec, 1765000000u);
+    CHECK_EQ(t.nsec, 123456789u);
+    clock_now = (struct ext4_time){1765000100, 987654321};
     put(MP "f", "x", 1);
     CHECK_EQ(ext4_dir_mk(MP "d"), EOK);
     const char *paths[] = {MP "f", MP "d"};
     for (size_t i = 0; i < 2; i++) {
         CHECK_EQ(ext4_atime_get(paths[i], &t), EOK);
-        CHECK_EQ(t, 1765000100u);
+        CHECK_EQ(t.sec, 1765000100u);
+        CHECK_EQ(t.nsec, 987654321u);
         CHECK_EQ(ext4_ctime_get(paths[i], &t), EOK);
-        CHECK_EQ(t, 1765000100u);
+        CHECK_EQ(t.sec, 1765000100u);
+        CHECK_EQ(t.nsec, 987654321u);
         CHECK_EQ(ext4_mtime_get(paths[i], &t), EOK);
-        CHECK_EQ(t, 1765000100u);
+        CHECK_EQ(t.sec, 1765000100u);
+        CHECK_EQ(t.nsec, 987654321u);
         CHECK_EQ(ext4_crtime_get(paths[i], &t), EOK);
-        CHECK_EQ(t, 1765000100u);
+        CHECK_EQ(t.sec, 1765000100u);
+        CHECK_EQ(t.nsec, 987654321u);
     }
     ext4_time_hook = NULL;
     put(MP "g", "y", 1);
     CHECK_EQ(ext4_mtime_get(MP "g", &t), EOK);
-    CHECK_EQ(t, 0u);
+    CHECK_EQ(t.sec, 0u);
+    CHECK_EQ(t.nsec, 0u);
     umount_rw();
     check_clean(&rd);
     ramdisk_close(&rd);
+}
+
+// The nanoseconds of an inode's times, by the room the inode says it has: none in a 128-byte one,
+// where the next inode begins, and field by field in one whose extra_isize ends between them. The
+// two epoch bits are written as 0 and not read.
+TEST(an_inodes_nanoseconds_stay_in_its_own_room)
+{
+    struct {
+        struct ext4_inode inode;
+        uint8_t next[256];
+    } is;
+    struct ext4_sblock sb;
+    const struct ext4_time want = {1765000000, 999999999};
+    memset(&sb, 0, sizeof sb);
+    sb.inode_size = to_le16(128);
+    memset(&is, 0xAA, sizeof is);
+    ext4_inode_set_modif_time(&sb, &is.inode, want);
+    ext4_inode_set_change_inode_time(&sb, &is.inode, want);
+    ext4_inode_set_access_time(&sb, &is.inode, want);
+    const uint8_t *raw = (const uint8_t *)&is;
+    for (size_t i = 128; i < sizeof is; i++)
+        CHECK_EQ(raw[i], 0xAA);
+    CHECK_EQ(ext4_inode_get_modif_time(&sb, &is.inode).sec, want.sec);
+    CHECK_EQ(ext4_inode_get_modif_time(&sb, &is.inode).nsec, 0u);
+
+    sb.inode_size = to_le16(256);
+    memset(&is, 0, sizeof is);
+    ext4_inode_set_extra_isize(&sb, &is.inode, 12);     // up to the modification time's
+    is.inode.atime_extra = to_le32(0xAAAAAAA8);
+    ext4_inode_set_modif_time(&sb, &is.inode, want);
+    ext4_inode_set_access_time(&sb, &is.inode, want);
+    CHECK_EQ(to_le32(is.inode.mtime_extra), 999999999u << 2);
+    CHECK_EQ(to_le32(is.inode.atime_extra), 0xAAAAAAA8);
+    CHECK_EQ(ext4_inode_get_modif_time(&sb, &is.inode).nsec, 999999999u);
+    CHECK_EQ(ext4_inode_get_access_time(&sb, &is.inode).nsec, 0u);
+    is.inode.mtime_extra = to_le32(5u << 2 | 1);        // an epoch bit
+    CHECK_EQ(ext4_inode_get_modif_time(&sb, &is.inode).sec, want.sec);
+    CHECK_EQ(ext4_inode_get_modif_time(&sb, &is.inode).nsec, 5u);
+    is.inode.mtime_extra = to_le32(1000000000u << 2);   // more than a second: damage
+    CHECK_EQ(ext4_inode_get_modif_time(&sb, &is.inode).nsec, 0u);
+    ext4_inode_set_modif_time(&sb, &is.inode, (struct ext4_time){7, 0});
+    CHECK_EQ(to_le32(is.inode.mtime_extra), 0u);        // no old fraction left
 }
 
 // The hash seed (lib/lwext4/SOS-CHANGES.md): the caller's, or lwext4's fixed one with none.
@@ -1157,6 +1206,7 @@ TEST_MAIN(
     RUN(a_volume_from_linux_mkfs_defaults_is_refused);
     RUN(a_volume_from_linux_mkfs_with_sos_options_passes);
     RUN(new_inodes_take_the_hooks_time);
+    RUN(an_inodes_nanoseconds_stay_in_its_own_room);
     RUN(the_hash_seed_is_the_callers);
     RUN(the_accessors);
     RUN(refusals_and_a_full_card_leave_it_writable);

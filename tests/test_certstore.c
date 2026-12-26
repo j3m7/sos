@@ -551,10 +551,15 @@ TEST(info_is_cached_until_something_changes) {
     CHECK(!strcmp(again.state, first.state) && again.count == first.count && again.used);
     // Each change reads it again, once.
     int64_t mtime = 1735689600;                          // rewritten in place, same size
-    CHECK_EQ(fs_set_times(&FS_ROOT, CERTSTORE_FILE, mtime), FS_OK);
+    CHECK_EQ(fs_set_times(&FS_ROOT, CERTSTORE_FILE, fs_time_s(mtime)), FS_OK);
     certstore_info(&again);
     certstore_info(&again);
     CHECK_EQ(card_opens(), before + 2);
+    CHECK_EQ(fs_set_times(&FS_ROOT, CERTSTORE_FILE, (fs_time_t){ .sec = mtime, .nsec = 1000 }), FS_OK);
+    certstore_info(&again);                              // and within the same second
+    certstore_info(&again);
+    CHECK_EQ(card_opens(), before + 3);
+    before++;
     fs_mem_card_change(true);                            // another card (or the same, again)
     certstore_info(&again);
     certstore_info(&again);

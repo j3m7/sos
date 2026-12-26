@@ -140,10 +140,10 @@ typedef struct {
     uint32_t ino, gen;
 } fs_id_t;
 
-// What fs_stat() and fs_readdir() give: 288 bytes.
+// What fs_stat() and fs_readdir() give: 296 bytes.
 typedef struct {
     uint64_t size;                      // a directory's: the space it takes (its blocks)
-    int64_t mtime;                      // UTC seconds; 0 is a date, 1970-01-01
+    fs_time_t mtime;
     fs_id_t id;
     uint16_t mode, uid, gid;
     uint8_t kind;                       // fs_kind_t, in one byte
@@ -272,9 +272,9 @@ fs_err_t fs_sync_all(void);
 // has, where fs_sync_all() says FS_NOMEM and leaves it for later.
 fs_err_t fs_sync_for_reset(void);
 fs_err_t fs_close(fs_file_t *f);
-// Closed with this modification time (UTC seconds), for a handle opened to write, written or
+// Closed with this modification time, for a handle opened to write, written or
 // not; a handle opened only to read closes as fs_close() does.
-fs_err_t fs_close_at(fs_file_t *f, int64_t mtime);
+fs_err_t fs_close_at(fs_file_t *f, fs_time_t mtime);
 // Closed with this modification time and this mode, both in the close's one change to the file:
 // what writes a file private and gives it its mode at the end (`tar x`, `unzip`). No name is
 // looked up: the mode goes to the file the handle has open. `mtime` NULL: the time as fs_close()
@@ -286,7 +286,7 @@ fs_err_t fs_close_at(fs_file_t *f, int64_t mtime);
 // it had. When the close itself fails the file has the mode it had, too. For a file that
 // existed before and is written in place, a power cut can leave new data under the old mode: a
 // file that must become narrower is narrowed before it is written.
-fs_err_t fs_close_as(fs_file_t *f, const fs_cred_t *who, const int64_t *mtime, unsigned mode);
+fs_err_t fs_close_as(fs_file_t *f, const fs_cred_t *who, const fs_time_t *mtime, unsigned mode);
 
 // Names and directories.
 fs_err_t fs_stat(const fs_cred_t *who, const char *path, fs_stat_t *st);
@@ -312,7 +312,7 @@ fs_err_t fs_remove(const fs_cred_t *who, const char *path);     // a file or an 
 // FS_INVAL.
 #define FS_RENAME_REPLACE 0x01u
 fs_err_t fs_rename(const fs_cred_t *who, const char *from, const char *to, unsigned flags);
-fs_err_t fs_set_times(const fs_cred_t *who, const char *path, int64_t mtime);
+fs_err_t fs_set_times(const fs_cred_t *who, const char *path, fs_time_t mtime);
 // The permission bits of `path` (permissions.md §3): for its owner (the credential's uid is the
 // file's) and for root and the system, else FS_ACCES. A mode past 07777 is FS_INVAL; the set-uid
 // and set-gid bits are dropped, and the sticky bit on anything but a directory.
@@ -382,6 +382,11 @@ fs_card_t fs_card_id(void);                     // the card mounted now (§4.3)
 // first mount.
 fs_card_t fs_card_last(void);
 void fs_close_owner(uint8_t owner);             // everything an owner has open (§4.6)
+
+// The clock, as files are stamped with it: the one to compare with a file's time. time() is its
+// seconds alone, so a file written in the current second can be newer than time() says.
+// It asks no backend and reads no card.
+fs_time_t fs_now(void);
 
 // Whether the backend holds `mtime` (UTC seconds) as a file's modification time, which
 // fs_set_times() would otherwise refuse with FS_INVAL: 1970 to 2038 (ext4's 32-bit seconds). For

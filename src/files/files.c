@@ -283,7 +283,7 @@ static bool resolve(shell_t *sh, const char *arg, char *out) {
 
 // What is at `path`, looked up as `who`: its kind (fs_kind_t), or -1 if the lookup failed (no
 // such name, or any other reason, as a failed f_stat() was taken before). Not inlined: the
-// fs_stat_t (288 bytes) is this frame's alone, not its callers', which go on to deeper calls.
+// fs_stat_t (296 bytes) is this frame's alone, not its callers', which go on to deeper calls.
 static __attribute__((noinline)) int kind_at(const fs_cred_t *who, const char *path) {
     fs_stat_t st;
     return fs_stat(who, path, &st) == FS_OK ? st.kind : -1;

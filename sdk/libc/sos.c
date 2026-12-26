@@ -101,10 +101,11 @@ static int number_of(int fd) {
     int r = open_number(files[fd].path, O_RDONLY, 0);
     if (r < 0)
         return r;
-    sos_stat_t is;
+    sos_stat_t is = {0};
     off64_t at = files[fd].at;
     int bad = call(SOS_CALL_FSTAT, r, (int)&is, sizeof is, 0);
-    if (bad >= 0 && (is.ino != files[fd].was.ino || is.size != files[fd].was.size || is.mtime != files[fd].was.mtime))
+    if (bad >= 0 && (is.ino != files[fd].was.ino || is.size != files[fd].was.size || is.mtime != files[fd].was.mtime ||
+                     is.mtime_nsec != files[fd].was.mtime_nsec))
         bad = -ESTALE;
     if (bad >= 0)
         bad = call(SOS_CALL_LSEEK, r, (int)&at, SEEK_SET, 0);
@@ -225,11 +226,12 @@ static int stat_done(int r, const sos_stat_t *from, struct stat *to) {
     to->st_blksize = SOS_IO_MAX;
     to->st_blocks = (unsigned long)((from->size + 511) / 512);
     to->st_mtim.tv_sec = to->st_atim.tv_sec = to->st_ctim.tv_sec = (time_t)from->mtime;
+    to->st_mtim.tv_nsec = to->st_atim.tv_nsec = to->st_ctim.tv_nsec = (long)from->mtime_nsec;
     return 0;
 }
 
 int stat(const char *path, struct stat *to) {
-    sos_stat_t s;
+    sos_stat_t s = {0};
     return stat_done(call(SOS_CALL_STAT, (int)path, (int)strlen(path), (int)&s, sizeof s), &s, to);
 }
 
@@ -241,7 +243,7 @@ int fstat(int fd, struct stat *to) {
         to->st_mode = isatty(fd) ? S_IFCHR | 0600 : S_IFIFO | 0600;
         return 0;
     }
-    sos_stat_t s;
+    sos_stat_t s = {0};
     return stat_done(on_file(SOS_CALL_FSTAT, fd, (int)&s, sizeof s, 0), &s, to);
 }
 

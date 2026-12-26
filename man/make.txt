@@ -82,9 +82,10 @@ WHEN IT STOPS
     card is changed, make stops and removes nothing.
 
 TIMES
-    make goes by the files' times, in whole seconds: a file saved in the very
-    second its target was made in isn't seen as newer (-B helps). While the
-    clock isn't set, make refuses to work without -B ('man timectl').
+    make goes by the files' times. A file copied with its date (SFTP, tar) has
+    whole seconds, so one saved in the second its target was made in may count
+    as older: -B helps. While the clock isn't set, make refuses to work
+    without -B ('man timectl').
 
 SEE ALSO
     native, sh, edit, timectl, core1

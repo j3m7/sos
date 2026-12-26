@@ -4,7 +4,7 @@
 // The file layer's backend in memory, for host tests (docs/design/ext4.md §4.5). It answers as
 // an ext4 card does through SOS's ext4 backend (fs_ext4.c), so that a test passes here and on
 // the card alike: names are their bytes, case and all; a missing directory on the way is
-// FS_NOPATH and a file on the way FS_NOTDIR; times are whole seconds; a file has its identity
+// FS_NOPATH and a file on the way FS_NOTDIR; times have nanoseconds; a file has its identity
 // from the moment it is made; a short write is FS_NOSPC. tests/test_fs_diff.c compares the two
 // call by call. Host only: fs_mem.c lists each rule, and what an ext4 card does that this
 // doesn't.
@@ -95,7 +95,8 @@ fs_err_t fs_mem_force_name(const char *path, const char *name);
 // `keep_files` (the same card mounted again) or are gone (another card).
 void fs_mem_card_change(bool keep_files);
 
-// The clock that stamps files and directories (UTC seconds; it starts at 0).
+// The clock that stamps files and directories (it starts at 0); the second in whole seconds.
+void fs_mem_set_clock(fs_time_t t);
 void fs_mem_set_time(int64_t t);
 
 // Files open now: opens that succeeded and haven't closed (a card change forgets them, and a

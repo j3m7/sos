@@ -5,8 +5,8 @@
 // that bring a file up to date, and no others.
 //
 // - A target is made when it isn't there, when a file it is made from is newer, or when one of those
-//   was made in this run. Times are the card's, in whole seconds, so a file whose recipe ran counts as
-//   made anew when its time is the second the recipe began in, or later. With the clock not set nothing
+//   was made in this run. Times are the card's (fs_time_t). A file whose recipe ran counts as
+//   made anew when its time is the moment the recipe began, or later. With the clock not set nothing
 //   is made without -B, as no time says anything then.
 // - It runs on core 0 as a shell job: the graph is walked a few files a pass, and each recipe line
 //   runs as an inner line of the job (shell.h, shell_sub_start()), as a script's lines do
@@ -30,13 +30,14 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "fs/fs_types.h"
 #include "shell/shell.h"
 
 typedef struct {
     bool exists, is_file;
     uint32_t ino, gen;
     uint64_t size;
-    int64_t mtime;
+    fs_time_t mtime;
 } make_stat_t;
 
 typedef enum { MAKE_GONE, MAKE_BUSY, MAKE_KEPT } make_rm_t;
@@ -53,7 +54,7 @@ typedef struct {
     // The whole file in *text (heap_release(HEAP_SHELL)), a byte of room after it. NULL, or why not.
     const char *(*load)(const void *who, const char *path, size_t max, char **text, size_t *len);
     make_rm_t (*remove)(const void *who, const char *path, const char **why);
-    bool (*now)(int64_t *unix_s);               // false: the clock isn't set
+    bool (*now)(fs_time_t *t);                  // the clock files are dated with; false: it isn't set
     bool (*stopping)(void);                     // a program nobody waits for hasn't ended yet
     uint64_t (*us)(void);
     void (*note)(const char *path, const char *why);    // the log: removed (NULL), or why not

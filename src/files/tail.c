@@ -55,7 +55,7 @@ static size_t last_lines(const char *buf, size_t len, unsigned long want) {
 }
 
 // What `path` is: FS_OK with whether it is a directory and its size, or why not. Not inlined:
-// the fs_stat_t (288 bytes) is this frame's alone, not under the read that follows.
+// the fs_stat_t (296 bytes) is this frame's alone, not under the read that follows.
 static __attribute__((noinline)) fs_err_t stat_at(const fs_cred_t *who, const char *path,
                                                   bool *dir, uint64_t *size) {
     fs_stat_t st;

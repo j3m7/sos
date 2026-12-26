@@ -299,7 +299,10 @@ TEST(reading) {
     CHECK_EQ(fs_mem_open_files(), 0);
     // Changed in place: another time, and removed.
     CHECK_EQ(find("/~alice/plots/a.txt"), HTTPD_FILE_OK);
-    CHECK_EQ(fs_set_times(&FS_SYSTEM, path, 2000), FS_OK);
+    CHECK_EQ(fs_set_times(&FS_SYSTEM, path, fs_time_s(2000)), FS_OK);
+    CHECK_EQ(read_at(0, 4, ""), HTTPD_FILE_CHANGED);
+    CHECK_EQ(find("/~alice/plots/a.txt"), HTTPD_FILE_OK);           // within the same second
+    CHECK_EQ(fs_set_times(&FS_SYSTEM, path, (fs_time_t){ .sec = 2000, .nsec = 1000 }), FS_OK);
     CHECK_EQ(read_at(0, 4, ""), HTTPD_FILE_CHANGED);
     CHECK_EQ(find("/~alice/plots/a.txt"), HTTPD_FILE_OK);
     CHECK_EQ(fs_remove(&FS_SYSTEM, path), FS_OK);

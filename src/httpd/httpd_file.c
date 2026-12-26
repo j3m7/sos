@@ -160,7 +160,7 @@ static httpd_file_result_t found_plain(httpd_file_t *f, const fs_stat_t *st, boo
 static httpd_file_result_t look_gz(httpd_file_t *f, fs_stat_t *st) {
     const fs_id_t id = f->id;
     const uint64_t size = f->size;
-    const int64_t mtime = f->mtime;
+    const fs_time_t mtime = f->mtime;
     httpd_file_result_t r = check(f, f->owner, st);
     if (r == HTTPD_FILE_OK)
         r = st->kind == FS_KIND_FILE ? found(f, st) : refuse(f, "isn't a file");
@@ -214,7 +214,7 @@ static httpd_file_result_t open_list(const httpd_path_t *p, httpd_file_t *f, fs_
     return outside(err);
 }
 
-// Look at one name. The fs_stat_t (288 bytes) is this frame's alone.
+// Look at one name. The fs_stat_t (296 bytes) is this frame's alone.
 static __attribute__((noinline)) httpd_file_result_t look(const httpd_path_t *p, const httpd_conf_t *conf,
                                                           bool gzip, httpd_file_t *f) {
     fs_stat_t st;
@@ -290,7 +290,7 @@ static __attribute__((noinline)) httpd_file_result_t open_again(httpd_file_t *f)
     if (err != FS_OK)
         return outside(err) == HTTPD_FILE_NONE ? HTTPD_FILE_CHANGED : outside(err);
     if (st.id.ino != f->id.ino || st.id.gen != f->id.gen || st.size != f->size ||
-        st.mtime != f->mtime)
+        !fs_time_same(st.mtime, f->mtime))
         return HTTPD_FILE_CHANGED;
     return open_file(f);
 }

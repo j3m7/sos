@@ -12,6 +12,7 @@
 #include <stdint.h>
 #include <stdlib.h>
 #include <sys/time.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 #include "core/board.h"
@@ -88,11 +89,23 @@ static int64_t board_clock_s(void) {
     return tv.tv_sec;
 }
 
+// The always-on timer: whole milliseconds, and a warm restart leaves it running.
 static bool aon_running;
+static int64_t aon_at_set_ms;
+static uint64_t aon_boot_at_set_us;
 bool aon_timer_is_running(void) { return aon_running; }
-bool aon_timer_set_time(const struct timespec *ts) { (void)ts; return true; }
-bool aon_timer_start(const struct timespec *ts) { (void)ts; aon_running = true; return true; }
-bool aon_timer_get_time(struct timespec *ts) { ts->tv_sec = board_clock_s(); ts->tv_nsec = 0; return true; }
+bool aon_timer_set_time(const struct timespec *ts) {
+    aon_at_set_ms = (int64_t)ts->tv_sec * 1000 + ts->tv_nsec / 1000000;
+    aon_boot_at_set_us = boot_us;
+    return true;
+}
+bool aon_timer_start(const struct timespec *ts) { aon_running = true; return aon_timer_set_time(ts); }
+bool aon_timer_get_time(struct timespec *ts) {
+    int64_t ms = aon_at_set_ms + (int64_t)(boot_us - aon_boot_at_set_us) / 1000;
+    ts->tv_sec = (time_t)(ms / 1000);
+    ts->tv_nsec = (long)(ms % 1000) * 1000000;
+    return true;
+}
 
 // --- the board: no RTC, default settings, a history sector ---------------------------------------
 
@@ -300,9 +313,8 @@ tls_conn_t *tls_open_ex(const char *host, uint16_t port, const tls_opts_t *o,
     int64_t clock = board_clock_s();
     bool date_error = clock < peer.not_before || clock > peer.not_after;
     bool waived = tls_dates_waived(use, timesync_clock_set(), o->relax_dates);    // the real one
-    if (date_error && waived) {
-        c->stats.dates_unchecked = true;
-    } else if (date_error) {
+    c->stats.dates_unchecked = waived;
+    if (date_error && !waived) {
         c->fails = true;
         c->stats.dates_refused = true;
     }
@@ -549,11 +561,48 @@ static bool clock_near(int64_t t) {
     return board_clock_s() >= t && board_clock_s() < t + 600;
 }
 
+// A boot with the always-on timer stopped (power was off), or running at `t` and 250 ms.
+static void boot_with_aon(bool running, int64_t t) {
+    wall_set = false;                       // gettimeofday() starts again from 1970
+    aon_running = running;
+    aon_timer_set_time(&(struct timespec){.tv_sec = (time_t)t, .tv_nsec = 250 * 1000000});
+    timesync_boot();
+}
+
+// Without an RTC a warm restart goes on from the time before it, to the millisecond, and the clock
+// counts as not set all the same. A stopped timer or an impossible time gives nothing.
+TEST(a_warm_restart_keeps_the_time_unconfirmed) {
+    struct timeval tv;
+    boot_with_aon(false, TRUE_NOW);
+    CHECK(!wall_set && !timesync_clock_set());
+    boot_with_aon(true, BUILD - 1);
+    CHECK(!wall_set && !timesync_clock_set());
+    boot_with_aon(true, TIMETRUST_LATEST + 1);
+    CHECK(!wall_set && !timesync_clock_set());
+    boot_with_aon(true, TRUE_NOW);
+    fake_gettimeofday(&tv, NULL);
+    CHECK_EQ(tv.tv_sec, TRUE_NOW);
+    CHECK_EQ(tv.tv_usec, 250000);
+    CHECK(!timesync_clock_set() && !timesync_clock_checked() && !timesync_clock_verified());
+    timesync_info_t info;
+    timesync_info(&info);
+    CHECK(!info.source);
+}
+
+// A clock that is set is kept in the always-on timer too, for the next restart.
+TEST(a_set_clock_outlives_a_warm_restart) {
+    int64_t before = board_clock_s();
+    wall_set = false;
+    boot_us += 3000000;
+    timesync_boot();
+    CHECK(board_clock_s() >= before + 2 && board_clock_s() <= before + 3);
+}
+
 // The clock isn't set, so dates aren't checked: the time is taken, and the floor stays.
 TEST(the_first_sync_sets_the_clock_only) {
     memset(sector, 0xff, sizeof(sector));
     history_nts_floor((uint32_t)FLOOR, false);
-    timesync_boot();
+    boot_with_aon(true, FLOOR + DAY / 8);   // a warm restart: a time that fits, but not a set clock
     CHECK(!timesync_clock_set());
     CHECK_EQ(timesync_floor(), FLOOR);
     // Also when the server asks for new keys twice meanwhile.
@@ -566,6 +615,128 @@ TEST(the_first_sync_sets_the_clock_only) {
     CHECK_EQ(timesync_floor(), FLOOR);
     CHECK_EQ(flash_floor(), FLOOR);
 }
+
+// A story from a board's start: timesync.c's own variables are as at power-up only until a sync, so
+// each runs in a process of its own, forked before the first.
+static void in_a_child(void (*story)(void)) {
+    fflush(stdout);
+    pid_t pid = fork();
+    if (pid == 0) {
+        test_failures = 0;
+        story();
+        fflush(stdout);
+        _exit(test_failures ? 1 : 0);
+    }
+    int status = -1;
+    CHECK(pid > 0 && waitpid(pid, &status, 0) == pid);
+    CHECK_EQ(status, 0);
+}
+
+// One pass of the main loop with the network up, and the sync it starts, if any. The key exchanges.
+static unsigned network_pass(void) {
+    unsigned opens = tls_opens;
+    timesync_network_up();
+    run_until_idle();
+    return tls_opens - opens;
+}
+
+// One pass that starts no sync, with kept keys neither.
+static bool asks_nothing(void) {
+    timesync_info_t info;
+    timesync_network_up();
+    timesync_info(&info);
+    return !info.syncing;
+}
+
+// Started by the board itself: the sync that sets the clock, then one with dates checked, which
+// moves the floor, and no third.
+static void story_a_second_sync_checks_the_dates(void) {
+    memset(sector, 0xff, sizeof(sector));
+    history_nts_floor((uint32_t)FLOOR, false);
+    CHECK(timesync_floor_reset());              // as if never synced
+    boot_with_aon(false, 0);
+    peer.not_before = NEW_FROM;
+    peer.not_after = NEW_UNTIL;
+    peer.time_s = TRUE_NOW;
+    CHECK_EQ(network_pass(), 1);
+    CHECK(timesync_clock_set() && clock_near(TRUE_NOW));
+    CHECK_EQ(timesync_floor(), BUILD);
+    CHECK_EQ(network_pass(), 1);
+    CHECK(timesync_floor() >= TRUE_NOW && flash_floor() >= TRUE_NOW);
+    timeconv_drift_t d;
+    timesync_drift(&d);
+    CHECK(!d.xosc);                             // nothing measured over the seconds between the two
+    boot_us += 3600 * 1000000ull;
+    CHECK(asks_nothing());
+}
+TEST(a_second_sync_checks_the_dates) { in_a_child(story_a_second_sync_checks_the_dates); }
+
+// The second sync fails: the clock stays set, the floor where it was, and it isn't tried again.
+static void story_a_second_sync_that_fails_is_let_be(void) {
+    CHECK(timesync_floor_reset());
+    boot_with_aon(false, 0);
+    peer.not_before = NEW_FROM;
+    peer.not_after = NEW_UNTIL;
+    peer.time_s = TRUE_NOW;
+    CHECK_EQ(network_pass(), 1);
+    peer.not_after = TRUE_NOW - DAY;
+    CHECK_EQ(network_pass(), 1);
+    CHECK(failed_with("certificate expired"));
+    CHECK(timesync_clock_set() && timesync_clock_verified() && clock_near(TRUE_NOW));
+    CHECK_EQ(timesync_floor(), BUILD);
+    boot_us += 3600 * 1000000ull;
+    CHECK(asks_nothing());
+}
+TEST(a_second_sync_that_fails_is_let_be) { in_a_child(story_a_second_sync_that_fails_is_let_be); }
+
+// A sync asked for between the two checks the dates itself: no other follows.
+static void story_a_sync_asked_for_is_the_second_one(void) {
+    boot_with_aon(false, 0);
+    peer.not_before = NEW_FROM;
+    peer.not_after = NEW_UNTIL;
+    peer.time_s = TRUE_NOW;
+    CHECK_EQ(network_pass(), 1);
+    CHECK(sync_from(NEW_FROM, NEW_UNTIL, TRUE_NOW + 60));
+    CHECK(timesync_floor() >= TRUE_NOW);
+    CHECK(asks_nothing());
+}
+TEST(a_sync_asked_for_is_the_second_one) { in_a_child(story_a_sync_asked_for_is_the_second_one); }
+
+// One asked for while the second runs takes it over; asked again, that one is running already.
+static void story_a_sync_asked_for_takes_the_second_over(void) {
+    boot_with_aon(false, 0);
+    peer.not_before = NEW_FROM;
+    peer.not_after = NEW_UNTIL;
+    peer.time_s = TRUE_NOW;
+    CHECK_EQ(network_pass(), 1);
+    timesync_network_up();
+    CHECK(timesync_request_nts());
+    CHECK(!timesync_request_nts());
+    run_until_idle();
+    CHECK(timesync_floor() >= TRUE_NOW);
+    CHECK(asks_nothing());
+}
+TEST(a_sync_asked_for_takes_the_second_over) { in_a_child(story_a_sync_asked_for_takes_the_second_over); }
+
+// The retry with dates unchecked, of a clock that was set, is followed by none.
+static void story_a_relaxed_retry_has_no_second_sync(void) {
+    boot_with_aon(false, 0);
+    CHECK_EQ(timesync_set_by_hand(NEW_UNTIL + 30 * DAY), TIMESYNC_SET_NO_RTC);
+    CHECK(sync_from(NEW_FROM, NEW_UNTIL, TRUE_NOW));
+    CHECK(timesync_clock_verified() && clock_near(TRUE_NOW));
+    CHECK(asks_nothing());
+}
+TEST(a_relaxed_retry_has_no_second_sync) { in_a_child(story_a_relaxed_retry_has_no_second_sync); }
+
+// A time set by hand between the two isn't replaced at once.
+static void story_a_time_set_by_hand_ends_the_second_sync(void) {
+    boot_with_aon(false, 0);
+    peer.not_after = NEW_UNTIL;
+    CHECK_EQ(network_pass(), 1);
+    CHECK_EQ(timesync_set_by_hand(TRUE_NOW + DAY), TIMESYNC_SET_NO_RTC);
+    CHECK(asks_nothing());
+}
+TEST(a_time_set_by_hand_ends_the_second_sync) { in_a_child(story_a_time_set_by_hand_ends_the_second_sync); }
 
 // A time at which the server's certificate isn't valid is refused, before it and after it, and one
 // whose dates aren't known.
@@ -635,6 +806,13 @@ TEST(a_reset_forgets_the_floor) {
 }
 
 TEST_MAIN(
+    RUN(a_warm_restart_keeps_the_time_unconfirmed);
+    RUN(a_second_sync_checks_the_dates);
+    RUN(a_second_sync_that_fails_is_let_be);
+    RUN(a_time_set_by_hand_ends_the_second_sync);
+    RUN(a_sync_asked_for_is_the_second_one);
+    RUN(a_sync_asked_for_takes_the_second_over);
+    RUN(a_relaxed_retry_has_no_second_sync);
     RUN(the_first_sync_sets_the_clock_only);
     RUN(a_time_outside_the_certificates_dates);
     RUN(new_keys_start_the_samples_again);
@@ -642,4 +820,5 @@ TEST_MAIN(
     RUN(a_good_sync_moves_the_floor);
     RUN(keys_end_with_their_certificate);
     RUN(a_reset_forgets_the_floor);
+    RUN(a_set_clock_outlives_a_warm_restart);
 )

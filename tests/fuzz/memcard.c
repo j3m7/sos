@@ -60,7 +60,7 @@ static fs_err_t g_open(fs_file_store_t *f, const fs_cred_t *who, const char *pat
 // card, must not happen under the lwIP lock, which stops all networking meanwhile (#525).
 bool fake_lwip_locked(void) __attribute__((weak));
 
-static fs_err_t g_close(fs_file_store_t *f, const int64_t *mtime, unsigned mode) {
+static fs_err_t g_close(fs_file_store_t *f, const fs_time_t *mtime, unsigned mode) {
     if (fake_lwip_locked && fake_lwip_locked()) {
         fprintf(stderr, "memcard: a file closed under the lwIP lock\n");
         abort();
@@ -122,7 +122,7 @@ static fs_err_t g_replace(const fs_cred_t *who, const char *from, const char *to
     return guard("replace", who, to, err);
 }
 
-static fs_err_t g_set_times(const fs_cred_t *who, const char *path, int64_t mtime) {
+static fs_err_t g_set_times(const fs_cred_t *who, const char *path, fs_time_t mtime) {
     return guard("set_times", who, path, mem->set_times(who, path, mtime));
 }
 

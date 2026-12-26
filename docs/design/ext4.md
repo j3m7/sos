@@ -175,9 +175,9 @@ fs_err_t fs_file_id(const fs_file_t *f, fs_id_t *id);
 fs_err_t fs_truncate(fs_file_t *f);               // at the position
 fs_err_t fs_sync(fs_file_t *f);
 fs_err_t fs_close(fs_file_t *f);
-fs_err_t fs_close_at(fs_file_t *f, int64_t mtime);  // closed with this modification time
+fs_err_t fs_close_at(fs_file_t *f, fs_time_t mtime);  // closed with this modification time
 // Closed with this time (NULL: as fs_close()) and this mode, the mode as fs_set_mode() gives one.
-fs_err_t fs_close_as(fs_file_t *f, const fs_cred_t *who, const int64_t *mtime, unsigned mode);
+fs_err_t fs_close_as(fs_file_t *f, const fs_cred_t *who, const fs_time_t *mtime, unsigned mode);
 
 fs_err_t fs_stat(const fs_cred_t *who, const char *path, fs_stat_t *st);
 fs_err_t fs_opendir(fs_dir_t *d, const fs_cred_t *who, const char *path);
@@ -191,7 +191,7 @@ fs_err_t fs_closedir(fs_dir_t *d);
 fs_err_t fs_mkdir(const fs_cred_t *who, const char *path);
 fs_err_t fs_remove(const fs_cred_t *who, const char *path);          // a file or an empty directory
 fs_err_t fs_rename(const fs_cred_t *who, const char *from, const char *to, unsigned flags);
-fs_err_t fs_set_times(const fs_cred_t *who, const char *path, int64_t mtime);
+fs_err_t fs_set_times(const fs_cred_t *who, const char *path, fs_time_t mtime);
 fs_err_t fs_set_mode(const fs_cred_t *who, const char *path, unsigned mode);
 fs_err_t fs_set_owner(const fs_cred_t *who, const char *path, uint16_t uid, uint16_t gid);
 fs_err_t fs_space(uint64_t *total, uint64_t *free_bytes);
@@ -214,8 +214,8 @@ with `f_gets()`'s exact rules, serves `time/tzzone.c`; it is a helper, not a lay
   (608 bytes, its sector buffer included) and the `DIR` (88) were inside the handles until
   phase 4 (decision §12, 14); step 7 shrank the stores to the ext4 backend's state (§17).
 - **`fs_stat_t`:** the kind (file, directory, link, other: §4.7), size (a directory's: the
-  space it takes), mode, uid, gid, the modification time in UTC seconds (0 is a date,
-  1970-01-01), an identity (`fs_id_t`), and the name for `fs_readdir()`; 288 bytes.
+  space it takes), mode, uid, gid, the modification time in UTC (`fs_time_t`: seconds and
+  nanoseconds; 0 is a date, 1970-01-01), an identity (`fs_id_t`), and the name for `fs_readdir()`; 296 bytes.
   The identity is the inode number and generation over ext4. Over FatFs it is the first data
   cluster (0 for an empty file), which is what `script/script_held.c` and `files/script_fs.c` compare
   today (decision §12, 23); a caller that looks for a changed file compares the size and time
@@ -225,7 +225,7 @@ with `f_gets()`'s exact rules, serves `time/tzzone.c`; it is a helper, not a lay
   directory is the same one (added 2026-12-12, with `script_held.c`'s move); over ext4 its inode
   number and generation.
 - **The getters** (`fs_tell()`, `fs_size()`, `fs_file_id()`, `fs_dir_size()`, `fs_dir_id()`)
-  copy one value out: `f_size()` has 30 uses, and a 288-byte `fs_stat_t` for a size would be
+  copy one value out: `f_size()` has 30 uses, and a 296-byte `fs_stat_t` for a size would be
   stack for a name a file handle doesn't know. On a stale handle they return 0; the next read,
   write or close says `FS_STALE`.
 - **`fs_close_at()`** gives a file the time it closes with: tar's dates without a second lookup
@@ -344,7 +344,11 @@ FatFs would allow. Over lwext4 the table is all there is.
 
 ### 4.4 Times
 
-Dates on the card are UTC seconds. The layer stamps a file's modification time when a written
+Dates on the card are UTC, in seconds and nanoseconds (`fs_time_t`, since #1782; before, seconds).
+The board's clock is good to a microsecond (`fs_now()`, the one files are stamped with), and an archive
+or SFTP gives whole seconds. Over ext4 the nanoseconds are in the inode's extra fields, which every
+card SOS formats has; an inode without them keeps seconds. The epoch bits beside them are
+written as 0 and not read, so dates end in 2038 as before. The layer stamps a file's modification time when a written
 handle closes, and a directory's when an entry in it changes, from the same clock FatFs's
 `get_fattime()` reads. `fs_close_at()` serves tar's files and `fs_set_times()` its directories
 and SFTP (`fattime_pin()` and `f_utime` today). Access times are not kept: each would be a

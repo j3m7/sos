@@ -530,7 +530,7 @@ static __attribute__((noinline)) bool draft_as_built(const fs_cred_t *who, const
     fs_stat_t st;
     if (fs_stat(who, draft_path, &st) != FS_OK)
         return true;                        // gone: nothing to keep
-    return st.size == env->draft_size && st.mtime == env->draft_mtime;
+    return st.size == env->draft_size && fs_time_same(st.mtime, env->draft_mtime);
 }
 
 const char *outbox_settle(const fs_cred_t *who, const outbox_env_t *env, const char *draft_path,

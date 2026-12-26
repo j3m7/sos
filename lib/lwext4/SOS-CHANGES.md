@@ -376,10 +376,22 @@ it replays from the log, not from the cache.
 docs/design/ext4.md §5.2, 4. Offer upstream (lwext4 has no time source at all).
 
 A new inode's access, change and modification times were 0, and so was the superblock's making
-time. `ext4_time_hook`, if set, gives the time (UTC seconds) they take, and the creation time
+time. `ext4_time_hook`, if set, gives the time they take, and the creation time
 too where the inode has room for it. Without it they stay 0. Later times are the file layer's
 to set (§4.4). lwext4 writes no epoch bits, so from 2038 Linux reads its times as before 1970;
 a limit kept for now.
+
+### `src/ext4_inode.c`, `include/ext4_types.h` and the calls that set or give a time: nanoseconds
+
+#1782. Offer upstream with the time hook.
+
+lwext4 read and wrote only the 32-bit seconds of an inode's times. A file with nanoseconds
+from Linux kept them when lwext4 gave it a new time, so the result was neither. Times are now a
+`struct ext4_time` of seconds and nanoseconds everywhere: the hook (one reading of the clock), the
+inode's setters and getters (which take the superblock, to see whether the inode has the extra fields,
+`extra_isize`), `ext4_*time_set()`, `ext4_*time_get()`, `ext4_inode_mtime_set()` and
+`ext4_inode_stamp()`. A new inode's `extra_isize` is set before its times. Nanoseconds of 1e9 or more
+(a damaged inode) read as 0. The epoch bits are written as 0 and not read, as before (above).
 
 ### `src/ext4_mkfs.c`, `include/ext4_mkfs.h`: the directory hash's seed from the caller
 
