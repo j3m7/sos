@@ -1,13 +1,13 @@
 # Packages: design note
 
-Status (2026-12-25): **design; §12's step 1 is written, not reviewed.** `pkg` downloads, installs,
+Status (2026-12-25): **written; the repository isn't there yet (§12).** `pkg` downloads, installs,
 lists and removes apps that come as one signed tar file each, and checks what they need. It builds on [archives.md](archives.md) (`tar`,
-`files/extract.h`) and [run-by-name.md](run-by-name.md) §7, which left an `app install` for later.
+`files/tarread.h`) and [run-by-name.md](run-by-name.md) §7, which left an `app install` for later.
 
 ## 1. The problem
 
-- An app of several files is a directory in `apps` and a launcher in `bin`. Today a script on a
-  workstation copies them over SFTP, all apps at once, into one user's home.
+- An app of several files is a directory in `apps` and a launcher in `bin`. Before this, a script on a
+  workstation copied them over SFTP, all apps at once, into one user's home.
 - Apps use each other's modules (`geom` needs `tui`; `foil` needs `airfoils`), and nothing says so
   until a `require` fails.
 - Nothing records which version is installed, or which files to remove.
@@ -23,7 +23,7 @@ lists and removes apps that come as one signed tar file each, and checks what th
 | 5 | Signatures | **Taken:** packages are signed, and the trusted keys are a file on the card (§7) |
 | 6 | The signature's form | *Recommended:* OpenSSH's (`ssh-keygen -Y sign`), Ed25519 keys only (§7) |
 | 7 | What is signed | *Recommended:* `PKG`, which holds every file's SHA-256 (§3) |
-| 8 | Unsigned packages | *Recommended:* refused, but for `--unsigned` with an archive on the card; never for a download (§7) |
+| 8 | Unsigned packages | **Taken:** refused, but for `--unsigned` with an archive on the card, root's too; never for a download (§7) |
 | 9 | Where the trusted keys are | *Recommended:* `/var/conf/pkg/keys`, root's, for system and users' installs alike (§7) |
 | 10 | Scripts run at install or removal | *Recommended:* none, ever |
 | 11 | What `pkg` is written in | *Recommended:* C, in the firmware: root's Lua scripts run as "nobody", so a Lua `pkg` couldn't write `/var` |
