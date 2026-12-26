@@ -34,7 +34,8 @@
 # SOS_DEPS_DIR, the SDK's local copy and an unset() of each library tree the main checkout's
 # names, so that the pin decides; the git metadata stays in the main checkout. For a branch from
 # before cmake/deps.cmake, which doesn't read SOS_DEPS_DIR, it also names the trees of the
-# branch's pins one by one, for as long as the branch lacks that file.
+# branch's pins (those of now: not followed later) one by one, for as long as the branch lacks
+# that file.
 
 set -euo pipefail
 

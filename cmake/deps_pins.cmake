@@ -44,12 +44,14 @@ endfunction()
 
 # ${out}: the commit the tree at ${dir} is checked out at; empty when ${dir} isn't a git
 # checkout of its own (a plain copy inside another repository would give that one's commit).
+# Without the GIT_DIR a hook or a `git rebase -x` command is given: it wins over -C.
 function(sos_deps_commit dir out)
     set(${out} "" PARENT_SCOPE)
     if (NOT SOS_GIT_EXE OR NOT IS_DIRECTORY "${dir}")
         return()
     endif()
-    execute_process(COMMAND ${SOS_GIT_EXE} -C ${dir} rev-parse --show-toplevel HEAD
+    execute_process(COMMAND ${CMAKE_COMMAND} -E env --unset=GIT_DIR --unset=GIT_WORK_TREE
+            --unset=GIT_COMMON_DIR ${SOS_GIT_EXE} -C ${dir} rev-parse --show-toplevel HEAD
         OUTPUT_VARIABLE got RESULT_VARIABLE rc ERROR_QUIET OUTPUT_STRIP_TRAILING_WHITESPACE)
     if (NOT rc EQUAL 0)
         return()

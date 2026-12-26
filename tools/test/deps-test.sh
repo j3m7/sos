@@ -179,6 +179,19 @@ for n in "${names[@]}"; do
         fail "SOS_DEPS_DIR: no tree of $n at its pin"
 done
 
+# With GIT_DIR set, as in a command `git rebase -x` runs in a worktree: the trees are still found
+# at their pins, a missing one is made, and the checkout itself stays where it was.
+q cmake --build "$tmp/b-deps" || fail "the build after configuring failed"
+q git -C "$repo" worktree add --detach "$tmp/linked"
+gitdir=$(git -C "$tmp/linked" rev-parse --absolute-git-dir)
+before=$(git -C "$tmp/linked" rev-parse HEAD)
+got=$(GIT_DIR=$gitdir cmake --build "$tmp/b-deps" 2>&1) || fail "a build with GIT_DIR set: $got"
+GIT_DIR=$gitdir q "$tmp/linked/tools/deps.sh" copies "$tmp/gdeps" || fail "copies with GIT_DIR set failed"
+[[ $(git -C "$tmp/gdeps/lua-${v1[lua]:0:12}" rev-parse HEAD) == "${v1[lua]}" ]] ||
+    fail "copies with GIT_DIR set made no checkout of lua"
+[[ $(git -C "$tmp/linked" rev-parse HEAD) == "$before" && -z $(git -C "$tmp/linked" status --porcelain) ]] ||
+    fail "copies with GIT_DIR set changed the checkout"
+
 # The pin moves and no CMake file changes: the build stops once, the next one runs CMake and
 # takes the tree of the new pin.
 q cmake --build "$tmp/b-deps" || fail "the build after configuring failed"
