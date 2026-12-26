@@ -310,6 +310,16 @@ TEST(a_file_changed_since_open_is_not_overwritten_unasked) {
     key(CTRL_S);
     CHECK(strstr(message(), "saved") != NULL);
     CHECK(!strcmp(text_of("/x"), "ABone\n"));      // typed after the A
+    // The same size, within the same second: the time's fraction tells.
+    fs_stat_t st;
+    CHECK_EQ(fs_stat(&FS_SYSTEM, "/x", &st), FS_OK);
+    st.mtime.nsec += 1000;
+    CHECK_EQ(fs_set_times(&FS_SYSTEM, "/x", st.mtime), FS_OK);
+    key('C');
+    key(CTRL_S);
+    CHECK(strstr(message(), "changed on the card") != NULL);
+    key(CTRL_S);
+    CHECK(strstr(message(), "saved") != NULL);
     quit();
 }
 

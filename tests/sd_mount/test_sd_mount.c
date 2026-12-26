@@ -194,6 +194,7 @@ const fs_cred_t FS_SYSTEM;
 const fs_backend_t fs_ext4_backend = { .no_card = { "no card", 19 } };
 size_t fs_heap_growth(size_t pool_taken) { (void)pool_taken; return 0; }
 fs_ext4_mount_info_t fs_ext4_mount_info(void) { return (fs_ext4_mount_info_t){ 0 }; }
+fs_time_t fs_now(void) { return fs_time_s(0); }
 fs_card_t fs_card_id(void) { return fs_is_mounted ? 1 : 0; }
 const char *fs_strerror(fs_err_t e) { (void)e; return "an error"; }
 const fs_cred_t *files_cred_own(uint16_t uid) { (void)uid; return &FS_SYSTEM; }

@@ -25,8 +25,8 @@
 static ramdisk_t rd;
 static unsigned bad;
 
-static int64_t now(void) {
-    return STAMP;
+static fs_time_t now(void) {
+    return fs_time_s(STAMP);
 }
 
 static uint8_t pat(unsigned file, uint32_t off) {

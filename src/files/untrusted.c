@@ -16,7 +16,7 @@
 #define WHY_DIR "is in a directory that isn't root's alone"
 #define WHY_DEEP "is in a directory whose path is too long to check"
 
-// The fs_stat_t (288 bytes) and the directory's path (256) are this frame's alone.
+// The fs_stat_t (296 bytes) and the directory's path (256) are this frame's alone.
 __attribute__((noinline)) const char *files_untrusted_why(const fs_cred_t *who, uint16_t owner,
                                                            const char *path) {
     fs_stat_t st;

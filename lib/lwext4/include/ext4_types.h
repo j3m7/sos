@@ -369,6 +369,13 @@ struct ext4_bgroup {
 #define EXT4_INODE_INDIRECT_BLOCK_COUNT                                        \
 	(EXT4_INODE_BLOCKS - EXT4_INODE_DIRECT_BLOCK_COUNT)
 
+/* Added by SOS (lib/lwext4/SOS-CHANGES.md): a time an inode holds, in one
+ * piece, so that no caller sets the seconds and leaves an old fraction. */
+struct ext4_time {
+	uint32_t sec;  /* UTC, since 1970; to 2038, as no epoch bits are kept */
+	uint32_t nsec; /* 0 to 999999999 */
+};
+
 #pragma pack(push, 1)
 
 /*

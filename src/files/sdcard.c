@@ -1614,14 +1614,14 @@ static void test_line(uint32_t n, char *line) {
 
 #define TEST_BLOCK 4096                 // written and read back at a time
 
-// "test file dated ...". Its own frame: the stat (288 bytes) is on the stack only while the
+// "test file dated ...". Its own frame: the stat (296 bytes) is on the stack only while the
 // date is read, not under the rest of test_run()'s calls.
 static void __attribute__((noinline)) say_test_date(shell_t *sh, const fs_cred_t *who,
                                                      const char *name) {
     fs_stat_t st;
     if (fs_stat(who, name, &st) == FS_OK) {
         char date[TZSHOW_LEN];
-        tzshow(st.mtime, TZSHOW_DATE_TIME, date, sizeof(date));
+        tzshow(st.mtime.sec, TZSHOW_DATE_TIME, date, sizeof(date));
         shell_printf(sh, "test file dated %s\n", date);
     }
 }

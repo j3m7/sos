@@ -167,7 +167,7 @@ static bool card_dir(const char *path) {
 // The modification time of `path` (exactly spelled), UTC seconds; -1 for no such path.
 static int64_t card_mtime(const char *path) {
     fs_stat_t st;
-    return card_exact(path, &st) ? st.mtime : -1;
+    return card_exact(path, &st) ? st.mtime.sec : -1;
 }
 
 static void card_remove(const char *path) {
@@ -247,7 +247,7 @@ static void shrink_at_read(fs_mem_op_t op, fs_id_t id, uint64_t size) {
     if (op == FS_MEM_READ && short_read.ino && id.ino == short_read.ino) {
         fs_stat_t st;
         CHECK_EQ(fs_stat(&FS_SYSTEM, short_path, &st), FS_OK);
-        CHECK(card_put_at(short_path, false, "", 0, st.mtime));
+        CHECK(card_put_at(short_path, false, "", 0, st.mtime.sec));
         short_read.ino = 0;
     }
 }
@@ -937,7 +937,7 @@ TEST(xf_an_unreadable_date_gets_the_extraction_time) {
     CHECK_EQ(card_mtime("/twice"), T_NOW);       // dated, then not: the later entry decides
     fs_stat_t st;
     CHECK(card_exact("/nd/zero.txt", &st));
-    CHECK_EQ(st.mtime, 0);
+    CHECK_EQ(st.mtime.sec, 0);
     // With v the message is still said once; tf shows which entries they are, and says nothing.
     run("tar xvf n.tar -C /nd");
     CHECK(said_once(said));
@@ -1333,7 +1333,7 @@ static bool same_entry(const char *path, const fs_stat_t *st, void *arg) {
     snprintf(p, sizeof(p), "%s%s", s->to, path + s->from_len);
     fs_stat_t to;
     s->ok = card_exact(p, &to) && to.kind == st->kind && to.size == st->size &&
-            to.mtime == st->mtime;
+            fs_time_same(to.mtime, st->mtime);
     if (s->ok && st->kind == FS_KIND_FILE && st->size) {
         uint8_t *a = malloc(st->size), *b = malloc(st->size);
         size_t na = 0, nb = 0;
@@ -1834,7 +1834,7 @@ TEST(xf_dates_a_file_synced_just_before_its_close) {
     for (size_t i = 0; i < sizeof(dated) / sizeof(dated[0]); i++) {
         fs_stat_t st;
         CHECK_EQ(fs_stat(&FS_SYSTEM, dated[i], &st), FS_OK);
-        CHECK_EQ((long long)st.mtime, 1772600767ll);    // 2026-03-04 05:06:07 UTC
+        CHECK_EQ((long long)st.mtime.sec, 1772600767ll);    // 2026-03-04 05:06:07 UTC
     }
     check_released();
 }
@@ -4033,7 +4033,7 @@ static void check_other(const char *path, bool dir) {
     CHECK_EQ(st.kind, dir ? FS_KIND_DIR : FS_KIND_FILE);
     CHECK_EQ(st.mode, OTHER_MODE);
     CHECK_EQ(st.uid, OTHER_UID);
-    CHECK_EQ(st.mtime, T_OTHER);
+    CHECK_EQ(st.mtime.sec, T_OTHER);
     if (!dir)
         CHECK(card_text(path, "other"));
 }
@@ -4211,7 +4211,7 @@ TEST(xf_takes_an_entry_for_a_directory_made_on_the_way_only_with_its_identity) {
         CHECK_EQ(st.kind, FS_KIND_DIR);
         CHECK_EQ(st.uid, gone_uid);
         CHECK_EQ(st.mode, own ? OTHER_MODE & 0750 : OTHER_MODE);
-        CHECK_EQ(st.mtime, T_OTHER);
+        CHECK_EQ(st.mtime.sec, T_OTHER);
         if (!anew) {
             CHECK_EQ(mode_of("/away0").mode, 0755);
             CHECK_EQ(card_mtime("/away0"), T_NOW);
@@ -4248,7 +4248,7 @@ TEST(xf_asks_a_made_directorys_identity_as_it_makes_it) {
     CHECK_EQ(st.kind, FS_KIND_DIR);
     CHECK_EQ(st.uid, OTHER_UID);
     CHECK_EQ(st.mode, OTHER_MODE);
-    CHECK(st.mtime != T_ARC + 100);
+    CHECK(st.mtime.sec != T_ARC + 100);
     CHECK(card_text("/out/w/f", "x"));
     CHECK_EQ(mode_of("/away0").mode, 0755);
     CHECK_EQ(log_lines, 1);                 // the summary
@@ -5214,7 +5214,7 @@ TEST(xf_sets_a_files_mode_as_it_closes_it) {
             fs_stat_t st = mode_of(other ? "/aside" : "/out/d/f");
             CHECK(card_text(other ? "/aside" : "/out/d/f", "new\n"));
             CHECK_EQ(st.mode, 0640);
-            CHECK_EQ(st.mtime, T_ARC);
+            CHECK_EQ(st.mtime.sec, T_ARC);
             CHECK_EQ(st.uid, user ? 1001 : 0);
             CHECK(!card_has_part());
             sh.io = &io_console;

@@ -360,7 +360,7 @@ static bool scanned(shell_t *sh, job_t *j) {
 
 // One entry of the area's apps/.
 static bool scan(shell_t *sh, job_t *j) {
-    static fs_stat_t st;            // 288 bytes off the stack; core 0 alone runs commands
+    static fs_stat_t st;            // 296 bytes off the stack; core 0 alone runs commands
     if (!j->dir_open)
         return scanned(sh, j);
     fs_err_t err = fs_readdir(&j->dir, &st);
@@ -1290,7 +1290,8 @@ static const char *end_file(job_t *j) {
     if (!j->out_open)
         return NULL;
     j->out_open = false;
-    fs_err_t err = fs_close_as(&j->out, j->who, &j->mtime, j->file.path[0] == 'b' ? 0755u : FS_MODE_FILE);
+    const fs_time_t date = fs_time_s(j->mtime);
+    fs_err_t err = fs_close_as(&j->out, j->who, &date, j->file.path[0] == 'b' ? 0755u : FS_MODE_FILE);
     return err == FS_OK ? NULL : fs_strerror(err);
 }
 

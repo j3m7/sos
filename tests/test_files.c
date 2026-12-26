@@ -977,7 +977,7 @@ TEST(ls_shows_the_saved_zone) {
     run("ls -l /plain");
     CHECK_OUT("-rw-r--r-- root root 6 Nov 27 23:12 +0530 /plain\n");
     tzshow_source(madrid);                      // summer and winter: the names still line up
-    CHECK_EQ(fs_set_times(&FS_SYSTEM, "/plain", T_NOW - 150 * 86400), FS_OK);
+    CHECK_EQ(fs_set_times(&FS_SYSTEM, "/plain", fs_time_s(T_NOW - 150 * 86400)), FS_OK);
     run("ls -l /plain 'my file'");
     CHECK_OUT("-rw-r--r-- root root 6 Jul  1 11:05 CEST /plain\n"
               "-rw-r--r-- root root 6 Nov 27 18:42 CET  my file\n");
@@ -1070,7 +1070,7 @@ TEST(ls_shows_the_year_of_an_old_or_future_date) {
         {0, "Jan  1  1970 UTC"},                // 0 is a date (decision of 2026-12-14)
     };
     for (size_t i = 0; i < sizeof(dates) / sizeof(dates[0]); i++) {
-        CHECK_EQ(fs_set_times(&FS_SYSTEM, "/plain", dates[i].t), FS_OK);
+        CHECK_EQ(fs_set_times(&FS_SYSTEM, "/plain", fs_time_s(dates[i].t)), FS_OK);
         char want[80];
         snprintf(want, sizeof(want), "-rw-r--r-- root root 6 %s plain\n", dates[i].shown);
         run("ls -l plain");

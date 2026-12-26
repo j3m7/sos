@@ -9,6 +9,7 @@
 #ifndef SOS_FILES_OPENFILES_ABI_H
 #define SOS_FILES_OPENFILES_ABI_H
 
+#include <stddef.h>
 #include <stdint.h>
 
 enum {
@@ -66,10 +67,12 @@ typedef struct {
     int64_t mtime;                      // seconds, UTC
     uint32_t ino, gen;
     uint32_t uid, gid;
+    uint32_t mtime_nsec;                // the rest of mtime: 0 to 999999999
+    uint32_t zero;
 } sos_stat_t;
 
 #define SOS_STAT_V1 40u                 // its first form: less room than this is refused
-_Static_assert(sizeof(sos_stat_t) == SOS_STAT_V1, "a promise to programs");
+_Static_assert(offsetof(sos_stat_t, mtime_nsec) == SOS_STAT_V1 && sizeof(sos_stat_t) == 48, "a promise to programs");
 
 // What a readdir gives: entries one after another, each `bytes` long (a multiple of 4), its name
 // with a zero byte `name_at` bytes from its start (new fields come before the name). There is no

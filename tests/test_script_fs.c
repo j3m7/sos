@@ -87,8 +87,15 @@ static void put(const char *path, const char *text) {
 }
 
 // `path`'s modification time, set beside the reader.
+// As script.c compares two: field by field.
+static bool same(const script_id_t *a, const script_id_t *b) {
+    return a->card == b->card && a->ino == b->ino && a->gen == b->gen && a->size == b->size &&
+           a->mtime == b->mtime && a->mtime_nsec == b->mtime_nsec && a->owner == b->owner &&
+           a->mode == b->mode;
+}
+
 static void date(const char *path, int64_t mtime) {
-    CHECK_EQ(fs_set_times(&FS_SYSTEM, path, mtime), FS_OK);
+    CHECK_EQ(fs_set_times(&FS_SYSTEM, path, fs_time_s(mtime)), FS_OK);
 }
 
 // What the backend itself says of `path`: its id (fs_file_id()).
@@ -168,7 +175,7 @@ TEST(the_identity_is_the_card_the_inode_the_size_and_the_time) {
     card_end();
 }
 
-// script.c's rule: two reads that see the same identity (memcmp) read the same file. The same
+// script.c's rule: two reads that see the same identity (same_file()) read the same file. The same
 // file unchanged is the same; saved again with another date, or another size, or as another
 // file, it isn't; an edit at the same size, id and date is not seen, as before (the lines are
 // checked again).
@@ -181,7 +188,7 @@ TEST(the_same_file_is_the_same_identity_and_a_change_is_not) {
     memset(&b, 0x22, sizeof(b));
     CHECK_EQ(read_at("/s.sh", 0, &a), 8);
     CHECK_EQ(read_at("/s.sh", 4, &b), 4);
-    CHECK(!memcmp(&a, &b, sizeof(a)));              // unchanged, whatever the offset
+    CHECK(same(&a, &b));              // unchanged, whatever the offset
 
     // Rewritten in place, same size, same date: the same identity.
     fs_file_t f;
@@ -192,22 +199,27 @@ TEST(the_same_file_is_the_same_identity_and_a_change_is_not) {
     date("/s.sh", WHEN);
     CHECK_EQ(read_at("/s.sh", 0, &b), 8);
     CHECK(!strcmp(buf, "echo bb\n"));
-    CHECK(!memcmp(&a, &b, sizeof(a)));
+    CHECK(same(&a, &b));
 
     // A second later: another identity, and back again the same.
     date("/s.sh", WHEN + 1);
     CHECK_EQ(read_at("/s.sh", 0, &b), 8);
-    CHECK(memcmp(&a, &b, sizeof(a)));
+    CHECK(!same(&a, &b));
     CHECK_EQ(b.mtime, a.mtime + 1);
+    // A thousandth of a second later: another one too.
+    CHECK_EQ(fs_set_times(&FS_SYSTEM, "/s.sh", (fs_time_t){ .sec = WHEN, .nsec = 1000000 }), FS_OK);
+    CHECK_EQ(read_at("/s.sh", 0, &b), 8);
+    CHECK_EQ(b.mtime, a.mtime);
+    CHECK_EQ(b.mtime_nsec, 1000000);
     date("/s.sh", WHEN);
     CHECK_EQ(read_at("/s.sh", 0, &b), 8);
-    CHECK(!memcmp(&a, &b, sizeof(a)));
+    CHECK(same(&a, &b));
 
     // Another size, the same date.
     put("/s.sh", "echo ccc\n");
     date("/s.sh", WHEN);
     CHECK_EQ(read_at("/s.sh", 0, &b), 9);
-    CHECK(memcmp(&a, &b, sizeof(a)));
+    CHECK(!same(&a, &b));
     CHECK_EQ(b.size, 9u);
 
     // Another file at the same size and date: its own id.
@@ -215,7 +227,7 @@ TEST(the_same_file_is_the_same_identity_and_a_change_is_not) {
     date("/t.sh", WHEN);
     CHECK_EQ(read_at("/t.sh", 0, &b), 8);
     CHECK(b.ino != a.ino);
-    CHECK(memcmp(&a, &b, sizeof(a)));
+    CHECK(!same(&a, &b));
 
     // The same file on another card (a mount since): another identity.
     put("/s.sh", "echo aa\n");
@@ -223,7 +235,7 @@ TEST(the_same_file_is_the_same_identity_and_a_change_is_not) {
     CHECK_EQ(read_at("/s.sh", 0, &a), 8);
     card_gen++;
     CHECK_EQ(read_at("/s.sh", 0, &b), 8);
-    CHECK(memcmp(&a, &b, sizeof(a)));
+    CHECK(!same(&a, &b));
     CHECK_EQ(b.card, a.card + 1);
     card_end();
 }
@@ -524,17 +536,17 @@ TEST(a_script_unmarked_given_away_or_swapped_between_two_reads) {
     CHECK_EQ(first.owner, 1000u | (1000u << 16));       // uid, and the gid above it
     CHECK_EQ(first.mode, 0755u);
     CHECK_EQ(read_at("/s.sh", 9, &again), 9);
-    CHECK(!memcmp(&first, &again, sizeof(first)));               // the same file, the same identity
+    CHECK(same(&first, &again));               // the same file, the same identity
     // Another mode (still marked): the identity moves.
     CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/s.sh", 0700), FS_OK);
     CHECK_EQ(read_at("/s.sh", 9, &again), 9);
-    CHECK(memcmp(&first, &again, sizeof(first)) != 0);
+    CHECK(!same(&first, &again));
     CHECK_EQ(again.mode, 0700u);
     CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/s.sh", 0755), FS_OK);
     // Given away: the owner differs.
     CHECK_EQ(fs_set_owner(&FS_SYSTEM, "/s.sh", 1001, 1001), FS_OK);
     CHECK_EQ(read_at("/s.sh", 9, &again), 9);                    // alice runs it as others: 0755
-    CHECK(memcmp(&first, &again, sizeof(first)) != 0);
+    CHECK(!same(&first, &again));
     CHECK_EQ(again.owner, 1001u | (1001u << 16));
     CHECK_EQ(fs_set_owner(&FS_SYSTEM, "/s.sh", 1000, 1000), FS_OK);
     // Unmarked: the next read is refused, with the layer's words.
@@ -547,7 +559,7 @@ TEST(a_script_unmarked_given_away_or_swapped_between_two_reads) {
     CHECK_EQ(fs_remove(&FS_SYSTEM, "/s.sh"), FS_OK);
     put_as(1000, 0755, "/s.sh", "echo one\necho tre\n");
     CHECK_EQ(read_at("/s.sh", 9, &again), 9);
-    CHECK(memcmp(&first, &again, sizeof(first)) != 0);
+    CHECK(!same(&first, &again));
     card_end();
 }
 

@@ -261,7 +261,7 @@ TEST(archives_other_programs_made) {
         CHECK(holds("/out/dir/sub/empty", "", 0));
         fs_stat_t st;
         CHECK(stat_of("/out/dir/lines.txt", &st));
-        CHECK(st.mtime == T_FIXTURES || st.mtime == T_FIXTURES + 1 || st.mtime == T_FIXTURES - 1);
+        CHECK(st.mtime.sec == T_FIXTURES || st.mtime.sec == T_FIXTURES + 1 || st.mtime.sec == T_FIXTURES - 1);
         CHECK(released());
         run("unzip -l /a.zip");
         CHECK_HAS("-        10000  2026-03-04 05:06");
@@ -510,11 +510,11 @@ TEST(dates) {
     extract(s, 4);
     fs_stat_t st;
     CHECK(stat_of("/out/dos", &st));
-    CHECK_EQ(st.mtime, T_DOS);              // no zone: UTC
+    CHECK_EQ(st.mtime.sec, T_DOS);              // no zone: UTC
     CHECK(stat_of("/out/ut", &st));
-    CHECK_EQ(st.mtime, T_FIXTURES);
+    CHECK_EQ(st.mtime.sec, T_FIXTURES);
     CHECK(stat_of("/out/ntfs", &st));
-    CHECK_EQ(st.mtime, T_FIXTURES);
+    CHECK_EQ(st.mtime.sec, T_FIXTURES);
     CHECK_HAS("unzip: an entry's date can't be read");
     run("unzip -l /a.zip");
     CHECK_HAS("(date unreadable)");
@@ -524,9 +524,9 @@ TEST(dates) {
     store();
     run("unzip /a.zip -d /out");
     CHECK(stat_of("/out/dos", &st));
-    CHECK_EQ(st.mtime, T_DOS + 8 * 3600);
+    CHECK_EQ(st.mtime.sec, T_DOS + 8 * 3600);
     CHECK(stat_of("/out/ut", &st));
-    CHECK_EQ(st.mtime, T_FIXTURES);
+    CHECK_EQ(st.mtime.sec, T_FIXTURES);
     tzshow_source(NULL);
 }
 
@@ -1014,13 +1014,13 @@ TEST(an_entry_at_511_bytes_is_extracted_and_one_at_512_refused) {
     fs_stat_t st;
     CHECK(text(in_out(d.file), "deep deep deep deep"));
     CHECK(stat_of(in_out(d.file), &st) && (st.mode & 07777) == 0640);
-    CHECK_EQ(st.mtime, T_FIXTURES);
+    CHECK_EQ(st.mtime.sec, T_FIXTURES);
     CHECK(stat_of(in_out(d.a), &st) && st.kind == FS_KIND_DIR && (st.mode & 07777) == 0750);
-    CHECK_EQ(st.mtime, T_FIXTURES);
+    CHECK_EQ(st.mtime.sec, T_FIXTURES);
     CHECK(stat_of(in_out(d.b), &st) && st.kind == FS_KIND_DIR && (st.mode & 07777) == 0755);
-    CHECK_EQ(st.mtime, T_FIXTURES);
+    CHECK_EQ(st.mtime.sec, T_FIXTURES);
     CHECK(stat_of(in_out(d.empty), &st) && st.kind == FS_KIND_DIR && (st.mode & 07777) == 0700);
-    CHECK_EQ(st.mtime, T_FIXTURES);
+    CHECK_EQ(st.mtime.sec, T_FIXTURES);
     CHECK(text("/out/after", "after"));
     CHECK(!has(in_out(d.over)));
     CHECK_EQ(entries_in("/out"), 2);                // the first directory and "after"
@@ -1133,10 +1133,10 @@ TEST(stopped_dates_sixteen_directories_and_leaves_the_rest_as_made) {
         char path[16];
         snprintf(path, sizeof(path), "/out/d%02d", k);
         CHECK(stat_of(path, &st));
-        CHECK_EQ(st.mtime, k < 16 ? T_DOS : T_NOW);
+        CHECK_EQ(st.mtime.sec, k < 16 ? T_DOS : T_NOW);
         CHECK_EQ(st.mode & 07777, k < 16 ? 0750 : k == 18 ? 0500 : 0700);
     }
-    CHECK(stat_of("/out/w", &st) && st.mtime == T_NOW && (st.mode & 07777) == 0750);
+    CHECK(stat_of("/out/w", &st) && st.mtime.sec == T_NOW && (st.mode & 07777) == 0750);
     CHECK(!has("/out/f"));
     CHECK(released());
     // Stopped while it dates them after the last entry, when one is done: 16 more get theirs,
@@ -1179,13 +1179,13 @@ TEST(stopped_dates_sixteen_directories_and_leaves_the_rest_as_made) {
             char path[16];
             snprintf(path, sizeof(path), "/out/d%02d", k);
             CHECK(stat_of(path, &st));
-            dated += st.mtime == T_DOS;
+            dated += st.mtime.sec == T_DOS;
             unsigned narrow = k == 18 && done ? 0500 : 0700;
-            CHECK_EQ(st.mode & 07777, st.mtime == T_DOS ? 0750 : narrow);
+            CHECK_EQ(st.mode & 07777, st.mtime.sec == T_DOS ? 0750 : narrow);
         }
         CHECK_EQ(dated, done ? 16 : 1);             // one before the stop, 15 and w's in it
         CHECK(stat_of("/out/w", &st));
-        CHECK_EQ(st.mtime, done ? T_DOS : T_NOW);
+        CHECK_EQ(st.mtime.sec, done ? T_DOS : T_NOW);
         CHECK_EQ(st.mode & 07777, done ? 0750 : 0755);
         CHECK(released());
     }
@@ -1218,10 +1218,10 @@ static void check_other_made(const char *path, unsigned made) {
     CHECK_EQ(st.kind, other_file ? FS_KIND_FILE : FS_KIND_DIR);
     CHECK_EQ(st.mode & 07777, 0711);
     CHECK_EQ(st.uid, 1002);
-    CHECK_EQ(st.mtime, T_OTHER);
+    CHECK_EQ(st.mtime.sec, T_OTHER);
     CHECK(stat_of("/away", &st));
     CHECK_EQ(st.mode & 07777, made);
-    CHECK_EQ(st.mtime, T_NOW);
+    CHECK_EQ(st.mtime.sec, T_NOW);
 }
 
 static void check_other(const char *path) {
@@ -1256,8 +1256,8 @@ TEST(finishes_only_the_directory_it_made) {
         CHECK_HAS("1 files, 4 directories, 0 skipped");
         CHECK_EQ(failed_calls, 0);
         check_other("/out/b");
-        CHECK(stat_of("/out/a", &st) && st.mtime == T_DOS && (st.mode & 07777) == 0750);
-        CHECK(stat_of("/out/c", &st) && st.mtime == T_DOS && (st.mode & 07777) == 0750);
+        CHECK(stat_of("/out/a", &st) && st.mtime.sec == T_DOS && (st.mode & 07777) == 0750);
+        CHECK(stat_of("/out/c", &st) && st.mtime.sec == T_DOS && (st.mode & 07777) == 0750);
         CHECK_EQ(log_lines, 2);                     // once, and the summary
         CHECK(!strcmp(log_first, line));
         CHECK(released());
@@ -1296,7 +1296,7 @@ TEST(finishes_only_the_directory_it_made) {
             if (k == which)
                 continue;
             CHECK(stat_of(path, &st));
-            CHECK_EQ(st.mtime, k < 16 ? T_DOS : T_NOW);
+            CHECK_EQ(st.mtime.sec, k < 16 ? T_DOS : T_NOW);
             CHECK_EQ(st.mode & 07777, k < 16 ? 0750 : k == 18 ? 0500 : 0700);
         }
         CHECK_EQ(log_lines, 3);                     // that line, what the stop left, the summary
@@ -1331,7 +1331,7 @@ TEST(takes_an_entry_for_a_directory_made_on_the_way_only_with_its_identity) {
     CHECK_EQ(failed_calls, 0);
     CHECK(!other_when);
     check_other_made("/out/w", 0755);
-    CHECK(stat_of("/out/v", &st) && st.mtime == T_DOS && (st.mode & 07777) == 0750);
+    CHECK(stat_of("/out/v", &st) && st.mtime.sec == T_DOS && (st.mode & 07777) == 0750);
     CHECK_EQ(log_lines, 1);                         // the summary
     CHECK(released());
 }

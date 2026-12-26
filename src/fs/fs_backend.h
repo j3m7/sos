@@ -58,7 +58,7 @@ typedef struct fs_backend {
     // backend that holds nothing back outside its handles (fs_mem): then FS_OK. `reset`: a reset
     // follows (fs_sync_for_reset()).
     fs_err_t (*sync_all)(bool reset);
-    fs_err_t (*close)(fs_file_store_t *f, const int64_t *mtime, unsigned mode);
+    fs_err_t (*close)(fs_file_store_t *f, const fs_time_t *mtime, unsigned mode);
 
     // Names and directories.
     fs_err_t (*stat)(const fs_cred_t *who, const char *path, fs_stat_t *st);
@@ -77,7 +77,7 @@ typedef struct fs_backend {
     // fs_rename() with FS_RENAME_REPLACE: an existing file at `to` replaced in one step. NULL in
     // a backend that can't: then FS_INVAL.
     fs_err_t (*replace)(const fs_cred_t *who, const char *from, const char *to);
-    fs_err_t (*set_times)(const fs_cred_t *who, const char *path, int64_t mtime);
+    fs_err_t (*set_times)(const fs_cred_t *who, const char *path, fs_time_t mtime);
     // Whether the card holds `mtime` (UTC seconds) as a modification time: set_times() says
     // FS_INVAL for one it can't. Depends on the time alone (no card, no state); fs_time_ok().
     bool (*time_ok)(int64_t mtime);

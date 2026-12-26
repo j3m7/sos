@@ -58,7 +58,7 @@ static size_t read_file(void *ctx, size_t off, char *buf, size_t n) {
 
 // Whether `path` is a directory as `who` sees it, or why it can't be looked at. The root is
 // FS_INVAL, as FatFs's f_stat() answered it ("more: /: invalid name"). Not inlined: the
-// fs_stat_t (288 bytes) is in this frame only, not in edit_view_file()'s under the pager's start.
+// fs_stat_t (296 bytes) is in this frame only, not in edit_view_file()'s under the pager's start.
 static __attribute__((noinline)) fs_err_t dir_at(const fs_cred_t *who, const char *path,
                                                  bool *dir) {
     if (!strcmp(path, "/"))

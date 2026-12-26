@@ -64,10 +64,9 @@ typedef struct {
     uint32_t size;
     uint8_t hash[WC_SHA256_DIGEST_SIZE]; // its SHA-256
     // The draft as it was built (#526, F046): a draft that differs at the settle was edited
-    // meanwhile and is kept. Its modification time is fs_stat()'s, to the second: an edit
-    // within it keeping the size isn't seen.
+    // meanwhile and is kept. Its modification time is fs_stat()'s.
     uint32_t draft_size;
-    int64_t draft_mtime;
+    fs_time_t draft_mtime;
     // The "maybe sent" mark (#526, F038): made by outbox_mark_inflight() before the message goes
     // out, so a reset while waiting for the server's answer leaves it; mark_before: the draft
     // already carried one from an earlier attempt (it stays, whatever this one's outcome).

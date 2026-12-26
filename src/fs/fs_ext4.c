@@ -517,14 +517,12 @@ static int group_joined(int r, size_t n) {
     return r;
 }
 
-static int64_t now(void) {
-    return dev.now ? dev.now() : 0;
-}
-
 // lwext4's clock (ext4_time_hook): a new inode's times, a changed directory's.
-static uint32_t time_hook(void) {
-    int64_t t = now();
-    return t < 0 ? 0 : t > TIME_MAX ? TIME_MAX : (uint32_t)t;
+static struct ext4_time time_hook(void) {
+    fs_time_t t = dev.now ? dev.now() : (fs_time_t){ 0 };
+    return t.sec < 0          ? (struct ext4_time){ 0 }
+           : t.sec > TIME_MAX ? (struct ext4_time){ .sec = TIME_MAX }
+                              : (struct ext4_time){ .sec = (uint32_t)t.sec, .nsec = t.nsec };
 }
 
 // lwext4's transaction start (ext4_trans_start_hook), the only place that refuses a call for
@@ -987,7 +985,8 @@ static int fill_stat(uint32_t ino, fs_stat_t *st) {
     uint32_t mode = ext4_inode_get_mode(&fs->sb, ref.inode);
     st->kind = (uint8_t)kind_of_mode(mode);
     st->size = ext4_inode_get_size(&fs->sb, ref.inode);
-    st->mtime = ext4_inode_get_modif_time(ref.inode);
+    struct ext4_time t = ext4_inode_get_modif_time(&fs->sb, ref.inode);
+    st->mtime = (fs_time_t){ .sec = t.sec, .nsec = t.nsec };
     st->id = (fs_id_t){ ino, ext4_inode_get_generation(ref.inode) };
     st->mode = (uint16_t)(mode & 07777);
     st->uid = (uint16_t)ext4_inode_get_uid(ref.inode);
@@ -1088,12 +1087,20 @@ static bool time_ok(int64_t t) {
     return t >= 0 && t <= TIME_MAX;
 }
 
+// The same with its fraction, as lwext4 takes it, into *to.
+static bool time_held(fs_time_t t, struct ext4_time *to) {
+    if (!time_ok(t.sec) || t.nsec > 999999999)
+        return false;
+    *to = (struct ext4_time){ .sec = (uint32_t)t.sec, .nsec = t.nsec };
+    return true;
+}
+
 // Joins the group; the caller commits it or not (e_sync(), e_close()).
-static fs_err_t stamp(uint32_t ino, int64_t t) {
+static fs_err_t stamp(uint32_t ino, struct ext4_time t) {
     call_start();
     call_keeps_names = true;            // a directory's time isn't remembered
     group_join(GROUP_PLAIN, FS_EXT4_RESERVE_INODE);
-    int r = ext4_inode_mtime_set(MP, ino, (uint32_t)t);
+    int r = ext4_inode_mtime_set(MP, ino, t);
     return call_end(group_joined(r, 0), true);
 }
 
@@ -1431,20 +1438,21 @@ static fs_err_t e_sync_all(bool reset) {
 
 // A close's stamp(): `what` is lwext4's EXT4_STAMP_MTIME for the time `t`, and for a close
 // that gives the file a mode EXT4_STAMP_MODE with its bits. One write of the inode has both.
-static fs_err_t close_stamp(uint32_t ino, uint32_t what, int64_t t) {
+static fs_err_t close_stamp(uint32_t ino, uint32_t what, struct ext4_time t) {
     call_start();
     call_keeps_names = true;
     group_join(GROUP_PLAIN, FS_EXT4_RESERVE_INODE);
-    int r = ext4_inode_stamp(MP, ino, (uint32_t)t, what);
+    int r = ext4_inode_stamp(MP, ino, t, what);
     return call_end(group_joined(r, 0), true);
 }
 
 // While read-only, a written handle stamps nothing: it closes, and says FS_ROFS (§4.4). So does
 // one that was to get a mode (fs_close_as()): the time and the mode are one write of the inode
 // (close_stamp()), in the group the file's other changes are in, or neither is made.
-static fs_err_t e_close(fs_file_store_t *s, const int64_t *mtime, unsigned mode) {
+static fs_err_t e_close(fs_file_store_t *s, const fs_time_t *mtime, unsigned mode) {
     e4_file_t *h = hfile(s);
-    bool given = mtime && time_ok(*mtime);
+    struct ext4_time t;
+    bool given = mtime && time_held(*mtime, &t);
     uint32_t what = given || h->written ? EXT4_STAMP_MTIME : 0;
     if (mode != FS_CLOSE_KEEPS_MODE)
         what |= EXT4_STAMP_MODE | (mode & 07777);
@@ -1453,7 +1461,7 @@ static fs_err_t e_close(fs_file_store_t *s, const int64_t *mtime, unsigned mode)
         if (ro)
             err = FS_ROFS;
         else
-            err = close_stamp(h->f.inode, what, given ? *mtime : time_hook());
+            err = close_stamp(h->f.inode, what, given ? t : time_hook());
     }
     // In the mode where closes commit, a closed file is on the card (decision 36).
     if (group.mode == FS_EXT4_GROUP_CLOSE && !ro && writes(h)) {
@@ -1791,7 +1799,7 @@ static fs_err_t to_background(void) {
 
 // An inode's mode, owner and modification time, as swap_empty() copies them.
 static __attribute__((noinline)) int inode_attrs(uint32_t ino, uint32_t *mode, uint32_t *uid,
-                                                 uint32_t *gid, uint32_t *mtime) {
+                                                 uint32_t *gid, struct ext4_time *mtime) {
     struct ext4_fs *fs = ext4_mount_fs(MP);
     if (!fs)
         return ENODEV;
@@ -1802,7 +1810,7 @@ static __attribute__((noinline)) int inode_attrs(uint32_t ino, uint32_t *mode, u
     *mode = ext4_inode_get_mode(&fs->sb, ref.inode);
     *uid = ext4_inode_get_uid(ref.inode);
     *gid = ext4_inode_get_gid(ref.inode);
-    *mtime = ext4_inode_get_modif_time(ref.inode);
+    *mtime = ext4_inode_get_modif_time(&fs->sb, ref.inode);
     return ext4_fs_put_inode_ref(&ref);
 }
 
@@ -1835,7 +1843,8 @@ static __attribute__((noinline)) fs_err_t make_empty(uint32_t dir, const char *p
 // the removal directory, where the background removes it.
 static fs_err_t swap_empty(uint32_t old) {
     char made[RM_PATH_MAX], to[RM_PATH_MAX];
-    uint32_t dir = 0, mode = 0, uid = 0, gid = 0, mtime = 0;
+    uint32_t dir = 0, mode = 0, uid = 0, gid = 0;
+    struct ext4_time mtime = { 0 };
     call_start();
     fs_err_t err = call_end(inode_attrs(old, &mode, &uid, &gid, &mtime), true);
     if (err == FS_OK)
@@ -2252,18 +2261,19 @@ uint32_t fs_ext4_removal_refused(void) {
     return rm_refused;
 }
 
-static fs_err_t e_set_times(const fs_cred_t *who, const char *path, int64_t mtime) {
+static fs_err_t e_set_times(const fs_cred_t *who, const char *path, fs_time_t mtime) {
     at_t at;
+    struct ext4_time t;
     fs_err_t err = walk(who, path, path_a, &at, true);
     if (err != FS_OK)
         return err;
     if (!at.ino)
         return FS_NOENT;
-    if (!time_ok(mtime))
+    if (!time_held(mtime, &t))
         return FS_INVAL;
     if (ro)
         return FS_ROFS;
-    return stamp(at.ino, mtime);
+    return stamp(at.ino, t);
 }
 
 static fs_err_t e_set_mode(const fs_cred_t *who, const char *path, unsigned mode) {

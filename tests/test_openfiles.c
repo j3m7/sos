@@ -350,7 +350,14 @@ TEST(stat_and_fstat) {
     CHECK_EQ(serve(SOS_CALL_FSTAT, (uint32_t)fd, SOS_STAT_V1 - 1, 0, 0, 0), -SOS_EINVAL);
     CHECK_EQ(ans.len, 0);
     CHECK_EQ(serve(SOS_CALL_FSTAT, 9, sizeof st, 0, 0, 0), -SOS_EBADF);
+    // A program with room for the first form alone, made before the nanoseconds: it gets that.
+    CHECK_EQ(serve(SOS_CALL_FSTAT, (uint32_t)fd, SOS_STAT_V1, 0, 0, 0), (int32_t)SOS_STAT_V1);
+    CHECK_EQ(ans.len, SOS_STAT_V1);
     c_close(fd);
+    CHECK_EQ(fs_set_times(&FS_SYSTEM, "/home/a", (fs_time_t){ .sec = 1700000000, .nsec = 123456000 }),
+             FS_OK);
+    CHECK_EQ(c_stat("a").mtime, 1700000000);
+    CHECK_EQ(c_stat("a").mtime_nsec, 123456000);
     CHECK_EQ(c_stat("a").ino, st.ino);
     CHECK_EQ(c_stat("/").mode & SOS_S_IFDIR, SOS_S_IFDIR);
 }

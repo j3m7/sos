@@ -91,53 +91,66 @@ uint64_t ext4_inode_get_size(struct ext4_sblock *sb, struct ext4_inode *inode);
  */
 void ext4_inode_set_size(struct ext4_inode *inode, uint64_t size);
 
+/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): these four times with their
+ * nanoseconds, where the inode has room for them: it says so itself, so
+ * ext4_inode_set_extra_isize() comes before a new inode's times. Without the
+ * room the nanoseconds read as 0 and are dropped. `sb` is the superblock. */
+
 /**@brief Get time, when i-node was last accessed.
  * @param inode I-node
  * @return Time of the last access (POSIX)
  */
-uint32_t ext4_inode_get_access_time(struct ext4_inode *inode);
+struct ext4_time ext4_inode_get_access_time(struct ext4_sblock *sb,
+					struct ext4_inode *inode);
 
 /**@brief Set time, when i-node was last accessed.
  * @param inode I-node
  * @param time  Time of the last access (POSIX)
  */
-void ext4_inode_set_access_time(struct ext4_inode *inode, uint32_t time);
+void ext4_inode_set_access_time(struct ext4_sblock *sb,
+				struct ext4_inode *inode, struct ext4_time time);
 
 /**@brief Get time, when i-node was last changed.
  * @param inode I-node
  * @return Time of the last change (POSIX)
  */
-uint32_t ext4_inode_get_change_inode_time(struct ext4_inode *inode);
+struct ext4_time ext4_inode_get_change_inode_time(struct ext4_sblock *sb,
+					struct ext4_inode *inode);
 
 /**@brief Set time, when i-node was last changed.
  * @param inode I-node
  * @param time  Time of the last change (POSIX)
  */
-void ext4_inode_set_change_inode_time(struct ext4_inode *inode, uint32_t time);
+void ext4_inode_set_change_inode_time(struct ext4_sblock *sb,
+				struct ext4_inode *inode, struct ext4_time time);
 
 /**@brief Get time, when i-node content was last modified.
  * @param inode I-node
  * @return Time of the last content modification (POSIX)
  */
-uint32_t ext4_inode_get_modif_time(struct ext4_inode *inode);
+struct ext4_time ext4_inode_get_modif_time(struct ext4_sblock *sb,
+					struct ext4_inode *inode);
 
 /**@brief Set time, when i-node content was last modified.
  * @param inode I-node
  * @param time  Time of the last content modification (POSIX)
  */
-void ext4_inode_set_modif_time(struct ext4_inode *inode, uint32_t time);
+void ext4_inode_set_modif_time(struct ext4_sblock *sb,
+				struct ext4_inode *inode, struct ext4_time time);
 
 /**@brief Get file creation time (crtime).
  * @param inode I-node
  * @return Creation time (POSIX), or 0 if not available
  */
-uint32_t ext4_inode_get_crtime(struct ext4_inode *inode);
+struct ext4_time ext4_inode_get_crtime(struct ext4_sblock *sb,
+					struct ext4_inode *inode);
 
 /**@brief Set file creation time (crtime).
  * @param inode I-node
  * @param time  Creation time (POSIX)
  */
-void ext4_inode_set_crtime(struct ext4_inode *inode, uint32_t time);
+void ext4_inode_set_crtime(struct ext4_sblock *sb,
+				struct ext4_inode *inode, struct ext4_time time);
 
 /**@brief Get time, when i-node was deleted.
  * @param inode I-node

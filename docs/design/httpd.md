@@ -194,8 +194,8 @@ someone takes the file. For each chunk:
 
 - **If the file changed**, the connection is aborted. The browser then reports a failed load,
   not a file made of two halves. Reloading gets the new one.
-- **What this misses:** a file rewritten in place, to the same size, within the same second
-  (times are whole seconds). Apps should write a new file and rename it over the old one, as #1441
+- **What this misses:** a file rewritten in place, to the same size, with the same time (two
+  writes by SFTP that both set the same date). Apps should write a new file and rename it over the old one, as #1441
   says; then the identity differs. And §5 isn't run again for each chunk, so a `chmod 600`
   counts from the next request.
 - **If a writer has it** at the first open, it is tried again for up to 1 s, then 503. In the
@@ -286,7 +286,7 @@ A directory of 100 took 0.3 s on the Pico 2 W. With two such lists of 1,000 runn
 median echo of typing over SSH went from 19.5 to 24.2 ms there.
 
 **Memory.** The buffer is a segment and the longest line (a 255-byte name, 3 bytes for each in the link
-and up to 6 shown): 4.2 KB, with the directory's handle and the entry last read (288 bytes) about
+and up to 6 shown): 4.2 KB, with the directory's handle and the entry last read (296 bytes) about
 4.5 KB, for a listing only and of the same class as the head's buffers. The receive buffer (2.9 KB) is
 gone by then. No memory, or less than the 64 KB reserve left: 503. Four listings at once take about
 31 KB with their connections, against §7's 24 KB at most.

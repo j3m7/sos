@@ -51,6 +51,13 @@ const char *script_cwd_nth(unsigned i, const shell_t **sh) {
 // about this line (LINE_BAD: too long).
 typedef enum { LINE_OK, LINE_END, LINE_ERROR, LINE_BAD } line_read_t;
 
+// Field by field: the structure has padding, whose bytes say nothing.
+static bool same_file(const script_id_t *a, const script_id_t *b) {
+    return a->card == b->card && a->ino == b->ino && a->gen == b->gen && a->size == b->size &&
+           a->mtime == b->mtime && a->mtime_nsec == b->mtime_nsec && a->owner == b->owner &&
+           a->mode == b->mode;
+}
+
 static line_read_t read_line(script_t *j, char *buf, const char **why) {
     script_id_t id;
     int n = j->fs->read_at(j->owner, j->path, j->off, buf, READ_LEN, &id, why);
@@ -63,7 +70,7 @@ static line_read_t read_line(script_t *j, char *buf, const char **why) {
             *why = "over 16 KB: not run";
             return LINE_ERROR;
         }
-    } else if (memcmp(&id, &j->id, sizeof(id))) {
+    } else if (!same_file(&id, &j->id)) {
         *why = j->checking ? "the script changed while it was being checked"
                            : "the script changed while running";
         return LINE_ERROR;

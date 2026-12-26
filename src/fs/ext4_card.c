@@ -7,7 +7,6 @@
 
 #include <errno.h>
 #include <string.h>
-#include <time.h>
 
 #include "hardware/sync.h"
 #include "pico/rand.h"
@@ -110,10 +109,6 @@ static void random_fill(void *buf, size_t n) {
     }
 }
 
-static int64_t now(void) {
-    return (int64_t)time(NULL);
-}
-
 // A group's age clock: milliseconds since boot, wrapping after 49 days (the backend takes
 // differences).
 static uint32_t ticks_ms(void) {
@@ -157,7 +152,7 @@ bool ext4_card_attach(fs_why_t *why) {
         .read = shape_read,
         .read_ctx = NULL,
         .random = random_fill,
-        .now = now,
+        .now = fs_now,
         .ticks_ms = ticks_ms,
         .flush = sdcard_volume_sync,
     };

@@ -33,10 +33,10 @@
 
 static ramdisk_t hook_rd;
 static uint8_t *hook_formatted;         // the image just after the format
-static int64_t hook_clock;
+static fs_time_t hook_clock;
 static const char *hook_test = "(none)";   // the test the image is from
 
-static int64_t hook_now(void) {
+static fs_time_t hook_now(void) {
     return hook_clock;
 }
 
@@ -91,7 +91,7 @@ static fs_err_t hooked_mkdir(const fs_cred_t *who, const char *path, unsigned fl
     return hook_hit(HOOK_MKDIR, &err) ? err : fs_ext4_backend.mkdir(who, path, flags);
 }
 
-static fs_err_t hooked_close(fs_file_store_t *f, const int64_t *mtime, unsigned mode) {
+static fs_err_t hooked_close(fs_file_store_t *f, const fs_time_t *mtime, unsigned mode) {
     fs_err_t err;
     bool fail = hook_hit(HOOK_CLOSE, &err);
     // A close that fails gives the file no mode, as the memory backend's.
@@ -166,7 +166,7 @@ static void setup(void) {
         CHECK_EQ(hook_check_image(), 0);
         memcpy(hook_rd.image, hook_formatted, HOOK_IMAGE_BYTES);
     }
-    hook_clock = 0;
+    hook_clock = (fs_time_t){ 0 };
     hook_mount();
     hook_test = test_current;
     memset(hook_count, 0, sizeof hook_count);
@@ -225,8 +225,12 @@ static inline void hook_card_change(bool keep_files) {
     hook_mount();
 }
 
-static inline void hook_set_time(int64_t t) {
+static inline void hook_set_clock(fs_time_t t) {
     hook_clock = t;
+}
+
+static inline void hook_set_time(int64_t t) {
+    hook_clock = fs_time_s(t);
 }
 
 static inline void hook_fail(hook_op_t op, unsigned nth, fs_err_t err) {

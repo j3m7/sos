@@ -53,10 +53,11 @@ extern "C" {
 #include <stdint.h>
 #include <stdbool.h>
 
-/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): the time, in UTC seconds, a new
- * inode's access, change, modification and creation times take (and
- * ext4_mkfs()'s superblock's). NULL: 0, as upstream. */
-extern uint32_t (*ext4_time_hook)(void);
+/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): the time a new inode's
+ * access, change, modification and creation times take (and, in seconds,
+ * ext4_mkfs()'s superblock's), from one reading of the clock. NULL: 0, as
+ * upstream. */
+extern struct ext4_time (*ext4_time_hook)(void);
 
 /* Changed by SOS (lib/lwext4/SOS-CHANGES.md): the owner and permission bits a
  * create gives the inode it makes, in the transaction that makes it.

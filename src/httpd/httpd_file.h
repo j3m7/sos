@@ -42,7 +42,7 @@ typedef struct {
     fs_card_t card;
     fs_id_t id;
     uint64_t size;
-    int64_t mtime;
+    fs_time_t mtime;
     // Why nothing is served, for `httpd check` (never for the browser): about `path`, which is
     // then the part of the way that was refused. NULL when all is well; with HTTPD_FILE_OK it
     // is about the ".gz" copy that is there and isn't served.

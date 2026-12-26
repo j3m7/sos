@@ -34,8 +34,8 @@ static char said[4096], judged[4096];
 
 // --- the volume --------------------------------------------------------------------------------
 
-static int64_t now(void) {
-    return 1700000000;
+static fs_time_t now(void) {
+    return fs_time_s(1700000000);
 }
 
 static void die(const char *what) {

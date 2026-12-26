@@ -85,7 +85,7 @@ const char *mail_store_load(const mail_ref_t *ref, mail_account_t *a) {
     return err;
 }
 
-// Whether something is at `path`. The fs_stat_t (288 bytes) is this frame's alone, not its
+// Whether something is at `path`. The fs_stat_t (296 bytes) is this frame's alone, not its
 // callers' (mail_store_add() goes on to write).
 static __attribute__((noinline)) bool there(const char *path) {
     fs_stat_t st;

@@ -79,6 +79,8 @@ static int ff_read_at(const shell_t *sh, const char *path, uint32_t off, char *b
         return -1;
     }
     *id = f->id;
+    // The padding after its last field differs at every read: it says nothing of the file.
+    memset(&id->mode + 1, ff_reads, sizeof(*id) - offsetof(script_id_t, mode) - sizeof(id->mode));
     if (off >= f->len)
         return 0;
     size_t n = f->len - off < len ? f->len - off : len;

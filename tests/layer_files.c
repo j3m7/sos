@@ -31,7 +31,7 @@ bool layer_put_file(const char *path, uint32_t size, uint32_t salt, int64_t mtim
         ok = fs_write(&f, buf, n, &wrote) == FS_OK && wrote == n;
         done += (uint32_t)n;
     }
-    fs_err_t err = mtime ? fs_close_at(&f, mtime) : fs_close(&f);
+    fs_err_t err = mtime ? fs_close_at(&f, fs_time_s(mtime)) : fs_close(&f);
     return err == FS_OK && ok;
 }
 

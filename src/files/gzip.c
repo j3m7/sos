@@ -162,7 +162,7 @@ static void file_done(shell_t *sh, gzjob_t *j) {
 // What is at `path`, asked as the shell: FS_OK and *dir, or why not. The root, which FatFs's
 // f_stat() refused (it read no entry for it), is not asked about: FS_INVAL, as FatFs's
 // FR_INVALID_NAME was, where the layer would say a directory. In a frame of its own, so that the
-// fs_stat_t (288 bytes) is on the stack only while the layer is asked.
+// fs_stat_t (296 bytes) is on the stack only while the layer is asked.
 static __attribute__((noinline)) fs_err_t stat_at(shell_t *sh, const char *path, bool *dir) {
     if (!strcmp(path, "/"))
         return FS_INVAL;

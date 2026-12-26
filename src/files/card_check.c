@@ -42,7 +42,7 @@ typedef struct {
     wc_Sha256 sha;
     uint32_t generation;                // the mount being read
     uint64_t pos, size;                 // hashed so far; the file's size at the start
-    int64_t mtime;                      // its time at the start: a rewrite changes it
+    fs_time_t mtime;                    // its time at the start: a rewrite changes it
     uint8_t buf[CARD_CHUNK];
 } card_state_t;
 
@@ -162,7 +162,7 @@ health_step_t card_check_step(void **state, bool cancel, health_result_t *out) {
     // two; the next run hashes the new one whole.
     fs_stat_t st;
     fs_err_t err = fs_stat(&FS_SYSTEM, CERTSTORE_FILE, &st);
-    if (err == FS_OK && (st.size != c->size || st.mtime != c->mtime)) {
+    if (err == FS_OK && (st.size != c->size || !fs_time_same(st.mtime, c->mtime))) {
         out->status = HEALTH_SKIP;
         snprintf(out->text, sizeof(out->text), "roots.pem changed during the check; next run");
         card_free(state);

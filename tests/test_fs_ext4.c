@@ -52,8 +52,8 @@ static ramdisk_t rd;
 static uint8_t *formatted;
 static int64_t clock_now = 1700000000;
 
-static int64_t now(void) {
-    return clock_now;
+static fs_time_t now(void) {
+    return fs_time_s(clock_now);
 }
 
 static uint32_t ticks_now;              // the group's age clock; a case moves it by hand
@@ -194,7 +194,7 @@ static void writes_refused(void) {
     fs_file_t f;
     CHECK_EQ(fs_mkdir(&FS_USER, "/ro-dir"), FS_ROFS);
     CHECK_EQ(fs_open(&f, &FS_USER, "/ro-new", FS_O_WRITE | FS_O_CREATE), FS_ROFS);
-    CHECK_EQ(fs_set_times(&FS_SYSTEM, "/", 1600000000), FS_ROFS);
+    CHECK_EQ(fs_set_times(&FS_SYSTEM, "/", fs_time_s(1600000000)), FS_ROFS);
     CHECK(!exists("/ro-dir"));
 }
 
@@ -582,7 +582,7 @@ static fs_err_t op_extend(void) {
 }
 
 static fs_err_t op_times(void) {
-    return fs_set_times(&FS_USER, "/d/g", 1500000000);
+    return fs_set_times(&FS_USER, "/d/g", fs_time_s(1500000000));
 }
 
 // A file of 1.5 MB, long enough to be removed in the background (decision 29).
@@ -928,7 +928,7 @@ TEST(removal_directory_is_hidden) {
     CHECK_EQ(fs_stat(&FS_USER, "/d/../.removing", &st), FS_ACCES);
     CHECK_EQ(fs_stat(&FS_USER, "//.removing", &st), FS_ACCES);
     CHECK_EQ(fs_stat(&FS_USER, "/\\.removing", &st), FS_NOENT);   // '\' is a name byte
-    CHECK_EQ(fs_set_times(&FS_USER, "/.removing", 1600000000), FS_ACCES);
+    CHECK_EQ(fs_set_times(&FS_USER, "/.removing", fs_time_s(1600000000)), FS_ACCES);
     CHECK_EQ(fs_mkdir(&FS_USER, "/d/.removing"), FS_OK);
     CHECK_EQ(fs_stat(&FS_USER, "/d/.removing", &st), FS_OK);
     CHECK(!listed(".removing"));
@@ -1254,7 +1254,8 @@ TEST(long_truncating_open_swaps) {
     CHECK_EQ(write_file("/big", mb3, sizeof mb3), FS_OK);
     CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/big", 0640), FS_OK);
     CHECK_EQ(fs_set_owner(&FS_SYSTEM, "/big", 1001, 1002), FS_OK);
-    CHECK_EQ(fs_set_times(&FS_SYSTEM, "/big", 1600000000), FS_OK);
+    CHECK_EQ(fs_set_times(&FS_SYSTEM, "/big",
+                          (fs_time_t){ .sec = 1600000000, .nsec = 123456789 }), FS_OK);
     fs_stat_t before, now_st;
     CHECK_EQ(fs_stat(&FS_USER, "/big", &before), FS_OK);
     fs_file_t f;
@@ -1269,14 +1270,15 @@ TEST(long_truncating_open_swaps) {
     CHECK_EQ(now_st.mode, 0640);
     CHECK_EQ(now_st.uid, 1001);
     CHECK_EQ(now_st.gid, 1002);
-    CHECK_EQ(now_st.mtime, 1600000000);
+    CHECK_EQ(now_st.mtime.sec, 1600000000);
+    CHECK_EQ(now_st.mtime.nsec, 123456789);
     CHECK(!listed(".removing"));
     size_t put = 0;
     CHECK_EQ(fs_write(&f, "short", 5, &put), FS_OK);
     CHECK_EQ(fs_close(&f), FS_OK);
     CHECK_EQ(fs_stat(&FS_USER, "/big", &now_st), FS_OK);
     CHECK_EQ(now_st.size, 5);
-    CHECK_EQ(now_st.mtime, clock_now);          // stamped at its close, as an emptied file is
+    CHECK_EQ(now_st.mtime.sec, clock_now);          // stamped at its close, as an emptied file is
     CHECK_EQ(run_background(), 3);              // the old 3 MB, as a removal frees them
     CHECK_EQ(fs_remove(&FS_SYSTEM, "/big"), FS_OK);
     CHECK_EQ(free_now(), free0);
@@ -1606,7 +1608,7 @@ static size_t measure_reserve(void) {
     STEP(fs_close(&f));
     STEP(fs_remove(&FS_USER, "/w/d2/moved"));
     STEP(fs_set_mode(&FS_USER, "/w/d4", 0700));
-    STEP(fs_set_times(&FS_USER, "/w/d4", 1600000000));
+    STEP(fs_set_times(&FS_USER, "/w/d4", fs_time_s(1600000000)));
     ext4_trans_start_hook = backend_hook;
     fs_unmount();
     CHECK_EQ(fsck(), 0);
@@ -1654,7 +1656,7 @@ static fs_err_t kind_inode(int i) {
     char p[200];
     snprintf(p, sizeof p, "%s/file-with-a-longer-name-%04d", deep, 200 + i);
     fs_err_t err = fs_set_mode(&FS_USER, p, 0600);
-    return err == FS_OK ? fs_set_times(&FS_USER, p, 1600000000) : err;
+    return err == FS_OK ? fs_set_times(&FS_USER, p, fs_time_s(1600000000)) : err;
 }
 
 static fs_err_t kind_remove(int i) {
@@ -1866,7 +1868,7 @@ TEST(volume_calls) {
     CHECK(!exists("/f"));
     fs_stat_t st;
     CHECK_EQ(fs_stat(&FS_USER, "/", &st), FS_OK);
-    CHECK_EQ(st.mtime, 1700000500);
+    CHECK_EQ(st.mtime.sec, 1700000500);
     fs_unmount();
     CHECK_EQ(fsck(), 0);
 }
@@ -2372,7 +2374,7 @@ TEST(names_only_listing_reads_no_inodes) {
         if (!sb.name[0])
             break;
         CHECK_EQ(sa.kind, sb.kind);
-        CHECK(!sb.id.ino && !sb.size && !sb.mtime && !sb.mode);
+        CHECK(!sb.id.ino && !sb.size && !sb.mtime.sec && !sb.mode);
         dirs += sb.kind == FS_KIND_DIR;
     }
     CHECK_EQ(n, 1501);
@@ -2677,7 +2679,7 @@ TEST(a_new_format_forgets_the_old_journal) {
         fs_err_t r = fs_stat(&FS_USER, dirs[i], &st);
         if (i < before) {
             CHECK_EQ(r, FS_OK);
-            CHECK(st.mtime != old_time);                    // the new volume's
+            CHECK(st.mtime.sec != old_time);                    // the new volume's
         } else {
             CHECK(r == FS_NOENT || r == FS_NOPATH);         // not the old volume's, back
         }
@@ -2933,7 +2935,7 @@ TEST(a_call_that_does_not_join_commits_first) {
     fill_big();
     CHECK_EQ(write_file("/a", big, 9000), FS_OK);
     CHECK_EQ(commits(), 0);
-    CHECK_EQ(fs_set_times(&FS_USER, "/a", 1600000000), FS_OK);  // a time joins
+    CHECK_EQ(fs_set_times(&FS_USER, "/a", fs_time_s(1600000000)), FS_OK);  // a time joins
     CHECK_EQ(commits(), 0);
     CHECK_EQ(cut_to("/a", 5000), FS_OK);                        // a cut in place doesn't
     CHECK_EQ(commits(), 1);
@@ -2943,7 +2945,7 @@ TEST(a_call_that_does_not_join_commits_first) {
     CHECK(holds("/a", 5000));
     fs_stat_t st;
     CHECK_EQ(fs_stat(&FS_USER, "/a", &st), FS_OK);
-    CHECK_EQ(st.mtime, 1600000000);
+    CHECK_EQ(st.mtime.sec, 1600000000);
     // Switched to off with a group open: the next writing call ends it the same way.
     CHECK_EQ(write_file("/b", big, 10), FS_OK);
     CHECK_EQ(commits(), 0);
@@ -3000,7 +3002,7 @@ static uint64_t staged_writes(int how) {
     uint64_t before = rd.writes;
     fs_file_t f;
     size_t put;
-    int64_t t = AS_DATE;
+    const fs_time_t t = fs_time_s(AS_DATE);
     CHECK_EQ(fs_open(&f, &FS_USER, "/s.part", FS_O_WRITE | FS_O_CREATE | FS_O_EXCL | FS_O_PRIVATE),
              FS_OK);
     CHECK_EQ(fs_write(&f, big, 9000, &put), FS_OK);
@@ -3014,7 +3016,7 @@ static uint64_t staged_writes(int how) {
     fs_stat_t st;
     CHECK_EQ(fs_stat(&FS_USER, "/s.part", &st), FS_OK);
     CHECK_EQ(st.mode, how ? 0644 : 0600);
-    CHECK_EQ(st.mtime, AS_DATE);
+    CHECK_EQ(st.mtime.sec, AS_DATE);
     return rd.writes - before;
 }
 
@@ -3044,7 +3046,7 @@ TEST(close_as_writes_the_card_as_close_at_does) {
     // In the default mode the close commits nothing by itself: one group is open after it.
     setup_default();
     fs_file_t f;
-    int64_t t = AS_DATE;
+    const fs_time_t t = fs_time_s(AS_DATE);
     CHECK_EQ(fs_open(&f, &FS_USER, "/g", FS_O_WRITE | FS_O_CREATE | FS_O_PRIVATE), FS_OK);
     CHECK_EQ(fs_close_as(&f, &FS_USER, &t, 0644), FS_OK);
     CHECK_EQ(commits(), 0);
@@ -3058,7 +3060,7 @@ TEST(close_as_is_lost_or_kept_with_the_files_group) {
     fill_big();
     fs_file_t f;
     size_t put;
-    int64_t t = AS_DATE;
+    fs_time_t t = fs_time_s(AS_DATE);
     for (int synced = 0; synced < 2; synced++) {
         CHECK_EQ(fs_open(&f, &FS_USER, "/p", FS_O_WRITE | FS_O_CREATE | FS_O_EXCL | FS_O_PRIVATE),
                  FS_OK);
@@ -3072,17 +3074,17 @@ TEST(close_as_is_lost_or_kept_with_the_files_group) {
     fs_stat_t st;
     CHECK_EQ(fs_stat(&FS_USER, "/p", &st), FS_OK);
     CHECK_EQ(st.mode, 0640);
-    CHECK_EQ(st.mtime, AS_DATE);
+    CHECK_EQ(st.mtime.sec, AS_DATE);
     CHECK(holds("/p", 5000));
     // An older file, its create long on the card: the close's date and mode are lost together
     // with the group, and the file is as it was.
     CHECK_EQ(fs_open(&f, &FS_USER, "/p", FS_O_WRITE), FS_OK);
-    t = AS_DATE + 5;
+    t = fs_time_s(AS_DATE + 5);
     CHECK_EQ(fs_close_as(&f, &FS_USER, &t, 0666), FS_OK);
     power_cut();
     CHECK_EQ(fs_stat(&FS_USER, "/p", &st), FS_OK);
     CHECK_EQ(st.mode, 0640);
-    CHECK_EQ(st.mtime, AS_DATE);
+    CHECK_EQ(st.mtime.sec, AS_DATE);
     fs_unmount();
     CHECK_EQ(fsck(), 0);
 }
@@ -3100,7 +3102,7 @@ TEST(close_as_on_a_card_that_fails_leaves_the_mode) {
             setup_grouped(modes[m], FS_EXT4_GROUP_KB, FS_EXT4_GROUP_BLOCKS);
             fs_file_t w;
             size_t n;
-            int64_t t = AS_DATE;
+            const fs_time_t t = fs_time_s(AS_DATE);
             CHECK_EQ(fs_open(&w, &FS_USER, "/w", FS_O_WRITE | FS_O_CREATE | FS_O_PRIVATE), FS_OK);
             CHECK_EQ(fs_close(&w), FS_OK);
             CHECK_EQ(fs_sync_all(), FS_OK);         // on the card, private
@@ -3126,7 +3128,7 @@ TEST(close_as_on_a_card_that_fails_leaves_the_mode) {
             mount_or_die();
             CHECK_EQ(fs_stat(&FS_USER, "/w", &st), FS_OK);
             CHECK_EQ(st.mode, 0600);
-            CHECK(st.mtime != AS_DATE);
+            CHECK(st.mtime.sec != AS_DATE);
         }
     }
 }
@@ -3147,7 +3149,7 @@ TEST(freed_blocks_wait_for_their_commit) {
     fs_stat_t st;
     fs_file_t f;
     CHECK_EQ(fs_open(&f, &FS_USER, "/b", FS_O_WRITE), FS_OK);
-    CHECK_EQ(fs_close_at(&f, 1600000000), FS_OK);       // a stamp allocates nothing
+    CHECK_EQ(fs_close_at(&f, fs_time_s(1600000000)), FS_OK);       // a stamp allocates nothing
     CHECK_EQ(commits(), 1);
     CHECK_EQ(write_file("/c", big + 3, 40000), FS_OK);  // a create: the frees go first
     CHECK_EQ(commits(), 2);
@@ -3157,7 +3159,7 @@ TEST(freed_blocks_wait_for_their_commit) {
     CHECK(!exists("/c"));
     CHECK(holds("/b", 40000));
     CHECK_EQ(fs_stat(&FS_USER, "/b", &st), FS_OK);
-    CHECK_EQ(st.mtime, 1600000000);
+    CHECK_EQ(st.mtime.sec, 1600000000);
     // The other order needs no commit: a file made and deleted in one group.
     CHECK_EQ(write_file("/e", big, 40000), FS_OK);
     CHECK_EQ(fs_remove(&FS_USER, "/e"), FS_OK);
@@ -3403,7 +3405,7 @@ TEST(grouped_call_refused_for_room_leaves_the_group) {
     fill_card();
     CHECK_EQ(fs_sync_all(), FS_OK);
     uint32_t c0 = commits();
-    CHECK_EQ(fs_set_times(&FS_USER, "/fill", 1600000000), FS_OK);   // opens a group
+    CHECK_EQ(fs_set_times(&FS_USER, "/fill", fs_time_s(1600000000)), FS_OK);   // opens a group
     CHECK(fs_ext4_group_wait_ms() != UINT32_MAX);
     CHECK_EQ(fs_mkdir(&FS_USER, "/dir"), FS_NOSPC);
     CHECK_EQ(fs_ext4_read_only(), FS_EXT4_WRITABLE);
@@ -3415,7 +3417,7 @@ TEST(grouped_call_refused_for_room_leaves_the_group) {
     power_cut();
     fs_stat_t st;
     CHECK_EQ(fs_stat(&FS_USER, "/fill", &st), FS_OK);
-    CHECK_EQ(st.mtime, 1600000000);
+    CHECK_EQ(st.mtime.sec, 1600000000);
     CHECK(!exists("/dir"));
     fs_unmount();
     CHECK_EQ(fsck(), 0);
@@ -3734,7 +3736,7 @@ static void joining_calls_have_room(fs_ext4_group_mode_t mode) {
     CHECK_EQ(fs_close(&f), FS_OK);
     CHECK_EQ(fs_set_mode(&FS_USER, "/d/f", 0600), FS_OK);
     CHECK_EQ(fs_set_owner(&FS_ROOT, "/d/f", 1001, 1001), FS_OK);
-    CHECK_EQ(fs_set_times(&FS_ROOT, "/d/f", 1600000000), FS_OK);
+    CHECK_EQ(fs_set_times(&FS_ROOT, "/d/f", fs_time_s(1600000000)), FS_OK);
     CHECK_EQ(fs_rename(&FS_ROOT, "/d/f", "/d/g", 0), FS_OK);
     CHECK_EQ(fs_rename(&FS_ROOT, "/d/e", "/h", 0), FS_OK);
     CHECK_EQ(fs_remove(&FS_ROOT, "/h"), FS_OK);
@@ -4960,7 +4962,7 @@ static void group_with_files(void) {
         CHECK_EQ(write_file(path, "x", 1), FS_OK);
     }
     CHECK_EQ(fs_sync_all(), FS_OK);
-    CHECK_EQ(fs_set_times(&FS_USER, "/f002", 1600000000), FS_OK);  // a group of one block or two
+    CHECK_EQ(fs_set_times(&FS_USER, "/f002", fs_time_s(1600000000)), FS_OK);  // a group of one block or two
     CHECK(ext4_trans_group_blocks("/") > 0);
 }
 
@@ -5015,7 +5017,7 @@ TEST(commits_get_room_from_the_clean_cache) {
         ext4_mem_set_budget(0);
         fs_stat_t st;
         CHECK_EQ(fs_stat(&FS_USER, "/f002", &st), FS_OK);
-        CHECK_EQ(st.mtime, 1600000000);                 // committed, not dropped
+        CHECK_EQ(st.mtime.sec, 1600000000);                 // committed, not dropped
         fs_unmount();
         CHECK_EQ(fsck(), 0);
     }
@@ -5058,7 +5060,7 @@ TEST(the_journals_walk_is_left_alone_by_the_give_back) {
                 snprintf(path, sizeof path, "/m%u", i);
                 CHECK_EQ(fs_mkdir(&FS_USER, path), FS_OK);
             } else if (log_room() % 3 == 2) {
-                CHECK_EQ(fs_set_times(&FS_USER, "/p0", 1600000000 + i), FS_OK);
+                CHECK_EQ(fs_set_times(&FS_USER, "/p0", fs_time_s(1600000000 + i)), FS_OK);
             } else {
                 snprintf(path, sizeof path, "/q%u", i);
                 CHECK_EQ(write_file(path, "x", 1), FS_OK);
@@ -5068,7 +5070,7 @@ TEST(the_journals_walk_is_left_alone_by_the_give_back) {
         }
         CHECK(log_room() >= 1 && log_room() <= 2);
         // This commit flushes the oldest transaction, with `cut` bytes less than it holds.
-        CHECK_EQ(fs_set_times(&FS_USER, "/p0", 1600000000 + i), FS_OK);
+        CHECK_EQ(fs_set_times(&FS_USER, "/p0", fs_time_s(1600000000 + i)), FS_OK);
         fill_cache_clean_of(12);
         size_t h = held();
         ext4_mem_set_budget(h + 600u * trial);          // from none to 35 KB spare
@@ -5086,7 +5088,7 @@ TEST(the_journals_walk_is_left_alone_by_the_give_back) {
         mount_or_die();                                 // the journal replayed
         fs_stat_t st;
         CHECK_EQ(fs_stat(&FS_USER, "/p0", &st), FS_OK);
-        CHECK(st.mtime >= 1600000000 + i - 1);          // what was committed is there
+        CHECK(st.mtime.sec >= 1600000000 + i - 1);          // what was committed is there
         CHECK_EQ(fs_ext4_read_only(), FS_EXT4_WRITABLE);
         fs_unmount();
         CHECK_EQ(fsck(), 0);
@@ -5432,7 +5434,7 @@ TEST(a_listing_at_the_heaps_reserve_reads_little_twice) {
 TEST(a_group_waits_for_room_but_not_before_a_reset) {
     at_the_reserve();
     heap_has_all();
-    CHECK_EQ(fs_set_times(&FS_USER, "/d/log", 1600000000), FS_OK);
+    CHECK_EQ(fs_set_times(&FS_USER, "/d/log", fs_time_s(1600000000)), FS_OK);
     held_trimmed();
     uint32_t before = commits();
     heap_leaves(10 * 1024);
@@ -5445,7 +5447,7 @@ TEST(a_group_waits_for_room_but_not_before_a_reset) {
     heap_has_all();
     CHECK_EQ(short_age(), FS_OK);
     CHECK(!fs_ext4_group_late());
-    CHECK_EQ(fs_set_times(&FS_USER, "/d/log", 1600000001), FS_OK);
+    CHECK_EQ(fs_set_times(&FS_USER, "/d/log", fs_time_s(1600000001)), FS_OK);
     CHECK(!fs_ext4_group_late());
     held_trimmed();
     heap_leaves(10 * 1024);
@@ -5458,7 +5460,7 @@ TEST(a_group_waits_for_room_but_not_before_a_reset) {
     power_cut();
     fs_stat_t st;
     CHECK_EQ(fs_stat(&FS_USER, "/d/log", &st), FS_OK);
-    CHECK_EQ(st.mtime, 1600000001);
+    CHECK_EQ(st.mtime.sec, 1600000001);
     fs_unmount();
     CHECK_EQ(fsck(), 0);
 }
@@ -5983,7 +5985,7 @@ static void large_directory(int kind, unsigned names) {
     fs_ext4_group_set(&(fs_ext4_group_t){FS_EXT4_GROUP_SYNC, 4096, FS_EXT4_GROUP_MS, 64});
     for (unsigned k = 0; k < 60 && i == names; k++) {
         snprintf(path, sizeof path, "/p/%0250u", (100 + 37 * k) * 2654435761u);
-        CHECK_EQ(fs_set_times(&FS_USER, path, 1700000000 + k), FS_OK);
+        CHECK_EQ(fs_set_times(&FS_USER, path, fs_time_s(1700000000 + k)), FS_OK);
     }
     CHECK_EQ(fs_ext4_read_only(), FS_EXT4_WRITABLE);
     scatter_apart = 0;
@@ -6349,7 +6351,7 @@ TEST(an_unpacked_file_costs_few_reads) {
         CHECK_EQ(fs_open(&f, &FS_USER, part,
                          FS_O_WRITE | FS_O_CREATE | FS_O_EXCL | FS_O_PRIVATE), FS_OK);
         CHECK_EQ(fs_write(&f, big, 3000, &n), FS_OK);
-        CHECK_EQ(fs_close_at(&f, 1766600000), FS_OK);
+        CHECK_EQ(fs_close_at(&f, fs_time_s(1766600000)), FS_OK);
         CHECK_EQ(fs_set_mode(&FS_USER, part, 0644), FS_OK);
         CHECK_EQ(fs_rename(&FS_USER, part, name, 0), FS_OK);
     }

@@ -9798,6 +9798,37 @@ TEST(tab_follows_the_users_rights_and_the_channels) {
     }
 }
 
+// Each part of a file's identity stops a running script when it alone changes.
+TEST(any_part_of_a_scripts_identity_stops_it) {
+    for (int part = 0; part < 9; part++) {
+        start(&io_noterm);
+        ff_reset();
+        ff_put("/x.sh", "job\nsay b\n");
+        job_steps = 5;
+        type("sh x.sh\r");
+        idle(3);
+        script_id_t *id = &ff_find("/x.sh")->id;
+        switch (part) {
+        case 1: id->card++; break;
+        case 2: id->ino++; break;
+        case 3: id->gen++; break;
+        case 4: id->size++; break;
+        case 5: id->mtime++; break;
+        case 6: id->mtime_nsec++; break;
+        case 7: id->owner++; break;
+        case 8: id->mode++; break;
+        }
+        idle(10);
+        if (part) {
+            CHECK_HAS("the script changed while running");
+            CHECK_LACKS("<say");
+        } else {
+            CHECK_LACKS("the script changed while running");
+        }
+        shell_end(&sh);
+    }
+}
+
 // Reviewer's point 2: the file is read a line at a time (no file held between lines); a file
 // saved again while it runs stops it, and a line changed at the same size and date is checked
 // again before it runs: an unchecked line never runs.
@@ -11864,6 +11895,7 @@ TEST_MAIN(
     RUN(tab_follows_the_users_rights_and_the_channels);
     RUN(the_dispatch_refuses_a_word_the_shell_has_no_right_to);
     RUN(the_dispatch_refuses_what_could_not_be_saved);
+    RUN(any_part_of_a_scripts_identity_stops_it);
     RUN(a_script_changed_while_running_stops);
     RUN(scripts_nest_four_deep_at_most);
     RUN(ctrl_c_and_kill_stop_a_script_at_its_line);

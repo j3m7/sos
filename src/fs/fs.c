@@ -17,12 +17,13 @@
 
 #include <assert.h>
 #include <string.h>
+#include <sys/time.h>
 
 #include "files/path.h"
 #include "fs/fs_backend.h"
 #include "fs/fs_table.h"
 
-_Static_assert(sizeof(fs_stat_t) == 288, "fs_stat_t is 288 bytes (ext4.md §4.1)");
+_Static_assert(sizeof(fs_stat_t) == 296, "fs_stat_t is 296 bytes (ext4.md §4.1)");
 _Static_assert(FS_HANDLES <= UINT8_MAX, "a record index fits fs_part_t.rec");
 
 const fs_cred_t FS_ROOT = { .flags = FS_CRED_ROOT, .owner = FS_OWNER_CORE0 };
@@ -115,6 +116,12 @@ void fs_init(const fs_backend_t *b) {
 // backend's answer depends on the time alone (no card, no state).
 bool fs_time_ok(int64_t mtime) {
     return backend && backend->time_ok && backend->time_ok(mtime);
+}
+
+fs_time_t fs_now(void) {
+    struct timeval tv;
+    gettimeofday(&tv, NULL);
+    return (fs_time_t){ .sec = tv.tv_sec, .nsec = (uint32_t)tv.tv_usec * 1000 };
 }
 
 static int record_free(void) {
@@ -348,7 +355,7 @@ static bool not_found(fs_err_t err) {
 }
 
 // The file's owner and kind from the backend for a call only its owner and root may make
-// (permissions.md §4); a static, as every call here runs whole on core 0, and 288 bytes there are
+// (permissions.md §4); a static, as every call here runs whole on core 0, and 296 bytes there are
 // better not on the stack.
 static fs_stat_t owned_st;
 
@@ -491,7 +498,7 @@ static bool flags_valid(unsigned flags) {
 
 // --- files ----------------------------------------------------------------------------------
 
-static fs_err_t file_close(fs_file_t *f, const int64_t *mtime, unsigned mode) {
+static fs_err_t file_close(fs_file_t *f, const fs_time_t *mtime, unsigned mode) {
     fs_err_t err = backend->close(&f->store, mtime, mode);
     fs_table_close(&f->ticket);
     part_drop(&f->part);
@@ -757,7 +764,7 @@ fs_err_t fs_close(fs_file_t *f) {
 }
 
 // The time goes only to a handle opened to write: it passed the write check at its open.
-fs_err_t fs_close_at(fs_file_t *f, int64_t mtime) {
+fs_err_t fs_close_at(fs_file_t *f, fs_time_t mtime) {
     fs_enter();
     fs_err_t err = file_ready(f);
     if (err == FS_OK)
@@ -785,7 +792,7 @@ static __attribute__((noinline)) fs_err_t mode_refused(const fs_file_t *f, const
 // Everything that refuses the mode is asked before the close; then the close is fs_close_at()'s
 // and the refusal is what the call returns. The mode goes with the time in the backend's one
 // change to the file.
-fs_err_t fs_close_as(fs_file_t *f, const fs_cred_t *who, const int64_t *mtime, unsigned mode) {
+fs_err_t fs_close_as(fs_file_t *f, const fs_cred_t *who, const fs_time_t *mtime, unsigned mode) {
     assert(who);
     fs_enter();
     fs_err_t err = file_ready(f);
@@ -990,7 +997,7 @@ fs_err_t fs_rename(const fs_cred_t *who, const char *from, const char *to, unsig
     return err;
 }
 
-fs_err_t fs_set_times(const fs_cred_t *who, const char *path, int64_t mtime) {
+fs_err_t fs_set_times(const fs_cred_t *who, const char *path, fs_time_t mtime) {
     fs_enter();
     fs_err_t err = change_ready(who, path);
     if (err == FS_OK)
@@ -1020,7 +1027,7 @@ fs_err_t fs_set_mode(const fs_cred_t *who, const char *path, unsigned mode) {
 }
 
 fs_err_t fs_take_mode(const fs_cred_t *who, const char *path, const char *dest, unsigned fresh) {
-    static fs_stat_t st;            // 288 bytes off the stack; core 0 alone calls the layer
+    static fs_stat_t st;            // 296 bytes off the stack; core 0 alone calls the layer
     // A new name only when the look says there is none (the name, or a directory on the way to
     // it). Any other answer is the caller's: nothing was changed, and it doesn't go on.
     fs_err_t look = fs_stat(who, dest, &st);
