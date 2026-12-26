@@ -16,3 +16,5 @@ __pycache__/
 *.pfx
 !keys/dev-INSECURE-*.pem
 !tests/data/certs/*.pem
+# Packages made by apps/pack.py
+/apps/out/

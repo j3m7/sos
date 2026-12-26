@@ -1,0 +1,8 @@
+name: foil
+version: 1.2.0
+about: 2D airfoil analysis
+needs: airfoils >= 1.0.0, tui
+board: psram
+file: 0000000000000000000000000000000000000000000000000000000000000000 apps/foil/foil.lua
+file: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa bin/foil
+file: bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb man/foil.txt

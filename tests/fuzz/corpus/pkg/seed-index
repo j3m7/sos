@@ -1,0 +1,12 @@
+name: foil
+version: 1.2
+about: x
+needs: tui >= 1
+board: psram
+archive: foil-1.2.tgz
+size: 1234
+
+name: tui
+version: 3
+archive: tui-3.tgz
+size: 5

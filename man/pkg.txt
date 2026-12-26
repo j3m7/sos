@@ -1,0 +1,112 @@
+NAME
+    pkg - install, update and remove packages: apps with what they need
+
+SYNOPSIS
+    pkg install [-f] <name>...
+    pkg install [-f] [--unsigned] <archive>...
+    pkg update [<name>...]
+    pkg available [<text>]
+    pkg remove <name>...
+    pkg list
+    pkg info <name>|<archive>
+    pkg key [add <file> | remove <name>]
+
+DESCRIPTION
+    A package is an app in one signed file, a .tgz: its files, the programs
+    that start it by name, and its manual pages. Its first file, PKG, says
+    its version, what else it needs, and the SHA-256 of every file.
+
+    'pkg install <name>' downloads the newest version from the repository,
+    with the packages it needs. 'pkg install <archive>' takes a file on the
+    card (a word with a '/' in it, or that ends in .tgz or .tar); what it
+    needs is looked for in the same directory, as <name>-<version>.tgz.
+
+    'pkg update' downloads what the repository has newer, of the packages
+    named or of all. 'pkg available' lists what the repository has, or only
+    what has <text> in its name or description.
+
+      alice@sos> pkg install web
+      pkg: to download: web 1.0.0, 38 KB
+      pkg: to download: files 1.0.0, 2 KB
+      pkg: to download: tui 1.0.0, 8 KB
+      pkg: installed files 1.0.0 in /home/alice/apps
+      pkg: installed tui 1.0.0 in /home/alice/apps
+      pkg: installed web 1.0.0 in /home/alice/apps
+        web (lua)
+
+    The last lines are the programs that can now be typed, and what each is:
+    lua, native or sh. That matters to root: a shell script root starts by
+    name runs as root, a Lua app never does ('man lua').
+
+    Everything is checked before anything is installed, and all that speaks
+    against it is said at once.
+
+WHERE
+    root          /var/apps/<name>, /var/bin, /var/man: for everyone
+    other users   ~/apps/<name>, ~/bin: their own; no manual pages
+
+    Only root installs, updates or removes the system's packages. The two
+    don't mix: what a package needs must be in the same place. 'pkg list'
+    shows yours, then the system's.
+
+    An app keeps no data in its directory: an update or a removal deletes
+    all of it.
+
+OPTIONS
+    -f    install the same version again, or an older one; and replace a
+          program, page or app that is in the way and that no package has.
+          Another package's is never replaced.
+    --unsigned
+          take an archive that isn't signed, or is by a key that isn't
+          trusted. For your own apps while you write them; never for
+          downloads, and only what the line names: what it needs has to be
+          signed, or named too. A signature that is wrong is refused all
+          the same.
+
+SIGNATURES
+    A package is installed only if a trusted key signed it. The keys are in
+    /var/conf/pkg/keys, a line each as in authorized_keys, ssh-ed25519 only.
+    A new card trusts nobody.
+
+    'pkg key' lists them, with their fingerprints. 'pkg key add <file>'
+    takes a public key (the .pub file) with a name behind it, shows its
+    fingerprint and asks for 'yes'. 'pkg key remove <name>' takes one out:
+    what it signed stays installed, and 'pkg list' marks it.
+
+    To sign a package of your own, on a computer: see apps/README.md in the
+    sources.
+
+THE REPOSITORY
+    https://raw.githubusercontent.com/j3m7/sos/packages/, or the https://
+    address in the file /var/conf/pkg/source. It is a directory with a file
+    'index' and the archives. The index only says what to download: what is
+    installed is what the signed package says. A server can't make the board
+    install something the keys don't vouch for, but it can keep quiet about
+    an update.
+
+REMOVING
+    'pkg remove' refuses while an installed package needs the one named;
+    name both. What the package itself needed stays.
+
+STOPPED HALFWAY
+    Up to the last step, an error, Ctrl-C or a power cut leaves the version
+    before as it was; packages the same run had finished stay installed. In
+    the last step, a few renames, the old version may be out and the new one
+    not all in: the next 'pkg install', 'update' or 'remove' finishes that
+    first, or throws the new one away if the old one is in use, and says so.
+    A removal that has begun is finished in the same way. On a full card,
+    make room with 'rm' first.
+
+ROOT ONLY
+    pkg key add and pkg key remove; every change to the system's packages
+
+FILES
+    <apps>/<name>/PKG      what is installed; PKG.sig its signature
+    /var/conf/pkg/keys     the trusted keys
+    /var/conf/pkg/source   the repository's address, if not the built-in one
+
+MEMORY
+    About as much as 'tar x', and one of the two at a time.
+
+SEE ALSO
+    lua, native, tar, fetch, which, man

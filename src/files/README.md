@@ -460,7 +460,7 @@ includes, no SOS warnings).
   caller says so with `shell_bigjob_busy()` (`busy: <command> is running in another shell`, or
   `in job <n>` / `in the foreground` when one of this shell's jobs holds it).
 
-## `tar.c`, `extract.c`, `tar_parse.c`, `tar_create.c`, `tar_write.c`: tar t, x and c, to and from pipes
+## `tar.c`, `tarread.c`, `extract.c`, `tar_parse.c`, `tar_create.c`, `tar_write.c`: tar t, x and c, to and from pipes
 
 [Design](../../docs/design/archives.md) §6.
 
@@ -476,9 +476,12 @@ includes, no SOS warnings).
   (`tools/make-archive-fixtures.sh`, `tools/craft-tar.py`) whole and in pieces;
   `tests/fuzz/fuzz_tar.c` checks that any input reads the same in pieces and that every name
   the rules accept stays under the target.
-- **`tar.c`:** the command, as a shell job: each step reads 4 KB, inflates into 4 KB when the
-  archive starts with gzip's magic (`gz.c`), feeds the parser, or hands an entry or its data to
-  `extract.c`, until `STEP_US`. `tests/test_tar.c` runs it over the card in memory, and again
+- **`tarread.c`:** the archive read a piece of work a call (`tarread_step()`), from the card or a pipe:
+  4 KB read, inflated into 4 KB when it starts with gzip's magic (`gz.c`), or fed to the parser, which
+  gives an entry or a piece of its data. While the caller writes a file, its data comes in whole 4 KB
+  pieces.
+- **`tar.c`:** the command, as a shell job: each step calls `tarread_step()` and lists an entry, or hands
+  it or its data to `extract.c`, until `STEP_US`. `tests/test_tar.c` runs it over the card in memory, and again
   over ext4.
 - **`extract.c`:** what an archive's entry becomes on the card, apart from the archive's format, for
   `tar x` and `unzip`. A file's data goes

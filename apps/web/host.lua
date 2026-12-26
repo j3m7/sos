@@ -1,5 +1,5 @@
 -- host: what web uses of `sos`, on a workstation: HTTPS through curl, the screen through
--- ../tui/tui_ansi.lua. For trying the browser without a board; install.sh leaves it out. Returns
+-- ../tui/tui_ansi.lua. For trying the browser without a board; its package leaves it out. Returns
 -- {cache = a directory for the pages' files}.
 local io, os = io, os
 local fs = require("fs")

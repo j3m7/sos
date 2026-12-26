@@ -32,7 +32,8 @@ local SEARCH = "f"
 local KEEP = 4                          -- pages back whose files are kept, to return to at once
 local WRAP = 100                        -- text is wrapped at the screen's width, at most this
 
-local home = here:match("^(/home/[^/]+)/")
+-- Where it is installed says whose it is, or, from the system's area, their modules' directory on package.path.
+local home = here:match("^(/home/[^/]+)/") or package.path:match("(/home/[^/;]+)/lib/%?%.lua")
 local cache = host and host.cache or home and home .. "/.web"
 
 local HELP = [[<title>web: a text browser</title>
@@ -86,7 +87,7 @@ local dump = arg[1] == "-d"
 local first = dump and arg[2] or arg[1]
 if arg[dump and 3 or 2] or (dump and not first) or (first and first:find("^%-")) then return usage() end
 if not cache then
-  print("web: run it as a user: it is installed in a home (install.sh)")
+  print("web: run it as a user: root's scripts have no home")
   return
 end
 if not sos.http or not sos.screen then

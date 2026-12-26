@@ -1,0 +1,45 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Julio Martinez
+#
+# pkg-packed.sh <test_pkg_cmd> [<app>...]: the apps' packages made by apps/pack.py, signed with a key made for this run, and
+# given to the `pkg` command (tests/test_pkg_cmd.c, the_apps_as_packed). And what pack.py refuses.
+set -euo pipefail
+test=$1
+shift
+pack=$(dirname "${BASH_SOURCE[0]}")/../apps/pack.py
+if ! command -v ssh-keygen > /dev/null; then
+    echo "skipped: no ssh-keygen here"
+    exit 77
+fi
+if ! git -C "$(dirname "$pack")" rev-parse 2> /dev/null; then
+    echo "skipped: not a git checkout"
+    exit 77
+fi
+d=$(mktemp -d)
+trap 'rm -rf "$d"' EXIT
+ssh-keygen -q -t ed25519 -N '' -C 'a test' -f "$d/key"
+pack() { "$pack" --uncommitted --out "$d/repo" "$@"; }
+pack --key "$d/key" files tui airfoils foil geom vlm mailfilter web "$@" > /dev/null     # more: cc, tetris, if built
+cp "$d/key.pub" "$d/repo/"
+PKG_PACKED=$d/repo "$test" the_apps_as_packed
+
+# Another key's signature isn't taken for this one's.
+ssh-keygen -q -t ed25519 -N '' -C 'another' -f "$d/key2"
+if pack --key "$d/key2" tui > /dev/null 2> "$d/err"; then
+    echo "a package signed with another key was kept"
+    exit 1
+fi
+grep -q 'another key' "$d/err"
+
+# Made again, nothing changes; the same version with other contents is refused.
+before=$(cd "$d/repo" && sha256sum -- *)
+pack --key "$d/key" files tui > /dev/null
+[[ $before == "$(cd "$d/repo" && sha256sum -- *)" ]] || { echo "a second run changed the repository"; exit 1; }
+cp "$d/repo"/tui-*.tgz "$d/other"
+cp "$d/other" "$d/repo/files-$(sed -n 's/^version: //p' "$(dirname "$pack")/files/PKG.in").tgz"
+if pack files > /dev/null 2> "$d/err"; then
+    echo "a published version was replaced"
+    exit 1
+fi
+grep -q 'raise the version' "$d/err"

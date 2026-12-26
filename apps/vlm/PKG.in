@@ -1,0 +1,6 @@
+name: vlm
+version: 1.0.0
+about: vortex-lattice analysis of an aircraft
+needs: airfoils, files, foil, geom
+board: psram
+files: *.lua

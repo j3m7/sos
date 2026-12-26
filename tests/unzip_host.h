@@ -2,7 +2,7 @@
 // Copyright (C) 2026 Julio Martinez
 //
 // What src/files/unzip.c needs around it on the host, for tests/test_unzip.c and
-// tests/fuzz/fuzz_unzip.c: a shell whose output is kept, a clock, the heap's figure and a log that
+// tests/fuzz/fuzz_unzip.c, and with HOST_COMMANDS defined what another command's test needs: a shell whose output is kept, a clock, the heap's figure and a log that
 // keeps nothing. The card is the file layer's (FS_MEM_SRC); the time zone is tzshow.c's own.
 
 #ifndef SOS_UNZIP_HOST_H
@@ -24,7 +24,10 @@
 #include "files/bigjob.h"
 #include "files/files.h"
 #include "files/sdcard.h"
+#ifndef HOST_COMMANDS
 #include "files/unzip.h"
+#define HOST_COMMANDS unzip_commands        // run() gives the line to its first entry
+#endif
 #include "fs/fs_mem.h"
 #include "shell/shell.h"
 
@@ -236,7 +239,7 @@ static void run(const char *line) {
         argv[argc++] = w;
     argv[argc] = NULL;
     out_clear();
-    unzip_commands[0].runv(&sh, argc, argv);
+    HOST_COMMANDS[0].runv(&sh, argc, argv);
 }
 
 // Everything the command took is given back.

@@ -31,6 +31,7 @@ n=0
 while read -r line; do
     n=$((n + 1))
     line=$(sed -E 's/^.*gcc //; s/-o [^ ]*\.o( |$)//; s/ -DTCC_GITHASH=[^ ]* [^ ]*//; s/ -(Werror|W[a-z-]+|O2|std=c11)( |$)/ /g; s/ -(Werror|W[a-z-]+|O2|std=c11)( |$)/ /g; s,-c ([^ ]*/)?arm-thumb-asm\.c,-c source/backend/arch/arm/thumb/arm-thumb-asm.c,; s/ -DCONFIG_TCC_(DEBUG|CROSSPREFIX=[^ ]*|BCHECK_CROSS=1)//g' <<< "$line")
+    line=${line//"$out/src/"/}               # its messages name its files: not by where this PC has them
     printf '%s %s\n' "$out/$(printf %03d $n).o" "$line"
 done < "$out/lines" > "$out/jobs"
 one() {

@@ -68,6 +68,7 @@ end
 -- io, os and lfs as SOS has them, over the card: no popen, no command to run, os.exit ends the script.
 local EXIT = {}
 local status                                     -- what the last run ended with
+local system = false                             -- started from /var/bin, where root installed it for everyone
 local old_image = false                          -- an SOS from before io, os and lfs
 local function board_io()
   return {
@@ -149,8 +150,8 @@ local function run(name, words, answers, user, keys)
     for i = 1, t.n do t[i] = tostring(t[i]) end
     out[#out + 1] = table.concat(t, "\t")
   end
-  arg = { [0] = HOME .. "/bin/" .. name, table.unpack(words) }
-  local text = read("bin/" .. name)
+  arg = { [0] = (system and "/var" or HOME) .. "/bin/" .. name, table.unpack(words) }
+  local text = read(arg[0])
   local good, err = pcall(load("--" .. text:sub(3), "@" .. name, "t"), table.unpack(words))
   status = good or err == EXIT and EXIT.code or 1
   if err == EXIT then good = true end
@@ -409,6 +410,22 @@ for name, m in pairs({ foil = " -p -m 4M", ["foil-polars"] = " -p -m 4M", vlm = 
                        ["airfoil-list"] = "", ["airfoil-import"] = " -p", web = " -p" }) do
   ok(read("bin/" .. name):match("^[^\n]*") == "#!/sys/bin/lua" .. m, name .. "'s first line")
 end
+
+-- Installed by root for everyone: the user's own files are still the user's.
+assert(os.execute(("mkdir '%s/var' && cp -r '%s%s/bin' '%s%s/apps' '%s/var/' && rm -r '%s%s/bin' '%s%s/apps'")
+  :format(card, card, HOME, card, HOME, card, card, HOME, card, HOME)))
+system = true
+o, g = run("airfoil-list", {})
+has("airfoil-list from /var/bin", o, g, "e387.*from /home/alice/airfoils")
+o, g = run("mailfilter", { "work" })
+ok(not g and o:find("this SOS has no sos.mail", 1, true), "mailfilter from /var/bin knows whose it is: " .. o)
+wrote, screen = {}, {}
+o, g = run("web", { "wrap.html" }, nil, nil, { "tab", "q" })
+bad = nil
+for _, path in ipairs(wrote) do
+  if not path:find("^/home/alice/%.web/%d+%.%l%l%l$") then bad = path end
+end
+ok(g and #wrote > 0 and not bad, "web from /var/bin keeps its pages in the user's ~/.web: " .. tostring(bad) .. o:sub(-300))
 
 os.execute("rm -rf '" .. card .. "'")
 print(("%d passed, %d failed"):format(passed, failed))

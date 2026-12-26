@@ -1,0 +1,217 @@
+# Packages: design note
+
+Status (2026-12-25): **written; the repository isn't there yet (§12).** `pkg` downloads, installs,
+lists and removes apps that come as one signed tar file each, and checks what they need. It builds on [archives.md](archives.md) (`tar`,
+`files/tarread.h`) and [run-by-name.md](run-by-name.md) §7, which left an `app install` for later.
+
+## 1. The problem
+
+- An app of several files is a directory in `apps` and a launcher in `bin`. Before this, a script on a
+  workstation copied them over SFTP, all apps at once, into one user's home.
+- Apps use each other's modules (`geom` needs `tui`; `foil` needs `airfoils`), and nothing says so
+  until a `require` fails.
+- Nothing records which version is installed, or which files to remove.
+
+## 2. Decisions
+
+| # | Question | Answer |
+|---|---|---|
+| 1 | Where packages come from | **Taken** (the user): downloaded from a repository (§6): a branch of `sos`, where the apps are to live (`apps/`, the user, 2026-12-25). An archive on the card works too |
+| 2 | May a user's package use a system one | **Taken:** no, each area is complete in itself (§4) |
+| 3 | Version rules | **Taken:** "at least this version" only; one version of a package per area (§3) |
+| 4 | Who installs system packages | **Taken:** root only (§4) |
+| 5 | Signatures | **Taken:** packages are signed, and the trusted keys are a file on the card (§7) |
+| 6 | The signature's form | *Recommended:* OpenSSH's (`ssh-keygen -Y sign`), Ed25519 keys only (§7) |
+| 7 | What is signed | *Recommended:* `PKG`, which holds every file's SHA-256 (§3) |
+| 8 | Unsigned packages | **Taken:** refused, but for `--unsigned` with an archive on the card, root's too; never for a download (§7) |
+| 9 | Where the trusted keys are | *Recommended:* `/var/conf/pkg/keys`, root's, for system and users' installs alike (§7) |
+| 10 | Scripts run at install or removal | *Recommended:* none, ever |
+| 11 | What `pkg` is written in | *Recommended:* C, in the firmware: root's Lua scripts run as "nobody", so a Lua `pkg` couldn't write `/var` |
+
+## 3. The package
+
+A `.tar` or `.tgz` named `<name>-<version>.tgz`, laid out as it lands:
+
+```text
+apps/foil/PKG          what it is, and every file's hash: the archive's first entry
+apps/foil/PKG.sig      PKG's signature: the second
+apps/foil/foil.lua     the app and its modules
+bin/foil               its launchers
+man/foil.txt           its manual pages (system installs only: man reads /var/man)
+```
+
+So `tar tf` shows what a package holds, and any tar makes one. `PKG` is text, a key a line:
+
+```text
+name: foil
+version: 1.2.0
+about: 2D airfoil analysis
+needs: airfoils >= 1.0.0, tui
+board: psram
+file: 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08 apps/foil/foil.lua
+file: 60303ae22b998861bce3b28f33eec1be758a213c86c93c076dbe9f558c11c752 bin/foil
+```
+
+- **`name`** is the first line, **`version`** the second. A name is `a-z`, `0-9` and `-`, starting with a
+  letter, at most 32 bytes. A version is one to three numbers with dots, compared as numbers (`1.2` is `1.2.0`).
+- **`needs`:** up to 8 names, each with `>= <version>` or without.
+- **`board: psram`:** refused on a board without PSRAM.
+- **`file`:** every other file but `PKG.sig`, with its SHA-256, sorted by path as bytes. A path is
+  `apps/<name>/...`, `bin/<name to type>` or `man/<topic>.txt`; nothing else can be listed.
+- **The archive must match the list.** An entry that isn't listed, a link, a file whose hash differs or
+  a listed file that is missing refuses the whole package.
+- An unknown key is refused, so an older SOS doesn't half understand a newer package.
+- `PKG` is at most 32 KB: about 250 files.
+
+## 4. Where it goes
+
+| Shell | Apps | Launchers | Pages |
+|---|---|---|---|
+| root | `/var/apps/<name>` | `/var/bin` | `/var/man` |
+| a user | `~/apps/<name>` | `~/bin` | none, said once |
+
+- **Only root installs, updates or removes a system package.** The file layer enforces it as well:
+  those directories are root's, 0755.
+- **An area is complete in itself.** Apps find modules beside them (`../airfoils`), so what a
+  package needs must be in the same area. A user may install a second copy of a system package. It
+  costs card space, and root's removals can't break a user's app.
+- **`apps/<name>/PKG` is the record.** The installed packages are the directories in `apps` that have
+  one; there is no database to disagree with the card.
+- **Modes are `pkg`'s, not the archive's:** directories and launchers 0755, files 0644, owned by
+  whoever installs. Root's Lua apps run as "nobody" and must be able to read them.
+- An app keeps no data in its own directory: an update or removal deletes it.
+
+## 5. The commands
+
+```text
+pkg install [-f] <name>...       download and install or update, with what it needs
+pkg install [-f] [--unsigned] <archive>...    the same from the card (a word with a / or .tgz)
+pkg update [<name>...]           what the repository has newer; no name: everything in this area
+pkg available [<text>]           what the repository has
+pkg remove <name>...
+pkg list                         this shell's area, then the system's
+pkg info <name>|<archive>        PKG, who signed it, and for an archive what is missing
+pkg key                          the trusted keys: name and fingerprint
+pkg key add <file>               root: shows the fingerprint, asks for 'yes'
+pkg key remove <name>            root
+```
+
+**Install:**
+
+1. **Check, changing nothing installed.** Read each `PKG` and check its signature. For a need that isn't met,
+   an archive is looked for beside the one named, or in the repository's index if a name was given.
+   Put them in order, needs first.
+   Refuse, with every reason at once: a need not met, a circle, an update that an installed package's
+   `needs` doesn't allow, a `bin` name that is a built-in's, or that another package or file has.
+   An older version, or the same one, needs `-f`; so does replacing an app or program that no package has.
+2. **Unpack** into `apps/.new`, private to whoever installs, checking each file against `PKG`. `pkg` writes the
+   files itself, not `files/extract.h`: only names in the list are ever made. When it is whole and on the card,
+   `.new` is renamed `.ready`: from then on the install is finished, not undone.
+3. **Put in place** by renames: the old `apps/<name>` to `apps/.old`, the new one in, then the pages,
+   then the launchers. What the old version had and the new one hasn't goes too. Delete `.old`.
+
+- An error or Ctrl-C before step 3 leaves what was installed as it was.
+- A power cut in step 3 can leave the app missing or the launchers old. The next `pkg` command that
+  changes the area sees `.ready` and finishes it, or `.new` and throws it away, before anything else.
+- With several packages each is put in place before the next is unpacked, so a stop leaves whole
+  packages.
+- The last line names the programs added and their kind (`foil (lua)`). A shell script that root
+  starts by name runs as root; a Lua app doesn't. So the kind matters to root.
+
+**Remove:** refused while an installed package needs it. The directory goes first, by one rename to `.old`, so a
+package in use stays whole; then its launchers and pages, by the `PKG` in `.old`, then `.old`. An `.old` without a
+`.ready` is a removal, which the next run finishes. Of several, what needs another goes before it. What it needed
+stays.
+
+## 6. Downloads
+
+- **The repository** is a directory at an `https://` URL: a file `index` and the archives beside it.
+  Built in: `https://raw.githubusercontent.com/j3m7/sos/packages/`, a branch that holds only
+  those. The built-in TLS roots reach that host: `man install` uses it. It serves public repositories
+  only without a login.
+- **Another one:** its URL in `/var/conf/pkg/source`, root's. One repository at a time.
+- **`index`** has a block per archive: `name`, `version`, `about`, `needs`, `board`, `archive` (the file
+  name) and `size`. Up to 64 KB.
+- **The index is a hint, not trusted.** It says what to fetch. Everything it said is read again from
+  the signed `PKG`: a name or version that differs is refused, and what only the index said was needed is left
+  out. So it isn't signed. What a
+  dishonest server could still do is hide an update or offer an older signed version; an older one
+  doesn't replace a newer without `-f`.
+- **Downloads go to `apps/.get`** and are deleted after the install. No redirects.
+- An archive's name holds its version, and a published one is never changed. A fix is a new version.
+- **What would be downloaded** is listed with sizes before it starts.
+
+## 7. Signatures and trusted keys
+
+- **The signature is OpenSSH's** (SSHSIG, `ssh-keygen -Y sign -n sos-package`), over `PKG`. The tools
+  to make a key, protect it with a passphrase, sign and check are on every computer, and the release tags
+  are signed this way already. The name `sos-package` in it keeps a signature made for
+  something else, such as a git commit, from passing for a package's.
+- **Ed25519 keys and SHA-512 only.** Both are in the firmware for SSH.
+- **`PKG` holds the hashes,** so one short check at the start covers every file. The package stays
+  one file, and works from a card with no network.
+- **The trusted keys are `/var/conf/pkg/keys`,** a line each as in `authorized_keys`:
+  `ssh-ed25519 AAAA... <name>`. `/var/conf` is root's, so only root adds one, with `pkg key add` or an
+  editor. Users' installs use the same keys. A line that can't be read is skipped and named by `pkg key`.
+- **No hash of that file is kept in the configuration,** unlike the TLS roots'. Whoever can change it
+  behind SOS's back, with the card in a PC, can change `/var/apps` as easily.
+- **No key is built in.** A new card trusts nobody until `pkg key add`.
+- **`--unsigned`** takes an archive on the card with no signature, or one by an unknown key, and says
+  so. Only the archives named: a need found beside one has to be signed, or whoever can write to that directory
+  would choose what is installed. It is for one's own apps while writing them. It gives nothing `tar xf` doesn't. A signature
+  that is there and wrong, or a file that doesn't match its hash, is refused even then.
+- **`pkg list` marks** what was installed unsigned or by a key no longer trusted. Removing a key
+  doesn't remove its packages.
+- **The signing key** should be one of its own, not the release key, and stays on the user's computer.
+
+## 8. What it doesn't do
+
+- **No signed index, no key expiry, no revocation list:** removing a key is by hand.
+- **No upper version limits, alternatives, or removal of unused packages.**
+- **No `pkg pack` on the board** at first: a script in `apps/` makes, signs and lists the archives.
+
+## 9. The apps there are
+
+| Package | Needs |
+|---|---|
+| `files`, `tui`, `tetris`, `cc` | nothing |
+| `airfoils`, `mailfilter` | `files` |
+| `foil` | `airfoils`, `files` |
+| `geom` | `tui`, `airfoils`, `foil`, `files` |
+| `vlm` | `geom`, `airfoils`, `foil`, `files` |
+| `web` | `tui`, `files` |
+
+- Their launchers find the app from their own path (`.../bin/foil` to `.../apps/foil`), so they work
+  in both areas unchanged.
+- `airfoils` uses a module of `foil` for its quality report if it is there. It must not list it: that
+  would be a circle.
+- A native program is a package too: the program in `bin`, its other files in `apps/<name>`.
+
+## 10. Cost
+
+- **Memory:** nothing while idle. A run holds what `tar x` holds, and takes the same one-at-a-time turn
+  (`files/bigjob.h`). The parsed `PKG` files come on top, at most 32 packages a run.
+- **Measured on a Pico 2 W** (2026-12-25, debug build, plain ext4 card): `tui` (7 KB, 1 file) 1.9 s, `vlm` with
+  `foil` and `geom` (160 KB, 39 files) 11 s. With a second SSH session open 199 KB of heap stayed free, the largest
+  block 160 KB. Core 0's stack: 3.9 of 8 KB at most.
+- **Flash:** 29 KB. The unpacking, the signatures' arithmetic and HTTPS were there already.
+
+## 11. Tests
+
+Host tests only, but for one short board run at the end (an install, an update and a removal, as root
+and as a user): `PKG`'s parser and the signature reader (each with a fuzz target), signatures made by
+`ssh-keygen`, versions, order and circles, each refusal, paths
+outside §3, a stop after each step of an install, an update and a removal, and each call of the file layer failing
+once in them. A power cut in the middle of a write is the file system's to survive (its own tests).
+
+## 12. Build plan
+
+1. **`PKG`, versions, the order, signatures and keys:** pure C, no card (`src/pkg/`). **Written.**
+2. **`tar`'s reading loop shared:** `files/tarread.h`, which `tar.c` uses too. **Written.**
+3. **`pkg` for archives on the card,** with `pkg key` and `man pkg`. **Written.**
+4. **Downloads:** the index, `install <name>`, `update`, `available`. **Written.**
+5. **In `apps/`:** a `PKG.in` for each app, and `pack.py`, which makes, signs and lists the packages.
+   `install.sh` has gone. **Written.** `cc` and Tetris are packages too; `pack.py` puts the source of
+   what is in them beside them, as `sdk/LICENCES.md` says.
+6. **Left:** the `packages` branch, with packages signed by the owner's key; a real download; `cc` and Tetris on a
+   Pico Plus 2 W.

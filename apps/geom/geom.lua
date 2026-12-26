@@ -1,6 +1,6 @@
 -- geom: the full-screen editor of a configuration's geometry (geom/DESIGN.md).
 --   lua geom.lua [<file.json>]
--- A file that doesn't exist yet is made when saved. On SOS install.sh puts it in ~/apps,
+-- A file that doesn't exist yet is made when saved. On SOS its package puts it in apps/,
 -- started as `geom`; it needs its state in PSRAM (`lua -p`). This file's directory, ../tui and
 -- ../airfoils are searched first, then ../foil, whose sections and splines the 3D view uses.
 local board = rawget(_G, "sos") ~= nil

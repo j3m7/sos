@@ -17,14 +17,41 @@ without a board: `just test-apps`. Commands below are typed in this directory. `
 
 ## Installing on a board
 
+Each app is a package ([SOS's files.md](../docs/files.md#packages)). From the repository, on the board:
+
 ```
-./install.sh [<user>@]<host>         # over SFTP, as an ordinary user; again to update
+pkg install web vlm                  # as a user: for them alone; as root: for everyone
 ```
 
-puts the programs in Lua in that user's `~/apps` and a launcher for each in `~/bin`, so its name starts it
-(SOS's docs/lua.md, "Running by name"): `geom`, `foil`, `foil-polars`, `vlm`, `airfoil-list`,
-`airfoil-import`, `airfoil-seed`, `mailfilter`, `web`. The airfoil database is the user's `~/airfoils`. Nothing of root's
-is needed.
+From here, without it: make the packages, copy them, and install them from the card.
+
+```
+./pack.py files tui web              # out/<name>-<version>.tgz
+scp out/*.tgz <user>@<host>:
+pkg install --unsigned files-1.0.0.tgz tui-1.0.0.tgz web-1.0.0.tgz     # on the board: each unsigned one named
+```
+
+Their programs are `geom`, `foil`, `foil-polars`, `vlm`, `airfoil-list`, `airfoil-import`, `airfoil-seed`, `mailfilter`,
+`web`, `tetris` and `cc`. The airfoil database is the user's `~/airfoils`. **Installed before by `install.sh`?** The files
+in `~/apps` and `~/bin` are no package's: the first `pkg install` needs `-f` to replace them.
+
+## Packages
+
+`PKG.in` in an app's directory says what its package is: name, version, what it needs, which files. `./pack.py` makes them
+(`./pack.py --help` has the format). Its tests are `tests/pkg-packed.sh`, with SOS's host tests.
+
+**To publish:** the repository is the branch `packages`, which has only the archives and their `index`.
+
+```
+ssh-keygen -t ed25519 -C '<name>' -f ~/.ssh/sos-packages     # once: a key for this alone, with a passphrase
+git worktree add ../../sos-packages packages                 # the first time: --orphan -b packages ../../sos-packages
+./pack.py --key ~/.ssh/sos-packages --out ../../sos-packages # then commit and push there
+```
+
+- **Only what is committed** goes in, and nothing with a path of your computer in it.
+- **Raise the version** in `PKG.in` for every change. A published archive is never changed: `pack.py` refuses.
+- **Boards trust the key** once root there has done `pkg key add sos-packages.pub`.
+- **Leave the old archives there:** a board that has just read the old index still finds them.
 
 **Airfoils:** `airfoil-seed` fills the database with UIUC's 1,600 airfoils, on the board itself: it
 fetches their archive, unpacks it and imports it, in about 6 minutes. `airfoil-import <file or
@@ -32,7 +59,7 @@ directory>` adds others. The seed doesn't measure the entries for the quality re
 half an hour more: `airfoil-import` without `--quick` on the same files does.
 
 **SOS:** the programs use Lua's `io` and `os` and LuaFileSystem's `lfs`, so they need an SOS that has
-them (sos #1765); on an older one each says so, and `install.sh` stops. On a workstation LuaFileSystem is used if it is
+them (sos #1765); on an older one each says so. On a workstation LuaFileSystem is used if it is
 installed, else the shell.
 
 **PSRAM:** all but `airfoil-list`, `airfoil-seed` and `mailfilter` keep their state in PSRAM: their launchers' first
@@ -147,8 +174,7 @@ Three scripts that run as they are on a workstation and on SOS, to size a 2D air
 
 On the board, with the state in PSRAM: `lua -p -m 4M /apps/foil/bench/lu.lua 100 160 200`.
 
-`lua tests/launch.lua` tests the launchers against a stand-in for SOS, `lua tests/install.lua`
-`install.sh`.
+`lua tests/launch.lua` tests the launchers against a stand-in for SOS.
 
 ## tetris and cc: in C
 
@@ -159,4 +185,5 @@ tools/cc.sh ~/sos-tcc --libc -O2 ../apps/tetris/rules.c ../apps/tetris/tetris.c 
 tools/build-self.sh ~/sos-tcc        # out/cc, the compiler; tools/card.sh then makes what its card needs
 ```
 
-`install.sh` doesn't install them. Tetris uses the full screen (`screen.h`), so it needs firmware with the screen calls.
+`pack.py` leaves both out until they are built: in `sdk/`, `tools/libc.sh`, `tools/cc.sh` for Tetris (below) and
+`tools/build-self.sh`, then `tools/card.sh`. Tetris uses the full screen (`screen.h`), so it needs firmware with the screen calls.
