@@ -141,7 +141,7 @@ holds now and its peak; `mem` lists them. Notes:
 Core 1's one owner, whatever it runs (docs/design/card-jobs.md §3): Lua (`lua/lua_core1.c`'s
 `lua_kind`) and `psram test` today, card jobs next. A task kind is a `core1_kind_t` (a name, an
 entry that runs on core 1, the stack it needs, whether it may be reset); `core1_start()` launches
-core 1 on its 32 KB stack (`HEAP_CORE1`) if it is parked, waits for it to accept flash lockouts,
+core 1 on its 32 KB stack (`HEAP_CORE1`; 36 KB on the Plus 2 W, `core1_user.h`) if it is parked, waits for it to accept flash lockouts,
 and hands it the task. A task's memory is the runner's too (`core1_mem.c`): its client takes
 core 1's stack first (`core1_stack_take()`), so that what it then asks of the heap is what is left,
 and the memory with `core1_memory_take()`, both before the start (an SRAM block shared with core 0 and an arena, aligned for
@@ -149,7 +149,9 @@ the MPU), and `core1_end()` frees it. Core 1 runs the entry from the runner's lo
 `CORE1_DONE` and core 0's loop is woken; the client collects it and calls `core1_end()`. One task
 at a time: `core1_start()` refuses with "core 1 is running <name>". The stop flag, the heartbeat
 and the wait marks are `core1_task`'s, shared by every kind. `core1_poll()`, from the main loop,
-parks core 1 (held in reset, the stack given back) 30 s after the last task ended. Core 1 is
+parks core 1 (held in reset, the stack given back) 30 s after the last task ended; after a task
+without privilege or with a plan of its own (every script on the Plus 2 W, a native program)
+`core1_end()` does that at once. Core 1 is
 reset only while idle in the runner's loop, or in a task whose kind says `resettable` (it holds
 no lock): a reset elsewhere could leave malloc's or the SD driver's mutex held (§3.1). The
 `core1` health check's reads are here too.
@@ -590,7 +592,7 @@ survive a watchdog reset; the SDK uses 4-7) and resets the chip at once with
   `fault_boot()`, because the SD card library defines `isr_hardfault` itself (its handler stops
   at a breakpoint, which without a debugger hangs until the watchdog). Both cores share the
   table, so a fault on core 1 resets the device too, instead of leaving core 1 dead. The exception is a
-  boxed task (a Lua script on the Plus 2 W, `core1_mpu.h`): its fault is recorded, and core 0
+  boxed task (a script or a native program on the Plus 2 W, `core1_user.h`, `fault.h`): its fault is recorded, and core 0
   resets core 1 and ends the task (`core1_collect_fault()`, docs/design/lua-arena.md §5.6).
 - **Panic:** `PICO_PANIC_FUNCTION=sos_panic` (CMake). The record holds the caller's address and
   the address of the message, which the next boot prints if it is the same build.

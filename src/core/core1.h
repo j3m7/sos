@@ -48,9 +48,10 @@ typedef struct {
     // Called from an interrupt on core 1 every CORE1_TICK_US while the task runs (core1_tick.h),
     // which its core1_sleep() needs; NULL: no tick.
     void (*tick)(void);
-    // The task writes nothing but core 1's stack, its own memory (which has an arena) and core 1's
-    // statics, takes no lock and allocates nothing outside its arena: the runner has the MPU hold it
-    // to that while the entry runs (core/core1_mpu.h).
+    // The task has a box: it touches nothing but core 1's stack, its own memory (which has an arena)
+    // and core 1's statics, takes no lock and allocates nothing outside its arena, and the runner
+    // has the MPU hold it to that while the entry runs: by the table of a kind with a plan, or the
+    // one of a task without privilege (`user`, below). A boxed kind with neither isn't started.
     // Then the task can be cut off: by a fault of its own, or once it has ignored a stop for
     // `patience_s` (0: never) by core/core1_stoprule.h's rule. Core 1 is reset, and the
     // task is over (CORE1_DONE) without its entry having returned.
@@ -58,7 +59,7 @@ typedef struct {
     uint8_t patience_s;
     // A boxed kind whose entry can run without privilege (core/core1_user.h): it reads the clock and
     // sleeps only through core/core1_wait.h, and reads nothing in RAM but what a task may
-    // (core/core1_statics.h). Where a build has that, the runner runs it so: the entry sees only
+    // (core/core1_statics.h). On the Plus 2 W the runner runs it so, and in no other way: the entry sees only
     // its own memory, and core 1 is reset after each of its tasks, as for a kind with a plan.
     bool user;
     // For such a task at a prompt, the runner's own look (privileged, on core 1) at whether core 0

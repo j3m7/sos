@@ -139,9 +139,12 @@ static inline __attribute__((always_inline, no_instrument_function)) void trace_
     __asm volatile("msr primask, %0" : : "r"(pm) : "memory");
 }
 
+// The stack pointer first: the bounds are addresses the linker gave, so nothing is read for a
+// call on another stack. A script's interpreter on core 1 runs without privilege on the Plus 2 W
+// (core/core1_user.h) and may read neither the word below nor the core's number.
 static inline __attribute__((always_inline, no_instrument_function)) bool trace_ours(uintptr_t sp) {
-    return trace_armed == TRACE_ARMED && CORE_NUM == 0 && sp >= (uintptr_t)__StackBottom &&
-           sp <= (uintptr_t)__StackTop;
+    return sp >= (uintptr_t)__StackBottom && sp <= (uintptr_t)__StackTop &&
+           trace_armed == TRACE_ARMED && CORE_NUM == 0;
 }
 
 static inline __attribute__((always_inline, no_instrument_function))

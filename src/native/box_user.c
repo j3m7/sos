@@ -292,8 +292,6 @@ static uint32_t target_of(const u_prog_t *p, const core1_mem_t *mem) {
 }
 
 static const char *start(const u_prog_t *p) {
-    if (!core1_user_on())
-        return "the switch is off (core1 user on): with privilege these programs would do what they try";
     if (!box_chip_ok(NULL))
         return "the chip's settings would let Non-secure code reach flash or OTP (core1 box check)";
     if (!core1_stack_take())
