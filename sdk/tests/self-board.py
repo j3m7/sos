@@ -9,6 +9,8 @@
 #   066       one file, by its number
 #   all       every file that isn't in the log as right yet, the slowest first
 #   link      the compiler from those files
+#   make      instead of `all` and `link`: `make` with ../self/Makefile, then every file's checksum. When the
+#             connection drops, it goes on on the board, and this attaches to it again
 #   new       the compiler made there compiles two of them and hello.c
 #   get       that compiler to out/self/board/tcc
 #   clean     removes the directory
@@ -71,8 +73,7 @@ def sftp(lines, limit):
 why = boardio.slot_holder_check(args.who, board['name'])
 if why:
     sys.exit(why)
-s = boardio.Ssh(HOST, user=USER, extra=(*KEY, '-o', 'ServerAliveInterval=15'))
-s.login()
+s = None                                    # the board's shell: login()
 
 
 def root(*lines):
@@ -124,12 +125,76 @@ def compile_(name, out, prog='./tcc', again=False):
     return ok
 
 
+def login():
+    s = boardio.Ssh(HOST, user=USER, extra=(*KEY, '-o', 'ServerAliveInterval=15'))
+    s.login()
+    return s
+
+
+def attach():
+    """A new login, in the shell the board kept when the connection dropped."""
+    global s
+    s.proc.kill()
+    for _ in range(20):
+        time.sleep(30)                      # it notices after about 2 minutes
+        try:
+            s = login()
+            m = re.search(r'\bd\d\b', s.run('attach'))
+            if m:
+                s.write(f'attach {m.group(0)}\r')
+                log(f'the connection had dropped: attached to {m.group(0)}')
+                return
+            s.close()
+        except (boardio.Error, OSError):
+            pass
+    stop('the connection dropped, and there is no shell to attach to')
+
+
+def make_():
+    want = [l.split() for l in open('out/self/want.make')]
+    s.drain(quiet=0.2, limit=2.0)
+    s.write('time make\r')
+    n, now, at, said, end = 0, None, time.monotonic(), [], None
+    while not end:
+        try:
+            s._read(5)
+        except (boardio.Error, OSError):
+            attach()
+            continue
+        head, _, s.buf = s.buf.rpartition('\n')
+        for line in boardio.clean(head).split('\n') if head else []:
+            m = re.search(r'-c (\S+) -o|@link\.opts -o (\S+)', line)
+            end = end or re.match(r'time: ([\d.]+) s(.*)', line)
+            if (m or end) and now:
+                log(f'{n} {now} {time.monotonic() - at:.0f} s')
+            if m:
+                n, now, at = n + 1, m.group(1) or m.group(2), time.monotonic()
+            elif line.strip():
+                said = (said + [line.strip()])[-6:]
+    s.wait_for(boardio.PROMPT_RE + r'$', 60)
+    log(f'make: {n} commands, {end.group(1)} s{end.group(2)} | ' + ' / '.join(said)[-500:])
+    card()
+    if end.group(2):
+        stop('make failed')
+    bad = []
+    for h, name in want:
+        if h not in s.run(f'sha256sum {name}', timeout=60):
+            bad.append(name)
+            log(f'DIFFERS {name}')
+    if bad:
+        os.makedirs('out/self/board', exist_ok=True)
+        sftp([f'get {DIR}/{b} out/self/board/{b.replace("/", "_")}' for b in bad], 900)
+        stop(f'{len(bad)} of {len(want)} files differ; they are in out/self/board')
+    log(f'same: all {len(want)} files')
+
+
 def done():
     if not os.path.exists(LOG):
         return set()
     return {m.group(1) for m in re.finditer(r'^\S+ same (\S+) \./tcc ', open(LOG).read(), re.M)}
 
 
+s = login()
 others = [l for l in s.run('who').splitlines() if re.match(r'  +\S+ ', l) and not re.match(r'  0 +console', l)]
 if others:
     stop('someone else is logged in: ' + ' / '.join(others))
@@ -148,7 +213,7 @@ for step in steps:
         if 'no such' not in s.run(f'ls -l {DIR}'):
             stop(f'{DIR} is there already')
         need = [l.strip() for l in open('out/self/need')]
-        dirs = {'tmp'}
+        dirs = {'tmp', 'new'}
         for n in need:
             while '/' in n:
                 n = n.rpartition('/')[0]
@@ -185,6 +250,8 @@ for step in steps:
                 if time.monotonic() - began > LIMIT:
                     stop('the time is up')
                 compile_(n[:-2], n)
+        elif step == 'make':
+            make_()
         elif step == 'link':
             compile_('tcc', 'tcc')
         elif step == 'new':

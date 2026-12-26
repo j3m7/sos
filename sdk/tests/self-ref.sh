@@ -7,6 +7,8 @@
 # out/board: only the files those compiles read, and each one's arguments in a file (args/NNN: a line of the board's
 # shell has 256 bytes). The PC's compiler makes everything once more there, from those files, and must get the same.
 # out/self/want has the checksums. JOBS (8) at once.
+# Then the same with ../self/Makefile, which has one list of options for all: GNU make and the PC's compiler run it in
+# out/board, and must get the same files again. out/self/want.make has their names there.
 set -euo pipefail
 tcc=$(cd "${1:?usage: self-ref.sh <compiler\'s directory>}" && pwd)
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
@@ -33,7 +35,7 @@ flags="-Llib/tcc -Blib/tcc -ccompat -fvisibility=hidden -mcpu=cortex-m33 -mfloat
 flags+=" -nostdinc -Iinclude -Ilib/tcc/include"
 self="-O2 -DCONFIG_TCC_SEMLOCK=0 -DCONFIG_TCC_STATIC -DCONFIG_TCC_BCHECK=0 -DCONFIG_TCC_BACKTRACE=0 -DLIBTCCAPI="
 while read -r line; do                      # as in self.sh
-    rest=$(sed -E 's, -I\./, -Iself/,g; s, -I\.( |$), -Iself ,g; s, -I/[^ ]*/out/self/src/?, -Iself/,g
+    rest=$(sed -E 's, -I\./, -Iself/,g; s, -Isource/, -Iself/source/,g; s, -I\.( |$), -Iself ,g; s, -I/[^ ]*/out/self/src/?, -Iself/,g
                    s,-c (/[^ ]*/out/self/src/)?source/,-c self/source/,; s/ -DTCC_GITHASH=[^ ]*//' <<< "${line#* }")
     echo "$(basename "${line%% *}") $flags $rest $self"
 done < out/self/jobs > out/self/jobs.board
@@ -55,4 +57,14 @@ cd ../board
 again tcc
 again hello
 (cd tmp && sha256sum --quiet -c ../../self/want)
+cp ../../self/{Makefile,compile.opts,link.opts} .
+mkdir -p new
+{ sed -E 's,^([0-9]+\.o) .* -c ([^ ]*)\.c( .*)?$,\1 \2.o,' ../self/jobs.board; echo tcc new/tcc; } | sort > ../self/names
+sort -k2 ../self/want | join -1 2 -2 1 - ../self/names | awk '{print $2 "  " $3}' > ../self/want.make
+nice make -r -s -j "${JOBS:-8}" CC="$tcc/armv8m-tcc" > ../self/make.log 2>&1 || { tail -5 ../self/make.log; exit 1; }
+sha256sum --quiet -c ../self/want.make
+[ "$(find self -name '*.o' | wc -l)" = "$(grep -c '\.o$' ../self/want.make)" ] || { echo "the Makefile's files aren't all"; exit 1; }
+make -r -s clean CC=
+printf '%s\n' Makefile compile.opts link.opts >> ../self/need
+echo "$(wc -l < ../self/want.make) files the same with the Makefile"
 echo "$(wc -l < ../self/want) files the same from the $(wc -l < ../self/need) files for the board"
