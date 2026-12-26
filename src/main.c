@@ -70,6 +70,7 @@
 #if SOS_HAVE_WIREGUARD
 #include "net/wg.h"
 #endif
+#include "make/make.h"
 #include "native/native.h"
 #if SOS_HAVE_LUA
 #include "lua/lua_core1.h"
@@ -582,6 +583,7 @@ int main(void) {
 #if SOS_HAVE_NATIVE
         POLL_MARK("native");
         native_poll();                  // a native program: loads its file, collects it
+        make_poll();                    // what a stopped `make` left half-written (make/make.h)
 #endif
 #if SOS_HAVE_FILES
         POLL_MARK("card job");

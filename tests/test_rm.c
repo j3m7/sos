@@ -34,6 +34,7 @@
 #include "fs/fs_mem.h"
 #include "script/script_host.h"
 #include "shell/pipe.h"
+#include "make/make.h"
 #include "shell/script.h"
 #include "shell/shell.h"
 #include "longtree.h"
@@ -213,6 +214,16 @@ const char *script_cwd_nth(unsigned i, const shell_t **s) {
         return NULL;
     *s = script_sh;
     return script_cwd;
+}
+
+// A running make's (make.c's make_cwd_nth()).
+static const char *make_cwd;    // NULL: none
+
+const char *make_cwd_nth(unsigned i, const shell_t **s) {
+    if (i || !make_cwd)
+        return NULL;
+    *s = NULL;
+    return make_cwd;
 }
 
 // The running Lua script's (script_host.c's script_host_cwd()): its working directory, its shell.
@@ -917,6 +928,19 @@ TEST(rm_r_refuses_a_working_directory_however_spelled) {
     card_end();
 }
 
+// A make works where it was started, whatever its shell does meanwhile.
+TEST(rm_r_refuses_a_running_makes_directory) {
+    card();
+    deep(2);
+    strcpy(sh.cwd, "/");
+    make_cwd = "/t/d0";
+    run("rm -r /t");
+    CHECK_OUT("rm: /t: a running make's working directory is in it (?)\n");
+    CHECK(exists("/t/d0/before"));
+    make_cwd = NULL;
+    card_end();
+}
+
 // A script's `cd` is its own, apart from its shell's between steps (#784): a background script
 // of this very shell, or cron's task, working in /t/d0 keeps /t from going.
 TEST(rm_r_refuses_a_running_scripts_working_directory) {
@@ -1576,6 +1600,7 @@ TEST_MAIN(
     RUN(rm_r_waits_for_a_slow_client);
     RUN(rm_r_stopped_deep_closes_every_directory);
     RUN(rm_r_refuses_a_working_directory_however_spelled);
+    RUN(rm_r_refuses_a_running_makes_directory);
     RUN(rm_r_refuses_a_running_scripts_working_directory);
     RUN(rm_r_refuses_a_running_lua_scripts_working_directory);
     RUN(rm_r_refuses_a_tree_another_rm_r_is_deleting);

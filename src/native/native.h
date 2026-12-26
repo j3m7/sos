@@ -19,5 +19,7 @@ void native_poll(void);
 void native_forget(shell_t *sh);
 // `user del`: stop the user's program. True if they have one running.
 bool native_stop_user(uint16_t uid);
+// A program whose shell has let go of it (Ctrl-C) hasn't ended yet: it may still hold its files.
+bool native_stopping(void);
 
 #endif
