@@ -72,23 +72,19 @@ include(cmake/board.cmake)
 # combinations worth checking.
 include(cmake/features.cmake)
 
-# --- wolfSSL / wolfSSH ---------------------------------------------------------
-# Git submodules under lib/ by default. To use checkouts elsewhere, set WOLFSSL_ROOT and
-# WOLFSSH_ROOT in local.cmake (or with -D / CMakeUserPresets.json).
-# Only define the cache defaults when not already set: with this cmake_minimum_required
-# (CMP0126 OLD), creating the cache entry would discard a value set in local.cmake.
-if (NOT DEFINED WOLFSSL_ROOT)
-    set(WOLFSSL_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/lib/wolfssl" CACHE PATH "wolfSSL source")
-endif()
-if (NOT DEFINED WOLFSSH_ROOT)
-    set(WOLFSSH_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/lib/wolfssh" CACHE PATH "wolfSSH source")
-endif()
+# --- The libraries taken as submodules: wolfSSL, wolfSSH, Lua, zlib -----------------------------
+# cmake/deps.cmake sets WOLFSSL_ROOT, WOLFSSH_ROOT, LUA_ROOT and ZLIB_ROOT: the submodules under
+# lib/ by default; a tree named in local.cmake (or with -D / CMakeUserPresets.json), which must
+# be at the commit this checkout pins; or, with SOS_DEPS_DIR, a tree outside the checkout that
+# follows the pin by itself.
+include(cmake/deps.cmake)
 foreach(check "WOLFSSL_ROOT;wolfssl/ssl.h" "WOLFSSH_ROOT;wolfssh/ssh.h")
     list(GET check 0 dir)
     list(GET check 1 header)
     if (NOT EXISTS "${${dir}}/${header}")
         message(FATAL_ERROR "${dir} (${${dir}}) is empty or missing. "
-            "Run 'git submodule update --init', or point ${dir} at an existing checkout in local.cmake.")
+            "Run 'git submodule update --init', or set SOS_DEPS_DIR in local.cmake "
+            "(docs/development.md, \"Dependencies outside the repository\").")
     endif()
 endforeach()
 
@@ -135,13 +131,11 @@ target_link_libraries(no-OS-FatFS-SD-SDIO-SPI-RPi-Pico INTERFACE
     cmsis_core
 )
 
-# Lua 5.5 (lib/lua by default), run on core 1 by src/lua/lua_core1.c.
-if (NOT DEFINED LUA_ROOT)
-    set(LUA_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/lib/lua" CACHE PATH "Lua source")
-endif()
+# Lua 5.5 (LUA_ROOT: cmake/deps.cmake, above), run on core 1 by src/lua/lua_core1.c.
 if (NOT EXISTS "${LUA_ROOT}/lua.h")
     message(FATAL_ERROR "LUA_ROOT (${LUA_ROOT}) is empty or missing. "
-        "Run 'git submodule update --init', or point LUA_ROOT at a checkout in local.cmake.")
+        "Run 'git submodule update --init', or set SOS_DEPS_DIR in local.cmake "
+        "(docs/development.md, \"Dependencies outside the repository\").")
 endif()
 # The core and the safe libraries only: no io, os, package (loadlib) or debug, and no linit.c
 # (src/lua/lua_core1.c opens the libraries itself).
@@ -785,6 +779,9 @@ add_executable(sos ${SOS_SOURCES}
     ${SOS_VERSION_C}
 )
 add_dependencies(sos sos_version)
+if (TARGET sos_deps_pins)       # nothing compiles before the pins are checked (cmake/deps.cmake)
+    add_dependencies(sos sos_deps_pins)
+endif()
 sos_features_apply(sos)
 sos_board_apply(sos)
 # wolfSSH's wolfsftp.c, patched (cmake/wolfssh_patch.cmake), with SOS file functions
