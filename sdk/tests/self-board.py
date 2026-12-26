@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Julio Martinez
 #
-# self-board.py <who holds the slot> <step>...: the compiler compiles itself on a board, about 1 h 45 min in all.
-# By hand only; run self-ref.sh first. The steps, usually in this order:
+# self-board.py --board <name> --who <who holds its slot> <step>...: the compiler compiles itself on a
+# board, about 1 h 45 min in all. By hand only; run self-ref.sh first. The steps, usually in this order:
 #   look      what the board runs, who is logged in
 #   put       the files (out/board) and the compiler (out/tcc); `tcc`: only the compiler again
 #   066       one file, by its number
@@ -14,15 +14,30 @@
 #   clean     removes the directory
 # Every result is a line in out/self/board.log, so a run that stopped goes on; for new sources delete that file.
 # It ends at the first thing that isn't as it must be. LIMIT: seconds after which `all` starts no other file.
-# No flash, no settings, and all of it in /var/tmp/selfcc.
-import hashlib, os, re, subprocess, sys, time
+# No flash, no settings, and all of it in /var/tmp/selfcc, which root makes and removes. The user (--user, or
+# SOS_BOARD_USER; claude) must be allowed to run native programs: that is /sys/bin/native's group and mode, the
+# owner's to decide ('man native'). `look` says whether it is, and without it no compile starts.
+import argparse, hashlib, os, re, subprocess, sys, time
 
-who, steps = sys.argv[1], sys.argv[2:]
+ap = argparse.ArgumentParser(description='The compiler compiles itself on a board; see the head of this file.')
+ap.add_argument('--board', help="the board's name in boards.conf (default: its one shared board)")
+ap.add_argument('--host', help="the board's SSH address (default: its `host` in boards.conf)")
+ap.add_argument('--who', required=True, help='your name in the board slot (tools/board/lock.sh)')
+ap.add_argument('--user', default=os.environ.get('SOS_BOARD_USER', 'claude'),
+                help='the user of the board (default: %(default)s)')
+ap.add_argument('steps', nargs='+')
+args = ap.parse_args()
+steps = args.steps
 os.chdir(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
 sys.path.insert(0, os.path.abspath('../tools/board'))
 import boardio
+from soaklib import KEYS
 
-BOARD, HOST, USER, DIR = 'dev-3', 'sos3', 'jmartinez', '/var/tmp/selfcc'
+USER, DIR = args.user, '/var/tmp/selfcc'
+board, HOST, why = boardio.pick_target(args.board, args.host)
+if why:
+    sys.exit(why)
+KEY = [os.path.expanduser(x) for x in KEYS.get(USER, [])]       # for ssh and sftp alike
 MEM = os.environ.get('MEM', '7600K')
 LIMIT = float(os.environ.get('LIMIT', '3000'))
 LOG = 'out/self/board.log'
@@ -47,16 +62,16 @@ def stop(text):
 
 
 def sftp(lines, limit):
-    p = subprocess.run(['sftp', '-o', 'BatchMode=yes', '-b', '-', f'{USER}@{HOST}'], input='\n'.join(lines) + '\n',
-                       capture_output=True, text=True, timeout=limit)
+    p = subprocess.run(['sftp', *KEY, '-o', 'BatchMode=yes', '-b', '-', f'{USER}@{HOST}'],
+                       input='\n'.join(lines) + '\n', capture_output=True, text=True, timeout=limit)
     if p.returncode:
         stop('sftp: ' + p.stderr.strip()[-300:])
 
 
-why = boardio.slot_holder_check(who, BOARD)
+why = boardio.slot_holder_check(args.who, board['name'])
 if why:
     sys.exit(why)
-s = boardio.Ssh(HOST, user=USER, extra=('-o', 'ServerAliveInterval=15'))
+s = boardio.Ssh(HOST, user=USER, extra=(*KEY, '-o', 'ServerAliveInterval=15'))
 s.login()
 
 
@@ -78,6 +93,14 @@ def card():
 def up():
     d, h, m, x = map(int, re.search(r'up (\d+)d (\d+):(\d+):(\d+)', s.run('uptime')).groups())
     return ((d * 24 + h) * 60 + m) * 60 + x
+
+
+def refused():
+    """Why no native program starts for USER, or None: SOS looks at that before the file, and there's no such file."""
+    r = s.run('native /var/tmp/no-such-program')
+    if 'no such' in r:
+        return None
+    return f'no native program starts for {USER} on this board: {r.strip()[-200:]}'
 
 
 def compile_(name, out, prog='./tcc', again=False):
@@ -118,6 +141,7 @@ for step in steps:
         log('version: ' + v.split('\n')[0])
         if 'NATIVE' not in v.split('(off')[0]:
             stop('no native programs in this build')
+        log(refused() or f'native programs start for {USER}')
         print(s.run('who'), s.run('core1'), s.run('mem').split('\n  ')[0], s.run('ls -l /var/tmp'), sep='\n')
         card()
     elif step == 'put':
@@ -149,6 +173,9 @@ for step in steps:
         root(f'rm -r {DIR}')
         log('clean: ' + s.run(f'ls -l {DIR}'))
     else:
+        no = refused()
+        if no:
+            stop(no)
         s.run(f'cd {DIR}')
         if step == 'all':
             left = sorted(set(want) - {'tcc', 'hello'} - done(), key=lambda n: (n != '050.o', n))   # the slowest first
