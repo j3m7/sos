@@ -609,7 +609,10 @@ From `memguard_boot()` on, right after `fault_boot()`, core 0's MPU keeps SOS's 
 data (heap, stack, statics, PSRAM) and from writing the image's window, the code in RAM and the vector
 table. A mistake is a hard fault: "ran data as code" or "access to protected memory" at the next boot.
 The four SDK functions that change a handler are wrapped at link time and open the MPU for the call.
-The `mpu` health check compares the registers with the table every minute. In test builds
+Core 1 has the same table (`core1_mpu_own()`), but for the time a boxed task runs under its own; only
+then is a fault there contained (`core1_mpu_boxed()`).
+The `mpu` health check compares core 0's registers with the table every minute; core 1 compares its own
+at each task's start (`core1_guarded()`). In test builds
 `crash run-...`, `write-...` and `unguard` try it. See docs/design/core0-mpu.md.
 
 ## Stack guard (`stackguard.c`)

@@ -177,7 +177,7 @@ pasted are left out.
 | `sync` | any | write what the card's file system still holds back ([page](../man/sync.txt)) |
 | `poweroff` *(root)*<br>`poweroff --halt` *(console only)* | any (marked forms: console only or root) | get the board ready to lose power ([page](../man/poweroff.txt)) |
 | `reboot` *(root)* | root | restart the device ([page](../man/reboot.txt)) |
-| `crash fault \| stack \| panic \| hang` *(root)*<br>`crash brownout \| canary                 (root, test builds)`<br>`crash run-heap \| run-stack \| run-static \| run-psram`<br>`\| write-vectors \| write-code \| write-image \| unguard`<br>`\| handlers`<br>`(root, test builds)` | any (marked forms: root) | stop the firmware on purpose, to test the reset reporting ([page](../man/crash.txt)) |
+| `crash fault \| stack \| panic \| hang` *(root)*<br>`crash brownout \| canary                 (root, test builds)`<br>`crash [core1] run-heap \| run-stack \| run-static \| run-psram`<br>`\| write-vectors \| write-code \| write-image`<br>`crash unguard \| handlers`<br>`(root, test builds)` | any (marked forms: root) | stop the firmware on purpose, to test the reset reporting ([page](../man/crash.txt)) |
 | `psram` *(root)*<br>`psram test m1 \| m2 \| m3 \| m4 \| all` *(root)*<br>`psram load stream \| chase \| off` *(root)* | root | measure the Plus 2 W's PSRAM (test builds) ([page](../man/psram.txt)) |
 
 ## Messages

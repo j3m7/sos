@@ -72,14 +72,14 @@ static health_step_t check_glitch(void **state, bool cancel, health_result_t *ou
     return HEALTH_DONE;
 }
 
-// Core 0's memory protection (core/memguard.h): on since boot, with its own table.
+// The memory protection (core/memguard.h): on since boot on core 0, and on core 1 at each task's start.
 static health_step_t check_mpu(void **state, bool cancel, health_result_t *out) {
     (void)state;
     if (!cancel) {
-        bool holds = memguard_holds();
-        out->status = holds ? HEALTH_PASS : HEALTH_FAIL;
-        snprintf(out->text, sizeof(out->text), holds ? "core 0: data isn't run, code isn't written"
-                                                     : "core 0's memory protection is off or changed");
+        bool core0 = memguard_holds(), both = core0 && core1_guarded();
+        out->status = both ? HEALTH_PASS : HEALTH_FAIL;
+        snprintf(out->text, sizeof(out->text), both ? "data isn't run, code isn't written"
+                                                    : "core %d's memory protection is off or changed", core0);
     }
     return HEALTH_DONE;
 }

@@ -52,8 +52,8 @@ static inline __attribute__((always_inline)) bool fault_of_program(uint32_t exc_
     return (exc_return & EXC_RETURN_PSP) || !(exc_return & EXC_RETURN_SECURE);
 }
 
-// The task that faulted could only have harmed its own memory: core 1, its MPU on, not in an interrupt
-// handler, and
+// The task that faulted could only have harmed its own memory: core 1, its MPU with the box's
+// table (`boxed`: on is not enough, core/memguard.h's is on all the time), not in an interrupt handler, and
 // - for a task held by the MPU itself (Lua's), not a late report, which may be from before that;
 // - for one that runs an unprivileged program (`program`), a fault of the program's, late or not: a
 //   program must not be able to reset the chip. (A late report that first arrives in the handler of
@@ -61,9 +61,9 @@ static inline __attribute__((always_inline)) bool fault_of_program(uint32_t exc_
 //   everything, so its own fault is never contained.
 static inline __attribute__((always_inline)) bool fault_containable(unsigned core,
                                                                      uint32_t exc_return,
-                                                                     uint32_t cfsr, bool mpu_on,
+                                                                     uint32_t cfsr, bool boxed,
                                                                      bool program) {
-    return core == 1 && mpu_on && (exc_return & EXC_RETURN_THREAD) &&
+    return core == 1 && boxed && (exc_return & EXC_RETURN_THREAD) &&
            (program ? fault_of_program(exc_return) : !(cfsr & CFSR_IMPRECISERR));
 }
 

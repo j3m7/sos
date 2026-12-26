@@ -54,7 +54,7 @@ DESCRIPTION
     and these read what SOS already keeps:
         glitch      every minute: WARN if the glitch detector's loop guard
                     left it off at this boot (see 'glitch')
-        mpu         every minute: core 0's memory protection is on, as set at
+        mpu         every minute: the memory protection is on, as set at
                     boot: data can't be run, and the code and the interrupt
                     table can't be written. FAIL if not
         stack       every minute: WARN when core 0's stack peak is over 75 %

@@ -43,7 +43,11 @@ void memguard_boot(void) {
     };
     if (!memguard_plan(&table, &places))
         panic("memory protection: the image's places don't fit");
-    irqs = save_and_disable_interrupts();
+    memguard_load();
+}
+
+void memguard_load(void) {
+    uint32_t irqs = save_and_disable_interrupts();
     mpu_load(&table);
     restore_interrupts(irqs);
 }

@@ -31,6 +31,7 @@ typedef struct {
 bool memguard_plan(core1_regions_t *t, const memguard_places_t *p);
 
 void memguard_boot(void);               // core 0, once, after fault_boot(): from here on it holds
+void memguard_load(void);               // the same table on the calling core: core 1, once core 0 has it
 bool memguard_holds(void);              // the calling core's MPU has the table and is on
 
 #ifdef SOS_TEST_COMMANDS
