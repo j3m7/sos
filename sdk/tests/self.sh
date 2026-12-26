@@ -13,7 +13,7 @@ export MEM=8388608 tcc sos                  # the most `native -m` gives
 one() {                                     # a line of out/self/jobs, with the paths of out/root
     local line=$1 o rest
     o=$(basename "${line%% *}")
-    rest=$(sed -E 's, -I\./, -Iself/,g; s, -I\.( |$), -Iself ,g; s, -I/[^ ]*/out/self/src/?, -Iself/,g
+    rest=$(sed -E 's, -I\./, -Iself/,g; s, -Isource/, -Iself/source/,g; s, -I\.( |$), -Iself ,g; s, -I/[^ ]*/out/self/src/?, -Iself/,g
                    s,-c (/[^ ]*/out/self/src/)?source/,-c self/source/,; s/ -DTCC_GITHASH=[^ ]*//' <<< "${line#* }")
     # shellcheck disable=SC2086 # words
     tests/both.sh "$tcc" "$sos" "tmp/$o" $rest -O2 -DCONFIG_TCC_SEMLOCK=0 -DCONFIG_TCC_STATIC -DCONFIG_TCC_BCHECK=0 \

@@ -9,6 +9,10 @@
 #   066       one file, by its number
 #   all       every file that isn't in the log as right yet, the slowest first
 #   link      the compiler from those files
+#   make      instead of `all` and `link`: `make` with ../self/Makefile, then every file's checksum. When the
+#             connection drops, it goes on on the board, and this attaches to it again. After a reset of the
+#             board, remove the newest .o there first: it may be half a file, and make can't know. MAKE_LIMIT:
+#             seconds after which this stops waiting
 #   new       the compiler made there compiles two of them and hello.c
 #   get       that compiler to out/self/board/tcc
 #   clean     removes the directory
@@ -40,6 +44,7 @@ if why:
 KEY = [os.path.expanduser(x) for x in KEYS.get(USER, [])]       # for ssh and sftp alike
 MEM = os.environ.get('MEM', '7600K')
 LIMIT = float(os.environ.get('LIMIT', '3000'))
+MAKE_LIMIT = float(os.environ.get('MAKE_LIMIT', '14400'))
 LOG = 'out/self/board.log'
 want = {n: h for h, n in (l.split() for l in open('out/self/want'))}
 began = time.monotonic()
@@ -71,8 +76,7 @@ def sftp(lines, limit):
 why = boardio.slot_holder_check(args.who, board['name'])
 if why:
     sys.exit(why)
-s = boardio.Ssh(HOST, user=USER, extra=(*KEY, '-o', 'ServerAliveInterval=15'))
-s.login()
+s = None                                    # the board's shell: login()
 
 
 def root(*lines):
@@ -93,6 +97,11 @@ def card():
 def up():
     d, h, m, x = map(int, re.search(r'up (\d+)d (\d+):(\d+):(\d+)', s.run('uptime')).groups())
     return ((d * 24 + h) * 60 + m) * 60 + x
+
+
+def reset():
+    """Has the board been reset since this began? Its uptime must have grown with the PC's clock."""
+    return up() < start_up + (time.monotonic() - began_up) - 60
 
 
 def refused():
@@ -124,16 +133,126 @@ def compile_(name, out, prog='./tcc', again=False):
     return ok
 
 
+def login():
+    s = boardio.Ssh(HOST, user=USER, extra=(*KEY, '-o', 'ServerAliveInterval=15'))
+    try:
+        s.login()
+    except (boardio.Error, OSError):
+        s.proc.kill()
+        raise
+    return s
+
+
+def again():
+    """A new login after the connection dropped, in DIR."""
+    global s
+    s.proc.kill()
+    for _ in range(20):
+        try:
+            s = login()
+            s.run(f'cd {DIR}')
+            return
+        except (boardio.Error, OSError):
+            s.proc.kill()
+            time.sleep(15)
+    stop('the board takes no login any more')
+
+
+def attach():
+    """After the connection dropped: back into the shell where make runs, True; or a new one, where it doesn't."""
+    tries = 0
+    while tries < 10:
+        tries += 1
+        time.sleep(30)                      # the board notices after about 2 minutes, and keeps the shell then
+        again()
+        try:
+            r = s.run('attach')
+            if re.search(r'^\d+\s+time make\b', r, re.M) and time.monotonic() - began < MAKE_LIMIT:
+                tries = 0                   # the board still takes the old connection for a live one
+            m = re.search(r'^(d\d)\s+time make\b', r, re.M)
+            if m:
+                s.write(f'attach {m.group(1)}\r')
+                end = time.monotonic() + 20     # not wait_for(): what comes with that line may be make's last
+                while f'attached to {m.group(1)}' not in boardio.clean(s.buf):
+                    if time.monotonic() > end:
+                        raise boardio.Error('not attached')
+                    s._read(1)
+                log(f'the connection had dropped: attached to {m.group(1)}; what make said meanwhile is lost')
+                return True
+        except (boardio.Error, OSError):
+            pass
+    return False                            # it had ended by then, or the board was reset
+
+
+def ask(line):
+    """run(), once more on a new connection if this one drops."""
+    try:
+        return s.run(line, timeout=60)
+    except (boardio.Error, OSError):
+        again()
+        return s.run(line, timeout=60)
+
+
+def make_():
+    want = [l.split() for l in open('out/self/want.make')]
+    s.drain(quiet=0.2, limit=2.0)
+    s.write('time make\r')
+    n, now, at, said, end = 0, None, time.monotonic(), [], None
+    while not end:
+        if time.monotonic() - began > MAKE_LIMIT:
+            stop('make: the time is up; it may still run on the board')
+        try:
+            s._read(5)
+        except (boardio.Error, OSError):
+            if not attach():
+                again()
+                if reset():
+                    stop('the board was reset. Remove the newest .o there, it may be half a file, then `make` goes on')
+                log('no make runs on the board any more: once more')
+                s.write('time make\r')
+            continue
+        head, _, s.buf = s.buf.rpartition('\n')
+        for line in boardio.clean(head).split('\n') if head else []:
+            m = re.search(r'-c (\S+) -o|@link\.opts -o (\S+)', line)
+            end = end or re.match(r'time: ([\d.]+) s(.*)', line)
+            if (m or end) and now:
+                log(f'{n} {now} {time.monotonic() - at:.0f} s')
+                now = None
+            if m:
+                n, now, at = n + 1, m.group(1) or m.group(2), time.monotonic()
+            elif line.strip():
+                said = (said + [line.strip()])[-6:]
+    log(f'make: {n} commands seen, {end.group(1)} s{end.group(2)} | ' + ' / '.join(said)[-500:])
+    if end.group(2):
+        stop('make failed')
+    ask('version')                          # up to the prompt
+    card()
+    bad = []
+    for h, name in want:
+        if h not in ask(f'sha256sum {name}'):
+            bad.append(name)
+            log(f'DIFFERS {name}')
+    if bad:
+        os.makedirs('out/self/board', exist_ok=True)
+        sftp([f'get {DIR}/{b} out/self/board/{b.replace("/", "_")}' for b in bad], 900)
+        stop(f'{len(bad)} of {len(want)} files differ; they are in out/self/board')
+    log(f'same: all {len(want)} files')
+    ask('cp new/tcc tmp/tcc')               # for `new` and `get`
+    if want[-1][0] not in ask('sha256sum tmp/tcc'):
+        stop('new/tcc not copied to tmp/tcc')
+
+
 def done():
     if not os.path.exists(LOG):
         return set()
     return {m.group(1) for m in re.finditer(r'^\S+ same (\S+) \./tcc ', open(LOG).read(), re.M)}
 
 
+s = login()
 others = [l for l in s.run('who').splitlines() if re.match(r'  +\S+ ', l) and not re.match(r'  0 +console', l)]
 if others:
     stop('someone else is logged in: ' + ' / '.join(others))
-start_up = up()
+start_up, began_up = up(), time.monotonic()
 log('sources: sos ' + subprocess.run(['git', 'rev-parse', 'HEAD'], capture_output=True, text=True).stdout.strip())
 for step in steps:
     if step == 'look':
@@ -148,7 +267,7 @@ for step in steps:
         if 'no such' not in s.run(f'ls -l {DIR}'):
             stop(f'{DIR} is there already')
         need = [l.strip() for l in open('out/self/need')]
-        dirs = {'tmp'}
+        dirs = {'tmp', 'new'}
         for n in need:
             while '/' in n:
                 n = n.rpartition('/')[0]
@@ -164,6 +283,7 @@ for step in steps:
         if here not in s.run(f'sha256sum {DIR}/tcc', timeout=60):
             stop('the compiler on the board is not out/tcc')
         log(f'put the compiler {here[:16]}, checked on the board')
+        sftp([f'-rm {DIR}/{l.split()[1]}' for l in open('out/self/want.make')], 300)    # what `make` made with the old one
     elif step == 'get':
         os.makedirs('out/self/board', exist_ok=True)
         sftp([f'get {DIR}/tmp/tcc out/self/board/tcc'], 120)
@@ -185,10 +305,12 @@ for step in steps:
                 if time.monotonic() - began > LIMIT:
                     stop('the time is up')
                 compile_(n[:-2], n)
+        elif step == 'make':
+            make_()
         elif step == 'link':
             compile_('tcc', 'tcc')
         elif step == 'new':
-            s.run('chmod +x tmp/tcc')
+            s.run('chmod +x tmp/tcc')       # `link`'s, or `make`'s
             compile_('066', '066.o', 'tmp/tcc')
             compile_('001', '001.o', 'tmp/tcc')
             compile_('hello', 'hello', 'tmp/tcc')
@@ -198,8 +320,7 @@ for step in steps:
                 stop('hello')
         else:
             compile_(step, step + '.o')
-now = up()
-if now < start_up:
-    stop(f'the board was reset: up {start_up} s, then {now} s')
+if reset():
+    stop(f'the board was reset: up {up()} s now')
 log(f'steps {" ".join(steps)}: {time.monotonic() - began:.0f} s, no reset, no card error')
 s.close()

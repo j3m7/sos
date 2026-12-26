@@ -9,6 +9,7 @@ firmware's own, in `../src`. A firmware built with `SOS_FEATURE_NATIVE` runs the
 
 | | |
 |---|---|
+| `self/` | the Makefile with which the compiler compiles itself on a board |
 | `start/` | the startup code every program begins with |
 | `libc/` | the C library: files from yasos_libc in `yasos/`, the math functions from musl in `musl/`, the layer over SOS's calls in `sos.c` |
 | `patches/` | changes to the compiler, put in when it is built |
@@ -73,7 +74,9 @@ The compiler made on the board then compiled two of those files and `hello.c` th
 | linking | 38 s |
 
 Everything ran with `native -m 7600K`: 8 MB aren't free in one piece. `tests/self-ref.sh ~/sos-tcc` makes the PC's
-files and what the board needs, `tests/self-board.py` runs the board (by hand only; its head has the steps). The
+files and what the board needs, `tests/self-board.py` runs the board (by hand only; its head has the steps).
+`self/Makefile` is the same build for SOS's `make` ('man make'), with one list of options for all files; `self-ref.sh`
+checks that it gives the same files on the PC. The
 compiler needs its library `libtcc1.a` (the PC's: `armv8m-libtcc1.a`) when it only compiles, too: without it the PC's
 compiler makes other code, and says nothing.
 
