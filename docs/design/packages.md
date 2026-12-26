@@ -187,6 +187,9 @@ directory. What it needed stays.
 
 - **Memory:** nothing while idle. A run holds what `tar x` holds, and takes the same one-at-a-time turn
   (`files/bigjob.h`). The parsed `PKG` files come on top, at most 32 packages a run.
+- **Measured on a Pico 2 W** (2026-12-25, debug build, plain ext4 card): `tui` (7 KB, 1 file) 1.9 s, `vlm` with
+  `foil` and `geom` (160 KB, 39 files) 11 s. With a second SSH session open 199 KB of heap stayed free, the largest
+  block 160 KB. Core 0's stack: 3.9 of 8 KB at most.
 - **Flash:** 29 KB. The unpacking, the signatures' arithmetic and HTTPS were there already.
 
 ## 11. Tests
@@ -205,4 +208,5 @@ outside §3, and a cut after each write of step 3 for one small package.
 5. **In `apps/`:** a `PKG.in` for each app, and `pack.py`, which makes, signs and lists the packages.
    `install.sh` has gone. **Written.** `cc` and Tetris are packages too; `pack.py` puts the source of
    what is in them beside them, as `sdk/LICENCES.md` says.
-6. **Left:** the `packages` branch, with packages signed by the owner's key, and the board run.
+6. **Left:** the `packages` branch, with packages signed by the owner's key; a real download; `cc` and Tetris on a
+   Pico Plus 2 W.
