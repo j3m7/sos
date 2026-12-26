@@ -19,6 +19,7 @@
 #include "core/bgcheck.h"
 #include "core/core1_check.h"
 #include "core/core1_mpu.h"
+#include "core/memguard.h"
 #include "core/core1_statics.h"
 #include "core/core1_stoprule.h"
 #include "core/core1_tick.h"
@@ -105,6 +106,12 @@ static core1_regions_t regions;         // a boxed task's, made by core 0 before
 static core1_stop_t stopping;           // what a task asked to stop has shown since
 #endif
 
+static volatile bool unguarded;         // a task began without the table for SOS's own code
+
+bool core1_guarded(void) {
+    return !unguarded;
+}
+
 static void core1_main(void) {
     core1_mpu_own();                    // before anything else: each reset turns the MPU off
     flash_safe_execute_core_init();     // let core 0 pause this core while it writes flash
@@ -114,6 +121,8 @@ static void core1_main(void) {
         __dmb();
         stack_paint();
         core1_task.state = CORE1_RUNNING;
+        if (!memguard_holds())
+            unguarded = true;
         if (kind->tick && !task_user)   // (a task without privilege: its runner starts it)
             core1_tick_start(kind->tick);
 #ifdef CORE1_MPU

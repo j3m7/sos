@@ -148,6 +148,9 @@ const char *core1_start(const core1_kind_t *kind, void *arg);
 const char *core1_ready(const core1_kind_t *kind);
 // The task has ended (CORE1_DONE) and its client has collected it: core 1 is free again.
 void core1_end(void);
+// Each task so far began with core 1's memory protection on (core/memguard.h), for the `mpu` health
+// check: core 0 can't read core 1's MPU.
+bool core1_guarded(void);
 // The task's kind while one holds core 1 (from its start until core1_end()), else NULL.
 const core1_kind_t *core1_kind(void);
 // A task has started and not yet ended (CORE1_START or CORE1_RUNNING).

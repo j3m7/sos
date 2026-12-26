@@ -29,6 +29,8 @@
 #include "sd_card.h"
 #include "crc.h"
 
+#include "core/core1_mpu.h"
+#include "core/memguard.h"
 #include "core/clocks.h"
 #include "core/core1.h"
 #include "core/core1_tick.h"
@@ -66,6 +68,7 @@ bool flash_safe_execute_core_init(void) { return true; }
 void multicore_reset_core1(void) {}
 void core1_tick_off(void) {}
 void core1_mpu_own(void) {}
+bool memguard_holds(void) { return true; }
 void multicore_launch_core1_with_stack(void (*entry)(void), uint32_t *stack, size_t size) {
     (void)entry; (void)stack; (void)size;
 }
