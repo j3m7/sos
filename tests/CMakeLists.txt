@@ -3063,7 +3063,9 @@ if (TARGET wolfcrypt_host)
     target_include_directories(test_pkg_cmd PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
     target_compile_definitions(test_pkg_cmd PRIVATE FS_MEM_ENTRIES=400)
     target_link_libraries(test_pkg_cmd PRIVATE zlib_host wolfcrypt_host)
-    add_test(NAME pkg_cmd COMMAND test_pkg_cmd)
+    set(PKG_ERRORS io_errors=an_update_with_an_io_error no_memory=an_update_short_of_memory
+        no_room=an_update_with_no_room removal_errors=a_removal_with_an_error)
+    sos_split_test(pkg_cmd test_pkg_cmd ${PKG_ERRORS})
     # The apps' own packages: made by apps/pack.py, signed by ssh-keygen, installed by the command.
     add_test(NAME pkg_packed COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/pkg-packed.sh $<TARGET_FILE:test_pkg_cmd>)
     set_tests_properties(pkg_packed PROPERTIES SKIP_RETURN_CODE 77)
@@ -3736,7 +3738,8 @@ sos_ext4_twin(test_unzip)
 if (TARGET test_pkg_cmd)
     sos_ext4_twin(test_pkg_cmd NO_TEST)
     sos_split_test(pkg_cmd_ext4 test_pkg_cmd_ext4 stops=stopped_anywhere_it_is_finished_or_undone
-        more_stops=a_removal_stopped_anywhere,a_download_stopped,thrown_away_and_stopped)
+        more_stops=a_removal_stopped_anywhere,a_download_stopped,thrown_away_and_stopped
+        two_stops=thrown_away_by_the_next_run,a_removal_of_two_stopped ${PKG_ERRORS})
 endif()
 sos_ext4_twin(test_tar_limits xf_remembers_what_mem_limit_tar_sets)
 sos_ext4_twin(test_files)

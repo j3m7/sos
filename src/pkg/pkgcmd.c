@@ -70,6 +70,8 @@ typedef struct {
 // One to be installed: from an archive on the card, or an offer of the index, downloaded first.
 typedef struct {
     pkg_t pkg;                      // an offer's until its archive is read
+    bool named;                     // in the line typed, not found for a need
+    bool needed;                    // leave_out()'s
     char archive[PKG_ARCHIVE_MAX + 1];  // the index's name for it; "": an archive on the card
     uint32_t size;
     char path[PKGAREA_PATH];        // the archive; "" until it is downloaded
@@ -132,12 +134,15 @@ typedef struct {
     // TAKE_OUT: the package being removed. JUDGE: the PKG compared with.
     char *out_text;
     size_t out_len, out_at;
+    bool taking;                    // RECOVER is taking arg[at] out
     pkgput_t put;
     char path[PKGAREA_PATH];
     uint8_t buf[2048];
 } job_t;
 
 // --- output --------------------------------------------------------------------------------------
+
+#define NOT_FINISHED "not finished: the next 'pkg install', 'update' or 'remove' goes on with it"
 
 #define SAY(...) files_say(sh, 1, "pkg: ", __VA_ARGS__, NULL)
 
@@ -619,7 +624,10 @@ static bool need_index(job_t *j) {
 
 static void choose_archive(shell_t *sh, job_t *j, const char *arg) {
     coming_t *c = new_coming(sh, j);
-    if (c && !path_resolve(sh->cwd, arg, c->path, sizeof(c->path)))
+    if (!c)
+        return;
+    c->named = true;
+    if (!path_resolve(sh->cwd, arg, c->path, sizeof(c->path)))
         FAULT(arg, ": path too long");
 }
 
@@ -650,6 +658,9 @@ static bool choose(shell_t *sh, job_t *j) {
                  take_offer(sh, j, arg, NULL, j->what == DO_UPDATE ? &have->version : NULL) == OFFER_NONE &&
                  (j->what == DO_INSTALL || j->args))
             FAULT(arg, ": the repository has no such package");
+        coming_t *c = to_come(j, arg);
+        if (c)
+            c->named = true;
         j->arg_at++;
         return true;
     }
@@ -671,6 +682,38 @@ static bool met(const job_t *j, const pkg_need_t *need) {
     return to_come(j, need->name) || (have && pkg_version_cmp(&have->version, &need->least) >= 0);
 }
 
+static bool needs_it(const pkg_t *p, const char *name) {
+    for (unsigned i = 0; i < p->needs_n; i++)
+        if (!strcmp(p->needs[i].name, name))
+            return true;
+    return false;
+}
+
+// Every PKG is read: what only the index said was needed is left out.
+static void leave_out(shell_t *sh, job_t *j) {
+    for (unsigned i = 0; i < j->coming_n; i++)
+        j->coming[i]->needed = j->coming[i]->named;
+    for (bool more = true; more;) {
+        more = false;
+        for (unsigned i = 0; i < j->coming_n; i++)
+            for (unsigned k = 0; j->coming[i]->needed && k < j->coming_n; k++)
+                if (!j->coming[k]->needed && needs_it(&j->coming[i]->pkg, j->coming[k]->pkg.name))
+                    j->coming[k]->needed = more = true;
+    }
+    unsigned n = 0;
+    for (unsigned i = 0; i < j->coming_n; i++) {
+        coming_t *c = j->coming[i];
+        if (c->needed) {
+            j->coming[n++] = c;
+            continue;
+        }
+        SAY(c->pkg.name, ": not needed after all, left out");
+        heap_release(HEAP_FILES, c->text);
+        heap_release(HEAP_FILES, c);
+    }
+    j->coming_n = n;
+}
+
 // The needs of j->coming[j->at], then the next one's. New ones go behind, so they are looked at too.
 static bool needs(shell_t *sh, job_t *j) {
     if (j->at == j->coming_n) {
@@ -681,6 +724,7 @@ static bool needs(shell_t *sh, job_t *j) {
         for (unsigned i = 0; i < j->coming_n; i++)
             if (!j->coming[i]->text)
                 return true;
+        leave_out(sh, j);
         j->state = JUDGE;
         return true;
     }
@@ -805,13 +849,15 @@ static bool read_whole(shell_t *sh, job_t *j) {
     if (v->is == PKGSIG_BAD)
         return refuse_archive(sh, j, v->why);
     if (v->is != PKGSIG_GOOD) {
-        bool may = j->take_unsigned && !c->archive[0];
+        // Not what was found beside it: whoever can write there would choose what is installed.
+        bool may = j->take_unsigned && c->named && !c->archive[0];
+        const char *hint = c->archive[0] ? "" : !c->named ? " (--unsigned takes only what is named)" :
+                           v->is == PKGSIG_NONE ? " (--unsigned takes it)" : " (see 'man pkg')";
         const char *what = v->is == PKGSIG_NONE ? "not signed" : "signed by a key that isn't trusted, ";
         if (may)
             SAY(c->pkg.name, " ", version(&c->pkg), ": ", what, v->by);
         else
-            FAULT(c->path, ": ", what, v->by, c->archive[0] ? "" : v->is == PKGSIG_NONE ? " (--unsigned takes it)"
-                                                                                        : " (see 'man pkg')");
+            FAULT(c->path, ": ", what, v->by, hint);
     }
     j->at++;
     j->state = CHECK;
@@ -982,7 +1028,7 @@ static bool load_text(shell_t *sh, job_t *j, const char *name) {
 
 // The launchers and pages of `c` that another package has, whether they are there or not: the two would take them from
 // each other. One that gives a file up in this very run counts too, as the two could be put in place in either order.
-// A package compared, or a file found, a call.
+// A package begun, or a file compared, a call: two long lists take a while.
 static void judge_others(shell_t *sh, job_t *j, const coming_t *c) {
     bool comes = j->other < j->coming_n;
     const pkg_t *other = comes ? &j->coming[j->other]->pkg : &j->there[j->other - j->coming_n]->pkg;
@@ -995,8 +1041,10 @@ static void judge_others(shell_t *sh, job_t *j, const coming_t *c) {
     pkg_file_t f;
     while (pkg_next_file(c->text, c->len, &j->out_at, &f)) {
         unsigned n = j->file_n++;
-        if (!outside(j, &f) || j->seen[n / 32] >> (n % 32) & 1 || !lists(text, len, f.path))
+        if (!outside(j, &f) || j->seen[n / 32] >> (n % 32) & 1)
             continue;
+        if (!lists(text, len, f.path))
+            return;
         j->seen[n / 32] |= 1u << (n % 32);
         FAULT(c->pkg.name, ": ", f.path, " is ", other->name, "'s");
         return;
@@ -1102,6 +1150,35 @@ static void plan(shell_t *sh, job_t *j) {
     pkg_plan(items, n, j->order, &j->order_n, say_fault, &(saying_t){sh, j});
 }
 
+// Whether one of the packages to remove from arg[from] on needs arg[k].
+static bool needed_still(const job_t *j, unsigned from, unsigned k) {
+    for (unsigned i = from; i < j->args; i++)
+        if (i != k && needs_it(installed(j, j->arg[i]), j->arg[k]))
+            return true;
+    return false;
+}
+
+// Each once, and what needs another before it: a stop on the way leaves none without what it needs.
+static void order_removal(job_t *j) {
+    for (unsigned i = 0; i < j->args; i++)
+        for (unsigned k = i + 1; k < j->args;) {
+            if (strcmp(j->arg[i], j->arg[k]) != 0) {
+                k++;
+                continue;
+            }
+            heap_release(HEAP_FILES, j->arg[k]);
+            j->arg[k] = j->arg[--j->args];
+        }
+    for (unsigned i = 0; i < j->args; i++)
+        for (unsigned k = i; k < j->args; k++)
+            if (!needed_still(j, i, k)) {
+                char *first = j->arg[k];
+                j->arg[k] = j->arg[i];
+                j->arg[i] = first;
+                break;
+            }
+}
+
 static bool judge(shell_t *sh, job_t *j) {
     if (j->what == DO_REMOVE) {
         for (unsigned a = 0; a < j->args; a++)
@@ -1117,6 +1194,8 @@ static bool judge(shell_t *sh, job_t *j) {
         shell_eprintf(sh, "nothing %s\n", j->what == DO_REMOVE ? "removed" : "installed");
         return finish(j);
     }
+    if (j->what == DO_REMOVE)
+        order_removal(j);
     j->at = 0;
     j->state = j->what == DO_REMOVE ? TAKE_OUT : UNPACK;
     return true;
@@ -1216,9 +1295,13 @@ static const char *begin_file(job_t *j, const char **name) {
     if (why)
         return why;
     size_t n = strlen(c->pkg.name);
-    if (!strncmp(clean, "apps/", 5) && !strncmp(clean + 5, c->pkg.name, n) &&
-        (!strcmp(clean + 5 + n, "/PKG") || !strcmp(clean + 5 + n, "/PKG.sig")))
-        return NULL;                            // written already, as they were checked
+    if (!strncmp(clean, "apps/", 5) && !strncmp(clean + 5, c->pkg.name, n)) {
+        bool sig = !strcmp(clean + 5 + n, "/PKG.sig");
+        if (sig && !c->sig_len)
+            return "a signature has to be right behind PKG";
+        if (sig || !strcmp(clean + 5 + n, "/PKG"))
+            return NULL;                        // written already, as they were checked
+    }
     size_t at = 0;
     for (j->file_n = 0;; j->file_n++) {
         if (!pkg_next_file(c->text, c->len, &at, &j->file))
@@ -1326,7 +1409,7 @@ static bool put_failed(shell_t *sh, job_t *j, const char *name) {
     if (j->put.undone)
         SAY(name, ": not installed; the version before is as it was");
     else
-        SAY("not finished: the next 'pkg install', 'update' or 'remove' goes on with it");
+        SAY(NOT_FINISHED);
     shell_job_failed(sh);
     return j->put.undone ? finish(j) : job_end(j);
 }
@@ -1355,42 +1438,29 @@ static bool place(shell_t *sh, job_t *j) {
 
 // --- removing ------------------------------------------------------------------------------------
 
-// The launchers, then the pages, then the directory: until that has gone, the same command goes on with it.
+// The directory goes first, by one rename: a package in use stays whole, and from then on the removal is finished,
+// by this run or the next. pkgput takes its launchers and pages out by the PKG in .old, then .old.
 static bool take_out(shell_t *sh, job_t *j) {
     if (j->at == j->args)
         return finish(j);
-    const char *name = j->arg[j->at], *why;
-    if (!j->out_text) {
-        pkg_t *p = heap_alloc_in(HEAP_FILES, HEAP_BULK, sizeof(*p));
-        why = "out of memory";
-        j->out_text = p ? pkgarea_pkg(&j->area, name, &j->out_len, p, &why) : NULL;
-        j->out_at = 0;
-        heap_release(HEAP_FILES, p);
-        return j->out_text ? true : give_up(sh, j, name, why ? why : "not installed");
-    }
-    pkg_file_t f;
-    fs_err_t err;
-    if (pkg_next_file(j->out_text, j->out_len, &j->out_at, &f)) {   // sorted: bin/ before man/
-        if (!pkg_path_outside(f.path) || !pkgarea_takes(&j->area, f.path))
-            return true;
-        err = fs_remove(j->who, pkgarea_path(&j->area, j->path, f.path, ""));
-        return err == FS_OK || err == FS_NOENT || err == FS_NOPATH ? true : give_up(sh, j, j->path, fs_strerror(err));
-    }
-    heap_release(HEAP_FILES, j->out_text);
-    j->out_text = NULL;
     char from[PKGAREA_PATH];
-    err = fs_rename(j->who, pkgarea_path(&j->area, from, "apps/", name),
-                    pkgarea_path(&j->area, j->path, "apps/", ".old"), 0);
+    fs_err_t err = fs_rename(j->who, pkgarea_path(&j->area, from, "apps/", j->arg[j->at]),
+                             pkgarea_path(&j->area, j->path, "apps/", ".old"), 0);
     if (err != FS_OK)
         return give_up(sh, j, from, fs_strerror(err));
+    pkgput_start(&j->put, &j->area, false);
+    j->taking = true;
+    j->state = RECOVER;
+    return true;
+}
+
+static bool taken_out(shell_t *sh, job_t *j) {
+    const char *name = j->arg[j->at++];
     SAY("removed ", name);
     if (j->area.pages)
         shell_log_change(sh, "pkg: removed %s", name);
-    j->at++;
-    j->changed++;
-    // .old has to go before the next one takes its name.
-    pkgput_start(&j->put, &j->area, false);
-    j->state = RECOVER;
+    j->taking = false;
+    j->state = TAKE_OUT;
     return true;
 }
 
@@ -1407,6 +1477,8 @@ static bool recover(shell_t *sh, job_t *j) {
             pkgput_start(&j->put, &j->area, true);
             return true;
         }
+        if (j->taking)
+            return put_failed(sh, j, j->arg[j->at]);
         SAY("finishing an earlier run: ", j->put.at, ": ", fs_strerror(j->put.err));
         SAY("try again; if that keeps failing, it has to be moved or removed by hand first");
         shell_job_failed(sh);
@@ -1414,18 +1486,17 @@ static bool recover(shell_t *sh, job_t *j) {
     default:
         break;
     }
-    if (j->put.found) {
+    if (j->taking)
+        return taken_out(sh, j);
+    if (j->put.found || j->put.removing) {
         const char *name = j->put.name[0] ? j->put.name : "a package";
-        SAY("finished installing ", name, ", which was cut short");
+        const char *what = j->put.found ? "installing" : "removing";
+        SAY("finished ", what, " ", name, ", which was cut short");
         if (j->area.pages)
-            shell_log_change(sh, "pkg: finished installing %s, which was cut short", name);
+            shell_log_change(sh, "pkg: finished %s %s, which was cut short", what, name);
     }
     if (j->state == CLEAN)
         return job_end(j);
-    if (j->changed) {                           // after a removal
-        j->state = TAKE_OUT;
-        return true;
-    }
     return start_scan(sh, j);
 }
 
@@ -1494,8 +1565,8 @@ static bool pkg_step(shell_t *sh, void *arg, bool cancel) {
         SAY("stopped: ", cancel ? shell_stop_reason(sh) : FILES_CARD_CHANGED);
         if (j->state == PLACE && j->put.undone)
             SAY(j->put.name, ": not installed; the version before is as it was");
-        else if (j->state == PLACE)
-            SAY("not finished: the next 'pkg install', 'update' or 'remove' goes on with it");
+        else if (j->state == PLACE || j->taking)
+            SAY(NOT_FINISHED);
         shell_job_failed(sh);
         return job_end(j);
     }
@@ -1650,7 +1721,11 @@ static bool begin(shell_t *sh, job_t *j) {
     j->state = SCAN;
     err = fs_opendir(&j->dir, j->who, pkgarea_path(&j->area, j->path, "apps", ""));
     j->dir_open = err == FS_OK;
-    return true;
+    if (err == FS_OK || err == FS_NOENT || err == FS_NOPATH)
+        return true;
+    SAY(j->path, ": ", fs_strerror(err));
+    shell_job_failed(sh);
+    return false;
 }
 
 static void run_pkg(shell_t *sh, int argc, char **argv) {

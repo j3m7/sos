@@ -59,7 +59,9 @@ OPTIONS
     --unsigned
           take an archive that isn't signed, or is by a key that isn't
           trusted. For your own apps while you write them; never for
-          downloads. A signature that is wrong is refused all the same.
+          downloads, and only what the line names: what it needs has to be
+          signed, or named too. A signature that is wrong is refused all
+          the same.
 
 SIGNATURES
     A package is installed only if a trusted key signed it. The keys are in
@@ -92,6 +94,8 @@ STOPPED HALFWAY
     the last step, a few renames, the old version may be out and the new one
     not all in: the next 'pkg install', 'update' or 'remove' finishes that
     first, or throws the new one away if the old one is in use, and says so.
+    A removal that has begun is finished in the same way. On a full card,
+    make room with 'rm' first.
 
 ROOT ONLY
     pkg key add and pkg key remove; every change to the system's packages

@@ -8,7 +8,8 @@
 // The working directories, in the area's `apps`, private to the installer:
 //   .new     the package being unpacked, laid out as its archive. Never whole: thrown away.
 //   .ready   .new, renamed once it is whole. From then on the install is finished, not undone.
-//   .old     the version replaced, or the package removed, on its way out.
+//   .old     the version replaced, on its way out; without a .ready, a package removed, whose launchers and pages
+//            may still be there.
 //   .get     archives downloaded.
 // So whatever a power cut leaves, its names say what to do, and pkgput does it before anything else is changed.
 
@@ -58,11 +59,12 @@ typedef struct {
     bool all;                       // .new and .get are thrown away too
     bool undone;                    // PKGPUT_FAILED: what was installed is as it was
     bool found;                     // there was a .ready to put in place
+    bool removing;                  // there was a package in .old to finish removing
     bool walking;
     unsigned wipe;                  // which directory is being thrown away
     fs_err_t err;                   // PKGPUT_FAILED: why, and at what
     char at[PKGAREA_PATH];
-    char name[PKG_NAME_MAX + 1];    // the package being put in place
+    char name[PKG_NAME_MAX + 1];    // the package being put in place, or removed
     char *before, *after;           // the PKG replaced and the new one
     size_t before_len, after_len, file_at;
     walk_t walk;

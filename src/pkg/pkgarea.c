@@ -104,7 +104,7 @@ void pkgput_start(pkgput_t *p, const pkgarea_t *a, bool all) {
     pkgput_stop(p);
     p->area = a;
     p->all = all;
-    p->undone = p->found = false;
+    p->undone = p->found = p->removing = false;
     p->wipe = 0;
     p->name[0] = '\0';
     p->state = LOOK;
@@ -173,7 +173,12 @@ static pkgput_result_t look(pkgput_t *p) {
     char dir[PKGAREA_PATH];
     fs_err_t err = is_there(p, pkgarea_path(p->area, p->at, "apps/", ".ready"));
     if (missing(err)) {
-        p->state = WIPE;
+        // .old goes before .ready does, so one that is alone is a package being removed.
+        err = is_there(p, pkgarea_path(p->area, p->at, "apps/", ".old"));
+        if (err != FS_OK && !missing(err))
+            return failed(p, err);
+        p->removing = err == FS_OK;
+        p->state = p->removing ? READ : WIPE;
         return PKGPUT_MORE;
     }
     p->found = err == FS_OK;
@@ -227,29 +232,37 @@ static pkgput_result_t undo(pkgput_t *p) {
     return PKGPUT_MORE;
 }
 
-// What was replaced, and what is there now. With no old version there is nothing to take away.
+// The PKG at apps/<rest> into *text, if there is one that can be used. An error is one that may pass: what
+// the PKG would have said must not be skipped for it.
+static fs_err_t read_pkg(pkgput_t *p, const char *rest, char **text, size_t *len, pkg_t *pkg) {
+    fs_err_t err;
+    unsigned line;
+    *text = pkgarea_read(p->area->who, pkgarea_path(p->area, p->at, "apps/", rest), PKG_TEXT_MAX, len, &err);
+    if (*text && pkg_read(*text, *len, pkg, &line)) {
+        heap_release(HEAP_FILES, *text);
+        *text = NULL;
+    }
+    // Too long, or no file at all: what somebody put there by hand and -f replaced.
+    return missing(err) || err == FS_NOTDIR || err == FS_ISDIR || err == FS_INVAL ? FS_OK : err;
+}
+
+// What was replaced or removed, and what is there now. With no old version there is nothing to take away.
 static pkgput_result_t read_both(pkgput_t *p) {
     pkg_t *pkg = heap_alloc_in(HEAP_FILES, HEAP_BULK, sizeof(*pkg));
     if (!pkg)
         return failed(p, FS_NOMEM);
-    fs_err_t err;
-    unsigned line;
-    const char *why;
-    p->state = PAGES;
-    p->before = pkgarea_read(p->area->who, pkgarea_path(p->area, p->at, "apps/", ".old/PKG"), PKG_TEXT_MAX,
-                             &p->before_len, &err);
-    if (p->before && !pkg_read(p->before, p->before_len, pkg, &line)) {
-        char name[PKG_NAME_MAX + 1];
-        strcpy(name, pkg->name);
-        strcpy(p->name, name);
-        p->after = pkgarea_pkg(p->area, name, &p->after_len, pkg, &why);
-        if (p->after)
-            p->state = STALE;
-        p->file_at = 0;
+    fs_err_t err = read_pkg(p, ".old/PKG", &p->before, &p->before_len, pkg);
+    if (p->before) {
+        char rest[PKG_NAME_MAX + 6];
+        strcpy(p->name, pkg->name);
+        snprintf(rest, sizeof(rest), "%s/PKG", p->name);
+        err = read_pkg(p, rest, &p->after, &p->after_len, pkg);
     }
     heap_release(HEAP_FILES, pkg);
-    if (!p->before && err == FS_NOMEM)
+    if (err != FS_OK)
         return failed(p, err);
+    p->file_at = 0;
+    p->state = p->before && (p->after || p->removing) ? STALE : p->removing ? WIPE : PAGES;
     return PKGPUT_MORE;
 }
 
@@ -261,15 +274,16 @@ static bool lists(const char *text, size_t len, const char *path) {
     return false;
 }
 
-// A launcher or page of the old version that the new one hasn't.
+// A launcher or page of the old version that the new one hasn't; of a package removed, each.
 static pkgput_result_t stale(pkgput_t *p) {
     pkg_file_t f;
     if (!pkg_next_file(p->before, p->before_len, &p->file_at, &f)) {
         free_texts(p);
-        p->state = PAGES;
+        p->state = p->removing ? WIPE : PAGES;
         return PKGPUT_MORE;
     }
-    if (!pkg_path_outside(f.path) || !pkgarea_takes(p->area, f.path) || lists(p->after, p->after_len, f.path))
+    if (!pkg_path_outside(f.path) || !pkgarea_takes(p->area, f.path) ||
+        (p->after && lists(p->after, p->after_len, f.path)))
         return PKGPUT_MORE;
     fs_err_t err = fs_remove(p->area->who, pkgarea_path(p->area, p->at, f.path, ""));
     return err == FS_OK || missing(err) ? PKGPUT_MORE : failed(p, err);
@@ -299,7 +313,7 @@ static pkgput_result_t wipe(pkgput_t *p) {
             pkgarea_path(p->area, p->at, "apps/", p->name);
             return failed(p, p->err);
         }
-        if (++p->wipe == (p->all ? 4u : 2u)) {
+        if (++p->wipe == (p->all ? 4u : p->removing ? 1u : 2u)) {
             p->state = IDLE;
             return PKGPUT_DONE;
         }

@@ -556,6 +556,45 @@ TEST(signatures) {
     clean("/var");
 }
 
+// --unsigned is for what is named, not for what lies beside it, which somebody else may have put there.
+TEST(unsigned_is_for_what_is_named) {
+    static const entry_t planted[] = {{"apps/tui/tui.lua", "evil\n"}, {"bin/reboot-now", "echo evil\n"}, {0}};
+    setup();
+    pack_to("/p/geom-1.0.tgz", "geom", "1.0", "needs: tui\n", geom, NULL);
+    pack_to("/p/tui-1.tgz", "tui", "1", "", tui, &key_mine);
+    pack_to("/p/tui-9.tgz", "tui", "9", "", planted, NULL);
+    run("pkg install --unsigned /p/geom-1.0.tgz");
+    HAS("/p/tui-9.tgz: not signed (--unsigned takes only what is named)");
+    CHECK_EQ(failed_calls, 1);
+    CHECK(!there("/var/apps/geom") && !there("/var/apps/tui") && !there("/var/bin/reboot-now"));
+    pack_to("/p/tui-9.tgz", "tui", "9", "", planted, &key_other);
+    run("pkg install --unsigned /p/geom-1.0.tgz");
+    HAS("(--unsigned takes only what is named)");
+    CHECK(!there("/var/apps/tui"));
+    // The one that is wanted, named.
+    run("pkg install --unsigned /p/geom-1.0.tgz /p/tui-1.tgz");
+    CHECK_EQ(failed_calls, 0);
+    CHECK(there("/var/apps/geom") && holds("/var/apps/tui/tui.lua", "tui\n"));
+    clean("/var");
+}
+
+// A signature that isn't where it is looked for isn't passed over.
+TEST(a_signature_out_of_place) {
+    char text[4096];
+    setup();
+    pkg_text(text, sizeof(text), "tui", "1.0", "", tui);
+    tar_len = 0;
+    tar_add("apps/tui/PKG", text);
+    tar_add("apps/tui/tui.lua", "tui\n");
+    tar_add("apps/tui/PKG.sig", "wrong\n");
+    tar_end();
+    fs_mem_put("/p/t.tgz", tgz, tgz_len);
+    run("pkg install --unsigned /p/t.tgz");
+    HAS("a signature has to be right behind PKG");
+    CHECK(!there("/var/apps/tui"));
+    clean("/var");
+}
+
 // An archive with foil1's PKG, signed, whose other entries `add` makes.
 static void install_with(void (*add)(void), const char *says) {
     char text[4096], sig[600];
@@ -729,6 +768,13 @@ TEST(what_is_typed) {
     run("pkg list");
     HAS("no packages");
     CHECK_EQ(failed_calls, 0);
+    fs_mem_fail(FS_MEM_OPENDIR, 1, FS_IO);      // not "no packages"
+    run("pkg list");
+    HAS("/var/apps: ");
+    CHECK(!strstr(out, "no packages"));
+    CHECK_EQ(failed_calls, 1);
+    fs_mem_fail(FS_MEM_OPENDIR, 0, FS_OK);
+    CHECK(released());
     heap_free_now = 40 * 1024;
     run("pkg list");
     HAS("not enough memory");
@@ -853,27 +899,109 @@ TEST(thrown_away_by_the_next_run) {
     CHECK(found && stops > 10);
 }
 
+// foil 1.0, whole or gone without a trace.
+static bool foil_is_there(void) {
+    bool is = there("/var/apps/foil");
+    for (const entry_t *f = foil1; f->path; f++) {
+        char path[80];
+        snprintf(path, sizeof(path), "/var/%s", f->path);
+        CHECK_EQ(is, holds(path, f->data));
+        CHECK_EQ(is, there(path));
+    }
+    return is;
+}
+
 TEST(a_removal_stopped_anywhere) {
+    unsigned as[2] = {0}, said = 0;
     for (int n = 1;; n++) {
         setup();
         pack_to("/p/foil-1.0.tgz", "foil", "1.0", "", foil1, &key_mine);
+        pack_to("/p/tui-1.tgz", "tui", "1", "", tui, &key_mine);
         run("pkg install /p/foil-1.0.tgz");
         tick = 30000;
         cancel_after = n;
         run("pkg remove foil");
         bool stopped = strstr(out, "stopped: ") != NULL;
+        bool begun = there("/var/apps/.old");
+        if (stopped && begun)
+            HAS("not finished");
         cancel_after = 0;
-        run("pkg remove foil");                 // goes on with it, or it has gone
-        CHECK(failed_calls == 0 || strstr(out, "foil: not installed"));
-        for (const entry_t *f = foil1; f->path; f++) {
-            char path[80];
-            snprintf(path, sizeof(path), "/var/%s", f->path);
-            CHECK(!there(path));
-        }
+        run("pkg install /p/tui-1.tgz");        // another command, about another package
+        CHECK_EQ(failed_calls, 0);
+        said += strstr(out, "finished removing foil, which was cut short") != NULL;
+        as[foil_is_there()]++;
+        CHECK(there("/var/apps/tui/tui.lua"));
         clean("/var");
         if (!stopped)
             break;
     }
+    CHECK(as[false] > 5 && as[true] > 2 && said > 5);
+}
+
+// What needs another goes before it, in whatever order they are typed, and each once.
+TEST(a_removal_of_two_stopped) {
+    for (int n = 1;; n++) {
+        setup();
+        pack_to("/p/foil-1.0.tgz", "foil", "1.0", "", foil1, &key_mine);
+        pack_to("/p/tui-1.tgz", "tui", "1", "", tui, &key_mine);
+        pack_to("/p/geom-1.0.tgz", "geom", "1.0", NEEDS_BOTH, geom, &key_mine);
+        run("pkg install /p/geom-1.0.tgz");
+        CHECK_EQ(failed_calls, 0);
+        tick = 30000;
+        cancel_after = n;
+        run("pkg remove tui foil tui geom");
+        bool stopped = strstr(out, "stopped: ") != NULL;
+        cancel_after = 0;
+        CHECK(!there("/var/apps/geom") || (there("/var/apps/foil/PKG") && there("/var/apps/tui/PKG")));
+        if (!stopped) {
+            CHECK_EQ(failed_calls, 0);
+            CHECK(!there("/var/apps/tui") && !there("/var/apps/foil") && !there("/var/bin/geom"));
+            clean("/var");
+            break;
+        }
+    }
+}
+
+// Each call of the file layer fails once, in an update and in a removal. What was said to be done is done, and
+// the next run leaves the old or the new.
+static void each_call_fails(bool removal, fs_err_t with) {
+    unsigned later = 0;
+    for (unsigned op = 0; op < FS_MEM_OPS; op++)
+        for (unsigned nth = 1; nth < 200; nth++) {
+            setup();
+            pack_to("/p/foil-1.0.tgz", "foil", "1.0", "", foil1, &key_mine);
+            pack_to("/p/foil-2.0.tgz", "foil", "2.0", "", foil2, &key_mine);
+            pack_to("/p/tui-1.tgz", "tui", "1", "", tui, &key_mine);
+            run("pkg install /p/foil-1.0.tgz");
+            unsigned before = fs_mem_calls((fs_mem_op_t)op);
+            fs_mem_fail((fs_mem_op_t)op, nth, with);
+            run(removal ? "pkg remove foil" : "pkg install /p/foil-2.0.tgz");
+            bool reached = fs_mem_calls((fs_mem_op_t)op) - before >= nth, done = !failed_calls;
+            fs_mem_fail((fs_mem_op_t)op, 0, FS_OK);
+            CHECK(released());
+            if (done && removal)
+                CHECK(!foil_is_there());
+            else if (done)
+                CHECK_EQ(whole_foil(), AS_NEW);
+            later += !done && (there("/var/apps/.ready") || there("/var/apps/.old"));
+            run("pkg install /p/tui-1.tgz");
+            CHECK_EQ(failed_calls, 0);
+            if (removal)
+                (void)foil_is_there();
+            else
+                (void)whole_foil();
+            clean("/var");
+            if (!reached)
+                break;
+        }
+    CHECK(later > 3);
+}
+TEST(an_update_with_an_io_error) { each_call_fails(false, FS_IO); }
+TEST(an_update_short_of_memory) { each_call_fails(false, FS_NOMEM); }
+TEST(an_update_with_no_room) { each_call_fails(false, FS_NOSPC); }
+TEST(a_removal_with_an_error) {
+    each_call_fails(true, FS_IO);
+    each_call_fails(true, FS_NOMEM);
 }
 
 TEST(what_is_in_use_stays) {
@@ -897,6 +1025,18 @@ TEST(what_is_in_use_stays) {
     run("pkg install /p/tui-1.tgz");
     CHECK_EQ(whole_foil(), AS_NEW);
     CHECK(strstr(logged, "finished installing foil") != NULL);
+    clean("/var");
+}
+
+TEST(what_is_in_use_is_not_removed) {
+    setup();
+    pack_to("/p/foil-1.0.tgz", "foil", "1.0", "", foil1, &key_mine);
+    run("pkg install /p/foil-1.0.tgz");
+    fs_mem_fail(FS_MEM_RENAME, 1, FS_BUSY);
+    run("pkg remove foil");
+    CHECK_EQ(failed_calls, 1);
+    fs_mem_fail(FS_MEM_RENAME, 0, FS_OK);
+    CHECK(foil_is_there());
     clean("/var");
 }
 
@@ -1019,6 +1159,24 @@ TEST(a_repository_that_lies) {
     run("pkg install foil");
     HAS(".get/foil-2.0.tgz: not signed\n");
     CHECK(!there("/var/apps/foil"));
+    clean("/var");
+}
+
+// What only the index says is needed isn't installed.
+TEST(an_index_that_adds_a_need) {
+    static const entry_t extra[] = {{"bin/extra", "echo\n"}, {0}};
+    setup();
+    index_text[0] = '\0';
+    pack("tui", "1.0", "", tui, &key_mine);
+    serve("tui-1.0.tgz", tgz, tgz_len);
+    snprintf(index_text, sizeof(index_text),
+             "name: tui\nversion: 1.0\nneeds: extra\narchive: tui-1.0.tgz\nsize: %u\n", (unsigned)tgz_len);
+    offer("extra", "1.0", "", extra, &key_mine);
+    serve_index();
+    run("pkg install tui");
+    CHECK_EQ(failed_calls, 0);
+    HAS("extra: not needed after all, left out");
+    CHECK(there("/var/apps/tui/tui.lua") && !there("/var/apps/extra") && !there("/var/bin/extra"));
     clean("/var");
 }
 
@@ -1220,9 +1378,11 @@ TEST(the_apps_as_packed) {
 }
 
 TEST_MAIN(RUN(root_installs_for_everyone); RUN(a_user_installs_at_home); RUN(an_update_takes_the_old_files_away);
-          RUN(needs_are_found_beside_it); RUN(signatures); RUN(an_archive_must_match_its_list); RUN(not_packages);
+          RUN(needs_are_found_beside_it); RUN(signatures); RUN(unsigned_is_for_what_is_named); RUN(a_signature_out_of_place); RUN(an_archive_must_match_its_list); RUN(not_packages);
           RUN(names_that_are_taken); RUN(what_is_typed); RUN(stopped_anywhere_it_is_finished_or_undone);
-          RUN(thrown_away_and_stopped); RUN(thrown_away_by_the_next_run); RUN(a_removal_stopped_anywhere); RUN(what_is_in_use_stays); RUN(a_card_that_changes_or_is_full);
-          RUN(downloads); RUN(a_repository_that_lies); RUN(indexes_refused); RUN(another_repository);
+          RUN(thrown_away_and_stopped); RUN(thrown_away_by_the_next_run); RUN(a_removal_stopped_anywhere); RUN(a_removal_of_two_stopped);
+          RUN(an_update_with_an_io_error); RUN(an_update_short_of_memory);
+          RUN(an_update_with_no_room); RUN(a_removal_with_an_error); RUN(what_is_in_use_is_not_removed); RUN(what_is_in_use_stays); RUN(a_card_that_changes_or_is_full);
+          RUN(downloads); RUN(a_repository_that_lies); RUN(an_index_that_adds_a_need); RUN(indexes_refused); RUN(another_repository);
           RUN(a_download_stopped); RUN(keys); RUN(the_apps_as_packed);
           serve_nothing();)

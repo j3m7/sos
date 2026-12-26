@@ -18,9 +18,9 @@ The last three are pure C.
 - **What was checked is what counts.** `PKG` stays in memory from the check on, and every file unpacked is held
   to it. The archive is read a second time then, and it may be in a directory that others can write.
 - **After a stop,** the names in `apps/` say what to do: `.new` was never whole and is thrown away, `.ready` is
-  whole and is put in place, `.old` is on its way out (`pkgarea.h`). Each step makes one change, and doing
+  whole and is put in place, `.old` is on its way out, and alone it is a removal to finish (`pkgarea.h`). Each step makes one change, and doing
   a step again does no harm.
 
 Tests: `tests/test_pkg.c` (the pure parts), `tests/test_pkg_cmd.c` (the command, in memory and over ext4, stopped
-at every step), `tests/pkg-packed.sh` (the apps' own packages, as `apps/pack.py` makes them),
+at every step, and with each call to the card failing once), `tests/pkg-packed.sh` (the apps' own packages, as `apps/pack.py` makes them),
 `tests/fuzz/fuzz_pkg.c`.

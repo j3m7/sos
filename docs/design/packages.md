@@ -118,8 +118,10 @@ pkg key remove <name>            root
 - The last line names the programs added and their kind (`foil (lua)`). A shell script that root
   starts by name runs as root; a Lua app doesn't. So the kind matters to root.
 
-**Remove:** refused while an installed package needs it. Launchers go first, then pages, then the
-directory. What it needed stays.
+**Remove:** refused while an installed package needs it. The directory goes first, by one rename to `.old`, so a
+package in use stays whole; then its launchers and pages, by the `PKG` in `.old`, then `.old`. An `.old` without a
+`.ready` is a removal, which the next run finishes. Of several, what needs another goes before it. What it needed
+stays.
 
 ## 6. Downloads
 
@@ -131,7 +133,8 @@ directory. What it needed stays.
 - **`index`** has a block per archive: `name`, `version`, `about`, `needs`, `board`, `archive` (the file
   name) and `size`. Up to 64 KB.
 - **The index is a hint, not trusted.** It says what to fetch. Everything it said is read again from
-  the signed `PKG`, and a name or version that differs is refused. So it isn't signed. What a
+  the signed `PKG`: a name or version that differs is refused, and what only the index said was needed is left
+  out. So it isn't signed. What a
   dishonest server could still do is hide an update or offer an older signed version; an older one
   doesn't replace a newer without `-f`.
 - **Downloads go to `apps/.get`** and are deleted after the install. No redirects.
@@ -154,7 +157,8 @@ directory. What it needed stays.
   behind SOS's back, with the card in a PC, can change `/var/apps` as easily.
 - **No key is built in.** A new card trusts nobody until `pkg key add`.
 - **`--unsigned`** takes an archive on the card with no signature, or one by an unknown key, and says
-  so. It is for one's own apps while writing them. It gives nothing `tar xf` doesn't. A signature
+  so. Only the archives named: a need found beside one has to be signed, or whoever can write to that directory
+  would choose what is installed. It is for one's own apps while writing them. It gives nothing `tar xf` doesn't. A signature
   that is there and wrong, or a file that doesn't match its hash, is refused even then.
 - **`pkg list` marks** what was installed unsigned or by a key no longer trusted. Removing a key
   doesn't remove its packages.
@@ -197,7 +201,8 @@ directory. What it needed stays.
 Host tests only, but for one short board run at the end (an install, an update and a removal, as root
 and as a user): `PKG`'s parser and the signature reader (each with a fuzz target), signatures made by
 `ssh-keygen`, versions, order and circles, each refusal, paths
-outside §3, and a cut after each write of step 3 for one small package.
+outside §3, a stop after each step of an install, an update and a removal, and each call of the file layer failing
+once in them. A power cut in the middle of a write is the file system's to survive (its own tests).
 
 ## 12. Build plan
 
