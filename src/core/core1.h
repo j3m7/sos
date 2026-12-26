@@ -61,6 +61,10 @@ typedef struct {
     // (core/core1_statics.h). Where a build has that, the runner runs it so: the entry sees only
     // its own memory, and core 1 is reset after each of its tasks, as for a kind with a plan.
     bool user;
+    // For such a task at a prompt, the runner's own look (privileged, on core 1) at whether core 0
+    // has a new line for it: the number of the last line sent, and *leave when the prompt is to be
+    // left. It may read only what the task can't write (CORE1_READS). NULL: the kind has no prompt.
+    uint32_t (*line)(bool *leave);
     // Core 0's own answer to "is this task at a prompt of mine, waiting for a line?", for the
     // heartbeat's CORE1_WAIT_LINE, which the task writes and core 0 doesn't believe by itself
     // (core/core1_stoprule.h). NULL: it never is.
@@ -147,6 +151,10 @@ void core1_end(void);
 const core1_kind_t *core1_kind(void);
 // A task has started and not yet ended (CORE1_START or CORE1_RUNNING).
 bool core1_running(void);
+// A task without privilege runs and is not inside its runner's wait for a line: its own code has the
+// core, whatever it says of itself (docs/design/script-box.md §3). Always false for a task with
+// privilege, whose word is all there is.
+bool core1_not_in_line_wait(void);
 // The task's name for messages (its kind's), or NULL.
 const char *core1_task_name(void);
 // Seconds since the task started; 0 with none.

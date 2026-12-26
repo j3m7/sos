@@ -53,8 +53,8 @@ CORE1_READS static core1_mem_t memory;  // the task's, from core1_memory_take() 
 #define STACK_PATTERN 0x5a5aa5a5u
 // With the part above the task's that stays privileged when a task runs without privilege
 // (core/core1_user.h); a task with privilege has all of it: in a build with CORE1_USER 4 KB more than
-// in any other, so a Lua script that only just fits there can overflow in a normal image (until Lua
-// runs without privilege too).
+// in any other, so a script that only just fits there with the switch off (`core1 user off`) can
+// overflow in a normal image.
 #define STACK_ALL (CORE1_STACK + CORE1_STACK_PRIV)
 
 static uint32_t *stack;                 // STACK_ALL bytes from the heap; grows down to here,
@@ -114,7 +114,7 @@ static void core1_main(void) {
         __dmb();
         stack_paint();
         core1_task.state = CORE1_RUNNING;
-        if (kind->tick)
+        if (kind->tick && !task_user)   // (a task without privilege: its runner starts it)
             core1_tick_start(kind->tick);
 #ifdef CORE1_MPU
         if (kind->boxed)
@@ -123,7 +123,7 @@ static void core1_main(void) {
 #ifdef CORE1_USER
         if (task_user) {
             uint32_t low = (uint32_t)(uintptr_t)stack;
-            core1_user_run(kind->entry, task_arg, (core1_span_t){low, low + CORE1_STACK},
+            core1_user_run(kind, task_arg, (core1_span_t){low, low + CORE1_STACK},
                            (core1_span_t){low + CORE1_STACK, low + STACK_ALL}, &memory);
         } else
 #endif
@@ -131,7 +131,7 @@ static void core1_main(void) {
 #ifdef CORE1_MPU
         core1_mpu_off();
 #endif
-        if (kind->tick)
+        if (kind->tick && !task_user)
             core1_tick_stop();
         core1_pulse.waiting = CORE1_WAIT_NONE;
         __dmb();
@@ -220,8 +220,18 @@ static bool at_prompt(void) {
     return kind && kind->at_prompt && kind->at_prompt();
 }
 
+// What the task waits for, by the word core 0 goes by. Without privilege the wait for a line is the
+// runner's word, never the task's own in the heartbeat.
+static uint8_t waiting_word(void) {
+    uint8_t waiting = core1_pulse.waiting;
+    if (task_user)
+        waiting = core1_user_in_line() ? CORE1_WAIT_LINE
+                  : waiting == CORE1_WAIT_LINE ? CORE1_WAIT_NONE : waiting;
+    return waiting;
+}
+
 static uint8_t waiting_seen(void) {
-    return core1_wait_seen(core1_pulse.waiting, at_prompt());
+    return core1_wait_seen(waiting_word(), at_prompt());
 }
 
 const char *core1_ready(const core1_kind_t *k) {
@@ -363,6 +373,10 @@ uint32_t core1_task_seconds(void) {
     return core1_task.state == CORE1_IDLE ? 0 : (uint32_t)((time_us_64() - started_us) / 1000000);
 }
 
+bool core1_not_in_line_wait(void) {
+    return task_user && core1_running() && !core1_user_in_line();
+}
+
 void core1_stop(void) {
     if (core1_task.state == CORE1_IDLE)
         return;
@@ -421,6 +435,10 @@ static void cut_off(const char *why) {
     if (lock_left())
         panic("core 1 was cut off inside a lock");
     core1_pulse.waiting = CORE1_WAIT_NONE;
+#ifdef CORE1_USER
+    if (task_user)
+        core1_user_cut();
+#endif
     if (kind->cut)
         kind->cut(why);
     __dmb();
@@ -481,7 +499,7 @@ static bool collect_user(void) {
 static void stop_poll(void) {
     core1_stop_look_t look = {
         .asked = core1_running() && core1_task.stop && will_cut(kind),
-        .waiting = core1_pulse.waiting,
+        .waiting = waiting_word(),
         .prompt = at_prompt(),
         .waits = core1_pulse.waits,
         .beats = core1_pulse.beats,

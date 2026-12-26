@@ -25,6 +25,7 @@
 
 #include "core/core1.h"
 #include "core/core1_statics.h"
+#include "core/core1_user.h"
 #include "core/core1_tick.h"
 #include "core/fault.h"
 #include "core/health.h"
@@ -105,9 +106,15 @@ CORE1_STATIC_LUA static lua_State *volatile running_L;
 
 #ifdef SOS_TEST_COMMANDS
 CORE1_STATIC_LUA static volatile bool fault_in_tick;        // sos.fault("irq")
+#if LUA_ARENA
+CORE1_STATIC_LUA static bool fault_at_prompt;               // sos.fault("line")
+#endif
 #endif
 
 // The runner's tick (lua_kind.tick), from an interrupt on core 1.
+// Where the script has no privilege it runs as the script's own code, on a frame the handler put on
+// the script's stack (docs/design/script-box.md §3.1). It computes no doubles and no floats: the
+// double coprocessor's state is the interrupted code's, and nothing saves it for a tick.
 static void lua_tick(void) {
 #ifdef SOS_TEST_COMMANDS
     if (fault_in_tick)
@@ -342,12 +349,12 @@ static int l_zone(lua_State *L) {
 }
 
 static int l_uptime(lua_State *L) {
-    lua_pushnumber(L, (lua_Number)time_us_64() / 1e6);
+    lua_pushnumber(L, (lua_Number)script_now_us() / 1e6);
     return 1;
 }
 
 static int l_sleep(lua_State *L) {
-    uint64_t until = lua_sleep_until(time_us_64(), (int64_t)luaL_checkinteger(L, 1));
+    uint64_t until = lua_sleep_until(script_now_us(), (int64_t)luaL_checkinteger(L, 1));
     return script_wait_until(until) == SCRIPT_STOPPED ? interrupt(L) : 0;
 }
 
@@ -359,8 +366,8 @@ static int l_spin(lua_State *L) {
     lua_Integer ms = luaL_checkinteger(L, 1);
     if (ms < 0 || ms > 120000)
         return luaL_error(L, "spin: 0 to 120000 ms");
-    uint64_t until = time_us_64() + (uint64_t)ms * 1000;
-    while (time_us_64() < until)
+    uint64_t until = script_now_us() + (uint64_t)ms * 1000;
+    while (script_now_us() < until)
         tight_loop_contents();
     return 0;
 }
@@ -377,20 +384,35 @@ static int l_crash_canary(lua_State *L) {
 
 #if LUA_ARENA
 // The word past the top of core 1's stack: the heap's, neither written nor run by core 1.
+// (Without privilege core 0's word for where the stack ends is closed to a script, and so is the
+// word itself: reading upwards is the fault, at the first word of the part the runner keeps.)
 static volatile uint32_t *past_stack(void) {
     uint32_t here;
     volatile uint32_t *p = (volatile uint32_t *)((uintptr_t)&here & ~31u);
+    if (core1_is_user())
+        for (;;)
+            (void)*p++;
     while (core1_owns((const void *)(uintptr_t)p, 4))
         p++;
     return p;
+}
+
+// Says to core 0 that it waits for a line, and runs instead, for 40 s, once its line is said to be over
+// and core 0 has the prompt open for the next: what a script can write in the heartbeat is not what core 0
+// goes by when the script has no privilege (script-box.md §3).
+static void says_it_waits(void) {
+    uint64_t until = script_now_us() + 40000000;
+    while (script_now_us() < until)
+        core1_pulse.waiting = CORE1_WAIT_LINE;
+    core1_pulse.waiting = CORE1_WAIT_NONE;
 }
 
 // Fault while core 0 waits for this core before a flash write (core/flashop.c): with interrupts off
 // its request isn't answered. The next write within 20 s; else returns.
 static void fault_in_flash_wait(void) {
     uint32_t irqs = save_and_disable_interrupts();
-    uint64_t until = time_us_64() + 20000000;
-    while (!multicore_fifo_rvalid() && time_us_64() < until)
+    uint64_t until = script_now_us() + 20000000;
+    while (!multicore_fifo_rvalid() && script_now_us() < until)
         core1_pulse.beats++;
     if (multicore_fifo_rvalid()) {
         busy_wait_us(100000);
@@ -401,11 +423,14 @@ static void fault_in_flash_wait(void) {
 
 // sos.fault(how), test builds only: what core 1 must not be able to do, done on purpose
 // (docs/design/lua-arena.md §5.5, §5.6). "read" is allowed, and returns true; a write that gets
-// through returns false; everything else ends the script, "irq" resets the board.
+// through returns false; everything else ends the script, "irq" resets the board. Without privilege
+// (docs/design/script-box.md) "read" ends the script too, "irq" ends only the script, since the tick's
+// function is then the script's own code, and "flash" is refused. "line" returns true, and the prompt
+// then runs for 40 s in place of its next wait, saying that it waits.
 static int l_fault(lua_State *L) {
     static const char *const how[] = {"read", "bss", "block", "stack", "arena", "end", "code",
                                       "overflow", "panic", "assert", "canary", "undefined", "hang",
-                                      "irq", "flash", NULL};
+                                      "irq", "flash", "line", NULL};
     const core1_mem_t *m = script_job.mem;
     volatile uint32_t *p = NULL;
     switch (luaL_checkoption(L, 1, NULL, how)) {
@@ -435,7 +460,15 @@ static int l_fault(lua_State *L) {
         fault_in_tick = true;
         fault_test("hang");
         break;
-    default: fault_in_flash_wait();
+    case 14:
+        if (core1_is_user())
+            return luaL_error(L, "flash: a script without privilege can't turn the interrupts off");
+        fault_in_flash_wait();
+        break;
+    default:
+        fault_at_prompt = true;                     // run_repl(), once this line is over
+        lua_pushboolean(L, true);
+        return 1;
     }
     if (p)
         *p = *p;                                    // the same value: harmless if it gets through
@@ -847,7 +880,7 @@ static const luaL_Reg http_lib[] = {
 
 // --- timers: sos.every, sos.after, sos.cancel ---------------------------------------------------
 //
-// Timers live in a registry table, id -> {fn = function, due = time_us_64() deadline, every = period
+// Timers live in a registry table, id -> {fn = function, due = script_now_us() deadline, every = period
 // in microseconds or 0}. They run once the script's main chunk has returned (run_timers): the script
 // then keeps going until no timers are left, it's stopped, or a callback raises an error.
 
@@ -870,7 +903,7 @@ static int add_timer(lua_State *L, bool repeat) {
     lua_createtable(L, 0, 3);
     lua_pushvalue(L, 2);
     lua_setfield(L, -2, "fn");
-    lua_pushinteger(L, (lua_Integer)time_us_64() + us);
+    lua_pushinteger(L, (lua_Integer)script_now_us() + us);
     lua_setfield(L, -2, "due");
     lua_pushinteger(L, repeat ? us : 0);
     lua_setfield(L, -2, "every");
@@ -926,7 +959,7 @@ static int run_timers(lua_State *L) {
         lua_Integer every = lua_tointeger(L, -1);
         lua_pop(L, 1);
         if (every) {                                    // next time; skip runs missed meanwhile
-            lua_Integer next = due + every, now = (lua_Integer)time_us_64();
+            lua_Integer next = due + every, now = (lua_Integer)script_now_us();
             lua_pushinteger(L, next > now ? next : now + every);
             lua_setfield(L, -2, "due");
         } else {
@@ -1602,7 +1635,7 @@ static int leave(lua_State *L, int status) {
     return interrupt(L);
 }
 
-static uint64_t ran_us(void) { return time_us_64() - started_us; }
+static uint64_t ran_us(void) { return script_now_us() - started_us; }
 
 static int open_os(lua_State *L) {
     static const lua_os_ops_t os_ops = {stop_check, leave, ran_us};
@@ -1784,6 +1817,12 @@ static void run_repl(lua_State *L) {
         if (leaving)
             break;                                  // the session ends: core 0 sees core 1 done
         script_prompt_done(incomplete);
+#if defined(SOS_TEST_COMMANDS) && LUA_ARENA
+        if (fault_at_prompt) {                      // the line is said to be over, and core 0 asks for the next
+            fault_at_prompt = false;
+            says_it_waits();
+        }
+#endif
     }
 }
 
@@ -1821,7 +1860,7 @@ static void run_script(lua_State *L, void *status) {
 }
 
 static void run_job(void) {
-    uint64_t t0 = started_us = time_us_64();
+    uint64_t t0 = started_us = script_now_us();
     leaving = false;
     lua_mem_begin(&mem, script_job.mem_limit, script_job.mem);
     script_job_begin();
@@ -1879,7 +1918,7 @@ static void run_job(void) {
         running_L = NULL;
         main_L = NULL;
     }
-    script_job_end(ok, mem.peak, (uint32_t)((time_us_64() - t0) / 1000));
+    script_job_end(ok, mem.peak, (uint32_t)((script_now_us() - t0) / 1000));
 }
 
 static void lua_entry(void *arg) {
@@ -1920,6 +1959,8 @@ const core1_kind_t lua_kind = {
     .beat = "hooks",
     .tick = lua_tick,
     .boxed = LUA_ARENA,
+    .user = true,                       // where the build runs scripts so (core/core1_user.h)
+    .line = script_line_sent,
     .patience_s = 10,                   // BGCHECK_CORE1_STOP_US: when the health check fails
     .cut = lua_cut,
     .show = script_host_show,

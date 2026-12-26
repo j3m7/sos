@@ -30,3 +30,17 @@ bool core1_user_plan(core1_regions_t *t, const core1_user_mem_t *m) {
             t->failed = true;
     return !t->failed;
 }
+
+uint32_t core1_user_tick_at(core1_span_t stack, uint32_t psp, uint32_t exc_return) {
+    // The interrupted frame is read and put back by privileged code: only in the task's stack part.
+    if (!box_frame(stack, psp, exc_return))
+        return 0;
+    return psp - stack.start >= BOX_FRAME_BASIC ? psp - BOX_FRAME_BASIC : 0;
+}
+
+core1_user_tick_way_t core1_user_tick_way(bool has_fn, bool busy, uint32_t exc_return) {
+    if (!has_fn || busy)
+        return CORE1_USER_TICK_DROP;
+    // Bit 3: thread mode. Bit 2: the process stack, which only the task uses.
+    return (exc_return & 0xcu) == 0xcu ? CORE1_USER_TICK_ENTER : CORE1_USER_TICK_NOTE;
+}

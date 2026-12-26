@@ -1819,8 +1819,12 @@ static bool repl_step(shell_t *sh, void *arg, bool cancel) {
     if (job_state() == CORE1_DONE)
         return repl_ended(sh);
     if (!repl_sent) {
-        if (script_repl_busy())
-            return true;                        // still stopping a line interrupted with Ctrl-C
+        // Still stopping a line interrupted with Ctrl-C. For a script without privilege the runner
+        // must say so too: until it is in its wait for a line it gets none, and the stop that was
+        // asked stays asked, whatever the script says of its line (and at its start, while its
+        // arena is cleared, the line waits for the first wait).
+        if (script_repl_busy() || core1_not_in_line_wait())
+            return true;
         out_drop();            // what that line printed after Ctrl-C
         core1_stop_clear();
         memcpy(script_job.repl_line, repl_pending, sizeof(script_job.repl_line));
@@ -1884,6 +1888,13 @@ static void repl_answer(shell_t *sh, char *answer, void *arg) {
         return;
     }
     if (!answer) {                              // Ctrl-C at the prompt
+        // A script without privilege that isn't in its wait for a line still runs the line before,
+        // whatever it said of it: the Ctrl-C is for that line. (An honest one is on its way to its
+        // wait: a few instructions, or at its start the clearing of its arena, in which no script
+        // code runs and nothing looks for a stop. In the wait a stop does nothing, and the next
+        // line takes it back.)
+        if (core1_not_in_line_wait())
+            job_stop();
         repl_reset_next = true;
         repl_more = false;
         repl_ask(sh);

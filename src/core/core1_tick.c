@@ -10,6 +10,7 @@
 #include "hardware/timer.h"
 
 #include "core/core1_statics.h"
+#include "core/core1_user.h"
 
 // Written by core 0 at boot, and by the runner before the task it is for.
 static uint alarm_no;
@@ -32,6 +33,33 @@ static void arm(uint32_t at) {
         irq_set_pending(irq_no());
 }
 
+void core1_tick_nothing(void) {}
+
+#ifdef CORE1_USER
+// For a task without privilege the tick's function is the task's own next code, not a call from here
+// (docs/design/script-box.md §3.1): the handler needs its own EXC_RETURN for that, and may leave
+// with another.
+uint32_t core1_tick_irq(uint32_t exc_return);       // for the assembly below
+uint32_t __attribute__((used)) core1_tick_irq(uint32_t exc_return) {
+    timer_hw->intr = 1u << alarm_no;
+    uint32_t at;
+    bool due = core1_tick_due(&tick, timer_hw->timerawl, &at);
+    arm(at);
+    if (due && core1_user_ticks())
+        return core1_user_tick(exc_return);
+    if (due)
+        tick_fn();
+    return exc_return;
+}
+
+static void __attribute__((naked, no_instrument_function)) handler(void) {
+    __asm volatile("push {r4, lr}\n"
+                   "mov r0, lr\n"
+                   "bl core1_tick_irq\n"
+                   "pop {r4, lr}\n"
+                   "bx r0\n");
+}
+#else
 static void handler(void) {
     timer_hw->intr = 1u << alarm_no;
     uint32_t at;
@@ -40,6 +68,7 @@ static void handler(void) {
     if (due)
         tick_fn();
 }
+#endif
 
 void core1_tick_init(void) {
     alarm_no = (uint)hardware_alarm_claim_unused(true);

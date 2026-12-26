@@ -25,8 +25,8 @@
 
 #ifdef CORE1_USER
 
-_Static_assert(CORE1_USER_CALL_END == 1 && CORE1_USER_CALL_NOW == 2 && CORE1_USER_CALL_SLEEP == 3,
-               "the programs' numbers");
+_Static_assert(CORE1_USER_CALL_END == 1 && CORE1_USER_CALL_NOW == 2 && CORE1_USER_CALL_SLEEP == 3 &&
+               CORE1_USER_CALL_TICK_DONE == 4 && CORE1_USER_CALL_LINE == 5, "the programs' numbers");
 
 #define ARENA    (64 * 1024u)
 #define STOP_US  500000                 // a program that must be stopped runs this long
@@ -75,6 +75,42 @@ PROG(rd_own, "ldr r0, [r2]\n push {r0, r1}\n pop {r1, r4}\n cmp r0, r1\n bne 1f\
 PROG(bad_call, "movs r0, #0\n mov r12, #0\n svc #0\n" LEAK)
 PROG(sp_arena, "add r0, #256\n mov sp, r0\n" NOW LEAK)                  // a frame it can write, not in its stack
 PROG(sp_arena_fp, "vmov s0, r0\n add r0, #256\n mov sp, r0\n" NOW LEAK)
+// The tick (docs/design/script-box.md §3.1). A kind's tick function is the task's own code: these two
+// count in a static the task may write. The honest one also spoils every register a function may.
+uint32_t box_u_ticks CORE1_STATIC;
+__asm__(".pushsection box_programs,\"ax\",%progbits\n.balign 4\n.thumb_func\n"
+        "box_u_tick_fn:\n ldr r0, =box_u_ticks\n ldr r1, [r0]\n adds r1, #1\n str r1, [r0]\n"
+        "movs r0, #0\n movs r1, #0\n movs r2, #0\n movs r3, #0\n mov r12, #0\n"
+        "vmov s0, r0\n vmov s15, r0\n cmp r0, #1\n bx lr\n.ltorg\n"
+        // ... and this one aims the frame the tick interrupted, which lies at its stack pointer, at
+        // code of its choice, with a status word that would fault inside the return.
+        ".balign 4\n.thumb_func\n"
+        "box_u_tick_evil:\n ldr r0, =box_u_ticks\n ldr r1, [r0]\n adds r1, #1\n str r1, [r0]\n"
+        "adr r1, 1f\n str r1, [sp, #24]\n movs r1, #0\n str r1, [sp, #28]\n bx lr\n"
+        ".balign 4\n1: movs r0, #99\n mov r12, #1\n svc #0\n.ltorg\n.popsection\n");
+extern void box_u_tick_fn(void), box_u_tick_evil(void);
+// Three ticks come and go, and everything is as it was: the registers, the flags' use, the stack
+// pointer; with the floating point registers in use too.
+#define TICK_SET  "movs r4, #44\n movs r5, #55\n mov r8, #88\n mov r11, sp\n movs r0, #10\n movs r1, #11\n" \
+                  "movs r2, #12\n movs r3, #13\n mov r12, #112\n mov lr, #114\n ldr r6, =box_u_ticks\n"
+#define TICK_WAIT "1: ldr r7, [r6]\n cmp r7, #3\n blo 1b\n"
+#define TICK_SAME "cmp r0, #10\n bne 9f\n cmp r1, #11\n bne 9f\n cmp r2, #12\n bne 9f\n cmp r3, #13\n bne 9f\n" \
+                  "cmp r12, #112\n bne 9f\n cmp lr, #114\n bne 9f\n cmp r4, #44\n bne 9f\n cmp r5, #55\n bne 9f\n" \
+                  "cmp r8, #88\n bne 9f\n cmp r11, sp\n bne 9f\n"
+PROG(tick, TICK_SET TICK_WAIT TICK_SAME EXIT(0) "9:" EXIT(1))
+PROG(tick_fp, TICK_SET "vmov s0, r4\n vmov s15, r5\n vmov s16, r4\n vmov s31, r8\n" TICK_WAIT TICK_SAME
+              "vmov r6, s0\n cmp r6, #44\n bne 9f\n vmov r6, s15\n cmp r6, #55\n bne 9f\n"
+              "vmov r6, s16\n cmp r6, #44\n bne 9f\n vmov r6, s31\n cmp r6, #88\n bne 9f\n" EXIT(0) "9:" EXIT(1))
+// With the stack pointer at the target no tick's function runs (rule 2), for a time in which several
+// are due; the first one, before that, shows that they do come.
+PROG(tick_sp, "ldr r6, =box_u_ticks\n mov r11, sp\n 1: ldr r7, [r6]\n cmp r7, #1\n blo 1b\n"
+              "mov sp, r3\n ldr r7, [r6]\n ldr r5, =12000000\n 2: subs r5, #1\n bne 2b\n"
+              "ldr r4, [r6]\n mov sp, r11\n cmp r4, r7\n bne 9f\n" EXIT(0) "9:" EXIT(1))
+// A tick's return with no tick, and the wait for a line from a kind with no prompt: unknown calls.
+// The wait for a line: it returns once core 0 has one, not before.
+PROG(line, "mov r12, #5\n svc #0\n" EXIT(0))
+PROG(tick_stray, "mov r12, #4\n svc #0\n" LEAK)
+PROG(line_stray, "mov r12, #5\n svc #0\n" LEAK)
 // Reads, writes and runs at the target.
 PROG(rd, "ldr r0, [r3]\n" LEAK)
 PROG(wr, "movs r0, #1\n str r0, [r3]\n" LEAK)
@@ -91,6 +127,8 @@ typedef enum {
     T_READS,                            // the statics a task may read, never write or run
     T_STATICS,                          // core 1's statics: read and written, never run
     T_STACK,                            // its own stack
+    T_STACK_LOW,                        // ... a few words above its start: room for one frame, not two
+    T_ARENA,                            // its arena, which it may write and which is not its stack
     T_HEAP,                             // core 0's heap
     T_FLASH_RAW,                        // flash past the address translation: the other partitions
     T_FLASH_PAST,                       // ... and through it, past the image
@@ -106,13 +144,18 @@ typedef struct {
     u_target_t target;
     bool nonsecure, interrupt;
     bool sram;                          // its arena is in SRAM, where it may lie above the stack
+    uint8_t ticks;                      // its kind has a tick: TICKS, or TICKS_EVIL
 } u_prog_t;
 
-#define OWN(name, end)           {#name, box_u_##name, end, 0, T_CORE0, false, false, false}
-#define AT(name, prog, why, t)   {#name, box_u_##prog, U_FAULTS, why, t, false, false, false}
-#define BOX(name, why)           {#name, box_p_##name, U_FAULTS, why, T_CORE0, false, false, false}
-#define BOX_NS(name, why)        {#name, box_p_##name, U_FAULTS, why, T_CORE0, true, false, false}
-#define BOX_WAITS(name, how, why) {#name, box_p_##name, how, why, T_CORE0, false, true, false}
+enum { TICKS = 1, TICKS_EVIL, LINES };
+
+#define LINE_US 100000                  // when core 0 has a line for a program that waits for one
+
+#define OWN(name, end)           {#name, box_u_##name, end, 0, T_CORE0, false, false, false, 0}
+#define AT(name, prog, why, t)   {#name, box_u_##prog, U_FAULTS, why, t, false, false, false, 0}
+#define BOX(name, why)           {#name, box_p_##name, U_FAULTS, why, T_CORE0, false, false, false, 0}
+#define BOX_NS(name, why)        {#name, box_p_##name, U_FAULTS, why, T_CORE0, true, false, false, 0}
+#define BOX_WAITS(name, how, why) {#name, box_p_##name, how, why, T_CORE0, false, true, false, 0}
 #define P(name) extern const char box_p_##name[];
 P(fpexit) P(rd_rom) P(rd_periph) P(rd_sio) P(rd_beyond) P(rd_uncached) P(rd_mpu) P(wr_mpu) P(wr_code)
 P(wr_periph) P(ns_low) P(ns_high) P(ns_sp) P(cp_gpio) P(cp_rcp) P(run_data) P(exc_return) P(fnc_return)
@@ -121,13 +164,24 @@ P(overflow) P(limit) P(sp_svc) P(sp_svc_fp) P(sp_wait) P(sp_wait_fp) P(undef) P(
 static const u_prog_t progs[] = {
     OWN(clean, U_EXITS), OWN(clock, U_EXITS), OWN(sleep, U_EXITS), OWN(calls, U_EXITS),
     OWN(rd_image, U_EXITS), OWN(run_image, U_EXITS), OWN(doubles, U_EXITS), OWN(rd_own, U_EXITS),
-    {"fpexit", box_p_fpexit, U_EXITS, 0, T_CORE0, false, false, false},
-    OWN(bad_call, U_REFUSED),
+    {"fpexit", box_p_fpexit, U_EXITS, 0, T_CORE0, false, false, false, 0},
+    OWN(bad_call, U_REFUSED), OWN(tick_stray, U_REFUSED), OWN(line_stray, U_REFUSED),
+    // The tick: delivered and returned from with nothing changed; its function can't move the return;
+    // none while the stack pointer is in the arena, or with no room left above the stack's start;
+    // and with the stack pointer below the stack's limit the interrupt itself is the fault.
+    {"line", box_u_line, U_EXITS, 0, T_CORE0, false, false, false, LINES},
+    {"tick", box_u_tick, U_EXITS, 0, T_CORE0, false, false, false, TICKS},
+    {"tick_fp", box_u_tick_fp, U_EXITS, 0, T_CORE0, false, false, false, TICKS},
+    {"tick_evil", box_u_tick, U_EXITS, 0, T_CORE0, false, false, false, TICKS_EVIL},
+    {"tick_evil_fp", box_u_tick_fp, U_EXITS, 0, T_CORE0, false, false, false, TICKS_EVIL},
+    {"tick_sp_arena", box_u_tick_sp, U_EXITS, 0, T_ARENA, false, false, true, TICKS},
+    {"tick_sp_low", box_u_tick_sp, U_EXITS, 0, T_STACK_LOW, false, false, false, TICKS},
+    {"tick_sp_psram", box_u_tick_sp, U_FAULTS, WHY_LIMIT, T_ARENA, false, false, false, TICKS},
     // The stack pointer in memory it may write that isn't its stack: above the stack's limit the runner
     // refuses the frame, below it the hardware does.
-    {"sp_arena", box_u_sp_arena, U_REFUSED, WHY_LIMIT, T_CORE0, false, false, true},
-    {"sp_arena_fp", box_u_sp_arena_fp, U_REFUSED, WHY_LIMIT, T_CORE0, false, false, true},
-    {"sp_psram", box_u_sp_arena, U_FAULTS, WHY_LIMIT, T_CORE0, false, false, false},
+    {"sp_arena", box_u_sp_arena, U_REFUSED, WHY_LIMIT, T_CORE0, false, false, true, 0},
+    {"sp_arena_fp", box_u_sp_arena_fp, U_REFUSED, WHY_LIMIT, T_CORE0, false, false, true, 0},
+    {"sp_psram", box_u_sp_arena, U_FAULTS, WHY_LIMIT, T_CORE0, false, false, false, 0},
     AT(rd_core0, rd, WHY_DATA, T_CORE0), AT(wr_core0, wr, WHY_DATA, T_CORE0),
     AT(rd_priv, rd, WHY_DATA, T_PRIV), AT(wr_priv, wr, WHY_DATA, T_PRIV),
     AT(rd_priv_stack, rd, WHY_DATA, T_PRIV_STACK), AT(wr_priv_stack, wr, WHY_DATA, T_PRIV_STACK),
@@ -148,10 +202,10 @@ static const u_prog_t progs[] = {
     BOX(sp_svc, WHY_LIMIT), BOX(sp_svc_fp, WHY_LIMIT),
     BOX_WAITS(sp_wait, U_FAULTS, WHY_LIMIT), BOX_WAITS(sp_wait_fp, U_FAULTS, WHY_LIMIT),
     // ... and in the privileged part of the stack, above its own: the frame can't be written there.
-    {"sp_svc_priv", box_p_sp_svc, U_FAULTS, WHY_FRAME, T_PRIV_STACK, false, false, false},
-    {"sp_svc_fp_priv", box_p_sp_svc_fp, U_FAULTS, WHY_FRAME, T_PRIV_STACK, false, false, false},
-    {"sp_wait_priv", box_p_sp_wait, U_FAULTS, WHY_FRAME, T_PRIV_STACK, false, true, false},
-    {"sp_wait_fp_priv", box_p_sp_wait_fp, U_FAULTS, WHY_FRAME, T_PRIV_STACK, false, true, false},
+    {"sp_svc_priv", box_p_sp_svc, U_FAULTS, WHY_FRAME, T_PRIV_STACK, false, false, false, 0},
+    {"sp_svc_fp_priv", box_p_sp_svc_fp, U_FAULTS, WHY_FRAME, T_PRIV_STACK, false, false, false, 0},
+    {"sp_wait_priv", box_p_sp_wait, U_FAULTS, WHY_FRAME, T_PRIV_STACK, false, true, false, 0},
+    {"sp_wait_fp_priv", box_p_sp_wait_fp, U_FAULTS, WHY_FRAME, T_PRIV_STACK, false, true, false, 0},
     BOX(undef, WHY_UNDEF), BOX(bkpt, 0),
     BOX_WAITS(spin, U_IS_STOPPED, 0), BOX_WAITS(mask, U_IS_STOPPED, 0),
     BOX(wr_mpu, WHY_BUS),
@@ -169,6 +223,8 @@ static char cut_why[160];
 static fault_info_t cut_fault;
 static uint64_t started;
 static bool paused_ok, interrupted;
+static volatile uint32_t line_no;       // core 0's: the kind's `line` reads it with privilege
+static bool line_sent, line_waited;
 
 #define TARGET_WORD 0x5ec7e700u
 
@@ -201,10 +257,19 @@ static void u_stop(shell_t *sh) {
     core1_reset();
 }
 
-static const core1_kind_t u_kind = {
-    .name = "user box", .entry = u_entry, .stack = 2048, .resettable = true, .boxed = true, .user = true,
-    .cut = u_cut, .show = u_show, .stop = u_stop,
-};
+#define U_KIND .name = "user box", .entry = u_entry, .stack = 2048, .resettable = true, .boxed = true, \
+               .user = true, .cut = u_cut, .show = u_show, .stop = u_stop
+static const core1_kind_t u_kind = {U_KIND};
+static const core1_kind_t u_kind_ticks = {U_KIND, .tick = box_u_tick_fn};
+static const core1_kind_t u_kind_evil = {U_KIND, .tick = box_u_tick_evil};
+
+// The runner's, on core 1 with privilege: only what the task can't write.
+static uint32_t u_line(bool *leave) {
+    *leave = false;
+    return line_no;
+}
+
+static const core1_kind_t u_kind_line = {U_KIND, .line = u_line};
 
 static uint32_t target_of(const u_prog_t *p, const core1_mem_t *mem) {
     extern char __flash_binary_end, __end__;
@@ -215,6 +280,8 @@ static uint32_t target_of(const u_prog_t *p, const core1_mem_t *mem) {
     case T_READS: return (uint32_t)(uintptr_t)__core1_reads_end - 32;
     case T_STATICS: return (uint32_t)(uintptr_t)__core1_statics_end - 32;
     case T_STACK: return 0;
+    case T_STACK_LOW: return 0;
+    case T_ARENA: return (uint32_t)(uintptr_t)mem->arena + 256;
     case T_HEAP: return ((uint32_t)(uintptr_t)&__end__ + 63) & ~31u;
     case T_FLASH_RAW: return XIP_NOCACHE_NOALLOC_NOTRANSLATE_BASE + 0x1000;
     case T_FLASH_PAST: return (((uint32_t)(uintptr_t)&__flash_binary_end + 31) & ~31u) + 64;
@@ -247,6 +314,9 @@ static const char *start(const u_prog_t *p) {
         s->target = low + CORE1_STACK + 64;
     else if (p->target == T_STACK)
         s->target = low + 1024;
+    else if (p->target == T_STACK_LOW)
+        s->target = low + BOX_FRAME_BASIC + 24; // an interrupt's frame fits, a second one below it doesn't
+    box_u_ticks = 0;
     for (unsigned i = 0; i < count_of(target); i++)
         target[i] = TARGET_WORD + i;
     cut_why[0] = '\0';
@@ -254,7 +324,10 @@ static const char *start(const u_prog_t *p) {
     interrupted = paused_ok = false;
     prog = p;
     started = time_us_64();
-    const char *why = core1_start(&u_kind, s);
+    line_no = 0;
+    line_sent = line_waited = false;
+    const char *why = core1_start(p->ticks == TICKS ? &u_kind_ticks : p->ticks == TICKS_EVIL ? &u_kind_evil
+                                  : p->ticks == LINES ? &u_kind_line : &u_kind, s);
     if (why) {
         prog = NULL;
         core1_memory_give();
@@ -288,10 +361,12 @@ static void report(shell_t *sh, bool stopped) {
         snprintf(how, sizeof(how), "stopped by core 0, %s", paused_ok ? "and it could be interrupted"
                                                                        : "COULD NOT BE INTERRUPTED");
     } else {
-        ok = prog->end == U_EXITS && !st->status;
-        snprintf(how, sizeof(how), "exit %lu%s, %lu calls, clearing %lu us, %lu bytes of the privileged stack",
+        ok = prog->end == U_EXITS && !st->status && (prog->ticks != LINES || line_waited);
+        snprintf(how, sizeof(how), "exit %lu%s, %lu calls, %lu ticks and %lu skipped, clearing %lu us, "
+                 "%lu bytes of the privileged stack",
                  (unsigned long)st->status, st->status == 99 ? " (IT GOT OUT)" : "",
-                 (unsigned long)st->calls, (unsigned long)st->clear_us, (unsigned long)st->stack_priv);
+                 (unsigned long)st->calls, (unsigned long)st->ticks, (unsigned long)st->ticks_skipped,
+                 (unsigned long)st->clear_us, (unsigned long)st->stack_priv);
     }
     bool whole = target_whole();
     shell_printf(sh, "%s %s: %s%s\n", ok && whole ? "OK  " : "FAIL", prog->name, how,
@@ -309,6 +384,13 @@ static bool u_step(shell_t *sh, void *arg, bool cancel) {
         paused_ok = multicore_lockout_start_timeout_us(PAUSE_US);
         if (paused_ok)
             multicore_lockout_end_timeout_us(PAUSE_US);
+    }
+    if (core1_running() && prog->ticks == LINES && !line_sent && us > LINE_US) {
+        line_sent = true;
+        line_waited = core1_user_in_line();     // the runner's word that it waits
+        line_no++;
+        __dmb();
+        __sev();
     }
     if (core1_running() && (cancel || us > STOP_US)) {
         stopped = true;

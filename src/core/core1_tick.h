@@ -42,6 +42,8 @@ void core1_tick_init(void);
 // then every CORE1_TICK_US.
 void core1_tick_start(void (*fn)(void));
 void core1_tick_stop(void);
+// A tick for a kind that wants the alarm for its sleeps and has nothing to do in a tick.
+void core1_tick_nothing(void);
 // A task that ticks only at times (a native program's runner, whose program no interrupt cuts into): on
 // again, with the same `fn`, after a core1_tick_stop() of its own.
 void core1_tick_resume(void);

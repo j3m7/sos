@@ -12,6 +12,7 @@
 #include "core/cardpaths.h"
 #include "core/core1.h"
 #include "core/core1_statics.h"
+#include "core/core1_tick.h"
 #include "python/py_lang.h"
 #include "python/py_run.h"
 #include "script/script_bridge.h"
@@ -159,6 +160,7 @@ const core1_kind_t py_kind = {
     .beat = "steps",
     .boxed = true,
     .user = true,
+    .tick = core1_tick_nothing,         // the alarm, for its sleeps: nothing to do in a tick
     .patience_s = 10,                   // as Lua's
     .cut = script_host_cut,
     .show = script_host_show,
