@@ -22,6 +22,9 @@ build preset="debug":
     dir=$(tools/preset-dir.py {{ quote(preset) }})
     tools/build-dir.sh "$dir"
     [[ -f $dir/build.ninja ]] || cmake --preset {{ quote(preset) }}
+    # A library's pin that moved since CMake ran here (a pull, a checkout): CMake runs again.
+    [[ ! -f $dir/sos-deps.pins ]] ||
+        cmake -DTOP="$PWD" -DRECORD="$dir/sos-deps.pins" -DUPDATE=ON -P cmake/deps_pins.cmake
     cmake --build --preset {{ quote(preset) }}
 
 # Configure and build in another directory: `just build-in build-unsigned -DSOS_SIGN_KEY=none`
@@ -85,7 +88,7 @@ new-worktree branch base="origin/main":
 drop-worktree branch *force:
     tools/worktree.sh drop {{ quote(branch) }} {{ force }}
 
-# Copy the dependencies named in the main checkout's local.cmake to the local disk again
+# Copy the Pico SDK to the local disk again, and make the submodule libraries' trees for this checkout's pins (a build makes its own when one is missing)
 sync-deps:
     tools/worktree.sh deps-sync
 
@@ -151,6 +154,8 @@ flash preset="debug" serial="":
         tools/build-dir.sh "$dir"
         cmake --preset {{ quote(preset) }}
     fi
+    [[ ! -f $dir/sos-deps.pins ]] ||      # as `just build`: a moved pin runs CMake again
+        cmake -DTOP="$PWD" -DRECORD="$dir/sos-deps.pins" -DUPDATE=ON -P cmake/deps_pins.cmake
     cmake --build "$dir" --target sos
     [[ -z {{ quote(serial) }} ]] || export SOS_FLASH_SERIAL={{ quote(serial) }}
     tools/flash.sh -n "$dir/sos.bin"
@@ -215,9 +220,17 @@ show-connected-boards:
 setup-boards *board:
     tools/setup-boards.sh {{ board }}
 
+# Ninja's own clean, not CMake's `clean` target: that one runs CMake first when a CMake file
+# changed, so a build whose configuration no longer passes couldn't be cleaned.
 # Delete one build's outputs (ninja clean), keeping its configuration; preset as `just build`, or a build directory
 clean preset="debug":
-    cmake --build "$(tools/preset-dir.py --or-dir {{ quote(preset) }})" --target clean
+    #!/usr/bin/env bash
+    set -euo pipefail
+    dir=$(tools/preset-dir.py --or-dir {{ quote(preset) }})
+    # What targets name beside their outputs (ADDITIONAL_CLEAN_FILES), as CMake's `clean` does.
+    [[ ! -f $dir/CMakeFiles/clean_additional.cmake ]] ||
+        (cd "$dir" && cmake -P CMakeFiles/clean_additional.cmake)
+    ninja -C "$dir" -t clean
 
 # Delete build/ and every build-*/ (not local.cmake, provision.conf or other ignored files);
 # a build directory kept off a shared folder (tools/build-dir.sh) goes with its symlink
