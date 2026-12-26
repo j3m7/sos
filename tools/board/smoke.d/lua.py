@@ -213,7 +213,7 @@ STEPS = [
     ("http untrusted", ("lua -e 'print(sos.http.get(\"https://www.certum.pl/\"))'",
                         [r"^nil\tTLS handshake: .* \(-188\)$"])),
     ("hashfile", hashfile()),
-    ("date", ("lua -e 'print(sos.date(\"%Y-%m-%d %H:%M:%S\"))'",
+    ("date", ("lua -e 'print(os.date(\"%Y-%m-%d %H:%M:%S\"))'",
               [r"^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d$"])),
     ("stdin lines", stdin_lines()),
     ("stdin no pipe", ("lua -e 'print(sos.stdin.read())'", [r"^nil$"])),

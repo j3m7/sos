@@ -142,7 +142,7 @@ changes with it. User-facing behaviour is in docs/time.md and `man time`.
     and the bundle's zone names (read whole each time, about 100 ms; nothing without a mounted
     card).
   - A saved rule that no longer parses makes `local:` say so instead of showing a wrong time.
-- **Other users:** Lua's `sos.localdate`, `sos.localtime` and `sos.zone` (`lua/lua_core1.c`)
+- **Other users:** Lua's `os.date` and `os.time` (`lua/lua_os.c`) and `sos.zone` (`lua/lua_core1.c`)
   use the zone the script started with, through `tzrule_at()`. The provisioning file's `tz =`
   is looked up in the bundle by `tools/host/mkconfig.c` with `tzbundle_find()`.
 

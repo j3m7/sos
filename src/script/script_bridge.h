@@ -60,7 +60,7 @@ typedef struct {
     // (lua_script_path()): the user the script runs as, when the home is theirs. Empty: root's
     // scripts, "nobody"'s, a card with no such home. Set by core 0 at the start.
     char home[SCRIPT_HOME_MAX];
-    // The time zone when the script started (sos.localdate, sos.localtime, sos.zone; #240):
+    // The time zone when the script started (os.date, os.time, sos.zone; #240):
     // copied from the configuration here, so a change on core 0 meanwhile can't tear the rule
     // core 1 is reading. Empty: UTC.
     char tz_name[CONFIG_TZ_NAME_MAX + 1];

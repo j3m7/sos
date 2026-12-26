@@ -145,9 +145,10 @@ DESCRIPTION
     are gone: use io.open, io.lines, os.remove, os.rename (it replaces a
     file at the new name), lfs.dir (it gives "." and ".." too),
     lfs.attributes and lfs.mkdir. Then
-    sos.time, sos.uptime,
-    sos.date (os.date's formats, in UTC), sos.localdate, sos.localtime and
-    sos.zone (the same in the board's time zone, 'timectl zone'), sos.clock,
+    sos.time (nil while the clock isn't set, where os.time and os.date stop
+    the script; a table is a date in UTC), sos.uptime,
+    sos.zone (the board's time zone, 'timectl zone'; sos.date, localdate and
+    localtime are gone: use os.date, with "!" for UTC, and os.time), sos.clock,
     sos.clock_sync, sos.who and sos.wall (only in images with chat),
     sos.ssh.status, sos.tls.roots,
     sos.random, sos.sleep, sos.log; sos.stdin.read/lines (above);

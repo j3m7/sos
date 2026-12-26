@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// sos.date and sos.time's table form: see lua_date.h.
+// os.date, and os.time's and sos.time's table form: see lua_date.h.
 
 #include "lua/lua_date.h"
 
