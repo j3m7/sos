@@ -16,7 +16,7 @@ a production board until dev-1 is tested and working" (2026-11-25).
 | 2 | USB bootloader | Kept | Kept; with firmware that has `update` root can turn it off later* |
 | 3 | Reboot into bootloader on command | Kept | Firmware with `update` (the Plus 2 W's): kept, `update` needs it. Without: removed (`DISABLE_WATCHDOG_SCRATCH`)* |
 | 4 | Signing keys | The two public dev keys in `keys/`; slots 2 and 3 left blank | Two keys made off the development machine; slots 2 and 3 left blank* |
-| 5 | Glitch detector | Armed by the firmware at boot (sensitivity 3); not set in OTP | Armed by the firmware the same way. **Deferred:** the OTP bit waits for the week-long test |
+| 5 | Glitch detector | Armed by the firmware at boot (sensitivity 3); not set in OTP | Armed in OTP by `secure`, at the sensitivity a power-cycle test supports; the firmware then sets its own* |
 | 6 | Rehearsal burn | The first burn was the rehearsal, then the real one | Not applicable: dev-1 was the rehearsal |
 | 7 | Wrong-password count across reboots | In the firmware (#82) | Same |
 | 8 | Rollback protection | Not set | Not now |
@@ -25,15 +25,12 @@ a production board until dev-1 is tested and working" (2026-11-25).
 | 11 | OTP pages locked against the bootloader | Only the root secret's pages and SOS's flag page (page 3) | Pages 1 to 3* |
 | 12 | Code that writes OTP | Only in a separate burn image (#87) | In the release image, in a boot of its own*, once tried on a board |
 
-\* Agreed 2026-12-26, not in everyday firmware yet: [keys-on-the-board.md](keys-on-the-board.md). The sections below give the
+\* Agreed 2026-12-26 (decision 5: 2026-12-27, not written yet), not in everyday firmware yet: [keys-on-the-board.md](keys-on-the-board.md). The sections below give the
 earlier answer first, then the agreed change.
 
-**Not yet decided: the production board's chip revision.** An A4 is preferred, since it
-removes the four published A2 glitch attacks (E16, E20, E21, E24;
-[design.md](design.md#what-a-secured-board-protects-against)), but A4s are hard to get, so the
-production board may be an A2. Parts of decisions 2, 3 and 11 weigh A2 errata (E20, E21), so
-revisit them if it turns out to be an A4. The runbook records the revision from `version`
-before anything is written.
+**The production board's chip: A4 only** (2026-12-27). It removes the four published A2 glitch attacks (E16, E20, E21, E24;
+[design.md](design.md#what-a-secured-board-protects-against)), and A4 boards can be had. Where the decisions below weigh A2
+errata, that is for dev-1 and other A2 boards. The runbook checks the revision with `version` before anything is written.
 
 ## The decisions
 
@@ -92,11 +89,19 @@ runbook](production-runbook.md#make-the-signing-keys).
 add keys, each approved by a key the board already trusts
 ([keys-on-the-board.md](keys-on-the-board.md) §6). That needs page 2 locked (decision 11).
 
-### 5. Glitch detector (OTP bit deferred)
+### 5. Glitch detector
+
+**Agreed 2026-12-27, not written yet:** on a production board `secure` arms the detector in OTP
+([#1814](https://github.com/j3m7/sos/issues/1814)). Only that covers the boot ROM, which checks the firmware's signature
+before SOS can arm anything. The firmware can still set another sensitivity or turn the detector off once it runs
+([design.md](design.md#the-glitch-detector)), so what has to be shown is that it raises no false alarm before that. A test
+of a few hundred power cycles, on USB and on battery, from sensitivity 0 upwards, on a board that may be lost, replaces
+the week-long test below. SOS then sets the detector's `LOCK` register after its own setting. What follows is the
+earlier answer, kept for its evidence.
 
 **Decided:** the firmware arms the detector at every boot, at sensitivity 3, on every board
 (#78). **Deferred:** arming it in OTP, and at which sensitivity. Once armed in OTP it can't be
-turned off, and a detector too sensitive for the board would reset a healthy board for ever
+turned off (not so: see above), and a detector too sensitive for the board would reset a healthy board for ever
 (see [design.md](design.md#the-glitch-detector)).
 
 **Evidence so far.** One soak on dev-1 (2026-11-25, #78): armed by software at sensitivity 3
@@ -141,10 +146,6 @@ not hours. One board, at room temperature, on one supply, justifies at most "the
 setting that stayed clean, minus one". Arm it at that setting; if even the
 lowest setting resets a healthy board, leave it off. Given how the OTP field can change, the
 starting value matters more than "we can raise it later" suggests.
-
-**What this decision needs:** after the week-long test, whether to arm the detector in OTP and
-at which sensitivity. Nothing is burned on a production board until it is settled; if it
-settles on "not in OTP", production step 4.5 is skipped.
 
 ### 6. Rehearsal burn
 
@@ -214,7 +215,7 @@ defeats by glitching. What has to be weighed: page 1 holds `CRIT1` and the boot 
 three decisions count on a later `picotool` write to them:
 
 - decision 2: disabling the USB bootloader later (`BOOT_FLAGS0.DISABLE_BOOTSEL_*`);
-- decision 5: the glitch detector bit, after the week-long test (`CRIT1`);
+- decision 5: the glitch detector bit (`CRIT1`), since agreed as a step of `secure`;
 - decision 8: rollback protection later (`BOOT_FLAGS0.ROLLBACK_REQUIRED`).
 
 So either page 1 is locked only once those three are settled, and stays exposed to a cable
@@ -261,8 +262,8 @@ the old "To confirm" list, as cited on #100; #64's own "Open questions" are a di
   detection working. They use watchdog scratch registers 0 to 3 and the watchdog's reason
   register; the datasheet says the flag makes the boot ROM ignore the scratch registers at
   boot.
-- **5.** Glitch detector: the week-long test's results, and that the detector's `LOCK` register
-  stops software from disarming it (the firmware doesn't set it today).
+- **5.** Glitch detector: the power-cycle test's results, and that the detector's `LOCK` register
+  stops software from disarming it (the firmware doesn't set it today). Both are in #1814.
 - **6.** Whether anything in SOS relies on rebooting into BOOTSEL by command, beyond flashing.
 
 **Closed:**

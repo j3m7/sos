@@ -467,7 +467,7 @@ whether they ever reset a healthy board (`docs/security/decisions.md`, decision 
 
 ## Chip temperature and supply voltage (`sensors.c`, `sensors_board.c`)
 
-The board's own readings, for the week-long glitch detector test (issue #92), `temp` and
+The board's own readings, for watching the glitch detector (issue #92), `temp` and
 `power`: the chip's temperature from the RP2350's sensor (datasheet section 12.4.6), the supply
 voltage VSYS through the Pico 2 W's divider on ADC 3, and whether USB power is present, from
 the Wi-Fi chip's VBUS sense pin. Nothing else uses the ADC; each reading selects its own input.
