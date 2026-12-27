@@ -18,4 +18,7 @@ void route_poll(void);
 // None from now on: `config reset` made the board nobody's.
 void route_forget(void);
 
+// The tunnel's settings changed: say which routes into it they no longer allow.
+void route_tunnel_note(shell_t *sh);
+
 #endif

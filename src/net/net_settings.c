@@ -9,6 +9,7 @@
 
 #include <string.h>
 
+#include "net/prefix.h"
 #include "net/wg_conf.h"
 
 _Static_assert(IDENTITY_WG_KEY == WG_CONF_KEY && WG_CONF_HOST_MAX == CONFIG_NTP_SERVER_MAX,
@@ -21,6 +22,26 @@ static uint32_t address(const uint8_t *p) {
 // An address and a prefix length with nothing past the prefix.
 static bool subnet(const uint8_t *at, unsigned prefix) {
     return prefix <= 32 && (prefix == 32 || !(address(at) & (UINT32_MAX >> prefix)));
+}
+
+bool net_policy_chosen(const settings_network_t *net, unsigned interface) {
+    for (unsigned i = 0; i < net->policies; i++)
+        if (net->policy[i][0] == interface)
+            return true;
+    return false;
+}
+
+static bool inside(uint32_t to, unsigned prefix, uint32_t net, unsigned of) {
+    return prefix >= of && prefix_has(net, of, to);
+}
+
+bool net_wg_allows(const settings_network_t *net, uint32_t to, unsigned prefix) {
+    if (net->wg_prefix && inside(to, prefix, address(net->wg_addr), net->wg_prefix))
+        return true;
+    for (unsigned i = 0; i < net->wg_allowed_count; i++)
+        if (inside(to, prefix, address(net->wg_allowed[i]), net->wg_allowed[i][4]))
+            return true;
+    return false;
 }
 
 // A rule with something in a place that has none today is newer firmware's: its two spare bytes, the

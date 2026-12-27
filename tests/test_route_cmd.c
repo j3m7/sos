@@ -16,6 +16,7 @@
 #include "core/loopwake.h"
 #include "core/settings.h"
 #include "net/fw_in.h"
+#include "net/dns_servers.h"
 #include "net/net_trial.h"
 #include "net/route_cmd.h"
 #include "net/route_out.h"
@@ -128,6 +129,8 @@ static shell_t far = {.io = &ssh_io, .uid = 0, .user = "root"};         // from 
 static shell_t tunnel = {.io = &ssh_io, .uid = 0, .user = "root"};
 static shell_t script = {.io = &ssh_io, .uid = 0, .user = "root"};
 static shell_t alice = {.io = &ssh_io, .uid = 1000, .user = "alice"};
+static int dns_used;
+void dns_servers_use(void) { dns_used++; }
 static uint64_t later_since, tunnel_since = 50 * S;
 bool sshd_client(const shell_t *sh, uint32_t *from, uint32_t *to, uint64_t *since_us) {
     if (sh == &script || sh == &console)
@@ -231,8 +234,6 @@ TEST(typed) {
     FAILS(&root, "route add", "usage: route add");
     FAILS(&root, "route add 10.0.0.0/8", "then comes");
     FAILS(&root, "route add 10.0.0.0/99 wifi", "starts with where to");
-    FAILS(&root, "route add 10.0.0.0/8 wg", "routes into the tunnel aren't there yet");
-    FAILS(&root, "route add default wg", "routes into the tunnel aren't there yet");
     FAILS(&root, "route del 172.16.0.0/12", "no static route to there");
     FAILS(&root, "route del nonsense", "starts with where to");
     FAILS(&root, "route del", "usage");
@@ -252,6 +253,62 @@ TEST(typed) {
     SAYS(&root, "route del default", "deleted: default");
     SAYS(&root, "route reset", "no static routes");
     CHECK(!used.routes && !flash.routes);
+}
+
+TEST(into_the_tunnel) {
+    reset();
+    memset(&flash, 0, sizeof(flash));
+    FAILS(&root, "route add default wg", "isn't set up");
+    memcpy(flash.wg_addr, "\x0a\x63\x00\x01", 4);
+    flash.wg_prefix = 24;
+    SAYS(&root, "route add 10.99.0.0/25 wg", "added: 10.99.0.0/25 wg");
+    CHECK(strstr(out, "what it covers is lost: the tunnel is off"));
+    FAILS(&root, "route add 172.16.0.0/12 wg", "no such network behind it");
+    flash.wg_allowed_count = 1;
+    memcpy(flash.wg_allowed[0], "\xac\x10\x00\x00\x0c", 5);
+    FAILS(&root, "route add 172.16.0.0/12 wg", "'fw policy wg closed'");
+    flash.policies = 1;
+    flash.policy[0][0] = FW_WG;
+    SAYS(&root, "route add 172.16.0.0/12 wg", "added");
+    FAILS(&root, "route add default wg", "no such network behind it");
+    memset(flash.wg_allowed[0], 0, 5);
+    FAILS(&root, "route add default wg", "no DNS servers");
+    FAILS(&root, "route add 128.0.0.0/1 wg 1", "a route is");
+    SAYS(&root, "route add 0.0.0.0/1 wg", "added");                     // half of it isn't the default
+    FAILS(&root, "route add 128.0.0.0/1 wg", "no DNS servers");
+    SAYS(&root, "route add 0.0.0.0/1 wifi", "replaced");
+    SAYS(&root, "route add 128.0.0.0/1 wifi", "added");
+    SAYS(&root, "route add default wg", "added");                       // under the two halves
+    FAILS(&root, "route del 0.0.0.0/1", "no DNS servers");
+    FAILS(&root, "route add 0.0.0.0/1 unreachable", "no DNS servers");
+    SAYS(&root, "route del default", "deleted");
+    SAYS(&root, "route del 128.0.0.0/1", "deleted");
+    SAYS(&root, "route add 0.0.0.0/1 wg", "replaced");
+    flash.wg_dns_count = 1;
+    tunnel_on();
+    SAYS(&root, "route add 128.0.0.0/1 wg", "added");
+    SAYS(&root, "route add default wg", "added: default wg\n");
+    SAYS(&far, "route del 128.0.0.0/1", "deleted");                     // a LAN's session goes on
+    SAYS(&alice, "route get 1.1.1.1", "by wg, directly, for the route: 0.0.0.0/1 wg (static)");
+    // The session's own address is a DNS server's in the tunnel: it couldn't come in any more.
+    SAYS(&root, "route del default", "deleted");
+    memcpy(flash.wg_dns[0], "\x0a\x00\x00\x09", 4);
+    SAYS(&root, "route add default wg", "In use for 60 s");
+    now += 61 * S;
+    route_poll();
+    memcpy(flash.wg_dns[0], "\x0a\x40\x00\x01", 4);
+    SAYS(&root, "route add default wg", "added");
+    used.pinned[0] = IP(10, 64, 0, 1);
+    SAYS(&alice, "route", "10.64.0.1           wg                       wg         the tunnel's DNS server");
+    used.pinned[0] = 0;
+    out[0] = '\0';
+    route_tunnel_note(&root);
+    CHECK(!*out);
+    flash.wg_allowed_count = 0;
+    route_tunnel_note(&root);
+    CHECK(strstr(out, "The route default wg no longer works: the tunnel's peer has no such network"));
+    CHECK(!strstr(out, "10.99.0.0/25"));
+    memset(&flash, 0, sizeof(flash));
 }
 
 TEST(rights) {
@@ -317,33 +374,30 @@ TEST(cut_off) {
     CHECK_EQ(used.routes, 1);
 }
 
-// Without the time servers a restarted board makes no tunnel, and no trial would show it.
+// The time servers and the tunnel's peer don't follow the routes, so a session through the tunnel
+// may change the default one too.
 TEST(default_from_the_tunnel) {
-    static const char *const lines[] = {"route add default unreachable", "route add default 10.0.0.2",
-                                        "route add 128.0.0.0/1 unreachable", "route add default wifi"};
     reset();
     tunnel_on();
-    for (unsigned i = 0; i < 4; i++)
-        FAILS(&tunnel, lines[i], "not from a session through the tunnel");
-    SAYS(&root, "route add default 10.0.0.254", "added");
-    FAILS(&tunnel, "route del default", "not from a session through the tunnel");
-    FAILS(&tunnel, "route reset", "not from a session through the tunnel");
-    FAILS(&tunnel, "route add default unreachable", "not from a session through the tunnel");
-    SAYS(&tunnel, "route add default 10.0.0.254", "replaced");          // no change
-    SAYS(&tunnel, "route add 6.0.0.0/8 unreachable", "added");
-    SAYS(&tunnel, "route del 6.0.0.0/8", "deleted");
-    // Nor kept, when somebody else has it on trial. Another route can be.
-    SAYS(&far, "route add default 10.0.0.2", "In use for 60 s");
-    tunnel_since = now + 1;
-    now += S;
-    FAILS(&tunnel, "route keep", "not from a session through the tunnel");
-    CHECK_EQ(net_trial(), NET_TRIAL_ROUTE);
-    now += 60 * S;
-    SAYS(&far, "route add 9.0.0.0/8 10.0.0.2", "In use for 60 s");
+    int before = dns_used;
+    SAYS(&tunnel, "route add default unreachable", "added");
+    CHECK(dns_used > before);                               // lwIP's DNS servers follow
+    SAYS(&tunnel, "route del default", "deleted");
+    // Another gateway to its peer is still tried first.
+    SAYS(&tunnel, "route add default 10.0.0.2", "In use for 60 s");
     tunnel_since = now + 1;
     now += S;
     SAYS(&tunnel, "route keep", "kept");
     tunnel_since = 50 * S;
+    // With a way of its own to the peer, no new session would show that the router is wrong.
+    reset();
+    tunnel_on();
+    SAYS(&root, "route add 5.6.7.8 10.0.0.3", "added");
+    FAILS(&tunnel, "route add default 10.0.0.2", "can't show that it works");
+    FAILS(&tunnel, "route add 128.0.0.0/1 10.0.0.2", "can't show that it works");
+    SAYS(&tunnel, "route add default unreachable", "added");
+    SAYS(&tunnel, "route add 6.0.0.0/8 10.0.0.2", "added");
+    SAYS(&root, "route add default 10.0.0.2", "replaced");
 }
 
 TEST(on_trial) {
@@ -450,5 +504,5 @@ TEST(public_wifi) {
     SAYS(&alice, "route", "not a private subnet: static routes come first");
 }
 
-TEST_MAIN(restart(); RUN(status); RUN(which_way); RUN(typed); RUN(rights); RUN(cut_off); RUN(default_from_the_tunnel); RUN(on_trial);
+TEST_MAIN(restart(); RUN(status); RUN(which_way); RUN(typed); RUN(into_the_tunnel); RUN(rights); RUN(cut_off); RUN(default_from_the_tunnel); RUN(on_trial);
           RUN(restarts); RUN(unread); RUN(public_wifi);)

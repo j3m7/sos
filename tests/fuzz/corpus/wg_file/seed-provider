@@ -1,0 +1,12 @@
+[Interface]
+PrivateKey = AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=
+Address = 10.2.0.2/32, fd00::2/128
+DNS = 10.2.0.1
+
+[Peer]
+# a server
+PublicKey = AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=
+PresharedKey = AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=
+AllowedIPs = 0.0.0.0/0, ::/0
+Endpoint = 203.0.113.7:51820
+PersistentKeepalive = off

@@ -83,10 +83,19 @@ err_t net_resolve(const char *name, ip_addr_t *addr, dns_found_callback found, v
     addr->addr = 0x0100007f;
     return ERR_OK;
 }
+static int over_wifi;                       // lookups that went over Wi-Fi
+err_t net_resolve_wifi(const char *name, ip_addr_t *addr, dns_found_callback found, void *arg) {
+    over_wifi++;
+    return net_resolve(name, addr, found, arg);
+}
 const char *net_resolve_refused(void) { return ""; }
 bool wg_covers(const ip_addr_t *a) { (void)a; return false; }
 static bool no_route;
 bool route_out_reaches(const ip_addr_t *a) { (void)a; CHECK(lock > 0); return !no_route; }
+static struct netif *wifi = (struct netif *)&wifi;
+static const struct netif *tied;
+struct netif *route_out_wifi(void) { CHECK(lock > 0); return wifi; }
+void tcp_bind_netif(struct tcp_pcb *pcb, const struct netif *n) { (void)pcb; CHECK(lock > 0); tied = n; }
 size_t certstore_setup_cost(void) { return 0; }
 
 // --- one TCP connection --------------------------------------------------------------------------
@@ -455,6 +464,34 @@ TEST(no_route_is_told_at_once) {
     no_route = false;
 }
 
+// NTS-KE's: the lookup and the connection are Wi-Fi's, also where nothing else has a route.
+TEST(over_wifi_whatever_the_routes) {
+    tls_opts_t o = {.over_wifi = true, .tls13_only = true};
+    memset(&tcp, 0, sizeof(tcp));
+    no_route = true;
+    over_wifi = 0;
+    tied = NULL;
+    tls_conn_t *c = tls_open_ex(YIELD_HOST, 4460, &o, 20000, TLS_SYSTEM);
+    tls_poll(c);
+    CHECK_EQ(over_wifi, 1);
+    CHECK(tcp.used && tied == wifi);
+    close_it(c);
+    struct netif *was = wifi;
+    wifi = NULL;
+    c = tls_open_ex(YIELD_HOST, 4460, &o, 20000, TLS_SYSTEM);
+    CHECK_EQ(tls_poll(c), TLS_FAILED);
+    CHECK(!strcmp(tls_error(c), "no route to host"));
+    close_it(c);
+    wifi = was;
+    no_route = false;
+    tied = NULL;
+    c = tls_open_ex(YIELD_HOST, 465, NULL, 20000, TLS_USER);
+    CHECK_EQ(over_wifi, 2);
+    tls_poll(c);
+    CHECK(!tied);
+    close_it(c);
+}
+
 TEST(an_ip_address_is_refused) {
     tls_opts_t o = {.clear_first = true};
     tls_conn_t *c = tls_open_ex("192.0.2.1", 587, &o, 20000, TLS_USER);
@@ -477,5 +514,6 @@ TEST_MAIN(
     RUN(the_clear_part_ends_in_time);
     RUN(a_server_that_leaves_in_the_clear);
     RUN(no_route_is_told_at_once);
+    RUN(over_wifi_whatever_the_routes);
     RUN(an_ip_address_is_refused);
 )

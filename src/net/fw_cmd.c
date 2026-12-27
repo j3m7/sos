@@ -272,6 +272,7 @@ static void policy(shell_t *sh, const char *interface, const char *word) {
     }
     char what[32];
     s.open[i] = open;
+    s.chosen[i] = true;
     snprintf(what, sizeof(what), "%s is %s", interface, word);
     change(sh, &s, what, save);
 }
@@ -293,8 +294,15 @@ static void keep(shell_t *sh) {
 static void reset(shell_t *sh) {
     bool damaged = settings_record(SETREC_NETWORK, NULL) == SETREC_DAMAGED;
     fw_set_t s = fw_live_defaults();
-    if (!change(sh, &s, "back to the defaults: no rules, all open", damaged ? replace : save) ||
-        !damaged)
+    const char *what = "back to the defaults: no rules, all open";
+    // Strangers may be behind the tunnel: what root chose for it stays (firewall.md §3.3).
+    if (!damaged && !settings_unread(SETREC_NETWORK) && settings_network()->wg_allowed_count) {
+        s.open[FW_WG] = fw_live()->open[FW_WG];
+        s.chosen[FW_WG] = true;
+        what = s.open[FW_WG] ? "no rules, all open"
+                             : "no rules, wifi is open; wg stays closed, as it leads to other networks";
+    }
+    if (!change(sh, &s, what, damaged ? replace : save) || !damaged)
         return;
     shell_log_change(sh, "fw: damaged network settings replaced");
     shell_eprintf(sh, "fw: the saved network settings were damaged and start anew, the tunnel's "

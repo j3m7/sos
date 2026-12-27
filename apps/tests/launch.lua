@@ -10,7 +10,7 @@ end
 local card = os.tmpname()
 os.remove(card)
 local HOME = "/home/alice"
-assert(os.execute(("mkdir -p '%s%s/apps' && mkdir '%s%s/bin' && cp */bin/* '%s%s/bin/' && cp -r files geom tui foil vlm airfoils mailfilter web '%s%s/apps/'")
+assert(os.execute(("mkdir -p '%s%s/apps' && mkdir '%s%s/bin' && cp */bin/* '%s%s/bin/' && cp -r files geom tui foil vlm airfoils mailfilter vpnconf web '%s%s/apps/'")
   :format(card, HOME, card, HOME, card, HOME, card, HOME)))
 
 local function map(path)                         -- SOS's path_resolve, onto the temporary card
@@ -195,7 +195,7 @@ o, g = run("foil", { "e387" }, { "alfa 2", "quit" })
 has("foil with a database name", o, g, "CL")
 -- An SOS from before io, os and lfs: every launcher says so.
 old_image = true
-for _, name in ipairs({ "airfoil-import", "airfoil-list", "foil", "foil-polars", "geom", "mailfilter", "vlm", "web" }) do
+for _, name in ipairs({ "airfoil-import", "airfoil-list", "foil", "foil-polars", "geom", "mailfilter", "vlm", "vpnconf", "web" }) do
   o, g = run(name, {})
   ok(not g and o:find("ERROR " .. name .. " needs a newer SOS (one with lfs): update the image", 1, true), name .. " on an older SOS: " .. o)
 end
@@ -208,6 +208,8 @@ o, g = run("vlm", { "s.avl" }, { "x", "quit" })
 has("vlm", o, g, "CL")
 o, g = run("mailfilter", {})
 has("mailfilter", o, g, "usage: mailfilter")
+o, g = run("vpnconf", {})
+ok(not g and o:find("usage: vpnconf", 1, true), "vpnconf without words: " .. o)
 o, g = run("web", { "-d" })
 has("web's usage", o, g, "usage: web")
 put("wb")("note.html", "<h1>A note</h1><p>with a <a href=x>link</a>")

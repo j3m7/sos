@@ -1,0 +1,25 @@
+# SOS patch to lwIP's src/core/ipv4/dhcp.c, a change of SOS's own: the DNS servers of a lease are
+# handed to SOS (sos_dhcp_dns(), src/net/dns_servers.c) in place of being written into the resolver's
+# list, at the first reply and at every renewal. The list is that of the interface with the default
+# route, which may be a tunnel's (docs/design/routing.md §6): a renewal must not put the LAN's
+# servers back. Applied at configure time by cmake/lwip_patch.cmake, which refuses to build if dhcp.c
+# is not the exact file this was made against. The test is in tests/test_dhcp_again.c.
+#
+--- src/core/ipv4/dhcp.c
++++ src/core/ipv4/dhcp.c
+@@ -737,11 +737,12 @@
+ 
+ #if LWIP_DHCP_PROVIDE_DNS_SERVERS
+   /* DNS servers */
++  /* Changed by SOS: they go to the one owner of the list, which may be using others. */
++  ip4_addr_t dns_addrs[LWIP_DHCP_PROVIDE_DNS_SERVERS];
+   for (n = 0; (n < LWIP_DHCP_PROVIDE_DNS_SERVERS) && dhcp_option_given(dhcp, DHCP_OPTION_IDX_DNS_SERVER + n); n++) {
+-    ip_addr_t dns_addr;
+-    ip_addr_set_ip4_u32_val(dns_addr, lwip_htonl(dhcp_get_option_value(dhcp, DHCP_OPTION_IDX_DNS_SERVER + n)));
+-    dns_setserver(n, &dns_addr);
++    ip4_addr_set_u32(&dns_addrs[n], lwip_htonl(dhcp_get_option_value(dhcp, DHCP_OPTION_IDX_DNS_SERVER + n)));
+   }
++  sos_dhcp_dns(dns_addrs, n);
+ #endif /* LWIP_DHCP_PROVIDE_DNS_SERVERS */
+ }
+ 

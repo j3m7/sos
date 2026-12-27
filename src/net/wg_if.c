@@ -30,6 +30,8 @@ typedef struct {
 typedef struct {
     wg_t wg;
     wg_if_hooks_t hooks;
+    uint8_t allowed_count;                  // wg_if_config_t's
+    struct { ip4_addr_t net, mask; } allowed[NET_ALLOWED];
     struct udp_pcb *pcb;
     slot_t *rx_slots[WG_IF_RX], *tx_slots[WG_IF_TX];
     queue_t rx, tx;
@@ -162,13 +164,13 @@ static void place(void) {
 }
 
 const char *wg_if_claim(const ip4_addr_t *addr, uint8_t prefix, struct netif *wifi) {
-    if (prefix < 8 || prefix > 30)
-        return "the tunnel's prefix length is 8 to 30";
+    if (prefix < 8 || prefix == 31 || prefix > 32)
+        return "the tunnel's prefix length is 8 to 30, or 32";
     ip4_addr_t mask;
     ip4_addr_set_u32(&mask, lwip_htonl(0xffffffffu << (32 - prefix)));
     uint32_t host = ip4_addr_get_u32(addr) & ~ip4_addr_get_u32(&mask);
-    if (ip4_addr_isany(addr) || ip4_addr_ismulticast(addr) || !host ||
-        host == (uint32_t)~ip4_addr_get_u32(&mask))
+    if (ip4_addr_isany(addr) || ip4_addr_ismulticast(addr) ||
+        (prefix < 32 && (!host || host == (uint32_t)~ip4_addr_get_u32(&mask))))
         return "the tunnel's address isn't one a host can have";
     if (net.claimed && !(ip4_addr_eq(&net.addr, addr) && ip4_addr_eq(&net.mask, &mask))) {
         net.claimed = false;                // another address: a new interface
@@ -226,6 +228,11 @@ const char *wg_if_up(const wg_if_config_t *c, const wg_if_hooks_t *hooks, struct
     if (!w)
         return "not enough free memory";
     w->hooks = *hooks;
+    w->allowed_count = c->allowed_count;
+    for (unsigned i = 0; i < c->allowed_count; i++) {
+        w->allowed[i].net = c->allowed[i].net;
+        w->allowed[i].mask = c->allowed[i].mask;
+    }
     w->rx = (queue_t){.slots = w->rx_slots, .size = WG_IF_RX};
     w->tx = (queue_t){.slots = w->tx_slots, .size = WG_IF_TX};
     if (!alloc_slots(w->rx_slots, WG_IF_RX) || !alloc_slots(w->tx_slots, WG_IF_TX)) {
@@ -316,9 +323,18 @@ static void send_message(tunnel_t *w, void *msg, size_t len) {
     cyw43_arch_lwip_end();
 }
 
-// Is this an IPv4 packet the peer may send us: from the tunnel's subnet, to our address in it?
-// Returns its length, without the padding, or 0.
-static size_t packet_for_us(const uint8_t *p, size_t len) {
+static bool may_send(const tunnel_t *w, const ip4_addr_t *from) {
+    if (ip4_addr_net_eq(from, &net.addr, &net.mask))
+        return true;
+    for (unsigned i = 0; i < w->allowed_count; i++)
+        if (ip4_addr_net_eq(from, &w->allowed[i].net, &w->allowed[i].mask))
+            return true;
+    return false;
+}
+
+// Is this an IPv4 packet the peer may send us: from the tunnel's subnet or a network behind it, to
+// our address? Returns its length, without the padding, or 0.
+static size_t packet_for_us(const tunnel_t *w, const uint8_t *p, size_t len) {
     if (len < IP_HLEN || p[0] >> 4 != 4)
         return 0;
     size_t total = (size_t)p[2] << 8 | p[3];
@@ -327,14 +343,13 @@ static size_t packet_for_us(const uint8_t *p, size_t len) {
     memcpy(&from, p + 12, 4);
     memcpy(&to, p + 16, 4);
     if (header < IP_HLEN || total < header || total > len ||
-        !ip4_addr_eq(&to, &net.addr) || ip4_addr_eq(&from, &to) ||
-        !ip4_addr_net_eq(&from, &to, &net.mask))
+        !ip4_addr_eq(&to, &net.addr) || ip4_addr_eq(&from, &to) || !may_send(w, &from))
         return 0;
     return total;
 }
 
 static void take_packet(tunnel_t *w, const uint8_t *data, size_t len) {
-    size_t total = net.placed ? packet_for_us(data, len) : 0;
+    size_t total = net.placed ? packet_for_us(w, data, len) : 0;
     if (!total) {
         count(&w->stats.rx_bad);
         return;

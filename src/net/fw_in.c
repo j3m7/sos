@@ -47,8 +47,7 @@ static bool source_ok(const ip4_addr_t *from, const struct netif *inp) {
     if (ip4_addr_isbroadcast(from, inp) || ip4_addr_ismulticast(from) ||    // 0.0.0.0 too
         ip4_addr_isloopback(from) || ip4_addr_eq(from, netif_ip4_addr(inp)))
         return false;
-    // Nor from another interface's network, or one a route sends elsewhere: the answer would go there.
-    return route_out_source_ok(route_out_number(inp), lwip_ntohl(from->addr));
+    return true;
 }
 
 // Has it a DHCP client that is running? One that was stopped for a fixed address stays there.
@@ -99,6 +98,26 @@ static fw_socket_t udp_socket(const fw_packet_t *p, const struct netif *inp, boo
              (u->remote_port == p->from_port && any_or(&u->remote_ip, p->from))))
             return FW_ANSWERS;
     return FW_NO_SOCKET;
+}
+
+// Does it answer a socket that is tied to this interface, and to the one host it comes from? Such a
+// socket doesn't follow the routes (routing.md §5), so what they say about the sender doesn't count.
+static bool answers_tied(const fw_packet_t *p, const struct netif *inp) {
+    const uint8_t here = netif_get_index(inp);
+    if (p->protocol == FW_UDP) {
+        for (const struct udp_pcb *u = udp_pcbs; u; u = u->next)
+            if (u->netif_idx == here && u->local_port == p->to_port &&
+                (u->flags & UDP_FLAGS_CONNECTED) && u->remote_port == p->from_port &&
+                is(&u->remote_ip, p->from))
+                return true;
+    } else if (p->protocol == FW_TCP) {
+        for (int turn = 0; turn < 2; turn++)
+            for (const struct tcp_pcb *c = turn ? tcp_tw_pcbs : tcp_active_pcbs; c; c = c->next)
+                if (c->netif_idx == here && c->remote_port == p->from_port &&
+                    c->local_port == p->to_port && is(&c->remote_ip, p->from))
+                    return true;
+    }
+    return false;
 }
 
 static fw_socket_t find_socket(const fw_packet_t *p, const struct netif *inp, bool for_us) {
@@ -223,7 +242,8 @@ bool fw_in(struct pbuf *p, struct netif *inp) {
     // nobody on Wi-Fi is to reach the tunnel's, and the other way round.
     ip4_addr_t from = {lwip_htonl(pkt.from)}, to = {lwip_htonl(pkt.to)};
     bool for_us = !ip4_addr_isany_val(to) && ip4_addr_eq(&to, netif_ip4_addr(inp));
-    if (!source_ok(&from, inp) ||
+    // Nor from another interface's network, or one a route sends elsewhere: the answer would go there.
+    if (!source_ok(&from, inp) || !(route_out_source_ok(i, pkt.from) || answers_tied(&pkt, inp)) ||
         (!for_us && !ip4_addr_isbroadcast(&to, inp) && !ip4_addr_ismulticast(&to))) {
         stats[i].dropped++;
         return drop(p);

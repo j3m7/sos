@@ -9,6 +9,7 @@ has all that is its own: the program, `bin/` with the launchers that start it by
 | [`web/`](web/README.md) | a text browser |
 | [`geom/`](geom/DESIGN.md), [`foil/`](foil/DESIGN.md), [`vlm/`](vlm/DESIGN.md), [`airfoils/`](airfoils/DESIGN.md) | an aircraft's geometry, 2D airfoil analysis, vortex-lattice analysis, the airfoils they share |
 | [`mailfilter/`](mailfilter/README.md) | mail into folders, by rules |
+| [`vpnconf/`](vpnconf/README.md) | a WireGuard file from what a VPN provider gives |
 | `tetris/`, `cc/` | Tetris; the C compiler's command. In C, built with [`sdk/`](../sdk/README.md), for a Pico Plus 2 W |
 | [`tui/`](tui/README.md), `files/` | modules the others use: full-screen widgets, files |
 
@@ -31,7 +32,7 @@ scp out/files-1.0.0.tgz out/tui-1.0.0.tgz out/web-1.0.0.tgz <user>@<host>:
 pkg install --unsigned files-1.0.0.tgz tui-1.0.0.tgz web-1.0.0.tgz     # on the board: each unsigned one named
 ```
 
-Their programs are `geom`, `foil`, `foil-polars`, `vlm`, `airfoil-list`, `airfoil-import`, `airfoil-seed`, `mailfilter`,
+Their programs are `geom`, `foil`, `foil-polars`, `vlm`, `airfoil-list`, `airfoil-import`, `airfoil-seed`, `mailfilter`, `vpnconf`,
 `web`, `tetris` and `cc`. The airfoil database is the user's `~/airfoils`. **Installed before by `install.sh`?** The files
 in `~/apps` and `~/bin` are no package's: the first `pkg install` needs `-f` to replace them.
 

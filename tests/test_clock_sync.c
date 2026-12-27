@@ -24,6 +24,7 @@
 #include "lwip/dns.h"
 #include "lwip/udp.h"
 #include "net/resolve.h"
+#include "net/route_out.h"
 #include "pico/aon_timer.h"
 #include "pico/time.h"
 #include "time/nts.h"
@@ -193,7 +194,7 @@ void shell_printf(shell_t *sh, const char *fmt, ...) {
 
 // --- nts.c's other needs (as tests/test_nts_sync.c) ----------------------------------------------
 
-err_t net_resolve(const char *name, ip_addr_t *addr, dns_found_callback found, void *arg) {
+err_t net_resolve_wifi(const char *name, ip_addr_t *addr, dns_found_callback found, void *arg) {
     return dns_gethostbyname(name, addr, found, arg);
 }
 const char *net_resolve_refused(void) { return "DNS lookup refused"; }
@@ -499,9 +500,21 @@ static void serve(const uint8_t *req, size_t len) {
     srv_replies++;
 }
 
-err_t udp_sendto(struct udp_pcb *pcb, struct pbuf *p, const ip_addr_t *dst_ip, u16_t dst_port) {
-    if (pcb != open_pcb || !ip_addr_cmp(dst_ip, &server_addr) || dst_port != NTS_NTP_PORT)
-        return ERR_VAL;
+// The query's socket is tied to Wi-Fi, whatever the routes.
+static struct netif *wifi = (struct netif *)&wifi;
+static const struct netif *tied;
+struct netif *route_out_wifi(void) { return wifi; }
+static unsigned default_route = FW_WIFI;
+unsigned route_out_default(void) { return default_route; }
+void udp_bind_netif(struct udp_pcb *pcb, const struct netif *n) {
+    CHECK(pcb == open_pcb);
+    tied = n;
+}
+err_t udp_connect(struct udp_pcb *pcb, const ip_addr_t *to, u16_t port) {
+    return pcb == open_pcb && ip_addr_cmp(to, &server_addr) && port == NTS_NTP_PORT ? ERR_OK : ERR_VAL;
+}
+err_t udp_send(struct udp_pcb *pcb, struct pbuf *p) {
+    CHECK(pcb == open_pcb && wifi && tied == wifi);
     serve(p->payload, p->len);
     return ERR_OK;
 }
@@ -791,6 +804,14 @@ TEST(keys_end_with_their_certificate) {
 }
 
 // Root forgets a floor that is wrong; a sync refused because of it works again.
+// lwIP's client can't be tied to Wi-Fi.
+TEST(no_sntp_through_a_tunnel) {
+    default_route = FW_WG;
+    const char *why = timesync_request_sntp();
+    CHECK(why && strstr(why, "default route isn't Wi-Fi's"));
+    default_route = FW_WIFI;
+}
+
 TEST(a_reset_forgets_the_floor) {
     CHECK_EQ(timesync_set_by_hand(TRUE_NOW), TIMESYNC_SET_NO_RTC);
     CHECK(!sync_from(NEW_FROM, NEW_UNTIL, TRUE_NOW));
@@ -819,6 +840,7 @@ TEST_MAIN(
     RUN(the_floor_holds_with_dates_checked);
     RUN(a_good_sync_moves_the_floor);
     RUN(keys_end_with_their_certificate);
+    RUN(no_sntp_through_a_tunnel);
     RUN(a_reset_forgets_the_floor);
     RUN(a_set_clock_outlives_a_warm_restart);
 )

@@ -5,6 +5,8 @@ SYNOPSIS
     wg
     wg key
     wg setup | on | off                         (root)
+    wg import <file>                            (root)
+    wg key own                                  (root)
 
 DESCRIPTION
     An encrypted tunnel to one WireGuard peer, such as your server or router.
@@ -16,9 +18,10 @@ DESCRIPTION
     'wg' alone says whether the tunnel is up, when the last handshake was and
     what went through. 'wg key' prints this board's public key.
 
-    Only the tunnel's own network goes through it. Everything else, the
-    internet too, goes over Wi-Fi as before. While the tunnel is on but not
-    up, what is for its network is lost, not sent over Wi-Fi.
+    Only the tunnel's own network goes through it, and what you send there with
+    'route'. Everything else, the internet too, goes over Wi-Fi as before.
+    While the tunnel is on but not up, what is for it is lost, not sent over
+    Wi-Fi.
 
 SETTING IT UP
     You need the peer's public key and its address, and a free address in the
@@ -44,6 +47,50 @@ SETTING IT UP
 
     'wg off' stops it, now and at the next boot. The settings stay.
 
+FROM A FILE
+    'wg import' sets the tunnel up from a WireGuard file on the card, as VPN
+    providers give and 'wg-quick' reads:
+
+        fw policy wg closed                     nobody comes in that way
+        wg import provider.conf
+        wg on
+        route add default wg                    everything goes there
+        rm provider.conf                        it has the private key
+
+    The file's private key takes the place of the board's own, which is kept:
+    'wg key own' goes back to it. 'wg setup' changes the rest and leaves the
+    key. The file replaces every setting of the tunnel.
+
+    The board takes one peer, one IPv4 address, 4 networks and 2 DNS servers.
+    It leaves out IPv6, MTU, ports, and commands such as PostUp, and says so.
+    Another provider's form can be made into such a file: the package 'vpnconf'
+    does that for some.
+
+NETWORKS BEHIND THE PEER
+    The peer can lead to other networks: an office, or as a VPN provider's
+    server does, all of the internet. Then hosts you don't know can send to the
+    board too, so say first whether they may come in:
+
+        fw policy wg closed
+
+    'wg setup' asks for the networks behind the peer, up to 4, as its file's
+    AllowedIPs does: '10.0.0.0/8, 172.16.0.0/12', or '0.0.0.0/0' for everything.
+    What comes from other addresses is dropped. If there are any it also asks
+    for DNS servers in the tunnel, up to 2. An address of the board's own
+    without a network around it is given with /32.
+
+    Nothing goes there by itself. 'route' sends it:
+
+        route add 10.0.0.0/8 wg                 only what is for there
+        route add default wg                    everything
+
+    With the second, names are asked of the tunnel's DNS servers. What the
+    board begins from then on goes through the tunnel, but for the tunnel
+    itself, the time servers and the look-up of both. Connections there were
+    before stay on Wi-Fi until they end, and who comes in over Wi-Fi is
+    answered there. If the tunnel stops, the rest is lost until it is back or
+    'route del default'. 'wg off' alone doesn't send it over Wi-Fi.
+
 IF IT STAYS DOWN
     WireGuard answers nothing when something is wrong, so the board can't
     tell what it is. In this order:
@@ -59,7 +106,10 @@ IF IT STAYS DOWN
 
     'stopped: the Wi-Fi network has the tunnel's addresses': the two networks
     overlap, and the Wi-Fi network goes first, so that you can still reach the
-    board there. Use another one for the tunnel.
+    board there. Use another one for the tunnel. If a provider chose it, the
+    tunnel can't run on that Wi-Fi network. What a route sends to 'wg' is lost
+    there, and doesn't go out over Wi-Fi; the tunnel's own addresses are that
+    network's.
 
 AFTER THE PEER RESTARTS
     The board has to call again before the peer can reach it. That takes about
@@ -79,10 +129,6 @@ NOTES
     The peer's name is looked up over Wi-Fi. If the peer stops answering it is
     looked up again every 2 minutes, for an address that changes.
 
-    A DNS or time server with an address in the tunnel's network can't be
-    reached over Wi-Fi while the tunnel is on. Use another network for the
-    tunnel then, or it may never start.
-
     The tunnel takes about 22 KB of memory while it is on, and waits if there
     isn't enough. 'fetch' is slower through it than over Wi-Fi.
 
@@ -91,4 +137,4 @@ NOTES
     peer the new public key.
 
 SEE ALSO
-    net, wifi, timectl, ssh, key, route
+    net, wifi, timectl, ssh, key, route, fw

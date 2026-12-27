@@ -78,6 +78,9 @@ struct netif *sos_ip4_route(const struct ip4_addr *src, const struct ip4_addr *d
 #define LWIP_HOOK_IP4_ROUTE_SRC(src, dest) sos_ip4_route(src, dest)
 const struct ip4_addr *sos_ip4_gateway(const struct netif *n, const struct ip4_addr *dest);
 #define LWIP_HOOK_ETHARP_GET_GW(n, dest) sos_ip4_gateway(n, dest)
+// The DNS servers of a lease (src/net/dns_servers.h). lwIP's DHCP client calls it in place of
+// dns_setserver() (src/net/patches/lwip-dhcp-dns.patch).
+void sos_dhcp_dns(const struct ip4_addr *servers, unsigned n);
 // What the removed lwIP check is traded for (src/net/patches/lwip-init-pool-check.patch, #789):
 // out-of-order segments capped, and one connection's cap within half the pool.
 #if TCP_OOSEQ_MAX_PBUFS == 0 || 2 * TCP_OOSEQ_MAX_PBUFS > PBUF_POOL_SIZE
@@ -199,8 +202,9 @@ void sos_sntp_get_time(unsigned int *sec, unsigned int *us);
         (sec) = s_;                                                                             \
         (us) = u_;                                                                              \
     } while (0)
-// The SNTP client's timer isn't counted in lwIP's default.
-#define MEMP_NUM_SYS_TIMEOUT        (LWIP_NUM_SYS_TIMEOUT_INTERNAL + 1)
+// The SNTP client's timer isn't counted in lwIP's default, nor is the one of the lookups over Wi-Fi
+// (src/net/dns_wifi.c).
+#define MEMP_NUM_SYS_TIMEOUT        (LWIP_NUM_SYS_TIMEOUT_INTERNAL + 2)
 
 // Counters for `wifi stats`: packets per protocol, TCP retransmissions (MIB2), and the pools
 // (a full packet pool drops received frames silently in the driver).
@@ -212,9 +216,12 @@ void sos_sntp_get_time(unsigned int *sec, unsigned int *us);
 
 // Raw PCBs: one per ping run (src/net/ping.c: a shell each and a Lua script).
 #define MEMP_NUM_RAW_PCB            (2 + SOS_SSH_MAX_SHELLS)
-// lwIP's 4 (DHCP, DNS, SNTP, NTS), and the WireGuard tunnel's.
+// lwIP's resolver, one per lookup under way (DNS_TABLE_SIZE), DHCP, SNTP, NTS, a lookup over Wi-Fi
+// (src/net/dns_wifi.c), and the WireGuard tunnel's.
 #if SOS_HAVE_WIREGUARD
-#define MEMP_NUM_UDP_PCB            5
+#define MEMP_NUM_UDP_PCB            (4 + 5)
+#else
+#define MEMP_NUM_UDP_PCB            (4 + 4)
 #endif
 
 #endif /* SOS_LWIPOPTS_H */

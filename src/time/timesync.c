@@ -19,6 +19,7 @@
 #include "core/log.h"
 #include "core/loopwake.h"
 #include "core/settings.h"
+#include "net/route_out.h"
 #include "time/nts.h"
 #include "time/rtc.h"
 #include "time/timeconv.h"
@@ -682,11 +683,23 @@ bool timesync_request_nts(void) {
     return start_nts(WHY_MANUAL);
 }
 
-bool timesync_request_sntp(void) {
-    if (nts_running || sntp_running || !board_radio_ok())  // no lwIP without the chip (#546)
-        return false;
+static bool default_is_wifi(void) {
+    cyw43_arch_lwip_begin();
+    bool yes = route_out_default() == FW_WIFI;
+    cyw43_arch_lwip_end();
+    return yes;
+}
+
+const char *timesync_request_sntp(void) {
+    if (!board_radio_ok())                      // no lwIP without the chip (#546)
+        return "no network: the Wi-Fi chip didn't start at boot";
+    if (nts_running || sntp_running)
+        return "a sync is already running";
+    // lwIP's client, whose socket and lookup can't be tied to Wi-Fi (docs/design/routing.md §5).
+    if (!default_is_wifi())
+        return "it can't be done while the default route isn't Wi-Fi's ('route'); 'timectl sync' can";
     sntp_begin();
-    return true;
+    return NULL;
 }
 
 int64_t timesync_floor(void) {
@@ -910,8 +923,9 @@ void timesync_status(shell_t *sh) {
         }
         shell_printf(sh, "\n");
     }
-    shell_printf(sh, "server: %s (NTS)%s\n", configured_server(),
-                 settings()->ntp_server[0] ? "" : ", build default");
+    shell_printf(sh, "server: %s (NTS)%s%s\n", configured_server(),
+                 settings()->ntp_server[0] ? "" : ", build default",
+                 !board_radio_ok() || default_is_wifi() ? "" : ", asked over Wi-Fi whatever the routes");
 
     uint64_t interval = periodic_interval_us();
     if (!interval) {

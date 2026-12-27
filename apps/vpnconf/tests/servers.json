@@ -1,0 +1,284 @@
+[
+ {
+  "id": 1012465,
+  "created_at": "2026-08-04 09:57:33",
+  "updated_at": "2026-12-27 18:47:22",
+  "name": "A server",
+  "station": "203.0.113.7",
+  "hostname": "offline.example",
+  "load": 24,
+  "status": "offline",
+  "technologies": [
+   {
+    "id": 1,
+    "name": "IKEv2/IPSec",
+    "identifier": "ikev2",
+    "created_at": "2017-03-21 12:00:24",
+    "updated_at": "2017-09-05 14:20:16",
+    "metadata": [],
+    "pivot": {
+     "technology_id": 1,
+     "server_id": 1012465,
+     "status": "online"
+    }
+   },
+   {
+    "id": 3,
+    "name": "OpenVPN UDP",
+    "identifier": "openvpn_udp",
+    "created_at": "2017-05-04 08:03:24",
+    "updated_at": "2017-05-09 19:27:37",
+    "metadata": [],
+    "pivot": {
+     "technology_id": 3,
+     "server_id": 1012465,
+     "status": "online"
+    }
+   },
+   {
+    "id": 5,
+    "name": "OpenVPN TCP",
+    "identifier": "openvpn_tcp",
+    "created_at": "2017-05-09 19:28:14",
+    "updated_at": "2017-05-09 19:28:14",
+    "metadata": [],
+    "pivot": {
+     "technology_id": 5,
+     "server_id": 1012465,
+     "status": "online"
+    }
+   },
+   {
+    "id": 21,
+    "name": "HTTP Proxy (SSL)",
+    "identifier": "proxy_ssl",
+    "created_at": "2017-10-02 12:45:14",
+    "updated_at": "2017-10-02 12:45:14",
+    "metadata": [
+     {
+      "name": "proxy_hostname",
+      "value": "proxy.example"
+     }
+    ],
+    "pivot": {
+     "technology_id": 21,
+     "server_id": 1012465,
+     "status": "online"
+    }
+   },
+   {
+    "id": 23,
+    "name": "HTTP CyberSec Proxy (SSL)",
+    "identifier": "proxy_ssl_cybersec",
+    "created_at": "2017-10-02 12:50:49",
+    "updated_at": "2017-10-02 12:50:49",
+    "metadata": [
+     {
+      "name": "proxy_hostname",
+      "value": "proxy.example"
+     }
+    ],
+    "pivot": {
+     "technology_id": 23,
+     "server_id": 1012465,
+     "status": "online"
+    }
+   },
+   {
+    "id": 35,
+    "name": "Wireguard",
+    "identifier": "wireguard_udp",
+    "created_at": "2019-02-14 14:08:43",
+    "updated_at": "2019-02-14 14:08:43",
+    "metadata": [
+     {
+      "name": "public_key",
+      "value": "ERERERERERERERERERERERERERERERERERERERERERE="
+     }
+    ],
+    "pivot": {
+     "technology_id": 35,
+     "server_id": 1012465,
+     "status": "online"
+    }
+   },
+   {
+    "id": 51,
+    "name": "NordWhisper",
+    "identifier": "nordwhisper",
+    "created_at": "2024-10-07 10:17:17",
+    "updated_at": "2024-10-07 10:17:17",
+    "metadata": [
+     {
+      "name": "port",
+      "value": "443"
+     }
+    ],
+    "pivot": {
+     "technology_id": 51,
+     "server_id": 1012465,
+     "status": "online"
+    }
+   },
+   {
+    "id": 56,
+    "name": "NordWhisper UDP",
+    "identifier": "nordwhisper_udp",
+    "created_at": "2026-03-20 14:24:49",
+    "updated_at": "2026-03-20 14:24:49",
+    "metadata": [
+     {
+      "name": "port",
+      "value": "443"
+     }
+    ],
+    "pivot": {
+     "technology_id": 56,
+     "server_id": 1012465,
+     "status": "online"
+    }
+   }
+  ]
+ },
+ {
+  "id": 1012465,
+  "created_at": "2026-08-04 09:57:33",
+  "updated_at": "2026-12-27 18:47:22",
+  "name": "A server",
+  "station": "203.0.113.7",
+  "hostname": "us1.example",
+  "load": 24,
+  "status": "online",
+  "technologies": [
+   {
+    "id": 1,
+    "name": "IKEv2/IPSec",
+    "identifier": "ikev2",
+    "created_at": "2017-03-21 12:00:24",
+    "updated_at": "2017-09-05 14:20:16",
+    "metadata": [],
+    "pivot": {
+     "technology_id": 1,
+     "server_id": 1012465,
+     "status": "online"
+    }
+   },
+   {
+    "id": 3,
+    "name": "OpenVPN UDP",
+    "identifier": "openvpn_udp",
+    "created_at": "2017-05-04 08:03:24",
+    "updated_at": "2017-05-09 19:27:37",
+    "metadata": [],
+    "pivot": {
+     "technology_id": 3,
+     "server_id": 1012465,
+     "status": "online"
+    }
+   },
+   {
+    "id": 5,
+    "name": "OpenVPN TCP",
+    "identifier": "openvpn_tcp",
+    "created_at": "2017-05-09 19:28:14",
+    "updated_at": "2017-05-09 19:28:14",
+    "metadata": [],
+    "pivot": {
+     "technology_id": 5,
+     "server_id": 1012465,
+     "status": "online"
+    }
+   },
+   {
+    "id": 21,
+    "name": "HTTP Proxy (SSL)",
+    "identifier": "proxy_ssl",
+    "created_at": "2017-10-02 12:45:14",
+    "updated_at": "2017-10-02 12:45:14",
+    "metadata": [
+     {
+      "name": "proxy_hostname",
+      "value": "proxy.example"
+     }
+    ],
+    "pivot": {
+     "technology_id": 21,
+     "server_id": 1012465,
+     "status": "online"
+    }
+   },
+   {
+    "id": 23,
+    "name": "HTTP CyberSec Proxy (SSL)",
+    "identifier": "proxy_ssl_cybersec",
+    "created_at": "2017-10-02 12:50:49",
+    "updated_at": "2017-10-02 12:50:49",
+    "metadata": [
+     {
+      "name": "proxy_hostname",
+      "value": "proxy.example"
+     }
+    ],
+    "pivot": {
+     "technology_id": 23,
+     "server_id": 1012465,
+     "status": "online"
+    }
+   },
+   {
+    "id": 35,
+    "name": "Wireguard",
+    "identifier": "wireguard_udp",
+    "created_at": "2019-02-14 14:08:43",
+    "updated_at": "2019-02-14 14:08:43",
+    "metadata": [
+     {
+      "name": "public_key",
+      "value": "ERERERERERERERERERERERERERERERERERERERERERE="
+     }
+    ],
+    "pivot": {
+     "technology_id": 35,
+     "server_id": 1012465,
+     "status": "online"
+    }
+   },
+   {
+    "id": 51,
+    "name": "NordWhisper",
+    "identifier": "nordwhisper",
+    "created_at": "2024-10-07 10:17:17",
+    "updated_at": "2024-10-07 10:17:17",
+    "metadata": [
+     {
+      "name": "port",
+      "value": "443"
+     }
+    ],
+    "pivot": {
+     "technology_id": 51,
+     "server_id": 1012465,
+     "status": "online"
+    }
+   },
+   {
+    "id": 56,
+    "name": "NordWhisper UDP",
+    "identifier": "nordwhisper_udp",
+    "created_at": "2026-03-20 14:24:49",
+    "updated_at": "2026-03-20 14:24:49",
+    "metadata": [
+     {
+      "name": "port",
+      "value": "443"
+     }
+    ],
+    "pivot": {
+     "technology_id": 56,
+     "server_id": 1012465,
+     "status": "online"
+    }
+   }
+  ]
+ }
+]

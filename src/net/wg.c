@@ -15,7 +15,10 @@
 #include "core/loopwake.h"
 #include "core/random.h"
 #include "core/settings.h"
+#include "net/dns_servers.h"
+#include "net/prefix.h"
 #include "net/resolve.h"
+#include "net/route_out.h"
 #include "net/wifi.h"
 #include "time/timesync.h"
 
@@ -29,7 +32,6 @@ static bool on, running;                    // running: the interface is up
 static const char *waiting;
 static char host[WG_CONF_HOST_MAX + 1];
 static bool literal;                        // host is an address
-static uint8_t net_addr[4], net_prefix;
 static ip4_addr_t endpoint;
 static uint64_t retry_at, looked_up_at;
 
@@ -58,7 +60,7 @@ static void look_up(uint64_t now) {
     lookup.id++;
     lookup.asked = true;
     lookup.done = false;
-    err_t e = net_resolve(host, &addr, found, (void *)(uintptr_t)lookup.id);
+    err_t e = net_resolve_wifi(host, &addr, found, (void *)(uintptr_t)lookup.id);
     if (e == ERR_OK)
         found(host, &addr, (void *)(uintptr_t)lookup.id);
     else if (e != ERR_INPROGRESS)
@@ -93,13 +95,32 @@ static const char *put(settings_network_t *net, void *arg) {
     return NULL;
 }
 
+// The tunnel's DNS servers, for when it has the default route.
+static void use_dns(const wg_conf_t *c) {
+    ip4_addr_t s[DNS_MAX_SERVERS] = {{0}};
+    _Static_assert(NET_DNS <= DNS_MAX_SERVERS, "lwIP keeps fewer");
+    for (unsigned i = 0; c && i < c->dns_count; i++)
+        IP4_ADDR(&s[i], c->dns[i][0], c->dns[i][1], c->dns[i][2], c->dns[i][3]);
+    cyw43_arch_lwip_begin();
+    dns_servers_tunnel(s);
+    cyw43_arch_lwip_end();
+}
+
 const char *wg_save(const wg_conf_t *c) {
-    return settings_network_change(put, (void *)(uintptr_t)c);
+    const char *err = settings_network_change(put, (void *)(uintptr_t)c);
+    if (!err && board_radio_ok())
+        use_dns(c);
+    return err;
 }
 
 static const char *put_private(settings_identity_t *id, void *arg) {
     memcpy(id->wg_private, arg, sizeof(id->wg_private));
     return NULL;
+}
+
+bool wg_has_own_key(void) {
+    static const uint8_t none[WG_CONF_KEY];
+    return memcmp(settings_identity()->wg_private, none, sizeof(none)) != 0;
 }
 
 const char *wg_save_private(const uint8_t priv[WG_CONF_KEY]) {
@@ -143,12 +164,10 @@ static const char *turn_on(const wg_conf_t *c) {
         stop();
     memcpy(host, c->host, sizeof(host));
     literal = ip4addr_aton(host, &a) != 0;
-    memcpy(net_addr, c->addr, 4);
-    net_prefix = c->prefix;
     // At once, before there's a network, a peer's address or memory for the rest: until then
     // what is for the tunnel must not go out over Wi-Fi.
-    IP4_ADDR(&a, net_addr[0], net_addr[1], net_addr[2], net_addr[3]);
-    const char *err = wg_if_claim(&a, net_prefix, &cyw43_state.netif[CYW43_ITF_STA]);
+    IP4_ADDR(&a, c->addr[0], c->addr[1], c->addr[2], c->addr[3]);
+    const char *err = wg_if_claim(&a, c->prefix, &cyw43_state.netif[CYW43_ITF_STA]);
     if (err)
         return err;
     ip4_addr_set_any(&endpoint);
@@ -179,6 +198,8 @@ void wg_off(void) {
 static void owner_gone(void) {
     wg_off();
     wg_if_forget();
+    if (board_radio_ok())
+        use_dns(NULL);
 }
 
 bool wg_is_on(void) {
@@ -189,6 +210,8 @@ void wg_boot(void) {
     wg_conf_t c;
     settings_on_owner_gone(owner_gone);
     const char *err = wg_load(&c);
+    if (!err && board_radio_ok())
+        use_dns(&c);
     if (!err && c.on)
         err = turn_on(&c);
     if (err)
@@ -216,6 +239,12 @@ static const char *start(uint64_t now) {
         IP4_ADDR(&i.addr, c.addr[0], c.addr[1], c.addr[2], c.addr[3]);
         i.prefix = c.prefix;
         i.keepalive_s = c.keepalive_s;
+        i.allowed_count = c.allowed_count;
+        for (unsigned k = 0; k < c.allowed_count; k++) {
+            const uint8_t *a = c.allowed[k];
+            IP4_ADDR(&i.allowed[k].net, a[0], a[1], a[2], a[3]);
+            ip4_addr_set_u32(&i.allowed[k].mask, lwip_htonl(prefix_mask(a[4])));
+        }
         err = wg_if_up(&i, &hooks, &cyw43_state.netif[CYW43_ITF_STA], now / 1000);
     }
     wg_forget(&c);
@@ -320,8 +349,8 @@ void wg_status(wg_status_t *s) {
 bool wg_covers(const ip_addr_t *to) {
     if (!running || !IP_IS_V4(to))
         return false;
-    ip4_addr_t ours, mask;
-    IP4_ADDR(&ours, net_addr[0], net_addr[1], net_addr[2], net_addr[3]);
-    ip4_addr_set_u32(&mask, lwip_htonl(0xffffffffu << (32 - net_prefix)));
-    return ip4_addr_net_eq(ip_2_ip4(to), &ours, &mask);
+    cyw43_arch_lwip_begin();
+    route_found_t f = route_out_find(lwip_ntohl(ip_2_ip4(to)->addr));
+    cyw43_arch_lwip_end();
+    return f.state == ROUTE_OK && f.interface == FW_WG;
 }

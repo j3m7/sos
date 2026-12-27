@@ -32,6 +32,16 @@ route_found_t route_out_find(uint32_t to);
 // ERR_OK, and it would wait for a timeout.
 bool route_out_reaches(const ip_addr_t *to);
 
+// The table's `pinned` from now on: 0: none.
+void route_out_pin(const uint32_t servers[2]);
+
+// Which interface has the default route (route_default()).
+unsigned route_out_default(void);
+
+// Wi-Fi, for what must not follow the table (routing.md §5): a socket is tied to it with
+// udp_bind_netif() or tcp_bind_netif(). NULL: it is down or has no address.
+struct netif *route_out_wifi(void);
+
 // May a packet from this address come in here (route_source_ok())? An interface without a link
 // counts as long as it has an address.
 bool route_out_source_ok(unsigned interface, uint32_t from);

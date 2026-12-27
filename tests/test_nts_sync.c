@@ -30,13 +30,14 @@
 #include "time/nts_ke.h"
 #include "time/nts_ntp.h"
 #include "net/resolve.h"
+#include "net/route_out.h"
 #include "core/board.h"
 #include "tls/tls.h"
 #include <wolfssl/ssl.h>
 #include <wolfssl/wolfcrypt/aes.h>
 
 // nts.c resolves through net/resolve.c (#616): here straight to the fake lwIP's DNS.
-err_t net_resolve(const char *name, ip_addr_t *addr, dns_found_callback found, void *arg) {
+err_t net_resolve_wifi(const char *name, ip_addr_t *addr, dns_found_callback found, void *arg) {
     return dns_gethostbyname(name, addr, found, arg);
 }
 
@@ -473,9 +474,19 @@ static void serve(const uint8_t *req, size_t len) {
     srv.replies++;
 }
 
-err_t udp_sendto(struct udp_pcb *pcb, struct pbuf *p, const ip_addr_t *dst_ip, u16_t dst_port) {
-    if (pcb != open_pcb || !ip_addr_cmp(dst_ip, &server_addr) || dst_port != NTS_NTP_PORT)
-        return ERR_VAL;
+// The query's socket is tied to Wi-Fi, whatever the routes.
+static struct netif *wifi = (struct netif *)&wifi;
+static const struct netif *tied;
+struct netif *route_out_wifi(void) { return wifi; }
+void udp_bind_netif(struct udp_pcb *pcb, const struct netif *n) {
+    CHECK(pcb == open_pcb);
+    tied = n;
+}
+err_t udp_connect(struct udp_pcb *pcb, const ip_addr_t *to, u16_t port) {
+    return pcb == open_pcb && ip_addr_cmp(to, &server_addr) && port == NTS_NTP_PORT ? ERR_OK : ERR_VAL;
+}
+err_t udp_send(struct udp_pcb *pcb, struct pbuf *p) {
+    CHECK(pcb == open_pcb && wifi && tied == wifi);
     serve(p->payload, p->len);
     return ERR_OK;
 }

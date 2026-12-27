@@ -43,6 +43,11 @@ typedef struct {
 
 extern const settab_t settings_network_table;
 
+// Did root choose a policy for this interface?
+bool net_policy_chosen(const settings_network_t *net, unsigned interface);
+// May the tunnel's peer send from all of this network: is it in the tunnel's own, or an allowed one?
+bool net_wg_allows(const settings_network_t *net, uint32_t to, unsigned prefix);
+
 // The longest list, checked against the table by tests/test_settab.c.
 #define NETWORK_LONGEST 533u
 _Static_assert(NETWORK_LONGEST + SETTAB_ROOM <= SETREC_MAX, "room for newer firmware");
