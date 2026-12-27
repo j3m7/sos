@@ -1,7 +1,7 @@
 # A Wi-Fi network of the board's own: design note
 
-Status (2026-12-27): issues 1 and 2 of §12 are built (`SOS_FEATURE_AP`, off by default): the network
-runs, and clients need fixed addresses. The DHCP and DNS servers (§7, §8) are not. 2026-12-27, earlier: the user chose plain forwarding over source NAT for stage 3
+Status (2026-12-27): issues 1 to 3 of §12 are built (`SOS_FEATURE_AP`, off by default): the network
+runs and gives out addresses. The DNS server (§8) isn't. 2026-12-27, earlier: the user chose plain forwarding over source NAT for stage 3
 (§13). The same day the access point was tried on a board (§3.1), and five points that didn't fit
 `main` or the driver were corrected. The defaults in §11 were put to the user with the plan and stand until the review of
 this note changes them. Milestone 1 (§2) is the work of the four issues in §12 (#1805-#1808); the later stages in
@@ -248,7 +248,8 @@ through the access point, is the way back.
 
 ## 7. DHCP server
 
-A subset of RFC 2131, written for this; small enough to fuzz completely.
+A subset of RFC 2131, written for this: `src/net/dhcpd.c` has the answers and the leases, pure code and
+fuzzed; `src/net/ap_dhcp.c` the socket; `src/net/wifi_ap.c` asks the chip who is there.
 
 - **Messages:** DISCOVER, REQUEST, DECLINE, RELEASE, INFORM in; OFFER, ACK, NAK out. Others are
   dropped.
@@ -256,13 +257,13 @@ A subset of RFC 2131, written for this; small enough to fuzz completely.
   domain name `home.arpa` (RFC 8375). No router while nothing is upstream: clients get no default
   route through the board.
 - **Pool:** worked out from the prefix: the subnet's addresses without the network, broadcast and
-  board addresses, from `.10` where the subnet is big enough, at most as many as the chip takes
-  clients (10, §3.1), at most 16.
+  board addresses, from `.10` where the subnet is big enough, else its upper end, at most as many as
+  the chip takes clients (10, §3.1), at most 16. An address that a client found in use comes last.
 - **Only for clients the chip has let in.** `chaddr` must be the Ethernet source of the frame, and
   that address must be among the stations the chip reports (`cyw43_wifi_ap_get_stas()`). One client
   then holds one lease, whatever it writes into the message.
   - The Ethernet header is gone by the time the UDP callback runs, but its bytes are still in front
-    of the payload in the driver's pbuf (`cyw43_lwip.c`): `pbuf_add_header()` reaches them.
+    of the IP header in the driver's pbuf (`cyw43_lwip.c`). Fragments are dropped.
   - **The chip is never asked from the callback.** `cyw43_wifi_ap_get_stas()` sends the chip a request
     and waits. While it waits, or while any other request does, the driver hands arriving packets to
     lwIP (`cyw43_do_ioctl()`), so the callback may run inside a request. A second one there takes the
@@ -281,12 +282,15 @@ A subset of RFC 2131, written for this; small enough to fuzz completely.
   RFC 2131 §4.3.2 says a server with no record of the client stays silent; this one is the only
   server on its network, so it ACKs when the address is free. Names and addresses come back without
   anything stored.
-- **Answers are broadcast,** the simplest way to reach a client without an address, which can't
-  answer ARP. RFC 2131 allows it, and clients take it.
+- **Answers are broadcast to a client without an address,** which can't answer ARP. One that renews, or
+  asks with an address set by hand, gets its answer there alone (RFC 2131 §4.1): systemd-networkd
+  then listens on that address only, where Linux delivers no broadcast.
+- **At most 20 log lines a minute** about addresses, then how many were left out: a client can cause any
+  number.
 - **The hostname option (12)** is kept with the lease when it is a valid name (§8). An invalid one
   is ignored, and the client still gets an address.
-- **One message at a time**, in the network context, from a fixed buffer of its own; the one that waits
-  for the main loop has another, and is answered under lwIP's lock. Each answer is a
+- **One message at a time**, in the network context, straight from its pbuf; the one that waits
+  for the main loop keeps its own, and is answered under lwIP's lock. Each answer is a
   pbuf from lwIP's heap (`MEM_SIZE`), counted in §10.
 
 ## 8. DNS server

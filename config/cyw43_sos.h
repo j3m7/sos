@@ -38,11 +38,17 @@ void wifistat_print(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 #if SOS_HAVE_AP
 struct netif;
 void sos_cyw43_ap_added(struct netif *n);
+void sos_cyw43_ap_removed(void);
 #define CYW43_CB_TCPIP_INIT_EXTRA(self, itf)                        \
     do {                                                            \
         netif_set_default(NULL);                                    \
         if ((itf) == CYW43_ITF_AP)                                  \
             sos_cyw43_ap_added(&(self)->netif[CYW43_ITF_AP]);       \
+    } while (0)
+#define CYW43_CB_TCPIP_DEINIT_EXTRA(self, itf)                      \
+    do {                                                            \
+        if ((itf) == CYW43_ITF_AP)                                  \
+            sos_cyw43_ap_removed();                                 \
     } while (0)
 #else
 #define CYW43_CB_TCPIP_INIT_EXTRA(self, itf) netif_set_default(NULL)

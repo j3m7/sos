@@ -73,9 +73,16 @@ static void show(shell_t *sh) {
     uint8_t mac[WIFI_AP_CLIENTS_MAX][6];
     unsigned n = wifi_ap_clients(mac);
     shell_printf(sh, "clients:   %u of at most %u\n", n, s.max_clients);
-    for (unsigned i = 0; i < n; i++)
-        shell_printf(sh, "           %02x:%02x:%02x:%02x:%02x:%02x\n", mac[i][0], mac[i][1], mac[i][2],
-                     mac[i][3], mac[i][4], mac[i][5]);
+    for (unsigned i = 0; i < n; i++) {
+        dhcpd_lease_t l;
+        char ip[PREFIX_TEXT] = "";
+        bool has = wifi_ap_lease(mac[i], &l);
+        if (has)
+            prefix_text(l.address, 32, ip);
+        shell_printf(sh, "           %02x:%02x:%02x:%02x:%02x:%02x  %s%s%s\n", mac[i][0], mac[i][1],
+                     mac[i][2], mac[i][3], mac[i][4], mac[i][5], has ? ip : "no address from the board",
+                     has && l.name[0] ? "  " : "", has ? l.name : "");
+    }
 }
 
 // --- on and off ----------------------------------------------------------------------------------
