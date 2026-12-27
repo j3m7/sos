@@ -21,6 +21,7 @@ static EVP_PKEY *pk[3];                 // new, trusted, stranger
 static char pub[3][200];
 
 static void b64(const uint8_t *der, int len, char *out) {
+    OPENSSL_BLOCK();
     OPENSSL_GAVE(der, (size_t)len);
     int n = EVP_EncodeBlock((unsigned char *)out, der, len);
     CHECK(n > 0);
@@ -28,6 +29,7 @@ static void b64(const uint8_t *der, int len, char *out) {
 }
 
 static void sign(EVP_PKEY *k, const char *text, char out[200]) {
+    OPENSSL_BLOCK();
     uint8_t der[100];
     size_t len = sizeof(der);
     EVP_MD_CTX *c = EVP_MD_CTX_new();
@@ -38,21 +40,27 @@ static void sign(EVP_PKEY *k, const char *text, char out[200]) {
     b64(der, (int)len, out);
 }
 
+static EVP_PKEY *make_key(const char *curve, char out[200]) {
+    OPENSSL_BLOCK();
+    EVP_PKEY *k = EVP_EC_gen(curve);
+    CHECK(k != NULL);
+    uint8_t *der = NULL;
+    int len = i2d_PUBKEY(k, &der);
+    CHECK(len >= 88);
+    b64(der, len, out);
+    OPENSSL_free(der);
+    return k;
+}
+
 static void make_keys(void) {
-    for (unsigned i = 0; i < 3; i++) {
-        pk[i] = EVP_EC_gen("secp256k1");
-        CHECK(pk[i] != NULL);
-        uint8_t *der = NULL;
-        int len = i2d_PUBKEY(pk[i], &der);
-        CHECK_EQ(len, 88);
-        b64(der, len, pub[i]);
-        OPENSSL_free(der);
-    }
+    for (unsigned i = 0; i < 3; i++)
+        pk[i] = make_key("secp256k1", pub[i]);
 }
 
 static void hash_of(unsigned i, uint8_t h[32]) {
     uint8_t k[64];
     CHECK(keyadd_pubkey(pub[i], k));
+    OPENSSL_BLOCK();
     CHECK(EVP_Digest(k, 64, h, NULL, EVP_sha256(), NULL) == 1);
     OPENSSL_GAVE(h, 32);
 }
@@ -166,11 +174,8 @@ TEST(lines_that_are_no_key) {
         CHECK(!keyadd_pubkey(line, k));
         der[i] ^= 1;
     }
-    EVP_PKEY *p256 = EVP_EC_gen("P-256");
-    uint8_t *d = NULL;
-    b64(d, i2d_PUBKEY(p256, &d), line);
+    EVP_PKEY *p256 = make_key("P-256", line);
     CHECK(!keyadd_pubkey(line, k));
-    OPENSSL_free(d);
     EVP_PKEY_free(p256);
 }
 
