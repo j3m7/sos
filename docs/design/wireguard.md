@@ -203,7 +203,8 @@ never out over Wi-Fi.
 **When the Wi-Fi network has addresses of that subnet itself, they are that network's.** The
 interface is taken away, or no host there could reach the board, at every boot. Connections through
 the tunnel end then, and `wg` says why it is stopped. It comes back when the networks are apart
-again (`place()`, looked at in every pass of the main loop).
+again (`place()`, looked at in every pass of the main loop). The same goes for the board's own Wi-Fi
+network, `ap`.
 
 The tunnel holds one of lwIP's UDP sockets and the lookup of its peer over Wi-Fi another
 (`MEMP_NUM_UDP_PCB`).

@@ -874,12 +874,21 @@ TEST(own_network_dhcp) {
     dropped_on(&ap, FW_AP);
     udp(0, AP_US, 68, 67);
     dropped_on(&ap, FW_AP);
+    udp(FAR, 0xffffffff, 68, 67);                   // only 0.0.0.0 skips the check
+    dropped_on(&ap, FW_AP);
+    struct udp_pcb *other = udp_new();              // and only to that server
+    CHECK_EQ(udp_bind(other, IP_ADDR_ANY, 53), ERR_OK);
+    udp_bind_netif(other, &ap);
+    fw_in_serves(other);
     udp(0, 0xffffffff, 68, 53);
     dropped_on(&ap, FW_AP);
+    udp_remove(other);
+    udp_bind_netif(u, NULL);                        // on `ap` only, wherever the server listens
     EACH_SIDE {
         udp(0, 0xffffffff, 68, 67);
         dropped_on(sides[i].n, i);
     }
+    udp_bind_netif(u, &ap);
     own_network(false, NULL);
     udp(0, 0xffffffff, 68, 67);
     dropped_on(&ap, FW_AP);
