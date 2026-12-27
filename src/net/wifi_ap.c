@@ -115,8 +115,9 @@ static void send_away_again(void) {
         send_away(macs[i], REASON_INVALID);
         // Not each time: one that always comes back in this way does so every few seconds.
         if (time_reached(next_said)) {
-            log_msg(SOS_LOG_DAEMON | SOS_LOG_INFO, "wifi ap: a client from before (…%02x:%02x:%02x) has "
-                    "to start over", macs[i][3], macs[i][4], macs[i][5]);
+            log_msg(SOS_LOG_DAEMON | SOS_LOG_INFO, "wifi ap: a client from before "
+                    "(%02x:%02x:%02x:%02x:%02x:%02x) has to start over", macs[i][0], macs[i][1],
+                    macs[i][2], macs[i][3], macs[i][4], macs[i][5]);
             next_said = make_timeout_time_ms(SAID_MS);
         }
     }

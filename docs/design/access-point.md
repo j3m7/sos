@@ -81,6 +81,7 @@ addresses.
   passphrase isn't known; `cyw43_ll_wifi_ap_init()` ignores what most of its requests to the chip return.
   WPA3 can't have it that way: SAE needs the passphrase, and the driver takes one key for both, so
   transition mode needs a change to the driver or another answer (§13, stage 1).
+- **With an address set by `wifi mac`** the network uses that one on the air, and clients join and come back.
 - **Clients that join at the same moment** are what a power cut gives. With SOS as the access point both
   were in after 5 s, 4 of 4, and after a restart too (§3.2).
 - Not tried: clients other than SOS boards, WPA3, the Pico 2 W as the access point.
@@ -118,7 +119,7 @@ A client that leaves first and then joins is let in, its keys there after some 1
 | nobody | never, in every try |
 | the client | 10.6 to 13.2 s, 4 of 4 |
 | the access point | 2.3 to 6.7 s, 4 of 4 |
-| the access point, two clients at once | 2.3 to 6.6 s, 8 of 8 |
+| the access point, two clients at once (one with its own fix in the first 8) | 2.1 to 12.3 s, 20 of 20 |
 
 **Clients aren't told when the network stops.** Tried with reason 2 to each before it went: they lose the
 link, find the network gone and go to their next saved one, so none was back after a restart. A client
