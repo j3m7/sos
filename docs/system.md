@@ -235,8 +235,8 @@ window that isn't translated (`0x1c000000`), so that an image can find them from
 The build checks it too (#412): after every link, `cmake/image-fits.cmake` compares the final
 `sos.bin` (sealed, as `flash` writes it) with the lowest store, the highest
 `FLASHLAYOUT_SECTOR_FROM_END(n)` in `flashlayout.h`, so a new store moves the limit. It prints
-the headroom (`image: 2021 KB of 4060 KB before the flash stores at 0x3f7000 (2038 KB free)`
-for the debug build on 2026-12-23). On the Pico Plus 2 W an image goes in one of two 4 MB update
+the headroom (`image: 2335 KB of 4056 KB before the flash stores at 0x3f6000 (1720 KB free)`
+for the debug build on 2026-12-27). On the Pico Plus 2 W an image goes in one of two 4 MB update
 slots, at `0x010000` and `0x410000` (`src/core/slots_16mb.h`, [design/ota.md](design/ota.md) §3), and a
 slot is the limit. The three sectors above them, from `0x810000`, are `update`'s
 (`src/core/updrun.h`). The Pico 2 W has slots only in the `pico2w-ota` build, of 2,016 KB each
