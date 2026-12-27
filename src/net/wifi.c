@@ -364,6 +364,8 @@ static void set_key_wait(unsigned ms) {
 static uint32_t keys_since;             // while up: since when the chip waits for keys, 0: it doesn't
 
 static bool keys_lost(void) {
+    if (!nets[cur].password[0])         // an open network has none
+        return false;
     cyw43_arch_lwip_begin();
     uint32_t js = cyw43_state.wifi_join_state;
     cyw43_arch_lwip_end();
