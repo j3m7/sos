@@ -3839,7 +3839,15 @@ if (TARGET lwip_host AND TARGET wolfcrypt_host)
         ${CMAKE_CURRENT_SOURCE_DIR}/wolfcrypt_host ${SOS_ROOT}/src)
     target_link_libraries(test_wg PRIVATE lwip_host wolfcrypt_host)
     add_test(NAME wg COMMAND test_wg)
-    add_executable(test_wg_cmd test_wg_cmd.c ${SOS_ROOT}/src/net/wg_cmd.c
+    add_executable(test_wg_file test_wg_file.c ${SOS_ROOT}/src/net/wg_file.c ${WG_CONF_SRC}
+        ${SOS_ROOT}/src/net/fw.c ${SOS_ROOT}/src/net/prefix.c)
+    target_include_directories(test_wg_file PRIVATE ${SOS_ROOT}/src)
+    target_link_libraries(test_wg_file PRIVATE wolfcrypt_host)
+    add_test(NAME wg_file COMMAND test_wg_file)
+    sos_fuzz(wg_file ${SOS_ROOT}/src/net/wg_file.c ${WG_CONF_SRC} ${SOS_ROOT}/src/net/fw.c
+        ${SOS_ROOT}/src/net/prefix.c)
+    sos_fuzz_use(wg_file LINK wolfcrypt_host)
+    add_executable(test_wg_cmd test_wg_cmd.c ${SOS_ROOT}/src/net/wg_cmd.c ${SOS_ROOT}/src/net/wg_file.c
         ${SOS_ROOT}/src/net/wg_proto.c ${SOS_ROOT}/src/shell/rights.c ${WG_CONF_SRC})
     target_include_directories(test_wg_cmd BEFORE PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs
         ${CMAKE_CURRENT_SOURCE_DIR}/wolfcrypt_host ${SOS_ROOT}/src)

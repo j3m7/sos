@@ -12,13 +12,19 @@
 #include "core/settings.h"
 #include "net/route_cmd.h"
 #include "net/wg.h"
+#include "net/wg_file.h"
 #include "net/wg_proto.h"
 
 void wg_help(shell_t *sh) {
     shell_printf(sh, "wg                the WireGuard tunnel: is it up, and what went through it\n");
     shell_printf(sh, "wg key            this board's public key, for the peer\n");
-    if (shell_is_root(sh))
+    if (shell_is_root(sh)) {
         shell_printf(sh, "wg setup|on|off   set the tunnel up; start it, now and at boot; stop it\n");
+#if SOS_HAVE_FILES
+        shell_printf(sh, "wg import <file>  set it up from a WireGuard file, as a VPN provider gives\n");
+#endif
+        shell_printf(sh, "wg key own        after an import: this board's own key again\n");
+    }
 }
 
 static void failed(shell_t *sh, const char *why) {
@@ -103,6 +109,8 @@ static void status(shell_t *sh) {
             strcmp(ip4addr_ntoa_r(&s.endpoint, ip, sizeof(ip)), c.host))
             shell_printf(sh, " (%s)", ip);
         shell_printf(sh, "%s\n", c.have_psk ? ", with a preshared key" : "");
+        if (c.imported)
+            shell_printf(sh, "key:       from a file ('wg import')\n");
         char list[WG_CONF_LIST];
         if (c.allowed_count)
             shell_printf(sh, "networks:  %s\n", wg_conf_networks_text(&c, list));
@@ -370,6 +378,20 @@ static const char *make_private(wg_conf_t *c) {
     return err;
 }
 
+// After new settings were saved.
+static void in_use(shell_t *sh) {
+    route_tunnel_note(sh);
+    if (!wg_is_on()) {
+        shell_eprintf(sh, "Then 'wg on'.\n");
+        return;
+    }
+    const char *err = wg_on();
+    if (err)
+        failed(sh, err);
+    else
+        shell_eprintf(sh, "The tunnel starts again with these settings.\n");
+}
+
 // The form and the preshared key, over what is saved.
 static const char *save_form(wg_conf_t *c, char *psk) {
     const char *err = wg_load(c);
@@ -421,16 +443,7 @@ static void got_psk(shell_t *sh, char *answer, void *arg) {
                       "key:\n", c.addr[0], c.addr[1], c.addr[2], c.addr[3]);
     show_key(sh, &c);
     wg_forget(&c);
-    route_tunnel_note(sh);
-    if (wg_is_on()) {
-        err = wg_on();
-        if (err)
-            failed(sh, err);
-        else
-            shell_eprintf(sh, "The tunnel starts again with these settings.\n");
-    } else {
-        shell_eprintf(sh, "Then 'wg on'.\n");
-    }
+    in_use(sh);
 }
 
 static void setup(shell_t *sh) {
@@ -451,6 +464,93 @@ static void setup(shell_t *sh) {
     keyprov_wipe(form.priv, sizeof(form.priv));
     keyprov_wipe(form.psk, sizeof(form.psk));
     ask_address(sh);
+}
+
+// --- from a file ---------------------------------------------------------------------------------
+
+#if SOS_HAVE_FILES
+static void import_file(shell_t *sh, const char *arg) {
+    const char *err = settings_network_may_save();
+    wg_conf_t c;
+    wg_file_note_t note;
+    size_t len;
+    if (err) {
+        failed(sh, err);
+        return;
+    }
+    char *text = wg_file_read(sh, arg, &len);
+    if (!text)
+        return;
+    err = wg_load(&c);
+    if (!err) {
+        err = wg_file_parse(text, len, &c, &note);
+        if (err && note.line) {
+            shell_eprintf(sh, "wg import: %s, line %u: %s\n", arg, note.line, err);
+            shell_job_failed(sh);
+            goto out;
+        }
+    }
+    if (!err)
+        err = may_have_networks(&c);
+    if (!err)
+        err = wg_save(&c);
+    if (err) {
+        shell_eprintf(sh, "wg import: nothing saved: %s\n", err);
+        shell_job_failed(sh);
+        goto out;
+    }
+    shell_log_change(sh, "wg: set up from a file, peer %s:%u", c.host, c.port);
+    shell_eprintf(sh, "Saved: peer %s:%u, address %u.%u.%u.%u/%u.\n", c.host, c.port, c.addr[0], c.addr[1],
+                  c.addr[2], c.addr[3], c.prefix);
+    if (note.left & WG_FILE_IPV6)
+        shell_eprintf(sh, "Left out: IPv6, which SOS doesn't have.\n");
+    if (note.left & WG_FILE_DNS_LEFT)
+        shell_eprintf(sh, "Left out: search domains, and DNS servers after the second.\n");
+    if (note.left & WG_FILE_OTHER)
+        shell_eprintf(sh, "Left out: MTU, ports and other settings the board has its own of.\n");
+    if (note.left & WG_FILE_COMMANDS)
+        shell_eprintf(sh, "Left out: commands to run. The board runs none.\n");
+    if (c.allowed_count)
+        shell_eprintf(sh, "Nothing goes there by itself: 'route add default wg' sends everything, if the\n"
+                          "file has all networks (man wg).\n");
+    shell_eprintf(sh, "The file still has the private key: 'rm' it when all works.\n");
+    in_use(sh);
+out:
+    wg_forget(&c);
+    wg_file_free(text, WG_FILE_MAX);
+}
+#endif
+
+// Back from a file's key to the board's own, made now if there never was one.
+static void own_key(shell_t *sh) {
+    wg_conf_t c;
+    const char *err = settings_network_may_save();
+    if (!err)
+        err = wg_load(&c);
+    if (err) {
+        failed(sh, err);
+        return;
+    }
+    if (c.imported) {
+        c.imported = c.have_priv = false;
+        keyprov_wipe(c.priv, sizeof(c.priv));
+        err = wg_save(&c);
+        if (!err)
+            err = wg_load(&c);
+        if (!err)
+            shell_log_change(sh, "wg: back to the board's own key");
+    }
+    if (!err)
+        err = make_private(&c);
+    if (err) {
+        failed(sh, err);
+    } else {
+        shell_eprintf(sh, "The board's own key is in use. The peer needs its public one:\n");
+        show_key(sh, &c);
+        if (wg_is_on())
+            in_use(sh);
+    }
+    wg_forget(&c);
 }
 
 // --- on and off ----------------------------------------------------------------------------------
@@ -488,6 +588,14 @@ static void wg_command(shell_t *sh, int argc, char **argv) {
     bool on = !strcmp(sub, "on");
     if (argc == 2 && !strcmp(sub, "key")) {
         key(sh);
+    } else if (argc == 3 && !strcmp(sub, "key") && !strcmp(argv[2], "own")) {
+        if (shell_require_root(sh))
+            own_key(sh);
+#if SOS_HAVE_FILES
+    } else if (argc == 3 && !strcmp(sub, "import")) {
+        if (shell_require_root(sh))
+            import_file(sh, argv[2]);
+#endif
     } else if (argc == 2 && !strcmp(sub, "setup")) {
         if (shell_require_root(sh))
             setup(sh);
@@ -495,14 +603,18 @@ static void wg_command(shell_t *sh, int argc, char **argv) {
         if (shell_require_root(sh))
             turn(sh, on);
     } else {
-        shell_eprintf(sh, "usage: wg [key | setup | on | off]  (man wg)\n");
+        shell_eprintf(sh, "usage: wg [key [own] | setup | import <file> | on | off]  (man wg)\n");
         shell_job_failed(sh);
     }
 }
 
+static const shell_word_t key_words[] = {{"own", NULL, SHELL_ROOT}, {NULL, NULL, 0}};
 static const shell_word_t wg_words[] = {
-    {"key", NULL, 0}, {"setup", NULL, SHELL_ROOT | SHELL_SAVES}, {"on", NULL, SHELL_ROOT},
-    {"off", NULL, SHELL_ROOT}, {NULL, NULL, 0},
+    {"key", key_words, 0}, {"setup", NULL, SHELL_ROOT | SHELL_SAVES},
+#if SOS_HAVE_FILES
+    {"import", NULL, SHELL_ROOT | SHELL_PATH},
+#endif
+    {"on", NULL, SHELL_ROOT}, {"off", NULL, SHELL_ROOT}, {NULL, NULL, 0},
 };
 const shell_cmd_t wg_commands[] = {
     {"wg", NULL, wg_command, wg_words, 0},

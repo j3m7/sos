@@ -183,6 +183,13 @@ from then on, with or without a route. `fw reset` keeps it. Two prefixes of /1 a
 When `wg setup` takes away what a saved route needs, the route stays and is named: what it covers
 goes into the tunnel, or is lost, and not over Wi-Fi.
 
+**`wg import <file>`** takes a standard WireGuard file and nothing else (`src/net/wg_file.c`, with a
+fuzzer): no provider's own form is known to the firmware (the user, 2026-12-27, #1803). A script makes
+the file from those, `apps/vpnconf`. All of the file is checked before anything is saved, in one record.
+Its private key goes into that record beside the board's own, which stays for `wg key own`. What the
+board doesn't take is left out and named; a second peer or address, and a setting WireGuard doesn't
+have, are errors. It adds no route: what goes to a provider is root's to say.
+
 **The check on incoming addresses** becomes general, on every interface, the tunnel's too. Today
 `sos_ip4_input()` drops what comes over Wi-Fi to or from an address of the tunnel's.
 

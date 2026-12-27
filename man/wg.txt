@@ -5,6 +5,8 @@ SYNOPSIS
     wg
     wg key
     wg setup | on | off                         (root)
+    wg import <file>                            (root)
+    wg key own                                  (root)
 
 DESCRIPTION
     An encrypted tunnel to one WireGuard peer, such as your server or router.
@@ -44,6 +46,25 @@ SETTING IT UP
        'ping 10.99.0.2' is answered.
 
     'wg off' stops it, now and at the next boot. The settings stay.
+
+FROM A FILE
+    'wg import' sets the tunnel up from a WireGuard file on the card, as VPN
+    providers give and 'wg-quick' reads:
+
+        fw policy wg closed                     nobody comes in that way
+        wg import provider.conf
+        wg on
+        route add default wg                    everything goes there
+        rm provider.conf                        it has the private key
+
+    The file's private key takes the place of the board's own, which is kept:
+    'wg key own' goes back to it. 'wg setup' changes the rest and leaves the
+    key. The file replaces every setting of the tunnel.
+
+    The board takes one peer, one IPv4 address, 4 networks and 2 DNS servers.
+    It leaves out IPv6, MTU, ports, and commands such as PostUp, and says so.
+    Another provider's form can be made into such a file: the package 'vpnconf'
+    does that for some.
 
 NETWORKS BEHIND THE PEER
     The peer can lead to other networks: an office, or as a VPN provider's

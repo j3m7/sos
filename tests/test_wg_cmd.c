@@ -14,6 +14,7 @@
 #include "net/route_cmd.h"
 #include "net/wg.h"
 #include "net/wg_cmd.h"
+#include "net/wg_file.h"
 #include "net/wg_proto.h"
 
 #define PEER_KEY "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8="
@@ -87,6 +88,7 @@ void route_tunnel_note(shell_t *sh) {
 }
 
 static wg_conf_t saved;
+static bool have_own;
 static wg_status_t st;
 static bool on;
 static int starts, saves;
@@ -102,7 +104,14 @@ const char *wg_save(const wg_conf_t *c) {
     uint8_t own[WG_CONF_KEY];
     bool have = saved.have_priv;
     memcpy(own, saved.priv, sizeof(own));
-    CHECK(!c->have_priv || (have && !memcmp(own, c->priv, sizeof(own))));    // saved first
+    CHECK(c->imported || !c->have_priv || (have && !memcmp(own, c->priv, sizeof(own))));   // saved first
+    if (saved.imported && !c->imported) {
+        saved = *c;
+        saved.have_priv = have_own;                     // what the identity record has
+        memset(saved.priv, 0x44, sizeof(saved.priv));
+        saves++;
+        return NULL;
+    }
     saved = *c;
     saves++;
     return NULL;
@@ -130,18 +139,41 @@ void wg_status(wg_status_t *s) {
     s->on = on;
 }
 
+static const char *file;                                // the one there is
+static bool read_out;
+char *wg_file_read(shell_t *sh, const char *arg, size_t *len) {
+    if (!file) {
+        shell_eprintf(sh, "wg import: %s: no such file\n", arg);
+        shell_job_failed(sh);
+        return NULL;
+    }
+    CHECK(!strcmp(arg, "/wg.conf") && !read_out);
+    char *t = calloc(1, WG_FILE_MAX);
+    *len = strlen(file);
+    memcpy(t, file, *len);
+    read_out = true;
+    return t;
+}
+void wg_file_free(char *text, size_t len) {
+    CHECK_EQ(len, WG_FILE_MAX);
+    read_out = false;
+    free(text);
+}
+
 static const shell_io_t io = {.name = "ssh0"};
 static shell_t root = {.io = &io, .uid = 0, .user = "root"};
 static shell_t alice = {.io = &io, .uid = 1000, .user = "alice"};
 
 static const char *type(shell_t *sh, const char *a) {
-    char w[2][32] = {"wg"};
-    char *argv[3] = {w[0], w[1], NULL};
-    if (a)
-        snprintf(w[1], sizeof(w[1]), "%s", a);
+    char w[64];
+    char *argv[4] = {(char[]){"wg"}};
+    int argc = 1;
+    snprintf(w, sizeof(w), "%s", a ? a : "");
+    for (char *t = strtok(w, " "); t; t = strtok(NULL, " "))
+        argv[argc++] = t;
     out[0] = '\0';
     failed = false;
-    wg_commands[0].runv(sh, a ? 2 : 1, argv);
+    wg_commands[0].runv(sh, argc, argv);
     return out;
 }
 
@@ -296,6 +328,58 @@ TEST(networks_behind_the_peer) {
     record.policies = 0;
 }
 
+#define FILE_KEY "ERERERERERERERERERERERERERERERERERERERERERE="    // 32 times 0x11
+#define FILE_TEXT "[Interface]\nPrivateKey = " FILE_KEY "\nAddress = 10.5.0.2/32, fd00::2/128\n" \
+                  "DNS = 10.5.0.1\nPostUp = reboot\n[Peer]\nPublicKey = " PEER_KEY "\n" \
+                  "AllowedIPs = 0.0.0.0/0, ::/0\nEndpoint = vpn.example.org:1637\n"
+
+TEST(from_a_file) {
+    fresh();
+    file = NULL;
+    CHECK(strstr(type(&alice, "import /wg.conf"), "root") && failed);
+    CHECK(strstr(type(&alice, "key own"), "root") && failed);
+    CHECK(strstr(type(&root, "import /wg.conf"), "no such file") && failed);
+    file = FILE_TEXT;
+    CHECK(strstr(type(&root, "import /wg.conf"), "'fw policy wg closed'") && failed && !saves);
+    CHECK(!read_out);
+    record.policies = 1;
+    record.policy[0][0] = FW_WG;
+    file = "[Interface]\nPrivateKey = " FILE_KEY "\nAddress = nonsense\n";
+    CHECK(strstr(type(&root, "import /wg.conf"), "/wg.conf, line 3: ") && failed && !saves);
+    unavailable = "no owner secret";
+    CHECK(strstr(type(&root, "import /wg.conf"), "no owner secret") && failed);
+    unavailable = NULL;
+    file = FILE_TEXT;
+    save_err = "flash";
+    CHECK(strstr(type(&root, "import /wg.conf"), "nothing saved: flash") && failed);
+    save_err = NULL;
+    // Over a tunnel set up by hand, which is on.
+    record.policies = 0;
+    set_up();
+    record.policies = 1;
+    on = saved.on = true;
+    starts = 0;
+    CHECK(strstr(type(&root, "import /wg.conf"), "Saved: peer vpn.example.org:1637, address 10.5.0.2/32.\n"));
+    CHECK(!failed && !read_out && starts == 1);
+    CHECK(strstr(out, "IPv6") && strstr(out, "The board runs none") && strstr(out, "'rm' it"));
+    CHECK(!strstr(out, FILE_KEY) && !strstr(out, "search"));
+    CHECK(saved.imported && saved.on && saved.priv[0] == 0x11 && saved.allowed_count == 1);
+    CHECK(strstr(type(&alice, NULL), "key:       from a file"));
+    CHECK(!strstr(out, FILE_KEY));
+    // And back to the board's own key.
+    have_own = true;
+    CHECK(strstr(type(&root, "key own"), "own key is in use") && !failed);
+    CHECK(!saved.imported && saved.priv[0] == 0x44 && saved.allowed_count == 1 && starts == 2);
+    int n = saves;
+    type(&root, "key own");
+    CHECK(!failed && saves == n);
+    type(&root, "import /wg.conf");
+    have_own = false;                                   // there never was one
+    type(&root, "key own");
+    CHECK(!failed && !saved.imported && saved.have_priv && saved.priv[0] != 0x44);
+    record.policies = 0;
+}
+
 TEST(setup_that_ends_early) {
     fresh();
     type(&root, "setup");
@@ -426,6 +510,6 @@ TEST(line_in_net) {
 }
 
 TEST_MAIN(RUN(rights_and_usage); RUN(setup); RUN(setup_again_keeps_what_is_there);
-          RUN(networks_behind_the_peer); RUN(setup_that_ends_early); RUN(settings_not_read_now_are_kept);
+          RUN(networks_behind_the_peer); RUN(from_a_file); RUN(setup_that_ends_early); RUN(settings_not_read_now_are_kept);
           RUN(setup_cut_between_its_two_records);
           RUN(on_and_off); RUN(status); RUN(line_in_net);)
