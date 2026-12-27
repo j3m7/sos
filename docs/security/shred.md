@@ -17,9 +17,9 @@ card, it isn't available over SSH, and a copy of the flash made earlier stays re
 | 1 | Who may run it | **Taken** (the user, 2026-12-27): any logged-in root, on the console or over SSH |
 | 2 | What confirms it | **Taken** (the user, 2026-12-27): the console password, over SSH too, before any shred. No serial to type |
 | 3 | The root secret in OTP | **Taken** (the user, 2026-12-27): overwritten. New boards leave its page's Secure lock open in OTP for that (§5) |
-| 4 | The firmware | *Recommended:* stays, with the trusted boot keys. It holds no data, and the board can be set up again |
+| 4 | The firmware | **Taken** (the user, 2026-12-27): stays, with the trusted boot keys. It holds no data, and the board can be set up again |
 | 5 | The card | *Recommended:* its headers and an erase of the whole card always; overwriting every sector, which takes hours, only with `shred full` |
-| 6 | The board afterwards | *Recommended:* usable: a secured board gets a new root secret, so that it can be set up again (§5) |
+| 6 | The board afterwards | **Taken** (the user, 2026-12-27): usable: a secured board gets a new root secret, so that it can be set up again (§5) |
 | 7 | Making the board unusable | **Taken** (the user, 2026-12-27): `shred lock` bricks it, for good (§6) |
 | 8 | Stopping it | *Recommended:* not possible once the password is accepted. A power cut only delays it |
 
