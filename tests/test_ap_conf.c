@@ -20,7 +20,9 @@ TEST(defaults) {
     CHECK(!strcmp(name, "sos-kitchen"));
     ap_conf_name(&net, "a-hostname-of-more-than-32-characters", name);
     CHECK(!strcmp(name, "sos-a-hostname-of-more-than-32-c") && strlen(name) == AP_NAME_MAX);
-    CHECK_EQ(ap_conf_channel(&net), 6);
+    CHECK_EQ(ap_conf_channel(&net, ""), 6);
+    CHECK_EQ(ap_conf_security(&net), AP_WPA2);
+    CHECK(AP_WPA2 == 1 && AP_WPA3 == 2 && AP_WPA3_WPA2 == 3);      // saved: they never change
     ap_conf_address(&net, &address, &prefix);
     CHECK(address == 0xc0a80401 && prefix == 24);
     memcpy(net.ap_addr, "\x08\x08\x08\x08", 4);     // nothing any command saves
@@ -47,13 +49,14 @@ TEST(names) {
 
 TEST(channels) {
     memset(&net, 0, sizeof(net));
-    CHECK(!ap_conf_set_channel(&net, "11", "") && ap_conf_channel(&net) == 11);
-    CHECK(ap_conf_set_channel(&net, "12", "") && ap_conf_set_channel(&net, "13", "US"));
-    CHECK(!ap_conf_set_channel(&net, "13", "DE") && ap_conf_channel(&net) == 13);
+    CHECK(!ap_conf_set_channel(&net, "11", "") && ap_conf_channel(&net, "US") == 11);
+    CHECK(ap_conf_set_channel(&net, "12", "") && ap_conf_set_channel(&net, "13", "US") && ap_conf_set_channel(&net, "12", "TW"));
+    CHECK(!ap_conf_set_channel(&net, "13", "DE") && ap_conf_channel(&net, "DE") == 13);
     static const char *const bad[] = {"0", "14", "-1", "1 ", "", "01", "six", "1.5"};
     for (unsigned i = 0; i < sizeof(bad) / sizeof(bad[0]); i++)
         CHECK(ap_conf_set_channel(&net, bad[i], "DE"));
-    CHECK_EQ(ap_conf_channel(&net), 13);
+    CHECK_EQ(ap_conf_channel(&net, "DE"), 13);
+    CHECK(ap_conf_channel(&net, "US") == 6 && ap_conf_channel(&net, "") == 6);     // the country changed
     CHECK(!ap_conf_set_channel(&net, "default", "") && !net.ap_channel);
 }
 

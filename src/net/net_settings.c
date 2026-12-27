@@ -130,7 +130,7 @@ static const settab_field_t network_fields[] = {
     {.tag = 15 | SETREC_TAG_OPTIONAL, .kind = SETTAB_U8, NET(ap_on), .max = 1},
     {.tag = 16 | SETREC_TAG_OPTIONAL, .kind = SETTAB_TEXT, NET(ap_name)},
     {.tag = 17 | SETREC_TAG_OPTIONAL, .kind = SETTAB_TEXT, .flags = SETTAB_SECRET, NET(ap_password)},
-    {.tag = 18 | SETREC_TAG_OPTIONAL, .kind = SETTAB_U8, NET(ap_security), .max = 2},
+    {.tag = 18 | SETREC_TAG_OPTIONAL, .kind = SETTAB_U8, NET(ap_security), .max = 3},
     {.tag = 19 | SETREC_TAG_OPTIONAL, .kind = SETTAB_U8, NET(ap_channel), .max = 13},
     {.tag = 20 | SETREC_TAG_OPTIONAL, .kind = SETTAB_BYTES, .flags = SETTAB_NO_KEY, NET(ap_addr)},
     {.tag = 21 | SETREC_TAG_OPTIONAL, .kind = SETTAB_U8, NET(ap_prefix), .max = 32},
