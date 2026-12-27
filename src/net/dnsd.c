@@ -71,8 +71,11 @@ static bool backwards(const char *t, size_t n, uint32_t *address) {
         if (at == from || v > 255 || (at - from > 1 && t[from] == '0'))
             return false;
         a |= (uint32_t)v << (8 * part);
-        if (part < 3 && (at >= n || t[at++] != '.'))
-            return false;
+        if (part < 3) {
+            if (at >= n || t[at] != '.')
+                return false;
+            at++;
+        }
     }
     *address = a;
     return at == n;
