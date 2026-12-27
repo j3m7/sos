@@ -11,6 +11,9 @@
 > - this page is rewritten in the form of the [dev-1 runbook](../otp/dev-1/RUNBOOK.md):
 >   a command, what you should see, and when to stop, for every step;
 > - you have reviewed and approved it.
+>
+> A proposal would replace steps 3 and 4 with one command on the board:
+> [keys-on-the-board.md](keys-on-the-board.md).
 
 Why each step exists is in [design.md](design.md) and [decisions.md](decisions.md). The step
 numbers (3.1 to 4.8) are referred to from the source code and decisions.md; keep them.

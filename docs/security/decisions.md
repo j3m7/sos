@@ -77,6 +77,10 @@ spare is needed. That cost is accepted in the draft; signing a test image with t
 key-holding machine would remove it. How to make them is in the [production
 runbook](production-runbook.md#make-the-signing-keys).
 
+**Proposed change (2026-12-26, not decided):** slots 2 and 3 stay blank on a production board, so that
+root can add keys on the board ([keys-on-the-board.md](keys-on-the-board.md)). That needs page 2
+locked against the bootloader (decision 11).
+
 ### 5. Glitch detector (OTP bit deferred)
 
 **Decided:** the firmware arms the detector at every boot, at sensitivity 3, on every board
@@ -209,6 +213,10 @@ The same goes for page 2 and a later change of boot keys. Also: the lock check i
 (#86) is no proof of history. Lock words can be written from the bootloader, so a board that
 was ever out of its owner's hands unlocked can't be shown clean by reading them.
 
+**Proposed change (2026-12-26, not decided):** pages 0 to 3, 62 and 63 are locked against the
+bootloader and stay open to Secure code, which locks them itself at every normal boot
+([keys-on-the-board.md](keys-on-the-board.md) §3).
+
 ### 12. Code that writes OTP
 
 The firmware a board runs every day has no code that can write OTP, so no bug in it can reach
@@ -217,6 +225,10 @@ job and replaced by the everyday firmware afterwards (#87). The cost is one more
 more flashes, once per board. It does not protect against someone with a cable, who can write
 OTP with `picotool` anyway; it is about the firmware's own mistakes. The alternative, one
 firmware with the command always present, was considered and not chosen.
+
+**Proposed change (2026-12-26, not decided):** the release image can write OTP, in a boot of its own
+with only the console, and every other boot locks OTP in hardware first
+([keys-on-the-board.md](keys-on-the-board.md)).
 
 ## To confirm
 
