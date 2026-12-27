@@ -2623,6 +2623,9 @@ static void run_crash(shell_t *sh, char *args) {
         shell_log_change(sh, "crash: key mode asked (testing)");
         shell_printf(sh, "restarting into key mode: open the terminal again\n");
         keymode_request(KEYMODE_TRY);
+        shell_eprintf(sh, "crash keymode: only with a terminal on USB\n");
+        shell_job_failed(sh);
+        return;
     }
     if (args && crash_memguard(sh, args))
         return;

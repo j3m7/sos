@@ -15,8 +15,11 @@
 // - A wrong password counts as at the login (core/failcount.h), with the same delay, before the
 //   next question. After KEYMODE_TRIES of them it ends.
 // - The button must be seen up, then held for KEYMODE_HOLD_MS: one that is stuck or was held
-//   from the start isn't an answer. Before the restart it must be up again, however key mode
-//   ends: held then, it would start the USB bootloader.
+//   from the start isn't an answer. It counts only while the terminal is there. Before the
+//   restart it must be up again, however key mode ends: held then, it would start the USB
+//   bootloader. That is waited for KEYMODE_LET_GO_MS at most, or a button that always reads as
+//   held would keep the board here.
+// - What was typed before a question was asked is thrown away, never its answer.
 // - A terminal that comes back after being away starts again at the password: it may be someone
 //   else's. While the operation runs nothing is read.
 // - Ctrl-C ends it, nothing written.
@@ -32,6 +35,7 @@
 
 #define KEYMODE_IDLE_MS 300000u         // nothing typed for this long: over
 #define KEYMODE_HOLD_MS 1000u
+#define KEYMODE_LET_GO_MS 60000u
 #define KEYMODE_TRIES   5u
 #define KEYMODE_LINE    64u             // the longest answer (a console password's too)
 
@@ -46,6 +50,12 @@ typedef enum {
 uint32_t keymode_pack(keymode_what_t what);
 // KEYMODE_NONE for anything keymode_pack() didn't make.
 keymode_what_t keymode_unpack(uint32_t word);
+
+// How it ended, in the same register for the next start's log: key mode's own log is gone by then.
+// `end` is a keymode_end_t (KEYMODE_RUNNING: it was cut short), `wrong` the wrong passwords.
+uint32_t keymode_pack_result(int end, unsigned wrong);
+// The line to log, or NULL if the word isn't a result. `serious`: more than a note.
+const char *keymode_result_text(uint32_t word, unsigned *wrong, bool *serious);
 
 // --- the operation and the board ---------------------------------------------------------------------
 
@@ -90,5 +100,8 @@ void keymode_start(const keymode_op_t *op, const keymode_io_t *io);
 
 // A bounded piece of work. Anything but KEYMODE_RUNNING: it is over and the board may restart.
 keymode_end_t keymode_step(void);
+
+// Wrong passwords so far, in this boot.
+unsigned keymode_wrong(void);
 
 #endif

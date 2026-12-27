@@ -14,6 +14,7 @@
 
 #include "core/bootsel.h"
 #include "core/failflash.h"
+#include "core/glitchdet.h"
 #include "core/keyprov.h"
 #include "core/log.h"
 #include "core/rootsource.h"
@@ -27,16 +28,30 @@
 #define REG_REQUEST (powman_hw->scratch[7])
 
 static keymode_what_t wanted;
+static uint32_t result;                 // of the key mode just before this start
 static const shell_io_t *console;
 
 void keymode_request(keymode_what_t what) {
+    if (!stdio_usb_connected())
+        return;
     REG_REQUEST = keymode_pack(what);
     wdog_reboot();
 }
 
 void keymode_boot(void) {
-    wanted = keymode_unpack(REG_REQUEST);
+    result = REG_REQUEST;
+    wanted = keymode_unpack(result);
     REG_REQUEST = 0;
+}
+
+void keymode_report(void) {
+    unsigned wrong;
+    bool serious;
+    const char *text = keymode_result_text(result, &wrong, &serious);
+    if (text)
+        log_msg(SOS_LOG_AUTH | (serious ? SOS_LOG_WARNING : SOS_LOG_NOTICE),
+                "key mode, before this start: %s; %u wrong password%s", text, wrong,
+                wrong == 1 ? "" : "s");
 }
 
 static const keymode_op_t *find_op(keymode_what_t what);
@@ -101,7 +116,8 @@ static const keymode_io_t board_io = {
 };
 
 // Not wdog_reboot(): the card and Wi-Fi, which that puts away first, were never started.
-static void __attribute__((noreturn)) restart(void) {
+static void __attribute__((noreturn)) restart(keymode_end_t how) {
+    REG_REQUEST = keymode_pack_result(how, keymode_wrong());
     write_text("Restarting.\n");
     sleep_ms(100);                      // for the line to go out
     watchdog_reboot(0, 0, 0);
@@ -113,19 +129,21 @@ void keymode_run(const shell_io_t *io) {
     console = io;
     const keymode_op_t *op = find_op(wanted);
     if (!op)                            // never: keymode_wanted() was asked first
-        restart();
+        restart(KEYMODE_STOPPED);
+    REG_REQUEST = keymode_pack_result(KEYMODE_RUNNING, 0);     // until it ends in order
     keyprov_lock();                     // no more keys: the root secret's page is closed
-    log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE, "key mode: %s", op->title);
     // A password that can't be checked must not count as none set (shell.c, console_no_keys()).
     if (!rootsource_ok() || settings_console_password_unknown()) {
         write_text("\nKey mode: the console's password can't be checked on this board.\n");
-        restart();
+        restart(KEYMODE_STOPPED);
     }
     keymode_start(op, &board_io);
-    while (keymode_step() == KEYMODE_RUNNING) {
+    keymode_end_t end;
+    while ((end = keymode_step()) == KEYMODE_RUNNING) {
         wdog_feed();
+        glitchdet_poll();               // how long this run was up, for the history
         if (!settings_console_checking())
             sleep_ms(2);
     }
-    restart();
+    restart(end);
 }

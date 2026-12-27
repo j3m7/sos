@@ -340,6 +340,7 @@ int main(void) {
     log_init(&log_hooks);
     log_msg(SOS_LOG_KERN | SOS_LOG_NOTICE, "SOS booting");
     otplock_report();
+    keymode_report();
 
     // Covers the rest of boot too: a hang there resets and retries instead of sitting dead.
     fault_boot();

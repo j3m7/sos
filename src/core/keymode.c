@@ -21,6 +21,27 @@ keymode_what_t keymode_unpack(uint32_t word) {
     return word == keymode_pack(KEYMODE_TRY) ? KEYMODE_TRY : KEYMODE_NONE;
 }
 
+#define RESULT_MAGIC 0x4b520000u        // "KR"; below it the end and the wrong passwords
+
+uint32_t keymode_pack_result(int how, unsigned n) {
+    return RESULT_MAGIC | ((uint32_t)how & 0xffu) << 8 | (n > 0xff ? 0xffu : n);
+}
+
+const char *keymode_result_text(uint32_t word, unsigned *n, bool *serious) {
+    if ((word & 0xffff0000u) != RESULT_MAGIC)
+        return NULL;
+    *n = word & 0xffu;
+    unsigned how = word >> 8 & 0xffu;
+    *serious = *n > 0 || (how != KEYMODE_DID && how != KEYMODE_STOPPED);
+    switch (how) {
+    case KEYMODE_RUNNING: return "cut short by a restart";
+    case KEYMODE_DID:     return "done";
+    case KEYMODE_FAILED:  return "FAILED";
+    case KEYMODE_STOPPED: return "ended, nothing was done";
+    default:              return NULL;
+    }
+}
+
 static const keymode_op_t *op;
 static const keymode_io_t *io;
 
@@ -40,6 +61,7 @@ static unsigned wrong;                  // passwords, in this boot
 static uint64_t not_before;             // no question before this
 static uint64_t active;                 // the last key, or the last question
 static uint64_t held_since;
+static uint64_t left_at;                // when LEAVING began
 static bool was_connected, said_let_go;
 
 static void wipe_line(void) {
@@ -55,6 +77,7 @@ static void leave(keymode_end_t how, const char *why) {
     end = how;
     state = LEAVING;
     said_let_go = false;
+    left_at = io->now_ms();
     io->write(why);
 }
 
@@ -64,6 +87,8 @@ static void stop(const char *why) {
 
 static void ask(void) {
     wipe_line();
+    for (unsigned i = 0; i < 4096 && io->read() >= 0; i++)
+        ;                               // typed before the question: not its answer
     active = io->now_ms();
     io->write(state == PASSWORD ? "Console password: " : op->question);
 }
@@ -204,7 +229,7 @@ static void poll_button(void) {
 
 keymode_end_t keymode_step(void) {
     if (state == LEAVING) {
-        if (!io->button())
+        if (!io->button() || io->now_ms() - left_at >= KEYMODE_LET_GO_MS)
             return end;
         if (!said_let_go) {
             said_let_go = true;
@@ -248,7 +273,15 @@ keymode_end_t keymode_step(void) {
         stop("\nNo answer.\n");
         return KEYMODE_RUNNING;
     }
-    if (state == BUTTON_UP || state == BUTTON_DOWN)
-        poll_button();
+    if (state == BUTTON_UP || state == BUTTON_DOWN) {
+        if (connected)
+            poll_button();
+        else
+            state = BUTTON_UP;          // nobody sees what it does: not now
+    }
     return KEYMODE_RUNNING;
+}
+
+unsigned keymode_wrong(void) {
+    return wrong;
 }

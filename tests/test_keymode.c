@@ -286,7 +286,72 @@ TEST(a_terminal_that_returns_starts_again) {
     }
 }
 
+TEST(what_was_typed_early_is_no_answer) {
+    start(false);
+    type("yes\r");
+    keymode_start(&op, &io);
+    press();
+    held = true;
+    go(3000);
+    CHECK_EQ(ran, 0);
+    CHECK(strstr(out, "Type 'yes': ") && !strstr(out, "BOOTSEL"));
+    start(true);                        // all of it at once: only the password counts
+    keymode_start(&op, &io);
+    type("secret\r\nyes\r\n");
+    go(1000);
+    CHECK_EQ(fails, 0);
+    CHECK(strstr(out, "Type 'yes': ") && !strstr(out, "BOOTSEL"));
+    start(true);                        // a corrected password, with CR LF
+    keymode_start(&op, &io);
+    type("sex\177cret\r\n");
+    go(1000);
+    CHECK_EQ(fails, 0);
+    CHECK_EQ(attempts, 1);
+    CHECK(strstr(out, "It does this."));
+}
+
+TEST(no_terminal_no_button) {
+    start(false);
+    keymode_start(&op, &io);
+    type("yes\r");
+    go(100);
+    there = false;
+    go(100);
+    held = true;
+    CHECK_EQ(go(5000), KEYMODE_RUNNING);
+    CHECK_EQ(ran, 0);
+    held = false;
+    CHECK_EQ(go(KEYMODE_IDLE_MS), KEYMODE_STOPPED);
+    CHECK_EQ(ran, 0);
+}
+
+TEST(a_button_that_reads_held_for_good) {
+    start(false);
+    held = true;
+    keymode_start(&op, &io);
+    type("\003");
+    CHECK_EQ(go(KEYMODE_LET_GO_MS - 1000), KEYMODE_RUNNING);
+    CHECK_EQ(go(2000), KEYMODE_STOPPED);
+}
+
+TEST(results) {
+    unsigned n;
+    bool serious;
+    CHECK(!keymode_result_text(0, &n, &serious));
+    CHECK(!keymode_result_text(keymode_pack(KEYMODE_TRY), &n, &serious));
+    CHECK(!keymode_result_text(keymode_pack_result(77, 0), &n, &serious));
+    CHECK(!strcmp(keymode_result_text(keymode_pack_result(KEYMODE_DID, 0), &n, &serious), "done"));
+    CHECK(!serious && n == 0);
+    CHECK(keymode_result_text(keymode_pack_result(KEYMODE_STOPPED, 5), &n, &serious) && serious && n == 5);
+    CHECK(keymode_result_text(keymode_pack_result(KEYMODE_RUNNING, 0), &n, &serious) && serious);
+    CHECK_EQ(keymode_unpack(keymode_pack_result(KEYMODE_DID, 0)), KEYMODE_NONE);
+}
+
 TEST_MAIN(
+    RUN(what_was_typed_early_is_no_answer);
+    RUN(no_terminal_no_button);
+    RUN(a_button_that_reads_held_for_good);
+    RUN(results);
     RUN(request_words);
     RUN(all_the_way);
     RUN(no_password_set);

@@ -10,11 +10,16 @@
 #include "core/keymode.h"
 #include "shell/shell.h"
 
-// Leave a request and restart into it. The caller has checked who asks, and logged it.
-void keymode_request(keymode_what_t what) __attribute__((noreturn));
+// Leave a request and restart into it. The caller has checked who asks, and logged it. Returns
+// only if there is no terminal on USB: key mode isn't on the UART console, where a terminal that
+// goes away can't be noticed.
+void keymode_request(keymode_what_t what);
 
 // At boot, first: take the request, so that it counts for this start only.
 void keymode_boot(void);
+
+// Once the log is there: how the key mode before this start ended, if that is what it was.
+void keymode_report(void);
 
 // Is this boot for key mode? Never on an update's trial.
 bool keymode_wanted(void);
