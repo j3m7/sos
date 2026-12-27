@@ -8,7 +8,8 @@
 // - Add: the key's hash goes into a blank slot, a row at a time, each read back; the whole slot is
 //   read again; only then is it marked valid. The boot ROM ignores a slot that isn't. Cut short, the
 //   same key can be added again: a slot that holds a part of its hash and nothing else is
-//   finished. A slot that ends up with something else in it is marked invalid, and is spent.
+//   finished. Every bit must be right, not only what error correction makes of them. A slot that
+//   ends up with something else in it is marked invalid, and is spent.
 // - Revoke: the slot is marked invalid. Refused if the key of the running firmware would then be in no
 //   usable slot: the board would never start again.
 //

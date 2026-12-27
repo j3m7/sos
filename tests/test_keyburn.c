@@ -229,9 +229,11 @@ TEST(bits_that_never_take) {
     uint32_t want = statecheck_otp_ecc((uint16_t)(key[2][10] | key[2][11] << 8));
     CHECK(__builtin_popcount(want) >= 2);
     stuck_row = row;
-    stuck_bits = want & -want;          // one: the correction copes
-    CHECK_EQ(add(key[2], 2, &s), KEYBURN_OK);
-    CHECK(usable(2, key[2]));
+    stuck_bits = want & -want;          // one: correction would cope, with nothing to spare
+    CHECK_EQ(add(key[2], 2, &s), KEYBURN_SPENT);
+    CHECK(!usable(2, NULL));
+    CHECK_EQ(add(key[2], 3, &s), KEYBURN_OK);
+    CHECK_EQ(s, 3);
     board();
     want = statecheck_otp_ecc((uint16_t)(key[2][10] | key[2][11] << 8));
     CHECK(__builtin_popcount(want) >= 2);
@@ -246,6 +248,69 @@ TEST(bits_that_never_take) {
     stuck_bits = KEYBURN_VALID(2);
     CHECK_EQ(add(key[2], 2, &s), KEYBURN_OK);
     CHECK(usable(2, key[2]));
+}
+
+// Two wrong check bits: beyond correction, though the data bits read right.
+TEST(check_bits_that_never_take) {
+    unsigned s, row = KEYBURN_KEY_ROW(2, 5);
+    board();
+    key[2][10] = 1;                     // 0x0001: three check bits
+    key[2][11] = 0;
+    uint32_t check = statecheck_otp_ecc(1) & 0x3f0000u;
+    CHECK(__builtin_popcount(check) >= 2);
+    stuck_row = row;
+    stuck_bits = check & -check;
+    stuck_bits |= (check & ~stuck_bits) & -(check & ~stuck_bits);
+    CHECK_EQ(add(key[2], 2, &s), KEYBURN_SPENT);
+    CHECK(!usable(2, NULL));
+    // Nor is a slot like that a reason to let the running key's good one go.
+    board();
+    put(2, key[0], true, false);
+    CHECK_EQ(revoke(0, key[0]), KEYBURN_OK);
+    board();
+    put(2, key[0], true, false);
+    otp[row] ^= 0x030000u;
+    CHECK_EQ(revoke(0, key[0]), KEYBURN_IN_USE);
+    CHECK_EQ(writes, 0);
+    otp[row] ^= 0x010000u;              // one wrong bit: the boot ROM takes it
+    CHECK_EQ(revoke(0, key[0]), KEYBURN_OK);
+}
+
+// A chip may come with a bit set in a row: the row is then written inverted.
+TEST(a_bit_set_from_the_factory) {
+    for (unsigned bit = 0; bit < 24; bit++) {
+        for (int n = -1; n < 19; n++) {
+            unsigned s;
+            board();
+            otp[KEYBURN_KEY_ROW(2, 5)] = 1u << bit;
+            otp[KEYBURN_KEY_ROW(2, 2)] = 1u << bit;     // where the hash has zeros
+            CHECK_EQ(revoke(2, key[0]), f_ecc(NULL, KEYBURN_KEY_ROW(2, 5)) ? KEYBURN_OK : KEYBURN_BLANK);
+            if (writes)
+                continue;
+            cut_at = n;
+            add(key[2], 2, &s);
+            CHECK(!usable(2, NULL) || usable(2, key[2]));
+            no_faults();
+            keyburn_result_t r = add(key[2], 2, &s);
+            CHECK(r == KEYBURN_OK || r == KEYBURN_THERE);
+            CHECK_EQ(s, 2);
+            CHECK(usable(2, key[2]));
+        }
+    }
+}
+
+// Adding a key that is trusted already never touches its slot but for a missing mark.
+TEST(a_trusted_slot_is_never_spoiled) {
+    for (unsigned bit = 0; bit < 22; bit++) {
+        unsigned s;
+        board();
+        otp[KEYBURN_KEY_ROW(0, 3)] ^= 1u << bit;    // corrected
+        otp[0x4d] &= ~KEYBURN_VALID(0);
+        CHECK_EQ(add(key[0], 0, &s), KEYBURN_OK);
+        CHECK_EQ(writes, 1);
+        CHECK(usable(0, key[0]) && (otp[0x4d] & KEYBURN_VALID(0)));
+        CHECK_EQ(otp[0x4b] >> 8, 0);
+    }
 }
 
 TEST(a_slot_that_goes_wrong_is_spent) {
@@ -300,6 +365,9 @@ TEST_MAIN(
     RUN(power_cut_in_every_write_of_a_revoke);
     RUN(a_write_that_fails_once);
     RUN(bits_that_never_take);
+    RUN(check_bits_that_never_take);
+    RUN(a_bit_set_from_the_factory);
+    RUN(a_trusted_slot_is_never_spoiled);
     RUN(a_slot_that_goes_wrong_is_spent);
     RUN(slots_with_a_stray_mark_are_left_alone);
     RUN(the_fence);

@@ -104,6 +104,21 @@ static bool tell(void (*write)(const char *), keyburn_result_t r) {
 
 static unsigned revoke_slot;
 
+#if SOS_BOARD_PLUS2
+// Can firmware still be put on over USB? Not if its boot loader is off for good, or can't be told.
+static bool usb_loader_on(void) {
+    uint32_t f[3];
+    const uint32_t off = OTP_DATA_BOOT_FLAGS0_DISABLE_BOOTSEL_USB_PICOBOOT_IFC_BITS |
+                         OTP_DATA_BOOT_FLAGS0_DISABLE_BOOTSEL_USB_MSD_IFC_BITS;
+    for (unsigned i = 0; i < 3; i++) {
+        f[i] = otpread_raw(OTP_DATA_BOOT_FLAGS0_ROW + i);
+        if (f[i] == 0xffffffffu)
+            return false;
+    }
+    return (bootkey_vote(f, 3, 2) & off) != off;
+}
+#endif
+
 static const char *revoke_prepare(void) {
     const char *why = keyops_refused((keymode_req_t){ KEYMODE_REVOKE, revoke_slot });
     bootkey_otp_t otp;
@@ -118,8 +133,12 @@ static const char *revoke_prepare(void) {
     slot_id_t run = slot_running(), at = run == SLOT_A ? SLOT_B : run == SLOT_B ? SLOT_A : SLOT_NONE;
     uint8_t h[BOOTKEY_HASH_LEN];
     if (at != SLOT_NONE && image_key(slot_bytes(at), SLOT_SIZE, h) &&
-        !memcmp(h, otp.slot[revoke_slot], BOOTKEY_HASH_LEN))
+        !memcmp(h, otp.slot[revoke_slot], BOOTKEY_HASH_LEN)) {
+        if (!usb_loader_on())
+            return "the firmware in the other update slot is signed with that key, and with the USB boot "
+                   "loader off it is the only way back: replace it with an update first";
         other = "The firmware kept in the other update slot is signed with it and won't start either.\n";
+    }
 #endif
     snprintf(text, sizeof(text), "This revokes boot key slot %u FOR GOOD:\n  %s\n"
              "Firmware signed with that key never starts on this board again, and the slot can't be "
