@@ -241,7 +241,7 @@ firmware with the command always present, was considered and not chosen.
 **Agreed 2026-12-26, written, not in everyday firmware yet:** the board writes its own OTP, with `secure`, `bootkey add`
 and `revoke`, and `shred`, in a boot with only the console ([keys-on-the-board.md](keys-on-the-board.md),
 [shred.md](shred.md)). They are only in a build with `-DSOS_PERMANENT_COMMANDS=ON` until those writes have been tried on a
-board that may be lost. The burn image stays until then. Every boot of every image but the burn image's locks
+board that may be lost ([#1814](https://github.com/j3m7/sos/issues/1814)). The burn image stays until then. Every boot of every image but the burn image's locks
 OTP in hardware first (`core/otplock.h`).
 
 ## To confirm

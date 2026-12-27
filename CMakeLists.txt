@@ -1085,7 +1085,7 @@ if (SOS_BURN_IMAGE)
 endif()
 
 # `secure`, `bootkey add` and `revoke`, and `shred` (docs/security/keys-on-the-board.md, shred.md): what they
-# write to OTP is for good, and no board has run those writes yet. Until one has, only a build that asks for
+# write to OTP is for good, and no board has run those writes yet (#1814). Until one has, only a build that asks for
 # them has them, for a board that may be lost. Everyday firmware has no code that programs OTP: this list
 # and the burn image's two files are all of it.
 option(SOS_PERMANENT_COMMANDS "secure, bootkey add and revoke, shred: they change a board for good" OFF)

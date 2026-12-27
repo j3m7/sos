@@ -2,7 +2,8 @@
 
 Status (2026-12-27): **written, all but `secure usb-off`, and not in everyday firmware yet.** Every boot locks OTP (§3).
 Key mode and the commands are only in builds with `-DSOS_PERMANENT_COMMANDS=ON`, until their permanent writes have
-been tried on a board that may be lost; host tests cover them so far. No runbook uses them yet. It will
+been tried on a board that may be lost; host tests cover them so far
+([#1814](https://github.com/j3m7/sos/issues/1814)). No runbook uses them yet. It will
 replace [decision 12](decisions.md#12-code-that-writes-otp) and change the production column of
 decisions 1 to 4 and 11. How things work today is in [design.md](design.md).
 

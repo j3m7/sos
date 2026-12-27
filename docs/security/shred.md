@@ -1,7 +1,7 @@
 # `shred`: destroy the data on a board
 
 Status (2026-12-27): **decided by the user (§2). Written, and only in builds with
-`-DSOS_PERMANENT_COMMANDS=ON`; no board has run it (§13).** It belongs with
+`-DSOS_PERMANENT_COMMANDS=ON`; no board has run it (§13, [#1814](https://github.com/j3m7/sos/issues/1814)).** It belongs with
 [keys-on-the-board.md](keys-on-the-board.md) ("K" below), whose boot locks and key mode it uses, and is
 to be tested with it on dev-1.
 
