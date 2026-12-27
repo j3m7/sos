@@ -58,6 +58,10 @@ typedef enum {
 dhcpd_what_t dhcpd_message(dhcpd_t *d, uint32_t now_s, const uint8_t *m, size_t len, const uint8_t src[6],
                            uint8_t out[DHCPD_ANSWER], const dhcpd_lease_t **who);
 
+// Where that answer goes: the address that the client has and uses already (it renews, or has set one by
+// hand), as some then listen on that alone; 0: to everybody.
+uint32_t dhcpd_to(const dhcpd_t *d, const uint8_t out[DHCPD_ANSWER]);
+
 // The n clients that the chip has: the leases of others end after DHCPD_GONE_S.
 void dhcpd_clients(dhcpd_t *d, uint32_t now_s, const uint8_t (*macs)[6], unsigned n);
 

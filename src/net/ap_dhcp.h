@@ -28,10 +28,12 @@ bool ap_dhcp_waits(void);
 // The clients the chip has. Answers what waits, or drops it.
 void ap_dhcp_clients(const uint8_t (*macs)[6], unsigned n);
 
-// What the log should say, the oldest first; false: nothing. what: DHCPD_NEW, _FULL or _IN_USE.
+// What the log should say, the oldest first; false: nothing. what: DHCPD_NEW, _FULL or _IN_USE; or
+// DHCPD_NOTHING, for how many were left out, as a client can cause any number of them.
 typedef struct {
     dhcpd_what_t what;
-    dhcpd_lease_t lease;                    // not for DHCPD_FULL
+    dhcpd_lease_t lease;                    // for DHCPD_NEW and _IN_USE
+    unsigned missed;                        // for DHCPD_NOTHING
 } ap_dhcp_news_t;
 bool ap_dhcp_news(ap_dhcp_news_t *out);
 

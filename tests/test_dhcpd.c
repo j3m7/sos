@@ -296,6 +296,51 @@ TEST(every_network_that_can_be_set) {
     CHECK(d.lease[12].address && !d.lease[13].address);     // 13 besides the board
 }
 
+TEST(a_declined_one_comes_last) {
+    dhcpd_start(&d, SELF, 24, 10, "sos");
+    uint32_t seen[5];
+    for (unsigned i = 0; i < 5; i++) {      // one client, and every address it gets is in use
+        CHECK_EQ(discover(1, 0), DHCPD_ANSWERED);
+        seen[i] = yours();
+        for (unsigned k = 0; k < i; k++)
+            CHECK(seen[k] != seen[i]);
+        begin(1, DECLINE);
+        option32(54, SELF);
+        option32(50, seen[i]);
+        CHECK_EQ(from(1), DHCPD_IN_USE);
+    }
+}
+
+TEST(where_an_answer_goes) {
+    dhcpd_start(&d, SELF, 24, 10, "sos");
+    discover(1, 0);
+    uint32_t a = yours();
+    CHECK_EQ(dhcpd_to(&d, out), 0);
+    request(1, SELF, a, 0, "");
+    CHECK(type() == ACK && !dhcpd_to(&d, out));         // it doesn't use it yet
+    request(1, 0, 0, a, "");
+    CHECK(type() == ACK && dhcpd_to(&d, out) == a);     // renewed
+    request(1, 0, 0, a + 100, "");
+    CHECK(type() == NAK && !dhcpd_to(&d, out));
+    static const struct { uint32_t has; bool to; } by_hand[] = {
+        {SELF + 4, true}, {SELF, false}, {SELF - 1, false}, {SELF + 254, false}, {0x08080808, false}, {0, false}};
+    for (unsigned i = 0; i < sizeof(by_hand) / sizeof(by_hand[0]); i++) {
+        begin(2, INFORM);
+        put32(m + 12, by_hand[i].has);
+        CHECK_EQ(from(2), DHCPD_ANSWERED);
+        CHECK_EQ(dhcpd_to(&d, out), by_hand[i].to ? by_hand[i].has : 0);
+    }
+}
+
+TEST(some_are_left_for_addresses_by_hand) {
+    for (uint32_t self = SELF; self < SELF + 14; self++) {
+        dhcpd_start(&d, self, 28, 10, "sos");
+        for (unsigned i = 0; i < 10; i++)
+            CHECK(d.lease[i].address >= SELF + 3 && d.lease[i].address < SELF + 14 && d.lease[i].address != self);
+    }
+}
+
 TEST_MAIN(RUN(a_client_gets_an_address); RUN(the_same_one_again); RUN(after_a_restart_of_the_board);
           RUN(no_more_than_there_are); RUN(clients_that_left); RUN(names); RUN(an_address_in_use);
-          RUN(what_gets_no_answer); RUN(inform); RUN(every_network_that_can_be_set);)
+          RUN(what_gets_no_answer); RUN(inform); RUN(every_network_that_can_be_set); RUN(a_declined_one_comes_last);
+          RUN(where_an_answer_goes); RUN(some_are_left_for_addresses_by_hand);)

@@ -178,8 +178,9 @@ void dhcpd_start(dhcpd_t *d, uint32_t address, uint8_t prefix, unsigned clients,
     uint32_t net = address & prefix_mask(prefix), last = (net | ~prefix_mask(prefix)) - 1;
     if (clients > DHCPD_LEASES)
         clients = DHCPD_LEASES;
-    // From .10 where that leaves enough, so that some are free for addresses set by hand.
-    uint32_t a = net + 10 + clients <= last ? net + 10 : net + 1;
+    // The upper end, from .10 where that leaves enough, so that some are free for addresses set by hand.
+    // One more than the clients, as the board's own may be among them.
+    uint32_t a = net + 10 + clients <= last ? net + 10 : last - net > clients ? last - clients : net + 1;
     for (unsigned i = 0; i < clients && a <= last; a++)
         if (a != address)
             d->lease[i++].address = a;
@@ -256,7 +257,9 @@ static dhcpd_what_t decline(dhcpd_t *d, uint32_t now_s, const uint8_t *mac, cons
     for (unsigned i = 0; i < DHCPD_LEASES; i++)
         out_of_use += d->lease[i].state == DHCPD_DECLINED;
     end(l);
-    memset(l->mac, 0, 6);
+    // Neither a client's (it is a group's) nor nobody's: choose() then takes it last, not first.
+    memcpy(l->mac, "\1\0\0\0\0\0", 6);
+    l->until_s = now_s;
     if (out_of_use < 2) {                   // or one client could take them all
         l->state = DHCPD_DECLINED;
         l->until_s = now_s + DHCPD_DECLINED_S;
@@ -304,6 +307,14 @@ dhcpd_what_t dhcpd_message(dhcpd_t *d, uint32_t now_s, const uint8_t *m, size_t 
     default:
         return DHCPD_NOTHING;
     }
+}
+
+uint32_t dhcpd_to(const dhcpd_t *d, const uint8_t out[DHCPD_ANSWER]) {
+    uint32_t has = get32(out + M_CIADDR), yours = get32(out + M_YIADDR), mask = prefix_mask(d->prefix);
+    if (!has || (yours && yours != has) || has == d->self || ((has ^ d->self) & mask) || !(has & ~mask) ||
+        !(~has & ~mask))
+        return 0;
+    return has;
 }
 
 void dhcpd_clients(dhcpd_t *d, uint32_t now_s, const uint8_t (*macs)[6], unsigned n) {

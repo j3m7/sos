@@ -211,6 +211,50 @@ TEST(a_client_that_left) {
     CHECK(ap_dhcp_lease(clients[0], &l));
 }
 
+TEST(a_renewal_is_answered_to_the_client_alone) {
+    start();
+    ap_dhcp_clients(clients, 1);
+    message(3, 1, 1, 0xc0a8040au);
+    arrives(&ap);
+    CHECK_EQ(sent_n, 1);
+    message(3, 1, 1, 0);
+    memcpy(frame + 42 + 12, "\xc0\xa8\x04\x0a", 4);      // ciaddr
+    arrives(&ap);
+    CHECK(sent_n == 2 && sent[12] == 8 && sent[13] == 6);   // ARP: who has it?
+    memset(frame, 0, sizeof(frame));
+    memcpy(frame, ap.hwaddr, 6);
+    memcpy(frame + 6, clients[0], 6);
+    memcpy(frame + 12, "\x08\x06\x00\x01\x08\x00\x06\x04\x00\x02", 10);
+    memcpy(frame + 22, clients[0], 6);
+    memcpy(frame + 28, "\xc0\xa8\x04\x0a", 4);
+    memcpy(frame + 32, ap.hwaddr, 6);
+    memcpy(frame + 38, "\xc0\xa8\x04\x01", 4);
+    frame_len = 60;
+    arrives(&ap);
+    CHECK(sent_n == 3 && !memcmp(sent, clients[0], 6) && !memcmp(sent + 30, "\xc0\xa8\x04\x0a", 4));
+    CHECK(sent[37] == 68 && sent[42 + 242] == 5 && yours() == 0xc0a8040au);
+}
+
+TEST(the_log_is_not_flooded) {
+    start();
+    ap_dhcp_clients(clients, 1);
+    ap_dhcp_news_t x;
+    unsigned lines = 0;
+    for (unsigned i = 0; i < 100; i++) {                // from one address to another and back
+        message(3, 1, 1, 0xc0a8040au + i % 2);
+        arrives(&ap);
+        while (ap_dhcp_news(&x))
+            lines += x.what == DHCPD_NEW;
+    }
+    CHECK_EQ(lines, 20);
+    now_ms += 60000;
+    CHECK(ap_dhcp_news(&x) && x.what == DHCPD_NOTHING && x.missed == 80);
+    CHECK(!ap_dhcp_news(&x));
+    message(3, 1, 1, 0xc0a8040au);
+    arrives(&ap);
+    CHECK(ap_dhcp_news(&x) && x.what == DHCPD_NEW);
+}
+
 TEST(nothing_is_left_over) {
     for (unsigned i = 0; i < 50; i++) {
         start();
@@ -233,4 +277,6 @@ static void networks(void) {
 }
 
 TEST_MAIN(networks(); RUN(a_known_client_is_answered_at_once); RUN(a_new_one_waits_for_the_list);
-          RUN(who_gets_nothing); RUN(a_client_that_left); RUN(nothing_is_left_over);)
+          RUN(who_gets_nothing); RUN(a_client_that_left); RUN(a_renewal_is_answered_to_the_client_alone);
+          RUN(the_log_is_not_flooded);
+          RUN(nothing_is_left_over);)

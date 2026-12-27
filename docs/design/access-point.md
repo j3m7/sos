@@ -257,8 +257,8 @@ fuzzed; `src/net/ap_dhcp.c` the socket; `src/net/wifi_ap.c` asks the chip who is
   domain name `home.arpa` (RFC 8375). No router while nothing is upstream: clients get no default
   route through the board.
 - **Pool:** worked out from the prefix: the subnet's addresses without the network, broadcast and
-  board addresses, from `.10` where the subnet is big enough, at most as many as the chip takes
-  clients (10, §3.1), at most 16.
+  board addresses, from `.10` where the subnet is big enough, else its upper end, at most as many as
+  the chip takes clients (10, §3.1), at most 16. An address that a client found in use comes last.
 - **Only for clients the chip has let in.** `chaddr` must be the Ethernet source of the frame, and
   that address must be among the stations the chip reports (`cyw43_wifi_ap_get_stas()`). One client
   then holds one lease, whatever it writes into the message.
@@ -282,8 +282,11 @@ fuzzed; `src/net/ap_dhcp.c` the socket; `src/net/wifi_ap.c` asks the chip who is
   RFC 2131 §4.3.2 says a server with no record of the client stays silent; this one is the only
   server on its network, so it ACKs when the address is free. Names and addresses come back without
   anything stored.
-- **Answers are broadcast,** the simplest way to reach a client without an address, which can't
-  answer ARP. RFC 2131 allows it, and clients take it.
+- **Answers are broadcast to a client without an address,** which can't answer ARP. One that renews, or
+  asks with an address set by hand, gets its answer there alone (RFC 2131 §4.1): systemd-networkd
+  then listens on that address only, where Linux delivers no broadcast.
+- **At most 20 log lines a minute** about addresses, then how many were left out: a client can cause any
+  number.
 - **The hostname option (12)** is kept with the lease when it is a valid name (§8). An invalid one
   is ignored, and the client still gets an address.
 - **One message at a time**, in the network context, straight from its pbuf; the one that waits

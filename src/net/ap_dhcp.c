@@ -18,6 +18,8 @@
 #define PORT_CLIENT 68u
 #define NEWS        16u
 #define FULL_S      60u                     // between two lines about no address left
+#define SAY_S       60u
+#define SAY_MOST    20u                     // lines in that time: all clients back at once, and some
 
 static struct udp_pcb *pcb;                 // NULL: closed
 static struct netif *on;
@@ -29,6 +31,8 @@ static uint8_t waiting_mac[6];
 static ap_dhcp_news_t news[NEWS];
 static unsigned news_n;
 static uint32_t full_s;                     // 0: not said
+static uint32_t say_s;                      // when the lines were last counted from none
+static unsigned said, missed;
 
 // Seconds since the start, from 1: sys_now() itself wraps after 49 days, and is asked more often.
 static uint32_t now_s(void) {
@@ -46,9 +50,16 @@ static void say(dhcpd_what_t what, const dhcpd_lease_t *who) {
             return;
         full_s = now;
     }
-    if (news_n == NEWS)
+    if (!missed && now - say_s >= SAY_S) {  // what was missed is told first (ap_dhcp_news())
+        say_s = now;
+        said = 0;
+    }
+    if (news_n == NEWS || said == SAY_MOST) {
+        missed++;
         return;
-    news[news_n++] = (ap_dhcp_news_t){what, who ? *who : (dhcpd_lease_t){0}};
+    }
+    said++;
+    news[news_n++] = (ap_dhcp_news_t){.what = what, .lease = who ? *who : (dhcpd_lease_t){0}};
     loop_wake(WAKE_NET);
 }
 
@@ -64,8 +75,11 @@ static void handle(const struct pbuf *p, const uint8_t mac[6]) {
     if (!a)
         return;                             // it asks again
     pbuf_take(a, out, sizeof(out));
-    // To everybody: a client without an address answers no ARP.
-    udp_sendto_if(pcb, a, IP_ADDR_BROADCAST, PORT_CLIENT, on);
+    ip_addr_t to = *IP_ADDR_BROADCAST;      // a client without an address answers no ARP
+    uint32_t has = dhcpd_to(&server, out);
+    if (has)
+        ip_addr_set_ip4_u32(&to, lwip_htonl(has));
+    udp_sendto_if(pcb, a, &to, PORT_CLIENT, on);
     pbuf_free(a);
 }
 
@@ -107,7 +121,8 @@ void ap_dhcp_close(void) {
     waiting = NULL;
     on = NULL;
     known_n = news_n = 0;
-    full_s = 0;
+    full_s = say_s = 0;
+    said = missed = 0;
     memset(&server, 0, sizeof(server));
 }
 
@@ -155,8 +170,13 @@ void ap_dhcp_clients(const uint8_t (*macs)[6], unsigned n) {
 }
 
 bool ap_dhcp_news(ap_dhcp_news_t *out) {
-    if (!news_n)
-        return false;
+    if (!news_n) {
+        if (!missed || now_s() - say_s < SAY_S)
+            return false;
+        *out = (ap_dhcp_news_t){.what = DHCPD_NOTHING, .missed = missed};
+        missed = 0;
+        return true;
+    }
     *out = news[0];
     memmove(news, news + 1, --news_n * sizeof(news[0]));
     return true;

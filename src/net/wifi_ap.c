@@ -187,8 +187,11 @@ static void poll_clients(void) {
                     m[0], m[1], m[2], m[3], m[4], m[5], x.lease.name[0] ? x.lease.name : "no name", ip);
         else if (x.what == DHCPD_IN_USE)
             log_msg(SOS_LOG_DAEMON | SOS_LOG_WARNING, "wifi ap: a client says %s is in use", ip);
-        else
+        else if (x.what == DHCPD_FULL)
             log_msg(SOS_LOG_DAEMON | SOS_LOG_WARNING, "wifi ap: no address left for a client");
+        else
+            log_msg(SOS_LOG_DAEMON | SOS_LOG_WARNING, "wifi ap: %u more messages about addresses left out",
+                    x.missed);
     }
 }
 
