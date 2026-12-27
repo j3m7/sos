@@ -42,6 +42,8 @@ that the board keeps a secret. On a production board debug must not stay open; w
 turned off for good (`CRIT1.DEBUG_DISABLE`) or kept behind a debug key is **still to decide**
 (#100). The runbook draft assumes off for good.
 
+**Agreed 2026-12-26, not built:** off for good on a production board.
+
 ### 2. USB bootloader
 
 Kept on dev-1, and kept for now on a production board, because more fixes are expected and
@@ -54,6 +56,8 @@ back from a forgotten console password: with the bootloader disabled, the config
 be erased from outside, and the console is locked for good (SSH with a trusted key still
 works).
 
+**Agreed 2026-12-26, not built:** kept on a production board.
+
 ### 3. Reboot into the bootloader on command
 
 `ninja flash` and `tools/provision.sh` rely on it (`picotool load -f`), and on dev-1 the
@@ -61,6 +65,9 @@ sessions flash with nobody at the button, so dev-1 keeps it. On a production boa
 `BOOT_FLAGS0.DISABLE_WATCHDOG_SCRATCH` removes it, as the other workaround for E20; flashing
 then needs someone to hold BOOTSEL while plugging the board in. To-confirm items 2 and 6 must be
 closed first.
+
+**Agreed 2026-12-26, not built:** not set on a production Plus 2 W. The flag also stops the restart
+`update install` and `update back` need ([keys-on-the-board.md](keys-on-the-board.md) §8).
 
 ### 4. Signing keys
 
@@ -77,9 +84,9 @@ spare is needed. That cost is accepted in the draft; signing a test image with t
 key-holding machine would remove it. How to make them is in the [production
 runbook](production-runbook.md#make-the-signing-keys).
 
-**Proposed change (2026-12-26, not decided):** slots 2 and 3 stay blank on a production board, so that
-root can add keys on the board ([keys-on-the-board.md](keys-on-the-board.md)). That needs page 2
-locked against the bootloader (decision 11).
+**Agreed 2026-12-26, not built:** slots 2 and 3 stay blank on a production board, so that root can
+add keys, each approved by a key the board already trusts
+([keys-on-the-board.md](keys-on-the-board.md) §6). That needs page 2 locked (decision 11).
 
 ### 5. Glitch detector (OTP bit deferred)
 
@@ -213,9 +220,10 @@ The same goes for page 2 and a later change of boot keys. Also: the lock check i
 (#86) is no proof of history. Lock words can be written from the bootloader, so a board that
 was ever out of its owner's hands unlocked can't be shown clean by reading them.
 
-**Proposed change (2026-12-26, not decided):** pages 0 to 3, 62 and 63 are locked against the
-bootloader and stay open to Secure code, which locks them itself at every normal boot
-([keys-on-the-board.md](keys-on-the-board.md) §3).
+**Agreed 2026-12-26, not built:** pages 1 to 3 are locked against the bootloader and stay open to
+Secure code, which locks them itself at every normal boot
+([keys-on-the-board.md](keys-on-the-board.md) §3). Page 0, named above, is read-only from the factory
+and can't be locked further (datasheet §13.5.5).
 
 ### 12. Code that writes OTP
 
@@ -226,8 +234,8 @@ more flashes, once per board. It does not protect against someone with a cable, 
 OTP with `picotool` anyway; it is about the firmware's own mistakes. The alternative, one
 firmware with the command always present, was considered and not chosen.
 
-**Proposed change (2026-12-26, not decided):** the release image can write OTP, in a boot of its own
-with only the console, and every other boot locks OTP in hardware first
+**Agreed 2026-12-26, not built:** the release image can write OTP, in a boot of its own with only the
+console, and every other boot locks OTP in hardware first
 ([keys-on-the-board.md](keys-on-the-board.md)).
 
 ## To confirm

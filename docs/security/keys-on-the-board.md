@@ -1,15 +1,15 @@
 # Securing a board from its own console: design change
 
-Status (2026-12-26): **proposal. Nothing here is built, and no runbook uses it yet.** It would
+Status (2026-12-26): **agreed, nothing here is built, and no runbook uses it yet.** It will
 replace [decision 12](decisions.md#12-code-that-writes-otp) and change the production column of
-decisions 4 and 11. How things work today is in [design.md](design.md).
+decisions 1 to 4 and 11. How things work today is in [design.md](design.md).
 
 ## 1. The problem
 
 - **A leaked signing key can't be revoked from the board.** The remedy in the
   [production runbook](production-runbook.md) is a `picotool` write of `BOOT_FLAGS1.KEY_INVALID`
   over USB. Once the pages are locked as proposed in decision 11, `picotool` can't make that write
-  either, so nothing could.
+  either; only a signed image made for the purpose could, and there is none.
 - **A lost or revoked key can't be replaced.** The plan marks slots 2 and 3 invalid.
 - **Securing a board is long and done by hand:** two images, and permanent writes typed one at a
   time, where a wrong key hash leaves a dead board.
@@ -19,39 +19,51 @@ release image secures an open board and looks after its keys afterwards.
 
 ## 2. Decisions
 
+Taken by the user on 2026-12-26, for a production board:
+
 | # | Question | Answer |
 |---|---|---|
-| 1 | Who may revoke a boot key | **Taken** (the user, 2026-12-26): root, permanently, without another computer's tools |
-| 2 | Which image writes OTP | *Recommended:* the release image, in key mode only (§4). The burn image goes |
-| 3 | Slots 2 and 3 | *Recommended:* left blank, for keys added later (§6) |
-| 4 | OTP pages 0 to 3, 62 and 63 | *Recommended:* read-only to the USB bootloader for good, writable by Secure code in OTP, and locked by SOS at every normal boot (§3) |
-| 5 | Checking the key's fingerprint | *Recommended:* always. The board can't do it for you (§5) |
-| 6 | A board with one key | *Recommended:* allowed, with a warning |
-| 7 | Debug port, USB bootloader, glitch detector bit | **Open:** decisions 1, 2 and 5. This draft turns debug off, keeps the bootloader and leaves the glitch bit alone |
+| 1 | Who may revoke a boot key | Root, permanently, without another computer's tools (§7) |
+| 2 | Who may add one | Root, with the approval of a key the board already trusts (§6) |
+| 3 | Which image writes OTP | The release image, in key mode only (§4). The burn image goes |
+| 4 | Slots 2 and 3 | Left blank, for keys added later |
+| 5 | The key pages | Read-only to the USB bootloader for good; open to Secure code in OTP, and locked by SOS at every normal boot (§3) |
+| 6 | Checking the key's fingerprint | Always. The board can't do it for you (§5) |
+| 7 | A board with one key | Allowed, with a warning |
+| 8 | Debug port (decision 1) | Off for good |
+| 9 | USB bootloader (decision 2) | Kept |
+| 10 | `DISABLE_WATCHDOG_SCRATCH` (decision 3) | Not set on a Plus 2 W, since `update` needs what it turns off (§8). Set on a Pico 2 W |
+
+**Open:** the glitch detector bit (decision 5), which waits for its week-long test.
 
 ## 3. Locks: what replaces decision 12
 
 Decision 12 keeps OTP writing code out of everyday firmware, so that a bug can't reach OTP. Here
 the hardware refuses the write instead. Each OTP page has a lock for Secure code and one for the
-bootloader, in OTP for good, and an `SW_LOCK` register that tightens the lock until the next reset
-and can't be loosened.
+bootloader, in OTP for good, and an `SW_LOCK` register that tightens the lock until OTP is next reset.
 
 - **Every normal boot** sets `SW_LOCK` to Secure read-only on every page, before any record is
   read from flash and before USB input, the network or core 1 start. The root secret's page still
   goes on to inaccessible, as today. Reads work as before, so `bootkey`, `version` and `health` don't change.
-- **All pages, not only the keys':** 62 and 63 hold the other pages' lock words, so a bug writing
-  there could shut a key page for good.
+- **All pages, not only the keys':** a page's lock also guards its own lock word (datasheet §13.5.4), so
+  a bug can't shut a page for good either.
+- **It also sets `BOOTDIS.NEXT`,** in the OTP and the POWMAN registers. A reset of OTP reopens soft
+  locks, and Secure code could combine one with a boot vector to run before SOS locks them again.
+  `BOOTDIS` makes the boot ROM ignore such vectors; the datasheet gives it for this purpose.
 - **SOS reads the registers back.** If a lock didn't take, it logs an error and `health` fails.
-- **In OTP,** `secure` makes pages 0 to 3, 62 and 63 bootloader read-only and leaves their Secure
-  lock open. That is what lets key mode write and `picotool` not.
+- **In OTP,** `secure` makes pages 1, 2 and 3 bootloader read-only and leaves their Secure lock open.
+  That is what lets key mode write and `picotool` not. Page 0 is read-only from the factory and
+  can't be locked further. Lock word 62 is made bootloader read-only too: on an A2, erratum E15
+  makes the boot ROM apply it to the lock words of pages 0 to 31.
 
-What this doesn't stop: code that is signed but doesn't set the locks. Any release from before this
-change is such code, and rollback protection is off (decision 8). So a production board's key must
-never have signed an older release, or the burn image.
+**How far this goes.** Against a bug that writes where it shouldn't, `SW_LOCK` is enough. Against an
+attacker who runs code with full privileges, it holds only as far as `BOOTDIS` does, and that may
+conflict with `update` (§10, item 1). If it does, this part is a bug guard and no more, and the user
+decides again.
 
-An attacker who runs code with full privileges in a normal boot can't write OTP: the lock holds
-until a reset, and after one only signed code runs. They can ask for key mode, which gets them a
-prompt (§4).
+**Firmware that is signed but doesn't set the locks** gets around all of it. Any release from before
+this change is such firmware, and rollback protection is off (decision 8). So a production board's
+key must never have signed an older release, or the burn image.
 
 ## 4. Key mode
 
@@ -64,8 +76,9 @@ permanent marker.
 2. The board keeps a one-time request and restarts. The request names the command and slot, nothing
    else; it is cleared when read, and doesn't survive a power cut.
 3. The board starts without Wi-Fi, SSH, the web server, cron, scripts, native programs, core 1 or
-   the card. Only the pages this command writes stay unlocked: 1 and 2 for `bootkey`, every page it
-   needs for `secure`.
+   the card. Only the pages this command writes stay unlocked: 1 and 2 for `bootkey add`, 1 for
+   `bootkey revoke`, and 1 to 6 for `secure`, with lock word 62. For `secure` the root secret's page isn't made
+   inaccessible at the end of boot either, or an interrupted run couldn't see how far it got.
 4. It asks for root's password if one is set, counting wrong ones as the login does (#82). It shows what
    it will write, and asks for the confirmation of §5 to §7.
 5. It asks for the BOOTSEL button to be held, as `rootsecret burn` does. The button is asked for
@@ -79,6 +92,10 @@ minutes, no more.
 **The button is what a computer can't fake.** The console runs over USB, so a compromised computer
 can type the commands and learn the password. It can also show false text: use one you trust.
 
+**The password and the button don't stop someone who has the board.** With a cable they can erase
+the settings, and with them the password, and set their own. So neither may be all that guards a
+command that could open the board's secrets: that is why `bootkey add` needs more (§6).
+
 **The writer has a list of rows per command,** as `rootburn_board.c` has, and refuses every other:
 
 | Command | May write |
@@ -90,7 +107,8 @@ can type the commands and learn the password. It can also show false text: use o
 ## 5. `secure`: an open board becomes a secured one
 
 `secure plan` works in a normal boot, writes nothing, and lists every step as done, to do, or in the
-way. `secure` refuses if secure boot is on.
+way. By then the root secret's page can't be read, so for that step it reports what boot found.
+`secure` refuses if secure boot is on.
 
 **It comes before `setup`.** Moving the root secret to OTP changes every derived key, so settings,
 SSH host key and encrypted cards made before it no longer open. On a board that has settings it
@@ -117,50 +135,68 @@ The writes, in order. Each is read back before the next:
 | 1 | The root secret, with its chaff, marker and locks (`rootburn_run()`, unchanged) | 3.2 |
 | 2 | The key hashes into slots 0 and 1 | 4.1 |
 | 3 | `KEY_VALID` for the slots written | 4.2 |
-| 4 | `BOOT_FLAGS0.DISABLE_WATCHDOG_SCRATCH` | 4.4 |
+| 4 | Pico 2 W only: `BOOT_FLAGS0.DISABLE_WATCHDOG_SCRATCH` | 4.4 |
 | 5 | The console-only marker | 4.6a |
-| 6 | `CRIT1.DEBUG_DISABLE`, if decision 1 says so | 4.6 |
-| 7 | Bootloader read-only for pages 0 to 3, then 62 and 63 | 4.8 |
-| 8 | `CRIT1.SECURE_BOOT_ENABLE`, after checking the image and slot 0 once more | 4.7 |
+| 6 | `CRIT1.DEBUG_DISABLE` | 4.6 |
+| 7 | Bootloader read-only for pages 1, 2 and 3, and lock word 62 | 4.8 |
+| 8 | `CRIT1.SECURE_BOOT_ENABLE`, after checking once more that the image verifies and that the slot with its key's hash is valid and not invalid | 4.7 |
 
 - **Step 4.3 goes:** slots 2 and 3 stay blank. Step 7 is then not optional: with a blank slot and an
   open page 2, anyone with a cable can add a key of their own.
 - **Secure boot is last,** so until then a mistake leaves a board that still starts.
-- **Step 4.5 (the glitch detector) isn't included.** If decision 5 ends in "yes", it becomes a step.
+- **What isn't here can't be added over USB later.** After step 7 `picotool` can't write page 1, and
+  `secure` no longer runs. The glitch detector bit (decision 5), rollback protection (8) and turning the
+  bootloader off (2) would each need a command of their own in a later release.
 - **Practise getting back through BOOTSEL first** (4.6b), as the run doesn't stop for it.
 
 **If the run is cut short,** run `secure` again. It reads what is there: a step that is complete is
 passed over, one that is partly written and can be completed is completed (OTP bits only go from 0
 to 1), and anything else stops the run with its row. A key slot that can't be completed is marked
-invalid and the next is used. The root secret keeps its own rules: an interrupted page is spent and
-locked, and a failed write is a stop for a person to look into, never a retry.
+invalid and the next is used. The root secret keeps its own rules ([design.md](design.md#writing-it-the-burn-image-87)):
+
+- a failed write is a stop for a person to look into, never a retry;
+- a power cut leaves the page spent and **not yet locked**. The next run locks it before anything else;
+  don't leave the board alone until then;
+- a power cut during the marker's write can leave it damaged. That board can't be secured any more.
 
 **Afterwards** the board starts into `setup`, with the network off until root has a password. Until
 then, whoever has the console can make the board theirs, so do it straight away.
 
 ## 6. `bootkey add`: trust another key
 
-It takes a public key and a **proof** that somebody holds the private half, so that a mistyped hash
-or a key nobody has can't take a slot. The proof is a signature over a fixed text with the board's serial:
+**Why root alone can't add a key.** Whoever has the board and a cable can become root: copy the
+flash, erase the settings, set a password. If root could add a key, they would add theirs, run their
+own firmware, read the root secret and open the copy. So the board also asks for the **approval** of
+a key it already trusts. Nobody gains by that who couldn't sign firmware for it before.
+
+It also asks for a **proof** that somebody holds the new key's private half, so that a mistyped hash or
+a key nobody has can't take a slot. Both are signatures over the same line of text, made on the
+offline machine, beforehand if you like:
 
 ```sh
-printf 'SOS boot key for board %s\n' "$SERIAL" > proof.txt
-openssl dgst -sha256 -sign sos-boot2.pem proof.txt | base64 -w0      # the proof
-openssl ec -in sos-boot2.pem -pubout -outform DER | base64 -w0       # the public key
+HASH=$(openssl ec -in sos-boot2.pem -pubout -outform DER | tail -c 64 | sha256sum | cut -d' ' -f1)
+printf 'SOS: board %s may trust boot key %s\n' "$SERIAL" "$HASH" > add.txt
+openssl ec -in sos-boot2.pem -pubout -outform DER | base64 -w0       # the new public key
+openssl dgst -sha256 -sign sos-boot2.pem add.txt | base64 -w0        # the proof: the new key
+openssl dgst -sha256 -sign sos-boot1.pem add.txt | base64 -w0        # the approval: a trusted key
 ```
 
-Both are one line each, pasted at the prompt. The text has no random part, so the proof can be made on
-the offline machine beforehand; used again, it only adds the same key to the same board, which is
-refused as already there. The check is `k256_verify()`, which `update install` uses, plus a small
-parser for the two DER forms.
+Each is pasted at the prompt as one line. The board makes the text itself, from its serial and the
+key it was given. The text has no random part: used again, it can only add the same key to the same
+board, which is refused as already there. The check is `k256_verify()`, which `update install` uses,
+plus a small parser for the two DER forms.
 
+- The approving key must be valid in OTP and not revoked.
 - It refuses a development key, a key already in a slot (revoked ones too), and a board with no blank slot.
 - It shows the fingerprint; you type its first 8 digits.
 - It writes the hash, reads it back, and only then sets `KEY_VALID`.
 - It works on a secured board that has a root password.
 
+`secure` takes the spare key with the proof only: the board is still open, and you compare both
+fingerprints.
+
 **Four slots are all a board ever has.** Two are used by `secure`, so two can be added later. A
-revoked slot can't be used again.
+revoked slot can't be used again. If the only valid key is lost, no key can be added.
 
 ## 7. `bootkey revoke <slot>`: stop trusting a key
 
@@ -183,10 +219,15 @@ Installing the current release again replaces it.
 | Before | valid, in use | valid, spare | blank |
 | Install a release signed with key 1, restart, confirm it | valid | valid, in use | blank |
 | `bootkey revoke 0` | revoked | in use | blank |
-| `bootkey add` a new spare | revoked | in use | valid, spare |
+| `bootkey add` a new spare, approved by key 1 | revoked | in use | valid, spare |
 
-Revoke first, then add: the leaked key works until it is revoked. For a key that is lost, not
+Revoke first, then add: the leaked key works until it is revoked, and it could approve a key too. So
+look at `bootkey` afterwards, and revoke any key you don't know. For a key that is lost, not
 leaked, the order is the same and there is no hurry.
+
+**Someone who has the board can revoke too,** by erasing the settings and becoming root. They can't
+revoke the key in use, so the board goes on working, but they can destroy the spare for good. That
+is the price of letting root revoke without an approval. It gives them no secret.
 
 **Revoking doesn't undo what was done with the key.** Firmware signed with it that already ran on the
 board could read the root secret or write OTP. If that may have happened, the board isn't to be
@@ -194,18 +235,25 @@ trusted again.
 
 ## 8. Flashing a secured board
 
-Flash isn't locked by any of this. An image signed with any valid key can be installed:
+Flash isn't locked by any of this. An image signed with any valid key can be installed; one with
+another key is refused.
 
-- **over USB:** hold BOOTSEL while plugging in, then `picotool load`. `picotool load -f` and
-  `just flash` can't restart the board into the bootloader any more (step 4). An image with a wrong
-  key is written but doesn't run;
-- **with `update install`** (Plus 2 W): it already accepts any key valid in OTP and refuses others
-  before writing.
+| | Over USB | `update install` |
+|---|---|---|
+| **Plus 2 W** | `picotool load -f`, `just flash`, or the BOOTSEL button | works |
+| **Pico 2 W** | hold BOOTSEL while plugging in, then `picotool load` | there is none |
+| **Wrong key** | written, but doesn't run | refused before anything is written |
+
+**Why the Plus 2 W leaves `DISABLE_WATCHDOG_SCRATCH` off.** The flag makes the boot ROM ignore every
+special restart, and `update install` and `update back` start the new image with one (`FLASH_UPDATE`,
+[ota.md](../design/ota.md)). Decision 3 was taken before there was an `update`. The cost: erratum E20
+stays open on an A2, to someone who has the board and glitching equipment. An A2 has other
+glitch attacks that nothing closes (E16, E24); an A4 has none of the four.
 
 ## 9. What it costs
 
-- **Root is worth more.** Someone with root's password, the console and the button can add their own
-  key and keep the board, whatever is changed later. Before this, that took a cable and open pages.
+- **Adding a key takes a trip to the offline keys.** Root decides, but can't do it alone.
+- **Someone who has the board can destroy the spare key's slot** (§7).
 - **Code that writes OTP is in every release image,** behind the locks of §3 instead of absent.
 - **A permanent write now has a command,** so it has to be hard to do by accident: the restart, the
   typed serial or digits, and the button are for that.
@@ -213,26 +261,29 @@ Flash isn't locked by any of this. An image signed with any valid key can be ins
 
 ## 10. To confirm before it is built on
 
-Read in the SDK's register descriptions, not tried on a chip:
+Read in the datasheet or the SDK, not tried on a chip:
 
-1. With a page bootloader read-only and its Secure lock open in OTP, Secure code can still program it,
+1. **`BOOTDIS` and `update`.** Whether the restart `update install` makes resets OTP, and so whether a set
+   `BOOTDIS.NEXT` makes the boot ROM ignore its `FLASH_UPDATE` request. This decides how far §3 goes, so it comes first.
+2. With a page bootloader read-only and its Secure lock open in OTP, Secure code can still program it,
    and `picotool` can't.
-2. `SW_LOCK` at Secure read-only makes the boot ROM's `otp_access` fail for a write, and nothing SOS
+3. `SW_LOCK` at Secure read-only makes the boot ROM's `otp_access` fail for a write, and nothing SOS
    or the boot ROM does in a normal boot needs one.
-3. Which permission guards the lock words in pages 62 and 63, and so the order within step 7.
 4. The boot ROM accepts completing a partly written error-corrected row; if not, the slot is given up.
-5. Where the request of §4 is kept. Watchdog scratch 0 to 3 are the fault record's and 4 onwards the
-   SDK's.
-6. Step 4 leaves the fault record working (to-confirm 2 in [decisions.md](decisions.md#to-confirm)).
+5. Where the request of §4 is kept. Watchdog scratch 0 to 3 are the fault record's and 4 to 7 the boot
+   ROM's.
+6. On a Pico 2 W, that step 4 leaves the fault record working (to-confirm 2 in
+   [decisions.md](decisions.md#to-confirm)).
 7. Reading the BOOTSEL button on the Plus 2 W; the burn ran on dev-1 only.
 
 ## 11. Testing
 
 - **On the host:** the steps of all three commands against the model of OTP that `rootburn` has, in
   which bits are never cleared, with a power cut after every single write and a second run after
-  each. Also the refusals, the row lists, and the DER parser (a fuzz target).
+  each. Also the refusals (an approval by a revoked or unknown key, or for another board or key), the
+  row lists, and the DER parser (a fuzz target).
 - **On an open board, writing nothing:** the locks at boot, a refused write of 0, key mode's prompt,
-  its timeout, and `secure plan`.
+  its timeout, `secure plan`, and `update install` with `BOOTDIS` set (§10, item 1).
 - **On a board given up for it,** once, with throwaway keys that aren't the public ones: the whole
   of §5; the runbook's attacks; an update from key 0 to key 1, over USB and with `update install`;
   revoke, then an image with the revoked key refused both ways; add. This is permanent and needs the

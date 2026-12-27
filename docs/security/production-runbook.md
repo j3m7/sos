@@ -12,8 +12,9 @@
 >   a command, what you should see, and when to stop, for every step;
 > - you have reviewed and approved it.
 >
-> A proposal would replace steps 3 and 4 with one command on the board:
-> [keys-on-the-board.md](keys-on-the-board.md).
+> An agreed design, not built, replaces steps 3 and 4 with one command on the board:
+> [keys-on-the-board.md](keys-on-the-board.md). It also corrects two steps below: 4.4 stops `update install`
+> on a Plus 2 W, and page 0 can't be locked in 4.8.
 
 Why each step exists is in [design.md](design.md) and [decisions.md](decisions.md). The step
 numbers (3.1 to 4.8) are referred to from the source code and decisions.md; keep them.
