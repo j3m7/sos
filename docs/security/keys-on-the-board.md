@@ -57,9 +57,8 @@ bootloader, in OTP for good, and an `SW_LOCK` register that tightens the lock un
   makes the boot ROM apply it to the lock words of pages 0 to 31.
 
 **How far this goes.** Against a bug that writes where it shouldn't, `SW_LOCK` is enough. Against an
-attacker who runs code with full privileges, it holds only as far as `BOOTDIS` does, and that may
-conflict with `update` (§11, item 1). If it does, this part is a bug guard and no more, and the user
-decides again.
+attacker who runs code with full privileges, it needs `BOOTDIS` too. Tried on dev-3 (§11, item 1): a
+restart into code in RAM is refused with it and works without it, and `update` isn't disturbed.
 
 **Firmware that is signed but doesn't set the locks** gets around all of it. Any release from before
 this change is such firmware, and rollback protection is off (decision 8). So a production board's
@@ -324,10 +323,13 @@ leaves the board stopped until it is started again without it.
 
 ## 11. To confirm before it is built on
 
-Read in the datasheet or the SDK, not tried on a chip:
+Except for item 1, read in the datasheet or the SDK, not tried on a chip:
 
-1. **`BOOTDIS` and `update`.** Whether the restart `update install` makes resets OTP, and so whether a set
-   `BOOTDIS.NEXT` makes the boot ROM ignore its `FLASH_UPDATE` request. This decides how far §3 goes, so it comes first.
+1. **`BOOTDIS` and `update`: settled for an A4.** On dev-3 (RP2350 A4, ROM 4, 2026-12-27) every restart
+   reopened the soft locks. With `BOOTDIS.NEXT` set, a watchdog restart to a vector in RAM was ignored and SOS
+   started as usual; without it that code ran, with pages 1 and 62 open. `update install` started its
+   image on trial with it set, although the datasheet's boot sequence (§5.2) reads as if it wouldn't. Not tried: an A2, whose
+   boot ROM is older, and a boot vector in the POWMAN registers.
 2. With a page bootloader read-only and its Secure lock open in OTP, Secure code can still program it,
    and `picotool` can't.
 3. `SW_LOCK` at Secure read-only makes the boot ROM's `otp_access` fail for a write, and nothing SOS
@@ -353,7 +355,7 @@ Read in the datasheet or the SDK, not tried on a chip:
   of §9), the
   row lists, and the DER parser (a fuzz target).
 - **On an open board, writing nothing:** the locks at boot, a refused write of 0, key mode's prompt,
-  its timeout, `secure plan`, and `update install` with `BOOTDIS` set (§11, item 1).
+  its timeout, and `secure plan`.
 - **On dev-1, given up for it** (the user, 2026-12-27), once, together with a `shred` command that destroys
   all data on the board and is still to be designed. Permanent, so it starts only on the user's word.
 
