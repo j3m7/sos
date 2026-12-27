@@ -1,0 +1,340 @@
+# A Wi-Fi network of the board's own: design note
+
+Status (2026-12-27): proposed, not built; reviewed once against the code by a second agent, and
+corrected. The defaults in §11 were put to the user with the plan and stand until the review of
+this note changes them. Milestone 1 (§2) is the work of the four issues in §12; the later stages in
+§13 are sketches, each to get its own design pass.
+
+## 1. What it is for
+
+A board runs a Wi-Fi network that other boards join, and they reach each other by name. Uses:
+
+- boards that work together where there is no network: in the field, on a bench away from the LAN;
+- board to board without a cable: two Pico Plus 2 Ws can't do it over USB-C, since SOS is a USB
+  device only (`tinyusb_device_base`, CMakeLists.txt) and neither end would power the cable;
+- later, the board as the other boards' way out to a network upstream, with source NAT (§13).
+
+It is not a login: SSH keys and passwords stay as they are, and a name on this network proves
+nothing about who answers it (§8).
+
+## 2. Milestone 1 in short
+
+- **The board runs only its network.** While it does, the station neither joins nor scans (§6).
+- **WPA2 with AES**, and a random passphrase the board makes. WPA3 waits for a test (§3).
+- **A DHCP server** hands out addresses, and gives the board's own as the DNS server.
+- **A DNS server** answers for the names the clients sent with DHCP, and for the board's own.
+  Nothing else: there is nothing upstream to ask.
+- **An interface of its own, `ap`,** in the routing table and the filter. Its policy is closed;
+  rules open SSH, DNS and DHCP on it, and `fw` shows them (§5).
+- **A build option, `SOS_FEATURE_AP`, off by default,** and a setting that is off until root turns
+  it on at the console: a board doesn't broadcast a network because its firmware could.
+
+## 3. What the chip and the driver give
+
+The Wi-Fi chip (CYW43439, on both boards) runs an access point beside its station, as a second
+interface (`CYW43_ITF_AP`). The SDK starts it with `cyw43_arch_enable_ap_mode()`; the driver's part
+is `cyw43_ll_wifi_ap_init()` in `lib/cyw43-driver/src/cyw43_ll.c`.
+
+| Security | What the driver sets | Here |
+|---|---|---|
+| open | nothing | never |
+| WPA with TKIP | WPA PSK | never |
+| WPA2 (`CYW43_AUTH_WPA2_AES_PSK`) | AES, WPA and WPA2 PSK key management, no protected management frames | milestone 1 |
+| WPA2/WPA mixed | AES and TKIP (`wsec` is the auth value, 0x00400006); the header calls it the same as WPA2 | never: it brings TKIP back |
+| WPA3 (`CYW43_AUTH_WPA3_SAE_AES_PSK`) | SAE, protected management frames required | after a test (§13, stage 1) |
+| WPA3/WPA2 transition | SAE and PSK, protected management frames offered | after the same test |
+
+- **WPA3 is in the driver's code but not in its documentation** for the access point
+  (`cyw43.h`, `cyw43_wifi_ap_set_auth()`), which lists the first four. Nothing found shows that the
+  firmware SOS loads (`w43439A0_7_95_49_00`, the one without Bluetooth: see `sos.elf.map`) does SAE
+  as an access point. Infineon says the chip does with its Linux driver and newer firmware.
+- **The 802.11 side runs in the chip's closed firmware:** the four-way handshake, the keys, the
+  ciphers. A fault there is fixed only by a newer firmware from Infineon.
+- **How many clients** is the firmware's `maxassoc`, read with `cyw43_wifi_ap_get_max_stas()`. No
+  figure was found for this chip; on its predecessor one fewer fits while the station is also
+  joined. Milestone 1 reads it at start, logs it, and sizes nothing by a guess.
+- **Whether the chip passes frames between two clients** is not known. If it doesn't, two clients
+  can't reach each other, only the board. The first board test (§12, issue 2) settles it before
+  the DHCP and DNS work builds on it.
+- **Settings take effect at the next start:** `cyw43_ll_wifi_ap_init()` returns early while the
+  network is up.
+
+What WPA2 leaves open, and why it is acceptable here:
+
+- Anyone in range can record a handshake and try passphrases offline. The board's passphrase is 20
+  random characters from a 32-letter alphabet (100 bits), so that is no way in.
+- Every client holds the same passphrase. One that has it can read the others' traffic once it has
+  seen their handshakes, and could pose as the board's network. SSH is what protects a session.
+- Without protected management frames anyone can disconnect clients at will. A nuisance, not a way in.
+- Taking one client off means a new passphrase for all.
+
+## 4. Bringing the interface up and down
+
+`cyw43_wifi_set_up()` (`cyw43_ctrl.c`) removes and adds the access point's netif again at every
+start, and the driver removes both netifs on its own in other places too (`cyw43_ensure_up()`,
+`cyw43_deinit()`). `cyw43_cb_tcpip_init()` (`cyw43_lwip.c`) adds it with:
+
+- the address `192.168.4.1/24` and **itself as the gateway** (`CYW43_DEFAULT_IP_AP_ADDRESS`,
+  `_GATEWAY`);
+- the name `w1` (the station's is `w0`), a new netif number each time (`netif_add()`);
+- the hostname `CYW43_HOST_NAME`;
+- itself as `netif_default`, which SOS's `CYW43_CB_TCPIP_INIT_EXTRA` (`config/cyw43_sos.h`) undoes
+  for both interfaces;
+- the driver's DHCP server only with `CYW43_NETUTILS`, which is 0 in the SDK's build. SOS writes its
+  own (§7).
+
+The driver then starts the radio's network in the same call. So **SOS does its part in the
+driver's hooks**, not after the call:
+
+- **`CYW43_CB_TCPIP_INIT_EXTRA`** runs for both interfaces; SOS's tests `itf` and keeps
+  `netif_set_default(NULL)` for both. **For the access point's netif:** set the address and mask from the
+  settings, **the gateway to 0.0.0.0**, and the board's hostname; then make the two servers' sockets
+  and bind them to this netif (`udp_bind_netif()`). This runs before the network is on the air.
+- **`CYW43_CB_TCPIP_DEINIT_EXTRA`:** remove the two sockets. `udp_bind_netif()` keeps a netif's
+  number, and `netif_remove()` doesn't clear it: a socket left over could answer on another netif
+  that gets the number later, the tunnel's for one.
+
+The gateway matters: the routing table takes a netif's gateway as a default route
+(`route_find()`'s last loop, `src/net/route.c`), and with the driver's value everything off-link
+would leave through `ap` to the board's own address.
+
+## 5. The interface in routing and the filter
+
+Today `route_out_number()` (`src/net/route_out.c`) calls every netif with `NETIF_FLAG_ETHARP`
+"Wi-Fi", and the filter and the table know two interfaces (`fw_interface_t`: `FW_WIFI`, `FW_WG`).
+The access point's netif is an Ethernet-like one too, so today it would be taken for Wi-Fi.
+
+- **A third interface, `FW_AP`, named `ap`** in `fw`, told apart by its netif name `w1`, as the
+  tunnel is by `wg`: the host tests (`tests/test_route_out.c`, `tests/test_fw_in.c`) run the real
+  lwIP without the cyw43 driver. It gets its own policy, rules, rate limits and counters, and its
+  own connected route.
+- **Not a route target in milestone 1.** `route add … ap` is refused in `route_parse()`. The saved
+  routes take only `wifi`, `wg` and `unreachable` (`routes_ok()`, `src/net/net_settings.c`), and a
+  record with anything else is "newer" and closes the network. `route` and its texts, which name two
+  interfaces (`src/net/route_cmd.c`), say so.
+- **Each interface takes only its own address, as now** ([firewall.md](firewall.md) §2): a client
+  of the access point doesn't reach the station's address or the tunnel's, and the other way round.
+- **Sources on `ap` must be in its subnet.** No routers sit behind its clients. Today a source
+  outside every known subnet passes (`route_source_ok()`); on `ap` it doesn't. The one exception is
+  `0.0.0.0`, for UDP from port 68 to port 67 only (next point).
+- **The DHCP server's first packets come from `0.0.0.0`,** which `source_ok()` refuses. One
+  exception: UDP from port 68 to port 67, on `ap`, while the server runs, **skips only the source
+  check** and then goes through the rules like any other packet. Unlike the DHCP client's exception
+  (`asks_dhcp()`, which takes the packet before any rule), `fw drop dhcp on ap` stops it. lwIP
+  itself takes such packets (`IP_ACCEPT_LINK_LAYER_ADDRESSING`, on with DHCP).
+- **The servers are services, judged by the rules.** Today a UDP packet whose port has an
+  unconnected socket counts as answering the board and passes on every interface, whatever the
+  rules (`udp_socket()` in `src/net/fw_in.c`, `fw_decide()` in `src/net/fw.c`). firewall.md §2 rests
+  on "there are no UDP services"; these are the first. So the servers' two sockets are marked as
+  listening, like a TCP listener: their packets go through the rules. The rules get two names,
+  `dns` and `dhcp`, as they have `ssh` and `http`. firewall.md §2 is changed to match.
+- **Its policy is `closed`.** Today every interface's default is `open` and there are no default
+  rules (`fw_live_defaults()`, `src/net/fw_live.c`); saved rules replace the list whole. So the
+  openings are rules, where `fw` shows them and root can change them. `wifi ap on` puts
+  `allow ssh on ap`, `allow dns on ap` and `allow dhcp on ap` first in the list, those of them that
+  aren't there already. If the 16 rules (`FW_RULES`) leave no room, it refuses and says why.
+- **Rules for `any` interface cover `ap` too,** as they cover the tunnel. `wifi ap on` lists the
+  `allow` rules for `any`: one such as `allow http` opens the web server on `ap` as well.
+- **The policy needs no new room:** the network record holds up to 4 (`NET_POLICIES`), and saves
+  only those that differ from the default.
+- **Its subnet must not overlap** the station's network or the tunnel's. While they do, the access
+  point doesn't start, and says why. The tunnel's check (`place()`, [wireguard.md](wireguard.md)
+  §5.4) looks only at Wi-Fi today; it looks at `ap` too.
+- **What the board sends to 255.255.255.255 or multicast** goes to Wi-Fi (`route_find()`,
+  routing.md §3). The servers' sockets are bound to `ap`, which lwIP routes without the hook
+  (`udp_sendto()`), so their broadcast answers leave through `ap`.
+- **Nothing is forwarded:** `IP_FORWARD` stays 0 in milestone 1.
+
+This part is base code, built with or without the option: the station, the tunnel and the later
+stages all need interfaces told apart properly. It goes first (§12, issue 1).
+
+## 6. The station while the access point runs
+
+The station stays enabled: `wifi_start()` enables it (`src/net/wifi.c`), and `wifi_chip_up()` and
+the health checks depend on it. But it does nothing that takes the radio off the access point's
+channel, which would drop its clients:
+
+- no joins, and no restarts of station mode before a join (`begin_attempt()`);
+- no `wifi scan`, and no scan for Tab's completion of network names (`wifi_names_start()`);
+- `wifi connect`, `wifi scan` and the rest say that the access point runs.
+
+**lwIP's DNS servers are cleared** while it runs, and put back from the settings when it stops.
+Otherwise the driver's station bring-up leaves Google's server there (`dns_setserver(0,
+8.8.8.8)`, `cyw43_lwip.c`; `CYW43_DEFAULT_IP_DNS`), and every lookup of a name outside the
+network waits for lwIP's timeout before it fails, since lwIP ignores a send that can't go out.
+
+**`wifi ap on` is for the console only**, like the commands that could lock root out. Over SSH on the
+LAN it would end the session, and the board would come back on the access point only. With `on`
+saved, the board starts its network at every boot and never joins the LAN; the console, or SSH
+through the access point, is the way back.
+
+## 7. DHCP server
+
+A subset of RFC 2131, written for this; small enough to fuzz completely.
+
+- **Messages:** DISCOVER, REQUEST, DECLINE, RELEASE, INFORM in; OFFER, ACK, NAK out. Others are
+  dropped.
+- **Options given:** subnet mask, lease time, server identifier, DNS server (the board's address),
+  domain name `home.arpa` (RFC 8375). No router while nothing is upstream: clients get no default
+  route through the board.
+- **Pool:** worked out from the prefix: the subnet's addresses without the network, broadcast and
+  board addresses, from `.10` where the subnet is big enough, at most as many as the chip takes
+  clients (§3), at most 16.
+- **Only for clients the chip has let in.** `chaddr` must be the Ethernet source of the frame, and
+  that address must be among the stations the chip reports (`cyw43_wifi_ap_get_stas()`). One client
+  then holds one lease, whatever it writes into the message.
+  - The Ethernet header is gone by the time the UDP callback runs, but its bytes are still in front
+    of the payload in the driver's pbuf (`cyw43_lwip.c`): `pbuf_add_header()` reaches them.
+  - `cyw43_wifi_ap_get_stas()` asks the chip and waits. The check uses the list kept from the last
+    read (below), and reads it again once when the sender isn't on it: a station that has just
+    joined isn't refused, and the chip isn't asked for every packet.
+- **Leases of stations that left are freed.** The driver doesn't report a station leaving (its
+  `DISASSOC_IND` handling is `#if 0`, `cyw43_ctrl.c`), so the server asks for the list every 30
+  seconds and frees, after a minute, the lease of a station that isn't on it. Phones that come back
+  with a new random address don't fill the pool.
+- **DECLINE** takes an address out of the pool for 5 minutes, at most two at a time.
+- **Leases in RAM,** one hour.
+- **After the board restarts,** clients that join again ask for their old address (INIT-REBOOT).
+  RFC 2131 §4.3.2 says a server with no record of the client stays silent; this one is the only
+  server on its network, so it ACKs when the address is free. Names and addresses come back without
+  anything stored.
+- **Answers are broadcast,** the simplest way to reach a client without an address, which can't
+  answer ARP. RFC 2131 allows it, and clients take it.
+- **The hostname option (12)** is kept with the lease when it is a valid name (§8). An invalid one
+  is ignored, and the client still gets an address.
+- **One message at a time**, in the network context, from a fixed buffer of its own. Each answer is a
+  pbuf from lwIP's heap (`MEM_SIZE`), counted in §10.
+
+## 8. DNS server
+
+Authoritative for the board's network only. Not a resolver, not a cache.
+
+- **Names:** each lease with a hostname, and the board's own name. Asked as `NAME` (lwIP's resolver
+  has no search domain, so `ssh dev-1` asks for `dev-1`) or `NAME.home.arpa`. Case doesn't matter.
+- **A valid name** follows the board's own hostname rule (`config_check_hostname()`,
+  `src/core/config.c`): letters, digits and `-`, 1 to 32 characters, not starting or ending with
+  `-`. A longer DNS label is valid elsewhere, but every SOS board's name fits, and the table's
+  entries stay small. `localhost` and the board's own name are never given to a client.
+- **First claim wins:** a name held by a lease stays with it until the lease ends. A second client
+  with the same name gets an address and no name, and the board logs it.
+- **What it answers:**
+
+| Question | Answer |
+|---|---|
+| A for a name it has | the address, TTL 60 s, authoritative |
+| another type for a name it has | no records (NOERROR) |
+| a name under `home.arpa` it doesn't have | NXDOMAIN |
+| PTR for an address of the subnet | the name, if the lease has one |
+| anything else | REFUSED |
+
+- **UDP only.** Every answer fits in 512 bytes; no TCP, no EDNS, no recursion.
+- **A name on this network proves nothing.** Anyone with the passphrase can claim a free one. SSH's
+  host key check is what catches the wrong board, so clients must keep it on.
+
+The board's own lookups (`ssh`, `ping` and the rest, through lwIP's `dns_gethostbyname()`) find
+the network's names through lwIP's `DNS_LOOKUP_LOCAL_EXTERN` hook (`dns.c`), which SOS doesn't use
+yet: it asks the same table before lwIP's answer table. It answers only while the access point runs.
+[dns.md](dns.md) §3.1 plans a cache on the same hook, and there is only one, so the hook is one
+function of SOS's that asks each in turn. With lwIP's servers cleared (§6), every other name fails
+at once.
+
+## 9. Settings and commands
+
+**Settings go in the network record** ([settings-store.md](settings-store.md)): it is read before
+Wi-Fi starts. Its longest is 533 bytes of 4,036 (`NETWORK_LONGEST`, `src/net/net_settings.h`), and
+512 must stay free (`SETTAB_ROOM`), so 2,991 can be used. About 130 bytes:
+
+| Setting | |
+|---|---|
+| on | off by default |
+| network name | up to 32 bytes; default `sos-` and the board's hostname, cut to 32 |
+| passphrase | 20 random characters, made at the first `wifi ap on`; **secret**, sealed with the record |
+| security | `wpa2`; `wpa3` and `wpa3-wpa2` once tested |
+| channel | 1 to 13, as the country allows; default 6 |
+| address and length | the board's address in a private subnet, `/24` to `/28`; default `192.168.4.1/24` |
+
+- **The fields are in the table in every build,** as WireGuard's are (`src/net/net_settings.c`):
+  the record has the same form with or without the option, so a board moved between builds doesn't
+  find its record "newer" and close its network.
+- **The access point's own fields get tags with `SETREC_TAG_OPTIONAL`** (`src/core/setrec.h`):
+  firmware that doesn't know them ignores and keeps them (`settab_decode()`). The header of
+  `src/net/net_settings.c` ("None of its fields may be ignored") is changed to say which may be:
+  those that restrict nothing. settings-store.md §5 already allows them.
+- **That protects only a board whose access point never ran.** `wifi ap on` writes rules naming
+  `ap`, and older firmware finds those "newer" (`rules_ok()`): it closes the whole network record,
+  filter, routes and tunnel, until `config reset` or newer firmware. Accepted while only development
+  boards run SOS.
+
+**Commands, under `wifi ap`** (root):
+
+| | |
+|---|---|
+| `wifi ap` | on or off, name, channel, security, address, clients with address and name |
+| `wifi ap on` / `off` | start or stop, and save; **console only** (§6) |
+| `wifi ap set name NAME`, `channel N`, `address A/LEN`, `security S` | saved; applied at the next start |
+| `wifi ap key` | show the passphrase; console only |
+| `wifi ap key new` | a new passphrase: every client must be told it |
+
+## 10. Build option
+
+`SOS_FEATURE_AP` in `cmake/features.cmake`, OFF by default while it is new, on both boards. C code
+tests `SOS_HAVE_AP` with `#if`; `version`, `health` and `sos.features()` show it.
+
+| In the option | In every build |
+|---|---|
+| starting and stopping the access point, `wifi ap` | the `ap` interface in routing and the filter (§5), with `dns` and `dhcp` as rule names |
+| the DHCP and DNS servers, their two UDP sockets, the DNS hook's table | the settings' fields (§9) |
+| the access point's health checks | |
+
+`MEMP_NUM_UDP_PCB` is set in `config/lwipopts.h` only with WireGuard today (5; lwIP's default 4
+otherwise). It becomes 4, plus 1 with WireGuard, plus 2 with the option; wireguard.md §5.4's count
+says so too. RAM: the leases (16 × about 60 bytes), the message buffer, the two sockets, about 2 KB,
+and one answer's pbuf at a time from lwIP's heap. Measured once built, on the Pico 2 W too.
+
+## 11. Defaults put to the user
+
+The user, 2026-12-27, before this note: the plan above, to be changed in review if need be.
+
+1. Milestone 1 runs the access point alone; the station and source NAT come later.
+2. WPA2 with a random passphrase; WPA3 only after a test.
+3. Names from the DHCP hostname; bare names and `home.arpa`; first claim wins; REFUSED for the rest.
+4. The interface is closed but for SSH, DNS and DHCP, opened by rules that `fw` shows.
+5. Leases in RAM.
+6. `SOS_FEATURE_AP`, off by default; on in a build means nothing until `wifi ap on`; the settings'
+   fields in every build.
+7. Any device may join, not only SOS boards: the servers must take what laptops and phones send.
+
+Added by the review, for the user to confirm with the note: `wifi ap on` from the console only
+(§6); `ap` not yet a route target (§5).
+
+## 12. Milestone 1: issues and tests
+
+| | Issue | Tests |
+|---|---|---|
+| 1 | `ap` as an interface of its own in routing and the filter; listening UDP sockets judged by rules, `dns` and `dhcp` as names; the DHCP exception; sources on `ap` in its subnet; the subnet checks, the tunnel's included | host tests with the real lwIP and three interfaces: nothing from `ap` reaches the station's address or the tunnel's; ports bound to `ap` answer nowhere else; `fw drop dns on ap` closes port 53; `fw drop dhcp on ap` stops a DISCOVER from 0.0.0.0; a source outside the subnet is dropped on `ap`; a netif with a gateway of 0 is no default route |
+| 2 | access point mode: settings, `wifi ap`, the option, the driver's hooks, the station kept quiet, lwIP's DNS servers cleared | a board with a laptop joined by a fixed address: WPA2 works, a wrong passphrase fails, `maxassoc` logged, SSH over `ap`, no scan or join while it runs, **and whether two clients reach each other** |
+| 3 | DHCP server | host tests; a fuzzer; Linux, macOS, a phone and an SOS board get addresses; a forged `chaddr` gets none; a board restart keeps them |
+| 4 | DNS server, and the DNS hook | host tests; a fuzzer; `ssh NAME` from one SOS board to another; `dig` from a laptop; `ping NAME.home.arpa` from a phone (phones may mark a network without a router as having no internet, and ask elsewhere) |
+
+Issues 3 and 4 wait for the answer to issue 2's last test.
+
+## 13. Later stages
+
+Each gets its own design pass and issues when it comes; these are the questions known now.
+
+1. **WPA3 and transition mode:** a board test with Linux and a phone. If it works, offered in
+   `security`, with transition mode as the default. SOS's station joins with WPA2 only
+   (`src/net/wifi.c`), so WPA3 alone would shut SOS boards out until that changes.
+2. **The access point and the station at once:** one radio, so the access point follows the joined
+   network's channel and its clients drop when it moves; one fewer client fits; the subnet check
+   covers the station's network; the DNS hook's names must not answer the board's lookups meant for
+   the LAN; `ap` as a route target, with `NET_ROUTE_AP` in the saved routes.
+3. **Source NAT** to the network upstream. lwIP can forward (`IP_FORWARD`, `ip4_forward()`, the hook
+   `LWIP_HOOK_IP4_CANFORWARD`) but has no NAT, so this is new code: a table of connections (address,
+   port, protocol, time) in RAM, rewriting and checksums, ICMP errors translated, and the filter's
+   rules for traffic passing through. It goes against two notes as they stand: routing.md §1 says
+   forwarding is not wanted, and firewall.md §2 rests on "the board forwards nothing". Throughput is
+   halved at best, since each packet crosses the one radio twice. Probably an option of its own,
+   `SOS_FEATURE_NAT`, that needs `SOS_FEATURE_AP`, enforced at configure time as `PYTHON` needs `LUA`.
+
+Not planned: the board as a WireGuard way in for its clients; a DNS resolver that asks upstream.
