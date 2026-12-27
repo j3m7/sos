@@ -19,6 +19,7 @@
 #include "core/log.h"
 #include "core/loopwake.h"
 #include "core/settings.h"
+#include "core/wdog.h"
 #include "net/wifi_names.h"
 #include "net/dhcp_again.h"
 #include "net/dns_servers.h"
@@ -104,11 +105,14 @@ static bool sta_up(void) {
 static uint8_t own_mac[CONFIG_MAC_LEN], used_mac[CONFIG_MAC_LEN];
 static bool mac_known;
 
-#define MAC_TRIES 3                             // of a request the chip doesn't answer in its time
+// Tries of a request the chip doesn't answer. Each may take 2 s (the driver's own limits), so the
+// watchdog is fed before each request here: there are at most seven, and then station mode.
+#define MAC_TRIES 3
 
 static int read_mac(uint8_t mac[CONFIG_MAC_LEN]) {
     int err = -1;
     for (unsigned i = 0; err && i < MAC_TRIES; i++) {
+        wdog_feed();
         uint8_t buf[sizeof(MAC_VAR) + CONFIG_MAC_LEN] = MAC_VAR;
         err = cyw43_ioctl(&cyw43_state, CYW43_IOCTL_GET_VAR, sizeof(buf), buf, CYW43_ITF_STA);
         if (!err)
@@ -122,6 +126,7 @@ static int read_mac(uint8_t mac[CONFIG_MAC_LEN]) {
 static void change_mac(const uint8_t want[CONFIG_MAC_LEN], uint8_t now[CONFIG_MAC_LEN]) {
     uint8_t buf[sizeof(MAC_VAR) + CONFIG_MAC_LEN] = MAC_VAR;
     memcpy(buf + sizeof(MAC_VAR), want, CONFIG_MAC_LEN);
+    wdog_feed();
     int err = cyw43_ioctl(&cyw43_state, CYW43_IOCTL_SET_VAR, sizeof(buf), buf, CYW43_ITF_STA);
     if (read_mac(now) && !err)
         memcpy(now, want, CONFIG_MAC_LEN);      // no answer to that, but it took the request
@@ -156,6 +161,7 @@ static void sta_mode(void) {
         memcpy(cyw43_state.mac, now, sizeof(cyw43_state.mac));
         cyw43_arch_lwip_end();
     }
+    wdog_feed();
     cyw43_arch_enable_sta_mode();
 }
 
