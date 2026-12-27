@@ -20,7 +20,7 @@ d=$(mktemp -d)
 trap 'rm -rf "$d"' EXIT
 ssh-keygen -q -t ed25519 -N '' -C 'a test' -f "$d/key"
 pack() { "$pack" --uncommitted --out "$d/repo" "$@"; }
-pack --key "$d/key" files tui airfoils foil geom vlm mailfilter web "$@" > /dev/null     # more: cc, tetris, if built
+pack --key "$d/key" files tui airfoils foil geom vlm mailfilter vpnconf web "$@" > /dev/null     # more: cc, tetris, if built
 cp "$d/key.pub" "$d/repo/"
 PKG_PACKED=$d/repo "$test" the_apps_as_packed
 

@@ -96,7 +96,8 @@ NOTES
     Changes are typed at the prompt. In a script, a pipe, 'watch' or 'cron'
     they are refused; 'fw' and 'fw test' work there.
 
-    'fw reset' goes back to no rules and both interfaces open.
+    'fw reset' goes back to no rules and both interfaces open. If the tunnel
+    leads to other networks ('wg setup'), its policy stays as it is.
 
     While new firmware is on trial ('update') no change is taken, as nothing can
     be saved then.

@@ -197,6 +197,22 @@ TEST(status) {
     CHECK(!used.open[FW_WG] && used.open[FW_WIFI] && used.rules == 1);
 }
 
+// With strangers behind the tunnel a reset doesn't open it to them.
+TEST(reset_with_networks_behind_the_tunnel) {
+    reset();
+    SAYS(&root, "fw policy wg closed", "wg is closed");
+    flash.wg_allowed_count = 1;
+    SAYS(&console, "fw drop http", "added");
+    SAYS(&console, "fw reset", "no rules, wifi is open; wg stays closed");
+    CHECK(!used.rules && !used.open[FW_WG] && used.open[FW_WIFI] && flash.policies == 1);
+    SAYS(&console, "fw policy wg open", "wg is open");
+    SAYS(&console, "fw reset", "no rules, all open");
+    CHECK_EQ(flash.policies, 1);
+    flash.wg_allowed_count = 0;
+    reset();
+    CHECK_EQ(flash.policies, 0);
+}
+
 TEST(rights) {
     static const char *const roots[] = {"fw allow ssh", "fw drop any", "fw reject udp", "fw del 1",
                                         "fw policy wifi closed", "fw keep", "fw close", "fw reset"};
@@ -446,5 +462,5 @@ TEST(unread) {
     CHECK_EQ(given, n);
 }
 
-TEST_MAIN(restart(); RUN(status); RUN(rights); RUN(not_from_a_script); RUN(deleting_can_lock_out); RUN(rules_and_places); RUN(would_it_get_in); RUN(on_trial);
+TEST_MAIN(restart(); RUN(status); RUN(reset_with_networks_behind_the_tunnel); RUN(rights); RUN(not_from_a_script); RUN(deleting_can_lock_out); RUN(rules_and_places); RUN(would_it_get_in); RUN(on_trial);
           RUN(reset_replaces_a_damaged_record); RUN(restarts); RUN(unread);)

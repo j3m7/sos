@@ -17,6 +17,7 @@
 
 #include "lwip/ip4_addr.h"
 #include "lwip/netif.h"
+#include "net/net_settings.h"
 #include "net/wg_proto.h"
 
 #define WG_IF_MTU       1420u
@@ -33,7 +34,10 @@ typedef struct {
     ip4_addr_t endpoint;                    // the peer's address outside the tunnel
     uint16_t port;
     ip4_addr_t addr;                        // ours inside, and the subnet's prefix length
-    uint8_t prefix;                         // 8..30
+    uint8_t prefix;                         // 8..30, or 32: no subnet
+    // The networks behind the peer: what it may send from besides the subnet.
+    uint8_t allowed_count;
+    struct { ip4_addr_t net, mask; } allowed[NET_ALLOWED];
     uint16_t keepalive_s;                   // 0: none, and a session only while it's used
 } wg_if_config_t;
 

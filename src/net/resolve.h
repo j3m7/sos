@@ -14,7 +14,11 @@
 // called once for an ERR_INPROGRESS lookup), counted. The caller holds the lwIP lock.
 err_t net_resolve(const char *name, ip_addr_t *addr, dns_found_callback found, void *arg);
 
-// For a lookup net_resolve() returned anything but ERR_OK or ERR_INPROGRESS for: why, for
+// The same over Wi-Fi, whatever the routes: for the time servers and the tunnel's peer
+// (net/dns_wifi.h). Nothing is cached, so only an address answers with ERR_OK.
+err_t net_resolve_wifi(const char *name, ip_addr_t *addr, dns_found_callback found, void *arg);
+
+// For a lookup either of them returned anything but ERR_OK or ERR_INPROGRESS for: why, for
 // people ("DNS lookup refused: the resolver's table is full (4 lookups in flight)").
 const char *net_resolve_refused(void);
 

@@ -13,7 +13,7 @@ reach hosts behind the tunnel. SOS is a WireGuard peer, not a gateway.
 In version 1: one peer, IPv4, one tunnel subnet, the board starts the handshakes, an optional
 preshared key, keepalives, built as `SOS_FEATURE_WIREGUARD` (off means no code and no RAM).
 
-Not in version 1: sending all traffic through the tunnel (§5.4), several peers, forwarding for
+Not in version 1: sending all traffic through the tunnel (it came later: §5.4), several peers, forwarding for
 other devices, IPv6, Tailscale's control protocol.
 
 ## 2. What SOS has already
@@ -205,11 +205,12 @@ interface is taken away, or no host there could reach the board, at every boot. 
 the tunnel end then, and `wg` says why it is stopped. It comes back when the networks are apart
 again (`place()`, looked at in every pass of the main loop).
 
-lwIP has one UDP socket pool of 4 (`MEMP_NUM_UDP_PCB`), and the tunnel holds one, so there are 5 when it is built in.
+The tunnel holds one of lwIP's UDP sockets and the lookup of its peer over Wi-Fi another
+(`MEMP_NUM_UDP_PCB`).
 
-Sending everything through the tunnel needs `LWIP_HOOK_IP4_ROUTE_SRC` and exceptions for NTS,
-DNS and DHCP. That is designed as a general part of the network code: [routing.md](routing.md) and
-[firewall.md](firewall.md).
+More than the subnet goes through the tunnel by a route, all of it too. That is a general part of
+the network code: [routing.md](routing.md) and [firewall.md](firewall.md). The address can be a `/32`
+then, as providers give it: there is no subnet, and nothing goes there without a route.
 
 The interface's MTU is 1,420. lwIP derives the segment size from it (1,380), and there are no
 fragments in or out (`IP_FRAG`, `IP_REASSEMBLY` are 0), as today.
@@ -289,7 +290,8 @@ interface. A peer that hasn't answered 6 handshakes is looked up again, at most 
   could reach the tunnel's address without the key, and was answered in the clear.
   `sos_ip4_input()` (`src/net/rxpool.c`) drops those, and what arrives over Wi-Fi from an address
   of the tunnel's.
-- An inner packet must come from the tunnel's subnet and be for the board's address in it.
+- An inner packet must come from the tunnel's subnet or one of the networks named as behind the peer
+  (at most 4), and be for the board's address.
 - Anything that isn't a valid packet from the peer is dropped silently. The board answers no
   handshake it didn't start, so a stranger can't make it do X25519.
 - What reaches the parser before authentication is a fixed header and a length. It gets a fuzzer.

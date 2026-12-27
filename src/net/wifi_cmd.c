@@ -4,6 +4,7 @@
 // The `wifi` and `net` commands (moved from shell/shell.c, docs/design/build-features.md §4.1).
 
 #include "net/dns_stats.h"
+#include "net/route_out.h"
 #include "net/wifi_cmd.h"
 #include "core/board.h"
 
@@ -57,7 +58,9 @@ static void cmd_net(shell_t *sh) {
     host = netif_get_hostname(n);
     dns_counts_t dns;
     dns_stats_counts(&dns);                 // counted under the lock (net/resolve.c)
-    // The resolvers in use (#610): from the DHCP lease, the only source so far.
+    unsigned by = route_out_default();
+    bool no_way = by == FW_INTERFACES;
+    // The resolvers in use (net/dns_servers.h).
     char servers[DNS_MAX_SERVERS * (IPADDR_STRLEN_MAX + 2)] = "";
     for (u8_t i = 0; i < DNS_MAX_SERVERS; i++) {
         const ip_addr_t *a = dns_getserver(i);
@@ -79,10 +82,11 @@ static void cmd_net(shell_t *sh) {
                  : want ? " (dhcp; static from the next 'wifi connect')" : "");
     shell_printf(sh, "gw:    %s\n", gw);
     if (servers[0])
-        shell_printf(sh, "dns:   %s (%s)\n", servers, wifi_static_dns() ? "static"
+        shell_printf(sh, "dns:   %s (%s)\n", servers, by == FW_WG ? "in the tunnel"
+                     : wifi_static_dns() ? "static"
                      : active ? "static address: the gateway" : "dhcp");
     else
-        shell_printf(sh, "dns:   (none)\n");
+        shell_printf(sh, "dns:   (none)%s\n", no_way ? ": there is no default route ('route')" : "");
     // lwIP's answer table since boot (#616): hits answered from it, misses that sent a query,
     // refused when it was full of queries in flight.
     shell_printf(sh, "       %lu hits, %lu misses, %lu refused\n", (unsigned long)dns.hits,
@@ -143,10 +147,7 @@ static void cmd_dns(shell_t *sh, char *args) {
         return;
     shell_log_change(sh, "config: DNS servers set to %s%s%s", a,
                      b ? " " : "", b ? b : "");
-    if (wifi_static_dns())
-        shell_eprintf(sh, "in use within a second while connected\n");
-    else
-        applied_later(sh);              // the lease's servers come back with DHCP
+    shell_eprintf(sh, "in use within a second while connected\n");
 }
 
 typedef struct { const uint8_t *addr, *gw; uint8_t prefix; } static_ip_t;

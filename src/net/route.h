@@ -43,6 +43,9 @@ typedef struct {
     uint8_t routes;
     bool unread;                            // the saved ones can't be read: no default route
     route_net_t net[FW_INTERFACES];
+    // The tunnel's DNS servers while it has the default route, 0: none. They are the tunnel's
+    // whatever Wi-Fi's subnet is: a network that claims their addresses doesn't get the lookups.
+    uint32_t pinned[2];
 } route_table_t;
 
 // --- the way out --------------------------------------------------------------------------------
@@ -73,6 +76,11 @@ typedef struct {
 // the tunnel's, and broadcast (255.255.255.255) and multicast are Wi-Fi's.
 // 127.0.0.0/8 has no route.
 route_found_t route_find(const route_table_t *t, uint32_t to);
+
+// Which interface has the rest of the internet, up or down: by a static default route, or the two of
+// /1 that some write in its place. FW_WIFI if there is none, as its lease has one; FW_INTERFACES:
+// it goes nowhere.
+unsigned route_default(const route_table_t *t);
 
 // The next hop for something that leaves through this interface whatever the table says, as an
 // answer does; 0: the address itself, or there is no gateway.

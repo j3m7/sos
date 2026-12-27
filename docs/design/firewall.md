@@ -103,7 +103,7 @@ for everything that isn't an answer to the board's own traffic, so that nothing 
 |---|---|---|
 | Wi-Fi | open | as today |
 | the tunnel, with its own subnet only | open | as today: the peer is one's own |
-| the tunnel, with a default route or addresses outside its subnet | closed | `route add` wants it set by hand, open or closed: `fw policy wg closed` |
+| the tunnel, with a default route or addresses outside its subnet | closed | `wg setup` and `route add` want it set by hand, open or closed: `fw policy wg closed`. It is saved also when it is the default, and `fw reset` keeps it |
 | a kind of interface that comes later | closed | |
 
 - **Before the settings are read**, every interface is closed. The network record is read before

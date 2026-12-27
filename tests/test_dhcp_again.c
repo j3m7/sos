@@ -16,7 +16,10 @@
 #include "lwip/netif.h"
 #include "lwip/prot/dhcp.h"
 #include "lwip/sys.h"
+#include "lwip/dns.h"
 #include "net/dhcp_again.h"
+#include "net/dns_servers.h"
+#include "net/route_out.h"
 #include "fw_open.h"
 #include "test.h"
 
@@ -103,6 +106,7 @@ static err_t wifi_init(struct netif *n) {
 }
 
 // The server's answer of that type to the exchange `xid`, for all.
+static uint32_t dns[2];                     // the DNS servers it names, 0: none
 static void answer(uint8_t type, uint32_t xid) {
     static uint8_t b[20 + 8 + OPTIONS + 32];
     memset(b, 0, sizeof(b));
@@ -129,9 +133,17 @@ static void answer(uint8_t type, uint32_t xid) {
     put32(m + 236, 0x63825363u);
     uint8_t *o = m + OPTIONS;
     static const uint8_t options[] = {53, 1, 0, 54, 4, 192, 168, 1, 1, 51, 4, 0, 1, 81, 128,
-                                      1, 4, 255, 255, 255, 0, 255};
+                                      1, 4, 255, 255, 255, 0};
     memcpy(o, options, sizeof(options));
     o[2] = type;
+    o += sizeof(options);
+    if (dns[0]) {
+        *o++ = 6;
+        *o++ = dns[1] ? 8 : 4;
+        for (unsigned i = 0; i < 2 && dns[i]; i++, o += 4)
+            put32(o, dns[i]);
+    }
+    *o = 255;
     struct pbuf *p = pbuf_alloc(PBUF_RAW, (u16_t)sizeof(b), PBUF_RAM);
     pbuf_take(p, b, (u16_t)sizeof(b));
     if (wifi.input(p, &wifi) != ERR_OK)
@@ -247,6 +259,51 @@ TEST(an_offer_taken_is_kept) {
     CHECK(!dhcp_again_wanted(&wifi));
     dhcp_again(&wifi);
     CHECK_EQ(out.n, 3);
+}
+
+static uint32_t resolver(u8_t i) {
+    return lwip_ntohl(ip4_addr_get_u32(ip_2_ip4(dns_getserver(i))));
+}
+
+// The lease's DNS servers, first and at a renewal, with the default route Wi-Fi's and another's
+// (the patch lwip-dhcp-dns.patch).
+TEST(the_leases_dns_servers) {
+    static const uint32_t a = 0xc0a80135u, b = 0x08080404u, c = 0x01020304u;
+    ip4_addr_t s[DNS_MAX_SERVERS];
+    joined();
+    dns[0] = a;
+    dns[1] = b;
+    answer(DHCP_OFFER, out.xid);
+    answer(DHCP_ACK, out.xid);
+    CHECK_EQ(client()->state, DHCP_STATE_BOUND);
+    CHECK_EQ(resolver(0), a);
+    CHECK_EQ(resolver(1), b);
+    CHECK_EQ(dns_servers_wifi(s), 2);
+    CHECK_EQ(lwip_ntohl(s[0].addr), a);
+    CHECK_EQ(lwip_ntohl(s[1].addr), b);
+    dns[0] = c;
+    dns[1] = 0;
+    CHECK_EQ(dhcp_renew(&wifi), ERR_OK);
+    answer(DHCP_ACK, out.xid);
+    CHECK_EQ(client()->state, DHCP_STATE_BOUND);
+    CHECK_EQ(resolver(0), c);
+    CHECK_EQ(resolver(1), 0);
+    route_table_t t = {0};
+    route_t r;
+    CHECK(!route_parse(&r, "default wg") && route_put(&t, &r));
+    route_out_use(&t);
+    dns_servers_use();
+    CHECK_EQ(resolver(0), 0);
+    dns[0] = a;
+    CHECK_EQ(dhcp_renew(&wifi), ERR_OK);
+    answer(DHCP_ACK, out.xid);
+    CHECK_EQ(resolver(0), 0);               // the renewal didn't put the LAN's back
+    CHECK_EQ(dns_servers_wifi(s), 1);
+    CHECK_EQ(lwip_ntohl(s[0].addr), a);
+    route_out_use(&(route_table_t){0});
+    dns_servers_use();
+    CHECK_EQ(resolver(0), a);
+    dns[0] = 0;
 }
 
 // When lwIP has asked for the offer for the last time its repeat is to start over; that is left
@@ -369,7 +426,7 @@ int main(int argc, char **argv) {
     RUN(lwips_own_repeats_keep_their_times);
     RUN(an_answer_to_any_of_them_counts);
     RUN(an_offer_taken_is_kept);
-    RUN(lwips_start_over_is_left_alone);
+    RUN(the_leases_dns_servers); RUN(lwips_start_over_is_left_alone);
     RUN(nothing_when_not_waiting);
     RUN(only_while_asking);
     if (test_unknown_names())

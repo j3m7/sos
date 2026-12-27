@@ -4,7 +4,7 @@ NAME
 SYNOPSIS
     route
     route get <address>
-    route add <where> <gateway>|wifi|unreachable  (root)
+    route add <where> <gateway>|wifi|wg|unreachable  (root)
     route del <where>                           (root)
     route keep | reset                          (root)
 
@@ -35,6 +35,7 @@ ROUTES
 
     <gateway>       the address of a router on the Wi-Fi network
     wifi            the network's own router
+    wg              the WireGuard tunnel (see 'wg')
     unreachable     a new connection to there fails at once
 
     The longest prefix wins: a route to 10.1.0.0/16 comes before one to
@@ -61,10 +62,10 @@ NOT LOCKING YOURSELF OUT
     A change on trial isn't saved until it is kept: a restart ends it too. On
     the USB console a change is never on trial.
 
-    From a session through the tunnel the default route can't be changed or
-    kept, nor can a route of /1: after a restart the board needs the time
-    servers before it can make a tunnel.
-    A route that cuts off the time or name servers does the same harm.
+    The time servers and the tunnel's peer are looked up and asked over Wi-Fi
+    whatever the routes say, so a route into the tunnel can't keep it from
+    starting. A wrong router can: if the peer has a route of its own, a session
+    through the tunnel isn't let change the default one.
 
 NOTES
     Connections there are keep their address and interface. A new gateway counts
@@ -78,8 +79,11 @@ NOTES
     Changes are typed at the prompt. In a script, a pipe, 'watch' or 'cron'
     they are refused; 'route' and 'route get' work there.
 
-    Routes into the WireGuard tunnel can't be made yet: only its own network
-    goes there.
+    A route to 'wg' is taken only for networks that 'wg setup' names as behind
+    the peer, and with a policy set for the tunnel ('fw policy wg closed', or
+    open). The default route also needs the tunnel's DNS servers. These are
+    then always asked through the tunnel, also on a Wi-Fi network that claims
+    their addresses.
 
     While new firmware is on trial ('update') no change is taken, as nothing can
     be saved then.

@@ -194,7 +194,7 @@ static const count_t expected[] = {
     {"net/fw_cmd.c", 1, 0, 1, 0, 0},               // every change to the filter; help
     {"net/route_cmd.c", 1, 0, 1, 0, 0},            // every change to the routes; help
     {"net/net_change.c", 0, 0, 0, 1, 1},           // both: the console can't be cut off; a change isn't piped
-    {"net/wg_cmd.c", 2, 0, 1, 0, 0},               // `wg setup`, and `wg on` and `off`; help
+    {"net/wg_cmd.c", 4, 0, 1, 0, 0},               // `wg setup`, `import`, `key own`, and `wg on` and `off`; help
     {"time/time_cmd.c", 9, 0, 2, 0, 0},
     {"time/tzzone.c", 2, 0, 2, 0, 0},
     {"cron/cron.c", 1, 0, 10, 0, 1},               // `cron on` and `off`: root's; the rest are the caller's own entries
@@ -269,7 +269,7 @@ static const flags_t expected_flags[] = {
     {"httpd/httpd_cmd.c", 5, 0, 0},                // httpd start, stop, on, off and reload
     {"net/fw_cmd.c", 8, 0, 0},                     // all but `fw` and `fw test`
     {"net/route_cmd.c", 4, 0, 0},                  // all but `route` and `route get`
-    {"net/wg_cmd.c", 3, 0, 0},                     // wg setup, on and off
+    {"net/wg_cmd.c", 5, 0, 0},                     // wg setup, import, key own, on and off
     {"time/time_cmd.c", 7, 0, 0},
     {"cron/cron.c", 3, 0, 0},                      // `cron on` and `off`, and what a root entry's line may run
     {"ssh/ssh_cmd.c", 4, 0, 0},
@@ -531,7 +531,7 @@ static const saver_t savers[] = {
     {"net/fw_cmd.c", "replace", "fw reset, over a damaged record: the same"},
     {"net/route_cmd.c", "save", "its callers use the routes only if that went well; a trial isn't begun if it can't be saved"},
     {"net/wg.c", "wg_save_private", "wg setup is flagged"},
-    {"net/wg.c", "wg_save", "wg setup is flagged; wg on saves first; wg off stops the tunnel either way"},
+    {"net/wg.c", "wg_save", "wg setup is flagged; wg import, key own and on save first; wg off stops the tunnel either way"},
     {"net/wifi.c", "key_refused", "no command: a key the access point refused is taken away; " TAKES_AWAY},
     {"net/wifi.c", "psk_advance", "no command: a network's key, worked out after a connection and only if it can be saved; a refusal leaves all as it was"},
     {"net/wifi_cmd.c", "cmd_dns", ONLY_SAVES},

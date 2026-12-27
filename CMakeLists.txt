@@ -443,6 +443,9 @@ set(SOS_SOURCES
     src/net/ping.c
     src/net/resolve.c
     src/net/dns_stats.c
+    src/net/dns_msg.c
+    src/net/dns_servers.c
+    src/net/dns_wifi.c
     src/net/ping_msg.c
     src/tls/tls.c
     src/tls/tls_errtext.c
@@ -688,6 +691,7 @@ set(SOS_SOURCES_WIREGUARD
     src/net/wg.c
     src/net/wg_cmd.c
     src/net/wg_conf.c
+    src/net/wg_file.c
     src/net/wg_if.c
     src/net/wg_proto.c
 )
@@ -725,6 +729,9 @@ if (SOS_FEATURE_LUA OR SOS_FEATURE_NATIVE)       # the full screen of a script o
 endif()
 if (SOS_FEATURE_NATIVE OR SOS_FEATURE_PYTHON OR (SOS_HAVE_FILES AND SOS_FEATURE_LUA))
     list(APPEND SOS_SOURCES src/files/openfiles.c)       # a program's or a script's open files
+endif()
+if (SOS_HAVE_FILES)
+    list(APPEND SOS_SOURCES_WIREGUARD src/net/wg_card.c)
 endif()
 if (SOS_HAVE_FILES)                             # its settings are a file
     list(APPEND SOS_SOURCES_IRC src/irc/irc_secret.c src/irc/irc_setup.c src/irc/irc_store.c)

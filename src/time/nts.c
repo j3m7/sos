@@ -5,6 +5,7 @@
 #include "core/board.h"
 #include "core/loopwake.h"
 #include "net/resolve.h"
+#include "net/route_out.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -205,7 +206,8 @@ static bool ke_begin(const char *host, bool relax_dates) {
     ke.response = heap_alloc_in(HEAP_TIME, HEAP_INTERNAL, NTS_KE_RESPONSE_MAX);
     // TLS 1.3 or nothing (RFC 8915, section 3: "Implementations MUST NOT negotiate TLS
     // versions earlier than 1.3"), though the rest of SOS takes TLS 1.2 from a server without 1.3.
-    tls_opts_t o = {.alpn = NTS_KE_ALPN, .relax_dates = relax_dates, .tls13_only = true};
+    tls_opts_t o = {.alpn = NTS_KE_ALPN, .relax_dates = relax_dates, .tls13_only = true,
+                    .over_wifi = true};
     ke.tls = tls_open_ex(ke.host, NTS_KE_PORT, &o, KE_TIMEOUT_MS, TLS_SYSTEM);
     if (!ke.response || !ke.tls) {
         fail("out of memory");
@@ -361,7 +363,7 @@ static const char *q_begin(void) {
     static uint32_t next_id = 1;
     cyw43_arch_lwip_begin();
     q.id = next_id++;
-    err_t err = net_resolve(q.server, &q.addr, q_dns_found, (void *)(uintptr_t)q.id);
+    err_t err = net_resolve_wifi(q.server, &q.addr, q_dns_found, (void *)(uintptr_t)q.id);
     if (err == ERR_OK)
         q.dns_ok = q.dns_done = true;
     else if (err != ERR_INPROGRESS)
@@ -404,12 +406,16 @@ static void q_send(void) {
     struct pbuf *p = pbuf_alloc(PBUF_TRANSPORT, (u16_t)len, PBUF_RAM);
     q.pcb = udp_new_ip_type(IP_GET_TYPE(&q.addr));
     err_t err = ERR_MEM;
-    if (p && q.pcb) {
+    struct netif *wifi = route_out_wifi();      // whatever the routes: a tunnel waits for the time
+    if (p && q.pcb && wifi) {
         memcpy(p->payload, q_tx, len);
         udp_recv(q.pcb, q_udp_recv, NULL);
+        udp_bind_netif(q.pcb, wifi);
         q.state = Q_WAITING;                    // before sending: the reply may come at once
         q.t1_us = clock_now_us();
-        err = udp_sendto(q.pcb, p, &q.addr, q.port);
+        err = udp_connect(q.pcb, &q.addr, q.port);
+        if (err == ERR_OK)
+            err = udp_send(q.pcb, p);
     }
     if (p)
         pbuf_free(p);

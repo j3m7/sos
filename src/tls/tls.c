@@ -106,6 +106,7 @@ struct tls_conn {
     bool chain_given;               // chain_fn has been called (once per connection)
     bool relax_dates;               // tls_opts_t.relax_dates (honoured for TLS_SYSTEM only)
     bool tls13_only;                // tls_opts_t.tls13_only: no TLS 1.2 for this one (NTS-KE)
+    bool over_wifi;                 // tls_opts_t.over_wifi
     bool refused_dates, refused_other;  // verify_cb() refused a certificate: on dates, otherwise
 
     WOLFSSL_CTX *ctx;
@@ -630,7 +631,7 @@ static void start_connect(tls_conn_t *c) {
     }
 #if SOS_HAVE_WIREGUARD
     // The tunnel's queue holds a small window, not fetch's (net/wg_if.h).
-    if (wg_covers(&c->addr) && c->rx_window > SOS_TCP_WND_SMALL)
+    if (!c->over_wifi && wg_covers(&c->addr) && c->rx_window > SOS_TCP_WND_SMALL)
         c->rx_window = SOS_TCP_WND_SMALL;
 #endif
     if (ssh_ringbuffer_init(&c->rx, NULL, c->rx_window) != 0) {
@@ -638,7 +639,8 @@ static void start_connect(tls_conn_t *c) {
         return;
     }
     cyw43_arch_lwip_begin();
-    bool route = route_out_reaches(&c->addr);
+    const struct netif *wifi = c->over_wifi ? route_out_wifi() : NULL;
+    bool route = c->over_wifi ? wifi != NULL : route_out_reaches(&c->addr);
     struct tcp_pcb *pcb = route ? tcp_new_ip_type(IP_GET_TYPE(&c->addr)) : NULL;
     if (pcb) {
         tcp_arg(pcb, c);
@@ -649,6 +651,8 @@ static void start_connect(tls_conn_t *c) {
         // acknowledged (e.g. the first request behind the handshake's Finished). A plain
         // request is written whole too.
         tcp_nagle_disable(pcb);
+        if (wifi)
+            tcp_bind_netif(pcb, wifi);
         if (tcp_connect(pcb, &c->addr, c->port, tcp_connected_cb) != ERR_OK) {
             tcp_abort(pcb);
             pcb = NULL;
@@ -864,6 +868,7 @@ static tls_conn_t *conn_open(const char *host, uint16_t port, const tls_opts_t *
         c->chain_arg = o->chain_arg;
         c->relax_dates = o->relax_dates;
         c->tls13_only = o->tls13_only;
+        c->over_wifi = o->over_wifi;
         c->clear_first = o->clear_first;
     }
 
@@ -894,7 +899,8 @@ static tls_conn_t *conn_open(const char *host, uint16_t port, const tls_opts_t *
     if (slot < TLS_MAX_CONNS) {
         c->id = next_id++;
         conns[slot] = c;
-        err_t err = net_resolve(c->host, &c->addr, dns_found, (void *)(uintptr_t)c->id);
+        err_t err = (c->over_wifi ? net_resolve_wifi : net_resolve)(
+            c->host, &c->addr, dns_found, (void *)(uintptr_t)c->id);
         if (err == ERR_OK)
             c->dns_ok = c->dns_done = true;     // cached, or an IP address
         else if (err != ERR_INPROGRESS)

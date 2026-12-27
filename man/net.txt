@@ -30,9 +30,12 @@ DESCRIPTION
 
     'net dns' shows the static resolvers, or auto. 'net dns <address>
     [<address>]' uses those instead of the ones the DHCP lease names, from a
-    second later while connected and after every lease renewal; 'net dns auto'
-    goes back to the lease's at the next Wi-Fi connect. Addresses must be
-    unicast IPv4 (not 0.x, 127.x or multicast).
+    second later while connected; 'net dns auto' goes back to the lease's.
+    Addresses must be unicast IPv4 (not 0.x, 127.x or multicast).
+
+    Without a default route ('route') no names are looked up, but for those of
+    the time servers and of the tunnel's peer. These two are always asked of
+    the Wi-Fi network's resolvers, over Wi-Fi, and the answers aren't kept.
 
     'net ip <address>/<prefix> <gateway>' gives the board a static address:
     from the next 'wifi connect' it takes no address from DHCP. The prefix is

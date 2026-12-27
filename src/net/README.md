@@ -622,7 +622,7 @@ reply, and the statistics and their text (pure C, host tested).
 
 - **Raw PCB:** each run opens its own raw ICMP PCB (`LWIP_RAW`). lwIP's
   `contrib/apps/ping/ping.c` isn't used: it reports only through `LWIP_DEBUGF`, keeps a single
-  static target, and paces itself with `sys_timeout`, of which there is one spare.
+  static target, and paces itself with `sys_timeout`, of which none is spare.
 - **Interrupt context:** lwIP hands every incoming ICMP packet to the raw PCBs before its own
   ICMP code, in interrupt context. The callback copies the packet (at most 168 bytes) to the
   stack and takes it only if it is an echo reply of exactly our size, with the run's
@@ -643,6 +643,9 @@ reply, and the statistics and their text (pure C, host tested).
 - **Several at once:** every run gets its own ICMP identifier (a counter, seeded at random once
   per boot), so runs in different shells don't take each other's replies. lwIP has a raw PCB
   per shell (the console and the SSH shells) and one for a Lua script; a run more is refused.
+- **Names over Wi-Fi:** `net_resolve_wifi()` for the time servers and the tunnel's peer, which can't
+  follow the routes: SOS's own query (`dns_wifi.c`, `dns_msg.c`) to Wi-Fi's servers. `dns_servers.c`
+  owns lwIP's list of servers (`docs/design/routing.md` §6).
 - **Names:** `net_resolve()` (`resolve.c`, lwIP's resolver, counted for `net`: #616), as `tls/`
   does. The DNS callback gets the run's id, not a
   pointer, and looks the run up: a run can be cancelled and freed before DNS answers. The raw

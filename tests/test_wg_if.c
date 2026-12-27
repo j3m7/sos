@@ -229,20 +229,26 @@ static err_t send_inside(void) {
     struct pbuf *p = pbuf_alloc(PBUF_IP, 40, PBUF_RAM);
     memset(p->payload, 0x5a, 40);
     lwip_locked++;
-    err_t e = ip4_output(p, NULL, &to, 64, 0, 253);
+    // Without a subnet it takes a route, which net/route_out.c would have.
+    err_t e = conf.prefix == 32 ? ip4_output_if(p, NULL, &to, 64, 0, 253, &net.n)
+                                : ip4_output(p, NULL, &to, 64, 0, 253);
     lwip_locked--;
     pbuf_free(p);
     return e;
 }
 
-static void connected(void) {
-    setup();
+static void up_and_connected(void) {
     up();
     peer_counter = 0;
     CHECK_EQ(send_inside(), ERR_OK);
     drain();
     answer_handshake();
     sent_n = 1;                             // keeps the port; the rest starts at 1
+}
+
+static void connected(void) {
+    setup();
+    up_and_connected();
 }
 
 #define PEER "\x0a\x63\x00\x01"
@@ -347,6 +353,39 @@ TEST(only_the_tunnels_addresses) {
     CHECK_EQ(stats().rx_bad, 9);
     CHECK_EQ(stats().rx_packets, 0);
     CHECK_EQ(sent_n, 1);
+}
+
+// Behind the peer there may be more than the subnet, or no subnet at all.
+TEST(networks_behind_the_peer) {
+    uint8_t p[128];
+    setup();
+    conf.prefix = 32;
+    conf.allowed_count = 1;
+    IP4_ADDR(&conf.allowed[0].net, 8, 0, 0, 0);
+    IP4_ADDR(&conf.allowed[0].mask, 255, 0, 0, 0);
+    up_and_connected();
+    inside(p, echo(p, "\x08\x08\x08\x08", US, 8));
+    drain();
+    CHECK_EQ(stats().rx_packets, 1);
+    inside(p, echo(p, PEER, US, 8));                            // only our own address is ours
+    inside(p, echo(p, "\x09\x08\x08\x08", US, 8));
+    inside(p, echo(p, "\x08\x08\x08\x08", "\xc0\xa8\x01\x32", 8));
+    inside(p, echo(p, US, US, 8));
+    drain();
+    CHECK_EQ(stats().rx_packets, 1);
+    CHECK_EQ(stats().rx_bad, 4);
+    conf.allowed[0].mask.addr = conf.allowed[0].net.addr = 0;   // all of the internet
+    setup();
+    conf.prefix = 32;
+    conf.allowed_count = 1;
+    up_and_connected();
+    inside(p, echo(p, "\x09\x08\x08\x08", US, 8));
+    drain();
+    CHECK_EQ(stats().rx_packets, 1);
+    inside(p, echo(p, "\xc0\xa8\x01\x09", US, 8));             // from Wi-Fi's own network: the filter's
+    sent_n = 0;
+    drain();
+    CHECK_EQ(sent_n, 0);
 }
 
 TEST(strangers) {
@@ -815,7 +854,7 @@ TEST(down_gives_everything_back) {
 }
 
 TEST_MAIN(RUN(refusals); RUN(first_packet_brings_the_session); RUN(ping_from_the_peer);
-          RUN(only_the_tunnels_addresses); RUN(strangers); RUN(queues_fill);
+          RUN(only_the_tunnels_addresses); RUN(networks_behind_the_peer); RUN(strangers); RUN(queues_fill);
           RUN(waits_for_the_clock); RUN(given_up_packets_are_dropped); RUN(wifi_goes_and_comes);
           RUN(a_wifi_network_with_the_same_addresses); RUN(claimed_before_it_is_up);
           RUN(a_lease_with_the_same_addresses);

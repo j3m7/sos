@@ -9,6 +9,7 @@
 #                      drop the patch: its comment).
 #   src/core/tcp_out.c lwip-tcp-out-space.patch: how much more data the last segment waiting to be
 #                      sent takes (its comment).
+#   src/core/ipv4/dhcp.c lwip-dhcp-dns.patch: a lease's DNS servers go to SOS, which owns the list.
 #
 # The patched copies are made in the build directory when CMake runs and replace the SDK's files
 # in pico_lwip_core's sources; tests/CMakeLists.txt makes the same copies for the host tests that
@@ -22,6 +23,9 @@ set(SOS_LWIP_TCP_IN_PATCH ${CMAKE_CURRENT_LIST_DIR}/../src/net/patches/lwip-tcp-
 set(SOS_LWIP_TCP_OUT_UPSTREAM_SHA256
     d8d8d5a54097114904f89f8c5602c937ef3b086933f2132a557698fc65d7e4af)
 set(SOS_LWIP_TCP_OUT_PATCH ${CMAKE_CURRENT_LIST_DIR}/../src/net/patches/lwip-tcp-out-space.patch)
+set(SOS_LWIP_DHCP_UPSTREAM_SHA256
+    f89cf1aacbd9a04dcb47a03c81a1a231331f4edb323d2e0cf26e640ca78c3453)
+set(SOS_LWIP_DHCP_PATCH ${CMAKE_CURRENT_LIST_DIR}/../src/net/patches/lwip-dhcp-dns.patch)
 
 # sos_lwip_patch_file(<lwIP root> <file under it> <patch> <upstream SHA-256> <out dir> <out var>
 #                     [WANT <regex>...] [GONE <regex>...]): the file with the patch applied, as
@@ -70,9 +74,9 @@ function(sos_lwip_patch_file root file patch sha out_dir out_var)
     set(${out_var} ${out} PARENT_SCOPE)
 endfunction()
 
-# sos_lwip_patched_sources(<lwIP root> <out dir> <init var> <tcp_in var> <tcp_out var>): the
-# patched files.
-function(sos_lwip_patched_sources root out_dir init_var tcp_in_var tcp_out_var)
+# sos_lwip_patched_sources(<lwIP root> <out dir> <init var> <tcp_in var> <tcp_out var> <dhcp var>):
+# the patched files.
+function(sos_lwip_patched_sources root out_dir init_var tcp_in_var tcp_out_var dhcp_var)
     sos_lwip_patch_file(${root} src/core/init.c ${SOS_LWIP_INIT_PATCH}
         ${SOS_LWIP_INIT_UPSTREAM_SHA256} ${out_dir} init
         WANT "Removed by SOS"
@@ -90,28 +94,36 @@ function(sos_lwip_patched_sources root out_dir init_var tcp_in_var tcp_out_var)
         ${SOS_LWIP_TCP_OUT_UPSTREAM_SHA256} ${out_dir} tcp_out
         WANT "oversize = LWIP_MIN\\(pcb->unsent_oversize, space\\);"
         GONE "mss_local is too small")
+    sos_lwip_patch_file(${root} src/core/ipv4/dhcp.c ${SOS_LWIP_DHCP_PATCH}
+        ${SOS_LWIP_DHCP_UPSTREAM_SHA256} ${out_dir} dhcp
+        WANT "sos_dhcp_dns\\(dns_addrs, n\\);"
+        GONE "dns_setserver\\(")
     set(${init_var} ${init} PARENT_SCOPE)
     set(${tcp_in_var} ${tcp_in} PARENT_SCOPE)
     set(${tcp_out_var} ${tcp_out} PARENT_SCOPE)
+    set(${dhcp_var} ${dhcp} PARENT_SCOPE)
 endfunction()
 
-# The firmware: the SDK's init.c, tcp_in.c and tcp_out.c out of pico_lwip_core, the patched copies in.
+# The firmware: the SDK's init.c, tcp_in.c, tcp_out.c and dhcp.c out of its
+# libraries, the patched copies in.
 function(sos_lwip_patched)
     sos_lwip_patched_sources(${PICO_LWIP_PATH} ${CMAKE_BINARY_DIR}/lwip_patched init tcp_in
-        tcp_out)
-    get_target_property(srcs pico_lwip_core INTERFACE_SOURCES)
-    foreach(pair "src/core/init.c|${init}" "src/core/tcp_in.c|${tcp_in}"
-            "src/core/tcp_out.c|${tcp_out}")
-        string(REPLACE "|" ";" pair "${pair}")
-        list(GET pair 0 file)
-        list(GET pair 1 out)
+        tcp_out dhcp)
+    foreach(entry "pico_lwip_core|src/core/init.c|${init}" "pico_lwip_core|src/core/tcp_in.c|${tcp_in}"
+            "pico_lwip_core|src/core/tcp_out.c|${tcp_out}"
+            "pico_lwip_core4|src/core/ipv4/dhcp.c|${dhcp}")
+        string(REPLACE "|" ";" entry "${entry}")
+        list(GET entry 0 target)
+        list(GET entry 1 file)
+        list(GET entry 2 out)
+        get_target_property(srcs ${target} INTERFACE_SOURCES)
         list(FIND srcs ${PICO_LWIP_PATH}/${file} at)
         if (at LESS 0)
-            message(FATAL_ERROR "pico_lwip_core doesn't list ${PICO_LWIP_PATH}/${file}: the SDK "
+            message(FATAL_ERROR "${target} doesn't list ${PICO_LWIP_PATH}/${file}: the SDK "
                 "changed how it builds lwIP; cmake/lwip_patch.cmake must follow")
         endif()
         list(REMOVE_AT srcs ${at})
         list(INSERT srcs ${at} ${out})
+        set_property(TARGET ${target} PROPERTY INTERFACE_SOURCES ${srcs})
     endforeach()
-    set_property(TARGET pico_lwip_core PROPERTY INTERFACE_SOURCES ${srcs})
 endfunction()

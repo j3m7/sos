@@ -8,4 +8,6 @@
 
 typedef struct { uint32_t addr; } ip4_addr_t;
 
+#define ip_addr_copy_from_ip4(dest, src) ((dest).addr = (src).addr)
+
 int ip4addr_aton(const char *cp, ip4_addr_t *addr);

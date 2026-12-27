@@ -12,6 +12,7 @@
 #include "core/log.h"
 #include "core/loopwake.h"
 #include "core/settings.h"
+#include "net/dns_servers.h"
 #include "net/net_change.h"
 #include "net/prefix.h"
 #include "net/route_out.h"
@@ -23,7 +24,7 @@ void route_help(shell_t *sh) {
     shell_printf(sh, "route             which way packets leave the board\n");
     shell_printf(sh, "route get <address>  the way to an address\n");
     if (shell_is_root(sh))
-        shell_printf(sh, "route add <where> <gateway>|wifi|unreachable, route del|keep|reset  (man route)\n");
+        shell_printf(sh, "route add <where> <gateway>|wifi|wg|unreachable, route del|keep|reset  (man route)\n");
 }
 
 static void failed(shell_t *sh, const char *why) {
@@ -37,6 +38,7 @@ static bool unread;                         // the saved settings can't be read
 static void use(void) {
     cyw43_arch_lwip_begin();
     route_out_use(&live);
+    dns_servers_use();
     cyw43_arch_lwip_end();
 }
 
@@ -159,6 +161,9 @@ static void status(shell_t *sh) {
             r->target < FW_INTERFACES ? via(by, r->target, r->gateway) : "unreachable", "static",
             lost(route_fixed_state(&t, i), r->gateway, r->target));
     }
+    for (unsigned i = 0; i < 2; i++)
+        if (t.pinned[i])
+            row(sh, t.pinned[i], 32, via(by, FW_WG, 0), "wg", "the tunnel's DNS server");
     for (unsigned i = 0; i < FW_INTERFACES; i++) {
         const route_net_t *n = &t.net[i];
         if (!n->up || !n->address)
@@ -221,14 +226,28 @@ static const char *save(route_table_t *t) {
     return settings_network_change(put, t);
 }
 
+// Table t as lwIP's side would have it (net/route_out.h), with the interfaces of now.
+static route_table_t with_interfaces(const route_table_t *t, const route_table_t *now) {
+    route_table_t r = *t;
+    memcpy(r.net, now->net, sizeof(r.net));
+    memset(r.pinned, 0, sizeof(r.pinned));
+    if (route_default(&r) == FW_WG && !settings_unread(SETREC_NETWORK)) {
+        const settings_network_t *net = settings_network();
+        for (unsigned i = 0; i < net->wg_dns_count && i < 2; i++) {
+            const uint8_t *a = net->wg_dns[i];
+            r.pinned[i] = (uint32_t)a[0] << 24 | (uint32_t)a[1] << 16 | (uint32_t)a[2] << 8 | a[3];
+        }
+    }
+    return r;
+}
+
 // Would a new session like this one still get in, and by the way it does now? A tunnel's stands on
 // the way to its peer.
 static bool lets_in(const route_table_t *next, const net_who_t *w) {
     if (w->console)
         return true;
     const route_table_t now = table();
-    route_table_t then = *next;
-    memcpy(then.net, now.net, sizeof(then.net));
+    const route_table_t then = with_interfaces(next, &now);
     if (!route_keeps(&now, &then, w->interface, w->from))
         return false;
 #if SOS_HAVE_WIREGUARD
@@ -241,29 +260,26 @@ static bool lets_in(const route_table_t *next, const net_who_t *w) {
     return true;
 }
 
-// Do both send the rest of the internet (the default, or two of /1 in its place) the same way?
-static bool same_default(const route_table_t *a, const route_table_t *b) {
-    for (int turn = 0; turn < 2; turn++) {
-        const route_table_t *x = turn ? b : a, *y = turn ? a : b;
-        for (unsigned i = 0; i < x->routes; i++) {
-            const route_t *r = &x->fixed[i];
-            bool there = r->prefix > 1;
-            for (unsigned k = 0; k < y->routes && !there; k++)
-                there = y->fixed[k].to == r->to && y->fixed[k].prefix == r->prefix &&
-                        y->fixed[k].target == r->target && y->fixed[k].gateway == r->gateway;
-            if (!there)
-                return false;
-        }
-    }
-    return true;
-}
-
-// Before a restarted board can make a tunnel it asks the time servers, by the default route as a
-// rule. A trial wouldn't show that it no longer can. NULL, or why this session can't go from a to b.
-static const char *through_tunnel(const net_who_t *w, const route_table_t *a, const route_table_t *b) {
-    return w->console || w->interface != FW_WG || same_default(a, b) ? NULL
-           : "not from a session through the tunnel, which might not start again after a restart: "
-             "change\nthe default route from the Wi-Fi network or on the console";
+// Would this break the tunnel's next start without its session noticing? The time servers and the
+// peer's name are asked by Wi-Fi's default router (routing.md §7). If the peer isn't reached by that
+// one, the tunnel goes on when it is wrong, and a new session in a trial proves nothing.
+static bool hides_restart(const route_table_t *next, const net_who_t *w) {
+#if SOS_HAVE_WIREGUARD
+    // An address of each half, for a pair of /1, that only a default route has.
+    static const uint32_t anywhere[] = {0x00000001, 0x80000001};
+    if (w->console || w->interface != FW_WG)
+        return false;
+    const route_table_t now = table();
+    const route_table_t then = with_interfaces(next, &now);
+    bool moves = false;
+    for (unsigned i = 0; i < 2; i++)
+        moves |= route_gateway(&then, FW_WIFI, anywhere[i]) != route_gateway(&now, FW_WIFI, anywhere[i]);
+    return moves && lets_in(next, w);
+#else
+    (void)next;
+    (void)w;
+    return false;
+#endif
 }
 
 // False: it isn't in use, and why has been said.
@@ -280,9 +296,9 @@ static bool change(shell_t *sh, route_table_t *next, const char *what) {
         net_change_busy(sh, "route");
         return false;
     }
-    why = through_tunnel(&w, &live, next);
-    if (why) {
-        failed(sh, why);
+    if (hides_restart(next, &w)) {
+        failed(sh, "this changes the router the tunnel starts by, and a new session through the tunnel "
+                   "can't show that it works: do it from the Wi-Fi network or on the console");
         return false;
     }
     bool stays = lets_in(next, &w);
@@ -318,6 +334,44 @@ static bool begin(shell_t *sh, route_table_t *t) {
     return true;
 }
 
+// What the tunnel lacks for route r of table t (routing.md §7); NULL: nothing.
+static const char *tunnel_refuses(const route_table_t *t, const route_t *r) {
+#if SOS_HAVE_WIREGUARD
+    const settings_network_t *net = settings_network();
+    if (!net->wg_prefix)
+        return "the tunnel isn't set up ('wg setup')";
+    if (!net_wg_allows(net, r->to, r->prefix))
+        return "the tunnel's peer has no such network behind it: name it in 'wg setup'";
+    if (route_default(t) == FW_WG && !net->wg_dns_count)
+        return "the tunnel has no DNS servers, so no name would be found: name them in 'wg setup'";
+    if (net->wg_allowed_count && !net_policy_chosen(net, FW_WG))
+        return "say first who may come in through the tunnel: 'fw policy wg closed', or open";
+    return NULL;
+#else
+    (void)t;
+    (void)r;
+    return "this firmware has no tunnel";
+#endif
+}
+
+// The same for the default route, when a change to another one makes it the tunnel's: two halves (/1)
+// may have been before it.
+static const char *default_refused(const route_table_t *t) {
+    return route_default(&live) != FW_WG && route_default(t) == FW_WG
+               ? tunnel_refuses(t, &(route_t){.target = FW_WG}) : NULL;
+}
+
+void route_tunnel_note(shell_t *sh) {
+    for (unsigned i = 0; i < live.routes; i++) {
+        const char *why = live.fixed[i].target == FW_WG ? tunnel_refuses(&live, &live.fixed[i]) : NULL;
+        char text[ROUTE_TEXT];
+        if (!why)
+            continue;
+        route_text(&live.fixed[i], text);
+        shell_eprintf(sh, "The route %s no longer works: %s\n", text, why);
+    }
+}
+
 static void add(shell_t *sh, int argc, char **argv) {
     route_table_t t;
     route_t r;
@@ -325,12 +379,12 @@ static void add(shell_t *sh, int argc, char **argv) {
     if (!begin(sh, &t))
         return;
     const char *err = net_change_words(line, sizeof(line), argc, argv, 2)
-                          ? route_parse(&r, line) : "usage: route add <where> <gateway>|wifi|unreachable";
-    if (!err && r.target == FW_WG)
-        err = "routes into the tunnel aren't there yet: a gateway, wifi or unreachable";
+                          ? route_parse(&r, line) : "usage: route add <where> <gateway>|wifi|wg|unreachable";
     unsigned had = t.routes;
     if (!err && !route_put(&t, &r))
         err = "no room: 8 routes at most";
+    if (!err)
+        err = r.target == FW_WG ? tunnel_refuses(&t, &r) : default_refused(&t);
     if (err) {
         failed(sh, err);
         return;
@@ -356,6 +410,8 @@ static void del(shell_t *sh, const char *word) {
     const char *err = route_parse_to(&r, word);
     if (!err && !route_take(&t, r.to, r.prefix))
         err = "there is no static route to there: 'route' shows them";
+    if (!err)
+        err = default_refused(&t);
     if (err) {
         failed(sh, err);
         return;
@@ -371,8 +427,6 @@ static void keep(shell_t *sh) {
     if (!net_change_who(sh, "route", &w))
         return;
     const char *err = net_trial_may_keep(NET_TRIAL_ROUTE, &w, time_us_64());
-    if (!err)
-        err = through_tunnel(&w, &before, &live);
     if (!err)
         err = save(&live);
     if (err) {
@@ -398,8 +452,8 @@ static void route_command(shell_t *sh, int argc, char **argv) {
     bool adds = !strcmp(sub, "add"), dels = argc == 3 && !strcmp(sub, "del");
     bool keeps = argc == 2 && !strcmp(sub, "keep"), resets = argc == 2 && !strcmp(sub, "reset");
     if (!adds && !dels && !keeps && !resets) {
-        failed(sh, "usage: route [get <address> | add <where> <gateway>|wifi|unreachable | del <where> |\n"
-                   "       keep | reset]  (man route)");
+        failed(sh, "usage: route [get <address> | add <where> <gateway>|wifi|wg|unreachable |\n"
+                   "       del <where> | keep | reset]  (man route)");
         return;
     }
     if (!shell_require_root(sh))

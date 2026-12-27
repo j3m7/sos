@@ -42,6 +42,10 @@ DESCRIPTION
     correction of more than 5 minutes is logged as a warning. 'timectl sync
     sntp' does one plain, unauthenticated SNTP sync on request.
 
+    NTS goes over Wi-Fi whatever 'route' says, as the WireGuard tunnel waits
+    for the time. 'timectl sync sntp' can't, and is refused while the default
+    route isn't Wi-Fi's.
+
     Trust: only an NTS sync accepted since boot verifies the clock. A time
     from the RTC, SNTP or 'timectl set' is set but not verified:
 

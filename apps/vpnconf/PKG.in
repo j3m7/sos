@@ -1,0 +1,4 @@
+name: vpnconf
+version: 1.0.0
+about: a WireGuard file from what a VPN provider gives
+files: *.lua

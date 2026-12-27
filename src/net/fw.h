@@ -79,6 +79,7 @@ typedef struct {
     fw_rule_t rule[FW_RULES];
     uint8_t rules;
     bool open[FW_INTERFACES];               // the policy, for what no rule fits. False: closed
+    bool chosen[FW_INTERFACES];             // root set it, so it isn't just the default
     uint16_t ssh_port, http_port;           // 0: that service isn't running
 } fw_set_t;
 

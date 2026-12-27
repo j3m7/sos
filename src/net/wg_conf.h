@@ -29,6 +29,8 @@ typedef struct {
     uint16_t port;
     uint8_t addr[4], prefix;                // ours inside the tunnel
     uint16_t keepalive_s;
+    uint8_t allowed_count, allowed[NET_ALLOWED][5];     // networks behind the peer: address, prefix
+    uint8_t dns_count, dns[NET_DNS][4];     // for the board's names while the tunnel is its default
 } wg_conf_t;
 
 // Take them from the records. A peer's name or an address that can't be used is as if not set.
@@ -42,8 +44,15 @@ bool wg_conf_complete(const wg_conf_t *c);
 // Each NULL, or what's wrong with the text.
 const char *wg_conf_parse_key(const char *text, uint8_t out[WG_CONF_KEY]);
 const char *wg_conf_parse_endpoint(const char *text, wg_conf_t *c);     // host or host:port
-const char *wg_conf_parse_address(const char *text, wg_conf_t *c);      // 10.99.0.2/24
+const char *wg_conf_parse_address(const char *text, wg_conf_t *c);      // 10.99.0.2/24, 10.5.0.2/32
 const char *wg_conf_parse_keepalive(const char *text, wg_conf_t *c);    // 0 to 3600
+// Lists, with commas or spaces between; "-": none. Two halves of the internet (/1) are all of it.
+const char *wg_conf_parse_networks(const char *text, wg_conf_t *c);     // 10.0.0.0/8, 0.0.0.0/0
+const char *wg_conf_parse_dns(const char *text, wg_conf_t *c);
+
+#define WG_CONF_LIST        (NET_ALLOWED * 20u)     // either list as text
+const char *wg_conf_networks_text(const wg_conf_t *c, char out[WG_CONF_LIST]);
+const char *wg_conf_dns_text(const wg_conf_t *c, char out[WG_CONF_LIST]);
 
 void wg_conf_key_text(const uint8_t key[WG_CONF_KEY], char out[WG_CONF_KEY_TEXT]);
 
