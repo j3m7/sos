@@ -23,8 +23,10 @@ static bool usable(uint32_t address, unsigned prefix) {
 }
 
 void ap_conf_name(const settings_network_t *net, const char *hostname, char out[AP_NAME_MAX + 1]) {
-    snprintf(out, AP_NAME_MAX + 1, "%s%s", net->ap_name[0] ? "" : "sos-",
-             net->ap_name[0] ? net->ap_name : hostname);
+    if (net->ap_name[0])
+        snprintf(out, AP_NAME_MAX + 1, "%s", net->ap_name);
+    else                                    // cut to what fits
+        snprintf(out, AP_NAME_MAX + 1, "sos-%.*s", AP_NAME_MAX - 4, hostname);
 }
 
 // Channels 12 and 13 aren't for everywhere. Without a country, and where they are closed or were for
