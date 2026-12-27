@@ -1,0 +1,119 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Julio Martinez
+
+#include "net/ap_conf.h"
+
+#include <stdio.h>
+#include <string.h>
+
+#include "net/prefix.h"
+#include "net/route.h"
+
+static bool is_default(const char *text) {
+    return !strcmp(text, "default");
+}
+
+// A host's address in a private subnet of a size the servers are made for.
+static bool usable(uint32_t address, unsigned prefix) {
+    if (prefix < AP_PREFIX_MIN || prefix > AP_PREFIX_MAX || !route_private(address, prefix) ||
+        address >> 16 == 0xa9fe)            // link-local: nobody's to give out
+        return false;
+    uint32_t host = address & ~prefix_mask(prefix);
+    return host && host != ~prefix_mask(prefix);
+}
+
+void ap_conf_name(const settings_network_t *net, const char *hostname, char out[AP_NAME_MAX + 1]) {
+    if (net->ap_name[0])
+        snprintf(out, AP_NAME_MAX + 1, "%s", net->ap_name);
+    else                                    // cut to what fits
+        snprintf(out, AP_NAME_MAX + 1, "sos-%.*s", AP_NAME_MAX - 4, hostname);
+}
+
+// Channels 12 and 13 aren't for everywhere. Without a country, and where they are closed or were for
+// long, 11 is the last one: too few is no harm.
+static bool allowed(unsigned channel, const char *country) {
+    static const char eleven[][3] = {"US", "CA", "MX", "TW", "CO", "PR"};
+    if (channel <= 11)
+        return true;
+    for (unsigned i = 0; i < sizeof(eleven) / sizeof(eleven[0]); i++)
+        if (!strcmp(country, eleven[i]))
+            return false;
+    return country[0] != '\0';
+}
+
+unsigned ap_conf_channel(const settings_network_t *net, const char *country) {
+    return net->ap_channel && allowed(net->ap_channel, country) ? net->ap_channel : AP_CHANNEL_DEFAULT;
+}
+
+unsigned ap_conf_security(const settings_network_t *net) {
+    return net->ap_security ? net->ap_security : AP_WPA2;
+}
+
+void ap_conf_address(const settings_network_t *net, uint32_t *address, uint8_t *prefix) {
+    const uint8_t *a = net->ap_addr;
+    *address = (uint32_t)a[0] << 24 | (uint32_t)a[1] << 16 | (uint32_t)a[2] << 8 | a[3];
+    *prefix = net->ap_prefix;
+    if (!usable(*address, *prefix)) {
+        *address = AP_ADDRESS_DEFAULT;
+        *prefix = AP_PREFIX_DEFAULT;
+    }
+}
+
+const char *ap_conf_set_name(settings_network_t *net, const char *text) {
+    size_t n = strlen(text);
+    if (!n || n > AP_NAME_MAX)
+        return "a network's name has 1 to 32 bytes";
+    for (size_t i = 0; i < n; i++)
+        if ((unsigned char)text[i] < 0x20 || text[i] == 0x7f)
+            return "no control characters in a network's name";
+    memset(net->ap_name, 0, sizeof(net->ap_name));
+    if (!is_default(text))
+        memcpy(net->ap_name, text, n);
+    return NULL;
+}
+
+const char *ap_conf_set_channel(settings_network_t *net, const char *text, const char *country) {
+    long n = is_default(text) ? 0 : prefix_number(text, '\0', 13, NULL);
+    if (n < 0 || (!n && !is_default(text)))
+        return "a channel from 1 to 13";
+    if (!allowed((unsigned)n, country))
+        return "channels 12 and 13 need a country that allows them ('wifi country')";
+    net->ap_channel = (uint8_t)n;
+    return NULL;
+}
+
+const char *ap_conf_set_address(settings_network_t *net, const char *text) {
+    static const char bad[] = "an address and a length from /24 to /28 in a private network, "
+                              "like 192.168.7.1/24";
+    uint32_t address = 0;
+    long prefix = 0;
+    if (!is_default(text)) {
+        char alone[PREFIX_TEXT];
+        const char *slash = strchr(text, '/');
+        uint8_t whole;
+        if (!slash || (size_t)(slash - text) >= sizeof(alone))
+            return bad;
+        memcpy(alone, text, (size_t)(slash - text));
+        alone[slash - text] = '\0';
+        prefix = prefix_number(slash + 1, '\0', 32, NULL);
+        if (prefix < 0 || !prefix_parse(alone, &address, &whole) ||
+            !usable(address, (unsigned)prefix))
+            return bad;
+    }
+    for (int i = 0; i < 4; i++)
+        net->ap_addr[i] = (uint8_t)(address >> (24 - 8 * i));
+    net->ap_prefix = (uint8_t)prefix;
+    return NULL;
+}
+
+void ap_conf_password(const uint8_t random[AP_PASSWORD_LEN], char out[AP_PASSWORD_LEN + 1]) {
+    static const char letters[] = "abcdefghijkmnpqrstuvwxyz23456789";     // no l, o, 0 or 1
+    _Static_assert(sizeof(letters) == 32 + 1, "every byte's low five bits are one of them");
+    for (unsigned i = 0; i < AP_PASSWORD_LEN; i++)
+        out[i] = letters[random[i] & 31];
+    out[AP_PASSWORD_LEN] = '\0';
+}
+
+bool ap_conf_overlaps(uint32_t a, unsigned a_prefix, uint32_t b, unsigned b_prefix) {
+    return prefix_has(a, a_prefix < b_prefix ? a_prefix : b_prefix, b);
+}

@@ -100,6 +100,11 @@ int wifi_iovar_set(const char *name, uint32_t value);
 // True while associated and holding an IP address.
 bool wifi_up(void);
 
+// Is there a network at all: one joined, or the board's own (docs/design/access-point.md §6)? What only
+// serves or reaches others asks this: SSH, an update's trial, the LED, `ping`. What needs the way out,
+// such as time sync and the tunnel, asks wifi_up().
+bool wifi_network(void);
+
 // The chip itself has started (its firmware runs), whether or not it is on a network.
 bool wifi_chip_up(void);
 

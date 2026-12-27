@@ -282,7 +282,7 @@ static updtrial_state_t state(void) {
         .config_ok = settings_readable() && !lost_config(),
         .network_ok = !lost_network(),
         .wifi_wanted = c->wifi[0].ssid[0] || (had & UPDTRIAL_HAD_WIFI),
-        .wifi_joined = wifi_up(),
+        .wifi_joined = wifi_network(),
         .ssh_wanted = c->key_count || (had & UPDTRIAL_HAD_SSH),
         .ssh_listening = sshd_running(),
     };

@@ -55,7 +55,7 @@ if (SOS_TEST_FORTIFY)
 endif()
 # The host tests test the full build: every feature on (cmake/features.cmake,
 # docs/design/build-features.md decision 4: SOS_HAVE_<NAME> is always defined).
-foreach(f LUA MAIL HTTPD WIREGUARD IRC NATIVE PYTHON)
+foreach(f LUA MAIL HTTPD WIREGUARD IRC NATIVE PYTHON AP)
     add_compile_definitions(SOS_HAVE_${f}=1)
 endforeach()
 # The board family (cmake/board.cmake, core/pins.h): the Pico 2 family, except for a target that
@@ -3879,6 +3879,11 @@ add_test(NAME fw COMMAND test_fw)
 add_executable(test_route test_route.c ${SOS_ROOT}/src/net/route.c ${SOS_ROOT}/src/net/fw.c ${SOS_ROOT}/src/net/prefix.c)
 target_include_directories(test_route PRIVATE ${SOS_ROOT}/src)
 add_test(NAME route COMMAND test_route)
+# The settings of the board's own Wi-Fi network.
+add_executable(test_ap_conf test_ap_conf.c ${SOS_ROOT}/src/net/ap_conf.c ${SOS_ROOT}/src/net/route.c
+    ${SOS_ROOT}/src/net/fw.c ${SOS_ROOT}/src/net/prefix.c)
+target_include_directories(test_ap_conf PRIVATE ${SOS_ROOT}/src)
+add_test(NAME ap_conf COMMAND test_ap_conf)
 # src/net/fw_live.c: its rules in use, and changes on trial.
 add_executable(test_fw_live test_fw_live.c ${SOS_ROOT}/src/net/fw_live.c ${SOS_ROOT}/src/net/net_trial.c ${SOS_ROOT}/src/net/fw.c ${SOS_ROOT}/src/net/prefix.c)
 target_include_directories(test_fw_live PRIVATE ${SOS_ROOT}/src)
