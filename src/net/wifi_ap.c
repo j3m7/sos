@@ -159,6 +159,10 @@ static bool read_clients(int *n, uint8_t (*macs)[6]) {
 // Who is there, for the DHCP server: read here, as it takes a request to the chip.
 static void poll_clients(void) {
     cyw43_arch_lwip_begin();
+    if (strcmp(hostname, settings()->hostname)) {       // `hostname`: or a client could take the new one
+        snprintf(hostname, sizeof(hostname), "%s", settings()->hostname);
+        ap_dhcp_rename(hostname);
+    }
     bool waits = ap_dhcp_waits();
     cyw43_arch_lwip_end();
     if (time_reached(waits ? list_soon : list_at)) {

@@ -23,6 +23,9 @@ bool ap_dhcp_open(struct netif *n, unsigned clients, const char *own_name);
 // Before n is removed: a socket left over could answer on another interface that gets its number.
 void ap_dhcp_close(void);
 
+// The board has another name now.
+void ap_dhcp_rename(const char *own_name);
+
 // Does a message wait for the list?
 bool ap_dhcp_waits(void);
 // The clients the chip has. Answers what waits, or drops it.

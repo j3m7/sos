@@ -209,6 +209,8 @@ TEST(names) {
     CHECK(joins(2, "dev-1") && !who->name[0]);              // taken, whatever the case
     CHECK(joins(3, "SOS3") && !who->name[0]);               // the board's
     CHECK(joins(4, "localhost") && !who->name[0]);
+    CHECK(request(4, 0, 0, yours(), "WPAD") == DHCPD_ANSWERED && !who->name[0]);
+    CHECK(request(4, 0, 0, yours(), "isatap") == DHCPD_ANSWERED && !who->name[0]);
     CHECK(joins(5, "a b") && !who->name[0]);
     CHECK(joins(6, "x.home.arpa") && !who->name[0]);
     CHECK(joins(7, "abcdefghijklmnopqrstuvwxyz1234567") && !who->name[0]);      // 33
@@ -332,6 +334,17 @@ TEST(where_an_answer_goes) {
     }
 }
 
+TEST(the_board_has_another_name) {
+    dhcpd_start(&d, SELF, 24, 10, "sos");
+    uint32_t a = joins(1, "dev");
+    CHECK(a && joins(2, "other"));
+    dhcpd_rename(&d, "Dev");
+    CHECK_EQ(dhcpd_address(&d, now, "dev", 3), SELF);
+    CHECK(!dhcpd_of(&d, now, mac(1))->name[0] && dhcpd_address(&d, now, "other", 5));
+    CHECK(request(1, 0, 0, a, "dev") == DHCPD_ANSWERED && !who->name[0]);
+    CHECK(request(1, 0, 0, a, "sos") == DHCPD_ANSWERED && !strcmp(who->name, "sos"));     // free now
+}
+
 TEST(some_are_left_for_addresses_by_hand) {
     for (uint32_t self = SELF; self < SELF + 14; self++) {
         dhcpd_start(&d, self, 28, 10, "sos");
@@ -343,4 +356,5 @@ TEST(some_are_left_for_addresses_by_hand) {
 TEST_MAIN(RUN(a_client_gets_an_address); RUN(the_same_one_again); RUN(after_a_restart_of_the_board);
           RUN(no_more_than_there_are); RUN(clients_that_left); RUN(names); RUN(an_address_in_use);
           RUN(what_gets_no_answer); RUN(inform); RUN(every_network_that_can_be_set); RUN(a_declined_one_comes_last);
-          RUN(where_an_answer_goes); RUN(some_are_left_for_addresses_by_hand);)
+          RUN(where_an_answer_goes); RUN(some_are_left_for_addresses_by_hand);
+          RUN(the_board_has_another_name);)

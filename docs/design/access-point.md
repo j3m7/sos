@@ -304,7 +304,8 @@ lookups.
 - **A valid name** follows the board's own hostname rule (`config_check_hostname()`,
   `src/core/config.c`): letters, digits and `-`, 1 to 32 characters, not starting or ending with
   `-`. A longer DNS label is valid elsewhere, but every SOS board's name fits, and the table's
-  entries stay small. `localhost` and the board's own name are never given to a client.
+  entries stay small. Never given to a client: `localhost`, `wpad` and `isatap` (Windows looks for a
+  proxy and a router by them), and the board's own name, where a new hostname holds at once.
 - **First claim wins:** a name held by a lease stays with it until the lease ends. A second client
   with the same name gets an address and no name, and the board logs it.
 - **What it answers:**

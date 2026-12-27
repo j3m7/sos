@@ -147,6 +147,11 @@ bool ap_dhcp_open(struct netif *n, unsigned clients, const char *own_name) {
     return true;
 }
 
+void ap_dhcp_rename(const char *own_name) {
+    if (pcb)
+        dhcpd_rename(&server, own_name);
+}
+
 bool ap_dhcp_waits(void) {
     return waiting != NULL;
 }

@@ -151,7 +151,11 @@ static dhcpd_lease_t *choose(dhcpd_t *d, uint32_t now_s, const uint8_t mac[6], u
 static void give_name(dhcpd_t *d, dhcpd_lease_t *l, const char *name) {
     if (!name[0])
         return;                             // the one it had stays
-    bool taken = !strcasecmp(name, d->own_name) || !strcasecmp(name, "localhost");
+    // The last two: Windows looks for a proxy and a router by them.
+    static const char *const never[] = {"localhost", "wpad", "isatap"};
+    bool taken = !strcasecmp(name, d->own_name);
+    for (unsigned i = 0; i < sizeof(never) / sizeof(never[0]); i++)
+        taken |= !strcasecmp(name, never[i]);
     for (unsigned i = 0; i < DHCPD_LEASES; i++)
         taken |= &d->lease[i] != l && !strcasecmp(d->lease[i].name, name);
     snprintf(l->name, sizeof(l->name), "%s", taken ? "" : name);
@@ -168,6 +172,13 @@ static void take(dhcpd_t *d, dhcpd_lease_t *l, uint32_t now_s, const uint8_t mac
     l->state = state;
     l->until_s = now_s + (state == DHCPD_BOUND ? DHCPD_LEASE_S : DHCPD_OFFER_S);
     l->gone_s = 0;
+}
+
+void dhcpd_rename(dhcpd_t *d, const char *own_name) {
+    snprintf(d->own_name, sizeof(d->own_name), "%s", own_name);
+    for (unsigned i = 0; i < DHCPD_LEASES; i++)
+        if (!strcasecmp(d->lease[i].name, d->own_name))
+            d->lease[i].name[0] = '\0';
 }
 
 void dhcpd_start(dhcpd_t *d, uint32_t address, uint8_t prefix, unsigned clients, const char *own_name) {
