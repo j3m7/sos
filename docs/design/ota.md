@@ -71,7 +71,10 @@ offsets (`src/core/slots_4mb.h`, `tools/slots-4mb.json`):
 | `0x3f6000` | 40 KB | the ten stores |
 
 `tools/flash.sh` picks the layout by the image's update record. A normal Pico 2 W image has no record: it goes at the
-start of flash, over the slots, and `update install` refuses it. **Not run on a board yet.** One that has
+start of flash, over the slots, and `update install` refuses it. **Run on dev-2 on 2026-12-27** (A2, open): from USB into slot A; a damaged image
+and images for other boards refused; an update kept by itself after a minute and by hand; `update back`; a restart
+during the trial, which went back to the older image; `health full` from a slot. An image takes about 30 s to
+install, the restart included. Not run on a board with secure boot yet. One that has
 `DISABLE_WATCHDOG_SCRATCH` set, as `secure` sets it from firmware without `update`, can't take updates.
 
 ## 4. How an update runs
