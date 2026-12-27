@@ -50,4 +50,13 @@ unsigned wifi_keywait_join(wifi_keywait_t *k);
 // for none.
 unsigned wifi_keywait_poll(wifi_keywait_t *k, uint32_t now_ms, bool waiting, bool up);
 
+// While connected the chip may associate again by itself, after the access point sent it away. If the
+// access point then never starts the key exchange, nothing gets through, the driver tries again without
+// end, and the link counts as up all along. A new join request, after leaving, gets the keys.
+#define WIFI_KEYWAIT_LOST_MS 3000       // the keys come within some tens of milliseconds
+
+// Call about every second while connected. *since: 0 at the start. True: waiting for so long that the
+// link is as good as lost.
+bool wifi_keywait_lost(uint32_t *since, uint32_t now_ms, bool waiting);
+
 #endif
