@@ -231,6 +231,15 @@ static uint32_t disagree(const uint32_t *rows, unsigned n, uint32_t mask) {
 }
 
 void statecheck_judge_otp(const statecheck_otp_t *o, health_result_t *out) {
+    if (o->writable) {
+        result(out, HEALTH_FAIL, "page %u not locked: this firmware could program it",
+               o->writable_page);
+        return;
+    }
+    if (o->skippable) {
+        result(out, HEALTH_WARN, "BOOTDIS not set: a restart could skip the page locks");
+        return;
+    }
     // Rows that can't be read: locked or damaged, which the check can't tell apart.
     for (unsigned i = 0; i < STATECHECK_CRIT1_COPIES; i++)
         if (o->crit1[i] == STATECHECK_UNREADABLE) {

@@ -15,9 +15,13 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define SLOT_SIZE     0x400000u         // cmake/image-fits.cmake reads it: an image's limit
-#define SLOT_A_OFFSET 0x010000u
-#define SLOT_B_OFFSET 0x410000u
+// Where the slots are, by the flash's size. SOS_SLOTS_4MB is defined for a Pico 2 W with SOS_OTA
+// (cmake/board.cmake), and SOS_HAVE_SLOTS says whether the build has any.
+#if defined(SOS_SLOTS_4MB) && SOS_SLOTS_4MB
+#include "core/slots_4mb.h"
+#else
+#include "core/slots_16mb.h"
+#endif
 
 typedef enum {
     SLOT_NONE,                          // at the start of flash: no slots

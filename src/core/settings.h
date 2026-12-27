@@ -113,6 +113,10 @@ const char *settings_console_set_password(const char *password);
 bool settings_console_check_begin(const char *password);
 int settings_console_check_step(void);
 void settings_console_check_abort(void);
+bool settings_console_checking(void);    // is one under way?
+// The same all at once, a few hundred milliseconds: 1 = right, -1 = wrong, 0 = not now, as another check
+// is under way, or it can't be checked.
+int settings_console_check_now(const char *password);
 
 // The owner secret (to encrypt and open SD cards with). There is one only if a saved record holds it:
 // one that couldn't be stored is never kept (#372), and one whose provisioned settings aren't sealed

@@ -47,6 +47,16 @@
       }
     },
     {
+      "name": "pico2w-ota",
+      "displayName": "Pico 2 W with update slots (smallest image, no e-mail)",
+      "inherits": "minsize",
+      "binaryDir": "${sourceDir}/build-pico2w-ota",
+      "cacheVariables": {
+        "SOS_OTA": "ON",
+        "SOS_FEATURE_MAIL": "OFF"
+      }
+    },
+    {
       "name": "pico2w-none",
       "displayName": "Pico 2 W, no carrier (Debug)",
       "inherits": "debug",
@@ -103,6 +113,10 @@
     {
       "name": "plus2w-release",
       "configurePreset": "plus2w-release"
+    },
+    {
+      "name": "pico2w-ota",
+      "configurePreset": "pico2w-ota"
     },
     {
       "name": "pico2w-none",

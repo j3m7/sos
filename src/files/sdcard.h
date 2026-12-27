@@ -227,6 +227,12 @@ typedef enum {
     SDCARD_ERASE_ABORT,
 } sdcard_erase_t;
 sdcard_erase_t sdcard_hold_erase(uint64_t lba, uint32_t count, sdcard_erase_kind_t kind);
+// The same in a Raw-mode hold, by the card's own sectors, header and all, and with a plain erase:
+// for `shred` alone.
+sdcard_erase_t sdcard_hold_erase_raw(uint64_t first, uint32_t count);
+// For `shred`: the card let go of by whatever has it, a card job on core 1 too (2 seconds at most), and
+// its key forgotten. False if core 1 didn't stop. The board must be restarted afterwards.
+bool sdcard_shred_take(void);
 // An erase never finished (see above): the card isn't initialized again until it is taken out
 // and put in, or the board is reset, so the card's own state is never reset under an erase.
 bool sdcard_erase_stuck(void);

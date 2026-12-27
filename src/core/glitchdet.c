@@ -16,7 +16,8 @@
 
 // POWMAN scratch registers 0 to 4 (general purpose; the boot ROM uses POWMAN's BOOT0-3, not
 // these). The other scratch registers: 5 is cron's crash marker (cron/cron_board.c, #673); 6 is
-// the clock a run was started at (core/clocks_board.c). 6 and 7 are also the SDK's pico_low_power's,
+// the clock a run was started at (core/clocks_board.c); 7 is key mode's request
+// (core/keymode_board.c). 6 and 7 are also the SDK's pico_low_power's,
 // which SOS doesn't link. The upper half of each of 0-4 is
 // a marker, so that whatever was there at power-on isn't taken for a value; but for the uptime,
 // whose 32 bits are all seconds and which REG_COUNT's marker vouches for (core/uptimereg.h, #898).

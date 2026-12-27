@@ -74,7 +74,7 @@ static void before_reset(void) {
         sleep_ms(LEAVE_MS);
 }
 
-#if SOS_BOARD_PLUS2
+#if SOS_HAVE_SLOTS
 void wdog_reboot_update(uint32_t slot_offset) {
     before_reset();
     wdog_feed();

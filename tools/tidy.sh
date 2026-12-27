@@ -108,11 +108,13 @@ else
     cmake --preset debug >/dev/null
 fi
 [[ -f build/generated/sos_version.c ]] || cmake --build build >/dev/null
-# The option-gated sources (CMakeLists.txt: SOS_BURN_IMAGE, SOS_TEST_COMMANDS, SOS_TLS_PROFILE).
+# The option-gated sources (CMakeLists.txt: SOS_BURN_IMAGE, SOS_PERMANENT_COMMANDS,
+# SOS_TEST_COMMANDS, SOS_TLS_PROFILE), all in one directory, which nobody flashes.
 if [[ -f build-tidy/compile_commands.json ]]; then
     reconfigure build-tidy
 else
-    cmake --preset debug -B build-tidy -DSOS_BURN_IMAGE=ON -DSOS_TEST_COMMANDS=ON \
+    cmake --preset debug -B build-tidy -DSOS_ALL_SOURCES=ON -DSOS_BURN_IMAGE=ON \
+        -DSOS_PERMANENT_COMMANDS=ON -DSOS_TEST_COMMANDS=ON \
         -DSOS_TLS_PROFILE=ON -DSOS_SIGN_KEY=none >/dev/null 2>&1
 fi
 [[ -f build-tidy/generated/sos_version.c ]] || cmake --build build-tidy >/dev/null

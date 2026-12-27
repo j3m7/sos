@@ -48,6 +48,8 @@
 #include "files/files.h"
 #include "files/owners.h"
 #include "files/sdcard.h"
+#include "files/sdcard_shred.h"
+#include "core/random.h"
 #include "files/sdcrypt.h"
 #include "fs/ext4_card.h"
 #include "fs/ext4_format.h"
@@ -83,6 +85,7 @@ uint32_t get_rand_32(void) { return 4; }
 
 // --- the heap ----------------------------------------------------------------------------------------
 
+void *heap_alloc(heap_tag_t tag, size_t n) { (void)tag; return malloc(n); }
 void *heap_alloc_in(heap_tag_t tag, heap_class_t cls, size_t n) { (void)tag; (void)cls; return malloc(n); }
 void *heap_zalloc_in(heap_tag_t tag, heap_class_t cls, size_t n) { (void)tag; (void)cls; return calloc(1, n); }
 void *heap_alloc_reserved_in(heap_tag_t tag, heap_class_t cls, size_t n) { (void)tag; (void)cls; return malloc(n); }
@@ -1043,6 +1046,121 @@ static void format_refused(bool encrypted) {
 TEST(a_refused_format_leaves_a_plain_card) { format_refused(false); }
 TEST(a_refused_format_leaves_an_encrypted_card) { format_refused(true); }
 
+// --- shred (src/files/sdcard_shred.c) -------------------------------------------------------------------
+
+static unsigned rng = 1;
+bool random_bytes(void *ctx, uint8_t *out, size_t len) {
+    (void)ctx;
+    while (len--)
+        *out++ = (uint8_t)((rng = rng * 1103515245u + 12345u) >> 16);
+    return true;
+}
+static void quiet(const char *text) { (void)text; }
+
+// Every sector but the encrypted card's own holds something to find.
+static void fill(void) {
+    for (uint32_t s = 0; s < CARD_SECTORS; s++)
+        if (s != 0 && s != SDCRYPT_BACKUP && s != SDCRYPT_OFFSET && s != SDCRYPT_OFFSET + SB_SECTOR && s != SB_SECTOR)
+            memcpy(disk + (size_t)s * 512 + 100, "a secret", 8);
+}
+static unsigned secrets(void) {
+    unsigned n = 0;
+    for (uint32_t s = 0; s < CARD_SECTORS; s++)
+        n += !memcmp(disk + (size_t)s * 512 + 100, "a secret", 8);
+    return n;
+}
+static bool is_empty(uint32_t s) {
+    for (unsigned i = 0; i < 512; i++)
+        if (disk[(size_t)s * 512 + i] != 0 && disk[(size_t)s * 512 + i] != 0xff)
+            return false;
+    return true;
+}
+
+TEST(shred_takes_a_mounted_encrypted_card) {
+    encrypted_card();
+    fill();
+    run(BY_BOOT);
+    CHECK(result.mounted);
+    pass_top();
+    CHECK(sdcard_shred_headers());
+    CHECK(ms_of(longest_unfed_ns) < (double)WATCHDOG_MS);
+    CHECK(is_empty(0) && is_empty(SDCRYPT_BACKUP));
+    CHECK(!sdcard_mounted());
+    CHECK(secrets() > 1000);            // the rest is for after the restart
+
+    plain_card();                       // a plain card has no header: taken, and left for later
+    card_power_on();
+    CHECK(!sdcard_shred_headers());
+    CHECK(!is_empty(0));
+}
+
+TEST(shred_erases_a_card) {
+    for (unsigned k = 0; k < 2; k++) {
+        if (k)
+            encrypted_card();
+        else
+            plain_card();
+        fill();
+        card_power_on();
+        pass_top();
+        CHECK_EQ(sdcard_shred(false, quiet), SHRED_CARD_DONE);
+        CHECK(ms_of(longest_unfed_ns) < (double)WATCHDOG_MS);
+        CHECK_EQ(secrets(), 0);
+        CHECK(is_empty(0) && is_empty(SDCRYPT_BACKUP) && is_empty(CARD_SECTORS - 1));
+        CHECK_EQ(sd.erases, CARD_SECTORS / 8192);
+    }
+}
+
+// Even on a card whose erase does nothing.
+TEST(shred_full_overwrites_first) {
+    plain_card();
+    fill();
+    cfg.erase_keeps = 1;
+    card_power_on();
+    pass_top();
+    CHECK_EQ(sdcard_shred(true, quiet), SHRED_CARD_DONE);
+    CHECK(ms_of(longest_unfed_ns) < (double)WATCHDOG_MS);
+    CHECK_EQ(secrets(), 0);
+    CHECK(is_empty(0) && !is_empty(1) && !is_empty(CARD_SECTORS - 1));      // random bytes
+}
+
+TEST(shred_says_what_an_erase_left) {
+    plain_card();
+    fill();
+    cfg.erase_keeps = 3;
+    card_power_on();
+    pass_top();
+    CHECK_EQ(sdcard_shred(false, quiet), SHRED_CARD_LEFT);
+}
+
+// The card was busy when the board restarted, and stays so for 12 seconds.
+TEST(shred_waits_for_a_busy_card) {
+    plain_card();
+    fill();
+    card_power_on();
+    sd.busy_until_ns = now_ns + 12000000000ull;
+    pass_top();
+    CHECK_EQ(sdcard_shred(false, quiet), SHRED_CARD_DONE);
+    CHECK(ms_of(longest_unfed_ns) < (double)WATCHDOG_MS);
+    CHECK_EQ(secrets(), 0);
+}
+
+TEST(shred_without_a_card_or_an_erase) {
+    plain_card();
+    fill();
+    cfg.no_erase = true;
+    card_power_on();
+    pass_top();
+    CHECK_EQ(sdcard_shred(false, quiet), SHRED_CARD_FAILED);
+    CHECK(is_empty(0));
+
+    cfg.silent = true;
+    card_power_on();
+    pass_top();
+    CHECK_EQ(sdcard_shred(false, quiet), SHRED_CARD_NONE);
+    CHECK(ms_of(longest_unfed_ns) < (double)WATCHDOG_MS);
+}
+
 int main(int argc, char **argv) {
     if (test_args(argc, argv))
         return 2;
@@ -1100,6 +1218,12 @@ int main(int argc, char **argv) {
     RUN(psram_goes_through_sram_on_a_plain_card);
     RUN(psram_goes_through_sram_on_an_encrypted_card);
     RUN(a_constant_goes_through_sram_on_a_plain_card);
+    RUN(shred_takes_a_mounted_encrypted_card);
+    RUN(shred_erases_a_card);
+    RUN(shred_full_overwrites_first);
+    RUN(shred_says_what_an_erase_left);
+    RUN(shred_waits_for_a_busy_card);
+    RUN(shred_without_a_card_or_an_erase);
     if (test_unknown_names())
         return 2;
     CHECK_EQ(slow_transfers, 0);                // in every case: DMA from and to SRAM only
