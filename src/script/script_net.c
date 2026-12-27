@@ -75,7 +75,7 @@ static bool start(int type, const char *host, uint32_t count, const char **err) 
         }
         return true;
     case LR_RESOLVE: {
-        if (!wifi_up()) {
+        if (!wifi_network()) {
             *err = "Wi-Fi is not connected";
             return false;
         }

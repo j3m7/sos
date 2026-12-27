@@ -10,6 +10,8 @@
 #ifndef SOS_DNS_SERVERS_H
 #define SOS_DNS_SERVERS_H
 
+#include <stdbool.h>
+
 #include "lwip/dns.h"
 
 // Wi-Fi's servers in place of the lease's: `net dns`, or a fixed address's gateway. NULL: the
@@ -19,6 +21,11 @@ void dns_servers_fixed(const ip4_addr_t fixed[DNS_MAX_SERVERS]);
 // The servers in the tunnel, from its settings, on or off: used while it has the default route.
 // NULL: none.
 void dns_servers_tunnel(const ip4_addr_t servers[DNS_MAX_SERVERS]);
+
+// The board's own Wi-Fi network runs, and there is no other: no servers, whatever the default route,
+// so that a lookup fails at once. False: the usual ones again. The driver writes one of its own when
+// it brings the station up: say it again after that.
+void dns_servers_off(bool off);
 
 // The routes may have changed: give lwIP the servers that go with them.
 void dns_servers_use(void);

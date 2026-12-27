@@ -332,7 +332,7 @@ static bool ping_step(shell_t *sh, void *arg, bool cancel) {
 ping_run_t *ping_begin(const char *host, unsigned count, const char **err) {
     // Any shell, SSH included: SSH users are the device's trusted owners, and `http` already
     // connects to any host they name. Scripts too, for the same reason.
-    if (!wifi_up()) {
+    if (!wifi_network()) {
         *err = "Wi-Fi is not connected";
         return NULL;
     }
