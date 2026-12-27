@@ -26,7 +26,11 @@ void otplock_boot(void);
 // Always true in the burn image, where they are open on purpose.
 bool otplock_ok(unsigned *page);
 
-// After log_init(): an error in the log if the locks didn't take.
+// Will the boot ROM ignore boot vectors after the next reset of OTP (BOOTDIS)? False in a build with
+// SOS_OTP_BOOTDIS off. Always true in the burn image.
+bool otplock_bootdis_ok(void);
+
+// After log_init(): says in the log if the locks or BOOTDIS aren't set.
 void otplock_report(void);
 
 #endif

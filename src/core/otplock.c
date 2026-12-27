@@ -6,7 +6,9 @@
 #include "core/otplock.h"
 
 #include "hardware/regs/otp.h"
+#include "hardware/regs/powman.h"
 #include "hardware/structs/otp.h"
+#include "hardware/structs/powman.h"
 #ifdef SOS_OTP_BOOTDIS
 #include "hardware/powman.h"
 #endif
@@ -42,13 +44,20 @@ bool otplock_ok(unsigned *page) {
     return true;
 }
 
+bool otplock_bootdis_ok(void) {
+#ifndef SOS_BURN_IMAGE
+    return (otp_hw->bootdis & OTP_BOOTDIS_NEXT_BITS) && (powman_hw->bootdis & POWMAN_BOOTDIS_NEXT_BITS);
+#else
+    return true;
+#endif
+}
+
 void otplock_report(void) {
     unsigned page;
     if (!otplock_ok(&page))
         log_msg(SOS_LOG_KERN | SOS_LOG_ERR,
                 "otp: LOCKING PAGE %u DID NOT TAKE: this firmware could program it", page);
-#if defined(SOS_OTP_BOOTDIS) && !defined(SOS_BURN_IMAGE)
-    if (!(otp_hw->bootdis & OTP_BOOTDIS_NEXT_BITS) || !(powman_hw->bootdis & POWMAN_BOOTDIS_NEXT_BITS))
-        log_msg(SOS_LOG_KERN | SOS_LOG_ERR, "otp: BOOTDIS did not take");
-#endif
+    if (!otplock_bootdis_ok())
+        log_msg(SOS_LOG_KERN | SOS_LOG_WARNING,
+                "otp: BOOTDIS isn't set: a restart could skip the page locks");
 }

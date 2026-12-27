@@ -383,6 +383,11 @@ model:
 
 ## Other protections in the firmware
 
+- **OTP is read-only for the firmware itself.** At the start of every boot SOS sets the chip's soft lock
+  on all 64 OTP pages, so a bug can't program one. A restart opens those locks, so `BOOTDIS` is set with
+  them: the boot ROM then ignores boot vectors and starts the firmware as usual, which sets them again
+  (`core/otplock.h`). The `otp` health check fails if a page is open and warns if `BOOTDIS` isn't
+  set. The burn image leaves OTP open.
 - **Wrong-password count across reboots (#82).** The delay after wrong console passwords is
   kept in flash, so it doesn't start again at every boot. The count is stored *before* the
   password is checked and cleared after a right one: otherwise cutting the power after a wrong

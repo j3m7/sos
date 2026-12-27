@@ -413,7 +413,7 @@ debug off) and the hashes of the keys its firmware must be signed with.
   which resets OTP. `BOOTDIS`, set with them, makes the boot ROM start the firmware as usual after that
   and ignore boot vectors, so the locks are always set again first. `update install` still works with it
   (dev-3, an A4, 2026-12-27; no A2 was tried). `-DSOS_OTP_BOOTDIS=OFF` leaves `BOOTDIS` out, for tests. The `otp` health check
-  fails if a page isn't locked. The burn image sets none of this, since it writes OTP.
+  fails if a page isn't locked, and warns if `BOOTDIS` isn't set. The burn image sets none of this, since it writes OTP.
 - **`bootkey.c`** (no hardware, unit tested) finds the public key in the running image's
   signature block (the block format of datasheet section 5.9; the last image definition in
   the block loop is the one the boot ROM uses) and compares its SHA-256 with the boot key

@@ -372,6 +372,18 @@ TEST(otp_fail_page_not_locked) {
     CHECK_EQ(r.status, HEALTH_FAIL);
 }
 
+TEST(otp_warn_bootdis_not_set) {
+    statecheck_otp_t o;
+    memset(&o, 0, sizeof(o));               // an open board: not hidden behind its SKIP
+    o.skippable = true;
+    statecheck_judge_otp(&o, &r);
+    CHECK_EQ(r.status, HEALTH_WARN);
+    CHECK(strstr(r.text, "BOOTDIS not set") != NULL);
+    o.writable = true;                      // an open page is the worse of the two
+    statecheck_judge_otp(&o, &r);
+    CHECK_EQ(r.status, HEALTH_FAIL);
+}
+
 TEST(otp_warn_dev_key_release_build) {
     statecheck_otp_t o = dev1();
     o.release = true;
@@ -746,6 +758,7 @@ TEST_MAIN(
     RUN(ecc_damage_is_seen);
     RUN(otp_pass_dev1_debug_build);
     RUN(otp_fail_page_not_locked);
+    RUN(otp_warn_bootdis_not_set);
     RUN(otp_warn_dev_key_release_build);
     RUN(otp_warn_unreadable_row);
     RUN(otp_warn_ecc);
