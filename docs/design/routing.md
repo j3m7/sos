@@ -1,9 +1,11 @@
 # Routing: design note
 
-Status (2026-12-24): the design is agreed with the user (§8) and was reviewed against the code. The
-table (`src/net/route.c`), lwIP's hooks around it (`src/net/route_out.c`) and the `route` command with
-saved routes (`src/net/route_cmd.c`) are built, phases 1 to 3 of §9. Routes into the tunnel can't be
-made yet, and §5 and §6 are still to come. It is a general part of the network code, not one of the WireGuard tunnel's ([wireguard.md](wireguard.md)). Its companion is the
+Status (2026-12-27): built, all six phases of §9. The design is agreed with the user (§8) and was
+reviewed against the code. The table is `src/net/route.c`, lwIP's hooks around it are
+`src/net/route_out.c`, and the `route` command with saved routes is `src/net/route_cmd.c`. Routes into
+the tunnel and `wg import` were tested with a commercial provider, with the packets on the LAN
+recorded (#1803).
+It is a general part of the network code, not one of the WireGuard tunnel's ([wireguard.md](wireguard.md)). Its companion is the
 filter for incoming traffic, [firewall.md](firewall.md).
 
 ## 1. What it is for
