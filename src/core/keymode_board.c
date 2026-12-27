@@ -141,6 +141,7 @@ void keymode_run(const shell_io_t *io) {
     keymode_end_t end;
     while ((end = keymode_step()) == KEYMODE_RUNNING) {
         wdog_feed();
+        REG_REQUEST = keymode_pack_result(KEYMODE_RUNNING, keymode_wrong());    // if cut short now
         glitchdet_poll();               // how long this run was up, for the history
         if (!settings_console_checking())
             sleep_ms(2);
