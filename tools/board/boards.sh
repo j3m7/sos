@@ -367,7 +367,7 @@ board_check_image() {
     [[ ${board_shared[$board_serial]} == yes ]] || return 0
     local kind=''
     if grep -aq 'THIS IS THE BURN IMAGE' "$image"; then
-        kind='the burn image (from before secure: it can write OTP)'
+        kind='the burn image (SOS_BURN_IMAGE: it can write OTP)'
     elif grep -aq 'console-only forced' "$image"; then
         kind='a console-only-forced image (SOS_FORCE_CONSOLE_ONLY)'
     fi
@@ -377,8 +377,8 @@ board_check_image() {
         else
             echo "$nm: REFUSED. $shown is $kind." >&2
             echo "  Not for everyday use on a shared board. A reused build directory keeps the" >&2
-            echo "  option in its cache: configure with -DSOS_FORCE_CONSOLE_ONLY=OFF," >&2
-            echo "  or use a fresh one. SOS_FLASH_SPECIAL_IMAGE=1" >&2
+            echo "  option in its cache: configure with -DSOS_BURN_IMAGE=OFF" >&2
+            echo "  -DSOS_FORCE_CONSOLE_ONLY=OFF, or use a fresh one. SOS_FLASH_SPECIAL_IMAGE=1" >&2
             echo "  when you mean it (the OTP runbook)." >&2
             exit 3
         fi
