@@ -37,6 +37,9 @@ typedef struct {
 } ap_dhcp_news_t;
 bool ap_dhcp_news(ap_dhcp_news_t *out);
 
+// The leases, and the time to judge them by; NULL: closed.
+const dhcpd_t *ap_dhcp_table(uint32_t *now_s);
+
 // The lease of a client; false: it has none.
 bool ap_dhcp_lease(const uint8_t mac[6], dhcpd_lease_t *out);
 

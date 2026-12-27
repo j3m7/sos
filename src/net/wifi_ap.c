@@ -17,6 +17,7 @@
 #include "core/settings.h"
 #include "net/ap_conf.h"
 #include "net/ap_dhcp.h"
+#include "net/ap_dns.h"
 #include "net/dns_servers.h"
 #include "net/prefix.h"
 #include "net/wifi.h"
@@ -48,7 +49,7 @@ static char name[AP_NAME_MAX + 1];          // of the network that is starting o
 static int max_clients;
 static unsigned on_channel;
 static uint8_t on_prefix;
-static bool serving;                        // the DHCP server has its socket
+static bool serving, naming;                // the DHCP and the DNS server have their sockets
 static absolute_time_t list_at, list_soon;
 static bool old_key;                        // up with the passphrase from before `key new`
 static uint8_t again[4][6];                 // clients to send away; under the driver's lock
@@ -74,10 +75,12 @@ void sos_cyw43_ap_added(struct netif *n) {
     netif_set_addr(n, &address, &mask, &none);
     netif_set_hostname(n, hostname);
     serving = ap_dhcp_open(n, max_clients > 0 ? (unsigned)max_clients : CLIENTS, hostname);
+    naming = ap_dns_open(n);
 }
 
 // Before the driver removes it.
 void sos_cyw43_ap_removed(void) {
+    ap_dns_close();
     ap_dhcp_close();
 }
 
@@ -317,6 +320,8 @@ static void start(void) {
             "%d clients", name, channel, ip, max_clients);
     if (!serving)
         log_msg(SOS_LOG_DAEMON | SOS_LOG_ERR, "wifi ap: no DHCP server: no socket or memory for it");
+    if (!naming)
+        log_msg(SOS_LOG_DAEMON | SOS_LOG_ERR, "wifi ap: no DNS server: no socket or memory for it");
     list_at = list_soon = get_absolute_time();
     state = A_UP;
     why = "running";

@@ -128,6 +128,11 @@ DESCRIPTION
     clients reach the board and each other, and nothing else, through this
     network. A phone may leave it by itself for one with internet access.
 
+    Clients and the board reach each other by name: 'ssh NAME', or
+    NAME.home.arpa where a bare name isn't looked up. The name is the one that
+    'wifi ap' shows for a client, and the board's own hostname. Any client can
+    take a free name: SSH's host key is what tells the right board.
+
     What clients may reach on the board is up to 'fw', where the network is
     'ap' and closed. 'wifi ap on' adds the rules that let in ssh, dns and
     dhcp, and 'wifi ap off' leaves them. Clients reach each other through the

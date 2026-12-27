@@ -108,6 +108,8 @@ station stays enabled with nothing to do (`be_quiet()` in `wifi.c`): no address,
 each would take the radio off the channel. lwIP then has no DNS servers (`dns_servers_off()`).
 `ap_dhcp.c` is its DHCP server's socket, `dhcpd.c` what that says: only clients that are on the chip's list
 get an answer, and that list is read by the main loop (`poll_clients()`), never in a callback.
+`ap_dns.c` and `dnsd.c` are the same for the DNS server, which takes its names from the leases;
+`dns_local.c` gives them to the board's own lookups, before lwIP asks a server.
 `wifi_ap_cmd.c` is the command; `ap_conf.c` has the defaults and what may be set.
 
 ## Leaving before a restart

@@ -1,14 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// The DHCP server's socket on the board's own network (src/net/ap_dhcp.c) over the real lwIP and filter:
-// whole frames in, whole frames out. What the server says has its own test (test_dhcpd.c).
+// The DHCP and DNS servers' sockets on the board's own network (src/net/ap_dhcp.c, ap_dns.c) over the real lwIP and filter:
+// whole frames in, whole frames out. What they say has tests of its own (test_dhcpd.c, test_dnsd.c).
 
 #include <stdbool.h>
 #include <stdlib.h>
 #include <string.h>
 
 #include "core/loopwake.h"
+#include "lwip/dns.h"
 #include "lwip/etharp.h"
 #include "lwip/inet_chksum.h"
 #include "lwip/init.h"
@@ -18,6 +19,7 @@
 #include "lwip/sys.h"
 #include "lwip/udp.h"
 #include "net/ap_dhcp.h"
+#include "net/ap_dns.h"
 #include "net/fw_in.h"
 #include "netif/ethernet.h"
 #include "test.h"
@@ -211,16 +213,8 @@ TEST(a_client_that_left) {
     CHECK(ap_dhcp_lease(clients[0], &l));
 }
 
-TEST(a_renewal_is_answered_to_the_client_alone) {
-    start();
-    ap_dhcp_clients(clients, 1);
-    message(3, 1, 1, 0xc0a8040au);
-    arrives(&ap);
-    CHECK_EQ(sent_n, 1);
-    message(3, 1, 1, 0);
-    memcpy(frame + 42 + 12, "\xc0\xa8\x04\x0a", 4);      // ciaddr
-    arrives(&ap);
-    CHECK(sent_n == 2 && sent[12] == 8 && sent[13] == 6);   // ARP: who has it?
+// client 1 is at 192.168.4.10.
+static void arp_reply(void) {
     memset(frame, 0, sizeof(frame));
     memcpy(frame, ap.hwaddr, 6);
     memcpy(frame + 6, clients[0], 6);
@@ -231,6 +225,19 @@ TEST(a_renewal_is_answered_to_the_client_alone) {
     memcpy(frame + 38, "\xc0\xa8\x04\x01", 4);
     frame_len = 60;
     arrives(&ap);
+}
+
+TEST(a_renewal_is_answered_to_the_client_alone) {
+    start();
+    ap_dhcp_clients(clients, 1);
+    message(3, 1, 1, 0xc0a8040au);
+    arrives(&ap);
+    CHECK_EQ(sent_n, 1);
+    message(3, 1, 1, 0);
+    memcpy(frame + 42 + 12, "\xc0\xa8\x04\x0a", 4);      // ciaddr
+    arrives(&ap);
+    CHECK(sent_n == 2 && sent[12] == 8 && sent[13] == 6);   // ARP: who has it?
+    arp_reply();
     CHECK(sent_n == 3 && !memcmp(sent, clients[0], 6) && !memcmp(sent + 30, "\xc0\xa8\x04\x0a", 4));
     CHECK(sent[37] == 68 && sent[42 + 242] == 5 && yours() == 0xc0a8040au);
 }
@@ -255,12 +262,77 @@ TEST(the_log_is_not_flooded) {
     CHECK(ap_dhcp_news(&x) && x.what == DHCPD_NEW);
 }
 
+static void answered(const char *name, const ip_addr_t *a, void *arg) { (void)name, (void)a, (void)arg; }
+
+static err_t own(const char *name, uint32_t *is) {
+    ip_addr_t a = {0};
+    err_t e = dns_gethostbyname(name, &a, answered, NULL);
+    *is = lwip_ntohl(ip_addr_get_ip4_u32(&a));
+    return e;
+}
+
+// client 1, at 192.168.4.10 and named "a", asks the board at `to` about its name.
+static void asks(uint8_t to) {
+    memset(frame, 0, sizeof(frame));
+    memcpy(frame, ap.hwaddr, 6);
+    memcpy(frame + 6, clients[0], 6);
+    frame[12] = 8;
+    uint8_t *ip = frame + 14;
+    static const uint8_t q[] = "\x12\x34\1\0\0\1\0\0\0\0\0\0\1A\4home\4arpa\0\0\1\0\1";
+    size_t n = sizeof(q) - 1;
+    ip[0] = 0x45, ip[3] = (uint8_t)(28 + n), ip[8] = 64, ip[9] = 17;
+    memcpy(ip + 12, "\xc0\xa8\x04\x0a\xc0\xa8\x04", 7);
+    ip[19] = to;
+    u16_t c = inet_chksum(ip, 20);
+    memcpy(ip + 10, &c, 2);
+    ip[20] = 0xc0, ip[23] = 53, ip[25] = (uint8_t)(8 + n);
+    memcpy(ip + 28, q, n);
+    frame_len = 42 + n;
+}
+
+TEST(names) {
+    start();
+    uint32_t is;
+    CHECK_EQ(own("sos", &is), ERR_VAL);                 // no server, and nobody else knows
+    CHECK(ap_dns_open(&ap));
+    memset(&rules, 0, sizeof(rules));
+    rules.rules = 2;
+    CHECK(!fw_rule_parse(&rules.rule[0], "allow dhcp on ap") && !fw_rule_parse(&rules.rule[1], "allow dns on ap"));
+    fw_in_use(&rules);
+    ap_dhcp_clients(clients, 1);
+    message(3, 1, 1, 0xc0a8040au);
+    arrives(&ap);
+    arp_reply();
+    sent_n = 0;
+    asks(1);
+    arrives(&ap);
+    CHECK(sent_n == 1 && !memcmp(sent, clients[0], 6) && !memcmp(sent + 26, "\xc0\xa8\x04\x01\xc0\xa8\x04\x0a", 8));
+    CHECK(sent[35] == 53 && sent[36] == 0xc0 && sent[42] == 0x12 && sent[42 + 7] == 1 &&
+          !memcmp(sent + sent_len - 4, "\xc0\xa8\x04\x0a", 4));
+    asks(255);                                          // to everybody
+    arrives(&ap);
+    asks(1);
+    arrives(&wifi);                                     // from the network it has joined
+    CHECK(sent_n == 1 && other_n == 0);
+    CHECK(own("a", &is) == ERR_OK && is == 0xc0a8040au);
+    CHECK(own("SOS.home.arpa.", &is) == ERR_OK && is == 0xc0a80401u);
+    CHECK_EQ(own("b", &is), ERR_VAL);
+    allow_dhcp(true);                                   // no rule for dns now
+    asks(1);
+    arrives(&ap);
+    CHECK_EQ(sent_n, 1);
+    ap_dns_close();
+    CHECK_EQ(own("a", &is), ERR_VAL);
+}
+
 TEST(nothing_is_left_over) {
     for (unsigned i = 0; i < 50; i++) {
         start();
+        CHECK(ap_dns_open(&ap));
         message(1, 5, 5, 0);
         arrives(&ap);
     }
+    ap_dns_close();
     ap_dhcp_close();
     CHECK_EQ(lwip_stats.memp[MEMP_UDP_PCB]->used, 0);
     CHECK_EQ(lwip_stats.memp[MEMP_PBUF_POOL]->used, 0);
@@ -278,5 +350,5 @@ static void networks(void) {
 
 TEST_MAIN(networks(); RUN(a_known_client_is_answered_at_once); RUN(a_new_one_waits_for_the_list);
           RUN(who_gets_nothing); RUN(a_client_that_left); RUN(a_renewal_is_answered_to_the_client_alone);
-          RUN(the_log_is_not_flooded);
+          RUN(the_log_is_not_flooded); RUN(names);
           RUN(nothing_is_left_over);)

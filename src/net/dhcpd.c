@@ -345,3 +345,29 @@ const dhcpd_lease_t *dhcpd_of(const dhcpd_t *d, uint32_t now_s, const uint8_t ma
     }
     return NULL;
 }
+
+static bool same(const char *name, const char *asked, size_t n) {
+    return n && strlen(name) == n && !strncasecmp(name, asked, n);
+}
+
+uint32_t dhcpd_address(const dhcpd_t *d, uint32_t now_s, const char *name, size_t n) {
+    if (same(d->own_name, name, n))
+        return d->self;
+    for (unsigned i = 0; i < DHCPD_LEASES; i++) {
+        const dhcpd_lease_t *l = &d->lease[i];
+        if (l->state == DHCPD_BOUND && held(l, now_s) && same(l->name, name, n))
+            return l->address;
+    }
+    return 0;
+}
+
+const char *dhcpd_name(const dhcpd_t *d, uint32_t now_s, uint32_t address) {
+    if (address == d->self)
+        return d->own_name[0] ? d->own_name : NULL;
+    for (unsigned i = 0; i < DHCPD_LEASES; i++) {
+        const dhcpd_lease_t *l = &d->lease[i];
+        if (l->state == DHCPD_BOUND && held(l, now_s) && l->address == address && l->name[0])
+            return l->name;
+    }
+    return NULL;
+}

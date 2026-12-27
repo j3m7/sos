@@ -1,7 +1,7 @@
 # A Wi-Fi network of the board's own: design note
 
-Status (2026-12-27): issues 1 to 3 of §12 are built (`SOS_FEATURE_AP`, off by default): the network
-runs and gives out addresses. The DNS server (§8) isn't. 2026-12-27, earlier: the user chose plain forwarding over source NAT for stage 3
+Status (2026-12-27): issues 1 to 4 of §12 are built (`SOS_FEATURE_AP`, off by default): the network
+runs, gives out addresses and answers for names. 2026-12-27, earlier: the user chose plain forwarding over source NAT for stage 3
 (§13). The same day the access point was tried on a board (§3.1), and five points that didn't fit
 `main` or the driver were corrected. The defaults in §11 were put to the user with the plan and stand until the review of
 this note changes them. Milestone 1 (§2) is the work of the four issues in §12 (#1805-#1808); the later stages in
@@ -295,7 +295,9 @@ fuzzed; `src/net/ap_dhcp.c` the socket; `src/net/wifi_ap.c` asks the chip who is
 
 ## 8. DNS server
 
-Authoritative for the board's network only. Not a resolver, not a cache.
+Authoritative for the board's network only. Not a resolver, not a cache. `src/net/dnsd.c` has the answers,
+pure code and fuzzed; `src/net/ap_dns.c` the socket; `src/net/dns_local.c` the hook for the board's own
+lookups.
 
 - **Names:** each lease with a hostname, and the board's own name. Asked as `NAME` (lwIP's resolver
   has no search domain, so `ssh dev-1` asks for `dev-1`) or `NAME.home.arpa`. Case doesn't matter.
@@ -322,8 +324,7 @@ Authoritative for the board's network only. Not a resolver, not a cache.
   host key check is what catches the wrong board, so clients must keep it on.
 
 The board's own lookups (`ssh`, `ping` and the rest, through lwIP's `dns_gethostbyname()`) find
-the network's names through lwIP's `DNS_LOOKUP_LOCAL_EXTERN` hook (`dns.c`), which SOS doesn't use
-yet: it asks the same table before lwIP's answer table. It answers only while the access point runs.
+the network's names through lwIP's `DNS_LOOKUP_LOCAL_EXTERN` hook (`dns.c`): it asks the same table before lwIP's answer table. It answers only while the access point runs.
 [dns.md](dns.md) §3.1 plans a cache on the same hook, and there is only one, so the hook is one
 function of SOS's that asks each in turn. With lwIP's servers cleared (§6), every other name fails
 at once.
