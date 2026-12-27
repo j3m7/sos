@@ -89,8 +89,12 @@ permanent marker.
    it will write, and asks for the confirmation of §5 to §7 or §9.
 5. It asks for the BOOTSEL button to be held, as `rootsecret burn` does. The button is asked for
    only now: held during the restart, it would start the bootloader.
-6. It writes, reads back, says what it did, and restarts. With no answer for 5 minutes, or after
+6. It writes, reads back, says what it did, and restarts, once the button is let go: held during the
+   restart it would start the bootloader. With nothing typed for 5 minutes, after five wrong passwords or after
    Ctrl-C, it restarts having written nothing.
+
+It has a loop of its own, not the shell, so none of the shell's commands exist in it. A terminal that goes away and comes
+back is asked for the password again.
 
 **The request is not a permission.** Whoever plants one takes the board off the network for 5
 minutes, no more.
@@ -256,6 +260,10 @@ revoke without an approval.
 **Revoking doesn't undo what was done with the key.** Firmware signed with it that already ran on the
 board could read the root secret or write OTP. If that may have happened, the board isn't to be
 trusted again.
+
+**`bootkey` alone** shows the keys, as today, to any user and over SSH. New with these commands: it names the blank
+slots, so that you see how many keys can still be added, and says which keys are public development keys. The
+chip holds only fingerprints, so which one is the spare is written down where the keys are kept.
 
 ## 8. Flashing a secured board
 
