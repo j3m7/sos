@@ -577,9 +577,9 @@ TEST(when_to_stop) {
     CHECK(rootburn_must_stop(ROOTBURN_LOCK));
     for (int r = ROOTBURN_OK; r <= ROOTBURN_LOCK; r++)
         CHECK(strlen(rootburn_result_text((rootburn_result_t)r)) > 10);
-    CHECK_EQ(ROOTBURN_LOCK_WORD, 0x3d3d3d);
+    CHECK_EQ(ROOTBURN_LOCK_WORD, 0x3c3c3c);
     CHECK(!roototp_bootloader_can_write(ROOTBURN_LOCK_WORD));
-    CHECK(!roototp_secure_can_write(ROOTBURN_LOCK_WORD));
+    CHECK(roototp_secure_can_write(ROOTBURN_LOCK_WORD));    // for `shred`
     CHECK(roototp_secure_can_write(0));
     CHECK(roototp_secure_can_write(0x303030));          // bootloader locked only
     CHECK(roototp_secure_can_write(0x000001));          // one copy of three: no effect

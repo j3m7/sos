@@ -54,8 +54,10 @@
 #include "core/roototp.h"
 
 // The lock byte written (three times over) into a page's lock word, PAGEn_LOCK1:
-// Secure read-only (1), Non-secure inaccessible (3 << 2), bootloader inaccessible (3 << 4).
-#define ROOTBURN_LOCK_BYTE 0x3du
+// Secure open (0), Non-secure inaccessible (3 << 2), bootloader inaccessible (3 << 4). Secure stays open
+// so that `shred` can overwrite the secret (docs/security/shred.md §5); in every normal boot the page
+// is locked against the firmware by a register (core/otplock.h). dev-1's has 0x3d.
+#define ROOTBURN_LOCK_BYTE 0x3cu
 #define ROOTBURN_LOCK_WORD (ROOTBURN_LOCK_BYTE | ROOTBURN_LOCK_BYTE << 8 | ROOTBURN_LOCK_BYTE << 16)
 
 typedef struct {

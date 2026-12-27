@@ -69,6 +69,14 @@ keyburn_result_t keyburn_revoke_check(const keyburn_ops_t *ops, unsigned slot,
 keyburn_result_t keyburn_revoke(const keyburn_ops_t *ops, unsigned slot,
                                 const uint8_t running[BOOTKEY_HASH_LEN]);
 
+// Is this key in a usable slot, every bit of its rows right?
+bool keyburn_trusts(const keyburn_ops_t *ops, const uint8_t hash[BOOTKEY_HASH_LEN]);
+
+// Is a slot marked valid, in any copy, and not revoked, that doesn't hold exactly `a` or `b` (b may be
+// NULL)? KEYBURN_OK: none. KEYBURN_FULL: there is one. Or KEYBURN_UNREADABLE.
+keyburn_result_t keyburn_strangers(const keyburn_ops_t *ops, const uint8_t a[BOOTKEY_HASH_LEN],
+                                   const uint8_t *b);
+
 // A sentence for the result, without a newline.
 const char *keyburn_text(keyburn_result_t r);
 

@@ -1626,12 +1626,20 @@ if (EXISTS ${WOLFSSL_ROOT}/wolfcrypt/src/aes.c)
     target_link_libraries(test_roototp PRIVATE wolfcrypt_host)
     add_test(NAME roototp COMMAND test_roototp)
 
-    # src/core/rootburn.c: writing the root secret into OTP (the burn image only).
+    # src/core/rootburn.c: writing the root secret into OTP.
     add_executable(test_rootburn test_rootburn.c ${SOS_ROOT}/src/core/rootburn.c
         ${SOS_ROOT}/src/core/roototp.c)
     target_include_directories(test_rootburn PRIVATE ${SOS_ROOT}/src)
     target_link_libraries(test_rootburn PRIVATE wolfcrypt_host)
     add_test(NAME rootburn COMMAND test_rootburn)
+    # src/core/secureburn.c: `secure`, with the real rootburn.c and keyburn.c.
+    add_executable(test_secureburn test_secureburn.c ${SOS_ROOT}/src/core/secureburn.c
+        ${SOS_ROOT}/src/core/rootburn.c ${SOS_ROOT}/src/core/roototp.c ${SOS_ROOT}/src/core/keyburn.c
+        ${SOS_ROOT}/src/core/bootkey.c ${SOS_ROOT}/src/core/consoleonly.c ${SOS_ROOT}/src/core/statecheck.c
+        ${SOS_ROOT}/src/core/config.c ${SOS_ROOT}/src/core/pins.c)
+    target_include_directories(test_secureburn PRIVATE ${SOS_ROOT}/src)
+    target_link_libraries(test_secureburn PRIVATE wolfcrypt_host)
+    add_test(NAME secureburn COMMAND test_secureburn)
 
     # src/core/pwverify.c: the console password's verifier (PBKDF2-HMAC-SHA256, then keyed).
     add_executable(test_pwverify test_pwverify.c ${SOS_ROOT}/src/core/pwverify.c)

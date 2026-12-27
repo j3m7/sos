@@ -210,6 +210,28 @@ keyburn_result_t keyburn_revoke(const keyburn_ops_t *ops, unsigned slot,
     return mark(ops, KEYBURN_INVALID(slot)) ? KEYBURN_OK : KEYBURN_WRITE;
 }
 
+bool keyburn_trusts(const keyburn_ops_t *ops, const uint8_t hash[BOOTKEY_HASH_LEN]) {
+    view_t v;
+    if (!look(ops, &v))
+        return false;
+    for (unsigned s = 0; s < BOOTKEY_SLOTS; s++)
+        if (bootkey_slot_usable(&v.otp, s) && slot_within(ops, s, hash, 0))
+            return true;
+    return false;
+}
+
+keyburn_result_t keyburn_strangers(const keyburn_ops_t *ops, const uint8_t a[BOOTKEY_HASH_LEN],
+                                   const uint8_t *b) {
+    view_t v;
+    if (!look(ops, &v))
+        return KEYBURN_UNREADABLE;
+    for (unsigned s = 0; s < BOOTKEY_SLOTS; s++)
+        if ((v.any & KEYBURN_VALID(s)) && !((unsigned)v.otp.invalid >> s & 1u) &&
+            !slot_within(ops, s, a, 0) && !(b && slot_within(ops, s, b, 0)))
+            return KEYBURN_FULL;
+    return KEYBURN_OK;
+}
+
 const char *keyburn_text(keyburn_result_t r) {
     switch (r) {
     case KEYBURN_OK:         return "done";
