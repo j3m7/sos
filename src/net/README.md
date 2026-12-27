@@ -95,6 +95,19 @@ SSH server starts, and NTS syncs, once it's true. `wifi set` and `wifi connect` 
 call `wifi_reconnect()`, and so do `wifi add` when not connected and `wifi remove` of the
 network in use. `wifi_ssid()` names the network connected to. A changed hostname applies at the next connect.
 
+`wifi_network()` asks less: is there any network, that one or the board's own? SSH, an update's trial,
+the LED and `ping` go by it.
+
+## The board's own network
+
+`wifi_ap.c`, in builds with `SOS_FEATURE_AP` (`docs/design/access-point.md`): `wifi_ap_poll()` starts it
+when `wifi ap on` was saved, and stops it when it wasn't. It works the key out first, in slices, since
+the chip lets nobody in when it is given the passphrase. The driver's interface gets its address, and no
+gateway, in the driver's own hook (`config/cyw43_sos.h`), before anything is on the air. Meanwhile the
+station stays enabled with nothing to do (`be_quiet()` in `wifi.c`): no address, no join, no scan, as
+each would take the radio off the channel. lwIP then has no DNS servers (`dns_servers_off()`).
+`wifi_ap_cmd.c` is the command; `ap_conf.c` has the defaults and what may be set.
+
 ## Leaving before a restart
 
 A restart that was asked for (`reboot`, an update's install, a script's `sos.reboot()`:

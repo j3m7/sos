@@ -137,6 +137,8 @@ setrec_status_t settings_record(unsigned id, setrec_info_t *info) {
 void settings_after_trial(void) { CHECK(!holding); after++; }
 void hostkey_after_trial(void) { CHECK(!holding); after++; }
 bool wifi_network(void) { return joined; }
+static bool own_network;
+bool wifi_ap_on(void) { return own_network; }
 bool sshd_running(void) { return listening; }
 unsigned health_count(void) { return 2; }
 const health_entry_t *health_entry(unsigned i) { return &entries[i]; }
@@ -194,6 +196,7 @@ static void setup(slot_id_t from, uint32_t at) {
     fake_qmi.m[0].timing = 7, fake_qmi.m[0].rfmt = 8, fake_qmi.m[0].rcmd = 9;
     rom = ROM_RIGHT;
     core1_stops = readable = joined = listening = wdog_on = true;
+    own_network = false;
     cleaned = connected = false;
     buys = outside = 0;
     erase_fails = 0;
@@ -330,6 +333,19 @@ TEST(given_up_when_something_is_missing) {
             CHECK(!strstr(logged, "undone"));               // said once
             CHECK_EQ(outside, 0);
         }
+}
+
+// A board with only a network of its own: that one counts, and it has to be up.
+TEST(a_network_of_its_own) {
+    for (int up = 0; up < 2; up++) {
+        setup(SLOT_A, 12000);
+        cfg.wifi[0].ssid[0] = '\0';
+        own_network = true;
+        boot(SLOT_B);
+        joined = up;
+        CHECK_EQ(loop_until(301), !up);
+        CHECK_EQ(buys, up);
+    }
 }
 
 // It comes up well, but as a board that was never set up: it can't read what is there.
@@ -477,6 +493,7 @@ TEST(what_can_fail_before) {
 
 TEST_MAIN(RUN(kept_after_a_minute); RUN(right_whatever_the_rom_does); RUN(confirmed_twice);
           RUN(a_sector_that_takes_more_than_one_repair); RUN(given_up_when_something_is_missing);
-          RUN(an_image_that_lost_the_settings);
+          RUN(a_network_of_its_own);
+    RUN(an_image_that_lost_the_settings);
           RUN(an_image_that_lost_the_network_record); RUN(not_kept_by_hand_without_the_settings);
           RUN(a_crash_goes_back); RUN(by_hand); RUN(what_can_fail_before);)

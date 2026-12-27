@@ -54,7 +54,7 @@ static void show(shell_t *sh) {
     shell_printf(sh, "name:      %s\n", name);
     shell_printf(sh, "security:  WPA2, %s\n", settings_network()->ap_password[0]
                      ? "passphrase set" : "a passphrase is made by 'wifi ap on'");
-    shell_printf(sh, "channel:   %u\n", ap_conf_channel(settings_network()));
+    shell_printf(sh, "channel:   %u\n", ap_conf_channel(settings_network(), settings()->wifi_country));
     shell_printf(sh, "address:   %s\n", address);
     if (!s.up)
         return;
@@ -169,6 +169,10 @@ static const char *set_one(settings_network_t *net, void *arg) {
         return ap_conf_set_channel(net, s->value, settings()->wifi_country);
     if (!strcmp(s->what, "address"))
         return ap_conf_set_address(net, s->value);
+    if (!strcmp(s->value, "default")) {
+        net->ap_security = 0;
+        return NULL;
+    }
     if (strcmp(s->value, "wpa2"))
         return "'wpa2' is the only one so far";
     net->ap_security = AP_WPA2;
@@ -246,7 +250,7 @@ void wifi_ap_command(shell_t *sh, char *args) {
     }
 }
 
-static const shell_word_t security[] = {{"wpa2", NULL, 0}, {NULL, NULL, 0}};
+static const shell_word_t security[] = {{"wpa2", NULL, 0}, {"default", NULL, 0}, {NULL, NULL, 0}};
 static const shell_word_t or_default[] = {{"default", NULL, 0}, {NULL, NULL, 0}};
 static const shell_word_t settable[] = {
     {"name", or_default, 0}, {"channel", or_default, 0}, {"address", or_default, 0},

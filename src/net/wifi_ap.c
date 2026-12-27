@@ -111,7 +111,7 @@ static void begin(void) {
             return;
         }
     }
-    if (net->ap_security != AP_WPA2) {
+    if (ap_conf_security(net) != AP_WPA2) {
         later("its security isn't known to this firmware: 'wifi ap set security'");
         return;
     }
@@ -155,7 +155,10 @@ static void start(void) {
     }
     wifi_psk_hex(key, hex);
     wifi_psk_wipe(key, sizeof(key));
-    unsigned channel = ap_conf_channel(settings_network());
+    unsigned channel = ap_conf_channel(settings_network(), settings()->wifi_country);
+    if (settings_network()->ap_channel && settings_network()->ap_channel != channel)
+        log_msg(SOS_LOG_DAEMON | SOS_LOG_WARNING, "wifi ap: channel %u isn't for this country ('wifi "
+                "country'): %u in its place", settings_network()->ap_channel, channel);
     cyw43_wifi_ap_set_ssid(&cyw43_state, strlen(name), (const uint8_t *)name);
     cyw43_wifi_ap_set_password(&cyw43_state, WIFI_PSK_HEX_LEN, (const uint8_t *)hex);
     cyw43_wifi_ap_set_auth(&cyw43_state, SECURITY);
