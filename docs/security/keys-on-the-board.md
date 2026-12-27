@@ -62,6 +62,9 @@ item 1): a restart into code in RAM is refused with it and works without it, and
 On a Plus 2 W with an A2 chip, `update` has to be tried before such a board is secured. If the boot ROM ignores
 the request there, the old image just starts again.
 
+**One exception:** code with full privileges could ask for a `shred`, and so for a boot that destroys the board's data or
+the board ([shred.md](shred.md) §5). It can't use that to read a secret or add a key.
+
 **Firmware that is signed but doesn't set the locks** gets around all of it. Any release from before
 this change is such firmware, and rollback protection is off (decision 8). So a production board's
 key must never have signed an older release, or the burn image.
