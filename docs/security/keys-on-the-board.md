@@ -93,6 +93,9 @@ permanent marker.
    restart it would start the bootloader. With nothing typed for 5 minutes, after five wrong passwords or after
    Ctrl-C, it restarts having written nothing.
 
+It answers on USB only, not on the UART console, where a terminal that goes away can't be noticed. How it ended,
+and how many passwords were wrong, is in the log of the next start.
+
 It has a loop of its own, not the shell, so none of the shell's commands exist in it. A terminal that goes away and comes
 back is asked for the password again.
 
@@ -361,7 +364,8 @@ Except for item 1, read in the datasheet or the SDK, not tried on a chip:
    [decisions.md](decisions.md#to-confirm)).
 7. With the Secure lock open in OTP, the root secret's page can be overwritten in key mode and in no other boot. On
    dev-1 the lock is already burned.
-8. Reading the BOOTSEL button on the Plus 2 W; the burn ran on dev-1 only.
+8. Reading the BOOTSEL button while SOS runs: settled for a Plus 2 W. On dev-3 (2026-12-27) key mode saw it
+   up, held and let go, and the board then started normally. On a Pico 2 W only the burn image's use of it is known.
 9. After `secure usb-off`: `FLASH_UPDATE` restarts still work, and a start with the button held does no harm,
    and what the boot ROM does when asked for the bootloader.
 
