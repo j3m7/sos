@@ -40,7 +40,8 @@ Taken by the user on 2026-12-26 (the second half of row 9 on 2026-12-27), for a 
 | 11 | A board that already has secure boot (2026-12-27) | `secure` adds the steps that are missing, and nothing else (§5) |
 | 12 | The root secret's page (2026-12-27) | Its Secure lock stays open in OTP on new boards, so that `shred` can overwrite it ([shred.md](shred.md) §5) |
 
-**Open:** the glitch detector bit (decision 5), which waits for its week-long test.
+**Added 2026-12-27, not written yet:** `secure` also arms the glitch detector in OTP (decision 5), before step 7 of §5
+closes page 1; and a production board's chip is an A4.
 
 ## 3. Locks: what replaces decision 12
 
@@ -169,8 +170,9 @@ The writes, in order. Each is read back before the next:
   open page 2, anyone with a cable can add a key of their own.
 - **Secure boot is last,** so until then a mistake leaves a board that still starts.
 - **What isn't here can't be added over USB later.** After step 7 `picotool` can't write page 1, and
-  `secure` adds only its own steps. Turning the bootloader off has its command (§9); the glitch detector bit
-  (decision 5) and rollback protection (8) would each need one in a later release.
+  `secure` adds only its own steps. Turning the bootloader off has its command (§9); rollback
+  protection (8) would need one in a later release, and so would the glitch detector bit (decision 5) on a board
+  secured without it.
 - **Practise getting back through BOOTSEL first** (4.6b), as the run doesn't stop for it.
 
 **If the run is cut short,** run `secure` again. It reads what is there: a step that is complete is

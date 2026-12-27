@@ -864,10 +864,10 @@ that never ends, Ctrl-C, and the clock and mount put back after each.
 
 SOS arms the RP2350's glitch detector by software at boot, at the highest sensitivity, on every
 board (`glitch` shows it; `glitch off` turns it off). It is there to learn whether the detector
-ever resets a healthy board, before it is enabled for good in OTP on a secured board, where it
-can't be turned off again
-([decision 5](security/decisions.md#5-glitch-detector-otp-bit-deferred)). So far it has had one
-3-hour run under SFTP load without a reset; a week-long test waits for a spare board.
+ever resets a healthy board, before it is armed for good in OTP on a production board
+([decision 5](security/decisions.md#5-glitch-detector)). So far it has had one
+3-hour run under SFTP load without a reset; power-cycle tests with the OTP bit
+wait for a board that may be lost (#1814).
 
 **Whoever works with a board, person or agent, watches for it:**
 
