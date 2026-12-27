@@ -346,6 +346,10 @@ add_test(NAME readahead COMMAND test_readahead)
 add_executable(test_bounce test_bounce.c ${SOS_ROOT}/src/files/bounce.c)
 target_include_directories(test_bounce PRIVATE ${SOS_ROOT}/src)
 add_test(NAME bounce COMMAND test_bounce)
+# src/files/card_erase.c: a whole card erased and looked at (`sd format erase`, `shred`).
+add_executable(test_card_erase test_card_erase.c ${SOS_ROOT}/src/files/card_erase.c)
+target_include_directories(test_card_erase PRIVATE ${SOS_ROOT}/src)
+add_test(NAME card_erase COMMAND test_card_erase)
 
 # src/files/scan.c: `sd scan`'s reading and judging (card-jobs.md §6), against a fake card: bad
 # sectors named and merged, the driver's retries, slow blocks against the median, giving up after
@@ -4021,7 +4025,7 @@ if (TARGET wolfcrypt_host)
     set_source_files_properties(${SDCARD_DIR}/sd_driver/sd_card.c PROPERTIES COMPILE_OPTIONS
         "-w;-funsigned-char")
     add_executable(test_sd_mount sd_mount/test_sd_mount.c sd_mount/stubs_generic.c
-        ${SOS_ROOT}/src/files/sdcard_shred.c
+        ${SOS_ROOT}/src/files/sdcard_shred.c ${SOS_ROOT}/src/files/card_erase.c
         ${SOS_ROOT}/src/files/bounce.c
         ${SOS_ROOT}/src/files/sdcard.c ${SOS_ROOT}/src/files/card_job.c ${SOS_ROOT}/src/core/core1.c
         ${SOS_ROOT}/src/core/meter.c ${SOS_ROOT}/src/files/sdcrypt.c ${SOS_ROOT}/src/files/cardid.c
@@ -4080,6 +4084,12 @@ if (TARGET wolfcrypt_host)
         a_bad_place_is_logged_once
         a_refused_format_leaves_a_plain_card
         a_refused_format_leaves_an_encrypted_card
+        a_format_with_erase_leaves_nothing_on_a_plain_card
+        a_format_with_erase_leaves_nothing_on_an_encrypted_card
+        a_format_without_erase_leaves_old_data
+        a_format_is_refused_when_the_erase_did_nothing
+        a_format_is_refused_when_the_erase_left_data
+        a_format_with_erase_needs_an_erase_command
         psram_goes_through_sram_on_a_plain_card
         psram_goes_through_sram_on_an_encrypted_card
         a_constant_goes_through_sram_on_a_plain_card

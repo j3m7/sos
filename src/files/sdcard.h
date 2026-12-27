@@ -17,7 +17,7 @@
 #include "files/vendor_read.h"
 #include "shell/shell.h"
 
-// `sd [info|test [KB [keep]]|speed [MHz]|format [plain]|mount|unmount|check [fix]|group ...]`;
+// `sd [info|test [KB [keep]]|speed [MHz]|format [plain] [erase]|mount|unmount|check [fix]|group ...]`;
 // test, speed <MHz>, format, mount, unmount, check and a change with group need a root shell.
 // While a card job holds the card (docs/design/card-jobs.md §5.6), the others refuse.
 void sdcard_command(shell_t *sh, char *args);
@@ -193,7 +193,7 @@ bool sdcard_hold_read(uint64_t lba, uint32_t count, uint8_t *buf);
 bool sdcard_hold_write(uint64_t lba, uint32_t count, const uint8_t *buf);
 bool sdcard_hold_sync(void);            // the driver's open multi-block write finished
 
-// The card's erase (`sd trim`, files/sd_trim.h), in a Volume-mode hold, from core 1. What the
+// The card's erase (`sd trim`, files/sd_trim.h), from core 1. In any hold, what the
 // card says of its erase: has_erase, whether it has an erase command class; ssr_ok, whether its
 // SD Status was read (the rest of the card's own timing is the driver's); discard and fule, what
 // the card advertises of the SD 5.0 discard and full-user-area erase (usable in SD mode only);
@@ -227,8 +227,8 @@ typedef enum {
     SDCARD_ERASE_ABORT,
 } sdcard_erase_t;
 sdcard_erase_t sdcard_hold_erase(uint64_t lba, uint32_t count, sdcard_erase_kind_t kind);
-// The same in a Raw-mode hold, by the card's own sectors, header and all, and with a plain erase:
-// for `shred` alone.
+// The same in a Raw or Format-mode hold, by the card's own sectors, header and all, and with a
+// plain erase: for `shred` and `sd format erase` (files/card_erase.h).
 sdcard_erase_t sdcard_hold_erase_raw(uint64_t first, uint32_t count);
 // For `shred`: the card let go of by whatever has it, a card job on core 1 too (2 seconds at most), and
 // its key forgotten. False if core 1 didn't stop. The board must be restarted afterwards.
