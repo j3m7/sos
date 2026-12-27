@@ -13,15 +13,14 @@
 #include "core/heap.h"
 #include "core/random.h"
 #include "core/wdog.h"
+#include "files/card_erase.h"
 #include "files/sdcard.h"
 #include "files/sdcrypt.h"
 
 #define SECTOR   512u
 #define BLOCK    32u                    // sectors a write
-#define SAMPLES  256u
 #define GIVE_UP  8u                     // failed writes in a row
 #define START_TRIES 30u                 // a second apart
-#define UNKNOWN_AU 8192u                // 4 MB, as `sd trim` takes it
 
 static bool headers(uint8_t *buf) {
     memset(buf, 0, SECTOR);
@@ -66,34 +65,23 @@ static bool overwrite(uint8_t *buf, uint64_t sectors, void (*say)(const char *))
     return sdcard_hold_sync() && !failed;
 }
 
-static bool erase(uint64_t sectors, const sdcard_erase_info_t *info) {
-    uint32_t chunk = info->au_sectors > UNKNOWN_AU ? info->au_sectors : UNKNOWN_AU;
-    unsigned failed = 0, in_a_row = 0;
-    for (uint64_t at = 0; at < sectors && in_a_row < GIVE_UP; at += chunk) {
-        uint32_t n = sectors - at < chunk ? (uint32_t)(sectors - at) : chunk;
-        wdog_feed();
-        sdcard_erase_t r = sdcard_hold_erase_raw(at, n);
-        if (r == SDCARD_ERASE_ABORT)
-            return false;
-        in_a_row = r == SDCARD_ERASE_OK ? 0 : in_a_row + 1;
-        failed += r != SDCARD_ERASE_OK;
-    }
-    return !failed;
+static card_erased_t erase(void *ctx, uint64_t first, uint32_t count) {
+    (void)ctx;
+    sdcard_erase_t r = sdcard_hold_erase_raw(first, count);
+    return r == SDCARD_ERASE_OK      ? CARD_ERASED
+           : r == SDCARD_ERASE_ABORT ? CARD_ERASE_LATE
+                                     : CARD_ERASE_FAILED;
 }
-
-// An erased sector reads as all 0x00 or all 0xff.
-static bool looks_empty(uint8_t *buf, uint64_t sectors) {
-    for (unsigned i = 0; i <= SAMPLES; i++) {
-        uint64_t at = i < SAMPLES ? sectors / SAMPLES * i : SDCRYPT_BACKUP;
-        wdog_feed();
-        if (!sdcard_hold_read_raw(at, 1, buf) || (buf[0] != 0 && buf[0] != 0xff))
-            return false;
-        for (unsigned k = 1; k < SECTOR; k++)
-            if (buf[k] != buf[0])
-                return false;
-    }
-    return true;
+static bool read_one(void *ctx, uint64_t sector, uint8_t *buf) {
+    (void)ctx;
+    return sdcard_hold_read_raw(sector, 1, buf);
 }
+static void beat(void *ctx, uint64_t done) {
+    (void)ctx;
+    (void)done;
+    wdog_feed();
+}
+static const card_erase_io_t card_io = {.erase = erase, .read = read_one, .beat = beat};
 
 shred_card_t sdcard_shred(bool full, void (*say)(const char *text)) {
     char why[80];
@@ -116,11 +104,14 @@ shred_card_t sdcard_shred(bool full, void (*say)(const char *text)) {
     bool ok = headers(buf);             // first: on an encrypted card nothing opens after this
     bool over = full && overwrite(buf, sectors, say);
     sdcard_erase_info_t info;
-    bool erased = sdcard_hold_erase_info(&info) && info.has_erase && erase(sectors, &info);
+    bool erased = sdcard_hold_erase_info(&info) && info.has_erase &&
+                  card_erase_all(&card_io, sectors, info.au_sectors) == CARD_ERASED;
+    uint64_t where;
     ok = headers(buf) && ok;
     shred_card_t r = !ok ? SHRED_CARD_FAILED : over ? SHRED_CARD_DONE
                    : full || !erased ? SHRED_CARD_FAILED
-                   : looks_empty(buf, sectors) ? SHRED_CARD_DONE : SHRED_CARD_LEFT;
+                   : card_erase_check(&card_io, sectors, SDCRYPT_BACKUP, buf, &where) == CARD_EMPTY
+                       ? SHRED_CARD_DONE : SHRED_CARD_LEFT;
     heap_release(HEAP_FILES, buf);
     sdcard_hold_end();
     return r;

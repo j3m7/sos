@@ -70,6 +70,7 @@ bool flash_safe_execute_core_init(void) { return true; }
 void multicore_reset_core1(void) {}
 void core1_tick_off(void) {}
 void core1_mpu_own(void) {}
+void core1_mem_give(core1_mem_t *m) { (void)m; }
 bool memguard_holds(void) { return true; }
 void multicore_launch_core1_with_stack(void (*entry)(void), uint32_t *stack, size_t size) {
     (void)entry; (void)stack; (void)size;
@@ -87,10 +88,23 @@ uint32_t get_rand_32(void) { return 4; }
 
 void *heap_alloc(heap_tag_t tag, size_t n) { (void)tag; return malloc(n); }
 void *heap_alloc_in(heap_tag_t tag, heap_class_t cls, size_t n) { (void)tag; (void)cls; return malloc(n); }
-void *heap_zalloc_in(heap_tag_t tag, heap_class_t cls, size_t n) { (void)tag; (void)cls; return calloc(1, n); }
+static void *zallocs[8];                // the last ones: a card job is among them (format_run_on())
+static unsigned n_zallocs;
+void *heap_zalloc_in(heap_tag_t tag, heap_class_t cls, size_t n) {
+    (void)tag; (void)cls;
+    void *p = calloc(1, n);
+    zallocs[n_zallocs++ % 8] = p;
+    return p;
+}
 void *heap_alloc_reserved_in(heap_tag_t tag, heap_class_t cls, size_t n) { (void)tag; (void)cls; return malloc(n); }
 void *heap_alloc_reserved(heap_tag_t tag, size_t n) { (void)tag; return malloc(n); }
-void heap_release(heap_tag_t tag, void *p) { (void)tag; free(p); }
+void heap_release(heap_tag_t tag, void *p) {
+    (void)tag;
+    for (unsigned i = 0; i < 8; i++)
+        if (zallocs[i] == p)
+            zallocs[i] = NULL;
+    free(p);
+}
 bool heap_pool_ready(heap_pool_t pool) { return pool == HEAP_POOL_SRAM || psram; }
 heap_pool_t heap_pool_of(const void *p) {
     return in_test_psram(p, 1) ? HEAP_POOL_PSRAM : HEAP_POOL_SRAM;
@@ -198,7 +212,16 @@ fs_owners_t owners_mount(const uint8_t *ours, const owners_user_t *users, unsign
 bool files_busy(void) { return false; }
 int files_holders(void) { return 0; }
 const fs_cred_t FS_SYSTEM;
-const fs_backend_t fs_ext4_backend = { .no_card = { "no card", 19 } };
+// The format: the superblock fs_mount() looks for, over what the card held there.
+static fs_err_t format_volume(void *work, size_t work_len, fs_why_t *why) {
+    (void)work; (void)work_len; (void)why;
+    static uint8_t sb[512];
+    memset(sb, 0, sizeof(sb));
+    sb[SB_MAGIC_AT] = 0x53;
+    sb[SB_MAGIC_AT + 1] = 0xef;
+    return sdcard_volume_write(SB_SECTOR, 1, sb) ? FS_OK : FS_IO;
+}
+const fs_backend_t fs_ext4_backend = { .no_card = { "no card", 19 }, .format = format_volume };
 size_t fs_heap_growth(size_t pool_taken) { (void)pool_taken; return 0; }
 fs_ext4_mount_info_t fs_ext4_mount_info(void) { return (fs_ext4_mount_info_t){ 0 }; }
 fs_time_t fs_now(void) { return fs_time_s(0); }
@@ -244,7 +267,14 @@ bool shell_question_taken(shell_t *sh, const char *cmd, const shell_answer_fn *f
     return false;
 }
 void shell_log_change(const shell_t *sh, const char *fmt, ...) { (void)sh; (void)fmt; }
-void shell_run_job(shell_t *sh, shell_job_fn step, void *arg) { (void)sh; (void)step; (void)arg; }
+static shell_job_fn job_step;           // the shell's job, for the test to run
+void shell_run_job(shell_t *sh, shell_job_fn step, void *arg) { (void)sh; (void)arg; job_step = step; }
+void progline_clear(progline_t *p, shell_t *sh) { (void)p; (void)sh; }
+fs_err_t stage_make_layout(const fs_cred_t *who, char *where, size_t cap) {
+    (void)who; (void)where; (void)cap;
+    return FS_OK;
+}
+fs_err_t owners_write(const uint8_t id[OWNERS_ID_LEN]) { (void)id; return FS_OK; }
 void progline_start(progline_t *p, shell_t *sh, bool want) { (void)p; (void)sh; (void)want; }
 void shell_job_wait_event(shell_t *sh, uint32_t classes, uint64_t until_us) { (void)sh; (void)classes; (void)until_us; }
 bool shell_refused_on_trial(shell_t *sh, const char *what) { (void)sh; (void)what; return false; }
@@ -1076,6 +1106,142 @@ static bool is_empty(uint32_t s) {
     return true;
 }
 
+// `sd format <words>` on a card in use, answered 'yes', its job run to the end. False: refused
+// before core 1 had it.
+static bool format_run_on(const char *words) {
+    run(BY_BOOT);
+    CHECK(result.mounted);
+    static const shell_io_t io_console = {.name = "console", .console = true};
+    static shell_t sh = {.io = &io_console};
+    char args[64];
+    snprintf(args, sizeof(args), "format %s", words);
+    core1_answers = true;
+    n_zallocs = 0;
+    job_step = NULL;
+    told[0] = '\0';
+    loop_pass();
+    sdcard_command(&sh, args);
+    if (!job_step)
+        return false;
+    host_core = 1;
+    card_job_t *job = NULL;
+    for (unsigned i = 0; i < n_zallocs && i < 8 && !job; i++)
+        if (zallocs[i] && &((card_job_t *)zallocs[i])->ops->kind == core1_kind())
+            job = zallocs[i];
+    CHECK(job != NULL);
+    card_job_task(job);
+    host_core = 0;
+    core1_task.state = CORE1_DONE;
+    loop_pass();
+    CHECK(!job_step(&sh, NULL, false));
+    CHECK(!expired);
+    return true;
+}
+
+static void format_with_erase(const char *words, bool encrypted) {
+    fill();
+    CHECK(format_run_on(words));
+    CHECK(!strstr(told, "not formatted"));
+    CHECK_EQ(secrets(), 0);
+    CHECK_EQ(sd.erases, CARD_SECTORS / 8192);
+    CHECK(sdcard_mounted());
+    CHECK_EQ(is_empty(SDCRYPT_BACKUP), !encrypted);
+    CHECK_EQ(!memcmp(disk, disk + (size_t)SDCRYPT_BACKUP * 512, 512), encrypted);
+    CHECK_EQ(disk[510] == 0x55 && disk[511] == 0xaa, !encrypted);
+    run(BY_BOOT);                       // and after a restart, with the key from its header
+    CHECK(result.mounted);
+}
+TEST(a_format_with_erase_leaves_nothing_on_a_plain_card) {
+    plain_card();
+    format_with_erase("plain erase", false);
+}
+TEST(a_format_with_erase_leaves_nothing_on_an_encrypted_card) {
+    encrypted_card();
+    format_with_erase("erase", true);
+}
+
+TEST(a_format_without_erase_leaves_old_data) {
+    plain_card();
+    fill();
+    CHECK(format_run_on("plain"));
+    CHECK(sdcard_mounted());
+    CHECK_EQ(sd.erases, 0);
+    CHECK(secrets() > 1000);
+}
+
+// An erase that leaves every so many sectors (1: that does nothing): said, and no volume made.
+static void format_after_a_bad_erase(unsigned keeps) {
+    plain_card();
+    fill();
+    cfg.erase_keeps = keeps;
+    CHECK(format_run_on("plain erase"));
+    CHECK(strstr(told, "not formatted: sector ") && strstr(told, "isn't empty after the erase"));
+    CHECK(!sdcard_mounted());
+    CHECK(secrets() > 1000);
+}
+TEST(a_format_is_refused_when_the_erase_did_nothing) { format_after_a_bad_erase(1); }
+TEST(a_format_is_refused_when_the_erase_left_data) { format_after_a_bad_erase(3); }
+
+// The other ways it ends before the format: each said for what it is, and no volume made.
+static void format_stops(const char *words, const char *said) {
+    CHECK(format_run_on(words));
+    CHECK(strstr(told, said) != NULL);
+    if (!strstr(told, said))
+        printf("told: %s\n", told);
+    CHECK(!sdcard_mounted());
+}
+TEST(a_format_stops_when_an_erase_is_refused) {
+    plain_card();
+    fill();
+    cfg.erase_refused = 3;
+    format_stops("plain erase", "not formatted: the card failed to erase a part of itself");
+    CHECK_EQ(sd.erases, 10);            // two that work, then eight in a row
+}
+TEST(a_format_stops_when_an_erase_is_late) {
+    plain_card();
+    fill();
+    cfg.erase_busy_ms = 130000;
+    format_stops("plain erase", "not formatted: the card took longer to erase than it says it may");
+    CHECK_EQ(sd.erases, 1);
+}
+TEST(a_format_stops_at_a_sector_it_cannot_read) {
+    plain_card();
+    fill();
+    cfg.read_as = READ_NO_TOKEN;
+    cfg.bad[cfg.n_bad++] = CARD_SECTORS - 1;
+    format_stops("plain erase", "can't be read after the erase");
+}
+// `config reset` during the erase, in the middle and in its last piece.
+static unsigned reset_at;
+static void config_reset(void) {
+    if (sd.erases == reset_at)
+        sdcard_owner_gone();
+}
+static void reset_in_an_erase(unsigned at) {
+    encrypted_card();
+    fill();
+    reset_at = at;
+    cfg.on_erase = config_reset;
+    format_stops("erase", "not formatted: stopped");
+    CHECK_EQ(sd.erases, at);
+}
+TEST(a_format_stops_at_a_config_reset) { reset_in_an_erase(5); }
+TEST(a_format_stops_at_a_config_reset_in_the_last_piece) { reset_in_an_erase(CARD_SECTORS / 8192); }
+
+TEST(a_format_with_erase_needs_an_erase_command) {
+    encrypted_card();
+    fill();
+    cfg.no_erase = true;
+    uint8_t *before = malloc((size_t)CARD_SECTORS * 512);
+    memcpy(before, disk, (size_t)CARD_SECTORS * 512);
+    CHECK(!format_run_on("erase"));
+    CHECK(strstr(told, "not formatted: the card has no erase command") != NULL);
+    CHECK(!memcmp(before, disk, (size_t)CARD_SECTORS * 512));
+    free(before);
+    run(BY_RETRY);
+    CHECK(result.mounted);
+}
+
 TEST(shred_takes_a_mounted_encrypted_card) {
     encrypted_card();
     fill();
@@ -1215,6 +1381,17 @@ int main(int argc, char **argv) {
     RUN(a_bad_place_is_logged_once);
     RUN(a_refused_format_leaves_a_plain_card);
     RUN(a_refused_format_leaves_an_encrypted_card);
+    RUN(a_format_with_erase_leaves_nothing_on_a_plain_card);
+    RUN(a_format_with_erase_leaves_nothing_on_an_encrypted_card);
+    RUN(a_format_without_erase_leaves_old_data);
+    RUN(a_format_is_refused_when_the_erase_did_nothing);
+    RUN(a_format_is_refused_when_the_erase_left_data);
+    RUN(a_format_with_erase_needs_an_erase_command);
+    RUN(a_format_stops_when_an_erase_is_refused);
+    RUN(a_format_stops_when_an_erase_is_late);
+    RUN(a_format_stops_at_a_sector_it_cannot_read);
+    RUN(a_format_stops_at_a_config_reset);
+    RUN(a_format_stops_at_a_config_reset_in_the_last_piece);
     RUN(psram_goes_through_sram_on_a_plain_card);
     RUN(psram_goes_through_sram_on_an_encrypted_card);
     RUN(a_constant_goes_through_sram_on_a_plain_card);

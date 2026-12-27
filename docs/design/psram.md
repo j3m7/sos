@@ -904,8 +904,8 @@ image `48991570` (Release, `-DSOS_TEST_COMMANDS=ON -DSOS_PSRAM_TEST=ON`). One ru
   time zones and dev-3's trusted root restored. The format took the Gmail account and its synced
   mail on the card, as the user accepted (§10.2). **The card was plain for about an hour**
   (07:24-08:21 PST, most of it waiting for the power cycle). The log lines written then, and
-  M2's test pattern, stay on the card's raw sectors until overwritten: `sd format` has no erase
-  option yet (#1116, v0.3.0).
+  M2's test pattern, stay on the card's raw sectors until overwritten: `sd format` had no erase
+  option then (#1116 added it).
 
 **M2, the second run (#1173): a write from PSRAM fails at every size; reads into PSRAM didn't
 fail once.** Run 2026-12-10 on dev-3 and the same card (SK64G, serial 0x89948154), formatted

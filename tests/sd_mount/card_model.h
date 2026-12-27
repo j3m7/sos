@@ -105,6 +105,9 @@ static struct {
                                         // this long after each command (an emulator's choice)
     uint32_t erase_keeps;               // an erase leaves each so many sectors as they were (0: none)
     bool no_erase;                      // no erase commands (its CSD says so)
+    unsigned erase_refused;             // this erase and each after it is refused (0: none)
+    uint32_t erase_busy_ms;             // an erase takes this long (0: 20 ms)
+    void (*on_erase)(void);             // called as each erase starts
     uint32_t stop_busy_ms;              // a multi-block write's stop: busy this long after it
 } cfg;
 
@@ -267,12 +270,18 @@ static void card_command(void) {
         r_byte(r1);
         *(index == 32 ? &sd.erase_from : &sd.erase_to) = arg;
     } else if (index == 38 && !arg && sd.erase_from <= sd.erase_to && sd.erase_to < CARD_SECTORS) {
-        r_byte(r1);
         sd.erases++;
+        if (cfg.on_erase)
+            cfg.on_erase();
+        if (cfg.erase_refused && sd.erases >= cfg.erase_refused) {
+            r_byte(r1 | 0x40);          // a parameter error
+            return;
+        }
+        r_byte(r1);
         for (uint32_t s = sd.erase_from; s <= sd.erase_to; s++)
             if (!cfg.erase_keeps || s % cfg.erase_keeps)
                 memset(disk + (size_t)s * 512, 0xFF, 512);
-        sd.busy_until_ns = now_ns + 20000000ull;
+        sd.busy_until_ns = now_ns + (cfg.erase_busy_ms ? cfg.erase_busy_ms : 20) * 1000000ull;
     } else if (index == 9 || index == 10) {
         r_byte(r1);
         sd.out_from_ns = now_ns + slow_ns;

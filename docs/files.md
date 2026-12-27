@@ -30,7 +30,7 @@ shell, SSH included, and each shell has its own working directory:
 | `unzip -l <archive>`, `unzip [-o] <archive> [-d <dir>]` | list or extract a .zip archive ([below](#zip-archives)) |
 | `pkg install`, `update`, `remove`, `list`... | apps as signed packages, with what they need ([below](#packages)) |
 | `sd` | card and volume information, whether it's encrypted, SPI clock |
-| `sd format [plain] [inodes <KB>]` | root: erase the card and format it as ext4 (one partition), encrypted unless `plain`, with the `/sys` and `/var` directories made; an encrypted format shows the card's key once, for offline recovery. `inodes <KB>` sets one inode (one file or directory) per that much card, 4 to 16384, default 256 |
+| `sd format [plain] [erase] [inodes <KB>]` | root: erase the card and format it as ext4 (one partition), encrypted unless `plain`, with the `/sys` and `/var` directories made; an encrypted format shows the card's key once, for offline recovery. `erase` first erases the whole card with its own erase command, and formats it only if it then reads as empty. `inodes <KB>` sets one inode (one file or directory) per that much card, 4 to 16384, default 256 |
 | `sd test [KB [keep]]` | root: write/read benchmark (everything else waits meanwhile) |
 | `clocks sd <MHz>`, `clocks sd default` | root: the most the card's SPI clock may be, saved (default 25; `man clocks`) |
 | `sd unmount` | root: unmount the card, to remove it; it stays unmounted until `sd mount` |
@@ -439,9 +439,10 @@ card, went in ext4 phase 4 ([ext4.md](design/ext4.md) §17, step 3; their design
 
 `sd format` encrypts the card by default, so a card taken out of the device can't be read
 without it. Everything written to the card from then on is encrypted, file names included; the
-file system, the file commands, SFTP and Lua work as before. Formatting doesn't erase the card's
+file system, the file commands, SFTP and Lua work as before. Formatting alone doesn't erase the card's
 old contents, though: files from earlier, unencrypted use stay readable on it until new data
-overwrites them, so a card that held private files unencrypted is best replaced by a new one.
+overwrites them. `sd format erase` erases the card first. What it can't reach is old copies that only
+the card's own controller sees, so a card that held secrets unencrypted is best replaced by a new one.
 Cards formatted elsewhere, or with `sd format plain`, still work unencrypted; `sd` shows which
 kind is in.
 
