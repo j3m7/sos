@@ -216,6 +216,10 @@ static void wifi_table(script_info_t *w) {
     script_info_str(w, "state", wifi_state());
     script_info_bool(w, "up", wifi_up());
     script_info_str(w, "ssid", wifi_ssid());
+    uint8_t mac[CONFIG_MAC_LEN], own[CONFIG_MAC_LEN];
+    char text[WIFI_MAC_TEXT];
+    if (wifi_mac(mac, own))
+        script_info_str(w, "mac", wifi_mac_text(mac, text));
     wifi_radio_t r;
     if (wifi_radio(&r)) {
         char bssid[18];

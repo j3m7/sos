@@ -7,9 +7,10 @@ SYNOPSIS
     wifi country <XX> | worldwide                          (root)
     wifi power [on | off]                            (change: root)
     wifi retries [<n> | default]                     (change: root)
+    wifi mac [<address> | default]                   (change: root)
     wifi scan
     wifi ap                                                (root)
-    wifi ap on | off | key [new]            (root, console only)
+    wifi ap on | off | key [new]                   (console only)
     wifi ap set name <name> | channel <n>                  (root)
     wifi ap set address <address>/<length> | security wpa2 (root)
     wifi stats [chip]
@@ -55,6 +56,14 @@ DESCRIPTION
     15 tries and with the chip's own 5: the same median round trip, and the
     slowest in a hundred took 36 ms, not 20. 'wifi retries' shows the saved
     setting, and 'wifi stats chip' the frames given up (txfail).
+
+    'wifi mac' shows the board's MAC address, the one the network sees, and
+    the chip's own. 'wifi mac <address>' uses another, such as one the
+    network already knows: six pairs of hex digits, 02:00:5e:10:20:30. An
+    address no maker has given out has 2, 6, a or e as its second digit. No
+    other device on the network may have the same. 'wifi mac default' goes
+    back to the chip's own. Saved; takes effect at the next boot. The router
+    then sees a new device, and may give the board another IP address.
 
     'wifi scan' lists the access points around, the strongest first: the
     channel each is on, its signal, its address and its network's name. '*'

@@ -45,7 +45,7 @@ extern const settab_t settings_system_table;
 
 // The longest lists, checked against the tables by tests/test_settab.c.
 #define IDENTITY_LONGEST        356u
-#define SYSTEM_LONGEST          3225u
+#define SYSTEM_LONGEST          3235u
 // Unsealed: with the console password, without the networks' keys (five entries of 4 + 73).
 #define SYSTEM_WIFI_KEYS        385u
 #define SYSTEM_LONGEST_UNSEALED (SYSTEM_LONGEST - SYSTEM_WIFI_KEYS + 4u + CONFIG_CONSOLE_PW_MAX)

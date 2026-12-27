@@ -8,8 +8,9 @@ SYNOPSIS
 
 DESCRIPTION
     The Wi-Fi link state and signal strength (RSSI), the IP address, gateway
-    and hostname, the resolvers and the name lookups since boot, and the ARP
-    packets received and sent with the keepalive state.
+    and hostname, the MAC address ('wifi mac'), the resolvers and the name
+    lookups since boot, and the ARP packets received and sent with the
+    keepalive state.
 
     The 'dns:' line names the resolvers in use and where they came from
     ('(dhcp)': the Wi-Fi network's lease), or '(none)'. The line under it
