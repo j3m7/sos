@@ -17,6 +17,7 @@
 #include "lwip/ip4.h"
 #include "lwip/sys.h"
 #include "net/resolve.h"
+#include "net/dns_servers.h"
 #include "net/route_out.h"
 #include "net/wg.h"
 #include "net/wifi.h"
@@ -195,6 +196,9 @@ static void running(void) {
     dns_says = ERR_OK;
     poll();
     CHECK(up);
+    CHECK_EQ(given.allowed_count, 1);
+    CHECK_EQ(lwip_ntohl(given.allowed[0].net.addr), 0x0a000000);
+    CHECK_EQ(lwip_ntohl(given.allowed[0].mask.addr), 0xff000000);
 }
 
 TEST(load_and_save) {
@@ -213,6 +217,11 @@ TEST(load_and_save) {
     CHECK(strstr(wg_save_private(conf.priv), "damaged"));
 }
 
+static const char *put_conf(settings_network_t *net, void *arg) {
+    wg_conf_put(arg, net);
+    return NULL;
+}
+
 TEST(boot) {
     fresh();
     wg_boot();
@@ -223,7 +232,19 @@ TEST(boot) {
     CHECK(!wg_is_on());
     conf.on = true;
     save_conf();
+    // The tunnel's DNS servers are there from the start, for a saved default route.
+    route_table_t t = {0};
+    route_t r;
+    CHECK(!route_parse(&r, "default wg") && route_put(&t, &r));
+    route_out_use(&t);
+    conf.dns_count = 1;
+    memcpy(conf.dns[0], "\x0a\x40\x00\x01", 4);
+    CHECK(!settings_network_change(put_conf, &conf));
+    dns_servers_tunnel(NULL);
     wg_boot();
+    CHECK_EQ(lwip_ntohl(ip_2_ip4(dns_getserver(0))->addr), 0x0a400001);
+    route_out_use(&(route_table_t){0});
+    dns_servers_use();
     CHECK(wg_is_on());
     wg_off();
     CHECK(!wg_is_on() && !forgets);

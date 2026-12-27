@@ -306,6 +306,8 @@ static void got_endpoint(shell_t *sh, char *answer, void *arg) {
 
 // A peer with networks behind it brings in strangers: root says first whether they may come in.
 static const char *may_have_networks(const wg_conf_t *c) {
+    if (c->prefix == 32 && !c->allowed_count)
+        return "an address alone (/32) reaches nobody without a network behind the peer";
     return !c->allowed_count || net_policy_chosen(settings_network(), FW_WG) ? NULL
            : "say first who may come in through the tunnel: 'fw policy wg closed', or open";
 }

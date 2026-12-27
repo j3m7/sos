@@ -276,6 +276,13 @@ TEST(into_the_tunnel) {
     FAILS(&root, "route add 128.0.0.0/1 wg 1", "a route is");
     SAYS(&root, "route add 0.0.0.0/1 wg", "added");                     // half of it isn't the default
     FAILS(&root, "route add 128.0.0.0/1 wg", "no DNS servers");
+    SAYS(&root, "route add 0.0.0.0/1 wifi", "replaced");
+    SAYS(&root, "route add 128.0.0.0/1 wifi", "added");
+    SAYS(&root, "route add default wg", "added");                       // under the two halves
+    FAILS(&root, "route del 0.0.0.0/1", "no DNS servers");
+    SAYS(&root, "route del default", "deleted");
+    SAYS(&root, "route del 128.0.0.0/1", "deleted");
+    SAYS(&root, "route add 0.0.0.0/1 wg", "replaced");
     flash.wg_dns_count = 1;
     tunnel_on();
     SAYS(&root, "route add 128.0.0.0/1 wg", "added");

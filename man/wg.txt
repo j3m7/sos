@@ -63,10 +63,12 @@ NETWORKS BEHIND THE PEER
         route add 10.0.0.0/8 wg                 only what is for there
         route add default wg                    everything
 
-    With the second, names are asked of the tunnel's DNS servers, and nothing
-    but the tunnel itself, the time servers and the look-up of both goes to
-    the internet over Wi-Fi. If the tunnel stops, the rest is lost until it is
-    back or 'route del default'. 'wg off' alone doesn't send it over Wi-Fi.
+    With the second, names are asked of the tunnel's DNS servers. What the
+    board begins from then on goes through the tunnel, but for the tunnel
+    itself, the time servers and the look-up of both. Connections there were
+    before stay on Wi-Fi until they end, and who comes in over Wi-Fi is
+    answered there. If the tunnel stops, the rest is lost until it is back or
+    'route del default'. 'wg off' alone doesn't send it over Wi-Fi.
 
 IF IT STAYS DOWN
     WireGuard answers nothing when something is wrong, so the board can't
@@ -83,7 +85,9 @@ IF IT STAYS DOWN
 
     'stopped: the Wi-Fi network has the tunnel's addresses': the two networks
     overlap, and the Wi-Fi network goes first, so that you can still reach the
-    board there. Use another one for the tunnel.
+    board there. Use another one for the tunnel. If a provider chose it, the
+    tunnel can't run on that Wi-Fi network. Nothing meant for the tunnel goes
+    out over Wi-Fi then either.
 
 AFTER THE PEER RESTARTS
     The board has to call again before the peer can reach it. That takes about

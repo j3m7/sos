@@ -403,6 +403,9 @@ static void del(shell_t *sh, const char *word) {
     const char *err = route_parse_to(&r, word);
     if (!err && !route_take(&t, r.to, r.prefix))
         err = "there is no static route to there: 'route' shows them";
+    // Two halves (/1) may have kept a route into the tunnel from being the default.
+    if (!err && route_default(&live) != FW_WG && route_default(&t) == FW_WG)
+        err = tunnel_refuses(&t, &(route_t){.target = FW_WG});
     if (err) {
         failed(sh, err);
         return;

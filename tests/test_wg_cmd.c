@@ -266,6 +266,7 @@ TEST(networks_behind_the_peer) {
     answer("10.5.0.2/32");
     answer(PEER_KEY);
     answer("vpn.example.org");
+    CHECK(strstr(answer(""), "(/32) reaches nobody"));
     CHECK(strstr(answer("0.0.0.0/0"), "DNS servers in the tunnel, for a default route"));
     CHECK(strstr(answer("one.one"), "by its address"));
     CHECK(strstr(answer("10.64.0.1 1.1.1.1"), "[25]: "));
@@ -285,8 +286,9 @@ TEST(networks_behind_the_peer) {
     answer("");
     CHECK(saved.allowed_count == 1 && saved.dns_count == 2);
     type(&root, "setup");
-    for (int i = 0; i < 3; i++)
-        answer("");
+    answer("10.5.0.2/24");
+    answer("");
+    answer("");
     CHECK(strstr(answer("-"), "[25]: "));
     answer("");
     answer("");
