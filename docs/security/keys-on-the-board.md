@@ -33,6 +33,8 @@ Taken by the user on 2026-12-26 (the second half of row 9 on 2026-12-27), for a 
 | 8 | Debug port (decision 1) | Off for good |
 | 9 | USB bootloader (decision 2) | Kept by `secure`. On a Plus 2 W root may turn it off for good later, as a choice of its own (§9) |
 | 10 | `DISABLE_WATCHDOG_SCRATCH` (decision 3) | Not set on a Plus 2 W, since `update` needs what it turns off (§8). Set on a Pico 2 W |
+| 11 | A board that already has secure boot (2026-12-27) | `secure` adds the steps that are missing, and nothing else (§5) |
+| 12 | The root secret's page (2026-12-27) | Its Secure lock stays open in OTP on new boards, so that `shred` can overwrite it ([shred.md](shred.md) §5) |
 
 **Open:** the glitch detector bit (decision 5), which waits for its week-long test.
 
@@ -107,13 +109,18 @@ command that could open the board's secrets: that is why `bootkey add` needs mor
 | `bootkey add` | One blank slot's rows; `KEY_VALID` for that slot; `KEY_INVALID` for a slot that went wrong |
 | `bootkey revoke` | `KEY_INVALID` for the slot named |
 | `secure usb-off` | The three `DISABLE_BOOTSEL_*` bits of `BOOT_FLAGS0` |
-| `secure` | The rows of §5, and only while secure boot is off |
+| `secure` | The rows of §5; with secure boot on, only those of steps 4 to 7 |
 
 ## 5. `secure`: an open board becomes a secured one
 
 `secure plan` works in a normal boot, writes nothing, and lists every step as done, to do, or in the
 way. By then the root secret's page can't be read, so for that step it reports what boot found.
-`secure` refuses if secure boot is on.
+
+**On a board that already has secure boot,** as dev-1, secured by hand, `secure` adds what is missing of steps 4 to 7 and
+nothing else: never a key (`bootkey add` asks for an approval, §6) nor a root secret. It asks for root's password and the
+button, and shows the missing steps instead of fingerprints. It refuses if the running image's key isn't valid in OTP or if there is no
+root secret in OTP, and says so if nothing is missing. A development key is refused here too, but for a test build
+(`SOS_TEST_COMMANDS`), which dev-1 needs.
 
 **It comes before `setup`.** Moving the root secret to OTP changes every derived key, so settings,
 SSH host key and encrypted cards made before it no longer open. On a board that has settings it
@@ -137,7 +144,7 @@ The writes, in order. Each is read back before the next:
 
 | # | Write | Runbook step |
 |---|---|---|
-| 1 | The root secret, with its chaff, marker and locks (`rootburn_run()`, unchanged) | 3.2 |
+| 1 | The root secret, with its chaff, marker and locks (`rootburn_run()`, with the Secure lock left open: byte 0x3c) | 3.2 |
 | 2 | The key hashes into slots 0 and 1 | 4.1 |
 | 3 | `KEY_VALID` for the slots written | 4.2 |
 | 4 | Pico 2 W only: `BOOT_FLAGS0.DISABLE_WATCHDOG_SCRATCH` | 4.4 |
@@ -150,7 +157,7 @@ The writes, in order. Each is read back before the next:
   open page 2, anyone with a cable can add a key of their own.
 - **Secure boot is last,** so until then a mistake leaves a board that still starts.
 - **What isn't here can't be added over USB later.** After step 7 `picotool` can't write page 1, and
-  `secure` no longer runs. Turning the bootloader off has its command (§9); the glitch detector bit
+  `secure` adds only its own steps. Turning the bootloader off has its command (§9); the glitch detector bit
   (decision 5) and rollback protection (8) would each need one in a later release.
 - **Practise getting back through BOOTSEL first** (4.6b), as the run doesn't stop for it.
 
@@ -344,10 +351,8 @@ Except for item 1, read in the datasheet or the SDK, not tried on a chip:
    ROM's.
 6. On a Pico 2 W, that step 4 leaves the fault record working (to-confirm 2 in
    [decisions.md](decisions.md#to-confirm)).
-7. **`shred` and the root secret's lock.** The burn makes the secret's page Secure read-only in OTP for
-   good, so no command can ever overwrite the secret. To be decided before step 1 of §5 is built: if that lock
-   stays open, and only the soft lock of §3 guards the page, `shred` could set every bit of the secret
-   and so end every copy of the flash made earlier ([shred.md](shred.md) §5). On dev-1 the lock is already burned.
+7. With the Secure lock open in OTP, the root secret's page can be overwritten in key mode and in no other boot. On
+   dev-1 the lock is already burned.
 8. Reading the BOOTSEL button on the Plus 2 W; the burn ran on dev-1 only.
 9. After `secure usb-off`: `FLASH_UPDATE` restarts still work, and a start with the button held does no harm,
    and what the boot ROM does when asked for the bootloader.
@@ -373,7 +378,7 @@ public development keys in slots 0 and 1; slots 2 and 3 are blank:
 | `bootkey revoke`, and an image with the revoked key not running | yes |
 | Page locks against `picotool`, with SOS still writing | yes, pages 1 and 2 (3 is locked already) |
 | `shred`, then `shred lock`, the last test: the board never starts again ([shred.md](shred.md)) | yes, but for overwriting its root secret |
-| `DISABLE_WATCHDOG_SCRATCH`, the console-only marker, debug off | yes, if `secure` may finish a board that has secure boot |
+| `DISABLE_WATCHDOG_SCRATCH`, the console-only marker, debug off | yes, by `secure` finishing the board, in a test build |
 | `secure` from a blank board, first write to last | **no** |
 | `update install` from one key to another, and `secure usb-off` | **no,** a Pico 2 W has neither |
 
