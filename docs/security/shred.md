@@ -1,6 +1,6 @@
 # `shred`: destroy the data on a board
 
-Status (2026-12-27): **draft for the user to decide. Nothing is built.** It belongs with
+Status (2026-12-27): **decided by the user (§2). Nothing is built.** It belongs with
 [keys-on-the-board.md](keys-on-the-board.md) ("K" below), whose boot locks and key mode it uses, and is
 to be tested with it on dev-1.
 
@@ -21,7 +21,7 @@ card, it isn't available over SSH, and a copy of the flash made earlier stays re
 | 5 | The card | **Taken** (the user, 2026-12-27): its headers and an erase of the whole card always; overwriting every sector, which takes hours, only with `shred full` |
 | 6 | The board afterwards | **Taken** (the user, 2026-12-27): usable: a secured board gets a new root secret, so that it can be set up again (§5) |
 | 7 | Making the board unusable | **Taken** (the user, 2026-12-27): `shred lock` bricks it, for good (§6) |
-| 8 | Stopping it | *Recommended:* not possible once the password is accepted. A power cut only delays it |
+| 8 | Stopping it | **Taken** (the user, 2026-12-27): not possible once the password is accepted. A power cut only delays it |
 
 ## 3. The command
 
