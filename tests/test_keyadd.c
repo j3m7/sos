@@ -101,6 +101,9 @@ TEST(right_signatures) {
         sign(pk[1], text, approval);
         fill(&in, proof, 1, approval);
         CHECK_EQ(keyadd_check(&in, SERIAL, &o, got), KEYADD_OK);
+        CHECK_EQ(keyadd_proof(in.key, in.proof, SERIAL), KEYADD_OK);
+        CHECK_EQ(keyadd_proof(in.key, in.proof, "0123456789ABCDEE"), KEYADD_BAD_PROOF);
+        CHECK_EQ(keyadd_proof(in.key, in.approval, SERIAL), KEYADD_BAD_PROOF);
         CHECK(!memcmp(got, want, 32));
     }
 }
@@ -117,6 +120,7 @@ TEST(wrong_ones) {
         sign(pk[i], text, s[i]);
     bootkey_otp_t o = trusts(1, true, false);
     fill(&in, s[2], 1, s[1]);           // the proof by somebody else
+    CHECK_EQ(keyadd_proof(in.key, in.proof, SERIAL), KEYADD_BAD_PROOF);
     CHECK_EQ(keyadd_check(&in, SERIAL, &o, h), KEYADD_BAD_PROOF);
     fill(&in, s[0], 1, s[0]);           // the new key approves itself in the other's name
     CHECK_EQ(keyadd_check(&in, SERIAL, &o, h), KEYADD_BAD_APPROVAL);

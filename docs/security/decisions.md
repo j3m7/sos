@@ -220,8 +220,8 @@ firmware with the command always present, was considered and not chosen.
 
 **Since `bootkey add` and `bootkey revoke`** the everyday firmware has code that writes the boot keys' rows. The chip
 refuses it in a normal boot, where every OTP page is locked from the start (`core/otplock.h`). Only a boot made for
-such a command, with nothing but the console, leaves the pages it needs open (`core/keymode.h`). The root secret is still written
-by the burn image alone.
+such a command, with nothing but the console, leaves the pages it needs open (`core/keymode.h`). `secure` writes the rest there too, the root
+secret among it, and the burn image is gone.
 
 ## To confirm
 

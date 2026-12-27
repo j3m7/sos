@@ -109,6 +109,8 @@ void keymode_run(const shell_io_t *io) {
     if (!op)                            // never: keymode_wanted() was asked first
         restart(KEYMODE_STOPPED);
     REG_REQUEST = keymode_pack_result(KEYMODE_RUNNING, 0);     // until it ends in order
+    if (keymode_pages() >> ROOTOTP_FIRST_PAGE & 1u)
+        rootsource_leave_open();        // `secure` writes there
     keyprov_lock();                     // no more keys: the root secret's page is closed
     // A password that can't be checked must not count as none set (shell.c, console_no_keys()).
     if (!rootsource_ok() || settings_console_password_unknown()) {

@@ -255,8 +255,7 @@ left out answers as any unknown command does.
 
 `just features` builds every combination worth checking into `build-features/<name>` and prints
 the sizes; any warning fails it. Besides each option off on the debug preset, it builds `release` and
-`minsize` (those presets, everything on), the Plus 2 W's two presets, and `burn` (the burn image,
-built only). `just features-fast` builds eight of them (`full`, `no-lua`,
+`minsize` (those presets, everything on) and the Plus 2 W's two presets. `just features-fast` builds eight of them (`full`, `no-lua`,
 `no-mail`, `plus2w`, `full-test` for the code only the test commands compile, and the optimised
 `release`, `minsize` and `plus2w-release`): `just pr-ready` runs it when firmware changed. CI builds every combination on each pull request
 ([development](development.md#ci)).

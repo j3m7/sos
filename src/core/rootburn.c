@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// See rootburn.h. Compiled only into the burn image.
+// See rootburn.h.
 
 #include "core/rootburn.h"
 

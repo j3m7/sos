@@ -1,5 +1,9 @@
 # Securing a production board: runbook (DRAFT, do not run)
 
+> **Out of date since `secure`** ([keys-on-the-board.md](keys-on-the-board.md) §5; `man secure`): the board does steps 3 and 4
+> itself, and the burn image is gone. To be written anew around it before a production board is secured. Don't follow
+> steps 3 and 4 below.
+
 > **This is a draft. Do not run any of it.** There is no production board yet. Before this page
 > can be used:
 >

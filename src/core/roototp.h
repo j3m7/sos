@@ -3,8 +3,8 @@
 //
 // The root secret in one-time-programmable (OTP) memory: where it is, how a page is told to
 // hold one, and which source a board takes its root secret from (issue #64,
-// docs/security/design.md). This firmware only READS it. Writing it is the job of a separate
-// image used once per board (the burn image); the format here is what that image must write.
+// docs/security/design.md). This firmware only READS it. Writing it is
+// `secure`'s (core/rootburn.h); the format here is what that must write.
 //
 // The page list. The firmware knows three OTP pages, tried in order: pages 4, 5 and 6 (page 3
 // holds SOS's own flags, core/consoleonly.h). A page is 64 rows:
@@ -23,7 +23,7 @@
 //   blank        every row reads zero: never written
 //   (a blank page that the firmware can't write, because its lock word says so, counts as
 //   spent: it can never hold a secret, and treating it as blank would stop the search at a
-//   page nothing can fill. The burn image never makes one; this is so that a lock alone can't
+//   page nothing can fill. The burn never makes one; this is so that a lock alone can't
 //   block the list.)
 //   complete     the marker row reads 0xa55a. Its secret is used if the check matches.
 //   spent        something is written and the marker row is still blank: a write that stopped
@@ -42,7 +42,7 @@
 // it, someone with a cable could read those bytes, add the check and the marker, and make it
 // the board's root secret: one they know. So every page of the list up to and including the
 // secret's must be locked against the bootloader's writes (the page's permanent lock word,
-// LOCK_BL not "read-write"; the burn image sets it), and the secret's own page against its
+// LOCK_BL not "read-write"; the burn sets it), and the secret's own page against its
 // reads as well: LOCK_BL "inaccessible", since at "read-only" the boot ROM still serves the page
 // to `picotool otp get` (#515). The burn locks every page it writes inaccessible. The firmware reads those lock words at
 // boot (roototp_locks_ok). A console-only board whose pages aren't locked so has no source; an

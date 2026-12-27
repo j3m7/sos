@@ -104,6 +104,19 @@ keyadd_result_t keyadd_check(const keyadd_t *in, const char *serial, const bootk
     return KEYADD_OK;
 }
 
+keyadd_result_t keyadd_proof(const uint8_t key[BOOTKEY_PUBKEY_LEN], const uint8_t proof[64],
+                             const char *serial) {
+    char text[KEYADD_TEXT];
+    uint8_t digest[32], hash[BOOTKEY_HASH_LEN];
+    if (wc_Sha256Hash(key, BOOTKEY_PUBKEY_LEN, hash) != 0)
+        return KEYADD_FAILED;
+    size_t n = keyadd_text(serial, hash, text);
+    if (!n || wc_Sha256Hash((const uint8_t *)text, (word32)n, digest) != 0)
+        return KEYADD_FAILED;
+    k256_result_t r = k256_verify(key, proof, digest);
+    return r == K256_GOOD ? KEYADD_OK : r == K256_FAILED ? KEYADD_FAILED : KEYADD_BAD_PROOF;
+}
+
 const char *keyadd_result_text(keyadd_result_t r) {
     switch (r) {
     case KEYADD_OK:           return "both signatures are right";

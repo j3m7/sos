@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// What key mode does on this board (core/keymode.h): `bootkey add` and `bootkey revoke`.
+// What key mode does on this board (core/keymode.h): `bootkey add`, `bootkey revoke` and `secure`.
 //
 // THIS IS CODE THAT PROGRAMS ONE-TIME-PROGRAMMABLE MEMORY, in the everyday firmware. What keeps it
 // from doing so in a normal boot is the chip: every page is locked against it from the start

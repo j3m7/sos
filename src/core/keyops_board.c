@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// See keyops_board.h. THIS FILE PROGRAMS ONE-TIME-PROGRAMMABLE MEMORY.
+// See keyops_board.h. Every write goes through core/otpwrite.h.
 
 #include "core/keyops_board.h"
 
@@ -10,7 +10,6 @@
 
 #include "hardware/regs/addressmap.h"
 #include "hardware/regs/otp_data.h"
-#include "pico/bootrom.h"
 #include "pico/unique_id.h"
 
 #include <wolfssl/wolfcrypt/settings.h>
@@ -19,10 +18,11 @@
 #include "core/keyadd.h"
 #include "core/keyburn.h"
 #include "core/otpread.h"
+#include "core/otpwrite.h"
+#include "core/secure_board.h"
 #include "core/settings.h"
 #include "core/slot.h"
 #include "core/statecheck.h"
-#include "core/wdog.h"
 
 _Static_assert(KEYBURN_FLAGS_ROW == OTP_DATA_BOOT_FLAGS1_ROW &&
                KEYBURN_VALID(0) == 1u << OTP_DATA_BOOT_FLAGS1_KEY_VALID_LSB &&
@@ -30,30 +30,10 @@ _Static_assert(KEYBURN_FLAGS_ROW == OTP_DATA_BOOT_FLAGS1_ROW &&
                KEYBURN_KEY_ROW(0, 0) == OTP_DATA_BOOTKEY0_0_ROW &&
                KEYBURN_KEY_ROW(3, 15) == OTP_DATA_BOOTKEY3_15_ROW, "the rows of the boot keys");
 
-// --- OTP ---------------------------------------------------------------------------------------------
-
-static keyburn_job_t job;               // what `program` may write
-static bool armed;                      // only while an operation runs
-
-// The one place OTP is programmed.
-static bool program(unsigned row, bool ecc, uint32_t value) {
-    if (!armed || !keyburn_allowed(&job, row, otpread_raw(row), value))
-        return false;
-    otp_cmd_t cmd = { .flags = row | OTP_CMD_WRITE_BITS | (ecc ? OTP_CMD_ECC_BITS : 0) };
-    if (ecc) {
-        uint16_t v = (uint16_t)value;
-        return rom_func_otp_access((uint8_t *)&v, sizeof(v), cmd) == BOOTROM_OK;
-    }
-    uint32_t v = value & 0xffffffu;
-    return rom_func_otp_access((uint8_t *)&v, sizeof(v), cmd) == BOOTROM_OK;
+static keyburn_job_t job;               // what may be written
+static bool fence(unsigned row, uint32_t old, uint32_t bits) {
+    return keyburn_allowed(&job, row, old, bits);
 }
-
-static uint32_t rd_raw(void *ctx, unsigned row) { (void)ctx; return otpread_raw(row); }
-static uint16_t rd_ecc(void *ctx, unsigned row) { (void)ctx; return otpread_ecc(row); }
-static bool wr_ecc(void *ctx, unsigned row, uint16_t v) { (void)ctx; return program(row, true, v); }
-static bool wr_raw(void *ctx, unsigned row, uint32_t v) { (void)ctx; return program(row, false, v); }
-static void tick(void *ctx) { (void)ctx; wdog_feed(); }
-static const keyburn_ops_t otp_ops = { NULL, rd_raw, rd_ecc, wr_ecc, wr_raw, tick };
 
 // --- what the board says -------------------------------------------------------------------------------
 
@@ -71,9 +51,9 @@ static bool running_key(uint8_t hash[BOOTKEY_HASH_LEN]) {
 }
 
 const char *keyops_refused(keymode_req_t req) {
-    otpread_status_t st;
-    otpread_status(&st);
-    if (!st.secure_boot)
+    if (req.what == KEYMODE_SECURE)
+        return secure_board_refused();
+    if (!secure_board_on_already())
         return "only on a board with secure boot on";
     if (!settings_console_has_password())
         return "set a console password first (`passwd`)";
@@ -82,7 +62,7 @@ const char *keyops_refused(keymode_req_t req) {
     uint8_t running[BOOTKEY_HASH_LEN];
     if (!running_key(running))
         return "the key of the running firmware can't be determined";
-    keyburn_result_t r = keyburn_revoke_check(&otp_ops, req.arg, running);
+    keyburn_result_t r = keyburn_revoke_check(&otpwrite_ops, req.arg, running);
     return r == KEYBURN_OK ? NULL : keyburn_text(r);
 }
 
@@ -149,9 +129,9 @@ static const char *revoke_prepare(void) {
 
 static bool revoke_run(void (*write)(const char *)) {
     job = (keyburn_job_t){ .add = false, .slot = revoke_slot };
-    armed = true;
-    keyburn_result_t r = keyburn_revoke(&otp_ops, revoke_slot, own_hash);
-    armed = false;
+    otpwrite_open(fence);
+    keyburn_result_t r = keyburn_revoke(&otpwrite_ops, revoke_slot, own_hash);
+    otpwrite_close();
     return tell(write, r);
 }
 
@@ -189,7 +169,7 @@ static const char *add_prepare(void) {
         return keyadd_result_text(a);
     if (statecheck_dev_key(new_hash))
         return "that is a public development key: anyone can sign with it";
-    keyburn_result_t r = keyburn_add_check(&otp_ops, new_hash, &add_slot);
+    keyburn_result_t r = keyburn_add_check(&otpwrite_ops, new_hash, &add_slot);
     if (r != KEYBURN_OK)
         return keyburn_text(r);
     char hex[KEYADD_HEX];
@@ -203,9 +183,9 @@ static const char *add_prepare(void) {
 static bool add_run(void (*write)(const char *)) {
     unsigned slot;
     job = (keyburn_job_t){ .add = true, .slot = add_slot };
-    armed = true;
-    keyburn_result_t r = keyburn_add(&otp_ops, new_hash, &slot);
-    armed = false;
+    otpwrite_open(fence);
+    keyburn_result_t r = keyburn_add(&otpwrite_ops, new_hash, &slot);
+    otpwrite_close();
     return tell(write, r);
 }
 
@@ -238,6 +218,8 @@ const keymode_op_t *keyops_find(keymode_req_t req) {
         revoke_slot = req.arg;
         snprintf(title, sizeof(title), "bootkey revoke %u", req.arg);
         return &revoke_op;
+    case KEYMODE_SECURE:
+        return secure_board_op();
 #ifdef SOS_TEST_COMMANDS
     case KEYMODE_TRY:
         return &try_op;
@@ -248,6 +230,8 @@ const keymode_op_t *keyops_find(keymode_req_t req) {
 }
 
 uint64_t keyops_pages(keymode_req_t req) {
+    if (req.what == KEYMODE_SECURE)
+        return secure_board_pages();
     const uint64_t flags = 1ull << (KEYBURN_FLAGS_ROW / 64), keys = 1ull << (KEYBURN_KEY_ROW(0, 0) / 64);
     return req.what == KEYMODE_ADD ? flags | keys : req.what == KEYMODE_REVOKE ? flags : 0;
 }

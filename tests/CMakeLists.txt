@@ -1731,6 +1731,14 @@ if (TARGET wolfcrypt_host AND OpenSSL_FOUND)
     target_link_libraries(test_keyadd PRIVATE wolfcrypt_sp_host OpenSSL::Crypto)
     add_test(NAME keyadd COMMAND test_keyadd)
 
+    # src/core/imgcheck.c: would the boot ROM start this image with secure boot on?
+    add_executable(test_imgcheck test_imgcheck.c ${SOS_ROOT}/src/core/imgcheck.c ${SOS_ROOT}/src/core/k256.c
+        ${SOS_ROOT}/src/core/bootkey.c ${SOS_ROOT}/src/core/fullcheck.c ${SOS_ROOT}/src/core/updimg.c
+        ${SOS_ROOT}/src/core/heaptag.c)
+    target_include_directories(test_imgcheck PRIVATE ${SOS_ROOT}/src)
+    target_link_libraries(test_imgcheck PRIVATE wolfcrypt_sp_host OpenSSL::Crypto)
+    add_test(NAME imgcheck COMMAND test_imgcheck)
+
     # src/core/setrec.c: a settings record in two copies (docs/design/settings-store.md §5).
     add_executable(test_setrec test_setrec.c ${SOS_ROOT}/src/core/setrec.c
         ${SOS_ROOT}/src/core/seal.c ${SOS_ROOT}/src/core/config.c

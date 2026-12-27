@@ -48,6 +48,7 @@ typedef enum {
     KEYMODE_TRY = 1,                    // test builds: every step, and an operation that does nothing
     KEYMODE_ADD = 2,
     KEYMODE_REVOKE = 3,                 // arg: the slot
+    KEYMODE_SECURE = 4,
 } keymode_what_t;
 
 typedef struct {
@@ -71,7 +72,7 @@ const char *keymode_result_text(uint32_t word, unsigned *wrong, bool *serious);
 typedef struct {
     const char *title;                  // "bootkey revoke 0"
     // Lines it needs first, `inputs` of them: `take` says what is wrong with one, and it is asked for
-    // again, or NULL.
+    // again, NULL, or keymode_enough: right, and no more are needed.
     const char *intro;
     const char *const *prompts;
     unsigned inputs;
@@ -112,6 +113,8 @@ typedef enum {
     KEYMODE_FAILED,                     // it ran and didn't
     KEYMODE_STOPPED,                    // it never ran: Ctrl-C, no answer, a wrong one
 } keymode_end_t;
+
+extern const char keymode_enough[];
 
 void keymode_start(const keymode_op_t *op, const keymode_io_t *io);
 

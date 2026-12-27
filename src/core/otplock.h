@@ -10,7 +10,6 @@
 // section 13.5.4), so a stray write can't shut a page for good either. The root secret's page
 // goes on to "inaccessible" at the end of boot (core/rootsource.h).
 //
-// The burn image (SOS_BURN_IMAGE) programs OTP, so it sets none of this.
 
 #ifndef SOS_OTPLOCK_H
 #define SOS_OTPLOCK_H
@@ -26,11 +25,10 @@
 void otplock_boot(uint64_t open);
 
 // Do the registers say that no page can be programmed, but for those left open? If not, *page is the first that can.
-// Always true in the burn image, where they are open on purpose.
 bool otplock_ok(unsigned *page);
 
 // Will the boot ROM ignore boot vectors after the next reset of OTP (BOOTDIS)? False in a build with
-// SOS_OTP_BOOTDIS off. Always true in the burn image.
+// SOS_OTP_BOOTDIS off.
 bool otplock_bootdis_ok(void);
 
 // After log_init(): says in the log if the locks or BOOTDIS aren't set.

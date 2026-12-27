@@ -70,6 +70,10 @@ static unsigned takes;
 static const char *t_take(unsigned i, const char *l) {
     CHECK(i < 2);
     takes++;
+    if (!strcmp(l, "none")) {
+        took[1][0] = '\0';
+        return keymode_enough;
+    }
     if (!strcmp(l, "bad"))
         return "not that";
     strcpy(took[i], l);
@@ -118,7 +122,7 @@ TEST(request_words) {
     for (unsigned what = 0; what < 16; what++)
         for (unsigned arg = 0; arg < 16; arg++) {
             keymode_req_t r = { (keymode_what_t)what, arg }, u = keymode_unpack(keymode_pack(r));
-            bool known = what == KEYMODE_REVOKE ? arg < 4 : (what == KEYMODE_TRY || what == KEYMODE_ADD) && !arg;
+            bool known = what == KEYMODE_REVOKE ? arg < 4 : (what == KEYMODE_TRY || what == KEYMODE_ADD || what == KEYMODE_SECURE) && !arg;
             CHECK_EQ(u.what, known ? what : KEYMODE_NONE);
             CHECK_EQ(u.arg, known ? arg : 0);
         }
@@ -405,6 +409,17 @@ TEST(lines_first) {
     CHECK_EQ(go(100), KEYMODE_DID);
 }
 
+TEST(no_more_lines) {
+    start(false);
+    keymode_start(&lines_op, &io);
+    type("none\r");
+    go(200);
+    CHECK(!strstr(out, "Second: ") && strstr(out, "It does that."));
+    type("ok\r");
+    press();
+    CHECK_EQ(ran, 1);
+}
+
 TEST(lines_that_dont_do) {
     char s[KEYMODE_LINE + 20];
     start(false);
@@ -436,6 +451,7 @@ TEST(lines_that_dont_do) {
 TEST_MAIN(
     RUN(lines_first);
     RUN(lines_that_dont_do);
+    RUN(no_more_lines);
     RUN(what_was_typed_early_is_no_answer);
     RUN(no_terminal_no_button);
     RUN(a_button_that_reads_held_for_good);

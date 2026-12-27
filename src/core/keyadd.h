@@ -47,6 +47,10 @@ typedef enum {
     KEYADD_FAILED,                      // no memory, or no hash: nothing can be said
 } keyadd_result_t;
 
+// The proof alone, for a key that needs no approval (`secure`): KEYADD_OK, _BAD_PROOF or _FAILED.
+keyadd_result_t keyadd_proof(const uint8_t key[BOOTKEY_PUBKEY_LEN], const uint8_t proof[64],
+                             const char *serial);
+
 // Both signatures and the approver's slot. `otp` is what the board trusts. *hash is the new key's.
 keyadd_result_t keyadd_check(const keyadd_t *in, const char *serial, const bootkey_otp_t *otp,
                              uint8_t hash[BOOTKEY_HASH_LEN]);

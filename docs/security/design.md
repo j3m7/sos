@@ -83,7 +83,8 @@ what the burn command writes.
 
 ### Writing it: the burn image (#87)
 
-A console command, `rootsecret burn` (with `plan` and `rehearse`), takes 32 bytes from the
+Since `secure` it is that command's first step, in everyday firmware's key mode; the separate burn image and
+`rootsecret burn` are gone. It takes 32 bytes from the
 TRNG and writes them to the first blank page of the list. The secret never leaves the board and
 is never shown. The order is the one in `src/core/rootburn.h`:
 
@@ -96,15 +97,14 @@ is never shown. The order is the one in `src/core/rootburn.h`:
 3. It writes the chaff the datasheet recommends against imaging (section 13.8.2): for each data
    row *i*, it reads back the row's **raw** 24 bits, error-correction bits included, and writes
    their bitwise complement as a **raw** row at 32 + *i*. Chaff rows are never read as
-   error-corrected rows. (`rehearse` stops here on purpose: the page is spent, and locked like
-   any other spent page.)
+   error-corrected rows.
 4. It writes the check over the secret.
 5. It reads the secret and the check back through the unguarded read alias and verifies them: a
    row that did not take is then reported as a failed write, not a fault in the middle of the
    burn. The firmware that later uses the secret reads it guarded.
 6. It writes the marker. Only now does the page hold a root secret.
-7. It locks the page: bootloader inaccessible, Non-secure inaccessible, Secure read-only (which
-   also stops a later bug from rewriting the page). On an A2 the bootloader lock is the one
+7. It locks the page: bootloader inaccessible, Non-secure inaccessible. Secure stays open in OTP, so
+   that `shred` can overwrite it; every normal boot closes it with a register. On an A2 the bootloader lock is the one
    erratum E21 defeats by glitching; its workaround is disabling the USB bootloader, which
    decision 2 leaves for later.
 
@@ -114,15 +114,12 @@ middle of a run never reaches the locks, so it leaves a spent page unlocked unti
 locks it first; a restart during the marker write can leave the marker damaged, which ends the
 search. A page that still reads blank is never locked: if the very first write fails and nothing
 landed, the page is left blank and unlocked, and the next run uses it. A burn that ends in an
-error other than "nobody held the button" prints `STOP HERE`, and the image refuses further runs
-until the board restarts: a fault in how OTP is written would spend the next page exactly as it
+error stops `secure`, which says so, and the board restarts: a fault in how OTP is written would spend the next page exactly as it
 spent this one.
 
-**It is not part of everyday firmware** (decision 12). It is built only into a separate burn
-image (`-DSOS_BURN_IMAGE=ON`, off by default), flashed for the burn and replaced afterwards, so
-boards in use carry no code that writes a root secret. It needs someone present: the console password,
-the board's serial and the word `BURN` (or `REHEARSE`) typed in, and the BOOTSEL button held
-while it runs. Every burn image accepts `rehearse`; there is no build without it.
+**What keeps a bug from writing it:** in every boot but `secure`'s the chip refuses, as all OTP pages are locked against
+the firmware from the start (`core/otplock.h`). It needs someone present: the console password if there is one, the board's
+serial typed in, and the BOOTSEL button held.
 
 ## Knowing a board is secured: the console-only marker (#84)
 

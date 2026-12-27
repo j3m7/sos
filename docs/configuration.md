@@ -163,7 +163,7 @@ typed the console shows nothing: no greeting, no log lines, no messages from oth
   the console (behind its password) or `ssh root@<host>`, whose prompt is `root@sos# `. An ordinary
   user's shell, a Lua script and a cron task are refused. A few changes are the serial console's
   alone, root over SSH included, because they need someone at the device: `setup`, `config reset`,
-  `passwd`, `rootsecret forget` and `burn`, `poweroff --halt`. A root login that changes the
+  `passwd`, `rootsecret forget`, `secure`, `poweroff --halt`. A root login that changes the
   network or the keys can lock itself out; the console can't. Every change root makes is
   recorded in the auth log with who made it and from where (`dmesg`, `/sys/log/auth.log`).
 - Changes apply immediately: a new key works for the next login, `wifi set` reconnects.

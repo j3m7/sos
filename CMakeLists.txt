@@ -384,6 +384,11 @@ set(SOS_SOURCES
     src/core/keyburn.c
     src/core/keyadd.c
     src/core/k256.c
+    src/core/otpwrite.c
+    src/core/imgcheck.c
+    src/core/rootburn.c
+    src/core/secureburn.c
+    src/core/secure_board.c
     src/core/bootsel.c
     src/core/otpread.c
     src/core/consoleonly.c
@@ -1071,24 +1076,10 @@ else()
 endif()
 pico_hash_binary(sos)
 
-# The burn image (docs/security/design.md, "Writing it"): the one build that can write a
-# board's root secret into OTP memory, with `rootsecret burn` on the console. It is flashed for that
-# job and replaced by the everyday firmware afterwards. Everyday firmware has no code that
-# programs OTP: the two files below are compiled only here.
 option(SOS_OTP_BOOTDIS "Have the boot ROM ignore boot vectors after OTP is reset (core/otplock.c)" ON)
 if (SOS_OTP_BOOTDIS)
     target_compile_definitions(sos PRIVATE SOS_OTP_BOOTDIS=1)
     target_link_libraries(sos hardware_powman)
-endif()
-
-option(SOS_BURN_IMAGE "Build the image that writes the root secret into OTP (permanent)" OFF)
-if (SOS_BURN_IMAGE)
-    target_sources(sos PRIVATE src/core/rootburn.c src/core/rootburn_board.c)
-    set_source_files_properties(src/core/rootburn.c src/core/rootburn_board.c
-        PROPERTIES COMPILE_OPTIONS "${SOS_FIRMWARE_WARNINGS}")
-    target_compile_definitions(sos PRIVATE SOS_BURN_IMAGE=1)
-    message(WARNING "SOS: this is the BURN IMAGE. It can write one-time-programmable memory. "
-                    "Do not leave it on a board.")
 endif()
 
 # For trying the console-only behaviour (src/core/consoleonly.h) on a development board without
@@ -1340,7 +1331,6 @@ if (SOS_STACK_PROTECTOR)
         src/core/memhold.c src/core/memlimit.c                  # SOS_TEST_COMMANDS
         src/core/trng_dump.c                                    # SOS_TEST_COMMANDS
         src/files/sdfault.c                                     # SOS_TEST_COMMANDS
-        src/core/rootburn.c src/core/rootburn_board.c           # SOS_BURN_IMAGE
         src/tls/tls_profile.c                                   # SOS_TLS_PROFILE
         ${CMAKE_CURRENT_SOURCE_DIR}/src/ssh/pico-sshd/server.c
         ${CMAKE_CURRENT_SOURCE_DIR}/src/ssh/pico-sshd/ringbuffer.c

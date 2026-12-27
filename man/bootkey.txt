@@ -56,4 +56,4 @@ ADD AND REVOKE
     If the power is cut on the way, run the same command again.
 
 SEE ALSO
-    version, rootsecret
+    version, rootsecret, secure

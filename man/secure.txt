@@ -1,0 +1,59 @@
+NAME
+    secure - make an open board a secured one, for good
+
+SYNOPSIS
+    secure plan
+    secure                 (console only)
+
+DESCRIPTION
+    A secured board starts only firmware signed with a key it trusts, keeps
+    its root secret where nobody with a cable can read it, and takes its
+    settings only from its own console. None of it can be undone.
+
+    'secure plan' lists the steps and which are done, and writes nothing:
+
+        a root secret in OTP       every stored key derives from it
+        this firmware's key        the key that signed what runs now
+        the spare key              if you give one
+        no boot loader on command  only in firmware without 'update'
+        settings from the console only
+        debug port off
+        OTP closed to the boot loader
+        secure boot on             last: until then the board starts as before
+
+    'secure' restarts the board into key mode: no network, no card and no
+    other command. Open the terminal again. The board asks for the console's
+    password if it has one, and for the spare key: its public key and a proof,
+    a line of base64 each, or the word 'none'. It checks its own firmware's
+    signature, shows the hashes of both keys and what it will write, and asks
+    for its serial and then for the BOOTSEL button. Ctrl-C before that, or 5
+    minutes with nothing typed, ends it with nothing written.
+
+    Compare the hashes with those written down where the keys were made. The
+    board can't do that for you: firmware from someone else shows its own key.
+
+    Run it before 'setup', with firmware flashed from a machine you trust. A
+    board that is set up already loses its settings, its SSH host key and the
+    cards it encrypted. Run 'setup' straight afterwards: until the board has a
+    password, whoever has the console can make it theirs.
+
+    If it is cut short, run it again at once: it goes on where it stopped. If
+    it stops by itself, find out why before you run it again.
+
+    On a board that has secure boot on already it adds what is missing, but
+    no key and no root secret, and needs a console password.
+
+    Firmware signed with a public development key is refused.
+
+THE SPARE KEY
+    Without one, a lost key means no new firmware ever, and a leaked one can't
+    be replaced. Its two lines are made where the key is:
+
+        HASH=$(openssl ec -in spare.pem -pubout -outform DER | tail -c 64 |
+               sha256sum | cut -d' ' -f1)
+        printf 'SOS: board %s may trust boot key %s\n' "$SERIAL" "$HASH" >t
+        openssl ec -in spare.pem -pubout -outform DER | base64 -w0
+        openssl dgst -sha256 -sign spare.pem t | base64 -w0
+
+SEE ALSO
+    bootkey, setup, rootsecret, version

@@ -20,7 +20,7 @@ uint32_t keymode_pack(keymode_req_t req) {
 keymode_req_t keymode_unpack(uint32_t word) {
     static const keymode_req_t known[] = {
         { KEYMODE_TRY, 0 }, { KEYMODE_ADD, 0 }, { KEYMODE_REVOKE, 0 }, { KEYMODE_REVOKE, 1 },
-        { KEYMODE_REVOKE, 2 }, { KEYMODE_REVOKE, 3 },
+        { KEYMODE_REVOKE, 2 }, { KEYMODE_REVOKE, 3 }, { KEYMODE_SECURE, 0 },
     };
     for (unsigned i = 0; i < sizeof(known) / sizeof(known[0]); i++)
         if (word == keymode_pack(known[i]))
@@ -72,6 +72,8 @@ static uint64_t active;                 // the last key, or the last question
 static uint64_t held_since;
 static uint64_t left_at;                // when LEAVING began
 static bool was_connected, said_let_go;
+
+const char keymode_enough[] = "";
 
 static void wipe_line(void) {
     volatile char *v = line;
@@ -196,7 +198,9 @@ static void got_line(void) {
     }
     if (state == INPUT) {
         const char *why = too_long ? "that line is too long" : op->take(input, line);
-        if (why) {
+        if (why == keymode_enough) {
+            input = op->inputs;
+        } else if (why) {
             io->write(why);
             io->write("\n");
         } else {
