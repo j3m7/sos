@@ -30,10 +30,10 @@ of its board run; the user approved that merge too, and step 6 on 2026-12-26.
    The prototype's way, 28 KB for the script, is not taken.
 4. **The double coprocessor stays open to scripts** (§5).
 5. **The Pico 2 W stays without it** (§9), as decided on 2026-12-19 for the arena.
-6. **Limits on what a script may ask for are a later decision.** For now a script has all
-   the rights of the user who started it, as today (§8). Whether some scripts run with less
-   (no network, one directory, budgets) gets a note of its own, with no date; it is #415's
-   question.
+6. **A script has all the rights of the user who started it** (§8), and none runs with less:
+   no switch for the network, no limit to one directory, no budgets. Left for later on
+   2026-12-25, decided on 2026-12-27 (#415). Two limits on network requests are a question of
+   their own (#1799).
 
 ## 2. What was measured
 
@@ -458,7 +458,7 @@ are shown as dots before they are sent; a pipe or a file gets the bytes as writt
 background only printable text is kept. A screen (`sos.screen`) draws through the editor's own
 cells, which show such characters as `?`.
 
-**What nothing limits today**, and stays so by decision 6 until a note of its own:
+**What nothing limits today**, and stays so by decision 6:
 
 - The right to run scripts is tested once, at the start. After it, the network is open to any
   script: no switch per script, no list of hosts, and the firewall looks at incoming packets
@@ -484,8 +484,8 @@ firmware.
 - **Dropping the privilege without a block of its own** would close the peripherals and the
   flash to a script, but leave core 0's heap writable, and core 0 can then be made to do the
   rest. Not a boundary, so not worth building.
-- **What can be had** is everything core 0 does: the checks of §8, and any limit the later
-  note of decision 6 brings.
+- **What can be had** is everything core 0 does: the checks of §8, and any limit #1799
+  brings.
 
 ## 10. Steps
 
