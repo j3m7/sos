@@ -57,8 +57,10 @@ bootloader, in OTP for good, and an `SW_LOCK` register that tightens the lock un
   makes the boot ROM apply it to the lock words of pages 0 to 31.
 
 **How far this goes.** Against a bug that writes where it shouldn't, `SW_LOCK` is enough. Against an
-attacker who runs code with full privileges, it needs `BOOTDIS` too. Tried on dev-3 (§11, item 1): a
-restart into code in RAM is refused with it and works without it, and `update` isn't disturbed.
+attacker who runs code with full privileges, it needs `BOOTDIS` too. Tried on dev-3, an A4 only (§11,
+item 1): a restart into code in RAM is refused with it and works without it, and `update` isn't disturbed.
+On a Plus 2 W with an A2 chip, `update` has to be tried before such a board is secured. If the boot ROM ignores
+the request there, the old image just starts again.
 
 **Firmware that is signed but doesn't set the locks** gets around all of it. Any release from before
 this change is such firmware, and rollback protection is off (decision 8). So a production board's
