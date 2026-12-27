@@ -17,6 +17,12 @@ typedef struct {
     bool up;
     const char *state;                      // "running", "starting", or why it isn't
     unsigned max_clients;                   // the chip's; 0: not read
+    // While it is up, what it started with: `wifi ap set` and `key new` count from the next start.
+    const char *name;
+    unsigned channel;
+    uint32_t address;
+    uint8_t prefix;
+    bool old_key;                           // `key new` since
 } wifi_ap_status_t;
 
 #if SOS_HAVE_AP
@@ -30,6 +36,7 @@ void wifi_ap_poll(void);
 // Off the air at once. True if it was on it. The next wifi_ap_poll() starts it again if it is to run.
 bool wifi_ap_stop(void);
 void wifi_ap_status(wifi_ap_status_t *out);
+void wifi_ap_key_changed(void);             // the saved passphrase is another one now
 #define WIFI_AP_CLIENTS_MAX 16u
 // The hardware addresses of the clients that are on it: how many. Asks the chip.
 unsigned wifi_ap_clients(uint8_t macs[WIFI_AP_CLIENTS_MAX][6]);

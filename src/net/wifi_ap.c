@@ -15,6 +15,7 @@
 #include "core/log.h"
 #include "core/loopwake.h"
 #include "core/settings.h"
+#include "core/wdog.h"
 #include "net/ap_conf.h"
 #include "net/dns_servers.h"
 #include "net/prefix.h"
@@ -24,6 +25,7 @@
 #define PSK_SLICE       32u                 // HMACs a pass: about 1 ms on a Pico 2 W (net/wifi.c)
 #define SETTLE_MS       300u                // between taking a network down and starting the next
 #define RETRY_MS        10000u
+#define SAID_MS         60000u
 #define LOOK_US         1000000u            // while up: is it still?
 #define SECURITY        CYW43_AUTH_WPA2_AES_PSK
 #define GOODBYE_MS      50u                 // for the notices to go out before the network goes
@@ -42,8 +44,12 @@ static const char *why = "off", *logged;     // logged: the reason last said why
 static wifi_psk_job_t *job;                 // A_KEY: heap, it holds secrets
 static char name[AP_NAME_MAX + 1];          // of the network that is starting or up
 static int max_clients;
+static unsigned on_channel;
+static uint8_t on_prefix;
+static bool old_key;                        // up with the passphrase from before `key new`
 static uint8_t again[4][6];                 // clients to send away; under the driver's lock
 static unsigned again_n;
+static absolute_time_t next_said;
 
 // For the driver's hook, which runs inside cyw43_wifi_set_up(). lwIP keeps the hostname's pointer.
 static ip4_addr_t address, mask;
@@ -82,11 +88,11 @@ static void later(const char *reason) {
     next = make_timeout_time_ms(RETRY_MS);
 }
 
-static void send_away(const uint8_t mac[6], uint32_t reason) {
+static bool send_away(const uint8_t mac[6], uint32_t reason) {
     uint8_t buf[12] = {0};                  // scb_val_t
     memcpy(buf, &reason, 4);
     memcpy(buf + 4, mac, 6);
-    cyw43_ioctl(&cyw43_state, SEND_AWAY, sizeof(buf), buf, CYW43_ITF_AP);
+    return cyw43_ioctl(&cyw43_state, SEND_AWAY, sizeof(buf), buf, CYW43_ITF_AP) == 0;
 }
 
 // A client that associates again, as one does that was on the network before it stopped, is let in by
@@ -108,8 +114,15 @@ static void send_away_again(void) {
     memcpy(macs, again, sizeof(macs));
     again_n = 0;
     cyw43_arch_lwip_end();
-    for (unsigned i = 0; i < n; i++)
+    for (unsigned i = 0; i < n; i++) {
         send_away(macs[i], REASON_INVALID);
+        // Not each time: one that always comes back in this way does so every few seconds.
+        if (time_reached(next_said)) {
+            log_msg(SOS_LOG_DAEMON | SOS_LOG_INFO, "wifi ap: a client from before (…%02x:%02x:%02x) has "
+                    "to start over", macs[i][3], macs[i][4], macs[i][5]);
+            next_said = make_timeout_time_ms(SAID_MS);
+        }
+    }
 }
 
 static void take_down(void) {
@@ -122,17 +135,22 @@ bool wifi_ap_stop(void) {
     if (was) {
         // Each by itself: of the chip's own notice to all of them nothing is heard.
         uint8_t macs[WIFI_AP_CLIENTS_MAX][6];
-        unsigned n = wifi_ap_clients(macs);
-        for (unsigned i = 0; i < n; i++)
-            send_away(macs[i], REASON_LEAVING);
-        if (n)
+        // A chip that doesn't answer takes up to 2 s a request: then no more of them than needed, and
+        // the watchdog is fed between, as this comes before a restart too.
+        unsigned n = wifi_ap_clients(macs), told = 0;
+        wdog_feed();
+        while (told < n && send_away(macs[told], REASON_LEAVING))
+            told++;
+        if (told)
             sleep_ms(GOODBYE_MS);
+        wdog_feed();
         take_down();
         log_msg(SOS_LOG_DAEMON | SOS_LOG_NOTICE, "wifi ap: '%s' stopped", name);
     }
     if (state != A_OFF) {
         cyw43_arch_lwip_begin();
         dns_servers_off(false);
+        again_n = 0;
         cyw43_arch_lwip_end();
     }
     state = A_OFF;
@@ -149,6 +167,7 @@ static void begin(void) {
     uint32_t a;
     uint8_t prefix;
     ap_conf_address(net, &a, &prefix);
+    on_prefix = prefix;
     if (net->wg_prefix) {
         const uint8_t *w = net->wg_addr;
         uint32_t tunnel = (uint32_t)w[0] << 24 | (uint32_t)w[1] << 16 | (uint32_t)w[2] << 8 | w[3];
@@ -174,6 +193,7 @@ static void begin(void) {
         later("it has no usable passphrase: 'wifi ap key new'");
         return;
     }
+    old_key = false;                        // the job has the saved passphrase
     state = A_KEY;
     why = "starting";
 }
@@ -222,6 +242,7 @@ static void start(void) {
     cyw43_arch_lwip_begin();
     dns_servers_off(true);
     cyw43_arch_lwip_end();
+    on_channel = channel;
     max_clients = 0;
     cyw43_wifi_ap_get_max_stas(&cyw43_state, &max_clients);
     uint32_t ch[3] = {0};                   // channel_info_t: hardware, target, scan channel
@@ -275,7 +296,14 @@ void wifi_ap_poll(void) {
 
 void wifi_ap_status(wifi_ap_status_t *out) {
     *out = (wifi_ap_status_t){.up = state == A_UP, .state = why,
-                              .max_clients = max_clients > 0 ? (unsigned)max_clients : 0};
+                              .max_clients = max_clients > 0 ? (unsigned)max_clients : 0,
+                              .name = name, .channel = on_channel,
+                              .address = lwip_ntohl(address.addr), .prefix = on_prefix,
+                              .old_key = old_key};
+}
+
+void wifi_ap_key_changed(void) {
+    old_key = true;
 }
 
 unsigned wifi_ap_clients(uint8_t macs[WIFI_AP_CLIENTS_MAX][6]) {

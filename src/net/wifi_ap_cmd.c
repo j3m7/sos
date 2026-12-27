@@ -24,11 +24,8 @@ static void own_name(char out[AP_NAME_MAX + 1]) {
     ap_conf_name(settings_network(), settings()->hostname, out);
 }
 
-static void address_text(char *out, size_t cap) {
-    uint32_t a;
-    uint8_t prefix;
+static void address_text(uint32_t a, uint8_t prefix, char *out, size_t cap) {
     char ip[PREFIX_TEXT];
-    ap_conf_address(settings_network(), &a, &prefix);
     prefix_text(a, 32, ip);
     snprintf(out, cap, "%s/%u", ip, prefix);
 }
@@ -47,15 +44,30 @@ static void show(shell_t *sh) {
     wifi_ap_status_t s;
     wifi_ap_status(&s);
     own_name(name);
-    address_text(address, sizeof(address));
+    uint32_t a;
+    uint8_t prefix;
+    ap_conf_address(settings_network(), &a, &prefix);
+    address_text(a, prefix, address, sizeof(address));
+    unsigned channel = ap_conf_channel(settings_network(), settings()->wifi_country);
+    // Up: what is on the air, and beside it what was set since.
+    bool new_name = s.up && strcmp(s.name, name), new_channel = s.up && s.channel != channel;
+    bool new_address = s.up && (s.address != a || s.prefix != prefix);
     shell_printf(sh, "state:     %s\n", !wifi_ap_on() || s.up ? s.state : "not up yet");
     if (wifi_ap_on() && !s.up)
         shell_printf(sh, "           %s\n", s.state);
-    shell_printf(sh, "name:      %s\n", name);
+    shell_printf(sh, "name:      %s\n", s.up ? s.name : name);
+    if (new_name)
+        shell_printf(sh, "           %s from the next start on\n", name);
     shell_printf(sh, "security:  WPA2, %s\n", settings_network()->ap_password[0]
-                     ? "passphrase set" : "a passphrase is made by 'wifi ap on'");
-    shell_printf(sh, "channel:   %u\n", ap_conf_channel(settings_network(), settings()->wifi_country));
-    shell_printf(sh, "address:   %s\n", address);
+                     ? s.up && s.old_key ? "a new passphrase from the next start on" : "passphrase set" : "a passphrase is made by 'wifi ap on'");
+    shell_printf(sh, "channel:   %u\n", s.up ? s.channel : channel);
+    if (new_channel)
+        shell_printf(sh, "           %u from the next start on\n", channel);
+    char now[PREFIX_TEXT + 4];
+    address_text(s.address, s.prefix, now, sizeof(now));
+    shell_printf(sh, "address:   %s\n", s.up ? now : address);
+    if (new_address)
+        shell_printf(sh, "           %s from the next start on\n", address);
     if (!s.up)
         return;
     uint8_t mac[WIFI_AP_CLIENTS_MAX][6];
@@ -109,6 +121,10 @@ static void show_key(shell_t *sh) {
     char name[AP_NAME_MAX + 1];
     own_name(name);
     shell_printf(sh, "network:     %s\npassphrase:  %s\n", name, settings_network()->ap_password);
+    wifi_ap_status_t s;
+    wifi_ap_status(&s);
+    if (s.up && (s.old_key || strcmp(s.name, name)))
+        shell_eprintf(sh, "note: the network that is up now still has the ones from before\n");
 }
 
 static void turn_on(shell_t *sh) {
@@ -210,6 +226,7 @@ static void new_key(shell_t *sh) {
     if (bad)
         return;
     shell_log_change(sh, "wifi ap: a new passphrase");
+    wifi_ap_key_changed();
     show_key(sh);
     next_start(sh);
 }

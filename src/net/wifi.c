@@ -636,13 +636,14 @@ static void begin_attempt(void) {
     const sos_config_t *c = settings();
     unsigned count = config_wifi_count(c);
     psk_drop();                         // it reads nets, which changes below
-    if (!count && !wifi_ap_on()) {      // none left: their passphrases and keys go from here too
+    if (!count) {                       // none left: their passphrases and keys go from here too
         cyw43_arch_lwip_begin();
         wifi_psk_wipe(nets, sizeof(nets));
         net_count = 0;
         cyw43_arch_lwip_end();
         state = W_OFF;
-        return;
+        if (!wifi_ap_on())
+            return;
     }
     attempt++;
     if (!sta_up()) {
