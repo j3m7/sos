@@ -3,7 +3,7 @@
 # list, at the first reply and at every renewal. The list is that of the interface with the default
 # route, which may be a tunnel's (docs/design/routing.md §6): a renewal must not put the LAN's
 # servers back. Applied at configure time by cmake/lwip_patch.cmake, which refuses to build if dhcp.c
-# is not the exact file this was made against. The test is in tests/test_dns_wifi.c.
+# is not the exact file this was made against. The test is in tests/test_dhcp_again.c.
 #
 --- src/core/ipv4/dhcp.c
 +++ src/core/ipv4/dhcp.c

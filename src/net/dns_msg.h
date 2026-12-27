@@ -11,7 +11,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define DNS_MSG_NAME_MAX    127u            // of a name asked for, without a dot at the end
+#define DNS_MSG_NAME_MAX    253u            // of a name asked for, without a dot at the end: any name
 #define DNS_MSG_QUERY_MAX   (12u + DNS_MSG_NAME_MAX + 2u + 4u)
 
 // The query into out. Returns its length; 0: that isn't a name to ask for.

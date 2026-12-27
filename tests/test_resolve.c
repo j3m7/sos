@@ -165,8 +165,11 @@ TEST(another_error_is_named) {
     ip_addr_t addr;
     fail = ERR_VAL;
     CHECK_EQ(net_resolve("bad.example", &addr, caller_found, NULL), ERR_VAL);
-    CHECK(!strcmp(net_resolve_refused(), "DNS lookup refused (lwIP error -6)"));
-    CHECK_EQ(counts().refused, 1);
+    CHECK(!strcmp(net_resolve_refused(), "DNS lookup refused: there are no DNS servers ('net')"));
+    fail = ERR_ARG;
+    CHECK_EQ(net_resolve("bad.example", &addr, caller_found, NULL), ERR_ARG);
+    CHECK(!strcmp(net_resolve_refused(), "DNS lookup refused (lwIP error -16)"));
+    CHECK_EQ(counts().refused, 2);
 }
 
 TEST(the_caller_gets_its_answer_and_an_answer_is_noted) {

@@ -62,7 +62,9 @@ NOT LOCKING YOURSELF OUT
     the USB console a change is never on trial.
 
     The time servers and the tunnel's peer are looked up and asked over Wi-Fi
-    whatever the routes say, so no route keeps the tunnel from starting again.
+    whatever the routes say, so a route into the tunnel can't keep it from
+    starting. A wrong router can: if the peer has a route of its own, a session
+    through the tunnel isn't let change the default one.
 
 NOTES
     Connections there are keep their address and interface. A new gateway counts

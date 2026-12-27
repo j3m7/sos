@@ -243,6 +243,29 @@ static bool lets_in(const route_table_t *next, const net_who_t *w) {
     return true;
 }
 
+// Would this break the tunnel's next start without its session noticing? The time servers and the
+// peer's name are asked by Wi-Fi's default router (routing.md §7). If the peer isn't reached by that
+// one, the tunnel goes on when it is wrong, and a new session in a trial proves nothing.
+static bool hides_restart(const route_table_t *next, const net_who_t *w) {
+#if SOS_HAVE_WIREGUARD
+    // An address of each half, for a pair of /1, that only a default route has.
+    static const uint32_t anywhere[] = {0x00000001, 0x80000001};
+    if (w->console || w->interface != FW_WG)
+        return false;
+    const route_table_t now = table();
+    route_table_t then = *next;
+    memcpy(then.net, now.net, sizeof(then.net));
+    bool moves = false;
+    for (unsigned i = 0; i < 2; i++)
+        moves |= route_gateway(&then, FW_WIFI, anywhere[i]) != route_gateway(&now, FW_WIFI, anywhere[i]);
+    return moves && lets_in(next, w);
+#else
+    (void)next;
+    (void)w;
+    return false;
+#endif
+}
+
 // False: it isn't in use, and why has been said.
 static bool change(shell_t *sh, route_table_t *next, const char *what) {
     net_who_t w;
@@ -255,6 +278,11 @@ static bool change(shell_t *sh, route_table_t *next, const char *what) {
     }
     if (net_trial()) {
         net_change_busy(sh, "route");
+        return false;
+    }
+    if (hides_restart(next, &w)) {
+        failed(sh, "this changes the router the tunnel starts by, and a new session through the tunnel "
+                   "can't show that it works: do it from the Wi-Fi network or on the console");
         return false;
     }
     bool stays = lets_in(next, &w);

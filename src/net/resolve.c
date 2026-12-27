@@ -64,6 +64,9 @@ err_t net_resolve(const char *name, ip_addr_t *addr, dns_found_callback found, v
         if (err == ERR_MEM)
             snprintf(refused_text, sizeof(refused_text), "DNS lookup refused: the resolver's "
                      "table is full (%u lookups in flight)", in_flight);
+        else if (err == ERR_VAL)            // lwIP's word for an empty list
+            snprintf(refused_text, sizeof(refused_text), "DNS lookup refused: there are no DNS "
+                     "servers ('net')");
         else
             snprintf(refused_text, sizeof(refused_text), "DNS lookup refused (lwIP error %d)",
                      (int)err);

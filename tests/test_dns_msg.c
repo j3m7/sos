@@ -76,8 +76,8 @@ TEST(query) {
     CHECK_EQ(dns_msg_query(q, ID, "a.example."), sizeof(want));
     char longest[DNS_MSG_NAME_MAX + 2];
     memset(longest, 'x', sizeof(longest));
-    longest[63] = '.';
-    longest[DNS_MSG_NAME_MAX] = 0;          // 63, a dot, 63
+    longest[63] = longest[127] = longest[191] = '.';
+    longest[DNS_MSG_NAME_MAX] = 0;          // three of 63 and one of 61
     CHECK_EQ(dns_msg_query(q, ID, longest), DNS_MSG_QUERY_MAX);
     longest[DNS_MSG_NAME_MAX] = 'x';
     longest[DNS_MSG_NAME_MAX + 1] = 0;

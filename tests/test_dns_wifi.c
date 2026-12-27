@@ -154,7 +154,7 @@ static void setup(void) {
 // A server's answer on interface n: code, and an address unless 0.
 static void reply(struct netif *n, uint32_t from, uint16_t id, const char *name, unsigned code,
                   uint32_t address) {
-    uint8_t b[200] = {0};
+    uint8_t b[28 + DNS_MSG_QUERY_MAX + 16] = {0};
     size_t q = dns_msg_query(b + 28, id, name), at = 28 + q;
     b[30] = 0x81;
     b[31] = (uint8_t)(0x80 | code);

@@ -335,6 +335,15 @@ TEST(default_from_the_tunnel) {
     now += S;
     SAYS(&tunnel, "route keep", "kept");
     tunnel_since = 50 * S;
+    // With a way of its own to the peer, no new session would show that the router is wrong.
+    reset();
+    tunnel_on();
+    SAYS(&root, "route add 5.6.7.8 10.0.0.3", "added");
+    FAILS(&tunnel, "route add default 10.0.0.2", "can't show that it works");
+    FAILS(&tunnel, "route add 128.0.0.0/1 10.0.0.2", "can't show that it works");
+    SAYS(&tunnel, "route add default unreachable", "added");
+    SAYS(&tunnel, "route add 6.0.0.0/8 10.0.0.2", "added");
+    SAYS(&root, "route add default 10.0.0.2", "replaced");
 }
 
 TEST(on_trial) {
