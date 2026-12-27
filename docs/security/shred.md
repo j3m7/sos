@@ -16,7 +16,7 @@ card, it isn't available over SSH, and a copy of the flash made earlier stays re
 |---|---|---|
 | 1 | Who may run it | **Taken** (the user, 2026-12-27): any logged-in root, on the console or over SSH |
 | 2 | What confirms it | **Taken** (the user, 2026-12-27): the console password, over SSH too, before any shred. No serial to type |
-| 3 | The root secret in OTP | *Recommended:* overwritten. New boards then leave its page's Secure lock open in OTP (§5) |
+| 3 | The root secret in OTP | **Taken** (the user, 2026-12-27): overwritten. New boards leave its page's Secure lock open in OTP for that (§5) |
 | 4 | The firmware | *Recommended:* stays, with the trusted boot keys. It holds no data, and the board can be set up again |
 | 5 | The card | *Recommended:* its headers and an erase of the whole card always; overwriting every sector, which takes hours, only with `shred full` |
 | 6 | The board afterwards | *Recommended:* usable: a secured board gets a new root secret, so that it can be set up again (§5) |
@@ -107,7 +107,7 @@ holding a secret. So after a power cut no start reads half-written rows through 
 would fault, again and again.
 
 - **The page must be writable by Secure code.** Today the burn locks it Secure read-only for good
-  (`ROOTBURN_LOCK_BYTE`), and nothing can then overwrite it. Recommended for new boards: that lock stays open in OTP
+  (`ROOTBURN_LOCK_BYTE`), and nothing can then overwrite it. On new boards that lock stays open in OTP
   (byte 0x3c, not 0x3d), still inaccessible to the bootloader and to Non-secure code, and guarded by the
   soft locks of K §3. Once shredded, the page is locked read-only.
 - **What that gives up:** code that gets past the soft locks could destroy the secret. It couldn't read it
