@@ -18,15 +18,24 @@ static void wipe(void *p, size_t len) {
         *v++ = 0;
 }
 
+bool roototp_used_row(unsigned row) {
+    return row <= ROOTOTP_MARKER_ROW ||
+           (row >= ROOTOTP_CHAFF_ROW && row < ROOTOTP_CHAFF_ROW + ROOTOTP_SECRET_ROWS);
+}
+
 roototp_page_t roototp_page(const roototp_reader_t *r, unsigned index) {
-    bool blank = true;
+    bool blank = true, all_set = true;
     for (unsigned row = 0; row < ROOTOTP_PAGE_ROWS; row++) {
         uint32_t raw = r->raw(r->ctx, ROOTOTP_ROW(index, row));
         if (raw == UNREADABLE)          // a raw row has 24 bits
             return ROOTOTP_UNREADABLE;
         if (raw & 0xffffffu)
             blank = false;
+        if (roototp_used_row(row) && (raw & 0xffffffu) != 0xffffffu)
+            all_set = false;
     }
+    if (all_set)
+        return ROOTOTP_SHREDDED;
     if (blank)
         // Never written. If the firmware could never write it either, it is no place for a
         // secret: passed over like a spent page.
@@ -57,6 +66,7 @@ roototp_find_t roototp_find(const roototp_reader_t *r, unsigned *index) {
             *index = i;
             return ROOTOTP_BAD_MARKER;
         case ROOTOTP_SPENT:
+        case ROOTOTP_SHREDDED:
             break;                      // skipped for good; the next page decides
         }
     }

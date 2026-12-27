@@ -387,6 +387,7 @@ set(SOS_SOURCES
     src/core/otpwrite.c
     src/core/imgcheck.c
     src/core/rootburn.c
+    src/core/shredotp.c
     src/core/secureburn.c
     src/core/secure_board.c
     src/core/bootsel.c

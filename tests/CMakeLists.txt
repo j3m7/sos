@@ -1633,6 +1633,13 @@ if (EXISTS ${WOLFSSL_ROOT}/wolfcrypt/src/aes.c)
     target_include_directories(test_rootburn PRIVATE ${SOS_ROOT}/src)
     target_link_libraries(test_rootburn PRIVATE wolfcrypt_host)
     add_test(NAME rootburn COMMAND test_rootburn)
+    # src/core/shredotp.c: destroying a root secret in OTP, with the real rootburn.c.
+    add_executable(test_shredotp test_shredotp.c ${SOS_ROOT}/src/core/shredotp.c
+        ${SOS_ROOT}/src/core/rootburn.c ${SOS_ROOT}/src/core/roototp.c ${SOS_ROOT}/src/core/statecheck.c
+        ${SOS_ROOT}/src/core/bootkey.c ${SOS_ROOT}/src/core/config.c ${SOS_ROOT}/src/core/pins.c)
+    target_include_directories(test_shredotp PRIVATE ${SOS_ROOT}/src)
+    target_link_libraries(test_shredotp PRIVATE wolfcrypt_host)
+    add_test(NAME shredotp COMMAND test_shredotp)
     # src/core/secureburn.c: `secure`, with the real rootburn.c and keyburn.c.
     add_executable(test_secureburn test_secureburn.c ${SOS_ROOT}/src/core/secureburn.c
         ${SOS_ROOT}/src/core/rootburn.c ${SOS_ROOT}/src/core/roototp.c ${SOS_ROOT}/src/core/keyburn.c

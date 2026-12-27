@@ -28,10 +28,13 @@
 //   complete     the marker row reads 0xa55a. Its secret is used if the check matches.
 //   spent        something is written and the marker row is still blank: a write that stopped
 //                before the marker. Skipped for good.
+//   shredded     every bit of the secret, check, marker and chaff rows is set: `shred` overwrote
+//                them (core/shredotp.h). Skipped for good, as a spent page is. Until the last of
+//                them is written the page is damaged: the marker goes first.
 //   damaged      the marker row holds something that isn't the marker
 //   unreadable   a row can't be read (it comes back as all ones)
 //
-// Finding the secret: the first page of the list that isn't spent decides. Complete: that is
+// Finding the secret: the first page of the list that is neither spent nor shredded decides. Complete: that is
 // the secret. Blank: there is none yet. Damaged or unreadable: there is none that can be used,
 // and the search stops there. All three spent: there is none and there can't be one.
 //
@@ -107,6 +110,7 @@ typedef struct {
 
 typedef enum {
     ROOTOTP_BLANK, ROOTOTP_SPENT, ROOTOTP_COMPLETE, ROOTOTP_DAMAGED, ROOTOTP_UNREADABLE,
+    ROOTOTP_SHREDDED,
 } roototp_page_t;
 
 roototp_page_t roototp_page(const roototp_reader_t *r, unsigned index);
@@ -114,12 +118,15 @@ roototp_page_t roototp_page(const roototp_reader_t *r, unsigned index);
 typedef enum {
     ROOTOTP_FOUND,          // *index is the page holding the secret
     ROOTOTP_NONE_YET,       // the next page to use is blank: no secret has been written
-    ROOTOTP_EXHAUSTED,      // every page of the list is spent
+    ROOTOTP_EXHAUSTED,      // every page of the list is spent or shredded
     ROOTOTP_CANT_READ,      // a page that would decide can't be read
     ROOTOTP_BAD_MARKER,     // a page's marker row is neither blank nor the marker
 } roototp_find_t;
 
 roototp_find_t roototp_find(const roototp_reader_t *r, unsigned *index);
+
+// Does this row of a page hold something of a secret (its rows, check, marker or chaff)?
+bool roototp_used_row(unsigned row);
 
 // The check stored with a secret.
 bool roototp_check(const uint8_t secret[ROOTOTP_SECRET_LEN], uint8_t check[ROOTOTP_CHECK_LEN]);
