@@ -2,7 +2,8 @@
 
 Status (2026-12-27): proposed, not built; reviewed once against the code by a second agent, and
 corrected. 2026-12-27, later: the user chose plain forwarding over source NAT for stage 3
-(§13). The defaults in §11 were put to the user with the plan and stand until the review of
+(§13). The same day the access point was tried on a board (§3.1), and five points that didn't fit
+`main` or the driver were corrected. The defaults in §11 were put to the user with the plan and stand until the review of
 this note changes them. Milestone 1 (§2) is the work of the four issues in §12 (#1805-#1808); the later stages in
 §13 are sketches, each to get its own design pass.
 
@@ -52,14 +53,35 @@ is `cyw43_ll_wifi_ap_init()` in `lib/cyw43-driver/src/cyw43_ll.c`.
   as an access point. Infineon says the chip does with its Linux driver and newer firmware.
 - **The 802.11 side runs in the chip's closed firmware:** the four-way handshake, the keys, the
   ciphers. A fault there is fixed only by a newer firmware from Infineon.
-- **How many clients** is the firmware's `maxassoc`, read with `cyw43_wifi_ap_get_max_stas()`. No
-  figure was found for this chip; on its predecessor one fewer fits while the station is also
-  joined. Milestone 1 reads it at start, logs it, and sizes nothing by a guess.
-- **Whether the chip passes frames between two clients** is not known. If it doesn't, two clients
-  can't reach each other, only the board. The first board test (§12, issue 2) settles it before
-  the DHCP and DNS work builds on it.
+- **How many clients** is the firmware's `maxassoc`, read with `cyw43_wifi_ap_get_max_stas()`: 10
+  (§3.1). On the chip's predecessor one fewer fits while the station is also joined. Milestone 1
+  reads it at start and logs it.
+- **The chip passes frames between two clients itself** (§3.1). The board never sees them, so its
+  filter has no say in what one client sends another.
 - **Settings take effect at the next start:** `cyw43_ll_wifi_ap_init()` returns early while the
   network is up.
+
+### 3.1 Tried on a board
+
+2026-12-27: dev-3 (Pico Plus 2 W) as the access point, a small program outside SOS with the same SDK
+and driver, WPA2 with AES on channel 3; dev-1 and dev-2 (Pico 2 W) as clients, on SOS with fixed
+addresses.
+
+| | |
+|---|---|
+| the driver given the passphrase (20 characters) | no client ever got through the key exchange: 0 of 6 joins, one client at a time |
+| the driver given the key as 64 hex digits | 6 of 6, one client at a time |
+| a client with the wrong passphrase, the driver given the key | refused, 2 of 2 |
+| `maxassoc` | 10 |
+| client to client | pings pass both ways, 16 of 16; the access point saw only the broadcast that asks for the address |
+| both clients joining at the same moment, the driver given the key | in 2 of 3 tries one of them wasn't in after 11 s |
+
+- **So SOS works out the key itself** and gives the driver the 64 digits, never the passphrase:
+  `src/net/wifi_psk.h` does it for the station's networks, in slices. Why the chip fails with the
+  passphrase isn't known; `cyw43_ll_wifi_ap_init()` ignores what most of its requests to the chip return.
+- **Clients that join at the same moment** are what a power cut gives. SOS's station tries for 30 s and
+  then again; whether both get in by then wasn't tried. It is a test of issue 2.
+- Not tried: clients other than SOS boards, WPA3, the Pico 2 W as the access point.
 
 What WPA2 leaves open, and why it is acceptable here:
 
@@ -160,10 +182,28 @@ channel, which would drop its clients:
 - no `wifi scan`, and no scan for Tab's completion of network names (`wifi_names_start()`);
 - `wifi connect`, `wifi scan` and the rest say that the access point runs.
 
-**lwIP's DNS servers are cleared** while it runs, and put back from the settings when it stops.
-Otherwise the driver's station bring-up leaves Google's server there (`dns_setserver(0,
-8.8.8.8)`, `cyw43_lwip.c`; `CYW43_DEFAULT_IP_DNS`), and every lookup of a name outside the
+**lwIP has no DNS servers** while it runs. `dns_servers_use()` (`src/net/dns_servers.c`) alone writes
+lwIP's list, and would undo a change made beside it, so that file gets one more state, "the access
+point runs": no servers, whatever the default route, the tunnel's included. When the access point
+stops, the usual ones come back. Without it the driver's station bring-up leaves Google's server there
+(`dns_setserver(0, 8.8.8.8)`, `cyw43_lwip.c`; `CYW43_DEFAULT_IP_DNS`), and every lookup of a name outside the
 network waits for lwIP's timeout before it fails, since lwIP ignores a send that can't go out.
+
+**What waits for the network.** `wifi_up()` means that the station has joined, and much of SOS waits
+for it. With the access point alone it is never true, so SSH would never start, and the trial of an
+installed update would go back after 5 minutes, as it waits for Wi-Fi and SSH (`state()` in
+`src/core/updrun.c`). A second question, "is there a network?", is true for a joined station and for
+an access point that is up:
+
+| Asks "is there a network?" | Stays with `wifi_up()` |
+|---|---|
+| starting SSH (`src/main.c`) | time sync, NTS |
+| an update's trial: `wifi_joined`; `wifi_wanted` also when the access point is on | the tunnel (`src/net/wg.c`) |
+| the LED's `net_ok` | the station's own state in `wifi` and `net` |
+| `ping`, and what scripts ask (`src/script/script_net.c`) | |
+
+A restart takes the access point down first, as it leaves a joined network today
+(`wifi_leave_for_restart()`), so that clients notice at once.
 
 **`wifi ap on` is for the console only**, like the commands that could lock root out. Over SSH on the
 LAN it would end the session, and the board would come back on the access point only. With `on`
@@ -181,17 +221,22 @@ A subset of RFC 2131, written for this; small enough to fuzz completely.
   route through the board.
 - **Pool:** worked out from the prefix: the subnet's addresses without the network, broadcast and
   board addresses, from `.10` where the subnet is big enough, at most as many as the chip takes
-  clients (§3), at most 16.
+  clients (10, §3.1), at most 16.
 - **Only for clients the chip has let in.** `chaddr` must be the Ethernet source of the frame, and
   that address must be among the stations the chip reports (`cyw43_wifi_ap_get_stas()`). One client
   then holds one lease, whatever it writes into the message.
   - The Ethernet header is gone by the time the UDP callback runs, but its bytes are still in front
     of the payload in the driver's pbuf (`cyw43_lwip.c`): `pbuf_add_header()` reaches them.
-  - `cyw43_wifi_ap_get_stas()` asks the chip and waits. The check uses the list kept from the last
-    read (below), and reads it again once when the sender isn't on it: a station that has just
-    joined isn't refused, and the chip isn't asked for every packet.
+  - **The chip is never asked from the callback.** `cyw43_wifi_ap_get_stas()` sends the chip a request
+    and waits. While it waits, or while any other request does, the driver hands arriving packets to
+    lwIP (`cyw43_do_ioctl()`), so the callback may run inside a request. A second one there takes the
+    request's number, the first one's answer is then ignored, and it fails after its 1 s.
+  - So the check uses a list kept from the last read. A message from a sender that isn't on it is kept,
+    one at a time, and the main loop is woken: it reads the list again, at most once a second, and then
+    answers or drops the message. A station that has just joined isn't refused, and the chip isn't asked
+    for every packet. While one message waits another unknown sender's is dropped; clients ask again.
 - **Leases of stations that left are freed.** The driver doesn't report a station leaving (its
-  `DISASSOC_IND` handling is `#if 0`, `cyw43_ctrl.c`), so the server asks for the list every 30
+  `DISASSOC_IND` handling is `#if 0`, `cyw43_ctrl.c`), so the main loop asks for the list every 30
   seconds and frees, after a minute, the lease of a station that isn't on it. Phones that come back
   with a new random address don't fill the pool.
 - **DECLINE** takes an address out of the pool for 5 minutes, at most two at a time.
@@ -204,7 +249,8 @@ A subset of RFC 2131, written for this; small enough to fuzz completely.
   answer ARP. RFC 2131 allows it, and clients take it.
 - **The hostname option (12)** is kept with the lease when it is a valid name (§8). An invalid one
   is ignored, and the client still gets an address.
-- **One message at a time**, in the network context, from a fixed buffer of its own. Each answer is a
+- **One message at a time**, in the network context, from a fixed buffer of its own; the one that waits
+  for the main loop has another, and is answered under lwIP's lock. Each answer is a
   pbuf from lwIP's heap (`MEM_SIZE`), counted in §10.
 
 ## 8. DNS server
@@ -229,6 +275,8 @@ Authoritative for the board's network only. Not a resolver, not a cache.
 | PTR for an address of the subnet | the name, if the lease has one |
 | anything else | REFUSED |
 
+- **The zone is one value in the code,** used by both servers and the lookup hook: forwarding (§13,
+  stage 3) wants a zone of its own for each board, and milestone 1 has `home.arpa` on all.
 - **UDP only.** Every answer fits in 512 bytes; no TCP, no EDNS, no recursion.
 - **A name on this network proves nothing.** Anyone with the passphrase can claim a free one. SSH's
   host key check is what catches the wrong board, so clients must keep it on.
@@ -244,16 +292,17 @@ at once.
 
 **Settings go in the network record** ([settings-store.md](settings-store.md)): it is read before
 Wi-Fi starts. Its longest is 533 bytes of 4,036 (`NETWORK_LONGEST`, `src/net/net_settings.h`), and
-512 must stay free (`SETTAB_ROOM`), so 2,991 can be used. About 130 bytes:
+512 must stay free (`SETTAB_ROOM`), so 2,991 can be used. About 170 bytes:
 
 | Setting | |
 |---|---|
 | on | off by default |
 | network name | up to 32 bytes; default `sos-` and the board's hostname, cut to 32 |
 | passphrase | 20 random characters, made at the first `wifi ap on`; **secret**, sealed with the record |
+| key | 32 bytes, worked out from the name and the passphrase when either changes (§3.1), and kept so that a restart needn't; **secret** |
 | security | `wpa2`; `wpa3` and `wpa3-wpa2` once tested |
 | channel | 1 to 13, as the country allows; default 6 |
-| address and length | the board's address in a private subnet, `/24` to `/28`; default `192.168.4.1/24` |
+| address and length | the board's address in a private subnet, `/24` to `/28`; default `192.168.4.1/24`, on every board: it must be changed before a board forwards (§13, stage 3) |
 
 - **The fields are in the table in every build,** as WireGuard's are (`src/net/net_settings.c`):
   the record has the same form with or without the option, so a board moved between builds doesn't
@@ -288,9 +337,8 @@ tests `SOS_HAVE_AP` with `#if`; `version`, `health` and `sos.features()` show it
 | the DHCP and DNS servers, their two UDP sockets, the DNS hook's table | the settings' fields (§9) |
 | the access point's health checks | |
 
-`MEMP_NUM_UDP_PCB` is set in `config/lwipopts.h` only with WireGuard today (5; lwIP's default 4
-otherwise). It becomes 4, plus 1 with WireGuard, plus 2 with the option; wireguard.md §5.4's count
-says so too. RAM: the leases (16 × about 60 bytes), the message buffer, the two sockets, about 2 KB,
+`MEMP_NUM_UDP_PCB` (`config/lwipopts.h`) is 8 today, 9 with WireGuard. The option adds 2.
+RAM: the leases (at most 16 × about 60 bytes), the two message buffers, the two sockets, about 2.5 KB,
 and one answer's pbuf at a time from lwIP's heap. Measured once built, on the Pico 2 W too.
 
 ## 11. Defaults put to the user
@@ -314,11 +362,11 @@ Added by the review, for the user to confirm with the note: `wifi ap on` from th
 | | Issue | Tests |
 |---|---|---|
 | 1 (#1805) | `ap` as an interface of its own in routing and the filter; listening UDP sockets judged by rules, `dns` and `dhcp` as names; the DHCP exception; sources on `ap` in its subnet; the subnet checks, the tunnel's included | host tests with the real lwIP and three interfaces: nothing from `ap` reaches the station's address or the tunnel's; ports bound to `ap` answer nowhere else; `fw drop dns on ap` closes port 53; `fw drop dhcp on ap` stops a DISCOVER from 0.0.0.0; a source outside the subnet is dropped on `ap`; a netif with a gateway of 0 is no default route |
-| 2 (#1806) | access point mode: settings, `wifi ap`, the option, the driver's hooks, the station kept quiet, lwIP's DNS servers cleared | a board with a laptop joined by a fixed address: WPA2 works, a wrong passphrase fails, `maxassoc` logged, SSH over `ap`, no scan or join while it runs, **and whether two clients reach each other** |
+| 2 (#1806) | access point mode: settings, `wifi ap`, the option, the driver's hooks, the station kept quiet, lwIP without DNS servers, "is there a network?", the key worked out by SOS | two boards joined by fixed addresses: WPA2 works, a wrong passphrase fails, `maxassoc` logged, SSH over `ap`, no scan or join while it runs, **both clients get in after joining at the same moment**; an update's trial is kept with the access point alone |
 | 3 (#1807) | DHCP server | host tests; a fuzzer; Linux, macOS, a phone and an SOS board get addresses; a forged `chaddr` gets none; a board restart keeps them |
 | 4 (#1808) | DNS server, and the DNS hook | host tests; a fuzzer; `ssh NAME` from one SOS board to another; `dig` from a laptop; `ping NAME.home.arpa` from a phone (phones may mark a network without a router as having no internet, and ask elsewhere) |
 
-Issues 3 and 4 wait for the answer to issue 2's last test.
+Whether two clients reach each other, which issues 3 and 4 waited for, is answered: they do (§3.1).
 
 ## 13. Later stages
 
@@ -336,7 +384,8 @@ Each gets its own design pass and issues when it comes; these are the questions 
    works only on a network planned for it:
 
    - each access point has a subnet of its own, unique on the whole network (the LAN's, the
-     tunnel's, the other boards');
+     tunnel's, the other boards'). The default is the same on every board, so turning forwarding on
+     is refused while the address is still the default;
    - the board has a fixed address upstream (a DHCP reservation, or `net ip`);
    - the upstream router has a static route to the access point's subnet through that address;
    - routing goes one way round: the board reaches LAN hosts directly (their subnet is connected),
