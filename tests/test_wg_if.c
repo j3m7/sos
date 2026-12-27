@@ -469,6 +469,17 @@ TEST(wifi_goes_and_comes) {
     CHECK_EQ(send_inside(), ERR_OK);
     drain();
     CHECK_EQ(sent_n, 2);
+    // The board's own network with them.
+    static struct netif own;
+    ip4_addr_t a, m;
+    IP4_ADDR(&a, 10, 99, 0, 1);
+    IP4_ADDR(&m, 255, 255, 0, 0);
+    netif_add(&own, &a, &m, &a, NULL, wifi_init, ip4_input);
+    own.name[0] = 'w';
+    own.name[1] = '1';
+    CHECK_EQ(stats().state, WG_IF_OVERLAP);
+    netif_remove(&own);
+    CHECK(stats().state != WG_IF_OVERLAP);
     // A network with the tunnel's own addresses.
     wifi_address(10, 99, 0, 60);
     CHECK_EQ(stats().state, WG_IF_OVERLAP);

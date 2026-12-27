@@ -26,6 +26,13 @@ static route_table_t home(void) {
         [FW_WG] = {true, A(10, 99, 0, 2), 0, 24}}};
 }
 
+// And the board's own network, 192.168.4.1/24.
+static route_table_t with_own(void) {
+    route_table_t t = home();
+    t.net[FW_AP] = (route_net_t){true, A(192, 168, 4, 1), 0, 24};
+    return t;
+}
+
 static void add(route_table_t *t, const char *text) {
     route_t r;
     const char *err = route_parse(&r, text);
@@ -348,6 +355,28 @@ TEST(put_and_take) {
     CHECK_EQ(t.routes, ROUTE_MAX - 3);
 }
 
+TEST(own_network) {
+    route_table_t t = with_own();
+    FINDS(&t, A(192, 168, 4, 2), ROUTE_OK, ROUTE_CONNECTED, FW_AP, 0);
+    FINDS(&t, INTERNET, ROUTE_OK, ROUTE_LEASE, FW_WIFI, A(192, 168, 1, 1));
+    CHECK_EQ(route_ours(&t, A(192, 168, 4, 1)), FW_AP);
+    CHECK(route_source_ok(&t, FW_AP, A(192, 168, 4, 2)));
+    CHECK(!route_source_ok(&t, FW_AP, INTERNET) && route_source_ok(&t, FW_WIFI, INTERNET));
+    CHECK(!route_source_ok(&t, FW_AP, A(192, 168, 1, 9)) && !route_source_ok(&t, FW_AP, A(10, 99, 0, 1)));
+    CHECK(!route_source_ok(&t, FW_WIFI, A(192, 168, 4, 2)) && !route_source_ok(&t, FW_WG, A(192, 168, 4, 2)));
+    t.net[FW_WIFI].up = false;              // without another network it is no way out
+    FINDS(&t, INTERNET, ROUTE_NONE, ROUTE_CONNECTED, FW_INTERFACES, 0);
+    FINDS(&t, A(169, 254, 5, 5), ROUTE_NONE, ROUTE_CONNECTED, FW_INTERFACES, 0);
+    CHECK(!route_source_ok(&t, FW_AP, INTERNET));
+    t.net[FW_AP].up = false;
+    CHECK(!route_source_ok(&t, FW_AP, A(192, 168, 4, 2)));
+    route_t r;
+    CHECK(route_parse(&r, "10.0.0.0/8 ap") != NULL);
+    uint8_t saved[ROUTE_LEN];
+    route_save(&(route_t){A(10, 0, 0, 0), 0, 8, FW_AP}, saved);
+    CHECK(!route_load(&t, saved, sizeof(saved)) && t.unread);
+}
+
 TEST(as_text) {
     static const char *const good[][2] = {
         {"default wg", "default wg"}, {"0.0.0.0/0 wifi", "default wifi"},
@@ -464,4 +493,4 @@ TEST(state_of_a_static_one) {
 TEST_MAIN(RUN(keeps_the_way); RUN(state_of_a_static_one); RUN(as_today); RUN(special_addresses); RUN(the_longest_wins); RUN(lost_not_leaked);
           RUN(by_the_interfaces_own_gateway); RUN(a_subnet_cant_take_the_internet);
           RUN(unread_has_no_default); RUN(gateway_of_an_interface); RUN(where_a_packet_may_come_in);
-          RUN(our_addresses); RUN(put_and_take); RUN(as_text); RUN(as_saved);)
+          RUN(our_addresses); RUN(put_and_take); RUN(own_network); RUN(as_text); RUN(as_saved);)

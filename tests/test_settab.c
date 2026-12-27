@@ -265,6 +265,7 @@ TEST(everything_at_its_longest) {
     }
     n->policies = FW_INTERFACES;
     n->policy[1][0] = FW_WG;
+    n->policy[2][0] = FW_AP;
     n->routes = NET_ROUTES;
     for (unsigned i = 0; i < NET_ROUTES; i++)
         memcpy(n->route[i],
@@ -282,7 +283,7 @@ TEST(everything_at_its_longest) {
     n->wg_dns_count = NET_DNS;
     memcpy(n->wg_dns, "\1\1\1\1\x08\x08\x08\x08", 8);
     CHECK(comes_back(&settings_network_table, true));
-    CHECK_EQ(len, NETWORK_LONGEST - 2 * (NET_POLICIES - FW_INTERFACES));   // two interfaces so far
+    CHECK_EQ(len, NETWORK_LONGEST - 2 * (NET_POLICIES - FW_INTERFACES));   // three interfaces so far
 }
 
 TEST(what_is_newer_and_what_is_damage) {
@@ -340,7 +341,8 @@ TEST(what_is_newer_and_what_is_damage) {
     }
     CHECK_EQ(one(net, 2, "\0\1\1\0", 4, true), SETTAB_OK);
     CHECK_EQ(one(net, 2, "\0\1\0\0", 4, true), SETTAB_DAMAGED);
-    CHECK_EQ(one(net, 2, "\2\1", 2, true), SETTAB_NEWER);
+    CHECK_EQ(one(net, 2, "\2\1", 2, true), SETTAB_OK);
+    CHECK_EQ(one(net, 2, "\3\1", 2, true), SETTAB_NEWER);
     CHECK_EQ(one(net, 2, "\0\1\1\0\0\0\0\0\0\0", 10, true), SETTAB_NEWER);  // five of four
     CHECK_EQ(one(net, 3, "\0\0\0\0\0\1\0\0\0\0", 10, true), SETTAB_OK);     // all into the tunnel
     CHECK_EQ(one(net, 3, "\0\0\0\0\0\1\1\0\0\0", 10, true), SETTAB_NEWER);

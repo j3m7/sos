@@ -179,6 +179,8 @@ uint32_t route_gateway(const route_table_t *t, unsigned interface, uint32_t to) 
 bool route_source_ok(const route_table_t *t, unsigned interface, uint32_t from) {
     if (is_pinned(t, from))
         return interface == FW_WG;
+    if (interface == FW_AP && !in_subnet(&t->net[FW_AP], from))
+        return false;                       // no routers are behind its clients
     int s = longest_static(t, from, FW_ANY_INTERFACE), c = longest_connected(t, from, s);
     int fixed = s >= 0 && !wide(t->fixed[s].prefix) ? t->fixed[s].prefix : -1;
     int subnet = c >= 0 && !wide(t->net[c].prefix) ? t->net[c].prefix : -1;
@@ -265,6 +267,8 @@ const char *route_parse(route_t *r, const char *text) {
     prefix_word(&text, w);
     int i = fw_interface_number(w);
     uint8_t whole;
+    if (i == FW_AP)
+        return "no route leads into the board's own network (ap) but that of its subnet";
     if (i >= 0) {
         r->target = (uint8_t)i;
     } else if (!strcmp(w, "unreachable")) {
@@ -311,7 +315,7 @@ void route_save(const route_t *r, uint8_t out[ROUTE_LEN]) {
 static bool load(route_t *r, const uint8_t *in) {
     *r = (route_t){.to = get32(in), .prefix = in[4], .target = in[5], .gateway = get32(in + 6)};
     return r->prefix <= 32 && !(r->to & ~prefix_mask(r->prefix)) &&
-           (r->target < FW_INTERFACES || r->target == ROUTE_UNREACHABLE) &&
+           (r->target == FW_WIFI || r->target == FW_WG || r->target == ROUTE_UNREACHABLE) &&
            (!r->gateway || r->target == FW_WIFI);
 }
 

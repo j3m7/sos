@@ -17,6 +17,7 @@
 
 struct netif;
 struct pbuf;
+struct udp_pcb;
 
 // The rules and policies from now on: copied. Until the first call every interface is open.
 void fw_in_use(const fw_set_t *s);
@@ -24,6 +25,11 @@ void fw_in_use(const fw_set_t *s);
 // Who knows the requests of our `ping`: is `id` the identifier of one that runs, and `to` (0: any)
 // the address it asks?
 void fw_in_pings(bool (*ours)(uint16_t id, uint32_t to));
+
+// This socket is a server's: what comes for it is judged by the rules, as what comes to a TCP
+// listener. Without it an unconnected UDP socket counts as waiting for an answer, which always gets
+// in. Until udp_remove(). Bind it to its interface too.
+void fw_in_serves(struct udp_pcb *u);
 
 // True if lwIP may have the packet. False: it is dealt with, and freed.
 bool fw_in(struct pbuf *p, struct netif *inp);

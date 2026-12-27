@@ -120,6 +120,10 @@ static bool fits(const fw_set_t *s, const fw_rule_t *r, const fw_packet_t *p) {
         return p->protocol == FW_UDP && p->to_port == r->number;
     case FW_PROTOCOL:
         return p->protocol == r->number;
+    case FW_DNS:
+        return p->protocol == FW_UDP && p->to_port == FW_DNS_PORT;
+    case FW_DHCP:
+        return p->protocol == FW_UDP && p->to_port == FW_DHCP_PORT;
     case FW_WHATS:
         break;
     }
@@ -196,7 +200,8 @@ fw_action_t fw_decide(const fw_set_t *s, fw_limit_t *l, const fw_packet_t *p, fw
 
 // --- as text ------------------------------------------------------------------------------------
 
-static const char *const interfaces[FW_INTERFACES] = {[FW_WIFI] = "wifi", [FW_WG] = "wg"};
+static const char *const interfaces[FW_INTERFACES] = {[FW_WIFI] = "wifi", [FW_WG] = "wg",
+                                                       [FW_AP] = "ap"};
 static const char *const verdicts[] = {[FW_DROP] = "drop", [FW_REJECT] = "reject",
                                        [FW_ALLOW] = "allow"};
 static const struct {
@@ -236,12 +241,13 @@ static const char *parse_what(fw_rule_t *r, const char **text, char w[PREFIX_WOR
         {"http", FW_HTTP, FW_ANY, 0},         {"ping", FW_ICMP_TYPE, FW_ANY, FW_ECHO},
         {"icmp", FW_ICMP_ANY, FW_ICMP_TYPE, 0}, {"tcp", FW_TCP_ANY, FW_TCP_PORT, 0},
         {"udp", FW_UDP_ANY, FW_UDP_PORT, 0},  {"proto", FW_WHATS, FW_PROTOCOL, 0},
+        {"dns", FW_DNS, FW_ANY, 0},           {"dhcp", FW_DHCP, FW_ANY, 0},
     };
     unsigned k = 0;
     while (k < sizeof(kinds) / sizeof(kinds[0]) && strcmp(w, kinds[k].name))
         k++;
     if (k == sizeof(kinds) / sizeof(kinds[0]))
-        return "say what it is about: ssh, http, ping, icmp, tcp, udp, proto or any";
+        return "say what it is about: ssh, http, dns, dhcp, ping, icmp, tcp, udp, proto or any";
     r->what = kinds[k].what;
     r->number = kinds[k].number;
     prefix_word(text, w);
@@ -290,7 +296,7 @@ const char *fw_rule_parse(fw_rule_t *r, const char *text) {
         prefix_word(&text, w);
         int i = fw_interface_number(w);
         if (i < 0 && strcmp(w, "any"))
-            return "after 'on' comes wifi, wg or any";
+            return "after 'on' comes wifi, wg, ap or any";
         r->interface = i < 0 ? FW_ANY_INTERFACE : (uint8_t)i;
         prefix_word(&text, w);
     }
@@ -302,7 +308,7 @@ static void what_text(const fw_rule_t *r, char *out, size_t cap) {
         [FW_ANY] = "any",      [FW_SSH] = "ssh",      [FW_HTTP] = "http",
         [FW_ICMP_ANY] = "icmp", [FW_ICMP_TYPE] = "icmp", [FW_TCP_ANY] = "tcp",
         [FW_TCP_PORT] = "tcp", [FW_UDP_ANY] = "udp",  [FW_UDP_PORT] = "udp",
-        [FW_PROTOCOL] = "proto",
+        [FW_PROTOCOL] = "proto", [FW_DNS] = "dns",   [FW_DHCP] = "dhcp",
     };
     const char *name = r->what < FW_WHATS ? names[r->what] : "?";
     if (r->what == FW_ICMP_TYPE) {

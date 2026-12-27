@@ -9,6 +9,7 @@
 static fw_set_t live, before;               // before: while a trial runs, what it goes back to
 
 fw_set_t fw_live_defaults(void) {
+    // The board's own network stays closed: anyone near it may try to join.
     return (fw_set_t){.open = {[FW_WIFI] = true, [FW_WG] = true},
                       .ssh_port = FW_SSH_PORT, .http_port = FW_HTTP_PORT};
 }

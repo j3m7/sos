@@ -110,6 +110,10 @@ static bool packet_of(const fw_rule_t *r, const fw_set_t *s, fw_packet_t *p) {
         p->protocol = FW_TCP;
         p->tcp_flags = FW_TCP_SYN;
         return true;
+    case FW_DNS:
+    case FW_DHCP:
+        p->to_port = r->what == FW_DNS ? FW_DNS_PORT : FW_DHCP_PORT;
+        // fall through
     case FW_UDP_PORT:
         p->protocol = FW_UDP;
         return true;
@@ -267,7 +271,7 @@ static void policy(shell_t *sh, const char *interface, const char *word) {
     int i = fw_interface_number(interface);
     bool open = !strcmp(word, "open");
     if (i < 0 || (!open && strcmp(word, "closed"))) {
-        failed(sh, "usage: fw policy wifi|wg open|closed");
+        failed(sh, "usage: fw policy wifi|wg|ap open|closed");
         return;
     }
     char what[32];
@@ -294,13 +298,13 @@ static void keep(shell_t *sh) {
 static void reset(shell_t *sh) {
     bool damaged = settings_record(SETREC_NETWORK, NULL) == SETREC_DAMAGED;
     fw_set_t s = fw_live_defaults();
-    const char *what = "back to the defaults: no rules, all open";
+    const char *what = "back to the defaults: no rules, wifi and wg are open, ap is closed";
     // Strangers may be behind the tunnel: what root chose for it stays (firewall.md §3.3).
     if (!damaged && !settings_unread(SETREC_NETWORK) && settings_network()->wg_allowed_count) {
         s.open[FW_WG] = fw_live()->open[FW_WG];
         s.chosen[FW_WG] = true;
-        what = s.open[FW_WG] ? "no rules, all open"
-                             : "no rules, wifi is open; wg stays closed, as it leads to other networks";
+        what = s.open[FW_WG] ? "no rules, wifi and wg are open, ap is closed"
+                             : "no rules, wifi is open, ap is closed; wg stays closed, as it leads to other networks";
     }
     if (!change(sh, &s, what, damaged ? replace : save) || !damaged)
         return;
@@ -362,14 +366,15 @@ static void fw_command(shell_t *sh, int argc, char **argv) {
     } else if (argc == 2 && !strcmp(sub, "reset")) {
         reset(sh);
     } else {
-        failed(sh, "usage: fw del <n> | policy wifi|wg open|closed | keep | close | reset  (man fw)");
+        failed(sh, "usage: fw del <n> | policy wifi|wg|ap open|closed | keep | close | reset  (man fw)");
     }
 }
 
 static const shell_word_t states[] = {{"open", NULL, 0}, {"closed", NULL, 0}, {NULL, NULL, 0}};
-static const shell_word_t interfaces[] = {{"wifi", states, 0}, {"wg", states, 0}, {NULL, NULL, 0}};
+static const shell_word_t interfaces[] = {{"wifi", states, 0}, {"wg", states, 0}, {"ap", states, 0},
+                                           {NULL, NULL, 0}};
 static const shell_word_t whats[] = {
-    {"ssh", NULL, 0}, {"http", NULL, 0}, {"ping", NULL, 0}, {"icmp", NULL, 0}, {"tcp", NULL, 0},
+    {"ssh", NULL, 0}, {"http", NULL, 0}, {"dns", NULL, 0}, {"dhcp", NULL, 0}, {"ping", NULL, 0}, {"icmp", NULL, 0}, {"tcp", NULL, 0},
     {"udp", NULL, 0}, {"proto", NULL, 0}, {"any", NULL, 0}, {NULL, NULL, 0},
 };
 static const shell_word_t fw_words[] = {

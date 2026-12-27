@@ -432,6 +432,8 @@ TEST(text) {
         CHECK(fw_rule_parse(&r, bad[i]));
     }
     CHECK_EQ(fw_interface_number("wg"), FW_WG);
+    CHECK_EQ(fw_interface_number("ap"), FW_AP);
+    CHECK(FW_AP == 2 && FW_DNS == 10 && FW_DHCP == 11);     // saved: they never change
     CHECK_EQ(fw_interface_number("any"), -1);
     CHECK(!fw_interface_name(FW_INTERFACES));
 }
@@ -458,7 +460,8 @@ TEST(saved_rules) {
         memcpy(many, one, FW_RULE_LEN);
     }
     static const uint8_t wrong[][2] = {{0, 3}, {1, FW_WHATS}, {1, FW_SSH}, {7, 1}, {8, 33}, {8, 4},
-                                       {9, FW_INTERFACES}, {10, 1}, {11, 1}, {1, FW_PROTOCOL}};
+                                       {9, FW_INTERFACES}, {10, 1}, {11, 1}, {1, FW_PROTOCOL}, {1, FW_DNS},
+                                       {1, FW_DHCP}};
     for (size_t i = 0; i < sizeof(wrong) / sizeof(wrong[0]); i++) {
         CHECK(fw_rules_load(&s, many, 2 * FW_RULE_LEN));
         many[FW_RULE_LEN + wrong[i][0]] = wrong[i][1];  // in the second: none is taken

@@ -16,6 +16,8 @@ void route_out_use(const route_table_t *t) {
 }
 
 unsigned route_out_number(const struct netif *n) {
+    if (n->name[0] == 'w' && n->name[1] == '1')     // the driver's name for its access point
+        return FW_AP;
     if (n->flags & NETIF_FLAG_ETHARP)
         return FW_WIFI;
     return n->name[0] == 'w' && n->name[1] == 'g' ? FW_WG : FW_INTERFACES;
@@ -49,7 +51,9 @@ static route_table_t table(bool any_link) {
         if (i < FW_INTERFACES)
             t.net[i] = (route_net_t){.up = any_link || (netif_is_up(n) && netif_is_link_up(n)),
                                      .address = lwip_ntohl(netif_ip4_addr(n)->addr),
-                                     .gateway = lwip_ntohl(netif_ip4_gw(n)->addr),
+                                     // The driver names the board itself as the gateway of its own
+                                     // network: nothing is behind that.
+                                     .gateway = i == FW_AP ? 0 : lwip_ntohl(netif_ip4_gw(n)->addr),
                                      .prefix = bits(lwip_ntohl(netif_ip4_netmask(n)->addr))};
     }
     return t;
