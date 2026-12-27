@@ -4,9 +4,8 @@
 // Writing a board's root secret into one-time-programmable (OTP) memory: the steps, in the
 // order that keeps every interruption safe. EVERY WRITE HERE IS PERMANENT.
 //
-// This is not part of everyday firmware. It is compiled only into the burn image
-// (-DSOS_BURN_IMAGE=ON), which is flashed for this one job and replaced afterwards
-// (docs/security/design.md, "Writing it"). It writes the format core/roototp.h reads.
+// It is `secure`'s first step (core/secureburn.h, docs/security/design.md, "Writing it"), and writes the
+// format core/roototp.h reads.
 //
 // What rootburn_run() does, on the first blank page of the root secret's list:
 //
@@ -22,8 +21,7 @@
 //   4. Writes the check over the secret.
 //   5. Reads the secret and the check back the careful way and verifies them.
 //   6. Writes the marker. Only now does the page hold a root secret.
-//   7. Locks the page: no access from the bootloader or Non-secure code, read-only for the
-//      firmware.
+//   7. Locks the page: no access from the bootloader or Non-secure code.
 //
 // If anything fails after something was written, the page is spent. The run stops, locks the
 // page, and reports where it stopped; running again uses the next page.
@@ -54,8 +52,14 @@
 #include "core/roototp.h"
 
 // The lock byte written (three times over) into a page's lock word, PAGEn_LOCK1:
-// Secure read-only (1), Non-secure inaccessible (3 << 2), bootloader inaccessible (3 << 4).
-#define ROOTBURN_LOCK_BYTE 0x3du
+// Secure open (0), Non-secure inaccessible (3 << 2), bootloader inaccessible (3 << 4). Secure stays open
+// so that `shred` can overwrite the secret (docs/security/shred.md §5); in every normal boot the page
+// is locked against the firmware by a register (core/otplock.h). dev-1's has 0x3d.
+#ifdef SOS_BURN_IMAGE
+#define ROOTBURN_LOCK_BYTE 0x3du         // the burn image's, as it always was: read-only for the firmware too
+#else
+#define ROOTBURN_LOCK_BYTE 0x3cu
+#endif
 #define ROOTBURN_LOCK_WORD (ROOTBURN_LOCK_BYTE | ROOTBURN_LOCK_BYTE << 8 | ROOTBURN_LOCK_BYTE << 16)
 
 typedef struct {

@@ -35,6 +35,7 @@
 #include "core/failflash.h"
 #include "core/heaptag.h"
 #include "core/logfile.h"
+#include "core/otplock.h"
 #include "core/otpread.h"
 #include "core/rootflash.h"
 #include "core/rootsource.h"
@@ -153,6 +154,8 @@ static void otp_gather(statecheck_otp_t *o) {
         o->key_ecc[i] = otpread_ecc(STATECHECK_BOOTKEY_ROW + i);
     }
     o->image_signed = image_key_hash(o->image_hash);
+    o->writable = !otplock_ok(&o->writable_page);
+    o->skippable = !otplock_bootdis_ok();
 #ifdef NDEBUG
     o->release = true;                  // the release and size presets (Release, MinSizeRel)
 #endif

@@ -112,6 +112,7 @@ static const char *const known[KEYPROV_PURPOSES] = {
     [KEYPROV_MAIL_SEAL_BASE]   = "65a135e18ad626c3fa0e509d2a837ef1b349806a76a5881aed615dfe890fb7b0",
     [KEYPROV_FEATURES_SEAL_BASE] =
         "9319f9f00bb472399136a814a2495e13b1f410878dd8a97e4e6ed0d3f0d84530",
+    [KEYPROV_SHRED]            = "c44fb1d45e41e09537926afee691eeda0c3efadb4fa16ab4ef0f489c58ae0942",
 };
 
 TEST(derive_known_answers) {

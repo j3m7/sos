@@ -41,6 +41,8 @@ enum {
                                 // account passwords (mail/mailkey.h)
     KEYPROV_FEATURES_SEAL_BASE, // "SOS v1 feature settings": with the owner secret, seals the
                                 // system and the network record (core/settings.c)
+    KEYPROV_SHRED,              // "SOS v1 shred record": a `shred` that goes on after a restart
+                                // (core/shredrec.h)
     KEYPROV_PURPOSES
 };
 

@@ -14,6 +14,7 @@
 //   -7  settings, the second copies: network,
 //   -8  system,
 //   -9  identity
+//  -10  a `shred` under way, or its report (core/shred_board.c)
 //
 // Older firmware knows only the sectors it had; a new store goes below the lowest, so older
 // firmware never reads or writes it. Board code only: it needs the SDK's flash sizes.
@@ -33,8 +34,9 @@
 #define FLASHLAYOUT_ROOT_OFFSET     FLASHLAYOUT_SECTOR_FROM_END(4)
 #define FLASHLAYOUT_FAIL_OFFSET     FLASHLAYOUT_SECTOR_FROM_END(5)
 #define FLASHLAYOUT_HISTORY_OFFSET  FLASHLAYOUT_SECTOR_FROM_END(6)
+#define FLASHLAYOUT_SHRED_OFFSET    FLASHLAYOUT_SECTOR_FROM_END(10)
 // The lowest store: an image ends below it (cmake/image-fits.cmake reads the number here).
-#define FLASHLAYOUT_LOWEST_OFFSET   FLASHLAYOUT_SECTOR_FROM_END(9)
+#define FLASHLAYOUT_LOWEST_OFFSET   FLASHLAYOUT_SHRED_OFFSET
 
 // Where a store is read: `offset` from the start of flash, through the uncached window the QMI
 // doesn't translate. An image started from an update slot (docs/design/ota.md) finds only its slot

@@ -705,6 +705,7 @@ everyday firmware, decision 12):
 | 0x04b-0x04d | BOOT_FLAGS1, three copies (KEY_VALID, KEY_INVALID) | raw |
 | 0x080-0x0bf | BOOTKEY0_0 to BOOTKEY3_15, the four boot key slots | raw and error-corrected |
 | (register) | OTP CRITICAL, what the chip latched at reset | register |
+| (registers) | SW_LOCK0 to 63, and BOOTDIS in OTP and POWMAN: is OTP locked against this firmware (`core/otplock.h`) | register |
 
 The root secret's rows (pages 4 to 6, rows 0x100-0x1bf) and their lock words are never read by
 this check; every row number above is below 0x0c0. The console-only marker (0x0c0-0x0c2) isn't
@@ -742,6 +743,8 @@ the slots (`bootkey_compare()`).
 | WARN | CRIT1 copies disagree with each other, or their vote with the latched register (`version`'s WARNING) | `CRIT1 rows 0x.. vs latched 0x..: written since reset or damaged` |
 | WARN | BOOT_FLAGS1 copies disagree | `BOOT_FLAGS1 copies disagree on bits 0x..` |
 | FAIL | secure boot on and the image's key is in no usable slot (revoked, or the slots read differently than at boot) | `image key in no valid slot: it won't start after a reset (running on)` |
+| FAIL | a page's soft lock isn't set, on an open board too | `page 62 not locked: this firmware could program it` |
+| WARN | BOOTDIS isn't set, on an open board too | `BOOTDIS not set: a restart could skip the page locks` |
 | SKIP | secure boot off, every slot blank, no KEY_VALID bit | `open board: secure boot off, no boot keys` |
 
 With secure boot off and keys present (a board being prepared), the rows are still checked and
@@ -900,8 +903,8 @@ build, where a dev key in a valid slot is named in the PASS.
 - `failcount` judges, in order: the firmware overlapping the sector (FAIL), counts in RAM that
   flash didn't take, no marker, inconsistent tracks, a count above 0 (WARN), then PASS. The
   capacity in its text is `FAILCOUNT_CAPACITY` (7 pages of 256 bytes, one bit each: 14336).
-- `otp` judges unreadable rows first, then the SKIP of an open board, then the image's key
-  (the one FAIL, before every WARN, so a damaged row or split copies can't hide that the board
+- `otp` judges the soft locks first (FAIL), then BOOTDIS (WARN), unreadable rows, the SKIP of an open
+  board, then the image's key (the other FAIL, before every WARN about the rows' contents, so a damaged row or split copies can't hide that the board
   won't start after a reset; it uses the corrected hashes), then each boot key row
   (`ECC mismatch` before `corrected`), CRIT1 against the latched register, CRIT1's copies,
   BOOT_FLAGS1's copies, and dev keys. Copies are compared only on the bits SOS

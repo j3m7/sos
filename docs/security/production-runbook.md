@@ -1,5 +1,9 @@
 # Securing a production board: runbook (DRAFT, do not run)
 
+> **To change with `secure`** ([keys-on-the-board.md](keys-on-the-board.md) §5; `man secure`): the board will do steps 3 and
+> 4 itself. That is written but no board has run it, so it is only in builds with `-DSOS_PERMANENT_COMMANDS=ON`. Until
+> it has, this runbook holds, with the burn image.
+
 > **This is a draft. Do not run any of it.** There is no production board yet. Before this page
 > can be used:
 >
@@ -11,6 +15,9 @@
 > - this page is rewritten in the form of the [dev-1 runbook](../otp/dev-1/RUNBOOK.md):
 >   a command, what you should see, and when to stop, for every step;
 > - you have reviewed and approved it.
+>
+> The design of `secure` ([keys-on-the-board.md](keys-on-the-board.md)) also corrects two steps below: 4.4 stops `update install`
+> on a Plus 2 W, and page 0 can't be locked in 4.8.
 
 Why each step exists is in [design.md](design.md) and [decisions.md](decisions.md). The step
 numbers (3.1 to 4.8) are referred to from the source code and decisions.md; keep them.

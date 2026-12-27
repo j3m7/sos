@@ -13,7 +13,7 @@
 // next reset (the chip's soft lock, a register; nothing is written to OTP), so that a bug
 // later on can't read it.
 //
-// This firmware never writes OTP.
+// Writing it is `secure`'s (core/secure_board.c).
 
 #ifndef SOS_ROOTSOURCE_H
 #define SOS_ROOTSOURCE_H
@@ -26,6 +26,10 @@
 void rootsource_init(void);
 
 rootsrc_t rootsource(void);
+
+// For key mode, before keyprov_lock(), when the operation is to write the secret's pages: that one
+// then ends the derivations but leaves the page readable.
+void rootsource_leave_open(void);
 
 // Is there a root secret the board can use?
 bool rootsource_ok(void);

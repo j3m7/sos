@@ -83,6 +83,9 @@ what the burn command writes.
 
 ### Writing it: the burn image (#87)
 
+`secure` is to take this over ([keys-on-the-board.md](keys-on-the-board.md) §5): it is in builds with
+`-DSOS_PERMANENT_COMMANDS=ON` only, until a board has run it.
+
 A console command, `rootsecret burn` (with `plan` and `rehearse`), takes 32 bytes from the
 TRNG and writes them to the first blank page of the list. The secret never leaves the board and
 is never shown. The order is the one in `src/core/rootburn.h`:
@@ -382,6 +385,11 @@ model:
   once it has been open for 5 minutes, whatever is typed.
 
 ## Other protections in the firmware
+- **OTP is read-only for the firmware itself.** At the start of every boot SOS sets the chip's soft lock
+  on all 64 OTP pages, so a bug can't program one. A restart opens those locks, so `BOOTDIS` is set with
+  them: the boot ROM then ignores boot vectors and starts the firmware as usual, which sets them again
+  (`core/otplock.h`). The `otp` health check fails if a page is open and warns if `BOOTDIS` isn't
+  set. The burn image leaves OTP open.
 
 - **Wrong-password count across reboots (#82).** The delay after wrong console passwords is
   kept in flash, so it doesn't start again at every boot. The count is stored *before* the

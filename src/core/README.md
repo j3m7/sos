@@ -303,7 +303,7 @@ firmware reads it there; a separate image, used once per board, writes it.
 - **Locks:** a spent page holds 32 bytes and no marker. If the USB bootloader could write it,
   someone with a cable could add the check and the marker and make it the board's root
   secret, one they know. So every list page up to the secret's must be locked against the
-  bootloader's writes (the burn image does it). The firmware reads those lock words at boot:
+  bootloader's writes (`secure` does it). The firmware reads those lock words at boot:
   an open board warns, a console-only board refuses the secret.
 - **Reading it:** what a page holds is decided with reads that can't fault. The secret itself
   is read through the chip's guarded alias, which faults instead of returning a wrong value,
@@ -321,34 +321,21 @@ firmware reads it there; a separate image, used once per board, writes it.
 - `roototp.c` has no hardware in it and is unit tested on the host. No board has a secret in
   OTP yet: on the board only the paths with blank pages have run.
 
-## The burn image (`rootburn.c`, `rootburn_board.c`)
+## `secure` (`secureburn.c`, `rootburn.c`, `secure_board.c`, `otpwrite.c`, `imgcheck.c`)
 
-Writing a board's root secret into OTP is permanent and is not something everyday firmware can
-do: the code is compiled only with `-DSOS_BURN_IMAGE=ON`, into an image flashed for that one
-job (`docs/security/design.md`, "Writing it"). `rootburn_board.c` refuses to compile otherwise.
+Makes an open board a secured one, in key mode (`docs/security/keys-on-the-board.md` §5). Permanent.
 
-- **`rootsecret burn`** (console only): asks for the board's serial, then a typed word, then
-  waits for the BOOTSEL button to be held. `rootsecret burn plan` says which page it would
-  use and writes nothing. `rootsecret burn rehearse` stops on purpose before the secret is
-  complete, spending one page, to try the interrupted case.
-- **The order** (`rootburn_run`): lock earlier spent pages; take 32 random bytes; write them a
-  row at a time with read-back; write the chaff; write the check; read everything back and
-  verify; write the marker last; lock the page. A failure after something was written leaves
-  a spent page with no marker, locked, and the next run uses the next page.
-- **A page that still reads blank is never locked.** If the first write fails and nothing
-  landed, the page stays blank and unlocked and is the next run's page. A locked blank page
-  could be neither written nor passed over, and would block all three pages for good.
-  (`roototp.c` passes over a blank page the firmware can't write, should one ever exist.)
-- **Stopping:** a run that ends in an error (other than nobody holding the button) makes the
-  image refuse further runs until a restart, and says to find the cause first. A run on a
-  board that already has its secret only locks pages an earlier run couldn't.
-- **Nothing resets the board mid-burn:** the watchdog is fed before every write and the
-  software glitch detector is off for the duration.
-- **The only place OTP is programmed** is `program()` in `rootburn_board.c`, and it refuses
-  any row outside the root secret's three pages and their lock words.
-- `rootburn.c` has no hardware in it and is tested on the host against a model of OTP whose
-  bits can only be set: every single write failing, every write silently not taking, and
-  power lost after every write. **It has never been run on a chip.**
+- **`secureburn.c`** has the steps and their order. Each reads what is there first: done, it is passed over; begun, it
+  is completed. Secure boot is last, after the image, its key's slot and the absence of other keys are checked again.
+- **`rootburn.c`** writes the root secret (`rootburn_run`): lock earlier spent pages; take 32 random bytes; write them
+  with read-back; write the chaff, then the check; read everything back and verify; write the marker last; lock the
+  page. A failure after something was written leaves a spent, locked page. A page that still reads blank is never
+  locked: a locked blank page would block all three for good.
+- **`otpwrite.c` is the only place OTP is programmed.** Every write passes the fence of the operation under way
+  (`secure_allowed()`, `keyburn_allowed()`), the watchdog is fed before each, and the software glitch detector is off.
+- **`imgcheck.c`** computes the running image's hash over flash and checks its signature.
+- The first two and the last have no hardware in them and are tested on the host against a model of OTP whose bits can
+  only be set, with power cut in every write. **None of it has written to a chip.**
 
 ## Wrong-password count (`failcount.c`, `failflash.c`)
 
@@ -402,12 +389,23 @@ debug off) and the hashes of the keys its firmware must be signed with.
 
 - **`otpread.c` only reads,** through the chip's memory-mapped read aliases, to which a write
   is a bus fault. It never calls the boot ROM's `otp_access`, the function that can program
-  OTP: everyday firmware carries no code that writes it. Flag rows are stored several times
+  OTP. `otpwrite.c` is the one place that does, in key mode. Flag rows are stored several times
   and read by vote (three of eight for `CRIT1`, two of three for the boot flags).
 - **Unreadable is not a state:** a row the code may not read comes back as all ones, which
   would look like every flag set. It is reported as unreadable. The secure boot and debug
   flags are taken from the chip's `CRITICAL` register (what it latched at reset and acts on),
   with the `CRIT1` rows as a cross-check.
+- **`keymode.c` is a boot with nothing but the console:** it asks for the console's password, a confirmation and
+  the BOOTSEL button (`bootsel.c`), and restarts. It runs instead of the main loop when the boot before left a
+  request in POWMAN scratch 7 (`keymode_board.c`). `bootkey add` and `bootkey revoke` use it, and
+  `crash keymode` in test builds, which writes nothing. It answers
+  on USB only, not on the UART console. How it ended is in the next start's log.
+- **`otplock.c` locks every page against writing** at the start of each boot, before USB, flash records
+  or the network are read, with the chip's soft locks (registers, not OTP). They last until the next restart,
+  which resets OTP. `BOOTDIS`, set with them, makes the boot ROM start the firmware as usual after that
+  and ignore boot vectors, so the locks are always set again first. `update install` still works with it
+  (dev-3, an A4, 2026-12-27; no A2 was tried). `-DSOS_OTP_BOOTDIS=OFF` leaves `BOOTDIS` out, for tests. The `otp` health check
+  fails if a page isn't locked, and warns if `BOOTDIS` isn't set.
 - **`bootkey.c`** (no hardware, unit tested) finds the public key in the running image's
   signature block (the block format of datasheet section 5.9; the last image definition in
   the block loop is the one the boot ROM uses) and compares its SHA-256 with the boot key
@@ -663,7 +661,7 @@ host's wolfCrypt by `tests/test_selftest.c`).
 - **Gates:** `health_gate(HEALTH_GATE_KEYS | HEALTH_GATE_CRYPTO)` names the first FAILed check
   that holds the gate, or NULL. The callers that make keys or seal ask it first, refuse, and log
   the refusal with the check's name: the root secret (`rootflash.c`'s random source, so
-  `rootsecret.c` stays pure), the burn image's secret (`rootburn_board.c`'s random source), the
+  `rootsecret.c` stays pure), `secure`'s root secret (`secure_board.c`'s random source), the
   owner secret and the sealing of the configuration (`settings.c`; the reason
   `settings_change()` returns names the check), the console password's salt, the host key
   (`hostkey.c`, asked again once the gate opens), and an encrypted card format (`sdcard.c`,

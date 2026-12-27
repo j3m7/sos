@@ -12,18 +12,21 @@ a production board until dev-1 is tested and working" (2026-11-25).
 
 | # | Decision | dev-1 | Production board (to be revisited) |
 |---|---|---|---|
-| 1 | Debug port | Stays on | **To decide:** off for good, or a debug key |
-| 2 | USB bootloader | Kept | **To decide;** kept for now |
-| 3 | Reboot into bootloader on command | Kept | Removed (`DISABLE_WATCHDOG_SCRATCH`) |
-| 4 | Signing keys | The two public dev keys in `keys/`; slots 2 and 3 left blank | Two keys made off the development machine; slots 2 and 3 marked invalid |
+| 1 | Debug port | Stays on | Off for good* |
+| 2 | USB bootloader | Kept | Kept; with firmware that has `update` root can turn it off later* |
+| 3 | Reboot into bootloader on command | Kept | Firmware with `update` (the Plus 2 W's): kept, `update` needs it. Without: removed (`DISABLE_WATCHDOG_SCRATCH`)* |
+| 4 | Signing keys | The two public dev keys in `keys/`; slots 2 and 3 left blank | Two keys made off the development machine; slots 2 and 3 left blank* |
 | 5 | Glitch detector | Armed by the firmware at boot (sensitivity 3); not set in OTP | Armed by the firmware the same way. **Deferred:** the OTP bit waits for the week-long test |
 | 6 | Rehearsal burn | The first burn was the rehearsal, then the real one | Not applicable: dev-1 was the rehearsal |
 | 7 | Wrong-password count across reboots | In the firmware (#82) | Same |
 | 8 | Rollback protection | Not set | Not now |
 | 9 | Settings from a file over USB (`ninja provision`) | Accepted | Refused: the board is set up on its console only |
 | 10 | The board's SSH host key after its settings are wiped | A new one at the next setup (#88) | Same |
-| 11 | OTP pages locked against the bootloader | Only the root secret's pages and SOS's flag page (page 3) | **Deferred** until dev-1 is done |
-| 12 | Code that writes OTP | Only in a separate burn image (#87) | Same |
+| 11 | OTP pages locked against the bootloader | Only the root secret's pages and SOS's flag page (page 3) | Pages 1 to 3* |
+| 12 | Code that writes OTP | Only in a separate burn image (#87) | In the release image, in a boot of its own*, once tried on a board |
+
+\* Agreed 2026-12-26, not in everyday firmware yet: [keys-on-the-board.md](keys-on-the-board.md). The sections below give the
+earlier answer first, then the agreed change.
 
 **Not yet decided: the production board's chip revision.** An A4 is preferred, since it
 removes the four published A2 glitch attacks (E16, E20, E21, E24;
@@ -42,6 +45,8 @@ that the board keeps a secret. On a production board debug must not stay open; w
 turned off for good (`CRIT1.DEBUG_DISABLE`) or kept behind a debug key is **still to decide**
 (#100). The runbook draft assumes off for good.
 
+**Agreed 2026-12-26, not in everyday firmware yet:** off for good on a production board.
+
 ### 2. USB bootloader
 
 Kept on dev-1, and kept for now on a production board, because more fixes are expected and
@@ -54,6 +59,9 @@ back from a forgotten console password: with the bootloader disabled, the config
 be erased from outside, and the console is locked for good (SSH with a trusted key still
 works).
 
+**Agreed 2026-12-26, not in everyday firmware yet:** kept on a production board when it is secured. On a Plus 2 W root can
+turn it off for good later ([keys-on-the-board.md](keys-on-the-board.md) §9; 2026-12-27).
+
 ### 3. Reboot into the bootloader on command
 
 `ninja flash` and `tools/provision.sh` rely on it (`picotool load -f`), and on dev-1 the
@@ -61,6 +69,9 @@ sessions flash with nobody at the button, so dev-1 keeps it. On a production boa
 `BOOT_FLAGS0.DISABLE_WATCHDOG_SCRATCH` removes it, as the other workaround for E20; flashing
 then needs someone to hold BOOTSEL while plugging the board in. To-confirm items 2 and 6 must be
 closed first.
+
+**Agreed 2026-12-26, not in everyday firmware yet:** not set on a production Plus 2 W. The flag also stops the restart
+`update install` and `update back` need ([keys-on-the-board.md](keys-on-the-board.md) §8).
 
 ### 4. Signing keys
 
@@ -76,6 +87,10 @@ by booting an image signed with it on the board: a wrong spare hash would show o
 spare is needed. That cost is accepted in the draft; signing a test image with the spare on the
 key-holding machine would remove it. How to make them is in the [production
 runbook](production-runbook.md#make-the-signing-keys).
+
+**Agreed 2026-12-26, not in everyday firmware yet:** slots 2 and 3 stay blank on a production board, so that root can
+add keys, each approved by a key the board already trusts
+([keys-on-the-board.md](keys-on-the-board.md) §6). That needs page 2 locked (decision 11).
 
 ### 5. Glitch detector (OTP bit deferred)
 
@@ -209,6 +224,11 @@ The same goes for page 2 and a later change of boot keys. Also: the lock check i
 (#86) is no proof of history. Lock words can be written from the bootloader, so a board that
 was ever out of its owner's hands unlocked can't be shown clean by reading them.
 
+**Agreed 2026-12-26, not in everyday firmware yet:** pages 1 to 3 are locked against the bootloader and stay open to
+Secure code, which locks them itself at every normal boot
+([keys-on-the-board.md](keys-on-the-board.md) §3). Page 0, named above, is read-only from the factory
+and can't be locked further (datasheet §13.5.5).
+
 ### 12. Code that writes OTP
 
 The firmware a board runs every day has no code that can write OTP, so no bug in it can reach
@@ -217,6 +237,12 @@ job and replaced by the everyday firmware afterwards (#87). The cost is one more
 more flashes, once per board. It does not protect against someone with a cable, who can write
 OTP with `picotool` anyway; it is about the firmware's own mistakes. The alternative, one
 firmware with the command always present, was considered and not chosen.
+
+**Agreed 2026-12-26, written, not in everyday firmware yet:** the board writes its own OTP, with `secure`, `bootkey add`
+and `revoke`, and `shred`, in a boot with only the console ([keys-on-the-board.md](keys-on-the-board.md),
+[shred.md](shred.md)). They are only in a build with `-DSOS_PERMANENT_COMMANDS=ON` until those writes have been tried on a
+board that may be lost ([#1814](https://github.com/j3m7/sos/issues/1814)). The burn image stays until then. Every boot of every image but the burn image's locks
+OTP in hardware first (`core/otplock.h`).
 
 ## To confirm
 

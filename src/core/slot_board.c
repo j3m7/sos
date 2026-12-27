@@ -11,8 +11,9 @@
 
 #include "core/flashlayout.h"
 
-#if SOS_BOARD_PLUS2
-_Static_assert(SLOT_B_OFFSET + SLOT_SIZE <= FLASHLAYOUT_LOWEST_OFFSET, "slots below the stores");
+#if SOS_HAVE_SLOTS
+_Static_assert(SLOT_B_OFFSET + SLOT_SIZE <= UPDRUN_FIRST_OFFSET &&
+               UPDRUN_RECORD_OFFSET + FLASH_SECTOR_SIZE <= FLASHLAYOUT_LOWEST_OFFSET, "slots below the stores");
 #endif
 _Static_assert(QMI_ATRANS0_BASE_BITS == 0xfffu && QMI_ATRANS0_SIZE_BITS == 0x7ffu << 16,
                "ATRANS0's fields, as slot.c reads them");
@@ -30,7 +31,7 @@ const uint8_t *slot_running_image(uintptr_t alias, size_t *len) {
     return (const uint8_t *)(alias + at);
 }
 
-#if SOS_BOARD_PLUS2
+#if SOS_HAVE_SLOTS
 #if SOS_CARRIER_ADALOGGER
 #define CARRIER "adalogger"
 #else

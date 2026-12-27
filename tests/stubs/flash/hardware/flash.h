@@ -5,7 +5,7 @@
 #include <stdint.h>
 #define FLASH_PAGE_SIZE 256u
 #define FLASH_SECTOR_SIZE 4096u
-#define PICO_FLASH_SIZE_BYTES (9u * FLASH_SECTOR_SIZE)
+#define PICO_FLASH_SIZE_BYTES (10u * FLASH_SECTOR_SIZE)
 extern uint8_t fake_flash[PICO_FLASH_SIZE_BYTES];
 // Flash's windows. The stores are read through the untranslated one only; the two others have
 // something else in them, as they do for an image started from an update slot.

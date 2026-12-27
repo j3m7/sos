@@ -48,6 +48,13 @@
 #include "core/heap.h"
 #include "core/heaptag.h"
 #include "core/history.h"
+#ifdef SOS_PERMANENT_COMMANDS
+#include "core/keymode_board.h"
+#include "core/keyops_board.h"
+#include "core/secure_board.h"
+#include "core/shred_board.h"
+#include "shell/shred_cmd.h"
+#endif
 #include "core/bgcheck_board.h"
 #include "core/countcheck.h"
 #include "core/countcheck_board.h"
@@ -192,6 +199,10 @@ static void cmd_version(shell_t *sh) {
     shell_printf(sh, "THIS IS THE BURN IMAGE: it can write OTP (`rootsecret burn`). Not for "
                      "everyday use.\n");
 #endif
+#ifdef SOS_PERMANENT_COMMANDS
+    shell_printf(sh, "THIS IMAGE HAS THE PERMANENT COMMANDS (secure, bootkey add and revoke, shred): only for a "
+                     "board that may be lost.\n");
+#endif
     shell_printf(sh, "board: serial %s (%s, %s)\n", serial, SOS_BOARD_NAME, SOS_CARRIER_NAME);
     shell_printf(sh, "chip: %s\n", chip);
     otpread_status_t otp;
@@ -247,7 +258,80 @@ static void print_hash(shell_t *sh, const uint8_t *hash) {
 // key slots in OTP. Reads only. The runbooks (docs/security/README.md) run it before the bit
 // that turns secure boot on is written, because a wrong hash in OTP then means a board that
 // runs nothing.
-static void cmd_bootkey(shell_t *sh) {
+#ifdef SOS_PERMANENT_COMMANDS
+// `bootkey add` and `bootkey revoke <slot>`: the board restarts into key mode, which asks for everything
+// and does it (core/keymode.h). Here only what is known to be refused there is refused.
+static void into_key_mode(shell_t *sh, keymode_req_t req) {
+    char what[24];
+    if (req.what == KEYMODE_ADD)
+        snprintf(what, sizeof(what), "bootkey add");
+    else if (req.what == KEYMODE_SECURE)
+        snprintf(what, sizeof(what), "secure");
+    else
+        snprintf(what, sizeof(what), "bootkey revoke %u", req.arg);
+    if (!shell_require_console(sh) || shell_refused_on_trial(sh, what))
+        return;
+    const char *why = keyops_refused(req);
+    if (why) {
+        shell_eprintf(sh, "%s: %s\n", what, why);
+        shell_job_failed(sh);
+        return;
+    }
+    shell_log_change(sh, "%s asked: restarting into key mode", what);
+    shell_printf(sh, "The board restarts with nothing but this console. Open the terminal again: it asks "
+                     "for the console's\npassword, if there is one, and shows what it will do. Nothing is written before that.\n");
+    keymode_request(req);
+    shell_eprintf(sh, "%s: only with a terminal on USB\n", what);
+    shell_job_failed(sh);
+}
+
+static void secure_line(void *arg, const char *step, const char *state) {
+    shell_printf(arg, "  %-32s%s\n", step, state);
+}
+
+// `secure`: make this an open board no longer, or add what a secured one lacks (core/secureburn.h).
+static void run_secure(shell_t *sh, char *args) {
+    if (args && !strcmp(args, "plan")) {
+        shell_printf(sh, "`secure` on this board, %s:\n", secure_board_on_already()
+                         ? "which has secure boot on" : "which is open");
+        secure_board_plan(secure_line, sh);
+        const char *why = secure_board_refused();
+        if (why)
+            shell_printf(sh, "It can't be run now: %s.\n", why);
+        shell_printf(sh, "Nothing was written.\n");
+        return;
+    }
+    if (args && *args) {
+        shell_eprintf(sh, "usage: secure [plan]\n");
+        shell_job_failed(sh);
+        return;
+    }
+    into_key_mode(sh, (keymode_req_t){ KEYMODE_SECURE, 0 });
+}
+#endif
+
+static void cmd_bootkey(shell_t *sh, const char *args) {
+#ifdef SOS_PERMANENT_COMMANDS
+    if (args && *args) {
+        const char *slot = !strncmp(args, "revoke ", 7) ? args + 7 : "";
+        if (!strcmp(args, "add")) {
+            into_key_mode(sh, (keymode_req_t){ KEYMODE_ADD, 0 });
+        } else if (slot[0] >= '0' && slot[0] <= '3' && !slot[1]) {
+            into_key_mode(sh, (keymode_req_t){ KEYMODE_REVOKE, (unsigned)(slot[0] - '0') });
+        } else {
+            shell_eprintf(sh, "usage: bootkey [add | revoke <slot 0 to 3>]\n");
+            shell_job_failed(sh);
+        }
+        return;
+    }
+#else
+    if (args && *args) {
+        shell_eprintf(sh, "bootkey: only shows the keys in this build, nothing was changed: 'add' and 'revoke' need one "
+                          "with SOS_PERMANENT_COMMANDS\n");
+        shell_job_failed(sh);
+        return;
+    }
+#endif
     size_t len;
     const uint8_t *image = slot_running_image(XIP_BASE, &len);
     const uint8_t *pubkey;
@@ -277,23 +361,25 @@ static void cmd_bootkey(shell_t *sh) {
                          "NO VERDICT: the boot keys can't be read from here\n");
         return;
     }
-    bool any = false;
+    unsigned free_slots = 0;
     for (unsigned s = 0; s < BOOTKEY_SLOTS; s++) {
         bool blank = bootkey_slot_blank(&otp, s);
         bool marked_valid = otp.valid >> s & 1u, marked_invalid = otp.invalid >> s & 1u;
-        if (blank && !marked_valid && !marked_invalid)
-            continue;
-        any = true;
         shell_printf(sh, "boot key slot %u: ", s);
+        if (blank && !marked_valid && !marked_invalid) {
+            free_slots++;
+            shell_printf(sh, "blank\n");
+            continue;
+        }
         if (blank)
             shell_printf(sh, "(blank)");
         else
             print_hash(sh, otp.slot[s]);
-        shell_printf(sh, "  %s\n", marked_invalid ? "marked invalid: never accepted"
-                                   : marked_valid ? "valid" : "not marked valid");
+        shell_printf(sh, "  %s%s\n", marked_invalid ? "marked invalid: never accepted"
+                                     : marked_valid ? "valid" : "not marked valid",
+                     statecheck_dev_key(otp.slot[s]) ? " (a PUBLIC development key: anyone can sign with it)" : "");
     }
-    if (!any)
-        shell_printf(sh, "boot key slots in OTP: all four blank\n");
+    shell_printf(sh, "%u of %u slots blank: each can take one more key, once\n", free_slots, BOOTKEY_SLOTS);
 
     if (!signed_image) {
         if (kind == BOOTKEY_IMAGE_UNSIGNED)
@@ -377,7 +463,12 @@ static void cmd_help(shell_t *sh) {
     shell_printf(sh, "health            self-checks: the latest result of each\n");
     shell_printf(sh, "rootsecret        the root secret that stored keys are derived from\n");
     shell_printf(sh, "bootkey           would this firmware start with secure boot on? (its key vs OTP)\n");
-#if SOS_BOARD_PLUS2
+#ifdef SOS_PERMANENT_COMMANDS
+    if (shell_is_console(sh))
+        shell_printf(sh, "bootkey add|revoke <slot>  trust another boot key, or no longer one: for good\n"
+                         "secure [plan]     make this a secured board, for good (plan: what it would do)\n");
+#endif
+#if SOS_HAVE_SLOTS
     shell_printf(sh, "update            the two firmware slots, and what is in them\n");
 #endif
     shell_printf(sh, "user [list]       the users and their uids\n");
@@ -2001,11 +2092,18 @@ static void console_auto_locked(const char *why) {
     log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE, "console: locked (%s)", why);
 }
 
+static void clear_counts(void) {
+    failflash_clear();
+#ifdef SOS_PERMANENT_COMMANDS
+    shred_board_ssh_clear();            // who has the console's password lets SSH try again
+#endif
+}
+
 static const login_hooks_t console_login = {
     console_now_ms, settings_console_has_password, settings_console_check_begin,
     console_check_step, settings_console_check_abort, console_no_keys, console_rescue_allowed,
     console_opened, console_first_use, console_failed, console_auto_locked,
-    failflash_count, failflash_attempt, failflash_clear,    // the count is kept across reboots
+    failflash_count, failflash_attempt, clear_counts,    // the count is kept across reboots
     console_hold, console_resume,       // a command goes on behind the lock (#701)
 };
 
@@ -2434,7 +2532,7 @@ static void run_mem(shell_t *sh, char *args) {
     shell_job_failed(sh);
 #endif
 }
-static void run_bootkey(shell_t *sh, char *args) { (void)args; cmd_bootkey(sh); }
+static void run_bootkey(shell_t *sh, char *args) { cmd_bootkey(sh, args); }
 static void run_rootsecret(shell_t *sh, char *args) { cmd_rootsecret(sh, args); }
 static void run_passwd(shell_t *sh, char *args) { (void)args; cmd_passwd(sh); }
 static void run_setup(shell_t *sh, char *args) { (void)args; cmd_setup(sh); }
@@ -2613,6 +2711,18 @@ static void run_crash(shell_t *sh, char *args) {
         crash_canary(sh);
         return;
     }
+#ifdef SOS_PERMANENT_COMMANDS
+    if (args && !strcmp(args, "keymode")) {     // a start in key mode that writes nothing
+        if (!shell_require_console(sh) || shell_refused_on_trial(sh, "crash keymode"))
+            return;
+        shell_log_change(sh, "crash: key mode asked (testing)");
+        shell_printf(sh, "restarting into key mode: open the terminal again\n");
+        keymode_request((keymode_req_t){ KEYMODE_TRY, 0 });
+        shell_eprintf(sh, "crash keymode: only with a terminal on USB\n");
+        shell_job_failed(sh);
+        return;
+    }
+#endif
     if (args && crash_memguard(sh, args))
         return;
 #endif
@@ -3134,6 +3244,16 @@ static const shell_word_t log_words[] = {
     {"file", levels, SHELL_ROOT}, {"rotate", rotate_words, SHELL_ROOT},
 #endif
     END};
+#ifdef SOS_PERMANENT_COMMANDS
+static const shell_word_t shred_words[] = {W("plan"), W("lock"), W("full"), END};
+static const shell_word_t secure_words[] = {W("plan"), END};
+static const shell_word_t bootkey_words[] = {
+    {"add", NULL, SHELL_CONSOLE},
+    {"revoke", (const shell_word_t[]){W("0"), W("1"), W("2"), W("3"), END}, SHELL_CONSOLE}, END};
+#define BOOTKEY_WORDS bootkey_words
+#else
+#define BOOTKEY_WORDS NULL
+#endif
 static const shell_word_t config_words[] = {{"reset", NULL, SHELL_CONSOLE}, END};
 static const shell_word_t sensitivities[] = {W("0"), W("1"), W("2"), W("3"), END};
 static const shell_word_t glitch_words[] = {
@@ -3142,7 +3262,9 @@ static const shell_word_t glitch_words[] = {
     {"default", NULL, SHELL_ROOT}, {"trig", NULL, SHELL_ROOT}, END};
 static const shell_word_t rootsecret_words[] = {
     {"forget", NULL, SHELL_CONSOLE},
+#ifdef SOS_BURN_IMAGE
     {"burn", (const shell_word_t[]){W("plan"), W("rehearse"), END}, SHELL_CONSOLE},
+#endif
     END};
 #if SOS_HAVE_FILES
 static const shell_word_t sd_group_words[] = {
@@ -3248,6 +3370,9 @@ static const shell_word_t crash_words[] = {W("fault"), W("stack"), W("panic"), W
                                            W("run-static"), W("run-psram"), W("write-vectors"),
                                            W("write-code"), W("write-image"), W("unguard"),
                                            W("handlers"), W("dma"),
+#ifdef SOS_PERMANENT_COMMANDS
+                                           W("keymode"),
+#endif
 #endif
                                            END};
 static const shell_word_t uptime_words[] = {W("history"), END};
@@ -3299,8 +3424,12 @@ static const shell_cmd_t commands[] = {
 #ifdef SOS_PSRAM_TEST
     {"psram", psram_command, NULL, NULL, SHELL_ROOT},     // docs/design/psram.md §8
 #endif
-    {"bootkey", run_bootkey, NULL, NULL, 0},
-#if SOS_BOARD_PLUS2
+    {"bootkey", run_bootkey, NULL, BOOTKEY_WORDS, 0},
+#ifdef SOS_PERMANENT_COMMANDS
+    {"secure", run_secure, NULL, secure_words, 0},
+    {"shred", shred_command, NULL, shred_words, SHELL_ROOT | SHELL_SCREEN},   // the prompt's only
+#endif
+#if SOS_HAVE_SLOTS
     {"update", NULL, update_command, NULL, SHELL_ROOT | UPDATE_FLAGS},
 #endif
     {"rootsecret", run_rootsecret, NULL, rootsecret_words, 0},

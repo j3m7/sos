@@ -54,8 +54,15 @@ static bool otp_root(void *ctx, uint8_t out[KEYPROV_ROOT_LEN]) {
 // The chip's soft lock for the page: Secure and Non-secure access both to "inaccessible".
 // It is a register, set until the next reset; it can be raised but not lowered. This is not a
 // write to OTP memory.
+static bool leave_open;
+void rootsource_leave_open(void) { leave_open = true; }
+
 static void otp_lock(void *ctx) {
     (void)ctx;
+    if (leave_open) {
+        otp_locked = true;
+        return;
+    }
     unsigned page = ROOTOTP_FIRST_PAGE + otp_index;
     otp_hw->sw_lock[page] = OTP_SW_LOCK0_SEC_BITS | OTP_SW_LOCK0_NSEC_BITS;
     otp_locked = true;

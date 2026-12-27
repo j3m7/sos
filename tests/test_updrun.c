@@ -11,8 +11,8 @@
 
 #include "test.h"
 
-#undef SOS_BOARD_PLUS2
-#define SOS_BOARD_PLUS2 1
+#undef SOS_HAVE_SLOTS
+#define SOS_HAVE_SLOTS 1
 #include "core/updrun.c"        // with its variables, which a restart clears
 
 #include "updimg_make.h"

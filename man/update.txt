@@ -51,8 +51,9 @@ DESCRIPTION
 
     A board that still has its firmware at the start of flash, from before
     there were slots, says so: flash it once over USB. It keeps its settings.
-    Without an SD card in the build there is only 'update'. The Pico 2 W has no
-    slots, and no 'update'.
+    Without an SD card in the build there is only 'update'. The Pico 2 W has
+    slots, and 'update install', only in a build made for it, which has no
+    e-mail.
 
 EXAMPLES
     scp sos.bin root@<device-ip>:
