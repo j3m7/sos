@@ -69,16 +69,18 @@ addresses.
 
 | | |
 |---|---|
-| the driver given the passphrase (20 characters) | no client ever got through the key exchange: 0 of 6 joins, one client at a time |
+| the driver given the passphrase (20 characters) | the clients associate and never come up, so the key exchange seems to fail: 0 of 6 joins, one client at a time |
 | the driver given the key as 64 hex digits | 6 of 6, one client at a time |
 | a client with the wrong passphrase, the driver given the key | refused, 2 of 2 |
 | `maxassoc` | 10 |
 | client to client | pings pass both ways, 16 of 16; the access point saw only the broadcast that asks for the address |
-| both clients joining at the same moment, the driver given the key | in 2 of 3 tries one of them wasn't in after 11 s |
+| both clients joining at the same moment, the driver given the key | in 2 of 3 tries one of them wasn't in after 11 s, and in an earlier one after 16 s |
 
-- **So SOS works out the key itself** and gives the driver the 64 digits, never the passphrase:
+- **So for WPA2 SOS works out the key itself** and gives the driver the 64 digits, not the passphrase:
   `src/net/wifi_psk.h` does it for the station's networks, in slices. Why the chip fails with the
   passphrase isn't known; `cyw43_ll_wifi_ap_init()` ignores what most of its requests to the chip return.
+  WPA3 can't have it that way: SAE needs the passphrase, and the driver takes one key for both, so
+  transition mode needs a change to the driver or another answer (§13, stage 1).
 - **Clients that join at the same moment** are what a power cut gives. SOS's station tries for 30 s and
   then again; whether both get in by then wasn't tried. It is a test of issue 2.
 - Not tried: clients other than SOS boards, WPA3, the Pico 2 W as the access point.
@@ -182,11 +184,11 @@ channel, which would drop its clients:
 - no `wifi scan`, and no scan for Tab's completion of network names (`wifi_names_start()`);
 - `wifi connect`, `wifi scan` and the rest say that the access point runs.
 
-**lwIP has no DNS servers** while it runs. `dns_servers_use()` (`src/net/dns_servers.c`) alone writes
-lwIP's list, and would undo a change made beside it, so that file gets one more state, "the access
+**lwIP has no DNS servers** while it runs. In SOS only `dns_servers_use()` (`src/net/dns_servers.c`)
+writes lwIP's list, and it would undo a change made beside it, so that file gets one more state, "the access
 point runs": no servers, whatever the default route, the tunnel's included. When the access point
-stops, the usual ones come back. Without it the driver's station bring-up leaves Google's server there
-(`dns_setserver(0, 8.8.8.8)`, `cyw43_lwip.c`; `CYW43_DEFAULT_IP_DNS`), and every lookup of a name outside the
+stops, the usual ones come back. It is applied after the station is enabled, each time: the driver's
+bring-up of the station writes Google's server there (`dns_setserver(0, 8.8.8.8)`, `cyw43_lwip.c`; `CYW43_DEFAULT_IP_DNS`), and every lookup of a name outside the
 network waits for lwIP's timeout before it fails, since lwIP ignores a send that can't go out.
 
 **What waits for the network.** `wifi_up()` means that the station has joined, and much of SOS waits
@@ -199,11 +201,11 @@ an access point that is up:
 |---|---|
 | starting SSH (`src/main.c`) | time sync, NTS |
 | an update's trial: `wifi_joined`; `wifi_wanted` also when the access point is on | the tunnel (`src/net/wg.c`) |
-| the LED's `net_ok` | the station's own state in `wifi` and `net` |
+| the LED's `net_ok` | the station's own state in `wifi` and `net`, and in what scripts read of it (`src/script/script_health.c`) |
 | `ping`, and what scripts ask (`src/script/script_net.c`) | |
 
-A restart takes the access point down first, as it leaves a joined network today
-(`wifi_leave_for_restart()`), so that clients notice at once.
+A restart takes the access point down first, in `wifi_leave_for_restart()`, which today does nothing
+unless the station is joined or joining. Whether clients then notice at once is a test of issue 2.
 
 **`wifi ap on` is for the console only**, like the commands that could lock root out. Over SSH on the
 LAN it would end the session, and the board would come back on the access point only. With `on`
@@ -299,7 +301,7 @@ Wi-Fi starts. Its longest is 533 bytes of 4,036 (`NETWORK_LONGEST`, `src/net/net
 | on | off by default |
 | network name | up to 32 bytes; default `sos-` and the board's hostname, cut to 32 |
 | passphrase | 20 random characters, made at the first `wifi ap on`; **secret**, sealed with the record |
-| key | 32 bytes, worked out from the name and the passphrase when either changes (§3.1), and kept so that a restart needn't; **secret** |
+| derived key | 32 bytes, worked out from the name and the passphrase when either changes (§3.1), and kept so that a restart needn't; **secret** |
 | security | `wpa2`; `wpa3` and `wpa3-wpa2` once tested |
 | channel | 1 to 13, as the country allows; default 6 |
 | address and length | the board's address in a private subnet, `/24` to `/28`; default `192.168.4.1/24`, on every board: it must be changed before a board forwards (§13, stage 3) |
@@ -362,7 +364,7 @@ Added by the review, for the user to confirm with the note: `wifi ap on` from th
 | | Issue | Tests |
 |---|---|---|
 | 1 (#1805) | `ap` as an interface of its own in routing and the filter; listening UDP sockets judged by rules, `dns` and `dhcp` as names; the DHCP exception; sources on `ap` in its subnet; the subnet checks, the tunnel's included | host tests with the real lwIP and three interfaces: nothing from `ap` reaches the station's address or the tunnel's; ports bound to `ap` answer nowhere else; `fw drop dns on ap` closes port 53; `fw drop dhcp on ap` stops a DISCOVER from 0.0.0.0; a source outside the subnet is dropped on `ap`; a netif with a gateway of 0 is no default route |
-| 2 (#1806) | access point mode: settings, `wifi ap`, the option, the driver's hooks, the station kept quiet, lwIP without DNS servers, "is there a network?", the key worked out by SOS | two boards joined by fixed addresses: WPA2 works, a wrong passphrase fails, `maxassoc` logged, SSH over `ap`, no scan or join while it runs, **both clients get in after joining at the same moment**; an update's trial is kept with the access point alone |
+| 2 (#1806) | access point mode: settings, `wifi ap`, the option, the driver's hooks, the station kept quiet, lwIP without DNS servers, "is there a network?", the key worked out by SOS | two boards joined by fixed addresses: WPA2 works, a wrong passphrase fails, `maxassoc` logged, SSH over `ap`, no scan or join while it runs, **both clients get in after joining at the same moment**; whether they notice a restart at once; an update's trial is kept with the access point alone |
 | 3 (#1807) | DHCP server | host tests; a fuzzer; Linux, macOS, a phone and an SOS board get addresses; a forged `chaddr` gets none; a board restart keeps them |
 | 4 (#1808) | DNS server, and the DNS hook | host tests; a fuzzer; `ssh NAME` from one SOS board to another; `dig` from a laptop; `ping NAME.home.arpa` from a phone (phones may mark a network without a router as having no internet, and ask elsewhere) |
 
@@ -372,7 +374,8 @@ Whether two clients reach each other, which issues 3 and 4 waited for, is answer
 
 Each gets its own design pass and issues when it comes; these are the questions known now.
 
-1. **WPA3 and transition mode** (#1809): a board test with Linux and a phone. If it works, offered in
+1. **WPA3 and transition mode** (#1809): the driver takes one key for SAE, which needs the passphrase,
+   and for WPA2, which works only with the derived key (§3.1); that is settled first. Then a board test with Linux and a phone. If it works, offered in
    `security`, with transition mode as the default. SOS's station joins with WPA2 only
    (`src/net/wifi.c`), so WPA3 alone would shut SOS boards out until that changes.
 2. **The access point and the station at once** (#1810): one radio, so the access point follows the joined
