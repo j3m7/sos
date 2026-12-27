@@ -344,7 +344,7 @@ Except for item 1, read in the datasheet or the SDK, not tried on a chip:
 7. **`shred` and the root secret's lock.** The burn makes the secret's page Secure read-only in OTP for
    good, so no command can ever overwrite the secret. To be decided before step 1 of §5 is built: if that lock
    stays open, and only the soft lock of §3 guards the page, `shred` could set every bit of the secret
-   and so end every copy of the flash or card made earlier. On dev-1 the lock is already burned.
+   and so end every copy of the flash made earlier ([shred.md](shred.md) §5). On dev-1 the lock is already burned.
 8. Reading the BOOTSEL button on the Plus 2 W; the burn ran on dev-1 only.
 9. After `secure usb-off`: `FLASH_UPDATE` restarts still work, and a start with the button held does no harm,
    and what the boot ROM does when asked for the bootloader.
@@ -359,7 +359,7 @@ Except for item 1, read in the datasheet or the SDK, not tried on a chip:
 - **On an open board, writing nothing:** the locks at boot, a refused write of 0, key mode's prompt,
   its timeout, and `secure plan`.
 - **On dev-1, given up for it** (the user, 2026-12-27), once, together with a `shred` command that destroys
-  all data on the board and is still to be designed. Permanent, so it starts only on the user's word.
+  all data on the board ([shred.md](shred.md), a draft). Permanent, so it starts only on the user's word.
 
 What dev-1 can show. It is a Pico 2 W (A2) that already has a root secret, secure boot, and the two
 public development keys in slots 0 and 1; slots 2 and 3 are blank:
