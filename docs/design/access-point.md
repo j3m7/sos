@@ -1,7 +1,8 @@
 # A Wi-Fi network of the board's own: design note
 
 Status (2026-12-27): proposed, not built; reviewed once against the code by a second agent, and
-corrected. The defaults in §11 were put to the user with the plan and stand until the review of
+corrected. 2026-12-27, later: the user chose plain forwarding over source NAT for stage 3
+(§13). The defaults in §11 were put to the user with the plan and stand until the review of
 this note changes them. Milestone 1 (§2) is the work of the four issues in §12 (#1805-#1808); the later stages in
 §13 are sketches, each to get its own design pass.
 
@@ -12,7 +13,8 @@ A board runs a Wi-Fi network that other boards join, and they reach each other b
 - boards that work together where there is no network: in the field, on a bench away from the LAN;
 - board to board without a cable: two Pico Plus 2 Ws can't do it over USB-C, since SOS is a USB
   device only (`tinyusb_device_base`, CMakeLists.txt) and neither end would power the cable;
-- later, the board as the other boards' way out to a network upstream, with source NAT (§13).
+- later, the board as the other boards' way to a network upstream, by forwarding without NAT, on
+  networks planned for it (§13).
 
 It is not a login: SSH keys and passwords stay as they are, and a name on this network proves
 nothing about who answers it (§8).
@@ -295,7 +297,7 @@ and one answer's pbuf at a time from lwIP's heap. Measured once built, on the Pi
 
 The user, 2026-12-27, before this note: the plan above, to be changed in review if need be.
 
-1. Milestone 1 runs the access point alone; the station and source NAT come later.
+1. Milestone 1 runs the access point alone; the station and forwarding come later.
 2. WPA2 with a random passphrase; WPA3 only after a test.
 3. Names from the DHCP hostname; bare names and `home.arpa`; first claim wins; REFUSED for the rest.
 4. The interface is closed but for SSH, DNS and DHCP, opened by rules that `fw` shows.
@@ -329,12 +331,90 @@ Each gets its own design pass and issues when it comes; these are the questions 
    network's channel and its clients drop when it moves; one fewer client fits; the subnet check
    covers the station's network; the DNS hook's names must not answer the board's lookups meant for
    the LAN; `ap` as a route target, with `NET_ROUTE_AP` in the saved routes.
-3. **Source NAT** to the network upstream (#1811). lwIP can forward (`IP_FORWARD`, `ip4_forward()`, the hook
-   `LWIP_HOOK_IP4_CANFORWARD`) but has no NAT, so this is new code: a table of connections (address,
-   port, protocol, time) in RAM, rewriting and checksums, ICMP errors translated, and the filter's
-   rules for traffic passing through. It goes against two notes as they stand: routing.md §1 says
-   forwarding is not wanted, and firewall.md §2 rests on "the board forwards nothing". Throughput is
-   halved at best, since each packet crosses the one radio twice. Probably an option of its own,
-   `SOS_FEATURE_NAT`, that needs `SOS_FEATURE_AP`, enforced at configure time as `PYTHON` needs `LUA`.
+3. **Forwarding without NAT** between the access point and the network upstream (#1811). The user
+   chose it over source NAT on 2026-12-27: much less new code, and real addresses end to end. It
+   works only on a network planned for it:
 
-Not planned: the board as a WireGuard way in for its clients; a DNS resolver that asks upstream.
+   - each access point has a subnet of its own, unique on the whole network (the LAN's, the
+     tunnel's, the other boards');
+   - the board has a fixed address upstream (a DHCP reservation, or `net ip`);
+   - the upstream router has a static route to the access point's subnet through that address;
+   - routing goes one way round: the board reaches LAN hosts directly (their subnet is connected),
+     and they answer through the router's static route. A router with a stateful firewall may drop
+     such flows as invalid, and each answer crosses the radio once more. The router must allow it, or
+     LAN hosts that talk to clients get a route of their own.
+
+   On a network that isn't planned (a hotel, a phone's hotspot) there is no route back, and nothing
+   but the board itself is reachable from the clients. Source NAT would cover that case, and is left
+   for later, if ever.
+
+   What lwIP gives: `IP_FORWARD` (0 today); `ip4_forward()`, which lowers the TTL and answers "time
+   exceeded" (not to ICMP); `LWIP_HOOK_IP4_CANFORWARD`. `IP_FORWARD_ALLOW_TX_ON_RX_NETIF` stays 0:
+   nothing goes back out the interface it came in on. Fragments never pass: the filter drops every
+   fragment and every header with options (`fw_read()`), and with `IP_FRAG` 0 a packet too big for
+   the way out is dropped: silently if DF is clear, otherwise with "fragmentation needed", which the
+   route hook's fix below must cover too. Both sides have an MTU of 1,500, so that should not happen.
+
+   What SOS has to change, and the questions for the design pass:
+
+   - **SOS's route hook drops every forwarded packet today.** `ip4_forward()` asks
+     `ip4_route_src()` with the packet's source, and `sos_ip4_route()` (`src/net/route_out.c`)
+     picks by the interface that owns a non-zero source; for an address the board doesn't own it
+     returns the sink, which loses the packet. lwIP's "time exceeded" (`icmp_send_response()`)
+     goes the same way. The hook must pick by owner only for a source of the board's, and route
+     every other source by destination. Its tests include the time-exceeded answer.
+   - **A third verdict in the filter, decided in `fw_in()`.** The filter runs in lwIP's input hook
+     (`LWIP_HOOK_IP4_INPUT`, `sos_ip4_input()`), before lwIP decides to forward, and today drops
+     anything that isn't for the incoming interface's own address. That check is also what stops
+     lwIP taking the board's other addresses, and the other subnets' broadcast addresses, as local
+     (`ip4_input_accept()` over every netif). So a packet for any address of the board's, or any of
+     its subnets' broadcast addresses, stays "for the board": on the wrong interface it is dropped,
+     never passed through.
+   - **Passing through is judged on its own**, by a function of its own, not `fw_decide()`: it never
+     looks at the board's sockets (`udp_socket()` matches a port alone when the packet isn't for
+     the board), and the DHCP client's exception (UDP 67 to 68, taken before any rule) applies
+     only to packets for the board or a broadcast.
+   - **Only between `ap` and `wifi`.** The forward hook gets the packet and its destination, not
+     the interfaces (`ip_current_input_netif()` is not set yet). So `sos_ip4_input()` keeps the
+     input interface for it (under the lwIP lock), and the hook works out the way out with
+     `route_out_find()`. It returns only 0 or -1, never 1: any value of 0 or more skips lwIP's own
+     refusal of broadcast, multicast, experimental and loopback destinations, and multicast nobody
+     joined falls through to forwarding (mDNS and SSDP from clients onto the LAN). Never into or out
+     of the tunnel.
+   - **Keeping the LAN out of the clients.** With NAT the LAN can't start connections to them; with
+     a route it can. The filter's state is lwIP's own sockets ([firewall.md](firewall.md) §2), and
+     forwarded flows have none. Proposed: stateless rules.
+     - From `ap` out: everything by default.
+     - From `wifi` in: TCP segments that start no connection (not SYN without ACK). That still lets
+       LAN hosts find which clients are up (an ACK scan: clients answer RST) and send resets that
+       must guess sequence numbers; it doesn't let them open a connection.
+     - ICMP in: destination unreachable (3) and time exceeded (11) only, with a quoted header that has
+       no options and is no fragment (`read_quote()`), whose source is the outer destination, in the access point's subnet; echo replies.
+       Not redirects, source quench or parameter problems. Every other protocol (GRE, ESP, IPv6 in
+       IPv4) is dropped.
+     - UDP in (DNS answers to clients, for one) needs a narrow rule or a small table of recent flows;
+       the design pass decides which. A full connection table is not planned.
+     - Explicit openings to a client, such as SSH from one LAN host. Today's rules can't say it:
+       `fw_rule_t` has no destination, and `ssh` means the port of the board's own SSH. Rules for
+       traffic passing through need a destination and ports of their own, a change to the saved rule
+       format.
+   - **Sources:** from `ap`, only its subnet (milestone 1). From `wifi`, nothing claiming the access
+     point's subnet: `route_out_source_ok()` already refuses that once the subnet is a connected
+     route, so no second check.
+   - **DHCP hands out a router:** the board's address on `ap`, which milestone 1 leaves out. Phones
+     then treat the network as one with a way out.
+   - **Names both ways.** The clients need names from outside: the board's DNS server passes
+     questions it can't answer to the upstream servers, which reverses milestone 1's REFUSED for
+     the rest, or DHCP hands out the upstream resolver beside the board. A resolver pinned to the
+     tunnel (`route_find()`, `route_source_ok()`) can't be given to clients while nothing passes the
+     tunnel. LAN hosts that want the clients' names need the upstream router to send the board's
+     zone to it (a zone of its own for each board, not one `home.arpa` for all).
+   - **The notes change:** routing.md §1 says forwarding is not wanted, and firewall.md §2 rests on
+     "the board forwards nothing". Both are rewritten with this stage's design.
+   - Throughput is halved at best, since each packet crosses the one radio twice. The station and the
+     access point at once (stage 2) come first.
+   - Probably an option of its own, `SOS_FEATURE_FORWARD`, that needs `SOS_FEATURE_AP`, enforced at
+     configure time as `PYTHON` needs `LUA`.
+
+Not planned: the board as a WireGuard way in for its clients; source NAT, unless networks that
+can't be planned turn out to matter; a caching DNS resolver.
