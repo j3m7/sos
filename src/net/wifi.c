@@ -1213,6 +1213,10 @@ bool wifi_up(void) {
     return state == W_UP;
 }
 
+bool wifi_network(void) {
+    return wifi_up();
+}
+
 const char *wifi_ssid(void) {
     return state == W_UP ? nets[cur].ssid : NULL;
 }

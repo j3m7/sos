@@ -56,6 +56,8 @@ endif()
 if (SOS_FEATURE_PYTHON AND NOT SOS_FEATURE_LUA)
     message(FATAL_ERROR "SOS_FEATURE_PYTHON=ON needs SOS_FEATURE_LUA=ON (docs/design/micropython.md §4)")
 endif()
+# The board's own Wi-Fi network (docs/design/access-point.md §10): in no preset while it is new.
+sos_feature(AP       "The board's own Wi-Fi network: wifi ap" OFF)
 foreach(f MAIL HTTPD NATIVE PYTHON)
     if (SOS_FEATURE_${f} AND NOT SOS_HAVE_FILES)
         message(FATAL_ERROR "SOS_FEATURE_${f}=ON needs a card, and SOS_CARRIER=${SOS_CARRIER} has "

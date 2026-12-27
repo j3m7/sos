@@ -45,6 +45,7 @@ combos=(
     "no-httpd:-DSOS_FEATURE_HTTPD=OFF"
     "no-wireguard:-DSOS_FEATURE_WIREGUARD=OFF"
     "no-irc:-DSOS_FEATURE_IRC=OFF"
+    "ap:-DSOS_FEATURE_AP=ON"
     "full-test:-DSOS_TEST_COMMANDS=ON"
     "release:--preset release"
     "minsize:--preset minsize"

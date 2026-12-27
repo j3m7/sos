@@ -293,19 +293,21 @@ at once.
 ## 9. Settings and commands
 
 **Settings go in the network record** ([settings-store.md](settings-store.md)): it is read before
-Wi-Fi starts. Its longest is 533 bytes of 4,036 (`NETWORK_LONGEST`, `src/net/net_settings.h`), and
-512 must stay free (`SETTAB_ROOM`), so 2,991 can be used. About 170 bytes:
+Wi-Fi starts. Its longest is 664 bytes of 4,036 (`NETWORK_LONGEST`, `src/net/net_settings.h`), and
+512 must stay free (`SETTAB_ROOM`), so 2,860 more can be used. 131 of the 664 are the access point's:
 
 | Setting | |
 |---|---|
 | on | off by default |
 | network name | up to 32 bytes; default `sos-` and the board's hostname, cut to 32 |
 | passphrase | 20 random characters, made at the first `wifi ap on`; **secret**, sealed with the record |
-| derived key | 32 bytes, worked out from the name and the passphrase when either changes (§3.1), and kept so that a restart needn't; **secret** |
-| security | `wpa2`; `wpa3` and `wpa3-wpa2` once tested |
+| security | `wpa2`, the default; `wpa3` and `wpa3-wpa2` once tested. One that was chosen is told from the default, which may change then |
 | channel | 1 to 13, as the country allows; default 6 |
 | address and length | the board's address in a private subnet, `/24` to `/28`; default `192.168.4.1/24`, on every board: it must be changed before a board forwards (§13, stage 3) |
 
+- **The derived key (§3.1) isn't stored.** It is worked out from the name and the passphrase at each
+  start, in slices of the main loop, as for a joined network (`src/net/wifi_psk.c`): half a second. Stored,
+  it would be one more secret, and stale whenever the hostname, and with it the default name, changes.
 - **The fields are in the table in every build,** as WireGuard's are (`src/net/net_settings.c`):
   the record has the same form with or without the option, so a board moved between builds doesn't
   find its record "newer" and close its network.

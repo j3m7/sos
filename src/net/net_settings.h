@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// The settings record network (docs/design/settings-store.md §4): the filter, the routes and the
-// WireGuard tunnel, but for the key the board made, which is in the identity. A record of its own,
+// The settings record network (docs/design/settings-store.md §4): the filter, the routes, the
+// board's own Wi-Fi network, and the WireGuard tunnel but for the key the board made, which is in the
+// identity. A record of its own,
 // so that one that can't be read closes the network and nothing else.
 //
 // Lists are here as they are stored; net/fw.h and the features turn them into what they use.
@@ -39,6 +40,12 @@ typedef struct {
     uint16_t wg_keepalive_s;
     uint8_t wg_allowed_count, wg_allowed[NET_ALLOWED][5];   // address, prefix: beside the subnet
     uint8_t wg_dns_count, wg_dns[NET_DNS][4];
+    // The board's own Wi-Fi network (net/ap_conf.h says what 0 or empty stands for, and what is used).
+    uint8_t ap_on;                                  // start it at boot, in place of joining one
+    char ap_name[CONFIG_SSID_MAX + 1];
+    char ap_password[CONFIG_PASSWORD_MAX + 1];
+    uint8_t ap_security, ap_channel;
+    uint8_t ap_addr[4], ap_prefix;                  // the board's address there
 } settings_network_t;
 
 extern const settab_t settings_network_table;
@@ -49,7 +56,7 @@ bool net_policy_chosen(const settings_network_t *net, unsigned interface);
 bool net_wg_allows(const settings_network_t *net, uint32_t to, unsigned prefix);
 
 // The longest list, checked against the table by tests/test_settab.c.
-#define NETWORK_LONGEST 533u
+#define NETWORK_LONGEST 664u
 _Static_assert(NETWORK_LONGEST + SETTAB_ROOM <= SETREC_MAX, "room for newer firmware");
 
 #endif
