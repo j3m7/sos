@@ -2769,8 +2769,8 @@ bool sdcard_hold_begin(sdcard_hold_mode_t mode, const char *who, const core1_kin
     card_wait_begin(CARD_WAIT_MS);                          // over before core 1 has the card
     // Initialized again for real, so a card swapped since it was last up (no card detect, a
     // refused mount) is read afresh: its size, its CID. A multi-block write the driver left open
-    // is closed first.
-    if (!(card.state.m_Status & STA_NOINIT))
+    // is closed first. (`shred` comes here before anything has started the driver.)
+    if (card.sync && !(card.state.m_Status & STA_NOINIT))
         card_sync(&card);
     forget_card();
     const char *no = NULL;
@@ -2861,7 +2861,7 @@ void sd_erase_busy_hook(void) {
 bool sdcard_hold_erase_info(sdcard_erase_info_t *info) {
     *info = (sdcard_erase_info_t){0};
     memset(&erase_cache, 0, sizeof(erase_cache));
-    if (!holding || hold_stop || hold_mode != SDCARD_HOLD_VOLUME || !card.erase_info)
+    if (!holding || hold_stop || hold_mode == SDCARD_HOLD_FORMAT || !card.erase_info)
         return false;
     card_wait_begin(CARD_WAIT_MS);                          // core 0's: before the job starts
     bool has = card.erase_info(&card, &erase_cache);
@@ -2883,15 +2883,8 @@ _Static_assert((int)SDCARD_ERASE_PLAIN == (int)SD_ERASE_PLAIN &&
                (int)SDCARD_ERASE_DISCARD == (int)SD_ERASE_DISCARD &&
                (int)SDCARD_ERASE_FULE == (int)SD_ERASE_FULE, "the erase kinds are CMD38's arguments");
 
-sdcard_erase_t sdcard_hold_erase(uint64_t lba, uint32_t count, sdcard_erase_kind_t kind) {
-    if (hold_mode != SDCARD_HOLD_VOLUME || !card.erase ||
-        !hold_reaches(lba, count, hold_volume_sectors))
-        return SDCARD_ERASE_FAILED;
-    // The card's sectors: the volume's from the header's end, so the header (sectors 0 to
-    // SDCRYPT_OFFSET - 1, its backup at SDCRYPT_BACKUP among them) is out of reach of any `lba`.
-    uint64_t first = lba + (card_kind == KIND_ENCRYPTED ? SDCRYPT_OFFSET : 0);
-    if (first + count > hold_raw_sectors)
-        return SDCARD_ERASE_FAILED;
+// Within the card, as the caller has seen to.
+static sdcard_erase_t erase_sectors(uint64_t first, uint32_t count, sdcard_erase_kind_t kind) {
     readahead_drop(&ra);                        // the card's sectors change under it
     if (card_sync(&card) != SD_BLOCK_DEVICE_ERROR_NONE)
         return SDCARD_ERASE_FAILED;
@@ -2925,6 +2918,24 @@ sdcard_erase_t sdcard_hold_erase(uint64_t lba, uint32_t count, sdcard_erase_kind
            (unsigned long)count, (unsigned long)first, (int)r);
     note_failure(r);
     return SDCARD_ERASE_FAILED;
+}
+
+sdcard_erase_t sdcard_hold_erase(uint64_t lba, uint32_t count, sdcard_erase_kind_t kind) {
+    if (hold_mode != SDCARD_HOLD_VOLUME || !card.erase ||
+        !hold_reaches(lba, count, hold_volume_sectors))
+        return SDCARD_ERASE_FAILED;
+    // The card's sectors: the volume's from the header's end, so the header (sectors 0 to
+    // SDCRYPT_OFFSET - 1, its backup at SDCRYPT_BACKUP among them) is out of reach of any `lba`.
+    uint64_t first = lba + (card_kind == KIND_ENCRYPTED ? SDCRYPT_OFFSET : 0);
+    if (first + count > hold_raw_sectors)
+        return SDCARD_ERASE_FAILED;
+    return erase_sectors(first, count, kind);
+}
+
+sdcard_erase_t sdcard_hold_erase_raw(uint64_t first, uint32_t count) {
+    if (hold_mode != SDCARD_HOLD_RAW || !card.erase || !hold_reaches(first, count, hold_raw_sectors))
+        return SDCARD_ERASE_FAILED;
+    return erase_sectors(first, count, SDCARD_ERASE_PLAIN);
 }
 
 bool sdcard_hold_stopped(void) {
@@ -3032,6 +3043,27 @@ void sdcard_owner_gone(void) {
         fs_unmount();
     card.state.mounted = false;
     crypt_off();
+}
+
+bool sdcard_shred_take(void) {
+    if (holding) {
+        hold_stop = true;
+        core1_stop();
+        uint64_t from = time_us_64();
+        while (core1_running() && time_us_64() - from < 2000000u) {
+            wdog_feed();
+            core1_poll();
+        }
+        if (core1_running())
+            return false;
+        sdcard_hold_end();
+    }
+    if (card.state.mounted)
+        fs_unmount();
+    card.state.mounted = false;
+    crypt_off();
+    checking = false;
+    return true;
 }
 
 #ifdef SOS_TEST_COMMANDS

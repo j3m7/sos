@@ -37,6 +37,11 @@ bool shredrec_make(uint8_t out[SHREDREC_LEN], unsigned flags, const uint8_t key[
            mac(out, key, out + HEAD + SUM);
 }
 
+bool shredrec_looks(const uint8_t *rec, unsigned *flags) {
+    *flags = rec[8];
+    return !memcmp(rec, magic, sizeof(magic)) && !(rec[8] & ~(SHRED_LOCK | SHRED_FULL));
+}
+
 bool shredrec_whole(const uint8_t rec[SHREDREC_LEN], unsigned *flags) {
     uint8_t sum[SUM];
     *flags = 0;

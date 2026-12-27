@@ -31,6 +31,9 @@ bool shredrec_make(uint8_t out[SHREDREC_LEN], unsigned flags, const uint8_t key[
 // Is there a whole record? *flags says what was asked for. This says nothing of who wrote it.
 bool shredrec_whole(const uint8_t rec[SHREDREC_LEN], unsigned *flags);
 
+// Early in a start, before there is crypto: could this be one? *flags as in the record, unchecked.
+bool shredrec_looks(const uint8_t *rec, unsigned *flags);
+
 typedef struct {
     bool otp_secret;                    // a root secret in OTP is in use
     bool console_only;

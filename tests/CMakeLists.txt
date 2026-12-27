@@ -3983,6 +3983,7 @@ if (TARGET wolfcrypt_host)
     set_source_files_properties(${SDCARD_DIR}/sd_driver/sd_card.c PROPERTIES COMPILE_OPTIONS
         "-w;-funsigned-char")
     add_executable(test_sd_mount sd_mount/test_sd_mount.c sd_mount/stubs_generic.c
+        ${SOS_ROOT}/src/files/sdcard_shred.c
         ${SOS_ROOT}/src/files/bounce.c
         ${SOS_ROOT}/src/files/sdcard.c ${SOS_ROOT}/src/files/card_job.c ${SOS_ROOT}/src/core/core1.c
         ${SOS_ROOT}/src/core/meter.c ${SOS_ROOT}/src/files/sdcrypt.c ${SOS_ROOT}/src/files/cardid.c
@@ -4043,7 +4044,12 @@ if (TARGET wolfcrypt_host)
         a_refused_format_leaves_an_encrypted_card
         psram_goes_through_sram_on_a_plain_card
         psram_goes_through_sram_on_an_encrypted_card
-        a_constant_goes_through_sram_on_a_plain_card)
+        a_constant_goes_through_sram_on_a_plain_card
+        shred_takes_a_mounted_encrypted_card
+        shred_erases_a_card
+        shred_full_overwrites_first
+        shred_says_what_an_erase_left
+        shred_without_a_card_or_an_erase)
         add_test(NAME sd_mount_${case} COMMAND test_sd_mount ${case})
     endforeach()
 

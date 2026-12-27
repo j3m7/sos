@@ -179,6 +179,7 @@ static const count_t expected[] = {
     // console's own (§8.2: setup, config reset, passwd, rootsecret forget, poweroff
     // --halt, bootkey add and revoke, secure, and crash keymode in test builds: 4 require_console, 6 is_console with the help text and Tab's lines for them).
     {"shell/shell.c", 7, 4, 6, 6, 1},
+    {"shell/shred_cmd.c", 1, 0, 0, 2, 0},          // any root; the console's password is checked its own way there
     {"shell/shell_core.c", 0, 0, 1, 0, 3},         // the prompt's # or >; the lock, logout with jobs, bind
     {"shell/console_hold.c", 0, 0, 0, 0, 1},       // the lock's own shell is the console's
     {"shell/pin_cmd.c", 0, 0, 1, 1, 0},
@@ -262,7 +263,7 @@ TEST(every_rights_gate_is_accounted_for) {
 // file, SHELL_ROOT, SHELL_CONSOLE, shell_rights()
 static const flags_t expected_flags[] = {
     // The tables: the words of each command that only root, or only the console, gets.
-    {"shell/shell.c", 47, 7, 0},                   // SHELL_CONSOLE: those of §8.2 that are words, named below
+    {"shell/shell.c", 48, 7, 0},                   // SHELL_CONSOLE: those of §8.2 that are words, named below
     {"net/wifi_cmd.c", 12, 0, 0},
     {"pkg/pkgcmd.c", 2, 0, 0},           // `pkg key add`, `remove`
     {"shell/console_cmd.c", 2, 0, 0},              // console uart on and off
@@ -653,10 +654,12 @@ TEST(every_saving_command_is_flagged_or_says_why_not) {
     CHECK_EQ(saves_flags, sizeof(words) / sizeof(words[0]));
 }
 
-// Who writes flash. The settings' six sectors are core/settings.c's alone: only it asks where they are.
+// Who writes flash. The settings' six sectors are core/settings.c's alone: only it asks where they are,
+// and core/shred_board.c, which erases them.
 static const char *const flash_writers[] = {
     "core/failflash.c", "core/flashop.c", "core/flashslot.c", "core/history_board.c",
-    "core/rootflash.c", "core/settings.c", "core/updrun.c", "shell/update_install.c",
+    "core/rootflash.c", "core/settings.c", "core/shred_board.c", "core/updrun.c",
+    "shell/update_install.c",
 };
 
 static int visit_flash(const char *path, const struct stat *st, int type, struct FTW *ftw) {
@@ -677,10 +680,11 @@ static int visit_flash(const char *path, const struct stat *st, int type, struct
     bool writes = count_in(code, "flash_range_erase(") || count_in(code, "flash_range_program(") ||
                   count_in(code, "flashslot_write(");
     bool names = count_in(code, "SECTOR_FROM_END(") || count_in(code, "FLASHOP_CONFIG");
-    if (known != writes || names != !strcmp(rel, "core/settings.c"))
+    bool may = !strcmp(rel, "core/settings.c") || !strcmp(rel, "core/shred_board.c");
+    if (known != writes || names != may)
         printf("    %s writes flash, or names the settings' sectors\n", rel);
     CHECK_EQ(known, writes);
-    CHECK_EQ(names, !strcmp(rel, "core/settings.c"));
+    CHECK_EQ(names, may);
     free(code);
     return 0;
 }

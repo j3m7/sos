@@ -87,7 +87,7 @@ static bool get_random(void *ctx, uint8_t *out, size_t len) {
     return rc == 0;
 }
 
-static const rootburn_ops_t root_ops = {
+const rootburn_ops_t secure_board_root_ops = {
     NULL, { NULL, rd_raw, rd_ecc, rd_careful, rd_lock1 },
     wr_ecc, wr_raw, wr_lock1, feed, get_random, present,
 };
@@ -99,8 +99,8 @@ static bool root_ok(void *ctx) {
     if (root_live()) {
         unsigned i;
         uint8_t secret[ROOTOTP_SECRET_LEN];
-        bool ok = roototp_find(&root_ops.reader, &i) == ROOTOTP_FOUND &&
-                  roototp_read(&root_ops.reader, i, secret) && roototp_locks_ok(&root_ops.reader, i, NULL);
+        bool ok = roototp_find(&secure_board_root_ops.reader, &i) == ROOTOTP_FOUND &&
+                  roototp_read(&secure_board_root_ops.reader, i, secret) && roototp_locks_ok(&secure_board_root_ops.reader, i, NULL);
         wc_ForceZero(secret, sizeof(secret));
         return ok;
     }
@@ -113,7 +113,7 @@ static bool root_ok(void *ctx) {
 static bool root_can(void *ctx) {
     (void)ctx;
     unsigned i;
-    roototp_find_t f = root_live() ? roototp_find(&root_ops.reader, &i) : rootsource_otp_found();
+    roototp_find_t f = root_live() ? roototp_find(&secure_board_root_ops.reader, &i) : rootsource_otp_found();
     return f == ROOTOTP_NONE_YET || f == ROOTOTP_FOUND;
 }
 
@@ -148,7 +148,7 @@ static void say(const char *s) {
 }
 
 static secure_ops_t ops = {
-    .root = &root_ops, .root_ok = root_ok, .root_can = root_can, .image_ok = image_ok, .step = step, .say = say,
+    .root = &secure_board_root_ops, .root_ok = root_ok, .root_can = root_can, .image_ok = image_ok, .step = step, .say = say,
 };
 
 // What can be told of the board and its firmware without the person. NULL, or why not.

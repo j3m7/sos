@@ -26,6 +26,7 @@ typedef enum {
     FLASHOP_FAILCOUNT,      // wrong console passwords
     FLASHOP_HISTORY,
     FLASHOP_UPDATE,         // the update slots, and what is kept beside them
+    FLASHOP_SHRED,          // `shred`: its record, and all the others erased
 } flashop_store_t;
 bool flashop_run(flashop_store_t store, void (*fn)(void *), void *param);
 

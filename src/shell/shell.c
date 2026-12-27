@@ -51,6 +51,8 @@
 #include "core/keymode_board.h"
 #include "core/keyops_board.h"
 #include "core/secure_board.h"
+#include "core/shred_board.h"
+#include "shell/shred_cmd.h"
 #include "core/bgcheck_board.h"
 #include "core/countcheck.h"
 #include "core/countcheck_board.h"
@@ -1882,11 +1884,16 @@ static void console_auto_locked(const char *why) {
     log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE, "console: locked (%s)", why);
 }
 
+static void clear_counts(void) {
+    failflash_clear();
+    shred_board_ssh_clear();            // who has the console's password lets SSH try again
+}
+
 static const login_hooks_t console_login = {
     console_now_ms, settings_console_has_password, settings_console_check_begin,
     console_check_step, settings_console_check_abort, console_no_keys, console_rescue_allowed,
     console_opened, console_first_use, console_failed, console_auto_locked,
-    failflash_count, failflash_attempt, failflash_clear,    // the count is kept across reboots
+    failflash_count, failflash_attempt, clear_counts,    // the count is kept across reboots
     console_hold, console_resume,       // a command goes on behind the lock (#701)
 };
 
@@ -3025,6 +3032,7 @@ static const shell_word_t log_words[] = {
     {"file", levels, SHELL_ROOT}, {"rotate", rotate_words, SHELL_ROOT},
 #endif
     END};
+static const shell_word_t shred_words[] = {W("plan"), W("lock"), W("full"), END};
 static const shell_word_t secure_words[] = {W("plan"), END};
 static const shell_word_t bootkey_words[] = {
     {"add", NULL, SHELL_CONSOLE},
@@ -3195,6 +3203,7 @@ static const shell_cmd_t commands[] = {
 #endif
     {"bootkey", run_bootkey, NULL, bootkey_words, 0},
     {"secure", run_secure, NULL, secure_words, 0},
+    {"shred", shred_command, NULL, shred_words, SHELL_ROOT | SHELL_SCREEN},   // the prompt's only
 #if SOS_BOARD_PLUS2
     {"update", NULL, update_command, NULL, SHELL_ROOT | UPDATE_FLAGS},
 #endif

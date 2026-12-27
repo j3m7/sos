@@ -1,0 +1,54 @@
+NAME
+    shred - destroy everything the board keeps, for good
+
+SYNOPSIS
+    shred plan [lock] [full]                    (root)
+    shred [full]                                (root)
+    shred lock [full]                           (root)
+
+DESCRIPTION
+    For a board that is lost to you, sold, retired or about to be taken:
+    nothing on it can be read afterwards, by anyone, with any key. There is no
+    undo.
+
+    'shred plan' lists what would go and what can't, and destroys nothing.
+
+    'shred' destroys the settings, passwords, keys, users, the SSH host key,
+    the history and the root secret, and erases the SD card in the slot. The
+    firmware and the boot keys it trusts stay: run 'setup' to use the board
+    again. A secured board gets a new root secret, which opens nothing from
+    before. There is room in the chip for two of those.
+
+    'shred lock' does the same and then ends the board: it never starts again,
+    with any firmware. Nothing brings it back but a new chip.
+
+    'full' overwrites every sector of the card before it is erased, which takes
+    hours. Without it, a card that isn't encrypted may keep old data that only
+    a laboratory, or the card itself, can still see.
+
+    Any root who is logged in can run it, at the console or over SSH, at the
+    prompt only. It asks for the console's password, over SSH too. After five
+    wrong ones over SSH it is refused there until somebody logs in at the
+    console. A board with no console password refuses: set one first.
+
+    It starts as soon as the password is right, and can't be stopped. The
+    settings and keys are gone in about half a second; then the board restarts
+    and does the rest by itself, shown on its serial console only. A power cut
+    delays it: it goes on at the next start. Leave the card in.
+
+    Afterwards 'dmesg' says how it went, until the board has a password.
+
+LIMITS
+    It can't do these:
+
+    Reach other cards, backups, or copies made earlier. Withdraw what others
+    trust: change the Wi-Fi password, and remove the board's keys from the
+    machines that accept them. Prove that a memory card forgot: destroy a card
+    that wasn't encrypted by hand.
+
+    On a board secured before 'secure' existed the root secret's page is locked
+    for good and stays; 'shred plan' says so. Then only 'shred lock' makes sure
+    that nothing can run to read it.
+
+SEE ALSO
+    secure, bootkey, config, sd, setup

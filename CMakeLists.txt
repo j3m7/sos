@@ -393,6 +393,8 @@ set(SOS_SOURCES
     src/core/shredrun.c
     src/core/secureburn.c
     src/core/secure_board.c
+    src/core/shred_board.c
+    src/shell/shred_cmd.c
     src/core/bootsel.c
     src/core/otpread.c
     src/core/consoleonly.c
@@ -519,6 +521,7 @@ set(SOS_SOURCES_FILES
     src/files/sd_probe.c
     src/files/trim.c                #   sd trim's free map and erase loop, and its command:
     src/files/sd_trim.c
+    src/files/sdcard_shred.c
     src/files/fscheck.c           #   sd check's reading and judging, and its command:
     src/files/sd_check.c
     src/files/bench.c               #   sd bench's patterns, timing and results, and its command:
