@@ -258,6 +258,59 @@ TEST(refusals) {
     CHECK_EQ(writes, 0);
 }
 
+// Check bits that never take: the data reads right, and a guarded read would fault.
+TEST(a_root_secret_with_bad_check_bits) {
+    for (unsigned k = 0; k < 19; k++) {
+        unsigned hit = 0;
+        for (unsigned go = 0; go < 40; go++) {
+            blank(true, false);
+            stuck_row = ROOTOTP_ROW(0, k);
+            stuck_bits = 0x3f0000;
+            const char *why = run();
+            uint32_t v = otp[stuck_row];
+            bool bad = v != statecheck_otp_ecc((uint16_t)v);
+            hit += bad;
+            CHECK_EQ(why != NULL, bad);
+            CHECK_EQ(boot_on(), !bad);
+            CHECK_EQ(marker_there(), !bad);
+            if (bad && k < 18) {        // the page is spent, and the next run takes the next one
+                CHECK(run() == NULL);
+                whole();
+            }
+        }
+        CHECK(hit > 10);
+    }
+}
+
+// The running key's slot, written by hand and with one bit wrong: said before anything is written.
+TEST(a_key_slot_with_a_bad_bit) {
+    blank(true, false);
+    for (unsigned k = 0; k < 16; k++)
+        otp[KEYBURN_KEY_ROW(0, k)] = statecheck_otp_ecc((uint16_t)(job.key[2 * k] | job.key[2 * k + 1] << 8));
+    for (unsigned i = 0; i < 3; i++)
+        otp[0x4b + i] |= KEYBURN_VALID(0);
+    otp[KEYBURN_KEY_ROW(0, 7)] ^= 0x40;
+    CHECK(run() != NULL);
+    CHECK_EQ(writes, 0);
+    otp[KEYBURN_KEY_ROW(0, 7)] ^= 0x40;
+    CHECK(run() == NULL);
+    whole();
+}
+
+TEST(one_spent_slot_is_enough_for_a_run) {
+    blank(false, false);
+    stuck_row = KEYBURN_KEY_ROW(0, 3);
+    stuck_bits = 0x3f0000;
+    job.key[6] = 1;                     // a row with check bits to lose
+    job.key[7] = 0;
+    CHECK(run() != NULL);
+    CHECK(otp[0x4b] & KEYBURN_INVALID(0));
+    for (unsigned k = 0; k < 16; k++)
+        CHECK_EQ(otp[KEYBURN_KEY_ROW(1, k)], 0);
+    CHECK(run() == NULL);
+    whole();
+}
+
 TEST(a_strangers_key) {
     for (unsigned copies_marked = 1; copies_marked <= 3; copies_marked++) {
         blank(true, false);
@@ -350,6 +403,9 @@ TEST_MAIN(
     RUN(a_cut_in_every_write);
     RUN(writes_that_stop_working);
     RUN(refusals);
+    RUN(a_root_secret_with_bad_check_bits);
+    RUN(a_key_slot_with_a_bad_bit);
+    RUN(one_spent_slot_is_enough_for_a_run);
     RUN(a_strangers_key);
     RUN(a_board_with_secure_boot_on);
     RUN(a_lock_that_does_not_take);

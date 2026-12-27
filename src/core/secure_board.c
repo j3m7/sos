@@ -16,7 +16,6 @@
 #include <wolfssl/wolfcrypt/hash.h>
 #include <wolfssl/wolfcrypt/random.h>
 
-#include "core/bootsel.h"
 #include "core/health.h"
 #include "core/imgcheck.h"
 #include "core/keyadd.h"
@@ -73,7 +72,8 @@ static bool wr_ecc(void *ctx, unsigned row, uint16_t v) { (void)ctx; return otpw
 static bool wr_raw(void *ctx, unsigned row, uint32_t v) { (void)ctx; return otpwrite_raw(row, v); }
 static bool wr_lock1(void *ctx, unsigned page, uint32_t v) { (void)ctx; return otpwrite_raw(SECURE_LOCK1_ROW(page), v); }
 static void feed(void *ctx) { (void)ctx; wdog_feed(); }
-static bool present(void *ctx) { (void)ctx; return bootsel_held(); }
+// Key mode saw the button held before it called run(): it may be let go of since.
+static bool present(void *ctx) { (void)ctx; return true; }
 
 static bool get_random(void *ctx, uint8_t *out, size_t len) {
     (void)ctx;

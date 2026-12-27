@@ -1628,7 +1628,8 @@ if (EXISTS ${WOLFSSL_ROOT}/wolfcrypt/src/aes.c)
 
     # src/core/rootburn.c: writing the root secret into OTP.
     add_executable(test_rootburn test_rootburn.c ${SOS_ROOT}/src/core/rootburn.c
-        ${SOS_ROOT}/src/core/roototp.c)
+        ${SOS_ROOT}/src/core/roototp.c ${SOS_ROOT}/src/core/statecheck.c ${SOS_ROOT}/src/core/bootkey.c
+        ${SOS_ROOT}/src/core/config.c ${SOS_ROOT}/src/core/pins.c)
     target_include_directories(test_rootburn PRIVATE ${SOS_ROOT}/src)
     target_link_libraries(test_rootburn PRIVATE wolfcrypt_host)
     add_test(NAME rootburn COMMAND test_rootburn)

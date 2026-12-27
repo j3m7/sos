@@ -154,7 +154,7 @@ const char *secure_refused(const secure_ops_t *ops, const secure_job_t *job) {
             return keyburn_text(r);
         if (r != KEYBURN_OK)
             return "a slot is marked valid and holds a key that is neither this firmware's nor the spare "
-                   "given (`bootkey` lists them)";
+                   "given, or one of them with a damaged bit (`bootkey` lists them)";
     }
     for (unsigned s = 0; s < SECURE_STEPS; s++)
         if (secure_state(ops, job, (secure_step_t)s) == SECURE_IN_THE_WAY) {
@@ -171,20 +171,16 @@ const char *secure_refused(const secure_ops_t *ops, const secure_job_t *job) {
     return NULL;
 }
 
+// A slot that goes wrong is spent, and that is enough for one run: a fault that repeats would take all
+// four, and the board could never be secured.
 static const char *add_key(const secure_ops_t *ops, secure_step_t step, const uint8_t *hash) {
-    for (unsigned go = 0; go < BOOTKEY_SLOTS; go++) {   // a slot that goes wrong is spent: the next
-        unsigned slot;
-        keyburn_result_t r = keyburn_add_check(&ops->otp, hash, &slot);
-        if (r == KEYBURN_OK) {
-            ops->step(ops->otp.ctx, step, slot);
-            r = keyburn_add(&ops->otp, hash, &slot);
-        }
-        if (r == KEYBURN_OK || r == KEYBURN_THERE)
-            return NULL;
-        if (r != KEYBURN_SPENT)
-            return keyburn_text(r);
+    unsigned slot;
+    keyburn_result_t r = keyburn_add_check(&ops->otp, hash, &slot);
+    if (r == KEYBURN_OK) {
+        ops->step(ops->otp.ctx, step, slot);
+        r = keyburn_add(&ops->otp, hash, &slot);
     }
-    return keyburn_text(KEYBURN_FULL);
+    return r == KEYBURN_OK || r == KEYBURN_THERE ? NULL : keyburn_text(r);
 }
 
 static const char *root(const secure_ops_t *ops) {

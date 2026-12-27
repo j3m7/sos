@@ -7,6 +7,8 @@
 
 #include <string.h>
 
+#include "core/statecheck.h"
+
 static void wipe(void *p, size_t len) {
     volatile uint8_t *v = p;
     while (len--)
@@ -66,13 +68,15 @@ static bool lock_written_pages(const rootburn_ops_t *ops, unsigned last, bool la
     return true;
 }
 
-// Write one error-corrected row and read it back.
+// Write one error-corrected row and read it back: every bit of it, not only what error correction makes
+// of it. With two wrong check bits the data still reads right here, and the guarded read of every
+// later start faults.
 static bool write_row(const rootburn_ops_t *ops, unsigned row, uint16_t value) {
     const roototp_reader_t *r = &ops->reader;
     uint16_t back = (uint16_t)~value;
     tick(ops);
     return ops->write_ecc(ops->ctx, row, value) && r->careful(r->ctx, row, 1, &back) &&
-           back == value;
+           back == value && statecheck_otp_row(r->raw(r->ctx, row), back) == STATECHECK_ROW_OK;
 }
 
 void rootburn_run(const rootburn_ops_t *ops, bool rehearse, rootburn_report_t *rep) {
@@ -162,9 +166,14 @@ void rootburn_run(const rootburn_ops_t *ops, bool rehearse, rootburn_report_t *r
         if (!write_row(ops, rep->row, (uint16_t)(check[2 * k] | check[2 * k + 1] << 8)))
             goto spent;
     }
-    // 5. All of it, read as the firmware will read it, against what was meant.
+    // 5. All of it, read as the firmware will read it, against what was meant; and once more every bit.
     rep->row = 0;
-    if (!roototp_read(r, index, back) || memcmp(back, secret, sizeof(secret)) != 0) {
+    bool exact = true;
+    for (unsigned k = 0; k < ROOTOTP_SECRET_ROWS + ROOTOTP_CHECK_ROWS; k++) {
+        unsigned row = ROOTOTP_ROW(index, k);
+        exact = exact && statecheck_otp_row(r->raw(r->ctx, row), r->ecc(r->ctx, row)) == STATECHECK_ROW_OK;
+    }
+    if (!exact || !roototp_read(r, index, back) || memcmp(back, secret, sizeof(secret)) != 0) {
         rep->result = ROOTBURN_VERIFY;
         goto spent;
     }

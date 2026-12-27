@@ -38,7 +38,8 @@ DESCRIPTION
     password, whoever has the console can make it theirs.
 
     If it is cut short, run it again at once: it goes on where it stopped. If
-    it stops by itself, find out why before you run it again.
+    it stops by itself, find out why before you run it again. Cut short at the
+    very end, it may ask for a console password first ('passwd').
 
     On a board that has secure boot on already it adds what is missing, but
     no key and no root secret, and needs a console password.
