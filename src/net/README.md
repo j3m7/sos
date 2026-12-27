@@ -329,6 +329,15 @@ The driver doesn't check that the chip accepted the country. A code the chip doe
 for `GB`, say) is ignored and the chip stays on its default (`US` here), so `wifi_start()` reads
 the chip's country back and logs a warning when it differs from the saved one.
 
+## MAC address
+
+The driver reads the chip's own address when the chip starts, and lwIP's interface copies it when
+station mode does. `sta_mode()` in `wifi.c` stands between the two: with an address saved (`wifi mac`,
+`wifi_mac`, all 0 for none) it writes the chip's `cur_etheraddr`, reads it back, and gives the driver
+what the chip then has, so the three always agree. That is only done before the radio is up, so a
+change waits for a restart. A chip that doesn't take the address keeps its own, with a warning in the
+log.
+
 ## Power saving
 
 `wifi_apply_power()` sets the radio's power mode from the configuration (`wifi_powersave`):

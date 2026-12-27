@@ -187,7 +187,7 @@ static const count_t expected[] = {
     // Other root gates: what changes the configuration or the card.
     {"ssh/ssh_cmd.c", 3, 0, 0, 0, 0},              // user and key add and del
     {"ssh/group_cmd.c", 2, 0, 0, 0, 0},            // group add and del, join and leave (groups.md §7)
-    {"net/wifi_cmd.c", 13, 0, 0, 0, 0},
+    {"net/wifi_cmd.c", 14, 0, 0, 0, 0},
     {"pkg/pkgcmd.c", 0, 0, 1, 0, 0},     // the system's area for root, else the user's own home
     {"pkg/pkgkeys.c", 0, 0, 1, 0, 0},    // `pkg key add` and `remove`; anyone may list
     {"shell/console_cmd.c", 1, 0, 1, 0, 0},        // `console uart on` and `off`; and help
@@ -264,7 +264,7 @@ TEST(every_rights_gate_is_accounted_for) {
 static const flags_t expected_flags[] = {
     // The tables: the words of each command that only root, or only the console, gets.
     {"shell/shell.c", 48, 8, 0},                   // SHELL_CONSOLE: those of §8.2 that are words, named below
-    {"net/wifi_cmd.c", 12, 0, 0},
+    {"net/wifi_cmd.c", 13, 0, 0},
     {"pkg/pkgcmd.c", 2, 0, 0},           // `pkg key add`, `remove`
     {"shell/console_cmd.c", 2, 0, 0},              // console uart on and off
     {"httpd/httpd_cmd.c", 5, 0, 0},                // httpd start, stop, on, off and reload
@@ -383,7 +383,7 @@ static const fn_gate_t fn_expected[] = {
     {"files/sdcard.c", "sdcard_command", 0, 0, 2, 0},
     {"net/wifi_cmd.c", "cmd_dns", 1, 0, 0, 0},
     {"net/wifi_cmd.c", "cmd_ip", 1, 0, 0, 0},
-    {"net/wifi_cmd.c", "wifi_command", 11, 0, 0, 0},
+    {"net/wifi_cmd.c", "wifi_command", 12, 0, 0, 0},
     {"shell/shell.c", "into_key_mode", 0, 1, 0, 0},
     {"shell/shell.c", "cmd_config", 0, 1, 0, 0},
     {"shell/shell.c", "cmd_dmesg", 0, 0, 1, 0},
@@ -542,6 +542,7 @@ static const saver_t savers[] = {
     {"net/wifi_cmd.c", "cmd_ip", ONLY_SAVES},
     {"net/wifi_cmd.c", "on_wifi_password", FLAGGED},
     {"net/wifi_cmd.c", "wifi_command", ONLY_SAVES},
+    {"net/wifi_cmd.c", "mac_set", ONLY_SAVES},
     {"shell/console_cmd.c", "set_uart", ONLY_SAVES},
     {"shell/shell.c", "cmd_temp_cal", ONLY_SAVES},
     {"shell/shell.c", "cmd_log_rotate", ONLY_SAVES},
@@ -857,7 +858,7 @@ TEST(the_forms_of_the_design_lists_carry_the_marks_they_should) {
         // §8.1: the Wi-Fi and network settings
         {"wifi", "wifi set", "root"}, {"wifi", "wifi country", "root"},
         {"wifi", "wifi power", "change"}, {"wifi", "wifi keepalive", "root"},
-        {"wifi", "wifi retries", "change"}, {"wifi", "wifi scan", "any"},
+        {"wifi", "wifi retries", "change"}, {"wifi", "wifi mac", "change"}, {"wifi", "wifi scan", "any"},
         {"net", "net dns", "change"}, {"net", "net ip", "change"},
         // the trusted roots
         {"tls", "tls roots add", "root"}, {"tls", "tls roots approve", "root"},

@@ -247,8 +247,10 @@ static size_t key_put(const void *rec, unsigned n, uint8_t v[SETTAB_ENTRY_MAX]) 
 // Networks, users, groups and keys refer to each other, and the fixed address is three fields.
 static settab_result_t system_together(const void *rec) {
     const sos_config_t *c = rec;
+    static const uint8_t no_mac[CONFIG_MAC_LEN];
     return config_lists_valid(c) && !config_check_dns_servers(c->dns_servers) &&
            !config_check_static_ip(c->ip_addr, c->ip_prefix, c->ip_gateway) &&
+           (!memcmp(c->wifi_mac, no_mac, sizeof(no_mac)) || !config_check_mac(c->wifi_mac)) &&
            config_clocks_ok(c) ? SETTAB_OK : SETTAB_NEWER;
 }
 
@@ -323,6 +325,8 @@ static const settab_field_t system_fields[] = {
     {.tag = 37 | SETREC_TAG_OPTIONAL, .kind = SETTAB_LIST, .flags = SETTAB_SECRET | SETTAB_KEY,
      SYS(wifi), .max = CONFIG_WIFI_NETS, .longest = WIFI_PSK_ENTRY(CONFIG_SSID_MAX),
      .get = wifi_psk_get, .put = wifi_psk_put},
+    // Firmware from before this field may ignore it: it uses the chip's own address.
+    {.tag = 38 | SETREC_TAG_OPTIONAL, .kind = SETTAB_BYTES, .flags = SETTAB_NO_KEY, SYS(wifi_mac)},
 };
 
 const settab_t settings_system_table = {

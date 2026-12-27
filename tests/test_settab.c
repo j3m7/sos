@@ -189,6 +189,7 @@ static void fill_system(sos_config_t *c) {
     memcpy(c->wifi_country, "US", 2);
     c->wifi_powersave = 1;
     c->wifi_retries = CONFIG_WIFI_RETRIES_MAX;
+    memcpy(c->wifi_mac, "\x02\0\x5e\x10\x20\x30", CONFIG_MAC_LEN);
     memset(c->hostname, 'h', CONFIG_HOSTNAME_MAX);
     memset(c->tz_name, 'z', CONFIG_TZ_NAME_MAX);
     memset(c->tz_rule, 'r', CONFIG_TZ_RULE_MAX);
@@ -557,8 +558,8 @@ TEST(a_known_optional_field) {
 }
 
 // The Wi-Fi chip's tries of a frame came after the format was fixed, marked as one older firmware
-// may ignore. Older firmware is this table without that row and the one after it (the networks'
-// keys, which have their own test below).
+// may ignore. Older firmware is this table without that row and the ones after it (the networks'
+// keys and the MAC address, which have their own tests below).
 static void no_keys(sos_config_t *c) {
     for (unsigned i = 0; i < CONFIG_WIFI_NETS; i++) {
         memset(c->wifi[i].psk, 0, sizeof(c->wifi[i].psk));
@@ -586,6 +587,7 @@ TEST(the_wifi_retries_and_older_firmware) {
     memset(&a, 0, sizeof(a));
     fill_system(&a.system);
     no_keys(&a.system);
+    memset(a.system.wifi_mac, 0, sizeof(a.system.wifi_mac));
     CHECK(encode(sys, true));
     CHECK_EQ(settab_decode(&older, list, len, true, &b, &tag), SETTAB_OK);
     CHECK_EQ(b.system.wifi_retries, 0);
@@ -655,11 +657,11 @@ static size_t key_entry(uint8_t *v, const char *ssid, uint8_t key) {
 // fails here.
 TEST(the_wifi_keys_and_older_firmware) {
     const settab_t *sys = &settings_system_table;
-    const settab_field_t *last = &sys->fields[sys->count - 1];
+    const settab_field_t *last = &sys->fields[36];
     CHECK_EQ(last->tag, 37 | SETREC_TAG_OPTIONAL);
     CHECK_EQ(last->flags, SETTAB_SECRET | SETTAB_KEY);
     settab_t older = *sys;
-    older.count--;
+    older.count = 36;
     uint16_t tag;
     uint8_t v[SETTAB_ENTRY_MAX];
 
@@ -757,6 +759,37 @@ TEST(the_wifi_keys_and_older_firmware) {
     CHECK_EQ(one(sys, 37 | SETREC_TAG_OPTIONAL, v, 1 + CONFIG_SSID_MAX + 40, true), SETTAB_OK);
 }
 
+// The MAC address, which older firmware may ignore too.
+TEST(the_wifi_mac_and_older_firmware) {
+    const settab_t *sys = &settings_system_table;
+    const uint16_t mac_tag = 38 | SETREC_TAG_OPTIONAL;
+    CHECK_EQ(sys->fields[sys->count - 1].tag, mac_tag);
+    CHECK_EQ(sys->fields[sys->count - 1].offset, offsetof(sos_config_t, wifi_mac));
+    settab_t older = *sys;
+    older.count--;
+    uint16_t tag;
+
+    memset(&a, 0, sizeof(a));
+    memcpy(a.system.wifi_mac, "\x02\0\x5e\x10\x20\x30", CONFIG_MAC_LEN);
+    CHECK(encode(sys, true));
+    static const uint8_t want[] = {38, 0x80, 6, 0, 2, 0, 0x5e, 0x10, 0x20, 0x30};
+    CHECK(len == sizeof(want) && !memcmp(list, want, len));
+    CHECK(comes_back(sys, true));
+
+    // Older firmware loads the rest, and keeps the address through a save of its own.
+    CHECK_EQ(settab_decode(&older, list, len, true, &b, &tag), SETTAB_OK);
+    b.system.wifi_powersave = 1;
+    memcpy(again, list, len);
+    size_t n = len;
+    CHECK(settab_replace(&older, &b, again, sizeof(again), &n));
+    CHECK_EQ(settab_decode(sys, again, n, true, &b, &tag), SETTAB_OK);
+    CHECK_EQ(b.system.wifi_powersave, 1);
+    CHECK(!memcmp(a.system.wifi_mac, b.system.wifi_mac, CONFIG_MAC_LEN));
+
+    CHECK_EQ(one(sys, mac_tag, "\3\0\0\0\0\1", 6, true), SETTAB_NEWER);      // multicast
+    CHECK_EQ(one(sys, mac_tag, "\2\0\0\0\0", 5, true), SETTAB_DAMAGED);
+}
+
 // The bytes are the format: a change of a number or a length here breaks every board.
 TEST(the_format_is_fixed) {
     memset(&a, 0, sizeof(a));
@@ -780,4 +813,5 @@ TEST_MAIN(RUN(the_tables_are_well_formed); RUN(defaults_are_an_empty_list);
           RUN(optional_fields_are_kept); RUN(the_own_network_as_saved);
           RUN(the_own_network_and_older_firmware); RUN(a_known_optional_field);
           RUN(the_wifi_retries_and_older_firmware); RUN(the_wifi_keys_and_older_firmware);
+          RUN(the_wifi_mac_and_older_firmware);
           RUN(the_format_is_fixed);)

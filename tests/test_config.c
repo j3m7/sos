@@ -119,6 +119,28 @@ TEST(wifi_retries_parsed) {
         CHECK(!config_parse_wifi_retries(bad[i], &v) && v == 7);
 }
 
+TEST(mac_parsed_and_checked) {
+    static const uint8_t want[CONFIG_MAC_LEN] = {0x02, 0x00, 0x5e, 0x1a, 0xbc, 0xff};
+    static const char *const good[] = {"02:00:5e:1a:bc:ff", "02-00-5E-1A-BC-FF", "02:00:5E:1a:Bc:fF"};
+    uint8_t v[CONFIG_MAC_LEN];
+    for (unsigned i = 0; i < sizeof(good) / sizeof(good[0]); i++) {
+        memset(v, 0, sizeof(v));
+        CHECK(config_parse_mac(good[i], v) && !memcmp(v, want, sizeof(v)));
+    }
+    static const char *const bad[] = {"", "02", "02:00:5e:1a:bc", "02:00:5e:1a:bc:", "02:00:5e:1a:bc:f",
+                                      "02:00:5e:1a:bc:ff:", "02:00:5e:1a:bc:ff:00", "02:00:5e:1a:bc:fg",
+                                      "02:00-5e:1a:bc:ff", "02005e1abcff", "2:0:5e:1a:bc:ff",
+                                      " 02:00:5e:1a:bc:ff", "02:00:5e:1a:bc:ff ", "02.00.5e.1a.bc.ff"};
+    for (unsigned i = 0; i < sizeof(bad) / sizeof(bad[0]); i++)
+        CHECK(!config_parse_mac(bad[i], v) && !memcmp(v, want, sizeof(v)));
+    CHECK(config_check_mac(want) == NULL);
+    CHECK(config_check_mac((const uint8_t[]){0x28, 0xcd, 0xc1, 0, 0, 1}) == NULL);  // a maker's
+    CHECK(config_check_mac((const uint8_t[]){0, 0, 0, 0, 0, 1}) == NULL);
+    CHECK(config_check_mac((const uint8_t[]){0, 0, 0, 0, 0, 0}) != NULL);
+    CHECK(config_check_mac((const uint8_t[]){0x01, 0, 0x5e, 0, 0, 1}) != NULL);
+    CHECK(config_check_mac((const uint8_t[]){0xff, 0xff, 0xff, 0xff, 0xff, 0xff}) != NULL);
+}
+
 TEST(ssid_rules) {
     CHECK(config_check_ssid("home") == NULL);
     CHECK(config_check_ssid("12345678901234567890123456789012") == NULL);    // 32
@@ -1032,6 +1054,7 @@ TEST_MAIN(
     RUN(users_as_stored);
     RUN(groups_as_stored);
     RUN(wifi_retries_parsed);
+    RUN(mac_parsed_and_checked);
     RUN(wifi_list_add_remove_prefer);
     RUN(wifi_keys_follow_their_networks);
     RUN(wifi_list_capacity);
