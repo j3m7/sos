@@ -190,8 +190,9 @@ plus a small parser for the two DER forms.
 
 - The approving key's hash must be in a slot that is valid and not invalid.
 - It refuses a development key, a key already in a slot (revoked ones too), and a board with no blank slot.
-- **After a power cut** between the hash and `KEY_VALID`, run it again with the same key: a slot with
-  exactly that hash, marked neither valid nor invalid, is completed. Proof and approval are asked for again.
+- **After a power cut,** run it again with the same key. A slot marked neither valid nor invalid is
+  completed if each of its rows is blank, partly written towards this hash, or equal to it. Proof and
+  approval are asked for again.
 - It shows the fingerprint; you type its first 8 digits.
 - It writes the hash, reads it back, and only then sets `KEY_VALID`.
 - It works on a secured board that has a root password.
@@ -277,7 +278,13 @@ in all three copies of `BOOT_FLAGS0`, and reads them back. Run again after a pow
 
 **What it costs**
 
-- `update install` is the only way to change the firmware. **If neither slot starts, the board is dead.**
+- `update install` is the only way to change the firmware, and it reads the image from the SD card. A board
+  whose card or card slot fails keeps its firmware for ever.
+- **A release whose `update` or card support is broken ends updates for good:** the trial confirms it all
+  the same, since it tests neither ([ota.md](../design/ota.md) §6).
+- **If no slot starts, the board is dead.** After an update into slot B is confirmed, slot A is erased,
+  so every other update leaves one image and nothing to go back to. Confirming also has a moment in
+  which no slot starts until SOS repairs a sector (ota.md §7); a power cut there can't be put right over USB any more.
 - A forgotten console password can't be got around by erasing the settings. Root over SSH still works
   with a key on the board, but `passwd` is refused there.
 
@@ -285,9 +292,18 @@ It refuses unless:
 
 - the board is secured, has a root password, and is a Plus 2 W;
 - the running image is confirmed, not on trial;
-- both slots hold an image whose signature verifies, with a key that is valid and not invalid, and that
-  has `update`;
+- both slots hold an image whose signature verifies, with a key that is valid and not invalid;
+- neither has its trial flag set: an update that was given up keeps the flag, and the boot ROM never
+  starts such an image by itself;
+- each image's `SOS-UPDATE` record names this board and carrier, at a level that can confirm itself;
 - you type the board's serial.
+
+Because of the erased slot A, that holds only while slot A runs after an update into it. So run it right
+after such an update.
+
+**Once the bits are set, SOS ignores requests to restart into the bootloader.** The SDK's USB console
+does that for `picotool -f` and for a port opened at 1200 baud. With no bootloader the chip would stop
+until its power is cycled, and any program on the connected computer could cause it.
 
 **Use it late:** once updates have worked on that board, one to a release signed with the spare among
 them. That image exists from then on, so §7's caution about the spare applies: whoever can load it
@@ -321,22 +337,40 @@ Read in the datasheet or the SDK, not tried on a chip:
    ROM's.
 6. On a Pico 2 W, that step 4 leaves the fault record working (to-confirm 2 in
    [decisions.md](decisions.md#to-confirm)).
-7. Reading the BOOTSEL button on the Plus 2 W; the burn ran on dev-1 only.
-8. After `secure usb-off`: `FLASH_UPDATE` restarts still work, and a start with the button held does no harm.
+7. **`shred` and the root secret's lock.** The burn makes the secret's page Secure read-only in OTP for
+   good, so no command can ever overwrite the secret. To be decided before step 1 of §5 is built: if that lock
+   stays open, and only the soft lock of §3 guards the page, `shred` could set every bit of the secret
+   and so end every copy of the flash or card made earlier. On dev-1 the lock is already burned.
+8. Reading the BOOTSEL button on the Plus 2 W; the burn ran on dev-1 only.
+9. After `secure usb-off`: `FLASH_UPDATE` restarts still work, and a start with the button held does no harm,
+   and what the boot ROM does when asked for the bootloader.
 
 ## 12. Testing
 
-- **On the host:** the steps of all three commands against the model of OTP that `rootburn` has, in
+- **On the host:** the steps of all four commands against the model of OTP that `rootburn` has, in
   which bits are never cleared, with a power cut after every single write and a second run after
-  each. Also the refusals (an approval by a revoked or unknown key, or for another board or key; revoking a blank slot), the
+  each. Also the refusals (an approval by a revoked or unknown key, or for another board or key; revoking a blank slot; each one
+  of §9), the
   row lists, and the DER parser (a fuzz target).
 - **On an open board, writing nothing:** the locks at boot, a refused write of 0, key mode's prompt,
   its timeout, `secure plan`, and `update install` with `BOOTDIS` set (§11, item 1).
-- **On a board given up for it,** once, with throwaway keys that aren't the public ones: the whole
-  of §5; the runbook's attacks; an update from key 0 to key 1, over USB and with `update install`;
-  revoke, then an image with the revoked key refused both ways; add; and last, since nothing can be
-  loaded over USB afterwards, `secure usb-off` and one more update. This is permanent and needs the
-  user's yes. A power cut on real OTP costs another board, so it stays a host test.
+- **On dev-1, given up for it** (the user, 2026-12-27), once, together with a `shred` command that destroys
+  all data on the board and is still to be designed. Permanent, so it starts only on the user's word.
+
+What dev-1 can show. It is a Pico 2 W (A2) that already has a root secret, secure boot, and the two
+public development keys in slots 0 and 1; slots 2 and 3 are blank:
+
+| Part | On dev-1 |
+|---|---|
+| `bootkey add` into slots 2 and 3, with throwaway keys that aren't public | yes |
+| `bootkey revoke`, and an image with the revoked key not running | yes |
+| Page locks against `picotool`, with SOS still writing | yes, pages 1 and 2 (3 is locked already) |
+| `DISABLE_WATCHDOG_SCRATCH`, the console-only marker, debug off | yes, if `secure` may finish a board that has secure boot |
+| `secure` from a blank board, first write to last | **no** |
+| `update install` from one key to another, and `secure usb-off` | **no,** a Pico 2 W has neither |
+
+The last two need a blank board and a Plus 2 W, or stay host tests, to be decided before a production
+board is secured. Host tests also stand in for a power cut on real OTP.
 
 ## 13. Steps
 
@@ -345,4 +379,4 @@ Read in the datasheet or the SDK, not tried on a chip:
 3. `bootkey revoke` and `bootkey add`.
 4. `secure` and `secure plan`; the burn image goes.
 5. `secure usb-off`.
-6. The test board, then the production runbook written anew around `secure`.
+6. dev-1, with `shred`; then the production runbook written anew around `secure`.
