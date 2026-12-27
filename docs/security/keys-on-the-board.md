@@ -19,7 +19,7 @@ release image secures an open board and looks after its keys afterwards.
 
 ## 2. Decisions
 
-Taken by the user on 2026-12-26, for a production board:
+Taken by the user on 2026-12-26 (the second half of row 9 on 2026-12-27), for a production board:
 
 | # | Question | Answer |
 |---|---|---|
@@ -31,7 +31,7 @@ Taken by the user on 2026-12-26, for a production board:
 | 6 | Checking the key's fingerprint | Always. The board can't do it for you (§5) |
 | 7 | A board with one key | Allowed, with a warning |
 | 8 | Debug port (decision 1) | Off for good |
-| 9 | USB bootloader (decision 2) | Kept |
+| 9 | USB bootloader (decision 2) | Kept by `secure`. On a Plus 2 W root may turn it off for good later, as a choice of its own (§9) |
 | 10 | `DISABLE_WATCHDOG_SCRATCH` (decision 3) | Not set on a Plus 2 W, since `update` needs what it turns off (§8). Set on a Pico 2 W |
 
 **Open:** the glitch detector bit (decision 5), which waits for its week-long test.
@@ -58,7 +58,7 @@ bootloader, in OTP for good, and an `SW_LOCK` register that tightens the lock un
 
 **How far this goes.** Against a bug that writes where it shouldn't, `SW_LOCK` is enough. Against an
 attacker who runs code with full privileges, it holds only as far as `BOOTDIS` does, and that may
-conflict with `update` (§10, item 1). If it does, this part is a bug guard and no more, and the user
+conflict with `update` (§11, item 1). If it does, this part is a bug guard and no more, and the user
 decides again.
 
 **Firmware that is signed but doesn't set the locks** gets around all of it. Any release from before
@@ -71,16 +71,16 @@ Key mode is a boot in which the console is the only way in and the locks of §3 
 isn't "console-only setup" ([decision 9](decisions.md#9-settings-from-a-file-over-usb)), which is a
 permanent marker.
 
-1. Root types `secure`, `bootkey add` or `bootkey revoke <slot>` on the console. Over SSH they are
+1. Root types `secure`, `secure usb-off`, `bootkey add` or `bootkey revoke <slot>` on the console. Over SSH they are
    refused, as `setup` is.
 2. The board keeps a one-time request and restarts. The request names the command and slot, nothing
    else; it is cleared when read, and doesn't survive a power cut.
 3. The board starts without Wi-Fi, SSH, the web server, cron, scripts, native programs, core 1 or
    the card. Only the pages this command writes stay unlocked: 1 and 2 for `bootkey add`, 1 for
-   `bootkey revoke`, and 1 to 6 for `secure`, with lock word 62. For `secure` the root secret's page isn't made
+   `bootkey revoke` and `secure usb-off`, and 1 to 6 for `secure`, with lock word 62. For `secure` the root secret's page isn't made
    inaccessible at the end of boot either, or an interrupted run couldn't see how far it got.
 4. It asks for root's password if one is set, counting wrong ones as the login does (#82). It shows what
-   it will write, and asks for the confirmation of §5 to §7.
+   it will write, and asks for the confirmation of §5 to §7 or §9.
 5. It asks for the BOOTSEL button to be held, as `rootsecret burn` does. The button is asked for
    only now: held during the restart, it would start the bootloader.
 6. It writes, reads back, says what it did, and restarts. With no answer for 5 minutes, or after
@@ -102,6 +102,7 @@ command that could open the board's secrets: that is why `bootkey add` needs mor
 |---|---|
 | `bootkey add` | One blank slot's rows; `KEY_VALID` for that slot; `KEY_INVALID` for a slot that went wrong |
 | `bootkey revoke` | `KEY_INVALID` for the slot named |
+| `secure usb-off` | The three `DISABLE_BOOTSEL_*` bits of `BOOT_FLAGS0` |
 | `secure` | The rows of §5, and only while secure boot is off |
 
 ## 5. `secure`: an open board becomes a secured one
@@ -145,8 +146,8 @@ The writes, in order. Each is read back before the next:
   open page 2, anyone with a cable can add a key of their own.
 - **Secure boot is last,** so until then a mistake leaves a board that still starts.
 - **What isn't here can't be added over USB later.** After step 7 `picotool` can't write page 1, and
-  `secure` no longer runs. The glitch detector bit (decision 5), rollback protection (8) and turning the
-  bootloader off (2) would each need a command of their own in a later release.
+  `secure` no longer runs. Turning the bootloader off has its command (§9); the glitch detector bit
+  (decision 5) and rollback protection (8) would each need one in a later release.
 - **Practise getting back through BOOTSEL first** (4.6b), as the run doesn't stop for it.
 
 **If the run is cut short,** run `secure` again. It reads what is there: a step that is complete is
@@ -214,7 +215,8 @@ refuses unless:
 - you type the first 8 digits of the key's hash.
 
 It says when the other firmware slot holds an image signed with that key: it won't start any more.
-Installing the current release again replaces it.
+Installing the current release again replaces it. With the USB bootloader off (§9) it refuses until
+that is done, since the other slot is then the only way back.
 
 **When a key leaks**
 
@@ -260,7 +262,42 @@ special restart, and `update install` and `update back` start the new image with
 stays open on an A2, to someone who has the board and glitching equipment. An A2 has other
 glitch attacks that nothing closes (E16, E24); an A4 has none of the four.
 
-## 9. What it costs
+## 9. `secure usb-off`: no USB bootloader, for good
+
+Optional, for a Plus 2 W only: a Pico 2 W has no `update` and could never get new firmware again. The
+console isn't affected. The bootloader is the chip's own program; the console over the same cable is SOS's.
+
+It sets `DISABLE_BOOTSEL_USB_PICOBOOT_IFC`, `DISABLE_BOOTSEL_USB_MSD_IFC` and `DISABLE_BOOTSEL_UART_BOOT`,
+in all three copies of `BOOT_FLAGS0`, and reads them back. Run again after a power cut, it completes them.
+
+**What it buys**
+
+- Nobody can erase, copy or replace the flash with a cable alone; they have to get at the flash chip.
+- It closes errata E20 and E21 on an A2, which go through the bootloader, and `update` keeps working.
+
+**What it costs**
+
+- `update install` is the only way to change the firmware. **If neither slot starts, the board is dead.**
+- A forgotten console password can't be got around by erasing the settings. Root over SSH still works
+  with a key on the board, but `passwd` is refused there.
+
+It refuses unless:
+
+- the board is secured, has a root password, and is a Plus 2 W;
+- the running image is confirmed, not on trial;
+- both slots hold an image whose signature verifies, with a key that is valid and not invalid, and that
+  has `update`;
+- you type the board's serial.
+
+**Use it late:** once updates have worked on that board, one to a release signed with the spare among
+them. That image exists from then on, so §7's caution about the spare applies: whoever can load it
+can revoke the main key. After `usb-off` that takes `update` or the flash chip.
+
+`bootkey add` still needs its approval: rewriting the flash chip erases the password as a cable did. The
+BOOTSEL button still confirms key mode's commands, since SOS reads it itself. Held while the board starts, it
+leaves the board stopped until it is started again without it.
+
+## 10. What it costs
 
 - **Adding a key takes a trip to the offline keys.** Root decides, but can't do it alone.
 - **Someone who has the board can revoke a key for good,** the spare as a rule (§7).
@@ -269,7 +306,7 @@ glitch attacks that nothing closes (E16, E24); an A4 has none of the four.
   typed serial or digits, and the button are for that.
 - Flash and RAM: not measured.
 
-## 10. To confirm before it is built on
+## 11. To confirm before it is built on
 
 Read in the datasheet or the SDK, not tried on a chip:
 
@@ -285,24 +322,27 @@ Read in the datasheet or the SDK, not tried on a chip:
 6. On a Pico 2 W, that step 4 leaves the fault record working (to-confirm 2 in
    [decisions.md](decisions.md#to-confirm)).
 7. Reading the BOOTSEL button on the Plus 2 W; the burn ran on dev-1 only.
+8. After `secure usb-off`: `FLASH_UPDATE` restarts still work, and a start with the button held does no harm.
 
-## 11. Testing
+## 12. Testing
 
 - **On the host:** the steps of all three commands against the model of OTP that `rootburn` has, in
   which bits are never cleared, with a power cut after every single write and a second run after
   each. Also the refusals (an approval by a revoked or unknown key, or for another board or key; revoking a blank slot), the
   row lists, and the DER parser (a fuzz target).
 - **On an open board, writing nothing:** the locks at boot, a refused write of 0, key mode's prompt,
-  its timeout, `secure plan`, and `update install` with `BOOTDIS` set (§10, item 1).
+  its timeout, `secure plan`, and `update install` with `BOOTDIS` set (§11, item 1).
 - **On a board given up for it,** once, with throwaway keys that aren't the public ones: the whole
   of §5; the runbook's attacks; an update from key 0 to key 1, over USB and with `update install`;
-  revoke, then an image with the revoked key refused both ways; add. This is permanent and needs the
+  revoke, then an image with the revoked key refused both ways; add; and last, since nothing can be
+  loaded over USB afterwards, `secure usb-off` and one more update. This is permanent and needs the
   user's yes. A power cut on real OTP costs another board, so it stays a host test.
 
-## 12. Steps
+## 13. Steps
 
 1. The locks of §3 at every boot, with their `health` check. Useful by itself.
 2. Key mode, with nothing in it but the prompt and its timeout.
 3. `bootkey revoke` and `bootkey add`.
 4. `secure` and `secure plan`; the burn image goes.
-5. The test board, then the production runbook written anew around `secure`.
+5. `secure usb-off`.
+6. The test board, then the production runbook written anew around `secure`.

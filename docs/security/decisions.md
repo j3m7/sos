@@ -13,7 +13,7 @@ a production board until dev-1 is tested and working" (2026-11-25).
 | # | Decision | dev-1 | Production board (to be revisited) |
 |---|---|---|---|
 | 1 | Debug port | Stays on | Off for good* |
-| 2 | USB bootloader | Kept | Kept* |
+| 2 | USB bootloader | Kept | Kept; on a Plus 2 W root can turn it off later* |
 | 3 | Reboot into bootloader on command | Kept | Plus 2 W: kept, `update` needs it. Pico 2 W: removed (`DISABLE_WATCHDOG_SCRATCH`)* |
 | 4 | Signing keys | The two public dev keys in `keys/`; slots 2 and 3 left blank | Two keys made off the development machine; slots 2 and 3 left blank* |
 | 5 | Glitch detector | Armed by the firmware at boot (sensitivity 3); not set in OTP | Armed by the firmware the same way. **Deferred:** the OTP bit waits for the week-long test |
@@ -59,7 +59,8 @@ back from a forgotten console password: with the bootloader disabled, the config
 be erased from outside, and the console is locked for good (SSH with a trusted key still
 works).
 
-**Agreed 2026-12-26, not built:** kept on a production board.
+**Agreed 2026-12-26, not built:** kept on a production board when it is secured. On a Plus 2 W root can
+turn it off for good later ([keys-on-the-board.md](keys-on-the-board.md) §9; 2026-12-27).
 
 ### 3. Reboot into the bootloader on command
 
