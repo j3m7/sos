@@ -1,7 +1,7 @@
 # A Wi-Fi network of the board's own: design note
 
-Status (2026-12-27): proposed, not built; reviewed once against the code by a second agent, and
-corrected. 2026-12-27, later: the user chose plain forwarding over source NAT for stage 3
+Status (2026-12-27): issues 1 and 2 of §12 are built (`SOS_FEATURE_AP`, off by default): the network
+runs, and clients need fixed addresses. The DHCP and DNS servers (§7, §8) are not. 2026-12-27, earlier: the user chose plain forwarding over source NAT for stage 3
 (§13). The same day the access point was tried on a board (§3.1), and five points that didn't fit
 `main` or the driver were corrected. The defaults in §11 were put to the user with the plan and stand until the review of
 this note changes them. Milestone 1 (§2) is the work of the four issues in §12 (#1805-#1808); the later stages in
@@ -81,8 +81,9 @@ addresses.
   passphrase isn't known; `cyw43_ll_wifi_ap_init()` ignores what most of its requests to the chip return.
   WPA3 can't have it that way: SAE needs the passphrase, and the driver takes one key for both, so
   transition mode needs a change to the driver or another answer (§13, stage 1).
-- **Clients that join at the same moment** are what a power cut gives. SOS's station tries for 30 s and
-  then again; whether both get in by then wasn't tried. It is a test of issue 2.
+- **With an address set by `wifi mac`** the network uses that one on the air, and clients join and come back.
+- **Clients that join at the same moment** are what a power cut gives. With SOS as the access point both
+  were in after 5 s, 4 of 4, and after a restart too (§3.2).
 - Not tried: clients other than SOS boards, WPA3, the Pico 2 W as the access point.
 
 What WPA2 leaves open, and why it is acceptable here:
@@ -93,6 +94,40 @@ What WPA2 leaves open, and why it is acceptable here:
   seen their handshakes, and could pose as the board's network. SSH is what protects a session.
 - Without protected management frames anyone can disconnect clients at will. A nuisance, not a way in.
 - Taking one client off means a new passphrase for all.
+
+### 3.2 When the network stops and starts again
+
+Tried 2026-12-27 with the chip's events traced on both sides, SOS on all boards. Left to the driver, a
+client never gets back: it shows "connected", and nothing goes through until it is told to join anew.
+
+1. The client doesn't hear that the network stops. Once it is back, the client still sends, and the
+   access point's chip tells it to go away (reason 7).
+2. The client's chip then associates *again*, as one that was there before (event 10 at the access
+   point, where a new client gives event 8). The access point's chip lets it in and never starts the key
+   exchange. The driver tries the same every 5.6 s, without end.
+3. The client's driver goes on calling its link up.
+
+A client that leaves first and then joins is let in, its keys there after some 15 ms. So:
+
+- **the access point sends a client that associates again away**, with reason 2, "the authentication from
+  before holds no longer" (`wifi_ap.c`): the driver of an SOS client leaves at that, and joins anew;
+- **an SOS client takes an association without keys for a lost link** after 3 s (`keys_lost()` in
+  `wifi.c`), whatever access point it is.
+
+| who has it | traffic after the network was back |
+|---|---|
+| nobody | never, in every try |
+| the client | 10.6 to 13.2 s, 4 of 4 |
+| the access point | 2.3 to 6.7 s, 4 of 4 |
+| the access point, two clients at once (one with its own fix in the first 8) | 2.1 to 12.3 s, 20 of 20 |
+
+**Clients aren't told when the network stops.** Tried with reason 2 to each before it went: they lose the
+link, find the network gone and go to their next saved one, so none was back after a restart. A client
+that isn't told waits, "connected", and the ways above bring it back. After `wifi ap off` it goes on
+saying so until it is told to connect, or the network returns.
+
+Not tried: phones and laptops. One that answers reason 2 by associating again as before would go round
+in circles; the log then says once a minute that a client has to start over.
 
 ## 4. Bringing the interface up and down
 
@@ -204,8 +239,7 @@ an access point that is up:
 | the LED's `net_ok` | the station's own state in `wifi` and `net`, and in what scripts read of it (`src/script/script_health.c`) |
 | `ping`, and what scripts ask (`src/script/script_net.c`) | |
 
-A restart takes the access point down first, in `wifi_leave_for_restart()`, which today does nothing
-unless the station is joined or joining. Whether clients then notice at once is a test of issue 2.
+A restart takes the access point down first, in `wifi_leave_for_restart()`. What clients make of it: §3.2.
 
 **`wifi ap on` is for the console only**, like the commands that could lock root out. Over SSH on the
 LAN it would end the session, and the board would come back on the access point only. With `on`

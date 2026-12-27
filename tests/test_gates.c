@@ -187,7 +187,8 @@ static const count_t expected[] = {
     // Other root gates: what changes the configuration or the card.
     {"ssh/ssh_cmd.c", 3, 0, 0, 0, 0},              // user and key add and del
     {"ssh/group_cmd.c", 2, 0, 0, 0, 0},            // group add and del, join and leave (groups.md §7)
-    {"net/wifi_cmd.c", 14, 0, 0, 0, 0},
+    {"net/wifi_cmd.c", 14, 0, 1, 0, 0},            // is_root: `wifi connect` with a network of the board's own
+    {"net/wifi_ap_cmd.c", 1, 1, 0, 0, 0},          // `wifi ap`: root; on, off and key: at the console too
     {"pkg/pkgcmd.c", 0, 0, 1, 0, 0},     // the system's area for root, else the user's own home
     {"pkg/pkgkeys.c", 0, 0, 1, 0, 0},    // `pkg key add` and `remove`; anyone may list
     {"shell/console_cmd.c", 1, 0, 1, 0, 0},        // `console uart on` and `off`; and help
@@ -265,6 +266,7 @@ static const flags_t expected_flags[] = {
     // The tables: the words of each command that only root, or only the console, gets.
     {"shell/shell.c", 48, 8, 0},                   // SHELL_CONSOLE: those of §8.2 that are words, named below
     {"net/wifi_cmd.c", 13, 0, 0},
+    {"net/wifi_ap_cmd.c", 1, 4, 0},                // set; on, off, key and key new
     {"pkg/pkgcmd.c", 2, 0, 0},           // `pkg key add`, `remove`
     {"shell/console_cmd.c", 2, 0, 0},              // console uart on and off
     {"httpd/httpd_cmd.c", 5, 0, 0},                // httpd start, stop, on, off and reload
@@ -383,7 +385,7 @@ static const fn_gate_t fn_expected[] = {
     {"files/sdcard.c", "sdcard_command", 0, 0, 2, 0},
     {"net/wifi_cmd.c", "cmd_dns", 1, 0, 0, 0},
     {"net/wifi_cmd.c", "cmd_ip", 1, 0, 0, 0},
-    {"net/wifi_cmd.c", "wifi_command", 12, 0, 0, 0},
+    {"net/wifi_cmd.c", "wifi_command", 12, 0, 1, 0},
     {"shell/shell.c", "into_key_mode", 0, 1, 0, 0},
     {"shell/shell.c", "cmd_config", 0, 1, 0, 0},
     {"shell/shell.c", "cmd_dmesg", 0, 0, 1, 0},
@@ -510,6 +512,7 @@ static unsigned fn_scan(const char *rel, fn_gate_t *out, unsigned max) {
 // the shell then refuses it before it starts. For the others the save itself is enough, and why is
 // said here.
 #define FLAGGED NULL
+#define ASKS "the command asks itself first (shell_refused_on_trial()), and saves before it does the rest"
 #define ONLY_SAVES "it saves first, and does the rest only if that went well"
 #define TAKES_AWAY "it holds until the restart even if it isn't saved"
 typedef struct {
@@ -538,6 +541,10 @@ static const saver_t savers[] = {
     {"net/wg.c", "wg_save", "wg setup is flagged; wg import, key own and on save first; wg off stops the tunnel either way"},
     {"net/wifi.c", "key_refused", "no command: a key the access point refused is taken away; " TAKES_AWAY},
     {"net/wifi.c", "psk_advance", "no command: a network's key, worked out after a connection and only if it can be saved; a refusal leaves all as it was"},
+    {"net/wifi_ap_cmd.c", "save_all", ASKS},
+    {"net/wifi_ap_cmd.c", "turn_off", ASKS},
+    {"net/wifi_ap_cmd.c", "set", ASKS},
+    {"net/wifi_ap_cmd.c", "new_key", ASKS},
     {"net/wifi_cmd.c", "cmd_dns", ONLY_SAVES},
     {"net/wifi_cmd.c", "cmd_ip", ONLY_SAVES},
     {"net/wifi_cmd.c", "on_wifi_password", FLAGGED},
@@ -854,7 +861,7 @@ TEST(the_forms_of_the_design_lists_carry_the_marks_they_should) {
         // §8.2: stays on the console, root or not
         {"setup", "setup", "console"}, {"config", "config reset", "console"},
         {"passwd", "passwd", "console"}, {"rootsecret", "rootsecret forget", "console"},
-        {"poweroff", "poweroff --halt", "console"},
+        {"poweroff", "poweroff --halt", "console"}, {"wifi", "wifi ap on", "console"},
         // §8.1: the Wi-Fi and network settings
         {"wifi", "wifi set", "root"}, {"wifi", "wifi country", "root"},
         {"wifi", "wifi power", "change"}, {"wifi", "wifi keepalive", "root"},

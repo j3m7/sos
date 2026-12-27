@@ -42,6 +42,10 @@ const char *ap_conf_set_address(settings_network_t *net, const char *text);
 // A passphrase from this many random bytes: letters and digits that aren't mistaken for others.
 void ap_conf_password(const uint8_t random[AP_PASSWORD_LEN], char out[AP_PASSWORD_LEN + 1]);
 
+// Put `allow ssh|dns|dhcp on ap` first in the rules, those that aren't there. False, and nothing is
+// changed: there is no room.
+bool ap_conf_rules(fw_set_t *s);
+
 // Do two subnets share addresses?
 bool ap_conf_overlaps(uint32_t a, unsigned a_prefix, uint32_t b, unsigned b_prefix);
 

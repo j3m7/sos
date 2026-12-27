@@ -34,7 +34,19 @@ void wifistat_print(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 
 // The driver makes its interface lwIP's default one. Routes are SOS's (src/net/route_out.h), so there
 // is none: whatever got past them would have nowhere to go.
+// The board's own network gets its address, and no gateway, before it is on the air (src/net/wifi_ap.c).
+#if SOS_HAVE_AP
+struct netif;
+void sos_cyw43_ap_added(struct netif *n);
+#define CYW43_CB_TCPIP_INIT_EXTRA(self, itf)                        \
+    do {                                                            \
+        netif_set_default(NULL);                                    \
+        if ((itf) == CYW43_ITF_AP)                                  \
+            sos_cyw43_ap_added(&(self)->netif[CYW43_ITF_AP]);       \
+    } while (0)
+#else
 #define CYW43_CB_TCPIP_INIT_EXTRA(self, itf) netif_set_default(NULL)
+#endif
 
 #define CYW43_FAIL_FAST_CHECK(res) wifistat_fail((res), __func__)
 #define CYW43_PRINTF(...) wifistat_print(__VA_ARGS__)

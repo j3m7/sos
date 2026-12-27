@@ -114,6 +114,30 @@ void ap_conf_password(const uint8_t random[AP_PASSWORD_LEN], char out[AP_PASSWOR
     out[AP_PASSWORD_LEN] = '\0';
 }
 
+bool ap_conf_rules(fw_set_t *s) {
+    static const uint8_t what[] = {FW_DHCP, FW_DNS, FW_SSH};    // each goes before the last
+    fw_set_t to = *s;
+    for (unsigned i = 0; i < sizeof(what); i++) {
+        const fw_rule_t r = {.verdict = FW_ALLOW, .what = what[i], .interface = FW_AP};
+        uint8_t want[FW_RULE_LEN], have[FW_RULE_LEN];
+        bool there = false;
+        fw_rule_save(&r, want);
+        for (unsigned k = 0; k < to.rules; k++) {
+            fw_rule_save(&to.rule[k], have);
+            there = there || !memcmp(want, have, sizeof(want));
+        }
+        if (there)
+            continue;
+        if (to.rules == FW_RULES)
+            return false;
+        memmove(&to.rule[1], &to.rule[0], to.rules * sizeof(to.rule[0]));
+        to.rule[0] = r;
+        to.rules++;
+    }
+    *s = to;
+    return true;
+}
+
 bool ap_conf_overlaps(uint32_t a, unsigned a_prefix, uint32_t b, unsigned b_prefix) {
     return prefix_has(a, a_prefix < b_prefix ? a_prefix : b_prefix, b);
 }

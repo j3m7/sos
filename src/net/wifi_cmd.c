@@ -24,6 +24,10 @@
 #include "core/log.h"
 #include "core/settings.h"
 #include "net/wifi.h"
+#include "net/wifi_ap.h"
+#if SOS_HAVE_AP
+#include "net/wifi_ap_cmd.h"
+#endif
 #include "net/wifi_psk.h"
 #include "net/wifistat.h"
 #if SOS_HAVE_WIREGUARD
@@ -602,6 +606,10 @@ static void mac_set(shell_t *sh, const char *word) {
 void wifi_command(shell_t *sh, char *args) {
     if (!args || !*args) {
         wifi_show(sh);
+#if SOS_HAVE_AP
+    } else if (!strncmp(args, "ap", 2) && (args[2] == ' ' || !args[2])) {
+        wifi_ap_command(sh, args + 2);
+#endif
     } else if (!strcmp(args, "scan")) {
         const char *why = wifi_scan_start();
         if (why) {
@@ -645,7 +653,10 @@ void wifi_command(shell_t *sh, char *args) {
         if (wifi_up() && strcmp(wifi_ssid(), settings()->wifi[0].ssid))
             shell_eprintf(sh, "takes effect on the next Wi-Fi connect ('wifi connect')\n");
     } else if (!strcmp(args, "connect")) {
-        if (shell_require_root(sh)) {
+        if (shell_require_root(sh) && wifi_ap_on()) {
+            shell_eprintf(sh, "wifi connect: the board runs its own network ('wifi ap off' ends it)\n");
+            shell_job_failed(sh);
+        } else if (shell_is_root(sh)) {
             shell_log_change(sh, "wifi: connect asked (the link is dropped and made again)");
             wifi_reconnect();
         }
@@ -768,6 +779,9 @@ static const shell_word_t on_off_admin[] = {
     {"on", NULL, SHELL_ROOT}, {"off", NULL, SHELL_ROOT}, END};
 const shell_word_t wifi_words[] = {
     W("scan"),
+#if SOS_HAVE_AP
+    {"ap", wifi_ap_words, 0},
+#endif
     {"stats", (const shell_word_t[]){W("chip"), END}, 0},
     {"set", NULL, SHELL_ROOT | SHELL_SAVES},
     {"add", NULL, SHELL_ROOT | SHELL_SAVES},

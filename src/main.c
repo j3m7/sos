@@ -85,6 +85,7 @@
 #endif
 #include "net/netrand.h"
 #include "net/wifi.h"
+#include "net/wifi_ap.h"
 #include "shell/console_hold.h"
 #include "shell/console_uart.h"
 #include "shell/login.h"
@@ -525,6 +526,7 @@ int main(void) {
 #endif
         POLL_MARK("wifi");
         wifi_poll();
+        wifi_ap_poll();                 // the board's own network, if it is to run one
         fw_poll();                      // a change to the filter on trial: is its time up?
         route_poll();                   // or to the routes
 #if SOS_HAVE_WIREGUARD
@@ -555,7 +557,8 @@ int main(void) {
             loop_due(to_us_since_boot(sshd_retry_at));
         POLL_MARK("timesync-start");
         // Without the Wi-Fi chip or a network to join, no boot check of the RTC will come.
-        timesync_network_possible(board_radio_ok() && settings()->wifi[0].ssid[0] != '\0');
+        timesync_network_possible(board_radio_ok() && settings()->wifi[0].ssid[0] != '\0' &&
+                                  !wifi_ap_on());
         if (wifi_up())
             timesync_network_up();      // starts an NTS sync when one is due (SNTP: on request only)
         POLL_MARK("sensors");

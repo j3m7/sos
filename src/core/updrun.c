@@ -29,6 +29,7 @@
 #include "core/version.h"
 #include "core/wdog.h"
 #include "net/wifi.h"
+#include "net/wifi_ap.h"
 #include "ssh/hostkey.h"
 #include "ssh/sshd.h"
 
@@ -281,7 +282,7 @@ static updtrial_state_t state(void) {
         .health_ok = true,
         .config_ok = settings_readable() && !lost_config(),
         .network_ok = !lost_network(),
-        .wifi_wanted = c->wifi[0].ssid[0] || (had & UPDTRIAL_HAD_WIFI),
+        .wifi_wanted = c->wifi[0].ssid[0] || wifi_ap_on() || (had & UPDTRIAL_HAD_WIFI),
         .wifi_joined = wifi_network(),
         .ssh_wanted = c->key_count || (had & UPDTRIAL_HAD_SSH),
         .ssh_listening = sshd_running(),

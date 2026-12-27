@@ -183,7 +183,7 @@ static bool change(shell_t *sh, const fw_set_t *s, const char *what, fw_save_fn 
     if (!who(sh, &w))
         return false;
     // What couldn't be kept isn't tried either.
-    const char *why = how == save ? settings_network_may_save() : NULL;
+    const char *why = how != replace ? settings_network_may_save() : NULL;
     if (why) {
         failed(sh, why);
         return false;
@@ -206,6 +206,10 @@ static bool change(shell_t *sh, const fw_set_t *s, const char *what, fw_save_fn 
     else
         shell_eprintf(sh, "fw: %s\n", what);
     return true;
+}
+
+bool fw_change(shell_t *sh, const fw_set_t *s, const char *what, fw_save_fn how) {
+    return change(sh, s, what, how);
 }
 
 // A whole number from 1 to max, or 0.

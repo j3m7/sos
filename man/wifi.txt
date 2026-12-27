@@ -9,6 +9,10 @@ SYNOPSIS
     wifi retries [<n> | default]                     (change: root)
     wifi mac [<address> | default]                   (change: root)
     wifi scan
+    wifi ap                                                (root)
+    wifi ap on | off | key [new]                   (console only)
+    wifi ap set name <name> | channel <n>                  (root)
+    wifi ap set address <address>/<length> | security wpa2 (root)
     wifi stats [chip]
     wifi iovar <name> [<value>]                            (root)
     wifi keepalive on | off                                (root)
@@ -98,10 +102,36 @@ DESCRIPTION
     stops the once-a-minute address announcement until reboot, for testing
     (see 'net').
 
+    'wifi ap' is about a Wi-Fi network of the board's own, in firmware built
+    with it ('version' lists AP). 'wifi ap on' starts it, now and at every
+    boot, and shows its name and passphrase, which is made the first time.
+    The board then joins no other network and doesn't scan: 'wifi ap off'
+    goes back to the saved ones. Both are for the USB console, as they end
+    every session over the network. 'wifi ap key' shows the passphrase, and
+    'wifi ap key new' makes another, which every client must be told.
+
+    Clients aren't told when it stops: they wait, and are back some seconds
+    after it is. After 'wifi ap off', use 'wifi connect' on a client that is
+    to go to another network.
+
+    'wifi ap' shows its state and the clients on it. 'wifi ap set' changes
+    it from the next start on; 'default' in place of a value goes back:
+        name        up to 32 bytes; else 'sos-' and the board's hostname
+        channel     1 to 11, or 13 where the country allows it; else 6
+        address     the board's own there, in a private network of /24 to
+                    /28; else 192.168.4.1/24
+        security    wpa2, the only one so far
+    The board gives out no addresses yet: set one by hand on each client.
+
+    What clients may reach on the board is up to 'fw', where the network is
+    'ap' and closed. 'wifi ap on' adds the rules that let in ssh, dns and
+    dhcp, and 'wifi ap off' leaves them. Clients reach each other through the
+    Wi-Fi chip, which no rule changes.
+
     One question at a time: while another shell has a 'wifi set' or 'wifi
     add' question open, it says 'busy: <who> has a question open: try again
     when it is answered' (<who> is 'console', or a login's 'name/slot') and
     asks nothing.
 
 SEE ALSO
-    net, setup, hostname, config, health
+    net, fw, setup, hostname, config, health
