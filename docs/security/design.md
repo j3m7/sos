@@ -201,8 +201,10 @@ section 10.9.)
 
 **Arming it in OTP.**
 
-- `CRIT1.GLITCH_DETECTOR_ENABLE` arms it from the first instant after reset. Once written to OTP
-  it can't be turned off.
+- `CRIT1.GLITCH_DETECTOR_ENABLE` arms it from the first instant after reset, before the boot ROM runs. The
+  bit can't be taken back. Once firmware runs it can still turn the detector off (`DISARM`) or give it
+  another sensitivity (`SENSITIVITY`) until the next reset, unless `LOCK` is set. So a false alarm can make a
+  board unusable only if it comes before the firmware has started.
 - `CRIT1.GLITCH_DETECTOR_SENS`, 0 to 3, sets how easily it fires. Each step makes the detectors
   react to a smaller disturbance (the delay they measure against goes from 75% to 120% of the
   clock period in steps of 15%). It is a two-bit OTP field, and OTP bits only go from 0 to 1:
@@ -227,7 +229,7 @@ be.
 **What it costs.** A detector too sensitive for the board resets a healthy board: spurious
 restarts under load, when the Wi-Fi radio transmits, or on a marginal USB supply. A detector
 reset also clears the watchdog scratch registers, where SOS keeps its record of the last fault,
-so that record is lost for such a reset. Armed in OTP, it is permanent.
+so that record is lost for such a reset. Armed in OTP, it is on at every start.
 
 **What it buys.** It makes voltage glitching harder, not impossible, and it doesn't cover the
 other methods. From Raspberry Pi's write-up of the hacking challenge results (January 2025):
@@ -247,9 +249,9 @@ more attempts.
 
 **Software can disarm it.** The detector block has a `DISARM` register, and the firmware
 doesn't lock the detector's registers (its `LOCK` register) today, so a bug could be used to
-switch it off. Locking them on a secured board is to-confirm item 5.
+switch it off. Locking them is to-confirm item 5.
 
-Whether and at which sensitivity to arm it in OTP is decision 5.
+A production board arms it in OTP (decision 5).
 
 ## Stack canaries
 
