@@ -33,7 +33,6 @@
 // standard's (IEEE 802.11, table 9-49).
 #define SEND_AWAY       (201u << 1 | 1u)
 #define REASON_INVALID  2u                  // the authentication from before holds no longer
-#define REASON_LEAVING  3u                  // the network goes
 #define REASSOC_IND     10u                 // the chip's event: a client has associated again
 
 typedef enum { A_OFF, A_KEY, A_UP, A_WAIT } ap_st_t;
@@ -139,7 +138,7 @@ bool wifi_ap_stop(void) {
         // the watchdog is fed between, as this comes before a restart too.
         unsigned n = wifi_ap_clients(macs), told = 0;
         wdog_feed();
-        while (told < n && send_away(macs[told], REASON_LEAVING))
+        while (told < n && send_away(macs[told], REASON_INVALID))
             told++;
         if (told)
             sleep_ms(GOODBYE_MS);
