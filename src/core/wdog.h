@@ -33,7 +33,7 @@ bool wdog_caused_reset(void);
 // after it.
 void wdog_reboot(void) __attribute__((noreturn));
 
-#if SOS_BOARD_PLUS2
+#if SOS_HAVE_SLOTS
 // The same, into the image in the update slot at `slot_offset`, once, on trial (docs/design/ota.md
 // §4). Returns only if the boot ROM refuses.
 void wdog_reboot_update(uint32_t slot_offset);

@@ -11,8 +11,8 @@
 //   - a page whose lock word says Secure code can't write refuses every write, the lock word
 //     included (it is "write-protected by its own permissions").
 //
-// A row written with error correction keeps its 16 data bits in bits 15:0 and a stand-in for
-// the correction bits above them (never zero, so that a written row of zeros isn't blank).
+// A row written with error correction keeps its 16 data bits in bits 15:0 and the correction bits
+// above them, as the chip does.
 //
 // The properties under test, beyond "it works": whatever goes wrong and wherever, the board
 // is never left with a page that reads as a root secret unless the whole write verified;
@@ -22,6 +22,7 @@
 #include <string.h>
 
 #include "core/rootburn.h"
+#include "core/statecheck.h"
 #include "test.h"
 
 #define ROWS 4096
@@ -35,7 +36,7 @@ static bool rng_fails, rng_same;
 static int present_calls, present_until = -1;   // present() says no from this call on
 static unsigned rng_seed;
 
-static uint32_t ecc_bits(uint16_t v) { return ((uint32_t)(v * 37u + 11u) & 0x1fu) << 16 | 0x200000u; }
+static uint32_t ecc_bits(uint16_t v) { return statecheck_otp_ecc(v) & 0x3f0000u; }
 static bool sec_locked(unsigned page) { return !roototp_secure_can_write(lock1[page]); }
 
 // 0: the program lands; 1: it reports failure; 2: it reports success and nothing changes.
@@ -577,9 +578,9 @@ TEST(when_to_stop) {
     CHECK(rootburn_must_stop(ROOTBURN_LOCK));
     for (int r = ROOTBURN_OK; r <= ROOTBURN_LOCK; r++)
         CHECK(strlen(rootburn_result_text((rootburn_result_t)r)) > 10);
-    CHECK_EQ(ROOTBURN_LOCK_WORD, 0x3d3d3d);
+    CHECK_EQ(ROOTBURN_LOCK_WORD, 0x3c3c3c);
     CHECK(!roototp_bootloader_can_write(ROOTBURN_LOCK_WORD));
-    CHECK(!roototp_secure_can_write(ROOTBURN_LOCK_WORD));
+    CHECK(roototp_secure_can_write(ROOTBURN_LOCK_WORD));    // for `shred`
     CHECK(roototp_secure_can_write(0));
     CHECK(roototp_secure_can_write(0x303030));          // bootloader locked only
     CHECK(roototp_secure_can_write(0x000001));          // one copy of three: no effect

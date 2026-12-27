@@ -420,10 +420,23 @@ int settings_console_check_step(void) {
     return right ? 1 : -1;
 }
 
+int settings_console_check_now(const char *password) {
+    int r = 0;
+    if (pw_checking || !settings_console_check_begin(password))
+        return 0;
+    while (!r)
+        r = settings_console_check_step();
+    return r;
+}
+
 void settings_console_check_abort(void) {
     if (pw_checking)
         pwv_abort(&pw_job);
     pw_checking = false;
+}
+
+bool settings_console_checking(void) {
+    return pw_checking;
 }
 
 // --- loading -------------------------------------------------------------------------------------

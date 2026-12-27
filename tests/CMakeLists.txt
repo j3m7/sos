@@ -61,7 +61,8 @@ endforeach()
 # The board family (cmake/board.cmake, core/pins.h): the Pico 2 family, except for a target that
 # sets the property SOS_BOARD_PLUS2 (test_pin_cmd_plus2).
 add_compile_definitions(
-    $<IF:$<BOOL:$<TARGET_PROPERTY:SOS_BOARD_PLUS2>>,SOS_BOARD_PLUS2=1,SOS_BOARD_PLUS2=0>)
+    $<IF:$<BOOL:$<TARGET_PROPERTY:SOS_BOARD_PLUS2>>,SOS_BOARD_PLUS2=1,SOS_BOARD_PLUS2=0>
+    SOS_HAVE_SLOTS=0)
 # The carrier (cmake/board.cmake): the host tests test the Adalogger's, card code included.
 add_compile_definitions(SOS_CARRIER_ADALOGGER=1 SOS_HAVE_FILES=1)
 
@@ -466,6 +467,17 @@ add_test(NAME ping_msg COMMAND test_ping_msg)
 add_executable(test_failcount test_failcount.c ${SOS_ROOT}/src/core/failcount.c)
 target_include_directories(test_failcount PRIVATE ${SOS_ROOT}/src)
 add_test(NAME failcount COMMAND test_failcount)
+
+# src/core/keymode.c: the console-only boot that asks for the password, a confirmation and the button.
+add_executable(test_keymode test_keymode.c ${SOS_ROOT}/src/core/keymode.c)
+target_include_directories(test_keymode PRIVATE ${SOS_ROOT}/src)
+add_test(NAME keymode COMMAND test_keymode)
+
+# src/core/keyburn.c: adding and revoking a boot key, against a model of OTP, with the power cut everywhere.
+add_executable(test_keyburn test_keyburn.c ${SOS_ROOT}/src/core/keyburn.c ${SOS_ROOT}/src/core/bootkey.c
+    ${SOS_ROOT}/src/core/statecheck.c ${SOS_ROOT}/src/core/config.c ${SOS_ROOT}/src/core/pins.c)
+target_include_directories(test_keyburn PRIVATE ${SOS_ROOT}/src)
+add_test(NAME keyburn COMMAND test_keyburn)
 
 # src/shell/keys.c: terminal key decoding (escape sequences to key codes).
 add_executable(test_keys test_keys.c ${SOS_ROOT}/src/shell/keys.c)
@@ -1040,6 +1052,10 @@ add_test(NAME history COMMAND test_history)
 add_executable(test_slot test_slot.c ${SOS_ROOT}/src/core/slot.c)
 target_include_directories(test_slot PRIVATE ${SOS_ROOT}/src)
 add_test(NAME slot COMMAND test_slot)
+add_executable(test_slot_4mb test_slot.c ${SOS_ROOT}/src/core/slot.c)     # the Pico 2 W's
+target_include_directories(test_slot_4mb PRIVATE ${SOS_ROOT}/src)
+target_compile_definitions(test_slot_4mb PRIVATE SOS_SLOTS_4MB=1)
+add_test(NAME slot_4mb COMMAND test_slot_4mb)
 # src/core/updimg.c: the images `update install` takes.
 add_executable(test_updimg test_updimg.c ${SOS_ROOT}/src/core/updimg.c)
 target_include_directories(test_updimg PRIVATE ${SOS_ROOT}/src)
@@ -1070,6 +1086,13 @@ add_executable(test_updrun test_updrun.c ${SOS_ROOT}/src/core/flashslot.c
 target_include_directories(test_updrun BEFORE PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs/updrun
     ${SOS_ROOT}/src)
 add_test(NAME updrun COMMAND test_updrun)
+add_executable(test_updrun_4mb test_updrun.c ${SOS_ROOT}/src/core/flashslot.c
+    ${SOS_ROOT}/src/core/updtrial.c ${SOS_ROOT}/src/core/updimg.c ${SOS_ROOT}/src/core/config.c
+    ${SOS_ROOT}/src/core/pins.c)
+target_include_directories(test_updrun_4mb BEFORE PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs/updrun
+    ${SOS_ROOT}/src)
+target_compile_definitions(test_updrun_4mb PRIVATE SOS_SLOTS_4MB=1)
+add_test(NAME updrun_4mb COMMAND test_updrun_4mb)
 # src/core/flashop.c: which stores it holds during a trial.
 add_executable(test_flashop test_flashop.c ${SOS_ROOT}/src/core/flashop.c)
 target_include_directories(test_flashop BEFORE PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs/updrun
@@ -1626,12 +1649,37 @@ if (EXISTS ${WOLFSSL_ROOT}/wolfcrypt/src/aes.c)
     target_link_libraries(test_roototp PRIVATE wolfcrypt_host)
     add_test(NAME roototp COMMAND test_roototp)
 
-    # src/core/rootburn.c: writing the root secret into OTP (the burn image only).
+    # src/core/rootburn.c: writing the root secret into OTP.
     add_executable(test_rootburn test_rootburn.c ${SOS_ROOT}/src/core/rootburn.c
-        ${SOS_ROOT}/src/core/roototp.c)
+        ${SOS_ROOT}/src/core/roototp.c ${SOS_ROOT}/src/core/statecheck.c ${SOS_ROOT}/src/core/bootkey.c
+        ${SOS_ROOT}/src/core/config.c ${SOS_ROOT}/src/core/pins.c)
     target_include_directories(test_rootburn PRIVATE ${SOS_ROOT}/src)
     target_link_libraries(test_rootburn PRIVATE wolfcrypt_host)
     add_test(NAME rootburn COMMAND test_rootburn)
+    # src/core/shredotp.c: destroying a root secret in OTP, with the real rootburn.c.
+    add_executable(test_shredotp test_shredotp.c ${SOS_ROOT}/src/core/shredotp.c
+        ${SOS_ROOT}/src/core/rootburn.c ${SOS_ROOT}/src/core/roototp.c ${SOS_ROOT}/src/core/statecheck.c
+        ${SOS_ROOT}/src/core/bootkey.c ${SOS_ROOT}/src/core/config.c ${SOS_ROOT}/src/core/pins.c)
+    target_include_directories(test_shredotp PRIVATE ${SOS_ROOT}/src)
+    target_link_libraries(test_shredotp PRIVATE wolfcrypt_host)
+    add_test(NAME shredotp COMMAND test_shredotp)
+    # src/core/shredrun.c: `shred`, all of it over one model of flash, OTP and card.
+    add_executable(test_shredrun test_shredrun.c ${SOS_ROOT}/src/core/shredrun.c
+        ${SOS_ROOT}/src/core/shredotp.c ${SOS_ROOT}/src/core/shredrec.c ${SOS_ROOT}/src/core/shredlock.c
+        ${SOS_ROOT}/src/core/secureburn.c ${SOS_ROOT}/src/core/rootburn.c ${SOS_ROOT}/src/core/roototp.c
+        ${SOS_ROOT}/src/core/keyburn.c ${SOS_ROOT}/src/core/bootkey.c ${SOS_ROOT}/src/core/consoleonly.c
+        ${SOS_ROOT}/src/core/statecheck.c ${SOS_ROOT}/src/core/config.c ${SOS_ROOT}/src/core/pins.c)
+    target_include_directories(test_shredrun PRIVATE ${SOS_ROOT}/src)
+    target_link_libraries(test_shredrun PRIVATE wolfcrypt_host)
+    add_test(NAME shredrun COMMAND test_shredrun)
+    # src/core/secureburn.c: `secure`, with the real rootburn.c and keyburn.c.
+    add_executable(test_secureburn test_secureburn.c ${SOS_ROOT}/src/core/secureburn.c
+        ${SOS_ROOT}/src/core/rootburn.c ${SOS_ROOT}/src/core/roototp.c ${SOS_ROOT}/src/core/keyburn.c
+        ${SOS_ROOT}/src/core/bootkey.c ${SOS_ROOT}/src/core/consoleonly.c ${SOS_ROOT}/src/core/statecheck.c
+        ${SOS_ROOT}/src/core/config.c ${SOS_ROOT}/src/core/pins.c)
+    target_include_directories(test_secureburn PRIVATE ${SOS_ROOT}/src)
+    target_link_libraries(test_secureburn PRIVATE wolfcrypt_host)
+    add_test(NAME secureburn COMMAND test_secureburn)
 
     # src/core/pwverify.c: the console password's verifier (PBKDF2-HMAC-SHA256, then keyed).
     add_executable(test_pwverify test_pwverify.c ${SOS_ROOT}/src/core/pwverify.c)
@@ -1714,6 +1762,22 @@ if (TARGET wolfcrypt_host AND OpenSSL_FOUND)
     target_include_directories(test_k256 PRIVATE ${SOS_ROOT}/src)
     target_link_libraries(test_k256 PRIVATE wolfcrypt_sp_host OpenSSL::Crypto)
     add_test(NAME k256 COMMAND test_k256)
+
+    # src/core/keyadd.c: the keys and signatures pasted for `bootkey add`, against OpenSSL's.
+    add_executable(test_keyadd test_keyadd.c ${SOS_ROOT}/src/core/keyadd.c ${SOS_ROOT}/src/core/k256.c
+        ${SOS_ROOT}/src/core/bootkey.c ${SOS_ROOT}/src/core/config.c ${SOS_ROOT}/src/core/pins.c
+        ${SOS_ROOT}/src/core/heaptag.c)
+    target_include_directories(test_keyadd PRIVATE ${SOS_ROOT}/src)
+    target_link_libraries(test_keyadd PRIVATE wolfcrypt_sp_host OpenSSL::Crypto)
+    add_test(NAME keyadd COMMAND test_keyadd)
+
+    # src/core/imgcheck.c: would the boot ROM start this image with secure boot on?
+    add_executable(test_imgcheck test_imgcheck.c ${SOS_ROOT}/src/core/imgcheck.c ${SOS_ROOT}/src/core/k256.c
+        ${SOS_ROOT}/src/core/bootkey.c ${SOS_ROOT}/src/core/fullcheck.c ${SOS_ROOT}/src/core/updimg.c
+        ${SOS_ROOT}/src/core/heaptag.c)
+    target_include_directories(test_imgcheck PRIVATE ${SOS_ROOT}/src)
+    target_link_libraries(test_imgcheck PRIVATE wolfcrypt_sp_host OpenSSL::Crypto)
+    add_test(NAME imgcheck COMMAND test_imgcheck)
 
     # src/core/setrec.c: a settings record in two copies (docs/design/settings-store.md §5).
     add_executable(test_setrec test_setrec.c ${SOS_ROOT}/src/core/setrec.c
@@ -3040,6 +3104,11 @@ function(sos_fuzz_use name)
     endforeach()
 endfunction()
 sos_fuzz(http ${SOS_ROOT}/src/net/http_msg.c ${SOS_ROOT}/src/files/path.c)
+if (TARGET wolfcrypt_sp_host)
+    sos_fuzz(keyadd ${SOS_ROOT}/src/core/keyadd.c ${SOS_ROOT}/src/core/k256.c ${SOS_ROOT}/src/core/bootkey.c
+        ${SOS_ROOT}/src/core/config.c ${SOS_ROOT}/src/core/pins.c ${SOS_ROOT}/src/core/heaptag.c)
+    sos_fuzz_use(keyadd LINK wolfcrypt_sp_host)
+endif()
 sos_fuzz(fw ${SOS_ROOT}/src/net/fw.c ${SOS_ROOT}/src/net/prefix.c)
 sos_fuzz(route ${SOS_ROOT}/src/net/route.c ${SOS_ROOT}/src/net/fw.c ${SOS_ROOT}/src/net/prefix.c)
 sos_fuzz(http_req ${SOS_ROOT}/src/httpd/http_req.c ${SOS_ROOT}/src/httpd/httpd_path.c)
@@ -3947,6 +4016,7 @@ if (TARGET wolfcrypt_host)
     set_source_files_properties(${SDCARD_DIR}/sd_driver/sd_card.c PROPERTIES COMPILE_OPTIONS
         "-w;-funsigned-char")
     add_executable(test_sd_mount sd_mount/test_sd_mount.c sd_mount/stubs_generic.c
+        ${SOS_ROOT}/src/files/sdcard_shred.c
         ${SOS_ROOT}/src/files/bounce.c
         ${SOS_ROOT}/src/files/sdcard.c ${SOS_ROOT}/src/files/card_job.c ${SOS_ROOT}/src/core/core1.c
         ${SOS_ROOT}/src/core/meter.c ${SOS_ROOT}/src/files/sdcrypt.c ${SOS_ROOT}/src/files/cardid.c
@@ -4007,7 +4077,13 @@ if (TARGET wolfcrypt_host)
         a_refused_format_leaves_an_encrypted_card
         psram_goes_through_sram_on_a_plain_card
         psram_goes_through_sram_on_an_encrypted_card
-        a_constant_goes_through_sram_on_a_plain_card)
+        a_constant_goes_through_sram_on_a_plain_card
+        shred_takes_a_mounted_encrypted_card
+        shred_erases_a_card
+        shred_full_overwrites_first
+        shred_says_what_an_erase_left
+        shred_waits_for_a_busy_card
+        shred_without_a_card_or_an_erase)
         add_test(NAME sd_mount_${case} COMMAND test_sd_mount ${case})
     endforeach()
 

@@ -18,6 +18,11 @@ static void wipe(void *p, size_t len) {
         *v++ = 0;
 }
 
+bool roototp_used_row(unsigned row) {
+    return row <= ROOTOTP_MARKER_ROW ||
+           (row >= ROOTOTP_CHAFF_ROW && row < ROOTOTP_CHAFF_ROW + ROOTOTP_SECRET_ROWS);
+}
+
 roototp_page_t roototp_page(const roototp_reader_t *r, unsigned index) {
     bool blank = true;
     for (unsigned row = 0; row < ROOTOTP_PAGE_ROWS; row++) {
@@ -36,8 +41,11 @@ roototp_page_t roototp_page(const roototp_reader_t *r, unsigned index) {
     // The marker row: blank means the write stopped before it; the marker means complete;
     // anything else is neither, and must not be taken for "spent" and passed over.
     unsigned marker_row = ROOTOTP_ROW(index, ROOTOTP_MARKER_ROW);
-    if ((r->raw(r->ctx, marker_row) & 0xffffffu) == 0)
+    uint32_t marker = r->raw(r->ctx, marker_row) & 0xffffffu;
+    if (marker == 0)
         return ROOTOTP_SPENT;
+    if (__builtin_popcount(marker) >= ROOTOTP_SHRED_BITS)
+        return ROOTOTP_SHREDDED;
     return r->ecc(r->ctx, marker_row) == ROOTOTP_MARKER ? ROOTOTP_COMPLETE : ROOTOTP_DAMAGED;
 }
 
@@ -57,6 +65,7 @@ roototp_find_t roototp_find(const roototp_reader_t *r, unsigned *index) {
             *index = i;
             return ROOTOTP_BAD_MARKER;
         case ROOTOTP_SPENT:
+        case ROOTOTP_SHREDDED:
             break;                      // skipped for good; the next page decides
         }
     }

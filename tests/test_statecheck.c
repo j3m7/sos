@@ -357,6 +357,33 @@ TEST(otp_pass_dev1_debug_build) {
     CHECK(!strcmp(r.text, "secure boot on, debug on; valid 0=dev1 1=dev2; image key in 0"));
 }
 
+// A page this firmware could program: said on an open board too, and before anything else.
+TEST(otp_fail_page_not_locked) {
+    statecheck_otp_t o = dev1();
+    o.writable = true;
+    o.writable_page = 62;
+    o.crit1[0] = STATECHECK_UNREADABLE;
+    statecheck_judge_otp(&o, &r);
+    CHECK_EQ(r.status, HEALTH_FAIL);
+    CHECK(strstr(r.text, "page 62 not locked") != NULL);
+    memset(&o, 0, sizeof(o));
+    o.writable = true;
+    statecheck_judge_otp(&o, &r);
+    CHECK_EQ(r.status, HEALTH_FAIL);
+}
+
+TEST(otp_warn_bootdis_not_set) {
+    statecheck_otp_t o;
+    memset(&o, 0, sizeof(o));               // an open board: not hidden behind its SKIP
+    o.skippable = true;
+    statecheck_judge_otp(&o, &r);
+    CHECK_EQ(r.status, HEALTH_WARN);
+    CHECK(strstr(r.text, "BOOTDIS not set") != NULL);
+    o.writable = true;                      // an open page is the worse of the two
+    statecheck_judge_otp(&o, &r);
+    CHECK_EQ(r.status, HEALTH_FAIL);
+}
+
 TEST(otp_warn_dev_key_release_build) {
     statecheck_otp_t o = dev1();
     o.release = true;
@@ -730,6 +757,8 @@ TEST_MAIN(
     RUN(ecc_clean_rows_agree_with_the_corrected_alias);
     RUN(ecc_damage_is_seen);
     RUN(otp_pass_dev1_debug_build);
+    RUN(otp_fail_page_not_locked);
+    RUN(otp_warn_bootdis_not_set);
     RUN(otp_warn_dev_key_release_build);
     RUN(otp_warn_unreadable_row);
     RUN(otp_warn_ecc);

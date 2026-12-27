@@ -44,6 +44,15 @@
 // back, capped at this: more than enough for the longest delay.
 #define FAILCOUNT_CARRY_MAX 64u
 
+// The wait after the nth wrong answer in a row: 1 s, 2 s, 4 s ... up to 30 s (shell/login.c,
+// core/keymode.c). As the count is kept across reboots, a reset doesn't shorten it. Whoever can
+// rewrite the flash can still reset the count; every check costs its slow derivation regardless.
+static inline uint32_t failcount_delay_ms(unsigned n) {
+    if (n == 0)
+        return 0;
+    return n > 5 ? 30000 : 1000u << (n - 1);
+}
+
 typedef struct {
     void *ctx;
     // The sector as it is now, FAILCOUNT_SECTOR bytes. NULL: there is no sector to use (it

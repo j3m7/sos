@@ -368,6 +368,8 @@ board_check_image() {
     local kind=''
     if grep -aq 'THIS IS THE BURN IMAGE' "$image"; then
         kind='the burn image (SOS_BURN_IMAGE: it can write OTP)'
+    elif grep -aq 'THIS IMAGE HAS THE PERMANENT COMMANDS' "$image"; then
+        kind='an image with the permanent commands (SOS_PERMANENT_COMMANDS: it can write OTP and end a board)'
     elif grep -aq 'console-only forced' "$image"; then
         kind='a console-only-forced image (SOS_FORCE_CONSOLE_ONLY)'
     fi
@@ -378,6 +380,7 @@ board_check_image() {
             echo "$nm: REFUSED. $shown is $kind." >&2
             echo "  Not for everyday use on a shared board. A reused build directory keeps the" >&2
             echo "  option in its cache: configure with -DSOS_BURN_IMAGE=OFF" >&2
+            echo "  -DSOS_PERMANENT_COMMANDS=OFF" >&2
             echo "  -DSOS_FORCE_CONSOLE_ONLY=OFF, or use a fresh one. SOS_FLASH_SPECIAL_IMAGE=1" >&2
             echo "  when you mean it (the OTP runbook)." >&2
             exit 3

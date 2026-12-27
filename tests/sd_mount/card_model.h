@@ -103,6 +103,8 @@ static struct {
     uint32_t error_ms;                  // READ_ERROR_TOKEN: the token comes this long after the R1
     uint32_t slow_ms;                   // a card that is ready, and sends each data token, only
                                         // this long after each command (an emulator's choice)
+    uint32_t erase_keeps;               // an erase leaves each so many sectors as they were (0: none)
+    bool no_erase;                      // no erase commands (its CSD says so)
     uint32_t stop_busy_ms;              // a multi-block write's stop: busy this long after it
 } cfg;
 
@@ -127,6 +129,8 @@ static struct {
     uint64_t busy_until_ns;             // DO low until then, deselected meanwhile or not
     bool reading;                       // a CMD18 goes on, until a CMD12 or a bad sector
     uint32_t rd_next;                   // its next sector
+    uint32_t erase_from, erase_to;      // CMD32's and CMD33's
+    unsigned erases;
     unsigned bad_reads;                 // sectors asked for that can't be read
     unsigned cmds, reads, writes;       // commands taken; CMD17s and CMD18s; CMD24s
 } sd = { .baud = 100000 };
@@ -144,6 +148,8 @@ static void card_power_on(void) {
     card_csd[0] = 0x40;
     card_csd[4] = 0x5b;                 // CCC: classes 0, 2, 4, 5, 7, 8, 10 (bits 95:84)
     card_csd[5] = 0x59;                 // and READ_BL_LEN 9
+    if (cfg.no_erase)                   // without class 5
+        card_csd[4] = 0x59;
     card_csd[7] = (uint8_t)(c_size >> 16) & 0x3f;
     card_csd[8] = (uint8_t)(c_size >> 8);
     card_csd[9] = (uint8_t)c_size;
@@ -252,6 +258,21 @@ static void card_command(void) {
         r_byte(r1);
     } else if (index == 13) {
         r_byte(r1); r_byte(0x00);
+        if (app) {                      // the SD Status: an allocation unit of 4 MB, 1 s for each 8
+            uint8_t ssr[64] = { [10] = 0x90, [12] = 8, [13] = 1 << 2 };
+            out_byte(0xFF);
+            out_block(ssr, 64);
+        }
+    } else if (index == 32 || index == 33) {
+        r_byte(r1);
+        *(index == 32 ? &sd.erase_from : &sd.erase_to) = arg;
+    } else if (index == 38 && !arg && sd.erase_from <= sd.erase_to && sd.erase_to < CARD_SECTORS) {
+        r_byte(r1);
+        sd.erases++;
+        for (uint32_t s = sd.erase_from; s <= sd.erase_to; s++)
+            if (!cfg.erase_keeps || s % cfg.erase_keeps)
+                memset(disk + (size_t)s * 512, 0xFF, 512);
+        sd.busy_until_ns = now_ns + 20000000ull;
     } else if (index == 9 || index == 10) {
         r_byte(r1);
         sd.out_from_ns = now_ns + slow_ns;
