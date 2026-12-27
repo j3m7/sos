@@ -12,18 +12,21 @@ a production board until dev-1 is tested and working" (2026-11-25).
 
 | # | Decision | dev-1 | Production board (to be revisited) |
 |---|---|---|---|
-| 1 | Debug port | Stays on | **To decide:** off for good, or a debug key |
-| 2 | USB bootloader | Kept | **To decide;** kept for now |
-| 3 | Reboot into bootloader on command | Kept | Removed (`DISABLE_WATCHDOG_SCRATCH`) |
-| 4 | Signing keys | The two public dev keys in `keys/`; slots 2 and 3 left blank | Two keys made off the development machine; slots 2 and 3 marked invalid |
+| 1 | Debug port | Stays on | Off for good* |
+| 2 | USB bootloader | Kept | Kept* |
+| 3 | Reboot into bootloader on command | Kept | Plus 2 W: kept, `update` needs it. Pico 2 W: removed (`DISABLE_WATCHDOG_SCRATCH`)* |
+| 4 | Signing keys | The two public dev keys in `keys/`; slots 2 and 3 left blank | Two keys made off the development machine; slots 2 and 3 left blank* |
 | 5 | Glitch detector | Armed by the firmware at boot (sensitivity 3); not set in OTP | Armed by the firmware the same way. **Deferred:** the OTP bit waits for the week-long test |
 | 6 | Rehearsal burn | The first burn was the rehearsal, then the real one | Not applicable: dev-1 was the rehearsal |
 | 7 | Wrong-password count across reboots | In the firmware (#82) | Same |
 | 8 | Rollback protection | Not set | Not now |
 | 9 | Settings from a file over USB (`ninja provision`) | Accepted | Refused: the board is set up on its console only |
 | 10 | The board's SSH host key after its settings are wiped | A new one at the next setup (#88) | Same |
-| 11 | OTP pages locked against the bootloader | Only the root secret's pages and SOS's flag page (page 3) | **Deferred** until dev-1 is done |
-| 12 | Code that writes OTP | Only in a separate burn image (#87) | Same |
+| 11 | OTP pages locked against the bootloader | Only the root secret's pages and SOS's flag page (page 3) | Pages 1 to 3* |
+| 12 | Code that writes OTP | Only in a separate burn image (#87) | In the release image, in a boot of its own* |
+
+\* Agreed 2026-12-26, not built: [keys-on-the-board.md](keys-on-the-board.md). The sections below give the
+earlier answer first, then the agreed change.
 
 **Not yet decided: the production board's chip revision.** An A4 is preferred, since it
 removes the four published A2 glitch attacks (E16, E20, E21, E24;

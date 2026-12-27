@@ -178,16 +178,19 @@ HASH=$(openssl ec -in sos-boot2.pem -pubout -outform DER | tail -c 64 | sha256su
 printf 'SOS: board %s may trust boot key %s\n' "$SERIAL" "$HASH" > add.txt
 openssl ec -in sos-boot2.pem -pubout -outform DER | base64 -w0       # the new public key
 openssl dgst -sha256 -sign sos-boot2.pem add.txt | base64 -w0        # the proof: the new key
+openssl ec -in sos-boot1.pem -pubout -outform DER | base64 -w0       # the approving public key
 openssl dgst -sha256 -sign sos-boot1.pem add.txt | base64 -w0        # the approval: a trusted key
 ```
 
-Each is pasted at the prompt as one line. The board makes the text itself, from its serial and the
+The approving public key is needed because OTP holds only hashes of keys. Each is pasted at the prompt as one line. The board makes the text itself, from its serial and the
 key it was given. The text has no random part: used again, it can only add the same key to the same
 board, which is refused as already there. The check is `k256_verify()`, which `update install` uses,
 plus a small parser for the two DER forms.
 
-- The approving key must be valid in OTP and not revoked.
+- The approving key's hash must be in a slot that is valid and not invalid.
 - It refuses a development key, a key already in a slot (revoked ones too), and a board with no blank slot.
+- **After a power cut** between the hash and `KEY_VALID`, run it again with the same key: a slot with
+  exactly that hash, marked neither valid nor invalid, is completed. Proof and approval are asked for again.
 - It shows the fingerprint; you type its first 8 digits.
 - It writes the hash, reads it back, and only then sets `KEY_VALID`.
 - It works on a secured board that has a root password.
@@ -205,6 +208,7 @@ refuses unless:
 
 - secure boot is on, and the running image is signed with a **different** key that is valid, so the
   last good key and the key in use can't be revoked;
+- the slot holds a key: a blank slot can't be revoked, so blank slots can't be used up this way;
 - the running image is confirmed, not on an update's trial. The image to fall back to may be signed
   with the key being revoked;
 - you type the first 8 digits of the key's hash.
@@ -226,8 +230,14 @@ look at `bootkey` afterwards, and revoke any key you don't know. For a key that 
 leaked, the order is the same and there is no hurry.
 
 **Someone who has the board can revoke too,** by erasing the settings and becoming root. They can't
-revoke the key in use, so the board goes on working, but they can destroy the spare for good. That
-is the price of letting root revoke without an approval. It gives them no secret.
+revoke the key of the image that is running, but with a cable they choose that image:
+
+- with only images signed by the key in use, they can destroy the spare;
+- if they have any image signed with the spare, they can run that and revoke the owner's main key. **So
+  the spare signs no image until it is needed.**
+
+Either way the board still starts and no secret is given away. That is the price of letting root
+revoke without an approval.
 
 **Revoking doesn't undo what was done with the key.** Firmware signed with it that already ran on the
 board could read the root secret or write OTP. If that may have happened, the board isn't to be
@@ -253,7 +263,7 @@ glitch attacks that nothing closes (E16, E24); an A4 has none of the four.
 ## 9. What it costs
 
 - **Adding a key takes a trip to the offline keys.** Root decides, but can't do it alone.
-- **Someone who has the board can destroy the spare key's slot** (§7).
+- **Someone who has the board can revoke a key for good,** the spare as a rule (§7).
 - **Code that writes OTP is in every release image,** behind the locks of §3 instead of absent.
 - **A permanent write now has a command,** so it has to be hard to do by accident: the restart, the
   typed serial or digits, and the button are for that.
@@ -280,7 +290,7 @@ Read in the datasheet or the SDK, not tried on a chip:
 
 - **On the host:** the steps of all three commands against the model of OTP that `rootburn` has, in
   which bits are never cleared, with a power cut after every single write and a second run after
-  each. Also the refusals (an approval by a revoked or unknown key, or for another board or key), the
+  each. Also the refusals (an approval by a revoked or unknown key, or for another board or key; revoking a blank slot), the
   row lists, and the DER parser (a fuzz target).
 - **On an open board, writing nothing:** the locks at boot, a refused write of 0, key mode's prompt,
   its timeout, `secure plan`, and `update install` with `BOOTDIS` set (§10, item 1).
