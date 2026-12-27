@@ -1,0 +1,396 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Julio Martinez
+//
+// Unit tests for src/core/shredrun.c with the real shredotp.c, shredrec.c, shredlock.c and rootburn.c, over
+// one model of flash, OTP and card in which the power can go in the middle of any write. A restart does
+// what the board's does: it asks whether the record counts, and if so goes on.
+//
+// Wherever it is cut: in the end none of the secrets is anywhere, a console-only board has a new root
+// secret, or with `lock` nothing starts; and a record that nobody but the board could write is needed
+// for any of it.
+
+#include <string.h>
+
+#include "core/secureburn.h"
+#include "core/shredlock.h"
+#include "core/shredrun.h"
+#include "core/statecheck.h"
+#include "test.h"
+
+#define ROWS 4096
+#define AREA 64
+#define CARD 64
+static uint32_t otp[ROWS];
+static uint8_t area[SHRED_AREAS][AREA], record[SHREDREC_LEN], card[CARD], ram[16];
+static bool card_in, console_only;
+static uint8_t old_secret[32];
+static int writes, cut_at = -1;
+static unsigned stuck_area = SHRED_AREAS;
+static unsigned seed = 1;
+static bool (*fence)(unsigned row, uint32_t old, uint32_t bits);
+
+static uint32_t rnd(void) { seed = seed * 1103515245u + 12345u; return seed >> 8; }
+
+// Whether this write happens: 1 whole, 0 not at all, -1 in part.
+static int power(void) {
+    int n = writes++;
+    return cut_at < 0 || n < cut_at ? 1 : n == cut_at ? -1 : 0;
+}
+
+static uint32_t f_raw(void *c, unsigned row) { (void)c; return otp[row]; }
+static uint16_t f_ecc(void *c, unsigned row) { (void)c; return (uint16_t)otp[row]; }
+static bool program(unsigned row, uint32_t bits) {
+    CHECK(fence && fence(row, otp[row], bits));
+    int p = power();
+    unsigned page = row >= 0xf80 ? (row - 0xf80) / 2 : row / 64;
+    if (!p)
+        return true;
+    if ((otp[row] & ~bits) || !roototp_secure_can_write(otp[SECURE_LOCK1_ROW(page)]))
+        return false;
+    otp[row] |= p > 0 ? bits : bits & rnd();
+    return true;
+}
+static bool f_wecc(void *c, unsigned row, uint16_t v) { (void)c; return program(row, statecheck_otp_ecc(v)); }
+static bool f_wraw(void *c, unsigned row, uint32_t v) { (void)c; return program(row, v); }
+static bool f_careful(void *c, unsigned row, unsigned n, uint16_t *out) {
+    (void)c;
+    for (unsigned i = 0; i < n; i++) {
+        if (otp[row + i] != statecheck_otp_ecc((uint16_t)otp[row + i]))
+            return false;
+        out[i] = (uint16_t)otp[row + i];
+    }
+    return true;
+}
+static uint32_t f_lock1(void *c, unsigned page) { (void)c; return otp[SECURE_LOCK1_ROW(page)]; }
+static bool f_wlock1(void *c, unsigned page, uint32_t v) { (void)c; return program(SECURE_LOCK1_ROW(page), v); }
+static bool f_random(void *c, uint8_t *out, size_t len) {
+    (void)c;
+    while (len--)
+        *out++ = (uint8_t)rnd();
+    return true;
+}
+static bool f_present(void *c) { (void)c; return true; }
+static const rootburn_ops_t root = {
+    NULL, { NULL, f_raw, f_ecc, f_careful, f_lock1 }, f_wecc, f_wraw, f_wlock1, NULL, f_random, f_present,
+};
+static const keyburn_ops_t bits = { NULL, f_raw, f_ecc, f_wecc, f_wraw, NULL };
+
+static bool f_record(void *c, const uint8_t *rec) {
+    (void)c;
+    int p = power();
+    if (p)
+        memcpy(record, rec, p > 0 ? SHREDREC_LEN : rnd() % SHREDREC_LEN);
+    return p != 0 || cut_at >= 0;
+}
+static bool f_erase(void *c, shred_area_t a) {
+    (void)c;
+    int p = power();
+    if (a == stuck_area)
+        return false;
+    if (p)
+        memset(area[a], 0xff, p > 0 ? AREA : rnd() % AREA);
+    return true;
+}
+static void f_headers(void *c) {
+    (void)c;
+    if (card_in && power() > 0)
+        memset(card, 0, 8);
+}
+static shred_card_t f_card(void *c, bool full) {
+    (void)c;
+    (void)full;
+    if (!card_in)
+        return SHRED_CARD_NONE;
+    int p = power();
+    if (p)
+        memset(card, 0, p > 0 ? CARD : rnd() % CARD);
+    return SHRED_CARD_DONE;
+}
+static void f_memory(void *c) { (void)c; memset(ram, 0, sizeof(ram)); }
+static void f_fence(void *c, bool (*a)(unsigned, uint32_t, uint32_t)) { (void)c; fence = a; }
+static bool f_console_only(void *c) { (void)c; return console_only; }
+static void f_say(const char *s) { (void)s; }
+static const shredrun_ops_t ops = {
+    NULL, f_record, f_erase, f_headers, f_card, f_memory, &root, &bits, f_fence, f_console_only, f_say,
+};
+
+static bool secret(uint8_t s[32]) {         // in OTP and in use, as roototp_choose() has it
+    unsigned i;
+    return roototp_find(&root.reader, &i) == ROOTOTP_FOUND && roototp_read(&root.reader, i, s) &&
+           (!console_only || roototp_locks_ok(&root.reader, i, NULL));
+}
+// The record's key: any fixed function of the root secret does here.
+static bool counts(void) {
+    uint8_t s[32];
+    bool there = secret(s);
+    shredrec_board_t b = { there, console_only, there ? s : NULL };
+    return shredrec_counts(record, &b, &root.reader);
+}
+
+static void board(bool secured, bool with_card) {
+    rootburn_report_t rep;
+    memset(otp, 0, sizeof(otp));
+    otp[SECURE_LOCK1_ROW(0)] = 0x151515;
+    cut_at = -1;
+    stuck_area = SHRED_AREAS;
+    console_only = secured;
+    card_in = with_card;
+    memset(record, 0xff, sizeof(record));
+    if (secured) {
+        fence = shredrun_burn_allowed;
+        rootburn_run(&root, false, &rep);
+        CHECK_EQ(rep.result, ROOTBURN_OK);
+        CHECK(secret(old_secret));
+        for (unsigned i = 0; i < 8; i++)
+            otp[0x40 + i] = 5;
+        for (unsigned i = 0; i < 3; i++)
+            otp[0x4b + i] = 3;
+    }
+    memset(area, 0x55, sizeof(area));
+    memset(card, 0x55, sizeof(card));
+    memset(ram, 0x55, sizeof(ram));
+    writes = 0;
+}
+static void begin(unsigned flags) {
+    uint8_t rec[SHREDREC_LEN], key[32] = { 9 };
+    if (console_only)
+        memcpy(key, old_secret, 32);
+    CHECK(shredrec_make(rec, flags, key));
+    (void)shredrun_begin(&ops, rec);
+}
+// A start: false if the record doesn't count.
+static bool start(shred_report_t *rep) {
+    unsigned flags;
+    if (!counts())
+        return false;
+    (void)shredrec_whole(record, &flags);
+    shredrun_finish(&ops, flags, rep);
+    if (cut_at < 0 || writes <= cut_at)
+        memset(record, 0xff, sizeof(record));
+    return true;
+}
+
+static void destroyed(void) {
+    for (unsigned a = 0; a < SHRED_AREAS; a++)
+        for (unsigned i = 0; i < AREA; i++)
+            CHECK(area[a][i] != 0x55);
+    for (unsigned i = 0; i < CARD && card_in; i++)
+        CHECK(card[i] != 0x55);
+    for (unsigned i = 0; i < sizeof(ram); i++)
+        CHECK_EQ(ram[i], 0);
+    for (unsigned p = 0; p < ROOTOTP_PAGES; p++) {
+        uint8_t s[32];
+        CHECK(!roototp_read(&root.reader, p, s) || memcmp(s, old_secret, 32));
+    }
+}
+static void untouched(void) {
+    for (unsigned a = 0; a < SHRED_AREAS; a++)
+        for (unsigned i = 0; i < AREA; i++)
+            CHECK_EQ(area[a][i], 0x55);
+    for (unsigned i = 0; i < CARD; i++)
+        CHECK_EQ(card[i], 0x55);
+}
+
+TEST(from_start_to_end) {
+    for (unsigned k = 0; k < 16; k++) {
+        shred_report_t rep;
+        uint8_t s[32];
+        bool secured = k & 1, lock = k & 2;
+        board(secured, k & 4);
+        begin((lock ? SHRED_LOCK : 0) | (k & 8 ? SHRED_FULL : 0));
+        CHECK_EQ(area[SHRED_ROOT][0], 0xff);        // gone before the restart
+        CHECK_EQ(area[SHRED_IDENTITY][0], 0xff);
+        CHECK(!card_in || card[0] == 0);
+        CHECK(start(&rep));
+        destroyed();
+        CHECK_EQ(rep.areas_failed, 0);
+        CHECK_EQ(rep.card, card_in ? SHRED_CARD_DONE : SHRED_CARD_NONE);
+        CHECK(!rep.lock_failed && !rep.locked_out);
+        CHECK_EQ(rep.new_secret, secured && !lock);
+        CHECK_EQ(secret(s), secured && !lock);
+        CHECK_EQ(shredlock_dead(&bits), lock);
+        if (!lock) {
+            CHECK_EQ(otp[0x40], secured ? 5 : 0);   // the boot keys and flags stay
+            CHECK_EQ(otp[0x4b], secured ? 3 : 0);
+        }
+        CHECK(!start(&rep));
+    }
+}
+
+TEST(a_cut_in_every_write) {
+    for (unsigned k = 0; k < 4; k++) {
+        shred_report_t rep;
+        bool secured = k & 1, lock = k & 2;
+        unsigned out = 0;
+        board(secured, true);
+        begin(lock ? SHRED_LOCK : 0);
+        CHECK(start(&rep));
+        int total = writes;
+        for (int n = 0; n < total; n++)
+            for (unsigned go = 0; go < 25; go++) {
+                uint8_t s[32];
+                board(secured, true);
+                cut_at = n;
+                begin(lock ? SHRED_LOCK : 0);
+                if (writes <= cut_at)
+                    start(&rep);
+                if (shredlock_dead(&bits)) {        // no start follows: all of it must be gone by now
+                    destroyed();
+                    continue;
+                }
+                memset(ram, 0x55, sizeof(ram));
+                writes = 0;
+                cut_at = -1;
+                if (n == 0 && !counts()) {          // the record itself was cut: nothing had gone
+                    // (the model goes on writing after a cut, but nothing lands)
+                    untouched();
+                    continue;
+                }
+                bool again = false;
+                if (go % 2 && counts()) {           // and a second cut
+                    cut_at = (int)(rnd() % (unsigned)total);
+                    start(&rep);
+                    again = true;
+                    cut_at = -1;
+                }
+                if (counts()) {
+                    CHECK(start(&rep));
+                    destroyed();
+                } else {                            // all of it was done before the cut
+                    memset(ram, 0, sizeof(ram));
+                    destroyed();
+                }
+                if (lock) {
+                    CHECK(shredlock_dead(&bits));
+                } else if (secured && !secret(s)) {
+                    CHECK(again && rep.locked_out); // every page used up, which takes two cuts
+                    out++;
+                }
+            }
+        CHECK(lock || !secured || out < 200);
+    }
+}
+
+// Wherever `lock` is cut, a board that no longer starts has no way in left.
+TEST(a_dead_board_is_closed) {
+    for (unsigned secured = 0; secured < 2; secured++)
+        for (int n = 0; n < 20; n++)
+            for (unsigned go = 0; go < 200; go++) {
+                board(secured, false);
+                fence = shredlock_allowed;
+                cut_at = n;
+                (void)shredlock_run(&bits);
+                if (!shredlock_dead(&bits))
+                    continue;
+                unsigned usb = 0, debug = 0;
+                for (unsigned i = 0; i < 3; i++)
+                    usb += (otp[0x48 + i] & 7u << 17) == 7u << 17;
+                for (unsigned i = 0; i < 8; i++)
+                    debug += (otp[0x40 + i] & 4) != 0;
+                CHECK(usb >= 2);
+                CHECK(debug >= 3);
+            }
+}
+
+TEST(the_lock_says_what_failed) {
+    board(false, false);
+    fence = shredlock_allowed;
+    otp[SECURE_LOCK1_ROW(1)] = 0x010101;            // page 1 closed to the firmware for good
+    const char *why = shredlock_run(&bits);
+    CHECK(why && strstr(why, "boot loader"));
+    CHECK(!shredlock_dead(&bits));
+    CHECK_EQ(otp[0x40], 0);                         // and it stopped there
+}
+
+TEST(forged_records) {
+    shred_report_t rep;
+    uint8_t key[32] = { 1, 2, 3 };
+    board(true, true);
+    CHECK(shredrec_make(record, SHRED_LOCK, key));  // another key
+    CHECK(!start(&rep));
+    CHECK(shredrec_make(record, 0, old_secret));    // a right one, changed to `lock`
+    CHECK(counts());
+    for (unsigned i = 0; i < 96; i++)
+        for (unsigned b = 0; b < 8; b++) {
+            record[i] ^= (uint8_t)(1u << b);
+            CHECK(!counts());
+            record[i] ^= (uint8_t)(1u << b);
+        }
+    CHECK(counts());
+    untouched();
+
+    board(false, true);                             // open: a whole one does, a broken one doesn't
+    CHECK(!start(&rep));
+    CHECK(shredrec_make(record, 0, key));
+    CHECK(counts());
+    record[40] ^= 1;
+    CHECK(!counts());
+
+    board(true, true);                              // console-only, its secret damaged: not a shred's doing
+    CHECK(shredrec_make(record, 0, key));
+    otp[ROOTOTP_ROW(0, 3)] ^= 3;
+    CHECK(!counts());
+    memset(otp, 0, sizeof(otp));                    // or never written
+    CHECK(!counts());
+    CHECK(!shredrec_make(record, 4, key));          // no such request
+}
+
+// dev-1: its secret can't be overwritten. The rest goes, and it gets no new one.
+TEST(a_secret_locked_for_good) {
+    shred_report_t rep;
+    uint8_t s[32];
+    board(true, true);
+    otp[SECURE_LOCK1_ROW(4)] |= 0x010101;
+    begin(0);
+    CHECK(start(&rep));
+    CHECK(rep.otp.secret_left && !rep.new_secret && !rep.locked_out);
+    CHECK(secret(s) && !memcmp(s, old_secret, 32));
+    CHECK_EQ(area[SHRED_IDENTITY][5], 0xff);
+    CHECK_EQ(card[20], 0);
+}
+
+TEST(three_times) {
+    shred_report_t rep;
+    board(true, true);
+    for (unsigned n = 0; n < 3; n++) {
+        CHECK(secret(old_secret));
+        begin(0);
+        CHECK(start(&rep));
+        CHECK_EQ(rep.new_secret, n < 2);
+        CHECK_EQ(rep.locked_out, n == 2);           // the shell refuses this one before it starts
+    }
+}
+
+TEST(a_sector_that_wont_erase) {
+    shred_report_t rep;
+    board(true, true);
+    stuck_area = SHRED_SYSTEM;
+    begin(0);
+    CHECK(start(&rep));
+    CHECK_EQ(rep.areas_failed, 1u << SHRED_SYSTEM);
+    CHECK_EQ(area[SHRED_NETWORK][0], 0xff);
+    CHECK_EQ(card[20], 0);
+    CHECK(rep.new_secret);
+}
+
+TEST(the_locks_fence) {
+    for (unsigned row = 0; row < ROWS; row++)
+        for (unsigned b = 0; b < 24; b++) {
+            bool may = (row >= 0x48 && row <= 0x4a && b >= 17 && b <= 19) ||
+                       (row >= 0x40 && row <= 0x47 && (b == 0 || b == 2)) ||
+                       (row >= 0x4b && row <= 0x4d && b >= 8 && b <= 11);
+            CHECK_EQ(shredlock_allowed(row, 0, 1u << b), may);
+        }
+}
+
+TEST_MAIN(
+    RUN(from_start_to_end);
+    RUN(a_cut_in_every_write);
+    RUN(a_dead_board_is_closed);
+    RUN(the_lock_says_what_failed);
+    RUN(forged_records);
+    RUN(a_secret_locked_for_good);
+    RUN(three_times);
+    RUN(a_sector_that_wont_erase);
+    RUN(the_locks_fence);
+)

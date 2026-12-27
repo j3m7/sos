@@ -18,6 +18,7 @@ static const char *const labels[KEYPROV_PURPOSES] = {
     [KEYPROV_SD_WRAP_BASE]     = "SOS v1 sd card wrap base",
     [KEYPROV_MAIL_SEAL_BASE]   = "SOS v1 mail secret seal",
     [KEYPROV_FEATURES_SEAL_BASE] = "SOS v1 feature settings",
+    [KEYPROV_SHRED]            = "SOS v1 shred record",
 };
 
 static const keyprov_backend_t *backend;

@@ -1,0 +1,101 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Julio Martinez
+//
+// See shredrun.h.
+
+#include "core/shredrun.h"
+
+#include <string.h>
+
+#include "core/secureburn.h"
+#include "core/shredlock.h"
+
+static bool erase(const shredrun_ops_t *ops, shred_area_t area) {
+    return ops->erase(ops->ctx, area) || ops->erase(ops->ctx, area);    // once more, if it didn't take
+}
+
+static bool shred_allowed(unsigned row, uint32_t old, uint32_t bits) {
+    (void)old;
+    return shredotp_allowed(row, bits, SECURE_LOCK1_ROW(0));
+}
+
+bool shredrun_burn_allowed(unsigned row, uint32_t old, uint32_t bits) {
+    return secure_allowed(SECURE_ROOT, 0, row, old, bits);
+}
+
+bool shredrun_begin(const shredrun_ops_t *ops, const uint8_t rec[SHREDREC_LEN]) {
+    if (!ops->record(ops->ctx, rec))
+        return false;
+    for (unsigned a = 0; a < SHRED_UPDATE; a++)
+        (void)erase(ops, (shred_area_t)a);
+    ops->card_headers(ops->ctx);
+    return true;
+}
+
+static bool has_secret(const shredrun_ops_t *ops) {
+    unsigned i;
+    return roototp_find(&ops->root->reader, &i) == ROOTOTP_FOUND;
+}
+
+// A page that goes wrong is overwritten, and the next one tried: without a secret the board is
+// locked out, so there is nothing to keep the pages for.
+static bool new_secret(const shredrun_ops_t *ops) {
+    for (unsigned n = 0; n < ROOTOTP_PAGES; n++) {
+        rootburn_report_t rep;
+        ops->fence(ops->ctx, shredrun_burn_allowed);
+        rootburn_run(ops->root, false, &rep);
+        if (rep.result == ROOTBURN_OK || rep.result == ROOTBURN_RELOCKED || rep.result == ROOTBURN_HAS_SECRET)
+            return true;
+        if (rep.nothing_landed || !rep.wrote)
+            return false;
+        shredotp_report_t again;
+        ops->fence(ops->ctx, shred_allowed);
+        shredotp_run(ops->root, &again);
+    }
+    return false;
+}
+
+void shredrun_finish(const shredrun_ops_t *ops, unsigned flags, shred_report_t *rep) {
+    memset(rep, 0, sizeof(*rep));
+    rep->flags = flags;
+
+    ops->say("settings, keys and history... ");
+    for (unsigned a = 0; a < SHRED_UPDATE; a++)
+        if (!erase(ops, (shred_area_t)a))
+            rep->areas_failed |= 1u << a;
+    ops->say(rep->areas_failed ? "FAILED\n" : "done\n");
+
+    ops->say("root secret in OTP... ");
+    ops->fence(ops->ctx, shred_allowed);
+    shredotp_run(ops->root, &rep->otp);
+    ops->say(rep->otp.secret_left ? "STILL THERE\n" : rep->otp.failed ? "FAILED in part\n" : "done\n");
+
+    ops->say("memory... ");
+    ops->memory(ops->ctx);
+    ops->say("done\n");
+
+    ops->say(flags & SHRED_FULL ? "card, every sector: hours... " : "card... ");
+    rep->card = ops->card(ops->ctx, flags & SHRED_FULL);
+    ops->say(rep->card == SHRED_CARD_DONE ? "done\n" : rep->card == SHRED_CARD_NONE ? "NO CARD\n"
+             : rep->card == SHRED_CARD_LEFT ? "erased, but SOME OF IT STILL HOLDS DATA\n" : "FAILED\n");
+
+    if (!erase(ops, SHRED_UPDATE))
+        rep->areas_failed |= 1u << SHRED_UPDATE;
+    if (!erase(ops, SHRED_HISTORY))     // each start wrote to it
+        rep->areas_failed |= 1u << SHRED_HISTORY;
+
+    if (flags & SHRED_LOCK) {
+        ops->say("this board, for good... ");
+        ops->fence(ops->ctx, shredlock_allowed);
+        rep->lock_failed = shredlock_run(ops->otp);
+        ops->say(rep->lock_failed ? "FAILED\n" : "done\n");
+        return;
+    }
+    // Last: once it is there, all else is done, and the record no longer fits.
+    if (ops->console_only(ops->ctx) && !rep->otp.secret_left && !has_secret(ops)) {
+        ops->say("a new root secret... ");
+        rep->new_secret = new_secret(ops);
+        rep->locked_out = !rep->new_secret;
+        ops->say(rep->new_secret ? "done\n" : "FAILED: this board's console stays locked\n");
+    }
+}

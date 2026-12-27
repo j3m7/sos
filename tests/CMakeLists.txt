@@ -1640,6 +1640,15 @@ if (EXISTS ${WOLFSSL_ROOT}/wolfcrypt/src/aes.c)
     target_include_directories(test_shredotp PRIVATE ${SOS_ROOT}/src)
     target_link_libraries(test_shredotp PRIVATE wolfcrypt_host)
     add_test(NAME shredotp COMMAND test_shredotp)
+    # src/core/shredrun.c: `shred`, all of it over one model of flash, OTP and card.
+    add_executable(test_shredrun test_shredrun.c ${SOS_ROOT}/src/core/shredrun.c
+        ${SOS_ROOT}/src/core/shredotp.c ${SOS_ROOT}/src/core/shredrec.c ${SOS_ROOT}/src/core/shredlock.c
+        ${SOS_ROOT}/src/core/secureburn.c ${SOS_ROOT}/src/core/rootburn.c ${SOS_ROOT}/src/core/roototp.c
+        ${SOS_ROOT}/src/core/keyburn.c ${SOS_ROOT}/src/core/bootkey.c ${SOS_ROOT}/src/core/consoleonly.c
+        ${SOS_ROOT}/src/core/statecheck.c ${SOS_ROOT}/src/core/config.c ${SOS_ROOT}/src/core/pins.c)
+    target_include_directories(test_shredrun PRIVATE ${SOS_ROOT}/src)
+    target_link_libraries(test_shredrun PRIVATE wolfcrypt_host)
+    add_test(NAME shredrun COMMAND test_shredrun)
     # src/core/secureburn.c: `secure`, with the real rootburn.c and keyburn.c.
     add_executable(test_secureburn test_secureburn.c ${SOS_ROOT}/src/core/secureburn.c
         ${SOS_ROOT}/src/core/rootburn.c ${SOS_ROOT}/src/core/roototp.c ${SOS_ROOT}/src/core/keyburn.c
