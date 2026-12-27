@@ -26,6 +26,13 @@
 #define RETRY_MS        10000u
 #define LOOK_US         1000000u            // while up: is it still?
 #define SECURITY        CYW43_AUTH_WPA2_AES_PSK
+#define GOODBYE_MS      50u                 // for the notices to go out before the network goes
+// WLC_SCB_DEAUTHENTICATE_FOR_REASON (201), as cyw43_ioctl() takes a number to set. The reasons are the
+// standard's (IEEE 802.11, table 9-49).
+#define SEND_AWAY       (201u << 1 | 1u)
+#define REASON_INVALID  2u                  // the authentication from before holds no longer
+#define REASON_LEAVING  3u                  // the network goes
+#define REASSOC_IND     10u                 // the chip's event: a client has associated again
 
 typedef enum { A_OFF, A_KEY, A_UP, A_WAIT } ap_st_t;
 
@@ -35,6 +42,8 @@ static const char *why = "off", *logged;     // logged: the reason last said why
 static wifi_psk_job_t *job;                 // A_KEY: heap, it holds secrets
 static char name[AP_NAME_MAX + 1];          // of the network that is starting or up
 static int max_clients;
+static uint8_t again[4][6];                 // clients to send away; under the driver's lock
+static unsigned again_n;
 
 // For the driver's hook, which runs inside cyw43_wifi_set_up(). lwIP keeps the hostname's pointer.
 static ip4_addr_t address, mask;
@@ -73,6 +82,36 @@ static void later(const char *reason) {
     next = make_timeout_time_ms(RETRY_MS);
 }
 
+static void send_away(const uint8_t mac[6], uint32_t reason) {
+    uint8_t buf[12] = {0};                  // scb_val_t
+    memcpy(buf, &reason, 4);
+    memcpy(buf + 4, mac, 6);
+    cyw43_ioctl(&cyw43_state, SEND_AWAY, sizeof(buf), buf, CYW43_ITF_AP);
+}
+
+// A client that associates again, as one does that was on the network before it stopped, is let in by
+// the chip but gets no keys: it starts the exchange only for a new association. So such a client is
+// told that it has to start over. Here the driver handles an event: no request to the chip.
+void __real_cyw43_cb_process_async_event(void *data, const cyw43_async_event_t *ev);
+void __wrap_cyw43_cb_process_async_event(void *data, const cyw43_async_event_t *ev);
+void __wrap_cyw43_cb_process_async_event(void *data, const cyw43_async_event_t *ev) {
+    __real_cyw43_cb_process_async_event(data, ev);
+    if (ev->interface == CYW43_ITF_AP && ev->event_type == REASSOC_IND && ev->status == 0 &&
+        again_n < count_of(again))          // one too many tries again by itself
+        memcpy(again[again_n++], ev->_1 + 8, 6);    // the event's address
+}
+
+static void send_away_again(void) {
+    uint8_t macs[count_of(again)][6];
+    cyw43_arch_lwip_begin();
+    unsigned n = again_n;
+    memcpy(macs, again, sizeof(macs));
+    again_n = 0;
+    cyw43_arch_lwip_end();
+    for (unsigned i = 0; i < n; i++)
+        send_away(macs[i], REASON_INVALID);
+}
+
 static void take_down(void) {
     cyw43_wifi_set_up(&cyw43_state, CYW43_ITF_AP, false, cyw43_arch_get_country_code());
 }
@@ -81,6 +120,13 @@ bool wifi_ap_stop(void) {
     bool was = state == A_UP;
     drop_job();
     if (was) {
+        // Each by itself: of the chip's own notice to all of them nothing is heard.
+        uint8_t macs[WIFI_AP_CLIENTS_MAX][6];
+        unsigned n = wifi_ap_clients(macs);
+        for (unsigned i = 0; i < n; i++)
+            send_away(macs[i], REASON_LEAVING);
+        if (n)
+            sleep_ms(GOODBYE_MS);
         take_down();
         log_msg(SOS_LOG_DAEMON | SOS_LOG_NOTICE, "wifi ap: '%s' stopped", name);
     }
@@ -214,6 +260,8 @@ void wifi_ap_poll(void) {
         if (!(cyw43_state.itf_state & (1u << CYW43_ITF_AP))) {
             log_msg(SOS_LOG_DAEMON | SOS_LOG_WARNING, "wifi ap: the driver took it down");
             wifi_ap_stop();
+        } else {
+            send_away_again();
         }
         break;
     }

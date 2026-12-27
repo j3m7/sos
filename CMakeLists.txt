@@ -973,6 +973,10 @@ endif()
 # Every flash_range_program() goes through core/flashop.c, which refuses a source outside RAM
 # (a source in flash locks the chip up mid-write; #421).
 target_link_options(sos PRIVATE -Wl,--wrap=flash_range_program)
+# The Wi-Fi chip's events, for the board's own network (src/net/wifi_ap.c).
+if (SOS_FEATURE_AP)
+    target_link_options(sos PRIVATE -Wl,--wrap=cyw43_cb_process_async_event)
+endif()
 # The SDK's functions that write the vector table or a shared handler's chain, read-only from boot on:
 # core/memguard.c opens them for the call (docs/design/core0-mpu.md §5).
 foreach(sym irq_set_exclusive_handler irq_add_shared_handler irq_remove_handler
