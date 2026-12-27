@@ -284,7 +284,7 @@ sent=server             server | append (§5.3)
   - `fuzz_mail_draft` checks the same invariants on random drafts: one header line per field,
     and the `RCPT` count equal to the address count.
 - **Only what this command built goes out.** Anything that can write `/var/mail` can write
-  `_out` too: SFTP, any SSH shell, and Lua scripts, whose file access isn't refused there (#415).
+  `_out` too: the account's owner over SFTP or in a shell, and the scripts they start (#415).
   So the send is bound to the confirmed bytes, not to the file. The builder hashes the `.eml`
   with SHA-256 as it writes it (the SHA-256 block from #265), and the confirmation is bound to
   that hash. The SMTP engine hashes the bytes again as it streams them into `DATA`, and writes

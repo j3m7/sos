@@ -310,13 +310,9 @@ The PR that lands the move says so.
 
 ## 7. Security notes
 
-- **`/var/lua` is writable from SSH (D4).** Any SSH login can leave code that runs at the next
-  boot, about 3 s after it, with Lua's full `sos.*` capabilities. It is skipped after a fault or
-  watchdog reset. This is as today; the layout only moves the files.
-  - Protecting `autorun.lua` alone doesn't help, because it can `require` modules from a
-    writable `lib/`.
-  - Left unchanged on purpose, pending a Lua security design (#413, the user's decision). Lua
-    security concerns are collected in #415, and Lua protection isn't changed piecemeal.
+- **`/var/lua` is root's** (0755, permissions.md §5), so only root changes the boot script and the
+  shared modules, over SSH too. When this layout was made any SSH login could, and the layout left
+  it so (D4); the permissions work settled it (#413).
 - **`/var/mail/**` is writable from SSH** (a user's own `/var/mail/<uid>`, permissions.md §9), so `mail sync` can run
   there. Deleting mail or state only causes downloads again. Changes made on the board (delete,
   move, flags) are recorded in the state and pushed to the server at the next sync (phase 2d),
@@ -404,8 +400,8 @@ own.
 
 ## 10. Open and related
 
-- **#413, #415:** the Lua security model (#415 collects the concerns), including whether `autorun.lua` and `lib/` should need the
-  console. Out of scope here (the user); this work only moves the paths (D4).
+- **#413, #415:** the Lua security model. Settled since: `/var/lua` is root's, and a script has the
+  rights of the user who started it.
 - **Should `config reset` delete `/var/conf`?** For the user, later. Today it leaves files whose
   secrets no longer open.
 - **Pinning the time zone source** (§3.1): optional.
