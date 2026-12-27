@@ -442,6 +442,18 @@ static void set_key_wait(unsigned ms) {
 // CMakeLists.txt checks their values), and takes them all back when a round is given up.
 #define KEY_WAIT_LINK   0x0400u
 #define KEY_WAIT_KEYED  0x0800u
+static uint32_t keys_since;             // while up: since when the chip waits for keys, 0: it doesn't
+
+static bool keys_lost(void) {
+    if (!nets[cur].password[0])         // an open network has none
+        return false;
+    cyw43_arch_lwip_begin();
+    uint32_t js = cyw43_state.wifi_join_state;
+    cyw43_arch_lwip_end();
+    return wifi_keywait_lost(&keys_since, to_ms_since_boot(get_absolute_time()),
+                             (js & KEY_WAIT_LINK) && !(js & KEY_WAIT_KEYED));
+}
+
 static void poll_key_wait(void) {
     cyw43_arch_lwip_begin();
     uint32_t js = cyw43_state.wifi_join_state;
@@ -1219,9 +1231,15 @@ void wifi_poll(void) {
             cyw43_arch_lwip_end();
             next_dns_check = make_timeout_time_ms(1000);
         }
-        if (link != CYW43_LINK_UP) {
-            log_msg(SOS_LOG_DAEMON | SOS_LOG_WARNING,
-                    "wifi: link lost (status %d), reconnecting", link);
+        bool no_keys = keys_lost();
+        if (link != CYW43_LINK_UP || no_keys) {
+            if (no_keys)
+                log_msg(SOS_LOG_DAEMON | SOS_LOG_WARNING, "wifi: the access point has started over and "
+                        "sends no keys, reconnecting");
+            else
+                log_msg(SOS_LOG_DAEMON | SOS_LOG_WARNING,
+                        "wifi: link lost (status %d), reconnecting", link);
+            keys_since = 0;
             // Not asked for (wifi_reconnect() leaves W_UP without coming here): a drop.
             down_since_s = uptime_s();
             drops++;

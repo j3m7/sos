@@ -206,6 +206,15 @@ Also measured there: of the 2.9 s between a join request and the authentication,
 chip working the key out of the passphrase, at every request (0.73 s when it is handed the
 key). [The stored key](#the-stored-key) is what is done about that.
 
+**While connected** the driver goes on calling the link up whatever happens to the keys. An access point
+that has started over tells a board that still sends to it to go away (reason 7), and the chip associates
+again at once, as one that was there before. An access point that then starts no key exchange leaves the
+board without a way out: the driver tries the same again every 5.6 s, nothing gets through, and `wifi`
+says "connected". SOS's own access point was one, December 2026 (`docs/design/access-point.md`), at each of
+its restarts. So `keys_lost()` takes an association that has had no keys for 3 s for a lost link: the
+board leaves and joins anew. Tried against that access point, traffic was back 10.6 to 13.2 s after
+it was, 4 of 4; without this, never. An open network has no keys to miss.
+
 ## The stored key
 
 A WPA2 network's key is PBKDF2-HMAC-SHA1 of the passphrase with the network's name as the salt,
