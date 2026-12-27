@@ -1,6 +1,6 @@
 # `shred`: destroy the data on a board
 
-Status (2026-12-27): **decided by the user (§2). Nothing is built.** It belongs with
+Status (2026-12-27): **decided by the user (§2). Built on the local branch `shred`, tested on the PC only (§13).** It belongs with
 [keys-on-the-board.md](keys-on-the-board.md) ("K" below), whose boot locks and key mode it uses, and is
 to be tested with it on dev-1.
 
@@ -241,3 +241,15 @@ the written key with it, and destroy a plain card by hand.
 2. The flash and card part, from a login, with the record and resuming. Refused on a secured board until 3.
 3. The OTP part with the new secret, once key mode exists.
 4. `shred lock`, then `full`.
+
+## 13. As built, where it differs
+
+- **No LED pattern:** the LED hangs on the Wi-Fi chip, which isn't started then.
+- **The report** goes to the log (`dmesg`) at each start until the board has a console password. It says that
+  some of the card still holds data, not how many sectors.
+- **If `shred lock` can't complete,** the board stops, says what didn't take, and tries again at the next power-on.
+- **A shredded page** is told by its marker row alone: nearly all bits set (20 of 24). With all rows asked for, one bit
+  that never takes would have made the page count as damaged and locked the board out.
+- **Any damaged marker** on a console-only board without a usable secret counts as a shred under way (§5).
+- **A card that doesn't answer** is tried for 30 seconds: it may still be busy from before the restart.
+- **Memory:** the PSRAM and the heap's SRAM are filled with zeros. The stacks and fixed variables are only overwritten by use.
