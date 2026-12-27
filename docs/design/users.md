@@ -304,6 +304,7 @@ Two things this makes possible for the first time, and their rules:
 | `rootsecret forget`, `rootsecret burn` | The burn needs the BOOTSEL button held; forgetting loses everything sealed |
 | `secure`, `bootkey add`, `bootkey revoke` | They write OTP for good, with the BOOTSEL button held, in a boot with only the console |
 | `poweroff --halt` | As today: it stops the board, and only someone there can start it again |
+| `wifi ap on`, `off`, `key` | On and off end every session over the network the board leaves; the passphrase is for whoever has the board ([access-point.md](access-point.md) §6, §9) |
 
 These are about setting a board up and getting it back, not about limiting root. Root has
 absolute control of a running board, the log included (decision 11).
