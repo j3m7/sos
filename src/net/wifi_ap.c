@@ -16,6 +16,7 @@
 #include "core/loopwake.h"
 #include "core/settings.h"
 #include "net/ap_conf.h"
+#include "net/ap_dhcp.h"
 #include "net/dns_servers.h"
 #include "net/prefix.h"
 #include "net/wifi.h"
@@ -25,11 +26,15 @@
 #define SETTLE_MS       300u                // between taking a network down and starting the next
 #define RETRY_MS        10000u
 #define SAID_MS         60000u
+#define CLIENTS         10                  // the chip's maxassoc, before it was asked (§3.1 there)
+#define LIST_MS         30000u              // between two looks at who is there
+#define LIST_SOON_MS    1000u               // when a message waits for it
 #define LOOK_US         1000000u            // while up: is it still?
 #define SECURITY        CYW43_AUTH_WPA2_AES_PSK
 // WLC_SCB_DEAUTHENTICATE_FOR_REASON (201), as cyw43_ioctl() takes a number to set. The reasons are the
 // standard's (IEEE 802.11, table 9-49).
 #define SEND_AWAY       (201u << 1 | 1u)
+#define GET_CLIENTS     (159u << 1)         // WLC_GET_ASSOCLIST, a number to get
 #define REASON_INVALID  2u                  // the authentication from before holds no longer
 #define REASSOC_IND     10u                 // the chip's event: a client has associated again
 
@@ -43,6 +48,8 @@ static char name[AP_NAME_MAX + 1];          // of the network that is starting o
 static int max_clients;
 static unsigned on_channel;
 static uint8_t on_prefix;
+static bool serving;                        // the DHCP server has its socket
+static absolute_time_t list_at, list_soon;
 static bool old_key;                        // up with the passphrase from before `key new`
 static uint8_t again[4][6];                 // clients to send away; under the driver's lock
 static unsigned again_n;
@@ -66,6 +73,12 @@ void sos_cyw43_ap_added(struct netif *n) {
     static const ip4_addr_t none;
     netif_set_addr(n, &address, &mask, &none);
     netif_set_hostname(n, hostname);
+    serving = ap_dhcp_open(n, max_clients > 0 ? (unsigned)max_clients : CLIENTS, hostname);
+}
+
+// Before the driver removes it.
+void sos_cyw43_ap_removed(void) {
+    ap_dhcp_close();
 }
 
 static void drop_job(void) {
@@ -120,6 +133,62 @@ static void send_away_again(void) {
                     macs[i][2], macs[i][3], macs[i][4], macs[i][5]);
             next_said = make_timeout_time_ms(SAID_MS);
         }
+    }
+}
+
+// False: the chip didn't answer. (The driver's cyw43_wifi_ap_get_stas() calls that no clients.)
+static bool read_clients(int *n, uint8_t (*macs)[6]) {
+    uint8_t buf[4 + WIFI_AP_CLIENTS_MAX * 6] = {0};     // maclist_t: how many, and they
+    uint32_t count = max_clients > 0 && max_clients < (int)WIFI_AP_CLIENTS_MAX
+        ? (uint32_t)max_clients : WIFI_AP_CLIENTS_MAX;
+    memcpy(buf, &count, 4);
+    if (cyw43_ioctl(&cyw43_state, GET_CLIENTS, 4 + count * 6, buf, CYW43_ITF_AP))
+        return false;
+    uint32_t got;
+    memcpy(&got, buf, 4);
+    if (got > count)
+        got = count;
+    memcpy(macs, buf + 4, got * 6);
+    *n = (int)got;
+    return true;
+}
+
+// Who is there, for the DHCP server: read here, as it takes a request to the chip.
+static void poll_clients(void) {
+    cyw43_arch_lwip_begin();
+    bool waits = ap_dhcp_waits();
+    cyw43_arch_lwip_end();
+    if (time_reached(waits ? list_soon : list_at)) {
+        uint8_t macs[WIFI_AP_CLIENTS_MAX][6];
+        int n = WIFI_AP_CLIENTS_MAX;
+        bool read = read_clients(&n, macs);
+        list_at = make_timeout_time_ms(LIST_MS);
+        list_soon = make_timeout_time_ms(LIST_SOON_MS);
+        if (read) {                         // else nobody's lease ends, and what waits goes on waiting
+            cyw43_arch_lwip_begin();
+            ap_dhcp_clients((const uint8_t (*)[6])macs, (unsigned)n);
+            cyw43_arch_lwip_end();
+        }
+    } else if (waits) {
+        loop_due(to_us_since_boot(list_soon));
+    }
+    ap_dhcp_news_t x;
+    for (;;) {
+        cyw43_arch_lwip_begin();
+        bool some = ap_dhcp_news(&x);
+        cyw43_arch_lwip_end();
+        if (!some)
+            break;
+        const uint8_t *m = x.lease.mac;
+        char ip[PREFIX_TEXT];
+        prefix_text(x.lease.address, 32, ip);
+        if (x.what == DHCPD_NEW)
+            log_msg(SOS_LOG_DAEMON | SOS_LOG_INFO, "wifi ap: %02x:%02x:%02x:%02x:%02x:%02x (%s) has %s",
+                    m[0], m[1], m[2], m[3], m[4], m[5], x.lease.name[0] ? x.lease.name : "no name", ip);
+        else if (x.what == DHCPD_IN_USE)
+            log_msg(SOS_LOG_DAEMON | SOS_LOG_WARNING, "wifi ap: a client says %s is in use", ip);
+        else
+            log_msg(SOS_LOG_DAEMON | SOS_LOG_WARNING, "wifi ap: no address left for a client");
     }
 }
 
@@ -243,6 +312,9 @@ static void start(void) {
     prefix_text(lwip_ntohl(address.addr), 32, ip);
     log_msg(SOS_LOG_DAEMON | SOS_LOG_NOTICE, "wifi ap: '%s' is up on channel %u, address %s, at most "
             "%d clients", name, channel, ip, max_clients);
+    if (!serving)
+        log_msg(SOS_LOG_DAEMON | SOS_LOG_ERR, "wifi ap: no DHCP server: no socket or memory for it");
+    list_at = list_soon = get_absolute_time();
     state = A_UP;
     why = "running";
     logged = NULL;
@@ -272,6 +344,7 @@ void wifi_ap_poll(void) {
             wifi_ap_stop();
         } else {
             send_away_again();
+            poll_clients();
         }
         break;
     }
@@ -297,8 +370,12 @@ void wifi_ap_key_changed(void) {
 
 unsigned wifi_ap_clients(uint8_t macs[WIFI_AP_CLIENTS_MAX][6]) {
     int n = WIFI_AP_CLIENTS_MAX;
-    if (state != A_UP)
-        return 0;
-    cyw43_wifi_ap_get_stas(&cyw43_state, &n, macs[0]);      // 0 if the chip doesn't answer
-    return n > 0 ? (unsigned)n : 0;
+    return state == A_UP && read_clients(&n, macs) ? (unsigned)n : 0;
+}
+
+bool wifi_ap_lease(const uint8_t mac[6], dhcpd_lease_t *out) {
+    cyw43_arch_lwip_begin();
+    bool has = ap_dhcp_lease(mac, out);
+    cyw43_arch_lwip_end();
+    return has;
 }

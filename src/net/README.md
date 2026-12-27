@@ -106,6 +106,8 @@ the chip lets nobody in when it is given the passphrase. The driver's interface 
 gateway, in the driver's own hook (`config/cyw43_sos.h`), before anything is on the air. Meanwhile the
 station stays enabled with nothing to do (`be_quiet()` in `wifi.c`): no address, no join, no scan, as
 each would take the radio off the channel. lwIP then has no DNS servers (`dns_servers_off()`).
+`ap_dhcp.c` is its DHCP server's socket, `dhcpd.c` what that says: only clients that are on the chip's list
+get an answer, and that list is read by the main loop (`poll_clients()`), never in a callback.
 `wifi_ap_cmd.c` is the command; `ap_conf.c` has the defaults and what may be set.
 
 ## Leaving before a restart

@@ -250,6 +250,12 @@ if (DEFINED PICO_SDK_PATH AND EXISTS ${LWIP_HOST_ROOT}/src/core/tcp_in.c)
     target_include_directories(test_fw_in PRIVATE ${SOS_ROOT}/src)
     target_link_libraries(test_fw_in PRIVATE lwip_host)
     add_test(NAME fw_in COMMAND test_fw_in)
+    # The DHCP server's socket on the board's own network.
+    add_executable(test_ap_dhcp test_ap_dhcp.c ${SOS_ROOT}/src/net/ap_dhcp.c ${SOS_ROOT}/src/net/dhcpd.c
+        ${SOS_ROOT}/src/core/config.c ${SOS_ROOT}/src/core/pins.c)
+    target_include_directories(test_ap_dhcp PRIVATE ${SOS_ROOT}/src)
+    target_link_libraries(test_ap_dhcp PRIVATE lwip_host)
+    add_test(NAME ap_dhcp COMMAND test_ap_dhcp)
     # src/net/route_out.c, the routes in place of lwIP's own choice.
     add_executable(test_route_out test_route_out.c)
     target_include_directories(test_route_out PRIVATE ${SOS_ROOT}/src)

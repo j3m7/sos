@@ -420,6 +420,8 @@ set(SOS_SOURCES
     src/time/tzzone.c
     src/net/net_settings.c
     $<$<BOOL:${SOS_FEATURE_AP}>:src/net/ap_conf.c>
+    $<$<BOOL:${SOS_FEATURE_AP}>:src/net/ap_dhcp.c>
+    $<$<BOOL:${SOS_FEATURE_AP}>:src/net/dhcpd.c>
     $<$<BOOL:${SOS_FEATURE_AP}>:src/net/wifi_ap.c>
     $<$<BOOL:${SOS_FEATURE_AP}>:src/net/wifi_ap_cmd.c>
     src/net/wifi.c

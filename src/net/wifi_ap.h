@@ -13,6 +13,8 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#include "net/dhcpd.h"
+
 typedef struct {
     bool up;
     const char *state;                      // "running", "starting", or why it isn't
@@ -40,6 +42,8 @@ void wifi_ap_key_changed(void);             // the saved passphrase is another o
 #define WIFI_AP_CLIENTS_MAX 16u
 // The hardware addresses of the clients that are on it: how many. Asks the chip.
 unsigned wifi_ap_clients(uint8_t macs[WIFI_AP_CLIENTS_MAX][6]);
+// The address and name it has from the board; false: none, so it has one set by hand, or none yet.
+bool wifi_ap_lease(const uint8_t mac[6], dhcpd_lease_t *out);
 #else
 static inline bool wifi_ap_on(void) { return false; }
 static inline bool wifi_ap_up(void) { return false; }

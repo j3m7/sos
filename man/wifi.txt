@@ -121,7 +121,10 @@ DESCRIPTION
         address     the board's own there, in a private network of /24 to
                     /28; else 192.168.4.1/24
         security    wpa2, the only one so far
-    The board gives out no addresses yet: set one by hand on each client.
+    The board gives each client an address (DHCP) and shows it with the name
+    the client gave, if no other has that name. An address set by hand on a
+    client also works: take one below .10. It gives no router: clients reach
+    the board and each other, and nothing else, through this network.
 
     What clients may reach on the board is up to 'fw', where the network is
     'ap' and closed. 'wifi ap on' adds the rules that let in ssh, dns and
