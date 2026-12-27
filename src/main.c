@@ -28,6 +28,7 @@
 #include "core/log.h"
 #include "core/failflash.h"
 #include "core/rngkeys.h"
+#include "core/otplock.h"
 #include "core/rootsource.h"
 #include "core/consoleonly.h"
 #include "core/core1.h"
@@ -326,6 +327,7 @@ static bool console_typing(uint32_t own) {
 int main(void) {
     stackmon_paint();
     glitchdet_boot();                   // why we last reset, before anything else changes it
+    otplock_boot();                     // OTP read-only, before anything from outside is read
     console_board_init(console_input);  // USB; the UART once its setting can be read
     loop_typing_check(LOOP_TYPING_CONSOLE, console_typing);
     console_gate_set(true);             // the console is locked until shell/login.c says otherwise
@@ -335,6 +337,7 @@ int main(void) {
         sleep_ms(100);
     log_init(&log_hooks);
     log_msg(SOS_LOG_KERN | SOS_LOG_NOTICE, "SOS booting");
+    otplock_report();
 
     // Covers the rest of boot too: a hang there resets and retries instead of sitting dead.
     fault_boot();

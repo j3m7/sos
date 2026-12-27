@@ -377,6 +377,7 @@ set(SOS_SOURCES
     src/core/bootkey.c
     src/core/slot.c
     src/core/slot_board.c
+    src/core/otplock.c
     src/core/otpread.c
     src/core/consoleonly.c
     src/core/consoleonly_board.c
@@ -1067,6 +1068,12 @@ pico_hash_binary(sos)
 # board's root secret into OTP memory, with `rootsecret burn` on the console. It is flashed for that
 # job and replaced by the everyday firmware afterwards. Everyday firmware has no code that
 # programs OTP: the two files below are compiled only here.
+option(SOS_OTP_BOOTDIS "Have the boot ROM ignore boot vectors after OTP is reset (core/otplock.c)" ON)
+if (SOS_OTP_BOOTDIS)
+    target_compile_definitions(sos PRIVATE SOS_OTP_BOOTDIS=1)
+    target_link_libraries(sos hardware_powman)
+endif()
+
 option(SOS_BURN_IMAGE "Build the image that writes the root secret into OTP (permanent)" OFF)
 if (SOS_BURN_IMAGE)
     target_sources(sos PRIVATE src/core/rootburn.c src/core/rootburn_board.c)

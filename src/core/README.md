@@ -408,6 +408,12 @@ debug off) and the hashes of the keys its firmware must be signed with.
   would look like every flag set. It is reported as unreadable. The secure boot and debug
   flags are taken from the chip's `CRITICAL` register (what it latched at reset and acts on),
   with the `CRIT1` rows as a cross-check.
+- **`otplock.c` locks every page against writing** at the start of each boot, before USB, flash records
+  or the network are read, with the chip's soft locks (registers, not OTP). They last until the next restart,
+  which resets OTP. `BOOTDIS`, set with them, makes the boot ROM start the firmware as usual after that
+  and ignore boot vectors, so the locks are always set again first. `update install` still works with it
+  (dev-3, an A4, 2026-12-27; no A2 was tried). `-DSOS_OTP_BOOTDIS=OFF` leaves `BOOTDIS` out, for tests. The `otp` health check
+  fails if a page isn't locked. The burn image sets none of this, since it writes OTP.
 - **`bootkey.c`** (no hardware, unit tested) finds the public key in the running image's
   signature block (the block format of datasheet section 5.9; the last image definition in
   the block loop is the one the boot ROM uses) and compares its SHA-256 with the boot key

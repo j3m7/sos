@@ -93,6 +93,8 @@ typedef struct {
     bool image_signed;                  // the running image's key was found
     uint8_t image_hash[BOOTKEY_HASH_LEN];           // its SHA-256, as the boot ROM hashes it
     bool release;                       // a release build (NDEBUG: the release and size presets)
+    bool writable;                      // a page this firmware could program (core/otplock.h)
+    unsigned writable_page;             // the first such
 } statecheck_otp_t;
 
 // The OTP macro's 6 parity bits over 16 data bits (a Hamming code with an overall parity bit),
@@ -116,7 +118,8 @@ statecheck_row_t statecheck_otp_row(uint32_t raw, uint16_t corrected);
 extern const uint8_t statecheck_dev_key_hash[STATECHECK_DEV_KEYS][BOOTKEY_HASH_LEN];
 unsigned statecheck_dev_key(const uint8_t hash[BOOTKEY_HASH_LEN]);
 
-// SKIP: secure boot off, no slot written, none marked valid. WARN, the first found: a row
+// FAIL before all else, on an open board too: a page without its soft lock. SKIP: secure boot off,
+// no slot written, none marked valid. WARN, the first found: a row
 // unreadable, a boot key row's ECC wrong or corrected, CRIT1's copies disagreeing or their vote
 // differing from the latched register, BOOT_FLAGS1's copies disagreeing, a usable slot holding a
 // dev key in a release build. FAIL: secure boot on and the image's key in no usable slot.
