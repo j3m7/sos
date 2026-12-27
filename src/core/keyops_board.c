@@ -84,7 +84,7 @@ static bool tell(void (*write)(const char *), keyburn_result_t r) {
 
 static unsigned revoke_slot;
 
-#if SOS_BOARD_PLUS2
+#if SOS_HAVE_SLOTS
 // Can firmware still be put on over USB? Not if its boot loader is off for good, or can't be told.
 static bool usb_loader_on(void) {
     uint32_t f[3];
@@ -109,7 +109,7 @@ static const char *revoke_prepare(void) {
     char hex[KEYADD_HEX];
     keyadd_hex(otp.slot[revoke_slot], hex);
     const char *other = "";
-#if SOS_BOARD_PLUS2
+#if SOS_HAVE_SLOTS
     slot_id_t run = slot_running(), at = run == SLOT_A ? SLOT_B : run == SLOT_B ? SLOT_A : SLOT_NONE;
     uint8_t h[BOOTKEY_HASH_LEN];
     if (at != SLOT_NONE && image_key(slot_bytes(at), SLOT_SIZE, h) &&

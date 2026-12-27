@@ -227,6 +227,7 @@ Presets besides `debug`, `release` and `minsize`, each in its own build director
 cmake --preset plus2w && cmake --build --preset plus2w     # the Pimoroni Pico Plus 2 W
 cmake --preset plus2w-release && cmake --build --preset plus2w-release
 cmake --preset pico2w-none && cmake --build --preset pico2w-none   # a bare Pico 2 W
+cmake --preset pico2w-ota && cmake --build --preset pico2w-ota     # a Pico 2 W with `update`, no e-mail
 ```
 
 `pico2w-none`, `pico2w-none-release`, `plus2w-none` and `plus2w-none-release` build each board

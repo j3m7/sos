@@ -7,7 +7,11 @@
 #include <stdint.h>
 #define FLASH_PAGE_SIZE 256u
 #define FLASH_SECTOR_SIZE 4096u
+#if defined(SOS_SLOTS_4MB) && SOS_SLOTS_4MB
+#define PICO_FLASH_SIZE_BYTES 0x400000u
+#else
 #define PICO_FLASH_SIZE_BYTES 0x1000000u
+#endif
 extern uint8_t fake_flash[PICO_FLASH_SIZE_BYTES];
 // Not XIP_BASE: nothing here may read through it.
 #define XIP_BASE ((uintptr_t)1 << 40)

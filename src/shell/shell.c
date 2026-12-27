@@ -445,7 +445,7 @@ static void cmd_help(shell_t *sh) {
     if (shell_is_console(sh))
         shell_printf(sh, "bootkey add|revoke <slot>  trust another boot key, or no longer one: for good\n"
                          "secure [plan]     make this a secured board, for good (plan: what it would do)\n");
-#if SOS_BOARD_PLUS2
+#if SOS_HAVE_SLOTS
     shell_printf(sh, "update            the two firmware slots, and what is in them\n");
 #endif
     shell_printf(sh, "user [list]       the users and their uids\n");
@@ -3204,7 +3204,7 @@ static const shell_cmd_t commands[] = {
     {"bootkey", run_bootkey, NULL, bootkey_words, 0},
     {"secure", run_secure, NULL, secure_words, 0},
     {"shred", shred_command, NULL, shred_words, SHELL_ROOT | SHELL_SCREEN},   // the prompt's only
-#if SOS_BOARD_PLUS2
+#if SOS_HAVE_SLOTS
     {"update", NULL, update_command, NULL, SHELL_ROOT | UPDATE_FLAGS},
 #endif
     {"rootsecret", run_rootsecret, NULL, rootsecret_words, 0},

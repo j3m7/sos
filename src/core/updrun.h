@@ -14,11 +14,9 @@
 #include "core/slot.h"
 #include "core/updtrial.h"
 
-// Beside the slots, a sector each: the other slot's first sector, as it was when the running image
-// was confirmed; the sector with its trial flag, while `update back` rewrites it; the record.
-#define UPDRUN_FIRST_OFFSET  0x810000u
-#define UPDRUN_FLAG_OFFSET   0x811000u
-#define UPDRUN_RECORD_OFFSET 0x812000u
+// Beside the slots, a sector each (core/slots_16mb.h, slots_4mb.h): UPDRUN_FIRST_OFFSET, the other
+// slot's first sector, as it was when the running image was confirmed; UPDRUN_FLAG_OFFSET, the sector
+// with its trial flag, while `update back` rewrites it; UPDRUN_RECORD_OFFSET, the record.
 
 // At boot, once the reset's reason is known and before any store is read: on trial, the stores are
 // held (core/flashop.h). Logs an update that was undone.

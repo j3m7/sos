@@ -54,7 +54,8 @@
 # The checks are in tools/board/boards.sh, which tools/provision.sh uses too.
 #
 # Where it goes: an image that can run from an update slot (docs/design/ota.md §3) says so with a
-# record, SOS-UPDATE=. It is loaded with the partition table (tools/slots.json) into slot A, and
+# record, SOS-UPDATE=. It is loaded with its board's partition table (tools/slots.json, or
+# slots-4mb.json for a Pico 2 W) into slot A, and
 # slot B is blanked, so that the image flashed is the one that starts. What the board kept for
 # `update back` is blanked too: there is no older image to go back to. Any other image goes at the
 # start of flash, over a partition table if there was one. The stores at the end of flash stay as
@@ -258,8 +259,15 @@ if boards_present && [[ -n $serial ]]; then
     fi
 fi
 
+# The slots by the record's board: the table, where slot A starts, slot B, the sector kept for `update
+# back`. (tests/slots_test.cmake holds these to src/core/slots_16mb.h, slots_4mb.h and the tables.)
 slots=''
-grep -aqE 'SOS-UPDATE=[[:alnum:]_]+/[[:alnum:]_-]+/[0-9]' "$image" && slots=1
+record=$(grep -aoE 'SOS-UPDATE=[[:alnum:]_]+/[[:alnum:]_-]+/[0-9]' "$image" | head -1 || true)
+case $record in
+    '') ;;
+    SOS-UPDATE=pico2_w/*) slots='slots-4mb.json 0x2000 0x101fa000 0x103f2000' ;;
+    *) slots='slots.json 0x10000 0x10410000 0x10810000' ;;
+esac
 
 if [[ -n $dry ]]; then
     [[ -n $slots ]] && echo "it goes in update slot A, with the partition table; slot B is blanked"
@@ -280,16 +288,16 @@ if [[ -n $slots ]]; then
     # One file from the start of flash: the table, blank up to slot A, the image. Then slot B's
     # first sector is blanked, and the copy of one that `update back` would put back there. In that
     # order, so that a load cut short leaves what is in B to start. -F: the board stays in BOOTSEL
-    # in between. (tests/slots_test.cmake holds the offsets here to src/core/slot.h, updrun.h and
-    # tools/slots.json.)
-    picotool partition create --quiet "$root/tools/slots.json" "$work/table.bin" -t bin
+    # in between.
+    read -r json slot_a slot_b kept <<<"$slots"
+    picotool partition create --quiet "$root/tools/$json" "$work/table.bin" -t bin
     table=$(stat -c %s "$work/table.bin")
     ((table > 0 && table <= 4096)) || { echo "the partition table is $table bytes" >&2; exit 1; }
-    head -c $((0x10000 - table)) /dev/zero | tr '\0' '\377' | cat "$work/table.bin" - "$image" \
+    head -c $((slot_a - table)) /dev/zero | tr '\0' '\377' | cat "$work/table.bin" - "$image" \
         > "$work/flash.bin"
     load -v --ignore-partitions "$work/flash.bin" -t bin -o 0x10000000 -F
-    picotool erase -r 0x10410000 0x10411000 -F "${ser[@]}"
-    picotool erase -r 0x10810000 0x10811000 -F "${ser[@]}"
+    picotool erase -r "$slot_b" "$(printf '0x%x' $((slot_b + 4096)))" -F "${ser[@]}"
+    picotool erase -r "$kept" "$(printf '0x%x' $((kept + 4096)))" -F "${ser[@]}"
     picotool reboot "${ser[@]}"
     exit 0
 fi

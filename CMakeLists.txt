@@ -1115,9 +1115,9 @@ if (SOS_PSRAM_TEST)
     endif()
 endif()
 
-# `update install`, `keep` and `back`, and an installed image's trial (docs/design/ota.md): on a Plus
-# 2 W with an SD card, where an image to install comes from.
-if (SOS_BOARD_FAMILY STREQUAL "plus2" AND SOS_HAVE_FILES)
+# `update install`, `keep` and `back`, and an installed image's trial (docs/design/ota.md): on a board
+# with update slots and an SD card, where an image to install comes from.
+if (SOS_SLOTS AND SOS_HAVE_FILES)
     target_sources(sos PRIVATE src/shell/update_install.c src/core/updimg.c src/core/updrules.c
         src/core/updwrite.c src/core/updback.c src/core/updrun.c
         src/core/updtrial.c)
@@ -1444,11 +1444,16 @@ if (SOS_IMAGE_LIMIT)
 endif()
 set(sos_outputs sos.elf sos.bin sos.hex sos.uf2)
 list(TRANSFORM sos_outputs PREPEND "${CMAKE_CURRENT_BINARY_DIR}/")
+set(sos_slots_arg "")
+if (SOS_SLOTS)
+    set(sos_slots_arg "-DSLOTS=${CMAKE_CURRENT_SOURCE_DIR}/src/core/${SOS_SLOTS}"
+        "-DRECORD=SOS-UPDATE=${PICO_BOARD}/${SOS_CARRIER}/")
+endif()
 add_custom_command(TARGET sos POST_BUILD
     COMMAND ${CMAKE_COMMAND} -DBIN=${CMAKE_CURRENT_BINARY_DIR}/sos.bin
             -DFLASH_BYTES=${SOS_FLASH_BYTES}
             -DLAYOUT=${CMAKE_CURRENT_SOURCE_DIR}/src/core/flashlayout.h
-            -DSLOTS=${CMAKE_CURRENT_SOURCE_DIR}/src/core/slot.h
+            ${sos_slots_arg}
             "-DREMOVE=${sos_outputs}" ${sos_image_limit_arg}
             -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/image-fits.cmake
     COMMENT "Checking the image stays clear of the flash stores (#412)"

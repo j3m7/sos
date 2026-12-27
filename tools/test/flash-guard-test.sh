@@ -690,6 +690,19 @@ mapfile -t calls < <(cat "$tmp/slot-calls" 2>/dev/null)
 { printf TABLE; head -c 65531 /dev/zero | tr '\0' '\377'; cat "$tmp/slot.bin"; } > "$tmp/want.bin"
 cmp "$tmp/want.bin" "$tmp/loaded.bin" ||
     { echo "FAIL: the table, the blank and the image aren't where they belong"; failed=$((failed + 1)); }
+# A Pico 2 W's slots are in other places (its flash has 4 MB), with a partition table of its own.
+{ cat "$tmp/key1.bin"; printf 'SOS-UPDATE=pico2_w/adalogger/1\0'; } > "$tmp/slot4.bin"
+conf "[$plus]" "name = plus" "board = pico2_w" "key = $hash1"
+out=$(slotrun "$tmp/slot4.bin" FAKE_BOARD=pico2_w)
+check 0 "flash guard: signature verified" "a Pico 2 W's slot image loads" "$out" "$?"
+mapfile -t calls < <(cat "$tmp/slot-calls" 2>/dev/null)
+[[ ${#calls[@]} -eq 4 && ${calls[1]} == "erase -r 0x101fa000 0x101fb000 -F --ser $plus" &&
+   ${calls[2]} == "erase -r 0x103f2000 0x103f3000 -F --ser $plus" ]] ||
+    { echo "FAIL: a Pico 2 W slot image's steps:"; printf '  %s\n' "${calls[@]}"; failed=$((failed + 1)); }
+{ printf TABLE; head -c 8187 /dev/zero | tr '\0' '\377'; cat "$tmp/slot4.bin"; } > "$tmp/want.bin"
+cmp "$tmp/want.bin" "$tmp/loaded.bin" ||
+    { echo "FAIL: a Pico 2 W's table, blank and image aren't where they belong"; failed=$((failed + 1)); }
+conf "[$plus]" "name = plus" "board = pimoroni_pico_plus2_w_rp2350" "key = $hash1"
 out=$(slotrun "$tmp/slot.bin" FAKE_TABLE_FAIL=1)
 check 1 "fake table failure" "no partition table" "$out" "$?"
 [[ ! -e $tmp/slot-calls ]] || { echo "FAIL: without a table the board was touched"; failed=$((failed + 1)); }

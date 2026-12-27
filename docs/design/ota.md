@@ -15,10 +15,8 @@ and a bad image must not leave a board that needs a cable.
 
 **Out of scope:**
 
-- **The Pico 2 W** (the user, 2026-12-23). Two slots in its 4 MB leave 2,024 KB each at most, and
-  its release image is 2,109 KB. Leaving out mail (1,924 KB) or building for size (1,807 KB)
-  would fit, but build options and features are in flux. It stays on USB. Nothing here stops it
-  from joining later: the code is the same, only the slots' size differs.
+- **The Pico 2 W's normal images** (the user, 2026-12-23). Two slots in its 4 MB hold 2,016 KB each, and
+  its release image is larger. It stays on USB, except for a build made for it (§3.1).
 - **Downloading.** Releases publish no image while the Wi-Fi driver's license is open
   ([build-targets.md](build-targets.md) §6), so there is nothing to download yet. The image
   arrives by SFTP, or by `fetch` from a server of your own.
@@ -28,9 +26,9 @@ and a bad image must not leave a board that needs a cable.
 
 | # | Question | Answer |
 |---|---|---|
-| 1 | Which boards | **Taken (user, 2026-12-23):** the Pico Plus 2 W only |
+| 1 | Which boards | **Taken (user, 2026-12-23):** the Pico Plus 2 W only. **2026-12-27:** also the Pico 2 W, in a build without MAIL (§3.1) |
 | 2 | How | This note's: two slots and the boot ROM's "try before you buy"; no bootloader of our own |
-| 3 | Slot size | This note's: 4 MB each (§3) |
+| 3 | Slot size | This note's: 4 MB each (§3); 2,016 KB on the Pico 2 W |
 | 4 | Who may update | This note's: root |
 | 5 | What confirms a new image | **Taken (user, 2026-12-23):** the image itself, once it is healthy (§6); `update keep` does it by hand |
 | 6 | Whose signature counts without secure boot | **Taken (user, 2026-12-23):** the key the running image is signed with (§8) |
@@ -48,7 +46,7 @@ A partition table with an A/B pair. The stores stay where they are, counted from
 | `0x410000` | 4 MB | slot B |
 | `0x810000` | 12 KB | copies of two of the old image's sectors, and the update record (§6) |
 | `0x813000` | 7.9 MB | free |
-| `0xff7000` | 36 KB | the nine stores, as today |
+| `0xff6000` | 40 KB | the ten stores, as today |
 
 The Plus 2 W's release image is 2,116 KB (v0.2.0), about half a slot. The ROM maps a slot of up to
 4 MB with one address register, and the free space stays in one piece for something else
@@ -56,6 +54,25 @@ The Plus 2 W's release image is 2,116 KB (v0.2.0), about half a slot. The ROM ma
 
 The unpartitioned space keeps read and write permission for the bootloader: `tools/provision.sh`
 writes a configuration there.
+
+### 3.1 The Pico 2 W
+
+The preset `pico2w-ota` (`SOS_OTA=ON`) builds for size and leaves MAIL out: 1,925 KB on 2026-12-27, 1,965 KB
+with the test commands. A build that doesn't fit its slot fails. Everything else is as on the Plus 2 W, with other
+offsets (`src/core/slots_4mb.h`, `tools/slots-4mb.json`):
+
+| Offset | Size | What |
+|---|---|---|
+| `0x000000` | 8 KB | the partition table's two places |
+| `0x002000` | 2,016 KB | slot A |
+| `0x1fa000` | 2,016 KB | slot B |
+| `0x3f2000` | 12 KB | `update`'s three sectors (§6) |
+| `0x3f5000` | 4 KB | free: the next store's |
+| `0x3f6000` | 40 KB | the ten stores |
+
+`tools/flash.sh` picks the layout by the image's update record. A normal Pico 2 W image has no record: it goes at the
+start of flash, over the slots, and `update install` refuses it. **Not run on a board yet.** One that has
+`DISABLE_WATCHDOG_SCRATCH` set, as `secure` sets it from firmware without `update`, can't take updates.
 
 ## 4. How an update runs
 

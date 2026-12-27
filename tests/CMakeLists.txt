@@ -61,7 +61,8 @@ endforeach()
 # The board family (cmake/board.cmake, core/pins.h): the Pico 2 family, except for a target that
 # sets the property SOS_BOARD_PLUS2 (test_pin_cmd_plus2).
 add_compile_definitions(
-    $<IF:$<BOOL:$<TARGET_PROPERTY:SOS_BOARD_PLUS2>>,SOS_BOARD_PLUS2=1,SOS_BOARD_PLUS2=0>)
+    $<IF:$<BOOL:$<TARGET_PROPERTY:SOS_BOARD_PLUS2>>,SOS_BOARD_PLUS2=1,SOS_BOARD_PLUS2=0>
+    SOS_HAVE_SLOTS=0)
 # The carrier (cmake/board.cmake): the host tests test the Adalogger's, card code included.
 add_compile_definitions(SOS_CARRIER_ADALOGGER=1 SOS_HAVE_FILES=1)
 
@@ -1040,6 +1041,10 @@ add_test(NAME history COMMAND test_history)
 add_executable(test_slot test_slot.c ${SOS_ROOT}/src/core/slot.c)
 target_include_directories(test_slot PRIVATE ${SOS_ROOT}/src)
 add_test(NAME slot COMMAND test_slot)
+add_executable(test_slot_4mb test_slot.c ${SOS_ROOT}/src/core/slot.c)     # the Pico 2 W's
+target_include_directories(test_slot_4mb PRIVATE ${SOS_ROOT}/src)
+target_compile_definitions(test_slot_4mb PRIVATE SOS_SLOTS_4MB=1)
+add_test(NAME slot_4mb COMMAND test_slot_4mb)
 # src/core/updimg.c: the images `update install` takes.
 add_executable(test_updimg test_updimg.c ${SOS_ROOT}/src/core/updimg.c)
 target_include_directories(test_updimg PRIVATE ${SOS_ROOT}/src)
@@ -1070,6 +1075,13 @@ add_executable(test_updrun test_updrun.c ${SOS_ROOT}/src/core/flashslot.c
 target_include_directories(test_updrun BEFORE PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs/updrun
     ${SOS_ROOT}/src)
 add_test(NAME updrun COMMAND test_updrun)
+add_executable(test_updrun_4mb test_updrun.c ${SOS_ROOT}/src/core/flashslot.c
+    ${SOS_ROOT}/src/core/updtrial.c ${SOS_ROOT}/src/core/updimg.c ${SOS_ROOT}/src/core/config.c
+    ${SOS_ROOT}/src/core/pins.c)
+target_include_directories(test_updrun_4mb BEFORE PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs/updrun
+    ${SOS_ROOT}/src)
+target_compile_definitions(test_updrun_4mb PRIVATE SOS_SLOTS_4MB=1)
+add_test(NAME updrun_4mb COMMAND test_updrun_4mb)
 # src/core/flashop.c: which stores it holds during a trial.
 add_executable(test_flashop test_flashop.c ${SOS_ROOT}/src/core/flashop.c)
 target_include_directories(test_flashop BEFORE PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs/updrun

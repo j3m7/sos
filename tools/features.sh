@@ -63,6 +63,8 @@ combos=(
     "plus2w-no-lua-test:--features-of plus2w -DSOS_FEATURE_LUA=OFF -DSOS_TEST_COMMANDS=ON"
     "plus2w-python-no-native:--features-of plus2w -DSOS_FEATURE_PYTHON=ON -DSOS_FEATURE_NATIVE=OFF"
     "plus2w-python-test:--features-of plus2w -DSOS_FEATURE_PYTHON=ON -DSOS_TEST_COMMANDS=ON"
+    # The Pico 2 W with update slots (docs/design/ota.md §3), which hold only a small image.
+    "pico2w-ota:--preset minsize --features-of pico2w-ota"
     # Each board with no carrier (docs/design/build-targets.md §3), Debug and Release: no card
     # code, MAIL and HTTPD off. Then the joints of no card with Lua off and with the test
     # commands.
@@ -161,7 +163,7 @@ def values(name, seen=()):
     for parent in [inherits] if isinstance(inherits, str) else inherits:
         out.update(values(parent, seen + (name,)))
     out.update({k: v for k, v in p.get("cacheVariables", {}).items()
-                if k.startswith("SOS_FEATURE_") or k in ("PICO_BOARD", "SOS_CARRIER")})
+                if k.startswith("SOS_FEATURE_") or k in ("PICO_BOARD", "SOS_CARRIER", "SOS_OTA")})
     return out
 print(" ".join(f"-D{k}={v['value'] if isinstance(v, dict) else v}"
                for k, v in values(sys.argv[1]).items()))
@@ -259,7 +261,7 @@ for entry in "${combos[@]}"; do
         flags="$of ${BASH_REMATCH[2]}"
     fi
     # shellcheck disable=SC2086  # flags and SOS_CMAKE_ARGS are word lists
-    if ! cmake --preset "$preset" -B "$dir" -U 'SOS_FEATURE_*' -U PICO_BOARD -U SOS_CARRIER ${SOS_CMAKE_ARGS:-} \
+    if ! cmake --preset "$preset" -B "$dir" -U 'SOS_FEATURE_*' -U PICO_BOARD -U SOS_CARRIER -U SOS_OTA ${SOS_CMAKE_ARGS:-} \
             $flags >"$log" 2>&1; then
         printf '%-20s configure failed: %s\n' "$name" "$log"
         failed=1

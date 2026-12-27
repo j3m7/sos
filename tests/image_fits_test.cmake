@@ -88,8 +88,9 @@ check(FAIL "a new store moves the limit"
 check(FAIL "no store in the layout"
       -DBIN=${WORK}/small.bin -DFLASH_BYTES=${flash} -DLAYOUT=${WORK}/small.bin)
 
-# Update slots (src/core/slot.h): the limit on a 16 MB flash, and not on a 4 MB one.
-set(slots "${ROOT}/src/core/slot.h")
+# Update slots (src/core/slots_16mb.h, slots_4mb.h): the limit where the build names them.
+set(slots "${ROOT}/src/core/slots_16mb.h")
+set(small_slots "${ROOT}/src/core/slots_4mb.h")
 sized("${WORK}/slot.bin" 4194304)
 sized("${WORK}/slot-over.bin" 4194305)
 check(PASS "an image that fills a slot"
@@ -101,11 +102,24 @@ if (NOT last_err MATCHES "slot holds" OR EXISTS "${WORK}/sos.elf")
     message("FAIL: the slot's refusal, or its outputs: ${last_err}")
     math(EXPR failed "${failed} + 1")
 endif()
-file(WRITE "${WORK}/slot.h" "#define SLOT_SIZE     0x10u\n")      # so that only the flash's size decides
-check(PASS "a 4 MB flash has no slots"
-      -DBIN=${WORK}/small.bin -DFLASH_BYTES=${flash} -DLAYOUT=${layout} -DSLOTS=${WORK}/slot.h)
-check(FAIL "a 16 MB flash has them"
-      -DBIN=${WORK}/small.bin -DFLASH_BYTES=16777216 -DLAYOUT=${layout} -DSLOTS=${WORK}/slot.h)
+sized("${WORK}/slot4.bin" 2064384)
+sized("${WORK}/slot4-over.bin" 2064385)
+check(PASS "an image that fills a slot of a 4 MB flash"
+      -DBIN=${WORK}/slot4.bin -DFLASH_BYTES=${flash} -DLAYOUT=${layout} -DSLOTS=${small_slots})
+check(FAIL "one byte more"
+      -DBIN=${WORK}/slot4-over.bin -DFLASH_BYTES=${flash} -DLAYOUT=${layout} -DSLOTS=${small_slots})
+check(PASS "the same without slots"
+      -DBIN=${WORK}/slot4-over.bin -DFLASH_BYTES=${flash} -DLAYOUT=${layout})
+image("${WORK}/sos.elf" 10)
+check(FAIL "an image without its update record" -DBIN=${WORK}/small.bin -DFLASH_BYTES=${flash}
+      -DLAYOUT=${layout} -DSLOTS=${small_slots} -DRECORD=SOS-UPDATE=b/ -DREMOVE=${WORK}/sos.elf)
+if (EXISTS "${WORK}/sos.elf")
+    message("FAIL: without a record: the outputs weren't deleted")
+    math(EXPR failed "${failed} + 1")
+endif()
+file(WRITE "${WORK}/record.bin" "some code SOS-UPDATE=b/c/1")
+check(PASS "an image with it" -DBIN=${WORK}/record.bin -DFLASH_BYTES=${flash}
+      -DLAYOUT=${layout} -DSLOTS=${small_slots} -DRECORD=SOS-UPDATE=b/)
 check(FAIL "no SLOT_SIZE in the file"
       -DBIN=${WORK}/small.bin -DFLASH_BYTES=16777216 -DLAYOUT=${layout} -DSLOTS=${layout})
 
