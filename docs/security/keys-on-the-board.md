@@ -369,6 +369,7 @@ public development keys in slots 0 and 1; slots 2 and 3 are blank:
 | `bootkey add` into slots 2 and 3, with throwaway keys that aren't public | yes |
 | `bootkey revoke`, and an image with the revoked key not running | yes |
 | Page locks against `picotool`, with SOS still writing | yes, pages 1 and 2 (3 is locked already) |
+| `shred`, then `shred lock`, the last test: the board never starts again ([shred.md](shred.md)) | yes, but for overwriting its root secret |
 | `DISABLE_WATCHDOG_SCRATCH`, the console-only marker, debug off | yes, if `secure` may finish a board that has secure boot |
 | `secure` from a blank board, first write to last | **no** |
 | `update install` from one key to another, and `secure usb-off` | **no,** a Pico 2 W has neither |

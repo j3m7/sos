@@ -15,35 +15,46 @@ card, it isn't available over SSH, and a copy of the flash made earlier stays re
 | # | Question | Answer |
 |---|---|---|
 | 1 | Who may run it | **Taken** (the user, 2026-12-27): any logged-in root, on the console or over SSH |
-| 2 | What confirms it | *Recommended:* the board's serial, typed. No button and no password, since a remote root has neither |
+| 2 | What confirms it | **Taken** (the user, 2026-12-27): the console password, over SSH too, before any shred. No serial to type |
 | 3 | The root secret in OTP | *Recommended:* overwritten. New boards then leave its page's Secure lock open in OTP (§5) |
 | 4 | The firmware | *Recommended:* stays, with the trusted boot keys. It holds no data, and the board can be set up again |
 | 5 | The card | *Recommended:* its headers and an erase of the whole card always; overwriting every sector, which takes hours, only with `shred full` |
-| 6 | A secured board afterwards | *Recommended:* `shred` makes it a new root secret, so that it can be set up again (§5). *Open:* an option `--lock` that leaves it without one, for a stolen board |
-| 7 | Stopping it | *Recommended:* not possible once the serial is typed. A power cut only delays it |
+| 6 | The board afterwards | *Recommended:* usable: a secured board gets a new root secret, so that it can be set up again (§5) |
+| 7 | Making the board unusable | **Taken** (the user, 2026-12-27): `shred lock` bricks it, for good (§6) |
+| 8 | Stopping it | *Recommended:* not possible once the password is accepted. A power cut only delays it |
 
 ## 3. The command
 
-- **`shred plan`** changes nothing. It lists what would be destroyed, what can't be, and about how long it takes.
-- **`shred`** and **`shred full`** print the same list, then ask for the board's serial.
+| Command | Data | Card | Board afterwards |
+|---|---|---|---|
+| `shred plan` | nothing changes: it lists what would go, what can't, and about how long it takes | | |
+| `shred` | destroyed | erased | empty, ready for `setup` |
+| `shred lock` | destroyed | erased | **never starts again** |
+| `shred full`, `shred lock full` | destroyed | every sector overwritten, then erased | as above |
 
 ```text
-root@sos# shred
+root@sos# shred lock
 This destroys, for good:
   settings, passwords, keys, users, the SSH host key and the history
-  the root secret in OTP page 4 (a new one is made; the board can be shredded once more after this)
-  the SD card: 59.5 GB, encrypted (erased; 'shred full' also overwrites it, about 9 hours)
+  the root secret in OTP page 4
+  the SD card: 59.5 GB, encrypted (erased; 'full' also overwrites it, which takes hours)
+  THE BOARD ITSELF: it will never start again, with any firmware
 Not reached: cards that aren't in the slot, and copies made earlier.
-The board leaves the network and doesn't come back until it is set up on its console.
-Type this board's serial to start:
+It starts as soon as the password is right, and can't be stopped. Ctrl-C now leaves everything as it is.
+Console password:
 ```
 
+- **The password** is checked as at the console's login, and wrong ones count there and bring the same delay (#82),
+  whichever way root is logged in. So a stolen root key alone destroys nothing.
+- **With no console password set, `shred` is refused** and says to set one (`setup` or `passwd`). The same if the saved
+  settings can't be opened.
+- **No blank page for a new root secret** (§5): `shred` is refused and points to `shred lock`.
 - **A login only:** refused from a script, a cron task, `sh`, a pipe or a background job.
 - **Nothing holds it up:** an open editor, another root's question or a card job is ended. A card job that can't be
   stopped, such as an erase under way, is waited for at most 2 seconds; the card is then left to step 6.
 - **On an update's trial** it first keeps the running image, as `update keep` does, and refuses if that
   fails: on trial no store can be written, and the restart would go back to older firmware that may not know of `shred`.
-- **A closed connection doesn't stop it** once the serial is in.
+- **A closed connection doesn't stop it** once the password is accepted.
 
 ## 4. What it destroys, in order
 
@@ -74,6 +85,8 @@ What opens the most goes first, so that being cut off early still destroys nearl
 8. The history once more, as each start wrote to it.
 9. On a secured board, the new root secret (§5). It comes last, so once it is there all else is done.
 10. The record is replaced by the report of each step, which holds no data, and the board restarts.
+
+`shred lock` does §6 in place of steps 9 and 10.
 
 The console shows the steps and the LED has a pattern of its own. The report is shown there until the
 board is set up. **A remote root sees steps 1 to 4 only:** the network's settings are gone by
@@ -109,11 +122,10 @@ at its console first can set it up; they get none of the old data, and it runs o
 
 - **There are three pages.** `secure` uses one, so a board can be shredded twice and used again. A power cut
   while the new secret is written costs a page.
-- **With no blank page left, `shred` locks the board for good.** It says so, and asks for the word `LOCK` as well
-  as the serial.
-- With `--lock`, step 9 is left out: the same end, by choice.
+- **With no blank page left,** only `shred lock` runs.
 
-**A forged record does nothing on a secured board.** Someone with a cable can write flash. So the record carries an HMAC
+**A forged record does nothing on a secured board.** Someone with a cable can write flash. So the record carries an HMAC,
+over what was asked for (`lock`, `full`) too,
 under a key derived from the root secret, checked at the start before anything acts on it: before the settings are
 read or repaired and before the history is written. Until that is decided only the soft locks of pages 4 to 6 are held
 back; if the record is wrong, they are set and it is erased.
@@ -122,10 +134,35 @@ back; if the record is wrong, they are set and it is erased.
   that page was already being shredded.
 - Once the new secret exists, the old record no longer fits it, and is erased. By then nothing was left to do.
 - **An open board** has no such protection after step 1, since its key was in flash. A forged record there can
-  erase the settings, which a cable can do anyway, and the card.
+  erase the settings and the card, or brick the board; with a cable and `picotool` all but the card can be done anyway.
 - **Where the secret survives (dev-1),** a record copied from an interrupted shred could be used again later.
 
-## 6. The card
+## 6. `shred lock`: the board never starts again
+
+When all data is gone, it writes these OTP bits, each read back before the next:
+
+| # | Write | Effect |
+|---|---|---|
+| 1 | `DISABLE_BOOTSEL_*`, all three | No USB or UART bootloader |
+| 2 | `CRIT1.DEBUG_DISABLE` | No debug port |
+| 3 | `KEY_INVALID` for all four boot key slots | No key is trusted, and none can be added |
+| 4 | `CRIT1.SECURE_BOOT_ENABLE`, unless it is set | Only signed firmware starts, so with 3 none does |
+
+Then, from code in RAM, it erases the whole flash, firmware and partition table included, and stops. At the next power-on
+the chip finds nothing it may run.
+
+- **It works on an open board too:** step 4 turns secure boot on for the first time, with no valid key.
+- **Nothing brings the board back:** not a signing key, not `picotool`, not a debug probe. Only replacing the chip does. The
+  card slot and the other parts are unharmed, and the card can be used again.
+- **It also covers a secret that can't be overwritten** (dev-1): no code can run any more to read it. What is left is
+  a laboratory, or a glitch attack on an A2 (E16).
+- **A power cut** before the last write that counts (3 on a secured board, 4 on an open one) leaves a board that starts and
+  goes on. After it the board is dead, and its flash may still hold the firmware, but no data. The ways in from
+  outside are closed first, so no cut leaves a dead board that a probe or the bootloader can still get into.
+- **It needs page 1 writable by Secure code,** which K §3 leaves it. K's rule that the key in use can't be revoked
+  doesn't hold here: that is the purpose.
+
+## 7. The card
 
 | Card | After `shred` | After `shred full` |
 |---|---|---|
@@ -135,7 +172,7 @@ back; if the record is wrong, they are set and it is erased.
 A memory card can't be made to prove that it forgot. For data that matters: use an encrypted card, destroy
 the written key with it, and destroy a plain card by hand.
 
-## 7. What it can't do
+## 8. What it can't do
 
 - Reach cards that aren't in the slot, backups, mail on its server, or copies of files.
 - Withdraw what others trust. Afterwards, change the Wi-Fi password, and remove the board's keys from the machines,
@@ -144,17 +181,18 @@ the written key with it, and destroy a plain card by hand.
 - Stop someone who cuts the power in the first half second. Whatever is left then goes at the next start, unless
   they never start the board and read the flash chip instead.
 
-## 8. What it costs
+## 9. What it costs
 
-- **A stolen root key can now destroy the board's data** and take it off the network until somebody goes there. Until
-  now such a key couldn't reset a board ([design.md](design.md#who-may-change-what-root-and-the-console-usersmd)). List
-  root's keys with that in mind.
+- **Root over SSH can destroy the board's data, or the board,** and until now needed to be at the console to reset it
+  ([design.md](design.md#who-may-change-what-root-and-the-console-usersmd)). It takes a root key and the console password together.
+- **The console password now matters away from the console.** Someone with a root key can guess at it over SSH, as slowly
+  as at the console, and those guesses delay the owner's own login there.
 - **It is the one command that writes OTP without somebody at the board.** What it may write is only the
-  root secret's page, the next blank one, and those pages' locks. K §4's table gets that row.
+  root secret's page, the next blank one and those pages' locks, and for `lock` the bits of §6. K §4's table gets those rows.
 - **A sector of flash** for the record, 4 KB less for the image.
 - There is no way back, and no undo in the first seconds either.
 
-## 9. To confirm
+## 10. To confirm
 
 1. The boot ROM accepts a raw write of 0xffffff over rows written with error correction.
 2. The record's place: a tenth sector from the end of flash (`FLASHLAYOUT_LOWEST_OFFSET` moves down). Whether the
@@ -163,23 +201,26 @@ the written key with it, and destroy a plain card by hand.
 3. How long the card's erase takes, and whether real cards read back empty: tried so far on a model
    only (ext4.md §5.8).
 4. That nothing writes a setting or a log line after step 2.
-5. What a power cut in the middle of an OTP write leaves in a row.
+5. That a chip with secure boot on and all four keys invalid starts nothing, from flash, RAM or OTP.
+6. Asking for the console password in an SSH shell without showing it, while the console may be asking too.
+7. What a power cut in the middle of an OTP write leaves in a row.
 
-## 10. Testing
+## 11. Testing
 
 - **On the host:** all steps over models of flash, OTP and card, with the power cut after every write
   and erase, then a restart. At the end none of the original secrets may be found in any of them. Also a
   forged record, a board with a locked page, no blank page, no card, a busy card, and a card pulled half way. A secured
-  board must end with a console that `setup` runs on, unless it was told to lock.
+  board must end with a console that `setup` runs on, or with `lock` in a state the boot ROM starts nothing from. No password,
+  a wrong one, and none set must change nothing.
 - **On an open board,** with a card that may be lost: from the console, and over SSH. It loses its settings, so it
   needs the user's yes.
-- **On dev-1,** last, after K's tests: everything but overwriting the secret, which its burned lock prevents.
-  Its page 6 is still blank: with the new lock byte a second secret could be tried there, if the
+- **On dev-1,** after K's tests: `shred` first, which can do everything there but overwrite the secret, as its burned lock
+  prevents that. Then, as the very last test of all, `shred lock`, which ends the board. Its page 6 is still blank: with the new lock byte a second secret could be tried there, if the
   firmware is told to pass over page 5. To be decided with the test.
 
-## 11. Steps
+## 12. Steps
 
 1. The new page state and lock byte, before any new board is burned.
 2. The flash and card part, from a login, with the record and resuming. Refused on a secured board until 3.
 3. The OTP part with the new secret, once key mode exists.
-4. `shred full`.
+4. `shred lock`, then `full`.
