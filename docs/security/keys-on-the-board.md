@@ -31,8 +31,9 @@ Taken by the user on 2026-12-26 (the second half of row 9 on 2026-12-27), for a 
 | 6 | Checking the key's fingerprint | Always. The board can't do it for you (§5) |
 | 7 | A board with one key | Allowed, with a warning |
 | 8 | Debug port (decision 1) | Off for good |
-| 9 | USB bootloader (decision 2) | Kept by `secure`. On a Plus 2 W root may turn it off for good later, as a choice of its own (§9) |
-| 10 | `DISABLE_WATCHDOG_SCRATCH` (decision 3) | Not set on a Plus 2 W, since `update` needs what it turns off (§8). Set on a Pico 2 W |
+| 9 | USB bootloader (decision 2) | Kept by `secure`. With firmware that has `update`, root may turn it off for good later, as a choice of its own (§9) |
+| 10 | `DISABLE_WATCHDOG_SCRATCH` (decision 3) | Not set by firmware that has `update`, which needs what it turns off (§8). Set by firmware without: such a board can never have `update` afterwards |
+| 13 | What decides both (2026-12-27) | Whether the build has `update`, not the board. Only the Plus 2 W's has it today; a smaller Pico 2 W build with it is planned for the permanent tests |
 | 11 | A board that already has secure boot (2026-12-27) | `secure` adds the steps that are missing, and nothing else (§5) |
 | 12 | The root secret's page (2026-12-27) | Its Secure lock stays open in OTP on new boards, so that `shred` can overwrite it ([shred.md](shred.md) §5) |
 
@@ -83,7 +84,8 @@ permanent marker.
    else; it is cleared when read, and doesn't survive a power cut.
 3. The board starts without Wi-Fi, SSH, the web server, cron, scripts, native programs, core 1 or
    the card. Only the pages this command writes stay unlocked: 1 and 2 for `bootkey add`, 1 for
-   `bootkey revoke` and `secure usb-off`, and 1 to 6 for `secure`, with lock word 62. For `secure` the root secret's page isn't made
+   `bootkey revoke` and `secure usb-off`. For `secure`, 1 to 6, 62 and 63: the lock words lie in the last two, and an A2's
+   boot ROM looks at the locks of those pages when it writes one (erratum E15). With secure boot on already, 4 to 6 stay locked. For `secure` on an open board the root secret's page isn't made
    inaccessible at the end of boot either, or an interrupted run couldn't see how far it got.
 4. It asks for root's password if one is set, counting wrong ones as the login does (#82). It shows what
    it will write, and asks for the confirmation of §5 to §7 or §9.
@@ -137,6 +139,7 @@ says so and asks for the password.
 
 - the running image is signed, and the signature verifies over the image in flash;
 - its key isn't one of the public development keys in `keys/`;
+- no slot holds a valid key other than the image's and the spare given: one that someone put there before;
 - each hash, read back from OTP, equals the one computed from the key.
 
 **You check the fingerprints.** `secure` shows the running image's key hash and the spare's. Compare
@@ -154,7 +157,7 @@ The writes, in order. Each is read back before the next:
 | 1 | The root secret, with its chaff, marker and locks (`rootburn_run()`, with the Secure lock left open: byte 0x3c) | 3.2 |
 | 2 | The key hashes into slots 0 and 1 | 4.1 |
 | 3 | `KEY_VALID` for the slots written | 4.2 |
-| 4 | Pico 2 W only: `BOOT_FLAGS0.DISABLE_WATCHDOG_SCRATCH` | 4.4 |
+| 4 | Firmware without `update` only: `BOOT_FLAGS0.DISABLE_WATCHDOG_SCRATCH` | 4.4 |
 | 5 | The console-only marker | 4.6a |
 | 6 | `CRIT1.DEBUG_DISABLE` | 4.6 |
 | 7 | Bootloader read-only for pages 1, 2 and 3, and lock word 62 | 4.8 |
@@ -279,7 +282,7 @@ another key is refused.
 | **Pico 2 W** | hold BOOTSEL while plugging in, then `picotool load` | there is none |
 | **Wrong key** | written, but doesn't run | refused before anything is written |
 
-**Why the Plus 2 W leaves `DISABLE_WATCHDOG_SCRATCH` off.** The flag makes the boot ROM ignore every
+**Why firmware with `update` leaves `DISABLE_WATCHDOG_SCRATCH` off.** The flag makes the boot ROM ignore every
 special restart, and `update install` and `update back` start the new image with one (`FLASH_UPDATE`,
 [ota.md](../design/ota.md)). Decision 3 was taken before there was an `update`. The cost: erratum E20
 stays open on an A2, to someone who has the board and glitching equipment. An A2 has other
@@ -287,7 +290,8 @@ glitch attacks that nothing closes (E16, E24); an A4 has none of the four.
 
 ## 9. `secure usb-off`: no USB bootloader, for good
 
-Optional, for a Plus 2 W only: a Pico 2 W has no `update` and could never get new firmware again. The
+Optional, and only in firmware that has `update`: without it a board could never get new firmware again. That is the
+Plus 2 W's today, and any Pico 2 W build that gets `update`. The
 console isn't affected. The bootloader is the chip's own program; the console over the same cable is SOS's.
 
 It sets `DISABLE_BOOTSEL_USB_PICOBOOT_IFC`, `DISABLE_BOOTSEL_USB_MSD_IFC` and `DISABLE_BOOTSEL_UART_BOOT`,
@@ -312,7 +316,7 @@ in all three copies of `BOOT_FLAGS0`, and reads them back. Run again after a pow
 
 It refuses unless:
 
-- the board is secured, has a root password, and is a Plus 2 W;
+- the board is secured, has a root password, and runs firmware with `update`;
 - the running image is confirmed, not on trial;
 - both slots hold an image whose signature verifies, with a key that is valid and not invalid;
 - neither has its trial flag set: an update that was given up keeps the flag, and the boot ROM never
@@ -392,10 +396,12 @@ public development keys in slots 0 and 1; slots 2 and 3 are blank:
 | `shred`, then `shred lock`, the last test: the board never starts again ([shred.md](shred.md)) | yes, but for overwriting its root secret |
 | `DISABLE_WATCHDOG_SCRATCH`, the console-only marker, debug off | yes, by `secure` finishing the board, in a test build |
 | `secure` from a blank board, first write to last | **no** |
-| `update install` from one key to another, and `secure usb-off` | **no,** a Pico 2 W has neither |
+| `update install` from one key to another, and `secure usb-off` | **no,** its firmware has no `update`; a Pico 2 W build that has it could show both |
 
-The last two need a blank board and a Plus 2 W, or stay host tests, to be decided before a production
-board is secured. Host tests also stand in for a power cut on real OTP.
+**A disposable board first** (the user, 2026-12-27): all of it in order on a blank Pico 2 W, with a build that has
+`update` by leaving out other features. `secure`, `bootkey add` and `revoke`, signed updates, one signed with the revoked
+key, `secure usb-off`, `shred`, `shred lock`. The writes to dev-1 wait for that. What it can't show is the Plus 2 W's own
+build, flash and chip version: one last run on a spare Plus 2 W, before a production board is secured. Host tests also stand in for a power cut on real OTP.
 
 ## 13. Steps
 
