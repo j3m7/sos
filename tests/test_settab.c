@@ -712,7 +712,6 @@ TEST(the_wifi_keys_and_older_firmware) {
     CHECK_EQ(one(sys, 37 | SETREC_TAG_OPTIONAL, v, 1 + CONFIG_SSID_MAX + 40, true), SETTAB_OK);
 }
 
-// The bytes are the format: a change of a number or a length here breaks every board.
 // The MAC address, which older firmware may ignore too.
 TEST(the_wifi_mac_and_older_firmware) {
     const settab_t *sys = &settings_system_table;
@@ -744,6 +743,7 @@ TEST(the_wifi_mac_and_older_firmware) {
     CHECK_EQ(one(sys, mac_tag, "\2\0\0\0\0", 5, true), SETTAB_DAMAGED);
 }
 
+// The bytes are the format: a change of a number or a length here breaks every board.
 TEST(the_format_is_fixed) {
     memset(&a, 0, sizeof(a));
     user(&a.system, 0, "ann");

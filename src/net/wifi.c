@@ -104,12 +104,31 @@ static bool sta_up(void) {
 static uint8_t own_mac[CONFIG_MAC_LEN], used_mac[CONFIG_MAC_LEN];
 static bool mac_known;
 
+#define MAC_TRIES 3                             // of a request the chip doesn't answer in its time
+
 static int read_mac(uint8_t mac[CONFIG_MAC_LEN]) {
-    uint8_t buf[sizeof(MAC_VAR) + CONFIG_MAC_LEN] = MAC_VAR;
-    int err = cyw43_ioctl(&cyw43_state, CYW43_IOCTL_GET_VAR, sizeof(buf), buf, CYW43_ITF_STA);
-    if (!err)
-        memcpy(mac, buf, CONFIG_MAC_LEN);       // the answer is where the name was
+    int err = -1;
+    for (unsigned i = 0; err && i < MAC_TRIES; i++) {
+        uint8_t buf[sizeof(MAC_VAR) + CONFIG_MAC_LEN] = MAC_VAR;
+        err = cyw43_ioctl(&cyw43_state, CYW43_IOCTL_GET_VAR, sizeof(buf), buf, CYW43_ITF_STA);
+        if (!err)
+            memcpy(mac, buf, CONFIG_MAC_LEN);   // the answer is where the name was
+    }
     return err;
+}
+
+// Gives the chip the address `want` in place of `now`, which is then what the chip has: the driver
+// doesn't say whether the chip took it, so it is asked.
+static void change_mac(const uint8_t want[CONFIG_MAC_LEN], uint8_t now[CONFIG_MAC_LEN]) {
+    uint8_t buf[sizeof(MAC_VAR) + CONFIG_MAC_LEN] = MAC_VAR;
+    memcpy(buf + sizeof(MAC_VAR), want, CONFIG_MAC_LEN);
+    int err = cyw43_ioctl(&cyw43_state, CYW43_IOCTL_SET_VAR, sizeof(buf), buf, CYW43_ITF_STA);
+    if (read_mac(now) && !err)
+        memcpy(now, want, CONFIG_MAC_LEN);      // no answer to that, but it took the request
+    char text[WIFI_MAC_TEXT];
+    if (memcmp(want, now, CONFIG_MAC_LEN))
+        log_msg(SOS_LOG_DAEMON | SOS_LOG_WARNING, "wifi: the chip didn't take the saved MAC address "
+                "('wifi mac') and uses %s", wifi_mac_text(now, text));
 }
 
 // Station mode, with the saved MAC address if there is one. The address goes to the chip first:
@@ -120,29 +139,22 @@ static void sta_mode(void) {
     static const uint8_t none[CONFIG_MAC_LEN];
     uint8_t now[CONFIG_MAC_LEN];
     int err = read_mac(now);
-    if (!err && !mac_known) {
-        memcpy(own_mac, now, sizeof(own_mac));
+    if (err) {
+        log_msg(SOS_LOG_DAEMON | SOS_LOG_WARNING, "wifi: the chip didn't give its MAC address (%d); an "
+                "address saved with 'wifi mac' isn't used", err);
+    } else {
+        if (!mac_known)
+            memcpy(own_mac, now, sizeof(own_mac));
         mac_known = true;
-    }
-    if (!err) {
         const uint8_t *want = settings()->wifi_mac;
         if (!memcmp(want, none, sizeof(none)))
             want = own_mac;
-        if (memcmp(want, now, sizeof(now))) {
-            uint8_t buf[sizeof(MAC_VAR) + CONFIG_MAC_LEN] = MAC_VAR;
-            memcpy(buf + sizeof(MAC_VAR), want, CONFIG_MAC_LEN);
-            err = cyw43_ioctl(&cyw43_state, CYW43_IOCTL_SET_VAR, sizeof(buf), buf, CYW43_ITF_STA);
-            int again = read_mac(now);          // what it has now, taken or not
-            if (err || again || memcmp(want, now, sizeof(now)))
-                log_msg(SOS_LOG_DAEMON | SOS_LOG_WARNING, "wifi: the chip didn't take the MAC address "
-                        "set with 'wifi mac' (%d)", err ? err : again);
-        }
+        if (memcmp(want, now, sizeof(now)))
+            change_mac(want, now);
         memcpy(used_mac, now, sizeof(used_mac));
         cyw43_arch_lwip_begin();
         memcpy(cyw43_state.mac, now, sizeof(cyw43_state.mac));
         cyw43_arch_lwip_end();
-    } else {
-        log_msg(SOS_LOG_DAEMON | SOS_LOG_WARNING, "wifi: the chip didn't give its MAC address (%d)", err);
     }
     cyw43_arch_enable_sta_mode();
 }
