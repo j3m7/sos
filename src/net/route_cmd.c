@@ -354,6 +354,13 @@ static const char *tunnel_refuses(const route_table_t *t, const route_t *r) {
 #endif
 }
 
+// The same for the default route, when a change to another one makes it the tunnel's: two halves (/1)
+// may have been before it.
+static const char *default_refused(const route_table_t *t) {
+    return route_default(&live) != FW_WG && route_default(t) == FW_WG
+               ? tunnel_refuses(t, &(route_t){.target = FW_WG}) : NULL;
+}
+
 void route_tunnel_note(shell_t *sh) {
     for (unsigned i = 0; i < live.routes; i++) {
         const char *why = live.fixed[i].target == FW_WG ? tunnel_refuses(&live, &live.fixed[i]) : NULL;
@@ -376,8 +383,8 @@ static void add(shell_t *sh, int argc, char **argv) {
     unsigned had = t.routes;
     if (!err && !route_put(&t, &r))
         err = "no room: 8 routes at most";
-    if (!err && r.target == FW_WG)
-        err = tunnel_refuses(&t, &r);
+    if (!err)
+        err = r.target == FW_WG ? tunnel_refuses(&t, &r) : default_refused(&t);
     if (err) {
         failed(sh, err);
         return;
@@ -403,9 +410,8 @@ static void del(shell_t *sh, const char *word) {
     const char *err = route_parse_to(&r, word);
     if (!err && !route_take(&t, r.to, r.prefix))
         err = "there is no static route to there: 'route' shows them";
-    // Two halves (/1) may have kept a route into the tunnel from being the default.
-    if (!err && route_default(&live) != FW_WG && route_default(&t) == FW_WG)
-        err = tunnel_refuses(&t, &(route_t){.target = FW_WG});
+    if (!err)
+        err = default_refused(&t);
     if (err) {
         failed(sh, err);
         return;

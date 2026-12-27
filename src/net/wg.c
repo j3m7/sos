@@ -118,6 +118,11 @@ static const char *put_private(settings_identity_t *id, void *arg) {
     return NULL;
 }
 
+bool wg_has_own_key(void) {
+    static const uint8_t none[WG_CONF_KEY];
+    return memcmp(settings_identity()->wg_private, none, sizeof(none)) != 0;
+}
+
 const char *wg_save_private(const uint8_t priv[WG_CONF_KEY]) {
     return settings_identity_change(put_private, (void *)(uintptr_t)priv);
 }

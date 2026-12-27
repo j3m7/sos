@@ -120,11 +120,17 @@ static const char *key_err;
 const char *wg_save_private(const uint8_t priv[WG_CONF_KEY]) {
     if (key_err)
         return key_err;
+    if (saved.imported) {                               // beside it, in the other record
+        CHECK(!have_own);
+        have_own = true;
+        return NULL;
+    }
     CHECK(!saved.have_priv);
     saved.have_priv = true;
     memcpy(saved.priv, priv, sizeof(saved.priv));
     return NULL;
 }
+bool wg_has_own_key(void) { return have_own; }
 void wg_forget(wg_conf_t *c) { memset(c, 0, sizeof(*c)); }
 const char *wg_on(void) {
     if (!on_err)
@@ -372,11 +378,18 @@ TEST(from_a_file) {
     CHECK(!saved.imported && saved.priv[0] == 0x44 && saved.allowed_count == 1 && starts == 2);
     int n = saves;
     type(&root, "key own");
-    CHECK(!failed && saves == n);
+    CHECK(!failed && saves == n && starts == 2);        // nothing changed, nothing interrupted
     type(&root, "import /wg.conf");
     have_own = false;                                   // there never was one
+    n = saves;
+    key_err = "flash";
+    CHECK(strstr(type(&root, "key own"), "flash") && failed);
+    held = "trng";
+    CHECK(strstr(type(&root, "key own"), "health check") && failed);
+    CHECK(saved.imported && saved.have_priv && saved.priv[0] == 0x11 && saves == n);
+    key_err = held = NULL;
     type(&root, "key own");
-    CHECK(!failed && !saved.imported && saved.have_priv && saved.priv[0] != 0x44);
+    CHECK(!failed && !saved.imported && saved.have_priv && have_own);
     record.policies = 0;
 }
 

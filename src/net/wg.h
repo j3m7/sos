@@ -26,7 +26,9 @@ void wg_poll(void);
 const char *wg_load(wg_conf_t *c);
 // Save them, but for the board's own private key; the filter's and the routes stay. NULL, or why not.
 const char *wg_save(const wg_conf_t *c);
-// Save the key this board made for itself. NULL, or why not.
+// Is there a key this board made for itself, in use or behind an imported one?
+bool wg_has_own_key(void);
+// Save such a key. NULL, or why not.
 const char *wg_save_private(const uint8_t priv[WG_CONF_KEY]);
 void wg_forget(wg_conf_t *c);
 

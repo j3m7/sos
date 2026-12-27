@@ -87,6 +87,16 @@ static const char *networks(parse_t *p, char *v) {
             p->left |= WG_FILE_IPV6;
             continue;
         }
+        wg_conf_t o;
+        const char *err = wg_conf_parse_networks(one, &o);
+        if (err)
+            return err;
+        // The tunnel's own network isn't one behind the peer.
+        settings_network_t own = {.wg_prefix = p->c.prefix};
+        memcpy(own.wg_addr, p->c.addr, sizeof(own.wg_addr));
+        const uint8_t *a = o.allowed[0];
+        if (net_wg_allows(&own, (uint32_t)a[0] << 24 | (uint32_t)a[1] << 16 | (uint32_t)a[2] << 8 | a[3], a[4]))
+            continue;
         size_t n = strlen(p->networks), k = strlen(one);
         if (n + k + 2 > sizeof(p->networks))
             return "more than 4 networks in AllowedIPs: 0.0.0.0/0 is everything";
@@ -158,21 +168,7 @@ static const char *whole(parse_t *p) {
         return "it has no Endpoint";
     if (!p->keepalive)
         p->c.keepalive_s = WG_CONF_KEEPALIVE;
-    const char *err = p->any_networks ? wg_conf_parse_networks(p->networks, &p->c) : NULL;
-    // The tunnel's own network isn't one behind the peer.
-    settings_network_t own = {.wg_prefix = p->c.prefix};
-    memcpy(own.wg_addr, p->c.addr, sizeof(own.wg_addr));
-    for (unsigned i = 0; !err && i < p->c.allowed_count;) {
-        const uint8_t *a = p->c.allowed[i];
-        if (net_wg_allows(&own, (uint32_t)a[0] << 24 | (uint32_t)a[1] << 16 | (uint32_t)a[2] << 8 | a[3], a[4])) {
-            memmove(p->c.allowed[i], p->c.allowed[i + 1], (NET_ALLOWED - 1 - i) * sizeof(p->c.allowed[0]));
-            memset(p->c.allowed[NET_ALLOWED - 1], 0, sizeof(p->c.allowed[0]));
-            p->c.allowed_count--;
-        } else {
-            i++;
-        }
-    }
-    return err;
+    return p->any_networks ? wg_conf_parse_networks(p->networks, &p->c) : NULL;
 }
 
 static const char *line_of(parse_t *p, char *line, int *section) {
@@ -205,7 +201,8 @@ const char *wg_file_parse(char *text, size_t len, wg_conf_t *c, wg_file_note_t *
     const char *err = memchr(text, '\0', len) ? "it isn't a text file" : NULL;
     memset(&p, 0, sizeof(p));
     *note = (wg_file_note_t){0};
-    for (size_t at = 0; !err && at < len;) {
+    size_t start = len >= 3 && !memcmp(text, "\xef\xbb\xbf", 3) ? 3 : 0;   // some editors' mark of UTF-8
+    for (size_t at = start; !err && at < len;) {
         const char *nl = memchr(text + at, '\n', len - at);
         size_t n = nl ? (size_t)(nl - text) - at : len - at;
         note->line++;

@@ -107,8 +107,9 @@ IF IT STAYS DOWN
     'stopped: the Wi-Fi network has the tunnel's addresses': the two networks
     overlap, and the Wi-Fi network goes first, so that you can still reach the
     board there. Use another one for the tunnel. If a provider chose it, the
-    tunnel can't run on that Wi-Fi network. Nothing meant for the tunnel goes
-    out over Wi-Fi then either.
+    tunnel can't run on that Wi-Fi network. What a route sends to 'wg' is lost
+    there, and doesn't go out over Wi-Fi; the tunnel's own addresses are that
+    network's.
 
 AFTER THE PEER RESTARTS
     The board has to call again before the peer can reach it. That takes about

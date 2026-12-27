@@ -203,6 +203,7 @@ static void running(void) {
 
 TEST(load_and_save) {
     fresh();
+    CHECK(!wg_has_own_key());
     wg_conf_t c;
     CHECK(!wg_load(&c));
     CHECK(!wg_conf_complete(&c));

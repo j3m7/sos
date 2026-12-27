@@ -531,7 +531,13 @@ static void own_key(shell_t *sh) {
         failed(sh, err);
         return;
     }
-    if (c.imported) {
+    const bool changes = c.imported || !c.have_priv;
+    if (c.imported && !wg_has_own_key()) {      // saved first: the imported one may be the only copy
+        wg_conf_t own = {0};
+        err = make_private(&own);
+        wg_forget(&own);
+    }
+    if (!err && c.imported) {
         c.imported = c.have_priv = false;
         keyprov_wipe(c.priv, sizeof(c.priv));
         err = wg_save(&c);
@@ -547,7 +553,7 @@ static void own_key(shell_t *sh) {
     } else {
         shell_eprintf(sh, "The board's own key is in use. The peer needs its public one:\n");
         show_key(sh, &c);
-        if (wg_is_on())
+        if (changes && wg_is_on())
             in_use(sh);
     }
     wg_forget(&c);

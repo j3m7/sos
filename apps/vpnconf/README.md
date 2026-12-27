@@ -33,7 +33,7 @@ rm key.json servers.json nord.conf
 - **Tried:** the servers file, with a real answer of 2026-12-27. **Not tried:** the key file and a connection, for
   want of an account. The address (10.5.0.2), the DNS servers (103.86.96.100, 103.86.99.100) and the port (51820)
   aren't in the answers: they are the ones other programs for NordVPN use.
-- **One server:** when it is taken out of service the tunnel stops, and nothing goes out in the clear. Do it again
+- **One server:** when it is taken out of service the tunnel stops, and what the route sends there is lost, not sent over Wi-Fi. Do it again
   with another one.
 
 ## Another provider
