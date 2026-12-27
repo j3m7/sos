@@ -23,6 +23,7 @@
 #include "net/dhcp_again.h"
 #include "net/dns_servers.h"
 #include "net/wifi_addrask.h"
+#include "net/wifi_ap.h"
 #include "net/wifi_keywait.h"
 #include "net/wifi_pick.h"
 #include "net/wifi_psk.h"
@@ -618,11 +619,24 @@ static __attribute__((noinline)) bool take_networks(const sos_config_t *c, unsig
     return changed;
 }
 
+// While the board runs a network of its own the station has none: no address either, or the routes
+// and the tunnel would still count with it.
+static void be_quiet(void) {
+    struct netif *n = sta();
+    cyw43_arch_lwip_begin();
+    dhcp_release_and_stop(n);
+    netif_set_addr(n, IP4_ADDR_ANY4, IP4_ADDR_ANY4, IP4_ADDR_ANY4);
+    cyw43_arch_lwip_end();
+    static_active = false;
+    addr_ssid[0] = '\0';
+    state = W_OFF;
+}
+
 static void begin_attempt(void) {
     const sos_config_t *c = settings();
     unsigned count = config_wifi_count(c);
     psk_drop();                         // it reads nets, which changes below
-    if (!count) {                       // none left: their passphrases and keys go from here too
+    if (!count && !wifi_ap_on()) {      // none left: their passphrases and keys go from here too
         cyw43_arch_lwip_begin();
         wifi_psk_wipe(nets, sizeof(nets));
         net_count = 0;
@@ -643,6 +657,10 @@ static void begin_attempt(void) {
             return;
         }
         wifi_apply_power();             // enabling sets the SDK's default power mode again
+    }
+    if (wifi_ap_on()) {                 // on the same radio: a join or a scan would drop its clients
+        be_quiet();
+        return;
     }
     if (take_networks(c, count)) {      // the failures counted were for other networks
         reset_failures();
@@ -770,11 +788,14 @@ static void retry_later(const char *why, bool wrong_password) {
 }
 
 void wifi_stop(void) {
+    wifi_ap_stop();
     if (board_radio_ok())
         cyw43_wifi_leave(&cyw43_state, CYW43_ITF_STA);
 }
 
 bool wifi_leave_for_restart(void) {
+    if (wifi_ap_stop())                 // its clients look for it again at once
+        return true;
     // Only with something to leave: a join under way or done. Before wifi_start(), with no saved
     // network, between attempts or while scanning the chip is on no network, and it is not asked.
     if (!board_radio_ok() || !sta_up() ||
@@ -876,7 +897,7 @@ void wifi_start(void) {
     wifi_apply_power();
     attempt = 0;
     begin_attempt();
-    if (state == W_OFF)
+    if (state == W_OFF && !wifi_ap_on())
         log_msg(SOS_LOG_DAEMON | SOS_LOG_NOTICE,
                 "wifi: no network configured (use 'setup' or 'wifi set' on the console)");
 }
@@ -898,7 +919,7 @@ void wifi_reconnect(void) {
 void wifi_names_start(void) {
     if (!board_radio_ok())          // the chip's driver didn't start (#546)
         return;
-    if (!started)
+    if (!started || wifi_ap_on())
         return;
     if (!names) {
         wifi_name_t *n = heap_zalloc(HEAP_WIFI, WIFI_NAMES_MAX * sizeof(*n));
@@ -955,6 +976,8 @@ void wifi_names_stop(void) {
 const char *wifi_scan_start(void) {
     if (!board_radio_ok() || !started)  // the chip's driver didn't start (#546), or Wi-Fi is off
         return "Wi-Fi isn't running";
+    if (wifi_ap_on())
+        return "the board runs its own network, and a scan would drop its clients ('wifi ap')";
     if (stations)
         return "another scan is running";
     stations = heap_zalloc(HEAP_WIFI, WIFI_STATIONS_MAX * sizeof(*stations));
@@ -1196,7 +1219,7 @@ bool wifi_up(void) {
 }
 
 bool wifi_network(void) {
-    return wifi_up();
+    return wifi_up() || wifi_ap_up();
 }
 
 const char *wifi_ssid(void) {
@@ -1205,7 +1228,7 @@ const char *wifi_ssid(void) {
 
 const char *wifi_state(void) {
     switch (state) {
-    case W_OFF:        return settings()->wifi[0].ssid[0] ? "stopped" : "not configured";
+    case W_OFF:        return wifi_ap_on() ? "off: the board runs its own network" : settings()->wifi[0].ssid[0] ? "stopped" : "not configured";
     case W_SCANNING:   return "scanning";
     case W_VERIFY:     return "connecting";
     case W_CONNECTING: return "connecting";
@@ -1217,7 +1240,7 @@ const char *wifi_state(void) {
 
 void wifi_counts(wifi_counts_t *out) {
     *out = (wifi_counts_t){
-        .configured = settings()->wifi[0].ssid[0] != '\0',
+        .configured = settings()->wifi[0].ssid[0] != '\0' && !wifi_ap_on(),
         .running = state != W_OFF,
         .up = state == W_UP,
         .down_since_s = down_since_s,

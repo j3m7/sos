@@ -1,0 +1,43 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Julio Martinez
+//
+// The board's own Wi-Fi network (docs/design/access-point.md): starting it, keeping it up, and what it
+// means for the station, which stays quiet meanwhile (§6). Its settings: net/ap_conf.h. Its interface
+// in the routes and the filter is `ap` (net/fw.h).
+//
+// Main loop only, but for the driver's hook.
+
+#ifndef SOS_WIFI_AP_H
+#define SOS_WIFI_AP_H
+
+#include <stdbool.h>
+#include <stdint.h>
+
+typedef struct {
+    bool up;
+    const char *state;                      // "running", "starting", or why it isn't
+    unsigned max_clients;                   // the chip's; 0: not read
+} wifi_ap_status_t;
+
+#if SOS_HAVE_AP
+// Is it to run (`wifi ap on`, saved)? The station then joins nothing and scans nothing.
+bool wifi_ap_on(void);
+// On the air.
+bool wifi_ap_up(void);
+// Once a pass, after wifi_start(): starts it when it is to run, a step a pass, and stops it when it
+// isn't.
+void wifi_ap_poll(void);
+// Off the air at once. True if it was on it. The next wifi_ap_poll() starts it again if it is to run.
+bool wifi_ap_stop(void);
+void wifi_ap_status(wifi_ap_status_t *out);
+#define WIFI_AP_CLIENTS_MAX 16u
+// The hardware addresses of the clients that are on it: how many. Asks the chip.
+unsigned wifi_ap_clients(uint8_t macs[WIFI_AP_CLIENTS_MAX][6]);
+#else
+static inline bool wifi_ap_on(void) { return false; }
+static inline bool wifi_ap_up(void) { return false; }
+static inline void wifi_ap_poll(void) {}
+static inline bool wifi_ap_stop(void) { return false; }
+#endif
+
+#endif

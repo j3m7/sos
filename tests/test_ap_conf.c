@@ -103,6 +103,30 @@ TEST(passwords) {
     CHECK_EQ(kinds, 32);
 }
 
+TEST(rules) {
+    fw_set_t s = {0};
+    char text[FW_RULE_TEXT];
+    CHECK(!fw_rule_parse(&s.rule[s.rules++], "drop ssh on ap"));
+    CHECK(ap_conf_rules(&s) && s.rules == 4);
+    static const char *const want[] = {"allow ssh from any on ap", "allow dns from any on ap",
+                                       "allow dhcp from any on ap", "drop ssh from any on ap"};
+    for (unsigned i = 0; i < 4; i++) {
+        fw_rule_text(&s.rule[i], text);
+        CHECK(!strcmp(text, want[i]));
+    }
+    CHECK(ap_conf_rules(&s) && s.rules == 4);       // they are there
+    s.rules = 1;                                    // one is, and two fit
+    while (s.rules < FW_RULES - 2)
+        CHECK(!fw_rule_parse(&s.rule[s.rules++], "allow http"));
+    CHECK(ap_conf_rules(&s) && s.rules == FW_RULES);
+    fw_rule_text(&s.rule[0], text);
+    CHECK(!strcmp(text, want[1]));
+    s.rules = FW_RULES;
+    s.rule[0].what = FW_HTTP;                       // no room for the one that is gone
+    fw_set_t was = s;
+    CHECK(!ap_conf_rules(&s) && !memcmp(&s, &was, sizeof(s)));
+}
+
 TEST(overlaps) {
     CHECK(ap_conf_overlaps(0xc0a80401, 24, 0xc0a80416, 24));
     CHECK(ap_conf_overlaps(0xc0a80401, 24, 0xc0a80001, 16) && ap_conf_overlaps(0xc0a80001, 16, 0xc0a80401, 24));
@@ -110,4 +134,4 @@ TEST(overlaps) {
     CHECK(!ap_conf_overlaps(0xc0a80401, 28, 0xc0a80411, 28));
 }
 
-TEST_MAIN(RUN(defaults); RUN(names); RUN(channels); RUN(addresses); RUN(passwords); RUN(overlaps);)
+TEST_MAIN(RUN(defaults); RUN(names); RUN(channels); RUN(addresses); RUN(passwords); RUN(rules); RUN(overlaps);)
