@@ -41,3 +41,11 @@ unsigned wifi_keywait_poll(wifi_keywait_t *k, uint32_t now_ms, bool waiting, boo
     k->phase = KW_IDLE;
     return WIFI_KEYWAIT_LATER_MS;
 }
+
+bool wifi_keywait_lost(uint32_t *since, uint32_t now_ms, bool waiting) {
+    if (!waiting)
+        *since = 0;
+    else if (!*since)
+        *since = now_ms ? now_ms : 1;
+    return waiting && (int32_t)(now_ms - *since) >= WIFI_KEYWAIT_LOST_MS;
+}

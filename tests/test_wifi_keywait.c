@@ -172,6 +172,24 @@ TEST(clock_wrap) {
     CHECK_EQ(wifi_keywait_poll(&k, 0x00000100u, false, false), 0);
 }
 
+// Connected, and the chip associates again: keys that come in time are no loss.
+TEST(lost_while_up) {
+    uint32_t since = 0;
+    CHECK(!wifi_keywait_lost(&since, 1000, false));
+    CHECK(!wifi_keywait_lost(&since, 2000, true));
+    CHECK(!wifi_keywait_lost(&since, 3000, false));         // the keys came
+    CHECK(!wifi_keywait_lost(&since, 4000, true));
+    CHECK(!wifi_keywait_lost(&since, 4000 + WIFI_KEYWAIT_LOST_MS - 1, true));
+    CHECK(wifi_keywait_lost(&since, 4000 + WIFI_KEYWAIT_LOST_MS, true));
+    since = 0;                                              // the clock at 0, and its wrap
+    CHECK(!wifi_keywait_lost(&since, 0, true));
+    CHECK(wifi_keywait_lost(&since, WIFI_KEYWAIT_LOST_MS + 1, true));
+    since = 0;
+    CHECK(!wifi_keywait_lost(&since, 0xffffff00u, true));
+    CHECK(!wifi_keywait_lost(&since, 0x00000100u, true));
+    CHECK(wifi_keywait_lost(&since, 0x00001000u, true));
+}
+
 TEST_MAIN(
     RUN(idle_sets_nothing);
     RUN(good_join);
@@ -183,4 +201,5 @@ TEST_MAIN(
     RUN(fresh_limit);
     RUN(stall_then_up);
     RUN(clock_wrap);
+    RUN(lost_while_up);
 )
