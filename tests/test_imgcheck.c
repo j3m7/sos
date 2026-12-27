@@ -27,6 +27,7 @@ static unsigned ticks;
 static void tick(void) { ticks++; }
 
 static void sha(const void *p, size_t n, uint8_t out[32]) {
+    OPENSSL_BLOCK();
     CHECK(EVP_Digest(p, n, out, NULL, EVP_sha256(), NULL) == 1);
     OPENSSL_GAVE(out, 32);
 }
@@ -44,6 +45,7 @@ static void make_signed(uint32_t at, unsigned loads) {
     sha(img, hashed, digest);
     memcpy(img + sig_at + 128 + 4, digest, 32);     // HASH_VALUE is the next item
 
+    OPENSSL_BLOCK();
     EVP_PKEY *pk = EVP_EC_gen("secp256k1");
     CHECK_EQ(i2d_PUBKEY(pk, &spki), 88);
     OPENSSL_GAVE(spki, 88);
