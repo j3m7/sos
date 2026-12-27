@@ -3136,6 +3136,7 @@ sos_fuzz(setrec ${SOS_ROOT}/src/core/setrec.c ${SOS_ROOT}/src/core/config.c
     ${SOS_ROOT}/src/core/pins.c)
 sos_fuzz(ping ${SOS_ROOT}/src/net/ping_msg.c)
 sos_fuzz(dns_msg ${SOS_ROOT}/src/net/dns_msg.c)
+sos_fuzz(dhcpd ${SOS_ROOT}/src/net/dhcpd.c ${SOS_ROOT}/src/core/config.c ${SOS_ROOT}/src/core/pins.c)
 # src/pkg: packages' PKG files, plans and signatures (docs/design/packages.md).
 if (TARGET wolfcrypt_host)
     set(PKG_SRC ${SOS_ROOT}/src/pkg/pkgfile.c ${SOS_ROOT}/src/pkg/pkgplan.c ${SOS_ROOT}/src/pkg/sshsig.c
@@ -3884,6 +3885,11 @@ add_executable(test_ap_conf test_ap_conf.c ${SOS_ROOT}/src/net/ap_conf.c ${SOS_R
     ${SOS_ROOT}/src/net/fw.c ${SOS_ROOT}/src/net/prefix.c)
 target_include_directories(test_ap_conf PRIVATE ${SOS_ROOT}/src)
 add_test(NAME ap_conf COMMAND test_ap_conf)
+# The DHCP server of that network.
+set(DHCPD_SRC ${SOS_ROOT}/src/net/dhcpd.c ${SOS_ROOT}/src/core/config.c ${SOS_ROOT}/src/core/pins.c)
+add_executable(test_dhcpd test_dhcpd.c ${DHCPD_SRC})
+target_include_directories(test_dhcpd PRIVATE ${SOS_ROOT}/src)
+add_test(NAME dhcpd COMMAND test_dhcpd)
 # src/net/fw_live.c: its rules in use, and changes on trial.
 add_executable(test_fw_live test_fw_live.c ${SOS_ROOT}/src/net/fw_live.c ${SOS_ROOT}/src/net/net_trial.c ${SOS_ROOT}/src/net/fw.c ${SOS_ROOT}/src/net/prefix.c)
 target_include_directories(test_fw_live PRIVATE ${SOS_ROOT}/src)
