@@ -282,6 +282,13 @@ TEST(everything_at_its_longest) {
     n->wg_allowed_count = NET_ALLOWED;
     n->wg_dns_count = NET_DNS;
     memcpy(n->wg_dns, "\1\1\1\1\x08\x08\x08\x08", 8);
+    n->ap_on = 1;
+    memset(n->ap_name, 'n', sizeof(n->ap_name) - 1);
+    memset(n->ap_password, 'p', sizeof(n->ap_password) - 1);
+    n->ap_security = 2;
+    n->ap_channel = 13;
+    memcpy(n->ap_addr, "\x0a\1\2\3", 4);
+    n->ap_prefix = 28;
     CHECK(comes_back(&settings_network_table, true));
     CHECK_EQ(len, NETWORK_LONGEST - 2 * (NET_POLICIES - FW_INTERFACES));   // three interfaces so far
 }
@@ -492,6 +499,25 @@ TEST(optional_fields_are_kept) {
     CHECK(!settab_replace(net, &a, again, sizeof(want), &n) && n == 0);
     for (size_t i = 0; i < sizeof(again); i++)
         CHECK(again[i] == (i < sizeof(want) ? 0 : 0xee));
+}
+
+// The board's own network: firmware from before it reads the rest of the record, and keeps it.
+TEST(the_own_network_and_older_firmware) {
+    const settab_t *net = &settings_network_table;
+    settab_t older = *net;
+    older.count = 14;
+    memset(&a, 0, sizeof(a));
+    a.network.wg_port = 7;
+    a.network.ap_on = 1;
+    strcpy(a.network.ap_name, "sos");
+    strcpy(a.network.ap_password, "a passphrase");
+    CHECK(encode(net, true));
+    CHECK_EQ(settab_decode(&older, list, len, true, &b, NULL), SETTAB_OK);
+    CHECK(b.network.wg_port == 7 && !b.network.ap_on && !b.network.ap_name[0]);
+    b.network.wg_port = 8;
+    CHECK(settab_replace(&older, &b, list, sizeof(list), &len));
+    CHECK_EQ(settab_decode(net, list, len, true, &b, NULL), SETTAB_OK);
+    CHECK(b.network.wg_port == 8 && b.network.ap_on && !strcmp(b.network.ap_password, "a passphrase"));
 }
 
 // One that this firmware knows is written from the struct, not kept beside it.
@@ -730,6 +756,6 @@ TEST_MAIN(RUN(the_tables_are_well_formed); RUN(defaults_are_an_empty_list);
           RUN(what_is_newer_and_what_is_damage); RUN(one_too_many);
           RUN(secrets_are_sealed); RUN(the_password_verifier); RUN(a_word_reserved_later);
           RUN(lists_of_fields);
-          RUN(optional_fields_are_kept); RUN(a_known_optional_field);
+          RUN(optional_fields_are_kept); RUN(the_own_network_and_older_firmware); RUN(a_known_optional_field);
           RUN(the_wifi_retries_and_older_firmware); RUN(the_wifi_keys_and_older_firmware);
           RUN(the_format_is_fixed);)

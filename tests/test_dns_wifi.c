@@ -315,6 +315,25 @@ TEST(whose_servers) {
     CHECK_EQ(lwip_server(0), DNS1);
     lease(0, 0);                            // a reply that names none
     CHECK_EQ(lwip_server(0), DNS1);
+    dns_servers_off(true);                  // the board's own network runs
+    CHECK_EQ(lwip_server(0) | lwip_server(1), 0);
+    lease(DNS1, DNS2);
+    CHECK_EQ(lwip_server(0) | lwip_server(1), 0);
+    dns_servers_tunnel((ip4_addr_t[DNS_MAX_SERVERS]){{lwip_htonl(0xc0a80109)}});
+    routes("default wg", NULL);
+    CHECK_EQ(lwip_server(0) | lwip_server(1), 0);
+    CHECK_EQ(route_out_find(0xc0a80109).interface, FW_WIFI);    // no longer the tunnel's
+    ip_addr_t google;
+    IP_ADDR4(&google, 8, 8, 8, 8);
+    dns_setserver(0, &google);              // the driver's, with the station
+    dns_servers_off(true);
+    CHECK_EQ(lwip_server(0) | lwip_server(1), 0);
+    dns_servers_off(false);
+    CHECK_EQ(lwip_server(0), 0xc0a80109);
+    dns_servers_tunnel(NULL);
+    routes(NULL, NULL);
+    CHECK_EQ(lwip_server(0), DNS1);
+    CHECK_EQ(lwip_server(1), DNS2);
 }
 
 static void start(void) {

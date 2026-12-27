@@ -491,7 +491,7 @@ int main(void) {
 #endif
         POLL_MARK("sshd-start");
         // Serve SSH once there's a network and someone to let in (keys may be added later).
-        if (!sshd_running() && wifi_up() && settings()->key_count &&
+        if (!sshd_running() && wifi_network() && settings()->key_count &&
             time_reached(sshd_retry_at)) {
             // A board set up since boot gets its host key now: it is tied to the owner, who
             // didn't exist before.
@@ -508,7 +508,7 @@ int main(void) {
         }
         // Only a retry still to come: with no host key (no root secret, the keys gate shut)
         // sshd_retry_at stays as it was, and a time passed would keep the loop awake.
-        if (!sshd_running() && wifi_up() && settings()->key_count &&
+        if (!sshd_running() && wifi_network() && settings()->key_count &&
             !time_reached(sshd_retry_at))
             loop_due(to_us_since_boot(sshd_retry_at));
         POLL_MARK("timesync-start");
@@ -623,7 +623,7 @@ int main(void) {
 #else
                 .card_ok = true,        // no card to miss: never the "no card" pattern
 #endif
-                .net_ok = wifi_up(),
+                .net_ok = wifi_network(),
                 .clock_ok = timesync_clock_checked(),
             };
 #if SOS_HAVE_LUA

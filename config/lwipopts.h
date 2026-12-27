@@ -217,11 +217,8 @@ void sos_sntp_get_time(unsigned int *sec, unsigned int *us);
 // Raw PCBs: one per ping run (src/net/ping.c: a shell each and a Lua script).
 #define MEMP_NUM_RAW_PCB            (2 + SOS_SSH_MAX_SHELLS)
 // lwIP's resolver, one per lookup under way (DNS_TABLE_SIZE), DHCP, SNTP, NTS, a lookup over Wi-Fi
-// (src/net/dns_wifi.c), and the WireGuard tunnel's.
-#if SOS_HAVE_WIREGUARD
-#define MEMP_NUM_UDP_PCB            (4 + 5)
-#else
-#define MEMP_NUM_UDP_PCB            (4 + 4)
-#endif
+// (src/net/dns_wifi.c), the WireGuard tunnel's, and the DHCP and DNS servers' of the board's own
+// Wi-Fi network.
+#define MEMP_NUM_UDP_PCB            (4 + 4 + (SOS_HAVE_WIREGUARD ? 1 : 0) + (SOS_HAVE_AP ? 2 : 0))
 
 #endif /* SOS_LWIPOPTS_H */

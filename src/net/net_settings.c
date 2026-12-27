@@ -2,8 +2,10 @@
 // Copyright (C) 2026 Julio Martinez
 //
 // The table of the settings record network (see net_settings.h, and core/settab.h for the rules:
-// a tag's number and meaning are for good). None of its fields may be ignored by firmware that
-// doesn't know it: a restriction left out would be a hole.
+// a tag's number and meaning are for good). A field that restricts anything may not be ignored by
+// firmware that doesn't know it: left out, it would be a hole. The board's own network restricts
+// nothing, and firmware without it just doesn't start it: those fields are SETREC_TAG_OPTIONAL. They
+// are in every build, with SOS_FEATURE_AP or without.
 
 #include "net/net_settings.h"
 
@@ -124,6 +126,14 @@ static const settab_field_t network_fields[] = {
     {.tag = 12, .kind = SETTAB_U16, NET(wg_keepalive_s), .max = NET_KEEPALIVE_MAX},
     {.tag = 13, LIST_OF(wg_allowed, wg_allowed_count), .bytes = allowed_ok},
     {.tag = 14, LIST_OF(wg_dns, wg_dns_count), .bytes = dns_ok},
+    // The board's own Wi-Fi network.
+    {.tag = 15 | SETREC_TAG_OPTIONAL, .kind = SETTAB_U8, NET(ap_on), .max = 1},
+    {.tag = 16 | SETREC_TAG_OPTIONAL, .kind = SETTAB_TEXT, NET(ap_name)},
+    {.tag = 17 | SETREC_TAG_OPTIONAL, .kind = SETTAB_TEXT, .flags = SETTAB_SECRET, NET(ap_password)},
+    {.tag = 18 | SETREC_TAG_OPTIONAL, .kind = SETTAB_U8, NET(ap_security), .max = 2},
+    {.tag = 19 | SETREC_TAG_OPTIONAL, .kind = SETTAB_U8, NET(ap_channel), .max = 13},
+    {.tag = 20 | SETREC_TAG_OPTIONAL, .kind = SETTAB_BYTES, .flags = SETTAB_NO_KEY, NET(ap_addr)},
+    {.tag = 21 | SETREC_TAG_OPTIONAL, .kind = SETTAB_U8, NET(ap_prefix), .max = 32},
 };
 
 const settab_t settings_network_table = {

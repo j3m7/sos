@@ -3,18 +3,19 @@
 
 #include "net/dns_servers.h"
 
-#include <stdbool.h>
 #include <string.h>
 
 #include "net/route_out.h"
 
 static ip4_addr_t lease[DNS_MAX_SERVERS], fixed[DNS_MAX_SERVERS], tunnel[DNS_MAX_SERVERS];
-static bool use_fixed;
+static bool use_fixed, off;
 
 void dns_servers_use(void) {
     static const ip4_addr_t none[DNS_MAX_SERVERS];
     _Static_assert(DNS_MAX_SERVERS == 2, "route_table_t.pinned");
     unsigned by = route_out_default();
+    if (off)
+        by = FW_INTERFACES;
     const ip4_addr_t *s = by == FW_WIFI ? use_fixed ? fixed : lease : by == FW_WG ? tunnel : none;
     route_out_pin(by == FW_WG ? (const uint32_t[2]){lwip_ntohl(s[0].addr), lwip_ntohl(s[1].addr)}
                               : (const uint32_t[2]){0});
@@ -24,6 +25,11 @@ void dns_servers_use(void) {
         if (!ip_addr_eq(dns_getserver(i), &a))
             dns_setserver(i, &a);
     }
+}
+
+void dns_servers_off(bool is_off) {
+    off = is_off;
+    dns_servers_use();
 }
 
 void dns_servers_fixed(const ip4_addr_t f[DNS_MAX_SERVERS]) {

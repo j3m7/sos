@@ -1,0 +1,45 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Julio Martinez
+//
+// The settings of the board's own Wi-Fi network (docs/design/access-point.md §9): what is used where
+// one isn't set, and what may be set. They are in the settings record network (net_settings.h).
+//
+// Pure C, host tested (tests/test_ap_conf.c).
+
+#ifndef SOS_AP_CONF_H
+#define SOS_AP_CONF_H
+
+#include <stdbool.h>
+#include <stdint.h>
+
+#include "net/net_settings.h"
+
+#define AP_NAME_MAX         32u             // 802.11's
+#define AP_PASSWORD_LEN     20u             // of one the board makes: 100 bits
+#define AP_CHANNEL_DEFAULT  6u
+#define AP_ADDRESS_DEFAULT  0xc0a80401u     // 192.168.4.1
+#define AP_PREFIX_DEFAULT   24u
+#define AP_PREFIX_MIN       24u
+#define AP_PREFIX_MAX       28u
+
+enum { AP_WPA2 = 0 };                       // settings_network_t.ap_security
+
+// The network's name: the one set, or "sos-" and the hostname, cut to fit.
+void ap_conf_name(const settings_network_t *net, const char *hostname, char out[AP_NAME_MAX + 1]);
+unsigned ap_conf_channel(const settings_network_t *net);
+// The board's address there; the default if none is set, or one that can't be used.
+void ap_conf_address(const settings_network_t *net, uint32_t *address, uint8_t *prefix);
+
+// Take a setting from the words of a command: NULL, or why not. "default" goes back to the default.
+const char *ap_conf_set_name(settings_network_t *net, const char *text);
+// country: two letters, or "" for none.
+const char *ap_conf_set_channel(settings_network_t *net, const char *text, const char *country);
+const char *ap_conf_set_address(settings_network_t *net, const char *text);
+
+// A passphrase from this many random bytes: letters and digits that aren't mistaken for others.
+void ap_conf_password(const uint8_t random[AP_PASSWORD_LEN], char out[AP_PASSWORD_LEN + 1]);
+
+// Do two subnets share addresses?
+bool ap_conf_overlaps(uint32_t a, unsigned a_prefix, uint32_t b, unsigned b_prefix);
+
+#endif

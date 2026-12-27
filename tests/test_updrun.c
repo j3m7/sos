@@ -136,7 +136,7 @@ setrec_status_t settings_record(unsigned id, setrec_info_t *info) {
 }
 void settings_after_trial(void) { CHECK(!holding); after++; }
 void hostkey_after_trial(void) { CHECK(!holding); after++; }
-bool wifi_up(void) { return joined; }
+bool wifi_network(void) { return joined; }
 bool sshd_running(void) { return listening; }
 unsigned health_count(void) { return 2; }
 const health_entry_t *health_entry(unsigned i) { return &entries[i]; }
