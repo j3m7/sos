@@ -461,6 +461,12 @@ add_executable(test_keymode test_keymode.c ${SOS_ROOT}/src/core/keymode.c)
 target_include_directories(test_keymode PRIVATE ${SOS_ROOT}/src)
 add_test(NAME keymode COMMAND test_keymode)
 
+# src/core/keyburn.c: adding and revoking a boot key, against a model of OTP, with the power cut everywhere.
+add_executable(test_keyburn test_keyburn.c ${SOS_ROOT}/src/core/keyburn.c ${SOS_ROOT}/src/core/bootkey.c
+    ${SOS_ROOT}/src/core/statecheck.c ${SOS_ROOT}/src/core/config.c ${SOS_ROOT}/src/core/pins.c)
+target_include_directories(test_keyburn PRIVATE ${SOS_ROOT}/src)
+add_test(NAME keyburn COMMAND test_keyburn)
+
 # src/shell/keys.c: terminal key decoding (escape sequences to key codes).
 add_executable(test_keys test_keys.c ${SOS_ROOT}/src/shell/keys.c)
 target_include_directories(test_keys PRIVATE ${SOS_ROOT}/src)
@@ -1708,6 +1714,14 @@ if (TARGET wolfcrypt_host AND OpenSSL_FOUND)
     target_include_directories(test_k256 PRIVATE ${SOS_ROOT}/src)
     target_link_libraries(test_k256 PRIVATE wolfcrypt_sp_host OpenSSL::Crypto)
     add_test(NAME k256 COMMAND test_k256)
+
+    # src/core/keyadd.c: the keys and signatures pasted for `bootkey add`, against OpenSSL's.
+    add_executable(test_keyadd test_keyadd.c ${SOS_ROOT}/src/core/keyadd.c ${SOS_ROOT}/src/core/k256.c
+        ${SOS_ROOT}/src/core/bootkey.c ${SOS_ROOT}/src/core/config.c ${SOS_ROOT}/src/core/pins.c
+        ${SOS_ROOT}/src/core/heaptag.c)
+    target_include_directories(test_keyadd PRIVATE ${SOS_ROOT}/src)
+    target_link_libraries(test_keyadd PRIVATE wolfcrypt_sp_host OpenSSL::Crypto)
+    add_test(NAME keyadd COMMAND test_keyadd)
 
     # src/core/setrec.c: a settings record in two copies (docs/design/settings-store.md §5).
     add_executable(test_setrec test_setrec.c ${SOS_ROOT}/src/core/setrec.c
@@ -3034,6 +3048,11 @@ function(sos_fuzz_use name)
     endforeach()
 endfunction()
 sos_fuzz(http ${SOS_ROOT}/src/net/http_msg.c ${SOS_ROOT}/src/files/path.c)
+if (TARGET wolfcrypt_sp_host)
+    sos_fuzz(keyadd ${SOS_ROOT}/src/core/keyadd.c ${SOS_ROOT}/src/core/k256.c ${SOS_ROOT}/src/core/bootkey.c
+        ${SOS_ROOT}/src/core/config.c ${SOS_ROOT}/src/core/pins.c ${SOS_ROOT}/src/core/heaptag.c)
+    sos_fuzz_use(keyadd LINK wolfcrypt_sp_host)
+endif()
 sos_fuzz(fw ${SOS_ROOT}/src/net/fw.c ${SOS_ROOT}/src/net/prefix.c)
 sos_fuzz(route ${SOS_ROOT}/src/net/route.c ${SOS_ROOT}/src/net/fw.c ${SOS_ROOT}/src/net/prefix.c)
 sos_fuzz(http_req ${SOS_ROOT}/src/httpd/http_req.c ${SOS_ROOT}/src/httpd/httpd_path.c)

@@ -1,0 +1,222 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Julio Martinez
+//
+// See keyburn.h.
+
+#include "core/keyburn.h"
+
+#include <string.h>
+
+#include "core/statecheck.h"
+
+#define UNREADABLE 0xffffffffu
+
+typedef struct {
+    bootkey_otp_t otp;                  // as the boot ROM sees it: corrected and voted
+    uint32_t any, all;                  // flag bits that at least one copy has, and that all have
+} view_t;
+
+static uint16_t half(const uint8_t *hash, unsigned k) {
+    return (uint16_t)(hash[2 * k] | hash[2 * k + 1] << 8);
+}
+
+static bool look(const keyburn_ops_t *ops, view_t *v) {
+    memset(v, 0, sizeof(*v));
+    uint32_t flags[KEYBURN_FLAGS_COPIES];
+    v->all = UNREADABLE;
+    for (unsigned i = 0; i < KEYBURN_FLAGS_COPIES; i++) {
+        flags[i] = ops->raw(ops->ctx, KEYBURN_FLAGS_ROW + i);
+        if (flags[i] == UNREADABLE)
+            return false;
+        v->any |= flags[i];
+        v->all &= flags[i];
+    }
+    uint32_t voted = bootkey_vote(flags, KEYBURN_FLAGS_COPIES, 2);
+    v->otp.valid = voted & 0xfu;
+    v->otp.invalid = voted >> 8 & 0xfu;
+    for (unsigned s = 0; s < BOOTKEY_SLOTS; s++) {
+        uint16_t rows[BOOTKEY_SLOT_ROWS];
+        for (unsigned k = 0; k < BOOTKEY_SLOT_ROWS; k++) {
+            if (ops->raw(ops->ctx, KEYBURN_KEY_ROW(s, k)) == UNREADABLE)
+                return false;
+            rows[k] = ops->ecc(ops->ctx, KEYBURN_KEY_ROW(s, k));
+        }
+        bootkey_slot_hash(rows, v->otp.slot[s]);
+    }
+    return true;
+}
+
+// Raw: a row with a few bits set may still read as zero.
+static bool slot_blank(const keyburn_ops_t *ops, unsigned slot) {
+    for (unsigned k = 0; k < BOOTKEY_SLOT_ROWS; k++)
+        if (ops->raw(ops->ctx, KEYBURN_KEY_ROW(slot, k)))
+            return false;
+    return true;
+}
+
+// Could the slot still become this hash? Each row holds nothing but bits the hash's row has, or
+// reads as the hash's already.
+static bool slot_fits(const keyburn_ops_t *ops, unsigned slot, const uint8_t *hash) {
+    for (unsigned k = 0; k < BOOTKEY_SLOT_ROWS; k++) {
+        uint32_t raw = ops->raw(ops->ctx, KEYBURN_KEY_ROW(slot, k));
+        if (raw == UNREADABLE)
+            return false;
+        if ((raw & ~statecheck_otp_ecc(half(hash, k))) &&
+            ops->ecc(ops->ctx, KEYBURN_KEY_ROW(slot, k)) != half(hash, k))
+            return false;
+    }
+    return true;
+}
+
+static void tick(const keyburn_ops_t *ops) {
+    if (ops->tick)
+        ops->tick(ops->ctx);
+}
+
+keyburn_result_t keyburn_add_check(const keyburn_ops_t *ops, const uint8_t hash[BOOTKEY_HASH_LEN],
+                                   unsigned *slot) {
+    view_t v;
+    if (!look(ops, &v))
+        return KEYBURN_UNREADABLE;
+    int at;
+    switch (bootkey_compare(&v.otp, hash, &at)) {
+    case BOOTKEY_MATCH:
+        *slot = (unsigned)at;           // cut short between the copies: finish them
+        return v.all & KEYBURN_VALID(*slot) ? KEYBURN_THERE : KEYBURN_OK;
+    case BOOTKEY_MATCH_INVALIDATED:
+        *slot = (unsigned)at;
+        return KEYBURN_REVOKED;
+    default:
+        break;
+    }
+    // An interrupted add of this key first, then the first blank slot. A slot with any mark but
+    // that add's own, in a single copy too, isn't used.
+    int blank = -1;
+    for (unsigned s = 0; s < BOOTKEY_SLOTS; s++) {
+        if ((v.any & KEYBURN_INVALID(s)) || ((unsigned)v.otp.valid >> s & 1u))
+            continue;
+        if (slot_blank(ops, s)) {
+            if (blank < 0 && !(v.any & KEYBURN_VALID(s)))
+                blank = (int)s;
+        } else if (slot_fits(ops, s, hash)) {
+            *slot = s;
+            return KEYBURN_OK;
+        }
+    }
+    if (blank < 0)
+        return KEYBURN_FULL;
+    *slot = (unsigned)blank;
+    return KEYBURN_OK;
+}
+
+// Set one mark in every copy that lacks it. True if the boot ROM then sees it.
+static bool mark(const keyburn_ops_t *ops, uint32_t bit) {
+    unsigned have = 0;
+    for (unsigned i = 0; i < KEYBURN_FLAGS_COPIES; i++) {
+        unsigned row = KEYBURN_FLAGS_ROW + i;
+        uint32_t raw = ops->raw(ops->ctx, row);
+        if (raw != UNREADABLE && !(raw & bit)) {
+            tick(ops);
+            (void)ops->write_raw(ops->ctx, row, raw | bit);
+            raw = ops->raw(ops->ctx, row);
+        }
+        have += raw != UNREADABLE && (raw & bit);
+    }
+    return have >= 2;
+}
+
+// One row of the hash. Twice at most: a bit that didn't take the first time gets another go.
+static bool put_row(const keyburn_ops_t *ops, unsigned row, uint16_t value) {
+    uint32_t want = statecheck_otp_ecc(value);
+    for (unsigned go = 0; go < 2; go++) {
+        uint32_t raw = ops->raw(ops->ctx, row);
+        if (raw == want)
+            break;
+        if (raw & ~want)                // unreadable, or a bit too many: correction may cope
+            break;
+        tick(ops);
+        if (raw == 0)
+            (void)ops->write_ecc(ops->ctx, row, value);
+        else
+            (void)ops->write_raw(ops->ctx, row, want);
+    }
+    uint32_t raw = ops->raw(ops->ctx, row);
+    return raw != UNREADABLE && ops->ecc(ops->ctx, row) == value;
+}
+
+keyburn_result_t keyburn_add(const keyburn_ops_t *ops, const uint8_t hash[BOOTKEY_HASH_LEN],
+                             unsigned *slot) {
+    keyburn_result_t r = keyburn_add_check(ops, hash, slot);
+    if (r != KEYBURN_OK)
+        return r;
+    unsigned s = *slot;
+    bool ok = true;
+    for (unsigned k = 0; k < BOOTKEY_SLOT_ROWS && ok; k++)
+        ok = put_row(ops, KEYBURN_KEY_ROW(s, k), half(hash, k));
+    // All of it again, as the boot ROM will read it, before it counts.
+    view_t v;
+    ok = ok && look(ops, &v) && !memcmp(v.otp.slot[s], hash, BOOTKEY_HASH_LEN);
+    if (!ok) {
+        if (slot_fits(ops, s, hash))
+            return KEYBURN_WRITE;
+        (void)mark(ops, KEYBURN_INVALID(s));
+        return KEYBURN_SPENT;
+    }
+    return mark(ops, KEYBURN_VALID(s)) ? KEYBURN_OK : KEYBURN_WRITE;
+}
+
+keyburn_result_t keyburn_revoke_check(const keyburn_ops_t *ops, unsigned slot,
+                                      const uint8_t running[BOOTKEY_HASH_LEN]) {
+    if (slot >= BOOTKEY_SLOTS)
+        return KEYBURN_NO_SLOT;
+    view_t v;
+    if (!look(ops, &v))
+        return KEYBURN_UNREADABLE;
+    if (slot_blank(ops, slot) && !(v.any & (KEYBURN_VALID(slot) | KEYBURN_INVALID(slot))))
+        return KEYBURN_BLANK;
+    bool left = false;
+    for (unsigned s = 0; s < BOOTKEY_SLOTS; s++)
+        left |= s != slot && bootkey_slot_usable(&v.otp, s) &&
+                !memcmp(v.otp.slot[s], running, BOOTKEY_HASH_LEN);
+    if (!left)
+        return KEYBURN_IN_USE;
+    if (v.all & KEYBURN_INVALID(slot))  // else some copy lacks it: finish them
+        return KEYBURN_REVOKED;
+    return KEYBURN_OK;
+}
+
+keyburn_result_t keyburn_revoke(const keyburn_ops_t *ops, unsigned slot,
+                                const uint8_t running[BOOTKEY_HASH_LEN]) {
+    keyburn_result_t r = keyburn_revoke_check(ops, slot, running);
+    if (r != KEYBURN_OK)
+        return r;
+    return mark(ops, KEYBURN_INVALID(slot)) ? KEYBURN_OK : KEYBURN_WRITE;
+}
+
+const char *keyburn_text(keyburn_result_t r) {
+    switch (r) {
+    case KEYBURN_OK:         return "done";
+    case KEYBURN_UNREADABLE: return "the boot key slots can't be read";
+    case KEYBURN_THERE:      return "this board trusts that key already";
+    case KEYBURN_REVOKED:    return "that key was revoked on this board, for good";
+    case KEYBURN_FULL:       return "no blank slot is left: a board has four, ever";
+    case KEYBURN_NO_SLOT:    return "the slots are 0 to 3";
+    case KEYBURN_BLANK:      return "that slot holds no key";
+    case KEYBURN_IN_USE:     return "the running firmware needs that key: start firmware signed with another "
+                                    "trusted key first";
+    case KEYBURN_WRITE:      return "a write didn't take; nothing is spoiled, and it can be run again";
+    case KEYBURN_SPENT:      return "the slot didn't take the key and is spent; the others are as they were";
+    }
+    return "?";
+}
+
+bool keyburn_allowed(const keyburn_job_t *job, unsigned row, uint32_t old, uint32_t bits) {
+    if (job->slot >= BOOTKEY_SLOTS)
+        return false;
+    if (row >= KEYBURN_FLAGS_ROW && row < KEYBURN_FLAGS_ROW + KEYBURN_FLAGS_COPIES) {
+        uint32_t may = KEYBURN_INVALID(job->slot) | (job->add ? KEYBURN_VALID(job->slot) : 0);
+        return old != UNREADABLE && !(bits & ~old & ~may);
+    }
+    return job->add && row >= KEYBURN_KEY_ROW(job->slot, 0) &&
+           row < KEYBURN_KEY_ROW(job->slot, BOOTKEY_SLOT_ROWS);
+}

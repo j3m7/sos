@@ -13,10 +13,13 @@
 // Leave a request and restart into it. The caller has checked who asks, and logged it. Returns
 // only if there is no terminal on USB: key mode isn't on the UART console, where a terminal that
 // goes away can't be noticed.
-void keymode_request(keymode_what_t what);
+void keymode_request(keymode_req_t req);
 
 // At boot, first: take the request, so that it counts for this start only.
 void keymode_boot(void);
+
+// The OTP pages this boot's operation writes, a bit each: 0 in every other boot. For otplock_boot().
+uint64_t keymode_pages(void);
 
 // Once the log is there: how the key mode before this start ended, if that is what it was.
 void keymode_report(void);

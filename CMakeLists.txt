@@ -380,6 +380,10 @@ set(SOS_SOURCES
     src/core/otplock.c
     src/core/keymode.c
     src/core/keymode_board.c
+    src/core/keyops_board.c
+    src/core/keyburn.c
+    src/core/keyadd.c
+    src/core/k256.c
     src/core/bootsel.c
     src/core/otpread.c
     src/core/consoleonly.c
@@ -1117,7 +1121,7 @@ endif()
 # 2 W with an SD card, where an image to install comes from.
 if (SOS_BOARD_FAMILY STREQUAL "plus2" AND SOS_HAVE_FILES)
     target_sources(sos PRIVATE src/shell/update_install.c src/core/updimg.c src/core/updrules.c
-        src/core/updwrite.c src/core/k256.c src/core/updback.c src/core/updrun.c
+        src/core/updwrite.c src/core/updback.c src/core/updrun.c
         src/core/updtrial.c)
     target_compile_definitions(sos PRIVATE SOS_UPDATE_INSTALL=1)
 endif()

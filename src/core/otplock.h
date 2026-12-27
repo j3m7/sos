@@ -16,13 +16,16 @@
 #define SOS_OTPLOCK_H
 
 #include <stdbool.h>
+#include <stdint.h>
 
 #define OTPLOCK_PAGES 64
 
-// Sets the locks. First thing at boot; logs nothing, as the log hasn't started.
-void otplock_boot(void);
+// Sets the locks. First thing at boot; logs nothing, as the log hasn't started. `open`: pages left
+// as OTP has them, a bit each, for a boot that is to write them (core/keymode_board.h); 0 in every
+// other. Called again with 0, it locks those too.
+void otplock_boot(uint64_t open);
 
-// Do the registers say that no page can be programmed? If not, *page is the first that can.
+// Do the registers say that no page can be programmed, but for those left open? If not, *page is the first that can.
 // Always true in the burn image, where they are open on purpose.
 bool otplock_ok(unsigned *page);
 

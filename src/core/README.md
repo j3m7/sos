@@ -402,7 +402,7 @@ debug off) and the hashes of the keys its firmware must be signed with.
 
 - **`otpread.c` only reads,** through the chip's memory-mapped read aliases, to which a write
   is a bus fault. It never calls the boot ROM's `otp_access`, the function that can program
-  OTP: everyday firmware carries no code that writes it. Flag rows are stored several times
+  OTP. `keyops_board.c` is the one place that does, for `bootkey add` and `revoke`. Flag rows are stored several times
   and read by vote (three of eight for `CRIT1`, two of three for the boot flags).
 - **Unreadable is not a state:** a row the code may not read comes back as all ones, which
   would look like every flag set. It is reported as unreadable. The secure boot and debug
@@ -410,10 +410,9 @@ debug off) and the hashes of the keys its firmware must be signed with.
   with the `CRIT1` rows as a cross-check.
 - **`keymode.c` is a boot with nothing but the console:** it asks for the console's password, a confirmation and
   the BOOTSEL button (`bootsel.c`), and restarts. It runs instead of the main loop when the boot before left a
-  request in POWMAN scratch 7 (`keymode_board.c`). The commands that will write boot keys are to use it
-  (`docs/security/`); so far there is only `crash keymode`, in test builds, which writes nothing. It answers
-  on USB only, not on the UART console. How it ended is in the next start's log. A release image knows no
-  request, so it never starts this.
+  request in POWMAN scratch 7 (`keymode_board.c`). `bootkey add` and `bootkey revoke` use it, and
+  `crash keymode` in test builds, which writes nothing. It answers
+  on USB only, not on the UART console. How it ended is in the next start's log.
 - **`otplock.c` locks every page against writing** at the start of each boot, before USB, flash records
   or the network are read, with the chip's soft locks (registers, not OTP). They last until the next restart,
   which resets OTP. `BOOTDIS`, set with them, makes the boot ROM start the firmware as usual after that

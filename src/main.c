@@ -329,7 +329,7 @@ int main(void) {
     stackmon_paint();
     glitchdet_boot();                   // why we last reset, before anything else changes it
     keymode_boot();                     // asked for before the restart? For this start only
-    otplock_boot();                     // OTP read-only, before anything from outside is read
+    otplock_boot(keymode_pages());              // OTP read-only, before anything from outside is read
     console_board_init(console_input);  // USB; the UART once its setting can be read
     loop_typing_check(LOOP_TYPING_CONSOLE, console_typing);
     console_gate_set(true);             // the console is locked until shell/login.c says otherwise
@@ -352,6 +352,8 @@ int main(void) {
 #ifdef SOS_UPDATE_INSTALL
     updrun_boot();                      // on trial? Before anything is written to flash
 #endif
+    if (!keymode_wanted())              // on trial after all: no page stays open
+        otplock_boot(0);
     if (!stackguard_from_trng())        // seeded before main() (core/stackguard.h)
         log_msg(SOS_LOG_KERN | SOS_LOG_WARNING, "stack guard: the TRNG gave no bits at boot; "
                 "seeded from the ring oscillator and the timer instead");

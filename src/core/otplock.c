@@ -18,11 +18,15 @@
 _Static_assert(sizeof(otp_hw->sw_lock) / sizeof(otp_hw->sw_lock[0]) == OTPLOCK_PAGES,
                "a lock register for each page");
 
-void otplock_boot(void) {
+static uint64_t left_open;
+
+void otplock_boot(uint64_t open) {
+    left_open = open;
 #ifndef SOS_BURN_IMAGE
     // A write is OR'd into what is there, so a page OTP already locks further stays so.
     for (unsigned page = 0; page < OTPLOCK_PAGES; page++)
-        otp_hw->sw_lock[page] = OTP_SW_LOCK0_SEC_VALUE_READ_ONLY << OTP_SW_LOCK0_SEC_LSB;
+        if (!(open >> page & 1u))
+            otp_hw->sw_lock[page] = OTP_SW_LOCK0_SEC_VALUE_READ_ONLY << OTP_SW_LOCK0_SEC_LSB;
 #ifdef SOS_OTP_BOOTDIS
     // After the next reset of OTP, which opens the locks, the boot ROM starts the firmware as
     // usual and takes no boot vector from the scratch registers.
@@ -35,7 +39,7 @@ void otplock_boot(void) {
 bool otplock_ok(unsigned *page) {
 #ifndef SOS_BURN_IMAGE
     for (unsigned i = 0; i < OTPLOCK_PAGES; i++)
-        if (!(otp_hw->sw_lock[i] & OTP_SW_LOCK0_SEC_BITS)) {
+        if (!(left_open >> i & 1u) && !(otp_hw->sw_lock[i] & OTP_SW_LOCK0_SEC_BITS)) {
             *page = i;
             return false;
         }

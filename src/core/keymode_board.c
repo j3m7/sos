@@ -15,6 +15,7 @@
 #include "core/bootsel.h"
 #include "core/failflash.h"
 #include "core/glitchdet.h"
+#include "core/keyops_board.h"
 #include "core/keyprov.h"
 #include "core/log.h"
 #include "core/rootsource.h"
@@ -27,14 +28,14 @@
 // POWMAN scratch 7 (glitchdet.c lists who has the others). A power cut clears it.
 #define REG_REQUEST (powman_hw->scratch[7])
 
-static keymode_what_t wanted;
+static keymode_req_t wanted;
 static uint32_t result;                 // of the key mode just before this start
 static const shell_io_t *console;
 
-void keymode_request(keymode_what_t what) {
+void keymode_request(keymode_req_t req) {
     if (!stdio_usb_connected())
         return;
-    REG_REQUEST = keymode_pack(what);
+    REG_REQUEST = keymode_pack(req);
     wdog_reboot();
 }
 
@@ -54,39 +55,16 @@ void keymode_report(void) {
                 wrong == 1 ? "" : "s");
 }
 
-static const keymode_op_t *find_op(keymode_what_t what);
+uint64_t keymode_pages(void) {
+    return keyops_pages(wanted);
+}
 
 bool keymode_wanted(void) {
 #ifdef SOS_UPDATE_INSTALL
     if (updrun_on_trial())
         return false;
 #endif
-    return find_op(wanted) != NULL;
-}
-
-// --- the operations --------------------------------------------------------------------------------
-
-#ifdef SOS_TEST_COMMANDS
-static bool try_run(void (*write)(const char *text)) {
-    write("This is where it would write. Nothing was written.\n");
-    return true;
-}
-
-static const keymode_op_t try_op = {
-    "a try (test build)",
-    "This goes through every step and writes nothing.\n",
-    "Type 'yes' to go on: ", "yes", try_run,
-};
-#endif
-
-static const keymode_op_t *find_op(keymode_what_t what) {
-#ifdef SOS_TEST_COMMANDS
-    if (what == KEYMODE_TRY)
-        return &try_op;
-#else
-    (void)what;
-#endif
-    return NULL;
+    return keyops_find(wanted) != NULL;
 }
 
 // --- the board's side of the loop --------------------------------------------------------------------
@@ -127,7 +105,7 @@ static void __attribute__((noreturn)) restart(keymode_end_t how) {
 
 void keymode_run(const shell_io_t *io) {
     console = io;
-    const keymode_op_t *op = find_op(wanted);
+    const keymode_op_t *op = keyops_find(wanted);
     if (!op)                            // never: keymode_wanted() was asked first
         restart(KEYMODE_STOPPED);
     REG_REQUEST = keymode_pack_result(KEYMODE_RUNNING, 0);     // until it ends in order

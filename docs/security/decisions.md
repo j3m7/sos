@@ -218,6 +218,11 @@ more flashes, once per board. It does not protect against someone with a cable, 
 OTP with `picotool` anyway; it is about the firmware's own mistakes. The alternative, one
 firmware with the command always present, was considered and not chosen.
 
+**Since `bootkey add` and `bootkey revoke`** the everyday firmware has code that writes the boot keys' rows. The chip
+refuses it in a normal boot, where every OTP page is locked from the start (`core/otplock.h`). Only a boot made for
+such a command, with nothing but the console, leaves the pages it needs open (`core/keymode.h`). The root secret is still written
+by the burn image alone.
+
 ## To confirm
 
 Nothing is burned on a production board while any of these is open. The numbers are those of

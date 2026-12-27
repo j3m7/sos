@@ -120,7 +120,7 @@ spent this one.
 
 **It is not part of everyday firmware** (decision 12). It is built only into a separate burn
 image (`-DSOS_BURN_IMAGE=ON`, off by default), flashed for the burn and replaced afterwards, so
-boards in use carry no code that writes OTP. It needs someone present: the console password,
+boards in use carry no code that writes a root secret. It needs someone present: the console password,
 the board's serial and the word `BURN` (or `REHEARSE`) typed in, and the BOOTSEL button held
 while it runs. Every burn image accepts `rehearse`; there is no build without it.
 

@@ -177,8 +177,8 @@ static const count_t expected[] = {
     {"shell/record.c", 0, 0, 1, 1, 0},             // "on the console" in the record of a change; root's are never left out
     // shell.c: root gates (config, log, load, health, temp, mem test, crash...) and the
     // console's own (§8.2: setup, config reset, passwd, rootsecret forget and burn, poweroff
-    // --halt, and crash keymode in test builds: 4 require_console, 5 is_console with the help text and Tab's lines for them).
-    {"shell/shell.c", 7, 4, 6, 5, 1},
+    // --halt, bootkey add and revoke, and crash keymode in test builds: 5 require_console, 6 is_console with the help text and Tab's lines for them).
+    {"shell/shell.c", 7, 5, 6, 6, 1},
     {"shell/shell_core.c", 0, 0, 1, 0, 3},         // the prompt's # or >; the lock, logout with jobs, bind
     {"shell/console_hold.c", 0, 0, 0, 0, 1},       // the lock's own shell is the console's
     {"shell/pin_cmd.c", 0, 0, 1, 1, 0},
@@ -262,7 +262,7 @@ TEST(every_rights_gate_is_accounted_for) {
 // file, SHELL_ROOT, SHELL_CONSOLE, shell_rights()
 static const flags_t expected_flags[] = {
     // The tables: the words of each command that only root, or only the console, gets.
-    {"shell/shell.c", 47, 6, 0},                   // SHELL_CONSOLE: the six of §8.2, named below
+    {"shell/shell.c", 47, 8, 0},                   // SHELL_CONSOLE: the six of §8.2, named below
     {"net/wifi_cmd.c", 12, 0, 0},
     {"pkg/pkgcmd.c", 2, 0, 0},           // `pkg key add`, `remove`
     {"shell/console_cmd.c", 2, 0, 0},              // console uart on and off
@@ -303,7 +303,7 @@ TEST(every_flagged_word_is_accounted_for) {
 }
 
 // The words marked SHELL_CONSOLE in the tables are exactly §8.2's list: setup, config reset,
-// passwd, rootsecret forget and burn, poweroff --halt. Everything else that was console-only
+// passwd, rootsecret forget and burn, bootkey add and revoke, poweroff --halt. Everything else that was console-only
 // is SHELL_ROOT.
 TEST(the_console_only_words_are_the_ones_the_design_lists) {
     char path[300];
@@ -314,6 +314,8 @@ TEST(the_console_only_words_are_the_ones_the_design_lists) {
         return;
     static const char *const want[] = {
         "{\"reset\", NULL, SHELL_CONSOLE}",
+        "{\"add\", NULL, SHELL_CONSOLE}",
+        "{\"revoke\", (const shell_word_t[]){W(\"0\"), W(\"1\"), W(\"2\"), W(\"3\"), END}, SHELL_CONSOLE}",
         "{\"forget\", NULL, SHELL_CONSOLE}",
         "{\"burn\", (const shell_word_t[]){W(\"plan\"), W(\"rehearse\"), END}, SHELL_CONSOLE}",
         "{\"--halt\", NULL, SHELL_CONSOLE}",
@@ -381,11 +383,12 @@ static const fn_gate_t fn_expected[] = {
     {"net/wifi_cmd.c", "cmd_dns", 1, 0, 0, 0},
     {"net/wifi_cmd.c", "cmd_ip", 1, 0, 0, 0},
     {"net/wifi_cmd.c", "wifi_command", 11, 0, 0, 0},
+    {"shell/shell.c", "bootkey_change", 0, 1, 0, 0},
     {"shell/shell.c", "cmd_config", 0, 1, 0, 0},
     {"shell/shell.c", "cmd_dmesg", 0, 0, 1, 0},
     {"shell/shell.c", "cmd_glitch", 1, 0, 0, 0},
     {"shell/shell.c", "cmd_health", 0, 0, 1, 0},
-    {"shell/shell.c", "cmd_help", 0, 0, 1, 2},
+    {"shell/shell.c", "cmd_help", 0, 0, 1, 3},
     {"shell/shell.c", "cmd_log", 1, 0, 0, 0},
     {"shell/shell.c", "cmd_log_rotate", 1, 0, 0, 0},
     {"shell/shell.c", "cmd_mem_test", 1, 0, 0, 0},

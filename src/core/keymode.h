@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// Key mode: a boot in which the console is the only way in, for the commands that will write the
-// board's boot keys (docs/security/keys-on-the-board.md §4, on its way; nothing writes OTP yet).
+// Key mode: a boot in which the console is the only way in, for the commands that write the
+// board's boot keys (docs/security/keys-on-the-board.md §4; core/keyops_board.h has them).
 //
 // A command at the console leaves a request and restarts. The next boot takes the request, once,
 // and if it knows it runs this instead of everything else: no Wi-Fi, SSH, card, cron, scripts or
 // core 1, and no shell, so none of the shell's commands exist here. It asks for the console's
-// password if one is set, shows what the operation does, asks for its confirmation and then for the
+// password if one is set, takes what the operation needs, shows what it does, asks for its confirmation and then for the
 // BOOTSEL button, runs it, and restarts.
 //
 // - The request isn't a permission: one planted by something else gets a prompt, and with
@@ -19,7 +19,8 @@
 //   restart it must be up again, however key mode ends: held then, it would start the USB
 //   bootloader. That is waited for KEYMODE_LET_GO_MS at most, or a button that always reads as
 //   held would keep the board here.
-// - What was typed before a question was asked is thrown away, never its answer.
+// - What was typed before the password, or before the confirmation, was asked for is thrown away, never
+//   its answer. The lines an operation takes may be pasted together.
 // - A terminal that comes back after being away starts again at the password: it may be someone
 //   else's. While the operation runs nothing is read.
 // - Ctrl-C ends it, nothing written.
@@ -37,19 +38,27 @@
 #define KEYMODE_HOLD_MS 1000u
 #define KEYMODE_LET_GO_MS 60000u
 #define KEYMODE_TRIES   5u
-#define KEYMODE_LINE    64u             // the longest answer (a console password's too)
+#define KEYMODE_LINE    160u            // the longest line
+#define KEYMODE_PASSWORD 64u            // the longest password (shell/login.h)
 
 // --- the request -----------------------------------------------------------------------------------
 
 typedef enum {
     KEYMODE_NONE = 0,
     KEYMODE_TRY = 1,                    // test builds: every step, and an operation that does nothing
+    KEYMODE_ADD = 2,
+    KEYMODE_REVOKE = 3,                 // arg: the slot
 } keymode_what_t;
 
+typedef struct {
+    keymode_what_t what;
+    unsigned arg;                       // 0 to 3; 0 where it means nothing
+} keymode_req_t;
+
 // One register's worth, with a check so that what a register held by chance isn't a request.
-uint32_t keymode_pack(keymode_what_t what);
-// KEYMODE_NONE for anything keymode_pack() didn't make.
-keymode_what_t keymode_unpack(uint32_t word);
+uint32_t keymode_pack(keymode_req_t req);
+// KEYMODE_NONE for anything that isn't a request keymode_pack() makes of the ones above.
+keymode_req_t keymode_unpack(uint32_t word);
 
 // How it ended, in the same register for the next start's log: key mode's own log is gone by then.
 // `end` is a keymode_end_t (KEYMODE_RUNNING: it was cut short), `wrong` the wrong passwords.
@@ -61,6 +70,14 @@ const char *keymode_result_text(uint32_t word, unsigned *wrong, bool *serious);
 
 typedef struct {
     const char *title;                  // "bootkey revoke 0"
+    // Lines it needs first, `inputs` of them: `take` says what is wrong with one, and it is asked for
+    // again, or NULL.
+    const char *intro;
+    const char *const *prompts;
+    unsigned inputs;
+    const char *(*take)(unsigned i, const char *line);
+    // Then, or first: why it can't be done, or NULL with text and answer filled in. May be NULL.
+    const char *(*prepare)(void);
     const char *text;                   // what it does, whole lines
     const char *question;               // "Type 'yes' to go on: "
     const char *answer;                 // what must be typed, exactly

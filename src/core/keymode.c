@@ -12,13 +12,20 @@
 
 #define REQUEST_MAGIC 0x4b4d0000u       // "KM"; below it the operation and its complement
 
-uint32_t keymode_pack(keymode_what_t what) {
-    uint32_t w = (uint32_t)what & 0xffu;
+uint32_t keymode_pack(keymode_req_t req) {
+    uint32_t w = ((uint32_t)req.what << 4 | (req.arg & 0xfu)) & 0xffu;
     return REQUEST_MAGIC | w << 8 | (~w & 0xffu);
 }
 
-keymode_what_t keymode_unpack(uint32_t word) {
-    return word == keymode_pack(KEYMODE_TRY) ? KEYMODE_TRY : KEYMODE_NONE;
+keymode_req_t keymode_unpack(uint32_t word) {
+    static const keymode_req_t known[] = {
+        { KEYMODE_TRY, 0 }, { KEYMODE_ADD, 0 }, { KEYMODE_REVOKE, 0 }, { KEYMODE_REVOKE, 1 },
+        { KEYMODE_REVOKE, 2 }, { KEYMODE_REVOKE, 3 },
+    };
+    for (unsigned i = 0; i < sizeof(known) / sizeof(known[0]); i++)
+        if (word == keymode_pack(known[i]))
+            return known[i];
+    return (keymode_req_t){ KEYMODE_NONE, 0 };
 }
 
 #define RESULT_MAGIC 0x4b520000u        // "KR"; below it the end and the wrong passwords
@@ -49,6 +56,7 @@ static enum {
     DELAY,                              // a wrong password earned a wait
     PASSWORD,
     CHECKING,
+    INPUT,                              // the lines the operation needs, one by one
     CONFIRM,
     BUTTON_UP, BUTTON_DOWN,             // seen up first, then held
     LEAVING,                            // over: waiting for the button to be up
@@ -57,6 +65,7 @@ static keymode_end_t end;
 static char line[KEYMODE_LINE + 1];
 static size_t len;
 static bool too_long;
+static unsigned input;                  // which of them
 static unsigned wrong;                  // passwords, in this boot
 static uint64_t not_before;             // no question before this
 static uint64_t active;                 // the last key, or the last question
@@ -87,22 +96,46 @@ static void stop(const char *why) {
 
 static void ask(void) {
     wipe_line();
-    for (unsigned i = 0; i < 4096 && io->read() >= 0; i++)
+    for (unsigned i = 0; state != INPUT && i < 4096 && io->read() >= 0; i++)
         ;                               // typed before the question: not its answer
     active = io->now_ms();
-    io->write(state == PASSWORD ? "Console password: " : op->question);
+    io->write(state == PASSWORD ? "Console password: " : state == INPUT ? op->prompts[input] : op->question);
 }
 
 static void ask_confirm(void) {
+    const char *why = op->prepare ? op->prepare() : NULL;
+    if (why) {
+        io->write("\nNot done: ");
+        io->write(why);
+        stop(".\n");
+        return;
+    }
     state = CONFIRM;
     io->write("\n");
     io->write(op->text);
     ask();
 }
 
+static void next_input(void) {
+    if (input == op->inputs) {
+        ask_confirm();
+        return;
+    }
+    state = INPUT;
+    ask();
+}
+
+static void first_input(void) {
+    if (op->inputs) {
+        io->write("\n");
+        io->write(op->intro);
+    }
+    next_input();
+}
+
 static void ask_password(void) {
     if (!io->has_password()) {
-        ask_confirm();
+        first_input();
         return;
     }
     uint64_t now = io->now_ms();
@@ -118,6 +151,7 @@ static void ask_password(void) {
 }
 
 static void begin(void) {
+    input = 0;
     io->write("\nKey mode: ");
     io->write(op->title);
     io->write("\nThe network, the card and every other command are off. Ctrl-C goes back to a normal start.\n");
@@ -152,12 +186,23 @@ static void got_line(void) {
             return;
         }
         io->count_attempt();            // before the check: a restart in the middle has counted
-        bool started = !too_long && io->check_begin(line);
+        bool started = !too_long && len <= KEYMODE_PASSWORD && io->check_begin(line);
         wipe_line();
         if (started)
             state = CHECKING;
         else
             wrong_password();
+        return;
+    }
+    if (state == INPUT) {
+        const char *why = too_long ? "that line is too long" : op->take(input, line);
+        if (why) {
+            io->write(why);
+            io->write("\n");
+        } else {
+            input++;
+        }
+        next_input();
         return;
     }
     bool right = !too_long && !strcmp(line, op->answer);
@@ -179,18 +224,18 @@ static void key(int c) {
         return;
     }
     active = io->now_ms();
-    if (state != PASSWORD && state != CONFIRM)
+    if (state != PASSWORD && state != INPUT && state != CONFIRM)
         return;                         // typed while nothing was asked: never an answer
     if (c == '\r' || c == '\n') {
         // The other half of a CR LF is an empty line: harmless, but for the confirmation's.
-        if (state == CONFIRM && !len && !too_long)
+        if (state != PASSWORD && !len && !too_long)
             return;
         io->write("\n");
         got_line();
     } else if (c == 0x7f || c == 0x08) {
         if (len) {
             line[--len] = '\0';
-            if (state == CONFIRM)
+            if (state != PASSWORD)
                 io->write("\b \b");
         }
     } else if (c >= 0x20) {
@@ -200,7 +245,7 @@ static void key(int c) {
         }
         line[len++] = (char)c;
         line[len] = '\0';
-        if (state == CONFIRM) {
+        if (state != PASSWORD) {
             char s[2] = { (char)c, '\0' };
             io->write(s);
         }
@@ -263,7 +308,7 @@ keymode_end_t keymode_step(void) {
         if (r == KEYMODE_CHECK_RIGHT) {
             io->clear_count();
             not_before = 0;
-            ask_confirm();
+            first_input();
         } else if (r != KEYMODE_CHECK_MORE) {
             wrong_password();
         }
