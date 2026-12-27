@@ -456,6 +456,11 @@ add_executable(test_failcount test_failcount.c ${SOS_ROOT}/src/core/failcount.c)
 target_include_directories(test_failcount PRIVATE ${SOS_ROOT}/src)
 add_test(NAME failcount COMMAND test_failcount)
 
+# src/core/keymode.c: the console-only boot that asks for the password, a confirmation and the button.
+add_executable(test_keymode test_keymode.c ${SOS_ROOT}/src/core/keymode.c)
+target_include_directories(test_keymode PRIVATE ${SOS_ROOT}/src)
+add_test(NAME keymode COMMAND test_keymode)
+
 # src/shell/keys.c: terminal key decoding (escape sequences to key codes).
 add_executable(test_keys test_keys.c ${SOS_ROOT}/src/shell/keys.c)
 target_include_directories(test_keys PRIVATE ${SOS_ROOT}/src)

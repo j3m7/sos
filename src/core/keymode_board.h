@@ -1,0 +1,25 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Julio Martinez
+//
+// Key mode (core/keymode.h) on the board: the request, kept in a register over the restart, and the
+// loop that runs instead of the main loop.
+
+#ifndef SOS_KEYMODE_BOARD_H
+#define SOS_KEYMODE_BOARD_H
+
+#include "core/keymode.h"
+#include "shell/shell.h"
+
+// Leave a request and restart into it. The caller has checked who asks, and logged it.
+void keymode_request(keymode_what_t what) __attribute__((noreturn));
+
+// At boot, first: take the request, so that it counts for this start only.
+void keymode_boot(void);
+
+// Is this boot for key mode? Never on an update's trial.
+bool keymode_wanted(void);
+
+// Run it on the console, then restart. Once the settings are loaded and before anything else is started.
+void keymode_run(const shell_io_t *console) __attribute__((noreturn));
+
+#endif

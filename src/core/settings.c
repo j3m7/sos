@@ -426,6 +426,10 @@ void settings_console_check_abort(void) {
     pw_checking = false;
 }
 
+bool settings_console_checking(void) {
+    return pw_checking;
+}
+
 // --- loading -------------------------------------------------------------------------------------
 
 static void defaults(void) {

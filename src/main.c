@@ -24,6 +24,7 @@
 #include "core/history.h"
 #include "core/resetwhy.h"
 #include "core/health.h"
+#include "core/keymode_board.h"
 #include "core/keyprov.h"
 #include "core/log.h"
 #include "core/failflash.h"
@@ -327,6 +328,7 @@ static bool console_typing(uint32_t own) {
 int main(void) {
     stackmon_paint();
     glitchdet_boot();                   // why we last reset, before anything else changes it
+    keymode_boot();                     // asked for before the restart? For this start only
     otplock_boot();                     // OTP read-only, before anything from outside is read
     console_board_init(console_input);  // USB; the UART once its setting can be read
     loop_typing_check(LOOP_TYPING_CONSOLE, console_typing);
@@ -394,6 +396,11 @@ int main(void) {
     rootsource_init();                  // OTP, the flash record, or nothing: starts the key provider
     failflash_init();                   // wrong console passwords so far, before the console starts
     settings_init();
+    if (keymode_wanted()) {             // instead of all that follows; ends in a restart
+        sensors_init();
+        glitchdet_start(config_glitch_mode(settings()->glitch_detector));
+        keymode_run(&console_io);
+    }
     fw_boot();                          // the filter's saved rules, before there is a network
     route_boot();                       // and the saved routes
     clocks_boot();                      // the system clock it says, before anything else is started

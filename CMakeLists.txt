@@ -378,6 +378,9 @@ set(SOS_SOURCES
     src/core/slot.c
     src/core/slot_board.c
     src/core/otplock.c
+    src/core/keymode.c
+    src/core/keymode_board.c
+    src/core/bootsel.c
     src/core/otpread.c
     src/core/consoleonly.c
     src/core/consoleonly_board.c

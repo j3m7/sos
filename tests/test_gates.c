@@ -177,8 +177,8 @@ static const count_t expected[] = {
     {"shell/record.c", 0, 0, 1, 1, 0},             // "on the console" in the record of a change; root's are never left out
     // shell.c: root gates (config, log, load, health, temp, mem test, crash...) and the
     // console's own (§8.2: setup, config reset, passwd, rootsecret forget and burn, poweroff
-    // --halt: 3 require_console, 5 is_console with the help text and Tab's lines for them).
-    {"shell/shell.c", 7, 3, 6, 5, 1},
+    // --halt, and crash keymode in test builds: 4 require_console, 5 is_console with the help text and Tab's lines for them).
+    {"shell/shell.c", 7, 4, 6, 5, 1},
     {"shell/shell_core.c", 0, 0, 1, 0, 3},         // the prompt's # or >; the lock, logout with jobs, bind
     {"shell/console_hold.c", 0, 0, 0, 0, 1},       // the lock's own shell is the console's
     {"shell/pin_cmd.c", 0, 0, 1, 1, 0},
@@ -394,7 +394,7 @@ static const fn_gate_t fn_expected[] = {
     {"shell/shell.c", "cmd_rootsecret_burn", 0, 1, 0, 0},
     {"shell/shell.c", "cmd_setup", 0, 1, 0, 0},
     {"shell/shell.c", "cmd_temp_cal", 1, 0, 0, 0},
-    {"shell/shell.c", "run_crash", 1, 0, 0, 0},
+    {"shell/shell.c", "run_crash", 1, 1, 0, 0},
     {"shell/shell.c", "run_load", 0, 0, 1, 0},
     {"shell/shell.c", "restart_allowed", 0, 0, 1, 0},     // reboot, poweroff: root (a root entry's runner is)
     {"shell/shell.c", "run_hostname", 1, 0, 0, 0},

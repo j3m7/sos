@@ -408,6 +408,11 @@ debug off) and the hashes of the keys its firmware must be signed with.
   would look like every flag set. It is reported as unreadable. The secure boot and debug
   flags are taken from the chip's `CRITICAL` register (what it latched at reset and acts on),
   with the `CRIT1` rows as a cross-check.
+- **`keymode.c` is a boot with nothing but the console:** it asks for the console's password, a confirmation and
+  the BOOTSEL button (`bootsel.c`), and restarts. It runs instead of the main loop when the boot before left a
+  request in POWMAN scratch 7 (`keymode_board.c`). The commands that will write boot keys are to use it
+  (`docs/security/`); so far there is only `crash keymode`, in test builds, which writes nothing. A release
+  image knows no request, so it never starts this.
 - **`otplock.c` locks every page against writing** at the start of each boot, before USB, flash records
   or the network are read, with the chip's soft locks (registers, not OTP). They last until the next restart,
   which resets OTP. `BOOTDIS`, set with them, makes the boot ROM start the firmware as usual after that

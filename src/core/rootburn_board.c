@@ -12,15 +12,13 @@
 #include "core/rootburn_board.h"
 
 #include "hardware/regs/otp_data.h"
-#include "hardware/structs/ioqspi.h"
-#include "hardware/structs/sio.h"
-#include "hardware/sync.h"
 #include "pico/bootrom.h"
 #include "pico/stdlib.h"
 
 #include <wolfssl/wolfcrypt/settings.h>
 #include <wolfssl/wolfcrypt/random.h>
 
+#include "core/bootsel.h"
 #include "core/health.h"
 #include "core/log.h"
 #include "core/otpread.h"
@@ -101,27 +99,7 @@ static bool get_random(void *ctx, uint8_t *out, size_t len) {
     return rc == 0;
 }
 
-// The BOOTSEL button shares a pin with the flash's chip select: float the pin and see whether
-// the button pulls it low. Flash can't be used meanwhile, so this runs from RAM with
-// interrupts off. The technique is the Pico SDK examples' (picoboard/button, BSD-3-Clause,
-// Raspberry Pi (Trading) Ltd).
-bool __no_inline_not_in_flash_func(rootburn_button)(void) {
-    const unsigned cs_pin = 1;
-    uint32_t flags = save_and_disable_interrupts();
-    hw_write_masked(&ioqspi_hw->io[cs_pin].ctrl,
-                    GPIO_OVERRIDE_LOW << IO_QSPI_GPIO_QSPI_SS_CTRL_OEOVER_LSB,
-                    IO_QSPI_GPIO_QSPI_SS_CTRL_OEOVER_BITS);
-    for (volatile int i = 0; i < 1000; ++i)
-        ;
-    bool pressed = !(sio_hw->gpio_hi_in & SIO_GPIO_HI_IN_QSPI_CSN_BITS);
-    hw_write_masked(&ioqspi_hw->io[cs_pin].ctrl,
-                    GPIO_OVERRIDE_NORMAL << IO_QSPI_GPIO_QSPI_SS_CTRL_OEOVER_LSB,
-                    IO_QSPI_GPIO_QSPI_SS_CTRL_OEOVER_BITS);
-    restore_interrupts(flags);
-    return pressed;
-}
-
-static bool present(void *ctx) { (void)ctx; return rootburn_button(); }
+static bool present(void *ctx) { (void)ctx; return bootsel_held(); }
 
 // A burn is some forty boot ROM writes in one call, and how long each takes on this chip
 // isn't known yet. The watchdog must not reset the board in the middle.

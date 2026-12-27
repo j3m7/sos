@@ -1,0 +1,254 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Julio Martinez
+//
+// See keymode.h.
+
+#include "core/keymode.h"
+
+#include <stdio.h>
+#include <string.h>
+
+#include "core/failcount.h"
+
+#define REQUEST_MAGIC 0x4b4d0000u       // "KM"; below it the operation and its complement
+
+uint32_t keymode_pack(keymode_what_t what) {
+    uint32_t w = (uint32_t)what & 0xffu;
+    return REQUEST_MAGIC | w << 8 | (~w & 0xffu);
+}
+
+keymode_what_t keymode_unpack(uint32_t word) {
+    return word == keymode_pack(KEYMODE_TRY) ? KEYMODE_TRY : KEYMODE_NONE;
+}
+
+static const keymode_op_t *op;
+static const keymode_io_t *io;
+
+static enum {
+    DELAY,                              // a wrong password earned a wait
+    PASSWORD,
+    CHECKING,
+    CONFIRM,
+    BUTTON_UP, BUTTON_DOWN,             // seen up first, then held
+    LEAVING,                            // over: waiting for the button to be up
+} state;
+static keymode_end_t end;
+static char line[KEYMODE_LINE + 1];
+static size_t len;
+static bool too_long;
+static unsigned wrong;                  // passwords, in this boot
+static uint64_t not_before;             // no question before this
+static uint64_t active;                 // the last key, or the last question
+static uint64_t held_since;
+static bool was_connected, said_let_go;
+
+static void wipe_line(void) {
+    volatile char *v = line;
+    for (size_t i = 0; i < sizeof(line); i++)
+        v[i] = 0;
+    len = 0;
+    too_long = false;
+}
+
+static void leave(keymode_end_t how, const char *why) {
+    wipe_line();
+    end = how;
+    state = LEAVING;
+    said_let_go = false;
+    io->write(why);
+}
+
+static void stop(const char *why) {
+    leave(KEYMODE_STOPPED, why);
+}
+
+static void ask(void) {
+    wipe_line();
+    active = io->now_ms();
+    io->write(state == PASSWORD ? "Console password: " : op->question);
+}
+
+static void ask_confirm(void) {
+    state = CONFIRM;
+    io->write("\n");
+    io->write(op->text);
+    ask();
+}
+
+static void ask_password(void) {
+    if (!io->has_password()) {
+        ask_confirm();
+        return;
+    }
+    uint64_t now = io->now_ms();
+    if (now < not_before) {
+        char s[48];
+        snprintf(s, sizeof(s), "next try in %u s\n", (unsigned)((not_before - now + 999) / 1000));
+        io->write(s);
+        state = DELAY;
+        return;
+    }
+    state = PASSWORD;
+    ask();
+}
+
+static void begin(void) {
+    io->write("\nKey mode: ");
+    io->write(op->title);
+    io->write("\nThe network, the card and every other command are off. Ctrl-C goes back to a normal start.\n");
+    ask_password();
+}
+
+void keymode_start(const keymode_op_t *the_op, const keymode_io_t *the_io) {
+    op = the_op;
+    io = the_io;
+    end = KEYMODE_RUNNING;
+    wrong = 0;
+    active = io->now_ms();
+    not_before = active + failcount_delay_ms(io->failures());
+    was_connected = io->connected();
+    begin();
+}
+
+static void wrong_password(void) {
+    wrong++;
+    not_before = io->now_ms() + failcount_delay_ms(io->failures());
+    io->write("wrong password\n");
+    if (wrong >= KEYMODE_TRIES)
+        stop("Too many wrong passwords.\n");
+    else
+        ask_password();
+}
+
+static void got_line(void) {
+    if (state == PASSWORD) {
+        if (!len && !too_long) {        // an empty answer isn't one, as at the login
+            ask();
+            return;
+        }
+        io->count_attempt();            // before the check: a restart in the middle has counted
+        bool started = !too_long && io->check_begin(line);
+        wipe_line();
+        if (started)
+            state = CHECKING;
+        else
+            wrong_password();
+        return;
+    }
+    bool right = !too_long && !strcmp(line, op->answer);
+    if (!right) {
+        stop("That isn't it.\n");
+        return;
+    }
+    wipe_line();
+    active = io->now_ms();
+    state = BUTTON_UP;
+    io->write("Now hold the board's BOOTSEL button for a second.\n");
+}
+
+static void key(int c) {
+    if (c == 0x03) {
+        if (state == CHECKING)
+            io->check_abort();          // counted, as at the login
+        stop("^C\n");
+        return;
+    }
+    active = io->now_ms();
+    if (state != PASSWORD && state != CONFIRM)
+        return;                         // typed while nothing was asked: never an answer
+    if (c == '\r' || c == '\n') {
+        // The other half of a CR LF is an empty line: harmless, but for the confirmation's.
+        if (state == CONFIRM && !len && !too_long)
+            return;
+        io->write("\n");
+        got_line();
+    } else if (c == 0x7f || c == 0x08) {
+        if (len) {
+            line[--len] = '\0';
+            if (state == CONFIRM)
+                io->write("\b \b");
+        }
+    } else if (c >= 0x20) {
+        if (len == KEYMODE_LINE) {
+            too_long = true;
+            return;
+        }
+        line[len++] = (char)c;
+        line[len] = '\0';
+        if (state == CONFIRM) {
+            char s[2] = { (char)c, '\0' };
+            io->write(s);
+        }
+    }
+}
+
+static void poll_button(void) {
+    bool held = io->button();
+    uint64_t now = io->now_ms();
+    if (state == BUTTON_UP) {
+        if (!held)
+            state = BUTTON_DOWN, held_since = 0;
+        return;
+    }
+    if (!held) {
+        held_since = 0;
+        return;
+    }
+    if (!held_since)
+        held_since = now ? now : 1;
+    if (now - held_since < KEYMODE_HOLD_MS)
+        return;
+    bool ok = op->run(io->write);
+    leave(ok ? KEYMODE_DID : KEYMODE_FAILED, "");
+}
+
+keymode_end_t keymode_step(void) {
+    if (state == LEAVING) {
+        if (!io->button())
+            return end;
+        if (!said_let_go) {
+            said_let_go = true;
+            io->write("Let go of the button: the board restarts then.\n");
+        }
+        return KEYMODE_RUNNING;
+    }
+    bool connected = io->connected();
+    if (connected && !was_connected) {
+        if (state == CHECKING) {
+            io->check_abort();
+            not_before = io->now_ms() + failcount_delay_ms(io->failures());
+        }
+        was_connected = true;
+        begin();
+        return KEYMODE_RUNNING;
+    }
+    was_connected = connected;
+    int c = io->read();
+    if (c >= 0) {
+        key(c);
+        return KEYMODE_RUNNING;
+    }
+    if (state == DELAY) {
+        if (io->now_ms() >= not_before)
+            ask_password();
+        return KEYMODE_RUNNING;
+    }
+    if (state == CHECKING) {
+        int r = io->check_step();
+        if (r == KEYMODE_CHECK_RIGHT) {
+            io->clear_count();
+            not_before = 0;
+            ask_confirm();
+        } else if (r != KEYMODE_CHECK_MORE) {
+            wrong_password();
+        }
+        return KEYMODE_RUNNING;
+    }
+    if (io->now_ms() - active >= KEYMODE_IDLE_MS) {
+        stop("\nNo answer.\n");
+        return KEYMODE_RUNNING;
+    }
+    if (state == BUTTON_UP || state == BUTTON_DOWN)
+        poll_button();
+    return KEYMODE_RUNNING;
+}

@@ -7,6 +7,7 @@
 
 #include <string.h>
 
+#include "core/failcount.h"
 #include "core/loopwake.h"
 
 static const login_hooks_t *hooks;
@@ -30,15 +31,6 @@ static void wipe(void *p, size_t len) {
     volatile char *v = p;
     while (len--)
         *v++ = 0;
-}
-
-// After the nth wrong answer in a row: 1 s, 2 s, 4 s ... up to 30 s. With the hooks for it the
-// count is kept across reboots, so a reset doesn't shorten the wait. Whoever can rewrite the
-// flash can still reset a count kept there; every check costs its slow derivation regardless.
-static uint32_t delay_ms(unsigned n) {
-    if (n == 0)
-        return 0;
-    return n > 5 ? 30000 : 1000u << (n - 1);
 }
 
 static void on_password(shell_t *sh, char *answer, void *arg);
@@ -80,7 +72,7 @@ static void start_wait(shell_t *sh) {
 // A wrong answer, in the job. False when the job ends (a command's check goes back to the
 // prompt), true when it goes on to wait before asking again.
 static bool wrong(shell_t *sh) {
-    not_before = hooks->now_ms() + delay_ms(failures);
+    not_before = hooks->now_ms() + failcount_delay_ms(failures);
     if (hooks->failed)
         hooks->failed(failures);
     shell_printf(sh, "wrong password\n");
@@ -101,7 +93,7 @@ static void on_key(shell_t *sh, int key, void *arg) {
         return;
     hooks->check_abort();
     checking = false;
-    not_before = hooks->now_ms() + delay_ms(failures);
+    not_before = hooks->now_ms() + failcount_delay_ms(failures);
     shell_printf(sh, "^C\n");
     if (then_fn) {                      // a command's check: back to the prompt
         then_fn = NULL;
@@ -116,7 +108,7 @@ static bool login_job(shell_t *sh, void *arg, bool cancel) {
     if (cancel) {                       // the session ended, or the console locked itself
         if (checking) {
             hooks->check_abort();       // counted, and its delay earned, as for Ctrl-C
-            not_before = hooks->now_ms() + delay_ms(failures);
+            not_before = hooks->now_ms() + failcount_delay_ms(failures);
         }
         checking = waiting = done = have_pending = false;
         wipe(pending, sizeof(pending));
@@ -225,7 +217,7 @@ void login_start(shell_t *console, const login_hooks_t *h) {
     // What was counted before this boot still counts, and so does the wait it earned: the first
     // prompt waits for it.
     failures = hooks->kept_failures ? hooks->kept_failures() : 0;
-    not_before = hooks->now_ms() + delay_ms(failures);
+    not_before = hooks->now_ms() + failcount_delay_ms(failures);
     have_pending = checking = waiting = done = false;
     last_activity = hooks->now_ms();
     was_connected = false;

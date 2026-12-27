@@ -48,6 +48,9 @@
 #include "core/heap.h"
 #include "core/heaptag.h"
 #include "core/history.h"
+#ifdef SOS_TEST_COMMANDS
+#include "core/keymode_board.h"
+#endif
 #include "core/bgcheck_board.h"
 #include "core/countcheck.h"
 #include "core/countcheck_board.h"
@@ -1592,6 +1595,7 @@ static void on_rootsecret_forget(shell_t *sh, char *answer, void *arg) {
 // and only after: the board's serial typed in, a word typed in, and the BOOTSEL button held.
 // `rootsecret burn plan` says what it would do and writes nothing.
 
+#include "core/bootsel.h"
 #include "core/rootburn_board.h"
 
 #define BURN_WAIT_MS 30000u             // how long it waits for the button
@@ -1636,7 +1640,7 @@ static bool burn_job(shell_t *sh, void *arg, bool cancel) {
         shell_printf(sh, "\ncancelled: nothing was written\n");
         return false;
     }
-    if (!rootburn_button()) {
+    if (!bootsel_held()) {
         burn_held_since_ms = 0;
         if (now >= burn_deadline_ms) {
             shell_printf(sh, "\nthe button wasn't held in time: nothing was written\n");
@@ -1727,7 +1731,7 @@ static void cmd_rootsecret_burn(shell_t *sh, const char *what) {
     }
     if (plan) {
         shell_printf(sh, "BOOTSEL button: %s. Nothing was written.%s\n",
-                     rootburn_button() ? "held" : "not held",
+                     bootsel_held() ? "held" : "not held",
                      burn_stopped ? " (This image refuses further runs until a restart: an "
                                     "earlier run failed.)" : "");
         return;
@@ -2613,6 +2617,13 @@ static void run_crash(shell_t *sh, char *args) {
         crash_canary(sh);
         return;
     }
+    if (args && !strcmp(args, "keymode")) {     // a start in key mode that writes nothing
+        if (!shell_require_console(sh) || shell_refused_on_trial(sh, "crash keymode"))
+            return;
+        shell_log_change(sh, "crash: key mode asked (testing)");
+        shell_printf(sh, "restarting into key mode: open the terminal again\n");
+        keymode_request(KEYMODE_TRY);
+    }
     if (args && crash_memguard(sh, args))
         return;
 #endif
@@ -3247,7 +3258,7 @@ static const shell_word_t crash_words[] = {W("fault"), W("stack"), W("panic"), W
                                            W("brownout"), W("canary"), W("run-heap"), W("run-stack"),
                                            W("run-static"), W("run-psram"), W("write-vectors"),
                                            W("write-code"), W("write-image"), W("unguard"),
-                                           W("handlers"), W("dma"),
+                                           W("handlers"), W("dma"), W("keymode"),
 #endif
                                            END};
 static const shell_word_t uptime_words[] = {W("history"), END};
