@@ -900,6 +900,7 @@ field the board doesn't know (no reading yet, Wi-Fi not connected) is `nil`.
 | `state` | `"connected"`, `"connecting"`, `"scanning"`, `"waiting to retry"`, `"stopped"` or `"not configured"` |
 | `up` | `true` when connected |
 | `ssid`, `bssid` | the network and its access point (when connected) |
+| `mac` | the board's own MAC address, also when it isn't connected; `nil` if the chip didn't say |
 | `rssi`, `noise` | signal and the chip's noise floor, in dBm |
 | `channel`, `rate_mbps`, `txpower_dbm` | the channel, the current transmit rate and the power limit |
 | `ip`, `gateway` | the addresses (when connected) |

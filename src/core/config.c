@@ -526,6 +526,41 @@ bool config_parse_wifi_retries(const char *s, uint8_t *out) {
     return true;
 }
 
+const char *config_check_mac(const uint8_t mac[CONFIG_MAC_LEN]) {
+    static const uint8_t none[CONFIG_MAC_LEN];
+    if (!memcmp(mac, none, sizeof(none)))
+        return "an address of all zeros is no device's";
+    if (mac[0] & 1)
+        return "that is a multicast or broadcast address: the first pair must be even";
+    return NULL;
+}
+
+static int hex_digit(char c) {
+    return c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10
+         : c >= 'A' && c <= 'F' ? c - 'A' + 10 : -1;
+}
+
+bool config_parse_mac(const char *s, uint8_t out[CONFIG_MAC_LEN]) {
+    uint8_t mac[CONFIG_MAC_LEN];
+    char between = 0;
+    for (unsigned i = 0; i < CONFIG_MAC_LEN; i++) {
+        if (i) {
+            if ((*s != ':' && *s != '-') || (between && *s != between))
+                return false;
+            between = *s++;
+        }
+        int high = hex_digit(*s), low = high < 0 ? -1 : hex_digit(s[1]);
+        if (low < 0)
+            return false;
+        mac[i] = (uint8_t)(high << 4 | low);
+        s += 2;
+    }
+    if (*s)
+        return false;
+    memcpy(out, mac, sizeof(mac));
+    return true;
+}
+
 bool config_parse_ipv4(const char *s, uint8_t out[4]) {
     for (int i = 0; i < 4; i++) {
         if (*s < '0' || *s > '9')

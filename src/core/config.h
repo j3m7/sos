@@ -91,6 +91,7 @@
 // own figure is 5. With it, on a busy channel, the chip gave up 2 to 4 % of the frames it sent,
 // and each one costs a TCP connection 200 to 300 ms before it is sent again; with 15 it gave up
 // 0.2 % (src/net/README.md, "Tries of a frame"). The chip takes no more than 32.
+#define CONFIG_MAC_LEN              6
 #define CONFIG_WIFI_RETRIES_MIN     1
 #define CONFIG_WIFI_RETRIES_MAX     32
 #define CONFIG_WIFI_RETRIES_DEFAULT 15
@@ -167,6 +168,8 @@ typedef struct {
     // Tries of a frame by the Wi-Fi chip: CONFIG_WIFI_RETRIES_MIN to _MAX; 0 = not set, which is
     // CONFIG_WIFI_RETRIES_DEFAULT (config_wifi_retries()).
     uint8_t wifi_retries;
+    // The Wi-Fi MAC address to use in place of the chip's own; all 0 = not set, the chip's own.
+    uint8_t wifi_mac[CONFIG_MAC_LEN];
     // RTC calibration: the PCF8523 offset register's value, -64..63 steps of 4.34 ppm; positive
     // slows the RTC. 0 = none.
     int8_t rtc_offset;
@@ -261,6 +264,11 @@ unsigned config_wifi_retries(const sos_config_t *cfg);
 // `wifi retries`' word, and a provisioning file's: a number in range, or "default". *out is what
 // wifi_retries then holds (0 for the default). False for anything else, with *out untouched.
 bool config_parse_wifi_retries(const char *s, uint8_t *out);
+// An address one device may have: not all 0, and not a multicast address (broadcast is one).
+const char *config_check_mac(const uint8_t mac[CONFIG_MAC_LEN]);
+// Six pairs of hex digits with ':' between them all, or '-' (02:00:5e:10:20:30), and nothing else.
+// Whether it may be used is config_check_mac()'s. False if it isn't one, with *out untouched.
+bool config_parse_mac(const char *s, uint8_t out[CONFIG_MAC_LEN]);
 // A DNS name or IPv4 address: letters, digits, '-' and '.', no empty labels.
 const char *config_check_ntp_server(const char *server);
 

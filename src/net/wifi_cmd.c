@@ -92,6 +92,11 @@ static void cmd_net(shell_t *sh) {
     shell_printf(sh, "       %lu hits, %lu misses, %lu refused\n", (unsigned long)dns.hits,
                  (unsigned long)dns.misses, (unsigned long)dns.refused);
     shell_printf(sh, "host:  %s\n", host ? host : "");
+    uint8_t mac[CONFIG_MAC_LEN], own[CONFIG_MAC_LEN];
+    char text[WIFI_MAC_TEXT];
+    if (wifi_mac(mac, own))
+        shell_printf(sh, "mac:   %s%s\n", wifi_mac_text(mac, text),
+                     memcmp(mac, own, sizeof(mac)) ? " (set with 'wifi mac')" : "");
     unsigned arp_in, arp_out;
     wifi_arp_counts(&arp_in, &arp_out);
     shell_printf(sh, "arp:   %u received, %u sent; keepalive %s\n", arp_in, arp_out,
@@ -552,6 +557,48 @@ static bool scan_step(shell_t *sh, void *arg, bool cancel) {
     return false;
 }
 
+static const uint8_t no_mac[CONFIG_MAC_LEN];
+
+// `wifi mac`: the address in use, the chip's own, and a change that waits for a restart.
+static void mac_show(shell_t *sh) {
+    uint8_t used[CONFIG_MAC_LEN], own[CONFIG_MAC_LEN];
+    char text[WIFI_MAC_TEXT];
+    const uint8_t *set = settings()->wifi_mac;
+    bool is_set = memcmp(set, no_mac, sizeof(no_mac)) != 0;
+    if (!wifi_mac(used, own)) {
+        shell_printf(sh, "in use:       not known: the Wi-Fi chip didn't say (see dmesg)\n");
+        if (is_set)
+            shell_printf(sh, "set:          %s\n", wifi_mac_text(set, text));
+        return;
+    }
+    shell_printf(sh, "in use:       %s\n", wifi_mac_text(used, text));
+    shell_printf(sh, "chip's own:   %s\n", wifi_mac_text(own, text));
+    const uint8_t *next = is_set ? set : own;
+    if (memcmp(next, used, sizeof(used)))
+        shell_printf(sh, "next restart: %s\n", wifi_mac_text(next, text));
+}
+
+// `wifi mac <address>|default`: saved, and used from the next restart on.
+static void mac_set(shell_t *sh, const char *word) {
+    uint8_t mac[CONFIG_MAC_LEN] = {0};
+    char text[WIFI_MAC_TEXT];
+    if (strcmp(word, "default")) {
+        const char *err = config_parse_mac(word, mac) ? config_check_mac(mac)
+                          : "give the address as 02:00:5e:10:20:30, or 'default' for the chip's own";
+        if (err) {
+            shell_eprintf(sh, "not changed: %s\n", err);
+            shell_job_failed(sh);
+            return;
+        }
+    }
+    if (shell_change_failed(sh, settings_set_array(wifi_mac, mac)))
+        return;
+    bool is_set = memcmp(mac, no_mac, sizeof(mac)) != 0;
+    shell_log_change(sh, "config: wifi mac %s", is_set ? wifi_mac_text(mac, text) : "default");
+    shell_eprintf(sh, "takes effect at the next boot ('reboot'); the network may then give the board "
+                  "another IP address\n");
+}
+
 void wifi_command(shell_t *sh, char *args) {
     if (!args || !*args) {
         wifi_show(sh);
@@ -664,6 +711,11 @@ void wifi_command(shell_t *sh, char *args) {
         wifi_apply_power();
         shell_log_change(sh,
                          "config: wifi power saving %s", settings()->wifi_powersave ? "on" : "off");
+    } else if (!strcmp(args, "mac")) {
+        mac_show(sh);
+    } else if (!strncmp(args, "mac ", 4)) {
+        if (shell_require_root(sh))
+            mac_set(sh, args + 4);
     } else if (!strcmp(args, "retries")) {
         shell_printf(sh, "tries of a frame: %u%s\n", config_wifi_retries(settings()),
                      settings()->wifi_retries ? "" : " (default)");
@@ -687,7 +739,9 @@ void wifi_command(shell_t *sh, char *args) {
             shell_job_failed(sh);
         }
     } else {
-        shell_eprintf(sh, "usage: wifi [set|add|remove <n>|prefer <n>|connect|scan|stats [chip]|power [on|off]|\n            retries [<n>|default]|country <XX>|worldwide|keepalive on|off|\n            iovar <name> [<value>]]\n");
+        shell_eprintf(sh, "usage: wifi [set|add|remove <n>|prefer <n>|connect|scan|stats [chip]|power [on|off]|\n");
+        shell_eprintf(sh, "            retries [<n>|default]|mac [<address>|default]|country <XX>|worldwide|\n");
+        shell_eprintf(sh, "            keepalive on|off|iovar <name> [<value>]]\n");
         shell_job_failed(sh);
     }
 }
@@ -722,6 +776,7 @@ const shell_word_t wifi_words[] = {
     {"connect", NULL, SHELL_ROOT},
     {"power", on_off_admin, 0},             // shows the setting anywhere; on|off: console
     {"retries", (const shell_word_t[]){{"default", NULL, SHELL_ROOT}, END}, 0},     // as power
+    {"mac", (const shell_word_t[]){{"default", NULL, SHELL_ROOT}, END}, 0},         // as power
     {"country", (const shell_word_t[]){W("worldwide"), END}, SHELL_ROOT},
     {"keepalive", on_off, SHELL_ROOT},
     {"iovar", NULL, SHELL_ROOT},

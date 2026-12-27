@@ -51,6 +51,7 @@ Public key: ssh-ed25519 AAAAC3Nza... julio@laptop    (for root; paste ~/.ssh/id_
 | `wifi add` / `wifi remove <n>` / `wifi prefer <n>` | save another network (up to 5) / forget one / move one to the front; the board joins the first saved network in reach |
 | `wifi power on` / `wifi power off` | Wi-Fi power saving (default off; see below) |
 | `wifi retries <n>` / `wifi retries default` | how many times the Wi-Fi chip sends a frame before it gives it up (1 to 32; default 15; see below) |
+| `wifi mac` / `wifi mac <address>` / `wifi mac default` | the MAC address in use and the chip's own / use another (after reboot) / the chip's own again |
 | `wifi country US` / `wifi country worldwide` | radio rules to follow (two-letter country; default worldwide; after reboot) |
 | `wifi stats` / `wifi stats chip` | signal, noise and packet counters, for chasing packet loss / plus the chip's raw counters |
 | `ping <host> [<count>]` | is a host reachable? ICMP echo requests, one a second (default 4), with round-trip times and loss |

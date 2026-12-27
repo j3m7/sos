@@ -58,6 +58,13 @@ void wifi_apply_power(void);
 // chip's driver never started: there is nothing to tell then.
 bool wifi_apply_retries(void);
 
+// The station's MAC address, as the chip gave it when Wi-Fi started: the one in use, and the chip's
+// own, which differ while root has set one (`wifi mac`). A change is used from the next start on.
+// False if the chip's driver didn't start or the chip didn't say.
+bool wifi_mac(uint8_t in_use[CONFIG_MAC_LEN], uint8_t own[CONFIG_MAC_LEN]);
+#define WIFI_MAC_TEXT 18
+const char *wifi_mac_text(const uint8_t mac[CONFIG_MAC_LEN], char out[WIFI_MAC_TEXT]);
+
 // The keepalive announcement (on at boot). Off is only for testing: the device can then become
 // unreachable after a while without traffic.
 void wifi_set_keepalive(bool on);

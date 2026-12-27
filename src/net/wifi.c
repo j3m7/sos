@@ -83,6 +83,8 @@
 #define SWITCH_TRIES        2       // moves to a stronger access point per connection
 _Static_assert(CONFIG_WIFI_NETS <= WIFI_PICK_MAX_NETS, "one bit per network in failed");
 
+#define MAC_VAR "cur_etheraddr"          // the chip's variable; with its NUL, then the address
+
 typedef enum { W_OFF, W_SCANNING, W_CONNECTING, W_VERIFY, W_UP, W_WAIT } wifi_st_t;
 
 static unsigned failed_rounds;          // rounds of attempts that all failed since the last link
@@ -96,6 +98,67 @@ static unsigned round_delay_ms(void) {
 // -CYW43_EPERM until it's enabled again (#535, audit F161).
 static bool sta_up(void) {
     return (cyw43_state.itf_state & (1u << CYW43_ITF_STA)) != 0;
+}
+
+// The addresses wifi_mac() gives: read from the chip, own_mac before anything was written to it.
+static uint8_t own_mac[CONFIG_MAC_LEN], used_mac[CONFIG_MAC_LEN];
+static bool mac_known;
+
+static int read_mac(uint8_t mac[CONFIG_MAC_LEN]) {
+    uint8_t buf[sizeof(MAC_VAR) + CONFIG_MAC_LEN] = MAC_VAR;
+    int err = cyw43_ioctl(&cyw43_state, CYW43_IOCTL_GET_VAR, sizeof(buf), buf, CYW43_ITF_STA);
+    if (!err)
+        memcpy(mac, buf, CONFIG_MAC_LEN);       // the answer is where the name was
+    return err;
+}
+
+// Station mode, with the saved MAC address if there is one. The address goes to the chip first:
+// starting the station copies cyw43_state.mac into lwIP's interface, and the chip takes another
+// address while its radio is down. The first request starts the chip, which is when the driver
+// reads its own address.
+static void sta_mode(void) {
+    static const uint8_t none[CONFIG_MAC_LEN];
+    uint8_t now[CONFIG_MAC_LEN];
+    int err = read_mac(now);
+    if (!err && !mac_known) {
+        memcpy(own_mac, now, sizeof(own_mac));
+        mac_known = true;
+    }
+    if (!err) {
+        const uint8_t *want = settings()->wifi_mac;
+        if (!memcmp(want, none, sizeof(none)))
+            want = own_mac;
+        if (memcmp(want, now, sizeof(now))) {
+            uint8_t buf[sizeof(MAC_VAR) + CONFIG_MAC_LEN] = MAC_VAR;
+            memcpy(buf + sizeof(MAC_VAR), want, CONFIG_MAC_LEN);
+            err = cyw43_ioctl(&cyw43_state, CYW43_IOCTL_SET_VAR, sizeof(buf), buf, CYW43_ITF_STA);
+            int again = read_mac(now);          // what it has now, taken or not
+            if (err || again || memcmp(want, now, sizeof(now)))
+                log_msg(SOS_LOG_DAEMON | SOS_LOG_WARNING, "wifi: the chip didn't take the MAC address "
+                        "set with 'wifi mac' (%d)", err ? err : again);
+        }
+        memcpy(used_mac, now, sizeof(used_mac));
+        cyw43_arch_lwip_begin();
+        memcpy(cyw43_state.mac, now, sizeof(cyw43_state.mac));
+        cyw43_arch_lwip_end();
+    } else {
+        log_msg(SOS_LOG_DAEMON | SOS_LOG_WARNING, "wifi: the chip didn't give its MAC address (%d)", err);
+    }
+    cyw43_arch_enable_sta_mode();
+}
+
+bool wifi_mac(uint8_t in_use[CONFIG_MAC_LEN], uint8_t own[CONFIG_MAC_LEN]) {
+    if (!mac_known)
+        return false;
+    memcpy(in_use, used_mac, CONFIG_MAC_LEN);
+    memcpy(own, own_mac, CONFIG_MAC_LEN);
+    return true;
+}
+
+const char *wifi_mac_text(const uint8_t mac[CONFIG_MAC_LEN], char out[WIFI_MAC_TEXT]) {
+    snprintf(out, WIFI_MAC_TEXT, "%02x:%02x:%02x:%02x:%02x:%02x", mac[0], mac[1], mac[2], mac[3],
+             mac[4], mac[5]);
+    return out;
 }
 
 bool wifi_chip_up(void) {
@@ -633,7 +696,7 @@ static void begin_attempt(void) {
     attempt++;
     if (!sta_up()) {
         log_msg(SOS_LOG_DAEMON | SOS_LOG_WARNING, "wifi: the radio didn't start; starting it again");
-        cyw43_arch_enable_sta_mode();
+        sta_mode();
         if (!sta_up()) {
             failed_rounds++;
             state = W_WAIT;
@@ -867,7 +930,7 @@ void wifi_start(void) {
     // start would leave it; begin_attempt() must notice and start it (#535).
     log_msg(SOS_LOG_DAEMON | SOS_LOG_WARNING, "wifi: TEST: station mode not enabled at start");
 #else
-    cyw43_arch_enable_sta_mode();   // sets the SDK's default power mode
+    sta_mode();                     // sets the SDK's default power mode
 #endif
     started = true;
     down_since_s = uptime_s();
