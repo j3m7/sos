@@ -74,6 +74,11 @@ typedef struct {
 // 127.0.0.0/8 has no route.
 route_found_t route_find(const route_table_t *t, uint32_t to);
 
+// Which interface has the rest of the internet, up or down: by a static default route, or the two of
+// /1 that some write in its place. FW_WIFI if there is none, as its lease has one; FW_INTERFACES:
+// it goes nowhere.
+unsigned route_default(const route_table_t *t);
+
 // The next hop for something that leaves through this interface whatever the table says, as an
 // answer does; 0: the address itself, or there is no gateway.
 uint32_t route_gateway(const route_table_t *t, unsigned interface, uint32_t to);

@@ -16,6 +16,7 @@
 #include "core/loopwake.h"
 #include "core/settings.h"
 #include "net/fw_in.h"
+#include "net/dns_servers.h"
 #include "net/net_trial.h"
 #include "net/route_cmd.h"
 #include "net/route_out.h"
@@ -128,6 +129,8 @@ static shell_t far = {.io = &ssh_io, .uid = 0, .user = "root"};         // from 
 static shell_t tunnel = {.io = &ssh_io, .uid = 0, .user = "root"};
 static shell_t script = {.io = &ssh_io, .uid = 0, .user = "root"};
 static shell_t alice = {.io = &ssh_io, .uid = 1000, .user = "alice"};
+static int dns_used;
+void dns_servers_use(void) { dns_used++; }
 static uint64_t later_since, tunnel_since = 50 * S;
 bool sshd_client(const shell_t *sh, uint32_t *from, uint32_t *to, uint64_t *since_us) {
     if (sh == &script || sh == &console)
@@ -317,29 +320,17 @@ TEST(cut_off) {
     CHECK_EQ(used.routes, 1);
 }
 
-// Without the time servers a restarted board makes no tunnel, and no trial would show it.
+// The time servers and the tunnel's peer don't follow the routes, so a session through the tunnel
+// may change the default one too.
 TEST(default_from_the_tunnel) {
-    static const char *const lines[] = {"route add default unreachable", "route add default 10.0.0.2",
-                                        "route add 128.0.0.0/1 unreachable", "route add default wifi"};
     reset();
     tunnel_on();
-    for (unsigned i = 0; i < 4; i++)
-        FAILS(&tunnel, lines[i], "not from a session through the tunnel");
-    SAYS(&root, "route add default 10.0.0.254", "added");
-    FAILS(&tunnel, "route del default", "not from a session through the tunnel");
-    FAILS(&tunnel, "route reset", "not from a session through the tunnel");
-    FAILS(&tunnel, "route add default unreachable", "not from a session through the tunnel");
-    SAYS(&tunnel, "route add default 10.0.0.254", "replaced");          // no change
-    SAYS(&tunnel, "route add 6.0.0.0/8 unreachable", "added");
-    SAYS(&tunnel, "route del 6.0.0.0/8", "deleted");
-    // Nor kept, when somebody else has it on trial. Another route can be.
-    SAYS(&far, "route add default 10.0.0.2", "In use for 60 s");
-    tunnel_since = now + 1;
-    now += S;
-    FAILS(&tunnel, "route keep", "not from a session through the tunnel");
-    CHECK_EQ(net_trial(), NET_TRIAL_ROUTE);
-    now += 60 * S;
-    SAYS(&far, "route add 9.0.0.0/8 10.0.0.2", "In use for 60 s");
+    int before = dns_used;
+    SAYS(&tunnel, "route add default unreachable", "added");
+    CHECK(dns_used > before);                               // lwIP's DNS servers follow
+    SAYS(&tunnel, "route del default", "deleted");
+    // Another gateway to its peer is still tried first.
+    SAYS(&tunnel, "route add default 10.0.0.2", "In use for 60 s");
     tunnel_since = now + 1;
     now += S;
     SAYS(&tunnel, "route keep", "kept");

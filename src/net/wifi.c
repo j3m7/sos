@@ -21,6 +21,7 @@
 #include "core/settings.h"
 #include "net/wifi_names.h"
 #include "net/dhcp_again.h"
+#include "net/dns_servers.h"
 #include "net/wifi_addrask.h"
 #include "net/wifi_keywait.h"
 #include "net/wifi_pick.h"
@@ -222,32 +223,20 @@ bool wifi_static_ip_active(void) {
     return static_active;
 }
 
-// The resolvers lwIP asks: the static ones when set; with a static address in use and none set,
-// the gateway (a static address has no lease to name any). Otherwise the lease's, left as DHCP
-// put them. DHCP writes its servers at every bind, renewals included, so this runs again while
-// the link is up and changes them only when they differ. Under the lwIP lock.
+// Wi-Fi's DNS servers: the static ones when set; with a static address in use and none set, the
+// gateway (a static address has no lease to name any). Otherwise the lease's. Again while the link
+// is up, as `net dns` may change them. Under the lwIP lock.
 static void apply_dns(void) {
     const sos_config_t *c = settings();
-    const uint8_t *want[CONFIG_DNS_SERVERS] = {NULL, NULL};
+    ip4_addr_t want[DNS_MAX_SERVERS] = {{0}};
+    _Static_assert(CONFIG_DNS_SERVERS <= DNS_MAX_SERVERS, "lwIP keeps fewer resolvers");
     if (wifi_static_dns()) {
         for (int i = 0; i < CONFIG_DNS_SERVERS; i++)
-            if (bytes_set(c->dns_servers[i]))
-                want[i] = c->dns_servers[i];
+            ip4_from(&want[i], c->dns_servers[i]);
     } else if (static_active) {
-        want[0] = c->ip_gateway;
-    } else {
-        return;
+        ip4_from(&want[0], c->ip_gateway);
     }
-    _Static_assert(CONFIG_DNS_SERVERS <= DNS_MAX_SERVERS, "lwIP keeps fewer resolvers");
-    for (u8_t i = 0; i < CONFIG_DNS_SERVERS; i++) {
-        ip_addr_t a;
-        if (want[i])
-            ip4_from(ip_2_ip4(&a), want[i]);
-        else
-            ip_addr_set_zero(&a);
-        if (!ip_addr_cmp(dns_getserver(i), &a))
-            dns_setserver(i, &a);
-    }
+    dns_servers_fixed(wifi_static_dns() || static_active ? want : NULL);
 }
 
 // At every join, before the link comes up: the address the settings ask for. The driver starts
@@ -1143,10 +1132,9 @@ void wifi_poll(void) {
         link = cyw43_tcpip_link_status(&cyw43_state, CYW43_ITF_STA);
         if (link == CYW43_LINK_UP)
             psk_advance();
-        if (link == CYW43_LINK_UP && (wifi_static_dns() || static_active) &&
-            time_reached(next_dns_check)) {
+        if (link == CYW43_LINK_UP && time_reached(next_dns_check)) {
             cyw43_arch_lwip_begin();
-            apply_dns();                // again: a DHCP renewal writes the lease's servers
+            apply_dns();
             cyw43_arch_lwip_end();
             next_dns_check = make_timeout_time_ms(1000);
         }

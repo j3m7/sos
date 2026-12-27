@@ -61,10 +61,8 @@ NOT LOCKING YOURSELF OUT
     A change on trial isn't saved until it is kept: a restart ends it too. On
     the USB console a change is never on trial.
 
-    From a session through the tunnel the default route can't be changed or
-    kept, nor can a route of /1: after a restart the board needs the time
-    servers before it can make a tunnel.
-    A route that cuts off the time or name servers does the same harm.
+    The time servers and the tunnel's peer are looked up and asked over Wi-Fi
+    whatever the routes say, so no route keeps the tunnel from starting again.
 
 NOTES
     Connections there are keep their address and interface. A new gateway counts

@@ -298,16 +298,15 @@ void timectl_command(shell_t *sh, char *args) {
         // against. So only root's, like the configuration.
         if (!shell_require_root(sh))
             return;
-        if (!board_radio_ok()) {
-            shell_eprintf(sh, "sntp: no network: the Wi-Fi chip didn't start at boot\n");
+        const char *why = timesync_request_sntp();
+        if (why) {
+            shell_eprintf(sh, "sntp: %s\n", why);
             shell_job_failed(sh);
             return;
         }
         shell_log_change(sh, "config: unauthenticated clock sync (sntp) asked");
-        shell_eprintf(sh, timesync_request_sntp()
-                      ? "sntp: unauthenticated sync from " SOS_NTP_SERVER
-                        " started; 'timectl' shows the result\n"
-                      : "a sync is already running\n");
+        shell_eprintf(sh, "sntp: unauthenticated sync from " SOS_NTP_SERVER
+                      " started; 'timectl' shows the result\n");
     } else if (!strncmp(args, "auto", 4) && (args[4] == ' ' || !args[4]))
         cmd_time_auto(sh, args + 4);
     else if (!strncmp(args, "server", 6) && (args[6] == ' ' || !args[6]))

@@ -13,6 +13,7 @@
 #include "core/log.h"
 #include "lwip/ip4_addr.h"
 #include "net/dns_stats.h"
+#include "net/dns_wifi.h"
 #include "net/resolve.h"
 #include "pico/time.h"
 #include "test.h"
@@ -77,6 +78,14 @@ static void answer_oldest(const ip_addr_t *addr) {
     found(name, addr, arg);
 }
 
+static err_t wifi_says;
+err_t dns_wifi_ask(const char *name, dns_found_callback found, void *arg) {
+    (void)name;
+    (void)found;
+    (void)arg;
+    return wifi_says;
+}
+
 static unsigned got_calls;
 static int got_arg;
 static bool got_addr;
@@ -128,6 +137,27 @@ TEST(a_full_table_is_refused_with_why) {
     CHECK_EQ(c.refused, 1);
     answer_all();
     CHECK_EQ(got_calls, 4);
+}
+
+TEST(over_wifi) {
+    static const struct { err_t err; const char *why; } refusals[] = {
+        {ERR_RTE, "DNS lookup refused: Wi-Fi is down, or has no DNS servers"},
+        {ERR_MEM, "DNS lookup refused: too many are waiting"},
+        {ERR_ARG, "DNS lookup refused: not a name"}};
+    reset();
+    ip_addr_t addr = {0};
+    CHECK_EQ(net_resolve_wifi("10.0.0.1", &addr, caller_found, NULL), ERR_OK);
+    CHECK_EQ(addr.addr, inet_addr("10.0.0.1"));
+    wifi_says = ERR_INPROGRESS;
+    CHECK_EQ(net_resolve_wifi("n.example", &addr, caller_found, NULL), ERR_INPROGRESS);
+    CHECK_EQ(counts().misses, 1);
+    for (unsigned i = 0; i < 3; i++) {
+        wifi_says = refusals[i].err;
+        CHECK_EQ(net_resolve_wifi("n.example", &addr, caller_found, NULL), wifi_says);
+        CHECK(!strcmp(net_resolve_refused(), refusals[i].why));
+    }
+    CHECK_EQ(counts().refused, 3);
+    CHECK_EQ(n_asking, 0);                      // lwIP's resolver wasn't asked
 }
 
 TEST(another_error_is_named) {
@@ -203,7 +233,7 @@ TEST(a_literal_takes_no_slot) {
 
 TEST_MAIN(
     RUN(a_full_table_is_refused_with_why);
-    RUN(another_error_is_named);
+    RUN(over_wifi); RUN(another_error_is_named);
     RUN(the_caller_gets_its_answer_and_an_answer_is_noted);
     RUN(more_than_eight_in_flight_still_resolve);
     RUN(a_literal_takes_no_slot);

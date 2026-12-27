@@ -35,8 +35,8 @@ void timesync_network_up(void);
 // progress). Returns false if another sync is running.
 bool timesync_request_nts(void);
 
-// `timectl sync sntp`: one unauthenticated SNTP sync now. Returns false if a sync is running.
-bool timesync_request_sntp(void);
+// `timectl sync sntp`: one unauthenticated SNTP sync now. NULL, or why not.
+const char *timesync_request_sntp(void);
 
 // True once the system clock holds a real time (RTC, NTS, SNTP or `timectl set`), so dates can be
 // checked. Ask this, not the clock's value: after a warm restart gettimeofday() goes on from the time

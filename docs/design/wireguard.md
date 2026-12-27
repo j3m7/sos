@@ -205,7 +205,7 @@ interface is taken away, or no host there could reach the board, at every boot. 
 the tunnel end then, and `wg` says why it is stopped. It comes back when the networks are apart
 again (`place()`, looked at in every pass of the main loop).
 
-lwIP has one UDP socket pool of 4 (`MEMP_NUM_UDP_PCB`), and the tunnel holds one, so there are 5 when it is built in.
+lwIP has one UDP socket pool of 4 (`MEMP_NUM_UDP_PCB`). The tunnel holds one and the lookup of its peer over Wi-Fi another, so there are 6 when it is built in.
 
 Sending everything through the tunnel needs `LWIP_HOOK_IP4_ROUTE_SRC` and exceptions for NTS,
 DNS and DHCP. That is designed as a general part of the network code: [routing.md](routing.md) and

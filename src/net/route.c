@@ -140,6 +140,24 @@ route_found_t route_find(const route_table_t *t, uint32_t to) {
     return f;
 }
 
+static int place(const route_table_t *t, uint32_t to, unsigned prefix) {
+    for (unsigned k = 0; k < t->routes; k++)
+        if (t->fixed[k].prefix == prefix && t->fixed[k].to == to)
+            return (int)k;
+    return -1;
+}
+
+unsigned route_default(const route_table_t *t) {
+    if (t->unread)
+        return FW_INTERFACES;
+    int k = place(t, 0, 0), low = place(t, 0, 1), high = place(t, 0x80000000, 1);
+    if (low >= 0 && high >= 0 && t->fixed[low].target == t->fixed[high].target)
+        k = low;
+    if (k < 0)
+        return FW_WIFI;
+    return t->fixed[k].target < FW_INTERFACES ? t->fixed[k].target : FW_INTERFACES;
+}
+
 uint32_t route_gateway(const route_table_t *t, unsigned interface, uint32_t to) {
     if (interface >= FW_INTERFACES || in_subnet(&t->net[interface], to))
         return 0;
@@ -176,13 +194,6 @@ unsigned route_ours(const route_table_t *t, uint32_t address) {
 }
 
 // --- the static ones ----------------------------------------------------------------------------
-
-static int place(const route_table_t *t, uint32_t to, unsigned prefix) {
-    for (unsigned k = 0; k < t->routes; k++)
-        if (t->fixed[k].prefix == prefix && t->fixed[k].to == to)
-            return (int)k;
-    return -1;
-}
 
 bool route_put(route_table_t *t, const route_t *r) {
     int k = place(t, r->to, r->prefix);

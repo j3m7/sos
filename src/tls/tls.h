@@ -115,6 +115,9 @@ typedef struct {
     // docs/design/email.md §10.2). In every other way a TLS connection from the start:
     // admission, the clock, the host name and the roots are checked before it connects.
     bool clear_first;
+    // The lookup and the connection go over Wi-Fi whatever the routes say: NTS-KE sets it, as a
+    // tunnel waits for the time (docs/design/routing.md §5).
+    bool over_wifi;
 } tls_opts_t;
 
 // Start a connection. alpn may be NULL. `use` says whose it is: TLS_USER connections (requests

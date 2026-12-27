@@ -58,7 +58,7 @@ static void look_up(uint64_t now) {
     lookup.id++;
     lookup.asked = true;
     lookup.done = false;
-    err_t e = net_resolve(host, &addr, found, (void *)(uintptr_t)lookup.id);
+    err_t e = net_resolve_wifi(host, &addr, found, (void *)(uintptr_t)lookup.id);
     if (e == ERR_OK)
         found(host, &addr, (void *)(uintptr_t)lookup.id);
     else if (e != ERR_INPROGRESS)

@@ -12,8 +12,10 @@ typedef uint16_t u16_t;
 typedef int8_t err_t;
 #define ERR_OK          0
 #define ERR_MEM        -1
+#define ERR_RTE        -4
 #define ERR_INPROGRESS -5
 #define ERR_VAL        -6
+#define ERR_ARG        -16
 
 typedef struct { uint32_t addr; } ip_addr_t;
 #define ip_addr_cmp(a, b)   ((a)->addr == (b)->addr)
@@ -38,5 +40,8 @@ typedef void (*udp_recv_fn)(void *arg, struct udp_pcb *pcb, struct pbuf *p,
 
 struct udp_pcb *udp_new_ip_type(u8_t type);
 void udp_recv(struct udp_pcb *pcb, udp_recv_fn recv, void *recv_arg);
-err_t udp_sendto(struct udp_pcb *pcb, struct pbuf *p, const ip_addr_t *dst_ip, u16_t dst_port);
+struct netif;
+void udp_bind_netif(struct udp_pcb *pcb, const struct netif *netif);
+err_t udp_connect(struct udp_pcb *pcb, const ip_addr_t *ipaddr, u16_t port);
+err_t udp_send(struct udp_pcb *pcb, struct pbuf *p);
 void udp_remove(struct udp_pcb *pcb);

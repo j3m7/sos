@@ -443,6 +443,9 @@ set(SOS_SOURCES
     src/net/ping.c
     src/net/resolve.c
     src/net/dns_stats.c
+    src/net/dns_msg.c
+    src/net/dns_servers.c
+    src/net/dns_wifi.c
     src/net/ping_msg.c
     src/tls/tls.c
     src/tls/tls_errtext.c

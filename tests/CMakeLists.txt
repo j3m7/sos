@@ -205,18 +205,19 @@ set(LWIP_HOST_ROOT ${PICO_SDK_PATH}/lib/lwip)
 if (DEFINED PICO_SDK_PATH AND EXISTS ${LWIP_HOST_ROOT}/src/core/tcp_in.c)
     include(${SOS_ROOT}/cmake/lwip_patch.cmake)
     sos_lwip_patched_sources(${LWIP_HOST_ROOT} ${CMAKE_BINARY_DIR}/lwip_patched lwip_init_c
-        lwip_tcp_in_c lwip_tcp_out_c)
-    set(LWIP_HOST_SRC ${lwip_init_c} ${lwip_tcp_in_c} ${lwip_tcp_out_c}
+        lwip_tcp_in_c lwip_tcp_out_c lwip_dhcp_c)
+    set(LWIP_HOST_SRC ${lwip_init_c} ${lwip_tcp_in_c} ${lwip_tcp_out_c} ${lwip_dhcp_c}
         ${LWIP_HOST_ROOT}/src/netif/ethernet.c)
     foreach(f def dns inet_chksum ip mem memp netif pbuf raw stats sys tcp timeouts udp)
         list(APPEND LWIP_HOST_SRC ${LWIP_HOST_ROOT}/src/core/${f}.c)
     endforeach()
-    foreach(f acd autoip dhcp etharp icmp igmp ip4_addr ip4 ip4_frag)
+    foreach(f acd autoip etharp icmp igmp ip4_addr ip4 ip4_frag)
         list(APPEND LWIP_HOST_SRC ${LWIP_HOST_ROOT}/src/core/ipv4/${f}.c)
     endforeach()
     add_library(lwip_host STATIC ${LWIP_HOST_SRC} ${SOS_ROOT}/src/net/rxpool.c     # its hooks
         ${SOS_ROOT}/src/net/fw_in.c ${SOS_ROOT}/src/net/fw.c ${SOS_ROOT}/src/net/prefix.c
-        ${SOS_ROOT}/src/net/route.c ${SOS_ROOT}/src/net/route_out.c)
+        ${SOS_ROOT}/src/net/route.c ${SOS_ROOT}/src/net/route_out.c
+        ${SOS_ROOT}/src/net/dns_servers.c ${SOS_ROOT}/src/net/dns_wifi.c ${SOS_ROOT}/src/net/dns_msg.c)
     target_include_directories(lwip_host PRIVATE ${SOS_ROOT}/src)
     target_include_directories(lwip_host PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/stubs/lwip_host
         ${SOS_ROOT}/config ${LWIP_HOST_ROOT}/src/include)
@@ -253,6 +254,11 @@ if (DEFINED PICO_SDK_PATH AND EXISTS ${LWIP_HOST_ROOT}/src/core/tcp_in.c)
     target_include_directories(test_route_out PRIVATE ${SOS_ROOT}/src)
     target_link_libraries(test_route_out PRIVATE lwip_host)
     add_test(NAME route_out COMMAND test_route_out)
+    # src/net/dns_wifi.c and dns_servers.c: lookups tied to Wi-Fi, and whose servers lwIP asks.
+    add_executable(test_dns_wifi test_dns_wifi.c)
+    target_include_directories(test_dns_wifi PRIVATE ${SOS_ROOT}/src)
+    target_link_libraries(test_dns_wifi PRIVATE lwip_host)
+    add_test(NAME dns_wifi COMMAND test_dns_wifi)
     # The `fw` command over the real rules and trial.
     add_executable(test_fw_cmd test_fw_cmd.c ${SOS_ROOT}/src/net/fw_cmd.c ${SOS_ROOT}/src/net/fw_live.c
         ${SOS_ROOT}/src/net/net_change.c ${SOS_ROOT}/src/net/net_trial.c
@@ -420,6 +426,11 @@ add_test(NAME login COMMAND test_login)
 add_executable(test_dns_stats test_dns_stats.c ${SOS_ROOT}/src/net/dns_stats.c)
 target_include_directories(test_dns_stats PRIVATE ${SOS_ROOT}/src)
 add_test(NAME dns_stats COMMAND test_dns_stats)
+
+# src/net/dns_msg.c: a DNS query, and what counts as its answer.
+add_executable(test_dns_msg test_dns_msg.c ${SOS_ROOT}/src/net/dns_msg.c)
+target_include_directories(test_dns_msg PRIVATE ${SOS_ROOT}/src)
+add_test(NAME dns_msg COMMAND test_dns_msg)
 
 # src/net/resolve.c: lookups through lwIP's resolver, counted; a full table refused (#616).
 add_executable(test_resolve test_resolve.c ${SOS_ROOT}/src/net/resolve.c ${SOS_ROOT}/src/net/dns_stats.c)
@@ -3055,6 +3066,7 @@ add_test(NAME settab COMMAND test_settab)
 sos_fuzz(setrec ${SOS_ROOT}/src/core/setrec.c ${SOS_ROOT}/src/core/config.c
     ${SOS_ROOT}/src/core/pins.c)
 sos_fuzz(ping ${SOS_ROOT}/src/net/ping_msg.c)
+sos_fuzz(dns_msg ${SOS_ROOT}/src/net/dns_msg.c)
 # src/pkg: packages' PKG files, plans and signatures (docs/design/packages.md).
 if (TARGET wolfcrypt_host)
     set(PKG_SRC ${SOS_ROOT}/src/pkg/pkgfile.c ${SOS_ROOT}/src/pkg/pkgplan.c ${SOS_ROOT}/src/pkg/sshsig.c

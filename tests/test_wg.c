@@ -74,7 +74,7 @@ static ip_addr_t dns_addr;
 static int lookups;
 static dns_found_callback dns_fn;
 static void *dns_arg;
-err_t net_resolve(const char *name, ip_addr_t *addr, dns_found_callback fn, void *arg) {
+err_t net_resolve_wifi(const char *name, ip_addr_t *addr, dns_found_callback fn, void *arg) {
     CHECK(lwip_locked > 0);
     CHECK(!strcmp(name, "vpn.example.org") || !strcmp(name, "203.0.113.7"));
     lookups++;

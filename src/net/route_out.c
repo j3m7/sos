@@ -66,6 +66,16 @@ bool route_out_reaches(const ip_addr_t *to) {
     return route_out_find(lwip_ntohl(ip_2_ip4(to)->addr)).state == ROUTE_OK;
 }
 
+unsigned route_out_default(void) {
+    return route_default(&fixed);
+}
+
+struct netif *route_out_wifi(void) {
+    struct netif *n = netif_of(FW_WIFI);
+    return n && netif_is_up(n) && netif_is_link_up(n) && !ip4_addr_isany(netif_ip4_addr(n)) ? n
+                                                                                            : NULL;
+}
+
 bool route_out_source_ok(unsigned interface, uint32_t from) {
     route_table_t t = table(true);
     return route_source_ok(&t, interface, from);

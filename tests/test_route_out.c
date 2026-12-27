@@ -504,6 +504,62 @@ TEST(where_a_packet_may_come_in) {
     CHECK_EQ(out.arp, 0);
 }
 
+// But an answer to a socket tied to Wi-Fi does, from the host it asks (routing.md §5).
+TEST(answers_to_a_tied_socket) {
+    setup();
+    ROUTES("10.0.0.0/8 wg");
+    const uint32_t server = 0x0a050505;
+    struct tcp_pcb *c = tcp_new();
+    ip_addr_t a = address(server);
+    tcp_err(c, on_error);
+    tcp_bind_netif(c, &wifi);
+    forget();
+    CHECK_EQ(tcp_connect(c, &a, 443, NULL), ERR_OK);
+    CHECK_EQ(out.arp_for, GATEWAY);
+    CHECK_EQ(out.wg, 0);
+    errors = 0;
+    for (int turn = 0; turn < 3; turn++) {              // a refusal: another host's, by the tunnel, its own
+        memset(pkt + 20, 0, 40);
+        pkt[20] = 443 >> 8;
+        pkt[21] = 443 & 255;
+        pkt[22] = (uint8_t)(c->local_port >> 8);
+        pkt[23] = (uint8_t)c->local_port;
+        put(pkt + 28, c->snd_nxt);
+        pkt[32] = 0x50;
+        pkt[33] = TCP_RST | TCP_ACK;
+        struct pbuf *p = pbuf_alloc(PBUF_RAW, 20, PBUF_RAM);
+        const uint32_t from = turn ? server : server + 1, to = turn == 1 ? WG_US : US;
+        ip4_addr_t f = address(from), t = address(to);
+        pbuf_take(p, pkt + 20, 20);
+        u16_t sum = inet_chksum_pseudo(p, IP_PROTO_TCP, 20, &f, &t);
+        memcpy(pkt + 36, &sum, 2);
+        pbuf_free(p);
+        receive(turn == 1 ? &wg : &wifi, IP_PROTO_TCP, from, to, 20);
+        CHECK_EQ(errors, turn == 2);
+        if (errors)
+            break;
+    }
+}
+
+TEST(which_has_the_default) {
+    setup();
+    CHECK_EQ(route_out_default(), FW_WIFI);
+    ROUTES("default wg");
+    CHECK_EQ(route_out_default(), FW_WG);
+    ROUTES("default unreachable");
+    CHECK_EQ(route_out_default(), FW_INTERFACES);
+    ROUTES("default wg", "0.0.0.0/1 wifi", "128.0.0.0/1 wifi");
+    CHECK_EQ(route_out_default(), FW_WIFI);
+    ROUTES("0.0.0.0/1 wg", "128.0.0.0/1 wifi");
+    CHECK_EQ(route_out_default(), FW_WIFI);
+    CHECK(route_out_wifi() == &wifi);
+    netif_set_link_down(&wifi);
+    CHECK(!route_out_wifi());
+    setup();
+    wifi_has(0, 0, 0);
+    CHECK(!route_out_wifi());
+}
+
 int main(int argc, char **argv) {
     if (test_args(argc, argv))
         return 2;
@@ -523,6 +579,8 @@ int main(int argc, char **argv) {
     RUN(no_route_for_a_connection);
     RUN(answers_go_back);
     RUN(where_a_packet_may_come_in);
+    RUN(answers_to_a_tied_socket);
+    RUN(which_has_the_default);
     if (test_unknown_names())
         return 2;
     printf("%d checks, %d failed\n", test_checks, test_failures);
