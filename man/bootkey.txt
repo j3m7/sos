@@ -25,6 +25,9 @@ DESCRIPTION
     hash in OTP leaves a board that runs nothing.
 
 ADD AND REVOKE
+    Only in a build with -DSOS_PERMANENT_COMMANDS=ON: no board has run them yet,
+    and what they write is for good. 'version' says whether this build has them.
+
     Both are for good, work only on the USB console of a board with secure
     boot on and a console password, and restart the board into key mode: no
     network, no card and no other command. Open the terminal again. The board

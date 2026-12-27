@@ -37,7 +37,7 @@ session has today.
 | 2 | What the SSH login name does | It selects the user, and the key must be listed for that user. A key alone never decides: with several keys in an agent, nobody becomes root by the order the client offered them in |
 | 3 | One key for several users | Allowed, as in Unix. An owner with one key lists it for `root` and for their own user and chooses with the name. This protects against accidents, not against a stolen key |
 | 4 | What the console is | `root`, behind today's console password. It stays the way back: removing the last root key can't lock the owner out |
-| 5 | What stays on the console | Only what sets a board up or brings it back: `setup`, `config reset`, `passwd`, `rootsecret forget`, `secure`, `bootkey add` and `revoke`, and `poweroff --halt` (§8.2). Everything else that is console only today moves to root |
+| 5 | What stays on the console | Only what sets a board up or brings it back: `setup`, `config reset`, `passwd`, `rootsecret forget` and `burn`, `secure`, `bootkey add` and `revoke`, and `poweroff --halt` (§8.2). Everything else that is console only today moves to root |
 | 6 | Root's rights over SFTP | The same as in root's shell: an SFTP session as root may change `/sys` and `/var/conf` |
 | 7 | Who manages users and keys | Root only. A user adding or removing their own keys comes later, if wanted |
 | 8 | Scripts in a root shell | `sh <file>` runs only a file in `/sys` or `/var/conf`, as `cron add` already requires (*dropped by permissions.md §7: any file marked to run, by its owner and mode*). Lua scripts stay unprivileged whoever starts them |
@@ -301,7 +301,7 @@ Two things this makes possible for the first time, and their rules:
 | `setup` | It runs before any key exists |
 | `config reset` | It destroys the owner secret and every key, and it is the way back from a lockout |
 | `passwd` | The console's own password |
-| `rootsecret forget` | It loses everything sealed |
+| `rootsecret forget`, `rootsecret burn` | The burn needs the BOOTSEL button held; forgetting loses everything sealed |
 | `secure`, `bootkey add`, `bootkey revoke` | They write OTP for good, with the BOOTSEL button held, in a boot with only the console |
 | `poweroff --halt` | As today: it stops the board, and only someone there can start it again |
 

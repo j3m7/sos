@@ -7,6 +7,9 @@ SYNOPSIS
     shred lock [full]                           (root)
 
 DESCRIPTION
+    Only in a build with -DSOS_PERMANENT_COMMANDS=ON: no board has run it yet,
+    and what it writes is for good. 'version' says whether this build has it.
+
     For a board that is lost to you, sold, retired or about to be taken:
     nothing on it can be read afterwards, by anyone, with any key. There is no
     undo.

@@ -24,7 +24,6 @@
 #include "core/history.h"
 #include "core/resetwhy.h"
 #include "core/health.h"
-#include "core/keymode_board.h"
 #include "core/keyprov.h"
 #include "core/log.h"
 #include "core/failflash.h"
@@ -41,7 +40,10 @@
 #endif
 #include "core/sensors.h"
 #include "core/settings.h"
+#ifdef SOS_PERMANENT_COMMANDS
+#include "core/keymode_board.h"
 #include "core/shred_board.h"
+#endif
 #include "core/stackguard.h"
 #include "core/stackmon.h"
 #ifdef SOS_UPDATE_INSTALL
@@ -329,9 +331,13 @@ static bool console_typing(uint32_t own) {
 int main(void) {
     stackmon_paint();
     glitchdet_boot();                   // why we last reset, before anything else changes it
+#ifdef SOS_PERMANENT_COMMANDS
     keymode_boot();                     // asked for before the restart? For this start only
     shred_board_early();                // a `shred` to finish?
     otplock_boot(keymode_pages() | shred_board_pages());    // OTP read-only, before anything from outside is read
+#else
+    otplock_boot(0);                    // OTP read-only, before anything from outside is read
+#endif
     console_board_init(console_input);  // USB; the UART once its setting can be read
     loop_typing_check(LOOP_TYPING_CONSOLE, console_typing);
     console_gate_set(true);             // the console is locked until shell/login.c says otherwise
@@ -342,7 +348,9 @@ int main(void) {
     log_init(&log_hooks);
     log_msg(SOS_LOG_KERN | SOS_LOG_NOTICE, "SOS booting");
     otplock_report();
+#ifdef SOS_PERMANENT_COMMANDS
     keymode_report();
+#endif
 
     // Covers the rest of boot too: a hang there resets and retries instead of sitting dead.
     fault_boot();
@@ -354,19 +362,25 @@ int main(void) {
 #ifdef SOS_UPDATE_INSTALL
     updrun_boot();                      // on trial? Before anything is written to flash
 #endif
+#ifdef SOS_PERMANENT_COMMANDS
     if (!keymode_wanted())              // on trial after all: no page stays open
         otplock_boot(shred_board_pages());
+#endif
     if (!stackguard_from_trng())        // seeded before main() (core/stackguard.h)
         log_msg(SOS_LOG_KERN | SOS_LOG_WARNING, "stack guard: the TRNG gave no bits at boot; "
                 "seeded from the ring oscillator and the timer instead");
 
     // System clock from the RTC, before anything that might want the time.
     timesync_boot();
+#ifdef SOS_PERMANENT_COMMANDS
     if (!shred_board_pending())
+#endif
         history_boot();                 // this boot's record, with the time if the RTC had it
 
+#ifdef SOS_PERMANENT_COMMANDS
     if (shred_board_pending())
         shred_board_memory();           // what the run before left in RAM
+#endif
     heap_init();                        // free() gives the top back from 8 KB
     cryptoheap_init();                  // wolfSSL heap accounting, before any allocation
 #if SOS_BOARD_PLUS2
@@ -402,19 +416,23 @@ int main(void) {
     // simplest before Wi-Fi. Nothing derives a key from the root secret yet.
     consoleonly_init();                 // before anything loads a record from flash
     rootsource_init();                  // OTP, the flash record, or nothing: starts the key provider
+#ifdef SOS_PERMANENT_COMMANDS
     bool held = shred_board_pending();
     if (shred_board_decide())           // before anything reads the settings
         shred_board_finish(&console_io);
     if (held)                           // it wasn't one after all
         history_boot();
+#endif
     failflash_init();                   // wrong console passwords so far, before the console starts
     settings_init();
+#ifdef SOS_PERMANENT_COMMANDS
     shred_board_report();
     if (keymode_wanted()) {             // instead of all that follows; ends in a restart
         sensors_init();
         glitchdet_start(config_glitch_mode(settings()->glitch_detector));
         keymode_run(&console_io);
     }
+#endif
     fw_boot();                          // the filter's saved rules, before there is a network
     route_boot();                       // and the saved routes
     clocks_boot();                      // the system clock it says, before anything else is started

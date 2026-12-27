@@ -335,7 +335,7 @@ A board's section can ask for more, checked before anything is sent; the checks 
   `origin/release/vX.Y`). `tools/provision.sh` checks the commit of the tree it builds the
   record from (`HEAD`) instead, with `-n` too, before anything is built.
 - **`shared = yes`: the board's slot** (next section), and **no special image**: a burn image
-  (from before `secure`, #87: it can write OTP) or a console-only-forced one
+  (`SOS_BURN_IMAGE`, which can write OTP), one with the permanent commands (`SOS_PERMANENT_COMMANDS`) or a console-only-forced one
   (`SOS_FORCE_CONSOLE_ONLY`) is refused, found by the lines `version` prints for them. Both
   options stay in a reused build directory's cache, so a later everyday build there is still
   special. `SOS_FLASH_SPECIAL_IMAGE=1` allows them (the [OTP runbook](otp/dev-1/RUNBOOK.md)).
@@ -1498,7 +1498,7 @@ sources: `src/` and `tools/host/`, not Lua, wolfSSL, wolfSSH, the SD card driver
 pico-sshd. It reads three compile databases: the host tests' (`build-tests/`) for the sources the
 tests build, the firmware's (`build/`, debug preset) for every firmware source, those the tests
 also build included (their firmware-only `#if` branches and 32-bit integers are analysed too),
-and `build-tidy/` (the debug preset with `SOS_TEST_COMMANDS` and
+and `build-tidy/` (the debug preset with `SOS_BURN_IMAGE`, `SOS_PERMANENT_COMMANDS`, `SOS_TEST_COMMANDS` and
 `SOS_TLS_PROFILE` on) for the sources only those options build. It configures any of them that
 is missing, and configures one again when a CMake file it read has changed since (#1025), so a
 worktree older than a new generated header still finds it. A full run takes about five minutes; `just tidy src/files/path.c` checks named
@@ -1591,7 +1591,7 @@ fails here fails locally too. Its jobs, side by side:
   combination and the cache check: the debug preset with each option off, plus the
   `release` and `minsize` presets (the optimised builds, whose warnings and `-DNDEBUG` differ),
   the Pimoroni Pico Plus 2 W as Debug and Release (`plus2w`, `plus2w-release`, as
-  `tools/release/build.sh` builds it, #662). Any warning fails a shard. They are signed with the public development key
+  `tools/release/build.sh` builds it, #662), the burn image and the images with the permanent commands (built only). Any warning fails a shard. They are signed with the public development key
   (`keys/dev-INSECURE-1.pem`), so the seal and `tools/seal-check.sh` run too. A failed shard
   uploads its build logs.
 - **host tests (Fortify):** the host tests, and every fuzz target's replay of its corpus (no

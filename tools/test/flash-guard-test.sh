@@ -464,6 +464,8 @@ run 0 "would flash" "no file: an attached board is not looked at" "$N" SOS_FLASH
 { cat "$tmp/dev1.bin"; printf 'build: console-only forced\n\0'; } > "$tmp/co.bin"
 { cat "$tmp/dev1.bin"; printf 'build: test commands, console-only forced\n\0'; } > "$tmp/tco.bin"
 run 3 "is the burn image" "a burn image" "${b1[@]}" -- "$tmp/burn.bin"
+{ cat "$tmp/dev1.bin"; printf 'THIS IMAGE HAS THE PERMANENT COMMANDS (secure)\0'; } > "$tmp/perm.bin"
+run 3 "with the permanent commands" "an image that can end a board" "${b1[@]}" -- "$tmp/perm.bin"
 run 3 "console-only-forced" "a console-only-forced image" "${b1[@]}" -- "$tmp/co.bin"
 run 3 "console-only-forced" "test commands, console-only forced" "${b1[@]}" -- "$tmp/tco.bin"
 run 3 "is the burn image" "attached: a burn image" "${att[@]}" -- "$tmp/burn.bin"

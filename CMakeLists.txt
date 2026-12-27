@@ -378,24 +378,6 @@ set(SOS_SOURCES
     src/core/slot.c
     src/core/slot_board.c
     src/core/otplock.c
-    src/core/keymode.c
-    src/core/keymode_board.c
-    src/core/keyops_board.c
-    src/core/keyburn.c
-    src/core/keyadd.c
-    src/core/k256.c
-    src/core/otpwrite.c
-    src/core/imgcheck.c
-    src/core/rootburn.c
-    src/core/shredotp.c
-    src/core/shredrec.c
-    src/core/shredlock.c
-    src/core/shredrun.c
-    src/core/secureburn.c
-    src/core/secure_board.c
-    src/core/shred_board.c
-    src/shell/shred_cmd.c
-    src/core/bootsel.c
     src/core/otpread.c
     src/core/consoleonly.c
     src/core/consoleonly_board.c
@@ -524,7 +506,6 @@ set(SOS_SOURCES_FILES
     src/files/sd_probe.c
     src/files/trim.c                #   sd trim's free map and erase loop, and its command:
     src/files/sd_trim.c
-    src/files/sdcard_shred.c
     src/files/fscheck.c           #   sd check's reading and judging, and its command:
     src/files/sd_check.c
     src/files/bench.c               #   sd bench's patterns, timing and results, and its command:
@@ -1090,6 +1071,57 @@ else()
 endif()
 pico_hash_binary(sos)
 
+# The burn image (docs/security/design.md, "Writing it"): it can write a board's root secret into OTP
+# memory, with `rootsecret burn` on the console. It is flashed for that job and replaced by the
+# everyday firmware afterwards.
+option(SOS_BURN_IMAGE "Build the image that writes the root secret into OTP (permanent)" OFF)
+if (SOS_BURN_IMAGE)
+    target_sources(sos PRIVATE src/core/rootburn.c src/core/rootburn_board.c)
+    set_source_files_properties(src/core/rootburn.c src/core/rootburn_board.c
+        PROPERTIES COMPILE_OPTIONS "${SOS_FIRMWARE_WARNINGS}")
+    target_compile_definitions(sos PRIVATE SOS_BURN_IMAGE=1)
+    message(WARNING "SOS: this is the BURN IMAGE. It can write one-time-programmable memory. "
+                    "Do not leave it on a board.")
+endif()
+
+# `secure`, `bootkey add` and `revoke`, and `shred` (docs/security/keys-on-the-board.md, shred.md): what they
+# write to OTP is for good, and no board has run those writes yet. Until one has, only a build that asks for
+# them has them, for a board that may be lost. Everyday firmware has no code that programs OTP: this list
+# and the burn image's two files are all of it.
+option(SOS_PERMANENT_COMMANDS "secure, bootkey add and revoke, shred: they change a board for good" OFF)
+set(SOS_PERMANENT_SOURCES
+    src/core/keymode.c
+    src/core/keymode_board.c
+    src/core/keyops_board.c
+    src/core/keyburn.c
+    src/core/keyadd.c
+    src/core/otpwrite.c
+    src/core/imgcheck.c
+    src/core/shredotp.c
+    src/core/shredrec.c
+    src/core/shredlock.c
+    src/core/shredrun.c
+    src/core/secureburn.c
+    src/core/secure_board.c
+    src/core/shred_board.c
+    src/core/bootsel.c
+    src/core/rootburn.c
+    src/core/k256.c
+    src/shell/shred_cmd.c)
+if (SOS_HAVE_FILES)
+    list(APPEND SOS_PERMANENT_SOURCES src/files/sdcard_shred.c)
+endif()
+if (SOS_PERMANENT_COMMANDS)
+    if (SOS_BURN_IMAGE AND NOT SOS_ALL_SOURCES)       # SOS_ALL_SOURCES: tools/tidy.sh's, never flashed
+        message(FATAL_ERROR "SOS_PERMANENT_COMMANDS and SOS_BURN_IMAGE: choose one, each writes the root secret in its own way")
+    endif()
+    target_sources(sos PRIVATE ${SOS_PERMANENT_SOURCES})
+    set_source_files_properties(${SOS_PERMANENT_SOURCES} PROPERTIES COMPILE_OPTIONS "${SOS_FIRMWARE_WARNINGS}")
+    target_compile_definitions(sos PRIVATE SOS_PERMANENT_COMMANDS=1)
+    message(WARNING "SOS: this image has the PERMANENT COMMANDS (secure, bootkey add and revoke, shred). "
+                    "Only for a board that may be lost.")
+endif()
+
 option(SOS_OTP_BOOTDIS "Have the boot ROM ignore boot vectors after OTP is reset (core/otplock.c)" ON)
 if (SOS_OTP_BOOTDIS)
     target_compile_definitions(sos PRIVATE SOS_OTP_BOOTDIS=1)
@@ -1126,7 +1158,7 @@ endif()
 # with update slots and an SD card, where an image to install comes from.
 if (SOS_SLOTS AND SOS_HAVE_FILES)
     target_sources(sos PRIVATE src/shell/update_install.c src/core/updimg.c src/core/updrules.c
-        src/core/updwrite.c src/core/updback.c src/core/updrun.c
+        src/core/updwrite.c src/core/k256.c src/core/updback.c src/core/updrun.c
         src/core/updtrial.c)
     target_compile_definitions(sos PRIVATE SOS_UPDATE_INSTALL=1)
 endif()
@@ -1345,6 +1377,8 @@ if (SOS_STACK_PROTECTOR)
         src/core/memhold.c src/core/memlimit.c                  # SOS_TEST_COMMANDS
         src/core/trng_dump.c                                    # SOS_TEST_COMMANDS
         src/files/sdfault.c                                     # SOS_TEST_COMMANDS
+        ${SOS_PERMANENT_SOURCES}                                # SOS_PERMANENT_COMMANDS
+        src/core/rootburn_board.c                               # SOS_BURN_IMAGE
         src/tls/tls_profile.c                                   # SOS_TLS_PROFILE
         ${CMAKE_CURRENT_SOURCE_DIR}/src/ssh/pico-sshd/server.c
         ${CMAKE_CURRENT_SOURCE_DIR}/src/ssh/pico-sshd/ringbuffer.c

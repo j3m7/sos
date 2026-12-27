@@ -10,6 +10,7 @@
 // section 13.5.4), so a stray write can't shut a page for good either. The root secret's page
 // goes on to "inaccessible" at the end of boot (core/rootsource.h).
 //
+// The burn image (SOS_BURN_IMAGE) programs OTP, so it sets none of this, and the checks below pass there.
 
 #ifndef SOS_OTPLOCK_H
 #define SOS_OTPLOCK_H

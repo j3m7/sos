@@ -176,9 +176,9 @@ static const count_t expected[] = {
                                                    // an idle question only between root shells
     {"shell/record.c", 0, 0, 1, 1, 0},             // "on the console" in the record of a change; root's are never left out
     // shell.c: root gates (config, log, load, health, temp, mem test, crash...) and the
-    // console's own (§8.2: setup, config reset, passwd, rootsecret forget, poweroff
-    // --halt, bootkey add and revoke, secure, and crash keymode in test builds: 4 require_console, 6 is_console with the help text and Tab's lines for them).
-    {"shell/shell.c", 7, 4, 6, 6, 1},
+    // console's own (§8.2: setup, config reset, passwd, rootsecret forget and burn, poweroff
+    // --halt, bootkey add and revoke, secure, and crash keymode in test builds: 5 require_console, 6 is_console with the help text and Tab's lines for them).
+    {"shell/shell.c", 7, 5, 6, 6, 1},
     {"shell/shred_cmd.c", 1, 0, 0, 2, 0},          // any root; the console's password is checked its own way there
     {"shell/shell_core.c", 0, 0, 1, 0, 3},         // the prompt's # or >; the lock, logout with jobs, bind
     {"shell/console_hold.c", 0, 0, 0, 0, 1},       // the lock's own shell is the console's
@@ -263,7 +263,7 @@ TEST(every_rights_gate_is_accounted_for) {
 // file, SHELL_ROOT, SHELL_CONSOLE, shell_rights()
 static const flags_t expected_flags[] = {
     // The tables: the words of each command that only root, or only the console, gets.
-    {"shell/shell.c", 48, 7, 0},                   // SHELL_CONSOLE: those of §8.2 that are words, named below
+    {"shell/shell.c", 48, 8, 0},                   // SHELL_CONSOLE: those of §8.2 that are words, named below
     {"net/wifi_cmd.c", 12, 0, 0},
     {"pkg/pkgcmd.c", 2, 0, 0},           // `pkg key add`, `remove`
     {"shell/console_cmd.c", 2, 0, 0},              // console uart on and off
@@ -304,7 +304,7 @@ TEST(every_flagged_word_is_accounted_for) {
 }
 
 // The words marked SHELL_CONSOLE in the tables are exactly §8.2's list: setup, config reset,
-// passwd, rootsecret forget, bootkey add and revoke, poweroff --halt. Everything else that was console-only
+// passwd, rootsecret forget and burn, bootkey add and revoke, poweroff --halt. Everything else that was console-only
 // is SHELL_ROOT.
 TEST(the_console_only_words_are_the_ones_the_design_lists) {
     char path[300];
@@ -318,6 +318,7 @@ TEST(the_console_only_words_are_the_ones_the_design_lists) {
         "{\"add\", NULL, SHELL_CONSOLE}",
         "{\"revoke\", (const shell_word_t[]){W(\"0\"), W(\"1\"), W(\"2\"), W(\"3\"), END}, SHELL_CONSOLE}",
         "{\"forget\", NULL, SHELL_CONSOLE}",
+        "{\"burn\", (const shell_word_t[]){W(\"plan\"), W(\"rehearse\"), END}, SHELL_CONSOLE}",
         "{\"--halt\", NULL, SHELL_CONSOLE}",
         "{\"passwd\", run_passwd, NULL, NULL, SHELL_CONSOLE | SHELL_SAVES}",
         "{\"setup\", run_setup, NULL, NULL, SHELL_CONSOLE}",
@@ -394,6 +395,7 @@ static const fn_gate_t fn_expected[] = {
     {"shell/shell.c", "cmd_mem_test", 1, 0, 0, 0},
     {"shell/shell.c", "cmd_passwd", 0, 0, 0, 1},
     {"shell/shell.c", "cmd_rootsecret", 0, 0, 0, 1},
+    {"shell/shell.c", "cmd_rootsecret_burn", 0, 1, 0, 0},
     {"shell/shell.c", "cmd_setup", 0, 1, 0, 0},
     {"shell/shell.c", "cmd_temp_cal", 1, 0, 0, 0},
     {"shell/shell.c", "run_crash", 1, 1, 0, 0},

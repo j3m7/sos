@@ -22,6 +22,7 @@ static uint64_t left_open;
 
 void otplock_boot(uint64_t open) {
     left_open = open;
+#ifndef SOS_BURN_IMAGE
     // A write is OR'd into what is there, so a page OTP already locks further stays so.
     for (unsigned page = 0; page < OTPLOCK_PAGES; page++)
         if (!(open >> page & 1u))
@@ -32,20 +33,27 @@ void otplock_boot(uint64_t open) {
     otp_hw->bootdis = OTP_BOOTDIS_NEXT_BITS;
     powman_set_bits(&powman_hw->bootdis, POWMAN_BOOTDIS_NEXT_BITS);
 #endif
+#endif
 }
 
 bool otplock_ok(unsigned *page) {
+#ifndef SOS_BURN_IMAGE
     for (unsigned i = 0; i < OTPLOCK_PAGES; i++)
         if (!(left_open >> i & 1u) && !(otp_hw->sw_lock[i] & OTP_SW_LOCK0_SEC_BITS)) {
             *page = i;
             return false;
         }
+#endif
     *page = 0;
     return true;
 }
 
 bool otplock_bootdis_ok(void) {
+#ifndef SOS_BURN_IMAGE
     return (otp_hw->bootdis & OTP_BOOTDIS_NEXT_BITS) && (powman_hw->bootdis & POWMAN_BOOTDIS_NEXT_BITS);
+#else
+    return true;
+#endif
 }
 
 void otplock_report(void) {

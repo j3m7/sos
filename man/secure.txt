@@ -6,6 +6,9 @@ SYNOPSIS
     secure                 (console only)
 
 DESCRIPTION
+    Only in a build with -DSOS_PERMANENT_COMMANDS=ON: no board has run it yet,
+    and what it writes is for good. 'version' says whether this build has it.
+
     A secured board starts only firmware signed with a key it trusts, keeps
     its root secret where nobody with a cable can read it, and takes its
     settings only from its own console. None of it can be undone.

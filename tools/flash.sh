@@ -48,7 +48,7 @@
 #     terminal with SOS_BOARD_WHO unset gets it for the flash, under their login name, and it is
 #     given back afterwards whatever happens; if someone else holds it, this says who and for
 #     how long, and stops (3). SOS_FLASH_NO_LOCK=1 flashes without it, for emergencies. A shared
-#     board also refuses an old burn image (from before `secure`) or a console-only-forced one
+#     board also refuses a burn image, one with the permanent commands or a console-only-forced one
 #     (SOS_FORCE_CONSOLE_ONLY), which a reused build directory keeps in its cache;
 #     SOS_FLASH_SPECIAL_IMAGE=1 allows them.
 # The checks are in tools/board/boards.sh, which tools/provision.sh uses too.

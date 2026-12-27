@@ -48,11 +48,13 @@
 #include "core/heap.h"
 #include "core/heaptag.h"
 #include "core/history.h"
+#ifdef SOS_PERMANENT_COMMANDS
 #include "core/keymode_board.h"
 #include "core/keyops_board.h"
 #include "core/secure_board.h"
 #include "core/shred_board.h"
 #include "shell/shred_cmd.h"
+#endif
 #include "core/bgcheck_board.h"
 #include "core/countcheck.h"
 #include "core/countcheck_board.h"
@@ -193,6 +195,14 @@ static void cmd_version(shell_t *sh) {
 #elif defined(SOS_FORCE_CONSOLE_ONLY)
     shell_printf(sh, "build: console-only forced\n");
 #endif
+#ifdef SOS_BURN_IMAGE
+    shell_printf(sh, "THIS IS THE BURN IMAGE: it can write OTP (`rootsecret burn`). Not for "
+                     "everyday use.\n");
+#endif
+#ifdef SOS_PERMANENT_COMMANDS
+    shell_printf(sh, "THIS IMAGE HAS THE PERMANENT COMMANDS (secure, bootkey add and revoke, shred): only for a "
+                     "board that may be lost.\n");
+#endif
     shell_printf(sh, "board: serial %s (%s, %s)\n", serial, SOS_BOARD_NAME, SOS_CARRIER_NAME);
     shell_printf(sh, "chip: %s\n", chip);
     otpread_status_t otp;
@@ -248,6 +258,7 @@ static void print_hash(shell_t *sh, const uint8_t *hash) {
 // key slots in OTP. Reads only. The runbooks (docs/security/README.md) run it before the bit
 // that turns secure boot on is written, because a wrong hash in OTP then means a board that
 // runs nothing.
+#ifdef SOS_PERMANENT_COMMANDS
 // `bootkey add` and `bootkey revoke <slot>`: the board restarts into key mode, which asks for everything
 // and does it (core/keymode.h). Here only what is known to be refused there is refused.
 static void into_key_mode(shell_t *sh, keymode_req_t req) {
@@ -297,8 +308,10 @@ static void run_secure(shell_t *sh, char *args) {
     }
     into_key_mode(sh, (keymode_req_t){ KEYMODE_SECURE, 0 });
 }
+#endif
 
 static void cmd_bootkey(shell_t *sh, const char *args) {
+#ifdef SOS_PERMANENT_COMMANDS
     if (args && *args) {
         const char *slot = !strncmp(args, "revoke ", 7) ? args + 7 : "";
         if (!strcmp(args, "add")) {
@@ -311,6 +324,9 @@ static void cmd_bootkey(shell_t *sh, const char *args) {
         }
         return;
     }
+#else
+    (void)args;
+#endif
     size_t len;
     const uint8_t *image = slot_running_image(XIP_BASE, &len);
     const uint8_t *pubkey;
@@ -442,9 +458,11 @@ static void cmd_help(shell_t *sh) {
     shell_printf(sh, "health            self-checks: the latest result of each\n");
     shell_printf(sh, "rootsecret        the root secret that stored keys are derived from\n");
     shell_printf(sh, "bootkey           would this firmware start with secure boot on? (its key vs OTP)\n");
+#ifdef SOS_PERMANENT_COMMANDS
     if (shell_is_console(sh))
         shell_printf(sh, "bootkey add|revoke <slot>  trust another boot key, or no longer one: for good\n"
                          "secure [plan]     make this a secured board, for good (plan: what it would do)\n");
+#endif
 #if SOS_HAVE_SLOTS
     shell_printf(sh, "update            the two firmware slots, and what is in them\n");
 #endif
@@ -1653,11 +1671,196 @@ static void on_rootsecret_forget(shell_t *sh, char *answer, void *arg) {
                                         : "clearing the record failed (see dmesg)\n");
 }
 
+#ifdef SOS_BURN_IMAGE
+// --- `rootsecret burn` (the burn image only) ---------------------------------------------------------
+//
+// Writes this board's root secret into OTP, for good (core/rootburn.h). On the console only,
+// and only after: the board's serial typed in, a word typed in, and the BOOTSEL button held.
+// `rootsecret burn plan` says what it would do and writes nothing.
+
+#include "core/rootburn_board.h"
+
+#define BURN_WAIT_MS 30000u             // how long it waits for the button
+#define BURN_HOLD_MS 1000u              // how long the button must be held before it starts
+
+static bool burn_rehearse;
+static bool burn_stopped;               // a run ended in a way that must be looked into first
+static uint64_t burn_deadline_ms, burn_held_since_ms;
+
+static void burn_report(shell_t *sh, const rootburn_report_t *rep) {
+    shell_printf(sh, "\n%s.\n", rootburn_result_text(rep->result));
+    if (rep->nothing_landed)
+        shell_printf(sh, "Nothing landed in OTP: page %u still reads blank and was left "
+                         "unlocked.\n", rep->page);
+    else if (rep->wrote)
+        shell_printf(sh, "OTP page %u: %s\n", rep->page,
+                     rep->page_locked ? "locked against the bootloader" : "NOT LOCKED");
+    if (rep->result == ROOTBURN_WRITE && rep->row)
+        shell_printf(sh, "It stopped at row 0x%03x.\n", rep->row);
+    log_msg(SOS_LOG_KERN | (rootburn_must_stop(rep->result) ? SOS_LOG_ERR : SOS_LOG_NOTICE),
+            "rootsecret burn: %s (OTP page %u, row 0x%03x, wrote %s, page %s%s)",
+            rootburn_result_text(rep->result), rep->page, rep->row, rep->wrote ? "yes" : "no",
+            rep->page_locked ? "locked" : "not locked",
+            rep->nothing_landed ? ", nothing landed" : "");
+    if (rootburn_must_stop(rep->result)) {
+        burn_stopped = true;
+        for (const char *const *line = rootburn_stop_lines; *line; line++)
+            shell_write(sh, *line, strlen(*line));  // one line a write: never cut (#650)
+    } else if (rep->result == ROOTBURN_OK) {
+        shell_printf(sh, "Now flash the everyday firmware; `rootsecret` there must report the "
+                         "secret in OTP page %u.\n", rep->page);
+    } else if (rep->result == ROOTBURN_REHEARSED) {
+        shell_printf(sh, "That is how a rehearsal should end. Run `rootsecret burn` now, in "
+                         "this sitting, to write the\nreal secret into the next page.\n");
+    }
+}
+
+static bool burn_job(shell_t *sh, void *arg, bool cancel) {
+    (void)arg;
+    uint64_t now = time_us_64() / 1000;     // 64-bit: no wrap at 49.7 days (#544)
+    if (cancel) {
+        shell_printf(sh, "\ncancelled: nothing was written\n");
+        return false;
+    }
+    if (!rootburn_button()) {
+        burn_held_since_ms = 0;
+        if (now >= burn_deadline_ms) {
+            shell_printf(sh, "\nthe button wasn't held in time: nothing was written\n");
+            return false;
+        }
+        return true;
+    }
+    if (!burn_held_since_ms)
+        burn_held_since_ms = now;
+    if (now - burn_held_since_ms < BURN_HOLD_MS)
+        return true;
+    // Nothing may reset the board in the middle. The watchdog is fed between writes
+    // (rootburn_board.c). The glitch detector, armed by software, is switched off for the
+    // length of the burn: whether programming OTP disturbs the supply enough to trip it isn't
+    // known, and a detector reset would spend the page. It protects nothing (core/glitchdet.h).
+    shell_printf(sh, "\nwriting OTP: keep the button held and don't unplug the board...\n"
+                     "(the glitch detector is off until this is done)\n");
+    glitchdet_apply(0);
+    rootburn_report_t rep;
+    uint64_t started_us = time_us_64();
+    rootburn_board_run(burn_rehearse, &rep);
+    uint32_t took_ms = (uint32_t)((time_us_64() - started_us) / 1000);
+    glitchdet_apply(config_glitch_mode(settings()->glitch_detector));
+    burn_report(sh, &rep);
+    // How long OTP programming takes on this chip isn't known until it has been done once:
+    // worth writing down (dev-1's was not: docs/otp/dev-1/RECORD.md, #100).
+    shell_printf(sh, "It took %lu ms.\n", (unsigned long)took_ms);
+    log_msg(SOS_LOG_KERN | SOS_LOG_NOTICE, "rootsecret burn: took %lu ms", (unsigned long)took_ms);
+    shell_printf(sh, "You can let go of the button.\n");
+    return false;
+}
+
+static void on_burn_word(shell_t *sh, char *answer, void *arg) {
+    (void)arg;
+    if (!answer || strcmp(answer, burn_rehearse ? "REHEARSE" : "BURN")) {
+        shell_eprintf(sh, "not confirmed: nothing was written\n");
+        return;
+    }
+    burn_deadline_ms = time_us_64() / 1000 + BURN_WAIT_MS;
+    burn_held_since_ms = 0;
+    shell_printf(sh, "Hold the BOOTSEL button now, and keep it held until told to let go "
+                     "(%u s to start; Ctrl-C cancels).\n", BURN_WAIT_MS / 1000u);
+    shell_printf(sh, "If the board restarts while the button is held it comes up in the USB "
+                     "bootloader, not broken:\n");
+    shell_printf(sh, "`picotool reboot` brings it back.\n");
+    shell_run_job(sh, burn_job, NULL);
+}
+
+static void on_burn_serial(shell_t *sh, char *answer, void *arg) {
+    (void)arg;
+    char serial[2 * PICO_UNIQUE_BOARD_ID_SIZE_BYTES + 1];
+    pico_get_unique_board_id_string(serial, sizeof(serial));
+    if (!answer || strcasecmp(answer, serial)) {
+        shell_printf(sh, "that isn't this board's serial: nothing was written\n");
+        return;
+    }
+    shell_ask(sh, burn_rehearse ? "Type REHEARSE to spend one OTP page on purpose: "
+                                : "Type BURN to write to this board's OTP: ",
+              false, on_burn_word, NULL);
+}
+
+static void cmd_rootsecret_burn(shell_t *sh, const char *what) {
+    while (*what == ' ')
+        what++;
+    bool plan = !strcmp(what, "plan");
+    if (*what && !plan && strcmp(what, "rehearse")) {
+        shell_eprintf(sh, "usage: rootsecret burn [plan | rehearse]\n");
+        shell_job_failed(sh);
+        return;
+    }
+    rootburn_report_t rep;
+    unsigned to_lock;
+    rootburn_plan(&rep, &to_lock);
+    if (rep.result == ROOTBURN_OK) {
+        shell_printf(sh, "It would use OTP page %u (rows 0x%03x to 0x%03x)", rep.page,
+                     rep.page * 64, rep.page * 64 + 63);
+        if (to_lock)
+            shell_printf(sh, ", after locking %u earlier, spent page%s", to_lock,
+                         to_lock == 1 ? "" : "s");
+        shell_printf(sh, ".\n");
+    } else if (rep.result == ROOTBURN_RELOCKED) {
+        shell_printf(sh, "This board has its root secret in OTP page %u. It would write no "
+                         "secret; it would lock %u page%s\nthat the bootloader can still "
+                         "write.\n", rep.page, to_lock, to_lock == 1 ? "" : "s");
+    } else {
+        shell_printf(sh, "%s.\n", rootburn_result_text(rep.result));
+        return;
+    }
+    if (plan) {
+        shell_printf(sh, "BOOTSEL button: %s. Nothing was written.%s\n",
+                     rootburn_button() ? "held" : "not held",
+                     burn_stopped ? " (This image refuses further runs until a restart: an "
+                                    "earlier run failed.)" : "");
+        return;
+    }
+    if (!shell_require_console(sh) || shell_refused_on_trial(sh, "rootsecret burn"))
+        return;
+    if (burn_stopped) {
+        shell_printf(sh, "An earlier run on this board ended in an error. Nothing more is "
+                         "written until that is understood\nand the board has been "
+                         "restarted (`dmesg` has what happened).\n");
+        return;
+    }
+    burn_rehearse = !strcmp(what, "rehearse");
+    if (burn_rehearse && rep.result == ROOTBURN_RELOCKED) {
+        shell_printf(sh, "This board already has its secret: there is nothing to rehearse.\n");
+        return;
+    }
+    shell_printf(sh, "\nTHIS WRITES ONE-TIME-PROGRAMMABLE MEMORY. IT CANNOT BE UNDONE.\n");
+    if (rep.result == ROOTBURN_RELOCKED)
+        shell_printf(sh, "It locks the pages named above, for good. No secret is written.\n");
+    else if (burn_rehearse)
+        shell_printf(sh, "Rehearsal: it writes 32 random bytes into that page and stops before "
+                         "they become a root\nsecret. The page is then spent for good, and "
+                         "locked. This board has %u such pages.\n", (unsigned)ROOTOTP_PAGES);
+    else {
+        shell_printf(sh, "It writes a new root secret into that page and locks it. Everything "
+                         "this board has\n");
+        shell_printf(sh, "sealed so far (configuration, host key, cards) is under its old root "
+                         "secret and will\n");
+        shell_printf(sh, "not open afterwards. The secret is made on the board and never "
+                         "shown.\n");
+    }
+    shell_ask(sh, "Type this board's serial number to go on: ", false, on_burn_serial, NULL);
+}
+#endif // SOS_BURN_IMAGE
+
 // `rootsecret`: the state of the secret every stored key is derived from (core/keyprov.h);
 // `rootsecret forget` (console): clear a record that can't be used, the explicit way out. A
 // usable secret can't be cleared here: that would silently lock everything sealed with it.
 static void cmd_rootsecret(shell_t *sh, const char *args) {
     int state = rootflash_state();
+#ifdef SOS_BURN_IMAGE
+    if (args && !strncmp(args, "burn", 4) && (args[4] == '\0' || args[4] == ' ')) {
+        cmd_rootsecret_burn(sh, args + 4);
+        return;
+    }
+#endif
     if (rootsource() != ROOTSRC_FLASH) {
         // In OTP, or none at all: there is no flash record in play, and nothing to forget.
         shell_printf(sh, "root secret: %s\n", rootsource_describe());
@@ -1886,7 +2089,9 @@ static void console_auto_locked(const char *why) {
 
 static void clear_counts(void) {
     failflash_clear();
+#ifdef SOS_PERMANENT_COMMANDS
     shred_board_ssh_clear();            // who has the console's password lets SSH try again
+#endif
 }
 
 static const login_hooks_t console_login = {
@@ -2501,6 +2706,7 @@ static void run_crash(shell_t *sh, char *args) {
         crash_canary(sh);
         return;
     }
+#ifdef SOS_PERMANENT_COMMANDS
     if (args && !strcmp(args, "keymode")) {     // a start in key mode that writes nothing
         if (!shell_require_console(sh) || shell_refused_on_trial(sh, "crash keymode"))
             return;
@@ -2511,6 +2717,7 @@ static void run_crash(shell_t *sh, char *args) {
         shell_job_failed(sh);
         return;
     }
+#endif
     if (args && crash_memguard(sh, args))
         return;
 #endif
@@ -3032,11 +3239,16 @@ static const shell_word_t log_words[] = {
     {"file", levels, SHELL_ROOT}, {"rotate", rotate_words, SHELL_ROOT},
 #endif
     END};
+#ifdef SOS_PERMANENT_COMMANDS
 static const shell_word_t shred_words[] = {W("plan"), W("lock"), W("full"), END};
 static const shell_word_t secure_words[] = {W("plan"), END};
 static const shell_word_t bootkey_words[] = {
     {"add", NULL, SHELL_CONSOLE},
     {"revoke", (const shell_word_t[]){W("0"), W("1"), W("2"), W("3"), END}, SHELL_CONSOLE}, END};
+#define BOOTKEY_WORDS bootkey_words
+#else
+#define BOOTKEY_WORDS NULL
+#endif
 static const shell_word_t config_words[] = {{"reset", NULL, SHELL_CONSOLE}, END};
 static const shell_word_t sensitivities[] = {W("0"), W("1"), W("2"), W("3"), END};
 static const shell_word_t glitch_words[] = {
@@ -3045,6 +3257,9 @@ static const shell_word_t glitch_words[] = {
     {"default", NULL, SHELL_ROOT}, {"trig", NULL, SHELL_ROOT}, END};
 static const shell_word_t rootsecret_words[] = {
     {"forget", NULL, SHELL_CONSOLE},
+#ifdef SOS_BURN_IMAGE
+    {"burn", (const shell_word_t[]){W("plan"), W("rehearse"), END}, SHELL_CONSOLE},
+#endif
     END};
 #if SOS_HAVE_FILES
 static const shell_word_t sd_group_words[] = {
@@ -3149,7 +3364,10 @@ static const shell_word_t crash_words[] = {W("fault"), W("stack"), W("panic"), W
                                            W("brownout"), W("canary"), W("run-heap"), W("run-stack"),
                                            W("run-static"), W("run-psram"), W("write-vectors"),
                                            W("write-code"), W("write-image"), W("unguard"),
-                                           W("handlers"), W("dma"), W("keymode"),
+                                           W("handlers"), W("dma"),
+#ifdef SOS_PERMANENT_COMMANDS
+                                           W("keymode"),
+#endif
 #endif
                                            END};
 static const shell_word_t uptime_words[] = {W("history"), END};
@@ -3201,9 +3419,11 @@ static const shell_cmd_t commands[] = {
 #ifdef SOS_PSRAM_TEST
     {"psram", psram_command, NULL, NULL, SHELL_ROOT},     // docs/design/psram.md §8
 #endif
-    {"bootkey", run_bootkey, NULL, bootkey_words, 0},
+    {"bootkey", run_bootkey, NULL, BOOTKEY_WORDS, 0},
+#ifdef SOS_PERMANENT_COMMANDS
     {"secure", run_secure, NULL, secure_words, 0},
     {"shred", shred_command, NULL, shred_words, SHELL_ROOT | SHELL_SCREEN},   // the prompt's only
+#endif
 #if SOS_HAVE_SLOTS
     {"update", NULL, update_command, NULL, SHELL_ROOT | UPDATE_FLAGS},
 #endif

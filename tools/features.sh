@@ -65,6 +65,12 @@ combos=(
     "plus2w-python-test:--features-of plus2w -DSOS_FEATURE_PYTHON=ON -DSOS_TEST_COMMANDS=ON"
     # The Pico 2 W with update slots (docs/design/ota.md §3), which hold only a small image.
     "pico2w-ota:--preset minsize --features-of pico2w-ota"
+    # What changes a board for good (docs/security/keys-on-the-board.md): built only, never flashed from here.
+    "permanent:-DSOS_PERMANENT_COMMANDS=ON"
+    "permanent-ota-test:--preset minsize --features-of pico2w-ota -DSOS_PERMANENT_COMMANDS=ON -DSOS_TEST_COMMANDS=ON"
+    "permanent-plus2w-release:--preset release --features-of plus2w -DSOS_PERMANENT_COMMANDS=ON"
+    "permanent-none:--features-of pico2w-none -DSOS_PERMANENT_COMMANDS=ON"
+    "burn:-DSOS_BURN_IMAGE=ON"      # built only, too
     # Each board with no carrier (docs/design/build-targets.md §3), Debug and Release: no card
     # code, MAIL and HTTPD off. Then the joints of no card with Lua off and with the test
     # commands.
