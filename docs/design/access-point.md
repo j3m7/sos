@@ -301,7 +301,7 @@ Wi-Fi starts. Its longest is 664 bytes of 4,036 (`NETWORK_LONGEST`, `src/net/net
 | on | off by default |
 | network name | up to 32 bytes; default `sos-` and the board's hostname, cut to 32 |
 | passphrase | 20 random characters, made at the first `wifi ap on`; **secret**, sealed with the record |
-| security | `wpa2`; `wpa3` and `wpa3-wpa2` once tested |
+| security | `wpa2`, the default; `wpa3` and `wpa3-wpa2` once tested. One that was chosen is told from the default, which may change then |
 | channel | 1 to 13, as the country allows; default 6 |
 | address and length | the board's address in a private subnet, `/24` to `/28`; default `192.168.4.1/24`, on every board: it must be changed before a board forwards (§13, stage 3) |
 

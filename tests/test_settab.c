@@ -285,7 +285,7 @@ TEST(everything_at_its_longest) {
     n->ap_on = 1;
     memset(n->ap_name, 'n', sizeof(n->ap_name) - 1);
     memset(n->ap_password, 'p', sizeof(n->ap_password) - 1);
-    n->ap_security = 2;
+    n->ap_security = 3;
     n->ap_channel = 13;
     memcpy(n->ap_addr, "\x0a\1\2\3", 4);
     n->ap_prefix = 28;
@@ -499,6 +499,27 @@ TEST(optional_fields_are_kept) {
     CHECK(!settab_replace(net, &a, again, sizeof(want), &n) && n == 0);
     for (size_t i = 0; i < sizeof(again); i++)
         CHECK(again[i] == (i < sizeof(want) ? 0 : 0xee));
+}
+
+// The bytes of its fields: the format, which never changes.
+TEST(the_own_network_as_saved) {
+    memset(&a, 0, sizeof(a));
+    settings_network_t *n = &a.network;
+    n->ap_on = 1;
+    strcpy(n->ap_name, "sos");
+    strcpy(n->ap_password, "12345678");
+    n->ap_security = 1;
+    n->ap_channel = 11;
+    memcpy(n->ap_addr, "\xc0\xa8\4\1", 4);
+    n->ap_prefix = 24;
+    CHECK(encode(&settings_network_table, true));
+    static const uint8_t want[] = {15, 0x80, 1, 0, 1, 16, 0x80, 3, 0, 's', 'o', 's',
+                                   17, 0x80, 8, 0, '1', '2', '3', '4', '5', '6', '7', '8',
+                                   18, 0x80, 1, 0, 1, 19, 0x80, 1, 0, 11,
+                                   20, 0x80, 4, 0, 192, 168, 4, 1, 21, 0x80, 1, 0, 24};
+    CHECK(len == sizeof(want) && !memcmp(list, want, len));
+    CHECK_EQ(one(&settings_network_table, 18 | SETREC_TAG_OPTIONAL, "\3", 1, true), SETTAB_OK);
+    CHECK_EQ(one(&settings_network_table, 18 | SETREC_TAG_OPTIONAL, "\4", 1, true), SETTAB_NEWER);
 }
 
 // The board's own network: firmware from before it reads the rest of the record, and keeps it.
@@ -756,6 +777,7 @@ TEST_MAIN(RUN(the_tables_are_well_formed); RUN(defaults_are_an_empty_list);
           RUN(what_is_newer_and_what_is_damage); RUN(one_too_many);
           RUN(secrets_are_sealed); RUN(the_password_verifier); RUN(a_word_reserved_later);
           RUN(lists_of_fields);
-          RUN(optional_fields_are_kept); RUN(the_own_network_and_older_firmware); RUN(a_known_optional_field);
+          RUN(optional_fields_are_kept); RUN(the_own_network_as_saved);
+          RUN(the_own_network_and_older_firmware); RUN(a_known_optional_field);
           RUN(the_wifi_retries_and_older_firmware); RUN(the_wifi_keys_and_older_firmware);
           RUN(the_format_is_fixed);)

@@ -27,8 +27,24 @@ void ap_conf_name(const settings_network_t *net, const char *hostname, char out[
              net->ap_name[0] ? net->ap_name : hostname);
 }
 
-unsigned ap_conf_channel(const settings_network_t *net) {
-    return net->ap_channel ? net->ap_channel : AP_CHANNEL_DEFAULT;
+// Channels 12 and 13 aren't for everywhere. Without a country, and where they are closed or were for
+// long, 11 is the last one: too few is no harm.
+static bool allowed(unsigned channel, const char *country) {
+    static const char eleven[][3] = {"US", "CA", "MX", "TW", "CO", "PR"};
+    if (channel <= 11)
+        return true;
+    for (unsigned i = 0; i < sizeof(eleven) / sizeof(eleven[0]); i++)
+        if (!strcmp(country, eleven[i]))
+            return false;
+    return country[0] != '\0';
+}
+
+unsigned ap_conf_channel(const settings_network_t *net, const char *country) {
+    return net->ap_channel && allowed(net->ap_channel, country) ? net->ap_channel : AP_CHANNEL_DEFAULT;
+}
+
+unsigned ap_conf_security(const settings_network_t *net) {
+    return net->ap_security ? net->ap_security : AP_WPA2;
 }
 
 void ap_conf_address(const settings_network_t *net, uint32_t *address, uint8_t *prefix) {
@@ -58,7 +74,7 @@ const char *ap_conf_set_channel(settings_network_t *net, const char *text, const
     long n = is_default(text) ? 0 : prefix_number(text, '\0', 13, NULL);
     if (n < 0 || (!n && !is_default(text)))
         return "a channel from 1 to 13";
-    if (n > 11 && (!country[0] || !strcmp(country, "US") || !strcmp(country, "CA")))
+    if (!allowed((unsigned)n, country))
         return "channels 12 and 13 need a country that allows them ('wifi country')";
     net->ap_channel = (uint8_t)n;
     return NULL;
