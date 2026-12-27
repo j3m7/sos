@@ -71,7 +71,7 @@ static void every_sector_is_erased(void) {
         CHECK_EQ(last_done, SECTORS);
         uint8_t buf[512];
         uint64_t where;
-        CHECK(card_erase_check(&io, SECTORS, 4096, buf, &where));
+        CHECK_EQ(card_erase_check(&io, SECTORS, 4096, buf, &where), CARD_EMPTY);
     }
 }
 
@@ -107,12 +107,12 @@ static void old_data_is_found(void) {
         fresh();
         CHECK_EQ(card_erase_all(&io, SECTORS, 0), CARD_ERASED);
         card[at[i]] = OLD;
-        CHECK(!card_erase_check(&io, SECTORS, 4096, buf, &where));
+        CHECK_EQ(card_erase_check(&io, SECTORS, 4096, buf, &where), CARD_NOT_EMPTY);
         CHECK_EQ(where, at[i]);
         card[at[i]] = 0;
-        CHECK(card_erase_check(&io, SECTORS, 4096, buf, &where));
+        CHECK_EQ(card_erase_check(&io, SECTORS, 4096, buf, &where), CARD_EMPTY);
         unreadable = at[i];             // one that can't be read isn't known to be empty
-        CHECK(!card_erase_check(&io, SECTORS, 4096, buf, &where));
+        CHECK_EQ(card_erase_check(&io, SECTORS, 4096, buf, &where), CARD_UNREADABLE);
         CHECK_EQ(where, at[i]);
     }
 }

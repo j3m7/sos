@@ -2203,13 +2203,17 @@ static const char *format_erase_card(card_job_t *job) {
         return "the encryption header can't be read back";
     card_erased_t r = card_erase_all(&io, job->sectors, w->au_sectors);
     if (r == CARD_ERASE_LATE)
-        return sdcard_erase_stuck() ? "the card is still busy erasing: take it out and put it in"
+        return sdcard_erase_stuck() ? "the card is still busy erasing: take it out and put it in, or "
+                                      "reset the board"
                                     : "the card took longer to erase than it says it may";
     if (r != CARD_ERASED)
         return sdcard_hold_stopped() ? "stopped" : "the card failed to erase a part of itself";
-    if (!card_erase_check(&io, job->sectors, SDCRYPT_BACKUP, w->buf, &where)) {
-        snprintf(why, sizeof(why), "sector %llu isn't empty after the erase: old data may be left",
-                 (unsigned long long)where);
+    card_empty_t empty = card_erase_check(&io, job->sectors, SDCRYPT_BACKUP, w->buf, &where);
+    if (sdcard_hold_stopped())
+        return "stopped";
+    if (empty != CARD_EMPTY) {
+        snprintf(why, sizeof(why), "sector %llu %s after the erase: old data may be left",
+                 (unsigned long long)where, empty == CARD_NOT_EMPTY ? "isn't empty" : "can't be read");
         return why;
     }
     uint32_t ms = (uint32_t)((time_us_64() - t0) / 1000);

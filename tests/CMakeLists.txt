@@ -4090,6 +4090,11 @@ if (TARGET wolfcrypt_host)
         a_format_is_refused_when_the_erase_did_nothing
         a_format_is_refused_when_the_erase_left_data
         a_format_with_erase_needs_an_erase_command
+        a_format_stops_when_an_erase_is_refused
+        a_format_stops_when_an_erase_is_late
+        a_format_stops_at_a_sector_it_cannot_read
+        a_format_stops_at_a_config_reset
+        a_format_stops_at_a_config_reset_in_the_last_piece
         psram_goes_through_sram_on_a_plain_card
         psram_goes_through_sram_on_an_encrypted_card
         a_constant_goes_through_sram_on_a_plain_card

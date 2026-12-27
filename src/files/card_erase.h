@@ -18,6 +18,12 @@ typedef enum {
     CARD_ERASE_LATE,                    // the card outlasted its time: stopped at once
 } card_erased_t;
 
+typedef enum {
+    CARD_EMPTY,
+    CARD_NOT_EMPTY,
+    CARD_UNREADABLE,
+} card_empty_t;
+
 typedef struct {
     void *ctx;
     card_erased_t (*erase)(void *ctx, uint64_t first, uint32_t count);
@@ -30,9 +36,9 @@ typedef struct {
 card_erased_t card_erase_all(const card_erase_io_t *io, uint64_t sectors, uint32_t au_sectors);
 
 // Do CARD_ERASE_SAMPLES sectors spread evenly over the card, its last one and sector `also` each
-// read as erased, all 0x00 or all 0xff? If not, *where is the first that doesn't, or can't be read.
+// read as erased, all 0x00 or all 0xff? If not, *where is the first that doesn't or can't be read.
 // buf: 512 bytes the card's reads may go to.
-bool card_erase_check(const card_erase_io_t *io, uint64_t sectors, uint64_t also, uint8_t *buf,
-                      uint64_t *where);
+card_empty_t card_erase_check(const card_erase_io_t *io, uint64_t sectors, uint64_t also,
+                              uint8_t *buf, uint64_t *where);
 
 #endif

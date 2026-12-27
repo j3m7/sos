@@ -1182,6 +1182,52 @@ static void format_after_a_bad_erase(unsigned keeps) {
 TEST(a_format_is_refused_when_the_erase_did_nothing) { format_after_a_bad_erase(1); }
 TEST(a_format_is_refused_when_the_erase_left_data) { format_after_a_bad_erase(3); }
 
+// The other ways it ends before the format: each said for what it is, and no volume made.
+static void format_stops(const char *words, const char *said) {
+    CHECK(format_run_on(words));
+    CHECK(strstr(told, said) != NULL);
+    if (!strstr(told, said))
+        printf("told: %s\n", told);
+    CHECK(!sdcard_mounted());
+}
+TEST(a_format_stops_when_an_erase_is_refused) {
+    plain_card();
+    fill();
+    cfg.erase_refused = 3;
+    format_stops("plain erase", "not formatted: the card failed to erase a part of itself");
+    CHECK_EQ(sd.erases, 10);            // two that work, then eight in a row
+}
+TEST(a_format_stops_when_an_erase_is_late) {
+    plain_card();
+    fill();
+    cfg.erase_busy_ms = 130000;
+    format_stops("plain erase", "not formatted: the card took longer to erase than it says it may");
+    CHECK_EQ(sd.erases, 1);
+}
+TEST(a_format_stops_at_a_sector_it_cannot_read) {
+    plain_card();
+    fill();
+    cfg.read_as = READ_NO_TOKEN;
+    cfg.bad[cfg.n_bad++] = CARD_SECTORS - 1;
+    format_stops("plain erase", "can't be read after the erase");
+}
+// `config reset` during the erase, in the middle and in its last piece.
+static unsigned reset_at;
+static void config_reset(void) {
+    if (sd.erases == reset_at)
+        sdcard_owner_gone();
+}
+static void reset_in_an_erase(unsigned at) {
+    encrypted_card();
+    fill();
+    reset_at = at;
+    cfg.on_erase = config_reset;
+    format_stops("erase", "not formatted: stopped");
+    CHECK_EQ(sd.erases, at);
+}
+TEST(a_format_stops_at_a_config_reset) { reset_in_an_erase(5); }
+TEST(a_format_stops_at_a_config_reset_in_the_last_piece) { reset_in_an_erase(CARD_SECTORS / 8192); }
+
 TEST(a_format_with_erase_needs_an_erase_command) {
     encrypted_card();
     fill();
@@ -1341,6 +1387,11 @@ int main(int argc, char **argv) {
     RUN(a_format_is_refused_when_the_erase_did_nothing);
     RUN(a_format_is_refused_when_the_erase_left_data);
     RUN(a_format_with_erase_needs_an_erase_command);
+    RUN(a_format_stops_when_an_erase_is_refused);
+    RUN(a_format_stops_when_an_erase_is_late);
+    RUN(a_format_stops_at_a_sector_it_cannot_read);
+    RUN(a_format_stops_at_a_config_reset);
+    RUN(a_format_stops_at_a_config_reset_in_the_last_piece);
     RUN(psram_goes_through_sram_on_a_plain_card);
     RUN(psram_goes_through_sram_on_an_encrypted_card);
     RUN(a_constant_goes_through_sram_on_a_plain_card);

@@ -110,7 +110,8 @@ shred_card_t sdcard_shred(bool full, void (*say)(const char *text)) {
     ok = headers(buf) && ok;
     shred_card_t r = !ok ? SHRED_CARD_FAILED : over ? SHRED_CARD_DONE
                    : full || !erased ? SHRED_CARD_FAILED
-                   : card_erase_check(&card_io, sectors, SDCRYPT_BACKUP, buf, &where) ? SHRED_CARD_DONE : SHRED_CARD_LEFT;
+                   : card_erase_check(&card_io, sectors, SDCRYPT_BACKUP, buf, &where) == CARD_EMPTY
+                       ? SHRED_CARD_DONE : SHRED_CARD_LEFT;
     heap_release(HEAP_FILES, buf);
     sdcard_hold_end();
     return r;

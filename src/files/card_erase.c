@@ -34,14 +34,16 @@ static bool erased(const uint8_t *buf) {
     return true;
 }
 
-bool card_erase_check(const card_erase_io_t *io, uint64_t sectors, uint64_t also, uint8_t *buf,
-                      uint64_t *where) {
+card_empty_t card_erase_check(const card_erase_io_t *io, uint64_t sectors, uint64_t also,
+                              uint8_t *buf, uint64_t *where) {
     for (unsigned i = 0; i < CARD_ERASE_SAMPLES + 2; i++) {
         *where = i < CARD_ERASE_SAMPLES ? sectors * i / CARD_ERASE_SAMPLES
                : i == CARD_ERASE_SAMPLES ? sectors - 1 : also;
         io->beat(io->ctx, sectors);
-        if (!io->read(io->ctx, *where, buf) || !erased(buf))
-            return false;
+        if (!io->read(io->ctx, *where, buf))
+            return CARD_UNREADABLE;
+        if (!erased(buf))
+            return CARD_NOT_EMPTY;
     }
-    return true;
+    return CARD_EMPTY;
 }
