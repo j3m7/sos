@@ -28,9 +28,9 @@
 //   complete     the marker row reads 0xa55a. Its secret is used if the check matches.
 //   spent        something is written and the marker row is still blank: a write that stopped
 //                before the marker. Skipped for good.
-//   shredded     every bit of the secret, check, marker and chaff rows is set: `shred` overwrote
-//                them (core/shredotp.h). Skipped for good, as a spent page is. Until the last of
-//                them is written the page is damaged: the marker goes first.
+//   shredded     the marker row has all its bits set, or all but a few that never took: `shred`
+//                overwrote it (core/shredotp.h), before the page's other rows. Skipped for good, as
+//                a spent page is. No written marker comes near it: 0xa55a sets 13 bits at most.
 //   damaged      the marker row holds something that isn't the marker
 //   unreadable   a row can't be read (it comes back as all ones)
 //
@@ -87,6 +87,7 @@
 #define ROOTOTP_CHECK_LEN   4
 #define ROOTOTP_MARKER_ROW  18
 #define ROOTOTP_MARKER      0xa55au
+#define ROOTOTP_SHRED_BITS  20          // so many of the marker row's 24 bits: shredded
 #define ROOTOTP_CHAFF_ROW   32
 
 // The OTP row number of row `row` of the list's page `index` (0..ROOTOTP_PAGES-1).

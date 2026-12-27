@@ -13,6 +13,7 @@
 #include "hardware/structs/watchdog.h"
 #include "hardware/sync.h"
 #include "hardware/watchdog.h"
+#include "hardware/xip_cache.h"
 #include "pico/stdlib.h"
 #if SOS_BOARD_PLUS2
 #include "hardware/psram.h"
@@ -100,6 +101,7 @@ void shred_board_memory(void) {
     extern char __psram_end__;
     if (psram_is_available())
         zero((uintptr_t)&__psram_end__, XIP_BASE + 0x01000000u + psram_get_size());
+    xip_cache_clean_all();              // the last of it to the chip
 #endif
 }
 
@@ -211,13 +213,13 @@ static void __attribute__((noreturn)) __no_inline_not_in_flash_func(erase_all)(v
 static const uint8_t report_magic[8] = { 'S', 'O', 'S', 's', 'h', 'r', 'd', 'R' };
 typedef struct {
     uint8_t magic[8];
-    uint8_t areas_failed, otp_shredded, otp_kept, otp_failed, card, new_secret, locked_out, full;
+    uint8_t areas_failed, otp_shredded, secret_left, otp_failed, card, new_secret, locked_out, full;
 } saved_t;
 _Static_assert(sizeof(saved_t) == 16 && SHRED_AREAS <= 8, "one byte each");
 
 static void report_save(const shred_report_t *r) {
     saved_t s = { .areas_failed = (uint8_t)r->areas_failed, .otp_shredded = (uint8_t)r->otp.shredded,
-                  .otp_kept = (uint8_t)r->otp.kept, .otp_failed = (uint8_t)r->otp.failed,
+                  .secret_left = r->otp.secret_left, .otp_failed = (uint8_t)r->otp.failed,
                   .card = (uint8_t)r->card, .new_secret = r->new_secret, .locked_out = r->locked_out,
                   .full = !!(r->flags & SHRED_FULL) };
     memcpy(s.magic, report_magic, sizeof(s.magic));
@@ -226,7 +228,7 @@ static void report_save(const shred_report_t *r) {
 }
 
 void shred_board_report(void) {
-    static const char *const cards[] = { "no card was in", "the card was erased",
+    static const char *const cards[] = { "no card answered: IF ONE WAS IN, IT STILL HOLDS ITS DATA", "the card was erased",
                                          "PARTS OF THE CARD STILL HOLD DATA", "THE CARD COULDN'T BE ERASED" };
     saved_t s;
     if (!usable())
@@ -234,12 +236,11 @@ void shred_board_report(void) {
     memcpy(&s, sector(), sizeof(s));
     if (memcmp(s.magic, report_magic, sizeof(s.magic)) || settings_console_has_password())
         return;
-    bool bad = s.areas_failed || s.otp_failed || s.locked_out || s.card == SHRED_CARD_FAILED ||
-               s.card == SHRED_CARD_LEFT;
+    bool bad = s.areas_failed || s.secret_left || s.otp_failed || s.locked_out || s.card != SHRED_CARD_DONE;
     log_msg(SOS_LOG_AUTH | (bad ? SOS_LOG_ERR : SOS_LOG_NOTICE),
             "shred: this board was shredded: flash %s; root secret in OTP %s; %s%s%s",
             s.areas_failed ? "FAILED IN PART" : "erased",
-            s.otp_failed ? "NOT WHOLLY OVERWRITTEN" : s.otp_kept ? "kept, as its page is locked"
+            s.secret_left ? "STILL THERE" : s.otp_failed ? "overwritten but for some bits"
             : s.otp_shredded ? "overwritten" : "none",
             s.card < sizeof(cards) / sizeof(cards[0]) ? cards[s.card] : "?",
             s.full && s.card == SHRED_CARD_DONE ? ", every sector overwritten" : "",

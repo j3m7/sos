@@ -47,17 +47,24 @@ void shredotp_run(const rootburn_ops_t *ops, shredotp_report_t *rep) {
         unsigned page = ROOTOTP_FIRST_PAGE + i, bit = 1u << i;
         roototp_page_t was = roototp_page(r, i);
         bool written = false;           // roototp_page() calls a blank page that is locked "spent"
-        for (unsigned row = 0; row < ROOTOTP_PAGE_ROWS; row++)
-            written = written || r->raw(r->ctx, ROOTOTP_ROW(i, row)) != 0;
+        bool all_set = true;            // not only the marker, which is what makes it shredded
+        for (unsigned row = 0; row < ROOTOTP_PAGE_ROWS; row++) {
+            uint32_t v = r->raw(r->ctx, ROOTOTP_ROW(i, row));
+            written = written || v != 0;
+            all_set = all_set && (!roototp_used_row(row) || v == ALL);
+        }
         if (!written)
             continue;
-        if (was == ROOTOTP_UNREADABLE)
+        if (was == ROOTOTP_UNREADABLE) {
             rep->failed |= bit;
-        else if (was != ROOTOTP_SHREDDED && !roototp_secure_can_write(r->lock1(r->ctx, page)))
+        } else if (all_set) {
+            rep->shredded |= bit;
+            lock(ops, page);
+        } else if (!roototp_secure_can_write(r->lock1(r->ctx, page))) {
             rep->kept |= bit;
-        else if (was != ROOTOTP_SHREDDED && !overwrite(ops, i))
-            rep->failed |= bit;
-        else {
+        } else if (!overwrite(ops, i)) {
+            rep->failed |= bit;         // left writable: the next run tries the rest again
+        } else {
             rep->shredded |= bit;
             lock(ops, page);
         }

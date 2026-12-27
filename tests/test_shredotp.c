@@ -218,7 +218,7 @@ TEST(a_marker_written_in_part) {
     for (uint32_t set = left;; set = (set - 1) & left) {
         otp[ROOTOTP_ROW(0, ROOTOTP_MARKER_ROW)] = was | set;
         roototp_find_t f = roototp_find(rd, &index);
-        CHECK(f == ROOTOTP_FOUND ? roototp_read(rd, index, s) : f == ROOTOTP_BAD_MARKER);
+        CHECK(f == ROOTOTP_FOUND ? roototp_read(rd, index, s) : f == ROOTOTP_BAD_MARKER || f == ROOTOTP_NONE_YET);
         if (!set)
             break;
     }

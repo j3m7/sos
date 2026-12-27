@@ -9,11 +9,12 @@
 
 #define UNREADABLE 0xffffffffu
 
-// `count` of the copies is what the chip asks for. All are written.
+// `count` of the copies must have it: what the chip asks for, and for the debug port more, as a copy can be
+// lost later. (With 3 of the last one's the board is dead already.) All are written.
 typedef struct { unsigned row, copies, count; uint32_t bits; const char *text; } lock_t;
 static const lock_t locks[] = {
     { 0x48, 3, 2, 7u << 17, "turning the boot loader off didn't take" },    // BOOT_FLAGS0.DISABLE_BOOTSEL_*
-    { 0x40, 8, 3, 1u << 2, "turning the debug port off didn't take" },      // CRIT1.DEBUG_DISABLE
+    { 0x40, 8, 6, 1u << 2, "turning the debug port off didn't take" },      // CRIT1.DEBUG_DISABLE
     { KEYBURN_FLAGS_ROW, KEYBURN_FLAGS_COPIES, 2, 0xfu << 8, "revoking the boot keys didn't take" },
     { 0x40, 8, 3, 1u << 0, "turning secure boot on didn't take" },          // CRIT1.SECURE_BOOT_ENABLE
 };

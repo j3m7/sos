@@ -24,18 +24,14 @@ bool roototp_used_row(unsigned row) {
 }
 
 roototp_page_t roototp_page(const roototp_reader_t *r, unsigned index) {
-    bool blank = true, all_set = true;
+    bool blank = true;
     for (unsigned row = 0; row < ROOTOTP_PAGE_ROWS; row++) {
         uint32_t raw = r->raw(r->ctx, ROOTOTP_ROW(index, row));
         if (raw == UNREADABLE)          // a raw row has 24 bits
             return ROOTOTP_UNREADABLE;
         if (raw & 0xffffffu)
             blank = false;
-        if (roototp_used_row(row) && (raw & 0xffffffu) != 0xffffffu)
-            all_set = false;
     }
-    if (all_set)
-        return ROOTOTP_SHREDDED;
     if (blank)
         // Never written. If the firmware could never write it either, it is no place for a
         // secret: passed over like a spent page.
@@ -45,8 +41,11 @@ roototp_page_t roototp_page(const roototp_reader_t *r, unsigned index) {
     // The marker row: blank means the write stopped before it; the marker means complete;
     // anything else is neither, and must not be taken for "spent" and passed over.
     unsigned marker_row = ROOTOTP_ROW(index, ROOTOTP_MARKER_ROW);
-    if ((r->raw(r->ctx, marker_row) & 0xffffffu) == 0)
+    uint32_t marker = r->raw(r->ctx, marker_row) & 0xffffffu;
+    if (marker == 0)
         return ROOTOTP_SPENT;
+    if (__builtin_popcount(marker) >= ROOTOTP_SHRED_BITS)
+        return ROOTOTP_SHREDDED;
     return r->ecc(r->ctx, marker_row) == ROOTOTP_MARKER ? ROOTOTP_COMPLETE : ROOTOTP_DAMAGED;
 }
 

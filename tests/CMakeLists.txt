@@ -4049,6 +4049,7 @@ if (TARGET wolfcrypt_host)
         shred_erases_a_card
         shred_full_overwrites_first
         shred_says_what_an_erase_left
+        shred_waits_for_a_busy_card
         shred_without_a_card_or_an_erase)
         add_test(NAME sd_mount_${case} COMMAND test_sd_mount ${case})
     endforeach()

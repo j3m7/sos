@@ -20,6 +20,7 @@
 #define BLOCK    32u                    // sectors a write
 #define SAMPLES  256u
 #define GIVE_UP  8u                     // failed writes in a row
+#define START_TRIES 30u                 // a second apart
 #define UNKNOWN_AU 8192u                // 4 MB, as `sd trim` takes it
 
 static bool headers(uint8_t *buf) {
@@ -97,7 +98,15 @@ static bool looks_empty(uint8_t *buf, uint64_t sectors) {
 shred_card_t sdcard_shred(bool full, void (*say)(const char *text)) {
     char why[80];
     uint64_t sectors;
-    if (!sdcard_hold_begin(SDCARD_HOLD_RAW, "shred", NULL, &sectors, why, sizeof(why)))
+    // The restart didn't take the card's power: it may still be at what it was doing before.
+    bool up = false;
+    for (unsigned n = 0; n < START_TRIES && !up; n++) {
+        if (n)
+            sleep_ms(1000);
+        wdog_feed();
+        up = sdcard_hold_begin(SDCARD_HOLD_RAW, "shred", NULL, &sectors, why, sizeof(why));
+    }
+    if (!up)
         return strcmp(why, "no card") ? SHRED_CARD_FAILED : SHRED_CARD_NONE;
     uint8_t *buf = heap_alloc(HEAP_FILES, BLOCK * SECTOR);
     if (!buf) {

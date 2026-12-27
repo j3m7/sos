@@ -67,9 +67,9 @@ static void list(shell_t *sh, unsigned flags) {
                          "written, the board is locked out for good.\n");
 }
 
-// The SSH connection's last lines go out, for at most a second. What had to go is gone.
+// The SSH connection's last lines go out, for at most 2 seconds. What had to go is gone.
 static void let_out(void) {
-    absolute_time_t until = make_timeout_time_ms(1000);
+    absolute_time_t until = make_timeout_time_ms(2000);
     while (!time_reached(until)) {
         wdog_feed();
         if (board_radio_ok())
@@ -116,8 +116,12 @@ static const char *ssh_check(char *answer) {
     if (!shred_board_ssh_count())       // before the check: cut short it counts
         return "the count of wrong passwords can't be kept";
     int r = settings_console_check_now(answer);
-    if (r > 0)
+    if (r > 0) {
+        shred_board_ssh_clear();
         return NULL;
+    }
+    if (!r)
+        return "the password couldn't be checked now: try again";
     ssh_not_before = to_ms_since_boot(get_absolute_time()) + failcount_delay_ms(n + 1);
     log_msg(SOS_LOG_AUTH | SOS_LOG_WARNING, "shred: wrong console password over SSH (%u of %u)", n + 1,
             SHRED_SSH_TRIES);

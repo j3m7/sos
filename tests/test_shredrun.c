@@ -26,6 +26,8 @@ static bool card_in, console_only;
 static uint8_t old_secret[32];
 static int writes, cut_at = -1;
 static unsigned stuck_area = SHRED_AREAS;
+static unsigned stuck_row = ROWS;       // a cell of it never takes
+static uint32_t stuck_bit;
 static unsigned seed = 1;
 static bool (*fence)(unsigned row, uint32_t old, uint32_t bits);
 
@@ -47,7 +49,7 @@ static bool program(unsigned row, uint32_t bits) {
         return true;
     if ((otp[row] & ~bits) || !roototp_secure_can_write(otp[SECURE_LOCK1_ROW(page)]))
         return false;
-    otp[row] |= p > 0 ? bits : bits & rnd();
+    otp[row] |= (p > 0 ? bits : bits & rnd()) & (row == stuck_row ? ~stuck_bit : 0xffffffu);
     return true;
 }
 static bool f_wecc(void *c, unsigned row, uint16_t v) { (void)c; return program(row, statecheck_otp_ecc(v)); }
@@ -133,6 +135,7 @@ static void board(bool secured, bool with_card) {
     otp[SECURE_LOCK1_ROW(0)] = 0x151515;
     cut_at = -1;
     stuck_area = SHRED_AREAS;
+    stuck_row = ROWS;
     console_only = secured;
     card_in = with_card;
     memset(record, 0xff, sizeof(record));
@@ -373,6 +376,45 @@ TEST(a_sector_that_wont_erase) {
     CHECK(rep.new_secret);
 }
 
+// One cell that never takes, in the old secret's page or the new one's, any row and bit: the board gets
+// its new secret all the same, also when it is cut short on the way.
+TEST(a_cell_that_wont_burn) {
+    unsigned used_up = 0;
+    for (unsigned page = 0; page < 2; page++)
+        for (unsigned k = 0; k < 48; k++) {
+            if (!roototp_used_row(k))
+                continue;
+            for (unsigned b = 0; b < 24; b++)
+                for (unsigned cut = 0; cut < 3; cut++) {
+                    shred_report_t rep;
+                    uint8_t s[32];
+                    board(true, true);
+                    stuck_row = ROOTOTP_ROW(page, k);
+                    stuck_bit = 1u << b;
+                    if (page == 0 && (otp[stuck_row] & stuck_bit))
+                        continue;           // it took already
+                    begin(0);
+                    if (cut) {
+                        cut_at = writes + (int)(rnd() % 70);
+                        start(&rep);
+                        cut_at = -1;
+                    }
+                    if (counts())
+                        CHECK(start(&rep));
+                    memset(ram, 0, sizeof(ram));
+                    destroyed();
+                    unsigned i;
+                    if (cut && roototp_find(&root.reader, &i) == ROOTOTP_EXHAUSTED) {
+                        used_up++;          // the cut took one page and the cell another
+                        continue;
+                    }
+                    CHECK(secret(s));
+                    CHECK(memcmp(s, old_secret, 32));
+                }
+        }
+    CHECK(used_up < 20);
+}
+
 TEST(the_locks_fence) {
     for (unsigned row = 0; row < ROWS; row++)
         for (unsigned b = 0; b < 24; b++) {
@@ -392,5 +434,6 @@ TEST_MAIN(
     RUN(a_secret_locked_for_good);
     RUN(three_times);
     RUN(a_sector_that_wont_erase);
+    RUN(a_cell_that_wont_burn);
     RUN(the_locks_fence);
 )

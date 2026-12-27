@@ -76,7 +76,7 @@ void shredrun_finish(const shredrun_ops_t *ops, unsigned flags, shred_report_t *
 
     ops->say(flags & SHRED_FULL ? "card, every sector: hours... " : "card... ");
     rep->card = ops->card(ops->ctx, flags & SHRED_FULL);
-    ops->say(rep->card == SHRED_CARD_DONE ? "done\n" : rep->card == SHRED_CARD_NONE ? "NO CARD\n"
+    ops->say(rep->card == SHRED_CARD_DONE ? "done\n" : rep->card == SHRED_CARD_NONE ? "NO CARD ANSWERED\n"
              : rep->card == SHRED_CARD_LEFT ? "erased, but SOME OF IT STILL HOLDS DATA\n" : "FAILED\n");
 
     if (!erase(ops, SHRED_UPDATE))

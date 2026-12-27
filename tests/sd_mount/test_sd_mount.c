@@ -1133,6 +1133,18 @@ TEST(shred_says_what_an_erase_left) {
     CHECK_EQ(sdcard_shred(false, quiet), SHRED_CARD_LEFT);
 }
 
+// The card was busy when the board restarted, and stays so for 12 seconds.
+TEST(shred_waits_for_a_busy_card) {
+    plain_card();
+    fill();
+    card_power_on();
+    sd.busy_until_ns = now_ns + 12000000000ull;
+    pass_top();
+    CHECK_EQ(sdcard_shred(false, quiet), SHRED_CARD_DONE);
+    CHECK(ms_of(longest_unfed_ns) < (double)WATCHDOG_MS);
+    CHECK_EQ(secrets(), 0);
+}
+
 TEST(shred_without_a_card_or_an_erase) {
     plain_card();
     fill();
@@ -1210,6 +1222,7 @@ int main(int argc, char **argv) {
     RUN(shred_erases_a_card);
     RUN(shred_full_overwrites_first);
     RUN(shred_says_what_an_erase_left);
+    RUN(shred_waits_for_a_busy_card);
     RUN(shred_without_a_card_or_an_erase);
     if (test_unknown_names())
         return 2;

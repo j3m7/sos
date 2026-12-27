@@ -12,8 +12,6 @@
 #include <wolfssl/wolfcrypt/hash.h>
 #include <wolfssl/wolfcrypt/hmac.h>
 
-#include "core/statecheck.h"
-
 #define HEAD 32u
 #define SUM  32u
 static const uint8_t magic[8] = { 'S', 'O', 'S', 's', 'h', 'r', 'd', '1' };
@@ -61,9 +59,9 @@ static bool mac_right(const uint8_t *rec, const uint8_t *key) {
     return !diff;
 }
 
-// The state a shred leaves behind, and nothing else does on a board that had a secret.
+// The states a shred goes through. A marker damaged by something else looks the same; but then the
+// board has no keys, so nothing on it opens any more that a record could destroy.
 static bool otp_says_so(const roototp_reader_t *r) {
-    const uint32_t marker = statecheck_otp_ecc(ROOTOTP_MARKER);
     for (unsigned i = ROOTOTP_PAGES; i-- > 0;) {
         bool written = false;
         for (unsigned row = 0; row < ROOTOTP_PAGE_ROWS; row++)
@@ -73,11 +71,8 @@ static bool otp_says_so(const roototp_reader_t *r) {
         switch (roototp_page(r, i)) {
         case ROOTOTP_SHREDDED:
         case ROOTOTP_SPENT:             // the new secret's marker isn't there yet
+        case ROOTOTP_DAMAGED:           // a marker cut short, being written or being overwritten
             return true;
-        case ROOTOTP_DAMAGED: {         // bits are only ever added to a marker
-            uint32_t v = r->raw(r->ctx, ROOTOTP_ROW(i, ROOTOTP_MARKER_ROW));
-            return (v & marker) == marker || !(v & ~marker);
-        }
         case ROOTOTP_COMPLETE:          // the new secret, cut short before its page was locked
             return roototp_bootloader_can_read(r->lock1(r->ctx, ROOTOTP_FIRST_PAGE + i));
         default:

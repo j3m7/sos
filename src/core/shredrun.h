@@ -34,7 +34,7 @@ typedef enum {
 } shred_area_t;
 
 typedef enum {
-    SHRED_CARD_NONE,                    // no card in the slot
+    SHRED_CARD_NONE,                    // none answered
     SHRED_CARD_DONE,
     SHRED_CARD_LEFT,                    // it answered, and some of it still holds something
     SHRED_CARD_FAILED,
