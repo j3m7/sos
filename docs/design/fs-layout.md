@@ -125,7 +125,7 @@ Decided by the user, each as recommended:
   be an account name (`[a-z0-9-]`, `src/mail/account.h:56`). Later, a default-account file
   under `/var/conf/mail` gets a name that can't be an account's either, such as `_default`
   (Email Support).
-- **D4: `/var/lua` stays writable from SSH, as today.** Its protection is deliberately
+- **D4 (replaced since: `/var/lua` is root's, §7): `/var/lua` stays writable from SSH, as today.** Its protection is deliberately
   unchanged. The user, on #413: the Lua security model needs work of its own, and changing it
   here would be premature. This work moves the paths only. #413 stays open for that later
   design (§7).
