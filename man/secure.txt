@@ -1,5 +1,5 @@
 NAME
-    secure - make an open board a secured one, for good
+    secure - make an open board a secured one, for good (special builds only)
 
 SYNOPSIS
     secure plan

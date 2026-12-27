@@ -325,7 +325,12 @@ static void cmd_bootkey(shell_t *sh, const char *args) {
         return;
     }
 #else
-    (void)args;
+    if (args && *args) {
+        shell_eprintf(sh, "bootkey: only shows the keys in this build, nothing was changed: 'add' and 'revoke' need one "
+                          "with SOS_PERMANENT_COMMANDS\n");
+        shell_job_failed(sh);
+        return;
+    }
 #endif
     size_t len;
     const uint8_t *image = slot_running_image(XIP_BASE, &len);

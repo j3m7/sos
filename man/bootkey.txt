@@ -1,5 +1,5 @@
 NAME
-    bootkey - the boot keys this board trusts; add or revoke one
+    bootkey - the boot keys this board trusts (changing them: special builds)
 
 SYNOPSIS
     bootkey

@@ -1,5 +1,5 @@
 NAME
-    shred - destroy everything the board keeps, for good
+    shred - destroy everything the board keeps, for good (special builds only)
 
 SYNOPSIS
     shred plan [lock] [full]                    (root)

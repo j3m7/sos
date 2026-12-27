@@ -63,10 +63,9 @@ bootloader, in OTP for good, and an `SW_LOCK` register that tightens the lock un
   makes the boot ROM apply it to the lock words of pages 0 to 31.
 
 **How far this goes.** Against a bug that writes where it shouldn't, `SW_LOCK` is enough. Against an
-attacker who runs code with full privileges, it needs `BOOTDIS` too. Tried on dev-3, an A4 only (§11,
+attacker who runs code with full privileges, it needs `BOOTDIS` too. Tried on dev-3, an A4 (§11,
 item 1): a restart into code in RAM is refused with it and works without it, and `update` isn't disturbed.
-On a Plus 2 W with an A2 chip, `update` has to be tried before such a board is secured. If the boot ROM ignores
-the request there, the old image just starts again.
+`update` works with it on an A2 as well (dev-2, a Pico 2 W with secure boot off).
 
 **One exception:** code with full privileges could ask for a `shred`, and so for a boot that destroys the board's data or
 the board ([shred.md](shred.md) §5). It can't use that to read a secret or add a key.
@@ -355,11 +354,12 @@ leaves the board stopped until it is started again without it.
 
 Except for item 1, read in the datasheet or the SDK, not tried on a chip:
 
-1. **`BOOTDIS` and `update`: settled for an A4.** On dev-3 (RP2350 A4, ROM 4, 2026-12-27) every restart
+1. **`BOOTDIS` and `update`: they go together.** On dev-3 (RP2350 A4, ROM 4, 2026-12-27) every restart
    reopened the soft locks. With `BOOTDIS.NEXT` set, a watchdog restart to a vector in RAM was ignored and SOS
    started as usual; without it that code ran, with pages 1 and 62 open. `update install` started its
-   image on trial with it set, although the datasheet's boot sequence (§5.2) reads as if it wouldn't. Not tried: an A2, whose
-   boot ROM is older, and a boot vector in the POWMAN registers.
+   image on trial with it set, although the datasheet's boot sequence (§5.2) reads as if it wouldn't. The same
+   day `update` worked with it on dev-2, an A2, with secure boot off. Not tried: a restart to a vector in RAM on an A2, and a
+   boot vector in the POWMAN registers.
 2. With a page bootloader read-only and its Secure lock open in OTP, Secure code can still program it,
    and `picotool` can't.
 3. `SW_LOCK` at Secure read-only makes the boot ROM's `otp_access` fail for a write, and nothing SOS
