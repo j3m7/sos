@@ -31,7 +31,7 @@ typedef enum {
 // Saves a set of rules: NULL, or why not, having then saved nothing.
 typedef const char *(*fw_save_fn)(const fw_set_t *s);
 
-// Nothing set: both interfaces open, no rules.
+// Nothing set: Wi-Fi and the tunnel open, the board's own network closed, no rules.
 fw_set_t fw_live_defaults(void);
 
 // To and from the settings record (net/net_settings.h). A policy is in it if root chose it.

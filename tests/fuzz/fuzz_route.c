@@ -116,6 +116,9 @@ static void check(const route_table_t *t, uint32_t to) {
     promise(t, to);
     if (to >> 24 == 127) {
         need(f.state == ROUTE_NONE);
+    } else if (t->net[FW_AP].up && to && t->net[FW_AP].address == to) {
+        need(route_ours(t, to) == FW_AP);
+        need(f.state == ROUTE_OK && f.interface == FW_AP && !f.gateway);
     } else if (t->net[FW_WG].up && to && t->net[FW_WG].address == to) {
         need(route_ours(t, to) == FW_WG);
         need(f.state == ROUTE_OK && f.interface == FW_WG && !f.gateway);
@@ -146,6 +149,7 @@ static void check(const route_table_t *t, uint32_t to) {
     for (int i = 0; i < FW_INTERFACES; i++) {
         bool want = is.bits <= 1 || (has(&t->net[i], to) && t->net[i].prefix > is.bits) ||
                     (is.fixed >= 0 ? t->fixed[is.fixed].target : is.net) == i;
+        want = want && (i != FW_AP || has(&t->net[i], to));     // no routers there
         need(route_source_ok(t, (unsigned)i, to) == want);
     }
 }
@@ -160,7 +164,8 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
     few = how >> 7;
     for (unsigned i = 0; i < FW_INTERFACES; i++)
         t.net[i] = (route_net_t){.up = how >> (1 + i) & 1, .address = take32(&data, &size),
-                                 .gateway = how >> (3 + i) & 1 ? take32(&data, &size) : 0,
+                                 .gateway = i != FW_AP && how >> (4 + i) & 1
+                                                ? take32(&data, &size) : 0,
                                  .prefix = fuzz_byte(&data, &size) % 33};
     uint32_t to = take32(&data, &size);
     if (few) {

@@ -38,7 +38,9 @@ in lwIP's lists for what answers the board, and judges the rest by the rules:
   `lwipopts.h` says otherwise. The filter drops any IPv4 header longer than 20 bytes itself.
 
 The TCP services are SSH and the web server (`src/ssh/pico-sshd/server.c`, `src/httpd/httpd_tcp.c`).
-There are no UDP services.
+The UDP services are DNS and DHCP on the board's own Wi-Fi network
+([access-point.md](access-point.md)): their sockets are marked (`fw_in_serves()`), so that the rules
+judge what comes for them. An unmarked socket that isn't connected waits for an answer, and gets it.
 
 ## 3. Rules
 
@@ -55,6 +57,7 @@ A rule change applies to new connections. `fw close` ends the ones that the rule
 | WHAT | |
 |---|---|
 | `ssh`, `http` | a service by name, so that the rule stays right when its port changes |
+| `dns`, `dhcp` | UDP to port 53, 67: the board's servers on its own network |
 | `ping` | the same as `icmp echo` |
 | `icmp`, `icmp TYPE` | all of ICMP, or `echo`, `unreachable`, `time-exceeded`, or a number |
 | `tcp`, `tcp PORT` | connections to any port, or to one |
@@ -104,6 +107,7 @@ for everything that isn't an answer to the board's own traffic, so that nothing 
 | Wi-Fi | open | as today |
 | the tunnel, with its own subnet only | open | as today: the peer is one's own |
 | the tunnel, with a default route or addresses outside its subnet | closed | `wg setup` and `route add` want it set by hand, open or closed: `fw policy wg closed`. It is saved also when it is the default, and `fw reset` keeps it |
+| `ap`, the board's own Wi-Fi network | closed | anyone near may try to join it |
 | a kind of interface that comes later | closed | |
 
 - **Before the settings are read**, every interface is closed. The network record is read before
@@ -147,6 +151,9 @@ for interfaces that aren't Ethernet, the tunnel's among them; that goes. In this
    length isn't data.
 2. **DHCP** passes, on interfaces whose DHCP client is running.
 3. **The addresses** (routing.md §7). A source that is broadcast, multicast or 0.0.0.0 is dropped.
+   On `ap` so is one outside its subnet. One exception: a client without an address asks the DHCP
+   server, from 0.0.0.0 port 68 to 255.255.255.255 port 67, while that server runs. It skips this
+   step only: the rules decide.
 4. **Not for this interface's address, nor broadcast or multicast:** dropped, unanswered.
 5. **What answers the board** passes (§2).
 6. **The rules**, then the policy, then the limits.

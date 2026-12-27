@@ -3,10 +3,10 @@ NAME
 
 SYNOPSIS
     fw
-    fw test <what> from <address> [on wifi|wg]
-    fw allow|drop|reject <what> [from <address>] [on wifi|wg] [at <n>]  (root)
+    fw test <what> from <address> [on wifi|wg|ap]
+    fw allow|drop|reject <what> [from <address>] [on wifi|wg|ap] [at <n>] (root)
     fw del <n>                                  (root)
-    fw policy wifi|wg open|closed               (root)
+    fw policy wifi|wg|ap open|closed            (root)
     fw keep | close | reset                     (root)
 
 DESCRIPTION
@@ -16,8 +16,14 @@ DESCRIPTION
 
     Everything else goes through the rules, from the first to the last. The
     first one that fits decides. If none does, the interface's policy does:
-    'open' lets it in, 'closed' drops it. As delivered both are open and there
-    are no rules.
+    'open' lets it in, 'closed' drops it. As delivered there are no rules, and:
+        wifi        the network the board has joined        open
+        wg          the WireGuard tunnel (see 'wg')         open
+        ap          a Wi-Fi network of the board's own      closed
+
+    What comes in on one interface for the board's address on another is
+    dropped, whatever the rules. On 'ap' so is what comes from an address
+    outside that network.
 
     'fw' alone shows the policies, the rules with their numbers, and how many
     packets were dropped, refused, or left unanswered because of the limit
@@ -41,6 +47,7 @@ RULES
 
     What it is about:
         ssh, http           those services
+        dns, dhcp           the board's own servers for names and addresses
         tcp, tcp 8080       all TCP, or one port of the board's
         udp, udp 5353       all UDP, or one port
         ping                echo requests
@@ -96,7 +103,7 @@ NOTES
     Changes are typed at the prompt. In a script, a pipe, 'watch' or 'cron'
     they are refused; 'fw' and 'fw test' work there.
 
-    'fw reset' goes back to no rules and both interfaces open. If the tunnel
+    'fw reset' goes back to no rules and the policies above. If the tunnel
     leads to other networks ('wg setup'), its policy stays as it is.
 
     While new firmware is on trial ('update') no change is taken, as nothing can

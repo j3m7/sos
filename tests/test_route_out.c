@@ -251,6 +251,31 @@ static err_t other_init(struct netif *n) {
     return ERR_OK;
 }
 
+// The board's own network: only its subnet, though the driver gives it a gateway.
+TEST(own_network) {
+    static struct netif ap;
+    setup();
+    ip4_addr_t us = address(0xc0a80401), mask = address(0xffffff00);
+    netif_add(&ap, &us, &mask, &us, NULL, wifi_init, ip4_input);
+    ap.name[0] = 'w';
+    ap.name[1] = '1';
+    netif_set_up(&ap);
+    netif_set_link_up(&ap);
+    CHECK_EQ(route_out_number(&ap), FW_AP);
+    CHECK_EQ(route_out_number(&wifi), FW_WIFI);
+    const ip4_addr_t none = {0}, far = address(FAR), client = address(0xc0a80402);
+    CHECK(sos_ip4_route(&none, &client) == &ap);
+    CHECK(sos_ip4_route(&us, &client) == &ap);
+    CHECK(sos_ip4_route(&none, &far) == &wifi);
+    check_wifi(0, FAR, GATEWAY);
+    CHECK(reaches(0xc0a80402));
+    netif_set_link_down(&wifi);
+    CHECK(!reaches(FAR));
+    check_lost(0, FAR);
+    netif_remove(&ap);
+    setup();
+}
+
 // An interface the rules don't know owns no address.
 TEST(not_ours) {
     static struct netif other;
@@ -589,6 +614,7 @@ int main(int argc, char **argv) {
     l = tcp_listen_with_backlog(l, 5);
     RUN(as_before);
     RUN(by_its_own_address);
+    RUN(own_network);
     RUN(not_ours);
     RUN(lost_and_not_on_wifi);
     RUN(other_gateways);

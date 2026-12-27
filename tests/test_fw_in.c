@@ -2,8 +2,8 @@
 // Copyright (C) 2026 Julio Martinez
 //
 // The filter for incoming traffic (src/net/fw_in.h) in front of the real lwIP from the SDK, built
-// with config/lwipopts.h: what gets through, what is answered and by whom, on a Wi-Fi interface and
-// on a tunnel. src/net/fw.c has its own test (test_fw.c).
+// with config/lwipopts.h: what gets through, what is answered and by whom, on a Wi-Fi interface,
+// on a tunnel and on the board's own Wi-Fi network. src/net/fw.c has its own test (test_fw.c).
 
 #include <stdbool.h>
 #include <string.h>
@@ -55,7 +55,10 @@ unsigned int sos_tcp_isn(unsigned int local_ip, unsigned short local_port, unsig
 #define WG_US   0x0a630001u                 // 10.99.0.1 in the tunnel
 #define WG_THEM 0x0a630002u
 
-static struct netif wifi, wg;
+#define AP_US   0xc0a80401u                 // 192.168.4.1 on the board's own network
+#define AP_THEM 0xc0a80402u
+
+static struct netif wifi, wg, ap;
 
 // What the board sent last, and how many packets, by interface.
 typedef struct {
@@ -63,11 +66,15 @@ typedef struct {
     size_t len;
     uint8_t ip[1500];
 } sent_t;
-static sent_t out_wifi, out_wg;
+static sent_t out_wifi, out_wg, out_ap;
+
+static sent_t *sent_on(const struct netif *n) {
+    return n == &wg ? &out_wg : n == &ap ? &out_ap : &out_wifi;
+}
 
 static err_t output(struct netif *n, struct pbuf *p, const ip4_addr_t *to) {
     (void)to;
-    sent_t *s = n == &wg ? &out_wg : &out_wifi;
+    sent_t *s = sent_on(n);
     s->n++;
     s->len = pbuf_copy_partial(p, s->ip, sizeof(s->ip), 0);
     return ERR_OK;
@@ -85,6 +92,8 @@ static err_t wifi_init(struct netif *n) {
     n->mtu = 1500;
     n->hwaddr_len = 6;
     n->hwaddr[0] = 2;
+    n->name[0] = 'w';                       // as the driver names its two
+    n->name[1] = n == &ap ? '1' : '0';
     n->flags = NETIF_FLAG_UP | NETIF_FLAG_LINK_UP | NETIF_FLAG_ETHARP | NETIF_FLAG_BROADCAST;
     return ERR_OK;
 }
@@ -208,12 +217,13 @@ static int receive_in(struct netif *n, size_t piece, size_t padding) {
         else
             p = q;
     }
-    out_wifi.n = out_wg.n = 0;
+    out_wifi.n = out_wg.n = out_ap.n = 0;
     if (ip4_input(p, n) != ERR_OK)
         pbuf_free(p);
     CHECK_EQ(memp_pools[MEMP_PBUF_POOL]->stats->used, 0);       // nothing is kept
-    CHECK_EQ(n == &wg ? out_wifi.n : out_wg.n, 0);              // nor answered on the other one
-    return n == &wg ? out_wg.n : out_wifi.n;
+    int here = sent_on(n)->n;
+    CHECK_EQ(out_wifi.n + out_wg.n + out_ap.n, here);           // nor answered on another one
+    return here;
 }
 
 static int receive(struct netif *n) {
@@ -221,7 +231,7 @@ static int receive(struct netif *n) {
 }
 
 static const uint8_t *answer(const struct netif *n) {
-    return n == &wg ? out_wg.ip : out_wifi.ip;
+    return sent_on(n)->ip;
 }
 
 // --- rules --------------------------------------------------------------------------------------
@@ -756,6 +766,135 @@ TEST(closed_lets_dhcp_in) {
     dhcp_cleanup(&wifi);
 }
 
+// --- the board's own network (docs/design/access-point.md §5) -----------------------------------
+
+static void own_network(bool open, const char *rule) {
+    fw_set_t s = {.open = {true, true, open}, .ssh_port = 22};
+    if (rule)
+        CHECK(!fw_rule_parse(&s.rule[s.rules++], rule));
+    fw_in_use(&s);
+    now_ms += 1000;
+}
+
+static struct udp_pcb *server(uint16_t port) {
+    struct udp_pcb *u = udp_new();
+    CHECK_EQ(udp_bind(u, IP_ADDR_ANY, port), ERR_OK);
+    udp_bind_netif(u, &ap);
+    udp_recv(u, on_udp, NULL);
+    fw_in_serves(u);
+    udp_got = 0;
+    return u;
+}
+
+static void dropped_on(struct netif *n, unsigned interface) {
+    uint32_t was = fw_in_stats(interface).dropped;
+    CHECK_EQ(receive(n), 0);
+    CHECK_EQ(fw_in_stats(interface).dropped - was, 1);
+}
+
+// Its clients reach the board there and nowhere else, and only if it is open.
+TEST(own_network_leads_nowhere) {
+    static const uint32_t others[] = {US, WG_US, THEM, WG_THEM, FAR};
+    own_network(false, NULL);
+    for (unsigned k = 0; k < STRANGERS; k++) {
+        stranger(k, AP_US, AP_THEM);
+        dropped_on(&ap, FW_AP);
+    }
+    own_network(true, NULL);
+    stranger(1, AP_US, AP_THEM);
+    CHECK_EQ(receive(&ap), 1);
+    CHECK(is_reset(answer(&ap), AP_THEM, 0, 101));
+    for (unsigned i = 0; i < sizeof(others) / sizeof(others[0]); i++)
+        for (unsigned k = 0; k < STRANGERS; k++) {
+            stranger(k, others[i], AP_THEM);        // for another address of the board's, or beyond
+            dropped_on(&ap, FW_AP);
+            stranger(k, AP_US, others[i]);          // from a source that isn't on this network
+            dropped_on(&ap, FW_AP);
+        }
+    EACH_SIDE {                                     // nor do others reach it, or pass for its clients
+        SIDE;
+        stranger(0, AP_US, them);
+        dropped_on(n, i);
+        stranger(0, us, AP_THEM);
+        dropped_on(n, i);
+    }
+}
+
+// A socket that waits for one host's answer on this interface doesn't open it to that host's address.
+TEST(own_network_and_a_tied_socket) {
+    own_network(true, NULL);
+    struct udp_pcb *u = udp_new();
+    ip_addr_t far;
+    ip_addr_set_ip4_u32(&far, lwip_htonl(FAR));
+    CHECK_EQ(udp_bind(u, IP_ADDR_ANY, 5353), ERR_OK);
+    udp_bind_netif(u, &ap);
+    CHECK_EQ(udp_connect(u, &far, 53), ERR_OK);
+    udp_recv(u, on_udp, NULL);
+    udp_got = 0;
+    udp(FAR, AP_US, 53, 5353);
+    dropped_on(&ap, FW_AP);
+    CHECK_EQ(udp_got, 0);
+    udp_remove(u);
+}
+
+TEST(own_network_dns) {
+    struct udp_pcb *u = server(53);
+    own_network(false, NULL);
+    udp(AP_THEM, AP_US, 4000, 53);
+    dropped_on(&ap, FW_AP);                         // a server isn't one who waits for an answer
+    own_network(false, "allow dns on ap");
+    udp(AP_THEM, AP_US, 4000, 53);
+    CHECK_EQ(receive(&ap), 0);
+    CHECK_EQ(udp_got, 1);
+    own_network(true, "drop dns on ap");
+    udp(AP_THEM, AP_US, 4000, 53);
+    dropped_on(&ap, FW_AP);
+    own_network(true, NULL);
+    EACH_SIDE {                                     // it is bound to its own network
+        SIDE;
+        udp(them, us, 4000, 53);
+        CHECK_EQ(receive(n), 1);
+        CHECK(is_unreachable(answer(n), us, 3));
+        udp(them, AP_US, 4000, 53);
+        dropped_on(n, i);
+    }
+    CHECK_EQ(udp_got, 1);
+    udp_remove(u);
+}
+
+TEST(own_network_dhcp) {
+    own_network(true, NULL);
+    udp(0, 0xffffffff, 68, 67);
+    dropped_on(&ap, FW_AP);                         // no server: a source that is none
+    struct udp_pcb *u = server(67);
+    udp(0, 0xffffffff, 68, 67);
+    CHECK_EQ(receive(&ap), 0);
+    CHECK_EQ(udp_got, 1);
+    udp(0, 0xffffffff, 69, 67);
+    dropped_on(&ap, FW_AP);
+    udp(0, AP_US, 68, 67);
+    dropped_on(&ap, FW_AP);
+    udp(0, 0xffffffff, 68, 53);
+    dropped_on(&ap, FW_AP);
+    EACH_SIDE {
+        udp(0, 0xffffffff, 68, 67);
+        dropped_on(sides[i].n, i);
+    }
+    own_network(false, NULL);
+    udp(0, 0xffffffff, 68, 67);
+    dropped_on(&ap, FW_AP);
+    own_network(true, "drop dhcp on ap");
+    udp(0, 0xffffffff, 68, 67);
+    dropped_on(&ap, FW_AP);
+    own_network(false, "allow dhcp on ap");
+    udp(0, 0xffffffff, 68, 67);
+    CHECK_EQ(receive(&ap), 0);
+    udp(AP_THEM, AP_US, 68, 67);                    // a client that renews has an address
+    CHECK_EQ(receive(&ap), 0);
+    CHECK_EQ(udp_got, 3);
+    udp_remove(u);
+}
+
 int main(int argc, char **argv) {
     if (test_args(argc, argv))
         return 2;
@@ -769,6 +908,8 @@ int main(int argc, char **argv) {
     IP4_ADDR(&a, 10, 99, 0, 1);
     ip4_addr_set_zero(&gw);
     netif_add(&wg, &a, &mask, &gw, NULL, wg_init, ip4_input);
+    IP4_ADDR(&a, 192, 168, 4, 1);
+    netif_add(&ap, &a, &mask, &a, NULL, wifi_init, ip4_input);      // its own gateway: the driver's
     struct tcp_pcb *l = tcp_new();
     CHECK_EQ(tcp_bind(l, IP_ADDR_ANY, 22), ERR_OK);
     listener = tcp_listen(l);
@@ -787,6 +928,10 @@ int main(int argc, char **argv) {
     RUN(packets_in_pieces);
     RUN(limits);
     RUN(closed_lets_dhcp_in);
+    RUN(own_network_leads_nowhere);
+    RUN(own_network_and_a_tied_socket);
+    RUN(own_network_dns);
+    RUN(own_network_dhcp);
     if (test_unknown_names())
         return 2;
     printf("%d checks, %d failed\n", test_checks, test_failures);

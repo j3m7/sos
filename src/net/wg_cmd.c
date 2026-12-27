@@ -57,7 +57,7 @@ static void state_line(shell_t *sh, const wg_status_t *s) {
         say = "waiting for the Wi-Fi network";
         break;
     case WG_IF_OVERLAP:
-        say = "stopped: the Wi-Fi network has the tunnel's addresses";
+        say = "stopped: a Wi-Fi network has the tunnel's addresses";
         break;
     case WG_IF_IDLE:
         say = "on, no session: one starts when something is sent";

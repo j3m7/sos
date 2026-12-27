@@ -180,7 +180,7 @@ static const char *type(shell_t *sh, const char *line) {
 static void reset(void) {
     now += 1000 * S;
     fw_poll();
-    SAYS(&console, "fw reset", "no rules, all open");
+    SAYS(&console, "fw reset", "no rules, wifi and wg are open, ap is closed");
     CHECK_EQ(used.rules, 0);
 }
 
@@ -189,6 +189,7 @@ TEST(status) {
     SAYS(&alice, "fw", "no rules");
     CHECK(strstr(out, "wifi       open        100      200             300"));
     CHECK(strstr(out, "wg         open        101      200             300"));
+    CHECK(strstr(out, "ap         closed"));
     SAYS(&root, "fw drop http", "rule 1 added: drop http from any on any\n");
     SAYS(&root, "fw policy wg closed", "wg is closed");
     SAYS(&alice, "fw", " 1  drop http from any on any\n");
@@ -203,10 +204,10 @@ TEST(reset_with_networks_behind_the_tunnel) {
     SAYS(&root, "fw policy wg closed", "wg is closed");
     flash.wg_allowed_count = 1;
     SAYS(&console, "fw drop http", "added");
-    SAYS(&console, "fw reset", "no rules, wifi is open; wg stays closed");
+    SAYS(&console, "fw reset", "no rules, wifi is open, ap is closed; wg stays closed");
     CHECK(!used.rules && !used.open[FW_WG] && used.open[FW_WIFI] && flash.policies == 1);
     SAYS(&console, "fw policy wg open", "wg is open");
-    SAYS(&console, "fw reset", "no rules, all open");
+    SAYS(&console, "fw reset", "no rules, wifi and wg are open, ap is closed");
     CHECK_EQ(flash.policies, 1);
     flash.wg_allowed_count = 0;
     reset();

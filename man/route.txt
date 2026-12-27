@@ -42,6 +42,9 @@ ROUTES
     10.0.0.0/8. A static route comes before others of the same length. A second
     one to the same place replaces the first.
 
+    'ap', a Wi-Fi network of the board's own, only has its own addresses: no
+    route can be made to lead there.
+
     A new connection to what a static route covers never goes another way. On
     a Wi-Fi network that doesn't have the route's gateway, or without Wi-Fi, it
     fails, and 'route' says so.

@@ -55,6 +55,9 @@ Not wanted: forwarding between interfaces. The board stays an end point (`IP_FOR
   same holds while the saved routes can't be read. Hosts there still reach the board (§4, rule 2).
   Private addresses that a network claims do go to it: a provider's servers with such addresses
   need a route of their own.
+- **The board's own Wi-Fi network (`ap`)** has its connected route only. No static route leads there,
+  it is never the default, and only its subnet's hosts may send to the board there
+  ([access-point.md](access-point.md) §5).
 - An interface without an address counts as down.
 - `127.0.0.0/8` has no route. Link-local addresses (RFC 3927) that no other route has are reached on
   Wi-Fi directly.

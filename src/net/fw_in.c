@@ -21,6 +21,7 @@
 
 #define IP_LEN              20u
 #define QUOTE               (IP_LEN + 8u)   // what an ICMP error quotes
+#define UDP_SERVES          0x80u           // in a UDP socket's flags: lwIP uses the low four
 #define CODE_PROHIBITED     13u             // "communication administratively prohibited"
 
 static fw_set_t set;                        // closed until it is given the saved rules
@@ -30,6 +31,10 @@ static bool (*pings)(uint16_t id, uint32_t to);
 
 void fw_in_use(const fw_set_t *s) {
     set = *s;
+}
+
+void fw_in_serves(struct udp_pcb *u) {
+    udp_set_flags(u, UDP_SERVES);
 }
 
 void fw_in_pings(bool (*ours)(uint16_t id, uint32_t to)) {
@@ -54,6 +59,13 @@ static bool source_ok(const ip4_addr_t *from, const struct netif *inp) {
 static bool asks_dhcp(const struct netif *n) {
     const struct dhcp *d = netif_dhcp_data(n);
     return d && d->state != DHCP_STATE_OFF;
+}
+
+// A client of the board's own network that has no address yet asks the DHCP server for one. Only the
+// check on its source is skipped, and only while the server runs: the rules decide.
+static bool asks_for_address(const fw_packet_t *p, fw_socket_t socket) {
+    return p->interface == FW_AP && !p->from && p->to == UINT32_MAX && p->protocol == FW_UDP &&
+           p->from_port == FW_DHCP_CLIENT_PORT && p->to_port == FW_DHCP_PORT && socket == FW_LISTENS;
 }
 
 // --- what answers the board (docs/design/firewall.md §2) ----------------------------------------
@@ -91,13 +103,19 @@ static fw_socket_t tcp_socket(const fw_packet_t *p, const struct netif *inp) {
 }
 
 static fw_socket_t udp_socket(const fw_packet_t *p, const struct netif *inp, bool for_us) {
-    for (const struct udp_pcb *u = udp_pcbs; u; u = u->next)
-        if (u->local_port == p->to_port && (!for_us || any_or(&u->local_ip, p->to)) &&
-            on_netif(u->netif_idx, inp) &&
-            (!(u->flags & UDP_FLAGS_CONNECTED) ||
-             (u->remote_port == p->from_port && any_or(&u->remote_ip, p->from))))
+    bool waits = false, serves = false;     // unconnected ones: lwIP picks by their order
+    for (const struct udp_pcb *u = udp_pcbs; u; u = u->next) {
+        if (u->local_port != p->to_port || (for_us && !any_or(&u->local_ip, p->to)) ||
+            !on_netif(u->netif_idx, inp))
+            continue;
+        if (u->flags & UDP_SERVES)
+            serves = true;
+        else if (!(u->flags & UDP_FLAGS_CONNECTED))
+            waits = true;
+        else if (u->remote_port == p->from_port && any_or(&u->remote_ip, p->from))
             return FW_ANSWERS;
-    return FW_NO_SOCKET;
+    }
+    return serves ? FW_LISTENS : waits ? FW_ANSWERS : FW_NO_SOCKET;
 }
 
 // Does it answer a socket that is tied to this interface, and to the one host it comes from? Such a
@@ -243,14 +261,18 @@ bool fw_in(struct pbuf *p, struct netif *inp) {
     ip4_addr_t from = {lwip_htonl(pkt.from)}, to = {lwip_htonl(pkt.to)};
     bool for_us = !ip4_addr_isany_val(to) && ip4_addr_eq(&to, netif_ip4_addr(inp));
     // Nor from another interface's network, or one a route sends elsewhere: the answer would go there.
-    if (!source_ok(&from, inp) || !(route_out_source_ok(i, pkt.from) || answers_tied(&pkt, inp)) ||
+    // On the board's own network only from that network: no routers are behind its clients.
+    fw_socket_t socket = find_socket(&pkt, inp, for_us);
+    bool from_ok = asks_for_address(&pkt, socket) ||
+                   (source_ok(&from, inp) && (route_out_source_ok(i, pkt.from) ||
+                                              (i != FW_AP && answers_tied(&pkt, inp))));
+    if (!from_ok ||
         (!for_us && !ip4_addr_isbroadcast(&to, inp) && !ip4_addr_ismulticast(&to))) {
         stats[i].dropped++;
         return drop(p);
     }
     int rule;
-    fw_action_t a = fw_decide(&set, &limits[i], &pkt, find_socket(&pkt, inp, for_us), for_us,
-                              sys_now(), &rule);
+    fw_action_t a = fw_decide(&set, &limits[i], &pkt, socket, for_us, sys_now(), &rule);
     switch (a) {
     case FW_TAKE:
         return true;

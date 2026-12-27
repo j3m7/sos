@@ -11,6 +11,7 @@
 #include "pico/cyw43_arch.h"
 
 #include "core/heaptag.h"
+#include "net/route_out.h"
 
 #define SLOT_SIZE   (WG_IF_MTU + WG_DATA_OVERHEAD)  // the longest message of a peer with our MTU
 #define TIMER_MS    250u                    // how often the timers are looked at
@@ -133,14 +134,23 @@ static err_t tunnel_init(struct netif *n) {
 
 // --- the interface's place ----------------------------------------------------------------------
 
-// Does the Wi-Fi network share addresses with the tunnel's? Then lwIP could send its packets into
+// Does a Wi-Fi network, the one joined or the board's own, share addresses with the tunnel's? Then lwIP could send its packets into
 // the wrong one, and with the interface there no one on that network could reach the board.
 // lwIP's lock is held.
-static bool overlap(void) {
-    const ip4_addr_t *a = netif_ip4_addr(net.wifi);
+static bool overlaps(const struct netif *n) {
+    const ip4_addr_t *a = netif_ip4_addr(n);
     ip4_addr_t both;
-    both.addr = net.mask.addr & netif_ip4_netmask(net.wifi)->addr;
+    both.addr = net.mask.addr & netif_ip4_netmask(n)->addr;
     return !ip4_addr_isany(a) && ip4_addr_net_eq(&net.addr, a, &both);
+}
+
+static bool overlap(void) {
+    const struct netif *n;
+    NETIF_FOREACH(n) {
+        if (route_out_number(n) == FW_AP && overlaps(n))    // the board's own Wi-Fi network
+            return true;
+    }
+    return overlaps(net.wifi);
 }
 
 // Put the interface where it should be: there, unless the Wi-Fi network has its addresses. Taking

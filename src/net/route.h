@@ -88,7 +88,8 @@ uint32_t route_gateway(const route_table_t *t, unsigned interface, uint32_t to);
 
 // May a packet from this address come in here? Not if its way back is another interface's own
 // subnet or a static route elsewhere, except for the hosts of this one's own subnet if that is the
-// longest. The default route doesn't count, nor do prefixes of /1.
+// longest. The default route doesn't count, nor do prefixes of /1. On the board's own network
+// (FW_AP) only its subnet's hosts may.
 bool route_source_ok(const route_table_t *t, unsigned interface, uint32_t from);
 
 // Would somebody at `from`, who came in on this interface, still get in and be answered by the same

@@ -24,7 +24,8 @@
 #define FW_HEAD         56u                 // of a packet, fw_read() looks at no more
 
 // The interfaces, by number: saved, so never renumber one.
-typedef enum { FW_WIFI, FW_WG, FW_INTERFACES, FW_ANY_INTERFACE = 0xff } fw_interface_t;
+// FW_AP: the board's own Wi-Fi network (docs/design/access-point.md §5).
+typedef enum { FW_WIFI, FW_WG, FW_AP, FW_INTERFACES, FW_ANY_INTERFACE = 0xff } fw_interface_t;
 
 // --- packets ------------------------------------------------------------------------------------
 
@@ -54,6 +55,10 @@ bool fw_read(fw_packet_t *p, uint8_t interface, const uint8_t *head, size_t have
 
 // --- rules --------------------------------------------------------------------------------------
 
+#define FW_DNS_PORT         53u
+#define FW_DHCP_PORT        67u
+#define FW_DHCP_CLIENT_PORT 68u
+
 typedef enum { FW_DROP, FW_REJECT, FW_ALLOW } fw_verdict_t;
 
 // What a rule is about. Saved, so never renumber one.
@@ -64,6 +69,7 @@ typedef enum {
     FW_TCP_ANY, FW_TCP_PORT,                // number: our port
     FW_UDP_ANY, FW_UDP_PORT,
     FW_PROTOCOL,                            // number: IP's
+    FW_DNS, FW_DHCP,                        // UDP to the port of a server of the board's
     FW_WHATS
 } fw_what_t;
 

@@ -104,7 +104,7 @@ IF IT STAYS DOWN
       ignores the board until that time comes. Restart the tunnel on the
       peer: it forgets.
 
-    'stopped: the Wi-Fi network has the tunnel's addresses': the two networks
+    'stopped: a Wi-Fi network has the tunnel's addresses': the two networks
     overlap, and the Wi-Fi network goes first, so that you can still reach the
     board there. Use another one for the tunnel. If a provider chose it, the
     tunnel can't run on that Wi-Fi network. What a route sends to 'wg' is lost
