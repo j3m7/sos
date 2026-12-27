@@ -284,9 +284,16 @@ TEST(whose_servers) {
     ip4_addr_t w[DNS_MAX_SERVERS];
     CHECK_EQ(dns_servers_wifi(w), 1);
     CHECK_EQ(w[0].addr, lwip_htonl(DNS2));
+    dns_servers_tunnel((ip4_addr_t[DNS_MAX_SERVERS]){{lwip_htonl(0xc0a80109)}});
+    CHECK_EQ(lwip_server(0), 0xc0a80109);
+    CHECK_EQ(route_out_find(0xc0a80109).interface, FW_WG);      // though Wi-Fi's subnet has it
+    lease(DNS2, 0);
+    CHECK_EQ(lwip_server(0), 0xc0a80109);
     routes("default 192.168.1.2", NULL);    // another gateway, still Wi-Fi
     CHECK_EQ(lwip_server(0), DNS2);
     CHECK_EQ(lwip_server(1), 0);
+    CHECK_EQ(route_out_find(0xc0a80109).interface, FW_WIFI);
+    dns_servers_tunnel(NULL);
     routes("0.0.0.0/1 wg", NULL);           // only half
     CHECK_EQ(lwip_server(0), DNS2);
     routes("0.0.0.0/1 wg", "128.0.0.0/1 wg");

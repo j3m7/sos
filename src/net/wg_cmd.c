@@ -10,6 +10,7 @@
 #include "core/keyprov.h"
 #include "core/random.h"
 #include "core/settings.h"
+#include "net/route_cmd.h"
 #include "net/wg.h"
 #include "net/wg_proto.h"
 
@@ -102,6 +103,11 @@ static void status(shell_t *sh) {
             strcmp(ip4addr_ntoa_r(&s.endpoint, ip, sizeof(ip)), c.host))
             shell_printf(sh, " (%s)", ip);
         shell_printf(sh, "%s\n", c.have_psk ? ", with a preshared key" : "");
+        char list[WG_CONF_LIST];
+        if (c.allowed_count)
+            shell_printf(sh, "networks:  %s\n", wg_conf_networks_text(&c, list));
+        if (c.dns_count)
+            shell_printf(sh, "dns:       %s\n", wg_conf_dns_text(&c, list));
     }
     wg_forget(&c);
     if (err || !complete || s.t.state == WG_IF_DOWN)
@@ -167,10 +173,12 @@ static char prompt[160];
 static void got_address(shell_t *sh, char *answer, void *arg);
 static void got_peer(shell_t *sh, char *answer, void *arg);
 static void got_endpoint(shell_t *sh, char *answer, void *arg);
+static void got_networks(shell_t *sh, char *answer, void *arg);
+static void got_dns(shell_t *sh, char *answer, void *arg);
 static void got_keepalive(shell_t *sh, char *answer, void *arg);
 static void got_psk(shell_t *sh, char *answer, void *arg);
-static const shell_answer_fn questions[] = {got_address, got_peer, got_endpoint, got_keepalive,
-                                            got_psk};
+static const shell_answer_fn questions[] = {got_address, got_peer, got_endpoint, got_networks,
+                                            got_dns, got_keepalive, got_psk};
 
 static char *trim(char *s) {
     while (*s == ' ' || *s == '\t')
@@ -225,6 +233,28 @@ static void ask_endpoint(shell_t *sh) {
     shell_ask(sh, prompt, false, got_endpoint, NULL);
 }
 
+static void ask_networks(shell_t *sh) {
+    char list[WG_CONF_LIST];
+    if (form.allowed_count)
+        snprintf(prompt, sizeof(prompt), "Networks behind the peer ('-': none) [%s]: ",
+                 wg_conf_networks_text(&form, list));
+    else
+        snprintf(prompt, sizeof(prompt),
+                 "Networks behind the peer (like 10.0.0.0/8, or 0.0.0.0/0; empty: none): ");
+    shell_ask(sh, prompt, false, got_networks, NULL);
+}
+
+static void ask_dns(shell_t *sh) {
+    char list[WG_CONF_LIST];
+    if (form.dns_count)
+        snprintf(prompt, sizeof(prompt), "DNS servers in the tunnel ('-': none) [%s]: ",
+                 wg_conf_dns_text(&form, list));
+    else
+        snprintf(prompt, sizeof(prompt),
+                 "DNS servers in the tunnel, for a default route through it (empty: none): ");
+    shell_ask(sh, prompt, false, got_dns, NULL);
+}
+
 static void ask_keepalive(shell_t *sh) {
     snprintf(prompt, sizeof(prompt),
              "Keepalive in seconds, 0 for none (then only this board can start a connection) "
@@ -269,9 +299,47 @@ static void got_endpoint(shell_t *sh, char *answer, void *arg) {
         return;
     answer = trim(answer);
     if ((!*answer && form.host[0]) || taken(sh, wg_conf_parse_endpoint(answer, &form)))
-        ask_keepalive(sh);
+        ask_networks(sh);
     else
         ask_endpoint(sh);
+}
+
+// A peer with networks behind it brings in strangers: root says first whether they may come in.
+static const char *may_have_networks(const wg_conf_t *c) {
+    return !c->allowed_count || net_policy_chosen(settings_network(), FW_WG) ? NULL
+           : "say first who may come in through the tunnel: 'fw policy wg closed', or open";
+}
+
+static void got_networks(shell_t *sh, char *answer, void *arg) {
+    (void)arg;
+    if (cancelled(sh, answer))
+        return;
+    answer = trim(answer);
+    wg_conf_t was = form;
+    if ((*answer && !taken(sh, wg_conf_parse_networks(answer, &form))) ||
+        !taken(sh, may_have_networks(&form))) {
+        form = was;
+        ask_networks(sh);
+        return;
+    }
+    if (form.allowed_count) {
+        ask_dns(sh);
+        return;
+    }
+    form.dns_count = 0;                     // of no use without the default route
+    memset(form.dns, 0, sizeof(form.dns));
+    ask_keepalive(sh);
+}
+
+static void got_dns(shell_t *sh, char *answer, void *arg) {
+    (void)arg;
+    if (cancelled(sh, answer))
+        return;
+    answer = trim(answer);
+    if (!*answer || taken(sh, wg_conf_parse_dns(answer, &form)))
+        ask_keepalive(sh);
+    else
+        ask_dns(sh);
 }
 
 static void got_keepalive(shell_t *sh, char *answer, void *arg) {
@@ -316,6 +384,10 @@ static const char *save_form(wg_conf_t *c, char *psk) {
     memcpy(c->addr, form.addr, sizeof(c->addr));
     c->prefix = form.prefix;
     c->keepalive_s = form.keepalive_s;
+    c->allowed_count = form.allowed_count;
+    memcpy(c->allowed, form.allowed, sizeof(c->allowed));
+    c->dns_count = form.dns_count;
+    memcpy(c->dns, form.dns, sizeof(c->dns));
     err = make_private(c);
     return err ? err : wg_save(c);
 }
@@ -347,6 +419,7 @@ static void got_psk(shell_t *sh, char *answer, void *arg) {
                       "key:\n", c.addr[0], c.addr[1], c.addr[2], c.addr[3]);
     show_key(sh, &c);
     wg_forget(&c);
+    route_tunnel_note(sh);
     if (wg_is_on()) {
         err = wg_on();
         if (err)

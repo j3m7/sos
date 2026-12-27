@@ -58,7 +58,8 @@ static void cmd_net(shell_t *sh) {
     host = netif_get_hostname(n);
     dns_counts_t dns;
     dns_stats_counts(&dns);                 // counted under the lock (net/resolve.c)
-    bool no_way = route_out_default() == FW_INTERFACES;
+    unsigned by = route_out_default();
+    bool no_way = by == FW_INTERFACES;
     // The resolvers in use (net/dns_servers.h).
     char servers[DNS_MAX_SERVERS * (IPADDR_STRLEN_MAX + 2)] = "";
     for (u8_t i = 0; i < DNS_MAX_SERVERS; i++) {
@@ -81,7 +82,8 @@ static void cmd_net(shell_t *sh) {
                  : want ? " (dhcp; static from the next 'wifi connect')" : "");
     shell_printf(sh, "gw:    %s\n", gw);
     if (servers[0])
-        shell_printf(sh, "dns:   %s (%s)\n", servers, wifi_static_dns() ? "static"
+        shell_printf(sh, "dns:   %s (%s)\n", servers, by == FW_WG ? "in the tunnel"
+                     : wifi_static_dns() ? "static"
                      : active ? "static address: the gateway" : "dhcp");
     else
         shell_printf(sh, "dns:   (none)%s\n", no_way ? ": there is no default route ('route')" : "");

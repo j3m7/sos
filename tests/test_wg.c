@@ -13,13 +13,26 @@
 #include "core/loopwake.h"
 #include "core/random.h"
 #include "core/settings.h"
+#include "lwip/dns.h"
+#include "lwip/ip4.h"
+#include "lwip/sys.h"
 #include "net/resolve.h"
+#include "net/route_out.h"
 #include "net/wg.h"
 #include "net/wifi.h"
 #include "pico/cyw43_arch.h"
 #include "time/timesync.h"
 
 struct cyw43_stub cyw43_state;
+u32_t sys_now(void) { return 5000; }
+sys_prot_t sys_arch_protect(void) { return 0; }
+void sys_arch_unprotect(sys_prot_t p) { (void)p; }
+unsigned int sos_net_rand(void) { return 1; }
+void sos_sntp_set_time(unsigned int s, unsigned int us) { (void)s; (void)us; }
+void sos_sntp_get_time(unsigned int *s, unsigned int *us) { *s = *us = 0; }
+unsigned int sos_tcp_isn(unsigned int a, unsigned short b, unsigned int c, unsigned short d) {
+    return a ^ b ^ c ^ d;
+}
 int lwip_locked;
 uint64_t fake_now = 1000000;
 
@@ -153,7 +166,7 @@ static void fresh(void) {
     if_stats.state = WG_IF_IDLE;
     ip4_addr_set_any(&moved);
     conf = (wg_conf_t){.have_priv = true, .have_peer = true, .host = "vpn.example.org",
-                       .port = 51821, .addr = {10, 99, 0, 2}, .prefix = 24, .keepalive_s = 25};
+                       .port = 51821, .addr = {10, 99, 0, 2}, .prefix = 24, .keepalive_s = 25, .allowed_count = 1, .allowed = {{10, 0, 0, 0, 8}}};
     memset(conf.priv, 1, 32);
     memset(conf.peer_pub, 2, 32);
     fake_now += 1000000000;
@@ -345,7 +358,28 @@ TEST(the_peer_moves) {
     CHECK_EQ(lookups, 3);
 }
 
+static err_t none_out(struct netif *n, struct pbuf *p, const ip4_addr_t *to) {
+    (void)n;
+    (void)p;
+    (void)to;
+    return ERR_OK;
+}
+static err_t tunnel_netif(struct netif *n) {
+    n->name[0] = 'w';
+    n->name[1] = 'g';
+    n->output = none_out;
+    return ERR_OK;
+}
+
+// By the routes, not by the subnet alone.
 TEST(covers) {
+    static struct netif tunnel;
+    ip4_addr_t a, m, none = {0};
+    IP4_ADDR(&a, 10, 99, 0, 2);
+    IP4_ADDR(&m, 255, 255, 255, 0);
+    netif_add(&tunnel, &a, &m, &none, NULL, tunnel_netif, ip4_input);
+    netif_set_up(&tunnel);
+    netif_set_link_up(&tunnel);
     ip_addr_t in, outside;
     IP_ADDR4(&in, 10, 99, 0, 77);
     IP_ADDR4(&outside, 10, 99, 1, 77);
@@ -354,8 +388,21 @@ TEST(covers) {
     running();
     CHECK(wg_covers(&in));
     CHECK(!wg_covers(&outside));
-    wg_off();
+    route_table_t t = {0};
+    route_t r;
+    CHECK(!route_parse(&r, "default wg") && route_put(&t, &r));
+    route_out_use(&t);
+    CHECK(wg_covers(&outside));
+    // The tunnel's own DNS servers, while it has the default route.
+    conf.dns_count = 1;
+    memcpy(conf.dns[0], "\x0a\x40\x00\x01", 4);
+    save_conf();
+    CHECK_EQ(lwip_ntohl(ip_2_ip4(dns_getserver(0))->addr), 0x0a400001);
+    owner_gone();
+    CHECK(ip_addr_isany(dns_getserver(0)));
+    route_out_use(&(route_table_t){0});
     CHECK(!up && !wg_covers(&in));
+    netif_remove(&tunnel);
 }
 
 TEST_MAIN(RUN(load_and_save);  RUN(boot);

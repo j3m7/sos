@@ -541,6 +541,23 @@ TEST(answers_to_a_tied_socket) {
     }
 }
 
+// A Wi-Fi network that claims the tunnel's DNS server doesn't get the lookups.
+TEST(pinned) {
+    setup();
+    ROUTES("default wg");
+    check_wifi(0, THEM, THEM);
+    route_out_pin((const uint32_t[2]){THEM, 0});
+    check_wg(0, THEM);
+    echo(&wifi, THEM, US);
+    CHECK_EQ(out.arp, 0);
+    echo(&wg, THEM, WG_US);
+    CHECK_EQ(out.wg, 1);
+    wg_on(false);
+    check_lost(0, THEM);
+    route_out_pin((const uint32_t[2]){0});
+    check_wifi(0, THEM, THEM);
+}
+
 TEST(which_has_the_default) {
     setup();
     CHECK_EQ(route_out_default(), FW_WIFI);
@@ -580,6 +597,7 @@ int main(int argc, char **argv) {
     RUN(answers_go_back);
     RUN(where_a_packet_may_come_in);
     RUN(answers_to_a_tied_socket);
+    RUN(pinned);
     RUN(which_has_the_default);
     if (test_unknown_names())
         return 2;

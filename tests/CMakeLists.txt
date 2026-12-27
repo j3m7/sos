@@ -270,7 +270,7 @@ if (DEFINED PICO_SDK_PATH AND EXISTS ${LWIP_HOST_ROOT}/src/core/tcp_in.c)
     # The `route` command over the real table, and the trial it shares with `fw`.
     add_executable(test_route_cmd test_route_cmd.c ${SOS_ROOT}/src/net/route_cmd.c
         ${SOS_ROOT}/src/net/net_change.c ${SOS_ROOT}/src/net/net_trial.c ${SOS_ROOT}/src/net/route.c
-        ${SOS_ROOT}/src/net/fw.c ${SOS_ROOT}/src/net/prefix.c ${SOS_ROOT}/src/shell/rights.c
+        ${SOS_ROOT}/src/net/net_settings.c ${SOS_ROOT}/src/net/fw.c ${SOS_ROOT}/src/net/prefix.c ${SOS_ROOT}/src/shell/rights.c
         ${LWIP_HOST_ROOT}/src/core/def.c)
     target_include_directories(test_route_cmd BEFORE PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs/wg_board
         ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${CMAKE_CURRENT_SOURCE_DIR}/stubs/lwip_host
@@ -3826,9 +3826,10 @@ if (TARGET lwip_host AND TARGET wolfcrypt_host)
     target_link_libraries(test_wg_if PRIVATE lwip_host wolfcrypt_host)
     add_test(NAME wg_if COMMAND test_wg_if)
     # Around it: the settings, the manager and the command, with the board stood in for.
-    set(WG_CONF_SRC ${SOS_ROOT}/src/net/wg_conf.c ${SOS_ROOT}/src/core/keyprov.c ${SOS_ROOT}/src/core/config.c
+    set(WG_CONF_SRC ${SOS_ROOT}/src/net/wg_conf.c ${SOS_ROOT}/src/net/net_settings.c ${SOS_ROOT}/src/core/keyprov.c ${SOS_ROOT}/src/core/config.c
     ${SOS_ROOT}/src/core/pins.c)
-    add_executable(test_wg_conf test_wg_conf.c ${WG_CONF_SRC})
+    add_executable(test_wg_conf test_wg_conf.c ${WG_CONF_SRC} ${SOS_ROOT}/src/net/fw.c
+        ${SOS_ROOT}/src/net/prefix.c)
     target_include_directories(test_wg_conf PRIVATE ${SOS_ROOT}/src)
     target_link_libraries(test_wg_conf PRIVATE wolfcrypt_host)
     add_test(NAME wg_conf COMMAND test_wg_conf)

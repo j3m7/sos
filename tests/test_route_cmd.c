@@ -234,8 +234,6 @@ TEST(typed) {
     FAILS(&root, "route add", "usage: route add");
     FAILS(&root, "route add 10.0.0.0/8", "then comes");
     FAILS(&root, "route add 10.0.0.0/99 wifi", "starts with where to");
-    FAILS(&root, "route add 10.0.0.0/8 wg", "routes into the tunnel aren't there yet");
-    FAILS(&root, "route add default wg", "routes into the tunnel aren't there yet");
     FAILS(&root, "route del 172.16.0.0/12", "no static route to there");
     FAILS(&root, "route del nonsense", "starts with where to");
     FAILS(&root, "route del", "usage");
@@ -255,6 +253,54 @@ TEST(typed) {
     SAYS(&root, "route del default", "deleted: default");
     SAYS(&root, "route reset", "no static routes");
     CHECK(!used.routes && !flash.routes);
+}
+
+TEST(into_the_tunnel) {
+    reset();
+    memset(&flash, 0, sizeof(flash));
+    FAILS(&root, "route add default wg", "isn't set up");
+    memcpy(flash.wg_addr, "\x0a\x63\x00\x01", 4);
+    flash.wg_prefix = 24;
+    SAYS(&root, "route add 10.99.0.0/25 wg", "added: 10.99.0.0/25 wg");
+    CHECK(strstr(out, "what it covers is lost: the tunnel is off"));
+    FAILS(&root, "route add 172.16.0.0/12 wg", "no such network behind it");
+    flash.wg_allowed_count = 1;
+    memcpy(flash.wg_allowed[0], "\xac\x10\x00\x00\x0c", 5);
+    FAILS(&root, "route add 172.16.0.0/12 wg", "'fw policy wg closed'");
+    flash.policies = 1;
+    flash.policy[0][0] = FW_WG;
+    SAYS(&root, "route add 172.16.0.0/12 wg", "added");
+    FAILS(&root, "route add default wg", "no such network behind it");
+    memset(flash.wg_allowed[0], 0, 5);
+    FAILS(&root, "route add default wg", "no DNS servers");
+    FAILS(&root, "route add 128.0.0.0/1 wg 1", "a route is");
+    SAYS(&root, "route add 0.0.0.0/1 wg", "added");                     // half of it isn't the default
+    FAILS(&root, "route add 128.0.0.0/1 wg", "no DNS servers");
+    flash.wg_dns_count = 1;
+    tunnel_on();
+    SAYS(&root, "route add 128.0.0.0/1 wg", "added");
+    SAYS(&root, "route add default wg", "added: default wg\n");
+    SAYS(&far, "route del 128.0.0.0/1", "deleted");                     // a LAN's session goes on
+    SAYS(&alice, "route get 1.1.1.1", "by wg, directly, for the route: 0.0.0.0/1 wg (static)");
+    // The session's own address is a DNS server's in the tunnel: it couldn't come in any more.
+    SAYS(&root, "route del default", "deleted");
+    memcpy(flash.wg_dns[0], "\x0a\x00\x00\x09", 4);
+    SAYS(&root, "route add default wg", "In use for 60 s");
+    now += 61 * S;
+    route_poll();
+    memcpy(flash.wg_dns[0], "\x0a\x40\x00\x01", 4);
+    SAYS(&root, "route add default wg", "added");
+    used.pinned[0] = IP(10, 64, 0, 1);
+    SAYS(&alice, "route", "10.64.0.1           wg                       wg         the tunnel's DNS server");
+    used.pinned[0] = 0;
+    out[0] = '\0';
+    route_tunnel_note(&root);
+    CHECK(!*out);
+    flash.wg_allowed_count = 0;
+    route_tunnel_note(&root);
+    CHECK(strstr(out, "The route default wg no longer works: the tunnel's peer has no such network"));
+    CHECK(!strstr(out, "10.99.0.0/25"));
+    memset(&flash, 0, sizeof(flash));
 }
 
 TEST(rights) {
@@ -450,5 +496,5 @@ TEST(public_wifi) {
     SAYS(&alice, "route", "not a private subnet: static routes come first");
 }
 
-TEST_MAIN(restart(); RUN(status); RUN(which_way); RUN(typed); RUN(rights); RUN(cut_off); RUN(default_from_the_tunnel); RUN(on_trial);
+TEST_MAIN(restart(); RUN(status); RUN(which_way); RUN(typed); RUN(into_the_tunnel); RUN(rights); RUN(cut_off); RUN(default_from_the_tunnel); RUN(on_trial);
           RUN(restarts); RUN(unread); RUN(public_wifi);)

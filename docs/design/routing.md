@@ -140,6 +140,10 @@ tunnel needs in order to start can't depend on lwIP's servers, which may be in t
   (`src/net/dns_servers.c`). lwIP's DHCP client wrote it at every renewal, which would put the LAN's
   servers back. A patch (`src/net/patches/lwip-dhcp-dns.patch`) makes it hand them to that file, which keeps the lease's
   servers for when lwIP's list holds the tunnel's.
+- **The tunnel's servers are asked through the tunnel, whatever Wi-Fi's subnet is.** The longest
+  prefix wins, so a Wi-Fi network that claims their addresses would get every lookup. While the
+  tunnel has the default route they are in the table as routes of their own (`pinned`), before
+  everything else, and nothing from their addresses gets in over Wi-Fi.
 - Answers lwIP holds stay until they expire, and a query under way when root changes the default
   route goes on to the new servers. Both are accepted: names, asked for just before a change.
 
@@ -163,7 +167,6 @@ tunnel needs in order to start can't depend on lwIP's servers, which may be in t
   for the time servers and its peer's address, and neither follows the table (§5). One change is
   refused to it: another default router on the LAN while the peer has a route of its own. The tunnel
   would go on, a new session would prove nothing, and with a wrong router it wouldn't start again.
-- Until phase 5 `route add` refuses `wg`. A saved route to it, as later firmware may leave, counts.
 - **Loaded before Wi-Fi starts**, from the network record. Until then nothing has a route.
 - **If the saved settings can't be read**, for whatever reason, there is no default route: traffic
   meant for a tunnel must not go over Wi-Fi. SSH from the LAN isn't affected by that, but the filter
@@ -173,8 +176,12 @@ tunnel needs in order to start can't depend on lwIP's servers, which may be in t
 
 **WireGuard** gets a list of the addresses its peer may send from, like `AllowedIPs`: up to 4
 prefixes besides the tunnel's subnet. Packets from others are dropped, and a route to `wg` outside
-the list is refused with the reason. `route add default wg` also needs DNS servers for the tunnel
-and an explicit policy of the filter's for `wg`.
+the list is refused with the reason. `route add default wg` also needs DNS servers for the tunnel,
+and any route to a network behind the peer needs an explicit policy of the filter's for `wg`.
+`wg setup` asks for that policy before it takes such networks, as their hosts can send to the board
+from then on, with or without a route. `fw reset` keeps it. Two prefixes of /1 are taken as `/0`.
+When `wg setup` takes away what a saved route needs, the route stays and is named: what it covers
+goes into the tunnel, or is lost, and not over Wi-Fi.
 
 **The check on incoming addresses** becomes general, on every interface, the tunnel's too. Today
 `sos_ip4_input()` drops what comes over Wi-Fi to or from an address of the tunnel's.
@@ -221,4 +228,4 @@ The filter's phases 1 to 3 come first (firewall.md §9).
 | 5 | routes to `wg`, the default among them; its allowed addresses, `/32`, its DNS servers | against Linux. Packets recorded on a board's LAN: nothing but WireGuard, DHCP, ARP, and what §5 names |
 | 6 | a provider's file (`wg import`) | a provider |
 
-Cost, estimated: 6 to 9 KB of flash, under 0.5 KB of RAM.
+Cost, estimated: 6 to 9 KB of flash, about 1.5 KB of RAM, 1 KB of it for the names of the lookups in §6.

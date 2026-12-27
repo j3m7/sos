@@ -28,7 +28,7 @@ void fw_live_put(const fw_set_t *s, settings_network_t *net) {
         fw_rule_save(&s->rule[i], net->rule[i]);
     net->policies = 0;
     for (unsigned i = 0; i < FW_INTERFACES; i++) {
-        if (s->open[i] == usual.open[i])
+        if (!s->chosen[i] && s->open[i] == usual.open[i])
             continue;
         uint8_t *p = net->policy[net->policies++];
         p[0] = (uint8_t)i;
@@ -42,10 +42,13 @@ bool fw_live_load(const settings_network_t *net) {
     if (net && fw_rules_load(&live, net->rule[0], net->rules * (size_t)FW_RULE_LEN)) {
         bool known = true;
         for (unsigned i = 0; i < net->policies; i++) {
-            if (net->policy[i][0] < FW_INTERFACES)
-                live.open[net->policy[i][0]] = net->policy[i][1] == 1;
-            else
+            unsigned on = net->policy[i][0];
+            if (on < FW_INTERFACES) {
+                live.open[on] = net->policy[i][1] == 1;
+                live.chosen[on] = true;
+            } else {
                 known = false;
+            }
         }
         if (known)
             return true;

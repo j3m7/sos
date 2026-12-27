@@ -11,6 +11,7 @@
 #include "core/health.h"
 #include "core/random.h"
 #include "core/settings.h"
+#include "net/route_cmd.h"
 #include "net/wg.h"
 #include "net/wg_cmd.h"
 #include "net/wg_proto.h"
@@ -60,7 +61,7 @@ bool shell_question_taken(shell_t *sh, const char *cmd, const shell_answer_fn *f
     (void)sh;
     (void)cmd;
     (void)fns;
-    CHECK_EQ(n, 5);
+    CHECK_EQ(n, 7);
     return taken;
 }
 
@@ -76,6 +77,14 @@ bool random_bytes(void *ctx, uint8_t *o, size_t len) {
     return true;
 }
 const char *settings_network_may_save(void) { return unavailable; }
+
+static settings_network_t record;           // only its policies are asked
+const settings_network_t *settings_network(void) { return &record; }
+static int notes;
+void route_tunnel_note(shell_t *sh) {
+    (void)sh;
+    notes++;
+}
 
 static wg_conf_t saved;
 static wg_status_t st;
@@ -169,6 +178,7 @@ static void set_up(void) {
     answer("10.99.0.2/24");
     answer(PEER_KEY);
     answer("vpn.example.org");
+    answer("");                                         // no networks: no DNS servers asked
     answer("");
     answer("");
 }
@@ -194,7 +204,11 @@ TEST(setup) {
     CHECK(strstr(answer("nonsense"), "44 characters"));
     CHECK(strstr(answer(PEER_KEY), "name or address (:port if not 51820): ") == out + 7);
     CHECK(strstr(answer("vpn.example.org:0"), "port must be"));
-    CHECK(strstr(answer("vpn.example.org"), "[25]: "));
+    CHECK(strstr(answer("vpn.example.org"), "Networks behind the peer (like"));
+    CHECK(strstr(answer("10.0.0.0"), "who may come in through the tunnel: 'fw policy wg closed'"));
+    CHECK(strstr(out, "Networks behind the peer (like"));       // and nothing was taken
+    CHECK(strstr(answer("nonsense"), "like 10.0.0.0/8"));
+    CHECK(strstr(answer(""), "[25]: "));
     CHECK(!root.ask.secret);
     CHECK(strstr(answer("x"), "0 to 3600"));
     CHECK(!strcmp(answer(""), "Preshared key (empty: none): "));
@@ -231,16 +245,53 @@ TEST(setup_again_keeps_what_is_there) {
     CHECK(strstr(answer(""), PEER_KEY));
     CHECK(strstr(answer(""), "[vpn.example.org:51820]: "));
     answer("");
+    answer("");
     CHECK(strstr(answer("0"), "keep the saved one"));
     CHECK(strstr(answer(""), "starts again"));
     was.keepalive_s = 0;
     CHECK_MEM(&saved, &was, sizeof(was));               // the private key and `on` too
     CHECK_EQ(starts, 1);
     type(&root, "setup");
-    for (int i = 0; i < 4; i++)
+    for (int i = 0; i < 5; i++)
         answer("");
     answer("-");
     CHECK(!saved.have_psk);
+}
+
+TEST(networks_behind_the_peer) {
+    fresh();
+    record.policies = 1;
+    record.policy[0][0] = FW_WG;
+    type(&root, "setup");
+    answer("10.5.0.2/32");
+    answer(PEER_KEY);
+    answer("vpn.example.org");
+    CHECK(strstr(answer("0.0.0.0/0"), "DNS servers in the tunnel, for a default route"));
+    CHECK(strstr(answer("one.one"), "by its address"));
+    CHECK(strstr(answer("10.64.0.1 1.1.1.1"), "[25]: "));
+    answer("");
+    notes = 0;
+    answer("");
+    CHECK_EQ(notes, 1);
+    CHECK(saved.prefix == 32 && saved.allowed_count == 1 && saved.dns_count == 2);
+    CHECK(strstr(type(&alice, NULL), "networks:  0.0.0.0/0\ndns:       10.64.0.1, 1.1.1.1\n"));
+    type(&root, "setup");
+    for (int i = 0; i < 2; i++)
+        answer("");
+    CHECK(strstr(answer(""), "('-': none) [0.0.0.0/0]: "));
+    CHECK(strstr(answer(""), "('-': none) [10.64.0.1, 1.1.1.1]: "));
+    answer("");
+    answer("");
+    answer("");
+    CHECK(saved.allowed_count == 1 && saved.dns_count == 2);
+    type(&root, "setup");
+    for (int i = 0; i < 3; i++)
+        answer("");
+    CHECK(strstr(answer("-"), "[25]: "));
+    answer("");
+    answer("");
+    CHECK(!saved.allowed_count && !saved.dns_count);
+    record.policies = 0;
 }
 
 TEST(setup_that_ends_early) {
@@ -276,6 +327,7 @@ TEST(settings_not_read_now_are_kept) {
     answer("10.99.0.2/24");
     answer(PEER_KEY);
     answer("192.0.2.1");
+    answer("");
     answer("");
     load_err = "can't be read now";             // only at the end
     CHECK(strstr(answer(""), "not saved: can't be read now") && failed);
@@ -372,6 +424,6 @@ TEST(line_in_net) {
 }
 
 TEST_MAIN(RUN(rights_and_usage); RUN(setup); RUN(setup_again_keeps_what_is_there);
-          RUN(setup_that_ends_early); RUN(settings_not_read_now_are_kept);
+          RUN(networks_behind_the_peer); RUN(setup_that_ends_early); RUN(settings_not_read_now_are_kept);
           RUN(setup_cut_between_its_two_records);
           RUN(on_and_off); RUN(status); RUN(line_in_net);)

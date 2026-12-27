@@ -43,6 +43,9 @@ typedef struct {
     uint8_t routes;
     bool unread;                            // the saved ones can't be read: no default route
     route_net_t net[FW_INTERFACES];
+    // The tunnel's DNS servers while it has the default route, 0: none. They are the tunnel's
+    // whatever Wi-Fi's subnet is: a network that claims their addresses doesn't get the lookups.
+    uint32_t pinned[2];
 } route_table_t;
 
 // --- the way out --------------------------------------------------------------------------------

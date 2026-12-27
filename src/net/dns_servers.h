@@ -16,6 +16,10 @@
 // lease's. Those that are 0.0.0.0 aren't there.
 void dns_servers_fixed(const ip4_addr_t fixed[DNS_MAX_SERVERS]);
 
+// The servers in the tunnel, from its settings, on or off: used while it has the default route.
+// NULL: none.
+void dns_servers_tunnel(const ip4_addr_t servers[DNS_MAX_SERVERS]);
+
 // The routes may have changed: give lwIP the servers that go with them.
 void dns_servers_use(void);
 

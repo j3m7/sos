@@ -157,6 +157,17 @@ TEST(after_a_restart) {
     CHECK(!flash.rules && !flash.policies && !flash.rule[0][8]);    // nothing old left behind
 }
 
+// A policy root chose is saved also when it is the default.
+TEST(a_chosen_policy) {
+    back_to_defaults();
+    fw_set_t s = *fw_live();
+    s.chosen[FW_WG] = true;
+    CHECK_EQ(CHANGE(&s, &me, 10 * S), FW_LIVE_DONE);
+    CHECK(flash.policies == 1 && flash.policy[0][0] == FW_WG && flash.policy[0][1] == 1);
+    CHECK(fw_live_load(&flash));
+    CHECK(fw_live()->open[FW_WG] && fw_live()->chosen[FW_WG] && !fw_live()->chosen[FW_WIFI]);
+}
+
 TEST(not_saved) {
     back_to_defaults();
     broken = "no";
@@ -200,4 +211,4 @@ TEST(closed) {
 
 TEST_MAIN(RUN(defaults); RUN(changes_that_stay); RUN(goes_back); RUN(one_at_a_time);
           RUN(who_may_keep);
-          RUN(after_a_restart); RUN(not_saved); RUN(closed);)
+          RUN(after_a_restart); RUN(a_chosen_policy); RUN(not_saved); RUN(closed);)

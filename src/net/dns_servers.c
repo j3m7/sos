@@ -8,12 +8,16 @@
 
 #include "net/route_out.h"
 
-static ip4_addr_t lease[DNS_MAX_SERVERS], fixed[DNS_MAX_SERVERS];
+static ip4_addr_t lease[DNS_MAX_SERVERS], fixed[DNS_MAX_SERVERS], tunnel[DNS_MAX_SERVERS];
 static bool use_fixed;
 
 void dns_servers_use(void) {
     static const ip4_addr_t none[DNS_MAX_SERVERS];
-    const ip4_addr_t *s = route_out_default() == FW_WIFI ? use_fixed ? fixed : lease : none;
+    _Static_assert(DNS_MAX_SERVERS == 2, "route_table_t.pinned");
+    unsigned by = route_out_default();
+    const ip4_addr_t *s = by == FW_WIFI ? use_fixed ? fixed : lease : by == FW_WG ? tunnel : none;
+    route_out_pin(by == FW_WG ? (const uint32_t[2]){lwip_ntohl(s[0].addr), lwip_ntohl(s[1].addr)}
+                              : (const uint32_t[2]){0});
     for (u8_t i = 0; i < DNS_MAX_SERVERS; i++) {
         ip_addr_t a;
         ip_addr_copy_from_ip4(a, s[i]);
@@ -26,6 +30,14 @@ void dns_servers_fixed(const ip4_addr_t f[DNS_MAX_SERVERS]) {
     use_fixed = f != NULL;
     if (f)
         memcpy(fixed, f, sizeof(fixed));
+    dns_servers_use();
+}
+
+void dns_servers_tunnel(const ip4_addr_t servers[DNS_MAX_SERVERS]) {
+    if (servers)
+        memcpy(tunnel, servers, sizeof(tunnel));
+    else
+        memset(tunnel, 0, sizeof(tunnel));
     dns_servers_use();
 }
 

@@ -32,6 +32,9 @@ route_found_t route_out_find(uint32_t to);
 // ERR_OK, and it would wait for a timeout.
 bool route_out_reaches(const ip_addr_t *to);
 
+// The table's `pinned` from now on: 0: none.
+void route_out_pin(const uint32_t servers[2]);
+
 // Which interface has the default route (route_default()).
 unsigned route_out_default(void);
 

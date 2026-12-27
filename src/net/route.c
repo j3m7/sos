@@ -103,6 +103,10 @@ static void by_static(const route_table_t *t, const route_t *r, uint32_t to, rou
     f->gateway = in_subnet(n, to) ? 0 : gateway;
 }
 
+static bool is_pinned(const route_table_t *t, uint32_t to) {
+    return to && (to == t->pinned[0] || to == t->pinned[1]);
+}
+
 route_found_t route_find(const route_table_t *t, uint32_t to) {
     route_found_t f = {.state = ROUTE_NONE, .index = -1, .interface = FW_INTERFACES};
     if (to >> 24 == 127)
@@ -111,6 +115,10 @@ route_found_t route_find(const route_table_t *t, uint32_t to) {
     if (ours < FW_INTERFACES && ours != FW_WIFI)    // Wi-Fi's is what the network says: no shortcut
         return (route_found_t){.state = ROUTE_OK, .from = ROUTE_CONNECTED, .index = -1, .net = to,
                                .prefix = 32, .interface = (uint8_t)ours};
+    if (is_pinned(t, to))
+        return (route_found_t){.state = usable(&t->net[FW_WG]) ? ROUTE_OK : ROUTE_DOWN,
+                               .from = ROUTE_CONNECTED, .index = -1, .net = to, .prefix = 32,
+                               .interface = FW_WG};
     if (to == UINT32_MAX || to >> 28 == 14)     // to all, and multicast (224.0.0.0/4)
         return (route_found_t){.state = usable(&t->net[FW_WIFI]) ? ROUTE_OK : ROUTE_DOWN,
                                .from = ROUTE_CONNECTED, .index = -1,
@@ -169,6 +177,8 @@ uint32_t route_gateway(const route_table_t *t, unsigned interface, uint32_t to) 
 }
 
 bool route_source_ok(const route_table_t *t, unsigned interface, uint32_t from) {
+    if (is_pinned(t, from))
+        return interface == FW_WG;
     int s = longest_static(t, from, FW_ANY_INTERFACE), c = longest_connected(t, from, s);
     int fixed = s >= 0 && !wide(t->fixed[s].prefix) ? t->fixed[s].prefix : -1;
     int subnet = c >= 0 && !wide(t->net[c].prefix) ? t->net[c].prefix : -1;

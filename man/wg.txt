@@ -16,9 +16,10 @@ DESCRIPTION
     'wg' alone says whether the tunnel is up, when the last handshake was and
     what went through. 'wg key' prints this board's public key.
 
-    Only the tunnel's own network goes through it. Everything else, the
-    internet too, goes over Wi-Fi as before. While the tunnel is on but not
-    up, what is for its network is lost, not sent over Wi-Fi.
+    Only the tunnel's own network goes through it, and what you send there with
+    'route'. Everything else, the internet too, goes over Wi-Fi as before.
+    While the tunnel is on but not up, what is for it is lost, not sent over
+    Wi-Fi.
 
 SETTING IT UP
     You need the peer's public key and its address, and a free address in the
@@ -43,6 +44,29 @@ SETTING IT UP
        'ping 10.99.0.2' is answered.
 
     'wg off' stops it, now and at the next boot. The settings stay.
+
+NETWORKS BEHIND THE PEER
+    The peer can lead to other networks: an office, or as a VPN provider's
+    server does, all of the internet. Then hosts you don't know can send to the
+    board too, so say first whether they may come in:
+
+        fw policy wg closed
+
+    'wg setup' asks for the networks behind the peer, up to 4, as its file's
+    AllowedIPs does: '10.0.0.0/8, 172.16.0.0/12', or '0.0.0.0/0' for everything.
+    What comes from other addresses is dropped. If there are any it also asks
+    for DNS servers in the tunnel, up to 2. An address of the board's own
+    without a network around it is given with /32.
+
+    Nothing goes there by itself. 'route' sends it:
+
+        route add 10.0.0.0/8 wg                 only what is for there
+        route add default wg                    everything
+
+    With the second, names are asked of the tunnel's DNS servers, and nothing
+    but the tunnel itself, the time servers and the look-up of both goes to
+    the internet over Wi-Fi. If the tunnel stops, the rest is lost until it is
+    back or 'route del default'. 'wg off' alone doesn't send it over Wi-Fi.
 
 IF IT STAYS DOWN
     WireGuard answers nothing when something is wrong, so the board can't
@@ -79,10 +103,6 @@ NOTES
     The peer's name is looked up over Wi-Fi. If the peer stops answering it is
     looked up again every 2 minutes, for an address that changes.
 
-    A DNS or time server with an address in the tunnel's network can't be
-    reached over Wi-Fi while the tunnel is on. Use another network for the
-    tunnel then, or it may never start.
-
     The tunnel takes about 22 KB of memory while it is on, and waits if there
     isn't enough. 'fetch' is slower through it than over Wi-Fi.
 
@@ -91,4 +111,4 @@ NOTES
     peer the new public key.
 
 SEE ALSO
-    net, wifi, timectl, ssh, key, route
+    net, wifi, timectl, ssh, key, route, fw

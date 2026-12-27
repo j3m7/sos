@@ -8,7 +8,8 @@
 #include "lwip/ip4.h"
 #include "lwip/netif.h"
 
-static route_table_t fixed;                 // its `net` isn't used
+static route_table_t fixed;                 // its `net` and `pinned` aren't used
+static uint32_t pinned[2];
 
 void route_out_use(const route_table_t *t) {
     fixed = *t;
@@ -41,6 +42,7 @@ static uint8_t bits(uint32_t mask) {
 static route_table_t table(bool any_link) {
     route_table_t t = fixed;
     memset(t.net, 0, sizeof(t.net));
+    memcpy(t.pinned, pinned, sizeof(t.pinned));
     const struct netif *n;
     NETIF_FOREACH(n) {
         unsigned i = route_out_number(n);
@@ -64,6 +66,10 @@ route_found_t route_out_find(uint32_t to) {
 
 bool route_out_reaches(const ip_addr_t *to) {
     return route_out_find(lwip_ntohl(ip_2_ip4(to)->addr)).state == ROUTE_OK;
+}
+
+void route_out_pin(const uint32_t servers[2]) {
+    memcpy(pinned, servers, sizeof(pinned));
 }
 
 unsigned route_out_default(void) {
