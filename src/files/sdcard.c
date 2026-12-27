@@ -46,6 +46,7 @@
 #include "core/wdog.h"
 #include "files/files.h"
 #include "files/path.h"
+#include "files/card_erase.h"
 #include "files/card_job.h"
 #include "files/cardkey.h"
 #include "fs/fs_vol.h"
@@ -2009,6 +2010,7 @@ void sdcard_clock_set(shell_t *sh, unsigned tenths) {
 
 
 static bool format_plain;                   // no encryption
+static bool format_erase;                   // what is on the card erased first (#1116)
 static uint32_t format_inode_kb;            // `inodes <KB>`: one inode per this; 0 the default
 static uint8_t format_cid[CARDID_LEN];      // the card the question showed (#559)
 
@@ -2164,8 +2166,82 @@ static void format_wrote(uint32_t count) {
     card_job_beat(j);
 }
 
+// `sd format erase` (#1116), core 1, the format's first pass: the whole card erased with its own
+// command and looked at, before anything of the new volume is on it.
+typedef struct {
+    uint8_t header[SDCRYPT_SECTOR];     // first: DMA targets, word aligned
+    uint8_t buf[SDCRYPT_SECTOR];
+    uint32_t au_sectors;
+} format_work_t;
+
+static card_erased_t format_erase_piece(void *ctx, uint64_t first, uint32_t count) {
+    (void)ctx;
+    sdcard_erase_t r = sdcard_hold_erase_raw(first, count);
+    return r == SDCARD_ERASE_OK      ? CARD_ERASED
+           : r == SDCARD_ERASE_ABORT ? CARD_ERASE_LATE
+                                     : CARD_ERASE_FAILED;
+}
+static bool format_read_one(void *ctx, uint64_t sector, uint8_t *buf) {
+    (void)ctx;
+    return sdcard_hold_read_raw(sector, 1, buf);
+}
+static void format_erase_beat(void *ctx, uint64_t done) {
+    card_job_t *job = ctx;
+    job->done = done;
+    card_job_beat(job);
+}
+
+// NULL, or why the card isn't formatted. The encryption header start_encrypted() wrote is kept
+// over the erase and written again after it.
+static const char *format_erase_card(card_job_t *job) {
+    static char why[96];
+    format_work_t *w = job->work;
+    const card_erase_io_t io = {.ctx = job, .erase = format_erase_piece, .read = format_read_one,
+                                .beat = format_erase_beat};
+    uint64_t t0 = time_us_64(), where;
+    if (!format_plain && !sdcard_hold_read_raw(0, 1, w->header))
+        return "the encryption header can't be read back";
+    card_erased_t r = card_erase_all(&io, job->sectors, w->au_sectors);
+    if (r == CARD_ERASE_LATE)
+        return sdcard_erase_stuck() ? "the card is still busy erasing: take it out and put it in, or "
+                                      "reset the board"
+                                    : "the card took longer to erase than it says it may";
+    if (r != CARD_ERASED)
+        return sdcard_hold_stopped() ? "stopped" : "the card failed to erase a part of itself";
+    card_empty_t empty = card_erase_check(&io, job->sectors, SDCRYPT_BACKUP, w->buf, &where);
+    if (sdcard_hold_stopped())
+        return "stopped";
+    if (empty != CARD_EMPTY) {
+        snprintf(why, sizeof(why), "sector %llu %s after the erase: old data may be left",
+                 (unsigned long long)where, empty == CARD_NOT_EMPTY ? "isn't empty" : "can't be read");
+        return why;
+    }
+    uint32_t ms = (uint32_t)((time_us_64() - t0) / 1000);
+    card_job_say(job, "erased the card in %lu.%lu s; %u sectors spread over it read as empty",
+                 (unsigned long)(ms / 1000), (unsigned long)(ms % 1000 / 100), CARD_ERASE_SAMPLES + 2);
+    sd_log(SOS_LOG_DAEMON | SOS_LOG_NOTICE, "sd: erased the card before the format in %lu ms",
+           (unsigned long)ms);
+    if (!format_plain && !(sdcard_hold_write_raw(0, 1, w->header) &&
+                           sdcard_hold_write_raw(SDCRYPT_BACKUP, 1, w->header) && sdcard_hold_sync()))
+        return "the encryption header can't be written";
+    return NULL;
+}
+
 // Core 1: ext4_mkfs() and its partition, the summary for the frame.
 static void format_run(card_job_t *job) {
+    if (format_erase) {
+        const char *no = format_erase_card(job);
+        if (no) {
+            format_job = NULL;
+            sd_log(SOS_LOG_DAEMON | SOS_LOG_ERR, "sd: not formatted: %s", no);
+            snprintf(job->summary, sizeof(job->summary), "not formatted: %s", no);
+            job->failed = true;
+            return;
+        }
+        job->done = 0;
+        job->total = format_estimate(job->sectors);
+        job->pass = 2;
+    }
     uint64_t t0 = time_us_64();
     memset(&io_stats, 0, sizeof(io_stats));
     uint32_t failures = write_failures;
@@ -2254,12 +2330,14 @@ static void format_after(shell_t *sh, bool failed) {
     long_call = was_long;
 }
 
+static const char *const format_passes[] = {"erasing", "formatting"};       // with `erase`
 static const card_job_ops_t format_ops = {
     .kind = CARD_JOB_KIND("sd format"),
     .name = "sd format",
     .mode = SDCARD_HOLD_FORMAT,
     .unit = "sectors",
     .unit_bytes = 512,
+    .pass_names = format_passes,
     .run = format_run,
     .no_stop = "sd format can't be stopped part way: it goes on, and 'dmesg' says how it ended",
     .after = format_after,
@@ -2300,7 +2378,7 @@ static void format_as_job(shell_t *sh) {
     crypt_off();
     // The hold initializes the card again for real, so its CID is read again: card detect
     // sleeps while the question waits, and the card may have been swapped (#559).
-    card_job_t *job = card_job_begin(sh, &format_ops, 0);
+    card_job_t *job = card_job_begin(sh, &format_ops, format_erase ? sizeof(format_work_t) : 0);
     if (!job)
         return;
     if (!cardid_same(format_cid, (const uint8_t *)&card.state.CID)) {
@@ -2318,15 +2396,27 @@ static void format_as_job(shell_t *sh) {
         shell_job_failed(sh);
         return;
     }
+    if (format_erase) {
+        sdcard_erase_info_t info;
+        if (!sdcard_hold_erase_info(&info) || !info.has_erase) {
+            format_abandon(job, by_hand);
+            shell_eprintf(sh, "not formatted: the card has no erase command\n");
+            shell_job_failed(sh);
+            return;
+        }
+        ((format_work_t *)job->work)->au_sectors = info.au_sectors;
+    }
     if (!(format_plain ? start_plain(sh) : start_encrypted(sh))) {
         format_abandon(job, by_hand);
         shell_job_failed(sh);
         return;
     }
     ext4_card_group_apply(settings());
-    sd_log(SOS_LOG_DAEMON | SOS_LOG_NOTICE, "sd: formatting the card as %s%s",
-           fs_format_kind(), format_plain ? "" : ", encrypted");
-    job->total = format_estimate(job->sectors);
+    sd_log(SOS_LOG_DAEMON | SOS_LOG_NOTICE, "sd: formatting the card as %s%s%s",
+           fs_format_kind(), format_plain ? "" : ", encrypted", format_erase ? ", erased first" : "");
+    job->total = format_erase ? job->sectors : format_estimate(job->sectors);
+    job->passes = format_erase ? 2 : 0;
+    job->pass = format_erase ? 1 : 0;
     format_job = job;
     card_job_run(sh, job);
     if (!card_job_name()) {
@@ -2369,12 +2459,15 @@ static void on_format_confirm(shell_t *sh, char *answer, void *arg) {
         forget_card();
 }
 
-// `sd format`'s words after "format": [plain] [inodes <KB>], in that order. False for anything
-// else; on true, format_plain and format_inode_kb are set.
+// `sd format`'s words after "format": [plain] [erase] [inodes <KB>], in that order. False for
+// anything else; on true, format_plain, format_erase and format_inode_kb are set.
 static bool format_words(const char *const w[], unsigned n) {
     unsigned i = 0;
     bool plain = i < n && !strcmp(w[i], "plain");
     if (plain)
+        i++;
+    bool erase = i < n && !strcmp(w[i], "erase");
+    if (erase)
         i++;
     unsigned long kb = 0;
     if (i < n && !strcmp(w[i], "inodes")) {
@@ -2390,6 +2483,7 @@ static bool format_words(const char *const w[], unsigned n) {
     if (i != n)
         return false;
     format_plain = plain;
+    format_erase = erase;
     format_inode_kb = (uint32_t)kb;
     return true;
 }
@@ -2407,13 +2501,13 @@ static void cmd_format(shell_t *sh, const char *const w[], unsigned n) {
         shell_job_failed(sh);
         return;
     }
-    // `format_plain` and `format_cid` wait for the 'yes': one asker (users.md §8.1), or a second
-    // `sd format` would change what the first one's 'yes' erases and how it formats.
+    // `format_plain`, `format_erase` and `format_cid` wait for the 'yes': one asker (users.md
+    // §8.1), or a second `sd format` would change what the first one's 'yes' erases and how it formats.
     static const shell_answer_fn asking[] = {on_format_confirm};
     if (shell_question_taken(sh, "sd format", SHELL_QUESTIONS(asking)))
         return;
     if (!format_words(w, n)) {
-        shell_printf(sh, "usage: sd format [plain] [inodes <KB>]  (one inode per %u to %u KB "
+        shell_printf(sh, "usage: sd format [plain] [erase] [inodes <KB>]  (one inode per %u to %u KB "
                          "of card, default %lu)\n", EXT4_INODE_RATIO_MIN_KB,
                      EXT4_INODE_RATIO_MAX_KB,
                      (unsigned long)(ext4_format_default.bytes_per_inode >> 10));
@@ -2490,9 +2584,14 @@ static void cmd_format(shell_t *sh, const char *const w[], unsigned n) {
         shell_printf(sh, "offline for recovery. It's the only way to read the card after this\n");
         shell_printf(sh, "board's configuration is erased (`config reset`) or provisioned again:\n");
         shell_printf(sh, "either locks the cards the board encrypted before.\n");
-        shell_printf(sh, "Files from before stay on the card unencrypted\n");
-        shell_printf(sh, "until new data overwrites them: for a card that held private files\n");
-        shell_printf(sh, "unencrypted, use a new card instead.\n");
+    }
+    if (format_erase) {
+        shell_printf(sh, "What is on it is erased first, with the card's own erase command. That can\n");
+        shell_printf(sh, "take minutes. The card may still keep old copies that only it can reach.\n");
+    } else {
+        shell_printf(sh, "Files from before stay on the card%s until new data overwrites\n",
+                     format_plain ? "" : ", unencrypted if they were,");
+        shell_printf(sh, "them: 'sd format %serase' erases them first.\n", format_plain ? "plain " : "");
     }
     {
         // The partition: the card less the encryption header and the 4 MB before it, as
@@ -2861,7 +2960,7 @@ void sd_erase_busy_hook(void) {
 bool sdcard_hold_erase_info(sdcard_erase_info_t *info) {
     *info = (sdcard_erase_info_t){0};
     memset(&erase_cache, 0, sizeof(erase_cache));
-    if (!holding || hold_stop || hold_mode == SDCARD_HOLD_FORMAT || !card.erase_info)
+    if (!holding || hold_stop || !card.erase_info)
         return false;
     card_wait_begin(CARD_WAIT_MS);                          // core 0's: before the job starts
     bool has = card.erase_info(&card, &erase_cache);
@@ -2933,7 +3032,7 @@ sdcard_erase_t sdcard_hold_erase(uint64_t lba, uint32_t count, sdcard_erase_kind
 }
 
 sdcard_erase_t sdcard_hold_erase_raw(uint64_t first, uint32_t count) {
-    if (hold_mode != SDCARD_HOLD_RAW || !card.erase || !hold_reaches(first, count, hold_raw_sectors))
+    if (hold_mode == SDCARD_HOLD_VOLUME || !card.erase || !hold_reaches(first, count, hold_raw_sectors))
         return SDCARD_ERASE_FAILED;
     return erase_sectors(first, count, SDCARD_ERASE_PLAIN);
 }
@@ -3620,10 +3719,10 @@ void sdcard_command(shell_t *sh, char *args) {
     else if (!strcmp(sub, "test"))
         cmd_test(sh, arg, arg2);
     else if (!strcmp(sub, "format")) {
-        // [plain] [inodes <KB>]: three words, and a fourth to refuse.
-        const char *w[4] = { arg, arg2 };
+        // [plain] [erase] [inodes <KB>]: four words, and a fifth to refuse.
+        const char *w[5] = { arg, arg2 };
         unsigned n = !arg ? 0 : !arg2 ? 1 : 2;
-        while (n >= 2 && n < 4 && (w[n] = strtok(NULL, " ")) != NULL)
+        while (n >= 2 && n < 5 && (w[n] = strtok(NULL, " ")) != NULL)
             n++;
         cmd_format(sh, w, n);
     }
@@ -3690,7 +3789,7 @@ void sdcard_command(shell_t *sh, char *args) {
         }
         shell_printf(sh, "unmounted; safe to remove the card\n");
     } else {
-        shell_eprintf(sh, "usage: sd [info|test [KB [keep]]|format [plain]|"
+        shell_eprintf(sh, "usage: sd [info|test [KB [keep]]|format [plain] [erase]|"
                           "adopt|mount|unmount|check [force|fix]|scan [<from> [<count>]]|probe [full]|"
                           "trim [dry]|\n");
         shell_eprintf(sh, "          health [--unstick] [<hex>]|bench [<MB>] [erase] [whole]|"

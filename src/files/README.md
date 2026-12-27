@@ -117,6 +117,9 @@ lwext4 ─► sdcard.c layer ──► driver          physical sector 0     hea
 - **`sd format`** writes a new header (both copies) and turns the layer on before the format
   (`fs/ext4_format.c`), so the volume is written encrypted. `sd format plain` also clears the
   backup header, which the format doesn't overwrite, so the card can't look encrypted again.
+  `sd format erase` first erases the whole card and reads samples of it back, on core 1 as the
+  job's first pass (`card_erase.c`, shared with `shred`), then writes the header again. A card
+  that fails either isn't formatted.
 - **Speed:** AES is wolfSSL's Thumb-2 assembly (the inline version, `thumb2-aes-asm_c.c`,
   enabled for `aes.c` in `CMakeLists.txt`; issue #59): about 1.1 / 1.0 MB/s encrypted write and
   read. Its two 1 KB tables stay in flash, and the XIP cache holds them. wolfCrypt's C AES
