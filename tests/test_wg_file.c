@@ -72,6 +72,8 @@ TEST(networks) {
     CHECK(!parse("\xef\xbb\xbf[Interface]\nPrivateKey = " K1 "\nAddress = 10.99.0.2/24\n" PEER
                  "AllowedIPs = 10.99.0.0/24, 1.0.0.0/8, 2.0.0.0/8, 3.0.0.0/8, 4.0.0.0/8\n"));
     CHECK_EQ(c.allowed_count, 4);
+    CHECK(refused(FACE PEER "AllowedIPs = 10.2.0.2/32 1.0.0.0/8\n", "commas", 7));
+    CHECK(refused(FACE PEER "AllowedIPs = -\n", "like 10.0.0.0/8", 7));
     CHECK(refused(FACE PEER "AllowedIPs = 1.0.0.0/8, none\n", "like 10.0.0.0/8", 7));
     CHECK(refused(FACE PEER "AllowedIPs = 1.0.0.0/8,2.0.0.0/8,3.0.0.0/8,4.0.0.0/8,5.0.0.0/8\n", "4 networks", 0));
     char big[1200] = FACE PEER;

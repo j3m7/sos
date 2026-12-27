@@ -88,12 +88,15 @@ static const char *networks(parse_t *p, char *v) {
             continue;
         }
         wg_conf_t o;
-        const char *err = wg_conf_parse_networks(one, &o);
+        const char *err = strpbrk(one, " \t") ? "AllowedIPs has commas between its networks"
+                                              : wg_conf_parse_networks(one, &o);
         if (err)
             return err;
         // The tunnel's own network isn't one behind the peer.
         settings_network_t own = {.wg_prefix = p->c.prefix};
         memcpy(own.wg_addr, p->c.addr, sizeof(own.wg_addr));
+        if (!o.allowed_count)               // "-", which is nothing here
+            return "a network is given like 10.0.0.0/8";
         const uint8_t *a = o.allowed[0];
         if (net_wg_allows(&own, (uint32_t)a[0] << 24 | (uint32_t)a[1] << 16 | (uint32_t)a[2] << 8 | a[3], a[4]))
             continue;
