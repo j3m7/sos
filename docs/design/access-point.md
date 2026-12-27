@@ -2,7 +2,7 @@
 
 Status (2026-12-27): proposed, not built; reviewed once against the code by a second agent, and
 corrected. The defaults in §11 were put to the user with the plan and stand until the review of
-this note changes them. Milestone 1 (§2) is the work of the four issues in §12; the later stages in
+this note changes them. Milestone 1 (§2) is the work of the four issues in §12 (#1805-#1808); the later stages in
 §13 are sketches, each to get its own design pass.
 
 ## 1. What it is for
@@ -311,10 +311,10 @@ Added by the review, for the user to confirm with the note: `wifi ap on` from th
 
 | | Issue | Tests |
 |---|---|---|
-| 1 | `ap` as an interface of its own in routing and the filter; listening UDP sockets judged by rules, `dns` and `dhcp` as names; the DHCP exception; sources on `ap` in its subnet; the subnet checks, the tunnel's included | host tests with the real lwIP and three interfaces: nothing from `ap` reaches the station's address or the tunnel's; ports bound to `ap` answer nowhere else; `fw drop dns on ap` closes port 53; `fw drop dhcp on ap` stops a DISCOVER from 0.0.0.0; a source outside the subnet is dropped on `ap`; a netif with a gateway of 0 is no default route |
-| 2 | access point mode: settings, `wifi ap`, the option, the driver's hooks, the station kept quiet, lwIP's DNS servers cleared | a board with a laptop joined by a fixed address: WPA2 works, a wrong passphrase fails, `maxassoc` logged, SSH over `ap`, no scan or join while it runs, **and whether two clients reach each other** |
-| 3 | DHCP server | host tests; a fuzzer; Linux, macOS, a phone and an SOS board get addresses; a forged `chaddr` gets none; a board restart keeps them |
-| 4 | DNS server, and the DNS hook | host tests; a fuzzer; `ssh NAME` from one SOS board to another; `dig` from a laptop; `ping NAME.home.arpa` from a phone (phones may mark a network without a router as having no internet, and ask elsewhere) |
+| 1 (#1805) | `ap` as an interface of its own in routing and the filter; listening UDP sockets judged by rules, `dns` and `dhcp` as names; the DHCP exception; sources on `ap` in its subnet; the subnet checks, the tunnel's included | host tests with the real lwIP and three interfaces: nothing from `ap` reaches the station's address or the tunnel's; ports bound to `ap` answer nowhere else; `fw drop dns on ap` closes port 53; `fw drop dhcp on ap` stops a DISCOVER from 0.0.0.0; a source outside the subnet is dropped on `ap`; a netif with a gateway of 0 is no default route |
+| 2 (#1806) | access point mode: settings, `wifi ap`, the option, the driver's hooks, the station kept quiet, lwIP's DNS servers cleared | a board with a laptop joined by a fixed address: WPA2 works, a wrong passphrase fails, `maxassoc` logged, SSH over `ap`, no scan or join while it runs, **and whether two clients reach each other** |
+| 3 (#1807) | DHCP server | host tests; a fuzzer; Linux, macOS, a phone and an SOS board get addresses; a forged `chaddr` gets none; a board restart keeps them |
+| 4 (#1808) | DNS server, and the DNS hook | host tests; a fuzzer; `ssh NAME` from one SOS board to another; `dig` from a laptop; `ping NAME.home.arpa` from a phone (phones may mark a network without a router as having no internet, and ask elsewhere) |
 
 Issues 3 and 4 wait for the answer to issue 2's last test.
 
@@ -322,14 +322,14 @@ Issues 3 and 4 wait for the answer to issue 2's last test.
 
 Each gets its own design pass and issues when it comes; these are the questions known now.
 
-1. **WPA3 and transition mode:** a board test with Linux and a phone. If it works, offered in
+1. **WPA3 and transition mode** (#1809): a board test with Linux and a phone. If it works, offered in
    `security`, with transition mode as the default. SOS's station joins with WPA2 only
    (`src/net/wifi.c`), so WPA3 alone would shut SOS boards out until that changes.
-2. **The access point and the station at once:** one radio, so the access point follows the joined
+2. **The access point and the station at once** (#1810): one radio, so the access point follows the joined
    network's channel and its clients drop when it moves; one fewer client fits; the subnet check
    covers the station's network; the DNS hook's names must not answer the board's lookups meant for
    the LAN; `ap` as a route target, with `NET_ROUTE_AP` in the saved routes.
-3. **Source NAT** to the network upstream. lwIP can forward (`IP_FORWARD`, `ip4_forward()`, the hook
+3. **Source NAT** to the network upstream (#1811). lwIP can forward (`IP_FORWARD`, `ip4_forward()`, the hook
    `LWIP_HOOK_IP4_CANFORWARD`) but has no NAT, so this is new code: a table of connections (address,
    port, protocol, time) in RAM, rewriting and checksums, ICMP errors translated, and the filter's
    rules for traffic passing through. It goes against two notes as they stand: routing.md §1 says
