@@ -101,6 +101,10 @@ DESCRIPTION
     every session over the network. 'wifi ap key' shows the passphrase, and
     'wifi ap key new' makes another, which every client must be told.
 
+    Clients aren't told when it stops: they wait, and are back some seconds
+    after it is. After 'wifi ap off', use 'wifi connect' on a client that is
+    to go to another network.
+
     'wifi ap' shows its state and the clients on it. 'wifi ap set' changes
     it from the next start on; 'default' in place of a value goes back:
         name        up to 32 bytes; else 'sos-' and the board's hostname
