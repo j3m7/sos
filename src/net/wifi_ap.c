@@ -15,7 +15,6 @@
 #include "core/log.h"
 #include "core/loopwake.h"
 #include "core/settings.h"
-#include "core/wdog.h"
 #include "net/ap_conf.h"
 #include "net/dns_servers.h"
 #include "net/prefix.h"
@@ -28,7 +27,6 @@
 #define SAID_MS         60000u
 #define LOOK_US         1000000u            // while up: is it still?
 #define SECURITY        CYW43_AUTH_WPA2_AES_PSK
-#define GOODBYE_MS      50u                 // for the notices to go out before the network goes
 // WLC_SCB_DEAUTHENTICATE_FOR_REASON (201), as cyw43_ioctl() takes a number to set. The reasons are the
 // standard's (IEEE 802.11, table 9-49).
 #define SEND_AWAY       (201u << 1 | 1u)
@@ -87,11 +85,11 @@ static void later(const char *reason) {
     next = make_timeout_time_ms(RETRY_MS);
 }
 
-static bool send_away(const uint8_t mac[6], uint32_t reason) {
+static void send_away(const uint8_t mac[6], uint32_t reason) {
     uint8_t buf[12] = {0};                  // scb_val_t
     memcpy(buf, &reason, 4);
     memcpy(buf + 4, mac, 6);
-    return cyw43_ioctl(&cyw43_state, SEND_AWAY, sizeof(buf), buf, CYW43_ITF_AP) == 0;
+    cyw43_ioctl(&cyw43_state, SEND_AWAY, sizeof(buf), buf, CYW43_ITF_AP);
 }
 
 // A client that associates again, as one does that was on the network before it stopped, is let in by
@@ -132,17 +130,8 @@ bool wifi_ap_stop(void) {
     bool was = state == A_UP;
     drop_job();
     if (was) {
-        // Each by itself: of the chip's own notice to all of them nothing is heard.
-        uint8_t macs[WIFI_AP_CLIENTS_MAX][6];
-        // A chip that doesn't answer takes up to 2 s a request: then no more of them than needed, and
-        // the watchdog is fed between, as this comes before a restart too.
-        unsigned n = wifi_ap_clients(macs), told = 0;
-        wdog_feed();
-        while (told < n && send_away(macs[told], REASON_INVALID))
-            told++;
-        if (told)
-            sleep_ms(GOODBYE_MS);
-        wdog_feed();
+        // The clients aren't told: one that knows goes to its next saved network, and isn't there when
+        // this one is back after a restart (docs/design/access-point.md §3.2).
         take_down();
         log_msg(SOS_LOG_DAEMON | SOS_LOG_NOTICE, "wifi ap: '%s' stopped", name);
     }

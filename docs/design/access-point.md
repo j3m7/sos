@@ -120,6 +120,11 @@ A client that leaves first and then joins is let in, its keys there after some 1
 | the access point | 2.3 to 6.7 s, 4 of 4 |
 | the access point, two clients at once | 2.3 to 6.6 s, 8 of 8 |
 
+**Clients aren't told when the network stops.** Tried with reason 2 to each before it went: they lose the
+link, find the network gone and go to their next saved one, so none was back after a restart. A client
+that isn't told waits, "connected", and the ways above bring it back. After `wifi ap off` it goes on
+saying so until it is told to connect, or the network returns.
+
 Not tried: phones and laptops. One that answers reason 2 by associating again as before would go round
 in circles; the log then says once a minute that a client has to start over.
 
