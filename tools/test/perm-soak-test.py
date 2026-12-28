@@ -157,6 +157,12 @@ text = "card     WARN  approved roots.pem missing: no TLS\nheap     WARN  low\n"
 check(ps.health_problems({"card": "PASS"}, ps.parse_health(text), ps.parse_health_details(text), []) == ["heap WARN"],
       "another check's warning still fails beside a roots note")
 check(ps.health_problems({"card": "PASS"}, {"card": "WARN"}) == ["card WARN"], "no details: a warning fails")
+# a baseline that already has the roots warning: the same again is a note, the card's own fault fails
+roots, fault = ("card     WARN  approved roots.pem missing: no TLS\n", "card     WARN  reading the card's directories failed\n")
+for base, now, want in ((roots, roots, []), (roots, fault, ["card WARN"]), (fault, fault, [])):
+    b = ps.health_baseline(ps.parse_health(base), ps.parse_health_details(base))
+    bad = ps.health_problems(b, ps.parse_health(now), ps.parse_health_details(now), [])
+    check(bad == want, f"baseline {base!r}, then {now!r}: {bad}")
 sd = "errors: since init 0 failed, 2 retried, 0 timeouts; since boot 1 failed, 3 retried, 0 timeouts (health state-dump: by kind)"
 check(ps.parse_sd_errors(sd) == (1, 3, 0), "sd errors")
 check(ps.sd_grew((1, 3, 0), (1, 3, 0)) == [] and ps.sd_grew((1, 3, 0), (1, 4, 1)) == ["retried 3 -> 4", "timeouts 0 -> 1"], "sd growth")
@@ -432,13 +438,14 @@ with tempfile.TemporaryDirectory() as tmp:
     # resume: the entry quiesce switched off is enabled again (as its owner) and kept, not added twice
     class CronSh(FakeSh):
         table = {}                      # user -> [number, on]
+        stuck = False                   # `cron enable` does nothing
         def run(self, line, timeout=30):
             self.log.append((self.user, line))
             t = CronSh.table.get(self.user)
             if line == "cron":
                 return f"{t[0]} every 1m {'on' if t[1] else 'off'} echo cron-soak-tick | tee -a /home/{self.user}/cron-soak.txt\n" if t else ""
             if line.startswith("cron enable "):
-                t[1] = True
+                t[1] = not CronSh.stuck
             if line.startswith("cron del "):
                 CronSh.table.pop(self.user)
             if line.startswith("cron add"):
@@ -463,6 +470,16 @@ with tempfile.TemporaryDirectory() as tmp:
             check(mine("jmartinez")[0] == "cron del 3" and CronSh.table["jmartinez"] == [7, True],
                   f"a fresh run still deletes and adds: {mine('jmartinez')}")
         soak.close()
+    soak, cmds = make_soak(tmp + "/stuck") if os.makedirs(tmp + "/stuck") is None else None
+    soak.board.shell = lambda user: CronSh(user, cmds)
+    soak.resumed = CronSh.stuck = True
+    CronSh.table = {"jmartinez": [3, False], "claude": [4, True]}
+    try:
+        soak.setup()
+        check(False, "an entry that stays off stops the run")
+    except ps.SoakFailure as e:
+        check(e.check == "cron enable" and "entry 3 is still off" in str(e), f"an entry that stays off: {e}")
+    soak.close()
 ps.boardio.slot_holder_answer = orig_holder
 
 # the log rolls
