@@ -406,6 +406,11 @@ TEST(os_module) {
            "try: os.rmdir('d')\nexcept OSError as e: print(e.errno)\nos.remove('d/y')\nos.rmdir('d')\n"
            "try: os.stat('d')\nexcept OSError as e: print(e)\nprint(os.listdir())",
            "/home []\n['y'] ['d'] 5\n0o40755 0o100644 1000\n39\n[Errno 2] ENOENT: d: no such file\n[]\n");
+    // One it reads is renamed and read on; one it writes isn't.
+    PRINTS("import os\nf = open('r', 'w')\nf.write('hello')\n"
+           "try: os.rename('r', 's')\nexcept OSError as e: print(e.errno)\nf.close()\n"
+           "f = open('r')\na = f.read(2)\nos.rename('r', 's')\nprint(a, f.read(), os.listdir())\nf.close()\nos.remove('s')",
+           "16\nhe llo ['s']\n");
     PRINTS("import os\nfor i in range(50): open('a_long_enough_name_%d_' % i + 'x' * 100, 'w').close()\n"
            "l = os.listdir('.')\nprint(len(l), len(set(l)))", "50 50\n");
     CHECK(calls[SOS_CALL_READDIR] > 2);

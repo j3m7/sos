@@ -112,7 +112,7 @@ extern const fs_cred_t FS_SYSTEM;       // the firmware writing from fixed sourc
 // flag FS_NOEXEC, but only for a caller who may read it. Not with WRITE, CREATE, TRUNC or APPEND.
 #define FS_O_EXEC 0x80u
 // With READ alone: the reader gives way to anyone (ext4.md §4.3). It never makes an open, a remove
-// or a rename FS_BUSY; when one takes the file, its next read or seek is FS_REVOKED, and it can
+// or a rename over it FS_BUSY; when one takes the file, its next read or seek is FS_REVOKED, and it can
 // open the name again. For a reader that keeps a file open at a stranger's pace (the web server).
 #define FS_O_YIELD 0x100u
 
@@ -309,7 +309,9 @@ fs_err_t fs_remove(const fs_cred_t *who, const char *path);     // a file or an 
 // An existing `to` is FS_EXIST, unless `flags` has FS_RENAME_REPLACE: then a file at `to` is
 // replaced by `from` in one step, a cut leaving one or the other (docs/design/ext4.md §5.2, 3).
 // Only files: onto a directory FS_ISDIR, a directory onto a file FS_NOTDIR. Any other flag:
-// FS_INVAL.
+// FS_INVAL. `from` may be open to read, and its readers read on (but in /sys/log: they lose it);
+// open to write it is FS_BUSY (ext4.md §4.3). So a path kept beside an open handle may name another
+// file later: compare fs_file_id() with fs_stat()'s before changing anything by that path.
 #define FS_RENAME_REPLACE 0x01u
 fs_err_t fs_rename(const fs_cred_t *who, const char *from, const char *to, unsigned flags);
 fs_err_t fs_set_times(const fs_cred_t *who, const char *path, fs_time_t mtime);

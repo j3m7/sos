@@ -1818,6 +1818,16 @@ TEST(table_emptying_opens_key_by_the_file) {
     CHECK_EQ(fs_close(&r), FS_OK);
 }
 
+static void check_revoked(fs_file_t *r) {
+    char buf[8];
+    size_t n = 1;
+    CHECK_EQ(fs_read(r, buf, sizeof buf, &n), FS_REVOKED);
+    CHECK_EQ(n, 0);
+    CHECK_EQ(fs_seek(r, 0), FS_REVOKED);
+    CHECK_EQ(fs_gets(r, buf, sizeof buf, &n), FS_REVOKED);
+    CHECK_EQ(fs_close(r), FS_OK);
+}
+
 TEST(table_remove_rename_busy) {
     setup();
     put("/f", "abc");
@@ -1826,7 +1836,6 @@ TEST(table_remove_rename_busy) {
     CHECK_EQ(fs_open(&r, &FS_USER, "/f", FS_O_READ), FS_OK);
     CHECK_EQ(fs_remove(&FS_USER, "/f"), FS_BUSY);
     CHECK_EQ(fs_remove(&FS_USER, "/./f"), FS_BUSY);
-    CHECK_EQ(fs_rename(&FS_USER, "/f", "/h", 0), FS_BUSY);
     // An open destination: a plain rename can't take its name, so FS_EXIST on every backend;
     // the layer checks a destination only for a replace.
     CHECK_EQ(fs_rename(&FS_USER, "/g", "/f", 0), FS_EXIST);
@@ -1835,6 +1844,61 @@ TEST(table_remove_rename_busy) {
     CHECK(exists("/f"));
     CHECK_EQ(fs_close(&r), FS_OK);
     CHECK_EQ(fs_remove(&FS_USER, "/f"), FS_OK);
+}
+
+// A file open to read takes another name, and its readers read on: any user's, by anybody who may
+// change the directory, a yielding one too, over a name that is there or not.
+TEST(rename_while_read) {
+    for (int over = 0; over < 2; over++) {
+        setup();
+        put("/f", "abcdef");
+        CHECK_EQ(fs_mkdir(&FS_USER, "/d2"), FS_OK);
+        if (over)
+            put("/d2/g", "old");
+        fs_file_t mine, roots, yields, w;
+        char b[4] = "";
+        size_t n;
+        CHECK_EQ(fs_open(&mine, &FS_USER, "/f", FS_O_READ), FS_OK);
+        CHECK_EQ(fs_open(&roots, &FS_ROOT, "/f", FS_O_READ), FS_OK);
+        CHECK_EQ(fs_open(&yields, &FS_USER, "/f", FS_O_READ | FS_O_YIELD), FS_OK);
+        CHECK_EQ(fs_read(&mine, b, 3, &n), FS_OK);
+        CHECK_EQ(fs_rename(&FS_USER, "/f", "/d2/g", over ? FS_RENAME_REPLACE : 0), FS_OK);
+        put("/f", "another");                                       // the old name is free
+        CHECK(!strcmp(read_rest(&mine), "def"));
+        CHECK(!strcmp(read_rest(&roots), "abcdef"));
+        CHECK(!strcmp(read_rest(&yields), "abcdef"));
+        // It is the same open file under the new name, and the old name's file is nobody's.
+        CHECK_EQ(fs_open(&w, &FS_USER, "/d2/g", FS_O_WRITE), FS_BUSY);
+        CHECK_EQ(fs_remove(&FS_USER, "/d2/g"), FS_BUSY);
+        CHECK_EQ(fs_remove(&FS_USER, "/f"), FS_OK);
+        CHECK_EQ(fs_close(&mine), FS_OK);
+        CHECK_EQ(fs_close(&roots), FS_OK);
+        CHECK_EQ(fs_remove(&FS_USER, "/d2/g"), FS_OK);              // only the yielding one is left
+        check_revoked(&yields);
+        CHECK_EQ(fs_table_in_use(), 0);
+    }
+}
+
+// What stays refused: a file open to write, by its writer too, and a replace over an open file. Onto
+// itself nothing changes, and nobody is asked.
+TEST(rename_while_open_refused) {
+    setup();
+    put("/f", "abc");
+    put("/g", "def");
+    fs_file_t w, r;
+    for (unsigned replace = 0; replace <= FS_RENAME_REPLACE; replace++) {
+        CHECK_EQ(fs_open(&w, &FS_USER, "/f", FS_O_WRITE), FS_OK);
+        CHECK_EQ(fs_rename(&FS_USER, "/f", "/h", replace), FS_BUSY);
+        CHECK_EQ(fs_rename(&FS_ROOT, "/f", "/h", replace), FS_BUSY);
+        CHECK_EQ(fs_close(&w), FS_OK);
+        CHECK_EQ(fs_open(&r, &FS_USER, "/f", FS_O_READ), FS_OK);
+        CHECK_EQ(fs_rename(&FS_USER, "/f", "/f", replace), FS_OK);
+        CHECK_EQ(fs_rename(&FS_USER, "/g", "/f", replace), replace ? FS_BUSY : FS_EXIST);
+        CHECK(!strcmp(read_rest(&r), "abc"));
+        CHECK_EQ(fs_close(&r), FS_OK);
+    }
+    CHECK(!strcmp(got("/g"), "def"));
+    CHECK_EQ(fs_table_in_use(), 0);
 }
 
 // 16 files at once (the table), 32 handles at once (the records), by root: an ordinary credential
@@ -1928,16 +1992,6 @@ TEST(log_append_reads_on) {
     CHECK_EQ(fs_close(&r), FS_OK);
 }
 
-static void check_revoked(fs_file_t *r) {
-    char buf[8];
-    size_t n = 1;
-    CHECK_EQ(fs_read(r, buf, sizeof buf, &n), FS_REVOKED);
-    CHECK_EQ(n, 0);
-    CHECK_EQ(fs_seek(r, 0), FS_REVOKED);
-    CHECK_EQ(fs_gets(r, buf, sizeof buf, &n), FS_REVOKED);
-    CHECK_EQ(fs_close(r), FS_OK);
-}
-
 // --- who goes first (ext4.md §4.3) ---
 
 // The changes a file's readers can stand in the way of. All but the chown need no more than the
@@ -1996,7 +2050,12 @@ TEST(readers_give_way_to_root_and_the_owner) {
             if (how == REPLACE_IT)
                 CHECK_EQ(fs_close(&other), FS_OK);
             CHECK_EQ(change_f(whos[w], how), FS_OK);
-            check_revoked(&r1);
+            if (how == MOVE_IT) {               // only the name changes: they read on
+                reads_on(&r1);
+                CHECK_EQ(fs_close(&r1), FS_OK);
+            } else {
+                check_revoked(&r1);
+            }
             if (how != REPLACE_IT) {
                 reads_on(&other);           // a file nobody changed
                 CHECK_EQ(fs_close(&other), FS_OK);
@@ -2005,7 +2064,12 @@ TEST(readers_give_way_to_root_and_the_owner) {
             CHECK_EQ(fs_open(&again, &BOB, "/w/f", FS_O_READ),
                      how == REMOVE_IT || how == MOVE_IT ? FS_NOENT : FS_OK);
             fs_close(&again);
-            check_revoked(&r2);
+            if (how == MOVE_IT) {
+                reads_on(&r2);
+                CHECK_EQ(fs_close(&r2), FS_OK);
+            } else {
+                check_revoked(&r2);
+            }
             CHECK_EQ(fs_table_in_use(), 0);
         }
     }
@@ -2028,7 +2092,7 @@ TEST(readers_that_hold_their_file) {
             fs_file_t r, bob;
             CHECK_EQ(fs_open(&r, t[i].reader, "/w/f", FS_O_READ), FS_OK);
             CHECK_EQ(fs_open(&bob, &BOB, "/w/f", FS_O_READ), FS_OK);
-            CHECK_EQ(change_f(t[i].who, how), FS_BUSY);
+            CHECK_EQ(change_f(t[i].who, how), how == MOVE_IT ? FS_OK : FS_BUSY);
             reads_on(&r);
             reads_on(&bob);
             CHECK_EQ(fs_close(&r), FS_OK);
@@ -2047,10 +2111,11 @@ TEST(who_may_write_but_does_not_own_waits) {
             CHECK_EQ(fs_set_mode(&ALICE, "/w/f", 0666), FS_OK);
             fs_file_t r;
             CHECK_EQ(fs_open(&r, readers[i], "/w/f", FS_O_READ), FS_OK);
-            CHECK_EQ(change_f(&BOB, how), FS_BUSY);
+            CHECK_EQ(change_f(&BOB, how), how == MOVE_IT ? FS_OK : FS_BUSY);
             reads_on(&r);
             CHECK_EQ(fs_close(&r), FS_OK);
-            CHECK_EQ(change_f(&BOB, how), FS_OK);       // his right was never the question
+            if (how != MOVE_IT)
+                CHECK_EQ(change_f(&BOB, how), FS_OK);   // his right was never the question
         }
     }
 }
@@ -2149,7 +2214,8 @@ TEST(yielding_reader_gives_way) {
             CHECK_EQ(fs_remove(&FS_USER, "/f"), FS_OK);
             break;
         case 1:
-            CHECK_EQ(fs_rename(&FS_USER, "/f", "/g", 0), FS_OK);
+            CHECK_EQ(fs_rename(&FS_USER, "/f", "/g", 0), FS_OK);    // it reads on, until the remove
+            CHECK_EQ(fs_seek(&r, 0), FS_OK);
             CHECK_EQ(fs_remove(&FS_USER, "/g"), FS_OK);
             break;
         case 2:
@@ -2542,7 +2608,7 @@ TEST(log_rule_only_in_log_dir) {
         CHECK_EQ(fs_open(&r, &FS_ROOT, paths[i], FS_O_READ), FS_OK);
         CHECK_EQ(fs_open(&w, &FS_SYSTEM, paths[i], FS_O_WRITE | FS_O_APPEND), FS_BUSY);
         CHECK_EQ(fs_remove(&FS_SYSTEM, paths[i]), FS_BUSY);
-        CHECK_EQ(fs_rename(&FS_SYSTEM, paths[i], "/sys/moved", 0), FS_BUSY);
+        CHECK_EQ(fs_rename(&FS_SYSTEM, paths[i], "/moved", 0), FS_OK);
         CHECK(!strcmp(read_rest(&r), "x\n"));
         CHECK_EQ(fs_close(&r), FS_OK);
     }
@@ -3127,6 +3193,8 @@ TEST_MAIN(
     RUN(table_refusal_changes_nothing);
     RUN(table_emptying_opens_key_by_the_file);
     RUN(table_remove_rename_busy);
+    RUN(rename_while_read);
+    RUN(rename_while_open_refused);
     RUN(table_full);
     RUN(ordinary_opens_leave_root_room);
 #if HOOK_BYTE_SPACE

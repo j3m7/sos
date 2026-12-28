@@ -525,8 +525,20 @@ int sftp_fs_setstat_check(const char *path) {
     return changeable(path) ? 0 : -1;
 }
 
+// The path of an open file, if it still names that file; NULL if not. A file open to read can be
+// renamed, and another put in its place, which the client doesn't mean.
+static const char *path_of(int fd) {
+    static fs_stat_t st;            // as sftp_fs_chmod()'s
+    const fs_cred_t *who = sftp_fs_cred();
+    fs_file_t *f = get(fd);
+    fs_id_t id;
+    if (!f || !who || fs_file_id(f, &id) != FS_OK || fs_stat(who, paths[fd], &st) != FS_OK)
+        return NULL;
+    return st.id.ino == id.ino && st.id.gen == id.gen ? paths[fd] : NULL;
+}
+
 int sftp_fs_fsetstat_check(int fd) {
-    return get(fd) && changeable(paths[fd]) ? 0 : -1;
+    return changeable(path_of(fd)) ? 0 : -1;
 }
 
 // A client's chmod: the owner's and root's (fs_set_mode() says FS_ACCES to anyone else).
@@ -546,7 +558,7 @@ int sftp_fs_chmod(const char *path, unsigned mode) {
 }
 
 int sftp_fs_fchmod(int fd, unsigned mode) {
-    return get(fd) ? sftp_fs_chmod(paths[fd], mode) : -1;
+    return sftp_fs_chmod(path_of(fd), mode);
 }
 
 // A client's chown: root's alone. The owner and group the file has already are no change, and
@@ -568,7 +580,7 @@ int sftp_fs_chown(const char *path, uint32_t uid, uint32_t gid) {
 }
 
 int sftp_fs_fchown(int fd, uint32_t uid, uint32_t gid) {
-    return get(fd) ? sftp_fs_chown(paths[fd], uid, gid) : -1;
+    return sftp_fs_chown(path_of(fd), uid, gid);
 }
 
 static int truncate_at(int fd, uint64_t size) {
@@ -613,7 +625,7 @@ int sftp_fs_settime(const char *path, uint32_t mtime) {
 // Unix, and its close then stamps it too.
 int sftp_fs_fsettime(int fd, uint32_t mtime) {
     fs_file_t *f = get(fd);
-    if (!f || !changeable(paths[fd]))
+    if (!f || !changeable(path_of(fd)))
         return -1;
     if (!fs_time_ok(mtime))
         return 0;

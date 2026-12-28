@@ -38,7 +38,7 @@ DESCRIPTION
     253 bytes (a typed 'rm <path>' line can remove a left-over one); with no
     room for even one character, cp says 'path too long'. About 580 KB/s on
     an unencrypted card, roughly half on an encrypted one. Files a running
-    command has open can't be deleted or renamed meanwhile (see 'man mv' for
+    command has open can't be deleted or replaced meanwhile (see 'man rm' for
     the exception), and the card can't be unmounted or formatted. A long
     copy is synced to the card about once a second, so 'ls -l' shows how far
     it has got. If the card fills during the copy, cp says 'the card is

@@ -16,7 +16,8 @@ number of handles that read it and whether one writes it. Readers of one file sh
 - **Conflicts:** an open to read is refused while the file has a writer; an open to write while
   it has a writer or a reader that blocks one (`FS_BUSY` in the layer). A new file with every
   entry taken is refused too (`FS_NFILE`). A remove or rename over an open file asks
-  `fs_table_busy()` first: ext4 would free the inode under the handle.
+  `fs_table_busy()` first: ext4 would free the inode under the handle. A rename of an open file to
+  another name asks `fs_table_written()`: its readers read on.
 - **The identity is the backend's** (`fs_key_t`, two 32-bit halves the table only compares): over
   ext4 the inode number and generation (over FatFs it was where the file's directory entry was, as
   FatFs's own lock keyed its slots). However a caller spelled the path (`..`, doubled slashes), the
@@ -71,11 +72,11 @@ The calls of `fs.h`, over one backend at a time (`fs_backend.h`), chosen at run 
 - **The table:** files, not directories. An open that the table refuses changes nothing: when
   files are open, the layer asks the backend for the path's key first (`key_of()`) and takes the
   open in the table before the backend creates or empties anything. With nothing open it skips
-  that lookup, which costs a directory search. A remove or rename (either name) of an open file
-  is `FS_BUSY`. The table is the only referee: lwext4 has no lock of its own.
+  that lookup, which costs a directory search. A remove of an open file, or a rename over one,
+  is `FS_BUSY`; so is a rename of one open to write, while readers of the source read on (`clear_to_move()`). The table is the only referee: lwext4 has no lock of its own.
 - **Who goes first:** root, the system and the file's owner change a file while other ordinary users
   read it (`may_take()`); the readers' next read or seek says `FS_REVOKED`. Root's and the system's
-  readers, the owner's own to the owner, and any writer still make it `FS_BUSY`. A remove, rename or
+  readers, the owner's own to the owner, and any writer still make it `FS_BUSY`. A remove, a rename over it or a
   `chown` that is refused takes nothing from anyone (`changed()`).
 - **The log's rule:** before an open for writing, a remove, a rename (its source) or a truncate
   of a path in `/sys/log`, the file's readers give way (`fs_table_yield()`): an append lets them

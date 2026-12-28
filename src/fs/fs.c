@@ -438,18 +438,18 @@ static void changed(const fs_cred_t *who, const changing_t *c, fs_err_t err) {
         take_readers(who, c->key);
 }
 
-// Before a remove of `path`, or a rename from or to it (§4.3), when the table has files in it
+// Before a remove of `path`, a rename that replaces it or its chown (§4.3), when the table has files in it
 // (with nothing open there is nothing to find, and key_of() costs a lookup):
-//   - with `yield` (a remove, a rename's source) and `path` in /sys/log, the file's readers are
-//     revoked, as logreaders.c did: only the name that goes away, so a rename refused
-//     because its destination exists revokes no one;
+//   - with `yield` (a remove) and `path` in /sys/log, the file's readers are revoked, as
+//     logreaders.c did;
+//   - `moved`, if given, is the file a rename puts there: onto itself nothing changes, and nobody is asked;
 //   - a file still open is FS_BUSY, unless all who have it open give way to `who` (may_take());
 //     the caller tells changed() how the change went, with the *c given here;
 //   - else its yielding readers (FS_O_YIELD) are revoked.
 // A name that isn't there passes, for the backend to say so; any other failure of the lookup
 // stops the call, since a busy file might go unseen.
 static fs_err_t clear_to_change(const fs_cred_t *who, const char *path, unsigned want,
-                                bool yield, changing_t *c) {
+                                bool yield, const fs_key_t *moved, changing_t *c) {
     *c = (changing_t){ 0 };
     if (fs_table_in_use() == 0)
         return FS_OK;
@@ -460,6 +460,8 @@ static fs_err_t clear_to_change(const fs_cred_t *who, const char *path, unsigned
         return FS_OK;
     if (err != FS_OK)
         return err;
+    if (moved && moved->hi == key.hi && moved->lo == key.lo)
+        return FS_OK;
     if (log)
         fs_table_yield(key, true);
     if (fs_table_busy(key)) {
@@ -471,6 +473,24 @@ static fs_err_t clear_to_change(const fs_cred_t *who, const char *path, unsigned
     c->key = key;
     c->read = reader_size(who, key, &c->size);
     return FS_OK;
+}
+
+// Before a rename of `path` (§4.3), looked up as above. Its readers read on, whoever they are: a handle
+// knows its file, not the name. A file open to write is FS_BUSY. One in /sys/log is taken from its
+// readers, as logreaders.c did: a rotation is where they are to open the name again. *key is the
+// file's, zeros when it wasn't looked up.
+static fs_err_t clear_to_move(const fs_cred_t *who, const char *path, fs_key_t *key) {
+    *key = (fs_key_t){ 0, 0 };
+    if (fs_table_in_use() == 0)
+        return FS_OK;
+    fs_err_t err = backend->key_of(who, path, FS_WANT_MOVE_FROM, key);
+    if (err != FS_OK) {
+        *key = (fs_key_t){ 0, 0 };
+        return not_found(err) ? FS_OK : err;
+    }
+    if (path_is_in_log_dir(path))
+        fs_table_yield(*key, true);
+    return fs_table_written(*key) ? may_take(who, path, *key) : FS_OK;
 }
 
 // The path every backend refuses alike (ext4.md §15, decision 25): one not absolute. Every byte
@@ -957,7 +977,7 @@ fs_err_t fs_remove(const fs_cred_t *who, const char *path) {
     fs_err_t err = change_ready(who, path);
     changing_t c;
     if (err == FS_OK)
-        err = clear_to_change(who, path, FS_WANT_REMOVE, true, &c);
+        err = clear_to_change(who, path, FS_WANT_REMOVE, true, NULL, &c);
     if (err == FS_OK) {
         err = backend->remove(who, path);
         changed(who, &c, err);
@@ -966,31 +986,27 @@ fs_err_t fs_remove(const fs_cred_t *who, const char *path) {
     return err;
 }
 
-// Both names are checked for open files: the source is moved away from its readers, and an
-// existing destination may be replaced (FS_RENAME_REPLACE; else FS_EXIST from the backend). Only
-// the source's log readers are revoked, as logreaders.c did.
+// Both names are checked for open files: the source may be open to read (clear_to_move()), and an
+// existing destination may be replaced (FS_RENAME_REPLACE; else FS_EXIST from the backend).
 fs_err_t fs_rename(const fs_cred_t *who, const char *from, const char *to, unsigned flags) {
     assert(to);
     fs_enter();
     fs_err_t err = change_ready(who, from);
-    changing_t source, over;
+    fs_key_t source;
+    changing_t over;
     if (err == FS_OK && !path_ok(to))
         err = FS_INVAL;
     if (err == FS_OK && ((flags & ~FS_RENAME_REPLACE) != 0 || (flags && !backend->replace)))
         err = FS_INVAL;
     if (err == FS_OK)
-        err = clear_to_change(who, from, FS_WANT_MOVE_FROM, true, &source);
+        err = clear_to_move(who, from, &source);
     // The name taken matters only to a replace: a plain rename onto it is FS_EXIST, which the
     // backend says after the source's own answers, as FatFs did.
     if (err == FS_OK && flags)
-        err = clear_to_change(who, to, FS_WANT_MOVE_TO, false, &over);
+        err = clear_to_change(who, to, FS_WANT_MOVE_TO, false, &source, &over);
     if (err == FS_OK) {
         err = flags ? backend->replace(who, from, to) : backend->rename(who, from, to);
-        // A name moved onto itself changes nothing.
-        bool same = flags ? source.key.hi == over.key.hi && source.key.lo == over.key.lo : !strcmp(from, to);
-        if (!same)
-            changed(who, &source, err);
-        if (flags && !same)
+        if (flags)
             changed(who, &over, err);
     }
     fs_leave();
@@ -1056,7 +1072,7 @@ fs_err_t fs_set_owner(const fs_cred_t *who, const char *path, uint16_t uid, uint
     if (err == FS_OK && !fs_cred_is_root(who))
         err = FS_ACCES;
     if (err == FS_OK)
-        err = clear_to_change(who, path, FS_WANT_ROOT, false, &c);
+        err = clear_to_change(who, path, FS_WANT_ROOT, false, NULL, &c);
     if (err == FS_OK) {
         err = backend->set_owner(who, path, uid, gid);
         changed(who, &c, err);
