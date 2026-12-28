@@ -185,6 +185,7 @@ static void fill_system(sos_config_t *c) {
         memset(c->wifi[i].password, 'p', CONFIG_PASSWORD_MAX);
         memset(c->wifi[i].psk, 0x50 + (int)i, sizeof(c->wifi[i].psk));
         memset(c->wifi[i].psk_check, 0x60 + (int)i, sizeof(c->wifi[i].psk_check));
+        c->wifi[i].wpa3 = 1;
     }
     memcpy(c->wifi_country, "US", 2);
     c->wifi_powersave = 1;
@@ -559,11 +560,12 @@ TEST(a_known_optional_field) {
 
 // The Wi-Fi chip's tries of a frame came after the format was fixed, marked as one older firmware
 // may ignore. Older firmware is this table without that row and the ones after it (the networks'
-// keys and the MAC address, which have their own tests below).
+// keys and WPA3 marks and the MAC address, which have their own tests below).
 static void no_keys(sos_config_t *c) {
     for (unsigned i = 0; i < CONFIG_WIFI_NETS; i++) {
         memset(c->wifi[i].psk, 0, sizeof(c->wifi[i].psk));
         memset(c->wifi[i].psk_check, 0, sizeof(c->wifi[i].psk_check));
+        c->wifi[i].wpa3 = 0;
     }
 }
 
@@ -763,10 +765,10 @@ TEST(the_wifi_keys_and_older_firmware) {
 TEST(the_wifi_mac_and_older_firmware) {
     const settab_t *sys = &settings_system_table;
     const uint16_t mac_tag = 38 | SETREC_TAG_OPTIONAL;
-    CHECK_EQ(sys->fields[sys->count - 1].tag, mac_tag);
-    CHECK_EQ(sys->fields[sys->count - 1].offset, offsetof(sos_config_t, wifi_mac));
+    CHECK_EQ(sys->fields[37].tag, mac_tag);
+    CHECK_EQ(sys->fields[37].offset, offsetof(sos_config_t, wifi_mac));
     settab_t older = *sys;
-    older.count--;
+    older.count = 37;
     uint16_t tag;
 
     memset(&a, 0, sizeof(a));
@@ -788,6 +790,55 @@ TEST(the_wifi_mac_and_older_firmware) {
 
     CHECK_EQ(one(sys, mac_tag, "\3\0\0\0\0\1", 6, true), SETTAB_NEWER);      // multicast
     CHECK_EQ(one(sys, mac_tag, "\2\0\0\0\0", 5, true), SETTAB_DAMAGED);
+}
+
+// The networks joined with WPA3, by name; older firmware may ignore them.
+TEST(the_wpa3_marks_and_older_firmware) {
+    const settab_t *sys = &settings_system_table;
+    const uint16_t t = 39 | SETREC_TAG_OPTIONAL;
+    CHECK_EQ(sys->fields[sys->count - 1].tag, t);
+    settab_t older = *sys;
+    older.count--;
+    uint16_t tag;
+
+    memset(&a, 0, sizeof(a));
+    net(&a.system, 0, "net", "12345678", 0);
+    a.system.wifi[0].wpa3 = 1;
+    CHECK(encode(sys, true));
+    static const uint8_t want[] = {6, 0, 12, 0, 3, 'n', 'e', 't', '1', '2', '3', '4', '5', '6', '7', '8',
+                                   39, 0x80, 3, 0, 'n', 'e', 't'};
+    CHECK(len == sizeof(want) && !memcmp(list, want, len));
+    CHECK(comes_back(sys, true));
+
+    // Three networks, two marked. Older firmware loads them without, and keeps the marks while it moves
+    // one and removes another; then the one that is left has its own, and no other network has one.
+    memset(&a, 0, sizeof(a));
+    net(&a.system, 0, "one", "passphrase 1", 0);
+    net(&a.system, 1, "two", "passphrase 2", 0x22);
+    net(&a.system, 2, "three", "passphrase 3", 0);
+    a.system.wifi[0].wpa3 = a.system.wifi[2].wpa3 = 1;
+    CHECK(comes_back(sys, true));
+    CHECK_EQ(settab_decode(&older, list, len, true, &b, &tag), SETTAB_OK);
+    CHECK(!b.system.wifi[0].wpa3 && !b.system.wifi[2].wpa3);
+    CHECK(config_wifi_prefer(&b.system, 2) && config_wifi_remove(&b.system, 1));
+    size_t n = len;
+    CHECK(settab_replace(&older, &b, list, sizeof(list), &n));
+    CHECK_EQ(settab_decode(sys, list, n, true, &b, &tag), SETTAB_OK);
+    CHECK(!strcmp(b.system.wifi[0].ssid, "three") && b.system.wifi[0].wpa3 == 1);
+    CHECK(!strcmp(b.system.wifi[1].ssid, "two") && !b.system.wifi[1].wpa3 && has_key(&b.system, 1, 0x22));
+
+    // Not for an open network; no name or a NUL in it is damage, one too long is not from this firmware.
+    memset(&a, 0, sizeof(a));
+    net(&a.system, 0, "open", "", 0);
+    CHECK(encode(sys, true));
+    n = len;
+    CHECK(setrec_add(list, &n, sizeof(list), t, (const uint8_t *)"open", 4));
+    CHECK_EQ(settab_decode(sys, list, n, true, &b, &tag), SETTAB_OK);
+    CHECK(!b.system.wifi[0].wpa3);
+    CHECK_EQ(one(sys, t, "", 0, true), SETTAB_DAMAGED);
+    CHECK_EQ(one(sys, t, "a\0b", 3, true), SETTAB_DAMAGED);
+    CHECK_EQ(one(sys, t, "0123456789012345678901234567890123", 33, true), SETTAB_NEWER);
+    CHECK_EQ(one(sys, t, "0123456789012345678901234567890123", 32, true), SETTAB_OK);
 }
 
 // The bytes are the format: a change of a number or a length here breaks every board.
@@ -813,5 +864,5 @@ TEST_MAIN(RUN(the_tables_are_well_formed); RUN(defaults_are_an_empty_list);
           RUN(optional_fields_are_kept); RUN(the_own_network_as_saved);
           RUN(the_own_network_and_older_firmware); RUN(a_known_optional_field);
           RUN(the_wifi_retries_and_older_firmware); RUN(the_wifi_keys_and_older_firmware);
-          RUN(the_wifi_mac_and_older_firmware);
+          RUN(the_wifi_mac_and_older_firmware); RUN(the_wpa3_marks_and_older_firmware);
           RUN(the_format_is_fixed);)

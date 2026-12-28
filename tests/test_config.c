@@ -1020,7 +1020,35 @@ TEST(crc32_known_value) {
     CHECK_EQ(config_crc32("123456789", 9), 0xcbf43926u);                    // standard check value
 }
 
+// Joined with WPA3: the mark goes with the name and passphrase, and takes WPA2's key away.
+TEST(wpa3_marks_follow_their_networks) {
+    sos_config_t c;
+    config_defaults(&c);
+    uint8_t psk[CONFIG_WIFI_PSK_LEN], check[CONFIG_WIFI_PSK_CHECK_LEN];
+    memset(psk, 0x11, sizeof(psk));
+    memset(check, 0x22, sizeof(check));
+    CHECK(config_wifi_add(&c, "home", "correct horse") == NULL);
+    CHECK(config_wifi_add(&c, "phone", "") == NULL);
+    CHECK(config_wifi_set_psk(&c, "home", "correct horse", psk, check));
+    CHECK(!config_wifi_set_wpa3(&c, "nope", "correct horse"));
+    CHECK(!config_wifi_set_wpa3(&c, "home", "another horse"));
+    CHECK(!config_wifi_set_wpa3(&c, "phone", ""));
+    CHECK(!c.wifi[0].wpa3 && !c.wifi[1].wpa3 && config_wifi_has_psk(&c.wifi[0]));
+    CHECK(config_wifi_set_wpa3(&c, "home", "correct horse"));
+    CHECK(c.wifi[0].wpa3 == 1 && !config_wifi_has_psk(&c.wifi[0]) && config_lists_valid(&c));
+    CHECK(config_wifi_prefer(&c, 1));                               // phone, home
+    CHECK(!c.wifi[0].wpa3 && c.wifi[1].wpa3 == 1);
+    CHECK(config_wifi_set_first(&c, "home", "correct horse") == NULL);      // saved again: forgotten
+    CHECK(!c.wifi[0].wpa3 && !c.wifi[1].wpa3);
+    CHECK(config_wifi_set_wpa3(&c, "home", "correct horse") && config_wifi_remove(&c, 0));
+    for (unsigned i = 0; i < CONFIG_WIFI_NETS; i++)
+        CHECK(!c.wifi[i].wpa3);
+    c.wifi[0].wpa3 = 1;                                             // no network, no mark
+    CHECK(!config_lists_valid(&c));
+}
+
 TEST_MAIN(
+    RUN(wpa3_marks_follow_their_networks);
     RUN(ipv4_parse);
     RUN(dns_servers_checked);
     RUN(static_ip_checked);

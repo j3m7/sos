@@ -29,6 +29,7 @@
 #include "net/wifi_ap_cmd.h"
 #endif
 #include "net/wifi_psk.h"
+#include "net/wifi_sec.h"
 #include "net/wifistat.h"
 #if SOS_HAVE_WIREGUARD
 #include "net/wg_cmd.h"
@@ -262,11 +263,15 @@ void wifi_show(shell_t *sh) {
         config_wifi_get(c, i, &net);
         shell_printf(sh, "wifi network %u: %s, %s%s%s\n", i + 1, net.ssid,
                      net.password[0] ? "password set" : "open network",
-                     wifi_key_stored(&net) ? ", key stored" : "",
+                     net.wpa3 ? ", WPA3 only" : wifi_key_stored(&net) ? ", key stored" : "",
                      now && !strcmp(now, net.ssid) ? " (connected)" : "");
+        if (wifi_wpa3_missing(net.ssid))
+            shell_printf(sh, "                not joined: it was joined with WPA3 before, and what answers to "
+                         "its name now\n                offers less; if that is right, save it again ('man wifi')\n");
         wifi_psk_wipe(&net, sizeof(net));
     }
-    shell_printf(sh, "wifi state:    %s\n", wifi_state());
+    const char *how = wifi_security();
+    shell_printf(sh, "wifi state:    %s%s%s\n", wifi_state(), how ? ", " : "", how ? how : "");
     shell_printf(sh, "wifi power:    saving %s\n", c->wifi_powersave ? "on" : "off");
     shell_printf(sh, "wifi retries:  %u%s\n", config_wifi_retries(c),
                  c->wifi_retries ? "" : " (default)");
@@ -525,7 +530,7 @@ static bool scan_step(shell_t *sh, void *arg, bool cancel) {
     bool up = wifi_radio(&r);
     unsigned on_channel[15] = {0};      // 2.4 GHz: channels 1 to 14
     if (count)
-        shell_printf(sh, "  channel  signal    access point       network\n");
+        shell_printf(sh, "  channel  signal    access point       security   network\n");
     for (unsigned i = 0; i < count; i++) {
         char name[WIFI_NAME_LEN_MAX + 1];
         wifi_station_name(&s[i], name);
@@ -536,10 +541,10 @@ static bool scan_step(shell_t *sh, void *arg, bool cancel) {
                      (unsigned)s[i].second);
         else
             snprintf(channel, sizeof(channel), "%u", (unsigned)s[i].channel);
-        shell_printf(sh, "%c %7s  %4d dBm  %02x:%02x:%02x:%02x:%02x:%02x  %s\n",
+        shell_printf(sh, "%c %7s  %4d dBm  %02x:%02x:%02x:%02x:%02x:%02x  %-9s  %s\n",
                      up && !memcmp(r.bssid, s[i].bssid, 6) ? '*' : ' ', channel,
                      (int)s[i].rssi, s[i].bssid[0], s[i].bssid[1], s[i].bssid[2], s[i].bssid[3],
-                     s[i].bssid[4], s[i].bssid[5], hidden ? "(hidden)" : name);
+                     s[i].bssid[4], s[i].bssid[5], wifi_sec_name(s[i].offers), hidden ? "(hidden)" : name);
         if (s[i].channel < 15)
             on_channel[s[i].channel]++;
     }

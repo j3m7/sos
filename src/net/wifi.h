@@ -139,6 +139,10 @@ void wifi_scan_stop(void);
 
 // The SSID of the network connected to, or NULL while not connected.
 const char *wifi_ssid(void);
+// Connected: how, "WPA2", "WPA3" or "open"; else NULL.
+const char *wifi_security(void);
+// The saved network isn't joined as only less than WPA3 is on offer, with which it was joined before.
+bool wifi_wpa3_missing(const char *ssid);
 // Has this saved network a stored key that a join would use (net/wifi_psk.h)? Never the key.
 bool wifi_key_stored(const config_wifi_net_t *net);
 

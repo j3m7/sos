@@ -129,13 +129,15 @@ typedef struct {
 
 // A Wi-Fi network: SSID (empty = unused entry) and passphrase (empty = open network). psk: the
 // key worked out from the two, all zero = none, and psk_check, which says whose it is (net/
-// wifi_psk.h). The key is as secret as the passphrase. It goes whenever the name or the passphrase
-// is set, and moves with the network.
+// wifi_psk.h). The key is as secret as the passphrase. wpa3: 1 once the board has joined it with WPA3,
+// after which it isn't joined with less (net/wifi_sec.h). Both go whenever the name or the passphrase
+// is set, and move with the network.
 typedef struct {
     char ssid[CONFIG_SSID_MAX + 1];
     char password[CONFIG_PASSWORD_MAX + 1];
     uint8_t psk[CONFIG_WIFI_PSK_LEN];
     uint8_t psk_check[CONFIG_WIFI_PSK_CHECK_LEN];
+    uint8_t wpa3;
 } config_wifi_net_t;
 
 // The configuration as the firmware uses it. Nothing stores this struct as it is, so fields may be
@@ -319,6 +321,10 @@ bool config_wifi_set_psk(sos_config_t *cfg, const char *ssid, const char *passwo
 
 // Take the key of the network named ssid away. False if there's no such network.
 bool config_wifi_clear_psk(sos_config_t *cfg, const char *ssid);
+
+// The network named ssid was joined with WPA3 and this passphrase: from now on with nothing less. Its key,
+// which only WPA2 uses, goes. False, with nothing changed, if there's no such network or it is open.
+bool config_wifi_set_wpa3(sos_config_t *cfg, const char *ssid, const char *password);
 
 // --- users --------------------------------------------------------------------------------------
 // docs/design/users.md §4.1. Root is always there with uid 0 and is not in the table.

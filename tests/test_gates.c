@@ -541,6 +541,7 @@ static const saver_t savers[] = {
     {"net/wg.c", "wg_save", "wg setup is flagged; wg import, key own and on save first; wg off stops the tunnel either way"},
     {"net/wifi.c", "key_refused", "no command: a key the access point refused is taken away; " TAKES_AWAY},
     {"net/wifi.c", "psk_advance", "no command: a network's key, worked out after a connection and only if it can be saved; a refusal leaves all as it was"},
+    {"net/wifi.c", "save_wpa3", "no command: that a network was joined with WPA3; a refusal leaves all as it was, and the next connection tries again"},
     {"net/wifi_ap_cmd.c", "save_all", ASKS},
     {"net/wifi_ap_cmd.c", "turn_off", ASKS},
     {"net/wifi_ap_cmd.c", "set", ASKS},
