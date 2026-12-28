@@ -13,8 +13,6 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-#include "pico/cyw43_arch.h"
-
 #include "net/dhcpd.h"
 
 typedef struct {
@@ -38,8 +36,9 @@ bool wifi_ap_up(void);
 // Once a pass, after wifi_start(): starts it when it is to run, a step a pass, and stops it when it
 // isn't.
 void wifi_ap_poll(void);
-// The chip's events, from the driver (net/wifi.c): its lock is held, and nothing may be asked of the chip.
-void wifi_ap_event(const cyw43_async_event_t *ev);
+// A client associated again, says the chip (net/wifi.c). The driver's lock is held, and nothing may be asked
+// of the chip.
+void wifi_ap_came_back(const uint8_t mac[6]);
 // Off the air at once. True if it was on it. The next wifi_ap_poll() starts it again if it is to run.
 bool wifi_ap_stop(void);
 void wifi_ap_status(wifi_ap_status_t *out);
@@ -55,7 +54,7 @@ bool wifi_ap_lease(const uint8_t mac[6], dhcpd_lease_t *out);
 static inline bool wifi_ap_on(void) { return false; }
 static inline bool wifi_ap_up(void) { return false; }
 static inline void wifi_ap_poll(void) {}
-static inline void wifi_ap_event(const cyw43_async_event_t *ev) { (void)ev; }
+static inline void wifi_ap_came_back(const uint8_t mac[6]) { (void)mac; }
 static inline bool wifi_ap_stop(void) { return false; }
 #endif
 

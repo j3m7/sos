@@ -37,7 +37,6 @@
 #define SEND_AWAY       (201u << 1 | 1u)
 #define GET_CLIENTS     (159u << 1)         // WLC_GET_ASSOCLIST, a number to get
 #define REASON_INVALID  2u                  // the authentication from before holds no longer
-#define REASSOC_IND     10u                 // the chip's event: a client has associated again
 
 typedef enum { A_OFF, A_KEY, A_UP, A_WAIT } ap_st_t;
 
@@ -144,10 +143,9 @@ static void send_away(const uint8_t mac[6], uint32_t reason) {
 // A client that associates again, as one does that was on the network before it stopped, is let in by
 // the chip but gets no keys: it starts the exchange only for a new association. So such a client is
 // told that it has to start over. Here the driver handles an event: no request to the chip.
-void wifi_ap_event(const cyw43_async_event_t *ev) {
-    if (ev->interface == CYW43_ITF_AP && ev->event_type == REASSOC_IND && ev->status == 0 &&
-        again_n < count_of(again))          // one too many tries again by itself
-        memcpy(again[again_n++], ev->_1 + 8, 6);    // the event's address
+void wifi_ap_came_back(const uint8_t mac[6]) {
+    if (again_n < count_of(again))          // one too many tries again by itself
+        memcpy(again[again_n++], mac, 6);
 }
 
 static void send_away_again(void) {
