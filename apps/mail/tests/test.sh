@@ -24,10 +24,10 @@ done
 cp "$work/list" "$work/root/list"
 grep '^mime/' "$work/list" > "$work/fixtures"
 source=("$sos"/src/mail/mime_{text,parse,hdr,html,cs,qp,b64}.c "$sos/src/files/path.c" "$sos/src/shell/termtext.c")
-pc=(gcc -std=gnu11 -Wall -Wextra -Werror -O1 -g "-fsanitize=address,undefined" "-I$sos/src" "${source[@]}")
+pc=(gcc -std=gnu11 -Wall -Wextra -Werror -O1 -g "-fsanitize=address,undefined" -fno-sanitize-recover=all "-I$sos/src" "${source[@]}")
 "${pc[@]}" "$app/tests/check.c" -o "$work/check"
 "${pc[@]}" "$app/view.c" -o "$work/view"
-(cd "$work/root" && "$work/check" list "$made") > "$work/pc"
+(cd "$work/root" && "$work/check" list "$made") > "$work/pc" || { grep -E "in pieces|not there" "$work/pc"; echo "the PC's: failed"; exit 1; }
 while read -r f; do (cd "$work/root" && echo "$f" && "$work/view" "$f" && "$work/view" -t "$f"); done < "$work/fixtures" > "$work/views"
 one() {
     local level=$1 status=0 f

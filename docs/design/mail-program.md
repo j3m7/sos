@@ -239,7 +239,7 @@ row. The second needs a sending program of its own, once a program can start ano
 | 8 | Mail leaves the Plus 2 W's image, `sos.mail` and `mailfilter` with it; the source moves; the option `SOS_FEATURE_MAIL` goes | The image's size; `irc`'s and `ssh`'s saved secrets still open |
 
 **Step 1, as measured:** the firmware's text code (`mime_text.c` and the decoders) builds unchanged as a program. 1,269
-messages, the fuzzers' corpus for mail and MIME in seven forms each and 100 made at random, give the same text from the PC's compiler
+messages, the MIME fixtures and the fuzzers' corpus for mail and MIME in seven forms each and 100 made at random, give the same text from the PC's compiler
 and from ours at `-O0` and `-O2`, in the emulator; so do 1,500 more at random (`-O2`), and the finished viewer on the 13 MIME fixtures.
 The program is 69 KB at `-O2`. `just test-sdk` repeats all but the 1,500. It says nothing of speed: that is step 2.
 

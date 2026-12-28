@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// mail-view [-t] <message>: a stored message as text, as `mail read` shows it; -t: its text alone. The first piece
+// mail-view [-t] <message>: a stored message as text, as `mail read` shows it; -t: its text alone. (Not told when only a
+// message's header is stored, one over 1 MB: it says there is no text.) The first piece
 // of mail as a program (docs/design/mail-program.md §10). The work is the firmware's own source,
 // src/mail/mime_text.c and mime_*.c; here is only the file.
 
+#include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -43,7 +45,7 @@ int main(int argc, char **argv) {
         mime_text_scan(t, buf, n);
     uint64_t pos, end;
     if (!ferror(in) && mime_text_start(t, &pos, &end)) {
-        if (fseek(in, (long)pos, SEEK_SET))
+        if (pos > LONG_MAX || fseek(in, (long)pos, SEEK_SET))
             return fail("can't read ", argv[at]);
         while (pos < end) {
             size_t want = end - pos < sizeof buf ? (size_t)(end - pos) : sizeof buf;
