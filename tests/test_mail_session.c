@@ -345,6 +345,65 @@ TEST(an_answer_before_the_command_went_out) {
     CHECK(nothing_secret_left());
 }
 
+// The caller hasn't the password: something else writes the credentials.
+static int login_says;
+static unsigned logins;
+static int login(void *ctx) {
+    if (login_says > 0) {
+        logins++;
+        size_t w = srv.wchunk;
+        srv.wchunk = 0;
+        CHECK_EQ(srv_write(ctx, (const uint8_t *)B64, strlen(B64)), (int)strlen(B64));
+        srv.wchunk = w;
+    }
+    return login_says;
+}
+
+TEST(a_login_by_someone_else) {
+    for (int ir = 0; ir < 2; ir++)
+        for (size_t chunk = 0; chunk < 2; chunk++) {
+            reset();
+            logins = 0;
+            login_says = 0;             // not now
+            srv.chunk = srv.wchunk = chunk;
+            mail_session_start_login(&s, &io, login, now);
+            say(ir ? GREETING_CAPS : "* OK [CAPABILITY IMAP4rev1 AUTH=PLAIN] ready\r\n");
+            CHECK_EQ(run(), MAIL_S_AUTH);
+            CHECK(!strcmp(took(), ir ? "a1 AUTHENTICATE PLAIN " : "a1 AUTHENTICATE PLAIN\r\n"));
+            CHECK_EQ(mail_session_sending(&s), ir);
+            if (!ir) {
+                say("+ \r\n");
+                CHECK_EQ(run(), MAIL_S_AUTH);
+                CHECK(!strcmp(took(), "") && mail_session_sending(&s));
+            }
+            login_says = 1;
+            CHECK_EQ(run(), MAIL_S_AUTH);
+            CHECK(!strcmp(took(), B64 "\r\n"));
+            CHECK(!mail_session_sending(&s));
+            say("+ \r\n");              // again: it is cancelled, not sent twice
+            CHECK_EQ(run(), MAIL_S_AUTH);
+            CHECK(!strcmp(took(), "*\r\n"));
+            say("a1 OK [CAPABILITY IMAP4rev1] in\r\n");
+            CHECK_EQ(run(), MAIL_S_READY);
+            CHECK_EQ(logins, 1u);
+        }
+    reset();
+    login_says = -1;
+    mail_session_start_login(&s, &io, login, now);
+    say(GREETING_CAPS);
+    CHECK_EQ(run(), MAIL_S_FAILED);
+    CHECK(!strcmp(mail_session_error(&s), "the login couldn't be sent"));
+    reset();                            // an answer while it is still to be sent
+    login_says = 0;
+    mail_session_start_login(&s, &io, login, now);
+    say(GREETING_CAPS);
+    CHECK_EQ(run(), MAIL_S_AUTH);
+    say("a1 OK in\r\n");
+    CHECK_EQ(run(), MAIL_S_FAILED);
+    CHECK(!strcmp(mail_session_error(&s), "the server answered before the command had been sent"));
+    CHECK(!mail_session_sending(&s));
+}
+
 TEST(a_stalled_write_then_the_rest) {
     reset();
     srv.wlimit = 10;
@@ -699,6 +758,7 @@ int main(void) {
     RUN(server_texts_are_kept_printable);
     RUN(credentials_it_cant_send);
     RUN(an_answer_before_the_command_went_out);
+    RUN(a_login_by_someone_else);
     RUN(a_stalled_write_then_the_rest);
     RUN(a_dripping_server_meets_the_login_deadline);
     RUN(a_command_and_its_data);
