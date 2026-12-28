@@ -2602,6 +2602,14 @@ add_executable(test_mail_sync ${MAIL_SYNC_SOURCES} ${FS_MEM_SRC})
 target_include_directories(test_mail_sync PRIVATE ${SOS_ROOT}/src)
 target_compile_definitions(test_mail_sync PRIVATE FS_MEM_ENTRIES=1024)
 add_test(NAME mail_sync COMMAND test_mail_sync)
+# apps/mail/store.c and sync.c, the mail program's: over the PC's files, with every call that changes one wrapped, so that
+# a sync can be cut before it or another program can come between.
+add_executable(test_mail_app_sync test_mail_app_sync.c mail_fake_server.c ${SOS_ROOT}/apps/mail/store.c ${SOS_ROOT}/apps/mail/sync.c
+    ${SOS_ROOT}/src/mail/maildir.c ${SOS_ROOT}/src/mail/session.c ${SOS_ROOT}/src/mail/mime_enc.c
+    ${SOS_ROOT}/src/mail/imap_parse.c ${SOS_ROOT}/src/mail/imap_cmd.c)
+target_include_directories(test_mail_app_sync PRIVATE ${SOS_ROOT}/src ${SOS_ROOT}/apps/mail)
+target_link_options(test_mail_app_sync PRIVATE -Wl,--wrap=open,--wrap=close,--wrap=write,--wrap=rename,--wrap=unlink,--wrap=mkdir,--wrap=opendir)
+add_test(NAME mail_app_sync COMMAND test_mail_app_sync)
 # The time limits against a server that never completes a command: the same sources.
 set(MAIL_LIMITS_SOURCES ${MAIL_SYNC_SOURCES})
 list(REMOVE_ITEM MAIL_LIMITS_SOURCES test_mail_sync.c)
