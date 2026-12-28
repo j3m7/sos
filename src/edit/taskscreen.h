@@ -38,6 +38,9 @@ typedef struct {
     // Whether the task's side shows the end of what was dropped itself (in `then`): its number of bytes isn't said.
     // NULL: never.
     bool (*shows_dropped)(void);
+    // Its request is one that waits, and is answered elsewhere: no step is needed until core 1 asks again, or a key.
+    // NULL: never.
+    bool (*waits)(void);
     fshost_then_fn then;                // the screen has closed (fshost_then()), with the job as its argument
 } taskscreen_ops_t;
 

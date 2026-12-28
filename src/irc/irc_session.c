@@ -134,7 +134,7 @@ static bool next_line(irc_session_t *s) {
 static void send_some(irc_session_t *s, uint32_t now_ms) {
     count_credit(s, now_ms);
     // Its line stands between whole ones of ours.
-    if (s->login_due && s->wire_at == s->wire_len) {
+    if (s->login_due && s->wire_at == s->wire_len && !s->queue_len) {
         int r = s->io.login(s->io.ctx);
         if (r < 0)
             fail(s, "the login couldn't be sent", NULL);
@@ -163,7 +163,7 @@ static void send_some(irc_session_t *s, uint32_t now_ms) {
 bool irc_session_busy(const irc_session_t *s, uint32_t now_ms) {
     if (s->more || s->st == IRC_S_DONE || s->st == IRC_S_FAILED)
         return true;
-    if (s->wire_len || s->login_due)
+    if (s->wire_len || (s->login_due && !s->queue_len))
         return false;                   // the connection takes no more now: look again later
     if (s->pong_due || s->ping_due)
         return true;

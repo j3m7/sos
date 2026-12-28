@@ -33,6 +33,7 @@ static int conn = -1;
 static char typed[IRC_LINE_MAX + 1];    // UTF-8
 static size_t typed_len, cursor;
 static size_t up;                       // rows scrolled back
+static size_t drawn;                    // the log's end then
 static const char *state = "connecting", *host;
 static sos_secret_send_t login;
 static int login_at;
@@ -137,11 +138,32 @@ static size_t row_end(const char *s, size_t at, int cols) {
 
 typedef struct { const char *at; size_t n; } row_t;
 
+static size_t rows_of(const char *s, int cols) {
+    size_t n = 1;
+    for (size_t p = row_end(s, 0, cols); s[p]; n++)
+        p = row_end(s, p, cols);
+    return n;
+}
+
 // The rows above the status row, from the newest line back.
 static void draw_log(int rows, int cols) {
     static row_t shown[ROWS];
-    size_t want = (size_t)rows, skip = up, n = 0;
-    size_t at = irc_log_end(&client.log);
+    size_t want = (size_t)rows, n = 0, end = irc_log_end(&client.log), at;
+    if (up) {                           // scrolled back: what is shown stays, and no further than the oldest row
+        size_t total = 0;
+        for (at = client.log.first; at < end; at += strlen(irc_log_line(&client.log, at)) + 1) {
+            size_t k = rows_of(irc_log_line(&client.log, at), cols);
+            total += k;
+            if (at >= drawn)
+                up += k;
+        }
+        size_t most = total > want ? total - want : 0;
+        if (up > most)
+            up = most;
+    }
+    drawn = end;
+    size_t skip = up;
+    at = end;
     while (n < want) {
         size_t before = irc_log_before(&client.log, at);
         if (before == at)
@@ -161,7 +183,6 @@ static void draw_log(int rows, int cols) {
                 shown[n++] = (row_t){ s + start[k], start[k + 1] - start[k] };
         }
     }
-    up -= skip;                         // the oldest line is reached
     static char text[1024];
     for (size_t r = 0; r < want; r++) {
         screen_row((int)r);
@@ -248,6 +269,17 @@ static bool leave(void) {
     return true;
 }
 
+static void channels(void) {
+    if (!client.targets)
+        irc_client_say(&client, "no conversations yet: /join #channel");
+    for (unsigned i = 0; i < client.targets; i++) {
+        char name[IRC_NAME_MAX], text[IRC_NAME_MAX + 40];
+        irc_plain_name(name, sizeof name, client.target[i].name);
+        snprintf(text, sizeof text, "%s%s", name, client.target[i].unread ? ", with news" : "");
+        irc_client_say(&client, text);
+    }
+}
+
 static bool enter(void) {
     static char line[sizeof typed];
     if (!typed_len)
@@ -255,12 +287,7 @@ static bool enter(void) {
     memcpy(line, typed, typed_len + 1);
     irc_did_t did = irc_client_input(&client, line, now_ms());
     if (did == IRC_SHOW_CHANNELS)
-        for (unsigned i = 0; i < client.targets; i++) {
-            char name[IRC_NAME_MAX], text[IRC_NAME_MAX + 40];
-            irc_plain_name(name, sizeof name, client.target[i].name);
-            snprintf(text, sizeof text, "%s%s", name, client.target[i].unread ? ", with news" : "");
-            irc_client_say(&client, text);
-        }
+        channels();
     if (did != IRC_KEEP)
         cut(0, typed_len);
     up = 0;
@@ -276,6 +303,7 @@ static bool key(int k) {
     switch (k) {
     case '\r': case '\n':     return enter();
     case CTRL('Q'):           return leave();
+    case CTRL('O'):           channels(); break;
     case CTRL('N'):           irc_client_turn(&client, 1); break;
     case CTRL('P'):           irc_client_turn(&client, -1); break;
     case CTRL('U'):           cut(0, cursor); break;
@@ -406,8 +434,10 @@ int main(int argc, char **argv) {
         if (!step(nick, user, &started, &ready))
             break;
         draw();
-        if (screen_show() < 0)
+        if (screen_show() < 0) {
+            snprintf(why, sizeof why, "the screen: %s", strerror(errno));
             break;
+        }
         sos_poll_t on[2] = { { .handle = SOS_POLL_KEYS, .want = SOS_POLL_READ }, { .handle = conn, .want = SOS_POLL_READ } };
         // Until it is open every state is news: a look now and then. A line that didn't fit waits for room.
         if (!started)
@@ -417,14 +447,15 @@ int main(int argc, char **argv) {
         uint32_t ms = now_ms();
         int wait = started && irc_session_busy(&client.s, ms) && conn >= 0 ? 0 : TICK_MS;
         int n = call(SOS_CALL_POLL, ptr(on), conn >= 0 ? 2 : 1, wait);
-        if (n < 0)
+        if (n < 0) {
+            snprintf(why, sizeof why, "waiting for the server: %s", strerror(-n));
             break;
+        }
         if (on[0].got)
             for (int k; go && (k = screen_key(0)) != SCREEN_NO_KEY;) {
+                go = k >= 0 && key(k);
                 if (k < 0)
-                    go = false;
-                else
-                    go = key(k);
+                    snprintf(why, sizeof why, "the keys: %s", strerror(errno));
             }
     }
     screen_close();

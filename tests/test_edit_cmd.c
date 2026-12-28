@@ -137,6 +137,10 @@ uint64_t fsterm_due(const shell_t *sh, const fsterm_t *t) { (void)sh; (void)t; r
 // nothing to say for the editor.
 uint64_t shell_now_us(void) { return 0; }
 void shell_job_wait_until(shell_t *sh, uint64_t at_us) { (void)sh; (void)at_us; }
+void shell_job_wait_event(shell_t *sh, uint32_t on, uint64_t at_us) {
+    (void)on;
+    shell_job_wait_until(sh, at_us);
+}
 void shell_eprintf(shell_t *sh, const char *fmt, ...) { (void)sh; (void)fmt; }
 void shell_job_failed(shell_t *sh) { (void)sh; }
 

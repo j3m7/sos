@@ -776,6 +776,15 @@ static bool screen_then(shell_t *sh, void *arg, bool cancel) {
     return true;
 }
 
+// A wait on connections and keys: poll_task() serves it in every pass, and a key's step here.
+static bool screen_waits(void) {
+#ifdef SOS_TEST_COMMANDS
+    return serving && req.number == SOS_CALL_POLL;
+#else
+    return false;
+#endif
+}
+
 static const taskscreen_ops_t screen_ops = {
     .there = screen_there,
     .serve = serve_if_asked,
@@ -784,6 +793,7 @@ static const taskscreen_ops_t screen_ops = {
     .request = screen_request,
     .answer = answered,
     .shows_dropped = screen_failed,
+    .waits = screen_waits,
     .then = screen_then,
 };
 

@@ -10,6 +10,7 @@
 #include "pico/time.h"
 
 #include "core/heaptag.h"
+#include "core/loopwake.h"
 #include "edit/screen.h"
 #include "edit/taskscreen_abi.h"
 #include "files/openfiles_abi.h"
@@ -115,8 +116,12 @@ static void lscr_resize(void *self, int rows, int cols) {
 // The task's request to the open screen, if one waits. Returns when the step is next due.
 static uint64_t lscr_serve(fshost_t *h, lscr_t *s, uint64_t now) {
     taskscreen_req_t r;
-    if (!s->ops->request(&r))
-        return FSHOST_NOW;
+    if (!s->ops->request(&r)) {
+        if (!s->ops->waits || !s->ops->waits())
+            return FSHOST_NOW;
+        fshost_wake_on(h, WAKE_CORE1);
+        return FSHOST_NONE;
+    }
     bool end;
     switch (r.op) {
     case SOS_CALL_SCREEN_DRAW: {

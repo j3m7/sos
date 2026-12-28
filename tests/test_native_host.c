@@ -253,6 +253,8 @@ void fshost_run(fshost_t *h, shell_t *s, const fsview_ops_t *ops, void *self, sc
 }
 void fshost_close(fshost_t *h, int result) { (void)h, (void)result; fs.closing = true; }
 void fshost_ask_size(fshost_t *h) { (void)h; sizes_asked++; }
+static uint32_t wake_on;
+void fshost_wake_on(fshost_t *h, uint32_t classes) { (void)h; wake_on = classes; }
 void fshost_say(fshost_t *h, bool bad, const char *fmt, ...) {
     (void)h, (void)bad;
     size_t n = strlen(said);
@@ -1872,6 +1874,9 @@ TEST(keys_and_connections) {
     waits_for_both(SOS_CONN_FIRST, SOS_POLL_FOREVER);
     CHECK(view());
     CHECK_EQ(t->mail, NATIVE_ASKED);
+    wake_on = 0;                                // nothing to do for the screen until core 1 asks again, or a key
+    CHECK_EQ(fs.ops->step(fs.h, fs.self), FSHOST_NONE);
+    CHECK_EQ(wake_on, WAKE_CORE1);
     key('a');
     CHECK(view());
     CHECK_EQ(both_got(), SOS_POLL_READ << 4);

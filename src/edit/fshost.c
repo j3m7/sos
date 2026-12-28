@@ -127,6 +127,10 @@ void fshost_say(fshost_t *h, bool failed, const char *fmt, ...) {
     h->msg_failed = failed;
 }
 
+void fshost_wake_on(fshost_t *h, uint32_t classes) {
+    h->wake_on = classes;
+}
+
 void fshost_ask_size(fshost_t *h) {
     fsterm_ask_size(&h->term);
 }
@@ -211,6 +215,7 @@ bool fshost_step(shell_t *sh, void *arg, bool cancel) {
         return pop(h);                  // the next pass draws the view under it
     fsview_t *v = top(h);
     int depth = h->depth;
+    h->wake_on = 0;
     uint64_t due = v->ops->step ? v->ops->step(h, v->self) : FSHOST_NONE;
     if (h->closing)
         return pop(h);
@@ -238,7 +243,7 @@ bool fshost_step(shell_t *sh, void *arg, bool cancel) {
             at = due;
         if (term < at)
             at = term;
-        shell_job_wait_until(sh, at);
+        shell_job_wait_event(sh, h->wake_on, at);
     }
     return true;
 }

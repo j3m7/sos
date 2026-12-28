@@ -152,6 +152,17 @@ TEST(login_by_the_caller) {
     }
 }
 
+// A server that asks before it has heard which way: the lines keep their order.
+TEST(login_by_the_caller_asked_early) {
+    static const irc_io_t io = {rd, wr, NULL, login};
+    memset(&srv, 0, sizeof srv);
+    login_calls = login_fails_at = 0;
+    CHECK(irc_session_start(&s, &io, on_message, &srv, "sos", "alice", NULL, 0, now));
+    say("");
+    EQ(say(":irc CAP * LS :sasl\r\n:irc CAP sos ACK :sasl\r\nAUTHENTICATE +\r\n"),
+       "CAP REQ sasl\r\nAUTHENTICATE PLAIN\r\nAUTHENTICATE XYZ\r\n");
+}
+
 TEST(login_works_however_the_bytes_come) {
     for (size_t chunk = 1; chunk < 9; chunk++) {
         CHECK(start("sos", "alice", PW));
@@ -486,6 +497,7 @@ TEST(how_it_ends) {
 TEST_MAIN(
     RUN(login_without_a_password);
     RUN(login_by_the_caller);
+    RUN(login_by_the_caller_asked_early);
     RUN(login_works_however_the_bytes_come);
     RUN(a_password_is_used_or_the_login_fails);
     RUN(what_cant_be_sent_is_refused_at_the_start);

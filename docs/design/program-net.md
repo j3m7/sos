@@ -242,7 +242,8 @@ Every board run is asked for before, as [testing.md](../testing.md) has it.
 **Step 4, as written:** the firmware's own session and conversations (`src/irc/`) with a loop and a screen of 450 lines; 69 KB, and
 122 KB of memory while it runs. What it asked of the interface:
 
-- `SOS_POLL_KEYS`, as planned, and no more than a question to `taskscreen.c`.
+- `SOS_POLL_KEYS`, as planned: a question to `taskscreen.c`, and a full-screen host whose view can wait for core 1's next call
+  (`fshost_wake_on()`), so that core 0 sleeps while the program waits.
 - The session got a hook for a login that somebody else sends (`irc_io_t.login`). The mail program's needs the same.
 - While a connection opens, `POLL` for writing says when it is open or has failed. That is enough.
 - **Missing:** the board's time zone (the program shows UTC), and, for a certificate without a trusted root, whose it is:

@@ -86,6 +86,10 @@ static void *job_arg;
 
 void shell_job_ready(shell_t *s) { (void)s; }  // the main loop's sleep (#1079): none here
 void shell_job_wait_until(shell_t *s, uint64_t at_us) { (void)s; (void)at_us; }   // its waits: none
+void shell_job_wait_event(shell_t *sh, uint32_t on, uint64_t at_us) {
+    (void)on;
+    shell_job_wait_until(sh, at_us);
+}
 
 void shell_run_job(shell_t *sh, shell_job_fn step, void *arg) {
     (void)sh;

@@ -114,9 +114,10 @@ class Program:
         self.rows, self.clock, self.frames = None, 1_000_000_000_000_000, 0
         net = os.environ.get("NET")         # <port> of this PC: every connection goes there, TLS or not
         self.net, self.conns, self.began = net and int(net), {}, time.monotonic()
+        self.pause = None
         self.secrets = dict(w.split("=", 1) for w in os.environ.get("SECRETS", "").split())
 
-    NAMED = {"space": 32, "enter": 13, "up": 0x100, "down": 0x101, "right": 0x102, "left": 0x103}
+    NAMED = {"space": 32, "enter": 13, "up": 0x100, "down": 0x101, "right": 0x102, "left": 0x103, "pgup": 0x108, "pgdn": 0x109, "ctrl-o": 15, "ctrl-q": 17}
 
     @staticmethod
     def repeat(word):
@@ -190,12 +191,24 @@ class Program:
     # Connections (net/progconn_abi.h), each a socket. "TLS" is only noted: a secret isn't sent without it. While there
     # are keys, `?some_words` among them waits until a row shows "some words".
     def key_ready(self):
-        while self.keys and self.keys[0][0] == "?" and len(self.keys[0]) > 1:
+        while self.keys and len(self.keys[0]) > 1 and self.keys[0][0] in "?.":
+            if self.keys[0][0] == ".":
+                self.pause = self.pause or time.monotonic() + int(self.keys[0][1:]) / 1000
+                if time.monotonic() < self.pause:
+                    return False
+                self.pause = None
+                self.keys.pop(0)
+                continue
             words = self.keys[0][1:].replace("_", " ")
             if not any(words in self.text(r) for r in (self.rows or {}).values()):
                 return False
             self.keys.pop(0)
         return bool(self.keys)
+
+    def refuses(self, handle):          # every other write: a program has to try again
+        c = self.conns[handle]
+        c[5] = not c[5]
+        return not c[5]
 
     def connection(self, n, a):
         if n == 41:
@@ -207,9 +220,11 @@ class Program:
                 return -22
             if not free:
                 return -24
-            s = socket.create_connection(("127.0.0.1", self.net))
+            s = socket.socket()
+            failed = s.connect_ex(("127.0.0.1", self.net)) != 0
             s.setblocking(False)
-            self.conns[free[0]] = [s, flags == 1, False]
+            # The socket, TLS, its secret sent, waits it takes to open, failed, whether the next write is refused once.
+            self.conns[free[0]] = [s, flags == 1, False, 2, failed, True]
             return free[0]
         if n == 46:
             return self.put(a[0], os.urandom(min(a[1], 256)))
@@ -217,12 +232,19 @@ class Program:
             want = [list(struct.unpack("<iHH", self.uc.mem_read(a[0] + 8 * i, 8))) for i in range(a[1])]
             if any(h not in self.conns and (h != -1 or self.rows is None) for h, _, _ in want):
                 return -9
+            if any(h == -1 and w != 1 for h, w, _ in want):
+                return -22
             start = time.monotonic()
             until = start + a[2] / 1000
             while True:
                 for w in want:
                     if w[0] == -1:
                         w[2] = int(self.key_ready())
+                    elif self.conns[w[0]][3]:
+                        self.conns[w[0]][3] -= 1
+                        w[2] = 0
+                    elif self.conns[w[0]][4]:
+                        w[2] = w[1] | 4
                     else:
                         r, o, _ = select.select([self.conns[w[0]][0]] if w[1] & 1 else [], [self.conns[w[0]][0]] if w[1] & 2 else [], [], 0)
                         w[2] = bool(r) | bool(o) << 1
@@ -239,10 +261,12 @@ class Program:
             size, handle, form, name, before, after, text = struct.unpack("<IiI32sHH512s", self.uc.mem_read(a[0], 560))
             if handle not in self.conns:
                 return -9
-            s, tls, sent = self.conns[handle]
+            s, tls, sent = self.conns[handle][:3]
             name = name.rstrip(b"\0").decode()
             if not tls or sent or name not in self.secrets:
                 return -13 if not tls else -16 if sent else -2
+            if self.refuses(handle):
+                return -11
             line = text[:before] + self.secrets[name].encode() + text[before:before + after]
             self.conns[handle][2] = True
             s.sendall(base64.b64encode(line) if form == 2 else line)
@@ -251,13 +275,16 @@ class Program:
             return -9
         s = self.conns[a[0]][0]
         if n == 43:
-            return self.put(a[1], struct.pack("<IHH320x", min(a[2], 328), 4, 0)[:a[2]])
+            state, error = (1, b"") if self.conns[a[0]][3] else (6, b"connection refused") if self.conns[a[0]][4] else (4, b"")
+            return self.put(a[1], struct.pack("<IHH128s192x", min(a[2], 328), state, 0, error)[:a[2]])
         if n == 2:
             self.conns.pop(a[0])[0].close()
             return 0
         try:
             if n == 3:
                 return self.put(a[1], s.recv(min(a[2], 4096)))
+            if self.refuses(a[0]):
+                return -11
             return s.send(bytes(self.uc.mem_read(a[1], min(a[2], 4096))))
         except BlockingIOError:
             return -11

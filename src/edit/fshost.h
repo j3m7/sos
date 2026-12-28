@@ -82,6 +82,7 @@ struct fshost {
     int rows, cols;
     int max_rows;                       // fshost_max_rows(): 0, no limit of the program's own
     int log_waiting;
+    uint32_t wake_on;                   // fshost_wake_on(), for the wait after this step
     char msg[FSHOST_MSG_MAX];           // what the last closing view said (fshost_say)
     bool msg_failed;                    // ... and that the command failed with it
     // The one row scratch every view's screen draws with: a block of its own with room for
@@ -142,6 +143,8 @@ void fshost_say(fshost_t *h, bool failed, const char *fmt, ...)
 
 // Ask the terminal for its size again (Ctrl-L, a view's "resize").
 void fshost_ask_size(fshost_t *h);
+// From a view's step that has nothing to do now: a wake of these classes (core/loopwake.h) steps it before its time.
+void fshost_wake_on(fshost_t *h, uint32_t classes);
 // A message on the top view's bottom line (its prompt_t), until the next key.
 void fshost_message(fshost_t *h, const char *msg);
 // The shell the host runs on.

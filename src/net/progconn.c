@@ -308,6 +308,8 @@ static bool do_poll(progconn_t *p, uint32_t ms, uint8_t *data, uint32_t len, uin
     sos_poll_t l[SOS_POLL_MAX];
     uint32_t n = len / sizeof *l;
     ans->value = -SOS_EINVAL;
+    bool waited = p->waiting;
+    p->waiting = false;                         // a refusal ends the wait: its screen may have gone meanwhile
     if (!n || n > SOS_POLL_MAX || len % sizeof *l)
         return true;
     memcpy(l, data, len);
@@ -333,15 +335,13 @@ static bool do_poll(progconn_t *p, uint32_t ms, uint8_t *data, uint32_t len, uin
             l[i].got = ready(one_of(p, (uint32_t)l[i].handle), l[i].want);
         count += l[i].got != 0;
     }
-    if (!p->waiting) {
-        p->waiting = true;
+    if (!waited)
         p->until = ms == SOS_POLL_FOREVER ? UINT64_MAX : now + (uint64_t)ms * 1000;
-    }
     if (!count && now < p->until) {
         *due = p->until;
+        p->waiting = true;
         return false;
     }
-    p->waiting = false;
     memcpy(data, l, len);
     ans->value = count;
     ans->len = len;
