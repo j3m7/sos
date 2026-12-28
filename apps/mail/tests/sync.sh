@@ -144,7 +144,7 @@ one() (
     pmail 0 add work < "$at/in"
     [ -e "$mail/_accounts/work" ]
     pmail 2 sync ../work
-    pmail 2
+    pmail 2 nonsense
     echo "$level: the program syncs, and says what is wrong"
 )
 one -O0 & first=$!
