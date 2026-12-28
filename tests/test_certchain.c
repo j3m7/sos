@@ -503,7 +503,28 @@ TEST(extra_root_clock_not_set) {
     clock_set = true;
 }
 
-// --- trust.c: a built-in root that has expired doesn't take the others with it (#487) -------
+// --- trust.c: with no root at all, nothing verifies (#1185) -----------------------------------
+
+#if !TLS_BUILTIN_ROOTS
+TEST(no_roots_trust_nothing) {
+    // As the clock and the dates' waiver go: strict, clock unset, waived.
+    for (int k = 0; k < 3; k++) {
+        clock_set = k != 1;
+        card_loads = 0;
+        WOLFSSL_CTX *ctx = wolfSSL_CTX_new(wolfTLSv1_3_client_method());
+        CHECK(ctx != NULL);
+        const char *what = NULL;
+        CHECK_EQ(tls_trust_load(ctx, NULL, 0, k == 2, &what), WOLFSSL_SUCCESS);
+        CHECK_EQ(card_loads, 1);
+        CHECK_EQ(verify_in(ctx, &inter_a), ASN_NO_SIGNER_E);
+        CHECK(verify_in(ctx, &root_a) != WOLFSSL_SUCCESS);     // self-signed, not trusted
+        wolfSSL_CTX_free(ctx);
+    }
+    clock_set = true;
+}
+#else
+// --- trust.c, a build without a card: an expired built-in root doesn't take the others with it
+// (#487) ---------------------------------------------------------------------------------------
 
 // wolfSSL's verdict on built-in root `name` itself with the CAs of `ctx`: its own dates and
 // whether its signer (itself) was loaded.
@@ -573,6 +594,8 @@ TEST(builtin_roots_expired_load_relaxed) {
     fake_now = 0;
 }
 
+#endif
+
 TEST(root_error_text) {
     CHECK(!strcmp(tls_root_error(ASN_AFTER_DATE_E), "expired"));
     CHECK(!strcmp(tls_root_error(ASN_BEFORE_DATE_E), "not valid yet"));
@@ -600,8 +623,10 @@ TEST(weak_keys_refused) {
           !strcmp(tls_root_error(r), "ECC key smaller than 256 bits"));
     CHECK_EQ(tls_load_root(ctx, root_b.der, root_b.len), WOLFSSL_SUCCESS);
     CHECK_EQ(tls_load_root(ctx, root_a.der, root_a.len), WOLFSSL_SUCCESS);
+#if TLS_BUILTIN_ROOTS
     for (unsigned i = 0; i < tls_root_count; i++)
         CHECK_EQ(tls_load_root(ctx, tls_roots[i].der, tls_roots[i].len), WOLFSSL_SUCCESS);
+#endif
     wolfSSL_CTX_free(ctx);
 }
 
@@ -836,9 +861,13 @@ int main(void) {
     RUN(extra_root_stays_in_its_context);
     RUN(extra_root_bad);
     RUN(extra_root_clock_not_set);
+#if TLS_BUILTIN_ROOTS
     RUN(builtin_root_expired);
     RUN(builtin_roots_all_expired);
     RUN(builtin_roots_expired_load_relaxed);
+#else
+    RUN(no_roots_trust_nothing);
+#endif
     RUN(root_error_text);
     RUN(weak_keys_refused);
     RUN(roots_load_without_a_signature_check);

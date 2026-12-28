@@ -70,7 +70,7 @@ SSH_STEPS = [
     ("power", "power", [r"supply \(VSYS\): [\d.]+ V"]),
     ("timectl", "timectl", [r"^time: +\d{4}-\d\d-\d\d \d\d:\d\d:\d\d UTC", r"^rtc: "]),
     ("timectl zone", lambda ssh: zone_step(ssh), None),
-    ("tls roots", "tls roots", [r"^built-in: .*ISRG Root X1"]),
+    ("tls roots", "tls roots", [r"^roots: +/var/conf/tls/roots\.pem approved, \d+ certificate"]),
     ("wifi", "wifi", [r"^wifi state: +connected"]),
     ("ping", "ping 1.1.1.1 3", [r"\d+ sent, [1-9]\d* received"]),
     # A name (DNS) for a host that answers pings: letsencrypt.org's don't, every day.

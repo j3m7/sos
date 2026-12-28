@@ -685,8 +685,8 @@ static bool setup_session(tls_conn_t *c) {
         fail(c, "out of memory");
         return false;
     }
-    // This connection's own context, so its CAs are its own: the built-in roots, the approved
-    // card file, and the extra root if tls_open_ex() was given one (trust.h).
+    // This connection's own context, so its CAs are its own: the approved card file
+    // (without a card, the built-in roots), and the extra root if tls_open_ex() was given one (trust.h).
     const char *what = "loading root certificate";
     // Waived dates count as unchecked even if they turn out to fit the clock: nothing vouches for it.
     bool waived = tls_dates_waived(c->use, timesync_clock_set(), c->relax_dates);

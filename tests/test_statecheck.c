@@ -618,10 +618,10 @@ TEST(card_pass_dev1) {
     statecheck_card_t c = card();
     statecheck_judge_card(&c, &r);
     CHECK_EQ(r.status, HEALTH_PASS);
-    CHECK(!strcmp(r.text, "ext4 encrypted; /sys/log ok; no roots file: built-in only"));
+    CHECK(!strcmp(r.text, "ext4 encrypted; /sys/log ok; no roots file: no TLS"));
     c.certs = STATECHECK_PATH_DIR;
     statecheck_judge_card(&c, &r);
-    CHECK(says("unapproved roots: built-in only"));
+    CHECK(says("roots not approved: no TLS"));
     c.approved = true;
     c.roots = STATECHECK_ROOTS_MATCH;
     statecheck_judge_card(&c, &r);
@@ -640,7 +640,7 @@ TEST(card_warn_roots) {
         c.roots = roots[i];
         statecheck_judge_card(&c, &r);
         CHECK_EQ(r.status, HEALTH_WARN);
-        CHECK(says("built-in roots only"));
+        CHECK(says(": no TLS"));
     }
 }
 

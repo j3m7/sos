@@ -190,6 +190,7 @@ static unsigned tls_opens;          // connections opened since the start
 static bool fake_dates_unchecked;   // what the next connection's stats will say
 static bool fake_refuse_dates;      // the next connection's handshake is refused on dates, unless
                                     // it asked for relax_dates
+static bool fake_untrusted;         // the next connection's handshake finds no trusted root
 static bool last_relax_dates;       // what the last connection asked for
 static unsigned exported;           // keys exported (both directions count)
 
@@ -236,6 +237,8 @@ tls_conn_t *tls_open_ex(const char *host, uint16_t port, const tls_opts_t *o,
         c->fails = true;
         c->stats.dates_refused = true;
     }
+    if (fake_untrusted)
+        c->fails = c->stats.untrusted = true;
     const uint8_t proto[2] = {0, NTS_PROTOCOL_NTPV4}, aead[2] = {0, NTS_AEAD_AES_SIV_CMAC_256};
     put_record(c, NTS_KE_NEXT_PROTOCOL, true, proto, 2);
     put_record(c, NTS_KE_AEAD, false, aead, 2);
@@ -713,7 +716,25 @@ TEST(dates_refused_then_relaxed) {
         log_dump();
 }
 
+// #1185: a new board trusts no root. The sync fails, says what adds the server's, and isn't one
+// refused on dates, so it is not tried again with dates waived.
+TEST(no_trusted_root_says_what_to_run) {
+    const char *error = NULL;
+    fake_untrusted = true;
+    CHECK_EQ(run_sync("u.example", &error), NTS_SYNC_FAILED);
+    CHECK(error && strstr(error, "run 'tls roots add u.example:4460' as root") != NULL);
+    CHECK_EQ(sync_flags & NTS_SYNC_DATES_REFUSED, 0u);
+    // The longest host name still leaves the command whole.
+    char host[64];
+    memset(host, 'h', sizeof(host) - 1);
+    host[sizeof(host) - 1] = '\0';
+    CHECK_EQ(run_sync(host, &error), NTS_SYNC_FAILED);
+    CHECK(error && strstr(error, "hhh:4460' as root") != NULL);
+    fake_untrusted = false;
+}
+
 TEST_MAIN(
+    RUN(no_trusted_root_says_what_to_run);
     RUN(unchecked_keys_dropped_after_sync);
     RUN(dates_refused_then_relaxed);
     RUN(checked_keys_kept);

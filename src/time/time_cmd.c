@@ -101,7 +101,7 @@ static void show_ntp_server(shell_t *sh) {
 }
 
 // `timectl server [<name> | default]`: NTS server (a setting, so root's to change). Its
-// certificate chain must end at a built-in root (src/tls/tls_roots.c).
+// certificate chain must end at a trusted root (`tls roots`).
 static void cmd_time_server(shell_t *sh, const char *value) {
     while (*value == ' ')
         value++;

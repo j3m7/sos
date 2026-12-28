@@ -30,7 +30,6 @@
 #include "tls/certread.h"
 #include "tls/tls.h"
 #include "tls/trust.h"
-#include "tls/tls_roots.h"
 
 typedef enum {
     ST_NOT_APPROVED,    // no hash pinned
@@ -87,7 +86,7 @@ static certs_state_t read_file(uint8_t **buf, size_t *len, const char **why) {
     // PSRAM, since the card layer sends it through SRAM (fs/fs.h, FS_HEAP_FILES). With a pool,
     // a connection's admission counted none of the file when the pool had room for it
     // (certstore_setup_cost()), so a pool that filled since sends it to SRAM only beside the
-    // reserve (heap_alloc_in()): refused, this load uses the built-in roots alone. Without one,
+    // reserve (heap_alloc_in()): refused, this load has no roots. Without one,
     // admission counted all of it, and it is the plain allocation it was before
     // (heap_alloc_bulk_unreserved() is heap_alloc() there).
     uint8_t *b = heap_pool_ready(HEAP_POOL_PSRAM)
@@ -197,7 +196,7 @@ static void note(certs_state_t st, const char *why, unsigned loaded, const skipp
                 "tls: using %u root certificate(s) from %s", loaded, CERTSTORE_FILE);
     else if (st != ST_NOT_APPROVED)
         log_msg(SOS_LOG_DAEMON | SOS_LOG_WARNING,
-                "tls: %s %s (%s); built-in roots only", CERTSTORE_FILE,
+                "tls: %s %s (%s); no server is trusted", CERTSTORE_FILE,
                 state_text[st], why ? why : "");
 }
 
@@ -503,13 +502,9 @@ static void info_uncached(certstore_info_t *info) {
 }
 
 static void cmd_status(shell_t *sh) {
-    shell_printf(sh, "built-in: ");
-    for (unsigned i = 0; i < tls_root_count; i++)
-        shell_printf(sh, "%s%s", i ? ", " : "", tls_roots[i].name);
-    shell_printf(sh, "\n");
     certstore_info_t info;
     certstore_info(&info);
-    shell_printf(sh, "sd:       %s %s", CERTSTORE_FILE, info.state);
+    shell_printf(sh, "roots:    %s %s", CERTSTORE_FILE, info.state);
     if (info.used)
         shell_printf(sh, ", %u certificate(s)\n", info.count);
     else
@@ -553,5 +548,5 @@ void certstore_command(shell_t *sh, char *args) {
     if (!shell_taken_away(sh, no, held))
         return;
     shell_log_change(sh, "config: %s no longer trusted", CERTSTORE_FILE);
-    shell_eprintf(sh, "forgotten: TLS uses the built-in roots only\n");
+    shell_eprintf(sh, "forgotten: TLS trusts no server until roots are approved or added\n");
 }

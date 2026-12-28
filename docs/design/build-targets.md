@@ -1,5 +1,9 @@
 # Build targets: boards, carriers, and options for Lua and mail only
 
+> **Since 2026-12-27 (#1185)** a build with a card has no built-in roots: only the approved file on
+> the card is trusted, and a board without one trusts no server. Where this note speaks of built-in
+> roots it describes the time before; [tls.md](../tls.md) is current.
+
 Status (2026-12-06): merged at the user's word (#1058). Phase 2 (releases without images, #1060) and
 phase 3 (the network always built, #1065) are built and merged, and so is phase 4 (the six small
 options folded in, #1085); so are phase 5a (the carrier axis, #1090) and phase 5b (FILES following

@@ -1,5 +1,9 @@
 # Health checks: design note for `health`
 
+> **Since 2026-12-27 (#1185)** a build with a card has no built-in roots: only the approved file on
+> the card is trusted, and a board without one trusts no server. Where this note speaks of built-in
+> roots it describes the time before; [tls.md](../tls.md) is current.
+
 Decision (the user's, 2026-11-27, on #233): **SOS gets one framework of self-checks, `health`,
 covering the board's hardware and its stored state.** Each check reports PASS, WARN or FAIL with
 a short reason. A failed check is logged and **refuses only the operations that depend on it**

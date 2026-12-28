@@ -2023,7 +2023,7 @@ if (EXISTS ${WOLFSSL_ROOT}/wolfcrypt/src/aes.c AND EXISTS ${WOLFSSH_ROOT}/src/in
         ${SOS_ROOT}/src/tls/certbundle.c ${SOS_ROOT}/src/core/heaptag.c
         ${SOS_ROOT}/src/core/config.c ${SOS_ROOT}/src/core/pins.c ${SOS_ROOT}/src/time/timeconv.c)
     add_executable(test_certchain test_certchain.c ${SOS_CERTCHAIN_SRC}
-        ${SOS_ROOT}/src/tls/trust.c ${SOS_ROOT}/src/tls/tls_roots.c)
+        ${SOS_ROOT}/src/tls/trust.c)
     target_include_directories(test_certchain PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs
         ${SOS_ROOT}/src)
     target_compile_definitions(test_certchain PRIVATE
@@ -2031,10 +2031,20 @@ if (EXISTS ${WOLFSSL_ROOT}/wolfcrypt/src/aes.c AND EXISTS ${WOLFSSH_ROOT}/src/in
     target_link_libraries(test_certchain PRIVATE wolfssl_host)
     target_link_options(test_certchain PRIVATE -Wl,--wrap=wc_ecc_verify_hash,--wrap=wc_RsaSSL_VerifyInline)
     add_test(NAME certchain COMMAND test_certchain)
+    # As a build without a card has it: the built-in roots (src/tls/tls_roots.h).
+    add_executable(test_certchain_builtin test_certchain.c ${SOS_CERTCHAIN_SRC}
+        ${SOS_ROOT}/src/tls/trust.c ${SOS_ROOT}/src/tls/tls_roots.c)
+    target_include_directories(test_certchain_builtin PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs
+        ${SOS_ROOT}/src)
+    target_compile_definitions(test_certchain_builtin PRIVATE
+        CERTS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data/certs" TLS_BUILTIN_ROOTS=1)
+    target_link_libraries(test_certchain_builtin PRIVATE wolfssl_host)
+    target_link_options(test_certchain_builtin PRIVATE -Wl,--wrap=wc_ecc_verify_hash,--wrap=wc_RsaSSL_VerifyInline)
+    add_test(NAME certchain_builtin COMMAND test_certchain_builtin)
     # And over a PSRAM pool (psram.md §7 phase 3, #1163): the same cases with the DER and the
     # bundle's base64 in the pool, then a full pool's fallback to SRAM.
     add_executable(test_certchain_psram test_certchain.c ${SOS_CERTCHAIN_SRC}
-        ${SOS_ROOT}/src/tls/trust.c ${SOS_ROOT}/src/tls/tls_roots.c ${SOS_PSHEAP_SRC})
+        ${SOS_ROOT}/src/tls/trust.c ${SOS_PSHEAP_SRC})
     target_include_directories(test_certchain_psram PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs
         ${SOS_ROOT}/src ${SOS_ROOT}/lib/tlsf)
     target_compile_definitions(test_certchain_psram PRIVATE
@@ -2069,7 +2079,7 @@ if (EXISTS ${WOLFSSL_ROOT}/wolfcrypt/src/aes.c AND EXISTS ${WOLFSSH_ROOT}/src/in
     # firmware's wolfSSL, over the same fixtures; only CA certificates become roots (#489). The
     # file layer reaches its card in memory (src/fs/fs_mem.c, FS_MEM_SRC).
     add_executable(test_certstore test_certstore.c ${SOS_ROOT}/src/tls/certstore.c ${SOS_ROOT}/src/shell/question.c ${SOS_ROOT}/src/shell/rights.c ${SOS_ROOT}/src/shell/record.c
-        ${SOS_ROOT}/src/tls/certbundle.c ${SOS_ROOT}/src/tls/certcheck.c ${SOS_ROOT}/src/tls/trust.c ${SOS_ROOT}/src/tls/tls_roots.c
+        ${SOS_ROOT}/src/tls/certbundle.c ${SOS_ROOT}/src/tls/certcheck.c ${SOS_ROOT}/src/tls/trust.c
         ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/src/core/config.c
     ${SOS_ROOT}/src/core/pins.c
         ${SOS_ROOT}/src/files/path.c ${FS_MEM_SRC})
@@ -2083,7 +2093,7 @@ if (EXISTS ${WOLFSSL_ROOT}/wolfcrypt/src/aes.c AND EXISTS ${WOLFSSH_ROOT}/src/in
     # in the pool, then a full pool's fallback to SRAM.
     add_executable(test_certstore_psram test_certstore.c ${SOS_ROOT}/src/tls/certstore.c ${SOS_ROOT}/src/shell/question.c ${SOS_ROOT}/src/shell/rights.c ${SOS_ROOT}/src/shell/record.c
         ${SOS_ROOT}/src/tls/certbundle.c ${SOS_ROOT}/src/tls/certcheck.c ${SOS_ROOT}/src/tls/trust.c
-        ${SOS_ROOT}/src/tls/tls_roots.c ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/src/core/config.c
+        ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/src/core/config.c
     ${SOS_ROOT}/src/core/pins.c
         ${SOS_ROOT}/src/files/path.c ${FS_MEM_SRC} ${SOS_PSHEAP_SRC})
     target_include_directories(test_certstore_psram PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs
@@ -2097,7 +2107,7 @@ if (EXISTS ${WOLFSSL_ROOT}/wolfcrypt/src/aes.c AND EXISTS ${WOLFSSH_ROOT}/src/in
     # root_bundle_check loads a roots.pem as a board would (the firmware's bundle parser, root
     # check and wolfSSL build), so the test sees that what the tool calls usable a board takes.
     add_executable(root_bundle_check root_bundle_check.c ${SOS_ROOT}/src/tls/certbundle.c
-        ${SOS_ROOT}/src/tls/trust.c ${SOS_ROOT}/src/tls/tls_roots.c ${SOS_ROOT}/src/core/heaptag.c
+        ${SOS_ROOT}/src/tls/trust.c ${SOS_ROOT}/src/core/heaptag.c
         ${SOS_ROOT}/src/core/config.c ${SOS_ROOT}/src/core/pins.c
         ${SOS_ROOT}/src/time/timeconv.c)
     target_include_directories(root_bundle_check PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs

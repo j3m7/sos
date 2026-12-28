@@ -7,6 +7,8 @@
 
 #include "tls/tls_roots.h"
 
+#if TLS_BUILTIN_ROOTS
+
 // SSL.com Root Certification Authority ECC: P-384, valid until 2041-02-12; issues time.cloudflare.com's NTS-KE chain
 // SHA-256: 34:17:BB:06:CC:60:07:DA:1B:96:1C:92:0B:8A:B4:CE:3F:AD:82:0E:4A:A3:0B:9A:CB:C4:A7:4E:BD:CE:BC:65
 static const unsigned char tls_root_sslcom_ecc[657] = {
@@ -193,3 +195,5 @@ const tls_root_t tls_roots[] = {
     {"ISRG Root X1", tls_root_isrg_x1, sizeof(tls_root_isrg_x1)},
 };
 const unsigned tls_root_count = sizeof(tls_roots) / sizeof(tls_roots[0]);
+
+#endif

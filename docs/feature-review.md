@@ -816,6 +816,10 @@ it, in the channel `#review`.
 
 ## 14. TLS, HTTPS and mail accounts
 
+The steps need an approved roots file that holds ISRG Root X1 (letsencrypt.org) but not the roots of
+example.com, github.com and www.python.org: on a board without one, `tls roots add letsencrypt.org`
+first ([docs/tls.md](tls.md#a-new-board-has-no-roots)).
+
 The steps with `mail` need a Pico Plus 2 W, or a Pico 2 W image built with `-DSOS_FEATURE_MAIL=ON`.
 
 What TLS deliberately doesn't do (no revocation checking, any destination for AIA downloads and
@@ -823,17 +827,14 @@ redirects) and the minimum key sizes are recorded in
 [docs/tls.md](tls.md#what-tls-checks-and-what-it-doesnt).
 
 1. **[console]** `tls roots`
-   You should see: `built-in: SSL.com Root Certification Authority ECC, ISRG Root X1`, then an
-   `sd:` line with the state of `/var/conf/tls/roots.pem`. What follows
+   You should see: a `roots:` line with the state of `/var/conf/tls/roots.pem`. What follows
    depends on whether the file is there:
-   - no file: `sd:       /var/conf/tls/roots.pem none approved (no such file)`, then `nothing to
+   - no file: `roots:    /var/conf/tls/roots.pem none approved (no such file)`, then `nothing to
      approve: put a PEM bundle of root certificates there first (see 'man tls')`
    - file there, not approved: `'tls roots approve' on the console trusts the file`
    - approved: `approved, <n> certificate(s)`, then `pinned:` and the start of its hash
    - approved, then removed or edited: `missing: not used (no such file)` or `changed since
-     approval: not used (SHA-256 differs; re-approve it on the console)`, then `pinned:`. The board falls back to the built-in roots. dev-1
-     has an approved bundle with one root (GTS Root R4, for Gmail): expect `approved, 1
-     certificate(s)` and `pinned:` there.
+     approval: not used (SHA-256 differs; re-approve it on the console)`, then `pinned:`. TLS then trusts no server.
 2. Only if step 1 said `nothing to approve`: `tls roots approve`
    You should see: `/var/conf/tls/roots.pem: no such file`, then the same `put a PEM bundle ...` line.
    Nothing is saved. Skip this step if the file is there: approving it changes the saved
@@ -879,7 +880,7 @@ redirects) and the minimum key sizes are recorded in
    (`-> https://...`).
 9. `fetch https://example.com/ /review/ex.html`
    You should see: fails at the handshake and names the issuer it couldn't verify (not one of
-   the two roots), then `fetch: to trust its root, run 'tls roots add example.com' on the
+   the approved roots), then `fetch: to trust its root, run 'tls roots add example.com' on the
    console (man tls)`, unless dev-1 has an approved `/var/conf/tls/roots.pem` that covers
    it.
 10. **[console]** `tls roots add letsencrypt.org`

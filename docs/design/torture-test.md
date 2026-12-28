@@ -1,5 +1,9 @@
 # A torture test: every feature at once, for hours: design note
 
+> **Since 2026-12-27 (#1185)** a build with a card has no built-in roots: only the approved file on
+> the card is trusted, and a board without one trusts no server. Where this note speaks of built-in
+> roots it describes the time before; [tls.md](../tls.md) is current.
+
 Status (2026-12-24): **step 1 of §14 is built, and step 2 without its HTTPS lane**
 (`tools/board/torture.py`, with `torturelib.py`, the scripts in `torture.d/` and, shared with the
 permissions soak, `soaklib.py`); the rest is a design. Step 1's `--quick` run, on the Pico Plus 2 W

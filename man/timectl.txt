@@ -85,7 +85,8 @@ DESCRIPTION
 
     'timectl server <name>' sets the NTS server (host name or IPv4 address);
     'default' goes back to the build-time one (time.cloudflare.com). Its
-    certificate must chain to a trusted root ('tls roots').
+    certificate must chain to a trusted root. A new board trusts none: see
+    'man tls'.
 
     The 'drift:' line: every sync reads the RTC just before setting it, and
     compares it with the time it was set to at the sync before (kept in flash

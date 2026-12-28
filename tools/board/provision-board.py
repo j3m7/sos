@@ -188,7 +188,7 @@ def send_roots(host, path):
 
 def check_roots(host, connect=boardio.Ssh):
     text = ask_board(host, ["tls roots"], connect)[0]
-    m = re.search(r"^sd: +\S+ approved, (\d+) certificate", text, re.M)
+    m = re.search(r"^roots: +\S+ approved, (\d+) certificate", text, re.M)
     if not m:
         raise Stop(f"{text}\n\nThe roots file is in place, but the board doesn't use it: it was not "
                    "provisioned\nwith this file. As root on the board: tls roots approve")
