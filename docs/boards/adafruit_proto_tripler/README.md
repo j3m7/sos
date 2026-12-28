@@ -135,7 +135,7 @@ On battery only:
 
 With the switch still On, the halted board keeps drawing current from the SD card, the NeoPixel and
 the rest of 3.3 V. At a guessed 2 mA, the 5 % or so left at 3.5 V lasts two to three days, but
-only in a low-power state SOS doesn't have yet: today's halt keeps the chip awake and would last hours.
+only in a low-power state SOS doesn't have yet: today's halt keeps the chip awake and would likely last only hours.
 Measure both. Use a battery with a built-in protection circuit.
 
 ### Along the way
@@ -176,7 +176,7 @@ about 0.5 V to give, so 10 s at 150 mA takes about 3 F, with inrush limiting and
 The battery already holds the energy; only the enable signal has to wait.
 
 **No bare voltage taps.** Wiring the battery or the green LED to GP26 or GP27 through resistors, instead of
-the fuel gauge, feeds current into the chip's unpowered pins whenever the switch is Off. On the Plus
+the fuel gauge, feeds current into the chip's unpowered pins when the switch is Off (the LED's only with USB in). On the Plus
 2 W those header pins also reach GPIO40 and GPIO41, which allow only 0.5 V above their supply (RP2350
 datasheet, absolute maximum ratings). Each tap would need a MOSFET that disconnects it when 3.3 V is
 off, as the Plus 2 W has for VSYS. Never connect the charger's STAT pin directly: it goes to about 5 V.
