@@ -71,6 +71,9 @@ typedef struct {
 
 // The messages of `uidvalidity` in <maildir>/cur. False: errno (E2BIG: more than STORE_FILES).
 bool store_list(const char *maildir, uint32_t uidvalidity, store_files_t *to);
+// How many messages the folder has here, by its files' names, and how many of them aren't read; for the uidvalidity of its state.
+// False: there is no state, or it or the files can't be read.
+bool store_count(const char *maildir, const char *state, unsigned *unread, unsigned *total);
 // The first of uid's files, and how many it has.
 const store_file_t *store_files_of(const store_files_t *l, uint32_t uid, unsigned *n);
 // Remove the messages of every other uidvalidity. False: errno.

@@ -109,6 +109,21 @@ for level in -O0 -O2; do
     file 22.77.sos:2,
     grep -q 'STORE 17.*Flagged' "$at/log2" || { echo "$level: the flag wasn't sent"; cat "$at/log2"; exit 1; }
     [ -s "$mail/_state/work/server-folders" ] && grep -q ' Entw&APw-rfe$' "$mail/_state/work/server-folders"
+    # The folders: one opened that isn't here yet, and synced; a message moved there, which the next sync does; a move taken back.
+    online '80x9 c ?17____22__INBOX ?1__Sent show q q' s3cret
+    has "not synced  Entwürfe"
+    has "Trash  (trash)"
+    online '80x9 / 2 1 enter ?2/22 s / W o r k enter show enter show s show q q' s3cret
+    has "move it to"
+    has "N  M Dec 28 18:21"
+    online '80x9 $ ?1_moved show c / W o r k enter ?5/5 enter show $ ?Work:_1 show enter show q c ?1__Work show q q' s3cret
+    has "not synced yet: $ syncs"
+    has "work Work"
+    has "This is message 21."
+    has "           1  Work"
+    grep -q 'MOVE 21 "*Work' "$at/log2" || { echo "$level: not moved"; grep MOVE "$at/log2"; exit 1; }
+    online '80x9 s / W o r k enter ?3/5 enter up show u show s enter show q' s3cret
+    has "moved: u takes it back"
     online '80x8 $ ?refused show N q' wrong
     has "login refused"
     file 22.77.sos:2,S

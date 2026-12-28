@@ -16,6 +16,7 @@
 #include "box.h"
 #include "edit/list.h"
 #include "edit/pager.h"
+#include "folders.h"
 #include "mail/imap.h"
 #include "mail/mime_text.h"
 #include "time/timeconv.h"
@@ -27,7 +28,9 @@
 
 static box_t *box;
 static list_t list;
-static box_place_t place;
+static folders_t folders;
+static folder_place_t here;             // the open folder
+static char target[STORE_NAME_MAX + 1]; // the last move's
 static tzrule_t zone;
 static const char *home, *account;
 static uint32_t ask_uid;                // the message a question is about
@@ -84,7 +87,7 @@ static void row_text(void *ctx, size_t i, char *out, size_t cap, size_t cols) {
 }
 
 static void read_box(void) {
-    box_load(box, &place);
+    box_load(box, &here.at);
     int e = errno;
     static char why[96];
     if (box->status == BOX_ERROR)
@@ -231,7 +234,7 @@ static int show_message(unsigned i) {
                 key = LEAVE;
                 break;
             }
-        } else if (!pager.finding && !pager_busy(&pager) && (key == KEY_LEFT || (key > 0 && key < 0x80 && strchr("dNFJK", key)))) {
+        } else if (!pager.finding && !pager_busy(&pager) && (key == KEY_LEFT || (key > 0 && key < 0x80 && strchr("dsNFJK", key)))) {
             break;
         } else if (pager_key(&pager, key) == PAGER_QUIT) {
             key = 0;
@@ -249,9 +252,11 @@ static const char *const key_lines[] = {
     "In the list of messages",
     "  Enter, Right   read the message",
     "  d, u           delete it; undelete it, or take a move back",
+    "  s              move it to another folder",
     "  N, F           mark it unread or read; flag or unflag it",
     "  Tab            the next unread message",
-    "  $              sync with the server (q stops it)",
+    "  c              open another folder",
+    "  $              sync the folder with the server (q stops it)",
     "  /, n           search the rows; search again",
     "  j, k, Space, b, Home, End, <number> Enter   move about",
     "  q              leave (Ctrl-C too, at any moment)",
@@ -259,7 +264,7 @@ static const char *const key_lines[] = {
     "In a message",
     "  Space, b, j, k, /   page, scroll, find",
     "  J, K           the next and the previous message",
-    "  d N F          as in the list",
+    "  d s N F        as in the list",
     "  Left, q        back to the list",
     "",
     "Changes are made here at once, and on the server by the next sync.",
@@ -334,7 +339,7 @@ static int sync_now(void) {
     static const account_ui_t ui = { .say = sync_says, .wait = sync_waits, .keys = true };
     job.last[0] = job.words[0] = '\0';
     job.quit = false;
-    bool ok = account_sync(home, account, place.folder, &ui);
+    bool ok = account_sync(home, account, here.folder, &ui);
     if (trouble)
         return LEAVE;
     uint32_t uid = uid_here(), newest = box->n ? box->row[0].uid : 0;
@@ -376,6 +381,104 @@ static void act(int key, uint32_t uid, bool sure) {
         list_goto(&list, box_find(box, uid) + 1);       // on to the next; the last stays
 }
 
+// --- the folders ----------------------------------------------------------------------------------------
+
+static size_t folder_count(void *ctx) { return (void)ctx, folders.n; }
+static void folder_row(void *ctx, size_t i, char *out, size_t cap, size_t cols) {
+    (void)ctx, (void)cols;
+    folders_text(&folders, (unsigned)i, out, cap);
+}
+static unsigned folder_attr(void *ctx, size_t i) {
+    (void)ctx;
+    return folders.row[i].unread ? LIST_BOLD : 0;
+}
+
+// The row that is chosen, the cursor first on `at`'s. folders.n: none. LEAVE.
+static int choose_folder(const char *title, const char *at) {
+    static list_t page;
+    static const int codes[] = { KEY_RIGHT, KEY_LEFT, 0 };
+    bool loaded = folders_load(&folders, home, account), counting = true;
+    int e = errno;
+    list_init(&page, title, (list_source_t){ .count = folder_count, .row = folder_row, .attr = folder_attr }, "");
+    list_bind(&page, codes);
+    unsigned first = folders_find(&folders, at);
+    list_goto(&page, first < folders.n ? first : 0);
+    if (!loaded)
+        list_message(&page, strerror(e));
+    else if (!folders.have_list)
+        list_message(&page, "a sync brings the list of the server's folders");
+    else if (folders.more)
+        list_message(&page, "not all of them: the server has more than fit");
+    for (;;) {
+        int key = view_key(&page.scr, list_busy(&page) || counting ? 0 : -1);
+        if (key == VIEW_FAILED)
+            return trouble = strerror(errno), LEAVE;
+        if (key == KEY_RESIZED) {
+            list_resize(&page, view_rows(), view_cols());
+        } else if (key == KEYS_NONE) {
+            if (list_busy(&page)) {
+                list_step(&page, view_now_us());
+            } else if (counting) {
+                counting = folders_count(&folders);
+                list_redraw(&page);
+            }
+        } else {
+            list_action_t a = list_key(&page, key);
+            if (a == LIST_OPEN || (a == LIST_KEY && list_last_key(&page) == KEY_RIGHT))
+                return (int)list_cursor(&page);
+            if (a == LIST_QUIT || a == LIST_KEY)
+                return (int)folders.n;
+        }
+    }
+}
+
+static void open_row(unsigned i) {
+    static char title[sizeof list.title], name[3 * STORE_NAME_MAX + 1];
+    static folder_place_t trial;
+    const char *why = folders_place(&folders, i, &trial);       // `here` stays whole if it can't be
+    if (why) {
+        list_message(&list, why);
+        return;
+    }
+    folders_place(&folders, i, &here);
+    folders_shown(&folders, i, name, sizeof name);
+    snprintf(title, sizeof title, "%s %s", account, name);
+    list_set_title(&list, title);
+    read_box();
+    list_changed(&list, 0);
+    list_goto(&list, 0);
+}
+
+static int open_folder(void) {
+    int i = choose_folder("open a folder", here.folder);
+    if (i != LEAVE && i < (int)folders.n)
+        open_row((unsigned)i);
+    return i == LEAVE ? LEAVE : 0;
+}
+
+static int move_message(uint32_t uid) {
+    static folder_place_t to;
+    unsigned i = box_find(box, uid);
+    if (i == box->n || away(&box->row[i]))
+        return act('s', uid, false), 0;                 // which says why not
+    int k = choose_folder("move it to", target);
+    if (k == LEAVE || k >= (int)folders.n)
+        return k == LEAVE ? LEAVE : 0;
+    const char *why = folders_place(&folders, (unsigned)k, &to);
+    if (!why && !strcmp(to.folder, here.folder))
+        why = "it is in that folder";
+    if (!why) {
+        strcpy(target, to.folder);
+        why = box_move(box, uid, target);
+    }
+    rows_changed(uid);
+    if (why)
+        list_message(&list, why);
+    else
+        list_goto(&list, box_find(box, uid) + 1);
+    return 0;
+}
+
 static void next_unread(void) {
     size_t at = list_cursor(&list);
     for (size_t k = 1; k <= box->n; k++) {
@@ -399,7 +502,7 @@ static int read_messages(void) {
             return act('N', uid, false), 0;             // which says why not
         int key = show_message(i);
         if (key != 'J' && key != 'K')
-            return key && key != LEAVE ? act(key, uid, false), 0 : key;
+            return key == 's' ? move_message(uid) : key && key != LEAVE ? (act(key, uid, false), 0) : key;
         // Below or above, past what can't be read.
         i = box_near(box, uid);
         unsigned k = i;
@@ -427,26 +530,23 @@ static void show_status(void) {
 }
 
 const char *reader_run(const char *mail, const char *name) {
-    static char maildir[STORE_PATH], state[STORE_PATH], requests[STORE_PATH], title[48];
     static const int codes[] = { '\t', KEY_RIGHT, 0 };
     const char *why;
     home = mail;
     account = name;
-    snprintf(maildir, sizeof maildir, "%s/%s", home, account);
-    snprintf(state, sizeof state, "%s/_state/%s/INBOX.state", home, account);
-    snprintf(requests, sizeof requests, "%s/_state/%s/requests", home, account);
-    snprintf(title, sizeof title, "%s INBOX", account);
-    place = (box_place_t){ .folder = "INBOX", .maildir = maildir, .state = state, .requests = requests };
     const char *tz = getenv("TZ");
     if (!tz || !tzrule_parse(tz, &zone, &why))
         tzrule_parse("UTC0", &zone, &why);
     box = calloc(1, sizeof *box);
     if (!box)
         return "not enough memory";
-    list_init(&list, title, (list_source_t){ .count = row_count, .row = row_text, .attr = row_attr }, "duNFh?$");
+    list_init(&list, "", (list_source_t){ .count = row_count, .row = row_text, .attr = row_attr }, "dusNFch?$");
     list_bind(&list, codes);
-    read_box();
-    rows_changed(0);
+    folders_none(&folders, home, account);
+    why = folders_place(&folders, 0, &here);
+    if (why)
+        return free(box), why;
+    open_row(0);
     if (view_open() < 0)
         return errno == ENOTTY ? "it needs a terminal" : strerror(errno);
     for (int go_on = 0; go_on != LEAVE;) {
@@ -480,6 +580,10 @@ const char *reader_run(const char *mail, const char *name) {
             next_unread();
         } else if (key == KEY_RIGHT) {
             go_on = read_messages();
+        } else if (key == 'c') {
+            go_on = open_folder();
+        } else if (key == 's' && uid_here()) {
+            go_on = move_message(uid_here());
         } else if (key && uid_here()) {
             act(key, uid_here(), false);
         }
