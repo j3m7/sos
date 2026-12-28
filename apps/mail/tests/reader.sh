@@ -122,8 +122,10 @@ for level in -O0 -O2; do
     has "This is message 21."
     has "           1  Work"
     grep -q 'MOVE 21 "*Work' "$at/log2" || { echo "$level: not moved"; grep MOVE "$at/log2"; exit 1; }
-    online '80x9 s / W o r k enter ?3/5 enter up show u show s enter show q' s3cret
+    online '80x9 s / W o r k enter ?3/5 enter up show u show s enter up u s home enter show q' s3cret
     has "moved: u takes it back"
+    has "it is in that folder"
+    [ -z "$(ls "$mail/_state/work/requests")" ] || { echo "$level: a request is left"; exit 1; }
     online '80x8 $ ?refused show N q' wrong
     has "login refused"
     file 22.77.sos:2,S
