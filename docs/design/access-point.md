@@ -1,7 +1,8 @@
 # A Wi-Fi network of the board's own: design note
 
 Status (2026-12-27): issues 1 to 4 of §12 are built (`SOS_FEATURE_AP`, off by default): the network
-runs, gives out addresses and answers for names. 2026-12-27, earlier: the user chose plain forwarding over source NAT for stage 3
+runs, gives out addresses and answers for names. WPA3 and transition mode (#1809) were tried and are in
+`wifi ap set security` (§3.3); WPA2 stays the default. 2026-12-27, earlier: the user chose plain forwarding over source NAT for stage 3
 (§13). The same day the access point was tried on a board (§3.1), and five points that didn't fit
 `main` or the driver were corrected. The defaults in §11 were put to the user with the plan and stand until the review of
 this note changes them. Milestone 1 (§2) is the work of the four issues in §12 (#1805-#1808); the later stages in
@@ -23,7 +24,7 @@ nothing about who answers it (§8).
 ## 2. Milestone 1 in short
 
 - **The board runs only its network.** While it does, the station neither joins nor scans (§6).
-- **WPA2 with AES**, and a random passphrase the board makes. WPA3 waits for a test (§3).
+- **WPA2 with AES**, and a random passphrase the board makes. WPA3 came after it (§3.3).
 - **A DHCP server** hands out addresses, and gives the board's own as the DNS server.
 - **A DNS server** answers for the names the clients sent with DHCP, and for the board's own.
   Nothing else: there is nothing upstream to ask.
@@ -44,13 +45,14 @@ is `cyw43_ll_wifi_ap_init()` in `lib/cyw43-driver/src/cyw43_ll.c`.
 | WPA with TKIP | WPA PSK | never |
 | WPA2 (`CYW43_AUTH_WPA2_AES_PSK`) | AES, WPA and WPA2 PSK key management, no protected management frames | milestone 1 |
 | WPA2/WPA mixed | AES and TKIP (`wsec` is the auth value, 0x00400006); the header calls it the same as WPA2 | never: it brings TKIP back |
-| WPA3 (`CYW43_AUTH_WPA3_SAE_AES_PSK`) | SAE, protected management frames required | after a test (§13, stage 1) |
-| WPA3/WPA2 transition | SAE and PSK, protected management frames offered | after the same test |
+| WPA3 (`CYW43_AUTH_WPA3_SAE_AES_PSK`) | SAE, protected management frames required | `wpa3` (§3.3) |
+| WPA3/WPA2 transition | SAE and PSK, protected management frames offered | `wpa3-wpa2` (§3.3) |
 
 - **WPA3 is in the driver's code but not in its documentation** for the access point
-  (`cyw43.h`, `cyw43_wifi_ap_set_auth()`), which lists the first four. Nothing found shows that the
-  firmware SOS loads (`w43439A0_7_95_49_00`, the one without Bluetooth: see `sos.elf.map`) does SAE
-  as an access point. Infineon says the chip does with its Linux driver and newer firmware.
+  (`cyw43.h`, `cyw43_wifi_ap_set_auth()`), which lists the first four. The firmware SOS loads
+  (`w43439A0_7_95_49_00`, the one without Bluetooth: see `sos.elf.map`) names `idauth`, `sae` and `mfp`
+  among its features, and does it (§3.3). Reported upstream (cyw43-driver #178): from 7.95.75 on the
+  firmware no longer has `idauth`, so a newer one may need the host to do the key exchange.
 - **The 802.11 side runs in the chip's closed firmware:** the four-way handshake, the keys, the
   ciphers. A fault there is fixed only by a newer firmware from Infineon.
 - **How many clients** is the firmware's `maxassoc`, read with `cyw43_wifi_ap_get_max_stas()`: 10
@@ -79,12 +81,11 @@ addresses.
 - **So for WPA2 SOS works out the key itself** and gives the driver the 64 digits, not the passphrase:
   `src/net/wifi_psk.h` does it for the station's networks, in slices. Why the chip fails with the
   passphrase isn't known; `cyw43_ll_wifi_ap_init()` ignores what most of its requests to the chip return.
-  WPA3 can't have it that way: SAE needs the passphrase, and the driver takes one key for both, so
-  transition mode needs a change to the driver or another answer (§13, stage 1).
+  WPA3 can't have it that way: SAE needs the passphrase (§3.3).
 - **With an address set by `wifi mac`** the network uses that one on the air, and clients join and come back.
 - **Clients that join at the same moment** are what a power cut gives. With SOS as the access point both
   were in after 5 s, 4 of 4, and after a restart too (§3.2).
-- Not tried: clients other than SOS boards, WPA3, the Pico 2 W as the access point.
+- Not tried: clients other than SOS boards, the Pico 2 W as the access point.
 
 What WPA2 leaves open, and why it is acceptable here:
 
@@ -128,6 +129,60 @@ saying so until it is told to connect, or the network returns.
 
 Not tried: phones and laptops. One that answers reason 2 by associating again as before would go round
 in circles; the log then says once a minute that a client has to start over.
+
+### 3.3 WPA3 and transition mode
+
+Tried 2026-12-27 with a small program with the SDK's driver on both ends, dev-3 the access point, dev-2 the
+client. Both ends have the same chip; no other device was tried with WPA3.
+
+| | |
+|---|---|
+| WPA3 only | in with SAE, keys after 1.8 s; a wrong passphrase is refused |
+| **a second WPA3 password without a reset of the chip** | **not taken: the client with the first one gets in, the one with the new one doesn't, 2 of 2** |
+| tried to clear it: the chip down and up, an empty password, `wpa_auth` 0, a WPA2 network in between | the first one still, each time |
+| the chip reset | the new one, and the first is refused |
+| a second WPA2 key | taken |
+| transition mode, the driver given the key for WPA2, the passphrase set after it | the chip wants the 64 digits as the WPA3 password: WPA3 clients are refused, 2 of 2 |
+| transition mode, the driver given the passphrase, the key for WPA2 set after it | WPA2 clients get in; wrong keys and the 64 digits as a WPA3 password are refused |
+| the network restarted under a joined client; the access point sends it away (§3.2), and it joins anew when its link is lost | data back after 7.3 to 8.3 s, 6 of 6 |
+| a client that was on the network is back, the access point not restarted; it is sent away too, and tries again | after 10.5 to 11.6 s, 6 of 6 (transition mode) |
+
+With SOS as the access point (dev-3), started in transition mode right after a restart:
+
+| | |
+|---|---|
+| dev-2 with WPA3, then with WPA2, then with WPA3 | in after 1.8, 0.9 and 11.8 s, pings both ways |
+| the 64 digits as a WPA3 password | refused |
+| dev-1 (SOS, WPA2, its address from the board) and dev-2 (WPA3) joining a network just started | both in, 4 of 4 |
+| `wifi ap key new` with WPA3, off and on | doesn't start, and says why; with `wpa2` it does |
+| after the restart | the new passphrase gets in, the old one is refused |
+
+- **The chip keeps its first WPA3 password until it is reset.** So the order in transition mode is the
+  driver with the passphrase, then SOS with the key for WPA2 (`__wrap_cyw43_ll_wifi_ap_init()` in
+  `wifi_ap.c`, before the network is on the air). A test that doesn't reset the chip first shows nothing.
+- **A new passphrase needs a restart of the board** once the chip has had a WPA3 password. Until then the
+  old one would go on letting its holders in, so the network doesn't start with it: `wifi ap` says to
+  reboot. SOS doesn't reset the chip by itself: the station, its settings and the chip's firmware would all
+  have to be set up again for something that is done once in a while.
+- **If the chip doesn't answer** when the key for WPA2 is set, the network doesn't start. A refusal isn't
+  seen, as the driver ignores the status in the chip's answers: WPA2 clients would then be turned away.
+- **`bsscfg:wsec` must not be written after `mfp`:** that sets the protection of management frames back
+  to 0, and a WPA3 client is refused (reason 31).
+- **After a restart** a WPA3 client comes with the key it kept, is refused (reason 53) and associates
+  again. It is let in without a key exchange, as in §3.2, and sending it away with reason 2 works here
+  too, protected management frames or not. The client's own rule from §3.2 wasn't enough for WPA3 in this
+  program: no data after 24 s, 2 of 2.
+- **A client that comes back** finds the access point holding its old, protected association, and is told
+  to try later (status 30). Some 6 s later its chip associates again and gets no keys, as after a restart,
+  and is sent away. Doing that at once would be quicker, but
+  then anyone could end another's association with a forged request, which the protection is there for.
+- **The driver's `sae_max_pwe_loop` never gets to the chip:** its value and its interface are swapped in
+  `cyw43_ll_wifi_ap_init()`. It made no difference seen here, with the chip's own 20 or with 5.
+- **What WPA3 gives:** a passphrase learned later doesn't open what was recorded before, a client can't
+  read another's traffic with it, and nobody outside can disconnect clients. In transition mode only
+  the clients that use WPA3 have that; SOS's station joins with WPA2 so far, and can't join `wpa3` at all.
+- **WPA2 stays the default** (user, 2026-12-27) until a device that isn't an SOS board has joined. All
+  three stay, so that such a test can go through them in one session.
 
 ## 4. Bringing the interface up and down
 
@@ -341,7 +396,7 @@ Wi-Fi starts. Its longest is 664 bytes of 4,036 (`NETWORK_LONGEST`, `src/net/net
 | on | off by default |
 | network name | up to 32 bytes; default `sos-` and the board's hostname, cut to 32 |
 | passphrase | 20 random characters, made at the first `wifi ap on`; **secret**, sealed with the record |
-| security | `wpa2`, the default; `wpa3` and `wpa3-wpa2` once tested. One that was chosen is told from the default, which may change then |
+| security | `wpa2`, the default; `wpa3`; `wpa3-wpa2` (§3.3). One that was chosen is told from the default, which may change then |
 | channel | 1 to 13, as the country allows; default 6 |
 | address and length | the board's address in a private subnet, `/24` to `/28`; default `192.168.4.1/24`, on every board: it must be changed before a board forwards (§13, stage 3) |
 
@@ -366,9 +421,9 @@ Wi-Fi starts. Its longest is 664 bytes of 4,036 (`NETWORK_LONGEST`, `src/net/net
 |---|---|
 | `wifi ap` | on or off, name, channel, security, address, clients with address and name |
 | `wifi ap on` / `off` | start or stop, and save; **console only** (§6) |
-| `wifi ap set name NAME`, `channel N`, `address A/LEN`, `security S` | saved; applied at the next start |
+| `wifi ap set name NAME`, `channel N`, `address A/LEN`, `security wpa2`, `wpa3`, `wpa3-wpa2` | saved; applied at the next start |
 | `wifi ap key` | show the passphrase; console only |
-| `wifi ap key new` | a new passphrase: every client must be told it |
+| `wifi ap key new` | a new passphrase: every client must be told it; with WPA3 after a restart of the board (§3.3) |
 
 ## 10. Build option
 
@@ -390,7 +445,7 @@ and one answer's pbuf at a time from lwIP's heap. Measured once built, on the Pi
 The user, 2026-12-27, before this note: the plan above, to be changed in review if need be.
 
 1. Milestone 1 runs the access point alone; the station and forwarding come later.
-2. WPA2 with a random passphrase; WPA3 only after a test.
+2. WPA2 with a random passphrase; WPA3 only after a test (done, §3.3).
 3. Names from the DHCP hostname; bare names and `home.arpa`; first claim wins; REFUSED for the rest.
 4. The interface is closed but for SSH, DNS and DHCP, opened by rules that `fw` shows.
 5. Leases in RAM.
@@ -416,10 +471,8 @@ Whether two clients reach each other, which issues 3 and 4 waited for, is answer
 
 Each gets its own design pass and issues when it comes; these are the questions known now.
 
-1. **WPA3 and transition mode** (#1809): the driver takes one key for SAE, which needs the passphrase,
-   and for WPA2, which works only with the derived key (§3.1); that is settled first. Then a board test with Linux and a phone. If it works, offered in
-   `security`, with transition mode as the default. SOS's station joins with WPA2 only
-   (`src/net/wifi.c`), so WPA3 alone would shut SOS boards out until that changes.
+1. **WPA3 and transition mode** (#1809): built (§3.3). Left: SOS's station joining with WPA3, an issue of
+   its own; laptops and phones; then whether transition mode becomes the default.
 2. **The access point and the station at once** (#1810): one radio, so the access point follows the joined
    network's channel and its clients drop when it moves; one fewer client fits; the subnet check
    covers the station's network; the DNS hook's names must not answer the board's lookups meant for

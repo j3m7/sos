@@ -102,7 +102,10 @@ the LED and `ping` go by it.
 
 `wifi_ap.c`, in builds with `SOS_FEATURE_AP` (`docs/design/access-point.md`): `wifi_ap_poll()` starts it
 when `wifi ap on` was saved, and stops it when it wasn't. It works the key out first, in slices, since
-the chip lets nobody in when it is given the passphrase. The driver's interface gets its address, and no
+the chip lets nobody in when it is given the passphrase. WPA3 has no such key and takes the passphrase;
+with both on offer the driver has one field for the two, so it gets the passphrase and
+`__wrap_cyw43_ll_wifi_ap_init()` sets the WPA2 key after it, before the network is on the air. The chip
+keeps its first WPA3 password until it is reset, so a new passphrase then waits for a restart. The driver's interface gets its address, and no
 gateway, in the driver's own hook (`config/cyw43_sos.h`), before anything is on the air. Meanwhile the
 station stays enabled with nothing to do (`be_quiet()` in `wifi.c`): no address, no join, no scan, as
 each would take the radio off the channel. lwIP then has no DNS servers (`dns_servers_off()`).

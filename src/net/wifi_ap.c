@@ -31,7 +31,7 @@
 #define LIST_MS         30000u              // between two looks at who is there
 #define LIST_SOON_MS    1000u               // when a message waits for it
 #define LOOK_US         1000000u            // while up: is it still?
-#define SECURITY        CYW43_AUTH_WPA2_AES_PSK
+#define SET_KEY         (268u << 1 | 1u)    // WLC_SET_WSEC_PMK
 // WLC_SCB_DEAUTHENTICATE_FOR_REASON (201), as cyw43_ioctl() takes a number to set. The reasons are the
 // standard's (IEEE 802.11, table 9-49).
 #define SEND_AWAY       (201u << 1 | 1u)
@@ -47,7 +47,11 @@ static const char *why = "off", *logged;     // logged: the reason last said why
 static wifi_psk_job_t *job;                 // A_KEY: heap, it holds secrets
 static char name[AP_NAME_MAX + 1];          // of the network that is starting or up
 static int max_clients;
-static unsigned on_channel;
+static unsigned on_channel, security;
+static char passphrase[sizeof(((settings_network_t *)0)->ap_password)];    // A_KEY only: for WPA3
+static char wpa2_key[WIFI_PSK_HEX_LEN + 1];    // start() only
+static bool key_failed;
+static char chip_has[sizeof(passphrase)];   // the WPA3 password the chip was given since it started
 static uint8_t on_prefix;
 static bool serving, naming;                // the DHCP and the DNS server have their sockets
 static absolute_time_t list_at, list_soon;
@@ -84,7 +88,13 @@ void sos_cyw43_ap_removed(void) {
     ap_dhcp_close();
 }
 
+bool wifi_ap_needs_restart(void) {
+    const settings_network_t *net = settings_network();
+    return ap_conf_security(net) != AP_WPA2 && chip_has[0] && strcmp(chip_has, net->ap_password);
+}
+
 static void drop_job(void) {
+    wifi_psk_wipe(passphrase, sizeof(passphrase));
     if (job) {
         wifi_psk_abort(job);
         heap_release(HEAP_WIFI, job);
@@ -99,6 +109,29 @@ static void later(const char *reason) {
     drop_job();
     state = A_WAIT;
     next = make_timeout_time_ms(RETRY_MS);
+}
+
+// WPA3 takes the passphrase, WPA2 the key worked out from it (begin()), and the driver has one field for
+// both. The chip keeps the first WPA3 password it is given until it is reset, but takes a new WPA2 key each
+// time (docs/design/access-point.md §3.3). So with both on offer the driver is given the passphrase, and
+// the WPA2 key is put right here: the driver has set the network up, and it isn't on the air yet. Only a
+// request without an answer is noticed, as the driver doesn't pass on a chip's no: then WPA2 clients
+// would be refused.
+int __real_cyw43_ll_wifi_ap_init(cyw43_ll_t *ll, size_t ssid_len, const uint8_t *ssid, uint32_t auth,
+                                 size_t key_len, const uint8_t *key, uint32_t channel);
+int __wrap_cyw43_ll_wifi_ap_init(cyw43_ll_t *ll, size_t ssid_len, const uint8_t *ssid, uint32_t auth,
+                                 size_t key_len, const uint8_t *key, uint32_t channel);
+int __wrap_cyw43_ll_wifi_ap_init(cyw43_ll_t *ll, size_t ssid_len, const uint8_t *ssid, uint32_t auth,
+                                 size_t key_len, const uint8_t *key, uint32_t channel) {
+    int err = __real_cyw43_ll_wifi_ap_init(ll, ssid_len, ssid, auth, key_len, key, channel);
+    if (err || auth != CYW43_AUTH_WPA3_WPA2_AES_PSK)
+        return err;
+    uint8_t buf[4 + WIFI_PSK_HEX_LEN] = {WIFI_PSK_HEX_LEN, 0, 1};      // wsec_pmk_t, as the driver fills it
+    memcpy(buf + 4, wpa2_key, WIFI_PSK_HEX_LEN);
+    cyw43_delay_ms(2);                      // as the driver does before it sets a key
+    key_failed = cyw43_ll_ioctl(ll, SET_KEY, sizeof(buf), buf, CYW43_ITF_AP) != 0;
+    wifi_psk_wipe(buf, sizeof(buf));
+    return 0;
 }
 
 static void send_away(const uint8_t mac[6], uint32_t reason) {
@@ -244,7 +277,8 @@ static void begin(void) {
             return;
         }
     }
-    if (ap_conf_security(net) != AP_WPA2) {
+    security = ap_conf_security(net);
+    if (!ap_conf_security_name(security)) {
         later("its security isn't known to this firmware: 'wifi ap set security'");
         return;
     }
@@ -252,6 +286,11 @@ static void begin(void) {
     mask.addr = lwip_htonl(prefix_mask(prefix));
     snprintf(hostname, sizeof(hostname), "%s", settings()->hostname);
     ap_conf_name(net, hostname, name);
+    if (wifi_ap_needs_restart()) {          // it would let in who has the old one, nobody with the new
+        later("the Wi-Fi chip takes a new passphrase for WPA3 only after a restart: 'reboot'");
+        return;
+    }
+    snprintf(passphrase, sizeof(passphrase), "%s", net->ap_password);
     job = heap_alloc_in(HEAP_WIFI, HEAP_INTERNAL, sizeof(*job));
     if (!job) {
         later("no memory for its key");
@@ -282,7 +321,6 @@ static void start(void) {
     uint8_t key[WIFI_PSK_LEN];
     char hex[WIFI_PSK_HEX_LEN + 1];
     bool ok = wifi_psk_finish(job, key);
-    drop_job();
     if (!ok) {
         later("working out its key failed");
         return;
@@ -294,13 +332,29 @@ static void start(void) {
         log_msg(SOS_LOG_DAEMON | SOS_LOG_WARNING, "wifi ap: channel %u isn't for this country ('wifi "
                 "country'): %u in its place", settings_network()->ap_channel, channel);
     cyw43_wifi_ap_set_ssid(&cyw43_state, strlen(name), (const uint8_t *)name);
-    cyw43_wifi_ap_set_password(&cyw43_state, WIFI_PSK_HEX_LEN, (const uint8_t *)hex);
-    cyw43_wifi_ap_set_auth(&cyw43_state, SECURITY);
+    if (security != AP_WPA2) {
+        memcpy(chip_has, passphrase, sizeof(chip_has));
+        memcpy(wpa2_key, hex, sizeof(wpa2_key));
+        cyw43_wifi_ap_set_password(&cyw43_state, strlen(passphrase), (const uint8_t *)passphrase);
+    } else {
+        cyw43_wifi_ap_set_password(&cyw43_state, WIFI_PSK_HEX_LEN, (const uint8_t *)hex);
+    }
+    cyw43_wifi_ap_set_auth(&cyw43_state, security == AP_WPA3 ? CYW43_AUTH_WPA3_SAE_AES_PSK
+                           : security == AP_WPA3_WPA2 ? CYW43_AUTH_WPA3_WPA2_AES_PSK
+                           : CYW43_AUTH_WPA2_AES_PSK);
+    key_failed = false;
     cyw43_wifi_ap_set_channel(&cyw43_state, channel);
     cyw43_wifi_set_up(&cyw43_state, CYW43_ITF_AP, true, cyw43_arch_get_country_code());
     memset(hex, '0', WIFI_PSK_HEX_LEN);     // the driver's copy: the chip has it now
     cyw43_wifi_ap_set_password(&cyw43_state, WIFI_PSK_HEX_LEN, (const uint8_t *)hex);
     wifi_psk_wipe(hex, sizeof(hex));
+    wifi_psk_wipe(wpa2_key, sizeof(wpa2_key));
+    drop_job();
+    if (key_failed) {
+        take_down();
+        later("the Wi-Fi chip didn't answer when its WPA2 key was set");
+        return;
+    }
     if (!on_air()) {
         take_down();
         later("the Wi-Fi chip didn't start it (see dmesg)");
@@ -320,8 +374,8 @@ static void start(void) {
                 (unsigned)ch[0], channel);
     char ip[PREFIX_TEXT];
     prefix_text(lwip_ntohl(address.addr), 32, ip);
-    log_msg(SOS_LOG_DAEMON | SOS_LOG_NOTICE, "wifi ap: '%s' is up on channel %u, address %s, at most "
-            "%d clients", name, channel, ip, max_clients);
+    log_msg(SOS_LOG_DAEMON | SOS_LOG_NOTICE, "wifi ap: '%s' is up with %s on channel %u, address "
+            "%s, at most %d clients", name, ap_conf_security_name(security), channel, ip, max_clients);
     if (!serving)
         log_msg(SOS_LOG_DAEMON | SOS_LOG_ERR, "wifi ap: no DHCP server: no socket or memory for it");
     if (!naming)
@@ -371,7 +425,7 @@ void wifi_ap_poll(void) {
 void wifi_ap_status(wifi_ap_status_t *out) {
     *out = (wifi_ap_status_t){.up = state == A_UP, .state = why,
                               .max_clients = max_clients > 0 ? (unsigned)max_clients : 0,
-                              .name = name, .channel = on_channel,
+                              .name = name, .channel = on_channel, .security = security,
                               .address = lwip_ntohl(address.addr), .prefix = on_prefix,
                               .old_key = old_key};
 }

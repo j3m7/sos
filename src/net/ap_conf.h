@@ -23,7 +23,7 @@
 #define AP_PREFIX_MAX       28u
 
 // settings_network_t.ap_security. 0: not set, which stands for the default of the day, so that one
-// that was chosen stays when the default changes. Only WPA2 can be had so far.
+// that was chosen stays when the default changes. WPA3_WPA2: each client takes the one it knows.
 enum { AP_WPA2 = 1, AP_WPA3 = 2, AP_WPA3_WPA2 = 3 };
 
 // The network's name: the one set, or "sos-" and the hostname, cut to fit.
@@ -31,6 +31,8 @@ void ap_conf_name(const settings_network_t *net, const char *hostname, char out[
 // The default too when the country (two letters, or "" for none) doesn't have the one set.
 unsigned ap_conf_channel(const settings_network_t *net, const char *country);
 unsigned ap_conf_security(const settings_network_t *net);
+// "WPA2", "WPA3", "WPA3 and WPA2"; NULL: not one of this firmware's.
+const char *ap_conf_security_name(unsigned security);
 // The board's address there; the default if none is set, or one that can't be used.
 void ap_conf_address(const settings_network_t *net, uint32_t *address, uint8_t *prefix);
 
@@ -38,6 +40,7 @@ void ap_conf_address(const settings_network_t *net, uint32_t *address, uint8_t *
 const char *ap_conf_set_name(settings_network_t *net, const char *text);
 const char *ap_conf_set_channel(settings_network_t *net, const char *text, const char *country);
 const char *ap_conf_set_address(settings_network_t *net, const char *text);
+const char *ap_conf_set_security(settings_network_t *net, const char *text);
 
 // A passphrase from this many random bytes: letters and digits that aren't mistaken for others.
 void ap_conf_password(const uint8_t random[AP_PASSWORD_LEN], char out[AP_PASSWORD_LEN + 1]);

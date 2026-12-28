@@ -58,8 +58,14 @@ static void show(shell_t *sh) {
     shell_printf(sh, "name:      %s\n", s.up ? s.name : name);
     if (new_name)
         shell_printf(sh, "           %s from the next start on\n", name);
-    shell_printf(sh, "security:  WPA2, %s\n", settings_network()->ap_password[0]
-                     ? s.up && s.old_key ? "a new passphrase from the next start on" : "passphrase set" : "a passphrase is made by 'wifi ap on'");
+    unsigned security = ap_conf_security(settings_network());
+    const char *kind = ap_conf_security_name(s.up ? s.security : security);
+    shell_printf(sh, "security:  %s, %s\n", kind ? kind : "not known to this firmware", settings_network()->ap_password[0]
+                     ? s.up && s.old_key ? wifi_ap_needs_restart() ? "a new passphrase after 'reboot'"
+                                                    : "a new passphrase from the next start on" : "passphrase set" : "a passphrase is made by 'wifi ap on'");
+    if (s.up && s.security != security && ap_conf_security_name(security))
+        shell_printf(sh, wifi_ap_needs_restart() ? "           %s after 'reboot'\n"
+                         : "           %s from the next start on\n", ap_conf_security_name(security));
     shell_printf(sh, "channel:   %u\n", s.up ? s.channel : channel);
     if (new_channel)
         shell_printf(sh, "           %u from the next start on\n", channel);
@@ -160,7 +166,9 @@ static void turn_on(shell_t *sh) {
         fw_rule_text(&s.rule[i], text);
         shell_eprintf(sh, "note: rule %u is for this network too: %s\n", i + 1, text);
     }
-    shell_eprintf(sh, "The board leaves the network it has joined, and starts its own now and at every boot.\n");
+    shell_eprintf(sh, wifi_ap_needs_restart()
+        ? "The board leaves the network it has joined. Its own starts after 'reboot', for the new passphrase.\n"
+        : "The board leaves the network it has joined, and starts its own now and at every boot.\n");
     wifi_reconnect();                       // the station lets go; wifi_ap_poll() starts it
 }
 
@@ -192,18 +200,16 @@ static const char *set_one(settings_network_t *net, void *arg) {
         return ap_conf_set_channel(net, s->value, settings()->wifi_country);
     if (!strcmp(s->what, "address"))
         return ap_conf_set_address(net, s->value);
-    if (!strcmp(s->value, "default")) {
-        net->ap_security = 0;
-        return NULL;
-    }
-    if (strcmp(s->value, "wpa2"))
-        return "'wpa2' is the only one so far";
-    net->ap_security = AP_WPA2;
-    return NULL;
+    return ap_conf_set_security(net, s->value);
 }
 
 static void next_start(shell_t *sh) {
-    if (wifi_ap_on())
+    if (!wifi_ap_on())
+        return;
+    if (wifi_ap_needs_restart())            // the chip keeps a WPA3 password until it is reset
+        shell_eprintf(sh, "takes effect after 'reboot', for the new passphrase: once stopped, the network "
+                      "doesn't start before\n");
+    else
         shell_eprintf(sh, "takes effect at the next start ('wifi ap off' and 'on', or 'reboot')\n");
 }
 
@@ -214,7 +220,7 @@ static void set(shell_t *sh, char *args) {
     if (!value || !*value || (strcmp(args, "name") && strcmp(args, "channel") &&
                               strcmp(args, "address") && strcmp(args, "security"))) {
         failed(sh, "usage: wifi ap set name <name> | channel <n> | address <address>/<length> | "
-                   "security wpa2");
+                   "security wpa2 | wpa3 | wpa3-wpa2");
         return;
     }
     set_t s = {args, value};
@@ -274,7 +280,8 @@ void wifi_ap_command(shell_t *sh, char *args) {
     }
 }
 
-static const shell_word_t security[] = {{"wpa2", NULL, 0}, {"default", NULL, 0}, {NULL, NULL, 0}};
+static const shell_word_t security[] = {{"wpa2", NULL, 0}, {"wpa3", NULL, 0}, {"wpa3-wpa2", NULL, 0},
+                                        {"default", NULL, 0}, {NULL, NULL, 0}};
 static const shell_word_t or_default[] = {{"default", NULL, 0}, {NULL, NULL, 0}};
 static const shell_word_t settable[] = {
     {"name", or_default, 0}, {"channel", or_default, 0}, {"address", or_default, 0},
