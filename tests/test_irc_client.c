@@ -92,7 +92,7 @@ static const char *type(const char *text) {
 }
 
 static void begin(void) {
-    static const irc_io_t io = {rd, wr, NULL};
+    static const irc_io_t io = {rd, wr, NULL, NULL};
     in_len = in_pos = 0;
     irc_client_init(&c, logbuf, sizeof(logbuf));
     strcpy(c.stamp, "12:34");

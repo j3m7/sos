@@ -437,15 +437,16 @@ static bool serve_conns(void) {
     }
     if (!progconn_takes(&req))
         return false;
-    if (!conns && req.number == SOS_CALL_CONNECT) {
+    if (!conns && (req.number == SOS_CALL_CONNECT || req.number == SOS_CALL_POLL)) {     // a wait for keys alone too
         conns = heap_zalloc_in(HEAP_NATIVE, HEAP_BULK, sizeof *conns);
         if (conns)
             conns->secret = open_secret;
     }
     if (!conns) {
-        answered(req.number == SOS_CALL_CONNECT ? -SOS_ENOMEM : -SOS_EBADF, 0);
+        answered(req.number == SOS_CALL_CONNECT || req.number == SOS_CALL_POLL ? -SOS_ENOMEM : -SOS_EBADF, 0);
         return true;
     }
+    conns->keys = !taskscreen_is_open() ? PROGCONN_NO_SCREEN : taskscreen_has_keys() ? PROGCONN_KEYS : PROGCONN_NO_KEYS;
     openfiles_ans_t ans;
     uint64_t due;
     if (progconn_serve(conns, &req, task->data, time_us_64(), &ans, &due))
@@ -775,6 +776,15 @@ static bool screen_then(shell_t *sh, void *arg, bool cancel) {
     return true;
 }
 
+// A wait on connections and keys: poll_task() serves it in every pass, and a key's step here.
+static bool screen_waits(void) {
+#ifdef SOS_TEST_COMMANDS
+    return serving && req.number == SOS_CALL_POLL;
+#else
+    return false;
+#endif
+}
+
 static const taskscreen_ops_t screen_ops = {
     .there = screen_there,
     .serve = serve_if_asked,
@@ -783,6 +793,7 @@ static const taskscreen_ops_t screen_ops = {
     .request = screen_request,
     .answer = answered,
     .shows_dropped = screen_failed,
+    .waits = screen_waits,
     .then = screen_then,
 };
 

@@ -1,7 +1,8 @@
 # Connections and secrets for programs: design note
 
 Status (2026-12-27): **steps 1 to 3 of §10 are done, in test images only** (`net/progconn.c`, `core/secrets.c`; the
-structures are in `net/progconn_abi.h`); the third hasn't run on a board. It gives native programs
+structures are in `net/progconn_abi.h`); the third hasn't run on a board. **Step 4 is written** (`apps/irc/irc.c`) and works in the emulator, not yet
+tried on a board. It gives native programs
 ([native.md](native.md)) what a network client needs, with no call that knows a protocol. The first
 users are a small IRC client and the mail program ([mail-program.md](mail-program.md)). §11 has the
 user's answers, §12 what is not verified.
@@ -87,9 +88,9 @@ typedef struct { int32_t handle; uint16_t want, got; } sos_poll_t;   // 8 at mos
 ```
 
 `want` is readable, writable or both; `got` adds failed. To know that something is readable, core 0 reads up to 512 bytes
-ahead: TLS can't say it otherwise. Two handles are not connections: file 0 and
-`SOS_POLL_KEYS`, the open screen's keys (not built yet: they are refused, until step 4 needs them). So a full-screen client waits for a key, the server and a time
-in one call. A stop (Ctrl-C, `core1 stop`) ends the wait as it does every other.
+ahead: TLS can't say it otherwise. `SOS_POLL_KEYS` stands
+for the open screen's keys, which `SCREEN_KEY` then gives: so a full-screen client waits for a key, the server and a time
+in one call. File 0 isn't taken: no program needs it yet. A stop (Ctrl-C, `core1 stop`) ends the wait as it does every other.
 
 Core 0 sleeps meanwhile: the wait takes the wake events that jobs have now
 ([wake-on-event.md](wake-on-event.md)).
@@ -238,6 +239,16 @@ takes care not to stand in its way:
 
 Every board run is asked for before, as [testing.md](../testing.md) has it.
 
+**Step 4, as written:** the firmware's own session and conversations (`src/irc/`) with a loop and a screen of 450 lines; 69 KB, and
+122 KB of memory while it runs. What it asked of the interface:
+
+- `SOS_POLL_KEYS`, as planned: a question to `taskscreen.c`, and a full-screen host whose view can wait for core 1's next call
+  (`fshost_wake_on()`), so that core 0 sleeps while the program waits.
+- The session got a hook for a login that somebody else sends (`irc_io_t.login`). The mail program's needs the same.
+- While a connection opens, `POLL` for writing says when it is open or has failed. That is enough.
+- **Missing:** the board's time zone (the program shows UTC), and, for a certificate without a trusted root, whose it is:
+  the built-in `irc` names it and says how to trust it, while `CONN_INFO` has only the error's words.
+
 **Step 2, as measured** (Pico Plus 2 W, 2026-12-27, Release with the test commands, commit 9cd11388c341; KB of 1,000 bytes): a file of 2,214,421 bytes
 from ftp.gnu.org over TLS, by `sdk/tests/net/get.c`, which drops it, and by `fetch <url> - | wc`, in turn, three times each.
 
@@ -272,7 +283,5 @@ from ftp.gnu.org over TLS, by `sdk/tests/net/get.c`, which drops it, and by `fet
 - How much core 0 gains with a real client, whose work on the bytes moves to core 1 (steps 4 and 6).
 - That 4 KB a call is enough for a fast download. Mail doesn't need it: Gmail sent about 100 KB/s
   (email-sync.md §5).
-- That one `POLL` for keys and network can share the screen's wait without a change to
-  `taskscreen.c`.
 - How long `secret list` holds core 0 with 32 of them: a file read and a key derived for each, in one go.
 - The structures' sizes, and that 512 bytes of text around a secret are enough.

@@ -48,6 +48,11 @@ void shell_job_wait_until(shell_t *sh, uint64_t at_us) {
     (void)sh;
     wait_at = at_us;
 }
+static uint32_t wait_on;
+void shell_job_wait_event(shell_t *sh, uint32_t on, uint64_t at_us) {
+    wait_on = on;
+    shell_job_wait_until(sh, at_us);
+}
 static char err[512];                       // the shell's error output
 static bool failed;
 void shell_eprintf(shell_t *sh, const char *fmt, ...) {
@@ -182,6 +187,7 @@ typedef struct {
     int log_waiting;
     uint64_t due;                       // what its step returns
     int steps;
+    uint32_t wakes;
     int frames;                         // frames started
     bool close_in_step, open_in_step;   // its next step closes it, or opens another
     int stops, cancelled;
@@ -239,6 +245,8 @@ static void fake_key(fshost_t *h, void *self, int key) {
 static uint64_t fake_step(fshost_t *h, void *self) {
     fake_t *f = self;
     f->steps++;
+    if (f->wakes)
+        fshost_wake_on(h, f->wakes);
     if (f->close_in_step) {
         f->close_in_step = false;
         fshost_close(h, f->close_result);
@@ -495,8 +503,13 @@ TEST(the_wait_is_the_earliest_due_time) {
     pass();
     CHECK_EQ(wait_at, now + 300 * MS);
     base->due = FSHOST_NONE;
+    base->wakes = 5;
     pass();
     CHECK_EQ(wait_at, now + FSHOST_IDLE_US);
+    CHECK_EQ(wait_on, 5u);
+    base->wakes = 0;                            // for one wait
+    pass();
+    CHECK_EQ(wait_on, 0u);
     base->due = FSHOST_NOW;
     pass();
     CHECK_EQ(wait_at, 0u);

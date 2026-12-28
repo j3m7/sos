@@ -63,6 +63,10 @@ shell_fed_t shell_pipe_feed(shell_t *sh, shell_feed_t how, char **text, size_t *
 }
 uint64_t shell_now_us(void) { return 0; }
 void shell_job_wait_until(shell_t *sh, uint64_t at_us) { (void)sh; (void)at_us; }
+void shell_job_wait_event(shell_t *sh, uint32_t on, uint64_t at_us) {
+    (void)on;
+    shell_job_wait_until(sh, at_us);
+}
 
 // The terminal: every pass sends the top view's frame whole.
 void fsterm_enter(shell_t *sh, fsterm_t *t) { (void)sh; (void)t; }

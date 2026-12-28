@@ -72,6 +72,10 @@ void shell_run_raw(shell_t *sh, shell_job_fn step, shell_key_fn key, void *arg) 
 static uint64_t now_us = 1000000, wait_until;
 uint64_t shell_now_us(void) { return now_us; }
 void shell_job_wait_until(shell_t *sh, uint64_t at) { (void)sh; wait_until = at; }
+void shell_job_wait_event(shell_t *sh, uint32_t on, uint64_t at_us) {
+    (void)on;
+    shell_job_wait_until(sh, at_us);
+}
 
 void fsterm_enter(shell_t *sh, fsterm_t *t) { (void)sh; (void)t; }
 void fsterm_ask_size(fsterm_t *t) { (void)t; }

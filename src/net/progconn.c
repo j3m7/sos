@@ -308,12 +308,20 @@ static bool do_poll(progconn_t *p, uint32_t ms, uint8_t *data, uint32_t len, uin
     sos_poll_t l[SOS_POLL_MAX];
     uint32_t n = len / sizeof *l;
     ans->value = -SOS_EINVAL;
+    bool waited = p->waiting;
+    p->waiting = false;                         // a refusal ends the wait: its screen may have gone meanwhile
     if (!n || n > SOS_POLL_MAX || len % sizeof *l)
         return true;
     memcpy(l, data, len);
     for (uint32_t i = 0; i < n; i++) {          // all of them, before anything is read
         if (l[i].want & ~(SOS_POLL_READ | SOS_POLL_WRITE))
             return true;
+        if (l[i].handle == SOS_POLL_KEYS) {
+            if (l[i].want == SOS_POLL_READ && p->keys != PROGCONN_NO_SCREEN)
+                continue;
+            ans->value = l[i].want == SOS_POLL_READ ? -SOS_EBADF : -SOS_EINVAL;
+            return true;
+        }
         if (!one_of(p, (uint32_t)l[i].handle)) {
             ans->value = -SOS_EBADF;
             return true;
@@ -321,18 +329,19 @@ static bool do_poll(progconn_t *p, uint32_t ms, uint8_t *data, uint32_t len, uin
     }
     int32_t count = 0;
     for (uint32_t i = 0; i < n; i++) {
-        l[i].got = ready(one_of(p, (uint32_t)l[i].handle), l[i].want);
+        if (l[i].handle == SOS_POLL_KEYS)
+            l[i].got = p->keys == PROGCONN_KEYS ? SOS_POLL_READ : 0;
+        else
+            l[i].got = ready(one_of(p, (uint32_t)l[i].handle), l[i].want);
         count += l[i].got != 0;
     }
-    if (!p->waiting) {
-        p->waiting = true;
+    if (!waited)
         p->until = ms == SOS_POLL_FOREVER ? UINT64_MAX : now + (uint64_t)ms * 1000;
-    }
     if (!count && now < p->until) {
         *due = p->until;
+        p->waiting = true;
         return false;
     }
-    p->waiting = false;
     memcpy(data, l, len);
     ans->value = count;
     ans->len = len;

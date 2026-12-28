@@ -31,7 +31,7 @@ static void end(irc_session_t *s, irc_state_t st) {
     wipe(s->wire, sizeof(s->wire));
     wipe(s->queue, sizeof(s->queue));
     s->wire_len = s->wire_at = s->queue_len = 0;
-    s->pong_due = s->ping_due = false;
+    s->pong_due = s->ping_due = s->login_due = false;
 }
 
 // "<what>" or "<what>: <the server's words>".
@@ -133,6 +133,15 @@ static bool next_line(irc_session_t *s) {
 
 static void send_some(irc_session_t *s, uint32_t now_ms) {
     count_credit(s, now_ms);
+    // Its line stands between whole ones of ours.
+    if (s->login_due && s->wire_at == s->wire_len && !s->queue_len) {
+        int r = s->io.login(s->io.ctx);
+        if (r < 0)
+            fail(s, "the login couldn't be sent", NULL);
+        if (r <= 0)
+            return;
+        s->login_due = false;
+    }
     // Two lines a step at most: an answer and one of ours.
     for (int lines = 0; lines < 2; lines++) {
         if (s->wire_at == s->wire_len && !next_line(s))
@@ -154,7 +163,7 @@ static void send_some(irc_session_t *s, uint32_t now_ms) {
 bool irc_session_busy(const irc_session_t *s, uint32_t now_ms) {
     if (s->more || s->st == IRC_S_DONE || s->st == IRC_S_FAILED)
         return true;
-    if (s->wire_len)
+    if (s->wire_len || (s->login_due && !s->queue_len))
         return false;                   // the connection takes no more now: look again later
     if (s->pong_due || s->ping_due)
         return true;
@@ -203,10 +212,16 @@ bool irc_session_start(irc_session_t *s, const irc_io_t *io, irc_message_fn on_m
     strcpy(s->nick, nick);
     if (user) {
         size_t u = strlen(user);
-        if (!u || u > IRC_USER_MAX || !n || n > IRC_PASS_MAX || memchr(pass, '\0', n)) {
+        if (!u || u > IRC_USER_MAX || (pass ? !n || n > IRC_PASS_MAX || memchr(pass, '\0', n) : !io->login)) {
             fail(s, "that login name or password can't be sent", NULL);
             return false;
         }
+        s->auth = true;
+        s->auth_at = AUTH_LS;
+        say(s, "CAP", "LS", "302");
+    }
+    if (user && pass) {
+        size_t u = strlen(user);
         uint8_t plain[IRC_USER_MAX + IRC_PASS_MAX + 2];     // "\0" user "\0" password
         plain[0] = '\0';
         memcpy(plain + 1, user, u);
@@ -214,9 +229,6 @@ bool irc_session_start(irc_session_t *s, const irc_io_t *io, irc_message_fn on_m
         memcpy(plain + 2 + u, pass, n);
         encode(s->sasl, plain, 2 + u + n);
         wipe(plain, sizeof(plain));
-        s->auth = true;
-        s->auth_at = AUTH_LS;
-        say(s, "CAP", "LS", "302");
     }
     say(s, "NICK", s->nick, NULL);
     const char *args[] = {s->wanted, "0", "*", s->wanted};
@@ -279,6 +291,10 @@ static void on_authenticate(irc_session_t *s, const irc_msg_t *m) {
     if (s->auth_at != AUTH_PLAIN || strcmp(m->arg[0], "+") != 0)
         return;
     s->auth_at = AUTH_SENT;
+    if (!s->sasl[0]) {
+        s->login_due = true;
+        return;
+    }
     say(s, "AUTHENTICATE", s->sasl, NULL);
     wipe(s->sasl, sizeof(s->sasl));
 }

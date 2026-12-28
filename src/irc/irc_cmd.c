@@ -128,7 +128,7 @@ static void stamp(run_t *r, uint32_t ms) {
 
 // The connection is open: the login. False if it can't start.
 static bool login(run_t *r, uint32_t ms) {
-    irc_io_t io = {io_read, io_write, r->tls};
+    irc_io_t io = {io_read, io_write, r->tls, NULL};
     bool auth = r->conf.user[0] != '\0';
     bool ok = irc_client_start(&r->client, &io, r->conf.nick, auth ? r->conf.user : NULL,
                                auth ? r->pass : NULL, r->pass_len, ms);

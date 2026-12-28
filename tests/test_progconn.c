@@ -226,6 +226,24 @@ TEST(a_secret_that_waits) {
     CHECK_EQ(heap_tag_used(HEAP_NATIVE), 0);
 }
 
+// The screen is gone while a wait for its keys goes on: refused, and the next wait has its own time.
+TEST(keys_without_their_screen) {
+    fresh();
+    p.keys = PROGCONN_NO_KEYS;
+    CHECK_EQ(polls(SOS_POLL_KEYS, SOS_POLL_READ, SOS_POLL_FOREVER), -1);
+    p.keys = PROGCONN_NO_SCREEN;
+    CHECK_EQ(polls(SOS_POLL_KEYS, SOS_POLL_READ, SOS_POLL_FOREVER), -SOS_EBADF);
+    int32_t h = opens("h", SOS_CONN_TLS);
+    CHECK_EQ(polls(h, SOS_POLL_READ, 0), 0);
+    CHECK_EQ(polls(h, SOS_POLL_READ, 50), -1);
+    CHECK_EQ(due, now + 50000);
+    now = due;
+    CHECK_EQ(polls(h, SOS_POLL_READ, 50), 0);
+    p.keys = PROGCONN_KEYS;
+    CHECK_EQ(polls(SOS_POLL_KEYS, SOS_POLL_READ, 0), SOS_POLL_READ);
+    CHECK_EQ(polls(SOS_POLL_KEYS, SOS_POLL_READ | SOS_POLL_WRITE, 0), -SOS_EINVAL);
+}
+
 TEST(connect) {
     fresh();
     CHECK_EQ(opens("mail.example", SOS_CONN_TLS), SOS_CONN_FIRST);
@@ -547,5 +565,5 @@ TEST(closing) {
 }
 
 TEST_MAIN(RUN(whose); RUN(connect); RUN(not_open); RUN(reading); RUN(writing); RUN(waiting); RUN(steps); RUN(last_words);
-          RUN(start_tls); RUN(info); RUN(a_secret); RUN(a_secret_refused); RUN(a_secret_that_waits);
+          RUN(start_tls); RUN(info); RUN(keys_without_their_screen); RUN(a_secret); RUN(a_secret_refused); RUN(a_secret_that_waits);
           RUN(closing);)

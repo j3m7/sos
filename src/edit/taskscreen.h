@@ -38,6 +38,9 @@ typedef struct {
     // Whether the task's side shows the end of what was dropped itself (in `then`): its number of bytes isn't said.
     // NULL: never.
     bool (*shows_dropped)(void);
+    // Its request is one that waits, and is answered elsewhere: no step is needed until core 1 asks again, or a key.
+    // NULL: never.
+    bool (*waits)(void);
     fshost_then_fn then;                // the screen has closed (fshost_then()), with the job as its argument
 } taskscreen_ops_t;
 
@@ -45,6 +48,8 @@ typedef struct {
 // False: no memory for it, and nothing has changed. `name` goes before what is said, and must stay.
 bool taskscreen_start(shell_t *sh, const taskscreen_ops_t *ops, void *job, const char *name);
 bool taskscreen_is_open(void);
+// Keys wait for the task to ask for them. False without a screen.
+bool taskscreen_has_keys(void);
 // The task is freed under an open screen: the view belongs to its shell, which closes it when it goes on;
 // the next task may open its own.
 void taskscreen_forget(void);

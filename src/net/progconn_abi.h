@@ -92,6 +92,8 @@ typedef struct {
 #define SOS_POLL_FAILED 4u              // got only, always told: the connection failed
 #define SOS_POLL_MAX    8               // in one call
 #define SOS_POLL_FOREVER UINT32_MAX     // ms
+#define SOS_POLL_KEYS   (-1)            // a handle, with SOS_POLL_READ alone: the open screen has keys to give
+                                        // (SOS_CALL_SCREEN_KEY). Without a screen -SOS_EBADF
 
 typedef struct {
     int32_t handle;

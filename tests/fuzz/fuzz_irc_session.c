@@ -77,7 +77,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
     out_len = 0;
     out[0] = '\0';
     bool auth = mode & 4;
-    static const irc_io_t io = {rd, wr, NULL};
+    static const irc_io_t io = {rd, wr, NULL, NULL};
     uint32_t now = 0xfffff000u;                         // the clock's count wraps on the way
     if (!irc_session_start(&s, &io, on_message, NULL, "sos", auth ? "alice" : NULL,
                            auth ? PW : NULL, auth ? strlen(PW) : 0, now))

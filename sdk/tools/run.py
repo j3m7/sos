@@ -8,9 +8,14 @@ checks no memory protection, and calls the firmware refuses may work here. With 
 how much memory was touched.
 With KEYS set there is a full screen of 24 x 80, and time passes only while the program waits. KEYS is what is typed, words with
 a space between: a character, `space`, `left` and the like, `.500` for 500 ms without a key, `left*3` for three. At its end
-Ctrl-C comes. NO_TIME: the calendar isn't set. The last frame is printed when the screen closes, with a letter for each colour."""
+Ctrl-C comes. NO_TIME: the calendar isn't set. The last frame is printed when the screen closes, with a letter for each colour.
+With NET=<port> too, the calls on connections work: each goes to that port of this PC, SECRETS="name=secret ..." are the user's,
+and `?some_words` among the keys waits until the screen shows "some words"."""
+import base64
 import ctypes as C
 import os
+import select
+import socket
 import struct
 import subprocess
 import sys
@@ -107,8 +112,12 @@ class Program:
         keys = os.environ.get("KEYS")
         self.keys = None if keys is None else [w for k in keys.split() for w in self.repeat(k)]
         self.rows, self.clock, self.frames = None, 1_000_000_000_000_000, 0
+        net = os.environ.get("NET")         # <port> of this PC: every connection goes there, TLS or not
+        self.net, self.conns, self.began = net and int(net), {}, time.monotonic()
+        self.pause = None
+        self.secrets = dict(w.split("=", 1) for w in os.environ.get("SECRETS", "").split())
 
-    NAMED = {"space": 32, "enter": 13, "up": 0x100, "down": 0x101, "right": 0x102, "left": 0x103}
+    NAMED = {"space": 32, "enter": 13, "up": 0x100, "down": 0x101, "right": 0x102, "left": 0x103, "pgup": 0x108, "pgdn": 0x109, "ctrl-o": 15, "ctrl-q": 17}
 
     @staticmethod
     def repeat(word):
@@ -152,6 +161,13 @@ class Program:
         if a[1] < 8:
             return -22
         ms, size = a[2], struct.pack("<HH", 24, 80)
+        if self.net and not self.key_ready():
+            if self.keys or ms == 0:
+                return self.put(a[0], size) * 0
+        elif self.net:
+            k = self.keys.pop(0)
+            self.put(a[0], size + struct.pack("<I", self.NAMED.get(k) or (ord(k) if ord(k) < 128 else 0x01000000 + ord(k))))
+            return 1
         if not self.keys:
             print("^C")
             self.status = 130
@@ -172,17 +188,118 @@ class Program:
         self.put(a[0], size + struct.pack("<I", self.NAMED.get(k) or ord(k)))
         return 1
 
+    # Connections (net/progconn_abi.h), each a socket. "TLS" is only noted: a secret isn't sent without it. While there
+    # are keys, `?some_words` among them waits until a row shows "some words".
+    def key_ready(self):
+        while self.keys and len(self.keys[0]) > 1 and self.keys[0][0] in "?.":
+            if self.keys[0][0] == ".":
+                self.pause = self.pause or time.monotonic() + int(self.keys[0][1:]) / 1000
+                if time.monotonic() < self.pause:
+                    return False
+                self.pause = None
+                self.keys.pop(0)
+                continue
+            words = self.keys[0][1:].replace("_", " ")
+            if not any(words in self.text(r) for r in (self.rows or {}).values()):
+                return False
+            self.keys.pop(0)
+        return bool(self.keys)
+
+    def refuses(self, handle):          # every other write: a program has to try again
+        c = self.conns[handle]
+        c[5] = not c[5]
+        return not c[5]
+
+    def connection(self, n, a):
+        if n == 41:
+            if not self.inside(a[0], a[1], False):
+                return -14
+            size, port, flags, ms, host = struct.unpack("<IHHI64s", self.uc.mem_read(a[0], 76))
+            free = [h for h in (64, 65) if h not in self.conns]
+            if size != 76 or a[1] != 76 or not port or not 1 <= flags <= 3 or not ms or not host.rstrip(b"\0"):
+                return -22
+            if not free:
+                return -24
+            s = socket.socket()
+            failed = s.connect_ex(("127.0.0.1", self.net)) != 0
+            s.setblocking(False)
+            # The socket, TLS, its secret sent, waits it takes to open, failed, whether the next write is refused once.
+            self.conns[free[0]] = [s, flags == 1, False, 2, failed, True]
+            return free[0]
+        if n == 46:
+            return self.put(a[0], os.urandom(min(a[1], 256)))
+        if n == 44:
+            want = [list(struct.unpack("<iHH", self.uc.mem_read(a[0] + 8 * i, 8))) for i in range(a[1])]
+            if any(h not in self.conns and (h != -1 or self.rows is None) for h, _, _ in want):
+                return -9
+            if any(h == -1 and w != 1 for h, w, _ in want):
+                return -22
+            start = time.monotonic()
+            until = start + a[2] / 1000
+            while True:
+                for w in want:
+                    if w[0] == -1:
+                        w[2] = int(self.key_ready())
+                    elif self.conns[w[0]][3]:
+                        self.conns[w[0]][3] -= 1
+                        w[2] = 0
+                    elif self.conns[w[0]][4]:
+                        w[2] = w[1] | 4
+                    else:
+                        r, o, _ = select.select([self.conns[w[0]][0]] if w[1] & 1 else [], [self.conns[w[0]][0]] if w[1] & 2 else [], [], 0)
+                        w[2] = bool(r) | bool(o) << 1
+                count = sum(bool(w[2]) for w in want)
+                if count or time.monotonic() >= until:
+                    break
+                time.sleep(0.002)
+            self.clock += int((time.monotonic() - start) * 1e6)
+            if time.monotonic() - self.began > 30:
+                sys.exit(f"30 s, and still waiting: {self.keys[:1]}")
+            self.put(a[0], b"".join(struct.pack("<iHH", *w) for w in want))
+            return count
+        if n == 45:
+            size, handle, form, name, before, after, text = struct.unpack("<IiI32sHH512s", self.uc.mem_read(a[0], 560))
+            if handle not in self.conns:
+                return -9
+            s, tls, sent = self.conns[handle][:3]
+            name = name.rstrip(b"\0").decode()
+            if not tls or sent or name not in self.secrets:
+                return -13 if not tls else -16 if sent else -2
+            if self.refuses(handle):
+                return -11
+            line = text[:before] + self.secrets[name].encode() + text[before:before + after]
+            self.conns[handle][2] = True
+            s.sendall(base64.b64encode(line) if form == 2 else line)
+            return 0
+        if a[0] not in self.conns:
+            return -9
+        s = self.conns[a[0]][0]
+        if n == 43:
+            state, error = (1, b"") if self.conns[a[0]][3] else (6, b"connection refused") if self.conns[a[0]][4] else (4, b"")
+            return self.put(a[1], struct.pack("<IHH128s192x", min(a[2], 328), state, 0, error)[:a[2]])
+        if n == 2:
+            self.conns.pop(a[0])[0].close()
+            return 0
+        try:
+            if n == 3:
+                return self.put(a[1], s.recv(min(a[2], 4096)))
+            if self.refuses(a[0]):
+                return -11
+            return s.send(bytes(self.uc.mem_read(a[1], min(a[2], 4096))))
+        except BlockingIOError:
+            return -11
+
     @staticmethod
     def text(row):
-        out, at, back = "", 0, 0
+        out, at, back = b"", 0, 0
         while at < len(row):
             if row[at] == 0:
                 back = row[at + 2] & 15
                 at += 3
             else:
-                out += " krgybmcw"[back] if back and row[at] == 32 else chr(row[at])
+                out += b" krgybmcw"[back:back + 1] if back and row[at] == 32 else row[at:at + 1]
                 at += 1
-        return out
+        return out.decode(errors="replace")
 
     def run(self):
         try:
@@ -240,6 +357,8 @@ class Program:
     def serve(self, n, a):
         put, path = self.put, self.path
         signed = lambda v: v - (1 << 32) if v >> 31 else v
+        if self.net and (41 <= n <= 46 or (2 <= n <= 4 and 64 <= a[0] <= 65)):
+            return self.connection(n, a)
         if n == 30 or n == self.EXIT:
             self.status = a[0] & 255
             self.uc.emu_stop()
