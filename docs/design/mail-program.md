@@ -184,7 +184,7 @@ from the same libraries:
 
 - **The firmware has no command and no file of mail's.** The password is a secret of program-net.md §3, bound
   to both servers. `mail add` asks for the settings and then says which `secret add` line to type; `mail check`
-  logs in with it. *Lost:* one step more than now, so that the program doesn't see the password.
+  logs in with it. *Lost:* one step more than now, so that the program isn't given the password.
 - **The settings** (servers, user, From, cap) are in the user's own `/var/mail/<uid>/`. Editing them can't send
   the password elsewhere, since the servers are bound to the secret. *Lost:* today `user=` and `from=` are bound
   too, so an edited file can't log in or send under another name; then only the mail server checks them.

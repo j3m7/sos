@@ -93,7 +93,7 @@ Core 0 sleeps meanwhile: the wait takes the wake events that jobs have now
 |---|---|
 | A lock | A file open for writing can't be opened for writing again: `EBUSY` ([ext4.md](ext4.md) §4.3). It is freed when the program ends, however it ends, since core 0 closes its files. Meanwhile `sd unmount` is refused |
 | An HTTP request | a library over `CONNECT` |
-| The password's prompt | the firmware's own, §3, so that no program sees it. A program could ask unseen on its own screen (calls 37 to 40), but would then have it |
+| The password's prompt | the firmware's own, §3, so that no program is given it. A program could ask unseen on its own screen (calls 37 to 40), but would then have it |
 | An editor, a list, a pager | libraries over the screen's calls |
 
 ## 3. Secrets
@@ -159,7 +159,7 @@ by one. Turned down: a login done by the firmware, which would have put three pr
 ## 4. Limits of one program: later
 
 A program can do all its user can: read each of their files, connect anywhere, send their secrets to the
-servers those are for. Holding one program to less (its servers, its secrets, its directories) is left to a
+servers those are for, and so learn them (§3). Holding one program to less (its servers, its secrets, its directories) is left to a
 **capabilities system for apps**, which the user plans for later (2026-12-27). It isn't designed here, and no call
 is set aside for it. Files, connections and secrets each have one place on core 0 where such a test fits.
 
@@ -199,7 +199,7 @@ Since then an entry has its user (permissions.md §8.1), so the reason is weaker
 
 ## 8. Errors
 
-No new numbers. `EAGAIN` not now, `EACCES` a server that isn't the secret's or a connection without TLS,
+No new numbers. `EAGAIN` not now, or a secret while the clock isn't set, `EACCES` a server that isn't the secret's or a connection without TLS,
 `ENOENT` no such secret, `EBUSY` the secret was sent on this connection already, `ENOMEM` not admitted, `EINVAL`
 the wrong kind or state, `EFAULT` a span outside the program.
 
