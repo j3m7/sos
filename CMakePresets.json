@@ -48,12 +48,11 @@
     },
     {
       "name": "pico2w-ota",
-      "displayName": "Pico 2 W with update slots (smallest image, no e-mail)",
+      "displayName": "Pico 2 W with update slots (smallest image)",
       "inherits": "minsize",
       "binaryDir": "${sourceDir}/build-pico2w-ota",
       "cacheVariables": {
-        "SOS_OTA": "ON",
-        "SOS_FEATURE_MAIL": "OFF"
+        "SOS_OTA": "ON"
       }
     },
     {

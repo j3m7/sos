@@ -192,12 +192,12 @@ Which number a release bumps:
 
 Six parts of SOS can be left out of the image at compile time
 ([design/build-targets.md](design/build-targets.md) §4). Each is a plain CMake option, on by
-default (`NATIVE` on the Pico Plus 2 W with a card only):
+default (`MAIL` and `NATIVE` on the Pico Plus 2 W with a card only):
 
 | Option | What it is |
 |---|---|
 | `SOS_FEATURE_LUA` | Lua scripts on core 1, `lua` |
-| `SOS_FEATURE_MAIL` | `mail` (IMAP and SMTP) |
+| `SOS_FEATURE_MAIL` | `mail` (IMAP and SMTP): off by default on the Pico 2 W ([design/mail-program.md](design/mail-program.md) §11) |
 | `SOS_FEATURE_HTTPD` | the web server, `httpd` ([design/httpd.md](design/httpd.md)) |
 | `SOS_FEATURE_WIREGUARD` | the WireGuard tunnel, `wg` ([design/wireguard.md](design/wireguard.md)) |
 | `SOS_FEATURE_IRC` | the IRC client, `irc` ([design/irc.md](design/irc.md)) |
@@ -209,7 +209,8 @@ One more is off by default, and only for the Pico Plus 2 W: `SOS_FEATURE_PYTHON`
 off by default on both boards while it is being built.
 
 A build directory keeps the choice it was configured with: one from before 2026-12-25 still has
-`NATIVE` off, until it is configured with `-DSOS_FEATURE_NATIVE=ON` or made again.
+`NATIVE` off, until it is configured with `-DSOS_FEATURE_NATIVE=ON` or made again, and a Pico 2 W's from
+before 2026-12-27 still has mail (`-DSOS_FEATURE_MAIL=OFF`).
 
 Everything else is always built: the security core (root secret, sealed configuration, console
 password, health checks, watchdog), the network (Wi-Fi, TLS, HTTP, NTS, SSH), the SD card's file
@@ -229,7 +230,7 @@ Presets besides `debug`, `release` and `minsize`, each in its own build director
 cmake --preset plus2w && cmake --build --preset plus2w     # the Pimoroni Pico Plus 2 W
 cmake --preset plus2w-release && cmake --build --preset plus2w-release
 cmake --preset pico2w-none && cmake --build --preset pico2w-none   # a bare Pico 2 W
-cmake --preset pico2w-ota && cmake --build --preset pico2w-ota     # a Pico 2 W with `update`, no e-mail
+cmake --preset pico2w-ota && cmake --build --preset pico2w-ota     # a Pico 2 W with `update`
 ```
 
 `pico2w-none`, `pico2w-none-release`, `plus2w-none` and `plus2w-none-release` build each board

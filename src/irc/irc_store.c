@@ -14,9 +14,7 @@
 #include "files/files.h"
 #include "fs/fs.h"
 #include "irc/irc_secret.h"
-#if SOS_HAVE_MAIL
 #include "mail/mailkey.h"
-#endif
 
 #define NAME     "/irc.conf"
 #define STORE_PATH_MAX (SHELL_PATH_MAX + 16)         // with ".new" after it
@@ -100,7 +98,6 @@ const char *irc_store_forget(shell_t *sh, bool *found) {
 
 // --- the password --------------------------------------------------------------------------------------
 
-#if SOS_HAVE_MAIL
 _Static_assert(MAIL_KEY_LEN == SEAL_KEY_LEN, "key sizes");
 
 const char *irc_store_no_secrets(void) {
@@ -126,21 +123,3 @@ bool irc_store_open(const irc_conf_t *c, char *out) {
     keyprov_wipe(key, sizeof(key));
     return ok;
 }
-#else
-const char *irc_store_no_secrets(void) {
-    return "this firmware is built without mail, whose key seals passwords";
-}
-
-bool irc_store_seal(irc_conf_t *c, const char *pw, size_t n) {
-    (void)pw;
-    (void)n;
-    c->sealed_len = 0;
-    return false;
-}
-
-bool irc_store_open(const irc_conf_t *c, char *out) {
-    (void)c;
-    memset(out, 0, IRC_PASS_MAX + 1);
-    return false;
-}
-#endif

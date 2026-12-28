@@ -41,7 +41,8 @@ root=$PWD                       # the checkout's top, whatever the caller's dire
 combos=(
     "full:"
     "no-lua:-DSOS_FEATURE_LUA=OFF"
-    "no-mail:-DSOS_FEATURE_MAIL=OFF"
+    # Mail is on the Plus 2 W only by default, so that is where a build without it differs.
+    "no-mail:--features-of plus2w -DSOS_FEATURE_MAIL=OFF"
     "no-httpd:-DSOS_FEATURE_HTTPD=OFF"
     "no-wireguard:-DSOS_FEATURE_WIREGUARD=OFF"
     "no-irc:-DSOS_FEATURE_IRC=OFF"

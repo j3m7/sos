@@ -238,11 +238,10 @@ row. The second needs a sending program of its own, once a program can start ano
 | 7 | The reader, accounts, reply, send | Then daily use beside the firmware's |
 | 8 | Mail leaves the Plus 2 W's image, `sos.mail` and `mailfilter` with it; the source moves; the option `SOS_FEATURE_MAIL` goes | The image's size; `irc`'s and `ssh`'s saved secrets still open |
 
-**The Pico 2 W's mail goes on its own, at any time:** the option's default becomes off for that board. It waits
-for nothing here, and that board's attack surface shrinks at once. A build without mail exists already
-(`pico2w-ota`). One thing goes with it by accident and must not: **`irc` keeps its password only in an image
-with mail** (`SOS_HAVE_MAIL` in `irc_store.c`), as the key is mail's. The key's code (`mailkey.c`) is built
-without mail too, for the users' SSH keys, so the test is what has to change. In step 8 it leaves `src/mail`, its
+**The Pico 2 W's mail is gone (2026-12-27):** the option's default is off for that board, whose attack surface shrank
+with it, and its Release image by 218 KB (2,489 to 2,272 KB; 3.9 KB of static RAM). A build without mail exists already
+(`pico2w-ota`). **`irc` keeps its password without mail too**, although the key is mail's: the key's code
+(`mailkey.c`) is in every image with a card, for the users' SSH keys as well. In step 8 it leaves `src/mail`, its
 derivation unchanged, or what is sealed no longer opens.
 
 On the Plus 2 W the attack surface shrinks at step 8, not before. Each step is useful or harmless by itself, and
