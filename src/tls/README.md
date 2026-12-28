@@ -139,9 +139,12 @@ which saves about 20 KB of flash. A build with `SOS_WOLF_DEBUG` keeps it.
 
 ## Trusted roots
 
-Each connection's context loads two sets of roots:
+Each connection's context loads the approved roots of the card's file, and nothing else. With none,
+the handshake refuses every server and reports it as `untrusted`, so `tls roots add` can add the
+first one (#1185).
 
-- **Built in: `tls_roots.c`.** DER copies of SSL.com Root Certification Authority ECC
+- **Without a card (`SOS_CARRIER=none`): `tls_roots.c`,** built in only there (`TLS_BUILTIN_ROOTS`),
+  as such a build has nowhere to keep a file. DER copies of SSL.com Root Certification Authority ECC
   (Cloudflare's NTS chain) and ISRG Root X1 (Let's Encrypt, used by most other NTS servers).
   Each comes with its SHA-256 fingerprint, to check before changing it.
 - **From the SD card: `certstore.c`,** only while the file is exactly the one approved on the
@@ -150,7 +153,7 @@ Each connection's context loads two sets of roots:
     (`certs_hash`).
   - **`certstore_load()`:** with nothing approved it doesn't touch the card. Otherwise it reads
     the file (up to 64 KB), compares its hash with the pin, and loads each certificate. A file
-    that's missing, changed or unreadable means built-in roots only; the change of state is
+    that's missing, changed or unreadable means no trusted roots; the change of state is
     logged once, not per connection.
   - **Memory:** `certchain.c`'s DER, `certbundle.c`'s base64, and `certadd.c`'s job and
     question are `HEAP_BULK` (docs/design/psram.md §5): in the PSRAM pool on a Plus 2 W. The
@@ -167,10 +170,9 @@ Each connection's context loads two sets of roots:
   PEM block (a private key, say), a malformed block, or more than 32 certificates makes the
   file invalid.
 - **`trust.c`** loads one connection's trust anchors into its own `WOLFSSL_CTX` (wolfSSL keeps
-  CAs per context): the built-in roots, the approved card file, and, through `tls_open_ex()`,
-  one extra root for that connection only. A built-in root that fails to load (expired, with
-  the clock set) is skipped and logged once by name; only no root at all fails the connection
-  (#487). `tls_root_error()` names a load failure for people. `tls_load_root()` lives here: it refuses a
+  CAs per context): the approved card file (or the built-in roots), and, through `tls_open_ex()`,
+  one extra root for that connection only. A root that fails to load (expired, with
+  the clock set) is skipped and logged once (#487). `tls_root_error()` names a load failure for people. `tls_load_root()` lives here: it refuses a
   certificate that isn't a CA (CA:TRUE, keyCertSign if it has a key usage), which wolfSSL
   doesn't check for loaded roots (#489). Host tested (test_certchain, test_certstore).
 - **`certcheck.c`** (wolfSSL, host tested, fuzzed) and **`certchain.c`** (pure C, host tested,

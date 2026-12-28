@@ -1,5 +1,9 @@
 # PSRAM on the Pico Plus 2 W: design note
 
+> **Since 2026-12-27 (#1185)** a build with a card has no built-in roots: only the approved file on
+> the card is trusted, and a board without one trusts no server. Where this note speaks of built-in
+> roots it describes the time before; [tls.md](../tls.md) is current.
+
 > **Since [users.md](users.md) step 5:** "console only" in this note means *root's*: the
 > serial console, or an SSH login as root. Only the six things of users.md §8.2 (`setup`,
 > `config reset`, `passwd`, `rootsecret forget` and `burn`, `poweroff --halt`) are the serial

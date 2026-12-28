@@ -112,6 +112,7 @@ const char *tls_root_error(int r) {
 
 int tls_trust_load(struct WOLFSSL_CTX *ctx, const uint8_t *extra, size_t extra_len, bool dates_ok,
                    const char **what) {
+#if TLS_BUILTIN_ROOTS
     // A built-in root that fails is skipped, logged once, and the others still load: ISRG Root
     // X1 expires in 2035 while the root NTS needs runs to 2041, and a clock set years ahead
     // must not take every root with it (#487).
@@ -132,13 +133,17 @@ int tls_trust_load(struct WOLFSSL_CTX *ctx, const uint8_t *extra, size_t extra_l
                     tls_roots[i].name, tls_root_error(r));
         logged |= bit;
     }
-#if SOS_HAVE_FILES
-    loaded += certstore_load(ctx, dates_ok);    // approved extra roots from the SD card, if any
-#endif
     if (!loaded) {
         *what = "loading root certificate";
         return last;
     }
+#endif
+#if SOS_HAVE_FILES
+    // The card's approved roots. None is not an error here: with no CA in its context the
+    // handshake refuses every server (ASN_NO_SIGNER_E), which names the root to add, and gives
+    // `tls roots add` the chain it needs to add the first one (#1185).
+    (void)certstore_load(ctx, dates_ok);
+#endif
     if (extra) {
         int r = tls_load_root_ex(ctx, extra, extra_len, dates_ok);
         if (r != WOLFSSL_SUCCESS) {

@@ -312,8 +312,8 @@ static bool show_and_ask(shell_t *sh, add_job_t *j) {
     }
     shell_eprintf(sh, "\n  SHA-256 ");
     print_hex(sh, ci->sha256, sizeof(ci->sha256), true);
-    // What the second connection proves: with this root added to the trusted ones (built-in and
-    // approved), <host> verified, its chain linked to it above (#534, audit F127).
+    // What the second connection proves: with this root added to the trusted ones,
+    // <host> verified, its chain linked to it above (#534, audit F127).
     shell_eprintf(sh, "\n  a second connection to %s verified with it added to the trusted roots\n",
                   j->host);
     if (ci->not_after && ci->not_after - now_s() < YEAR_S)

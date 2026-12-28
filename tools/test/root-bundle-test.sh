@@ -231,9 +231,8 @@ bad_list "an empty list" "names no roots"
 echo "$(fp a.pem)  -----BEGIN PRIVATE KEY-----" > "$tmp/bad.list"
 bad_list "a name that would read as a PEM block" "line 1: a name can't hold '-----'"
 
-# 7. The repository's list reads, fits the board with room to spare, and leaves out the two
-# roots every board has built in (ISRG Root X1, SSL.com Root Certification Authority ECC:
-# src/tls/tls_roots.c). Against the scratch store none of its roots is found: status 1, not 2.
+# 7. The repository's list reads, fits the board with room to spare, and has the two roots
+# time sync needs (ISRG Root X1, SSL.com Root Certification Authority ECC): a board has no others. Against the scratch store none of its roots is found: status 1, not 2.
 listed_fps=$(sed 's/#.*//' "$root/tools/root-bundle.list" | awk 'NF { print $1 }' | tr -d ':' |
              tr '[:lower:]' '[:upper:]')         # as the tool reads them: colons and case
 status=0
@@ -244,10 +243,10 @@ if [[ $status -ne 1 || -e $tmp/out3.pem ]]; then
 elif (( listed < 10 || listed > 28 || listed != $(grep -c . <<<"$listed_fps") )); then
     fail "tools/root-bundle.list: $listed roots (wanted 10 to 28, to leave 'tls roots add' room)"
 fi
-for builtin in 96BCEC06264976F37460779ACF28C5A7CFE8A3C0AAE11A8FFCEE05C0BDDF08C6 \
+for needed in 96BCEC06264976F37460779ACF28C5A7CFE8A3C0AAE11A8FFCEE05C0BDDF08C6 \
                3417BB06CC6007DA1B961C920B8AB4CE3FAD820E4AA30B9ACBC4A74EBDCEBC65; do
-    ! grep -qx "$builtin" <<<"$listed_fps" ||
-        fail "tools/root-bundle.list: lists a built-in root ($builtin)"
+    grep -qx "$needed" <<<"$listed_fps" ||
+        fail "tools/root-bundle.list: a root time sync needs is missing ($needed)"
 done
 # Nor Certum's roots: the board smoke test's untrusted site (tools/board/smoke.d/lua.py, "http
 # untrusted": www.certum.pl) must stay untrusted on a board that carries this bundle.

@@ -7,7 +7,7 @@
 // Non-blocking: tls_open() starts DNS, TCP connect and the handshake, and tls_poll(), called
 // from the main loop, advances them. Main loop only (lwIP callbacks only buffer data).
 //
-// The server certificate is checked against the built-in roots (tls_roots.h), the approved
+// The server certificate is checked against the approved
 // /certs/roots.pem (certstore.h) and the host name; each connection has its own trust anchors
 // (trust.h).
 // Certificate dates are checked only when the clock is set (timesync); before that, a chain

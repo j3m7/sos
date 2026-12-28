@@ -2,15 +2,35 @@
 
 ## Trusted root certificates
 
-TLS (used by NTS and the HTTPS client) trusts the built-in roots and, optionally, extra ones
-from the card in `/var/conf/tls/roots.pem`: a PEM bundle (text between the certificates, as in system
+TLS (used by NTS and the HTTPS client) trusts the roots in one file on the card,
+`/var/conf/tls/roots.pem`, and no others: the firmware brings none (since 2026-12-27, #1185). Until
+root has approved a file, every HTTPS and mail connection and every time sync is refused; see
+[A new board](#a-new-board-has-no-roots). The file is a PEM bundle (text between the certificates, as in system
 CA files, is fine) or DER certificates, up to 64 KB and 32 certificates. The file is used only
 while it's exactly the file approved by root.
 
 Once the clock is set, a root that has expired (or isn't valid yet) is skipped and logged once,
-and the other roots still work: the built-in ISRG Root X1 expires on 2035-06-04, the SSL.com root
-NTS needs on 2041-02-12. A connection fails for want of roots only if none at all could be
-loaded. `tls roots approve` names why a certificate can't be used (expired, not a CA...).
+and the other roots still work: ISRG Root X1 expires on 2035-06-04, the SSL.com root
+time.cloudflare.com needs on 2041-02-12. `tls roots approve` names why a certificate can't be used (expired, not a CA...).
+
+A build without a card (`SOS_CARRIER=none`) has nowhere to keep such a file. It alone has two
+roots built in, `src/tls/tls_roots.c`: SSL.com Root Certification Authority ECC and ISRG Root X1.
+
+### A new board has no roots
+
+Either give it a file when you provision it: `just bundle-root-certs` makes one, `roots_file =
+roots.pem` in the provisioning file approves it, and `just provision-all` also puts it on the card
+([configuration.md](configuration.md)). Or by hand, as root, one root at a time:
+
+```
+timectl set 2026-12-28 02:30                 the time in UTC, whatever the board's zone
+tls roots add time.cloudflare.com:4460       shows the root and asks
+timectl sync
+```
+
+`tls roots add` needs the clock set, to check the certificates' dates; a clock kept by the RTC's
+coin cell will do. Compare the root's fingerprint as described below before you type `yes`. The
+clock set by hand is replaced by the first sync.
 
 ### Adding a site's root: `tls roots add`
 
@@ -77,16 +97,17 @@ Add it to /var/conf/tls/roots.pem and trust the file? Type 'yes':
 ### A starter bundle from your computer's roots
 
 `just bundle-root-certs` (`tools/root-bundle.sh`) on a computer makes a `roots.pem` with the
-roots of the largest public CAs (Let's Encrypt, Google, DigiCert, Sectigo, GlobalSign, Amazon, GoDaddy, Microsoft, SSL.com:
-22 certificates, about 30 KB), so that most public sites work without a `tls roots add` each:
+roots of the largest public CAs (Let's Encrypt, Google, DigiCert, Sectigo, GlobalSign, Amazon,
+GoDaddy, Microsoft, SSL.com: 24 certificates, about 33 KB), so that time sync and most public sites
+work without a `tls roots add` each:
 
 ```
 $ tools/root-bundle.sh
-roots.pem: 22 certificate(s), 30365 bytes (the board takes up to 32 and 64 KB):
- 1. ISRG Root X2: ECDSA 384, CA, valid until 2040-09-17
-    SHA-256 69:72:9B:8E:15:A8:6E:FC:17:7A:57:AF:B7:17:1D:FC:64:AD:D2:8C:2F:CA:8C:F1:50:7E:34:45:3C:CB:14:70
+roots.pem: 24 certificate(s), 33306 bytes (the board takes up to 32 and 64 KB):
+ 1. SSL.com Root Certification Authority ECC: ECDSA 384, CA, valid until 2041-02-12
+    SHA-256 34:17:BB:06:CC:60:07:DA:1B:96:1C:92:0B:8A:B4:CE:3F:AD:82:0E:4A:A3:0B:9A:CB:C4:A7:4E:BD:CE:BC:65
 ...
-File SHA-256: 2F:7B:75:FF:74:B2:1B:DF:8C:D8:E3:40:DB:46:32:EC:3B:E8:06:50:7D:78:C8:BF:12:7A:8B:5D:C4:4B:4A:91
+File SHA-256: 15:71:A0:3B:4B:28:5E:28:10:62:93:CD:24:14:B2:18:72:4C:9C:68:DA:87:E5:A2:F5:FA:3D:E2:97:EE:E1:B1
 ```
 
 - **Where the certificates come from:** your computer's CA package (`/etc/ssl/certs`; Mozilla's
@@ -100,7 +121,7 @@ File SHA-256: 2F:7B:75:FF:74:B2:1B:DF:8C:D8:E3:40:DB:46:32:EC:3B:E8:06:50:7D:78:
   The file is read back before it is written out: each certificate in it must be a listed one.
   For other roots, copy the list, add each one's fingerprint and name (`openssl x509 -in <file>
   -noout -fingerprint -sha256`), and pass the copy with `-l`. More than 32 certificates or
-  64 KB is refused; the list leaves `tls roots add` about ten places.
+  64 KB is refused; the list leaves `tls roots add` about eight places.
 - **Putting it on the board:** the three steps below. `tls roots approve` prints `File
   SHA-256:` before it asks: type `yes` only if it's the line the tool printed. That one
   comparison covers every certificate in the file.
@@ -110,6 +131,10 @@ File SHA-256: 2F:7B:75:FF:74:B2:1B:DF:8C:D8:E3:40:DB:46:32:EC:3B:E8:06:50:7D:78:
   board couldn't read, but it doesn't list the certificates or say which ones TLS can't use:
   read what `tools/root-bundle.sh` printed, or run `root_bundle_check` (below). The board skips
   those it can't use, a certificate that isn't a CA among them.
+- **A bundle made before 2026-12-27** lacks the two roots that were built in then, so a board with it
+  loses time sync and Let's Encrypt sites when it gets newer firmware. Make a new one and put it on
+  the board (`just provision-files <host> --replace-roots`, then `tls roots approve` as root), or run
+  `tls roots add` for each.
 - **It replaces the board's file.** `mv` refuses a name that's taken, so on a board that has
   `/var/conf/tls/roots.pem`, `rm` it first (as root); roots added there with `tls roots
   add` go with it, unless your list names them.
@@ -143,10 +168,11 @@ File SHA-256: 2F:7B:75:FF:74:B2:1B:DF:8C:D8:E3:40:DB:46:32:EC:3B:E8:06:50:7D:78:
   roots file, mail accounts). Other users' shells and SFTP, Lua and cron can read it but not
   write, delete or rename anything in it, under any spelling the card accepts (`/var//conf`,
   `/x/../var/conf`; `/VAR/Conf` is another directory).
-- **A changed file isn't used** until it's approved again: TLS then logs a warning once and uses
-  the built-in roots alone. The same happens if the file or the card is missing, so NTS keeps
-  working without the card.
-- `tls roots` shows the built-in roots and the file's state; `tls roots forget` (console) stops
+- **A changed file isn't used** until it's approved again: TLS then logs a warning once and
+  trusts no server. The same happens if the file or the card is missing: HTTPS and
+  mail stop at once. Time sync goes on with the keys it has from its last exchange, until the board
+  restarts; then the RTC alone keeps the time until the file is back.
+- `tls roots` shows the file's state; `tls roots forget` (console) stops
   trusting it. A private key, or any PEM block other than a certificate, makes the file invalid.
 
 ## What TLS checks, and what it doesn't
@@ -170,7 +196,7 @@ Decisions recorded on 2026-12-01 (#499), answering the external audit's question
 - **No revocation checking (F131):** SOS builds no OCSP, CRL or OCSP stapling, so a revoked
   certificate that still chains to a trusted root is accepted. If a root you trust is
   compromised, take it out of `/var/conf/tls/roots.pem` and approve the file again, or `tls
-  roots forget`; a built-in root needs a firmware update. OCSP stapling would be the option if
+  roots forget`. OCSP stapling would be the option if
   this changes.
 - **Where `tls roots add` downloads from (F128):** it follows the certificates' "CA Issuers"
   URLs, or the `<root-url>` you give, usually over plain http, with up to 5 redirects to any
@@ -304,7 +330,7 @@ sha256: 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08
   any shell (#677). On a terminal (the console, or an SSH session with a pty) a progress line
   shows the bytes, percent, recent rate, elapsed time and time left; with `-`, into a pipe or a
   file, over `ssh -T` and while detached only the summary.
-- **Roots:** many download hosts chain to roots other than the 2 built-in ones. The request then
+- **Roots:** many download hosts chain to roots the board doesn't have yet. The request then
   fails at the handshake and `fetch` names the issuer it couldn't verify: `tls roots add <host>`
   as root adds that root ([above](#adding-a-sites-root-tls-roots-add)).
 - One `fetch` runs at a time across all shells; it counts as one of the two requests.

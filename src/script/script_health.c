@@ -367,13 +367,15 @@ static void ssh_table(script_info_t *w) {
     script_info_close(w);
 }
 
-// What `tls roots` shows: the built-in roots by name, and the card's file. Reading and checking
-// the file takes what `tls roots` takes (up to CERTSTORE_FILE_MAX from the card, hashed).
+// What `tls roots` shows: the card's file, or without a card the built-in roots by
+// name. Reading and checking the file takes what `tls roots` takes (up to CERTSTORE_FILE_MAX from the card, hashed).
 static void tls_table(script_info_t *w) {
+#if TLS_BUILTIN_ROOTS
     script_info_open(w, "builtin");
     for (unsigned i = 0; i < tls_root_count; i++)
         script_info_str(w, "", tls_roots[i].name);
     script_info_close(w);
+#endif
 #if SOS_HAVE_FILES
     certstore_info_t c;
     certstore_info(&c);

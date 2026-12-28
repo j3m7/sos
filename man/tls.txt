@@ -8,10 +8,15 @@ SYNOPSIS
     tls roots forget       (root)
 
 DESCRIPTION
-    TLS (used by NTS and the HTTPS client) trusts the built-in roots (SSL.com
-    Root Certification Authority ECC, for Cloudflare's time server; ISRG Root
-    X1, Let's Encrypt) and, optionally, extra ones from the card in
-    /var/conf/tls/roots.pem: a PEM bundle (text between the certificates is
+    TLS (used by NTS and the HTTPS client) trusts the roots in one file on
+    the card, /var/conf/tls/roots.pem, and no others. A new board has none:
+    HTTPS, mail and time sync fail until root adds or approves one. For the
+    time server, set the clock ('timectl set'), then 'tls roots add
+    time.cloudflare.com:4460', then 'timectl sync'. A board built without a
+    card has two built in instead: SSL.com Root Certification Authority ECC
+    (Cloudflare's time server) and ISRG Root X1 (Let's Encrypt).
+
+    The file is a PEM bundle (text between the certificates is
     fine) or DER certificates, up to 64 KB and 32 certificates. The file is
     used only while it is exactly the file approved by root. Once the
     clock is set, a root that has expired is skipped (and logged once); the
@@ -53,7 +58,7 @@ DESCRIPTION
     newer root and the command that adds it instead. A <root-url> may name a
     root that issues a lower certificate the server sent, e.g.
       tls roots add imap.gmail.com:993 http://i.pki.goog/r4.crt
-    The clock must be set ('timectl sync'), and the existing
+    The clock must be set ('timectl'), and the existing
     /var/conf/tls/roots.pem must be approved: a file that isn't, or has
     changed since, is refused until 'tls roots approve' has shown it to you
     or it is removed. Nothing is written before 'yes'; Ctrl-C stops it at
@@ -101,7 +106,7 @@ DESCRIPTION
 
     A bundle made elsewhere can be used too. On a computer,
     tools/root-bundle.sh makes one from that computer's trusted roots (the
-    roots of the largest public CAs, about 22 certificates) and prints the
+    roots of the largest public CAs, about 24 certificates) and prints the
     file's SHA-256: compare it with the 'File SHA-256' line of 'tls roots
     approve' before you type 'yes'. To use a bundle:
 
@@ -126,10 +131,10 @@ DESCRIPTION
 
     Only root can change anything under /var/conf, under any
     spelling. A changed file isn't used until approved again: TLS then logs
-    a warning once and uses the built-in roots alone, as it does when the
-    file or the card is missing. A private key, or any PEM block other than
-    a certificate, makes the file invalid. 'tls roots' shows the built-in
-    roots and the file's state; 'tls roots forget' stops trusting it.
+    a warning once and trusts no server, as it does when the file or the
+    card is missing. A private key, or any PEM block other than
+    a certificate, makes the file invalid. 'tls roots' shows the
+    file's state; 'tls roots forget' stops trusting it.
 
     While the clock isn't set, certificate dates can't be checked: NTS's
     first key exchange accepts certificates whatever their dates (signatures

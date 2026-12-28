@@ -936,7 +936,7 @@ do
   sos.http.download = function() return nil, "the server's certificate isn't signed by a root this firmware trusts" end
   local r, why = page.fetch("https://other.example/x", "/c/10.htm")
   sos.http.download = download
-  eq(why, "Not trusted. As root: tls roots add other.example (SOS knows few roots)", "a root SOS lacks")
+  eq(why, "Not trusted. As root: tls roots add other.example (its root is missing)", "a root SOS lacks")
   ok(not r and why:find("other.example", 1, true) < 60, "the command comes first")
 end
 

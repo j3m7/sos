@@ -3,7 +3,7 @@
 """Network: the board answering a ping, an HTTPS request, downloads over HTTPS and HTTP.
 
 The HTTPS download is a document of this repository at the v0.1.0 tag, from
-raw.githubusercontent.com: it never changes, every release's built-in roots verify its server,
+raw.githubusercontent.com: it never changes, the board must trust its server's root (docs/tls.md),
 and `git` gives its size and hash. Its rate depends on the internet connection too. The plain
 HTTP download comes from tools/test/http-test-server.py: one started here when the board can
 reach this machine, or the one --http-base names; left out otherwise (a workstation behind

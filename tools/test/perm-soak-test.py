@@ -143,17 +143,17 @@ check(ps.health_problems(rows, rows) == [], "a baseline warning stays")
 check(ps.health_problems({}, rows) == ["card WARN"], "a new warning")
 check(ps.health_problems(rows, {**rows, "heap": "FAIL"}) == ["heap FAIL"], "a failure")
 # a card WARN about the TLS roots is a note; the card's own faults still fail
-for msg, note in (("approved roots.pem missing: built-in roots only", True),
-                  ("roots.pem changed since approval: built-in roots only", True),
-                  ("roots.pem over 64 KB: built-in roots only", True),
-                  ("roots.pem unreadable: built-in roots only", True),
+for msg, note in (("approved roots.pem missing: no TLS", True),
+                  ("roots.pem changed since approval: no TLS", True),
+                  ("roots.pem over 64 KB: no TLS", True),
+                  ("roots.pem unreadable: no TLS", True),
                   ("/var/log missing: the log files aren't being written", False),
                   ("reading the card's directories failed", False)):
     text = f"resets   PASS  fine\ncard     WARN  {msg}\n"
     notes = []
     bad = ps.health_problems({"card": "PASS"}, ps.parse_health(text), ps.parse_health_details(text), notes)
     check(bad == ([] if note else ["card WARN"]) and bool(notes) == note, f"card WARN {msg!r}: {bad} {notes}")
-text = "card     WARN  approved roots.pem missing: built-in roots only\nheap     WARN  low\n"
+text = "card     WARN  approved roots.pem missing: no TLS\nheap     WARN  low\n"
 check(ps.health_problems({"card": "PASS"}, ps.parse_health(text), ps.parse_health_details(text), []) == ["heap WARN"],
       "another check's warning still fails beside a roots note")
 check(ps.health_problems({"card": "PASS"}, {"card": "WARN"}) == ["card WARN"], "no details: a warning fails")
@@ -405,7 +405,7 @@ with tempfile.TemporaryDirectory() as tmp:
 
     # health_round: a roots warning of the card check is logged once, and the round goes on
     class HealthSh(FakeSh):
-        card = "WARN  approved roots.pem missing: built-in roots only"
+        card = "WARN  approved roots.pem missing: no TLS"
         def run(self, line, timeout=30):
             return {"uptime": "up 0d 01:00:00 (last reset: reboot)\n", "health": f"resets   PASS  ok\ncard     {self.card}\n",
                     "mem": "heap in use 10\n", "cron": "1 every 1m on x /home/jmartinez/cron-soak.txt\n2 every 1m on x /home/claude/cron-soak.txt\n",

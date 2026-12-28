@@ -911,7 +911,8 @@ set(SOS_WATCHDOG_MS 8000 CACHE STRING "Watchdog timeout in ms (0 = off)")
 set(SOS_CONSOLE_IDLE_LOCK_MIN 10 CACHE STRING
     "Minutes without a key typed after which an open console locks itself (0 = never)")
 # Default NTS server (authenticated time), until one is set on the device with `timectl server`.
-# Its certificate chain must end at a root in src/tls/tls_roots.c.
+# Its certificate chain must end at a root the board trusts: one approved on its card, or, in a
+# build without a card, one in src/tls/tls_roots.c.
 set(SOS_NTS_SERVER "time.cloudflare.com" CACHE STRING "NTS-KE server host name")
 # Plain SNTP server, used only on `timectl sync sntp` (unauthenticated).
 set(SOS_NTP_SERVER "pool.ntp.org" CACHE STRING "SNTP server host name")

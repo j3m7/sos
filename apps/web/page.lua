@@ -61,7 +61,7 @@ function page.fetch(u, dest, post)
     if not r then
       if tostring(why):find("root this firmware trusts", 1, true) then
         -- the command first: the bottom row cuts what doesn't fit
-        why = "Not trusted. As root: tls roots add " .. (url.hostname(u) or "<host>") .. " (SOS knows few roots)"
+        why = "Not trusted. As root: tls roots add " .. (url.hostname(u) or "<host>") .. " (its root is missing)"
       end
       return nil, why
     end
