@@ -1009,6 +1009,7 @@ static void retry_later(const char *why, bool wrong_password) {
     // WPA3 that never worked there, and WPA2 is on offer: that next, in the same turn.
     if (join_how == WIFI_JOIN_WPA3 && nets[cur].password[0] && !nets[cur].wpa3 && cur_offers & WIFI_SEC_WPA2) {
         try_other |= 1u << cur;
+        prefer_bssid = false;           // or start_join() keeps to that access point, and to WPA3
         log_msg(SOS_LOG_DAEMON | SOS_LOG_WARNING, "wifi: '%s' with WPA3: %s; trying WPA2", nets[cur].ssid, why);
         cyw43_wifi_leave(&cyw43_state, CYW43_ITF_STA);
         state = W_WAIT;

@@ -245,7 +245,7 @@ access points offer together:
 |---|---|
 | WPA2 | WPA2 |
 | WPA3 | WPA3 |
-| both | WPA3; if that fails and never worked there, WPA2 in the same turn (some access point's may not work with this chip), and from then on until a restart, `wifi connect` or a change of the saved networks |
+| both | WPA3; if that fails and never worked there, WPA2 in the same turn (some access point's may not work with this chip), and from then on until that fails too, a restart, `wifi connect` or a change of the saved networks |
 | not known: hidden, or not seen by the scan | WPA2, and after the tries of a round WPA3, in turn |
 | anything, for a network joined with WPA3 before | WPA3; not at all if it isn't on offer |
 
