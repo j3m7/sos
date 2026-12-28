@@ -86,6 +86,12 @@ for level in -O0 -O2; do
     reads 0 "80x8 T show T show q"
     has "20 tagged"
     has "18 unread"
+    # One with two files among the tagged is left, and the older one is done all the same.
+    cp "$cur/15.77.sos:2," "$cur/15.77.sos:2,F"
+    reads 0 "80x8 down*4 t t t ; N show ; N show q"
+    has "2 marked, 1 skipped: two files, $ first"
+    has "2 unmarked, 1 skipped: two files"
+    rm "$cur/15.77.sos:2,F"
     # The limit: a sender and a number, flags, tags under it, one that nothing matches, one that is wrong, none.
     reads 0 "80x8 l ~ s space 1 7 enter show q"
     has "1 of 20"

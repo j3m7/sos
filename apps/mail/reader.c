@@ -122,15 +122,16 @@ static void row_text(void *ctx, size_t i, char *out, size_t cap, size_t cols) {
     list_cell(out, cap, n, known ? rec.s.subject : "(no summary: $ makes it)", cols > used ? cols - used : 0);
 }
 
+static char unread_for[96];             // why the folder couldn't be read, as the list says it
 static void read_box(void) {
     box_load(box, &here.at);
     int e = errno;
-    static char why[96];
+    unread_for[0] = '\0';
     if (box->status == BOX_ERROR)
-        snprintf(why, sizeof why, "the folder can't be read: %s", strerror(e));
+        snprintf(unread_for, sizeof unread_for, "the folder can't be read: %s", strerror(e));
     list_set_empty(&list, box->status == BOX_NOT_SYNCED ? "not synced yet: $ syncs"
                         : box->status == BOX_OTHER      ? "synced by another version of SOS, which this one leaves alone"
-                        : box->status == BOX_ERROR      ? why
+                        : box->status == BOX_ERROR      ? unread_for
                                                         : "no messages");
 }
 
@@ -156,13 +157,20 @@ static unsigned run_limit(uint32_t keep) {
 // The rows are others now: the cursor stays with its message, and tags of messages that are gone go.
 static void rows_changed(uint32_t uid) {
     static uids_t left;
-    if (box->uidvalidity != of_uidvalidity) {
+    if (box->status != BOX_ERROR && box->uidvalidity != of_uidvalidity) {
         of_uidvalidity = box->uidvalidity;
         tags.n = 0;
         if (limit[0])
             run_limit(0);
     }
-    left.n = rows = 0;
+    rows = 0;
+    if (box->status == BOX_ERROR) {                     // not read: nothing is known to be gone
+        if (!unread_for[0])
+            list_set_empty(&list, "the folder can't be read: $ tries again");
+        list_changed(&list, 0);
+        return;
+    }
+    left.n = 0;
     for (unsigned i = 0; i < box->n; i++) {
         if (tags.n && in(&tags, box->row[i].uid))
             left.uid[left.n++] = box->row[i].uid;
@@ -611,7 +619,7 @@ static int act_tagged(int key, bool sure) {
     static uids_t all;                  // the tags themselves may change on the way
     static char said[128];
     static folder_place_t to;
-    unsigned done = 0, left = 0, gone = 0, flag = key == 'N' ? IMAP_FLAG_SEEN : IMAP_FLAG_FLAGGED;
+    unsigned done = 0, left = 0, gone = 0, twice = 0, flag = key == 'N' ? IMAP_FLAG_SEEN : IMAP_FLAG_FLAGGED;
     const char *why = NULL;
     uint32_t at = uid_here();
     bool clear = true, stop = false;
@@ -635,7 +643,7 @@ static int act_tagged(int key, bool sure) {
     // One state for all: set, unless each has it.
     for (unsigned i = 0; i < all.n && clear; i++) {
         unsigned k = box_find(box, all.uid[i]);
-        clear = k == box->n || away(&box->row[k]) || box->row[k].flags & flag;
+        clear = k == box->n || away(&box->row[k]) || box->row[k].is & BOX_TWICE || box->row[k].flags & flag;
     }
     uint64_t shown_at = view_now_us();
     for (unsigned i = 0; i < all.n && !why && !stop; i++) {
@@ -649,6 +657,10 @@ static int act_tagged(int key, bool sure) {
             left++;
             continue;
         }
+        if (box->row[k].is & BOX_TWICE && key != 's') {
+            twice++;                                    // only a sync settles it; the others needn't wait
+            continue;
+        }
         why = key == 'd'   ? box_delete(box, uid)
               : key == 'u' ? box_undelete(box, uid)
               : key == 's' ? box_move(box, uid, target)
@@ -656,7 +668,7 @@ static int act_tagged(int key, bool sure) {
                            : box_flag(box, uid, flag, 0);
         if (!why) {
             done++;
-        } else if (box_find(box, uid) == box->n) {
+        } else if (box->status == BOX_OK && box_find(box, uid) == box->n) {
             gone++;                                     // another program had it meanwhile
             why = NULL;
         }
@@ -680,6 +692,8 @@ static int act_tagged(int key, bool sure) {
                                 did[key == 'd' ? 0 : key == 'u' ? 1 : key == 's' ? 2 : clear ? 4 : 3]);
     if (left)
         n += (size_t)snprintf(said + n, sizeof said - n, key == 'u' ? ", %u skipped: not deleted or moved" : ", %u skipped: deleted or moved", left);
+    if (twice)
+        n += (size_t)snprintf(said + n, sizeof said - n, ", %u skipped: two files, $ first", twice);
     if (gone)
         n += (size_t)snprintf(said + n, sizeof said - n, ", %u gone", gone);
     if (why || stop)
