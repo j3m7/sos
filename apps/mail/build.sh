@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Julio Martinez
+#
+# build.sh <compiler's directory> <-O0 or -O2> <file>: the mail program, with the library that sdk/tools/libc.sh has built.
+set -euo pipefail
+tcc=$(cd "${1:?usage: build.sh <compiler\'s directory> <level> <file>}" && pwd)
+sos=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
+# The most it needs is one sync_t (sync.h) and the C library's own; the rest is static.
+"$sos/sdk/tools/cc.sh" "$tcc" --libc "$2" -heap-size=1900000 "-I$sos/src" "-I$sos/apps/mail" \
+    "$sos"/apps/mail/{pmail,settings,store,sync,index}.c \
+    "$sos"/src/mail/{summary,index,header,maildir,session,imap_parse,imap_cmd,folder,mutf7}.c \
+    "$sos"/src/mail/mime_{enc,hdr,qp,b64,cs}.c "$sos/src/time/timeconv.c" "$sos/src/shell/termtext.c" "$sos/src/files/path.c" -o "$3"
+python3 -I "$sos/sdk/tools/apart.py" "$3" > /dev/null

@@ -708,9 +708,12 @@ TEST(summaries) {
     CHECK(clean());
     CHECK(index_right());
     struct stat was, is;                            // nothing new: not written
-    CHECK(stat(path, &was) == 0);
-    CHECK(clean());
-    CHECK(stat(path, &is) == 0 && is.st_ino == was.st_ino && is.st_mtim.tv_nsec == was.st_mtim.tv_nsec);
+    for (int i = 0; i < 2; i++) {
+        const char *file = i ? state : path;
+        CHECK(stat(file, &was) == 0);
+        CHECK(clean());
+        CHECK(stat(file, &is) == 0 && is.st_ino == was.st_ino && is.st_mtim.tv_nsec == was.st_mtim.tv_nsec);
+    }
     CHECK(__real_unlink(path) == 0 && __real_mkdir(path, 0700) == 0);
     fake_imap_add(&srv, 40, 0, "it can't be written");
     CHECK(clean());                                 // the sync is done all the same

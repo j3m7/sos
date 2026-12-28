@@ -27,6 +27,7 @@ static void fail(mail_session_t *s, const char *what, const char *detail) {
     wipe(s->sasl, sizeof(s->sasl));
     wipe(s->out, sizeof(s->out));
     s->out_len = s->out_pos = 0;
+    s->login_due = false;
     wipe(s->rest, sizeof(s->rest));
     s->rest_len = s->rest_pos = 0;
 }
@@ -222,7 +223,7 @@ static size_t out_limit(const mail_session_t *s) {
 }
 
 static bool output_pending(mail_session_t *s) {
-    if (s->out_pos >= out_limit(s))
+    if (s->out_pos >= out_limit(s) && !s->login_due)
         return false;
     fail(s, "the server answered before the command had been sent", NULL);
     return true;
@@ -287,7 +288,13 @@ static void start_auth(mail_session_t *s) {
         return;
     }
     s->caps_fresh = false;
-    if (s->caps & MAIL_CAP_SASL_IR) {
+    if ((s->caps & MAIL_CAP_SASL_IR) && s->login) {
+        if (!send_cmd(s, "AUTHENTICATE", "PLAIN"))
+            return;
+        s->out[s->out_len - 2] = ' ';       // for the line's end: login() goes on with it
+        s->out_len--;
+        s->sasl_sent = s->login_due = true;
+    } else if (s->caps & MAIL_CAP_SASL_IR) {
         char arg[16 + sizeof(s->sasl)];
         snprintf(arg, sizeof(arg), "PLAIN %s", s->sasl);
         bool ok = send_cmd(s, "AUTHENTICATE", arg);
@@ -303,7 +310,7 @@ static void start_auth(mail_session_t *s) {
 }
 
 // Write what is queued. Once it has all gone, the buffer is wiped (it may hold the credentials).
-static void flush(mail_session_t *s) {
+static void flush_out(mail_session_t *s) {
     size_t limit = out_limit(s);
     while (s->out_pos < limit) {
         int w = s->io.write(s->io.ctx, s->out + s->out_pos, limit - s->out_pos);
@@ -319,16 +326,43 @@ static void flush(mail_session_t *s) {
         out_clear(s);
 }
 
+static void flush(mail_session_t *s) {
+    flush_out(s);
+    if (!s->login_due || s->out_len || s->st != MAIL_S_AUTH)
+        return;
+    int r = s->login(s->io.ctx);
+    if (r < 0)
+        fail(s, "the login couldn't be sent", NULL);
+    if (r <= 0)
+        return;
+    s->login_due = false;
+    queue_line(s, "", 0);
+    flush_out(s);
+}
+
+bool mail_session_sending(const mail_session_t *s) {
+    return s->login_due || s->out_pos < out_limit(s) || s->lit == LIT_STREAM || s->lit == LIT_TAIL;
+}
+
 // --- the state machine ---------------------------------------------------------------------------
 
-bool mail_session_start(mail_session_t *s, const mail_io_t *io, const char *user,
-                        const char *password, size_t n, uint32_t now_ms) {
+static void start(mail_session_t *s, const mail_io_t *io, uint32_t now_ms) {
     memset(s, 0, sizeof(*s));
     imap_init(&s->p, &handler, s);
     s->io = *io;
     s->st = MAIL_S_GREETING;
     s->last_ms = s->start_ms = now_ms;
     progress_restart(&s->floor, now_ms);
+}
+
+void mail_session_start_login(mail_session_t *s, const mail_io_t *io, int (*login)(void *ctx), uint32_t now_ms) {
+    start(s, io, now_ms);
+    s->login = login;
+}
+
+bool mail_session_start(mail_session_t *s, const mail_io_t *io, const char *user,
+                        const char *password, size_t n, uint32_t now_ms) {
+    start(s, io, now_ms);
     size_t u = strlen(user);
     if (u == 0 || u > MAIL_USER_MAX || n == 0 || n > MAIL_PASSWORD_MAX ||
         memchr(password, '\0', n)) {
@@ -378,7 +412,10 @@ static void after_events(mail_session_t *s) {
                 queue_line(s, "*", 1);
                 return;
             }
-            queue_line(s, s->sasl, s->sasl_len);
+            if (s->login)
+                s->login_due = true;
+            else
+                queue_line(s, s->sasl, s->sasl_len);
             wipe(s->sasl, sizeof(s->sasl));
             s->sasl_sent = true;
             return;
@@ -541,6 +578,7 @@ void mail_session_abort(mail_session_t *s, const char *why) {
     s->st = MAIL_S_DONE;
     snprintf(s->text, sizeof(s->text), "%s", why);
     s->tag[0] = '\0';
+    s->login_due = false;
     wipe(s->sasl, sizeof(s->sasl));
     wipe(s->out, sizeof(s->out));
     s->out_len = s->out_pos = 0;

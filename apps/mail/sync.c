@@ -174,6 +174,11 @@ static bool save(sync_t *y) {
     return store_state_save(y->o->state, &y->state, y->file) || card(y, "the state can't be saved");
 }
 
+// At a folder's end: only if something is new since the last time.
+static bool save_rest(sync_t *y) {
+    return (!y->unsaved && y->state.uidvalidity == y->uidvalidity && y->state.uidnext == y->uidnext) || save(y);
+}
+
 static bool file_path(const sync_t *y, char out[STORE_PATH + 64], uint32_t uid, unsigned flags) {
     return mail_maildir_path(y->o->maildir, uid, y->uidvalidity, flags, out, STORE_PATH + 64);
 }
@@ -957,7 +962,7 @@ static bool folder(sync_t *y) {
     if (!decide(y) || !send_changes(y) || !drop_gone(y))
         return false;
     index_keep(&y->index, &y->state);
-    return download(y, 1) && download(y, 2) && save(y);
+    return download(y, 1) && download(y, 2) && save_rest(y);
 }
 
 bool sync_folder(sync_t *y, const sync_opts_t *o, sync_stats_t *stats) {

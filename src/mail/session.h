@@ -15,7 +15,8 @@
 //
 // The password goes in once, at mail_session_start(): it is encoded into the AUTHENTICATE line at
 // once and the copy is wiped as soon as that line has been handed to the transport (or the
-// session ends). What the server says (its texts, an [ALERT]) is someone else's data: the texts
+// session ends). A program never has it: there core 0 sends it, by mail_session_start_login()'s hook.
+// What the server says (its texts, an [ALERT]) is someone else's data: the texts
 // this module keeps (mail_session_error(), mail_session_alert()) are printable ASCII only,
 // anything else replaced by '?', and cut at MAIL_SESSION_TEXT_MAX.
 
@@ -112,6 +113,8 @@ typedef struct {
     bool sasl_sent;                     // the encoded credentials went out
     char sasl[352];                     // base64("\0user\0password"), wiped once sent
     size_t sasl_len;
+    int (*login)(void *ctx);            // sends the credentials instead of sasl[]; NULL: sasl[] has them
+    bool login_due;                     // login() is to be called, until it has taken them
     uint8_t out[MAIL_SESSION_OUT_MAX];  // what is still to be written
     size_t out_len, out_pos;
     unsigned waits, wait_idx;           // synchronizing literals: send up to wait_at[wait_idx],
@@ -137,6 +140,13 @@ typedef struct {
 // can't be sent (too long, a NUL in them).
 bool mail_session_start(mail_session_t *s, const mail_io_t *io, const char *user,
                         const char *password, size_t n, uint32_t now_ms);
+
+// The same for a caller that doesn't have the password. login (with io's ctx) writes base64("\0user\0password") to the
+// connection, and no more, behind what io->write() took: 1 once it has taken it, 0 for not now, < 0 failed. It is asked again
+// until it has, at most once for a session after that.
+void mail_session_start_login(mail_session_t *s, const mail_io_t *io, int (*login)(void *ctx), uint32_t now_ms);
+// Is there something for the connection to take?
+bool mail_session_sending(const mail_session_t *s);
 
 // Advance. Returns the state.
 mail_state_t mail_session_step(mail_session_t *s, uint32_t now_ms);
