@@ -128,6 +128,7 @@ native_look_t native_look(const box_mem_t *mem, uint32_t number, const uint32_t 
     case SOS_CALL_SCREEN_CLOSE:
         return by_number(number, 0, 0);
     // Connections (net/progconn_abi.h). Core 0 answers -SOS_ENOSYS where it has none.
+    case SOS_CALL_SECRET_SEND:
     case SOS_CALL_CONNECT:              // too long is refused, not cut: half a structure is none
         if (!box_may(mem, a[0], a[1], false))
             return answer(-SOS_EFAULT);

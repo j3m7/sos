@@ -43,6 +43,7 @@ static bool account_key(uint8_t out[MAIL_KEY_LEN]) {
 static const char *const use_info[MAILKEY_USES] = {
     [MAILKEY_IRC] = "SOS v1 irc account key",
     [MAILKEY_SSH_USER] = "SOS v1 ssh user key",
+    [MAILKEY_SECRETS] = "SOS v1 server secret key",
 };
 
 bool mailkey_derive(mailkey_use_t use, uint8_t out[MAIL_KEY_LEN]) {

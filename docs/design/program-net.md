@@ -1,7 +1,7 @@
 # Connections and secrets for programs: design note
 
-Status (2026-12-27): **steps 1 and 2 of §10 are done, in test images only** (`net/progconn.c`; its structures are in
-`net/progconn_abi.h`). It gives native programs
+Status (2026-12-27): **steps 1 to 3 of §10 are done, in test images only** (`net/progconn.c`, `core/secrets.c`; the
+structures are in `net/progconn_abi.h`); the third hasn't run on a board. It gives native programs
 ([native.md](native.md)) what a network client needs, with no call that knows a protocol. The first
 users are a small IRC client and the mail program ([mail-program.md](mail-program.md)). §11 has the
 user's answers, §12 what is not verified.
@@ -116,8 +116,11 @@ isn't given it, but a hostile one can still get it from the server: see "What is
   accounts' is. A program can't read it: no program runs as root.
 - **Sealed** as those are: AES-256-GCM, a key from the same base with a use of its own
   (`mailkey_derive()`), bound to the owner, the name and the servers. A file that is edited, renamed or
-  moved to another user no longer opens. `config reset` ends all of them.
-- **Up to four servers**, since a mail account's IMAP and SMTP servers take one password.
+  moved to another user no longer opens. `config reset` ends all of them; the files stay, as mail's do, and
+  `secret list` says that they don't open: to whoever has the number then, with their names and servers.
+- **Up to four servers**, since a mail account's IMAP and SMTP servers take one password. A secret has up to 255
+  bytes, a user up to 32 of them.
+- **Root has none**, since its programs run as "nobody" (§5): `secret` says so.
 - **Programs only send it.** There is no call that gives it, lists the names or adds one.
 
 ```c
@@ -144,14 +147,15 @@ Core 0 puts `before`, the secret and `after` together, encodes that if asked, an
 **The rules,** all tested on core 0:
 
 - The connection is TLS, its handshake is over, and its certificate was accepted, dates included: while the
-  clock isn't set, no secret is sent (`dates_unchecked`, `tls/tls.h`). A schedule's
-  first run after a start may wait for that.
+  clock isn't set, a program's TLS connection fails at once, and `CONN_INFO` says why. (`dates_unchecked`,
+  `tls/tls.h`, is tested all the same.) A schedule's first run after a start may meet that.
 - The host and port it was opened to are among the secret's.
 - **Once for a connection.** Otherwise a program that was taken over could log in, then send the
   secret again as the text of a message and read it back. An HTTP client that logs in at every
   request opens a connection for each.
 - The secret's bytes go out in order with the program's own writes. Core 0's copy is wiped once
   they are taken, and when the connection ends.
+- A refusal doesn't count as the once.
 
 **What is left: a hostile program can learn the secret.** One send is enough, if the server repeats what it
 was sent. IMAP answers a command with the command's own tag, so a secret sent as the tag comes back; IRC's
@@ -202,12 +206,12 @@ Since then an entry has its user (permissions.md §8.1), so the reason is weaker
 - **At a program's end**, however it came, its connections are closed and its waiting secret is wiped,
   in the step that closes its files. The next program starts after that.
 - **Memory:** the connection as for any client, in SRAM. The table with its buffers is 9.3 KB, in PSRAM, from a
-  program's first `CONNECT` to its end. The secret's line will be in SRAM.
+  program's first `CONNECT` to its end. The secret's line, 1.8 KB, is in SRAM until TLS has taken it.
 
 ## 8. Errors
 
-No new numbers. `EAGAIN` not now, or a secret while the clock isn't set, `EACCES` a server that isn't the secret's or a connection without TLS,
-`ENOENT` no such secret, `EBUSY` the secret was sent on this connection already, `ENOMEM` no memory for the connection, `EINVAL`
+No new numbers. `EAGAIN` not now, `EACCES` a server that isn't the secret's or a connection without TLS,
+`ENOENT` no such secret, `EIO` one that doesn't open any more, `EBUSY` the secret was sent on this connection already, `ENOMEM` no memory for the connection, `EINVAL`
 the wrong kind or state, `EFAULT` a span outside the program. A connection that isn't admitted (memory, the board's two) is opened and has failed
 at once, so that `CONN_INFO` can say why.
 
@@ -270,4 +274,5 @@ from ftp.gnu.org over TLS, by `sdk/tests/net/get.c`, which drops it, and by `fet
   (email-sync.md §5).
 - That one `POLL` for keys and network can share the screen's wait without a change to
   `taskscreen.c`.
+- How long `secret list` holds core 0 with 32 of them: a file read and a key derived for each, in one go.
 - The structures' sizes, and that 512 bytes of text around a secret are enough.

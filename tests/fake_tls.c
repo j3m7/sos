@@ -5,6 +5,8 @@
 
 #include "fake_tls.h"
 
+#include "core/keyprov.h"
+
 #include <stdio.h>
 #include <string.h>
 
@@ -120,4 +122,10 @@ bool tls_start_tls(tls_conn_t *c) {
 void tls_close(tls_conn_t *c) {
     c->open = false;
     fake_tls_closed++;
+}
+
+size_t fake_wiped;
+void keyprov_wipe(void *p, size_t len) {
+    memset(p, 0, len);
+    fake_wiped += len;
 }

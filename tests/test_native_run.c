@@ -24,7 +24,7 @@ static bool answers(native_look_t l, int32_t value) {
 }
 
 TEST(numbers) {
-    static const uint32_t UNKNOWN[] = { 0, 15, 19, 23, 29, 45, 47, 100, 0x7fffffff, 0xffffffff };
+    static const uint32_t UNKNOWN[] = { 0, 15, 19, 23, 29, 47, 100, 0x7fffffff, 0xffffffff };
     for (size_t i = 0; i < sizeof UNKNOWN / sizeof *UNKNOWN; i++)
         CHECK(answers(look(UNKNOWN[i], 1, 0x11202000, 4), -SOS_ENOSYS));
 }
@@ -56,6 +56,7 @@ TEST(asks) {
         { SOS_CALL_READDIR, { 1, D, 9999 }, { 1, 4096 }, { { 0 } }, { D, 4096 } },
         { SOS_CALL_CLOSEDIR, { 1 }, { 1 }, { { 0 } }, { 0 } },
         { SOS_CALL_CONNECT, { C, 76 }, { 0 }, { { C, 76 } }, { 0 } },
+        { SOS_CALL_SECRET_SEND, { C, 560 }, { 0 }, { { C, 560 } }, { 0 } },
         { SOS_CALL_START_TLS, { 64, 7, 7, 7 }, { 64 }, { { 0 } }, { 0 } },
         { SOS_CALL_CONN_INFO, { 64, D, 9999 }, { 64, 4096 }, { { 0 } }, { D, 4096 } },
         { SOS_CALL_POLL, { END - 64, 8, 500 }, { 500 }, { { END - 64, 64 } }, { END - 64, 64 } },
@@ -86,6 +87,7 @@ TEST(a_list) {
     CHECK(answers(look(SOS_CALL_POLL, 0x11200000, 1, 0), -SOS_EFAULT));
     CHECK(answers(look(SOS_CALL_POLL, 0x11210000 - 15, 2, 0), -SOS_EFAULT));
     CHECK(answers(look(SOS_CALL_CONNECT, 0x11202000, SOS_IO_MAX + 1, 0), -SOS_EINVAL));
+    CHECK(answers(look(SOS_CALL_SECRET_SEND, 0x11202000, SOS_IO_MAX + 1, 0), -SOS_EINVAL));
 }
 
 // Every span of every call: not its own, or not to be written.
@@ -104,7 +106,7 @@ TEST(asks_with_bad_spans) {
         { SOS_CALL_LSEEK, 1, -1, true }, { SOS_CALL_GETCWD, 0, 1, true }, { SOS_CALL_TIME, 0, -1, true },
         { SOS_CALL_CLOCK, 0, -1, true }, { SOS_CALL_HEAP, 0, -1, true }, { SOS_CALL_SCREEN_OPEN, 0, 1, true },
         { SOS_CALL_SCREEN_DRAW, 0, 1, false }, { SOS_CALL_SCREEN_KEY, 0, 1, true },
-        { SOS_CALL_CONNECT, 0, 1, false }, { SOS_CALL_CONN_INFO, 1, 2, true }, { SOS_CALL_RANDOM, 0, 1, true },
+        { SOS_CALL_CONNECT, 0, 1, false }, { SOS_CALL_SECRET_SEND, 0, 1, false }, { SOS_CALL_CONN_INFO, 1, 2, true }, { SOS_CALL_RANDOM, 0, 1, true },
     };
     for (size_t i = 0; i < sizeof SPAN / sizeof *SPAN; i++) {
         for (size_t k = 0; k < sizeof BAD / sizeof *BAD; k++) {

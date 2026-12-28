@@ -655,7 +655,8 @@ target_include_directories(test_native_core1 PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
 target_compile_definitions(test_native_core1 PRIVATE NATIVE_DATA="${CMAKE_CURRENT_SOURCE_DIR}/data/native")
 add_test(NAME native_core1 COMMAND test_native_core1)
 # src/net/progconn.c: a program's connections (program-net.md), over a TLS that does what the test says.
-add_executable(test_progconn test_progconn.c fake_tls.c ${SOS_ROOT}/src/net/progconn.c)
+add_executable(test_progconn test_progconn.c fake_tls.c ${SOS_ROOT}/src/net/progconn.c
+    ${SOS_ROOT}/src/script/script_codec.c ${SOS_ROOT}/src/core/heaptag.c)
 target_include_directories(test_progconn PRIVATE ${SOS_ROOT}/src)
 add_test(NAME progconn COMMAND test_progconn)
 # src/native/run_host.c, core 0's side whole.
@@ -668,7 +669,7 @@ target_include_directories(test_native_host PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/
 target_compile_definitions(test_native_host PRIVATE NATIVE_DATA="${CMAKE_CURRENT_SOURCE_DIR}/data/native")
 add_test(NAME native_host COMMAND test_native_host)
 # The same as a test build has it, with the calls on connections.
-add_executable(test_native_host_net test_native_host.c fake_tls.c ${SOS_ROOT}/src/net/progconn.c ${SOS_ROOT}/src/native/run_host.c ${SOS_ROOT}/src/native/run_call.c
+add_executable(test_native_host_net test_native_host.c fake_tls.c ${SOS_ROOT}/src/net/progconn.c ${SOS_ROOT}/src/script/script_codec.c ${SOS_ROOT}/src/native/run_host.c ${SOS_ROOT}/src/native/run_call.c
     ${SOS_ROOT}/src/files/openfiles.c ${SOS_ROOT}/src/native/load.c ${SOS_ROOT}/src/native/box_check.c ${SOS_ROOT}/src/core/core1_regions.c
     ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/script/script_opts.c ${SOS_ROOT}/src/core/heaptag.c
     ${SOS_ROOT}/src/edit/taskscreen.c ${SOS_ROOT}/src/script/script_screen_view.c ${SOS_ROOT}/src/edit/screen.c
@@ -1873,6 +1874,15 @@ if (TARGET wolfcrypt_host AND OpenSSL_FOUND)
     target_include_directories(test_irc_setup PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
     target_link_libraries(test_irc_setup PRIVATE wolfcrypt_host)
     add_test(NAME irc_setup COMMAND test_irc_setup)
+
+    # `secret` (src/core/secrets.c): the users' secrets for servers, sealed as mail's passwords are.
+    add_executable(test_secrets test_secrets.c ${SOS_ROOT}/src/core/secrets.c ${SOS_ROOT}/src/mail/mailkey.c
+        ${SOS_ROOT}/src/mail/mailseal.c ${SOS_ROOT}/src/mail/account.c ${SOS_ROOT}/src/mail/draft.c
+        ${SOS_ROOT}/src/core/seal.c ${SOS_ROOT}/src/core/keyprov.c ${SOS_ROOT}/src/core/rootsecret.c
+        ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/core/heaptag.c ${FS_MEM_SRC})
+    target_include_directories(test_secrets PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
+    target_link_libraries(test_secrets PRIVATE wolfcrypt_host)
+    add_test(NAME secrets COMMAND test_secrets)
 
     # src/ssh/hostkey.c: the host key and its owner, with stand-ins for the settings and key
     # generation (tests/stubs).

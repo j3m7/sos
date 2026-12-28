@@ -31,6 +31,7 @@
 
 #ifdef SOS_TEST_COMMANDS
 #include "core/random.h"
+#include "core/secrets.h"
 #include "fake_tls.h"
 #include "net/progconn_abi.h"
 #endif
@@ -1687,6 +1688,18 @@ bool random_bytes(void *ctx, uint8_t *to, size_t len) {
     return !no_random;
 }
 
+static secret_result_t secret_is;
+static unsigned secret_uid;
+secret_result_t secrets_open(uint16_t uid, const char *name, const char *host, uint16_t port,
+                             char to[SECRET_LEN_MAX + 1]) {
+    memset(to, 0, SECRET_LEN_MAX + 1);
+    secret_uid = uid;
+    CHECK(!strcmp(name, "mail") && !strcmp(host, "h") && port == 443);
+    if (secret_is == SECRET_OK)
+        strcpy(to, "pw");
+    return secret_is;
+}
+
 static void connects(void) {
     fresh();
     fake_tls_reset();
@@ -1746,6 +1759,26 @@ TEST(connections) {
     native("native /prog");             // the next one has none of them
     loaded();
     CHECK_EQ(call(SOS_CALL_READ, SOS_CONN_FIRST, 10, NULL).value, -SOS_EBADF);
+    core1_ends(NATIVE_EXITED, 0);
+    while (step(false)) {}
+    nothing_held();
+}
+
+// Its user's, whoever that is, and not left in what core 1 shares.
+TEST(a_secret) {
+    static const struct { secret_result_t is; int32_t want; } S[] = {
+        { SECRET_NONE, -SOS_ENOENT }, { SECRET_OTHER_SERVER, -SOS_EACCES }, { SECRET_SHUT, -SOS_EIO },
+        { SECRET_NO_MEMORY, -SOS_ENOMEM }, { SECRET_FAILED, -SOS_EIO }, { SECRET_OK, 0 },
+    };
+    connects();
+    sos_secret_send_t a = { .bytes = sizeof a, .handle = SOS_CONN_FIRST, .form = SOS_SECRET_RAW, .name = "mail" };
+    for (size_t i = 0; i < sizeof S / sizeof *S; i++) {
+        secret_is = S[i].is;
+        CHECK_EQ(call_in(1, SOS_CALL_SECRET_SEND, 0, 0, (const char *)&a, sizeof a).value, S[i].want);
+    }
+    CHECK(fake_tls[0].sent_len == 2 && !memcmp(fake_tls[0].sent, "pw", 2));
+    CHECK_EQ(memmem(t->data, SOS_IO_MAX, "pw", 2), NULL);
+    CHECK_EQ(secret_uid, 1000);
     core1_ends(NATIVE_EXITED, 0);
     while (step(false)) {}
     nothing_held();
@@ -1827,6 +1860,7 @@ TEST_MAIN(
     map_arena();
 #ifdef SOS_TEST_COMMANDS
     RUN(connections);
+    RUN(a_secret);
     RUN(connections_of_a_stopped_one);
     RUN(connections_go_on);
 #else

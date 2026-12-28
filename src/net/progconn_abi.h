@@ -16,7 +16,7 @@ enum {
     SOS_CALL_START_TLS = 42,            // handle, after SOS_CONN_CLEAR_FIRST: 0; the handshake goes on
     SOS_CALL_CONN_INFO = 43,            // handle, to, bytes (sos_conn_info_t): how many
     SOS_CALL_POLL = 44,                 // list, how many, ms at most: how many are ready, 0 when the time is over
-    // 45: a secret into a connection, not there yet.
+    SOS_CALL_SECRET_SEND = 45,          // from, bytes (sos_secret_send_t): 0 once taken, and sent as a write is
     SOS_CALL_RANDOM = 46,               // to, bytes: how many, SOS_RANDOM_MAX at most
 };
 
@@ -69,6 +69,24 @@ typedef struct {
     char issuer[128];
 } sos_conn_info_t;
 
+// One of the user's secrets (`secret add`) into a connection, with text of the program's around it. The program isn't
+// given it. Once for a connection, over TLS, to a server the secret is for. -SOS_EAGAIN: a write is still on its
+// way or the handshake isn't over (or the certificate's dates weren't checked, which no program's connection gets
+// to: while the clock isn't set it fails). -SOS_EACCES: a connection without TLS, or another server. -SOS_EBUSY: this connection had
+// one. -SOS_ENOENT: no such secret. -SOS_EIO: the connection is over, or the secret can't be read any more.
+#define SOS_SECRET_RAW    1u            // sos_secret_send_t.form
+#define SOS_SECRET_BASE64 2u            // the three together, encoded
+#define SOS_SECRET_TEXT   512u
+
+typedef struct {
+    uint32_t bytes;                     // of this structure. More than the firmware knows must be zero
+    int32_t handle;
+    uint32_t form;
+    char name[32];                      // with its zero
+    uint16_t before, after;             // bytes of each in `text`, one behind the other
+    uint8_t text[SOS_SECRET_TEXT];
+} sos_secret_send_t;
+
 #define SOS_POLL_READ   1u              // want and got: a read has bytes, the end or an error to give
 #define SOS_POLL_WRITE  2u              // a write would be taken, and all before it is on its way
 #define SOS_POLL_FAILED 4u              // got only, always told: the connection failed
@@ -80,7 +98,8 @@ typedef struct {
     uint16_t want, got;
 } sos_poll_t;
 
-_Static_assert(sizeof(sos_connect_t) == 76 && sizeof(sos_conn_info_t) == 328 && sizeof(sos_poll_t) == 8,
+_Static_assert(sizeof(sos_connect_t) == 76 && sizeof(sos_conn_info_t) == 328 && sizeof(sos_poll_t) == 8 &&
+               sizeof(sos_secret_send_t) == 560,
                "a promise to programs");
 
 #endif

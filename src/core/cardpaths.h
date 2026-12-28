@@ -45,6 +45,7 @@
 #define CARD_PKG_CONF       CARD_CONF "/pkg"        // packages (src/pkg/): root's
 #define CARD_PKG_KEYS       CARD_PKG_CONF "/keys"   // ... the keys trusted to sign them
 #define CARD_PKG_SOURCE     CARD_PKG_CONF "/source" // ... the repository's URL, if not the built-in one
+#define CARD_SECRETS        CARD_CONF "/secrets"    // users' secrets for servers: <this>/<uid>/<name> (core/secrets.h)
 #define CARD_CONF_TMP       CARD_CONF "/tmp"        // staging for /var/conf
 #define CARD_MAIL           CARD_VAR "/mail"        // a user's mail: <this>/<uid>/ (src/mail/mailpath.h)
 // What is inside one user's /var/mail/<uid>, one level down from the account's name (the

@@ -8,7 +8,10 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "core/heaptag.h"
+#include "core/keyprov.h"
 #include "native/abi.h"
+#include "script/script_codec.h"
 
 static progconn_one_t *one_of(progconn_t *p, uint32_t handle) {
     uint32_t i = handle - SOS_CONN_FIRST;       // a number below it becomes a huge one
@@ -21,6 +24,7 @@ bool progconn_takes(const openfiles_req_t *req) {
     case SOS_CALL_START_TLS:
     case SOS_CALL_CONN_INFO:
     case SOS_CALL_POLL:
+    case SOS_CALL_SECRET_SEND:
         return true;
     case SOS_CALL_READ:
     case SOS_CALL_WRITE:
@@ -46,6 +50,18 @@ static void look_ahead(progconn_one_t *o) {
     o->ahead_len = n > 0 ? (uint32_t)n : 0;
 }
 
+// Text and secret, and behind them the same encoded.
+#define LINE_RAW (SOS_SECRET_TEXT + PROGCONN_SECRET)
+#define LINE_MAX_BYTES (LINE_RAW + LINE_RAW / 3 * 4 + 8)
+
+static void out_done(progconn_one_t *o) {
+    o->out_at = o->out_len = 0;
+    if (o->line)
+        keyprov_wipe(o->line, LINE_MAX_BYTES);
+    heap_release(HEAP_NATIVE, o->line);
+    o->line = NULL;
+}
+
 static void push_out(progconn_one_t *o) {
     // First what the server said last: a write to one that has gone fails the connection, and with it goes
     // what came before.
@@ -55,10 +71,10 @@ static void push_out(progconn_one_t *o) {
         tls_state_t s = tls_state(o->c);
         if (!carries(s)) {
             if (s == TLS_CLOSED || s == TLS_FAILED)
-                o->out_at = o->out_len = 0;     // it will never go
+                out_done(o);                    // it will never go
             return;
         }
-        const uint8_t *from = o->out + o->out_at;
+        const uint8_t *from = (o->line ? o->line : o->out) + o->out_at;
         size_t n = o->out_len - o->out_at;
         int put = s == TLS_CLEAR ? tls_clear_write(o->c, from, n) : tls_write(o->c, from, n);
         if (put > 0)
@@ -66,11 +82,12 @@ static void push_out(progconn_one_t *o) {
         else if (!put)
             return;
     }
-    o->out_at = o->out_len = 0;
+    out_done(o);
 }
 
 static void one_close(progconn_one_t *o) {
     tls_close(o->c);
+    out_done(o);
     memset(o, 0, sizeof *o);
 }
 
@@ -118,6 +135,8 @@ static int32_t do_connect(progconn_t *p, const uint8_t *data, uint32_t len) {
     memset(one, 0, sizeof *one);
     one->c = a.flags == SOS_CONN_PLAIN ? tls_open_plain(a.host, a.port, NULL, a.timeout_ms, TLS_USER)
                                        : tls_open_ex(a.host, a.port, &o, a.timeout_ms, TLS_USER);
+    memcpy(one->host, a.host, sizeof one->host);
+    one->port = a.port;
     return one->c ? SOS_CONN_FIRST + i : -SOS_ENOMEM;
 }
 
@@ -214,6 +233,60 @@ static int32_t do_write(progconn_one_t *o, const uint8_t *data, uint32_t len) {
     return (int32_t)len;
 }
 
+// Before, the secret and after as the form has it. In o->line, so that the secret is in one place in SRAM and goes
+// out as any write does.
+static int32_t do_secret(progconn_t *p, const uint8_t *data, uint32_t len) {
+    sos_secret_send_t a;
+    if (len < sizeof a || len > SOS_IO_MAX)
+        return -SOS_EINVAL;
+    memcpy(&a, data, sizeof a);
+    if (a.bytes != len)
+        return -SOS_EINVAL;
+    for (uint32_t i = sizeof a; i < len; i++)
+        if (data[i])
+            return -SOS_EINVAL;
+    progconn_one_t *o = one_of(p, (uint32_t)a.handle);
+    if (!o)
+        return -SOS_EBADF;
+    if ((a.form != SOS_SECRET_RAW && a.form != SOS_SECRET_BASE64) || !memchr(a.name, 0, sizeof a.name) ||
+        (uint32_t)a.before + a.after > SOS_SECRET_TEXT)
+        return -SOS_EINVAL;
+    push_out(o);
+    look_ahead(o);
+    tls_state_t s = tls_state(o->c);
+    if (tls_is_plain(o->c) || s == TLS_CLEAR)
+        return -SOS_EACCES;
+    if (s == TLS_CLOSED || s == TLS_FAILED)
+        return -SOS_EIO;
+    if (o->secret_sent)
+        return -SOS_EBUSY;
+    if (s != TLS_READY || o->out_len || tls_stats(o->c)->dates_unchecked)
+        return -SOS_EAGAIN;
+    uint8_t *line = heap_zalloc_in(HEAP_NATIVE, HEAP_INTERNAL, LINE_MAX_BYTES);
+    if (!line)
+        return -SOS_ENOMEM;
+    memcpy(line, a.text, a.before);
+    char *secret = (char *)line + a.before;
+    int32_t err = p->secret ? p->secret(a.name, o->host, o->port, secret) : -SOS_ENOENT;
+    o->line = line;                             // out_done() wipes it from here on
+    if (err) {
+        out_done(o);
+        return err;
+    }
+    size_t n = a.before + strnlen(secret, PROGCONN_SECRET);
+    memcpy(line + n, a.text + a.before, a.after);
+    n += a.after;
+    if (a.form == SOS_SECRET_BASE64) {
+        script_b64_encode(line, n, (char *)line + LINE_RAW, false);
+        n = script_b64_encoded_len(n, false);
+        memmove(line, line + LINE_RAW, n);
+    }
+    o->out_len = (uint32_t)n;
+    o->secret_sent = true;
+    push_out(o);
+    return 0;
+}
+
 static uint16_t ready(progconn_one_t *o, uint16_t want) {
     uint16_t got = 0;
     if (want & SOS_POLL_READ) {
@@ -287,6 +360,10 @@ bool progconn_serve(progconn_t *p, const openfiles_req_t *req, uint8_t *data, ui
     *due = UINT64_MAX;
     if (req->number == SOS_CALL_CONNECT) {
         ans->value = do_connect(p, data, req->len);
+        return true;
+    }
+    if (req->number == SOS_CALL_SECRET_SEND) {
+        ans->value = do_secret(p, data, req->len);
         return true;
     }
     if (req->number == SOS_CALL_POLL)
