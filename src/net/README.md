@@ -105,8 +105,8 @@ when `wifi ap on` was saved, and stops it when it wasn't. It works the key out f
 the chip lets nobody in when it is given the passphrase. WPA3 has no such key and takes the passphrase;
 with both on offer the driver has one field for the two, so it gets the passphrase and
 `__wrap_cyw43_ll_wifi_ap_init()` sets the WPA2 key after it, before the network is on the air. The chip
-keeps its first WPA3 password until it is reset, so a new passphrase then waits for a restart. The driver's interface gets its address, and no
-gateway, in the driver's own hook (`config/cyw43_sos.h`), before anything is on the air. Meanwhile the
+keeps its first WPA3 password until it is reset, so a new passphrase then waits for a restart.
+The driver's interface gets its address, and no gateway, in the driver's own hook (`config/cyw43_sos.h`), before anything is on the air. Meanwhile the
 station stays enabled with nothing to do (`be_quiet()` in `wifi.c`): no address, no join, no scan, as
 each would take the radio off the channel. lwIP then has no DNS servers (`dns_servers_off()`).
 `ap_dhcp.c` is its DHCP server's socket, `dhcpd.c` what that says: only clients that are on the chip's list
@@ -235,6 +235,40 @@ its restarts. So `keys_lost()` takes an association that has had no keys for 3 s
 board leaves and joins anew. Tried against that access point, traffic was back 10.6 to 13.2 s after
 it was, 4 of 4; without this, never. An open network has no keys to miss.
 
+## WPA2 or WPA3
+
+`wifi_sec.c` reads what each access point offers from the elements of its beacon, which the chip's scan
+record ends with (the driver says "WPA2" of both), and chooses for the network picked, by what all its
+access points offer together:
+
+| on offer | joined with |
+|---|---|
+| WPA2 | WPA2 |
+| WPA3 | WPA3 |
+| both | WPA2 |
+| not known: hidden, or not seen by the scan | WPA2, and after the tries of a round WPA3, in turn |
+| anything, for a network joined with WPA3 before | WPA3; not at all if it isn't on offer |
+
+- **Both: WPA2 for now.** A connection with WPA3 is reported to drop after about 11 hours with this chip
+  (georgerobotics/cyw43-driver issue 161), and these networks work with WPA2. `PREFER_WPA3` in `wifi.c` is
+  the other choice, for test images `-DSOS_TEST_WIFI_PREFER_WPA3=ON`.
+- **Never back to WPA2:** whoever sets up an access point with the network's name and WPA2 gets, from a
+  board that joins it, enough to try passphrases against at leisure. So 3 s after a connection with WPA3
+  that is saved with the network, and from then on it isn't joined with less; `wifi` says so. The first
+  connection isn't protected by that. The driver has a way back of its own, to WPA, which
+  `__wrap_cyw43_ll_wifi_set_wpa_auth()` closes for a join with WPA3. `wifi set`, or `wifi remove` and
+  `wifi add`, forgets it.
+- **Refused once, asked twice** (`wpa3_once_more()`): the chip keeps the key of its last WPA3 connection
+  with an access point and comes with that first. One that has started over since refuses it (reason 53);
+  the chip then associates without a login and never gets keys, with the right password. That makes it
+  forget the key: the next join got in, 4 of 4. Nothing found makes it forget before (`pmkid_info`, the
+  chip down and up). So a wrong password is reported after two joins, some 13 s.
+  A network that was joined with WPA3 before took this password, so a refusal there counts as a passing
+  failure, with more tries before another network gets its turn: an access point that hasn't noticed that
+  the board was gone refuses it for a while (`docs/design/access-point.md` §3.3).
+- **Access points that don't fit** the choice are left out when the strongest is looked for
+  (`wifi_sec_keep()`), or the board would move to one it can't join.
+
 ## The stored key
 
 A WPA2 network's key is PBKDF2-HMAC-SHA1 of the passphrase with the network's name as the salt,
@@ -262,9 +296,8 @@ and hands the chip the key in the passphrase's place, as 64 hex digits.
 - **Refused:** the access point answers a wrong key as it answers a wrong passphrase. The key
   is then removed and the passphrase tried once, at once; if that is refused too, it is "wrong
   password" as before, one join later than without a key.
-- **Which networks:** every join here asks for WPA2 (`auth_mode()`), also at an access point
-  that offers WPA3 beside it, and the key doesn't change that. A join with WPA3 would need the
-  passphrase itself; there is none in SOS.
+- **Which networks:** those joined with WPA2. A join with WPA3 takes the passphrase itself, and once a
+  network was joined that way its key goes ([WPA2 or WPA3](#wpa2-or-wpa3)).
 
 Measured in December 2026 on a Pico 2 W and the access point of the sections above, 40 starts
 by `reboot`, with the stored key and with the passphrase in turn (one image with a switch):

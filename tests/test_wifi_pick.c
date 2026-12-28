@@ -7,7 +7,7 @@
 #include "test.h"
 
 static wifi_ap_t ap(uint8_t id, int rssi, uint8_t net) {
-    wifi_ap_t a = { { 2, 0, 0, 0, 0, id }, (int16_t)rssi, net };
+    wifi_ap_t a = { { 2, 0, 0, 0, 0, id }, (int16_t)rssi, net, 0 };
     return a;
 }
 

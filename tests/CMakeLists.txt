@@ -471,6 +471,11 @@ add_executable(test_wifi_keywait test_wifi_keywait.c ${SOS_ROOT}/src/net/wifi_ke
 target_include_directories(test_wifi_keywait PRIVATE ${SOS_ROOT}/src)
 add_test(NAME wifi_keywait COMMAND test_wifi_keywait)
 
+# src/net/wifi_sec.c: what an access point offers, and WPA2 or WPA3.
+add_executable(test_wifi_sec test_wifi_sec.c ${SOS_ROOT}/src/net/wifi_sec.c)
+target_include_directories(test_wifi_sec PRIVATE ${SOS_ROOT}/src)
+add_test(NAME wifi_sec COMMAND test_wifi_sec)
+
 # src/net/wifi_names.c: the network names a scan saw, for Tab at an SSID question.
 add_executable(test_wifi_names test_wifi_names.c ${SOS_ROOT}/src/net/wifi_names.c)
 target_include_directories(test_wifi_names PRIVATE ${SOS_ROOT}/src)

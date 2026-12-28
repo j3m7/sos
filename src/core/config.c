@@ -432,6 +432,8 @@ bool config_lists_valid(const sos_config_t *c) {
             return false;
         if (!n->password[0] && config_wifi_has_psk(n))     // no key without a passphrase
             return false;
+        if (n->wpa3 > 1 || (n->wpa3 && !n->password[0]))
+            return false;
         if (!n->ssid[0]) {
             used = false;
             if (n->password[0])
@@ -923,6 +925,14 @@ bool config_wifi_clear_psk(sos_config_t *cfg, const char *ssid) {
     wipe(cfg->wifi[i].psk, sizeof(cfg->wifi[i].psk));
     wipe(cfg->wifi[i].psk_check, sizeof(cfg->wifi[i].psk_check));
     return true;
+}
+
+bool config_wifi_set_wpa3(sos_config_t *cfg, const char *ssid, const char *password) {
+    int i = config_wifi_find(cfg, ssid);
+    if (i < 0 || !password[0] || strcmp(cfg->wifi[i].password, password))
+        return false;
+    cfg->wifi[i].wpa3 = 1;
+    return config_wifi_clear_psk(cfg, ssid);
 }
 
 bool config_wifi_prefer(sos_config_t *cfg, unsigned index) {

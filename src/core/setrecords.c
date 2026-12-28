@@ -150,6 +150,35 @@ static size_t wifi_psk_put(const void *rec, unsigned n, uint8_t v[SETTAB_ENTRY_M
     return 0;
 }
 
+// The networks joined with WPA3 (net/wifi_sec.h): a name each. As with the keys, one whose network isn't
+// there or is open is left out.
+static settab_result_t wifi_wpa3_get(void *rec, unsigned n, const uint8_t *v, size_t len) {
+    sos_config_t *c = rec;
+    (void)n;
+    if (!len || len > CONFIG_SSID_MAX || memchr(v, 0, len))
+        return SETTAB_DAMAGED;
+    for (unsigned i = 0; i < CONFIG_WIFI_NETS; i++) {
+        config_wifi_net_t *net = &c->wifi[i];
+        if (net->password[0] && strnlen(net->ssid, CONFIG_SSID_MAX) == len && !memcmp(net->ssid, v, len))
+            net->wpa3 = 1;
+    }
+    return SETTAB_OK;
+}
+
+// Entry n: the n-th of them.
+static size_t wifi_wpa3_put(const void *rec, unsigned n, uint8_t v[SETTAB_ENTRY_MAX]) {
+    const sos_config_t *c = rec;
+    for (unsigned i = 0; i < CONFIG_WIFI_NETS; i++) {
+        const config_wifi_net_t *net = &c->wifi[i];
+        size_t name = strnlen(net->ssid, CONFIG_SSID_MAX);
+        if (!name || !net->password[0] || !net->wpa3 || n--)
+            continue;
+        memcpy(v, net->ssid, name);
+        return name;
+    }
+    return 0;
+}
+
 // A user: uid, name.
 static settab_result_t user_get(void *rec, unsigned n, const uint8_t *v, size_t len) {
     sos_config_t *c = rec;
@@ -327,6 +356,9 @@ static const settab_field_t system_fields[] = {
      .get = wifi_psk_get, .put = wifi_psk_put},
     // Firmware from before this field may ignore it: it uses the chip's own address.
     {.tag = 38 | SETREC_TAG_OPTIONAL, .kind = SETTAB_BYTES, .flags = SETTAB_NO_KEY, SYS(wifi_mac)},
+    // Firmware from before this field may ignore it: it joins with WPA2 only.
+    {.tag = 39 | SETREC_TAG_OPTIONAL, .kind = SETTAB_LIST, .flags = SETTAB_NO_KEY, SYS(wifi),
+     .max = CONFIG_WIFI_NETS, .longest = CONFIG_SSID_MAX, .get = wifi_wpa3_get, .put = wifi_wpa3_put},
 };
 
 const settab_t settings_system_table = {

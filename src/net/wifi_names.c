@@ -64,7 +64,7 @@ void wifi_station_channels(unsigned middle, bool n, unsigned primary, uint8_t *c
 
 void wifi_stations_add(wifi_station_t *list, unsigned *count, bool *full, const uint8_t bssid[6],
                        const uint8_t *ssid, size_t len, unsigned channel, unsigned second,
-                       int rssi) {
+                       uint8_t offers, int rssi) {
     if (len > WIFI_NAME_LEN_MAX)
         return;
     unsigned n = *count;
@@ -103,6 +103,7 @@ void wifi_stations_add(wifi_station_t *list, unsigned *count, bool *full, const 
     }
     e.channel = (uint8_t)channel;
     e.second = (uint8_t)second;
+    e.offers = offers;
     e.rssi = (int16_t)rssi;
     // Take the entry out, then put it back where its reading sorts it (strongest first).
     while (i > 0 && list[i - 1].rssi < e.rssi) {

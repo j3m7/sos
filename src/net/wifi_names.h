@@ -36,6 +36,7 @@ typedef struct {
     uint8_t bssid[6];
     uint8_t channel;        // the one it is on (its primary channel)
     uint8_t second;         // 40 MHz wide: the channel it uses besides, 4 away; else 0
+    uint8_t offers;         // WIFI_SEC_* (net/wifi_sec.h), 0: not known
     int16_t rssi;           // dBm, the strongest reading
 } wifi_station_t;
 
@@ -49,14 +50,14 @@ void wifi_station_channels(unsigned middle, bool n, unsigned primary, uint8_t *c
                            uint8_t *second);
 
 // Add what a scan heard from the access point `bssid`. The list (`*count` entries of
-// WIFI_STATIONS_MAX) keeps one entry per address, strongest first, with the channels of its
-// strongest reading. A reading with a name gives it to an entry that had none (a hidden network
+// WIFI_STATIONS_MAX) keeps one entry per address, strongest first, with the channels and
+// security (`offers`) of its strongest reading. A reading with a name gives it to an entry that had none (a hidden network
 // answers some scans with its name). When the list is full a weaker access point than all of it
 // is dropped and a stronger one pushes out the weakest: `*full` is set then, and never cleared.
 // A name longer than an SSID may be is a broken frame and is left out.
 void wifi_stations_add(wifi_station_t *list, unsigned *count, bool *full, const uint8_t bssid[6],
                        const uint8_t *ssid, size_t len, unsigned channel, unsigned second,
-                       int rssi);
+                       uint8_t offers, int rssi);
 
 // Has it no name to show (a hidden network: no bytes, or only NUL bytes)?
 bool wifi_station_hidden(const wifi_station_t *s);
