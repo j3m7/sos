@@ -67,10 +67,10 @@ one() {
     has "plain$l.out" "ended with 0"
     hasnt "plain$l.log" "CAP"
     # Back to the oldest line, which stays there while three more come; and a short log, which pgup leaves as it is.
-    session back "$l" "" "?logged_in pgup ?logged_in pgdn $(spell '/join #sos')?red $(spell many)?line_59 $(spell later)pgup*6 ?Welcome_to .1200 ?Welcome_to pgdn*7 ?late_2 $(spell /quit)" \
+    session back "$l" "" "?logged_in pgup ?logged_in pgdn $(spell '/join #sos')?red $(spell many)?line_59 $(spell later)pgup*6 ?Welcome_to .1200 ?Welcome_to ctrl-o ?-!-_#sos ?late_2 $(spell /quit)" \
         -p -n ann irc.example
     has "back$l.out" "ended with 0"
-    session drop "$l" "" "?logged_in $(spell '/join #sos')?red $(spell drop)?disconnected ctrl-o ctrl-q" -p -n ann irc.example
+    session drop "$l" "" "?logged_in $(spell '/join #sos')?red $(spell drop)?disconnected ctrl-o ?-!-_#sos ctrl-q" -p -n ann irc.example
     has "drop$l.out" "ended with 0"
     session mute "$l" mute "?logging_in ctrl-q" -p -n ann irc.example
     has "mute$l.out" "ended with 0"

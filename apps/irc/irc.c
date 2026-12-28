@@ -303,7 +303,7 @@ static bool key(int k) {
     switch (k) {
     case '\r': case '\n':     return enter();
     case CTRL('Q'):           return leave();
-    case CTRL('O'):           channels(); break;
+    case CTRL('O'):           channels(); up = 0; break;
     case CTRL('N'):           irc_client_turn(&client, 1); break;
     case CTRL('P'):           irc_client_turn(&client, -1); break;
     case CTRL('U'):           cut(0, cursor); break;
