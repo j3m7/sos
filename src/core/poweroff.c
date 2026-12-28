@@ -15,7 +15,8 @@
 #include "files/sdcard.h"
 #endif
 
-static bool running, to_halt;
+static unsigned running, last;           // the number of the one under way, or 0; the last given
+static bool to_halt, written;
 static uint64_t until_us;
 
 bool poweroff_waits_for(char *buf, size_t len) {
@@ -34,25 +35,36 @@ bool poweroff_waits_for(char *buf, size_t len) {
     return false;
 }
 
-bool poweroff_begin(bool halt, uint64_t now_us) {
-    if (running)
-        return false;
-#if SOS_HAVE_FILES
-    logfile_flush();
-    (void)sdcard_commit();              // looked at again, and reported, at the end
-#endif
+unsigned poweroff_begin(bool halt, uint64_t now_us) {
+    if (running && now_us < until_us + POWEROFF_STALE_US)
+        return 0;
     to_halt = halt;
+    written = false;
     until_us = now_us + POWEROFF_WAIT_US;
-    running = true;
-    return true;
+    if (++last == 0)
+        last = 1;
+    running = last;
+    return running;
 }
 
-void poweroff_cancel(void) {
-    running = false;
+void poweroff_cancel(unsigned id) {
+    if (running == id)
+        running = 0;
 }
 
-poweroff_state_t poweroff_step(uint64_t now_us, char *text, size_t len) {
+poweroff_state_t poweroff_step(unsigned id, uint64_t now_us, char *text, size_t len) {
     text[0] = '\0';
+    if (!id || id != running) {
+        snprintf(text, len, "refused: another one took over");
+        return POWEROFF_REFUSED;
+    }
+#if SOS_HAVE_FILES
+    if (!written) {
+        logfile_flush();
+        (void)sdcard_commit();          // looked at again, and reported, at the end
+    }
+#endif
+    written = true;
 #if SOS_HAVE_FILES
     const char *busy = sdcard_busy();   // a format or a card job: not a matter of seconds
 #else
@@ -62,7 +74,7 @@ poweroff_state_t poweroff_step(uint64_t now_us, char *text, size_t len) {
     bool waits = !busy && poweroff_waits_for(held, sizeof(held));
     if (waits && now_us < until_us)
         return POWEROFF_WAITING;
-    running = false;
+    running = 0;
 #if SOS_HAVE_FILES
     logfile_flush();
     const char *err = sdcard_commit();

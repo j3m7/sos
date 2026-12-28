@@ -580,13 +580,14 @@ the LED five times a second, until a reset or a power cycle.
 
 `poweroff.c` holds the steps that make it safe to cut the power: write what is held back, wait up to
 10 s for open files, unmount the card. The `poweroff` command (`shell/shell.c`) and the shutdown button
-both run them, one at a time. Host tested (`tests/test_poweroff.c`).
+both run them, one at a time; one whose job was stopped (Ctrl-Z) is taken over once its wait is past. Host tested (`tests/test_poweroff.c`).
 
 The shutdown button is the Pico Plus 2 W's BOOTSEL button, which that board also wires to GPIO45. Held
 for 3 s, it shuts down and halts as `poweroff --halt` does, and is refused as that is, on an
 update's trial too. `pwrbtn.c` decides what counts as a hold (`tests/test_pwrbtn.c`): a button down
-since boot doesn't, nor do two presses on either side of a long pass. `pwrbtn_board.c` reads the pin
-once per pass of the main loop; `main.c` gives it the LED while it works.
+since boot doesn't, nor do two presses on either side of a long pass. It also runs the shutdown and
+says what the LED shows. `pwrbtn_board.c` reads the pin once per pass of the main loop and halts;
+`main.c` gives the button the LED while it works.
 
 ## Fault record (`fault.c`)
 

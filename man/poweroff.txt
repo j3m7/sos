@@ -55,6 +55,11 @@ THE SHUTDOWN BUTTON
         dark for 2 s, then  refused, for one of the reasons above: the board
         the usual patterns  runs on, and the log says why ('dmesg')
 
+    The steady light lasts a second at least, before a refusal too.
+    The fast blinks say that cutting the power is safe, not that every
+    write was taken: with a card that failed its last ones, the console
+    says so before the board stops.
+
     A shorter press does nothing. Let go of the button before a reset or
     before power comes back: held then, it starts the USB boot mode
     instead of SOS. A Pico 2 W has no such button.

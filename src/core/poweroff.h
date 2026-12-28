@@ -30,19 +30,23 @@ typedef enum {
     POWEROFF_READY_LOST,                // safe, but the card failed writes; the text says so
 } poweroff_state_t;
 
-// Starts one, writing what is held back first of all, so that a power cut during the wait loses
-// nothing written before it. False if one is under way already. The caller has asked whether it
-// may, and with `halt` whether new firmware is on trial (flashop_holding()).
-bool poweroff_begin(bool halt, uint64_t now_us);
+// Starts one and returns its number, or 0 if one is under way already. One that nobody has stepped
+// to its end POWEROFF_STALE_US past its wait (its job was stopped with Ctrl-Z) is taken over. The
+// caller has asked whether it may, and with `halt` whether new firmware is on trial
+// (flashop_holding()).
+#define POWEROFF_STALE_US 1000000u
+unsigned poweroff_begin(bool halt, uint64_t now_us);
 
 // What it would wait for now, in words, in `buf`; false when nothing.
 bool poweroff_waits_for(char *buf, size_t len);
 
-// The next step of the one under way; anything but POWEROFF_WAITING ends it. `text` is empty, or
-// a sentence without a full stop at its end. A card job (a format, a scan) is refused at once.
-poweroff_state_t poweroff_step(uint64_t now_us, char *text, size_t len);
+// The next step of number `id`; anything but POWEROFF_WAITING ends it. The first writes what is held
+// back, so that a power cut during the wait loses nothing written before it. `text` is empty, or a
+// sentence without a full stop at its end. A card job (a format, a scan) is refused at once, and so
+// is one that was taken over.
+poweroff_state_t poweroff_step(unsigned id, uint64_t now_us, char *text, size_t len);
 
-// Gives up the one under way; nothing was unmounted.
-void poweroff_cancel(void);
+// Gives number `id` up, unless it was taken over; it has unmounted nothing.
+void poweroff_cancel(unsigned id);
 
 #endif

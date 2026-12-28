@@ -2793,16 +2793,19 @@ static void run_sync(shell_t *sh, char *args) {
 #endif
 
 // `poweroff [--halt]`: gets the board ready to lose power (core/poweroff.h). With --halt (console
-// only) the board then stops until a reset or a power cycle (wdog_halt()).
+// only) the board then stops until a reset or a power cycle (wdog_halt()). The job's argument is its
+// number and whether to halt, by value: a stopped one may be taken over by another.
+#define POWEROFF_ARG(id, halt) ((void *)(((uintptr_t)(id) << 1) | (halt)))
 static bool poweroff_job(shell_t *sh, void *arg, bool cancel) {
-    const bool *halt = arg;
+    unsigned id = (unsigned)((uintptr_t)arg >> 1);
+    bool halt = (uintptr_t)arg & 1;
     char text[POWEROFF_TEXT_MAX];
     if (cancel) {
         shell_eprintf(sh, "poweroff: interrupted; nothing was unmounted\n");
-        poweroff_cancel();
+        poweroff_cancel(id);
         return false;
     }
-    poweroff_state_t st = poweroff_step(shell_now_us(), text, sizeof(text));
+    poweroff_state_t st = poweroff_step(id, shell_now_us(), text, sizeof(text));
     if (st == POWEROFF_WAITING) {
         shell_job_wait_until(sh, shell_now_us() + POWEROFF_POLL_US);
         return true;
@@ -2813,7 +2816,7 @@ static bool poweroff_job(shell_t *sh, void *arg, bool cancel) {
         shell_job_failed(sh);
         return false;
     }
-    if (!*halt) {
+    if (!halt) {
         if (st == POWEROFF_READY_LOST)
             shell_job_failed(sh);
         shell_printf(sh, "the card is unmounted: safe to cut power ('sd mount' (root) or "
@@ -2844,13 +2847,12 @@ static void run_poweroff(shell_t *sh, char *args) {
     }
     if (halt && shell_refused_on_trial(sh, "poweroff --halt"))    // the trial's end would never come
         return;
-    static bool to_halt;                // one at a time: poweroff_begin()
-    if (!poweroff_begin(halt, shell_now_us())) {
+    unsigned id = poweroff_begin(halt, shell_now_us());
+    if (!id) {
         shell_eprintf(sh, "poweroff: another one is waiting for open files\n");
         shell_job_failed(sh);
         return;
     }
-    to_halt = halt;
     char who[CHAT_WHO_MAX];
     chat_who(sh, who, sizeof(who));
     log_msg(SOS_LOG_KERN | SOS_LOG_NOTICE, "poweroff%s (from %s%s%s)", halt ? " --halt" : "",
@@ -2859,7 +2861,7 @@ static void run_poweroff(shell_t *sh, char *args) {
     char held[POWEROFF_TEXT_MAX];
     if (poweroff_waits_for(held, sizeof(held)))
         shell_eprintf(sh, "poweroff: waiting up to 10 s for %s (Ctrl-C stops)\n", held);
-    shell_run_job(sh, poweroff_job, &to_halt);
+    shell_run_job(sh, poweroff_job, POWEROFF_ARG(id, halt));
 }
 
 // --- health: self-checks (core/health.h) ---
