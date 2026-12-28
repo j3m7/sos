@@ -162,20 +162,26 @@ the results with `sos.health()`. See `man health` and the design,
 
 `load` shows how busy the two cores are and how long the main loop's passes take
 ([man page](../man/load.txt)); `uptime` repeats the cores' line. Core 0 runs everything but Lua
-as a loop of passes that each end in a 5 ms sleep (but not after a pass in which a job that works
-through items, such as `rm -r`, `tar` or `mail list`, had its next one ready: #1079), so its load
-is the share of wall time outside that sleep, kept as exponentially weighted averages over 1, 5 and 15 minutes (updated once a
-second, integer arithmetic). Core 1 runs Lua and is sampled once per pass: busy while a script
-runs and isn't waiting for core 0, output, a prompt line, `sos.sleep` or a timer. Interrupt time
-(the Wi-Fi driver, lwIP, USB) counts as idle when it lands in the sleep and as busy when it lands
-in a pass. The `pass` line keeps the average and the longest pass of the last whole minute and of
-the one in progress: the longest pass is what makes SSH lag and, past the watchdog's 8 s, resets
-the board. The `load` health check warns when core 0's 1-minute figure is over 80 %
-(`HEALTH_LOAD_WARN_PCT`), or when SSH connections that haven't logged in woke more than 200 passes
-a second over the last minute (`HEALTH_PEER_PASSES_WARN`; wake-on-event.md decision 5). Its text
-gives the pass rate too, which only says how busy the loop was: Lua and transfers raise it for
-good reason. A threshold on the longest pass waits for board numbers (#655). The code is
-src/core/load.c, pure C with host tests.
+as a loop of passes that each end in a sleep of at most 100 ms (`LOOP_SLEEP_MAX_US`), which ends
+early when something wakes the loop or a poll's time comes, and is skipped after a pass that has
+more work ready (`rm -r`, `tar` or `mail list` with a next item). Its load is the share of wall
+time outside that sleep, kept as exponentially weighted averages over 1, 5 and 15 minutes (updated
+once a second, integer arithmetic). Core 1 runs one task at a time, a Lua script for one, and is
+sampled every 10 ms while a task runs: busy unless it waits for core 0, output, a prompt line,
+`sos.sleep` or a timer. Interrupt time (the Wi-Fi driver, lwIP, USB) counts as idle when it lands
+in the sleep and as busy when it lands in a pass. The `pass` line keeps the average and the
+longest pass of the last whole minute and of the one in progress: the longest pass is what makes
+SSH lag and, past the watchdog's 8 s, resets the board. Which part of the loop made it is shown by
+`load polls` in test builds
+([development.md](development.md#test-commands-the-main-loops-time-per-section)).
+
+The `load` health check warns when core 0's 1-minute figure is over 80 %
+(`HEALTH_LOAD_WARN_PCT`), or when SSH connections that haven't logged in, or the web server's
+connections, woke more than 200 passes a second over the last minute (`HEALTH_PEER_PASSES_WARN`;
+wake-on-event.md decision 5). Otherwise its text also gives the pass rate and the longest pass,
+without a warning on either: Lua and transfers raise the rate for good reason, and normal work
+makes long passes (0.8 s while `tar` unpacked 16,384 files, [psram.md](design/psram.md)). The code
+is src/core/load.c, pure C with host tests.
 
 ## Chip temperature calibration
 
