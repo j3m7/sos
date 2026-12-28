@@ -83,13 +83,23 @@ static void maths(void) {
     printf("%g %g %g %g %g\n", ldexp(1, 1023), ldexp(1, 1024), ldexp(1, -1074), ldexp(3, -1075), ldexp(1, -1076));
 }
 
+// Not the library's, which localtime() goes on using.
+int tzrule_at(void);
+int tzrule_at(void) { return 7; }
+int timeconv_to_cal(void);
+int timeconv_to_cal(void) { return 8; }
+
 static void days(void) {
-    static const long T[] = {0, 1, 86399, 86400, 951782400, 951868800, 1078012800, 1735084800, 1798761599, 2147483647, -1, -86401};
+    printf("%d %d\n", tzrule_at(), timeconv_to_cal());
+    static const long T[] = {0, 1, 86399, 86400, 951782400, 951868800, 1078012800, 1772963999, 1772964000, 1793523599, 1793523600, 1735084800, 1798761599, 2147483647, -1, -86401};
     for (unsigned i = 0; i < sizeof T / sizeof T[0]; i++) {
         time_t t = (time_t)T[i];
         struct tm *d = gmtime(&t);
         printf("%ld: %d-%d-%d %d:%d:%d, %d %d\n", T[i], d->tm_year, d->tm_mon, d->tm_mday, d->tm_hour, d->tm_min, d->tm_sec,
                d->tm_wday, d->tm_yday);
+        d = localtime(&t);
+        printf("%d-%d-%d %d:%d:%d, %d %d, %d %ld %s\n", d->tm_year, d->tm_mon, d->tm_mday, d->tm_hour, d->tm_min, d->tm_sec,
+               d->tm_wday, d->tm_yday, d->tm_isdst, (long)d->tm_gmtoff, d->tm_zone);
     }
 }
 

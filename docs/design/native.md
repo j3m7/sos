@@ -572,7 +572,8 @@ way to a DMA channel, so what was checked stays as it was.
 - **On a Pico 2 W**, and in any image without the option, there is no such command: the shell says
   "unknown command", and the help has no line for it.
 - **Arguments** are put on the program's stack: at most 32 words and 4 KB. Its environment is `USER` (the
-  user it runs as), `HOME` if that user has one, and `PWD`.
+  user it runs as), `HOME` if that user has one, `PWD`, and `TZ`, the board's time zone as
+  a POSIX rule (`PST8PDT,M3.2.0,M11.1.0`), if one is set: `localtime()` goes by it.
 - **Ctrl-C and `core1 stop`:** there are no signals, so a program can't clean up, and a half-written
   file stays. It ends at its next call. Every wait of the runner's looks for the stop itself: for
   input, in a `sleep`, for room in the output ring, for core 0's answer; the stop rule gives one
