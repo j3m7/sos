@@ -691,11 +691,37 @@ TEST(summaries) {
         }
     }
     __real_unlink(path);
+    stop_after = 1;                                 // asked for the first time in the messages' part
     CHECK(clean());
+    CHECK(st.stopped && st.summarized == 3);        // that part was stopped; the summaries are made all the same
+    __real_unlink(path);
+    for (stop_after = 1; stop_after < 100; stop_after++) {      // and stopped among the summaries it isn't `stopped`
+        unsigned k = stop_after;
+        CHECK(clean());
+        stop_after = k;
+        if (!st.stopped)
+            break;
+        __real_unlink(path);
+    }
+    stop_after = 0;
+    CHECK(st.summarized < 3);
+    CHECK(clean());
+    CHECK(index_right());
+    struct stat was, is;                            // nothing new: not written
+    CHECK(stat(path, &was) == 0);
+    CHECK(clean());
+    CHECK(stat(path, &is) == 0 && is.st_ino == was.st_ino && is.st_mtim.tv_nsec == was.st_mtim.tv_nsec);
+    CHECK(__real_unlink(path) == 0 && __real_mkdir(path, 0700) == 0);
+    fake_imap_add(&srv, 40, 0, "it can't be written");
+    CHECK(clean());                                 // the sync is done all the same
+    CHECK(st.index_failed && st.downloaded == 1 && file_of(40));
+    CHECK(rmdir(path) == 0);
+    CHECK(clean());
+    CHECK(!st.index_failed && index_right());
     CHECK(mark(10, T, 0));                          // gone from the folder, gone from the index
     CHECK(clean());
     CHECK(index_right());
-    CHECK_EQ(ix.n, 2u);
+    CHECK_EQ(ix.n, 3u);
     end();
 }
 

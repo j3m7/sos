@@ -861,13 +861,15 @@ static void summaries(sync_t *y, bool ok) {
     if (!y->index_path[0] || y->card_failed)
         return;
     index_sort(&y->index);
-    for (unsigned i = y->state.n; ok && i-- && !stop(y);) {
+    for (unsigned i = y->state.n; ok && i--;) {
         const store_rec_t *r = &y->state.r[i];
         char path[STORE_PATH + 64];
         unsigned n;
         const store_file_t *f = store_files_of(&y->files, r->uid, &n);
         if (!(r->state & STORE_HERE) || !n || index_has(&y->index, r->uid) || !file_path(y, path, r->uid, f->flags))
             continue;
+        if (y->env.stop && y->env.stop(y->env.arg))
+            break;                      // not `stopped`: the messages are all there
         int fd = open(path, O_RDONLY);
         if (fd < 0)
             continue;                   // renamed since
